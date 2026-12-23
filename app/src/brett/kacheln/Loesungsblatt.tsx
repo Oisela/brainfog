@@ -72,6 +72,10 @@ type Inhalt =
   | { art: "kette"; formeln: string[] }
   | { art: "ergebnis"; formel: string; stufe: "schluss" | "zwischen" };
 type Skript = { quelle: string; seite: number };
+export type PruefSiegel =
+  | { status: "geprueft_richtig" }
+  | { status: "geprueft_falsch"; grund: string }
+  | { status: "ungeprueft"; grund: string };
 export type BlattZeile = Inhalt & {
   id: string;
   herkunft: string;
@@ -80,6 +84,8 @@ export type BlattZeile = Inhalt & {
   /** LZ1: a line of the prepared solution and its layer; `verdeckt` shows a bar until uncovered. */
   schicht?: "ansatz" | "zwischen" | "ergebnis";
   verdeckt?: boolean;
+  /** FL1-UI: optional deterministic verification seal on checked calculation lines. */
+  pruef_siegel?: PruefSiegel;
 };
 type Abschnitt = { id: string; art: "gegeben" | "gesucht" | "schritt"; aufgabe?: string; teil?: string; titel?: string; zeilen: BlattZeile[] };
 type Notiz = { id: string; anker: { zeile: string; ausschnitt?: string }; text: string };
@@ -96,8 +102,30 @@ export interface Loesungsblatt {
 }
 
 const UEBERSCHRIFT = {
-  de: { gegeben: "Gegeben", gesucht: "Gesucht", geaendert: "geändert", skript: "Stelle im Skriptum zeigen", verdeckt: "verdeckt", aufdecken: "Klick zum Aufdecken" },
-  en: { gegeben: "Given", gesucht: "Wanted", geaendert: "changed", skript: "Show the place in the script", verdeckt: "covered", aufdecken: "Click to uncover" },
+  de: {
+    gegeben: "Gegeben",
+    gesucht: "Gesucht",
+    geaendert: "geändert",
+    skript: "Stelle im Skriptum zeigen",
+    verdeckt: "verdeckt",
+    aufdecken: "Klick zum Aufdecken",
+    siegelRichtig: "geprüft",
+    siegelRichtigHinweis: "Deterministisch geprüfter Rechenschritt.",
+    siegelFalsch: "Widerspruch",
+    siegelFalschHinweis: "Deterministische Prüfung meldet einen Widerspruch",
+  },
+  en: {
+    gegeben: "Given",
+    gesucht: "Wanted",
+    geaendert: "changed",
+    skript: "Show the place in the script",
+    verdeckt: "covered",
+    aufdecken: "Click to uncover",
+    siegelRichtig: "checked",
+    siegelRichtigHinweis: "Deterministically checked calculation step.",
+    siegelFalsch: "mismatch",
+    siegelFalschHinweis: "Deterministic check found a mismatch",
+  },
 };
 const SCHICHT = { ansatz: "Ansatz", zwischen: "Zwischenschritt", ergebnis: "Ergebnis" } as const;
 
@@ -766,6 +794,7 @@ export function BlattInhalt({
             {/* The margin on the right, as on paper (3. 12.): the mark and comments (script link is the dot, #1984). */}
             <div className="lb-rand">
               {!!z.vorher?.length && <span className="lb-geaendert">{w.geaendert}</span>}
+              <PruefSiegelMarke siegel={z.pruef_siegel} w={w} />
               {anZeile(blatt.notizen, z.id).map((n) =>
                 notiz && schreibt?.alt?.id === n.id ? (
                   <NotizFeld key={n.id} start={n.text} speichern={(t) => notiz.aendern(n.id, t || null)} ende={() => setSchreibt(null)} />
@@ -871,6 +900,29 @@ const LEIT_RELATION = /^(?:[=≈≠≤≥<>⇒⇔→]|\\(?:Rightarrow|Leftarrow|
 function beginntMitBeziehung(quelle: string): boolean {
   const roh = (innen(quelle.trim()) ?? quelle.trim()).replace(/^(?:\\[,;:!]|\\quad|\\qquad|\s)+/, "");
   return LEIT_RELATION.test(roh);
+}
+
+function PruefSiegelMarke({ siegel, w }: { siegel?: PruefSiegel; w: (typeof UEBERSCHRIFT)["de"] }) {
+  if (!siegel || siegel.status === "ungeprueft") return null;
+  if (siegel.status === "geprueft_richtig") {
+    return (
+      <span
+        className="lb-pruef-siegel richtig"
+        title={w.siegelRichtigHinweis}
+        aria-label={w.siegelRichtigHinweis}
+      >
+        <span aria-hidden="true">✓</span> {w.siegelRichtig}
+      </span>
+    );
+  }
+  const hinweis = siegel.grund.trim()
+    ? `${w.siegelFalschHinweis}: ${siegel.grund.trim()}`
+    : `${w.siegelFalschHinweis}.`;
+  return (
+    <span className="lb-pruef-siegel falsch" title={hinweis} aria-label={hinweis}>
+      <span aria-hidden="true">!</span> {w.siegelFalsch}
+    </span>
+  );
 }
 
 function SkriptPunkt({ skript, skriptLabel, oeffne }: { skript: Skript; skriptLabel: string; oeffne: (s: Skript) => void }) {

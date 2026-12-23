@@ -46,7 +46,7 @@ Auf dem Brett liegt es als Kachel `loesungsblatt` mit `x`, `y`, `b`, `h` und `zi
 
 ### Zeilen
 
-`{id, art, herkunft, …, skript?, vorher?}`
+`{id, art, herkunft, …, skript?, pruef_siegel?, vorher?}`
 
 | `art` | Felder | Bedeutung |
 |---|---|---|
@@ -58,6 +58,12 @@ Auf dem Brett liegt es als Kachel `loesungsblatt` mit `x`, `y`, `b`, `h` und `zi
 - `herkunft` sagt, woher die Zeile kommt: `angesagt` (der Nutzer hat sie gesagt), `hilfe:<stufe>` (nach Hilfe, Stufe 1 bis 4 wie die Hilfe-Leiter in `wb_ansatz`), `zeitdruck` (Notausgang), `tutor_hinweis` (der Tutor hat sie nach einem Hinweis gesetzt, etwa eine Korrektur) oder `vorbereitet` (vorab aus der Vorbereitung, LZ1).
 - `schicht` (`ansatz`, `zwischen`, `ergebnis`) und `verdeckt` (Wahrheitswert, fehlt = offen): nur an Zeilen der vorbereiteten Lösung ([unten](#vorab-verdeckt-lz1)). Eine verdeckte Zeile braucht ihre `schicht`.
 - `skript` `{quelle, seite}`: die Stelle im Skriptum, nur an `formel`, `kette` und `ergebnis`. `quelle` wie beim [`ausschnitt`](bretter.md#elemente) (Quellen-ID oder Pfad unter einem PDF-Ordner), `seite` ab 1. Die App zeigt dafür den kleinen Punkt oben rechts.
+- `pruef_siegel` (additiv, ohne Migration; fehlt = nicht geprüft): optionales Ergebnis der deterministischen Rechenschritt-Prüfung (Stufe 1/2) als getaggtes Objekt mit `status`:
+  - `geprueft_richtig`: kein weiterer Schlüssel; der Rechenschritt wurde gegen seine Bezugszeile (bzw. als eigenständig prüfbare Gleichung oder `kette`) bestätigt. Das bedeutet ausdrücklich **nicht**, dass die Aufgabe als Ganze oder der physikalische Ansatz richtig gelöst ist.
+  - `geprueft_falsch` mit `grund` (Text): Widerspruch erkannt (z. B. Vorzeichen-, Faktor-, Einheiten- oder Äquivalenzfehler; `Syntax`-Befunde werden `ungeprueft`).
+  - `ungeprueft` mit `grund` (Text): kein prüfbarer Rechenschritt, unabhängige Gleichung oder nicht entscheidbar.
+  - **Bezugszeile:** Eine `kette` prüft ihre eigenen Glieder in Folge; ein `satz` nur eigenständig. Eine `formel` oder ein `ergebnis` in einem `schritt`-Abschnitt wird gegen die unmittelbar vorherige offene Zeile geprüft (bei `ersetzt` gegen die Zeile vor der ersetzten), speichert `geprueft_falsch` gegen die Vorzeile aber nur, wenn sie erkennbar eine Umformung davon ist (oder ein eigenständiger Einheitenfehler vorliegt; `Syntax`-Befunde werden `ungeprueft`). Wird eine offene Zeile in einem `schritt`-Abschnitt ersetzt, wird ein abgeleitetes `pruef_siegel` der nächsten offenen `formel`-/`ergebnis`-Zeile entfernt, damit kein veraltetes Siegel stehen bleibt.
+  - Fehlt das Feld, gilt die Zeile als nicht geprüft; ältere Blätter laden unverändert und schreiben es nicht zurück. Ältere Leser übergehen das Feld.
 - Klammer unter einem Ausdruck und „=!“ sind LaTeX in der Formel (`\underbrace{…}_{…}`, `\overset{!}{=}`), kein eigenes Feld.
 - Formeln laufen in KaTeX mit `trust: false`; `\href`, `\url`, `\includegraphics` und `\html…` sind verboten wie auf dem Brett.
 
@@ -128,6 +134,6 @@ In `sitzungen/`, geschrieben nur über `lern_core::bretter::protokoll` wie alle 
 
 | `art` | Pflicht | Optional | Bedeutung |
 |---|---|---|---|
-| `wb_blatt_geaendert` | `brett`, `loesungsblatt`, `tat` (`angehaengt`, `ersetzt`), `abschnitt`, `zeile`, `womit`, `herkunft` | `plan` | eine Zeile angehängt oder an ihrer Stelle ersetzt. `womit` ist die ganze neue Zeile (wie in der Datei, ohne `vorher`), `herkunft` dieselbe wie dort. Ein neuer Abschnitt kommt mit seiner ersten Zeile |
+| `wb_blatt_geaendert` | `brett`, `loesungsblatt`, `tat` (`angehaengt`, `ersetzt`), `abschnitt`, `zeile`, `womit`, `herkunft` | `plan` | eine Zeile angehängt oder an ihrer Stelle ersetzt. `womit` ist die ganze neue Zeile (wie in der Datei, ohne `vorher`, optional mit additivem `pruef_siegel` ohne Migration; fehlt = nicht geprüft), `herkunft` dieselbe wie dort. Ein neuer Abschnitt kommt mit seiner ersten Zeile. Beim Aufbauen aus dem Log (`stand`) entfernt ein neueres `ersetzt` im `schritt`-Abschnitt ein veraltetes abgeleitetes `pruef_siegel` der nächsten offenen `formel`-/`ergebnis`-Zeile |
 | `wb_blatt_aufgedeckt` | `brett`, `loesungsblatt`, `zeilen` (IDs), `wie` (`klick`, `treffer`, `weiter`, `ansatz`, `zeitdruck`) | `plan` | verdeckte Zeilen der vorbereiteten Lösung aufgedeckt (LZ1) |
 | `wb_erklaeren` | `brett`, `plan`, `schritt`, `urteil` (`ohne_korrektur`, `mit_korrektur`, `uebersprungen`) | `teil`, `thema`, `punkte` (NO9b) | er hat die Teilaufgabe erklärt (Feynman für Übungen), ohne oder mit Korrektur am Ende, oder hat übersprungen. `schritt` und `teil` wie bei `wb_ansatz` |

@@ -372,6 +372,7 @@ fn given_lines_without_script_are_open_and_script_formulas_stay_covered() {
                     vorher: Vec::new(),
                     schicht: Some(Schicht::Ansatz),
                     verdeckt: true,
+                    pruef_siegel: None,
                 },
                 Zeile {
                     id: skript_id,
@@ -379,6 +380,7 @@ fn given_lines_without_script_are_open_and_script_formulas_stay_covered() {
                     vorher: Vec::new(),
                     schicht: Some(Schicht::Ansatz),
                     verdeckt: true,
+                    pruef_siegel: None,
                 },
             ],
         }],
@@ -404,6 +406,7 @@ fn covered_lines_are_uncovered_logged_and_kept_open_by_the_log() {
         vorher: Vec::new(),
         schicht: Some(schicht),
         verdeckt: true,
+        pruef_siegel: None,
     };
     let zeilen = vec![
         zeile("$a$", Schicht::Ansatz),
@@ -469,6 +472,7 @@ fn naechste_stufe_never_crosses_section_boundary_for_same_layer() {
         vorher: Vec::new(),
         schicht: Some(schicht),
         verdeckt: true,
+        pruef_siegel: None,
     };
     let z1 = zeile("$\\langle E \\rangle = 0$", Schicht::Zwischen);
     let z2 = zeile("$\\langle E^2 \\rangle = \\hbar\\omega$", Schicht::Zwischen);
@@ -546,4 +550,249 @@ fn ersetzen_succeeds_after_user_note_anchors_on_old_formula() {
     .unwrap();
     assert_eq!(neu.notizen.len(), 1);
     assert_eq!(neu.zeile(n).unwrap().vorher.len(), 1);
+}
+
+#[test]
+fn anhaengen_und_ersetzen_mit_siegel_speichert_und_aktualisiert_im_log() {
+    let (_d, v) = vault();
+    let (b, _, _) = blatt(&v);
+
+    let (b2, z_id) = anhaengen_mit_siegel(
+        &v,
+        b.id,
+        Wohin::Unten,
+        formel("$2x = 6$", Herkunft::Angesagt),
+        Some(PruefSiegel::GeprueftFalsch {
+            grund: "Faktor weicht ab.".into(),
+        }),
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(
+        b2.zeile(z_id).unwrap().pruef_siegel,
+        Some(PruefSiegel::GeprueftFalsch {
+            grund: "Faktor weicht ab.".into()
+        })
+    );
+
+    // Replacing with a checked line updates the persisted seal.
+    let b3 = ersetzen_mit_siegel(
+        &v,
+        b.id,
+        z_id,
+        formel("$x = 3$", Herkunft::TutorHinweis),
+        Some(PruefSiegel::GeprueftRichtig),
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(
+        b3.zeile(z_id).unwrap().pruef_siegel,
+        Some(PruefSiegel::GeprueftRichtig)
+    );
+    assert_eq!(b3.zeile(z_id).unwrap().vorher.len(), 1);
+
+    // Rebuilding from log if file lags behind restores the latest seal too.
+    let mut alt_mit_fassung = b;
+    alt_mit_fassung.fassung = b3.fassung;
+    let pfad = std::fs::read_dir(v.path(ORDNER))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::write(
+        &pfad,
+        serde_json::to_string_pretty(&alt_mit_fassung).unwrap(),
+    )
+    .unwrap();
+    let wieder = stand(&v, b3.id).unwrap().unwrap();
+    assert_eq!(
+        wieder.zeile(z_id).unwrap().pruef_siegel,
+        Some(PruefSiegel::GeprueftRichtig)
+    );
+}
+
+#[test]
+fn ersetzen_der_vorzeile_entfernt_veraltetes_siegel_auch_aus_dem_log() {
+    for (z2_formel, z2_siegel) in [
+        // Scenario A: valid derivation becomes stale when predecessor changes.
+        ("$x = 4$", PruefSiegel::GeprueftRichtig),
+        // Scenario B: contradiction becomes stale when predecessor is fixed.
+        (
+            "$x = 3$",
+            PruefSiegel::GeprueftFalsch {
+                grund: "Dieser Schritt ist nicht äquivalent zum vorherigen.".into(),
+            },
+        ),
+    ] {
+        let (_d, v) = vault();
+        let brett = bretter::anlegen(&v, "Algebra", None, None, None).unwrap();
+        let b = anlegen(
+            &v,
+            "Blatt 1",
+            brett.id.parse().unwrap(),
+            Sprache::De,
+            None,
+            None,
+        )
+        .unwrap();
+        let (_, z1) = anhaengen_mit_siegel(
+            &v,
+            b.id,
+            neu(AbschnittArt::Schritt, Some("Gleichung")),
+            formel("$2x = 8$", Herkunft::Angesagt),
+            Some(PruefSiegel::Ungeprueft {
+                grund: "Einzelgleichung".into(),
+            }),
+            jetzt(),
+        )
+        .unwrap();
+        let (b_vor, z2) = anhaengen_mit_siegel(
+            &v,
+            b.id,
+            Wohin::Unten,
+            formel(z2_formel, Herkunft::Angesagt),
+            Some(z2_siegel.clone()),
+            jetzt(),
+        )
+        .unwrap();
+        assert_eq!(b_vor.zeile(z2).unwrap().pruef_siegel, Some(z2_siegel));
+
+        // Save file state before replacing line 1 to simulate a stale file during log recovery.
+        let pfad = datei_von(&v.path(ORDNER), b.id).unwrap().unwrap();
+        let vor_ersatz = std::fs::read(&pfad).unwrap();
+
+        // Replace line 1: line 2's derived seal must be cleared immediately.
+        let b_nach = ersetzen_mit_siegel(
+            &v,
+            b.id,
+            z1,
+            formel("$2x = 6$", Herkunft::TutorHinweis),
+            Some(PruefSiegel::Ungeprueft {
+                grund: "Einzelgleichung".into(),
+            }),
+            jetzt(),
+        )
+        .unwrap();
+        assert_eq!(b_nach.zeile(z2).unwrap().pruef_siegel, None);
+        assert_eq!(
+            lesen(&v, b.id)
+                .unwrap()
+                .unwrap()
+                .zeile(z2)
+                .unwrap()
+                .pruef_siegel,
+            None
+        );
+
+        // Even after rolling the file back, `stand` (`mit_log`) clears the stale seal.
+        std::fs::write(&pfad, vor_ersatz).unwrap();
+        let wieder = stand(&v, b.id).unwrap().unwrap();
+        assert_eq!(
+            wieder.zeile(z1).unwrap().fassung.inhalt,
+            Inhalt::Formel {
+                formel: "$2x = 6$".into(),
+                nr: None,
+            }
+        );
+        assert_eq!(wieder.zeile(z2).unwrap().pruef_siegel, None);
+    }
+}
+
+#[test]
+fn ersetzen_laesst_eigenstaendige_kette_unberuehrt_und_behaelt_spaeteres_siegel() {
+    let (_d, v) = vault();
+    let brett = bretter::anlegen(&v, "Algebra", None, None, None).unwrap();
+    let b = anlegen(
+        &v,
+        "Blatt 2",
+        brett.id.parse().unwrap(),
+        Sprache::De,
+        None,
+        None,
+    )
+    .unwrap();
+    let (_, z1) = anhaengen_mit_siegel(
+        &v,
+        b.id,
+        neu(AbschnittArt::Schritt, Some("Gleichung")),
+        formel("$2x = 8$", Herkunft::Angesagt),
+        None,
+        jetzt(),
+    )
+    .unwrap();
+    let (_, z_kette) = anhaengen_mit_siegel(
+        &v,
+        b.id,
+        Wohin::Unten,
+        Fassung {
+            inhalt: Inhalt::Kette {
+                formeln: vec!["$3y = 9$".into(), "$y = 3$".into()],
+            },
+            herkunft: Herkunft::Angesagt,
+            skript: None,
+        },
+        Some(PruefSiegel::GeprueftRichtig),
+        jetzt(),
+    )
+    .unwrap();
+    let b2 = ersetzen_mit_siegel(
+        &v,
+        b.id,
+        z1,
+        formel("$2x = 6$", Herkunft::TutorHinweis),
+        None,
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(
+        b2.zeile(z_kette).unwrap().pruef_siegel,
+        Some(PruefSiegel::GeprueftRichtig)
+    );
+
+    // If a following formula line is replaced *after* the predecessor, `mit_log` keeps the newer seal.
+    let (_, z3) = anhaengen_mit_siegel(
+        &v,
+        b.id,
+        Wohin::Unten,
+        formel("$a = 1$", Herkunft::Angesagt),
+        None,
+        jetzt(),
+    )
+    .unwrap();
+    let (_, z4) = anhaengen_mit_siegel(
+        &v,
+        b.id,
+        Wohin::Unten,
+        formel("$b = 2$", Herkunft::Angesagt),
+        Some(PruefSiegel::GeprueftRichtig),
+        jetzt(),
+    )
+    .unwrap();
+    let pfad = datei_von(&v.path(ORDNER), b.id).unwrap().unwrap();
+    let vor_beiden = std::fs::read(&pfad).unwrap();
+    ersetzen_mit_siegel(
+        &v,
+        b.id,
+        z3,
+        formel("$2x = 6$", Herkunft::TutorHinweis),
+        None,
+        jetzt(),
+    )
+    .unwrap();
+    ersetzen_mit_siegel(
+        &v,
+        b.id,
+        z4,
+        formel("$x = 3$", Herkunft::TutorHinweis),
+        Some(PruefSiegel::GeprueftRichtig),
+        jetzt(),
+    )
+    .unwrap();
+    std::fs::write(&pfad, vor_beiden).unwrap();
+    let wieder = stand(&v, b.id).unwrap().unwrap();
+    assert_eq!(
+        wieder.zeile(z4).unwrap().pruef_siegel,
+        Some(PruefSiegel::GeprueftRichtig)
+    );
 }

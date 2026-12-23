@@ -146,12 +146,25 @@ pub fn anhaengen(
     fassung: Fassung,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<(Loesungsblatt, Id)> {
+    anhaengen_mit_siegel(vault, blatt, wohin, fassung, None, jetzt)
+}
+
+/// Like [`anhaengen`], storing an optional deterministic [`PruefSiegel`] alongside the line.
+pub fn anhaengen_mit_siegel(
+    vault: &Vault,
+    blatt: Id,
+    wohin: Wohin,
+    fassung: Fassung,
+    pruef_siegel: Option<PruefSiegel>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<(Loesungsblatt, Id)> {
     let zeile = Zeile {
         id: Id::new(),
         fassung,
         vorher: Vec::new(),
         schicht: None,
         verdeckt: false,
+        pruef_siegel,
     };
     let (b, _) = aendern_mit(
         vault,
@@ -194,25 +207,58 @@ pub fn ersetzen(
     fassung: Fassung,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Loesungsblatt> {
+    ersetzen_mit_siegel(vault, blatt, zeile, fassung, None, jetzt)
+}
+
+/// Like [`ersetzen`], updating the line's optional deterministic [`PruefSiegel`].
+/// In a `Schritt` section, any derived seal on the next visible `Formel`/`Ergebnis` line is
+/// cleared because it was checked against the old version of this line.
+pub fn ersetzen_mit_siegel(
+    vault: &Vault,
+    blatt: Id,
+    zeile: Id,
+    fassung: Fassung,
+    pruef_siegel: Option<PruefSiegel>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Loesungsblatt> {
     let (b, _) = aendern_mit(
         vault,
         blatt,
         true,
         |b| {
-            let (a, z) = b
+            let (a_idx, z_idx) = b
                 .abschnitte
-                .iter_mut()
-                .find_map(|a| {
-                    let id = a.id;
-                    a.zeilen.iter_mut().find(|z| z.id == zeile).map(|z| (id, z))
+                .iter()
+                .enumerate()
+                .find_map(|(ai, a)| {
+                    a.zeilen
+                        .iter()
+                        .position(|z| z.id == zeile)
+                        .map(|zi| (ai, zi))
                 })
                 .ok_or_else(|| nein(format!("Die Zeile {zeile} gibt es auf dem Blatt nicht.")))?;
+            let a = &mut b.abschnitte[a_idx];
+            let z = &mut a.zeilen[z_idx];
             if z.fassung == fassung {
                 return Err(nein(format!("Die Zeile {zeile} ist schon so.")));
             }
             let alt = std::mem::replace(&mut z.fassung, fassung);
             z.vorher.push(alt);
-            Ok((a, z.clone()))
+            z.pruef_siegel = pruef_siegel;
+            let war_verdeckt = z.verdeckt;
+            let neu = z.clone();
+            let abschnitt_id = a.id;
+            if a.art == AbschnittArt::Schritt && !war_verdeckt {
+                if let Some(folge) = a.zeilen[z_idx + 1..].iter_mut().find(|f| !f.verdeckt) {
+                    if matches!(
+                        folge.fassung.inhalt,
+                        Inhalt::Formel { .. } | Inhalt::Ergebnis { .. }
+                    ) {
+                        folge.pruef_siegel = None;
+                    }
+                }
+            }
+            Ok((abschnitt_id, neu))
         },
         |b, (abschnitt, neu)| protokollieren(vault, b, "ersetzt", *abschnitt, neu, jetzt),
     )?;
@@ -378,9 +424,16 @@ pub fn symbol(vault: &Vault, blatt: Id, s: Symbol) -> Result<Loesungsblatt> {
 /// new section cannot come back, the log has no heading for it.
 fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
     let blatt = b.id.to_string();
-    // Per line, in log order: its section and every version the log has.
-    let mut zeilen: Vec<(Id, Option<String>, Vec<Fassung>)> = Vec::new();
-    for e in protokoll::lesen(vault, Some(&b.brett.to_string()))? {
+    type LogFassung = (usize, bool, Fassung, Option<PruefSiegel>);
+    // Per line, in log order: its section and every version the log has (with global log position
+    // and whether it was a replacement).
+    let mut zeilen: Vec<(Id, Option<String>, Vec<LogFassung>)> = Vec::new();
+    let mut letzte_pos: std::collections::HashMap<Id, usize> = std::collections::HashMap::new();
+    let mut letzter_ersatz: std::collections::HashMap<Id, usize> = std::collections::HashMap::new();
+    for (log_pos, e) in protokoll::lesen(vault, Some(&b.brett.to_string()))?
+        .into_iter()
+        .enumerate()
+    {
         // An uncovering a lost version of the file forgot stays uncovered (LZ1).
         if e.get("art").and_then(Value::as_str) == Some(AUFGEDECKT)
             && e.get("loesungsblatt").and_then(Value::as_str) == Some(blatt.as_str())
@@ -401,10 +454,19 @@ fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
         let Ok(neu) = serde_json::from_value::<Zeile>(e["womit"].clone()) else {
             continue;
         };
+        let ersetzt = e.get("tat").and_then(Value::as_str) == Some("ersetzt");
         let abschnitt = e.get("abschnitt").and_then(Value::as_str).map(Into::into);
+        letzte_pos.insert(neu.id, log_pos);
+        if ersetzt {
+            letzter_ersatz.insert(neu.id, log_pos);
+        }
         match zeilen.iter_mut().find(|(id, ..)| *id == neu.id) {
-            Some((.., f)) => f.push(neu.fassung),
-            None => zeilen.push((neu.id, abschnitt, vec![neu.fassung])),
+            Some((.., f)) => f.push((log_pos, ersetzt, neu.fassung, neu.pruef_siegel)),
+            None => zeilen.push((
+                neu.id,
+                abschnitt,
+                vec![(log_pos, ersetzt, neu.fassung, neu.pruef_siegel)],
+            )),
         }
     }
     for (id, abschnitt, fassungen) in zeilen {
@@ -418,24 +480,29 @@ fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
                 // Where the log has the file's current version; not at all counts as newest.
                 let jetzt = fassungen
                     .iter()
-                    .rposition(|f| *f == z.fassung)
+                    .rposition(|(_, _, f, _)| *f == z.fassung)
                     .unwrap_or(usize::MAX);
                 let mut davor = Vec::new();
                 let mut danach = Vec::new();
-                for (i, f) in fassungen.into_iter().enumerate() {
+                let mut letztes_siegel = None;
+                for (i, (_, _, f, s)) in fassungen.into_iter().enumerate() {
                     let bekannt = [&z.vorher, &davor, &danach].iter().any(|l| l.contains(&f));
                     if f == z.fassung || bekannt {
                         continue;
                     }
                     match i < jetzt {
                         true => davor.push(f),
-                        false => danach.push(f),
+                        false => {
+                            danach.push(f);
+                            letztes_siegel = s;
+                        }
                     }
                 }
                 z.vorher.extend(davor);
                 if let Some(letzte) = danach.pop() {
                     z.vorher.push(std::mem::replace(&mut z.fassung, letzte));
                     z.vorher.extend(danach);
+                    z.pruef_siegel = letztes_siegel;
                 }
             }
             None => {
@@ -447,20 +514,48 @@ fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
                     continue;
                 };
                 let mut f = fassungen.into_iter();
-                let erste = f.next().expect("a line in the log has a version");
+                let (_, _, erste, erstes_siegel) =
+                    f.next().expect("a line in the log has a version");
                 let mut z = Zeile {
                     id,
                     fassung: erste,
                     vorher: Vec::new(),
                     schicht: None,
                     verdeckt: false,
+                    pruef_siegel: erstes_siegel,
                 };
-                for neu in f {
+                for (_, _, neu, siegel) in f {
                     if neu != z.fassung && !z.vorher.contains(&neu) {
                         z.vorher.push(std::mem::replace(&mut z.fassung, neu));
+                        z.pruef_siegel = siegel;
                     }
                 }
                 a.zeilen.push(z);
+            }
+        }
+    }
+    // Mirror `ersetzen_mit_siegel`: if a visible line in a `Schritt` section was replaced in the
+    // log after the next visible `Formel`/`Ergebnis` line's last log event, clear the stale seal.
+    for a in b
+        .abschnitte
+        .iter_mut()
+        .filter(|a| a.art == AbschnittArt::Schritt)
+    {
+        for i in 0..a.zeilen.len() {
+            if a.zeilen[i].verdeckt {
+                continue;
+            }
+            let Some(&ersatz_pos) = letzter_ersatz.get(&a.zeilen[i].id) else {
+                continue;
+            };
+            if let Some(folge) = a.zeilen[i + 1..].iter_mut().find(|f| !f.verdeckt) {
+                if matches!(
+                    folge.fassung.inhalt,
+                    Inhalt::Formel { .. } | Inhalt::Ergebnis { .. }
+                ) && letzte_pos.get(&folge.id).is_none_or(|&p| ersatz_pos > p)
+                {
+                    folge.pruef_siegel = None;
+                }
             }
         }
     }

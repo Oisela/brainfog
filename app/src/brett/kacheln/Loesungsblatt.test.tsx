@@ -580,6 +580,100 @@ describe("Kachel loesungsblatt", () => {
     expect(q(".lb-geaendert").textContent).toBe("geändert");
   });
 
+  it("shows calm verification seals for checked lines and hides unchecked or missing ones (#2784)", async () => {
+    blatt.sprache = "de";
+    blatt.abschnitte = [
+      {
+        id: id(20),
+        art: "schritt",
+        titel: "Prüfung",
+        zeilen: [
+          {
+            id: id(21),
+            art: "formel",
+            formel: "$2x = 6$",
+            herkunft: "angesagt",
+            pruef_siegel: { status: "geprueft_richtig" },
+          },
+          {
+            id: id(22),
+            art: "formel",
+            formel: "$x = 12$",
+            herkunft: "angesagt",
+            pruef_siegel: { status: "geprueft_falsch", grund: "Faktor weicht ab." },
+          },
+          {
+            id: id(23),
+            art: "satz",
+            text: "Freitext ohne Rechnung.",
+            herkunft: "angesagt",
+            pruef_siegel: { status: "ungeprueft", grund: "Kein prüfbarer Rechenschritt erkannt." },
+          },
+          {
+            id: id(24),
+            art: "formel",
+            formel: "$y = 1$",
+            herkunft: "angesagt",
+          },
+        ],
+      },
+    ];
+    await zeige();
+
+    const ok = q(`[data-zeile="${id(21)}"] .lb-pruef-siegel`);
+    expect(ok.classList.contains("richtig")).toBe(true);
+    expect(ok.textContent).toContain("geprüft");
+    expect(ok.getAttribute("title")).toBeTruthy();
+    expect(ok.getAttribute("aria-label")).toBe(ok.getAttribute("title"));
+
+    const falsch = q(`[data-zeile="${id(22)}"] .lb-pruef-siegel`);
+    expect(falsch.classList.contains("falsch")).toBe(true);
+    expect(falsch.textContent).toContain("Widerspruch");
+    expect(falsch.getAttribute("title")).toContain("Faktor weicht ab.");
+    expect(falsch.getAttribute("aria-label")).toContain("Faktor weicht ab.");
+
+    expect(box.querySelector(`[data-zeile="${id(23)}"] .lb-pruef-siegel`)).toBeNull();
+    expect(box.querySelector(`[data-zeile="${id(24)}"] .lb-pruef-siegel`)).toBeNull();
+    expect(alle(".lb-pruef-siegel")).toHaveLength(2);
+    expect(css).toContain(".lb-pruef-siegel.richtig");
+    expect(css).toContain("var(--status-geloest)");
+    expect(css).toContain(".lb-pruef-siegel.falsch");
+    expect(css).toContain("var(--status-fehler)");
+    expect(css).toContain(".lb-druck .lb-pruef-siegel");
+  });
+
+  it("localises verification seal labels for English sheets (#2784)", async () => {
+    blatt.sprache = "en";
+    blatt.abschnitte = [
+      {
+        id: id(30),
+        art: "schritt",
+        titel: "Check",
+        zeilen: [
+          {
+            id: id(31),
+            art: "formel",
+            formel: "$x = 3$",
+            herkunft: "angesagt",
+            pruef_siegel: { status: "geprueft_richtig" },
+          },
+          {
+            id: id(32),
+            art: "formel",
+            formel: "$x = 9$",
+            herkunft: "angesagt",
+            pruef_siegel: { status: "geprueft_falsch", grund: "Sign mismatch" },
+          },
+        ],
+      },
+    ];
+    await zeige();
+
+    expect(q(`[data-zeile="${id(31)}"] .lb-pruef-siegel`).textContent).toContain("checked");
+    expect(q(`[data-zeile="${id(32)}"] .lb-pruef-siegel`).textContent).toContain("mismatch");
+    expect(q(`[data-zeile="${id(32)}"] .lb-pruef-siegel`).getAttribute("title")).toContain("Sign mismatch");
+  });
+
   it("opens the script at its page from the dot alone without duplicate margin text (#1984)", async () => {
     await zeige();
     const punkte = alle(".lb-punkt");

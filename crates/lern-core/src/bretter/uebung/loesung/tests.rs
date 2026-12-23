@@ -455,6 +455,7 @@ fn unicode_braket_and_latex_variants_match_without_false_positives() {
         vorher: Vec::new(),
         schicht: Some(Schicht::Ergebnis),
         verdeckt: true,
+        pruef_siegel: None,
     };
 
     // #1924: Bra-Ket, Greek Unicode, \hat, \varepsilon vs \epsilon, \cdot and brace variants.

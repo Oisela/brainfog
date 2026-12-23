@@ -250,6 +250,30 @@
   border-radius: var(--r-xs);
   padding: 0 var(--s1);
 }
+/* Deterministic verification seal (FL1-UI, #2784): quiet chip next to a checked line. */
+.lb-pruef-siegel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font: 500 var(--t-xs) var(--sans);
+  line-height: 1.3;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--rule);
+  padding: 0 var(--s1);
+  white-space: nowrap;
+  cursor: help;
+}
+.lb-pruef-siegel.richtig {
+  color: var(--status-geloest);
+  border-color: color-mix(in srgb, var(--status-geloest) 45%, var(--rule));
+}
+.lb-pruef-siegel.falsch {
+  color: var(--status-fehler);
+  border-color: color-mix(in srgb, var(--status-fehler) 55%, var(--rule));
+}
+.lb-druck .lb-pruef-siegel {
+  display: none;
+}
 .lb-notiz,
 .lb-hinweis {
   font-size: var(--t-xs);

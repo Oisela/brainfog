@@ -189,6 +189,411 @@ pub fn pruefe_ausdruecke(links: &str, rechts: &str, kontext: Option<&MatheKontex
     pruefe_kette(&[links, rechts], kontext)
 }
 
+/// Returns `true` when `nach` is recognisably a transformation attempt of `vor` rather than a
+/// separate, independent equation, a numeric substitution, or a properly rounded decimal result:
+/// - for continuations starting with `=`, returns `true` only when no free variable of `vor`'s
+///   compared expression dropped out (so `F = m a` -> `= 2 * 3` is `false`, while
+///   `E = 1/2 m v^2` -> `= m v^2` stays `true`; unparseable continuations keep their syntax error),
+///   and the continuation is not a rounded decimal literal matching `vor`'s exact value,
+/// - for two equations sharing the exact same non-empty set of free variables, returns `true`
+///   when there is one variable only if `nach` is solved for it as a decimal number (`x = Zahl`),
+///   `vor` is not yet solved for it, and the value (within rounding tolerance) fails to satisfy
+///   `vor` (e.g. `2x = 6` -> `x = 5` and `3x = 10` -> `x = 3.5` are `true`, while
+///   `3x = 10` -> `x = 3.33`, `x = 3` -> `x = -3`, and non-solved transforms are `false`), or when
+///   both isolate a variable and the reported error is a sign/factor slip.
+pub fn ist_umformung_von(
+    vor: &str,
+    nach: &str,
+    ist_vorzeichen_oder_faktor: bool,
+    kontext: Option<&MatheKontext>,
+) -> bool {
+    let n = nach.trim();
+    if let Some(rest) = n.strip_prefix('=') {
+        let rest = rest.trim();
+        let Ok(s2) = parse_schritt(rest, kontext) else {
+            return true;
+        };
+        let Ok(s1) = parse_schritt(vor.trim(), kontext) else {
+            return false;
+        };
+        let r_vor = match s1 {
+            Schritt::Gleichung(_, r) | Schritt::Ausdruck(r) => r,
+        };
+        let r_nach = match s2 {
+            Schritt::Gleichung(_, r) | Schritt::Ausdruck(r) => r,
+        };
+        let v_vor = freie_variablen(&r_vor, kontext);
+        let v_nach = freie_variablen(&r_nach, kontext);
+        if v_vor.is_subset(&v_nach) {
+            if ist_gerundet_gleich_ausdruecke(&r_vor, &r_nach, kontext) {
+                return false;
+            }
+            return true;
+        }
+        return false;
+    }
+    let (Ok(s1), Ok(s2)) = (
+        parse_schritt(vor.trim(), kontext),
+        parse_schritt(n, kontext),
+    ) else {
+        return false;
+    };
+    let (Schritt::Gleichung(l1, r1), Schritt::Gleichung(l2, r2)) = (s1, s2) else {
+        return false;
+    };
+    let mut v1 = freie_variablen(&l1, kontext);
+    v1.extend(freie_variablen(&r1, kontext));
+    let mut v2 = freie_variablen(&l2, kontext);
+    v2.extend(freie_variablen(&r2, kontext));
+    if v1.is_empty() || v1 != v2 {
+        return false;
+    }
+    if v1.len() == 1 {
+        let Some(var) = v1.iter().next() else {
+            return false;
+        };
+        if ist_aufgeloest_nach(&l1, &r1, var, kontext) {
+            return false;
+        }
+        let Some((val, halb)) = aufgeloeste_zahl(&l2, &r2, n, var) else {
+            return false;
+        };
+        return !erfuellt_mit_rundung(&l1, &r1, var, val, halb, kontext);
+    }
+    if ist_gerundeter_uebergang(&l1, &r1, &l2, &r2, kontext) {
+        return false;
+    }
+    ist_vorzeichen_oder_faktor
+        && hat_isolierte_variable(&l1, &r1)
+        && hat_isolierte_variable(&l2, &r2)
+}
+
+/// Returns `true` when a standalone equation's two sides agree within the combined rounding
+/// half-step error propagation of all decimal literals (plus a leading integer on the rounded
+/// side, e.g. `\frac{10}{3} = 3.33`, `\frac{2000}{3} = 667`, `9.81 \cdot 70 = 690`).
+pub fn ist_gerundete_gleichung(formel: &str, kontext: Option<&MatheKontext>) -> bool {
+    let Ok(Schritt::Gleichung(l, r)) = parse_schritt(formel.trim(), kontext) else {
+        return false;
+    };
+    ist_gerundet_gleich_ausdruecke(&l, &r, kontext)
+        || (!hat_fuehrende_ganzzahl(&r) && ist_gerundet_gleich_ausdruecke(&r, &l, kontext))
+}
+
+fn ist_gerundeter_uebergang(
+    l1: &Expr,
+    r1: &Expr,
+    l2: &Expr,
+    r2: &Expr,
+    kontext: Option<&MatheKontext>,
+) -> bool {
+    if matches!(
+        vergleiche_ausdruecke(l1, l2, kontext),
+        NumerikUrteil::Gleich
+    ) {
+        return ist_gerundet_gleich_ausdruecke(r1, r2, kontext);
+    }
+    if matches!(
+        vergleiche_ausdruecke(r1, r2, kontext),
+        NumerikUrteil::Gleich
+    ) {
+        return ist_gerundet_gleich_ausdruecke(l1, l2, kontext);
+    }
+    let pruefe_einsetzen = |seite_var: &Expr, seite_ausdruck: &Expr| {
+        let Expr::Var(name) = seite_var else {
+            return false;
+        };
+        if enthaelt_variable(seite_ausdruck, name) {
+            return false;
+        }
+        let l_ein = ersetze_variable(l1, name, seite_ausdruck);
+        let r_ein = ersetze_variable(r1, name, seite_ausdruck);
+        ist_gerundet_gleich_ausdruecke(&l_ein, &r_ein, kontext)
+    };
+    pruefe_einsetzen(l2, r2) || pruefe_einsetzen(r2, l2)
+}
+
+/// Rounding half-step metadata attached to numeric literals during lexing.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct ZahlInfo {
+    /// Half-step of a decimal literal (`0.0` for integers).
+    dezimal_halb: f64,
+    /// `(half_step, exact_integer_guard)` when this literal is the leading integer of a side
+    /// (not followed by `^`, `/`, `+`, `-`). `exact_integer_guard` is `Some(val)` for single
+    /// digits (`1..=9`) or integers with `>= 3` digits and trailing zeros (e.g. `690`, `1200`),
+    /// so exact integer results are not excused as rounded.
+    fuehrend: Option<(f64, Option<f64>)>,
+}
+
+impl ZahlInfo {
+    const EXAKT: Self = Self {
+        dezimal_halb: 0.0,
+        fuehrend: None,
+    };
+}
+
+fn lex_zahl_info(txt: &str, val: f64) -> ZahlInfo {
+    if val == 0.0 || !val.is_finite() {
+        return ZahlInfo::EXAKT;
+    }
+    if let Some((_, frac_und_exp)) = txt.split_once('.') {
+        let (frac, exp) = match frac_und_exp.split_once(['e', 'E']) {
+            Some((f, e)) => (f, e.parse::<i32>().unwrap_or(0)),
+            None => (frac_und_exp, 0),
+        };
+        let halb = 0.5 * 10f64.powi(exp.saturating_sub(frac.len() as i32));
+        return ZahlInfo {
+            dezimal_halb: if halb.is_finite() && halb > 0.0 {
+                halb
+            } else {
+                0.0
+            },
+            fuehrend: None,
+        };
+    }
+    if val > 0.0 && txt.bytes().all(|b| b.is_ascii_digit()) {
+        let len = txt.len();
+        let trailing_zeros = if len >= 3 {
+            txt.bytes().rev().take_while(|&b| b == b'0').count()
+        } else {
+            0
+        };
+        let halb = 0.5 * 10f64.powi(trailing_zeros as i32);
+        let guard = (len == 1 || trailing_zeros > 0).then_some(val);
+        if halb.is_finite() {
+            return ZahlInfo {
+                dezimal_halb: 0.0,
+                fuehrend: Some((halb, guard)),
+            };
+        }
+    }
+    ZahlInfo::EXAKT
+}
+
+fn hat_fuehrende_ganzzahl(expr: &Expr) -> bool {
+    match expr {
+        Expr::Zahl(_, info) => info.fuehrend.is_some(),
+        Expr::Neg(a) => hat_fuehrende_ganzzahl(a),
+        Expr::Mul(a, _) => hat_fuehrende_ganzzahl(a),
+        _ => false,
+    }
+}
+
+fn sammle_rundungen(
+    expr: &Expr,
+    mit_fuehrend: bool,
+    ratio: Option<f64>,
+    idx: &mut usize,
+    out: &mut Vec<(usize, f64)>,
+) {
+    match expr {
+        Expr::Zahl(_, info) => {
+            let mut halb = info.dezimal_halb;
+            if mit_fuehrend {
+                if let Some((f_halb, guard)) = info.fuehrend {
+                    let gesperrt = guard.is_some_and(|k| {
+                        ratio.is_none_or(|r| {
+                            let exakt = r * k;
+                            !exakt.is_finite()
+                                || (exakt - exakt.round()).abs() <= EPS * exakt.abs().max(1.0)
+                        })
+                    });
+                    if !gesperrt && f_halb > halb {
+                        halb = f_halb;
+                    }
+                }
+            }
+            if halb > 0.0 {
+                out.push((*idx, halb));
+            }
+            *idx += 1;
+        }
+        Expr::Var(_) => {}
+        Expr::Neg(a) | Expr::Aufruf(_, a) => sammle_rundungen(a, mit_fuehrend, ratio, idx, out),
+        Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Div(a, b) | Expr::Pow(a, b) => {
+            sammle_rundungen(a, mit_fuehrend, ratio, idx, out);
+            sammle_rundungen(b, mit_fuehrend, ratio, idx, out);
+        }
+    }
+}
+
+/// Propagates the half-step rounding uncertainty of every rounded literal in `expr` by shifting
+/// each literal by `±halb`, re-evaluating `expr`, and summing the largest absolute deviations.
+fn rundungs_fehlerschranke(
+    expr: &Expr,
+    basis: f64,
+    env: &BTreeMap<String, f64>,
+    kontext: Option<&MatheKontext>,
+    mit_einheiten: bool,
+    mit_fuehrend: bool,
+    ratio: Option<f64>,
+) -> Option<(f64, bool)> {
+    let mut stellen = Vec::new();
+    sammle_rundungen(expr, mit_fuehrend, ratio, &mut 0, &mut stellen);
+    let mut summe = 0.0;
+    for &(ziel, halb) in &stellen {
+        let d_plus = eval_kern(
+            expr,
+            env,
+            kontext,
+            mit_einheiten,
+            Some((ziel, halb)),
+            &mut 0,
+        )
+        .map(|w| (w - basis).abs());
+        let d_minus = eval_kern(
+            expr,
+            env,
+            kontext,
+            mit_einheiten,
+            Some((ziel, -halb)),
+            &mut 0,
+        )
+        .map(|w| (w - basis).abs());
+        let delta = match (d_plus, d_minus) {
+            (Some(a), Some(b)) => a.max(b),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => return None,
+        };
+        if !delta.is_finite() {
+            return None;
+        }
+        summe += delta;
+    }
+    Some((summe, !stellen.is_empty()))
+}
+
+fn ist_gerundet_gleich_ausdruecke(vor: &Expr, nach: &Expr, kontext: Option<&MatheKontext>) -> bool {
+    let mut vars = BTreeSet::new();
+    sammle_variablen(vor, kontext, &mut vars);
+    sammle_variablen(nach, kontext, &mut vars);
+    let mit_einheiten =
+        kontext.is_none() && ist_einheiten_groesse(vor) && ist_einheiten_groesse(nach);
+    let punkte = if vars.is_empty() {
+        vec![BTreeMap::new()]
+    } else {
+        testpunkte(&vars)
+    };
+    let min_noetig = if vars.is_empty() { 1 } else { MIN_PUNKTE };
+    let mut geprueft = 0usize;
+    let mut hat_rundung = false;
+    for env in &punkte {
+        let (Some(va), Some(vb)) = (
+            eval_mit_einheiten(vor, env, kontext, mit_einheiten),
+            eval_mit_einheiten(nach, env, kontext, mit_einheiten),
+        ) else {
+            continue;
+        };
+        let ratio = (vb != 0.0).then_some(va / vb);
+        let Some((tol_vor, r_vor)) =
+            rundungs_fehlerschranke(vor, va, env, kontext, mit_einheiten, false, None)
+        else {
+            return false;
+        };
+        let Some((tol_nach, r_nach)) =
+            rundungs_fehlerschranke(nach, vb, env, kontext, mit_einheiten, true, ratio)
+        else {
+            return false;
+        };
+        if !(r_vor || r_nach) {
+            return false;
+        }
+        let scale = va.abs().max(vb.abs());
+        if (va - vb).abs() > tol_vor + tol_nach + 1e-9 * scale {
+            return false;
+        }
+        hat_rundung = true;
+        geprueft += 1;
+    }
+    hat_rundung && geprueft >= min_noetig
+}
+
+fn ist_aufgeloest_nach(l: &Expr, r: &Expr, var: &str, kontext: Option<&MatheKontext>) -> bool {
+    matches!(l, Expr::Var(x) if x == var && freie_variablen(r, kontext).is_empty())
+        || matches!(r, Expr::Var(x) if x == var && freie_variablen(l, kontext).is_empty())
+}
+
+fn aufgeloeste_zahl(l: &Expr, r: &Expr, roh: &str, var: &str) -> Option<(f64, f64)> {
+    let (raw_l, raw_r) = roh.split_once('=')?;
+    let raw_zahl = if matches!(l, Expr::Var(x) if x == var) {
+        raw_r
+    } else if matches!(r, Expr::Var(x) if x == var) {
+        raw_l
+    } else {
+        return None;
+    };
+    normalisiere(raw_zahl)
+        .ok()
+        .and_then(|s| parse_dezimal_rundung(&s))
+}
+
+/// Parses a plain (optionally signed) decimal literal and returns `(value, half_step)`
+/// where `half_step = 0.5 * 10^(-decimals)`.
+fn parse_dezimal_rundung(s: &str) -> Option<(f64, f64)> {
+    let mut t = s.trim();
+    let mut neg = false;
+    if let Some(rest) = t.strip_prefix('-') {
+        neg = true;
+        t = rest.trim_start();
+    } else if let Some(rest) = t.strip_prefix('+') {
+        t = rest.trim_start();
+    }
+    if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    let nachkomma = match t.split_once('.') {
+        Some((a, b)) if !b.contains('.') && (!a.is_empty() || !b.is_empty()) => b.len(),
+        Some(_) => return None,
+        None => 0,
+    };
+    let mut val: f64 = t.parse().ok()?;
+    if neg {
+        val = -val;
+    }
+    val.is_finite()
+        .then(|| (val, 0.5 * 10f64.powi(-(nachkomma as i32))))
+}
+
+fn erfuellt_mit_rundung(
+    l: &Expr,
+    r: &Expr,
+    var: &str,
+    val: f64,
+    halb: f64,
+    kontext: Option<&MatheKontext>,
+) -> bool {
+    let diff = Expr::Sub(Box::new(l.clone()), Box::new(r.clone()));
+    let env_bei = |x: f64| BTreeMap::from([(var.to_string(), x)]);
+    let wert_bei = |x: f64| eval(&diff, &env_bei(x), kontext);
+    let tol = halb + 1e-9 * (1.0 + val.abs());
+    let (Some(dm), Some(da), Some(db)) = (wert_bei(val), wert_bei(val - tol), wert_bei(val + tol))
+    else {
+        return true;
+    };
+    if nah(dm, 0.0) || nah(da, 0.0) || nah(db, 0.0) || (da > 0.0) != (db > 0.0) {
+        return true;
+    }
+    let env = env_bei(val);
+    let (Some(vl), Some(vr)) = (eval(l, &env, kontext), eval(r, &env, kontext)) else {
+        return true;
+    };
+    let (Some((tl, rl)), Some((tr, rr))) = (
+        rundungs_fehlerschranke(l, vl, &env, kontext, false, false, None),
+        rundungs_fehlerschranke(r, vr, &env, kontext, false, false, None),
+    ) else {
+        return true;
+    };
+    if !(rl || rr) {
+        return false;
+    }
+    let extra = tl + tr + 1e-9 * vl.abs().max(vr.abs());
+    dm.abs() <= extra || da.abs() <= extra || db.abs() <= extra
+}
+
+fn hat_isolierte_variable(l: &Expr, r: &Expr) -> bool {
+    matches!(l, Expr::Var(x) if !enthaelt_variable(r, x))
+        || matches!(r, Expr::Var(x) if !enthaelt_variable(l, x))
+}
+
 #[derive(Debug, Clone)]
 enum Schritt {
     Ausdruck(Expr),
@@ -203,21 +608,16 @@ fn pruefe_schritt_dimension(
     match schritt {
         Schritt::Ausdruck(e) => dimension_ausdruck(e, kontext, sys).map(|_| ()),
         Schritt::Gleichung(l, r) => {
-            if kontext.is_none() {
-                let links_einzel = matches!(l, Expr::Var(name) if name.chars().count() == 1);
-                let rechts_einzel = matches!(r, Expr::Var(name) if name.chars().count() == 1);
-                if links_einzel && rechts_einzel {
-                    return Ok(());
-                }
-                if links_einzel {
-                    return dimension_ausdruck(r, kontext, sys).map(|_| ());
-                }
-                if rechts_einzel {
-                    return dimension_ausdruck(l, kontext, sys).map(|_| ());
-                }
-            }
             let dl = dimension_ausdruck(l, kontext, sys)?;
             let dr = dimension_ausdruck(r, kontext, sys)?;
+            if kontext.is_none() {
+                let links_var = freie_variablen(l, kontext)
+                    .iter()
+                    .any(|n| n.chars().count() == 1);
+                if links_var || !(ist_einheiten_groesse(l) && ist_einheiten_groesse(r)) {
+                    return Ok(());
+                }
+            }
             match (dl, dr) {
                 (Some(a), Some(b)) if !a.aequivalent_in(b, sys) => Err(format!("{a} ≠ {b}")),
                 _ => Ok(()),
@@ -251,6 +651,14 @@ fn pruefe_uebergang(prev: &Schritt, curr: &Schritt, kontext: Option<&MatheKontex
             ) {
                 return vergleiche_paar(l1, l2, kontext, sys);
             }
+            // Isolated-variable check (e.g. `F = m * a` -> `a = F / m`, `2q = 3.2e-19` -> `q = 5e-19`):
+            // substitute before residual subtraction so tiny constants aren't swallowed by f64.
+            if let Some(u) = pruefe_isolierte_variable(l1, r1, l2, r2, kontext) {
+                return u;
+            }
+            if let Some(u) = pruefe_isolierte_variable(l1, r1, r2, l2, kontext) {
+                return u;
+            }
             // General equation transformation: compare residuals D1 = l1 - r1 and D2 = l2 - r2.
             let d1 = Expr::Sub(Box::new(l1.clone()), Box::new(r1.clone()));
             let d2 = Expr::Sub(Box::new(l2.clone()), Box::new(r2.clone()));
@@ -259,14 +667,13 @@ fn pruefe_uebergang(prev: &Schritt, curr: &Schritt, kontext: Option<&MatheKontex
                 NumerikUrteil::Gleich | NumerikUrteil::Vorzeichen | NumerikUrteil::Faktor => {
                     return PruefUrteil::Korrekt;
                 }
-                _ => {}
-            }
-            // Isolated-variable check (e.g. `F = m * a` -> `a = F / m`, `v^2 = 2E/m` -> `v = sqrt(2E/m)`).
-            if let Some(u) = pruefe_isolierte_variable(&d1, l2, r2, kontext) {
-                return u;
-            }
-            if let Some(u) = pruefe_isolierte_variable(&d1, r2, l2, kontext) {
-                return u;
+                NumerikUrteil::Unentscheidbar => {
+                    return PruefUrteil::Unentscheidbar {
+                        schritt_index: 0,
+                        grund: "Ausdruck konnte numerisch nicht stabil ausgewertet werden.".into(),
+                    };
+                }
+                NumerikUrteil::Ungleich => {}
             }
             // Cross-product check for multiplying/dividing both sides by variables
             // (e.g. `2 E = m v^2` -> `v^2 = 2 E / m` or `E = m c^2` -> `E / m = c^2`).
@@ -312,8 +719,44 @@ fn pruefe_kreuzprodukt(
     None
 }
 
+fn summe_verliert_aufloesung(
+    expr: &Expr,
+    env: &BTreeMap<String, f64>,
+    kontext: Option<&MatheKontext>,
+    mit_einheiten: bool,
+) -> bool {
+    match expr {
+        Expr::Add(l, r) | Expr::Sub(l, r) => {
+            if summe_verliert_aufloesung(l, env, kontext, mit_einheiten)
+                || summe_verliert_aufloesung(r, env, kontext, mit_einheiten)
+            {
+                return true;
+            }
+            if let (Some(vl), Some(vr)) = (
+                eval_mit_einheiten(l, env, kontext, mit_einheiten),
+                eval_mit_einheiten(r, env, kontext, mit_einheiten),
+            ) {
+                let hi = vl.abs().max(vr.abs());
+                let lo = vl.abs().min(vr.abs());
+                lo > 0.0 && lo <= EPS * hi
+            } else {
+                false
+            }
+        }
+        Expr::Neg(a) | Expr::Aufruf(_, a) => {
+            summe_verliert_aufloesung(a, env, kontext, mit_einheiten)
+        }
+        Expr::Mul(l, r) | Expr::Div(l, r) | Expr::Pow(l, r) => {
+            summe_verliert_aufloesung(l, env, kontext, mit_einheiten)
+                || summe_verliert_aufloesung(r, env, kontext, mit_einheiten)
+        }
+        Expr::Zahl(..) | Expr::Var(_) => false,
+    }
+}
+
 fn pruefe_isolierte_variable(
-    d1: &Expr,
+    l1: &Expr,
+    r1: &Expr,
     seite_var: &Expr,
     seite_ausdruck: &Expr,
     kontext: Option<&MatheKontext>,
@@ -324,15 +767,30 @@ fn pruefe_isolierte_variable(
     if enthaelt_variable(seite_ausdruck, name) {
         return None;
     }
-    let eingesetzt = ersetze_variable(d1, name, seite_ausdruck);
-    if ist_identisch_null(&eingesetzt, kontext) {
-        return Some(PruefUrteil::Korrekt);
+    let l_ein = ersetze_variable(l1, name, seite_ausdruck);
+    let r_ein = ersetze_variable(r1, name, seite_ausdruck);
+    match vergleiche_ausdruecke(&l_ein, &r_ein, kontext) {
+        NumerikUrteil::Gleich => return Some(PruefUrteil::Korrekt),
+        NumerikUrteil::Vorzeichen => return Some(befund(0, Fehlerklasse::Vorzeichen)),
+        NumerikUrteil::Faktor => return Some(befund(0, Fehlerklasse::Faktor)),
+        NumerikUrteil::Unentscheidbar => {
+            return Some(PruefUrteil::Unentscheidbar {
+                schritt_index: 0,
+                grund: "Ausdruck konnte numerisch nicht stabil ausgewertet werden.".into(),
+            });
+        }
+        NumerikUrteil::Ungleich => {}
     }
-    let negiert = ersetze_variable(d1, name, &Expr::Neg(Box::new(seite_ausdruck.clone())));
-    if ist_identisch_null(&negiert, kontext) {
+    let neg = Expr::Neg(Box::new(seite_ausdruck.clone()));
+    let l_neg = ersetze_variable(l1, name, &neg);
+    let r_neg = ersetze_variable(r1, name, &neg);
+    if matches!(
+        vergleiche_ausdruecke(&l_neg, &r_neg, kontext),
+        NumerikUrteil::Gleich
+    ) {
         return Some(befund(0, Fehlerklasse::Vorzeichen));
     }
-    None
+    Some(befund(0, Fehlerklasse::Aequivalenz))
 }
 
 fn vergleiche_paar(
@@ -341,11 +799,13 @@ fn vergleiche_paar(
     kontext: Option<&MatheKontext>,
     sys: Einheitensystem,
 ) -> PruefUrteil {
-    let da = dimension_ausdruck(a, kontext, sys).ok().flatten();
-    let db = dimension_ausdruck(b, kontext, sys).ok().flatten();
-    if let (Some(x), Some(y)) = (da, db) {
-        if !x.aequivalent_in(y, sys) {
-            return befund_einheit(0, &format!("{x} ≠ {y}"));
+    if kontext.is_some() || (ist_einheiten_groesse(a) && ist_einheiten_groesse(b)) {
+        let da = dimension_ausdruck(a, kontext, sys).ok().flatten();
+        let db = dimension_ausdruck(b, kontext, sys).ok().flatten();
+        if let (Some(x), Some(y)) = (da, db) {
+            if !x.aequivalent_in(y, sys) {
+                return befund_einheit(0, &format!("{x} ≠ {y}"));
+            }
         }
     }
     match vergleiche_ausdruecke(a, b, kontext) {
@@ -746,7 +1206,7 @@ pub(crate) fn glatte_indizes(text: &str) -> String {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Token {
-    Zahl(f64),
+    Zahl(f64, ZahlInfo),
     Name(String),
     Plus,
     Minus,
@@ -861,7 +1321,7 @@ fn haenge_tiefstellung_vor_hoch(roh: &mut [Token], chars: &[char], i: &mut usize
                 j -= 1;
             }
         }
-        Token::Zahl(_) | Token::Name(_) | Token::Mal => last,
+        Token::Zahl(..) | Token::Name(_) | Token::Mal => last,
         _ => return false,
     };
     if exp_start < 2 || !matches!(roh[exp_start - 1], Token::Hoch) {
@@ -962,7 +1422,7 @@ fn tokenisiere(
             if !val.is_finite() {
                 return Err(ParseFehler::Syntax);
             }
-            roh.push(Token::Zahl(val));
+            roh.push(Token::Zahl(val, lex_zahl_info(&txt, val)));
             continue;
         }
         if c.is_ascii_alphabetic() {
@@ -1021,6 +1481,30 @@ fn tokenisiere(
         i += 1;
     }
 
+    // Keep leading-integer rounding metadata only at the start of an expression/side
+    // when not followed by `^`, `/`, `+`, or `-`.
+    let mut am_anfang = true;
+    for idx in 0..roh.len() {
+        if matches!(roh[idx], Token::Gleich) {
+            am_anfang = true;
+        } else if am_anfang && matches!(roh[idx], Token::Plus | Token::Minus) {
+            continue;
+        } else if am_anfang {
+            let gesperrt = matches!(
+                roh.get(idx + 1),
+                Some(Token::Hoch | Token::Durch | Token::Plus | Token::Minus)
+            );
+            if gesperrt {
+                if let Token::Zahl(_, info) = &mut roh[idx] {
+                    info.fuehrend = None;
+                }
+            }
+            am_anfang = false;
+        } else if let Token::Zahl(_, info) = &mut roh[idx] {
+            info.fuehrend = None;
+        }
+    }
+
     // Replace `^*` / `^{*}` with a dummy exponent `^1` so broken syntax (e.g. `\psi_0^* = `)
     // still fails parsing as `Syntax` before returning `Unentscheidbar`.
     let mut bereinigt = Vec::with_capacity(roh.len());
@@ -1028,14 +1512,14 @@ fn tokenisiere(
     let mut j = 0;
     while j < roh.len() {
         if matches!(roh[j..], [Token::Hoch, Token::Mal, ..]) {
-            bereinigt.extend([Token::Hoch, Token::Zahl(1.0)]);
+            bereinigt.extend([Token::Hoch, Token::Zahl(1.0, ZahlInfo::EXAKT)]);
             hat_konjugation = true;
             j += 2;
         } else if matches!(
             roh[j..],
             [Token::Hoch, Token::Auf, Token::Mal, Token::Zu, ..]
         ) {
-            bereinigt.extend([Token::Hoch, Token::Zahl(1.0)]);
+            bereinigt.extend([Token::Hoch, Token::Zahl(1.0, ZahlInfo::EXAKT)]);
             hat_konjugation = true;
             j += 4;
         } else {
@@ -1049,7 +1533,9 @@ fn tokenisiere(
     for tok in bereinigt {
         if let Some(prev) = out.last() {
             let implizit = match (prev, &tok) {
-                (Token::Zahl(_) | Token::Zu, Token::Name(_) | Token::Auf | Token::Zahl(_)) => true,
+                (Token::Zahl(..) | Token::Zu, Token::Name(_) | Token::Auf | Token::Zahl(..)) => {
+                    true
+                }
                 (Token::Name(n), Token::Name(_) | Token::Auf) => !ist_funktion(n),
                 _ => false,
             };
@@ -1064,7 +1550,7 @@ fn tokenisiere(
 
 #[derive(Debug, Clone)]
 enum Expr {
-    Zahl(f64),
+    Zahl(f64, ZahlInfo),
     Var(String),
     Neg(Box<Expr>),
     Add(Box<Expr>, Box<Expr>),
@@ -1191,8 +1677,27 @@ impl<'a> Parser<'a> {
     fn parse_primary(&mut self) -> Result<Expr, ParseFehler> {
         self.rein()?;
         let erg = match self.next().cloned() {
-            Some(Token::Zahl(v)) => Expr::Zahl(v),
+            Some(Token::Zahl(v, info)) => Expr::Zahl(v, info),
             Some(Token::Name(name)) if ist_funktion(&name) => {
+                let exp = if matches!(self.peek(), Some(Token::Hoch)) {
+                    self.next();
+                    let e = self.parse_unary()?;
+                    if !matches!(
+                        eval_konstant(&e),
+                        Some(v) if v.is_finite() && v >= 1.0 && v.fract() == 0.0
+                    ) {
+                        self.raus();
+                        return Err(ParseFehler::Unentscheidbar(format!(
+                            "Exponent an `{name}` gehört nicht zu Stufe 1."
+                        )));
+                    }
+                    if matches!(self.peek(), Some(Token::Mal)) {
+                        self.next();
+                    }
+                    Some(e)
+                } else {
+                    None
+                };
                 let arg = if matches!(self.peek(), Some(Token::Auf)) {
                     self.next();
                     let inner = self.parse_add()?;
@@ -1204,7 +1709,11 @@ impl<'a> Parser<'a> {
                 } else {
                     self.parse_pow()?
                 };
-                Expr::Aufruf(name, Box::new(arg))
+                let aufruf = Expr::Aufruf(name, Box::new(arg));
+                match exp {
+                    Some(e) => Expr::Pow(Box::new(aufruf), Box::new(e)),
+                    None => aufruf,
+                }
             }
             Some(Token::Name(name)) => Expr::Var(name),
             Some(Token::Auf) => {
@@ -1299,7 +1808,7 @@ fn dimension_symbol(name: &str, kontext: Option<&MatheKontext>) -> Option<Dimens
 
 fn ist_null_literal(expr: &Expr) -> bool {
     match expr {
-        Expr::Zahl(v) => *v == 0.0,
+        Expr::Zahl(v, _) => *v == 0.0,
         Expr::Neg(a) => ist_null_literal(a),
         Expr::Mul(a, b) => ist_null_literal(a) || ist_null_literal(b),
         _ => false,
@@ -1318,7 +1827,7 @@ fn konstanter_exponent(expr: &Expr) -> Option<i8> {
 
 fn eval_konstant(expr: &Expr) -> Option<f64> {
     match expr {
-        Expr::Zahl(v) => Some(*v),
+        Expr::Zahl(v, _) => Some(*v),
         Expr::Neg(a) => Some(-eval_konstant(a)?),
         Expr::Add(a, b) => Some(eval_konstant(a)? + eval_konstant(b)?),
         Expr::Sub(a, b) => Some(eval_konstant(a)? - eval_konstant(b)?),
@@ -1338,8 +1847,8 @@ fn dimension_ausdruck(
 ) -> Result<Option<Dimension>, String> {
     match expr {
         // Zero is dimension-neutral (e.g. `F - m * a = 0`, `v = 0`, `F + 0`).
-        Expr::Zahl(v) if *v == 0.0 => Ok(None),
-        Expr::Zahl(_) => Ok(Some(Dimension::DIMENSIONSLOS)),
+        Expr::Zahl(v, _) if *v == 0.0 => Ok(None),
+        Expr::Zahl(..) => Ok(Some(Dimension::DIMENSIONSLOS)),
         Expr::Var(name) => Ok(dimension_symbol(name, kontext)),
         Expr::Neg(a) => dimension_ausdruck(a, kontext, sys),
         Expr::Add(a, b) | Expr::Sub(a, b) => {
@@ -1349,6 +1858,10 @@ fn dimension_ausdruck(
                 (Some(x), Some(y)) => {
                     if x.aequivalent_in(y, sys) {
                         Ok(Some(x))
+                    } else if kontext.is_none()
+                        && !(ist_einheiten_groesse(a) && ist_einheiten_groesse(b))
+                    {
+                        Ok(None)
                     } else {
                         Err(format!("{x} ≠ {y}"))
                     }
@@ -1382,7 +1895,11 @@ fn dimension_ausdruck(
             let db = dimension_ausdruck(b, kontext, sys)?;
             if let Some(y) = db {
                 if !y.aequivalent_in(Dimension::DIMENSIONSLOS, sys) {
-                    return Err(format!("Exponent muss dimensionslos sein, nicht {y}"));
+                    return if kontext.is_some() {
+                        Err(format!("Exponent muss dimensionslos sein, nicht {y}"))
+                    } else {
+                        Ok(None)
+                    };
                 }
             }
             let Some(x) = da else {
@@ -1417,7 +1934,7 @@ fn dimension_ausdruck(
                 })),
                 _ => {
                     if let Some(d) = da {
-                        if !d.aequivalent_in(Dimension::DIMENSIONSLOS, sys) {
+                        if !d.aequivalent_in(Dimension::DIMENSIONSLOS, sys) && kontext.is_some() {
                             return Err(format!(
                                 "Argument von {name} muss dimensionslos sein, nicht {d}"
                             ));
@@ -1464,7 +1981,7 @@ fn konstanten_wert(name: &str, kontext: Option<&MatheKontext>) -> Option<f64> {
 
 fn sammle_variablen(expr: &Expr, kontext: Option<&MatheKontext>, out: &mut BTreeSet<String>) {
     match expr {
-        Expr::Zahl(_) => {}
+        Expr::Zahl(..) => {}
         Expr::Var(n) => {
             if konstanten_wert(n, kontext).is_none() {
                 out.insert(n.clone());
@@ -1486,7 +2003,7 @@ fn freie_variablen(expr: &Expr, kontext: Option<&MatheKontext>) -> BTreeSet<Stri
 
 fn enthaelt_variable(expr: &Expr, ziel: &str) -> bool {
     match expr {
-        Expr::Zahl(_) => false,
+        Expr::Zahl(..) => false,
         Expr::Var(n) => n == ziel,
         Expr::Neg(a) | Expr::Aufruf(_, a) => enthaelt_variable(a, ziel),
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Div(a, b) | Expr::Pow(a, b) => {
@@ -1497,7 +2014,7 @@ fn enthaelt_variable(expr: &Expr, ziel: &str) -> bool {
 
 fn ersetze_variable(expr: &Expr, ziel: &str, ersatz: &Expr) -> Expr {
     match expr {
-        Expr::Zahl(v) => Expr::Zahl(*v),
+        Expr::Zahl(v, info) => Expr::Zahl(*v, *info),
         Expr::Var(n) if n == ziel => ersatz.clone(),
         Expr::Var(n) => Expr::Var(n.clone()),
         Expr::Neg(a) => Expr::Neg(Box::new(ersetze_variable(a, ziel, ersatz))),
@@ -1551,7 +2068,7 @@ fn ist_einheiten_groesse(expr: &Expr) -> bool {
         klein_einzel: &mut BTreeSet<String>,
     ) -> bool {
         match e {
-            Expr::Zahl(_) => {
+            Expr::Zahl(..) => {
                 *hat_zahl = true;
                 true
             }
@@ -1595,8 +2112,26 @@ fn eval_mit_einheiten(
     kontext: Option<&MatheKontext>,
     mit_einheiten: bool,
 ) -> Option<f64> {
+    eval_kern(expr, env, kontext, mit_einheiten, None, &mut 0)
+}
+
+fn eval_kern(
+    expr: &Expr,
+    env: &BTreeMap<String, f64>,
+    kontext: Option<&MatheKontext>,
+    mit_einheiten: bool,
+    verschiebung: Option<(usize, f64)>,
+    idx: &mut usize,
+) -> Option<f64> {
     let v = match expr {
-        Expr::Zahl(x) => *x,
+        Expr::Zahl(x, _) => {
+            let cur = *idx;
+            *idx += 1;
+            match verschiebung {
+                Some((ziel, delta)) if cur == ziel => *x + delta,
+                _ => *x,
+            }
+        }
         Expr::Var(n) => konstanten_wert(n, kontext)
             .or_else(|| {
                 if mit_einheiten {
@@ -1606,30 +2141,33 @@ fn eval_mit_einheiten(
                 }
             })
             .or_else(|| env.get(n).copied())?,
-        Expr::Neg(a) => -eval_mit_einheiten(a, env, kontext, mit_einheiten)?,
+        Expr::Neg(a) => -eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?,
         Expr::Add(a, b) => {
-            eval_mit_einheiten(a, env, kontext, mit_einheiten)?
-                + eval_mit_einheiten(b, env, kontext, mit_einheiten)?
+            eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?
+                + eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?
         }
         Expr::Sub(a, b) => {
-            eval_mit_einheiten(a, env, kontext, mit_einheiten)?
-                - eval_mit_einheiten(b, env, kontext, mit_einheiten)?
+            eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?
+                - eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?
         }
         Expr::Mul(a, b) => {
-            eval_mit_einheiten(a, env, kontext, mit_einheiten)?
-                * eval_mit_einheiten(b, env, kontext, mit_einheiten)?
+            eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?
+                * eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?
         }
         Expr::Div(a, b) => {
-            let d = eval_mit_einheiten(b, env, kontext, mit_einheiten)?;
+            // Evaluate numerator before denominator so literal indices match `sammle_rundungen`.
+            let n = eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?;
+            let d = eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?;
             if d.abs() < 1e-12 {
                 return None;
             }
-            eval_mit_einheiten(a, env, kontext, mit_einheiten)? / d
+            n / d
         }
-        Expr::Pow(a, b) => eval_mit_einheiten(a, env, kontext, mit_einheiten)?
-            .powf(eval_mit_einheiten(b, env, kontext, mit_einheiten)?),
+        Expr::Pow(a, b) => eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?.powf(
+            eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?,
+        ),
         Expr::Aufruf(f, a) => {
-            let x = eval_mit_einheiten(a, env, kontext, mit_einheiten)?;
+            let x = eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?;
             match f.as_str() {
                 "sin" => x.sin(),
                 "cos" => x.cos(),
@@ -1690,6 +2228,11 @@ fn nah(a: f64, b: f64) -> bool {
     (a - b).abs() <= EPS * (1.0 + a.abs().max(b.abs()))
 }
 
+fn nah_rel(a: f64, b: f64) -> bool {
+    let scale = a.abs().max(b.abs());
+    scale == 0.0 || (a - b).abs() <= EPS * scale
+}
+
 fn ist_identisch_null(expr: &Expr, kontext: Option<&MatheKontext>) -> bool {
     let vars = freie_variablen(expr, kontext);
     if vars.is_empty() {
@@ -1714,44 +2257,66 @@ fn vergleiche_ausdruecke(a: &Expr, b: &Expr, kontext: Option<&MatheKontext>) -> 
 
     let mit_einheiten = kontext.is_none() && ist_einheiten_groesse(a) && ist_einheiten_groesse(b);
 
-    let paare: Vec<(f64, f64)> = if vars.is_empty() {
-        let empty = BTreeMap::new();
-        match (
-            eval_mit_einheiten(a, &empty, kontext, mit_einheiten),
-            eval_mit_einheiten(b, &empty, kontext, mit_einheiten),
-        ) {
-            (Some(va), Some(vb)) => vec![(va, vb)],
-            _ => return NumerikUrteil::Unentscheidbar,
-        }
+    let punkte = if vars.is_empty() {
+        vec![BTreeMap::new()]
     } else {
         testpunkte(&vars)
-            .into_iter()
-            .filter_map(|env| {
-                Some((
-                    eval_mit_einheiten(a, &env, kontext, mit_einheiten)?,
-                    eval_mit_einheiten(b, &env, kontext, mit_einheiten)?,
-                ))
-            })
-            .collect()
     };
+    let paare: Vec<(&BTreeMap<String, f64>, f64, f64)> = punkte
+        .iter()
+        .filter_map(|env| {
+            Some((
+                env,
+                eval_mit_einheiten(a, env, kontext, mit_einheiten)?,
+                eval_mit_einheiten(b, env, kontext, mit_einheiten)?,
+            ))
+        })
+        .collect();
 
     let min_noetig = if vars.is_empty() { 1 } else { MIN_PUNKTE };
     if paare.len() < min_noetig {
         return NumerikUrteil::Unentscheidbar;
     }
 
-    if paare.iter().all(|&(va, vb)| nah(va, vb)) {
-        return NumerikUrteil::Gleich;
+    // Any tiny nonzero summand swallowed next to a much larger one makes equality, sign,
+    // and factor comparisons unreliable in f64 (e.g. `h f - 3.7e-19` vs `h f - 5e-19`).
+    let instabil = || {
+        paare.iter().any(|&(env, _, _)| {
+            summe_verliert_aufloesung(a, env, kontext, mit_einheiten)
+                || summe_verliert_aufloesung(b, env, kontext, mit_einheiten)
+        })
+    };
+
+    if paare.iter().all(|&(_, va, vb)| nah_rel(va, vb)) {
+        return if instabil() {
+            NumerikUrteil::Unentscheidbar
+        } else {
+            NumerikUrteil::Gleich
+        };
     }
 
-    if paare.iter().all(|&(va, vb)| nah(va, -vb)) && paare.iter().any(|&(va, _)| va.abs() > EPS) {
-        return NumerikUrteil::Vorzeichen;
+    // Cancellation / floating-point zero (e.g. `sin(pi) = 0`, `0.1 + 0.2 - 0.3 = 0`):
+    // stay undecidable instead of reporting a false error.
+    if paare
+        .iter()
+        .any(|&(_, va, vb)| (va == 0.0 || vb == 0.0) && va.abs().max(vb.abs()) <= EPS)
+    {
+        return NumerikUrteil::Unentscheidbar;
+    }
+
+    if paare.iter().all(|&(_, va, vb)| nah_rel(va, -vb))
+        && paare.iter().any(|&(_, va, _)| va != 0.0)
+    {
+        return if instabil() {
+            NumerikUrteil::Unentscheidbar
+        } else {
+            NumerikUrteil::Vorzeichen
+        };
     }
 
     let nicht_null: Vec<(f64, f64)> = paare
         .iter()
-        .copied()
-        .filter(|&(_, vb)| vb.abs() > EPS)
+        .filter_map(|&(_, va, vb)| (vb.abs() > EPS).then_some((va, vb)))
         .collect();
     if nicht_null.len() >= min_noetig {
         let verhaeltnis = nicht_null[0].0 / nicht_null[0].1;
@@ -1759,9 +2324,13 @@ fn vergleiche_ausdruecke(a: &Expr, b: &Expr, kontext: Option<&MatheKontext>) -> 
             && verhaeltnis.abs() > EPS
             && !nah(verhaeltnis, 1.0)
             && !nah(verhaeltnis, -1.0)
-            && paare.iter().all(|&(va, vb)| nah(va, verhaeltnis * vb))
+            && paare.iter().all(|&(_, va, vb)| nah(va, verhaeltnis * vb))
         {
-            return NumerikUrteil::Faktor;
+            return if instabil() {
+                NumerikUrteil::Unentscheidbar
+            } else {
+                NumerikUrteil::Faktor
+            };
         }
     }
 
@@ -2580,5 +3149,432 @@ mod tests {
             pruefe_kette(&["W = F * s", "F * s = W"], None),
             PruefUrteil::Korrekt
         );
+    }
+
+    #[test]
+    fn single_var_non_solved_transforms_and_rounded_results_are_not_flagged() {
+        for (vor, nach) in [
+            (r"e^{2x} = 5", r"2x = \ln 5"),
+            (r"\sqrt{x+1} = 3", r"x + 1 = 9"),
+            (r"(x+1)^2 = 9", r"x + 1 = 3"),
+            (r"x + 1 = 3", r"x + 1 = -3"),
+            (r"(x-2)(x-3) = 0", r"x - 2 = 0"),
+            (r"x - 2 = 0", r"x - 3 = 0"),
+            (r"r = 2", r"r^2 = 4"),
+            (r"3x = 10", r"x = 3.33"),
+            (r"3x = 10", r"x = 3{,}33"),
+            (r"x = \sqrt{2}", r"= 1.41"),
+            (r"x = \frac{10}{3}", r"= 3.33"),
+            (
+                r"v = \frac{10\,\mathrm{m}}{3\,\mathrm{s}}",
+                r"= 3.33\,\mathrm{m/s}",
+            ),
+            (
+                r"v = \frac{10\,\mathrm{m}}{3\,\mathrm{s}}",
+                r"v = 3.33\,\mathrm{m/s}",
+            ),
+            (r"v = 3.12 \cdot 10^{8} \cdot 2.17", r"= 6.77 \cdot 10^{8}"),
+            (r"x = \frac{10}{3} \cdot 2", r"= 3.33 \cdot 2"),
+            (r"y = \frac{2}{3} x", r"y = 0.67 x"),
+            (r"s = \frac{2000}{3}\,\mathrm{m}", r"= 667\,\mathrm{m}"),
+            (r"x = 9.81 \cdot 70 \cdot 10^{3}", r"= 687 \cdot 10^{3}"),
+            (r"y = \frac{200}{3} x", r"y = 67 x"),
+            (
+                r"t = \sqrt{\frac{2 \cdot 20}{9.81}}\,\mathrm{s}",
+                r"= 2\,\mathrm{s}",
+            ),
+            (r"F = 9.81 \cdot 0.2\,\mathrm{N}", r"= 2\,\mathrm{N}"),
+            (
+                r"E = 6.63 \cdot 10^{-34} \cdot 4.5 \cdot 10^{14}",
+                r"= 3 \cdot 10^{-19}",
+            ),
+            (r"y = \frac{20}{3} x", r"y = 7 x"),
+            (r"x = 3.33 \cdot 2", r"= 6.67"),
+            (r"v = 9.81 \cdot 2.02", r"= 19.81"),
+            (
+                r"v = 9.81 \cdot 2.02\,\mathrm{m/s}",
+                r"= 19.81\,\mathrm{m/s}",
+            ),
+            (
+                r"v = 9.81\,\mathrm{m/s^2} \cdot 2.02\,\mathrm{s}",
+                r"= 19.81\,\mathrm{m/s}",
+            ),
+            (r"E = \frac{1}{2} \cdot 3.33^2", r"= 5.56"),
+            (r"x = 8.31 \cdot 293", r"= 2436"),
+            (r"x = (\frac{2}{3})^2", r"= 0.67^2"),
+            (r"x = \frac{10}{3} - 3", r"= 3.33 - 3"),
+            (r"F = 9.81 \cdot 70\,\mathrm{N}", r"= 690\,\mathrm{N}"),
+            (r"F = 9.81 \cdot 70\,\mathrm{N}", r"= 690"),
+            (r"x = 1234.5", r"= 1200"),
+            (r"t = \frac{20}{0.33}", r"= 60"),
+            (r"t = \frac{20}{0.33}\,\mathrm{s}", r"= 60\,\mathrm{s}"),
+            (r"t = \frac{1000}{3.33}", r"= 300.0"),
+            (r"x = \frac{2}{0.67}", r"= 3.00"),
+            (r"f = \frac{1}{0.033}", r"= 30.0"),
+            (r"y = \frac{20}{0.33} x", r"y = 60 x"),
+            (r"0.33 x = 20", r"x = 60"),
+            (r"0.67 x = 10", r"x = 15.0"),
+        ] {
+            assert!(
+                !ist_umformung_von(vor, nach, false, None),
+                "{vor} -> {nach} must not be flagged as a failing transformation"
+            );
+        }
+
+        for (vor, nach) in [
+            (r"2x = 6", r"x = 5"),
+            (r"x = 2 \cdot 3", r"= 7"),
+            (r"x = 3.33 \cdot 2", r"= 7.5"),
+            (r"x = 685", r"= 690"),
+            (r"x = 1200", r"= 1250"),
+            (r"3x = 10", r"x = 3.5"),
+            (r"3x = 10", r"x = 3.34"),
+            (r"x = \sqrt{2}", r"= 1.5"),
+            (r"x = \frac{10}{3}", r"= 3.5"),
+            (r"x = \frac{6.0}{2}", r"= 3.1"),
+            (
+                r"E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}",
+                r"= 9.9 \cdot 10^{-19}",
+            ),
+        ] {
+            assert!(
+                ist_umformung_von(vor, nach, false, None),
+                "{vor} -> {nach} must remain flagged as a failing transformation"
+            );
+        }
+
+        assert!(ist_gerundete_gleichung(r"\frac{10}{3} = 3.33", None));
+        assert!(ist_gerundete_gleichung(r"\frac{2000}{3} = 667", None));
+        assert!(ist_gerundete_gleichung(r"9.81 \cdot 70 = 690", None));
+        assert!(ist_gerundete_gleichung(r"690 = 9.81 \cdot 70", None));
+        assert!(ist_gerundete_gleichung(r"1234.5 = 1200", None));
+        assert!(!ist_gerundete_gleichung(r"\frac{10}{3} = 3.5", None));
+        assert!(!ist_gerundete_gleichung(r"\frac{10}{3} = 3.34", None));
+        assert!(!ist_gerundete_gleichung(r"2 \cdot 3 = 7", None));
+        assert!(!ist_gerundete_gleichung(r"685 = 690", None));
+        assert!(!ist_gerundete_gleichung(r"1200 = 1250", None));
+    }
+
+    #[test]
+    fn small_numbers_are_compared_relatively_and_cancellation_is_undecidable() {
+        for falsch in [
+            &[
+                r"E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}",
+                r"= 9.9 \cdot 10^{-19}",
+            ][..],
+            &[r"E = 6.63 \cdot 10^{-34} f", r"E = 9.9 \cdot 10^{-34} f"][..],
+            &[r"E = 6.63 \cdot 10^{-34} f", r"= 9.9 \cdot 10^{-34} f"][..],
+            &[
+                r"C = 4 \cdot 10^{-9} \cdot U",
+                r"C = 7 \cdot 10^{-9} \cdot U",
+            ][..],
+            &[r"2 q = 3.2 \cdot 10^{-19}", r"q = 5 \cdot 10^{-19}"][..],
+            &[
+                r"2 q = 3.2 \cdot 10^{-19}\,\mathrm{C}",
+                r"q = 5 \cdot 10^{-19}\,\mathrm{C}",
+            ][..],
+            &[r"2 q = 3.2 \cdot 10^{-19}", r"4 q = 9.9 \cdot 10^{-19}"][..],
+            &[
+                r"E = h f - 3.7 \cdot 10^{-19}",
+                r"E = h f - 5 \cdot 10^{-19}",
+            ][..],
+            &[r"E = h f - 3.7 \cdot 10^{-19}", r"= h f - 5 \cdot 10^{-19}"][..],
+            &[
+                r"E = h f - 3.7 \cdot 10^{-19}\,\mathrm{J}",
+                r"E = h f - 5 \cdot 10^{-19}\,\mathrm{J}",
+            ][..],
+            &[
+                r"E = h f - 3.7 \cdot 10^{-19}\,\mathrm{J}",
+                r"= h f - 5 \cdot 10^{-19}\,\mathrm{J}",
+            ][..],
+            &[
+                r"E = h f - 3.7 \cdot 10^{-19}",
+                r"E = h f + 3.7 \cdot 10^{-19}",
+            ][..],
+            &[
+                r"E = h f - 3.7 \cdot 10^{-19}",
+                r"h f = E + 5 \cdot 10^{-19}",
+            ][..],
+            &[
+                r"E = h f - 3.7 \cdot 10^{-19}",
+                r"f = \frac{E + 5 \cdot 10^{-19}}{h}",
+            ][..],
+            &[r"d = a + 5 \cdot 10^{-9}", r"a = d - 7 \cdot 10^{-9}"][..],
+        ] {
+            assert_ne!(
+                pruefe_kette(falsch, None),
+                PruefUrteil::Korrekt,
+                "{falsch:?} must not be Korrekt"
+            );
+        }
+        assert!(!matches!(
+            pruefe_kette(
+                &[
+                    r"E = h f - 3.7 \cdot 10^{-19}",
+                    r"f = \frac{E + 3.7 \cdot 10^{-19}}{h}",
+                ],
+                None
+            ),
+            PruefUrteil::Fehler(_)
+        ));
+        assert!(matches!(
+            pruefe_kette(
+                &[r"2 q = 3.2 \cdot 10^{-19}", r"4 q = 9.9 \cdot 10^{-19}"],
+                None
+            ),
+            PruefUrteil::Unentscheidbar { .. }
+        ));
+        assert_eq!(
+            pruefe_kette(
+                &[
+                    r"E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}",
+                    r"= 3.315 \cdot 10^{-19}"
+                ],
+                None
+            ),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(
+            pruefe_kette(
+                &[r"2 q = 3.2 \cdot 10^{-19}", r"q = 1.6 \cdot 10^{-19}"],
+                None
+            ),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(
+            pruefe_kette(
+                &[
+                    r"2 q = 3.2 \cdot 10^{-19}\,\mathrm{C}",
+                    r"q = 1.6 \cdot 10^{-19}\,\mathrm{C}"
+                ],
+                None
+            ),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(pruefe_kette(&["0 = 0"], None), PruefUrteil::Korrekt);
+        assert!(matches!(
+            pruefe_kette(&["0.1 + 0.2 - 0.3 = 0"], None),
+            PruefUrteil::Unentscheidbar { .. }
+        ));
+    }
+
+    #[test]
+    fn bare_variable_letters_without_context_do_not_trigger_unit_errors() {
+        for formel in [
+            r"s = \frac{1}{2} g t^2",
+            r"t^2 = \frac{2 s}{g}",
+            r"9.81 t^2 = 40",
+            r"t^2 = 4.08",
+            r"A = 4",
+            r"A^2 = 16",
+            r"2 t = 6",
+            r"t = 3",
+            r"m^2 = 4",
+            r"m = 2",
+            r"2 t + 1 = 7",
+            r"e^{-0.1 t} = 0.5",
+        ] {
+            assert_eq!(
+                pruefe_kette(&[formel], None),
+                PruefUrteil::Korrekt,
+                "{formel}"
+            );
+        }
+        for kette in [
+            &[r"s = \frac{1}{2} g t^2", r"t^2 = \frac{2 s}{g}"][..],
+            &[r"2 t = 6", r"t = 3"][..],
+            &[r"m^2 = 4", r"m = 2"][..],
+        ] {
+            assert_eq!(pruefe_kette(kette, None), PruefUrteil::Korrekt, "{kette:?}");
+        }
+        for (vor, nach) in [(r"9.81 t^2 = 40", r"t^2 = 4.08"), (r"A = 4", r"A^2 = 16")] {
+            assert!(
+                !ist_umformung_von(vor, nach, false, None),
+                "{vor} -> {nach}"
+            );
+        }
+        for expr in ["5 m + 3 s", "5 m + 3 s = 8 m"] {
+            assert!(
+                matches!(
+                    pruefe_kette(&[expr], None),
+                    PruefUrteil::Fehler(SchrittBefund {
+                        fehlerklasse: Fehlerklasse::Einheit,
+                        ..
+                    })
+                ),
+                "{expr} must remain Einheit error"
+            );
+        }
+    }
+
+    #[test]
+    fn rearranged_equation_with_rounded_factor_is_accepted_in_both_contexts() {
+        let si = MatheKontext::standard_si();
+        for ctx in [None, Some(&si)] {
+            for (vor, nach) in [
+                (r"U = 0.33 I", r"I = 3.03 U"),
+                (r"y = 3 x", r"x = 0.333 y"),
+                (r"A = \pi r^2", r"r = 0.564 \sqrt{A}"),
+                (r"E = \frac{1}{2} m v^2", r"v = 1.41 \sqrt{\frac{E}{m}}"),
+            ] {
+                assert!(
+                    !ist_umformung_von(vor, nach, true, ctx),
+                    "{vor} -> {nach} (ctx={:?}) must not be flagged",
+                    ctx.is_some()
+                );
+            }
+            assert!(
+                ist_umformung_von(r"y = 3 x", r"x = 0.5 y", true, ctx),
+                "y = 3 x -> x = 0.5 y (ctx={:?}) must remain flagged",
+                ctx.is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn function_powers_parse_and_negative_exponents_are_undecidable() {
+        let si = MatheKontext::standard_si();
+        // Without context: `x` is a free variable; `\sin^2 x` etc. all succeed.
+        for formel in [
+            r"\sin^2 x + \cos^2 x = 1",
+            r"\sin^2(x) + \cos^2(x) = 1",
+            r"\sin^{2} x + \cos^{2} x = 1",
+            r"\sin^{2}(x) + \cos^{2}(x) = 1",
+            r"\sin^2 \alpha = 1 - \cos^2 \alpha",
+            r"I = I_0 \cos^2 \theta",
+            r"I = I_0 \cos^{2} \theta",
+        ] {
+            assert_eq!(
+                pruefe_kette(&[formel], None),
+                PruefUrteil::Korrekt,
+                "{formel}"
+            );
+        }
+        // In `standard_si`, `x` is position (`m`), so `sin(x)` is a genuine dimension error.
+        assert!(matches!(
+            pruefe_kette(&[r"\sin^2 x + \cos^2 x = 1"], Some(&si)),
+            PruefUrteil::Fehler(SchrittBefund {
+                fehlerklasse: Fehlerklasse::Einheit,
+                ..
+            })
+        ));
+        for ctx in [None, Some(&si)] {
+            for formel in [
+                r"\sin^2 \theta + \cos^2 \theta = 1",
+                r"\sin^2(\theta) + \cos^2(\theta) = 1",
+                r"\sin^{2} \theta + \cos^{2} \theta = 1",
+                r"\sin^{2}(\theta) + \cos^{2}(\theta) = 1",
+                r"\sin^2 \alpha = 1 - \cos^2 \alpha",
+                r"I = I_0 \cos^2 \theta",
+                r"I = I_0 \cos^{2} \theta",
+            ] {
+                assert_eq!(
+                    pruefe_kette(&[formel], ctx),
+                    PruefUrteil::Korrekt,
+                    "{formel} (ctx={:?})",
+                    ctx.is_some()
+                );
+            }
+            for kette in [
+                &[r"\sin^2 \theta + \cos^2 \theta", r"1"][..],
+                &[r"\sin^2(\theta) + \cos^2(\theta)", r"1"][..],
+                &[r"\sin^{2}(\theta) + \cos^{2}(\theta)", r"1"][..],
+                &[r"\sin^2 \alpha", r"1 - \cos^2 \alpha"][..],
+                &[r"I = I_0 \cos^2 \theta", r"\cos^2 \theta = \frac{I}{I_0}"][..],
+                &[
+                    r"I = I_0 \cos^{2} \theta",
+                    r"\cos^{2} \theta = \frac{I}{I_0}",
+                ][..],
+            ] {
+                assert_eq!(
+                    pruefe_kette(kette, ctx),
+                    PruefUrteil::Korrekt,
+                    "{kette:?} (ctx={:?})",
+                    ctx.is_some()
+                );
+            }
+            // Residual comparison of two identities (0 ± eps) stays non-failing (Unentscheidbar/Korrekt).
+            for kette in [
+                &[
+                    r"\sin^2 \theta + \cos^2 \theta = 1",
+                    r"\sin^2 \theta = 1 - \cos^2 \theta",
+                ][..],
+                &[
+                    r"\sin^2(\theta) + \cos^2(\theta) = 1",
+                    r"\sin^{2}(\theta) = 1 - \cos^{2}(\theta)",
+                ][..],
+                &[
+                    r"\sin^2 \alpha = 1 - \cos^2 \alpha",
+                    r"\sin^2 \alpha + \cos^2 \alpha = 1",
+                ][..],
+            ] {
+                assert!(
+                    !matches!(pruefe_kette(kette, ctx), PruefUrteil::Fehler(_)),
+                    "{kette:?} (ctx={:?}) must not be Fehler",
+                    ctx.is_some()
+                );
+            }
+            for inv in [
+                r"\sin^{-1}(0.5) = 30",
+                r"\sin^-1(0.5) = 30",
+                r"\cos^{-1}(0.5) = 60",
+            ] {
+                assert!(
+                    matches!(
+                        pruefe_kette(&[inv], ctx),
+                        PruefUrteil::Unentscheidbar { .. }
+                    ),
+                    "{inv} (ctx={:?}) must be Unentscheidbar",
+                    ctx.is_some()
+                );
+            }
+            assert!(matches!(
+                pruefe_kette(&[r"\sin^{-1}(0.5) = 30", r"= 30"], ctx),
+                PruefUrteil::Unentscheidbar { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn bare_variable_with_coefficient_vs_unit_without_context() {
+        for formel in [
+            r"2 t = 6\,\mathrm{s}",
+            r"5 m = 10\,\mathrm{kg}",
+            r"\frac{m}{2} = 3\,\mathrm{kg}",
+            r"m \cdot 9.81\,\mathrm{m/s^2} = 20\,\mathrm{N}",
+            r"2 A = 8\,\mathrm{m^2}",
+            r"s = 5 t",
+            r"2 s = 10 t",
+        ] {
+            assert_eq!(
+                pruefe_kette(&[formel], None),
+                PruefUrteil::Korrekt,
+                "{formel}"
+            );
+        }
+        for kette in [
+            &[r"2 t = 6\,\mathrm{s}", r"t = 3\,\mathrm{s}"][..],
+            &[r"5 m = 10\,\mathrm{kg}", r"m = 2\,\mathrm{kg}"][..],
+            &[r"\frac{m}{2} = 3\,\mathrm{kg}", r"m = 6\,\mathrm{kg}"][..],
+            &[r"2 A = 8\,\mathrm{m^2}", r"A = 4\,\mathrm{m^2}"][..],
+            &[r"s = 5 t", r"2 s = 10 t"][..],
+        ] {
+            assert_eq!(pruefe_kette(kette, None), PruefUrteil::Korrekt, "{kette:?}");
+        }
+        for falsch in [
+            r"5\,\mathrm{m} + 3\,\mathrm{s} = 8\,\mathrm{m}",
+            r"2\,\mathrm{kg} = 6\,\mathrm{s}",
+        ] {
+            assert!(
+                matches!(
+                    pruefe_kette(&[falsch], None),
+                    PruefUrteil::Fehler(SchrittBefund {
+                        fehlerklasse: Fehlerklasse::Einheit,
+                        ..
+                    })
+                ),
+                "{falsch} must remain Einheit error"
+            );
+        }
     }
 }
