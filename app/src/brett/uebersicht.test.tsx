@@ -803,4 +803,125 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     expect(invoke).toHaveBeenCalledWith("whiteboard_anlegen", { cortex: "" });
     expect(dialog()).toBeNull();
   });
+
+  it("shows cortex filter pills with dynamic counts, filters by cortex and live search over title/cortex/date (Karte 2812)", async () => {
+    liste = [...liste, { id: "B9", titel: "Skizze frei", cortex: "", zuletzt: "" }];
+    await oeffneUebersicht();
+    await act(() => vi.waitFor(() => expect(dialog()?.querySelectorAll(".wb-filter-wahl button").length).toBe(4)));
+
+    const pills = () => [...dialog()!.querySelectorAll<HTMLButtonElement>(".wb-filter-wahl button")];
+    const pillTexte = () => pills().map((b) => [b.textContent?.trim(), b.getAttribute("aria-pressed")]);
+    expect(pillTexte()).toEqual([
+      ["Alle4", "true"],
+      ["T32", "false"],
+      ["Mechanik1", "false"],
+      ["Ohne Cortex1", "false"],
+    ]);
+
+    // Clicking a cortex pill filters rows, expands matching boards, and hides „Zuletzt geöffnet“.
+    await act(async () => pills()[2].click());
+    expect(pillTexte()).toEqual([
+      ["Alle4", "false"],
+      ["T32", "false"],
+      ["Mechanik1", "true"],
+      ["Ohne Cortex1", "false"],
+    ]);
+    expect([...dialog()!.querySelectorAll(".wb-reihe")].map(reiheName)).toEqual(["Mechanik"]);
+    expect([...dialog()!.querySelectorAll(".wb-kachel-titel")].map((e) => e.textContent)).toEqual(["Lorentz"]);
+    expect(dialog()!.querySelector(".wb-zuletzt")).toBeNull();
+
+    // Live search combines with active cortex pill and updates pill counts dynamically.
+    const suche = dialog()!.querySelector<HTMLInputElement>(".wb-suche")!;
+    const setSuche = async (wert: string) => {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(suche, wert);
+        suche.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    await setSuche("max");
+    // "max" matches Maxwell (T3), so Mechanik has 0 hits -> empty state with reset button.
+    expect(pillTexte()).toEqual([
+      ["Alle1", "false"],
+      ["T31", "false"],
+      ["Mechanik0", "true"],
+      ["Ohne Cortex0", "false"],
+    ]);
+    const leer = dialog()!.querySelector<HTMLElement>('.wb-leer[role="status"]')!;
+    expect(leer).not.toBeNull();
+    expect(leer.textContent).toContain("Keine Treffer für „max“ in Mechanik.");
+
+    // Switching to T3 pill reveals Maxwell immediately.
+    await act(async () => pills()[1].click());
+    expect([...dialog()!.querySelectorAll(".wb-kachel-titel")].map((e) => e.textContent)).toEqual(["Maxwell"]);
+
+    // Search also matches cortex name and formatted date case-insensitively.
+    await act(async () => pills()[0].click());
+    await setSuche("14. 11. 2026");
+    expect([...dialog()!.querySelectorAll(".wb-kachel-titel")].map((e) => e.textContent)).toEqual(["Gauß Gesetz"]);
+
+    await setSuche("ohne cortex");
+    expect([...dialog()!.querySelectorAll(".wb-kachel-titel")].map((e) => e.textContent)).toEqual(["Skizze frei"]);
+  });
+
+  it("clears search via × button with focus return and via Esc only when non-empty, and resets empty state (Karte 2812)", async () => {
+    await oeffneUebersicht();
+    await act(() => vi.waitFor(() => expect(dialog()?.querySelector(".wb-suche")).not.toBeNull()));
+
+    const suche = dialog()!.querySelector<HTMLInputElement>(".wb-suche")!;
+    const setSuche = async (wert: string) => {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(suche, wert);
+        suche.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    // Empty search: no × button.
+    expect(dialog()!.querySelector(".wb-suche-leeren")).toBeNull();
+
+    // Non-empty search: × button has aria-label and title, clears input and returns focus.
+    await setSuche("Lorentz");
+    const leeren = dialog()!.querySelector<HTMLButtonElement>(".wb-suche-leeren")!;
+    expect(leeren).not.toBeNull();
+    expect(leeren.getAttribute("aria-label")).toBe("Suche leeren");
+    expect(leeren.getAttribute("title")).toBe("Suche leeren");
+    await act(async () => leeren.click());
+    expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
+    expect(dialog()!.querySelector(".wb-suche-leeren")).toBeNull();
+
+    // Empty state reset button clears both filter and search and returns focus.
+    await setSuche("gibt-es-nicht");
+    const reset = dialog()!.querySelector<HTMLButtonElement>(".wb-leer button")!;
+    expect(reset.textContent?.trim()).toBe("Filter zurücksetzen");
+    await act(async () => reset.click());
+    expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
+    expect(dialog()!.querySelector(".wb-leer")).toBeNull();
+
+    // Esc on filled search input clears search without closing the dialog.
+    await setSuche("max");
+    suche.focus();
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(dialog()).not.toBeNull();
+    expect(suche.value).toBe("");
+
+    // Second Esc on now-empty search input closes the dialog.
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(dialog()).toBeNull();
+  });
+
+  it("hides filter bar and search input when there are no whiteboards at all (Karte 2812)", async () => {
+    liste = [];
+    await oeffneUebersicht();
+    await act(() => vi.waitFor(() => expect(dialog()?.querySelector(".wb-neu-leiste")).not.toBeNull()));
+    expect(dialog()!.querySelector(".wb-filter")).toBeNull();
+    expect(dialog()!.querySelector(".wb-filter-wahl")).toBeNull();
+    expect(dialog()!.querySelector(".wb-suche")).toBeNull();
+  });
 });
