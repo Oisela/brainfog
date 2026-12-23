@@ -2226,4 +2226,256 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn funktionspotenzen_und_variable_mit_faktor_gegen_einheit() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use lern_core::bretter::{plan, uebung};
+        use lern_core::cortex::{Angaben, MatheKontext};
+        use serde_json::json as j;
+
+        let wu = Wunsch::default();
+        let pruefe_einzeln = |brett: &str, w: &crate::Werkzeuge, zeilen: &[&str]| {
+            let mut status = Vec::new();
+            for (i, z) in zeilen.iter().enumerate() {
+                w.zeile_angesagt(&j!({"brett": brett, "satz": z}), &wu)
+                    .unwrap();
+                let mut req = j!({
+                    "brett": brett,
+                    "zeile": {"art": "formel", "formel": z, "herkunft": "angesagt"}
+                });
+                if i == 0 {
+                    req["sprache"] = j!("de");
+                    req["abschnitt"] =
+                        j!({"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Umformung"});
+                }
+                status.push(json(&w.loesungsblatt_schreiben(&req, &wu).unwrap()));
+            }
+            status
+        };
+        let pruefe_kette = |brett: &str, w: &crate::Werkzeuge, formeln: &[&str]| {
+            w.zeile_angesagt(&j!({"brett": brett, "satz": formeln.join(", ")}), &wu)
+                .unwrap();
+            json(
+                &w.loesungsblatt_schreiben(
+                    &j!({
+                        "brett": brett,
+                        "sprache": "de",
+                        "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Kette"},
+                        "zeile": {"art": "kette", "formeln": formeln, "herkunft": "angesagt"}
+                    }),
+                    &wu,
+                )
+                .unwrap(),
+            )
+        };
+        let starte_mit_si = || {
+            let (d, w) = crate::testhilfe::beispiel();
+            w.vault().set_device("pc").unwrap();
+            let drive = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(drive.path().join("Physik")).unwrap();
+            std::fs::write(drive.path().join("Physik/Blatt.pdf"), "%PDF").unwrap();
+            let vid = lern_core::dateien::einrichten(w.vault(), drive.path())
+                .unwrap()
+                .id;
+            lern_core::dateien::einlesen(w.vault(), vid).unwrap();
+            lern_core::cortex::einrichten(
+                w.vault(),
+                vid,
+                "Physik",
+                Angaben {
+                    mathe_kontext: Some(MatheKontext::standard_si()),
+                    ..Angaben::default()
+                },
+            )
+            .unwrap();
+            let blatt = lern_core::dateien::dateien(w.vault(), vid)
+                .unwrap()
+                .into_iter()
+                .find(|d| d.pfad.starts_with("Physik"))
+                .unwrap()
+                .kennung
+                .to_string();
+            let wunsch: uebung::UebungWunsch = serde_json::from_value(
+                j!({"blatt": blatt, "cortex": "Physik", "theorie_zuerst": false, "selbst": true}),
+            )
+            .unwrap();
+            let jetzt = chrono::Local::now().fixed_offset();
+            let p = plan::plan_aus("Titel: Blatt\n1. Aufgabe 1: Test\n   - a) Prüfen").unwrap();
+            let brett = uebung::beginne(w.vault(), &wunsch, &p, jetzt)
+                .unwrap()
+                .kopf
+                .id;
+            uebung::weiter(w.vault(), &brett, jetzt).unwrap();
+            (d, drive, w, brett)
+        };
+
+        // Muss 1: Funktionspotenzen (ohne Kontext und mit standard_si), \sin^{-1} bleibt ungeprueft.
+        for formel in [
+            r"$\sin^2 x + \cos^2 x = 1$",
+            r"$\sin^{2}(x) + \cos^{2}(x) = 1$",
+        ] {
+            let (_d, w, brett) = offene_uebung();
+            let out = pruefe_einzeln(&brett, &w, &[formel]);
+            assert_ne!(
+                out[0]["pruef_siegel"]["status"], "geprueft_falsch",
+                "{formel}"
+            );
+        }
+        // Auf einem Blatt ohne Symboldefinition `x` bleibt `x` in `basis_kontext` frei (nicht rot),
+        // während der rohe `standard_si()`-Kontext `x` als Ort (`m`) prüft.
+        {
+            let (_d, _dr, w, brett) = starte_mit_si();
+            assert_eq!(
+                pruefe_einzeln(&brett, &w, &[r"$\sin^2 x + \cos^2 x = 1$"])[0]["pruef_siegel"]
+                    ["status"],
+                "ungeprueft"
+            );
+            assert!(matches!(
+                pruefe_rechenschritt_pflicht(
+                    &[r"$\sin^2 x + \cos^2 x = 1$"],
+                    Some(&MatheKontext::standard_si())
+                ),
+                PruefSiegel::GeprueftFalsch { .. }
+            ));
+        }
+        for mit_si in [false, true] {
+            for formel in [
+                r"$\sin^2 \theta + \cos^2 \theta = 1$",
+                r"$\sin^{2}(\theta) + \cos^{2}(\theta) = 1$",
+                r"$\sin^2 \alpha = 1 - \cos^2 \alpha$",
+                r"$I = I_0 \cos^2 \theta$",
+            ] {
+                if mit_si {
+                    let (_d, _dr, w, brett) = starte_mit_si();
+                    let out = pruefe_einzeln(&brett, &w, &[formel]);
+                    assert_ne!(
+                        out[0]["pruef_siegel"]["status"], "geprueft_falsch",
+                        "si {formel}"
+                    );
+                } else {
+                    let (_d, w, brett) = offene_uebung();
+                    let out = pruefe_einzeln(&brett, &w, &[formel]);
+                    assert_ne!(
+                        out[0]["pruef_siegel"]["status"], "geprueft_falsch",
+                        "{formel}"
+                    );
+                }
+            }
+            for kette in [
+                &[
+                    r"$\sin^2 \theta + \cos^2 \theta = 1$",
+                    r"$\sin^2 \theta = 1 - \cos^2 \theta$",
+                ][..],
+                &[
+                    r"$\sin^2 \alpha = 1 - \cos^2 \alpha$",
+                    r"$\sin^2 \alpha + \cos^2 \alpha = 1$",
+                ][..],
+                &[
+                    r"$I = I_0 \cos^2 \theta$",
+                    r"$\cos^2 \theta = \frac{I}{I_0}$",
+                ][..],
+            ] {
+                if mit_si {
+                    let (_d, _dr, w, brett) = starte_mit_si();
+                    let k = pruefe_kette(&brett, &w, kette);
+                    assert_ne!(
+                        k["pruef_siegel"]["status"], "geprueft_falsch",
+                        "si kette {kette:?}: {k}"
+                    );
+                } else {
+                    let (_d, w, brett) = offene_uebung();
+                    let k = pruefe_kette(&brett, &w, kette);
+                    assert_ne!(
+                        k["pruef_siegel"]["status"], "geprueft_falsch",
+                        "kette {kette:?}: {k}"
+                    );
+                }
+            }
+            let inv = r"$\sin^{-1}(0.5) = 30$";
+            if mit_si {
+                let (_d, _dr, w, brett) = starte_mit_si();
+                assert_eq!(
+                    pruefe_einzeln(&brett, &w, &[inv])[0]["pruef_siegel"]["status"],
+                    "ungeprueft",
+                    "si {inv}"
+                );
+                let (_d2, _dr2, w2, brett2) = starte_mit_si();
+                assert_eq!(
+                    pruefe_kette(&brett2, &w2, &[inv, r"$= 30$"])["pruef_siegel"]["status"],
+                    "ungeprueft",
+                    "si kette {inv}"
+                );
+            } else {
+                let (_d, w, brett) = offene_uebung();
+                assert_eq!(
+                    pruefe_einzeln(&brett, &w, &[inv])[0]["pruef_siegel"]["status"],
+                    "ungeprueft",
+                    "{inv}"
+                );
+                let (_d2, w2, brett2) = offene_uebung();
+                assert_eq!(
+                    pruefe_kette(&brett2, &w2, &[inv, r"$= 30$"])["pruef_siegel"]["status"],
+                    "ungeprueft",
+                    "kette {inv}"
+                );
+            }
+        }
+
+        // Muss 2 (ohne Kontext): Variable mit Faktor gegen Einheit nicht rot; echte Einheitenfehler bleiben rot.
+        for einzel in [
+            r"$2 t = 6\,\mathrm{s}$",
+            r"$5 m = 10\,\mathrm{kg}$",
+            r"$\frac{m}{2} = 3\,\mathrm{kg}$",
+            r"$m \cdot 9.81\,\mathrm{m/s^2} = 20\,\mathrm{N}$",
+            r"$2 A = 8\,\mathrm{m^2}$",
+            r"$s = 5 t$",
+        ] {
+            let (_d, w, brett) = offene_uebung();
+            let out = pruefe_einzeln(&brett, &w, &[einzel]);
+            assert_ne!(
+                out[0]["pruef_siegel"]["status"], "geprueft_falsch",
+                "einzeln {einzel}: {out:?}"
+            );
+        }
+        let (_d, w, brett) = offene_uebung();
+        let out = pruefe_einzeln(
+            &brett,
+            &w,
+            &[r"$2 t = 6\,\mathrm{s}$", r"$t = 3\,\mathrm{s}$"],
+        );
+        assert_eq!(
+            out[1]["pruef_siegel"]["status"], "geprueft_richtig",
+            "{out:?}"
+        );
+        let (_d, w, brett) = offene_uebung();
+        let k = pruefe_kette(
+            &brett,
+            &w,
+            &[r"$2 t = 6\,\mathrm{s}$", r"$t = 3\,\mathrm{s}$"],
+        );
+        assert_eq!(k["pruef_siegel"]["status"], "geprueft_richtig", "{k}");
+        let (_d, w, brett) = offene_uebung();
+        let k = pruefe_kette(&brett, &w, &[r"$s = 5 t$", r"$2 s = 10 t$"]);
+        assert_ne!(k["pruef_siegel"]["status"], "geprueft_falsch", "{k}");
+
+        for rot in [
+            r"$5\,\mathrm{m} + 3\,\mathrm{s} = 8\,\mathrm{m}$",
+            r"$2\,\mathrm{kg} = 6\,\mathrm{s}$",
+        ] {
+            let (_d, w, brett) = offene_uebung();
+            assert_eq!(
+                pruefe_einzeln(&brett, &w, &[rot])[0]["pruef_siegel"]["status"],
+                "geprueft_falsch",
+                "einzeln {rot}"
+            );
+            let (_d2, w2, brett2) = offene_uebung();
+            assert_eq!(
+                pruefe_kette(&brett2, &w2, &[rot, r"$= 8\,\mathrm{m}$"])["pruef_siegel"]["status"],
+                "geprueft_falsch",
+                "kette {rot}"
+            );
+        }
+    }
 }

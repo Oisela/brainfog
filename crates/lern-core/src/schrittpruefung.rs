@@ -610,8 +610,13 @@ fn pruefe_schritt_dimension(
         Schritt::Gleichung(l, r) => {
             let dl = dimension_ausdruck(l, kontext, sys)?;
             let dr = dimension_ausdruck(r, kontext, sys)?;
-            if kontext.is_none() && !(ist_einheiten_groesse(l) && ist_einheiten_groesse(r)) {
-                return Ok(());
+            if kontext.is_none() {
+                let links_var = freie_variablen(l, kontext)
+                    .iter()
+                    .any(|n| n.chars().count() == 1);
+                if links_var || !(ist_einheiten_groesse(l) && ist_einheiten_groesse(r)) {
+                    return Ok(());
+                }
             }
             match (dl, dr) {
                 (Some(a), Some(b)) if !a.aequivalent_in(b, sys) => Err(format!("{a} ≠ {b}")),
@@ -1674,6 +1679,25 @@ impl<'a> Parser<'a> {
         let erg = match self.next().cloned() {
             Some(Token::Zahl(v, info)) => Expr::Zahl(v, info),
             Some(Token::Name(name)) if ist_funktion(&name) => {
+                let exp = if matches!(self.peek(), Some(Token::Hoch)) {
+                    self.next();
+                    let e = self.parse_unary()?;
+                    if !matches!(
+                        eval_konstant(&e),
+                        Some(v) if v.is_finite() && v >= 1.0 && v.fract() == 0.0
+                    ) {
+                        self.raus();
+                        return Err(ParseFehler::Unentscheidbar(format!(
+                            "Exponent an `{name}` gehört nicht zu Stufe 1."
+                        )));
+                    }
+                    if matches!(self.peek(), Some(Token::Mal)) {
+                        self.next();
+                    }
+                    Some(e)
+                } else {
+                    None
+                };
                 let arg = if matches!(self.peek(), Some(Token::Auf)) {
                     self.next();
                     let inner = self.parse_add()?;
@@ -1685,7 +1709,11 @@ impl<'a> Parser<'a> {
                 } else {
                     self.parse_pow()?
                 };
-                Expr::Aufruf(name, Box::new(arg))
+                let aufruf = Expr::Aufruf(name, Box::new(arg));
+                match exp {
+                    Some(e) => Expr::Pow(Box::new(aufruf), Box::new(e)),
+                    None => aufruf,
+                }
             }
             Some(Token::Name(name)) => Expr::Var(name),
             Some(Token::Auf) => {
@@ -3399,6 +3427,153 @@ mod tests {
                 ist_umformung_von(r"y = 3 x", r"x = 0.5 y", true, ctx),
                 "y = 3 x -> x = 0.5 y (ctx={:?}) must remain flagged",
                 ctx.is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn function_powers_parse_and_negative_exponents_are_undecidable() {
+        let si = MatheKontext::standard_si();
+        // Without context: `x` is a free variable; `\sin^2 x` etc. all succeed.
+        for formel in [
+            r"\sin^2 x + \cos^2 x = 1",
+            r"\sin^2(x) + \cos^2(x) = 1",
+            r"\sin^{2} x + \cos^{2} x = 1",
+            r"\sin^{2}(x) + \cos^{2}(x) = 1",
+            r"\sin^2 \alpha = 1 - \cos^2 \alpha",
+            r"I = I_0 \cos^2 \theta",
+            r"I = I_0 \cos^{2} \theta",
+        ] {
+            assert_eq!(
+                pruefe_kette(&[formel], None),
+                PruefUrteil::Korrekt,
+                "{formel}"
+            );
+        }
+        // In `standard_si`, `x` is position (`m`), so `sin(x)` is a genuine dimension error.
+        assert!(matches!(
+            pruefe_kette(&[r"\sin^2 x + \cos^2 x = 1"], Some(&si)),
+            PruefUrteil::Fehler(SchrittBefund {
+                fehlerklasse: Fehlerklasse::Einheit,
+                ..
+            })
+        ));
+        for ctx in [None, Some(&si)] {
+            for formel in [
+                r"\sin^2 \theta + \cos^2 \theta = 1",
+                r"\sin^2(\theta) + \cos^2(\theta) = 1",
+                r"\sin^{2} \theta + \cos^{2} \theta = 1",
+                r"\sin^{2}(\theta) + \cos^{2}(\theta) = 1",
+                r"\sin^2 \alpha = 1 - \cos^2 \alpha",
+                r"I = I_0 \cos^2 \theta",
+                r"I = I_0 \cos^{2} \theta",
+            ] {
+                assert_eq!(
+                    pruefe_kette(&[formel], ctx),
+                    PruefUrteil::Korrekt,
+                    "{formel} (ctx={:?})",
+                    ctx.is_some()
+                );
+            }
+            for kette in [
+                &[r"\sin^2 \theta + \cos^2 \theta", r"1"][..],
+                &[r"\sin^2(\theta) + \cos^2(\theta)", r"1"][..],
+                &[r"\sin^{2}(\theta) + \cos^{2}(\theta)", r"1"][..],
+                &[r"\sin^2 \alpha", r"1 - \cos^2 \alpha"][..],
+                &[r"I = I_0 \cos^2 \theta", r"\cos^2 \theta = \frac{I}{I_0}"][..],
+                &[
+                    r"I = I_0 \cos^{2} \theta",
+                    r"\cos^{2} \theta = \frac{I}{I_0}",
+                ][..],
+            ] {
+                assert_eq!(
+                    pruefe_kette(kette, ctx),
+                    PruefUrteil::Korrekt,
+                    "{kette:?} (ctx={:?})",
+                    ctx.is_some()
+                );
+            }
+            // Residual comparison of two identities (0 ± eps) stays non-failing (Unentscheidbar/Korrekt).
+            for kette in [
+                &[
+                    r"\sin^2 \theta + \cos^2 \theta = 1",
+                    r"\sin^2 \theta = 1 - \cos^2 \theta",
+                ][..],
+                &[
+                    r"\sin^2(\theta) + \cos^2(\theta) = 1",
+                    r"\sin^{2}(\theta) = 1 - \cos^{2}(\theta)",
+                ][..],
+                &[
+                    r"\sin^2 \alpha = 1 - \cos^2 \alpha",
+                    r"\sin^2 \alpha + \cos^2 \alpha = 1",
+                ][..],
+            ] {
+                assert!(
+                    !matches!(pruefe_kette(kette, ctx), PruefUrteil::Fehler(_)),
+                    "{kette:?} (ctx={:?}) must not be Fehler",
+                    ctx.is_some()
+                );
+            }
+            for inv in [
+                r"\sin^{-1}(0.5) = 30",
+                r"\sin^-1(0.5) = 30",
+                r"\cos^{-1}(0.5) = 60",
+            ] {
+                assert!(
+                    matches!(
+                        pruefe_kette(&[inv], ctx),
+                        PruefUrteil::Unentscheidbar { .. }
+                    ),
+                    "{inv} (ctx={:?}) must be Unentscheidbar",
+                    ctx.is_some()
+                );
+            }
+            assert!(matches!(
+                pruefe_kette(&[r"\sin^{-1}(0.5) = 30", r"= 30"], ctx),
+                PruefUrteil::Unentscheidbar { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn bare_variable_with_coefficient_vs_unit_without_context() {
+        for formel in [
+            r"2 t = 6\,\mathrm{s}",
+            r"5 m = 10\,\mathrm{kg}",
+            r"\frac{m}{2} = 3\,\mathrm{kg}",
+            r"m \cdot 9.81\,\mathrm{m/s^2} = 20\,\mathrm{N}",
+            r"2 A = 8\,\mathrm{m^2}",
+            r"s = 5 t",
+            r"2 s = 10 t",
+        ] {
+            assert_eq!(
+                pruefe_kette(&[formel], None),
+                PruefUrteil::Korrekt,
+                "{formel}"
+            );
+        }
+        for kette in [
+            &[r"2 t = 6\,\mathrm{s}", r"t = 3\,\mathrm{s}"][..],
+            &[r"5 m = 10\,\mathrm{kg}", r"m = 2\,\mathrm{kg}"][..],
+            &[r"\frac{m}{2} = 3\,\mathrm{kg}", r"m = 6\,\mathrm{kg}"][..],
+            &[r"2 A = 8\,\mathrm{m^2}", r"A = 4\,\mathrm{m^2}"][..],
+            &[r"s = 5 t", r"2 s = 10 t"][..],
+        ] {
+            assert_eq!(pruefe_kette(kette, None), PruefUrteil::Korrekt, "{kette:?}");
+        }
+        for falsch in [
+            r"5\,\mathrm{m} + 3\,\mathrm{s} = 8\,\mathrm{m}",
+            r"2\,\mathrm{kg} = 6\,\mathrm{s}",
+        ] {
+            assert!(
+                matches!(
+                    pruefe_kette(&[falsch], None),
+                    PruefUrteil::Fehler(SchrittBefund {
+                        fehlerklasse: Fehlerklasse::Einheit,
+                        ..
+                    })
+                ),
+                "{falsch} must remain Einheit error"
             );
         }
     }
