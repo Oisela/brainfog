@@ -2615,4 +2615,109 @@ mod tests {
             "kette 2 + 3 = 6: {kette}"
         );
     }
+
+    #[test]
+    fn fortsetzung_mit_fuehrendem_gleich_im_loesungsblatt_ist_ungeprueft() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use serde_json::json as j;
+
+        let wu = Wunsch::default();
+
+        // Fall 1: E = m g h, dann Satz „Werte einsetzen:“, dann = 2 \cdot 9.81 \cdot 3.
+        let (_d, w, brett) = offene_uebung();
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "$E = m g h$"}), &wu)
+            .unwrap();
+        w.loesungsblatt_schreiben(
+            &j!({
+                "brett": brett,
+                "sprache": "de",
+                "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Energie"},
+                "zeile": {"art": "formel", "formel": "$E = m g h$", "herkunft": "angesagt"}
+            }),
+            &wu,
+        )
+        .unwrap();
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "Werte einsetzen:"}), &wu)
+            .unwrap();
+        w.loesungsblatt_schreiben(
+            &j!({
+                "brett": brett,
+                "zeile": {"art": "satz", "text": "Werte einsetzen:", "herkunft": "angesagt"}
+            }),
+            &wu,
+        )
+        .unwrap();
+        w.zeile_angesagt(
+            &j!({"brett": brett, "satz": r"$= 2 \cdot 9.81 \cdot 3$"}),
+            &wu,
+        )
+        .unwrap();
+        let out = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {
+                        "art": "formel",
+                        "formel": r"$= 2 \cdot 9.81 \cdot 3$",
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(out["pruef_siegel"]["status"], "ungeprueft", "{out}");
+        assert!(out["warnung"].is_null(), "{out}");
+        let lb = lern_core::bretter::uebung::blatt::zum_brett(&w.vault, &brett)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            lb.abschnitte[0].zeilen[2].pruef_siegel,
+            Some(PruefSiegel::Ungeprueft { .. })
+        ));
+
+        // Fall 2: E = m g h, dann kette ["$= 2 \\cdot 9.81 \\cdot 3$", "$= 58.86$"].
+        let (_d2, w2, brett2) = offene_uebung();
+        w2.zeile_angesagt(&j!({"brett": brett2, "satz": "$E = m g h$"}), &wu)
+            .unwrap();
+        w2.loesungsblatt_schreiben(
+            &j!({
+                "brett": brett2,
+                "sprache": "de",
+                "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Energie"},
+                "zeile": {"art": "formel", "formel": "$E = m g h$", "herkunft": "angesagt"}
+            }),
+            &wu,
+        )
+        .unwrap();
+        w2.zeile_angesagt(
+            &j!({"brett": brett2, "satz": r"$= 2 \cdot 9.81 \cdot 3$, $= 58.86$"}),
+            &wu,
+        )
+        .unwrap();
+        let out2 = json(
+            &w2.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett2,
+                    "zeile": {
+                        "art": "kette",
+                        "formeln": [r"$= 2 \cdot 9.81 \cdot 3$", r"$= 58.86$"],
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(out2["pruef_siegel"]["status"], "ungeprueft", "{out2}");
+        assert!(out2["warnung"].is_null(), "{out2}");
+        let lb2 = lern_core::bretter::uebung::blatt::zum_brett(&w2.vault, &brett2)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            lb2.abschnitte[0].zeilen[1].pruef_siegel,
+            Some(PruefSiegel::Ungeprueft { .. })
+        ));
+    }
 }

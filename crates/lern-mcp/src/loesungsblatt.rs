@@ -431,7 +431,7 @@ fn pruefe_fassung(
                 );
             }
             if let s @ PruefSiegel::GeprueftFalsch { .. } =
-                pruefe_rechenschritt_pflicht(&[formeln[0].as_str()], kontext)
+                pruefe_formel_gegen_vorher(&formeln[0], None, kontext)
             {
                 return s;
             }
@@ -497,7 +497,15 @@ fn pruefe_formel_gegen_vorher(
                 }
             }
         }
-        None => pruefe_rechenschritt_pflicht(&[formel], kontext),
+        None => {
+            let f_sauber = entpacke_einzel_dollar_formel(formel).unwrap_or(formel);
+            if f_sauber.trim_start().starts_with('=') {
+                return PruefSiegel::Ungeprueft {
+                    grund: "Fortsetzungszeile ohne unmittelbare Vorzeile; nicht geprüft.".into(),
+                };
+            }
+            pruefe_rechenschritt_pflicht(&[formel], kontext)
+        }
     }
 }
 
