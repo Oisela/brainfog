@@ -13,6 +13,7 @@ import { VaultContext } from "../vault";
 import { abschlussBus } from "./abschlussBus";
 import { Chronik } from "./Chronik";
 import { Gehirn } from "./Gehirn";
+import { orteVon } from "./sternbild-lage";
 import { ansicht, FACH1, FACH2, knoten } from "./testdaten";
 
 const daten = vi.hoisted(() => ({
@@ -21,6 +22,11 @@ const daten = vi.hoisted(() => ({
   chronik: [] as ChronikEintrag[],
 }));
 
+vi.mock("../eingang/api", () => ({ tauriEingangApi: { stand: vi.fn(async () => ({ vorschlaege: [] })) } }));
+vi.mock("../tutor/frei/steuerung", async (original) => {
+  const echt = await original<typeof import("../tutor/frei/steuerung")>();
+  return { ...echt, freiSteuerung: { ...echt.freiSteuerung, lade: async () => {} } };
+});
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   gehirnAnsicht: vi.fn(async () => daten.aktuell),
@@ -625,11 +631,11 @@ describe("Gehirn", () => {
     expect(ziel.textContent).not.toContain("Gehirn wird geladen");
   });
 
-  it("opens on 3D-Gehirn by default with tabs 3D-Gehirn | Liste | Was ist passiert and migrates legacy wolke", async () => {
+  it("opens on 3D-Gehirn by default with tabs 3D-Gehirn | Liste | Was ist passiert | Sternbild and migrates legacy wolke", async () => {
     localStorage.removeItem("lern.gehirn.reiter");
     await zeige();
     const tabs = [...ziel.querySelectorAll('[role="tab"]')].map((el) => el.textContent);
-    expect(tabs.slice(0, 3)).toEqual(["3D-Gehirn", "Liste", "Was ist passiert"]);
+    expect(tabs.slice(0, 4)).toEqual(["3D-Gehirn", "Liste", "Was ist passiert", "Sternbild"]);
     expect(ziel.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("3D-Gehirn");
     expect(qs('[data-testid="gehirn-3d-canvas"]')).not.toBeNull();
     expect(qs('[data-testid="cortex-werkstatt"]')).toBeNull();
@@ -714,5 +720,156 @@ describe("Gehirn", () => {
     expect(qs('[data-testid="gehirn-leer"]')).toBeNull();
     expect(qs('[data-testid="gehirn-3d-canvas"]')).not.toBeNull();
     expect(ziel.textContent).toContain("Erste echte Lektion");
+  });
+
+  describe("tab Sternbild", () => {
+    const himmel = () => qs<HTMLElement>('[data-testid="sternbild-flaeche"]')!;
+    const tafel = () => qs<HTMLElement>('[data-testid="sternbild-tafel"]');
+    const sterne = () => [...ziel.querySelectorAll("canvas [data-knoten]")].map((k) => k.getAttribute("data-knoten")).sort();
+    const stern = (id: string) => qs(`canvas [data-knoten="${id}"]`)!;
+    const themaStern = (id: string) => qs(`canvas [data-thema-stern="${id}"]`)!;
+    const reiter = () => qs<HTMLElement>('[role="tab"][aria-selected="true"]')!;
+
+    beforeEach(() => {
+      orteVon("v").clear();
+      localStorage.setItem("lern.gehirn.reiter", "sternbild");
+      daten.aktuell = { ...graph(), knoten: [...graph().knoten, knoten("u", { titel: "Übung", art: "aufgabe", wissen: false })] };
+    });
+
+    it("opens from the tab bar with search and filter, remembers itself and loads nothing again", async () => {
+      localStorage.setItem("lern.gehirn.reiter", "liste");
+      await zeige();
+      await klicke(knopf("Sternbild"));
+      expect(localStorage.getItem("lern.gehirn.reiter")).toBe("sternbild");
+      expect(reiter().textContent).toBe("Sternbild");
+      expect(sterne()).toEqual(["a", "b", "c", "d"]);
+      expect(themaStern("T12")).not.toBeNull();
+      expect(qs('[data-testid="sternbild-suche"]')).not.toBeNull();
+      expect(qs('[data-testid="sternbild-status-offen"]')).not.toBeNull();
+      expect(gehirnAnsicht).toHaveBeenCalledTimes(1);
+      act(() => root.unmount());
+      root = createRoot(ziel);
+      await zeige();
+      expect(reiter().textContent).toBe("Sternbild");
+    });
+
+    it("falls back to 3D-Gehirn for a remembered tab nobody knows", async () => {
+      localStorage.setItem("lern.gehirn.reiter", "galaxie");
+      await zeige();
+      expect(reiter().textContent).toBe("3D-Gehirn");
+    });
+
+    it("follows the filter for subject and topic", async () => {
+      await zeige();
+      await klicke(themaStern("T12"));
+      expect(tafel()).not.toBeNull();
+      await klicke(knopf("Ana"));
+      expect(sterne()).toEqual(["d"]);
+      expect(tafel()).toBeNull();
+      expect(await taste("Escape", {}, himmel())).toBe(false);
+    });
+
+    it("leads from a star to the same places as the other tabs", async () => {
+      await zeige();
+      await klicke(stern("b"));
+      expect(tafel()!.querySelector("h2")?.textContent).toBe("Basis");
+      expect(details()).toBeNull();
+      await klicke(knopf("Alle Details"));
+      expect(tafel()).toBeNull();
+      await klicke(knopf("Die Basis", details()!));
+      expect(gehirnSchrittOeffnen).toHaveBeenCalledWith("L1", "s-basis", expect.any(Number));
+      expect(nav.geheZu).toHaveBeenCalledWith("lernen");
+      expect(await taste("Escape", {}, details()!)).toBe(true);
+      expect(details()).toBeNull();
+      expect(document.activeElement).toBe(himmel());
+    });
+
+    it("shows a linked statement the filter hides instead of closing the panel", async () => {
+      daten.aktuell = {
+        ...graph(),
+        kanten: [{ von: "a", nach: "d", art: "folgt", staerke: 0.3, gemeinsam: 1, seit: null, zuletzt: null, frische: "ruhig" }],
+      };
+      localStorage.setItem("lern.gehirn.fach", "F1");
+      await zeige();
+      await klicke(stern("a"));
+      await klicke(knopf("Verwechslung", tafel()!));
+      expect(tafel()!.querySelector("h2")?.textContent).toBe("Verwechslung");
+      expect(sterne()).toContain("d");
+    });
+
+    it("opens a node named by a link with all its details", async () => {
+      nav = { ...nav, knotenZiel: "b" };
+      await zeige();
+      expect(reiter().textContent).toBe("Sternbild");
+      expect(details()?.textContent).toContain("Basis");
+      expect(tafel()).toBeNull();
+    });
+
+    it("takes no selection along that the next tab cannot show", async () => {
+      await zeige();
+      await klicke(themaStern("T12"));
+      await klicke(knopf("Liste"));
+      expect(await taste("Escape")).toBe(false);
+      await klickeKnoten("u");
+      expect(details()).not.toBeNull();
+      await klicke(knopf("Sternbild"));
+      expect(details()).toBeNull();
+      expect(tafel()).toBeNull();
+      await klicke(stern("a"));
+      await klicke(knopf("Liste"));
+      expect(details()!.querySelector("h2")?.textContent).toBe("Gitter");
+    });
+
+    it("keeps the arrows of the tab bar and those of the sky apart", async () => {
+      localStorage.setItem("lern.gehirn.reiter", "zuletzt");
+      await zeige();
+      expect([...ziel.querySelectorAll('[role="tab"]')].map((t) => t.getAttribute("tabindex"))).toEqual(["-1", "-1", "0", "-1"]);
+      reiter().focus();
+      expect(await taste("ArrowRight", {}, reiter())).toBe(true);
+      expect(reiter().textContent).toBe("Sternbild");
+      // The sky takes the focus when it opens; whoever walks the tabs stays on them.
+      expect(document.activeElement).toBe(reiter());
+      expect(tafel()).toBeNull();
+      await taste("ArrowRight", {}, reiter());
+      expect(reiter().textContent).toBe("Sternbild");
+
+      expect(await taste("ArrowRight", {}, himmel())).toBe(true);
+      expect(tafel()).not.toBeNull();
+      expect(reiter().textContent).toBe("Sternbild");
+
+      reiter().focus();
+      await taste("ArrowLeft", {}, reiter());
+      await taste("ArrowLeft", {}, reiter());
+      expect(reiter().textContent).toBe("Liste");
+      expect(document.activeElement).toBe(reiter());
+      await klicke(knopf("Sternbild"));
+      expect(document.activeElement).toBe(himmel());
+    });
+
+    it("leaves the arrows to the topic choice in the panel", async () => {
+      daten.aktuell = {
+        ...graph(),
+        eintraege: [{ plan: "P1", titel: "Blatt 5", datum: "2026-11-24", fach: "F1", thema: "T12", quellen: [] }],
+      };
+      await zeige();
+      await klicke(themaStern("T12"));
+      const wahl = tafel()!.querySelector("select")!;
+      expect(await taste("ArrowDown", {}, wahl)).toBe(false);
+      expect(tafel()!.contains(wahl)).toBe(true);
+      expect(await taste("Escape", {}, wahl)).toBe(true);
+      expect(tafel()).toBeNull();
+    });
+
+    it("stays calm without statements, in an empty vault and in one with entries only", async () => {
+      daten.aktuell = ansicht([], []);
+      await zeige();
+      expect(qs('[data-testid="gehirn-leer"]')).not.toBeNull();
+      await act(async () => {
+        abschlussBus.melde({ brettId: "B1", titel: "Lektion", cortex: null, art: "lektion", zusammenfassung: "" });
+      });
+      await warte();
+      expect(reiter().textContent).toBe("Sternbild");
+      expect(qs('[data-testid="sternbild-leer"]')).not.toBeNull();
+    });
   });
 });

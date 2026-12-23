@@ -433,9 +433,24 @@
   overflow: hidden;
   background: radial-gradient(ellipse at 50% 40%, #16203a, #0b0f1a 75%);
   border-radius: 0;
+  container-type: inline-size;
 }
 .gehirn-himmel .sternbild-tafel {
   max-height: calc(100% - 2 * var(--s3) - var(--gehirn-unten, 0px));
+}
+/* Beside an open tutor the sky is narrow while the window is not: same layout as in sternbild.css
+   for a narrow window, the panel below and the search over the full width. */
+@container (max-width: 640px) {
+  .gehirn-himmel .sternbild-kopf {
+    max-width: calc(100% - 2 * var(--s3));
+  }
+  .gehirn-himmel .sternbild-tafel {
+    top: auto;
+    bottom: calc(var(--gehirn-unten, 0px) + var(--s3));
+    left: var(--s3);
+    width: auto;
+    max-height: 56%;
+  }
 }
 /* Flat Brainfog card (DESIGN.md #6): --sheet, hairline border, --r-md, no shadow. */
 .gehirn-details {
