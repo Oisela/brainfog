@@ -45,7 +45,7 @@ pub fn pruefe_rechenschritt_pflicht(
         }
         PruefUrteil::Fehler(befund) => {
             if befund.fehlerklasse == Fehlerklasse::Syntax
-                && refs.get(befund.schritt_index).is_some_and(|s| ist_prosa(s))
+                && !(schritte.len() == 1 && refs[0].starts_with('='))
             {
                 return PruefSiegel::Ungeprueft {
                     grund: "Text enthält keine vollständig prüfbare Formel.".into(),
@@ -2477,5 +2477,142 @@ mod tests {
                 "kette {rot}"
             );
         }
+    }
+
+    #[test]
+    fn syntax_befunde_werden_ungeprueft_ausser_einzelzeile_mit_fuehrendem_gleich() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use serde_json::json as j;
+
+        let wu = Wunsch::default();
+        let pruefe_einzeln = |brett: &str, w: &crate::Werkzeuge, zeilen: &[&str]| {
+            let mut status = Vec::new();
+            for (i, z) in zeilen.iter().enumerate() {
+                w.zeile_angesagt(&j!({"brett": brett, "satz": z}), &wu)
+                    .unwrap();
+                let mut req = j!({
+                    "brett": brett,
+                    "zeile": {"art": "formel", "formel": z, "herkunft": "angesagt"}
+                });
+                if i == 0 {
+                    req["sprache"] = j!("de");
+                    req["abschnitt"] =
+                        j!({"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Syntax"});
+                }
+                status.push(json(&w.loesungsblatt_schreiben(&req, &wu).unwrap()));
+            }
+            status
+        };
+        let pruefe_kette = |brett: &str, w: &crate::Werkzeuge, formeln: &[&str]| {
+            w.zeile_angesagt(&j!({"brett": brett, "satz": formeln.join(", ")}), &wu)
+                .unwrap();
+            json(
+                &w.loesungsblatt_schreiben(
+                    &j!({
+                        "brett": brett,
+                        "sprache": "de",
+                        "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Kette"},
+                        "zeile": {"art": "kette", "formeln": formeln, "herkunft": "angesagt"}
+                    }),
+                    &wu,
+                )
+                .unwrap(),
+            )
+        };
+
+        for formel in [
+            r"$F = m a = 6$",
+            r"$v = \frac{s}{t} = 5$",
+            r"$p = m v = 2 \cdot 3 = 6$",
+            r"$E = \frac12 m v^2$",
+            r"$c = \sqrt2 a$",
+            r"$E = \tfrac12 m v^2$",
+            r"$c = \sqrt x$",
+            r"$x := 3$",
+        ] {
+            let direkt = pruefe_rechenschritt_pflicht(&[formel], None);
+            assert!(
+                matches!(direkt, PruefSiegel::Ungeprueft { .. }),
+                "direkt {formel}: {direkt:?}"
+            );
+            let (_d, w, brett) = offene_uebung();
+            let einzeln = pruefe_einzeln(&brett, &w, &[formel]);
+            assert_eq!(
+                einzeln[0]["pruef_siegel"]["status"], "ungeprueft",
+                "einzeln {formel}: {einzeln:?}"
+            );
+            let (_d2, w2, brett2) = offene_uebung();
+            let kette = pruefe_kette(&brett2, &w2, &[formel, formel]);
+            assert_eq!(
+                kette["pruef_siegel"]["status"], "ungeprueft",
+                "kette {formel}: {kette}"
+            );
+        }
+
+        for (vor, nach) in [
+            (r"$\sin 2\alpha$", r"$= 2 \sin\alpha \cos\alpha$"),
+            (r"$m g h$", r"$= m h g$"),
+        ] {
+            let direkt = pruefe_rechenschritt_pflicht(&[vor, nach], None);
+            assert!(
+                matches!(direkt, PruefSiegel::Ungeprueft { .. }),
+                "direkt {vor} -> {nach}: {direkt:?}"
+            );
+            let (_d, w, brett) = offene_uebung();
+            let einzeln = pruefe_einzeln(&brett, &w, &[vor, nach]);
+            assert_eq!(
+                einzeln[0]["pruef_siegel"]["status"], "ungeprueft",
+                "einzeln[0] {vor} -> {nach}: {einzeln:?}"
+            );
+            assert_eq!(
+                einzeln[1]["pruef_siegel"]["status"], "ungeprueft",
+                "einzeln[1] {vor} -> {nach}: {einzeln:?}"
+            );
+            let (_d2, w2, brett2) = offene_uebung();
+            let kette = pruefe_kette(&brett2, &w2, &[vor, nach]);
+            assert_eq!(
+                kette["pruef_siegel"]["status"], "ungeprueft",
+                "kette {vor} -> {nach}: {kette}"
+            );
+        }
+
+        for (vor, nach) in [(r"$2x = 6$", r"$x = 5$"), (r"$y = 3x$", r"$y = -3x$")] {
+            let direkt = pruefe_rechenschritt_pflicht(&[vor, nach], None);
+            assert!(
+                matches!(direkt, PruefSiegel::GeprueftFalsch { .. }),
+                "direkt {vor} -> {nach}: {direkt:?}"
+            );
+            let (_d, w, brett) = offene_uebung();
+            let einzeln = pruefe_einzeln(&brett, &w, &[vor, nach]);
+            assert_eq!(
+                einzeln[1]["pruef_siegel"]["status"], "geprueft_falsch",
+                "einzeln {vor} -> {nach}: {einzeln:?}"
+            );
+            let (_d2, w2, brett2) = offene_uebung();
+            let kette = pruefe_kette(&brett2, &w2, &[vor, nach]);
+            assert_eq!(
+                kette["pruef_siegel"]["status"], "geprueft_falsch",
+                "kette {vor} -> {nach}: {kette}"
+            );
+        }
+
+        let direkt = pruefe_rechenschritt_pflicht(&[r"$2 + 3 = 6$"], None);
+        assert!(
+            matches!(direkt, PruefSiegel::GeprueftFalsch { .. }),
+            "direkt 2 + 3 = 6: {direkt:?}"
+        );
+        let (_d, w, brett) = offene_uebung();
+        let einzeln = pruefe_einzeln(&brett, &w, &[r"$2 + 3 = 6$"]);
+        assert_eq!(
+            einzeln[0]["pruef_siegel"]["status"], "geprueft_falsch",
+            "einzeln 2 + 3 = 6: {einzeln:?}"
+        );
+        let (_d2, w2, brett2) = offene_uebung();
+        let kette = pruefe_kette(&brett2, &w2, &[r"$2 + 3 = 6$", r"$= 6$"]);
+        assert_eq!(
+            kette["pruef_siegel"]["status"], "geprueft_falsch",
+            "kette 2 + 3 = 6: {kette}"
+        );
     }
 }
