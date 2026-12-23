@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { linkOeffnen } from "../link/oeffnen";
 import { detectPlatform } from "./release";
+import { neustartErwarten, useNeustart } from "./neustart";
 import {
   backupWiederherstellen,
   backupsListe,
@@ -51,6 +52,7 @@ export default function UpdateBereich({
 
 function VorigeVersion({ bericht }: { bericht: StartBericht | null }) {
   const releases = useReleases();
+  const neustart = useNeustart();
   const [frage, setFrage] = useState(false);
   const [laeuft, setLaeuft] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -93,8 +95,10 @@ function VorigeVersion({ bericht }: { bericht: StartBericht | null }) {
       if (!lebtRef.current) return;
       setLaeuft(`Installiere v${vorige.version} …`);
       try {
-        // Signed like a normal update; on success the app restarts and this never returns.
+        // Signed like a normal update; on success the shell restarts the app right after this returns.
         await invoke("zurueck_zu", { version: vorige.version });
+        neustartErwarten();
+        if (lebtRef.current) setFrage(false);
       } catch (e) {
         if (!lebtRef.current) return;
         const text = String(e);
@@ -133,7 +137,7 @@ function VorigeVersion({ bericht }: { bericht: StartBericht | null }) {
             setFehler(null);
             setFrage(true);
           }}
-          disabled={!url}
+          disabled={!url || neustart !== null}
         >
           Vorige Version wiederherstellen …
         </button>
