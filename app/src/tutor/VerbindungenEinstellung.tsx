@@ -37,7 +37,7 @@ import {
 } from "./verbindungen";
 
 const STANDARD_HILFE =
-  "Korrektur, KI-Probeprüfung, Blatt-Lesen und das Tutor-Panel in der Lektion nutzen immer den Schlüssel dieser Verbindung.";
+  "Korrektur, KI-Probeprüfung, Blatt-Lesen und das Tutor-Panel in der Lektion nutzen diese Verbindung (z. B. deinen OpenRouter-Schlüssel oder die Standard-API-Verbindung).";
 
 /** "Opus 5.5" for "claude-opus-5-5"; an id this build does not know stays as it is. */
 function modellName(art: ArtWahl | null, id: string): string {
@@ -125,7 +125,7 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
     );
   }
   const { daten, arten } = stand;
-  const standard = standardVerbindung(daten);
+  const standard = standardVerbindung(daten, stand.schluessel_da);
 
   async function speichereOderFehler(neu: Verbindungen, wo: string): Promise<string | null> {
     try {
@@ -230,7 +230,17 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
           fehler={neuFehler}
           onFehlerWeg={() => setNeuFehler(null)}
           onAnlegen={async (v, key) => {
-            const fehler = await speichereOderFehler({ ...daten, verbindungen: [...daten.verbindungen, v] }, "v-liste");
+            const freiId = daten.tutoren.frei;
+            const freiFehlt =
+              !freiId ||
+              (Boolean(key?.trim()) &&
+                v.art === "openrouter" &&
+                stand.schluessel_da[freiId] === false);
+            const tutoren = freiFehlt ? { ...daten.tutoren, frei: v.id } : daten.tutoren;
+            const fehler = await speichereOderFehler(
+              { ...daten, verbindungen: [...daten.verbindungen, v], tutoren },
+              "v-liste",
+            );
             if (fehler) {
               setNeuFehler(fehler);
               return false;
@@ -359,13 +369,14 @@ function ModellWahl({
 
   if (art.art === "openrouter") {
     const listeId = `${id}-vorschlaege`;
+    const aktuell = (sofort ? wert : eingabe).trim();
     const uebernehmen = () => {
       const m = eingabe.trim();
       if (m && m !== wert) onWahl(m);
       else setEingabe(wert);
     };
     return (
-      <>
+      <div className="or-modell-feld">
         <input
           id={id}
           type="text"
@@ -387,7 +398,25 @@ function ModellWahl({
             <option key={m.id} value={m.id} label={`${m.name} (${m.hinweis})`} />
           ))}
         </datalist>
-      </>
+        {art.modelle.length > 0 && (
+          <div className="or-presets" role="group" aria-label="OpenRouter-Vorlagen">
+            {art.modelle.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                className="or-preset"
+                aria-pressed={aktuell === m.id}
+                onClick={() => {
+                  setEingabe(m.id);
+                  onWahl(m.id);
+                }}
+              >
+                {m.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     );
   }
 

@@ -13,7 +13,7 @@ use lern_core::ki::{self, AppletEintrag, Budgetstand, Prompt, TutorKern};
 use lern_core::{Id, Vault};
 use serde::Serialize;
 
-use crate::{tutor_zug, Austausch, Transport, TutorFehler};
+use crate::{tutor_zug, Austausch, TutorFehler};
 
 /// Exchanges sent along with a question. Older ones drop out, so a long
 /// lesson does not make every turn more expensive.
@@ -146,9 +146,9 @@ impl TutorPanel {
 
     /// One turn. A second turn while one runs is refused instead of queued:
     /// the budget check is not atomic, and the panel waits for its answer anyway.
-    pub async fn zug<T: Transport, K: TutorKern>(
+    pub async fn zug<A: crate::Anbieter, K: TutorKern>(
         &self,
-        transport: &T,
+        anbieter: &A,
         vault: &Vault,
         kern: &mut K,
         prompt: &Prompt,
@@ -167,7 +167,7 @@ impl TutorPanel {
             }
             v.eintraege.clone()
         };
-        let a = tutor_zug(transport, vault, kern, prompt, &bisher, frage, text).await?;
+        let a = tutor_zug(anbieter, vault, kern, prompt, &bisher, frage, text).await?;
         {
             let mut v = self.verlauf.lock().unwrap_or_else(|e| e.into_inner());
             // Another lesson may have started meanwhile; its history stays clean.

@@ -13,24 +13,31 @@ pub const OPENAI_URL: &str = "https://api.openai.com";
 pub const OPENAI_MODELL: &str = "gpt-6.1-sol";
 pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
 pub const OPENROUTER_MODELL: &str = "anthropic/claude-sonnet-4";
+pub const OPENROUTER_SCHNELL_MODELL: &str = "google/gemini-2.5-flash";
 pub const OPENROUTER_REFERER: &str = "https://github.com/Oisela/brainfog";
 pub const OPENROUTER_TITLE: &str = "Brainfog";
 
 /// OpenRouter starter presets offered alongside free model ID entry.
+/// `[0]` is the curated default for `normal`, `[1]` for `schnell` (1-Key all-in-one setup).
 pub const OPENROUTER_MODELLE: &[Modellwahl] = &[
     Modellwahl {
         id: OPENROUTER_MODELL,
-        name: "Claude Sonnet 4 (OpenRouter)",
-        hinweis: "Stark, Vorschlag",
+        name: "Claude Sonnet 4 (normal)",
+        hinweis: "Stark, Standard (Empfehlung)",
+    },
+    Modellwahl {
+        id: OPENROUTER_SCHNELL_MODELL,
+        name: "Gemini 2.5 Flash (schnell)",
+        hinweis: "Schnell und günstig",
     },
     Modellwahl {
         id: "google/gemini-2.5-pro",
-        name: "Gemini 2.5 Pro (OpenRouter)",
+        name: "Gemini 2.5 Pro",
         hinweis: "Stark bei Herleitungen",
     },
     Modellwahl {
         id: "openai/gpt-4o",
-        name: "GPT-4o (OpenRouter)",
+        name: "GPT-4o",
         hinweis: "Vielseitig, schnell",
     },
 ];
@@ -212,6 +219,11 @@ impl OpenAi {
     /// Whether the key works, for "Verbindung testen": costs no tokens.
     /// OpenRouter's `/models` catalog is public, so OpenRouter checks `/key` instead.
     pub async fn pruefen(&self) -> Result<(), HttpFehler> {
+        if self.openrouter
+            && !lern_core::verbindungen::openrouter_modell_gueltig(&self.konfig.modell)
+        {
+            return Err(HttpFehler::ModellUnbekannt);
+        }
         let url = if self.openrouter {
             self.endpunkt("key")
         } else {
@@ -226,7 +238,21 @@ impl OpenAi {
             .send()
             .await
             .map_err(netzfehler)?;
-        nur_ok(antwort).await.map(drop)
+        let antwort = nur_ok(antwort).await?;
+        if self.openrouter {
+            let text = antwort.text().await.unwrap_or_default();
+            if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                let limit_gesetzt = !v["data"]["limit"].is_null();
+                if limit_gesetzt
+                    && v["data"]["limit_remaining"]
+                        .as_f64()
+                        .is_some_and(|rest| rest <= 0.0)
+                {
+                    return Err(HttpFehler::Guthaben);
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn senden_mit_aufwand(
@@ -1062,14 +1088,195 @@ mod tests {
         assert_eq!(konfig.basis_url, OPENROUTER_URL);
         assert_eq!(konfig.modell, "anthropic/claude-sonnet-4");
         assert!(!konfig.abo);
+        assert_eq!(OPENROUTER_MODELLE[0].id, OPENROUTER_MODELL);
+        assert_eq!(OPENROUTER_MODELLE[1].id, OPENROUTER_SCHNELL_MODELL);
         assert!(OPENROUTER_MODELLE
             .iter()
             .any(|m| m.id == "anthropic/claude-sonnet-4"));
         assert!(OPENROUTER_MODELLE
             .iter()
+            .any(|m| m.id == "google/gemini-2.5-flash"));
+        assert!(OPENROUTER_MODELLE
+            .iter()
             .any(|m| m.id == "google/gemini-2.5-pro"));
         assert!(OPENROUTER_MODELLE.iter().any(|m| m.id == "openai/gpt-4o"));
         assert!(OpenAi::openrouter("sk-test", konfig).is_ok());
+    }
+
+    #[tokio::test]
+    async fn openrouter_pruefen_maps_errors_to_clear_german_messages() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        async fn starte(antwort: String) -> String {
+            let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let adr = l.local_addr().unwrap();
+            tokio::spawn(async move {
+                let (mut s, _) = crate::test_timeout("accept", l.accept()).await.unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = crate::test_timeout("read", s.read(&mut buf)).await;
+                let _ = crate::test_timeout("write", s.write_all(antwort.as_bytes())).await;
+            });
+            format!("http://{adr}/api/v1")
+        }
+
+        // 1. Locally malformed model ID is caught before any network call.
+        let bad_local = OpenAi::openrouter(
+            "sk-or-v1-test",
+            OpenAiKonfig {
+                basis_url: "http://127.0.0.1:1/api/v1".into(),
+                modell: "kein-slash".into(),
+                ..OpenAiKonfig::default()
+            },
+        )
+        .unwrap();
+        let err = bad_local.pruefen().await.unwrap_err();
+        assert_eq!(err, HttpFehler::ModellUnbekannt);
+        assert!(err.to_string().contains("Modell-ID"));
+
+        // 2. HTTP 401 & 403 -> Unberechtigt (no raw JSON dump).
+        for status in ["401 Unauthorized", "403 Forbidden"] {
+            let body = r#"{"error":{"message":"Invalid credentials","code":401}}"#;
+            let url = starte(format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ))
+            .await;
+            let client = OpenAi::openrouter(
+                "sk-or-v1-falsch",
+                OpenAiKonfig {
+                    basis_url: url,
+                    modell: OPENROUTER_MODELL.into(),
+                    ..OpenAiKonfig::default()
+                },
+            )
+            .unwrap();
+            let err = client.pruefen().await.unwrap_err();
+            assert_eq!(err, HttpFehler::Unberechtigt);
+            let text = err.to_string();
+            assert!(text.contains("API-Schlüssel"), "{text}");
+            assert!(!text.contains('{'), "{text}");
+        }
+
+        // 3. HTTP 402 -> Guthaben (no raw JSON dump).
+        let body_402 = r#"{"error":{"message":"Insufficient credits","code":402}}"#;
+        let url_402 = starte(format!(
+            "HTTP/1.1 402 Payment Required\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_402}",
+            body_402.len()
+        ))
+        .await;
+        let client_402 = OpenAi::openrouter(
+            "sk-or-v1-leer",
+            OpenAiKonfig {
+                basis_url: url_402,
+                modell: OPENROUTER_MODELL.into(),
+                ..OpenAiKonfig::default()
+            },
+        )
+        .unwrap();
+        let err_402 = client_402.pruefen().await.unwrap_err();
+        assert_eq!(err_402, HttpFehler::Guthaben);
+        assert!(err_402.to_string().contains("Guthaben"), "{err_402}");
+        assert!(!err_402.to_string().contains('{'), "{err_402}");
+
+        // 4. HTTP 200 on /key with exhausted limit_remaining -> Guthaben.
+        let body_limit = r#"{"data":{"limit":5.0,"limit_remaining":0.0}}"#;
+        let url_limit = starte(format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_limit}",
+            body_limit.len()
+        ))
+        .await;
+        let client_limit = OpenAi::openrouter(
+            "sk-or-v1-limit",
+            OpenAiKonfig {
+                basis_url: url_limit,
+                modell: OPENROUTER_MODELL.into(),
+                ..OpenAiKonfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            client_limit.pruefen().await.unwrap_err(),
+            HttpFehler::Guthaben
+        );
+
+        // 5. HTTP 404 & HTTP 400 invalid model -> ModellUnbekannt.
+        for (status, body) in [
+            (
+                "404 Not Found",
+                r#"{"error":{"message":"No endpoints found for foo/bar","code":404}}"#,
+            ),
+            (
+                "400 Bad Request",
+                r#"{"error":{"message":"foo/bar is not a valid model ID","code":400}}"#,
+            ),
+        ] {
+            let url = starte(format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ))
+            .await;
+            let client = OpenAi::openrouter(
+                "sk-or-v1-test",
+                OpenAiKonfig {
+                    basis_url: url,
+                    modell: "foo/bar".into(),
+                    ..OpenAiKonfig::default()
+                },
+            )
+            .unwrap();
+            let err = client.pruefen().await.unwrap_err();
+            assert_eq!(err, HttpFehler::ModellUnbekannt);
+            assert!(err.to_string().contains("Modell-ID"), "{err}");
+            assert!(!err.to_string().contains('{'), "{err}");
+        }
+
+        // 6. Non-model HTTP 404 stays HttpFehler::Anfrage { status: 404 } (no false ModellUnbekannt).
+        let body_404_other = r#"{"error":{"message":"Voice resource not available","code":404}}"#;
+        let url_404_other = starte(format!(
+            "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_404_other}",
+            body_404_other.len()
+        ))
+        .await;
+        let client_404_other = OpenAi::openrouter(
+            "sk-or-v1-test",
+            OpenAiKonfig {
+                basis_url: url_404_other,
+                modell: OPENROUTER_MODELL.into(),
+                ..OpenAiKonfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            client_404_other.pruefen().await.unwrap_err(),
+            HttpFehler::Anfrage {
+                status: 404,
+                meldung: "Voice resource not available".into(),
+            }
+        );
+
+        // 7. HTTP 429 -> ZuViele.
+        let body_429 = r#"{"error":{"message":"Rate limit exceeded","code":429}}"#;
+        let url_429 = starte(format!(
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 5\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_429}",
+            body_429.len()
+        ))
+        .await;
+        let client_429 = OpenAi::openrouter(
+            "sk-or-v1-test",
+            OpenAiKonfig {
+                basis_url: url_429,
+                modell: OPENROUTER_MODELL.into(),
+                ..OpenAiKonfig::default()
+            },
+        )
+        .unwrap();
+        let err_429 = client_429.pruefen().await.unwrap_err();
+        assert!(matches!(err_429, HttpFehler::ZuViele { .. }), "{err_429:?}");
+        assert!(
+            err_429.to_string().contains("Zu viele Anfragen"),
+            "{err_429}"
+        );
     }
 
     #[tokio::test]

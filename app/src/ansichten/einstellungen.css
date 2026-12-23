@@ -892,6 +892,9 @@
   margin-top: var(--s3);
   align-items: center;
 }
+.vdetail .or-modell-feld > input {
+  max-width: 24rem;
+}
 @media (max-width: 860px) {
   .einstellungen-inhalt button.vzeile {
     grid-template-columns: minmax(0, 1fr) auto;

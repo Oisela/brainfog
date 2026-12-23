@@ -23,11 +23,10 @@ use lern_core::wobinich;
 use lern_core::Id;
 use lern_ki_http::{
     gefuehrter_zug, korrektur_hoechstkosten, korrektur_vorschlagen, probe_erzeugen,
-    probe_hoechstkosten, wahl_gueltig, Client, GefuehrtAntwort, Konfig, KorrekturErgebnis,
-    PanelAntwort, PanelStand, ProbeErzeugt, TutorPanel, AUFWAENDE, GEMINI_MODELLE,
-    KORREKTUR_MAX_TOKENS, LEHR_AUFWAND, LEHR_MAX_TOKENS, LEHR_MODELL, MODELLE, NEU_ANMELDEN,
-    OHNE_KEY, OPENAI_MODELLE, OPENROUTER_MODELLE, PROBE_MAX_TOKENS, STANDARD_MAX_TOKENS,
-    STANDARD_MODELL,
+    probe_hoechstkosten, wahl_gueltig, GefuehrtAntwort, KorrekturErgebnis, PanelAntwort,
+    PanelStand, ProbeErzeugt, TutorPanel, AUFWAENDE, GEMINI_MODELLE, KORREKTUR_MAX_TOKENS,
+    LEHR_AUFWAND, LEHR_MAX_TOKENS, LEHR_MODELL, MODELLE, NEU_ANMELDEN, OHNE_KEY, OPENAI_MODELLE,
+    OPENROUTER_MODELLE, PROBE_MAX_TOKENS, STANDARD_MAX_TOKENS,
 };
 use lern_mcp::tutor::Vorhaben;
 use serde::Serialize;
@@ -326,6 +325,7 @@ pub(crate) fn known_key(account: &str) -> Option<bool> {
         .copied()
 }
 
+#[cfg(test)]
 pub(crate) fn key_lesen() -> Result<Option<String>, String> {
     key_lesen_aus(KONTO, false)
 }
@@ -337,7 +337,7 @@ pub(crate) fn key_lesen_aus(account: &str, retry: bool) -> Result<Option<String>
     session.read(service, account, retry, || eintrag_fuer(service, account))
 }
 
-fn standard_key_may_exist() -> bool {
+pub(crate) fn standard_key_may_exist() -> bool {
     known_key(KONTO) != Some(false)
 }
 
@@ -354,6 +354,7 @@ pub(crate) async fn blockierend<T: Send + 'static>(
 /// Ready or grey (with one calm sentence), budget and history of the lesson.
 #[tauri::command]
 pub async fn tutor_stand(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     tutor: State<'_, TutorState>,
 ) -> Result<PanelStand, String> {
@@ -364,11 +365,12 @@ pub async fn tutor_stand(
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .map(|l| l.sitzung().id());
+    let (key_da, modell) = verbindungen::standard_verbindung_bereit(&app, Tutor::Frei);
     let mut stand = tutor.panel.stand(
         vault.as_ref(),
-        standard_key_may_exist(),
+        key_da,
         sitzung,
-        STANDARD_MODELL,
+        &modell,
         STANDARD_MAX_TOKENS,
     );
     stand.grund = standard_grund(stand.grund);
@@ -417,15 +419,23 @@ pub async fn tutor_frage(
                     prompt.text.push_str(&l.als_text());
                 }
             }
-            let key = blockierend(|| key_lesen_aus(KONTO, true))
-                .await?
-                .ok_or(OHNE_STANDARD_KEY)?;
-            let konfig = Konfig::default();
-            let (gewaehlt, aufwand) = (konfig.modell.clone(), konfig.aufwand.clone());
-            let client = Client::neu(&key, konfig)
-                .map_err(|e| e.to_string())?
-                .mit_verbindung(verbindungen::standard_id(&app));
-            drop(key);
+            let v = verbindungen::standard_verbindung(&app, Tutor::Frei)?;
+            let gewaehlt = if v.modelle.schnell.is_empty() {
+                v.modelle.normal.clone()
+            } else {
+                v.modelle.schnell.clone()
+            };
+            let aufwand = "low".to_string();
+            let motor = verbindungen::motor_fuer(
+                &app,
+                &tutor,
+                &v,
+                gewaehlt.clone(),
+                &aufwand,
+                STANDARD_MAX_TOKENS,
+                true,
+            )
+            .await?;
             let mut senden = |t: &str| {
                 // A closed window only loses the live view; the turn itself finishes.
                 let _ = kanal.send(TutorStueck {
@@ -437,7 +447,7 @@ pub async fn tutor_frage(
                 Box::pin(
                     tutor
                         .panel
-                        .zug(&client, &vault, &mut kern, &prompt, &frage, &mut senden),
+                        .zug(&motor, &vault, &mut kern, &prompt, &frage, &mut senden),
                 )
                 .await
                 .map_err(|e| e.to_string())?;
@@ -459,8 +469,8 @@ pub struct PanelMeldung {
 }
 
 #[tauri::command]
-pub async fn tutor_key_da() -> Result<bool, String> {
-    Ok(standard_key_may_exist())
+pub async fn tutor_key_da(app: tauri::AppHandle) -> Result<bool, String> {
+    Ok(verbindungen::standard_verbindung_bereit(&app, Tutor::Frei).0)
 }
 
 /// Stores the key in the keychain only; nothing of it is written elsewhere.
@@ -898,13 +908,14 @@ pub struct KorrekturStand {
 }
 
 #[tauri::command]
-pub async fn korrektur_key_da() -> Result<bool, String> {
-    Ok(standard_key_may_exist())
+pub async fn korrektur_key_da(app: tauri::AppHandle) -> Result<bool, String> {
+    Ok(verbindungen::standard_verbindung_bereit(&app, Tutor::Vorbereiten).0)
 }
 
 /// Reads only. `foto` says that a photo would go along; its cost is known without its bytes.
 #[tauri::command]
 pub async fn korrektur_stand(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     tutor: State<'_, TutorState>,
     probe: String,
@@ -915,15 +926,11 @@ pub async fn korrektur_stand(
     let vault = aktueller_vault(&state)?;
     let probe: Id = crate::parse_id(&probe)?;
     let pruefung = crate::pruefung_zur_probe(&vault, probe)?;
-    let key_da = standard_key_may_exist();
+    let (key_da, modell) = verbindungen::standard_verbindung_bereit(&app, Tutor::Vorbereiten);
     let lage = korrektur::lage(&vault, probe, &pruefung, &nr).map_err(|e| e.to_string())?;
-    let panel = tutor.panel.stand(
-        Some(&vault),
-        key_da,
-        None,
-        LEHR_MODELL,
-        KORREKTUR_MAX_TOKENS,
-    );
+    let panel = tutor
+        .panel
+        .stand(Some(&vault), key_da, None, &modell, KORREKTUR_MAX_TOKENS);
     let leer = text.trim().is_empty();
     // The cost of an empty field is what a short answer would cost: the view needs a number
     // before the first letter is typed.
@@ -935,7 +942,7 @@ pub async fn korrektur_stand(
     let (kosten, grund) =
         match korrektur::auftrag(&vault, probe, &pruefung, &nr, Some(probetext), probefoto) {
             Ok(a) => {
-                let kosten = korrektur_hoechstkosten(&a, LEHR_MODELL);
+                let kosten = korrektur_hoechstkosten(&a, &modell);
                 let reicht = panel.budget.as_ref().is_some_and(|b| kosten <= b.rest_usd);
                 let zu_wenig = "Das KI-Budget reicht dafür nicht.".to_string();
                 (
@@ -986,19 +993,19 @@ pub async fn korrektur_vorschlag_holen(
         .map_err(|e| e.to_string())?;
     let auftrag = korrektur::auftrag(&vault, probe, &pruefung, &nr, Some(&text), foto)
         .map_err(|e| e.to_string())?;
-    let key = blockierend(key_lesen).await?.ok_or(OHNE_STANDARD_KEY)?;
+    let v = verbindungen::standard_verbindung(&app, Tutor::Vorbereiten)?;
     let aufwand = verbindungen::vorbereiten_aufwand_aus(&crate::sicherung::daten_ordner(&app)?);
-    let konfig = Konfig {
-        modell: LEHR_MODELL.to_string(),
-        max_tokens: KORREKTUR_MAX_TOKENS,
-        aufwand,
-        ..Konfig::default()
-    };
-    let client = Client::neu(&key, konfig)
-        .map_err(|e| e.to_string())?
-        .mit_verbindung(verbindungen::standard_id(&app));
-    drop(key);
-    korrektur_vorschlagen(&client, &vault, &auftrag)
+    let motor = verbindungen::motor_fuer(
+        &app,
+        &tutor,
+        &v,
+        v.modelle.normal.clone(),
+        &aufwand,
+        KORREKTUR_MAX_TOKENS,
+        true,
+    )
+    .await?;
+    korrektur_vorschlagen(&motor, &vault, &auftrag)
         .await
         .map_err(|e| e.to_string())
 }
@@ -1027,6 +1034,7 @@ pub struct KiProbeStand {
 /// Ready, with a key and enough budget for the worst case of this very call.
 #[tauri::command]
 pub async fn ki_probe_stand(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     tutor: State<'_, TutorState>,
     fach_id: String,
@@ -1034,10 +1042,10 @@ pub async fn ki_probe_stand(
     optionen: Option<kiprobe::Optionen>,
 ) -> Result<KiProbeStand, String> {
     let vault = aktueller_vault(&state)?;
-    let key_da = standard_key_may_exist();
+    let (key_da, modell) = verbindungen::standard_verbindung_bereit(&app, Tutor::Vorbereiten);
     let panel = tutor
         .panel
-        .stand(Some(&vault), key_da, None, LEHR_MODELL, PROBE_MAX_TOKENS);
+        .stand(Some(&vault), key_da, None, &modell, PROBE_MAX_TOKENS);
     let heute = chrono::Local::now().date_naive();
     let optionen = optionen.unwrap_or_default();
     let auftrag = match kiprobe::auftrag_mit(&vault, &fach_id, heute, dauer_min, &optionen) {
@@ -1052,7 +1060,7 @@ pub async fn ki_probe_stand(
             })
         }
     };
-    let kosten = probe_hoechstkosten(&auftrag, LEHR_MODELL);
+    let kosten = probe_hoechstkosten(&auftrag, &modell);
     let reicht = panel.budget.as_ref().is_some_and(|b| kosten <= b.rest_usd);
     let grund = match standard_grund(panel.grund) {
         Some(g) => Some(g),
@@ -1090,19 +1098,19 @@ pub async fn ki_probe_erzeugen(
         &optionen.unwrap_or_default(),
     )
     .map_err(|e| e.to_string())?;
-    let key = blockierend(key_lesen).await?.ok_or(OHNE_STANDARD_KEY)?;
+    let v = verbindungen::standard_verbindung(&app, Tutor::Vorbereiten)?;
     let aufwand = verbindungen::vorbereiten_aufwand_aus(&crate::sicherung::daten_ordner(&app)?);
-    let konfig = Konfig {
-        modell: LEHR_MODELL.to_string(),
-        max_tokens: PROBE_MAX_TOKENS,
-        aufwand,
-        ..Konfig::default()
-    };
-    let client = Client::neu(&key, konfig)
-        .map_err(|e| e.to_string())?
-        .mit_verbindung(verbindungen::standard_id(&app));
-    drop(key);
-    probe_erzeugen(&client, &vault, &auftrag)
+    let motor = verbindungen::motor_fuer(
+        &app,
+        &tutor,
+        &v,
+        v.modelle.normal.clone(),
+        &aufwand,
+        PROBE_MAX_TOKENS,
+        true,
+    )
+    .await?;
+    probe_erzeugen(&motor, &vault, &auftrag)
         .await
         .map_err(|e| e.to_string())
 }
@@ -1261,8 +1269,10 @@ mod tests {
 
         tauri::async_runtime::block_on(async {
             for _ in 0..2 {
-                assert!(tutor_key_da().await.unwrap());
-                assert!(korrektur_key_da().await.unwrap());
+                assert!(verbindungen::standard_verbindung_bereit_aus(dir.path(), Tutor::Frei).0);
+                assert!(
+                    verbindungen::standard_verbindung_bereit_aus(dir.path(), Tutor::Vorbereiten).0
+                );
                 assert_eq!(
                     crate::verbindungen::chatgpt_stand()
                         .await

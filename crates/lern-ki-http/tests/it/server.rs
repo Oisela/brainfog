@@ -730,7 +730,13 @@ async fn empty_exchanges_in_the_history_are_not_sent() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|m| (m["role"].as_str().unwrap(), m["content"].as_str().unwrap()))
+        .map(|m| {
+            let text = m["content"]
+                .as_str()
+                .or_else(|| m["content"][0]["text"].as_str())
+                .unwrap();
+            (m["role"].as_str().unwrap(), text)
+        })
         .collect();
     assert_eq!(
         gesendet,

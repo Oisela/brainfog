@@ -96,7 +96,8 @@ pub use korrektur::{
 pub use messen::{messen_feynman_pruefen, messen_fragen_erzeugen, MESSEN_MAX_TOKENS};
 pub use openai::{
     bitte_aus, OpenAi, OpenAiKonfig, OpenAiSammler, OPENAI_MODELL, OPENAI_MODELLE, OPENAI_URL,
-    OPENROUTER_MODELL, OPENROUTER_MODELLE, OPENROUTER_REFERER, OPENROUTER_TITLE, OPENROUTER_URL,
+    OPENROUTER_MODELL, OPENROUTER_MODELLE, OPENROUTER_REFERER, OPENROUTER_SCHNELL_MODELL,
+    OPENROUTER_TITLE, OPENROUTER_URL,
 };
 pub use panel::{
     Belegt, PanelAntwort, PanelStand, TutorPanel, MAX_VERLAUF, OHNE_BUDGET, OHNE_KEY, OHNE_VAULT,
@@ -131,6 +132,12 @@ pub const STANDARD_MAX_TOKENS: u32 = 1024;
 pub enum HttpFehler {
     #[error("Der API-Schlüssel wurde abgelehnt.")]
     Unberechtigt,
+    #[error(
+        "Das Guthaben oder Limit bei diesem Anbieter ist aufgebraucht. Bitte prüfe dein Konto."
+    )]
+    Guthaben,
+    #[error("Die eingestellte Modell-ID wurde vom Anbieter nicht erkannt. Bitte prüfe die Modell-ID oder wähle eine Vorlage.")]
+    ModellUnbekannt,
     #[error("Zu viele Anfragen. Versuch es später noch einmal.")]
     ZuViele { retry_after: Option<Duration> },
     #[error("Der KI-Dienst hat gerade ein Problem ({status}).")]
@@ -559,26 +566,51 @@ pub(crate) async fn nur_ok(antwort: reqwest::Response) -> Result<reqwest::Respon
         .map(Duration::from_secs);
     let text = antwort.text().await.unwrap_or_default();
     let v = serde_json::from_str::<Value>(&text).ok();
+    let roh_meldung = v
+        .as_ref()
+        .and_then(|v| {
+            v["error"]["message"]
+                .as_str()
+                .or_else(|| v["message"].as_str())
+        })
+        .map(str::trim)
+        .filter(|m| !m.is_empty());
     let ungueltiger_schluessel = status == 400
         && v.as_ref().is_some_and(|v| {
             v["error"]["details"]
                 .as_array()
                 .is_some_and(|d| d.iter().any(|e| e["reason"] == "API_KEY_INVALID"))
                 || v["error"]["status"] == "API_KEY_INVALID"
-                || v["error"]["message"]
-                    .as_str()
-                    .is_some_and(|m| m.contains("API_KEY_INVALID"))
+                || roh_meldung.is_some_and(|m| m.contains("API_KEY_INVALID"))
         });
+    let ungueltiges_modell = matches!(status, 400 | 404)
+        && roh_meldung.is_some_and(|m| {
+            let l = m.to_ascii_lowercase();
+            l.contains("not a valid model")
+                || l.contains("model not found")
+                || l.contains("no endpoints found")
+                || l.contains("unknown model")
+                || l.contains("invalid model")
+                || l.contains("does not exist")
+        });
+    let sauber = |m: &str| {
+        let t = m.trim();
+        if t.is_empty() || t.starts_with('{') || t.starts_with('[') || t.starts_with('<') {
+            "Die Anfrage konnte vom Anbieter nicht verarbeitet werden.".to_string()
+        } else {
+            t.to_string()
+        }
+    };
     Err(match status {
         401 | 403 => HttpFehler::Unberechtigt,
+        402 => HttpFehler::Guthaben,
         _ if ungueltiger_schluessel => HttpFehler::Unberechtigt,
+        _ if ungueltiges_modell => HttpFehler::ModellUnbekannt,
         429 => HttpFehler::ZuViele { retry_after },
         500..=599 => HttpFehler::Server { status },
         _ => HttpFehler::Anfrage {
             status,
-            meldung: v
-                .and_then(|v| v["error"]["message"].as_str().map(String::from))
-                .unwrap_or(text),
+            meldung: roh_meldung.map(sauber).unwrap_or_else(|| sauber(&text)),
         },
     })
 }
@@ -707,8 +739,8 @@ pub struct Austausch {
 ///
 /// If the second round fails (budget, network), the first round is not lost:
 /// the turn still answers with its text and the offer, plus a warning.
-pub async fn tutor_zug<T: Transport, K: TutorKern>(
-    transport: &T,
+pub async fn tutor_zug<A: Anbieter, K: TutorKern>(
+    anbieter: &A,
     vault: &Vault,
     kern: &mut K,
     prompt: &Prompt,
@@ -728,7 +760,7 @@ pub async fn tutor_zug<T: Transport, K: TutorKern>(
         warnungen.push(format!("Applets nicht lesbar: {e}"));
         Vec::new()
     });
-    let mut messages = Vec::new();
+    let mut nachrichten = Vec::new();
     // The API rejects empty text content; an exchange with an empty side
     // (e.g. a refusal with `text: ""`) is skipped as a whole, so the roles
     // keep alternating.
@@ -736,48 +768,62 @@ pub async fn tutor_zug<T: Transport, K: TutorKern>(
         .iter()
         .filter(|a| !a.frage.trim().is_empty() && !a.antwort.trim().is_empty())
     {
-        messages.push(json!({"role": "user", "content": a.frage}));
-        messages.push(json!({"role": "assistant", "content": a.antwort}));
+        nachrichten.push(lern_core::dialog::Nachricht::nutzer(a.frage.as_str()));
+        nachrichten.push(lern_core::dialog::Nachricht {
+            rolle: lern_core::dialog::Rolle::Modell,
+            teile: vec![lern_core::dialog::Teil::Text(a.antwort.clone())],
+            roh: None,
+        });
     }
-    messages.push(json!({"role": "user", "content": frage}));
-    let mut anfrage = Anfrage {
+    nachrichten.push(lern_core::dialog::Nachricht::nutzer(frage));
+    let mut bitte = lern_core::dialog::Bitte {
         system: ki::system_text(prompt, &kern.kontext())
             + &lern_core::gedaechtnis::abschnitt(vault, chrono::Local::now().date_naive())
             + &lern_core::redemenge::abschnitt_jetzt(vault),
-        messages,
-        tools: Some(ki::werkzeuge_mit(&katalog)),
-        tool_choice: Some(json!({"type": "auto", "disable_parallel_tool_use": true})),
+        nachrichten,
+        werkzeuge: anbieter::werkzeuge_aus(Some(ki::werkzeuge_mit(&katalog))),
+        wahl: lern_core::dialog::Wahl::Auto,
     };
     let mut ausgabe = Ausgabe {
         zuschnitt: Zuschnitt::neu(),
         text,
         trenner: false,
     };
+    let stop_zu_grund = |s: &lern_core::dialog::Stop| match s {
+        lern_core::dialog::Stop::Ende => StopGrund::EndTurn,
+        lern_core::dialog::Stop::Laenge => StopGrund::MaxTokens,
+        lern_core::dialog::Stop::Werkzeug => StopGrund::ToolUse,
+        lern_core::dialog::Stop::Ablehnung => StopGrund::Refusal,
+        lern_core::dialog::Stop::Anders(a) => StopGrund::Andere(a.clone()),
+    };
 
-    let (erste, mut kosten) = aufruf(
-        transport,
+    let (erste, mut kosten) = anbieter::bezahlt_mit_kern(
+        anbieter,
         vault,
         kern,
         "tutor",
-        prompt,
-        &anfrage,
+        prompt.version,
+        kern.sitzung(),
+        &bitte,
+        0,
+        None,
         &mut |d: &str| ausgabe.stueck(d),
         &mut warnungen,
     )
     .await?;
 
     let Some(w) = erste
-        .werkzeug
-        .as_ref()
-        .filter(|_| erste.stop == StopGrund::ToolUse)
+        .aufrufe
+        .first()
+        .filter(|_| erste.stop == lern_core::dialog::Stop::Werkzeug)
     else {
-        let abgelehnt = erste.stop == StopGrund::Refusal;
+        let abgelehnt = erste.stop == lern_core::dialog::Stop::Ablehnung;
         return Ok(TutorAntwort {
             text: ausgabe.ende(),
             abgelehnt,
             hinweis_angeboten: None,
             applet_angeboten: None,
-            stop: erste.stop,
+            stop: stop_zu_grund(&erste.stop),
             kosten_usd: kosten,
             warnungen,
             modell: gemeldet(&erste.modell),
@@ -813,43 +859,60 @@ pub async fn tutor_zug<T: Transport, K: TutorKern>(
             abgelehnt: false,
             hinweis_angeboten,
             applet_angeboten,
-            stop: erste.stop,
+            stop: stop_zu_grund(&erste.stop),
             kosten_usd: kosten,
             warnungen,
             modell: gemeldet(&erste.modell),
         });
     }
-    // Every tool_use needs its result; only the first one is answered.
-    let ergebnisse: Vec<Value> = erste
-        .inhalt
+    // Every tool call needs its result; only the first one is answered.
+    let ergebnisse: Vec<lern_core::dialog::Teil> = erste
+        .aufrufe
         .iter()
-        .filter(|b| b["type"] == "tool_use")
-        .map(|b| {
-            let (inhalt, fehler) = if b["id"] == w.id.as_str() {
+        .map(|a| {
+            let (inhalt, fehler) = if a.id == w.id {
                 (ergebnis.text.clone(), ergebnis.fehler)
             } else {
                 ("Nur ein Werkzeug pro Zug.".to_string(), true)
             };
-            json!({"type": "tool_result", "tool_use_id": b["id"], "content": inhalt, "is_error": fehler})
+            lern_core::dialog::Teil::Ergebnis {
+                id: a.id.clone(),
+                text: inhalt,
+                fehler,
+            }
         })
         .collect();
-    anfrage
-        .messages
-        .push(json!({"role": "assistant", "content": erste.inhalt}));
-    anfrage
-        .messages
-        .push(json!({"role": "user", "content": ergebnisse}));
+    let mut modell_teile = Vec::new();
+    if !erste.text.is_empty() {
+        modell_teile.push(lern_core::dialog::Teil::Text(erste.text.clone()));
+    }
+    for a in &erste.aufrufe {
+        modell_teile.push(lern_core::dialog::Teil::Aufruf(a.clone()));
+    }
+    bitte.nachrichten.push(lern_core::dialog::Nachricht {
+        rolle: lern_core::dialog::Rolle::Modell,
+        teile: modell_teile,
+        roh: erste.roh.clone(),
+    });
+    bitte.nachrichten.push(lern_core::dialog::Nachricht {
+        rolle: lern_core::dialog::Rolle::Nutzer,
+        teile: ergebnisse,
+        roh: None,
+    });
     // At most one round: the second call may not use tools again.
-    anfrage.tool_choice = Some(json!({"type": "none"}));
+    bitte.wahl = lern_core::dialog::Wahl::Keine;
     ausgabe.trenner = true;
 
-    let (zweite, k) = match aufruf(
-        transport,
+    let (zweite, k) = match anbieter::bezahlt_mit_kern(
+        anbieter,
         vault,
         kern,
         "tutor",
-        prompt,
-        &anfrage,
+        prompt.version,
+        kern.sitzung(),
+        &bitte,
+        0,
+        None,
         &mut |d: &str| ausgabe.stueck(d),
         &mut warnungen,
     )
@@ -865,7 +928,7 @@ pub async fn tutor_zug<T: Transport, K: TutorKern>(
                 abgelehnt: false,
                 hinweis_angeboten,
                 applet_angeboten,
-                stop: erste.stop,
+                stop: stop_zu_grund(&erste.stop),
                 kosten_usd: kosten,
                 warnungen,
                 modell: gemeldet(&erste.modell),
@@ -873,13 +936,13 @@ pub async fn tutor_zug<T: Transport, K: TutorKern>(
         }
     };
     kosten += k;
-    let abgelehnt = zweite.stop == StopGrund::Refusal;
+    let abgelehnt = zweite.stop == lern_core::dialog::Stop::Ablehnung;
     Ok(TutorAntwort {
         text: ausgabe.ende(),
         abgelehnt,
         hinweis_angeboten,
         applet_angeboten,
-        stop: zweite.stop,
+        stop: stop_zu_grund(&zweite.stop),
         kosten_usd: kosten,
         warnungen,
         modell: gemeldet(&zweite.modell),
@@ -951,72 +1014,6 @@ pub(crate) fn schaetze_anfrage(anfrage: &Anfrage) -> u64 {
         + fotos * lern_core::korrektur::FOTO_TOKENS
 }
 
-/// One paid call with the budget check before and the logs after it.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn aufruf<T: Transport, K: TutorKern>(
-    transport: &T,
-    vault: &Vault,
-    kern: &mut K,
-    zweck: &str,
-    prompt: &Prompt,
-    anfrage: &Anfrage,
-    text: &mut (dyn FnMut(&str) + Send),
-    warnungen: &mut Vec<String>,
-) -> Result<(Antwort, f64), TutorFehler> {
-    if !transport.kostet() {
-        return Ok((transport.sende(anfrage, text).await?, 0.0));
-    }
-    let geschaetzt = schaetze_anfrage(anfrage);
-    let sitzung = kern.sitzung();
-    let reserviert = ki::reserviere(
-        vault,
-        zweck,
-        transport.modell(),
-        prompt.version,
-        geschaetzt,
-        u64::from(transport.max_tokens()),
-        sitzung,
-        transport.verbindung(),
-    )?;
-    let aufruf = |modell: String, verbrauch| Aufruf {
-        zweck: zweck.into(),
-        modell,
-        prompt_version: prompt.version,
-        verbrauch,
-        sitzung,
-        verbindung: transport.verbindung().map(str::to_string),
-    };
-    let mut offen = anbieter::Offen {
-        vault,
-        reserviert: Some(reserviert),
-        aufruf: aufruf(
-            transport.modell().to_string(),
-            Verbrauch {
-                tokens_ein: geschaetzt,
-                ..Verbrauch::default()
-            },
-        ),
-        gestreamt: 0,
-    };
-    let mut zaehlen = |t: &str| {
-        offen.gestreamt += t.len() as u64;
-        text(t);
-    };
-    let ergebnis = transport.sende(anfrage, &mut zaehlen).await;
-    offen.reserviert = None;
-    let gemeldet = ergebnis.as_ref().map(|a| (a.modell.clone(), a.verbrauch));
-    let kosten = abrechnen(
-        vault,
-        kern,
-        transport.modell(),
-        reserviert,
-        gemeldet,
-        &aufruf,
-        warnungen,
-    );
-    Ok((ergebnis?, kosten))
-}
-
 /// Closes a reservation with what the call really used, for every kind of call and provider.
 pub(crate) fn abrechnen<K: TutorKern>(
     vault: &Vault,
@@ -1033,6 +1030,8 @@ pub(crate) fn abrechnen<K: TutorKern>(
         Err(
             HttpFehler::KeineVerbindung(_)
             | HttpFehler::Unberechtigt
+            | HttpFehler::Guthaben
+            | HttpFehler::ModellUnbekannt
             | HttpFehler::ZuViele { .. }
             | HttpFehler::Server { .. }
             | HttpFehler::Anfrage { .. }
