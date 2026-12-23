@@ -298,7 +298,18 @@ fn ist_gerundeter_uebergang(
     ) {
         return ist_gerundet_gleich_ausdruecke(l1, l2, kontext);
     }
-    false
+    let pruefe_einsetzen = |seite_var: &Expr, seite_ausdruck: &Expr| {
+        let Expr::Var(name) = seite_var else {
+            return false;
+        };
+        if enthaelt_variable(seite_ausdruck, name) {
+            return false;
+        }
+        let l_ein = ersetze_variable(l1, name, seite_ausdruck);
+        let r_ein = ersetze_variable(r1, name, seite_ausdruck);
+        ist_gerundet_gleich_ausdruecke(&l_ein, &r_ein, kontext)
+    };
+    pruefe_einsetzen(l2, r2) || pruefe_einsetzen(r2, l2)
 }
 
 /// Rounding half-step metadata attached to numeric literals during lexing.
@@ -597,21 +608,11 @@ fn pruefe_schritt_dimension(
     match schritt {
         Schritt::Ausdruck(e) => dimension_ausdruck(e, kontext, sys).map(|_| ()),
         Schritt::Gleichung(l, r) => {
-            if kontext.is_none() {
-                let links_einzel = matches!(l, Expr::Var(name) if name.chars().count() == 1);
-                let rechts_einzel = matches!(r, Expr::Var(name) if name.chars().count() == 1);
-                if links_einzel && rechts_einzel {
-                    return Ok(());
-                }
-                if links_einzel {
-                    return dimension_ausdruck(r, kontext, sys).map(|_| ());
-                }
-                if rechts_einzel {
-                    return dimension_ausdruck(l, kontext, sys).map(|_| ());
-                }
-            }
             let dl = dimension_ausdruck(l, kontext, sys)?;
             let dr = dimension_ausdruck(r, kontext, sys)?;
+            if kontext.is_none() && !(ist_einheiten_groesse(l) && ist_einheiten_groesse(r)) {
+                return Ok(());
+            }
             match (dl, dr) {
                 (Some(a), Some(b)) if !a.aequivalent_in(b, sys) => Err(format!("{a} ≠ {b}")),
                 _ => Ok(()),
@@ -793,11 +794,13 @@ fn vergleiche_paar(
     kontext: Option<&MatheKontext>,
     sys: Einheitensystem,
 ) -> PruefUrteil {
-    let da = dimension_ausdruck(a, kontext, sys).ok().flatten();
-    let db = dimension_ausdruck(b, kontext, sys).ok().flatten();
-    if let (Some(x), Some(y)) = (da, db) {
-        if !x.aequivalent_in(y, sys) {
-            return befund_einheit(0, &format!("{x} ≠ {y}"));
+    if kontext.is_some() || (ist_einheiten_groesse(a) && ist_einheiten_groesse(b)) {
+        let da = dimension_ausdruck(a, kontext, sys).ok().flatten();
+        let db = dimension_ausdruck(b, kontext, sys).ok().flatten();
+        if let (Some(x), Some(y)) = (da, db) {
+            if !x.aequivalent_in(y, sys) {
+                return befund_einheit(0, &format!("{x} ≠ {y}"));
+            }
         }
     }
     match vergleiche_ausdruecke(a, b, kontext) {
@@ -1827,6 +1830,10 @@ fn dimension_ausdruck(
                 (Some(x), Some(y)) => {
                     if x.aequivalent_in(y, sys) {
                         Ok(Some(x))
+                    } else if kontext.is_none()
+                        && !(ist_einheiten_groesse(a) && ist_einheiten_groesse(b))
+                    {
+                        Ok(None)
                     } else {
                         Err(format!("{x} ≠ {y}"))
                     }
@@ -1860,7 +1867,11 @@ fn dimension_ausdruck(
             let db = dimension_ausdruck(b, kontext, sys)?;
             if let Some(y) = db {
                 if !y.aequivalent_in(Dimension::DIMENSIONSLOS, sys) {
-                    return Err(format!("Exponent muss dimensionslos sein, nicht {y}"));
+                    return if kontext.is_some() {
+                        Err(format!("Exponent muss dimensionslos sein, nicht {y}"))
+                    } else {
+                        Ok(None)
+                    };
                 }
             }
             let Some(x) = da else {
@@ -1895,7 +1906,7 @@ fn dimension_ausdruck(
                 })),
                 _ => {
                     if let Some(d) = da {
-                        if !d.aequivalent_in(Dimension::DIMENSIONSLOS, sys) {
+                        if !d.aequivalent_in(Dimension::DIMENSIONSLOS, sys) && kontext.is_some() {
                             return Err(format!(
                                 "Argument von {name} muss dimensionslos sein, nicht {d}"
                             ));
@@ -3317,5 +3328,78 @@ mod tests {
             pruefe_kette(&["0.1 + 0.2 - 0.3 = 0"], None),
             PruefUrteil::Unentscheidbar { .. }
         ));
+    }
+
+    #[test]
+    fn bare_variable_letters_without_context_do_not_trigger_unit_errors() {
+        for formel in [
+            r"s = \frac{1}{2} g t^2",
+            r"t^2 = \frac{2 s}{g}",
+            r"9.81 t^2 = 40",
+            r"t^2 = 4.08",
+            r"A = 4",
+            r"A^2 = 16",
+            r"2 t = 6",
+            r"t = 3",
+            r"m^2 = 4",
+            r"m = 2",
+            r"2 t + 1 = 7",
+            r"e^{-0.1 t} = 0.5",
+        ] {
+            assert_eq!(
+                pruefe_kette(&[formel], None),
+                PruefUrteil::Korrekt,
+                "{formel}"
+            );
+        }
+        for kette in [
+            &[r"s = \frac{1}{2} g t^2", r"t^2 = \frac{2 s}{g}"][..],
+            &[r"2 t = 6", r"t = 3"][..],
+            &[r"m^2 = 4", r"m = 2"][..],
+        ] {
+            assert_eq!(pruefe_kette(kette, None), PruefUrteil::Korrekt, "{kette:?}");
+        }
+        for (vor, nach) in [(r"9.81 t^2 = 40", r"t^2 = 4.08"), (r"A = 4", r"A^2 = 16")] {
+            assert!(
+                !ist_umformung_von(vor, nach, false, None),
+                "{vor} -> {nach}"
+            );
+        }
+        for expr in ["5 m + 3 s", "5 m + 3 s = 8 m"] {
+            assert!(
+                matches!(
+                    pruefe_kette(&[expr], None),
+                    PruefUrteil::Fehler(SchrittBefund {
+                        fehlerklasse: Fehlerklasse::Einheit,
+                        ..
+                    })
+                ),
+                "{expr} must remain Einheit error"
+            );
+        }
+    }
+
+    #[test]
+    fn rearranged_equation_with_rounded_factor_is_accepted_in_both_contexts() {
+        let si = MatheKontext::standard_si();
+        for ctx in [None, Some(&si)] {
+            for (vor, nach) in [
+                (r"U = 0.33 I", r"I = 3.03 U"),
+                (r"y = 3 x", r"x = 0.333 y"),
+                (r"A = \pi r^2", r"r = 0.564 \sqrt{A}"),
+                (r"E = \frac{1}{2} m v^2", r"v = 1.41 \sqrt{\frac{E}{m}}"),
+            ] {
+                assert!(
+                    !ist_umformung_von(vor, nach, true, ctx),
+                    "{vor} -> {nach} (ctx={:?}) must not be flagged",
+                    ctx.is_some()
+                );
+            }
+            assert!(
+                ist_umformung_von(r"y = 3 x", r"x = 0.5 y", true, ctx),
+                "y = 3 x -> x = 0.5 y (ctx={:?}) must remain flagged",
+                ctx.is_some()
+            );
+        }
     }
 }

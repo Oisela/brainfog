@@ -2017,4 +2017,213 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn variablen_ohne_kontext_und_umstellen_mit_rundungsfaktor() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use lern_core::bretter::{plan, uebung};
+        use lern_core::cortex::{Angaben, MatheKontext};
+        use serde_json::json as j;
+
+        let wu = Wunsch::default();
+        let pruefe_einzeln = |brett: &str, w: &crate::Werkzeuge, zeilen: &[&str]| {
+            let mut status = Vec::new();
+            for (i, z) in zeilen.iter().enumerate() {
+                w.zeile_angesagt(&j!({"brett": brett, "satz": z}), &wu)
+                    .unwrap();
+                let mut req = j!({
+                    "brett": brett,
+                    "zeile": {"art": "formel", "formel": z, "herkunft": "angesagt"}
+                });
+                if i == 0 {
+                    req["sprache"] = j!("de");
+                    req["abschnitt"] =
+                        j!({"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Umformung"});
+                }
+                status.push(json(&w.loesungsblatt_schreiben(&req, &wu).unwrap()));
+            }
+            status
+        };
+        let pruefe_kette = |brett: &str, w: &crate::Werkzeuge, formeln: &[&str]| {
+            w.zeile_angesagt(&j!({"brett": brett, "satz": formeln.join(", ")}), &wu)
+                .unwrap();
+            json(
+                &w.loesungsblatt_schreiben(
+                    &j!({
+                        "brett": brett,
+                        "sprache": "de",
+                        "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Kette"},
+                        "zeile": {"art": "kette", "formeln": formeln, "herkunft": "angesagt"}
+                    }),
+                    &wu,
+                )
+                .unwrap(),
+            )
+        };
+
+        // Muss 1 (ohne Kontext): nackte Variablen t, m, A werden nicht als Einheiten rot.
+        for formeln in [
+            &[r"$s = \frac{1}{2} g t^2$", r"$t^2 = \frac{2 s}{g}$"][..],
+            &[r"$9.81 t^2 = 40$", r"$t^2 = 4.08$"][..],
+            &[r"$A = 4$", r"$A^2 = 16$"][..],
+            &[r"$2 t = 6$", r"$t = 3$"][..],
+            &[r"$m^2 = 4$", r"$m = 2$"][..],
+        ] {
+            let (_d, w, brett) = offene_uebung();
+            for z in pruefe_einzeln(&brett, &w, formeln) {
+                assert_ne!(
+                    z["pruef_siegel"]["status"], "geprueft_falsch",
+                    "einzeln {formeln:?}: {z}"
+                );
+            }
+            let (_d2, w2, brett2) = offene_uebung();
+            let k = pruefe_kette(&brett2, &w2, formeln);
+            assert_ne!(
+                k["pruef_siegel"]["status"], "geprueft_falsch",
+                "kette {formeln:?}: {k}"
+            );
+        }
+        for einzel in [r"$2 t + 1 = 7$", r"$e^{-0.1 t} = 0.5$"] {
+            let (_d, w, brett) = offene_uebung();
+            let out = pruefe_einzeln(&brett, &w, &[einzel]);
+            assert_ne!(
+                out[0]["pruef_siegel"]["status"], "geprueft_falsch",
+                "einzeln {einzel}: {out:?}"
+            );
+        }
+        for formeln in [
+            &[r"$2 t + 1 = 7$", r"$2 t = 6$"][..],
+            &[r"$e^{-0.1 t} = 0.5$", r"$-0.1 t = \ln 0.5$"][..],
+        ] {
+            let (_d2, w2, brett2) = offene_uebung();
+            let k = pruefe_kette(&brett2, &w2, formeln);
+            assert_ne!(
+                k["pruef_siegel"]["status"], "geprueft_falsch",
+                "kette {formeln:?}: {k}"
+            );
+        }
+        for einheiten_fehler in [r"$5 m + 3 s = 8 m$", r"$x = 5 m + 3 s$"] {
+            let (_d, w, brett) = offene_uebung();
+            assert_eq!(
+                pruefe_einzeln(&brett, &w, &[einheiten_fehler])[0]["pruef_siegel"]["status"],
+                "geprueft_falsch",
+                "einzeln {einheiten_fehler}"
+            );
+            let (_d2, w2, brett2) = offene_uebung();
+            assert_eq!(
+                pruefe_kette(&brett2, &w2, &[einheiten_fehler, r"$= 8 m$"])["pruef_siegel"]
+                    ["status"],
+                "geprueft_falsch",
+                "kette {einheiten_fehler}"
+            );
+        }
+
+        // Muss 2 (ohne Kontext und mit standard_si): Umstellen mit gerundetem Faktor.
+        let starte_mit_si = || {
+            let (d, w) = crate::testhilfe::beispiel();
+            w.vault().set_device("pc").unwrap();
+            let drive = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(drive.path().join("Physik")).unwrap();
+            std::fs::write(drive.path().join("Physik/Blatt.pdf"), "%PDF").unwrap();
+            let vid = lern_core::dateien::einrichten(w.vault(), drive.path())
+                .unwrap()
+                .id;
+            lern_core::dateien::einlesen(w.vault(), vid).unwrap();
+            lern_core::cortex::einrichten(
+                w.vault(),
+                vid,
+                "Physik",
+                Angaben {
+                    mathe_kontext: Some(MatheKontext::standard_si()),
+                    ..Angaben::default()
+                },
+            )
+            .unwrap();
+            let blatt = lern_core::dateien::dateien(w.vault(), vid)
+                .unwrap()
+                .into_iter()
+                .find(|d| d.pfad.starts_with("Physik"))
+                .unwrap()
+                .kennung
+                .to_string();
+            let wunsch: uebung::UebungWunsch = serde_json::from_value(
+                j!({"blatt": blatt, "cortex": "Physik", "theorie_zuerst": false, "selbst": true}),
+            )
+            .unwrap();
+            let jetzt = chrono::Local::now().fixed_offset();
+            let p = plan::plan_aus("Titel: Blatt\n1. Aufgabe 1: Test\n   - a) Prüfen").unwrap();
+            let brett = uebung::beginne(w.vault(), &wunsch, &p, jetzt)
+                .unwrap()
+                .kopf
+                .id;
+            uebung::weiter(w.vault(), &brett, jetzt).unwrap();
+            (d, drive, w, brett)
+        };
+
+        for mit_si in [false, true] {
+            for formeln in [
+                &[r"$U = 0.33 I$", r"$I = 3.03 U$"][..],
+                &[r"$y = 3 x$", r"$x = 0.333 y$"][..],
+                &[r"$A = \pi r^2$", r"$r = 0.564 \sqrt{A}$"][..],
+                &[r"$E = \frac{1}{2} m v^2$", r"$v = 1.41 \sqrt{\frac{E}{m}}$"][..],
+            ] {
+                if mit_si {
+                    let (_d, _dr, w, brett) = starte_mit_si();
+                    assert_eq!(
+                        pruefe_einzeln(&brett, &w, formeln)[1]["pruef_siegel"]["status"],
+                        "ungeprueft",
+                        "si einzeln {formeln:?}"
+                    );
+                    let (_d2, _dr2, w2, brett2) = starte_mit_si();
+                    assert_eq!(
+                        pruefe_kette(&brett2, &w2, formeln)["pruef_siegel"]["status"],
+                        "ungeprueft",
+                        "si kette {formeln:?}"
+                    );
+                } else {
+                    let (_d, w, brett) = offene_uebung();
+                    assert_eq!(
+                        pruefe_einzeln(&brett, &w, formeln)[1]["pruef_siegel"]["status"],
+                        "ungeprueft",
+                        "ohne ctx einzeln {formeln:?}"
+                    );
+                    let (_d2, w2, brett2) = offene_uebung();
+                    assert_eq!(
+                        pruefe_kette(&brett2, &w2, formeln)["pruef_siegel"]["status"],
+                        "ungeprueft",
+                        "ohne ctx kette {formeln:?}"
+                    );
+                }
+            }
+            let rot = &[r"$y = 3 x$", r"$x = 0.5 y$"][..];
+            if mit_si {
+                let (_d, _dr, w, brett) = starte_mit_si();
+                assert_eq!(
+                    pruefe_einzeln(&brett, &w, rot)[1]["pruef_siegel"]["status"],
+                    "geprueft_falsch",
+                    "si einzeln {rot:?}"
+                );
+                let (_d2, _dr2, w2, brett2) = starte_mit_si();
+                assert_eq!(
+                    pruefe_kette(&brett2, &w2, rot)["pruef_siegel"]["status"],
+                    "geprueft_falsch",
+                    "si kette {rot:?}"
+                );
+            } else {
+                let (_d, w, brett) = offene_uebung();
+                assert_eq!(
+                    pruefe_einzeln(&brett, &w, rot)[1]["pruef_siegel"]["status"],
+                    "geprueft_falsch",
+                    "ohne ctx einzeln {rot:?}"
+                );
+                let (_d2, w2, brett2) = offene_uebung();
+                assert_eq!(
+                    pruefe_kette(&brett2, &w2, rot)["pruef_siegel"]["status"],
+                    "geprueft_falsch",
+                    "ohne ctx kette {rot:?}"
+                );
+            }
+        }
+    }
 }
