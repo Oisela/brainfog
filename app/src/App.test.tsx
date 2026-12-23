@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { CLAUDE_OFFEN_KEY } from "./ansichten/ersterStartLogik";
+import { CLAUDE_OFFEN_KEY, ONBOARDING_NEU_KEY } from "./ansichten/ersterStartLogik";
 import { ladeDarstellung, STANDARD, wendeDarstellungAn } from "./einstellungen/darstellung";
 import { VERBINDUNGEN_GEAENDERT } from "./tutor/verbindungen";
 
@@ -151,6 +151,22 @@ describe("App", () => {
     await starte();
     expect(finde("shell")?.getAttribute("data-start")).toBe("heute");
     expect(tauri.invoke).toHaveBeenCalledWith("dateien_abgleichen", expect.objectContaining({ beimStart: true }));
+  });
+
+  it("opens the first start again on the mark from the settings, with the known vault, until it is finished", async () => {
+    localStorage.setItem(ONBOARDING_NEU_KEY, "1");
+    befehle.dateien_vaults = () => [{ id: "a", name: "Uni", pfad: "/uni" }];
+    await starte();
+    expect(finde("erster-start-1")?.textContent).toContain("/uni");
+    expect(finde("shell")).toBeNull();
+
+    // Known folders keep their Cortex choice, so page 2 is skipped and nothing is set up anew.
+    await klick("Weiter");
+    await klick("Fertig");
+    expect(finde("shell")?.getAttribute("data-start")).toBe("dateien");
+    expect(localStorage.getItem(ONBOARDING_NEU_KEY)).toBeNull();
+    for (const cmd of ["dateien_einrichten", "dateien_entfernen", "dateien_schalter_setzen"])
+      expect(tauri.invoke).not.toHaveBeenCalledWith(cmd, expect.anything());
   });
 
   it("does not sync at the start before the first start is done", async () => {
