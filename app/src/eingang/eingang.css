@@ -59,3 +59,76 @@
   gap: var(--s4);
   padding: var(--s2) 0;
 }
+
+/* Compact type filter pills (.auswahl) + live search (Karte 2801). */
+.eingang-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-top: var(--s4);
+  min-width: 0;
+}
+.eingang-filter-wahl {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.eingang-filter-wahl > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  white-space: nowrap;
+}
+.eingang-filter-zahl {
+  font-variant-numeric: tabular-nums;
+}
+.eingang-suche-feld {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 200px;
+  max-width: 320px;
+  min-width: 0;
+}
+.eingang-suche {
+  width: 100%;
+  min-width: 0;
+  padding: var(--s1) var(--s8) var(--s1) var(--s2);
+}
+.eingang-suche::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.eingang-suche-leeren {
+  position: absolute;
+  right: var(--s1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-m);
+  line-height: 1;
+}
+.eingang-suche-leeren:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+.eingang-leer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  margin-top: var(--s4);
+  color: var(--muted);
+}
+.eingang-leer p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+

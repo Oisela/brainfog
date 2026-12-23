@@ -26,6 +26,33 @@ const ARTEN: Record<string, string> = {
   skizze: "Skizze",
 };
 
+const ART_REIHENFOLGE = Object.keys(ARTEN);
+const ART_SONSTIGE = "sonstige";
+
+function artSchluessel(k: KnotenVorschlag): string {
+  return k.art && k.art in ARTEN ? k.art : ART_SONSTIGE;
+}
+
+function artLabel(schluessel: string): string {
+  if (schluessel === "alle") return "Alle";
+  return ARTEN[schluessel] ?? "Sonstige";
+}
+
+function passtZurSuche(k: KnotenVorschlag, q: string): boolean {
+  const art = artSchluessel(k);
+  return (
+    k.titel.toLowerCase().includes(q) ||
+    k.aussage.toLowerCase().includes(q) ||
+    k.text.toLowerCase().includes(q) ||
+    (k.quelle?.toLowerCase().includes(q) ?? false) ||
+    (k.hinweis?.toLowerCase().includes(q) ?? false) ||
+    (k.art?.toLowerCase().includes(q) ?? false) ||
+    artLabel(art).toLowerCase().includes(q) ||
+    k.themen.some((t) => t.titel.toLowerCase().includes(q)) ||
+    k.aliase.some((a) => a.toLowerCase().includes(q))
+  );
+}
+
 function Zusatz({ titel, eintraege }: { titel: string; eintraege: string[] }) {
   if (eintraege.length === 0) return null;
   return (
@@ -119,9 +146,12 @@ export function Eingang({ api = tauriEingangApi }: Props) {
   const { vault } = useVault();
   const [stand, setStand] = useState<EingangStand | null>(null);
   const [offenId, setOffenId] = useState<string | null>(null);
+  const [artFilter, setArtFilter] = useState<string>("alle");
+  const [suche, setSuche] = useState("");
   const [fehler, setFehler] = useState<string | null>(null);
   const [schritt, setSchritt] = useState<Schritt | null>(null);
   const [beschaeftigt, setBeschaeftigt] = useState(false);
+  const sucheRef = useRef<HTMLInputElement>(null);
   const montiertRef = useRef(true);
   const kontextRef = useRef(0);
   const ladeSeqRef = useRef(0);
@@ -153,6 +183,8 @@ export function Eingang({ api = tauriEingangApi }: Props) {
     tuLaeuftRef.current = false;
     setBeschaeftigt(false);
     setStand(null);
+    setArtFilter("alle");
+    setSuche("");
     setSchritt(null);
     setFehler(null);
     api.stand().then(
@@ -219,6 +251,28 @@ export function Eingang({ api = tauriEingangApi }: Props) {
     );
   }
 
+  const vorschlaege = stand.vorschlaege;
+  const q = suche.trim().toLowerCase();
+  const suchTreffer = q ? vorschlaege.filter((k) => passtZurSuche(k, q)) : vorschlaege;
+  const vorhandeneArten = new Set(vorschlaege.map(artSchluessel));
+  const filterOptionen = [
+    "alle",
+    ...ART_REIHENFOLGE.filter((a) => vorhandeneArten.has(a) || artFilter === a),
+    ...(vorhandeneArten.has(ART_SONSTIGE) || artFilter === ART_SONSTIGE ? [ART_SONSTIGE] : []),
+  ];
+  const zaehler: Record<string, number> = { alle: suchTreffer.length };
+  for (const k of suchTreffer) {
+    const a = artSchluessel(k);
+    zaehler[a] = (zaehler[a] ?? 0) + 1;
+  }
+  const gefiltert = artFilter === "alle" ? suchTreffer : suchTreffer.filter((k) => artSchluessel(k) === artFilter);
+  const sucheTrim = suche.trim();
+  const leerMeldung = sucheTrim
+    ? artFilter === "alle"
+      ? `Keine Einträge für „${sucheTrim}“.`
+      : `Keine Einträge für „${sucheTrim}“ in ${artLabel(artFilter)}.`
+    : `Keine Einträge für „${artLabel(artFilter)}“.`;
+
   return (
     <section className="ansicht eingang">
       <h1>Eingang</h1>
@@ -240,37 +294,110 @@ export function Eingang({ api = tauriEingangApi }: Props) {
         </p>
       )}
 
-      {stand.vorschlaege.length === 0 ? (
+      {vorschlaege.length === 0 ? (
         <p className="gedaempft">Noch nichts im Eingang.</p>
       ) : (
-        <ul className="eingang-liste" aria-label="Knoten-Vorschläge">
-          {stand.vorschlaege.map((k) => {
-            const auf = k.id === offenId;
-            return (
-              <li key={k.id}>
-                <button className="eingang-zeile" aria-expanded={auf} onClick={() => setOffenId(auf ? null : k.id)}>
-                  <span className="eingang-titel">
-                    <Markdown text={k.titel} />
-                  </span>
-                  {!auf && (
-                    <span className="klein gedaempft">
-                      <Markdown text={k.aussage} />
-                    </span>
-                  )}
+        <>
+          <div className="eingang-filter" data-testid="eingang-filter">
+            <div className="auswahl eingang-filter-wahl" role="group" aria-label="Vorschläge nach Art filtern">
+              {filterOptionen.map((wert) => (
+                <button
+                  key={wert}
+                  type="button"
+                  aria-pressed={artFilter === wert}
+                  data-testid={`eingang-filter-${wert}`}
+                  onClick={() => setArtFilter(wert)}
+                >
+                  <span>{artLabel(wert)}</span>
+                  <span className="eingang-filter-zahl">{zaehler[wert] ?? 0}</span>
                 </button>
-                {auf && (
-                  <Vorschlag
-                    key={k.stand}
-                    k={k}
-                    beschaeftigt={beschaeftigt}
-                    onBestaetigen={(a, t, o) => bestaetige(k, a, t, o)}
-                    onAblehnen={() => lehneAb(k)}
-                  />
-                )}
-              </li>
-            );
-          })}
-        </ul>
+              ))}
+            </div>
+            <div className="eingang-suche-feld">
+              <input
+                ref={sucheRef}
+                type="search"
+                className="eingang-suche"
+                data-testid="eingang-suche"
+                aria-label="Eingang durchsuchen"
+                placeholder="Suchen …"
+                value={suche}
+                onChange={(ev) => setSuche(ev.target.value)}
+                onKeyDown={(ev) => {
+                  if (ev.key === "Escape" && suche) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    ev.nativeEvent.stopPropagation();
+                    setSuche("");
+                  }
+                }}
+              />
+              {suche && (
+                <button
+                  type="button"
+                  className="eingang-suche-leeren"
+                  data-testid="eingang-suche-leeren"
+                  aria-label="Suche leeren"
+                  onClick={() => {
+                    setSuche("");
+                    sucheRef.current?.focus();
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
+
+          {gefiltert.length === 0 ? (
+            <div className="eingang-leer" data-testid="eingang-leer" role="status">
+              <p>{leerMeldung}</p>
+              <button
+                type="button"
+                data-testid="eingang-filter-reset"
+                onClick={() => {
+                  setArtFilter("alle");
+                  setSuche("");
+                }}
+              >
+                Filter zurücksetzen
+              </button>
+            </div>
+          ) : (
+            <ul className="eingang-liste" aria-label="Knoten-Vorschläge">
+              {gefiltert.map((k) => {
+                const auf = k.id === offenId;
+                return (
+                  <li key={k.id}>
+                    <button
+                      className="eingang-zeile"
+                      aria-expanded={auf}
+                      onClick={() => setOffenId(auf ? null : k.id)}
+                    >
+                      <span className="eingang-titel">
+                        <Markdown text={k.titel} />
+                      </span>
+                      {!auf && (
+                        <span className="klein gedaempft">
+                          <Markdown text={k.aussage} />
+                        </span>
+                      )}
+                    </button>
+                    {auf && (
+                      <Vorschlag
+                        key={k.stand}
+                        k={k}
+                        beschaeftigt={beschaeftigt}
+                        onBestaetigen={(a, t, o) => bestaetige(k, a, t, o)}
+                        onAblehnen={() => lehneAb(k)}
+                      />
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
       )}
 
       {stand.weitere > 0 && (

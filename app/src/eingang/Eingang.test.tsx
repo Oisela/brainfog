@@ -290,4 +290,168 @@ describe("Eingang", () => {
       resolvePending({ ...LEER, vorschlaege: [HOOKE] });
     });
   });
+
+  it("hides the filter bar when no proposals wait", async () => {
+    await zeige(api(LEER));
+    expect(wurzel.querySelector('[data-testid="eingang-filter"]')).toBeNull();
+  });
+
+  it("filters proposals by type pills with dynamic counts and aria-pressed", async () => {
+    const begriff: KnotenVorschlag = {
+      ...HOOKE,
+      id: "K2",
+      titel: "Trägheit",
+      art: "begriff",
+      aussage: "Masse widersetzt sich Beschleunigung",
+      themen: [{ id: "T2", titel: "Mechanik" }],
+      stand: "s2",
+    };
+    const ohneArt: KnotenVorschlag = {
+      ...HOOKE,
+      id: "K3",
+      titel: "Notiz ohne Art",
+      art: null,
+      aussage: "Freie Bemerkung",
+      stand: "s3",
+    };
+    await zeige(api({ ...LEER, vorschlaege: [HOOKE, begriff, ohneArt] }));
+
+    const alle = wurzel.querySelector<HTMLButtonElement>('[data-testid="eingang-filter-alle"]')!;
+    const formel = wurzel.querySelector<HTMLButtonElement>('[data-testid="eingang-filter-formel"]')!;
+    const begriffBtn = wurzel.querySelector<HTMLButtonElement>('[data-testid="eingang-filter-begriff"]')!;
+    const sonstige = wurzel.querySelector<HTMLButtonElement>('[data-testid="eingang-filter-sonstige"]')!;
+
+    expect(alle.getAttribute("aria-pressed")).toBe("true");
+    expect(alle.textContent).toContain("3");
+    expect(formel.getAttribute("aria-pressed")).toBe("false");
+    expect(formel.textContent).toContain("1");
+    expect(begriffBtn.textContent).toContain("1");
+    expect(sonstige.textContent).toContain("1");
+    expect(wurzel.querySelectorAll(".eingang-liste > li")).toHaveLength(3);
+
+    await act(async () => begriffBtn.click());
+    expect(begriffBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(alle.getAttribute("aria-pressed")).toBe("false");
+    const zeilen = wurzel.querySelectorAll(".eingang-liste > li");
+    expect(zeilen).toHaveLength(1);
+    expect(zeilen[0].textContent).toContain("Trägheit");
+
+    await act(async () => sonstige.click());
+    expect(sonstige.getAttribute("aria-pressed")).toBe("true");
+    expect(wurzel.querySelectorAll(".eingang-liste > li")).toHaveLength(1);
+    expect(wurzel.querySelector(".eingang-liste > li")?.textContent).toContain("Notiz ohne Art");
+  });
+
+  it("filters live case-insensitively and combines search with type pills", async () => {
+    const begriff: KnotenVorschlag = {
+      ...HOOKE,
+      id: "K2",
+      titel: "Energieerhaltung",
+      art: "begriff",
+      aussage: "Gesamtenergie bleibt konstant",
+      themen: [{ id: "T2", titel: "Federn" }],
+      quelle: "vorlesung-03",
+      aliase: ["Erhaltungssatz"],
+      stand: "s2",
+    };
+    await zeige(api({ ...LEER, vorschlaege: [HOOKE, begriff] }));
+
+    const suche = wurzel.querySelector<HTMLInputElement>('[data-testid="eingang-suche"]')!;
+    const setzen = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const sucheTippen = async (wert: string) => {
+      await act(async () => {
+        setzen.call(suche, wert);
+        suche.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    // Match by alias (case-insensitive)
+    await sucheTippen("ERHALTUNGSSATZ");
+    expect(wurzel.querySelectorAll(".eingang-liste > li")).toHaveLength(1);
+    expect(wurzel.querySelector(".eingang-liste > li")?.textContent).toContain("Energieerhaltung");
+    expect(wurzel.querySelector('[data-testid="eingang-filter-alle"]')?.textContent).toContain("1");
+    expect(wurzel.querySelector('[data-testid="eingang-filter-formel"]')?.textContent).toContain("0");
+    expect(wurzel.querySelector('[data-testid="eingang-filter-begriff"]')?.textContent).toContain("1");
+
+    // Combine search ("federn" matches both) with type pill ("formel")
+    await sucheTippen("federn");
+    expect(wurzel.querySelectorAll(".eingang-liste > li")).toHaveLength(2);
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="eingang-filter-formel"]')!.click();
+    });
+    expect(wurzel.querySelectorAll(".eingang-liste > li")).toHaveLength(1);
+    expect(wurzel.querySelector(".eingang-liste > li")?.textContent).toContain("Hooke");
+  });
+
+  it("clears search via clear button with focus return and via Escape with stopPropagation", async () => {
+    await zeige(api({ ...LEER, vorschlaege: [HOOKE] }));
+    const suche = wurzel.querySelector<HTMLInputElement>('[data-testid="eingang-suche"]')!;
+    const setzen = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+
+    expect(wurzel.querySelector('[data-testid="eingang-suche-leeren"]')).toBeNull();
+    await act(async () => {
+      setzen.call(suche, "hooke");
+      suche.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const leeren = wurzel.querySelector<HTMLButtonElement>('[data-testid="eingang-suche-leeren"]')!;
+    expect(leeren).not.toBeNull();
+    await act(async () => leeren.click());
+    expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
+
+    // Escape clears and stops propagation so global handlers (window) do not fire
+    await act(async () => {
+      setzen.call(suche, "federn");
+      suche.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const elternEsc = vi.fn();
+    window.addEventListener("keydown", elternEsc);
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    window.removeEventListener("keydown", elternEsc);
+    expect(suche.value).toBe("");
+    expect(elternEsc).not.toHaveBeenCalled();
+  });
+
+  it("shows empty filter state with reset button and resets filters on vault switch", async () => {
+    const a = api({ ...LEER, vorschlaege: [HOOKE] });
+    await zeige(a);
+
+    const suche = wurzel.querySelector<HTMLInputElement>('[data-testid="eingang-suche"]')!;
+    const setzen = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setzen.call(suche, "unauffindbar");
+      suche.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const leer = wurzel.querySelector('[data-testid="eingang-leer"]')!;
+    expect(leer).not.toBeNull();
+    expect(leer.textContent).toContain("Keine Einträge für „unauffindbar“");
+    expect(wurzel.querySelector(".eingang-liste")).toBeNull();
+
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="eingang-filter-reset"]')!.click();
+    });
+    expect(wurzel.querySelector('[data-testid="eingang-leer"]')).toBeNull();
+    expect(wurzel.querySelectorAll(".eingang-liste > li")).toHaveLength(1);
+
+    // Vault switch clears active search/type filter
+    await act(async () => {
+      setzen.call(suche, "weg");
+      suche.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(wurzel.querySelector('[data-testid="eingang-leer"]')).not.toBeNull();
+    const andererVault = { vault: { root: "/vault-2" } as VaultSummary, wechsle: () => {}, fehler: null };
+    await act(async () =>
+      root!.render(
+        <VaultContext.Provider value={andererVault}>
+          <Eingang api={a} />
+        </VaultContext.Provider>,
+      ),
+    );
+    await act(async () => {});
+    expect(wurzel.querySelector('[data-testid="eingang-leer"]')).toBeNull();
+    expect(wurzel.querySelector<HTMLInputElement>('[data-testid="eingang-suche"]')?.value).toBe("");
+  });
 });
