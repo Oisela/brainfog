@@ -22,6 +22,7 @@ import { planOrt } from "../brett/planOrt";
 import { useTutorFensterZeigen } from "../tutor/frei/belegt";
 import { verlaufZeilen } from "./verlauf";
 import { nimmLokal } from "./lokal";
+import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { istBeschaeftigt, liestNur, merkeTun, verliertText } from "./vorrang";
 import { appZustand, meldeBuehne, meldeGeteilt, meldeWartet } from "./zustand";
 import "../lernen/lernen.css";
@@ -319,6 +320,13 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     setLinksStelle({ pos, frisch });
   }
 
+  /** True while focus sits in an editable field outside the stage, so a tafel update must not steal it. */
+  function fokusInEingabeAusserhalb(): boolean {
+    const aktiv = document.activeElement;
+    if (!aktiv || aktiv === document.body || !istTextEingabeAktiv(aktiv)) return false;
+    return !buehneRef.current?.contains(aktiv) && !linksRef.current?.contains(aktiv);
+  }
+
   /**
    * A new command, from the tutor or (`selbst`) from the learner's own "Im Tutor öffnen": his own
    * never waits behind his clicks. Uses only refs and setters, so the first render's copy works too.
@@ -354,13 +362,15 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       }
     }
     // On "Tutor" a PDF opens in the sidebar beside the board, not a window over the view.
-    // A tafel that replaces the tafel he is looking at is the tutor going on with the same exercise:
-    // it needs no question, however much he clicked in the PDF beside it (0.8.12, Splitscreen).
+    // A tafel update on an already-open non-lesson side applies directly without a "Zeigen" click,
+    // unless focus sits in an active input outside the stage (Karte 2787 / 1884).
     const gezeigtHier = seite === "links" ? linksSichtbarRef.current : stelleRef.current ? verlaufRef.current[stelleRef.current.pos] : null;
-    const tafelErsetzt = g.art === "tafel" && gezeigtHier?.art === "tafel";
-    const sofort = selbst || tafelHier || tafelErsetzt || (g.art === "pdf" && (istLektionAktiv() || (pdfLeiste.da() && (strukturAktiv || seite !== "links"))));
+    const tipptAusserhalb = fokusInEingabeAusserhalb();
+    const tafelNachschub = g.art === "tafel" && !!gezeigtHier && gezeigtHier.art !== "lektion" && !tipptAusserhalb;
+    const sofort = selbst || tafelHier || tafelNachschub || (g.art === "pdf" && (istLektionAktiv() || (pdfLeiste.da() && (strukturAktiv || seite !== "links"))));
+    const schuetzeFokus = g.art === "tafel" && !selbst && !tafelHier && tipptAusserhalb;
     // Only the newest of a side waits; the others are in the history.
-    if ((!sofort && istBeschaeftigt()) || verliert(g)) {
+    if ((!sofort && istBeschaeftigt()) || schuetzeFokus || verliert(g)) {
       const w = { ...wartetRef.current, [seite]: { pos, seit: new Date().toISOString() }, hinweis: undefined };
       wartetRef.current = w;
       setWartet(w);
