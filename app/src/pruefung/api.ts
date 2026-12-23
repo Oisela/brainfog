@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 export interface ImportAufgabe {
   nr: string;
@@ -208,6 +208,84 @@ export function probeStartenOptionen(pruefungId: string, optionen: ProbeStartOpt
 
 export function probeTutorGesperrt(): Promise<string | null> {
   return isTauri() ? invoke<string | null>("probe_tutor_gesperrt") : Promise.resolve(null);
+}
+
+/** Snapshot of an active written mock exam returned by `probe_aktive_schriftliche`. */
+export interface AktiveSchriftlicheProbe {
+  probe_id: string;
+  pruefung_id: string;
+  titel: string;
+  fach_id: string | null;
+  fach_name: string;
+  hilfsmittel: string[];
+  aufgespart: boolean;
+  pausiert: boolean;
+  zeit_aktiv: boolean;
+  dauer_min: number;
+  schreib_modus: "app" | "papier";
+  zwischen_korrektur: boolean;
+  teile: import("../api").Teilaufgabe[];
+}
+
+export const PROBE_FORTSETZEN_EVENT = "brainfog:probepruefung-fortsetzen";
+
+export function probeAktiveSchriftliche(): Promise<AktiveSchriftlicheProbe | null> {
+  return isTauri() ? invoke<AktiveSchriftlicheProbe | null>("probe_aktive_schriftliche") : Promise.resolve(null);
+}
+
+let aktiveProbeStand: AktiveSchriftlicheProbe | null = null;
+const aktiveProbeHoerer = new Set<() => void>();
+
+function meldeAktiveProbe() {
+  for (const fn of aktiveProbeHoerer) fn();
+}
+
+export function aktuelleAktiveProbe(): AktiveSchriftlicheProbe | null {
+  return aktiveProbeStand;
+}
+
+export function setzeAktiveProbe(probe: AktiveSchriftlicheProbe | null): void {
+  aktiveProbeStand = probe;
+  meldeAktiveProbe();
+}
+
+export function leereAktiveProbe(): void {
+  setzeAktiveProbe(null);
+}
+
+export async function ladeAktiveProbe(): Promise<AktiveSchriftlicheProbe | null> {
+  if (!isTauri()) return aktiveProbeStand;
+  try {
+    const stand = await probeAktiveSchriftliche();
+    setzeAktiveProbe(stand);
+    return stand;
+  } catch {
+    return aktiveProbeStand;
+  }
+}
+
+export function fortsetzenAktiveProbe(probe?: AktiveSchriftlicheProbe | null): void {
+  const ziel = probe ?? aktiveProbeStand;
+  if (!ziel) return;
+  window.dispatchEvent(new CustomEvent<AktiveSchriftlicheProbe>(PROBE_FORTSETZEN_EVENT, { detail: ziel }));
+}
+
+export async function abgebenAktiveProbe(probe?: AktiveSchriftlicheProbe | null): Promise<void> {
+  const ziel = probe ?? aktiveProbeStand;
+  if (!ziel) return;
+  const { probeAbgeben } = await import("../api");
+  await probeAbgeben(ziel.probe_id);
+  leereAktiveProbe();
+}
+
+export function useAktiveProbe(): AktiveSchriftlicheProbe | null {
+  return useSyncExternalStore(
+    (cb) => {
+      aktiveProbeHoerer.add(cb);
+      return () => aktiveProbeHoerer.delete(cb);
+    },
+    () => aktiveProbeStand,
+  );
 }
 
 /** Shows a calm loading hint only after 200 ms so quick calls never flash (D12). */

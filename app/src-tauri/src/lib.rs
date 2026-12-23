@@ -2878,6 +2878,7 @@ pub fn run() {
             pruefung::probe_entwurf_loeschen,
             pruefung::probe_starten_optionen,
             pruefung::probe_tutor_gesperrt,
+            pruefung::probe_aktive_schriftliche,
             blatt::blaetter,
             blatt::alle_blaetter,
             blatt::blatt_neu,

@@ -304,6 +304,8 @@ pub struct Runde {
     pub kacheln: usize,
     /// The active subject: a PDF of another one is not opened (#2712).
     pub grenze: Fachgrenze,
+    /// Open file ID (`kennung`) in the Explorer, if any (#2769).
+    pub offene_datei: Option<String>,
 }
 
 /// The tools of one turn.
@@ -412,6 +414,53 @@ impl TutorKasten {
     pub fn mit_begleit(mut self, begleit: Option<Begleit>) -> Self {
         self.runde.begleit = begleit;
         self
+    }
+
+    /// Carries the currently open Explorer file ID so `datei_bearbeiten` / `datei_oeffnen` target
+    /// the open Datei-Vault file when `vault` and `datei` are omitted (#2769).
+    pub fn mit_offener_datei(mut self, datei: Option<String>) -> Self {
+        self.runde.offene_datei = datei;
+        self
+    }
+
+    fn ergaenze_offene_datei(&self, ziel: &mut lern_core::datei_edit::Ziel) {
+        if ziel.kennung.is_some() || ziel.datei_vault.is_some() {
+            return;
+        }
+        let Some(ref offen_str) = self.runde.offene_datei else {
+            return;
+        };
+        let Ok(offen_id) = offen_str.trim().parse::<lern_core::Id>() else {
+            return;
+        };
+        let Ok(fund) = lern_core::dateien::tutor::finde(self.w.vault(), offen_id) else {
+            return;
+        };
+        let ziel_pfad = ziel
+            .pfad
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let passt = match ziel_pfad {
+            None => true,
+            Some(p) => {
+                let norm = p.replace('\\', "/");
+                let norm = norm.trim_start_matches('/');
+                let norm_ohne_vault = norm
+                    .strip_prefix(&format!("{}/", fund.vault))
+                    .unwrap_or(norm);
+                let dateiname = fund
+                    .datei
+                    .pfad
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&fund.datei.pfad);
+                norm_ohne_vault == fund.datei.pfad || norm_ohne_vault == dateiname
+            }
+        };
+        if passt {
+            ziel.kennung = Some(offen_id.to_string());
+        }
     }
 
     /// The call as it runs and its new tiles, after the rules beside an open file. Nothing
@@ -1315,11 +1364,12 @@ impl TutorKasten {
                 Ok(res)
             }
             "datei_bearbeiten" => {
-                let ziel = lern_core::datei_edit::Ziel {
+                let mut ziel = lern_core::datei_edit::Ziel {
                     datei_vault: s("vault").map(str::to_string),
                     kennung: s("datei").map(str::to_string),
                     pfad: s("pfad").map(str::to_string),
                 };
+                self.ergaenze_offene_datei(&mut ziel);
                 let aktion = match s("aktion").ok_or("Fehler: `aktion` fehlt (`ersetzen`, `einfuegen` oder `volltext`).")? {
                     "ersetzen" => lern_core::datei_edit::EditAktion::Ersetzen {
                         suchen: s("suchen")
@@ -1367,11 +1417,12 @@ impl TutorKasten {
                     .datei_bearbeiten(&ziel, &aktion, s("zusammenfassung"))
             }
             "datei_oeffnen" => {
-                let ziel = lern_core::datei_edit::Ziel {
+                let mut ziel = lern_core::datei_edit::Ziel {
                     datei_vault: s("vault").map(str::to_string),
                     kennung: s("datei").map(str::to_string),
                     pfad: s("pfad").map(str::to_string),
                 };
+                self.ergaenze_offene_datei(&mut ziel);
                 self.w.datei_oeffnen(&ziel)
             }
             "pdf_seiten" => {

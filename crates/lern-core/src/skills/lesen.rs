@@ -62,7 +62,7 @@ fn schema_datei_bearbeiten() -> Value {
         "properties": {
             "datei": {"type": "string", "description": "`kennung` (oder `pfad`)"},
             "pfad": {"type": "string", "description": "Relativer Pfad (.md/.tex/.txt/.bib)"},
-            "vault": {"type": "string"},
+            "vault": {"type": "string", "description": "Name oder ID des Datei-Vaults, falls die Datei in einem Datei-Vault liegt"},
             "aktion": {"type": "string", "enum": ["ersetzen", "einfuegen", "volltext"], "description": "Art der Bearbeitung"},
             "suchen": {"type": "string"},
             "ersetzen": {"type": "string"},
@@ -82,7 +82,7 @@ fn schema_datei_oeffnen() -> Value {
         "properties": {
             "datei": {"type": "string", "description": "`kennung` (oder `pfad`)"},
             "pfad": {"type": "string", "description": "Relativer Pfad (.md/.tex/.txt/.bib)"},
-            "vault": {"type": "string"},
+            "vault": {"type": "string", "description": "Name oder ID des Datei-Vaults, falls die Datei in einem Datei-Vault liegt"},
         },
     })
 }

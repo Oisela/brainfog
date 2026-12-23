@@ -1114,8 +1114,8 @@ fn kontext_text_mit(
         .and_then(|d| lern_core::dateien::tutor::finde(vault, d).ok())
     {
         t.push_str(&format!(
-            "Offene Datei: {} im Ordner {} ({})\n",
-            f.datei.pfad, f.vault, f.datei.kennung
+            "Offene Datei: {} im Ordner {} (datei: {}, vault: {})\n",
+            f.datei.pfad, f.vault, f.datei.kennung, f.vault
         ));
     }
     if let Some(s) = &k.stift {
@@ -3326,6 +3326,7 @@ where
     let mut kasten = MeldenderKasten {
         innen: tutor_kasten(vault.clone(), &wahl, jetzt, auftrag, zweck, kein_zeige_pdf)?
             .mit_begleit(kontext.begleit.as_deref().cloned())
+            .mit_offener_datei(kontext.datei.clone())
             .mit_grenze(fachgrenze(vault, kontext, auftrag)),
         kanal,
         kachel_nr: 0,
@@ -3940,7 +3941,7 @@ mod tests {
         assert_eq!(
             frage_kontext(&v, &kontext, jetzt),
             format!(
-                "Ansicht: dateien\nOffene Datei: T3/Protokoll.tex im Ordner {name} ({})\n",
+                "Ansicht: dateien\nOffene Datei: T3/Protokoll.tex im Ordner {name} (datei: {}, vault: {name})\n",
                 k("T3/Protokoll.tex")
             )
         );

@@ -12,17 +12,144 @@ use lern_core::pruefung_muendlich::{
 };
 use lern_core::verbindungen::Tutor;
 use lern_ki_http::bezahlt;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::tutor::{blockierend, TutorState};
 #[cfg(test)]
 use crate::with_vault;
 use crate::{aktueller_vault, core_err, parse_id, verbindungen, AppState};
+use lern_core::altpruefung::Teilaufgabe;
 use lern_core::probepruefung::{self, ProbeStartOptionen};
-use lern_core::{uebersicht, Vault};
+use lern_core::{frontmatter, log, uebersicht, Vault};
 
 pub const TUTOR_STUMM_MELDUNG: &str = "Prüfungsmodus aktiv: Der Tutor ist während einer laufenden schriftlichen Probeprüfung stummgeschaltet. Gib die Prüfung ab, um wieder Hilfe zu erhalten.";
+
+/// Snapshot of a currently active (running or paused) written mock exam so the UI can restore
+/// `PruefWhiteboard` or offer a direct hand-in across app restarts (#2768, #2759).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AktiveSchriftlicheProbe {
+    pub probe_id: String,
+    pub pruefung_id: String,
+    pub titel: String,
+    pub fach_id: Option<String>,
+    pub fach_name: String,
+    pub hilfsmittel: Vec<String>,
+    pub aufgespart: bool,
+    pub pausiert: bool,
+    pub zeit_aktiv: bool,
+    pub dauer_min: u32,
+    pub schreib_modus: String,
+    pub zwischen_korrektur: bool,
+    pub teile: Vec<Teilaufgabe>,
+}
+
+fn fach_titel_fuer(vault: &Vault, fach_id: &str) -> Option<String> {
+    let dir = uebersicht::fach_verzeichnis(vault, fach_id).ok()??;
+    let doc = frontmatter::read(&dir.join("fach.md")).ok()?;
+    doc.get_str("titel")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn aktive_schriftliche_probe_in(vault: &Vault) -> Result<Option<AktiveSchriftlicheProbe>, String> {
+    let events = log::read_all(&vault.path("sitzungen"))
+        .map_err(core_err)?
+        .events;
+    let Some(probe_id) = probepruefung::aktive_schriftliche_pruefung_in(&events) else {
+        return Ok(None);
+    };
+    let probe_str = probe_id.to_string();
+    let start_event = events.iter().find(|e| {
+        e.get("art").and_then(|v| v.as_str()) == Some("probe_start")
+            && e.get("probe").and_then(|v| v.as_str()) == Some(probe_str.as_str())
+    });
+    let pruefung_id_str = start_event
+        .and_then(|e| e.get("pruefung").and_then(|v| v.as_str()))
+        .unwrap_or_default()
+        .to_string();
+    let schreib_modus = start_event
+        .and_then(|e| e.get("schreib_modus").and_then(|v| v.as_str()))
+        .filter(|s| *s == "app" || *s == "papier")
+        .unwrap_or("app")
+        .to_string();
+    let zwischen_korrektur = start_event
+        .and_then(|e| e.get("zwischen_korrektur").and_then(|v| v.as_bool()))
+        .unwrap_or(false);
+
+    let gefunden = pruefung_id_str
+        .parse()
+        .ok()
+        .and_then(|pid| uebersicht::finde_pruefung(vault, pid).ok().flatten());
+
+    let uhr = probepruefung::uhr(&events, probe_id, jetzt());
+    let zeit_aktiv = uhr.map(|u| !u.ohne_limit).unwrap_or(true);
+    let pausiert = uhr.map(|u| !u.laeuft && !u.abgegeben).unwrap_or(false);
+    let dauer_min = match uhr {
+        Some(u) if !u.ohne_limit => {
+            let rest_min = (u.rest.num_seconds() + 59) / 60;
+            u32::try_from(rest_min.max(1)).unwrap_or(90)
+        }
+        _ => gefunden
+            .as_ref()
+            .and_then(|g| g.pruefung.dauer_min)
+            .unwrap_or(90),
+    };
+
+    let (titel, fach_id, fach_name, hilfsmittel, aufgespart, teile) = match gefunden {
+        Some(g) => {
+            let fach_name =
+                fach_titel_fuer(vault, &g.fach).unwrap_or_else(|| "Allgemein".to_string());
+            let hilfsmittel = g
+                .pruefung
+                .hilfsmittel
+                .as_deref()
+                .map(|raw| {
+                    raw.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let teile = probepruefung::aufgaben(&events, probe_id, &g.pruefung)
+                .unwrap_or_else(|| g.pruefung.teilaufgaben.clone());
+            (
+                g.pruefung.titel,
+                Some(g.fach),
+                fach_name,
+                hilfsmittel,
+                g.pruefung.unberuehrt,
+                teile,
+            )
+        }
+        None => (
+            "Schriftliche Probeprüfung".to_string(),
+            None,
+            "Allgemein".to_string(),
+            Vec::new(),
+            false,
+            Vec::new(),
+        ),
+    };
+
+    Ok(Some(AktiveSchriftlicheProbe {
+        probe_id: probe_str,
+        pruefung_id: pruefung_id_str,
+        titel,
+        fach_id,
+        fach_name,
+        hilfsmittel,
+        aufgespart,
+        pausiert,
+        zeit_aktiv,
+        dauer_min,
+        schreib_modus,
+        zwischen_korrektur,
+        teile,
+    }))
+}
 
 /// Hard runtime gate: refuses tutor calls while a written mock exam is active (not handed in).
 pub fn pruefe_tutor_nicht_stumm(vault: &Vault) -> Result<(), String> {
@@ -37,6 +164,14 @@ pub fn probe_tutor_gesperrt_von(state: &AppState) -> Result<Option<String>, Stri
     with_vault(state, |v| {
         probepruefung::aktive_schriftliche_pruefung(v).map(|id| id.map(|i| i.to_string()))
     })
+}
+
+#[cfg(test)]
+pub fn probe_aktive_schriftliche_von(
+    state: &AppState,
+) -> Result<Option<AktiveSchriftlicheProbe>, String> {
+    let vault = aktueller_vault(state)?;
+    aktive_schriftliche_probe_in(&vault)
 }
 
 #[cfg(test)]
@@ -436,6 +571,14 @@ pub async fn probe_tutor_gesperrt(state: State<'_, AppState>) -> Result<Option<S
     .await
 }
 
+#[tauri::command]
+pub async fn probe_aktive_schriftliche(
+    state: State<'_, AppState>,
+) -> Result<Option<AktiveSchriftlicheProbe>, String> {
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || aktive_schriftliche_probe_in(&vault)).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,8 +824,22 @@ mod tests {
             Some(probe_id.as_str())
         );
 
+        let aktiv = probe_aktive_schriftliche_von(&state)
+            .unwrap()
+            .expect("active written exam snapshot must be returned for restart recovery");
+        assert_eq!(aktiv.probe_id, probe_id);
+        assert_eq!(aktiv.fach_name, "Quantenmechanik");
+        assert_ne!(aktiv.fach_name, fach_id);
+        assert_eq!(aktiv.titel, "Elektrostatik WS25");
+        assert!(!aktiv.zeit_aktiv);
+        assert!(!aktiv.pausiert);
+        assert_eq!(aktiv.teile.len(), 1);
+        assert_eq!(aktiv.teile[0].nr, "1");
+
         crate::probe_pausieren_von(&state, &probe_id).unwrap();
         assert!(pruefe_tutor_nicht_stumm(&vault).is_err());
+        let pausiert_snap = probe_aktive_schriftliche_von(&state).unwrap().unwrap();
+        assert!(pausiert_snap.pausiert);
 
         // Still `unberuehrt` while paused; only real hand-in clears `unberuehrt` and unmutes tutor.
         let vor_abgabe = uebersicht::finde_pruefung(&vault, erg.id).unwrap().unwrap();
@@ -691,6 +848,7 @@ mod tests {
         crate::probe_abgeben_von(&state, &probe_id).unwrap();
         assert!(pruefe_tutor_nicht_stumm(&vault).is_ok());
         assert_eq!(probe_tutor_gesperrt_von(&state).unwrap(), None);
+        assert_eq!(probe_aktive_schriftliche_von(&state).unwrap(), None);
 
         let nach_abgabe = uebersicht::finde_pruefung(&vault, erg.id).unwrap().unwrap();
         assert!(!nach_abgabe.pruefung.unberuehrt);
