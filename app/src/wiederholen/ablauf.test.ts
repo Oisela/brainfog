@@ -11,6 +11,7 @@ import {
   neueRunde,
   RHYTHMUS_START,
   rhythmusHinweisText,
+  rundenFortschritt,
   rundenTaste,
   vorschlagNote,
   waehle,
@@ -343,6 +344,59 @@ describe("Erst-produzieren & Prüfpunkte-Doppelung (FL5-PROD)", () => {
     // Weniger als 2 Prüfpunkte (keine Checkliste sichtbar) -> Antwort unverändert.
     expect(antwortOhnePruefpunkte("- Formel exakt", [punkte[0]])).toBe("- Formel exakt");
     expect(antwortOhnePruefpunkte("- Formel exakt", [])).toBe("- Formel exakt");
+  });
+});
+
+describe("Sitzungs-Fortschritt & schwache Karten (WIED-STAT)", () => {
+  it("berechnet ehrlichen Fortschritt X / Y und bleibt bei Nochmal-Rückkehr stabil", () => {
+    let r = neueRunde([karte("a"), karte("b"), karte("c")]);
+    expect(rundenFortschritt(r)).toEqual({ erledigt: 0, gesamt: 3, anteil: 0 });
+
+    // Karte a sofort gewusst -> 1 / 3 erledigt.
+    r = nachNote(r, 3);
+    expect(rundenFortschritt(r)).toEqual({ erledigt: 1, gesamt: 3, anteil: 1 / 3 });
+
+    // Karte b nicht gewusst -> kommt ans Ende, bleibt bei 1 / 3.
+    r = nachNote(r, 1);
+    expect(rundenFortschritt(r)).toEqual({ erledigt: 1, gesamt: 3, anteil: 1 / 3 });
+
+    // Karte c mit Mühe -> 2 / 3 erledigt.
+    r = nachNote(r, 2);
+    expect(rundenFortschritt(r)).toEqual({ erledigt: 2, gesamt: 3, anteil: 2 / 3 });
+
+    // Karte b im zweiten Anlauf gewusst -> 3 / 3 erledigt.
+    r = nachNote(r, 3);
+    expect(rundenFortschritt(r)).toEqual({ erledigt: 3, gesamt: 3, anteil: 1 });
+  });
+
+  it("sammelt Nochmal- und Mit-Mühe-Karten ohne Duplikate und übernimmt Ersatz-Karten", () => {
+    const a = karte("a");
+    const b = karte("b");
+    const c = karte("c");
+    const bErsatz = karte("b", true);
+
+    let r = neueRunde([a, b, c]);
+    expect(r.schwach).toEqual([]);
+
+    // a: sofort gewusst -> nicht schwach.
+    r = nachNote(r, 3);
+    expect(r.schwach).toEqual([]);
+
+    // b: nicht gewusst mit Ersatz-Karte -> in schwach als Ersatz.
+    r = nachNote(r, 1, bErsatz);
+    expect(r.schwach).toEqual([bErsatz]);
+
+    // c: mit Mühe -> in schwach nach b.
+    r = nachNote(r, 2);
+    expect(r.schwach).toEqual([bErsatz, c]);
+
+    // b erneut nicht gewusst -> kein Duplikat in schwach.
+    r = nachNote(r, 1);
+    expect(r.schwach).toEqual([bErsatz, c]);
+
+    // b beim nächsten Mal gewusst -> bleibt trotzdem als schwache Karte dieser Sitzung gemerkt.
+    r = nachNote(r, 3);
+    expect(r.schwach).toEqual([bErsatz, c]);
   });
 });
 

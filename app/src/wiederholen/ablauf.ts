@@ -15,6 +15,10 @@ export interface Runde {
   schlange: Karte[];
   rueckkehr: Record<string, number>;
   phase: Phase;
+  /** Number of cards this round started with (constant during the round). */
+  gesamt: number;
+  /** Cards rated „Wusste ich nicht“ (1) or „Mit Mühe“ (2) in this round, deduplicated in order. */
+  schwach: Karte[];
 }
 
 /** Transient exercise query mode (#2641): card default, easy MC, hard open recall, or up-and-down rhythm. */
@@ -79,7 +83,24 @@ export function neueRunde(
   modus: AbfrageModus = "standard",
   rhythmusStufe: "auswahl" | "frei" = "auswahl",
 ): Runde {
-  return { schlange: karten, rueckkehr: {}, phase: zielPhase(karten[0], modus, rhythmusStufe) };
+  return {
+    schlange: karten,
+    rueckkehr: {},
+    phase: zielPhase(karten[0], modus, rhythmusStufe),
+    gesamt: karten.length,
+    schwach: [],
+  };
+}
+
+/** Honest progress (done / total) of the active round; re-queued cards do not advance `erledigt`. */
+export function rundenFortschritt(r: Pick<Runde, "gesamt" | "schlange">): {
+  erledigt: number;
+  gesamt: number;
+  anteil: number;
+} {
+  const gesamt = Math.max(0, r.gesamt);
+  const erledigt = Math.min(gesamt, Math.max(0, gesamt - r.schlange.length));
+  return { erledigt, gesamt, anteil: gesamt > 0 ? erledigt / gesamt : 0 };
 }
 
 /**
@@ -95,13 +116,21 @@ export function nachNote(
 ): Runde {
   const [karte, ...rest] = r.schlange;
   if (!karte) return r;
+  const zielKarte = ersatz ?? karte;
   const zurueck = r.rueckkehr[karte.id] ?? 0;
   const nochmal = note === 1 && zurueck < MAX_RUECKKEHR;
-  const schlange = nochmal ? [...rest, ersatz ?? karte] : rest;
+  const schlange = nochmal ? [...rest, zielKarte] : rest;
+  let schwach = r.schwach;
+  if (note <= 2) {
+    const idx = schwach.findIndex((k) => k.id === karte.id);
+    schwach = idx >= 0 ? schwach.map((k, i) => (i === idx ? zielKarte : k)) : [...schwach, zielKarte];
+  }
   return {
     schlange,
     rueckkehr: nochmal ? { ...r.rueckkehr, [karte.id]: zurueck + 1 } : r.rueckkehr,
     phase: zielPhase(schlange[0], modus, rhythmusStufe),
+    gesamt: r.gesamt,
+    schwach,
   };
 }
 
