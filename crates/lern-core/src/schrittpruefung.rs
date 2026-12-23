@@ -225,22 +225,8 @@ pub fn ist_umformung_von(
         let v_vor = freie_variablen(&r_vor, kontext);
         let v_nach = freie_variablen(&r_nach, kontext);
         if v_vor.is_subset(&v_nach) {
-            if let Some(rel_tol) = groesste_dezimal_rel_tol(rest) {
-                if ist_rundungs_verhaeltnis(&r_vor, &r_nach, rel_tol, kontext) {
-                    return false;
-                }
-            }
-            if v_vor.is_empty() && v_nach.is_empty() {
-                if let (Some(exakt), Some((wert, halb))) = (
-                    eval(&r_vor, &BTreeMap::new(), kontext),
-                    normalisiere(rest)
-                        .ok()
-                        .and_then(|s| parse_dezimal_rundung(&s)),
-                ) {
-                    if ist_gerundet_gleich(exakt, wert, halb) {
-                        return false;
-                    }
-                }
+            if ist_gerundet_gleich_ausdruecke(&r_vor, &r_nach, kontext) {
+                return false;
             }
             return true;
         }
@@ -274,7 +260,7 @@ pub fn ist_umformung_von(
         };
         return !erfuellt_mit_rundung(&l1, &r1, var, val, halb, kontext);
     }
-    if ist_gerundeter_uebergang(&l1, &r1, &l2, &r2, n, kontext) {
+    if ist_gerundeter_uebergang(&l1, &r1, &l2, &r2, kontext) {
         return false;
     }
     ist_vorzeichen_oder_faktor
@@ -282,26 +268,15 @@ pub fn ist_umformung_von(
         && hat_isolierte_variable(&l2, &r2)
 }
 
-/// Returns `true` when a standalone equation contains a decimal literal and the ratio of both
-/// sides lies within that literal's rounding tolerance (e.g. `\frac{10}{3} = 3.33`).
+/// Returns `true` when a standalone equation's two sides agree within the combined rounding
+/// half-step error propagation of all decimal literals (plus a leading integer on the rounded
+/// side, e.g. `\frac{10}{3} = 3.33`, `\frac{2000}{3} = 667`, `9.81 \cdot 70 = 690`).
 pub fn ist_gerundete_gleichung(formel: &str, kontext: Option<&MatheKontext>) -> bool {
-    let f = formel.trim();
-    let Some((raw_l, raw_r)) = f.split_once('=') else {
+    let Ok(Schritt::Gleichung(l, r)) = parse_schritt(formel.trim(), kontext) else {
         return false;
     };
-    if raw_r.contains('=') {
-        return false;
-    }
-    let Ok(Schritt::Gleichung(l, r)) = parse_schritt(f, kontext) else {
-        return false;
-    };
-    let Some(tol) = groesste_dezimal_rel_tol(raw_r) else {
-        if let Some(tol) = groesste_dezimal_rel_tol(raw_l) {
-            return ist_rundungs_verhaeltnis(&r, &l, tol, kontext);
-        }
-        return false;
-    };
-    ist_rundungs_verhaeltnis(&l, &r, tol, kontext)
+    ist_gerundet_gleich_ausdruecke(&l, &r, kontext)
+        || (!hat_fuehrende_ganzzahl(&r) && ist_gerundet_gleich_ausdruecke(&r, &l, kontext))
 }
 
 fn ist_gerundeter_uebergang(
@@ -309,165 +284,216 @@ fn ist_gerundeter_uebergang(
     r1: &Expr,
     l2: &Expr,
     r2: &Expr,
-    roh_nach: &str,
     kontext: Option<&MatheKontext>,
 ) -> bool {
-    let Some((raw_l, raw_r)) = roh_nach.split_once('=') else {
-        return false;
-    };
     if matches!(
         vergleiche_ausdruecke(l1, l2, kontext),
         NumerikUrteil::Gleich
     ) {
-        if let Some(tol) = groesste_dezimal_rel_tol(raw_r) {
-            return ist_rundungs_verhaeltnis(r1, r2, tol, kontext);
-        }
+        return ist_gerundet_gleich_ausdruecke(r1, r2, kontext);
     }
     if matches!(
         vergleiche_ausdruecke(r1, r2, kontext),
         NumerikUrteil::Gleich
     ) {
-        if let Some(tol) = groesste_dezimal_rel_tol(raw_l) {
-            return ist_rundungs_verhaeltnis(l1, l2, tol, kontext);
-        }
+        return ist_gerundet_gleich_ausdruecke(l1, l2, kontext);
     }
     false
 }
 
-#[derive(Clone, Copy)]
-struct RundungsTol {
-    rel: f64,
-    /// Set only when `rel` comes from a single-digit leading integer (`1..=9`),
-    /// so `ist_rundungs_verhaeltnis` can reject exact integer coefficients.
-    einzelziffer: Option<f64>,
+/// Rounding half-step metadata attached to numeric literals during lexing.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct ZahlInfo {
+    /// Half-step of a decimal literal (`0.0` for integers).
+    dezimal_halb: f64,
+    /// `(half_step, exact_integer_guard)` when this literal is the leading integer of a side
+    /// (not followed by `^`, `/`, `+`, `-`). `exact_integer_guard` is `Some(val)` for single
+    /// digits (`1..=9`) or integers with `>= 3` digits and trailing zeros (e.g. `690`, `1200`),
+    /// so exact integer results are not excused as rounded.
+    fuehrend: Option<(f64, Option<f64>)>,
 }
 
-/// Returns the largest relative half-step rounding tolerance (`0.5 * 10^(-decimals) / |d|`)
-/// among all decimal literals in `roh`, or for a leading integer coefficient
-/// (with unit, power of ten, factor, or standalone — never an exponent or power base).
-fn groesste_dezimal_rel_tol(roh: &str) -> Option<RundungsTol> {
-    let norm = normalisiere(roh).ok()?;
-    let bytes = norm.as_bytes();
-    let mut best: Option<RundungsTol> = None;
+impl ZahlInfo {
+    const EXAKT: Self = Self {
+        dezimal_halb: 0.0,
+        fuehrend: None,
+    };
+}
 
-    // Leading integer rounded to whole units (e.g. `667 m`, `2 s`, `3 * 10^-19`, `7 x`).
-    let mut lead = 0;
-    while lead < bytes.len() && bytes[lead].is_ascii_whitespace() {
-        lead += 1;
+fn lex_zahl_info(txt: &str, val: f64) -> ZahlInfo {
+    if val == 0.0 || !val.is_finite() {
+        return ZahlInfo::EXAKT;
     }
-    if lead < bytes.len() && matches!(bytes[lead], b'+' | b'-') {
-        lead += 1;
-        while lead < bytes.len() && bytes[lead].is_ascii_whitespace() {
-            lead += 1;
+    if let Some((_, frac_und_exp)) = txt.split_once('.') {
+        let (frac, exp) = match frac_und_exp.split_once(['e', 'E']) {
+            Some((f, e)) => (f, e.parse::<i32>().unwrap_or(0)),
+            None => (frac_und_exp, 0),
+        };
+        let halb = 0.5 * 10f64.powi(exp.saturating_sub(frac.len() as i32));
+        return ZahlInfo {
+            dezimal_halb: if halb.is_finite() && halb > 0.0 {
+                halb
+            } else {
+                0.0
+            },
+            fuehrend: None,
+        };
+    }
+    if val > 0.0 && txt.bytes().all(|b| b.is_ascii_digit()) {
+        let len = txt.len();
+        let trailing_zeros = if len >= 3 {
+            txt.bytes().rev().take_while(|&b| b == b'0').count()
+        } else {
+            0
+        };
+        let halb = 0.5 * 10f64.powi(trailing_zeros as i32);
+        let guard = (len == 1 || trailing_zeros > 0).then_some(val);
+        if halb.is_finite() {
+            return ZahlInfo {
+                dezimal_halb: 0.0,
+                fuehrend: Some((halb, guard)),
+            };
         }
     }
-    let lead_start = lead;
-    while lead < bytes.len() && bytes[lead].is_ascii_digit() {
-        lead += 1;
+    ZahlInfo::EXAKT
+}
+
+fn hat_fuehrende_ganzzahl(expr: &Expr) -> bool {
+    match expr {
+        Expr::Zahl(_, info) => info.fuehrend.is_some(),
+        Expr::Neg(a) => hat_fuehrende_ganzzahl(a),
+        Expr::Mul(a, _) => hat_fuehrende_ganzzahl(a),
+        _ => false,
     }
-    if lead - lead_start >= 1 {
-        let mut after = lead;
-        while after < bytes.len() && bytes[after].is_ascii_whitespace() {
-            after += 1;
-        }
-        if !matches!(
-            bytes.get(after).copied(),
-            Some(b'.' | b'^' | b'/' | b'+' | b'-')
-        ) {
-            if let Ok(val) = norm[lead_start..lead].parse::<f64>() {
-                if val > 0.0 && val.is_finite() {
-                    best = Some(RundungsTol {
-                        rel: 0.5 / val,
-                        einzelziffer: (lead - lead_start == 1).then_some(val),
+}
+
+fn sammle_rundungen(
+    expr: &Expr,
+    mit_fuehrend: bool,
+    ratio: Option<f64>,
+    idx: &mut usize,
+    out: &mut Vec<(usize, f64)>,
+) {
+    match expr {
+        Expr::Zahl(_, info) => {
+            let mut halb = info.dezimal_halb;
+            if mit_fuehrend {
+                if let Some((f_halb, guard)) = info.fuehrend {
+                    let gesperrt = guard.is_some_and(|k| {
+                        ratio.is_none_or(|r| {
+                            let exakt = r * k;
+                            !exakt.is_finite()
+                                || (exakt - exakt.round()).abs() <= EPS * exakt.abs().max(1.0)
+                        })
                     });
+                    if !gesperrt && f_halb > halb {
+                        halb = f_halb;
+                    }
                 }
             }
+            if halb > 0.0 {
+                out.push((*idx, halb));
+            }
+            *idx += 1;
+        }
+        Expr::Var(_) => {}
+        Expr::Neg(a) | Expr::Aufruf(_, a) => sammle_rundungen(a, mit_fuehrend, ratio, idx, out),
+        Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Div(a, b) | Expr::Pow(a, b) => {
+            sammle_rundungen(a, mit_fuehrend, ratio, idx, out);
+            sammle_rundungen(b, mit_fuehrend, ratio, idx, out);
         }
     }
-
-    let mut i = 0;
-    while i < bytes.len() {
-        if !(bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-            i += 1;
-        }
-        let tok = &norm[start..i];
-        let Some((int_part, frac_part)) = tok.split_once('.') else {
-            continue;
-        };
-        if frac_part.contains('.') || (int_part.is_empty() && frac_part.is_empty()) {
-            continue;
-        }
-        let Ok(val) = tok.parse::<f64>() else {
-            continue;
-        };
-        if val == 0.0 || !val.is_finite() {
-            continue;
-        }
-        let rel = 0.5 * 10f64.powi(-(frac_part.len() as i32)) / val.abs();
-        if rel.is_finite() && best.is_none_or(|b| rel > b.rel) {
-            best = Some(RundungsTol {
-                rel,
-                einzelziffer: None,
-            });
-        }
-    }
-    best
 }
 
-fn ist_rundungs_verhaeltnis(
-    a: &Expr,
-    b: &Expr,
-    tol: RundungsTol,
+/// Propagates the half-step rounding uncertainty of every rounded literal in `expr` by shifting
+/// each literal by `±halb`, re-evaluating `expr`, and summing the largest absolute deviations.
+fn rundungs_fehlerschranke(
+    expr: &Expr,
+    basis: f64,
+    env: &BTreeMap<String, f64>,
     kontext: Option<&MatheKontext>,
-) -> bool {
-    let mut vars = BTreeSet::new();
-    sammle_variablen(a, kontext, &mut vars);
-    sammle_variablen(b, kontext, &mut vars);
-    let mit_einheiten = kontext.is_none() && ist_einheiten_groesse(a) && ist_einheiten_groesse(b);
-    let paare: Vec<(f64, f64)> = if vars.is_empty() {
-        let empty = BTreeMap::new();
-        match (
-            eval_mit_einheiten(a, &empty, kontext, mit_einheiten),
-            eval_mit_einheiten(b, &empty, kontext, mit_einheiten),
-        ) {
-            (Some(va), Some(vb)) => vec![(va, vb)],
-            _ => return false,
+    mit_einheiten: bool,
+    mit_fuehrend: bool,
+    ratio: Option<f64>,
+) -> Option<(f64, bool)> {
+    let mut stellen = Vec::new();
+    sammle_rundungen(expr, mit_fuehrend, ratio, &mut 0, &mut stellen);
+    let mut summe = 0.0;
+    for &(ziel, halb) in &stellen {
+        let d_plus = eval_kern(
+            expr,
+            env,
+            kontext,
+            mit_einheiten,
+            Some((ziel, halb)),
+            &mut 0,
+        )
+        .map(|w| (w - basis).abs());
+        let d_minus = eval_kern(
+            expr,
+            env,
+            kontext,
+            mit_einheiten,
+            Some((ziel, -halb)),
+            &mut 0,
+        )
+        .map(|w| (w - basis).abs());
+        let delta = match (d_plus, d_minus) {
+            (Some(a), Some(b)) => a.max(b),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => return None,
+        };
+        if !delta.is_finite() {
+            return None;
         }
+        summe += delta;
+    }
+    Some((summe, !stellen.is_empty()))
+}
+
+fn ist_gerundet_gleich_ausdruecke(vor: &Expr, nach: &Expr, kontext: Option<&MatheKontext>) -> bool {
+    let mut vars = BTreeSet::new();
+    sammle_variablen(vor, kontext, &mut vars);
+    sammle_variablen(nach, kontext, &mut vars);
+    let mit_einheiten =
+        kontext.is_none() && ist_einheiten_groesse(vor) && ist_einheiten_groesse(nach);
+    let punkte = if vars.is_empty() {
+        vec![BTreeMap::new()]
     } else {
         testpunkte(&vars)
-            .into_iter()
-            .filter_map(|env| {
-                Some((
-                    eval_mit_einheiten(a, &env, kontext, mit_einheiten)?,
-                    eval_mit_einheiten(b, &env, kontext, mit_einheiten)?,
-                ))
-            })
-            .collect()
     };
     let min_noetig = if vars.is_empty() { 1 } else { MIN_PUNKTE };
-    if paare.len() < min_noetig {
-        return false;
-    }
-    paare.iter().all(|&(va, vb)| {
-        vb != 0.0 && {
-            let ratio = va / vb;
-            if !ratio.is_finite() || (ratio - 1.0).abs() > tol.rel + 1e-9 {
-                return false;
-            }
-            if let Some(k) = tol.einzelziffer {
-                let exakt_koeff = ratio * k;
-                if (exakt_koeff - exakt_koeff.round()).abs() <= EPS * exakt_koeff.abs().max(1.0) {
-                    return false;
-                }
-            }
-            true
+    let mut geprueft = 0usize;
+    let mut hat_rundung = false;
+    for env in &punkte {
+        let (Some(va), Some(vb)) = (
+            eval_mit_einheiten(vor, env, kontext, mit_einheiten),
+            eval_mit_einheiten(nach, env, kontext, mit_einheiten),
+        ) else {
+            continue;
+        };
+        let ratio = (vb != 0.0).then_some(va / vb);
+        let Some((tol_vor, r_vor)) =
+            rundungs_fehlerschranke(vor, va, env, kontext, mit_einheiten, false, None)
+        else {
+            return false;
+        };
+        let Some((tol_nach, r_nach)) =
+            rundungs_fehlerschranke(nach, vb, env, kontext, mit_einheiten, true, ratio)
+        else {
+            return false;
+        };
+        if !(r_vor || r_nach) {
+            return false;
         }
-    })
+        let scale = va.abs().max(vb.abs());
+        if (va - vb).abs() > tol_vor + tol_nach + 1e-9 * scale {
+            return false;
+        }
+        hat_rundung = true;
+        geprueft += 1;
+    }
+    hat_rundung && geprueft >= min_noetig
 }
 
 fn ist_aufgeloest_nach(l: &Expr, r: &Expr, var: &str, kontext: Option<&MatheKontext>) -> bool {
@@ -514,11 +540,6 @@ fn parse_dezimal_rundung(s: &str) -> Option<(f64, f64)> {
     }
     val.is_finite()
         .then(|| (val, 0.5 * 10f64.powi(-(nachkomma as i32))))
-}
-
-fn ist_gerundet_gleich(exakt: f64, gerundet: f64, halb: f64) -> bool {
-    let scale = exakt.abs().max(gerundet.abs());
-    (exakt - gerundet).abs() <= halb + 1e-9 * scale
 }
 
 fn erfuellt_mit_rundung(
@@ -709,7 +730,7 @@ fn summe_verliert_aufloesung(
             summe_verliert_aufloesung(l, env, kontext, mit_einheiten)
                 || summe_verliert_aufloesung(r, env, kontext, mit_einheiten)
         }
-        Expr::Zahl(_) | Expr::Var(_) => false,
+        Expr::Zahl(..) | Expr::Var(_) => false,
     }
 }
 
@@ -1163,7 +1184,7 @@ pub(crate) fn glatte_indizes(text: &str) -> String {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Token {
-    Zahl(f64),
+    Zahl(f64, ZahlInfo),
     Name(String),
     Plus,
     Minus,
@@ -1278,7 +1299,7 @@ fn haenge_tiefstellung_vor_hoch(roh: &mut [Token], chars: &[char], i: &mut usize
                 j -= 1;
             }
         }
-        Token::Zahl(_) | Token::Name(_) | Token::Mal => last,
+        Token::Zahl(..) | Token::Name(_) | Token::Mal => last,
         _ => return false,
     };
     if exp_start < 2 || !matches!(roh[exp_start - 1], Token::Hoch) {
@@ -1379,7 +1400,7 @@ fn tokenisiere(
             if !val.is_finite() {
                 return Err(ParseFehler::Syntax);
             }
-            roh.push(Token::Zahl(val));
+            roh.push(Token::Zahl(val, lex_zahl_info(&txt, val)));
             continue;
         }
         if c.is_ascii_alphabetic() {
@@ -1438,6 +1459,30 @@ fn tokenisiere(
         i += 1;
     }
 
+    // Keep leading-integer rounding metadata only at the start of an expression/side
+    // when not followed by `^`, `/`, `+`, or `-`.
+    let mut am_anfang = true;
+    for idx in 0..roh.len() {
+        if matches!(roh[idx], Token::Gleich) {
+            am_anfang = true;
+        } else if am_anfang && matches!(roh[idx], Token::Plus | Token::Minus) {
+            continue;
+        } else if am_anfang {
+            let gesperrt = matches!(
+                roh.get(idx + 1),
+                Some(Token::Hoch | Token::Durch | Token::Plus | Token::Minus)
+            );
+            if gesperrt {
+                if let Token::Zahl(_, info) = &mut roh[idx] {
+                    info.fuehrend = None;
+                }
+            }
+            am_anfang = false;
+        } else if let Token::Zahl(_, info) = &mut roh[idx] {
+            info.fuehrend = None;
+        }
+    }
+
     // Replace `^*` / `^{*}` with a dummy exponent `^1` so broken syntax (e.g. `\psi_0^* = `)
     // still fails parsing as `Syntax` before returning `Unentscheidbar`.
     let mut bereinigt = Vec::with_capacity(roh.len());
@@ -1445,14 +1490,14 @@ fn tokenisiere(
     let mut j = 0;
     while j < roh.len() {
         if matches!(roh[j..], [Token::Hoch, Token::Mal, ..]) {
-            bereinigt.extend([Token::Hoch, Token::Zahl(1.0)]);
+            bereinigt.extend([Token::Hoch, Token::Zahl(1.0, ZahlInfo::EXAKT)]);
             hat_konjugation = true;
             j += 2;
         } else if matches!(
             roh[j..],
             [Token::Hoch, Token::Auf, Token::Mal, Token::Zu, ..]
         ) {
-            bereinigt.extend([Token::Hoch, Token::Zahl(1.0)]);
+            bereinigt.extend([Token::Hoch, Token::Zahl(1.0, ZahlInfo::EXAKT)]);
             hat_konjugation = true;
             j += 4;
         } else {
@@ -1466,7 +1511,9 @@ fn tokenisiere(
     for tok in bereinigt {
         if let Some(prev) = out.last() {
             let implizit = match (prev, &tok) {
-                (Token::Zahl(_) | Token::Zu, Token::Name(_) | Token::Auf | Token::Zahl(_)) => true,
+                (Token::Zahl(..) | Token::Zu, Token::Name(_) | Token::Auf | Token::Zahl(..)) => {
+                    true
+                }
                 (Token::Name(n), Token::Name(_) | Token::Auf) => !ist_funktion(n),
                 _ => false,
             };
@@ -1481,7 +1528,7 @@ fn tokenisiere(
 
 #[derive(Debug, Clone)]
 enum Expr {
-    Zahl(f64),
+    Zahl(f64, ZahlInfo),
     Var(String),
     Neg(Box<Expr>),
     Add(Box<Expr>, Box<Expr>),
@@ -1608,7 +1655,7 @@ impl<'a> Parser<'a> {
     fn parse_primary(&mut self) -> Result<Expr, ParseFehler> {
         self.rein()?;
         let erg = match self.next().cloned() {
-            Some(Token::Zahl(v)) => Expr::Zahl(v),
+            Some(Token::Zahl(v, info)) => Expr::Zahl(v, info),
             Some(Token::Name(name)) if ist_funktion(&name) => {
                 let arg = if matches!(self.peek(), Some(Token::Auf)) {
                     self.next();
@@ -1716,7 +1763,7 @@ fn dimension_symbol(name: &str, kontext: Option<&MatheKontext>) -> Option<Dimens
 
 fn ist_null_literal(expr: &Expr) -> bool {
     match expr {
-        Expr::Zahl(v) => *v == 0.0,
+        Expr::Zahl(v, _) => *v == 0.0,
         Expr::Neg(a) => ist_null_literal(a),
         Expr::Mul(a, b) => ist_null_literal(a) || ist_null_literal(b),
         _ => false,
@@ -1735,7 +1782,7 @@ fn konstanter_exponent(expr: &Expr) -> Option<i8> {
 
 fn eval_konstant(expr: &Expr) -> Option<f64> {
     match expr {
-        Expr::Zahl(v) => Some(*v),
+        Expr::Zahl(v, _) => Some(*v),
         Expr::Neg(a) => Some(-eval_konstant(a)?),
         Expr::Add(a, b) => Some(eval_konstant(a)? + eval_konstant(b)?),
         Expr::Sub(a, b) => Some(eval_konstant(a)? - eval_konstant(b)?),
@@ -1755,8 +1802,8 @@ fn dimension_ausdruck(
 ) -> Result<Option<Dimension>, String> {
     match expr {
         // Zero is dimension-neutral (e.g. `F - m * a = 0`, `v = 0`, `F + 0`).
-        Expr::Zahl(v) if *v == 0.0 => Ok(None),
-        Expr::Zahl(_) => Ok(Some(Dimension::DIMENSIONSLOS)),
+        Expr::Zahl(v, _) if *v == 0.0 => Ok(None),
+        Expr::Zahl(..) => Ok(Some(Dimension::DIMENSIONSLOS)),
         Expr::Var(name) => Ok(dimension_symbol(name, kontext)),
         Expr::Neg(a) => dimension_ausdruck(a, kontext, sys),
         Expr::Add(a, b) | Expr::Sub(a, b) => {
@@ -1881,7 +1928,7 @@ fn konstanten_wert(name: &str, kontext: Option<&MatheKontext>) -> Option<f64> {
 
 fn sammle_variablen(expr: &Expr, kontext: Option<&MatheKontext>, out: &mut BTreeSet<String>) {
     match expr {
-        Expr::Zahl(_) => {}
+        Expr::Zahl(..) => {}
         Expr::Var(n) => {
             if konstanten_wert(n, kontext).is_none() {
                 out.insert(n.clone());
@@ -1903,7 +1950,7 @@ fn freie_variablen(expr: &Expr, kontext: Option<&MatheKontext>) -> BTreeSet<Stri
 
 fn enthaelt_variable(expr: &Expr, ziel: &str) -> bool {
     match expr {
-        Expr::Zahl(_) => false,
+        Expr::Zahl(..) => false,
         Expr::Var(n) => n == ziel,
         Expr::Neg(a) | Expr::Aufruf(_, a) => enthaelt_variable(a, ziel),
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Div(a, b) | Expr::Pow(a, b) => {
@@ -1914,7 +1961,7 @@ fn enthaelt_variable(expr: &Expr, ziel: &str) -> bool {
 
 fn ersetze_variable(expr: &Expr, ziel: &str, ersatz: &Expr) -> Expr {
     match expr {
-        Expr::Zahl(v) => Expr::Zahl(*v),
+        Expr::Zahl(v, info) => Expr::Zahl(*v, *info),
         Expr::Var(n) if n == ziel => ersatz.clone(),
         Expr::Var(n) => Expr::Var(n.clone()),
         Expr::Neg(a) => Expr::Neg(Box::new(ersetze_variable(a, ziel, ersatz))),
@@ -1968,7 +2015,7 @@ fn ist_einheiten_groesse(expr: &Expr) -> bool {
         klein_einzel: &mut BTreeSet<String>,
     ) -> bool {
         match e {
-            Expr::Zahl(_) => {
+            Expr::Zahl(..) => {
                 *hat_zahl = true;
                 true
             }
@@ -2012,8 +2059,26 @@ fn eval_mit_einheiten(
     kontext: Option<&MatheKontext>,
     mit_einheiten: bool,
 ) -> Option<f64> {
+    eval_kern(expr, env, kontext, mit_einheiten, None, &mut 0)
+}
+
+fn eval_kern(
+    expr: &Expr,
+    env: &BTreeMap<String, f64>,
+    kontext: Option<&MatheKontext>,
+    mit_einheiten: bool,
+    verschiebung: Option<(usize, f64)>,
+    idx: &mut usize,
+) -> Option<f64> {
     let v = match expr {
-        Expr::Zahl(x) => *x,
+        Expr::Zahl(x, _) => {
+            let cur = *idx;
+            *idx += 1;
+            match verschiebung {
+                Some((ziel, delta)) if cur == ziel => *x + delta,
+                _ => *x,
+            }
+        }
         Expr::Var(n) => konstanten_wert(n, kontext)
             .or_else(|| {
                 if mit_einheiten {
@@ -2023,30 +2088,31 @@ fn eval_mit_einheiten(
                 }
             })
             .or_else(|| env.get(n).copied())?,
-        Expr::Neg(a) => -eval_mit_einheiten(a, env, kontext, mit_einheiten)?,
+        Expr::Neg(a) => -eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?,
         Expr::Add(a, b) => {
-            eval_mit_einheiten(a, env, kontext, mit_einheiten)?
-                + eval_mit_einheiten(b, env, kontext, mit_einheiten)?
+            eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?
+                + eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?
         }
         Expr::Sub(a, b) => {
-            eval_mit_einheiten(a, env, kontext, mit_einheiten)?
-                - eval_mit_einheiten(b, env, kontext, mit_einheiten)?
+            eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?
+                - eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?
         }
         Expr::Mul(a, b) => {
-            eval_mit_einheiten(a, env, kontext, mit_einheiten)?
-                * eval_mit_einheiten(b, env, kontext, mit_einheiten)?
+            eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?
+                * eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?
         }
         Expr::Div(a, b) => {
-            let d = eval_mit_einheiten(b, env, kontext, mit_einheiten)?;
+            let d = eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?;
             if d.abs() < 1e-12 {
                 return None;
             }
-            eval_mit_einheiten(a, env, kontext, mit_einheiten)? / d
+            eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)? / d
         }
-        Expr::Pow(a, b) => eval_mit_einheiten(a, env, kontext, mit_einheiten)?
-            .powf(eval_mit_einheiten(b, env, kontext, mit_einheiten)?),
+        Expr::Pow(a, b) => eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?.powf(
+            eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?,
+        ),
         Expr::Aufruf(f, a) => {
-            let x = eval_mit_einheiten(a, env, kontext, mit_einheiten)?;
+            let x = eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?;
             match f.as_str() {
                 "sin" => x.sin(),
                 "cos" => x.cos(),
@@ -3068,6 +3134,23 @@ mod tests {
                 r"= 3 \cdot 10^{-19}",
             ),
             (r"y = \frac{20}{3} x", r"y = 7 x"),
+            (r"x = 3.33 \cdot 2", r"= 6.67"),
+            (r"v = 9.81 \cdot 2.02", r"= 19.81"),
+            (
+                r"v = 9.81 \cdot 2.02\,\mathrm{m/s}",
+                r"= 19.81\,\mathrm{m/s}",
+            ),
+            (
+                r"v = 9.81\,\mathrm{m/s^2} \cdot 2.02\,\mathrm{s}",
+                r"= 19.81\,\mathrm{m/s}",
+            ),
+            (r"E = \frac{1}{2} \cdot 3.33^2", r"= 5.56"),
+            (r"x = 8.31 \cdot 293", r"= 2436"),
+            (r"x = (\frac{2}{3})^2", r"= 0.67^2"),
+            (r"x = \frac{10}{3} - 3", r"= 3.33 - 3"),
+            (r"F = 9.81 \cdot 70\,\mathrm{N}", r"= 690\,\mathrm{N}"),
+            (r"F = 9.81 \cdot 70\,\mathrm{N}", r"= 690"),
+            (r"x = 1234.5", r"= 1200"),
         ] {
             assert!(
                 !ist_umformung_von(vor, nach, false, None),
@@ -3078,6 +3161,9 @@ mod tests {
         for (vor, nach) in [
             (r"2x = 6", r"x = 5"),
             (r"x = 2 \cdot 3", r"= 7"),
+            (r"x = 3.33 \cdot 2", r"= 7.5"),
+            (r"x = 685", r"= 690"),
+            (r"x = 1200", r"= 1250"),
             (r"3x = 10", r"x = 3.5"),
             (r"3x = 10", r"x = 3.34"),
             (r"x = \sqrt{2}", r"= 1.5"),
@@ -3095,8 +3181,14 @@ mod tests {
 
         assert!(ist_gerundete_gleichung(r"\frac{10}{3} = 3.33", None));
         assert!(ist_gerundete_gleichung(r"\frac{2000}{3} = 667", None));
+        assert!(ist_gerundete_gleichung(r"9.81 \cdot 70 = 690", None));
+        assert!(ist_gerundete_gleichung(r"690 = 9.81 \cdot 70", None));
+        assert!(ist_gerundete_gleichung(r"1234.5 = 1200", None));
         assert!(!ist_gerundete_gleichung(r"\frac{10}{3} = 3.5", None));
         assert!(!ist_gerundete_gleichung(r"\frac{10}{3} = 3.34", None));
+        assert!(!ist_gerundete_gleichung(r"2 \cdot 3 = 7", None));
+        assert!(!ist_gerundete_gleichung(r"685 = 690", None));
+        assert!(!ist_gerundete_gleichung(r"1200 = 1250", None));
     }
 
     #[test]

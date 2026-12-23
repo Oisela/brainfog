@@ -1789,6 +1789,18 @@ mod tests {
                 r"$= 3 \cdot 10^{-19}$",
             ][..],
             &[r"$y = \frac{20}{3} x$", r"$y = 7 x$"][..],
+            &[r"$x = 3.33 \cdot 2$", r"$= 6.67$"][..],
+            &[r"$v = 9.81 \cdot 2.02$", r"$= 19.81$"][..],
+            &[
+                r"$v = 9.81 \cdot 2.02\,\mathrm{m/s}$",
+                r"$= 19.81\,\mathrm{m/s}$",
+            ][..],
+            &[r"$E = \frac{1}{2} \cdot 3.33^2$", r"$= 5.56$"][..],
+            &[r"$x = 8.31 \cdot 293$", r"$= 2436$"][..],
+            &[r"$x = (\frac{2}{3})^2$", r"$= 0.67^2$"][..],
+            &[r"$x = \frac{10}{3} - 3$", r"$= 3.33 - 3$"][..],
+            &[r"$F = 9.81 \cdot 70\,\mathrm{N}$", r"$= 690\,\mathrm{N}$"][..],
+            &[r"$F = 9.81 \cdot 70\,\mathrm{N}$", r"$= 690$"][..],
         ] {
             let out = pruefe_kette_auf_blatt(paar);
             assert_eq!(
@@ -1946,6 +1958,18 @@ mod tests {
                 r"$= 3 \cdot 10^{-19}$",
             ][..],
             &[r"$y = \frac{20}{3} x$", r"$y = 7 x$"][..],
+            &[r"$x = 3.33 \cdot 2$", r"$= 6.67$"][..],
+            &[r"$v = 9.81 \cdot 2.02$", r"$= 19.81$"][..],
+            &[
+                r"$v = 9.81 \cdot 2.02\,\mathrm{m/s}$",
+                r"$= 19.81\,\mathrm{m/s}$",
+            ][..],
+            &[r"$E = \frac{1}{2} \cdot 3.33^2$", r"$= 5.56$"][..],
+            &[r"$x = 8.31 \cdot 293$", r"$= 2436$"][..],
+            &[r"$x = (\frac{2}{3})^2$", r"$= 0.67^2$"][..],
+            &[r"$x = \frac{10}{3} - 3$", r"$= 3.33 - 3$"][..],
+            &[r"$F = 9.81 \cdot 70\,\mathrm{N}$", r"$= 690\,\mathrm{N}$"][..],
+            &[r"$F = 9.81 \cdot 70\,\mathrm{N}$", r"$= 690$"][..],
         ] {
             assert_eq!(
                 pruefe_als_kette(formeln)["pruef_siegel"]["status"],
@@ -1953,20 +1977,27 @@ mod tests {
                 "kette {formeln:?}"
             );
         }
-        assert_eq!(
-            pruefe_als_kette(&[r"$3x = 10$", r"$x = 3.5$"])["pruef_siegel"]["status"],
-            "geprueft_falsch"
-        );
-        assert_eq!(
-            pruefe_als_kette(&[r"$x = 2 \cdot 3$", r"$= 7$"])["pruef_siegel"]["status"],
-            "geprueft_falsch"
-        );
-        assert_eq!(
-            pruefe_als_kette(&[
+        for rot in [
+            &[r"$2x = 6$", r"$x = 5$"][..],
+            &[r"$3x = 10$", r"$x = 3.34$"][..],
+            &[r"$x = 2 \cdot 3$", r"$= 7$"][..],
+            &[r"$x = 3.33 \cdot 2$", r"$= 7.5$"][..],
+            &[r"$3x = 10$", r"$x = 3.5$"][..],
+            &[
                 r"$E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}$",
-                r"$= 9.9 \cdot 10^{-19}$"
-            ])["pruef_siegel"]["status"],
-            "geprueft_falsch"
-        );
+                r"$= 9.9 \cdot 10^{-19}$",
+            ][..],
+        ] {
+            assert_eq!(
+                pruefe_kette_auf_blatt(rot)[1]["pruef_siegel"]["status"],
+                "geprueft_falsch",
+                "einzeln {rot:?}"
+            );
+            assert_eq!(
+                pruefe_als_kette(rot)["pruef_siegel"]["status"],
+                "geprueft_falsch",
+                "kette {rot:?}"
+            );
+        }
     }
 }
