@@ -180,7 +180,43 @@ export function regal(d: FachDaten, thema: string | null): [Ding[], Ding[], Ding
   ];
 }
 
+export type RegalTyp = (typeof REGAL)[number];
+export type RegalFilter = "alle" | RegalTyp;
+
+function passtDingText(d: Ding, query: string): boolean {
+  return (
+    d.titel.toLowerCase().includes(query) ||
+    (d.zusatz !== null && d.zusatz.toLowerCase().includes(query)) ||
+    d.status.wort.toLowerCase().includes(query)
+  );
+}
+
+function filtereDing(d: Ding, query: string): Ding | null {
+  if (passtDingText(d, query)) return d;
+  if (!d.teile || d.teile.length === 0) return null;
+  const teile = d.teile.filter((t) => passtDingText(t, query));
+  return teile.length > 0 ? { ...d, teile } : null;
+}
+
+/** Case-insensitive search across all four compartments, keeping matching child parts. */
+export function filtereRegal(
+  faecher: readonly [Ding[], Ding[], Ding[], Ding[]],
+  suche: string,
+): [Ding[], Ding[], Ding[], Ding[]] {
+  const q = suche.trim().toLowerCase();
+  if (!q) return [faecher[0], faecher[1], faecher[2], faecher[3]];
+  const filterListe = (liste: readonly Ding[]) =>
+    liste.map((d) => filtereDing(d, q)).filter((d): d is Ding => d !== null);
+  return [
+    filterListe(faecher[0]),
+    filterListe(faecher[1]),
+    filterListe(faecher[2]),
+    filterListe(faecher[3]),
+  ];
+}
+
 /** Every thing on the sheet with its parts, to find the selected one. */
 export function alleDinge(faecher: readonly Ding[][]): Ding[] {
   return faecher.flat().flatMap((d) => [d, ...(d.teile ?? [])]);
 }
+
