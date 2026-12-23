@@ -183,6 +183,12 @@
   gap: var(--s3);
 }
 
+.schreib-seite input[type="file"] {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
 .schreib-reiter {
   display: flex;
   flex-wrap: wrap;
@@ -658,10 +664,12 @@
 }
 
 .pruefblatt-papier-aktionen,
-.pruefblatt-zwischen-leiste {
+.pruefblatt-zwischen-leiste,
+.pruefbilanz-aktionen {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s1);
+  align-items: center;
+  gap: var(--s2);
 }
 
 .pruefblatt-gesperrt textarea,

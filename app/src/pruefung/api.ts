@@ -1,5 +1,10 @@
 import * as tauriCore from "@tauri-apps/api/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { nachuebungApi } from "../ansichten/Nachuebung";
+import { lektionFenster } from "../brett/lektion";
+import { oeffneTutorLeiste } from "../tutor/anfrage";
+import type { FreiKontext } from "../tutor/frei/api";
+import { freiSteuerung } from "../tutor/frei/steuerung";
 
 const invoke = tauriCore.invoke;
 
@@ -312,4 +317,50 @@ export function useVerzoegertesLaden(laedt: boolean, verzoegerungMs = 200): bool
     return () => window.clearTimeout(t);
   }, [laedt, verzoegerungMs]);
   return zeigen;
+}
+
+export interface NachuebungZiel {
+  thema: string;
+  aufgabe?: string;
+  probeId?: string | null;
+  cortex?: string | null;
+}
+
+/**
+ * Starts targeted follow-up practice for a weak exam topic:
+ * uses the existing `tutor_nachuebung` backend command in Tauri when the part is already
+ * corrected in `nachuebung_liste` and the tutor accepts it; otherwise falls back cleanly
+ * to the targeted exercise window (`lektionFenster`) pre-filled with the topic.
+ */
+export async function starteGezielteNachuebung(ziel: NachuebungZiel): Promise<void> {
+  const thema = ziel.thema.trim();
+  if (!thema) return;
+  if (ziel.probeId && ziel.aufgabe && istTauri()) {
+    const teile = await nachuebungApi.liste(ziel.probeId).catch(() => []);
+    if (teile.some((t) => t.nr === ziel.aufgabe)) {
+      const kontext: FreiKontext = {
+        ansicht: "pruefungen",
+        fach: ziel.cortex ?? null,
+        blatt: null,
+        brett: null,
+        datei: null,
+        stift: null,
+      };
+      const ok = await freiSteuerung.frage(
+        `Gezielte Nachübung zu ${thema} (Aufgabe ${ziel.aufgabe}).`,
+        kontext,
+        (_f, k, stueck) => nachuebungApi.frage(ziel.probeId!, ziel.aufgabe!, k, stueck),
+      );
+      if (ok) {
+        oeffneTutorLeiste();
+        return;
+      }
+    }
+  }
+  lektionFenster.oeffne({
+    uebung: true,
+    cortex: ziel.cortex ?? undefined,
+    was: thema,
+    ...(ziel.aufgabe ? { aufgabe: ziel.aufgabe } : {}),
+  });
 }
