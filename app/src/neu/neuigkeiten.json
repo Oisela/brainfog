@@ -18,13 +18,13 @@
       "ziel": "tutor",
       "probier": "Rechne mit dem Tutor eine Aufgabe und schau im Lösungsblatt an den Rand der neuen Zeilen.",
       "art": "feature",
-      "grafik": "whiteboard"
+      "grafik": "allgemein"
     },
     {
       "id": "tastatur-uebersicht-0867",
       "titel": "Tastaturkürzel auf einen Blick: „?“",
       "kurz": "Eine Taste zeigt dir die Übersicht.",
-      "satz": "Drückst du außerhalb eines Eingabefelds „?“, öffnet sich eine Übersicht der Kürzel für Navigation, Tutor, Whiteboard, Lektion und Wiederholen; mit „?“ oder Esc schließt du sie wieder.",
+      "satz": "Drückst du außerhalb eines Eingabefelds „?“, öffnet sich eine Übersicht der Kürzel für Allgemein und Bühne, Navigation, Tutor, Whiteboard, Lektion und Wiederholen; mit „?“ oder Esc schließt du sie wieder.",
       "ziel": "heute",
       "probier": "Klicke auf eine freie Stelle und drücke „?“.",
       "art": "feature",
@@ -48,7 +48,7 @@
       "ziel": "tutor",
       "probier": "Öffne ein Whiteboard mit Zettel, klicke auf „Offen“ oder tippe ein Wort in „Suchen …“.",
       "art": "feature",
-      "grafik": "whiteboard"
+      "grafik": "allgemein"
     },
     {
       "id": "notizbaum-filter-0867",
@@ -58,7 +58,7 @@
       "ziel": "notizen",
       "probier": "Tippe in „Notizen“ einen Ordnernamen in das Filterfeld über dem Baum und leere es mit Esc.",
       "art": "feature",
-      "grafik": "stift"
+      "grafik": "allgemein"
     },
     {
       "id": "vorlesung-suche-0867",
@@ -81,6 +81,16 @@
       "grafik": "allgemein"
     },
     {
+      "id": "sync-status-0867",
+      "titel": "Sync-Status auf einen Blick",
+      "kurz": "Wann zuletzt, was klemmt, ein Klick.",
+      "satz": "Im Sync-Fenster steht jetzt, wann zuletzt synchronisiert wurde, zum Beispiel „vor 3 Min.“, und ob du offline bist, ein Fehler vorliegt oder Dateien in Konflikt stehen; ein Klick auf den Konflikt-Hinweis öffnet gleich die Lösung.",
+      "ziel": "heute",
+      "probier": "Klicke bei eingerichtetem Sync oben auf das Sync-Zeichen und dann auf „Jetzt synchronisieren“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
       "id": "symbolpruefung-0867",
       "titel": "Erklär-Kacheln mit geprüften Symbolen",
       "kurz": "Weniger doppelte Zeichen und falsche Vorzeichen.",
@@ -89,6 +99,16 @@
       "probier": "Bitte den Tutor um eine Erklär-Kachel zum Impulsoperator und sieh dir die Symbol-Legende an.",
       "art": "feature",
       "grafik": "gehirn"
+    },
+    {
+      "id": "inspektor-suche-0867",
+      "titel": "Entwickler-Inspektor: Live-Trace durchsuchen",
+      "kurz": "Mit Suche und Anzahl je Filter.",
+      "satz": "Hast du den Entwickler-Inspektor eingeschaltet, durchsuchst du den Live-Trace jetzt beim Tippen, und an den Filtern für Kategorie und Fehler steht, wie viele Einträge passen.",
+      "ziel": "einstellungen/dateien",
+      "probier": "Schalte unter Einstellungen › Dateien & Daten den Entwickler-Inspektor ein und tippe ein Wort in „Trace durchsuchen …“.",
+      "art": "feature",
+      "grafik": "allgemein"
     },
     {
       "id": "update-neustart-0867",
