@@ -1415,7 +1415,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 62);
+        assert_eq!(waehle(&["frei"])[0].version, 63);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1997,6 +1997,17 @@ mod tests {
         // #2206: a parabola with a minimum came out upside down.
         assert!(erklaerung.text.contains("SVG: y wächst nach unten"));
         assert!(erklaerung.text.contains("Kästen nie auf Kurven"));
+        assert!(erklaerung.text.contains("\\hat{E}=i\\hbar\\partial_t"));
+        assert!(erklaerung.text.contains("\\hat{p}=-i\\hbar\\nabla"));
+        assert!(erklaerung.text.contains("i^2=-1"));
+        assert!(erklaerung
+            .text
+            .contains("\\hat{E}^2=-\\hbar^2\\partial_t^2"));
+        assert!(erklaerung.text.contains("Doppelbelegung"));
+        assert!(LERNSTUNDE.contains("Physik-Notation:"));
+        assert!(LERNSTUNDE.contains("\\hat{E}=i\\hbar\\partial_t"));
+        assert!(LERNSTUNDE.contains("\\hat{p}=-i\\hbar\\nabla"));
+        assert!(LERNSTUNDE.contains("\\hat{E}^2=-\\hbar^2\\partial_t^2"));
         assert!(erklaerung.text.chars().count() <= MAX_SKILL_ZEICHEN);
     }
 

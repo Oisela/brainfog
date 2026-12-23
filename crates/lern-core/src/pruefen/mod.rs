@@ -26,6 +26,7 @@ mod dim;
 mod einheit;
 pub mod rechnen;
 mod stichprobe;
+pub mod symbole;
 mod zahl;
 mod zeichen;
 
