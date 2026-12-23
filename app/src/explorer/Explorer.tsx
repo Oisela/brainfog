@@ -21,7 +21,15 @@ import { detectPlatform } from "../update/release";
 import { abgleichen, abgleichStand, abgleichText, ARTEN, beiAbgleich, einstellungenZiel } from "./abgleich";
 import { appOrdnerArt, ArtZeichen, artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./api";
-import { baueBaum, ordnerVon, type Knoten } from "./baum";
+import {
+  baueBaum,
+  DATEI_TYP_REIHENFOLGE,
+  ordnerVon,
+  passtZuExplorerFilter,
+  zaehleDateiTypen,
+  type DateiTypFilter,
+  type Knoten,
+} from "./baum";
 import { BildDatei, istBildEndung, istVisionBildEndung } from "./BildDatei";
 import { pruefeDateiname } from "./dateinamePruefen";
 import { DokumentDatei, dokumentTypLabel, endung, istOfficeEndung, istTextEndung } from "./DokumentDatei";
@@ -268,9 +276,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const vorschlaege = alleVorschlaege.filter((p) => !unterwegs.has(p.kennung));
   const vorschlaegeJsonRef = useRef(gecacht?.vorschlaegeJson ?? "[]");
   const [zeigeNeu, setZeigeNeu] = useState(false);
-  // Filters the tree by file name; while it holds text every folder with a hit stands open.
+  // Filters the tree by file name and file type; while active every folder with a hit stands open.
   const [suche, setSuche] = useState("");
   const [gefilterteSuche, setGefilterteSuche] = useState("");
+  const [typFilter, setTypFilter] = useState<DateiTypFilter>("alle");
+  const sucheRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const trim = suche.trim().toLowerCase();
     if (!trim) {
@@ -816,6 +826,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         oeffneOrdnerKette(n.vault, pfad);
         setHier({ vault: n.vault, pfad });
         if (suche.trim()) setSuche("");
+        if (typFilter !== "alle") setTypFilter("alle");
         void aktualisiereVault(n.vault);
       } else {
         const pfad = verbinde(n.pfad, zielName);
@@ -829,6 +840,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         }));
         oeffneOrdnerKette(n.vault, n.pfad);
         if (suche.trim()) setSuche("");
+        if (typFilter !== "alle" && typFilter !== "notiz") setTypFilter("alle");
         oeffne(n.vault, neuDatei);
         void aktualisiereVault(n.vault);
       }
@@ -1071,7 +1083,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   function ordnerZeile(vault: string, k: Knoten, cortex: ReadonlySet<string>) {
     const o = { vault, pfad: k.pfad };
     const id = schluessel(o);
-    const istAuf = auf.has(id) || gefilterteSuche !== "";
+    const istAuf = auf.has(id) || gefilterteSuche !== "" || typFilter !== "alle";
     // The folders the app made and fills in a Cortex are no ordinary folders: they show their kind.
     const appArt = cortex.has(ordnerVon(k.pfad)) ? appOrdnerArt(k.name) : undefined;
     const istCortex = cortex.has(k.pfad);
@@ -1757,20 +1769,62 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     return out;
   }, [vaults, baeume]);
 
-  const sichtbareBaeume = useMemo(() => {
-    if (!gefilterteSuche || !vaults) return volleBaeume;
+  const alleDateien = useMemo(() => {
+    if (!vaults) return [] as Datei[];
+    return vaults.flatMap((v) => baeume[v.id]?.dateien ?? []);
+  }, [vaults, baeume]);
+
+  const gesamtZaehler = useMemo(() => zaehleDateiTypen(alleDateien), [alleDateien]);
+
+  const suchTreffer = useMemo(
+    () => (gefilterteSuche ? alleDateien.filter((d) => passtZuExplorerFilter(d, "alle", gefilterteSuche)) : alleDateien),
+    [alleDateien, gefilterteSuche],
+  );
+
+  const filterZaehler = useMemo(() => zaehleDateiTypen(suchTreffer), [suchTreffer]);
+
+  const filterOptionen = useMemo<DateiTypFilter[]>(
+    () => ["alle", ...DATEI_TYP_REIHENFOLGE.filter((k) => gesamtZaehler[k] > 0 || typFilter === k)],
+    [gesamtZaehler, typFilter],
+  );
+
+  const filterAktiv = gefilterteSuche !== "" || typFilter !== "alle";
+
+  const { sichtbareBaeume, trefferAnzahl } = useMemo(() => {
+    if (!filterAktiv || !vaults) return { sichtbareBaeume: volleBaeume, trefferAnzahl: alleDateien.length };
     const out: Record<string, Knoten[]> = {};
+    let anzahl = 0;
     for (const v of vaults) {
       const b = baeume[v.id];
       if (!b) continue;
-      out[v.id] = baueBaum(
-        b.dateien.filter((d) => d.pfad.slice(d.pfad.lastIndexOf("/") + 1).toLowerCase().includes(gefilterteSuche)),
-        [],
-        b.cortex,
-      );
+      const treffer = b.dateien.filter((d) => passtZuExplorerFilter(d, typFilter, gefilterteSuche));
+      anzahl += treffer.length;
+      out[v.id] = baueBaum(treffer, [], b.cortex);
     }
-    return out;
-  }, [vaults, baeume, volleBaeume, gefilterteSuche]);
+    return { sichtbareBaeume: out, trefferAnzahl: anzahl };
+  }, [vaults, baeume, volleBaeume, alleDateien.length, filterAktiv, typFilter, gefilterteSuche]);
+
+  const typLabel = (typ: DateiTypFilter) => {
+    switch (typ) {
+      case "alle":
+        return t("Alle", "All");
+      case "pdf":
+        return "PDF";
+      case "latex":
+        return "LaTeX";
+      case "notiz":
+        return t("Notizen", "Notes");
+      case "bild":
+        return t("Bilder", "Images");
+    }
+  };
+
+  const sucheTrim = suche.trim();
+  const leerMeldung = sucheTrim
+    ? typFilter === "alle"
+      ? t(`Keine Treffer für „${sucheTrim}“.`, `No matches for "${sucheTrim}".`)
+      : t(`Keine Treffer für „${sucheTrim}“ in ${typLabel(typFilter)}.`, `No matches for "${sucheTrim}" in ${typLabel(typFilter)}.`)
+    : t(`Keine Treffer für „${typLabel(typFilter)}“.`, `No matches for "${typLabel(typFilter)}".`);
 
   let baum;
   if (fehler) {
@@ -1784,6 +1838,22 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     baum = langsam ? <p className="gedaempft">{t("Die Dateien werden gelesen …", "Loading files …")}</p> : null;
   } else if (vaults.length === 0) {
     baum = <p className="gedaempft">{t("Hier ist noch kein Ordner eingerichtet. Beim ersten Start wählst du deine Vaults.", "No folder configured yet. Choose your vaults on first start.")}</p>;
+  } else if (filterAktiv && trefferAnzahl === 0) {
+    baum = (
+      <div className="explorer-filter-leer" data-testid="explorer-filter-leer" role="status">
+        <p>{leerMeldung}</p>
+        <button
+          type="button"
+          data-testid="explorer-filter-reset"
+          onClick={() => {
+            setTypFilter("alle");
+            setSuche("");
+          }}
+        >
+          {t("Filter zurücksetzen", "Reset filters")}
+        </button>
+      </div>
+    );
   } else {
     baum = vaults.map((v) => {
       const knoten = sichtbareBaeume[v.id];
@@ -1836,21 +1906,39 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         onDrop={zugAb}
       >
         <div className="baum-kopf-aktionen explorer-symbole" ref={neuRef}>
-          <input
-            type="search"
-            className="explorer-suche"
-            placeholder={t("Suchen", "Search")}
-            aria-label={t("Dateien suchen", "Search files")}
-            value={suche}
-            onChange={(e) => setSuche(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && suche !== "") {
-                e.preventDefault();
-                e.stopPropagation();
-                setSuche("");
-              }
-            }}
-          />
+          <div className="explorer-suche-feld">
+            <input
+              ref={sucheRef}
+              type="search"
+              className="explorer-suche"
+              placeholder={t("Suchen", "Search")}
+              aria-label={t("Dateien suchen", "Search files")}
+              value={suche}
+              onChange={(e) => setSuche(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && suche !== "") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSuche("");
+                }
+              }}
+            />
+            {suche !== "" && (
+              <button
+                type="button"
+                className="explorer-suche-leeren"
+                data-testid="explorer-suche-leeren"
+                aria-label={t("Suche leeren", "Clear search")}
+                title={t("Suche leeren", "Clear search")}
+                onClick={() => {
+                  setSuche("");
+                  sucheRef.current?.focus();
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
           {vorschlaege.length > 0 && (
             <button
               className="baum-knopf explorer-neu-knopf"
@@ -1904,6 +1992,27 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             <SplitZeichen groesse={15} />
           </button>
         </div>
+        {!fehler && vaults && vaults.length > 0 && alleDateien.length > 0 && filterOptionen.length > 1 && (
+          <div
+            className="auswahl explorer-typ-filter"
+            role="group"
+            aria-label={t("Nach Dateityp filtern", "Filter by file type")}
+            data-testid="explorer-typ-filter"
+          >
+            {filterOptionen.map((typ) => (
+              <button
+                key={typ}
+                type="button"
+                aria-pressed={typFilter === typ}
+                data-testid={`explorer-typ-${typ}`}
+                onClick={() => setTypFilter(typ)}
+              >
+                <span>{typLabel(typ)}</span>
+                <span className="explorer-typ-filter-zahl">{filterZaehler[typ]}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {zeile?.fehler && (
           <div className="explorer-abgleich-fehler" role="status" data-testid="abgleich-fehler">
             <p className="explorer-abgleich-zeile fehler" title={zeile.titel} data-testid="abgleich-zeile">

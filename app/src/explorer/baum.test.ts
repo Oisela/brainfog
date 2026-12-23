@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Datei } from "../../../typen/Datei";
-import { baueBaum, ordnerVon } from "./baum";
+import { baueBaum, dateiTypFilterVon, ordnerVon, passtZuExplorerFilter, zaehleDateiTypen } from "./baum";
 
 const datei = (pfad: string, da = true): Datei => ({ kennung: pfad, pfad, art: null, cortex: null, herkunft: null, da });
 
@@ -36,5 +36,48 @@ describe("ordnerVon", () => {
     );
     expect(baum[0].kinder?.map((k) => k.name)).toEqual(["Whiteboards", "Lektionen", "Applets", "Skripte", "a.pdf", "z.pdf"]);
     expect(baum[0].kinder?.[0].kinder?.map((k) => k.name)).toEqual(["a.whiteboard", "b.whiteboard"]);
+  });
+});
+
+describe("explorer file type filter helpers", () => {
+  it("classifies real explorer file extensions into filter categories", () => {
+    expect(dateiTypFilterVon("T3/Blatt.PDF")).toBe("pdf");
+    expect(dateiTypFilterVon("T3/arbeit/main.tex")).toBe("latex");
+    expect(dateiTypFilterVon("T3/Notiz.md")).toBe("notiz");
+    expect(dateiTypFilterVon("T3/Skizze.png")).toBe("bild");
+    expect(dateiTypFilterVon("T3/Foto.JPEG")).toBe("bild");
+    expect(dateiTypFilterVon("T3/Grafik.svg")).toBe("bild");
+    expect(dateiTypFilterVon("T3/Folien.pptx")).toBeNull();
+    expect(dateiTypFilterVon("T3/README")).toBeNull();
+  });
+
+  it("counts files per filter category including total under alle", () => {
+    const dateien = [
+      datei("T3/Skript.pdf"),
+      datei("T3/Blatt.pdf"),
+      datei("T3/main.tex"),
+      datei("T3/Notiz.md"),
+      datei("T3/Diagramm.png"),
+      datei("T3/Folien.pptx"),
+    ];
+    expect(zaehleDateiTypen(dateien)).toEqual({
+      alle: 6,
+      pdf: 2,
+      latex: 1,
+      notiz: 1,
+      bild: 1,
+    });
+  });
+
+  it("matches files by type, basename search, and both combined", () => {
+    const pdf = datei("T3/Blatt 5.pdf");
+    const md = datei("T3/Blatt Notiz.md");
+    expect(passtZuExplorerFilter(pdf, "alle", "")).toBe(true);
+    expect(passtZuExplorerFilter(pdf, "pdf", "")).toBe(true);
+    expect(passtZuExplorerFilter(pdf, "notiz", "")).toBe(false);
+    expect(passtZuExplorerFilter(pdf, "alle", "blatt")).toBe(true);
+    expect(passtZuExplorerFilter(pdf, "alle", "t3")).toBe(false);
+    expect(passtZuExplorerFilter(md, "notiz", "blatt")).toBe(true);
+    expect(passtZuExplorerFilter(md, "pdf", "blatt")).toBe(false);
   });
 });
