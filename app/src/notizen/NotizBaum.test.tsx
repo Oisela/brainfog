@@ -321,4 +321,154 @@ describe("NotizBaum", () => {
     expect(treffer.has("Physik/Thermo")).toBe(false);
     expect(treffer.has("Mathe")).toBe(false);
   });
+
+  it("filters by filename and folder name, shows hit count, and keeps folder contents visible", async () => {
+    vi.useFakeTimers();
+    try {
+      await zeige();
+      const filter = ziel.querySelector<HTMLInputElement>('[data-testid="baum-filter"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      const tippe = async (wert: string) => {
+        await act(async () => {
+          setter.call(filter, wert);
+          filter.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(BAUM_SUCH_DEBOUNCE_MS);
+        });
+      };
+
+      // Filter by filename ("01B" matches "notizen/Mechanik/01B.md" -> "Impuls")
+      await tippe("01b");
+      expect(Array.from(ziel.querySelectorAll(".baum-notiz")).map((e) => e.textContent?.trim())).toEqual(["Impuls"]);
+      expect(ziel.querySelector('[data-testid="baum-filter-treffer"]')?.textContent).toBe("1 Treffer");
+
+      // Filter by folder name ("Mechanik") keeps its notes visible
+      await tippe("mechanik");
+      expect(Array.from(ziel.querySelectorAll(".baum-notiz")).map((e) => e.textContent?.trim())).toEqual([
+        "Kräfte",
+        "Impuls",
+      ]);
+      expect(Array.from(ziel.querySelectorAll(".baum-titel")).map((e) => e.textContent?.trim())).toEqual(["Mechanik"]);
+      expect(ziel.querySelector('[data-testid="baum-filter-treffer"]')?.textContent).toBe("2 Treffer");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("auto-expands matching parent folders during filtering and restores previous collapse state on clear", async () => {
+    vi.useFakeTimers();
+    try {
+      await zeige();
+      const mechanikBtn = () =>
+        Array.from(ziel.querySelectorAll<HTMLButtonElement>("button.baum-ordner")).find((b) =>
+          b.textContent?.includes("Mechanik"),
+        )!;
+      const optikBtn = () =>
+        Array.from(ziel.querySelectorAll<HTMLButtonElement>("button.baum-ordner")).find((b) =>
+          b.textContent?.includes("Optik"),
+        )!;
+
+      // Collapse Mechanik, leave Optik open
+      await act(async () => mechanikBtn().click());
+      expect(mechanikBtn().getAttribute("aria-expanded")).toBe("false");
+      expect(optikBtn().getAttribute("aria-expanded")).toBe("true");
+      const gespeichertVorher = localStorage.getItem("lern.notizen.zu");
+
+      // Filter for "Kräfte": Mechanik auto-expands
+      const filter = ziel.querySelector<HTMLInputElement>('[data-testid="baum-filter"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(filter, "Kräfte");
+        filter.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(BAUM_SUCH_DEBOUNCE_MS);
+      });
+      expect(mechanikBtn().getAttribute("aria-expanded")).toBe("true");
+      expect(Array.from(ziel.querySelectorAll(".baum-notiz")).map((e) => e.textContent?.trim())).toEqual(["Kräfte"]);
+
+      // Clicking Mechanik while filtering must not corrupt persisted collapse state
+      await act(async () => mechanikBtn().click());
+      expect(mechanikBtn().getAttribute("aria-expanded")).toBe("false");
+      expect(localStorage.getItem("lern.notizen.zu")).toBe(gespeichertVorher);
+
+      // Clear via × button restores exact previous state (Mechanik closed, Optik open)
+      const leeren = ziel.querySelector<HTMLButtonElement>('[data-testid="baum-filter-leeren"]')!;
+      expect(leeren).not.toBeNull();
+      await act(async () => leeren.click());
+      expect(filter.value).toBe("");
+      expect(ziel.querySelector('[data-testid="baum-filter-leeren"]')).toBeNull();
+      expect(mechanikBtn().getAttribute("aria-expanded")).toBe("false");
+      expect(optikBtn().getAttribute("aria-expanded")).toBe("true");
+      expect(localStorage.getItem("lern.notizen.zu")).toBe(gespeichertVorher);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops Escape propagation only when filter has text, and shows empty state with reset button", async () => {
+    vi.useFakeTimers();
+    try {
+      await zeige({ gedanken: [notiz("G1", "notizen/gedanken/g1.md", "Idee")] });
+      const filter = ziel.querySelector<HTMLInputElement>('[data-testid="baum-filter"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+
+      const aussenEsc = vi.fn();
+      const onEsc = (e: KeyboardEvent) => {
+        if (e.key === "Escape") aussenEsc();
+      };
+      window.addEventListener("keydown", onEsc);
+      try {
+        // Empty filter: Escape bubbles up
+        await act(async () => {
+          filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        });
+        expect(aussenEsc).toHaveBeenCalledTimes(1);
+
+        // Non-matching query -> empty state & hidden Gedanken section
+        await act(async () => {
+          setter.call(filter, "unbekannt");
+          filter.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(BAUM_SUCH_DEBOUNCE_MS);
+        });
+
+        const leer = ziel.querySelector('[data-testid="baum-filter-leer"]');
+        expect(leer).not.toBeNull();
+        expect(leer?.textContent).toContain("Keine Treffer für „unbekannt“");
+        expect(ziel.querySelector('[data-testid="baum-gedanken"]')).toBeNull();
+        expect(ziel.querySelector('[data-testid="baum-filter-treffer"]')).toBeNull();
+
+        // Escape with text clears filter and stops propagation
+        await act(async () => {
+          filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        });
+        expect(filter.value).toBe("");
+        expect(aussenEsc).toHaveBeenCalledTimes(1);
+        expect(ziel.querySelector('[data-testid="baum-filter-leer"]')).toBeNull();
+
+        // Re-enter non-matching query and clear via "Filter zurücksetzen" button
+        await act(async () => {
+          setter.call(filter, "nixda");
+          filter.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(BAUM_SUCH_DEBOUNCE_MS);
+        });
+        const zurueck = ziel.querySelector<HTMLButtonElement>('[data-testid="baum-filter-zurueck"]')!;
+        expect(zurueck).not.toBeNull();
+        await act(async () => zurueck.click());
+        expect(filter.value).toBe("");
+        expect(ziel.querySelector('[data-testid="baum-filter-leer"]')).toBeNull();
+        expect(ziel.querySelector('[data-testid="baum-gedanken"]')).not.toBeNull();
+      } finally {
+        window.removeEventListener("keydown", onEsc);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
+

@@ -172,3 +172,65 @@ export function notizenIm(wurzel: BaumOrdner): Map<string, NotizZeile> {
   gehe(wurzel);
   return m;
 }
+
+function dateinameVon(pfad: string): string {
+  return pfad.slice(pfad.lastIndexOf("/") + 1);
+}
+
+/** Case-insensitive match against note title or filename (`suchText` already trimmed & lowercased). */
+export function notizPasst(n: Pick<NotizZeile, "titel" | "pfad">, suchText: string): boolean {
+  return (
+    (n.titel || "Ohne Titel").toLowerCase().includes(suchText) ||
+    dateinameVon(n.pfad).toLowerCase().includes(suchText)
+  );
+}
+
+function ordnerPasst(o: BaumOrdner, suchText: string): boolean {
+  if (!o.pfad) return false;
+  return (
+    o.titel.toLowerCase().includes(suchText) ||
+    (!o.virtuell && dateinameVon(o.pfad).toLowerCase().includes(suchText))
+  );
+}
+
+function zaehleNotizen(o: BaumOrdner): number {
+  let n = o.notizen.length;
+  for (const u of o.unter) n += zaehleNotizen(u);
+  return n;
+}
+
+export interface GefilterterBaum {
+  wurzel: BaumOrdner;
+  notizenTreffer: number;
+  ordnerTreffer: number;
+}
+
+/**
+ * Single O(N) pass filtering the tree by note title/filename and folder name (`suchText` trimmed &
+ * lowercased). A matching folder keeps its whole subtree visible; ancestor folders of matching
+ * notes stay visible.
+ */
+export function filtereBaum(wurzel: BaumOrdner, suchText: string): GefilterterBaum {
+  const filtere = (o: BaumOrdner, istWurzel: boolean): { ordner: BaumOrdner; notizenTreffer: number; ordnerTreffer: number } | null => {
+    if (!istWurzel && ordnerPasst(o, suchText)) {
+      return { ordner: o, notizenTreffer: zaehleNotizen(o), ordnerTreffer: 1 };
+    }
+    const notizen = o.notizen.filter((n) => notizPasst(n, suchText));
+    const unter: BaumOrdner[] = [];
+    let notizenTreffer = notizen.length;
+    let ordnerTreffer = 0;
+    for (const u of o.unter) {
+      const kind = filtere(u, false);
+      if (kind) {
+        unter.push(kind.ordner);
+        notizenTreffer += kind.notizenTreffer;
+        ordnerTreffer += kind.ordnerTreffer;
+      }
+    }
+    if (!istWurzel && notizen.length === 0 && unter.length === 0) return null;
+    return { ordner: { ...o, unter, notizen }, notizenTreffer, ordnerTreffer };
+  };
+  const res = filtere(wurzel, true)!;
+  return { wurzel: res.ordner, notizenTreffer: res.notizenTreffer, ordnerTreffer: res.ordnerTreffer };
+}
+
