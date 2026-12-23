@@ -153,6 +153,20 @@ describe("BegleitStreifen", () => {
     await act(async () => root.render(<BegleitStreifen {...p} fehler="Fenster geschlossen." />));
     expect(kopf()).toContain("Gestört");
     expect(kopf()).not.toContain("Aktiv");
+
+    // An error wins over the pause, and the badge never claims to see while disturbed.
+    for (const mitPause of [false, true]) {
+      await act(async () => root.render(<BegleitStreifen {...p} pausiert={mitPause} fehler="Fenster geschlossen." />));
+      expect(kopf()).toContain("Gestört");
+      expect(kopf()).not.toContain("Pausiert");
+      expect(kopf()).toContain("Quelle: Schreibblatt");
+      expect(el.querySelector(".liveblick-badge.aktiv")).toBeNull();
+    }
+  });
+
+  it.each([false, true])("status pause alone disables looking (collapsed: %s)", async (eingeklappt) => {
+    await act(async () => root.render(<BegleitStreifen {...props({ eingeklappt, status: "pause" })} />));
+    expect(knopf("Jetzt schauen").disabled).toBe(true);
   });
 
   it("collapsed: a narrow pill with badge, look and expand", async () => {

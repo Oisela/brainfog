@@ -26,6 +26,7 @@ interface Props {
 
 /** Arrow keys, Home and End move over the available sources; Tab and Enter stay native. */
 function pfeiltasten(e: KeyboardEvent<HTMLUListElement>) {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   const knoepfe = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
   const i = knoepfe.indexOf(e.target as HTMLButtonElement);
   const ziel = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: -1 }[e.key];
