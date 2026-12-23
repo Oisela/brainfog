@@ -181,6 +181,9 @@ impl Werkzeuge {
         aktion: &lern_core::datei_edit::EditAktion,
         zusammenfassung: Option<&str>,
     ) -> ToolResult {
+        if let Some(grund) = self.schreibsperre_grund() {
+            return Err(format!("Fehler: {grund}"));
+        }
         let erg = lern_core::datei_edit::bearbeiten(&self.vault, ziel, aktion, zusammenfassung)
             .map_err(fehler("Datei bearbeiten"))?;
         pretty(&json!({
@@ -676,6 +679,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::init(dir.path()).unwrap();
         let w = Werkzeuge::new(vault.clone());
+
+        // The bridge stays read-only without the switch of the user.
+        let x = lern_core::datei_edit::EditAktion::Volltext { inhalt: "x".into() };
+        let neu = lern_core::datei_edit::Ziel {
+            pfad: Some("neu.md".into()),
+            ..Default::default()
+        };
+        let err = w.datei_bearbeiten(&neu, &x, None).unwrap_err();
+        assert!(err.contains("Einstellungen › MCP"), "{err}");
+        lern_core::bruecke::schreiben_setzen(&vault, true).unwrap();
+        let err = w
+            .clone()
+            .mit_nur_lesen(true)
+            .datei_bearbeiten(&neu, &x, None)
+            .unwrap_err();
+        assert!(err.contains("--nur-lesen"), "{err}");
+        assert!(!vault.root().join("neu.md").exists());
 
         // Create and edit a .tex file
         let ziel = lern_core::datei_edit::Ziel {

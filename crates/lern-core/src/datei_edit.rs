@@ -10,7 +10,9 @@ use std::path::{Component, Path, PathBuf};
 use chrono::Local;
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
+use crate::dateien::Datei;
 use crate::error::{io, Error, Result};
 use crate::{Id, Vault};
 
@@ -156,6 +158,9 @@ struct UndoDatensatz {
     vorher_inhalt: Option<String>,
     zusammenfassung: String,
     erstellt_am: String,
+    /// Parent folders created for a new file, so undo leaves no empty ones behind.
+    #[serde(default)]
+    neue_ordner: usize,
 }
 
 struct AufgeloestesZiel {
@@ -247,7 +252,7 @@ pub fn pruefe_rel_pfad(rel: &str) -> Result<String> {
         .unwrap_or_default();
     if !ERLAUBTE_ENDUNGEN.contains(&endung.as_str()) {
         return Err(abgelehnt(format!(
-            "Dateityp von {roh:?} ist nicht erlaubt. Erlaubt sind nur .md, .tex, .txt und .bib."
+            "Dateityp von {roh:?} ist nicht erlaubt. Erlaubt sind nur .md, .tex, .txt und .bib; PDF- und Office-Dateien lassen sich nur lesen (`datei_lesen`)."
         )));
     }
 
@@ -332,14 +337,51 @@ fn eltern_ordner(pfad: &str) -> &str {
     pfad.rsplit_once('/').map_or("", |(o, _)| o)
 }
 
+/// All parent folders of `pfad`, deepest first, without the root.
+fn vorfahren(pfad: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(eltern_ordner(pfad)), |o| Some(eltern_ordner(o)))
+        .take_while(|o| !o.is_empty())
+}
+
 fn pruefe_datei_vault_freigabe(vault: &Vault, dv_id: Id, rel_pfad: &str) -> Result<()> {
     let darf = crate::dateien::lesen_erlaubt(vault, dv_id)?;
     if !darf(eltern_ordner(rel_pfad)) {
         return Err(abgelehnt(format!(
-            "Ordner von {rel_pfad:?} ist für den Tutor nicht freigegeben (`lesen: aus`)."
+            "Ordner von {rel_pfad:?} ist für den Tutor nicht freigegeben (`lesen: aus`). Der Nutzer schaltet das unter Einstellungen › Dateien frei."
         )));
     }
     Ok(())
+}
+
+/// Cloud drives and macOS may store umlauts decomposed (NFD); the model always writes NFC.
+fn nfc(s: &str) -> String {
+    s.nfc().collect()
+}
+
+/// The path of an existing (or recorded) file as the Datei-Vault spells it.
+fn vorhandene_datei(wurzel: &Path, liste: &[Datei], rel: &str) -> Option<String> {
+    if wurzel.join(rel).is_file() {
+        return Some(rel.to_string());
+    }
+    let ziel = nfc(rel);
+    liste
+        .iter()
+        .find(|d| d.pfad == rel || (d.da && nfc(&d.pfad) == ziel))
+        .map(|d| d.pfad.clone())
+}
+
+/// The path of an existing folder as the Datei-Vault spells it.
+fn vorhandener_ordner(wurzel: &Path, liste: &[Datei], ordner: &str) -> Option<String> {
+    if wurzel.join(ordner).is_dir() {
+        return Some(ordner.to_string());
+    }
+    let ziel = nfc(ordner);
+    liste
+        .iter()
+        .filter(|d| d.da)
+        .flat_map(|d| d.pfad.match_indices('/').map(|(i, _)| &d.pfad[..i]))
+        .find(|o| nfc(o) == ziel)
+        .map(str::to_string)
 }
 
 fn loese_datei_vault_pfad(
@@ -348,16 +390,23 @@ fn loese_datei_vault_pfad(
     dv_pfad: PathBuf,
     rel: &str,
 ) -> Result<AufgeloestesZiel> {
-    let (abs_pfad, rel_pfad) = pruefe_zielpfad(&dv_pfad, rel)?;
+    let rel = pruefe_rel_pfad(rel)?;
+    let liste = crate::dateien::dateien(vault, dv_id).unwrap_or_default();
+    let rel = vorhandene_datei(&dv_pfad, &liste, &rel)
+        .or_else(|| {
+            // New subfolders too: `lesen: aus` only matches the spelling on disk.
+            vorfahren(&rel).find_map(|o| {
+                let da = vorhandener_ordner(&dv_pfad, &liste, o)?;
+                Some(format!("{da}{}", &rel[o.len()..]))
+            })
+        })
+        .unwrap_or(rel);
+    let (abs_pfad, rel_pfad) = pruefe_zielpfad(&dv_pfad, &rel)?;
     pruefe_datei_vault_freigabe(vault, dv_id, &rel_pfad)?;
-    let kennung = crate::dateien::dateien(vault, dv_id)
-        .ok()
-        .and_then(|liste| {
-            liste
-                .into_iter()
-                .find(|d| d.pfad == rel_pfad)
-                .map(|d| d.kennung.to_string())
-        });
+    let kennung = liste
+        .into_iter()
+        .find(|d| d.pfad == rel_pfad)
+        .map(|d| d.kennung.to_string());
     Ok(AufgeloestesZiel {
         wurzel: dv_pfad,
         rel_pfad,
@@ -367,12 +416,28 @@ fn loese_datei_vault_pfad(
     })
 }
 
-fn sieht_wie_textdatei_pfad_aus(s: &str) -> bool {
-    Path::new(s)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .is_some_and(|e| ERLAUBTE_ENDUNGEN.contains(&e.as_str()))
+/// Existing files the tutor may read that `rel` probably means: the same path up to case and
+/// umlaut spelling, or its last part (`Haus uebung.md` for `UE/Haus uebung.md`).
+fn aehnliche_dateien(
+    vault: &Vault,
+    orte: &[(Id, PathBuf, Vec<Datei>)],
+    rel: &str,
+) -> Result<Vec<String>> {
+    let schluessel = |p: &str| format!("/{}", crate::dateien::gefaltet(&nfc(p)));
+    let ziel = schluessel(rel);
+    let mut out = Vec::new();
+    for (id, _, liste) in orte {
+        let darf = crate::dateien::lesen_erlaubt(vault, *id)?;
+        out.extend(
+            liste
+                .iter()
+                .filter(|d| {
+                    d.da && schluessel(&d.pfad).ends_with(&ziel) && darf(eltern_ordner(&d.pfad))
+                })
+                .map(|d| format!("„{}“ (`datei`: {})", d.pfad, d.kennung)),
+        );
+    }
+    Ok(out)
 }
 
 fn loese_ziel_auf(vault: &Vault, ziel: &Ziel) -> Result<AufgeloestesZiel> {
@@ -423,7 +488,7 @@ fn loese_ziel_auf(vault: &Vault, ziel: &Ziel) -> Result<AufgeloestesZiel> {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .is_none()
-            && sieht_wie_textdatei_pfad_aus(kennung_raw)
+            && kennung_raw.contains(['.', '/'])
         {
             pfad_fallback = Some(kennung_raw);
         } else {
@@ -472,28 +537,43 @@ fn loese_ziel_auf(vault: &Vault, ziel: &Ziel) -> Result<AufgeloestesZiel> {
     // Never silently create a duplicate in the learning vault when the file actually lives in a
     // local Datei-Vault and `vault`/`datei` was omitted (#2769).
     if !abs_pfad.exists() {
-        let mut treffer: Vec<(Id, PathBuf)> = Vec::new();
-        for dv in lokale {
-            let Some(dv_pfad) = dv.pfad else { continue };
-            let dv_wurzel = PathBuf::from(&dv_pfad);
-            let bekannt = crate::dateien::dateien(vault, dv.id)
-                .ok()
-                .is_some_and(|liste| liste.iter().any(|d| d.pfad == rel_pfad));
-            if bekannt || dv_wurzel.join(&rel_pfad).is_file() {
-                treffer.push((dv.id, dv_wurzel));
+        let orte: Vec<(Id, PathBuf, Vec<Datei>)> = lokale
+            .into_iter()
+            .filter_map(|dv| {
+                let liste = crate::dateien::dateien(vault, dv.id).unwrap_or_default();
+                Some((dv.id, PathBuf::from(dv.pfad?), liste))
+            })
+            .collect();
+        let einziger = |passt: &dyn Fn(&Path, &[Datei]) -> bool| {
+            let mut treffer = orte.iter().filter(|(_, w, liste)| passt(w, liste));
+            match (treffer.next(), treffer.next()) {
+                (Some(_), Some(_)) => Err(abgelehnt(format!(
+                    "{rel_pfad:?} passt zu mehreren Datei-Vaults; bitte `vault` oder `datei` (Kennung) angeben."
+                ))),
+                (ort, _) => Ok(ort.map(|(id, w, _)| (*id, w.clone()))),
             }
+        };
+
+        if let Some((id, w)) = einziger(&|w, l| vorhandene_datei(w, l, &rel_pfad).is_some())? {
+            return loese_datei_vault_pfad(vault, id, w, &rel_pfad);
         }
-        match treffer.len() {
-            1 => {
-                let (dv_id, dv_pfad) = treffer.into_iter().next().unwrap();
-                return loese_datei_vault_pfad(vault, dv_id, dv_pfad, &rel_pfad);
+
+        let aehnlich = aehnliche_dateien(vault, &orte, &rel_pfad)?;
+        if !aehnlich.is_empty() {
+            return Err(abgelehnt(format!(
+                "{rel_pfad:?} gibt es so nicht, aber: {}. Ist eine davon gemeint, `datei` angeben; für eine neue Datei in einem Datei-Vault `vault`, sonst einen anderen Pfad angeben.",
+                aehnlich[..aehnlich.len().min(5)].join(", ")
+            )));
+        }
+
+        // A new file belongs where its folder already is.
+        for ordner in vorfahren(&rel_pfad) {
+            if vault.root().join(ordner).is_dir() {
+                break;
             }
-            n if n > 1 => {
-                return Err(abgelehnt(format!(
-                    "Datei {rel_pfad:?} existiert in mehreren Datei-Vaults; bitte `vault` oder `datei` (Kennung) angeben."
-                )));
+            if let Some((id, w)) = einziger(&|w, l| vorhandener_ordner(w, l, ordner).is_some())? {
+                return loese_datei_vault_pfad(vault, id, w, &rel_pfad);
             }
-            _ => {}
         }
     }
 
@@ -522,7 +602,7 @@ fn wende_aktion_an(vorher: Option<&str>, aktion: &EditAktion) -> Result<(String,
             alle,
         } => {
             let alt = vorher.ok_or_else(|| {
-                abgelehnt("Datei existiert noch nicht; zum Anlegen `volltext` verwenden.")
+                abgelehnt("Datei existiert noch nicht. Vorhandene Dateien findet `datei_finden`; zum Anlegen `volltext` verwenden.")
             })?;
             if suchen.is_empty() {
                 return Err(abgelehnt("`suchen` darf nicht leer sein."));
@@ -654,6 +734,12 @@ pub fn bearbeiten(
     let token = Id::new().to_string();
     let erstellt_am = Local::now().fixed_offset().to_rfc3339();
     let neu_angelegt = vorher.is_none();
+    let neue_ordner = aufgeloest
+        .abs_pfad
+        .ancestors()
+        .skip(1)
+        .take_while(|p| !p.exists())
+        .count();
 
     let datensatz = UndoDatensatz {
         token: token.clone(),
@@ -664,6 +750,7 @@ pub fn bearbeiten(
         vorher_inhalt: vorher,
         zusammenfassung: text_zusammenfassung.clone(),
         erstellt_am: erstellt_am.clone(),
+        neue_ordner,
     };
 
     let undo_pfad = undo_ordner(vault).join(format!("{token}.json"));
@@ -728,6 +815,12 @@ pub fn undo(vault: &Vault, token: &str) -> Result<UndoErgebnis> {
             Ok(()) => crate::datei_cache::ungueltig(&ziel_abs),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(io(&ziel_abs)(e)),
+        }
+        // `remove_dir` only takes empty folders, so anything added since stays.
+        for ordner in ziel_abs.ancestors().skip(1).take(datensatz.neue_ordner) {
+            if std::fs::remove_dir(ordner).is_err() {
+                break;
+            }
         }
         (true, None)
     };
@@ -1374,5 +1467,198 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("mehreren Datei-Vaults"), "{err}");
         assert!(!v.root().join("notiz.md").exists());
+    }
+
+    /// A learning vault beside a Datei-Vault holding `dateien`, already read in.
+    fn mit_datei_vault(
+        dateien: &[&str],
+    ) -> (tempfile::TempDir, tempfile::TempDir, Vault, crate::Id) {
+        let (dir, v) = test_vault();
+        v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        for rel in dateien {
+            let p = drive.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "alt\n").unwrap();
+        }
+        let id = crate::dateien::einrichten(&v, drive.path()).unwrap().id;
+        crate::dateien::einlesen(&v, id).unwrap();
+        (dir, drive, v, id)
+    }
+
+    fn pfad(p: &str) -> Ziel {
+        Ziel {
+            pfad: Some(p.into()),
+            ..Default::default()
+        }
+    }
+
+    fn volltext(v: &Vault, ziel: &Ziel) -> Result<BearbeitungsErgebnis> {
+        let inhalt = "neu\n".into();
+        bearbeiten(v, ziel, &EditAktion::Volltext { inhalt }, None)
+    }
+
+    #[test]
+    fn finds_nested_files_with_spaces_and_umlauts_in_either_unicode_form() {
+        let nfc_pfad = "Schreibkurs/UE/05 300 Wörter/Haus uebung.md";
+        let nfd_pfad: String = nfc_pfad.nfd().collect();
+        assert_ne!(nfc_pfad, nfd_pfad);
+        for auf_platte in [nfc_pfad, &nfd_pfad] {
+            let (_dir, drive, v, id) = mit_datei_vault(&[auf_platte]);
+            for ziel in [
+                pfad(nfc_pfad),
+                Ziel {
+                    kennung: Some(nfc_pfad.into()),
+                    ..Default::default()
+                },
+                Ziel {
+                    datei_vault: Some(id.to_string()),
+                    ..pfad(nfc_pfad)
+                },
+            ] {
+                let erg = volltext(&v, &ziel).unwrap();
+                assert!(!erg.neu_angelegt, "{ziel:?}");
+                assert_eq!(erg.pfad, auf_platte);
+                assert!(erg.kennung.is_some());
+                undo(&v, &erg.token).unwrap();
+                let text = std::fs::read_to_string(drive.path().join(auf_platte)).unwrap();
+                assert_eq!(text, "alt\n");
+            }
+            assert!(!v.root().join("Schreibkurs").exists());
+
+            // A new file lands in the folder as it is spelled on disk.
+            let neu = volltext(&v, &pfad("Schreibkurs/UE/05 300 Wörter/neu.md")).unwrap();
+            assert_eq!(eltern_ordner(&neu.pfad), eltern_ordner(auf_platte));
+        }
+    }
+
+    #[test]
+    fn a_new_subfolder_keeps_the_spelling_and_lock_of_its_existing_parent() {
+        let alt: String = "Bücher/Alt/kap1.md".nfd().collect();
+        let oben = alt.split_once('/').unwrap().0;
+        for frei in [true, false] {
+            let (_dir, drive, v, id) = mit_datei_vault(&[&alt]);
+            let lesen = crate::dateien::Schalter::Lesen;
+            crate::dateien::schalter_setzen(&v, id, oben, lesen, frei).unwrap();
+            for datei_vault in [None, Some(id.to_string())] {
+                let ziel = Ziel {
+                    datei_vault,
+                    ..pfad("Bücher/Neu/tief/notiz.md")
+                };
+                let erg = volltext(&v, &ziel);
+                if frei {
+                    let erg = erg.unwrap();
+                    assert_eq!(erg.pfad, format!("{oben}/Neu/tief/notiz.md"));
+                    undo(&v, &erg.token).unwrap();
+                } else {
+                    let err = erg.unwrap_err().to_string();
+                    assert!(err.contains("nicht freigegeben"), "{err}");
+                }
+                assert!(!drive.path().join("Bücher").exists());
+                assert!(!v.root().join("Bücher").exists());
+            }
+        }
+    }
+
+    #[test]
+    fn the_deepest_existing_folder_decides_between_datei_vaults() {
+        let (_dir, _drive, v, id) = mit_datei_vault(&["A/B/alt.md"]);
+        let zweiter = tempfile::tempdir().unwrap();
+        std::fs::create_dir(zweiter.path().join("A")).unwrap();
+        crate::dateien::einrichten(&v, zweiter.path()).unwrap();
+        let erg = volltext(&v, &pfad("A/B/C/neu.md")).unwrap();
+        assert_eq!(erg.datei_vault, Some(id.to_string()));
+        assert!(volltext(&v, &pfad("A/X/neu.md")).is_err());
+    }
+
+    #[test]
+    fn a_partial_or_differently_spelled_path_names_the_file_instead_of_duplicating_it() {
+        let (_dir, _drive, v, id) = mit_datei_vault(&["UE/Übung.md", "privat/Geheim.md"]);
+        let lesen = crate::dateien::Schalter::Lesen;
+        crate::dateien::schalter_setzen(&v, id, "privat", lesen, false).unwrap();
+        for p in ["Übung.md", "ue/uebung.md"] {
+            let err = volltext(&v, &pfad(p)).unwrap_err().to_string();
+            assert!(err.contains("„UE/Übung.md“"), "{err}");
+            assert!(!v.root().join(p).exists());
+        }
+        // A locked folder is not named.
+        assert!(volltext(&v, &pfad("Geheim.md")).is_ok());
+        // With `vault` the new file is meant.
+        let ziel = Ziel {
+            datei_vault: Some(id.to_string()),
+            ..pfad("Übung.md")
+        };
+        assert!(volltext(&v, &ziel).unwrap().neu_angelegt);
+    }
+
+    #[test]
+    fn a_new_file_goes_where_its_folder_is_and_undo_leaves_nothing_behind() {
+        let (_dir, drive, v, id) = mit_datei_vault(&["Schreibkurs/UE/alt.md"]);
+        for p in ["Schreibkurs/UE/neu.tex", "Schreibkurs/Neu/tief/neu.txt"] {
+            let erg = volltext(&v, &pfad(p)).unwrap();
+            assert!(erg.neu_angelegt);
+            assert_eq!(erg.datei_vault, Some(id.to_string()));
+            assert!(drive.path().join(p).is_file());
+            assert!(!v.root().join("Schreibkurs").exists());
+            assert!(undo(&v, &erg.token).unwrap().geloescht);
+            assert!(!drive.path().join(p).exists());
+        }
+        assert!(!drive.path().join("Schreibkurs/Neu").exists());
+        assert!(drive.path().join("Schreibkurs/UE/alt.md").is_file());
+
+        // Without such a folder it is a file of the learning vault; what came later stays.
+        let erg = volltext(&v, &pfad("texte/neu.bib")).unwrap();
+        assert_eq!(erg.datei_vault, None);
+        std::fs::write(v.root().join("texte/eigene.md"), "x").unwrap();
+        undo(&v, &erg.token).unwrap();
+        assert!(!v.root().join("texte/neu.bib").exists());
+        assert!(v.root().join("texte/eigene.md").is_file());
+    }
+
+    #[test]
+    fn limits_hold_in_a_datei_vault_and_say_why() {
+        let (_dir, drive, v, id) = mit_datei_vault(&["UE/alt.md", "privat/geheim.md"]);
+        let lesen = crate::dateien::Schalter::Lesen;
+        crate::dateien::schalter_setzen(&v, id, "privat", lesen, false).unwrap();
+        std::fs::write(
+            drive.path().join("UE/gross.md"),
+            vec![b'a'; MAX_DATEI_BYTES + 1],
+        )
+        .unwrap();
+        let mut faelle = vec![
+            ("UE/../../flucht.md", "Traversal"),
+            ("UE/.git/config.txt", "Versteckte"),
+            (".lern/x.md", "Versteckte"),
+            (".env", "Versteckte"),
+            ("UE/skript.pdf", "datei_lesen"),
+            ("UE/abgabe.docx", "datei_lesen"),
+            ("UE/folien.pptx", "datei_lesen"),
+            ("UE/gross.md", "512 KiB"),
+            ("privat/geheim.md", "Einstellungen › Dateien"),
+            ("privat/neu.md", "Einstellungen › Dateien"),
+        ];
+        #[cfg(unix)]
+        {
+            let ziel = drive.path().join("UE/alt.md");
+            std::os::unix::fs::symlink(ziel, drive.path().join("UE/link.md")).unwrap();
+            faelle.push(("UE/link.md", "Symlinks"));
+        }
+        for (p, grund) in faelle {
+            for ziel in [
+                pfad(p),
+                Ziel {
+                    kennung: Some(p.into()),
+                    ..Default::default()
+                },
+                Ziel {
+                    datei_vault: Some(id.to_string()),
+                    ..pfad(p)
+                },
+            ] {
+                let err = volltext(&v, &ziel).unwrap_err().to_string();
+                assert!(err.contains(grund), "{ziel:?}: {err}");
+            }
+        }
+        assert!(!undo_ordner(&v).exists());
     }
 }

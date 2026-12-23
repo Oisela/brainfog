@@ -294,7 +294,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "datei_bearbeiten",
         klasse: Klasse::Stunde,
-        beschreibung: "Bearbeitet oder erstellt eine `.md`-, `.tex`-, `.txt`- oder `.bib`-Datei im Vault (`ersetzen`, `einfuegen`, `volltext`) mit atomischem Schreiben und 1-Klick-Rückgängig. Nur auf ausdrückliche Bitte des Nutzers aufrufen.",
+        beschreibung: "Bearbeitet oder erstellt eine `.md`-, `.tex`-, `.txt`- oder `.bib`-Datei im Vault oder in seinen freigegebenen Ordnern (`ersetzen`, `einfuegen`, `volltext`) mit atomischem Schreiben und 1-Klick-Rückgängig. Nur auf ausdrückliche Bitte des Nutzers aufrufen.",
         schema: schema_datei_bearbeiten,
     },
     Werkzeug {
