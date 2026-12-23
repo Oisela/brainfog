@@ -1,23 +1,17 @@
 import { useEffect, useState } from "react";
 import type { DateiEditEreignis } from "../../../../typen/DateiEditEreignis";
-import { arbeitsort } from "../../arbeitsort/arbeitsort";
-import { fuelle, type Plaetze } from "../../design/steckplatz";
-import { dateiEditApi, passtZuDatei } from "../../explorer/dateiEdit";
+import { fuelle } from "../../design/steckplatz";
+import { beiErledigt, dateiEditApi, useImEditor } from "../../explorer/dateiEdit";
 import { TutorEditLeiste } from "../../explorer/TutorEditLeiste";
 
 type Bearbeitet = Extract<DateiEditEreignis, { art: "bearbeitet" }>;
 
-/** Dateien shows the bar in the editor of the open file itself. */
-function imEditor(ev: Bearbeitet): boolean {
-  const d = arbeitsort.lese()?.datei;
-  return !!d && passtZuDatei(ev, d.vault, { kennung: d.kennung, pfad: d.pfad ?? "" });
-}
-
 /** The undo of a tutor edit where he asked for it: the editor's bar only exists while the file is open (#2821). */
-export function TutorEditImFenster({ ansicht }: Plaetze["inhalt"]) {
+export function TutorEditImFenster() {
   const [offen, setOffen] = useState<Bearbeitet[]>([]);
   const [laeuft, setLaeuft] = useState(false);
-  const [fehler, setFehler] = useState<string | null>(null);
+  const [fehler, setFehler] = useState<{ token: string; text: string } | null>(null);
+  const imEditor = useImEditor();
   const weg = (token: string) => setOffen((o) => o.filter((e) => e.token !== token));
 
   useEffect(() => {
@@ -41,38 +35,30 @@ export function TutorEditImFenster({ ansicht }: Plaetze["inhalt"]) {
     };
   }, []);
 
-  // „Behalten“ in the editor sends no event, so ask again when the view changes.
-  useEffect(() => {
-    for (const e of offen)
-      void dateiEditApi
-        .offenerUndo({ dateiVault: e.datei_vault, kennung: e.kennung, pfad: e.pfad })
-        .then((info) => info?.token !== e.token && weg(e.token))
-        .catch(() => {});
-  }, [ansicht]);
+  useEffect(() => beiErledigt(weg), []);
 
-  const ev = offen.filter((e) => ansicht !== "dateien" || !imEditor(e)).at(-1);
+  const ev = offen.filter((e) => !imEditor.includes(e.token)).at(-1);
   if (!ev) return null;
   return (
     <TutorEditLeiste
+      imFenster
       info={{
         token: ev.token,
         zusammenfassung: `${ev.pfad.slice(ev.pfad.lastIndexOf("/") + 1)}: ${ev.zusammenfassung}`,
-        neu_angelegt: false,
+        neu_angelegt: ev.neu_angelegt,
       }}
       laeuft={laeuft}
-      fehler={fehler}
+      fehler={fehler?.token === ev.token ? fehler.text : null}
       onRueckgaengig={() => {
         setLaeuft(true);
         setFehler(null);
         void dateiEditApi
           .undo(ev.token)
-          .then(() => weg(ev.token))
-          .catch((e) => setFehler(String(e)))
+          .catch((e) => setFehler({ token: ev.token, text: String(e) }))
           .finally(() => setLaeuft(false));
       }}
       onBehalten={() => {
         setFehler(null);
-        weg(ev.token);
         void dateiEditApi.verwerfen(ev.token).catch(() => {});
       }}
     />

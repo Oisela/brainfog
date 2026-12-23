@@ -3,4 +3,8 @@
 /**
  * Live event emitted when the tutor edits, reverts, or opens a text file.
  */
-export type DateiEditEreignis = { "art": "bearbeitet", token: string, pfad: string, datei_vault: string | null, kennung: string | null, zusammenfassung: string, zeit: string, } | { "art": "zurueckgesetzt", token: string, pfad: string, datei_vault: string | null, kennung: string | null, geloescht: boolean, zeit: string, } | { "art": "oeffnen", pfad: string, datei_vault: string | null, kennung: string | null, zeit: string, };
+export type DateiEditEreignis = { "art": "bearbeitet", token: string, pfad: string, datei_vault: string | null, kennung: string | null, zusammenfassung: string, zeit: string, 
+/**
+ * Undo removes the file. Missing in events written before 0.8.68.
+ */
+neu_angelegt: boolean, } | { "art": "zurueckgesetzt", token: string, pfad: string, datei_vault: string | null, kennung: string | null, geloescht: boolean, zeit: string, } | { "art": "oeffnen", pfad: string, datei_vault: string | null, kennung: string | null, zeit: string, };

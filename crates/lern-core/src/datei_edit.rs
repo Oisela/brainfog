@@ -22,7 +22,8 @@ pub const MAX_DATEI_BYTES: usize = 512 * 1024;
 /// Strict case-insensitive extension allowlist for tutor text-file editing and opening.
 pub const ERLAUBTE_ENDUNGEN: &[&str] = &["md", "tex", "txt", "bib"];
 
-/// Maximum number of recent event files kept on disk in `.lern/datei-edit/ereignisse/`.
+/// Maximum number of recent event files kept on disk in `.lern/datei-edit/ereignisse/`, opens and
+/// edits counted apart: opening files must not push out the edits [`kontext_zeilen`] reports.
 const MAX_EREIGNIS_DATEIEN: usize = 40;
 
 /// How many of the newest edits go along with a question to the tutor.
@@ -134,6 +135,9 @@ pub enum DateiEditEreignis {
         kennung: Option<String>,
         zusammenfassung: String,
         zeit: String,
+        /// Undo removes the file. Missing in events written before 0.8.68.
+        #[serde(default)]
+        neu_angelegt: bool,
     },
     Zurueckgesetzt {
         token: String,
@@ -691,19 +695,12 @@ fn ereignis_senden(vault: &Vault, ereignis: &DateiEditEreignis) -> Result<String
     crate::atomic::write_json(&datei, ereignis)?;
 
     // Keep the event directory tidy.
-    if let Ok(entries) = std::fs::read_dir(&ordner) {
-        let mut namen: Vec<String> = entries
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| n.ends_with(".json"))
-            .collect();
-        if namen.len() > MAX_EREIGNIS_DATEIEN {
-            namen.sort();
-            let loeschen = namen.len() - MAX_EREIGNIS_DATEIEN;
-            for alt in namen.into_iter().take(loeschen) {
-                let _ = std::fs::remove_file(ordner.join(alt));
-            }
-        }
+    let oeffnen = |e: &DateiEditEreignis| matches!(e, DateiEditEreignis::Oeffnen { .. });
+    let mut gleiche = ereignisse_nach(vault, None).unwrap_or_default();
+    gleiche.retain(|(_, e)| oeffnen(e) == oeffnen(ereignis));
+    let zu_viele = gleiche.len().saturating_sub(MAX_EREIGNIS_DATEIEN);
+    for (alt, _) in &gleiche[..zu_viele] {
+        let _ = std::fs::remove_file(ordner.join(format!("{alt}.json")));
     }
 
     Ok(id)
@@ -776,6 +773,7 @@ pub fn bearbeiten(
             kennung: aufgeloest.kennung.clone(),
             zusammenfassung: text_zusammenfassung.clone(),
             zeit: erstellt_am,
+            neu_angelegt,
         },
     );
 
@@ -1093,6 +1091,13 @@ mod tests {
         let t = kontext_zeilen(&v).unwrap();
         assert_eq!(t.matches("\n- ").count(), MAX_KONTEXT_AENDERUNGEN, "{t}");
         assert!(!t.contains("Noch eine"), "only the newest: {t}");
+
+        for _ in 0..=MAX_EREIGNIS_DATEIEN {
+            oeffnen(&v, &ziel).unwrap();
+        }
+        assert_eq!(kontext_zeilen(&v).unwrap(), t, "opens push out no edit");
+        let dateien = std::fs::read_dir(ereignis_ordner(&v)).unwrap().count();
+        assert_eq!(dateien, MAX_EREIGNIS_DATEIEN + MAX_KONTEXT_AENDERUNGEN + 3);
     }
 
     #[test]

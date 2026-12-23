@@ -344,7 +344,7 @@ export function MdDatei({
           kennung: ev.kennung,
           zusammenfassung: ev.zusammenfassung,
           erstellt_am: ev.zeit,
-          neu_angelegt: false,
+          neu_angelegt: ev.neu_angelegt,
         });
         setUndoFehler(null);
         void api
