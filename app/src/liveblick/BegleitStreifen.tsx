@@ -7,7 +7,7 @@ import type { LiveStatus, Modus, Quelle } from "./api";
 import "./liveblick.css";
 
 const STATUS: Record<LiveStatus, { wort: string; klasse: string }> = {
-  still: { wort: "Still", klasse: "status-offen" },
+  still: { wort: "Aktiv", klasse: "status-laeuft" },
   schreibt: { wort: "Schreibt …", klasse: "status-laeuft" },
   neu_bereit: { wort: "Neu bereit", klasse: "status-geloest" },
   pause: { wort: "Pausiert", klasse: "status-hilfe" },
@@ -54,7 +54,8 @@ export function BegleitStreifen(p: Props) {
   const [vorschauOffen, setVorschauOffen] = useState(false);
   const [frage, setFrage] = useState("");
   const ladenSichtbar = useNachVerzoegerung(!!p.laden);
-  const status = STATUS[p.pausiert ? "pause" : p.status];
+  const pausiert = p.pausiert || p.status === "pause";
+  const status = pausiert ? STATUS.pause : p.fehler ? { wort: "Gestört", klasse: "status-fehler" } : STATUS[p.status];
 
   if (!p.quelle) {
     return (
@@ -69,7 +70,12 @@ export function BegleitStreifen(p: Props) {
 
   const kopf = (
     <div className="liveblick-kopf">
-      <span className="chip liveblick-badge">Sieht: {p.quelleTitel}</span>
+      <span className={pausiert ? "chip liveblick-badge" : "chip liveblick-badge aktiv"}>
+        {pausiert ? "Quelle" : "Sieht"}: {p.quelleTitel}
+      </span>
+      <button type="button" className="liveblick-symbol" aria-label="Quelle wechseln" onClick={p.onQuelleWaehlen}>
+        <SymbolBild name="seitenwechsel" />
+      </button>
       <span className={`status ${status.klasse}`}>{status.wort}</span>
       <button type="button" className="liveblick-symbol" aria-label="Mikrofon" aria-pressed={p.mikroAn} onClick={p.onMikroToggle}>
         <SymbolBild name="mikrofon" />

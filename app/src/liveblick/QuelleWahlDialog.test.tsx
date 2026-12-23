@@ -66,4 +66,50 @@ describe("QuelleWahlDialog", () => {
     expect(knopf("Boox-Ordner").textContent).toContain("Standard");
     expect(knopf("Brainfog-Schreibblatt").textContent).not.toContain("Standard");
   });
+
+  it("marks the active source apart from the default and focuses it once the list has loaded", async () => {
+    const zeige = (quellen: QuelleInfo[] | null) =>
+      act(async () =>
+        root.render(
+          <QuelleWahlDialog quellen={quellen} aktiveQuelle="boox" standardQuelle="blatt" onWaehlen={() => {}} onSchliessen={() => {}} />,
+        ),
+      );
+    await zeige(null);
+    await zeige(QUELLEN);
+    expect(document.body.querySelectorAll('[aria-current="true"]')).toHaveLength(1);
+    expect(knopf("Boox-Ordner").getAttribute("aria-current")).toBe("true");
+    expect(knopf("Boox-Ordner").textContent).toContain("Aktiv");
+    expect(knopf("Brainfog-Schreibblatt").textContent).toContain("Standard");
+    expect(document.activeElement).toBe(knopf("Boox-Ordner"));
+  });
+
+  it("falls back to the first available source when the default is unavailable", async () => {
+    await act(async () =>
+      root.render(<QuelleWahlDialog quellen={QUELLEN} standardQuelle="fenster" onWaehlen={() => {}} onSchliessen={() => {}} />),
+    );
+    expect(document.activeElement).toBe(knopf("Brainfog-Schreibblatt"));
+  });
+
+  it("moves with arrows, Home and End over available sources only, and closes on Escape", async () => {
+    const schliessen = vi.fn();
+    await act(async () =>
+      root.render(<QuelleWahlDialog quellen={QUELLEN} standardQuelle="blatt" onWaehlen={() => {}} onSchliessen={schliessen} />),
+    );
+    const druecke = (key: string) =>
+      act(async () => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      });
+    for (const [taste, ziel] of [
+      ["ArrowDown", "Boox-Ordner"],
+      ["ArrowDown", "Brainfog-Schreibblatt"],
+      ["ArrowUp", "Boox-Ordner"],
+      ["Home", "Brainfog-Schreibblatt"],
+      ["End", "Boox-Ordner"],
+    ]) {
+      await druecke(taste);
+      expect(document.activeElement).toBe(knopf(ziel));
+    }
+    await druecke("Escape");
+    expect(schliessen).toHaveBeenCalledTimes(1);
+  });
 });

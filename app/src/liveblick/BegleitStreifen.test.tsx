@@ -136,6 +136,25 @@ describe("BegleitStreifen", () => {
     expect(p.onFrage).toHaveBeenCalledWith("Stimmt das Vorzeichen?");
   });
 
+  it.each([false, true])("shows source, active/paused state and one switch button (collapsed: %s)", async (eingeklappt) => {
+    const p = props({ eingeklappt });
+    const kopf = () => el.querySelector(".liveblick-kopf")!.textContent;
+    await act(async () => root.render(<BegleitStreifen {...p} />));
+    expect(kopf()).toContain("Sieht: Schreibblatt");
+    expect(kopf()).toContain("Aktiv");
+    await act(async () => knopf("Quelle wechseln").click());
+    expect(p.onQuelleWaehlen).toHaveBeenCalledTimes(1);
+
+    await act(async () => root.render(<BegleitStreifen {...p} pausiert />));
+    expect(kopf()).toContain("Quelle: Schreibblatt");
+    expect(kopf()).toContain("Pausiert");
+    expect(kopf()).not.toContain("Aktiv");
+
+    await act(async () => root.render(<BegleitStreifen {...p} fehler="Fenster geschlossen." />));
+    expect(kopf()).toContain("Gestört");
+    expect(kopf()).not.toContain("Aktiv");
+  });
+
   it("collapsed: a narrow pill with badge, look and expand", async () => {
     const p = props({ eingeklappt: true, pausiert: true, status: "pause" });
     await act(async () => root.render(<BegleitStreifen {...p} />));
