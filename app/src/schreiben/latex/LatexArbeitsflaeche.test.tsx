@@ -410,6 +410,37 @@ describe("LatexArbeitsflaeche", () => {
     }
   });
 
+  // happy-dom does no layout, so this pins the rules; the px were measured in the real app.
+  it("keeps the editor's height in a low, narrow column of Dateien without clipping toolbar or Auftrag (#2792)", () => {
+    const stil = document.createElement("style");
+    stil.textContent = ["../../design/tokens.css", "../../design/base.css", "../schreiben.css", "./latex.css"]
+      .map((p) => readFileSync(new URL(p, import.meta.url), "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    const spalte = document.createElement("div");
+    spalte.className = "explorer-inhalt";
+    spalte.innerHTML = `<div class="latex-flaeche"><header class="latex-flaeche-kopf"></header>
+      <div class="latex-flaeche-teile"><div class="latex-konsole"></div></div>
+      <div class="latex-coach"><aside class="schreiben-rand"></aside></div></div>`;
+    document.body.appendChild(spalte);
+    try {
+      const von = (auswahl: string) => getComputedStyle(spalte.querySelector(auswahl)!);
+      // The column scrolls and the row with the editor never shrinks: 15rem less the console's 50 % leaves 120 px.
+      expect(getComputedStyle(spalte).overflow).toBe("hidden auto");
+      expect(von(".latex-flaeche").flexShrink).toBe("0");
+      expect(von(".latex-flaeche-teile").flexShrink).toBe("0");
+      expect(von(".latex-flaeche-teile").flexBasis).toMatch(/^(15rem|240px)$/);
+      expect(von(".latex-konsole").maxHeight).toBe("50%");
+      // Toolbar and coach show everything: they wrap and grow, the column scrolls.
+      expect(von(".latex-flaeche-kopf").flexWrap).toBe("wrap");
+      expect(von(".latex-coach").maxHeight).toMatch(/^(none)?$/);
+      expect(von(".schreiben-rand").width).toBe("auto");
+    } finally {
+      spalte.remove();
+      stil.remove();
+    }
+  });
+
   it("keeps the open error console bounded inside .latex-flaeche-teile with internal scrolling (#2507)", async () => {
     const stil = document.createElement("style");
     stil.textContent = ["../../design/tokens.css", "../../design/base.css", "../schreiben.css", "./latex.css"]
