@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   dbSpeicherLesen,
   feedbackPaketErstellen,
@@ -8,8 +8,10 @@ import {
   traceLesen,
   zeitKurz,
   type DbSpeicherBericht,
+  type TraceEintrag,
   type TraceKategorie,
   type TraceSnapshot,
+  type TraceStatus,
 } from "./api";
 import "./inspektor.css";
 
@@ -21,6 +23,8 @@ const TABS: readonly { id: InspektorTab; label: string }[] = [
   { id: "paket", label: "1-Klick-Paket" },
 ];
 
+const KATEGORIEN: readonly ("alle" | TraceKategorie)[] = ["alle", "ipc", "llm", "db"];
+
 type LadeStand<T> =
   | { art: "laedt" }
   | { art: "fehler"; text: string }
@@ -30,24 +34,37 @@ function fehlerAlsText(e: unknown): string {
   return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
 }
 
+function statusLabel(status: TraceStatus): string {
+  return status === "ok" ? "OK" : status === "fehler" ? "Fehler" : "Gesendet";
+}
+
+function passtZurTraceSuche(e: TraceEintrag, q: string): boolean {
+  return (
+    e.ereignis.toLowerCase().includes(q) ||
+    (e.fehlercode?.toLowerCase().includes(q) ?? false) ||
+    e.kategorie.toLowerCase().includes(q) ||
+    statusLabel(e.status).toLowerCase().includes(q) ||
+    zeitKurz(e.zeit).toLowerCase().includes(q)
+  );
+}
+
 function TraceTab() {
   const [filter, setFilter] = useState<"alle" | TraceKategorie>("alle");
   const [nurFehler, setNurFehler] = useState(false);
+  const [suche, setSuche] = useState("");
   const [stand, setStand] = useState<LadeStand<TraceSnapshot>>({ art: "laedt" });
   const [aktionFehler, setAktionFehler] = useState<string | null>(null);
+  const sucheRef = useRef<HTMLInputElement | null>(null);
 
   const laden = useCallback(async () => {
     setAktionFehler(null);
     try {
-      const snap = await traceLesen({
-        kategorie: filter === "alle" ? undefined : filter,
-        nurFehler,
-      });
+      const snap = await traceLesen();
       setStand({ art: "da", wert: snap });
     } catch (e) {
       setStand({ art: "fehler", text: fehlerAlsText(e) });
     }
-  }, [filter, nurFehler]);
+  }, []);
 
   useEffect(() => {
     void laden();
@@ -57,37 +74,61 @@ function TraceTab() {
     setAktionFehler(null);
     try {
       await traceLeeren();
+      setFilter("alle");
+      setNurFehler(false);
+      setSuche("");
       await laden();
     } catch (e) {
       setAktionFehler(fehlerAlsText(e));
     }
   }
 
+  const alleEintraege = stand.art === "da" ? stand.wert.eintraege : [];
+  const hatEintraege = alleEintraege.length > 0;
+  const sucheTrim = suche.trim();
+  const q = sucheTrim.toLowerCase();
+  const suchTreffer = q ? alleEintraege.filter((e) => passtZurTraceSuche(e, q)) : alleEintraege;
+  const basisFuerKategorie = nurFehler ? suchTreffer.filter((e) => e.status === "fehler") : suchTreffer;
+  const kategorieZaehler: Record<"alle" | TraceKategorie, number> = {
+    alle: basisFuerKategorie.length,
+    ipc: 0,
+    llm: 0,
+    db: 0,
+  };
+  for (const e of basisFuerKategorie) {
+    kategorieZaehler[e.kategorie] += 1;
+  }
+  const basisFuerFehler = filter === "alle" ? suchTreffer : suchTreffer.filter((e) => e.kategorie === filter);
+  const fehlerAnzahl = basisFuerFehler.filter((e) => e.status === "fehler").length;
+  const gefiltert = filter === "alle" ? basisFuerKategorie : basisFuerKategorie.filter((e) => e.kategorie === filter);
+
+  const filterText =
+    filter !== "alle" && nurFehler
+      ? `${kategorieLabel(filter)} (Nur Fehler)`
+      : filter !== "alle"
+        ? kategorieLabel(filter)
+        : nurFehler
+          ? "Nur Fehler"
+          : null;
+  const leerMeldung = sucheTrim
+    ? filterText
+      ? `Keine Einträge für „${sucheTrim}“ in ${filterText}.`
+      : `Keine Einträge für „${sucheTrim}“.`
+    : `Keine Einträge für „${filterText ?? ""}“.`;
+
   return (
     <div>
       <div className="inspektor-werkzeuge">
-        <span className="auswahl" role="group" aria-label="Trace-Kategorie">
-          {(["alle", "ipc", "llm", "db"] as const).map((k) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={filter === k}
-              title={`Filter: ${k === "alle" ? "Alle" : kategorieLabel(k)}`}
-              onClick={() => setFilter(k)}
-            >
-              {k === "alle" ? "Alle" : kategorieLabel(k)}
-            </button>
-          ))}
-        </span>
-        <button
-          type="button"
-          className="chip"
-          aria-pressed={nurFehler}
-          title="Nur Fehler-Ereignisse anzeigen"
-          onClick={() => setNurFehler((v) => !v)}
-        >
-          {nurFehler ? "Nur Fehler: an" : "Nur Fehler"}
-        </button>
+        {stand.art === "da" && (
+          <div className="inspektor-stats">
+            <span>
+              Ringpuffer: {stand.wert.statistik.eintraege} / {stand.wert.statistik.kapazitaet}
+            </span>
+            <span>Gesamt: {stand.wert.statistik.gesamt}</span>
+            <span>Fehler: {stand.wert.statistik.fehler}</span>
+            <span>{stand.wert.statistik.verworfen} verworfen</span>
+          </div>
+        )}
         <div className="inspektor-aktionen">
           <button type="button" onClick={() => void laden()}>
             Aktualisieren
@@ -110,58 +151,127 @@ function TraceTab() {
           {stand.text}
         </p>
       )}
-      {stand.art === "da" && (
-        <>
-          <div className="inspektor-stats">
-            <span>
-              Ringpuffer: {stand.wert.statistik.eintraege} / {stand.wert.statistik.kapazitaet}
-            </span>
-            <span>Gesamt: {stand.wert.statistik.gesamt}</span>
-            <span>Fehler: {stand.wert.statistik.fehler}</span>
-            <span>{stand.wert.statistik.verworfen} verworfen</span>
-          </div>
-          {stand.wert.eintraege.length === 0 ? (
-            <p className="inspektor-hinweis">Noch keine Trace-Einträge.</p>
-          ) : (
-            <div className="inspektor-scroll">
-              <table className="inspektor-tabelle">
-                <thead>
-                  <tr>
-                    <th scope="col">Zeit</th>
-                    <th scope="col">Kategorie</th>
-                    <th scope="col">Ereignis</th>
-                    <th scope="col">Dauer</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Fehlercode</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {stand.wert.eintraege.map((e) => (
-                    <tr key={e.seq}>
-                      <td className="inspektor-mono">{zeitKurz(e.zeit)}</td>
-                      <td>{kategorieLabel(e.kategorie)}</td>
-                      <td className="inspektor-mono">{e.ereignis}</td>
-                      <td>{e.dauer_ms === undefined ? "—" : `${e.dauer_ms} ms`}</td>
-                      <td
-                        className={
-                          e.status === "ok"
-                            ? "inspektor-status-ok"
-                            : e.status === "fehler"
-                              ? "inspektor-status-fehler"
-                              : "inspektor-status-gesendet"
-                        }
-                      >
-                        {e.status === "ok" ? "OK" : e.status === "fehler" ? "Fehler" : "Gesendet"}
-                      </td>
-                      <td className="inspektor-mono">{e.fehlercode ?? "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      {stand.art === "da" &&
+        (!hatEintraege ? (
+          <p className="inspektor-hinweis">Noch keine Trace-Einträge.</p>
+        ) : (
+          <>
+            <div className="inspektor-filter" data-testid="inspektor-trace-filter">
+              <div className="auswahl inspektor-filter-wahl" role="group" aria-label="Trace nach Kategorie filtern">
+                {KATEGORIEN.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={filter === k}
+                    data-testid={`inspektor-filter-${k}`}
+                    onClick={() => setFilter(k)}
+                  >
+                    <span>{k === "alle" ? "Alle" : kategorieLabel(k)}</span>
+                    <span className="inspektor-filter-zahl">{kategorieZaehler[k]}</span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="inspektor-fehler-filter"
+                aria-pressed={nurFehler}
+                data-testid="inspektor-filter-fehler"
+                onClick={() => setNurFehler((v) => !v)}
+              >
+                <span>Nur Fehler</span>
+                <span className="inspektor-filter-zahl">{fehlerAnzahl}</span>
+              </button>
+              <div className="inspektor-suche-feld">
+                <input
+                  ref={sucheRef}
+                  type="search"
+                  className="inspektor-suche"
+                  data-testid="inspektor-suche"
+                  aria-label="Live-Trace durchsuchen"
+                  placeholder="Trace durchsuchen …"
+                  value={suche}
+                  onChange={(ev) => setSuche(ev.target.value)}
+                  onKeyDown={(ev) => {
+                    if (ev.key === "Escape" && suche) {
+                      ev.preventDefault();
+                      ev.stopPropagation();
+                      ev.nativeEvent.stopPropagation();
+                      setSuche("");
+                    }
+                  }}
+                />
+                {suche && (
+                  <button
+                    type="button"
+                    className="inspektor-suche-leeren"
+                    data-testid="inspektor-suche-leeren"
+                    aria-label="Suche leeren"
+                    onClick={() => {
+                      setSuche("");
+                      sucheRef.current?.focus();
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
             </div>
-          )}
-        </>
-      )}
+
+            {gefiltert.length === 0 ? (
+              <div className="inspektor-leer" data-testid="inspektor-leer" role="status">
+                <p>{leerMeldung}</p>
+                <button
+                  type="button"
+                  data-testid="inspektor-filter-reset"
+                  onClick={() => {
+                    setFilter("alle");
+                    setNurFehler(false);
+                    setSuche("");
+                  }}
+                >
+                  Filter zurücksetzen
+                </button>
+              </div>
+            ) : (
+              <div className="inspektor-scroll">
+                <table className="inspektor-tabelle">
+                  <thead>
+                    <tr>
+                      <th scope="col">Zeit</th>
+                      <th scope="col">Kategorie</th>
+                      <th scope="col">Ereignis</th>
+                      <th scope="col">Dauer</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Fehlercode</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {gefiltert.map((e) => (
+                      <tr key={e.seq}>
+                        <td className="inspektor-mono">{zeitKurz(e.zeit)}</td>
+                        <td>{kategorieLabel(e.kategorie)}</td>
+                        <td className="inspektor-mono">{e.ereignis}</td>
+                        <td>{e.dauer_ms === undefined ? "—" : `${e.dauer_ms} ms`}</td>
+                        <td
+                          className={
+                            e.status === "ok"
+                              ? "inspektor-status-ok"
+                              : e.status === "fehler"
+                                ? "inspektor-status-fehler"
+                                : "inspektor-status-gesendet"
+                          }
+                        >
+                          {statusLabel(e.status)}
+                        </td>
+                        <td className="inspektor-mono">{e.fehlercode ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        ))}
     </div>
   );
 }
