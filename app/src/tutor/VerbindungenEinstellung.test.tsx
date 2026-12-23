@@ -514,6 +514,64 @@ describe("Verbindungen", () => {
     await act(async () => knopf(div, "Anlegen").click());
     expect(div.querySelector("form.vneu")).toBeNull();
   });
+
+  it("supports 1-click OpenRouter presets for normal/schnell and shows sole OpenRouter as standard connection (0.9, OR-1KEY)", async () => {
+    const OPENROUTER_ART = {
+      art: "openrouter",
+      name: "OpenRouter (API-Schlüssel)",
+      modelle: [
+        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4 (normal)", hinweis: "Stark, Standard" },
+        { id: "google/gemini-2.5-flash", name: "Gemini 2.5 Flash (schnell)", hinweis: "Schnell und günstig" },
+        { id: "openai/gpt-4o", name: "GPT-4o", hinweis: "Vielseitig, schnell" },
+      ],
+    };
+    const { api, gespeichert } = fake([API_ART, OPENROUTER_ART]);
+    api.lesen = vi.fn(async () => ({
+      daten: {
+        schema: "verbindungen/1",
+        verbindungen: [
+          {
+            id: "api",
+            name: "API-Schlüssel",
+            art: "anthropic-api",
+            modelle: { normal: "claude-opus-5-5", schnell: "claude-sonnet-5-5" },
+            schluessel: "anthropic-api-key",
+          },
+        ],
+        tutoren: { frei: "api" },
+      },
+      arten: [API_ART, OPENROUTER_ART],
+      schluessel_da: { api: false },
+    }));
+
+    const div = await zeige(api);
+    await act(async () => knopf(div, "Verbindung anlegen").click());
+    await act(async () => knopf(div, "OpenRouter").click());
+
+    const normalFeld = div.querySelector<HTMLInputElement>("#vneu-normal")!;
+    const schnellFeld = div.querySelector<HTMLInputElement>("#vneu-schnell")!;
+    expect(normalFeld.value).toBe("anthropic/claude-sonnet-4");
+    expect(schnellFeld.value).toBe("google/gemini-2.5-flash");
+
+    // 1-click preset button updates schnell without typing.
+    const presetGruppen = div.querySelectorAll('[aria-label="OpenRouter-Vorlagen"]');
+    expect(presetGruppen).toHaveLength(2);
+    await act(async () =>
+      [...presetGruppen[1].querySelectorAll("button")].find((b) => b.textContent === "GPT-4o")!.click(),
+    );
+    expect(schnellFeld.value).toBe("openai/gpt-4o");
+
+    await tippe(div.querySelector<HTMLInputElement>("#vneu-key")!, "sk-or-v1-sole");
+    await act(async () => knopf(div, "Anlegen").click());
+
+    expect(gespeichert[0].tutoren.frei).toBe("v2");
+    expect(gespeichert[0].verbindungen[1]).toMatchObject({
+      art: "openrouter",
+      schluessel: "openrouter-api-key-v2",
+      modelle: { normal: "anthropic/claude-sonnet-4", schnell: "openai/gpt-4o" },
+    });
+    expect(div.querySelector('[data-testid="standard-verbindung"]')!.textContent).toBe("OpenRouter 2");
+  });
 });
 
 describe("Verbindung testen", () => {

@@ -366,6 +366,18 @@ impl Verbindungen {
             .ok_or_else(|| OHNE_VERBINDUNG.to_string())
     }
 
+    /// Connection for standard app tasks (corrections, generated exams, sheets, lesson panel):
+    /// uses [`Self::fuer`] first so a single-key setup (e.g. OpenRouter alone) covers every role,
+    /// and falls back to a legacy [`STANDARD_KONTO`] connection if the tutor slot is unset.
+    pub fn fuer_oder_standard(&self, tutor: Tutor) -> Result<&Verbindung, String> {
+        self.fuer(tutor).or_else(|_| {
+            self.verbindungen
+                .iter()
+                .find(|v| v.schluessel.as_deref() == Some(STANDARD_KONTO))
+                .ok_or_else(|| OHNE_VERBINDUNG.to_string())
+        })
+    }
+
     fn pruefe_gehirn_modell<'a>(
         &'a mut self,
         id: &str,
@@ -1054,6 +1066,61 @@ mod tests {
         let mut fremd_key = base();
         fremd_key.verbindungen[0].schluessel = Some(openai_konto_fuer("or1"));
         assert!(fremd_key.pruefe(arten).is_err());
+    }
+
+    #[test]
+    fn sole_openrouter_covers_all_roles_without_second_provider_key() {
+        let arten = &[(
+            ART_OPENROUTER,
+            &["anthropic/claude-sonnet-4", "google/gemini-2.5-flash"][..],
+        )];
+        let v = Verbindungen {
+            schema: SCHEMA.into(),
+            verbindungen: vec![Verbindung {
+                id: "or1".into(),
+                name: "OpenRouter".into(),
+                art: ART_OPENROUTER.into(),
+                modelle: Modelle {
+                    normal: "anthropic/claude-sonnet-4".into(),
+                    schnell: "google/gemini-2.5-flash".into(),
+                    rest: BTreeMap::new(),
+                },
+                schluessel: Some(openrouter_konto_fuer("or1")),
+                rest: BTreeMap::new(),
+            }],
+            tutoren: Tutoren {
+                frei: Some("or1".into()),
+                ..Tutoren::default()
+            },
+            fallback: Fallback::default(),
+            decision_router: None,
+            rest: BTreeMap::new(),
+        };
+        v.pruefe(arten).unwrap();
+        for rolle in [Tutor::Frei, Tutor::Vorbereiten, Tutor::Gefuehrt] {
+            let gewaehlt = v.fuer(rolle).unwrap();
+            assert_eq!(gewaehlt.id, "or1");
+            assert_eq!(gewaehlt.art, ART_OPENROUTER);
+            assert_eq!(
+                gewaehlt.schluessel.as_deref(),
+                Some("openrouter-api-key-or1")
+            );
+            assert_eq!(v.fuer_oder_standard(rolle).unwrap().id, "or1");
+        }
+        assert!(v.google_api_verbindung().is_none());
+
+        // Never accepts another provider's keychain slot.
+        for falsch in [
+            STANDARD_KONTO.to_string(),
+            konto_fuer("or1"),
+            openai_konto_fuer("or1"),
+            google_konto_fuer("or1"),
+            elevenlabs_konto_fuer("or1"),
+        ] {
+            let mut kaputt = v.clone();
+            kaputt.verbindungen[0].schluessel = Some(falsch);
+            assert!(kaputt.pruefe(arten).is_err());
+        }
     }
 
     #[test]

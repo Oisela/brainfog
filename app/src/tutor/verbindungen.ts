@@ -116,9 +116,17 @@ export function einrichten(): Promise<unknown> {
   return eingerichtet;
 }
 
-/** The connection whose key the rest of the app reads, if the file still has one. */
-export function standardVerbindung(daten: Verbindungen): Verbindung | undefined {
-  return daten.verbindungen.find((v) => v.schluessel === STANDARD_KONTO);
+/** The connection used for corrections, generated exams, sheets and the lesson panel:
+ *  keeps a legacy shared-key connection if its key is not known missing, otherwise shows the
+ *  configured preparation/free tutor connection (e.g. a sole OpenRouter key). */
+export function standardVerbindung(
+  daten: Verbindungen,
+  schluesselDa?: Partial<Record<string, boolean>>,
+): Verbindung | undefined {
+  const legacy = daten.verbindungen.find((v) => v.schluessel === STANDARD_KONTO);
+  if (legacy && schluesselDa?.[legacy.id] !== false) return legacy;
+  const id = daten.tutoren.vorbereiten ?? daten.tutoren.frei;
+  return (id ? daten.verbindungen.find((v) => v.id === id) : undefined) ?? legacy;
 }
 
 /**

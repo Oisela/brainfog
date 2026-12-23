@@ -185,4 +185,88 @@ describe("Claude verbinden", () => {
       stil.remove();
     }
   });
+
+  it("offers OpenRouter 1-Key onboarding with 1-click normal/schnell presets, free model entry, and error display (0.9, OR-1KEY)", async () => {
+    const OR_ART = {
+      art: "openrouter",
+      name: "OpenRouter (API-Schlüssel)",
+      modelle: [
+        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4 (normal)", hinweis: "Stark, Standard" },
+        { id: "google/gemini-2.5-flash", name: "Gemini 2.5 Flash (schnell)", hinweis: "Schnell und günstig" },
+        { id: "openai/gpt-4o", name: "GPT-4o", hinweis: "Vielseitig, schnell" },
+      ],
+    };
+    let stand = {
+      ...ausAlt,
+      arten: [...ausAlt.arten, OR_ART],
+      schluessel_da: { api: false } as Record<string, boolean>,
+    };
+    const gespeichert: (typeof stand.daten)[] = [];
+    const keySetzen = vi.fn(async (id: string) => {
+      stand = { ...stand, schluessel_da: { ...stand.schluessel_da, [id]: true } };
+    });
+    const testen = vi.fn(async () => {
+      throw "Das Guthaben oder Limit bei diesem Anbieter ist aufgebraucht. Bitte prüfe dein Konto.";
+    });
+    const v = {
+      lesen: async () => stand,
+      speichern: vi.fn(async (d: typeof stand.daten) => {
+        gespeichert.push(d);
+        stand = { ...stand, daten: d };
+      }),
+      keySetzen,
+      testen,
+    } as unknown as VerbindungenApi;
+    const onFertig = vi.fn();
+
+    await render(<ErsterStart seite={3} api={api({})} verbindungen={v} onFertig={onFertig} />);
+    const karte = wurzel.querySelector<HTMLElement>("[aria-labelledby=es-openrouter]")!;
+    expect(karte).not.toBeNull();
+    expect(karte.textContent).toContain("Nicht verbunden");
+
+    // Defaults come from OPENROUTER_MODELLE[0] and [1].
+    const normalInput = karte.querySelector<HTMLInputElement>("#es-or-normal")!;
+    const schnellInput = karte.querySelector<HTMLInputElement>("#es-or-schnell")!;
+    expect(normalInput.value).toBe("anthropic/claude-sonnet-4");
+    expect(schnellInput.value).toBe("google/gemini-2.5-flash");
+
+    // 1-click preset switches schnell to GPT-4o.
+    const schnellPresets = karte.querySelector('[aria-label="Vorlagen für Modell schnell"]')!;
+    await act(async () =>
+      [...schnellPresets.querySelectorAll("button")].find((b) => b.textContent === "GPT-4o")!.click(),
+    );
+    expect(schnellInput.value).toBe("openai/gpt-4o");
+
+    // Free provider/model input still works.
+    const setWert = (el: HTMLInputElement, wert: string) =>
+      act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(el, wert);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await setWert(normalInput, "deepseek/deepseek-r1:free");
+    await setWert(karte.querySelector<HTMLInputElement>('input[aria-label="OpenRouter API-Schlüssel"]')!, "sk-or-v1-test");
+
+    await klick("OpenRouter verbinden");
+    expect(gespeichert).toHaveLength(1);
+    const orVerb = gespeichert[0].verbindungen.find((x) => x.art === "openrouter")!;
+    expect(orVerb).toMatchObject({
+      art: "openrouter",
+      schluessel: `openrouter-api-key-${orVerb.id}`,
+      modelle: { normal: "deepseek/deepseek-r1:free", schnell: "openai/gpt-4o" },
+    });
+    // Replaces unconfigured default `api` as `tutoren.frei` so 1 key covers all roles.
+    expect(gespeichert[0].tutoren.frei).toBe(orVerb.id);
+    expect(keySetzen).toHaveBeenCalledWith(orVerb.id, "sk-or-v1-test");
+
+    // Now shows Verbunden and surfaces honest German error on connection test.
+    expect(karte.textContent).toContain("Verbunden");
+    await act(async () =>
+      [...karte.querySelectorAll("button")].find((b) => b.textContent === "Verbindung testen")!.click(),
+    );
+    expect(karte.textContent).toContain("Guthaben oder Limit");
+
+    await klick("Fertig");
+    expect(onFertig).toHaveBeenCalledWith([], true);
+  });
 });

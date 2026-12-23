@@ -233,35 +233,73 @@ function Fuss({ fehler, children }: { fehler: string | null; children: ReactNode
   );
 }
 
-/** Subscription and API key side by side, each with its state. Skippable: "Fertig" always works. */
+/** Subscription, Anthropic API key, and OpenRouter (1-Key all-in-one) side by side. Skippable: "Fertig" always works. */
 function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (ok: boolean) => void }) {
   const [stand, setStand] = useState<VerbindungenStand | null>(null);
   const [key, setKey] = useState("");
+  const [orKey, setOrKey] = useState("");
+  const [orNormal, setOrNormal] = useState("");
+  const [orSchnell, setOrSchnell] = useState("");
   const [fehler, setFehler] = useState<string | null>(null);
 
   useEffect(() => {
-    api.lesen().then(setStand, (e) => setFehler(String(e)));
+    api.lesen().then(
+      (s) => {
+        setStand(s);
+        const orArt = s.arten.find((a) => a.art === "openrouter");
+        const orDa = s.daten.verbindungen.find((v) => v.art === "openrouter");
+        if (orArt) {
+          setOrNormal(orDa?.modelle.normal ?? orArt.modelle[0]?.id ?? "");
+          setOrSchnell(orDa?.modelle.schnell ?? (orArt.modelle[1] ?? orArt.modelle[0])?.id ?? "");
+        }
+      },
+      (e) => setFehler(String(e)),
+    );
   }, [api]);
 
-  /** The connection of `art`, created first if there is none; the free tutor takes it if it has none. */
-  async function verbindung(s: VerbindungenStand, art: string) {
+  /** Whether the currently assigned `frei` connection is already usable. */
+  function freiBereit(s: VerbindungenStand): boolean {
+    const id = s.daten.tutoren.frei;
+    if (!id) return false;
+    const v = s.daten.verbindungen.find((x) => x.id === id);
+    if (!v) return false;
+    if (v.art === "claude-abo") return s.abo_angemeldet === true;
+    return !v.schluessel || s.schluessel_da[v.id] === true;
+  }
+
+  /** The connection of `art`, created first if there is none; the free tutor takes it if it has no ready one. */
+  async function verbindung(s: VerbindungenStand, art: string, modelle?: { normal: string; schnell: string }) {
     const da = s.daten.verbindungen.find((v) => v.art === art);
-    if (da) return da;
+    const d = s.daten;
+    if (da) {
+      const aktualisiert = modelle ? { ...da, modelle: { ...da.modelle, ...modelle } } : da;
+      const tutoren = freiBereit(s) ? d.tutoren : { ...d.tutoren, frei: da.id };
+      if (modelle || tutoren !== d.tutoren) {
+        await api.speichern({
+          ...d,
+          verbindungen: d.verbindungen.map((x) => (x.id === da.id ? aktualisiert : x)),
+          tutoren,
+        });
+      }
+      return aktualisiert;
+    }
     const wahl = s.arten.find((a) => a.art === art);
     if (!wahl) throw new Error("Diese Art ist in dieser Fassung der App nicht eingebaut.");
-    const v = neueVerbindung(wahl, s.daten.verbindungen);
-    const d = s.daten;
-    await api.speichern({ ...d, verbindungen: [...d.verbindungen, v], tutoren: { ...d.tutoren, frei: d.tutoren.frei ?? v.id } });
+    const basis = neueVerbindung(wahl, s.daten.verbindungen);
+    const v = modelle ? { ...basis, modelle: { ...basis.modelle, ...modelle } } : basis;
+    const tutoren = freiBereit(s) ? d.tutoren : { ...d.tutoren, frei: v.id };
+    await api.speichern({ ...d, verbindungen: [...d.verbindungen, v], tutoren });
     return v;
   }
 
-  async function verbinde(art: string, schluessel?: string) {
+  async function verbinde(art: string, schluessel?: string, modelle?: { normal: string; schnell: string }) {
     if (!stand) return;
     try {
-      const v = await verbindung(stand, art);
+      const v = await verbindung(stand, art, modelle);
       if (schluessel) await api.keySetzen(v.id, schluessel);
       setStand(await api.lesen());
-      setKey("");
+      if (art === "openrouter") setOrKey("");
+      else setKey("");
       setFehler(null);
     } catch (e) {
       setFehler(String(e));
@@ -276,6 +314,10 @@ function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (o
     );
   const abo = stand?.arten.some((a) => a.art === "claude-abo") ?? false;
   const aboDa = stand?.daten.verbindungen.some((v) => v.art === "claude-abo") ?? false;
+  const openrouterArt = stand?.arten.find((a) => a.art === "openrouter") ?? null;
+  const orNormalTrim = orNormal.trim();
+  const orSchnellTrim = orSchnell.trim();
+  const orGueltig = Boolean(orKey.trim() && orNormalTrim && orSchnellTrim);
 
   return (
     <>
@@ -326,6 +368,97 @@ function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (o
               </form>
             )}
           </section>
+          {openrouterArt && (
+            <section className="karte stapel es-openrouter" aria-labelledby="es-openrouter">
+              <h2 id="es-openrouter">OpenRouter (1-Schlüssel-Komplettlösung)</h2>
+              <p className="gedaempft klein">
+                Ein einziger API-Schlüssel für Tutor, Vorbereitung, Korrektur und Einstufung.
+              </p>
+              {zustand("openrouter")}
+              {stand && claudeBereit(stand, "openrouter") && <Testen api={api} stand={stand} art="openrouter" />}
+              {stand && !claudeBereit(stand, "openrouter") && (
+                <form
+                  className="stapel"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (orGueltig) {
+                      void verbinde("openrouter", orKey.trim(), { normal: orNormalTrim, schnell: orSchnellTrim });
+                    }
+                  }}
+                >
+                  <div className="es-or-raster">
+                    <label htmlFor="es-or-normal">Modell normal</label>
+                    <div className="or-modell-feld">
+                      <input
+                        id="es-or-normal"
+                        type="text"
+                        className="mono"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="z. B. anthropic/claude-sonnet-4"
+                        value={orNormal}
+                        onChange={(e) => setOrNormal(e.target.value)}
+                      />
+                      <div className="or-presets" role="group" aria-label="Vorlagen für Modell normal">
+                        {openrouterArt.modelle.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className="or-preset"
+                            aria-pressed={orNormalTrim === m.id}
+                            onClick={() => setOrNormal(m.id)}
+                          >
+                            {m.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <label htmlFor="es-or-schnell">Modell schnell</label>
+                    <div className="or-modell-feld">
+                      <input
+                        id="es-or-schnell"
+                        type="text"
+                        className="mono"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="z. B. google/gemini-2.5-flash"
+                        value={orSchnell}
+                        onChange={(e) => setOrSchnell(e.target.value)}
+                      />
+                      <div className="or-presets" role="group" aria-label="Vorlagen für Modell schnell">
+                        {openrouterArt.modelle.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className="or-preset"
+                            aria-pressed={orSchnellTrim === m.id}
+                            onClick={() => setOrSchnell(m.id)}
+                          >
+                            {m.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="zeile-knoepfe">
+                    <input
+                      className="key-feld"
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="sk-or-v1-…"
+                      aria-label="OpenRouter API-Schlüssel"
+                      value={orKey}
+                      onChange={(e) => setOrKey(e.target.value)}
+                    />
+                    <button type="submit" disabled={!orGueltig}>
+                      OpenRouter verbinden
+                    </button>
+                  </div>
+                </form>
+              )}
+            </section>
+          )}
         </div>
       )}
       <Fuss fehler={fehler}>

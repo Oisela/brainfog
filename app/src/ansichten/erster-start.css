@@ -45,6 +45,54 @@
   width: auto;
   min-width: 0;
 }
+.es-openrouter {
+  grid-column: 1 / -1;
+}
+.es-or-raster {
+  display: grid;
+  grid-template-columns: 8.5em minmax(0, 1fr);
+  gap: var(--s2) var(--s3);
+  align-items: start;
+}
+.es-or-raster > label {
+  font-family: var(--sans);
+  color: var(--muted);
+  font-size: var(--t-s);
+  padding-top: var(--s1);
+}
+.or-modell-feld {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+  width: 100%;
+}
+.or-modell-feld > input {
+  width: 100%;
+  min-width: 0;
+}
+.or-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
+}
+.or-preset {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+  border-radius: var(--r-xs);
+}
+.or-preset[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+@media (max-width: 640px) {
+  .es-or-raster {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .es-fuss {
   display: flex;
   gap: var(--s2);

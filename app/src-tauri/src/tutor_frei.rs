@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{Emitter, Manager, State};
 
-use crate::tutor::{blockierend, key_lesen, TutorState, TutorStueck, OHNE_STANDARD_KEY};
+use crate::tutor::{TutorState, TutorStueck};
 use crate::verbindungen::{self, bezeichnung};
 use crate::{aktueller_vault, AppState};
 #[cfg(feature = "abo-motor")]
@@ -3739,19 +3739,19 @@ pub async fn tutor_blatt_lesen(
     let vault = aktueller_vault(&state)?;
     let quelle = blatt_quelle(datei)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let key = blockierend(key_lesen).await?.ok_or(OHNE_STANDARD_KEY)?;
-    let konfig = Konfig {
-        modell: LEHR_MODELL.to_string(),
-        max_tokens: BLATT_MAX_TOKENS,
-        aufwand: "low".to_string(),
-        ..Konfig::default()
-    };
-    let client = Client::neu(&key, konfig)
-        .map_err(|e| e.to_string())?
-        .mit_verbindung(verbindungen::standard_id(&app));
-    drop(key);
+    let v = verbindungen::standard_verbindung(&app, Tutor::Vorbereiten)?;
+    let motor = verbindungen::motor_fuer(
+        &app,
+        &tutor,
+        &v,
+        v.modelle.normal.clone(),
+        "low",
+        BLATT_MAX_TOKENS,
+        true,
+    )
+    .await?;
     let heute = Local::now().date_naive();
-    let g = blatt_lesen(&client, &vault, &quelle, heute)
+    let g = blatt_lesen(&motor, &vault, &quelle, heute)
         .await
         .map_err(|e| e.to_string())?;
     let schluessel = Id::new().to_string();

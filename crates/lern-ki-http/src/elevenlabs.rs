@@ -667,6 +667,7 @@ pub(crate) fn pcm16(pcm: &[f32]) -> Vec<u8> {
 /// Turns an ElevenLabs free-tier `payment_required` / HTTP 402 into a German sentence.
 fn tarif_fehler(e: HttpFehler) -> HttpFehler {
     match &e {
+        HttpFehler::Guthaben => HttpFehler::Motor(ELEVENLABS_TARIF.into()),
         HttpFehler::Anfrage { status, meldung }
             if *status == 402 || meldung.contains("payment_required") =>
         {
