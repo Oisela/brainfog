@@ -1,8 +1,9 @@
-import { useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { SymbolBild } from "../../design/SymbolBild";
 import { KontextMenue } from "../../explorer/KontextMenue";
 import { Markdown } from "../../markdown/Markdown";
-import { einstiegZusammenfassung, kachelPopup, leseEinstiegStand } from "./KachelPopup";
+import { useVerlauf } from "../api";
+import { einstiegAusVerlauf, einstiegZusammenfassung, kachelPopup } from "./KachelPopup";
 import type { BrettPopup } from "../../../../typen/BrettPopup";
 import "./standard.css";
 
@@ -156,27 +157,13 @@ export function KopieKachel({
 }) {
   const istEinstieg = el.popup === "einstieg";
   const titel = el.titel ?? (istEinstieg ? "Einstieg · Kurz-Check" : "Abschluss · Gehirn-Update");
-  const einstiegText = useSyncExternalStore(
-    kachelPopup.abonniere,
-    () => kachelPopup.ergebnis(brett),
-    () => kachelPopup.ergebnis(brett),
-  );
-
-  useEffect(() => {
-    if (!istEinstieg || !brett) return;
-    let weg = false;
-    leseEinstiegStand(brett).then(
-      (s) => {
-        if (weg) return;
-        kachelPopup.merkeEinstieg(
-          brett,
-          s ? einstiegZusammenfassung(s) : "Kein Einstieg-Kurz-Check für dieses Whiteboard.",
-        );
-      },
-      () => {},
-    );
-    return () => void (weg = true);
-  }, [istEinstieg, brett]);
+  const verlauf = useVerlauf(istEinstieg ? brett : null);
+  const einstiegStand = istEinstieg && brett ? einstiegAusVerlauf(verlauf) : null;
+  const einstiegText = !brett
+    ? "Klick auf „Kurz-Check öffnen“, um den Einstieg zu öffnen."
+    : einstiegStand
+      ? einstiegZusammenfassung(einstiegStand)
+      : "Kein Einstieg-Kurz-Check für dieses Whiteboard.";
 
   const knopfText = istEinstieg ? "Kurz-Check öffnen" : "Auswahl öffnen";
   return (

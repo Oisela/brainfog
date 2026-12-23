@@ -3,7 +3,7 @@ import { Dialog } from "../../design/Dialog";
 import { Markdown } from "../../markdown/Markdown";
 import { AbfrageInhalt, type AbfrageDaten, type KurzCheckAntwort } from "./Abfrage";
 import { confirmClosing, readClosingProposal } from "../abschluss";
-import { protokolliere, tauriBrettApi, type BrettEreignis } from "../api";
+import { protokolliere, tauriBrettApi, verlaufAktualisieren, type BrettEreignis } from "../api";
 import type { FormelMarke } from "../../../../typen/FormelMarke";
 import type { Vorschlag } from "../../../../typen/AbschlussVorschlag";
 import type { BrettPopup } from "../../../../typen/BrettPopup";
@@ -18,7 +18,7 @@ export type EinstiegFrageAntwort =
 export interface EinstiegKurzFrage {
   id: string;
   text: string;
-  optionen: { text: string; warum: string }[];
+  optionen: { text: string; erklaerung: string }[];
   richtig: number;
   antwort: EinstiegFrageAntwort | null;
 }
@@ -33,44 +33,32 @@ export interface EinstiegStand {
 
 type LokaleAntwort = { gewaehlt: number; geraten: boolean } | { weissNicht: true };
 
-const STANDARD_EINSTIEG = "Klick auf „Kurz-Check öffnen“, um den Einstieg zu öffnen.";
-
 let aktiv: KachelPopupArt = null;
 let einstiegDaten: AbfrageDaten | null = null;
-const einstiegErgebnisse = new Map<string, string>();
 const hoerer = new Set<() => void>();
 const melde = () => {
   for (const h of hoerer) h();
 };
 
-/** Derives the latest Einstieg short-check state from a board's `wb_…` log (since the latest `wb_plan`). */
-export function einstiegAusVerlauf(verlauf: BrettEreignis[]): EinstiegStand | null {
-  if (!Array.isArray(verlauf) || verlauf.length === 0) return null;
-  let ab = -1;
-  for (let i = verlauf.length - 1; i >= 0; i--) {
-    if (verlauf[i]?.art === "wb_plan") {
-      ab = i;
-      break;
-    }
-  }
-  const plan = ab >= 0 && typeof verlauf[ab]?.plan === "string" ? (verlauf[ab].plan as string) : null;
-  const teil = ab >= 0 ? verlauf.slice(ab + 1) : verlauf;
-
+function leseEinstiegFragen(ereignisse: BrettEreignis[]): EinstiegKurzFrage[] {
   const fragen: EinstiegKurzFrage[] = [];
-  for (const e of teil) {
+  for (const e of ereignisse) {
     if (e?.art !== "wb_frage" || e.form !== "einstieg") continue;
     const id = typeof e.frage === "string" ? e.frage : null;
     const text = typeof e.text === "string" ? e.text : null;
     if (!id || !text || !Array.isArray(e.optionen) || e.optionen.length === 0) continue;
     const optionen = e.optionen
-      .filter((o): o is { text: string; warum?: string } => typeof o === "object" && o !== null && typeof (o as { text?: unknown }).text === "string")
-      .map((o) => ({ text: o.text, warum: typeof o.warum === "string" ? o.warum : "" }));
+      .filter(
+        (o): o is { text: string; erklaerung?: string } =>
+          typeof o === "object" && o !== null && typeof (o as { text?: unknown }).text === "string",
+      )
+      .map((o) => ({ text: o.text, erklaerung: typeof o.erklaerung === "string" ? o.erklaerung : "" }));
     if (optionen.length === 0) continue;
     const richtigRoh = Array.isArray(e.richtig) && typeof e.richtig[0] === "number" ? e.richtig[0] : 0;
     const richtig = Number.isInteger(richtigRoh) && richtigRoh >= 0 && richtigRoh < optionen.length ? richtigRoh : 0;
 
     let antwort: EinstiegFrageAntwort | null = null;
-    for (const w of teil) {
+    for (const w of ereignisse) {
       if (w?.frage !== id) continue;
       if (w.art === "wb_frage_beantwortet" && typeof w.gewaehlt === "number") {
         antwort = {
@@ -85,13 +73,49 @@ export function einstiegAusVerlauf(verlauf: BrettEreignis[]): EinstiegStand | nu
     }
     fragen.push({ id, text, optionen, richtig, antwort });
   }
+  return fragen;
+}
 
-  let einstiegEv: BrettEreignis | null = null;
-  for (let i = teil.length - 1; i >= 0; i--) {
-    if (teil[i]?.art === "wb_einstieg") {
-      einstiegEv = teil[i];
+/** Derives the latest Einstieg short-check state from a board's `wb_…` log (since the latest `wb_plan`). */
+export function einstiegAusVerlauf(verlauf: BrettEreignis[]): EinstiegStand | null {
+  if (!Array.isArray(verlauf) || verlauf.length === 0) return null;
+  let ab = -1;
+  for (let i = verlauf.length - 1; i >= 0; i--) {
+    if (verlauf[i]?.art === "wb_plan") {
+      ab = i;
       break;
     }
+  }
+  const plan = ab >= 0 && typeof verlauf[ab]?.plan === "string" ? (verlauf[ab].plan as string) : null;
+  const teil = ab >= 0 ? verlauf.slice(ab + 1) : verlauf;
+
+  let einstiegIdx = -1;
+  for (let i = teil.length - 1; i >= 0; i--) {
+    if (teil[i]?.art === "wb_einstieg") {
+      einstiegIdx = i;
+      break;
+    }
+  }
+  const einstiegEv = einstiegIdx >= 0 ? teil[einstiegIdx] : null;
+
+  // Without a lesson plan, a new round of Einstieg questions after an earlier `wb_einstieg` is open.
+  if (ab < 0 && einstiegIdx >= 0) {
+    const neueFragen = leseEinstiegFragen(teil.slice(einstiegIdx + 1));
+    if (neueFragen.length > 0) {
+      return {
+        plan: null,
+        fragen: neueFragen,
+        abgeschlossen: false,
+        uebersprungen: false,
+        vorwissenSatz: null,
+      };
+    }
+  }
+
+  let fragen = leseEinstiegFragen(einstiegIdx >= 0 ? teil.slice(0, einstiegIdx) : teil);
+  if (einstiegEv && Array.isArray(einstiegEv.fragen)) {
+    const ids = new Set(einstiegEv.fragen.filter((id): id is string => typeof id === "string"));
+    fragen = fragen.filter((f) => ids.has(f.id));
   }
 
   if (fragen.length === 0 && !einstiegEv) return null;
@@ -106,7 +130,7 @@ export function einstiegAusVerlauf(verlauf: BrettEreignis[]): EinstiegStand | nu
 
 /** Human-readable summary of the Einstieg state for the Kopie tile and status banner. */
 export function einstiegZusammenfassung(stand: EinstiegStand): string {
-  if (stand.uebersprungen && stand.fragen.length === 0) {
+  if (stand.uebersprungen) {
     return "Einstieg für diese Lektion übersprungen.";
   }
   if (stand.fragen.length === 0) {
@@ -133,7 +157,6 @@ export const leseEinstiegStand = async (brett: string): Promise<EinstiegStand | 
  */
 export const kachelPopup = {
   zustand: (): KachelPopupArt => aktiv,
-  ergebnis: (brett?: string | null): string => (brett ? einstiegErgebnisse.get(brett) : undefined) ?? STANDARD_EINSTIEG,
   abonniere(h: () => void) {
     hoerer.add(h);
     return () => {
@@ -149,15 +172,6 @@ export const kachelPopup = {
     if (!aktiv && !einstiegDaten) return;
     aktiv = null;
     einstiegDaten = null;
-    melde();
-  },
-  merkeEinstieg(brett: string, text: string) {
-    if (einstiegErgebnisse.get(brett) === text) return;
-    einstiegErgebnisse.set(brett, text);
-    melde();
-  },
-  leereEinstiegSpeicher() {
-    einstiegErgebnisse.clear();
     melde();
   },
 };
@@ -193,11 +207,11 @@ function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkter
     if (!brett) return setStand(null);
     let weg = false;
     setStand(undefined);
-    leseEinstiegStand(brett).then(
-      (s) => {
+    tauriBrettApi.verlauf(brett).then(
+      (verlauf) => {
         if (weg) return;
-        setStand(s);
-        if (s) kachelPopup.merkeEinstieg(brett, einstiegZusammenfassung(s));
+        verlaufAktualisieren(brett, verlauf);
+        setStand(einstiegAusVerlauf(verlauf));
       },
       (e) => {
         if (!weg) {
@@ -219,7 +233,7 @@ function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkter
         art: "mc" as const,
         titel: "Einstieg",
         frage: f.text,
-        antworten: f.optionen,
+        antworten: f.optionen.map((o) => ({ text: o.text, warum: o.erklaerung })),
         richtig: f.richtig,
       })),
     };
@@ -236,7 +250,6 @@ function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkter
     setSpeichert(true);
     setFehler(null);
     try {
-      let richtig = 0;
       for (const f of stand.fragen) {
         const lokal = antworten[f.id];
         const bereitsImLog = f.antwort !== null || gespeicherteFragen.current.has(f.id);
@@ -256,11 +269,6 @@ function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkter
           }
           gespeicherteFragen.current.add(f.id);
         }
-        if (lokal && "gewaehlt" in lokal) {
-          if (lokal.gewaehlt === f.richtig) richtig++;
-        } else if (f.antwort?.art === "antwort" && f.antwort.richtig) {
-          richtig++;
-        }
       }
       await protokolliere({
         art: "wb_einstieg",
@@ -268,9 +276,12 @@ function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkter
         fragen: stand.fragen.map((f) => f.id),
         ...(stand.plan ? { plan: stand.plan } : {}),
       });
-      const text = `Gespeichert: ${richtig} von ${stand.fragen.length} richtig.`;
-      setErgebnis(text);
-      kachelPopup.merkeEinstieg(brett, `Kurz-Check abgeschlossen: ${richtig} von ${stand.fragen.length} richtig.`);
+      // Re-read the log so the displayed result and Kopie tile always reflect the core's authoritative count.
+      const frisch = await tauriBrettApi.verlauf(brett);
+      verlaufAktualisieren(brett, frisch);
+      const neuerStand = einstiegAusVerlauf(frisch);
+      setStand(neuerStand);
+      setErgebnis(neuerStand ? einstiegZusammenfassung(neuerStand) : "Einstieg gespeichert.");
     } catch (e) {
       setFehler(String(e));
     } finally {
@@ -295,11 +306,16 @@ function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkter
 
   const onAntwort = (a: KurzCheckAntwort) => {
     const f = stand?.fragen[a.index];
-    if (!f) return;
-    setAntworten((alt) => ({
-      ...alt,
-      [f.id]: "gewaehlt" in a ? { gewaehlt: a.gewaehlt, geraten: a.geraten } : { weissNicht: true },
-    }));
+    if (!f || f.antwort !== null) return;
+    // Keep the first attempt so clicking "Nochmal" never overwrites what goes into the learning log.
+    setAntworten((alt) =>
+      f.id in alt
+        ? alt
+        : {
+            ...alt,
+            [f.id]: "gewaehlt" in a ? { gewaehlt: a.gewaehlt, geraten: a.geraten } : { weissNicht: true },
+          },
+    );
   };
 
   return (
@@ -331,7 +347,11 @@ function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkter
           {einstiegZusammenfassung(stand)}
         </p>
       )}
-      {kurzcheckDaten && <AbfrageInhalt d={kurzcheckDaten} onAntwort={stand ? onAntwort : undefined} />}
+      {kurzcheckDaten && (
+        <div className="kachel-popup-inhalt">
+          <AbfrageInhalt d={kurzcheckDaten} onAntwort={stand ? onAntwort : undefined} />
+        </div>
+      )}
       {ergebnis && <p role="status">{ergebnis}</p>}
       {fehler && (
         <p className="fehler klein" role="alert">
