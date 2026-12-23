@@ -619,4 +619,68 @@ describe("PlanWizard", () => {
       resolveFaecher([T3]);
     });
   });
+
+  it("shows step progress bar with aria-current, lets completed steps jump back without losing input, and locks future steps", async () => {
+    const { api } = fake();
+    await oeffne(api);
+    await klick("Alles neu planen");
+
+    const schrittKnopf = (i: number) => document.querySelector<HTMLButtonElement>(`[data-testid='plan-wizard-schritt-${i}']`);
+    expect(document.body.textContent).toContain("Schritt 1 von 5");
+    expect(document.querySelectorAll("[data-testid^='plan-wizard-schritt-']")).toHaveLength(5);
+    expect(schrittKnopf(0)!.getAttribute("aria-current")).toBe("step");
+    expect(schrittKnopf(0)!.disabled).toBe(false);
+    for (const i of [1, 2, 3, 4]) {
+      expect(schrittKnopf(i)!.getAttribute("aria-current")).toBeNull();
+      expect(schrittKnopf(i)!.disabled).toBe(true);
+    }
+
+    // Enter unsaved input in step 1, advance to step 2, enter budget, advance to step 3.
+    await waehle(document.querySelector<HTMLInputElement>("[aria-label='Neue Lernregel für T3']")!, "Erst Skizze");
+    await klick("Weiter");
+    await waehle(document.querySelector<HTMLInputElement>("[aria-label='Wochen-Budget T3']")!, "3");
+    await klick("Weiter");
+
+    expect(document.body.textContent).toContain("Schritt 3 von 5");
+    expect(schrittKnopf(2)!.getAttribute("aria-current")).toBe("step");
+    expect(schrittKnopf(0)!.disabled).toBe(false);
+    expect(schrittKnopf(1)!.disabled).toBe(false);
+    expect(schrittKnopf(3)!.disabled).toBe(true);
+    expect(schrittKnopf(4)!.disabled).toBe(true);
+
+    // Clicking a completed earlier step jumps directly back and keeps entered values.
+    await act(async () => schrittKnopf(0)!.click());
+    expect(titel()).toContain("Was weiß Brainfog über mich?");
+    expect(document.body.textContent).toContain("Schritt 1 von 5");
+    expect(schrittKnopf(0)!.getAttribute("aria-current")).toBe("step");
+    expect(document.querySelector<HTMLInputElement>("[aria-label='Neue Lernregel für T3']")!.value).toBe("Erst Skizze");
+
+    // Already visited step 2 stays reachable and keeps its budget; unvisited step 4 stays locked.
+    expect(schrittKnopf(1)!.disabled).toBe(false);
+    expect(schrittKnopf(3)!.disabled).toBe(true);
+    await act(async () => schrittKnopf(1)!.click());
+    expect(titel()).toContain("Cortices & Fächer");
+    expect(document.body.textContent).toContain("Schritt 2 von 5");
+    expect(schrittKnopf(1)!.getAttribute("aria-current")).toBe("step");
+    expect(document.querySelector<HTMLInputElement>("[aria-label='Wochen-Budget T3']")!.value).toBe("3");
+  });
+
+  it("disables all step progress buttons while an action is running", async () => {
+    const { api } = fake({ vorschlaege: [VORSCHLAG] });
+    let resolveEntscheiden!: () => void;
+    api.entscheiden = vi.fn(() => new Promise<void>((r) => (resolveEntscheiden = r)));
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root!.render(<PlanWizard api={api} startModus="update" startSchritt={4} onSchliessen={() => {}} />));
+
+    const schritte = () => [...document.querySelectorAll<HTMLButtonElement>("[data-testid^='plan-wizard-schritt-']")];
+    expect(schritte()).toHaveLength(5);
+    expect(schritte()[0].disabled).toBe(false);
+
+    await act(async () => knopf("Plan übernehmen")!.click());
+    expect(schritte().every((b) => b.disabled)).toBe(true);
+
+    await act(async () => resolveEntscheiden());
+  });
 });

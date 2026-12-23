@@ -44,9 +44,34 @@
   flex-wrap: wrap;
   gap: var(--s1);
 }
+.plan-wizard-schritte .chip {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-variant-numeric: tabular-nums;
+}
+.plan-wizard-schritte .chip.erledigt {
+  color: var(--ink);
+  border-color: var(--rule-stark);
+}
+.plan-wizard-schritte .chip.erledigt .plan-wizard-schritt-nr {
+  color: var(--ok);
+}
 .plan-wizard-schritte .chip.aktiv {
   border-color: var(--accent);
   background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.plan-wizard-schritte .chip:disabled:hover {
+  background: var(--sheet);
+  border-color: var(--rule);
+}
+.plan-wizard-schritt-nr {
+  font-weight: 600;
+}
+.plan-wizard-geaendert {
+  color: var(--accent);
+  font-weight: 500;
 }
 .plan-wizard h2 {
   margin: 0;
