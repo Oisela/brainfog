@@ -24,6 +24,9 @@ export const dateienApi = {
 /** Set while "Claude verbinden" was skipped; the hint at the top stays until a connection is ready. */
 export const CLAUDE_OFFEN_KEY = "lern.claudeOffen";
 
+/** Set from the settings to run the first start once more although vaults are set up; finishing it clears it. */
+export const ONBOARDING_NEU_KEY = "lern.onboardingNeu";
+
 /**
  * A connection the tutor can use now: this build knows its kind, and its key (if it needs one) is there,
  * or `claude` is signed in for the subscription.

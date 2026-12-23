@@ -35,7 +35,16 @@ export function ErsterStart({ seite: start = 1, onFertig, api = dateienApi, verb
   const [frage, setFrage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (start === 1) api.vaults().then((v) => setAnderswo(v.filter((d) => !d.pfad)), () => {});
+    if (start !== 1) return;
+    api.vaults().then(
+      (v) => {
+        setAnderswo(v.filter((d) => !d.pfad));
+        // Run once more from the settings: what is set up here stands there already, so "Weiter" works at once.
+        const hier = v.flatMap((d) => (d.pfad ? [{ id: d.id, pfad: d.pfad, schon_bekannt: true }] : []));
+        setGewaehlt((g) => [...hier.filter((h) => !g.some((x) => x.id === h.id)), ...g]);
+      },
+      () => {},
+    );
   }, [api, start]);
 
   async function hinzufuegen() {

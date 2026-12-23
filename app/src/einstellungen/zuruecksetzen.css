@@ -28,3 +28,20 @@
   gap: var(--s2);
   justify-content: flex-end;
 }
+/* Settings › Dateien & Daten, „Gefahrenzone“ (0.9). */
+.einstellungen-spalten > section.gefahrenzone {
+  border-color: var(--bad);
+}
+.einstellungen-spalten > section.gefahrenzone > h2 {
+  color: var(--bad);
+}
+/* Portaled to the body, so the font of the settings does not reach it. */
+.gefahrenzone-dialog {
+  display: grid;
+  gap: var(--s3);
+  font-family: var(--sans);
+  font-size: var(--t-m);
+}
+.gefahrenzone-dialog > * {
+  margin: 0;
+}

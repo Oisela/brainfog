@@ -5,7 +5,14 @@ import { arbeitsort, schuetzeArbeitsort } from "./arbeitsort/arbeitsort";
 import { Heute } from "./ansichten/Heute";
 import { VaultWahl } from "./ansichten/VaultWahl";
 import { ErsterStart } from "./ansichten/ErsterStart";
-import { CLAUDE_OFFEN_KEY, claudeBereit, dateienApi, liesAlleEin, type EinleseStand } from "./ansichten/ersterStartLogik";
+import {
+  CLAUDE_OFFEN_KEY,
+  claudeBereit,
+  dateienApi,
+  liesAlleEin,
+  ONBOARDING_NEU_KEY,
+  type EinleseStand,
+} from "./ansichten/ersterStartLogik";
 import { tauriVerbindungenApi, VERBINDUNGEN_GEAENDERT } from "./tutor/verbindungen";
 import { DATEIEN_GEAENDERT } from "./explorer/api";
 import { abgleichen } from "./explorer/abgleich";
@@ -168,7 +175,7 @@ export default function App() {
           setStart(arbeitsort.startAnsicht("heute"));
           setIstErststart(false);
         }
-        setErsterStart(eingerichtet ? "nein" : "start");
+        setErsterStart(eingerichtet && lies(ONBOARDING_NEU_KEY) === null ? "nein" : "start");
         // Sync on start; the core leaves the memory out where `sync::auto_sperre` says so.
         if (eingerichtet) void abgleichen(explorerApi, true);
       },
@@ -199,6 +206,7 @@ export default function App() {
   }
 
   function fertig(ids: string[], ok: boolean) {
+    loesche(ONBOARDING_NEU_KEY);
     fertigClaude(ok);
     setStart("dateien");
     setIstErststart(true);
