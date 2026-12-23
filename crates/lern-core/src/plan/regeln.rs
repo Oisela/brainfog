@@ -183,7 +183,7 @@ pub fn weiter(
     tag: NaiveDate,
     dein_tag: &[Id],
 ) -> Result<Option<VorschlagPunkt>> {
-    let belege = Belege::laden(vault)?;
+    let belege = Belege::laden(vault)?.mit_karten(vault, tag);
     let blaetter = blatt::alle_blaetter(vault, tag)?;
     let (todos, erledigte_todos) = todo::lesen(&belege.journal);
 
@@ -201,7 +201,6 @@ pub fn weiter(
         }
     }
 
-    let belege = belege.mit_karten(vault, tag);
     // A to-do opens nothing, so the fallback leaves to-dos out of rule 1.
     Ok(sammle_vorschlaege(
         &belege,
@@ -225,7 +224,7 @@ pub fn punkt_ziel(
     tag: NaiveDate,
     id: Id,
 ) -> Result<Option<VorschlagPunkt>> {
-    let belege = Belege::laden(vault)?;
+    let belege = Belege::laden(vault)?.mit_karten(vault, tag);
     let blaetter = blatt::alle_blaetter(vault, tag)?;
     let (todos, erledigte_todos) = todo::lesen(&belege.journal);
 
@@ -612,11 +611,8 @@ fn regel_woche(
             VorschlagGrund::NaechsteWoche => {
                 "Diese Woche ist fertig: Vorarbeiten für die nächste Woche.".into()
             }
-            _ if g.gruende.is_empty() => "Nächster Posten dieser Woche (größter Rest).".into(),
-            _ => {
-                let texte: Vec<String> = g.gruende.into_iter().map(Grund::text).collect();
-                texte.join(" · ")
-            }
+            _ => gruende_text(g.gruende)
+                .unwrap_or_else(|| "Nächster Posten dieser Woche (größter Rest).".into()),
         };
         VorschlagPunkt {
             punkt_id: g.posten.id,
@@ -628,6 +624,22 @@ fn regel_woche(
         }
     })
     .collect()
+}
+
+/// The reasons as one line; `None` for a block without a special one.
+fn gruende_text(gruende: Vec<Grund>) -> Option<String> {
+    let texte: Vec<String> = gruende.into_iter().map(Grund::text).collect();
+    (!texte.is_empty()).then(|| texte.join(" · "))
+}
+
+/// Why an open posten stands where it does in its week, by the same order as [`regel_woche`].
+fn posten_warum(belege: &Belege, plan: &Plan, w: &Woche, tag: NaiveDate, id: Id) -> Option<String> {
+    didaktik::woche_ordnen(belege, plan.id, w, tag, false, |p| {
+        p.id == id || !ist_abgedeckt_oder_wartet(belege, p, tag, &HashSet::new(), &HashSet::new())
+    })
+    .into_iter()
+    .find(|g| g.posten.id == id)
+    .and_then(|g| gruende_text(g.gruende))
 }
 
 /// Files, sheets and past exams decided "nicht" for their subject (F2, `docs/format/fach.md`).
@@ -717,11 +729,11 @@ fn tagespunkt(
                         },
                         titel: posten_titel(belege, pos),
                         erklaerung: if geschlossen {
-                            "Steht in deinem Plan."
+                            "Steht in deinem Plan.".into()
                         } else {
-                            "Steht in deinem Tag."
-                        }
-                        .into(),
+                            posten_warum(belege, plan, w, tag, id)
+                                .unwrap_or_else(|| "Steht in deinem Tag.".into())
+                        },
                         fach: Some(fw.fach),
                         ziel: posten_ziel(plan.id, pos),
                     });

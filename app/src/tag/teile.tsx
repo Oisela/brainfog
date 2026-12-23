@@ -4,6 +4,7 @@ import { fachFarbe } from "../ansichten/faecherHelfer";
 import { Balken, Haken } from "../design/Tinte";
 import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import type { TagesPunkt, WocheStand } from "./api";
+import type { PostenAenderung } from "./planApi";
 import "./tag.css";
 
 // Shared by check-in and check-out (0.8.20, S1): full-page calm flow, one step at a time,
@@ -259,6 +260,22 @@ export function Wahl({
       )}
     </div>
   );
+}
+
+/** The posten a change is about, as it is afterwards. */
+export const postenVon = (a: PostenAenderung) => (a.art === "geaendert" ? a.nachher : a.posten);
+/** The week it stands in afterwards. */
+export const wocheVon = (a: PostenAenderung) => (a.art === "verschoben" ? a.nach_woche : a.woche);
+
+/** The changes of a proposal week by week in learning order, each with its reasons. Both come from
+ * the core; what falls away has none and goes last. */
+export function inLernreihenfolge(posten: readonly PostenAenderung[], bloecke: readonly { posten: string; gruende: string[] }[] = []) {
+  return posten
+    .map((a) => {
+      const i = bloecke.findIndex((b) => b.posten === postenVon(a).id);
+      return { a, platz: i < 0 ? bloecke.length : i, gruende: bloecke[i]?.gruende };
+    })
+    .sort((x, y) => wocheVon(x.a).localeCompare(wocheVon(y.a)) || x.platz - y.platz);
 }
 
 /** Why a block of a proposal stands where it does; the texts come from the core. */

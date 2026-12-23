@@ -113,7 +113,7 @@ Immer gerechnet, nie gespeichert (`plan::didaktik`); am Format ändert sich nich
 - **Vergessen:** dann fällige Karten (FSRS) des Themas und Posten, die nur mit Hilfe gingen.
 - Sonst das Fach mit dem größten Rest, dann die Reihenfolge im Plan.
 
-`plan::begruenden` gibt je Plan die Posten in dieser Reihenfolge mit kurzen Gründen (z. B. „Prüfung in 5 T.“, „Grundlage zuerst“). Nahe Abgabefristen und Aufgaben mit Hilfe gehen im Tagesvorschlag wie bisher vor.
+`plan::begruenden` gibt je Plan die Posten in dieser Reihenfolge mit kurzen Gründen (z. B. „Prüfung in 5 T.“, „Grundlage zuerst“). Dieselben Gründe stehen auf Home bei „Weiter“ und auf der Karte eines offenen Postens (`plan::weiter`, `plan::punkt_ziel`). Nahe Abgabefristen und Aufgaben mit Hilfe gehen im Tagesvorschlag wie bisher vor.
 
 ## Fach pausieren
 

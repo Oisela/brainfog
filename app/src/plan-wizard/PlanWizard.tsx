@@ -9,8 +9,8 @@ import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import { lies, schreib } from "../einstellungen/speicher";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
-import type { PlanSeiteDaten } from "../tag/planApi";
-import { GrundChips, wochenText } from "../tag/teile";
+import type { PlanSeiteDaten, PostenAenderung } from "../tag/planApi";
+import { GrundChips, inLernreihenfolge, postenVon, wochenText, wocheVon } from "../tag/teile";
 import { tauriPlanWizardApi, type PlanWizardApi } from "./api";
 import {
   bekannteIds,
@@ -821,20 +821,12 @@ export function PlanWizard({
     const v = vorschlag;
     const fach = (id: string) => daten!.faecher.find((f) => f.id === id);
     const titel = daten!.seite.titel;
-    type Posten = NonNullable<typeof v>["vergleich"]["posten"][number];
-    const postenVon = (a: Posten) => (a.art === "geaendert" ? a.nachher : a.posten);
-    const fachVon = (a: Posten) => fach(a.art === "verschoben" ? a.nach_fach : a.fach);
-    const wocheVon = (a: Posten) => (a.art === "verschoben" ? a.nach_woche : a.woche);
-    // Order and reasons come from the core; what falls away has none and goes last.
+    const fachVon = (a: PostenAenderung) => fach(a.art === "verschoben" ? a.nach_fach : a.fach);
     const bloecke = (v && daten!.seite.begruendung?.[v.id]) ?? [];
-    const platz = (a: Posten) => {
-      const i = bloecke.findIndex((b) => b.posten === postenVon(a).id);
-      return i < 0 ? bloecke.length : i;
-    };
     // All weeks stay open: he sees the whole plan before he takes it.
-    const posten = (v?.vergleich.posten ?? [])
-      .filter((a) => passt(fachVon(a)?.kurz, fachVon(a)?.titel, titel[postenVon(a).id], postenVon(a).text ?? "Posten"))
-      .sort((a, b) => wocheVon(a).localeCompare(wocheVon(b)) || platz(a) - platz(b));
+    const posten = inLernreihenfolge(v?.vergleich.posten ?? [], bloecke).filter(({ a }) =>
+      passt(fachVon(a)?.kurz, fachVon(a)?.titel, titel[postenVon(a).id], postenVon(a).text ?? "Posten"),
+    );
     return (
       <div className="plan-wizard-abschnitte">
         <div className="plan-wizard-zeile">
@@ -861,13 +853,12 @@ export function PlanWizard({
             {bloecke.length > 0 && (
               <p className="klein gedaempft">Je Woche in Lernreihenfolge: nahe Prüfungen und Fälliges zuerst, Grundlagen vor Aufbau, dazwischen Abwechslung.</p>
             )}
-            {gruppiere(posten, wocheVon).map(([woche, liste]) => (
+            {gruppiere(posten, ({ a }) => wocheVon(a)).map(([woche, liste]) => (
               <Gruppe key={`${woche}${suche && "*"}`} titel={`Woche ${wochenText(woche)}`} zahl={liste.length} offen>
                 <ul className="plan-wizard-liste">
-                  {liste.map((a, i) => {
+                  {liste.map(({ a, gruende }, i) => {
                     const p = postenVon(a);
                     const f = fachVon(a);
-                    const gruende = bloecke[platz(a)]?.gruende;
                     // The chip names the exam already.
                     const wieso = f ? wiesoText(gruende?.some((g) => g.startsWith("Prüfung")) ? { ...f, tage_bis: null } : f, modusVon(f)) : "";
                     return (

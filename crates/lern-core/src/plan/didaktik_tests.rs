@@ -291,4 +291,17 @@ fn reasons_come_from_exam_date_cards_and_prerequisites_of_the_vault() {
         .unwrap();
     assert_eq!(w.punkt_id, erwartet[0]);
     assert_eq!(w.erklaerung, "Prüfung in 5 T. · Grundlage zuerst");
+
+    // So does the card of a posten on Home, and "Weiter" for a posten picked for today.
+    let warum = |id| {
+        let p = crate::plan::punkt_ziel(&v, Some(&plan), heute, id).unwrap();
+        p.unwrap().erklaerung
+    };
+    assert_eq!(warum(erwartet[0]), "Prüfung in 5 T. · Grundlage zuerst");
+    assert_eq!(warum(erwartet[1]), "FSRS fällig: 1 Karte · Wiederholung");
+    assert_eq!(warum(spaeter_id), "Steht in deinem Tag.");
+    let w = crate::plan::weiter(&v, Some(&plan), heute, &[erwartet[1]])
+        .unwrap()
+        .unwrap();
+    assert_eq!(w.erklaerung, "FSRS fällig: 1 Karte · Wiederholung");
 }

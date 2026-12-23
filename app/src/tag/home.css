@@ -150,6 +150,9 @@
   gap: var(--s3);
   min-width: 0;
 }
+.home-weiter-warum {
+  display: block;
+}
 /* What is fixed in the week: deadlines (a rust dot) and exams (an ink square), each with its day. */
 .home-fest {
   list-style: none;

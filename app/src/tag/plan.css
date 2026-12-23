@@ -232,6 +232,19 @@
   flex: none;
   text-align: center;
 }
+/* The sign stands in the margin, so name, week and reasons line up however narrow it gets. */
+.home-liste.plan-aenderungen li {
+  position: relative;
+  padding-left: calc(1em + var(--s2));
+}
+.plan-aenderungen li > .plan-z:first-child {
+  position: absolute;
+  top: var(--s1);
+  left: 0;
+}
+.plan-aenderungen .grund-chips {
+  flex: 1 0 100%;
+}
 .plan-chat {
   display: grid;
   gap: var(--s2);

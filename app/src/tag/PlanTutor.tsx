@@ -4,7 +4,7 @@ import { Haken } from "../design/Tinte";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import type { FreiApi } from "../tutor/frei/api";
 import type { PlanApi, PlanSeiteDaten, PostenAenderung, Tagesart, WochenAuslastung } from "./planApi";
-import { fachVon, GrundChips, wochenText } from "./teile";
+import { fachVon, GrundChips, inLernreihenfolge, postenVon, wochenText } from "./teile";
 
 // "Mit dem Tutor planen" (0.8.20, S3; docs/entwurf/v0.8.20/semesterplan/index.html, "Tutor"):
 // how full the week is before, without change and with the proposal, what changes, what the tutor
@@ -63,7 +63,7 @@ function Last({ titel, a, faecher }: { titel: string; a: WochenAuslastung; faech
 }
 
 function Aenderung({ a, titel, faecher, gruende }: { a: PostenAenderung; titel: Record<string, string>; faecher: readonly FachZeile[]; gruende?: readonly string[] }) {
-  const p = a.art === "geaendert" ? a.nachher : a.posten;
+  const p = postenVon(a);
   const name = titel[p.id] ?? p.text ?? "Posten";
   const fach = fachVon(faecher, a.art === "verschoben" ? a.nach_fach : a.fach);
   const marke = fach && <b style={{ color: fach.farbe } as CSSProperties}>{fach.name} </b>;
@@ -238,13 +238,13 @@ export function PlanTutor({
                     </li>
                   )),
                 )}
-                {v.vergleich.posten.map((a, i) => (
+                {inLernreihenfolge(v.vergleich.posten, seite.begruendung?.[v.id]).map(({ a, gruende }, i) => (
                   <Aenderung
                     key={i}
                     a={a}
                     titel={seite.titel}
                     faecher={faecher}
-                    gruende={seite.begruendung?.[v.id]?.find((b) => b.posten === (a.art === "geaendert" ? a.nachher : a.posten).id)?.gruende}
+                    gruende={gruende}
                   />
                 ))}
               </ul>
