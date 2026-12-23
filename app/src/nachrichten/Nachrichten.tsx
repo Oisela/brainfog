@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Formeltext } from "../markdown/Formeltext";
 import {
   nachrichtenAktualisieren,
@@ -7,10 +7,40 @@ import {
   nachrichtenStand,
   nachrichtenThemaSetzen,
   nachrichtOeffnen,
+  type NachrichtenMeldung,
   type NachrichtenStand,
   type NachrichtenThema,
 } from "./befehle";
 import "./nachrichten.css";
+
+type NachrichtenFilter = "alle" | "ungelesen";
+
+const GELESEN_SCHLUESSEL = "brainfog:nachrichten:gelesen";
+const GELESEN_MAX = 200;
+
+function ladeGelesen(): Set<string> {
+  try {
+    const roh = localStorage.getItem(GELESEN_SCHLUESSEL);
+    if (!roh) return new Set();
+    const liste: unknown = JSON.parse(roh);
+    if (!Array.isArray(liste)) return new Set();
+    return new Set(liste.filter((x): x is string => typeof x === "string"));
+  } catch {
+    return new Set();
+  }
+}
+
+function speichereGelesen(gelesen: Set<string>) {
+  try {
+    localStorage.setItem(GELESEN_SCHLUESSEL, JSON.stringify([...gelesen].slice(-GELESEN_MAX)));
+  } catch {
+    // Storage full or unavailable: keep read markers in memory for this session.
+  }
+}
+
+function passtZurSuche(m: NachrichtenMeldung, q: string): boolean {
+  return m.titel.toLowerCase().includes(q) || m.grund.toLowerCase().includes(q);
+}
 
 /** Topics as chips; the same in the view and in the settings. */
 export function ThemenChips({
@@ -46,9 +76,24 @@ export function ThemenChips({
 export function Nachrichten() {
   const [stand, setStand] = useState<NachrichtenStand | null>(null);
   const [offen, setOffen] = useState(false);
+  const [filter, setFilter] = useState<NachrichtenFilter>("alle");
+  const [suche, setSuche] = useState("");
+  const [gelesen, setGelesen] = useState<Set<string>>(ladeGelesen);
+  const sucheRef = useRef<HTMLInputElement>(null);
 
   function holeNeu() {
     nachrichtenAktualisieren().then(setStand, () => undefined);
+  }
+
+  function oeffneMeldung(link: string) {
+    setGelesen((alt) => {
+      if (alt.has(link)) return alt;
+      const neu = new Set(alt);
+      neu.add(link);
+      speichereGelesen(neu);
+      return neu;
+    });
+    void nachrichtOeffnen(link).catch(() => undefined);
   }
 
   useEffect(() => {
@@ -95,6 +140,16 @@ export function Nachrichten() {
 
   const meldungen = stand.meldungen.filter((m) => m.link.startsWith("https://"));
   const alleAus = stand.themen.length > 0 && stand.themen.every((t) => !t.an);
+  const sucheTrim = suche.trim();
+  const q = sucheTrim.toLowerCase();
+  const suchTreffer = q ? meldungen.filter((m) => passtZurSuche(m, q)) : meldungen;
+  const ungelesenAnzahl = suchTreffer.filter((m) => !gelesen.has(m.link)).length;
+  const gefiltert = filter === "ungelesen" ? suchTreffer.filter((m) => !gelesen.has(m.link)) : suchTreffer;
+  const leerMeldung = sucheTrim
+    ? filter === "alle"
+      ? `Keine Nachrichten für „${sucheTrim}“.`
+      : `Keine Nachrichten für „${sucheTrim}“ in Ungelesen.`
+    : "Keine Nachrichten für „Ungelesen“.";
 
   return (
     <section className="nachrichten" aria-label="Nachrichten">
@@ -123,16 +178,96 @@ export function Nachrichten() {
         />
       )}
       {meldungen.length > 0 ? (
-        <div className="nachrichten-liste">
-          {meldungen.map((m) => (
-            <button key={m.link} type="button" onClick={() => void nachrichtOeffnen(m.link).catch(() => undefined)}>
-              <span>
-                <Formeltext text={m.titel} vertrauen="keins" />
-              </span>
-              <small>{m.grund}</small>
-            </button>
-          ))}
-        </div>
+        <>
+          <div className="nachrichten-filter" data-testid="nachrichten-filter">
+            <div className="auswahl nachrichten-filter-wahl" role="group" aria-label="Nachrichten filtern">
+              <button
+                type="button"
+                aria-pressed={filter === "alle"}
+                data-testid="nachrichten-filter-alle"
+                onClick={() => setFilter("alle")}
+              >
+                <span>Alle</span>
+                <span className="nachrichten-filter-zahl">{suchTreffer.length}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={filter === "ungelesen"}
+                data-testid="nachrichten-filter-ungelesen"
+                onClick={() => setFilter("ungelesen")}
+              >
+                <span>Ungelesen</span>
+                <span className="nachrichten-filter-zahl">{ungelesenAnzahl}</span>
+              </button>
+            </div>
+            <div className="nachrichten-suche-feld">
+              <input
+                ref={sucheRef}
+                type="search"
+                className="nachrichten-suche"
+                data-testid="nachrichten-suche"
+                aria-label="Nachrichten durchsuchen"
+                placeholder="Suchen …"
+                autoComplete="off"
+                value={suche}
+                onChange={(ev) => setSuche(ev.target.value)}
+                onKeyDown={(ev) => {
+                  if (ev.key === "Escape" && suche) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    ev.nativeEvent.stopPropagation();
+                    setSuche("");
+                  }
+                }}
+              />
+              {suche && (
+                <button
+                  type="button"
+                  className="nachrichten-suche-leeren"
+                  data-testid="nachrichten-suche-leeren"
+                  aria-label="Suche leeren"
+                  onClick={() => {
+                    setSuche("");
+                    sucheRef.current?.focus();
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
+          {gefiltert.length > 0 ? (
+            <div className="nachrichten-liste">
+              {gefiltert.map((m) => (
+                <button
+                  key={m.link}
+                  type="button"
+                  data-gelesen={gelesen.has(m.link) ? "true" : "false"}
+                  onClick={() => oeffneMeldung(m.link)}
+                >
+                  <span>
+                    <Formeltext text={m.titel} vertrauen="keins" />
+                  </span>
+                  <small>{m.grund}</small>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="nachrichten-filter-leer" data-testid="nachrichten-filter-leer" role="status">
+              <p>{leerMeldung}</p>
+              <button
+                type="button"
+                data-testid="nachrichten-filter-reset"
+                onClick={() => {
+                  setFilter("alle");
+                  setSuche("");
+                }}
+              >
+                Filter zurücksetzen
+              </button>
+            </div>
+          )}
+        </>
       ) : (
         <p className="nachrichten-leer">{alleAus ? "Alle Themen sind aus." : "Noch keine Meldungen."}</p>
       )}
