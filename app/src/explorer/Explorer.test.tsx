@@ -212,8 +212,13 @@ async function render(a: ExplorerApi) {
   await act(async () => root.render(<Explorer api={a} />));
 }
 
-const knopf = (text: string) =>
-  [...wurzel.querySelectorAll("button")].find((b) => b.textContent?.startsWith(text) || b.getAttribute("aria-label") === text)!;
+const knopf = (text: string) => {
+  const alle = [...wurzel.querySelectorAll("button")];
+  return (
+    alle.find((b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text) ??
+    alle.find((b) => b.textContent?.startsWith(text))!
+  );
+};
 
 async function klick(el: Element) {
   await act(async () => (el as HTMLElement).click());
@@ -2697,6 +2702,132 @@ describe("Explorer", () => {
       expect(latex.latexApi.laden.mock.calls.length).toBeGreaterThan(vorher);
       expect(spalten()[0].querySelector(".tutor-edit-leiste")?.textContent).toContain("Titel ergänzt");
       expect(spalten()[1].querySelector(".tutor-edit-leiste")).toBeNull();
+    });
+  });
+
+  describe("Dateityp-Filter-Pills und Treffer-Reset", () => {
+    function gemischteApi() {
+      const a = api();
+      a.baum.mockResolvedValue({
+        dateien: [
+          datei("T3/Blatt 5.pdf"),
+          datei("T3/Skript.pdf"),
+          datei("T3/Labor/main.tex"),
+          datei("T3/alt.md"),
+          datei("T3/Skizze.png"),
+        ],
+        ordner: ["T3", "T3/Labor", "00_Inbox"],
+        cortex: ["T3"],
+        verschieben: ["T3"],
+      });
+      return a;
+    }
+
+    it("renders file-type filter pills with dynamic counts and aria-pressed", async () => {
+      await render(gemischteApi());
+      const gruppe = wurzel.querySelector('[data-testid="explorer-typ-filter"]');
+      expect(gruppe).not.toBeNull();
+      expect(gruppe?.classList.contains("auswahl")).toBe(true);
+
+      const alle = wurzel.querySelector<HTMLButtonElement>('[data-testid="explorer-typ-alle"]')!;
+      const pdf = wurzel.querySelector<HTMLButtonElement>('[data-testid="explorer-typ-pdf"]')!;
+      const latex = wurzel.querySelector<HTMLButtonElement>('[data-testid="explorer-typ-latex"]')!;
+      const notiz = wurzel.querySelector<HTMLButtonElement>('[data-testid="explorer-typ-notiz"]')!;
+      const bild = wurzel.querySelector<HTMLButtonElement>('[data-testid="explorer-typ-bild"]')!;
+
+      expect(alle.textContent).toContain("Alle");
+      expect(alle.textContent).toContain("5");
+      expect(alle.getAttribute("aria-pressed")).toBe("true");
+      expect(pdf.textContent).toContain("PDF");
+      expect(pdf.textContent).toContain("2");
+      expect(pdf.getAttribute("aria-pressed")).toBe("false");
+      expect(latex.textContent).toContain("LaTeX");
+      expect(latex.textContent).toContain("1");
+      expect(notiz.textContent).toContain("Notizen");
+      expect(notiz.textContent).toContain("1");
+      expect(bild.textContent).toContain("Bilder");
+      expect(bild.textContent).toContain("1");
+
+      await klick(pdf);
+      expect(pdf.getAttribute("aria-pressed")).toBe("true");
+      expect(alle.getAttribute("aria-pressed")).toBe("false");
+      const dateiNamen = () => [...wurzel.querySelectorAll(".explorer-baum .baum-notiz")].map((n) => n.textContent?.trim());
+      expect(dateiNamen()).toEqual(["Blatt 5.pdf", "Skript.pdf"]);
+
+      await klick(latex);
+      expect(dateiNamen()).toEqual(["main.tex"]);
+
+      await klick(bild);
+      expect(dateiNamen()).toEqual(["Skizze.png"]);
+    });
+
+    it("combines type filter and live search, shows empty state and resets both", async () => {
+      await render(gemischteApi());
+      vi.useFakeTimers();
+      try {
+        const suche = wurzel.querySelector<HTMLInputElement>('input[aria-label="Dateien suchen"]')!;
+        const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+
+        await klick(wurzel.querySelector<HTMLButtonElement>('[data-testid="explorer-typ-pdf"]')!);
+        await act(async () => {
+          setze.call(suche, "skript");
+          suche.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(EXPLORER_SUCH_DEBOUNCE_MS);
+        });
+
+        expect(wurzel.querySelector('[data-testid="explorer-typ-alle"]')?.textContent).toContain("1");
+        expect(wurzel.querySelector('[data-testid="explorer-typ-pdf"]')?.textContent).toContain("1");
+        expect(wurzel.querySelector('[data-testid="explorer-typ-notiz"]')?.textContent).toContain("0");
+        expect([...wurzel.querySelectorAll(".explorer-baum .baum-notiz")].map((n) => n.textContent?.trim())).toEqual(["Skript.pdf"]);
+
+        // Switching to a type with 0 search hits shows the empty state with reset.
+        await klick(wurzel.querySelector<HTMLButtonElement>('[data-testid="explorer-typ-notiz"]')!);
+        const leer = wurzel.querySelector('[data-testid="explorer-filter-leer"]');
+        expect(leer).not.toBeNull();
+        expect(leer?.textContent).toContain("Keine Treffer für");
+        expect(leer?.textContent).toContain("skript");
+
+        const reset = wurzel.querySelector<HTMLButtonElement>('[data-testid="explorer-filter-reset"]')!;
+        expect(reset.textContent).toContain("Filter zurücksetzen");
+        await klick(reset);
+
+        expect(suche.value).toBe("");
+        expect(wurzel.querySelector('[data-testid="explorer-typ-alle"]')?.getAttribute("aria-pressed")).toBe("true");
+        expect(wurzel.querySelector('[data-testid="explorer-filter-leer"]')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("clears search via clear button with tooltip and returns focus to input", async () => {
+      await render(gemischteApi());
+      const suche = wurzel.querySelector<HTMLInputElement>('input[aria-label="Dateien suchen"]')!;
+      const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+
+      expect(wurzel.querySelector('[data-testid="explorer-suche-leeren"]')).toBeNull();
+
+      await act(async () => {
+        setze.call(suche, "blatt");
+        suche.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const leeren = wurzel.querySelector<HTMLButtonElement>('[data-testid="explorer-suche-leeren"]');
+      expect(leeren).not.toBeNull();
+      expect(leeren?.getAttribute("aria-label")).toBe("Suche leeren");
+      expect(leeren?.getAttribute("title")).toBe("Suche leeren");
+
+      await klick(leeren!);
+      expect(suche.value).toBe("");
+      expect(wurzel.querySelector('[data-testid="explorer-suche-leeren"]')).toBeNull();
+      expect(document.activeElement).toBe(suche);
+    });
+
+    it("hides the file-type filter bar when the explorer has no files", async () => {
+      const a = api();
+      a.baum.mockResolvedValue({ dateien: [], ordner: ["00_Inbox"], cortex: [], verschieben: [] });
+      await render(a);
+      expect(wurzel.querySelector('[data-testid="explorer-typ-filter"]')).toBeNull();
     });
   });
 });

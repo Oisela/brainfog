@@ -1,5 +1,43 @@
 import type { Datei } from "../../../typen/Datei";
 import { appOrdnerArt } from "./ArtZeichen";
+import { istBildEndung } from "./BildDatei";
+import { endung } from "./DokumentDatei";
+
+export type DateiTypFilter = "alle" | "pdf" | "latex" | "notiz" | "bild";
+
+export const DATEI_TYP_REIHENFOLGE: readonly Exclude<DateiTypFilter, "alle">[] = [
+  "pdf",
+  "latex",
+  "notiz",
+  "bild",
+];
+
+/** Maps a file path to its Explorer filter category, or `null` for other extensions. */
+export function dateiTypFilterVon(pfad: string): Exclude<DateiTypFilter, "alle"> | null {
+  const ext = endung(pfad);
+  if (ext === "pdf") return "pdf";
+  if (ext === "tex") return "latex";
+  if (ext === "md") return "notiz";
+  if (istBildEndung(ext)) return "bild";
+  return null;
+}
+
+/** Counts files per filter category (`alle` holds the total count across all extensions). */
+export function zaehleDateiTypen(dateien: readonly Pick<Datei, "pfad">[]): Record<DateiTypFilter, number> {
+  const z: Record<DateiTypFilter, number> = { alle: dateien.length, pdf: 0, latex: 0, notiz: 0, bild: 0 };
+  for (const d of dateien) {
+    const typ = dateiTypFilterVon(d.pfad);
+    if (typ) z[typ] += 1;
+  }
+  return z;
+}
+
+/** Matches a file against the active type filter and lowercased basename search query. */
+export function passtZuExplorerFilter(datei: Pick<Datei, "pfad">, typ: DateiTypFilter, suche: string): boolean {
+  if (typ !== "alle" && dateiTypFilterVon(datei.pfad) !== typ) return false;
+  if (!suche) return true;
+  return datei.pfad.slice(datei.pfad.lastIndexOf("/") + 1).toLowerCase().includes(suche);
+}
 
 /** One row of the tree: a folder (with `kinder`) or a file (with `datei`). */
 export interface Knoten {
