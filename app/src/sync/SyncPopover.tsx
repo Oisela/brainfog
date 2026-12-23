@@ -25,25 +25,68 @@ const AKTION_TEXT: Record<SyncDateieintrag["aktion"], string> = {
   geloescht: "Gelöscht",
 };
 
+type SyncBadgeStatus = SyncV2Stand | "pausiert";
+
+/** Formats a local ISO timestamp (`YYYY-MM-DDTHH:mm`) as a relative German label plus exact tooltip. */
+export function relativZeitAnzeige(
+  iso: string | null,
+  jetzt: Date,
+): { kurz: string; exakt: string | null } {
+  const bereinigt = iso?.trim() ?? "";
+  if (!bereinigt) return { kurz: "noch nie synchronisiert", exakt: null };
+
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(bereinigt);
+  if (!m) return { kurz: bereinigt, exakt: bereinigt };
+
+  const [, j, mo, t, h, mi, sek] = m;
+  const zeit = new Date(
+    Number(j),
+    Number(mo) - 1,
+    Number(t),
+    Number(h ?? 0),
+    Number(mi ?? 0),
+    Number(sek ?? 0),
+  );
+  const exakt = h !== undefined ? `${t}.${mo}.${j}, ${h}:${mi}` : `${t}.${mo}.${j}`;
+  const diffMin = Math.floor((jetzt.getTime() - zeit.getTime()) / 60_000);
+
+  if (diffMin < 1) return { kurz: "gerade eben", exakt };
+  if (diffMin < 60) return { kurz: `vor ${diffMin} Min.`, exakt };
+
+  const diffStd = Math.floor(diffMin / 60);
+  if (diffStd < 24) return { kurz: `vor ${diffStd} Std.`, exakt };
+
+  const diffTage = Math.floor(diffStd / 24);
+  if (diffTage === 1) return { kurz: "vor 1 Tag", exakt };
+  if (diffTage < 30) return { kurz: `vor ${diffTage} Tagen`, exakt };
+
+  return { kurz: zeitpunktText(bereinigt, jetzt), exakt };
+}
+
 function statusAnzeige(stand: SyncV2Stand, pausiert: boolean, konfliktAnzahl: number): {
   label: string;
   klasse: string;
+  statusKey: SyncBadgeStatus;
 } {
-  if (pausiert) return { label: "Pausiert", klasse: "status status-offen" };
+  if (konfliktAnzahl > 0) {
+    return {
+      label: konfliktAnzahl === 1 ? "Konflikt in 1 Datei" : `Konflikt in ${konfliktAnzahl} Dateien`,
+      klasse: "status status-hilfe",
+      statusKey: "konflikt",
+    };
+  }
+  if (pausiert) return { label: "Pausiert", klasse: "status status-offen", statusKey: "pausiert" };
   switch (stand) {
     case "synchron":
-      return { label: "Synchron", klasse: "status status-geloest" };
+      return { label: "Synchron", klasse: "status status-geloest", statusKey: "synchron" };
     case "laeuft":
-      return { label: "Gleicht ab …", klasse: "status status-laeuft" };
+      return { label: "Synchronisiere …", klasse: "status status-laeuft", statusKey: "laeuft" };
     case "offline":
-      return { label: "Offline · gleicht später ab", klasse: "status status-offen" };
+      return { label: "Offline", klasse: "status status-hilfe", statusKey: "offline" };
     case "konflikt":
-      return {
-        label: konfliktAnzahl === 1 ? "Konflikt in 1 Datei" : `Konflikt in ${konfliktAnzahl} Dateien`,
-        klasse: "status status-hilfe",
-      };
+      return { label: "Konflikt", klasse: "status status-hilfe", statusKey: "konflikt" };
     case "fehler":
-      return { label: "Sync-Fehler", klasse: "status status-fehler" };
+      return { label: "Sync-Fehler", klasse: "status status-fehler", statusKey: "fehler" };
   }
 }
 
@@ -92,7 +135,17 @@ export function SyncPopover({
 }: SyncPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
   const zeigeLaden = useNachVerzoegerung(stand === "laeuft", 200);
+  const [jetzt, setJetzt] = useState(() => new Date());
   const status = statusAnzeige(stand, pausiert, konflikte.length);
+  const zeitInfo = relativZeitAnzeige(zuletzt, jetzt);
+  const laeuft = stand === "laeuft";
+
+  useEffect(() => {
+    setJetzt(new Date());
+    if (!eingerichtet || !zuletzt) return;
+    const id = window.setInterval(() => setJetzt(new Date()), 30_000);
+    return () => window.clearInterval(id);
+  }, [eingerichtet, zuletzt]);
 
   useEffect(() => {
     const taste = (e: KeyboardEvent) => {
@@ -129,7 +182,25 @@ export function SyncPopover({
       <div className="sync-popover-kopf">
         <span className="sync-popover-titel">Sync</span>
         {eingerichtet ? (
-          <span className={status.klasse}>{status.label}</span>
+          konflikte.length > 0 ? (
+            <button
+              type="button"
+              className={`sync-status-knopf ${status.klasse}`}
+              data-testid="sync-status-badge"
+              data-status={status.statusKey}
+              onClick={onKonfliktLoesen}
+            >
+              {status.label}
+            </button>
+          ) : (
+            <span
+              className={status.klasse}
+              data-testid="sync-status-badge"
+              data-status={status.statusKey}
+            >
+              {status.label}
+            </span>
+          )
         ) : gitStatus ? (
           <span className={GIT_STATUS_KLASSE[gitStatus.art]}>Git-Sync</span>
         ) : null}
@@ -156,16 +227,18 @@ export function SyncPopover({
         </div>
       ) : (
         <>
-          {zuletzt && stand === "synchron" && !pausiert && (
-            <p className="klein gedaempft">
-              Zuletzt abgeglichen: {zeitpunktText(zuletzt, new Date())}
-            </p>
-          )}
+          <p
+            className="sync-zeit klein gedaempft"
+            title={zeitInfo.exakt ?? undefined}
+            data-testid="sync-zuletzt"
+          >
+            {zeitInfo.exakt ? `Zuletzt synchronisiert: ${zeitInfo.kurz}` : "Noch nie synchronisiert"}
+          </p>
 
-          {stand === "laeuft" && zeigeLaden && (
+          {laeuft && zeigeLaden && (
             <div className="sync-fortschritt" data-testid="sync-fortschritt" aria-live="polite">
               <div className="sync-popover-kopf">
-                <span className="klein">Gleicht ab …</span>
+                <span className="klein">Synchronisiere …</span>
                 {fortschritt !== null && (
                   <span className="klein gedaempft">{Math.round(fortschritt)} %</span>
                 )}
@@ -180,9 +253,9 @@ export function SyncPopover({
           )}
 
           {stand === "offline" && (
-            <p className="klein gedaempft">
-              Keine Verbindung zum Sync-Ziel. Deine Änderungen bleiben lokal gespeichert und werden
-              später abgeglichen.
+            <p className="sync-hinweis" role="status" data-testid="sync-offline-hinweis">
+              Offline — keine Verbindung zum Sync-Ziel. Deine Änderungen bleiben lokal gespeichert
+              und werden später synchronisiert.
             </p>
           )}
 
@@ -221,23 +294,19 @@ export function SyncPopover({
               <button type="button" className="primaer" onClick={onKonfliktLoesen}>
                 Konflikt lösen
               </button>
-            ) : stand === "fehler" ? (
-              <button
-                type="button"
-                className="primaer"
-                disabled={pausiert}
-                onClick={onJetztAbgleichen}
-              >
-                Erneut versuchen
-              </button>
             ) : (
               <button
                 type="button"
                 className="primaer"
-                disabled={stand === "laeuft" || pausiert}
+                disabled={laeuft || pausiert}
+                aria-busy={laeuft}
                 onClick={onJetztAbgleichen}
               >
-                Jetzt abgleichen
+                {laeuft
+                  ? "Synchronisiere …"
+                  : stand === "fehler" || stand === "offline"
+                    ? "Erneut versuchen"
+                    : "Jetzt synchronisieren"}
               </button>
             )}
             <button type="button" onClick={onPauseToggle}>
