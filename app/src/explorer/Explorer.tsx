@@ -9,6 +9,7 @@ import type { Vorschlag } from "../../../typen/Vorschlag";
 import { PdfFenster } from "../ansichten/PdfFenster";
 import { lektionFenster } from "../brett/lektion";
 import { istNotiz, oeffneBegleitBoard } from "../tutor/begleit";
+import { meldeOffeneDatei } from "../tutor/frei/api";
 import { SymbolBild } from "../design/SymbolBild";
 import { useNavigation } from "../layout/navigation";
 import { useZiehBreite } from "../layout/ziehbreite";
@@ -31,12 +32,10 @@ import { LektionDatei } from "./LektionDatei";
 import { CortexEinrichten } from "./CortexEinrichten";
 import { KontextMenue } from "./KontextMenue";
 import { MdDatei } from "./MdDatei";
-import { dateiEditApi, holeWartendesOeffnen, passtZuDatei, type OffenesZiel } from "./dateiEdit";
-import { TutorEditLeiste } from "./TutorEditLeiste";
-import type { UndoInfo as DateiEditUndoInfo } from "../../../typen/DateiEditUndoInfo";
+import { dateiEditApi, holeWartendesOeffnen, type OffenesZiel } from "./dateiEdit";
+import { TexDatei } from "./TexDatei";
 import { AufraeumAnsicht, type UndoStand } from "./sortieren/AufraeumAnsicht";
 import { latexApi, type VorlageArt } from "../schreiben/latex/api";
-import { LatexArbeitsflaeche } from "../schreiben/latex/LatexArbeitsflaeche";
 import { LatexLeer, LatexNeuDialog } from "../schreiben/latex/LatexNeuDialog";
 import { brettId, WhiteboardDatei } from "./WhiteboardDatei";
 import "../notizen/notizen.css";
@@ -58,12 +57,31 @@ interface Aenderung {
   cortex: string | null;
 }
 
+interface Offen {
+  vault: string;
+  datei: Datei;
+}
+
+/** One column of the split view; the ID (0 or 1) keeps its viewer mounted when the other one closes. */
+interface Spalte {
+  id: number;
+  offen: Offen | null;
+}
+
 /** What stays over a change of page: the open folders and the open file. */
 interface Gemerkt {
   auf: string[];
-  offen: { vault: string; datei: Datei } | null;
+  /** The file of the active column; the tutor reads it, too (`offeneTexDatei`). */
+  offen: Offen | null;
   hier: Ort | null;
+  /** The other column of the split view, if there is one, and whether it stands on the left. */
+  neben?: { offen: Offen | null; links: boolean };
 }
+
+/** Below this width of the file side the two columns stand one above the other. */
+const SPALTEN_MIN_BREITE = 640;
+
+const gleicheDatei = (o: Offen | null, vault: string, kennung: string) => o?.vault === vault && o.datei.kennung === kennung;
 
 // Per session: the tree on disk may be different when the app starts again.
 const GEMERKT_KEY = EXPLORER_GEMERKT;
@@ -175,7 +193,19 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const ausArbeitsortRef = useRef(false);
   const startRestoreRef = useRef(false);
   const [auf, setAuf] = useState<Set<string>>(() => new Set(start.auf));
-  const [offen, setOffen] = useState(() => {
+  const [ansicht, setAnsicht] = useState<{ spalten: Spalte[]; aktiv: number }>(() => {
+    const erste = { id: 0, offen: startDatei() };
+    const n = start.neben;
+    if (!n) return { spalten: [erste], aktiv: 0 };
+    // `oeffneInDateien` may have put the other column's file into the active one: it is shown once.
+    const doppelt = n.offen && gleicheDatei(erste.offen, n.offen.vault, n.offen.datei.kennung);
+    const andere = { id: 1, offen: doppelt ? null : n.offen };
+    return { spalten: n.links ? [andere, erste] : [erste, andere], aktiv: 0 };
+  });
+  const { spalten, aktiv } = ansicht;
+  const geteilt = spalten.length > 1;
+  const offen = spalten.find((s) => s.id === aktiv)!.offen;
+  function startDatei(): Offen | null {
     const o = start.offen;
     if (o) {
       if (o.datei.pfad || !gecacht) return o;
@@ -192,7 +222,32 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       }
     }
     return null;
-  });
+  }
+  /** Opens a file in the active column; one that is open already only makes its column active. */
+  const setOffen = useCallback((neu: Offen) => {
+    setAnsicht((a) => {
+      const ziel = a.spalten.find((s) => gleicheDatei(s.offen, neu.vault, neu.datei.kennung))?.id ?? a.aktiv;
+      return { aktiv: ziel, spalten: a.spalten.map((s) => (s.id === ziel ? { ...s, offen: neu } : s)) };
+    });
+  }, []);
+  /** Changes the open file of every column in place; unchanged ones keep their reference. */
+  const aendereOffene = useCallback((f: (o: Offen, istAktiv: boolean) => Offen | null) => {
+    setAnsicht((a) => {
+      const neu = a.spalten.map((s) => {
+        const o = s.offen && f(s.offen, s.id === a.aktiv);
+        return o === s.offen ? s : { ...s, offen: o };
+      });
+      return neu.some((s, i) => s !== a.spalten[i]) ? { ...a, spalten: neu } : a;
+    });
+  }, []);
+  const aktiviere = (id: number) => setAnsicht((a) => (a.aktiv === id ? a : { ...a, aktiv: id }));
+  /** To the other column; without one an empty column opens on the right. */
+  const zurAnderenSpalte = () =>
+    setAnsicht((a) => {
+      const id = 1 - a.aktiv;
+      return { aktiv: id, spalten: a.spalten.length > 1 ? a.spalten : [...a.spalten, { id, offen: null }] };
+    });
+  const schliesseSpalte = (id: number) => setAnsicht((a) => ({ aktiv: 1 - id, spalten: a.spalten.filter((s) => s.id !== id) }));
   const inhaltRef = useRef<HTMLDivElement>(null);
   const scrollWiederhergestelltRef = useRef<string | null>(null);
   const wiederherstellungAktivRef = useRef<string | null>(null);
@@ -255,12 +310,25 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     grenze: () => window.innerWidth / 2,
   });
 
-  const [texReload, setTexReload] = useState(0);
-  const [texUndo, setTexUndo] = useState<DateiEditUndoInfo | null>(null);
-  const [texUndoLaeuft, setTexUndoLaeuft] = useState(false);
-  const [texUndoFehler, setTexUndoFehler] = useState<string | null>(null);
-  const offenRef = useRef(offen);
-  offenRef.current = offen;
+  // The right column in percent of the file side; its handle stands on its left edge.
+  const spaltenRef = useRef<HTMLDivElement>(null);
+  const { breite: splitRechts, griff: splitGriff } = useZiehBreite({
+    key: "lern.explorerSplit",
+    standard: 50,
+    min: 25,
+    max: 75,
+    schritt: 5,
+    proPx: () => (spaltenRef.current?.clientWidth || 100) / 100,
+  });
+  // Measured, not a media query: tree and tutor bar take their share of the window, too.
+  const [gestapelt, setGestapelt] = useState(false);
+  useEffect(() => {
+    const el = spaltenRef.current;
+    if (!el || typeof ResizeObserver !== "function") return;
+    const beob = new ResizeObserver(() => setGestapelt(el.clientWidth < SPALTEN_MIN_BREITE));
+    beob.observe(el);
+    return () => beob.disconnect();
+  }, []);
 
   useEffect(() => {
     const oeffne = (e: Event) => {
@@ -341,27 +409,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         if (ev.art === "oeffnen") {
           holeWartendesOeffnen();
           void oeffneAusEreignis(ev);
-          return;
-        }
-        const akt = offenRef.current;
-        if (akt && endung(akt.datei.pfad) === "tex" && passtZuDatei(ev, akt.vault, akt.datei)) {
-          if (ev.art === "bearbeitet") {
-            setTexUndo({
-              token: ev.token,
-              pfad: ev.pfad,
-              datei_vault: ev.datei_vault,
-              kennung: ev.kennung,
-              zusammenfassung: ev.zusammenfassung,
-              erstellt_am: ev.zeit,
-              neu_angelegt: false,
-            });
-            setTexUndoFehler(null);
-            setTexReload((n) => n + 1);
-          } else if (ev.art === "zurueckgesetzt") {
-            setTexUndo(null);
-            setTexUndoFehler(null);
-            if (!ev.geloescht) setTexReload((n) => n + 1);
-          }
         }
       })
       .then((unlisten) => {
@@ -375,26 +422,17 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   }, [oeffneAusEreignis]);
 
   useEffect(() => {
-    setTexUndo(null);
-    setTexUndoFehler(null);
-    if (!offen || endung(offen.datei.pfad) !== "tex") return;
-    let lebt = true;
-    void dateiEditApi
-      .offenerUndo({ dateiVault: offen.vault, kennung: offen.datei.kennung, pfad: offen.datei.pfad })
-      .then((info) => {
-        if (lebt) setTexUndo(info);
-      })
-      .catch(() => {});
-    return () => {
-      lebt = false;
-    };
-  }, [offen?.vault, offen?.datei.kennung, offen?.datei.pfad]);
-
-  useEffect(() => {
-    sessionStorage.setItem(GEMERKT_KEY, JSON.stringify({ auf: [...auf], offen, hier } satisfies Gemerkt));
+    const andere = spalten.findIndex((s) => s.id !== aktiv);
+    const neben = andere < 0 ? undefined : { offen: spalten[andere].offen, links: andere === 0 };
+    sessionStorage.setItem(GEMERKT_KEY, JSON.stringify({ auf: [...auf], offen, hier, neben } satisfies Gemerkt));
     arbeitsort.markiereWiederhergestellt("datei");
     arbeitsort.setzeDatei(offen ? { vault: offen.vault, kennung: offen.datei.kennung, pfad: offen.datei.pfad } : null);
-  }, [auf, offen, hier]);
+  }, [auf, offen, hier, spalten, aktiv]);
+
+  // `MdDatei` reports itself on mounting; with two columns the active one counts.
+  const offenesMd =
+    !aufraeumen && offen?.datei.da && endung(offen.datei.pfad) === "md" && !alsLektion(offen) ? offen.datei.kennung : null;
+  useEffect(() => meldeOffeneDatei(offenesMd), [offenesMd, geteilt]);
 
   useEffect(() => {
     if (!offen || endung(offen.datei.pfad) === "pdf") return;
@@ -479,9 +517,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const gleicheOffeneDatei = useCallback((neuBaeume: Record<string, Baum>, nurVault?: string) => {
     // Refresh the open file's metadata (e.g. cortex after accepting "Neu", 0.7, Z4-A)
     // and clear deleted files instead of keeping a stale editor open (#1807).
-    setOffen((o) => {
-      if (!o || (nurVault && o.vault !== nurVault)) return o;
+    aendereOffene((o, istAktiv) => {
+      if (nurVault && o.vault !== nurVault) return o;
       const frisch = neuBaeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
+      if (!frisch?.da && !istAktiv) return null;
       if (!frisch || !frisch.da) {
         const warStartRestore = ausArbeitsortRef.current && startRestoreRef.current;
         ausArbeitsortRef.current = false;
@@ -490,11 +529,13 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         if (warStartRestore) arbeitsort.rueckfallAufHeute();
         return null;
       }
-      ausArbeitsortRef.current = false;
-      startRestoreRef.current = false;
+      if (istAktiv) {
+        ausArbeitsortRef.current = false;
+        startRestoreRef.current = false;
+      }
       return gleichJson(frisch, o.datei) ? o : { vault: o.vault, datei: frisch };
     });
-  }, []);
+  }, [aendereOffene]);
 
   const laden = useCallback(
     async (still = false): Promise<Record<string, Baum> | null> => {
@@ -665,6 +706,14 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     if (!datei.da) return;
     // The log is a record, not a condition for reading: a failed entry must not keep the file shut.
     api.geoeffnet(vault, datei.kennung).catch(() => {});
+  }
+
+  /** „Nebeneinander öffnen“: into the free or the other column; the file open alone gets a free one beside it. */
+  function oeffneDaneben(vault: string, d: Datei) {
+    const wechsle = offen !== null && (geteilt || !gleicheDatei(offen, vault, d.kennung));
+    if (wechsle) zurAnderenSpalte();
+    oeffne(vault, d);
+    if (!wechsle && !geteilt) zurAnderenSpalte();
   }
 
   /** Downloads one pending file from Google Drive (Google Docs as PDF), reloads the tree and opens it. */
@@ -870,7 +919,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     if (!nach || nach === d.pfad) return;
     void tue(async () => {
       await api.verschieben(vault, d.kennung, nach);
-      setOffen((o) => (o?.vault === vault && o.datei.kennung === d.kennung ? { vault, datei: { ...o.datei, pfad: nach } } : o));
+      aendereOffene((o) => (gleicheDatei(o, vault, d.kennung) ? { vault, datei: { ...o.datei, pfad: nach } } : o));
     });
   }
 
@@ -880,7 +929,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       if (!datei || (datei.art === art && datei.cortex === cortex)) return alt;
       return { ...alt, dateien: alt.dateien.map((x) => (x.kennung === kennung ? { ...x, art, cortex } : x)) };
     });
-    setOffen((o) => (o?.vault === vault && o.datei.kennung === kennung ? { vault, datei: { ...o.datei, art, cortex } } : o));
+    aendereOffene((o) => (gleicheDatei(o, vault, kennung) ? { vault, datei: { ...o.datei, art, cortex } } : o));
   }
 
   /** Updates the kind of an already filed file optimistically and rolls back on backend error. */
@@ -1112,7 +1161,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
 
   function dateiZeile(vault: string, d: Datei) {
     const name = nameVon(d.pfad);
-    const gewaehlt = offen?.vault === vault && offen.datei.kennung === d.kennung;
+    const gewaehlt = gleicheDatei(offen, vault, d.kennung);
     if (umbenannt === d.kennung) {
       return (
         <li key={d.kennung}>
@@ -1329,6 +1378,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         <button type="button" role="menuitem" onClick={tu(() => oeffne(vault, d))}>
           <SymbolBild name="oeffnen" /> {t("Öffnen", "Open")}
         </button>
+        <button type="button" role="menuitem" onClick={tu(() => oeffneDaneben(vault, d))}>
+          <SplitZeichen groesse={16} /> {t("Nebeneinander öffnen", "Open side by side")}
+        </button>
         <button
           type="button"
           role="menuitem"
@@ -1400,25 +1452,31 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     );
   }
 
-  function rechts() {
-    if (aufraeumen) {
-      const vName = vaults?.find((v) => v.id === aufraeumen.vault)?.name ?? "";
-      return (
-        <AufraeumAnsicht
-          key={`${aufraeumen.vault}\0${aufraeumen.pfad}`}
-          vault={aufraeumen.vault}
-          vaultName={vName}
-          ordner={aufraeumen.pfad}
-          undo={letzterSortierLauf?.vault === aufraeumen.vault ? letzterSortierLauf : null}
-          onUndoChange={setLetzterSortierLauf}
-          onGeaendert={() => void aktualisiereVault(aufraeumen.vault)}
-          onSchliessen={() => setAufraeumen(null)}
-        />
-      );
-    }
+  function alsLektion(o: Offen) {
+    return o.datei.art === "lektion" && !lektionAlsMd.has(`${o.vault}:${o.datei.kennung}`);
+  }
+
+  function aufraeumAnsicht(o: Ort) {
+    return (
+      <AufraeumAnsicht
+        key={schluessel(o)}
+        vault={o.vault}
+        vaultName={vaults?.find((v) => v.id === o.vault)?.name ?? ""}
+        ordner={o.pfad}
+        undo={letzterSortierLauf?.vault === o.vault ? letzterSortierLauf : null}
+        onUndoChange={setLetzterSortierLauf}
+        onGeaendert={() => void aktualisiereVault(o.vault)}
+        onSchliessen={() => setAufraeumen(null)}
+      />
+    );
+  }
+
+  function spalteInhalt({ id, offen }: Spalte) {
+    const istAktiv = id === aktiv;
     if (!offen) {
       // L3, empty state: no `.tex` in any vault yet, and the way to the first project.
       const ohneTex =
+        !geteilt &&
         vaults?.length &&
         vaults.every((v) => baeume[v.id]) &&
         !vaults.some((v) => baeume[v.id].dateien.some((d) => endung(d.pfad) === "tex"));
@@ -1470,7 +1528,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                   : t("Jetzt laden", "Download now")}
             </button>
           </p>
-          {ladeFehler && (
+          {istAktiv && ladeFehler && (
             <div className="explorer-abgleich-fehler" role="status">
               <p className="explorer-abgleich-grund">{ladeFehler.grund}</p>
               {(ladeFehler.schritt || ladeFehler.einstellungen) && (
@@ -1571,7 +1629,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           cortex={datei.cortex ?? undefined}
           onFehler={setAnzeigeFehler}
           kopf={kopf}
-          arbeitsortMerken
+          arbeitsortMerken={istAktiv}
         />
       );
     }
@@ -1589,8 +1647,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       );
     }
     if (art === "md") {
-      const schluessel = `${vault}:${datei.kennung}`;
-      if (datei.art === "lektion" && !lektionAlsMd.has(schluessel)) {
+      if (alsLektion(offen)) {
         return (
           <LektionDatei
             key={datei.kennung}
@@ -1598,7 +1655,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             vault={vault}
             datei={datei}
             dateien={baeume[vault]?.dateien ?? []}
-            onFehltKopf={() => setLektionAlsMd((s) => new Set(s).add(schluessel))}
+            onFehltKopf={() => setLektionAlsMd((s) => new Set(s).add(`${vault}:${datei.kennung}`))}
           />
         );
       }
@@ -1646,42 +1703,14 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     const vaultPfad = vaults?.find((v) => v.id === vault)?.pfad;
     if (art === "tex" && vaultPfad) {
       return (
-        <>
-          {texUndo && (
-            <TutorEditLeiste
-              info={texUndo}
-              laeuft={texUndoLaeuft}
-              fehler={texUndoFehler}
-              onRueckgaengig={() => {
-                if (!texUndo || texUndoLaeuft) return;
-                setTexUndoLaeuft(true);
-                setTexUndoFehler(null);
-                void dateiEditApi
-                  .undo(texUndo.token)
-                  .then(() => {
-                    setTexUndo(null);
-                    setTexReload((n) => n + 1);
-                  })
-                  .catch((e) => setTexUndoFehler(String(e)))
-                  .finally(() => setTexUndoLaeuft(false));
-              }}
-              onBehalten={() => {
-                if (!texUndo || texUndoLaeuft) return;
-                const token = texUndo.token;
-                setTexUndo(null);
-                setTexUndoFehler(null);
-                void dateiEditApi.verwerfen(token).catch(() => {});
-              }}
-            />
-          )}
-          <LatexArbeitsflaeche
-            key={`${datei.kennung}:${texReload}`}
-            pfad={`${vaultPfad}/${datei.pfad}`}
-            speichern={(vorher, text) => api.textSchreiben(vault, datei.kennung, vorher, text)}
-            text={{ id: datei.kennung, dateiVault: vault, titel: nameVon(datei.pfad) }}
-            onDateienNeu={() => void latexApi.einlesen(vault).then(() => aktualisiereVault(vault), () => {})}
-          />
-        </>
+        <TexDatei
+          key={datei.kennung}
+          api={api}
+          vault={vault}
+          vaultPfad={vaultPfad}
+          datei={datei}
+          onDateienNeu={() => void latexApi.einlesen(vault).then(() => aktualisiereVault(vault), () => {})}
+        />
       );
     }
     if (istOfficeEndung(art) || istTextEndung(art)) {
@@ -1774,6 +1803,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     });
   }
 
+  // The cleanup view takes the whole side; the two files come back after it.
+  const zweiSpalten = geteilt && !aufraeumen;
+  const splitText = geteilt ? t("Split schließen", "Close split") : t("Nebeneinander", "Side by side");
   const zeile = abgleichText(abgleich, new Date());
 
   // In the dialog of new files while that is open, else above the file: always where he looks (FB2737).
@@ -1859,6 +1891,16 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           >
             {t("Aufräumen", "Clean up")}
           </button>
+          <button
+            type="button"
+            className="baum-knopf"
+            aria-label={splitText}
+            title={splitText}
+            disabled={!vaults?.length || aufraeumen !== null}
+            onClick={() => (geteilt ? schliesseSpalte(offen ? 1 - aktiv : aktiv) : zurAnderenSpalte())}
+          >
+            <SplitZeichen groesse={15} />
+          </button>
         </div>
         {zeile?.fehler && (
           <div className="explorer-abgleich-fehler" role="status" data-testid="abgleich-fehler">
@@ -1892,16 +1934,67 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       </nav>
       <div className="explorer-ziehgriff" aria-label={t("Breite des Baums anpassen", "Adjust tree width")} title={t("Ziehen, Doppelklick: Standardbreite", "Drag, double-click: default width")} {...griff} />
       <div
-        ref={inhaltRef}
-        className="explorer-inhalt"
-        onScroll={(e) => {
-          if (offen && endung(offen.datei.pfad) !== "pdf" && wiederherstellungAktivRef.current !== offen.datei.kennung) {
-            arbeitsort.aktualisiereScroll(e.currentTarget.scrollTop);
-          }
-        }}
+        ref={spaltenRef}
+        className="explorer-spalten"
+        data-geteilt={zweiSpalten ? "" : undefined}
+        data-gestapelt={gestapelt ? "" : undefined}
+        style={{ "--split-rechts": `${splitRechts}%` } as CSSProperties}
       >
-        {!neuOffen && fehlerBox}
-        {rechts()}
+        {(zweiSpalten ? spalten : spalten.filter((s) => s.id === aktiv)).flatMap((s, i) => {
+          const istAktiv = s.id === aktiv;
+          const name = s.offen?.datei.pfad ? nameVon(s.offen.datei.pfad) : t("Leer", "Empty");
+          const spalte = (
+            <section
+              key={s.id}
+              className="explorer-spalte"
+              aria-label={zweiSpalten ? name : t("Datei", "File")}
+              aria-current={zweiSpalten && istAktiv ? "true" : undefined}
+              onPointerDownCapture={() => aktiviere(s.id)}
+              onFocusCapture={() => aktiviere(s.id)}
+            >
+              {zweiSpalten && (
+                <header className="explorer-spalte-kopf">
+                  <span className="explorer-spalte-name" title={name}>
+                    {name}
+                  </span>
+                  {istAktiv && <span className="explorer-spalte-aktiv">{t("aktiv", "active")}</span>}
+                  <button
+                    type="button"
+                    className="explorer-spalte-zu"
+                    aria-label={t(`Spalte schließen: ${name}`, `Close column: ${name}`)}
+                    title={t("Spalte schließen", "Close column")}
+                    onClick={() => schliesseSpalte(s.id)}
+                  >
+                    <Zeichen name="zu" groesse={14} />
+                  </button>
+                </header>
+              )}
+              <div
+                ref={istAktiv ? inhaltRef : undefined}
+                className="explorer-inhalt"
+                onScroll={(e) => {
+                  if (istAktiv && offen && endung(offen.datei.pfad) !== "pdf" && wiederherstellungAktivRef.current !== offen.datei.kennung) {
+                    arbeitsort.aktualisiereScroll(e.currentTarget.scrollTop);
+                  }
+                }}
+              >
+                {istAktiv && !neuOffen && fehlerBox}
+                {aufraeumen ? aufraeumAnsicht(aufraeumen) : spalteInhalt(s)}
+              </div>
+            </section>
+          );
+          if (i === 0) return [spalte];
+          return [
+            <div
+              key="griff"
+              className="explorer-ziehgriff explorer-split-griff"
+              aria-label={t("Breite der Spalten anpassen", "Adjust column width")}
+              title={t("Ziehen, Doppelklick: gleich breit", "Drag, double-click: equal width")}
+              {...splitGriff}
+            />,
+            spalte,
+          ];
+        })}
       </div>
       {neuOffen && (
         <section
@@ -1985,6 +2078,16 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         />
       )}
     </div>
+  );
+}
+
+/** Two columns side by side, drawn like `Zeichen`. */
+function SplitZeichen({ groesse }: { groesse: number }) {
+  return (
+    <svg className="zeichen" viewBox="0 0 20 20" width={groesse} height={groesse} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <rect x="3" y="4" width="14" height="12" rx="1.5" />
+      <path d="M10 4v12" />
+    </svg>
   );
 }
 

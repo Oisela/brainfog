@@ -11,6 +11,7 @@ import type { Vorschlag } from "../../../typen/Vorschlag";
 import type { Baum, ExplorerApi } from "./api";
 import type { Sortierplan } from "./sortieren/api";
 import { Explorer, EXPLORER_SUCH_DEBOUNCE_MS, endung } from "./Explorer";
+import { sendeDateiEditEreignis } from "./dateiEdit";
 import { offeneDatei } from "../tutor/frei/api";
 import { lektionFenster } from "../brett/lektion";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
@@ -2498,6 +2499,167 @@ describe("Explorer", () => {
     await act(async () => feld.form!.requestSubmit());
     expect(a.verschieben).not.toHaveBeenCalled();
     expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("Leerzeichen oder Punkt");
+  });
+
+  describe("split view (EXP-SPLIT)", () => {
+    const spalten = () => [...wurzel.querySelectorAll<HTMLElement>(".explorer-spalte")];
+    const namen = () => spalten().map((s) => s.querySelector(".explorer-spalte-name")?.textContent);
+    const aktiv = () => spalten().findIndex((s) => s.getAttribute("aria-current") === "true");
+    const beruehre = (el: Element) => act(async () => void el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+    const eintrag = (m: HTMLElement, text: string) => [...m.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
+
+    /** Blatt 5.pdf on the left, alt.md on the right and active. */
+    async function geteilt(a = api({ "id-T3/alt.md": "Inhalt\n" })) {
+      await render(a);
+      await klick(knopf("T3"));
+      await klick(knopf("Blatt 5.pdf"));
+      await klick(eintrag(await rechtsklick("alt.md"), "Nebeneinander öffnen"));
+      return a;
+    }
+
+    it("opens and closes the split from the button in the head, the open file stays", async () => {
+      await render(api());
+      await klick(knopf("T3"));
+      await klick(knopf("Blatt 5.pdf"));
+      expect(wurzel.querySelector(".explorer-spalte-kopf")).toBeNull();
+      const pdf = wurzel.querySelector("[data-testid=pdf]");
+      expect(knopf("Nebeneinander").title).toBe("Nebeneinander");
+      await klick(knopf("Nebeneinander"));
+      expect(namen()).toEqual(["Blatt 5.pdf", "Leer"]);
+      expect(aktiv()).toBe(1);
+      // The empty column is closed; the PDF is never loaded again.
+      await klick(knopf("Split schließen"));
+      expect(spalten()).toHaveLength(1);
+      expect(wurzel.querySelector(".explorer-spalte-kopf")).toBeNull();
+      expect(wurzel.querySelector("[data-testid=pdf]")).toBe(pdf);
+    });
+
+    it("opens a file beside the open one from its right-click menu", async () => {
+      await geteilt();
+      await editor();
+      expect(namen()).toEqual(["Blatt 5.pdf", "alt.md"]);
+      expect(spalten()[0].querySelector("[data-testid=pdf]")).not.toBeNull();
+      expect(spalten()[1].querySelector(".explorer-md")).not.toBeNull();
+      expect(aktiv()).toBe(1);
+    });
+
+    it("leaves a free column beside when nothing or the same file is open", async () => {
+      await render(api());
+      await klick(knopf("T3"));
+      await klick(eintrag(await rechtsklick("Blatt 5.pdf"), "Nebeneinander öffnen"));
+      expect(namen()).toEqual(["Blatt 5.pdf", "Leer"]);
+      expect(aktiv()).toBe(1);
+    });
+
+    it("opens a file from the tree in the active column; pointer or focus in a column makes it active", async () => {
+      const a = api();
+      const b = await a.baum("a");
+      b.dateien = [...b.dateien, datei("T3/zwei.pdf"), datei("T3/drei.pdf")];
+      await geteilt(a);
+      await beruehre(spalten()[0].querySelector("[data-testid=pdf]")!);
+      expect(aktiv()).toBe(0);
+      expect(spalten()[0].textContent).toContain("aktiv");
+      expect(spalten()[1].querySelector(".explorer-spalte-kopf")!.textContent).not.toContain("aktiv");
+      await klick(knopf("zwei.pdf"));
+      expect(namen()).toEqual(["zwei.pdf", "alt.md"]);
+      await act(async () => void spalten()[1].querySelector("button")!.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+      expect(aktiv()).toBe(1);
+      await klick(knopf("drei.pdf"));
+      expect(namen()).toEqual(["zwei.pdf", "drei.pdf"]);
+    });
+
+    it("never shows one file twice: opening it again makes its column active", async () => {
+      await geteilt();
+      await klick(knopf("Blatt 5.pdf"));
+      expect(namen()).toEqual(["Blatt 5.pdf", "alt.md"]);
+      expect(aktiv()).toBe(0);
+    });
+
+    it("closes either column with its own button and keeps the other file open and reported to the tutor", async () => {
+      await geteilt();
+      const text = await editor();
+      await beruehre(knopf("Spalte schließen: Blatt 5.pdf"));
+      await klick(knopf("Spalte schließen: Blatt 5.pdf"));
+      expect(spalten()).toHaveLength(1);
+      expect(wurzel.querySelector("[data-testid=pdf]")).toBeNull();
+      // The same editor, not a fresh one: nothing typed is lost.
+      expect(wurzel.querySelector(".cm-editor")).toBe(text);
+      expect(offeneDatei()).toBe("id-T3/alt.md");
+      // And it can be split again, with the kept file on the left.
+      await klick(eintrag(await rechtsklick("Blatt 5.pdf"), "Nebeneinander öffnen"));
+      expect(namen()).toEqual(["alt.md", "Blatt 5.pdf"]);
+    });
+
+    it("reports the Markdown file of the active column to the tutor", async () => {
+      await geteilt();
+      expect(offeneDatei()).toBe("id-T3/alt.md");
+      await beruehre(spalten()[0]);
+      expect(offeneDatei()).toBeNull();
+      await beruehre(spalten()[1]);
+      expect(offeneDatei()).toBe("id-T3/alt.md");
+    });
+
+    it("keeps both files and the active side over a change of page", async () => {
+      const a = await geteilt();
+      await beruehre(spalten()[0]);
+      act(() => root.unmount());
+      root = createRoot(wurzel);
+      await act(async () => root.render(<Explorer api={a} />));
+      expect(namen()).toEqual(["Blatt 5.pdf", "alt.md"]);
+      expect(aktiv()).toBe(0);
+    });
+
+    it("keeps a rename and a deletion of the file in the other column up to date", async () => {
+      const a = await geteilt();
+      await beruehre(spalten()[0]);
+      await klick(eintrag(await rechtsklick("alt.md"), "Umbenennen"));
+      await tippeName("neu.md");
+      expect(namen()).toEqual(["Blatt 5.pdf", "neu.md"]);
+      const b = await a.baum("a");
+      b.dateien = b.dateien.filter((d) => d.pfad !== "T3/neu.md");
+      await act(async () => void window.dispatchEvent(new Event("lern:dateien-geaendert")));
+      expect(namen()).toEqual(["Blatt 5.pdf", "Leer"]);
+      expect(wurzel.querySelector("[data-testid=pdf]")).not.toBeNull();
+    });
+
+    it("moves the divider with the keys and remembers it on this device", async () => {
+      await geteilt();
+      const griff = wurzel.querySelector("[aria-label='Breite der Spalten anpassen']") as HTMLElement;
+      const anteil = () => (wurzel.querySelector(".explorer-spalten") as HTMLElement).style.getPropertyValue("--split-rechts");
+      expect(anteil()).toBe("50%");
+      await act(async () => griff.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
+      expect(anteil()).toBe("55%");
+      expect(localStorage.getItem("lern.explorerSplit")).toBe("55");
+      await act(async () => griff.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+      expect(anteil()).toBe("50%");
+    });
+
+    it("reloads a .tex file the tutor changed in the column that is not active, with its undo bar", async () => {
+      const a = api();
+      const b = await a.baum("a");
+      b.dateien = [...b.dateien, datei("T3/main.tex")];
+      await render(a);
+      await klick(knopf("T3"));
+      await klick(knopf("main.tex"));
+      await klick(eintrag(await rechtsklick("Blatt 5.pdf"), "Nebeneinander öffnen"));
+      await warte(10);
+      const vorher = latex.latexApi.laden.mock.calls.length;
+      await act(async () =>
+        sendeDateiEditEreignis({
+          art: "bearbeitet",
+          token: "t1",
+          pfad: "T3/main.tex",
+          datei_vault: "a",
+          kennung: "id-T3/main.tex",
+          zusammenfassung: "Titel ergänzt",
+          zeit: "2026-12-20T10:00:00",
+        } as Parameters<typeof sendeDateiEditEreignis>[0]),
+      );
+      await warte(10);
+      expect(latex.latexApi.laden.mock.calls.length).toBeGreaterThan(vorher);
+      expect(spalten()[0].querySelector(".tutor-edit-leiste")?.textContent).toContain("Titel ergänzt");
+      expect(spalten()[1].querySelector(".tutor-edit-leiste")).toBeNull();
+    });
   });
 });
 
