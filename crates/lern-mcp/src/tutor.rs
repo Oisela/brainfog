@@ -1413,8 +1413,10 @@ impl TutorKasten {
                         ))
                     }
                 };
-                self.w
-                    .datei_bearbeiten(&ziel, &aktion, s("zusammenfassung"))
+                // Like the rest of [`Klasse::Stunde`]: the switch of the bridge does not count here.
+                let mut w = self.w.clone();
+                w.klick = true;
+                w.datei_bearbeiten(&ziel, &aktion, s("zusammenfassung"))
             }
             "datei_oeffnen" => {
                 let mut ziel = lern_core::datei_edit::Ziel {

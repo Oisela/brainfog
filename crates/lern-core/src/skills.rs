@@ -1415,7 +1415,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 61);
+        assert_eq!(waehle(&["frei"])[0].version, 62);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));

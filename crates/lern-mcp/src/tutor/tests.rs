@@ -204,6 +204,50 @@ fn the_free_tutor_sees_the_own_files_but_nothing_of_a_locked_folder() {
     assert_eq!(parse(&gelesen.text)["text"], "Aufgabe 1");
 }
 
+/// #2592: from the tutor view or the whiteboard, no file is open in the Explorer.
+#[test]
+fn the_tutor_writes_own_files_on_request_without_an_open_file() {
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    let rel = "Schreibkurs/UE/05 300 Wörter/Haus uebung.md";
+    schreibe(drive.path(), rel, "Alt.\n");
+    let id = lern_core::dateien::einrichten(w.vault(), drive.path())
+        .unwrap()
+        .id;
+    lern_core::dateien::einlesen(w.vault(), id).unwrap();
+    let mut k = kasten(&w, FREI);
+
+    let e = rufe(
+        &mut k,
+        "datei_bearbeiten",
+        json!({"pfad": rel, "aktion": "einfuegen", "inhalt": "Neu.\n"}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let datei = drive.path().join(rel);
+    assert_eq!(std::fs::read_to_string(&datei).unwrap(), "Alt.\nNeu.\n");
+
+    let neu = "Schreibkurs/UE/05 300 Wörter/Entwurf.md";
+    let e = rufe(
+        &mut k,
+        "datei_bearbeiten",
+        json!({"pfad": neu, "aktion": "volltext", "inhalt": "Entwurf"}),
+    );
+    let antwort = parse(&e.text);
+    assert_eq!(antwort["neu_angelegt"], true);
+    assert!(drive.path().join(neu).is_file());
+    assert!(!w.vault().root().join("Schreibkurs").exists());
+    lern_core::datei_edit::undo(w.vault(), antwort["undo_token"].as_str().unwrap()).unwrap();
+    assert!(!drive.path().join(neu).exists());
+
+    let e = rufe(
+        &mut k,
+        "datei_bearbeiten",
+        json!({"datei": "Schreibkurs/abgabe.docx", "aktion": "volltext", "inhalt": "x"}),
+    );
+    assert!(e.fehler && e.text.contains("datei_lesen"), "{}", e.text);
+}
+
 #[test]
 fn an_exam_kept_back_is_out_of_reach_by_id_path_and_search() {
     let (d, w) = beispiel();

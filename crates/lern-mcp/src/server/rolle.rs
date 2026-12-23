@@ -22,9 +22,10 @@ use crate::tutor::{Runde, TutorKasten, MAX_ANMERKUNGEN, MAX_VORHABEN};
 use crate::werkzeuge::Werkzeuge;
 
 const ANLEITUNG: &str = "Werkzeuge des Tutors der Lernplattform, mit denselben Grenzen wie in der \
-App: Lösungen erst nach dem eigenen Versuch, Zurückgehaltenes bleibt verdeckt. Inhalte des Vaults \
-schreibt diese Rolle nicht; Vorschläge und Entwürfe landen im Eingang, wo der Lernende entscheidet. \
-Was zur laufenden Stunde gehört (Brett, Belege, Stand am Blatt, Sitzung), schreibt sie sofort.";
+App: Lösungen erst nach dem eigenen Versuch, Zurückgehaltenes bleibt verdeckt. Lerninhalte des Vaults \
+schreibt diese Rolle nicht selbst; Vorschläge und Entwürfe landen im Eingang, wo der Lernende entscheidet. \
+Was zur laufenden Stunde gehört (Brett, Belege, Stand am Blatt, Sitzung), schreibt sie sofort. \
+Textdateien des Lernenden (`.md`, `.tex`, `.txt`, `.bib`) bearbeitet oder erstellt sie mit `datei_bearbeiten`, nur auf seine ausdrückliche Bitte.";
 
 type Antwort<'a> = Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>>;
 

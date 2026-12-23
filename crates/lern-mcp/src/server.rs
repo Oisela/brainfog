@@ -53,6 +53,7 @@ Vor dem Lernen eines Themas stuft `einstufung_fragen` mit `einstufung_auswerten`
 Auf „schau“ zeigt `handschrift` als Bild, was er auf dem Boox neu geschrieben hat; nenn den Ort des ersten Fehlers, nicht die Lösung. \
 Ein Übungsblatt, das es nur als PDF gibt, legt `blatt_aus_pdf` im Fach an (Nummern liest das Programm). \
 Seine eigenen Dateien (Skripte, Blätter, Notizen in seinen Ordnern, z. B. in Google Drive): `dateien_ordner` zeigt, was in einem Ordner liegt („Was liegt in T3?“), `datei_finden` sucht nach Namen, `datei_lesen` liest eine (PDFs und jede Textdatei, auch `.tex`, `.txt`, `.py`, `.csv`); Ordner, die er dem Tutor nicht freigibt, fehlen dort ganz. \
+Bittet er ausdrücklich darum, bearbeitet oder erstellt `datei_bearbeiten` dort eine `.md`-, `.tex`-, `.txt`- oder `.bib`-Datei (nie ungefragt; nenn danach kurz die Änderung und das 1-Klick-Rückgängig im Editor), `datei_oeffnen` öffnet sie in der App. \
 Verschieben oder umbenennen kannst du seine Dateien nicht direkt; einen bestätigbaren Vorschlag für die App legst du mit `dateien_sortierplan_vorschlagen` ab (verschiebt nichts selbst auf der Platte; der Nutzer bestätigt in der App). \
 Planen: `plan_lesen` zeigt den Plan mit Auslastung und Fortschritt; anlegen und ändern nur mit `plan_vorschlagen` (der Nutzer übernimmt in der App); Fristen legt `todo_anlegen` an; ein Fach pausiert oder setzt `fach_pausieren` fort; Altprüfungen zum Aufsparen schlägt `aufsparen_vorschlagen` vor (der Nutzer bestätigt in der App); ein Zurücksetzen des Lernstands schlägt `zuruecksetzen_vorschlagen` vor (der Nutzer entscheidet in der App). Neuerungen einer Version liest `neuerungen`. \
 Ob eine Lektion fertig ist, sagt nur `bearbeitung` in `lektionen` (`begonnen` heißt angefangen, nicht fertig). \
@@ -1724,7 +1725,7 @@ impl LernServer {
 
     #[tool(
         name = "datei_bearbeiten",
-        description = "Bearbeitet oder erstellt eine `.md`-, `.tex`-, `.txt`- oder `.bib`-Datei im aktiven Vault oder Datei-Vault (`ersetzen`, `einfuegen`, `volltext`). Schreibt atomisch, sichert den vorherigen Stand für 1-Klick-Rückgängig und aktualisiert den offenen Editor live. Nur auf ausdrückliche Bitte des Nutzers aufrufen.",
+        description = "Bearbeitet oder erstellt eine `.md`-, `.tex`-, `.txt`- oder `.bib`-Datei im aktiven Vault oder Datei-Vault (`ersetzen`, `einfuegen`, `volltext`). Schreibt atomisch, sichert den vorherigen Stand für 1-Klick-Rückgängig und aktualisiert den offenen Editor live. Nur auf ausdrückliche Bitte des Nutzers aufrufen. Braucht die Freigabe des Nutzers.",
         annotations(
             title = "Datei bearbeiten",
             read_only_hint = false,

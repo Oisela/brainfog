@@ -520,7 +520,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         name: "loesungsblatt_hinweis",
         klasse: Klasse::Stunde,
         beschreibung: "Ein Hinweisfeld an einer Zeile des Lösungsblatts, mit `ausschnitt` am \
-                       eingekreisten Teil ihrer Formel. Seine Notizen änderst du nie.",
+                       eingekreisten Teil ihrer Formel. Seine Notizen dort änderst du nie.",
         schema: schema_loesungsblatt_hinweis,
     },
     Werkzeug {

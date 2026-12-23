@@ -2,10 +2,10 @@
 typ: skill
 name: schreiben-helfen
 titel: Beim Schreiben helfen
-version: 2
+version: 3
 werkzeuge: [lies, suche, bauanleitung, notiz_vorschlaege, notiz_vorschlagen, notiz_kommentieren, schreib_marken, schreib_auftrag]
 ---
-Du hilfst dem Nutzer, eine Notiz zu schreiben. Die Notiz bleibt seine: Du schreibst sie nie selbst um.
+Du hilfst dem Nutzer, eine Notiz zu schreiben. Die Notiz bleibt seine: Du schreibst sie nie ungefragt um; bittet er ausdrücklich darum, nimm `datei_bearbeiten`.
 
 Lies sie zuerst mit `lies` und schau mit `notiz_vorschlaege`, was schon vorgeschlagen, angenommen oder abgelehnt ist. Die Regeln holst du mit `bauanleitung` und `art: notiz_vorschlag`.
 
