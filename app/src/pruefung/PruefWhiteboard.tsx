@@ -11,6 +11,7 @@ import {
   type BlattAnsicht,
   type SchreibModus,
 } from "./PruefKopfLeiste";
+import { ladeAktiveProbe, leereAktiveProbe } from "./api";
 import "./pruefung.css";
 
 export interface PruefWhiteboardProps {
@@ -23,6 +24,7 @@ export interface PruefWhiteboardProps {
   hilfsmittel: string[];
   initialZeitAktiv?: boolean;
   initialDauerMin?: number;
+  initialPausiert?: boolean;
   initialSchreibModus?: SchreibModus;
   zwischenKorrektur?: boolean;
   /** True when backed by a real vault probe ID (calls Tauri pause/resume/hand-in). */
@@ -49,6 +51,7 @@ export function PruefWhiteboard({
   hilfsmittel,
   initialZeitAktiv = true,
   initialDauerMin = 90,
+  initialPausiert = false,
   initialSchreibModus = "app",
   zwischenKorrektur = false,
   hatBackendProbe = false,
@@ -58,7 +61,7 @@ export function PruefWhiteboard({
   const [ansicht, setAnsicht] = useState<BlattAnsicht>("seiten");
   const [schreibModus, setSchreibModus] = useState<SchreibModus>(initialSchreibModus);
   const [hilfsmittelOffen, setHilfsmittelOffen] = useState(false);
-  const [pausiert, setPausiert] = useState(false);
+  const [pausiert, setPausiert] = useState(initialPausiert);
   const [abgegeben, setAbgegeben] = useState(false);
   const [abgabeBestaetigen, setAbgabeBestaetigen] = useState(false);
   const [bearbeitetAnzahl, setBearbeitetAnzahl] = useState(0);
@@ -104,6 +107,7 @@ export function PruefWhiteboard({
     if (hatBackendProbe) {
       try {
         await probeAbgeben(probeId);
+        leereAktiveProbe();
       } catch (e) {
         if (lebtRef.current) setStatusFehler(String(e));
       }
@@ -126,7 +130,7 @@ export function PruefWhiteboard({
     setPausiert(jetztPausiert);
     if (!hatBackendProbe || abgegeben) return;
     const aktion = jetztPausiert ? probePausieren(probeId) : probeWeiter(probeId);
-    void aktion.catch(() => {});
+    void aktion.then(() => ladeAktiveProbe()).catch(() => {});
   }
 
   const bilanzAufgaben: BilanzAufgabe[] = useMemo(
@@ -148,7 +152,7 @@ export function PruefWhiteboard({
         aufgabenAnzahl={teile.length}
         initialZeitAktiv={initialZeitAktiv}
         initialDauerMin={initialDauerMin}
-        initialLaeuft={true}
+        initialLaeuft={!initialPausiert}
         ansicht={ansicht}
         onAnsichtChange={setAnsicht}
         schreibModus={schreibModus}

@@ -9,10 +9,21 @@ import { PruefbilanzKachel } from "./PruefbilanzKachel";
 import { PruefKopfLeiste } from "./PruefKopfLeiste";
 import { PruefWhiteboard } from "./PruefWhiteboard";
 
+import {
+  abgebenAktiveProbe,
+  aktuelleAktiveProbe,
+  fortsetzenAktiveProbe,
+  leereAktiveProbe,
+  setzeAktiveProbe,
+  type AktiveSchriftlicheProbe,
+} from "./api";
+
 const mockState = vi.hoisted(() => ({
   isTauri: false,
   probeAbgeben: vi.fn(async (): Promise<void> => {}),
   probeStartenOptionen: vi.fn(async () => "probe_backend_99"),
+  probeAufgaben: vi.fn(async (): Promise<Teilaufgabe[]> => []),
+  faecherUebersicht: vi.fn(async () => ({ faecher: [] as { id: string; titel: string }[] })),
   muendlichStandLaden: vi.fn(async () => []),
 }));
 
@@ -29,6 +40,8 @@ vi.mock("../api", async (importOriginal) => {
   return {
     ...orig,
     probeAbgeben: (...args: unknown[]) => mockState.probeAbgeben(...(args as [])),
+    probeAufgaben: (...args: unknown[]) => mockState.probeAufgaben(...(args as [])),
+    faecherUebersicht: (...args: unknown[]) => mockState.faecherUebersicht(...(args as [])),
   };
 });
 
@@ -38,6 +51,7 @@ vi.mock("./api", async (importOriginal) => {
     ...orig,
     probeEntwurfLaden: vi.fn(async () => null),
     probeEntwurfSpeichern: vi.fn(async () => undefined),
+    probeAktiveSchriftliche: vi.fn(async () => null),
     probeStartenOptionen: (...args: unknown[]) => mockState.probeStartenOptionen(...(args as [])),
     muendlichStandLaden: (...args: unknown[]) => mockState.muendlichStandLaden(...(args as [])),
   };
@@ -58,8 +72,13 @@ beforeEach(() => {
   mockState.probeAbgeben.mockResolvedValue(undefined);
   mockState.probeStartenOptionen.mockReset();
   mockState.probeStartenOptionen.mockResolvedValue("probe_backend_99");
+  mockState.probeAufgaben.mockReset();
+  mockState.probeAufgaben.mockResolvedValue([]);
+  mockState.faecherUebersicht.mockReset();
+  mockState.faecherUebersicht.mockResolvedValue({ faecher: [] });
   mockState.muendlichStandLaden.mockReset();
   mockState.muendlichStandLaden.mockResolvedValue([]);
+  leereAktiveProbe();
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -73,6 +92,7 @@ afterEach(async () => {
   });
   host.remove();
   lektionFenster.leere();
+  leereAktiveProbe();
 });
 
 describe("WF3 Prüfungs-Whiteboard, Timer & ProbeStartDialog", () => {
@@ -360,5 +380,108 @@ describe("WF3 Prüfungs-Whiteboard, Timer & ProbeStartDialog", () => {
       zwischen_korrektur: false,
       brett_id: null,
     });
+  });
+
+  it("resolves raw ULID subject IDs to readable names and never shows ULIDs in dialog or header (#2759)", async () => {
+    mockState.isTauri = true;
+    mockState.faecherUebersicht.mockResolvedValue({
+      faecher: [{ id: "01M61H2CE45YKR6N0PCTWSMM3C", titel: "Testfach Mechanik" }],
+    });
+
+    await act(async () => {
+      root.render(<ProbeStartDialog />);
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(PROBE_START_EVENT, {
+          detail: {
+            cortex: "01M61H2CE45YKR6N0PCTWSMM3C",
+            aufgaben: AUFGABEN,
+          },
+        }),
+      );
+    });
+
+    const dialog = document.querySelector('[data-testid="probe-start-dialog"]');
+    expect(dialog?.textContent).toContain("Testfach Mechanik");
+    expect(dialog?.textContent).not.toContain("01M61H2CE45YKR6N0PCTWSMM3C");
+
+    const losBtn = document.querySelector('[data-testid="probe-start-los"]') as HTMLButtonElement;
+    await act(async () => {
+      losBtn.click();
+    });
+
+    const wb = document.querySelector('[data-testid="pruef-whiteboard"]');
+    expect(wb?.textContent).toContain("Probeprüfung · Testfach Mechanik");
+    expect(wb?.textContent).not.toContain("01M61H2CE45YKR6N0PCTWSMM3C");
+  });
+
+  it("prevents starting written exam with 3 empty dummy tasks when no tasks or pruefungId are given (#2759)", async () => {
+    await act(async () => {
+      root.render(
+        <ProbeStartDialog
+          initialOffen={true}
+          initialDetail={{ cortex: "01M61H2CE45YKR6N0PCTWSMM3C" }}
+        />,
+      );
+    });
+
+    const dialog = document.querySelector('[data-testid="probe-start-dialog"]');
+    // Even without Tauri lookup, raw ULID is never displayed.
+    expect(dialog?.textContent).not.toContain("01M61H2CE45YKR6N0PCTWSMM3C");
+    expect(dialog?.textContent).toContain("Allgemein");
+
+    // Clear hint shown and Start button disabled for written exam without tasks.
+    expect(document.querySelector('[data-testid="probe-keine-aufgaben"]')).not.toBeNull();
+    const losBtn = document.querySelector('[data-testid="probe-start-los"]') as HTMLButtonElement;
+    expect(losBtn.disabled).toBe(true);
+
+    await act(async () => {
+      losBtn.click();
+    });
+    expect(document.querySelector('[data-testid="pruef-whiteboard"]')).toBeNull();
+  });
+
+  it("resumes an active written exam via fortsetzenAktiveProbe and clears state on hand-in (#2768)", async () => {
+    const aktiv: AktiveSchriftlicheProbe = {
+      probe_id: "01ACTIVEPROBE0000000000001",
+      pruefung_id: "01PRUEFUNG0000000000000001",
+      titel: "Klausur WS25",
+      fach_id: "01M61H2CE45YKR6N0PCTWSMM3C",
+      fach_name: "Testfach Mechanik",
+      hilfsmittel: ["Formelsammlung"],
+      aufgespart: true,
+      pausiert: true,
+      zeit_aktiv: true,
+      dauer_min: 45,
+      schreib_modus: "app",
+      zwischen_korrektur: false,
+      teile: AUFGABEN,
+    };
+
+    await act(async () => {
+      root.render(<ProbeStartDialog />);
+    });
+
+    setzeAktiveProbe(aktiv);
+    expect(aktuelleAktiveProbe()?.probe_id).toBe("01ACTIVEPROBE0000000000001");
+
+    await act(async () => {
+      fortsetzenAktiveProbe(aktiv);
+    });
+
+    const wb = document.querySelector('[data-testid="pruef-whiteboard"]');
+    expect(wb).not.toBeNull();
+    expect(wb?.textContent).toContain("Probeprüfung · Testfach Mechanik");
+    expect(wb?.textContent).not.toContain("01M61H2CE45YKR6N0PCTWSMM3C");
+    expect(document.querySelector('[data-testid="pruef-pause-banner"]')).not.toBeNull();
+
+    // Handing in via abgebenAktiveProbe calls backend probeAbgeben and clears the store.
+    await act(async () => {
+      await abgebenAktiveProbe(aktiv);
+    });
+    expect(mockState.probeAbgeben).toHaveBeenCalledWith("01ACTIVEPROBE0000000000001");
+    expect(aktuelleAktiveProbe()).toBeNull();
   });
 });

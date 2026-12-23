@@ -1871,3 +1871,30 @@
   background: var(--accent);
   color: var(--on-accent);
 }
+
+/* Active written mock exam mute banner: never clips or truncates in narrow sidebars (#2768). */
+.hans-pruefung-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--due);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--due) 8%, var(--sheet));
+  color: var(--ink);
+  min-width: 0;
+}
+
+.hans-pruefung-banner-text {
+  margin: 0;
+  font-size: var(--t-s);
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.hans-pruefung-banner-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}

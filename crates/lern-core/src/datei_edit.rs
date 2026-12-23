@@ -342,48 +342,95 @@ fn pruefe_datei_vault_freigabe(vault: &Vault, dv_id: Id, rel_pfad: &str) -> Resu
     Ok(())
 }
 
+fn loese_datei_vault_pfad(
+    vault: &Vault,
+    dv_id: Id,
+    dv_pfad: PathBuf,
+    rel: &str,
+) -> Result<AufgeloestesZiel> {
+    let (abs_pfad, rel_pfad) = pruefe_zielpfad(&dv_pfad, rel)?;
+    pruefe_datei_vault_freigabe(vault, dv_id, &rel_pfad)?;
+    let kennung = crate::dateien::dateien(vault, dv_id)
+        .ok()
+        .and_then(|liste| {
+            liste
+                .into_iter()
+                .find(|d| d.pfad == rel_pfad)
+                .map(|d| d.kennung.to_string())
+        });
+    Ok(AufgeloestesZiel {
+        wurzel: dv_pfad,
+        rel_pfad,
+        abs_pfad,
+        datei_vault: Some(dv_id.to_string()),
+        kennung,
+    })
+}
+
+fn sieht_wie_textdatei_pfad_aus(s: &str) -> bool {
+    Path::new(s)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .is_some_and(|e| ERLAUBTE_ENDUNGEN.contains(&e.as_str()))
+}
+
 fn loese_ziel_auf(vault: &Vault, ziel: &Ziel) -> Result<AufgeloestesZiel> {
+    let mut pfad_fallback: Option<&str> = None;
     if let Some(kennung_raw) = ziel
         .kennung
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let id: Id = kennung_raw.parse().map_err(|_| {
-            abgelehnt(
-                "Ungültige Datei-Kennung (`kennung` aus `dateien_ordner` oder `datei_finden`).",
-            )
-        })?;
-        let lokale = crate::dateien::vaults(vault)?;
-        for dv in lokale {
-            let Some(dv_pfad) = dv.pfad else { continue };
-            if let Some(gewuenscht) = ziel
-                .datei_vault
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                if dv.id.to_string() != gewuenscht && !dv.name.eq_ignore_ascii_case(gewuenscht) {
-                    continue;
+        if let Ok(id) = kennung_raw.parse::<Id>() {
+            let lokale = crate::dateien::vaults(vault)?;
+            for dv in lokale {
+                let Some(dv_pfad) = dv.pfad else { continue };
+                if let Some(gewuenscht) = ziel
+                    .datei_vault
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    if dv.id.to_string() != gewuenscht && !dv.name.eq_ignore_ascii_case(gewuenscht)
+                    {
+                        continue;
+                    }
+                }
+                let dv_wurzel = PathBuf::from(dv_pfad);
+                let liste = crate::dateien::dateien(vault, dv.id)?;
+                if let Some(datei) = liste.into_iter().find(|d| d.kennung == id) {
+                    let (abs_pfad, rel_pfad) = pruefe_zielpfad(&dv_wurzel, &datei.pfad)?;
+                    pruefe_datei_vault_freigabe(vault, dv.id, &rel_pfad)?;
+                    return Ok(AufgeloestesZiel {
+                        wurzel: dv_wurzel,
+                        rel_pfad,
+                        abs_pfad,
+                        datei_vault: Some(dv.id.to_string()),
+                        kennung: Some(id.to_string()),
+                    });
                 }
             }
-            let dv_wurzel = PathBuf::from(dv_pfad);
-            let liste = crate::dateien::dateien(vault, dv.id)?;
-            if let Some(datei) = liste.into_iter().find(|d| d.kennung == id) {
-                let (abs_pfad, rel_pfad) = pruefe_zielpfad(&dv_wurzel, &datei.pfad)?;
-                pruefe_datei_vault_freigabe(vault, dv.id, &rel_pfad)?;
-                return Ok(AufgeloestesZiel {
-                    wurzel: dv_wurzel,
-                    rel_pfad,
-                    abs_pfad,
-                    datei_vault: Some(dv.id.to_string()),
-                    kennung: Some(id.to_string()),
-                });
-            }
+            return Err(abgelehnt(format!(
+                "Datei mit Kennung „{kennung_raw}“ wurde in keinem lokalen Datei-Vault gefunden."
+            )));
         }
-        return Err(abgelehnt(format!(
-            "Datei mit Kennung „{kennung_raw}“ wurde in keinem lokalen Datei-Vault gefunden."
-        )));
+        // Schema allows `datei` to carry either `kennung` or `pfad`.
+        if ziel
+            .pfad
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+            && sieht_wie_textdatei_pfad_aus(kennung_raw)
+        {
+            pfad_fallback = Some(kennung_raw);
+        } else {
+            return Err(abgelehnt(
+                "Ungültige Datei-Kennung (`kennung` aus `dateien_ordner` oder `datei_finden`).",
+            ));
+        }
     }
 
     let rel = ziel
@@ -391,6 +438,7 @@ fn loese_ziel_auf(vault: &Vault, ziel: &Ziel) -> Result<AufgeloestesZiel> {
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .or(pfad_fallback)
         .ok_or_else(|| abgelehnt("Bitte `pfad` oder `kennung` der Zieldatei angeben."))?;
 
     if let Some(dv_name) = ziel
@@ -400,26 +448,55 @@ fn loese_ziel_auf(vault: &Vault, ziel: &Ziel) -> Result<AufgeloestesZiel> {
         .filter(|s| !s.is_empty())
     {
         let (dv_id, dv_pfad) = finde_datei_vault(vault, dv_name)?;
-        let (abs_pfad, rel_pfad) = pruefe_zielpfad(&dv_pfad, rel)?;
-        pruefe_datei_vault_freigabe(vault, dv_id, &rel_pfad)?;
-        let kennung = crate::dateien::dateien(vault, dv_id)
-            .ok()
-            .and_then(|liste| {
-                liste
-                    .into_iter()
-                    .find(|d| d.pfad == rel_pfad)
-                    .map(|d| d.kennung.to_string())
-            });
-        return Ok(AufgeloestesZiel {
-            wurzel: dv_pfad,
-            rel_pfad,
-            abs_pfad,
-            datei_vault: Some(dv_id.to_string()),
-            kennung,
-        });
+        return loese_datei_vault_pfad(vault, dv_id, dv_pfad, rel);
+    }
+
+    // If `rel` starts with `<datei-vault-name-or-id>/<subpath>`, resolve into that Datei-Vault.
+    let norm_rel = rel.replace('\\', "/");
+    let lokale = crate::dateien::vaults(vault).unwrap_or_default();
+    if let Some((prefix, rest)) = norm_rel.trim_start_matches('/').split_once('/') {
+        if !rest.is_empty() {
+            if let Some(dv) = lokale.iter().find(|d| {
+                d.pfad.is_some()
+                    && (d.id.to_string() == prefix || d.name.eq_ignore_ascii_case(prefix))
+            }) {
+                if let Some(ref dv_pfad) = dv.pfad {
+                    return loese_datei_vault_pfad(vault, dv.id, PathBuf::from(dv_pfad), rest);
+                }
+            }
+        }
     }
 
     let (abs_pfad, rel_pfad) = pruefe_zielpfad(vault.root(), rel)?;
+
+    // Never silently create a duplicate in the learning vault when the file actually lives in a
+    // local Datei-Vault and `vault`/`datei` was omitted (#2769).
+    if !abs_pfad.exists() {
+        let mut treffer: Vec<(Id, PathBuf)> = Vec::new();
+        for dv in lokale {
+            let Some(dv_pfad) = dv.pfad else { continue };
+            let dv_wurzel = PathBuf::from(&dv_pfad);
+            let bekannt = crate::dateien::dateien(vault, dv.id)
+                .ok()
+                .is_some_and(|liste| liste.iter().any(|d| d.pfad == rel_pfad));
+            if bekannt || dv_wurzel.join(&rel_pfad).is_file() {
+                treffer.push((dv.id, dv_wurzel));
+            }
+        }
+        match treffer.len() {
+            1 => {
+                let (dv_id, dv_pfad) = treffer.into_iter().next().unwrap();
+                return loese_datei_vault_pfad(vault, dv_id, dv_pfad, &rel_pfad);
+            }
+            n if n > 1 => {
+                return Err(abgelehnt(format!(
+                    "Datei {rel_pfad:?} existiert in mehreren Datei-Vaults; bitte `vault` oder `datei` (Kennung) angeben."
+                )));
+            }
+            _ => {}
+        }
+    }
+
     Ok(AufgeloestesZiel {
         wurzel: vault.root().to_path_buf(),
         rel_pfad,
@@ -1172,5 +1249,130 @@ mod tests {
 
         assert!(res.is_err());
         assert!(offener_undo(&v, None, None, Some("geschuetzt/neu.md")).is_none());
+    }
+
+    #[test]
+    fn edits_datei_vault_file_without_vault_param_and_never_duplicates_in_learning_vault() {
+        let (_dir, v) = test_vault();
+        v.set_device("pc").unwrap();
+        let dv_dir = tempfile::tempdir().unwrap();
+        let inbox = dv_dir.path().join("00_Inbox");
+        std::fs::create_dir_all(&inbox).unwrap();
+        let original = inbox.join("Fragen an die Tutorin.md");
+        std::fs::write(&original, "# Fragen\n").unwrap();
+
+        let dv = crate::dateien::einrichten(&v, dv_dir.path()).unwrap();
+        crate::dateien::einlesen(&v, dv.id).unwrap();
+
+        // 1) Model passes only `pfad` without `vault` or `kennung` (exact #2769 repro).
+        let erg = bearbeiten(
+            &v,
+            &Ziel {
+                pfad: Some("00_Inbox/Fragen an die Tutorin.md".into()),
+                ..Default::default()
+            },
+            &EditAktion::Einfuegen {
+                inhalt: "- AutoTest-Zeile 0.8.64".into(),
+                position: EinfuegePosition::Ende,
+            },
+            Some("Zeile ergänzt"),
+        )
+        .unwrap();
+
+        assert_eq!(erg.datei_vault.as_deref(), Some(dv.id.to_string().as_str()));
+        assert!(erg.kennung.is_some());
+        assert!(
+            !v.root().join("00_Inbox/Fragen an die Tutorin.md").exists(),
+            "Must never create a duplicate in the learning vault"
+        );
+        let inhalt = std::fs::read_to_string(&original).unwrap();
+        assert!(inhalt.contains("# Fragen"), "{inhalt}");
+        assert!(inhalt.contains("- AutoTest-Zeile 0.8.64"), "{inhalt}");
+
+        // Undo info matches the Datei-Vault file so TutorEditLeiste triggers in the editor.
+        let offen = offener_undo(
+            &v,
+            Some(&dv.id.to_string()),
+            erg.kennung.as_deref(),
+            Some("00_Inbox/Fragen an die Tutorin.md"),
+        )
+        .unwrap();
+        assert_eq!(offen.token, erg.token);
+
+        // 2) Model passes `<vault-name>/<rel-path>` in `pfad` without `vault`.
+        let dv_name = dv_dir.path().file_name().unwrap().to_string_lossy();
+        let erg2 = bearbeiten(
+            &v,
+            &Ziel {
+                pfad: Some(format!("{dv_name}/00_Inbox/Fragen an die Tutorin.md")),
+                ..Default::default()
+            },
+            &EditAktion::Einfuegen {
+                inhalt: "- Zweite Zeile".into(),
+                position: EinfuegePosition::Ende,
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            erg2.datei_vault.as_deref(),
+            Some(dv.id.to_string().as_str())
+        );
+        assert!(std::fs::read_to_string(&original)
+            .unwrap()
+            .contains("- Zweite Zeile"));
+
+        // 3) Model passes relative path in `datei` (`kennung`) field.
+        let erg3 = bearbeiten(
+            &v,
+            &Ziel {
+                kennung: Some("00_Inbox/Fragen an die Tutorin.md".into()),
+                ..Default::default()
+            },
+            &EditAktion::Einfuegen {
+                inhalt: "- Dritte Zeile".into(),
+                position: EinfuegePosition::Ende,
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            erg3.datei_vault.as_deref(),
+            Some(dv.id.to_string().as_str())
+        );
+        assert!(std::fs::read_to_string(&original)
+            .unwrap()
+            .contains("- Dritte Zeile"));
+        assert!(!v.root().join("00_Inbox/Fragen an die Tutorin.md").exists());
+    }
+
+    #[test]
+    fn rejects_ambiguous_path_across_multiple_datei_vaults_without_duplicating() {
+        let (_dir, v) = test_vault();
+        v.set_device("pc").unwrap();
+        let dv1_dir = tempfile::tempdir().unwrap();
+        let dv2_dir = tempfile::tempdir().unwrap();
+        std::fs::write(dv1_dir.path().join("notiz.md"), "eins").unwrap();
+        std::fs::write(dv2_dir.path().join("notiz.md"), "zwei").unwrap();
+
+        let dv1 = crate::dateien::einrichten(&v, dv1_dir.path()).unwrap();
+        let dv2 = crate::dateien::einrichten(&v, dv2_dir.path()).unwrap();
+        crate::dateien::einlesen(&v, dv1.id).unwrap();
+        crate::dateien::einlesen(&v, dv2.id).unwrap();
+
+        let err = bearbeiten(
+            &v,
+            &Ziel {
+                pfad: Some("notiz.md".into()),
+                ..Default::default()
+            },
+            &EditAktion::Volltext {
+                inhalt: "neu".into(),
+            },
+            None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("mehreren Datei-Vaults"), "{err}");
+        assert!(!v.root().join("notiz.md").exists());
     }
 }

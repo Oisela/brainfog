@@ -3048,4 +3048,56 @@ describe("Hans' bar", () => {
       frageSpy.mockRestore();
     }
   });
+
+  it("zeigt bei aktiver schriftlicher Probeprüfung das Sperrbanner mit Fortsetzen/Abgeben und deaktiviert Senden (#2768)", async () => {
+    const {
+      PROBE_FORTSETZEN_EVENT,
+      leereAktiveProbe,
+      setzeAktiveProbe,
+    } = await import("../../pruefung/api");
+    const fortsetzenListener = vi.fn();
+    window.addEventListener(PROBE_FORTSETZEN_EVENT, fortsetzenListener);
+    try {
+      setzeAktiveProbe({
+        probe_id: "01PROBEAKTIV00000000000001",
+        pruefung_id: "01PRUEFUNG0000000000000001",
+        titel: "Klausur WS25",
+        fach_id: "01M61H2CE45YKR6N0PCTWSMM3C",
+        fach_name: "Testfach Mechanik",
+        hilfsmittel: [],
+        aufgespart: false,
+        pausiert: false,
+        zeit_aktiv: true,
+        dauer_min: 60,
+        schreib_modus: "app",
+        zwischen_korrektur: false,
+        teile: [],
+      });
+      zustand = { ...LEER, stand: STAND };
+      await zeige(null, "dateien");
+
+      const banner = box.querySelector<HTMLElement>('[data-testid="pruefung-stumm-banner"]')!;
+      expect(banner).not.toBeNull();
+      expect(banner.textContent).toContain("Testfach Mechanik");
+      expect(banner.textContent).toContain("stummgeschaltet");
+
+      const feld = box.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')!;
+      const senden = box.querySelector<HTMLButtonElement>(".hans-senden")!;
+      expect(feld.disabled).toBe(true);
+      expect(senden.disabled).toBe(true);
+
+      const fortsetzen = box.querySelector<HTMLButtonElement>('[data-testid="pruefung-banner-fortsetzen"]')!;
+      const abgeben = box.querySelector<HTMLButtonElement>('[data-testid="pruefung-banner-abgeben"]')!;
+      expect(fortsetzen.title).toBeTruthy();
+      expect(fortsetzen.getAttribute("aria-label")).toBeTruthy();
+      expect(abgeben.title).toBeTruthy();
+      expect(abgeben.getAttribute("aria-label")).toBeTruthy();
+
+      await act(async () => fortsetzen.click());
+      expect(fortsetzenListener).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(PROBE_FORTSETZEN_EVENT, fortsetzenListener);
+      leereAktiveProbe();
+    }
+  });
 });

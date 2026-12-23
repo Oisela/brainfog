@@ -67,6 +67,12 @@ import { KAMERA_KANAL_NAME, type KameraBildNachricht } from "../../kamera/einste
 import { LiveBlickAnschluss, type LiveBlickAktionen, type LiveBlickBlick } from "../../liveblick/LiveBlickAnschluss";
 import { liveblickFensterOeffnen, type Quelle } from "../../liveblick/api";
 import { LIVEBLICK_KANAL_NAME, type LiveBlickNachricht } from "../../liveblick/einstellungen";
+import {
+  abgebenAktiveProbe,
+  fortsetzenAktiveProbe,
+  ladeAktiveProbe,
+  useAktiveProbe,
+} from "../../pruefung/api";
 import { offeneDatei, type BildAnhang, type StiftBild } from "./api";
 import { freiSteuerung, type FreiZustand } from "./steuerung";
 import "./hans-leiste.css";
@@ -303,6 +309,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const neueStriche = useSyncExternalStore(abonniereStift, hatNeueStriche, hatNeueStriche);
   useFreiStand(freiSteuerung);
   const belegt = useTutorBelegt();
+  const aktiveProbe = useAktiveProbe();
+  const pruefungGesperrt = aktiveProbe !== null;
+  const [probeAbgabeLaeuft, setProbeAbgabeLaeuft] = useState(false);
+  const [probeAbgabeFehler, setProbeAbgabeFehler] = useState<string | null>(null);
   const startOffen = useTutorStartOffen() && ansicht === "tutor";
   const fensterOffen = useTutorFensterOffen();
   const [stunde, setStunde] = useState<Stunde | null>(null);
@@ -1079,6 +1089,12 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     };
   }, [belegt, dateienSpalteZu, seite]);
 
+  useEffect(() => {
+    if (z.zeile && /stummgeschaltet/i.test(z.zeile)) {
+      void ladeAktiveProbe();
+    }
+  }, [z.zeile]);
+
   if (belegt) return null;
 
   function fuehreAus(b: Befehl) {
@@ -1125,6 +1141,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   }
 
   async function schicke(direkt?: string) {
+    if (pruefungGesperrt) return;
     if (direkt === undefined && gewaehlt >= 0) {
       if (liste[gewaehlt]?.handlung) fuehreAus(liste[gewaehlt]);
       return;
@@ -1493,9 +1510,53 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               <HansBild pose={hinweis ? "verwirrt" : schild ? POSE[schild] : "schlaeft"} />
             </div>
           )}
+          {aktiveProbe && (
+            <div className="hans-pruefung-banner" role="status" data-testid="pruefung-stumm-banner">
+              <p className="hans-pruefung-banner-text">
+                {t(
+                  `Schriftliche Probeprüfung aktiv (${aktiveProbe.fach_name}): Der Tutor ist bis zur Abgabe stummgeschaltet.`,
+                  `Written mock exam active (${aktiveProbe.fach_name}): The tutor is muted until hand-in.`,
+                )}
+              </p>
+              {probeAbgabeFehler && (
+                <p className="fehler klein" role="alert">
+                  {probeAbgabeFehler}
+                </p>
+              )}
+              <div className="hans-pruefung-banner-aktionen">
+                <button
+                  type="button"
+                  className="primaer"
+                  data-testid="pruefung-banner-fortsetzen"
+                  title={t("Laufende Probeprüfung im Prüfungs-Whiteboard fortsetzen", "Resume active mock exam in the exam whiteboard")}
+                  aria-label={t("Prüfung fortsetzen", "Resume exam")}
+                  onClick={() => fortsetzenAktiveProbe(aktiveProbe)}
+                >
+                  {t("Prüfung fortsetzen", "Resume exam")}
+                </button>
+                <button
+                  type="button"
+                  data-testid="pruefung-banner-abgeben"
+                  disabled={probeAbgabeLaeuft}
+                  title={t("Laufende Probeprüfung jetzt abgeben und Tutor wieder freischalten", "Hand in active mock exam now and unmute tutor")}
+                  aria-label={t("Prüfung abgeben", "Hand in exam")}
+                  onClick={() => {
+                    if (probeAbgabeLaeuft) return;
+                    setProbeAbgabeLaeuft(true);
+                    setProbeAbgabeFehler(null);
+                    void abgebenAktiveProbe(aktiveProbe)
+                      .catch((e) => setProbeAbgabeFehler(String(e)))
+                      .finally(() => setProbeAbgabeLaeuft(false));
+                  }}
+                >
+                  {probeAbgabeLaeuft ? t("Wird abgegeben …", "Handing in …") : t("Prüfung abgeben", "Hand in exam")}
+                </button>
+              </div>
+            </div>
+          )}
           <div className="hans-status">
             {/* Unfolded, what he says stands in the talk above (and thinking is shown once in `.hans-karte-kopf`, #2006); only a notice stays here. */}
-            {((!imVerlauf && !(zeigeKarte && schild === "denkt")) || !hatKarte || !!hinweis || !!z.zeile || !bereit) && (
+            {!pruefungGesperrt && ((!imVerlauf && !(zeigeKarte && schild === "denkt")) || !hatKarte || !!hinweis || !!z.zeile || !bereit) && (
               // A new arrow each render on purpose: the check runs again with every new line.
               <span className="hans-status-text" role="status" title={zeile} ref={(n) => mehrDa(n)} onScroll={(e) => mehrDa(e.currentTarget)}>
                 <Zeile text={kurzeZeile(zeile)} />
@@ -1738,14 +1799,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               className={`hans-feld${schild === "denkt" ? " hans-feld-denkt" : ""}${feldImpuls ? " hans-feld-impuls" : ""}`}
               data-impuls={feldImpuls ? "1" : undefined}
             >
-              <BlattKnopf steuerung={freiSteuerung} aus={!bereit || freiSteuerung.laeuft()} />
+              <BlattKnopf steuerung={freiSteuerung} aus={!bereit || pruefungGesperrt || freiSteuerung.laeuft()} />
               {/* Dictation and live mode stand in the field beside the sheet button (3. 12.). */}
-              <FeldDiktat feld={feld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit} onFertig={(text) => void schicke(text)} />
+              <FeldDiktat feld={feld} wert={eingabe} onWert={setEingabe} deaktiviert={!bereit || pruefungGesperrt} onFertig={(text) => void schicke(text)} />
               <Steckplatz platz="links" ansicht={ansicht} />
               <textarea
                 ref={feld}
                 rows={1}
                 value={eingabe}
+                disabled={pruefungGesperrt}
                 role="combobox"
                 aria-expanded={liste.length > 0}
                 aria-controls={listeId}
@@ -1756,7 +1818,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 data-testid="frei-feld"
                 data-entwurf=""
                 autoComplete="off"
-                placeholder={platz}
+                placeholder={
+                  pruefungGesperrt
+                    ? t("Tutor ist während der Probeprüfung stummgeschaltet.", "Tutor is muted during the mock exam.")
+                    : platz
+                }
                 onCompositionStart={() => {
                   komponiert.current = true;
                 }}
@@ -1906,8 +1972,12 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 type="submit"
                 className="hans-senden primaer"
                 data-tat={weiterDran ? "weiter" : "senden"}
-                title={weiterDran?.titel}
-                disabled={weiterDran ? !weiterDran.frei : gewaehlt >= 0 ? !liste[gewaehlt]?.handlung : !bereit || (!eingabe.trim() && !neueStriche && bilder.length === 0)}
+                title={
+                  pruefungGesperrt
+                    ? t("Tutor ist während der laufenden Probeprüfung stummgeschaltet", "Tutor is muted while a mock exam is active")
+                    : weiterDran?.titel
+                }
+                disabled={pruefungGesperrt || (weiterDran ? !weiterDran.frei : gewaehlt >= 0 ? !liste[gewaehlt]?.handlung : !bereit || (!eingabe.trim() && !neueStriche && bilder.length === 0))}
               >
                 {weiterDran ? (weiterDran.lauf ? t("Anhalten", "Pause") : t("Weiter", "Continue")) : t("Senden", "Send")} <kbd>↵</kbd>
               </button>

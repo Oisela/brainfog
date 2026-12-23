@@ -1,12 +1,18 @@
-import { isTauri } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
-import type { Teilaufgabe } from "../api";
+import { faecherUebersicht, probeAufgaben, type Teilaufgabe } from "../api";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import { MuendlichPruefung } from "./MuendlichPruefung";
 import { hatErlaubteHilfsmittel, type SchreibModus } from "./PruefKopfLeiste";
 import { PruefWhiteboard } from "./PruefWhiteboard";
-import { probeStartenOptionen, type PrueferStil } from "./api";
+import {
+  istTauri,
+  ladeAktiveProbe,
+  PROBE_FORTSETZEN_EVENT,
+  probeStartenOptionen,
+  type AktiveSchriftlicheProbe,
+  type PrueferStil,
+} from "./api";
 import "./pruefung.css";
 
 export const PROBE_START_EVENT = "brainfog:probepruefung-starten";
@@ -24,11 +30,10 @@ export interface ProbeStartDetail {
   aufgaben?: Teilaufgabe[];
 }
 
-const STANDARD_AUFGABEN: Teilaufgabe[] = [
-  { nr: "1", titel: "Aufgabe 1", punkte: 10, typ: null, familie: null, hauptknoten: null, themen: [] },
-  { nr: "2", titel: "Aufgabe 2", punkte: 10, typ: null, familie: null, hauptknoten: null, themen: [] },
-  { nr: "3", titel: "Aufgabe 3", punkte: 10, typ: null, familie: null, hauptknoten: null, themen: [] },
-];
+/** True when a string looks like a raw 26-char Crockford Base32 ULID ID rather than a subject name. */
+export function istUlid(wert: string): boolean {
+  return /^[0-9A-HJKMNP-TV-Z]{26}$/i.test(wert.trim());
+}
 
 type AktiveSitzung =
   | {
@@ -38,9 +43,11 @@ type AktiveSitzung =
       titel: string;
       cortex: string | null;
       quelleLabel: string | null;
+      aufgespart?: boolean;
       hilfsmittel: string[];
       zeitAktiv: boolean;
       dauerMin: number;
+      initialPausiert?: boolean;
       schreibModus: SchreibModus;
       zwischenKorrektur: boolean;
       teile: Teilaufgabe[];
@@ -48,6 +55,7 @@ type AktiveSitzung =
   | {
       art: "muendlich";
       fach: string;
+      fachName: string;
       stil: PrueferStil;
       dauerMin: number | null;
       themen: string[];
@@ -77,8 +85,17 @@ export function ProbeStartDialog({
   const [prueferStil, setPrueferStil] = useState<PrueferStil>("nachbohrend");
   const [muendlichDauer, setMuendlichDauer] = useState("15");
   const [themenText, setThemenText] = useState("");
+  const [aufgeloesterFachName, setAufgeloesterFachName] = useState<string | null>(null);
+  const [startFehler, setStartFehler] = useState<string | null>(null);
   const [aktiv, setAktiv] = useState<AktiveSitzung | null>(null);
   const startLaeuftRef = useRef(false);
+
+  // Detect an active written mock exam persisted from before an app restart (#2768).
+  useEffect(() => {
+    if (istTauri()) {
+      void ladeAktiveProbe();
+    }
+  }, []);
 
   useEffect(() => {
     const onStart = (ev: Event) => {
@@ -90,11 +107,67 @@ export function ProbeStartDialog({
       setSchreibModus("app");
       setZwischenKorrektur(false);
       setPrueferStil("nachbohrend");
+      setStartFehler(null);
       setOffen(true);
     };
+    const onFortsetzen = (ev: Event) => {
+      const p = (ev as CustomEvent<AktiveSchriftlicheProbe | undefined>).detail;
+      if (!p) return;
+      const fachLabel = p.fach_name && !istUlid(p.fach_name) ? p.fach_name : "Allgemein";
+      setOffen(false);
+      setStartFehler(null);
+      setAktiv({
+        art: "schriftlich",
+        probeId: p.probe_id,
+        hatBackendProbe: true,
+        titel: `Probeprüfung · ${fachLabel}`,
+        cortex: fachLabel,
+        quelleLabel: p.titel || null,
+        aufgespart: p.aufgespart,
+        hilfsmittel: p.hilfsmittel,
+        zeitAktiv: p.zeit_aktiv,
+        dauerMin: p.dauer_min,
+        initialPausiert: p.pausiert,
+        schreibModus: p.schreib_modus,
+        zwischenKorrektur: p.zwischen_korrektur,
+        teile: p.teile,
+      });
+    };
     window.addEventListener(PROBE_START_EVENT, onStart);
-    return () => window.removeEventListener(PROBE_START_EVENT, onStart);
+    window.addEventListener(PROBE_FORTSETZEN_EVENT, onFortsetzen);
+    return () => {
+      window.removeEventListener(PROBE_START_EVENT, onStart);
+      window.removeEventListener(PROBE_FORTSETZEN_EVENT, onFortsetzen);
+    };
   }, []);
+
+  // Resolve a raw ULID subject ID to its readable title so ULIDs never appear in the UI (#2759).
+  useEffect(() => {
+    const rawCortex = detail.cortex?.trim() ?? "";
+    const rawFachId = detail.fachId?.trim() ?? "";
+    const ulidKandidat = istUlid(rawCortex) ? rawCortex : !rawCortex && istUlid(rawFachId) ? rawFachId : null;
+    if (!ulidKandidat) {
+      setAufgeloesterFachName(null);
+      return;
+    }
+    if (!istTauri()) {
+      setAufgeloesterFachName(null);
+      return;
+    }
+    let aktivLauf = true;
+    void faecherUebersicht()
+      .then((u) => {
+        if (!aktivLauf) return;
+        const treffer = u.faecher.find((f) => f.id === ulidKandidat);
+        setAufgeloesterFachName(treffer?.titel?.trim() || null);
+      })
+      .catch(() => {
+        if (aktivLauf) setAufgeloesterFachName(null);
+      });
+    return () => {
+      aktivLauf = false;
+    };
+  }, [detail.cortex, detail.fachId]);
 
   const hilfsmittel = detail.hilfsmittel ?? [];
   const erlaubt = hatErlaubteHilfsmittel(hilfsmittel);
@@ -104,15 +177,20 @@ export function ProbeStartDialog({
       ? hilfsmittel.join(", ")
       : "Keine Hilfsmittel erlaubt";
 
-  const fachName = detail.cortex?.trim() || "Allgemein";
+  const rawCortex = detail.cortex?.trim() ?? "";
+  const fachName = aufgeloesterFachName || (rawCortex && !istUlid(rawCortex) ? rawCortex : "Allgemein");
   const quelleName = detail.pfad?.trim() || detail.datei?.trim() || null;
+  const hatAufgaben = Boolean(detail.aufgaben && detail.aufgaben.length > 0);
+  const hatPruefungId = Boolean(detail.pruefungId?.trim());
+  const kannSchriftlichStarten = hatAufgaben || hatPruefungId;
 
   async function starten() {
     if (startLaeuftRef.current) return;
     startLaeuftRef.current = true;
+    setStartFehler(null);
     try {
-      setOffen(false);
       if (art === "muendlich") {
+        setOffen(false);
         const themen = themenText
           .split(",")
           .map((s) => s.trim())
@@ -125,6 +203,7 @@ export function ProbeStartDialog({
         setAktiv({
           art: "muendlich",
           fach: detail.fachId?.trim() || fachName,
+          fachName,
           stil: prueferStil,
           dauerMin: gueltigeMuendlichDauer,
           themen,
@@ -132,13 +211,18 @@ export function ProbeStartDialog({
         return;
       }
 
+      if (!kannSchriftlichStarten) {
+        setStartFehler("Bitte zuerst eine Altprüfung mit Aufgaben auswählen oder auf „Mündlich“ wechseln.");
+        return;
+      }
+
       const parsedDauer = Number(dauerMin);
       const gueltigeDauer = Number.isFinite(parsedDauer) && parsedDauer >= 1 ? Math.round(parsedDauer) : 90;
-      const teile = detail.aufgaben && detail.aufgaben.length > 0 ? detail.aufgaben : STANDARD_AUFGABEN;
+      let teile: Teilaufgabe[] = detail.aufgaben && detail.aufgaben.length > 0 ? detail.aufgaben : [];
       let probeId = `probe_${Date.now()}`;
       let hatBackendProbe = false;
       const pruefungId = detail.pruefungId?.trim();
-      if (pruefungId && isTauri()) {
+      if (pruefungId && istTauri()) {
         try {
           probeId = await probeStartenOptionen(pruefungId, {
             limit_min: zeitAktiv ? gueltigeDauer : null,
@@ -148,16 +232,28 @@ export function ProbeStartDialog({
             brett_id: null,
           });
           hatBackendProbe = true;
-        } catch {
-          // Graceful fallback if backend exam start is unavailable in browser/preview.
+          if (teile.length === 0) {
+            teile = await probeAufgaben(probeId);
+          }
+          void ladeAktiveProbe();
+        } catch (e) {
+          if (teile.length === 0) {
+            setStartFehler(String(e));
+            return;
+          }
         }
       }
+      if (teile.length === 0) {
+        setStartFehler("Für diese Prüfung sind keine Aufgaben hinterlegt.");
+        return;
+      }
+      setOffen(false);
       setAktiv({
         art: "schriftlich",
         probeId,
         hatBackendProbe,
         titel: `Probeprüfung · ${fachName}`,
-        cortex: detail.cortex ?? null,
+        cortex: fachName,
         quelleLabel: quelleName,
         hilfsmittel,
         zeitAktiv,
@@ -280,6 +376,13 @@ export function ProbeStartDialog({
                   <strong className="klein">Hilfsmittel (aus Cortex-Regeln, fest)</strong>
                   <p className="klein gedaempft">{hilfsmittelAnzeige}</p>
                 </div>
+
+                {!kannSchriftlichStarten && (
+                  <div className="pruefung-hinweis" role="status" data-testid="probe-keine-aufgaben">
+                    Für eine schriftliche Probeprüfung sind noch keine Aufgaben gewählt. Wähle zuerst eine
+                    Altprüfung im Fach oder wechsle auf „Mündlich“.
+                  </div>
+                )}
               </div>
             ) : (
               <div className="stapel">
@@ -313,6 +416,12 @@ export function ProbeStartDialog({
               </div>
             )}
 
+            {startFehler && (
+              <p className="fehler klein" role="alert" data-testid="probe-start-fehler">
+                {startFehler}
+              </p>
+            )}
+
             <div className="zeile pruef-dialog-knoepfe">
               <button
                 type="button"
@@ -326,7 +435,12 @@ export function ProbeStartDialog({
                 type="button"
                 className="primaer"
                 data-testid="probe-start-los"
-                title="Probeprüfung jetzt starten"
+                disabled={art === "schriftlich" && !kannSchriftlichStarten}
+                title={
+                  art === "schriftlich" && !kannSchriftlichStarten
+                    ? "Für eine schriftliche Probeprüfung bitte zuerst eine Prüfung mit Aufgaben wählen"
+                    : "Probeprüfung jetzt starten"
+                }
                 aria-label="Probeprüfung starten"
                 onClick={starten}
               >
@@ -345,10 +459,12 @@ export function ProbeStartDialog({
             titel={aktiv.titel}
             cortex={aktiv.cortex}
             quelleLabel={aktiv.quelleLabel}
+            aufgespart={aktiv.aufgespart}
             teile={aktiv.teile}
             hilfsmittel={aktiv.hilfsmittel}
             initialZeitAktiv={aktiv.zeitAktiv}
             initialDauerMin={aktiv.dauerMin}
+            initialPausiert={aktiv.initialPausiert}
             initialSchreibModus={aktiv.schreibModus}
             zwischenKorrektur={aktiv.zwischenKorrektur}
             onSchliessen={() => setAktiv(null)}
@@ -359,11 +475,11 @@ export function ProbeStartDialog({
       {aktiv?.art === "muendlich" && (
         <Dialog
           className="dialog-fenster"
-          label={`Mündliche Probeprüfung · ${aktiv.fach}`}
+          label={`Mündliche Probeprüfung · ${aktiv.fachName}`}
           onSchliessen={() => setAktiv(null)}
         >
           <div className="stapel">
-            <h2>Mündliche Probeprüfung · {aktiv.fach}</h2>
+            <h2>Mündliche Probeprüfung · {aktiv.fachName}</h2>
             <MuendlichPruefung
               fach={aktiv.fach}
               initialStil={aktiv.stil}
