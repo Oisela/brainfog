@@ -1,3 +1,8 @@
+/* A column, so an iframe of 100 % height gives way to the bar above it instead of overflowing. */
+.applet-rahmen {
+  display: flex;
+  flex-direction: column;
+}
 .applet-rahmen iframe {
   display: block;
   width: 100%;
@@ -9,12 +14,55 @@
 .applet-rahmen[data-sichtbar="0"] iframe {
   visibility: hidden;
 }
-/* Collapsed on timeout so the error message sits inside the tile instead of below the 100%-tall iframe (0.7, Z5-A). */
+/* Collapsed on timeout: nothing but an empty box is left to show (0.7, Z5-A). */
 .applet-rahmen[data-zustand="fehlt"] iframe {
   display: none;
 }
+/* State on the left, the restart on the right. */
 .applet-rahmen-hinweis {
-  margin-top: var(--s2);
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
+  margin-bottom: var(--s1);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+}
+.applet-rahmen-hinweis p {
+  margin: 0;
+}
+.applet-rahmen-hinweis button {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+}
+.applet-rahmen-hinweis button[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+/* On the board the frame keeps the whole tile: its height is measured and planned (T6l). While
+   the frame is not to be seen the bar lies in its place, afterwards in the strip of the card's
+   click hint. An explanation tile has no such strip, so there it shows only in trouble. */
+.brett-karte .applet-rahmen-hinweis {
+  position: absolute;
+  inset: 0 0 auto;
+}
+.brett-karte .applet-rahmen[data-zustand="bereit"] .applet-rahmen-hinweis {
+  inset: auto auto 0 0;
+  margin: 0;
+  padding: 0;
+}
+.brett-karte .applet-rahmen[data-zustand="bereit"] .applet-rahmen-hinweis button {
+  border-color: transparent;
+}
+.brett-karte .applet-rahmen[data-zustand="bereit"] .applet-rahmen-hinweis p {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.brett-karte.brett-erklaer .applet-rahmen[data-zustand="bereit"] .applet-rahmen-hinweis {
+  display: none;
 }
 .applet-pruefstand-inhalt {
   display: flex;
