@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { faecherUebersicht, type FachZeile } from "../api";
 import { obersterDialog } from "../design/Dialog";
+import { Balken } from "../design/Tinte";
 import { setzeKontext } from "../feedback/kontext";
 import { useNavigation } from "../layout/navigation";
 import { Denkfeld } from "../lernen/Denkfeld";
@@ -21,8 +22,9 @@ import {
   neueRunde,
   RHYTHMUS_START,
   rhythmusHinweisText,
-  rundeZahlen,
+  rundenFortschritt,
   rundenTaste,
+  rundeZahlen,
   vorschlagNote,
   waehle,
   wirkungSatz,
@@ -54,7 +56,15 @@ type Lage =
   | { art: "leer"; heute: Heute }
   | { art: "fehler"; text: string }
   | { art: "laeuft"; heute: Heute }
-  | { art: "fertig"; satz: string; zahlen: string; hakte: string | null; heute: Heute };
+  | {
+      art: "fertig";
+      satz: string;
+      zahlen: string;
+      hakte: string | null;
+      heute: Heute;
+      schwach: Karte[];
+      allesSitzt: boolean;
+    };
 
 interface Props {
   api?: WiederholenApi;
@@ -119,6 +129,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
   const [faecher, setFaecher] = useState<FachZeile[]>([]);
   const [lage, setLage] = useState<Lage>({ art: "laedt" });
   const [runde, setRunde] = useState<Runde>(() => neueRunde([]));
+  const [istNachrunde, setIstNachrunde] = useState(false);
   useLernt(lage.art === "laeuft", runde);
   const [stichworte, setStichworte] = useState("");
   const [eigeneAntwort, setEigeneAntwort] = useState("");
@@ -222,6 +233,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
           return;
         }
         sitzung.current = id;
+        setIstNachrunde(false);
         setRunde(neueRunde(karten, abfrageModusRef.current, rhythmusRef.current.stufe));
         setLage({ art: "laeuft", heute });
       })
@@ -326,7 +338,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
     };
   }, [karte, runde.phase, abgehakt, api]);
 
-  async function beende() {
+  async function beende(schwacheKarten: Karte[] = runde.schwach) {
     setEigeneAntwort("");
     const id = sitzung.current;
     sitzung.current = null;
@@ -337,12 +349,60 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
     try {
       const wirkung = await api.beenden(id);
       if (!aktivRef.current) return;
-      if (wirkung) setLage({ art: "fertig", satz: wirkungSatz(wirkung), ...rundeZahlen(wirkung), heute: lage.heute });
-      else geheZu("heute");
+      if (wirkung) {
+        setLage({
+          art: "fertig",
+          satz: wirkungSatz(wirkung),
+          ...rundeZahlen(wirkung),
+          heute: lage.heute,
+          schwach: schwacheKarten,
+          allesSitzt: schwacheKarten.length === 0 && wirkung.muehe === 0 && wirkung.nicht_gewusst === 0,
+        });
+      } else geheZu("heute");
     } catch {
       if (!aktivRef.current) return;
       // The reviews are in the log already; only the sentence is missing.
       geheZu("heute");
+    }
+  }
+
+  /** Starts a focused follow-up round with only the weak cards of the finished session. */
+  async function starteNachrunde(karten: Karte[], heute: Heute) {
+    if (karten.length === 0 || beschaeftigt.current) return;
+    beschaeftigt.current = true;
+    setSpeichert(true);
+    setFehler(null);
+    try {
+      const id = await api.starten();
+      if (!aktivRef.current) {
+        void api.beenden(id).catch(() => {});
+        return;
+      }
+      sitzung.current = id;
+      setIstNachrunde(true);
+      setStichworte("");
+      setEigeneAntwort("");
+      setWeissNicht(false);
+      setAuswahlHilfe(false);
+      setGewaehlt([]);
+      setErgebnis(null);
+      setEingabe("");
+      setGetippt(null);
+      setAbgehakt([]);
+      setVorschlag(null);
+      setGrund(null);
+      setVorgemerkt(null);
+      setSchlechtSicher(false);
+      setVerstehe(false);
+      setGespeichert(null);
+      setBearbeite(false);
+      setRunde(neueRunde(karten, abfrageModusRef.current, rhythmusRef.current.stufe));
+      setLage({ art: "laeuft", heute });
+    } catch (e) {
+      if (aktivRef.current) setFehler(String(e));
+    } finally {
+      beschaeftigt.current = false;
+      if (aktivRef.current) setSpeichert(false);
     }
   }
 
@@ -363,13 +423,15 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
     }
   }
 
-  function naechste(note: number, ersatz?: Karte | null, ereignis?: RhythmusEreignis) {
+  function naechste(note: number, ersatz?: Karte | null, ereignis?: RhythmusEreignis, entfernt = false) {
     const naechsterStand =
       abfrageModus === "rhythmus" && ereignis && hatAuswahlOptionen(karte)
         ? naechsterRhythmus(rhythmus, ereignis)
         : rhythmus;
     if (naechsterStand !== rhythmus) setRhythmus(naechsterStand);
-    const neu = nachNote(runde, note, ersatz, abfrageModus, naechsterStand.stufe);
+    const schritt = nachNote(runde, note, ersatz, abfrageModus, naechsterStand.stufe);
+    const neu =
+      entfernt && karte ? { ...schritt, schwach: schritt.schwach.filter((k) => k.id !== karte.id) } : schritt;
     setRunde(neu);
     setStichworte("");
     setEigeneAntwort("");
@@ -383,7 +445,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
     setVorschlag(null);
     setGrund(null);
     setSchlechtSicher(false);
-    if (neu.schlange.length === 0) void beende();
+    if (neu.schlange.length === 0) void beende(neu.schwach);
   }
 
   /** Switches the transient query mode and updates the current card immediately if still open. */
@@ -431,7 +493,11 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
   /** The card as it is now, in its place in the round. The history hangs on the ID, not the text. */
   function ersetzeKarte(neu: Karte | null) {
     if (!neu) return;
-    setRunde((r) => ({ ...r, schlange: r.schlange.map((k) => (k.id === neu.id ? neu : k)) }));
+    setRunde((r) => ({
+      ...r,
+      schlange: r.schlange.map((k) => (k.id === neu.id ? neu : k)),
+      schwach: r.schwach.map((k) => (k.id === neu.id ? neu : k)),
+    }));
     // The places of the options may have changed.
     setGewaehlt([]);
   }
@@ -471,7 +537,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
       await api.schlecht(id, karte.id);
       if (!aktivRef.current || sitzung.current !== id) return;
       // Any grade but 1 takes the card out of the round; no review is written for it.
-      naechste(3);
+      naechste(3, null, undefined, true);
     });
   }
 
@@ -777,33 +843,56 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
     );
   }
   if (lage.art === "fertig") {
+    const hatSchwach = lage.schwach.length > 0;
     return (
       <section className="wiederholen" aria-label="Wiederholen">
         <div className="wiederholen-innen">
           <p className="karte-frage" data-testid="wirkung">
             {lage.satz}
           </p>
-          {lage.zahlen && <p data-testid="zahlen">{lage.zahlen}</p>}
-          {lage.hakte && (
-            <p className="gedaempft" data-testid="hakte">
-              {lage.hakte}
-            </p>
+          {(lage.zahlen || lage.hakte || lage.allesSitzt) && (
+            <div className="wiederholen-abschluss" data-testid="abschluss-auswertung">
+              {lage.zahlen && <p data-testid="zahlen">{lage.zahlen}</p>}
+              {lage.hakte && (
+                <p className="gedaempft" data-testid="hakte">
+                  {lage.hakte}
+                </p>
+              )}
+              {lage.allesSitzt && (
+                <p className="status status-geloest" data-testid="alles-sitzt">
+                  Alles sitzt.
+                </p>
+              )}
+            </div>
           )}
           {lage.heute.rueckstand && (
             <p className="gedaempft klein">Der Rest verteilt sich auf die nächsten Tage.</p>
           )}
           {kalibrierungHinweis}
           <div className="wiederholen-knoepfe">
-            <button className="primaer" autoFocus onClick={() => geheZu("heute")}>
+            {hatSchwach && (
+              <button
+                type="button"
+                className="primaer"
+                autoFocus
+                disabled={speichert}
+                onClick={() => void starteNachrunde(lage.schwach, lage.heute)}
+              >
+                Nochmal-Karten direkt üben ({lage.schwach.length})
+              </button>
+            )}
+            <button type="button" className={hatSchwach ? undefined : "primaer"} autoFocus={!hatSchwach} onClick={() => geheZu("heute")}>
               Zu Heute
             </button>
           </div>
+          {fehler && <p className="fehler klein">Nicht gestartet: {fehler}</p>}
         </div>
       </section>
     );
   }
   if (!karte) return null;
 
+  const fortschritt = rundenFortschritt(runde);
   const rueckseite = runde.phase === "antwort" || runde.phase === "ergebnis";
   const zeigeOptionen = runde.phase === "optionen" || runde.phase === "ergebnis";
   const istErgebnis = runde.phase === "ergebnis";
@@ -821,6 +910,19 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
     <section className="wiederholen" aria-label="Wiederholen" ref={flaeche}>
       <div className="wiederholen-innen">
         {filterLeiste}
+        {!bearbeite && fortschritt.gesamt > 0 && (
+          <div className="wiederholen-fortschritt" data-testid="sitzungs-fortschritt">
+            <Balken
+              anteil={fortschritt.anteil}
+              name={`${istNachrunde ? "Nachrunde" : "Sitzungsfortschritt"}: ${fortschritt.erledigt} von ${fortschritt.gesamt} Karten`}
+            />
+            <span className="etikett wiederholen-fortschritt-zaehler" data-testid="fortschritt-zaehler">
+              {istNachrunde
+                ? `Nachrunde · ${fortschritt.erledigt} / ${fortschritt.gesamt}`
+                : `${fortschritt.erledigt} / ${fortschritt.gesamt}`}
+            </span>
+          </div>
+        )}
         <header className="wiederholen-kopf">
           <span className="etikett">
             {karte.thema_titel ? `${karte.thema_titel} · ` : ""}

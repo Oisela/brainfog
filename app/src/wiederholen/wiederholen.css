@@ -46,6 +46,30 @@
   margin: 0 auto;
   padding: var(--s8) var(--s6);
 }
+.wiederholen-fortschritt {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
+}
+.wiederholen-fortschritt .kritzel {
+  flex: 1;
+  min-width: 0;
+}
+.wiederholen-fortschritt-zaehler {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.wiederholen-abschluss {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--rule);
+  font-variant-numeric: tabular-nums;
+}
 .wiederholen-kopf {
   display: flex;
   flex-wrap: wrap;

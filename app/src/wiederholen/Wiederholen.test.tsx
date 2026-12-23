@@ -1347,5 +1347,139 @@ describe("Erst produzieren, Selbstabgleich & Prüfpunkte-Doppelung (FL5-PROD)", 
     expect(rueckText2.match(/Gültigkeitsbereich/g)).toHaveLength(1);
     expect(rueckText2.match(/Einheiten geprüft/g)).toHaveLength(1);
   });
+
+  it("zeigt Fortschrittsbalken mit ARIA-Attributen und Zähler X / Y während der Sitzung (WIED-STAT)", async () => {
+    const k1 = { ...SCHNELL, id: "P1", frage: "Frage 1?" };
+    const k2 = { ...SCHNELL, id: "P2", frage: "Frage 2?" };
+    const k3 = { ...SCHNELL, id: "P3", frage: "Frage 3?" };
+    const a = api(runde([k1, k2, k3]));
+    await zeige(<Wiederholen api={a} />);
+
+    const balken = () => wurzel.querySelector<HTMLElement>('[role="progressbar"]');
+    const zaehler = () => wurzel.querySelector<HTMLElement>('[data-testid="fortschritt-zaehler"]');
+
+    // Genau ein Fortschrittsbalken und ein Zähler, Start bei 0 / 3.
+    expect(wurzel.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+    expect(balken()?.getAttribute("aria-valuenow")).toBe("0");
+    expect(balken()?.getAttribute("aria-valuemax")).toBe("100");
+    expect(zaehler()?.textContent).toBe("0 / 3");
+
+    // Karte 1 sofort gewusst -> 1 / 3 (33 %).
+    await taste(" ");
+    await taste("3");
+    expect(balken()?.getAttribute("aria-valuenow")).toBe("33");
+    expect(zaehler()?.textContent).toBe("1 / 3");
+
+    // Karte 2 nicht gewusst -> kehrt zurück, Fortschritt bleibt ehrlich bei 1 / 3.
+    await taste(" ");
+    await taste("1");
+    expect(balken()?.getAttribute("aria-valuenow")).toBe("33");
+    expect(zaehler()?.textContent).toBe("1 / 3");
+
+    // Karte 3 mit Mühe -> 2 / 3 (67 %).
+    await taste(" ");
+    await taste("2");
+    expect(balken()?.getAttribute("aria-valuenow")).toBe("67");
+    expect(zaehler()?.textContent).toBe("2 / 3");
+  });
+
+  it("bietet am Sitzungsende 1-Klick-Nachrunde genau für Nochmal-/Schwer-Karten und setzt Fortschritt zurück", async () => {
+    const k1 = { ...SCHNELL, id: "N1", frage: "Starke Karte?" };
+    const k2 = { ...SCHNELL, id: "N2", frage: "Nochmal-Karte?" };
+    const k3 = { ...SCHNELL, id: "N3", frage: "Schwere Karte?" };
+    const wirkungSchwach: SitzungsWirkung = {
+      karten: 3,
+      haelt_tage: 14,
+      gewusst: 1,
+      muehe: 1,
+      nicht_gewusst: 1,
+      hakte: ["Drude"],
+    };
+    const wirkungStark: SitzungsWirkung = {
+      karten: 2,
+      haelt_tage: 21,
+      gewusst: 2,
+      muehe: 0,
+      nicht_gewusst: 0,
+      hakte: [],
+    };
+    const a = api(runde([k1, k2, k3]), wirkungSchwach);
+    a.beenden.mockResolvedValueOnce(wirkungSchwach).mockResolvedValueOnce(wirkungStark);
+    a.starten.mockResolvedValueOnce("S1").mockResolvedValueOnce("S2");
+    await zeige(<Wiederholen api={a} />);
+
+    // k1: 3 (Sofort gewusst), k2: 1 (Wusste ich nicht -> kehrt zurück), k3: 2 (Mit Mühe), k2 Retry: 3.
+    await taste(" ");
+    await taste("3");
+    await taste(" ");
+    await taste("1");
+    await taste(" ");
+    await taste("2");
+    await taste(" ");
+    await taste("3");
+
+    expect(wurzel.querySelector('[data-testid="wirkung"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="zahlen"]')?.textContent).toBe("1 gewusst · 1 mit Mühe · 1 nicht gewusst");
+    expect(wurzel.querySelector('[data-testid="alles-sitzt"]')).toBeNull();
+
+    // Genau ein Primärknopf (D20): Nachrunde für die 2 schwachen Karten (N2, N3).
+    const nachrundeKnopf = knopf("Nochmal-Karten direkt üben");
+    expect(nachrundeKnopf).toBeTruthy();
+    expect(nachrundeKnopf.textContent).toContain("2");
+    expect(nachrundeKnopf.classList.contains("primaer")).toBe(true);
+    expect(wurzel.querySelectorAll("button.primaer")).toHaveLength(1);
+
+    // 1-Klick startet Nachrunde mit genau N2 und N3 und sauber zurückgesetztem Fortschritt.
+    await act(async () => nachrundeKnopf.click());
+    await act(async () => {});
+    expect(a.starten).toHaveBeenCalledTimes(2);
+    expect(wurzel.querySelector('[data-testid="fortschritt-zaehler"]')?.textContent).toBe("Nachrunde · 0 / 2");
+    expect(wurzel.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("0");
+    expect(wurzel.querySelector('[data-testid="frage"]')?.textContent).toContain("Nochmal-Karte?");
+
+    // N2 sofort gewusst -> 1 / 2, nächste Karte ist N3 (nicht N1!).
+    await taste(" ");
+    await taste("3");
+    expect(a.bewerten).toHaveBeenLastCalledWith("S2", "N2", 3);
+    expect(wurzel.querySelector('[data-testid="fortschritt-zaehler"]')?.textContent).toBe("Nachrunde · 1 / 2");
+    expect(wurzel.querySelector('[data-testid="frage"]')?.textContent).toContain("Schwere Karte?");
+
+    // N3 sofort gewusst -> Nachrunde fertig ohne schwache Karten: ruhige „Alles sitzt“-Meldung, kein Nachrunde-Knopf.
+    await taste(" ");
+    await taste("3");
+    expect(a.bewerten).toHaveBeenLastCalledWith("S2", "N3", 3);
+    expect(wurzel.querySelector('[data-testid="alles-sitzt"]')?.textContent).toContain("Alles sitzt");
+    expect(knopf("Nochmal-Karten direkt üben")).toBeUndefined();
+    expect(knopf("Zu Heute").classList.contains("primaer")).toBe(true);
+  });
+
+  it("zeigt bei fehlerfreier Sitzung eine ruhige „Alles sitzt“-Meldung ohne Nachrunde-Knopf", async () => {
+    const a = api(runde([SCHNELL]), { karten: 1, haelt_tage: 21, gewusst: 1, muehe: 0, nicht_gewusst: 0, hakte: [] });
+    await zeige(<Wiederholen api={a} />);
+    await taste(" ");
+    await taste("3");
+
+    expect(wurzel.querySelector('[data-testid="alles-sitzt"]')?.textContent).toContain("Alles sitzt");
+    expect(knopf("Nochmal-Karten direkt üben")).toBeUndefined();
+    expect(wurzel.querySelectorAll("button.primaer")).toHaveLength(1);
+    expect(knopf("Zu Heute").classList.contains("primaer")).toBe(true);
+  });
+
+  it("nimmt als schlecht gelöschte Karten nicht in die Nachrunde auf", async () => {
+    const k1 = { ...SCHNELL, id: "G1", frage: "Wird gelöscht?" };
+    const a = api(runde([k1]), { karten: 1, haelt_tage: 7, gewusst: 0, muehe: 0, nicht_gewusst: 1, hakte: [] });
+    await zeige(<Wiederholen api={a} />);
+
+    // Erst Note 1 -> kehrt zurück, dann als schlecht löschen.
+    await taste(" ");
+    await taste("1");
+    await taste(" ");
+    await act(async () => knopf("Karte ist schlecht").click());
+    await act(async () => knopf("Wirklich löschen?").click());
+    await act(async () => {});
+
+    expect(wurzel.querySelector('[data-testid="wirkung"]')).not.toBeNull();
+    expect(knopf("Nochmal-Karten direkt üben")).toBeUndefined();
+  });
 });
 
