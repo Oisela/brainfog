@@ -2,7 +2,78 @@
    has a fixed width, so a narrow window stacks the columns instead of running over (Testpunkt 26). */
 .cortex-liste {
   display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+.cortex-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+.cortex-filter-wahl {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.cortex-filter-wahl > button {
+  display: inline-flex;
+  align-items: center;
   gap: var(--s1);
+  white-space: nowrap;
+}
+.cortex-filter-zahl {
+  font-variant-numeric: tabular-nums;
+}
+.cortex-suche-feld {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 14em;
+  max-width: 20em;
+  min-width: 0;
+}
+.cortex-suche {
+  width: 100%;
+  min-width: 0;
+  padding: var(--s1) var(--s8) var(--s1) var(--s2);
+}
+.cortex-suche::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.cortex-suche-leeren {
+  position: absolute;
+  right: var(--s1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-m);
+  line-height: 1;
+}
+.cortex-suche-leeren:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+.cortex-filter-leer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding-block: var(--s3);
+  border-top: 1px solid var(--rule);
+}
+.cortex-filter-leer p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .cortex-spalten,
 .cortex-zeile {
