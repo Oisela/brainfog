@@ -3,7 +3,7 @@
 //! („05-Experimentalphysik III“ beside „19-Klassische und Quantenoptik“). Another subject's PDF
 //! opens only if his own words name it, or if he chose it as a source of the running plan.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::{plan, whiteboards};
@@ -34,10 +34,16 @@ impl Fachgrenze {
             return Self::default();
         };
         let lauf = brett.and_then(|b| plan::lauf(vault, b).ok().flatten());
-        let ordner = fachordner(vault).unwrap_or_default();
-        let erlaubt = lauf
-            .iter()
-            .flat_map(|l| &l.quellen)
+        let quellen: Vec<_> = lauf.iter().flat_map(|l| &l.quellen).collect();
+        // Without sources the folders need no walk.
+        let ordner = match quellen.is_empty() {
+            true => Vec::new(),
+            false => pdf::bestand(vault)
+                .and_then(|b| fachordner(vault, &aktiv, &b))
+                .unwrap_or_default(),
+        };
+        let erlaubt = quellen
+            .into_iter()
             .filter_map(plan::quelle_ort)
             .filter_map(|q| plan::datei_von(vault, q).ok().flatten())
             .filter_map(|(_, ort)| fach_von(&ordner, &ort).map(str::to_string))
@@ -50,12 +56,15 @@ impl Fachgrenze {
 
     /// Also allows the subjects his own words `frage` name, by folder, title or short name.
     pub fn mit_frage(mut self, vault: &Vault, frage: &str) -> Self {
-        if self.aktiv.is_none() || frage.trim().is_empty() {
+        let Some(aktiv) = self.aktiv.as_deref().filter(|_| !frage.trim().is_empty()) else {
             return self;
-        }
+        };
         let frage = format!(" {} ", woerter(frage));
         let (faecher, _) = objekte::list(vault, Typ::Fach).unwrap_or_default();
-        for (_, name) in fachordner(vault).unwrap_or_default() {
+        let ordner = pdf::bestand(vault)
+            .and_then(|b| fachordner(vault, aktiv, &b))
+            .unwrap_or_default();
+        for (_, name) in ordner {
             let kurz = ohne_nummer(&name).to_string();
             let mut namen = vec![kurz.clone()];
             for f in &faecher {
@@ -82,8 +91,8 @@ impl Fachgrenze {
         let Some(aktiv) = self.aktiv.as_deref().filter(|_| !quellen.is_empty()) else {
             return Ok(fremd);
         };
-        let ordner = fachordner(vault)?;
         let bestand = pdf::bestand(vault)?;
+        let ordner = fachordner(vault, aktiv, &bestand)?;
         for q in quellen {
             // A name that fits several files or none is refused where it is opened.
             let Ok(Some(f)) = pdf::fund_in(vault, q, &bestand) else {
@@ -99,11 +108,14 @@ impl Fachgrenze {
     }
 }
 
-/// `05-Optik` without its sorting number: `Optik`; of a nested Cortex the last folder.
+/// Of a nested Cortex the last folder.
+fn letzter(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+/// `05-Optik` without its sorting number: `Optik`.
 fn ohne_nummer(name: &str) -> &str {
-    name.rsplit('/')
-        .next()
-        .unwrap_or(name)
+    letzter(name)
         .trim_start_matches(|z: char| z.is_ascii_digit())
         .trim_start_matches(['-', '_', ' ', '.'])
 }
@@ -128,8 +140,18 @@ fn echt(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
 
-/// The folders of the subjects on this device, with the name a Cortex has.
-fn fachordner(vault: &Vault) -> Result<Vec<(PathBuf, String)>> {
+/// `05-Ex3` or `3_Mechanik`: one or two digits, a separator, a name. No year, date or ID.
+fn wie_fachordner(name: &str) -> bool {
+    let rest = name.trim_start_matches(|z: char| z.is_ascii_digit());
+    matches!(name.len() - rest.len(), 1..=2)
+        && rest.starts_with(['-', '_', ' ', '.'])
+        && ohne_nummer(name).starts_with(char::is_alphabetic)
+}
+
+/// The folders of the subjects on this device, with the name a Cortex has. Also those of
+/// `bestand` deeper down (#2757: `Archiv/03-Mechanik`): a copy of a known subject under that
+/// subject's name, any other numbered folder under its own.
+fn fachordner(vault: &Vault, aktiv: &str, bestand: &[pdf::Fund]) -> Result<Vec<(PathBuf, String)>> {
     let nummeriert = |n: &str| n.starts_with(|c: char| c.is_ascii_digit());
     let mut out: Vec<(PathBuf, String)> = Vec::new();
     for dv in dateien::vaults(vault)? {
@@ -160,6 +182,35 @@ fn fachordner(vault: &Vault) -> Result<Vec<(PathBuf, String)>> {
                     out.push((pfad, name));
                 }
             }
+        }
+    }
+    let mut gesehen = HashSet::new();
+    for f in bestand {
+        if !gesehen.insert(f.pfad.parent()) || fach_von(&out, &f.pfad).is_some() {
+            continue;
+        }
+        let teile: Vec<&str> = f.quelle.split('/').collect();
+        let ueber = &teile[..teile.len() - 1];
+        // The active one first: of two semesters' „05-Ex3“ a copy counts as his.
+        let bekannt = |t: &str| {
+            std::iter::once(aktiv)
+                .chain(out.iter().map(|(_, n)| n.as_str()))
+                .find(|n| letzter(n) == t)
+        };
+        // The outermost, as a subject has numbered folders of its own (`01-Skript`).
+        let fund = ueber
+            .iter()
+            .enumerate()
+            .find_map(|(i, t)| Some((i, bekannt(t)?)))
+            .or_else(|| {
+                // Without numbered subjects a number means nothing.
+                let i = ueber.iter().position(|t| wie_fachordner(t))?;
+                wie_fachordner(letzter(aktiv)).then_some((i, ueber[i]))
+            });
+        let Some((i, name)) = fund else { continue };
+        if let Some(p) = f.pfad.ancestors().nth(teile.len() - 1 - i) {
+            let neu = (echt(p), name.to_string());
+            out.push(neu);
         }
     }
     Ok(out)
@@ -232,6 +283,63 @@ mod tests {
         }
         // Without an active subject nothing is held back.
         assert!(fremd(&Fachgrenze::neu(&v, None, None)).is_empty());
+    }
+
+    /// #2757: only folders directly beside the active subject counted.
+    #[test]
+    fn nested_subject_folders_are_foreign_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let qm = "10-Quantenmechanik";
+        let fremde = [
+            ("03-Mechanik/a.pdf", "03-Mechanik"),
+            ("vault-a/03-Mechanik/b.pdf", "03-Mechanik"),
+            ("Archiv/alt/03-Mechanik/01-Skript/c.pdf", "03-Mechanik"),
+            ("Semester1/05-Ex3/d.pdf", "05-Ex3"),
+        ];
+        let freie = [
+            "10-Quantenmechanik/03-Blatt/e.pdf",
+            "Archiv/10-Quantenmechanik/03-Blatt/f.pdf",
+            "01-Semester/10-Quantenmechanik/g.pdf",
+            "Archiv/2025/h.pdf",
+            "Archiv/12-10 Vorlesung/i.pdf",
+            "Archiv/03-Mechanik.pdf",
+        ];
+        for p in fremde.iter().map(|(p, _)| p).chain(&freie) {
+            let ort = drive.path().join(p);
+            std::fs::create_dir_all(ort.parent().unwrap()).unwrap();
+            std::fs::write(ort, "%PDF").unwrap();
+        }
+        let g = Fachgrenze {
+            aktiv: Some(qm.into()),
+            erlaubt: vec![],
+        };
+        let alle: Vec<&str> = fremde.iter().map(|(p, _)| *p).chain(freie).collect();
+        let soll: BTreeMap<String, String> = fremde
+            .iter()
+            .map(|(p, f)| (p.to_string(), f.to_string()))
+            .collect();
+        // A plain PDF folder knows no Cortex; the names in the path are enough.
+        pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+        assert_eq!(g.fremde(&v, &alle).unwrap(), soll);
+        let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+        // Beside the Cortex a numbered folder is a subject of its own (#2712).
+        std::fs::remove_dir_all(drive.path().join("01-Semester")).unwrap();
+        dateien::schalter_setzen(&v, vid, qm, Schalter::Cortex, true).unwrap();
+        dateien::einlesen(&v, vid).unwrap();
+        assert_eq!(g.fremde(&v, &alle).unwrap(), soll);
+        // Named by him, the copies open too.
+        let g = g.mit_frage(&v, "Zeig mir das aus Mechanik und Ex3");
+        assert!(g.fremde(&v, &alle).unwrap().is_empty());
+        // Without numbered subjects a number is just a chapter.
+        let g = Fachgrenze {
+            aktiv: Some("Optik".into()),
+            erlaubt: vec![],
+        };
+        let kapitel = ["Semester1/05-Ex3/d.pdf"];
+        assert!(g.fremde(&v, &kapitel).unwrap().is_empty());
     }
 
     fn jetzt() -> chrono::DateTime<chrono::FixedOffset> {
