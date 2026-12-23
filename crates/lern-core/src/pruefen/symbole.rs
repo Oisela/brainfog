@@ -4,13 +4,28 @@
 //! 1. **Symbol collisions (#1931):** detects when the same formula symbol is
 //!    defined with two contradictory meanings inside one tile or explanation
 //!    without disambiguation (index, `\mathcal`, `\vec`, …), e.g. `L` as both
-//!    Lagrange function and angular momentum.
+//!    Lagrange function and angular momentum. Recognizes list/colon, `=`, `:=`,
+//!    `\equiv`, verb connectors (`ist`/`sei` with article, `steht für`,
+//!    `bezeichnet`, `bedeutet`), German V2 order, dashes (`–`/`—`/` - `),
+//!    parenthetical definitions (`$L$ (Drehimpuls)`), Markdown/HTML legend
+//!    tables, "meaning before symbol" (`Die Lagrange-Funktion $L$`,
+//!    `Drehimpuls L`), and the canonical polar-coordinate Lagrangian
+//!    `$L = ... - V(r)$`.
+//!    *Limits:* free prose without a clear noun/symbol pattern and multi-tile
+//!    collisions across separate tiles are not detected.
 //! 2. **QM operator sign / `i`-factor (#1926):** detects sign or missing-`i`
 //!    errors in Hermitian quantum mechanics operators (`\hat{E} = i\hbar \partial_t`,
-//!    `\hat{p} = -i\hbar \nabla`) and their squares (`i^2 = (-i)^2 = -1`, e.g.
-//!    `\hat{E}^2 = -\hbar^2 \partial_t^2`, `\hat{p}^2 = -\hbar^2 \nabla^2`).
+//!    `\hat{p} = -i\hbar \nabla`, optional trailing wavefunction `\psi`),
+//!    their squares (`i^2 = (-i)^2 = -1`, `\hat{E}^2 = -\hbar^2 \partial_t^2`,
+//!    `\hat{p}^2 = -\hbar^2 \nabla^2`), and the quantized electric field operator
+//!    (`\hat{\vec{E}} = i\varepsilon_\omega(\hat{a}\vec{f} - \hat{a}^\dagger\vec{f}^*)`,
+//!    as well as unphased mode-function squares `(\hat{a}\cdots + \hat{a}^\dagger\cdots)^2`).
+//!    *Limits:* bare quadrature combinations `(\hat{a} + \hat{a}^\dagger)^2` without
+//!    mode functions or ellipses are allowed (valid for `\hat{X}`); arbitrary
+//!    symbolic algebra is not performed.
 //!
-//! Works on Markdown, plain text, and HTML fragments (tags are stripped).
+//! Works on Markdown, plain text, and HTML fragments (`<style>` is stripped;
+//! from `<script>` only `Erklaer.regler` `titel:` labels are inspected).
 
 use std::collections::BTreeMap;
 
@@ -43,7 +58,9 @@ pub fn pruefe_physik_kachel(text: &str) -> Vec<SymbolHinweis> {
     out
 }
 
-/// Strips HTML tags while preserving math inequalities like `E < 0`.
+/// Strips HTML tags while preserving math inequalities like `E < 0`, converting
+/// table cells to ` | ` so legend tables share the Markdown table parser, and
+/// keeping only `titel:` labels from `<script>` blocks (e.g. `Erklaer.regler`).
 fn entferne_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let chars: Vec<char> = text.chars().collect();
@@ -62,13 +79,33 @@ fn entferne_html(text: &str) -> String {
                         .next()
                         .unwrap_or("")
                         .to_ascii_lowercase();
-                    if matches!(
-                        name.as_str(),
-                        "br" | "p" | "li" | "div" | "tr" | "h1" | "h2" | "h3" | "h4"
-                    ) {
-                        out.push('\n');
-                    } else {
-                        out.push(' ');
+                    let ist_ende = tag.starts_with('/');
+                    if !ist_ende && (name == "style" || name == "script") {
+                        let body_start = i + 1 + rel_end + 1;
+                        let body_end = finde_schliess_tag(&chars, body_start, &name);
+                        if name == "script" {
+                            let js: String = chars[body_start..body_end].iter().collect();
+                            extrahiere_regler_titel(&js, &mut out);
+                        }
+                        if let Some(close_rel) = chars[body_end..].iter().position(|&c| c == '>') {
+                            i = body_end + close_rel + 1;
+                        } else {
+                            i = chars.len();
+                        }
+                        continue;
+                    }
+                    match name.as_str() {
+                        "br" | "p" | "li" | "div" | "tr" | "h1" | "h2" | "h3" | "h4" => {
+                            out.push('\n');
+                        }
+                        "td" | "th" => {
+                            if ist_ende {
+                                out.push_str(" | ");
+                            } else {
+                                out.push(' ');
+                            }
+                        }
+                        _ => out.push(' '),
                     }
                     i += rel_end + 2;
                     continue;
@@ -79,6 +116,49 @@ fn entferne_html(text: &str) -> String {
         i += 1;
     }
     out.replace("&nbsp;", " ")
+        .replace("&ndash;", "–")
+        .replace("&mdash;", "—")
+}
+
+fn finde_schliess_tag(chars: &[char], start: usize, tag_name: &str) -> usize {
+    let nadel = format!("</{tag_name}");
+    let nadel_len = nadel.len();
+    let mut i = start;
+    while i + nadel_len <= chars.len() {
+        if chars[i] == '<' && chars[i + 1] == '/' {
+            let cand: String = chars[i..i + nadel_len].iter().collect();
+            if cand.eq_ignore_ascii_case(&nadel) {
+                return i;
+            }
+        }
+        i += 1;
+    }
+    chars.len()
+}
+
+/// Extracts `titel: "..."` values from `Erklaer.regler(...)` calls inside `<script>`.
+fn extrahiere_regler_titel(js: &str, out: &mut String) {
+    for zeile in js.lines() {
+        if !zeile.contains("Erklaer.regler") {
+            continue;
+        }
+        let Some(pos) = zeile.find("titel") else {
+            continue;
+        };
+        let rest = zeile[pos + "titel".len()..].trim_start();
+        let Some(rest) = rest.strip_prefix(':') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(quote) = rest.chars().next().filter(|&c| c == '"' || c == '\'') else {
+            continue;
+        };
+        if let Some(end) = rest[1..].find(quote) {
+            out.push('\n');
+            out.push_str(&rest[1..1 + end]);
+            out.push('\n');
+        }
+    }
 }
 
 // --- Symbol collisions (#1931) ---
@@ -143,47 +223,119 @@ const ARTIKEL: &[&str] = &[
     "als ",
 ];
 
-const EIGENSCHAFTEN: &[&str] = &[
-    "gegeben",
-    "gesucht",
-    "konstant",
-    "null",
-    "unbekannt",
-    "bekannt",
-    "groß",
-    "klein",
-    "positiv",
-    "negativ",
-    "reell",
-    "komplex",
-    "symmetrisch",
-    "antisymmetrisch",
-    "hermitesch",
-    "erhalten",
-    "frei",
-    "beliebig",
-    "gleich",
-    "ungleich",
-    "größer",
-    "kleiner",
-    "hier",
-    "nur",
-    "noch",
-    "auch",
-    "nicht",
-    "abhängig",
-    "unabhängig",
-    "proportional",
-    "minimal",
-    "maximal",
-    "richtig",
-    "falsch",
-    "wahr",
+/// Filler adverbs allowed between `ist`/`sei` and a defining article.
+const FUELLWOERTER: &[&str] = &[
+    "hier ",
+    "dabei ",
+    "stets ",
+    "immer ",
+    "meist ",
+    "also ",
+    "nun ",
+    "jetzt ",
+    "somit ",
+    "damit ",
+    "noch ",
+    "auch ",
+    "dann ",
+    "daher ",
+    "folglich ",
+    "genau ",
+    "einfach ",
+];
+
+/// Generic meta-nouns that never denote a physical quantity in "noun $sym$".
+const GENERISCHE_NOMEN: &[&str] = &[
+    "symbol",
+    "zeichen",
+    "größe",
+    "variable",
+    "konstante",
+    "parameter",
+    "wert",
+    "zahl",
+    "nummer",
+    "index",
+    "exponent",
+    "faktor",
+    "term",
+    "summand",
+    "ausdruck",
+    "formel",
+    "gleichung",
+    "bedingung",
+    "annahme",
+    "näherung",
+    "ergebnis",
+    "lösung",
+    "antwort",
+    "frage",
+    "option",
+    "hinweis",
+    "legende",
+    "regler",
+    "kachel",
+    "schritt",
+    "aufgabe",
+    "teil",
+    "abschnitt",
+    "kapitel",
+    "spalte",
+    "zeile",
+    "beispiel",
+    "abbildung",
+    "bild",
+    "grafik",
+    "fall",
+    "punkt",
+    "stelle",
+    "position",
+    "ort",
+    "richtung",
+    "komponente",
+    "achse",
+    "ebene",
+    "gerade",
+    "kurve",
+    "linie",
+    "fläche",
+    "seite",
+    "ecke",
+    "kante",
+    "knoten",
+    "bereich",
+    "intervall",
+    "funktion",
     "vektor",
     "skalar",
     "operator",
-    "größe",
-    "antwort",
+    "matrix",
+    "tensor",
+    "menge",
+    "klasse",
+    "typ",
+    "art",
+    "form",
+    "zustand",
+    "prozess",
+    "vorgang",
+    "änderung",
+    "differenz",
+    "summe",
+    "produkt",
+    "quotient",
+    "ableitung",
+    "integral",
+    "koordinaten",
+    "polarkoordinaten",
+    "vorzeichen",
+    "einheit",
+    "satz",
+    "lemma",
+    "korollar",
+    "beweis",
+    "überblick",
+    "definition",
 ];
 
 const VERB_VERBINDER: &[&str] = &["steht für ", "bezeichnet ", "bedeutet ", "ist ", "sei "];
@@ -201,6 +353,12 @@ const KLAUSEL_TRENNER: &[&str] = &[
 const PRAEPOSITION_SCHWANZ: &[&str] = &[
     " des ", " der ", " eines ", " einer ", " im ", " in ", " mit ", " von ", " für ", " bei ",
     " auf ", " aus ", " zum ", " zur ", " am ", " an ",
+];
+
+const EINHEITEN_KURZ: &[&str] = &[
+    "m", "cm", "mm", "km", "nm", "s", "ms", "min", "h", "kg", "g", "mg", "n", "j", "ev", "kev",
+    "mev", "gev", "w", "kw", "hz", "khz", "mhz", "ghz", "pa", "bar", "v", "mv", "kv", "a", "ma",
+    "c", "f", "t", "k", "mol", "rad", "deg", "ohm",
 ];
 
 /// Checks whether the same physics formula symbol is defined with contradictory
@@ -248,16 +406,15 @@ fn vertraeglich(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
-    // Single-word refinements like "energie" vs. "gesamtenergie" are not contradictions,
-    // while multi-word opposites like "elektrischefeldstärke" vs. "magnetischefeldstärke" are.
     let a_compact: String = a.chars().filter(|c| c.is_alphanumeric()).collect();
     let b_compact: String = b.chars().filter(|c| c.is_alphanumeric()).collect();
     if a_compact == b_compact {
         return true;
     }
-    let a_worte = a.split_whitespace().count();
-    let b_worte = b.split_whitespace().count();
-    if a_worte == 1 && b_worte == 1 {
+    let a_worte: Vec<&str> = a.split_whitespace().collect();
+    let b_worte: Vec<&str> = b.split_whitespace().collect();
+    // Single-word refinements like "energie" vs. "gesamtenergie".
+    if a_worte.len() == 1 && b_worte.len() == 1 {
         let (kurz, lang) = if a_compact.len() <= b_compact.len() {
             (&a_compact, &b_compact)
         } else {
@@ -265,6 +422,21 @@ fn vertraeglich(a: &str, b: &str) -> bool {
         };
         if kurz.chars().count() >= 5 && lang.contains(kurz.as_str()) {
             return true;
+        }
+    }
+    // Multi-word refinements with the same head noun when one side is only that noun
+    // ("masse" vs. "träge masse", "energie" vs. "kinetische energie"), while
+    // "elektrische feldstärke" vs. "magnetische feldstärke" still collides.
+    if (a_worte.len() == 1 && b_worte.len() > 1) || (b_worte.len() == 1 && a_worte.len() > 1) {
+        let (kurz, lang) = if a_worte.len() == 1 {
+            (a_worte[0], &b_worte)
+        } else {
+            (b_worte[0], &a_worte)
+        };
+        if let Some(&hauptwort) = lang.last() {
+            if kurz == hauptwort {
+                return true;
+            }
         }
     }
     false
@@ -288,16 +460,26 @@ fn normalisiere_bedeutung(text: &str) -> String {
 }
 
 fn extrahiere_definitionen(zeile: &str, ist_liste: bool) -> Vec<(String, String)> {
+    // Legend table row (Markdown or converted HTML `<tr><td>…</td><td>…</td></tr>`).
+    if let Some(paar) = extrahiere_tabellenzeile(zeile) {
+        return vec![paar];
+    }
+
     let mut out = Vec::new();
     let chars: Vec<char> = zeile.chars().collect();
     let mut i = 0;
 
     while i < chars.len() {
-        // 1. Math-delimited symbol: `$L$`, `$\mathcal{L}$`, `$L_z$`, ...
+        // 1. Math-delimited symbol or canonical Lagrangian formula: `$L$`, `$L = T - V$`, ...
         if chars[i] == '$' && (i == 0 || chars[i - 1] != '\\') {
             if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '$') {
                 let inner: String = chars[i + 1..i + 1 + rel_end].iter().collect();
                 let after = i + 1 + rel_end + 1;
+                if let Some(lagrange) = erkenne_lagrange_formel(inner.trim()) {
+                    out.push(lagrange);
+                    i = after;
+                    continue;
+                }
                 if let Some(sym) = normalisiere_symbol(inner.trim()) {
                     if let Some((bed, next)) = lies_verbinder_und_bedeutung(&chars, after, true) {
                         out.push((sym, bed));
@@ -305,11 +487,16 @@ fn extrahiere_definitionen(zeile: &str, ist_liste: bool) -> Vec<(String, String)
                         continue;
                     }
                     if vorangehendes_ist_oder_sei(&chars, i) {
-                        if let Some((bed, next)) = lies_bedeutung(&chars, after) {
+                        if let Some((bed, next)) = lies_bedeutung(&chars, after, true) {
                             out.push((sym, bed));
                             i = next;
                             continue;
                         }
+                    }
+                    if let Some(bed) = bedeutung_vor_symbol(&chars, i) {
+                        out.push((sym, bed));
+                        i = after;
+                        continue;
                     }
                 }
                 i = after;
@@ -335,6 +522,15 @@ fn extrahiere_definitionen(zeile: &str, ist_liste: bool) -> Vec<(String, String)
                         i = next;
                         continue;
                     }
+                    // "Drehimpuls L" (only uppercase or Greek bare symbols to avoid prose noise).
+                    let erst = sym.chars().find(|c| c.is_alphabetic());
+                    if erst.is_some_and(|c| c.is_ascii_uppercase() || ist_griechisch(c)) {
+                        if let Some(bed) = bedeutung_vor_symbol(&chars, i) {
+                            out.push((sym, bed));
+                            i = after;
+                            continue;
+                        }
+                    }
                 }
                 i = after.max(i + 1);
                 continue;
@@ -345,6 +541,128 @@ fn extrahiere_definitionen(zeile: &str, ist_liste: bool) -> Vec<(String, String)
     }
 
     out
+}
+
+/// Parses a two-column legend row like `| $L$ | Lagrange-Funktion |`.
+fn extrahiere_tabellenzeile(zeile: &str) -> Option<(String, String)> {
+    if !zeile.contains('|') {
+        return None;
+    }
+    let zellen: Vec<&str> = zeile
+        .trim()
+        .trim_matches('|')
+        .split('|')
+        .map(str::trim)
+        .collect();
+    if zellen.len() < 2 {
+        return None;
+    }
+    // Skip Markdown table separator rows (`| --- | --- |`).
+    if zellen
+        .iter()
+        .all(|z| z.chars().all(|c| matches!(c, '-' | ':' | ' ')))
+    {
+        return None;
+    }
+    let sym_raw = zellen[0].trim_matches(|c: char| matches!(c, '$' | '*' | '_' | '`' | ' '));
+    let sym = normalisiere_symbol(sym_raw)?;
+    let bed_chars: Vec<char> = zellen[1].chars().collect();
+    let (bed, _) = lies_bedeutung(&bed_chars, 0, false)?;
+    Some((sym, bed))
+}
+
+/// Recognizes the canonical Lagrangian formula `L = T - V(...)` or polar-coordinate
+/// `L = ... \dot{r}^2 + r^2\dot{\varphi}^2 ... - V(r)` (#1931).
+fn erkenne_lagrange_formel(expr: &str) -> Option<(String, String)> {
+    let kompakt = expr.replace([' ', '\t'], "");
+    let (lhs, rhs) = kompakt.split_once('=')?;
+    if lhs != "L" && lhs != "\\mathcal{L}" {
+        return None;
+    }
+    let ist_t_minus_v = rhs.starts_with("T-V")
+        || ((rhs.contains("\\dot{r}") || rhs.contains("\\dot{\\varphi}")) && rhs.contains("-V("));
+    if ist_t_minus_v {
+        return Some((lhs.to_string(), "Lagrange-Funktion".to_string()));
+    }
+    None
+}
+
+/// Handles "meaning before symbol", e.g. `Die Lagrange-Funktion $L$` or `Drehimpuls L`.
+fn bedeutung_vor_symbol(chars: &[char], sym_start: usize) -> Option<String> {
+    if sym_start == 0 {
+        return None;
+    }
+    let before = chars[..sym_start]
+        .iter()
+        .collect::<String>()
+        .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_'))
+        .to_string();
+    if before.is_empty() {
+        return None;
+    }
+    // Cut at the start of the current clause.
+    let seg = before
+        .rsplit(['.', '!', '?', ';', ':', ',', '|', '\n', '(', ')'])
+        .next()
+        .unwrap_or(&before)
+        .trim();
+    let words: Vec<&str> = seg.split_whitespace().collect();
+    let nomen = *words.last()?;
+    if nomen.chars().count() < 4
+        || !nomen.chars().next().is_some_and(char::is_uppercase)
+        || !nomen.chars().any(char::is_lowercase)
+        || !nomen.chars().all(|c| c.is_alphabetic() || c == '-')
+    {
+        return None;
+    }
+    let nomen_lower = nomen.to_lowercase();
+    if GENERISCHE_NOMEN.contains(&nomen_lower.as_str()) {
+        return None;
+    }
+    // Include one preceding lowercase adjective ("elektrische Feldstärke $E$").
+    let phrase = if words.len() >= 2 {
+        let prev = words[words.len() - 2];
+        let prev_lower = prev.to_lowercase();
+        let ist_artikel_oder_fuell = ARTIKEL.iter().any(|a| a.trim() == prev_lower)
+            || matches!(
+                prev_lower.as_str(),
+                "und"
+                    | "oder"
+                    | "sowie"
+                    | "mit"
+                    | "für"
+                    | "von"
+                    | "aus"
+                    | "bei"
+                    | "zur"
+                    | "zum"
+                    | "als"
+                    | "ist"
+                    | "sei"
+                    | "in"
+                    | "im"
+                    | "an"
+                    | "am"
+                    | "auf"
+                    | "auch"
+                    | "hier"
+            );
+        if !ist_artikel_oder_fuell
+            && prev.chars().count() >= 4
+            && prev.chars().next().is_some_and(char::is_lowercase)
+            && prev.chars().all(char::is_alphabetic)
+        {
+            format!("{prev} {nomen}")
+        } else {
+            nomen.to_string()
+        }
+    } else {
+        nomen.to_string()
+    };
+    if !ist_gueltige_bedeutung(&phrase) {
+        return None;
+    }
+    Some(phrase)
 }
 
 /// Handles German V2 word order like "Hier ist $L$ die Lagrange-Funktion".
@@ -417,7 +735,25 @@ fn lies_verbinder_und_bedeutung(
     while i < chars.len() && chars[i].is_whitespace() {
         i += 1;
     }
+    if i >= chars.len() {
+        return None;
+    }
+
+    // Parenthetical definition: `$L$ (Lagrange-Funktion)`.
+    if chars[i] == '(' {
+        let close_rel = chars[i + 1..].iter().position(|&c| c == ')')?;
+        let inner: String = chars[i + 1..i + 1 + close_rel].iter().collect();
+        let trimmed = inner.trim();
+        if EINHEITEN_KURZ.contains(&trimmed.to_lowercase().as_str()) {
+            return None;
+        }
+        let inner_chars: Vec<char> = trimmed.chars().collect();
+        let (bed, _) = lies_bedeutung(&inner_chars, 0, false)?;
+        return Some((bed, i + 1 + close_rel + 1));
+    }
+
     let rest: String = chars[i..].iter().collect();
+    let mut artikel_pflicht = false;
 
     let after_conn = if rest.starts_with(":=") {
         i + 2
@@ -426,13 +762,16 @@ fn lies_verbinder_und_bedeutung(
     } else if rest.starts_with('≡')
         || (rest.starts_with('=') && !rest.starts_with("=="))
         || (doppelpunkt_erlaubt && rest.starts_with(':'))
+        || rest.starts_with('–')
+        || rest.starts_with('—')
+        || (rest.starts_with("- ") && i > 0 && chars[i - 1].is_whitespace())
     {
         i + 1
     } else {
-        let lower = rest.to_lowercase();
         let mut hit = None;
         for v in VERB_VERBINDER {
-            if lower.starts_with(v) {
+            if starts_with_ignore_case(&rest, v) {
+                artikel_pflicht = *v == "ist " || *v == "sei ";
                 hit = Some(i + v.chars().count());
                 break;
             }
@@ -440,11 +779,11 @@ fn lies_verbinder_und_bedeutung(
         hit?
     };
 
-    let (bed, end) = lies_bedeutung(chars, after_conn)?;
+    let (bed, end) = lies_bedeutung(chars, after_conn, artikel_pflicht)?;
     Some((bed, end))
 }
 
-fn lies_bedeutung(chars: &[char], start: usize) -> Option<(String, usize)> {
+fn lies_bedeutung(chars: &[char], start: usize, artikel_pflicht: bool) -> Option<(String, usize)> {
     let mut i = start;
     while i < chars.len() && (chars[i].is_whitespace() || matches!(chars[i], '*' | '_' | '`')) {
         i += 1;
@@ -466,23 +805,42 @@ fn lies_bedeutung(chars: &[char], start: usize) -> Option<(String, usize)> {
         .trim_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_' | '`'))
         .to_string();
 
-    // Trim trailing clause conjunctions like "und", "sowie", "bzw.".
+    // Trim trailing clause conjunctions using byte offsets directly on `text`
+    // (safe for multi-byte case mappings like `ẞ` -> `ß`).
     let mut cut = text.len();
     for t in KLAUSEL_TRENNER {
-        if let Some(pos) = text.to_lowercase().find(t) {
+        if let Some(pos) = finde_trenner_byte(&text, t) {
             cut = cut.min(pos);
         }
     }
     text.truncate(cut);
     let mut text = text.trim().to_string();
 
+    // Skip filler adverbs like "hier" right after `ist`/`sei`.
+    if artikel_pflicht {
+        loop {
+            let mut stripped = false;
+            for fw in FUELLWOERTER {
+                if let Some(rest) = strip_prefix_ignore_case(&text, fw) {
+                    text = rest.trim().to_string();
+                    stripped = true;
+                    break;
+                }
+            }
+            if !stripped {
+                break;
+            }
+        }
+    }
+
     // Strip leading German articles / qualifiers.
+    let mut hatte_artikel = false;
     loop {
-        let lower = text.to_lowercase();
         let mut stripped = false;
         for art in ARTIKEL {
-            if lower.starts_with(art) {
-                text = text[art.len()..].trim().to_string();
+            if let Some(rest) = strip_prefix_ignore_case(&text, art) {
+                text = rest.trim().to_string();
+                hatte_artikel = true;
                 stripped = true;
                 break;
             }
@@ -492,10 +850,48 @@ fn lies_bedeutung(chars: &[char], start: usize) -> Option<(String, usize)> {
         }
     }
 
+    if artikel_pflicht && !hatte_artikel {
+        return None;
+    }
+
     if !ist_gueltige_bedeutung(&text) {
         return None;
     }
     Some((text, end))
+}
+
+/// Finds `trenner` (lowercase, starting with `' '`) case-insensitively and
+/// returns its byte offset in the original `text` (UTF-8 boundary safe even for `ẞ`).
+fn finde_trenner_byte(text: &str, trenner: &str) -> Option<usize> {
+    let t_len = trenner.chars().count();
+    text.char_indices().find_map(|(byte_pos, c)| {
+        if c != ' ' {
+            return None;
+        }
+        let mut it = text[byte_pos..].chars();
+        let mut prefix = String::new();
+        for _ in 0..t_len {
+            prefix.push(it.next()?);
+        }
+        (prefix.to_lowercase() == trenner).then_some(byte_pos)
+    })
+}
+
+fn starts_with_ignore_case(text: &str, prefix_lower: &str) -> bool {
+    strip_prefix_ignore_case(text, prefix_lower).is_some()
+}
+
+fn strip_prefix_ignore_case<'a>(text: &'a str, prefix_lower: &str) -> Option<&'a str> {
+    let p_len = prefix_lower.chars().count();
+    let mut end_byte = 0usize;
+    let mut prefix = String::new();
+    let mut it = text.char_indices();
+    for _ in 0..p_len {
+        let (idx, c) = it.next()?;
+        prefix.push(c);
+        end_byte = idx + c.len_utf8();
+    }
+    (prefix.to_lowercase() == prefix_lower).then_some(&text[end_byte..])
 }
 
 fn ist_gueltige_bedeutung(text: &str) -> bool {
@@ -523,12 +919,7 @@ fn ist_gueltige_bedeutung(text: &str) -> bool {
     if !text.chars().any(char::is_lowercase) {
         return false;
     }
-    let lower = text.to_lowercase();
-    let erstes_wort = lower.split_whitespace().next().unwrap_or("");
-    if EIGENSCHAFTEN.contains(&erstes_wort) || lower.starts_with("antwort ") {
-        return false;
-    }
-    true
+    !text.to_lowercase().starts_with("antwort ")
 }
 
 fn ist_griechisch(c: char) -> bool {
@@ -645,10 +1036,21 @@ fn schliessende_klammer(chars: &[char], open: usize) -> Option<usize> {
 
 /// Checks Hermitian QM operator definitions and squares for sign / `i`-factor
 /// errors (`\hat{E} = i\hbar \partial_t`, `\hat{p} = -i\hbar \nabla`,
-/// `(i)^2 = (-i)^2 = -1`, e.g. `\hat{E}^2 = -\hbar^2 \partial_t^2`).
+/// `(i)^2 = (-i)^2 = -1`, `\hat{E}^2 = -\hbar^2 \partial_t^2`), as well as the
+/// quantized electric field operator (`\hat{\vec{E}} = i\varepsilon_\omega(\hat{a}\vec{f} - \hat{a}^\dagger\vec{f}^*)`)
+/// and unphased mode-function squares `(\hat{a}\cdots + \hat{a}^\dagger\cdots)^2`.
 pub fn pruefe_qm_vorzeichen(text: &str) -> Vec<SymbolHinweis> {
-    let norm = normalisiere_mathe(text);
+    let bereinigt = entferne_html(text);
+    let norm = normalisiere_mathe(&bereinigt);
     let mut hinweise = Vec::new();
+
+    if pruefe_feldoperator_quadrat(&norm) {
+        hinweise.push(qm_hinweis(
+            "\\hat{\\vec{E}}",
+            "Vorzeichen-/i-Faktor-Fehler beim Feldoperator (#1926): korrekt ist \\hat{\\vec{E}} = i\\varepsilon_\\omega(\\hat{a}\\vec{f} - \\hat{a}^\\dagger\\vec{f}^*) (mit i und Minuszeichen, da (i\\hat{a})^\\dagger = -i\\hat{a}^\\dagger und i^2 = -1).",
+        ));
+    }
+
     let teile: Vec<&str> = norm.split('=').collect();
     if teile.len() < 2 {
         return hinweise;
@@ -668,30 +1070,90 @@ pub fn pruefe_qm_vorzeichen(text: &str) -> Vec<SymbolHinweis> {
         }
 
         if let Some(h) = pruefe_qm_gleichung(&lhs, &rhs) {
-            hinweise.push(h);
+            if !hinweise.iter().any(|x| x.meldung == h.meldung) {
+                hinweise.push(h);
+            }
         }
     }
 
     hinweise
 }
 
+/// Detects `(\hat{a}\cdots + \hat{a}^\dagger\cdots)^2` or `(\hat{a}\vec{f} + \hat{a}^\dagger\vec{f}^*)^2`
+/// without the factor `i` and minus sign (#1926). Bare quadratures like `(\hat{a} + \hat{a}^\dagger)^2`
+/// without mode functions or ellipses are not flagged.
+fn pruefe_feldoperator_quadrat(norm: &str) -> bool {
+    let mut rest = norm;
+    while let Some(open) = rest.find('(') {
+        let inner_start = open + 1;
+        let Some(rel_close) = finde_passende_klammer_rund(&rest[inner_start..]) else {
+            break;
+        };
+        let inner = &rest[inner_start..inner_start + rel_close];
+        let after = &rest[inner_start + rel_close + 1..];
+        if after.starts_with("^2") {
+            let hat_a_und_dagger =
+                inner.contains("\\hat{a}") && inner.contains("\\hat{a}^\\dagger");
+            let hat_moden = inner.contains("\\cdots")
+                || inner.contains("...")
+                || inner.contains('…')
+                || inner.contains("\\vec{f}")
+                || inner.contains("f^*");
+            let hat_plus_statt_minus = inner.contains("+\\hat{a}^\\dagger")
+                || (!inner.contains("-\\hat{a}^\\dagger") && inner.contains('+'));
+            if hat_a_und_dagger && hat_moden && hat_plus_statt_minus {
+                return true;
+            }
+        }
+        rest = &rest[inner_start..];
+    }
+    false
+}
+
+fn finde_passende_klammer_rund(s: &str) -> Option<usize> {
+    let mut tiefe = 1usize;
+    for (idx, c) in s.char_indices() {
+        match c {
+            '(' => tiefe += 1,
+            ')' => {
+                tiefe -= 1;
+                if tiefe == 0 {
+                    return Some(idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn normalisiere_mathe(text: &str) -> String {
     let base = zeichen::normalisiere(text).unwrap_or_else(|_| text.to_string());
-    let mut s = base
+    let s = base
+        .replace("\\dfrac", "\\frac")
+        .replace("\\tfrac", "\\frac")
         .replace(['ħ', 'ℏ'], "\\hbar")
         .replace('∂', "\\partial")
         .replace('∇', "\\nabla")
         .replace('Δ', "\\Delta")
         .replace("^{2}", "^2")
-        .replace([' ', '\t', '*'], "");
-    // Canonicalize vector/bold wrappers on the momentum operator.
-    for p in [
-        "\\hat{\\vec{p}}",
-        "\\vec{\\hat{p}}",
-        "\\hat{\\mathbf{p}}",
-        "\\mathbf{\\hat{p}}",
+        .replace("^{\\dagger}", "^\\dagger")
+        .replace("^†", "^\\dagger");
+    // Wrap unbraced `\hat p`, `\hat E`, `\hat a`, `\vec f` before stripping whitespace.
+    let s = klammere_kurze_dekoratoren(&s);
+    let mut s = s.replace([' ', '\t', '*'], "");
+    // Canonicalize vector/bold wrappers on momentum and electric-field operators.
+    for (alt, neu) in [
+        ("\\hat{\\vec{p}}", "\\hat{p}"),
+        ("\\vec{\\hat{p}}", "\\hat{p}"),
+        ("\\hat{\\mathbf{p}}", "\\hat{p}"),
+        ("\\mathbf{\\hat{p}}", "\\hat{p}"),
+        ("\\hat{\\vec{E}}", "\\hat{E}"),
+        ("\\vec{\\hat{E}}", "\\hat{E}"),
+        ("\\hat{\\mathbf{E}}", "\\hat{E}"),
+        ("\\mathbf{\\hat{E}}", "\\hat{E}"),
     ] {
-        s = s.replace(p, "\\hat{p}");
+        s = s.replace(alt, neu);
     }
     // Canonicalize common derivative fractions.
     for var in ["t", "x", "y", "z"] {
@@ -705,6 +1167,46 @@ fn normalisiere_mathe(text: &str) -> String {
         );
     }
     s
+}
+
+/// Turns `\hat p` / `\hat E` / `\hat a` / `\vec f` into `\hat{p}` etc.
+fn klammere_kurze_dekoratoren(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' {
+            let mut end = i + 1;
+            while end < chars.len() && chars[end].is_ascii_alphabetic() {
+                end += 1;
+            }
+            let cmd: String = chars[i + 1..end].iter().collect();
+            if matches!(cmd.as_str(), "hat" | "vec") {
+                let mut j = end;
+                while j < chars.len() && chars[j].is_whitespace() {
+                    j += 1;
+                }
+                if let Some(&c) = chars.get(j) {
+                    let next = chars.get(j + 1).copied();
+                    if c.is_ascii_alphabetic() && !next.is_some_and(|n| n.is_ascii_alphabetic()) {
+                        out.push('\\');
+                        out.push_str(&cmd);
+                        out.push('{');
+                        out.push(c);
+                        out.push('}');
+                        i = j + 1;
+                        continue;
+                    }
+                }
+            }
+            out.extend(&chars[i..end]);
+            i = end;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 fn letzte_formel_seite(s: &str) -> String {
@@ -723,16 +1225,39 @@ fn erste_formel_seite(s: &str) -> String {
     s[..end].to_string()
 }
 
+/// Strips a trailing wavefunction like `\psi`, `\Psi`, `\varphi`, `\phi` (with optional `(...)`).
+fn ohne_wellenfunktion(lhs: &str) -> &str {
+    let s = if lhs.ends_with(')') {
+        lhs.rfind('(').map_or(lhs, |idx| &lhs[..idx])
+    } else {
+        lhs
+    };
+    for wf in ["\\varphi", "\\psi", "\\Psi", "\\phi"] {
+        if let Some(rest) = s.strip_suffix(wf) {
+            return rest;
+        }
+    }
+    lhs
+}
+
+/// Matches `rhs` starting with `prefix` unless immediately divided (`\hbar\nabla/i`).
+fn startet_nicht_dividiert(rhs: &str, prefix: &str) -> bool {
+    rhs.strip_prefix(prefix)
+        .is_some_and(|rest| !rest.starts_with('/'))
+}
+
 fn pruefe_qm_gleichung(lhs: &str, rhs: &str) -> Option<SymbolHinweis> {
     // 1. Standalone `i^2 = +1` / `(i)^2 = 1` / `(-i)^2 = 1`.
     if lhs.ends_with("(-i)^2") || lhs.ends_with("(i)^2") || lhs.ends_with("i^2") {
-        // Ensure we don't match e.g. `pi^2` when checking `i^2`.
+        // Ensure we don't match e.g. `pi^2` or subscripted indices like `n_i^2`.
         let valid_lhs = lhs.ends_with("(-i)^2")
             || lhs.ends_with("(i)^2")
             || lhs == "i^2"
-            || lhs
-                .strip_suffix("i^2")
-                .is_some_and(|p| !p.chars().last().is_some_and(|c| c.is_ascii_alphabetic()));
+            || lhs.strip_suffix("i^2").is_some_and(|p| {
+                !p.chars()
+                    .last()
+                    .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '{' | '\\'))
+            });
         if valid_lhs && (rhs == "1" || rhs == "+1") {
             return Some(qm_hinweis(
                 "i^2",
@@ -741,8 +1266,23 @@ fn pruefe_qm_gleichung(lhs: &str, rhs: &str) -> Option<SymbolHinweis> {
         }
     }
 
-    // 2. Squared operators: `(i\hbar \partial_t)^2`, `(-i\hbar \nabla)^2`, `\hat{E}^2`, `\hat{p}^2`.
-    if lhs.ends_with("(i\\hbar\\partial_t)^2") || lhs.ends_with("\\hat{E}^2") {
+    let lhs_op = ohne_wellenfunktion(lhs);
+
+    // 2. Quantized electric field operator (#1926): `\hat{\vec{E}} = i\varepsilon_\omega(\hat{a}\vec{f} - \hat{a}^\dagger\vec{f}^*)`.
+    if lhs_op.ends_with("\\hat{E}") && rhs.contains("\\hat{a}") && rhs.contains("\\hat{a}^\\dagger")
+    {
+        let hat_i = rhs.starts_with('i') || rhs.starts_with("-i") || rhs.starts_with("+i");
+        let hat_plus = rhs.contains("+\\hat{a}^\\dagger");
+        if !hat_i || hat_plus {
+            return Some(qm_hinweis(
+                "\\hat{\\vec{E}}",
+                "Vorzeichen-/i-Faktor-Fehler beim Feldoperator (#1926): korrekt ist \\hat{\\vec{E}} = i\\varepsilon_\\omega(\\hat{a}\\vec{f} - \\hat{a}^\\dagger\\vec{f}^*) (mit i und Minuszeichen, da (i\\hat{a})^\\dagger = -i\\hat{a}^\\dagger und i^2 = -1).",
+            ));
+        }
+    }
+
+    // 3. Squared operators: `(i\hbar \partial_t)^2`, `(-i\hbar \nabla)^2`, `\hat{E}^2`, `\hat{p}^2`.
+    if lhs_op.ends_with("(i\\hbar\\partial_t)^2") || lhs_op.ends_with("\\hat{E}^2") {
         return pruefe_quadrat_rhs(
             "\\hat{E}^2",
             rhs,
@@ -750,7 +1290,7 @@ fn pruefe_qm_gleichung(lhs: &str, rhs: &str) -> Option<SymbolHinweis> {
             "\\hat{E}^2 = -\\hbar^2 \\partial_t^2",
         );
     }
-    if lhs.ends_with("(-i\\hbar\\nabla)^2") || lhs.ends_with("\\hat{p}^2") {
+    if lhs_op.ends_with("(-i\\hbar\\nabla)^2") || lhs_op.ends_with("\\hat{p}^2") {
         if let Some(h) = pruefe_quadrat_rhs(
             "\\hat{p}^2",
             rhs,
@@ -768,19 +1308,23 @@ fn pruefe_qm_gleichung(lhs: &str, rhs: &str) -> Option<SymbolHinweis> {
     }
     for komponente in ["x", "y", "z"] {
         let lhs_k = format!("\\hat{{p}}_{komponente}^2");
-        if lhs.ends_with(&lhs_k) {
+        if lhs_op.ends_with(&lhs_k) {
             let kern = format!("\\hbar^2\\partial_{komponente}^2");
             let soll = format!("\\hat{{p}}_{komponente}^2 = -\\hbar^2 \\partial_{komponente}^2");
             return pruefe_quadrat_rhs(&lhs_k, rhs, &kern, &soll);
         }
     }
 
-    // 3. Linear energy operator: `\hat{E} = i\hbar \partial_t` (or `\frac{\hbar}{-i}\partial_t`).
-    if lhs.ends_with("\\hat{E}")
-        && (rhs.starts_with("-i\\hbar\\partial_t")
-            || rhs.starts_with("\\hbar\\partial_t")
-            || rhs.starts_with("-\\hbar\\partial_t")
-            || rhs.starts_with("\\frac{\\hbar}{i}\\partial_t"))
+    // 4. Linear energy operator: `\hat{E} = i\hbar \partial_t` (or `\frac{\hbar}{-i}\partial_t`).
+    if lhs_op.ends_with("\\hat{E}")
+        && [
+            "-i\\hbar\\partial_t",
+            "\\hbar\\partial_t",
+            "-\\hbar\\partial_t",
+            "\\frac{\\hbar}{i}\\partial_t",
+        ]
+        .iter()
+        .any(|p| startet_nicht_dividiert(rhs, p))
     {
         return Some(qm_hinweis(
             "\\hat{E}",
@@ -788,33 +1332,48 @@ fn pruefe_qm_gleichung(lhs: &str, rhs: &str) -> Option<SymbolHinweis> {
         ));
     }
 
-    // 4. Linear momentum operator: `\hat{p} = -i\hbar \nabla` (or `\frac{\hbar}{i}\nabla`).
-    if lhs.ends_with("\\hat{p}")
-        && (rhs.starts_with("i\\hbar\\nabla")
-            || rhs.starts_with("+i\\hbar\\nabla")
-            || rhs.starts_with("\\hbar\\nabla")
-            || rhs.starts_with("-\\hbar\\nabla")
-            || rhs.starts_with("-\\frac{\\hbar}{i}\\nabla"))
-    {
-        return Some(qm_hinweis(
-            "\\hat{p}",
-            "Vorzeichen-/i-Faktor-Fehler beim Impulsoperator: korrekt ist \\hat{p} = -i\\hbar \\nabla.",
-        ));
+    // 5. Linear momentum operator: `\hat{p} = -i\hbar \nabla` (or 1D `\hat{p} = -i\hbar \partial_{x,y,z}`).
+    if lhs_op.ends_with("\\hat{p}") {
+        let falsch = [
+            "i\\hbar\\nabla",
+            "+i\\hbar\\nabla",
+            "\\hbar\\nabla",
+            "-\\hbar\\nabla",
+            "-\\frac{\\hbar}{i}\\nabla",
+        ]
+        .iter()
+        .any(|p| startet_nicht_dividiert(rhs, p))
+            || ["x", "y", "z"].iter().any(|k| {
+                [
+                    format!("i\\hbar\\partial_{k}"),
+                    format!("+i\\hbar\\partial_{k}"),
+                    format!("\\hbar\\partial_{k}"),
+                    format!("-\\hbar\\partial_{k}"),
+                    format!("-\\frac{{\\hbar}}{{i}}\\partial_{k}"),
+                ]
+                .iter()
+                .any(|p| startet_nicht_dividiert(rhs, p))
+            });
+        if falsch {
+            return Some(qm_hinweis(
+                "\\hat{p}",
+                "Vorzeichen-/i-Faktor-Fehler beim Impulsoperator: korrekt ist \\hat{p} = -i\\hbar \\nabla.",
+            ));
+        }
     }
     for komponente in ["x", "y", "z"] {
         let lhs_k = format!("\\hat{{p}}_{komponente}");
-        if lhs.ends_with(&lhs_k) {
-            let p_pos = format!("i\\hbar\\partial_{komponente}");
-            let p_plus = format!("+i\\hbar\\partial_{komponente}");
-            let p_no_i = format!("\\hbar\\partial_{komponente}");
-            let p_neg_no_i = format!("-\\hbar\\partial_{komponente}");
-            let p_bad_frac = format!("-\\frac{{\\hbar}}{{i}}\\partial_{komponente}");
-            if rhs.starts_with(&p_pos)
-                || rhs.starts_with(&p_plus)
-                || rhs.starts_with(&p_no_i)
-                || rhs.starts_with(&p_neg_no_i)
-                || rhs.starts_with(&p_bad_frac)
-            {
+        if lhs_op.ends_with(&lhs_k) {
+            let falsch = [
+                format!("i\\hbar\\partial_{komponente}"),
+                format!("+i\\hbar\\partial_{komponente}"),
+                format!("\\hbar\\partial_{komponente}"),
+                format!("-\\hbar\\partial_{komponente}"),
+                format!("-\\frac{{\\hbar}}{{i}}\\partial_{komponente}"),
+            ]
+            .iter()
+            .any(|p| startet_nicht_dividiert(rhs, p));
+            if falsch {
                 return Some(qm_hinweis(
                     &lhs_k,
                     format!(
@@ -836,7 +1395,10 @@ fn pruefe_quadrat_rhs(symbol: &str, rhs: &str, kern: &str, soll: &str) -> Option
         format!("-i{kern}"),
         format!("+i{kern}"),
     ];
-    if falsch_vorne.iter().any(|p| rhs.starts_with(p.as_str())) {
+    if falsch_vorne
+        .iter()
+        .any(|p| startet_nicht_dividiert(rhs, p.as_str()))
+    {
         return Some(qm_hinweis(
             symbol,
             format!(
@@ -870,6 +1432,33 @@ mod tests {
         assert_eq!(h[0].symbol, "L");
         assert!(h[0].meldung.contains("Lagrange-Funktion"), "{h:?}");
         assert!(h[0].meldung.contains("Drehimpuls"), "{h:?}");
+    }
+
+    #[test]
+    fn detects_original_1931_collision_and_common_legend_forms() {
+        // Exact #1931 tile snippet (Lagrangian formula + slider label Drehimpuls L).
+        let orig =
+            "In Polarkoordinaten ist $T = \\frac{1}{2}m(\\dot{r}^2 + r^2\\dot{\\varphi}^2)$. \
+                    $L = \\frac{1}{2}m(\\dot{r}^2 + r^2\\dot{\\varphi}^2) - V(r)$\n\
+                    Drehimpuls L\n\
+                    $mr^2\\dot{\\varphi} = L\\ \\text{konstant}$";
+        let h = pruefe_symbolkollisionen(orig);
+        assert_eq!(h.len(), 1, "{h:?}");
+        assert_eq!(h[0].symbol, "L");
+
+        for text in [
+            "Die Lagrange-Funktion $L$ und der Drehimpuls $L$.",
+            "$L$ (Lagrange-Funktion) und $L$ (Drehimpuls).",
+            "$L$ – Lagrange-Funktion, $L$ – Drehimpuls",
+            "| $L$ | Lagrange-Funktion |\n| --- | --- |\n| $L$ | Drehimpuls |",
+            "<table><tr><td>$L$</td><td>Lagrange-Funktion</td></tr><tr><td>$L$</td><td>Drehimpuls</td></tr></table>",
+            "$L$ ist hier die Lagrange-Funktion. $L$ ist hier der Drehimpuls.",
+            "<script>Erklaer.regler('L', {titel: 'Drehimpuls L', von: 0, bis: 5});</script><p>$L$: Lagrange-Funktion</p>",
+        ] {
+            let h = pruefe_symbolkollisionen(text);
+            assert_eq!(h.len(), 1, "erwartet Kollision für `{text}`: {h:?}");
+            assert_eq!(h[0].symbol, "L");
+        }
     }
 
     #[test]
@@ -920,6 +1509,9 @@ mod tests {
 - $L$: die Lagrangefunktion
 - $E$: Energie
 - $E$: Gesamtenergie
+- $E$: kinetische Energie
+- $m$: Masse
+- $m$: träge Masse
 - $p$: Impuls
 - $p$: Impuls des Teilchens
 "#;
@@ -930,15 +1522,29 @@ mod tests {
     fn ignores_properties_formulas_and_prose_words() {
         let text = r#"
 Hinweis: Schritt 1 erklärt die Formel.
+- $\psi$ ist die Wellenfunktion. $\psi$ ist normiert.
+- $E$ ist die Energie. $E$ ist quantisiert.
+- $L$ ist die Lagrange-Funktion. $L$ ist zeitunabhängig.
 - $E$ ist reell und $E$ ist erhalten.
 - $E = E_k + E_p$
 - $L = m r v$
 - $L = 0$
 - $A$: Antwort A
+- Der Punkt $P$ liegt auf der Geraden $g$.
+- Die Masse $m$ in (kg)
 A: Erste Option
 B: Zweite Option
 "#;
-        assert!(pruefe_symbolkollisionen(text).is_empty());
+        let h = pruefe_symbolkollisionen(text);
+        assert!(h.is_empty(), "{h:?}");
+    }
+
+    #[test]
+    fn handles_capital_eszett_without_panicking() {
+        let text = "$L$ ist die GRÖẞEN ẞẞẞ und ä";
+        let _ = pruefe_symbolkollisionen(text);
+        let text2 = "$L$: GRÖẞEN ẞẞẞ und Drehimpuls";
+        let _ = pruefe_symbolkollisionen(text2);
     }
 
     #[test]
@@ -972,6 +1578,7 @@ B: Zweite Option
             r"\hat{E} = +i\hbar \frac{\partial}{\partial t}",
             r"\hat{E} = \frac{\hbar}{-i}\partial_t",
             r"\hat{p} = -i\hbar \nabla",
+            r"\hat{p} = \hbar\nabla/i",
             r"\hat{\mathbf{p}} = -i\hbar \nabla",
             r"\hat{\vec{p}} = -i\hbar \nabla",
             r"\hat{p}_x = -i\hbar \partial_x",
@@ -984,8 +1591,12 @@ B: Zweite Option
             r"\hat{p}_x^2 = -\hbar^2 \partial_x^2",
             r"(i\hbar \partial_t)^2 = -\hbar^2 \partial_t^2",
             r"(-i\hbar \nabla)^2 = -\hbar^2 \nabla^2",
+            r"\hat{\vec E} = i\varepsilon_\omega(\hat a\vec f - \hat a^\dagger\vec f^*)",
+            r"(\hat{a} + \hat{a}^\dagger)^2",
             r"i^2 = -1",
             r"(-i)^2 = -1",
+            r"n_i^2 = 1",
+            r"pi^2 = 1",
             r"\hat{H} = -\frac{\hbar^2}{2m}\nabla^2 + V(x)",
             r"i\hbar \partial_t \psi = \hat{H}\psi",
             r"\hat{E} = iħ ∂_t",
@@ -998,10 +1609,24 @@ B: Zweite Option
     }
 
     #[test]
+    fn catches_original_1926_field_operator_errors() {
+        for bad in [
+            r"Wenn du $(\hat a\cdots + \hat a^\dagger\cdots)^2$ ausmultiplizierst",
+            r"$\hat{\vec E} = \varepsilon_\omega(\hat a\vec f + \hat a^\dagger\vec f^*)$",
+        ] {
+            let h = pruefe_qm_vorzeichen(bad);
+            assert_eq!(h.len(), 1, "erwartet Fehler für `{bad}`: {h:?}");
+            assert_eq!(h[0].art, SymbolHinweisArt::VorzeichenIFaktor);
+        }
+    }
+
+    #[test]
     fn catches_energy_operator_sign_and_missing_i_errors() {
         for bad in [
             r"\hat{E} = -i\hbar \partial_t",
             r"\hat{E} = -i\hbar \frac{\partial}{\partial t}",
+            r"\hat{E} = -i\hbar \dfrac{\partial}{\partial t}",
+            r"\hat{E}\psi = -i\hbar \partial_t \psi",
             r"\hat{E} = \hbar \partial_t",
             r"\hat{E} = -\hbar \partial_t",
             r"\hat{E} = \frac{\hbar}{i}\partial_t",
@@ -1017,6 +1642,9 @@ B: Zweite Option
     fn catches_momentum_operator_sign_and_missing_i_errors() {
         for bad in [
             r"\hat{p} = i\hbar \nabla",
+            r"\hat p = i\hbar \nabla",
+            r"\hat{p}\psi = i\hbar \nabla \psi",
+            r"\hat{p} = i\hbar \frac{\partial}{\partial x}",
             r"\hat{p} = +i\hbar \nabla",
             r"\hat{\vec{p}} = i\hbar \nabla",
             r"\hat{p}_x = i\hbar \partial_x",
