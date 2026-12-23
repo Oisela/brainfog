@@ -399,6 +399,7 @@ export function KameraAnschluss({
         aufnahmeFehler={aufnahmeFehler}
         hinweis={hinweis}
         gesendetVorS={gesendetVorS}
+        gesendetAm={gesendetAm}
         onKameraWaehlen={(id) => {
           setAktiveKamera(id);
           if (status !== "aus") void starteKamera(id);

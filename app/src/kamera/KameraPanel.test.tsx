@@ -298,4 +298,190 @@ describe("KameraPanel", () => {
     expect(videoNachSpeichern).not.toBeNull();
     expect(videoNachSpeichern.srcObject).toBe(fakeStream);
   });
+
+  it("groups image tools without duplicates and exposes aria-pressed for rotation, mirror, and contrast", async () => {
+    const onDrehen = vi.fn();
+    const onSpiegeln = vi.fn();
+    const onKontrastWechsel = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <KameraPanel
+          {...basisProps({
+            kontrastAn: false,
+            drehungGrad: 0,
+            spiegeln: false,
+            onDrehen,
+            onSpiegeln,
+            onKontrastWechsel,
+          })}
+        />,
+      );
+    });
+
+    const bildGruppe = ziel.querySelector('[role="group"][aria-label="Bild-Werkzeuge"]');
+    expect(bildGruppe).not.toBeNull();
+    const knoepfe = [...bildGruppe!.querySelectorAll("button")];
+    expect(knoepfe).toHaveLength(3);
+
+    const drehenKnopf = knoepfe.find((b) => b.textContent?.includes("Drehen"))!;
+    const spiegelnKnopf = knoepfe.find((b) => b.textContent?.includes("Spiegeln"))!;
+    const kontrastKnopf = knoepfe.find((b) => b.textContent?.includes("Kontrast"))!;
+
+    expect(drehenKnopf.getAttribute("aria-pressed")).toBe("false");
+    expect(spiegelnKnopf.getAttribute("aria-pressed")).toBe("false");
+    expect(kontrastKnopf.getAttribute("aria-pressed")).toBe("false");
+    // No duplicate switch/button for contrast.
+    expect(ziel.querySelector('[role="switch"]')).toBeNull();
+
+    await act(async () => {
+      drehenKnopf.click();
+      spiegelnKnopf.click();
+      kontrastKnopf.click();
+    });
+    expect(onDrehen).toHaveBeenCalledTimes(1);
+    expect(onSpiegeln).toHaveBeenCalledTimes(1);
+    expect(onKontrastWechsel).toHaveBeenCalledWith(true);
+
+    await act(async () => {
+      root.render(
+        <KameraPanel
+          {...basisProps({
+            kontrastAn: true,
+            drehungGrad: 90,
+            spiegeln: true,
+            onDrehen,
+            onSpiegeln,
+            onKontrastWechsel,
+          })}
+        />,
+      );
+    });
+
+    const knoepfeAktiv = [...bildGruppe!.querySelectorAll("button")];
+    expect(knoepfeAktiv[0].getAttribute("aria-pressed")).toBe("true");
+    expect(knoepfeAktiv[0].textContent).toContain("90°");
+    expect(knoepfeAktiv[1].getAttribute("aria-pressed")).toBe("true");
+    expect(knoepfeAktiv[1].textContent).toContain("Gespiegelt");
+    expect(knoepfeAktiv[2].getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => {
+      knoepfeAktiv[2].click();
+    });
+    expect(onKontrastWechsel).toHaveBeenLastCalledWith(false);
+  });
+
+  it("renders compact status badges for active mode and only active image adjustments", async () => {
+    await act(async () => {
+      root.render(
+        <KameraPanel
+          {...basisProps({
+            modus: "manuell",
+            drehungGrad: 0,
+            spiegeln: false,
+            kontrastAn: false,
+          })}
+        />,
+      );
+    });
+
+    const badgeListe = ziel.querySelector('[aria-label="Aktiver Kamera-Zustand"]');
+    expect(badgeListe).not.toBeNull();
+    const badgesInaktiv = [...badgeListe!.querySelectorAll(".chip")].map((el) => el.textContent);
+    expect(badgesInaktiv).toEqual(["Modus: Manuell"]);
+
+    await act(async () => {
+      root.render(
+        <KameraPanel
+          {...basisProps({
+            modus: "auto",
+            drehungGrad: 180,
+            spiegeln: true,
+            kontrastAn: true,
+          })}
+        />,
+      );
+    });
+
+    const badgesAktiv = [...badgeListe!.querySelectorAll(".chip")].map((el) => el.textContent);
+    expect(badgesAktiv).toEqual(["Modus: Auto", "Drehung 180°", "Gespiegelt", "Kontrast an"]);
+
+    await act(async () => {
+      root.render(
+        <KameraPanel
+          {...basisProps({
+            modus: "live",
+            drehungGrad: 0,
+            spiegeln: false,
+            kontrastAn: false,
+          })}
+        />,
+      );
+    });
+    const badgesLive = [...badgeListe!.querySelectorAll(".chip")].map((el) => el.textContent);
+    expect(badgesLive).toEqual(["Modus: Live"]);
+  });
+
+  it("shows a clear last-sent indicator before and after sending with timestamp tooltip", async () => {
+    await act(async () => {
+      root.render(
+        <KameraPanel
+          {...basisProps({
+            gesendetVorS: null,
+            gesendetAm: null,
+          })}
+        />,
+      );
+    });
+
+    const anzeige = ziel.querySelector(".kamera-gesendet");
+    expect(anzeige).not.toBeNull();
+    expect(anzeige!.textContent).toBe("Noch nicht gesendet");
+    expect(anzeige!.getAttribute("title")).toBeNull();
+
+    const zeitstempel = new Date(2026, 11, 23, 14, 5, 9).getTime();
+    await act(async () => {
+      root.render(
+        <KameraPanel
+          {...basisProps({
+            status: "gesendet",
+            gesendetVorS: 12,
+            gesendetAm: zeitstempel,
+          })}
+        />,
+      );
+    });
+
+    expect(anzeige!.textContent).toBe("Zuletzt gesendet: vor 12 s");
+    expect(anzeige!.getAttribute("title")).toContain("14:05:09");
+
+    await act(async () => {
+      root.render(
+        <KameraPanel
+          {...basisProps({
+            status: "gesendet",
+            gesendetVorS: 125,
+            gesendetAm: zeitstempel,
+          })}
+        />,
+      );
+    });
+
+    expect(anzeige!.textContent).toBe("Zuletzt gesendet: vor 2 min");
+
+    await act(async () => {
+      root.render(
+        <KameraPanel
+          {...basisProps({
+            status: "gesendet",
+            gesendetVorS: null,
+            gesendetAm: zeitstempel,
+          })}
+        />,
+      );
+    });
+
+    expect(anzeige!.textContent).toContain("14:05:09");
+    expect(anzeige!.getAttribute("title")).toContain("14:05:09");
+  });
 });
