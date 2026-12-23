@@ -410,6 +410,26 @@ describe("LatexArbeitsflaeche", () => {
     }
   });
 
+  // happy-dom does no layout, so this pins the rules; the px were measured in the real app.
+  it("keeps the editor's height in a low, narrow column of Dateien (#2792)", () => {
+    const datei = "./latex.css";
+    const css = readFileSync(new URL(datei, import.meta.url), "utf8");
+    const regel = (auswahl: string, text = css) => {
+      const i = text.indexOf(`${auswahl} {`);
+      expect(i, auswahl).toBeGreaterThan(-1);
+      return text.slice(i, text.indexOf("}", i));
+    };
+    // The column scrolls and the row with the editor never shrinks: 15rem less the console's 50 % leaves 120 px.
+    expect(regel(".explorer-inhalt:has(> .latex-flaeche)")).toMatch(/overflow: hidden auto;[^}]*container: latex \/ inline-size;/);
+    expect(regel(".explorer-inhalt > .latex-flaeche")).toContain("flex: 1 0 auto;");
+    expect(regel(".explorer-inhalt > .latex-flaeche > .latex-flaeche-teile")).toContain("flex: 1 0 15rem;");
+    expect(regel(".latex-konsole")).toContain("max-height: 50%;");
+    // Narrow: the toolbar stays one row, the coach stays low; both scroll inside.
+    const schmal = css.slice(css.indexOf("@container latex (max-width: 36rem)"));
+    expect(regel(".latex-flaeche-kopf", schmal)).toMatch(/flex-wrap: nowrap;[^}]*overflow-x: auto;/);
+    expect(regel(".latex-coach", schmal)).toMatch(/max-height: 9rem;[^}]*overflow-y: auto;/);
+  });
+
   it("keeps the open error console bounded inside .latex-flaeche-teile with internal scrolling (#2507)", async () => {
     const stil = document.createElement("style");
     stil.textContent = ["../../design/tokens.css", "../../design/base.css", "../schreiben.css", "./latex.css"]
