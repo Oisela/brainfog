@@ -621,8 +621,7 @@
   padding: var(--s1) var(--s8) var(--s1) var(--s2);
 }
 .chronik-suche::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
+  display: none;
 }
 .chronik-suche-leeren {
   position: absolute;

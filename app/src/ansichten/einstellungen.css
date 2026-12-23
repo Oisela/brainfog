@@ -59,8 +59,7 @@
   box-shadow: none;
 }
 .einstellungen-suche input[type="search"]::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
+  display: none;
 }
 .einstellungen-suche-leeren {
   display: inline-flex;

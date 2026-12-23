@@ -692,8 +692,7 @@ textarea.brett-eigen {
   padding: var(--s-fein) var(--s8) var(--s-fein) var(--s3);
 }
 .dialog.wb-uebersicht .wb-suche::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
+  display: none;
 }
 .dialog.wb-uebersicht .wb-suche-leeren {
   position: absolute;

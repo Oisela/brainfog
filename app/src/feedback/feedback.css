@@ -1005,8 +1005,7 @@
   padding: var(--s1) var(--s8) var(--s1) var(--s2);
 }
 .feedback-dev-suche::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
+  display: none;
 }
 .feedback-dev-suche-leeren {
   position: absolute;
