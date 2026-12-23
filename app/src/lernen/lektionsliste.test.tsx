@@ -139,7 +139,7 @@ describe("Lektionsliste", () => {
     await tippe(suche, "miller");
     await tippe(suche, "brillouin");
     expect(v.wurzel.textContent).toContain("Keine Lektion passt zu „brillouin“");
-    await klick(v.knopf("Filter leeren"));
+    await klick(v.knopf("Filter zurücksetzen"));
     expect(v.wurzel.querySelectorAll(".lektion-zeile")).toHaveLength(3);
     await klick(v.knopf("Aufgaben"));
     expect([...v.wurzel.querySelectorAll(".lektion-zeile")].map((z) => z.textContent)).toEqual([
@@ -169,8 +169,72 @@ describe("Lektionsliste", () => {
     const w = await zeige(<Lektionsliste {...leer} liste={liste} />);
     expect(w.knopf("Nur offen")?.getAttribute("aria-pressed")).toBe("true");
     expect(w.knopf("Altaufgaben")?.getAttribute("aria-pressed")).toBe("true");
-    expect(JSON.parse(localStorage.getItem(FILTER_KEY)!)).toEqual({ art: "altaufgaben", nurOffen: true });
+    expect(JSON.parse(localStorage.getItem(FILTER_KEY)!)).toEqual({
+      art: "altaufgaben",
+      nurOffen: true,
+      sortierung: "kapitel",
+    });
     w.weg();
+  });
+
+  it("shows count and reset as soon as a filter is on, and the reset leaves the order", async () => {
+    const v = await zeige(<Lektionsliste {...leer} />);
+    const suche = v.wurzel.querySelector("input[type=search]") as HTMLInputElement;
+    const zahl = () => v.wurzel.querySelector(".lernen-zahl")?.textContent;
+    const reset = () => v.knopf("Filter zurücksetzen");
+    await klick(v.knopf("Titel A–Z"));
+    // An order hides nothing: no reset for it.
+    expect(reset()).toBeUndefined();
+    expect(zahl()).toBe("4 Lektionen");
+
+    await tippe(suche, "miller");
+    expect(zahl()).toBe("1 von 4");
+    expect(reset()).toBeTruthy();
+    await klick(v.wurzel.querySelector<HTMLButtonElement>('button[aria-label="Suche leeren"]')!);
+    expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
+    expect(reset()).toBeUndefined();
+
+    await klick(v.knopf("Altaufgaben"));
+    expect(zahl()).toBe("1 von 4");
+    await klick(v.knopf("Nur offen"));
+    await klick(reset());
+    expect(zahl()).toBe("4 Lektionen");
+    expect(JSON.parse(localStorage.getItem(FILTER_KEY)!)).toEqual({ art: "alle", nurOffen: false, sortierung: "titel" });
+    v.weg();
+  });
+
+  it("switches the order, shows tasks unfolded with their place, and remembers it", async () => {
+    const fertig = { ...gitter, abgeschlossen: true };
+    const l = [fertig, ...liste.filter((x) => x.id !== gitter.id)];
+    const v = await zeige(<Lektionsliste {...leer} liste={l} />);
+    const titel = (w: HTMLElement) => [...w.querySelectorAll(".lektion-zeile-titel")].map((z) => z.textContent);
+    await klick(v.knopf("Titel A–Z"));
+    expect(titel(v.wurzel)).toEqual(["Altaufgabe zur Kette", "Einatomige lineare Kette", gitter.titel, "Miller-Indizes"]);
+    expect(v.wurzel.querySelector(".lektion-zeile-info")?.textContent).toBe("Altaufgabe, 2.1 Lineare Kette");
+    await klick(v.knopf("Offene zuerst"));
+    expect([...v.wurzel.querySelectorAll(".lernen-kapitel-name")].map((k) => k.textContent)).toEqual(["Offen", "Erledigt"]);
+    expect(titel(v.wurzel).at(-1)).toBe(gitter.titel);
+    v.weg();
+    const w = await zeige(<Lektionsliste {...leer} liste={l} />);
+    expect(w.knopf("Offene zuerst")?.getAttribute("aria-pressed")).toBe("true");
+    expect(titel(w.wurzel).at(-1)).toBe(gitter.titel);
+    w.weg();
+  });
+
+  it.each([
+    ["stored before the order existed", '{"art":"aufgaben","nurOffen":true}', true],
+    ["an unknown order", '{"art":"aufgaben","nurOffen":true,"sortierung":"dauer"}', true],
+    ["an order of the wrong type", '{"art":"aufgaben","nurOffen":true,"sortierung":["titel"]}', true],
+    ["null", "null", false],
+    ["broken JSON", "{", false],
+  ])("falls back to the chapters for %s and keeps the filter", async (_, wert, filterBleibt) => {
+    localStorage.setItem(FILTER_KEY, wert);
+    const v = await zeige(<Lektionsliste {...leer} />);
+    expect(v.knopf("Kapitel")?.getAttribute("aria-pressed")).toBe("true");
+    expect(v.knopf("Titel A–Z")?.getAttribute("aria-pressed")).toBe("false");
+    expect(v.knopf("Nur offen")?.getAttribute("aria-pressed")).toBe(String(filterBleibt));
+    v.weg();
   });
 
   it("puts the running lesson on top with one main button, and marks its row", async () => {
