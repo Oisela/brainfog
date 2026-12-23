@@ -978,6 +978,10 @@
   justify-content: space-between;
   gap: var(--s2);
 }
+.feedback-dev-filter .auswahl {
+  flex-wrap: wrap;
+  min-width: 0;
+}
 .feedback-dev-filter .auswahl > button {
   display: inline-flex;
   align-items: center;
@@ -1052,8 +1056,11 @@
   display: grid;
   grid-template-columns: minmax(170px, 220px) minmax(0, 1fr);
   gap: var(--s2);
+  /* Bounds the row, so list and detail scroll inside their own frame. */
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   max-height: min(64vh, 560px);
+  overflow: hidden;
 }
 .feedback-dev-liste {
   list-style: none;
@@ -1337,6 +1344,7 @@
   }
   .feedback-dev-layout {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     max-height: min(68vh, 560px);
   }
   .feedback-dev-liste {

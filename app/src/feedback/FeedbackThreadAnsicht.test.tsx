@@ -363,7 +363,9 @@ describe("Status-Filter und Live-Suche der Threads", () => {
       benoetigt_aufmerksamkeit: true,
     }),
     // The core does not count acceptance checks as attention, the filter still has to find them.
-    thread("fb-abnahme", "Export repariert", [eintrag("a1", "abnahme", "Bitte prüfen.")]),
+    thread("fb-abnahme", "Export repariert", [
+      eintrag("a1", "abnahme", "Bitte prüfen.", { release_version: "0.8.62" }),
+    ]),
     thread("fb-fertig", "Schrift größer", [
       eintrag("r2", "rueckfrage", "Wie groß?"),
       eintrag("n2", "nutzer-antwort", "Zwei Pixel", { antwort_auf: "r2" }),
@@ -420,6 +422,11 @@ describe("Status-Filter und Live-Suche der Threads", () => {
     await tippe("abnahme");
     expect(titel()).toEqual(["Export repariert", "Alte Abnahme"]);
     expect(q("feedback-filter-offen")!.textContent).toBe("Offen1");
+    // Versions are found both as shown ("v0.8.62") and as the bare number.
+    for (const version of ["v0.8.62", "0.8.62"]) {
+      await tippe(version);
+      expect(titel()).toEqual(["Export repariert"]);
+    }
 
     await klick("feedback-suche-leeren");
     expect(titel()).toHaveLength(5);

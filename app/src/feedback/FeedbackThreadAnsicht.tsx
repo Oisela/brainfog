@@ -82,7 +82,7 @@ function passtZurSuche(t: FeedbackThread, q: string): boolean {
     ...t.eintraege.flatMap((e) => [
       ART_LABEL[e.art],
       e.text,
-      e.release_version,
+      e.release_version && `v${e.release_version}`,
       ...(e.varianten ?? []).map((v) => v.titel),
     ]),
   ].some((feld) => feld?.toLocaleLowerCase().includes(q));
