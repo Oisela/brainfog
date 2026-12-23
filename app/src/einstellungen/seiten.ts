@@ -105,6 +105,7 @@ export const SEITEN: readonly Seite[] = [
       "Claude",
       "Anthropic",
       "OpenAI",
+      "OpenRouter",
       "ChatGPT",
       "Codex",
       "Gemini",

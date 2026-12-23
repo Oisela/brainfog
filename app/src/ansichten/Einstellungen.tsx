@@ -817,7 +817,13 @@ export function SeitenNavigation({
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const knoepfe = useRef(new Map<SeiteId, HTMLButtonElement>());
+  const sucheRef = useRef<HTMLInputElement>(null);
   const { nadel, treffer, seiten } = einstellungenSuche(seite, filter, sprache);
+
+  function leereSuche() {
+    onFilter("");
+    sucheRef.current?.focus();
+  }
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
     const ziel = seiteFuerTaste(seite, e.key, seiten);
@@ -840,13 +846,39 @@ export function SeitenNavigation({
           </svg>
         </span>
         <input
+          ref={sucheRef}
           id="esuche"
           type="search"
           placeholder={APP_WOERTERBUCH.suchen[sprache]}
           value={filter}
           onChange={(e) => onFilter(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && filter) {
+              e.preventDefault();
+              e.stopPropagation();
+              onFilter("");
+            }
+          }}
         />
+        {filter && (
+          <button
+            type="button"
+            className="einstellungen-suche-leeren"
+            aria-label={t("Suche leeren", "Clear search")}
+            title={t("Suche leeren", "Clear search")}
+            onClick={leereSuche}
+          >
+            ×
+          </button>
+        )}
       </div>
+      {nadel && treffer.length > 0 && (
+        <p className="einstellungen-suche-status" role="status" aria-live="polite">
+          {treffer.length === 1
+            ? t("1 Abschnitt", "1 section")
+            : t(`${treffer.length} Abschnitte`, `${treffer.length} sections`)}
+        </p>
+      )}
       {seiten.length > 0 && (
         <div role="tablist" aria-orientation="vertical" aria-label={APP_WOERTERBUCH.einstellungen[sprache]} onKeyDown={onKey}>
           {seiten.map((s, idx) => {
@@ -884,10 +916,18 @@ export function SeitenNavigation({
           })}
         </div>
       )}
-      {filter.trim() && treffer.length === 0 && (
-        <p className="klein gedaempft" role="status">
-          {APP_WOERTERBUCH.keineTreffer[sprache]}
-        </p>
+      {nadel && treffer.length === 0 && (
+        <div className="einstellungen-suche-leer">
+          <p className="klein gedaempft" role="status">
+            {APP_WOERTERBUCH.keineTreffer[sprache]}
+          </p>
+          <p className="klein gedaempft">
+            {t(`Keine Einstellung für „${filter.trim()}“.`, `No setting for “${filter.trim()}”.`)}
+          </p>
+          <button type="button" onClick={leereSuche}>
+            {t("Suche leeren", "Clear search")}
+          </button>
+        </div>
       )}
     </aside>
   );
