@@ -322,4 +322,81 @@ describe("VL6: Vorlesungen", () => {
     });
     expect(api.vorlesungSuche).not.toHaveBeenCalled();
   });
+
+  it("highlights live matches, counts 1 / N, wraps around with buttons and Enter/Shift+Enter, and scrolls active mark into view", async () => {
+    await zeige();
+    const scrollSpy = vi.fn();
+    const origScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollSpy;
+    try {
+      const feld = wurzel.querySelector("input[type=search]") as HTMLInputElement;
+      await act(async () => tippe(feld, "linsen"));
+
+      const stand = () => wurzel.querySelector('[data-testid="vorlesung-suche-stand"]')?.textContent;
+      const marks = () => [...wurzel.querySelectorAll("mark.vl-fund")];
+      expect(stand()).toBe("1 / 2");
+      expect(marks()).toHaveLength(2);
+      expect(marks().map((m) => m.textContent)).toEqual(["Linsen", "Linsen"]);
+      expect(marks()[0].getAttribute("data-aktiv")).toBe("true");
+      expect(marks()[1].getAttribute("data-aktiv")).toBeNull();
+      expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
+
+      // Next button -> 2 / 2, then wrap around -> 1 / 2.
+      const vor = wurzel.querySelector<HTMLButtonElement>('button[aria-label="Nächster Treffer"]')!;
+      const zurueck = wurzel.querySelector<HTMLButtonElement>('button[aria-label="Vorheriger Treffer"]')!;
+      await act(async () => vor.click());
+      expect(stand()).toBe("2 / 2");
+      expect(marks()[1].getAttribute("data-aktiv")).toBe("true");
+
+      await act(async () => vor.click());
+      expect(stand()).toBe("1 / 2");
+      expect(marks()[0].getAttribute("data-aktiv")).toBe("true");
+
+      // Prev button wraps backward to 2 / 2.
+      await act(async () => zurueck.click());
+      expect(stand()).toBe("2 / 2");
+      expect(marks()[1].getAttribute("data-aktiv")).toBe("true");
+
+      // Enter / Shift+Enter in search input navigates cyclically as well.
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+      expect(stand()).toBe("1 / 2");
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }));
+      });
+      expect(stand()).toBe("2 / 2");
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll;
+    }
+  });
+
+  it("shows 0 Treffer, handles special regex characters literally, and clears via Esc and ×", async () => {
+    await zeige();
+    const feld = wurzel.querySelector("input[type=search]") as HTMLInputElement;
+
+    // 0 Treffer
+    await act(async () => tippe(feld, "unauffindbar"));
+    expect(wurzel.querySelector('[data-testid="vorlesung-suche-stand"]')?.textContent).toBe("0 Treffer");
+    expect(wurzel.querySelectorAll("mark.vl-fund")).toHaveLength(0);
+
+    // Clear with Esc
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(feld.value).toBe("");
+    expect(wurzel.querySelector('[data-testid="vorlesung-suche-stand"]')).toBeNull();
+
+    // Regex special character '?' matches literally in marker text "Warum achsennah?"
+    await act(async () => tippe(feld, "achsennah?"));
+    expect(wurzel.querySelector('[data-testid="vorlesung-suche-stand"]')?.textContent).toBe("1 / 1");
+    expect(wurzel.querySelector("mark.vl-fund")?.textContent).toBe("achsennah?");
+
+    // Clear with × button
+    const leeren = wurzel.querySelector<HTMLButtonElement>('button[aria-label="Suche leeren"]')!;
+    await act(async () => leeren.click());
+    expect(feld.value).toBe("");
+    expect(wurzel.querySelectorAll("mark.vl-fund")).toHaveLength(0);
+  });
 });
+
