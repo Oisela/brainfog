@@ -533,6 +533,14 @@
   border-top: 0;
 }
 
+/* Auftrag and Üben sit above the line here, not beside a page: full width, as in explorer.css. */
+.latex-coach > .schreiben-rand {
+  width: auto;
+  max-height: 40vh;
+  border-left: 0;
+  border-bottom: 1px solid var(--rule);
+}
+
 .latex-coach .coach-teil {
   flex: 0 1 auto;
   flex-wrap: wrap;
@@ -616,7 +624,6 @@
   flex-direction: column;
   padding: 0;
   overflow: hidden auto;
-  container: latex / inline-size;
 }
 
 .explorer-inhalt > .latex-flaeche {
@@ -627,25 +634,4 @@
 /* A fixed basis, not a percentage: otherwise the whole source would count as content height. */
 .explorer-inhalt > .latex-flaeche > .latex-flaeche-teile {
   flex: 1 0 15rem;
-}
-
-/* Narrow column: wrapped, toolbar and coach alone would be over 500 px high. */
-@container latex (max-width: 36rem) {
-  .latex-flaeche-kopf {
-    flex: none;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    white-space: nowrap;
-  }
-
-  .latex-flaeche-kopf > * {
-    flex: none;
-  }
-
-  .latex-coach {
-    flex: none;
-    max-height: 9rem;
-    overflow-y: auto;
-    scrollbar-gutter: stable;
-  }
 }

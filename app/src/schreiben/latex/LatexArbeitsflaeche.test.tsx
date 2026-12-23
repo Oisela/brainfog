@@ -411,23 +411,34 @@ describe("LatexArbeitsflaeche", () => {
   });
 
   // happy-dom does no layout, so this pins the rules; the px were measured in the real app.
-  it("keeps the editor's height in a low, narrow column of Dateien (#2792)", () => {
-    const datei = "./latex.css";
-    const css = readFileSync(new URL(datei, import.meta.url), "utf8");
-    const regel = (auswahl: string, text = css) => {
-      const i = text.indexOf(`${auswahl} {`);
-      expect(i, auswahl).toBeGreaterThan(-1);
-      return text.slice(i, text.indexOf("}", i));
-    };
-    // The column scrolls and the row with the editor never shrinks: 15rem less the console's 50 % leaves 120 px.
-    expect(regel(".explorer-inhalt:has(> .latex-flaeche)")).toMatch(/overflow: hidden auto;[^}]*container: latex \/ inline-size;/);
-    expect(regel(".explorer-inhalt > .latex-flaeche")).toContain("flex: 1 0 auto;");
-    expect(regel(".explorer-inhalt > .latex-flaeche > .latex-flaeche-teile")).toContain("flex: 1 0 15rem;");
-    expect(regel(".latex-konsole")).toContain("max-height: 50%;");
-    // Narrow: the toolbar stays one row, the coach stays low; both scroll inside.
-    const schmal = css.slice(css.indexOf("@container latex (max-width: 36rem)"));
-    expect(regel(".latex-flaeche-kopf", schmal)).toMatch(/flex-wrap: nowrap;[^}]*overflow-x: auto;/);
-    expect(regel(".latex-coach", schmal)).toMatch(/max-height: 9rem;[^}]*overflow-y: auto;/);
+  it("keeps the editor's height in a low, narrow column of Dateien without clipping toolbar or Auftrag (#2792)", () => {
+    const stil = document.createElement("style");
+    stil.textContent = ["../../design/tokens.css", "../../design/base.css", "../schreiben.css", "./latex.css"]
+      .map((p) => readFileSync(new URL(p, import.meta.url), "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    const spalte = document.createElement("div");
+    spalte.className = "explorer-inhalt";
+    spalte.innerHTML = `<div class="latex-flaeche"><header class="latex-flaeche-kopf"></header>
+      <div class="latex-flaeche-teile"><div class="latex-konsole"></div></div>
+      <div class="latex-coach"><aside class="schreiben-rand"></aside></div></div>`;
+    document.body.appendChild(spalte);
+    try {
+      const von = (auswahl: string) => getComputedStyle(spalte.querySelector(auswahl)!);
+      // The column scrolls and the row with the editor never shrinks: 15rem less the console's 50 % leaves 120 px.
+      expect(getComputedStyle(spalte).overflow).toBe("hidden auto");
+      expect(von(".latex-flaeche").flexShrink).toBe("0");
+      expect(von(".latex-flaeche-teile").flexShrink).toBe("0");
+      expect(von(".latex-flaeche-teile").flexBasis).toMatch(/^(15rem|240px)$/);
+      expect(von(".latex-konsole").maxHeight).toBe("50%");
+      // Toolbar and coach show everything: they wrap and grow, the column scrolls.
+      expect(von(".latex-flaeche-kopf").flexWrap).toBe("wrap");
+      expect(von(".latex-coach").maxHeight).toMatch(/^(none)?$/);
+      expect(von(".schreiben-rand").width).toBe("auto");
+    } finally {
+      spalte.remove();
+      stil.remove();
+    }
   });
 
   it("keeps the open error console bounded inside .latex-flaeche-teile with internal scrolling (#2507)", async () => {
