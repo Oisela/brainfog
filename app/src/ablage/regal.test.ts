@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Blatt, Leseplan, PruefungKurz } from "../api";
 import type { LektionKurz } from "../lernen/typen";
-import { KEINE_DATEN, regal, type FachDaten } from "./regal";
+import { filtereRegal, KEINE_DATEN, regal, type FachDaten } from "./regal";
 
 const lektion = (id: string, thema: string | null, x: Partial<LektionKurz> = {}): LektionKurz => ({
   id,
@@ -121,3 +121,42 @@ describe("regal", () => {
     expect(unterlagen[3].zusatz).toBe("Altprüfung, bleibt unberührt für die Probeprüfung");
   });
 });
+
+describe("filtereRegal", () => {
+  it("returns all entries unchanged for empty or whitespace queries", () => {
+    const voll = regal(daten, "T2");
+    expect(filtereRegal(voll, "")).toEqual(voll);
+    expect(filtereRegal(voll, "   ")).toEqual(voll);
+  });
+
+  it("filters case-insensitively by titel, zusatz, and status", () => {
+    const voll = regal(daten, "T2");
+    const [pfade, tafeln, applets, unterlagen] = filtereRegal(voll, "BRECHUNG");
+    expect(pfade).toEqual([]);
+    expect(tafeln.map((d) => d.titel)).toEqual(["Brechung"]);
+    expect(applets).toEqual([]);
+    // Parent "Skript Optik" is kept with its matching section "3.2 Brechung".
+    expect(unterlagen.map((d) => [d.titel, d.teile?.map((t) => t.titel)])).toEqual([
+      ["Skript Optik", ["3.2 Brechung"]],
+    ]);
+
+    const nachZusatz = filtereRegal(voll, "übung");
+    expect(nachZusatz[0].map((d) => d.titel)).toEqual(["Lektion L2"]);
+    expect(nachZusatz[3].map((d) => d.titel)).toEqual(["Blatt 4"]);
+
+    const nachStatus = filtereRegal(voll, "kaputt");
+    expect(nachStatus[2].map((d) => d.titel)).toEqual(["Grenzfläche"]);
+  });
+
+  it("keeps all child teile when the parent matches, and only matching teile otherwise", () => {
+    const ganz = regal(daten, null);
+    const nachBlatt = filtereRegal(ganz, "blatt 4");
+    expect(nachBlatt[3][0].teile?.length).toBe(2);
+
+    const nachAufgabe = filtereRegal(ganz, "aufgabe 2");
+    expect(nachAufgabe[3].map((d) => [d.titel, d.teile?.map((t) => t.titel)])).toEqual([
+      ["Blatt 4", ["Aufgabe 2"]],
+    ]);
+  });
+});
+

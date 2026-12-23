@@ -8,7 +8,17 @@ import { Hilfe } from "../design/Hilfe";
 import { useNavigation } from "../layout/navigation";
 import { istTextfeld } from "../layout/tastatur";
 import { tauriAblageApi, type AblageApi } from "./api";
-import { alleDinge, KEINE_DATEN, regal, REGAL, SPROSSEN, type Ding, type FachDaten } from "./regal";
+import {
+  alleDinge,
+  filtereRegal,
+  KEINE_DATEN,
+  regal,
+  REGAL,
+  SPROSSEN,
+  type Ding,
+  type FachDaten,
+  type RegalFilter,
+} from "./regal";
 import "./ablage.css";
 
 /** Below this the column covers the sheet (as in `ablage.css`). */
@@ -75,6 +85,9 @@ export function Ablage({ api = tauriAblageApi }: Props) {
   const [oeffnetId, setOeffnetId] = useState<string | null>(null);
   // `null`: as the width decides (open beside the sheet, closed on a narrow window).
   const [spalte, setSpalte] = useState<"auf" | "zu" | null>(null);
+  const [typFilter, setTypFilter] = useState<RegalFilter>("alle");
+  const [suche, setSuche] = useState("");
+  const sucheRef = useRef<HTMLInputElement>(null);
 
   const aktivRef = useRef(true);
   const uebersichtSeqRef = useRef(0);
@@ -134,10 +147,21 @@ export function Ablage({ api = tauriAblageApi }: Props) {
   }, [api, fach?.id]);
 
   const faecher = useMemo(() => (daten ? regal(daten, thema) : null), [daten, thema]);
-  const gewaehlt = useMemo(
-    () => (faecher && wahl ? (alleDinge(faecher).find((d) => d.id === wahl) ?? null) : null),
-    [faecher, wahl],
-  );
+  const suchFaecher = useMemo(() => (faecher ? filtereRegal(faecher, suche) : null), [faecher, suche]);
+  const filterAktiv = typFilter !== "alle" || suche.trim().length > 0;
+  const sichtbareIndizes = useMemo(() => {
+    if (!suchFaecher) return [];
+    if (!filterAktiv) return [0, 1, 2, 3];
+    if (typFilter !== "alle") {
+      const i = REGAL.indexOf(typFilter);
+      return i >= 0 && suchFaecher[i].length > 0 ? [i] : [];
+    }
+    return [0, 1, 2, 3].filter((i) => suchFaecher[i].length > 0);
+  }, [suchFaecher, filterAktiv, typFilter]);
+  const gewaehlt = useMemo(() => {
+    if (!suchFaecher || !wahl) return null;
+    return alleDinge(sichtbareIndizes.map((i) => suchFaecher[i])).find((d) => d.id === wahl) ?? null;
+  }, [suchFaecher, sichtbareIndizes, wahl]);
   const kapitel = useMemo(() => (fach ? kapitelVon(fach.themen) : []), [fach]);
 
   async function oeffne(d: Ding) {
@@ -199,6 +223,8 @@ export function Ablage({ api = tauriAblageApi }: Props) {
     zuletzt = { fach: fachId, thema: themaId };
     setWahl(null);
     setMeldung(null);
+    setTypFilter("alle");
+    setSuche("");
     // On a narrow window the column covers the sheet; choosing is what it was opened for.
     if (spalte === "auf" && window.matchMedia?.(SCHMAL).matches) setSpalte(null);
   }
@@ -229,7 +255,20 @@ export function Ablage({ api = tauriAblageApi }: Props) {
   }
 
   const themaZeile = fach.themen.find((t) => t.id === thema) ?? null;
-  const leer = fach.themen.length === 0 && !!faecher && faecher.every((f) => f.length === 0);
+  const gesamtAnzahl = faecher ? faecher.reduce((n, f) => n + f.length, 0) : 0;
+  const suchGesamt = suchFaecher ? suchFaecher.reduce((n, f) => n + f.length, 0) : 0;
+  const leer = fach.themen.length === 0 && !!faecher && gesamtAnzahl === 0;
+  const filterZuruecksetzen = () => {
+    setTypFilter("alle");
+    setSuche("");
+  };
+  const leerFilterText = (() => {
+    const begriff = suche.trim();
+    if (begriff && typFilter !== "alle") return `Keine Einträge für „${begriff}“ in ${typFilter}.`;
+    if (begriff) return `Keine Einträge für „${begriff}“.`;
+    if (typFilter !== "alle") return `Keine Einträge für ${typFilter}.`;
+    return "Keine Einträge für diese Auswahl.";
+  })();
 
   function dingZeile(d: Ding) {
     const an = d.id === wahl;
@@ -307,7 +346,7 @@ export function Ablage({ api = tauriAblageApi }: Props) {
             <h1>{themaZeile ? `${themaNummer(themaZeile)} ${themaZeile.titel}`.trim() : thema === null ? "Ganzes Fach" : fach.titel}</h1>
             {themaZeile && <Leiter />}
           </div>
-          {!faecher ? (
+          {!faecher || !suchFaecher ? (
             <p className="gedaempft">Das Fach lädt …</p>
           ) : leer ? (
             <>
@@ -319,23 +358,85 @@ export function Ablage({ api = tauriAblageApi }: Props) {
               </p>
             </>
           ) : (
-            <div className="ablage-regal">
-              {REGAL.map((name, i) => (
-                <section key={name} className="ablage-fach" aria-label={name}>
-                  <h2>
-                    {name}
-                    {faecher[i].length > 0 && <span className="klein gedaempft">{faecher[i].length}</span>}
-                  </h2>
-                  {faecher[i].length > 0 ? (
-                    <ul className="ablage-liste" data-liste>
-                      {faecher[i].map(dingZeile)}
-                    </ul>
-                  ) : (
-                    <p className="klein gedaempft">Noch nichts.</p>
-                  )}
-                </section>
-              ))}
-            </div>
+            <>
+              {gesamtAnzahl > 0 && (
+                <div className="ablage-filter">
+                  <div className="auswahl ablage-filter-wahl" role="group" aria-label="Typ filtern">
+                    <button type="button" aria-pressed={typFilter === "alle"} onClick={() => setTypFilter("alle")}>
+                      <span>Alle</span>
+                      <span className="ablage-filter-zahl">{suchGesamt}</span>
+                    </button>
+                    {REGAL.map((name, i) => (
+                      <button key={name} type="button" aria-pressed={typFilter === name} onClick={() => setTypFilter(name)}>
+                        <span>{name}</span>
+                        <span className="ablage-filter-zahl">{suchFaecher[i].length}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="ablage-suche-feld">
+                    <input
+                      ref={sucheRef}
+                      type="search"
+                      className="ablage-suche"
+                      value={suche}
+                      onChange={(e) => setSuche(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape" && suche) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setSuche("");
+                        }
+                      }}
+                      placeholder="Ablage durchsuchen …"
+                      aria-label="Ablage durchsuchen"
+                    />
+                    {suche && (
+                      <button
+                        type="button"
+                        className="ablage-suche-leeren"
+                        aria-label="Suche leeren"
+                        onClick={() => {
+                          setSuche("");
+                          sucheRef.current?.focus();
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {filterAktiv && sichtbareIndizes.length === 0 ? (
+                <div className="ablage-filter-leer">
+                  <p className="gedaempft">{leerFilterText}</p>
+                  <button type="button" onClick={filterZuruecksetzen}>
+                    Filter zurücksetzen
+                  </button>
+                </div>
+              ) : (
+                <div className={sichtbareIndizes.length === 1 ? "ablage-regal ablage-regal--einzel" : "ablage-regal"}>
+                  {sichtbareIndizes.map((i) => {
+                    const name = REGAL[i];
+                    const liste = suchFaecher[i];
+                    return (
+                      <section key={name} className="ablage-fach" aria-label={name}>
+                        <h2>
+                          {name}
+                          {liste.length > 0 && <span className="klein gedaempft">{liste.length}</span>}
+                        </h2>
+                        {liste.length > 0 ? (
+                          <ul className="ablage-liste" data-liste>
+                            {liste.map(dingZeile)}
+                          </ul>
+                        ) : (
+                          <p className="klein gedaempft">Noch nichts.</p>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
           {daten && daten.fehler.length > 0 && (
             <p className="klein fehler" role="alert">
