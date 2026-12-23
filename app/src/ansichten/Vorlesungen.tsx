@@ -1,5 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   vorlesungAnsicht,
   vorlesungenListe,
@@ -20,6 +20,11 @@ import {
   type Lauf,
   type SpielerBauer,
 } from "../vorlesung/stelle";
+import {
+  VorlesungSuche,
+  markiereText,
+  zaehleVorlesungTreffer,
+} from "../vorlesung/VorlesungSuche";
 import "./vorlesungen.css";
 
 /** What the button asks the tutor: the skill brings the flow, the code the stand and the limits. */
@@ -138,12 +143,14 @@ function Eine({
   const [meldung, setMeldung] = useState<string | null>(null);
   const [gesucht, setGesucht] = useState("");
   const [treffer, setTreffer] = useState<VorlesungTreffer[]>([]);
+  const [aktivTreffer, setAktivTreffer] = useState(0);
   const [sicher, setSicher] = useState(false);
   const [laeuft, setLaeuft] = useState(false);
   // VL8: the place of the text a marker is being set at, and what it will say.
   const [markerBei, setMarkerBei] = useState<number | null>(null);
   const [markerArt, setMarkerArt] = useState("nicht_verstanden");
   const [markerText, setMarkerText] = useState("");
+  const wurzelRef = useRef<HTMLDivElement>(null);
   const lauf = useRef<Lauf | null>(null);
   const aktivRef = useRef(true);
   const suchNrRef = useRef(0);
@@ -168,6 +175,23 @@ function Eine({
       lauf.current?.stopp();
     };
   }, [laden]);
+
+  const gesamtTreffer = useMemo(
+    () => (a ? zaehleVorlesungTreffer(a.abschnitte, gesucht) : 0),
+    [a, gesucht],
+  );
+  const sicherAktiv =
+    gesamtTreffer > 0
+      ? ((aktivTreffer % gesamtTreffer) + gesamtTreffer) % gesamtTreffer
+      : 0;
+
+  useEffect(() => {
+    if (gesamtTreffer === 0) return;
+    const el = wurzelRef.current?.querySelector<HTMLElement>(
+      'mark[data-aktiv="true"]',
+    );
+    el?.scrollIntoView?.({ block: "nearest" });
+  }, [gesucht, sicherAktiv, gesamtTreffer]);
 
   async function anhoeren(sekunde: number) {
     const nr = ++tonNrRef.current;
@@ -200,6 +224,7 @@ function Eine({
 
   function suchen(text: string) {
     setGesucht(text);
+    setAktivTreffer(0);
     if (suchTimerRef.current !== null) {
       clearTimeout(suchTimerRef.current);
       suchTimerRef.current = null;
@@ -217,6 +242,11 @@ function Eine({
           if (aktivRef.current && suchNrRef.current === nr) setTreffer(erg);
         });
     }, SUCH_DEBOUNCE_MS);
+  }
+
+  function sprung(delta: 1 | -1) {
+    if (gesamtTreffer === 0) return;
+    setAktivTreffer((i) => (i + delta + gesamtTreffer) % gesamtTreffer);
   }
 
   async function gliedern() {
@@ -246,7 +276,7 @@ function Eine({
   const geschnitten =
     a.abschnitte.length > 1 || a.abschnitte[0]?.titel !== "Die ganze Vorlesung";
   return (
-    <div role="tabpanel" aria-label="Vorlesung" className="vorlesungen">
+    <div ref={wurzelRef} role="tabpanel" aria-label="Vorlesung" className="vorlesungen">
       <div className="vorlesungen-kopf">
         <button type="button" onClick={onZurueck}>
           Zurück
@@ -322,12 +352,13 @@ function Eine({
         </p>
       )}
       {zeile.text && (
-        <input
-          type="search"
-          aria-label="Text durchsuchen"
-          placeholder="Im Text suchen"
-          value={gesucht}
-          onChange={(e) => void suchen(e.target.value)}
+        <VorlesungSuche
+          wert={gesucht}
+          gesamt={gesamtTreffer}
+          aktiv={sicherAktiv}
+          onChange={suchen}
+          onSprung={sprung}
+          onLeeren={() => suchen("")}
         />
       )}
       {treffer.length > 0 && (
@@ -349,42 +380,49 @@ function Eine({
       {!zeile.text && (
         <p className="klein">Zu dieser Vorlesung gibt es noch keinen Text.</p>
       )}
-      {a.abschnitte.map((ab) => (
-        <section
-          key={ab.nr}
-          className="vorlesungen-abschnitt"
-          aria-label={ab.titel}
-        >
-          <h4>
-            {ab.nr}. {ab.titel} <small>ab {minute(ab.sekunde)}</small>
-          </h4>
-          {ab.marker.map((m) => (
-            <p key={m.id} className="vorlesungen-marker">
-              <strong>{MARKER_NAMEN[m.was] ?? m.was}</strong> bei{" "}
-              {minute(m.sekunde)}
-              {m.text ? `: ${m.text}` : ""}
-              {m.erledigt ? " (erledigt)" : ""}{" "}
-              <button
-                type="button"
-                onClick={() => void anhoeren(m.sekunde)}
-                disabled={!zeile.ton}
-              >
-                Stelle anhören
-              </button>
-            </p>
-          ))}
-          {ab.stuecke.map((s) => (
-            <p key={s.sekunde} className="vorlesungen-stueck">
-              <button
-                type="button"
-                className="vorlesungen-zeit"
-                onClick={() => void anhoeren(s.sekunde)}
-                disabled={!zeile.ton}
-                aria-label={`Stelle ab ${minute(s.sekunde)} anhören`}
-              >
-                {minute(s.sekunde)}
-              </button>{" "}
-              {s.text}{" "}
+      {(() => {
+        let fundOffset = 0;
+        const markiere = (text: string) => {
+          const r = markiereText(text, gesucht, fundOffset, sicherAktiv);
+          fundOffset += r.anzahl;
+          return r.inhalt;
+        };
+        return a.abschnitte.map((ab) => (
+          <section
+            key={ab.nr}
+            className="vorlesungen-abschnitt"
+            aria-label={ab.titel}
+          >
+            <h4>
+              {ab.nr}. {markiere(ab.titel)} <small>ab {minute(ab.sekunde)}</small>
+            </h4>
+            {ab.marker.map((m) => (
+              <p key={m.id} className="vorlesungen-marker">
+                <strong>{MARKER_NAMEN[m.was] ?? m.was}</strong> bei{" "}
+                {minute(m.sekunde)}
+                {m.text ? <>: {markiere(m.text)}</> : ""}
+                {m.erledigt ? " (erledigt)" : ""}{" "}
+                <button
+                  type="button"
+                  onClick={() => void anhoeren(m.sekunde)}
+                  disabled={!zeile.ton}
+                >
+                  Stelle anhören
+                </button>
+              </p>
+            ))}
+            {ab.stuecke.map((s) => (
+              <p key={s.sekunde} className="vorlesungen-stueck">
+                <button
+                  type="button"
+                  className="vorlesungen-zeit"
+                  onClick={() => void anhoeren(s.sekunde)}
+                  disabled={!zeile.ton}
+                  aria-label={`Stelle ab ${minute(s.sekunde)} anhören`}
+                >
+                  {minute(s.sekunde)}
+                </button>{" "}
+                {markiere(s.text)}{" "}
               <button
                 type="button"
                 className="klein"
@@ -424,8 +462,9 @@ function Eine({
               )}
             </p>
           ))}
-        </section>
-      ))}
+          </section>
+        ));
+      })()}
       {!zeile.ton && zeile.text && (
         <p className="klein">Der Ton ist gelöscht, der Text bleibt.</p>
       )}
