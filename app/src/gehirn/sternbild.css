@@ -59,7 +59,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--s2);
-  max-width: calc(100% - 2 * var(--s3));
+  /* The panel on the right (300px) never covers search and filter. */
+  max-width: calc(100% - 300px - 3 * var(--s3));
+  max-height: calc(100% - var(--gehirn-unten, 0px) - 2 * var(--s3));
   pointer-events: none;
 }
 .sternbild-kopf h2 {
@@ -95,6 +97,104 @@
   background: var(--sb-text);
   border-color: var(--sb-text);
   color: #0b0f1a;
+}
+.sternbild-chip i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: var(--s1);
+  border-radius: 50%;
+}
+.sternbild-chip i.farbe-allein {
+  background: var(--sb-allein);
+}
+.sternbild-chip i.farbe-gefuehrt {
+  background: var(--sb-gefuehrt);
+}
+/* Dashed like the open stars in the picture. */
+.sternbild-chip i.farbe-offen {
+  border: 1px dashed currentColor;
+}
+.sternbild-zahl {
+  font-variant-numeric: tabular-nums;
+}
+.sternbild-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.sternbild-suche {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 220px;
+  min-width: 0;
+  pointer-events: auto;
+}
+.sternbild-suche input {
+  width: 100%;
+  min-width: 0;
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s8) 0 var(--s2);
+  border-color: var(--sb-linie);
+  background: var(--sb-glas);
+  color: var(--sb-text);
+  font-size: var(--t-xs);
+}
+.sternbild-suche input::placeholder {
+  color: var(--sb-leise);
+}
+.sternbild-suche input:focus-visible {
+  outline: 2px solid var(--sb-neu);
+}
+/* WebKitGTK keeps drawing its own × with `appearance: none`. */
+.sternbild-suche input::-webkit-search-cancel-button {
+  display: none;
+}
+.sternbild-suche-leeren {
+  position: absolute;
+  right: 2px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--sb-leise);
+  font-size: var(--t-m);
+  line-height: 1;
+}
+.sternbild-suche-leeren:hover {
+  background: var(--sb-linie);
+  color: var(--sb-text);
+}
+.sternbild-treffer {
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+}
+.sternbild-fund {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  width: 300px;
+  max-width: 100%;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: var(--s2);
+  border: 1px solid var(--sb-linie);
+  border-radius: var(--r-md);
+  background: var(--sb-glas);
+  pointer-events: auto;
+  font-family: var(--sans);
+}
+.sternbild-fund p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sternbild-fund .klein {
+  color: var(--sb-leise);
 }
 .sternbild-legende {
   display: flex;
@@ -424,6 +524,9 @@
 }
 
 @media (max-width: 760px) {
+  .sternbild-kopf {
+    max-width: calc(100% - 2 * var(--s3));
+  }
   .sternbild-tafel {
     top: auto;
     bottom: calc(var(--gehirn-unten, 0px) + var(--s3));

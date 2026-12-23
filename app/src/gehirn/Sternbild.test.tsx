@@ -787,6 +787,173 @@ describe("Gehirn as a constellation", () => {
     });
   });
 
+  describe("search and state filter", () => {
+    const feld = () => qs<HTMLInputElement>('[data-testid="sternbild-suche"]')!;
+    const flaeche = () => qs<HTMLElement>('[data-testid="sternbild-flaeche"]')!;
+    const status = (s: string) => qs<HTMLButtonElement>(`[data-testid="sternbild-status-${s}"]`)!;
+    const fund = () => [...ziel.querySelectorAll('[data-testid="sternbild-fund"] button > span')].map((b) => b.textContent);
+    const zaehler = () => qs('[data-testid="sternbild-treffer"]')!.textContent;
+    const leer = () => qs<HTMLElement>('[data-testid="sternbild-keine-treffer"]');
+
+    async function tippe(text: string) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld(), text);
+        feld().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    /** Presses a key and says whether the view took it and whether the shell got to see it. */
+    async function taste(el: Element, key: string) {
+      const shell = vi.fn();
+      document.addEventListener("keydown", shell);
+      const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      await act(async () => {
+        el.dispatchEvent(e);
+      });
+      document.removeEventListener("keydown", shell);
+      return { genommen: e.defaultPrevented, shell: shell.mock.calls.length > 0 };
+    }
+
+    it("shows no hits, list or counter while nothing is filtered", async () => {
+      await zeige(<HeuteBrain />);
+      expect(zaehler()).toBe("");
+      expect(fund()).toEqual([]);
+      expect(status("alle").getAttribute("aria-pressed")).toBe("true");
+      expect(status("alle").textContent).toBe("Alle 3");
+      expect(qs('[data-testid="sternbild-suche-leeren"]')).toBeNull();
+    });
+
+    it("finds by title first, then by statement, alias and place", async () => {
+      const g = graph();
+      g.knoten[1].aliase = ["Atomgruppe am Gitterpunkt"];
+      daten.aktuell = g;
+      await zeige(<HeuteBrain />);
+      await tippe("  GITTER ");
+      expect(fund()).toEqual(["Gitter", "Basis"]);
+      expect(punkte()).toEqual(["a", "b"]);
+      expect(zaehler()).toBe("2 Treffer");
+      await tippe("periodisch");
+      expect(fund()).toEqual(["Gitter"]);
+      expect(zaehler()).toBe("1 Treffer");
+      await tippe("analysis");
+      expect(fund()).toEqual(["Espresso"]);
+    });
+
+    it("goes to the first hit with Enter and gives the keys back to the sky", async () => {
+      await zeige(<HeuteBrain />);
+      feld().focus();
+      expect((await taste(feld(), "Enter")).genommen).toBe(false);
+      await tippe("bas");
+      await taste(feld(), "Enter");
+      expect(tafel()!.querySelector("h2")?.textContent).toBe("Basis");
+      expect(document.activeElement).toBe(flaeche());
+      expect(fund()).toEqual([]);
+      // Esc closes the panel only; the search and its hits are still there.
+      expect((await taste(flaeche(), "Escape")).genommen).toBe(true);
+      expect(tafel()).toBeNull();
+      expect(feld().value).toBe("bas");
+      expect(fund()).toEqual(["Basis"]);
+    });
+
+    it("goes to a hit with one click, and a new search puts the panel away", async () => {
+      await zeige(<HeuteBrain />);
+      await tippe("espresso");
+      await klicke(qs('[data-testid="sternbild-fund"] button')!);
+      expect(tafel()!.querySelector("h2")?.textContent).toBe("Espresso");
+      expect(document.activeElement).toBe(flaeche());
+      // The hit now lies where the camera put it: 40 % below the header, in the middle.
+      await klicke(leinwand(), 0, 0);
+      expect(tafel()).toBeNull();
+      await klicke(leinwand(), 450, 96 + (600 - 96) * 0.4);
+      expect(tafel()!.querySelector("h2")?.textContent).toBe("Espresso");
+      await tippe("gitter");
+      expect(tafel()).toBeNull();
+      expect(fund()).toEqual(["Gitter"]);
+    });
+
+    it("clears a filled field with Esc and leaves Esc alone in an empty one", async () => {
+      await zeige(<HeuteBrain />);
+      feld().focus();
+      await tippe("gitter");
+      expect(await taste(feld(), "Escape")).toEqual({ genommen: true, shell: false });
+      expect(feld().value).toBe("");
+      expect(document.activeElement).toBe(feld());
+      expect(await taste(feld(), "Escape")).toEqual({ genommen: false, shell: true });
+      await tippe("gitter");
+      feld().blur();
+      await klicke(qs('[data-testid="sternbild-suche-leeren"]')!);
+      expect(feld().value).toBe("");
+      expect(document.activeElement).toBe(feld());
+    });
+
+    it("keeps signs and arrows typed into the field away from the sky", async () => {
+      await zeige(<HeuteBrain />);
+      for (const key of ["+", "-", "0", "ArrowLeft", "ArrowDown"]) {
+        expect((await taste(feld(), key)).genommen).toBe(false);
+      }
+      expect(tafel()).toBeNull();
+    });
+
+    it("filters by star color and counts within the search", async () => {
+      await zeige(<HeuteBrain />);
+      expect(["offen", "gefuehrt", "allein"].map((s) => status(s).textContent)).toEqual(["Offen 1", "Lücken 1", "Sicher 1"]);
+      await klicke(status("gefuehrt"));
+      expect(punkte()).toEqual(["b"]);
+      expect(fund()).toEqual(["Basis"]);
+      await tippe("e4");
+      expect(["alle", "offen", "gefuehrt", "allein"].map((s) => status(s).textContent)).toEqual(["Alle 2", "Offen 0", "Lücken 1", "Sicher 1"]);
+      expect(zaehler()).toBe("1 Treffer");
+    });
+
+    it("keeps a selection that fits the filter and drops one that does not", async () => {
+      await zeige(<HeuteBrain />);
+      await klicke(qs('canvas [data-knoten="a"]')!);
+      await klicke(status("allein"));
+      expect(tafel()!.querySelector("h2")?.textContent).toBe("Gitter");
+      await klicke(status("offen"));
+      expect(tafel()).toBeNull();
+      expect(punkte()).toEqual(["d"]);
+    });
+
+    it("walks with the arrows through the hits only", async () => {
+      await zeige(<HeuteBrain />);
+      await klicke(status("gefuehrt"));
+      for (const key of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) {
+        await taste(flaeche(), key);
+        expect(tafel()!.querySelector("h2")?.textContent).toBe("Basis");
+      }
+    });
+
+    it("says what was not found and resets everything with one click", async () => {
+      await zeige(<HeuteBrain />);
+      await klicke(status("offen"));
+      await tippe("gitter");
+      expect(leer()!.textContent).toContain("Keine Treffer für „gitter“ in Offen.");
+      expect(punkte()).toEqual([]);
+      expect((await taste(flaeche(), "ArrowDown")).genommen).toBe(true);
+      expect(tafel()).toBeNull();
+      await klicke(knopf("Filter zurücksetzen"));
+      expect(leer()).toBeNull();
+      expect(feld().value).toBe("");
+      expect(status("alle").getAttribute("aria-pressed")).toBe("true");
+      expect(document.activeElement).toBe(feld());
+      expect(punkte().length).toBe(3);
+    });
+
+    it("searches within what fades", async () => {
+      const blass = (id: string, titel: string) =>
+        knoten(id, { titel, stand: stand({ staerke: 0.7, koennen: "wackelig", zuletzt: "2026-10-01", frische: "verblasst" }) });
+      daten.aktuell = ansicht([blass("a", "Gitter"), blass("b", "Basis"), knoten("c", { titel: "Basisvektor" })]);
+      await zeige(<HeuteBrain />);
+      await klicke(knopf("Was verblasst"));
+      await tippe("basis");
+      expect(zaehler()).toBe("1 Treffer");
+      expect([...tafel()!.querySelectorAll("li button > span:first-child")].map((s) => s.textContent)).toEqual(["Basis"]);
+      await tippe("nichts");
+      expect(leer()).not.toBeNull();
+      expect(tafel()).toBeNull();
+    });
+  });
+
   describe("on the sky of Heute", () => {
     it("loads its own data, leaves the keyboard alone and leads to the whole brain", async () => {
       const oeffneKnoten = vi.fn();

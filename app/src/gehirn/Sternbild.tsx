@@ -23,10 +23,13 @@ import {
   KOENNEN_STUFEN,
   ortVon,
   STERN_FARBE,
+  STERN_STUFEN,
   sternFarbeVon,
   themaIdVonStern,
   themaSternFarbe,
   themenWahlFuer,
+  zaehleSterne,
+  type SternFarbe,
 } from "./darstellung";
 import { einpassen, klemme, nachbar, zoome, zoomeMitte, type Kamera, type Richtung, type Sicht } from "./kamera";
 import { legeHin, liesBesuch, liesLage, merkeBesuch, merkeLage, orteVon } from "./sternbild-lage";
@@ -43,7 +46,7 @@ import {
   type Aenderungen,
 } from "./sternbild-regeln";
 import { GEBIET_FARBEN, STANDARD_FARBEN, zeichneSternbild } from "./sternbild-zeichnen";
-import { KnotenTafel, ThemaTafel, VerblasstTafel, type Mehr } from "./SternbildTafel";
+import { KnotenTafel, ThemaTafel, TrefferListe, VerblasstTafel, type Mehr } from "./SternbildTafel";
 import { useStill } from "../heute-himmel/bewegung";
 import { ALPHA_RUHE, ALPHA_WARM, baueWolke, beruhige, grenzenVon, positionen, ruht, schritt, trifft, type Wolke } from "./wolke-kraefte";
 import { maleNebel, neuerNebel, type Nebel } from "./wolke-nebel";
@@ -65,6 +68,10 @@ const RING_TAKT_MS = 450;
 const BLASS_TAGE = 60;
 /** Below this a size is no view yet, only a window that is opening. */
 const KLEINSTE_SICHT = 120;
+
+/** The filter goes by the star color, so it names exactly what the picture shows. */
+const STATUS_WORT: Record<SternFarbe, string> = { offen: "Offen", gefuehrt: "Lücken", allein: "Sicher" };
+const STATUS_WAHL: readonly (SternFarbe | null)[] = [null, ...[...STERN_STUFEN].reverse()];
 
 const PFEILE: Record<string, Richtung> = {
   ArrowLeft: "links",
@@ -157,6 +164,10 @@ function Himmel({
   const [neu, setNeu] = useState<Aenderungen>(KEINE_AENDERUNGEN);
   const [griff, setGriff] = useState(false);
   const [vorschlaege, setVorschlaege] = useState<readonly KnotenVorschlag[]>([]);
+  const [suche, setSuche] = useState("");
+  const [status, setStatus] = useState<SternFarbe | null>(null);
+  const sucheFeld = useRef<HTMLInputElement>(null);
+  const filterZeile = useRef<HTMLDivElement>(null);
 
   const heute = heuteTag();
   const alle = useMemo(() => new Map(daten.knoten.map((k) => [k.id, k])), [daten]);
@@ -175,6 +186,30 @@ function Himmel({
       }),
     [knoten, themenStand],
   );
+  const farben = useMemo(() => {
+    const von = (k: GehirnKnoten) => {
+      const ts = k.thema ? themenStand.get(k.thema) : null;
+      return istThemaStern(k.id) ? themaSternFarbe(ts) : sternFarbeVon(k, ts);
+    };
+    return new Map(knoten.map((k) => [k.id, von(k)]));
+  }, [knoten, themenStand]);
+  const q = suche.trim().toLowerCase();
+  /** What the search finds in the current view; a hit in the title comes first. */
+  const gefunden = useMemo(() => {
+    const basis = modus === "verblasst" ? liste.map((v) => v.knoten) : knoten;
+    if (!q) return basis;
+    const imTitel = (k: GehirnKnoten) => k.titel.toLowerCase().includes(q);
+    const passt = (k: GehirnKnoten) => [...k.aliase, k.aussage, ortVon(k, daten)].some((t) => t?.toLowerCase().includes(q));
+    return [...basis.filter(imTitel), ...basis.filter((k) => !imTitel(k) && passt(k))];
+  }, [modus, liste, knoten, q, daten]);
+  const zahlen = useMemo(() => zaehleSterne(gefunden.map((k) => farben.get(k.id)!)), [gefunden, farben]);
+  /** `null` without a filter: then nothing steps back. */
+  const funde = useMemo(
+    () => (q || status ? gefunden.filter((k) => !status || farben.get(k.id) === status) : null),
+    [q, status, gefunden, farben],
+  );
+  const trefferIds = useMemo(() => funde && new Set(funde.map((k) => k.id)), [funde]);
+  const verblasste = useMemo(() => liste.filter((v) => trefferIds?.has(v.knoten.id) ?? true), [liste, trefferIds]);
   const gewaehlt = auswahl ? (knoten.find((k) => k.id === auswahl) ?? null) : null;
   const gewaehltThemaStand = gewaehlt?.thema ? (themenStand.get(gewaehlt.thema) ?? null) : null;
   const gewaehltEintraege = useMemo(
@@ -197,8 +232,8 @@ function Himmel({
   const nebel = useRef<Nebel | null | undefined>(undefined);
   const nebelAlt = useRef(true);
   const blass = useRef<number[]>([]);
-  const gezeigt = useRef({ modus, namen: gebiete.namen });
-  gezeigt.current = { modus, namen: gebiete.namen };
+  const gezeigt = useRef({ modus, namen: gebiete.namen, trefferIds, verblasste });
+  gezeigt.current = { modus, namen: gebiete.namen, trefferIds, verblasste };
   const ringe = useRef<ReadonlySet<number>>(new Set());
   const fokus = useRef<ReadonlySet<number> | null>(null);
   const neuPunkte = useRef<ReadonlySet<number>>(new Set());
@@ -211,6 +246,8 @@ function Himmel({
   const zug = useRef<{ i: number; x: number; y: number; bewegt: boolean } | null>(null);
   const gezogen = useRef(false);
   const eingepasst = useRef(true);
+  /** The camera went to a hit: clearing the search brings the whole picture back. */
+  const gesprungen = useRef(false);
   const neuZeichnen = useRef(true);
   const frei = useRef(true);
   const bild = useRef<number | null>(null);
@@ -314,17 +351,36 @@ function Himmel({
     wecke();
   }
 
-  /** The picture whole in the area, clear of what lies on top. The middle is its own, always. */
-  function zeigeAlles() {
+  function freieSicht(): Sicht {
     const r = randRef.current;
-    const s: Sicht = {
+    const f = filterZeile.current;
+    return {
       b: sicht.current.b - (r?.rechts ?? 0),
       h: sicht.current.h - (r?.unten ?? 0),
       links: r?.links ?? 0,
-      oben: r?.oben ?? (schlank ? 96 : 56),
+      oben: r?.oben ?? Math.max(schlank ? 96 : 56, f ? f.offsetTop + f.offsetHeight + 24 : 0),
     };
+  }
+
+  /** The picture whole in the area, clear of what lies on top. The middle is its own, always. */
+  function zeigeAlles() {
     eingepasst.current = true;
-    setzeKamera(einpassen(grenzenVon(wolke.current), s));
+    gesprungen.current = false;
+    setzeKamera(einpassen(grenzenVon(wolke.current), freieSicht()));
+  }
+
+  /** Selects a hit and brings it into view, above the middle: on narrow windows the panel lies below. */
+  function springeZu(id: string) {
+    const p = wolke.current.punkte[wolke.current.index.get(id) ?? -1];
+    if (!p) return;
+    const s = freieSicht();
+    const k = Math.max(kamera.current.k, 1);
+    eingepasst.current = false;
+    gesprungen.current = true;
+    setzeKamera({ k, dx: (s.links + s.b) / 2 - p.x * k, dy: s.oben + (s.h - s.oben) * 0.4 - p.y * k });
+    onWaehle(id);
+    // The list and its button go away: the keys belong to the sky again.
+    feld.current?.focus({ preventScroll: true });
   }
 
   function zoomeUm(faktor: number) {
@@ -334,8 +390,14 @@ function Himmel({
 
   function neuerFokus() {
     const i = index.current;
-    if (i !== null) fokus.current = new Set([i, ...(wolke.current.nachbarn[i] ?? [])]);
-    else fokus.current = gezeigt.current.modus === "verblasst" ? ringe.current : null;
+    const { modus, trefferIds, verblasste } = gezeigt.current;
+    const stellen = (ids: Iterable<string>) => new Set([...ids].flatMap((id) => wolke.current.index.get(id) ?? []));
+    ringe.current = stellen(verblasste.map((v) => v.knoten.id));
+    const umfeld = i === null ? [] : [i, ...(wolke.current.nachbarn[i] ?? [])];
+    // With a filter the hits stay lit beside the selection, so the next one is one click away.
+    if (trefferIds) fokus.current = new Set([...stellen(trefferIds), ...umfeld]);
+    else if (i !== null) fokus.current = new Set(umfeld);
+    else fokus.current = modus === "verblasst" ? ringe.current : null;
     wecke();
   }
 
@@ -376,11 +438,7 @@ function Himmel({
   useLayoutEffect(() => {
     const bekannt = orteVon(vault.id);
     const alleBekannt = knoten.every((k) => bekannt.has(k.id));
-    const farbeVon = (k: GehirnKnoten) => {
-      const ts = k.thema ? themenStand.get(k.thema) : null;
-      return istThemaStern(k.id) ? themaSternFarbe(ts) : sternFarbeVon(k, ts);
-    };
-    const w = baueWolke(knoten, daten.kanten, bekannt, gebiete.von, farbeVon);
+    const w = baueWolke(knoten, daten.kanten, bekannt, gebiete.von, (k) => farben.get(k.id)!);
     legeHin(w, liesLage(vault.id));
     if (alleBekannt) w.alpha = ALPHA_RUHE;
     else {
@@ -395,7 +453,6 @@ function Himmel({
     // An index of the old cloud must not move a node of the new one.
     zug.current = null;
     index.current = auswahl ? (w.index.get(auswahl) ?? null) : null;
-    ringe.current = new Set(liste.flatMap((v) => w.index.get(v.knoten.id) ?? []));
     neuerFokus();
     zeigeAlles();
     zeigeNeues(neu);
@@ -404,7 +461,7 @@ function Himmel({
   useEffect(() => {
     index.current = auswahl ? (wolke.current.index.get(auswahl) ?? null) : null;
     neuerFokus();
-  }, [auswahl, modus]);
+  }, [auswahl, modus, funde]);
 
   // Once per load, also when React runs an effect twice: the second run would find nothing new.
   const verglichen = useRef<GehirnAnsicht | null>(null);
@@ -558,6 +615,8 @@ function Himmel({
 
   function onTaste(e: KeyboardEvent<HTMLDivElement>) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // In the search field signs and arrows belong to the text.
+    if (e.target === sucheFeld.current && e.key !== "Escape") return;
     const richtung = PFEILE[e.key];
     if (e.key === "Escape" && auswahl) {
       // Taken here, or the shell would also end the focus mode.
@@ -566,6 +625,7 @@ function Himmel({
     } else if (richtung) {
       e.preventDefault();
       const punkte = positionen(wolke.current);
+      if (trefferIds) for (const id of punkte.keys()) if (id !== auswahl && !trefferIds.has(id)) punkte.delete(id);
       const start = auswahl && punkte.has(auswahl) ? nachbar(punkte, auswahl, richtung) : punkte.keys().next().value;
       if (start) onWaehle(start);
     } else if (e.key === "+" || e.key === "=") {
@@ -583,6 +643,25 @@ function Himmel({
   function waehleModus(m: Modus) {
     setModus(m);
     onWaehle(null);
+  }
+
+  /** A new search starts from the hits: an open panel would hide them. */
+  function sucheNach(text: string) {
+    setSuche(text);
+    if (text.trim() && auswahl) onWaehle(null);
+    if (!text && gesprungen.current) zeigeAlles();
+  }
+
+  function waehleStatus(s: SternFarbe | null) {
+    setStatus(s);
+    if (s && auswahl && farben.get(auswahl) !== s) onWaehle(null);
+    if (!s && !suche && gesprungen.current) zeigeAlles();
+  }
+
+  function setzeZurueck() {
+    setStatus(null);
+    sucheNach("");
+    sucheFeld.current?.focus();
   }
 
   const satz = aenderungenSatz(neu);
@@ -619,7 +698,7 @@ function Himmel({
       >
         {/* What a screen reader gets instead of the picture. */}
         <ul>
-          {namen.map((n) => (
+          {namen.filter((n) => trefferIds?.has(n.id) ?? true).map((n) => (
             <li key={n.id}>
               <button
                 tabIndex={-1}
@@ -644,6 +723,62 @@ function Himmel({
             Was verblasst
           </button>
         </div>
+        <div className="sternbild-filter" ref={filterZeile}>
+          <div className="sternbild-suche">
+            <input
+              ref={sucheFeld}
+              type="search"
+              data-testid="sternbild-suche"
+              aria-label="Knoten suchen"
+              placeholder="Knoten suchen …"
+              autoComplete="off"
+              value={suche}
+              onChange={(e) => sucheNach(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && suche) {
+                  // Only the text goes: an empty field leaves Esc to the panel and the shell.
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.nativeEvent.stopPropagation();
+                  sucheNach("");
+                } else if (e.key === "Enter" && funde?.[0]) {
+                  e.preventDefault();
+                  springeZu(funde[0].id);
+                }
+              }}
+            />
+            {suche && (
+              <button
+                className="sternbild-suche-leeren"
+                data-testid="sternbild-suche-leeren"
+                aria-label="Suche leeren"
+                onClick={() => {
+                  sucheNach("");
+                  sucheFeld.current?.focus();
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
+          <div className="sternbild-modi" role="group" aria-label="Nach Stand filtern">
+            {STATUS_WAHL.map((s) => (
+              <button
+                key={s ?? "alle"}
+                className="sternbild-chip"
+                data-testid={`sternbild-status-${s ?? "alle"}`}
+                aria-pressed={status === s}
+                onClick={() => waehleStatus(s)}
+              >
+                {s && <i className={`farbe-${s}`} aria-hidden="true" />}
+                {s ? STATUS_WORT[s] : "Alle"} <span className="sternbild-zahl">{s ? zahlen[s] : gefunden.length}</span>
+              </button>
+            ))}
+          </div>
+          <span className="sternbild-treffer" role="status" data-testid="sternbild-treffer">
+            {funde && funde.length > 0 && (funde.length === 1 ? "1 Treffer" : `${funde.length} Treffer`)}
+          </span>
+        </div>
         {schlank && (
           <ul className="sternbild-legende" aria-label="Können">
             {KOENNEN_STUFEN.map((s) => (
@@ -658,6 +793,20 @@ function Himmel({
           <p className="sternbild-neu" role="status" data-testid="sternbild-neu">
             {satz}
           </p>
+        )}
+        {funde?.length === 0 && (
+          <div className="sternbild-fund" role="status" data-testid="sternbild-keine-treffer">
+            <p>
+              Keine Treffer{q && ` für „${suche.trim()}“`}
+              {status && ` in ${STATUS_WORT[status]}`}.
+            </p>
+            <button className="sternbild-knopf" onClick={setzeZurueck}>
+              Filter zurücksetzen
+            </button>
+          </div>
+        )}
+        {funde && funde.length > 0 && !gewaehlt && modus === "ueberblick" && (
+          <TrefferListe treffer={funde} ortVon={(k) => ortVon(k, daten)} onWaehle={springeZu} />
         )}
       </div>
       {!schlank && (
@@ -704,7 +853,9 @@ function Himmel({
           onWaehle={onWaehle}
         />
       )}
-      {!ohneTafel && !gewaehlt && modus === "verblasst" && <VerblasstTafel liste={liste} onWaehle={onWaehle} />}
+      {!ohneTafel && !gewaehlt && modus === "verblasst" && funde?.length !== 0 && (
+        <VerblasstTafel liste={verblasste} onWaehle={onWaehle} />
+      )}
     </div>
   );
 }
