@@ -86,12 +86,69 @@
   font-weight: 700;
   overflow-wrap: break-word;
 }
+/* Optional "first produce" recall input before revealing the card (0.9, FL5-PROD). */
+.karte-produzieren {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+.karte-produzieren-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
+}
+.karte-produzieren-eingabe {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+}
+.karte-produzieren-diktat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.karte-produzieren-vorschau {
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-sm);
+  padding: var(--s2) var(--s3);
+  overflow-wrap: break-word;
+}
+.karte-produzieren-vorschau .lesetext p {
+  margin: 0;
+}
 .karte-rueckseite {
   display: flex;
   flex-direction: column;
   gap: var(--s3);
   padding-top: var(--s4);
   border-top: 1px solid var(--rule);
+}
+.karte-selbstabgleich {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.karte-selbstabgleich .lesetext p {
+  margin: 0;
+}
+.karte-musterloesung {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
 }
 .karte-zusatz {
   display: flex;

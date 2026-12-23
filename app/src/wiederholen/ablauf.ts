@@ -130,7 +130,9 @@ export function rundenTaste(t: Taste & { repeat?: boolean }, k: TastenLage): Run
   const strg = t.ctrlKey || t.metaKey;
   if (t.key === "Escape" && !strg && !t.altKey && !t.shiftKey) return { art: "ende" };
   if (strg) {
-    return k.phase === "optionen" && t.key === "Enter" && !t.altKey && !t.shiftKey ? { art: "weiter" } : null;
+    return (k.phase === "optionen" || k.phase === "frage") && t.key === "Enter" && !t.altKey && !t.shiftKey
+      ? { art: "weiter" }
+      : null;
   }
   if (t.altKey) {
     const klein = t.key.toLowerCase();
@@ -207,6 +209,37 @@ export function kalibrierungSatz(s: KalibrierungsSpiegel): string | null {
 /** Back-side checkpoints are only shown when at least two exist; fewer leave the view unchanged. */
 export function kartenPruefpunkte(k: Karte): Rueckseitenpunkt[] {
   return k.pruefpunkte && k.pruefpunkte.length >= 2 ? k.pruefpunkte : [];
+}
+
+const PRUEFPUNKT_PRAEFIXE = ["- [x] ", "- [X] ", "* [x] ", "* [X] ", "- [ ] ", "* [ ] ", "- ", "* "] as const;
+
+/**
+ * Strips Markdown list lines from `antwort` that are already rendered as interactive checkpoints
+ * in `pruefpunkte` (matching `pruefpunkte_aus_text` in `lern-core`), while keeping intro prose,
+ * formulas, and any unmatched lines intact.
+ */
+export function antwortOhnePruefpunkte(antwort: string, pruefpunkte: readonly Rueckseitenpunkt[]): string {
+  if (!antwort.trim() || pruefpunkte.length < 2) return antwort;
+  const offen = new Map<string, number>();
+  for (const p of pruefpunkte) {
+    const t = p.text.trim();
+    if (t) offen.set(t, (offen.get(t) ?? 0) + 1);
+  }
+  const rest: string[] = [];
+  for (const zeile of antwort.split(/\r?\n/)) {
+    const z = zeile.trimStart();
+    const praefix = PRUEFPUNKT_PRAEFIXE.find((p) => z.startsWith(p));
+    if (praefix) {
+      const inhalt = z.slice(praefix.length).trim();
+      const anzahl = offen.get(inhalt) ?? 0;
+      if (anzahl > 0) {
+        offen.set(inhalt, anzahl - 1);
+        continue;
+      }
+    }
+    rest.push(zeile);
+  }
+  return rest.join("\n").trim();
 }
 
 /** Maps a core grade (`1..=4`) onto the three existing UI rating buttons (`1..=3`). */

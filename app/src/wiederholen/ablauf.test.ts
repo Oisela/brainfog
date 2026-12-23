@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Taste } from "../layout/tastatur";
 import {
+  antwortOhnePruefpunkte,
   hatAuswahlOptionen,
   kalibrierungSatz,
   kartenPruefpunkte,
@@ -302,4 +303,47 @@ describe("Abfrage-Modus & Auf-und-Ab-Rhythmus (#2641)", () => {
     expect(rundenTaste(taste("m", { altKey: true }), lage("antwort"))).toBeNull();
   });
 });
+
+describe("Erst-produzieren & Prüfpunkte-Doppelung (FL5-PROD)", () => {
+  it("erlaubt Strg+Enter/Cmd+Enter zum Aufdecken aus dem Eingabefeld und schützt Leertaste/Ziffern/E", () => {
+    expect(rundenTaste(taste("Enter", { ctrlKey: true }), lage("frage", { imTextfeld: true }))).toEqual({
+      art: "weiter",
+    });
+    expect(rundenTaste(taste("Enter", { metaKey: true }), lage("frage", { imTextfeld: true }))).toEqual({
+      art: "weiter",
+    });
+    expect(rundenTaste(taste(" "), lage("frage", { imTextfeld: true }))).toBeNull();
+    expect(rundenTaste(taste("Enter"), lage("frage", { imTextfeld: true }))).toBeNull();
+    expect(rundenTaste(taste("1"), lage("frage", { imTextfeld: true }))).toBeNull();
+    expect(rundenTaste(taste("2"), lage("frage", { imTextfeld: true }))).toBeNull();
+    expect(rundenTaste(taste("3"), lage("frage", { imTextfeld: true }))).toBeNull();
+    expect(rundenTaste(taste("4"), lage("frage", { imTextfeld: true }))).toBeNull();
+    expect(rundenTaste(taste("e"), lage("frage", { imTextfeld: true }))).toBeNull();
+  });
+
+  it("entfernt doppelte Prüfpunkt-Listenpunkte aus dem Rückseiten-Text, ohne Einleitung oder freie Antworten zu verlieren", () => {
+    const punkte = [
+      { text: "Formel exakt", erfuellt: false, pflicht: false, gewicht: 1 },
+      { text: "Gültigkeitsbereich", erfuellt: false, pflicht: false, gewicht: 1 },
+      { text: "Einheiten geprüft", erfuellt: false, pflicht: false, gewicht: 1 },
+    ];
+
+    // Reine Aufzählung, die 1:1 den Prüfpunkten entspricht -> leer, kein Doppel-Render.
+    expect(antwortOhnePruefpunkte("- Formel exakt\n- Gültigkeitsbereich\n- Einheiten geprüft", punkte)).toBe("");
+    expect(antwortOhnePruefpunkte("- [ ] Formel exakt\n* [x] Gültigkeitsbereich\n* Einheiten geprüft", punkte)).toBe("");
+
+    // Einleitung + Prüfpunkt-Liste -> Einleitung bleibt, Listenpunkte werden nicht doppelt gezeigt.
+    expect(
+      antwortOhnePruefpunkte("$\\sigma = ne^2\\tau/m$\n\n- Formel exakt\n- Gültigkeitsbereich\n- Einheiten geprüft", punkte),
+    ).toBe("$\\sigma = ne^2\\tau/m$");
+
+    // Echte separate Rückseite ohne Listenpunkte bleibt komplett erhalten.
+    expect(antwortOhnePruefpunkte("Formel exakt", punkte)).toBe("Formel exakt");
+
+    // Weniger als 2 Prüfpunkte (keine Checkliste sichtbar) -> Antwort unverändert.
+    expect(antwortOhnePruefpunkte("- Formel exakt", [punkte[0]])).toBe("- Formel exakt");
+    expect(antwortOhnePruefpunkte("- Formel exakt", [])).toBe("- Formel exakt");
+  });
+});
+
 
