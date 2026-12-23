@@ -333,3 +333,150 @@ describe("2-Wege-Feedback-Entwicklermodus (#2746)", () => {
     expect(api.queueFlushen).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Status-Filter und Live-Suche der Threads", () => {
+  const eintrag = (
+    id: string,
+    art: FeedbackThread["eintraege"][number]["art"],
+    text: string,
+    rest: Partial<FeedbackThread["eintraege"][number]> = {},
+  ) => ({ id, art, text, erstellt: "2026-12-22T10:00:00Z", ...rest });
+  const thread = (
+    feedback_id: string,
+    titel: string,
+    eintraege: FeedbackThread["eintraege"],
+    rest: Partial<FeedbackThread> = {},
+  ): FeedbackThread => ({
+    feedback_id,
+    titel,
+    status: "in-arbeit",
+    eintraege,
+    offene_rueckfragen: 0,
+    offene_vorschauen: 0,
+    benoetigt_aufmerksamkeit: false,
+    ...rest,
+  });
+
+  const threads: FeedbackThread[] = [
+    thread("fb-frage", "Leiste kleben", [eintrag("r1", "rueckfrage", "Oben oder unten?")], {
+      offene_rueckfragen: 1,
+      benoetigt_aufmerksamkeit: true,
+    }),
+    // The core does not count acceptance checks as attention, the filter still has to find them.
+    thread("fb-abnahme", "Export repariert", [
+      eintrag("a1", "abnahme", "Bitte prüfen.", { release_version: "0.8.62" }),
+    ]),
+    thread("fb-fertig", "Schrift größer", [
+      eintrag("r2", "rueckfrage", "Wie groß?"),
+      eintrag("n2", "nutzer-antwort", "Zwei Pixel", { antwort_auf: "r2" }),
+    ]),
+    thread("fb-zu", "Alte Abnahme", [eintrag("a3", "abnahme", "Prüfen?")], { status: "erledigt" }),
+    thread("fb-neu", "Noch ohne Verlauf", [], { status: "neu" }),
+  ];
+
+  const q = <T extends HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
+  const titel = () =>
+    Array.from(document.querySelectorAll(".feedback-dev-thread-titel")).map((e) => e.textContent);
+  const klick = (id: string) => act(async () => q(id)!.click());
+  const tippe = (wert: string) =>
+    act(async () => {
+      const feld = q<HTMLInputElement>("feedback-suche")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, wert);
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const rendere = (liste = threads) =>
+    act(async () => {
+      root.render(
+        <FeedbackThreadAnsicht api={baueMockApi({ threadsLaden: vi.fn(async () => liste) })} />,
+      );
+    });
+
+  it("filtert nach Status, zählt richtig und zeigt nur sichtbare Threads im Detail", async () => {
+    await rendere();
+    expect(q("feedback-filter-alle")!.textContent).toBe("Alle5");
+    expect(q("feedback-filter-offen")!.textContent).toBe("Offen2");
+    expect(q("feedback-filter-beantwortet")!.textContent).toBe("Beantwortet1");
+    expect(q("feedback-filter-alle")!.getAttribute("aria-pressed")).toBe("true");
+
+    await klick("feedback-filter-offen");
+    expect(titel()).toEqual(["Leiste kleben", "Export repariert"]);
+    expect(q("feedback-filter-offen")!.getAttribute("aria-pressed")).toBe("true");
+
+    await klick("feedback-filter-beantwortet");
+    expect(titel()).toEqual(["Schrift größer"]);
+    expect(q("feedback-dev-detail")!.getAttribute("aria-label")).toBe("Thread: Schrift größer");
+
+    // The chosen thread comes back once the filter lets it through again.
+    await klick("feedback-filter-alle");
+    expect(q("feedback-dev-detail")!.getAttribute("aria-label")).toBe("Thread: Leiste kleben");
+  });
+
+  it("sucht live in Titel, Verlauf und Art; die Zähler folgen der Suche", async () => {
+    await rendere();
+    await tippe("  GRÖSSER ");
+    expect(titel()).toEqual([]);
+    await tippe("  GRÖßER ");
+    expect(titel()).toEqual(["Schrift größer"]);
+    await tippe("zwei pixel");
+    expect(titel()).toEqual(["Schrift größer"]);
+    await tippe("abnahme");
+    expect(titel()).toEqual(["Export repariert", "Alte Abnahme"]);
+    expect(q("feedback-filter-offen")!.textContent).toBe("Offen1");
+    // Versions are found both as shown ("v0.8.62") and as the bare number.
+    for (const version of ["v0.8.62", "0.8.62"]) {
+      await tippe(version);
+      expect(titel()).toEqual(["Export repariert"]);
+    }
+
+    await klick("feedback-suche-leeren");
+    expect(titel()).toHaveLength(5);
+    expect(document.activeElement).toBe(q("feedback-suche"));
+    expect(q("feedback-suche-leeren")).toBeNull();
+  });
+
+  it("zeigt den Leer-Zustand und setzt Filter und Suche zurück", async () => {
+    await rendere();
+    await klick("feedback-filter-beantwortet");
+    await tippe("xyz");
+    expect(q("feedback-filter-leer")!.textContent).toContain("Keine Treffer für „xyz“ in Beantwortet.");
+    expect(q("feedback-dev-detail")).toBeNull();
+
+    await klick("feedback-filter-reset");
+    expect(titel()).toHaveLength(5);
+    expect(q<HTMLInputElement>("feedback-suche")!.value).toBe("");
+    expect(q("feedback-filter-alle")!.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("blendet die Filterleiste ohne Threads aus", async () => {
+    await rendere([]);
+    expect(q("feedback-dev-filter")).toBeNull();
+    expect(q("feedback-dev-leer")).not.toBeNull();
+  });
+
+  it("Esc leert erst die Suche und schließt das Fenster erst beim zweiten Mal", async () => {
+    setzeEntwicklerModus(true);
+    const onSchliesse = vi.fn();
+    await act(async () => {
+      root.render(
+        <FeedbackOverlay
+          offen
+          onSchliesse={onSchliesse}
+          threadApi={baueMockApi({ threadsLaden: vi.fn(async () => threads) })}
+        />,
+      );
+    });
+    if (!q("feedback-suche")) await klick("feedback-tab-threads");
+    const esc = () =>
+      act(async () => {
+        q("feedback-suche")!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        );
+      });
+    await tippe("leiste");
+    await esc();
+    expect(q<HTMLInputElement>("feedback-suche")!.value).toBe("");
+    expect(onSchliesse).not.toHaveBeenCalled();
+    await esc();
+    expect(onSchliesse).toHaveBeenCalledTimes(1);
+  });
+});
