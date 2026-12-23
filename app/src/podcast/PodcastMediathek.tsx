@@ -16,6 +16,7 @@ import {
   formatiereZeit,
   fortschrittProzent,
   type PodcastFolge,
+  type PodcastFormat,
   type PodcastJobStand,
 } from "./typen";
 import "./podcast.css";
@@ -24,6 +25,22 @@ interface Props {
   fachId: string;
   fachTitel: string;
   startSlug?: string | null;
+}
+
+type FormatFilter = "alle" | PodcastFormat;
+
+const FORMAT_FILTER: readonly [FormatFilter, string][] = [
+  ["alle", "Alle"],
+  ["gespraech", formatKurz("gespraech")],
+  ["briefing", formatKurz("briefing")],
+  ["pruefungs_drill", formatKurz("pruefungs_drill")],
+];
+
+function passtSuche(folge: PodcastFolge, query: string): boolean {
+  if (!query) return true;
+  if (folge.titel.toLowerCase().includes(query)) return true;
+  if (folge.quellen.some((q) => q.toLowerCase().includes(query))) return true;
+  return folge.kapitel.some((k) => k.titel.toLowerCase().includes(query));
 }
 
 function revokeBlobUrl(url: string | null): void {
@@ -42,11 +59,19 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
   const [offeneUrl, setOffeneUrl] = useState<string | null>(null);
   const [job, setJob] = useState<PodcastJobStand | null>(null);
   const [sicherLoeschen, setSicherLoeschen] = useState<string | null>(null);
+  const [formatFilter, setFormatFilter] = useState<FormatFilter>("alle");
+  const [suche, setSuche] = useState("");
+  const sucheRef = useRef<HTMLInputElement>(null);
   const aktivRef = useRef(true);
   const ladeSeqRef = useRef(0);
   const oeffneSeqRef = useRef(0);
   const ladeTimerRef = useRef<number | null>(null);
   const verbrauchtStartSlugRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setFormatFilter("alle");
+    setSuche("");
+  }, [fachId]);
 
   const laden = useCallback(async () => {
     const seq = ++ladeSeqRef.current;
@@ -219,6 +244,31 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
     );
   }
 
+  const suchQuery = suche.trim().toLowerCase();
+  const suchTreffer = suchQuery ? folgen.filter((f) => passtSuche(f, suchQuery)) : folgen;
+  const formatZaehler: Record<FormatFilter, number> = {
+    alle: suchTreffer.length,
+    gespraech: 0,
+    briefing: 0,
+    pruefungs_drill: 0,
+  };
+  for (const f of suchTreffer) formatZaehler[f.format]++;
+  const gefilterteFolgen =
+    formatFilter === "alle" ? suchTreffer : suchTreffer.filter((f) => f.format === formatFilter);
+  const filterZuruecksetzen = () => {
+    setFormatFilter("alle");
+    setSuche("");
+  };
+  const leerFilterText = (() => {
+    const begriff = suche.trim();
+    if (begriff && formatFilter !== "alle") {
+      return `Keine Episoden für „${begriff}“ im Format ${formatKurz(formatFilter)}.`;
+    }
+    if (begriff) return `Keine Episoden für „${begriff}“.`;
+    if (formatFilter !== "alle") return `Keine Episoden für das Format ${formatKurz(formatFilter)}.`;
+    return "Keine Episoden für diese Auswahl.";
+  })();
+
   return (
     <section
       className="podcast-ansicht"
@@ -288,50 +338,122 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
       )}
 
       {!laedt && !fehler && folgen.length > 0 && (
-        <ul className="podcast-liste">
-          {folgen.map((f) => {
-            const prozent = fortschrittProzent(f.gehoert_s, f.dauer_s);
-            return (
-              <li key={f.slug} className="podcast-zeile">
-                <div className="podcast-zeile-info">
-                  <span className="podcast-zeile-titel">{f.titel}</span>
-                  <div className="podcast-meta">
-                    <span className="podcast-badge">{formatKurz(f.format)}</span>
-                    <span>{formatiereZeit(f.dauer_s)}</span>
-                    <span>gehört {prozent} %</span>
-                    <span>{f.audio_datei ? "Audio bereit" : "Nur Skript"}</span>
-                  </div>
-                </div>
-                <div className="podcast-aktionen">
-                  <button
-                    type="button"
-                    onClick={() => void folgeOeffnen(f, Boolean(f.audio_datei))}
-                  >
-                    {f.audio_datei ? "Abspielen" : "Öffnen"}
-                  </button>
-                  {sicherLoeschen === f.slug ? (
-                    <>
+        <>
+          <div className="podcast-filter" data-testid="podcast-filter">
+            <div
+              className="auswahl podcast-filter-wahl"
+              role="group"
+              aria-label="Format filtern"
+            >
+              {FORMAT_FILTER.map(([wert, wort]) => (
+                <button
+                  key={wert}
+                  type="button"
+                  aria-pressed={formatFilter === wert}
+                  data-testid={`podcast-filter-${wert}`}
+                  onClick={() => setFormatFilter(wert)}
+                >
+                  <span>{wort}</span>
+                  <span className="podcast-filter-zahl">{formatZaehler[wert]}</span>
+                </button>
+              ))}
+            </div>
+            <div className="podcast-suche-feld">
+              <input
+                ref={sucheRef}
+                type="search"
+                className="podcast-suche"
+                data-testid="podcast-suche"
+                aria-label="Podcasts nach Titel oder Thema durchsuchen"
+                placeholder="Titel oder Thema suchen …"
+                value={suche}
+                onChange={(ev) => setSuche(ev.target.value)}
+                onKeyDown={(ev) => {
+                  if (ev.key === "Escape" && suche) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    ev.nativeEvent.stopPropagation();
+                    setSuche("");
+                  }
+                }}
+              />
+              {suche && (
+                <button
+                  type="button"
+                  className="podcast-suche-leeren"
+                  data-testid="podcast-suche-leeren"
+                  aria-label="Suche leeren"
+                  onClick={() => {
+                    setSuche("");
+                    sucheRef.current?.focus();
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
+
+          {gefilterteFolgen.length === 0 ? (
+            <div className="podcast-leer" data-testid="podcast-filter-leer">
+              <p>{leerFilterText}</p>
+              <div className="podcast-aktionen">
+                <button
+                  type="button"
+                  data-testid="podcast-filter-reset"
+                  onClick={filterZuruecksetzen}
+                >
+                  Filter zurücksetzen
+                </button>
+              </div>
+            </div>
+          ) : (
+            <ul className="podcast-liste">
+              {gefilterteFolgen.map((f) => {
+                const prozent = fortschrittProzent(f.gehoert_s, f.dauer_s);
+                return (
+                  <li key={f.slug} className="podcast-zeile">
+                    <div className="podcast-zeile-info">
+                      <span className="podcast-zeile-titel">{f.titel}</span>
+                      <div className="podcast-meta">
+                        <span className="podcast-badge">{formatKurz(f.format)}</span>
+                        <span>{formatiereZeit(f.dauer_s)}</span>
+                        <span>gehört {prozent} %</span>
+                        <span>{f.audio_datei ? "Audio bereit" : "Nur Skript"}</span>
+                      </div>
+                    </div>
+                    <div className="podcast-aktionen">
                       <button
                         type="button"
-                        className="gefahr"
-                        onClick={() => void loeschen(f.slug)}
+                        onClick={() => void folgeOeffnen(f, Boolean(f.audio_datei))}
                       >
-                        Wirklich löschen
+                        {f.audio_datei ? "Abspielen" : "Öffnen"}
                       </button>
-                      <button type="button" onClick={() => setSicherLoeschen(null)}>
-                        Abbrechen
-                      </button>
-                    </>
-                  ) : (
-                    <button type="button" onClick={() => setSicherLoeschen(f.slug)}>
-                      Löschen
-                    </button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                      {sicherLoeschen === f.slug ? (
+                        <>
+                          <button
+                            type="button"
+                            className="gefahr"
+                            onClick={() => void loeschen(f.slug)}
+                          >
+                            Wirklich löschen
+                          </button>
+                          <button type="button" onClick={() => setSicherLoeschen(null)}>
+                            Abbrechen
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" onClick={() => setSicherLoeschen(f.slug)}>
+                          Löschen
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
       )}
     </section>
   );
