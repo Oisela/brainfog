@@ -72,9 +72,9 @@
     },
     {
       "id": "eingang-podcast-suche-0867",
-      "titel": "Eingang und Podcasts filtern",
-      "kurz": "Nach Art oder Format, mit Suche.",
-      "satz": "Vorschläge im Eingang filterst du jetzt nach ihrer Art, zum Beispiel Formel oder Aufgabe, und Podcasts eines Fachs nach Gespräch, Briefing oder Prüfungs-Drill; in beiden Listen findet die Suche Einträge schon beim Tippen.",
+      "titel": "Eingang, Ablage und Podcasts filtern",
+      "kurz": "Nach Art, Typ oder Format, mit Suche.",
+      "satz": "Vorschläge im Eingang filterst du jetzt nach ihrer Art, zum Beispiel Formel oder Aufgabe, die Ablage nach Lernpfaden, Tafeln, Applets und Unterlagen und Podcasts nach Gespräch, Briefing oder Prüfungs-Drill; überall findet die Suche Einträge schon beim Tippen.",
       "ziel": "eingang",
       "probier": "Öffne den Eingang mit offenen Vorschlägen und klicke auf eine Art oder tippe ein Wort in die Suche.",
       "art": "feature",

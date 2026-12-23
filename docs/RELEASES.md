@@ -33,7 +33,7 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 
 ## v0.8.67 (23. Dezember 2026)
 
-Gezielte Nachübung direkt aus der Probeprüfung, Prüf-Siegel für Rechenzeilen im Lösungsblatt, Tastaturkürzel-Übersicht mit `?`, Pomodoro-Vorlagen, Filter und Suche für Zettel, Notizen, Vorlesungen, Podcasts und Eingang und geprüfte Symbole in Erklär-Kacheln, dazu Fixes für den Neustart nach einem Update, Tafeln auf der Bühne, das Feedback neben dem Tutor und den LaTeX-Editor im Split (Linux und Windows). Enthält die 15 PRs seit `v0.8.66` (`#859`, `#863`–`#876`).
+Gezielte Nachübung direkt aus der Probeprüfung, Prüf-Siegel für Rechenzeilen im Lösungsblatt, Tastaturkürzel-Übersicht mit `?`, Pomodoro-Vorlagen, Filter und Suche für Zettel, Notizen, Vorlesungen, Podcasts, Eingang und Ablage und geprüfte Symbole in Erklär-Kacheln, dazu Fixes für den Neustart nach einem Update, Tafeln auf der Bühne, das Feedback neben dem Tutor und den LaTeX-Editor im Split (Linux und Windows). Enthält die 16 PRs seit `v0.8.66` (`#859`, `#863`–`#877`).
 
 ### Neu
 - **Gezielt nachüben nach der Probeprüfung (`#868`):** In der schriftlichen Auswertung steht bei jeder Aufgabe mit Punktabzug „Gezielt nachüben“, im mündlichen Protokoll bei jedem Thema, das wackelt oder fehlt. Ein Klick startet die Nachübung im Tutor, wenn die Aufgabe schon korrigiert ist, sonst öffnet er das Übungsfenster mit dem Thema. Sitzt alles, steht statt der Knöpfe ein kurzer Hinweis.
@@ -45,6 +45,7 @@ Gezielte Nachübung direkt aus der Probeprüfung, Prüf-Siegel für Rechenzeilen
 - **Fundstellen in der Vorlesung (`#874`):** Die Suche in den Vorlesungen markiert Treffer in Abschnitten, Markern und Transkript, zählt sie (`1 / N`) und springt mit `Enter`, `Umschalt+Enter` oder den Pfeilen von einer Stelle zur nächsten. `Esc` leert die Suche.
 - **Podcast-Mediathek filtern (`#875`):** Die Podcasts eines Fachs lassen sich nach Gespräch, Briefing und Prüfungs-Drill filtern und nach Titel, Quellen und Kapiteln durchsuchen.
 - **Eingang filtern (`#876`):** Vorschläge im Eingang lassen sich nach ihrer Art filtern (z. B. Formel, Begriff, Aufgabe), jeweils mit Anzahl, und durchsuchen. Der Filter zeigt nur Arten, die gerade im Eingang liegen.
+- **Ablage filtern (`#877`):** Die Ablage lässt sich nach Lernpfaden, Tafeln, Applets und Unterlagen filtern, jeweils mit Anzahl, und durchsuchen. Beim Wechsel von Fach oder Thema werden Filter und Suche zurückgesetzt.
 - **Geprüfte Symbole in Erklär-Kacheln (`#863`):** Beim Bau einer Erklär-Kachel meldet die App dem Tutor Formelzeichen mit zwei Bedeutungen sowie falsche Vorzeichen und fehlendes `i` in typischen Formeln der Quantenmechanik (Energie- und Impulsoperator, ihre Quadrate, Feldoperatoren). Klare Fehler gehen als Befund zum Berichtigen zurück; Doppelbelegungen im Fließtext sind nur Hinweise. Der Tutor kennt dieselben Regeln auch in Erklärungen und Lernstunden.
 
 ### Behoben
