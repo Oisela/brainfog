@@ -632,7 +632,8 @@ export function FeedbackOverlay({
       className={zeigeThreads ? "feedback feedback-dev-weit" : "feedback"}
       label="Feedback"
       onSchliessen={onSchliesse}
-      schliessenBeiEsc
+      // Esc in the filled thread search only clears it; the dialog would take the key first (capture phase).
+      schliessenBeiEsc={(e) => !(e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value)}
       fokusAuf={zeigeThreads ? undefined : feld}
       fallbackFokus={fallbackFokus}
       data-zieht={zieht ? "" : undefined}

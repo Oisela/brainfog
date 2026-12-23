@@ -971,6 +971,60 @@
   color: var(--due);
 }
 
+.feedback-dev-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.feedback-dev-filter .auswahl > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  white-space: nowrap;
+}
+.feedback-dev-filter-zahl {
+  font-variant-numeric: tabular-nums;
+}
+.feedback-dev-suche-feld {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 14em;
+  max-width: 20em;
+  min-width: 0;
+}
+.feedback-dev-suche {
+  width: 100%;
+  min-width: 0;
+  padding: var(--s1) var(--s8) var(--s1) var(--s2);
+}
+.feedback-dev-suche::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.feedback-dev-suche-leeren {
+  position: absolute;
+  right: var(--s1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-m);
+  line-height: 1;
+}
+.feedback-dev-suche-leeren:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+
 .feedback-dev-fehler,
 .feedback-dev-meldung,
 .feedback-dev-leer {
@@ -988,6 +1042,10 @@
   color: var(--muted);
   padding: var(--s3) 0;
   text-align: center;
+}
+.feedback-dev-leer p {
+  margin: 0 0 var(--s2);
+  overflow-wrap: anywhere;
 }
 
 .feedback-dev-layout {

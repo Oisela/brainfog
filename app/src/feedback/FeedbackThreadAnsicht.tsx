@@ -49,6 +49,45 @@ function istOffenerEintrag(
   );
 }
 
+type ThreadFilter = "alle" | "offen" | "beantwortet";
+
+const FILTER_NAME: Record<ThreadFilter, string> = {
+  alle: "Alle",
+  offen: "Offen",
+  beantwortet: "Beantwortet",
+};
+
+/** Open acceptance checks count too; the core leaves them out of `benoetigt_aufmerksamkeit` (anti-nag badge). */
+function istOffenerThread(t: FeedbackThread): boolean {
+  if (t.benoetigt_aufmerksamkeit) return true;
+  if (t.status === "erledigt" || t.status === "verworfen") return false;
+  return t.eintraege.some((e) => e.art === "abnahme" && istOffenerEintrag(e, t.eintraege));
+}
+
+/** Threads without any answer yet are neither open nor answered: they only show under "Alle". */
+function passtZumFilter(t: FeedbackThread, filter: ThreadFilter): boolean {
+  if (filter === "alle") return true;
+  if (filter === "offen") return istOffenerThread(t);
+  return (
+    !istOffenerThread(t) &&
+    t.eintraege.some((e) => e.art === "nutzer-antwort" || e.art === "legacy-antwort")
+  );
+}
+
+function passtZurSuche(t: FeedbackThread, q: string): boolean {
+  return [
+    t.titel,
+    t.status,
+    t.ansicht,
+    ...t.eintraege.flatMap((e) => [
+      ART_LABEL[e.art],
+      e.text,
+      e.release_version,
+      ...(e.varianten ?? []).map((v) => v.titel),
+    ]),
+  ].some((feld) => feld?.toLocaleLowerCase().includes(q));
+}
+
 function aktuellerAutoKontext() {
   const ctx = leseKontext();
   const fenster =
@@ -76,6 +115,10 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
   const [notizen, setNotizen] = useState<Record<string, string>>({});
   const [varianteWahl, setVarianteWahl] = useState<Record<string, string>>({});
 
+  const [filter, setFilter] = useState<ThreadFilter>("alle");
+  const [suche, setSuche] = useState("");
+
+  const sucheRef = useRef<HTMLInputElement>(null);
   const lebtRef = useRef(true);
   const ladeRundeRef = useRef(0);
   const sendetRef = useRef(false);
@@ -171,7 +214,12 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
     return () => window.removeEventListener("online", beiOnline);
   }, [flushWarteschlange]);
 
-  const aktiverThread = threads.find((t) => t.feedback_id === aktivId) ?? null;
+  const suchtext = suche.trim();
+  const gefunden = suchtext
+    ? threads.filter((t) => passtZurSuche(t, suchtext.toLocaleLowerCase()))
+    : threads;
+  const sichtbar = gefunden.filter((t) => passtZumFilter(t, filter));
+  const aktiverThread = sichtbar.find((t) => t.feedback_id === aktivId) ?? sichtbar[0] ?? null;
 
   async function sendeAktion(
     thread: FeedbackThread,
@@ -268,6 +316,65 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
         </div>
       </div>
 
+      {threads.length > 0 && (
+        <div className="feedback-dev-filter" data-testid="feedback-dev-filter">
+          <div className="auswahl" role="group" aria-label="Threads nach Status filtern">
+            {(Object.keys(FILTER_NAME) as ThreadFilter[]).map((id) => {
+              const anzahl = gefunden.filter((t) => passtZumFilter(t, id)).length;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={filter === id}
+                  data-testid={`feedback-filter-${id}`}
+                  aria-label={`${FILTER_NAME[id]} (${anzahl})`}
+                  title={`Threads anzeigen: ${FILTER_NAME[id]}`}
+                  onClick={() => setFilter(id)}
+                >
+                  <span>{FILTER_NAME[id]}</span>
+                  <span className="feedback-dev-filter-zahl">{anzahl}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="feedback-dev-suche-feld">
+            <input
+              ref={sucheRef}
+              type="search"
+              className="feedback-dev-suche"
+              data-testid="feedback-suche"
+              aria-label="Threads durchsuchen"
+              placeholder="Threads suchen …"
+              autoComplete="off"
+              value={suche}
+              onChange={(e) => setSuche(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && suche) {
+                  e.preventDefault();
+                  e.nativeEvent.stopPropagation();
+                  setSuche("");
+                }
+              }}
+            />
+            {suche && (
+              <button
+                type="button"
+                className="feedback-dev-suche-leeren"
+                data-testid="feedback-suche-leeren"
+                aria-label="Suche leeren"
+                title="Suche leeren (Esc)"
+                onClick={() => {
+                  setSuche("");
+                  sucheRef.current?.focus();
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {fehler && (
         <p className="feedback-dev-fehler" role="alert" data-testid="feedback-dev-fehler">
           {fehler}
@@ -285,10 +392,31 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
         <p className="feedback-dev-leer" data-testid="feedback-dev-leer">
           Noch keine 2-Wege-Feedback-Threads vorhanden.
         </p>
+      ) : sichtbar.length === 0 ? (
+        <div className="feedback-dev-leer" data-testid="feedback-filter-leer" role="status">
+          <p>
+            {suchtext
+              ? `Keine Treffer für „${suchtext}“${filter === "alle" ? "" : ` in ${FILTER_NAME[filter]}`}.`
+              : `Keine Treffer für „${FILTER_NAME[filter]}“.`}
+          </p>
+          <button
+            type="button"
+            data-testid="feedback-filter-reset"
+            aria-label="Filter zurücksetzen"
+            title="Alle Threads wieder anzeigen"
+            onClick={() => {
+              setFilter("alle");
+              setSuche("");
+              sucheRef.current?.focus();
+            }}
+          >
+            Filter zurücksetzen
+          </button>
+        </div>
       ) : (
         <div className="feedback-dev-layout">
           <ul className="feedback-dev-liste" role="listbox" aria-label="Feedback-Threads">
-            {threads.map((t) => {
+            {sichtbar.map((t) => {
               const gewaehlt = t.feedback_id === aktiverThread?.feedback_id;
               const offen = t.offene_rueckfragen + t.offene_vorschauen;
               return (
