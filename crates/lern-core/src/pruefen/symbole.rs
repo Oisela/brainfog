@@ -11,8 +11,15 @@
 //!    tables, "meaning before symbol" (`Die Lagrange-Funktion $L$`,
 //!    `Drehimpuls L`), and the canonical polar-coordinate Lagrangian
 //!    `$L = ... - V(r)$`.
-//!    *Limits:* free prose without a clear noun/symbol pattern and multi-tile
-//!    collisions across separate tiles are not detected.
+//!    *Blocking vs. hint:* only clear legend forms block (`SymbolHinweis::blockierend == true`):
+//!    a whole line or list item `Symbol: Nomen`, a table row, a slider title
+//!    (`Erklaer.regler`), a standalone title line (`Drehimpuls L`), and the
+//!    canonical Lagrange formula. Prose matches (`ist` + article, dashes,
+//!    parentheses, meaning before symbol in a sentence, colons mid-sentence,
+//!    `=`) are returned with `blockierend: false` for `fachhinweise`.
+//!    *Limits:* free prose without a clear noun/symbol pattern, multi-tile
+//!    collisions across separate tiles, and intentional negative examples
+//!    ("Falsch wäre …") are not specially excluded.
 //! 2. **QM operator sign / `i`-factor (#1926):** detects sign or missing-`i`
 //!    errors in Hermitian quantum mechanics operators (`\hat{E} = i\hbar \partial_t`,
 //!    `\hat{p} = -i\hbar \nabla`, optional trailing wavefunction `\psi`),
@@ -51,6 +58,8 @@ pub struct SymbolHinweis {
     pub art: SymbolHinweisArt,
     pub symbol: String,
     pub meldung: String,
+    /// `true` for blocking findings (`befunde`), `false` for non-blocking hints (`fachhinweise`).
+    pub blockierend: bool,
 }
 
 /// Runs both the symbol collision check (#1931) and the QM sign/`i` check (#1926).
@@ -62,9 +71,10 @@ pub fn pruefe_physik_kachel(text: &str) -> Vec<SymbolHinweis> {
 
 /// Strips HTML tags while preserving math inequalities like `E < 0`, converting
 /// table cells to ` | ` so legend tables share the Markdown table parser, and
-/// keeping only `titel:` labels from `<script>` blocks (e.g. `Erklaer.regler`).
-fn entferne_html(text: &str) -> String {
+/// returning `titel:` labels from `<script>` blocks (e.g. `Erklaer.regler`) separately.
+fn entferne_html(text: &str) -> (String, Vec<String>) {
     let mut out = String::with_capacity(text.len());
+    let mut regler_titel = Vec::new();
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0;
     while i < chars.len() {
@@ -99,7 +109,7 @@ fn entferne_html(text: &str) -> String {
                         let body_end = finde_schliess_tag(&chars, body_start, &name);
                         if name == "script" {
                             let js: String = chars[body_start..body_end].iter().collect();
-                            extrahiere_regler_titel(&js, &mut out);
+                            extrahiere_regler_titel(&js, &mut regler_titel);
                         }
                         if let Some(close_rel) = chars[body_end..].iter().position(|&c| c == '>') {
                             i = body_end + close_rel + 1;
@@ -129,9 +139,12 @@ fn entferne_html(text: &str) -> String {
         out.push(chars[i]);
         i += 1;
     }
-    out.replace("&nbsp;", " ")
-        .replace("&ndash;", "–")
-        .replace("&mdash;", "—")
+    let clean = |s: String| {
+        s.replace("&nbsp;", " ")
+            .replace("&ndash;", "–")
+            .replace("&mdash;", "—")
+    };
+    (clean(out), regler_titel.into_iter().map(clean).collect())
 }
 
 fn finde_schliess_tag(chars: &[char], start: usize, tag_name: &str) -> usize {
@@ -151,7 +164,7 @@ fn finde_schliess_tag(chars: &[char], start: usize, tag_name: &str) -> usize {
 }
 
 /// Extracts `titel: "..."` values from `Erklaer.regler(...)` calls inside `<script>`.
-fn extrahiere_regler_titel(js: &str, out: &mut String) {
+fn extrahiere_regler_titel(js: &str, out: &mut Vec<String>) {
     for zeile in js.lines() {
         if !zeile.contains("Erklaer.regler") {
             continue;
@@ -168,9 +181,7 @@ fn extrahiere_regler_titel(js: &str, out: &mut String) {
             continue;
         };
         if let Some(end) = rest[1..].find(quote) {
-            out.push('\n');
-            out.push_str(&rest[1..1 + end]);
-            out.push('\n');
+            out.push(rest[1..1 + end].to_string());
         }
     }
 }
@@ -377,12 +388,16 @@ const EINHEITEN_KURZ: &[&str] = &[
 
 /// Checks whether the same physics formula symbol is defined with contradictory
 /// meanings inside one tile or explanation without index/style disambiguation.
+/// Only collisions between two clear legend forms set `blockierend: true`.
 pub fn pruefe_symbolkollisionen(text: &str) -> Vec<SymbolHinweis> {
-    let bereinigt = entferne_html(text);
-    let mut gesehen: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-    let mut hinweise = Vec::new();
+    let (bereinigt, regler_titel) = entferne_html(text);
+    let mut gesehen: BTreeMap<String, Vec<(String, String, bool)>> = BTreeMap::new();
 
-    for zeile in bereinigt.lines() {
+    for (zeile, ist_regler) in bereinigt
+        .lines()
+        .map(|z| (z, false))
+        .chain(regler_titel.iter().map(|z| (z.as_str(), true)))
+    {
         let z = zeile.trim();
         let ist_liste = z.starts_with("- ")
             || z.starts_with("* ")
@@ -391,25 +406,53 @@ pub fn pruefe_symbolkollisionen(text: &str) -> Vec<SymbolHinweis> {
                 .next()
                 .is_some_and(|c| c.is_ascii_digit() && z.contains(". "));
 
-        for (symbol, bedeutung) in extrahiere_definitionen(z, ist_liste) {
+        for (symbol, bedeutung, ist_legende) in extrahiere_definitionen(z, ist_liste, ist_regler) {
             let norm = normalisiere_bedeutung(&bedeutung);
             if norm.is_empty() {
                 continue;
             }
-            let eintraege = gesehen.entry(symbol.clone()).or_default();
-            if eintraege.iter().any(|(n, _)| vertraeglich(n, &norm)) {
+            let eintraege = gesehen.entry(symbol).or_default();
+            if let Some((_, _, leg)) = eintraege
+                .iter_mut()
+                .find(|(n, _, _)| vertraeglich(n, &norm))
+            {
+                *leg |= ist_legende;
                 continue;
             }
-            if let Some((_, erste)) = eintraege.first() {
+            eintraege.push((norm, bedeutung, ist_legende));
+        }
+    }
+
+    let mut hinweise = Vec::new();
+    for (symbol, eintraege) in gesehen {
+        if eintraege.len() < 2 {
+            continue;
+        }
+        let legenden: Vec<&(String, String, bool)> = eintraege.iter().filter(|e| e.2).collect();
+        if legenden.len() >= 2 {
+            let erste = &legenden[0].1;
+            for (_, bedeutung, _) in &legenden[1..] {
                 hinweise.push(SymbolHinweis {
                     art: SymbolHinweisArt::Symbolkollision,
                     symbol: symbol.clone(),
                     meldung: format!(
                         "Symbolkollision: „{symbol}“ wird mehrfach mit unterschiedlicher Bedeutung definiert („{erste}“ vs. „{bedeutung}“). Bitte eindeutig abgrenzen (z. B. mit Index, \\mathcal{{…}} oder \\vec{{…}})."
                     ),
+                    blockierend: true,
                 });
             }
-            eintraege.push((norm, bedeutung));
+        } else {
+            let erste = &eintraege[0].1;
+            for (_, bedeutung, _) in &eintraege[1..] {
+                hinweise.push(SymbolHinweis {
+                    art: SymbolHinweisArt::Symbolkollision,
+                    symbol: symbol.clone(),
+                    meldung: format!(
+                        "Hinweis: „{symbol}“ hat im Fließtext möglicherweise verschiedene Bedeutungen („{erste}“ vs. „{bedeutung}“). Falls gemeint, eindeutig abgrenzen (z. B. mit Index, \\mathcal{{…}} oder \\vec{{…}})."
+                    ),
+                    blockierend: false,
+                });
+            }
         }
     }
 
@@ -474,10 +517,14 @@ fn normalisiere_bedeutung(text: &str) -> String {
         .join(" ")
 }
 
-fn extrahiere_definitionen(zeile: &str, ist_liste: bool) -> Vec<(String, String)> {
+fn extrahiere_definitionen(
+    zeile: &str,
+    ist_liste: bool,
+    ist_regler: bool,
+) -> Vec<(String, String, bool)> {
     // Legend table row (Markdown or converted HTML `<tr><td>…</td><td>…</td></tr>`).
-    if let Some(paar) = extrahiere_tabellenzeile(zeile) {
-        return vec![paar];
+    if let Some((sym, bed)) = extrahiere_tabellenzeile(zeile) {
+        return vec![(sym, bed, true)];
     }
 
     let mut out = Vec::new();
@@ -490,27 +537,34 @@ fn extrahiere_definitionen(zeile: &str, ist_liste: bool) -> Vec<(String, String)
             if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '$') {
                 let inner: String = chars[i + 1..i + 1 + rel_end].iter().collect();
                 let after = i + 1 + rel_end + 1;
-                if let Some(lagrange) = erkenne_lagrange_formel(inner.trim()) {
-                    out.push(lagrange);
+                if let Some((sym, bed)) = erkenne_lagrange_formel(inner.trim()) {
+                    out.push((sym, bed, true));
                     i = after;
                     continue;
                 }
                 if let Some(sym) = normalisiere_symbol(inner.trim()) {
-                    if let Some((bed, next)) = lies_verbinder_und_bedeutung(&chars, i, after, true)
+                    if let Some((bed, ist_doppelpunkt, next)) =
+                        lies_verbinder_und_bedeutung(&chars, i, after, true)
                     {
-                        out.push((sym, bed));
+                        let legende = ist_regler
+                            || (ist_doppelpunkt
+                                && nach_listenmarker(&chars, i)
+                                && ist_zeilenende(&chars, next));
+                        out.push((sym, bed, legende));
                         i = next;
                         continue;
                     }
                     if vorangehendes_ist_oder_sei(&chars, i) {
                         if let Some((bed, next)) = lies_bedeutung(&chars, after, true) {
-                            out.push((sym, bed));
+                            out.push((sym, bed, ist_regler));
                             i = next;
                             continue;
                         }
                     }
                     if let Some(bed) = bedeutung_vor_symbol(&chars, i, after) {
-                        out.push((sym, bed));
+                        let legende =
+                            ist_regler || ist_standalone_bedeutung(&chars, i, after, &bed);
+                        out.push((sym, bed, legende));
                         i = after;
                         continue;
                     }
@@ -531,10 +585,14 @@ fn extrahiere_definitionen(zeile: &str, ist_liste: bool) -> Vec<(String, String)
         {
             if let Some((raw_sym, after)) = lies_bare_symbol(&chars, i) {
                 if let Some(sym) = normalisiere_symbol(&raw_sym) {
-                    if let Some((bed, next)) =
-                        lies_verbinder_und_bedeutung(&chars, i, after, ist_liste)
+                    if let Some((bed, ist_doppelpunkt, next)) =
+                        lies_verbinder_und_bedeutung(&chars, i, after, ist_liste || ist_regler)
                     {
-                        out.push((sym, bed));
+                        let legende = ist_regler
+                            || (ist_doppelpunkt
+                                && nach_listenmarker(&chars, i)
+                                && ist_zeilenende(&chars, next));
+                        out.push((sym, bed, legende));
                         i = next;
                         continue;
                     }
@@ -542,7 +600,9 @@ fn extrahiere_definitionen(zeile: &str, ist_liste: bool) -> Vec<(String, String)
                     let erst = sym.chars().find(|c| c.is_alphabetic());
                     if erst.is_some_and(|c| c.is_ascii_uppercase() || ist_griechisch(c)) {
                         if let Some(bed) = bedeutung_vor_symbol(&chars, i, after) {
-                            out.push((sym, bed));
+                            let legende =
+                                ist_regler || ist_standalone_bedeutung(&chars, i, after, &bed);
+                            out.push((sym, bed, legende));
                             i = after;
                             continue;
                         }
@@ -557,6 +617,65 @@ fn extrahiere_definitionen(zeile: &str, ist_liste: bool) -> Vec<(String, String)
     }
 
     out
+}
+
+fn nach_listenmarker(chars: &[char], sym_start: usize) -> bool {
+    let prefix: String = chars[..sym_start].iter().collect();
+    let p = prefix.trim_start();
+    let p = if let Some(rest) = p
+        .strip_prefix("- ")
+        .or_else(|| p.strip_prefix("* "))
+        .or_else(|| p.strip_prefix("• "))
+    {
+        rest
+    } else if let Some(idx) = p.find(". ") {
+        if idx > 0 && p[..idx].bytes().all(|b| b.is_ascii_digit()) {
+            &p[idx + 2..]
+        } else {
+            p
+        }
+    } else {
+        p
+    };
+    p.chars()
+        .all(|c| c.is_whitespace() || matches!(c, '*' | '_'))
+}
+
+fn ist_zeilenende(chars: &[char], pos: usize) -> bool {
+    chars[pos..]
+        .iter()
+        .all(|c| c.is_whitespace() || matches!(c, '*' | '_' | '.' | '`'))
+}
+
+fn ist_standalone_bedeutung(
+    chars: &[char],
+    sym_start: usize,
+    sym_after: usize,
+    phrase: &str,
+) -> bool {
+    if !ist_zeilenende(chars, sym_after) {
+        return false;
+    }
+    let before: String = chars[..sym_start].iter().collect();
+    let trimmed = before.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_'));
+    let Some(rest) = trimmed.strip_suffix(phrase) else {
+        return false;
+    };
+    let mut kopf = rest.trim_end();
+    for art in ARTIKEL {
+        let a = art.trim();
+        let pos = kopf
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map_or(0, |(idx, c)| idx + c.len_utf8());
+        if kopf[pos..].to_lowercase() == a {
+            kopf = kopf[..pos].trim_end();
+            break;
+        }
+    }
+    let kopf_chars: Vec<char> = kopf.chars().collect();
+    nach_listenmarker(&kopf_chars, kopf_chars.len())
 }
 
 /// Parses a two-column legend row like `| $L$ | Lagrange-Funktion |`.
@@ -831,7 +950,7 @@ fn lies_verbinder_und_bedeutung(
     sym_start: usize,
     start: usize,
     doppelpunkt_erlaubt: bool,
-) -> Option<(String, usize)> {
+) -> Option<(String, bool, usize)> {
     let mut i = start;
     // Skip closing bold/italic markdown markers right after `$L$`.
     while i < chars.len() && matches!(chars[i], '*' | '_') {
@@ -854,11 +973,12 @@ fn lies_verbinder_und_bedeutung(
         }
         let inner_chars: Vec<char> = trimmed.chars().collect();
         let (bed, _) = lies_bedeutung(&inner_chars, 0, false)?;
-        return Some((bed, i + 1 + close_rel + 1));
+        return Some((bed, false, i + 1 + close_rel + 1));
     }
 
     let rest: String = chars[i..].iter().collect();
     let mut artikel_pflicht = false;
+    let mut ist_doppelpunkt = false;
 
     let after_conn = if rest.starts_with(":=") {
         i + 2
@@ -866,11 +986,13 @@ fn lies_verbinder_und_bedeutung(
         i + 6
     } else if rest.starts_with('≡')
         || (rest.starts_with('=') && !rest.starts_with("=="))
-        || (doppelpunkt_erlaubt && rest.starts_with(':'))
         || rest.starts_with('–')
         || rest.starts_with('—')
         || (rest.starts_with("- ") && i > 0 && chars[i - 1].is_whitespace())
     {
+        i + 1
+    } else if doppelpunkt_erlaubt && rest.starts_with(':') {
+        ist_doppelpunkt = true;
         i + 1
     } else {
         let mut hit = None;
@@ -889,7 +1011,7 @@ fn lies_verbinder_und_bedeutung(
     }
 
     let (bed, end) = lies_bedeutung(chars, after_conn, artikel_pflicht)?;
-    Some((bed, end))
+    Some((bed, ist_doppelpunkt, end))
 }
 
 fn lies_bedeutung(chars: &[char], start: usize, artikel_pflicht: bool) -> Option<(String, usize)> {
@@ -1149,7 +1271,7 @@ fn schliessende_klammer(chars: &[char], open: usize) -> Option<usize> {
 /// quantized electric field operator (`\hat{\vec{E}} = i\varepsilon_\omega(\hat{a}\vec{f} - \hat{a}^\dagger\vec{f}^*)`)
 /// and unphased mode-function squares `(\hat{a}\cdots + \hat{a}^\dagger\cdots)^2`.
 pub fn pruefe_qm_vorzeichen(text: &str) -> Vec<SymbolHinweis> {
-    let bereinigt = entferne_html(text);
+    let (bereinigt, _) = entferne_html(text);
     let norm_ws = normalisiere_mathe_ws(&bereinigt);
     let mut hinweise = Vec::new();
 
@@ -1470,6 +1592,7 @@ fn pruefe_feldoperator(rhs_ws: &str, rhs_compact: &str) -> Option<SymbolHinweis>
             art: SymbolHinweisArt::Konventionshinweis,
             symbol: "\\hat{\\vec{E}}".to_string(),
             meldung: "Hinweis beim Feldoperator (#1926): weicht von der Skript-Konvention ab (dort steht \\hat{\\vec{E}} = i\\varepsilon_\\omega(\\hat{a}\\vec{f} - \\hat{a}^\\dagger\\vec{f}^*), mit i und Minuszeichen).".to_string(),
+            blockierend: false,
         });
     }
     None
@@ -1638,6 +1761,7 @@ fn qm_hinweis(symbol: &str, meldung: impl Into<String>) -> SymbolHinweis {
         art: SymbolHinweisArt::VorzeichenIFaktor,
         symbol: symbol.to_string(),
         meldung: meldung.into(),
+        blockierend: true,
     }
 }
 
@@ -1653,6 +1777,7 @@ mod tests {
         let h = pruefe_symbolkollisionen(text);
         assert_eq!(h.len(), 1, "{h:?}");
         assert_eq!(h[0].art, SymbolHinweisArt::Symbolkollision);
+        assert!(h[0].blockierend, "{h:?}");
         assert_eq!(h[0].symbol, "L");
         assert!(h[0].meldung.contains("Lagrange-Funktion"), "{h:?}");
         assert!(h[0].meldung.contains("Drehimpuls"), "{h:?}");
@@ -1669,19 +1794,63 @@ mod tests {
         let h = pruefe_symbolkollisionen(orig);
         assert_eq!(h.len(), 1, "{h:?}");
         assert_eq!(h[0].symbol, "L");
+        assert!(h[0].blockierend, "{h:?}");
 
+        // Exact #1931 combination with Erklaer.regler title.
+        let orig_regler = "<p>$L = \\frac{1}{2}m(\\dot{r}^2 + r^2\\dot{\\varphi}^2) - V(r)$</p>\
+             <script>Erklaer.regler('L', {titel: 'Drehimpuls L', von: 0, bis: 5});</script>";
+        let h = pruefe_symbolkollisionen(orig_regler);
+        assert_eq!(h.len(), 1, "{h:?}");
+        assert_eq!(h[0].symbol, "L");
+        assert!(h[0].blockierend, "{h:?}");
+
+        // Blocking legend forms.
         for text in [
-            "Die Lagrange-Funktion $L$ und der Drehimpuls $L$.",
-            "$L$ (Lagrange-Funktion) und $L$ (Drehimpuls).",
-            "$L$ – Lagrange-Funktion, $L$ – Drehimpuls",
             "| $L$ | Lagrange-Funktion |\n| --- | --- |\n| $L$ | Drehimpuls |",
             "<table><tr><td>$L$</td><td>Lagrange-Funktion</td></tr><tr><td>$L$</td><td>Drehimpuls</td></tr></table>",
-            "$L$ ist hier die Lagrange-Funktion. $L$ ist hier der Drehimpuls.",
             "<script>Erklaer.regler('L', {titel: 'Drehimpuls L', von: 0, bis: 5});</script><p>$L$: Lagrange-Funktion</p>",
         ] {
             let h = pruefe_symbolkollisionen(text);
             assert_eq!(h.len(), 1, "erwartet Kollision für `{text}`: {h:?}");
             assert_eq!(h[0].symbol, "L");
+            assert!(h[0].blockierend, "muss blockieren für `{text}`: {h:?}");
+        }
+
+        // Prose forms: non-blocking hints only (`fachhinweise`, never `befunde`).
+        for text in [
+            "Die Lagrange-Funktion $L$ und der Drehimpuls $L$.",
+            "$L$ (Lagrange-Funktion) und $L$ (Drehimpuls).",
+            "$L$ – Lagrange-Funktion, $L$ – Drehimpuls",
+            "$L$ ist hier die Lagrange-Funktion. $L$ ist hier der Drehimpuls.",
+        ] {
+            let h = pruefe_symbolkollisionen(text);
+            assert_eq!(h.len(), 1, "erwartet Hinweis für `{text}`: {h:?}");
+            assert_eq!(h[0].symbol, "L");
+            assert!(
+                !h[0].blockierend,
+                "darf nicht blockieren für `{text}`: {h:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn prose_sentences_never_produce_blocking_findings() {
+        for text in [
+            "$L$ ist der Drehimpuls. $L$ ist eine Erhaltungsgröße.",
+            "$\\psi$ ist die Wellenfunktion. $\\psi$ ist eine Lösung der Schrödingergleichung.",
+            "$F$: Kraft. $F$ ist die Ursache der Beschleunigung.",
+            "$E$: Energie. So wächst $E$: Die Kugel wird schneller.",
+            "$E$: Energie. Steigt $E$ – und damit die Frequenz – wird das Licht blauer.",
+            "$E$: Energie. Hier bleibt $E$ (konstant) stehen.",
+            "$t$: Zeit. Für lange Zeiten $t$ klingt es ab.",
+            "$t$: Zeit. Der Zeitpunkt $t$ ist frei.",
+            "$v$: Geschwindigkeit. Das Tempo $v$ steigt.",
+        ] {
+            let h = pruefe_symbolkollisionen(text);
+            assert!(
+                h.iter().all(|x| !x.blockierend),
+                "unerwarteter blockierender Befund für `{text}`: {h:?}"
+            );
         }
     }
 
@@ -1691,16 +1860,19 @@ mod tests {
         let h = pruefe_symbolkollisionen(prose);
         assert_eq!(h.len(), 1, "{h:?}");
         assert_eq!(h[0].symbol, "L");
+        assert!(!h[0].blockierend, "{h:?}");
 
         let eq = "L = Lagrange-Funktion; L = Drehimpuls.";
         let h = pruefe_symbolkollisionen(eq);
         assert_eq!(h.len(), 1, "{h:?}");
         assert_eq!(h[0].symbol, "L");
+        assert!(!h[0].blockierend, "{h:?}");
 
         let e_feld = "$E$ = elektrische Feldstärke, $E$ = Energie.";
         let h = pruefe_symbolkollisionen(e_feld);
         assert_eq!(h.len(), 1, "{h:?}");
         assert_eq!(h[0].symbol, "E");
+        assert!(!h[0].blockierend, "{h:?}");
     }
 
     #[test]
@@ -1709,6 +1881,7 @@ mod tests {
         let h = pruefe_symbolkollisionen(html);
         assert_eq!(h.len(), 1, "{h:?}");
         assert_eq!(h[0].symbol, "p");
+        assert!(h[0].blockierend, "{h:?}");
     }
 
     #[test]
@@ -1811,6 +1984,7 @@ B: Zweite Option
         let text = "- $\\omega$: Kreisfrequenz\n- $ω$: Raumwinkel";
         let h = pruefe_symbolkollisionen(text);
         assert_eq!(h.len(), 1, "{h:?}");
+        assert!(h[0].blockierend, "{h:?}");
     }
 
     #[test]
@@ -1818,6 +1992,7 @@ B: Zweite Option
         let text = "- $E$: elektrische Feldstärke\n- $E$: magnetische Feldstärke";
         let h = pruefe_symbolkollisionen(text);
         assert_eq!(h.len(), 1, "{h:?}");
+        assert!(h[0].blockierend, "{h:?}");
     }
 
     #[test]
@@ -1826,6 +2001,7 @@ B: Zweite Option
         let h = pruefe_symbolkollisionen(text);
         assert_eq!(h.len(), 1, "{h:?}");
         assert_eq!(h[0].symbol, "E");
+        assert!(!h[0].blockierend, "{h:?}");
     }
 
     // --- QM operator sign & i-factor (#1926) ---

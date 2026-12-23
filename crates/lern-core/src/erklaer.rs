@@ -767,19 +767,19 @@ fn ist(e: &crate::log::Event, art: &str, k: &str, v: &str) -> bool {
 }
 
 /// Splits `symbole::pruefe_physik_kachel` findings into blocking probe findings and
-/// non-blocking convention hints (#2785, #1931, #1926).
+/// non-blocking hints (`fachhinweise`) (#2785, #1931, #1926).
 pub fn symbole_pruefen(html: &str) -> (Vec<ProbeBefund>, Vec<String>) {
     let mut befunde = Vec::new();
     let mut hinweise = Vec::new();
     for h in crate::pruefen::symbole::pruefe_physik_kachel(html) {
-        if h.art == crate::pruefen::symbole::SymbolHinweisArt::Konventionshinweis {
-            hinweise.push(h.meldung);
-        } else {
+        if h.blockierend {
             befunde.push(ProbeBefund {
                 schritt: 0,
                 teil: None,
                 text: h.meldung,
             });
+        } else {
+            hinweise.push(h.meldung);
         }
     }
     (befunde, hinweise)
