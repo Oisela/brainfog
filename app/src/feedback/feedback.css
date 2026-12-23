@@ -6,7 +6,7 @@
   right: var(--ecke-rechts);
   bottom: var(--s4);
   z-index: var(--z-feedback);
-  width: min(420px, calc(100vw - var(--ecke-rechts) - var(--s4)));
+  width: calc(min(420px, calc(100vw - var(--ecke-rechts) - var(--s4))));
   display: flex;
   flex-direction: column;
   gap: var(--s2);
@@ -17,6 +17,43 @@
   box-shadow: var(--schatten-menue);
   font-family: var(--sans);
   animation: feedback-ein 110ms ease-out;
+}
+/* Shift the feedback dialog left of an open right-docked tutor column so chat and input stay readable (#1881, #2788).
+   Width mirrors hans-leiste.css / reiter-links.css; clamped so narrow viewports never clip off the left edge. */
+:root:has(.hans-unten.hans-seite) {
+  --feedback-tutor-breite: var(--hans-spalte, clamp(400px, 32vw, 440px));
+}
+@media (max-width: 1000px) {
+  :root:has(.hans-unten.hans-seite) {
+    --feedback-tutor-breite: min(var(--hans-spalte, 280px), 38vw);
+  }
+  :root:has(.reiter-links):has(.hans-unten.hans-seite) {
+    --feedback-tutor-breite: min(var(--hans-spalte, 280px), 35vw);
+  }
+  :root:has(.reiter-links.reiter-zu):has(.hans-unten.hans-seite) {
+    --feedback-tutor-breite: min(var(--hans-spalte, 280px), 38vw);
+  }
+}
+@media (max-width: 759px) {
+  :root:has(.hans-unten.hans-seite) {
+    --feedback-tutor-breite: 0px;
+  }
+  :root:has(.reiter-links):has(.hans-unten.hans-seite) {
+    --feedback-tutor-breite: min(var(--hans-spalte, 280px), 35vw);
+  }
+  :root:has(.reiter-links.reiter-zu):has(.hans-unten.hans-seite) {
+    --feedback-tutor-breite: min(var(--hans-spalte, 280px), 38vw);
+  }
+}
+:root:has(.hans-unten.hans-seite) .feedback {
+  right: calc(min(calc(var(--ecke-rechts) + var(--feedback-tutor-breite, 0px)), max(var(--ecke-rechts), calc(100vw - 280px - var(--s4)))));
+  width: calc(min(var(--feedback-max-breite, 420px), calc(100vw - var(--s4) * 2), max(280px, calc(100vw - var(--ecke-rechts) - var(--feedback-tutor-breite, 0px) - var(--s4)))));
+}
+:root:has(.shell.fokus) .feedback,
+:root:has(.tag-seite) .feedback,
+:root:has(.hans-unten.hans-seite.hans-links) .feedback,
+:root:has(.hans-unten.hans-seite.hans-spalte-zu) .feedback {
+  --feedback-tutor-breite: 0px;
 }
 @keyframes feedback-ein {
   from {
@@ -824,7 +861,8 @@
 }
 
 .feedback.feedback-dev-weit {
-  width: min(760px, calc(100vw - var(--s4) * 2));
+  --feedback-max-breite: 760px;
+  width: calc(min(760px, calc(100vw - var(--s4) * 2)));
   max-height: calc(100vh - var(--s4) * 2);
 }
 
