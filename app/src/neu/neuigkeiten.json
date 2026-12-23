@@ -1,4 +1,164 @@
 {
+  "0.8.67": [
+    {
+      "id": "gezielte-nachuebung-0867",
+      "titel": "Nach der Probeprüfung gezielt nachüben",
+      "kurz": "Von der Lücke direkt in die Übung.",
+      "satz": "In der Auswertung einer Probeprüfung steht bei jeder Aufgabe mit Punktabzug der Knopf „Gezielt nachüben“, im mündlichen Protokoll bei jedem Thema, das noch nicht sitzt; ein Klick startet eine passende Übung zu genau diesem Thema.",
+      "ziel": "tutor",
+      "probier": "Gib eine Probeprüfung ab und klicke in der Auswertung bei einer schwachen Aufgabe auf „Gezielt nachüben“.",
+      "art": "feature",
+      "grafik": "wiederholen"
+    },
+    {
+      "id": "pruef-siegel-0867",
+      "titel": "Prüf-Siegel im Lösungsblatt",
+      "kurz": "Sieh, welche Rechenzeile nachgerechnet ist.",
+      "satz": "Neben den Rechenzeilen, die der Tutor ins Lösungsblatt schreibt, steht jetzt „geprüft“, wenn die App den Schritt nachgerechnet hat, und „Widerspruch“, wenn etwas nicht passt; geprüft wird nur der einzelne Schritt, nicht die ganze Lösung, und ohne Siegel ist die Zeile ungeprüft.",
+      "ziel": "tutor",
+      "probier": "Rechne mit dem Tutor eine Aufgabe und schau im Lösungsblatt an den Rand der neuen Zeilen.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "tastatur-uebersicht-0867",
+      "titel": "Tastaturkürzel auf einen Blick: „?“",
+      "kurz": "Eine Taste zeigt dir die Übersicht.",
+      "satz": "Drückst du außerhalb eines Eingabefelds „?“, öffnet sich eine Übersicht der Kürzel für Allgemein und Bühne, Navigation, Tutor, Whiteboard, Lektion und Wiederholen; mit „?“ oder Esc schließt du sie wieder.",
+      "ziel": "heute",
+      "probier": "Klicke auf eine freie Stelle und drücke „?“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "pomodoro-vorlagen-0867",
+      "titel": "Lernblock mit einem Klick",
+      "kurz": "15/3, 25/5 oder 50/10 Minuten.",
+      "satz": "Im Timer wählst du unter „Pomodoro“ Lernzeit und Pause jetzt mit einem Klick: 15/3, 25/5 oder 50/10 Minuten; eigene Zeiten trägst du weiter darunter ein, und ein laufender Timer verliert beim Wechsel keine Zeit.",
+      "ziel": "heute",
+      "probier": "Öffne oben den Timer, wähle „Pomodoro“ und klicke auf 25/5.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "zettel-filter-0867",
+      "titel": "Zettel filtern und durchsuchen",
+      "kurz": "Alle, Offen oder Erledigt.",
+      "satz": "Die Zettel am Whiteboard und im Tutor filterst du jetzt nach Alle, Offen und Erledigt, jeweils mit Anzahl, und die Suche findet Einträge schon beim Tippen.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Whiteboard mit Zettel, klicke auf „Offen“ oder tippe ein Wort in „Suchen …“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "notizbaum-filter-0867",
+      "titel": "Notizen schneller finden",
+      "kurz": "Filter auch für Ordner und Dateinamen.",
+      "satz": "Der Filter im Notiz-Baum sucht jetzt auch in Datei- und Ordnernamen, klappt passende Ordner von selbst auf und zeigt die Zahl der Treffer; leerst du ihn, ist dein Baum wieder auf- und zugeklappt wie vorher.",
+      "ziel": "notizen",
+      "probier": "Tippe in „Notizen“ einen Ordnernamen in das Filterfeld über dem Baum und leere es mit Esc.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "vorlesung-suche-0867",
+      "titel": "Fundstellen in der Vorlesung",
+      "kurz": "Markiert, gezählt, mit Enter zur nächsten.",
+      "satz": "Suchst du in deinen Vorlesungen, sind die Fundstellen in Abschnitten, Markern und Transkript jetzt markiert und gezählt, und mit Enter oder den Pfeilen springst du von einer zur nächsten.",
+      "ziel": "faecher",
+      "probier": "Öffne in einem Fach eine Vorlesung, suche ein Wort und drücke Enter.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "eingang-podcast-suche-0867",
+      "titel": "Eingang, Ablage, Podcasts und Nachrichten filtern",
+      "kurz": "Nach Art, Typ oder Format, mit Suche.",
+      "satz": "Vorschläge im Eingang filterst du jetzt nach ihrer Art, zum Beispiel Formel oder Aufgabe, die Ablage nach Lernpfaden, Tafeln, Applets und Unterlagen, Podcasts nach Gespräch, Briefing oder Prüfungs-Drill und Nachrichten nach Ungelesen; überall findet die Suche Einträge schon beim Tippen.",
+      "ziel": "eingang",
+      "probier": "Öffne den Eingang mit offenen Vorschlägen und klicke auf eine Art oder tippe ein Wort in die Suche.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "sync-status-0867",
+      "titel": "Sync-Status auf einen Blick",
+      "kurz": "Wann zuletzt, was klemmt, ein Klick.",
+      "satz": "Im Sync-Fenster steht jetzt, wann zuletzt synchronisiert wurde, zum Beispiel „vor 3 Min.“, und ob du offline bist, ein Fehler vorliegt oder Dateien in Konflikt stehen; ein Klick auf den Konflikt-Hinweis öffnet gleich die Lösung.",
+      "ziel": "heute",
+      "probier": "Klicke bei eingerichtetem Sync oben auf das Sync-Zeichen und dann auf „Jetzt synchronisieren“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "cortex-filter-0867",
+      "titel": "Cortex filtern und durchsuchen",
+      "kurz": "Aktiv, Prüfung oder Pausiert.",
+      "satz": "In der Cortex-Übersicht filterst du deine Fächer jetzt nach Alle, Aktiv, Prüfung und Pausiert, jeweils mit Anzahl, und die Suche findet Fächer und Themen schon beim Tippen.",
+      "ziel": "faecher",
+      "probier": "Öffne die Cortex-Übersicht und klicke auf „Prüfung“ oder tippe ein Thema in die Suche.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "einstellungen-suche-0867",
+      "titel": "Einstellungen schneller finden",
+      "kurz": "Mit Trefferzahl und Leeren per Esc.",
+      "satz": "Die Suche in den Einstellungen zeigt jetzt, wie viele Abschnitte passen, findet auch „OpenRouter“ und lässt sich mit × oder Esc leeren.",
+      "ziel": "einstellungen/darstellung",
+      "probier": "Tippe in den Einstellungen „OpenRouter“ in das Suchfeld und leere es mit Esc.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "symbolpruefung-0867",
+      "titel": "Erklär-Kacheln mit geprüften Symbolen",
+      "kurz": "Weniger doppelte Zeichen und falsche Vorzeichen.",
+      "satz": "Baut der Tutor eine Erklär-Kachel, prüft die App jetzt, ob ein Formelzeichen zwei Bedeutungen hat und ob Vorzeichen und i in typischen Formeln der Quantenmechanik stimmen; klare Fehler gehen zum Berichtigen an den Tutor zurück.",
+      "ziel": "tutor",
+      "probier": "Bitte den Tutor um eine Erklär-Kachel zum Impulsoperator und sieh dir die Symbol-Legende an.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "inspektor-suche-0867",
+      "titel": "Entwickler-Inspektor: Live-Trace durchsuchen",
+      "kurz": "Mit Suche und Anzahl je Filter.",
+      "satz": "Hast du den Entwickler-Inspektor eingeschaltet, durchsuchst du den Live-Trace jetzt beim Tippen, und an den Filtern für Kategorie und Fehler steht, wie viele Einträge passen.",
+      "ziel": "einstellungen/dateien",
+      "probier": "Schalte unter Einstellungen › Dateien & Daten den Entwickler-Inspektor ein und tippe ein Wort in „Trace durchsuchen …“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "update-neustart-0867",
+      "titel": "Behoben: App startet nach einem Update zuverlässig neu",
+      "satz": "Unter Linux startet die App nach einem Update sauber neu, statt manchmal einfach zu verschwinden; klappt es nicht von selbst, bietet sie dir „Jetzt neu starten“ an (wirkt ab dem nächsten Update, weil die alte Version den Neustart macht).",
+      "ziel": "einstellungen/ueber",
+      "art": "bug"
+    },
+    {
+      "id": "tafel-nachschub-0867",
+      "titel": "Behoben: Neue Tafeln erscheinen ohne „Zeigen“-Klick",
+      "satz": "Ist die Bühne neben dem Tutor schon offen, erscheint eine neue Tafel dort sofort; nur während du in ein Feld außerhalb der Bühne tippst oder dort eine Lektion läuft, fragt die App weiter mit „Zeigen“.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "feedback-neben-tutor-0867",
+      "titel": "Behoben: Feedback verdeckt den Tutor nicht mehr",
+      "satz": "Das Feedback-Fenster und das runde Feedback-Symbol stehen jetzt links neben dem offenen Tutor, sodass Chat, Eingabezeile und Knöpfe frei bleiben.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "latex-split-hoehe-0867",
+      "titel": "Behoben: LaTeX-Editor bleibt im geteilten Fenster groß genug",
+      "satz": "Liegen in „Dateien“ eine LaTeX- und eine Markdown-Datei in einem kleinen Fenster übereinander, behält der Editor eine brauchbare Höhe und die Spalte scrollt; Auftrag und Üben nutzen im LaTeX-Coach die volle Breite.",
+      "ziel": "dateien",
+      "art": "bug"
+    }
+  ],
   "0.8.66": [
     {
       "id": "dateien-nebeneinander-0866",
