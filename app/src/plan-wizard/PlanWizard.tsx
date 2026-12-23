@@ -54,6 +54,8 @@ const SCHRITTE = [
   "Plan-Vorschau & Wieso",
 ];
 
+const SCHRITTE_KURZ = ["Über mich", "Fächer", "Quellen", "Lernmodus", "Vorschau"];
+
 const ENTSCHEIDUNG: [Entscheidung, string][] = [
   ["durcharbeiten", "Prio 1"],
   ["nachschlagen", "Prio 2"],
@@ -121,6 +123,7 @@ export function PlanWizard({
 }) {
   const [modus, setModus] = useState<Modus | null>(startModus);
   const [schritt, setSchritt] = useState(() => Math.max(0, Math.min(SCHRITTE.length - 1, startSchritt)));
+  const [maxSchritt, setMaxSchritt] = useState(() => Math.max(0, Math.min(SCHRITTE.length - 1, startSchritt)));
   const [daten, setDaten] = useState<Daten | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [budget, setBudget] = useState<Record<string, string>>({});
@@ -233,24 +236,31 @@ export function PlanWizard({
   function starte(m: Modus) {
     if (!daten || laeuftRef.current) return;
     setModus(m);
+    setSchritt(0);
+    setMaxSchritt(0);
     budgetVorgefuellt.current = true;
     setBudget(m === "update" ? aktuelleBudgets(daten.seite) : {});
   }
 
   function schrittWechseln(ziel: number) {
     if (laeuftRef.current) return;
-    setSchritt(Math.max(0, Math.min(SCHRITTE.length - 1, ziel)));
+    const naechster = Math.max(0, Math.min(SCHRITTE.length - 1, ziel));
+    setSchritt(naechster);
+    setMaxSchritt((m) => Math.max(m, naechster));
   }
 
   function schrittWeiter() {
-    if (laeuftRef.current) return;
-    setSchritt((s) => Math.min(SCHRITTE.length - 1, s + 1));
+    schrittWechseln(schritt + 1);
   }
 
   function schrittZurueck() {
     if (laeuftRef.current) return;
-    if (schritt === 0) setModus(null);
-    else setSchritt((s) => Math.max(0, s - 1));
+    if (schritt === 0) {
+      setModus(null);
+      setMaxSchritt(0);
+    } else {
+      setSchritt((s) => Math.max(0, s - 1));
+    }
   }
 
   const g = daten?.brain.nutzer_gedaechtnis;
@@ -450,24 +460,39 @@ export function PlanWizard({
             Tutor-Begleitung
           </button>
         </div>
-        {modus === "update" && markiert.size > 0 && (
-          <nav className="plan-wizard-schritte" aria-label="Geänderte Schritte">
-            {SCHRITTE.map((sTitel, i) =>
-              markiert.has(i) ? (
-                <button
-                  key={sTitel}
-                  type="button"
-                  className={i === schritt ? "chip aktiv" : "chip"}
-                  data-testid={`plan-wizard-geaendert-${i}`}
-                  disabled={laeuft}
-                  onClick={() => schrittWechseln(i)}
-                >
-                  {i + 1}. geändert
-                </button>
-              ) : null,
-            )}
-          </nav>
-        )}
+        <nav className="plan-wizard-schritte" aria-label="Schritte im Plan-Assistenten">
+          {SCHRITTE.map((sTitel, i) => {
+            const aktuell = i === schritt;
+            const erledigt = i < schritt;
+            const geaendert = modus === "update" && markiert.has(i);
+            const erreichbar = i <= maxSchritt || geaendert;
+            const klassen = ["chip", aktuell && "aktiv", erledigt && "erledigt"].filter(Boolean).join(" ");
+            return (
+              <button
+                key={sTitel}
+                type="button"
+                className={klassen}
+                aria-current={aktuell ? "step" : undefined}
+                aria-label={`Schritt ${i + 1} von ${SCHRITTE.length}: ${sTitel}${geaendert ? " (geändert)" : ""}`}
+                data-testid={`plan-wizard-schritt-${i}`}
+                disabled={laeuft || !erreichbar}
+                onClick={() => {
+                  if (!aktuell && erreichbar) schrittWechseln(i);
+                }}
+              >
+                <span className="plan-wizard-schritt-nr" aria-hidden="true">
+                  {erledigt ? "✓" : i + 1}
+                </span>
+                <span>{SCHRITTE_KURZ[i]}</span>
+                {geaendert && (
+                  <span className="plan-wizard-geaendert" data-testid={`plan-wizard-geaendert-${i}`}>
+                    geändert
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
         <div className="plan-wizard-kopf">
           <h2>{SCHRITTE[schritt]}</h2>
           <input
