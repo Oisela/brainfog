@@ -425,3 +425,220 @@ describe("PodcastMediathek states", () => {
     revokeSpy.mockRestore();
   });
 });
+
+describe("PodcastMediathek filter and search", () => {
+  let el: HTMLDivElement;
+  let root: Root;
+
+  const folgenListe: PodcastFolge[] = [
+    {
+      ...beispielFolge,
+      id: "01",
+      slug: "optik-beugung",
+      titel: "Beugung am Einzelspalt",
+      format: "gespraech",
+      quellen: ["thema:wellenoptik"],
+      kapitel: [
+        { titel: "Huygens-Prinzip", start_s: 0, ende_s: 150, turns: [] },
+      ],
+    },
+    {
+      ...beispielFolge,
+      id: "02",
+      slug: "optik-brechung",
+      titel: "Brechung und Snellius",
+      format: "briefing",
+      quellen: ["thema:geometrische-optik"],
+      kapitel: [
+        { titel: "Totalreflexion im Prisma", start_s: 0, ende_s: 180, turns: [] },
+      ],
+    },
+    {
+      ...beispielFolge,
+      id: "03",
+      slug: "optik-drill-gitter",
+      titel: "Gitter und Interferenz",
+      format: "pruefungs_drill",
+      quellen: ["thema:wellenoptik", "notiz:beugungsgitter"],
+      kapitel: [
+        { titel: "Maxima berechnen", start_s: 0, ende_s: 200, turns: [] },
+      ],
+    },
+    {
+      ...beispielFolge,
+      id: "04",
+      slug: "optik-linse",
+      titel: "Dünne Linsen kompakt",
+      format: "gespraech",
+      quellen: ["thema:abbildung"],
+      kapitel: [],
+    },
+  ];
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    if (root) act(() => root.unmount());
+    el?.remove();
+  });
+
+  async function renderListe(liste: PodcastFolge[] = folgenListe) {
+    vi.mocked(api.podcastFolgenListe).mockResolvedValueOnce(liste);
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+    await act(async () => {
+      root.render(<PodcastMediathek fachId="optik" fachTitel="Optik" />);
+    });
+  }
+
+  function eingabeTippen(input: HTMLInputElement, wert: string) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(input, wert);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function sichtbareTitel(): string[] {
+    return Array.from(el.querySelectorAll(".podcast-zeile-titel")).map((n) => n.textContent ?? "");
+  }
+
+  it("hides filter bar when library has no episodes", async () => {
+    await renderListe([]);
+    expect(el.querySelector('[data-testid="podcast-filter"]')).toBeNull();
+    expect(el.querySelector('[data-testid="podcast-suche"]')).toBeNull();
+  });
+
+  it("renders format pills with counts and toggles aria-pressed", async () => {
+    await renderListe();
+
+    const alleBtn = el.querySelector<HTMLButtonElement>('[data-testid="podcast-filter-alle"]')!;
+    const gespraechBtn = el.querySelector<HTMLButtonElement>('[data-testid="podcast-filter-gespraech"]')!;
+    const briefingBtn = el.querySelector<HTMLButtonElement>('[data-testid="podcast-filter-briefing"]')!;
+    const drillBtn = el.querySelector<HTMLButtonElement>('[data-testid="podcast-filter-pruefungs_drill"]')!;
+
+    expect(alleBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(alleBtn.textContent).toContain("Alle");
+    expect(alleBtn.textContent).toContain("4");
+    expect(gespraechBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(gespraechBtn.textContent).toContain("Gespräch");
+    expect(gespraechBtn.textContent).toContain("2");
+    expect(briefingBtn.textContent).toContain("Briefing");
+    expect(briefingBtn.textContent).toContain("1");
+    expect(drillBtn.textContent).toContain("Prüfungs-Drill");
+    expect(drillBtn.textContent).toContain("1");
+
+    await act(async () => {
+      gespraechBtn.click();
+    });
+    expect(alleBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(gespraechBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(sichtbareTitel()).toEqual(["Beugung am Einzelspalt", "Dünne Linsen kompakt"]);
+
+    await act(async () => {
+      drillBtn.click();
+    });
+    expect(gespraechBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(drillBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(sichtbareTitel()).toEqual(["Gitter und Interferenz"]);
+  });
+
+  it("filters live case-insensitively by title, source topic and chapter title", async () => {
+    await renderListe();
+    const suche = el.querySelector<HTMLInputElement>('[data-testid="podcast-suche"]')!;
+
+    // By title (case-insensitive)
+    await act(async () => {
+      eingabeTippen(suche, "SNELLIUS");
+    });
+    expect(sichtbareTitel()).toEqual(["Brechung und Snellius"]);
+    expect(el.querySelector('[data-testid="podcast-filter-alle"]')?.textContent).toContain("1");
+    expect(el.querySelector('[data-testid="podcast-filter-briefing"]')?.textContent).toContain("1");
+    expect(el.querySelector('[data-testid="podcast-filter-gespraech"]')?.textContent).toContain("0");
+
+    // By source topic (quellen)
+    await act(async () => {
+      eingabeTippen(suche, "wellenoptik");
+    });
+    expect(sichtbareTitel()).toEqual(["Beugung am Einzelspalt", "Gitter und Interferenz"]);
+
+    // By chapter title (kapitel)
+    await act(async () => {
+      eingabeTippen(suche, "totalreflexion");
+    });
+    expect(sichtbareTitel()).toEqual(["Brechung und Snellius"]);
+  });
+
+  it("combines format filter and live search", async () => {
+    await renderListe();
+    const suche = el.querySelector<HTMLInputElement>('[data-testid="podcast-suche"]')!;
+    const drillBtn = el.querySelector<HTMLButtonElement>('[data-testid="podcast-filter-pruefungs_drill"]')!;
+
+    await act(async () => {
+      eingabeTippen(suche, "wellenoptik");
+      drillBtn.click();
+    });
+    expect(sichtbareTitel()).toEqual(["Gitter und Interferenz"]);
+  });
+
+  it("clears search via clear button and Escape key with stopPropagation", async () => {
+    await renderListe();
+    const suche = el.querySelector<HTMLInputElement>('[data-testid="podcast-suche"]')!;
+    expect(el.querySelector('[data-testid="podcast-suche-leeren"]')).toBeNull();
+
+    // Clear button
+    await act(async () => {
+      eingabeTippen(suche, "Einzelspalt");
+    });
+    expect(sichtbareTitel()).toEqual(["Beugung am Einzelspalt"]);
+    const clearBtn = el.querySelector<HTMLButtonElement>('[data-testid="podcast-suche-leeren"]')!;
+    expect(clearBtn).toBeTruthy();
+    await act(async () => {
+      clearBtn.click();
+    });
+    expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
+    expect(sichtbareTitel()).toHaveLength(4);
+
+    // Escape key stops propagation to window when query is non-empty
+    const parentEsc = vi.fn();
+    window.addEventListener("keydown", parentEsc);
+    await act(async () => {
+      eingabeTippen(suche, "Prisma");
+    });
+    expect(sichtbareTitel()).toEqual(["Brechung und Snellius"]);
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(suche.value).toBe("");
+    expect(parentEsc).not.toHaveBeenCalled();
+    expect(sichtbareTitel()).toHaveLength(4);
+    window.removeEventListener("keydown", parentEsc);
+  });
+
+  it("shows empty filter state and resets both format and search", async () => {
+    await renderListe();
+    const suche = el.querySelector<HTMLInputElement>('[data-testid="podcast-suche"]')!;
+    const briefingBtn = el.querySelector<HTMLButtonElement>('[data-testid="podcast-filter-briefing"]')!;
+
+    await act(async () => {
+      eingabeTippen(suche, "Quantenmechanik");
+      briefingBtn.click();
+    });
+
+    const leer = el.querySelector('[data-testid="podcast-filter-leer"]')!;
+    expect(leer).toBeTruthy();
+    expect(leer.textContent).toContain("Keine Episoden für");
+    expect(leer.textContent).toContain("Quantenmechanik");
+    expect(leer.textContent).toContain("Briefing");
+    expect(el.querySelector(".podcast-liste")).toBeNull();
+
+    const resetBtn = el.querySelector<HTMLButtonElement>('[data-testid="podcast-filter-reset"]')!;
+    expect(resetBtn.textContent).toContain("Filter zurücksetzen");
+    await act(async () => {
+      resetBtn.click();
+    });
+
+    expect(suche.value).toBe("");
+    expect(el.querySelector('[data-testid="podcast-filter-alle"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(sichtbareTitel()).toHaveLength(4);
+  });
+});
