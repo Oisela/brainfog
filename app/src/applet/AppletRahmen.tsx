@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Bruecke } from "./bruecke";
+import { Bruecke, type Ziel } from "./bruecke";
 import type { AppletNachricht, Farbschema, Stufe, SzeneNachricht, Teil } from "./protokoll";
 import "./applet.css";
 import { SANDBOX, appletUrl, type AppletQuelle } from "./rahmen";
@@ -15,6 +15,7 @@ import { aktuelleAnimationen } from "../einstellungen/darstellung";
 import { anmelden } from "../buehne/live";
 import { tempo } from "../brett/tempo";
 import { useWebglSlot } from "./webgl";
+import { SymbolBild } from "../design/SymbolBild";
 
 /** Without `bereit` after this time the lesson goes on without the applet (docs/FORMAT.md). */
 export const BEREIT_FRIST_MS = 5000;
@@ -45,6 +46,13 @@ interface Props {
 
 type Zustand = "laedt" | "bereit" | "fehlt" | "angehalten";
 
+const STATUS: Record<Zustand, (tafel: boolean) => string> = {
+  laedt: (tafel) => (tafel ? "Tafel lädt …" : "Applet lädt …"),
+  bereit: (tafel) => (tafel ? "Tafel bereit" : "Applet bereit"),
+  fehlt: (tafel) => (tafel ? "Die Tafel antwortet nicht." : "Das Applet antwortet nicht."),
+  angehalten: () => "Diese Kachel rechnet zu lange und ist angehalten.",
+};
+
 /**
  * The applet in `<iframe sandbox="allow-scripts">`. It gets no Tauri access (no
  * `allow-same-origin`), and the host accepts messages only from exactly this iframe.
@@ -71,8 +79,11 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   verdeckt.current = sperre || ausblenden.includes("werte");
   const brueckeRef = useRef<Bruecke | null>(null);
   const src = useMemo(() => appletUrl(applet, undefined, undefined, false, einpassen), [applet, einpassen]);
-  // A new start of a stopped tile: a new iframe for the same source.
+  // A new start on request: a new iframe for the same source.
   const [lauf, setLauf] = useState(0);
+  // Scenes and presets sent for this source. A restarted frame is blank and the lesson does not
+  // send them again, so it gets them here, with their `nr` (a measuring wette still counts once).
+  const verlauf = useRef<{ src: string; nachrichten: unknown[] }>({ src, nachrichten: [] });
   // When the last `puls` (or any live message after pulsing started) came (monotonic ms); null while none came.
   const letzterPuls = useRef<number | null>(null);
   // False while IntersectionObserver reports the tile out of view (throttled iframe timers).
@@ -109,12 +120,21 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   // Layout effect: the bridge and its listener must exist before the iframe's `load` event.
   useLayoutEffect(() => {
     const iframe = iframeRef.current;
-    if (!iframe?.contentWindow) return;
-    const bruecke = new Bruecke(iframe.contentWindow);
+    const fenster = iframe?.contentWindow;
+    if (!fenster) return;
+    if (verlauf.current.src !== src) verlauf.current = { src, nachrichten: [] };
+    const ziel: Ziel = {
+      postMessage(n, an) {
+        const { typ } = n as { typ: string };
+        if (typ === "szene" || typ === "preset") verlauf.current.nachrichten.push(n);
+        fenster.postMessage(n, an);
+      },
+    };
+    const bruecke = new Bruecke(ziel);
     brueckeRef.current = bruecke;
     const beiNachricht = (e: MessageEvent) => {
       // A sandboxed frame without allow-same-origin posts with the origin "null".
-      if (e.origin === "null") bruecke.annehmen(e.source, e.data);
+      if (e.origin === "null" && e.source === fenster) bruecke.annehmen(ziel, e.data);
     };
     window.addEventListener("message", beiNachricht);
     const el = rahmenRef.current;
@@ -128,6 +148,8 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
         const erstes = zustandRef.current !== "bereit";
         zustandRef.current = "bereit";
         setZustand("bereit");
+        // Before `onBereit`: what the caller sends from there is newer.
+        if (erstes) for (const alt of verlauf.current.nachrichten) fenster.postMessage(alt, "*");
         if (erstes) neuestes.current.onBereit?.();
         // A tafel takes the focus once when shown, so its keys work at once; it passes Esc and
         // Alt+T on (`taste`). Not on a repeated `bereit` (theme switch): the focus may be elsewhere.
@@ -176,7 +198,7 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
     }, 250);
     const timer = setTimeout(() => {
       clearInterval(wiederholen);
-      // A tile the watch took out stays out until Neu starten.
+      // A tile the watch took out stays out until „Neu starten“.
       if (brueckeRef.current && zustandRef.current !== "bereit" && zustandRef.current !== "angehalten") {
         setZustand("fehlt");
         neuestes.current.onKeinApplet?.();
@@ -250,24 +272,35 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
     return () => clearTimeout(timer);
   }, [aktiverZustand]);
 
+  const fehler = aktiverZustand === "fehlt" || aktiverZustand === "angehalten";
+  const tafel = applet.html !== undefined;
+  const neu = aktiverZustand === "angehalten" ? "Neu starten" : "Neu laden";
+  function neuLaden() {
+    // Once per start: further clicks while it loads would only push the deadline back.
+    if (zustandRef.current === "laedt") return;
+    zustandRef.current = "laedt";
+    setLauf((n) => n + 1);
+  }
+
   return (
     <div className="applet-rahmen" ref={rahmenRef} data-zustand={aktiverZustand} data-sichtbar={aktivSichtbar ? "1" : "0"}>
-      {aktiverZustand === "angehalten" ? (
-        // The hung frame goes with its iframe; the rest of the app never waited for it.
-        <div className="applet-rahmen-hinweis" role="alert">
-          <p>Diese Kachel rechnet zu lange und ist angehalten.</p>
-          <button
-            type="button"
-            onClick={() => {
-              // In the same render as the new iframe, or the layout effect finds no iframe for its bridge.
-              setZustand("laedt");
-              setLauf((n) => n + 1);
-            }}
-          >
-            Neu starten
-          </button>
-        </div>
-      ) : webgl !== null && (
+      <div className="applet-rahmen-hinweis">
+        <p className={fehler ? "fehler" : "gedaempft"} role={fehler ? "alert" : "status"}>
+          {STATUS[aktiverZustand](tafel)}
+        </p>
+        <button
+          type="button"
+          className="mit-symbol"
+          aria-label={`${tafel ? "Tafel" : "Applet"} ${neu.toLowerCase()}`}
+          aria-disabled={aktiverZustand === "laedt" || undefined}
+          onClick={neuLaden}
+        >
+          <SymbolBild name="wiederholen" groesse={16} />
+          {neu}
+        </button>
+      </div>
+      {/* A hung frame goes with its iframe; the rest of the app never waited for it. */}
+      {aktiverZustand !== "angehalten" && webgl !== null && (
         <iframe
           key={schluessel}
           ref={iframeRef}
@@ -278,11 +311,6 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
           src={frameSrc}
           onLoad={beiLoad}
         />
-      )}
-      {aktiverZustand === "fehlt" && (
-        <p className="gedaempft applet-rahmen-hinweis">
-          {applet.html !== undefined ? "Die Tafel antwortet nicht." : "Das Applet antwortet nicht."}
-        </p>
       )}
     </div>
   );

@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 // A shown tafel takes the focus once and hands Esc and Alt+T back to the app (WHITEBOARD-1, point 8).
-import { act } from "react";
+import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppletRahmen, BEREIT_FRIST_MS, PULS_FRIST_MS } from "./AppletRahmen";
+import { AppletRahmen, type AppletHandle, BEREIT_FRIST_MS, PULS_FRIST_MS } from "./AppletRahmen";
 import { Dialog } from "../design/Dialog";
 import type { AppletQuelle } from "./rahmen";
 import { imVerstecktenRahmen } from "./selbsttest";
@@ -174,7 +174,7 @@ describe("AppletRahmen mit einer Tafel", () => {
       expect(rahmen().getAttribute("data-zustand")).toBe("angehalten");
       expect(ziel.querySelector("iframe")).toBeNull();
       expect(rahmen().textContent).toContain("Diese Kachel rechnet zu lange und ist angehalten");
-      const knopf = [...ziel.querySelectorAll("button")].find((b) => b.textContent === "Neu starten")!;
+      const knopf = [...ziel.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Neu starten")!;
       act(() => knopf.click());
       expect(ziel.querySelector("iframe")).not.toBeNull();
       expect(rahmen().getAttribute("data-zustand")).toBe("laedt");
@@ -301,7 +301,7 @@ describe("AppletRahmen mit einer Tafel", () => {
       expect(rahmen().getAttribute("data-zustand")).toBe("angehalten");
 
       // After "Neu starten", ongoing interaction and pulses keep the tile running.
-      const knopf = [...ziel.querySelectorAll("button")].find((b) => b.textContent === "Neu starten")!;
+      const knopf = [...ziel.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Neu starten")!;
       act(() => knopf.click());
       bereit();
       vomRahmen({ typ: "puls" });
@@ -382,5 +382,129 @@ describe("AppletRahmen mit einer Tafel", () => {
       else delete (document as { hidden?: unknown }).hidden;
       vi.useRealTimers();
     }
+  });
+
+  describe("Neu laden", () => {
+    const rahmen = () => ziel.querySelector(".applet-rahmen")!;
+    const knopf = () => ziel.querySelector<HTMLButtonElement>(".applet-rahmen-hinweis button")!;
+    const status = () => ziel.querySelector(".applet-rahmen-hinweis p")!;
+    /** Every iframe gets a window of its own, so old and new instance can be told apart. */
+    let fenster: Map<HTMLIFrameElement, { postMessage: ReturnType<typeof vi.fn> }>;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      fenster = new Map();
+      Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
+        configurable: true,
+        get(this: HTMLIFrameElement) {
+          if (!fenster.has(this)) fenster.set(this, { postMessage: vi.fn() });
+          return fenster.get(this);
+        },
+      });
+    });
+    afterEach(() => void vi.useRealTimers());
+
+    const applet = { ...tafel, html: undefined, codeUrl: "/a.js", meta: { ...tafel.meta, key: "NEU", titel: "Pendel" } };
+    const von = (f: object, data: object) =>
+      act(() => {
+        window.dispatchEvent(new MessageEvent("message", { origin: "null", source: f as MessageEventSource, data: { protokoll: 1, ...data } }));
+      });
+    const meldeBereit = (f: object) => von(f, { typ: "bereit", key: "NEU", version: 1, parameter: [], presets: [], messgroessen: [] });
+    const jetziges = () => iframe().contentWindow as unknown as { postMessage: ReturnType<typeof vi.fn> };
+    const gesendet = (f: { postMessage: ReturnType<typeof vi.fn> }, ...typen: string[]) =>
+      f.postMessage.mock.calls.map(([n]) => n as { typ: string }).filter((n) => typen.includes(n.typ));
+
+    it("nennt jeden Zustand und hat in jedem genau einen Knopf", async () => {
+      await act(async () => root.render(<AppletRahmen applet={applet} farbschema="hell" />));
+      expect([status().getAttribute("role"), status().textContent]).toEqual(["status", "Applet lädt …"]);
+      expect(knopf().getAttribute("aria-label")).toBe("Applet neu laden");
+      expect(knopf().getAttribute("aria-disabled")).toBe("true");
+      // Slow, but within the time: still loading, not an error.
+      act(() => void vi.advanceTimersByTime(BEREIT_FRIST_MS - 100));
+      expect(status().textContent).toBe("Applet lädt …");
+      act(() => void vi.advanceTimersByTime(200));
+      expect([status().getAttribute("role"), status().textContent]).toEqual(["alert", "Das Applet antwortet nicht."]);
+      act(() => knopf().click());
+      expect(status().textContent).toBe("Applet lädt …");
+      meldeBereit(jetziges());
+      expect([status().getAttribute("role"), status().textContent]).toEqual(["status", "Applet bereit"]);
+      // Ready and silent ever after is no error.
+      act(() => void vi.advanceTimersByTime(BEREIT_FRIST_MS * 4));
+      expect(status().textContent).toBe("Applet bereit");
+      expect(ziel.querySelectorAll("button")).toHaveLength(1);
+    });
+
+    it("startet ein neues iframe in derselben Sandbox und hört die alte Instanz nicht mehr", async () => {
+      const onBereit = vi.fn();
+      const onNachricht = vi.fn();
+      await act(async () => root.render(<AppletRahmen applet={applet} farbschema="hell" onBereit={onBereit} onNachricht={onNachricht} />));
+      const alt = iframe();
+      const altesFenster = jetziges();
+      meldeBereit(altesFenster);
+      onNachricht.mockClear();
+      act(() => knopf().click());
+      expect(iframe()).not.toBe(alt);
+      expect([iframe().getAttribute("sandbox"), iframe().src]).toEqual(["allow-scripts", alt.src]);
+      expect(rahmen().getAttribute("data-sichtbar")).toBe("0");
+
+      von(altesFenster, { typ: "wert", name: "T", wert: 1, nr: 1 });
+      meldeBereit(altesFenster);
+      expect(onNachricht).not.toHaveBeenCalled();
+      expect(rahmen().getAttribute("data-zustand")).toBe("laedt");
+      meldeBereit(jetziges());
+      expect(onBereit).toHaveBeenCalledTimes(2);
+    });
+
+    it("startet bei mehreren schnellen Klicks nur einmal, mit voller Frist und ohne alte Zeitgeber", async () => {
+      const keinApplet = vi.fn();
+      await act(async () => root.render(<AppletRahmen applet={applet} farbschema="hell" onKeinApplet={keinApplet} />));
+      act(() => void vi.advanceTimersByTime(BEREIT_FRIST_MS - 1000));
+      meldeBereit(jetziges());
+      const zeitgeber = vi.getTimerCount();
+      act(() => {
+        knopf().click();
+        knopf().click();
+      });
+      const neu = iframe();
+      act(() => knopf().click());
+      expect(iframe()).toBe(neu);
+      act(() => void vi.advanceTimersByTime(BEREIT_FRIST_MS - 100));
+      expect(keinApplet).not.toHaveBeenCalled();
+      act(() => void vi.advanceTimersByTime(200));
+      expect(keinApplet).toHaveBeenCalledTimes(1);
+      act(() => knopf().click());
+      meldeBereit(jetziges());
+      expect(vi.getTimerCount()).toBeLessThanOrEqual(zeitgeber);
+    });
+
+    it("bringt Szene, Preset und Sperre der Lektion mit ihrer nr zurück, auch was beim Laden kam", async () => {
+      const ref = createRef<AppletHandle>();
+      const reihenfolge: string[] = [];
+      await act(async () =>
+        root.render(<AppletRahmen ref={ref} applet={applet} farbschema="hell" sperre onBereit={() => reihenfolge.push(String(gesendet(jetziges(), "szene", "preset").length))} />),
+      );
+      meldeBereit(jetziges());
+      const alteBruecke = ref.current!.bruecke()!;
+      alteBruecke.szene({ fest: ["m"], parameter: { m: 2 } }, 7);
+      act(() => knopf().click());
+      // The lesson still holds the old bridge until the next `bereit`.
+      alteBruecke.preset("schwer", 8);
+      const neu = jetziges();
+      expect(gesendet(neu, "szene", "preset")).toEqual([]);
+      meldeBereit(neu);
+      expect(gesendet(neu, "szene", "preset")).toEqual([
+        { protokoll: 1, typ: "szene", nr: 7, fest: ["m"], parameter: { m: 2 } },
+        { protokoll: 1, typ: "preset", nr: 8, name: "schwer" },
+      ]);
+      expect(gesendet(neu, "sperre")).toEqual([{ protokoll: 1, typ: "sperre", aktiv: true }]);
+      expect(reihenfolge).toEqual(["0", "2"]);
+      // A repeated `bereit` (theme switch) keeps the state: nothing is sent twice.
+      meldeBereit(neu);
+      expect(gesendet(neu, "szene", "preset")).toHaveLength(2);
+
+      // Another applet starts without the scenes of the first.
+      await act(async () => root.render(<AppletRahmen ref={ref} applet={{ ...applet, codeUrl: "/b.js" }} farbschema="hell" />));
+      meldeBereit(jetziges());
+      expect(gesendet(jetziges(), "szene", "preset")).toEqual([]);
+    });
   });
 });
