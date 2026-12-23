@@ -27,7 +27,16 @@
   text-align: left;
 }
 
+.liveblick-quellen button[aria-current="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .liveblick-quelle-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
   font-weight: 600;
 }
 
@@ -65,9 +74,18 @@
 }
 
 .liveblick-streifen.eingeklappt {
-  flex-direction: row;
+  flex-flow: row wrap;
   align-items: center;
   padding: var(--s1) var(--s2);
+}
+
+.liveblick-streifen.eingeklappt > .liveblick-kopf {
+  flex: 1 1 auto;
+}
+
+.liveblick-streifen.eingeklappt > .primaer {
+  flex: none;
+  white-space: nowrap;
 }
 
 .liveblick-kopf,
@@ -80,6 +98,10 @@
   min-width: 0;
 }
 
+.liveblick-kopf {
+  gap: var(--s1);
+}
+
 .liveblick-kopf .status {
   margin-right: auto;
 }
@@ -90,6 +112,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.liveblick-badge.aktiv {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 .liveblick-symbol {

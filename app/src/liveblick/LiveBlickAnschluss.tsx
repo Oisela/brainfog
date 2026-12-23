@@ -757,6 +757,7 @@ export function LiveBlickAnschluss({
       {wahlOffen && (
         <QuelleWahlDialog
           quellen={quellen}
+          aktiveQuelle={quelle}
           standardQuelle={standardQuelle}
           fehler={wahlFehler}
           onWaehlen={(q) => void starten(q)}

@@ -7,7 +7,7 @@ import type { LiveStatus, Modus, Quelle } from "./api";
 import "./liveblick.css";
 
 const STATUS: Record<LiveStatus, { wort: string; klasse: string }> = {
-  still: { wort: "Still", klasse: "status-offen" },
+  still: { wort: "Aktiv", klasse: "status-laeuft" },
   schreibt: { wort: "Schreibt …", klasse: "status-laeuft" },
   neu_bereit: { wort: "Neu bereit", klasse: "status-geloest" },
   pause: { wort: "Pausiert", klasse: "status-hilfe" },
@@ -54,7 +54,9 @@ export function BegleitStreifen(p: Props) {
   const [vorschauOffen, setVorschauOffen] = useState(false);
   const [frage, setFrage] = useState("");
   const ladenSichtbar = useNachVerzoegerung(!!p.laden);
-  const status = STATUS[p.pausiert ? "pause" : p.status];
+  const pausiert = p.pausiert || p.status === "pause";
+  const status = p.fehler ? { wort: "Gestört", klasse: "status-fehler" } : pausiert ? STATUS.pause : STATUS[p.status];
+  const sieht = !pausiert && !p.fehler;
 
   if (!p.quelle) {
     return (
@@ -69,7 +71,12 @@ export function BegleitStreifen(p: Props) {
 
   const kopf = (
     <div className="liveblick-kopf">
-      <span className="chip liveblick-badge">Sieht: {p.quelleTitel}</span>
+      <span className={sieht ? "chip liveblick-badge aktiv" : "chip liveblick-badge"}>
+        {sieht ? "Sieht" : "Quelle"}: {p.quelleTitel}
+      </span>
+      <button type="button" className="liveblick-symbol" aria-label="Quelle wechseln" onClick={p.onQuelleWaehlen}>
+        <SymbolBild name="seitenwechsel" />
+      </button>
       <span className={`status ${status.klasse}`}>{status.wort}</span>
       <button type="button" className="liveblick-symbol" aria-label="Mikrofon" aria-pressed={p.mikroAn} onClick={p.onMikroToggle}>
         <SymbolBild name="mikrofon" />
@@ -89,7 +96,7 @@ export function BegleitStreifen(p: Props) {
     return (
       <section className="liveblick-streifen eingeklappt" aria-label="Live-Blick">
         {kopf}
-        <button type="button" className="primaer" disabled={p.pausiert} onClick={p.onSchau}>
+        <button type="button" className="primaer" disabled={pausiert} onClick={p.onSchau}>
           Jetzt schauen
         </button>
       </section>
@@ -134,11 +141,11 @@ export function BegleitStreifen(p: Props) {
             </button>
           </div>
           <div className="liveblick-zeile">
-            <button type="button" className="primaer" disabled={p.pausiert} onClick={p.onSchau}>
+            <button type="button" className="primaer" disabled={pausiert} onClick={p.onSchau}>
               Jetzt schauen
             </button>
-            <button type="button" aria-pressed={p.pausiert} onClick={() => p.onPause(!p.pausiert)}>
-              <SymbolBild name="pause" /> {p.pausiert ? "Fortsetzen" : "Pause"}
+            <button type="button" aria-pressed={pausiert} onClick={() => p.onPause(!pausiert)}>
+              <SymbolBild name="pause" /> {pausiert ? "Fortsetzen" : "Pause"}
             </button>
             <Schalter an={p.vorlesenAn} onWechsel={p.onVorlesen}>
               Vorlesen
