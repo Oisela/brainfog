@@ -62,6 +62,9 @@ function standText(p: SchreibAuftragStand["punkte"][number]): string {
   }
 }
 
+const FILTER = { alle: "Alle", offen: "Offen", erledigt: "Erledigt" };
+type Filter = keyof typeof FILTER;
+
 interface AuftragProps {
   /** The title of the text, for the line under the heading. */
   titel: string;
@@ -71,7 +74,21 @@ interface AuftragProps {
 
 /** The assignment at the margin: where every point stands, the count from the app. */
 export function AuftragListe({ titel, stand, onAendern }: AuftragProps) {
+  const [wahl, setWahl] = useState<Filter>("alle");
   const grenzen = stand && grenzenText(stand.auftrag.woerter_min, stand.auftrag.woerter_max);
+  // Done is only a verdict on the text of now: an outdated one has to be checked again.
+  const eintraege = (stand?.punkte ?? []).map((p) => ({ was: p.punkt, ok: p.stand === "erfuellt" && !p.veraltet, stand: standText(p) }));
+  if (stand && grenzen) {
+    eintraege.push({
+      was: grenzen,
+      ok: stand.woerter_erfuellt === true,
+      stand: `${stand.woerter.without_references} Wörter, zählt die App`,
+    });
+  }
+  const mitFilter = eintraege.length > 1;
+  const filter = mitFilter ? wahl : "alle";
+  const passend = (f: Filter) => eintraege.filter((e) => f === "alle" || e.ok === (f === "erledigt"));
+  const gezeigt = passend(filter);
   return (
     <section className="schreiben-rand-inhalt" data-testid="auftrag">
       <h2>Auftrag</h2>
@@ -81,15 +98,25 @@ export function AuftragListe({ titel, stand, onAendern }: AuftragProps) {
             {titel}
             {stand.auftrag.faellig ? `, fällig am ${faelligWort(stand.auftrag.faellig)}` : ""}
           </p>
-          {stand.punkte.map((p) => (
-            <Punkt key={p.punkt} ok={p.stand === "erfuellt"} was={p.punkt} stand={standText(p)} />
-          ))}
-          {grenzen && (
-            <Punkt
-              ok={stand.woerter_erfuellt === true}
-              was={grenzen}
-              stand={`${stand.woerter.without_references} Wörter, zählt die App`}
-            />
+          {mitFilter && (
+            <div className="auswahl auftrag-filter" role="group" aria-label="Punkte nach Stand filtern" data-testid="auftrag-filter">
+              {(Object.keys(FILTER) as Filter[]).map((f) => (
+                <button key={f} type="button" aria-pressed={filter === f} data-testid={`auftrag-filter-${f}`} onClick={() => setWahl(f)}>
+                  <span>{FILTER[f]}</span>
+                  <span className="auftrag-filter-zahl">{passend(f).length}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {/* The place as key: two points may have the same words, and the filter must not mix them up. */}
+          {eintraege.map((e, i) => gezeigt.includes(e) && <Punkt key={i} ok={e.ok} was={e.was} stand={e.stand} />)}
+          {mitFilter && gezeigt.length === 0 && (
+            <div className="auftrag-leer" data-testid="auftrag-leer" role="status">
+              <p className="leise klein">{filter === "erledigt" ? "Gerade ist nichts erledigt." : "Nichts mehr offen."}</p>
+              <button type="button" onClick={() => setWahl("alle")}>
+                Filter zurücksetzen
+              </button>
+            </div>
           )}
         </>
       ) : (

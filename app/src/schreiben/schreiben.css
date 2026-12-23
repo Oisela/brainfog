@@ -319,6 +319,26 @@
 .schreiben-rand-inhalt h2 {
   margin: 0;
 }
+.auftrag-filter {
+  flex-wrap: wrap;
+  justify-self: start;
+}
+.auftrag-filter > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.auftrag-filter-zahl {
+  font-variant-numeric: tabular-nums;
+}
+.auftrag-leer {
+  display: grid;
+  gap: var(--s2);
+  justify-items: start;
+}
+.auftrag-leer p {
+  margin: 0;
+}
 .auftrag-punkt {
   display: flex;
   gap: var(--s2);

@@ -89,6 +89,79 @@ describe("Auftrag und Üben am Rand", () => {
     ]);
   });
 
+  const filterKnoepfe = () => [...ziel.querySelectorAll('[data-testid="auftrag-filter"] button')].map((b) => b.textContent);
+  const filterKnopf = (wert: string) => ziel.querySelector<HTMLButtonElement>(`[data-testid="auftrag-filter-${wert}"]`)!;
+  const sichtbar = () => [...ziel.querySelectorAll('[data-testid="auftrag-punkt"] > span')].map((p) => p.firstChild!.textContent);
+  const GRENZEN = "300 bis 800 Wörter ohne Literaturverzeichnis";
+  const mitPunkten = (punkte: SchreibAuftragStand["punkte"], rest: Partial<SchreibAuftragStand> = {}): SchreibAuftragStand => ({ ...STAND, ...rest, punkte });
+
+  it("filters the points by open and done, the limits counted along (#2826)", async () => {
+    await zeige(<AuftragListe titel="x" stand={STAND} onAendern={() => {}} />);
+    expect(filterKnoepfe()).toEqual(["Alle4", "Offen3", "Erledigt1"]);
+    expect(filterKnopf("alle").getAttribute("aria-pressed")).toBe("true");
+    await klick(filterKnopf("offen"));
+    expect(filterKnopf("offen").getAttribute("aria-pressed")).toBe("true");
+    expect(sichtbar()).toEqual(["Einwand", "Fließtext", GRENZEN]);
+    await klick(filterKnopf("erledigt"));
+    expect(sichtbar()).toEqual(["Forschungsfrage"]);
+    await klick(filterKnopf("alle"));
+    expect(sichtbar()).toHaveLength(4);
+  });
+
+  it("counts only a verdict on the text of now as done: outdated, unclear and unchecked stay open", async () => {
+    const stand = mitPunkten(
+      [
+        { punkt: "Veraltet", stand: "erfuellt", frage: null, veraltet: true },
+        { punkt: "Unklar", stand: "unklar", frage: null, veraltet: false },
+        { punkt: "Ungeprüft", stand: null, frage: null, veraltet: false },
+      ],
+      { woerter_erfuellt: true },
+    );
+    await zeige(<AuftragListe titel="x" stand={stand} onAendern={() => {}} />);
+    expect(filterKnoepfe()).toEqual(["Alle4", "Offen3", "Erledigt1"]);
+    // The sign says the same as the filter; the words still name the old verdict.
+    const veraltet = ziel.querySelector('[data-testid="auftrag-punkt"]')!;
+    expect(veraltet.getAttribute("data-ok")).toBe("false");
+    expect(veraltet.textContent).toContain("erfüllt (der Text hat sich seitdem geändert)");
+    await klick(filterKnopf("erledigt"));
+    expect(sichtbar()).toEqual([GRENZEN]);
+  });
+
+  it("follows a changed verdict while a filter is on, and leads back from the empty list", async () => {
+    await zeige(<AuftragListe titel="x" stand={STAND} onAendern={() => {}} />);
+    await klick(filterKnopf("erledigt"));
+    const alt = STAND.punkte.map((p) => ({ ...p, veraltet: p.stand !== null }));
+    await zeige(<AuftragListe titel="x" stand={mitPunkten(alt)} onAendern={() => {}} />);
+    expect(filterKnoepfe()).toEqual(["Alle4", "Offen4", "Erledigt0"]);
+    expect(sichtbar()).toEqual([]);
+    expect(ziel.querySelector('[data-testid="auftrag-leer"]')!.textContent).toContain("Gerade ist nichts erledigt.");
+    expect(knopf("Punkte ändern")).toBeDefined();
+    await klick(knopf("Filter zurücksetzen"));
+    expect(sichtbar()).toHaveLength(4);
+    const fertig = STAND.punkte.map((p) => ({ ...p, stand: "erfuellt" as const, veraltet: false }));
+    await zeige(<AuftragListe titel="x" stand={mitPunkten(fertig, { woerter_erfuellt: true })} onAendern={() => {}} />);
+    await klick(filterKnopf("offen"));
+    expect(ziel.querySelector('[data-testid="auftrag-leer"]')!.textContent).toContain("Nichts mehr offen.");
+  });
+
+  it("keeps two points with the same words apart", async () => {
+    const doppelt = mitPunkten([STAND.punkte[0], { ...STAND.punkte[0], stand: "offen" }]);
+    await zeige(<AuftragListe titel="x" stand={doppelt} onAendern={() => {}} />);
+    await klick(filterKnopf("erledigt"));
+    expect(sichtbar()).toEqual(["Forschungsfrage"]);
+    await klick(filterKnopf("alle"));
+    expect(sichtbar()).toEqual(["Forschungsfrage", "Forschungsfrage", GRENZEN]);
+  });
+
+  it("shows no filter for a single entry, also when one was on before", async () => {
+    await zeige(<AuftragListe titel="x" stand={STAND} onAendern={() => {}} />);
+    await klick(filterKnopf("erledigt"));
+    const einer = mitPunkten([STAND.punkte[1]], { auftrag: { ...STAND.auftrag, woerter_min: null, woerter_max: null }, woerter_erfuellt: null });
+    await zeige(<AuftragListe titel="x" stand={einer} onAendern={() => {}} />);
+    expect(ziel.querySelector('[data-testid="auftrag-filter"]')).toBeNull();
+    expect(sichtbar()).toEqual(["Einwand"]);
+  });
+
   it("offers to create an assignment when the text has none", async () => {
     const aendern = vi.fn();
     await zeige(<AuftragListe titel="x" stand={null} onAendern={aendern} />);
