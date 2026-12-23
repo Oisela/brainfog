@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL, grossesBrett } from "./beispiel";
-import { BrettFlaeche } from "./BrettFlaeche";
+import { BrettFlaeche, kameraFuerBlatt } from "./BrettFlaeche";
 import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, istMatrixZelle, KACHEL_FAHREN, KACHEL_RAND, KACHEL_ZEIGEN, KACHEL_ZOOM_MAX, huelle, MEHRKACHEL_ZOOM_MIN, passeKachel, passeKachelUnten, rad, rahme, rahmeGruppe, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
 import { FERN_AB, UEBERBLICK_AB } from "./fern";
 import { KARTEN } from "./karten";
@@ -614,6 +614,223 @@ describe("BrettFlaeche", () => {
     } finally {
       breit.mockRestore();
       hoch.mockRestore();
+    }
+  });
+
+  it("AT0865-LB (#2780): kameraFuerBlatt frames HTML solution sheets and active A4 writing sheets within visible width across 1920/1280/1024/800", () => {
+    const blattMitKopf = { x: 0, y: -36, b: 600, h: 885 };
+    const stiftEl = document.createElement("div");
+    stiftEl.setAttribute("data-stift-aktiv", "true");
+
+    // Typical visible whiteboard widths left of the open tutor column at 1920×1080, 1280×720, 1024×720, 800×720.
+    for (const [label, freiB, freiH] of [
+      ["1920x1080", 1308, 960],
+      ["1280x720", 698, 600],
+      ["1024x720", 452, 560],
+      ["800x720", 368, 520],
+    ] as const) {
+      const htmlKam = kameraFuerBlatt({ aufgabe: "1" })(blattMitKopf, freiB, freiH);
+      const links = htmlKam.x + blattMitKopf.x * htmlKam.k;
+      const rechts = htmlKam.x + (blattMitKopf.x + blattMitKopf.b) * htmlKam.k;
+      const kopfOben = htmlKam.y + blattMitKopf.y * htmlKam.k;
+      expect(links, `${label} left`).toBeGreaterThanOrEqual(8);
+      expect(rechts, `${label} right`).toBeLessThanOrEqual(freiB - 8 + 0.01);
+      expect(kopfOben, `${label} header top`).toBeGreaterThanOrEqual(8);
+      expect(kopfOben, `${label} header top <= KACHEL_RAND`).toBeLessThanOrEqual(KACHEL_RAND + 0.01);
+      if (freiB < blattMitKopf.b) {
+        expect(htmlKam.k, `${label} zooms below 100%`).toBeLessThan(1);
+      }
+
+      // Active A4 writing sheet (#847) keeps max 100 % zoom and still fits narrow viewports.
+      const stiftKam = kameraFuerBlatt({ aufgabe: "1" }, stiftEl)(blattMitKopf, freiB, freiH);
+      expect(stiftKam.k, `${label} A4 writing sheet <= 100%`).toBeLessThanOrEqual(1);
+      expect(stiftKam.x + (blattMitKopf.x + blattMitKopf.b) * stiftKam.k, `${label} A4 right`).toBeLessThanOrEqual(freiB - 8 + 0.01);
+    }
+  });
+
+  it("AT0865-LB (#2780): HTML solution sheet with blick, tutor column overlap, or viewport resize stays fully left of the tutor column at 1024×720 and 800×720", async () => {
+    const leer: BrettStand = { id: "AT2780", titel: "Übung", elemente: [], verbindungen: [], fremde: [], schritte: [], gemeldet: [] };
+    const blatt = {
+      art: "loesungsblatt",
+      id: "LB-OPTIK",
+      ziel: "01M61H2D000000000000000X09",
+      aufgabe: "9",
+      titel: "Optik Blatt 9 – Quantisiertes Feld",
+      angabe: "Berechne die Energieeigenwerte.",
+      x: 0,
+      y: 0,
+      b: 60,
+      h: 85,
+      wer: "tutor",
+    } as unknown as BrettLiegend;
+    const tileW = 600;
+    const tileH = 850;
+
+    let raumW = 698;
+    let raumH = 600;
+    let kopfH = 56;
+    let hansLinks = 698;
+    let hansBreite = 410;
+    const roCallbacks: ResizeObserverCallback[] = [];
+    const origRO = globalThis.ResizeObserver;
+    class MockResizeObserver {
+      private cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+        roCallbacks.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      trigger() {
+        this.cb([], this as unknown as ResizeObserver);
+      }
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+
+    const wb = document.createElement("div");
+    wb.className = "tutor-whiteboard";
+    const wbKopf = document.createElement("div");
+    wbKopf.className = "wb-kopf";
+    wbKopf.getBoundingClientRect = () =>
+      ({ top: 0, bottom: kopfH, left: 0, right: raumW, width: raumW, height: kopfH, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const host = document.createElement("div");
+    wb.append(wbKopf, host);
+
+    const hans = document.createElement("div");
+    hans.className = "hans-unten hans-seite";
+    hans.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 720, left: hansLinks, right: hansLinks + hansBreite, width: hansBreite, height: 720, x: hansLinks, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+    document.body.append(wb, hans);
+    const wbRoot = createRoot(host);
+
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    const origW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    const origH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    const offW = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList?.contains("brett-loesungsblatt") ? tileW : 0;
+    });
+    const offH = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList?.contains("brett-loesungsblatt") ? tileH : 0;
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList?.contains("brett-raum") ? raumW : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList?.contains("brett-raum") ? raumH : 0;
+      },
+    });
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+      if (this.classList?.contains("brett-raum")) {
+        return { top: 0, bottom: raumH, left: 0, right: raumW, width: raumW, height: raumH, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      return origRect.call(this);
+    };
+
+    const leseKam = () => {
+      const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(
+        wb.querySelector<HTMLElement>(".brett-welt")!.style.transform,
+      )!;
+      return { x: Number(m[1]), y: Number(m[2]), k: Number(m[3]) };
+    };
+
+    try {
+      // 1. Opening directly at 1024×720 WITH `blick` pointing to the solution sheet must NOT clamp to 100 % left-aligned.
+      raumW = 452;
+      raumH = 720;
+      kopfH = 92;
+      hansLinks = 452;
+      hansBreite = 400;
+      await act(async () =>
+        wbRoot.render(
+          <BrettFlaeche
+            stand={{ ...leer, id: "AT2780-BLICK-1024", elemente: [blatt] }}
+            blick={{ id: "LB-OPTIK", schritt: "B1:1", gruppe: ["LB-OPTIK"] }}
+          />,
+        ),
+      );
+      const kamBlick1024 = leseKam();
+      expect(kamBlick1024.k).toBeLessThan(1);
+      expect(kamBlick1024.x).toBeGreaterThanOrEqual(8);
+      expect(kamBlick1024.x + tileW * kamBlick1024.k).toBeLessThanOrEqual(raumW - 8 + 0.5);
+      expect(kamBlick1024.y).toBeGreaterThanOrEqual(kopfH + 8);
+
+      // 2. Opening at 1280×720 without `blick`, then resizing down to 1024×720 and 800×720 re-frames the sheet cleanly.
+      raumW = 698;
+      raumH = 720;
+      kopfH = 56;
+      hansLinks = 698;
+      hansBreite = 410;
+      await act(async () => wbRoot.render(<BrettFlaeche stand={{ ...leer, id: "AT2780-RESIZE", elemente: [blatt] }} />));
+      const kam1280 = leseKam();
+      expect(kam1280.x + tileW * kam1280.k).toBeLessThanOrEqual(raumW - 8 + 0.5);
+
+      // Resize to 1024×720 (whiteboard width 452 px, wrapped header 92 px).
+      raumW = 452;
+      kopfH = 92;
+      hansLinks = 452;
+      hansBreite = 400;
+      await act(async () => {
+        for (const cb of roCallbacks) cb([], {} as ResizeObserver);
+      });
+      const kam1024 = leseKam();
+      expect(kam1024.k).toBeLessThan(1);
+      expect(kam1024.x).toBeGreaterThanOrEqual(8);
+      expect(kam1024.x + tileW * kam1024.k).toBeLessThanOrEqual(raumW - 8 + 0.5);
+      expect(kam1024.y).toBeGreaterThanOrEqual(kopfH + 8);
+
+      // Resize to 800×720 (whiteboard width 368 px, wrapped header 128 px).
+      raumW = 368;
+      kopfH = 128;
+      hansLinks = 368;
+      hansBreite = 280;
+      await act(async () => {
+        for (const cb of roCallbacks) cb([], {} as ResizeObserver);
+      });
+      const kam800 = leseKam();
+      expect(kam800.k).toBeLessThan(kam1024.k);
+      expect(kam800.x).toBeGreaterThanOrEqual(8);
+      expect(kam800.x + tileW * kam800.k).toBeLessThanOrEqual(raumW - 8 + 0.5);
+      expect(kam800.y).toBeGreaterThanOrEqual(kopfH + 8);
+
+      // 3. Even if `.hans-unten.hans-seite` overlaps `.brett-raum` horizontally, the sheet stays strictly left of `hansLinks`.
+      raumW = 720;
+      hansLinks = 440;
+      hansBreite = 280;
+      await act(async () => {
+        for (const cb of roCallbacks) cb([], {} as ResizeObserver);
+      });
+      const kamUeberlapp = leseKam();
+      expect(kamUeberlapp.x + tileW * kamUeberlapp.k).toBeLessThanOrEqual(hansLinks - 8 + 0.5);
+
+      // 4. Manual user pan disables auto-reframing on subsequent resizes.
+      const raumEl = wb.querySelector<HTMLElement>(".brett-raum")!;
+      await act(async () => {
+        raumEl.dispatchEvent(new WheelEvent("wheel", { deltaY: 60, bubbles: true, cancelable: true }));
+      });
+      const nachPan = leseKam();
+      raumW = 368;
+      hansLinks = 368;
+      await act(async () => {
+        for (const cb of roCallbacks) cb([], {} as ResizeObserver);
+      });
+      expect(leseKam()).toEqual(nachPan);
+    } finally {
+      await act(async () => wbRoot.unmount());
+      wb.remove();
+      hans.remove();
+      globalThis.ResizeObserver = origRO;
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+      offW.mockRestore();
+      offH.mockRestore();
+      if (origW) Object.defineProperty(HTMLElement.prototype, "clientWidth", origW);
+      if (origH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origH);
     }
   });
 
