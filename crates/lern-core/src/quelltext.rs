@@ -259,6 +259,73 @@ pub fn auswahl(seiten: &[SeitenText], suche: &str) -> Vec<SeitenText> {
     gewaehlt.into_iter().map(|i| seiten[i].clone()).collect()
 }
 
+/// Words that name a kind of text or belong to the question, not to its topic.
+const KEIN_THEMA: &[&str] = &[
+    "and",
+    "aufgabe",
+    "basics",
+    "bei",
+    "beispiel",
+    "blatt",
+    "einfuehrung",
+    "for",
+    "formel",
+    "formeln",
+    "grundlagen",
+    "introduction",
+    "ist",
+    "kapitel",
+    "mein",
+    "meine",
+    "meinen",
+    "meiner",
+    "seite",
+    "sind",
+    "skript",
+    "skripte",
+    "skripten",
+    "skriptum",
+    "steht",
+    "the",
+    "theorie",
+    "theory",
+    "uebung",
+    "vault",
+    "vorlesung",
+    "with",
+];
+
+/// The page of `quelle` that is really about `suche` (#2770): more than half of the topic's words
+/// stand on it or in the file's name. `None` if no page is, so nothing opens by itself.
+pub fn treffende_seite(quelle: &str, seiten: &[SeitenText], suche: &str) -> Option<u32> {
+    let mut thema = woerter(suche);
+    thema.retain(|w| !KEIN_THEMA.contains(&w.as_str()));
+    thema.sort();
+    thema.dedup();
+    // Stricter than `passt`: „Leitung“ is no hit for „Supraleitung“.
+    let trifft = |w: &str, x: &str| {
+        w == x
+            || (w.chars().count() >= 4 && x.contains(w))
+            || (x.chars().count() >= 5 && w.starts_with(x))
+    };
+    let name = pdf::name_von(quelle);
+    // Only the topic: rare filler words would fill the few pages with prefaces.
+    auswahl(seiten, &thema.join(" "))
+        .iter()
+        .map(|s| {
+            let inhalt = woerter(&format!("{name} {}", s.text));
+            let n = thema
+                .iter()
+                .filter(|w| inhalt.iter().any(|x| trifft(w, x)))
+                .count();
+            (n, s.seite)
+        })
+        .filter(|(n, _)| n * 2 > thema.len())
+        // Of equal pages the first.
+        .max_by_key(|(n, seite)| (*n, std::cmp::Reverse(*seite)))
+        .map(|(_, seite)| seite)
+}
+
 /// The pages as the model reads them.
 pub fn als_kontext(seiten: &[SeitenText]) -> String {
     let mut t = String::new();
@@ -330,6 +397,51 @@ mod tests {
         assert!(a.iter().any(|s| s.seite == 2));
         assert!(!a.iter().any(|s| s.seite == 3));
         assert!(auswahl(&seiten, "Quantenchromodynamik").is_empty());
+    }
+
+    #[test]
+    fn only_a_page_about_the_topic_is_worth_opening() {
+        let seiten = vec![
+            seite(
+                7,
+                "Introduction and Basics: Theorie der Leitung, Elektronen",
+            ),
+            seite(8, "Beugung am Doppelspalt"),
+            seite(9, "Beugung am Gitter: Interferenz der Elektronen"),
+        ];
+        let s = |suche: &str| {
+            treffende_seite(
+                "10-Quantenmechanik/Optik Skript (Stand 9.10.).pdf",
+                &seiten,
+                suche,
+            )
+        };
+        for fremd in [
+            "Supraleitung BCS-Theorie",
+            "Supraleitung Elektronen",
+            "Was steht in meinen Skripten im Vault zur Supraleitung und BCS-Theorie?",
+            "Theorie Grundlagen Skript",
+            // The folder is not the file's name.
+            "Stand der Supraleitung in der Quantenmechanik?",
+            "",
+        ] {
+            assert_eq!(s(fremd), None, "{fremd}");
+        }
+        assert_eq!(s("Beugung"), Some(8));
+        assert_eq!(s("Was ist Beugung und Interferenz am Gitter?"), Some(9));
+        assert_eq!(s("Optik Skript Doppelspalt"), Some(8));
+    }
+
+    #[test]
+    fn filler_words_do_not_crowd_out_the_topic() {
+        let mut seiten: Vec<_> = ["steht", "meinen", "Skripten", "Vault"]
+            .iter()
+            .zip(1..)
+            .map(|(w, i)| seite(i, &format!("{w} {w} {w}")))
+            .collect();
+        seiten.extend((5..=50).map(|i| seite(i, if i % 2 == 0 { "Beugung" } else { "Linse" })));
+        let suche = "Was steht in meinen Skripten im Vault zu Beugung?";
+        assert_eq!(treffende_seite("Optik.pdf", &seiten, suche), Some(6));
     }
 
     #[test]

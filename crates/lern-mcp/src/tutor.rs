@@ -29,7 +29,7 @@ use lern_core::schreiben;
 use lern_core::skills::{self, Klasse, Skill, Werkzeug};
 use lern_core::steuerung::{self, KlickKarte};
 use lern_core::tutorsicht::{self, Lage};
-use lern_core::{frontmatter, lesen, uebersicht, Id, Vault};
+use lern_core::{frontmatter, lesen, pdftext, quelltext, uebersicht, Id, Vault};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -654,18 +654,18 @@ impl TutorKasten {
         .then(|| {
             treffer
                 .iter()
-                .find(|t| t["typ"] == "pdf" && t["seite"].is_u64() && t["fremdes_fach"].is_null())
-                .map(|t| {
-                    (
-                        t["quelle"].as_str().unwrap_or_default().to_string(),
-                        t["seite"].as_u64(),
-                    )
+                .filter(|t| t["typ"] == "pdf" && t["fremdes_fach"].is_null())
+                .find_map(|t| {
+                    let quelle = t["quelle"].as_str()?;
+                    let (_, seiten) = pdftext::lesen(self.w.vault(), quelle).ok()??;
+                    // #2770: a hit that only shares a word with the question stays in the list.
+                    let seite = quelltext::treffende_seite(quelle, &seiten, text)?;
+                    Some((quelle.to_string(), seite))
                 })
         })
         .flatten();
         if let Some((quelle, seite)) = stelle {
-            let seite = seite.and_then(|n| u32::try_from(n).ok());
-            let ziel = buehne::pdf_mit_doppelt(self.w.vault(), &quelle, seite, None);
+            let ziel = buehne::pdf_mit_doppelt(self.w.vault(), &quelle, Some(seite), None);
             // The same place already stands on the right: opening it again would only jump the
             // page back under him.
             let schon = match (&ziel, buehne::zustand_frisch(self.w.vault(), self.jetzt)) {

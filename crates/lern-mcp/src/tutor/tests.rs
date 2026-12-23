@@ -5011,6 +5011,17 @@ fn without_stage_search_does_not_open_pdf_and_stage_tools_are_refused() {
     let t = parse(&e.text);
     assert_eq!(t["fundstelle"]["rechts_geoeffnet"], true, "{t}");
     assert_eq!(buehne::befehle_nach(w.vault(), None).unwrap().len(), 1);
+    // #2770: a topic the script does not have stays a hit in the list and opens nothing.
+    let e = rufe(
+        &mut gespraech,
+        "suche",
+        json!({"text": "Supraleitung BCS Licht"}),
+    );
+    let t = parse(&e.text);
+    let mut treffer = t["treffer"].as_array().unwrap().iter();
+    assert!(treffer.any(|h| h["quelle"] == "skript.pdf"), "{t}");
+    assert!(t.get("fundstelle").is_none(), "{t}");
+    assert_eq!(buehne::befehle_nach(w.vault(), None).unwrap().len(), 1);
     let e = rufe(
         &mut gespraech,
         "zeige_pdf",
@@ -5533,6 +5544,18 @@ fn a_pdf_of_another_subject_is_never_opened_unasked() {
         parse(&e.text)
     };
     let zeige = json!({"quelle": fremd, "seite": 7});
+
+    // #2757: nor from a copy of the subject's folder deeper down.
+    let kopie = format!("Archiv/{ex3}/Kopie.pdf");
+    std::fs::create_dir_all(drive.path().join("Archiv").join(ex3)).unwrap();
+    std::fs::write(drive.path().join(&kopie), "%PDF").unwrap();
+    text(&kopie, "Kopierwort");
+    let mut k = zug("Was ist das Kopierwort?");
+    let t = parse(&rufe(&mut k, "suche", json!({"text": "Kopierwort"})).text);
+    assert_eq!(t["treffer"][0]["fremdes_fach"], ex3, "{t}");
+    assert!(t.get("fundstelle").is_none(), "{t}");
+    let e = rufe(&mut k, "zeige_pdf", json!({"quelle": kopie}));
+    assert!(e.fehler && e.text.contains(ex3), "{}", e.text);
 
     // Only the other subject has it: named, not opened.
     let mut k = zug("Was ist der Feldoperator?");
