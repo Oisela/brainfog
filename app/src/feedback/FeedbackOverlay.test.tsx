@@ -1151,5 +1151,114 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     const ohneKommentare = feedbackCss.replace(/\/\*[\s\S]*?\*\//g, "");
     expect(ohneKommentare).not.toMatch(/:has\([^)]*:has\(/);
   });
+
+  function messeSymbol(opts: { vw: number; vh?: number; html: string; hansSpalte?: number }) {
+    const win = new Window({ innerWidth: opts.vw, innerHeight: opts.vh ?? 720 });
+    const doc = win.document;
+    const style = doc.createElement("style");
+    style.textContent = `
+      :root {
+        --s2: 8px; --s3: 12px; --s4: 16px; --s8: 32px; --s12: 48px;
+        --knopf-h: 32px; --z-feedback: 200; --sheet: #fff; --rule: #ccc;
+        --ink: #000; --muted: #666; --r-xs: 4px; --r-md: 8px; --sans: sans-serif; --schatten-menue: none;
+        ${opts.hansSpalte !== undefined ? `--hans-spalte: ${opts.hansSpalte}px;` : ""}
+      }
+      ${layoutCss}
+      ${feedbackCss}
+    `;
+    doc.head.appendChild(style);
+    doc.body.innerHTML = `${opts.html}<button type="button" class="feedback-symbol" data-testid="feedback-symbol"></button>`;
+    const sym = doc.querySelector(".feedback-symbol")!;
+    const cs = win.getComputedStyle(sym);
+    const right = berechnePx(cs.right, opts.vw);
+    const bottom = berechnePx(cs.bottom, opts.vw);
+    const width = berechnePx(cs.width, opts.vw);
+    const left = opts.vw - right - width;
+    const rechteKante = opts.vw - right;
+    return { right, bottom, width, left, rechteKante };
+  }
+
+  it("shifts .feedback-symbol left of an open right-docked tutor at 1920x1080, 1280x720 and 800x720 (2790, 2793)", () => {
+    const mitDialog = (reiter: string) =>
+      `<div class="shell"><header class="kopfzeile"></header><nav class="${reiter}"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button data-testid="hans-liveblick-knopf"></button><button class="hans-senden"></button></div></div><div class="dialog-schleier"></div>`;
+
+    // 1920x1080: tutor 440px -> button sits left of tutor column with 16px gap, at bottom 16px
+    const r1920 = messeSymbol({ vw: 1920, vh: 1080, html: mitDialog("reiter-links"), hansSpalte: 440 });
+    expect(r1920.right).toBe(456);
+    expect(r1920.bottom).toBe(16);
+    expect(r1920.rechteKante).toBeLessThanOrEqual(1920 - 440 - 16);
+    expect(r1920.left).toBeGreaterThanOrEqual(16);
+
+    // 1280x720: tutor 410px -> button sits left of tutor column with 16px gap, at bottom 16px
+    const r1280 = messeSymbol({ vw: 1280, vh: 720, html: mitDialog("reiter-links"), hansSpalte: 410 });
+    expect(r1280.right).toBe(426);
+    expect(r1280.bottom).toBe(16);
+    expect(r1280.rechteKante).toBeLessThanOrEqual(1280 - 410 - 16);
+    expect(r1280.left).toBeGreaterThanOrEqual(16);
+
+    // 800x720 with rail open: tutor capped at 35vw = 280px
+    const r800 = messeSymbol({ vw: 800, vh: 720, html: mitDialog("reiter-links"), hansSpalte: 410 });
+    expect(r800.right).toBe(296);
+    expect(r800.bottom).toBe(16);
+    expect(r800.rechteKante).toBeLessThanOrEqual(800 - 280 - 16);
+    expect(r800.left).toBeGreaterThanOrEqual(16);
+
+    // 800x720 with rail closed: tutor capped at 38vw = 304px
+    const r800Zu = messeSymbol({ vw: 800, vh: 720, html: mitDialog("reiter-links reiter-zu"), hansSpalte: 410 });
+    expect(r800Zu.right).toBe(320);
+    expect(r800Zu.bottom).toBe(16);
+    expect(r800Zu.rechteKante).toBeLessThanOrEqual(800 - 304 - 16);
+    expect(r800Zu.left).toBeGreaterThanOrEqual(16);
+
+    // With lesson player (.spieler) and right-docked tutor: keeps player clearance vertically
+    const mitSpieler =
+      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"><div class="spieler"></div></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div>';
+    const rSpieler = messeSymbol({ vw: 1280, vh: 720, html: mitSpieler, hansSpalte: 410 });
+    expect(rSpieler.right).toBe(426);
+    expect(rSpieler.bottom).toBe(64);
+  });
+
+  it("handles narrow viewports (<760px) and wide dragged tutor columns for .feedback-symbol without clipping (2793)", () => {
+    // <760px without .reiter-links: tutor falls back to bottom bar (--feedback-tutor-breite: 0px) -> right stays 16px, bottom lifts to 208px above bar
+    const ohneReiterSchmal =
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div>';
+    const m700 = messeSymbol({ vw: 700, html: ohneReiterSchmal, hansSpalte: 280 });
+    expect(m700.right).toBe(16);
+    expect(m700.bottom).toBe(208);
+
+    // <760px WITH .reiter-links: tutor stays side column (35vw = 168px at 480px) -> shifts left cleanly
+    const mitReiterSchmal =
+      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div>';
+    const m480 = messeSymbol({ vw: 480, html: mitReiterSchmal, hansSpalte: 280 });
+    expect(m480.right).toBe(184);
+    expect(m480.bottom).toBe(16);
+    expect(m480.left).toBeGreaterThanOrEqual(16);
+
+    // Wide dragged tutor (614px at 1024px): stays left of tutor without clipping
+    const m1024 = messeSymbol({ vw: 1024, html: mitReiterSchmal, hansSpalte: 614 });
+    expect(m1024.rechteKante).toBeLessThanOrEqual(1024 - 614 - 16);
+    expect(m1024.left).toBeGreaterThanOrEqual(16);
+  });
+
+  it("keeps .feedback-symbol at default right edge for focus mode, day view, left-docked, collapsed, or bottom-bar tutor (2793)", () => {
+    const ausnahmen = [
+      '<div class="shell"><main class="hauptbereich"></main></div>',
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-spalte-zu"><button class="hans-senden"></button></div></div>',
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-links"><button class="hans-senden"></button></div></div>',
+      '<div class="shell fokus"><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div>',
+      '<div class="shell"><main class="hauptbereich"><div class="tag-seite"></div></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div>',
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten"><button class="hans-senden"></button></div></div>',
+    ];
+    for (const html of ausnahmen) {
+      const m = messeSymbol({ vw: 1280, html, hansSpalte: 410 });
+      expect(m.right).toBe(16);
+    }
+
+    // Plain bottom bar keeps vertical lift above .hans-senden
+    const untenLeiste =
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten"><button class="hans-senden"></button></div></div>';
+    expect(messeSymbol({ vw: 1280, html: untenLeiste }).bottom).toBe(208);
+  });
 });
+
 
