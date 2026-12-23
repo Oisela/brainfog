@@ -1,4 +1,51 @@
 {
+  "0.8.64": [
+    {
+      "id": "matrix-whiteboard-schreibblatt-0864",
+      "titel": "Einheitliches Matrix-Whiteboard (WF1/WF2) & A4-Schreibblatt",
+      "kurz": "Produktiv-Kacheln, direktes A4-Blatt & 5-Schritt-Cortex-Steckbrief.",
+      "satz": "Das gemeinsame Matrix-Whiteboard bringt produktive Kacheln (Abfrage, Feynman 2×2, Kurz-Check, 3D-Reset, max-width 1160 px) und öffnet das A4-Schreibblatt direkt im Lösungsblatt samt „Korrigieren“-Knopf; dazu vereint der 5-Schritt-Steckbrief-Assistent alle Cortex-Einstiege mit KaTeX-Notationstabelle.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Whiteboard oder Lösungsblatt und probiere die Abfrage-Kacheln oder den Knopf „Korrigieren“ auf dem A4-Schreibblatt.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "probepruefung-begleitboard-0864",
+      "titel": "Probeprüfung (WF3) & PDF-/Paper-Begleit-Board (WF4)",
+      "kurz": "Timer mit harter Tutor-Stummschaltung & „Frag zu dieser Stelle“.",
+      "satz": "Starte schriftliche und mündliche Probeprüfungen mit zentralem Startdialog, Prüfungs-Timer (auch „Zeit: AUS“), Auto-Abgabe und harter Tutor-Stummschaltung; für PDFs, Paper und Markdown legt die App ein idempotentes Begleit-Board mit „Frag zu dieser Stelle“ und Ordner-basierter Datei-Auswahl an.",
+      "ziel": "tutor",
+      "probier": "Starte eine Probeprüfung aus Cortex oder Prüfungen, oder markiere eine Stelle in einer PDF und wähle „Frag zu dieser Stelle“.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "pruefkern-feedback-ui-0864",
+      "titel": "Deterministischer Rechen-Prüfkern & 2-Wege-Feedback-UI",
+      "kurz": "SI-Einheiten, Dezimalkomma & Feedback-Threads mit harter Sandbox.",
+      "satz": "Der Prüfkern rechnet SI-Einheitenäquivalenzen und deutsches Dezimalkomma deterministisch um und meldet Dimensionsfehler präzise; unter Einstellungen › Dateien & Daten schaltest du bei Bedarf die 2-Wege-Feedback-Threads mit Anti-Nerv-Badge und streng isolierter A/B/C-Vorschau-Sandbox ein.",
+      "ziel": "einstellungen/dateien",
+      "probier": "Rechne eine Schrittaufgabe mit SI-Einheiten und Dezimalkomma oder aktiviere bei Bedarf den Entwickler-Schalter in Einstellungen › Dateien & Daten.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "ui-explorer-heute-timer-fixes-0864",
+      "titel": "Behoben: 7 UI-, Explorer-, Heute- & Timer-Verbesserungen",
+      "satz": "Markdown-Kopfzeile mit klarem Hover, breiteres Umbenennen-Feld, Tutor-Klappen samt offener Tafel, klappbare Gruppen und Filter im Plan-Wizard, Heute-Knöpfe neben der KW-Wahl, klickbarer Vorbereitungs-Chip und ein neu gegliedertes Timer-Popover.",
+      "ziel": "heute",
+      "probier": "Öffne Heute und teste die Knöpfe neben der KW-Wahl sowie das neu gegliederte Timer-Popover.",
+      "art": "bug"
+    },
+    {
+      "id": "tutor-loesungsblatt-fixes-0864",
+      "titel": "Behoben: Original-Aufgabentext, Fach-PDF-Filter & keine Doppel-Vorbereitung",
+      "satz": "Lösungsblatt-Kacheln übernehmen den wörtlichen Original-Aufgabentext, PDF-Suche und Öffnen bleiben im aktiven Fach, und bereits vorbereitete Blätter oder Lektionen startet der Tutor nicht noch einmal.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.63": [
     {
       "id": "latex-arbeitsplatz-0863",
