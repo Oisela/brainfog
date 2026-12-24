@@ -52,6 +52,11 @@ describe("vorschlaege", () => {
     expect(vorschlaege(ZIELE, "uberg", "x").map((z) => z.id)).toEqual(["E"]);
     expect(vorschlaege(ZIELE, "", "x", 2)).toHaveLength(2);
   });
+
+  it("finds and ranks an umlaut written out as two letters", () => {
+    const ziele = [ziel("A", "notiz", "Vorübung"), ziel("B", "notiz", "Blatt Übung"), ziel("C", "notiz", "Übung 1")];
+    expect(vorschlaege(ziele, "uebung", "x").map((z) => z.id)).toEqual(["C", "B", "A"]);
+  });
 });
 
 describe("verweisText", () => {

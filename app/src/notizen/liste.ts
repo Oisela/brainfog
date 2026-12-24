@@ -1,6 +1,6 @@
 import type { FachZeile, NotizZeile, ThemaZeile } from "../api";
 import { themaNummer } from "../ansichten/faecher-darstellung";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 
 export interface ThemaGruppe {
   /** `null` for notes of the subject without a topic. */
@@ -93,7 +93,7 @@ export function passt(n: NotizZeile, suche: string): boolean {
   const woerter = normalisiere(suche).split(/\s+/).filter(Boolean);
   if (woerter.length === 0) return true;
   const inhalt = normalisiere(`${n.titel}\n${n.text}`);
-  return woerter.every((w) => inhalt.includes(w));
+  return woerter.every((w) => enthaelt(inhalt, w));
 }
 
 /**

@@ -5,7 +5,7 @@ import type { ChronikZiel } from "../../../typen/ChronikZiel";
 import { gehirnChronik } from "../api";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { ansichtCache } from "../layout/ansichtCache";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { VaultContext } from "../vault";
 import { chronikSatz, nachTagen, tagTitel, tagVonZeit, uhrzeit } from "./chronik-text";
 
@@ -52,7 +52,7 @@ function passtZurSuche(e: ChronikEintrag, q: string, jetzt: Date): boolean {
     e.aktion ?? "",
     zielText(e.ziel),
     tagTitel(tagVonZeit(e.t), jetzt),
-  ].some((feld) => normalisiere(feld).includes(q));
+  ].some((feld) => enthaelt(normalisiere(feld), q));
 }
 
 function Zeile({ e, onZiel }: { e: ChronikEintrag; onZiel: (z: ChronikZiel) => void }) {

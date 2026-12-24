@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Denkfeld } from "../lernen/Denkfeld";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { Markdown } from "../markdown/Markdown";
 import { useVault } from "../vault";
 import { tauriEingangApi, type EingangApi, type EingangStand, type KnotenVorschlag } from "./api";
@@ -52,7 +52,7 @@ function passtZurSuche(k: KnotenVorschlag, q: string): boolean {
     artLabel(artSchluessel(k)),
     ...k.themen.map((t) => t.titel),
     ...k.aliase,
-  ].some((feld) => normalisiere(feld ?? "").includes(q));
+  ].some((feld) => enthaelt(normalisiere(feld ?? ""), q));
 }
 
 function Zusatz({ titel, eintraege }: { titel: string; eintraege: string[] }) {

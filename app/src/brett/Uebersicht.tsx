@@ -11,7 +11,7 @@ import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
 import { explorerApi } from "../explorer/api";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { BrettKopf } from "../../../typen/BrettKopf";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -130,9 +130,9 @@ const ALLE = "__alle__";
 
 function passtZurSuche(w: Whiteboard, q: string): boolean {
   return (
-    normalisiere(w.titel).includes(q) ||
-    normalisiere(w.cortex || "Ohne Cortex").includes(q) ||
-    normalisiere(datum(w.zuletzt)).includes(q)
+    enthaelt(normalisiere(w.titel), q) ||
+    enthaelt(normalisiere(w.cortex || "Ohne Cortex"), q) ||
+    enthaelt(normalisiere(datum(w.zuletzt)), q)
   );
 }
 

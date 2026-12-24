@@ -3,7 +3,7 @@ import { abschnittAbhaken, abschnittOeffnen, type LeseAbschnitt, type Leseplan }
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Hilfe } from "../design/Hilfe";
 import { SymbolBild } from "../design/SymbolBild";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { Formeltext } from "../markdown/Formeltext";
 import { artSymbol, seitenText, standText } from "./leseplan-darstellung";
 import "./blatt.css";
@@ -12,9 +12,9 @@ import "./leseplan.css";
 type LeseplanFilter = "alle" | "offen" | "gelesen" | "pflicht";
 
 function passtZurSuche(a: LeseAbschnitt, q: string): boolean {
-  if (normalisiere(a.titel).includes(q)) return true;
-  if (a.quelle && normalisiere(a.quelle).includes(q)) return true;
-  return a.themen.some((t) => normalisiere(t.titel).includes(q));
+  if (enthaelt(normalisiere(a.titel), q)) return true;
+  if (a.quelle && enthaelt(normalisiere(a.quelle), q)) return true;
+  return a.themen.some((t) => enthaelt(normalisiere(t.titel), q));
 }
 
 function passtZumFilter(a: LeseAbschnitt, filter: LeseplanFilter): boolean {

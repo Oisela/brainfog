@@ -109,6 +109,25 @@ export function normalisiere(text: string): string {
 }
 
 /**
+ * "ae", "oe", "ue" as the bare vowel, which is what `normalisiere` leaves of an umlaut. A "ue" after
+ * a, e or q is hardly ever one ("neue", "blaue", "Quelle"), except before b ("geuebt", "Waermeuebergang").
+ * No lookbehind: WebKit before 16.4 cannot parse it and would fail to load the whole file.
+ */
+export function falte(text: string): string {
+  return text.replace(/[aou]e/g, (paar, i: number) =>
+    paar === "ue" && i > 0 && "aeq".includes(text[i - 1]) && text[i + 2] !== "b" ? paar : paar[0],
+  );
+}
+
+/**
+ * Whether a search text occurs, both already through `normalisiere`: "Übung" is found with "uebung"
+ * too. The plain comparison comes first, folding alone would lose "ell" in "aktuell".
+ */
+export function enthaelt(text: string, suche: string): boolean {
+  return text.includes(suche) || falte(text).includes(falte(suche));
+}
+
+/**
  * Whether a topic title only repeats the lesson title ("Tight Binding 1D-Kette" next to
  * "Tight Binding: 1D-Kette"): every word of it already stands in the lesson title.
  */
@@ -126,7 +145,7 @@ export function passt(e: Eintrag, kapitel: KapitelGruppe, suche: string): boolea
   const woerter = normalisiere(suche).split(/\s+/).filter(Boolean);
   if (woerter.length === 0) return true;
   const heu = normalisiere([e.lektion.titel, e.thema?.titel ?? "", e.nummer, kapitel.titel].join(" "));
-  return woerter.every((w) => heu.includes(w));
+  return woerter.every((w) => enthaelt(heu, w));
 }
 
 /** The groups with only the matching entries; empty chapters and subjects disappear. */

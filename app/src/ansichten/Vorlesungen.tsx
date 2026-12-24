@@ -14,7 +14,7 @@ import type { VorlesungAnsicht } from "../../../typen/VorlesungAnsicht";
 import type { VorlesungTreffer } from "../../../typen/VorlesungTreffer";
 import type { VorlesungZeile } from "../../../typen/VorlesungZeile";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import {
   minute,
@@ -108,7 +108,7 @@ export function Vorlesungen({
   const woerter = normalisiere(suche).split(/\s+/).filter(Boolean);
   const gefunden = liste.filter((z) => {
     const titel = normalisiere(z.titel);
-    return woerter.every((w) => titel.includes(w));
+    return woerter.every((w) => enthaelt(titel, w));
   });
   const treffer = gefunden.filter(FILTER[filter].passt);
 

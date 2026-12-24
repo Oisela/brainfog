@@ -1,5 +1,5 @@
 import type { FachZeile, NotizListe, NotizZeile } from "../api";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { uniZuerst } from "./liste";
 
 const WURZEL = "notizen/";
@@ -181,16 +181,16 @@ function dateinameVon(pfad: string): string {
 /** Match against note title or filename (`suchText` already trimmed and through `normalisiere`). */
 export function notizPasst(n: Pick<NotizZeile, "titel" | "pfad">, suchText: string): boolean {
   return (
-    normalisiere(n.titel || "Ohne Titel").includes(suchText) ||
-    normalisiere(dateinameVon(n.pfad)).includes(suchText)
+    enthaelt(normalisiere(n.titel || "Ohne Titel"), suchText) ||
+    enthaelt(normalisiere(dateinameVon(n.pfad)), suchText)
   );
 }
 
 function ordnerPasst(o: BaumOrdner, suchText: string): boolean {
   if (!o.pfad) return false;
   return (
-    normalisiere(o.titel).includes(suchText) ||
-    (!o.virtuell && normalisiere(dateinameVon(o.pfad)).includes(suchText))
+    enthaelt(normalisiere(o.titel), suchText) ||
+    (!o.virtuell && enthaelt(normalisiere(dateinameVon(o.pfad)), suchText))
   );
 }
 

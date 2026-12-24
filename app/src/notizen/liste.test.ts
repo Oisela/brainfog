@@ -85,7 +85,7 @@ describe("passt", () => {
   it("searches title and text, case and umlauts aside", () => {
     expect(passt(n, "brillouin")).toBe(true);
     expect(passt(n, "bander")).toBe(true);
-    expect(passt(n, "groesse")).toBe(false);
+    expect(passt(n, "groesse")).toBe(true);
     expect(passt(n, "grosse")).toBe(true);
   });
 

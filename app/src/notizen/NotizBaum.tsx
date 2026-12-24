@@ -2,7 +2,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, ty
 import type { FachZeile, NotizZeile } from "../api";
 import { SymbolBild } from "../design/SymbolBild";
 import { lies, schreib } from "../einstellungen/speicher";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { VaultContext } from "../vault";
 import { ebene, filtereBaum, MAX_EBENEN, notizenIm, notizPasst, ordnerVon, ziele, type BaumOrdner } from "./baum";
 import { uniZuerst } from "./liste";
@@ -40,7 +40,7 @@ export function umgeschaltet(zu: ReadonlySet<string>, pfad: string): Set<string>
 export function sammleTrefferOrdner(wurzel: BaumOrdner, suchText: string): ReadonlySet<string> {
   const treffer = new Set<string>();
   const besuche = (o: BaumOrdner): boolean => {
-    let passt = normalisiere(o.titel).includes(suchText);
+    let passt = enthaelt(normalisiere(o.titel), suchText);
     if (!passt) {
       for (const n of o.notizen) {
         if (notizPasst(n, suchText)) {

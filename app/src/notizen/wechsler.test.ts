@@ -22,6 +22,14 @@ describe("rang", () => {
     expect(rang("Bloch-Theorem", "Tehorem")).toBeGreaterThan(3);
   });
 
+  it("ranks an umlaut written out as two letters like the umlaut", () => {
+    expect(rang("Übung 3", "uebung")).toBe(0);
+    expect(rang("Blatt Übung", "ueb")).toBe(1);
+    expect(rang("Vorübung", "uebung")).toBe(2);
+    expect(rang("Übung zur Größe", "groesse uebung")).toBe(3);
+    expect(rang("Aktuell", "ell")).toBe(2);
+  });
+
   it("does not match what only shares a few letters", () => {
     expect(rang("Bloch-Theorem", "Kalorimetrie")).toBeNull();
     expect(rang("Bloch", "xy")).toBeNull();

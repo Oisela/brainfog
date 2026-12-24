@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ThemaKern } from "../ansichten/faecher-darstellung";
-import { filtere, gliedere, passt, sagtNichtsNeues, sortiere, type FachKern } from "./liste";
+import { enthaelt, filtere, gliedere, normalisiere, passt, sagtNichtsNeues, sortiere, type FachKern } from "./liste";
 import type { LektionKurz } from "./typen";
 
 function thema(id: string, titel: string, kapitel: number | null, nr: string | null, kapitel_titel: string | null = null): ThemaKern {
@@ -152,6 +152,62 @@ describe("sortiere", () => {
     expect(ort(gruppen.slice(0, 1), "L-KETTE")).toBe("2.1 Einatomige Kette");
     expect(ort(gruppen.slice(0, 1), "L-LOS")).toBe("");
     expect(JSON.stringify(gruppen)).toBe(vorher);
+  });
+});
+
+describe("enthaelt", () => {
+  const findet = (text: string, suche: string) => enthaelt(normalisiere(text), normalisiere(suche));
+
+  it.each([
+    ["Übung", "uebung"],
+    ["Lösung", "loesung"],
+    ["Wärme", "waerme"],
+    ["Wärme", "warme"],
+    ["Größe", "groesse"],
+    ["Häuser", "haeuser"],
+    ["Säue", "saeue"],
+    // Written out in the text, typed as an umlaut or without the dots.
+    ["blatt-uebung.pdf", "Übung"],
+    ["blatt-uebung.pdf", "ubung"],
+    ["Aktuelle Übung", "aktuelle uebung"],
+  ])("finds %s with %s", (text, suche) => {
+    expect(findet(text, suche)).toBe(true);
+  });
+
+  it.each([
+    ["Geübt", "geuebt"],
+    ["Theorieübung", "theorieuebung"],
+    ["Wärmeübertragung", "waermeuebertragung"],
+    ["Extraübung", "extrauebung"],
+    ["Geändert", "geaendert"],
+    ["Geöffnet", "geoeffnet"],
+    ["Frequenzübergang", "frequenzuebergang"],
+  ])("finds an umlaut after another vowel: %s with %s", (text, suche) => {
+    expect(findet(text, suche)).toBe(true);
+  });
+
+  it.each([
+    ["Aktuell", "ell"],
+    ["Koeffizient", "effizient"],
+    ["Frequenz", "enz"],
+    ["Quelle", "elle"],
+    ["Neue Bauelemente", "elemente"],
+    ["Poet", "et"],
+    ["Vakuumenergie", "energie"],
+  ])("still finds %s with %s", (text, suche) => {
+    expect(findet(text, suche)).toBe(true);
+  });
+
+  it("keeps finding while the word is being typed", () => {
+    for (const [text, ganz] of [["Übung", "uebung"], ["Größe", "groesse"], ["Aktuelle Quelle", "aktuelle quelle"]]) {
+      for (let n = 1; n <= ganz.length; n++) expect(findet(text, ganz.slice(0, n)), ganz.slice(0, n)).toBe(true);
+    }
+  });
+
+  it("does not take every ue for an umlaut", () => {
+    expect(findet("Neutron", "neue")).toBe(false);
+    expect(findet("Baustein", "baue")).toBe(false);
+    expect(findet("Übung", "loesung")).toBe(false);
   });
 });
 

@@ -1,5 +1,5 @@
 import type { VerweisZiel } from "../api";
-import { normalisiere } from "../lernen/liste";
+import { falte, normalisiere } from "../lernen/liste";
 import { linkZiel } from "../markdown/link-ziel";
 
 const ART_WORT: Record<string, string> = {
@@ -23,12 +23,17 @@ export function offenerVerweis(vor: string): number | null {
   return /[\]|\n]/.test(vor.slice(anfang + 2)) ? null : anfang + 2;
 }
 
-/** 0 for the start of the title, 1 for the start of a word, 2 anywhere; `null` for no match. */
-function rang(titel: string, suche: string): number | null {
-  const i = titel.indexOf(suche);
-  if (i < 0) return null;
-  if (i === 0) return 0;
-  return /[\s\-(/]/.test(titel[i - 1]) ? 1 : 2;
+/**
+ * 0 for the start of the title, 1 for the start of a word, 2 anywhere; `null` for no match. Both
+ * already through `normalisiere`; "ue" for "ü" counts as in `enthaelt`.
+ */
+export function stellenRang(titel: string, suche: string): number | null {
+  for (const [t, s] of [[titel, suche], [falte(titel), falte(suche)]]) {
+    const i = t.indexOf(s);
+    if (i === 0) return 0;
+    if (i > 0) return /[\s\-(/]/.test(t[i - 1]) ? 1 : 2;
+  }
+  return null;
 }
 
 /** The targets for what was typed after `[[`, best first; the note itself is left out. */
@@ -43,7 +48,7 @@ export function vorschlaege(
   for (const ziel of ziele) {
     // A link to a topic still opens, it is just not suggested.
     if (ziel.id === eigeneId || ziel.art === "thema") continue;
-    const r = rang(normalisiere(ziel.titel), gesucht);
+    const r = stellenRang(normalisiere(ziel.titel), gesucht);
     if (r !== null) treffer.push({ ziel, rang: r });
   }
   // Sort keeps the order of the core (by title) within one rank.
