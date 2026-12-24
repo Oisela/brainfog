@@ -140,7 +140,7 @@ fn the_search_needs_no_umlauts_and_no_sharp_s() {
 
 #[test]
 fn the_excerpt_starts_at_the_hit_even_after_letters_that_change_their_length() {
-    for davor in ["ß", "İ", "ä", "a\u{308}", "ẞ", "😀"] {
+    for davor in ["ß", "İ", "ä", "a\u{308}", "ẞ", "😀", "ae", "oe", "ue"] {
         let text = format!(
             "{}{}Wärme{}",
             davor.repeat(200),
@@ -148,7 +148,59 @@ fn the_excerpt_starts_at_the_hit_even_after_letters_that_change_their_length() {
             "y".repeat(200)
         );
         let soll = format!("{}Wärme{}", "x".repeat(30), "y".repeat(85));
-        assert_eq!(auszuege(&[&text], "warme"), [soll], "{davor}");
+        assert_eq!(
+            auszuege(&[&text], "warme"),
+            [soll.as_str()],
+            "warme after {davor}"
+        );
+        assert_eq!(
+            auszuege(&[&text], "waerme"),
+            [soll.as_str()],
+            "waerme after {davor}"
+        );
+    }
+    let text = format!(
+        "{}{}Größe{}",
+        "ß".repeat(200),
+        "x".repeat(30),
+        "y".repeat(200)
+    );
+    let soll = format!("{}Größe{}", "x".repeat(30), "y".repeat(85));
+    assert_eq!(auszuege(&[&text], "groesse"), [soll.as_str()]);
+}
+
+#[test]
+fn the_search_folds_umlaut_digraphs_without_losing_plain_matches() {
+    let texte = [
+        "Die Wärme",
+        "Zur Übung",
+        "Eine Größe",
+        "Die Wa\u{308}rme",
+        "Der Wärmeübergang",
+        "Der Waermeuebergang",
+        "Aktuell in der Quelle",
+        "Neue Beispiele",
+        "Neutron",
+        "Baustein",
+        "blatt-uebung",
+    ];
+    for (gesucht, gefunden) in [
+        ("warme", vec![texte[0], texte[3], texte[4], texte[5]]),
+        ("waerme", vec![texte[0], texte[3], texte[4], texte[5]]),
+        ("ubung", vec![texte[1], texte[10]]),
+        ("uebung", vec![texte[1], texte[10]]),
+        ("Übung", vec![texte[1], texte[10]]),
+        ("grosse", vec![texte[2]]),
+        ("groesse", vec![texte[2]]),
+        ("waermeuebergang", vec![texte[4], texte[5]]),
+        ("wärmeübergang", vec![texte[4], texte[5]]),
+        ("ell", vec![texte[6]]),
+        ("quelle", vec![texte[6]]),
+        ("elle", vec![texte[6]]),
+        ("neue", vec![texte[7]]),
+        ("baue", vec![]),
+    ] {
+        assert_eq!(auszuege(&texte, gesucht), gefunden, "{gesucht}");
     }
 }
 

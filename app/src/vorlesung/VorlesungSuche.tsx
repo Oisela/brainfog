@@ -1,11 +1,61 @@
 import type { ReactNode } from "react";
-import { normalisiere } from "../lernen/liste";
+import { falte, normalisiere } from "../lernen/liste";
 import "./vorlesung.css";
 
 export interface SuchAbschnitt {
   titel: string;
   marker: readonly { text: string }[];
   stuecke: readonly { text: string }[];
+}
+
+/** Same rule as `falte()` in `../lernen/liste`, while keeping original UTF-16 [start, end) spans. */
+function falteMitSpans(
+  heu: string,
+  starts: number[],
+  enden: number[],
+): { text: string; starts: number[]; enden: number[] } {
+  let text = "";
+  const fStarts: number[] = [];
+  const fEnden: number[] = [];
+  for (let i = 0; i < heu.length; ) {
+    const c = heu[i];
+    const istDigraph =
+      (c === "a" || c === "o" || c === "u") &&
+      heu[i + 1] === "e" &&
+      !(c === "u" && i > 0 && "aeq".includes(heu[i - 1]) && heu[i + 2] !== "b");
+    text += c;
+    fStarts.push(starts[i]);
+    if (istDigraph) {
+      fEnden.push(enden[i + 1]);
+      i += 2;
+    } else {
+      fEnden.push(enden[i]);
+      i += 1;
+    }
+  }
+  return { text, starts: fStarts, enden: fEnden };
+}
+
+function sucheSpans(
+  heu: string,
+  starts: number[],
+  enden: number[],
+  nadel: string,
+): [number, number][] {
+  const treffer: [number, number][] = [];
+  let pos = 0;
+  while (pos <= heu.length - nadel.length) {
+    const fund = heu.indexOf(nadel, pos);
+    if (fund === -1) break;
+    const fundEnde = fund + nadel.length;
+    const origStart = starts[fund];
+    const origEnde = enden[fundEnde - 1];
+    treffer.push([origStart, origEnde]);
+    // Skip remaining expanded chars (e.g. second "s" of "ß") so original spans never overlap.
+    pos = fundEnde;
+    while (pos < starts.length && starts[pos] < origEnde) pos += 1;
+  }
+  return treffer;
 }
 
 /** Finds non-overlapping match spans as UTF-16 [start, end) offsets in the original text. */
@@ -31,18 +81,22 @@ function findeTreffer(text: string, suchbegriff: string): [number, number][] {
     }
     i += len;
   }
+  const exakt = sucheSpans(heu, starts, enden, nadel);
+  const fNadel = falte(nadel);
+  const gefaltet = falteMitSpans(heu, starts, enden);
+  if (gefaltet.text === heu && fNadel === nadel) return exakt;
+  const fTreffer = sucheSpans(gefaltet.text, gefaltet.starts, gefaltet.enden, fNadel);
+  if (fTreffer.length === 0) return exakt;
+  if (exakt.length === 0) return fTreffer;
+  // Prefer shorter (exact) span on equal start; skip any overlap.
+  const kombiniert = [...exakt, ...fTreffer].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const treffer: [number, number][] = [];
-  let pos = 0;
-  while (pos <= heu.length - nadel.length) {
-    const fund = heu.indexOf(nadel, pos);
-    if (fund === -1) break;
-    const fundEnde = fund + nadel.length;
-    const origStart = starts[fund];
-    const origEnde = enden[fundEnde - 1];
-    treffer.push([origStart, origEnde]);
-    // Skip remaining expanded chars (e.g. second "s" of "ß") so original spans never overlap.
-    pos = fundEnde;
-    while (pos < starts.length && starts[pos] < origEnde) pos += 1;
+  let letztesEnde = 0;
+  for (const span of kombiniert) {
+    if (span[0] >= letztesEnde) {
+      treffer.push(span);
+      letztesEnde = span[1];
+    }
   }
   return treffer;
 }

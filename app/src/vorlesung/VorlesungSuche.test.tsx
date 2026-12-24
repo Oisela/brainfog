@@ -106,6 +106,70 @@ describe("VorlesungSuche Helfer", () => {
     await pruefeMarkierung("ß", "s", ["ß"]);
     await pruefeMarkierung("Größe", "ss", ["ß"]);
   });
+
+  it("matches ae/oe/ue digraphs without losing plain matches like ell/aktuell or quelle", async () => {
+    expect(zaehleTreffer("Größe und große Maße", "groesse")).toBe(2);
+    expect(zaehleTreffer("Wärmelehre und Wärme", "waerme")).toBe(2);
+    expect(zaehleTreffer("Übung und Übungen", "uebung")).toBe(2);
+    expect(zaehleTreffer("blatt-uebung", "Übung")).toBe(1);
+    expect(zaehleTreffer("blatt-uebung", "ubung")).toBe(1);
+    expect(zaehleTreffer("Wärmeübergang", "waermeuebergang")).toBe(1);
+    expect(zaehleTreffer("Waermeuebergang", "wärmeübergang")).toBe(1);
+    expect(zaehleTreffer("Waermeuebergang", "waermeuebergang")).toBe(1);
+    expect(zaehleTreffer("Waerme und Wärme", "warme")).toBe(2);
+    expect(zaehleTreffer("Übung und uebung", "uebung")).toBe(2);
+    expect(zaehleTreffer("Aktuell", "ell")).toBe(1);
+    expect(zaehleTreffer("Quelle", "quelle")).toBe(1);
+    expect(zaehleTreffer("Quelle", "elle")).toBe(1);
+    expect(zaehleTreffer("neue Quelle", "neue")).toBe(1);
+    expect(zaehleTreffer("Neutron", "neue")).toBe(0);
+    expect(zaehleTreffer("Baustein", "baue")).toBe(0);
+    expect(zaehleTreffer("Größe", "groe")).toBe(1);
+    expect(
+      zaehleVorlesungTreffer(
+        [
+          {
+            titel: "Wärmeübergang",
+            marker: [{ text: "Größe prüfen" }],
+            stuecke: [{ text: "Übung zur Wärme" }],
+          },
+        ],
+        "waermeuebergang",
+      ),
+    ).toBe(1);
+
+    const pruefeMarkierung = async (text: string, suche: string, erwartet: string[]) => {
+      const el = document.createElement("div");
+      document.body.appendChild(el);
+      const root = createRoot(el);
+      const { inhalt, anzahl } = markiereText(text, suche, 0, 0);
+      expect(anzahl).toBe(erwartet.length);
+      expect(zaehleTreffer(text, suche)).toBe(anzahl);
+      await act(async () => root.render(<p>{inhalt}</p>));
+      const marks = [...el.querySelectorAll("mark")];
+      expect(marks.map((m) => m.textContent)).toEqual(erwartet);
+      expect(el.textContent).toBe(text);
+      await act(async () => root.unmount());
+      el.remove();
+    };
+
+    await pruefeMarkierung("Größe und große Größe", "groesse", ["Größe", "große", "Größe"]);
+    await pruefeMarkierung("Maß, Wärme und Übung: Wärme", "waerme", ["Wärme", "Wärme"]);
+    await pruefeMarkierung("Übung und uebung", "uebung", ["Übung", "uebung"]);
+    await pruefeMarkierung("Der Wärmeübergang zählt", "waermeuebergang", ["Wärmeübergang"]);
+    await pruefeMarkierung("Der Waermeuebergang zählt", "wärmeübergang", ["Waermeuebergang"]);
+    await pruefeMarkierung("Waermeuebergang", "üb", ["ueb"]);
+    await pruefeMarkierung("Wärmeübergang", "ue", ["ü"]);
+    await pruefeMarkierung("Aktuell in der Quelle", "ell", ["ell", "ell"]);
+    await pruefeMarkierung("Die Quelle ist aktuell", "quelle", ["Quelle"]);
+    await pruefeMarkierung("ßßß Größe und Wärme", "groesse", ["Größe"]);
+    await pruefeMarkierung("ßßß Größe und Wärme", "waerme", ["Wärme"]);
+    await pruefeMarkierung("Maße und Größe", "oess", ["öß"]);
+    await pruefeMarkierung("Die Wa\u0308rme bleibt", "waerme", ["Wa\u0308rme"]);
+    await pruefeMarkierung("😀 Wärme und Größe", "waerme", ["Wärme"]);
+    await pruefeMarkierung("uebung", "u", ["u", "u"]);
+    await pruefeMarkierung("uebung", "üb", ["ueb"]);
+  });
 });
 
 describe("VorlesungSuche Komponente", () => {
