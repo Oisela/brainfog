@@ -3,67 +3,6 @@
   display: grid;
   gap: var(--s3);
 }
-.vorlesungen-filter {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2) var(--s3);
-}
-.vorlesungen-filter .auswahl > button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s1);
-}
-.vorlesungen-filter-zahl {
-  font-variant-numeric: tabular-nums;
-}
-.vorlesungen-suche-feld {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1 1 200px;
-  max-width: 320px;
-  min-width: 0;
-}
-.vorlesungen-suche {
-  width: 100%;
-  min-width: 0;
-  padding: var(--s1) var(--s8) var(--s1) var(--s2);
-}
-.vorlesungen-suche::-webkit-search-cancel-button {
-  display: none;
-}
-.vorlesungen-suche-leeren {
-  position: absolute;
-  right: var(--s1);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-xs);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--t-m);
-  line-height: 1;
-}
-.vorlesungen-suche-leeren:hover {
-  background: var(--faint);
-  color: var(--ink);
-}
-.vorlesungen-leer {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--s2);
-  color: var(--muted);
-}
-.vorlesungen-leer p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
 .vorlesungen-liste {
   margin: 0;
   padding: 0;
