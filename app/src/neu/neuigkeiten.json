@@ -3,10 +3,10 @@
     {
       "id": "suche-escape-ime-0873",
       "titel": "Escape in Suchfeldern & sicherer IME-Schutz",
-      "kurz": "Erst das Suchfeld leeren, nie Dialog oder Eingabe abbrechen.",
-      "satz": "In allen Suchfeldern der App (einschließlich Dialogen, Tutor-Navigation, Lernen, Einstellungen, Cortex-Kacheln, Explorer und PDF-Ordnern) leert Escape jetzt zuerst das aktive Suchfeld, ohne den umgebenden Dialog oder Modus zu schließen, und lässt laufende IME-Kompositionen unberührt.",
+      "kurz": "Erst die Suche leeren; IME-Schutz in sieben Suchfeldern.",
+      "satz": "In den geänderten Suchfeldern (Dialoge, Tutor-Navigation, Lektionsliste, Notizübersicht, Vorlesungssuche, Einstellungen, Cortex-Kacheln, Explorer und PDF-Ordner) leert Escape zuerst die Suche, ohne den Dialog oder Modus zu schließen, und schützt in den sieben zuletzt genannten Feldern zusätzlich laufende IME-Kompositionen.",
       "ziel": "notizen",
-      "probier": "Tippe einen Suchbegriff im Notizbaum oder im Tutor-Verlauf ein und drücke einmal Escape.",
+      "probier": "Suche in der Notizübersicht oder in den Einstellungen und drücke Escape — bei normaler Eingabe wird erst das Feld geleert, während einer IME-Komposition bleibt der Text stehen.",
       "art": "feature",
       "grafik": "allgemein"
     },
@@ -16,7 +16,7 @@
       "kurz": "Enter und Escape stören laufende Kompositionen nicht mehr.",
       "satz": "Dialoge, der Karteneditor, Inline-Umbenennungen, Themennotizen und das Tutor-Eingabefeld respektieren jetzt laufende IME-Kompositionen bei Enter, Tastenkürzeln und Escape, sodass nichts vorzeitig gespeichert, verworfen oder geschlossen wird.",
       "ziel": "tutor",
-      "probier": "Öffne eine Notiz oder das Tutor-Eingabefeld und brich eine laufende Texteingabe über deine Eingabemethode mit Escape ab.",
+      "probier": "Öffne eine Themennotiz in einem Fach oder das Tutor-Eingabefeld und brich eine laufende Texteingabe über deine Eingabemethode mit Escape ab.",
       "art": "feature",
       "grafik": "allgemein"
     },
