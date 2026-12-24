@@ -50,6 +50,7 @@ import { LernzeitJeTag, StufenZahlen } from "../cortex/CortexEinstellungen";
 import { NachrichtenEinstellung } from "../nachrichten/NachrichtenEinstellung";
 import { gemerkteSeite, merkeSeite, SEITEN, seiteAusHash, seiteFuerTaste, vergissHash, type Seite, type SeiteId } from "../einstellungen/seiten";
 import { setzeKontext } from "../feedback/kontext";
+import { normalisiere } from "../lernen/liste";
 import { WasIstNeu } from "../neu/WasIstNeu";
 import { ChatGptAnmeldung } from "./ChatGptAnmeldung";
 import { BudgetEinstellung } from "../tutor/BudgetEinstellung";
@@ -783,14 +784,14 @@ function SeitenInhalt({
 }
 
 export function einstellungenSuche(seite: SeiteId, filter: string, sprache: AppSprache) {
-  const nadel = filter.trim().toLowerCase();
+  const nadel = normalisiere(filter.trim());
   const treffer = nadel
     ? SEITEN.filter((s) => {
         const { titel, kurz } = seitenText(s, sprache);
         return (
-          titel.toLowerCase().includes(nadel) ||
-          kurz.toLowerCase().includes(nadel) ||
-          (s.stichworte?.some((w) => w.toLowerCase().includes(nadel)) ?? false)
+          normalisiere(titel).includes(nadel) ||
+          normalisiere(kurz).includes(nadel) ||
+          (s.stichworte?.some((w) => normalisiere(w).includes(nadel)) ?? false)
         );
       })
     : SEITEN;
