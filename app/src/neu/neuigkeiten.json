@@ -1,4 +1,50 @@
 {
+  "0.8.70": [
+    {
+      "id": "update-hinweis-fortschritt-0870",
+      "titel": "Update-Hinweis: Vergleich, Fortschritt & „Später“",
+      "kurz": "Versionsvergleich, Ladebalken und 1-Klick-Ausblenden.",
+      "satz": "Der Update-Hinweis in der Kopfzeile zeigt dir jetzt den Versionsvergleich (etwa v0.8.69 → v0.8.70), beim Laden einen Fortschrittsbalken mit Prozenten und im Ruhezustand einen „Später“-Knopf, der den Hinweis nur bis zum nächsten Start ausblendet; auf schmalen Fenstern weichen zuerst Vergleich und Zusatztexte, nie die Knöpfe.",
+      "ziel": "einstellungen/ueber",
+      "probier": "Das Update findest du jederzeit unter Einstellungen › Über & Updates.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "leseplan-umlaute-suche-0870",
+      "titel": "Leseplan-Suche findet Umlaute auch ohne Punkte",
+      "kurz": "„dampfung“ findet „Dämpfung“.",
+      "satz": "Die Suche im Fach-Leseplan normalisiert jetzt Titel, Quelle, Themen und deine Eingabe, sodass Begriffe auch ohne Umlautpunkte (zum Beispiel „dampfung“ für „Dämpfung“ oder „ubung“ für „Übung“) und in zerlegter Unicode-Form gefunden werden.",
+      "ziel": "faecher",
+      "probier": "Öffne in einem Fach den Leseplan und suche nach einem Begriff mit Umlaut ohne Punkte, zum Beispiel „dampfung“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "nachuebung-leer-zustand-0870",
+      "titel": "Genauerer Leer-Zustand in „Fehler nachüben“",
+      "kurz": "Bezieht sich klar auf die gezeigten Teilaufgaben.",
+      "satz": "Unter „Offen“ in „Fehler nachüben“ steht jetzt ehrlich „Keine der gezeigten mehr offen.“, sobald alle angezeigten Teilaufgaben allein geschafft sind, statt mehr zu behaupten, als die Liste weiß.",
+      "ziel": "faecher",
+      "probier": "Öffne in einem Fach unter „Prüfung“ eine Probeprüfung, bei der alle gezeigten Teilaufgaben von „Fehler nachüben“ allein geschafft sind, und klicke auf „Offen“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "vorlesung-ladefehler-zurueck-0870",
+      "titel": "Behoben: Zurück-Knopf bei Ladefehler einer Vorlesung",
+      "satz": "Schlägt das Laden einer Vorlesung fehl, zeigt die Detailansicht jetzt denselben „Zurück“-Knopf wie sonst, sodass du ohne Sackgasse und mit erhaltenem Filter- und Suchstand zur Liste zurückkommst; auf schmalen Fenstern hält die Fach-Ansicht zudem Abstand zum eingeklappten linken Griff.",
+      "ziel": "faecher",
+      "art": "bug"
+    },
+    {
+      "id": "feedback-symbol-modal-dialog-0870",
+      "titel": "Behoben: Feedback-Symbol überlappt modale Dialoge nicht mehr",
+      "satz": "Bei rechts angedockter Tutor-Seitenleiste bleibt das schwebende Feedback-Symbol bei geöffnetem modalem Dialog am rechten Fensterrand, statt mitten über den Dialog geschoben zu werden.",
+      "ziel": "heute",
+      "art": "bug"
+    }
+  ],
   "0.8.69": [
     {
       "id": "applet-rahmen-status-0869",
