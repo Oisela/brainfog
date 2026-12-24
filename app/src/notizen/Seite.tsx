@@ -374,7 +374,7 @@ export function Seite({
   useEffect(() => {
     if (!lesen) return;
     function onTaste(e: globalThis.KeyboardEvent) {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       setLesen(false);
     }
@@ -440,6 +440,9 @@ export function Seite({
     if (e.key !== "Escape" || e.defaultPrevented) return;
     const feld = griff.current?.ansicht()?.contentDOM;
     if (!feld || !feld.contains(e.target as Node)) return;
+    // Esc only concerns the text; during IME composition it belongs to the IME (some webviews only report keyCode 229).
+    e.stopPropagation();
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     e.preventDefault();
     feld.blur();
   }
@@ -627,6 +630,10 @@ export function Seite({
               value={neuerTitel}
               onChange={(e) => setNeuerTitel(e.target.value)}
               onKeyDown={(e) => {
+                // Esc only concerns this field: listeners further up must not also close their view.
+                if (e.key === "Escape") e.stopPropagation();
+                // During IME composition Enter and Esc belong to the IME; some webviews only report keyCode 229.
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                 if (e.key === "Escape") {
                   e.preventDefault();
                   setNeuerTitel(null);
