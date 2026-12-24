@@ -6,6 +6,7 @@ import kuerzelDaten from "./kuerzel.json";
 import {
   aktionFuer,
   istAltGr,
+  istImeKomposition,
   istLiveBlickMikroTaste,
   istLiveBlickSchauTaste,
   istLiveBlickStartTaste,
@@ -22,6 +23,19 @@ import {
 function taste(key: string, mods: Partial<Taste> = {}): Taste {
   return { key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods };
 }
+
+describe("istImeKomposition", () => {
+  it("recognizes isComposing and the keyCode 229 fallback, on native and React events, and no normal key", () => {
+    for (const [e, erwartet] of [
+      [{ isComposing: true, keyCode: 13 }, true],
+      [{ isComposing: false, keyCode: 229 }, true],
+      [{ isComposing: false, keyCode: 13 }, false],
+    ] as const) {
+      expect(istImeKomposition(e)).toBe(erwartet);
+      expect(istImeKomposition({ nativeEvent: e })).toBe(erwartet);
+    }
+  });
+});
 
 describe("aktionFuer", () => {
   it("recognizes Alt+K as the voice-feedback mark shortcut without using Alt+Shift (Windows layout switch) or conflicting with Alt+M / Ctrl+Shift+M (#2466)", () => {

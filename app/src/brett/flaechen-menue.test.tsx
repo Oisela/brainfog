@@ -309,9 +309,12 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
       expect(box.querySelectorAll("[role=option]")).toHaveLength(1);
 
       // Escape during IME composition must neither clear the search nor close the menu.
-      await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true })));
-      expect(feld.value).toBe("feld");
-      expect(box.querySelector(".flaechen-menue")).not.toBeNull();
+      for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+        await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...ime })));
+        expect(feld.value).toBe("feld");
+        expect(box.querySelector(".flaechen-menue")).not.toBeNull();
+        expect(fensterEsc).not.toHaveBeenCalled();
+      }
 
       // 1st Escape with non-empty search clears it, keeps the menu open, and blocks window listeners.
       await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));

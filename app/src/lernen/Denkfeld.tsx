@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { istImeKomposition } from "../layout/tastatur";
 import { Markdown } from "../markdown/Markdown";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 
@@ -72,7 +73,7 @@ export function Denkfeld({
   );
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.nativeEvent.isComposing) return;
+    if (istImeKomposition(e)) return;
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (!deaktiviert && istAbschicken(e)) onAbschicken();

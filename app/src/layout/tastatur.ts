@@ -25,6 +25,17 @@ export function istAltGr(
   return !e.altKey && typeof e.getModifierState === "function" && e.getModifierState("AltGraph");
 }
 
+type ImeTaste = Pick<KeyboardEvent, "isComposing" | "keyCode">;
+
+/**
+ * True while an IME owns the key. Takes native and React events; some webviews (WebKitGTK, Safari)
+ * report composition only as `keyCode` 229 (#2900).
+ */
+export function istImeKomposition(e: ImeTaste | { nativeEvent: ImeTaste }): boolean {
+  const t = "nativeEvent" in e ? e.nativeEvent : e;
+  return t.isComposing || t.keyCode === 229;
+}
+
 /** Matches `buchstabe` by `key`, falling back to `code` only for non-ASCII Option output (e.g. Mac), never overriding QWERTZ letters. */
 function istBuchstabeTaste(e: Taste & { code?: string }, buchstabe: string, code: string): boolean {
   const k = e.key.toLowerCase();

@@ -22,7 +22,7 @@ import { obersterDialog } from "../design/Dialog";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
 import { useNavigation } from "../layout/navigation";
-import { istAltGr, istTextfeld } from "../layout/tastatur";
+import { istAltGr, istImeKomposition, istTextfeld } from "../layout/tastatur";
 import { legeVor } from "../tutor/anfrage";
 import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilder";
 import { ladeBild, ohnePrefix } from "../feedback/screenshot";
@@ -2566,8 +2566,10 @@ export function BrettFlaeche({
                   onPointerDown={(e) => e.stopPropagation()}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing || (e.key !== "Escape" && e.key !== "Enter")) return;
-                    e.preventDefault();
                     e.stopPropagation();
+                    // A composition reported only as keyCode 229 stays in the field too: Esc must not end the focus mode.
+                    if (istImeKomposition(e)) return;
+                    e.preventDefault();
                     if (e.key === "Escape") e.currentTarget.value = v.text ?? "";
                     raum.current?.focus({ preventScroll: true });
                   }}
@@ -2763,6 +2765,8 @@ export function BrettFlaeche({
               // Enter and the board's keys belong to the field, Esc drops the draft; Shift+Enter inserts a newline in text (#1761).
               if (e.nativeEvent.isComposing) return;
               e.stopPropagation();
+              // A composition reported only as keyCode 229 stays in the field too: Esc must not end the focus mode.
+              if (istImeKomposition(e)) return;
               if (e.key === "Escape") {
                 e.preventDefault();
                 setEntwurf(null);
