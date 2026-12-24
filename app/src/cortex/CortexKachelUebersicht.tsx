@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { kaestchenWort } from "./bloecke";
 import type { ThemenBlock } from "./fachApi";
 import "./cortex.css";
@@ -105,7 +105,7 @@ export function filtereKacheln(
   if (!nadel) return [...eintraege];
   return eintraege.filter((e) => {
     const gruppe = e.gruppe.trim() || fallback;
-    return normalisiere(e.titel).includes(nadel) || normalisiere(gruppe).includes(nadel);
+    return enthaelt(normalisiere(e.titel), nadel) || enthaelt(normalisiere(gruppe), nadel);
   });
 }
 

@@ -328,4 +328,84 @@ describe("CortexUebersicht: Live-Suche & Status-Filter", () => {
     await tippe(suche, "losung");
     expect(zeilenNamen()).toEqual(["Übungsblätter"]);
   });
+
+  it("matches umlaut digraphs (ae/oe/ue) and keeps plain substring matches like ell in Aktuell", async () => {
+    const digraphFaecher: FachZeile[] = [
+      {
+        id: "F-THERMO",
+        titel: "Wärmelehre",
+        kurz: "Thermo",
+        datum: null,
+        tage_bis: null,
+        themen: [
+          {
+            id: "T-GROESSE",
+            titel: "Zustandsgrößen",
+            kapitel: 1,
+            kapitel_titel: "Stöße und Impuls",
+            nr: "1.1",
+            verteilung,
+            stufe: null,
+          },
+        ],
+        angaben: { prof: "Prof. Müller", hilfsmittel: null, termine: [], taschenrechner: null, form: null },
+        pausiert: false,
+      },
+      {
+        id: "F-AKT",
+        titel: "Aktuell",
+        kurz: "Akt",
+        datum: null,
+        tage_bis: null,
+        themen: [],
+        pausiert: false,
+      },
+    ];
+    const digraphOrdner: OrdnerCortex[] = [
+      {
+        id: "ordner:uebung",
+        vaultId: "v1",
+        ordner: "Übungsblätter",
+        dateien: [
+          {
+            kennung: "d-stoss",
+            pfad: "Übungsblätter/Elastische_Stöße.pdf",
+            art: "skript",
+            cortex: "Übungsblätter",
+            herkunft: null,
+            da: true,
+          },
+        ],
+      },
+    ];
+
+    await zeige(
+      <CortexUebersicht
+        faecher={digraphFaecher}
+        alle={digraphFaecher}
+        ordnerCortexe={digraphOrdner}
+        onOeffne={() => {}}
+        onGeaendert={() => {}}
+      />,
+    );
+    const suche = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-suche"]')!;
+
+    await tippe(suche, "waerme");
+    expect(zeilenNamen()).toEqual(["Thermo"]);
+
+    await tippe(suche, "groesse");
+    expect(zeilenNamen()).toEqual(["Thermo"]);
+
+    await tippe(suche, "uebung");
+    expect(zeilenNamen()).toEqual(["Übungsblätter"]);
+
+    await tippe(suche, "mueller");
+    expect(zeilenNamen()).toEqual(["Thermo"]);
+
+    await tippe(suche, "stoesse");
+    expect(zeilenNamen()).toEqual(["Thermo", "Übungsblätter"]);
+
+    await tippe(suche, "ell");
+    expect(zeilenNamen()).toEqual(["Akt"]);
+  });
 });
