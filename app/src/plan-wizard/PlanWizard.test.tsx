@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -181,6 +182,16 @@ async function oeffne(api: PlanWizardApi, onSchliessen = () => {}) {
 }
 
 describe("PlanWizard", () => {
+  it("keeps both dialog widths clear of the floating feedback button (#2861)", () => {
+    const css = readFileSync("src/plan-wizard/plan-wizard.css", "utf8");
+    for (const [selektor, breite] of [[".dialog.plan-wizard", 760], [".dialog.plan-wizard.mit-tutor", 1060]] as const) {
+      const regel = css.split(`\n${selektor} {`)[1].split("}")[0];
+      const wert = `min(${breite}px, calc(100vw - 2 * (var(--s4) + var(--knopf-h) + var(--s2))));`;
+      expect(regel).toContain(`\n  width: ${wert}`);
+      expect(regel).toContain(`\n  max-width: ${wert}`);
+    }
+  });
+
   it("starts with the choice and walks five steps with back, next and skip", async () => {
     const { api } = fake();
     await oeffne(api);

@@ -464,8 +464,9 @@
   --feedback-symbol-basis-unten: calc(var(--s4) + var(--s12));
   --feedback-symbol-unten: var(--feedback-symbol-basis-unten);
 }
-/* Keep the floating feedback button above the tutor input bar and its status row when a modal dialog shows it (#2767). */
-:root:has(.hans-senden) {
+/* Keep the floating feedback button above the tutor input bar and its status row (#2767). Not for a collapsed
+   column, whose hidden bar stays in the DOM (#2861). */
+:root:has(.hans-senden):not(:has(.hans-spalte-zu)) {
   --feedback-symbol-unten: calc(var(--s4) + var(--s12) * 4);
 }
 .feedback-symbol {
