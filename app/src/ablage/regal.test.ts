@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Blatt, Leseplan, PruefungKurz } from "../api";
 import type { LektionKurz } from "../lernen/typen";
-import { filtereRegal, KEINE_DATEN, regal, type FachDaten } from "./regal";
+import { filtereRegal, KEINE_DATEN, regal, type Ding, type FachDaten } from "./regal";
 
 const lektion = (id: string, thema: string | null, x: Partial<LektionKurz> = {}): LektionKurz => ({
   id,
@@ -146,6 +146,19 @@ describe("filtereRegal", () => {
 
     const nachStatus = filtereRegal(voll, "kaputt");
     expect(nachStatus[2].map((d) => d.titel)).toEqual(["Grenzfläche"]);
+  });
+
+  it("finds umlauts and ß without typing them, in titles, status and parts", () => {
+    const voll = regal({ ...daten, lektionen: [lektion("L9", "T2", { titel: "Größe messen" })] }, "T2");
+    for (const suche of ["grosse", "GRÖSSE", "größe"]) {
+      expect(filtereRegal(voll, suche)[0].map((d) => d.titel)).toEqual(["Größe messen"]);
+    }
+    expect(filtereRegal(voll, "ubung")[3].map((d) => d.titel)).toEqual(["Blatt 4"]);
+    expect(filtereRegal(voll, "grenzflache")[2].map((d) => d.titel)).toEqual(["Grenzfläche"]);
+    const teil: Ding = { id: "t", titel: "Aufgabe 1: Lösung", zusatz: null, status: { wort: "offen", klasse: "offen" }, ziel: null };
+    const blatt: Ding = { ...teil, id: "b", titel: "Blatt", status: { wort: "läuft", klasse: "laeuft" }, teile: [teil, { ...teil, id: "u", titel: "Aufgabe 2" }] };
+    expect(filtereRegal([[], [], [], [blatt]], "losung")[3][0].teile).toEqual([teil]);
+    expect(filtereRegal([[], [], [], [blatt]], "lauft")[3]).toEqual([blatt]);
   });
 
   it("keeps all child teile when the parent matches, and only matching teile otherwise", () => {
