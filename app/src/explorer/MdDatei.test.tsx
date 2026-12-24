@@ -295,13 +295,10 @@ describe("Auftrag and Üben in a Markdown file of Dateien (NO10)", () => {
     expect(css).toMatch(/\.explorer-md\[data-a4\]\s+\.explorer-md-editor[\s\S]*?width:\s*min\(calc\(720px \* var\(--md-zoom,\s*1\)\),\s*100%\)/);
   });
 
-  it("switches .explorer-md-coach out of sticky overlay mode and keeps the editor scrollable when Auftrag/Üben is open (#2835)", async () => {
+  it("keeps .explorer-inhalt as the single scroll container and caps .schreiben-rand height when Auftrag/Üben is open (#2835)", async () => {
     const css = readFileSync("src/explorer/explorer.css", "utf8");
-    expect(css).toMatch(/\.explorer-inhalt:has\(>\s*\.explorer-md\[data-rand\]\)\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden auto;/);
-    expect(css).toMatch(/\.explorer-md\[data-rand\]\s*\{[^}]*height:\s*100%;/);
-    expect(css).toMatch(/\.explorer-md\[data-rand\]\s*>\s*\.kommentar-layout\s*\{[^}]*flex:\s*1 0 12rem;[^}]*min-height:\s*12rem;[^}]*overflow-y:\s*auto;/);
-    expect(css).toMatch(/\.explorer-md\[data-rand\]\s*>\s*\.explorer-md-coach\s*\{[^}]*position:\s*static;[^}]*flex:\s*none;/);
-    expect(css).toMatch(/\.explorer-md-coach\s*>\s*\.schreiben-rand\s*\{[^}]*max-height:\s*min\(31vh,\s*22rem\);/);
+    expect(css).not.toContain("data-rand");
+    expect(css).toMatch(/\.explorer-md-coach\s*>\s*\.schreiben-rand\s*\{[^}]*max-height:\s*clamp\(7rem,\s*calc\(40vh - 8rem\),\s*22rem\);/);
 
     await oeffne("Essay.md");
     const stil = document.createElement("style");
@@ -310,36 +307,34 @@ describe("Auftrag and Üben in a Markdown file of Dateien (NO10)", () => {
       .join("\n");
     document.head.appendChild(stil);
     try {
-      const artikel = () => wurzel.querySelector<HTMLElement>("article.explorer-md")!;
       const coach = () => wurzel.querySelector<HTMLElement>(".explorer-md-coach")!;
       const kommentar = () => wurzel.querySelector<HTMLElement>(".kommentar-layout")!;
       const rand = () => wurzel.querySelector<HTMLElement>(".explorer-md-coach > .schreiben-rand");
 
-      // Closed: compact sticky coach bar stays pinned at the bottom.
+      // Closed: sticky coach bar at bottom.
       expect(rand()).toBeNull();
-      expect(artikel().hasAttribute("data-rand")).toBe(false);
       expect(getComputedStyle(coach()).position).toBe("sticky");
+      expect(getComputedStyle(kommentar()).overflowY).not.toBe("auto");
 
-      // Open Auftrag: no sticky overlay over the editor; editor and panel both scroll independently.
+      // Open Auftrag: same single scroll container (no jump on toggle), coach bar stays sticky, panel scrolls on its own.
       await klick(knopf("Auftrag"));
       expect(rand()).not.toBeNull();
-      expect(artikel().hasAttribute("data-rand")).toBe(true);
-      expect(getComputedStyle(coach()).position).toBe("static");
-      expect(getComputedStyle(kommentar()).overflowY).toBe("auto");
-      expect(parseFloat(getComputedStyle(kommentar()).minHeight)).toBeGreaterThanOrEqual(192);
+      expect(getComputedStyle(coach()).position).toBe("sticky");
+      expect(getComputedStyle(kommentar()).overflowY).not.toBe("auto");
       expect(getComputedStyle(rand()!).overflowY).toBe("auto");
 
-      // Open Üben: same non-overlapping layout.
+      // Open Üben: same behavior.
       await klick(knopf("Üben (1)"));
       expect(rand()).not.toBeNull();
-      expect(artikel().hasAttribute("data-rand")).toBe(true);
-      expect(getComputedStyle(coach()).position).toBe("static");
+      expect(getComputedStyle(coach()).position).toBe("sticky");
+      expect(getComputedStyle(kommentar()).overflowY).not.toBe("auto");
+      expect(getComputedStyle(rand()!).overflowY).toBe("auto");
 
-      // Close Üben: sticky coach bar returns.
+      // Close Üben: coach bar stays sticky without changing scroll container.
       await klick(knopf("Üben (1)"));
       expect(rand()).toBeNull();
-      expect(artikel().hasAttribute("data-rand")).toBe(false);
       expect(getComputedStyle(coach()).position).toBe("sticky");
+      expect(getComputedStyle(kommentar()).overflowY).not.toBe("auto");
     } finally {
       stil.remove();
     }

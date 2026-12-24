@@ -173,7 +173,7 @@ export function MdDatei({
   const bildLader = useMemo(() => bildLaderFuerVault(api, vault, dateien), [api, vault, dateien]);
   // The writing coach in every Markdown file (8. 12.), the same as in "Schreiben" with „Auftrag“
   // and „Üben“ (NO10): the assignment hangs on the file's fixed ID, so renaming keeps it.
-  const { coach, rand, randTeil, zeile: randZeile } = useSchreibRand(
+  const { coach, randTeil, zeile: randZeile } = useSchreibRand(
     { id: datei.kennung, dateiVault: vault, titel: stammVon(datei.pfad) },
     (i) => {
       const d = dateien.find((x) => x.kennung === i);
@@ -437,7 +437,6 @@ export function MdDatei({
       className="explorer-md"
       aria-label={name}
       data-a4={!kachel && a4 ? "" : undefined}
-      data-rand={!kachel && rand ? "" : undefined}
       data-zoom={!kachel ? zoom : undefined}
       style={!kachel ? ({ "--md-zoom": String(zoom / 100) } as CSSProperties) : undefined}
     >
