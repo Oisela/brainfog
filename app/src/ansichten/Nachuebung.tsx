@@ -117,7 +117,8 @@ function Liste({ probe, korrektur, onStart }: Props) {
         {treffer.length === 0 ? (
           <div className="zeile" data-testid="nachuebung-leer">
             <span className="gedaempft" role="status">
-              {filter === "offen" ? "Nichts mehr offen." : "Noch nichts allein geschafft."}
+              {/* The core sends only the biggest losses, so more parts may be open than are shown. */}
+              {filter === "offen" ? "Keine der gezeigten mehr offen." : "Noch nichts allein geschafft."}
             </span>
             <button
               type="button"
