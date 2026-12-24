@@ -10,7 +10,7 @@ type TabelleEl = Extract<BrettElement, { art: "tabelle" }>;
 /** Table tile (0.6, I1): selectable rows linked to a Graph tile via `auswahl.ts` and logged as `wb_gezeigt`. */
 export function TabelleKachel({ el, style }: { el: TabelleEl; style: CSSProperties }) {
   const brett = useContext(BrettKontext);
-  const auswahl = useSyncExternalStore(abonniereAuswahl, leseAuswahl).get(el.id);
+  const auswahl = useSyncExternalStore(abonniereAuswahl, leseAuswahl, leseAuswahl).get(el.id);
   // The stations of a red thread ticked off, a row each (test point 22).
   const haken = useContext(AbgehaktKontext).get(el.id);
 

@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -308,30 +306,29 @@ describe("Graph und Tabelle (I1)", () => {
     expect(svg.querySelector("circle.brett-graph-punkt")).toBeNull();
   });
 
-  it("renders display fractions with square-root denominators in table cells without clipping rules (#2888)", async () => {
-    const fock = String.raw`$|n\rangle=\dfrac{(\hat a^\dagger)^n}{\sqrt{n!}}|0\rangle$`;
+  it("uses minHeight instead of a fixed height so tall display fractions grow the tile (#2888)", async () => {
     const tab: BrettLiegend = {
       ...tabelleBasis,
       graph: undefined,
-      spalten: [{ name: "Zustand" }, { name: "Formel" }],
-      zeilen: [["Fock", fock]],
+      b: 60,
+      h: 24,
+      titel: "Vakuum und Fock-Zustand",
+      spalten: [{ name: "Größe" }, { name: String.raw`Vakuum $|0\rangle$` }, { name: String.raw`Fock $|n\rangle$` }],
+      zeilen: [
+        ["Teilchenzahl", "$0$", "$n$"],
+        ["Energie", String.raw`$\tfrac12\hbar\omega$`, String.raw`$\left(n+\tfrac12\right)\hbar\omega$`],
+        [String.raw`$\hat a$ wirkt`, String.raw`$\hat a|0\rangle=0$`, String.raw`$\hat a|n\rangle=\sqrt{n}\,|n-1\rangle$`],
+        ["Erzeugung", "Grundzustand", String.raw`$|n\rangle=\dfrac{(\hat a^\dagger)^n}{\sqrt{n!}}|0\rangle$`],
+      ],
     };
     await zeige(brettMit([tab]));
-    const td = box.querySelector<HTMLTableCellElement>(`[data-id="${tab.id}"] tbody tr td:nth-child(2)`)!;
+    const karte = box.querySelector<HTMLElement>(`[data-id="${tab.id}"]`)!;
+    expect(karte.style.width).toBe("600px");
+    expect(karte.style.minHeight).toBe("240px");
+    expect(karte.style.height).toBe("");
+    const td = karte.querySelector<HTMLTableCellElement>("tbody tr:nth-child(4) td:nth-child(3)")!;
     expect(td.querySelector(".katex .mfrac .sqrt")).not.toBeNull();
     expect(td.querySelector(".katex-error, .brett-formel-kaputt")).toBeNull();
     expect(td.textContent).not.toContain("$");
-
-    const css = readFileSync(resolve(__dirname, "./graph-tabelle.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const katexRegel = /\.brett-tabelle\s+th\s+\.katex,\s*\.brett-tabelle\s+td\s+\.katex\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
-    expect(katexRegel).toMatch(/display:\s*inline-block/);
-    expect(katexRegel).toMatch(/vertical-align:\s*baseline/);
-    expect(katexRegel).toMatch(/padding-block:\s*0?\.\d+em/);
-    expect(katexRegel).toMatch(/line-height:\s*1\.2/);
-    expect(katexRegel).not.toMatch(/overflow(-[xy])?:\s*(hidden|auto|scroll|clip)/);
-
-    const tdRegel = /\.brett-tabelle\s+td\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
-    expect(tdRegel).not.toMatch(/overflow(-[xy])?:\s*(hidden|auto|scroll|clip)/);
-    expect(tdRegel).not.toMatch(/(^|[;\s])height:/);
   });
 });

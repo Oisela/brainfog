@@ -150,6 +150,8 @@
 .brett-tabelle-inhalt {
   flex: 1;
   min-height: 0;
+  /* Keeps WebKitGTK from reporting a 1 px vertical overflow under KaTeX fractions/radicals (#2888). */
+  padding-bottom: var(--brett-luft);
   overflow: auto;
 }
 
@@ -171,15 +173,6 @@
 .brett-tabelle td {
   padding: calc(1.25 * var(--brett-luft)) calc(2 * var(--brett-luft));
   border-top: 1px solid var(--rule);
-}
-
-/* Keep tall display fractions with radicals (e.g. \dfrac + \sqrt) inside the row box in WebKitGTK (#2888). */
-.brett-tabelle th .katex,
-.brett-tabelle td .katex {
-  display: inline-block;
-  vertical-align: baseline;
-  padding-block: 0.15em;
-  line-height: 1.2;
 }
 
 .brett-tabelle th.zahl,

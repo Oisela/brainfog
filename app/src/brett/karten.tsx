@@ -476,7 +476,8 @@ export const KARTEN: Karten = {
     <RechnungKachel el={el} style={lage(el, { width: px(el.b ?? 40) })} />
   ),
   graph: ({ el }) => <GraphKachel el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
-  tabelle: ({ el }) => <TabelleKachel el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
+  // Grows at the bottom with its rows and tall formulas (#2888): `h` is only its least height.
+  tabelle: ({ el }) => <TabelleKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
   dreid: ({ el }) => {
     const style = lage(el, { width: px(el.b), height: px(el.h) });
     return (
