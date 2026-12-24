@@ -118,6 +118,20 @@ describe("CortexKachelUebersicht pure helpers", () => {
     expect(filtereKacheln(eintraege, "losungswege").map((e) => e.id)).toEqual(["th-2"]);
   });
 
+  it("filters tiles with umlaut digraphs (ae/oe/ue) and keeps plain substring matches like ell in Aktuell", () => {
+    const eintraege: CortexKachelEintrag[] = [
+      ...BEISPIEL_EINTRAEGE,
+      { id: "wb-4", titel: "Wärmeleitung & Größenordnung", art: "whiteboard", gruppe: "Stöße" },
+      { id: "th-2", titel: "Prof. Müller", art: "thema", gruppe: "Aktuell" },
+    ];
+    expect(filtereKacheln(eintraege, "waerme").map((e) => e.id)).toEqual(["wb-4"]);
+    expect(filtereKacheln(eintraege, "groesse").map((e) => e.id)).toEqual(["wb-4"]);
+    expect(filtereKacheln(eintraege, "uebung").map((e) => e.id)).toEqual(["wb-2"]);
+    expect(filtereKacheln(eintraege, "mueller").map((e) => e.id)).toEqual(["th-2"]);
+    expect(filtereKacheln(eintraege, "stoesse").map((e) => e.id)).toEqual(["wb-4"]);
+    expect(filtereKacheln(eintraege, "ell").map((e) => e.id)).toEqual(["th-2"]);
+  });
+
   it("determines the newest formatted date across entries", () => {
     expect(letzterStand(BEISPIEL_EINTRAEGE)).toBe("18. 12. 2026");
     expect(letzterStand([{ id: "th-1", titel: "A", art: "thema", gruppe: "G" }])).toBeNull();
