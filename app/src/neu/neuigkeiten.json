@@ -6,7 +6,7 @@
       "kurz": "„warme“ → „Wärme“, „grosse“ → „Größe“.",
       "satz": "Die Suche in Feedback, Sternbild, Einstellungen, Notizbaum und Ablage (sowie Chronik, Dateien und Whiteboards) findet jetzt Umlaute und ß auch ohne Punkte oder mit „ss“, zum Beispiel „warme“ für „Wärme“ und „grosse“ für „Größe“.",
       "ziel": "notizen",
-      "probier": "Suche in den Einstellungen nach „grosse“ (Schriftgröße) oder im Notizbaum nach einem Begriff mit Umlaut ohne Punkte.",
+      "probier": "Suche im Notizbaum nach einem Begriff mit Umlaut ohne Punkte oder in den Einstellungen nach „grosse“ (Schriftgröße).",
       "art": "feature",
       "grafik": "allgemein"
     },
@@ -14,7 +14,7 @@
       "id": "filterleiste-podcast-zettel-eingang-0871",
       "titel": "Einheitliche Filterleiste in Podcast, Zettel & Eingang",
       "kurz": "Gleiche Bedienung und Umlaut-Suche überall.",
-      "satz": "Die Podcast-Mediathek, der Zettelkasten und der Eingang nutzen jetzt dieselbe Filterleiste mit Live-Zählern, klarem Leer-Zustand und Umlaut- sowie ß-toleranter Suche.",
+      "satz": "Die Podcast-Mediathek, die Zettel (Vorwissen/Fragen) und der Eingang nutzen jetzt dieselbe Filterleiste mit Live-Zählern, klarem Leer-Zustand und Umlaut- sowie ß-toleranter Suche.",
       "ziel": "eingang",
       "probier": "Öffne den Eingang oder die Podcasts und probiere Filter und Suche.",
       "art": "feature",
