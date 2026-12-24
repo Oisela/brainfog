@@ -959,4 +959,104 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     });
     expect([...dialog()!.querySelectorAll(".wb-kachel-titel")].map((e) => e.textContent)).toEqual([erwartet]);
   });
+
+  it("ignores Enter and Escape during IME in inline rename and stops Escape propagation (#2898)", async () => {
+    await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß Gesetz" }));
+    await act(() => vi.waitFor(() => expect(ziel.querySelector(".wb-kopf-name")).not.toBeNull()));
+    await act(async () => ziel.querySelector<HTMLButtonElement>(".wb-kopf-name")!.click());
+
+    const feld = ziel.querySelector<HTMLInputElement>(".wb-kopf-feld")!;
+    expect(feld).not.toBeNull();
+    const windowEsc = vi.fn();
+    window.addEventListener("keydown", windowEsc);
+    try {
+      const imeEsc = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      });
+      await act(async () => {
+        feld.dispatchEvent(imeEsc);
+      });
+      expect(ziel.querySelector(".wb-kopf-feld")).not.toBeNull();
+      expect(imeEsc.defaultPrevented).toBe(false);
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      const ime229Esc = new KeyboardEvent("keydown", {
+        key: "Escape",
+        keyCode: 229,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        feld.dispatchEvent(ime229Esc);
+      });
+      expect(ziel.querySelector(".wb-kopf-feld")).not.toBeNull();
+      expect(ime229Esc.defaultPrevented).toBe(false);
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, isComposing: true }));
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true }));
+      });
+      expect(ziel.querySelector(".wb-kopf-feld")).not.toBeNull();
+
+      windowEsc.mockClear();
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      await act(async () => {
+        feld.dispatchEvent(esc);
+      });
+      expect(ziel.querySelector(".wb-kopf-feld")).toBeNull();
+      expect(esc.defaultPrevented).toBe(true);
+      expect(windowEsc).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", windowEsc);
+    }
+  });
+
+  it("ignores Escape during IME in '+' menu and prevents propagation on regular Escape (#2898)", async () => {
+    await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß Gesetz" }));
+    await act(async () => knopf("Neu oder öffnen").click());
+    expect(ziel.querySelector(".wb-kopf-menue")).not.toBeNull();
+
+    const windowEsc = vi.fn();
+    window.addEventListener("keydown", windowEsc);
+    try {
+      const imeEsc = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      });
+      await act(async () => {
+        document.dispatchEvent(imeEsc);
+      });
+      expect(ziel.querySelector(".wb-kopf-menue")).not.toBeNull();
+      expect(imeEsc.defaultPrevented).toBe(false);
+
+      const ime229Esc = new KeyboardEvent("keydown", {
+        key: "Escape",
+        keyCode: 229,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        document.dispatchEvent(ime229Esc);
+      });
+      expect(ziel.querySelector(".wb-kopf-menue")).not.toBeNull();
+      expect(ime229Esc.defaultPrevented).toBe(false);
+
+      windowEsc.mockClear();
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      await act(async () => {
+        document.dispatchEvent(esc);
+      });
+      expect(ziel.querySelector(".wb-kopf-menue")).toBeNull();
+      expect(esc.defaultPrevented).toBe(true);
+      expect(windowEsc).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", windowEsc);
+    }
+  });
 });

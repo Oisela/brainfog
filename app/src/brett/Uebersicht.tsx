@@ -514,7 +514,14 @@ export function WhiteboardKopf({
     const zu = (e: Event) => {
       if (!(e.target instanceof Node && menueRef.current?.contains(e.target))) setMenue(false);
     };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setMenue(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenue(false);
+      }
+    };
     document.addEventListener("pointerdown", zu);
     document.addEventListener("keydown", esc);
     return () => {
@@ -810,12 +817,20 @@ export function WhiteboardKopf({
                       onChange={(e) => setEntwurf(e.target.value)}
                       onBlur={(e) => void speichere(e.currentTarget.value)}
                       onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+                          if (e.key === "Escape") {
+                            e.stopPropagation();
+                            e.nativeEvent.stopPropagation();
+                          }
+                          return;
+                        }
                         if (e.key === "Enter") {
                           e.preventDefault();
                           void speichere(e.currentTarget.value);
                         } else if (e.key === "Escape") {
                           e.preventDefault();
                           e.stopPropagation();
+                          e.nativeEvent.stopPropagation();
                           abbruch();
                         }
                       }}
