@@ -96,6 +96,62 @@ fn the_search_finds_every_case_and_names_the_section() {
     assert!(suche(&f.v, f.vo.id, "Spiegel").unwrap().is_empty());
 }
 
+/// The excerpts of a search in a lecture with only these pieces.
+fn auszuege(texte: &[&str], gesucht: &str) -> Vec<String> {
+    let mut f = fix();
+    f.vo.stuecke = (0..)
+        .zip(texte)
+        .map(|(sekunde, text)| Stueck {
+            sekunde,
+            text: (*text).into(),
+        })
+        .collect();
+    vorlesung::schreiben(&f.v, &f.vo).unwrap();
+    suche(&f.v, f.vo.id, gesucht)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.auszug)
+        .collect()
+}
+
+#[test]
+fn the_search_needs_no_umlauts_and_no_sharp_s() {
+    // The last one is a decomposed umlaut: `a` + U+0308.
+    let texte = ["Die Wärme", "Zur Übung", "Eine Größe", "Die Wa\u{308}rme"];
+    for (gesucht, gefunden) in [
+        ("warme", vec![texte[0], texte[3]]),
+        ("WÄRME", vec![texte[0], texte[3]]),
+        ("wa\u{308}rme", vec![texte[0], texte[3]]),
+        ("ubung", vec![texte[1]]),
+        ("grosse", vec![texte[2]]),
+        ("GRÖẞE", vec![texte[2]]),
+        ("größe", vec![texte[2]]),
+        // Only the second half of the `ß`.
+        ("se", vec![texte[2]]),
+    ] {
+        assert_eq!(auszuege(&texte, gesucht), gefunden, "{gesucht}");
+    }
+    assert_eq!(auszuege(&["Die Masse, die Strasse"], "Straße").len(), 1);
+    // A lone accent folds to nothing and must not match everything.
+    assert!(auszuege(&texte, "\u{308}").is_empty());
+    // Lower case writes the last sigma of a word differently.
+    assert_eq!(auszuege(&["Das ς am Ende"], "Σ").len(), 1);
+}
+
+#[test]
+fn the_excerpt_starts_at_the_hit_even_after_letters_that_change_their_length() {
+    for davor in ["ß", "İ", "ä", "a\u{308}", "ẞ", "😀"] {
+        let text = format!(
+            "{}{}Wärme{}",
+            davor.repeat(200),
+            "x".repeat(30),
+            "y".repeat(200)
+        );
+        let soll = format!("{}Wärme{}", "x".repeat(30), "y".repeat(85));
+        assert_eq!(auszuege(&[&text], "warme"), [soll], "{davor}");
+    }
+}
+
 #[test]
 fn a_place_plays_thirty_seconds_before_and_a_minute_after() {
     let f = fix();
