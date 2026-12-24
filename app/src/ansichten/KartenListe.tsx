@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { FilterLeiste } from "../design/FilterLeiste";
 import { Markdown } from "../markdown/Markdown";
 import { tauriWiederholenApi, type KartenZeile, type WiederholenApi } from "../wiederholen/api";
 import { KartenEditor, karteZuruecknehmen, type Gespeichert } from "../wiederholen/KartenEditor";
@@ -94,46 +95,25 @@ export function KartenListe({
   ].filter(Boolean);
   return (
     <div className="karten-liste">
-      <div className="karten-filter">
-        <div className="auswahl" role="group" aria-label="Karten nach Status filtern">
-          {STATUS.filter((s) => s.wert !== "faellig" || heute).map((s) => (
-            <button
-              key={s.wert}
-              type="button"
-              aria-pressed={status === s.wert}
-              data-testid={`karten-status-${s.wert}`}
-              onClick={() => {
-                setStatus(s.wert);
-                setGrenze(stueck);
-              }}
-            >
-              <span>{s.text}</span>
-              <span>{nachStatus(gefunden, s.wert, heute).length}</span>
-            </button>
-          ))}
-        </div>
-        <div className="karten-filter-suche">
-          <input
-            ref={sucheRef}
-            type="search"
-            aria-label="Karten suchen"
-            placeholder="Suchen"
-            value={suche}
-            onChange={(e) => sucheNach(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && suche) {
-                e.preventDefault();
-                e.stopPropagation();
-                sucheNach("");
-              }
-            }}
-          />
-          {suche && (
-            <button type="button" className="karten-filter-leeren" aria-label="Suche leeren" onClick={leereSuche}>
-              ×
-            </button>
-          )}
-        </div>
+      <FilterLeiste
+        name="karten"
+        optionen={STATUS.filter((s) => s.wert !== "faellig" || heute).map((s) => ({
+          wert: s.wert,
+          label: s.text,
+          anzahl: nachStatus(gefunden, s.wert, heute).length,
+        }))}
+        wahl={status}
+        onWahl={(wert) => {
+          setStatus(wert);
+          setGrenze(stueck);
+        }}
+        wahlLabel="Karten nach Status filtern"
+        suche={suche}
+        onSuche={sucheNach}
+        sucheLabel="Karten suchen"
+        platzhalter="Suchen"
+        sucheRef={sucheRef}
+      >
         <select
           aria-label="Thema"
           value={thema}
@@ -165,7 +145,7 @@ export function KartenListe({
             Filter zurücksetzen
           </button>
         )}
-      </div>
+      </FilterLeiste>
 
       {gespeichert && (
         <p className="karte-gespeichert klein" role="status" data-testid="karte-gespeichert">

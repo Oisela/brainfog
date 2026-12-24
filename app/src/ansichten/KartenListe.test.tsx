@@ -187,9 +187,10 @@ describe("KartenListe", () => {
       root = createRoot(wurzel);
       await zeichne(liste, heute);
     }
-    const feld = () => wurzel.querySelector<HTMLInputElement>("input[type=search]")!;
+    const feld = () => wurzel.querySelector<HTMLInputElement>("[data-testid=karten-suche]")!;
     const wahl = () => wurzel.querySelector<HTMLSelectElement>("select")!;
-    const status = (wert: string) => wurzel.querySelector<HTMLButtonElement>(`[data-testid=karten-status-${wert}]`)!;
+    const status = (wert: string) => wurzel.querySelector<HTMLButtonElement>(`[data-testid=karten-filter-${wert}]`)!;
+    const leeren = () => wurzel.querySelector<HTMLButtonElement>("[data-testid=karten-suche-leeren]");
     const reset = () => wurzel.querySelector<HTMLButtonElement>("[data-testid=karten-filter-reset]");
     const anzahl = () => wurzel.querySelector("[data-testid=karten-anzahl]")!.textContent;
     const klick = (b: HTMLElement) => act(async () => b.click());
@@ -206,6 +207,7 @@ describe("KartenListe", () => {
 
     it("filters by status, counts all hits and starts again with the first piece", async () => {
       await start();
+      expect(wurzel.querySelector("[data-testid=karten-filter]")?.classList.contains("filter-leiste")).toBe(true);
       expect(["alle", "faellig", "gesperrt"].map((w) => status(w).textContent)).toEqual(["Alle7", "Fällig5", "Gesperrt1"]);
       expect(status("alle").getAttribute("aria-pressed")).toBe("true");
       expect(reset()).toBeNull();
@@ -263,10 +265,10 @@ describe("KartenListe", () => {
         expect(aussen).toHaveBeenCalledTimes(1);
 
         await tippe("3");
-        await klick(wurzel.querySelector<HTMLElement>("[aria-label='Suche leeren']")!);
+        await klick(leeren()!);
         expect(feld().value).toBe("");
         expect(document.activeElement).toBe(feld());
-        expect(wurzel.querySelector("[aria-label='Suche leeren']")).toBeNull();
+        expect(leeren()).toBeNull();
       } finally {
         window.removeEventListener("keydown", aussen);
       }
