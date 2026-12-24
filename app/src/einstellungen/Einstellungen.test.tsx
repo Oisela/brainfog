@@ -649,8 +649,8 @@ describe("Einstellungen als Seiten", () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(suche, wert);
         suche.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
       });
-    const esc = async (isComposing = false) => {
-      const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing });
+    const esc = async (ime: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...ime });
       await act(async () => void suche.dispatchEvent(e));
       return e;
     };
@@ -658,8 +658,14 @@ describe("Einstellungen als Seiten", () => {
     window.addEventListener("keydown", fenster);
     try {
       await setze("Vault");
-      expect((await esc(true)).defaultPrevented).toBe(false);
-      expect(suche.value).toBe("Vault");
+      for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+        expect((await esc(ime)).defaultPrevented).toBe(false);
+        expect(suche.value).toBe("Vault");
+      }
+      expect(fenster).not.toHaveBeenCalled();
+      // Other keys of the composition still travel on.
+      await esc({ key: "Enter", isComposing: true });
+      expect(fenster).toHaveBeenCalledTimes(1);
       fenster.mockClear();
 
       expect((await esc()).defaultPrevented).toBe(true);

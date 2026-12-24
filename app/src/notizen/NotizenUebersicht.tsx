@@ -138,7 +138,11 @@ export function NotizenUebersicht(props: Props) {
   }
 
   function onSucheTaste(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.nativeEvent.isComposing) return;
+    // The input method keeps the key (no preventDefault), but its Escape must not close anything around the field.
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+      if (e.key === "Escape") e.stopPropagation();
+      return;
+    }
     if (e.key === "Escape" && suche) {
       e.preventDefault();
       e.stopPropagation();

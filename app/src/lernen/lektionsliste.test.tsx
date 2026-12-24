@@ -149,16 +149,30 @@ describe("Lektionsliste", () => {
   });
 
   it("clears search on Escape and stops native window keydown listener only while non-empty", async () => {
-    const v = await zeige(<Lektionsliste {...leer} />);
+    const parentEsc = vi.fn();
+    const onWaehle = vi.fn();
+    const v = await zeige(
+      <div onKeyDown={parentEsc}>
+        <Lektionsliste {...leer} onWaehle={onWaehle} />
+      </div>,
+    );
     const suche = v.wurzel.querySelector<HTMLInputElement>('[data-testid="lektion-suche"]')!;
     const windowEsc = vi.fn();
     window.addEventListener("keydown", windowEsc);
     try {
       await tippe(suche, "miller");
-      await act(async () => {
-        suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }));
-      });
-      expect(suche.value).toBe("miller");
+      for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+        const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...ime });
+        await act(async () => void suche.dispatchEvent(esc));
+        expect(esc.defaultPrevented).toBe(false);
+        expect(suche.value).toBe("miller");
+      }
+      expect(windowEsc).not.toHaveBeenCalled();
+      expect(parentEsc).not.toHaveBeenCalled();
+      // Other keys of the composition still travel on, but trigger nothing in the field.
+      await act(async () => void suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true })));
+      expect(windowEsc).toHaveBeenCalledTimes(1);
+      expect(onWaehle).not.toHaveBeenCalled();
 
       windowEsc.mockClear();
       await act(async () => {

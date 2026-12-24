@@ -1862,12 +1862,22 @@ describe("Explorer", () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(suche, "alt");
       suche.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true });
-    await act(async () => {
-      suche.dispatchEvent(esc);
-    });
-    expect(suche.value).toBe("alt");
-    expect(esc.defaultPrevented).toBe(false);
+    const fensterEsc = vi.fn();
+    window.addEventListener("keydown", fensterEsc);
+    try {
+      for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+        const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...ime });
+        await act(async () => void suche.dispatchEvent(esc));
+        expect(suche.value).toBe("alt");
+        expect(esc.defaultPrevented).toBe(false);
+      }
+      expect(fensterEsc).not.toHaveBeenCalled();
+      // Other keys of the composition still travel on.
+      await act(async () => void suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true })));
+      expect(fensterEsc).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", fensterEsc);
+    }
   });
 
   it("handles extensionless files and dots in folder names properly (#1807)", async () => {

@@ -536,8 +536,8 @@ describe("CortexKachelUebersicht component", () => {
   it("keeps Escape from native window listeners while clearing the search, and leaves it to a running IME (Karte 2885)", async () => {
     const { wurzel, weg } = await zeige(<CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={() => {}} />);
     const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-kachel-filter"]')!;
-    const esc = async (isComposing = false) => {
-      const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing });
+    const esc = async (ime: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...ime });
       await act(async () => void feld.dispatchEvent(e));
       return e;
     };
@@ -545,8 +545,14 @@ describe("CortexKachelUebersicht component", () => {
     window.addEventListener("keydown", fenster);
     try {
       await tippe(feld, "interferenz");
-      expect((await esc(true)).defaultPrevented).toBe(false);
-      expect(feld.value).toBe("interferenz");
+      for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+        expect((await esc(ime)).defaultPrevented).toBe(false);
+        expect(feld.value).toBe("interferenz");
+      }
+      expect(fenster).not.toHaveBeenCalled();
+      // Other keys of the composition still travel on.
+      await esc({ key: "Enter", isComposing: true });
+      expect(fenster).toHaveBeenCalledTimes(1);
       fenster.mockClear();
 
       expect((await esc()).defaultPrevented).toBe(true);
