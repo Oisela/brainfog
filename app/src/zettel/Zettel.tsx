@@ -14,6 +14,8 @@ import {
   VORWISSEN_SATZ,
   zettelApi,
 } from "./zettel.api";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
+import { normalisiere } from "../lernen/liste";
 import type { Plaetze } from "../design/steckplatz";
 import type { ZettelEintrag } from "../../../typen/ZettelEintrag";
 import type { ZettelStand } from "../../../typen/ZettelStand";
@@ -30,17 +32,18 @@ const FILTER_OPTIONEN: readonly [ZettelFilterStatus, string][] = [
 function useZettelFilter(eintraege: readonly ZettelEintrag[], resetSchluessel: string) {
   const [status, setStatus] = useState<ZettelFilterStatus>("alle");
   const [suche, setSuche] = useState("");
+  const sucheRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     setStatus("alle");
     setSuche("");
   }, [resetSchluessel]);
 
-  const q = suche.trim().toLowerCase();
+  const q = normalisiere(suche.trim());
   const suchTreffer = q
     ? eintraege.filter(
         (e) =>
-          e.text.toLowerCase().includes(q) ||
-          (e.hinweis?.toLowerCase().includes(q) ?? false),
+          normalisiere(e.text).includes(q) ||
+          normalisiere(e.hinweis ?? "").includes(q),
       )
     : eintraege;
   const zaehler: Record<ZettelFilterStatus, number> = {
@@ -55,110 +58,32 @@ function useZettelFilter(eintraege: readonly ZettelEintrag[], resetSchluessel: s
         ? suchTreffer.filter((e) => e.abgehakt)
         : suchTreffer;
   const aktiv = status !== "alle" || q.length > 0;
-  const zuruecksetzen = () => {
-    setStatus("alle");
-    setSuche("");
+  // Props of `FilterLeiste` and `FilterLeerZustand`, the same on both slips.
+  const leiste = {
+    name: "zettel",
+    optionen: FILTER_OPTIONEN.map(([wert, label]) => ({ wert, label, anzahl: zaehler[wert] })),
+    wahl: status,
+    onWahl: setStatus,
+    wahlLabel: "Einträge filtern",
+    suche,
+    onSuche: setSuche,
+    sucheLabel: "Zettel durchsuchen",
+    platzhalter: "Suchen …",
+    sucheRef,
   };
-  return { status, setStatus, suche, setSuche, zaehler, gefiltert, aktiv, zuruecksetzen };
-}
-
-function ZettelFilterLeiste({
-  status,
-  setStatus,
-  suche,
-  setSuche,
-  zaehler,
-}: {
-  status: ZettelFilterStatus;
-  setStatus: (s: ZettelFilterStatus) => void;
-  suche: string;
-  setSuche: (s: string) => void;
-  zaehler: Record<ZettelFilterStatus, number>;
-}) {
-  const sucheRef = useRef<HTMLInputElement>(null);
-  return (
-    <div className="zettel-filter" data-testid="zettel-filter">
-      <div className="auswahl zettel-filter-wahl" role="group" aria-label="Einträge filtern">
-        {FILTER_OPTIONEN.map(([wert, wort]) => (
-          <button
-            key={wert}
-            type="button"
-            aria-pressed={status === wert}
-            data-testid={`zettel-filter-${wert}`}
-            onClick={() => setStatus(wert)}
-          >
-            <span>{wort}</span>
-            <span className="zettel-filter-zahl">{zaehler[wert]}</span>
-          </button>
-        ))}
-      </div>
-      <div className="zettel-suche-feld">
-        <input
-          ref={sucheRef}
-          type="search"
-          className="zettel-suche"
-          data-testid="zettel-suche"
-          aria-label="Zettel durchsuchen"
-          placeholder="Suchen …"
-          value={suche}
-          onChange={(ev) => setSuche(ev.target.value)}
-          onKeyDown={(ev) => {
-            if (ev.key === "Escape" && suche) {
-              ev.preventDefault();
-              ev.stopPropagation();
-              ev.nativeEvent.stopPropagation();
-              setSuche("");
-            }
-          }}
-        />
-        {suche && (
-          <button
-            type="button"
-            className="zettel-suche-leeren"
-            data-testid="zettel-suche-leeren"
-            aria-label="Suche leeren"
-            onClick={() => {
-              setSuche("");
-              sucheRef.current?.focus();
-            }}
-          >
-            ×
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function ZettelLeer({
-  status,
-  suche,
-  onZuruecksetzen,
-}: {
-  status: ZettelFilterStatus;
-  suche: string;
-  onZuruecksetzen: () => void;
-}) {
-  const q = suche.trim();
-  const statusWort = FILTER_OPTIONEN.find(([w]) => w === status)?.[1] ?? "Alle";
-  const meldung = q
-    ? status === "alle"
-      ? `Keine Treffer für „${q}“.`
-      : `Keine Treffer für „${q}“ in ${statusWort}.`
-    : `Keine Treffer für „${statusWort}“.`;
-  return (
-    <div className="zettel-leer" data-testid="zettel-leer" role="status">
-      <p>{meldung}</p>
-      <button
-        type="button"
-        className="zettel-filter-reset"
-        data-testid="zettel-filter-reset"
-        onClick={onZuruecksetzen}
-      >
-        Filter zurücksetzen
-      </button>
-    </div>
-  );
+  const leer = {
+    name: "zettel",
+    was: "Einträge",
+    suche,
+    filter: status === "alle" ? undefined : FILTER_OPTIONEN.find(([w]) => w === status)?.[1],
+    onZuruecksetzen: () => {
+      setStatus("alle");
+      setSuche("");
+      // The button that was clicked disappears.
+      sucheRef.current?.focus();
+    },
+  };
+  return { gefiltert, aktiv, leiste, leer };
 }
 
 /** Meanings, not tones (v0.8.md): prior knowledge blue, questions violet, all done green. */
@@ -265,21 +190,9 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
           </button>
         </span>
       </h4>
-      {s.eintraege.length > 0 && (
-        <ZettelFilterLeiste
-          status={filter.status}
-          setStatus={filter.setStatus}
-          suche={filter.suche}
-          setSuche={filter.setSuche}
-          zaehler={filter.zaehler}
-        />
-      )}
+      {s.eintraege.length > 0 && <FilterLeiste {...filter.leiste} />}
       {s.eintraege.length > 0 && filter.gefiltert.length === 0 ? (
-        <ZettelLeer
-          status={filter.status}
-          suche={filter.suche}
-          onZuruecksetzen={filter.zuruecksetzen}
-        />
+        <FilterLeerZustand {...filter.leer} />
       ) : (
         <ul>
           {filter.gefiltert.map((e) => {
@@ -452,21 +365,9 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
       </button>
       {!eingeklappt && (
         <div className="zettel-tutor-koerper">
-          {s.eintraege.length > 0 && (
-            <ZettelFilterLeiste
-              status={filter.status}
-              setStatus={filter.setStatus}
-              suche={filter.suche}
-              setSuche={filter.setSuche}
-              zaehler={filter.zaehler}
-            />
-          )}
+          {s.eintraege.length > 0 && <FilterLeiste {...filter.leiste} />}
           {s.eintraege.length > 0 && filter.gefiltert.length === 0 ? (
-            <ZettelLeer
-              status={filter.status}
-              suche={filter.suche}
-              onZuruecksetzen={filter.zuruecksetzen}
-            />
+            <FilterLeerZustand {...filter.leer} />
           ) : (
             <ul>
               {filter.gefiltert.map((e) => {

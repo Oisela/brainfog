@@ -542,6 +542,34 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
     expect(z.querySelector("ul > li")?.textContent).toContain("Brennweite");
   });
 
+  it("finds umlauts and ß without typing them, in text and hinweis", async () => {
+    stand = {
+      zettelart: "vorwissen",
+      offen: true,
+      eintraege: [
+        eintrag(1, "Übung zur Brechung", { stand: "neu" }),
+        eintrag(2, "Größe des Bildes", { stand: "neu" }),
+        eintrag(3, "Linsengleichung", { stand: "unsicher", hinweis: "Schärfe" }),
+      ],
+    };
+    await zeige(<ZettelRand brett="B" />);
+    const z = wo.querySelector("[data-testid=zettel]")!;
+    const suche = z.querySelector<HTMLInputElement>("[data-testid=zettel-suche]")!;
+    for (const [eingabe, treffer] of [
+      ["ubung", "Übung zur Brechung"],
+      ["ÜBUNG", "Übung zur Brechung"],
+      ["grosse", "Größe des Bildes"],
+      ["Größe", "Größe des Bildes"],
+      ["scharfe", "Linsengleichung"],
+    ]) {
+      await act(async () => setzeEingabe(suche, eingabe));
+      const zeilen = z.querySelectorAll("ul > li");
+      expect(zeilen, eingabe).toHaveLength(1);
+      expect(zeilen[0].textContent).toContain(treffer);
+      expect(z.querySelector("[data-testid=zettel-filter-alle]")?.textContent).toBe("Alle1");
+    }
+  });
+
   it("clears search with × button and Esc without propagating Esc to parent dialog", async () => {
     stand = {
       zettelart: "frage",
@@ -572,6 +600,7 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
 
     await act(async () => leeren.click());
     expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
     expect(z.querySelector("[data-testid=zettel-suche-leeren]")).toBeNull();
 
     await act(async () => setzeEingabe(suche, "minus"));
@@ -582,6 +611,7 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
       );
     });
     expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
     expect(parentEsc).not.toHaveBeenCalled();
 
     // When search is already empty, Esc bubbles normally so a parent dialog can close.
@@ -610,34 +640,35 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
     await act(async () =>
       z.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-offen]")!.click(),
     );
-    const leer = z.querySelector("[data-testid=zettel-leer]")!;
+    const leer = z.querySelector("[data-testid=zettel-filter-leer]")!;
     expect(leer).not.toBeNull();
-    expect(leer.textContent).toContain("Keine Treffer für „Optik-Quanten“");
+    expect(leer.textContent).toBe("Keine Einträge für „Optik-Quanten“ unter „Offen“.Filter zurücksetzen");
     const reset = z.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-reset]")!;
     expect(reset.textContent).toContain("Filter zurücksetzen");
 
     await act(async () => reset.click());
     expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
     expect(
       z.querySelector("[data-testid=zettel-filter-alle]")?.getAttribute("aria-pressed"),
     ).toBe("true");
-    expect(z.querySelector("[data-testid=zettel-leer]")).toBeNull();
+    expect(z.querySelector("[data-testid=zettel-filter-leer]")).toBeNull();
     expect(z.querySelectorAll("ul > li")).toHaveLength(2);
 
     // Status filter alone with 0 matches (no done entries).
     await act(async () =>
       z.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-erledigt]")!.click(),
     );
-    expect(z.querySelector("[data-testid=zettel-leer]")?.textContent).toContain(
-      "Keine Treffer für „Erledigt“",
+    expect(z.querySelector("[data-testid=zettel-filter-leer]")?.textContent).toContain(
+      "Keine Einträge unter „Erledigt“.",
     );
 
-    // Empty slip without any entries: no filter bar and no "Keine Treffer" empty state.
+    // Empty slip without any entries: no filter bar and no empty state.
     stand = { zettelart: "frage", offen: true, eintraege: [] };
     await zeige(<ZettelRand brett="C" />);
     const zLeer = wo.querySelector("[data-testid=zettel]")!;
     expect(zLeer.querySelector("[data-testid=zettel-suche]")).toBeNull();
-    expect(zLeer.querySelector("[data-testid=zettel-leer]")).toBeNull();
+    expect(zLeer.querySelector("[data-testid=zettel-filter-leer]")).toBeNull();
   });
 
   it("also provides filter pills and live search inside ZettelImTutor", async () => {
