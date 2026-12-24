@@ -131,10 +131,10 @@ describe("Fehler nachüben", () => {
     expect(document.activeElement).toBe(knopf(host, "Alle 2"));
   });
 
-  it("says that nothing is open once every part is done alone", async () => {
+  it("claims nothing beyond the shown parts once each of them is done alone", async () => {
     const { host } = await zeige(async () => [teil("2", 8, { nachuebt: "allein" }), teil("1", 3, { nachuebt: "allein" })]);
     await klick(host, "Offen");
-    expect(host.querySelector("[data-testid=nachuebung-leer]")!.textContent).toContain("Nichts mehr offen.");
+    expect(host.querySelector("[data-testid=nachuebung-leer]")!.textContent).toContain("Keine der gezeigten mehr offen.");
   });
 
   it("shows no filter for a single part", async () => {
