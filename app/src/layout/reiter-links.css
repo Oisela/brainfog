@@ -473,12 +473,15 @@
 .shell:has(> .reiter-links.reiter-zu) .ansicht.heute > :is(.plan, .plan-tutor) {
   padding-left: calc(var(--reiter-klapp-breite) + var(--s2));
 }
-/* Keep the collapsed edge tab clear of Settings/Bau headings, subject views, and the Tutor start card on narrow windows (AT2518, WBB1, AT0869-VORL). */
+/* Keep the collapsed edge tab clear of Settings/Bau headings, subject views, and the Tutor start card on narrow windows (AT2518, WBB1, AT0869-VORL, AT0870-VORL). */
 .shell:has(> .reiter-links.reiter-zu) .ansicht.einstellungen {
   padding-left: max(var(--seite-rand), calc(var(--reiter-klapp-breite) + var(--s2)));
 }
 .shell:has(> .reiter-links.reiter-zu) .ansicht.fach-ansicht {
   padding-left: max(var(--seite-rand), calc(var(--reiter-klapp-breite) + var(--s2)));
+}
+.shell:has(> .hans-unten.hans-seite.hans-spalte-zu:not(.hans-links)) .ansicht.fach-ansicht {
+  padding-right: max(var(--seite-rand), calc(var(--reiter-klapp-breite, 24px) + var(--s2)));
 }
 .shell:has(> .reiter-links.reiter-zu) .tutor-start-mitte,
 .shell:has(> .reiter-links:not(.reiter-zu)):has(> .hans-unten.hans-seite.hans-links.hans-spalte-zu) .tutor-start-mitte {
