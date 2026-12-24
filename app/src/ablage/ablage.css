@@ -238,71 +238,7 @@
   }
 }
 
-/* Compact type filter pills + live search (Karte 2802). */
-.ablage-filter {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2);
-  min-width: 0;
-}
-.ablage-filter-wahl {
-  flex-wrap: wrap;
-  min-width: 0;
-}
-.ablage-filter-wahl > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--s1);
-  white-space: nowrap;
-}
-.ablage-filter-zahl {
-  font-variant-numeric: tabular-nums;
-}
-.ablage-suche-feld {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1 1 calc(var(--s16) * 3);
-  min-width: 0;
-}
-.ablage-suche {
-  width: 100%;
-  min-width: 0;
-  height: var(--knopf-h);
-  padding: var(--s1) var(--s8) var(--s1) var(--s2);
-  font-size: var(--t-s);
-}
-.ablage-suche::-webkit-search-cancel-button {
-  display: none;
-}
-.ablage-suche-leeren {
-  position: absolute;
-  right: var(--s1);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-xs);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--t-m);
-  line-height: 1;
-}
-.ablage-suche-leeren:hover {
-  background: var(--faint);
-  color: var(--ink);
-}
-.ablage-filter-leer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2) var(--s4);
+.ablage-blatt .filter-leer {
   padding: var(--s4) 0 0;
   border-top: 1px solid var(--rule);
 }
