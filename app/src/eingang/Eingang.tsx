@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Denkfeld } from "../lernen/Denkfeld";
+import { normalisiere } from "../lernen/liste";
 import { Markdown } from "../markdown/Markdown";
 import { useVault } from "../vault";
 import { tauriEingangApi, type EingangApi, type EingangStand, type KnotenVorschlag } from "./api";
@@ -38,19 +40,19 @@ function artLabel(schluessel: string): string {
   return ARTEN[schluessel] ?? "Sonstige";
 }
 
+/** `q` is already normalised, see `normalisiere`. */
 function passtZurSuche(k: KnotenVorschlag, q: string): boolean {
-  const art = artSchluessel(k);
-  return (
-    k.titel.toLowerCase().includes(q) ||
-    k.aussage.toLowerCase().includes(q) ||
-    k.text.toLowerCase().includes(q) ||
-    (k.quelle?.toLowerCase().includes(q) ?? false) ||
-    (k.hinweis?.toLowerCase().includes(q) ?? false) ||
-    (k.art?.toLowerCase().includes(q) ?? false) ||
-    artLabel(art).toLowerCase().includes(q) ||
-    k.themen.some((t) => t.titel.toLowerCase().includes(q)) ||
-    k.aliase.some((a) => a.toLowerCase().includes(q))
-  );
+  return [
+    k.titel,
+    k.aussage,
+    k.text,
+    k.quelle,
+    k.hinweis,
+    k.art,
+    artLabel(artSchluessel(k)),
+    ...k.themen.map((t) => t.titel),
+    ...k.aliase,
+  ].some((feld) => normalisiere(feld ?? "").includes(q));
 }
 
 function Zusatz({ titel, eintraege }: { titel: string; eintraege: string[] }) {
@@ -252,7 +254,7 @@ export function Eingang({ api = tauriEingangApi }: Props) {
   }
 
   const vorschlaege = stand.vorschlaege;
-  const q = suche.trim().toLowerCase();
+  const q = normalisiere(suche.trim());
   const suchTreffer = q ? vorschlaege.filter((k) => passtZurSuche(k, q)) : vorschlaege;
   const vorhandeneArten = new Set(vorschlaege.map(artSchluessel));
   const filterOptionen = [
@@ -266,12 +268,6 @@ export function Eingang({ api = tauriEingangApi }: Props) {
     zaehler[a] = (zaehler[a] ?? 0) + 1;
   }
   const gefiltert = artFilter === "alle" ? suchTreffer : suchTreffer.filter((k) => artSchluessel(k) === artFilter);
-  const sucheTrim = suche.trim();
-  const leerMeldung = sucheTrim
-    ? artFilter === "alle"
-      ? `Keine Einträge für „${sucheTrim}“.`
-      : `Keine Einträge für „${sucheTrim}“ in ${artLabel(artFilter)}.`
-    : `Keine Einträge für „${artLabel(artFilter)}“.`;
 
   return (
     <section className="ansicht eingang">
@@ -298,71 +294,32 @@ export function Eingang({ api = tauriEingangApi }: Props) {
         <p className="gedaempft">Noch nichts im Eingang.</p>
       ) : (
         <>
-          <div className="eingang-filter" data-testid="eingang-filter">
-            <div className="auswahl eingang-filter-wahl" role="group" aria-label="Vorschläge nach Art filtern">
-              {filterOptionen.map((wert) => (
-                <button
-                  key={wert}
-                  type="button"
-                  aria-pressed={artFilter === wert}
-                  data-testid={`eingang-filter-${wert}`}
-                  onClick={() => setArtFilter(wert)}
-                >
-                  <span>{artLabel(wert)}</span>
-                  <span className="eingang-filter-zahl">{zaehler[wert] ?? 0}</span>
-                </button>
-              ))}
-            </div>
-            <div className="eingang-suche-feld">
-              <input
-                ref={sucheRef}
-                type="search"
-                className="eingang-suche"
-                data-testid="eingang-suche"
-                aria-label="Eingang durchsuchen"
-                placeholder="Suchen …"
-                value={suche}
-                onChange={(ev) => setSuche(ev.target.value)}
-                onKeyDown={(ev) => {
-                  if (ev.key === "Escape" && suche) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    ev.nativeEvent.stopPropagation();
-                    setSuche("");
-                  }
-                }}
-              />
-              {suche && (
-                <button
-                  type="button"
-                  className="eingang-suche-leeren"
-                  data-testid="eingang-suche-leeren"
-                  aria-label="Suche leeren"
-                  onClick={() => {
-                    setSuche("");
-                    sucheRef.current?.focus();
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          </div>
+          <FilterLeiste
+            name="eingang"
+            optionen={filterOptionen.map((wert) => ({ wert, label: artLabel(wert), anzahl: zaehler[wert] ?? 0 }))}
+            wahl={artFilter}
+            onWahl={setArtFilter}
+            wahlLabel="Vorschläge nach Art filtern"
+            suche={suche}
+            onSuche={setSuche}
+            sucheLabel="Eingang durchsuchen"
+            platzhalter="Suchen …"
+            sucheRef={sucheRef}
+          />
 
           {gefiltert.length === 0 ? (
-            <div className="eingang-leer" data-testid="eingang-leer" role="status">
-              <p>{leerMeldung}</p>
-              <button
-                type="button"
-                data-testid="eingang-filter-reset"
-                onClick={() => {
-                  setArtFilter("alle");
-                  setSuche("");
-                }}
-              >
-                Filter zurücksetzen
-              </button>
-            </div>
+            <FilterLeerZustand
+              name="eingang"
+              was="Einträge"
+              suche={suche}
+              filter={artFilter === "alle" ? undefined : artLabel(artFilter)}
+              onZuruecksetzen={() => {
+                setArtFilter("alle");
+                setSuche("");
+                // The button that was clicked disappears.
+                sucheRef.current?.focus();
+              }}
+            />
           ) : (
             <ul className="eingang-liste" aria-label="Knoten-Vorschläge">
               {gefiltert.map((k) => {

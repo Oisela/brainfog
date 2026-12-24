@@ -96,6 +96,18 @@ async function tippe(nr: number, wert: string) {
   });
 }
 
+const teil = <T extends HTMLElement = HTMLElement>(testid: string) =>
+  wurzel.querySelector<T>(`[data-testid="${testid}"]`);
+async function sucheNach(wert: string) {
+  const feld = teil<HTMLInputElement>("eingang-suche")!;
+  const setzen = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => {
+    setzen.call(feld, wert);
+    feld.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const titel = () => [...wurzel.querySelectorAll(".eingang-titel")].map((e) => e.textContent?.trim());
+
 describe("Eingang", () => {
   it("says so when nothing waits", async () => {
     await zeige(api(LEER));
@@ -425,23 +437,25 @@ describe("Eingang", () => {
       suche.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-    const leer = wurzel.querySelector('[data-testid="eingang-leer"]')!;
+    const leer = wurzel.querySelector('[data-testid="eingang-filter-leer"]')!;
     expect(leer).not.toBeNull();
-    expect(leer.textContent).toContain("Keine Einträge für „unauffindbar“");
+    expect(leer.textContent).toContain("Keine Einträge für „unauffindbar“.");
     expect(wurzel.querySelector(".eingang-liste")).toBeNull();
 
     await act(async () => {
       wurzel.querySelector<HTMLButtonElement>('[data-testid="eingang-filter-reset"]')!.click();
     });
-    expect(wurzel.querySelector('[data-testid="eingang-leer"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="eingang-filter-leer"]')).toBeNull();
     expect(wurzel.querySelectorAll(".eingang-liste > li")).toHaveLength(1);
+    // The reset button is gone, so the focus must not fall to the page.
+    expect(document.activeElement).toBe(suche);
 
     // Vault switch clears active search/type filter
     await act(async () => {
       setzen.call(suche, "weg");
       suche.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(wurzel.querySelector('[data-testid="eingang-leer"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="eingang-filter-leer"]')).not.toBeNull();
     const andererVault = { vault: { root: "/vault-2" } as VaultSummary, wechsle: () => {}, fehler: null };
     await act(async () =>
       root!.render(
@@ -451,7 +465,68 @@ describe("Eingang", () => {
       ),
     );
     await act(async () => {});
-    expect(wurzel.querySelector('[data-testid="eingang-leer"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="eingang-filter-leer"]')).toBeNull();
     expect(wurzel.querySelector<HTMLInputElement>('[data-testid="eingang-suche"]')?.value).toBe("");
+  });
+
+  it("finds umlauts and ß without typing them, in every searched field", async () => {
+    const k = (id: string, x: Partial<KnotenVorschlag>): KnotenVorschlag => ({
+      ...HOOKE,
+      id,
+      stand: id,
+      art: "aussage",
+      aussage: "",
+      text: "",
+      themen: [],
+      quelle: null,
+      ...x,
+    });
+    await zeige(
+      api({
+        ...LEER,
+        vorschlaege: [
+          k("a", { titel: "Übung" }),
+          k("b", { titel: "B", aussage: "Dämpfung" }),
+          k("c", { titel: "C", text: "Maßstab" }),
+          k("d", { titel: "D", quelle: "Vorträge" }),
+          k("e", { titel: "E", hinweis: "Prüfen" }),
+          k("f", { titel: "F", art: "groessenordnung" }),
+          k("g", { titel: "G", themen: [{ id: "T", titel: "Wärme" }] }),
+          k("h", { titel: "H", aliase: ["Stoß"] }),
+        ],
+      }),
+    );
+    for (const [suche, treffer] of [
+      ["ubung", "Übung"],
+      ["ÜBUNG", "Übung"],
+      ["dampfung", "B"],
+      ["massstab", "C"],
+      ["vortrage", "D"],
+      ["prufen", "E"],
+      ["grossenordnung", "F"],
+      ["Größenordnung", "F"],
+      ["warme", "G"],
+      [" stoss ", "H"],
+    ]) {
+      await sucheNach(suche);
+      expect(titel(), suche).toEqual([treffer]);
+    }
+  });
+
+  it("names search and type in the empty state and resets both", async () => {
+    await zeige(api({ ...LEER, vorschlaege: [HOOKE, { ...HOOKE, id: "K2", titel: "Impuls", art: "begriff", stand: "s2" }] }));
+    await act(async () => teil("eingang-filter-begriff")!.click());
+    await sucheNach("hooke");
+    expect(teil("eingang-filter-leer")!.getAttribute("role")).toBe("status");
+    expect(teil("eingang-filter-leer")!.querySelector("p")!.textContent).toBe(
+      "Keine Einträge für „hooke“ unter „Begriff“.",
+    );
+    // The chosen type stays in the bar with 0, the others show where the hits are.
+    expect(teil("eingang-filter-begriff")!.textContent).toBe("Begriff0");
+    expect(teil("eingang-filter-formel")!.textContent).toBe("Formel1");
+    await act(async () => teil("eingang-filter-reset")!.click());
+    expect(titel()).toEqual(["Hooke", "Impuls"]);
+    expect(teil("eingang-filter-alle")!.getAttribute("aria-pressed")).toBe("true");
+    expect(teil<HTMLInputElement>("eingang-suche")!.value).toBe("");
   });
 });
