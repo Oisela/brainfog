@@ -1916,9 +1916,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
               value={suche}
               onChange={(e) => setSuche(e.target.value)}
               onKeyDown={(e) => {
+                // Escape ends the composition first; the text stays.
+                if (e.nativeEvent.isComposing) return;
                 if (e.key === "Escape" && suche !== "") {
                   e.preventDefault();
                   e.stopPropagation();
+                  e.nativeEvent.stopPropagation();
                   setSuche("");
                 }
               }}
