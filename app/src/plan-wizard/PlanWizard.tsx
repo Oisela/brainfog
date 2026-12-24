@@ -503,6 +503,14 @@ export function PlanWizard({
             placeholder="Filtern: Fach oder Text"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && filter) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.nativeEvent.stopPropagation();
+                setFilter("");
+              }
+            }}
           />
         </div>
         {schritt === 0 && schrittWissen()}
@@ -1022,7 +1030,16 @@ export function PlanWizard({
       label="Plan-Assistent"
       className={tutorOffen && modus ? "plan-wizard mit-tutor" : "plan-wizard"}
       data-testid="plan-wizard"
-      schliessenBeiEsc={(e) => !e.isComposing && !laeuftRef.current}
+      schliessenBeiEsc={(e) => {
+        if (e.isComposing || laeuftRef.current) return false;
+        if (filter && e.target instanceof HTMLInputElement && e.target.type === "search") {
+          e.preventDefault();
+          e.stopPropagation();
+          setFilter("");
+          return false;
+        }
+        return true;
+      }}
       schliessenBeiSchleier={!laeuft}
       onSchliessen={() => {
         if (!laeuftRef.current) onSchliessen(false);

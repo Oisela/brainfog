@@ -539,6 +539,31 @@ describe("PlanWizard", () => {
     expect(gruppen()).toEqual([["WL · 1", true]]);
   });
 
+  it("clears the filter on Escape without closing the dialog, and closes on Escape when empty", async () => {
+    const { api } = fake();
+    const geschlossen = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root!.render(<PlanWizard api={api} onSchliessen={geschlossen} />));
+    await klick("Alles neu planen");
+
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Liste filtern']")!;
+    await waehle(feld, "skizze");
+    expect(feld.value).toBe("skizze");
+
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(feld.value).toBe("");
+    expect(geschlossen).not.toHaveBeenCalled();
+
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(geschlossen).toHaveBeenCalledTimes(1);
+  });
+
   it("searches cached tasks in step 4 without scanning PDFs", async () => {
     const { api, log } = fake();
     wurzel = document.createElement("div");

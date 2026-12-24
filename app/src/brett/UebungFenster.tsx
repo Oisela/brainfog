@@ -440,7 +440,16 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
     <>
       {/* Outside the window so minimizing never stops live probing of theory tiles (UE3 / #1807). */}
       {lauf?.art === "liest" && <ProbeLaeufer />}
-      <Dialog className="lektion-fenster" label="Übung starten" groesseMerken="uebung" onSchliessen={ablegen} schliessenBeiSchleier={false} versteckt={klein} portal>
+      <Dialog
+        className="lektion-fenster"
+        label="Übung starten"
+        groesseMerken="uebung"
+        onSchliessen={ablegen}
+        schliessenBeiEsc={(e) => !(suche && e.target instanceof HTMLInputElement && e.target.type === "search")}
+        schliessenBeiSchleier={false}
+        versteckt={klein}
+        portal
+      >
       <header className="lektion-kopf">
         <h2>Übung starten</h2>
         <div className="auswahl uebung-modus" role="group" aria-label="Art der Übung">
@@ -638,6 +647,14 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                   autoFocus={!blatt}
                   value={suche}
                   onChange={(e) => setSuche(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && suche) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.nativeEvent.stopPropagation();
+                      setSuche("");
+                    }
+                  }}
                 />
                 <span className="auswahl" role="group" aria-label="Blatt-Ansicht">
                   <button type="button" aria-pressed={!ordnerBaum} onClick={() => setOrdnerBaum(false)}>

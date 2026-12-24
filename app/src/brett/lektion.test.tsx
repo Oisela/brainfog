@@ -312,6 +312,30 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(oben()).toEqual(["Größenordnung"]);
   });
 
+  it("clears source search on Escape without closing the dialog, and closes on Escape when empty", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    lektionFenster.oeffne({ datei: "D1" });
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1" }} />));
+    const suche = document.querySelector<HTMLInputElement>(".lektion-suche")!;
+
+    await tippe(suche, "Skriptum");
+    expect(suche.value).toBe("Skriptum");
+
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(suche.value).toBe("");
+    expect(lektionFenster.zustand()).not.toBeNull();
+
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(lektionFenster.zustand()).toBeNull();
+  });
+
   it("started from a Cortex without a preselected source, collapses all sources under „Weitere Quellen“ (0.8.22, LE1)", async () => {
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",
