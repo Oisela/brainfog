@@ -955,6 +955,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       label="Lektion erstellen"
       groesseMerken="lektion"
       onSchliessen={ablegen}
+      schliessenBeiEsc={(e) => !(suche && e.target instanceof HTMLInputElement && e.target.type === "search")}
       schliessenBeiSchleier={false}
       versteckt={klein}
       portal
@@ -988,6 +989,14 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   aria-label="Quellen suchen"
                   value={suche}
                   onChange={(e) => setSuche(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && suche) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.nativeEvent.stopPropagation();
+                      setSuche("");
+                    }
+                  }}
                 />
                 <span className="auswahl" role="group" aria-label="Quellen-Ansicht">
                   <button type="button" aria-pressed={!ordnerBaum} onClick={() => setOrdnerBaum(false)}>

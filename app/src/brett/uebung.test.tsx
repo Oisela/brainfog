@@ -223,6 +223,30 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     expect(namen()).toEqual(["Größenordnung"]);
   });
 
+  it("clears sheet search on Escape without closing the dialog, and closes on Escape when empty", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Übungsblatt 1.pdf", gewaehlt: false }],
+    });
+    lektionFenster.oeffne({ cortex: "T3", uebung: true });
+    await act(async () => root.render(<UebungFenster wo={{ cortex: "T3", uebung: true }} />));
+    const suche = document.querySelector<HTMLInputElement>('input[aria-label="Blatt suchen"]')!;
+
+    await tippe(suche, "Blatt");
+    expect(suche.value).toBe("Blatt");
+
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(suche.value).toBe("");
+    expect(lektionFenster.zustand()).not.toBeNull();
+
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(lektionFenster.zustand()).toBeNull();
+  });
+
   it("opens the exercise whiteboard with meta when starting an exercise without theory first (UE1806)", async () => {
     befehle.tutor_lektion_start = () => ({ cortex: "Optik", quellen: [{ datei: "D9", pfad: "Optik/Blatt 9.pdf", gewaehlt: true }] });
     befehle.tutor_uebung_vorbereiten = () => ({
