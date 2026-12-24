@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { leseKontext } from "./kontext";
 import {
@@ -317,62 +318,22 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
       </div>
 
       {threads.length > 0 && (
-        <div className="feedback-dev-filter" data-testid="feedback-dev-filter">
-          <div className="auswahl" role="group" aria-label="Threads nach Status filtern">
-            {(Object.keys(FILTER_NAME) as ThreadFilter[]).map((id) => {
-              const anzahl = gefunden.filter((t) => passtZumFilter(t, id)).length;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={filter === id}
-                  data-testid={`feedback-filter-${id}`}
-                  aria-label={`${FILTER_NAME[id]} (${anzahl})`}
-                  title={`Threads anzeigen: ${FILTER_NAME[id]}`}
-                  onClick={() => setFilter(id)}
-                >
-                  <span>{FILTER_NAME[id]}</span>
-                  <span className="feedback-dev-filter-zahl">{anzahl}</span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="feedback-dev-suche-feld">
-            <input
-              ref={sucheRef}
-              type="search"
-              className="feedback-dev-suche"
-              data-testid="feedback-suche"
-              aria-label="Threads durchsuchen"
-              placeholder="Threads suchen …"
-              autoComplete="off"
-              value={suche}
-              onChange={(e) => setSuche(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && suche) {
-                  e.preventDefault();
-                  e.nativeEvent.stopPropagation();
-                  setSuche("");
-                }
-              }}
-            />
-            {suche && (
-              <button
-                type="button"
-                className="feedback-dev-suche-leeren"
-                data-testid="feedback-suche-leeren"
-                aria-label="Suche leeren"
-                title="Suche leeren (Esc)"
-                onClick={() => {
-                  setSuche("");
-                  sucheRef.current?.focus();
-                }}
-              >
-                ×
-              </button>
-            )}
-          </div>
-        </div>
+        <FilterLeiste
+          name="feedback"
+          optionen={(Object.keys(FILTER_NAME) as ThreadFilter[]).map((id) => ({
+            wert: id,
+            label: FILTER_NAME[id],
+            anzahl: gefunden.filter((t) => passtZumFilter(t, id)).length,
+          }))}
+          wahl={filter}
+          onWahl={setFilter}
+          wahlLabel="Threads nach Status filtern"
+          suche={suche}
+          onSuche={setSuche}
+          sucheLabel="Threads durchsuchen"
+          platzhalter="Threads suchen …"
+          sucheRef={sucheRef}
+        />
       )}
 
       {fehler && (
@@ -393,26 +354,17 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
           Noch keine 2-Wege-Feedback-Threads vorhanden.
         </p>
       ) : sichtbar.length === 0 ? (
-        <div className="feedback-dev-leer" data-testid="feedback-filter-leer" role="status">
-          <p>
-            {suchtext
-              ? `Keine Treffer für „${suchtext}“${filter === "alle" ? "" : ` in ${FILTER_NAME[filter]}`}.`
-              : `Keine Treffer für „${FILTER_NAME[filter]}“.`}
-          </p>
-          <button
-            type="button"
-            data-testid="feedback-filter-reset"
-            aria-label="Filter zurücksetzen"
-            title="Alle Threads wieder anzeigen"
-            onClick={() => {
-              setFilter("alle");
-              setSuche("");
-              sucheRef.current?.focus();
-            }}
-          >
-            Filter zurücksetzen
-          </button>
-        </div>
+        <FilterLeerZustand
+          name="feedback"
+          was="Threads"
+          suche={suche}
+          filter={filter === "alle" ? undefined : FILTER_NAME[filter]}
+          onZuruecksetzen={() => {
+            setFilter("alle");
+            setSuche("");
+            sucheRef.current?.focus();
+          }}
+        />
       ) : (
         <div className="feedback-dev-layout">
           <ul className="feedback-dev-liste" role="listbox" aria-label="Feedback-Threads">

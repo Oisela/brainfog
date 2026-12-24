@@ -238,8 +238,10 @@ describe("2-Wege-Feedback-Entwicklermodus (#2746)", () => {
       root.render(<FeedbackThreadAnsicht api={api} />);
     });
 
-    // Every button in the view must expose both title and aria-label.
-    for (const btn of Array.from(host.querySelectorAll("button"))) {
+    // Every button owned by this view (outside shared FilterLeiste/FilterLeerZustand) exposes title and aria-label.
+    for (const btn of Array.from(host.querySelectorAll("button")).filter(
+      (b) => !b.closest(".filter-leiste, .filter-leer"),
+    )) {
       expect(btn.getAttribute("title"), `missing title on ${btn.textContent}`).toBeTruthy();
       expect(btn.getAttribute("aria-label"), `missing aria-label on ${btn.textContent}`).toBeTruthy();
     }
@@ -384,15 +386,19 @@ describe("Status-Filter und Live-Suche der Threads", () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, wert);
       feld.dispatchEvent(new Event("input", { bubbles: true }));
     });
-  const rendere = (liste = threads) =>
+  const rendere = (liste = threads, key?: string) =>
     act(async () => {
       root.render(
-        <FeedbackThreadAnsicht api={baueMockApi({ threadsLaden: vi.fn(async () => liste) })} />,
+        <FeedbackThreadAnsicht key={key} api={baueMockApi({ threadsLaden: vi.fn(async () => liste) })} />,
       );
     });
 
   it("filtert nach Status, zählt richtig und zeigt nur sichtbare Threads im Detail", async () => {
     await rendere();
+    expect(q("feedback-filter")?.classList.contains("filter-leiste")).toBe(true);
+    expect(q("feedback-filter")?.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe(
+      "Threads nach Status filtern",
+    );
     expect(q("feedback-filter-alle")!.textContent).toBe("Alle5");
     expect(q("feedback-filter-offen")!.textContent).toBe("Offen2");
     expect(q("feedback-filter-beantwortet")!.textContent).toBe("Beantwortet1");
@@ -438,18 +444,30 @@ describe("Status-Filter und Live-Suche der Threads", () => {
     await rendere();
     await klick("feedback-filter-beantwortet");
     await tippe("xyz");
-    expect(q("feedback-filter-leer")!.textContent).toContain("Keine Treffer für „xyz“ in Beantwortet.");
+    const leer = q("feedback-filter-leer")!;
+    expect(leer.classList.contains("filter-leer")).toBe(true);
+    expect(leer.getAttribute("role")).toBe("status");
+    expect(leer.textContent).toContain("Keine Threads für „xyz“ unter „Beantwortet“.");
     expect(q("feedback-dev-detail")).toBeNull();
 
     await klick("feedback-filter-reset");
     expect(titel()).toHaveLength(5);
     expect(q<HTMLInputElement>("feedback-suche")!.value).toBe("");
     expect(q("feedback-filter-alle")!.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(q("feedback-suche"));
+
+    // Also covers empty state without search text (status filter alone leaves 0 hits).
+    await rendere([threads[0]], "einzeln");
+    await klick("feedback-filter-beantwortet");
+    expect(q("feedback-filter-leer")!.textContent).toContain("Keine Threads unter „Beantwortet“.");
+    await klick("feedback-filter-reset");
+    expect(titel()).toEqual(["Leiste kleben"]);
+    expect(document.activeElement).toBe(q("feedback-suche"));
   });
 
   it("blendet die Filterleiste ohne Threads aus", async () => {
     await rendere([]);
-    expect(q("feedback-dev-filter")).toBeNull();
+    expect(q("feedback-filter")).toBeNull();
     expect(q("feedback-dev-leer")).not.toBeNull();
   });
 
@@ -472,9 +490,11 @@ describe("Status-Filter und Live-Suche der Threads", () => {
           new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
         );
       });
+    q<HTMLInputElement>("feedback-suche")!.focus();
     await tippe("leiste");
     await esc();
     expect(q<HTMLInputElement>("feedback-suche")!.value).toBe("");
+    expect(document.activeElement).toBe(q("feedback-suche"));
     expect(onSchliesse).not.toHaveBeenCalled();
     await esc();
     expect(onSchliesse).toHaveBeenCalledTimes(1);
