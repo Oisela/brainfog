@@ -670,73 +670,7 @@ textarea.brett-eigen {
   transition: left calc(120ms * var(--tempo-k, 1)) ease-out, top calc(120ms * var(--tempo-k, 1)) ease-out, transform calc(120ms * var(--tempo-k, 1)) ease-out;
 }
 
-/* Whiteboard overview live search and Cortex filter bar (Karte 2812). */
-.dialog.wb-uebersicht .wb-filter {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  width: 100%;
-  min-width: 0;
-}
-.dialog.wb-uebersicht .wb-suche-feld {
-  position: relative;
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-width: 0;
-}
-.dialog.wb-uebersicht .wb-suche {
-  width: 100%;
-  min-width: 0;
-  min-height: var(--knopf-h);
-  padding: var(--s-fein) var(--s8) var(--s-fein) var(--s3);
-}
-.dialog.wb-uebersicht .wb-suche::-webkit-search-cancel-button {
-  display: none;
-}
-.dialog.wb-uebersicht .wb-suche-leeren {
-  position: absolute;
-  right: var(--s1);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-xs);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--t-m);
-  line-height: 1;
-}
-.dialog.wb-uebersicht .wb-suche-leeren:hover {
-  background: var(--faint);
-  color: var(--ink);
-}
-.dialog.wb-uebersicht .wb-filter-wahl {
-  align-self: flex-start;
-  flex-wrap: wrap;
-  max-width: 100%;
-  min-width: 0;
-}
-.dialog.wb-uebersicht .wb-filter-wahl > button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s1);
-  white-space: nowrap;
-}
-.dialog.wb-uebersicht .wb-filter-zahl {
-  font-variant-numeric: tabular-nums;
-}
-.dialog.wb-uebersicht .wb-leer {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--s2);
-  padding: var(--s2) 0;
-  color: var(--muted);
-}
-.dialog.wb-uebersicht .wb-leer p {
-  margin: 0;
+/* Stretch shared FilterLeiste across the centered overview head (#2843). */
+.dialog.wb-uebersicht .wb-uebersicht-kopf > .filter-leiste {
+  flex: 1 1 100%;
 }
