@@ -6,8 +6,9 @@
 use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, Local};
 use lern_core::bretter::bau::{self, Bau};
@@ -16,6 +17,9 @@ use lern_core::Vault;
 use tokio::sync::watch;
 
 static LAUFEND: Mutex<BTreeSet<(PathBuf, String)>> = Mutex::new(BTreeSet::new());
+
+/// How often to retry opening the lock file when a scanner or indexer briefly holds it on Windows.
+const SPERR_VERSUCHE: u32 = 5;
 
 struct BauSperre {
     schluessel: (PathBuf, String),
@@ -34,6 +38,56 @@ impl Drop for BauSperre {
     }
 }
 
+enum DateiSperre {
+    /// Lock acquired, or open/lock failed so we fall back to the in-process `LAUFEND` guard.
+    Frei(Option<File>),
+    /// Another process holds the OS lock (`TryLockError::WouldBlock`).
+    Belegt,
+}
+
+fn ist_voruebergehend(e: &std::io::Error) -> bool {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    e.kind() == std::io::ErrorKind::PermissionDenied
+        || (cfg!(windows) && e.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+}
+
+fn oeffne_mit_wiederholung<T>(
+    mut oeffnen: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let mut versuch = 0;
+    loop {
+        match oeffnen() {
+            Err(e) if versuch < SPERR_VERSUCHE && ist_voruebergehend(&e) => {
+                versuch += 1;
+                std::thread::sleep(Duration::from_millis(50 * u64::from(versuch)));
+            }
+            other => return other,
+        }
+    }
+}
+
+fn datei_sperren(pfad: &Path) -> DateiSperre {
+    let Some(ordner) = pfad.parent() else {
+        return DateiSperre::Frei(None);
+    };
+    if std::fs::create_dir_all(ordner).is_err() {
+        return DateiSperre::Frei(None);
+    }
+    let Ok(f) = oeffne_mit_wiederholung(|| {
+        OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(pfad)
+    }) else {
+        return DateiSperre::Frei(None);
+    };
+    match f.try_lock() {
+        Ok(()) | Err(TryLockError::Error(_)) => DateiSperre::Frei(Some(f)),
+        Err(TryLockError::WouldBlock) => DateiSperre::Belegt,
+    }
+}
+
 fn bau_sperren(vault: &Vault, brett: &str) -> Option<BauSperre> {
     let schluessel = (vault.root().to_path_buf(), brett.to_string());
     {
@@ -42,6 +96,10 @@ fn bau_sperren(vault: &Vault, brett: &str) -> Option<BauSperre> {
             return None;
         }
     }
+    let mut sperre = BauSperre {
+        schluessel,
+        datei: None,
+    };
     let sicher: String = brett
         .chars()
         .map(|c| {
@@ -56,29 +114,11 @@ fn bau_sperren(vault: &Vault, brett: &str) -> Option<BauSperre> {
         .root()
         .join(".lern")
         .join(format!("bau-{sicher}.lock"));
-    let datei = (|| -> Option<File> {
-        let ordner = pfad.parent()?;
-        std::fs::create_dir_all(ordner).ok()?;
-        let f = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&pfad)
-            .ok()?;
-        match f.try_lock() {
-            Ok(()) => Some(f),
-            Err(TryLockError::WouldBlock) => None,
-            Err(TryLockError::Error(_)) => Some(f),
-        }
-    })();
-    if datei.is_none() && pfad.exists() {
-        LAUFEND
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&schluessel);
-        return None;
+    match datei_sperren(&pfad) {
+        DateiSperre::Frei(f) => sperre.datei = f,
+        DateiSperre::Belegt => return None,
     }
-    Some(BauSperre { schluessel, datei })
+    Some(sperre)
 }
 
 /// How one order ended.
@@ -195,4 +235,122 @@ where
         }
     }
     erledigt
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_conflict_returns_none_and_drop_releases_locks() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let pfad = dir.path().join(".lern").join("bau-brett1.lock");
+        std::fs::create_dir_all(pfad.parent().unwrap()).unwrap();
+
+        let ext = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&pfad)
+            .unwrap();
+        ext.lock().unwrap();
+
+        // External OS lock causes WouldBlock -> bau_sperren returns None and cleans up LAUFEND.
+        assert!(bau_sperren(&vault, "brett1").is_none());
+
+        drop(ext);
+
+        // Once the external lock is gone, bau_sperren acquires both LAUFEND and OS lock.
+        let sperre = bau_sperren(&vault, "brett1").expect("lock should be free now");
+        assert!(sperre.datei.is_some());
+        // Second in-process caller is blocked by LAUFEND.
+        assert!(bau_sperren(&vault, "brett1").is_none());
+
+        drop(sperre);
+
+        // Drop released both the OS lock and LAUFEND.
+        let check = OpenOptions::new().write(true).open(&pfad).unwrap();
+        check
+            .try_lock()
+            .expect("OS lock should be released on Drop");
+        drop(check);
+        assert!(bau_sperren(&vault, "brett1").is_some());
+    }
+
+    #[test]
+    fn existing_unopenable_lock_path_falls_back_instead_of_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let pfad = dir.path().join(".lern").join("bau-blockiert.lock");
+        // A directory at the lock path makes `pfad.exists() == true` while `open` fails.
+        std::fs::create_dir_all(&pfad).unwrap();
+
+        let sperre = bau_sperren(&vault, "blockiert")
+            .expect("open failure must fall back to in-process guard, not look like WouldBlock");
+        assert!(sperre.datei.is_none());
+        // In-process guard still prevents concurrent builds of the same board.
+        assert!(bau_sperren(&vault, "blockiert").is_none());
+        drop(sperre);
+        assert!(bau_sperren(&vault, "blockiert").is_some());
+    }
+
+    #[test]
+    fn open_retries_transient_permission_denied_and_recovers() {
+        use std::io::{Error as IoError, ErrorKind};
+
+        let mut versuche = 0;
+        let r = oeffne_mit_wiederholung(|| {
+            versuche += 1;
+            if versuche < 3 {
+                Err(IoError::from(ErrorKind::PermissionDenied))
+            } else {
+                Ok(versuche)
+            }
+        });
+        assert_eq!(r.unwrap(), 3);
+
+        let mut versuche = 0;
+        let r: std::io::Result<()> = oeffne_mit_wiederholung(|| {
+            versuche += 1;
+            Err(IoError::from(ErrorKind::PermissionDenied))
+        });
+        assert_eq!(r.unwrap_err().kind(), ErrorKind::PermissionDenied);
+        assert_eq!(versuche, SPERR_VERSUCHE + 1);
+
+        let mut versuche = 0;
+        let r: std::io::Result<()> = oeffne_mit_wiederholung(|| {
+            versuche += 1;
+            Err(IoError::from(ErrorKind::NotFound))
+        });
+        assert_eq!(r.unwrap_err().kind(), ErrorKind::NotFound);
+        assert_eq!(versuche, 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_sharing_violation_waits_for_release() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let pfad = dir.path().join(".lern").join("bau-win.lock");
+        std::fs::create_dir_all(pfad.parent().unwrap()).unwrap();
+        std::fs::write(&pfad, b"").unwrap();
+
+        let gesperrt = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&pfad)
+            .unwrap();
+        let frei = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            drop(gesperrt);
+        });
+
+        let sperre = bau_sperren(&vault, "win")
+            .expect("transient sharing violation should recover via retry");
+        frei.join().unwrap();
+        assert!(sperre.datei.is_some());
+    }
 }
