@@ -420,7 +420,7 @@ describe("Vorlesungen: Suche und Filter der Liste", () => {
   const klick = (text: string) => act(async () => knopf(text)!.click());
   const pillen = () => [...wurzel.querySelectorAll("[role=group] button")];
   const gedrueckt = () => pillen().filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent);
-  const leer = () => wurzel.querySelector(".vorlesungen-leer p")?.textContent;
+  const leer = () => wurzel.querySelector("[data-testid=vorlesungen-filter-leer] p")?.textContent;
 
   afterEach(() => {
     vi.mocked(api.vorlesungenListe).mockImplementation(async () => [zeile(z.ton)]);
