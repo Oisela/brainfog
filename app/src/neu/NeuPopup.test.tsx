@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -110,6 +111,36 @@ vi.mock("@tauri-apps/api/app", () => ({
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const neuCss = readFileSync("src/neu/neu.css", "utf8");
+const tokensCss = readFileSync("src/design/tokens.css", "utf8");
+
+function regelBlock(css: string, selektor: string): string {
+  const escaped = selektor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const bloecke = [...css.matchAll(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`, "g"))].map((m) => m[1]);
+  if (bloecke.length === 0) throw new Error(`Regel nicht gefunden: ${selektor}`);
+  return bloecke.join("\n");
+}
+
+function tokenPx(block: string, name: string): number {
+  const treffer = new RegExp(`${name}:\\s*([0-9.]+)px;`).exec(block);
+  if (!treffer) throw new Error(`Token nicht gefunden: ${name}`);
+  return Number(treffer[1]);
+}
+
+function berechneCssPx(ausdruck: string, vw: number, tokens: Record<string, number>): number {
+  const ersetzt = ausdruck
+    .replace(/var\((--[\w-]+)\)/g, (_, name: string) => {
+      if (!(name in tokens)) throw new Error(`Unbekanntes Token: ${name}`);
+      return `${tokens[name]}`;
+    })
+    .replace(/100vw/g, `${vw}`)
+    .replace(/min\(/g, "Math.min(")
+    .replace(/max\(/g, "Math.max(")
+    .replace(/calc\(/g, "(")
+    .replace(/px/g, "");
+  return Function(`"use strict"; return (${ersetzt});`)() as number;
+}
 
 describe("NeuPopup logik", () => {
   it("shows popup only on a real update when a prior version is known and has entries", () => {
@@ -604,5 +635,45 @@ describe("NeuPopup", () => {
     await zeige({ daten: nurBugs });
     expect(document.body.querySelector('[data-testid="neu-popup-features"]')).toBeNull();
     expect(document.body.querySelectorAll('[data-testid="neu-popup-bugs"] li')).toHaveLength(2);
+  });
+
+  it("keeps .neu-popup clear of the floating feedback button at 800x720, 1280x720 and 1920x1080 (#2834)", () => {
+    const dialogRegel = regelBlock(neuCss, ".neu-popup");
+    const widthExpr = /(?:^|\n)\s*width:\s*([^;]+);/.exec(dialogRegel)?.[1]?.trim();
+    const maxWidthExpr = /(?:^|\n)\s*max-width:\s*([^;]+);/.exec(dialogRegel)?.[1]?.trim();
+    expect(widthExpr).toBeTruthy();
+    expect(maxWidthExpr).toBe(widthExpr);
+
+    const rootBlock = regelBlock(tokensCss, ":root");
+    const kompaktBlock = regelBlock(tokensCss, ':root[data-dichte="kompakt"]');
+    const normalTokens = {
+      "--s2": tokenPx(rootBlock, "--s2"),
+      "--s4": tokenPx(rootBlock, "--s4"),
+      "--knopf-h": tokenPx(rootBlock, "--knopf-h"),
+    };
+    const kompaktTokens = {
+      "--s2": tokenPx(kompaktBlock, "--s2"),
+      "--s4": tokenPx(kompaktBlock, "--s4"),
+      "--knopf-h": tokenPx(kompaktBlock, "--knopf-h"),
+    };
+
+    for (const [dichte, tokens] of [
+      ["normal", normalTokens],
+      ["kompakt", kompaktTokens],
+    ] as const) {
+      for (const vw of [800, 1280, 1920]) {
+        const breite = berechneCssPx(widthExpr!, vw, tokens);
+        const dialogRechts = (vw + breite) / 2;
+        const feedbackLinks = vw - tokens["--s4"] - tokens["--knopf-h"];
+        expect(
+          dialogRechts,
+          `${dichte} @ ${vw}px: Dialog rechts (${dialogRechts}) überlappt Feedback-Symbol links (${feedbackLinks})`,
+        ).toBeLessThanOrEqual(feedbackLinks - tokens["--s2"]);
+
+        if (vw >= 1280) {
+          expect(breite, `${dichte} @ ${vw}px sollte volle Breite behalten`).toBe(860);
+        }
+      }
+    }
   });
 });

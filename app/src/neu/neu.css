@@ -58,8 +58,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--s4);
-  width: min(860px, calc(100vw - 2 * var(--s4)));
-  max-width: min(860px, calc(100vw - 2 * var(--s4)));
+  /* Keep clear of the floating feedback button (right: --s4, width: --knopf-h) at narrow viewports like 800x720 (#2834). */
+  width: min(860px, calc(100vw - 2 * (var(--s4) + var(--knopf-h) + var(--s2))));
+  max-width: min(860px, calc(100vw - 2 * (var(--s4) + var(--knopf-h) + var(--s2))));
   scrollbar-gutter: stable;
 }
 .neu-popup-kopf {
