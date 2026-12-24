@@ -173,6 +173,15 @@
   border-top: 1px solid var(--rule);
 }
 
+/* Keep tall display fractions with radicals (e.g. \dfrac + \sqrt) inside the row box in WebKitGTK (#2888). */
+.brett-tabelle th .katex,
+.brett-tabelle td .katex {
+  display: inline-block;
+  vertical-align: baseline;
+  padding-block: 0.15em;
+  line-height: 1.2;
+}
+
 .brett-tabelle th.zahl,
 .brett-tabelle td.zahl {
   text-align: right;

@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -304,5 +306,32 @@ describe("Graph und Tabelle (I1)", () => {
     const svg = box.querySelector<SVGSVGElement>(`[data-id="${flach.id}"] svg`)!;
     expect(svg.innerHTML).not.toMatch(/NaN|Infinity/);
     expect(svg.querySelector("circle.brett-graph-punkt")).toBeNull();
+  });
+
+  it("renders display fractions with square-root denominators in table cells without clipping rules (#2888)", async () => {
+    const fock = String.raw`$|n\rangle=\dfrac{(\hat a^\dagger)^n}{\sqrt{n!}}|0\rangle$`;
+    const tab: BrettLiegend = {
+      ...tabelleBasis,
+      graph: undefined,
+      spalten: [{ name: "Zustand" }, { name: "Formel" }],
+      zeilen: [["Fock", fock]],
+    };
+    await zeige(brettMit([tab]));
+    const td = box.querySelector<HTMLTableCellElement>(`[data-id="${tab.id}"] tbody tr td:nth-child(2)`)!;
+    expect(td.querySelector(".katex .mfrac .sqrt")).not.toBeNull();
+    expect(td.querySelector(".katex-error, .brett-formel-kaputt")).toBeNull();
+    expect(td.textContent).not.toContain("$");
+
+    const css = readFileSync(resolve(__dirname, "./graph-tabelle.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const katexRegel = /\.brett-tabelle\s+th\s+\.katex,\s*\.brett-tabelle\s+td\s+\.katex\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(katexRegel).toMatch(/display:\s*inline-block/);
+    expect(katexRegel).toMatch(/vertical-align:\s*baseline/);
+    expect(katexRegel).toMatch(/padding-block:\s*0?\.\d+em/);
+    expect(katexRegel).toMatch(/line-height:\s*1\.2/);
+    expect(katexRegel).not.toMatch(/overflow(-[xy])?:\s*(hidden|auto|scroll|clip)/);
+
+    const tdRegel = /\.brett-tabelle\s+td\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(tdRegel).not.toMatch(/overflow(-[xy])?:\s*(hidden|auto|scroll|clip)/);
+    expect(tdRegel).not.toMatch(/(^|[;\s])height:/);
   });
 });
