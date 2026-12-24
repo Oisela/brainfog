@@ -1701,7 +1701,9 @@ describe("Bühne", () => {
 
 describe("buehne-hinweis beside open right-docked tutor (AT0870-BUEHNE, #2863)", () => {
   const buehneCss = readFileSync(path.join(__dirname, "buehne.css"), "utf8");
+  const feedbackCss = readFileSync(path.join(__dirname, "../feedback/feedback.css"), "utf8");
   const layoutCss = readFileSync(path.join(__dirname, "../layout/layout.css"), "utf8");
+  const reiterLinksCss = readFileSync(path.join(__dirname, "../layout/reiter-links.css"), "utf8");
 
   function berechnePx(ausdruck: string, vw: number): number {
     if (!ausdruck.trim()) throw new Error("empty CSS value");
@@ -1721,7 +1723,7 @@ describe("buehne-hinweis beside open right-docked tutor (AT0870-BUEHNE, #2863)",
     }
   }
 
-  function messeHinweis(opts: { vw: number; vh?: number; html: string; hansSpalte?: number; imKopf?: boolean }) {
+  function messeHinweis(opts: { vw: number; vh?: number; html: string; hansSpalte?: number; reiterBreite?: number; imKopf?: boolean }) {
     const win = new Window({ innerWidth: opts.vw, innerHeight: opts.vh ?? 720 });
     const doc = win.document;
     const style = doc.createElement("style");
@@ -1731,8 +1733,11 @@ describe("buehne-hinweis beside open right-docked tutor (AT0870-BUEHNE, #2863)",
         --knopf-h: 36px; --z-schwebend: 50; --sheet: #fff; --rule: #ccc;
         --ink: #000; --r-sm: 4px;
         ${opts.hansSpalte !== undefined ? `--hans-spalte: ${opts.hansSpalte}px;` : ""}
+        ${opts.reiterBreite !== undefined ? `--reiter-breite: ${opts.reiterBreite}px;` : ""}
       }
       ${layoutCss}
+      ${reiterLinksCss}
+      ${feedbackCss}
       ${buehneCss}
     `;
     doc.head.appendChild(style);
@@ -1750,43 +1755,48 @@ describe("buehne-hinweis beside open right-docked tutor (AT0870-BUEHNE, #2863)",
     return { position: cs.position, maxWidthRaw: cs.maxWidth, right, maxWidth, left: opts.vw - right - maxWidth, rechteKante: opts.vw - right };
   }
 
-  it("shifts .buehne-hinweis left of an open right-docked tutor at 1920, 1280, 1024 and 800 px", () => {
+  it("shifts .buehne-hinweis left of an open right-docked tutor and clear of the open left rail", () => {
     const offen =
-      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
+      '<div class="shell"><nav class="reiter-links"><div class="reiter-unten"><button type="button">Bau</button><button type="button">Einstellungen</button><button type="button">Feedback</button></div></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
     const offenReiterZu =
       '<div class="shell"><nav class="reiter-links reiter-zu"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
     const offenOhneReiter =
       '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
 
-    // 1920x1080: tutor 440px
+    // 1920x1080: rail 172px, tutor 440px
     const r1920 = messeHinweis({ vw: 1920, vh: 1080, html: offen, hansSpalte: 440 });
     expect(r1920.rechteKante).toBeLessThanOrEqual(1920 - 440 - 16);
-    expect(r1920.left).toBeGreaterThanOrEqual(16);
+    expect(r1920.left).toBeGreaterThanOrEqual(172 + 16);
 
-    // 1280x720: default clamp(400px, 32vw, 440px) = 409.6px
+    // 1280x720: rail 172px, default tutor clamp(400px, 32vw, 440px) = 409.6px
     const r1280Default = messeHinweis({ vw: 1280, vh: 720, html: offen });
     expect(r1280Default.rechteKante).toBeLessThanOrEqual(1280 - 409.6 - 16 + 0.1);
-    expect(r1280Default.left).toBeGreaterThanOrEqual(16);
+    expect(r1280Default.left).toBeGreaterThanOrEqual(172 + 16);
 
-    // 1280x720: explicit dragged width 410px
-    const r1280 = messeHinweis({ vw: 1280, vh: 720, html: offen, hansSpalte: 410 });
-    expect(r1280.rechteKante).toBeLessThanOrEqual(1280 - 410 - 16);
-    expect(r1280.left).toBeGreaterThanOrEqual(16);
+    // 1280x720: rail 172px, wide dragged tutor 600px (must clear .reiter-unten)
+    const r1280Breit = messeHinweis({ vw: 1280, vh: 720, html: offen, hansSpalte: 600 });
+    expect(r1280Breit.rechteKante).toBeLessThanOrEqual(1280 - 600 - 16);
+    expect(r1280Breit.left).toBeGreaterThanOrEqual(172 + 16);
 
-    // 1024x720: default 400px and wide dragged 614px
+    // 1024x720: rail 172px, default 400px and wide dragged 614px
     const r1024 = messeHinweis({ vw: 1024, vh: 720, html: offen });
     expect(r1024.rechteKante).toBeLessThanOrEqual(1024 - 400 - 16);
-    expect(r1024.left).toBeGreaterThanOrEqual(16);
+    expect(r1024.left).toBeGreaterThanOrEqual(172 + 16);
     const r1024Breit = messeHinweis({ vw: 1024, vh: 720, html: offen, hansSpalte: 614 });
     expect(r1024Breit.rechteKante).toBeLessThanOrEqual(1024 - 614 - 16);
-    expect(r1024Breit.left).toBeGreaterThanOrEqual(16);
+    expect(r1024Breit.left).toBeGreaterThanOrEqual(172 + 16);
 
-    // 800x720: rail open caps tutor at 35vw = 280px
+    // 1024x720: widened left rail (240px) keeps clear of the dragged rail edge
+    const r1024Leiste = messeHinweis({ vw: 1024, vh: 720, html: offen, reiterBreite: 240 });
+    expect(r1024Leiste.rechteKante).toBeLessThanOrEqual(1024 - 400 - 16);
+    expect(r1024Leiste.left).toBeGreaterThanOrEqual(240 + 16);
+
+    // 800x720: rail open (152px), tutor capped at 35vw = 280px
     const r800 = messeHinweis({ vw: 800, vh: 720, html: offen, hansSpalte: 410 });
     expect(r800.rechteKante).toBeLessThanOrEqual(800 - 280 - 16);
-    expect(r800.left).toBeGreaterThanOrEqual(16);
+    expect(r800.left).toBeGreaterThanOrEqual(152 + 16);
 
-    // 800x720: rail closed or absent caps tutor at 38vw = 304px
+    // 800x720: rail closed or absent caps tutor at 38vw = 304px, left stays at viewport edge
     const r800ReiterZu = messeHinweis({ vw: 800, vh: 720, html: offenReiterZu, hansSpalte: 410 });
     expect(r800ReiterZu.rechteKante).toBeLessThanOrEqual(800 - 304 - 16);
     expect(r800ReiterZu.left).toBeGreaterThanOrEqual(16);
@@ -1799,10 +1809,10 @@ describe("buehne-hinweis beside open right-docked tutor (AT0870-BUEHNE, #2863)",
   it("keeps the default right edge when the tutor is collapsed, docked left, in focus mode, or on the day view", () => {
     const faelle = [
       '<div class="shell"><main class="hauptbereich"></main></div>',
-      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-spalte-zu"></div></div>',
-      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-links"></div></div>',
-      '<div class="shell fokus"><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>',
-      '<div class="shell"><main class="hauptbereich"><div class="tag-seite"></div></main><div class="hans-unten hans-seite"></div></div>',
+      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-spalte-zu"></div></div>',
+      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-links"></div></div>',
+      '<div class="shell fokus"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>',
+      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"><div class="tag-seite"></div></main><div class="hans-unten hans-seite"></div></div>',
       '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten"></div></div>',
     ];
     for (const vw of [1280, 1024, 800]) {
@@ -1823,17 +1833,22 @@ describe("buehne-hinweis beside open right-docked tutor (AT0870-BUEHNE, #2863)",
     expect(r.maxWidthRaw).toBe("none");
   });
 
-  it("keeps clear of both .vorschlaege-panel and an open right-docked tutor without overflowing", () => {
+  it("keeps clear of both .vorschlaege-panel, open left rail and open right-docked tutor without overflowing", () => {
     const html =
       '<div class="vorschlaege-panel"></div><div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
     const r1920 = messeHinweis({ vw: 1920, vh: 1080, html, hansSpalte: 440 });
     expect(r1920.rechteKante).toBeLessThanOrEqual(1920 - 440 - 16);
-    expect(r1920.left).toBeGreaterThanOrEqual(16);
+    expect(r1920.left).toBeGreaterThanOrEqual(172 + 16);
 
     const r800 = messeHinweis({ vw: 800, vh: 720, html, hansSpalte: 410 });
     expect(r800.rechteKante).toBeLessThanOrEqual(800 - 280 - 16);
-    expect(r800.left).toBeGreaterThanOrEqual(16);
+    expect(r800.left).toBeGreaterThanOrEqual(152 + 16);
     expect(r800.maxWidth).toBeGreaterThanOrEqual(200);
+  });
+
+  it("reuses --feedback-tutor-breite instead of duplicating tutor column width rules", () => {
+    expect(buehneCss).toContain("--feedback-tutor-breite");
+    expect(buehneCss).not.toContain("--buehne-tutor-breite");
   });
 
   it("never uses nested :has() selectors in buehne.css (CSS Selectors Level 4)", () => {
