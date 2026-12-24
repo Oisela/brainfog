@@ -5,6 +5,7 @@
   align-items: center;
   gap: var(--s2);
   max-width: 100%;
+  position: relative;
 }
 .diktat-knopf {
   width: var(--knopf-h);
@@ -23,6 +24,65 @@
   background: var(--accent-soft);
   color: var(--accent);
   border-color: var(--accent);
+}
+/* Repeated class: the bars give their buttons quiet colours of their own, that hid the state. */
+.diktat > .diktat-knopf.diktat-knopf.diktat-knopf[data-phase="hoert"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.diktat > .diktat-knopf.diktat-knopf.diktat-knopf[data-phase="schreibt"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+  /* Disabled while it works, but busy, not switched off. */
+  opacity: 1;
+}
+.diktat > .diktat-knopf.diktat-knopf.diktat-knopf[data-phase="fehler"] {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+/* Floats above the ready button: beside it, it would push the fields of every row around. */
+.diktat-bereit {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + var(--s1));
+  left: calc(var(--knopf-h) / 2);
+  transform: translateX(-50%);
+  z-index: var(--z-schwebend);
+  padding: var(--s1) var(--s2);
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.diktat-knopf[data-phase="ruhe"]:enabled:is(:hover, :focus-visible) + .diktat-bereit {
+  display: block;
+}
+/* The notes' tab row is the top right corner of the sheet: no room above and to the right. */
+.tab-leiste .diktat-bereit {
+  top: calc(100% + var(--s1));
+  bottom: auto;
+  left: auto;
+  right: 0;
+  transform: none;
+}
+/* The microphone sits in the right corner of the feedback field. */
+.feedback-feld-mikro .diktat-bereit {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+/* Wraps under the sentence as one row, never link by link. */
+.sprache-aktionen {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
+}
+.aufnahme-status {
+  font-weight: 500;
+  color: var(--accent);
 }
 .diktat-vorschau {
   color: var(--ink);

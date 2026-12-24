@@ -25,6 +25,7 @@ import { MarkierEbene } from "./MarkierEbene";
 import { FEEDBACK_UI, MARKIERUNGEN_MAX, entferne, fuegeHinzu, setzeText, type Markierung } from "./markierung";
 import { lageSchluessel, markiertesBild, nimmBildschirm, ohnePrefix, type Bildschirm } from "./screenshot";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
+import { MeldungsPlatz } from "../sprache/meldung";
 import { istEntwicklerModusAn, useEntwicklerModus } from "../einstellungen/entwickler";
 import { FeedbackThreadAnsicht } from "./FeedbackThreadAnsicht";
 import {
@@ -167,6 +168,7 @@ export function FeedbackOverlay({
   const [bildFehler, setBildFehler] = useState<string | null>(null);
   const [zieht, setZieht] = useState(false);
   const [bildBestaetigt, setBildBestaetigt] = useState(false);
+  const [meldungsPlatz, setMeldungsPlatz] = useState<HTMLDivElement | null>(null);
   const [entwicklerAn] = useEntwicklerModus();
   const devBadge = useSyncExternalStore(beobachteDevBadge, devBadgeStand);
   const [ansicht, setAnsicht] = useState<"neu" | "threads">(startAnsicht);
@@ -752,6 +754,8 @@ export function FeedbackOverlay({
         ))}
       </div>
 
+      {/* Above the field: the dialog stands on its lower edge, so field and microphone stay where they are. */}
+      <div className="feedback-meldung" ref={setMeldungsPlatz} />
       <div className="feedback-feld-box">
         <textarea
           ref={feld}
@@ -762,7 +766,9 @@ export function FeedbackOverlay({
           onChange={(e) => setText(e.target.value)}
         />
         <div className="feedback-feld-mikro">
-          <FeldDiktat feld={feld} wert={text} onWert={setText} />
+          <MeldungsPlatz value={meldungsPlatz}>
+            <FeldDiktat feld={feld} wert={text} onWert={setText} />
+          </MeldungsPlatz>
         </div>
       </div>
 

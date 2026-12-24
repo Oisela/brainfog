@@ -222,6 +222,17 @@
   font-weight: 600;
 }
 
+/* What the voice says, outside the field so it never covers the text. */
+.feedback-meldung {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+}
+.feedback-meldung:empty {
+  display: none;
+}
+
 /* Text field with microphone tucked cleanly inside bottom-right. */
 .feedback-feld-box {
   position: relative;

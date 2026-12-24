@@ -86,6 +86,16 @@ describe("the voice buttons in the tutor bar", () => {
     }
   });
 
+  it("starts the live mode again with one click after it failed (0.9, SPRACHE-STATUS)", async () => {
+    zeige();
+    vi.mocked(invoke).mockRejectedValueOnce("Es wurde kein Mikrofon gefunden.");
+    await act(async () => knopf(/^Live-Modus/).click());
+    expect(box.querySelector('[data-testid="sprache-fehler"]')?.textContent).toContain("kein Mikrofon");
+    await act(async () => [...box.querySelectorAll("button")].find((b) => b.textContent === "Erneut versuchen")!.click());
+    expect(knopf(/^Live-Modus/).getAttribute("aria-pressed")).toBe("true");
+    expect(box.querySelector('[data-testid="sprache-fehler"]')).toBeNull();
+  });
+
   it("turns reading aloud on and off, and holds it on in the live mode", async () => {
     zeige();
     await act(async () => knopf(/^Vorlesen/).click());

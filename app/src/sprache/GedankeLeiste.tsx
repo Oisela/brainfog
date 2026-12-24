@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { istAltGr } from "../layout/tastatur";
 import { sprachAufnahme, type Aufnahme } from "./aufnahme";
-import { schreibtText, SpracheFehler, useAufnahme, useLaufzeit } from "./DiktatKnopf";
+import { AufnahmeStatus, SpracheFehler, useAufnahme } from "./DiktatKnopf";
 import { GEDANKE, gedanken as standardGedanken, type Gedanken } from "./gedanke";
 import "./sprache.css";
 
@@ -31,7 +31,6 @@ export function GedankeLeiste({ onOeffne, gedanken = standardGedanken, aufnahme 
   const schreibt = meins && a.phase === "schreibt";
   const fehler = a.fehler?.besitzer === GEDANKE ? a.fehler.text : null;
   const hinweis = a.hinweis?.besitzer === GEDANKE ? a.hinweis.text : null;
-  const laufzeit = useLaufzeit(hoert);
   const gRef = useRef(gedanken);
   gRef.current = gedanken;
   const aRef = useRef(aufnahme);
@@ -64,42 +63,40 @@ export function GedankeLeiste({ onOeffne, gedanken = standardGedanken, aufnahme 
   }, [g.meldung, gedanken]);
 
   if (!hoert && !schreibt && !fehler && !hinweis && !g.meldung) return null;
+  const speicherFehler = g.meldung?.art === "fehler" ? g.meldung.text : null;
+  const schliessen = (
+    <button
+      className="verweis"
+      data-testid="gedanke-schliessen"
+      onClick={() => {
+        aufnahme.vergissFehler();
+        gedanken.vergissMeldung();
+      }}
+    >
+      Schließen
+    </button>
+  );
   return (
     <div className="gedanke-leiste" data-testid="gedanke-leiste">
-      {hoert && (
-        <span role="status">
-          <span className="gedanke-punkt" aria-hidden="true" />{" "}
-          {a.teil ? (
-            <span className="diktat-vorschau" data-testid="diktat-vorschau">
-              {a.teil}
-            </span>
-          ) : (
-            <>Ich höre zu {laufzeit}.</>
-          )}{" "}
+      {hoert && <span className="gedanke-punkt" aria-hidden="true" />}
+      {(hoert || schreibt) && (
+        <AufnahmeStatus z={a}>
           <kbd>Alt+G</kbd> beendet, <kbd>Esc</kbd> verwirft.
-        </span>
+        </AufnahmeStatus>
       )}
-      {schreibt && <span role="status">{schreibtText(a.stand)}</span>}
       {hinweis && (
         <span className="klein gedaempft" role="status" data-testid="sprache-hinweis">
           {hinweis}
         </span>
       )}
-      {fehler && <SpracheFehler text={fehler} />}
-      {g.meldung?.art === "fehler" && <SpracheFehler text={g.meldung.text} />}
       {/* A send failure or idle notice stays until dismissed; the bar must not stand in the way forever. */}
-      {(fehler || g.meldung?.art === "fehler" || (hinweis && !hoert && !schreibt)) && (
-        <button
-          className="verweis"
-          data-testid="gedanke-schliessen"
-          onClick={() => {
-            aufnahme.vergissFehler();
-            gedanken.vergissMeldung();
-          }}
-        >
-          Schließen
-        </button>
+      {fehler && (
+        <SpracheFehler text={fehler} onErneut={() => gedanken.umschalten()}>
+          {schliessen}
+        </SpracheFehler>
       )}
+      {speicherFehler && <SpracheFehler text={speicherFehler}>{!fehler && schliessen}</SpracheFehler>}
+      {hinweis && !hoert && !schreibt && !fehler && !speicherFehler && schliessen}
       {g.meldung?.art === "gesammelt" && (
         <span role="status">
           Gesammelt: {g.meldung.titel}{" "}

@@ -487,6 +487,89 @@ describe("on screen", () => {
     }
   });
 
+  const status = () => ziel.querySelector('[data-testid="aufnahme-status"]');
+  const erneut = () => [...ziel.querySelectorAll("button")].find((b) => b.textContent === "Erneut versuchen");
+
+  it("tells ready, listening, writing and failed apart, with the shortcut in the ready hint (0.9, SPRACHE-STATUS)", async () => {
+    const api = attrappe();
+    await act(async () => root.render(<Feld aufnahme={neueAufnahme(api)} />));
+    expect(knopf().dataset.phase).toBe("ruhe");
+    expect(ziel.querySelector(".diktat-bereit")!.textContent).toBe("Bereit Alt+D");
+    expect(status()).toBeNull();
+
+    await klick(knopf());
+    const s = status()!;
+    expect(knopf().dataset.phase).toBe("hoert");
+    expect(s.getAttribute("role")).toBe("status");
+    expect(s.getAttribute("aria-live")).toBe("polite");
+    // The state stays readable while words come in, and neither they nor the clock are announced.
+    await act(async () => api.melde({ art: "teil", text: "Das Gaußsche" }));
+    expect(s.textContent).toBe("Ich höre zu");
+    expect(s.contains(ziel.querySelector('[role="timer"]'))).toBe(false);
+
+    await klick(knopf());
+    expect(knopf().dataset.phase).toBe("schreibt");
+    // The same element changes its words: a screen reader announces only changes of a known region.
+    expect(status()).toBe(s);
+    expect(s.textContent).toBe("Wird aufgeschrieben … Teil 2 von 3");
+
+    await act(async () => api.scheitere("Die Aufnahme ließ sich nicht aufschreiben."));
+    expect(knopf().dataset.phase).toBe("fehler");
+    expect(status()).toBeNull();
+  });
+
+  it("records again with one click after a microphone or transcription failure (0.9, SPRACHE-STATUS)", async () => {
+    const api = attrappe();
+    api.start.mockRejectedValueOnce("Es wurde kein Mikrofon gefunden.");
+    await act(async () => root.render(<Feld aufnahme={neueAufnahme(api)} />));
+    await klick(knopf());
+    await klick(erneut()!);
+    expect(knopf().dataset.phase).toBe("hoert");
+    expect(ziel.querySelector('[data-testid="sprache-fehler"]')).toBeNull();
+
+    await klick(knopf());
+    await act(async () => api.scheitere("kaputt"));
+    await klick(erneut()!);
+    expect(knopf().dataset.phase).toBe("hoert");
+    await klick(knopf());
+    await act(async () => api.sage("Kraft"));
+    expect(feld().value).toBe("Kraft");
+  });
+
+  it("offers no retry that must fail again: without the model only the settings help", async () => {
+    const api = attrappe();
+    api.start.mockRejectedValueOnce("Das Sprachmodell fehlt. Lade es einmal unter Einstellungen › Sprache.");
+    await act(async () => root.render(<Feld aufnahme={neueAufnahme(api)} />));
+    await klick(knopf());
+    expect(ziel.querySelector('[data-testid="sprache-fehler"] a')).not.toBeNull();
+    expect(erneut()).toBeUndefined();
+  });
+
+  it("keeps the links of a failure apart as words", async () => {
+    const api = attrappe();
+    api.start.mockRejectedValueOnce("Die Verbindung zu ElevenLabs ist fehlgeschlagen.");
+    await act(async () => root.render(<Feld aufnahme={neueAufnahme(api)} />));
+    await klick(knopf());
+    expect(ziel.querySelector(".sprache-aktionen")!.textContent).toBe("Zu den Einstellungen Erneut versuchen Schließen");
+  });
+
+  it("retries a spoken thought after a failed recording, but never drops words that only could not be stored", async () => {
+    const api = attrappe();
+    api.start.mockRejectedValueOnce("Es wurde kein Mikrofon gefunden.");
+    const a = neueAufnahme(api);
+    const g = neueGedanken(a, () => Promise.reject("Es ist kein Vault geöffnet."), () => null);
+    await act(async () => root.render(<GedankeLeiste onOeffne={() => {}} gedanken={g} aufnahme={a} />));
+    await taste("g", { altKey: true });
+    // Both actions share one row under the sentence.
+    expect(ziel.querySelector('[data-testid="gedanke-schliessen"]')!.parentElement).toBe(erneut()!.parentElement);
+    await klick(erneut()!);
+    expect(status()!.textContent).toBe("Ich höre zu");
+    await taste("g", { altKey: true });
+    await act(async () => api.sage("Wichtig."));
+    expect(ziel.textContent).toContain("Dein Text: Wichtig.");
+    expect(erneut()).toBeUndefined();
+  });
+
   it("frees the microphone when the view goes", async () => {
     const api = attrappe();
     const a = neueAufnahme(api);
