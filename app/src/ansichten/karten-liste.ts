@@ -51,7 +51,22 @@ export function standText(z: KartenZeile, heute: string): string | null {
   return z.wackelig ? `${wann} · wackelig` : wann;
 }
 
-/** Cards due today or earlier; locked cards never come, so they never count. */
+/** Due today or earlier; locked cards never come, so they are never due. Traps have no day (core). */
+function istFaellig(z: KartenZeile, heute: string): boolean {
+  return !z.gesperrt && z.faellig_am !== null && z.faellig_am <= heute;
+}
+
+/** Cards due today or earlier. */
 export function faelligHeute(zeilen: readonly KartenZeile[], heute: string): number {
-  return zeilen.filter((z) => !z.gesperrt && z.faellig_am !== null && z.faellig_am <= heute).length;
+  return zeilen.filter((z) => istFaellig(z, heute)).length;
+}
+
+export type KartenStatus = "alle" | "faellig" | "gesperrt";
+
+/** Without `heute` nothing counts as due. */
+export function nachStatus(zeilen: readonly KartenZeile[], status: KartenStatus, heute: string | null): KartenZeile[] {
+  return zeilen.filter((z) => {
+    if (status === "faellig") return heute !== null && istFaellig(z, heute);
+    return status === "alle" || z.gesperrt;
+  });
 }
