@@ -220,6 +220,57 @@ describe("useFokusFalle", () => {
     }
   });
 
+  it("ignores Escape during IME composition (isComposing or keyCode 229) and lets the input receive it", async () => {
+    const onSchliessen = vi.fn();
+    const feldKeyDown = vi.fn();
+
+    function TestDialog() {
+      const ref = useRef<HTMLDivElement>(null);
+      useFokusFalle({ containerRef: ref, offen: true, onSchliessen });
+      return (
+        <div ref={ref} role="dialog">
+          <input type="text" className="ime-eingabe" onKeyDown={feldKeyDown} />
+        </div>
+      );
+    }
+
+    await zeige(<TestDialog />);
+    const feld = box.querySelector<HTMLInputElement>(".ime-eingabe")!;
+    feld.focus();
+
+    const escComposing = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+      isComposing: true,
+    });
+    feld.dispatchEvent(escComposing);
+    expect(onSchliessen).not.toHaveBeenCalled();
+    expect(escComposing.defaultPrevented).toBe(false);
+    expect(feldKeyDown).toHaveBeenCalledTimes(1);
+
+    const escKeyCode229 = new KeyboardEvent("keydown", {
+      key: "Escape",
+      keyCode: 229,
+      bubbles: true,
+      cancelable: true,
+    });
+    feld.dispatchEvent(escKeyCode229);
+    expect(onSchliessen).not.toHaveBeenCalled();
+    expect(escKeyCode229.defaultPrevented).toBe(false);
+    expect(feldKeyDown).toHaveBeenCalledTimes(2);
+
+    const escNormal = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    feld.dispatchEvent(escNormal);
+    expect(onSchliessen).toHaveBeenCalledTimes(1);
+    expect(escNormal.defaultPrevented).toBe(true);
+    expect(feldKeyDown).toHaveBeenCalledTimes(2);
+  });
+
   it("handles empty dialogs (and dialogs with only disabled/hidden children) without crashing", async () => {
     function EmptyDialog() {
       const ref = useRef<HTMLDivElement>(null);

@@ -154,6 +154,7 @@ export function useFokusFalle({
     function onKey(e: KeyboardEvent) {
       const container = containerRef.current;
       if (!container || e.defaultPrevented) return;
+      if (e.isComposing || e.keyCode === 229) return;
       if (istAktivRef.current && !istAktivRef.current()) return;
       if (container.closest("[hidden], [inert]")) return;
 
