@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
+import { enthaelt as textEnthaelt, normalisiere } from "../lernen/liste";
 import { DateiBaum, type SuchDatei } from "../tutor/DateiBaum";
 import "./flaeche.css";
 
@@ -237,8 +238,13 @@ function Suche({ name, treffer, zu }: { name: string; treffer: () => Promise<Tre
       aus = true;
     };
   }, []);
-  const worte = text.toLowerCase().split(/\s+/).filter(Boolean);
-  const passend = (alle ?? []).filter((t) => worte.every((w) => t.pfad.toLowerCase().includes(w))).slice(0, HOECHSTENS);
+  const worte = normalisiere(text).split(/\s+/).filter(Boolean);
+  const passend = (alle ?? [])
+    .filter((t) => {
+      const pfad = normalisiere(t.pfad);
+      return worte.every((w) => textEnthaelt(pfad, w));
+    })
+    .slice(0, HOECHSTENS);
   const nimm = (t: Treffer) => {
     zu();
     t.waehle();
