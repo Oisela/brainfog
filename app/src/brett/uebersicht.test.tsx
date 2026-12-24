@@ -929,4 +929,34 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     expect(dialog()!.querySelector('[data-testid="whiteboards-suche"]')).toBeNull();
     expect(dialog()!.querySelector(".filter-leiste")).toBeNull();
   });
+
+  it.each([
+    ["title ä without dots", "dampfung", "Dämpfung"],
+    ["title ä with umlaut", "Dämpfung", "Dämpfung"],
+    ["title ä decomposed", "Dämpfung".normalize("NFD"), "Dämpfung"],
+    ["title ö without dots", "stromung", "Strömung"],
+    ["title ü without dots", "ubung", "Übungsblatt 3"],
+    ["title ß as ss", "gauss", "Gauß Gesetz"],
+    ["title ß with ß", "Gauß", "Gauß Gesetz"],
+    ["cortex ä without dots", "warme", "Übungsblatt 3"],
+    ["cortex stored decomposed, typed with umlaut", "Körper", "Strömung"],
+    ["cortex ß as ss", "masstheorie", "Dämpfung"],
+  ])("finds umlauts and ß in %s: %s (#2852)", async (_wo, wert, erwartet) => {
+    liste = [
+      { id: "U1", titel: "Dämpfung", cortex: "Maßtheorie", zuletzt: "2026-11-15T10:00:00Z" },
+      { id: "U2", titel: "Strömung", cortex: "Körper".normalize("NFD"), zuletzt: "2026-11-14T10:00:00Z" },
+      { id: "U3", titel: "Übungsblatt 3", cortex: "Wärmelehre", zuletzt: "2026-11-13T10:00:00Z" },
+      { id: "U4", titel: "Gauß Gesetz", cortex: "T3", zuletzt: "2026-11-12T10:00:00Z" },
+    ];
+    await oeffneUebersicht();
+    await act(() => vi.waitFor(() => expect(dialog()?.querySelector('[data-testid="whiteboards-suche"]')).not.toBeNull()));
+
+    const suche = dialog()!.querySelector<HTMLInputElement>('[data-testid="whiteboards-suche"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(suche, wert);
+      suche.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect([...dialog()!.querySelectorAll(".wb-kachel-titel")].map((e) => e.textContent)).toEqual([erwartet]);
+  });
 });
