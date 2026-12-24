@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { Window } from "happy-dom";
 import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1695,5 +1696,148 @@ describe("Bühne", () => {
         expect(lernen()).not.toBeUndefined();
       });
     });
+  });
+});
+
+describe("buehne-hinweis beside open right-docked tutor (AT0870-BUEHNE, #2863)", () => {
+  const buehneCss = readFileSync(path.join(__dirname, "buehne.css"), "utf8");
+  const layoutCss = readFileSync(path.join(__dirname, "../layout/layout.css"), "utf8");
+
+  function berechnePx(ausdruck: string, vw: number): number {
+    if (!ausdruck.trim()) throw new Error("empty CSS value");
+    const code = ausdruck
+      .replace(/100vw/g, `${vw}px`)
+      .replace(/(\d+(?:\.\d+)?)vw/g, (_, n) => `${(Number(n) / 100) * vw}`)
+      .replace(/(\d+(?:\.\d+)?)rem/g, (_, n) => `${Number(n) * 16}`)
+      .replace(/\bmin\(/g, "Math.min(")
+      .replace(/\bmax\(/g, "Math.max(")
+      .replace(/\bclamp\(([^,]+),([^,]+),([^)]+)\)/g, "Math.min(Math.max($1, $2), $3)")
+      .replace(/\bcalc\(/g, "(")
+      .replace(/px/g, "");
+    try {
+      return Function(`"use strict"; return (${code})`)();
+    } catch (err) {
+      throw new Error(`berechnePx failed for "${ausdruck}" -> "${code}": ${String(err)}`);
+    }
+  }
+
+  function messeHinweis(opts: { vw: number; vh?: number; html: string; hansSpalte?: number; imKopf?: boolean }) {
+    const win = new Window({ innerWidth: opts.vw, innerHeight: opts.vh ?? 720 });
+    const doc = win.document;
+    const style = doc.createElement("style");
+    style.textContent = `
+      :root {
+        --s2: 8px; --s3: 12px; --s4: 16px; --s8: 32px;
+        --knopf-h: 36px; --z-schwebend: 50; --sheet: #fff; --rule: #ccc;
+        --ink: #000; --r-sm: 4px;
+        ${opts.hansSpalte !== undefined ? `--hans-spalte: ${opts.hansSpalte}px;` : ""}
+      }
+      ${layoutCss}
+      ${buehneCss}
+    `;
+    doc.head.appendChild(style);
+    const hinweisHtml = '<div class="buehne-hinweis klein" role="status"><span>Hinweis</span></div>';
+    doc.body.innerHTML = opts.imKopf
+      ? `${opts.html}<header class="applet-buehne-kopf">${hinweisHtml}</header>`
+      : `${opts.html}${hinweisHtml}`;
+    const el = doc.querySelector(".buehne-hinweis")!;
+    const cs = win.getComputedStyle(el);
+    if (opts.imKopf) {
+      return { position: cs.position, maxWidthRaw: cs.maxWidth, right: 0, maxWidth: 0, left: 0, rechteKante: 0 };
+    }
+    const right = berechnePx(cs.right, opts.vw);
+    const maxWidth = berechnePx(cs.maxWidth, opts.vw);
+    return { position: cs.position, maxWidthRaw: cs.maxWidth, right, maxWidth, left: opts.vw - right - maxWidth, rechteKante: opts.vw - right };
+  }
+
+  it("shifts .buehne-hinweis left of an open right-docked tutor at 1920, 1280, 1024 and 800 px", () => {
+    const offen =
+      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
+    const offenReiterZu =
+      '<div class="shell"><nav class="reiter-links reiter-zu"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
+    const offenOhneReiter =
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
+
+    // 1920x1080: tutor 440px
+    const r1920 = messeHinweis({ vw: 1920, vh: 1080, html: offen, hansSpalte: 440 });
+    expect(r1920.rechteKante).toBeLessThanOrEqual(1920 - 440 - 16);
+    expect(r1920.left).toBeGreaterThanOrEqual(16);
+
+    // 1280x720: default clamp(400px, 32vw, 440px) = 409.6px
+    const r1280Default = messeHinweis({ vw: 1280, vh: 720, html: offen });
+    expect(r1280Default.rechteKante).toBeLessThanOrEqual(1280 - 409.6 - 16 + 0.1);
+    expect(r1280Default.left).toBeGreaterThanOrEqual(16);
+
+    // 1280x720: explicit dragged width 410px
+    const r1280 = messeHinweis({ vw: 1280, vh: 720, html: offen, hansSpalte: 410 });
+    expect(r1280.rechteKante).toBeLessThanOrEqual(1280 - 410 - 16);
+    expect(r1280.left).toBeGreaterThanOrEqual(16);
+
+    // 1024x720: default 400px and wide dragged 614px
+    const r1024 = messeHinweis({ vw: 1024, vh: 720, html: offen });
+    expect(r1024.rechteKante).toBeLessThanOrEqual(1024 - 400 - 16);
+    expect(r1024.left).toBeGreaterThanOrEqual(16);
+    const r1024Breit = messeHinweis({ vw: 1024, vh: 720, html: offen, hansSpalte: 614 });
+    expect(r1024Breit.rechteKante).toBeLessThanOrEqual(1024 - 614 - 16);
+    expect(r1024Breit.left).toBeGreaterThanOrEqual(16);
+
+    // 800x720: rail open caps tutor at 35vw = 280px
+    const r800 = messeHinweis({ vw: 800, vh: 720, html: offen, hansSpalte: 410 });
+    expect(r800.rechteKante).toBeLessThanOrEqual(800 - 280 - 16);
+    expect(r800.left).toBeGreaterThanOrEqual(16);
+
+    // 800x720: rail closed or absent caps tutor at 38vw = 304px
+    const r800ReiterZu = messeHinweis({ vw: 800, vh: 720, html: offenReiterZu, hansSpalte: 410 });
+    expect(r800ReiterZu.rechteKante).toBeLessThanOrEqual(800 - 304 - 16);
+    expect(r800ReiterZu.left).toBeGreaterThanOrEqual(16);
+
+    const r800Ohne = messeHinweis({ vw: 800, vh: 720, html: offenOhneReiter, hansSpalte: 410 });
+    expect(r800Ohne.rechteKante).toBeLessThanOrEqual(800 - 304 - 16);
+    expect(r800Ohne.left).toBeGreaterThanOrEqual(16);
+  });
+
+  it("keeps the default right edge when the tutor is collapsed, docked left, in focus mode, or on the day view", () => {
+    const faelle = [
+      '<div class="shell"><main class="hauptbereich"></main></div>',
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-spalte-zu"></div></div>',
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-links"></div></div>',
+      '<div class="shell fokus"><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>',
+      '<div class="shell"><main class="hauptbereich"><div class="tag-seite"></div></main><div class="hans-unten hans-seite"></div></div>',
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten"></div></div>',
+    ];
+    for (const vw of [1280, 1024, 800]) {
+      for (const html of faelle) {
+        expect(messeHinweis({ vw, html, hansSpalte: 410 }).right).toBe(16);
+      }
+    }
+    const ohneReiterSchmal =
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
+    expect(messeHinweis({ vw: 700, html: ohneReiterSchmal, hansSpalte: 280 }).right).toBe(16);
+  });
+
+  it("keeps .buehne-hinweis in the flow inside the window header even when the tutor column is open", () => {
+    const offen =
+      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
+    const r = messeHinweis({ vw: 1280, html: offen, hansSpalte: 410, imKopf: true });
+    expect(r.position).toBe("static");
+    expect(r.maxWidthRaw).toBe("none");
+  });
+
+  it("keeps clear of both .vorschlaege-panel and an open right-docked tutor without overflowing", () => {
+    const html =
+      '<div class="vorschlaege-panel"></div><div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
+    const r1920 = messeHinweis({ vw: 1920, vh: 1080, html, hansSpalte: 440 });
+    expect(r1920.rechteKante).toBeLessThanOrEqual(1920 - 440 - 16);
+    expect(r1920.left).toBeGreaterThanOrEqual(16);
+
+    const r800 = messeHinweis({ vw: 800, vh: 720, html, hansSpalte: 410 });
+    expect(r800.rechteKante).toBeLessThanOrEqual(800 - 280 - 16);
+    expect(r800.left).toBeGreaterThanOrEqual(16);
+    expect(r800.maxWidth).toBeGreaterThanOrEqual(200);
+  });
+
+  it("never uses nested :has() selectors in buehne.css (CSS Selectors Level 4)", () => {
+    const ohneKommentare = buehneCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(ohneKommentare).not.toMatch(/:has\([^)]*:has\(/);
   });
 });
