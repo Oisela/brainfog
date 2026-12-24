@@ -1,4 +1,128 @@
 {
+  "0.8.69": [
+    {
+      "id": "applet-rahmen-status-0869",
+      "titel": "Applet-Rahmen: Neu laden & Zustandszeile",
+      "kurz": "Zustand sehen und direkt neu starten.",
+      "satz": "Jeder Applet- und Tafel-Rahmen hat jetzt eine gemeinsame Leiste mit dem aktuellen Stand (lädt, bereit, antwortet nicht, angehalten) und einem Knopf zum Neuladen oder Neustarten; Szenen und Voreinstellungen der Lektion werden danach erneut übergeben.",
+      "ziel": "tutor",
+      "probier": "Öffne eine Tafel oder ein Applet und klicke in der oberen Leiste auf „Neu laden“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "auftrag-rand-filter-0869",
+      "titel": "Auftragspunkte am Rand filtern",
+      "kurz": "Alle, Offen oder Erledigt mit Zähler.",
+      "satz": "Im Randbereich „Auftrag“ filterst du ab zwei Einträgen nach Alle, Offen und Erledigt, jeweils mit Anzahl; als erledigt zählt nur ein Urteil zum aktuellen Text, Veraltetes, Unklares und Ungeprüftes bleibt offen.",
+      "ziel": "dateien",
+      "probier": "Öffne in „Dateien“ einen Auftrag mit mindestens zwei Punkten und klicke auf „Offen“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "link-vorschau-0869",
+      "titel": "Link-Vorschau: Domain-Badge, Kopieren & Retry",
+      "kurz": "Ziel-Domain, 1-Klick-Kopieren und Neuladen.",
+      "satz": "Die neue Link-Vorschau-Komponente zeigt die Ziel-Domain als Badge, kopiert die Adresse mit einem Klick samt „Kopiert“-Rückmeldung und bietet bei Ladefehlern „Erneut laden“; die Einbindung in die Ansichten folgt separat.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "sprache-mikrofon-status-0869",
+      "titel": "Sprache: Mikrofon-Status & Erneut versuchen",
+      "kurz": "Kürzel Alt+D sehen, Fehler direkt wiederholen.",
+      "satz": "Der Diktat-Knopf zeigt beim Darüberfahren oder Fokus „Bereit Alt+D“, markiert fehlgeschlagene Aufnahmen rot und bietet mit einem Klick „Erneut versuchen“ (außer wenn das Sprachmodell fehlt); im Feedback-Feld stehen Meldungen über dem Text, und Screenreader hören nur noch Zustandswechsel.",
+      "ziel": "heute",
+      "probier": "Fahre mit der Maus über ein Mikrofon-Symbol oder fokussiere es per Tab, um „Bereit Alt+D“ zu sehen.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "kartenliste-filter-0869",
+      "titel": "Kartenliste nach Status filtern",
+      "kurz": "Alle, Fällig oder Gesperrt, mit Reset.",
+      "satz": "Die Kartenliste filterst du jetzt nach Alle, Fällig und Gesperrt, jeweils mit Anzahl innerhalb von Suche und Thema; die Suche leerst du mit × oder Esc, und ein Knopf setzt Suche, Thema und Status zusammen zurück.",
+      "ziel": "wiederholen",
+      "probier": "Öffne die Kartenliste, klicke auf „Fällig“ und probiere das Zurücksetzen der Filter.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "muendlich-protokoll-filter-0869",
+      "titel": "Mündliches Protokoll nach Stand filtern",
+      "kurz": "Alle, Sitzt, Wacklig oder Lücke.",
+      "satz": "Im mündlichen Prüfungsprotokoll filterst du die bewerteten Themen jetzt nach Alle, Sitzt, Wacklig und Lücke mit Live-Zählern; ist ein Filter leer, bringt dich „Alle zeigen“ mit einem Klick zurück.",
+      "ziel": "tutor",
+      "probier": "Öffne ein mündliches Prüfungsprotokoll und filtere nach „Wacklig“ oder „Lücke“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "applets-suchen-filtern-0869",
+      "titel": "Applets eines Fachs suchen & filtern",
+      "kurz": "Nach Titel, Thema, Bereit oder Defekt.",
+      "satz": "Im Reiter „Applets“ eines Fachs durchsuchst du jetzt Titel und Themen und filterst nach Alle, Bereit und (sobald eines kaputt ist) Defekt, jeweils mit Anzahl; fällt das letzte defekte Applet weg, springt der Filter auf „Alle“ zurück.",
+      "ziel": "faecher",
+      "probier": "Öffne in einem Fach den Reiter „Applets“ und filtere nach „Bereit“ oder tippe ein Thema in die Suche.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "leseplan-filter-suche-0869",
+      "titel": "Fach-Leseplan filtern & durchsuchen",
+      "kurz": "Offen, Gelesen oder Pflicht, live suchen.",
+      "satz": "Im Leseplan eines Fachs filterst du Abschnitte jetzt nach Alle, Offen, Gelesen und (falls vorhanden) Pflicht mit Zählern und suchst direkt nach Abschnitt, Quelle oder Thema.",
+      "ziel": "faecher",
+      "probier": "Öffne den Leseplan eines Fachs und klicke auf „Offen“ oder tippe einen Begriff in die Suche.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "minitest-fortschritt-tastatur-0869",
+      "titel": "Mini-Test: Fortschrittsbalken & Tastatur",
+      "kurz": "Ziffern wählen, Enter prüft und geht weiter.",
+      "satz": "Im Mini-Test zeigt ein Balken deinen Fortschritt; mit den Zifferntasten 1–9 wählst du eine Antwort und mit Enter prüfst du und gehst weiter, ohne dass Ziffern den Fach-Reiter wechseln oder gehaltene Tasten doppelt auslösen.",
+      "ziel": "faecher",
+      "probier": "Starte in einem Fach einen Mini-Test und beantworte eine Frage mit einer Zifferntaste und Enter.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "vorlesungen-suchen-filtern-0869",
+      "titel": "Vorlesungen suchen & filtern",
+      "kurz": "Nach Titel, offenen Markern oder Text.",
+      "satz": "Die Vorlesungsliste eines Fachs hat jetzt eine Suche über den Titel sowie Filter für Alle, Offene Marker und Mit Text mit Zählern; deine Auswahl bleibt erhalten, wenn du eine Vorlesung öffnest und zurückkommst.",
+      "ziel": "faecher",
+      "probier": "Öffne in einem Fach den Reiter „Vorlesungen“ und filtere nach „Offene Marker“ oder „Mit Text“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "fehler-nachueben-filter-0869",
+      "titel": "Fehler nachüben: Offen & Geschafft filtern",
+      "kurz": "Fortschritt sehen und gezielt weiterüben.",
+      "satz": "Ab zwei Teilaufgaben zeigt „Fehler nachüben“ die Filter Alle, Offen und Geschafft mit Zählern sowie „X von Y allein geschafft“; ist ein Filter leer, setzt „Alle zeigen“ ihn zurück.",
+      "ziel": "tutor",
+      "probier": "Öffne „Fehler nachüben“ zu einer Prüfung mit mehreren Teilaufgaben und klicke auf „Offen“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "coach-editor-ueberlagerung-0869",
+      "titel": "Behoben: Auftrag-/Üben-Panel überlagert den Markdown-Editor nicht mehr",
+      "satz": "In schmalen oder niedrigen Fenstern wird das Panel über dem Markdown-Editor kompakter begrenzt, während die Scrollposition erhalten bleibt und die Coach-Zeile bei 800×720 sichtbar bleibt.",
+      "ziel": "dateien",
+      "art": "bug"
+    },
+    {
+      "id": "neu-popup-abstand-0869",
+      "titel": "Behoben: Neuigkeiten-Dialog hält Abstand zum Feedback-Symbol",
+      "satz": "Bei schmalen Fenstern wie 800×720 liegt das schwebende Feedback-Symbol nicht mehr über dem „Was ist neu“-Dialog; ab 1280 px Breite bleibt der Dialog unverändert 860 px breit.",
+      "ziel": "heute",
+      "art": "bug"
+    }
+  ],
   "0.8.68": [
     {
       "id": "sternbild-reiter-0868",
