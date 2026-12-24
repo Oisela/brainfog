@@ -259,6 +259,36 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(aendern).toHaveBeenLastCalledWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "brett", ziel: "W2" }) });
   });
 
+  it("finds umlauts and ß in pictures and whiteboards typed plain or spelled out, and still what it found before", async () => {
+    befehl.mockImplementation(async (b) =>
+      b === "brett_dateien" ? ["Größe und Einheit.png", "Übung 1.png"].map((n, i) => ["V", { kennung: `B${i}`, pfad: `T3/${n}`, art: null, cortex: "T3", herkunft: null, da: true }])
+      : b === "whiteboards_liste" ? ["Wärmelehre", "Aktuelles"].map((titel, i) => ({ id: `W${i}`, titel, cortex: "T3", zuletzt: "" }))
+      : null);
+    await rechts(raum());
+    await klick(zeile("Bild / Whiteboard hinzufügen"));
+    const treffer = () => [...box.querySelectorAll("[role=option]")].map((t) => t.textContent);
+    const alle = ["Größe und Einheit.png", "Übung 1.png", "Wärmelehre", "Aktuelles"];
+    await vi.waitFor(() => expect(treffer()).toEqual(alle));
+    const feld = box.querySelector<HTMLInputElement>('input[aria-label="Bild / Whiteboard"]')!;
+    const finde = async (suche: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, suche);
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      return treffer();
+    };
+    for (const s of ["Übung", "ubung", " UEBUNG 1"]) expect(await finde(s), s).toEqual([alle[1]]);
+    for (const s of ["größe", "grosse", "groesse", "einheit groesse"]) expect(await finde(s), s).toEqual([alle[0]]);
+    for (const s of ["warme", "waerme"]) expect(await finde(s), s).toEqual([alle[2]]);
+    expect(await finde("ell")).toEqual([alle[3]]);
+    expect(await finde("uebung groesse")).toEqual([]);
+    expect(await finde(" ")).toEqual(alle);
+    // Enter takes the first hit.
+    await finde("waerme");
+    await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(aendern).toHaveBeenLastCalledWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "brett", ziel: "W0" }) });
+  });
+
   it("pastes the clipboard's text at the pointer", async () => {
     await rechts(raum());
     await klick(zeile("Einfügen"));
