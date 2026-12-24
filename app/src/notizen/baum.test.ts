@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import type { FachZeile, NotizOrdner, NotizZeile } from "../api";
+import { normalisiere } from "../lernen/liste";
 import { ablageVon, baue, ebene, fachVonZiel, fachZiel, filtereBaum, notizPasst, ordnerVon, ziele } from "./baum";
 import { abwurfBei } from "./ziehen";
 
@@ -258,6 +259,20 @@ describe("filtereBaum", () => {
     expect(res.notizenTreffer).toBe(0);
     expect(res.ordnerTreffer).toBe(1);
     expect(res.wurzel.unter.map((o) => o.pfad)).toEqual(["Leer"]);
+  });
+
+  it("finds umlauts and ß without typing them, in titles, filenames and folders", () => {
+    const u = baue({
+      ordner: [ordner("Übungen"), ordner("Rest")],
+      notizen: [
+        notiz("notizen/Übungen/01A-blatt.md", "Blatt"),
+        notiz("notizen/Rest/02A-lösung.md", "Größe"),
+      ],
+    });
+    const titel = (suche: string) =>
+      filtereBaum(u, normalisiere(suche)).wurzel.unter.flatMap((o) => o.notizen.map((n) => n.titel));
+    for (const suche of ["ubung", "Übung"]) expect(titel(suche)).toEqual(["Blatt"]);
+    for (const suche of ["grosse", "Größe", "losung", "Lösung"]) expect(titel(suche)).toEqual(["Größe"]);
   });
 
   it("returns zero matches when nothing fits", () => {
