@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { AppletZeile, FachZeile } from "../api";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Hilfe } from "../design/Hilfe";
 import { normalisiere } from "../lernen/liste";
 import { appletGruppen, appletThemen } from "./applets-darstellung";
@@ -42,7 +43,8 @@ export function Applets({ fach, applets, onOeffne }: Props) {
   const mitKoepfen = alleGruppen.length > 1 || alleGruppen[0]?.nr != null;
   const gruppen = appletGruppen(treffer, titel);
 
-  function leereSuche() {
+  function setzeZurueck() {
+    setWahl("Alle");
     setSuche("");
     // The button that was clicked disappears.
     sucheRef.current?.focus();
@@ -51,57 +53,29 @@ export function Applets({ fach, applets, onOeffne }: Props) {
   return (
     <div className="applets">
       {applets.length > 0 && (
-        <div className="applets-filter">
-          <div className="auswahl" role="group" aria-label="Applets nach Zustand filtern">
-            {filterListe.map((f) => (
-              <button key={f} type="button" aria-pressed={filter === f} onClick={() => setWahl(f)}>
-                <span>{f}</span>
-                <span className="applets-filter-zahl">{gefunden.filter((a) => passt(a, f)).length}</span>
-              </button>
-            ))}
-          </div>
-          <div className="applets-suche-feld">
-            <input
-              ref={sucheRef}
-              type="search"
-              className="applets-suche"
-              aria-label="Applets durchsuchen"
-              placeholder="Suchen …"
-              autoComplete="off"
-              value={suche}
-              onChange={(e) => setSuche(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && suche) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setSuche("");
-                }
-              }}
-            />
-            {suche && (
-              <button type="button" className="applets-suche-leeren" aria-label="Suche leeren" onClick={leereSuche}>
-                ×
-              </button>
-            )}
-          </div>
-        </div>
+        <FilterLeiste
+          name="applets"
+          optionen={filterListe.map((f) => ({ wert: f, label: f, anzahl: gefunden.filter((a) => passt(a, f)).length }))}
+          wahl={filter}
+          onWahl={setWahl}
+          wahlLabel="Applets nach Zustand filtern"
+          suche={suche}
+          onSuche={setSuche}
+          sucheLabel="Applets durchsuchen"
+          platzhalter="Suchen …"
+          sucheRef={sucheRef}
+        />
       )}
       {applets.length > 0 && treffer.length === 0 && (
-        <div className="applets-leer" role="status">
-          <p>
-            Keine Applets
-            {suche.trim() && ` für „${suche.trim()}“`}
-            {filter !== "Alle" && ` unter „${filter}“`}.
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              setWahl("Alle");
-              leereSuche();
-            }}
-          >
-            Filter zurücksetzen
-          </button>
+        // The class is the handle of Applets.test.tsx, the look comes from the component.
+        <div className="applets-leer">
+          <FilterLeerZustand
+            name="applets"
+            was="Applets"
+            suche={suche}
+            filter={filter === "Alle" ? undefined : filter}
+            onZuruecksetzen={setzeZurueck}
+          />
         </div>
       )}
       {gruppen.map((g) => (
