@@ -183,7 +183,11 @@ export function VorlesungSuche({
         value={wert}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
+          // The input method keeps the key (no preventDefault), but its Escape must not close anything around the field.
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+            if (e.key === "Escape") e.stopPropagation();
+            return;
+          }
           if (e.key === "Enter") {
             e.preventDefault();
             if (gesamt > 0) onSprung(e.shiftKey ? -1 : 1);

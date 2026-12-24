@@ -854,8 +854,11 @@ export function SeitenNavigation({
           value={filter}
           onChange={(e) => onFilter(e.target.value)}
           onKeyDown={(e) => {
-            // During an IME composition Escape belongs to the input method.
-            if (e.nativeEvent.isComposing) return;
+            // The input method keeps the key (no preventDefault), but its Escape must not close anything around the field.
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+              if (e.key === "Escape") e.stopPropagation();
+              return;
+            }
             if (e.key === "Escape" && filter) {
               e.preventDefault();
               e.stopPropagation();

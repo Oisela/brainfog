@@ -650,10 +650,16 @@ describe("Notizen", () => {
     window.addEventListener("keydown", windowEsc);
     try {
       await act(async () => tippe(feld, "Bloch"));
-      await act(async () => {
-        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }));
-      });
-      expect(feld.value).toBe("Bloch");
+      for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+        const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...ime });
+        await act(async () => void feld.dispatchEvent(esc));
+        expect(esc.defaultPrevented).toBe(false);
+        expect(feld.value).toBe("Bloch");
+      }
+      expect(windowEsc).not.toHaveBeenCalled();
+      // Other keys of the composition still travel on, but trigger nothing in the field.
+      await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true })));
+      expect(windowEsc).toHaveBeenCalledTimes(1);
 
       windowEsc.mockClear();
       await act(async () => {

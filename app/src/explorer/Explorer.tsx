@@ -1916,8 +1916,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
               value={suche}
               onChange={(e) => setSuche(e.target.value)}
               onKeyDown={(e) => {
-                // Escape ends the composition first; the text stays.
-                if (e.nativeEvent.isComposing) return;
+                // The input method keeps the key (no preventDefault), but its Escape must not close anything around the field.
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+                  if (e.key === "Escape") e.stopPropagation();
+                  return;
+                }
                 if (e.key === "Escape" && suche !== "") {
                   e.preventDefault();
                   e.stopPropagation();

@@ -321,26 +321,38 @@ describe("VorlesungSuche Komponente", () => {
 
   it("stops native window keydown listener on Escape when non-empty and respects IME composition", async () => {
     const onLeeren = vi.fn();
+    const onSprung = vi.fn();
+    const parentEsc = vi.fn();
     const windowEsc = vi.fn();
     window.addEventListener("keydown", windowEsc);
     try {
       await act(async () =>
         root.render(
-          <VorlesungSuche
-            wert="linse"
-            gesamt={2}
-            aktiv={0}
-            onChange={vi.fn()}
-            onSprung={vi.fn()}
-            onLeeren={onLeeren}
-          />,
+          <div onKeyDown={parentEsc}>
+            <VorlesungSuche
+              wert="linse"
+              gesamt={2}
+              aktiv={0}
+              onChange={vi.fn()}
+              onSprung={onSprung}
+              onLeeren={onLeeren}
+            />
+          </div>,
         ),
       );
       const feld = el.querySelector<HTMLInputElement>('input[type="search"]')!;
-      await act(async () => {
-        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }));
-      });
-      expect(onLeeren).not.toHaveBeenCalled();
+      for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+        const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...ime });
+        await act(async () => void feld.dispatchEvent(esc));
+        expect(esc.defaultPrevented).toBe(false);
+        expect(onLeeren).not.toHaveBeenCalled();
+      }
+      expect(windowEsc).not.toHaveBeenCalled();
+      expect(parentEsc).not.toHaveBeenCalled();
+      // Other keys of the composition still travel on, but trigger nothing in the field.
+      await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true })));
+      expect(windowEsc).toHaveBeenCalledTimes(1);
+      expect(onSprung).not.toHaveBeenCalled();
 
       windowEsc.mockClear();
       await act(async () => {

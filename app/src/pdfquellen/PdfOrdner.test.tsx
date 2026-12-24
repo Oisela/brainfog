@@ -287,8 +287,8 @@ describe("PdfOrdner Fortschritt, Neu-Scan & Ordner-Filter (#2811)", () => {
     mockStand({ laeuft: false, fertig: 0, gesamt: 0, fehler: null });
     await act(async () => root.render(<PdfOrdner />));
     const suche = el.querySelector<HTMLInputElement>('input[type="search"]')!;
-    const druecke = async (isComposing = false) => {
-      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing });
+    const druecke = async (ime: KeyboardEventInit = {}) => {
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...ime });
       await act(async () => {
         suche.dispatchEvent(esc);
       });
@@ -296,12 +296,19 @@ describe("PdfOrdner Fortschritt, Neu-Scan & Ordner-Filter (#2811)", () => {
     };
 
     await act(async () => setInputValue(suche, "optik"));
-    expect((await druecke(true)).defaultPrevented).toBe(false);
-    expect(suche.value).toBe("optik");
-
     const fensterEsc = vi.fn();
     window.addEventListener("keydown", fensterEsc);
     try {
+      for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+        expect((await druecke(ime)).defaultPrevented).toBe(false);
+        expect(suche.value).toBe("optik");
+      }
+      expect(fensterEsc).not.toHaveBeenCalled();
+      // Other keys of the composition still travel on.
+      await druecke({ key: "Enter", isComposing: true });
+      expect(fensterEsc).toHaveBeenCalledTimes(1);
+      fensterEsc.mockClear();
+
       expect((await druecke()).defaultPrevented).toBe(true);
       expect(suche.value).toBe("");
       expect(fensterEsc).not.toHaveBeenCalled();
