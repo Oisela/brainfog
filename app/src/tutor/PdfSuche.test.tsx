@@ -254,6 +254,41 @@ describe("PdfSuche und PdfNotiz (0.7, I3)", () => {
     expect(inhalt).not.toContain("schema:");
   });
 
+  it("marks the section of a title with umlauts, ß or digraphs", async () => {
+    const d: Datei = { kennung: "K:sprung", pfad: "T3/Sprung.md", art: null, cortex: T3, herkunft: null, da: true };
+    // "Umgebung" and "Messung" hold the ASCII rests "bung" and "sung" and stand first on purpose.
+    const notiz = [
+      "Umgebung und Messung",
+      "## Übung",
+      "## 3.2 Größe",
+      "## Lösung",
+      "## Waermeleitung",
+      // Decomposed, as text copied out of a PDF often is.
+      `## ${"Störung".normalize("NFD")}`,
+    ].join("\n\n");
+    const textLesen = async () => notiz;
+    root = createRoot(ziel);
+    const marken = async (abschnitt: string) => {
+      await act(async () => root.render(<PdfNotiz vault="V1" datei={d} abschnitt={abschnitt} textLesen={textLesen} />));
+      return [...ziel.querySelectorAll(".wb-notiz-marke")].map((n) => n.textContent?.normalize("NFC"));
+    };
+    for (const [abschnitt, ueberschrift] of [
+      ["Übung", "Übung"],
+      ["UEBUNG", "Übung"],
+      ["Größe", "3.2 Größe"],
+      ["3.2 Größe", "3.2 Größe"],
+      ["Groesse", "3.2 Größe"],
+      ["Lösung", "Lösung"],
+      ["Loesung", "Lösung"],
+      ["Wärmeleitung", "Waermeleitung"],
+      ["Störung", "Störung"],
+    ]) {
+      expect(await marken(abschnitt), abschnitt).toEqual([ueberschrift]);
+    }
+    // Nothing to look for: the mark of the jump before goes, none takes its place.
+    for (const leer of ["", "  ", "… – (?)", "3.2"]) expect(await marken(leer), leer).toEqual([]);
+  });
+
   it("clears DateiBaum search on Escape and stops propagation only while non-empty", async () => {
     const elternEsc = vi.fn();
     root = createRoot(ziel);

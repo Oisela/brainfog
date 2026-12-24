@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { whiteboardsListe } from "../brett/api";
 import { explorerApi, type Baum } from "../explorer/api";
 import { registriereAuswahlAktionen } from "../feedback/auswahl-aktionen";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { Markdown } from "../markdown/Markdown";
 import { fragZurStelle, lektionAusStelle, type FrageStelle } from "./begleit";
 import { DateiBaum, waehleDateien, type SuchDatei } from "./DateiBaum";
@@ -105,13 +106,13 @@ export function PdfNotiz({
     el.querySelectorAll(".wb-notiz-marke").forEach((n) => n.classList.remove("wb-notiz-marke"));
     const ziel = abschnitt?.trim();
     if (!ziel) return;
-    const woerter = ziel.toLocaleLowerCase("de").split(/\W+/).filter((w) => w.length >= 3);
+    const woerter = normalisiere(ziel).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
     if (!woerter.length) return;
     let beste: Element | null = null;
     let punkte = 0;
     for (const n of el.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li")) {
-      const t = (n.textContent ?? "").toLocaleLowerCase("de");
-      const treffer = woerter.filter((w) => t.includes(w)).length;
+      const t = normalisiere(n.textContent ?? "");
+      const treffer = woerter.filter((w) => enthaelt(t, w)).length;
       if (treffer > punkte) {
         punkte = treffer;
         beste = n;
