@@ -13,6 +13,7 @@ import {
 import type { VorlesungAnsicht } from "../../../typen/VorlesungAnsicht";
 import type { VorlesungTreffer } from "../../../typen/VorlesungTreffer";
 import type { VorlesungZeile } from "../../../typen/VorlesungZeile";
+import { normalisiere } from "../lernen/liste";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import {
   minute,
@@ -52,6 +53,13 @@ const kontext = (fach: string) => ({
 
 const echterSpieler: SpielerBauer = (url) => new Audio(url);
 
+const FILTER = {
+  Alle: () => true,
+  "Offene Marker": (z: VorlesungZeile) => z.marker_offen > 0,
+  "Mit Text": (z: VorlesungZeile) => z.text,
+};
+type Filter = keyof typeof FILTER;
+
 /**
  * VL6: the lectures of a subject. The list, then one lecture with its text in sections, the
  * markers where they were set, a search, the sound for a place (as long as it is there) and the
@@ -66,6 +74,10 @@ export function Vorlesungen({
 }) {
   const [liste, setListe] = useState<VorlesungZeile[]>([]);
   const [offen, setOffen] = useState<string | null>(null);
+  // Kept here, not in the bar: they outlive a visit to one lecture.
+  const [suche, setSuche] = useState("");
+  const [filter, setFilter] = useState<Filter>("Alle");
+  const sucheRef = useRef<HTMLInputElement>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const laden = useCallback(() => {
     void vorlesungenListe(fachId).then(
@@ -92,6 +104,19 @@ export function Vorlesungen({
       />
     );
   }
+  const woerter = normalisiere(suche).split(/\s+/).filter(Boolean);
+  const gefunden = liste.filter((z) => {
+    const titel = normalisiere(z.titel);
+    return woerter.every((w) => titel.includes(w));
+  });
+  const treffer = gefunden.filter(FILTER[filter]);
+
+  function leereSuche() {
+    setSuche("");
+    // The button that was clicked disappears.
+    sucheRef.current?.focus();
+  }
+
   return (
     <div role="tabpanel" aria-label="Vorlesungen" className="vorlesungen">
       {fehler && (
@@ -102,8 +127,78 @@ export function Vorlesungen({
       {liste.length === 0 && !fehler && (
         <p className="klein">Noch keine Vorlesung aufgenommen.</p>
       )}
+      {liste.length > 0 && (
+        <div className="vorlesungen-filter">
+          <div
+            className="auswahl"
+            role="group"
+            aria-label="Vorlesungen filtern"
+          >
+            {(Object.keys(FILTER) as Filter[]).map((f) => (
+              <button
+                key={f}
+                type="button"
+                aria-pressed={filter === f}
+                onClick={() => setFilter(f)}
+              >
+                <span>{f}</span>
+                <span className="vorlesungen-filter-zahl">
+                  {gefunden.filter(FILTER[f]).length}
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="vorlesungen-suche-feld">
+            <input
+              ref={sucheRef}
+              type="search"
+              className="vorlesungen-suche"
+              aria-label="Vorlesungen durchsuchen"
+              placeholder="Suchen …"
+              autoComplete="off"
+              value={suche}
+              onChange={(e) => setSuche(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && suche) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSuche("");
+                }
+              }}
+            />
+            {suche && (
+              <button
+                type="button"
+                className="vorlesungen-suche-leeren"
+                aria-label="Suche leeren"
+                onClick={leereSuche}
+              >
+                ×
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {liste.length > 0 && treffer.length === 0 && (
+        <div className="vorlesungen-leer" role="status">
+          <p>
+            Keine Vorlesungen
+            {suche.trim() && ` für „${suche.trim()}“`}
+            {filter !== "Alle" && ` unter „${filter}“`}.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setFilter("Alle");
+              leereSuche();
+            }}
+          >
+            Filter zurücksetzen
+          </button>
+        </div>
+      )}
       <ul className="vorlesungen-liste">
-        {liste.map((z) => (
+        {treffer.map((z) => (
           <li key={z.id}>
             <button
               type="button"

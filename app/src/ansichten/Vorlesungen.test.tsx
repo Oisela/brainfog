@@ -400,3 +400,104 @@ describe("VL6: Vorlesungen", () => {
   });
 });
 
+describe("Vorlesungen: Suche und Filter der Liste", () => {
+  const LISTE: VorlesungZeile[] = [
+    { ...zeile(true), id: "V1", titel: "VO 03 · Dünne Linsen", marker_offen: 2 },
+    { ...zeile(true), id: "V2", titel: "VO 04 · Beugung", marker_offen: 0 },
+    { ...zeile(true), id: "V3", titel: "VO 05 · Dicke Linsen", marker_offen: 0, text: false },
+  ];
+  const liefere = (l: VorlesungZeile[]) => vi.mocked(api.vorlesungenListe).mockResolvedValue(l);
+  const zeichne = async (l: VorlesungZeile[]) => {
+    liefere(l);
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root.render(<Vorlesungen fachId="F1" spieler={spieler} />));
+  };
+  const titel = () => [...wurzel.querySelectorAll(".vorlesungen-zeile strong")].map((e) => e.textContent!.slice(0, 5));
+  const feld = () => wurzel.querySelector<HTMLInputElement>("[aria-label='Vorlesungen durchsuchen']")!;
+  const suche = (wert: string) => act(async () => tippe(feld(), wert));
+  const klick = (text: string) => act(async () => knopf(text)!.click());
+  const pillen = () => [...wurzel.querySelectorAll("[role=group] button")];
+  const gedrueckt = () => pillen().filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent);
+  const leer = () => wurzel.querySelector(".vorlesungen-leer p")?.textContent;
+
+  afterEach(() => {
+    vi.mocked(api.vorlesungenListe).mockImplementation(async () => [zeile(z.ton)]);
+  });
+
+  it("shows no filter bar without lectures", async () => {
+    await zeichne([]);
+    expect(feld()).toBeNull();
+    expect(wurzel.textContent).toBe("Noch keine Vorlesung aufgenommen.");
+  });
+
+  it("searches the title, umlauts and word order aside, and the counts follow", async () => {
+    await zeichne(LISTE);
+    expect(pillen().map((b) => b.textContent)).toEqual(["Alle3", "Offene Marker1", "Mit Text2"]);
+    await suche("LINSEN dunne");
+    expect(titel()).toEqual(["VO 03"]);
+    await suche("linsen");
+    expect(titel()).toEqual(["VO 03", "VO 05"]);
+    expect(pillen().map((b) => b.textContent)).toEqual(["Alle2", "Offene Marker1", "Mit Text1"]);
+  });
+
+  it("filters by open markers and by text", async () => {
+    await zeichne(LISTE);
+    expect(gedrueckt()).toEqual(["Alle3"]);
+    await klick("Offene Marker");
+    expect(titel()).toEqual(["VO 03"]);
+    await klick("Mit Text");
+    expect(titel()).toEqual(["VO 03", "VO 04"]);
+    expect(gedrueckt()).toEqual(["Mit Text2"]);
+  });
+
+  it("says what found nothing and resets both, focus in the search field", async () => {
+    await zeichne(LISTE);
+    await klick("Offene Marker");
+    await suche(" beugung ");
+    expect(titel()).toEqual([]);
+    expect(leer()).toBe("Keine Vorlesungen für „beugung“ unter „Offene Marker“.");
+    await klick("Filter zurücksetzen");
+    expect(titel()).toHaveLength(3);
+    expect(feld().value).toBe("");
+    expect(gedrueckt()).toEqual(["Alle3"]);
+    expect(document.activeElement).toBe(feld());
+  });
+
+  it("clears with × and with Esc, and lets Esc through when the field is empty", async () => {
+    await zeichne(LISTE);
+    const aussen = vi.fn();
+    window.addEventListener("keydown", aussen);
+    const esc = () =>
+      act(async () => void feld().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await suche("beugung");
+    await esc();
+    expect(feld().value).toBe("");
+    expect(aussen).not.toHaveBeenCalled();
+    await esc();
+    expect(aussen).toHaveBeenCalledTimes(1);
+    window.removeEventListener("keydown", aussen);
+
+    await suche("beugung");
+    await klick("×");
+    expect(titel()).toHaveLength(3);
+    expect(document.activeElement).toBe(feld());
+    expect(knopf("×")).toBeUndefined();
+  });
+
+  it("keeps search and filter over a visit to a lecture, with a way out when its last marker went", async () => {
+    await zeichne(LISTE);
+    await suche("linsen");
+    await klick("Offene Marker");
+    await klick("VO 03");
+    expect(feld()).toBeNull();
+    liefere(LISTE.map((v) => ({ ...v, marker_offen: 0 })));
+    await klick("Zurück");
+    expect(feld().value).toBe("linsen");
+    expect(gedrueckt()).toEqual(["Offene Marker0"]);
+    expect(leer()).toBe("Keine Vorlesungen für „linsen“ unter „Offene Marker“.");
+    await klick("Filter zurücksetzen");
+    expect(titel()).toHaveLength(3);
+  });
+});
