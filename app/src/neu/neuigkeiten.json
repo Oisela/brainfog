@@ -38,7 +38,7 @@
       "ziel": "tutor",
       "probier": "Öffne beim Tutor die Übersicht deiner Whiteboards und klicke auf ein Fach oder tippe einen Titel.",
       "art": "feature",
-      "grafik": "whiteboard"
+      "grafik": "allgemein"
     },
     {
       "id": "explorer-dateityp-0868",
@@ -88,7 +88,7 @@
       "ziel": "tutor",
       "probier": "Schalte die Whiteboard-Kamera ein und klicke auf „Drehen“ oder „Kontrast“.",
       "art": "feature",
-      "grafik": "whiteboard"
+      "grafik": "allgemein"
     },
     {
       "id": "liveblick-quelle-0868",
@@ -98,7 +98,7 @@
       "ziel": "tutor",
       "probier": "Starte den Live-Blick und klicke neben der Quelle auf das Symbol „Quelle wechseln“.",
       "art": "feature",
-      "grafik": "stift"
+      "grafik": "allgemein"
     },
     {
       "id": "feedback-threads-0868",
