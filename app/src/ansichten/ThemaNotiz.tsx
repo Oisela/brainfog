@@ -140,8 +140,19 @@ export function ThemaNotiz({
   }
 
   function onFeldTaste(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        e.nativeEvent.stopPropagation();
+      }
+      return;
+    }
     if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
       e.preventDefault();
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        e.nativeEvent.stopPropagation();
+      }
       fertig();
       requestAnimationFrame(() => vorschau.current?.focus());
     }
