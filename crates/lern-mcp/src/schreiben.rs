@@ -18,7 +18,7 @@
 use std::fmt::Display;
 use std::path::Path;
 
-use lern_core::atomic::{write_atomic, write_atomic_new};
+use lern_core::atomic::{rename, write_atomic, write_atomic_new};
 use lern_core::bruecke::{self, SchreibSperre, SpurNeu};
 use lern_core::frontmatter::{self, Document};
 use lern_core::lektion::{self, anhang, Schwere};
@@ -975,10 +975,8 @@ impl Werkzeuge {
                 let _ = std::fs::remove_dir_all(&bau);
                 let gebaut = write_atomic(&bau.join("meta.json"), meta.as_bytes())
                     .and_then(|()| write_atomic(&bau.join("applet.js"), code.as_bytes()))
-                    .map_err(|e| e.to_string())
-                    .and_then(|()| {
-                        std::fs::rename(&bau, eltern.join(key)).map_err(|e| e.to_string())
-                    });
+                    .and_then(|()| rename(&bau, &eltern.join(key)))
+                    .map_err(|e| e.to_string());
                 if let Err(e) = gebaut {
                     let liegen = match std::fs::remove_dir_all(&bau) {
                         Err(fehler) if bau.exists() => {

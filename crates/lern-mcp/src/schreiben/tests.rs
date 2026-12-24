@@ -1040,6 +1040,44 @@ fn applets_come_as_a_whole_or_not_at_all() {
         .is_err());
 }
 
+#[test]
+fn new_applet_cleans_staging_dir_on_success_and_rename_conflict() {
+    let (d, w) = beispiel();
+    let m = meta(d.path(), "konflikt", 1);
+
+    // A non-empty target folder without meta.json/applet.js makes the atomic directory rename fail;
+    // the staging folder `.neu-<key>` must be cleaned up and the existing file left untouched.
+    let ziel = d.path().join("applets/konflikt");
+    fs::create_dir_all(&ziel).unwrap();
+    fs::write(ziel.join("fremd.txt"), "bleibt").unwrap();
+    let err = w
+        .applet_schreiben(Ziel::Vault, "konflikt", &m, CODE, &NEU())
+        .unwrap_err();
+    assert!(err.contains("Fehler (Schreiben):"), "{err}");
+    assert!(!d.path().join("applets/.neu-konflikt").exists());
+    assert_eq!(
+        fs::read_to_string(ziel.join("fremd.txt")).unwrap(),
+        "bleibt"
+    );
+
+    // A leftover staging folder from an earlier crash must not block creating a new applet.
+    let m_ok = meta(d.path(), "frisch", 1);
+    let alt_bau = d.path().join("applets/.neu-frisch");
+    fs::create_dir_all(&alt_bau).unwrap();
+    fs::write(alt_bau.join("alt.txt"), "rest").unwrap();
+    let out = json(
+        &w.applet_schreiben(Ziel::Vault, "frisch", &m_ok, CODE, &NEU())
+            .unwrap(),
+    );
+    assert_eq!(out["gespeichert"], true, "{out}");
+    assert!(!alt_bau.exists());
+    assert!(!d.path().join("applets/frisch/alt.txt").exists());
+    assert_eq!(
+        fs::read_to_string(d.path().join("applets/frisch/applet.js")).unwrap(),
+        CODE
+    );
+}
+
 fn png(breite: u32) -> Vec<u8> {
     let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
     b.extend(breite.to_be_bytes());
