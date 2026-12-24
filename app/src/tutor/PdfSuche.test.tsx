@@ -289,6 +289,25 @@ describe("PdfSuche und PdfNotiz (0.7, I3)", () => {
     for (const leer of ["", "  ", "… – (?)", "3.2"]) expect(await marken(leer), leer).toEqual([]);
   });
 
+  it.each([
+    // The near miss stands first, the section that is meant after it.
+    ["Kraft", "Kräfte im Überblick", "Kraft"],
+    ["Kraft", "Kräfte im Überblick", "2.1 Kraft"],
+    ["Zahlen", "Wir zählen Zustände", "Zahlen"],
+    ["Freier Fall", "Ein freier Körper fällt", "Freier Fall"],
+    ["Masse", "Maße und Einheiten", "2.1 Masse"],
+    ["Zählen", "Zahlen", "2.1 Zählen"],
+    ["Zaehlen", "Zahlen", "2.1 Zählen"],
+    ["Oel", "Daraus folgt", "2.1 Öl"],
+    ["Groesse der Kraft", "Der Betrag der Kraft", "2.1 Größe der Kraft"],
+  ])("jumps to the section spelled like %s, not to %s before it", async (abschnitt, davor, gemeint) => {
+    const d: Datei = { kennung: "K:nah", pfad: "T3/Nah.md", art: null, cortex: T3, herkunft: null, da: true };
+    const textLesen = async () => `## ${davor}\n\n## ${gemeint}`;
+    root = createRoot(ziel);
+    await act(async () => root.render(<PdfNotiz vault="V1" datei={d} abschnitt={abschnitt} textLesen={textLesen} />));
+    expect([...ziel.querySelectorAll(".wb-notiz-marke")].map((n) => n.textContent)).toEqual([gemeint]);
+  });
+
   it("clears DateiBaum search on Escape and stops propagation only while non-empty", async () => {
     const elternEsc = vi.fn();
     root = createRoot(ziel);

@@ -69,6 +69,11 @@ export function ohneFrontmatter(text: string): string {
   return text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "").trimStart();
 }
 
+/** Lower case with umlauts as digraphs: "Zählen" equals "Zaehlen" but not "Zahlen". "ß" stays, "Maße" is not "Masse". */
+function ausgeschrieben(text: string): string {
+  return text.normalize("NFD").toLowerCase().replace(/([aou])\u0308/g, "$1e");
+}
+
 /** Read-only Markdown note shown in the Tutor sidebar instead of the PDF, framing `abschnitt` if given. */
 export function PdfNotiz({
   vault,
@@ -106,13 +111,16 @@ export function PdfNotiz({
     el.querySelectorAll(".wb-notiz-marke").forEach((n) => n.classList.remove("wb-notiz-marke"));
     const ziel = abschnitt?.trim();
     if (!ziel) return;
-    const woerter = normalisiere(ziel).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
+    const woerter = ziel.normalize("NFC").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
     if (!woerter.length) return;
     let beste: Element | null = null;
     let punkte = 0;
     for (const n of el.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li")) {
-      const t = normalisiere(n.textContent ?? "");
-      const treffer = woerter.filter((w) => enthaelt(t, w)).length;
+      const t = n.textContent ?? "";
+      const genau = woerter.filter((w) => ausgeschrieben(t).includes(ausgeschrieben(w))).length;
+      const aehnlich = woerter.filter((w) => enthaelt(normalisiere(t), normalisiere(w))).length;
+      // `enthaelt` also takes "Kräfte" for "Kraft", so it only decides between equally exact places.
+      const treffer = genau * (woerter.length + 1) + aehnlich;
       if (treffer > punkte) {
         punkte = treffer;
         beste = n;
