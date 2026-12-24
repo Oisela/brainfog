@@ -110,9 +110,12 @@ export function PdfOrdner() {
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               onKeyDown={(e) => {
+                // Escape ends the composition first; the text stays.
+                if (e.nativeEvent.isComposing) return;
                 if (e.key === "Escape" && filter) {
                   e.preventDefault();
                   e.stopPropagation();
+                  e.nativeEvent.stopPropagation();
                   setFilter("");
                 }
               }}

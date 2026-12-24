@@ -282,6 +282,37 @@ describe("PdfOrdner Fortschritt, Neu-Scan & Ordner-Filter (#2811)", () => {
     expect(el.querySelectorAll(".pdf-ordner-liste li")).toHaveLength(4);
   });
 
+  it("keeps Escape from native window listeners only while clearing, and ignores it during an IME composition", async () => {
+    listeMock.mockResolvedValue(["/uni/Optik", "/uni/Mechanik", "/uni/Elektrodynamik", "/uni/Quantenmechanik"]);
+    mockStand({ laeuft: false, fertig: 0, gesamt: 0, fehler: null });
+    await act(async () => root.render(<PdfOrdner />));
+    const suche = el.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const druecke = async (isComposing = false) => {
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing });
+      await act(async () => {
+        suche.dispatchEvent(esc);
+      });
+      return esc;
+    };
+
+    await act(async () => setInputValue(suche, "optik"));
+    expect((await druecke(true)).defaultPrevented).toBe(false);
+    expect(suche.value).toBe("optik");
+
+    const fensterEsc = vi.fn();
+    window.addEventListener("keydown", fensterEsc);
+    try {
+      expect((await druecke()).defaultPrevented).toBe(true);
+      expect(suche.value).toBe("");
+      expect(fensterEsc).not.toHaveBeenCalled();
+
+      expect((await druecke()).defaultPrevented).toBe(false);
+      expect(fensterEsc).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", fensterEsc);
+    }
+  });
+
   it("finds umlauts and ß however they are typed", async () => {
     // The third path has a decomposed "ä", as macOS writes it.
     const ordner = ["/uni/Übungen", "/uni/Größen", "/uni/Wa\u0308rme", "/uni/Aktuelles"];

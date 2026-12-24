@@ -1855,6 +1855,21 @@ describe("Explorer", () => {
     }
   });
 
+  it("leaves the search field alone when Escape belongs to an IME composition", async () => {
+    await render(api());
+    const suche = wurzel.querySelector<HTMLInputElement>('input[aria-label="Dateien suchen"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(suche, "alt");
+      suche.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true });
+    await act(async () => {
+      suche.dispatchEvent(esc);
+    });
+    expect(suche.value).toBe("alt");
+    expect(esc.defaultPrevented).toBe(false);
+  });
+
   it("handles extensionless files and dots in folder names properly (#1807)", async () => {
     expect(endung("1. Semester/README")).toBe("");
     expect(endung("md")).toBe("");
