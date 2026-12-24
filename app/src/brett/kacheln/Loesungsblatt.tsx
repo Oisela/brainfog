@@ -875,8 +875,17 @@ function NotizFeld({ start, speichern, ende }: { start: string; speichern: (text
         aria-label="Notiz, LaTeX in $…$"
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              e.nativeEvent.stopPropagation();
+            }
+            return;
+          }
           if (e.key === "Escape") {
+            e.preventDefault();
             e.stopPropagation();
+            e.nativeEvent.stopPropagation();
             ende();
           } else if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();

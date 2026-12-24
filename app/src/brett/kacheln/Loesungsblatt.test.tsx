@@ -537,6 +537,59 @@ describe("Kachel loesungsblatt", () => {
     expect(box.querySelector(".lb-notiz-knopf")).toBeNull();
   });
 
+  it("ignores Enter and Escape during IME composition in NotizFeld and stops Escape propagation", async () => {
+    await zeige();
+    await act(async () => q<HTMLButtonElement>(".lb-notiz-knopf").click());
+    const feld = q<HTMLTextAreaElement>(".lb-notiz-feld textarea");
+    const windowEsc = vi.fn();
+    window.addEventListener("keydown", windowEsc);
+    try {
+      const imeEsc = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      });
+      await act(async () => {
+        feld.dispatchEvent(imeEsc);
+      });
+      expect(box.querySelector(".lb-notiz-feld")).not.toBeNull();
+      expect(imeEsc.defaultPrevented).toBe(false);
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      const ime229Esc = new KeyboardEvent("keydown", {
+        key: "Escape",
+        keyCode: 229,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        feld.dispatchEvent(ime229Esc);
+      });
+      expect(box.querySelector(".lb-notiz-feld")).not.toBeNull();
+      expect(ime229Esc.defaultPrevented).toBe(false);
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, isComposing: true }));
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true }));
+      });
+      expect(box.querySelector(".lb-notiz-feld")).not.toBeNull();
+      expect(aufrufe.some((a) => a.befehl.startsWith("loesungsblatt_notiz"))).toBe(false);
+
+      windowEsc.mockClear();
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      await act(async () => {
+        feld.dispatchEvent(esc);
+      });
+      expect(box.querySelector(".lb-notiz-feld")).toBeNull();
+      expect(esc.defaultPrevented).toBe(true);
+      expect(windowEsc).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", windowEsc);
+    }
+  });
+
   it("lays out the sheet in one column with headings, colours, chains and results", async () => {
     await zeige();
     expect(aufrufe[0]).toEqual({ befehl: "loesungsblatt_lesen", args: { id: id(0) } });
