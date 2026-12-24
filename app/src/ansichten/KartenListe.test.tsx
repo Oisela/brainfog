@@ -169,4 +169,147 @@ describe("KartenListe", () => {
     await act(async () => knopf("Mehr zeigen").click());
     expect(zeilen()).toHaveLength(70);
   });
+
+  describe("filter", () => {
+    const HEUTE = "2026-12-02";
+    const GEMISCHT = [
+      ...Array.from({ length: 5 }, (_, i) => zeile(`F${i}`, `Fällige ${i}`, { faellig_am: "2026-12-01" })),
+      zeile("G1", "Gesperrte", { gesperrt: true, thema: null, thema_titel: null, faellig_am: "2026-12-01" }),
+      zeile("N1", "Neue", { thema: "T2", thema_titel: "Bänder" }),
+    ];
+    const zeichne = (liste: KartenZeile[], heute: string | null = HEUTE) =>
+      act(async () =>
+        root!.render(<KartenListe zeilen={liste} api={attrappe()} onGeaendert={vi.fn()} stueck={3} heute={heute} />),
+      );
+    async function start(liste = GEMISCHT, heute: string | null = HEUTE) {
+      wurzel = document.createElement("div");
+      document.body.appendChild(wurzel);
+      root = createRoot(wurzel);
+      await zeichne(liste, heute);
+    }
+    const feld = () => wurzel.querySelector<HTMLInputElement>("input[type=search]")!;
+    const wahl = () => wurzel.querySelector<HTMLSelectElement>("select")!;
+    const status = (wert: string) => wurzel.querySelector<HTMLButtonElement>(`[data-testid=karten-status-${wert}]`)!;
+    const reset = () => wurzel.querySelector<HTMLButtonElement>("[data-testid=karten-filter-reset]");
+    const anzahl = () => wurzel.querySelector("[data-testid=karten-anzahl]")!.textContent;
+    const klick = (b: HTMLElement) => act(async () => b.click());
+    const tippe = (text: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld(), text);
+        feld().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const waehle = (thema: string) =>
+      act(async () => {
+        wahl().value = thema;
+        wahl().dispatchEvent(new Event("change", { bubbles: true }));
+      });
+
+    it("filters by status, counts all hits and starts again with the first piece", async () => {
+      await start();
+      expect(["alle", "faellig", "gesperrt"].map((w) => status(w).textContent)).toEqual(["Alle7", "Fällig5", "Gesperrt1"]);
+      expect(status("alle").getAttribute("aria-pressed")).toBe("true");
+      expect(reset()).toBeNull();
+      await klick(knopf("Mehr zeigen"));
+      expect(zeilen()).toHaveLength(6);
+
+      await klick(status("faellig"));
+      expect(status("faellig").getAttribute("aria-pressed")).toBe("true");
+      expect(status("alle").getAttribute("aria-pressed")).toBe("false");
+      expect(anzahl()).toBe("5 Karten");
+      expect(zeilen()).toHaveLength(3);
+      await klick(knopf("Mehr zeigen"));
+      expect(zeilen()).toHaveLength(5);
+      expect(wurzel.textContent).not.toContain("Mehr zeigen");
+
+      await klick(status("gesperrt"));
+      expect(anzahl()).toBe("1 Karte");
+      expect(zeilen()[0].textContent).toContain("Gesperrte");
+    });
+
+    it("counts the status within search and topic", async () => {
+      await start();
+      await waehle("T1");
+      expect(status("alle").textContent).toBe("Alle5");
+      await tippe("fallige 3");
+      expect(status("faellig").textContent).toBe("Fällig1");
+      expect(status("gesperrt").textContent).toBe("Gesperrt0");
+    });
+
+    it("offers no 'Fällig' without a day to compare with", async () => {
+      await start(GEMISCHT, null);
+      expect(status("faellig")).toBeNull();
+      expect(status("gesperrt")).not.toBeNull();
+    });
+
+    it("clears the search with × and Esc, and takes Esc only while there is text", async () => {
+      const aussen = vi.fn();
+      window.addEventListener("keydown", aussen);
+      const esc = async () => {
+        const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+        await act(async () => void feld().dispatchEvent(e));
+        return e;
+      };
+      try {
+        await start();
+        await klick(status("faellig"));
+        await tippe("3");
+        expect(zeilen()).toHaveLength(1);
+        expect((await esc()).defaultPrevented).toBe(true);
+        expect(aussen).not.toHaveBeenCalled();
+        expect(feld().value).toBe("");
+        expect(anzahl()).toBe("5 Karten");
+
+        expect((await esc()).defaultPrevented).toBe(false);
+        expect(aussen).toHaveBeenCalledTimes(1);
+
+        await tippe("3");
+        await klick(wurzel.querySelector<HTMLElement>("[aria-label='Suche leeren']")!);
+        expect(feld().value).toBe("");
+        expect(document.activeElement).toBe(feld());
+        expect(wurzel.querySelector("[aria-label='Suche leeren']")).toBeNull();
+      } finally {
+        window.removeEventListener("keydown", aussen);
+      }
+    });
+
+    it("says what does not match and resets everything in one click, keeping the focus", async () => {
+      await start();
+      await waehle("T2");
+      await klick(status("faellig"));
+      await tippe("xyz");
+      expect(zeilen()).toHaveLength(0);
+      expect(wurzel.textContent).toContain("Keine Karte passt zu „xyz“ · Bänder · Fällig.");
+      await klick(reset()!);
+      expect([feld().value, wahl().value, anzahl()]).toEqual(["", "", "7 Karten"]);
+      expect(status("alle").getAttribute("aria-pressed")).toBe("true");
+      expect(zeilen()).toHaveLength(3);
+      expect(reset()).toBeNull();
+      expect(document.activeElement).toBe(feld());
+    });
+
+    it("leaves a way out when a reload empties the filtered list", async () => {
+      await start();
+      await klick(status("gesperrt"));
+      await zeichne(GEMISCHT.map((z) => ({ ...z, gesperrt: false })));
+      expect(zeilen()).toHaveLength(0);
+      expect(status("gesperrt").getAttribute("aria-pressed")).toBe("true");
+      await klick(reset()!);
+      expect(anzahl()).toBe("7 Karten");
+    });
+
+    it("drops a topic that the reloaded list no longer has, as the choice shows it", async () => {
+      await start();
+      await waehle("T2");
+      await zeichne(GEMISCHT.filter((z) => z.thema !== "T2"));
+      expect(wahl().value).toBe("");
+      expect(anzahl()).toBe("6 Karten");
+      expect(reset()).toBeNull();
+    });
+
+    it("does not blame a filter when there are no cards", async () => {
+      await start([]);
+      expect(wurzel.textContent).toContain("Hier gibt es noch keine Karten.");
+      expect(reset()).toBeNull();
+    });
+  });
 });

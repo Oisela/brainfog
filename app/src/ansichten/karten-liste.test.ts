@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KartenZeile } from "../wiederholen/api";
-import { artText, faelligHeute, standText } from "./karten-liste";
+import { artText, faelligHeute, nachStatus, standText } from "./karten-liste";
 
 const z = (teil: Partial<KartenZeile>): KartenZeile => ({
   id: "K",
@@ -34,6 +34,26 @@ describe("Stand einer Karte (0.8.20, S5)", () => {
       z({}),
     ];
     expect(faelligHeute(zeilen, "2026-12-02")).toBe(2);
+  });
+
+  it("filters by status with the same rule as the count and the text of the row", () => {
+    const heute = "2026-12-02";
+    const zeilen = [
+      z({ id: "heute", faellig_am: "2026-12-02" }),
+      z({ id: "alt", faellig_am: "2026-11-30", wackelig: true }),
+      z({ id: "zu", faellig_am: "2026-12-01", gesperrt: true }),
+      z({ id: "spaeter", faellig_am: "2026-12-03" }),
+      z({ id: "neu" }),
+      z({ id: "falle", art: "fallen" }),
+    ];
+    const ids = (l: KartenZeile[]) => l.map((x) => x.id);
+    const faellig = nachStatus(zeilen, "faellig", heute);
+    expect(ids(faellig)).toEqual(["heute", "alt"]);
+    expect(faellig).toHaveLength(faelligHeute(zeilen, heute));
+    expect(faellig).toEqual(zeilen.filter((x) => standText(x, heute)?.startsWith("heute fällig")));
+    expect(ids(nachStatus(zeilen, "gesperrt", heute))).toEqual(["zu"]);
+    expect(nachStatus(zeilen, "alle", heute)).toEqual(zeilen);
+    expect(nachStatus(zeilen, "faellig", null)).toEqual([]);
   });
 
   it("names variants", () => {
