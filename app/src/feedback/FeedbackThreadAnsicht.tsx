@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
+import { normalisiere } from "../lernen/liste";
 import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { leseKontext } from "./kontext";
 import {
@@ -86,7 +87,7 @@ function passtZurSuche(t: FeedbackThread, q: string): boolean {
       e.release_version && `v${e.release_version}`,
       ...(e.varianten ?? []).map((v) => v.titel),
     ]),
-  ].some((feld) => feld?.toLocaleLowerCase().includes(q));
+  ].some((feld) => Boolean(feld && normalisiere(feld).includes(q)));
 }
 
 function aktuellerAutoKontext() {
@@ -216,8 +217,9 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
   }, [flushWarteschlange]);
 
   const suchtext = suche.trim();
-  const gefunden = suchtext
-    ? threads.filter((t) => passtZurSuche(t, suchtext.toLocaleLowerCase()))
+  const anfrage = normalisiere(suchtext);
+  const gefunden = anfrage
+    ? threads.filter((t) => passtZurSuche(t, anfrage))
     : threads;
   const sichtbar = gefunden.filter((t) => passtZumFilter(t, filter));
   const aktiverThread = sichtbar.find((t) => t.feedback_id === aktivId) ?? sichtbar[0] ?? null;

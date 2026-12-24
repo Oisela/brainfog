@@ -420,7 +420,7 @@ describe("Status-Filter und Live-Suche der Threads", () => {
   it("sucht live in Titel, Verlauf und Art; die Zähler folgen der Suche", async () => {
     await rendere();
     await tippe("  GRÖSSER ");
-    expect(titel()).toEqual([]);
+    expect(titel()).toEqual(["Schrift größer"]);
     await tippe("  GRÖßER ");
     expect(titel()).toEqual(["Schrift größer"]);
     await tippe("zwei pixel");
@@ -438,6 +438,46 @@ describe("Status-Filter und Live-Suche der Threads", () => {
     expect(titel()).toHaveLength(5);
     expect(document.activeElement).toBe(q("feedback-suche"));
     expect(q("feedback-suche-leeren")).toBeNull();
+  });
+
+  it.each([
+    ["ART_LABEL Rückfrage without umlaut", "ruckfrage", ["Leiste kleben"]],
+    ["title Prüfung without umlaut", "prufung", ["Prüfung starten"]],
+    ["title Prüfung decomposed NFD", "Prüfung".normalize("NFD"), ["Prüfung starten"]],
+    ["title Größe with o and ss", "grosse", ["Größe anpassen"]],
+    ["title Größe with ß", "Größe", ["Größe anpassen"]],
+    ["entry text ä without umlaut", "anderung", ["Prüfung starten"]],
+    ["ansicht ü without umlaut", "ubersicht", ["Größe anpassen"]],
+    ["variant title ß and ü without dots", "grosszugig", ["Variante prüfen"]],
+  ])("findet Umlaute und ß unabhängig von Schreibweise (%s: %s) (#2855)", async (_wo, wert, erwartet) => {
+    const umlautThreads: FeedbackThread[] = [
+      thread("fb-rf", "Leiste kleben", [eintrag("e1", "rueckfrage", "Oben oder unten?")]),
+      thread("fb-pr", "Prüfung starten", [eintrag("e2", "info", "Änderung nach dem Lauf")]),
+      thread("fb-gr", "Größe anpassen", [eintrag("e3", "status", "Offen")], {
+        ansicht: "Übersicht".normalize("NFD"),
+      }),
+      thread("fb-var", "Variante prüfen", [
+        eintrag("e4", "vorschau", "Vergleich", {
+          varianten: [
+            {
+              id: "A",
+              titel: "Großzügig",
+              beschreibung: "Mehr Platz.",
+              html: "<div>A</div>",
+              sanitization: {
+                bereinigt: false,
+                bytes_vorher: 12,
+                bytes_nachher: 12,
+                limit_bytes: 32768,
+              },
+            },
+          ],
+        }),
+      ]),
+    ];
+    await rendere(umlautThreads);
+    await tippe(wert);
+    expect(titel()).toEqual(erwartet);
   });
 
   it("zeigt den Leer-Zustand und setzt Filter und Suche zurück", async () => {
