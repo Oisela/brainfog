@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { abschnittAbhaken, abschnittOeffnen, type LeseAbschnitt, type Leseplan } from "../api";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Hilfe } from "../design/Hilfe";
 import { SymbolBild } from "../design/SymbolBild";
 import { Formeltext } from "../markdown/Formeltext";
@@ -119,24 +120,24 @@ export function LeseplanListe({
   const hatAbschnitte = plan.abschnitte.length > 0;
   const hatOptional = plan.abschnitte.some((a) => a.optional);
   const aktiverFilter: LeseplanFilter = filter === "pflicht" && !hatOptional ? "alle" : filter;
-  const sucheTrim = suche.trim();
-  const q = sucheTrim.toLowerCase();
+  const q = suche.trim().toLowerCase();
   const suchTreffer = q ? plan.abschnitte.filter((a) => passtZurSuche(a, q)) : plan.abschnitte;
 
-  const filterOptionen: Array<{ id: LeseplanFilter; name: string; anzahl: number }> = [
-    { id: "alle", name: "Alle", anzahl: suchTreffer.length },
-    { id: "offen", name: "Offen", anzahl: suchTreffer.filter((a) => !a.gelesen).length },
-    { id: "gelesen", name: "Gelesen", anzahl: suchTreffer.filter((a) => a.gelesen).length },
-    ...(hatOptional ? [{ id: "pflicht" as const, name: "Pflicht", anzahl: suchTreffer.filter((a) => !a.optional).length }] : []),
+  const filterOptionen: Array<{ wert: LeseplanFilter; label: string; anzahl: number }> = [
+    { wert: "alle", label: "Alle", anzahl: suchTreffer.length },
+    { wert: "offen", label: "Offen", anzahl: suchTreffer.filter((a) => !a.gelesen).length },
+    { wert: "gelesen", label: "Gelesen", anzahl: suchTreffer.filter((a) => a.gelesen).length },
+    ...(hatOptional ? [{ wert: "pflicht" as const, label: "Pflicht", anzahl: suchTreffer.filter((a) => !a.optional).length }] : []),
   ];
 
   const sichtbar = suchTreffer.filter((a) => passtZumFilter(a, aktiverFilter));
-  const aktiverFilterName = filterOptionen.find((o) => o.id === aktiverFilter)?.name ?? "";
-  const leerMeldung = sucheTrim
-    ? aktiverFilter === "alle"
-      ? `Keine Abschnitte für „${sucheTrim}“.`
-      : `Keine Abschnitte für „${sucheTrim}“ in ${aktiverFilterName}.`
-    : `Keine Abschnitte für „${aktiverFilterName}“.`;
+
+  function setzeZurueck() {
+    setFilter("alle");
+    setSuche("");
+    // The button that was clicked disappears.
+    sucheRef.current?.focus();
+  }
 
   return (
     <section className="leseplan" aria-labelledby="leseplan-titel" data-testid="leseplan">
@@ -150,73 +151,27 @@ export function LeseplanListe({
         <span className="klein gedaempft"> {standText(plan)}</span>
       </h3>
       {hatAbschnitte && (
-        <div className="leseplan-filter" data-testid="leseplan-filter">
-          <div className="auswahl leseplan-filter-wahl" role="group" aria-label="Abschnitte nach Status filtern">
-            {filterOptionen.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={aktiverFilter === opt.id}
-                data-testid={`leseplan-filter-${opt.id}`}
-                onClick={() => setFilter(opt.id)}
-              >
-                <span>{opt.name}</span>
-                <span className="lese-zahl">{opt.anzahl}</span>
-              </button>
-            ))}
-          </div>
-          <div className="leseplan-suche-feld">
-            <input
-              ref={sucheRef}
-              type="search"
-              className="leseplan-suche"
-              data-testid="leseplan-suche"
-              aria-label="Abschnitte durchsuchen"
-              placeholder="Abschnitt, Quelle oder Thema …"
-              autoComplete="off"
-              value={suche}
-              onChange={(e) => setSuche(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && suche) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  e.nativeEvent.stopPropagation();
-                  setSuche("");
-                }
-              }}
-            />
-            {suche && (
-              <button
-                type="button"
-                className="leseplan-suche-leeren"
-                data-testid="leseplan-suche-leeren"
-                aria-label="Suche leeren"
-                onClick={() => {
-                  setSuche("");
-                  sucheRef.current?.focus();
-                }}
-              >
-                ×
-              </button>
-            )}
-          </div>
-        </div>
+        <FilterLeiste
+          name="leseplan"
+          optionen={filterOptionen}
+          wahl={aktiverFilter}
+          onWahl={setFilter}
+          wahlLabel="Abschnitte nach Status filtern"
+          suche={suche}
+          onSuche={setSuche}
+          sucheLabel="Abschnitte durchsuchen"
+          platzhalter="Abschnitt, Quelle oder Thema …"
+          sucheRef={sucheRef}
+        />
       )}
       {hatAbschnitte && sichtbar.length === 0 ? (
-        <div className="leseplan-filter-leer" data-testid="leseplan-filter-leer" role="status">
-          <p className="klein gedaempft">{leerMeldung}</p>
-          <button
-            type="button"
-            data-testid="leseplan-filter-reset"
-            onClick={() => {
-              setFilter("alle");
-              setSuche("");
-              sucheRef.current?.focus();
-            }}
-          >
-            Filter zurücksetzen
-          </button>
-        </div>
+        <FilterLeerZustand
+          name="leseplan"
+          was="Abschnitte"
+          suche={suche}
+          filter={filterOptionen.find((o) => o.wert !== "alle" && o.wert === aktiverFilter)?.label}
+          onZuruecksetzen={setzeZurueck}
+        />
       ) : (
         <table className="blatt-tabelle">
           <thead>
