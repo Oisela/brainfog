@@ -316,6 +316,25 @@
   gap: var(--s2);
 }
 
+.muendlich-filter-leiste {
+  gap: var(--s1);
+}
+
+.muendlich-filter-knopf {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.muendlich-filter-zahl {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.muendlich-filter-knopf[aria-pressed="true"] .muendlich-filter-zahl {
+  color: var(--ink);
+}
+
 /* Oral exam overview & strict exam mode (#2664) */
 .mp-titel {
   margin: 0;
