@@ -13,6 +13,7 @@ import {
   type TraceSnapshot,
   type TraceStatus,
 } from "./api";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import "./inspektor.css";
 
 type InspektorTab = "trace" | "db" | "paket";
@@ -39,12 +40,8 @@ function statusLabel(status: TraceStatus): string {
 }
 
 function passtZurTraceSuche(e: TraceEintrag, q: string): boolean {
-  return (
-    e.ereignis.toLowerCase().includes(q) ||
-    (e.fehlercode?.toLowerCase().includes(q) ?? false) ||
-    e.kategorie.toLowerCase().includes(q) ||
-    statusLabel(e.status).toLowerCase().includes(q) ||
-    zeitKurz(e.zeit).toLowerCase().includes(q)
+  return [e.ereignis, e.fehlercode, e.kategorie, statusLabel(e.status), zeitKurz(e.zeit)].some(
+    (feld) => Boolean(feld && enthaelt(normalisiere(feld), q)),
   );
 }
 
@@ -86,7 +83,7 @@ function TraceTab() {
   const alleEintraege = stand.art === "da" ? stand.wert.eintraege : [];
   const hatEintraege = alleEintraege.length > 0;
   const sucheTrim = suche.trim();
-  const q = sucheTrim.toLowerCase();
+  const q = normalisiere(sucheTrim);
   const suchTreffer = q ? alleEintraege.filter((e) => passtZurTraceSuche(e, q)) : alleEintraege;
   const basisFuerKategorie = nurFehler ? suchTreffer.filter((e) => e.status === "fehler") : suchTreffer;
   const kategorieZaehler: Record<"alle" | TraceKategorie, number> = {

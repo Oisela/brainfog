@@ -256,6 +256,31 @@ describe("InspektorPanel", () => {
     expect(ziel.textContent).not.toContain("tutor_frage");
   });
 
+  it("findet Umlaute und ß in jeder Schreibweise", async () => {
+    const ereignisse = ["uebung_laden", "Größe_messen", "aktuell_lesen"];
+    aktuellesTrace = {
+      statistik: TRACE.statistik,
+      eintraege: ereignisse.map((ereignis, i) => ({ ...TRACE.eintraege[1], seq: i, ereignis })),
+    };
+    await act(async () => {
+      root.render(<InspektorPanel />);
+      await spuelen();
+    });
+    const suche = ziel.querySelector<HTMLInputElement>('[data-testid="inspektor-suche"]')!;
+    const treffer = async (text: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(suche, text);
+        suche.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      return ereignisse.filter((e) => ziel.textContent!.includes(e));
+    };
+
+    for (const text of ["Übung", "ubung", "uebung"]) expect(await treffer(text), text).toEqual([ereignisse[0]]);
+    for (const text of ["größe", "grosse", "groesse"]) expect(await treffer(text), text).toEqual([ereignisse[1]]);
+    expect(await treffer("aktuell")).toEqual([ereignisse[2]]);
+    expect(await treffer("   ")).toEqual(ereignisse);
+  });
+
   it("leert die Suche per ×-Knopf mit Fokus-Rückgabe und per Esc mit stopPropagation", async () => {
     const parentKeyDown = vi.fn();
     document.body.addEventListener("keydown", parentKeyDown);

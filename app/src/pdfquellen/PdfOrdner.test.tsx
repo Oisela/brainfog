@@ -282,6 +282,26 @@ describe("PdfOrdner Fortschritt, Neu-Scan & Ordner-Filter (#2811)", () => {
     expect(el.querySelectorAll(".pdf-ordner-liste li")).toHaveLength(4);
   });
 
+  it("finds umlauts and ß however they are typed", async () => {
+    // The third path has a decomposed "ä", as macOS writes it.
+    const ordner = ["/uni/Übungen", "/uni/Größen", "/uni/Wa\u0308rme", "/uni/Aktuelles"];
+    listeMock.mockResolvedValue(ordner);
+    mockStand({ laeuft: false, fertig: 0, gesamt: 0, fehler: null });
+
+    await act(async () => root.render(<PdfOrdner />));
+    const suche = el.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const treffer = async (text: string) => {
+      await act(async () => setInputValue(suche, text));
+      return [...el.querySelectorAll(".pdf-ordner-liste li .pfad")].map((n) => n.textContent);
+    };
+
+    for (const text of ["Übung", "ubung", "uebung"]) expect(await treffer(text), text).toEqual([ordner[0]]);
+    for (const text of ["größe", "grosse", "groesse"]) expect(await treffer(text), text).toEqual([ordner[1]]);
+    for (const text of ["wärme", "warme", "waerme"]) expect(await treffer(text), text).toEqual([ordner[2]]);
+    expect(await treffer("aktuell")).toEqual([ordner[3]]);
+    expect(await treffer("   ")).toEqual(ordner);
+  });
+
   it("stops filtering if removing a folder brings the list below 4", async () => {
     listeMock
       .mockResolvedValueOnce(["/uni/a", "/uni/b", "/uni/c", "/uni/d"])
