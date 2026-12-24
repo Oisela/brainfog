@@ -8,6 +8,7 @@ import type { Entscheidung, LernmittelZeile } from "../cortex/fachApi";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import { lies, schreib } from "../einstellungen/speicher";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import type { PlanSeiteDaten, PostenAenderung } from "../tag/planApi";
 import { GrundChips, inLernreihenfolge, postenVon, wochenText, wocheVon } from "../tag/teile";
@@ -209,8 +210,8 @@ export function PlanWizard({
 
   // A filter left over from another step would hide entries without a word.
   useEffect(() => setFilter(""), [schritt, modus]);
-  const suche = filter.trim().toLowerCase();
-  const passt = (...texte: (string | null | undefined)[]) => texte.some((t) => t?.toLowerCase().includes(suche));
+  const suche = normalisiere(filter.trim());
+  const passt = (...texte: (string | null | undefined)[]) => texte.some((t) => t != null && enthaelt(normalisiere(t), suche));
   const passtFach = (f: FachZeile) => passt(f.kurz, f.titel);
   const nichtsGefunden = <p className="gedaempft">Nichts passt zu „{filter.trim()}“.</p>;
 

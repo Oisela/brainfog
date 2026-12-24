@@ -288,6 +288,30 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     );
   });
 
+  it("filters sources ignoring umlauts, ß and ae/oe/ue digraphs", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D1", pfad: "T3/Wärmelehre.pdf", gewaehlt: false },
+        { datei: "D2", pfad: "T3/Übungsblatt 2.pdf", gewaehlt: true },
+        { datei: "D3", pfad: "T3/Größenordnung.md", gewaehlt: false },
+      ],
+    });
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D2" }} />));
+    const oben = () =>
+      [...document.querySelectorAll(".lektion-seite > .lektion-quellen .lektion-quelle span")].map((s) => s.textContent);
+    const suche = document.querySelector<HTMLInputElement>(".lektion-suche")!;
+
+    await tippe(suche, "warme");
+    expect(oben()).toEqual(["Wärmelehre"]);
+    await tippe(suche, "uebung");
+    expect(oben()).toEqual(["Übungsblatt 2"]);
+    await tippe(suche, "groesse");
+    expect(oben()).toEqual(["Größenordnung"]);
+    await tippe(suche, "grosse");
+    expect(oben()).toEqual(["Größenordnung"]);
+  });
+
   it("started from a Cortex without a preselected source, collapses all sources under „Weitere Quellen“ (0.8.22, LE1)", async () => {
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",

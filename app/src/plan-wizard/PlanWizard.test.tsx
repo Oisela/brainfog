@@ -507,6 +507,38 @@ describe("PlanWizard", () => {
     expect(gruppen()).toEqual([]);
   });
 
+  it("filters subjects and sources ignoring umlauts, ß and ae/oe/ue digraphs", async () => {
+    const { api } = fake();
+    api.faecher = async () => [
+      { ...T3, id: "F-W", kurz: "WL", titel: "Wärmelehre" },
+      { ...OPTIK, id: "F-G", kurz: "GR", titel: "Größenordnung" },
+    ];
+    api.lernmittel = async (f) =>
+      f === "F-W"
+        ? [
+            { datei: "uebung1.pdf", titel: "Übungsblatt 1", art: "blatt", entscheidung: null, text: null },
+            { datei: "groesse.pdf", titel: "Größentabelle", art: "datei", entscheidung: null, text: null },
+          ]
+        : [];
+    await oeffne(api);
+    await klick("Alles neu planen");
+    await klick("Weiter");
+    const filter = () => document.querySelector<HTMLInputElement>("[aria-label='Liste filtern']")!;
+    const gruppen = () =>
+      [...document.querySelectorAll<HTMLDetailsElement>(".plan-wizard-gruppe")].map((d) => [d.querySelector("summary")!.textContent, d.open]);
+
+    await waehle(filter(), "warme");
+    expect(gruppen()).toEqual([["Aktiv · 1", true]]);
+    await waehle(filter(), "groesse");
+    expect(gruppen()).toEqual([["Pausiert · 1", true]]);
+
+    await klick("Weiter");
+    await waehle(filter(), "uebung");
+    expect(gruppen()).toEqual([["WL · 1", true]]);
+    await waehle(filter(), "grosse");
+    expect(gruppen()).toEqual([["WL · 1", true]]);
+  });
+
   it("searches cached tasks in step 4 without scanning PDFs", async () => {
     const { api, log } = fake();
     wurzel = document.createElement("div");

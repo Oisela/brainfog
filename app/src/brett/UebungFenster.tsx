@@ -14,6 +14,7 @@ import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import { hashFuer } from "../einstellungen/seiten";
 import { useNavigation } from "../layout/navigation";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { LektionModellwahl, type LektionModell } from "../tutor/frei/modellwahl.platz";
 import type { LektionQuelle } from "../../../typen/LektionQuelle";
@@ -284,8 +285,11 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
     }
   }
 
-  const anfrage = suche.trim().toLowerCase();
-  const sichtbar = useMemo(() => (liste ?? []).filter((q) => !anfrage || q.pfad.toLowerCase().includes(anfrage)), [liste, anfrage]);
+  const anfrage = normalisiere(suche.trim());
+  const sichtbar = useMemo(
+    () => (liste ?? []).filter((q) => !anfrage || enthaelt(normalisiere(q.pfad), anfrage)),
+    [liste, anfrage],
+  );
   const blaetterNachOrdner = useMemo(() => {
     const gruppen = new Map<string, LektionQuelle[]>();
     for (const q of sichtbar) {
