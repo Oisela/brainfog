@@ -267,13 +267,21 @@ describe("Nachrichten", () => {
     await act(async () => tippe("Nachrichten durchsuchen", "supraleiter"));
 
     const leer = wurzel.querySelector('[data-testid="nachrichten-filter-leer"]')!;
-    expect(leer.textContent).toContain("Keine Nachrichten für „supraleiter“");
+    expect(leer.getAttribute("role")).toBe("status");
+    expect(leer.querySelector("p")!.textContent).toBe("Keine Nachrichten für „supraleiter“ unter „Ungelesen“.");
     expect(wurzel.querySelector(".nachrichten-liste")).toBeNull();
 
     await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="nachrichten-filter-reset"]')!.click());
     expect(wurzel.querySelector('[data-testid="nachrichten-filter-alle"]')!.getAttribute("aria-pressed")).toBe("true");
-    expect(wurzel.querySelector<HTMLInputElement>('[data-testid="nachrichten-suche"]')!.value).toBe("");
+    const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="nachrichten-suche"]')!;
+    expect(feld.value).toBe("");
+    // The reset button is gone, so the focus must not fall to the page.
+    expect(document.activeElement).toBe(feld);
     expect(wurzel.querySelectorAll(".nachrichten-liste button")).toHaveLength(2);
+
+    // Under "Alle" only the search is named.
+    await act(async () => tippe("Nachrichten durchsuchen", "xyz"));
+    expect(wurzel.querySelector('[data-testid="nachrichten-filter-leer"] p')!.textContent).toBe("Keine Nachrichten für „xyz“.");
   });
 
   it("clears search with × button (returning focus) and Esc (with stopPropagation)", async () => {
@@ -307,7 +315,7 @@ describe("Nachrichten", () => {
     await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="nachrichten-filter-ungelesen"]')!.click());
 
     expect(wurzel.querySelector('[data-testid="nachrichten-filter-leer"]')!.textContent).toContain(
-      "Keine Nachrichten für „Ungelesen“.",
+      "Keine Nachrichten unter „Ungelesen“.",
     );
 
     // Remounting keeps read state persisted in localStorage.

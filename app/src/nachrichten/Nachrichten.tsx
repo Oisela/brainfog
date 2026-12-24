@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { Formeltext } from "../markdown/Formeltext";
 import {
@@ -141,16 +142,10 @@ export function Nachrichten() {
 
   const meldungen = stand.meldungen.filter((m) => m.link.startsWith("https://"));
   const alleAus = stand.themen.length > 0 && stand.themen.every((t) => !t.an);
-  const sucheTrim = suche.trim();
-  const q = normalisiere(sucheTrim);
+  const q = normalisiere(suche.trim());
   const suchTreffer = q ? meldungen.filter((m) => passtZurSuche(m, q)) : meldungen;
   const ungelesenAnzahl = suchTreffer.filter((m) => !gelesen.has(m.link)).length;
   const gefiltert = filter === "ungelesen" ? suchTreffer.filter((m) => !gelesen.has(m.link)) : suchTreffer;
-  const leerMeldung = sucheTrim
-    ? filter === "alle"
-      ? `Keine Nachrichten für „${sucheTrim}“.`
-      : `Keine Nachrichten für „${sucheTrim}“ in Ungelesen.`
-    : "Keine Nachrichten für „Ungelesen“.";
 
   return (
     <section className="nachrichten" aria-label="Nachrichten">
@@ -180,63 +175,21 @@ export function Nachrichten() {
       )}
       {meldungen.length > 0 ? (
         <>
-          <div className="nachrichten-filter" data-testid="nachrichten-filter">
-            <div className="auswahl nachrichten-filter-wahl" role="group" aria-label="Nachrichten filtern">
-              <button
-                type="button"
-                aria-pressed={filter === "alle"}
-                data-testid="nachrichten-filter-alle"
-                onClick={() => setFilter("alle")}
-              >
-                <span>Alle</span>
-                <span className="nachrichten-filter-zahl">{suchTreffer.length}</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={filter === "ungelesen"}
-                data-testid="nachrichten-filter-ungelesen"
-                onClick={() => setFilter("ungelesen")}
-              >
-                <span>Ungelesen</span>
-                <span className="nachrichten-filter-zahl">{ungelesenAnzahl}</span>
-              </button>
-            </div>
-            <div className="nachrichten-suche-feld">
-              <input
-                ref={sucheRef}
-                type="search"
-                className="nachrichten-suche"
-                data-testid="nachrichten-suche"
-                aria-label="Nachrichten durchsuchen"
-                placeholder="Suchen …"
-                autoComplete="off"
-                value={suche}
-                onChange={(ev) => setSuche(ev.target.value)}
-                onKeyDown={(ev) => {
-                  if (ev.key === "Escape" && suche) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    ev.nativeEvent.stopPropagation();
-                    setSuche("");
-                  }
-                }}
-              />
-              {suche && (
-                <button
-                  type="button"
-                  className="nachrichten-suche-leeren"
-                  data-testid="nachrichten-suche-leeren"
-                  aria-label="Suche leeren"
-                  onClick={() => {
-                    setSuche("");
-                    sucheRef.current?.focus();
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          </div>
+          <FilterLeiste
+            name="nachrichten"
+            optionen={[
+              { wert: "alle", label: "Alle", anzahl: suchTreffer.length },
+              { wert: "ungelesen", label: "Ungelesen", anzahl: ungelesenAnzahl },
+            ]}
+            wahl={filter}
+            onWahl={setFilter}
+            wahlLabel="Nachrichten filtern"
+            suche={suche}
+            onSuche={setSuche}
+            sucheLabel="Nachrichten durchsuchen"
+            platzhalter="Suchen …"
+            sucheRef={sucheRef}
+          />
           {gefiltert.length > 0 ? (
             <div className="nachrichten-liste">
               {gefiltert.map((m) => (
@@ -254,19 +207,18 @@ export function Nachrichten() {
               ))}
             </div>
           ) : (
-            <div className="nachrichten-filter-leer" data-testid="nachrichten-filter-leer" role="status">
-              <p>{leerMeldung}</p>
-              <button
-                type="button"
-                data-testid="nachrichten-filter-reset"
-                onClick={() => {
-                  setFilter("alle");
-                  setSuche("");
-                }}
-              >
-                Filter zurücksetzen
-              </button>
-            </div>
+            <FilterLeerZustand
+              name="nachrichten"
+              was="Nachrichten"
+              suche={suche}
+              filter={filter === "ungelesen" ? "Ungelesen" : undefined}
+              onZuruecksetzen={() => {
+                setFilter("alle");
+                setSuche("");
+                // The button that was clicked disappears.
+                sucheRef.current?.focus();
+              }}
+            />
           )}
         </>
       ) : (
