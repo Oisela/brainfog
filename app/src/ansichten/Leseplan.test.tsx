@@ -189,4 +189,166 @@ describe("the table of a subject", () => {
     );
     expect(w.textContent).toContain("Abschnitt 4: `nr` fehlt");
   });
+
+  it("hides the filter bar when the plan has no sections", async () => {
+    const w = await zeige(
+      <LeseplanListe
+        plan={plan({ abschnitte: [], naechster: null, offen: 0, offen_optional: 0, gelesen: 0, minuten_offen: 0 })}
+        onThema={() => {}}
+        onGeaendert={() => {}}
+      />,
+    );
+    expect(w.querySelector('[data-testid="leseplan-filter"]')).toBeNull();
+  });
+
+  it("filters by status pills with live counts and shows Pflicht only when optional sections exist", async () => {
+    const w = await zeige(<LeseplanListe plan={plan()} onThema={() => {}} onGeaendert={() => {}} />);
+    const alle = w.querySelector<HTMLButtonElement>('[data-testid="leseplan-filter-alle"]')!;
+    const offen = w.querySelector<HTMLButtonElement>('[data-testid="leseplan-filter-offen"]')!;
+    const gelesen = w.querySelector<HTMLButtonElement>('[data-testid="leseplan-filter-gelesen"]')!;
+    const pflicht = w.querySelector<HTMLButtonElement>('[data-testid="leseplan-filter-pflicht"]')!;
+
+    expect(alle.getAttribute("aria-pressed")).toBe("true");
+    expect(alle.textContent).toContain("3");
+    expect(offen.textContent).toContain("2");
+    expect(gelesen.textContent).toContain("1");
+    expect(pflicht.textContent).toContain("2");
+
+    await act(async () => offen.click());
+    expect(offen.getAttribute("aria-pressed")).toBe("true");
+    expect(w.querySelectorAll('[data-testid="lese-abschnitt"]')).toHaveLength(2);
+
+    await act(async () => gelesen.click());
+    expect(w.querySelectorAll('[data-testid="lese-abschnitt"]')).toHaveLength(1);
+    expect(w.querySelector('[data-testid="lese-abschnitt"]')!.textContent).toContain("Abschnitt 1");
+
+    await act(async () => pflicht.click());
+    expect(w.querySelectorAll('[data-testid="lese-abschnitt"]')).toHaveLength(2);
+    expect(w.textContent).not.toContain("Abschnitt 3");
+
+    const ohneOptional = await zeige(
+      <LeseplanListe
+        plan={plan({ abschnitte: [abschnitt("1", { gelesen: true }), abschnitt("2")] })}
+        onThema={() => {}}
+        onGeaendert={() => {}}
+      />,
+    );
+    expect(ohneOptional.querySelector('[data-testid="leseplan-filter-pflicht"]')).toBeNull();
+  });
+
+  it("filters live across title, source, and topics ignoring case and whitespace", async () => {
+    const w = await zeige(<LeseplanListe plan={plan()} onThema={() => {}} onGeaendert={() => {}} />);
+    const suche = w.querySelector<HTMLInputElement>('[data-testid="leseplan-suche"]')!;
+
+    const tippe = async (wert: string) => {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(suche, wert);
+        suche.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    await tippe("  vorlesung 3 ");
+    expect(w.querySelectorAll('[data-testid="lese-abschnitt"]')).toHaveLength(1);
+    expect(w.querySelector('[data-testid="lese-abschnitt"]')!.textContent).toContain("Abschnitt 2");
+
+    await tippe("LINSEN");
+    expect(w.querySelectorAll('[data-testid="lese-abschnitt"]')).toHaveLength(1);
+    expect(w.querySelector('[data-testid="leseplan-filter-alle"]')!.textContent).toContain("1");
+    expect(w.querySelector('[data-testid="leseplan-filter-offen"]')!.textContent).toContain("1");
+    expect(w.querySelector('[data-testid="leseplan-filter-gelesen"]')!.textContent).toContain("0");
+
+    await tippe("abschnitt 3");
+    expect(w.querySelectorAll('[data-testid="lese-abschnitt"]')).toHaveLength(1);
+    expect(w.querySelector('[data-testid="lese-abschnitt"]')!.textContent).toContain("Abschnitt 3");
+  });
+
+  it("combines status and search, clears via Esc and button, and resets from the empty state", async () => {
+    const elternEsc = vi.fn();
+    const w = await zeige(
+      <div onKeyDown={(e) => e.key === "Escape" && elternEsc()}>
+        <LeseplanListe plan={plan()} onThema={() => {}} onGeaendert={() => {}} />
+      </div>,
+    );
+    const suche = w.querySelector<HTMLInputElement>('[data-testid="leseplan-suche"]')!;
+    const gelesen = w.querySelector<HTMLButtonElement>('[data-testid="leseplan-filter-gelesen"]')!;
+
+    // Escape on empty search bubbles to parent.
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(elternEsc).toHaveBeenCalledTimes(1);
+
+    const tippe = async (wert: string) => {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(suche, wert);
+        suche.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    // Escape with text clears search without bubbling.
+    await tippe("Linsen");
+    expect(w.querySelector('[data-testid="leseplan-suche-leeren"]')).not.toBeNull();
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(suche.value).toBe("");
+    expect(elternEsc).toHaveBeenCalledTimes(1);
+    expect(w.querySelector('[data-testid="leseplan-suche-leeren"]')).toBeNull();
+
+    // Clear button resets search.
+    await tippe("Vorlesung");
+    await act(async () => w.querySelector<HTMLButtonElement>('[data-testid="leseplan-suche-leeren"]')!.click());
+    expect(suche.value).toBe("");
+
+    // Combined filter with 0 hits shows empty state and 1-click reset.
+    await act(async () => gelesen.click());
+    await tippe("Linsen");
+    expect(w.querySelectorAll('[data-testid="lese-abschnitt"]')).toHaveLength(0);
+    expect(w.querySelector('[data-testid="leseplan-filter-leer"]')).not.toBeNull();
+
+    await act(async () => w.querySelector<HTMLButtonElement>('[data-testid="leseplan-filter-reset"]')!.click());
+    expect(suche.value).toBe("");
+    expect(w.querySelector('[data-testid="leseplan-filter-alle"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(w.querySelectorAll('[data-testid="lese-abschnitt"]')).toHaveLength(3);
+  });
+
+  it("resets filters on plan switch and falls back from Pflicht when no optional sections remain", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const w = document.createElement("div");
+    document.body.appendChild(w);
+    const root = createRoot(w);
+    const renderPlan = async (p: Leseplan) => {
+      await act(async () =>
+        root.render(
+          <NavigationKontext.Provider value={navigation}>
+            <LeseplanListe plan={p} onThema={() => {}} onGeaendert={() => {}} />
+          </NavigationKontext.Provider>,
+        ),
+      );
+    };
+
+    await renderPlan(plan());
+    await act(async () => w.querySelector<HTMLButtonElement>('[data-testid="leseplan-filter-pflicht"]')!.click());
+    const suche = w.querySelector<HTMLInputElement>('[data-testid="leseplan-suche"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(suche, "Abschnitt 1");
+      suche.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(w.querySelectorAll('[data-testid="lese-abschnitt"]')).toHaveLength(1);
+
+    // Same plan loses all optional sections: Pflicht falls back to Alle.
+    await renderPlan(plan({ abschnitte: [abschnitt("1", { gelesen: true }), abschnitt("2")] }));
+    expect(w.querySelector('[data-testid="leseplan-filter-pflicht"]')).toBeNull();
+    expect(w.querySelector('[data-testid="leseplan-filter-alle"]')!.getAttribute("aria-pressed")).toBe("true");
+
+    // Switching to another subject resets both filter and search.
+    await act(async () => w.querySelector<HTMLButtonElement>('[data-testid="leseplan-filter-gelesen"]')!.click());
+    await renderPlan(plan({ fach: "F2", titel: "Mechanik" }));
+    expect(w.querySelector<HTMLInputElement>('[data-testid="leseplan-suche"]')!.value).toBe("");
+    expect(w.querySelector('[data-testid="leseplan-filter-alle"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(w.querySelectorAll('[data-testid="lese-abschnitt"]')).toHaveLength(3);
+  });
 });
