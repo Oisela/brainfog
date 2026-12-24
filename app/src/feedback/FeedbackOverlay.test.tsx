@@ -642,7 +642,7 @@ describe("dialog and round button", () => {
     const css = readFileSync("src/feedback/feedback.css", "utf8");
     expect(css).toMatch(/\.feedback-symbol\s*\{[^}]*z-index:\s*var\(--z-feedback\);/);
     expect(css).toMatch(/:root:has\(\.kopfzeile\):not\(:has\(\.probe,\s*\.dialog-schleier:not\(\[hidden\]\),\s*\.pause-flaeche\)\)\s*\.feedback-symbol/);
-    expect(css).toMatch(/:root:has\(\.hans-senden\):not\([^{]*\{[^}]*--feedback-symbol-unten:\s*calc\(var\(--s4\)\s*\+\s*var\(--s12\)\s*\*\s*4\);/s);
+    expect(css).toMatch(/:root:has\(\.hans-senden\):not\(:has\(\.hans-spalte-zu\)\)\s*\{[^}]*--feedback-symbol-unten:\s*calc\(var\(--s4\)\s*\+\s*var\(--s12\)\s*\*\s*4\);/s);
 
     const hintergrundZu = vi.fn();
     function MitModal() {
@@ -1266,19 +1266,19 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     expect(m480.right).toBe(16);
     expect(m480.bottom).toBe(16);
 
-    // <760px without .reiter-links (bottom-bar fallback) and open modal: right edge, not lifted into the middle of the dialog (#2861)
+    // <760px without .reiter-links (bottom-bar fallback) and open modal: right edge, lifted above bottom bar
     const ohneReiterSchmal =
       '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div><div class="dialog-schleier"><div class="dialog tastatur-hilfe" role="dialog"></div></div>';
     const m700 = messeSymbol({ vw: 700, html: ohneReiterSchmal, hansSpalte: 280 });
     expect(m700.right).toBe(16);
-    expect(m700.bottom).toBe(16);
+    expect(m700.bottom).toBe(208);
 
-    // Plain bottom bar with open modal: right edge, not lifted into the middle of the dialog (#2861)
+    // Plain bottom bar with open modal: right edge, lifted above bottom bar
     const untenLeiste =
       '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten"><button class="hans-senden"></button></div></div><div class="dialog-schleier"><div class="dialog neu-popup" role="dialog"></div></div>';
     const mUnten = messeSymbol({ vw: 1280, html: untenLeiste });
     expect(mUnten.right).toBe(16);
-    expect(mUnten.bottom).toBe(16);
+    expect(mUnten.bottom).toBe(208);
   });
 
   it("does not lift .feedback-symbol over a collapsed tutor column, with or without an open modal (#2861)", () => {
