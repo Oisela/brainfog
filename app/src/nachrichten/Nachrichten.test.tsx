@@ -242,6 +242,24 @@ describe("Nachrichten", () => {
     expect(wurzel.querySelector(".nachrichten-liste")!.textContent).toContain("Neues Teleskop");
   });
 
+  it("finds umlauts and ß typed plain or spelled out in title and reason, and still what it found before", async () => {
+    const titel = ["Übung am Teleskop", "Die Größe des Kerns", "Neues vom Mond", "Aktuelles"];
+    await zeige({
+      ...AN,
+      meldungen: titel.map((t, i) => ({ titel: t, link: `https://a.example/${i}`, grund: i === 2 ? "passt zu Wärmelehre" : "Testfeed" })),
+    });
+    const finde = async (suche: string) => {
+      await act(async () => tippe("Nachrichten durchsuchen", suche));
+      return [...wurzel.querySelectorAll(".nachrichten-liste button > span")].map((e) => e.textContent);
+    };
+    for (const s of ["Übung", "ubung", " UEBUNG "]) expect(await finde(s), s).toEqual([titel[0]]);
+    for (const s of ["größe", "grosse", "groesse"]) expect(await finde(s), s).toEqual([titel[1]]);
+    for (const s of ["warme", "waerme"]) expect(await finde(s), s).toEqual([titel[2]]);
+    expect(await finde("ell")).toEqual([titel[3]]);
+    expect(await finde("xyz")).toEqual([]);
+    expect(await finde(" ")).toEqual(titel);
+  });
+
   it("combines Ungelesen filter with live search and resets via empty state button", async () => {
     await zeige(AN);
     await act(async () => knopf("Supraleiter bei hohem Druckpasst zu Supraleitung").click());

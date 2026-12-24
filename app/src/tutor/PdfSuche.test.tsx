@@ -78,8 +78,6 @@ describe("waehleDateien (0.7, I3)", () => {
     expect(waehleDateien(BEISPIELE, "NÄHERUNG", T3).map((e) => e.datei.pfad)).toEqual([
       `${QM}/Skriptum/Näherungsverfahren.pdf`,
     ]);
-    // Umlauts stay distinct (naeherung does not match Näherungsverfahren).
-    expect(waehleDateien(BEISPIELE, "naeherung", T3)).toEqual([]);
     // Non-pdf/non-md and da: false are excluded, case-insensitive extensions stay in.
     expect(waehleDateien(BEISPIELE, "theoretische", T3).map((e) => e.datei.pfad)).toEqual([
       `${T3}/Skriptum/Elektrostatik.pdf`,
@@ -87,6 +85,18 @@ describe("waehleDateien (0.7, I3)", () => {
       `${T3}/Notizen/Entwurf.MD`,
       `${T3}/Übungen/Blatt 1.PDF`,
     ]);
+  });
+
+  it("finds umlauts and ß typed plain or spelled out, and still what it found before", () => {
+    const namen = ["Übung 1.pdf", "Größe und Einheit.md", "Wärmelehre.pdf", "Aktuelles.md"];
+    const dateien = namen.map((n) => eintrag("V1", `Optik/${n}`, "Optik"));
+    const finde = (suche: string) => waehleDateien(dateien, suche, "Optik").map((e) => e.datei.pfad.slice("Optik/".length));
+    for (const s of ["Übung", "ubung", "uebung", "UEBUNG 1"]) expect(finde(s), s).toEqual(["Übung 1.pdf"]);
+    for (const s of ["größe", "grosse", "groesse", "einheit groesse"]) expect(finde(s), s).toEqual(["Größe und Einheit.md"]);
+    for (const s of ["warme", "waerme"]) expect(finde(s), s).toEqual(["Wärmelehre.pdf"]);
+    expect(finde("ell")).toEqual(["Aktuelles.md"]);
+    expect(finde(" ")).toEqual(namen);
+    expect(finde("uebung groesse")).toEqual([]);
   });
 
   it("puts the own cortex first and caps results at 20", () => {

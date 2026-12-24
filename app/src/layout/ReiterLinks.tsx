@@ -10,6 +10,7 @@ import { APP_WOERTERBUCH, ORTE_EN, uebersetze, useAppSprache, type AppSprache } 
 import { lies, schreib } from "../einstellungen/speicher";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import { antwortenHinweis, beobachteAntworten, brauchtDich, ungeleseneAntwortenStand } from "../feedback/antworten";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { KontextMenue } from "../explorer/KontextMenue";
 import "../explorer/explorer.css";
 import "./reiter-links.css";
@@ -42,7 +43,7 @@ export function gruppiereVerlauf(
   const fest: Whiteboard[] = [];
   const rest: Whiteboard[] = [];
   for (const w of quelle) {
-    if (anfrage && !w.titel.toLowerCase().includes(anfrage)) continue;
+    if (anfrage && !enthaelt(normalisiere(w.titel), anfrage)) continue;
     if (pinSet.has(w.id)) fest.push(w);
     else rest.push(w);
   }
@@ -199,7 +200,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   const kontextEintrag = useCallback((w: Whiteboard, x: number, y: number) => {
     setMenue({ w, x, y });
   }, []);
-  const anfrage = suche.trim().toLowerCase();
+  const anfrage = normalisiere(suche.trim());
   const gruppen = useMemo(
     () => (zu ? [] : gruppiereVerlauf(verlauf, pinSet, anfrage, altZuerst, nachCortex, sprache)),
     [zu, verlauf, pinSet, anfrage, altZuerst, nachCortex, sprache],
