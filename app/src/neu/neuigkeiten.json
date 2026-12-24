@@ -1,4 +1,40 @@
 {
+  "0.8.73": [
+    {
+      "id": "suche-escape-ime-0873",
+      "titel": "Escape in Suchfeldern & sicherer IME-Schutz",
+      "kurz": "Erst die Suche leeren; IME-Schutz in sieben Suchfeldern.",
+      "satz": "In den geänderten Suchfeldern (Dialoge, Tutor-Navigation, Lektionsliste, Notizübersicht, Vorlesungssuche, Einstellungen, Cortex-Kacheln, Explorer und PDF-Ordner) leert Escape zuerst die Suche, ohne den Dialog oder Modus zu schließen, und schützt in den sieben zuletzt genannten Feldern zusätzlich laufende IME-Kompositionen.",
+      "ziel": "notizen",
+      "probier": "Suche in der Notizübersicht oder in den Einstellungen und drücke Escape — bei normaler Eingabe wird erst das Feld geleert, während einer IME-Komposition bleibt der Text stehen.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "ime-eingaben-sicher-0873",
+      "titel": "IME-sichere Tastenkürzel in Dialogen & Feldern",
+      "kurz": "Enter und Escape stören laufende Kompositionen nicht mehr.",
+      "satz": "Dialoge, der Karteneditor, Inline-Umbenennungen, Themennotizen und das Tutor-Eingabefeld respektieren jetzt laufende IME-Kompositionen bei Enter, Tastenkürzeln und Escape, sodass nichts vorzeitig gespeichert, verworfen oder geschlossen wird.",
+      "ziel": "tutor",
+      "probier": "Öffne eine Themennotiz in einem Fach oder das Tutor-Eingabefeld und brich eine laufende Texteingabe über deine Eingabemethode mit Escape ab.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "flaechenmenue-escape-0873",
+      "titel": "Behoben: Escape leert erst die Suche im Whiteboard-Flächenmenü",
+      "satz": "Im Suchfeld des Whiteboard-Flächenmenüs leert das erste Escape jetzt den Suchbegriff, statt das Menü sofort zu schließen; erst das nächste Escape auf leerem Feld schließt das Menü.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "tabelle-katex-bruch-0873",
+      "titel": "Behoben: Hohe KaTeX-Brüche in Tabellenkacheln unbeschnitten",
+      "satz": "Hohe Brüche mit Wurzel im Nenner wachsen in Whiteboard-Tabellenkacheln jetzt mit der Kachel mit und werden unter Linux (WebKitGTK) nicht mehr unten abgeschnitten.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.72": [
     {
       "id": "umlaut-digraphen-suche-0872",
