@@ -180,8 +180,11 @@ export function fehlerUebersetzen(e: unknown): string {
   return `${prefix}: ${text}`;
 }
 
-/** `beschriftung` replaces the idle label while nothing runs (Bau › Neuerungen). */
-export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
+/**
+ * `beschriftung` replaces the idle label while nothing runs (Bau › Neuerungen).
+ * `ausblendbar` shows the "Später" button and hides this instance when dismissed (header only).
+ */
+export function UpdateKnopf({ beschriftung, ausblendbar = false }: { beschriftung?: string; ausblendbar?: boolean } = {}) {
   const update = useUpdateCheck();
   const neustart = useNeustart();
   const aktuell = useAppVersion();
@@ -200,10 +203,10 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
     };
   }, []);
   if (!update) return null;
-  if (!beschriftung && spaeter === update.version) return null;
+  if (ausblendbar && spaeter === update.version) return null;
 
   const zeigeVergleich = aktuell !== null && parseVersion(aktuell) !== null && aktuell !== update.version;
-  const kannSpaeter = !beschriftung && schritt === null && neustart === null;
+  const kannSpaeter = ausblendbar && schritt === null && neustart === null;
   const prozent = fortschrittProzent(fortschritt);
   const fortschrittText =
     prozent !== null

@@ -81,9 +81,18 @@
   font-variant-numeric: tabular-nums;
 }
 
-.kopf-update .update-hinweis-gruppe {
-  gap: var(--s2);
-  flex-wrap: nowrap;
+.kopf-update {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.kopf-version {
+  flex: none;
+  white-space: nowrap;
+}
+
+.kopf-update .update-vergleich {
+  flex: none;
 }
 
 .kopf-update .update-hinweis,
@@ -95,9 +104,17 @@
 }
 
 .kopf-update .update-hinweis {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.kopf-update .update-hinweis:has(~ .update-fortschritt) {
+  flex: none;
 }
 
 .kopf-update .update-fortschritt {
@@ -112,6 +129,12 @@
 }
 
 @media (max-width: 920px) {
+  .kopf-update {
+    margin-left: var(--s1);
+  }
+  .kopf-update .update-vergleich {
+    display: none;
+  }
   .kopf-update .update-fortschritt {
     flex: 0 1 88px;
   }

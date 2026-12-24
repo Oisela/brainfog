@@ -66,7 +66,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function zeige(props: { beschriftung?: string } = {}) {
+async function zeige(props: { beschriftung?: string; ausblendbar?: boolean } = {}) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const wurzel = document.createElement("div");
   document.body.appendChild(wurzel);
@@ -97,7 +97,7 @@ async function klick(b: HTMLButtonElement) {
 describe("UpdateHinweis", () => {
   it("saves the vault, installs the signed update, flushes workspace and restarts", async () => {
     const flushSpy = vi.spyOn(arbeitsort, "sofortSpeichern");
-    const b = await zeige();
+    const b = await zeige({ ausblendbar: true });
     const vergleich = document.querySelector("[data-testid=update-vergleich]");
     expect(vergleich?.textContent).toBe("v0.4.9 → v0.5.0");
     expect(vergleich?.getAttribute("aria-label")).toBe("Version 0.4.9 auf 0.5.0");
@@ -294,13 +294,20 @@ describe("fehlerUebersetzen", () => {
 describe("Versionsvergleich, Fortschrittsbalken und Später (#2828)", () => {
   it("falls back to 'Update verfügbar: v0.5.0' without duplicate comparison when current version is unknown", async () => {
     vi.mocked(getVersion).mockRejectedValueOnce(new Error("no ipc"));
-    const b = await zeige();
+    const b = await zeige({ ausblendbar: true });
     expect(document.querySelector("[data-testid=update-vergleich]")).toBeNull();
     expect(b.textContent).toBe("Update verfügbar: v0.5.0");
     expect(document.querySelector("[data-testid=update-spaeter]")?.textContent).toBe("Später");
   });
 
-  it("keeps custom beschriftung and hides 'Später' when rendered with an explicit label", async () => {
+  it("hides 'Später' by default (Settings) and when rendered with an explicit label", async () => {
+    const bDefault = await zeige();
+    expect(document.querySelector("[data-testid=update-vergleich]")?.textContent).toBe("v0.4.9 → v0.5.0");
+    expect(bDefault.textContent).toBe("Update installieren");
+    expect(document.querySelector("[data-testid=update-spaeter]")).toBeNull();
+    aufraeumen?.();
+    aufraeumen = null;
+
     const b = await zeige({ beschriftung: "Aktualisieren" });
     expect(document.querySelector("[data-testid=update-vergleich]")?.textContent).toBe("v0.4.9 → v0.5.0");
     expect(b.textContent).toBe("Aktualisieren");
@@ -318,7 +325,7 @@ describe("Versionsvergleich, Fortschrittsbalken und Später (#2828)", () => {
         }),
     );
 
-    const b = await zeige();
+    const b = await zeige({ ausblendbar: true });
     expect(document.querySelector('[role="progressbar"]')).toBeNull();
     expect(document.querySelector("[data-testid=update-spaeter]")).not.toBeNull();
 
@@ -380,7 +387,7 @@ describe("Versionsvergleich, Fortschrittsbalken und Später (#2828)", () => {
         }),
     );
 
-    const b = await zeige();
+    const b = await zeige({ ausblendbar: true });
     await act(async () => {
       b.click();
       for (let i = 0; i < 8; i++) await Promise.resolve();
@@ -402,30 +409,35 @@ describe("Versionsvergleich, Fortschrittsbalken und Später (#2828)", () => {
     expect(document.querySelector("[data-testid=update-spaeter]")).not.toBeNull();
   });
 
-  it("dismisses the banner for the current version on 'Später' and reappears for a newer version", async () => {
+  it("dismisses only dismissible (header) instances on 'Später' and keeps Settings visible", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const w1 = document.createElement("div");
     const w2 = document.createElement("div");
     const w3 = document.createElement("div");
-    document.body.append(w1, w2, w3);
+    const w4 = document.createElement("div");
+    document.body.append(w1, w2, w3, w4);
     const r1 = createRoot(w1);
     const r2 = createRoot(w2);
     const r3 = createRoot(w3);
+    const r4 = createRoot(w4);
     aufraeumen = () => {
       act(() => {
         r1.unmount();
         r2.unmount();
         r3.unmount();
+        r4.unmount();
       });
       w1.remove();
       w2.remove();
       w3.remove();
+      w4.remove();
     };
     const renderAlle = async () => {
       await act(async () => {
-        r1.render(<UpdateKnopf />);
-        r2.render(<UpdateKnopf />);
-        r3.render(<UpdateKnopf beschriftung="Aktualisieren" />);
+        r1.render(<UpdateKnopf ausblendbar />);
+        r2.render(<UpdateKnopf ausblendbar />);
+        r3.render(<UpdateKnopf />);
+        r4.render(<UpdateKnopf beschriftung="Aktualisieren" />);
         for (let i = 0; i < 4; i++) await Promise.resolve();
       });
     };
@@ -433,14 +445,18 @@ describe("Versionsvergleich, Fortschrittsbalken und Später (#2828)", () => {
 
     const spaeter = w1.querySelector<HTMLButtonElement>("[data-testid=update-spaeter]")!;
     expect(spaeter).not.toBeNull();
+    expect(w3.querySelector("[data-testid=update-spaeter]")).toBeNull();
+    expect(w4.querySelector("[data-testid=update-spaeter]")).toBeNull();
     await act(async () => spaeter.click());
 
-    // Dismissed across default UpdateKnopf instances, still shown for explicit beschriftung.
+    // Dismissed across header (ausblendbar) instances, still shown in Settings and Bau › Neuerungen.
     expect(w1.querySelector("[data-testid=update-hinweis-gruppe]")).toBeNull();
     expect(w2.querySelector("[data-testid=update-hinweis-gruppe]")).toBeNull();
-    expect(w3.querySelector(".update-hinweis")?.textContent).toBe("Aktualisieren");
+    expect(w3.querySelector("[data-testid=update-hinweis-gruppe]")).not.toBeNull();
+    expect(w3.querySelector(".update-hinweis")?.textContent).toBe("Update installieren");
+    expect(w4.querySelector(".update-hinweis")?.textContent).toBe("Aktualisieren");
 
-    // A newer release appears again.
+    // A newer release appears again in the header.
     mockUpdate.wert = { version: "0.5.1", url: "https://github.com/Oisela/lernplattform-releases/releases/y" };
     await renderAlle();
     expect(w1.querySelector("[data-testid=update-vergleich]")?.textContent).toBe("v0.4.9 → v0.5.1");
@@ -451,7 +467,7 @@ describe("Versionsvergleich, Fortschrittsbalken und Später (#2828)", () => {
     let fertig!: () => void;
     install.mockImplementationOnce(() => new Promise<void>((r) => { fertig = r; }));
 
-    const b = await zeige();
+    const b = await zeige({ ausblendbar: true });
     const gruppe = document.querySelector<HTMLElement>("[data-testid=update-hinweis-gruppe]")!;
     const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     const stopSpy = vi.spyOn(esc, "stopPropagation");
@@ -465,7 +481,7 @@ describe("Versionsvergleich, Fortschrittsbalken und Später (#2828)", () => {
     // Remount after reset and verify Escape is ignored during download.
     resetSpaeter();
     aufraeumen?.();
-    const b2 = await zeige();
+    const b2 = await zeige({ ausblendbar: true });
     await act(async () => {
       b2.click();
       for (let i = 0; i < 8; i++) await Promise.resolve();
@@ -486,7 +502,7 @@ describe("Versionsvergleich, Fortschrittsbalken und Später (#2828)", () => {
 
   it("allows dismissing after a signature error", async () => {
     install.mockRejectedValueOnce(new Error("minisign verification failed"));
-    const b = await zeige();
+    const b = await zeige({ ausblendbar: true });
     await klick(b);
     expect(b.disabled).toBe(true);
     const spaeter = document.querySelector<HTMLButtonElement>("[data-testid=update-spaeter]")!;

@@ -140,7 +140,7 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
       <Statusleiste onWaehle={onWaehle} />
       <div className="kopf-rechts">
         <span className="kopf-update">
-          <UpdateKnopf />
+          <UpdateKnopf ausblendbar />
         </span>
         <SyncZeichen schmal />
         <span className="kopf-version">
