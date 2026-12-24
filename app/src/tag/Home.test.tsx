@@ -191,4 +191,70 @@ describe("HomeHeute & HomeGruss race-guard and cleanup (#2689)", () => {
     root = null;
     expect(clearSpy).toHaveBeenCalled();
   });
+
+  it("keeps the deadline form open on Escape during IME composition and closes on regular Escape", async () => {
+    box = document.body.appendChild(document.createElement("div"));
+    root = createRoot(box);
+    const plan: PlanApi = { seite: async () => planDaten("2026-12-15", "Fourier"), entscheiden: async () => {}, restVorschlagen: async () => "V1" };
+    await act(async () =>
+      root!.render(
+        <HomeHeute
+          heute={heuteDaten("2026-12-15")}
+          faecher={FAECHER}
+          bereit={{}}
+          karten={0}
+          vorschlaege={0}
+          onGeaendert={async () => {}}
+          onPlan={() => {}}
+          api={fakeApi().api}
+          plan={plan}
+        />,
+      ),
+    );
+
+    const oeffnen = box.querySelector<HTMLButtonElement>(".home-frist-neu button")!;
+    await act(async () => oeffnen.click());
+    const feld = box.querySelector<HTMLInputElement>('[data-testid="frist-eingabe"]')!;
+    expect(feld).not.toBeNull();
+
+    const windowEsc = vi.fn();
+    window.addEventListener("keydown", windowEsc);
+    try {
+      const imeEsc = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      });
+      await act(async () => {
+        feld.dispatchEvent(imeEsc);
+      });
+      expect(box.querySelector(".home-frist-form")).not.toBeNull();
+      expect(imeEsc.defaultPrevented).toBe(false);
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      const ime229Esc = new KeyboardEvent("keydown", {
+        key: "Escape",
+        keyCode: 229,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        feld.dispatchEvent(ime229Esc);
+      });
+      expect(box.querySelector(".home-frist-form")).not.toBeNull();
+      expect(ime229Esc.defaultPrevented).toBe(false);
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      await act(async () => {
+        feld.dispatchEvent(esc);
+      });
+      expect(box.querySelector(".home-frist-form")).toBeNull();
+      expect(esc.defaultPrevented).toBe(true);
+      expect(windowEsc).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", windowEsc);
+    }
+  });
 });

@@ -1118,11 +1118,16 @@ export function FristNeu({
       className="home-frist-form"
       onSubmit={(e) => void absenden(e)}
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
+        if (e.key !== "Escape") return;
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
           e.stopPropagation();
-          schliesse();
+          e.nativeEvent.stopPropagation();
+          return;
         }
+        e.preventDefault();
+        e.stopPropagation();
+        e.nativeEvent.stopPropagation();
+        schliesse();
       }}
     >
       <input
