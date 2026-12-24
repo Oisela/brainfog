@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { Formeltext } from "../markdown/Formeltext";
 import {
   nachrichtenAktualisieren,
@@ -39,7 +40,7 @@ function speichereGelesen(gelesen: Set<string>) {
 }
 
 function passtZurSuche(m: NachrichtenMeldung, q: string): boolean {
-  return m.titel.toLowerCase().includes(q) || m.grund.toLowerCase().includes(q);
+  return enthaelt(normalisiere(m.titel), q) || enthaelt(normalisiere(m.grund), q);
 }
 
 /** Topics as chips; the same in the view and in the settings. */
@@ -141,7 +142,7 @@ export function Nachrichten() {
   const meldungen = stand.meldungen.filter((m) => m.link.startsWith("https://"));
   const alleAus = stand.themen.length > 0 && stand.themen.every((t) => !t.an);
   const sucheTrim = suche.trim();
-  const q = sucheTrim.toLowerCase();
+  const q = normalisiere(sucheTrim);
   const suchTreffer = q ? meldungen.filter((m) => passtZurSuche(m, q)) : meldungen;
   const ungelesenAnzahl = suchTreffer.filter((m) => !gelesen.has(m.link)).length;
   const gefiltert = filter === "ungelesen" ? suchTreffer.filter((m) => !gelesen.has(m.link)) : suchTreffer;

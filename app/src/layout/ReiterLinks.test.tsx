@@ -85,6 +85,32 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(fb().getAttribute("aria-label")).not.toContain("2 Rückfragen");
   });
 
+  it("finds umlauts and ß typed plain or spelled out, and still what it found before", async () => {
+    liste.mockResolvedValue([
+      tafel("a", "Aktuelles", "2026-12-05"),
+      tafel("b", "Wärmelehre", "2026-12-06"),
+      tafel("c", "Größe und Einheit", "2026-12-07"),
+      tafel("d", "Übung 3", "2026-12-08"),
+    ]);
+    await zeige("tutor");
+    const alle = eintraege();
+    expect(alle).toHaveLength(4);
+    const feld = ziel.querySelector<HTMLInputElement>(".reiter-suche")!;
+    const finde = async (suche: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, suche);
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      return eintraege();
+    };
+    for (const s of ["Übung", "ubung", " UEBUNG "]) expect(await finde(s), s).toEqual(["Übung 3"]);
+    for (const s of ["größe", "grosse", "groesse"]) expect(await finde(s), s).toEqual(["Größe und Einheit"]);
+    for (const s of ["warme", "waerme"]) expect(await finde(s), s).toEqual(["Wärmelehre"]);
+    expect(await finde("ell")).toEqual(["Aktuelles"]);
+    expect(await finde("xyz")).toEqual([]);
+    expect(await finde(" ")).toEqual(alle);
+  });
+
   it("puts pinned ones first", async () => {
     await zeige("tutor");
     await act(async () => knopf("Gitter anpinnen").click());

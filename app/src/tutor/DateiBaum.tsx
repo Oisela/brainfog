@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SymbolBild } from "../design/SymbolBild";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import type { Datei } from "../../../typen/Datei";
 import "./pdf-suche.css";
 
@@ -25,11 +26,11 @@ const imFach = (d: Datei, cortex: string) => (d.cortex ? d.cortex === cortex : d
 export function waehleDateien(eintraege: readonly SuchDatei[], suche: string, cortex?: string | null, nurFach = false): SuchDatei[] {
   const da = eintraege.filter((e) => e.datei.da && LESBAR.test(e.datei.pfad));
   const eigene = cortex ? da.filter((e) => imFach(e.datei, cortex)) : [];
-  const woerter = suche.trim().toLocaleLowerCase("de").split(/\s+/).filter(Boolean);
+  const woerter = normalisiere(suche).split(/\s+/).filter(Boolean);
   if (!woerter.length) return eigene.length ? eigene : da;
   const passt = (e: SuchDatei) => {
-    const pfad = e.datei.pfad.toLocaleLowerCase("de");
-    return woerter.every((w) => pfad.includes(w));
+    const pfad = normalisiere(e.datei.pfad);
+    return woerter.every((w) => enthaelt(pfad, w));
   };
   const andere = nurFach ? [] : da.filter((e) => !cortex || !imFach(e.datei, cortex));
   return [...eigene, ...andere].filter(passt).slice(0, MAX_TREFFER);
