@@ -305,4 +305,30 @@ describe("Graph und Tabelle (I1)", () => {
     expect(svg.innerHTML).not.toMatch(/NaN|Infinity/);
     expect(svg.querySelector("circle.brett-graph-punkt")).toBeNull();
   });
+
+  it("uses minHeight instead of a fixed height so tall display fractions grow the tile (#2888)", async () => {
+    const tab: BrettLiegend = {
+      ...tabelleBasis,
+      graph: undefined,
+      b: 60,
+      h: 24,
+      titel: "Vakuum und Fock-Zustand",
+      spalten: [{ name: "Größe" }, { name: String.raw`Vakuum $|0\rangle$` }, { name: String.raw`Fock $|n\rangle$` }],
+      zeilen: [
+        ["Teilchenzahl", "$0$", "$n$"],
+        ["Energie", String.raw`$\tfrac12\hbar\omega$`, String.raw`$\left(n+\tfrac12\right)\hbar\omega$`],
+        [String.raw`$\hat a$ wirkt`, String.raw`$\hat a|0\rangle=0$`, String.raw`$\hat a|n\rangle=\sqrt{n}\,|n-1\rangle$`],
+        ["Erzeugung", "Grundzustand", String.raw`$|n\rangle=\dfrac{(\hat a^\dagger)^n}{\sqrt{n!}}|0\rangle$`],
+      ],
+    };
+    await zeige(brettMit([tab]));
+    const karte = box.querySelector<HTMLElement>(`[data-id="${tab.id}"]`)!;
+    expect(karte.style.width).toBe("600px");
+    expect(karte.style.minHeight).toBe("240px");
+    expect(karte.style.height).toBe("");
+    const td = karte.querySelector<HTMLTableCellElement>("tbody tr:nth-child(4) td:nth-child(3)")!;
+    expect(td.querySelector(".katex .mfrac .sqrt")).not.toBeNull();
+    expect(td.querySelector(".katex-error, .brett-formel-kaputt")).toBeNull();
+    expect(td.textContent).not.toContain("$");
+  });
 });

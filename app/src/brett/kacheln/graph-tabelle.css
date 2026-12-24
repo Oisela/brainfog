@@ -150,6 +150,8 @@
 .brett-tabelle-inhalt {
   flex: 1;
   min-height: 0;
+  /* Keeps WebKitGTK from reporting a 1 px vertical overflow under KaTeX fractions/radicals (#2888). */
+  padding-bottom: var(--brett-luft);
   overflow: auto;
 }
 
