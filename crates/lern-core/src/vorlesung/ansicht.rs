@@ -201,19 +201,54 @@ fn gefaltet(text: &str) -> (String, Vec<usize>) {
     (klein, herkunft)
 }
 
-/// The pieces of the text that hold `gesucht` (no matter the case, umlauts and `ß`), with the
-/// section and a short piece around the hit. Nothing to find in an empty search.
+/// Folds `ae`/`oe`/`ue` to the bare vowel, matching `falte()` of the app: a `ue` after `a`, `e`
+/// or `q` stays unless followed by `b` ("neue", "Quelle", "Waermeuebergang").
+fn digraphen_falten(text: &str, herkunft: &[usize]) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(text.len());
+    let mut out_herkunft = Vec::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if matches!(b, b'a' | b'o' | b'u')
+            && bytes.get(i + 1) == Some(&b'e')
+            && !(b == b'u'
+                && i > 0
+                && matches!(bytes[i - 1], b'a' | b'e' | b'q')
+                && bytes.get(i + 2) != Some(&b'b'))
+        {
+            out.push(b as char);
+            out_herkunft.push(herkunft[i]);
+            i += 2;
+        } else {
+            let ch = text[i..].chars().next().expect("valid utf-8 boundary");
+            out.push(ch);
+            out_herkunft.resize(out.len(), herkunft[i]);
+            i += ch.len_utf8();
+        }
+    }
+    (out, out_herkunft)
+}
+
+/// The pieces of the text that hold `gesucht` (no matter the case, umlauts, `ae`/`oe`/`ue` and
+/// `ß`), with the section and a short piece around the hit. Nothing to find in an empty search.
 pub fn suche(vault: &Vault, id: Id, gesucht: &str) -> Result<Vec<VorlesungTreffer>> {
-    let (g, _) = gefaltet(gesucht.trim());
+    let (g, g_herkunft) = gefaltet(gesucht.trim());
     if g.is_empty() {
         return Ok(Vec::new());
     }
+    let (gf, _) = digraphen_falten(&g, &g_herkunft);
     let v = abschnitte::lesen(vault, id)?;
     let mut out = Vec::new();
     for s in &v.stuecke {
         let (klein, herkunft) = gefaltet(&s.text);
-        let Some(byte) = klein.find(&g) else { continue };
-        let vor = herkunft[byte];
+        let vor = if let Some(byte) = klein.find(&g) {
+            herkunft[byte]
+        } else {
+            let (kf, kf_herkunft) = digraphen_falten(&klein, &herkunft);
+            let Some(byte) = kf.find(&gf) else { continue };
+            kf_herkunft[byte]
+        };
         let start = vor.saturating_sub(AUSZUG / 4);
         let auszug: String = s.text.chars().skip(start).take(AUSZUG).collect();
         out.push(VorlesungTreffer {
