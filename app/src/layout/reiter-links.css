@@ -473,8 +473,11 @@
 .shell:has(> .reiter-links.reiter-zu) .ansicht.heute > :is(.plan, .plan-tutor) {
   padding-left: calc(var(--reiter-klapp-breite) + var(--s2));
 }
-/* Keep the collapsed edge tab clear of Settings/Bau headings, subject views, and the Tutor start card on narrow windows (AT2518, WBB1, AT0869-VORL, AT0870-VORL). */
+/* Keep the collapsed edge tab clear of Settings/Bau headings, Eingang, subject views, and the Tutor start card on narrow windows (AT2518, WBB1, AT0869-VORL, AT0870-VORL, AT0871-EINGANG-GRIFF). */
 .shell:has(> .reiter-links.reiter-zu) .ansicht.einstellungen {
+  padding-left: max(var(--seite-rand), calc(var(--reiter-klapp-breite) + var(--s2)));
+}
+.shell:has(> .reiter-links.reiter-zu) .ansicht.eingang {
   padding-left: max(var(--seite-rand), calc(var(--reiter-klapp-breite) + var(--s2)));
 }
 .shell:has(> .reiter-links.reiter-zu) .ansicht.fach-ansicht {
