@@ -482,7 +482,7 @@ describe("MuendlichProtokollAnsicht", () => {
     expect(onGespeichert).toHaveBeenCalledTimes(1);
   });
 
-  it("shows empty state when no ratings exist", async () => {
+  it("shows empty state without filter bar when no ratings exist", async () => {
     await act(async () =>
       root.render(
         <MuendlichProtokollAnsicht
@@ -497,5 +497,172 @@ describe("MuendlichProtokollAnsicht", () => {
       ),
     );
     expect(wurzel.textContent).toContain("Keine Bewertungen vorhanden");
+    expect(wurzel.querySelector('[data-testid="protokoll-filter"]')).toBeNull();
+  });
+
+  it("filters ratings by stand with live counts and aria-pressed state", async () => {
+    await act(async () =>
+      root.render(
+        <MuendlichProtokollAnsicht
+          sitzungId="S2"
+          fachId="F1"
+          dauerS={300}
+          haenger={[]}
+          startBewertungen={[
+            { thema: "Wellenpaket", stand: "sitzt", grund: "Sicher erklärt.", muster_antwort: null },
+            { thema: "Tunneleffekt", stand: "wacklig", grund: "Vorzeichen unklar.", muster_antwort: null },
+            { thema: "Messung", stand: "nicht", grund: "Übersprungen.", muster_antwort: "Kollaps." },
+          ]}
+          onGespeichert={vi.fn()}
+          onZurueck={vi.fn()}
+        />,
+      ),
+    );
+
+    const gruppe = wurzel.querySelector('[data-testid="protokoll-filter"]');
+    expect(gruppe?.getAttribute("role")).toBe("group");
+
+    const alleBtn = wurzel.querySelector<HTMLButtonElement>('[data-testid="protokoll-filter-alle"]')!;
+    const sitztBtn = wurzel.querySelector<HTMLButtonElement>('[data-testid="protokoll-filter-sitzt"]')!;
+    const wackligBtn = wurzel.querySelector<HTMLButtonElement>('[data-testid="protokoll-filter-wacklig"]')!;
+    const lueckeBtn = wurzel.querySelector<HTMLButtonElement>('[data-testid="protokoll-filter-nicht"]')!;
+
+    expect(alleBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(sitztBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(alleBtn.textContent).toContain("Alle");
+    expect(alleBtn.textContent).toContain("3");
+    expect(sitztBtn.textContent).toContain("1");
+    expect(wackligBtn.textContent).toContain("1");
+    expect(lueckeBtn.textContent).toContain("1");
+
+    await act(async () => lueckeBtn.click());
+    expect(lueckeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(alleBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(wurzel.textContent).toContain("Messung");
+    expect(wurzel.textContent).not.toContain("Wellenpaket");
+    expect(wurzel.textContent).not.toContain("Tunneleffekt");
+
+    await act(async () => wackligBtn.click());
+    expect(wurzel.textContent).toContain("Tunneleffekt");
+    expect(wurzel.textContent).not.toContain("Messung");
+
+    await act(async () => sitztBtn.click());
+    expect(wurzel.textContent).toContain("Wellenpaket");
+    expect(wurzel.textContent).not.toContain("Tunneleffekt");
+
+    await act(async () => alleBtn.click());
+    expect(wurzel.textContent).toContain("Wellenpaket");
+    expect(wurzel.textContent).toContain("Tunneleffekt");
+    expect(wurzel.textContent).toContain("Messung");
+  });
+
+  it("keeps original indices consistent when changing stand under active filter and shows empty-filter reset", async () => {
+    await act(async () =>
+      root.render(
+        <MuendlichProtokollAnsicht
+          sitzungId="S3"
+          fachId="F1"
+          dauerS={420}
+          haenger={[]}
+          startBewertungen={[
+            { thema: "Wellenpaket", stand: "sitzt", grund: "Klar.", muster_antwort: null },
+            { thema: "Tunneleffekt", stand: "nicht", grund: "Fehlte.", muster_antwort: "T ~ exp(-2 kappa a)." },
+            { thema: "Messung", stand: "wacklig", grund: "Teilweise.", muster_antwort: null },
+          ]}
+          onGespeichert={vi.fn()}
+          onZurueck={vi.fn()}
+        />,
+      ),
+    );
+
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="protokoll-filter-nicht"]')!.click();
+    });
+
+    // Must address original index 1 (Tunneleffekt), not filtered index 0.
+    expect(wurzel.querySelector('[data-testid="protokoll-stand-0"]')).toBeNull();
+    const auswahl = wurzel.querySelector<HTMLSelectElement>('[data-testid="protokoll-stand-1"]')!;
+    expect(auswahl).not.toBeNull();
+
+    await act(async () => {
+      auswahl.value = "sitzt";
+      auswahl.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    expect(wurzel.querySelector('[data-testid="protokoll-filter-sitzt"]')?.textContent).toContain("2");
+    expect(wurzel.querySelector('[data-testid="protokoll-filter-nicht"]')?.textContent).toContain("0");
+    expect(wurzel.querySelector('[data-testid="protokoll-filter-leer"]')?.textContent).toContain(
+      "Keine Themen mit diesem Stand",
+    );
+
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="protokoll-filter-reset"]')!.click();
+    });
+    expect(
+      wurzel.querySelector('[data-testid="protokoll-filter-alle"]')?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(wurzel.textContent).toContain("Wellenpaket");
+    expect(wurzel.textContent).toContain("Tunneleffekt");
+    expect(wurzel.textContent).toContain("Messung");
+
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="protokoll-speichern"]')!.click();
+    });
+    expect(pruefungApi.muendlichErgebnisEintragen).toHaveBeenCalledWith(
+      "S3",
+      "F1",
+      420,
+      [
+        expect.objectContaining({ thema: "Wellenpaket", stand: "sitzt" }),
+        expect.objectContaining({ thema: "Tunneleffekt", stand: "sitzt" }),
+        expect.objectContaining({ thema: "Messung", stand: "wacklig" }),
+      ],
+      null,
+    );
+  });
+
+  it("resets stand filter and state when switching to a different protocol session", async () => {
+    await act(async () =>
+      root.render(
+        <MuendlichProtokollAnsicht
+          sitzungId="S4"
+          fachId="F1"
+          dauerS={120}
+          haenger={[]}
+          startBewertungen={[
+            { thema: "Alt-Thema", stand: "sitzt", grund: "Gut.", muster_antwort: null },
+          ]}
+          onGespeichert={vi.fn()}
+          onZurueck={vi.fn()}
+        />,
+      ),
+    );
+
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="protokoll-filter-nicht"]')!.click();
+    });
+    expect(wurzel.querySelector('[data-testid="protokoll-filter-leer"]')).not.toBeNull();
+
+    await act(async () =>
+      root.render(
+        <MuendlichProtokollAnsicht
+          sitzungId="S5"
+          fachId="F1"
+          dauerS={180}
+          haenger={[]}
+          startBewertungen={[
+            { thema: "Neu-Thema", stand: "wacklig", grund: "Offen.", muster_antwort: null },
+          ]}
+          onGespeichert={vi.fn()}
+          onZurueck={vi.fn()}
+        />,
+      ),
+    );
+
+    expect(
+      wurzel.querySelector('[data-testid="protokoll-filter-alle"]')?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(wurzel.textContent).toContain("Neu-Thema");
+    expect(wurzel.textContent).not.toContain("Alt-Thema");
   });
 });

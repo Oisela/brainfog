@@ -16,6 +16,13 @@ const STAENDE: { wert: MuendlichStand; text: string }[] = [
   { wert: "nicht", text: "Lücke" },
 ];
 
+type StandFilter = "alle" | MuendlichStand;
+
+const FILTER_OPTIONEN: { wert: StandFilter; text: string }[] = [
+  { wert: "alle", text: "Alle" },
+  ...STAENDE,
+];
+
 /**
  * Closing protocol for an oral exam: displays ratings, unlocked sample answers,
  * skipped topics (`haenger`), allows correcting each topic rating and commits
@@ -53,7 +60,9 @@ export function MuendlichProtokollAnsicht({
   const fazitId = useId();
   const fazitFeldRef = useRef<HTMLTextAreaElement>(null);
   const nachuebungLaeuftRef = useRef(false);
+  const [letzteSitzungId, setLetzteSitzungId] = useState(sitzungId);
   const [bewertungen, setBewertungen] = useState<ThemaBewertung[]>(startBewertungen);
+  const [standFilter, setStandFilter] = useState<StandFilter>("alle");
   const [fazit, setFazit] = useState(fazitStart);
   const [speichert, setSpeichert] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -61,8 +70,31 @@ export function MuendlichProtokollAnsicht({
   const [nachuebungAktiv, setNachuebungAktiv] = useState<string | null>(null);
   const [nachuebungFehler, setNachuebungFehler] = useState<string | null>(null);
 
+  if (letzteSitzungId !== sitzungId) {
+    setLetzteSitzungId(sitzungId);
+    setBewertungen(startBewertungen);
+    setStandFilter("alle");
+    setFazit(fazitStart);
+    setFehler(null);
+    setErfolg(false);
+  }
+
   const minuten = Math.floor(dauerS / 60);
   const sekunden = String(dauerS % 60).padStart(2, "0");
+
+  const zaehler: Record<StandFilter, number> = {
+    alle: bewertungen.length,
+    sitzt: 0,
+    wacklig: 0,
+    nicht: 0,
+  };
+  for (const b of bewertungen) {
+    zaehler[b.stand] += 1;
+  }
+
+  const sichtbareBewertungen = bewertungen
+    .map((bewertung, index) => ({ bewertung, index }))
+    .filter(({ bewertung }) => standFilter === "alle" || bewertung.stand === standFilter);
 
   function setzeStand(index: number, stand: MuendlichStand) {
     setBewertungen((liste) => liste.map((b, i) => (i === index ? { ...b, stand } : b)));
@@ -136,51 +168,86 @@ export function MuendlichProtokollAnsicht({
         <p className="gedaempft klein">Keine Bewertungen vorhanden.</p>
       ) : (
         <div className="stapel">
-          {bewertungen.map((b, idx) => (
-            <div key={`${b.thema}-${idx}`} className="muendlich-bewertung">
-              <div className="pruefung-zeile-abstand">
-                <strong>{b.thema}</strong>
-                {nurLesen ? (
-                  <span className={`pruefung-chip-stand ${b.stand}`}>
-                    {STAENDE.find((s) => s.wert === b.stand)?.text ?? b.stand}
-                  </span>
-                ) : (
-                  <select
-                    data-testid={`protokoll-stand-${idx}`}
-                    aria-label={`Einschätzung für ${b.thema}`}
-                    value={b.stand}
-                    onChange={(e) => setzeStand(idx, e.target.value as MuendlichStand)}
-                  >
-                    {STAENDE.map((s) => (
-                      <option key={s.wert} value={s.wert}>
-                        {s.text}
-                      </option>
-                    ))}
-                  </select>
+          <div
+            className="pruefung-zeile muendlich-filter-leiste"
+            role="group"
+            aria-label="Nach Stand filtern"
+            data-testid="protokoll-filter"
+          >
+            {FILTER_OPTIONEN.map((opt) => (
+              <button
+                key={opt.wert}
+                type="button"
+                className="pruef-kopf-knopf muendlich-filter-knopf"
+                data-testid={`protokoll-filter-${opt.wert}`}
+                aria-pressed={standFilter === opt.wert}
+                onClick={() => setStandFilter(opt.wert)}
+              >
+                <span>{opt.text}</span>
+                <span className="muendlich-filter-zahl">{zaehler[opt.wert]}</span>
+              </button>
+            ))}
+          </div>
+
+          {sichtbareBewertungen.length === 0 ? (
+            <div className="pruefung-hinweis pruefung-zeile-abstand" data-testid="protokoll-filter-leer">
+              <span className="klein">Keine Themen mit diesem Stand.</span>
+              <button
+                type="button"
+                className="pruef-kopf-knopf"
+                data-testid="protokoll-filter-reset"
+                onClick={() => setStandFilter("alle")}
+              >
+                Alle zeigen
+              </button>
+            </div>
+          ) : (
+            sichtbareBewertungen.map(({ bewertung: b, index: idx }) => (
+              <div key={`${b.thema}-${idx}`} className="muendlich-bewertung">
+                <div className="pruefung-zeile-abstand">
+                  <strong>{b.thema}</strong>
+                  {nurLesen ? (
+                    <span className={`pruefung-chip-stand ${b.stand}`}>
+                      {STAENDE.find((s) => s.wert === b.stand)?.text ?? b.stand}
+                    </span>
+                  ) : (
+                    <select
+                      data-testid={`protokoll-stand-${idx}`}
+                      aria-label={`Einschätzung für ${b.thema}`}
+                      value={b.stand}
+                      onChange={(e) => setzeStand(idx, e.target.value as MuendlichStand)}
+                    >
+                      {STAENDE.map((s) => (
+                        <option key={s.wert} value={s.wert}>
+                          {s.text}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <p className="klein gedaempft">{b.grund}</p>
+                {b.muster_antwort && (
+                  <p className="klein">
+                    <strong>Muster-Antwort:</strong> {b.muster_antwort}
+                  </p>
+                )}
+                {b.stand !== "sitzt" && (
+                  <div className="pruefbilanz-aktionen">
+                    <button
+                      type="button"
+                      className="pruef-kopf-knopf aktiv"
+                      data-testid={`protokoll-nachueben-${idx}`}
+                      aria-label={`Gezielt nachüben: ${b.thema}`}
+                      disabled={nachuebungAktiv !== null}
+                      onClick={() => void gezieltNachueben(b.thema)}
+                    >
+                      {nachuebungAktiv === b.thema ? "Startet …" : "Gezielt nachüben"}
+                    </button>
+                  </div>
                 )}
               </div>
-              <p className="klein gedaempft">{b.grund}</p>
-              {b.muster_antwort && (
-                <p className="klein">
-                  <strong>Muster-Antwort:</strong> {b.muster_antwort}
-                </p>
-              )}
-              {b.stand !== "sitzt" && (
-                <div className="pruefbilanz-aktionen">
-                  <button
-                    type="button"
-                    className="pruef-kopf-knopf aktiv"
-                    data-testid={`protokoll-nachueben-${idx}`}
-                    aria-label={`Gezielt nachüben: ${b.thema}`}
-                    disabled={nachuebungAktiv !== null}
-                    onClick={() => void gezieltNachueben(b.thema)}
-                  >
-                    {nachuebungAktiv === b.thema ? "Startet …" : "Gezielt nachüben"}
-                  </button>
-                </div>
-              )}
-            </div>
-          ))}
+            ))
+          )}
         </div>
       )}
 
