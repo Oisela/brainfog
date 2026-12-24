@@ -201,10 +201,10 @@ describe("Chronik live search and filter pills", () => {
       karten.click();
     });
     expect(zeilen()).toHaveLength(0);
-    const leer = host.querySelector<HTMLElement>('[data-testid="chronik-leer"]')!;
+    const leer = host.querySelector<HTMLElement>('[data-testid="chronik-filter-leer"]')!;
     expect(leer).not.toBeNull();
-    expect(leer.textContent).toContain("Keine Treffer für „gitter“");
-    expect(leer.textContent).toContain("Karten");
+    expect(leer.getAttribute("role")).toBe("status");
+    expect(leer.querySelector("p")!.textContent).toBe("Keine Treffer für „gitter“ unter „Karten“.");
 
     const reset = host.querySelector<HTMLButtonElement>('[data-testid="chronik-filter-reset"]')!;
     expect(reset.textContent).toContain("Filter zurücksetzen");
@@ -212,11 +212,20 @@ describe("Chronik live search and filter pills", () => {
       reset.click();
     });
     expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
     expect(host.querySelector('[data-testid="chronik-filter-alle"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(zeilen()).toHaveLength(4);
   });
 
-  it("clears search via clear button with title, aria-label and focus return", async () => {
+  it("names only the search in the empty state while all types are shown", async () => {
+    await renderChronik();
+    await act(async () => {
+      setzeWert(host.querySelector<HTMLInputElement>('[data-testid="chronik-suche"]')!, "xyz");
+    });
+    expect(host.querySelector('[data-testid="chronik-filter-leer"] p')!.textContent).toBe("Keine Treffer für „xyz“.");
+  });
+
+  it("clears search via clear button with aria-label and focus return", async () => {
     await renderChronik();
     const suche = host.querySelector<HTMLInputElement>('[data-testid="chronik-suche"]')!;
     expect(host.querySelector('[data-testid="chronik-suche-leeren"]')).toBeNull();
@@ -227,7 +236,6 @@ describe("Chronik live search and filter pills", () => {
     const leeren = host.querySelector<HTMLButtonElement>('[data-testid="chronik-suche-leeren"]')!;
     expect(leeren).not.toBeNull();
     expect(leeren.getAttribute("aria-label")).toBe("Suche leeren");
-    expect(leeren.getAttribute("title")).toBe("Suche leeren");
 
     await act(async () => {
       leeren.click();

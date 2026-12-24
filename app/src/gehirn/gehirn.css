@@ -600,75 +600,9 @@
 .chronik h2 {
   margin: 0;
 }
-/* Compact type filter pills (.auswahl) + live search (Karte 2809). */
-.chronik-filter {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2) var(--s3);
+.chronik-innen > .filter-leiste,
+.chronik-innen > .filter-leer {
   max-width: var(--zeile-max);
-  min-width: 0;
-}
-.chronik-filter-wahl {
-  flex-wrap: wrap;
-  min-width: 0;
-}
-.chronik-filter-wahl > button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s1);
-  white-space: nowrap;
-}
-.chronik-filter-zahl {
-  font-variant-numeric: tabular-nums;
-}
-.chronik-suche-feld {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1 1 200px;
-  max-width: 320px;
-  min-width: 0;
-}
-.chronik-suche {
-  width: 100%;
-  min-width: 0;
-  padding: var(--s1) var(--s8) var(--s1) var(--s2);
-}
-.chronik-suche::-webkit-search-cancel-button {
-  display: none;
-}
-.chronik-suche-leeren {
-  position: absolute;
-  right: var(--s1);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-xs);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--t-m);
-  line-height: 1;
-}
-.chronik-suche-leeren:hover {
-  background: var(--faint);
-  color: var(--ink);
-}
-.chronik-leer {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--s2);
-  max-width: var(--zeile-max);
-  color: var(--muted);
-}
-.chronik-leer p {
-  margin: 0;
-  overflow-wrap: anywhere;
 }
 .chronik-tag h3 {
   margin: 0 0 var(--s2);
