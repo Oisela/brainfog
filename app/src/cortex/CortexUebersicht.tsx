@@ -3,6 +3,7 @@ import type { FachZeile } from "../api";
 import { fachFarbe } from "../ansichten/faecherHelfer";
 import { datumText } from "../ansichten/faecher-darstellung";
 import { hilfsmittelText } from "../ansichten/pruefungen-darstellung";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { ansichtCache } from "../layout/ansichtCache";
 import type { FachZiel } from "../layout/navigation";
@@ -270,8 +271,7 @@ export function CortexUebersicht({
 
   const reihe = [...faecher.filter((f) => !f.pausiert), ...faecher.filter((f) => f.pausiert)];
   const gesamtAnzahl = reihe.length + ordnerCortexe.length;
-  const sucheTrim = suche.trim();
-  const q = normalisiere(sucheTrim);
+  const q = normalisiere(suche.trim());
   const suchFaecher = q
     ? reihe.filter((f) => passtFachZurSuche(f, q, bloecke[f.id], naechsteFrist(fristen, f.id)))
     : reihe;
@@ -286,94 +286,42 @@ export function CortexUebersicht({
   const gefilterteOrdner = filter === "alle" || filter === "aktiv" ? suchOrdner : [];
   const hatTreffer = gefilterteFaecher.length + gefilterteOrdner.length > 0;
 
-  const filterOptionen: Array<{ id: CortexStatusFilter; name: string; anzahl: number }> = [
-    { id: "alle", name: t("Alle", "All"), anzahl: anzahlAlle },
-    { id: "aktiv", name: t("Aktiv", "Active"), anzahl: anzahlAktiv },
-    { id: "pruefung", name: t("Prüfung", "Exam"), anzahl: anzahlPruefung },
-    { id: "pausiert", name: t("Pausiert", "Paused"), anzahl: anzahlPausiert },
+  const filterOptionen: Array<{ wert: CortexStatusFilter; label: string; anzahl: number }> = [
+    { wert: "alle", label: t("Alle", "All"), anzahl: anzahlAlle },
+    { wert: "aktiv", label: t("Aktiv", "Active"), anzahl: anzahlAktiv },
+    { wert: "pruefung", label: t("Prüfung", "Exam"), anzahl: anzahlPruefung },
+    { wert: "pausiert", label: t("Pausiert", "Paused"), anzahl: anzahlPausiert },
   ];
-  const aktiverFilterName = filterOptionen.find((o) => o.id === filter)?.name ?? "";
-  const leerMeldung = sucheTrim
-    ? filter === "alle"
-      ? t(`Keine Treffer für „${sucheTrim}“.`, `No matches for "${sucheTrim}".`)
-      : t(`Keine Treffer für „${sucheTrim}“ in ${aktiverFilterName}.`, `No matches for "${sucheTrim}" in ${aktiverFilterName}.`)
-    : t(`Keine Treffer für „${aktiverFilterName}“.`, `No matches for "${aktiverFilterName}".`);
+  const aktiverFilterName = filter === "alle" ? undefined : filterOptionen.find((o) => o.wert === filter)?.label;
 
   return (
     <div className="cortex-liste">
       {gesamtAnzahl > 0 && (
-        <div className="cortex-filter" data-testid="cortex-filter">
-          <div
-            className="auswahl cortex-filter-wahl"
-            role="group"
-            aria-label={t("Fächer nach Status filtern", "Filter subjects by status")}
-          >
-            {filterOptionen.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={filter === opt.id}
-                data-testid={`cortex-filter-${opt.id}`}
-                onClick={() => setFilter(opt.id)}
-              >
-                <span>{opt.name}</span>
-                <span className="cortex-filter-zahl">{opt.anzahl}</span>
-              </button>
-            ))}
-          </div>
-          <div className="cortex-suche-feld">
-            <input
-              ref={sucheRef}
-              type="search"
-              className="cortex-suche"
-              data-testid="cortex-suche"
-              aria-label={t("Fächer und Themen durchsuchen", "Search subjects and topics")}
-              placeholder={t("Fächer oder Themen suchen …", "Search subjects or topics …")}
-              autoComplete="off"
-              value={suche}
-              onChange={(ev) => setSuche(ev.target.value)}
-              onKeyDown={(ev) => {
-                if (ev.key === "Escape" && suche) {
-                  ev.preventDefault();
-                  ev.stopPropagation();
-                  ev.nativeEvent.stopPropagation();
-                  setSuche("");
-                }
-              }}
-            />
-            {suche && (
-              <button
-                type="button"
-                className="cortex-suche-leeren"
-                data-testid="cortex-suche-leeren"
-                aria-label={t("Suche leeren", "Clear search")}
-                title={t("Suche leeren", "Clear search")}
-                onClick={() => {
-                  setSuche("");
-                  sucheRef.current?.focus();
-                }}
-              >
-                ×
-              </button>
-            )}
-          </div>
-        </div>
+        <FilterLeiste
+          name="cortex"
+          optionen={filterOptionen}
+          wahl={filter}
+          onWahl={setFilter}
+          wahlLabel={t("Fächer nach Status filtern", "Filter subjects by status")}
+          suche={suche}
+          onSuche={setSuche}
+          sucheLabel={t("Fächer und Themen durchsuchen", "Search subjects and topics")}
+          platzhalter={t("Fächer oder Themen suchen …", "Search subjects or topics …")}
+          sucheRef={sucheRef}
+        />
       )}
       {gesamtAnzahl > 0 && !hatTreffer ? (
-        <div className="cortex-filter-leer" data-testid="cortex-filter-leer" role="status">
-          <p className="klein gedaempft">{leerMeldung}</p>
-          <button
-            type="button"
-            data-testid="cortex-filter-reset"
-            onClick={() => {
-              setFilter("alle");
-              setSuche("");
-              sucheRef.current?.focus();
-            }}
-          >
-            {t("Filter zurücksetzen", "Reset filter")}
-          </button>
-        </div>
+        <FilterLeerZustand
+          name="cortex"
+          was="Treffer"
+          suche={suche}
+          filter={aktiverFilterName}
+          onZuruecksetzen={() => {
+            setFilter("alle");
+            setSuche("");
+            sucheRef.current?.focus();
+          }}
+        />
       ) : (
         <>
           <div className="cortex-spalten klein gedaempft" aria-hidden="true">
