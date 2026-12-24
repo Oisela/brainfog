@@ -50,7 +50,8 @@ vi.mock("./SeitenEditor", () => ({
             fokus: () => {},
             einfuegen: props.onAendern,
             wurzel: () => null,
-            ansicht: () => null,
+            ansicht: () =>
+              ({ contentDOM: document.querySelector<HTMLElement>('[data-testid="editor"]')! }) as ReturnType<EditorGriff["ansicht"]>,
             zuZeile: editor.zuZeile,
           },
     );
@@ -401,6 +402,69 @@ describe("Seite", () => {
       await act(async () => void per("notiz-umbenennen")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
       expect(per("notiz-umbenennen")).toBeNull();
       expect(api.notizTitelSetzen).not.toHaveBeenCalled();
+    });
+
+    describe("Escape and the IME", () => {
+      // Older webviews report composition only through keyCode 229.
+      const IME = [{ isComposing: true }, { keyCode: 229 }];
+      const amFenster = vi.fn();
+      beforeEach(() => {
+        amFenster.mockReset();
+        window.addEventListener("keydown", amFenster);
+      });
+      afterEach(() => window.removeEventListener("keydown", amFenster));
+
+      async function druecke(an: EventTarget, key: string, init: KeyboardEventInit = {}) {
+        const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+        await act(async () => void an.dispatchEvent(e));
+        return e;
+      }
+
+      async function menuepunkt(text: string) {
+        await act(async () => per<HTMLButtonElement>("notiz-mehr")!.click());
+        const punkt = [...ziel.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]')].find((b) => b.textContent!.includes(text))!;
+        await act(async () => punkt.click());
+      }
+
+      it.each(IME)("renaming leaves Enter and Escape to the IME while composing (%o)", async (ime) => {
+        await zeige();
+        await menuepunkt("Umbenennen");
+        const feld = per("notiz-umbenennen")!;
+        expect((await druecke(feld, "Enter", ime)).defaultPrevented).toBe(false);
+        expect((await druecke(feld, "Escape", ime)).defaultPrevented).toBe(false);
+        expect(amFenster.mock.calls.map(([e]) => e.key)).toEqual(["Enter"]);
+        expect(per("notiz-umbenennen")).toBe(feld);
+        expect(api.notizTitelSetzen).not.toHaveBeenCalled();
+      });
+
+      it("a regular Escape in the rename field stays away from window listeners", async () => {
+        await zeige();
+        await menuepunkt("Umbenennen");
+        expect((await druecke(per("notiz-umbenennen")!, "Escape")).defaultPrevented).toBe(true);
+        expect(amFenster).not.toHaveBeenCalled();
+        expect(per("notiz-umbenennen")).toBeNull();
+      });
+
+      it.each(IME)("the editor keeps the focus on Escape while composing (%o), a regular one ends writing", async (ime) => {
+        await zeige();
+        const feld = per("editor")!;
+        feld.focus();
+        expect((await druecke(feld, "Escape", ime)).defaultPrevented).toBe(false);
+        expect(document.activeElement).toBe(feld);
+        expect((await druecke(feld, "Escape")).defaultPrevented).toBe(true);
+        expect(document.activeElement).not.toBe(feld);
+        expect(amFenster).not.toHaveBeenCalled();
+      });
+
+      it.each(IME)("reading does not end on Escape while composing (%o)", async (ime) => {
+        await zeige();
+        await act(async () => per<HTMLButtonElement>("notiz-mehr")!.click());
+        await act(async () => per<HTMLButtonElement>("notiz-lesen")!.click());
+        expect((await druecke(window, "Escape", ime)).defaultPrevented).toBe(false);
+        expect(per("notiz-vorschau")).not.toBeNull();
+        await druecke(window, "Escape");
+        expect(per("notiz-vorschau")).toBeNull();
+      });
     });
 
     it("moves the note only on the button, says where, and takes it back", async () => {
