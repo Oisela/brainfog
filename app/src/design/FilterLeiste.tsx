@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import "./filter-leiste.css";
 
 interface LeisteProps<T extends string> {
@@ -14,6 +14,8 @@ interface LeisteProps<T extends string> {
   platzhalter: string;
   /** Owned by the view: resetting from `FilterLeerZustand` moves the focus here as well. */
   sucheRef: RefObject<HTMLInputElement | null>;
+  /** Optional controls at the end of the bar (e.g. select, count, reset). */
+  children?: ReactNode;
 }
 
 /** Choice with counts and a live search above a list. What matches is up to the view. */
@@ -28,6 +30,7 @@ export function FilterLeiste<T extends string>({
   sucheLabel,
   platzhalter,
   sucheRef,
+  children,
 }: LeisteProps<T>) {
   return (
     <div className="filter-leiste" data-testid={`${name}-filter`}>
@@ -79,6 +82,7 @@ export function FilterLeiste<T extends string>({
           </button>
         )}
       </div>
+      {children}
     </div>
   );
 }

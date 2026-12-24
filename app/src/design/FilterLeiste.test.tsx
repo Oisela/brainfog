@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, useRef, useState } from "react";
+import { act, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FilterLeerZustand, FilterLeiste } from "./FilterLeiste";
@@ -13,7 +13,7 @@ let root: Root;
 let wurzel: HTMLElement;
 const aussen = vi.fn();
 
-function Ansicht() {
+function Ansicht({ children }: { children?: ReactNode }) {
   const [suche, setSuche] = useState("");
   const [wahl, setWahl] = useState<"alle" | "offen">("alle");
   const sucheRef = useRef<HTMLInputElement>(null);
@@ -29,7 +29,9 @@ function Ansicht() {
       sucheLabel="Durchsuchen"
       platzhalter="Suchen …"
       sucheRef={sucheRef}
-    />
+    >
+      {children}
+    </FilterLeiste>
   );
 }
 
@@ -96,6 +98,20 @@ describe("FilterLeiste", () => {
     expect(feld().value).toBe("");
     expect(teil("suche-leeren")).toBeNull();
     expect(document.activeElement).toBe(feld());
+  });
+
+  it("renders optional children at the end of the bar", async () => {
+    await act(async () =>
+      root.render(
+        <Ansicht>
+          <select data-testid="probe-extra" aria-label="Thema">
+            <option value="">Alle</option>
+          </select>
+        </Ansicht>,
+      ),
+    );
+    const bar = teil("filter")!;
+    expect(bar.lastElementChild?.getAttribute("data-testid")).toBe("probe-extra");
   });
 });
 
