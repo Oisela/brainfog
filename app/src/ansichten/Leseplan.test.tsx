@@ -263,6 +263,37 @@ describe("the table of a subject", () => {
     expect(w.querySelector('[data-testid="lese-abschnitt"]')!.textContent).toContain("Abschnitt 3");
   });
 
+  it.each([
+    ["title", "dampfung", "1"],
+    ["title, typed with umlaut", "Dämpfung", "1"],
+    ["title, typed decomposed", "Dämpfung".normalize("NFD"), "1"],
+    ["source", "ubung", "2"],
+    ["source, typed with umlaut", "Übung", "2"],
+    ["topic", "warme", "3"],
+    ["topic stored decomposed, typed with umlaut", "Wärme", "3"],
+  ])("finds umlauts in the %s: %s", async (_wo, wert, nr) => {
+    const w = await zeige(
+      <LeseplanListe
+        plan={plan({
+          abschnitte: [
+            abschnitt("1", { titel: "Dämpfung" }),
+            abschnitt("2", { quelle: "Übung 3" }),
+            abschnitt("3", { themen: [{ id: "T1", titel: "Wärmeleitung".normalize("NFD") }] }),
+          ],
+        })}
+        onThema={() => {}}
+        onGeaendert={() => {}}
+      />,
+    );
+    const suche = w.querySelector<HTMLInputElement>('[data-testid="leseplan-suche"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(suche, wert);
+      suche.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const zeilen = [...w.querySelectorAll('[data-testid="lese-abschnitt"]')];
+    expect(zeilen.map((z) => z.querySelector(".nr")!.textContent)).toEqual([nr]);
+  });
+
   it("combines status and search, clears via Esc and button, and resets from the empty state", async () => {
     const elternEsc = vi.fn();
     const w = await zeige(

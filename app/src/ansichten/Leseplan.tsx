@@ -3,6 +3,7 @@ import { abschnittAbhaken, abschnittOeffnen, type LeseAbschnitt, type Leseplan }
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Hilfe } from "../design/Hilfe";
 import { SymbolBild } from "../design/SymbolBild";
+import { normalisiere } from "../lernen/liste";
 import { Formeltext } from "../markdown/Formeltext";
 import { artSymbol, seitenText, standText } from "./leseplan-darstellung";
 import "./blatt.css";
@@ -11,9 +12,9 @@ import "./leseplan.css";
 type LeseplanFilter = "alle" | "offen" | "gelesen" | "pflicht";
 
 function passtZurSuche(a: LeseAbschnitt, q: string): boolean {
-  if (a.titel.toLowerCase().includes(q)) return true;
-  if (a.quelle && a.quelle.toLowerCase().includes(q)) return true;
-  return a.themen.some((t) => t.titel.toLowerCase().includes(q));
+  if (normalisiere(a.titel).includes(q)) return true;
+  if (a.quelle && normalisiere(a.quelle).includes(q)) return true;
+  return a.themen.some((t) => normalisiere(t.titel).includes(q));
 }
 
 function passtZumFilter(a: LeseAbschnitt, filter: LeseplanFilter): boolean {
@@ -120,7 +121,7 @@ export function LeseplanListe({
   const hatAbschnitte = plan.abschnitte.length > 0;
   const hatOptional = plan.abschnitte.some((a) => a.optional);
   const aktiverFilter: LeseplanFilter = filter === "pflicht" && !hatOptional ? "alle" : filter;
-  const q = suche.trim().toLowerCase();
+  const q = normalisiere(suche.trim());
   const suchTreffer = q ? plan.abschnitte.filter((a) => passtZurSuche(a, q)) : plan.abschnitte;
 
   const filterOptionen: Array<{ wert: LeseplanFilter; label: string; anzahl: number }> = [
