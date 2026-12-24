@@ -391,4 +391,63 @@ describe("ThemaNotiz", () => {
     expect(feld).not.toBeNull();
     expect(feld.value).toBe("Erster Satz. Zweiter Satz.");
   });
+
+  it("ignores Escape and Ctrl+Enter during IME and stops Escape propagation to window", async () => {
+    await zeige({ text: "Hooke", stand: "s1", weitere: 0 });
+    await act(async () => wurzel.querySelector<HTMLElement>(".thema-notiz-vorschau")!.click());
+    const feld = wurzel.querySelector<HTMLTextAreaElement>("textarea")!;
+    const windowEsc = vi.fn();
+    window.addEventListener("keydown", windowEsc);
+    try {
+      const imeEsc = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      });
+      await act(async () => {
+        feld.dispatchEvent(imeEsc);
+      });
+      expect(wurzel.querySelector("textarea")).not.toBeNull();
+      expect(imeEsc.defaultPrevented).toBe(false);
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      const ime229Esc = new KeyboardEvent("keydown", {
+        key: "Escape",
+        keyCode: 229,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        feld.dispatchEvent(ime229Esc);
+      });
+      expect(wurzel.querySelector("textarea")).not.toBeNull();
+      expect(ime229Esc.defaultPrevented).toBe(false);
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      await act(async () => {
+        feld.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+            isComposing: true,
+          }),
+        );
+      });
+      expect(wurzel.querySelector("textarea")).not.toBeNull();
+
+      windowEsc.mockClear();
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      await act(async () => {
+        feld.dispatchEvent(esc);
+      });
+      expect(wurzel.querySelector("textarea")).toBeNull();
+      expect(esc.defaultPrevented).toBe(true);
+      expect(windowEsc).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", windowEsc);
+    }
+  });
 });
