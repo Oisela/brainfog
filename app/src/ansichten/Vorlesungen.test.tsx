@@ -505,4 +505,18 @@ describe("Vorlesungen: Suche und Filter der Liste", () => {
     await klick("Filter zurücksetzen");
     expect(titel()).toHaveLength(3);
   });
+
+  it("shows the error and a Zurück button when loading a lecture fails, keeping search and filter", async () => {
+    vi.mocked(api.vorlesungAnsicht).mockRejectedValueOnce("Diese Vorlesung gibt es nicht.");
+    await zeichne(LISTE);
+    await suche("linsen");
+    await klick("Offene Marker");
+    await klick("VO 03");
+    expect(wurzel.querySelector("[role=alert]")?.textContent).toContain("Diese Vorlesung gibt es nicht.");
+    expect(knopf("Zurück")).toBeDefined();
+    await klick("Zurück");
+    expect(feld().value).toBe("linsen");
+    expect(gedrueckt()).toEqual(["Offene Marker1"]);
+    expect(titel()).toEqual(["VO 03"]);
+  });
 });

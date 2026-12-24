@@ -129,6 +129,9 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(breite, "--reiter-klapp-breite").not.toBeNull();
     expect(Number(breite![1])).toBeGreaterThanOrEqual(24);
     expect(css).toContain("padding-left: calc(var(--reiter-klapp-breite) + var(--s2));");
+    expect(css).toMatch(
+      /\.shell:has\(>\s*\.reiter-links\.reiter-zu\)\s+\.ansicht\.fach-ansicht\s*\{[^}]*padding-left:\s*max\(var\(--seite-rand\),\s*calc\(var\(--reiter-klapp-breite\)\s*\+\s*var\(--s2\)\)\);/,
+    );
   });
 
   it("keeps the history rail open by default on Tafel, preserves Tutor's fold state on a stage tafel, and clears Einstellungen's active mark (AT1669)", async () => {
