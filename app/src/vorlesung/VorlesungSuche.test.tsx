@@ -62,6 +62,50 @@ describe("VorlesungSuche Helfer", () => {
     await act(async () => root.unmount());
     el.remove();
   });
+
+  it("matches umlauts, NFD diacritics and ß/ss in zaehleTreffer and zaehleVorlesungTreffer", () => {
+    expect(zaehleTreffer("Wärmelehre und Wärme", "warme")).toBe(2);
+    expect(zaehleTreffer("warme Luft", "Wärme")).toBe(1);
+    expect(zaehleTreffer("Größe und große Maße", "grosse")).toBe(2);
+    expect(zaehleTreffer("Übung und Übungen", "ubung")).toBe(2);
+    expect(zaehleTreffer("Die Wa\u0308rme in der U\u0308bung", "warme")).toBe(1);
+    expect(zaehleTreffer("Die Wa\u0308rme in der U\u0308bung", "ubung")).toBe(1);
+    expect(zaehleTreffer("Straße", "s")).toBe(2);
+    expect(zaehleTreffer("ß", "s")).toBe(1);
+    expect(zaehleTreffer("Größe", "ss")).toBe(1);
+    expect(
+      zaehleVorlesungTreffer(
+        [{ titel: "Wärme", marker: [{ text: "Größe" }], stuecke: [{ text: "Übung zur Größe" }] }],
+        "grosse",
+      ),
+    ).toBe(2);
+  });
+
+  it("highlights umlauts, ß, multiple matches after ß, NFD umlauts and s/ss in ß without slice drift", async () => {
+    const pruefeMarkierung = async (text: string, suche: string, erwartet: string[]) => {
+      const el = document.createElement("div");
+      document.body.appendChild(el);
+      const root = createRoot(el);
+      const { inhalt, anzahl } = markiereText(text, suche, 0, 0);
+      expect(anzahl).toBe(erwartet.length);
+      expect(zaehleTreffer(text, suche)).toBe(anzahl);
+      await act(async () => root.render(<p>{inhalt}</p>));
+      const marks = [...el.querySelectorAll("mark")];
+      expect(marks.map((m) => m.textContent)).toEqual(erwartet);
+      expect(el.textContent).toBe(text);
+      await act(async () => root.unmount());
+      el.remove();
+    };
+
+    await pruefeMarkierung("Größe und große Größe", "grosse", ["Größe", "große", "Größe"]);
+    await pruefeMarkierung("Maß, Wärme und Übung: Wärme", "warme", ["Wärme", "Wärme"]);
+    await pruefeMarkierung("Maß, Wärme und Übung", "ubung", ["Übung"]);
+    await pruefeMarkierung("Die Wa\u0308rme bleibt", "warme", ["Wa\u0308rme"]);
+    await pruefeMarkierung("Die Wa\u0308rme bleibt", "wa", ["Wa\u0308"]);
+    await pruefeMarkierung("Straße", "s", ["S", "ß"]);
+    await pruefeMarkierung("ß", "s", ["ß"]);
+    await pruefeMarkierung("Größe", "ss", ["ß"]);
+  });
 });
 
 describe("VorlesungSuche Komponente", () => {

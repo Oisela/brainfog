@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { normalisiere } from "../lernen/liste";
 import "./vorlesung.css";
 
 export interface SuchAbschnitt {
@@ -7,20 +8,48 @@ export interface SuchAbschnitt {
   stuecke: readonly { text: string }[];
 }
 
-/** Counts case-insensitive, non-overlapping literal occurrences (regex-safe). */
-export function zaehleTreffer(text: string, suchbegriff: string): number {
-  const nadel = suchbegriff.trim().toLowerCase();
-  if (!nadel || !text) return 0;
-  const heu = text.toLowerCase();
-  let anzahl = 0;
+/** Finds non-overlapping match spans as UTF-16 [start, end) offsets in the original text. */
+function findeTreffer(text: string, suchbegriff: string): [number, number][] {
+  const nadel = normalisiere(suchbegriff.trim());
+  if (!nadel || !text) return [];
+  let heu = "";
+  const starts: number[] = [];
+  const enden: number[] = [];
+  for (let i = 0; i < text.length; ) {
+    const cp = text.codePointAt(i)!;
+    const len = cp > 0xffff ? 2 : 1;
+    const norm = normalisiere(text.slice(i, i + len));
+    if (norm.length === 0) {
+      // Attach combining diacritics to the preceding base character's span.
+      if (enden.length > 0) enden[enden.length - 1] = i + len;
+    } else {
+      for (let j = 0; j < norm.length; j += 1) {
+        starts.push(i);
+        enden.push(i + len);
+      }
+      heu += norm;
+    }
+    i += len;
+  }
+  const treffer: [number, number][] = [];
   let pos = 0;
   while (pos <= heu.length - nadel.length) {
     const fund = heu.indexOf(nadel, pos);
     if (fund === -1) break;
-    anzahl += 1;
-    pos = fund + nadel.length;
+    const fundEnde = fund + nadel.length;
+    const origStart = starts[fund];
+    const origEnde = enden[fundEnde - 1];
+    treffer.push([origStart, origEnde]);
+    // Skip remaining expanded chars (e.g. second "s" of "ß") so original spans never overlap.
+    pos = fundEnde;
+    while (pos < starts.length && starts[pos] < origEnde) pos += 1;
   }
-  return anzahl;
+  return treffer;
+}
+
+/** Counts case-, umlaut-, and ß/ss-insensitive, non-overlapping literal occurrences (regex-safe). */
+export function zaehleTreffer(text: string, suchbegriff: string): number {
+  return findeTreffer(text, suchbegriff).length;
 }
 
 /** Counts matches across all visible lecture sections in DOM render order. */
@@ -49,17 +78,14 @@ export function markiereText(
   startIndex: number,
   aktivIndex: number,
 ): { inhalt: ReactNode; anzahl: number } {
-  const nadel = suchbegriff.trim().toLowerCase();
-  if (!nadel || !text) return { inhalt: text, anzahl: 0 };
-  const heu = text.toLowerCase();
-  let pos = 0;
-  let anzahl = 0;
+  const treffer = findeTreffer(text, suchbegriff);
+  if (treffer.length === 0) return { inhalt: text, anzahl: 0 };
   const teile: ReactNode[] = [];
-  while (pos <= heu.length - nadel.length) {
-    const fund = heu.indexOf(nadel, pos);
-    if (fund === -1) break;
-    if (fund > pos) teile.push(text.slice(pos, fund));
-    const idx = startIndex + anzahl;
+  let pos = 0;
+  for (let i = 0; i < treffer.length; i += 1) {
+    const [fundStart, fundEnde] = treffer[i];
+    if (fundStart > pos) teile.push(text.slice(pos, fundStart));
+    const idx = startIndex + i;
     const istAktiv = idx === aktivIndex;
     teile.push(
       <mark
@@ -68,15 +94,13 @@ export function markiereText(
         data-fund-idx={idx}
         data-aktiv={istAktiv ? "true" : undefined}
       >
-        {text.slice(fund, fund + nadel.length)}
+        {text.slice(fundStart, fundEnde)}
       </mark>,
     );
-    anzahl += 1;
-    pos = fund + nadel.length;
+    pos = fundEnde;
   }
-  if (anzahl === 0) return { inhalt: text, anzahl: 0 };
   if (pos < text.length) teile.push(text.slice(pos));
-  return { inhalt: teile, anzahl };
+  return { inhalt: teile, anzahl: treffer.length };
 }
 
 /** Compact live search bar for a lecture view: counter, prev/next wrap navigation, Esc/× clear. */
