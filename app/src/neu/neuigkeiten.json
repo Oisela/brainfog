@@ -1,4 +1,43 @@
 {
+  "0.8.72": [
+    {
+      "id": "umlaut-digraphen-suche-0872",
+      "titel": "Umlaute auch als ae, oe, ue suchen",
+      "kurz": "„uebung“ → „Übung“, „groesse“ → „Größe“, „waerme“ → „Wärme“.",
+      "satz": "In allen App-Suchen (einschließlich Cortex, PDF-Ordnern, Inspektor, Nachrichten, Tutor-Verlauf, Dateiauswahl, Plan-Assistent, Lektion-/Übungs-Dialogen, geführtem Tutor und Whiteboard-Flächenmenü) findest du Umlaute jetzt auch als „ae“, „oe“ und „ue“ (zum Beispiel „uebung“ für „Übung“, „groesse“ für „Größe“ und „waerme“ für „Wärme“), ohne dass bisherige Treffer wie „ell“ in „Aktuell“ verloren gehen.",
+      "ziel": "notizen",
+      "probier": "Suche im Notizbaum nach „uebung“ oder in den Einstellungen nach „groesse“ (Schriftgröße).",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "vorlesung-suche-umlaute-0872",
+      "titel": "Vorlesungssuche mit Umlauten, ß & Digraphen",
+      "kurz": "Volltextsuche und Live-Markierung sauber abgestimmt.",
+      "satz": "Die Volltextsuche und die Live-Markierung in den Vorlesungen finden jetzt Umlaute, ß und Umschreibungen („ae“, „oe“, „ue“) und markieren die passenden Stellen exakt im Originaltext.",
+      "ziel": "faecher",
+      "probier": "Öffne in einem Fach eine Vorlesung und suche nach einem Begriff mit „ae“, „oe“ oder „ue“ statt Umlaut.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "filterleiste-inspektor-0872",
+      "titel": "Einheitliche Filterleiste im Entwickler-Inspektor",
+      "kurz": "Gleiche Bedienung wie in den anderen Listen.",
+      "satz": "Im Entwickler-Inspektor nutzt der Live-Trace jetzt dieselbe Filterleiste und denselben Leer-Zustand wie die übrigen Ansichten; den Schalter „Nur Fehler“ findest du direkt daneben.",
+      "ziel": "einstellungen/dateien",
+      "probier": "Schalte unter Einstellungen › Dateien & Daten bei Bedarf den Entwickler-Inspektor ein und filtere den Live-Trace.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "eingang-griff-abstand-800-0872",
+      "titel": "Behoben: Eingang hält bei 800 px Abstand zum linken Griff",
+      "satz": "Auf schmalen Fenstern (800 px Breite) liegt der eingeklappte linke Griff im Eingang nicht mehr über den Eingabefeldern und der Vorschlagsliste.",
+      "ziel": "eingang",
+      "art": "bug"
+    }
+  ],
   "0.8.71": [
     {
       "id": "umlaut-suche-0871",
