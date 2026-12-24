@@ -7,7 +7,7 @@ import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { PdfLeiste } from "./PdfLeiste";
-import { waehleDateien, type SuchDatei } from "./DateiBaum";
+import { DateiBaum, waehleDateien, type SuchDatei } from "./DateiBaum";
 import { PdfNotiz, PdfSuche } from "./PdfSuche";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -252,5 +252,32 @@ describe("PdfSuche und PdfNotiz (0.7, I3)", () => {
     expect(inhalt).toContain("Gaußsches Gesetz");
     expect(inhalt).not.toContain("tags:");
     expect(inhalt).not.toContain("schema:");
+  });
+
+  it("clears DateiBaum search on Escape and stops propagation only while non-empty", async () => {
+    const elternEsc = vi.fn();
+    root = createRoot(ziel);
+    await act(async () =>
+      root.render(
+        <div onKeyDown={(e) => e.key === "Escape" && elternEsc()}>
+          <DateiBaum cortex={T3} alle={BEISPIELE} onWaehle={() => {}} />
+        </div>,
+      ),
+    );
+    await act(() => vi.waitFor(() => expect(ziel.querySelector<HTMLInputElement>(".wb-pdf-suche")).not.toBeNull()));
+    const feld = ziel.querySelector<HTMLInputElement>(".wb-pdf-suche")!;
+
+    await act(async () => tippe(feld, "elektro"));
+    expect(feld.value).toBe("elektro");
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(feld.value).toBe("");
+    expect(elternEsc).not.toHaveBeenCalled();
+
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(elternEsc).toHaveBeenCalledTimes(1);
   });
 });

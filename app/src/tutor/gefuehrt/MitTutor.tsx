@@ -216,6 +216,14 @@ function Wunschfeld({ stand, start, onWunsch }: { stand: GefuehrtStand; start: T
                   placeholder="Quelle suchen (Name oder Ordner)"
                   value={quellSuche}
                   onChange={(e) => setQuellSuche(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && quellSuche) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.nativeEvent.stopPropagation();
+                      setQuellSuche("");
+                    }
+                  }}
                 />
               )}
               {quellSuche.trim() && angebot.length === 0 ? (
@@ -381,6 +389,14 @@ function Fruehere({
             placeholder="Suchen"
             value={suche}
             onChange={(e) => setSuche(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && suche) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.nativeEvent.stopPropagation();
+                setSuche("");
+              }
+            }}
           />
           <ul className="gefuehrt-liste">
             {zeilen.map((s) => (
