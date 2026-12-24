@@ -481,7 +481,8 @@
   padding-left: max(var(--seite-rand), calc(var(--reiter-klapp-breite) + var(--s2)));
 }
 .shell:has(> .hans-unten.hans-seite.hans-spalte-zu:not(.hans-links)) .ansicht.fach-ansicht {
-  padding-right: max(var(--seite-rand), calc(var(--reiter-klapp-breite, 24px) + var(--s2)));
+  --reiter-klapp-breite: 24px;
+  padding-right: max(var(--seite-rand), calc(var(--reiter-klapp-breite) + var(--s2)));
 }
 .shell:has(> .reiter-links.reiter-zu) .tutor-start-mitte,
 .shell:has(> .reiter-links:not(.reiter-zu)):has(> .hans-unten.hans-seite.hans-links.hans-spalte-zu) .tutor-start-mitte {

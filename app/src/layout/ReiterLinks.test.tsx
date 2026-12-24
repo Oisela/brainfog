@@ -133,7 +133,7 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
       /\.shell:has\(>\s*\.reiter-links\.reiter-zu\)\s+\.ansicht\.fach-ansicht\s*\{[^}]*padding-left:\s*max\(var\(--seite-rand\),\s*calc\(var\(--reiter-klapp-breite\)\s*\+\s*var\(--s2\)\)\);/,
     );
     expect(css).toMatch(
-      /\.shell:has\(>\s*\.hans-unten\.hans-seite\.hans-spalte-zu:not\(\.hans-links\)\)\s+\.ansicht\.fach-ansicht\s*\{[^}]*padding-right:\s*max\(var\(--seite-rand\),\s*calc\(var\(--reiter-klapp-breite,\s*24px\)\s*\+\s*var\(--s2\)\)\);/,
+      /\.shell:has\(>\s*\.hans-unten\.hans-seite\.hans-spalte-zu:not\(\.hans-links\)\)\s+\.ansicht\.fach-ansicht\s*\{[^}]*--reiter-klapp-breite:\s*24px;[^}]*padding-right:\s*max\(var\(--seite-rand\),\s*calc\(var\(--reiter-klapp-breite\)\s*\+\s*var\(--s2\)\)\);/,
     );
   });
 
