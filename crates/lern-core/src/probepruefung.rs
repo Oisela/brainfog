@@ -594,7 +594,7 @@ pub fn auswerten(events: &[Event], probe: Id, pruefung: &Pruefung) -> Result<Aus
         ueberzogen_min: v.limit.map_or(0.0, |lim| {
             minutes((v.gerechnet - lim).max(Duration::zero()))
         }),
-        minuten_pro_punkt: (vollstaendig && erreicht > 0.0).then(|| minuten / erreicht),
+        minuten_pro_punkt: (vollstaendig && erreicht > 0.0).then_some(minuten / erreicht),
         note: pruefung
             .notenschluessel
             .as_deref()
