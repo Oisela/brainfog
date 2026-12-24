@@ -7,6 +7,7 @@ import { lektionFenster } from "./lektion";
 import { pdfLeiste } from "./pdf-leiste";
 import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
 import { explorerApi } from "../explorer/api";
@@ -158,6 +159,7 @@ function UebersichtDialog({
 
   const geladen = useRef(new Set<string>());
   const sucheRef = useRef<HTMLInputElement>(null);
+  const fokusGesetzt = useRef(false);
 
   useEffect(() => {
     let aus = false;
@@ -174,8 +176,15 @@ function UebersichtDialog({
   }, [api, version]);
 
   const reihen = useMemo(() => (liste ? ordne(liste) : null), [liste]);
+  const hatLeiste = reihen !== null && reihen.length > 0;
+  useEffect(() => {
+    if (!hatLeiste || fokusGesetzt.current) return;
+    fokusGesetzt.current = true;
+    sucheRef.current?.focus();
+  }, [hatLeiste]);
+
   const anfrage = suche.trim().toLowerCase();
-  const aktiverFilter = fachFilter !== ALLE && reihen && !reihen.some((r) => r.cortex === fachFilter) ? ALLE : fachFilter;
+  const aktiverFilter = fachFilter !== ALLE && reihen && !reihen.some((r) => (r.cortex || OHNE) === fachFilter) ? ALLE : fachFilter;
   const hatFilter = !!anfrage || aktiverFilter !== ALLE;
   const suchTreffer = useMemo(
     () => (!liste ? [] : !anfrage ? liste : liste.filter((w) => passtZurSuche(w, anfrage))),
@@ -188,7 +197,7 @@ function UebersichtDialog({
   }, [suchTreffer]);
   const sichtbar = useMemo(() => {
     if (!reihen) return [];
-    const quelle = aktiverFilter === ALLE ? reihen : reihen.filter((r) => r.cortex === aktiverFilter);
+    const quelle = aktiverFilter === ALLE ? reihen : reihen.filter((r) => (r.cortex || OHNE) === aktiverFilter);
     if (!anfrage) return quelle;
     return quelle
       .map((r) => ({ ...r, whiteboards: r.whiteboards.filter((w) => passtZurSuche(w, anfrage)) }))
@@ -277,77 +286,40 @@ function UebersichtDialog({
     }
   }
 
-  const sucheTrim = suche.trim();
-  const filterName = aktiverFilter === ALLE ? "" : aktiverFilter || "Ohne Cortex";
-  const leerMeldung = sucheTrim
-    ? aktiverFilter === ALLE
-      ? `Keine Treffer für „${sucheTrim}“.`
-      : `Keine Treffer für „${sucheTrim}“ in ${filterName}.`
-    : `Keine Treffer in ${filterName}.`;
+  const filterOptionen = reihen
+    ? [
+        { wert: ALLE, label: "Alle", anzahl: suchTreffer.length },
+        ...reihen.map((r) => ({
+          wert: r.cortex || OHNE,
+          label: r.cortex || "Ohne Cortex",
+          anzahl: zaehler.get(r.cortex) ?? 0,
+        })),
+      ]
+    : [];
 
   return (
     <Dialog
       className="wb-uebersicht"
       label="Whiteboards"
+      fokusAuf={sucheRef}
       schliessenBeiEsc={(e) => !(suche.length > 0 && e.target === sucheRef.current)}
       onSchliessen={onSchliessen}
     >
       <div className="wb-uebersicht-kopf">
         <h2>Whiteboards</h2>
-        {reihen !== null && reihen.length > 0 && (
-          <div className="wb-filter">
-            <div className="wb-suche-feld">
-              <input
-                ref={sucheRef}
-                type="search"
-                className="wb-suche"
-                placeholder="Suchen"
-                aria-label="Whiteboards suchen"
-                autoFocus
-                value={suche}
-                onChange={(e) => setSuche(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape" && suche) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    e.nativeEvent.stopPropagation();
-                    setSuche("");
-                  }
-                }}
-              />
-              {suche && (
-                <button
-                  type="button"
-                  className="wb-suche-leeren"
-                  aria-label="Suche leeren"
-                  title="Suche leeren"
-                  onClick={() => {
-                    setSuche("");
-                    sucheRef.current?.focus();
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-            <div className="auswahl wb-filter-wahl" role="group" aria-label="Whiteboards nach Fach filtern">
-              <button type="button" aria-pressed={aktiverFilter === ALLE} onClick={() => setFachFilter(ALLE)}>
-                <span>Alle</span>
-                <span className="wb-filter-zahl">{suchTreffer.length}</span>
-              </button>
-              {reihen.map((r) => (
-                <button
-                  key={r.cortex || OHNE}
-                  type="button"
-                  aria-pressed={aktiverFilter === r.cortex}
-                  onClick={() => setFachFilter(r.cortex)}
-                >
-                  <span>{r.cortex || "Ohne Cortex"}</span>
-                  <span className="wb-filter-zahl">{zaehler.get(r.cortex) ?? 0}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+        {hatLeiste && (
+          <FilterLeiste
+            name="whiteboards"
+            optionen={filterOptionen}
+            wahl={aktiverFilter}
+            onWahl={setFachFilter}
+            wahlLabel="Whiteboards nach Fach filtern"
+            suche={suche}
+            onSuche={setSuche}
+            sucheLabel="Whiteboards suchen"
+            platzhalter="Suchen"
+            sucheRef={sucheRef}
+          />
         )}
       </div>
       {fehler && (
@@ -380,20 +352,18 @@ function UebersichtDialog({
           </div>
         </section>
       )}
-      {reihen !== null && reihen.length > 0 && sichtbar.length === 0 && (
-        <div className="wb-leer" role="status">
-          <p>{leerMeldung}</p>
-          <button
-            type="button"
-            onClick={() => {
-              setSuche("");
-              setFachFilter(ALLE);
-              sucheRef.current?.focus();
-            }}
-          >
-            Filter zurücksetzen
-          </button>
-        </div>
+      {hatLeiste && sichtbar.length === 0 && (
+        <FilterLeerZustand
+          name="whiteboards"
+          was="Whiteboards"
+          suche={suche}
+          filter={filterOptionen.find((o) => o.wert !== ALLE && o.wert === aktiverFilter)?.label}
+          onZuruecksetzen={() => {
+            setSuche("");
+            setFachFilter(ALLE);
+            sucheRef.current?.focus();
+          }}
+        />
       )}
       {sichtbar.map((r) => {
         // Active search or filter shows matching boards expanded right away.
