@@ -964,9 +964,48 @@
 .explorer-md-coach > .schreiben-rand {
   flex: 1 0 100%;
   width: auto;
-  max-height: 40vh;
+  max-height: min(31vh, 22rem);
+  padding: var(--s3) var(--s4);
   border-left: 0;
   border-bottom: 1px solid var(--rule);
+}
+/* When Auftrag/Üben is open, drop sticky overlay so the editor keeps a scrollable area above it;
+   on low panes the outer column scrolls instead of crushing the editor (#2835). */
+.explorer-inhalt:has(> .explorer-md[data-rand]) {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+  overflow: hidden auto;
+}
+.explorer-md[data-rand] {
+  flex: 1 0 auto;
+  height: 100%;
+  min-height: 0;
+}
+.explorer-md[data-rand] > .kommentar-layout {
+  flex: 1 0 12rem;
+  justify-content: center;
+  width: auto;
+  min-height: 12rem;
+  max-width: none;
+  margin-inline: calc(-1 * var(--s4));
+  padding-inline: var(--s4);
+  overflow-y: auto;
+}
+.explorer-md[data-rand] > .kommentar-layout > .kommentar-haupt {
+  max-width: 820px;
+}
+.explorer-md[data-a4][data-rand] > .kommentar-layout > .kommentar-haupt {
+  max-width: max(820px, calc(720px * var(--md-zoom, 1)));
+}
+.explorer-md[data-rand] > .explorer-md-coach {
+  position: static;
+  flex: none;
+  margin-top: 0;
+}
+.explorer-md[data-rand] > .explorer-md-zurueck {
+  flex: none;
+  padding-bottom: var(--explorer-unten);
 }
 .explorer-md-coach > .coach-zeile {
   flex: 1;
