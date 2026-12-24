@@ -320,9 +320,16 @@ function Eine({
 
   if (fehler && !a) {
     return (
-      <p className="klein fehler" role="alert">
-        {fehler}
-      </p>
+      <div role="tabpanel" aria-label="Vorlesung" className="vorlesungen">
+        <div className="vorlesungen-kopf">
+          <button type="button" onClick={onZurueck}>
+            Zurück
+          </button>
+        </div>
+        <p className="klein fehler" role="alert">
+          {fehler}
+        </p>
+      </div>
     );
   }
   if (!a) return null;
