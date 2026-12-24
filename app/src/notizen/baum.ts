@@ -1,4 +1,5 @@
 import type { FachZeile, NotizListe, NotizZeile } from "../api";
+import { normalisiere } from "../lernen/liste";
 import { uniZuerst } from "./liste";
 
 const WURZEL = "notizen/";
@@ -177,19 +178,19 @@ function dateinameVon(pfad: string): string {
   return pfad.slice(pfad.lastIndexOf("/") + 1);
 }
 
-/** Case-insensitive match against note title or filename (`suchText` already trimmed & lowercased). */
+/** Match against note title or filename (`suchText` already trimmed and through `normalisiere`). */
 export function notizPasst(n: Pick<NotizZeile, "titel" | "pfad">, suchText: string): boolean {
   return (
-    (n.titel || "Ohne Titel").toLowerCase().includes(suchText) ||
-    dateinameVon(n.pfad).toLowerCase().includes(suchText)
+    normalisiere(n.titel || "Ohne Titel").includes(suchText) ||
+    normalisiere(dateinameVon(n.pfad)).includes(suchText)
   );
 }
 
 function ordnerPasst(o: BaumOrdner, suchText: string): boolean {
   if (!o.pfad) return false;
   return (
-    o.titel.toLowerCase().includes(suchText) ||
-    (!o.virtuell && dateinameVon(o.pfad).toLowerCase().includes(suchText))
+    normalisiere(o.titel).includes(suchText) ||
+    (!o.virtuell && normalisiere(dateinameVon(o.pfad)).includes(suchText))
   );
 }
 
@@ -206,8 +207,8 @@ export interface GefilterterBaum {
 }
 
 /**
- * Single O(N) pass filtering the tree by note title/filename and folder name (`suchText` trimmed &
- * lowercased). A matching folder keeps its whole subtree visible; ancestor folders of matching
+ * Single O(N) pass filtering the tree by note title/filename and folder name (`suchText` trimmed and
+ * through `normalisiere`). A matching folder keeps its whole subtree visible; ancestor folders of matching
  * notes stay visible.
  */
 export function filtereBaum(wurzel: BaumOrdner, suchText: string): GefilterterBaum {

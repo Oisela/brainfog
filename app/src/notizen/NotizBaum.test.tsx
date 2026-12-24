@@ -322,6 +322,12 @@ describe("NotizBaum", () => {
     expect(treffer.has("Mathe")).toBe(false);
   });
 
+  it("collects folders whose name has an umlaut or ß", () => {
+    const strasse: BaumOrdner = { pfad: "Straße", titel: "Straßenlärm", fach: null, notizen: [], unter: [] };
+    const w: BaumOrdner = { pfad: "", titel: "", fach: null, notizen: [], unter: [strasse] };
+    expect([...sammleTrefferOrdner(w, "strassenlarm")].sort()).toEqual(["", "Straße"]);
+  });
+
   it("filters by filename and folder name, shows hit count, and keeps folder contents visible", async () => {
     vi.useFakeTimers();
     try {
@@ -342,6 +348,12 @@ describe("NotizBaum", () => {
       await tippe("01b");
       expect(Array.from(ziel.querySelectorAll(".baum-notiz")).map((e) => e.textContent?.trim())).toEqual(["Impuls"]);
       expect(ziel.querySelector('[data-testid="baum-filter-treffer"]')?.textContent).toBe("1 Treffer");
+
+      // Umlauts match typed with and without dots
+      for (const wert of ["krafte", "KRÄFTE"]) {
+        await tippe(wert);
+        expect(Array.from(ziel.querySelectorAll(".baum-notiz")).map((e) => e.textContent?.trim())).toEqual(["Kräfte"]);
+      }
 
       // Filter by folder name ("Mechanik") keeps its notes visible
       await tippe("mechanik");

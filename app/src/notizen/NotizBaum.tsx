@@ -2,6 +2,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, ty
 import type { FachZeile, NotizZeile } from "../api";
 import { SymbolBild } from "../design/SymbolBild";
 import { lies, schreib } from "../einstellungen/speicher";
+import { normalisiere } from "../lernen/liste";
 import { VaultContext } from "../vault";
 import { ebene, filtereBaum, MAX_EBENEN, notizenIm, notizPasst, ordnerVon, ziele, type BaumOrdner } from "./baum";
 import { uniZuerst } from "./liste";
@@ -35,11 +36,11 @@ export function umgeschaltet(zu: ReadonlySet<string>, pfad: string): Set<string>
   return neu;
 }
 
-/** Single O(N) bottom-up pass collecting every folder path matching `suchText` (already trimmed & lowercased). */
+/** Single O(N) bottom-up pass collecting every folder path matching `suchText` (already trimmed and through `normalisiere`). */
 export function sammleTrefferOrdner(wurzel: BaumOrdner, suchText: string): ReadonlySet<string> {
   const treffer = new Set<string>();
   const besuche = (o: BaumOrdner): boolean => {
-    let passt = o.titel.toLowerCase().includes(suchText);
+    let passt = normalisiere(o.titel).includes(suchText);
     if (!passt) {
       for (const n of o.notizen) {
         if (notizPasst(n, suchText)) {
@@ -247,7 +248,7 @@ export function NotizBaum(props: Props) {
   const [suchText, setSuchText] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    const trim = suche.trim().toLowerCase();
+    const trim = normalisiere(suche.trim());
     if (!trim) {
       setSuchText("");
       setFilterZu(new Set());
