@@ -88,6 +88,7 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
     if (e.key === "Escape" && suche) {
       e.preventDefault();
       e.stopPropagation();
+      e.nativeEvent.stopPropagation();
       setSuche("");
     }
     // Exactly one match: Enter opens it, so search and start need no mouse.

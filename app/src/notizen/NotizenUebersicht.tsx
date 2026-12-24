@@ -138,9 +138,11 @@ export function NotizenUebersicht(props: Props) {
   }
 
   function onSucheTaste(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape" && suche) {
       e.preventDefault();
       e.stopPropagation();
+      e.nativeEvent.stopPropagation();
       setSuche("");
       setGefilterteSuche("");
     }

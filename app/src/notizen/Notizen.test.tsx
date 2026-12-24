@@ -641,4 +641,33 @@ describe("Notizen", () => {
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", bubbles: true })));
     expect(per("notiz-info")).not.toBeNull();
   });
+
+  it("clears search on Escape and stops native window keydown listener only while non-empty", async () => {
+    api.notizenListe.mockResolvedValue(liste({ notizen: [zeile("N1", "Bloch"), zeile("N2", "Hooke")] }));
+    await zeige();
+    const feld = per<HTMLInputElement>("notiz-suche")!;
+    const windowEsc = vi.fn();
+    window.addEventListener("keydown", windowEsc);
+    try {
+      await act(async () => tippe(feld, "Bloch"));
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }));
+      });
+      expect(feld.value).toBe("Bloch");
+
+      windowEsc.mockClear();
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(feld.value).toBe("");
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(windowEsc).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", windowEsc);
+    }
+  });
 });

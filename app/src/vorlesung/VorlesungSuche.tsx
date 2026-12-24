@@ -183,12 +183,14 @@ export function VorlesungSuche({
         value={wert}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
           if (e.key === "Enter") {
             e.preventDefault();
             if (gesamt > 0) onSprung(e.shiftKey ? -1 : 1);
           } else if (e.key === "Escape" && wert.length > 0) {
             e.preventDefault();
             e.stopPropagation();
+            e.nativeEvent.stopPropagation();
             onLeeren();
           }
         }}
