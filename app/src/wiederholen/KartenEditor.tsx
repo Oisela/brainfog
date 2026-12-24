@@ -182,7 +182,7 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.defaultPrevented || istAltGr(e)) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || istAltGr(e)) return;
       if (e.key === "s" && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         void aktion.current.speichere();
