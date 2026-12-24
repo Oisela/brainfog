@@ -4,6 +4,7 @@ import { kapitelVon, naechstesThema, themaNummer } from "../ansichten/faecher-da
 import { StufenMarke } from "../ansichten/Stufen";
 import { zeigeImTutor } from "../buehne/lokal";
 import { obersterDialog } from "../design/Dialog";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Hilfe } from "../design/Hilfe";
 import { useNavigation } from "../layout/navigation";
 import { istTextfeld } from "../layout/tastatur";
@@ -261,14 +262,8 @@ export function Ablage({ api = tauriAblageApi }: Props) {
   const filterZuruecksetzen = () => {
     setTypFilter("alle");
     setSuche("");
+    sucheRef.current?.focus();
   };
-  const leerFilterText = (() => {
-    const begriff = suche.trim();
-    if (begriff && typFilter !== "alle") return `Keine Einträge für „${begriff}“ in ${typFilter}.`;
-    if (begriff) return `Keine Einträge für „${begriff}“.`;
-    if (typFilter !== "alle") return `Keine Einträge für ${typFilter}.`;
-    return "Keine Einträge für diese Auswahl.";
-  })();
 
   function dingZeile(d: Ding) {
     const an = d.id === wahl;
@@ -360,59 +355,30 @@ export function Ablage({ api = tauriAblageApi }: Props) {
           ) : (
             <>
               {gesamtAnzahl > 0 && (
-                <div className="ablage-filter">
-                  <div className="auswahl ablage-filter-wahl" role="group" aria-label="Typ filtern">
-                    <button type="button" aria-pressed={typFilter === "alle"} onClick={() => setTypFilter("alle")}>
-                      <span>Alle</span>
-                      <span className="ablage-filter-zahl">{suchGesamt}</span>
-                    </button>
-                    {REGAL.map((name, i) => (
-                      <button key={name} type="button" aria-pressed={typFilter === name} onClick={() => setTypFilter(name)}>
-                        <span>{name}</span>
-                        <span className="ablage-filter-zahl">{suchFaecher[i].length}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="ablage-suche-feld">
-                    <input
-                      ref={sucheRef}
-                      type="search"
-                      className="ablage-suche"
-                      value={suche}
-                      onChange={(e) => setSuche(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape" && suche) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setSuche("");
-                        }
-                      }}
-                      placeholder="Ablage durchsuchen …"
-                      aria-label="Ablage durchsuchen"
-                    />
-                    {suche && (
-                      <button
-                        type="button"
-                        className="ablage-suche-leeren"
-                        aria-label="Suche leeren"
-                        onClick={() => {
-                          setSuche("");
-                          sucheRef.current?.focus();
-                        }}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <FilterLeiste
+                  name="ablage"
+                  optionen={[
+                    { wert: "alle" as RegalFilter, label: "Alle", anzahl: suchGesamt },
+                    ...REGAL.map((name, i) => ({ wert: name as RegalFilter, label: name, anzahl: suchFaecher[i].length })),
+                  ]}
+                  wahl={typFilter}
+                  onWahl={setTypFilter}
+                  wahlLabel="Typ filtern"
+                  suche={suche}
+                  onSuche={setSuche}
+                  sucheLabel="Ablage durchsuchen"
+                  platzhalter="Ablage durchsuchen …"
+                  sucheRef={sucheRef}
+                />
               )}
               {filterAktiv && sichtbareIndizes.length === 0 ? (
-                <div className="ablage-filter-leer">
-                  <p className="gedaempft">{leerFilterText}</p>
-                  <button type="button" onClick={filterZuruecksetzen}>
-                    Filter zurücksetzen
-                  </button>
-                </div>
+                <FilterLeerZustand
+                  name="ablage"
+                  was="Einträge"
+                  suche={suche}
+                  filter={typFilter === "alle" ? undefined : typFilter}
+                  onZuruecksetzen={filterZuruecksetzen}
+                />
               ) : (
                 <div className={sichtbareIndizes.length === 1 ? "ablage-regal ablage-regal--einzel" : "ablage-regal"}>
                   {sichtbareIndizes.map((i) => {

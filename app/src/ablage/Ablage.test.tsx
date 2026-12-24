@@ -366,7 +366,7 @@ describe("Ablage", () => {
 
   it("shows type filter pills with dynamic counts and aria-pressed", async () => {
     await zeige({ faecher: [fach("F", [T1])], kaputt: [] });
-    const gruppe = ziel.querySelector<HTMLElement>('.ablage-filter [role="group"]');
+    const gruppe = ziel.querySelector<HTMLElement>('[data-testid="ablage-filter"] [role="group"]');
     expect(gruppe).not.toBeNull();
     const pills = [...gruppe!.querySelectorAll<HTMLButtonElement>("button")];
     expect(pills.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
@@ -387,7 +387,7 @@ describe("Ablage", () => {
 
   it("filters live case-insensitively, updates pill counts, and combines with type filter", async () => {
     await zeige({ faecher: [fach("F", [T1])], kaputt: [] });
-    const eingabe = ziel.querySelector<HTMLInputElement>("input.ablage-suche")!;
+    const eingabe = ziel.querySelector<HTMLInputElement>('[data-testid="ablage-suche"]')!;
     expect(eingabe).not.toBeNull();
 
     const tippe = async (wert: string) => {
@@ -399,7 +399,7 @@ describe("Ablage", () => {
     };
 
     await tippe("FEDERPENDEL");
-    const pills = [...ziel.querySelectorAll<HTMLButtonElement>('.ablage-filter [role="group"] button')];
+    const pills = [...ziel.querySelectorAll<HTMLButtonElement>('[data-testid="ablage-filter"] [role="group"] button')];
     expect(pills.map((b) => b.textContent)).toEqual(["Alle2", "Lernpfade1", "Tafeln0", "Applets1", "Unterlagen0"]);
     expect(fachNamen()).toEqual(["Lernpfade1", "Applets1"]);
 
@@ -410,16 +410,17 @@ describe("Ablage", () => {
 
     // Selecting an empty type under current search shows empty state + reset.
     await act(async () => pills[2].click());
-    expect(ziel.querySelector(".ablage-filter-leer")?.textContent).toContain("Keine Einträge für „FEDERPENDEL“ in Tafeln.");
+    expect(ziel.querySelector('[data-testid="ablage-filter-leer"]')?.textContent).toContain("Keine Einträge für „FEDERPENDEL“ unter „Tafeln“.");
     await act(async () => knopf("Filter zurücksetzen")!.click());
     expect(eingabe.value).toBe("");
+    expect(document.activeElement).toBe(eingabe);
     expect(pills[0].getAttribute("aria-pressed")).toBe("true");
     expect(fachNamen()).toEqual(["Lernpfade1", "Tafeln1", "Applets1", "Unterlagen1"]);
   });
 
   it("clears search with Esc (stopPropagation) and × button (restoring focus)", async () => {
     await zeige({ faecher: [fach("F", [T1])], kaputt: [] });
-    const eingabe = ziel.querySelector<HTMLInputElement>("input.ablage-suche")!;
+    const eingabe = ziel.querySelector<HTMLInputElement>('[data-testid="ablage-suche"]')!;
     const tippe = async (wert: string) => {
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -429,14 +430,14 @@ describe("Ablage", () => {
     };
 
     // × button only appears when search is non-empty, clears and restores focus.
-    expect(ziel.querySelector("button.ablage-suche-leeren")).toBeNull();
+    expect(ziel.querySelector('[data-testid="ablage-suche-leeren"]')).toBeNull();
     await tippe("tafel");
-    const leeren = ziel.querySelector<HTMLButtonElement>("button.ablage-suche-leeren")!;
+    const leeren = ziel.querySelector<HTMLButtonElement>('[data-testid="ablage-suche-leeren"]')!;
     expect(leeren).not.toBeNull();
     await act(async () => leeren.click());
     expect(eingabe.value).toBe("");
     expect(document.activeElement).toBe(eingabe);
-    expect(ziel.querySelector("button.ablage-suche-leeren")).toBeNull();
+    expect(ziel.querySelector('[data-testid="ablage-suche-leeren"]')).toBeNull();
 
     // Esc clears search and stops propagation to parent/window listeners.
     await tippe("skript");
@@ -450,25 +451,25 @@ describe("Ablage", () => {
 
   it("shows empty filter state for unmatched query and hides filter bar when sheet has no entries", async () => {
     await zeige({ faecher: [fach("F", [T1])], kaputt: [] });
-    const eingabe = ziel.querySelector<HTMLInputElement>("input.ablage-suche")!;
+    const eingabe = ziel.querySelector<HTMLInputElement>('[data-testid="ablage-suche"]')!;
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
       setter.call(eingabe, "nichtvorhanden");
       eingabe.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(ziel.querySelector(".ablage-regal")).toBeNull();
-    expect(ziel.querySelector(".ablage-filter-leer")?.textContent).toContain("Keine Einträge für „nichtvorhanden“.");
+    expect(ziel.querySelector('[data-testid="ablage-filter-leer"]')?.textContent).toContain("Keine Einträge für „nichtvorhanden“.");
     await act(async () => knopf("Filter zurücksetzen")!.click());
     expect(ziel.querySelector(".ablage-regal")).not.toBeNull();
 
     // Completely empty subject: no filter bar.
     const leerDaten: FachDaten = { lektionen: [], anschauen: [], plan: null, blaetter: [], pruefungen: [] };
     await zeige({ faecher: [fach("F", [])], kaputt: [] }, leerDaten);
-    expect(ziel.querySelector(".ablage-filter")).toBeNull();
+    expect(ziel.querySelector('[data-testid="ablage-filter"]')).toBeNull();
 
     // Topic with no entries at all: also no filter bar.
     await zeige({ faecher: [fach("F", [T1])], kaputt: [] }, leerDaten);
-    expect(ziel.querySelector(".ablage-filter")).toBeNull();
+    expect(ziel.querySelector('[data-testid="ablage-filter"]')).toBeNull();
   });
 });
 
