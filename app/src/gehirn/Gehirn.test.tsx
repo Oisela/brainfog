@@ -438,6 +438,74 @@ describe("Gehirn", () => {
     expect(document.activeElement).toBe(flaeche());
   });
 
+  describe("Esc in stages", () => {
+    const filterKnopf = () => qs<HTMLButtonElement>('[data-testid="gehirn-filter-knopf"]')!;
+    const filterOffen = () => filterKnopf().getAttribute("aria-expanded") === "true";
+    /** Stands for the shell, whose window listener ends the focus mode. */
+    const shell = vi.fn();
+    beforeEach(() => {
+      shell.mockClear();
+      window.addEventListener("keydown", shell);
+    });
+    afterEach(() => window.removeEventListener("keydown", shell));
+
+    // React listens at the root, below document: without the capture phase the selection would go first.
+    it.each(["liste", "sternbild"])("closes the filter, then the selection, then leaves the key to the shell (%s)", async (reiter) => {
+      localStorage.setItem("lern.gehirn.reiter", reiter);
+      await zeige();
+      await klickeKnoten("b");
+      const gewaehlt = () => details() ?? qs('[data-testid="sternbild-tafel"]');
+      await klicke(filterKnopf());
+      const wahl = qs<HTMLSelectElement>('select[aria-label="Thema"]')!;
+      wahl.focus();
+
+      expect(await taste("Escape", {}, wahl)).toBe(true);
+      expect(filterOffen()).toBe(false);
+      expect(gewaehlt()).not.toBeNull();
+      expect(shell).not.toHaveBeenCalled();
+      // A hidden field drops the focus to <body>, where the view would miss the next Esc.
+      expect(document.activeElement).toBe(filterKnopf());
+
+      expect(await taste("Escape", {}, document.activeElement!)).toBe(true);
+      expect(gewaehlt()).toBeNull();
+      expect(shell).not.toHaveBeenCalled();
+
+      expect(await taste("Escape", {}, document.activeElement!)).toBe(false);
+      expect(shell).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes the filter before the selection when the sky has the focus", async () => {
+      localStorage.setItem("lern.gehirn.reiter", "sternbild");
+      await zeige();
+      await klickeKnoten("b");
+      await klicke(filterKnopf());
+      expect(await taste("Escape", {}, qs('[data-testid="sternbild-flaeche"]')!)).toBe(true);
+      expect(filterOffen()).toBe(false);
+      expect(qs('[data-testid="sternbild-tafel"]')).not.toBeNull();
+    });
+
+    // Older webviews report composition only through keyCode 229.
+    it.each([{ isComposing: true }, { keyCode: 229 }])("leaves Esc to the IME while composing (%o)", async (ime) => {
+      await zeige();
+      await klickeKnoten("b");
+      expect(await taste("Escape", ime, details()!)).toBe(false);
+      expect(details()).not.toBeNull();
+      await klicke(filterKnopf());
+      expect(await taste("Escape", ime, details()!)).toBe(false);
+      expect(filterOffen()).toBe(true);
+      expect(details()).not.toBeNull();
+    });
+
+    it("takes no Esc for a filter that the tab does not show", async () => {
+      await zeige();
+      await klicke(filterKnopf());
+      await klicke(knopf("Was ist passiert"));
+      expect(filterKnopf()).toBeNull();
+      expect(await taste("Escape", {}, qs('[role="tab"][aria-selected="true"]')!)).toBe(false);
+      expect(shell).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("zooms around the wheel", async () => {
     await zeige();
     const start = kamera();
