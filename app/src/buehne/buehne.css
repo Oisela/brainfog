@@ -102,6 +102,28 @@
 .buehne-hinweis > span {
   min-width: 0;
 }
+/* Shift the floating note left of an open right-docked tutor column (#2863), reusing
+   --feedback-tutor-breite from feedback.css (loaded globally in main.tsx), and keep clear of an
+   open left rail (.reiter-links:not(.reiter-zu)) and its bottom buttons. */
+:root:has(.reiter-links:not(.reiter-zu)):has(.hans-unten.hans-seite) {
+  --buehne-links-rand: calc(var(--reiter-breite, 172px) + var(--s4));
+}
+@media (max-width: 1000px) {
+  :root:has(.reiter-links:not(.reiter-zu)):has(.hans-unten.hans-seite) {
+    --buehne-links-rand: calc(min(var(--reiter-breite, 152px), 20vw) + var(--s4));
+  }
+}
+:root:has(.hans-unten.hans-seite) .buehne-hinweis {
+  right: calc(min(calc(var(--ecke-rechts) + var(--feedback-tutor-breite, 0px)), max(var(--ecke-rechts), calc(100vw - 200px - var(--buehne-links-rand, var(--s4))))));
+  max-width: min(36rem, max(200px, calc(100vw - var(--ecke-rechts) - var(--feedback-tutor-breite, 0px) - var(--buehne-links-rand, var(--s4)))));
+}
+:root:has(.shell.fokus) .buehne-hinweis,
+:root:has(.tag-seite) .buehne-hinweis,
+:root:has(.hans-unten.hans-seite.hans-links) .buehne-hinweis,
+:root:has(.hans-unten.hans-seite.hans-spalte-zu) .buehne-hinweis {
+  --feedback-tutor-breite: 0px;
+  --buehne-links-rand: var(--s4);
+}
 /* When suggestions are open, yield to the panel so proposals are not covered (D11).
    With a right column or tight space, ensure at least 200px width without overflowing 800px. */
 :root:has(.vorschlaege-panel) .buehne-hinweis {
@@ -109,7 +131,16 @@
   right: calc(min(calc(100vw - 200px - var(--s8)), calc(var(--ecke-rechts) + var(--vorschlaege-breite) + var(--s3))));
   max-width: max(200px, calc(100vw - var(--ecke-rechts) - var(--vorschlaege-breite) - var(--s8)));
 }
+:root:has(.vorschlaege-panel):has(.hans-unten.hans-seite) .buehne-hinweis {
+  --vorschlaege-abstand: max(var(--feedback-tutor-breite, 0px), calc(var(--vorschlaege-breite) + var(--s3)));
+  right: calc(min(calc(100vw - 200px - var(--buehne-links-rand, var(--s4)) - var(--s4)), calc(var(--ecke-rechts) + var(--vorschlaege-abstand))));
+  max-width: max(200px, calc(100vw - var(--ecke-rechts) - var(--vorschlaege-abstand) - var(--buehne-links-rand, var(--s4)) - var(--s4)));
+}
 .applet-buehne-kopf .buehne-hinweis {
+  position: static;
+  max-width: none;
+}
+:root:has(.hans-unten.hans-seite) .applet-buehne-kopf .buehne-hinweis {
   position: static;
   max-width: none;
 }
