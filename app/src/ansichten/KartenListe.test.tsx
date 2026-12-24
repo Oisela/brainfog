@@ -274,17 +274,23 @@ describe("KartenListe", () => {
       }
     });
 
-    it("says what does not match and resets everything in one click, keeping the focus", async () => {
+    it("says what does not match via FilterLeerZustand and resets everything in one click, keeping the focus", async () => {
       await start();
       await waehle("T2");
       await klick(status("faellig"));
       await tippe("xyz");
       expect(zeilen()).toHaveLength(0);
-      expect(wurzel.textContent).toContain("Keine Karte passt zu „xyz“ · Bänder · Fällig.");
+      const leer = wurzel.querySelector<HTMLElement>("[data-testid=karten-filter-leer]");
+      expect(leer).not.toBeNull();
+      expect(leer!.classList.contains("filter-leer")).toBe(true);
+      expect(leer!.textContent).toContain("Keine Karten für „xyz“ unter „Bänder · Fällig“.");
+      expect(wurzel.querySelectorAll("[data-testid=karten-filter-reset]")).toHaveLength(1);
+      expect(leer!.contains(reset())).toBe(true);
       await klick(reset()!);
       expect([feld().value, wahl().value, anzahl()]).toEqual(["", "", "7 Karten"]);
       expect(status("alle").getAttribute("aria-pressed")).toBe("true");
       expect(zeilen()).toHaveLength(3);
+      expect(wurzel.querySelector("[data-testid=karten-filter-leer]")).toBeNull();
       expect(reset()).toBeNull();
       expect(document.activeElement).toBe(feld());
     });

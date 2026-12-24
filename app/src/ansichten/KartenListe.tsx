@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { FilterLeiste } from "../design/FilterLeiste";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Markdown } from "../markdown/Markdown";
 import { tauriWiederholenApi, type KartenZeile, type WiederholenApi } from "../wiederholen/api";
 import { KartenEditor, karteZuruecknehmen, type Gespeichert } from "../wiederholen/KartenEditor";
@@ -82,17 +82,23 @@ export function KartenListe({
     sucheRef.current?.focus();
   }
 
+  function filterZuruecksetzen() {
+    setThemaWahl(ALLE_THEMEN);
+    setStatus("alle");
+    leereSuche();
+  }
+
   const themen = themenVon(zeilen);
   // A reload can take the chosen topic away; the select then shows "Alle Themen", and so does the list.
   const gewaehlt = themen.find((t) => t.id === themaWahl);
   const thema = gewaehlt?.id ?? ALLE_THEMEN;
   const gefunden = filtere(zeilen, suche, thema);
   const treffer = nachStatus(gefunden, status, heute);
-  const aktiv = [
-    suche.trim() && `„${suche.trim()}“`,
+  const filterTeile = [
     gewaehlt?.titel,
     status !== "alle" && STATUS.find((s) => s.wert === status)?.text,
-  ].filter(Boolean);
+  ].filter(Boolean) as string[];
+  const hatFilter = suche.trim() !== "" || filterTeile.length > 0;
   return (
     <div className="karten-liste">
       <FilterLeiste
@@ -132,15 +138,11 @@ export function KartenListe({
         <span className="klein gedaempft" role="status" data-testid="karten-anzahl">
           {treffer.length === 1 ? "1 Karte" : `${treffer.length} Karten`}
         </span>
-        {aktiv.length > 0 && (
+        {hatFilter && treffer.length > 0 && (
           <button
             type="button"
             data-testid="karten-filter-reset"
-            onClick={() => {
-              setThemaWahl(ALLE_THEMEN);
-              setStatus("alle");
-              leereSuche();
-            }}
+            onClick={filterZuruecksetzen}
           >
             Filter zurücksetzen
           </button>
@@ -162,9 +164,17 @@ export function KartenListe({
       )}
 
       {treffer.length === 0 ? (
-        <p className="gedaempft karten-filter-leer">
-          {aktiv.length > 0 ? `Keine Karte passt zu ${aktiv.join(" · ")}.` : "Hier gibt es noch keine Karten."}
-        </p>
+        hatFilter ? (
+          <FilterLeerZustand
+            name="karten"
+            was="Karten"
+            suche={suche}
+            filter={filterTeile.length > 0 ? filterTeile.join(" · ") : undefined}
+            onZuruecksetzen={filterZuruecksetzen}
+          />
+        ) : (
+          <p className="gedaempft karten-filter-leer">Hier gibt es noch keine Karten.</p>
+        )
       ) : (
         <ul className="karten-zeilen">
           {treffer.slice(0, grenze).map((z) => (
