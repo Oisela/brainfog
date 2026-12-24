@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   miniAntworten,
   miniBeenden,
@@ -8,8 +8,10 @@ import {
   type MiniStand,
   type MiniTest,
 } from "../api";
+import { obersterDialog } from "../design/Dialog";
 import { Hilfe } from "../design/Hilfe";
 import { Markdown } from "../markdown/Markdown";
+import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { datumText, miniText } from "./pruefungen-darstellung";
 
 /** A running test, one question at a time. The answer and its right options come from the core. */
@@ -24,14 +26,58 @@ function Durchlauf({
   const [gewaehlt, setGewaehlt] = useState<number[]>([]);
   const [antwort, setAntwort] = useState<MiniRueckmeldung | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
-  // The ref blocks a second click before React has drawn the disabled button.
+  // The ref blocks a second click before React has drawn the disabled button; it holds until the next question.
   const [prueft, setPrueft] = useState(false);
   const prueftRef = useRef(false);
+  const endetRef = useRef(false);
+  const wurzel = useRef<HTMLDivElement>(null);
   const frage = test.fragen[i];
+
+  const taste = useRef(onTaste);
+  taste.current = onTaste;
+  useEffect(() => {
+    // On document, not window: Faecher switches its tabs on plain digits there, which would drop the test.
+    const onKey = (e: KeyboardEvent) => taste.current(e);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  // The focused button is gone or disabled: keep the focus here, so Tab goes on from this question.
+  useEffect(() => {
+    const aktiv = document.activeElement;
+    if (!aktiv || aktiv === document.body || aktiv.matches(":disabled")) wurzel.current?.focus({ preventScroll: true });
+  }, [i, antwort, prueft]);
+
   if (!frage) return null;
 
+  function onTaste(e: KeyboardEvent) {
+    if (!frage || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (istTextEingabeAktiv(e) || obersterDialog()) return;
+    if (/^[1-9]$/.test(e.key)) {
+      e.preventDefault();
+      const option = frage.optionen[Number(e.key) - 1];
+      if (!option || e.repeat) return;
+      waehle(option.index);
+      // Off the button focused before, or Enter would press that one instead of checking.
+      wurzel.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (e.key !== "Enter") return;
+    const knopf = e.target instanceof Element ? e.target.closest("button, a, input, summary") : null;
+    if (e.repeat) {
+      // A held Enter clicks a focused button again and again.
+      if (!knopf || wurzel.current?.contains(knopf)) e.preventDefault();
+      return;
+    }
+    // Buttons keep their Enter. Only on an option already chosen it checks (Space still unpicks it).
+    if (knopf && !knopf.matches('.mini-option[aria-pressed="true"]')) return;
+    e.preventDefault();
+    if (antwort) weiter();
+    else if (gewaehlt.length > 0) void pruefen(false);
+  }
+
   function waehle(index: number) {
-    if (antwort) return;
+    if (prueftRef.current) return;
     setGewaehlt((alt) => {
       if (!frage?.mehrfach) return [index];
       return alt.includes(index) ? alt.filter((x) => x !== index) : [...alt, index];
@@ -39,7 +85,7 @@ function Durchlauf({
   }
 
   async function pruefen(weissNicht: boolean) {
-    if (!frage || prueftRef.current) return;
+    if (!frage || prueftRef.current || endetRef.current) return;
     prueftRef.current = true;
     setPrueft(true);
     try {
@@ -47,17 +93,20 @@ function Durchlauf({
       setFehler(null);
     } catch (e) {
       setFehler(String(e));
-    } finally {
       prueftRef.current = false;
+    } finally {
       setPrueft(false);
     }
   }
 
   async function ende() {
+    if (endetRef.current) return;
+    endetRef.current = true;
     try {
       onEnde(await miniBeenden(test.sitzung));
     } catch (e) {
       setFehler(String(e));
+      endetRef.current = false;
     }
   }
 
@@ -66,13 +115,25 @@ function Durchlauf({
       void ende();
       return;
     }
+    prueftRef.current = false;
     setI(i + 1);
     setGewaehlt([]);
     setAntwort(null);
   }
 
   return (
-    <div className="mini-frage stapel" aria-live="polite">
+    <div className="mini-frage stapel" aria-live="polite" ref={wurzel} tabIndex={-1} role="group" aria-label="Mini-Test">
+      <span
+        className="kritzel"
+        role="progressbar"
+        aria-label="Fortschritt im Mini-Test"
+        aria-valuemin={0}
+        aria-valuemax={test.fragen.length}
+        aria-valuenow={i + 1}
+        aria-valuetext={`Frage ${i + 1} von ${test.fragen.length}`}
+      >
+        <i style={{ width: `${((i + 1) / test.fragen.length) * 100}%` }} />
+      </span>
       <p className="gedaempft klein">
         Frage {i + 1} von {test.fragen.length}
         {frage.thema_titel && ` · ${frage.thema_titel}`}
@@ -80,7 +141,7 @@ function Durchlauf({
       </p>
       <Markdown text={frage.frage} />
       <ul className="mini-optionen">
-        {frage.optionen.map((o) => {
+        {frage.optionen.map((o, nr) => {
           const istGewaehlt = gewaehlt.includes(o.index);
           const richtig = antwort ? antwort.richtige.includes(o.index) : false;
           const klasse = `mini-option${antwort ? (richtig ? " richtig" : istGewaehlt ? " falsch" : "") : ""}`;
@@ -97,6 +158,7 @@ function Durchlauf({
                     {richtig ? "✓" : "✗"}
                   </span>
                 )}
+                {nr < 9 && <kbd>{nr + 1}</kbd>}
                 <Markdown text={o.text} />
               </button>
               {antwort && (richtig || istGewaehlt) && (
@@ -130,6 +192,9 @@ function Durchlauf({
           </>
         )}
         <button onClick={() => void ende()}>Beenden</button>
+        <span className="mini-kuerzel gedaempft klein">
+          {!antwort && `1–${Math.min(frage.optionen.length, 9)} wählen · `}Enter weiter
+        </span>
       </div>
       {fehler && <p className="fehler">{fehler}</p>}
     </div>
