@@ -15,7 +15,7 @@ import {
   zettelApi,
 } from "./zettel.api";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import type { Plaetze } from "../design/steckplatz";
 import type { ZettelEintrag } from "../../../typen/ZettelEintrag";
 import type { ZettelStand } from "../../../typen/ZettelStand";
@@ -42,8 +42,8 @@ function useZettelFilter(eintraege: readonly ZettelEintrag[], resetSchluessel: s
   const suchTreffer = q
     ? eintraege.filter(
         (e) =>
-          normalisiere(e.text).includes(q) ||
-          normalisiere(e.hinweis ?? "").includes(q),
+          enthaelt(normalisiere(e.text), q) ||
+          enthaelt(normalisiere(e.hinweis ?? ""), q),
       )
     : eintraege;
   const zaehler: Record<ZettelFilterStatus, number> = {

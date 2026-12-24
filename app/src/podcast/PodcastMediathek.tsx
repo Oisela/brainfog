@@ -1,7 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import {
   podcastAudioPfad,
   podcastFolgeLaden,
@@ -40,9 +40,9 @@ const FORMAT_FILTER: readonly [FormatFilter, string][] = [
 
 function passtSuche(folge: PodcastFolge, query: string): boolean {
   if (!query) return true;
-  if (normalisiere(folge.titel).includes(query)) return true;
-  if (folge.quellen.some((q) => normalisiere(q).includes(query))) return true;
-  return folge.kapitel.some((k) => normalisiere(k.titel).includes(query));
+  if (enthaelt(normalisiere(folge.titel), query)) return true;
+  if (folge.quellen.some((q) => enthaelt(normalisiere(q), query))) return true;
+  return folge.kapitel.some((k) => enthaelt(normalisiere(k.titel), query));
 }
 
 function revokeBlobUrl(url: string | null): void {

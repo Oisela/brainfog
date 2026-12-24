@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import type { AppletZeile, FachZeile } from "../api";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Hilfe } from "../design/Hilfe";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { appletGruppen, appletThemen } from "./applets-darstellung";
 import { kapitelVon, themaNummer } from "./faecher-darstellung";
 import "./applets.css";
@@ -32,7 +32,7 @@ export function Applets({ fach, applets, onOeffne }: Props) {
   const woerter = normalisiere(suche).split(/\s+/).filter(Boolean);
   const gefunden = applets.filter((a) => {
     const text = normalisiere(`${a.titel} ${appletThemen(a)}`);
-    return woerter.every((w) => text.includes(w));
+    return woerter.every((w) => enthaelt(text, w));
   });
   const treffer = gefunden.filter((a) => passt(a, filter));
 

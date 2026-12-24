@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { leseKontext } from "./kontext";
 import {
@@ -87,7 +87,7 @@ function passtZurSuche(t: FeedbackThread, q: string): boolean {
       e.release_version && `v${e.release_version}`,
       ...(e.varianten ?? []).map((v) => v.titel),
     ]),
-  ].some((feld) => Boolean(feld && normalisiere(feld).includes(q)));
+  ].some((feld) => Boolean(feld && enthaelt(normalisiere(feld), q)));
 }
 
 function aktuellerAutoKontext() {

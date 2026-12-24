@@ -3,7 +3,7 @@ import { standWort } from "../ansichten/blatt-darstellung";
 import { datumText } from "../ansichten/faecher-darstellung";
 import { seitenText } from "../ansichten/leseplan-darstellung";
 import { artText } from "../ansichten/pruefungen-darstellung";
-import { normalisiere, rollenWort } from "../lernen/liste";
+import { enthaelt, normalisiere, rollenWort } from "../lernen/liste";
 import type { LektionKurz } from "../lernen/typen";
 
 /** The four fixed compartments of a topic, always in this order (entwuerfe/gesamt). */
@@ -185,9 +185,9 @@ export type RegalFilter = "alle" | RegalTyp;
 
 function passtDingText(d: Ding, query: string): boolean {
   return (
-    normalisiere(d.titel).includes(query) ||
-    (d.zusatz !== null && normalisiere(d.zusatz).includes(query)) ||
-    normalisiere(d.status.wort).includes(query)
+    enthaelt(normalisiere(d.titel), query) ||
+    (d.zusatz !== null && enthaelt(normalisiere(d.zusatz), query)) ||
+    enthaelt(normalisiere(d.status.wort), query)
   );
 }
 

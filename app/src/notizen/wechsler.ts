@@ -1,6 +1,7 @@
 import type { NotizZeile } from "../api";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { neuesteZuerst } from "./liste";
+import { stellenRang } from "./verweise";
 
 /**
  * A query word counts as found when at least this share of its trigrams occurs in one word of
@@ -57,7 +58,7 @@ function nahe(wort: string, titelWort: string): boolean {
 
 /** How well one query word is found among the title's words: 1 for a part of a word, else by trigrams or a slip. */
 function anteil(wort: string, titel: readonly string[]): number {
-  if (titel.some((w) => w.includes(wort))) return 1;
+  if (titel.some((w) => enthaelt(w, wort))) return 1;
   const gramme = trigramme(wort);
   let best = 0;
   for (const w of titel) {
@@ -74,16 +75,12 @@ function anteil(wort: string, titel: readonly string[]): number {
  * it occurs (3), every word is found despite a typo (4, then by how well).
  */
 export function rang(titel: string, suche: string): number | null {
-  const t = normalisiere(titel);
-  const s = normalisiere(suche.trim());
-  if (s === "") return 0;
-  const i = t.indexOf(s);
-  if (i === 0) return 0;
-  if (i > 0) return /[\s\-(/]/.test(t[i - 1]) ? 1 : 2;
+  const stelle = stellenRang(normalisiere(titel), normalisiere(suche.trim()));
+  if (stelle !== null) return stelle;
   const gesucht = woerter(suche);
   const da = woerter(titel);
   if (gesucht.length === 0) return null;
-  if (gesucht.every((w) => da.some((d) => d.includes(w)))) return 3;
+  if (gesucht.every((w) => da.some((d) => enthaelt(d, w)))) return 3;
   const anteile = gesucht.map((w) => anteil(w, da));
   if (anteile.some((a) => a < MIN_ANTEIL)) return null;
   return 5 - anteile.reduce((a, b) => a + b, 0) / anteile.length;

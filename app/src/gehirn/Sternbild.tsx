@@ -14,7 +14,7 @@ import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
 import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
 import type { KnotenVorschlag } from "../../../typen/KnotenVorschlag";
 import { tauriEingangApi } from "../eingang/api";
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { useVault } from "../vault";
 import {
@@ -199,8 +199,8 @@ function Himmel({
   const gefunden = useMemo(() => {
     const basis = modus === "verblasst" ? liste.map((v) => v.knoten) : knoten;
     if (!q) return basis;
-    const imTitel = (k: GehirnKnoten) => normalisiere(k.titel).includes(q);
-    const passt = (k: GehirnKnoten) => [...k.aliase, k.aussage, ortVon(k, daten)].some((t) => t && normalisiere(t).includes(q));
+    const imTitel = (k: GehirnKnoten) => enthaelt(normalisiere(k.titel), q);
+    const passt = (k: GehirnKnoten) => [...k.aliase, k.aussage, ortVon(k, daten)].some((t) => t && enthaelt(normalisiere(t), q));
     return [...basis.filter(imTitel), ...basis.filter((k) => !imTitel(k) && passt(k))];
   }, [modus, liste, knoten, q, daten]);
   const zahlen = useMemo(() => zaehleSterne(gefunden.map((k) => farben.get(k.id)!)), [gefunden, farben]);

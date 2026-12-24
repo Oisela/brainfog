@@ -1,4 +1,4 @@
-import { normalisiere } from "../lernen/liste";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import type { KartenZeile } from "../wiederholen/api";
 
 /** Value of the topic choice for all topics. */
@@ -34,7 +34,7 @@ export function filtere(zeilen: readonly KartenZeile[], suche: string, thema: st
   return zeilen.filter((z) => {
     if (thema !== ALLE_THEMEN && z.thema !== thema) return false;
     const text = normalisiere(`${z.frage} ${z.suchtext} ${z.thema_titel ?? ""}`);
-    return woerter.every((w) => text.includes(w));
+    return woerter.every((w) => enthaelt(text, w));
   });
 }
 
