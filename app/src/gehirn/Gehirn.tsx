@@ -132,14 +132,22 @@ export function Gehirn() {
     const zu = (e: PointerEvent) => {
       if (!filterWrap.current?.contains(e.target as Node)) setFilterOffen(false);
     };
-    const esc = (e: KeyboardEvent | globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") setFilterOffen(false);
+    const esc = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      // The tab "Was ist passiert" has no filter: an open one must not take the key unseen.
+      if (!filterWrap.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setFilterOffen(false);
+      // Hiding a focused field drops the focus to <body>, where onTaste would miss the next Esc.
+      filterWrap.current.querySelector("button")?.focus();
     };
     document.addEventListener("pointerdown", zu, true);
-    document.addEventListener("keydown", esc);
+    // Capture: React's handlers sit below document and would close the selection first.
+    document.addEventListener("keydown", esc, true);
     return () => {
       document.removeEventListener("pointerdown", zu, true);
-      document.removeEventListener("keydown", esc);
+      document.removeEventListener("keydown", esc, true);
     };
   }, [filterOffen]);
 
@@ -351,9 +359,11 @@ export function Gehirn() {
   }
 
   function onTaste(e: KeyboardEvent) {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (e.key === "Escape" && auswahl) {
       // Taken here, or the shell would also end the focus mode.
       e.preventDefault();
+      e.stopPropagation();
       schliesse();
     }
   }
