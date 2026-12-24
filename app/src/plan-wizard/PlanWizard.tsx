@@ -8,6 +8,7 @@ import type { Entscheidung, LernmittelZeile } from "../cortex/fachApi";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import { lies, schreib } from "../einstellungen/speicher";
+import { istImeKomposition } from "../layout/tastatur";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import type { PlanSeiteDaten, PostenAenderung } from "../tag/planApi";
@@ -80,7 +81,7 @@ const anzahl = (n: number, eins: string, mehr: string) => `${n} ${n === 1 ? eins
 
 /** Prevents Enter from submitting a form while an IME composition is active. */
 function ignoriereImeEnter(e: ReactKeyboardEvent) {
-  if (e.nativeEvent.isComposing && e.key === "Enter") e.preventDefault();
+  if (istImeKomposition(e) && e.key === "Enter") e.preventDefault();
 }
 
 /** Entries under their heading, in the order the headings first come up. */
@@ -1031,7 +1032,7 @@ export function PlanWizard({
       className={tutorOffen && modus ? "plan-wizard mit-tutor" : "plan-wizard"}
       data-testid="plan-wizard"
       schliessenBeiEsc={(e) => {
-        if (e.isComposing || laeuftRef.current) return false;
+        if (istImeKomposition(e) || laeuftRef.current) return false;
         if (filter && e.target instanceof HTMLInputElement && e.target.type === "search") {
           e.preventDefault();
           e.stopPropagation();

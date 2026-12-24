@@ -621,6 +621,60 @@ describe("Werkzeuge auf dem Brett", () => {
     expect(box.querySelector<HTMLButtonElement>('[aria-label="Verbindung"] [aria-label="Farbe"]')!.disabled).toBe(true);
   });
 
+  it("leaves Enter and Escape in the connection label to the IME while composing (isComposing or keyCode 229, #2900)", async () => {
+    const griff = box.querySelector('[data-verbindung="V2"] .brett-verbindung-griff')!;
+    await act(async () => void griff.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    const eingabe = box.querySelector<HTMLInputElement>('[aria-label="Beschriftung der Verbindung"]')!;
+    eingabe.value = "Entwurf";
+    const fenster = vi.fn();
+    window.addEventListener("keydown", fenster);
+    try {
+      for (const key of ["Enter", "Escape"]) {
+        for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+          fenster.mockClear();
+          const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...ime });
+          await act(async () => void eingabe.dispatchEvent(e));
+          expect(e.defaultPrevented).toBe(false);
+          expect(box.contains(eingabe)).toBe(true);
+          expect(eingabe.value).toBe("Entwurf");
+          // A 229 key never left the field: Escape must not end the shell's focus mode.
+          if ("keyCode" in ime) expect(fenster).not.toHaveBeenCalled();
+        }
+      }
+    } finally {
+      window.removeEventListener("keydown", fenster);
+    }
+    expect(aendern).not.toHaveBeenCalled();
+    await act(async () => void eingabe.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" })));
+    expect(aendern).toHaveBeenLastCalledWith({ art: "brett_aendere", wer: "ich", id: "V2", felder: { text: "Entwurf" } });
+  });
+
+  it("leaves Enter and Escape in a text draft to the IME while composing (isComposing or keyCode 229, #2900)", async () => {
+    await nimm("text");
+    await act(async () => void raum().dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 20 })));
+    const feld = box.querySelector<HTMLTextAreaElement>("textarea.brett-eigen")!;
+    feld.value = "Entwurf";
+    const fenster = vi.fn();
+    window.addEventListener("keydown", fenster);
+    try {
+      for (const key of ["Enter", "Escape"]) {
+        for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+          fenster.mockClear();
+          const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...ime });
+          await act(async () => void feld.dispatchEvent(e));
+          expect(e.defaultPrevented).toBe(false);
+          expect(box.contains(feld)).toBe(true);
+          if ("keyCode" in ime) expect(fenster).not.toHaveBeenCalled();
+        }
+      }
+    } finally {
+      window.removeEventListener("keydown", fenster);
+    }
+    expect(aendern).not.toHaveBeenCalled();
+    await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    expect(aendern).toHaveBeenLastCalledWith(expect.objectContaining({ art: "brett_lege", element: expect.objectContaining({ art: "text", text: "Entwurf" }) }));
+  });
+
   it("cancels editing and returns keyboard focus to the board", async () => {
     const griff = box.querySelector('[data-verbindung="V2"] .brett-verbindung-griff')!;
     await act(async () => void griff.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));

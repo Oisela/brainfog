@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
+import { istImeKomposition } from "../layout/tastatur";
 import { enthaelt as textEnthaelt, normalisiere } from "../lernen/liste";
 import { DateiBaum, type SuchDatei } from "../tutor/DateiBaum";
 import "./flaeche.css";
@@ -130,7 +131,7 @@ export function FlaechenMenue({ links, oben, inhalt, zu }: { links: number; oben
   const taste = (e: KeyboardEvent) => {
     // The board's own keys (arrows pan, Delete removes) stay out while the menu is open.
     e.stopPropagation();
-    if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+    if (e.key === "Escape" && !istImeKomposition(e)) {
       e.preventDefault();
       return zu();
     }
@@ -258,7 +259,7 @@ function Suche({ name, treffer, zu }: { name: string; treffer: () => Promise<Tre
         value={text}
         onChange={(e) => setText(e.currentTarget.value)}
         onKeyDown={(e) => {
-          if (e.key === "Escape" && text && !e.nativeEvent.isComposing) {
+          if (e.key === "Escape" && text && !istImeKomposition(e)) {
             e.preventDefault();
             e.stopPropagation();
             e.nativeEvent.stopPropagation();
