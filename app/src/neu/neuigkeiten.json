@@ -1,4 +1,47 @@
 {
+  "0.8.71": [
+    {
+      "id": "umlaut-suche-0871",
+      "titel": "Suche findet Umlaute & ß ohne Punkte",
+      "kurz": "„warme“ → „Wärme“, „grosse“ → „Größe“.",
+      "satz": "Die Suche in Feedback, Sternbild, Einstellungen, Notizbaum und Ablage (sowie Chronik, Dateien und Whiteboards) findet jetzt Umlaute und ß auch ohne Punkte oder mit „ss“, zum Beispiel „warme“ für „Wärme“ und „grosse“ für „Größe“.",
+      "ziel": "notizen",
+      "probier": "Suche im Notizbaum nach einem Begriff mit Umlaut ohne Punkte oder in den Einstellungen nach „grosse“ (Schriftgröße).",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "filterleiste-podcast-zettel-eingang-0871",
+      "titel": "Einheitliche Filterleiste in Podcast, Zettel & Eingang",
+      "kurz": "Gleiche Bedienung und Umlaut-Suche überall.",
+      "satz": "Die Podcast-Mediathek, die Zettel (Vorwissen/Fragen) und der Eingang nutzen jetzt dieselbe Filterleiste mit Live-Zählern, klarem Leer-Zustand und Umlaut- sowie ß-toleranter Suche.",
+      "ziel": "eingang",
+      "probier": "Öffne den Eingang oder die Podcasts und probiere Filter und Suche.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "plan-assistent-feedback-0871",
+      "titel": "Behoben: Plan-Assistent überlappt das Feedback-Symbol nicht mehr",
+      "satz": "Auf schmalen und mittelbreiten Fenstern lässt der Plan-Assistent seitlich Platz für das schwebende Feedback-Symbol; ist die rechte Tutor-Spalte eingeklappt, springt das Symbol zudem nicht mehr nach oben.",
+      "ziel": "heute",
+      "art": "bug"
+    },
+    {
+      "id": "fach-ansicht-abstand-800-0871",
+      "titel": "Behoben: Fach-Ansicht hält Abstand zum rechten Tutor-Griff",
+      "satz": "Bei 800 px Fensterbreite hält die Fach-Ansicht jetzt auch mit offener linker Leiste Abstand zum eingeklappten rechten Tutor-Griff, und der zweite Knopf in der Reiterzeile bricht nicht mehr allein in eine neue Zeile um.",
+      "ziel": "faecher",
+      "art": "bug"
+    },
+    {
+      "id": "buehne-hinweis-tutor-0871",
+      "titel": "Behoben: Bühnen-Hinweis weicht der offenen Tutor-Spalte aus",
+      "satz": "Bei offener rechter Tutor-Spalte rückt der Bühnen-Hinweis sauber nach links aus und hält Abstand zur linken Leiste, sodass Eingabefeld und Senden-Knopf frei bleiben.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.70": [
     {
       "id": "update-hinweis-fortschritt-0870",
