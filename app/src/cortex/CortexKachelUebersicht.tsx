@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
+import { normalisiere } from "../lernen/liste";
 import { kaestchenWort } from "./bloecke";
 import type { ThemenBlock } from "./fachApi";
 import "./cortex.css";
@@ -94,17 +95,17 @@ export function gruppiereKacheln(
   return [...map.entries()].map(([name, liste]) => ({ name, eintraege: liste }));
 }
 
-/** Filters entries case-insensitively by title or effective group name (including fallback). */
+/** Filters entries case-, umlaut- and ß-insensitively by title or effective group name (including fallback). */
 export function filtereKacheln(
   eintraege: readonly CortexKachelEintrag[],
   suche: string,
   fallback = "Ohne Gruppe",
 ): CortexKachelEintrag[] {
-  const nadel = suche.trim().toLocaleLowerCase();
+  const nadel = normalisiere(suche.trim());
   if (!nadel) return [...eintraege];
   return eintraege.filter((e) => {
     const gruppe = e.gruppe.trim() || fallback;
-    return e.titel.toLocaleLowerCase().includes(nadel) || gruppe.toLocaleLowerCase().includes(nadel);
+    return normalisiere(e.titel).includes(nadel) || normalisiere(gruppe).includes(nadel);
   });
 }
 

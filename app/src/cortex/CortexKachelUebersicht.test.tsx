@@ -104,6 +104,20 @@ describe("CortexKachelUebersicht pure helpers", () => {
     expect(filtereKacheln(BEISPIEL_EINTRAEGE, "nicht-vorhanden")).toEqual([]);
   });
 
+  it("filters tiles across umlauts (ä/ö/ü) and ß in titles and group names", () => {
+    const eintraege: CortexKachelEintrag[] = [
+      ...BEISPIEL_EINTRAEGE,
+      { id: "wb-4", titel: "Wärmeleitung & Größenordnung", art: "whiteboard", gruppe: "Strömungslehre" },
+      { id: "th-2", titel: "Maßtheorie", art: "thema", gruppe: "Lösungswege" },
+    ];
+    expect(filtereKacheln(eintraege, "ubungsblatter").map((e) => e.id)).toEqual(["wb-2"]);
+    expect(filtereKacheln(eintraege, "warmeleitung").map((e) => e.id)).toEqual(["wb-4"]);
+    expect(filtereKacheln(eintraege, "grossenordnung").map((e) => e.id)).toEqual(["wb-4"]);
+    expect(filtereKacheln(eintraege, "stromung").map((e) => e.id)).toEqual(["wb-4"]);
+    expect(filtereKacheln(eintraege, "masstheorie").map((e) => e.id)).toEqual(["th-2"]);
+    expect(filtereKacheln(eintraege, "losungswege").map((e) => e.id)).toEqual(["th-2"]);
+  });
+
   it("determines the newest formatted date across entries", () => {
     expect(letzterStand(BEISPIEL_EINTRAEGE)).toBe("18. 12. 2026");
     expect(letzterStand([{ id: "th-1", titel: "A", art: "thema", gruppe: "G" }])).toBeNull();

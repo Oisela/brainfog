@@ -254,4 +254,78 @@ describe("CortexUebersicht: Live-Suche & Status-Filter", () => {
     expect(parentEsc).toHaveBeenCalledTimes(1);
     expect(zeilenNamen()).toEqual(["E4", "Ana 2", "LA", "Quantenmechanik"]);
   });
+
+  it("matches subjects, topics, professors and folders across umlauts (ä/ö/ü) and ß", async () => {
+    const umlautFaecher: FachZeile[] = [
+      {
+        id: "F-THERMO",
+        titel: "Wärmelehre",
+        kurz: "Thermo",
+        datum: null,
+        tage_bis: null,
+        themen: [
+          {
+            id: "T-GROESSE",
+            titel: "Zustandsgrößen",
+            kapitel: 1,
+            kapitel_titel: "Strömungsmechanik",
+            nr: "1.1",
+            verteilung,
+            stufe: null,
+          },
+        ],
+        angaben: { prof: "Prof. Müller", hilfsmittel: null, termine: [], taschenrechner: null, form: null },
+        pausiert: false,
+      },
+    ];
+    const umlautOrdner: OrdnerCortex[] = [
+      {
+        id: "ordner:uebung",
+        vaultId: "v1",
+        ordner: "Übungsblätter",
+        dateien: [
+          {
+            kennung: "d-mass",
+            pfad: "Übungsblätter/Maßtheorie_Lösung.pdf",
+            art: "skript",
+            cortex: "Übungsblätter",
+            herkunft: null,
+            da: true,
+          },
+        ],
+      },
+    ];
+
+    await zeige(
+      <CortexUebersicht
+        faecher={umlautFaecher}
+        alle={umlautFaecher}
+        ordnerCortexe={umlautOrdner}
+        onOeffne={() => {}}
+        onGeaendert={() => {}}
+      />,
+    );
+    const suche = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-suche"]')!;
+
+    await tippe(suche, "warme");
+    expect(zeilenNamen()).toEqual(["Thermo"]);
+
+    await tippe(suche, "zustandsgrossen");
+    expect(zeilenNamen()).toEqual(["Thermo"]);
+
+    await tippe(suche, "stromung");
+    expect(zeilenNamen()).toEqual(["Thermo"]);
+
+    await tippe(suche, "muller");
+    expect(zeilenNamen()).toEqual(["Thermo"]);
+
+    await tippe(suche, "ubungsblatter");
+    expect(zeilenNamen()).toEqual(["Übungsblätter"]);
+
+    await tippe(suche, "masstheorie");
+    expect(zeilenNamen()).toEqual(["Übungsblätter"]);
+
+    await tippe(suche, "losung");
+    expect(zeilenNamen()).toEqual(["Übungsblätter"]);
+  });
 });
