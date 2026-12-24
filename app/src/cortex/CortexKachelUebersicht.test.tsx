@@ -533,6 +533,34 @@ describe("CortexKachelUebersicht component", () => {
     }
   });
 
+  it("keeps Escape from native window listeners while clearing the search, and leaves it to a running IME (Karte 2885)", async () => {
+    const { wurzel, weg } = await zeige(<CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={() => {}} />);
+    const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-kachel-filter"]')!;
+    const esc = async (isComposing = false) => {
+      const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing });
+      await act(async () => void feld.dispatchEvent(e));
+      return e;
+    };
+    const fenster = vi.fn();
+    window.addEventListener("keydown", fenster);
+    try {
+      await tippe(feld, "interferenz");
+      expect((await esc(true)).defaultPrevented).toBe(false);
+      expect(feld.value).toBe("interferenz");
+      fenster.mockClear();
+
+      expect((await esc()).defaultPrevented).toBe(true);
+      expect(feld.value).toBe("");
+      expect(fenster).not.toHaveBeenCalled();
+
+      expect((await esc()).defaultPrevented).toBe(false);
+      expect(fenster).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", fenster);
+      await weg();
+    }
+  });
+
   it("shows calm empty state when the cortex has no entries yet", async () => {
     const { wurzel, weg } = await zeige(<CortexKachelUebersicht eintraege={[]} onAuswahl={() => {}} />);
     expect(wurzel.querySelector('[data-testid="cortex-kachel-leer"]')!.textContent).toContain("Noch keine Whiteboards");

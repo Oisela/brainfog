@@ -308,9 +308,12 @@ export function CortexKachelUebersicht({
   };
 
   const onSucheTaste = (e: KeyboardEvent<HTMLInputElement>) => {
+    // During an IME composition Escape belongs to the input method.
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape" && suche.length > 0) {
       e.preventDefault();
       e.stopPropagation();
+      e.nativeEvent.stopPropagation();
       setSuche("");
       setSucheAktiv("");
     }

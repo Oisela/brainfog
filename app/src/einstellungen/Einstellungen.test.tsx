@@ -641,6 +641,38 @@ describe("Einstellungen als Seiten", () => {
     }
   });
 
+  it("keeps Escape from native window listeners while clearing the search, and leaves it to a running IME (Karte 2885)", async () => {
+    await zeige();
+    const suche = ziel.querySelector("#esuche") as HTMLInputElement;
+    const setze = (wert: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(suche, wert);
+        suche.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
+      });
+    const esc = async (isComposing = false) => {
+      const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing });
+      await act(async () => void suche.dispatchEvent(e));
+      return e;
+    };
+    const fenster = vi.fn();
+    window.addEventListener("keydown", fenster);
+    try {
+      await setze("Vault");
+      expect((await esc(true)).defaultPrevented).toBe(false);
+      expect(suche.value).toBe("Vault");
+      fenster.mockClear();
+
+      expect((await esc()).defaultPrevented).toBe(true);
+      expect(suche.value).toBe("");
+      expect(fenster).not.toHaveBeenCalled();
+
+      expect((await esc()).defaultPrevented).toBe(false);
+      expect(fenster).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", fenster);
+    }
+  });
+
   it("shows empty state with query hint and 'Suche leeren' button that restores focus (Karte 2806)", async () => {
     await zeige();
     const suche = ziel.querySelector("#esuche") as HTMLInputElement;
