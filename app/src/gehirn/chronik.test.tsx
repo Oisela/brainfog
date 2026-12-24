@@ -183,6 +183,51 @@ describe("Chronik live search and filter pills", () => {
     expect(zeilen()[0].textContent).toContain("Reziprokes Gitter berechnen");
   });
 
+  it.each([
+    ["title, typed without umlaut", "dampfung", "Dämpfung"],
+    ["title, typed with umlaut", "DÄMPFUNG", "Dämpfung"],
+    ["title, typed decomposed", "Dämpfung".normalize("NFD"), "Dämpfung"],
+    ["title stored decomposed", "warme", "Wärme".normalize("NFD")],
+    ["title, ß typed as ss", "masse", "Maße"],
+    ["title, typed with ß", "maße", "Maße"],
+    ["sentence", "prufung abgegeben", "Klausur"],
+    ["type", "brucke", "Oszillator"],
+    ["wer", "jorg", "Oszillator"],
+    ["aktion", "geandert", "Oszillator"],
+    ["ziel", "festkorper", "Gitter"],
+    ["day heading", "20. 12.", "Oszillator"],
+  ])("ignores umlauts and ß in the %s", async (_wo, wert, titel) => {
+    daten.chronik = [
+      eintrag({ titel: "" }),
+      eintrag({ titel: "Dämpfung" }),
+      eintrag({ titel: "Wärme".normalize("NFD") }),
+      eintrag({ titel: "Maße" }),
+      eintrag({ titel: "Klausur", art: "probe", aktion: "abgegeben" }),
+      eintrag({ titel: "Gitter", art: "aufgabe", ziel: { art: "fach", fach: "E4", thema: "Festkörper", probe: false } }),
+      eintrag({
+        t: "2026-12-20T09:00:00+01:00",
+        titel: "Oszillator",
+        art: "bruecke",
+        aktion: "geändert",
+        wer: "Jörg",
+      }),
+    ];
+    await renderChronik();
+    await act(async () => {
+      setzeWert(host.querySelector<HTMLInputElement>('[data-testid="chronik-suche"]')!, wert);
+    });
+    expect(zeilen()).toHaveLength(1);
+    expect(zeilen()[0].textContent).toContain(titel);
+  });
+
+  it("shows everything for a search of blanks only", async () => {
+    await renderChronik();
+    await act(async () => {
+      setzeWert(host.querySelector<HTMLInputElement>('[data-testid="chronik-suche"]')!, "   ");
+    });
+    expect(zeilen()).toHaveLength(4);
+  });
+
   it("combines filter pill and live search and shows empty state with reset", async () => {
     await renderChronik();
     const suche = host.querySelector<HTMLInputElement>('[data-testid="chronik-suche"]')!;

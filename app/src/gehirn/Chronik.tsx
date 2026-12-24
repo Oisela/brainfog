@@ -5,6 +5,7 @@ import type { ChronikZiel } from "../../../typen/ChronikZiel";
 import { gehirnChronik } from "../api";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { ansichtCache } from "../layout/ansichtCache";
+import { normalisiere } from "../lernen/liste";
 import { VaultContext } from "../vault";
 import { chronikSatz, nachTagen, tagTitel, tagVonZeit, uhrzeit } from "./chronik-text";
 
@@ -42,16 +43,16 @@ function zielText(z: ChronikZiel): string {
 }
 
 function passtZurSuche(e: ChronikEintrag, q: string, jetzt: Date): boolean {
-  return (
-    e.titel.toLowerCase().includes(q) ||
-    chronikSatz(e).toLowerCase().includes(q) ||
-    artLabel(e.art).toLowerCase().includes(q) ||
-    e.art.toLowerCase().includes(q) ||
-    (e.wer?.toLowerCase().includes(q) ?? false) ||
-    (e.aktion?.toLowerCase().includes(q) ?? false) ||
-    zielText(e.ziel).toLowerCase().includes(q) ||
-    tagTitel(tagVonZeit(e.t), jetzt).toLowerCase().includes(q)
-  );
+  return [
+    e.titel,
+    chronikSatz(e),
+    artLabel(e.art),
+    e.art,
+    e.wer ?? "",
+    e.aktion ?? "",
+    zielText(e.ziel),
+    tagTitel(tagVonZeit(e.t), jetzt),
+  ].some((feld) => normalisiere(feld).includes(q));
 }
 
 function Zeile({ e, onZiel }: { e: ChronikEintrag; onZiel: (z: ChronikZiel) => void }) {
@@ -117,7 +118,7 @@ export function Chronik({ onZiel, jetzt = new Date() }: { onZiel: (z: ChronikZie
   }, [cacheKey]);
 
   const eintraege = liste ?? [];
-  const q = suche.trim().toLowerCase();
+  const q = normalisiere(suche.trim());
   const suchTreffer = useMemo(
     () => (q ? eintraege.filter((e) => passtZurSuche(e, q, jetzt)) : eintraege),
     [eintraege, q, jetzt],
