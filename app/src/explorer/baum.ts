@@ -1,4 +1,5 @@
 import type { Datei } from "../../../typen/Datei";
+import { normalisiere } from "../lernen/liste";
 import { appOrdnerArt } from "./ArtZeichen";
 import { istBildEndung } from "./BildDatei";
 import { endung } from "./DokumentDatei";
@@ -32,11 +33,11 @@ export function zaehleDateiTypen(dateien: readonly Pick<Datei, "pfad">[]): Recor
   return z;
 }
 
-/** Matches a file against the active type filter and lowercased basename search query. */
+/** Matches a file against the active type filter and the basename search (case, accents and ß do not matter). */
 export function passtZuExplorerFilter(datei: Pick<Datei, "pfad">, typ: DateiTypFilter, suche: string): boolean {
   if (typ !== "alle" && dateiTypFilterVon(datei.pfad) !== typ) return false;
   if (!suche) return true;
-  return datei.pfad.slice(datei.pfad.lastIndexOf("/") + 1).toLowerCase().includes(suche);
+  return normalisiere(datei.pfad.slice(datei.pfad.lastIndexOf("/") + 1)).includes(normalisiere(suche));
 }
 
 /** One row of the tree: a folder (with `kinder`) or a file (with `datei`). */

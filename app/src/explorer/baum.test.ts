@@ -80,4 +80,26 @@ describe("explorer file type filter helpers", () => {
     expect(passtZuExplorerFilter(md, "notiz", "blatt")).toBe(true);
     expect(passtZuExplorerFilter(md, "pdf", "blatt")).toBe(false);
   });
+
+  it("finds umlauts and ß without typing them, in both directions", () => {
+    const findet = (name: string, suche: string) => passtZuExplorerFilter(datei(`T3/${name}`), "alle", suche);
+    expect(findet("Übung.md", "ubung")).toBe(true);
+    expect(findet("Prüfung.pdf", "prufung")).toBe(true);
+    expect(findet("Wärme.md", "warme")).toBe(true);
+    expect(findet("Größe.tex", "grosse")).toBe(true);
+    expect(findet("Größe.tex", "größe")).toBe(true);
+    expect(findet("Ubung.md", "übung")).toBe(true);
+    expect(findet("Übung.md", "prufung")).toBe(false);
+  });
+
+  it("finds decomposed file names (macOS) with composed input and the other way round", () => {
+    const nfc = "Übung.md".normalize("NFC");
+    const nfd = nfc.normalize("NFD");
+    expect(passtZuExplorerFilter(datei(nfd), "alle", "übung".normalize("NFC"))).toBe(true);
+    expect(passtZuExplorerFilter(datei(nfc), "alle", "übung".normalize("NFD"))).toBe(true);
+  });
+
+  it("still ignores the folder name", () => {
+    expect(passtZuExplorerFilter(datei("Übungen/Blatt.pdf"), "alle", "ubung")).toBe(false);
+  });
 });
