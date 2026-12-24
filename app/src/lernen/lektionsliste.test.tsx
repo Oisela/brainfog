@@ -148,6 +148,35 @@ describe("Lektionsliste", () => {
     v.weg();
   });
 
+  it("clears search on Escape and stops native window keydown listener only while non-empty", async () => {
+    const v = await zeige(<Lektionsliste {...leer} />);
+    const suche = v.wurzel.querySelector<HTMLInputElement>('[data-testid="lektion-suche"]')!;
+    const windowEsc = vi.fn();
+    window.addEventListener("keydown", windowEsc);
+    try {
+      await tippe(suche, "miller");
+      await act(async () => {
+        suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }));
+      });
+      expect(suche.value).toBe("miller");
+
+      windowEsc.mockClear();
+      await act(async () => {
+        suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(suche.value).toBe("");
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      await act(async () => {
+        suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(windowEsc).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", windowEsc);
+      v.weg();
+    }
+  });
+
   it("hides what is done with \"Nur offen\", shows only old tasks on demand, and remembers the choice", async () => {
     const fertig = (l: LektionKurz): LektionKurz => ({ ...l, abgeschlossen: true });
     const liste = [

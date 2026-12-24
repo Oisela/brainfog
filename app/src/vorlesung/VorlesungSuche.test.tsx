@@ -318,4 +318,56 @@ describe("VorlesungSuche Komponente", () => {
     await act(async () => tippe(feld, "Optik"));
     expect(onChange).toHaveBeenCalledWith("Optik");
   });
+
+  it("stops native window keydown listener on Escape when non-empty and respects IME composition", async () => {
+    const onLeeren = vi.fn();
+    const windowEsc = vi.fn();
+    window.addEventListener("keydown", windowEsc);
+    try {
+      await act(async () =>
+        root.render(
+          <VorlesungSuche
+            wert="linse"
+            gesamt={2}
+            aktiv={0}
+            onChange={vi.fn()}
+            onSprung={vi.fn()}
+            onLeeren={onLeeren}
+          />,
+        ),
+      );
+      const feld = el.querySelector<HTMLInputElement>('input[type="search"]')!;
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }));
+      });
+      expect(onLeeren).not.toHaveBeenCalled();
+
+      windowEsc.mockClear();
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(onLeeren).toHaveBeenCalledTimes(1);
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      await act(async () =>
+        root.render(
+          <VorlesungSuche
+            wert=""
+            gesamt={0}
+            aktiv={0}
+            onChange={vi.fn()}
+            onSprung={vi.fn()}
+            onLeeren={onLeeren}
+          />,
+        ),
+      );
+      const feldLeer = el.querySelector<HTMLInputElement>('input[type="search"]')!;
+      await act(async () => {
+        feldLeer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(windowEsc).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", windowEsc);
+    }
+  });
 });
