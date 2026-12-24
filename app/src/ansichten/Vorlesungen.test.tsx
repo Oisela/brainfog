@@ -435,6 +435,11 @@ describe("Vorlesungen: Suche und Filter der Liste", () => {
   it("searches the title, umlauts and word order aside, and the counts follow", async () => {
     await zeichne(LISTE);
     expect(pillen().map((b) => b.textContent)).toEqual(["Alle3", "Offene Marker1", "Mit Text2"]);
+    expect(pillen().map((b) => b.getAttribute("data-testid"))).toEqual([
+      "vorlesungen-filter-alle",
+      "vorlesungen-filter-marker",
+      "vorlesungen-filter-text",
+    ]);
     await suche("LINSEN dunne");
     expect(titel()).toEqual(["VO 03"]);
     await suche("linsen");

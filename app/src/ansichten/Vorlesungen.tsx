@@ -55,9 +55,9 @@ const kontext = (fach: string) => ({
 const echterSpieler: SpielerBauer = (url) => new Audio(url);
 
 const FILTER = {
-  Alle: () => true,
-  "Offene Marker": (z: VorlesungZeile) => z.marker_offen > 0,
-  "Mit Text": (z: VorlesungZeile) => z.text,
+  alle: { label: "Alle", passt: () => true },
+  marker: { label: "Offene Marker", passt: (z: VorlesungZeile) => z.marker_offen > 0 },
+  text: { label: "Mit Text", passt: (z: VorlesungZeile) => z.text },
 };
 type Filter = keyof typeof FILTER;
 
@@ -77,7 +77,7 @@ export function Vorlesungen({
   const [offen, setOffen] = useState<string | null>(null);
   // Kept here, not in the bar: they outlive a visit to one lecture.
   const [suche, setSuche] = useState("");
-  const [filter, setFilter] = useState<Filter>("Alle");
+  const [filter, setFilter] = useState<Filter>("alle");
   const sucheRef = useRef<HTMLInputElement>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const laden = useCallback(() => {
@@ -110,10 +110,10 @@ export function Vorlesungen({
     const titel = normalisiere(z.titel);
     return woerter.every((w) => titel.includes(w));
   });
-  const treffer = gefunden.filter(FILTER[filter]);
+  const treffer = gefunden.filter(FILTER[filter].passt);
 
   function setzeZurueck() {
-    setFilter("Alle");
+    setFilter("alle");
     setSuche("");
     // The button that was clicked disappears.
     sucheRef.current?.focus();
@@ -134,8 +134,8 @@ export function Vorlesungen({
           name="vorlesungen"
           optionen={(Object.keys(FILTER) as Filter[]).map((f) => ({
             wert: f,
-            label: f,
-            anzahl: gefunden.filter(FILTER[f]).length,
+            label: FILTER[f].label,
+            anzahl: gefunden.filter(FILTER[f].passt).length,
           }))}
           wahl={filter}
           onWahl={setFilter}
@@ -152,7 +152,7 @@ export function Vorlesungen({
           name="vorlesungen"
           was="Vorlesungen"
           suche={suche}
-          filter={filter === "Alle" ? undefined : filter}
+          filter={filter === "alle" ? undefined : FILTER[filter].label}
           onZuruecksetzen={setzeZurueck}
         />
       )}
