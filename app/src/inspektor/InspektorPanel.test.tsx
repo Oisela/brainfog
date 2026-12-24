@@ -205,7 +205,7 @@ describe("InspektorPanel", () => {
     });
     expect(aufrufe.some((a) => a.cmd === "inspektor_trace_leeren")).toBe(true);
     expect(ziel.textContent).toContain("Noch keine Trace-Einträge");
-    expect(ziel.querySelector('[data-testid="inspektor-trace-filter"]')).toBeNull();
+    expect(ziel.querySelector('[data-testid="inspektor-filter"]')).toBeNull();
   });
 
   it("filtert Live-Trace per Suche über Ereignis, Fehlercode und Status und kombiniert mit Filter-Pills", async () => {
@@ -232,14 +232,15 @@ describe("InspektorPanel", () => {
     await act(async () => {
       ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-llm"]')!.click();
     });
-    const leer = ziel.querySelector('[data-testid="inspektor-leer"]');
-    expect(leer?.textContent).toContain("Keine Einträge für „HEUTE“ in LLM.");
+    const leer = ziel.querySelector('[data-testid="inspektor-filter-leer"]');
+    expect(leer?.textContent).toContain("Keine Einträge für „HEUTE“ unter „LLM“.");
 
-    // Reset clears both search and category filter
+    // Reset clears both search and category filter and returns focus to search input
     await act(async () => {
       ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-reset"]')!.click();
     });
     expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
     expect(ziel.querySelector('[data-testid="inspektor-filter-alle"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(ziel.textContent).toContain("heute_laden");
     expect(ziel.textContent).toContain("tutor_frage");
@@ -283,10 +284,13 @@ describe("InspektorPanel", () => {
 
   it("leert die Suche per ×-Knopf mit Fokus-Rückgabe und per Esc mit stopPropagation", async () => {
     const parentKeyDown = vi.fn();
-    document.body.addEventListener("keydown", parentKeyDown);
 
     await act(async () => {
-      root.render(<InspektorPanel />);
+      root.render(
+        <div onKeyDown={parentKeyDown}>
+          <InspektorPanel />
+        </div>,
+      );
       await spuelen();
     });
     const suche = ziel.querySelector<HTMLInputElement>('[data-testid="inspektor-suche"]')!;
@@ -322,8 +326,6 @@ describe("InspektorPanel", () => {
       suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     expect(parentKeyDown).toHaveBeenCalledTimes(1);
-
-    document.body.removeEventListener("keydown", parentKeyDown);
   });
 
   it("zeigt Leer-Zustand bei Filter ohne Treffer und blendet Filterleiste bei leerem Trace aus", async () => {
@@ -337,13 +339,13 @@ describe("InspektorPanel", () => {
       ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-db"]')!.click();
       ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-fehler"]')!.click();
     });
-    expect(ziel.querySelector('[data-testid="inspektor-leer"]')?.textContent).toContain(
-      "Keine Einträge für „DB (Nur Fehler)“.",
+    expect(ziel.querySelector('[data-testid="inspektor-filter-leer"]')?.textContent).toContain(
+      "Keine Einträge unter „DB (Nur Fehler)“.",
     );
     await act(async () => {
       ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-reset"]')!.click();
     });
-    expect(ziel.querySelector('[data-testid="inspektor-leer"]')).toBeNull();
+    expect(ziel.querySelector('[data-testid="inspektor-filter-leer"]')).toBeNull();
     expect(ziel.textContent).toContain("heute_laden");
 
     // Completely empty trace snapshot -> no filter bar rendered
@@ -356,7 +358,7 @@ describe("InspektorPanel", () => {
       aktualisieren.click();
       await spuelen();
     });
-    expect(ziel.querySelector('[data-testid="inspektor-trace-filter"]')).toBeNull();
+    expect(ziel.querySelector('[data-testid="inspektor-filter"]')).toBeNull();
     expect(ziel.textContent).toContain("Noch keine Trace-Einträge.");
   });
 

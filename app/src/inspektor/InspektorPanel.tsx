@@ -13,6 +13,7 @@ import {
   type TraceSnapshot,
   type TraceStatus,
 } from "./api";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import "./inspektor.css";
 
@@ -82,8 +83,7 @@ function TraceTab() {
 
   const alleEintraege = stand.art === "da" ? stand.wert.eintraege : [];
   const hatEintraege = alleEintraege.length > 0;
-  const sucheTrim = suche.trim();
-  const q = normalisiere(sucheTrim);
+  const q = normalisiere(suche.trim());
   const suchTreffer = q ? alleEintraege.filter((e) => passtZurTraceSuche(e, q)) : alleEintraege;
   const basisFuerKategorie = nurFehler ? suchTreffer.filter((e) => e.status === "fehler") : suchTreffer;
   const kategorieZaehler: Record<"alle" | TraceKategorie, number> = {
@@ -106,12 +106,7 @@ function TraceTab() {
         ? kategorieLabel(filter)
         : nurFehler
           ? "Nur Fehler"
-          : null;
-  const leerMeldung = sucheTrim
-    ? filterText
-      ? `Keine Einträge für „${sucheTrim}“ in ${filterText}.`
-      : `Keine Einträge für „${sucheTrim}“.`
-    : `Keine Einträge für „${filterText ?? ""}“.`;
+          : undefined;
 
   return (
     <div>
@@ -153,21 +148,22 @@ function TraceTab() {
           <p className="inspektor-hinweis">Noch keine Trace-Einträge.</p>
         ) : (
           <>
-            <div className="inspektor-filter" data-testid="inspektor-trace-filter">
-              <div className="auswahl inspektor-filter-wahl" role="group" aria-label="Trace nach Kategorie filtern">
-                {KATEGORIEN.map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    aria-pressed={filter === k}
-                    data-testid={`inspektor-filter-${k}`}
-                    onClick={() => setFilter(k)}
-                  >
-                    <span>{k === "alle" ? "Alle" : kategorieLabel(k)}</span>
-                    <span className="inspektor-filter-zahl">{kategorieZaehler[k]}</span>
-                  </button>
-                ))}
-              </div>
+            <FilterLeiste
+              name="inspektor"
+              optionen={KATEGORIEN.map((k) => ({
+                wert: k,
+                label: k === "alle" ? "Alle" : kategorieLabel(k),
+                anzahl: kategorieZaehler[k],
+              }))}
+              wahl={filter}
+              onWahl={setFilter}
+              wahlLabel="Trace nach Kategorie filtern"
+              suche={suche}
+              onSuche={setSuche}
+              sucheLabel="Live-Trace durchsuchen"
+              platzhalter="Trace durchsuchen …"
+              sucheRef={sucheRef}
+            >
               <button
                 type="button"
                 className="inspektor-fehler-filter"
@@ -178,57 +174,21 @@ function TraceTab() {
                 <span>Nur Fehler</span>
                 <span className="inspektor-filter-zahl">{fehlerAnzahl}</span>
               </button>
-              <div className="inspektor-suche-feld">
-                <input
-                  ref={sucheRef}
-                  type="search"
-                  className="inspektor-suche"
-                  data-testid="inspektor-suche"
-                  aria-label="Live-Trace durchsuchen"
-                  placeholder="Trace durchsuchen …"
-                  value={suche}
-                  onChange={(ev) => setSuche(ev.target.value)}
-                  onKeyDown={(ev) => {
-                    if (ev.key === "Escape" && suche) {
-                      ev.preventDefault();
-                      ev.stopPropagation();
-                      ev.nativeEvent.stopPropagation();
-                      setSuche("");
-                    }
-                  }}
-                />
-                {suche && (
-                  <button
-                    type="button"
-                    className="inspektor-suche-leeren"
-                    data-testid="inspektor-suche-leeren"
-                    aria-label="Suche leeren"
-                    onClick={() => {
-                      setSuche("");
-                      sucheRef.current?.focus();
-                    }}
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            </div>
+            </FilterLeiste>
 
             {gefiltert.length === 0 ? (
-              <div className="inspektor-leer" data-testid="inspektor-leer" role="status">
-                <p>{leerMeldung}</p>
-                <button
-                  type="button"
-                  data-testid="inspektor-filter-reset"
-                  onClick={() => {
-                    setFilter("alle");
-                    setNurFehler(false);
-                    setSuche("");
-                  }}
-                >
-                  Filter zurücksetzen
-                </button>
-              </div>
+              <FilterLeerZustand
+                name="inspektor"
+                was="Einträge"
+                suche={suche}
+                filter={filterText}
+                onZuruecksetzen={() => {
+                  setFilter("alle");
+                  setNurFehler(false);
+                  setSuche("");
+                  sucheRef.current?.focus();
+                }}
+              />
             ) : (
               <div className="inspektor-scroll">
                 <table className="inspektor-tabelle">
