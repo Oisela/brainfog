@@ -307,13 +307,25 @@ describe("UpdateKnopf: versions, progress and Später", () => {
     expect(gruppe().hasAttribute("data-spaeter")).toBe(false);
   });
 
+  it("keeps the reason of a failed link in the tooltip, a narrow header hides the text", async () => {
+    vi.mocked(check).mockResolvedValueOnce(null);
+    vi.mocked(linkOeffnen).mockRejectedValueOnce(new Error("kein Browser"));
+    const b = await zeige();
+    await klick(b);
+    expect(b.title).toBe("Link ging nicht auf: kein Browser");
+  });
+
   // Both broke in the first attempt: buttons squeezed to a sliver, focus ring clipped.
   it("lets the comparison give way, never the buttons, and clips no focus ring", () => {
     const css = readFileSync("src/update/update.css", "utf8");
     const regel = (selektor: string) => css.split(`\n${selektor} {`)[1]?.split("}")[0] ?? "";
     expect(regel(".update-gruppe > button")).toContain("flex: none");
     expect(css).toMatch(/:is\(\.kopf-orte, \.kopf-rechts\) \{\s*flex: none/);
-    expect(css).toMatch(/@media \(max-width: 1279px\) \{\s*\.kopf-mitte:has\(> :not\(:empty\)\) ~ \.kopf-rechts \.update-vergleich,[^}]*display: none/);
+    expect(css).toMatch(/@media \(max-width: 1599px\) \{\s*\.kopf-mitte:has\(> :not\(:empty\)\) ~ \.kopf-rechts \.update-vergleich \{\s*display: none/);
+    // The ring stays inside the window, the marks keep a click target of 24 px (D18) and an ellipsis (D9).
+    expect(regel(".kopf-update button:focus-visible")).toContain("outline-offset: -3px");
+    expect(css).toMatch(/\.kopf-marke-platz \{\s*min-width: 24px/);
+    expect(css).toMatch(/\.kopf-marke \{[^}]*text-overflow: ellipsis/);
     expect(regel(".update-gruppe")).not.toContain("overflow");
     expect(css).not.toMatch(/\.kopf-update \{[^}]*overflow/);
     // Only the header can put it away; Einstellungen and Bau always offer the update.

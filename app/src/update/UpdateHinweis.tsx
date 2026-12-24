@@ -196,15 +196,17 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
   };
 
   const titel =
-    neustart !== null
-      ? "Die neue Version ist installiert; es fehlt nur der Neustart"
-      : signaturFehler
-        ? `Signaturprüfung fehlgeschlagen – kein unsignierter Download: ${ladeFehler}`
-        : ladeFehler !== null
-          ? `Update ließ sich nicht installieren: ${ladeFehler}`
-          : fehler !== null
-            ? `Sicherung unvollständig: ${fehler}`
-            : "Sichert zuerst den Vault, dann lädt und installiert es das Update und startet die App neu";
+    linkFehler !== null
+      ? `Link ging nicht auf: ${linkFehler}`
+      : neustart !== null
+        ? "Die neue Version ist installiert; es fehlt nur der Neustart"
+        : signaturFehler
+          ? `Signaturprüfung fehlgeschlagen – kein unsignierter Download: ${ladeFehler}`
+          : ladeFehler !== null
+            ? `Update ließ sich nicht installieren: ${ladeFehler}`
+            : fehler !== null
+              ? `Sicherung unvollständig: ${fehler}`
+              : "Sichert zuerst den Vault, dann lädt und installiert es das Update und startet die App neu";
   const vergleich = aktuell === null ? null : `v${aktuell} → v${update.version}`;
   // The second part falls away in a narrow header (update.css); the first alone says the state.
   const [kurz, rest = ""] =
