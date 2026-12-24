@@ -201,6 +201,28 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     expect(lektionFenster.zustand()).toBeNull();
   });
 
+  it("filters exercise sheets ignoring umlauts, ß and ae/oe/ue digraphs", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D1", pfad: "Wärmelehre/Übungsblatt 1.pdf", gewaehlt: false },
+        { datei: "D2", pfad: "Optik/Größenordnung.pdf", gewaehlt: false },
+      ],
+    });
+    await act(async () => root.render(<UebungFenster wo={{ cortex: "T3", uebung: true }} />));
+    const namen = () => [...document.querySelectorAll(".lektion-quelle span")].map((s) => s.textContent);
+    const suche = document.querySelector<HTMLInputElement>('input[aria-label="Blatt suchen"]')!;
+
+    await tippe(suche, "warme");
+    expect(namen()).toEqual(["Übungsblatt 1"]);
+    await tippe(suche, "uebung");
+    expect(namen()).toEqual(["Übungsblatt 1"]);
+    await tippe(suche, "groesse");
+    expect(namen()).toEqual(["Größenordnung"]);
+    await tippe(suche, "grosse");
+    expect(namen()).toEqual(["Größenordnung"]);
+  });
+
   it("opens the exercise whiteboard with meta when starting an exercise without theory first (UE1806)", async () => {
     befehle.tutor_lektion_start = () => ({ cortex: "Optik", quellen: [{ datei: "D9", pfad: "Optik/Blatt 9.pdf", gewaehlt: true }] });
     befehle.tutor_uebung_vorbereiten = () => ({

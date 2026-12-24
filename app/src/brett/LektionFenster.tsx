@@ -29,6 +29,7 @@ import { SymbolBild } from "../design/SymbolBild";
 import { Haken } from "../design/Tinte";
 import { hashFuer } from "../einstellungen/seiten";
 import { useNavigation } from "../layout/navigation";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { explorerApi } from "../explorer/api";
 import type { FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -639,11 +640,11 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
     };
   }, [wo.datei, wo.cortex]);
 
-  const anfrage = suche.trim().toLowerCase();
+  const anfrage = normalisiere(suche.trim());
   const sichtbar = useMemo(
     () =>
       (liste ?? []).filter(
-        (q) => !anfrage || dateiname(q.pfad).toLowerCase().includes(anfrage),
+        (q) => !anfrage || enthaelt(normalisiere(dateiname(q.pfad)), anfrage),
       ),
     [liste, anfrage],
   );
