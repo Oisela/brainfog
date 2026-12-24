@@ -36,10 +36,11 @@ async function zeige(antwort: () => Promise<NachuebungTeil[]>, onStart = vi.fn()
   });
   const host = document.createElement("div");
   document.body.append(host);
-  await act(async () => {
-    createRoot(host).render(<Nachuebung probe="PR1" korrektur="" onStart={onStart} />);
-  });
-  return { host, onStart };
+  const root = createRoot(host);
+  const neu = (probe: string, korrektur: string) =>
+    act(async () => root.render(<Nachuebung probe={probe} korrektur={korrektur} onStart={onStart} />));
+  await neu("PR1", "");
+  return { host, onStart, neu };
 }
 
 afterEach(() => {
@@ -86,5 +87,88 @@ describe("Fehler nachüben", () => {
     expect((await zeige(async () => [])).host.textContent).toBe("");
     document.body.innerHTML = "";
     expect((await zeige(async () => Promise.reject("zurückgehalten"))).host.textContent).toBe("");
+  });
+
+  const knopf = (host: HTMLElement, text: string) =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent!.startsWith(text))!;
+  const klick = (host: HTMLElement, text: string) => act(async () => knopf(host, text).click());
+  const nummern = (host: HTMLElement) =>
+    [...host.querySelectorAll("[data-testid=nachuebung] li")].map((l) => /Teilaufgabe (\S+)/.exec(l.textContent!)![1]);
+  const gedrueckt = (host: HTMLElement) =>
+    [...host.querySelectorAll("[aria-pressed=true]")].map((b) => b.textContent);
+
+  it("filters by open and done in the order of the core, with counts and progress", async () => {
+    const { host } = await zeige(async () => [
+      teil("4", 8, { nachuebt: "korrigiert" }),
+      teil("1", 6, { nachuebt: "allein" }),
+      teil("3", 4, { nachuebt: "nachfrage" }),
+      teil("2", 2),
+    ]);
+    expect([...host.querySelectorAll("[role=group] button")].map((b) => b.textContent)).toEqual([
+      "Alle 4",
+      "Offen 3",
+      "Geschafft 1",
+    ]);
+    expect(host.querySelector("[data-testid=nachuebung-fortschritt]")!.textContent).toBe("1 von 4 allein geschafft");
+    expect(nummern(host)).toEqual(["4", "1", "3", "2"]);
+    await klick(host, "Offen");
+    expect(nummern(host)).toEqual(["4", "3", "2"]);
+    expect(gedrueckt(host)).toEqual(["Offen 3"]);
+    expect(host.querySelector("[data-testid=nachuebung]")!.textContent).not.toContain("allein geschafft");
+    await klick(host, "Geschafft");
+    expect(nummern(host)).toEqual(["1"]);
+    expect(host.querySelector("[data-testid=nachuebung]")!.textContent).toContain("zuletzt: allein geschafft");
+  });
+
+  it("offers a way back from an empty filter and keeps the focus", async () => {
+    const { host } = await zeige(async () => [teil("2", 8), teil("1", 3)]);
+    await klick(host, "Geschafft");
+    expect(host.querySelector("[data-testid=nachuebung-leer]")!.textContent).toContain("Noch nichts allein geschafft.");
+    knopf(host, "Alle zeigen").focus();
+    await klick(host, "Alle zeigen");
+    expect(nummern(host)).toEqual(["2", "1"]);
+    expect(host.querySelector("[data-testid=nachuebung-leer]")).toBeNull();
+    expect(document.activeElement).toBe(knopf(host, "Alle 2"));
+  });
+
+  it("says that nothing is open once every part is done alone", async () => {
+    const { host } = await zeige(async () => [teil("2", 8, { nachuebt: "allein" }), teil("1", 3, { nachuebt: "allein" })]);
+    await klick(host, "Offen");
+    expect(host.querySelector("[data-testid=nachuebung-leer]")!.textContent).toContain("Nichts mehr offen.");
+  });
+
+  it("shows no filter for a single part", async () => {
+    const { host } = await zeige(async () => [teil("2", 8)]);
+    expect(host.querySelector("[role=group]")).toBeNull();
+    expect(host.querySelector("[data-testid=nachuebung-fortschritt]")).toBeNull();
+  });
+
+  it("keeps the filter over a correction, but never hides the last part behind it", async () => {
+    let liste = [teil("2", 8), teil("1", 3, { nachuebt: "allein" })];
+    const { host, neu } = await zeige(async () => liste);
+    await klick(host, "Geschafft");
+    liste = [teil("2", 8), teil("3", 5)];
+    await neu("PR1", "b");
+    expect(gedrueckt(host)).toEqual(["Geschafft 0"]);
+    expect(knopf(host, "Alle zeigen")).toBeTruthy();
+    liste = [teil("2", 8)];
+    await neu("PR1", "c");
+    expect(nummern(host)).toEqual(["2"]);
+    liste = [teil("2", 8), teil("3", 5)];
+    await neu("PR1", "d");
+    expect(gedrueckt(host)).toEqual(["Alle 2"]);
+  });
+
+  it("starts afresh for another exam, without the old filter or the old parts", async () => {
+    let antwort: () => Promise<NachuebungTeil[]> = async () => [teil("2", 8), teil("1", 3, { nachuebt: "allein" })];
+    const { host, neu } = await zeige(() => antwort());
+    await klick(host, "Geschafft");
+    let fertig!: (t: NachuebungTeil[]) => void;
+    antwort = () => new Promise((ok) => (fertig = ok));
+    await neu("PR2", "");
+    expect(host.textContent).toBe("");
+    await act(async () => fertig([teil("7", 5), teil("8", 4)]));
+    expect(nummern(host)).toEqual(["7", "8"]);
+    expect(gedrueckt(host)).toEqual(["Alle 2"]);
   });
 });
