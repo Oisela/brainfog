@@ -1,8 +1,16 @@
+import { useRef, useState } from "react";
 import type { AppletZeile, FachZeile } from "../api";
 import { Hilfe } from "../design/Hilfe";
+import { normalisiere } from "../lernen/liste";
 import { appletGruppen, appletThemen } from "./applets-darstellung";
 import { kapitelVon, themaNummer } from "./faecher-darstellung";
 import "./applets.css";
+
+type Filter = "Alle" | "Bereit" | "Defekt";
+
+function passt(a: AppletZeile, filter: Filter): boolean {
+  return filter === "Alle" || (filter === "Defekt") === Boolean(a.kaputt);
+}
 
 interface Props {
   fach: FachZeile;
@@ -13,14 +21,89 @@ interface Props {
 
 /** Tab "Applets" of a subject: every applet of the subject, grouped by chapter. */
 export function Applets({ fach, applets, onOeffne }: Props) {
+  const [suche, setSuche] = useState("");
+  const [wahl, setWahl] = useState<Filter>("Alle");
+  const sucheRef = useRef<HTMLInputElement>(null);
+
+  const filterListe: Filter[] = applets.some((a) => a.kaputt) ? ["Alle", "Bereit", "Defekt"] : ["Alle", "Bereit"];
+  // The last broken applet can be repaired while "Defekt" is chosen: its button is gone then.
+  const filter = filterListe.includes(wahl) ? wahl : "Alle";
+  const woerter = normalisiere(suche).split(/\s+/).filter(Boolean);
+  const gefunden = applets.filter((a) => {
+    const text = normalisiere(`${a.titel} ${appletThemen(a)}`);
+    return woerter.every((w) => text.includes(w));
+  });
+  const treffer = gefunden.filter((a) => passt(a, filter));
+
   const titel = new Map<number, string>();
   for (const k of kapitelVon(fach.themen)) if (k.nr !== null) titel.set(k.nr, k.titel);
-  const gruppen = appletGruppen(applets, titel);
-  // A single group without a chapter needs no heading of its own.
-  const mitKoepfen = gruppen.length > 1 || gruppen[0]?.nr != null;
+  const alleGruppen = appletGruppen(applets, titel);
+  // A single group without a chapter needs no heading of its own. Filtering does not change that.
+  const mitKoepfen = alleGruppen.length > 1 || alleGruppen[0]?.nr != null;
+  const gruppen = appletGruppen(treffer, titel);
+
+  function leereSuche() {
+    setSuche("");
+    // The button that was clicked disappears.
+    sucheRef.current?.focus();
+  }
 
   return (
     <div className="applets">
+      {applets.length > 0 && (
+        <div className="applets-filter">
+          <div className="auswahl" role="group" aria-label="Applets nach Zustand filtern">
+            {filterListe.map((f) => (
+              <button key={f} type="button" aria-pressed={filter === f} onClick={() => setWahl(f)}>
+                <span>{f}</span>
+                <span className="applets-filter-zahl">{gefunden.filter((a) => passt(a, f)).length}</span>
+              </button>
+            ))}
+          </div>
+          <div className="applets-suche-feld">
+            <input
+              ref={sucheRef}
+              type="search"
+              className="applets-suche"
+              aria-label="Applets durchsuchen"
+              placeholder="Suchen …"
+              autoComplete="off"
+              value={suche}
+              onChange={(e) => setSuche(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && suche) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSuche("");
+                }
+              }}
+            />
+            {suche && (
+              <button type="button" className="applets-suche-leeren" aria-label="Suche leeren" onClick={leereSuche}>
+                ×
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {applets.length > 0 && treffer.length === 0 && (
+        <div className="applets-leer" role="status">
+          <p>
+            Keine Applets
+            {suche.trim() && ` für „${suche.trim()}“`}
+            {filter !== "Alle" && ` unter „${filter}“`}.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setWahl("Alle");
+              leereSuche();
+            }}
+          >
+            Filter zurücksetzen
+          </button>
+        </div>
+      )}
       {gruppen.map((g) => (
         <section key={g.schluessel} className="applet-gruppe" aria-label={g.titel}>
           {mitKoepfen && (
