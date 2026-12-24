@@ -289,6 +289,45 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(aendern).toHaveBeenLastCalledWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "brett", ziel: "W0" }) });
   });
 
+  it("clears the picture/whiteboard search on first Escape without closing the menu or firing window listeners, and closes on second Escape (#2887)", async () => {
+    befehl.mockImplementation(async (b) =>
+      b === "brett_dateien" ? [["V", { kennung: "B1", pfad: "T3/feld.png", art: null, cortex: "T3", herkunft: null, da: true }]]
+      : b === "whiteboards_liste" ? [{ id: "W2", titel: "Optik Übersicht", cortex: "T3", zuletzt: "" }]
+      : null);
+    await rechts(raum());
+    await klick(zeile("Bild / Whiteboard hinzufügen"));
+    await vi.waitFor(() => expect(box.querySelectorAll("[role=option]")).toHaveLength(2));
+    const feld = box.querySelector<HTMLInputElement>('input[aria-label="Bild / Whiteboard"]')!;
+    const fensterEsc = vi.fn();
+    window.addEventListener("keydown", fensterEsc);
+    try {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "feld");
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(feld.value).toBe("feld");
+      expect(box.querySelectorAll("[role=option]")).toHaveLength(1);
+
+      // Escape during IME composition must neither clear the search nor close the menu.
+      await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true })));
+      expect(feld.value).toBe("feld");
+      expect(box.querySelector(".flaechen-menue")).not.toBeNull();
+
+      // 1st Escape with non-empty search clears it, keeps the menu open, and blocks window listeners.
+      await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      expect(feld.value).toBe("");
+      expect(box.querySelector(".flaechen-menue")).not.toBeNull();
+      expect(box.querySelectorAll("[role=option]")).toHaveLength(2);
+      expect(fensterEsc).not.toHaveBeenCalled();
+
+      // 2nd Escape with empty search closes the menu via taste().
+      await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      expect(box.querySelector(".flaechen-menue")).toBeNull();
+    } finally {
+      window.removeEventListener("keydown", fensterEsc);
+    }
+  });
+
   it("pastes the clipboard's text at the pointer", async () => {
     await rechts(raum());
     await klick(zeile("Einfügen"));

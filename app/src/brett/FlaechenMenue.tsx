@@ -130,7 +130,7 @@ export function FlaechenMenue({ links, oben, inhalt, zu }: { links: number; oben
   const taste = (e: KeyboardEvent) => {
     // The board's own keys (arrows pan, Delete removes) stay out while the menu is open.
     e.stopPropagation();
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       return zu();
     }
@@ -258,7 +258,12 @@ function Suche({ name, treffer, zu }: { name: string; treffer: () => Promise<Tre
         value={text}
         onChange={(e) => setText(e.currentTarget.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && passend[0]) {
+          if (e.key === "Escape" && text && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.nativeEvent.stopPropagation();
+            setText("");
+          } else if (e.key === "Enter" && passend[0]) {
             e.preventDefault();
             nimm(passend[0]);
           }
