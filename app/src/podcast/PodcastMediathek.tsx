@@ -1,5 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
+import { normalisiere } from "../lernen/liste";
 import {
   podcastAudioPfad,
   podcastFolgeLaden,
@@ -38,9 +40,9 @@ const FORMAT_FILTER: readonly [FormatFilter, string][] = [
 
 function passtSuche(folge: PodcastFolge, query: string): boolean {
   if (!query) return true;
-  if (folge.titel.toLowerCase().includes(query)) return true;
-  if (folge.quellen.some((q) => q.toLowerCase().includes(query))) return true;
-  return folge.kapitel.some((k) => k.titel.toLowerCase().includes(query));
+  if (normalisiere(folge.titel).includes(query)) return true;
+  if (folge.quellen.some((q) => normalisiere(q).includes(query))) return true;
+  return folge.kapitel.some((k) => normalisiere(k.titel).includes(query));
 }
 
 function revokeBlobUrl(url: string | null): void {
@@ -244,7 +246,7 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
     );
   }
 
-  const suchQuery = suche.trim().toLowerCase();
+  const suchQuery = normalisiere(suche.trim());
   const suchTreffer = suchQuery ? folgen.filter((f) => passtSuche(f, suchQuery)) : folgen;
   const formatZaehler: Record<FormatFilter, number> = {
     alle: suchTreffer.length,
@@ -258,16 +260,9 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
   const filterZuruecksetzen = () => {
     setFormatFilter("alle");
     setSuche("");
+    // The reset button disappears once the list is shown again.
+    sucheRef.current?.focus();
   };
-  const leerFilterText = (() => {
-    const begriff = suche.trim();
-    if (begriff && formatFilter !== "alle") {
-      return `Keine Episoden für „${begriff}“ im Format ${formatKurz(formatFilter)}.`;
-    }
-    if (begriff) return `Keine Episoden für „${begriff}“.`;
-    if (formatFilter !== "alle") return `Keine Episoden für das Format ${formatKurz(formatFilter)}.`;
-    return "Keine Episoden für diese Auswahl.";
-  })();
 
   return (
     <section
@@ -339,74 +334,31 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
 
       {!laedt && !fehler && folgen.length > 0 && (
         <>
-          <div className="podcast-filter" data-testid="podcast-filter">
-            <div
-              className="auswahl podcast-filter-wahl"
-              role="group"
-              aria-label="Format filtern"
-            >
-              {FORMAT_FILTER.map(([wert, wort]) => (
-                <button
-                  key={wert}
-                  type="button"
-                  aria-pressed={formatFilter === wert}
-                  data-testid={`podcast-filter-${wert}`}
-                  onClick={() => setFormatFilter(wert)}
-                >
-                  <span>{wort}</span>
-                  <span className="podcast-filter-zahl">{formatZaehler[wert]}</span>
-                </button>
-              ))}
-            </div>
-            <div className="podcast-suche-feld">
-              <input
-                ref={sucheRef}
-                type="search"
-                className="podcast-suche"
-                data-testid="podcast-suche"
-                aria-label="Podcasts nach Titel oder Thema durchsuchen"
-                placeholder="Titel oder Thema suchen …"
-                value={suche}
-                onChange={(ev) => setSuche(ev.target.value)}
-                onKeyDown={(ev) => {
-                  if (ev.key === "Escape" && suche) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    ev.nativeEvent.stopPropagation();
-                    setSuche("");
-                  }
-                }}
-              />
-              {suche && (
-                <button
-                  type="button"
-                  className="podcast-suche-leeren"
-                  data-testid="podcast-suche-leeren"
-                  aria-label="Suche leeren"
-                  onClick={() => {
-                    setSuche("");
-                    sucheRef.current?.focus();
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          </div>
+          <FilterLeiste
+            name="podcast"
+            optionen={FORMAT_FILTER.map(([wert, label]) => ({
+              wert,
+              label,
+              anzahl: formatZaehler[wert],
+            }))}
+            wahl={formatFilter}
+            onWahl={setFormatFilter}
+            wahlLabel="Format filtern"
+            suche={suche}
+            onSuche={setSuche}
+            sucheLabel="Podcasts nach Titel oder Thema durchsuchen"
+            platzhalter="Titel oder Thema suchen …"
+            sucheRef={sucheRef}
+          />
 
           {gefilterteFolgen.length === 0 ? (
-            <div className="podcast-leer" data-testid="podcast-filter-leer">
-              <p>{leerFilterText}</p>
-              <div className="podcast-aktionen">
-                <button
-                  type="button"
-                  data-testid="podcast-filter-reset"
-                  onClick={filterZuruecksetzen}
-                >
-                  Filter zurücksetzen
-                </button>
-              </div>
-            </div>
+            <FilterLeerZustand
+              name="podcast"
+              was="Episoden"
+              suche={suche}
+              filter={formatFilter === "alle" ? undefined : formatKurz(formatFilter)}
+              onZuruecksetzen={filterZuruecksetzen}
+            />
           ) : (
             <ul className="podcast-liste">
               {gefilterteFolgen.map((f) => {

@@ -567,6 +567,56 @@ describe("PodcastMediathek filter and search", () => {
     expect(sichtbareTitel()).toEqual(["Brechung und Snellius"]);
   });
 
+  it("matches umlauts and ß without diacritics across title, sources and chapters", async () => {
+    const umlautFolgen: PodcastFolge[] = [
+      {
+        ...beispielFolge,
+        id: "u1",
+        slug: "optik-pruefung",
+        titel: "Prüfung Wellenoptik",
+        format: "pruefungs_drill",
+        quellen: ["thema:größenordnung"],
+        kapitel: [{ titel: "Lehrgespräch Beugung", start_s: 0, ende_s: 120, turns: [] }],
+      },
+      {
+        ...beispielFolge,
+        id: "u2",
+        slug: "optik-groesse",
+        titel: "Größe des Bildes",
+        format: "gespraech",
+        quellen: ["thema:abbildung"],
+        kapitel: [],
+      },
+    ];
+    await renderListe(umlautFolgen);
+    const suche = el.querySelector<HTMLInputElement>('[data-testid="podcast-suche"]')!;
+
+    // ü -> u (title)
+    await act(async () => {
+      eingabeTippen(suche, "prufung");
+    });
+    expect(sichtbareTitel()).toEqual(["Prüfung Wellenoptik"]);
+
+    // ä -> a (chapter)
+    await act(async () => {
+      eingabeTippen(suche, "gesprach");
+    });
+    expect(sichtbareTitel()).toEqual(["Prüfung Wellenoptik"]);
+
+    // ö + ß -> o + ss (title & source)
+    await act(async () => {
+      eingabeTippen(suche, "grosse");
+    });
+    expect(sichtbareTitel()).toEqual(["Prüfung Wellenoptik", "Größe des Bildes"]);
+
+    // ß -> ss exact title match
+    await act(async () => {
+      eingabeTippen(suche, "grosse des");
+    });
+    expect(sichtbareTitel()).toEqual(["Größe des Bildes"]);
+  });
+
+
   it("combines format filter and live search", async () => {
     await renderListe();
     const suche = el.querySelector<HTMLInputElement>('[data-testid="podcast-suche"]')!;
@@ -609,8 +659,15 @@ describe("PodcastMediathek filter and search", () => {
       suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
     expect(parentEsc).not.toHaveBeenCalled();
     expect(sichtbareTitel()).toHaveLength(4);
+
+    // Second Escape on empty field lets the key bubble up
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(parentEsc).toHaveBeenCalledTimes(1);
     window.removeEventListener("keydown", parentEsc);
   });
 
@@ -626,6 +683,7 @@ describe("PodcastMediathek filter and search", () => {
 
     const leer = el.querySelector('[data-testid="podcast-filter-leer"]')!;
     expect(leer).toBeTruthy();
+    expect(leer.getAttribute("role")).toBe("status");
     expect(leer.textContent).toContain("Keine Episoden für");
     expect(leer.textContent).toContain("Quantenmechanik");
     expect(leer.textContent).toContain("Briefing");
@@ -638,6 +696,7 @@ describe("PodcastMediathek filter and search", () => {
     });
 
     expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
     expect(el.querySelector('[data-testid="podcast-filter-alle"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(sichtbareTitel()).toHaveLength(4);
   });
