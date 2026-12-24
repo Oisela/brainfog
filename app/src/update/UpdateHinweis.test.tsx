@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,15 +20,16 @@ import { linkOeffnen } from "../link/oeffnen";
 import { arbeitsort } from "../arbeitsort/arbeitsort";
 import { GESEHEN_KEY, VOR_UPDATE_KEY } from "../neu/logik";
 import { emit } from "@tauri-apps/api/event";
-import { check } from "@tauri-apps/plugin-updater";
+import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
 import { updateSichern } from "./sicherung";
-import { NEUSTART_FRIST_MS, resetNeustart } from "./neustart";
+import { NEUSTART_FRIST_MS, neustartErwarten, resetNeustart } from "./neustart";
 import UpdateHinweis, { UpdateKnopf, fehlerUebersetzen } from "./UpdateHinweis";
 
-const install = vi.fn(async () => undefined);
+const install = vi.fn(async (_melde?: (e: DownloadEvent) => void) => undefined);
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   vi.mocked(getVersion).mockReset();
   vi.mocked(getVersion).mockResolvedValue("0.4.9");
   vi.mocked(check).mockReset();
@@ -72,11 +74,11 @@ describe("UpdateHinweis", () => {
   it("saves the vault, installs the signed update, flushes workspace and restarts", async () => {
     const flushSpy = vi.spyOn(arbeitsort, "sofortSpeichern");
     const b = await zeige();
-    expect(b.textContent).toBe("Update verfügbar: v0.5.0");
+    expect(b.textContent).toBe("Update installieren");
     await klick(b);
     expect(updateSichern).toHaveBeenCalledWith("0.5.0");
     expect(check).toHaveBeenCalledWith({ timeout: 30_000 });
-    expect(install).toHaveBeenCalledWith(undefined, { timeout: 900_000 });
+    expect(install).toHaveBeenCalledWith(expect.any(Function), { timeout: 900_000 });
     expect(flushSpy).toHaveBeenCalledTimes(2);
     expect(emit).toHaveBeenCalledExactlyOnceWith("update-neustart");
     expect(linkOeffnen).not.toHaveBeenCalled();
@@ -234,6 +236,101 @@ describe("UpdateHinweis", () => {
     });
     expect(check).not.toHaveBeenCalled();
     expect(install).not.toHaveBeenCalled();
+  });
+});
+
+describe("UpdateKnopf: versions, progress and Später", () => {
+  const gruppe = () => document.querySelector<HTMLElement>(".update-gruppe")!;
+  const balken = () => document.querySelector('[role="progressbar"]');
+  const spaeter = () => document.querySelector<HTMLButtonElement>(".update-spaeter");
+
+  it("shows from which version to which, also for a screen reader", async () => {
+    const b = await zeige();
+    expect(document.querySelector(".update-vergleich")?.textContent).toBe("v0.4.9 → v0.5.0");
+    expect(b.getAttribute("aria-label")).toBe("Update installieren (v0.4.9 → v0.5.0)");
+  });
+
+  it("names only the new version when the running one is unknown", async () => {
+    vi.mocked(getVersion).mockRejectedValue(new Error("no shell"));
+    expect((await zeige()).textContent).toBe("Update verfügbar: v0.5.0");
+    expect(document.querySelector(".update-vergleich")).toBeNull();
+  });
+
+  it("fills a progress bar during the download, open-ended while the size is unknown", async () => {
+    let melde!: (e: DownloadEvent) => void;
+    let fertig!: () => void;
+    install.mockImplementationOnce((m) => {
+      melde = m!;
+      return new Promise((r) => { fertig = () => r(undefined); });
+    });
+    const b = await zeige();
+    expect(balken()).toBeNull();
+    await klick(b);
+    expect(b.textContent).toBe("Lade …");
+    expect(balken()?.hasAttribute("aria-valuenow")).toBe(false);
+    act(() => melde({ event: "Started", data: {} }));
+    act(() => melde({ event: "Progress", data: { chunkLength: 50 } }));
+    expect(balken()?.hasAttribute("aria-valuenow")).toBe(false);
+
+    act(() => melde({ event: "Started", data: { contentLength: 200 } }));
+    expect(balken()?.getAttribute("aria-valuenow")).toBe("0");
+    act(() => melde({ event: "Progress", data: { chunkLength: 50 } }));
+    act(() => melde({ event: "Progress", data: { chunkLength: 35 } }));
+    expect(balken()?.getAttribute("aria-valuenow")).toBe("42");
+    expect(gruppe().textContent).toContain("42 %");
+    act(() => melde({ event: "Progress", data: { chunkLength: 900 } }));
+    expect(balken()?.getAttribute("aria-valuenow")).toBe("100");
+    expect(spaeter()).toBeNull();
+    await act(async () => fertig());
+    expect(balken()).toBeNull();
+  });
+
+  it("puts the notice away with one click, across a remount, until a newer version", async () => {
+    await zeige();
+    expect(gruppe().hasAttribute("data-spaeter")).toBe(false);
+    await klick(spaeter()!);
+    expect(gruppe().hasAttribute("data-spaeter")).toBe(true);
+    aufraeumen!();
+    await zeige();
+    expect(gruppe().hasAttribute("data-spaeter")).toBe(true);
+    aufraeumen!();
+    sessionStorage.setItem("update-spaeter", "0.4.99");
+    await zeige();
+    expect(gruppe().hasAttribute("data-spaeter")).toBe(false);
+  });
+
+  it("brings the put-away notice back for a missing restart", async () => {
+    sessionStorage.setItem("update-spaeter", "0.5.0");
+    await zeige();
+    expect(gruppe().hasAttribute("data-spaeter")).toBe(true);
+    await act(async () => neustartErwarten());
+    expect(gruppe().hasAttribute("data-spaeter")).toBe(false);
+  });
+
+  it("keeps the reason of a failed link in the tooltip, a narrow header hides the text", async () => {
+    vi.mocked(check).mockResolvedValueOnce(null);
+    vi.mocked(linkOeffnen).mockRejectedValueOnce(new Error("kein Browser"));
+    const b = await zeige();
+    await klick(b);
+    expect(b.title).toBe("Link ging nicht auf: kein Browser");
+  });
+
+  // Both broke in the first attempt: buttons squeezed to a sliver, focus ring clipped.
+  it("lets the comparison give way, never the buttons, and clips no focus ring", () => {
+    const css = readFileSync("src/update/update.css", "utf8");
+    const regel = (selektor: string) => css.split(`\n${selektor} {`)[1]?.split("}")[0] ?? "";
+    expect(regel(".update-gruppe > button")).toContain("flex: none");
+    expect(css).toMatch(/:is\(\.kopf-orte, \.kopf-rechts\) \{\s*flex: none/);
+    expect(css).toMatch(/@media \(max-width: 1599px\) \{\s*\.kopf-mitte:has\(> :not\(:empty\)\) ~ \.kopf-rechts \.update-vergleich \{\s*display: none/);
+    // The ring stays inside the window, the marks keep a click target of 24 px (D18) and an ellipsis (D9).
+    expect(regel(".kopf-update button:focus-visible")).toContain("outline-offset: -3px");
+    expect(css).toMatch(/\.kopf-marke-platz \{\s*min-width: 24px/);
+    expect(css).toMatch(/\.kopf-marke \{[^}]*text-overflow: ellipsis/);
+    expect(regel(".update-gruppe")).not.toContain("overflow");
+    expect(css).not.toMatch(/\.kopf-update \{[^}]*overflow/);
+    // Only the header can put it away; Einstellungen and Bau always offer the update.
+    expect(regel(".update-spaeter")).toContain("display: none");
+    expect(css).toMatch(/\.kopf-update:has\([^{]*\[data-spaeter\]\) \{\s*display: none/);
   });
 });
 

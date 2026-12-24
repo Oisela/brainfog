@@ -9,13 +9,124 @@
   white-space: nowrap;
 }
 
-.kopf-update:empty {
+.kopf-update:empty,
+.kopf-update:has(> [data-spaeter]) {
   display: none;
 }
 
-/* In the settings page under data: inline in the update section. */
-#e-update .update-hinweis {
+/* The buttons always keep their width; in a narrow header the comparison goes (below). No
+   overflow: hidden around them, it would cut off their focus ring. */
+.update-gruppe {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.update-gruppe > button {
+  flex: none;
+}
+.update-vergleich,
+.update-prozent {
+  flex: none;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--t-s);
+  font-variant-numeric: tabular-nums;
+}
+.update-balken {
+  flex: none;
+  width: 80px;
+}
+/* Size unknown: the full bar breathes instead of claiming a share. */
+.update-balken:not([aria-valuenow]) > i {
+  animation: update-atmet 1s ease-in-out infinite alternate;
+}
+@keyframes update-atmet {
+  from {
+    opacity: 0.2;
+  }
+}
+.update-spaeter {
+  display: none;
+}
+.kopf-update .update-spaeter {
   display: inline-block;
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  white-space: nowrap;
+}
+/* Inside the button like .ort (layout.css): outside, the window edge would cut off its top. */
+.kopf-update button:focus-visible {
+  outline-offset: -3px;
+}
+
+/* While the notice shows, the preparations (.kopf-mitte, layout.css) stand between places and tools
+   instead of floating over the middle: there they would cover its buttons. */
+.kopfzeile:has(.update-gruppe:not([data-spaeter])) > .kopf-mitte {
+  position: static;
+  transform: none;
+  margin: 0 auto;
+  padding: 0 var(--s1);
+  min-width: 0;
+  max-width: none;
+}
+.kopfzeile:has(.update-gruppe:not([data-spaeter])) > :is(.kopf-orte, .kopf-rechts) {
+  flex: none;
+}
+/* If it is still too narrow, their names end in an ellipsis; the sign stays, and the mark a target
+   of 24 px (D18). A block, not flex: text-overflow does nothing to the bare text in a flex box. */
+.kopfzeile:has(.update-gruppe:not([data-spaeter])) .kopf-marke-platz {
+  min-width: 24px;
+}
+.kopfzeile:has(.update-gruppe:not([data-spaeter])) .kopf-marke {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kopfzeile:has(.update-gruppe:not([data-spaeter])) .kopf-marke > :first-child {
+  display: inline-block;
+  margin-right: var(--s2);
+  vertical-align: middle;
+}
+.kopf-rechts:has(.update-gruppe) > .kopf-version {
+  flex: none;
+  white-space: nowrap;
+}
+/* No room: beside a preparation the comparison goes first. Narrower, the second half of the texts
+   and the running version go too; the buttons stay whole. */
+@media (max-width: 1599px) {
+  .kopf-mitte:has(> :not(:empty)) ~ .kopf-rechts .update-vergleich {
+    display: none;
+  }
+}
+@media (max-width: 1279px) {
+  .kopf-update .update-rest,
+  .kopf-mitte:has(> :not(:empty)) ~ .kopf-rechts .update-prozent,
+  .kopf-update:has(.update-gruppe:not([data-spaeter])) ~ .kopf-version {
+    display: none;
+  }
+  .kopf-update .update-balken {
+    width: 56px;
+  }
+}
+/* Smallest window: while loading the percentage counts more than the comparison, and beside
+   preparations everything moves closer together so that three marks still fit. */
+@media (max-width: 1023px) {
+  .kopf-update .update-vergleich:has(~ .update-prozent) {
+    display: none;
+  }
+  .kopfzeile:has(.update-gruppe:not([data-spaeter])) > .kopf-mitte,
+  .kopf-mitte:has(> :not(:empty)) ~ .kopf-rechts:has(.update-gruppe:not([data-spaeter])) {
+    gap: var(--s1);
+  }
+  .kopfzeile:has(.update-gruppe:not([data-spaeter])) .kopf-marke,
+  .kopf-mitte:has(> :not(:empty)) ~ .kopf-rechts:has(.update-gruppe:not([data-spaeter])) > .kopf-knopf {
+    padding: 0 var(--s1);
+  }
+}
+
+/* In the settings page under data: inline in the update section. */
+#e-update .update-gruppe {
   margin-bottom: var(--s4);
 }
 
