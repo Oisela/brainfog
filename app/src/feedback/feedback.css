@@ -68,6 +68,10 @@
   --feedback-tutor-breite: 0px;
   --feedback-symbol-spalte-unten: var(--feedback-symbol-unten);
 }
+/* Centered modal dialogs span the viewport, so keep the floating button at the right edge instead of beside the tutor column (#2847). */
+:root:has(.dialog-schleier:not([hidden])) .feedback-symbol {
+  --feedback-tutor-breite: 0px;
+}
 @keyframes feedback-ein {
   from {
     opacity: 0;

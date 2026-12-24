@@ -1188,33 +1188,38 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     return { right, bottom, width, left, rechteKante };
   }
 
-  it("shifts .feedback-symbol left of an open right-docked tutor at 1920x1080, 1280x720 and 800x720 (2790, 2793)", () => {
-    const mitDialog = (reiter: string) =>
-      `<div class="shell"><header class="kopfzeile"></header><nav class="${reiter}"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button data-testid="hans-liveblick-knopf"></button><button class="hans-senden"></button></div></div><div class="dialog-schleier"></div>`;
+  it("shifts .feedback-symbol left of an open right-docked tutor without an open modal at 1920x1080, 1280x720 and 800x720 (2790, 2793)", () => {
+    const mitTutor = (reiter: string, extra = "") =>
+      `<div class="shell"><header class="kopfzeile"></header><nav class="${reiter}"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button data-testid="hans-liveblick-knopf"></button><button class="hans-senden"></button></div></div>${extra}`;
 
     // 1920x1080: tutor 440px -> button sits left of tutor column with 16px gap, at bottom 16px
-    const r1920 = messeSymbol({ vw: 1920, vh: 1080, html: mitDialog("reiter-links"), hansSpalte: 440 });
+    const r1920 = messeSymbol({ vw: 1920, vh: 1080, html: mitTutor("reiter-links", '<div class="pause-flaeche"></div>'), hansSpalte: 440 });
     expect(r1920.right).toBe(456);
     expect(r1920.bottom).toBe(16);
     expect(r1920.rechteKante).toBeLessThanOrEqual(1920 - 440 - 16);
     expect(r1920.left).toBeGreaterThanOrEqual(16);
 
-    // 1280x720: tutor 410px -> button sits left of tutor column with 16px gap, at bottom 16px
-    const r1280 = messeSymbol({ vw: 1280, vh: 720, html: mitDialog("reiter-links"), hansSpalte: 410 });
+    // 1280x720 (including closed/hidden modal): tutor 410px -> button sits left of tutor column with 16px gap, at bottom 16px
+    const r1280 = messeSymbol({
+      vw: 1280,
+      vh: 720,
+      html: mitTutor("reiter-links", '<div class="probe"></div><div class="dialog-schleier" hidden></div>'),
+      hansSpalte: 410,
+    });
     expect(r1280.right).toBe(426);
     expect(r1280.bottom).toBe(16);
     expect(r1280.rechteKante).toBeLessThanOrEqual(1280 - 410 - 16);
     expect(r1280.left).toBeGreaterThanOrEqual(16);
 
     // 800x720 with rail open: tutor capped at 35vw = 280px
-    const r800 = messeSymbol({ vw: 800, vh: 720, html: mitDialog("reiter-links"), hansSpalte: 410 });
+    const r800 = messeSymbol({ vw: 800, vh: 720, html: mitTutor("reiter-links", '<div class="pause-flaeche"></div>'), hansSpalte: 410 });
     expect(r800.right).toBe(296);
     expect(r800.bottom).toBe(16);
     expect(r800.rechteKante).toBeLessThanOrEqual(800 - 280 - 16);
     expect(r800.left).toBeGreaterThanOrEqual(16);
 
     // 800x720 with rail closed: tutor capped at 38vw = 304px
-    const r800Zu = messeSymbol({ vw: 800, vh: 720, html: mitDialog("reiter-links reiter-zu"), hansSpalte: 410 });
+    const r800Zu = messeSymbol({ vw: 800, vh: 720, html: mitTutor("reiter-links reiter-zu", '<div class="pause-flaeche"></div>'), hansSpalte: 410 });
     expect(r800Zu.right).toBe(320);
     expect(r800Zu.bottom).toBe(16);
     expect(r800Zu.rechteKante).toBeLessThanOrEqual(800 - 304 - 16);
@@ -1226,6 +1231,54 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     const rSpieler = messeSymbol({ vw: 1280, vh: 720, html: mitSpieler, hansSpalte: 410 });
     expect(rSpieler.right).toBe(426);
     expect(rSpieler.bottom).toBe(64);
+  });
+
+  it("keeps .feedback-symbol at the right edge when a modal dialog spans the viewport over an open right-docked tutor (AT0869-FB, #2847)", () => {
+    const mitModal = (reiter: string, dialogKlasse: string, extra = "") =>
+      `<div class="shell"><header class="kopfzeile"></header><nav class="${reiter}"></nav><main class="hauptbereich">${extra}</main><div class="hans-unten hans-seite"><button data-testid="hans-liveblick-knopf"></button><button class="hans-senden"></button></div></div><div class="dialog-schleier"><div class="dialog ${dialogKlasse}" role="dialog"></div></div>`;
+
+    for (const dialogKlasse of ["tastatur-hilfe", "wb-uebersicht", "neu-popup"]) {
+      for (const [vw, vh, reiter] of [
+        [1920, 1080, "reiter-links"],
+        [1280, 720, "reiter-links"],
+        [1024, 720, "reiter-links"],
+        [800, 720, "reiter-links"],
+        [800, 720, "reiter-links reiter-zu"],
+      ] as const) {
+        const m = messeSymbol({ vw, vh, html: mitModal(reiter, dialogKlasse), hansSpalte: 410 });
+        expect(m.right, `${dialogKlasse} @ ${vw}x${vh} (${reiter})`).toBe(16);
+        expect(m.bottom, `${dialogKlasse} @ ${vw}x${vh} (${reiter})`).toBe(16);
+      }
+    }
+
+    // With lesson player (.spieler) and open modal: stays at right edge, clears player bar vertically
+    const mSpieler = messeSymbol({
+      vw: 1280,
+      vh: 720,
+      html: mitModal("reiter-links", "tastatur-hilfe", '<div class="spieler"></div>'),
+      hansSpalte: 410,
+    });
+    expect(mSpieler.right).toBe(16);
+    expect(mSpieler.bottom).toBe(64);
+
+    // <760px with .reiter-links and open modal: right edge, bottom 16px
+    const m480 = messeSymbol({ vw: 480, html: mitModal("reiter-links", "wb-uebersicht"), hansSpalte: 280 });
+    expect(m480.right).toBe(16);
+    expect(m480.bottom).toBe(16);
+
+    // <760px without .reiter-links (bottom-bar fallback) and open modal: right edge, lifted above bottom bar
+    const ohneReiterSchmal =
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div><div class="dialog-schleier"><div class="dialog tastatur-hilfe" role="dialog"></div></div>';
+    const m700 = messeSymbol({ vw: 700, html: ohneReiterSchmal, hansSpalte: 280 });
+    expect(m700.right).toBe(16);
+    expect(m700.bottom).toBe(208);
+
+    // Plain bottom bar with open modal: right edge, lifted above bottom bar
+    const untenLeiste =
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten"><button class="hans-senden"></button></div></div><div class="dialog-schleier"><div class="dialog neu-popup" role="dialog"></div></div>';
+    const mUnten = messeSymbol({ vw: 1280, html: untenLeiste });
+    expect(mUnten.right).toBe(16);
+    expect(mUnten.bottom).toBe(208);
   });
 
   it("handles narrow viewports (<760px) and wide dragged tutor columns for .feedback-symbol without clipping (2793)", () => {
