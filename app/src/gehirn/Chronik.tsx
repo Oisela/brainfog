@@ -3,6 +3,7 @@ import type { ChronikArt } from "../../../typen/ChronikArt";
 import type { ChronikEintrag } from "../../../typen/ChronikEintrag";
 import type { ChronikZiel } from "../../../typen/ChronikZiel";
 import { gehirnChronik } from "../api";
+import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { ansichtCache } from "../layout/ansichtCache";
 import { VaultContext } from "../vault";
 import { chronikSatz, nachTagen, tagTitel, tagVonZeit, uhrzeit } from "./chronik-text";
@@ -136,12 +137,12 @@ export function Chronik({ onZiel, jetzt = new Date() }: { onZiel: (z: ChronikZie
   );
   const tage = useMemo(() => nachTagen(gefiltert), [gefiltert]);
 
-  const sucheTrim = suche.trim();
-  const leerMeldung = sucheTrim
-    ? artFilter === "alle"
-      ? `Keine Treffer für „${sucheTrim}“.`
-      : `Keine Treffer für „${sucheTrim}“ in ${artLabel(artFilter)}.`
-    : `Keine Treffer für „${artLabel(artFilter)}“.`;
+  function setzeZurueck() {
+    setArtFilter("alle");
+    setSuche("");
+    // The button that was clicked disappears.
+    sucheRef.current?.focus();
+  }
 
   return (
     <div className="gehirn-flaeche chronik" data-testid="gehirn-chronik">
@@ -152,73 +153,27 @@ export function Chronik({ onZiel, jetzt = new Date() }: { onZiel: (z: ChronikZie
         {liste?.length === 0 && <p className="gedaempft">Noch ist nichts passiert. Sobald du lernst, steht es hier.</p>}
         {liste && liste.length > 0 && (
           <>
-            <div className="chronik-filter" data-testid="chronik-filter">
-              <div className="auswahl chronik-filter-wahl" role="group" aria-label="Chronik nach Art filtern">
-                {filterOptionen.map((wert) => (
-                  <button
-                    key={wert}
-                    type="button"
-                    aria-pressed={artFilter === wert}
-                    data-testid={`chronik-filter-${wert}`}
-                    onClick={() => setArtFilter(wert)}
-                  >
-                    <span>{artLabel(wert)}</span>
-                    <span className="chronik-filter-zahl">{zaehler[wert] ?? 0}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="chronik-suche-feld">
-                <input
-                  ref={sucheRef}
-                  type="search"
-                  className="chronik-suche"
-                  data-testid="chronik-suche"
-                  aria-label="Chronik durchsuchen"
-                  placeholder="Suchen …"
-                  autoComplete="off"
-                  value={suche}
-                  onChange={(ev) => setSuche(ev.target.value)}
-                  onKeyDown={(ev) => {
-                    if (ev.key === "Escape" && suche) {
-                      ev.preventDefault();
-                      ev.stopPropagation();
-                      ev.nativeEvent.stopPropagation();
-                      setSuche("");
-                    }
-                  }}
-                />
-                {suche && (
-                  <button
-                    type="button"
-                    className="chronik-suche-leeren"
-                    data-testid="chronik-suche-leeren"
-                    aria-label="Suche leeren"
-                    title="Suche leeren"
-                    onClick={() => {
-                      setSuche("");
-                      sucheRef.current?.focus();
-                    }}
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            </div>
+            <FilterLeiste
+              name="chronik"
+              optionen={filterOptionen.map((wert) => ({ wert, label: artLabel(wert), anzahl: zaehler[wert] ?? 0 }))}
+              wahl={artFilter}
+              onWahl={setArtFilter}
+              wahlLabel="Chronik nach Art filtern"
+              suche={suche}
+              onSuche={setSuche}
+              sucheLabel="Chronik durchsuchen"
+              platzhalter="Suchen …"
+              sucheRef={sucheRef}
+            />
 
             {gefiltert.length === 0 ? (
-              <div className="chronik-leer" data-testid="chronik-leer" role="status">
-                <p>{leerMeldung}</p>
-                <button
-                  type="button"
-                  data-testid="chronik-filter-reset"
-                  onClick={() => {
-                    setArtFilter("alle");
-                    setSuche("");
-                  }}
-                >
-                  Filter zurücksetzen
-                </button>
-              </div>
+              <FilterLeerZustand
+                name="chronik"
+                was="Treffer"
+                suche={suche}
+                filter={artFilter === "alle" ? undefined : artLabel(artFilter)}
+                onZuruecksetzen={setzeZurueck}
+              />
             ) : (
               tage.map((t) => (
                 <section key={t.tag} className="chronik-tag" aria-label={tagTitel(t.tag, jetzt)}>
