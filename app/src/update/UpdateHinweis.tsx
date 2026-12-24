@@ -10,6 +10,7 @@ import {
   merkeGeseheneVersion,
   merkeVorUpdateVersion,
 } from "../neu/logik";
+import { useAppVersion } from "./appVersion";
 import NeustartHinweis from "./NeustartHinweis";
 import { neuStarten, useNeustart } from "./neustart";
 import RueckfallHinweis from "./RueckfallHinweis";
@@ -40,8 +41,11 @@ export default function UpdateHinweis() {
   );
 }
 
-/** Installs the signed update in place and restarts. `false`: the feed offers nothing for this app. */
-async function installieren(): Promise<boolean> {
+/**
+ * Installs the signed update in place and restarts. `false`: the feed offers nothing for this app.
+ * `melde` gets the whole percent loaded, `null` while the size is unknown.
+ */
+async function installieren(melde: (prozent: number | null) => void): Promise<boolean> {
   // 30s timeout is plenty for the small manifest check.
   const update = await check({ timeout: 30_000 });
   if (!update) return false;
@@ -58,9 +62,23 @@ async function installieren(): Promise<boolean> {
   // Windows terminates the app during downloadAndInstall without firing RunEvent::Exit;
   // clear the crash run marker beforehand so updates never trigger a false crash banner.
   if (inTauri) await absturzGeplanterNeustart(true).catch(() => {});
+  let geladen = 0;
+  let gesamt = 0;
   try {
     // 900s (15 min) timeout for downloading the bundle (~100 MB AppImage) on slow links.
-    await update.downloadAndInstall(undefined, { timeout: 900_000 });
+    await update.downloadAndInstall(
+      (e) => {
+        if (e.event === "Finished") return;
+        if (e.event === "Started") {
+          geladen = 0;
+          gesamt = e.data.contentLength ?? 0;
+        } else {
+          geladen += e.data.chunkLength;
+        }
+        melde(gesamt > 0 ? Math.min(100, Math.floor((geladen / gesamt) * 100)) : null);
+      },
+      { timeout: 900_000 },
+    );
   } catch (e) {
     if (inTauri) await absturzGeplanterNeustart(false).catch(() => {});
     if (markerGesetzt) loescheVorUpdateVersion();
@@ -106,10 +124,20 @@ export function fehlerUebersetzen(e: unknown): string {
   return `${prefix}: ${text}`;
 }
 
-/** `beschriftung` replaces "Update verfügbar: v…" while nothing runs (Bau › Neuerungen). */
+/** The version put away with „Später“; for this session only, so the next start reminds again. */
+const SPAETER_KEY = "update-spaeter";
+
+/**
+ * `beschriftung` replaces the text of the button while nothing runs (Bau › Neuerungen, which names
+ * the versions itself). „Später“ shows and works only in the header (update.css): Einstellungen
+ * and Bau always offer the update.
+ */
 export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
   const update = useUpdateCheck();
   const neustart = useNeustart();
+  const aktuell = useAppVersion();
+  const [spaeter, setSpaeter] = useState(() => sessionStorage.getItem(SPAETER_KEY));
+  const [prozent, setProzent] = useState<number | null>(null);
   const [schritt, setSchritt] = useState<"sichern" | "laden" | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
@@ -154,9 +182,10 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
         }
       }
       if (!lebtRef.current) return;
+      setProzent(null);
       setSchritt("laden");
       try {
-        if (!(await installieren()) && lebtRef.current) oeffnen();
+        if (!(await installieren(setProzent)) && lebtRef.current) oeffnen();
       } catch (e) {
         if (lebtRef.current) setLadeFehler(fehlerUebersetzen(e));
       }
@@ -176,33 +205,76 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
           : fehler !== null
             ? `Sicherung unvollständig: ${fehler}`
             : "Sichert zuerst den Vault, dann lädt und installiert es das Update und startet die App neu";
-  const text =
-    linkFehler ??
-    (neustart === "laeuft"
-      ? "Starte neu …"
-      : neustart === "haengt"
-        ? "Jetzt neu starten"
-        : schritt === "sichern"
-          ? "Sichere den Vault …"
-          : schritt === "laden"
-            ? `Lade v${update.version} …`
-            : signaturFehler
-              ? "Signatur ungültig – Update abgebrochen"
-              : ladeFehler !== null
-                ? "Update ging nicht – Download-Seite öffnen"
-                : fehler !== null
-                  ? `Sicherung unvollständig – trotzdem zu v${update.version}`
-                  : (beschriftung ?? `Update verfügbar: v${update.version}`));
+  const vergleich = aktuell === null ? null : `v${aktuell} → v${update.version}`;
+  // The second part falls away in a narrow header (update.css); the first alone says the state.
+  const [kurz, rest = ""] =
+    linkFehler !== null
+      ? ["Link ging nicht auf", `: ${linkFehler}`]
+      : neustart === "laeuft"
+        ? ["Starte neu …"]
+        : neustart === "haengt"
+          ? ["Jetzt neu starten"]
+          : schritt === "sichern"
+            ? ["Sichere den Vault …"]
+            : schritt === "laden"
+              ? ["Lade …"]
+              : signaturFehler
+                ? ["Signatur ungültig", " – Update abgebrochen"]
+                : ladeFehler !== null
+                  ? ["Update ging nicht", " – Download-Seite öffnen"]
+                  : fehler !== null
+                    ? ["Sicherung unvollständig", ` – trotzdem zu v${update.version}`]
+                    : beschriftung !== undefined
+                      ? [beschriftung]
+                      : ["Update", vergleich === null ? ` verfügbar: v${update.version}` : " installieren"];
+  const ruht = schritt === null && neustart === null;
+  // After a failure the reason needs the room in the header.
+  const zeigeVergleich =
+    vergleich !== null && beschriftung === undefined && neustart === null && fehler === null && ladeFehler === null;
 
   return (
-    <button
-      type="button"
-      className="update-hinweis"
-      disabled={schritt !== null || neustart === "laeuft" || signaturFehler}
-      title={titel}
-      onClick={() => void klick()}
-    >
-      {text}
-    </button>
+    <span className="update-gruppe" data-spaeter={ruht && spaeter === update.version ? "" : undefined}>
+      {zeigeVergleich && <span className="update-vergleich">{vergleich}</span>}
+      <button
+        type="button"
+        className="update-hinweis"
+        disabled={schritt !== null || neustart === "laeuft" || signaturFehler}
+        aria-label={kurz + rest + (vergleich === null ? "" : ` (${vergleich})`)}
+        title={titel}
+        onClick={() => void klick()}
+      >
+        {kurz}
+        {rest && <span className="update-rest">{rest}</span>}
+      </button>
+      {schritt === "laden" && (
+        <>
+          {/* Not design/Balken: it cannot say "size unknown". */}
+          <span
+            className="kritzel update-balken"
+            role="progressbar"
+            aria-label={`Download von v${update.version}`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={prozent ?? undefined}
+          >
+            <i style={{ width: `${prozent ?? 100}%` }} />
+          </span>
+          {prozent !== null && <span className="update-prozent">{prozent} %</span>}
+        </>
+      )}
+      {ruht && (
+        <button
+          type="button"
+          className="update-spaeter"
+          title="Blendet den Hinweis bis zum nächsten Start aus; das Update bleibt unter Einstellungen › Update"
+          onClick={() => {
+            sessionStorage.setItem(SPAETER_KEY, update.version);
+            setSpaeter(update.version);
+          }}
+        >
+          Später
+        </button>
+      )}
+    </span>
   );
 }

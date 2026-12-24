@@ -9,13 +9,92 @@
   white-space: nowrap;
 }
 
-.kopf-update:empty {
+.kopf-update:empty,
+.kopf-update:has(> [data-spaeter]) {
   display: none;
 }
 
-/* In the settings page under data: inline in the update section. */
-#e-update .update-hinweis {
+/* The buttons always keep their width; in a narrow header the comparison goes (below). No
+   overflow: hidden around them, it would cut off their focus ring. */
+.update-gruppe {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.update-gruppe > button {
+  flex: none;
+}
+.update-vergleich,
+.update-prozent {
+  flex: none;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--t-s);
+  font-variant-numeric: tabular-nums;
+}
+.update-balken {
+  flex: none;
+  width: 80px;
+}
+/* Size unknown: the full bar breathes instead of claiming a share. */
+.update-balken:not([aria-valuenow]) > i {
+  animation: update-atmet 1s ease-in-out infinite alternate;
+}
+@keyframes update-atmet {
+  from {
+    opacity: 0.2;
+  }
+}
+.update-spaeter {
+  display: none;
+}
+.kopf-update .update-spaeter {
   display: inline-block;
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  white-space: nowrap;
+}
+
+/* While the notice shows, the preparations (.kopf-mitte, layout.css) stand between places and tools
+   instead of floating over the middle: there they would cover its buttons. */
+.kopfzeile:has(.update-gruppe:not([data-spaeter])) > .kopf-mitte {
+  position: static;
+  transform: none;
+  margin: 0 auto;
+  padding: 0 var(--s1);
+  min-width: 0;
+}
+.kopfzeile:has(.update-gruppe:not([data-spaeter])) > :is(.kopf-orte, .kopf-rechts) {
+  flex: none;
+}
+/* If it is still too narrow, their names are cut, their sign stays. */
+.kopfzeile:has(.update-gruppe:not([data-spaeter])) :is(.kopf-marke-platz, .kopf-marke) {
+  min-width: 0;
+}
+.kopfzeile:has(.update-gruppe:not([data-spaeter])) .kopf-marke {
+  justify-content: flex-start;
+  overflow: hidden;
+}
+.kopf-rechts:has(.update-gruppe) > .kopf-version {
+  flex: none;
+  white-space: nowrap;
+}
+/* No room: the comparison goes beside a preparation, and always the second half of the texts and
+   the running version; the buttons stay whole. */
+@media (max-width: 1279px) {
+  .kopf-mitte:has(> :not(:empty)) ~ .kopf-rechts .update-vergleich,
+  .kopf-update .update-rest,
+  .kopf-update .update-prozent,
+  .kopf-update:has(.update-gruppe:not([data-spaeter])) ~ .kopf-version {
+    display: none;
+  }
+  .kopf-update .update-balken {
+    width: 56px;
+  }
+}
+
+/* In the settings page under data: inline in the update section. */
+#e-update .update-gruppe {
   margin-bottom: var(--s4);
 }
 
