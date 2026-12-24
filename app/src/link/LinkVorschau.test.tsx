@@ -3,11 +3,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { kopiereInZwischenablage } from "../zwischenablage";
 import { KOPIERT_DAUER_MS, LinkVorschau, linkDomain } from "./LinkVorschau";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined) }));
+vi.mock("../zwischenablage", () => ({ kopiereInZwischenablage: vi.fn(async () => undefined) }));
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -151,5 +153,98 @@ describe("LinkVorschau", () => {
 
     act(() => root!.render(<LinkVorschau url="https://example.org/leer" />));
     expect(elLaedt.querySelector(".link-vorschau-status")?.textContent).toContain("Keine Vorschau verfügbar");
+  });
+
+  it("uses shared kopiereInZwischenablage by default", async () => {
+    const url = "https://example.org/standard-kopie";
+    const el = mount(<LinkVorschau url={url} />);
+
+    const knopf = Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.includes("Link kopieren"))!;
+    await act(async () => {
+      knopf.click();
+    });
+
+    expect(kopiereInZwischenablage).toHaveBeenCalledWith(url);
+    expect(knopf.dataset.kopiert).toBe("1");
+  });
+
+  it("resets copy/error state and ignores late promises when url changes", async () => {
+    vi.useFakeTimers();
+    let resolveLateCopy!: () => void;
+    let rejectLateOpen!: (err: Error) => void;
+    const kopieren = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveLateCopy = resolve;
+        }),
+    );
+    const onOeffnen = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectLateOpen = reject;
+        }),
+    );
+
+    const el = mount(<LinkVorschau url="https://example.org/eins" kopieren={kopieren} onOeffnen={onOeffnen} />);
+    const copyBtn = el.querySelector<HTMLButtonElement>(".link-vorschau-kopieren")!;
+    const openBtn = el.querySelector<HTMLButtonElement>('button[aria-label="Im Browser öffnen"]')!;
+
+    // Trigger copy + open on first URL before switching URL while both promises are still pending.
+    act(() => {
+      copyBtn.click();
+      openBtn.click();
+    });
+
+    act(() => {
+      root!.render(<LinkVorschau url="https://example.org/zwei" kopieren={kopieren} onOeffnen={onOeffnen} />);
+    });
+
+    // Resolve/reject stale promises from the first URL: must not affect the new URL's state.
+    await act(async () => {
+      resolveLateCopy();
+      rejectLateOpen(new Error("alter Fehler"));
+      await Promise.resolve();
+    });
+
+    expect(copyBtn.dataset.kopiert).toBe("0");
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+
+    // Also verify an active Kopiert timer resets immediately on URL change.
+    const fastCopy = vi.fn(async () => undefined);
+    act(() => {
+      root!.render(<LinkVorschau url="https://example.org/drei" kopieren={fastCopy} />);
+    });
+    await act(async () => {
+      copyBtn.click();
+    });
+    expect(copyBtn.dataset.kopiert).toBe("1");
+
+    act(() => {
+      root!.render(<LinkVorschau url="https://example.org/vier" kopieren={fastCopy} />);
+    });
+    expect(copyBtn.dataset.kopiert).toBe("0");
+    await act(async () => {
+      vi.advanceTimersByTime(KOPIERT_DAUER_MS);
+    });
+    expect(copyBtn.dataset.kopiert).toBe("0");
+  });
+
+  it("disables copy/open actions and hides URL line for blank or whitespace URLs", async () => {
+    const kopieren = vi.fn(async () => undefined);
+    const onOeffnen = vi.fn(async () => undefined);
+    const el = mount(<LinkVorschau url="   " titel="Ohne Adresse" kopieren={kopieren} onOeffnen={onOeffnen} />);
+
+    expect(el.querySelector(".link-vorschau-url")).toBeNull();
+    const copyBtn = el.querySelector<HTMLButtonElement>(".link-vorschau-kopieren")!;
+    const openBtn = el.querySelector<HTMLButtonElement>('button[aria-label="Im Browser öffnen"]')!;
+    expect(copyBtn.disabled).toBe(true);
+    expect(openBtn.disabled).toBe(true);
+
+    await act(async () => {
+      copyBtn.click();
+      openBtn.click();
+    });
+    expect(kopieren).not.toHaveBeenCalled();
+    expect(onOeffnen).not.toHaveBeenCalled();
   });
 });

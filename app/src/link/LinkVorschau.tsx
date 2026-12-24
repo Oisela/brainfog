@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SymbolBild } from "../design/SymbolBild";
+import { kopiereInZwischenablage } from "../zwischenablage";
 import { linkOeffnen } from "./oeffnen";
 import "./link.css";
 
@@ -29,13 +30,6 @@ export function linkDomain(url: string): string {
   }
 }
 
-async function inZwischenablageKopieren(text: string): Promise<void> {
-  if (!navigator.clipboard?.writeText) {
-    throw new Error("Zwischenablage nicht verfügbar");
-  }
-  await navigator.clipboard.writeText(text);
-}
-
 /**
  * Compact preview shell for web links (0.9, #2827): header bar with target domain badge,
  * one-click URL copy with temporary "Kopiert" feedback, browser open action, and a clear
@@ -48,48 +42,65 @@ export function LinkVorschau({
   fehler = null,
   onErneutLaden,
   onOeffnen = linkOeffnen,
-  kopieren = inZwischenablageKopieren,
+  kopieren = kopiereInZwischenablage,
   children,
 }: LinkVorschauProps) {
   const [kopiert, setKopiert] = useState(false);
   const [aktionsFehler, setAktionsFehler] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const aktivRef = useRef(true);
+  // Incremented on url change and unmount so late promises/timers never touch stale state.
+  const laufRef = useRef(0);
+
+  const zielUrl = url.trim();
+  const hatUrl = zielUrl.length > 0;
 
   useEffect(() => {
-    aktivRef.current = true;
+    laufRef.current += 1;
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setKopiert(false);
+    setAktionsFehler(null);
     return () => {
-      aktivRef.current = false;
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      laufRef.current += 1;
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
     };
-  }, []);
+  }, [zielUrl]);
 
-  const domain = linkDomain(url);
+  const domain = linkDomain(zielUrl);
   const kopfTitel = titel?.trim() || domain;
 
   const kopiereUrl = async () => {
+    if (!hatUrl) return;
+    const lauf = laufRef.current;
     setAktionsFehler(null);
     try {
-      await kopieren(url);
-      if (!aktivRef.current) return;
+      await kopieren(zielUrl);
+      if (laufRef.current !== lauf) return;
       setKopiert(true);
       if (timerRef.current !== null) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
-        if (aktivRef.current) setKopiert(false);
+        if (laufRef.current === lauf) setKopiert(false);
       }, KOPIERT_DAUER_MS);
     } catch (e) {
-      if (!aktivRef.current) return;
+      if (laufRef.current !== lauf) return;
       setKopiert(false);
       setAktionsFehler(`Link ließ sich nicht kopieren: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
   const oeffneUrl = async () => {
+    if (!hatUrl) return;
+    const lauf = laufRef.current;
     setAktionsFehler(null);
     try {
-      await onOeffnen(url);
+      await onOeffnen(zielUrl);
     } catch (e) {
-      if (!aktivRef.current) return;
+      if (laufRef.current !== lauf) return;
       setAktionsFehler(e instanceof Error ? e.message : String(e));
     }
   };
@@ -107,9 +118,11 @@ export function LinkVorschau({
               <span className="link-vorschau-domain-text">{domain}</span>
             </span>
           </div>
-          <p className="link-vorschau-url mono" aria-label={`Adresse: ${url}`}>
-            {url}
-          </p>
+          {hatUrl && (
+            <p className="link-vorschau-url mono" aria-label={`Adresse: ${zielUrl}`}>
+              {zielUrl}
+            </p>
+          )}
         </div>
 
         <div className="link-vorschau-aktionen">
@@ -117,12 +130,19 @@ export function LinkVorschau({
             type="button"
             className="mit-symbol link-vorschau-kopieren"
             data-kopiert={kopiert ? "1" : "0"}
+            disabled={!hatUrl}
             onClick={() => void kopiereUrl()}
           >
             <SymbolBild name={kopiert ? "haken" : "kopieren"} groesse={16} />
             <span>{kopiert ? "Kopiert" : "Link kopieren"}</span>
           </button>
-          <button type="button" className="mit-symbol" aria-label="Im Browser öffnen" onClick={() => void oeffneUrl()}>
+          <button
+            type="button"
+            className="mit-symbol"
+            aria-label="Im Browser öffnen"
+            disabled={!hatUrl}
+            onClick={() => void oeffneUrl()}
+          >
             <SymbolBild name="oeffnen" groesse={16} />
             <span>Öffnen</span>
           </button>
