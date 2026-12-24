@@ -185,7 +185,13 @@ pub fn loeschen(vault: &Vault, id: &str) -> Result<()> {
         let korb = vault.path(PAPIERKORB);
         std::fs::create_dir_all(&korb).map_err(io(&korb))?;
         let ziel = korb.join(ordner.file_name().expect("a board folder"));
-        std::fs::rename(&ordner, &ziel).map_err(io(&ziel))?;
+        let alt_kanon = ordner.canonicalize().ok();
+        crate::atomic::rename(&ordner, &ziel)?;
+        crate::datei_cache::ungueltig_unter(&ordner);
+        if let Some(kanon) = alt_kanon {
+            crate::datei_cache::ungueltig_unter(&kanon);
+        }
+        crate::datei_cache::ungueltig_unter(&ziel);
     }
     let Some((vid, wurzel)) = kopf
         .cortex
@@ -982,5 +988,41 @@ mod tests {
             log.last().unwrap()["datei"].as_str(),
             Some(vorher.kennung.to_string().as_str())
         );
+    }
+
+    #[test]
+    fn deleting_whiteboard_keeps_lock_outside_folder_and_invalidates_file_cache() {
+        let (_d, v) = vault();
+        let t1 = um("2026-12-15T10:00:00+01:00");
+        let kopf = anlegen(&v, "", t1).unwrap();
+        let (ordner, _) = finde(&v, &kopf.id).unwrap();
+        let brett_md = ordner.join("brett.md");
+        assert!(brett_md.is_file());
+
+        // Populate the shared file cache with a file inside the board folder.
+        let _ = crate::datei_cache::lies_bytes_pfad(&brett_md).unwrap();
+        assert!(crate::datei_cache::global_enthaelt(&brett_md));
+
+        // Verify the board lock lives under .lern/sperren/, outside the folder being renamed,
+        // so Windows never blocks renaming `ordner` with our own open lock handle.
+        let id = ordner_id(&ordner).expect("found by its ID");
+        let lock_pfad = v
+            .root()
+            .join(crate::vault::LOCAL_DIR)
+            .join(SPERREN)
+            .join(format!("{id}.lock"));
+        assert!(!lock_pfad.starts_with(&ordner));
+
+        loeschen(&v, &kopf.id).unwrap();
+
+        let ziel = v
+            .path(PAPIERKORB)
+            .join(ordner.file_name().expect("a board folder"));
+        assert!(!ordner.exists());
+        assert!(ziel.is_dir());
+        assert!(ziel.join("brett.md").is_file());
+        assert!(lock_pfad.is_file());
+        assert!(!crate::datei_cache::global_enthaelt(&brett_md));
+        assert!(liste(&v).unwrap().is_empty());
     }
 }
