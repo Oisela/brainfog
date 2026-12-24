@@ -12,6 +12,7 @@ import type {
 } from "./api";
 import { meldeAppFehler } from "../../feedback/konsole";
 import { merkeNutzerEingabe, merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
+import { enthaelt, normalisiere } from "../../lernen/liste";
 import type { Modellmeldung } from "../typen";
 
 /** The core's message on the hard limit starts with this. */
@@ -51,9 +52,9 @@ export function fehlerText(e: unknown): string {
 
 /** Earlier sessions matching a search, over the topic and the own core statement. */
 export function filtereSitzungen(liste: readonly TutorSitzungZeile[], suche: string): TutorSitzungZeile[] {
-  const s = suche.trim().toLowerCase();
+  const s = normalisiere(suche.trim());
   if (!s) return [...liste];
-  return liste.filter((z) => `${z.thema} ${z.kernaussage ?? ""}`.toLowerCase().includes(s));
+  return liste.filter((z) => enthaelt(normalisiere(`${z.thema} ${z.kernaussage ?? ""}`), s));
 }
 
 /**

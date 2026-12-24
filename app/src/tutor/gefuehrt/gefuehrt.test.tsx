@@ -269,6 +269,28 @@ describe("start of a session", () => {
     expect(lernpfade([treffer(), treffer({ rolle: "altaufgabe" })])).toHaveLength(1);
   });
 
+  it("filters sessions ignoring umlauts, ß and ae/oe/ue digraphs while keeping plain substrings", () => {
+    const z = (id: string, thema: string, kernaussage: string | null): TutorSitzungZeile => ({
+      id,
+      thema,
+      modus: "lehren",
+      zuletzt: "2026-10-30T10:00:00+01:00",
+      beendet: false,
+      kernaussage,
+      kosten_usd: 0,
+    });
+    const liste = [
+      z("1", "Wärmelehre", "Größenordnung abschätzen"),
+      z("2", "Übungsblatt 3", "Aktuell wichtig"),
+    ];
+    expect(filtereSitzungen(liste, "warme").map((s) => s.id)).toEqual(["1"]);
+    expect(filtereSitzungen(liste, "waerme").map((s) => s.id)).toEqual(["1"]);
+    expect(filtereSitzungen(liste, "groesse").map((s) => s.id)).toEqual(["1"]);
+    expect(filtereSitzungen(liste, "grosse").map((s) => s.id)).toEqual(["1"]);
+    expect(filtereSitzungen(liste, "uebung").map((s) => s.id)).toEqual(["2"]);
+    expect(filtereSitzungen(liste, "ell").map((s) => s.id)).toEqual(["2"]);
+  });
+
   it("lists earlier sessions with cost", () => {
     const h = einstieg({
       stand: stand({

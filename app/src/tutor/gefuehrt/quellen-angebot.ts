@@ -1,4 +1,5 @@
 import type { QuelleZeile } from "../../../../typen/QuelleZeile";
+import { enthaelt, normalisiere } from "../../lernen/liste";
 
 /** Without a search: the PDFs changed last, after the known sources. */
 export const NEUESTE = 20;
@@ -10,7 +11,7 @@ export const MAX_TREFFER = 50;
  * and path reaches all others. Scans stay in: the choice does not depend on a read text.
  */
 export function quellenAngebot(quellen: readonly QuelleZeile[], suche: string): QuelleZeile[] {
-  const s = suche.trim().toLowerCase();
-  if (s) return quellen.filter((q) => q.titel.toLowerCase().includes(s) || q.datei.toLowerCase().includes(s)).slice(0, MAX_TREFFER);
+  const s = normalisiere(suche.trim());
+  if (s) return quellen.filter((q) => enthaelt(normalisiere(q.titel), s) || enthaelt(normalisiere(q.datei), s)).slice(0, MAX_TREFFER);
   return [...quellen.filter((q) => q.id !== null), ...quellen.filter((q) => q.id === null).slice(0, NEUESTE)];
 }
