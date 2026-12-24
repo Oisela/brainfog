@@ -287,7 +287,16 @@ export function TutorAnsicht({
             if (neu.trim()) unterbrichWiedergabe();
           }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") e.currentTarget.blur();
+            if (e.key !== "Escape") return;
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+              e.stopPropagation();
+              e.nativeEvent.stopPropagation();
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            e.nativeEvent.stopPropagation();
+            e.currentTarget.blur();
           }}
         />
         {anhang}

@@ -617,6 +617,79 @@ describe("the bar beside the lesson", () => {
     };
     expect(html(z)).toContain("Budget einstellen");
   });
+
+  it("ignores Escape during IME composition in the input and stops Escape propagation to window", async () => {
+    const z: TutorZustand = {
+      stand: stand(),
+      frage: null,
+      live: null,
+      angebot: null,
+      applet: null,
+      zeile: null,
+    };
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const windowEsc = vi.fn();
+    window.addEventListener("keydown", windowEsc);
+    try {
+      await act(async () => {
+        root.render(
+          <TutorAnsicht
+            z={z}
+            hinweisMoeglich={false}
+            onFrage={async () => true}
+            onHinweis={() => {}}
+            onApplet={() => {}}
+            onAppletZu={() => {}}
+          />,
+        );
+      });
+      const feld = box.querySelector<HTMLInputElement>('input[aria-label="Frage an den Tutor"]')!;
+      feld.focus();
+      expect(document.activeElement).toBe(feld);
+
+      const imeEsc = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      });
+      await act(async () => {
+        feld.dispatchEvent(imeEsc);
+      });
+      expect(document.activeElement).toBe(feld);
+      expect(imeEsc.defaultPrevented).toBe(false);
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      const ime229Esc = new KeyboardEvent("keydown", {
+        key: "Escape",
+        keyCode: 229,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        feld.dispatchEvent(ime229Esc);
+      });
+      expect(document.activeElement).toBe(feld);
+      expect(ime229Esc.defaultPrevented).toBe(false);
+      expect(windowEsc).not.toHaveBeenCalled();
+
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      await act(async () => {
+        feld.dispatchEvent(esc);
+      });
+      expect(document.activeElement).not.toBe(feld);
+      expect(esc.defaultPrevented).toBe(true);
+      expect(windowEsc).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", windowEsc);
+      await act(async () => {
+        root.unmount();
+      });
+      box.remove();
+    }
+  });
 });
 
 describe("the budget setting", () => {
