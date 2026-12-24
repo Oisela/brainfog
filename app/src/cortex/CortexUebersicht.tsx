@@ -6,6 +6,7 @@ import { hilfsmittelText } from "../ansichten/pruefungen-darstellung";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { ansichtCache } from "../layout/ansichtCache";
 import type { FachZiel } from "../layout/navigation";
+import { normalisiere } from "../lernen/liste";
 import { inTagen } from "../tag/Home";
 import { tauriTagApi, type WocheStand } from "../tag/api";
 import { tageText } from "../tag/teile";
@@ -37,12 +38,12 @@ function passtFachZurSuche(fach: FachZeile, q: string, bloecke?: readonly Themen
   if (bloecke) {
     for (const b of bloecke) felder.push(b.titel, b.kapitel_titel);
   }
-  return felder.some((s) => Boolean(s && s.toLocaleLowerCase().includes(q)));
+  return felder.some((s) => Boolean(s && normalisiere(s).includes(q)));
 }
 
 function passtOrdnerZurSuche(ordner: OrdnerCortex, q: string): boolean {
-  if (ordner.ordner.toLocaleLowerCase().includes(q)) return true;
-  return ordner.dateien.some((d) => d.pfad.toLocaleLowerCase().includes(q));
+  if (normalisiere(ordner.ordner).includes(q)) return true;
+  return ordner.dateien.some((d) => normalisiere(d.pfad).includes(q));
 }
 
 function passtFachZumStatus(fach: FachZeile, filter: CortexStatusFilter): boolean {
@@ -270,7 +271,7 @@ export function CortexUebersicht({
   const reihe = [...faecher.filter((f) => !f.pausiert), ...faecher.filter((f) => f.pausiert)];
   const gesamtAnzahl = reihe.length + ordnerCortexe.length;
   const sucheTrim = suche.trim();
-  const q = sucheTrim.toLocaleLowerCase();
+  const q = normalisiere(sucheTrim);
   const suchFaecher = q
     ? reihe.filter((f) => passtFachZurSuche(f, q, bloecke[f.id], naechsteFrist(fristen, f.id)))
     : reihe;
