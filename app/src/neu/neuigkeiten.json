@@ -1,4 +1,137 @@
 {
+  "0.8.68": [
+    {
+      "id": "sternbild-reiter-0868",
+      "titel": "Sternbild im Gehirn",
+      "kurz": "Dein Wissen als Sternenhimmel, mit Suche.",
+      "satz": "Im Gehirn gibt es jetzt den vierten Reiter „Sternbild“: Jeder Stern ist eine Aussage oder ein Thema, die Suche holt einen Knoten direkt ins Bild, und mit Offen, Lücken und Sicher siehst du sofort, was noch wackelt.",
+      "ziel": "gehirn",
+      "probier": "Öffne im Gehirn den Reiter „Sternbild“, tippe einen Begriff in „Knoten suchen …“ und drücke Enter.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "wiederholen-nachrunde-0868",
+      "titel": "Schwache Karten gleich nochmal",
+      "kurz": "Fortschritt sehen, Nachrunde starten.",
+      "satz": "Beim Wiederholen zeigt ein Balken, wie viele Karten der Sitzung erledigt sind, und am Ende übst du alle Karten, die du nicht oder nur mit Mühe wusstest, mit einem Klick gleich noch einmal.",
+      "ziel": "wiederholen",
+      "probier": "Schließe eine Sitzung mit mindestens einer schwachen Karte ab und klicke auf „Nochmal-Karten direkt üben“.",
+      "art": "feature",
+      "grafik": "wiederholen"
+    },
+    {
+      "id": "chronik-filter-0868",
+      "titel": "Gehirn-Chronik filtern",
+      "kurz": "Nach Art, mit Suche und Anzahl.",
+      "satz": "Unter „Was ist passiert“ filterst du die Chronik jetzt nach Art, zum Beispiel Lektion, Aufgabe oder Tutor, jeweils mit Anzahl, und die Suche findet Einträge schon beim Tippen.",
+      "ziel": "gehirn",
+      "probier": "Öffne im Gehirn den Reiter „Was ist passiert“ und klicke auf eine Art oder tippe ein Wort in die Suche.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "whiteboard-suche-0868",
+      "titel": "Whiteboards schneller finden",
+      "kurz": "Nach Fach filtern oder suchen.",
+      "satz": "Die Whiteboard-Übersicht filterst du jetzt nach Fach, jeweils mit Anzahl, und die Suche findet Whiteboards nach Titel, Fach und Datum.",
+      "ziel": "tutor",
+      "probier": "Öffne beim Tutor die Übersicht deiner Whiteboards und klicke auf ein Fach oder tippe einen Titel.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "explorer-dateityp-0868",
+      "titel": "Dateien nach Typ filtern",
+      "kurz": "PDF, LaTeX, Notizen oder Bilder.",
+      "satz": "In „Dateien“ blendest du mit einem Klick nur PDFs, LaTeX-Dateien, Notizen oder Bilder ein, jeweils mit Anzahl und zusammen mit der Suche; findet sich nichts, setzt ein Knopf beides zurück.",
+      "ziel": "dateien",
+      "probier": "Klicke in „Dateien“ über dem Baum auf „PDF“ und tippe dazu ein Wort in die Suche.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "lektionen-sortieren-0868",
+      "titel": "Lektionen sortieren",
+      "kurz": "Nach Kapitel, Offene zuerst oder Titel.",
+      "satz": "Die Lektionsliste sortierst du jetzt nach Kapitel, „Offene zuerst“ oder „Titel A–Z“, die App merkt sich deine Wahl, und „Filter zurücksetzen“ bringt dich mit einem Klick zur ganzen Liste zurück.",
+      "ziel": "lernen",
+      "probier": "Stelle in der Lektionsliste die Sortierung auf „Offene zuerst“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "plan-schritte-0868",
+      "titel": "Lernplan: Schritte im Blick",
+      "kurz": "Mit einem Klick zurück.",
+      "satz": "Passt du deinen Lernplan an, zeigt eine Leiste alle fünf Schritte mit Häkchen; auf besuchte Schritte springst du mit einem Klick zurück, ohne dass deine Eingaben verloren gehen.",
+      "ziel": "heute",
+      "probier": "Klicke auf „Plan anpassen“, geh ein paar Schritte weiter und klicke oben auf einen früheren Schritt.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "pdf-fortschritt-0868",
+      "titel": "PDF-Einlesen mit Fortschritt",
+      "kurz": "Sehen, wie weit es ist, und neu starten.",
+      "satz": "In den Einstellungen siehst du jetzt mit Balken und Prozent, wie viele deiner PDFs eingelesen sind, und startest das Einlesen nach einer Pause oder einem Fehler mit einem Klick neu; ab vier PDF-Ordnern gibt es dort auch eine Suche.",
+      "ziel": "einstellungen/dateien",
+      "probier": "Öffne Einstellungen › Dateien & Daten und klicke im PDF-Abschnitt auf „Jetzt prüfen“ oder „Neu einlesen“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "kamera-kurzinfo-0868",
+      "titel": "Whiteboard-Kamera auf einen Blick",
+      "kurz": "Modus, Bild und letztes Senden.",
+      "satz": "Das Kamera-Fenster zeigt jetzt kompakt den Modus, ob das Bild gedreht, gespiegelt oder im Kontrast verstärkt ist und wann es zuletzt gesendet wurde; Drehen, Spiegeln und Kontrast liegen in einer Leiste zusammen.",
+      "ziel": "tutor",
+      "probier": "Schalte die Whiteboard-Kamera ein und klicke auf „Drehen“ oder „Kontrast“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "liveblick-quelle-0868",
+      "titel": "Live-Blick: Quelle schneller wechseln",
+      "kurz": "Sehen, was der Tutor sieht.",
+      "satz": "Der Live-Blick zeigt jetzt klar, welche Quelle der Tutor sieht und ob der Blick aktiv, pausiert oder gestört ist; ein Klick daneben öffnet die Auswahl, in der du auch mit den Pfeiltasten wählst.",
+      "ziel": "tutor",
+      "probier": "Starte den Live-Blick und klicke neben der Quelle auf das Symbol „Quelle wechseln“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "feedback-threads-0868",
+      "titel": "Feedback-Threads filtern",
+      "kurz": "Offen oder Beantwortet, mit Suche.",
+      "satz": "Hast du den Entwicklermodus eingeschaltet, filterst du die Feedback-Threads jetzt nach Alle, Offen und Beantwortet, jeweils mit Anzahl, und durchsuchst sie beim Tippen.",
+      "ziel": "tutor",
+      "probier": "Öffne im Entwicklermodus das Feedback, wechsle zu „Threads“ und klicke auf „Offen“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "tutor-datei-gedaechtnis-0868",
+      "titel": "Behoben: Tutor vergisst seine Datei-Änderungen nicht mehr",
+      "satz": "Der Tutor weiß jetzt auch bei späteren Fragen, welche Dateien er zuletzt geändert hat, und streitet es nicht mehr ab; „Rückgängig“ und „Behalten“ stehen direkt im Tutor-Fenster, auch wenn die Datei nicht offen ist.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "ein-loeschen-symbol-0868",
+      "titel": "Behoben: Nur noch ein × in Suchfeldern",
+      "satz": "Unter Linux standen in vielen Suchfeldern zwei Löschen-Symbole nebeneinander, jetzt ist es überall nur noch eins.",
+      "ziel": "dateien",
+      "art": "bug"
+    },
+    {
+      "id": "tastatur-abstand-0868",
+      "titel": "Behoben: Tastaturkürzel-Übersicht verdeckt nichts mehr",
+      "satz": "In kleinen Fenstern hält die Übersicht der Tastaturkürzel jetzt Abstand zum runden Feedback-Symbol.",
+      "ziel": "heute",
+      "art": "bug"
+    }
+  ],
   "0.8.67": [
     {
       "id": "gezielte-nachuebung-0867",
