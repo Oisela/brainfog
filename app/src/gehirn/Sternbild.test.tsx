@@ -838,6 +838,50 @@ describe("Gehirn as a constellation", () => {
       expect(fund()).toEqual(["Espresso"]);
     });
 
+    it.each([
+      ["title, typed without umlaut", "dampfung", "Dämpfung"],
+      ["title, typed with umlaut", "DÄMPFUNG", "Dämpfung"],
+      ["title, typed decomposed", "Dämpfung".normalize("NFD"), "Dämpfung"],
+      ["title stored decomposed", "warme", "Wärme".normalize("NFD")],
+      ["title, ß typed as ss", "grosse", "Größe"],
+      ["title, typed with ß", "größe", "Größe"],
+      ["alias", "ubung", "Espresso"],
+      ["statement", "schliesst", "Espresso"],
+      ["place", "festkorper", "Beispiel"],
+    ])("ignores umlauts and ß in the %s", async (_wo, wert, titel) => {
+      daten.aktuell = ansicht(
+        [
+          knoten("a", { titel: "Dämpfung", fach: "F2", thema: null }),
+          knoten("b", { titel: "Wärme".normalize("NFD"), fach: "F2", thema: null }),
+          knoten("c", { titel: "Größe", fach: "F2", thema: null }),
+          knoten("d", { titel: "Espresso", aliase: ["Übung"], aussage: "Der Kreis schließt sich.", fach: null, thema: null }),
+          knoten("e", { titel: "Beispiel", thema: null }),
+        ],
+        [{ ...FACH1, kurz: null, themen: [] }, FACH2],
+      );
+      await zeige(<HeuteBrain />);
+      await tippe(wert);
+      expect(fund()).toEqual([titel]);
+    });
+
+    it("keeps a hit in the title first when it is typed without umlauts", async () => {
+      daten.aktuell = ansicht([
+        knoten("a", { titel: "Reibung", aussage: "Reibung führt zu Dämpfung." }),
+        knoten("b", { titel: "Dämpfung" }),
+      ]);
+      await zeige(<HeuteBrain />);
+      await tippe("dampfung");
+      expect(fund()).toEqual(["Dämpfung", "Reibung"]);
+    });
+
+    it("filters nothing for a search of blanks only", async () => {
+      await zeige(<HeuteBrain />);
+      await tippe("   ");
+      expect(fund()).toEqual([]);
+      expect(zaehler()).toBe("");
+      expect(status("alle").textContent).toBe("Alle 3");
+    });
+
     it("goes to the first hit with Enter and gives the keys back to the sky", async () => {
       await zeige(<HeuteBrain />);
       feld().focus();
