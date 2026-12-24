@@ -476,9 +476,9 @@ button.griff:active:not(:disabled) {
   margin-left: auto;
   font-weight: 400;
 }
-/* Two such buttons in the row: only the first one pushes to the right. */
+/* Two such buttons in the row: only the first one pushes to the right; gap already spaces them. */
 .fach-reiter > button.fach-reiter-neu + button.fach-reiter-neu {
-  margin-left: var(--s3);
+  margin-left: 0;
 }
 .jetzt-zeile {
   display: flex;
