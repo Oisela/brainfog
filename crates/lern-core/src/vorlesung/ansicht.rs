@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use serde::Serialize;
+use unicode_normalization::UnicodeNormalization;
 
 use super::{abgelehnt, abschnitte, aufarbeiten, datei, ton, Vorlesung, ORDNER};
 use crate::{uebersicht, Id, Result, Vault};
@@ -176,20 +177,43 @@ pub fn ansicht(vault: &Vault, id: Id, ton_ordner: &Path) -> Result<VorlesungAnsi
     })
 }
 
-/// The pieces of the text that hold `gesucht` (no matter the case), with the section and a short
-/// piece around the hit. Nothing to find in an empty search.
+/// The text as the search compares it, like `normalisiere` of the app: lower case, without accents,
+/// `ß` as `ss`. Folding changes lengths, so each folded byte comes with the number of the
+/// character of `text` it stems from.
+fn gefaltet(text: &str) -> (String, Vec<usize>) {
+    let mut klein = String::with_capacity(text.len());
+    let mut herkunft = Vec::with_capacity(text.len());
+    for (i, c) in text.chars().enumerate() {
+        for k in c
+            .nfd()
+            .filter(|z| !('\u{300}'..='\u{36f}').contains(z))
+            .flat_map(char::to_lowercase)
+        {
+            match k {
+                'ß' => klein.push_str("ss"),
+                // The last sigma of a word: `Σ` alone never becomes this one.
+                'ς' => klein.push('σ'),
+                _ => klein.push(k),
+            }
+        }
+        herkunft.resize(klein.len(), i);
+    }
+    (klein, herkunft)
+}
+
+/// The pieces of the text that hold `gesucht` (no matter the case, umlauts and `ß`), with the
+/// section and a short piece around the hit. Nothing to find in an empty search.
 pub fn suche(vault: &Vault, id: Id, gesucht: &str) -> Result<Vec<VorlesungTreffer>> {
-    let g = gesucht.trim().to_lowercase();
+    let (g, _) = gefaltet(gesucht.trim());
     if g.is_empty() {
         return Ok(Vec::new());
     }
     let v = abschnitte::lesen(vault, id)?;
     let mut out = Vec::new();
     for s in &v.stuecke {
-        let klein = s.text.to_lowercase();
+        let (klein, herkunft) = gefaltet(&s.text);
         let Some(byte) = klein.find(&g) else { continue };
-        // Characters, not bytes: lower case can change the length of a letter.
-        let vor = klein[..byte].chars().count();
+        let vor = herkunft[byte];
         let start = vor.saturating_sub(AUSZUG / 4);
         let auszug: String = s.text.chars().skip(start).take(AUSZUG).collect();
         out.push(VorlesungTreffer {
