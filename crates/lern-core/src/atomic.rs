@@ -48,7 +48,7 @@ fn mit_wiederholung<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Re
 
 /// `std::fs::rename` that tries again for a moment when Windows says "access denied"
 /// because a virus scanner or sync tool briefly holds the file.
-pub(crate) fn rename(from: &Path, to: &Path) -> Result<()> {
+pub fn rename(from: &Path, to: &Path) -> Result<()> {
     let r = mit_wiederholung(|| std::fs::rename(from, to)).map_err(io(from));
     crate::datei_cache::ungueltig(from);
     crate::datei_cache::ungueltig(to);
@@ -187,6 +187,17 @@ mod tests {
         assert!(!alt.exists());
         assert_eq!(std::fs::read(&neu).unwrap(), b"x");
         assert!(matches!(rename(&alt, &neu), Err(Error::Io { .. })));
+    }
+
+    #[test]
+    fn rename_moves_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let (alt, neu) = (dir.path().join(".neu-a"), dir.path().join("a"));
+        std::fs::create_dir(&alt).unwrap();
+        std::fs::write(alt.join("applet.js"), b"ok").unwrap();
+        rename(&alt, &neu).unwrap();
+        assert!(!alt.exists());
+        assert_eq!(std::fs::read(neu.join("applet.js")).unwrap(), b"ok");
     }
 
     /// A file held open without sharing (like a scanner does) blocks the rename on Windows
