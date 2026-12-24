@@ -545,6 +545,14 @@ describe("on screen", () => {
     expect(erneut()).toBeUndefined();
   });
 
+  it("keeps the links of a failure apart as words", async () => {
+    const api = attrappe();
+    api.start.mockRejectedValueOnce("Die Verbindung zu ElevenLabs ist fehlgeschlagen.");
+    await act(async () => root.render(<Feld aufnahme={neueAufnahme(api)} />));
+    await klick(knopf());
+    expect(ziel.querySelector(".sprache-aktionen")!.textContent).toBe("Zu den Einstellungen Erneut versuchen Schließen");
+  });
+
   it("retries a spoken thought after a failed recording, but never drops words that only could not be stored", async () => {
     const api = attrappe();
     api.start.mockRejectedValueOnce("Es wurde kein Mikrofon gefunden.");
@@ -552,6 +560,8 @@ describe("on screen", () => {
     const g = neueGedanken(a, () => Promise.reject("Es ist kein Vault geöffnet."), () => null);
     await act(async () => root.render(<GedankeLeiste onOeffne={() => {}} gedanken={g} aufnahme={a} />));
     await taste("g", { altKey: true });
+    // Both actions share one row under the sentence.
+    expect(ziel.querySelector('[data-testid="gedanke-schliessen"]')!.parentElement).toBe(erneut()!.parentElement);
     await klick(erneut()!);
     expect(status()!.textContent).toBe("Ich höre zu");
     await taste("g", { altKey: true });

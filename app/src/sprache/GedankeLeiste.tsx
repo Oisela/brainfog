@@ -63,6 +63,19 @@ export function GedankeLeiste({ onOeffne, gedanken = standardGedanken, aufnahme 
   }, [g.meldung, gedanken]);
 
   if (!hoert && !schreibt && !fehler && !hinweis && !g.meldung) return null;
+  const speicherFehler = g.meldung?.art === "fehler" ? g.meldung.text : null;
+  const schliessen = (
+    <button
+      className="verweis"
+      data-testid="gedanke-schliessen"
+      onClick={() => {
+        aufnahme.vergissFehler();
+        gedanken.vergissMeldung();
+      }}
+    >
+      Schließen
+    </button>
+  );
   return (
     <div className="gedanke-leiste" data-testid="gedanke-leiste">
       {hoert && <span className="gedanke-punkt" aria-hidden="true" />}
@@ -76,21 +89,14 @@ export function GedankeLeiste({ onOeffne, gedanken = standardGedanken, aufnahme 
           {hinweis}
         </span>
       )}
-      {fehler && <SpracheFehler text={fehler} onErneut={() => gedanken.umschalten()} />}
-      {g.meldung?.art === "fehler" && <SpracheFehler text={g.meldung.text} />}
       {/* A send failure or idle notice stays until dismissed; the bar must not stand in the way forever. */}
-      {(fehler || g.meldung?.art === "fehler" || (hinweis && !hoert && !schreibt)) && (
-        <button
-          className="verweis"
-          data-testid="gedanke-schliessen"
-          onClick={() => {
-            aufnahme.vergissFehler();
-            gedanken.vergissMeldung();
-          }}
-        >
-          Schließen
-        </button>
+      {fehler && (
+        <SpracheFehler text={fehler} onErneut={() => gedanken.umschalten()}>
+          {schliessen}
+        </SpracheFehler>
       )}
+      {speicherFehler && <SpracheFehler text={speicherFehler}>{!fehler && schliessen}</SpracheFehler>}
+      {hinweis && !hoert && !schreibt && !fehler && !speicherFehler && schliessen}
       {g.meldung?.art === "gesammelt" && (
         <span role="status">
           Gesammelt: {g.meldung.titel}{" "}

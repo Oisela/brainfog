@@ -65,8 +65,9 @@ export function AufnahmeStatus({ z, children }: { z: AufnahmeZustand; children: 
 /**
  * The one sentence of a failure; a missing model or key comes with the direct link to its settings page.
  * `onErneut` tries again, except without the model: that fails until it is loaded.
+ * `children` are further actions in the same row.
  */
-export function SpracheFehler({ text, onErneut, onSchliessen }: { text: string; onErneut?: () => void; onSchliessen?: () => void }) {
+export function SpracheFehler({ text, onErneut, onSchliessen, children }: { text: string; onErneut?: () => void; onSchliessen?: () => void; children?: ReactNode }) {
   const ziel = fehltModell(text)
     ? hashFuer("tutor")
     : /Schlüssel|Verbindung zu ElevenLabs/i.test(text)
@@ -75,21 +76,24 @@ export function SpracheFehler({ text, onErneut, onSchliessen }: { text: string; 
   return (
     <span className="klein fehler" role="alert" data-testid="sprache-fehler">
       {text}{" "}
-      {ziel && (
-        <a className="verweis" href={ziel}>
-          Zu den Einstellungen
-        </a>
-      )}
-      {onErneut && !fehltModell(text) && (
-        <button type="button" className="verweis" onMouseDown={(e) => e.preventDefault()} onClick={onErneut}>
-          Erneut versuchen
-        </button>
-      )}{" "}
-      {onSchliessen && (
-        <button type="button" className="verweis" onMouseDown={(e) => e.preventDefault()} onClick={onSchliessen}>
-          Schließen
-        </button>
-      )}
+      <span className="sprache-aktionen">
+        {ziel && (
+          <a className="verweis" href={ziel}>
+            Zu den Einstellungen
+          </a>
+        )}{" "}
+        {onErneut && !fehltModell(text) && (
+          <button type="button" className="verweis" onMouseDown={(e) => e.preventDefault()} onClick={onErneut}>
+            Erneut versuchen
+          </button>
+        )}{" "}
+        {onSchliessen && (
+          <button type="button" className="verweis" onMouseDown={(e) => e.preventDefault()} onClick={onSchliessen}>
+            Schließen
+          </button>
+        )}
+        {children}
+      </span>
     </span>
   );
 }

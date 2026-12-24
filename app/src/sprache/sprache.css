@@ -30,6 +30,13 @@
   background: var(--accent);
   color: var(--on-accent);
 }
+.diktat > .diktat-knopf.diktat-knopf.diktat-knopf[data-phase="schreibt"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+  /* Disabled while it works, but busy, not switched off. */
+  opacity: 1;
+}
 .diktat > .diktat-knopf.diktat-knopf.diktat-knopf[data-phase="fehler"] {
   color: var(--bad);
   border-color: var(--bad);
@@ -61,13 +68,17 @@
   right: 0;
   transform: none;
 }
-/* In the feedback field the notices lie over the text: opaque, so both stay readable. */
-.feedback-feld-mikro .diktat {
-  background: var(--paper);
-  border-radius: var(--r-xs);
+/* The microphone sits in the right corner of the feedback field. */
+.feedback-feld-mikro .diktat-bereit {
+  left: auto;
+  right: 0;
+  transform: none;
 }
-[data-testid="sprache-fehler"] > .verweis {
-  margin-right: var(--s2);
+/* Wraps under the sentence as one row, never link by link. */
+.sprache-aktionen {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
 }
 .aufnahme-status {
   font-weight: 500;

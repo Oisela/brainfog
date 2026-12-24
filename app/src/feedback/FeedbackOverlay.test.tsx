@@ -186,6 +186,16 @@ describe("dialog and round button", () => {
     expect(nimmMit(document.querySelector(".feedback")!)).toBe(false);
   });
 
+  it("shows voice notices above the field, never over its text (0.9, SPRACHE-STATUS)", async () => {
+    vi.mocked(tauriAufnahmeApi.start).mockRejectedValueOnce("Es wurde kein Mikrofon gefunden.");
+    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    await act(async () => document.querySelector<HTMLButtonElement>(".feedback .diktat-knopf")!.click());
+    const fehler = document.querySelector('.feedback [data-testid="sprache-fehler"]')!;
+    expect(fehler.closest(".feedback-meldung")).not.toBeNull();
+    expect(fehler.closest(".feedback-feld-box")).toBeNull();
+    await act(async () => knopf("Schließen").click());
+  });
+
   it("a draft opened again later gets the picture of now, not the one of its first opening", async () => {
     const symbol = () => document.querySelector(".feedback-symbol") as HTMLButtonElement;
     const tippe = (text: string) =>
