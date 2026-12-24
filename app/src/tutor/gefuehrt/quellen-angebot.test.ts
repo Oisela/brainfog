@@ -21,4 +21,19 @@ describe("the choice of a source", () => {
     expect(quellenAngebot(viele, "uni/").length).toBe(MAX_TREFFER);
     expect(quellenAngebot(viele, "OPTIK").map((x) => x.datei)).toEqual(["Skript Optik.pdf"]);
   });
+
+  it("matches umlauts, ß, ae/oe/ue digraphs and plain substrings", () => {
+    const umlaute = [
+      q("Wärmelehre/Skript.pdf"),
+      q("Uni/Übungsblatt 2.pdf"),
+      q("Größenordnung.pdf"),
+      q("Aktuell.pdf"),
+    ];
+    expect(quellenAngebot(umlaute, "warme").map((x) => x.datei)).toEqual(["Wärmelehre/Skript.pdf"]);
+    expect(quellenAngebot(umlaute, "waerme").map((x) => x.datei)).toEqual(["Wärmelehre/Skript.pdf"]);
+    expect(quellenAngebot(umlaute, "uebung").map((x) => x.datei)).toEqual(["Uni/Übungsblatt 2.pdf"]);
+    expect(quellenAngebot(umlaute, "groesse").map((x) => x.datei)).toEqual(["Größenordnung.pdf"]);
+    expect(quellenAngebot(umlaute, "grosse").map((x) => x.datei)).toEqual(["Größenordnung.pdf"]);
+    expect(quellenAngebot(umlaute, "ell").map((x) => x.datei)).toEqual(["Aktuell.pdf"]);
+  });
 });
