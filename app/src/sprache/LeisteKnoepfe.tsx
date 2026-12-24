@@ -44,6 +44,7 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
             ? "verarbeitet"
             : "hoert";
   const name = live.an ? `Live-Modus beenden (${LIVE_STATUS_TEXT[zustand === "aus" ? "hoert" : zustand]})` : `Live-Modus (${GESPRAECHSWEG_TITEL[weg]}): er hört immer zu`;
+  const gesperrt = !live.an && (diktat || (!bereit && weg === "kette"));
   return (
     <>
       <button
@@ -53,7 +54,7 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
         aria-label={name}
         title={name}
         aria-pressed={live.an}
-        disabled={!live.an && (diktat || (!bereit && weg === "kette"))}
+        disabled={gesperrt}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => void leiste.schalteLive()}
       >
@@ -78,7 +79,13 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
             {live.hinweis}
           </span>
         )}
-        {live.fehler && <SpracheFehler text={live.fehler} onSchliessen={() => liveModus.vergissFehler()} />}
+        {live.fehler && (
+          <SpracheFehler
+            text={live.fehler}
+            onErneut={live.an || gesperrt ? undefined : () => void leiste.schalteLive()}
+            onSchliessen={() => liveModus.vergissFehler()}
+          />
+        )}
       </Meldung>
     </>
   );

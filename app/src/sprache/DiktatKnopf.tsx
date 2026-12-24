@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { SymbolBild } from "../design/SymbolBild";
 import { istAltGr } from "../layout/tastatur";
@@ -35,8 +35,38 @@ export function schreibtText(stand: AufnahmeZustand["stand"]): string {
   return `Wird aufgeschrieben … Teil ${stand.fertig + 1} von ${stand.gesamt}`;
 }
 
-/** The one sentence of a failure; a missing model or key comes with the direct link to its settings page. */
-export function SpracheFehler({ text, onSchliessen }: { text: string; onSchliessen?: () => void }) {
+/**
+ * What a running recording says about itself; `children` name the keys. Only the state is announced:
+ * in the same live region the clock would speak every second and the words over the speaker.
+ */
+export function AufnahmeStatus({ z, children }: { z: AufnahmeZustand; children: ReactNode }) {
+  const hoert = z.phase === "hoert";
+  const laufzeit = useLaufzeit(hoert);
+  return (
+    <>
+      <span className="klein aufnahme-status" role="status" aria-live="polite" data-testid="aufnahme-status">
+        {hoert ? "Ich höre zu" : schreibtText(z.stand)}
+      </span>
+      {hoert && (
+        <span className="klein gedaempft">
+          <span role="timer">{laufzeit}</span>{" "}
+          {z.teil && (
+            <span className="diktat-vorschau" data-testid="diktat-vorschau">
+              {z.teil}
+            </span>
+          )}{" "}
+          {children}
+        </span>
+      )}
+    </>
+  );
+}
+
+/**
+ * The one sentence of a failure; a missing model or key comes with the direct link to its settings page.
+ * `onErneut` tries again, except without the model: that fails until it is loaded.
+ */
+export function SpracheFehler({ text, onErneut, onSchliessen }: { text: string; onErneut?: () => void; onSchliessen?: () => void }) {
   const ziel = fehltModell(text)
     ? hashFuer("tutor")
     : /Schlüssel|Verbindung zu ElevenLabs/i.test(text)
@@ -50,6 +80,11 @@ export function SpracheFehler({ text, onSchliessen }: { text: string; onSchliess
           Zu den Einstellungen
         </a>
       )}
+      {onErneut && !fehltModell(text) && (
+        <button type="button" className="verweis" onMouseDown={(e) => e.preventDefault()} onClick={onErneut}>
+          Erneut versuchen
+        </button>
+      )}{" "}
       {onSchliessen && (
         <button type="button" className="verweis" onMouseDown={(e) => e.preventDefault()} onClick={onSchliessen}>
           Schließen
@@ -84,7 +119,6 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = f
   const fremd = z.phase !== "ruhe" && !meins;
   const fehler = z.fehler?.besitzer === id ? z.fehler.text : null;
   const hinweis = z.hinweis?.besitzer === id ? z.hinweis.text : null;
-  const laufzeit = useLaufzeit(hoert);
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
   const zielRef = useRef(ziel);
@@ -138,7 +172,7 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = f
       <button
         type="button"
         className="diktat-knopf"
-        data-phase={hoert ? "hoert" : schreibt ? "schreibt" : "ruhe"}
+        data-phase={hoert ? "hoert" : schreibt ? "schreibt" : fehler ? "fehler" : "ruhe"}
         data-testid="diktat-knopf"
         aria-label={name}
         aria-pressed={hoert}
@@ -150,35 +184,25 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = f
       >
         <SymbolBild name="mikrofon" groesse={16} />
       </button>
+      {/* Always there, shown by CSS: the row of a bar keeps its elements in every state. The button's name says it to screen readers. */}
+      <span className="klein diktat-bereit" aria-hidden="true">
+        Bereit <kbd>Alt+D</kbd>
+      </span>
       <Meldung>
         {hoert && <MikrofonPegel />}
-        {hoert && (
-          <span className="klein gedaempft" role="status">
-            {z.teil ? (
-              <>
-                <span className="diktat-vorschau" data-testid="diktat-vorschau">
-                  {z.teil}
-                </span>{" "}
-                <kbd>Enter</kbd> {enterTat}, <kbd>Esc</kbd> verwirft.
-              </>
-            ) : (
-              <>
-                Ich höre zu {laufzeit}. <kbd>Enter</kbd> {enterTat}, <kbd>Esc</kbd> verwirft.
-              </>
-            )}
-          </span>
-        )}
-        {schreibt && (
-          <span className="klein gedaempft" role="status">
-            {schreibtText(z.stand)}
-          </span>
+        {(hoert || schreibt) && (
+          <AufnahmeStatus z={z}>
+            <kbd>Enter</kbd> {enterTat}, <kbd>Esc</kbd> verwirft.
+          </AufnahmeStatus>
         )}
         {hinweis && (
           <span className="klein gedaempft" role="status" data-testid="sprache-hinweis">
             {hinweis}
           </span>
         )}
-        {fehler && <SpracheFehler text={fehler} onSchliessen={() => aufnahme.vergissFehler()} />}
+        {fehler && (
+          <SpracheFehler text={fehler} onErneut={deaktiviert ? undefined : umschalten} onSchliessen={() => aufnahme.vergissFehler()} />
+        )}
       </Meldung>
     </span>
   );
