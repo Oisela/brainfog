@@ -241,4 +241,31 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(gefiltert.map(([g, l]) => [g, l.map((w) => w.id)])).toEqual([["", ["4", "1"]]]);
     expect(items.map((x) => x.id)).toEqual(snapshot);
   });
+
+  it("clears tutor history search on Escape and stops propagation only while non-empty", async () => {
+    const elternEsc = vi.fn();
+    document.body.addEventListener("keydown", elternEsc);
+    try {
+      await zeige("tutor");
+      const feld = ziel.querySelector<HTMLInputElement>("input.reiter-suche")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "Optik");
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(feld.value).toBe("Optik");
+
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(feld.value).toBe("");
+      expect(elternEsc).not.toHaveBeenCalled();
+
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(elternEsc).toHaveBeenCalledTimes(1);
+    } finally {
+      document.body.removeEventListener("keydown", elternEsc);
+    }
+  });
 });

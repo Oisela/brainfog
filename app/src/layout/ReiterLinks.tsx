@@ -285,7 +285,22 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           <SymbolBild name="einklappen" />
         </button>
       </div>
-      <input type="search" className="reiter-suche" placeholder={t("⌕ Suchen", "⌕ Search")} aria-label={t("Im Tutor-Verlauf suchen", "Search tutor history")} value={suche} onChange={(e) => setSuche(e.target.value)} />
+      <input
+        type="search"
+        className="reiter-suche"
+        placeholder={t("⌕ Suchen", "⌕ Search")}
+        aria-label={t("Im Tutor-Verlauf suchen", "Search tutor history")}
+        value={suche}
+        onChange={(e) => setSuche(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && suche) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.nativeEvent.stopPropagation();
+            setSuche("");
+          }
+        }}
+      />
       <div className="reiter-verlauf">
         {gruppen.length === 0 && <p className="gedaempft">{suche ? t("Nichts gefunden.", "Nothing found.") : t("Noch nichts.", "Nothing yet.")}</p>}
         {gruppen.map(([name, liste]) => (

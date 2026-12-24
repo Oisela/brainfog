@@ -81,7 +81,12 @@ export function DateiBaum({ alle, cortex, fehler, onWaehle }: { alle: SuchDatei[
           value={suche}
           onChange={(e) => setSuche(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && treffer?.length) {
+            if (e.key === "Escape" && suche) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.nativeEvent.stopPropagation();
+              setSuche("");
+            } else if (e.key === "Enter" && treffer?.length) {
               e.preventDefault();
               onWaehle(treffer[0]);
             }

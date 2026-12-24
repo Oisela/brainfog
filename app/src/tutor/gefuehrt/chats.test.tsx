@@ -243,4 +243,69 @@ describe("frühere Chats auf der Seite Tutor", () => {
     await klick("Schließen");
     expect(ort.querySelector(".tutor-whiteboard")).not.toBeNull();
   });
+
+  it("clears source and session search on Escape and stops propagation only while non-empty", async () => {
+    hinten.liste = [ALT, GEFUEHRT];
+    const basis = api();
+    const quellen = Array.from({ length: 22 }, (_, i) => ({
+      id: null,
+      titel: `Skript ${i}`,
+      datei: `Uni/Skript${i}.pdf`,
+      seiten: 10,
+      mit_text: true,
+      vorhanden: true,
+    }));
+    const customApi: GefuehrtApi = {
+      ...basis,
+      stand: async () => ({ ...(await basis.stand()), quellen }),
+    };
+    const elternEsc = vi.fn();
+    ort = document.createElement("div");
+    document.body.append(ort);
+    wurzel = createRoot(ort);
+    await act(async () =>
+      wurzel.render(
+        <div onKeyDown={(e) => e.key === "Escape" && elternEsc()}>
+          <MitTutor api={customApi} />
+        </div>,
+      ),
+    );
+    const tippe = async (feld: HTMLInputElement, wert: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, wert);
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    // Session search
+    const sitzSuche = ort.querySelector<HTMLInputElement>('input[aria-label="Sitzungen durchsuchen"]')!;
+    await tippe(sitzSuche, "Bragg");
+    expect(sitzSuche.value).toBe("Bragg");
+    await act(async () => {
+      sitzSuche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(sitzSuche.value).toBe("");
+    expect(elternEsc).not.toHaveBeenCalled();
+
+    await act(async () => {
+      sitzSuche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(elternEsc).toHaveBeenCalledTimes(1);
+
+    // Source search (mode "quelle")
+    await klick("Frage zur Quelle");
+    const quellSuche = ort.querySelector<HTMLInputElement>('input[aria-label="Quelle suchen"]')!;
+    await tippe(quellSuche, "Skript 5");
+    expect(quellSuche.value).toBe("Skript 5");
+    await act(async () => {
+      quellSuche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(quellSuche.value).toBe("");
+    expect(elternEsc).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      quellSuche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(elternEsc).toHaveBeenCalledTimes(2);
+  });
 });
