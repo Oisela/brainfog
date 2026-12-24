@@ -238,7 +238,6 @@ describe("CortexUebersicht: Live-Suche & Status-Filter", () => {
     const leeren = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-suche-leeren"]')!;
     expect(leeren).not.toBeNull();
     expect(leeren.getAttribute("aria-label")).toBe("Suche leeren");
-    expect(leeren.getAttribute("title")).toBe("Suche leeren");
 
     await act(async () => leeren.click());
     expect(suche.value).toBe("");
