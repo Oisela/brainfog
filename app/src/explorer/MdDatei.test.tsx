@@ -295,6 +295,51 @@ describe("Auftrag and Üben in a Markdown file of Dateien (NO10)", () => {
     expect(css).toMatch(/\.explorer-md\[data-a4\]\s+\.explorer-md-editor[\s\S]*?width:\s*min\(calc\(720px \* var\(--md-zoom,\s*1\)\),\s*100%\)/);
   });
 
+  it("keeps .explorer-inhalt as the single scroll container and caps .schreiben-rand height when Auftrag/Üben is open (#2835)", async () => {
+    const css = readFileSync("src/explorer/explorer.css", "utf8");
+    expect(css).not.toContain("data-rand");
+    expect(css).toMatch(/\.explorer-md-coach\s*>\s*\.schreiben-rand\s*\{[^}]*max-height:\s*clamp\(7rem,\s*calc\(40vh - 8rem\),\s*22rem\);/);
+
+    await oeffne("Essay.md");
+    const stil = document.createElement("style");
+    stil.textContent = ["src/design/tokens.css", "src/design/base.css", "src/schreiben/schreiben.css", "src/explorer/explorer.css"]
+      .map((p) => readFileSync(p, "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    try {
+      const coach = () => wurzel.querySelector<HTMLElement>(".explorer-md-coach")!;
+      const kommentar = () => wurzel.querySelector<HTMLElement>(".kommentar-layout")!;
+      const rand = () => wurzel.querySelector<HTMLElement>(".explorer-md-coach > .schreiben-rand");
+
+      // Closed: sticky coach bar at bottom.
+      expect(rand()).toBeNull();
+      expect(getComputedStyle(coach()).position).toBe("sticky");
+      expect(getComputedStyle(kommentar()).overflowY).not.toBe("auto");
+
+      // Open Auftrag: same single scroll container (no jump on toggle), coach bar stays sticky, panel scrolls on its own.
+      await klick(knopf("Auftrag"));
+      expect(rand()).not.toBeNull();
+      expect(getComputedStyle(coach()).position).toBe("sticky");
+      expect(getComputedStyle(kommentar()).overflowY).not.toBe("auto");
+      expect(getComputedStyle(rand()!).overflowY).toBe("auto");
+
+      // Open Üben: same behavior.
+      await klick(knopf("Üben (1)"));
+      expect(rand()).not.toBeNull();
+      expect(getComputedStyle(coach()).position).toBe("sticky");
+      expect(getComputedStyle(kommentar()).overflowY).not.toBe("auto");
+      expect(getComputedStyle(rand()!).overflowY).toBe("auto");
+
+      // Close Üben: coach bar stays sticky without changing scroll container.
+      await klick(knopf("Üben (1)"));
+      expect(rand()).toBeNull();
+      expect(getComputedStyle(coach()).position).toBe("sticky");
+      expect(getComputedStyle(kommentar()).overflowY).not.toBe("auto");
+    } finally {
+      stil.remove();
+    }
+  });
+
   it("builds link targets with unique stems and full relative paths for duplicate stems", async () => {
     const { dateiVerweisZiele } = await import("./MdDatei");
     const ziele = dateiVerweisZiele([

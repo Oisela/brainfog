@@ -960,11 +960,14 @@
 .explorer-md > .explorer-md-coach {
   flex-wrap: wrap;
 }
-/* Auftrag and Üben (NO10): the same margin as on the Schreiben page, as a row above the line. */
+/* Auftrag and Üben (NO10): the same margin as on the Schreiben page, as a row above the line.
+   Keep .explorer-inhalt as the single scroll container (preserving scroll position on toggle and
+   keeping the coach bar visible at 800×720) and cap the panel lower on short viewports (#2835). */
 .explorer-md-coach > .schreiben-rand {
   flex: 1 0 100%;
   width: auto;
-  max-height: 40vh;
+  max-height: clamp(7rem, calc(40vh - 8rem), 22rem);
+  padding: var(--s3) var(--s4);
   border-left: 0;
   border-bottom: 1px solid var(--rule);
 }
