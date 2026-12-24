@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { pdfOrdnerEntfernen, pdfOrdnerListe } from "../api";
 import { Hilfe } from "../design/Hilfe";
+import { enthaelt, normalisiere } from "../lernen/liste";
 import { textAbgleich } from "./abgleich";
 import "./pdf-ordner.css";
 
@@ -72,8 +73,8 @@ export function PdfOrdner() {
   }
 
   const zeigeFilter = liste !== null && liste.length >= FILTER_AB_ORDNERN;
-  const nadel = zeigeFilter ? filter.trim().toLowerCase() : "";
-  const sichtbar = liste ? (nadel ? liste.filter((o) => o.toLowerCase().includes(nadel)) : liste) : [];
+  const nadel = zeigeFilter ? normalisiere(filter.trim()) : "";
+  const sichtbar = liste ? (nadel ? liste.filter((o) => enthaelt(normalisiere(o), nadel)) : liste) : [];
   const zeigeBalken = stand.gesamt > 0 && (stand.laeuft || stand.fertig < stand.gesamt);
   const fertigGeklemmt = Math.max(0, Math.min(stand.fertig, stand.gesamt));
   const prozent = prozentWert(fertigGeklemmt, stand.gesamt);
