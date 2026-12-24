@@ -299,6 +299,7 @@ describe("PdfSuche und PdfNotiz (0.7, I3)", () => {
     ["Zählen", "Zahlen", "2.1 Zählen"],
     ["Zaehlen", "Zahlen", "2.1 Zählen"],
     ["Oel", "Daraus folgt", "2.1 Öl"],
+    ["Prüfen (lern pruefe)", "Lernen und Prüfen", "2.1 Prüfen (lern pruefe)"],
     ["Groesse der Kraft", "Der Betrag der Kraft", "2.1 Größe der Kraft"],
   ])("jumps to the section spelled like %s, not to %s before it", async (abschnitt, davor, gemeint) => {
     const d: Datei = { kennung: "K:nah", pfad: "T3/Nah.md", art: null, cortex: T3, herkunft: null, da: true };

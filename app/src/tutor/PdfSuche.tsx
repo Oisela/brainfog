@@ -74,6 +74,16 @@ function ausgeschrieben(text: string): string {
   return text.normalize("NFD").toLowerCase().replace(/([aou])\u0308/g, "$1e");
 }
 
+/**
+ * How a title word may stand in the text, strictest first; a looser one only decides between places equal so far.
+ * `enthaelt` alone takes "Kräfte" for "Kraft", digraphs alone take "Prüfen" for `pruefe`.
+ */
+const STUFEN: ((text: string, wort: string) => boolean)[] = [
+  (t, w) => t.normalize("NFC").toLowerCase().includes(w.toLowerCase()),
+  (t, w) => ausgeschrieben(t).includes(ausgeschrieben(w)),
+  (t, w) => enthaelt(normalisiere(t), normalisiere(w)),
+];
+
 /** Read-only Markdown note shown in the Tutor sidebar instead of the PDF, framing `abschnitt` if given. */
 export function PdfNotiz({
   vault,
@@ -117,10 +127,7 @@ export function PdfNotiz({
     let punkte = 0;
     for (const n of el.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li")) {
       const t = n.textContent ?? "";
-      const genau = woerter.filter((w) => ausgeschrieben(t).includes(ausgeschrieben(w))).length;
-      const aehnlich = woerter.filter((w) => enthaelt(normalisiere(t), normalisiere(w))).length;
-      // `enthaelt` also takes "Kräfte" for "Kraft", so it only decides between equally exact places.
-      const treffer = genau * (woerter.length + 1) + aehnlich;
+      const treffer = STUFEN.reduce((p, steht) => p * (woerter.length + 1) + woerter.filter((w) => steht(t, w)).length, 0);
       if (treffer > punkte) {
         punkte = treffer;
         beste = n;
