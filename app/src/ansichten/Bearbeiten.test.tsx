@@ -103,4 +103,59 @@ describe("Bearbeitfeld", () => {
     expect(onSpeichern).not.toHaveBeenCalled();
     expect(onEnde).toHaveBeenCalledTimes(1);
   });
+
+  // Older webviews report composition only through keyCode 229.
+  it.each([{ isComposing: true }, { keyCode: 229 }])("leaves Enter and Escape to the IME while composing (%o)", async (ime) => {
+    const onSpeichern = vi.fn(async () => {});
+    const onEnde = vi.fn();
+    const amFenster = vi.fn();
+    act(() => {
+      root.render(<Bearbeitfeld wert="Alt" name="Titel" onSpeichern={onSpeichern} onEnde={onEnde} />);
+    });
+    const input = box.querySelector<HTMLInputElement>("input")!;
+    act(() => setInputValue(input, "Neu"));
+
+    window.addEventListener("keydown", amFenster);
+    try {
+      for (const key of ["Enter", "Escape"]) {
+        const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...ime });
+        await act(async () => {
+          input.dispatchEvent(e);
+        });
+        expect(e.defaultPrevented).toBe(false);
+      }
+    } finally {
+      window.removeEventListener("keydown", amFenster);
+    }
+
+    expect(amFenster.mock.calls.map(([e]) => e.key)).toEqual(["Enter"]);
+    expect(onSpeichern).not.toHaveBeenCalled();
+    expect(onEnde).not.toHaveBeenCalled();
+    expect(input.value).toBe("Neu");
+  });
+
+  it("keeps a regular Escape away from window listeners", () => {
+    const onEnde = vi.fn();
+    const amFenster = vi.fn();
+    act(() => {
+      root.render(<Bearbeitfeld wert="Alt" name="Titel" onSpeichern={vi.fn(async () => {})} onEnde={onEnde} />);
+    });
+    const input = box.querySelector<HTMLInputElement>("input")!;
+    act(() => setInputValue(input, "Neu"));
+
+    const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    window.addEventListener("keydown", amFenster);
+    try {
+      act(() => {
+        input.dispatchEvent(e);
+      });
+    } finally {
+      window.removeEventListener("keydown", amFenster);
+    }
+
+    expect(amFenster).not.toHaveBeenCalled();
+    expect(e.defaultPrevented).toBe(true);
+    expect(input.value).toBe("Alt");
+    expect(onEnde).toHaveBeenCalledTimes(1);
+  });
 });

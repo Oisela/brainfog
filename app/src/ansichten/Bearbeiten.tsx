@@ -69,6 +69,10 @@ export function Bearbeitfeld({
         }}
         onBlur={() => void speichere()}
         onKeyDown={(e) => {
+          // Esc only concerns this field: listeners further up must not also close their view.
+          if (e.key === "Escape") e.stopPropagation();
+          // During IME composition Enter and Esc belong to the IME; some webviews only report keyCode 229.
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
           if (e.key === "Enter") {
             e.preventDefault();
             void speichere();
