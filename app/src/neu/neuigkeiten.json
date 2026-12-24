@@ -6,7 +6,7 @@
       "kurz": "Versionsvergleich, Ladebalken und 1-Klick-Ausblenden.",
       "satz": "Der Update-Hinweis in der Kopfzeile zeigt dir jetzt den Versionsvergleich (etwa v0.8.69 → v0.8.70), beim Laden einen Fortschrittsbalken mit Prozenten und im Ruhezustand einen „Später“-Knopf, der den Hinweis nur bis zum nächsten Start ausblendet; auf schmalen Fenstern weichen zuerst Vergleich und Zusatztexte, nie die Knöpfe.",
       "ziel": "einstellungen/ueber",
-      "probier": "Sobald ein Update bereitsteht, siehst du in der Kopfzeile den Versionsvergleich, beim Laden den Fortschrittsbalken und „Später“ zum Ausblenden bis zum nächsten Start; das Update bleibt unter Einstellungen › Über & Updates erreichbar.",
+      "probier": "Das Update findest du jederzeit unter Einstellungen › Über & Updates.",
       "art": "feature",
       "grafik": "allgemein"
     },
