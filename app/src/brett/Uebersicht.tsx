@@ -11,6 +11,7 @@ import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
 import { explorerApi } from "../explorer/api";
+import { normalisiere } from "../lernen/liste";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { BrettKopf } from "../../../typen/BrettKopf";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -129,9 +130,9 @@ const ALLE = "__alle__";
 
 function passtZurSuche(w: Whiteboard, q: string): boolean {
   return (
-    w.titel.toLowerCase().includes(q) ||
-    (w.cortex || "Ohne Cortex").toLowerCase().includes(q) ||
-    datum(w.zuletzt).toLowerCase().includes(q)
+    normalisiere(w.titel).includes(q) ||
+    normalisiere(w.cortex || "Ohne Cortex").includes(q) ||
+    normalisiere(datum(w.zuletzt)).includes(q)
   );
 }
 
@@ -183,7 +184,7 @@ function UebersichtDialog({
     sucheRef.current?.focus();
   }, [hatLeiste]);
 
-  const anfrage = suche.trim().toLowerCase();
+  const anfrage = normalisiere(suche.trim());
   const aktiverFilter = fachFilter !== ALLE && reihen && !reihen.some((r) => (r.cortex || OHNE) === fachFilter) ? ALLE : fachFilter;
   const hatFilter = !!anfrage || aktiverFilter !== ALLE;
   const suchTreffer = useMemo(
