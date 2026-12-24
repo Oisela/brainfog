@@ -3,7 +3,7 @@ import { standWort } from "../ansichten/blatt-darstellung";
 import { datumText } from "../ansichten/faecher-darstellung";
 import { seitenText } from "../ansichten/leseplan-darstellung";
 import { artText } from "../ansichten/pruefungen-darstellung";
-import { rollenWort } from "../lernen/liste";
+import { normalisiere, rollenWort } from "../lernen/liste";
 import type { LektionKurz } from "../lernen/typen";
 
 /** The four fixed compartments of a topic, always in this order (entwuerfe/gesamt). */
@@ -185,9 +185,9 @@ export type RegalFilter = "alle" | RegalTyp;
 
 function passtDingText(d: Ding, query: string): boolean {
   return (
-    d.titel.toLowerCase().includes(query) ||
-    (d.zusatz !== null && d.zusatz.toLowerCase().includes(query)) ||
-    d.status.wort.toLowerCase().includes(query)
+    normalisiere(d.titel).includes(query) ||
+    (d.zusatz !== null && normalisiere(d.zusatz).includes(query)) ||
+    normalisiere(d.status.wort).includes(query)
   );
 }
 
@@ -198,12 +198,12 @@ function filtereDing(d: Ding, query: string): Ding | null {
   return teile.length > 0 ? { ...d, teile } : null;
 }
 
-/** Case-insensitive search across all four compartments, keeping matching child parts. */
+/** Search without regard to case, accents and "ß" across all four compartments, keeping matching child parts. */
 export function filtereRegal(
   faecher: readonly [Ding[], Ding[], Ding[], Ding[]],
   suche: string,
 ): [Ding[], Ding[], Ding[], Ding[]] {
-  const q = suche.trim().toLowerCase();
+  const q = normalisiere(suche.trim());
   if (!q) return [faecher[0], faecher[1], faecher[2], faecher[3]];
   const filterListe = (liste: readonly Ding[]) =>
     liste.map((d) => filtereDing(d, q)).filter((d): d is Ding => d !== null);
