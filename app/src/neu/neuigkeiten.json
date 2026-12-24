@@ -4,7 +4,7 @@
       "id": "applet-rahmen-status-0869",
       "titel": "Applet-Rahmen: Neu laden & Zustandszeile",
       "kurz": "Zustand sehen und direkt neu starten.",
-      "satz": "Jeder Applet- und Tafel-Rahmen hat jetzt eine gemeinsame Leiste mit dem aktuellen Stand (lädt, bereit, antwortet nicht, angehalten) und einem Knopf zum Neuladen oder Neustarten; Szenen und Voreinstellungen der Lektion werden danach erneut übergeben.",
+      "satz": "Applet- und Tafel-Rahmen haben jetzt eine gemeinsame Leiste mit dem aktuellen Stand (lädt, bereit, antwortet nicht, angehalten) und einem Knopf zum Neuladen oder Neustarten (Erklärkacheln auf dem Whiteboard zeigen sie nur beim Laden und bei Fehlern); Szenen und Voreinstellungen der Lektion werden danach erneut übergeben.",
       "ziel": "tutor",
       "probier": "Öffne eine Tafel oder ein Applet und klicke in der oberen Leiste auf „Neu laden“.",
       "art": "feature",
@@ -17,14 +17,6 @@
       "satz": "Im Randbereich „Auftrag“ filterst du ab zwei Einträgen nach Alle, Offen und Erledigt, jeweils mit Anzahl; als erledigt zählt nur ein Urteil zum aktuellen Text, Veraltetes, Unklares und Ungeprüftes bleibt offen.",
       "ziel": "dateien",
       "probier": "Öffne in „Dateien“ einen Auftrag mit mindestens zwei Punkten und klicke auf „Offen“.",
-      "art": "feature",
-      "grafik": "allgemein"
-    },
-    {
-      "id": "link-vorschau-0869",
-      "titel": "Link-Vorschau: Domain-Badge, Kopieren & Retry",
-      "kurz": "Ziel-Domain, 1-Klick-Kopieren und Neuladen.",
-      "satz": "Die neue Link-Vorschau-Komponente zeigt die Ziel-Domain als Badge, kopiert die Adresse mit einem Klick samt „Kopiert“-Rückmeldung und bietet bei Ladefehlern „Erneut laden“; die Einbindung in die Ansichten folgt separat.",
       "art": "feature",
       "grafik": "allgemein"
     },
@@ -43,8 +35,8 @@
       "titel": "Kartenliste nach Status filtern",
       "kurz": "Alle, Fällig oder Gesperrt, mit Reset.",
       "satz": "Die Kartenliste filterst du jetzt nach Alle, Fällig und Gesperrt, jeweils mit Anzahl innerhalb von Suche und Thema; die Suche leerst du mit × oder Esc, und ein Knopf setzt Suche, Thema und Status zusammen zurück.",
-      "ziel": "wiederholen",
-      "probier": "Öffne die Kartenliste, klicke auf „Fällig“ und probiere das Zurücksetzen der Filter.",
+      "ziel": "faecher",
+      "probier": "Öffne in einem Fach den Reiter „Karten“, klicke auf „Fällig“ und probiere das Zurücksetzen der Filter.",
       "art": "feature",
       "grafik": "allgemein"
     },
@@ -53,8 +45,8 @@
       "titel": "Mündliches Protokoll nach Stand filtern",
       "kurz": "Alle, Sitzt, Wacklig oder Lücke.",
       "satz": "Im mündlichen Prüfungsprotokoll filterst du die bewerteten Themen jetzt nach Alle, Sitzt, Wacklig und Lücke mit Live-Zählern; ist ein Filter leer, bringt dich „Alle zeigen“ mit einem Klick zurück.",
-      "ziel": "tutor",
-      "probier": "Öffne ein mündliches Prüfungsprotokoll und filtere nach „Wacklig“ oder „Lücke“.",
+      "ziel": "faecher",
+      "probier": "Öffne in einem Fach den Reiter „Prüfung“, öffne ein mündliches Prüfungsprotokoll und filtere nach „Wacklig“ oder „Lücke“.",
       "art": "feature",
       "grafik": "allgemein"
     },
@@ -103,8 +95,8 @@
       "titel": "Fehler nachüben: Offen & Geschafft filtern",
       "kurz": "Fortschritt sehen und gezielt weiterüben.",
       "satz": "Ab zwei Teilaufgaben zeigt „Fehler nachüben“ die Filter Alle, Offen und Geschafft mit Zählern sowie „X von Y allein geschafft“; ist ein Filter leer, setzt „Alle zeigen“ ihn zurück.",
-      "ziel": "tutor",
-      "probier": "Öffne „Fehler nachüben“ zu einer Prüfung mit mehreren Teilaufgaben und klicke auf „Offen“.",
+      "ziel": "faecher",
+      "probier": "Öffne in einem Fach den Reiter „Prüfung“, öffne die Auswertung einer Probeprüfung mit mehreren Teilaufgaben und klicke unter „Fehler nachüben“ auf „Offen“.",
       "art": "feature",
       "grafik": "allgemein"
     },
