@@ -116,6 +116,10 @@
 .kopf-rechts .version-marke {
   margin: 0;
 }
+.kopf-version {
+  flex: none;
+  white-space: nowrap;
+}
 /* The preparations (LaufMarken, VH2): in the middle of the header, chips like the update notice
    (update.css). Running is quiet; ready turns green and fills, so he sees it from the side. */
 /* 7. 12.: always in the middle of the window, not of the space left between places and tools,

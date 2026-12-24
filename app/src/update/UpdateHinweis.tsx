@@ -105,7 +105,11 @@ async function installieren(onProgress?: (f: LadeFortschritt) => void): Promise<
   if (inTauri) await absturzGeplanterNeustart(true).catch(() => {});
   let geladen = 0;
   let gesamt: number | null = null;
-  let letztesProzent: number | null = null;
+  let letzterWert: string | null = null;
+  const schluessel = (stand: LadeFortschritt) => {
+    const prozent = fortschrittProzent(stand);
+    return prozent !== null ? `${prozent}%` : formatBytes(stand.geladen);
+  };
   const onEvent = (event: DownloadEvent) => {
     if (!onProgress) return;
     if (event.event === "Started") {
@@ -114,21 +118,22 @@ async function installieren(onProgress?: (f: LadeFortschritt) => void): Promise<
         typeof event.data.contentLength === "number" && event.data.contentLength > 0
           ? event.data.contentLength
           : null;
-      letztesProzent = fortschrittProzent({ geladen, gesamt });
-      onProgress({ geladen, gesamt });
+      const stand: LadeFortschritt = { geladen, gesamt };
+      letzterWert = schluessel(stand);
+      onProgress(stand);
     } else if (event.event === "Progress") {
       geladen += Math.max(0, event.data.chunkLength);
       const stand: LadeFortschritt = { geladen, gesamt };
-      const prozent = fortschrittProzent(stand);
-      // Throttle determinate updates to integer percentage steps to avoid flooding React renders.
-      if (prozent === null || prozent !== letztesProzent) {
-        letztesProzent = prozent;
+      // Throttle determinate (1 %) and indeterminate (formatted KB/MB) updates to avoid flooding React renders.
+      const wert = schluessel(stand);
+      if (wert !== letzterWert) {
+        letzterWert = wert;
         onProgress(stand);
       }
     } else if (event.event === "Finished") {
       if (gesamt !== null) geladen = gesamt;
       const stand: LadeFortschritt = { geladen, gesamt };
-      letztesProzent = fortschrittProzent(stand);
+      letzterWert = schluessel(stand);
       onProgress(stand);
     }
   };
@@ -203,17 +208,18 @@ export function UpdateKnopf({ beschriftung, ausblendbar = false }: { beschriftun
     };
   }, []);
   if (!update) return null;
-  if (ausblendbar && spaeter === update.version) return null;
+  if (ausblendbar && neustart === null && spaeter === update.version) return null;
 
   const zeigeVergleich = aktuell !== null && parseVersion(aktuell) !== null && aktuell !== update.version;
   const kannSpaeter = ausblendbar && schritt === null && neustart === null;
   const prozent = fortschrittProzent(fortschritt);
+  const geladen = fortschritt?.geladen ?? 0;
   const fortschrittText =
     prozent !== null
       ? `${prozent} %`
-      : fortschritt && fortschritt.geladen > 0
-        ? formatBytes(fortschritt.geladen)
-        : "Startet …";
+      : geladen === 0
+        ? "Startet …"
+        : formatBytes(geladen);
 
   const signaturFehler = ladeFehler !== null && istSignaturFehler(ladeFehler);
   const oeffnen = () => {
@@ -273,13 +279,13 @@ export function UpdateKnopf({ beschriftung, ausblendbar = false }: { beschriftun
     neustart !== null
       ? "Die neue Version ist installiert; es fehlt nur der Neustart"
       : signaturFehler
-        ? `Signaturprüfung fehlgeschlagen – kein unsignierter Download: ${ladeFehler}`
+        ? `Update abgebrochen – Signaturprüfung fehlgeschlagen (kein unsignierter Download): ${ladeFehler}`
         : ladeFehler !== null
-          ? `Update ließ sich nicht installieren: ${ladeFehler}`
+          ? `Download-Seite öffnen – Update ließ sich nicht installieren: ${ladeFehler}`
           : fehler !== null
-            ? `Sicherung unvollständig: ${fehler}`
+            ? `Trotzdem zu v${update.version} – Sicherung unvollständig: ${fehler}`
             : "Sichert zuerst den Vault, dann lädt und installiert es das Update und startet die App neu";
-  const text =
+  const vollerText =
     linkFehler ??
     (neustart === "laeuft"
       ? "Starte neu …"
@@ -298,6 +304,41 @@ export function UpdateKnopf({ beschriftung, ausblendbar = false }: { beschriftun
                 : fehler !== null
                   ? `Sicherung unvollständig – trotzdem zu v${update.version}`
                   : (beschriftung ?? (zeigeVergleich ? "Update installieren" : `Update verfügbar: v${update.version}`)));
+  const kopfText =
+    linkFehler ??
+    (neustart === "laeuft"
+      ? "Starte neu …"
+      : neustart === "haengt"
+        ? "Jetzt neu starten"
+        : schritt === "sichern"
+          ? "Sichere …"
+          : schritt === "laden"
+            ? "Lade …"
+            : signaturFehler
+              ? "Signatur ungültig"
+              : ladeFehler !== null
+                ? "Fehler – Download"
+                : fehler !== null
+                  ? "Sicherung fehlt"
+                  : (beschriftung ?? (zeigeVergleich ? "Update installieren" : `Update v${update.version}`)));
+  const schmalText =
+    linkFehler !== null
+      ? "Link-Fehler"
+      : neustart === "laeuft"
+        ? "Neustart …"
+        : neustart === "haengt"
+          ? "Neustart"
+          : schritt === "sichern"
+            ? "Sichere …"
+            : schritt === "laden"
+              ? "Lade"
+              : signaturFehler
+                ? "Signatur!"
+                : ladeFehler !== null
+                  ? "Fehler"
+                  : fehler !== null
+                    ? "Backup?"
+                    : (beschriftung ?? "Update");
 
   return (
     <span
@@ -325,10 +366,18 @@ export function UpdateKnopf({ beschriftung, ausblendbar = false }: { beschriftun
         type="button"
         className="update-hinweis"
         disabled={schritt !== null || neustart === "laeuft" || signaturFehler}
+        aria-label={ausblendbar ? vollerText : undefined}
         title={titel}
         onClick={() => void klick()}
       >
-        {text}
+        {ausblendbar ? (
+          <>
+            <span className="update-text-lang" aria-hidden="true">{kopfText}</span>
+            <span className="update-text-kurz" aria-hidden="true">{schmalText}</span>
+          </>
+        ) : (
+          vollerText
+        )}
       </button>
       {schritt === "laden" && (
         <span className="update-fortschritt" data-testid="update-fortschritt">
@@ -344,7 +393,7 @@ export function UpdateKnopf({ beschriftung, ausblendbar = false }: { beschriftun
               style={prozent === null ? undefined : { width: `${prozent}%` }}
             />
           </span>
-          <span className="update-fortschritt-zahl">{fortschrittText}</span>
+          <span className={prozent === null ? "update-fortschritt-zahl unbestimmt" : "update-fortschritt-zahl"}>{fortschrittText}</span>
         </span>
       )}
       {kannSpaeter && (

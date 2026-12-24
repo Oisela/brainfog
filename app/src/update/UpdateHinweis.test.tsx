@@ -101,7 +101,9 @@ describe("UpdateHinweis", () => {
     const vergleich = document.querySelector("[data-testid=update-vergleich]");
     expect(vergleich?.textContent).toBe("v0.4.9 → v0.5.0");
     expect(vergleich?.getAttribute("aria-label")).toBe("Version 0.4.9 auf 0.5.0");
-    expect(b.textContent).toBe("Update installieren");
+    expect(b.getAttribute("aria-label")).toBe("Update installieren");
+    expect(b.querySelector(".update-text-lang")?.textContent).toBe("Update installieren");
+    expect(b.querySelector(".update-text-kurz")?.textContent).toBe("Update");
     expect(document.querySelector("[data-testid=update-spaeter]")?.textContent).toBe("Später");
     await klick(b);
     expect(updateSichern).toHaveBeenCalledWith("0.5.0");
@@ -296,7 +298,9 @@ describe("Versionsvergleich, Fortschrittsbalken und Später (#2828)", () => {
     vi.mocked(getVersion).mockRejectedValueOnce(new Error("no ipc"));
     const b = await zeige({ ausblendbar: true });
     expect(document.querySelector("[data-testid=update-vergleich]")).toBeNull();
-    expect(b.textContent).toBe("Update verfügbar: v0.5.0");
+    expect(b.getAttribute("aria-label")).toBe("Update verfügbar: v0.5.0");
+    expect(b.querySelector(".update-text-lang")?.textContent).toBe("Update v0.5.0");
+    expect(b.querySelector(".update-text-kurz")?.textContent).toBe("Update");
     expect(document.querySelector("[data-testid=update-spaeter]")?.textContent).toBe("Später");
   });
 
@@ -339,10 +343,13 @@ describe("Versionsvergleich, Fortschrittsbalken und Später (#2828)", () => {
     expect(bar()).not.toBeNull();
     expect(bar()!.getAttribute("aria-valuenow")).toBeNull();
     expect(bar()!.getAttribute("aria-valuetext")).toBe("Startet …");
+    expect(document.querySelector(".update-fortschritt-zahl")?.classList.contains("unbestimmt")).toBe(true);
     expect(bar()!.getAttribute("aria-label")).toBe("Download von v0.5.0");
     expect(document.querySelector("[data-testid=update-spaeter]")).toBeNull();
     expect(b.disabled).toBe(true);
-    expect(b.textContent).toBe("Lade …");
+    expect(b.getAttribute("aria-label")).toBe("Lade …");
+    expect(b.querySelector(".update-text-lang")?.textContent).toBe("Lade …");
+    expect(b.querySelector(".update-text-kurz")?.textContent).toBe("Lade");
 
     // Started with total length -> switches to determinate 0 %.
     await act(async () => {
@@ -505,11 +512,131 @@ describe("Versionsvergleich, Fortschrittsbalken und Später (#2828)", () => {
     const b = await zeige({ ausblendbar: true });
     await klick(b);
     expect(b.disabled).toBe(true);
+    expect(b.getAttribute("aria-label")).toBe("Signatur ungültig – Update abgebrochen");
+    expect(b.querySelector(".update-text-lang")?.textContent).toBe("Signatur ungültig");
+    expect(b.querySelector(".update-text-kurz")?.textContent).toBe("Signatur!");
     const spaeter = document.querySelector<HTMLButtonElement>("[data-testid=update-spaeter]")!;
     expect(spaeter).not.toBeNull();
     expect(spaeter.disabled).toBe(false);
     await act(async () => spaeter.click());
     expect(document.querySelector("[data-testid=update-hinweis-gruppe]")).toBeNull();
+  });
+
+  it("uses short unambiguous header labels for error, backup and unknown-version download states", async () => {
+    const abraeumen = () => {
+      aufraeumen?.();
+      aufraeumen = null;
+    };
+    // Download failure in header.
+    install.mockRejectedValueOnce(new Error("failed to connect to host"));
+    let b = await zeige({ ausblendbar: true });
+    await klick(b);
+    expect(b.getAttribute("aria-label")).toBe("Update ging nicht – Download-Seite öffnen");
+    expect(b.querySelector(".update-text-lang")?.textContent).toBe("Fehler – Download");
+    expect(b.querySelector(".update-text-kurz")?.textContent).toBe("Fehler");
+    expect(b.title).toContain("Download-Seite öffnen");
+    abraeumen();
+
+    // Backup failure in header.
+    vi.mocked(updateSichern).mockRejectedValueOnce("kein Platz");
+    b = await zeige({ ausblendbar: true });
+    await klick(b);
+    expect(b.getAttribute("aria-label")).toBe("Sicherung unvollständig – trotzdem zu v0.5.0");
+    expect(b.querySelector(".update-text-lang")?.textContent).toBe("Sicherung fehlt");
+    expect(b.querySelector(".update-text-kurz")?.textContent).toBe("Backup?");
+    expect(b.title).toContain("Trotzdem zu v0.5.0");
+    abraeumen();
+
+    // Unknown current version during download still uses short "Lade …" in header.
+    vi.mocked(getVersion).mockRejectedValueOnce(new Error("no ipc"));
+    let fertig!: () => void;
+    install.mockImplementationOnce(() => new Promise<void>((r) => { fertig = r; }));
+    b = await zeige({ ausblendbar: true });
+    await act(async () => {
+      b.click();
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+    expect(b.getAttribute("aria-label")).toBe("Lade v0.5.0 …");
+    expect(b.querySelector(".update-text-lang")?.textContent).toBe("Lade …");
+    expect(b.querySelector(".update-text-kurz")?.textContent).toBe("Lade");
+    await act(async () => {
+      fertig();
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+  });
+
+  it("throttles indeterminate download progress updates to formatted byte changes", async () => {
+    let senden!: (e: DownloadEvent) => void;
+    let fertig!: () => void;
+    install.mockImplementationOnce(
+      (onEvent) =>
+        new Promise<void>((r) => {
+          senden = onEvent!;
+          fertig = r;
+        }),
+    );
+    const b = await zeige({ ausblendbar: true });
+    await act(async () => {
+      b.click();
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+    const zahl = () => document.querySelector<HTMLElement>(".update-fortschritt-zahl");
+    let aenderungen = 0;
+    const observer = new MutationObserver(() => { aenderungen++; });
+    observer.observe(zahl()!, { childList: true, characterData: true, subtree: true });
+    await act(async () => {
+      senden({ event: "Started", data: {} });
+    });
+    expect(zahl()?.textContent).toBe("Startet …");
+    await act(async () => {
+      senden({ event: "Progress", data: { chunkLength: 1200 * 1024 } });
+    });
+    expect(zahl()?.textContent).toBe("1,2 MB");
+    expect(zahl()?.classList.contains("unbestimmt")).toBe(true);
+    // Three small chunks still round to 1,2 MB -> must not trigger extra DOM mutations.
+    await act(async () => {
+      senden({ event: "Progress", data: { chunkLength: 100 } });
+      senden({ event: "Progress", data: { chunkLength: 100 } });
+      senden({ event: "Progress", data: { chunkLength: 100 } });
+    });
+    expect(zahl()?.textContent).toBe("1,2 MB");
+    expect(aenderungen).toBe(1); // "Startet …" -> "1,2 MB"
+    observer.disconnect();
+    await act(async () => {
+      senden({ event: "Finished" });
+      fertig();
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+  });
+
+  it("keeps the header restart button visible after dismissing with 'Später' and installing in Settings", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const wKopf = document.createElement("div");
+    const wDaten = document.createElement("div");
+    document.body.append(wKopf, wDaten);
+    const rKopf = createRoot(wKopf);
+    const rDaten = createRoot(wDaten);
+    aufraeumen = () => {
+      act(() => {
+        rKopf.unmount();
+        rDaten.unmount();
+      });
+      wKopf.remove();
+      wDaten.remove();
+    };
+    await act(async () => {
+      rKopf.render(<UpdateKnopf ausblendbar />);
+      rDaten.render(<UpdateKnopf />);
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+    await act(async () => {
+      wKopf.querySelector<HTMLButtonElement>("[data-testid=update-spaeter]")!.click();
+    });
+    expect(wKopf.querySelector("[data-testid=update-hinweis-gruppe]")).toBeNull();
+    await klick(wDaten.querySelector<HTMLButtonElement>(".update-hinweis")!);
+    const kopfKnopf = wKopf.querySelector<HTMLButtonElement>(".update-hinweis");
+    expect(kopfKnopf).not.toBeNull();
+    expect(kopfKnopf!.getAttribute("aria-label")).toBe("Starte neu …");
   });
 });
 

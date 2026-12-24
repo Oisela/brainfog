@@ -81,14 +81,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.update-text-kurz {
+  display: none;
+}
+
 .kopf-update {
   min-width: 0;
   flex: 0 1 auto;
-}
-
-.kopf-version {
-  flex: none;
-  white-space: nowrap;
+  overflow: hidden;
 }
 
 .kopf-update .update-vergleich {
@@ -118,7 +118,7 @@
 }
 
 .kopf-update .update-fortschritt {
-  flex: 0 1 120px;
+  flex: 0 0 auto;
   gap: var(--s1);
 }
 
@@ -132,14 +132,22 @@
   .kopf-update {
     margin-left: var(--s1);
   }
-  .kopf-update .update-vergleich {
+  .kopf-update .update-hinweis-gruppe {
+    gap: var(--s1);
+  }
+  .kopf-update .update-vergleich,
+  .kopf-update .update-text-lang,
+  .kopf-update .update-fortschritt-zahl.unbestimmt {
     display: none;
   }
+  .kopf-update .update-text-kurz {
+    display: inline;
+  }
   .kopf-update .update-fortschritt {
-    flex: 0 1 88px;
+    flex: 0 0 auto;
   }
   .kopf-update .update-balken {
-    min-width: 36px;
+    min-width: 32px;
     max-width: 56px;
   }
 }

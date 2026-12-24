@@ -13,7 +13,7 @@ import {
   type Wiederherstellbar,
 } from "./sicherheit";
 import { updateSichern } from "./sicherung";
-import { istSignaturFehler } from "./UpdateHinweis";
+import { formatBytes, istSignaturFehler } from "./UpdateHinweis";
 import { useReleases } from "./useUpdateCheck";
 import "./UpdateBereich.css";
 
@@ -298,7 +298,7 @@ function VaultStaende() {
               <div className="ub-zeile">
                 <div className="ub-zeile-info">
                   <strong>{w.zeit ? zeitpunkt(w.zeit) : datum(w.datum)}</strong>
-                  <span className="ub-leise"> · {artText(w)} · {groesse(w.groesse)}</span>
+                  <span className="ub-leise"> · {artText(w)} · {formatBytes(w.groesse)}</span>
                 </div>
                 {gewaehlt !== w.pfad && (
                   <button
@@ -375,8 +375,4 @@ function zeitpunkt(iso: string): string {
   return Number.isNaN(d.getTime())
     ? iso
     : d.toLocaleString("de-AT", { day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
-function groesse(bytes: number): string {
-  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
