@@ -1192,7 +1192,7 @@ pub fn karte_schlecht(
     if let Some(o) = datei.filter(|o| {
         o.doc.get_str("typ") == Some(Typ::Karte.as_str()) && !o.doc.meta.contains_key("herkunft")
     }) {
-        std::fs::remove_file(&o.path).map_err(crate::error::io(&o.path))?;
+        crate::atomic::remove_file(&o.path)?;
     }
     Ok(())
 }

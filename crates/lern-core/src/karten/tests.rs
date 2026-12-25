@@ -1371,6 +1371,19 @@ fn a_variant_names_its_task_and_is_no_quick_card() {
     assert_eq!(varianten(&f.v).unwrap().len(), 3);
 }
 
+#[test]
+fn deleting_an_unseen_bad_card_invalidates_the_file_cache() {
+    let f = fix(None);
+    let id = anlegen(&f.v, &f.neue("formel", "Neu"), None).unwrap();
+    let pfad = objekte::find(&f.v, id).unwrap().unwrap().path;
+    crate::datei_cache::lies_bytes_pfad(&pfad).unwrap();
+    assert!(crate::datei_cache::global_enthaelt(&pfad));
+
+    karte_schlecht(&f.v, &id.to_string(), None, None, um(TEST_TAG, "10:00")).unwrap();
+    assert!(!pfad.exists());
+    assert!(!crate::datei_cache::global_enthaelt(&pfad));
+}
+
 /// Test point 6: a bad card never comes again; seen for the first time, the tutor's file goes.
 #[test]
 fn a_bad_card_never_comes_again() {
