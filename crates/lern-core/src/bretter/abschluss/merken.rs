@@ -346,11 +346,11 @@ pub fn entscheiden(
         )));
     }
     let mut ids = Vec::new();
-    let mut geschrieben = Vec::new();
+    let mut geschrieben: Vec<std::path::PathBuf> = Vec::new();
     for (id, pfad, doc) in gebaut {
         if let Err(err) = crate::frontmatter::write(&pfad, &doc) {
             for p in &geschrieben {
-                let _ = std::fs::remove_file(p);
+                let _ = crate::atomic::remove_file(p);
             }
             return Err(err);
         }
@@ -361,7 +361,7 @@ pub fn entscheiden(
                    "merken": e.merken, "karten": ids, "formeln": e.formeln});
     if let Err(err) = protokoll::schreibe_gesperrt(vault, ereignis(z), jetzt) {
         for p in &geschrieben {
-            let _ = std::fs::remove_file(p);
+            let _ = crate::atomic::remove_file(p);
         }
         return Err(err);
     }

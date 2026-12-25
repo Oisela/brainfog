@@ -56,7 +56,7 @@ pub fn anfragen(vault: &Vault, spalte: Option<Spalte>) -> Result<String> {
             .and_then(|m| m.modified())
             .is_ok_and(|t| t.elapsed().is_ok_and(|d| d > LIEGEN));
         if alt {
-            let _ = std::fs::remove_file(e.path());
+            let _ = crate::atomic::remove_file(&e.path());
         }
     }
     let id = Id::new().to_string();
@@ -127,7 +127,7 @@ pub fn abholen(vault: &Vault, anfrage: &str) -> Result<Option<Vec<u8>>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(io(&pfad)(e)),
     };
-    let _ = std::fs::remove_file(&pfad);
+    let _ = crate::atomic::remove_file(&pfad);
     pruefe_png(&png)?;
     Ok(Some(png))
 }
@@ -242,6 +242,37 @@ mod tests {
         anfragen(&v, None).unwrap();
         assert!(!liegt.exists());
         assert_eq!(abholen(&v, &frisch).unwrap(), Some(png(20, 20)));
+    }
+
+    #[test]
+    fn clearing_and_taking_pictures_invalidates_datei_cache() {
+        let (_d, v) = vault();
+        let alt = anfragen(&v, None).unwrap();
+        let alt_pfad = datei(&v, &alt).unwrap();
+        ablegen(&v, &alt, &png(10, 10)).unwrap();
+        let vorher = std::time::SystemTime::now() - LIEGEN - Duration::from_secs(1);
+        std::fs::File::options()
+            .write(true)
+            .open(&alt_pfad)
+            .unwrap()
+            .set_modified(vorher)
+            .unwrap();
+        let _ = crate::datei_cache::lies_bytes_pfad(&alt_pfad).unwrap();
+        assert!(crate::datei_cache::global_enthaelt(&alt_pfad));
+
+        anfragen(&v, None).unwrap();
+        assert!(!alt_pfad.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&alt_pfad));
+
+        let frisch = anfragen(&v, None).unwrap();
+        let frisch_pfad = datei(&v, &frisch).unwrap();
+        ablegen(&v, &frisch, &png(20, 20)).unwrap();
+        let _ = crate::datei_cache::lies_bytes_pfad(&frisch_pfad).unwrap();
+        assert!(crate::datei_cache::global_enthaelt(&frisch_pfad));
+
+        assert_eq!(abholen(&v, &frisch).unwrap(), Some(png(20, 20)));
+        assert!(!frisch_pfad.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&frisch_pfad));
     }
 
     #[test]
