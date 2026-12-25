@@ -501,7 +501,7 @@ fn lies_notizquellen(pfad: &Path, d: &mut Daten) -> Result<()> {
 }
 
 /// Last part of a path from any system (`\` on Windows, `/` elsewhere).
-fn dateiname(pfad: &str) -> String {
+pub(crate) fn dateiname(pfad: &str) -> String {
     pfad.rsplit(['/', '\\'])
         .next()
         .unwrap_or_default()
