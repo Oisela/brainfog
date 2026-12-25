@@ -572,11 +572,13 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
           ) : (
             el.angabe && (
               <div className="lb-angabe-text">
-                {el.angabe.split("\n").map((z, i) => (
-                  <p key={i}>
-                    <Text text={z} />
-                  </p>
-                ))}
+                {bereinigeAngabeText(el.angabe)
+                  .split("\n")
+                  .map((z, i) => (
+                    <p key={i}>
+                      <Text text={z} />
+                    </p>
+                  ))}
               </div>
             )
           )}
@@ -687,6 +689,13 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   );
 }
 
+const STEUERZEICHEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g;
+
+/** Removes raw ASCII control characters (except `\t`, `\n`, `\r`) before rendering task text. */
+export function bereinigeAngabeText(text: string): string {
+  return text.replace(STEUERZEICHEN, "");
+}
+
 /** Renders one PDF cut-out of the task statement directly on top of its solution sheet tile (NO9c). */
 function AufgabeAusschnittBild({ ausschnitt, breite, ersatz }: { ausschnitt: AufgabeAusschnitt; breite: number; ersatz?: string }) {
   const { lage, leinwand } = usePdfAusschnitt(ausschnitt.quelle, ausschnitt.seite, ausschnitt.bereich, breite);
@@ -696,11 +705,13 @@ function AufgabeAusschnittBild({ ausschnitt, breite, ersatz }: { ausschnitt: Auf
       <canvas ref={leinwand} hidden={lage.art !== "da"} />
       {lage.art === "fehlt" && ersatz && (
         <div className="lb-angabe-text">
-          {ersatz.split("\n").map((z, i) => (
-            <p key={i}>
-              <Text text={z} />
-            </p>
-          ))}
+          {bereinigeAngabeText(ersatz)
+            .split("\n")
+            .map((z, i) => (
+              <p key={i}>
+                <Text text={z} />
+              </p>
+            ))}
         </div>
       )}
     </div>

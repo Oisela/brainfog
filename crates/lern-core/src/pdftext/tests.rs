@@ -451,3 +451,48 @@ fn aufraeumen_removes_cached_text_and_invalidates_file_cache() {
     assert!(!crate::datei_cache::global_enthaelt(&skript_cache));
     assert!(!crate::datei_cache::global_enthaelt(&klausur_cache));
 }
+
+#[test]
+fn pdf_text_strips_raw_ascii_control_characters_except_newline_and_tab() {
+    assert_eq!(
+        bereinige_text("a\u{0000}b\u{0008}c\td\ne\u{000b}f\u{000c}g\rh\u{0012}i\u{0013}j\u{001f}k"),
+        "abc\td\nefghijk"
+    );
+
+    let (_d, v, uni) = vault_mit_uni();
+    let pdf_pfad = uni.join("Optik/Skript.pdf");
+    // Same byte length as the placeholder so the xref offsets of the minimal PDF stay valid.
+    let mut bytes = crate::testvault::pdf("AXXBYYC", 1);
+    let pos = bytes.windows(7).position(|w| w == b"AXXBYYC").unwrap();
+    bytes[pos..pos + 7].copy_from_slice(b"A\x12B\x13C\x01D");
+    std::fs::write(&pdf_pfad, bytes).unwrap();
+
+    let (_, sofort_seiten) = sofort(&v, "Optik/Skript.pdf", 1, 1).unwrap().unwrap();
+    assert!(!sofort_seiten[0]
+        .text
+        .chars()
+        .any(|c| matches!(c, '\u{0000}'..='\u{001f}') && c != '\n' && c != '\t'));
+    assert!(sofort_seiten[0].text.contains("ABCD"), "{sofort_seiten:?}");
+
+    let jetzt_seiten = seiten_jetzt(&v, "Optik/Skript.pdf", &[(1, 1)])
+        .unwrap()
+        .unwrap();
+    assert!(jetzt_seiten[0].text.contains("ABCD"), "{jetzt_seiten:?}");
+
+    let bereich = bereich_lesen(&v, "Optik/Skript.pdf", 1, 1, false)
+        .unwrap()
+        .unwrap();
+    assert!(bereich.seiten[0].text.contains("ABCD"), "{bereich:?}");
+
+    ablegen(
+        &v,
+        "Optik/Skript.pdf",
+        &[
+            seite(1, "Klammer \u{0012}x\u{0013}\t=\n1\u{0000}"),
+            seite(2, "\u{0012}\u{0013}"),
+        ],
+    )
+    .unwrap();
+    let (_, gespeichert) = lesen(&v, "Optik/Skript.pdf").unwrap().unwrap();
+    assert_eq!(gespeichert, [seite(1, "Klammer x\t=\n1")]);
+}

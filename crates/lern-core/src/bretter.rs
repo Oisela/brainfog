@@ -2214,16 +2214,74 @@ fn ausschnitt_datei(vault: &Vault, el: &Map<String, Value>) -> Result<Option<Str
     quelle_datei(vault, quelle)
 }
 
+/// Resolves a missing PDF path through `datei_verschoben` events (following the fixed file ID to
+/// its current path) when it lives in a local Datei-Vault.
+fn finde_verschobenes_pdf(vault: &Vault, alt: &str) -> Result<Option<String>> {
+    let log = crate::dateien::ereignisse(vault)?;
+    let mut exakt = None;
+    let mut nur_name = None;
+    let mut nur_name_mehrfach = false;
+    let hat_ordner = alt.contains('/');
+    // Walk newest-first so the most recent rename from `alt` wins if a path was ever reused.
+    for e in log.events.iter().rev() {
+        if e.get("art").and_then(Value::as_str) != Some("datei_verschoben") {
+            continue;
+        }
+        let (Some(von), Some(datei_id)) = (
+            e.get("von").and_then(Value::as_str),
+            e.get("datei")
+                .and_then(Value::as_str)
+                .and_then(|s| s.parse::<Id>().ok()),
+        ) else {
+            continue;
+        };
+        if von == alt {
+            exakt = Some(datei_id);
+            break;
+        }
+        if !hat_ordner && crate::pdf::name_von(von) == alt {
+            match nur_name {
+                None => nur_name = Some(datei_id),
+                Some(bisher) if bisher != datei_id => nur_name_mehrfach = true,
+                Some(_) => {}
+            }
+        }
+    }
+    let Some(id) = exakt.or(if nur_name_mehrfach { None } else { nur_name }) else {
+        return Ok(None);
+    };
+    let Some((_, d)) = crate::dateien::datei_nach_kennung(vault, id)? else {
+        return Ok(None);
+    };
+    if !d.da || !crate::pdf::gueltige_quelle(&d.pfad) {
+        return Ok(None);
+    }
+    Ok(Some(d.pfad))
+}
+
 /// The PDF an `ausschnitt` shows, for the app (the `datei` of a source ID, a path as it is).
-/// Refused when the source is not there or the PDF belongs to an exam kept back.
+/// When the stored path is missing locally, resolves it through the `datei_verschoben` history
+/// so cut-outs survive renames and moves. Refused when the source is not there or the PDF belongs
+/// to an exam kept back.
 pub fn ausschnitt_pdf(vault: &Vault, quelle: &str) -> Result<String> {
     let el = Map::from_iter([("quelle".to_string(), Value::from(quelle))]);
-    let datei = ausschnitt_datei(vault, &el)?
+    let mut datei = ausschnitt_datei(vault, &el)?
         .ok_or_else(|| abgelehnt(format!("Die Quelle „{quelle}“ gibt es im Vault nicht.")))?;
-    if steuerung::pdf_verdeckt(&steuerung::zurueckgehaltene_pdfs(vault)?, &datei) {
+    let verdeckt = steuerung::zurueckgehaltene_pdfs(vault)?;
+    if steuerung::pdf_verdeckt(&verdeckt, &datei) {
         return Err(abgelehnt(
             "Das PDF gehört zu einer zurückgehaltenen Prüfung.",
         ));
+    }
+    if matches!(crate::pdf::finde(vault, &datei), Ok(None)) {
+        if let Some(aktuell) = finde_verschobenes_pdf(vault, &datei)? {
+            if steuerung::pdf_verdeckt(&verdeckt, &aktuell) {
+                return Err(abgelehnt(
+                    "Das PDF gehört zu einer zurückgehaltenen Prüfung.",
+                ));
+            }
+            datei = aktuell;
+        }
     }
     Ok(datei)
 }
