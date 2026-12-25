@@ -12,6 +12,7 @@ use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::atomic::{retry_rename, wiederhol_art};
 use crate::dateien::Datei;
 use crate::error::{io, Error, Result};
 use crate::{Id, Vault};
@@ -700,7 +701,7 @@ fn ereignis_senden(vault: &Vault, ereignis: &DateiEditEreignis) -> Result<String
     gleiche.retain(|(_, e)| oeffnen(e) == oeffnen(ereignis));
     let zu_viele = gleiche.len().saturating_sub(MAX_EREIGNIS_DATEIEN);
     for (alt, _) in &gleiche[..zu_viele] {
-        let _ = std::fs::remove_file(ordner.join(format!("{alt}.json")));
+        let _ = crate::atomic::remove_file(&ordner.join(format!("{alt}.json")));
     }
 
     Ok(id)
@@ -760,7 +761,7 @@ pub fn bearbeiten(
     let schreib_erg = pruefe_zielpfad(&aufgeloest.wurzel, &aufgeloest.rel_pfad)
         .and_then(|(ziel_abs, _)| crate::atomic::write_atomic(&ziel_abs, neu.as_bytes()));
     if let Err(e) = schreib_erg {
-        let _ = std::fs::remove_file(&undo_pfad);
+        let _ = crate::atomic::remove_file(&undo_pfad);
         return Err(e);
     }
 
@@ -788,6 +789,43 @@ pub fn bearbeiten(
     })
 }
 
+/// Deletes a file the tutor created (`entfernen` is `remove_file`), trying again while a virus
+/// scanner or sync tool briefly holds it on Windows. A file that is already gone is fine.
+///
+/// Unlike `atomic::remove_file`, every attempt repeats the path checks and stops if the file
+/// changed since the first one: the user may save it during the wait.
+fn neue_datei_loeschen(
+    wurzel: &Path,
+    rel: &str,
+    mut entfernen: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut erster_stand = None;
+    let mut wiederholungen = 0;
+    loop {
+        let (ziel, _) = pruefe_zielpfad(wurzel, rel)?;
+        let ergebnis = std::fs::symlink_metadata(&ziel).and_then(|meta| {
+            let stand = (meta.len(), meta.modified()?);
+            let unveraendert = *erster_stand.get_or_insert(stand) == stand;
+            if unveraendert {
+                entfernen(&ziel)?;
+            }
+            Ok(unveraendert)
+        });
+        crate::datei_cache::ungueltig(&ziel);
+        match ergebnis {
+            Ok(true) => return Ok(()),
+            Ok(false) => {
+                return Err(abgelehnt(format!(
+                    "Datei {rel:?} wurde inzwischen geändert und deshalb nicht gelöscht."
+                )))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if retry_rename(wiederhol_art(&e), &mut wiederholungen) => {}
+            Err(e) => return Err(io(&ziel)(e)),
+        }
+    }
+}
+
 /// Restores the exact previous state (or deletes a newly created file) for a tutor edit token.
 pub fn undo(vault: &Vault, token: &str) -> Result<UndoErgebnis> {
     let token = pruefe_token(token)?;
@@ -812,11 +850,7 @@ pub fn undo(vault: &Vault, token: &str) -> Result<UndoErgebnis> {
         crate::atomic::write_atomic(&ziel_abs, alt.as_bytes())?;
         (false, Some(alt))
     } else {
-        match std::fs::remove_file(&ziel_abs) {
-            Ok(()) => crate::datei_cache::ungueltig(&ziel_abs),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(io(&ziel_abs)(e)),
-        }
+        neue_datei_loeschen(&wurzel, &rel_pfad, |p| std::fs::remove_file(p))?;
         // `remove_dir` only takes empty folders, so anything added since stays.
         for ordner in ziel_abs.ancestors().skip(1).take(datensatz.neue_ordner) {
             if std::fs::remove_dir(ordner).is_err() {
@@ -826,7 +860,7 @@ pub fn undo(vault: &Vault, token: &str) -> Result<UndoErgebnis> {
         (true, None)
     };
 
-    let _ = std::fs::remove_file(&undo_pfad);
+    let _ = crate::atomic::remove_file(&undo_pfad);
     let zeit = Local::now().fixed_offset().to_rfc3339();
     let _ = ereignis_senden(
         vault,
@@ -854,10 +888,9 @@ pub fn undo(vault: &Vault, token: &str) -> Result<UndoErgebnis> {
 pub fn undo_verwerfen(vault: &Vault, token: &str) -> Result<()> {
     let token = pruefe_token(token)?;
     let undo_pfad = undo_ordner(vault).join(format!("{token}.json"));
-    match std::fs::remove_file(&undo_pfad) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(io(&undo_pfad)(e)),
+    match crate::atomic::remove_file(&undo_pfad) {
+        Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        ergebnis => ergebnis,
     }
 }
 
@@ -1279,6 +1312,89 @@ mod tests {
         let neu_zurueck = undo(&v, &neu_erg.token).unwrap();
         assert!(neu_zurueck.geloescht);
         assert!(!v.root().join("arbeit/neu.tex").exists());
+    }
+
+    #[test]
+    fn undo_and_discard_delete_files_and_drop_them_from_the_cache() {
+        let (_dir, v) = test_vault();
+        let datei = v.root().join("neu.md");
+        let snapshot = |token: &str| undo_ordner(&v).join(format!("{token}.json"));
+        let im_cache = |p: &Path| {
+            crate::datei_cache::lies_bytes_pfad(p).unwrap();
+            assert!(crate::datei_cache::global_enthaelt(p));
+        };
+
+        // Undo of a new file; a failed undo keeps its snapshot, so the next one still works.
+        let token = volltext(&v, &pfad("neu.md")).unwrap().token;
+        std::fs::remove_file(&datei).unwrap();
+        std::fs::create_dir(&datei).unwrap();
+        assert!(undo(&v, &token).is_err());
+        std::fs::remove_dir(&datei).unwrap();
+        std::fs::write(&datei, "x").unwrap();
+        let datei_kanon = std::fs::canonicalize(&datei).unwrap();
+        im_cache(&datei_kanon);
+        im_cache(&snapshot(&token));
+        assert!(undo(&v, &token).unwrap().geloescht);
+        assert!(!datei.exists() && !snapshot(&token).exists());
+        assert!(!crate::datei_cache::global_enthaelt(&datei_kanon));
+        assert!(!crate::datei_cache::global_enthaelt(&snapshot(&token)));
+
+        // Undo when the user already deleted the file.
+        let token = volltext(&v, &pfad("neu.md")).unwrap().token;
+        std::fs::remove_file(&datei).unwrap();
+        assert!(undo(&v, &token).unwrap().geloescht);
+        assert!(!snapshot(&token).exists());
+
+        // Discard keeps the file; a missing snapshot is fine, any other error is reported.
+        let token = volltext(&v, &pfad("neu.md")).unwrap().token;
+        im_cache(&snapshot(&token));
+        undo_verwerfen(&v, &token).unwrap();
+        assert!(datei.exists() && !snapshot(&token).exists());
+        assert!(!crate::datei_cache::global_enthaelt(&snapshot(&token)));
+        undo_verwerfen(&v, &token).unwrap();
+        std::fs::create_dir(snapshot(&token)).unwrap();
+        assert!(matches!(undo_verwerfen(&v, &token), Err(Error::Io { .. })));
+    }
+
+    #[test]
+    fn deleting_a_new_file_retries_but_keeps_one_saved_meanwhile() {
+        let gesperrt = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let (_dir, v) = test_vault();
+        let datei = v.root().join("neu.md");
+
+        std::fs::write(&datei, "x").unwrap();
+        let mut aufrufe = 0;
+        neue_datei_loeschen(v.root(), "neu.md", |p| {
+            aufrufe += 1;
+            if aufrufe < 3 {
+                return Err(gesperrt());
+            }
+            std::fs::remove_file(p)
+        })
+        .unwrap();
+        assert_eq!(aufrufe, 3);
+        assert!(!datei.exists());
+
+        // The user saves the file while the first attempt is blocked.
+        std::fs::write(&datei, "x").unwrap();
+        let mut aufrufe = 0;
+        let err = neue_datei_loeschen(v.root(), "neu.md", |p| {
+            aufrufe += 1;
+            if aufrufe == 1 {
+                std::fs::write(p, "eigener Text").unwrap();
+                return Err(gesperrt());
+            }
+            std::fs::remove_file(p)
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("inzwischen geändert"), "{err}");
+        assert_eq!(aufrufe, 1);
+        assert_eq!(std::fs::read_to_string(&datei).unwrap(), "eigener Text");
+
+        // A lasting lock is reported and the file stays.
+        let err = neue_datei_loeschen(v.root(), "neu.md", |_| Err(gesperrt())).unwrap_err();
+        assert!(matches!(err, Error::Io { .. }), "{err}");
+        assert!(datei.exists());
     }
 
     #[test]
