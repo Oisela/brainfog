@@ -924,6 +924,13 @@ describe("Kachel loesungsblatt", () => {
       stilEl.remove();
     }
   });
+
+  it("darkens embedded PDF task cut-outs only in dark mode so white canvases do not glare", () => {
+    const hellRegel = /^\.lb-angabe-bild canvas:not\(\[hidden\]\)\s*\{[^}]*\}/m.exec(css)?.[0] ?? "";
+    const dunkelRegel = /^:root\[data-theme="dunkel"\]\s+\.lb-angabe-bild canvas:not\(\[hidden\]\)\s*\{[^}]*\}/m.exec(css)?.[0] ?? "";
+    expect(hellRegel).not.toMatch(/filter\s*:/);
+    expect(dunkelRegel).toMatch(/filter\s*:\s*invert\([^)]+\)\s+hue-rotate\(180deg\)/);
+  });
 });
 
 describe("Lösungsblatt als PDF (A1b)", () => {
