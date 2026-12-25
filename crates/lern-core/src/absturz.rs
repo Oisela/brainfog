@@ -211,7 +211,7 @@ pub fn beende_lauf(vault: &Vault) {
         .unwrap_or_else(|e| e.into_inner())
         .remove(vault.root());
     if gehalten.is_some() {
-        let _ = fs::remove_file(marker_pfad(vault));
+        let _ = crate::atomic::remove_file(&marker_pfad(vault));
     }
 }
 
@@ -1213,13 +1213,48 @@ mod tests {
         setze_breadcrumb(&vault, "pdf_oeffnen");
         assert_eq!(lese_marker(&vault).unwrap().breadcrumb, "pdf_oeffnen");
 
-        // Clean exit removes the marker file.
+        // Clean exit removes the marker file and drops it from `datei_cache`.
+        let marker = marker_pfad(&vault);
+        crate::datei_cache::lies_bytes_pfad(&marker).unwrap();
+        assert!(crate::datei_cache::global_enthaelt(&marker));
         beende_lauf(&vault);
-        assert!(!marker_pfad(&vault).exists());
+        assert!(!marker.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&marker));
         assert!(lese_marker(&vault).is_none());
 
         // Next start after clean exit finds no crash.
         assert!(starte_lauf(&vault, "0.8.58").unwrap().is_none());
+    }
+
+    /// A marker file held open without sharing (scanner, indexer) blocks deletion on Windows
+    /// until it is closed; `beende_lauf` waits that out via `atomic::remove_file`.
+    #[cfg(windows)]
+    #[test]
+    fn beende_lauf_waits_for_a_briefly_locked_marker() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+        assert!(starte_lauf(&vault, "0.8.58").unwrap().is_none());
+
+        let marker = marker_pfad(&vault);
+        let gesperrt = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&marker)
+            .unwrap();
+        let err = fs::remove_file(&marker).unwrap_err();
+        assert_eq!(
+            crate::atomic::wiederhol_art(&err),
+            std::io::ErrorKind::PermissionDenied,
+            "{err}"
+        );
+        let frei = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            drop(gesperrt);
+        });
+        beende_lauf(&vault);
+        frei.join().unwrap();
+        assert!(!marker.exists());
     }
 
     #[test]
