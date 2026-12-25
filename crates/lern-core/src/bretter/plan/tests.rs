@@ -5903,3 +5903,34 @@ fn lauf_ignores_out_of_bounds_schritt_and_teil_from_log() {
         Some((0, Some(0)))
     );
 }
+
+/// A source is found by name or by path, whichever separator either side uses; a path into
+/// another folder never falls back to the name.
+#[test]
+fn a_chosen_source_matches_with_both_separators() {
+    let quelle = |datei: &str, pfad: &str| LektionQuelle {
+        datei: datei.into(),
+        pfad: pfad.into(),
+        gewaehlt: true,
+        dateiart: None,
+    };
+    let kandidaten = [
+        quelle("a", "T3/Skript.pdf"),
+        quelle("b", r"C:\Uni\T3\Blatt 10.pdf"),
+        quelle("c", r"T3\Übung/Blatt 11.pdf"),
+    ];
+    let finde = |wahl: &str| finde_quelle(&kandidaten, wahl).map(|q| q.datei.as_str());
+    for (wahl, datei) in [
+        ("Skript.pdf", "a"),
+        ("T3/Skript.pdf", "a"),
+        (r"T3\Skript.pdf", "a"),
+        ("Blatt 10.pdf", "b"),
+        (r"C:\Uni\T3\Blatt 10.pdf", "b"),
+        ("C:/Uni/T3/Blatt 10.pdf", "b"),
+        ("Blatt 11.pdf", "c"),
+        (r"T3\Übung\Blatt 11.pdf", "c"),
+    ] {
+        assert_eq!(finde(wahl), Some(datei), "{wahl}");
+    }
+    assert_eq!(finde(r"T4\Skript.pdf"), None);
+}

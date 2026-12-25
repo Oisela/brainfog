@@ -574,6 +574,29 @@ fn the_sheet_is_found_from_his_words() {
     // A sheet word without a number: the only number is the task's, so he is asked.
     assert!(pfade(Some("T3"), "Aufgabe 5 vom aktuellen Blatt").is_empty());
     assert_eq!(pfade(None, "Blatt 5").len(), 2);
+    // A path as Windows writes it names its one file, also with the drive in front.
+    for text in [
+        "T3/Blatt 5.pdf",
+        r"T3\Blatt 5.pdf",
+        r"C:\Uni\T3\Blatt 5.pdf",
+        r"C:\Uni/T3\Blatt 5.pdf",
+    ] {
+        assert_eq!(pfade(None, text), ["T3/Blatt 5.pdf"], "{text}");
+    }
+}
+
+#[test]
+fn the_sheet_name_is_the_last_part_of_any_path() {
+    for pfad in [
+        "Blatt 10.pdf",
+        "T3/Blatt 10.pdf",
+        r"T3\Blatt 10.pdf",
+        r"C:\Uni\T3\Blatt 10.pdf",
+        r"C:\Uni/T3\Blatt 10.pdf",
+        r"C:\Uni\T3/Blatt 10.pdf",
+    ] {
+        assert_eq!(name_von(pfad), "Blatt 10.pdf", "{pfad}");
+    }
 }
 
 /// Started in the chat: one line for the app with the sheet and its Cortex, so it opens the
