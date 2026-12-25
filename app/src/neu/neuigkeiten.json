@@ -1,4 +1,37 @@
 {
+  "0.8.78": [
+    {
+      "id": "loesungsblatt-pdf-dunkel-0878",
+      "titel": "Kontrastreicher PDF-Export im Dunkelmodus",
+      "kurz": "Dunkle Schrift auf weißem A4.",
+      "satz": "Beim PDF-Export eines Lösungsblatts aus dem Dunkelmodus heraus nutzt die Druckansicht jetzt die hellen Farbwerte, sodass Schrift, Formeln und Flächen kontrastreich auf weißem A4-Papier erscheinen.",
+      "ziel": "tutor",
+      "probier": "Öffne im Dunkelmodus ein Lösungsblatt und prüfe den „↓ PDF“-Export.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "tutor-feynman-fragen-schmal-0878",
+      "titel": "Behoben: Feynman-Block in schmaler Tutor-Spalte",
+      "satz": "In schmalen Tutor-Spalten scrollt der Feynman-Bereich jetzt begrenzt als eine Fläche, lange Fragen brechen sauber um und stehen bei höchstens 460 px Spaltenbreite unter dem Vortrag.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "notizen-bogen-scroll-0878",
+      "titel": "Behoben: Notizen-Übersicht füllt ihren Bogen aus",
+      "satz": "Die Notizen-Übersicht nutzt in breiten Fenstern wieder die volle Bogenbreite, sodass die Scrollleiste außen am Rand statt mitten im Bogen sitzt.",
+      "ziel": "notizen",
+      "art": "bug"
+    },
+    {
+      "id": "scrollbar-gutter-rest-0878",
+      "titel": "Behoben: Stabiler Scrollleisten-Platz in weiteren Ansichten",
+      "satz": "Die vertikalen Scrollflächen in Lektionen, Neuigkeiten-Reitern, Notizen und im Feynman-Bereich reservieren jetzt festen Platz für die Scrollleiste, während das Datei-Kontextmenü bewusst ohne reservierten Rand mitwächst.",
+      "ziel": "lernen",
+      "art": "bug"
+    }
+  ],
   "0.8.77": [
     {
       "id": "windows-haertung-eingang-tafeln-0877",
