@@ -69,10 +69,11 @@ export function BegleitStreifen(p: Props) {
     );
   }
 
+  const badgeText = `${sieht ? "Sieht" : "Quelle"}: ${p.quelleTitel}`;
   const kopf = (
     <div className="liveblick-kopf">
-      <span className={sieht ? "chip liveblick-badge aktiv" : "chip liveblick-badge"}>
-        {sieht ? "Sieht" : "Quelle"}: {p.quelleTitel}
+      <span className={sieht ? "chip liveblick-badge aktiv" : "chip liveblick-badge"} title={badgeText}>
+        {badgeText}
       </span>
       <button type="button" className="liveblick-symbol" aria-label="Quelle wechseln" onClick={p.onQuelleWaehlen}>
         <SymbolBild name="seitenwechsel" />

@@ -295,4 +295,63 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
     // 4. Container .hans-status-text selector (0,6,0) beats tutor-seite.css whiteboard selector (0,5,0).
     expect(block![1]).toMatch(/\.shell:has\(>\s*\.hans-unten\.hans-seite\)\s+\.hans-leiste\s+\.hans-status\s+\.hans-status-text\s*\{/);
   });
+
+  it("keeps Live-Blick un-squished at 800x720 and 1280x720 without breaking 1920x1080 or collapsed columns (AT0875-LIVEBLICK-FACH)", () => {
+    const liveblickCss = lies("../liveblick/liveblick.css");
+    const hansCss = lies("./frei/hans-leiste.css");
+    const seiteCss = lies("./tutor-seite.css");
+    const tokens = lies("../design/tokens.css");
+    const base = lies("../design/base.css");
+    const didaktik = lies("./didaktik-feedback.css");
+
+    const baue = (breite: number, hoehe: number, extraKlasse = "") => {
+      const win = new Window({ innerWidth: breite, innerHeight: hoehe });
+      const s = win.document.createElement("style");
+      s.textContent = `${tokens}\n${base}\n${didaktik}\n${hansCss}\n${seiteCss}\n${liveblickCss}`;
+      win.document.head.appendChild(s);
+      win.document.body.innerHTML =
+        `<div class="shell"><main class="hauptbereich"><section class="tutor-whiteboard"></section></main>` +
+        `<div class="hans-unten hans-seite${extraKlasse}">` +
+        `<div class="hans-kontext-leiste"></div>` +
+        `<section class="hans-karte"><header class="hans-karte-kopf"><h2>Tutor</h2><span class="hans-hilfen"></span><span class="hans-schild z-denkt">denkt</span><button class="hans-neu-chat">Neuer Chat</button></header>` +
+        `<aside class="eh-banner"><p class="eh-text">Hinweis</p><button class="eh-zu">Verstanden</button></aside></section>` +
+        `<div class="hans-liveblick-fach"><section class="liveblick-streifen"></section></div>` +
+        `<section class="hans-leiste"><div class="hans-status"><span class="hans-status-text">Text</span></div></section>` +
+        `</div></div>`;
+      return win;
+    };
+
+    // Short viewports (800x720, 1280x720): scroll side column with safe flex-end (keeps empty chat bottom-aligned)
+    // and avoid nested scrollbars inside .hans-liveblick-fach while preserving #1016, #1018, and #1020 rules.
+    for (const breite of [800, 1280]) {
+      const win = baue(breite, 720);
+      const spalte = win.getComputedStyle(win.document.querySelector(".hans-unten")!);
+      const fach = win.getComputedStyle(win.document.querySelector(".hans-liveblick-fach")!);
+      expect(spalte.justifyContent).toBe("safe flex-end");
+      expect(spalte.overflowY).toBe("auto");
+      expect(spalte.getPropertyValue("scrollbar-gutter")).toBe("stable");
+      expect(fach.flexShrink).toBe("0");
+      expect(fach.maxHeight).toBe("none");
+      expect(fach.overflowY).toBe("visible");
+      expect(fach.getPropertyValue("scrollbar-gutter")).toBe("auto");
+      expect(win.getComputedStyle(win.document.querySelector(".hans-karte")!).minHeight).toBe("224px");
+      expect(win.getComputedStyle(win.document.querySelector(".eh-banner")!).flexShrink).toBe("0");
+    }
+
+    // Collapsed side column at 800x720 stays untouched (hans-leiste.css sets shorthand overflow: hidden).
+    const zuWin = baue(800, 720, " hans-spalte-zu");
+    const zuSpalte = zuWin.getComputedStyle(zuWin.document.querySelector(".hans-unten")!);
+    expect(zuSpalte.justifyContent).toBe("flex-start");
+    expect(zuSpalte.overflowY).not.toBe("auto");
+
+    // 1920x1080 remains untouched (no outer scroll, inner max-height cap kept).
+    const grossWin = baue(1920, 1080);
+    const grossSpalte = grossWin.getComputedStyle(grossWin.document.querySelector(".hans-unten")!);
+    const grossFach = grossWin.getComputedStyle(grossWin.document.querySelector(".hans-liveblick-fach")!);
+    expect(grossSpalte.justifyContent).toBe("flex-end");
+    expect(grossSpalte.overflowY).not.toBe("auto");
+    expect(grossFach.maxHeight).not.toBe("none");
+    expect(grossFach.overflowY).toBe("auto");
+    expect(grossFach.getPropertyValue("scrollbar-gutter")).toBe("stable");
+  });
 });

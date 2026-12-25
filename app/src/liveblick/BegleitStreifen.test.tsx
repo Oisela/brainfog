@@ -351,9 +351,12 @@ describe("BegleitStreifen", () => {
       ).querySelector<HTMLElement>(".hans-karte")!;
       expect(parsePx(getComputedStyle(dreizeiligKarte).minHeight)).toBeGreaterThanOrEqual(150);
 
-      // Live-Blick scrolls internally only as an emergency brake when tall (answer/preview) or tight.
+      // In happy-dom's default 768 px height (<= 820 px), the side column scrolls instead of nesting
+      // a second scrollbar and gutter inside .hans-liveblick-fach (AT0875-LIVEBLICK-FACH).
+      expect(getComputedStyle(spalte).overflowY).toBe("auto");
       const fachStil = getComputedStyle(fach);
-      expect(fachStil.overflowY).toBe("auto");
+      expect(fachStil.overflowY).toBe("visible");
+      expect(fachStil.getPropertyValue("scrollbar-gutter")).toBe("auto");
 
       // Visible chat card already clears .hans-spalte-knopf via .hans-karte-kopf in both densities.
       expect(parsePx(getComputedStyle(spalte).paddingTop)).toBe(0);
@@ -482,5 +485,14 @@ describe("BegleitStreifen", () => {
       s2.remove();
       stil.remove();
     }
+  });
+
+  it("exposes full source name via title on the truncated Live-Blick badge (AT0875-LIVEBLICK-FACH)", async () => {
+    await act(async () => root.render(<BegleitStreifen {...props({ quelleTitel: "Brainfog-Schreibblatt" })} />));
+    const badge = el.querySelector<HTMLElement>(".liveblick-badge")!;
+    expect(badge.getAttribute("title")).toBe("Sieht: Brainfog-Schreibblatt");
+
+    await act(async () => root.render(<BegleitStreifen {...props({ quelleTitel: "Brainfog-Schreibblatt", pausiert: true })} />));
+    expect(el.querySelector<HTMLElement>(".liveblick-badge")!.getAttribute("title")).toBe("Quelle: Brainfog-Schreibblatt");
   });
 });
