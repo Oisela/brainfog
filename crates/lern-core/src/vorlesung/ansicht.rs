@@ -283,10 +283,11 @@ pub fn ton_loeschen(ton_ordner: &Path, id: Id) -> Result<bool> {
         ton::fertig_pfad(ton_ordner, id),
         datei::quelle_pfad(ton_ordner, id),
     ] {
-        match std::fs::remove_file(&pfad) {
+        match crate::atomic::remove_file(&pfad) {
             Ok(()) => weg = true,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(crate::error::io(&pfad)(e)),
+            Err(crate::Error::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
     }
     Ok(weg)
@@ -298,7 +299,7 @@ pub fn loeschen(vault: &Vault, ton_ordner: &Path, id: Id) -> Result<()> {
     let fach = uebersicht::fach_verzeichnis(vault, &v.fach)?
         .ok_or_else(|| abgelehnt("Das Fach dieser Vorlesung gibt es nicht."))?;
     let pfad = fach.join(ORDNER).join(format!("{id}.md"));
-    std::fs::remove_file(&pfad).map_err(crate::error::io(&pfad))?;
+    crate::atomic::remove_file(&pfad)?;
     ton_loeschen(ton_ordner, id)?;
     Ok(())
 }
