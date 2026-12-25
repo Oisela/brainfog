@@ -1732,6 +1732,103 @@ fn the_app_finds_the_pdf_of_an_ausschnitt_unless_it_is_kept_back() {
 }
 
 #[test]
+fn ausschnitt_pdf_resolves_renamed_and_moved_pdf_via_datei_verschoben() {
+    let (d, v) = beispiel();
+    v.set_device("pc").unwrap();
+    let drive = d.path().join("drive");
+    std::fs::create_dir_all(drive.join("Optik")).unwrap();
+    std::fs::create_dir_all(drive.join("Quanten")).unwrap();
+    std::fs::write(drive.join("Optik/Blatt1.pdf"), b"%PDF-1.4\nblatt1").unwrap();
+
+    let dv = crate::dateien::einrichten(&v, &drive).unwrap().id;
+    crate::dateien::einlesen(&v, dv).unwrap();
+    let id1 = crate::dateien::dateien(&v, dv)
+        .unwrap()
+        .into_iter()
+        .find(|f| f.pfad == "Optik/Blatt1.pdf")
+        .unwrap()
+        .kennung;
+
+    // Rename twice: Optics/Blatt1.pdf -> Optics/Blatt01.pdf -> Quanten/Blatt01_final.pdf.
+    crate::dateien::verschieben(&v, dv, id1, "Optik/Blatt01.pdf").unwrap();
+    crate::dateien::verschieben(&v, dv, id1, "Quanten/Blatt01_final.pdf").unwrap();
+
+    // Old full path, intermediate path, and plain filename all resolve to the current path.
+    assert_eq!(
+        ausschnitt_pdf(&v, "Optik/Blatt1.pdf").unwrap(),
+        "Quanten/Blatt01_final.pdf"
+    );
+    assert_eq!(
+        ausschnitt_pdf(&v, "Optik/Blatt01.pdf").unwrap(),
+        "Quanten/Blatt01_final.pdf"
+    );
+    assert_eq!(
+        ausschnitt_pdf(&v, "Blatt1.pdf").unwrap(),
+        "Quanten/Blatt01_final.pdf"
+    );
+
+    // Source object pointing at the old path resolves as well.
+    let src = Id::new();
+    std::fs::create_dir_all(v.path("quellen")).unwrap();
+    std::fs::write(
+        v.path("quellen").join(format!("{src}-q.md")),
+        format!("---\nid: {src}\ntyp: quelle\nschema: 1\ntitel: Q\ndatei: Optik/Blatt1.pdf\n---\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        ausschnitt_pdf(&v, &src.to_string()).unwrap(),
+        "Quanten/Blatt01_final.pdf"
+    );
+
+    // Held-back exam protection still applies when either the old or the new name is hidden.
+    let fach = v.path("faecher").join(format!("{}-optik", Id::new()));
+    let pruef = fach.join("pruefungen");
+    std::fs::create_dir_all(&pruef).unwrap();
+    let fid = Id::new();
+    std::fs::write(
+        fach.join("fach.md"),
+        format!("---\nid: {fid}\ntyp: fach\nschema: 1\ntitel: Optik\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        pruef.join("p.md"),
+        format!(
+            "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: P\nfach: {fid}\nart: pruefung\nunberuehrt: true\nlink: blatt01_final.pdf\nteilaufgaben: []\n---\n",
+            Id::new()
+        ),
+    )
+    .unwrap();
+    assert!(ausschnitt_pdf(&v, "Optik/Blatt1.pdf")
+        .unwrap_err()
+        .to_string()
+        .contains("zurückgehalten"));
+}
+
+#[test]
+fn ausschnitt_pdf_does_not_guess_ambiguous_plain_filename_after_rename() {
+    let (d, v) = beispiel();
+    v.set_device("pc").unwrap();
+    let drive = d.path().join("drive");
+    std::fs::create_dir_all(drive.join("Optik")).unwrap();
+    std::fs::create_dir_all(drive.join("Quanten")).unwrap();
+    std::fs::write(drive.join("Optik/Blatt.pdf"), b"%PDF-1.4\n1").unwrap();
+    std::fs::write(drive.join("Quanten/Blatt.pdf"), b"%PDF-1.4\n2").unwrap();
+
+    let dv = crate::dateien::einrichten(&v, &drive).unwrap().id;
+    crate::dateien::einlesen(&v, dv).unwrap();
+    for f in crate::dateien::dateien(&v, dv).unwrap() {
+        let nach = f.pfad.replace("Blatt.pdf", "Blatt_neu.pdf");
+        crate::dateien::verschieben(&v, dv, f.kennung, &nach).unwrap();
+    }
+
+    assert_eq!(ausschnitt_pdf(&v, "Blatt.pdf").unwrap(), "Blatt.pdf");
+    assert_eq!(
+        ausschnitt_pdf(&v, "Optik/Blatt.pdf").unwrap(),
+        "Optik/Blatt_neu.pdf"
+    );
+}
+
+#[test]
 fn a_second_writer_waits_for_the_lock_of_the_board() {
     let (d, v) = beispiel();
     let gehalten = sperre(&v, BEISPIEL.parse().unwrap()).unwrap();

@@ -8,7 +8,7 @@ import { fuelle } from "../../design/steckplatz";
 import { BrettFlaeche } from "../BrettFlaeche";
 import { KACHEL_RAND } from "../geometrie";
 import { BrettKontext } from "../karten";
-import { BlattInhalt, LoesungsblattKachel, LOESUNG_STIL_KEY, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
+import { bereinigeAngabeText, BlattInhalt, LoesungsblattKachel, LOESUNG_STIL_KEY, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
 import { beispiel, id } from "./loesungsblatt.beispiel";
 import { readFileSync } from "node:fs";
 
@@ -1379,5 +1379,38 @@ describe("Schreibort & Korrigieren im Lösungsblatt (WBB1)", () => {
       urlSpy.mockRestore();
       localStorage.clear();
     }
+  });
+
+  it("strips stored ASCII control characters from task text and fallback (#2945)", async () => {
+    expect(bereinigeAngabeText("a\u0000b\u0008c\td\ne\u000bf\u000cg\rh\u0012i\u0013j\u001fk")).toBe("abc\td\nefg\rhijk");
+    const mitSteuerzeichen = "Bestimme \u0012x\u0013 und \u0000y\u001f.\nZweite\tZeile";
+    await act(async () => {
+      root.render(<LoesungsblattKachel el={{ ...el, angabe: mitSteuerzeichen }} style={{ width: 600 }} />);
+    });
+    await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+    const text = box.querySelector(".lb-angabe-text")?.textContent ?? "";
+    expect(text).toContain("Bestimme x und y.");
+    expect(text).toContain("Zweite\tZeile");
+    expect(text).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/);
+  });
+
+  it("strips stored ASCII control characters from PDF cut-out fallback text (#2945)", async () => {
+    const mitSteuerzeichen = "Aufgabe \u00121\u0013: \u0002Loesung";
+    await act(async () => {
+      root.render(
+        <LoesungsblattKachel
+          el={{
+            ...el,
+            angabe: mitSteuerzeichen,
+            ausschnitte: [{ quelle: "Optik/Fehlt.pdf", seite: 1, bereich: { x: 0, y: 0, b: 1, h: 1 } }],
+          }}
+          style={{ width: 600 }}
+        />,
+      );
+    });
+    await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+    const text = box.querySelector(".lb-angabe-text")?.textContent ?? "";
+    expect(text).toContain("Aufgabe 1: Loesung");
+    expect(text).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/);
   });
 });

@@ -80,8 +80,14 @@ pub(crate) fn aus_text(text: &str) -> Option<(Kopf, Vec<SeitenText>)> {
     let kopf: Kopf = serde_json::from_str(zeilen.next()?).ok()?;
     // A broken page line is skipped like in any JSONL file, one page less loses nothing else.
     let seiten = zeilen
-        .filter_map(|z| serde_json::from_str::<SeitenText>(z).ok())
-        .filter(|s| s.seite > 0)
+        .filter_map(|z| {
+            let mut s = serde_json::from_str::<SeitenText>(z).ok()?;
+            if s.seite == 0 {
+                return None;
+            }
+            s.text = bereinige_text(&s.text);
+            (!s.text.trim().is_empty()).then_some(s)
+        })
         .collect();
     Some((kopf, seiten))
 }
@@ -178,6 +184,14 @@ pub fn ablegen(vault: &Vault, quelle: &str, seiten: &[SeitenText]) -> Result<()>
     ablegen_mit_labels(vault, quelle, seiten, &[])
 }
 
+/// Strips raw ASCII control characters (except `\t`, `\n`, `\r`) that `lopdf` emits for some
+/// pdflatex glyph encodings (e.g. DC2 `\u{0012}` / DC3 `\u{0013}`).
+fn bereinige_text(roh: &str) -> String {
+    roh.chars()
+        .filter(|&c| !matches!(c, '\u{0000}'..='\u{001f}') || matches!(c, '\t' | '\n' | '\r'))
+        .collect()
+}
+
 /// [`ablegen`] with the PDF's page labels (LZ1), so „Seite 17“ finds the page printed 17.
 pub fn ablegen_mit_labels(
     vault: &Vault,
@@ -202,10 +216,15 @@ pub fn ablegen_mit_labels(
     };
     let mut text = serde_json::to_string(&serde_json::to_value(&kopf)?)?;
     text.push('\n');
-    for s in seiten.iter().filter(|s| !s.text.trim().is_empty()) {
+    for s in seiten {
+        let sauber = bereinige_text(&s.text);
+        let sauber = sauber.trim();
+        if sauber.is_empty() {
+            continue;
+        }
         let zeile = SeitenText {
             seite: s.seite,
-            text: s.text.trim().to_string(),
+            text: sauber.to_string(),
         };
         text.push_str(&serde_json::to_string(&serde_json::to_value(&zeile)?)?);
         text.push('\n');
@@ -290,7 +309,7 @@ pub fn sofort(
         // Pages without text are skipped as in a read text: a scanned page between costs nothing.
         let text = (ab.max(1)..=gesamt)
             .filter_map(|s| {
-                let t = doc.extract_text(&[s]).ok()?;
+                let t = bereinige_text(&doc.extract_text(&[s]).ok()?);
                 let t = t.trim();
                 (!t.is_empty()).then(|| SeitenText {
                     seite: s,
@@ -351,7 +370,7 @@ pub fn seiten_jetzt(
         let text = (1..=gesamt)
             .filter(|s| bereiche.iter().any(|(a, b)| (a..=b).contains(&s)))
             .filter_map(|s| {
-                let t = doc.extract_text(&[s]).ok()?;
+                let t = bereinige_text(&doc.extract_text(&[s]).ok()?);
                 let t = t.trim();
                 (!t.is_empty()).then(|| SeitenText {
                     seite: s,
@@ -524,7 +543,7 @@ pub fn bereich_lesen(
                     } else {
                         (von..=fenster_bis)
                             .filter_map(|s| {
-                                let raw = doc.extract_text(&[s]).ok()?;
+                                let raw = bereinige_text(&doc.extract_text(&[s]).ok()?);
                                 let text = raw.trim();
                                 (!text.is_empty()).then(|| SeitenText {
                                     seite: s,

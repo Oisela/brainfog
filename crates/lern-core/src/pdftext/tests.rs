@@ -451,3 +451,79 @@ fn aufraeumen_removes_cached_text_and_invalidates_file_cache() {
     assert!(!crate::datei_cache::global_enthaelt(&skript_cache));
     assert!(!crate::datei_cache::global_enthaelt(&klausur_cache));
 }
+
+#[test]
+fn pdf_text_strips_raw_ascii_control_characters() {
+    assert_eq!(
+        bereinige_text("a\u{0000}b\u{0008}c\td\ne\u{000b}f\u{000c}g\rh\u{0012}i\u{0013}j\u{001f}k"),
+        "abc\td\nefg\rhijk"
+    );
+
+    let (_d, v, uni) = vault_mit_uni();
+    let pdf_pfad = uni.join("Optik/Skript.pdf");
+    // Same byte length as the placeholder so the xref offsets of the minimal PDF stay valid.
+    let mut bytes = crate::testvault::pdf("AXXBYYC", 1);
+    let pos = bytes.windows(7).position(|w| w == b"AXXBYYC").unwrap();
+    bytes[pos..pos + 7].copy_from_slice(b"A\x12B\x13C\x01D");
+    std::fs::write(&pdf_pfad, bytes).unwrap();
+
+    let (_, sofort_seiten) = sofort(&v, "Optik/Skript.pdf", 1, 1).unwrap().unwrap();
+    assert!(!sofort_seiten[0]
+        .text
+        .chars()
+        .any(|c| matches!(c, '\u{0000}'..='\u{001f}') && !matches!(c, '\t' | '\n' | '\r')));
+    assert!(sofort_seiten[0].text.contains("ABCD"), "{sofort_seiten:?}");
+
+    let jetzt_seiten = seiten_jetzt(&v, "Optik/Skript.pdf", &[(1, 1)])
+        .unwrap()
+        .unwrap();
+    assert!(jetzt_seiten[0].text.contains("ABCD"), "{jetzt_seiten:?}");
+
+    let bereich = bereich_lesen(&v, "Optik/Skript.pdf", 1, 1, false)
+        .unwrap()
+        .unwrap();
+    assert!(bereich.seiten[0].text.contains("ABCD"), "{bereich:?}");
+
+    ablegen(
+        &v,
+        "Optik/Skript.pdf",
+        &[
+            seite(1, "Klammer \u{0012}x\u{0013}\t=\n1\u{0000}"),
+            seite(2, "\u{0012}\u{0013}"),
+        ],
+    )
+    .unwrap();
+    let (_, gespeichert) = lesen(&v, "Optik/Skript.pdf").unwrap().unwrap();
+    assert_eq!(gespeichert, [seite(1, "Klammer x\t=\n1")]);
+}
+
+#[test]
+fn aus_text_and_cache_readers_strip_control_characters_from_legacy_cache() {
+    let (_d, v, uni) = vault_mit_uni();
+    let pdf_pfad = uni.join("Optik/Skript.pdf");
+    std::fs::write(&pdf_pfad, crate::testvault::pdf("Skript", 2)).unwrap();
+    let st = stempel(&pdf_pfad).unwrap();
+    let alt_jsonl = format!(
+        "{{\"quelle\":\"Optik/Skript.pdf\",\"titel\":\"Skript\",\"stempel\":\"{st}\",\"seiten\":2}}\n\
+         {{\"seite\":1,\"text\":\"Bestimme \\u0012x\\u0013 und \\u0000y\\u001f.\\r\\nZweite\\tZeile\"}}\n\
+         {{\"seite\":2,\"text\":\"\\u0012\\u0013\"}}\n"
+    );
+    let ziel = datei(&v, "Optik/Skript.pdf");
+    std::fs::create_dir_all(ziel.parent().unwrap()).unwrap();
+    std::fs::write(&ziel, &alt_jsonl).unwrap();
+
+    let (_, aus) = aus_text(&alt_jsonl).unwrap();
+    assert_eq!(aus, [seite(1, "Bestimme x und y.\r\nZweite\tZeile")]);
+
+    let (_, gelesen) = lesen(&v, "Optik/Skript.pdf").unwrap().unwrap();
+    assert_eq!(gelesen, [seite(1, "Bestimme x und y.\r\nZweite\tZeile")]);
+
+    let bereich = bereich_lesen(&v, "Optik/Skript.pdf", 1, 2, false)
+        .unwrap()
+        .unwrap();
+    assert!(bereich.aus_cache);
+    assert_eq!(
+        bereich.seiten,
+        [seite(1, "Bestimme x und y.\r\nZweite\tZeile")]
+    );
+}
