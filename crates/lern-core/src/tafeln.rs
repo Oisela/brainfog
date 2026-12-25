@@ -11,7 +11,7 @@ use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::Serialize;
 use serde_yaml::Value;
 
-use crate::atomic::{remove_file, rename, write_atomic};
+use crate::atomic::{remove_dir_all, remove_file, rename, write_atomic};
 use crate::error::{io, Error, Result};
 use crate::frontmatter::{self, Document};
 use crate::karten::Befunde;
@@ -506,7 +506,7 @@ pub fn schreiben(vault: &Vault, neu: &Neu) -> Result<Tafel> {
         })
         .and_then(|()| rename(&bau, &ziel));
     if gebaut.is_err() {
-        let _ = std::fs::remove_dir_all(&bau);
+        let _ = remove_dir_all(&bau);
     }
     gebaut.map(|()| neu.tafel.clone())
 }
@@ -549,8 +549,8 @@ fn fortschreiben_schreiben(vault: &Vault, neu: &Neu, alt: u64) -> Result<Tafel> 
             neu.tafel.id
         )));
     }
-    let _ = std::fs::remove_dir_all(&bau);
-    let _ = std::fs::remove_dir_all(&weg);
+    let _ = remove_dir_all(&bau);
+    let _ = remove_dir_all(&weg);
     let gebaut = (|| -> Result<()> {
         kopiere_ordner(&ziel, &bau)?;
         // Version `alt` goes into the history whole (never over one that is there).
@@ -583,18 +583,18 @@ fn fortschreiben_schreiben(vault: &Vault, neu: &Neu, alt: u64) -> Result<Tafel> 
         ersetze(DATEI, Some(&neu.text))
     })();
     if let Err(e) = gebaut {
-        let _ = std::fs::remove_dir_all(&bau);
+        let _ = remove_dir_all(&bau);
         return Err(e);
     }
     rename(&ziel, &weg).inspect_err(|_| {
-        let _ = std::fs::remove_dir_all(&bau);
+        let _ = remove_dir_all(&bau);
     })?;
     if let Err(e) = rename(&bau, &ziel) {
         let _ = rename(&weg, &ziel);
-        let _ = std::fs::remove_dir_all(&bau);
+        let _ = remove_dir_all(&bau);
         return Err(e);
     }
-    let _ = std::fs::remove_dir_all(&weg);
+    let _ = remove_dir_all(&weg);
     Ok(neu.tafel.clone())
 }
 
@@ -612,7 +612,7 @@ fn rette_alte(vault: &Vault) -> Result<()> {
         };
         let ziel = wurzel.join(original);
         if ziel.exists() {
-            let _ = std::fs::remove_dir_all(e.path());
+            let _ = remove_dir_all(&e.path());
         } else {
             rename(&e.path(), &ziel)?;
         }

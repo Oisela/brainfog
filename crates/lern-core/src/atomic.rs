@@ -63,6 +63,14 @@ pub fn remove_file(path: &Path) -> Result<()> {
     r
 }
 
+/// `std::fs::remove_dir_all` that tries again for a moment when Windows says "access denied"
+/// or "sharing violation" because a scanner or sync tool briefly holds a file inside the folder.
+pub fn remove_dir_all(path: &Path) -> Result<()> {
+    let r = mit_wiederholung(|| std::fs::remove_dir_all(path)).map_err(io(path));
+    crate::datei_cache::ungueltig_unter(path);
+    r
+}
+
 /// Writes `contents` to `path` so that readers see either the old or the new file,
 /// never a half-written one (crash, power loss, sync tool reading mid-write).
 pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
@@ -285,6 +293,64 @@ mod tests {
         remove_file(&p).unwrap();
         frei.join().unwrap();
         assert!(!p.exists());
+    }
+
+    #[test]
+    fn remove_dir_all_deletes_tree_invalidates_cache_and_reports_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let ordner = dir.path().join(".neu-test");
+        let unter = ordner.join("verlauf");
+        let datei = unter.join("tafel.md");
+        std::fs::create_dir_all(&unter).unwrap();
+        std::fs::write(&datei, b"inhalt").unwrap();
+        assert_eq!(
+            crate::datei_cache::lies_bytes_pfad(&datei).unwrap(),
+            b"inhalt"
+        );
+        assert!(crate::datei_cache::global_enthaelt(&datei));
+
+        remove_dir_all(&ordner).unwrap();
+        assert!(!ordner.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&datei));
+
+        let err = remove_dir_all(&ordner).unwrap_err();
+        match err {
+            Error::Io { source, .. } => {
+                assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    /// A file inside the directory held open without sharing (scanner, indexer, sync tool) blocks
+    /// recursive deletion on Windows until it is closed; the retries wait that out.
+    #[cfg(windows)]
+    #[test]
+    fn remove_dir_all_waits_for_a_briefly_locked_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ordner = dir.path().join(".neu-gesperrt");
+        let datei = ordner.join("brett.md");
+        std::fs::create_dir(&ordner).unwrap();
+        std::fs::write(&datei, b"inhalt").unwrap();
+        let gesperrt = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&datei)
+            .unwrap();
+        let err = std::fs::remove_dir_all(&ordner).unwrap_err();
+        assert_eq!(
+            wiederhol_art(&err),
+            std::io::ErrorKind::PermissionDenied,
+            "{err}"
+        );
+        let frei = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            drop(gesperrt);
+        });
+        remove_dir_all(&ordner).unwrap();
+        frei.join().unwrap();
+        assert!(!ordner.exists());
     }
 
     #[test]
