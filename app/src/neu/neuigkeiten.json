@@ -1,4 +1,51 @@
 {
+  "0.8.74": [
+    {
+      "id": "windows-haertung-dateipfade-0874",
+      "titel": "Stabilere Dateizugriffe & Pfade unter Windows",
+      "kurz": "Wiederholungen bei kurzen Dateisperren und Backslash-Pfade.",
+      "satz": "Beim Anlegen von Applets, Verschieben von Sprachmodellen, Öffnen der Bau-Sperrdatei sowie beim Löschen von Vorlesungen, Podcast-Folgen, Sync-Dateien und alten Backups wiederholt die App kurzzeitig gesperrte Dateizugriffe unter Windows und verarbeitet Backslash-Pfade beim Übungs-, Lektions- und Vorlagenbau sauber.",
+      "ziel": "einstellungen/dateien",
+      "probier": "Unter Einstellungen › Dateien & Daten findest du die Verwaltung deiner Ordner und den Sync-Status.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "sternbild-ime-0874",
+      "titel": "Behoben: IME-Schutz in Sternbild-Suche und Sternbild-Auswahl",
+      "satz": "Während einer laufenden IME-Komposition in der Sternbild-Suche oder -Auswahl schließt Escape weder Text noch Auswahl, und Enter springt nicht vorzeitig zum ersten Suchtreffer.",
+      "ziel": "gehirn",
+      "art": "bug"
+    },
+    {
+      "id": "uebung-dialog-los-0874",
+      "titel": "Behoben: Einheitliche Beschriftung „Los“ beim Übungsstart",
+      "satz": "Im Dialog zum Starten einer Übung heißt der Hauptknopf jetzt durchgängig auf Deutsch „Los“ statt „Go“.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "loesungsblatt-leer-korrigieren-0874",
+      "titel": "Behoben: „Korrigieren“ fängt leeres Lösungsblatt ab",
+      "satz": "Ein Klick auf „Korrigieren“ im Lösungsblatt sendet kein leeres Blatt mehr an den Tutor, sondern zeigt einen Hinweis, zuerst Striche oder eine Notiz einzutragen.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "tutor-header-neuer-chat-0874",
+      "titel": "Behoben: „+ Neuer Chat“ im schmalen Tutor-Header einzeilig",
+      "satz": "Im schmalen Tutor-Header (etwa bei 400 px Breite) bleibt der Knopf „+ Neuer Chat“ jetzt einzeilig, während eine lange Überschrift sauber mit Auslassungspunkten gekürzt wird.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "notiz-abschnitt-umlaute-0874",
+      "titel": "Behoben: Notiz-Abschnittssuche findet Umlaute, ß und Digraphen",
+      "satz": "Der Sprung zu Abschnitten in Notizen zerlegt Wörter Unicode-sicher und bevorzugt wörtliche Treffer vor Digraphen („ae“, „oe“, „ue“) und normalisierten Treffern, sodass Umlaute und „ß“ zuverlässig gefunden werden.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.73": [
     {
       "id": "suche-escape-ime-0873",
