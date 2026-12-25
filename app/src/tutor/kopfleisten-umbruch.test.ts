@@ -229,4 +229,35 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
       expect(parseFloat(b.minHeight)).toBeGreaterThanOrEqual(32);
     }
   });
+
+  it("keeps Neuer Chat on row 1 via @container on narrow side tutor panels at desktop viewports with or without context bar (#2938)", () => {
+    const tokens = lies("../design/tokens.css");
+    const base = lies("../design/base.css");
+    const hansCss = lies("./frei/hans-leiste.css");
+
+    // 1. Container declaration on side-column .hans-karte and @container rule for narrow panels (<= 460px).
+    expect(hansCss).toMatch(/\.shell:has\(>\s*\.hans-unten\.hans-seite\)\s+\.hans-karte\s*\{[^}]*container:\s*hans-karte\s*\/\s*inline-size;/);
+    const containerBlock = hansCss.match(/@container\s+hans-karte\s*\(max-width:\s*460px\)\s*\{([\s\S]*?)\n\}/);
+    expect(containerBlock).not.toBeNull();
+    expect(containerBlock![1]).toMatch(/\.hans-neu-chat\s*\{[^}]*order:\s*1;[^}]*margin-left:\s*auto;/);
+    expect(containerBlock![1]).toMatch(/\.hans-hilfen\s*\{[^}]*order:\s*2;[^}]*flex-basis:\s*100%;[^}]*margin-left:\s*0;/);
+
+    // 2. Context bar still resets left padding on .hans-karte-kopf while absent context bar reserves collapse-button space.
+    const pruefePadding = (mitKontext: boolean) => {
+      const win = new Window({ innerWidth: 1280, innerHeight: 720 });
+      const s = win.document.createElement("style");
+      s.textContent = `${tokens}\n${base}\n${hansCss}`;
+      win.document.head.appendChild(s);
+      win.document.body.innerHTML =
+        `<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite">` +
+        (mitKontext ? `<div class="hans-kontext-leiste"></div>` : "") +
+        `<section class="hans-karte"><header class="hans-karte-kopf"><h2>Tutor</h2>` +
+        `<button type="button" class="hans-kachel-knopf">Tafel</button>` +
+        `<span class="hans-hilfen"><button type="button">Unklar</button><button type="button">Hinweis</button><button type="button">Schritt</button></span>` +
+        `<button type="button" class="hans-neu-chat">Neuer Chat</button></header></section></div></div>`;
+      return win.getComputedStyle(win.document.querySelector(".hans-karte-kopf")!).paddingLeft;
+    };
+    expect(pruefePadding(true)).toBe("16px");
+    expect(pruefePadding(false)).not.toBe("16px");
+  });
 });
