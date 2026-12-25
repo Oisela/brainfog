@@ -4,6 +4,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -291,6 +292,37 @@ pub fn geladene_variante(sprache_basis_ordner: &Path) -> Option<ModellVariante> 
         .find(|v| v.vorhanden(&sprache_basis_ordner.join(v.name())))
 }
 
+/// How often to retry a rename, as in `lern_core::atomic` (this crate stays apart from the core).
+const RENAME_RETRIES: u32 = 5;
+
+/// Whether a failed rename is worth another try: on Windows a virus scanner or indexer briefly
+/// holds a fresh file, which reads as "access denied" or "sharing violation" (os error 32, left
+/// uncategorized by std).
+fn voruebergehend(e: &io::Error) -> bool {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    e.kind() == io::ErrorKind::PermissionDenied
+        || (cfg!(windows) && e.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+}
+
+/// Runs `f` (a rename) again while it fails for a passing reason, waiting a little longer each time.
+fn mit_wiederholung<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for versuch in 1..=RENAME_RETRIES {
+        match f() {
+            Err(e) if voruebergehend(&e) => {
+                std::thread::sleep(Duration::from_millis(50 * u64::from(versuch)));
+            }
+            ergebnis => return ergebnis,
+        }
+    }
+    f()
+}
+
+/// `fs::rename` with retries. It replaces an existing target in one step on every platform, so a
+/// failure leaves the old target as it was.
+fn rename(von: &Path, nach: &Path) -> io::Result<()> {
+    mit_wiederholung(|| fs::rename(von, nach))
+}
+
 /// Writes the setting file. An atomic rename without fsync: sufficient for tests;
 /// the Tauri desktop shell writes via `lern_core::atomic::write_atomic`.
 pub fn variante_speichern(sprache_basis_ordner: &Path, variante: ModellVariante) -> io::Result<()> {
@@ -315,7 +347,7 @@ pub fn variante_speichern(sprache_basis_ordner: &Path, variante: ModellVariante)
         f.write_all(json.as_bytes())?;
         f.sync_all()?;
         drop(f);
-        fs::rename(&tmp, &datei)
+        rename(&tmp, &datei)
     })();
     if ergebnis.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -364,7 +396,7 @@ pub fn einsetzen(ordner: &Path, datei: &ModellDatei) -> Result<(), Fehler> {
         let _ = fs::remove_file(&teil);
         return Err(Fehler::Modell(format!("{} passt nicht", datei.name)));
     }
-    fs::rename(&teil, ordner.join(datei.name))?;
+    rename(&teil, &ordner.join(datei.name))?;
     Ok(())
 }
 
@@ -396,6 +428,92 @@ mod tests {
         einsetzen(dir.path(), &ABC).unwrap();
         assert_eq!(fs::read(dir.path().join("abc.bin")).unwrap(), b"abc");
         assert!(!teil_pfad(dir.path(), &ABC).exists());
+    }
+
+    #[test]
+    fn rename_retries_only_passing_errors_and_gives_up() {
+        use std::io::ErrorKind;
+        let mut calls = 0;
+        let r = mit_wiederholung(|| {
+            calls += 1;
+            if calls < 3 {
+                Err(io::Error::from(ErrorKind::PermissionDenied))
+            } else {
+                Ok(calls)
+            }
+        });
+        assert_eq!(r.unwrap(), 3);
+
+        for (kind, expected) in [
+            (ErrorKind::PermissionDenied, RENAME_RETRIES + 1),
+            (ErrorKind::NotFound, 1),
+        ] {
+            let mut calls = 0;
+            let r: io::Result<()> = mit_wiederholung(|| {
+                calls += 1;
+                Err(io::Error::from(kind))
+            });
+            assert_eq!(r.unwrap_err().kind(), kind);
+            assert_eq!(calls, expected);
+        }
+    }
+
+    /// Error 32 means "sharing violation" only on Windows; elsewhere it is something else.
+    #[test]
+    fn a_sharing_violation_is_passing_only_on_windows() {
+        assert_eq!(
+            voruebergehend(&io::Error::from_raw_os_error(32)),
+            cfg!(windows)
+        );
+    }
+
+    #[test]
+    fn a_new_download_replaces_the_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("abc.bin"), "older and longer").unwrap();
+        fs::write(teil_pfad(dir.path(), &ABC), "abc").unwrap();
+        einsetzen(dir.path(), &ABC).unwrap();
+        assert_eq!(fs::read(dir.path().join("abc.bin")).unwrap(), b"abc");
+        assert!(!teil_pfad(dir.path(), &ABC).exists());
+    }
+
+    #[test]
+    fn a_failed_rename_leaves_target_and_download_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in the way makes the rename fail on every platform, also as root.
+        let ziel = dir.path().join("abc.bin");
+        fs::create_dir(&ziel).unwrap();
+        fs::write(ziel.join("alt"), "alt").unwrap();
+        fs::write(teil_pfad(dir.path(), &ABC), "abc").unwrap();
+        assert!(matches!(einsetzen(dir.path(), &ABC), Err(Fehler::Datei(_))));
+        assert_eq!(fs::read(ziel.join("alt")).unwrap(), b"alt");
+        assert_eq!(fs::read(teil_pfad(dir.path(), &ABC)).unwrap(), b"abc");
+    }
+
+    /// A scanner that lets others read but not rename: the retries wait until it lets go.
+    #[cfg(windows)]
+    #[test]
+    fn a_briefly_scanned_download_still_lands_in_place() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = tempfile::tempdir().unwrap();
+        let teil = teil_pfad(dir.path(), &ABC);
+        fs::write(&teil, "abc").unwrap();
+        let scanner = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&teil)
+            .unwrap();
+        assert!(voruebergehend(
+            &fs::rename(&teil, dir.path().join("abc.bin")).unwrap_err()
+        ));
+        let frei = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            drop(scanner);
+        });
+        einsetzen(dir.path(), &ABC).unwrap();
+        frei.join().unwrap();
+        assert_eq!(fs::read(dir.path().join("abc.bin")).unwrap(), b"abc");
     }
 
     #[test]
