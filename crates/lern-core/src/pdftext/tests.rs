@@ -453,10 +453,10 @@ fn aufraeumen_removes_cached_text_and_invalidates_file_cache() {
 }
 
 #[test]
-fn pdf_text_strips_raw_ascii_control_characters_except_newline_and_tab() {
+fn pdf_text_strips_raw_ascii_control_characters() {
     assert_eq!(
         bereinige_text("a\u{0000}b\u{0008}c\td\ne\u{000b}f\u{000c}g\rh\u{0012}i\u{0013}j\u{001f}k"),
-        "abc\td\nefghijk"
+        "abc\td\nefg\rhijk"
     );
 
     let (_d, v, uni) = vault_mit_uni();
@@ -471,7 +471,7 @@ fn pdf_text_strips_raw_ascii_control_characters_except_newline_and_tab() {
     assert!(!sofort_seiten[0]
         .text
         .chars()
-        .any(|c| matches!(c, '\u{0000}'..='\u{001f}') && c != '\n' && c != '\t'));
+        .any(|c| matches!(c, '\u{0000}'..='\u{001f}') && !matches!(c, '\t' | '\n' | '\r')));
     assert!(sofort_seiten[0].text.contains("ABCD"), "{sofort_seiten:?}");
 
     let jetzt_seiten = seiten_jetzt(&v, "Optik/Skript.pdf", &[(1, 1)])
@@ -495,4 +495,35 @@ fn pdf_text_strips_raw_ascii_control_characters_except_newline_and_tab() {
     .unwrap();
     let (_, gespeichert) = lesen(&v, "Optik/Skript.pdf").unwrap().unwrap();
     assert_eq!(gespeichert, [seite(1, "Klammer x\t=\n1")]);
+}
+
+#[test]
+fn aus_text_and_cache_readers_strip_control_characters_from_legacy_cache() {
+    let (_d, v, uni) = vault_mit_uni();
+    let pdf_pfad = uni.join("Optik/Skript.pdf");
+    std::fs::write(&pdf_pfad, crate::testvault::pdf("Skript", 2)).unwrap();
+    let st = stempel(&pdf_pfad).unwrap();
+    let alt_jsonl = format!(
+        "{{\"quelle\":\"Optik/Skript.pdf\",\"titel\":\"Skript\",\"stempel\":\"{st}\",\"seiten\":2}}\n\
+         {{\"seite\":1,\"text\":\"Bestimme \\u0012x\\u0013 und \\u0000y\\u001f.\\r\\nZweite\\tZeile\"}}\n\
+         {{\"seite\":2,\"text\":\"\\u0012\\u0013\"}}\n"
+    );
+    let ziel = datei(&v, "Optik/Skript.pdf");
+    std::fs::create_dir_all(ziel.parent().unwrap()).unwrap();
+    std::fs::write(&ziel, &alt_jsonl).unwrap();
+
+    let (_, aus) = aus_text(&alt_jsonl).unwrap();
+    assert_eq!(aus, [seite(1, "Bestimme x und y.\r\nZweite\tZeile")]);
+
+    let (_, gelesen) = lesen(&v, "Optik/Skript.pdf").unwrap().unwrap();
+    assert_eq!(gelesen, [seite(1, "Bestimme x und y.\r\nZweite\tZeile")]);
+
+    let bereich = bereich_lesen(&v, "Optik/Skript.pdf", 1, 2, false)
+        .unwrap()
+        .unwrap();
+    assert!(bereich.aus_cache);
+    assert_eq!(
+        bereich.seiten,
+        [seite(1, "Bestimme x und y.\r\nZweite\tZeile")]
+    );
 }

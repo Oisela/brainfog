@@ -80,8 +80,14 @@ pub(crate) fn aus_text(text: &str) -> Option<(Kopf, Vec<SeitenText>)> {
     let kopf: Kopf = serde_json::from_str(zeilen.next()?).ok()?;
     // A broken page line is skipped like in any JSONL file, one page less loses nothing else.
     let seiten = zeilen
-        .filter_map(|z| serde_json::from_str::<SeitenText>(z).ok())
-        .filter(|s| s.seite > 0)
+        .filter_map(|z| {
+            let mut s = serde_json::from_str::<SeitenText>(z).ok()?;
+            if s.seite == 0 {
+                return None;
+            }
+            s.text = bereinige_text(&s.text);
+            (!s.text.trim().is_empty()).then_some(s)
+        })
         .collect();
     Some((kopf, seiten))
 }
@@ -178,11 +184,11 @@ pub fn ablegen(vault: &Vault, quelle: &str, seiten: &[SeitenText]) -> Result<()>
     ablegen_mit_labels(vault, quelle, seiten, &[])
 }
 
-/// Strips raw ASCII control characters (except `\n` and `\t`) that `lopdf` emits for some
+/// Strips raw ASCII control characters (except `\t`, `\n`, `\r`) that `lopdf` emits for some
 /// pdflatex glyph encodings (e.g. DC2 `\u{0012}` / DC3 `\u{0013}`).
 fn bereinige_text(roh: &str) -> String {
     roh.chars()
-        .filter(|&c| !matches!(c, '\u{0000}'..='\u{001f}') || c == '\n' || c == '\t')
+        .filter(|&c| !matches!(c, '\u{0000}'..='\u{001f}') || matches!(c, '\t' | '\n' | '\r'))
         .collect()
 }
 
