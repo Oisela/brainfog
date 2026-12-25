@@ -137,6 +137,51 @@
   --x5: #b1acd8;
 }
 
+/* Always-light surfaces inside dark mode (e.g. A4 PDF export of solution sheets, #2957). */
+[data-theme="hell"]:not(:root) {
+  color-scheme: light;
+  --paper: #f2f3f3;
+  --sheet: #fbfcfc;
+  --faint: #e7e9ea;
+  --rule: #cdd1d5;
+  --rule-stark: #aeb4bb;
+  --ink: #1a1d23;
+  --muted: #5c636e;
+  --accent: #4a5d4e;
+  --accent-soft: #e3e9e4;
+  --on-accent: #ffffff;
+  --due: #984a25;
+  --ok: #3b6b49;
+  --bad: #a3402f;
+  --st0: #5c636e;
+  --st1: #7d5a12;
+  --st2: #3b6b49;
+  --st3: #1a1d23;
+  --on3: #fbfcfc;
+  --x1: #3d5a80;
+  --x2: #2a6661;
+  --x3: #855715;
+  --x4: #8a4a3a;
+  --x5: #5b5781;
+  --status-offen: #5c636e;
+  --status-laeuft: #3d5a80;
+  --status-geloest: #3b6b49;
+  --status-hilfe: #7d5a12;
+  --status-fehler: #a3402f;
+  --pause: #eaefeb;
+  --on-pause: #1a1d23;
+  --farbe-aufgabe: var(--x1);
+  --farbe-aufgabe-soft: color-mix(in srgb, var(--x1) 12%, var(--sheet));
+  --farbe-hilfe: var(--x3);
+  --farbe-hilfe-soft: color-mix(in srgb, var(--x3) 12%, var(--sheet));
+  --farbe-skript: var(--x5);
+  --farbe-skript-soft: color-mix(in srgb, var(--x5) 12%, var(--sheet));
+  --farbe-formel: var(--due);
+  --farbe-formel-soft: color-mix(in srgb, var(--due) 12%, var(--sheet));
+  --farbe-allein: var(--ok);
+  --farbe-allein-soft: color-mix(in srgb, var(--ok) 12%, var(--sheet));
+}
+
 :root {
   /*
    * Bundled OFL fonts (schriften/schriften.css), never from the net and never one that is only

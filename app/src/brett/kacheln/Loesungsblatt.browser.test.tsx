@@ -263,4 +263,69 @@ describe.skipIf(!chromium)("Lösungsblatt als PDF-Seiten im Browser (A1b)", () =
       for (const [i, s] of m.seiten.entries()) writeFileSync(`${process.env.LB_BILDER}/loesungsblatt-pdf-seite${i + 1}.jpg`, Buffer.from(s, "base64"));
     }
   }, 60_000);
+
+  it("renders dark, high-contrast PDF pages with light tokens and no cut-out inversion in dark mode (#2957)", async () => {
+    const res = await page.evaluate(async () => {
+      document.documentElement.dataset.theme = "dunkel";
+      try {
+        const probe = document.createElement("div");
+        probe.className = "brett-el brett-loesungsblatt lb-druck";
+        probe.dataset.theme = "hell";
+        probe.innerHTML = '<div class="lb-angabe-bild"><canvas></canvas></div>';
+        const bildTile = document.createElement("div");
+        bildTile.className = "brett-el brett-loesungsblatt";
+        bildTile.innerHTML = '<div class="lb-angabe-bild"><canvas></canvas></div>';
+        document.body.append(probe, bildTile);
+        const cs = getComputedStyle(probe);
+        const tokens = {
+          ink: cs.getPropertyValue("--ink").trim(),
+          muted: cs.getPropertyValue("--muted").trim(),
+          sheet: cs.getPropertyValue("--sheet").trim(),
+          accent: cs.getPropertyValue("--accent").trim(),
+          bad: cs.getPropertyValue("--bad").trim(),
+          rule: cs.getPropertyValue("--rule").trim(),
+          x1: cs.getPropertyValue("--x1").trim(),
+          x3: cs.getPropertyValue("--x3").trim(),
+        };
+        const druckFilter = getComputedStyle(probe.querySelector("canvas")!).filter;
+        const screenFilter = getComputedStyle(bildTile.querySelector("canvas")!).filter;
+        probe.remove();
+        bildTile.remove();
+
+        const seiten: string[] = await (window as any).seiten();
+        const img = await new Promise<HTMLImageElement>((fertig) => {
+          const b = new Image();
+          b.onload = () => fertig(b);
+          b.src = `data:image/jpeg;base64,${seiten[0]}`;
+        });
+        const c = document.createElement("canvas");
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext("2d")!;
+        ctx.drawImage(img, 0, 0);
+        const data = ctx.getImageData(0, 0, c.width, c.height).data;
+        let minLum = 255;
+        for (let i = 0; i < data.length; i += 4) {
+          const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+          if (lum < minLum) minLum = lum;
+        }
+        return { tokens, druckFilter, screenFilter, minLum };
+      } finally {
+        delete document.documentElement.dataset.theme;
+      }
+    });
+    expect(res.tokens).toEqual({
+      ink: "#1a1d23",
+      muted: "#5c636e",
+      sheet: "#fbfcfc",
+      accent: "#4a5d4e",
+      bad: "#a3402f",
+      rule: "#cdd1d5",
+      x1: "#3d5a80",
+      x3: "#855715",
+    });
+    expect(res.druckFilter).toBe("none");
+    expect(res.screenFilter).toContain("invert(");
+    expect(res.minLum).toBeLessThan(80);
+  }, 60_000);
 });
