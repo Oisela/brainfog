@@ -26,7 +26,7 @@ pub(crate) fn retry_rename(kind: std::io::ErrorKind, attempt: &mut u32) -> bool 
 /// The kind [`retry_rename`] judges. A file another process opened without delete sharing
 /// (a scanner, a sync tool) makes Windows answer "sharing violation" (os error 32), which
 /// std leaves uncategorized; it is as passing as "access denied".
-fn wiederhol_art(e: &std::io::Error) -> std::io::ErrorKind {
+pub(crate) fn wiederhol_art(e: &std::io::Error) -> std::io::ErrorKind {
     const ERROR_SHARING_VIOLATION: i32 = 32;
     if cfg!(windows) && e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) {
         std::io::ErrorKind::PermissionDenied
