@@ -413,6 +413,10 @@ button.lb-verdeckt:focus-visible {
   margin: 0 auto;
   object-fit: contain;
 }
+/* Dark mode: invert white PDF cut-outs to match --sheet (~#1f1f1f) while preserving hues. */
+:root[data-theme="dunkel"] .lb-angabe-bild canvas:not([hidden]) {
+  filter: invert(0.88) hue-rotate(180deg);
+}
 .lb-angabe-text p {
   margin: var(--s1) 0 0;
   font-size: inherit;
