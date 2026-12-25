@@ -561,10 +561,10 @@ pub fn entwurf_laden(vault: &Vault, probe_id: &str) -> Result<Option<ProbeEntwur
 /// Deletes a mock-exam draft. Returns `true` if a file existed and was removed, `false` if absent.
 pub fn entwurf_loeschen(vault: &Vault, probe_id: &str) -> Result<bool> {
     let pfad = entwurf_pfad(vault, probe_id)?;
-    match std::fs::remove_file(&pfad) {
+    match crate::atomic::remove_file(&pfad) {
         Ok(()) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(io(&pfad)(e)),
+        Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
     }
 }
 
@@ -775,6 +775,29 @@ mod tests {
 
         assert!(entwurf_loeschen(&vault, &probe_id).unwrap());
         assert!(entwurf_laden(&vault, &probe_id).unwrap().is_none());
+        assert!(!entwurf_loeschen(&vault, &probe_id).unwrap());
+    }
+
+    #[test]
+    fn entwurf_loeschen_invalidates_file_cache_and_handles_missing() {
+        let (_dir, vault) = test_vault();
+        let probe_id = Id::new().to_string();
+        assert!(!entwurf_loeschen(&vault, &probe_id).unwrap());
+
+        let entwurf = ProbeEntwurf {
+            probe_id: probe_id.clone(),
+            antworten: BTreeMap::new(),
+            flaggen: vec![],
+            fertig: vec![],
+            gespeichert_am: "2026-12-12T10:20:00+01:00".into(),
+        };
+        let pfad = entwurf_speichern(&vault, &entwurf).unwrap();
+        let _ = crate::datei_cache::lies_bytes_pfad(&pfad).unwrap();
+        assert!(crate::datei_cache::global_enthaelt(&pfad));
+
+        assert!(entwurf_loeschen(&vault, &probe_id).unwrap());
+        assert!(!pfad.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&pfad));
         assert!(!entwurf_loeschen(&vault, &probe_id).unwrap());
     }
 
