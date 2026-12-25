@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 
-use crate::atomic::write_atomic;
+use crate::atomic::{retry_rename, wiederhol_art, write_atomic};
 use crate::error::{io, Error, Result};
 use crate::sync_v2::blob::{
     blob_schluessel, sha256_hex, zerlegen, zusammensetzen, STANDARD_CHUNK_GROESSE,
@@ -63,6 +63,38 @@ fn pruefe_lokal_unveraendert(
             "local file changed during sync: {pfad:?}"
         ))),
         (Err(e), _) => Err(io(vollpfad)(e)),
+    }
+}
+
+/// Deletes `pfad` for a remote tombstone (`entfernen` is `remove_file`), trying again while a
+/// virus scanner or indexer briefly holds the file on Windows. Call under the vault lock.
+///
+/// Every attempt repeats the safety checks, because programs outside the app ignore that lock and
+/// may save the file during the wait; `atomic::remove_file` would not notice. A file that is
+/// already gone counts as deleted.
+fn lokal_loeschen(
+    vault_wurzel: &Path,
+    pfad: &str,
+    erwartet: Option<&ManifestEintrag>,
+    mut entfernen: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut versuch = || {
+        let vollpfad = lokalen_pfad_pruefen(vault_wurzel, pfad)?;
+        let ergebnis = pruefe_lokal_unveraendert(&vollpfad, pfad, erwartet)
+            .and_then(|()| entfernen(&vollpfad).map_err(io(&vollpfad)));
+        crate::datei_cache::ungueltig(&vollpfad);
+        if ergebnis.is_err() && matches!(vollpfad.try_exists(), Ok(false)) {
+            return Ok(());
+        }
+        ergebnis
+    };
+    let mut wiederholungen = 0;
+    loop {
+        match versuch() {
+            Err(Error::Io { source, .. })
+                if retry_rename(wiederhol_art(&source), &mut wiederholungen) => {}
+            ergebnis => return ergebnis,
+        }
     }
 }
 
@@ -248,13 +280,9 @@ pub fn abgleichen(
                         bericht.papierkorb_snapshots.push(snap);
                         {
                             let _vault = vault_sperre(vault_wurzel)?;
-                            let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
-                            pruefe_lokal_unveraendert(
-                                &vollpfad,
-                                &pfad,
-                                lokal.eintraege.get(&pfad),
-                            )?;
-                            std::fs::remove_file(&vollpfad).map_err(io(&vollpfad))?;
+                            lokal_loeschen(vault_wurzel, &pfad, lokal.eintraege.get(&pfad), |p| {
+                                std::fs::remove_file(p)
+                            })?;
                         }
                     }
                     if let Some(rem_tomb) = remote.eintraege.get(&pfad) {
@@ -1874,6 +1902,183 @@ mod tests {
             std::fs::read_to_string(v_b.path().join("notizen/a.md")).unwrap(),
             "lokal-gerettet"
         );
+    }
+
+    /// A vault with `notizen/a.md` = "v1" and the manifest entry the scan would record for it.
+    fn vault_mit_notiz() -> (tempfile::TempDir, PathBuf, ManifestEintrag) {
+        let dir = tempfile::tempdir().unwrap();
+        let datei = dir.path().join("notizen/a.md");
+        write_atomic(&datei, b"v1").unwrap();
+        let basis = dir.path().join(".sync-v2/basis.json");
+        let mut lokal =
+            lokalen_stand_scannen(dir.path(), &basis, &SyncManifest::neu(), "a").unwrap();
+        let eintrag = lokal.eintraege.remove("notizen/a.md").unwrap();
+        (dir, datei, eintrag)
+    }
+
+    fn zugriff_verweigert() -> std::io::Error {
+        std::io::Error::from(std::io::ErrorKind::PermissionDenied)
+    }
+
+    #[test]
+    fn local_delete_retries_while_access_is_denied_and_drops_the_cached_file() {
+        let (dir, datei, eintrag) = vault_mit_notiz();
+        crate::datei_cache::lies_bytes_pfad(&datei).unwrap();
+        assert!(crate::datei_cache::global_enthaelt(&datei));
+
+        let mut aufrufe = 0;
+        lokal_loeschen(dir.path(), "notizen/a.md", Some(&eintrag), |p| {
+            aufrufe += 1;
+            if aufrufe < 3 {
+                return Err(zugriff_verweigert());
+            }
+            std::fs::remove_file(p)
+        })
+        .unwrap();
+        assert_eq!(aufrufe, 3);
+        assert!(!datei.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&datei));
+    }
+
+    #[test]
+    fn local_delete_gives_up_on_lasting_and_other_errors() {
+        let (dir, datei, eintrag) = vault_mit_notiz();
+        for (art, erwartet) in [
+            (std::io::ErrorKind::PermissionDenied, 6),
+            (std::io::ErrorKind::InvalidInput, 1),
+        ] {
+            let mut aufrufe = 0;
+            let err = lokal_loeschen(dir.path(), "notizen/a.md", Some(&eintrag), |_| {
+                aufrufe += 1;
+                Err(std::io::Error::from(art))
+            })
+            .unwrap_err();
+            assert!(
+                matches!(&err, Error::Io { source, .. } if source.kind() == art),
+                "{err}"
+            );
+            assert_eq!(aufrufe, erwartet, "{art:?}");
+            assert_eq!(std::fs::read(&datei).unwrap(), b"v1");
+        }
+    }
+
+    #[test]
+    fn local_delete_accepts_a_file_that_is_already_gone() {
+        // Gone before the check, and gone between the check and the removal.
+        let (dir, datei, eintrag) = vault_mit_notiz();
+        std::fs::remove_file(&datei).unwrap();
+        lokal_loeschen(dir.path(), "notizen/a.md", Some(&eintrag), |p| {
+            std::fs::remove_file(p)
+        })
+        .unwrap();
+
+        let (dir, datei, eintrag) = vault_mit_notiz();
+        lokal_loeschen(dir.path(), "notizen/a.md", Some(&eintrag), |p| {
+            std::fs::remove_file(p).unwrap();
+            std::fs::remove_file(p)
+        })
+        .unwrap();
+        assert!(!datei.exists());
+    }
+
+    #[test]
+    fn local_delete_keeps_a_file_edited_between_two_attempts() {
+        let (dir, datei, eintrag) = vault_mit_notiz();
+        let mut aufrufe = 0;
+        let err = lokal_loeschen(dir.path(), "notizen/a.md", Some(&eintrag), |p| {
+            aufrufe += 1;
+            if aufrufe == 1 {
+                std::fs::write(p, "neu").unwrap();
+                return Err(zugriff_verweigert());
+            }
+            std::fs::remove_file(p)
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("local file changed"), "{err}");
+        assert_eq!(aufrufe, 1);
+        assert_eq!(std::fs::read_to_string(&datei).unwrap(), "neu");
+    }
+
+    /// A scanner holding the file without any sharing blocks even the check's read (os error 32).
+    #[cfg(windows)]
+    #[test]
+    fn local_delete_waits_for_a_briefly_locked_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (dir, datei, eintrag) = vault_mit_notiz();
+        let gesperrt = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&datei)
+            .unwrap();
+        assert_eq!(std::fs::read(&datei).unwrap_err().raw_os_error(), Some(32));
+        let frei = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            drop(gesperrt);
+        });
+        lokal_loeschen(dir.path(), "notizen/a.md", Some(&eintrag), |p| {
+            std::fs::remove_file(p)
+        })
+        .unwrap();
+        frei.join().unwrap();
+        assert!(!datei.exists());
+    }
+
+    /// A file that stays undeletable aborts the run, and the stored base must still list it as
+    /// live, so the next run deletes it instead of uploading it again.
+    #[test]
+    fn undeletable_file_stays_live_in_the_base_until_a_later_run_deletes_it() {
+        let speicher = SpeicherAttrappe::neu();
+        let (a_dir, a_datei, _) = vault_mit_notiz();
+        let b_dir = tempfile::tempdir().unwrap();
+        let a_basis = a_dir.path().join(".sync-v2/basis.json");
+        let b_basis = b_dir.path().join(".sync-v2/basis.json");
+        let a_opt = AbgleichOptionen::neu("a", "A");
+        let b_opt = AbgleichOptionen::neu("b", "B");
+        abgleichen(a_dir.path(), &a_basis, &speicher, &a_opt).unwrap();
+        abgleichen(b_dir.path(), &b_basis, &speicher, &b_opt).unwrap();
+        std::fs::remove_file(&a_datei).unwrap();
+        abgleichen(a_dir.path(), &a_basis, &speicher, &a_opt).unwrap();
+
+        let b_datei = b_dir.path().join("notizen/a.md");
+        // Readable for the scan, but not deletable.
+        #[cfg(windows)]
+        let sperre = {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ: u32 = 1;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(&b_datei)
+                .unwrap()
+        };
+        #[cfg(unix)]
+        let ordner = b_datei.parent().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(ordner, std::fs::Permissions::from_mode(0o555)).unwrap();
+            // root ignores directory permissions, so nothing would block the delete.
+            if std::fs::write(ordner.join("probe"), "").is_ok() {
+                return;
+            }
+        }
+
+        let err = abgleichen(b_dir.path(), &b_basis, &speicher, &b_opt).unwrap_err();
+        assert!(matches!(err, Error::Io { .. }), "{err}");
+        assert_eq!(std::fs::read(&b_datei).unwrap(), b"v1");
+        let basis = SyncManifest::laden(&b_basis).unwrap();
+        assert!(!basis.eintraege["notizen/a.md"].geloescht);
+
+        #[cfg(windows)]
+        drop(sperre);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(ordner, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let bericht = abgleichen(b_dir.path(), &b_basis, &speicher, &b_opt).unwrap();
+        assert_eq!(bericht.lokal_geloescht, ["notizen/a.md"]);
+        assert!(!b_datei.exists());
     }
 
     #[test]
