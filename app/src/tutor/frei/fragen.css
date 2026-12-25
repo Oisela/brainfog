@@ -41,6 +41,13 @@
   padding: var(--s2) var(--s3);
   border-bottom: 1px solid var(--rule);
   background: var(--faint);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}
+/* The bar never shrinks in the column: unbounded, a long talk pushed its own top out of it (#2955). */
+.shell:has(> .hans-unten.hans-seite) .hans-rechts > .frage-offen {
+  max-height: 40dvh;
 }
 .frage-text {
   margin: 0;
@@ -123,9 +130,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--s2);
-  max-height: 40vh;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
 }
 .frage-liste {
   flex: 1;
@@ -147,6 +151,9 @@
   display: flex;
   gap: var(--s2);
 }
+.frage-liste li > span:last-child {
+  min-width: 0;
+}
 .frage-liste small {
   display: block;
   font-size: var(--t-xs);
@@ -161,6 +168,21 @@
 }
 .frage-zeichen.korrigiert {
   color: var(--due);
+}
+/* Two columns of 120 px are unreadable: in the narrow column the questions stand below the talk. */
+@container hans-leiste (max-width: 460px) {
+  .frage-feynman {
+    flex-direction: column;
+    gap: var(--s3);
+  }
+  .frage-feynman > * {
+    flex: none;
+  }
+  .frage-liste {
+    padding: var(--s2) 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--rule);
+  }
 }
 /* On the whiteboard the window is rounded; a question at its top follows the corners. */
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-rechts > :is(.chat-frage, .frage-offen):first-child {
