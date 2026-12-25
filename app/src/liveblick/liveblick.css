@@ -107,11 +107,13 @@
 }
 
 .liveblick-badge {
+  display: block;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 20px;
 }
 
 .liveblick-badge.aktiv {
@@ -290,10 +292,14 @@
     max-width: 100%;
   }
   .liveblick-kopf {
+    flex-wrap: nowrap;
     gap: var(--s-fein);
   }
+  .liveblick-kopf > :not(.liveblick-badge) {
+    flex: none;
+  }
   .liveblick-kopf .chip {
-    padding: 0 var(--s1);
+    padding: 0 var(--s-fein);
   }
   .liveblick-kopf .status {
     font-size: var(--t-xs);

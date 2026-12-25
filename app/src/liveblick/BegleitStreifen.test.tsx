@@ -468,8 +468,12 @@ describe("BegleitStreifen", () => {
       expect(streifenStil.boxSizing).toBe("border-box");
       expect(streifenStil.width).toBe("100%");
       const block = liveblickCss.match(/@container\s+liveblick-fach\s*\(max-width:\s*340px\)\s*\{([\s\S]*?)\n\}/);
+      expect(liveblickCss).toMatch(/\.liveblick-badge\s*\{[^}]*display:\s*block;[^}]*text-overflow:\s*ellipsis;/);
       expect(block).not.toBeNull();
       expect(block![1]).toMatch(/\.liveblick-streifen\s*\{[^}]*padding:\s*var\(--s2\);/);
+      expect(block![1]).toMatch(/\.liveblick-kopf\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*gap:\s*var\(--s-fein\);/);
+      expect(block![1]).toMatch(/\.liveblick-kopf\s*>\s*:not\(\.liveblick-badge\)\s*\{[^}]*flex:\s*none;/);
+      expect(block![1]).toMatch(/\.liveblick-kopf\s+\.chip\s*\{[^}]*padding:\s*0\s+var\(--s-fein\);/);
       expect(block![1]).toMatch(/\.liveblick-zeile\s*>\s*button\s*\{[^}]*min-height:\s*var\(--knopf-h-klein\);/);
       expect(block![1]).toMatch(/\.liveblick-knoepfe\s*\{[^}]*gap:\s*var\(--s-fein\);/);
       expect(block![1]).toMatch(/\.liveblick-knoepfe\s*>\s*button\s*\{[^}]*min-height:\s*var\(--knopf-h-klein\);[^}]*padding:\s*var\(--s-fein\)\s+var\(--s1\);/);
