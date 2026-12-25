@@ -304,7 +304,8 @@ fn voruebergehend(e: &io::Error) -> bool {
         || (cfg!(windows) && e.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
 }
 
-/// Runs `f` (a rename) again while it fails for a passing reason, waiting a little longer each time.
+/// Runs `f` (a rename or removal) again while it fails for a passing reason, waiting a little
+/// longer each time.
 fn mit_wiederholung<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     for versuch in 1..=RENAME_RETRIES {
         match f() {
@@ -350,14 +351,15 @@ pub fn variante_speichern(sprache_basis_ordner: &Path, variante: ModellVariante)
         rename(&tmp, &datei)
     })();
     if ergebnis.is_err() {
-        let _ = fs::remove_file(&tmp);
+        let _ = mit_wiederholung(|| fs::remove_file(&tmp));
     }
     ergebnis
 }
 
 /// Frees the space of one model. The saved choice stays: the settings then offer to load it again.
 pub fn loeschen(sprache_basis_ordner: &Path, variante: ModellVariante) -> io::Result<()> {
-    match fs::remove_dir_all(sprache_basis_ordner.join(variante.name())) {
+    let ordner = sprache_basis_ordner.join(variante.name());
+    match mit_wiederholung(|| fs::remove_dir_all(&ordner)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
@@ -393,7 +395,7 @@ fn sha256_von(pfad: &Path) -> io::Result<String> {
 pub fn einsetzen(ordner: &Path, datei: &ModellDatei) -> Result<(), Fehler> {
     let teil = teil_pfad(ordner, datei);
     if sha256_von(&teil)? != datei.sha256 {
-        let _ = fs::remove_file(&teil);
+        let _ = mit_wiederholung(|| fs::remove_file(&teil));
         return Err(Fehler::Modell(format!("{} passt nicht", datei.name)));
     }
     rename(&teil, &ordner.join(datei.name))?;
@@ -614,6 +616,34 @@ mod tests {
         assert_eq!(geladene_variante(dir.path()), Some(ModellVariante::Base));
         // Deleting what is not there is no error.
         loeschen(dir.path(), ModellVariante::Parakeet).unwrap();
+        // Deleting under a base folder that does not exist yet is also no error.
+        loeschen(&dir.path().join("nicht-da"), ModellVariante::Base).unwrap();
+    }
+
+    /// A scanner holding a model file open briefly: `loeschen` retries until the lock clears.
+    #[cfg(windows)]
+    #[test]
+    fn a_briefly_scanned_model_can_still_be_deleted() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = tempfile::tempdir().unwrap();
+        let ordner = dir.path().join(NAME_BASE);
+        fs::create_dir_all(&ordner).unwrap();
+        let datei = ordner.join(KONFIG);
+        fs::write(&datei, "{}").unwrap();
+        let scanner = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&datei)
+            .unwrap();
+        assert!(voruebergehend(&fs::remove_dir_all(&ordner).unwrap_err()));
+        let frei = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            drop(scanner);
+        });
+        loeschen(dir.path(), ModellVariante::Base).unwrap();
+        frei.join().unwrap();
+        assert!(!ordner.exists());
     }
 
     #[test]
