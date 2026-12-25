@@ -261,21 +261,27 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
     expect(pruefePadding(false)).not.toBe("16px");
   });
 
-  it("wraps .hans-status and prevents clipping or overlay scrollbar in narrow tutor panels (AT0874-LIVEBLICK-800)", () => {
+  it("wraps .hans-status and prevents clipping or overlay scrollbar in right tutor panels at 800x720, 1280x720 and 1920x1080 (#2942, AT0874-LIVEBLICK-800)", () => {
     const hansCss = lies("./frei/hans-leiste.css");
+    const seiteCss = lies("./tutor-seite.css");
     const tokens = lies("../design/tokens.css");
     const base = lies("../design/base.css");
     const didaktik = lies("./didaktik-feedback.css");
 
-    // 1. Side-column .hans-leiste exposes an inline-size container so desktop (1280x800+) stays unchanged.
+    // 1. Side-column .hans-leiste exposes an inline-size container; <= 460px covers 800x720 (~280px), 1280x720 (~409px) and 1920x1080 (440px).
     expect(hansCss).toMatch(/\.shell:has\(>\s*\.hans-unten\.hans-seite\)\s+\.hans-leiste\s*\{[^}]*container:\s*hans-leiste\s*\/\s*inline-size;/);
-    const block = hansCss.match(/@container\s+hans-leiste\s*\(max-width:\s*360px\)\s*\{([\s\S]*?)\n\}/);
+    const block = hansCss.match(/@container\s+hans-leiste\s*\(max-width:\s*460px\)\s*\{([\s\S]*?)\n\}/);
     expect(block).not.toBeNull();
     expect(block![1]).toMatch(/\.hans-status\s*\{[^}]*flex-wrap:\s*wrap;/);
     expect(block![1]).toMatch(/\.hans-status-text\s*\{[^}]*flex:\s*1 0 100%;[^}]*white-space:\s*normal;[^}]*overflow-y:\s*auto;[^}]*scrollbar-gutter:\s*stable;[^}]*overflow-wrap:\s*anywhere;/);
     expect(block![1]).toMatch(/\.hans-status-text\s*\{[^}]*max-height:\s*calc\(4 \* var\(--lh-m\) \+ 1em\);/);
 
-    // 2. Onboarding banner never shrinks inside side-column .hans-karte so × Verstanden remains clickable.
+    // 2. Whiteboard side-column .hans-status-text also reserves scrollbar-gutter: stable (DESIGN.md D8) at any width.
+    expect(seiteCss).toMatch(
+      /\.shell:has\(>\s*\.hans-unten\.hans-seite\):has\(\.tutor-whiteboard\)\s+\.hans-status-text\s*\{[^}]*overflow-y:\s*auto;[^}]*scrollbar-gutter:\s*stable;/,
+    );
+
+    // 3. Onboarding banner never shrinks inside side-column .hans-karte so × Verstanden remains clickable.
     const win = new Window({ innerWidth: 800, innerHeight: 720 });
     const s = win.document.createElement("style");
     s.textContent = `${tokens}\n${base}\n${didaktik}\n${hansCss}`;
@@ -286,7 +292,7 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
       `</div></div>`;
     expect(win.getComputedStyle(win.document.querySelector(".eh-banner")!).flexShrink).toBe("0");
 
-    // 3. Narrow @container .hans-status-text selector (0,6,0) beats tutor-seite.css whiteboard selector (0,5,0).
+    // 4. Container .hans-status-text selector (0,6,0) beats tutor-seite.css whiteboard selector (0,5,0).
     expect(block![1]).toMatch(/\.shell:has\(>\s*\.hans-unten\.hans-seite\)\s+\.hans-leiste\s+\.hans-status\s+\.hans-status-text\s*\{/);
   });
 });

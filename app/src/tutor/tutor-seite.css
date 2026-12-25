@@ -354,11 +354,12 @@
   -webkit-mask-image: linear-gradient(to bottom, black 55%, transparent);
   mask-image: linear-gradient(to bottom, black 55%, transparent);
 }
-/* In the right tutor column too, status text wraps cleanly rather than hard-clipping mid-sentence (#1718). */
+/* In the right tutor column too, status text wraps cleanly rather than hard-clipping mid-sentence (#1718, #2942). */
 .shell:has(> .hans-unten.hans-seite):has(.tutor-whiteboard) .hans-status-text {
   white-space: normal;
   max-height: calc(4 * var(--lh-m) + 1em);
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 /* Whiteboard overview pop-up (Uebersicht.tsx, A6). */
