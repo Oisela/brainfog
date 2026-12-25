@@ -3,7 +3,7 @@
     {
       "id": "windows-haertung-eingang-tafeln-0877",
       "titel": "Stabileres Löschen & Kopieren unter Windows",
-      "kurz": "Retry bei Dateisperren im Eingang und bei Tafeln.",
+      "kurz": "Retry im Eingang und bei Tafeln.",
       "satz": "Beim Bestätigen, Ablehnen und Zurücknehmen von Vorschlägen im Eingang sowie beim Kopieren von Tafel-Ordnern wiederholt die App kurzzeitig gesperrte Dateizugriffe unter Windows und schützt zwischenzeitlich von außen geänderte Dateien.",
       "ziel": "eingang",
       "probier": "Öffne den Eingang, um offene Vorschläge sicher zu bestätigen oder abzulehnen.",
