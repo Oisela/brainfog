@@ -272,8 +272,8 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
     const block = hansCss.match(/@container\s+hans-leiste\s*\(max-width:\s*360px\)\s*\{([\s\S]*?)\n\}/);
     expect(block).not.toBeNull();
     expect(block![1]).toMatch(/\.hans-status\s*\{[^}]*flex-wrap:\s*wrap;/);
-    expect(block![1]).toMatch(/\.hans-status-text\s*\{[^}]*flex:\s*1 0 100%;[^}]*white-space:\s*normal;[^}]*overflow:\s*visible;[^}]*overflow-wrap:\s*anywhere;/);
-    expect(block![1]).toMatch(/\.hans-status-text\s*\{[^}]*max-height:\s*none;/);
+    expect(block![1]).toMatch(/\.hans-status-text\s*\{[^}]*flex:\s*1 0 100%;[^}]*white-space:\s*normal;[^}]*overflow-y:\s*auto;[^}]*scrollbar-gutter:\s*stable;[^}]*overflow-wrap:\s*anywhere;/);
+    expect(block![1]).toMatch(/\.hans-status-text\s*\{[^}]*max-height:\s*calc\(4 \* var\(--lh-m\) \+ 1em\);/);
 
     // 2. Onboarding banner never shrinks inside side-column .hans-karte so × Verstanden remains clickable.
     const win = new Window({ innerWidth: 800, innerHeight: 720 });

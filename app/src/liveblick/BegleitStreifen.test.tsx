@@ -426,7 +426,7 @@ describe("BegleitStreifen", () => {
       .map((pfad) => readFileSync(resolve(import.meta.dirname, pfad), "utf8"))
       .join("\n");
     document.head.append(stil);
-    const baueSchale = (kopfHtml: string, mitBanner: boolean) => {
+    const baueSchale = (kopfHtml: string) => {
       const s = document.createElement("div");
       s.className = "shell";
       s.innerHTML =
@@ -435,7 +435,7 @@ describe("BegleitStreifen", () => {
         `<div class="hans-unten hans-seite">` +
         `<section class="hans-karte">` +
         `<header class="hans-karte-kopf">${kopfHtml}</header>` +
-        (mitBanner ? `<aside class="eh-banner"><p class="eh-text">Hinweis</p><button class="eh-zu">Verstanden</button></aside>` : "") +
+        `<aside class="eh-banner"><p class="eh-text">Hinweis</p><button class="eh-zu">Verstanden</button></aside>` +
         `<ol class="tutor-verlauf hans-karte-inhalt"><li><p>Antwort</p></li></ol>` +
         `</section>` +
         `<div class="hans-liveblick-fach"><section class="liveblick-streifen"></section></div>` +
@@ -443,13 +443,14 @@ describe("BegleitStreifen", () => {
       document.body.append(s);
       return s;
     };
-    const s1 = baueSchale(`<h2>Tutor</h2>`, true);
-    const s2 = baueSchale(`<h2>Tutor</h2><span class="hans-hilfen"></span><span class="hans-schild z-denkt">denkt</span>`, true);
+    const s1 = baueSchale(`<h2>Tutor</h2>`);
+    const s2 = baueSchale(`<h2>Tutor</h2><span class="hans-hilfen"></span><span class="hans-schild z-denkt">denkt</span>`);
     try {
-      // With .eh-banner present, .hans-karte raises its floor and allows vertical scrolling so × Verstanden stays reachable.
+      // With .eh-banner present, .hans-karte raises its floor and allows vertical scrolling with stable gutter (D8) so × Verstanden stays reachable.
       const k1 = getComputedStyle(s1.querySelector<HTMLElement>(".hans-karte")!);
       expect(parsePx(k1.minHeight)).toBeGreaterThanOrEqual(184);
       expect(k1.overflowY).toBe("auto");
+      expect(liveblickCss).toMatch(/\.hans-karte:has\(>\s*\.eh-banner\)\s*\{[^}]*scrollbar-gutter:\s*stable;/);
       const b1 = getComputedStyle(s1.querySelector<HTMLElement>(".eh-banner")!);
       expect(b1.flexShrink).toBe("0");
 
@@ -469,7 +470,9 @@ describe("BegleitStreifen", () => {
       const block = liveblickCss.match(/@container\s+liveblick-fach\s*\(max-width:\s*340px\)\s*\{([\s\S]*?)\n\}/);
       expect(block).not.toBeNull();
       expect(block![1]).toMatch(/\.liveblick-streifen\s*\{[^}]*padding:\s*var\(--s2\);/);
-      expect(block![1]).toMatch(/\.liveblick-zeile\s*>\s*button/);
+      expect(block![1]).toMatch(/\.liveblick-zeile\s*>\s*button\s*\{[^}]*min-height:\s*var\(--knopf-h-klein\);/);
+      expect(block![1]).toMatch(/\.liveblick-knoepfe\s*\{[^}]*gap:\s*var\(--s1\);/);
+      expect(block![1]).toMatch(/\.liveblick-knoepfe\s*>\s*button\s*\{[^}]*min-height:\s*var\(--knopf-h-klein\);[^}]*padding:\s*var\(--s-fein\)\s+var\(--s2\);/);
     } finally {
       s1.remove();
       s2.remove();

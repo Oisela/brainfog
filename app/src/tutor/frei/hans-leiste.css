@@ -1089,7 +1089,7 @@
   border-radius: 0;
   container: hans-leiste / inline-size;
 }
-/* In narrow side panels (800×720), let status/error text wrap full-width above the action icons with no truncation or overlay scrollbar (AT0874-LIVEBLICK-800). */
+/* In narrow side panels (800×720), let status/error text wrap full-width above the action icons with a bounded scroll area (AT0874-LIVEBLICK-800). */
 @container hans-leiste (max-width: 360px) {
   .shell:has(> .hans-unten.hans-seite) .hans-leiste .hans-status {
     flex-wrap: wrap;
@@ -1100,10 +1100,11 @@
   .shell:has(> .hans-unten.hans-seite) .hans-leiste .hans-status .hans-status-text {
     flex: 1 0 100%;
     white-space: normal;
-    overflow: visible;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
     overflow-wrap: anywhere;
     text-overflow: clip;
-    max-height: none;
+    max-height: calc(4 * var(--lh-m) + 1em);
   }
 }
 .shell:has(> .hans-unten.hans-seite) .hans-zahnrad {
