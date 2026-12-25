@@ -15,6 +15,7 @@ import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
 import type { KnotenVorschlag } from "../../../typen/KnotenVorschlag";
 import { tauriEingangApi } from "../eingang/api";
 import { enthaelt, normalisiere } from "../lernen/liste";
+import { istImeKomposition } from "../layout/tastatur";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { useVault } from "../vault";
 import {
@@ -615,6 +616,10 @@ function Himmel({
   }
 
   function onTaste(e: KeyboardEvent<HTMLDivElement>) {
+    if (istImeKomposition(e)) {
+      if (e.key === "Escape") e.stopPropagation();
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     // In the search field signs and arrows belong to the text.
     if (e.target === sucheFeld.current && e.key !== "Escape") return;
@@ -736,6 +741,10 @@ function Himmel({
               value={suche}
               onChange={(e) => sucheNach(e.target.value)}
               onKeyDown={(e) => {
+                if (istImeKomposition(e)) {
+                  if (e.key === "Escape") e.stopPropagation();
+                  return;
+                }
                 if (e.key === "Escape" && suche) {
                   // Only the text goes: an empty field leaves Esc to the panel and the shell.
                   e.preventDefault();

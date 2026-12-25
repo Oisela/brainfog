@@ -802,10 +802,10 @@ describe("Gehirn as a constellation", () => {
       });
     }
     /** Presses a key and says whether the view took it and whether the shell got to see it. */
-    async function taste(el: Element, key: string) {
+    async function taste(el: Element, key: string, init: KeyboardEventInit = {}) {
       const shell = vi.fn();
       document.addEventListener("keydown", shell);
-      const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
       await act(async () => {
         el.dispatchEvent(e);
       });
@@ -928,6 +928,58 @@ describe("Gehirn as a constellation", () => {
       expect(feld().value).toBe("");
       expect(document.activeElement).toBe(feld());
     });
+
+    it.each([{ isComposing: true }, { keyCode: 229 }])(
+      "leaves Escape and Enter in the search field to the IME while composing (%o)",
+      async (ime) => {
+        const amFenster = vi.fn();
+        window.addEventListener("keydown", amFenster);
+        try {
+          await zeige(<HeuteBrain />);
+          feld().focus();
+          await tippe("bas");
+          expect(fund()).toEqual(["Basis"]);
+
+          expect(await taste(feld(), "Escape", ime)).toEqual({ genommen: false, shell: false });
+          expect(feld().value).toBe("bas");
+          expect(fund()).toEqual(["Basis"]);
+          expect(amFenster).not.toHaveBeenCalled();
+
+          expect((await taste(feld(), "Enter", ime)).genommen).toBe(false);
+          expect(tafel()).toBeNull();
+          expect(document.activeElement).toBe(feld());
+          expect(fund()).toEqual(["Basis"]);
+
+          await tippe("");
+          amFenster.mockClear();
+          expect(await taste(feld(), "Escape", ime)).toEqual({ genommen: false, shell: false });
+          expect(amFenster).not.toHaveBeenCalled();
+        } finally {
+          window.removeEventListener("keydown", amFenster);
+        }
+      },
+    );
+
+    it.each([{ isComposing: true }, { keyCode: 229 }])(
+      "leaves Escape on the sky to the IME while composing (%o)",
+      async (ime) => {
+        const amFenster = vi.fn();
+        window.addEventListener("keydown", amFenster);
+        try {
+          await zeige(<HeuteBrain />);
+          expect(await taste(flaeche(), "Escape", ime)).toEqual({ genommen: false, shell: false });
+          expect(amFenster).not.toHaveBeenCalled();
+
+          await klicke(qs('canvas [data-knoten="a"]')!);
+          expect(tafel()).not.toBeNull();
+          expect(await taste(flaeche(), "Escape", ime)).toEqual({ genommen: false, shell: false });
+          expect(tafel()).not.toBeNull();
+          expect(amFenster).not.toHaveBeenCalled();
+        } finally {
+          window.removeEventListener("keydown", amFenster);
+        }
+      },
+    );
 
     it("keeps signs and arrows typed into the field away from the sky", async () => {
       await zeige(<HeuteBrain />);
