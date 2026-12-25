@@ -411,4 +411,69 @@ describe("BegleitStreifen", () => {
       stil.remove();
     }
   });
+
+  it("keeps the expectation banner visible and compacts Live-Blick in narrow side columns at 800x720 (AT0874-LIVEBLICK-800)", async () => {
+    const liveblickCss = readFileSync(resolve(import.meta.dirname, "./liveblick.css"), "utf8");
+    const stil = document.createElement("style");
+    stil.textContent = [
+      "../design/tokens.css",
+      "../design/base.css",
+      "../tutor/didaktik-feedback.css",
+      "../tutor/frei/hans-leiste.css",
+      "../layout/reiter-links.css",
+      "./liveblick.css",
+    ]
+      .map((pfad) => readFileSync(resolve(import.meta.dirname, pfad), "utf8"))
+      .join("\n");
+    document.head.append(stil);
+    const baueSchale = (kopfHtml: string, mitBanner: boolean) => {
+      const s = document.createElement("div");
+      s.className = "shell";
+      s.innerHTML =
+        `<nav class="reiter-links"></nav>` +
+        `<main class="hauptbereich"></main>` +
+        `<div class="hans-unten hans-seite">` +
+        `<section class="hans-karte">` +
+        `<header class="hans-karte-kopf">${kopfHtml}</header>` +
+        (mitBanner ? `<aside class="eh-banner"><p class="eh-text">Hinweis</p><button class="eh-zu">Verstanden</button></aside>` : "") +
+        `<ol class="tutor-verlauf hans-karte-inhalt"><li><p>Antwort</p></li></ol>` +
+        `</section>` +
+        `<div class="hans-liveblick-fach"><section class="liveblick-streifen"></section></div>` +
+        `</div>`;
+      document.body.append(s);
+      return s;
+    };
+    const s1 = baueSchale(`<h2>Tutor</h2>`, true);
+    const s2 = baueSchale(`<h2>Tutor</h2><span class="hans-hilfen"></span><span class="hans-schild z-denkt">denkt</span>`, true);
+    try {
+      // With .eh-banner present, .hans-karte raises its floor and allows vertical scrolling so × Verstanden stays reachable.
+      const k1 = getComputedStyle(s1.querySelector<HTMLElement>(".hans-karte")!);
+      expect(parsePx(k1.minHeight)).toBeGreaterThanOrEqual(184);
+      expect(k1.overflowY).toBe("auto");
+      const b1 = getComputedStyle(s1.querySelector<HTMLElement>(".eh-banner")!);
+      expect(b1.flexShrink).toBe("0");
+
+      const k2 = getComputedStyle(s2.querySelector<HTMLElement>(".hans-karte")!);
+      expect(parsePx(k2.minHeight)).toBeGreaterThanOrEqual(224);
+
+      // Once dismissed, the tighter 124/152 px floor applies again (checked on the stylesheet because happy-dom over-matches chained :has()).
+      expect(liveblickCss).toMatch(/\.hans-karte\s*\{[^}]*flex:\s*1 1 0;[^}]*min-height:\s*124px;/);
+      expect(liveblickCss).toMatch(/\.hans-karte:has\(>\s*\.hans-karte-kopf\s*>\s*\.hans-hilfen\):has\(>\s*\.hans-karte-kopf\s*>\s*\.hans-schild\)\s*\{[^}]*min-height:\s*152px;/);
+
+      // Live-Blick strip never shrinks inside its scrollable slot and uses an inline-size container query for narrow columns.
+      expect(liveblickCss).toMatch(/\.hans-liveblick-fach\s*\{[^}]*container:\s*liveblick-fach\s*\/\s*inline-size;/);
+      const streifenStil = getComputedStyle(s1.querySelector<HTMLElement>(".hans-liveblick-fach > .liveblick-streifen")!);
+      expect(streifenStil.flexShrink).toBe("0");
+      expect(streifenStil.boxSizing).toBe("border-box");
+      expect(streifenStil.width).toBe("100%");
+      const block = liveblickCss.match(/@container\s+liveblick-fach\s*\(max-width:\s*340px\)\s*\{([\s\S]*?)\n\}/);
+      expect(block).not.toBeNull();
+      expect(block![1]).toMatch(/\.liveblick-streifen\s*\{[^}]*padding:\s*var\(--s2\);/);
+      expect(block![1]).toMatch(/\.liveblick-zeile\s*>\s*button/);
+    } finally {
+      s1.remove();
+      s2.remove();
+      stil.remove();
+    }
+  });
 });

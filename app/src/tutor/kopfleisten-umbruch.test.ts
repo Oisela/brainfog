@@ -260,4 +260,33 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
     expect(pruefePadding(true)).toBe("16px");
     expect(pruefePadding(false)).not.toBe("16px");
   });
+
+  it("wraps .hans-status and prevents clipping or overlay scrollbar in narrow tutor panels (AT0874-LIVEBLICK-800)", () => {
+    const hansCss = lies("./frei/hans-leiste.css");
+    const tokens = lies("../design/tokens.css");
+    const base = lies("../design/base.css");
+    const didaktik = lies("./didaktik-feedback.css");
+
+    // 1. Side-column .hans-leiste exposes an inline-size container so desktop (1280x800+) stays unchanged.
+    expect(hansCss).toMatch(/\.shell:has\(>\s*\.hans-unten\.hans-seite\)\s+\.hans-leiste\s*\{[^}]*container:\s*hans-leiste\s*\/\s*inline-size;/);
+    const block = hansCss.match(/@container\s+hans-leiste\s*\(max-width:\s*360px\)\s*\{([\s\S]*?)\n\}/);
+    expect(block).not.toBeNull();
+    expect(block![1]).toMatch(/\.hans-status\s*\{[^}]*flex-wrap:\s*wrap;/);
+    expect(block![1]).toMatch(/\.hans-status-text\s*\{[^}]*flex:\s*1 0 100%;[^}]*white-space:\s*normal;[^}]*overflow:\s*visible;[^}]*overflow-wrap:\s*anywhere;/);
+    expect(block![1]).toMatch(/\.hans-status-text\s*\{[^}]*max-height:\s*none;/);
+
+    // 2. Onboarding banner never shrinks inside side-column .hans-karte so × Verstanden remains clickable.
+    const win = new Window({ innerWidth: 800, innerHeight: 720 });
+    const s = win.document.createElement("style");
+    s.textContent = `${tokens}\n${base}\n${didaktik}\n${hansCss}`;
+    win.document.head.appendChild(s);
+    win.document.body.innerHTML =
+      `<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite">` +
+      `<section class="hans-karte"><aside class="eh-banner"><p class="eh-text">Hinweis</p><button class="eh-zu">Verstanden</button></aside></section>` +
+      `</div></div>`;
+    expect(win.getComputedStyle(win.document.querySelector(".eh-banner")!).flexShrink).toBe("0");
+
+    // 3. Narrow @container .hans-status-text selector beats tutor-seite.css whiteboard selector (0,4,0).
+    expect(block![1]).toMatch(/\.shell:has\(>\s*\.hans-unten\.hans-seite\)\s+\.hans-leiste\s+\.hans-status\s+\.hans-status-text\s*\{/);
+  });
 });

@@ -270,6 +270,52 @@
   display: flex;
   flex-direction: column;
   gap: var(--s2);
+  container: liveblick-fach / inline-size;
+}
+
+.hans-liveblick-fach > .liveblick-streifen {
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+}
+
+/* Keep Live-Blick buttons and header compact and wrapped in narrow side columns (800×720) without clipping (AT0874-LIVEBLICK-800). */
+@container liveblick-fach (max-width: 340px) {
+  .liveblick-streifen {
+    padding: var(--s2);
+    gap: var(--s1);
+  }
+  .liveblick-streifen > .auswahl {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .liveblick-kopf {
+    gap: var(--s-fein);
+  }
+  .liveblick-kopf .chip {
+    padding: 0 var(--s1);
+  }
+  .liveblick-kopf .status {
+    margin-right: auto;
+    font-size: var(--t-xs);
+  }
+  .liveblick-kopf .liveblick-symbol {
+    width: 24px;
+    min-height: 24px;
+  }
+  .liveblick-zeile {
+    gap: var(--s1);
+  }
+  .liveblick-zeile > button {
+    max-width: 100%;
+    padding: var(--s1) var(--s2);
+  }
+  .liveblick-zeile > .schalter {
+    max-width: 100%;
+  }
+  .liveblick-zeile input[type="text"] {
+    flex: 1 1 8rem;
+  }
 }
 
 /* Reserve the floating collapse button strip in the tutor side column so Live-Blick never slides under it when tall or scrolled. */
@@ -294,6 +340,16 @@
 /* At 260 px width with both .hans-hilfen and .hans-schild, .hans-karte-kopf wraps to 3 rows (~112 px); keep header + 1 line visible. */
 .shell:has(> .hans-unten.hans-seite) > .hans-unten:has(> .hans-liveblick-fach):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte:has(> .hans-karte-kopf > .hans-hilfen):has(> .hans-karte-kopf > .hans-schild) {
   min-height: 152px;
+}
+
+/* Keep the one-time expectation banner and its × Verstanden button reachable above Live-Blick at 800×720 (AT0874-LIVEBLICK-800). */
+.shell:has(> .hans-unten.hans-seite) > .hans-unten:has(> .hans-liveblick-fach):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte:has(> .eh-banner) {
+  min-height: 184px;
+  overflow-y: auto;
+}
+
+.shell:has(> .hans-unten.hans-seite) > .hans-unten:has(> .hans-liveblick-fach):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte:has(> .eh-banner):has(> .hans-karte-kopf > .hans-hilfen):has(> .hans-karte-kopf > .hans-schild) {
+  min-height: 224px;
 }
 
 .liveblick-fenster {
