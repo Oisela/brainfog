@@ -161,7 +161,7 @@ pub fn liste_folgen(cortex_dir: &Path) -> Result<Vec<PodcastFolge>> {
 /// Deletes `<cortex_dir>/Podcasts/<slug>.podcast.json` if it is a regular file (never a symlink).
 pub fn loesche_folge(cortex_dir: &Path, slug: &str) -> Result<()> {
     let pfad = folge_pfad(cortex_dir, slug)?;
-    std::fs::remove_file(&pfad).map_err(io(&pfad))
+    crate::atomic::remove_file(&pfad)
 }
 
 #[cfg(test)]
@@ -278,13 +278,18 @@ mod tests {
             Err(Error::Rejected(_))
         ));
         assert!(matches!(liste_folgen(&cortex_a), Err(Error::Rejected(_))));
+        assert!(matches!(
+            loesche_folge(&cortex_a, "test-folge"),
+            Err(Error::Rejected(_))
+        ));
 
-        // 2. A file inside Podcasts/ is a symlink -> load/write rejected, list skips it.
+        // 2. A file inside Podcasts/ is a symlink -> load/write/delete rejected, list skips it.
         let cortex_b = dir.path().join("cortex-b");
         std::fs::create_dir_all(cortex_b.join(ORDNER)).unwrap();
         let ziel = aussen.path().join("aussen.podcast.json");
         std::fs::write(&ziel, serde_json::to_vec(&f).unwrap()).unwrap();
-        symlink(&ziel, cortex_b.join(ORDNER).join("test-folge.podcast.json")).unwrap();
+        let link = cortex_b.join(ORDNER).join("test-folge.podcast.json");
+        symlink(&ziel, &link).unwrap();
 
         assert!(matches!(
             lade_folge(&cortex_b, "test-folge"),
@@ -294,7 +299,36 @@ mod tests {
             speichere_folge(&cortex_b, &f),
             Err(Error::Rejected(_))
         ));
+        assert!(matches!(
+            loesche_folge(&cortex_b, "test-folge"),
+            Err(Error::Rejected(_))
+        ));
+        assert!(link.symlink_metadata().is_ok());
+        assert!(ziel.exists());
         assert!(liste_folgen(&cortex_b).unwrap().is_empty());
+    }
+
+    #[test]
+    fn loesche_folge_invalidates_datei_cache_and_reports_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let folge = test_folge("cache-folge", "2026-12-11T10:00:00Z");
+        let pfad = speichere_folge(dir.path(), &folge).unwrap();
+
+        assert!(!crate::datei_cache::lies_bytes_pfad(&pfad)
+            .unwrap()
+            .is_empty());
+        assert!(crate::datei_cache::global_enthaelt(&pfad));
+
+        loesche_folge(dir.path(), "cache-folge").unwrap();
+        assert!(!pfad.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&pfad));
+
+        match loesche_folge(dir.path(), "cache-folge").unwrap_err() {
+            Error::Io { source, .. } => {
+                assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other}"),
+        }
     }
 
     #[test]
