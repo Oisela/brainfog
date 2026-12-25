@@ -849,7 +849,7 @@ pub fn karte_anlegen_mit_id(
     })();
     if ergebnis.is_err() {
         // shortcut: the memory keeps the file as not on disk; fine while refusals are rare (a full board).
-        let _ = std::fs::remove_file(&ort);
+        let _ = crate::atomic::remove_file(&ort);
     }
     ergebnis
 }
