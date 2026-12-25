@@ -796,7 +796,7 @@ fn remove_db_files(db: &Path) {
         let mut name = db.as_os_str().to_os_string();
         name.push(suffix);
         // Best effort: if it cannot be removed, the next open reports the real error.
-        let _ = std::fs::remove_file(PathBuf::from(name));
+        let _ = crate::atomic::remove_file(&PathBuf::from(name));
     }
 }
 
@@ -2916,5 +2916,38 @@ umwandeln.";
         drop(conn);
         let idx3 = Index::open(&v).unwrap();
         assert!(idx3.cortex_cache_alle().unwrap().is_empty());
+    }
+
+    #[test]
+    fn remove_db_files_deletes_db_sidecars_and_invalidates_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(DB_FILE);
+        let paths: Vec<PathBuf> = ["", "-journal", "-wal", "-shm"]
+            .into_iter()
+            .map(|suffix| {
+                let mut name = db.as_os_str().to_os_string();
+                name.push(suffix);
+                PathBuf::from(name)
+            })
+            .collect();
+        for p in &paths {
+            fs::write(p, b"stale").unwrap();
+            assert_eq!(crate::datei_cache::lies_bytes_pfad(p).unwrap(), b"stale");
+            assert!(crate::datei_cache::global_enthaelt(p));
+        }
+
+        remove_db_files(&db);
+
+        for p in &paths {
+            assert!(!p.exists(), "expected {} to be removed", p.display());
+            assert!(
+                !crate::datei_cache::global_enthaelt(p),
+                "expected cache entry for {} to be invalidated",
+                p.display()
+            );
+        }
+
+        // Calling again when none of the files exist is a no-op.
+        remove_db_files(&db);
     }
 }
