@@ -18,7 +18,7 @@
 use std::fmt::Display;
 use std::path::Path;
 
-use lern_core::atomic::{rename, write_atomic, write_atomic_new};
+use lern_core::atomic::{remove_dir_all, remove_file, rename, write_atomic, write_atomic_new};
 use lern_core::bruecke::{self, SchreibSperre, SpurNeu};
 use lern_core::frontmatter::{self, Document};
 use lern_core::lektion::{self, anhang, Schwere};
@@ -550,7 +550,7 @@ impl Werkzeuge {
     /// Removes the copy of the old version: without the write it is a stray file.
     fn kopie_weg(&self, kopie: Option<&str>, liegen: &mut Vec<String>) {
         if let Some(rel) = kopie {
-            if let Err(e) = std::fs::remove_file(self.vault.root().join(rel)) {
+            if let Err(e) = remove_file(&self.vault.root().join(rel)) {
                 liegen.push(format!("{rel} ({e})"));
             }
         }
@@ -972,13 +972,13 @@ impl Werkzeuge {
                 let teile: Vec<&str> = eltern_rel.split('/').collect();
                 let eltern = echter_ordner(&self.vault, &teile)?;
                 let bau = eltern.join(format!(".neu-{key}"));
-                let _ = std::fs::remove_dir_all(&bau);
+                let _ = remove_dir_all(&bau);
                 let gebaut = write_atomic(&bau.join("meta.json"), meta.as_bytes())
                     .and_then(|()| write_atomic(&bau.join("applet.js"), code.as_bytes()))
                     .and_then(|()| rename(&bau, &eltern.join(key)))
                     .map_err(|e| e.to_string());
                 if let Err(e) = gebaut {
-                    let liegen = match std::fs::remove_dir_all(&bau) {
+                    let liegen = match remove_dir_all(&bau) {
                         Err(fehler) if bau.exists() => {
                             vec![format!("{rel}/.neu-{key} ({fehler})")]
                         }
@@ -1021,7 +1021,7 @@ impl Werkzeuge {
             let mut liegen = Vec::new();
             match &bisher {
                 None => {
-                    if let Err(fehler) = std::fs::remove_dir_all(&ordner) {
+                    if let Err(fehler) = remove_dir_all(&ordner) {
                         liegen.push(format!("{rel}/ ({fehler})"));
                     }
                 }
@@ -1209,7 +1209,7 @@ pub(crate) fn zuruecknehmen(
     }
     match vorher {
         Some(alt) => write_atomic(datei, alt).map_err(|e| e.to_string()),
-        None => std::fs::remove_file(datei).map_err(|e| e.to_string()),
+        None => remove_file(datei).map_err(|e| e.to_string()),
     }
 }
 

@@ -834,7 +834,7 @@ impl Werkzeuge {
             // One in a Cortex has its file already: it stays, empty. One without goes; its
             // `wb_angelegt` stays in the log, `liste` only takes boards that are there.
             if neu && kopf.cortex.is_none() {
-                let _ = std::fs::remove_dir_all(self.vault.root().join(&kopf.ordner));
+                let _ = lern_core::atomic::remove_dir_all(&self.vault.root().join(&kopf.ordner));
             }
             return Err(format!("Fehler (Spur): {e} Es wurde nichts gelegt."));
         }
