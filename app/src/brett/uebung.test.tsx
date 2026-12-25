@@ -191,7 +191,7 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
       ["„Blatt 5“ geplant: 2 Aufgaben, 2 Teilaufgaben", true],
       ["Bereit.", true],
     ]);
-    await klick("Go");
+    await klick("Los");
     expect(aufrufe("tutor_uebung_go")[0]).toMatchObject({ chat: "C1", wunsch: { blatt: "D5" }, plan: { titel: "Blatt 5" } });
     expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "NEU", titel: "Blatt 5" });
     expect(tutorBrett.meta()).toMatchObject({ ablauf: "uebung", cortex: "T3" });
@@ -258,7 +258,7 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     befehle.tutor_uebung_go = () => ({ kopf: { id: "B-DIREKT", titel: "Blatt 9" }, plan: "P-DIREKT" });
     await act(async () => root.render(<UebungFenster wo={{ datei: "D9", uebung: true }} />));
     await klick("Los");
-    await klick("Go");
+    await klick("Los");
     expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "B-DIREKT", titel: "Blatt 9" });
     expect(tutorBrett.meta()).toMatchObject({ ablauf: "uebung", cortex: "Optik" });
   });
@@ -287,7 +287,7 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
       }),
     );
     expect(geheZu).not.toHaveBeenCalled();
-    await klick("Go");
+    await klick("Los");
     expect(geheZu).toHaveBeenCalledWith("tutor");
   });
 
@@ -1979,8 +1979,8 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
     expect(knopf("Los").disabled).toBe(false);
     await klick("Los");
     expect(document.body.textContent).toContain("Bereit.");
-    expect(knopf("Go").disabled).toBe(false);
-    await klick("Go");
+    expect(knopf("Los").disabled).toBe(false);
+    await klick("Los");
     expect(aufrufe("tutor_uebung_go")[0]).toMatchObject({
       chat: "C_ERZ",
       wunsch: { cortex: "T3", blatt: "id-T3/Vorlesungsskriptum.pdf", erzeugen: true },
@@ -2001,8 +2001,8 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
     expect(knopf("Los").disabled).toBe(false);
     await klick("Los");
     expect(document.body.textContent).toContain("Bereit.");
-    expect(knopf("Go").disabled).toBe(false);
-    await klick("Go");
+    expect(knopf("Los").disabled).toBe(false);
+    await klick("Los");
     expect(aufrufe("tutor_uebung_go")[1]).toMatchObject({
       chat: "C_BLATT",
       wunsch: { cortex: "T3", blatt: "id-T3/Übungsblatt 5.pdf" },
@@ -2329,7 +2329,7 @@ describe("Vorwissen-Zwischenschritt vor der Theorie-Vorbereitung (VW1983)", () =
     await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true, theorie: true }} />));
     await klick("Weiter");
     await klick("Los");
-    await klick("Go");
+    await klick("Los");
 
     const primaer = document.querySelector<HTMLButtonElement>(".lektion-fuss button.primaer")!;
     expect(primaer.disabled).toBe(true);

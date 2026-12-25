@@ -368,7 +368,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const haupt =
     lauf?.art === "bereit"
       ? {
-          text: "Go",
+          text: "Los",
           aus: false,
           tu: () => void go(wunschLos!, lauf.v),
         }
