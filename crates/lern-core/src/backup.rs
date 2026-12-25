@@ -24,7 +24,7 @@ use chrono::{DateTime, Datelike, FixedOffset, NaiveDate};
 use serde::Serialize;
 use tempfile::TempPath;
 
-use crate::atomic::retry_rename;
+use crate::atomic::{retry_rename, wiederhol_art};
 use crate::error::{io, Error, Result};
 use crate::id::Id;
 use crate::sync::{ausfuehren, git_command, sync_sperre, GitSync, SPERRE_WARTEN};
@@ -660,24 +660,12 @@ fn loesche(
     denied: &mut u32,
     mut remove: impl FnMut() -> std::io::Result<()>,
 ) -> Result<bool> {
-    use std::io::ErrorKind;
     loop {
-        let e = match remove() {
+        match remove() {
             Ok(()) => return Ok(true),
-            Err(e) => e,
-        };
-        // Windows reports a file held open as "sharing violation" (os error 32), which std
-        // leaves uncategorized; see `atomic`.
-        let kind = if cfg!(windows) && e.raw_os_error() == Some(32) {
-            ErrorKind::PermissionDenied
-        } else {
-            e.kind()
-        };
-        if kind == ErrorKind::NotFound {
-            return Ok(false);
-        }
-        if !retry_rename(kind, denied) {
-            return Err(io(pfad)(e));
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) if retry_rename(wiederhol_art(&e), denied) => {}
+            Err(e) => return Err(io(pfad)(e)),
         }
     }
 }
