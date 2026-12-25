@@ -1249,4 +1249,128 @@ describe("Schreibort & Korrigieren im Lösungsblatt (WBB1)", () => {
       localStorage.clear();
     }
   });
+
+  it("Korrigieren does not send to tutor and shows a calm hint when both writing sheet and own notes are empty (#2915)", async () => {
+    const { plan } = await import("../lektion");
+    const { hoereTutorAnfragen } = await import("../../tutor/anfrage");
+    const { uebungLiveBlick } = await import("../../liveblick/uebungBruecke");
+    const { erstelleSchreibblatt, fuegeSeiteHinzu, speichereSchreibblatt } = await import("../stift");
+    blatt.notizen = [];
+    // Even an extra blank page without strokes has no calculation yet.
+    speichereSchreibblatt(fuegeSeiteHinzu(erstelleSchreibblatt(blatt.id)));
+    const stand = { id: "B-LEER", titel: "Übung Leer", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const spy = vi.spyOn(plan, "stand").mockReturnValue({
+      plan: "P-LEER",
+      ablauf: "uebung",
+      fertig: false,
+      selbst: true,
+      schreibort: "app",
+      schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+    });
+    const starten = vi.fn(async () => true);
+    const frame = vi.fn(async () => {});
+    const abHost = uebungLiveBlick.registriereHost(() => {}, {
+      starten,
+      frame,
+      stoppen: async () => {},
+    });
+    const empfangen: { aktion: string; text: string }[] = [];
+    const abTutor = hoereTutorAnfragen((a) => empfangen.push(a));
+    try {
+      await act(async () => {
+        root.render(
+          <BrettKontext.Provider value={stand}>
+            <LoesungsblattKachel el={{ ...el, id: "k-leer" }} style={{ width: 600 }} />
+          </BrettKontext.Provider>,
+        );
+      });
+      await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+      await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="lb-korrigieren"]')!.click());
+      await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+
+      expect(empfangen).toEqual([]);
+      expect(starten).not.toHaveBeenCalled();
+      expect(frame).not.toHaveBeenCalled();
+      expect(box.querySelector('p.gedaempft[role="status"]')?.textContent).toBe(
+        "Schreib oder skizziere erst deinen Rechenweg aufs Blatt, bevor du korrigieren lässt.",
+      );
+    } finally {
+      abTutor();
+      abHost();
+      spy.mockRestore();
+      localStorage.clear();
+    }
+  });
+
+  it("Korrigieren sends normally when the learner has strokes without notes or a text note without strokes (#2915)", async () => {
+    const { plan } = await import("../lektion");
+    const { hoereTutorAnfragen } = await import("../../tutor/anfrage");
+    const { RECHENWEG_VERGLEICHEN } = await import("../uebung");
+    const { uebungLiveBlick } = await import("../../liveblick/uebungBruecke");
+    const { erstelleSchreibblatt, speichereSchreibblatt } = await import("../stift");
+    const stand = { id: "B-INHALT", titel: "Übung Inhalt", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const spy = vi.spyOn(plan, "stand").mockReturnValue({
+      plan: "P-INHALT",
+      ablauf: "uebung",
+      fertig: false,
+      selbst: true,
+      schreibort: "app",
+      schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+    });
+    const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(new Proxy({}, { get: (o, k) => (o as Record<PropertyKey, unknown>)[k] ?? (() => {}) }) as never);
+    const urlSpy = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,");
+    const abHost = uebungLiveBlick.registriereHost(() => {}, {
+      starten: async () => true,
+      frame: async () => {},
+      stoppen: async () => {},
+    });
+    const empfangen: { aktion: string; text: string }[] = [];
+    const abTutor = hoereTutorAnfragen((a) => empfangen.push(a));
+    try {
+      // Case 1: strokes on the writing sheet, no notes on the solution sheet.
+      blatt.notizen = [];
+      const daten = erstelleSchreibblatt(blatt.id);
+      daten.seiten[0].striche = [{ id: "s1", werkzeug: "stift", farbe: "#111111", breite: 2, punkte: [{ x: 10, y: 10, druck: 0.5 }, { x: 40, y: 10, druck: 0.5 }] }] as never;
+      speichereSchreibblatt(daten);
+
+      await act(async () => {
+        root.render(
+          <BrettKontext.Provider value={stand}>
+            <LoesungsblattKachel el={{ ...el, id: "k-striche" }} style={{ width: 600 }} />
+          </BrettKontext.Provider>,
+        );
+      });
+      await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+      await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="lb-korrigieren"]')!.click());
+      await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+      expect(empfangen).toEqual([{ aktion: "weiter", text: RECHENWEG_VERGLEICHEN }]);
+      expect(box.querySelector('p.gedaempft[role="status"]')).toBeNull();
+
+      // Case 2: empty writing sheet, but learner wrote a text note on a visible line.
+      empfangen.length = 0;
+      localStorage.clear();
+      blatt = beispiel();
+      await act(async () => root.unmount());
+      root = createRoot(box);
+      await act(async () => {
+        root.render(
+          <BrettKontext.Provider value={stand}>
+            <LoesungsblattKachel el={{ ...el, id: "k-notiz" }} style={{ width: 600 }} />
+          </BrettKontext.Provider>,
+        );
+      });
+      await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+      await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="lb-korrigieren"]')!.click());
+      await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+      expect(empfangen).toEqual([{ aktion: "weiter", text: RECHENWEG_VERGLEICHEN }]);
+      expect(box.querySelector('p.gedaempft[role="status"]')).toBeNull();
+    } finally {
+      abTutor();
+      abHost();
+      spy.mockRestore();
+      ctxSpy.mockRestore();
+      urlSpy.mockRestore();
+      localStorage.clear();
+    }
+  });
 });

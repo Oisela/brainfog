@@ -620,6 +620,13 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
               flusheSchreibblaetterFuerBlatt(blatt.id);
               const startePruefung = async () => {
                 const daten = ladeSchreibblatt(schreibBlattId);
+                const hatStriche = daten.seiten.some((s) => s.striche.length > 0);
+                const zeilenIds = new Set(anzeige.abschnitte.flatMap((a) => a.zeilen).filter((z) => !z.verdeckt).map((z) => z.id));
+                const hatNotiz = (anzeige.notizen ?? []).some((n) => zeilenIds.has(n.anker.zeile) && n.text.trim().length > 0);
+                if (!hatStriche && !hatNotiz) {
+                  setKorrekturHinweis("Schreib oder skizziere erst deinen Rechenweg aufs Blatt, bevor du korrigieren lässt.");
+                  return;
+                }
                 const aktiv = uebungLiveBlick.aktivesBlatt() === schreibBlattId;
                 const seite = daten.seiten[daten.aktiveSeite];
                 if (seite && (aktiv || hatSchreibblattInhalt(daten))) {
