@@ -63,6 +63,14 @@ pub fn remove_file(path: &Path) -> Result<()> {
     r
 }
 
+/// `std::fs::remove_dir_all` that tries again for a moment when Windows says "access denied"
+/// or "sharing violation" because a scanner or sync tool briefly holds a file in the folder.
+pub fn remove_dir_all(path: &Path) -> Result<()> {
+    let r = mit_wiederholung(|| std::fs::remove_dir_all(path)).map_err(io(path));
+    crate::datei_cache::ungueltig_unter(path);
+    r
+}
+
 /// Writes `contents` to `path` so that readers see either the old or the new file,
 /// never a half-written one (crash, power loss, sync tool reading mid-write).
 pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
@@ -285,6 +293,32 @@ mod tests {
         remove_file(&p).unwrap();
         frei.join().unwrap();
         assert!(!p.exists());
+    }
+
+    #[test]
+    fn remove_dir_all_deletes_invalidates_cache_and_reports_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let ordner = dir.path().join(".neu-a");
+        let datei = ordner.join("sub").join("tafel.md");
+        std::fs::create_dir_all(datei.parent().unwrap()).unwrap();
+        std::fs::write(&datei, b"inhalt").unwrap();
+        assert_eq!(
+            crate::datei_cache::lies_bytes_pfad(&datei).unwrap(),
+            b"inhalt"
+        );
+        assert!(crate::datei_cache::global_enthaelt(&datei));
+
+        remove_dir_all(&ordner).unwrap();
+        assert!(!ordner.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&datei));
+
+        let err = remove_dir_all(&ordner).unwrap_err();
+        match err {
+            Error::Io { source, .. } => {
+                assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other}"),
+        }
     }
 
     #[test]
