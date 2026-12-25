@@ -3,8 +3,8 @@
     {
       "id": "windows-haertung-loeschen-0875",
       "titel": "Stabileres Löschen & Aufräumen unter Windows",
-      "kurz": "Wiederholungen bei kurzen Dateisperren in Kern, MCP, Sprache und App.",
-      "satz": "Beim Aufräumen von Rollback-Dateien, Bühnenbildern, Suchindex-Datenbanken, Brettern, Tafeln, Feedback-Bildanhängen, Zeitplan- und MCP-Daten, Sprachmodellen sowie Podcast-Audiodateien wiederholt die App kurzzeitig gesperrte Datei- und Ordnerzugriffe unter Windows zuverlässig.",
+      "kurz": "Retry bei Dateisperren in Kern, MCP, Sprache & App.",
+      "satz": "Beim Aufräumen von Rollback-Dateien, Bühnenbildern, Suchindex-Datenbanken, Brettern, Tafeln, Feedback-Bildanhängen, MCP-Daten, Sprachmodellen sowie Podcast-Audiodateien wiederholt die App kurzzeitig gesperrte Datei- und Ordnerzugriffe unter Windows zuverlässig.",
       "ziel": "einstellungen/dateien",
       "probier": "Unter Einstellungen › Dateien & Daten findest du die Verwaltung deiner Ordner und des Suchindex.",
       "art": "feature",
