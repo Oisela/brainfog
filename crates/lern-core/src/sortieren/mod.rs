@@ -124,10 +124,10 @@ pub fn plan_speichern(v: &Vault, plan: &Sortierplan) -> Result<()> {
 /// Removes `.lern/sortierplan.json`; missing file is not an error.
 pub fn plan_loeschen(v: &Vault) -> Result<()> {
     let pfad = plan_pfad(v);
-    match std::fs::remove_file(&pfad) {
+    match crate::atomic::remove_file(&pfad) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(io(pfad)(e)),
+        Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
     }
 }
 
