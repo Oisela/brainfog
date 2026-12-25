@@ -63,6 +63,17 @@ pub fn remove_file(path: &Path) -> Result<()> {
     r
 }
 
+/// `std::fs::remove_dir` that tries again for a moment when Windows says "access denied"
+/// or "sharing violation" because a scanner or sync tool briefly holds the empty folder.
+/// A missing folder counts as already removed (`Ok(())`).
+pub fn remove_dir(path: &Path) -> Result<()> {
+    match mit_wiederholung(|| std::fs::remove_dir(path)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io(path)(e)),
+    }
+}
+
 /// `std::fs::remove_dir_all` that tries again for a moment when Windows says "access denied"
 /// or "sharing violation" because a scanner or sync tool briefly holds a file inside the folder.
 pub fn remove_dir_all(path: &Path) -> Result<()> {
@@ -351,6 +362,28 @@ mod tests {
         remove_dir_all(&ordner).unwrap();
         frei.join().unwrap();
         assert!(!ordner.exists());
+    }
+
+    #[test]
+    fn remove_dir_deletes_empty_is_idempotent_and_rejects_non_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let leer = dir.path().join("leer");
+        std::fs::create_dir(&leer).unwrap();
+
+        remove_dir(&leer).unwrap();
+        assert!(!leer.exists());
+
+        // Missing directory is treated idempotently as Ok(()).
+        remove_dir(&leer).unwrap();
+
+        let voll = dir.path().join("voll");
+        std::fs::create_dir(&voll).unwrap();
+        let datei = voll.join("a.md");
+        std::fs::write(&datei, b"inhalt").unwrap();
+
+        assert!(matches!(remove_dir(&voll), Err(Error::Io { .. })));
+        assert!(voll.exists());
+        assert!(datei.exists());
     }
 
     #[test]
