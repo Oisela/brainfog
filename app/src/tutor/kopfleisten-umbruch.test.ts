@@ -286,7 +286,7 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
       `</div></div>`;
     expect(win.getComputedStyle(win.document.querySelector(".eh-banner")!).flexShrink).toBe("0");
 
-    // 3. Narrow @container .hans-status-text selector beats tutor-seite.css whiteboard selector (0,4,0).
+    // 3. Narrow @container .hans-status-text selector (0,6,0) beats tutor-seite.css whiteboard selector (0,5,0).
     expect(block![1]).toMatch(/\.shell:has\(>\s*\.hans-unten\.hans-seite\)\s+\.hans-leiste\s+\.hans-status\s+\.hans-status-text\s*\{/);
   });
 });

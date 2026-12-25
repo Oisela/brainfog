@@ -471,8 +471,8 @@ describe("BegleitStreifen", () => {
       expect(block).not.toBeNull();
       expect(block![1]).toMatch(/\.liveblick-streifen\s*\{[^}]*padding:\s*var\(--s2\);/);
       expect(block![1]).toMatch(/\.liveblick-zeile\s*>\s*button\s*\{[^}]*min-height:\s*var\(--knopf-h-klein\);/);
-      expect(block![1]).toMatch(/\.liveblick-knoepfe\s*\{[^}]*gap:\s*var\(--s1\);/);
-      expect(block![1]).toMatch(/\.liveblick-knoepfe\s*>\s*button\s*\{[^}]*min-height:\s*var\(--knopf-h-klein\);[^}]*padding:\s*var\(--s-fein\)\s+var\(--s2\);/);
+      expect(block![1]).toMatch(/\.liveblick-knoepfe\s*\{[^}]*gap:\s*var\(--s-fein\);/);
+      expect(block![1]).toMatch(/\.liveblick-knoepfe\s*>\s*button\s*\{[^}]*min-height:\s*var\(--knopf-h-klein\);[^}]*padding:\s*var\(--s-fein\)\s+var\(--s1\);/);
     } finally {
       s1.remove();
       s2.remove();

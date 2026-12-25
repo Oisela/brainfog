@@ -319,11 +319,11 @@
     padding: var(--s-fein) var(--s2);
   }
   .liveblick-knoepfe {
-    gap: var(--s1);
+    gap: var(--s-fein);
   }
   .liveblick-knoepfe > button {
     min-height: var(--knopf-h-klein);
-    padding: var(--s-fein) var(--s2);
+    padding: var(--s-fein) var(--s1);
   }
 }
 
