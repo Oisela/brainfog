@@ -70,7 +70,7 @@ describe("Ebenen-Skala (--z-*) und Scrollflächen (UI-EBENEN)", () => {
 
   it("scrollbar-gutter: stable ist auf den vertikalen Scrollflächen definiert (D8)", () => {
     const ziele: Array<{ datei: string; selektoren: string[] }> = [
-      { datei: "../layout/reiter-links.css", selektoren: [".reiter-links"] },
+      { datei: "../layout/reiter-links.css", selektoren: [".reiter-verlauf"] },
       {
         datei: "../schreiben/schreiben.css",
         selektoren: [".schreiben-start", ".schreiben .notiz-bogen", ".schreiben-rand"],
@@ -104,5 +104,18 @@ describe("Ebenen-Skala (--z-*) und Scrollflächen (UI-EBENEN)", () => {
     }
 
     expect(fehlend).toEqual([]);
+
+    // Der Ziehgriff .reiter-griff liegt absolut am rechten Rand von .reiter-links:
+    // ein Gutter dort würde ihn vom Rand wegschieben.
+    const reiterCss = lies("../layout/reiter-links.css");
+    const reiterBlock = /(?:^|\n)\.reiter-links\s*\{([^}]*)\}/.exec(reiterCss);
+    expect(reiterBlock).not.toBeNull();
+    expect(reiterBlock![1]).not.toMatch(/overflow-y:\s*auto;/);
+    expect(reiterBlock![1]).not.toMatch(/scrollbar-gutter:\s*stable;/);
+
+    // .home-aufbau reserviert seinen eigenen Gutter; .hauptbereich darf keinen zweiten hinzufügen.
+    // Ohne ">" wegen <Buehne> zwischen .hauptbereich und .ansicht.heute (wie explorer/lernen/wiederholen).
+    const homeCss = lies("../tag/home.css");
+    expect(homeCss).toMatch(/\.hauptbereich:has\(\.ansicht\.heute\)\s*\{[^}]*scrollbar-gutter:\s*auto;/);
   });
 });
