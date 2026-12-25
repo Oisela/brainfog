@@ -271,7 +271,9 @@
 }
 .tutor-start-knoepfe {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  align-items: center;
   gap: var(--s2);
 }
 .tutor-seite {
@@ -295,7 +297,24 @@
   overflow: hidden;
 }
 .im-gespraech .tutor-start-kopf {
+  flex-wrap: nowrap;
   justify-content: space-between;
+  gap: var(--s2);
+}
+.im-gespraech .tutor-start-kopf > h1 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+}
+.im-gespraech .tutor-start-knoepfe {
+  gap: var(--s1);
+}
+.im-gespraech .tutor-start-kopf button {
+  flex-shrink: 0;
+  padding: var(--s1) var(--s2);
 }
 .im-gespraech .tutor-seite {
   flex: 1 1 auto;
