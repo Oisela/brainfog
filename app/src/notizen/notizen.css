@@ -51,6 +51,8 @@
 .notiz-bogen > .notizen-liste {
   flex: 1;
   min-height: 0;
+  /* The auto margins of .ansicht would shrink the list to its content and put the scrollbar inside the sheet. */
+  margin: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
