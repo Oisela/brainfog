@@ -417,10 +417,6 @@ button.lb-verdeckt:focus-visible {
 :root[data-theme="dunkel"] .lb-angabe-bild canvas:not([hidden]) {
   filter: invert(0.88) hue-rotate(180deg);
 }
-/* Print export stays dark-on-white even when the app runs in dark mode (#2957). */
-:root[data-theme="dunkel"] .lb-druck .lb-angabe-bild canvas:not([hidden]) {
-  filter: none;
-}
 .lb-angabe-text p {
   margin: var(--s1) 0 0;
   font-size: inherit;

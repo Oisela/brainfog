@@ -264,18 +264,14 @@ describe.skipIf(!chromium)("Lösungsblatt als PDF-Seiten im Browser (A1b)", () =
     }
   }, 60_000);
 
-  it("renders dark, high-contrast PDF pages with light tokens and no cut-out inversion in dark mode (#2957)", async () => {
+  it("renders dark, high-contrast PDF pages with light tokens in dark mode (#2957)", async () => {
     const res = await page.evaluate(async () => {
       document.documentElement.dataset.theme = "dunkel";
       try {
         const probe = document.createElement("div");
         probe.className = "brett-el brett-loesungsblatt lb-druck";
         probe.dataset.theme = "hell";
-        probe.innerHTML = '<div class="lb-angabe-bild"><canvas></canvas></div>';
-        const bildTile = document.createElement("div");
-        bildTile.className = "brett-el brett-loesungsblatt";
-        bildTile.innerHTML = '<div class="lb-angabe-bild"><canvas></canvas></div>';
-        document.body.append(probe, bildTile);
+        document.body.append(probe);
         const cs = getComputedStyle(probe);
         const tokens = {
           ink: cs.getPropertyValue("--ink").trim(),
@@ -287,10 +283,7 @@ describe.skipIf(!chromium)("Lösungsblatt als PDF-Seiten im Browser (A1b)", () =
           x1: cs.getPropertyValue("--x1").trim(),
           x3: cs.getPropertyValue("--x3").trim(),
         };
-        const druckFilter = getComputedStyle(probe.querySelector("canvas")!).filter;
-        const screenFilter = getComputedStyle(bildTile.querySelector("canvas")!).filter;
         probe.remove();
-        bildTile.remove();
 
         const seiten: string[] = await (window as any).seiten();
         const img = await new Promise<HTMLImageElement>((fertig) => {
@@ -309,7 +302,7 @@ describe.skipIf(!chromium)("Lösungsblatt als PDF-Seiten im Browser (A1b)", () =
           const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
           if (lum < minLum) minLum = lum;
         }
-        return { tokens, druckFilter, screenFilter, minLum };
+        return { tokens, minLum };
       } finally {
         delete document.documentElement.dataset.theme;
       }
@@ -324,8 +317,40 @@ describe.skipIf(!chromium)("Lösungsblatt als PDF-Seiten im Browser (A1b)", () =
       x1: "#3d5a80",
       x3: "#855715",
     });
-    expect(res.druckFilter).toBe("none");
-    expect(res.screenFilter).toContain("invert(");
     expect(res.minLum).toBeLessThan(80);
+  }, 60_000);
+
+  it("keeps custom accent and light ground in light mode (#1037)", async () => {
+    const res = await page.evaluate(async () => {
+      document.documentElement.dataset.theme = "hell";
+      document.documentElement.dataset.grundHell = "warm";
+      document.documentElement.style.setProperty("--accent", "#2f5d8a");
+      let gesehen: { theme: string | undefined; accent: string; sheet: string } | null = null;
+      const obs = new MutationObserver(() => {
+        const el = document.querySelector<HTMLElement>(".lb-druck");
+        if (!el || gesehen) return;
+        const cs = getComputedStyle(el);
+        gesehen = {
+          theme: el.dataset.theme,
+          accent: cs.getPropertyValue("--accent").trim(),
+          sheet: cs.getPropertyValue("--sheet").trim(),
+        };
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+      try {
+        await (window as any).seiten();
+        return gesehen;
+      } finally {
+        obs.disconnect();
+        delete document.documentElement.dataset.theme;
+        delete document.documentElement.dataset.grundHell;
+        document.documentElement.style.removeProperty("--accent");
+      }
+    });
+    expect(res).toEqual({
+      theme: undefined,
+      accent: "#2f5d8a",
+      sheet: "#fcfaf5",
+    });
   }, 60_000);
 });

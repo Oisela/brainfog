@@ -133,8 +133,8 @@ export async function seitenAlsJpeg(blatt: Loesungsblatt, stil: LoesungStil = le
   const seite = document.createElement("div");
   seite.className = "brett-el brett-loesungsblatt lb-druck";
   seite.dataset.loesungStil = stil;
-  // Print export always lays out on light paper, even when the app runs in dark mode (#2957).
-  seite.dataset.theme = "hell";
+  // Print export stays on light paper in dark mode; leave light mode untouched so custom accent/ground survive (#2957).
+  if (document.documentElement.dataset.theme === "dunkel") seite.dataset.theme = "hell";
   seite.style.cssText = `position:relative;width:${A4_BREITE}px;min-height:${A4_HOEHE}px`;
   huelle.append(seite);
   document.body.append(huelle);
