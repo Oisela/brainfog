@@ -332,6 +332,8 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
       expect(spalte.getPropertyValue("scrollbar-gutter")).toBe("stable");
       expect(fach.flexShrink).toBe("0");
       expect(fach.maxHeight).toBe("none");
+      expect(fach.overflowY).toBe("visible");
+      expect(fach.getPropertyValue("scrollbar-gutter")).toBe("auto");
       expect(win.getComputedStyle(win.document.querySelector(".hans-karte")!).minHeight).toBe("224px");
       expect(win.getComputedStyle(win.document.querySelector(".eh-banner")!).flexShrink).toBe("0");
     }
@@ -349,5 +351,7 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
     expect(grossSpalte.justifyContent).toBe("flex-end");
     expect(grossSpalte.overflowY).not.toBe("auto");
     expect(grossFach.maxHeight).not.toBe("none");
+    expect(grossFach.overflowY).toBe("auto");
+    expect(grossFach.getPropertyValue("scrollbar-gutter")).toBe("stable");
   });
 });

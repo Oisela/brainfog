@@ -351,9 +351,12 @@ describe("BegleitStreifen", () => {
       ).querySelector<HTMLElement>(".hans-karte")!;
       expect(parsePx(getComputedStyle(dreizeiligKarte).minHeight)).toBeGreaterThanOrEqual(150);
 
-      // Live-Blick scrolls internally only as an emergency brake when tall (answer/preview) or tight.
+      // In happy-dom's default 768 px height (<= 820 px), the side column scrolls instead of nesting
+      // a second scrollbar and gutter inside .hans-liveblick-fach (AT0875-LIVEBLICK-FACH).
+      expect(getComputedStyle(spalte).overflowY).toBe("auto");
       const fachStil = getComputedStyle(fach);
-      expect(fachStil.overflowY).toBe("auto");
+      expect(fachStil.overflowY).toBe("visible");
+      expect(fachStil.getPropertyValue("scrollbar-gutter")).toBe("auto");
 
       // Visible chat card already clears .hans-spalte-knopf via .hans-karte-kopf in both densities.
       expect(parsePx(getComputedStyle(spalte).paddingTop)).toBe(0);

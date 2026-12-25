@@ -382,6 +382,8 @@
   .shell:has(> .hans-unten.hans-seite) > .hans-unten:not(.hans-spalte-zu):has(> .hans-liveblick-fach) > .hans-liveblick-fach {
     flex-shrink: 0;
     max-height: none;
+    overflow-y: visible;
+    scrollbar-gutter: auto;
   }
 }
 
