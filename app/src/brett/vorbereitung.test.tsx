@@ -169,7 +169,7 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
     const ende = await uebungslauf();
     await ende(["Theorie geschrieben", "fertig"], []);
     expect(document.querySelector(".lektion-schritte .dreht")).toBeNull();
-    await act(async () => knopf("Go").click());
+    await act(async () => knopf("Los").click());
     await warte();
     expect(aufrufe("tutor_uebung_go")[0]).toMatchObject({ wunsch: { blatt: "D5", theorie_zuerst: true }, plan: { titel: "Blatt 5" } });
     expect(lektionFenster.fenster()).toEqual([]);
@@ -182,7 +182,7 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
     expect(document.querySelector(".lektion-schritte .dreht")).toBeNull();
     expect(document.querySelector('.lektion-schritte [role="alert"]')?.textContent).toContain(grund);
     expect(knopf("Theorie erneut bauen")).toBeDefined();
-    await act(async () => knopf("Go").click());
+    await act(async () => knopf("Los").click());
     await warte();
     expect(aufrufe("tutor_uebung_go")).toHaveLength(1);
   });
