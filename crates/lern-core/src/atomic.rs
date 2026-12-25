@@ -55,6 +55,15 @@ pub fn rename(from: &Path, to: &Path) -> Result<()> {
     r
 }
 
+/// `std::fs::copy` that tries again for a moment when Windows says "access denied"
+/// or "sharing violation" because a scanner or sync tool briefly holds one of the files.
+/// Not atomic: a reader can see a half-copied `to`; for files read meanwhile use [`write_atomic`].
+pub fn copy(from: &Path, to: &Path) -> Result<u64> {
+    let r = mit_wiederholung(|| std::fs::copy(from, to)).map_err(io(from));
+    crate::datei_cache::ungueltig(to);
+    r
+}
+
 /// `std::fs::remove_file` that tries again for a moment when Windows says "access denied"
 /// or "sharing violation" because a scanner, indexer or audio player briefly holds the file.
 pub fn remove_file(path: &Path) -> Result<()> {
@@ -254,6 +263,60 @@ mod tests {
         rename(&alt, &neu).unwrap();
         frei.join().unwrap();
         assert_eq!(std::fs::read(&neu).unwrap(), b"x");
+    }
+
+    #[test]
+    fn copy_copies_invalidates_cache_and_reports_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let (von, nach) = (dir.path().join("a.md"), dir.path().join("b.md"));
+        std::fs::write(&von, b"neu").unwrap();
+        std::fs::write(&nach, b"alter inhalt").unwrap();
+        crate::datei_cache::lies_bytes_pfad(&nach).unwrap();
+        assert!(crate::datei_cache::global_enthaelt(&nach));
+
+        assert_eq!(copy(&von, &nach).unwrap(), 3);
+        assert!(!crate::datei_cache::global_enthaelt(&nach));
+        assert_eq!(std::fs::read(&von).unwrap(), b"neu");
+        assert_eq!(std::fs::read(&nach).unwrap(), b"neu");
+
+        let fehlt = dir.path().join("fehlt.md");
+        match copy(&fehlt, &nach).unwrap_err() {
+            Error::Io { path, source } => {
+                assert_eq!(path, fehlt);
+                assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+        assert_eq!(std::fs::read(&nach).unwrap(), b"neu");
+    }
+
+    /// A source held open without sharing (scanner, sync tool) blocks the copy on Windows
+    /// until it is closed; the retries wait that out.
+    #[cfg(windows)]
+    #[test]
+    fn copy_waits_for_a_briefly_locked_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (von, nach) = (dir.path().join("a.md"), dir.path().join("b.md"));
+        std::fs::write(&von, b"x").unwrap();
+        let gesperrt = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&von)
+            .unwrap();
+        let err = std::fs::copy(&von, &nach).unwrap_err();
+        assert_eq!(
+            wiederhol_art(&err),
+            std::io::ErrorKind::PermissionDenied,
+            "{err}"
+        );
+        let frei = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            drop(gesperrt);
+        });
+        copy(&von, &nach).unwrap();
+        frei.join().unwrap();
+        assert_eq!(std::fs::read(&nach).unwrap(), b"x");
     }
 
     #[test]

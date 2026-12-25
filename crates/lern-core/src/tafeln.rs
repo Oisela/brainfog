@@ -11,7 +11,7 @@ use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::Serialize;
 use serde_yaml::Value;
 
-use crate::atomic::{remove_dir_all, remove_file, rename, write_atomic};
+use crate::atomic::{copy, remove_dir_all, remove_file, rename, write_atomic};
 use crate::error::{io, Error, Result};
 use crate::frontmatter::{self, Document};
 use crate::karten::Befunde;
@@ -630,7 +630,7 @@ fn kopiere_ordner(von: &Path, nach: &Path) -> Result<()> {
         if art.is_dir() {
             kopiere_ordner(&quelle, &ziel)?;
         } else if art.is_file() {
-            std::fs::copy(&quelle, &ziel).map_err(io(&quelle))?;
+            copy(&quelle, &ziel)?;
         }
     }
     Ok(())
