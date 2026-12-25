@@ -2636,8 +2636,7 @@ pub fn anlegen(v: &Vault, vault: Id, pfad: &str, inhalt: &[u8]) -> Result<Id> {
     let ziel = neuer_platz(v, vault, pfad)?;
     crate::atomic::write_atomic_new(&ziel, inhalt)?;
     if let Err(e) = einlesen(v, vault) {
-        let _ = std::fs::remove_file(&ziel);
-        crate::datei_cache::ungueltig(&ziel);
+        let _ = crate::atomic::remove_file(&ziel);
         return Err(e);
     }
     let s = stand_von(v, vault)?;
@@ -2679,8 +2678,7 @@ pub fn hineinlegen(v: &Vault, vault: Id, quelle: &Path, ordner: &str) -> Result<
     let ziel = neuer_platz(v, vault, &pfad)?;
     crate::atomic::write_atomic_new(&ziel, &std::fs::read(quelle).map_err(io(quelle))?)?;
     if let Err(e) = einlesen(v, vault) {
-        let _ = std::fs::remove_file(&ziel);
-        crate::datei_cache::ungueltig(&ziel);
+        let _ = crate::atomic::remove_file(&ziel);
         return Err(e);
     }
     stand_von(v, vault)?
@@ -5499,5 +5497,28 @@ ExecStart=/usr/bin/rclone bisync \\
         let treffer = rueckverweise(&v, vid, alle["Ziel.md"].kennung).unwrap();
         let pfade: Vec<&str> = treffer.iter().map(|d| d.pfad.as_str()).collect();
         assert_eq!(pfade, vec!["Normal.md"]);
+    }
+
+    #[test]
+    fn anlegen_and_hineinlegen_roll_back_written_file_when_einlesen_fails() {
+        let (_d, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        let aussen = tempfile::tempdir().unwrap();
+        let quelle = aussen.path().join("Quelle.pdf");
+        std::fs::write(&quelle, b"%PDF-1.4\n").unwrap();
+
+        let vid = einrichten(&v, drive.path()).unwrap().id;
+        // Block the dateien log directory with a file so `einlesen` fails after `write_atomic_new`.
+        let log_ordner = v.path(ORDNER);
+        if log_ordner.exists() {
+            std::fs::remove_dir_all(&log_ordner).unwrap();
+        }
+        std::fs::write(&log_ordner, b"block").unwrap();
+
+        assert!(anlegen(&v, vid, "Neu.md", b"# Neu\n").is_err());
+        assert!(!drive.path().join("Neu.md").exists());
+
+        assert!(hineinlegen(&v, vid, &quelle, "").is_err());
+        assert!(!drive.path().join("Quelle.pdf").exists());
     }
 }
