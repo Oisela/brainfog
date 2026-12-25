@@ -129,6 +129,7 @@
   min-width: 0;
   max-height: 25rem;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding-right: var(--s-fein);
 }
 .neu-popup-tab {
