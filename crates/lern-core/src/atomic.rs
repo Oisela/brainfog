@@ -36,7 +36,7 @@ pub(crate) fn wiederhol_art(e: &std::io::Error) -> std::io::ErrorKind {
 }
 
 /// Runs `f` (a rename) again while it fails with "access denied", see [`retry_rename`].
-fn mit_wiederholung<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+pub(crate) fn mit_wiederholung<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     let mut attempt = 0;
     loop {
         match f() {
