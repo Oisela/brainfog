@@ -528,7 +528,7 @@ pub(crate) fn kompilieren_mit_env(
     // Drop any stale `.log` before spawning so a timeout, cancellation, or early exit never
     // reports errors/warnings left over from a previous run.
     let log_pfad = build_dir.join(format!("{stem}.log"));
-    let _ = std::fs::remove_file(&log_pfad);
+    let _ = crate::atomic::remove_file(&log_pfad);
 
     let baue_cmd = || {
         let mut cmd = Command::new(&compiler_pfad);
@@ -561,8 +561,8 @@ pub(crate) fn kompilieren_mit_env(
         && (lauf.stdout.contains(LATEXMK_CACHE_FEHLER)
             || lauf.stderr.contains(LATEXMK_CACHE_FEHLER))
     {
-        let _ = std::fs::remove_file(build_dir.join(format!("{stem}.fdb_latexmk")));
-        let _ = std::fs::remove_file(&log_pfad);
+        let _ = crate::atomic::remove_file(&build_dir.join(format!("{stem}.fdb_latexmk")));
+        let _ = crate::atomic::remove_file(&log_pfad);
         if let Some(rest) = optionen
             .timeout
             .checked_sub(start.elapsed())
@@ -697,7 +697,7 @@ fn letztes_gueltiges_pdf(
         return (Some(pdf_sicherung.to_path_buf()), true);
     }
     if compiler_lief {
-        let _ = std::fs::remove_file(pdf_ziel);
+        let _ = crate::atomic::remove_file(pdf_ziel);
         return (None, false);
     }
     if ist_gueltiges_pdf(pdf_ziel) {
@@ -2083,5 +2083,31 @@ Latexmk: Sometimes, the -f option can be used to get latexmk
         let kurz = fallback_fehler_text(&lang, Some(1), false);
         assert!(kurz.ends_with('…'));
         assert_eq!(kurz.chars().count(), 241);
+    }
+
+    #[test]
+    fn failed_run_without_backup_removes_pdf_and_invalidates_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf_ziel = dir.path().join("main.pdf");
+        let pdf_sicherung = dir.path().join("main.ok.pdf");
+        std::fs::write(&pdf_ziel, b"%PDF-1.4\ntruncated").unwrap();
+        assert_eq!(
+            crate::datei_cache::lies_bytes_pfad(&pdf_ziel).unwrap(),
+            b"%PDF-1.4\ntruncated"
+        );
+        assert!(crate::datei_cache::global_enthaelt(&pdf_ziel));
+
+        assert_eq!(
+            letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung, true),
+            (None, false)
+        );
+        assert!(!pdf_ziel.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&pdf_ziel));
+
+        // Second call with missing target tolerates NotFound cleanly.
+        assert_eq!(
+            letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung, true),
+            (None, false)
+        );
     }
 }
