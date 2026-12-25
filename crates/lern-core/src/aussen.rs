@@ -204,9 +204,11 @@ fn lies_json_zum_aendern<T: Default + for<'a> Deserialize<'a>>(pfad: &Path) -> R
 }
 
 pub(crate) fn entferne(pfad: &Path) -> Result<()> {
-    match std::fs::remove_file(pfad) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(pfad)(e)),
-        _ => Ok(()),
+    match crate::atomic::remove_file(pfad) {
+        Err(crate::Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            Ok(())
+        }
+        other => other,
     }
 }
 
@@ -1080,5 +1082,23 @@ mod tests {
         assert!(z.wetter_versuch.is_some());
         assert!(z.kalender_abgerufen.is_some());
         assert!(z.kalender_versuch.is_some());
+    }
+
+    #[test]
+    fn entferne_deletes_file_invalidates_cache_and_ignores_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join(DATEI_KALENDER);
+        std::fs::write(&p, ICS).unwrap();
+        assert_eq!(
+            crate::datei_cache::lies_bytes_pfad(&p).unwrap(),
+            ICS.as_bytes()
+        );
+        assert!(crate::datei_cache::global_enthaelt(&p));
+
+        entferne(&p).unwrap();
+        assert!(!p.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&p));
+        entferne(&p).unwrap();
+        assert!(entferne(dir.path()).is_err());
     }
 }
