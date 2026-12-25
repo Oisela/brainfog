@@ -280,9 +280,9 @@ pub fn datei_zuruecknehmen(vault: &Vault, quelle: &str, kopie: bool) -> Result<(
         .any(|q| q.doc.get_str("datei") == Some(datei));
     if kopie && !gebraucht {
         let pfad = vault.path("quellen").join("dateien").join(datei);
-        match std::fs::remove_file(&pfad) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(&pfad)(e)),
-            _ => {}
+        match atomic::remove_file(&pfad) {
+            Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {}
+            other => other?,
         }
     }
     Ok(())
@@ -700,6 +700,24 @@ mod tests {
             std::fs::read_dir(w.v.path(ABLAGE_QUELLEN)).unwrap().count(),
             2
         );
+    }
+
+    #[test]
+    fn taking_a_file_back_invalidates_the_cache_and_ignores_a_missing_copy() {
+        let w = welt();
+        let a = w.aufnehmen(DateiRolle::Skript, "cache.pdf", "pdf");
+        let kopie = w.v.path("quellen/dateien").join(&a.datei);
+        assert_eq!(crate::datei_cache::lies_bytes_pfad(&kopie).unwrap(), b"pdf");
+        assert!(crate::datei_cache::global_enthaelt(&kopie));
+
+        datei_zuruecknehmen(&w.v, &a.quelle, true).unwrap();
+        assert!(!kopie.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&kopie));
+
+        let b = w.aufnehmen(DateiRolle::Skript, "fehlt.pdf", "pdf2");
+        let weg = w.v.path("quellen/dateien").join(&b.datei);
+        std::fs::remove_file(&weg).unwrap();
+        datei_zuruecknehmen(&w.v, &b.quelle, true).unwrap();
     }
 
     #[test]
