@@ -325,13 +325,22 @@
       // Not drawn (display: none) has neither a box nor a place.
       var m = L && (b.width || b.height) ? e.getScreenCTM() : null;
       if (!m) return;
+      var svg = e.ownerSVGElement;
+      var clip = svg && typeof window.getComputedStyle === "function" && /^(hidden|clip)$/.test(window.getComputedStyle(svg).overflow) ? svg.getBoundingClientRect() : null;
       var teil = e.closest("[data-teil]");
       var o = { art: "zeichnung", text: teil ? teil.getAttribute("data-teil") : "", el: e, ab: abSchritt(e) };
       // Never more than 2000 points a shape, however long its line is.
       for (var t = 0, d = Math.max(3, L / 2000); t <= L; t += d) {
         var p = e.getPointAtLength(t);
         var x = m.a * p.x + m.c * p.y + m.e, y = m.b * p.x + m.d * p.y + m.f;
-        nimm({ left: x - 1.5, top: y - 1.5, right: x + 1.5, bottom: y + 1.5 }, o);
+        var l = x - 1.5, tp = y - 1.5, r = x + 1.5, u = y + 1.5;
+        if (clip) {
+          l = Math.max(l, clip.left);
+          tp = Math.max(tp, clip.top);
+          r = Math.min(r, clip.right);
+          u = Math.min(u, clip.bottom);
+        }
+        nimm({ left: l, top: tp, right: r, bottom: u }, o);
       }
     });
     Object.keys(regler).forEach(function (n) {

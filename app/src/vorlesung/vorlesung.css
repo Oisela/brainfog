@@ -126,7 +126,7 @@
   gap: var(--s2);
 }
 .vl-marker-knopf {
-  min-height: calc(1.6 * var(--knopf-h));
+  min-height: 64px;
   font-size: var(--t-l);
   font-weight: 600;
   white-space: normal;
