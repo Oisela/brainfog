@@ -1,4 +1,37 @@
 {
+  "0.8.77": [
+    {
+      "id": "windows-haertung-eingang-tafeln-0877",
+      "titel": "Stabileres Löschen & Kopieren unter Windows",
+      "kurz": "Retry im Eingang und bei Tafeln.",
+      "satz": "Beim Bestätigen, Ablehnen und Zurücknehmen von Vorschlägen im Eingang sowie beim Kopieren von Tafel-Ordnern wiederholt die App kurzzeitig gesperrte Dateizugriffe unter Windows und schützt zwischenzeitlich von außen geänderte Dateien.",
+      "ziel": "eingang",
+      "probier": "Öffne den Eingang, um offene Vorschläge sicher zu bestätigen oder abzulehnen.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "pdf-umbenannt-steuerzeichen-0877",
+      "titel": "Behoben: Umbenannte Übungs-PDFs und Steuerzeichen im Text",
+      "satz": "Nach dem Umbenennen einer Übungs-PDF werden Lösungsblatt-Ausschnitte über den Datei-Verlauf weiter gefunden, und rohe Steuerzeichen erscheinen im Text-Fallback nicht mehr als Platzhalter-Kästchen.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "applet-reiter-hover-0877",
+      "titel": "Behoben: Aktiver Reiter im Applet-Kit bleibt lesbar",
+      "satz": "Der ausgewählte Reiter im Applet-Kit behält beim Darüberfahren mit der Maus jetzt seinen Kontrast statt dunkler Schrift auf dunklem Grund.",
+      "ziel": "faecher",
+      "art": "bug"
+    },
+    {
+      "id": "scrollbar-gutter-stabil-0877",
+      "titel": "Behoben: Kein seitliches Springen beim Scrollen",
+      "satz": "Vertikale Scrollflächen in Seitenleiste, Home, Schreiben, Zettel, Cortex-Werkstatt, Brett und Applet-Kit reservieren jetzt festen Platz für die Scrollleiste, sodass Inhalte beim Scrollen ruhig stehen bleiben.",
+      "ziel": "heute",
+      "art": "bug"
+    }
+  ],
   "0.8.76": [
     {
       "id": "windows-haertung-ordner-marker-0876",
