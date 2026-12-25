@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::atomic::write_json;
+use crate::atomic::{remove_dir, write_json};
 use crate::dateien::{self, DateiVerschobenEreignis, WAEHLBAR};
 use crate::error::{io, Error, Result};
 use crate::vault::LOCAL_DIR;
@@ -514,9 +514,7 @@ fn leere_ordner_entfernen(wurzel: &Path, ordner: &[String]) -> Vec<String> {
             continue;
         }
         let voll = wurzel.join(rel);
-        if std::fs::symlink_metadata(&voll).is_ok_and(|m| m.is_dir())
-            && std::fs::remove_dir(&voll).is_ok()
-        {
+        if std::fs::symlink_metadata(&voll).is_ok_and(|m| m.is_dir()) && remove_dir(&voll).is_ok() {
             entfernt.push(rel.clone());
         }
     }

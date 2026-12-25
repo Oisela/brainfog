@@ -18,7 +18,9 @@
 use std::fmt::Display;
 use std::path::Path;
 
-use lern_core::atomic::{remove_dir_all, remove_file, rename, write_atomic, write_atomic_new};
+use lern_core::atomic::{
+    remove_dir, remove_dir_all, remove_file, rename, write_atomic, write_atomic_new,
+};
 use lern_core::bruecke::{self, SchreibSperre, SpurNeu};
 use lern_core::frontmatter::{self, Document};
 use lern_core::lektion::{self, anhang, Schwere};
@@ -541,7 +543,7 @@ impl Werkzeuge {
     fn leere_ordner_weg(&self, teile: &[&str]) {
         for ende in (2..=teile.len()).rev() {
             let ordner = self.vault.root().join(teile[..ende].join("/"));
-            if std::fs::remove_dir(ordner).is_err() {
+            if remove_dir(&ordner).is_err() {
                 break;
             }
         }

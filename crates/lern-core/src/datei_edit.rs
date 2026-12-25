@@ -12,7 +12,7 @@ use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::atomic::{retry_rename, wiederhol_art};
+use crate::atomic::{remove_dir, retry_rename, wiederhol_art};
 use crate::dateien::Datei;
 use crate::error::{io, Error, Result};
 use crate::{Id, Vault};
@@ -853,7 +853,7 @@ pub fn undo(vault: &Vault, token: &str) -> Result<UndoErgebnis> {
         neue_datei_loeschen(&wurzel, &rel_pfad, |p| std::fs::remove_file(p))?;
         // `remove_dir` only takes empty folders, so anything added since stays.
         for ordner in ziel_abs.ancestors().skip(1).take(datensatz.neue_ordner) {
-            if std::fs::remove_dir(ordner).is_err() {
+            if remove_dir(ordner).is_err() {
                 break;
             }
         }
