@@ -81,7 +81,7 @@ body {
 .kit-reiter button:last-child {
   border-right: 0;
 }
-.kit-reiter button:hover:not(:disabled) {
+.kit-reiter button:hover:not(:disabled):not([aria-selected="true"]) {
   color: var(--ink);
 }
 .kit-reiter button[aria-selected="true"] {

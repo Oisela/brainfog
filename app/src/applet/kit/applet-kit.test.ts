@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testFeder } from "../test-applet";
 import kitCode from "./applet-kit.js?raw";
@@ -360,6 +361,15 @@ describe("Kit 2: header, tabs and reset", () => {
     expect(text.querySelector("ul li .kx")).not.toBeNull();
     expect(text.textContent).not.toMatch(/[$\\]/);
     expect(gesendet.at(-1)).toEqual({ protokoll: 1, typ: "ereignis", name: "reiter", daten: { name: "theorie" } });
+  });
+
+  // The hover rule outweighs the selected one: on the selected tab it would set ink on ink.
+  it("changes the color on hover only for tabs that are neither selected nor disabled", () => {
+    const css = readFileSync("src/applet/kit/applet-kit.css", "utf8");
+    const hover = [...css.matchAll(/^(\.kit-reiter button\S*:hover\S*) \{/gm)].map((m) => m[1].replace(":hover", ""));
+    expect(hover).toHaveLength(1);
+    reiter("info")!.disabled = true;
+    expect(["diagramm", "theorie", "info"].filter((k) => reiter(k)!.matches(hover[0]))).toEqual(["theorie"]);
   });
 
   it("closes theory while a wette is locked or the values are hidden", () => {
