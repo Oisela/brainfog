@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 
-use crate::atomic::{retry_rename, write_atomic};
+use crate::atomic::{retry_rename, wiederhol_art, write_atomic};
 use crate::error::{io, Error, Result};
 use crate::sync_v2::blob::{
     blob_schluessel, sha256_hex, zerlegen, zusammensetzen, STANDARD_CHUNK_GROESSE,
@@ -70,15 +70,14 @@ fn pruefe_lokal_unveraendert(
 /// virus scanner or indexer briefly holds the file on Windows. Call under the vault lock.
 ///
 /// Every attempt repeats the safety checks, because programs outside the app ignore that lock and
-/// may save the file during the wait. A file that is already gone counts as deleted.
+/// may save the file during the wait; `atomic::remove_file` would not notice. A file that is
+/// already gone counts as deleted.
 fn lokal_loeschen(
     vault_wurzel: &Path,
     pfad: &str,
     erwartet: Option<&ManifestEintrag>,
     mut entfernen: impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<()> {
-    // std leaves Windows' "sharing violation" uncategorized; it is as passing as "access denied".
-    const ERROR_SHARING_VIOLATION: i32 = 32;
     let mut versuch = || {
         let vollpfad = lokalen_pfad_pruefen(vault_wurzel, pfad)?;
         let ergebnis = pruefe_lokal_unveraendert(&vollpfad, pfad, erwartet)
@@ -91,18 +90,11 @@ fn lokal_loeschen(
     };
     let mut wiederholungen = 0;
     loop {
-        let ergebnis = versuch();
-        if let Err(Error::Io { source, .. }) = &ergebnis {
-            let art = if cfg!(windows) && source.raw_os_error() == Some(ERROR_SHARING_VIOLATION) {
-                std::io::ErrorKind::PermissionDenied
-            } else {
-                source.kind()
-            };
-            if retry_rename(art, &mut wiederholungen) {
-                continue;
-            }
+        match versuch() {
+            Err(Error::Io { source, .. })
+                if retry_rename(wiederhol_art(&source), &mut wiederholungen) => {}
+            ergebnis => return ergebnis,
         }
-        return ergebnis;
     }
 }
 
