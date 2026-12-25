@@ -1,4 +1,37 @@
 {
+  "0.8.75": [
+    {
+      "id": "windows-haertung-loeschen-0875",
+      "titel": "Stabileres Löschen & Aufräumen unter Windows",
+      "kurz": "Retry bei Dateisperren in Kern, MCP, Sprache & App.",
+      "satz": "Beim Aufräumen von Rollback-Dateien, Bühnenbildern, Suchindex-Datenbanken, Brettern, Tafeln, Feedback-Bildanhängen, MCP-Daten, Sprachmodellen sowie Podcast-Audiodateien wiederholt die App kurzzeitig gesperrte Datei- und Ordnerzugriffe unter Windows zuverlässig.",
+      "ziel": "einstellungen/dateien",
+      "probier": "Unter Einstellungen › Dateien & Daten findest du die Verwaltung deiner Ordner und des Suchindex.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "tutor-neuer-chat-zeile1-0875",
+      "titel": "Behoben: „Neuer Chat“ bleibt in schmaler Tutor-Spalte in Zeile 1",
+      "satz": "In der schmalen rechten Tutor-Spalte orientiert sich die Kopfzeile jetzt an der Spaltenbreite selbst, sodass „Neuer Chat“ zuverlässig neben „Tutor“ in Zeile 1 bleibt.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "loesungsblatt-pdf-dunkelmodus-0875",
+      "titel": "Behoben: PDF-Aufgabenausschnitte im Dunkelmodus abgedunkelt",
+      "satz": "Im Lösungsblatt werden eingebettete PDF-Aufgabenausschnitte im Dunkelmodus jetzt augenschonend invertiert, sodass weiße Flächen nicht mehr blenden und Farbtöne erhalten bleiben.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "tutor-liveblick-800-0875",
+      "titel": "Behoben: Kein Abschneiden von Live-Blick und Status bei 800×720",
+      "satz": "Bei 800×720 mit aktivem Live-Blick bleiben Hinweis-Banner, Live-Blick-Kopf, Aktionsknöpfe und Status- oder Fehlertext in der rechten Tutor-Spalte vollständig erreichbar und lesbar.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.74": [
     {
       "id": "windows-haertung-dateipfade-0874",
