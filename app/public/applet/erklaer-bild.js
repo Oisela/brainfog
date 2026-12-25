@@ -609,7 +609,7 @@
     function bildSignatur() {
       var dpr = Math.min(window.devicePixelRatio || 1, 2);
       var d = document.documentElement.dataset;
-      return canvas.clientWidth + "x" + canvas.clientHeight + "@" + dpr + ":" + (d.theme || "") + ":" + (d.bewegung || "");
+      return canvas.clientWidth + "x" + canvas.clientHeight + "@" + dpr + ":" + (d.theme || "") + ":" + (d.bewegung || "") + ":" + api.tempo;
     }
 
     function male(dt) {

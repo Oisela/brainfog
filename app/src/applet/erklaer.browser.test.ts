@@ -108,6 +108,7 @@ describe.skipIf(!chromium)("Grundgerüst im Browser", () => {
   const maus = (frame: Frame): Promise<{ zahl: number; x: number; y: number; unter: string[] }> =>
     frame.evaluate(() => {
       const m = document.querySelectorAll(".erklaer-maus");
+      if (m.length === 0) return { zahl: 0, x: NaN, y: NaN, unter: [] };
       const r = m[0].getBoundingClientRect();
       const unter = new Set<string>();
       const gang = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
