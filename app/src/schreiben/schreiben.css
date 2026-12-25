@@ -17,6 +17,7 @@
   gap: var(--s4);
   align-content: start;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .schreiben-start h1,
 .schreiben-start h2 {
@@ -72,6 +73,7 @@
   border: 0;
   border-radius: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   container-type: inline-size;
 }
 .schreiben-kopf {
@@ -307,6 +309,7 @@
   flex: none;
   width: min(360px, 40%);
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: var(--s4);
   border-left: 1px solid var(--rule);
   background: var(--paper);

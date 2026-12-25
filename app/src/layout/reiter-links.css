@@ -66,6 +66,7 @@
   border-right: 1px solid var(--rule);
   font-family: var(--sans);
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .shell.fokus > .reiter-links {
   display: none;
