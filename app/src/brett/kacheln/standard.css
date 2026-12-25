@@ -498,6 +498,7 @@
   /* The question area scrolls, so the save/close buttons stay in reach in a low window. */
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .kachel-popup-inhalt > .kachel-abf-kurz {
@@ -525,6 +526,7 @@
   /* The list scrolls, so the buttons stay in reach in a low window. */
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .kachel-popup-zeile {
