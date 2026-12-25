@@ -368,6 +368,20 @@
   min-height: 224px;
 }
 
+/* On short viewports (800×720, 1280×720), scroll the side column instead of crushing .hans-liveblick-fach
+   into half-cut buttons while .eh-banner and multi-line .hans-status-text are open (AT0875-LIVEBLICK-FACH). */
+@media (max-height: 820px) {
+  .shell:has(> .hans-unten.hans-seite) > .hans-unten:not(.hans-spalte-zu):has(> .hans-liveblick-fach) {
+    justify-content: flex-start;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
+
+  .shell:has(> .hans-unten.hans-seite) > .hans-unten:not(.hans-spalte-zu):has(> .hans-liveblick-fach) > .hans-liveblick-fach {
+    flex-shrink: 0;
+  }
+}
+
 .liveblick-fenster {
   box-sizing: border-box;
   min-height: 100vh;

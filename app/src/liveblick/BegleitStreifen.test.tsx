@@ -483,4 +483,24 @@ describe("BegleitStreifen", () => {
       stil.remove();
     }
   });
+
+  it("scrolls the tutor side column instead of squishing Live-Blick on low viewports (AT0875-LIVEBLICK-FACH)", async () => {
+    const liveblickCss = readFileSync(resolve(import.meta.dirname, "./liveblick.css"), "utf8");
+    const mediaBlock = liveblickCss.match(/@media\s*\(max-height:\s*820px\)\s*\{([\s\S]*?)\n\}/);
+    expect(mediaBlock).not.toBeNull();
+    expect(mediaBlock![1]).toMatch(
+      /\.shell:has\(>\s*\.hans-unten\.hans-seite\)\s*>\s*\.hans-unten:not\(\.hans-spalte-zu\):has\(>\s*\.hans-liveblick-fach\)\s*\{[^}]*justify-content:\s*flex-start;[^}]*overflow-y:\s*auto;[^}]*scrollbar-gutter:\s*stable;/,
+    );
+    expect(mediaBlock![1]).toMatch(
+      /\.shell:has\(>\s*\.hans-unten\.hans-seite\)\s*>\s*\.hans-unten:not\(\.hans-spalte-zu\):has\(>\s*\.hans-liveblick-fach\)\s*>\s*\.hans-liveblick-fach\s*\{[^}]*flex-shrink:\s*0;/,
+    );
+
+    // Badge exposes full source name via title when narrow viewports truncate it with an ellipsis.
+    await act(async () => root.render(<BegleitStreifen {...props({ quelleTitel: "Brainfog-Schreibblatt" })} />));
+    const badge = el.querySelector<HTMLElement>(".liveblick-badge")!;
+    expect(badge.getAttribute("title")).toBe("Sieht: Brainfog-Schreibblatt");
+
+    await act(async () => root.render(<BegleitStreifen {...props({ quelleTitel: "Brainfog-Schreibblatt", pausiert: true })} />));
+    expect(el.querySelector<HTMLElement>(".liveblick-badge")!.getAttribute("title")).toBe("Quelle: Brainfog-Schreibblatt");
+  });
 });
