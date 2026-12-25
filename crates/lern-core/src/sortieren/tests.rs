@@ -68,6 +68,32 @@ fn plan_persistence_roundtrip_and_delete() {
 }
 
 #[test]
+fn plan_loeschen_removes_file_invalidates_cache_and_tolerates_missing() {
+    let (_g, _d, v, id) = aufbau();
+    let pfad = plan_pfad(&v);
+
+    // Missing plan file is tolerated.
+    assert!(!pfad.exists());
+    plan_loeschen(&v).unwrap();
+
+    let plan = Sortierplan {
+        lauf_id: Id::new(),
+        vault: id,
+        erstellt_am: "2026-12-25T00:00:00Z".into(),
+        eintraege: vec![],
+    };
+    plan_speichern(&v, &plan).unwrap();
+    assert!(pfad.is_file());
+    assert!(crate::datei_cache::lies_bytes_pfad(&pfad).is_ok());
+    assert!(crate::datei_cache::global_enthaelt(&pfad));
+
+    plan_loeschen(&v).unwrap();
+    assert!(!pfad.exists());
+    assert!(!crate::datei_cache::global_enthaelt(&pfad));
+    plan_loeschen(&v).unwrap();
+}
+
+#[test]
 fn missing_folder_switches_block_plan_and_apply() {
     let (_g, drive, v, id) = aufbau();
     let zug = GeplanterZug {
