@@ -19,7 +19,7 @@ use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::Serialize;
 use serde_yaml::Value as Yaml;
 
-use crate::atomic::write_atomic_new;
+use crate::atomic::{remove_file, write_atomic_new};
 use crate::bearbeiten::{aendere_text, mit_koerper, titel_yaml, Aenderung};
 use crate::error::{io, Error, Result};
 use crate::frontmatter::{self, Document};
@@ -515,15 +515,13 @@ pub fn bestaetigen(
         mit_marke(&path, &alt, FELD_UEBERNOMMEN, jetzt)?.as_bytes(),
     )?;
     let geschrieben = schreibe_frei(&vault.path(ZIEL), name, id, neu.as_bytes()).and_then(|ziel| {
-        std::fs::remove_file(&path)
-            .map_err(io(&path))
-            .inspect_err(|_| {
-                let _ = std::fs::remove_file(&ziel);
-            })
+        remove_file(&path).inspect_err(|_| {
+            let _ = remove_file(&ziel);
+        })
     });
     if let Err(e) = geschrieben {
         // Best effort: the proposal is still in place, the copy would only be a stray.
-        let _ = std::fs::remove_file(&original);
+        let _ = remove_file(&original);
         return Err(e);
     }
     Ok(Uebernommen {
@@ -555,11 +553,11 @@ pub fn zuruecknehmen(vault: &Vault, id: Id, stand: &str) -> Result<()> {
         id,
         vorher.as_bytes(),
     )?;
-    if let Err(e) = std::fs::remove_file(&path).map_err(io(&path)) {
-        let _ = std::fs::remove_file(&ziel);
+    if let Err(e) = remove_file(&path) {
+        let _ = remove_file(&ziel);
         return Err(e);
     }
-    std::fs::remove_file(&original).map_err(io(&original))
+    remove_file(&original)
 }
 
 /// Sets a proposal aside. It stays readable, with the time of the decision.
@@ -572,8 +570,8 @@ pub fn ablehnen(vault: &Vault, id: Id, stand: &str, jetzt: DateTime<FixedOffset>
         id,
         mit_marke(&path, &text, FELD_ABGELEHNT, jetzt)?.as_bytes(),
     )?;
-    if let Err(e) = std::fs::remove_file(&path).map_err(io(&path)) {
-        let _ = std::fs::remove_file(&ziel);
+    if let Err(e) = remove_file(&path) {
+        let _ = remove_file(&ziel);
         return Err(e);
     }
     Ok(())
@@ -591,8 +589,8 @@ pub fn zurueckholen(vault: &Vault, id: Id) -> Result<()> {
         id,
         ohne_marke(&path, &text, FELD_ABGELEHNT)?.as_bytes(),
     )?;
-    if let Err(e) = std::fs::remove_file(&path).map_err(io(&path)) {
-        let _ = std::fs::remove_file(&ziel);
+    if let Err(e) = remove_file(&path) {
+        let _ = remove_file(&ziel);
         return Err(e);
     }
     Ok(())
@@ -896,6 +894,41 @@ mod tests {
         assert_eq!(s.kaputt.len(), 2);
         assert!(s.vorschlaege.is_empty());
         assert_eq!(s.weitere, 2);
+    }
+
+    #[test]
+    fn every_move_drops_the_removed_file_from_the_cache() {
+        let w = welt();
+        let id = w.vorschlag("Hooke", "", "Text\n");
+        let name = format!("{id}-x.md");
+        let im_cache = |ordner: &str| {
+            let p = w.v.path(ordner).join(&name);
+            crate::datei_cache::lies_bytes_pfad(&p).unwrap();
+            assert!(crate::datei_cache::global_enthaelt(&p));
+            p
+        };
+        let weg = |p: &Path| {
+            assert!(!p.exists());
+            assert!(!crate::datei_cache::global_enthaelt(p), "{}", p.display());
+        };
+
+        let stand = w.eintrag(id).stand;
+        let p = im_cache(ORDNER);
+        ablehnen(&w.v, id, &stand, jetzt()).unwrap();
+        weg(&p);
+
+        let p = im_cache(ABLAGE);
+        zurueckholen(&w.v, id).unwrap();
+        weg(&p);
+
+        let p = im_cache(ORDNER);
+        let u = w.bestaetige(id, "Eigene Worte").unwrap();
+        weg(&p);
+
+        let (knoten, original) = (im_cache(ZIEL), im_cache(ABLAGE));
+        zuruecknehmen(&w.v, id, &u.stand).unwrap();
+        weg(&knoten);
+        weg(&original);
     }
 
     #[test]
