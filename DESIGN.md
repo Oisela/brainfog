@@ -58,7 +58,7 @@ Ein Verstoß im PR nennt die Nummer (z. B. „D4 verletzt“). Automatisch gepr�
 
 ### Breite und Überlauf
 - **D7** Keine feste `width`/`height` über `100 px` für Layout-Teile (`minmax()`, `min(100%, …)`, `max-width`, `auto-fill` nutzen). Fließtext bleibt bei `--zeile-max` (`68ch`).
-- **D8** Jede Scrollfläche hat `scrollbar-gutter: stable`. Nichts Bedienbares liegt in den rechten `--ecke-rechts` einer Scrollfläche.
+- **D8** Jede Scrollfläche hat `scrollbar-gutter: stable`; bewusste Ausnahmen mit `scrollbar-gutter: auto` (z. B. Rechtsklick-Menüs/Popovers oder äußere Seitenhüllen mit eigener innerer Scrollfläche) sind zulässig und kurz zu begründen. Nichts Bedienbares liegt in den rechten `--ecke-rechts` einer Scrollfläche.
 - **D9** Jedes Flex- oder Grid-Kind mit Text hat `min-width: 0`; lange Titel brechen um oder nutzen `text-overflow: ellipsis` mit vollem Titel im `aria-label` bzw. in `Hilfe`.
 - **D10** Jede Ansicht funktioniert bei `800 × 560 px`, `1280 × 800` und `1920 × 1080` ohne waagrechte Scrollleiste.
 - **D11** `position: fixed` nur für Feedback, Tutor, Diktat, Pause, Dialoge und dokumentierte Ausnahmen in `ui-pruefe.grenzen`.
