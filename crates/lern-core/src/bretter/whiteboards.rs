@@ -214,7 +214,7 @@ pub fn loeschen(vault: &Vault, id: &str) -> Result<()> {
             && d.pfad.ends_with(ENDUNG)
             && zeigt_auf(&pfad, &kopf.id)
         {
-            std::fs::remove_file(&pfad).map_err(io(&pfad))?;
+            crate::atomic::remove_file(&pfad)?;
         }
     }
     dateien::einlesen(vault, vid).map(|_| ())
@@ -1024,5 +1024,25 @@ mod tests {
         assert!(lock_pfad.is_file());
         assert!(!crate::datei_cache::global_enthaelt(&brett_md));
         assert!(liste(&v).unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleting_whiteboard_removes_pointer_file_and_invalidates_file_cache() {
+        let (_d, v) = vault();
+        let (drive, _vid) = drive(&v);
+        let t = um("2026-12-15T10:00:00+01:00");
+        let kopf = anlegen(&v, "T3", t).unwrap();
+        let datei = drive
+            .path()
+            .join("T3/Whiteboards/Whiteboard vom 15. 12. 2026.whiteboard");
+        assert!(datei.is_file());
+
+        let _ = crate::datei_cache::lies_bytes_pfad(&datei).unwrap();
+        assert!(crate::datei_cache::global_enthaelt(&datei));
+
+        loeschen(&v, &kopf.id).unwrap();
+
+        assert!(!datei.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&datei));
     }
 }
