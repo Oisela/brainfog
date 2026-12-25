@@ -2,6 +2,11 @@
    Left pane: the weeks of the plan from this one on, this week framed; in each week the subjects
    side by side, always in the same columns, with their single posten.
    Right fixed sidebar: single-month scrollable deadline calendar + Prüfungen below a hairline divider. */
+/* .home-aufbau reserviert seinen eigenen Gutter; den äußeren auf .hauptbereich abschalten (wie explorer/lernen/wiederholen).
+   Ohne ">" wegen <Buehne> zwischen .hauptbereich und .ansicht.heute. */
+.hauptbereich:has(.ansicht.heute) {
+  scrollbar-gutter: auto;
+}
 .home-aufbau {
   flex: 1;
   display: flex;
@@ -12,6 +17,7 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .home-gitter {
   flex: 1 0 auto;
@@ -510,6 +516,7 @@ button.home-kal-tag:hover {
 .ansicht.heute .home-aufbau {
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .ansicht.heute .home-gitter {
   min-height: 100%;

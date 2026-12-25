@@ -67,4 +67,55 @@ describe("Ebenen-Skala (--z-*) und Scrollflächen (UI-EBENEN)", () => {
   it("scrollbar-gutter: stable ist auf dem Hauptbereich definiert (D8)", () => {
     expect(layoutCss).toMatch(/\.hauptbereich\s*\{[^}]*scrollbar-gutter:\s*stable;/);
   });
+
+  it("scrollbar-gutter: stable ist auf den vertikalen Scrollflächen definiert (D8)", () => {
+    const ziele: Array<{ datei: string; selektoren: string[] }> = [
+      { datei: "../layout/reiter-links.css", selektoren: [".reiter-verlauf"] },
+      {
+        datei: "../schreiben/schreiben.css",
+        selektoren: [".schreiben-start", ".schreiben .notiz-bogen", ".schreiben-rand"],
+      },
+      { datei: "../tag/home.css", selektoren: [".home-aufbau", ".ansicht.heute .home-aufbau"] },
+      { datei: "../zettel/zettel.css", selektoren: [".zettel-tutor-koerper"] },
+      {
+        datei: "../gehirn/werkstatt/cortex-werkstatt.css",
+        selektoren: [".cw-c3d-inspector-fs", ".cw-hflow-pop-inhalt"],
+      },
+    ];
+
+    const fehlend: string[] = [];
+    for (const { datei, selektoren } of ziele) {
+      const css = lies(datei);
+      for (const selektor of selektoren) {
+        const escaped = selektor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const muster = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`);
+        const treffer = muster.exec(css);
+        if (!treffer) {
+          fehlend.push(`${datei}: Regel ${selektor} nicht gefunden`);
+        } else {
+          if (!/overflow-y:\s*auto;/.test(treffer[1])) {
+            fehlend.push(`${datei}: ${selektor} hat kein overflow-y: auto;`);
+          }
+          if (!/scrollbar-gutter:\s*stable;/.test(treffer[1])) {
+            fehlend.push(`${datei}: ${selektor} fehlt scrollbar-gutter: stable;`);
+          }
+        }
+      }
+    }
+
+    expect(fehlend).toEqual([]);
+
+    // Der Ziehgriff .reiter-griff liegt absolut am rechten Rand von .reiter-links:
+    // ein Gutter dort würde ihn vom Rand wegschieben.
+    const reiterCss = lies("../layout/reiter-links.css");
+    const reiterBlock = /(?:^|\n)\.reiter-links\s*\{([^}]*)\}/.exec(reiterCss);
+    expect(reiterBlock).not.toBeNull();
+    expect(reiterBlock![1]).not.toMatch(/overflow-y:\s*auto;/);
+    expect(reiterBlock![1]).not.toMatch(/scrollbar-gutter:\s*stable;/);
+
+    // .home-aufbau reserviert seinen eigenen Gutter; .hauptbereich darf keinen zweiten hinzufügen.
+    // Ohne ">" wegen <Buehne> zwischen .hauptbereich und .ansicht.heute (wie explorer/lernen/wiederholen).
+    const homeCss = lies("../tag/home.css");
+    expect(homeCss).toMatch(/\.hauptbereich:has\(\.ansicht\.heute\)\s*\{[^}]*scrollbar-gutter:\s*auto;/);
+  });
 });
