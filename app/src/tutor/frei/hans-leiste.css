@@ -1087,6 +1087,25 @@
   border: 0;
   border-top: 1px solid var(--rule);
   border-radius: 0;
+  container: hans-leiste / inline-size;
+}
+/* In narrow side panels (800×720), let status/error text wrap full-width above the action icons with a bounded scroll area (AT0874-LIVEBLICK-800). */
+@container hans-leiste (max-width: 360px) {
+  .shell:has(> .hans-unten.hans-seite) .hans-leiste .hans-status {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--s1) var(--s2);
+    padding: var(--s2) var(--s3) 0;
+  }
+  .shell:has(> .hans-unten.hans-seite) .hans-leiste .hans-status .hans-status-text {
+    flex: 1 0 100%;
+    white-space: normal;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    max-height: calc(4 * var(--lh-m) + 1em);
+  }
 }
 .shell:has(> .hans-unten.hans-seite) .hans-zahnrad {
   min-width: min(22rem, calc(100% - 2 * var(--s3)));
@@ -1214,6 +1233,10 @@
     flex-basis: 100%;
     margin-left: 0;
   }
+  .shell:has(> .hans-unten.hans-seite) .hans-karte > .eh-banner {
+    gap: var(--s1) var(--s2);
+    padding: var(--s2);
+  }
 }
 /* Border, drag handle and collapse sign mirroring apply at all widths (reiter-links.css keeps the column active below 760 px too). */
 .shell:has(> .hans-unten.hans-links) > .hans-unten {
@@ -1244,6 +1267,9 @@
 }
 .shell:has(> .hans-unten.hans-seite) .hans-karte.hans-start {
   overflow: auto;
+}
+.shell:has(> .hans-unten.hans-seite) .hans-karte > .eh-banner {
+  flex: none;
 }
 .shell:has(> .hans-unten.hans-seite) .hans-karte .hans-karte-inhalt {
   flex: 1 1 auto;
