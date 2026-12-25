@@ -920,7 +920,7 @@ where
         match ergebnis {
             Ok(()) => modell::einsetzen(ordner, datei).map_err(|e| e.to_string())?,
             Err(e) => {
-                let _ = std::fs::remove_file(&teil);
+                let _ = lern_core::atomic::remove_file(&teil);
                 if e == AbrufFehler::Abgebrochen || abbruch.load(Ordering::Relaxed) {
                     return Ok(LadeEnde::Abgebrochen);
                 }

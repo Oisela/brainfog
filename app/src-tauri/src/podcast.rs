@@ -476,7 +476,7 @@ pub fn loesche_folge_und_audio(basis: &Path, slug: &str) -> Result<(), String> {
     if let Ok(folge) = lade_folge(basis, slug) {
         if let Some(audio) = folge.audio_datei.as_deref() {
             if let Ok(apfad) = folge_audio_pfad(basis, audio) {
-                let _ = std::fs::remove_file(apfad);
+                let _ = lern_core::atomic::remove_file(&apfad);
             }
         }
     }
