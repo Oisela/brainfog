@@ -15,6 +15,7 @@ use super::block::{self, Quelle, Stelle};
 use super::plan::{self, Begonnen, Lauf, LektionPlan, LektionQuelle, Vorbereitung};
 use super::protokoll::{self, MAX_ANSATZ_HILFE, MAX_HILFE, THEMA_NEU};
 use crate::gefuehrt::inhalte::{anteil, woerter, MAX_KONTEXT_ZEICHEN, MIN_ANTEIL};
+use crate::learnharness::dateiname as name_von;
 use crate::loesungsblatt::kern::{self, Wie};
 use crate::loesungsblatt::Herkunft;
 use crate::log::Event;
@@ -440,11 +441,11 @@ pub fn blatt_aus_text(
     let roh = text
         .trim()
         .trim_matches(|c| matches!(c, '`' | '"' | '\'' | '„' | '“'));
-    let gesucht = dateien::gefaltet(roh);
+    let gesucht = plan::pfad_gefaltet(roh);
     if !gesucht.is_empty() {
         let exakt_pfad: Vec<_> = alle
             .iter()
-            .filter(|q| q.datei == roh || dateien::gefaltet(&q.pfad) == gesucht)
+            .filter(|q| q.datei == roh || plan::pfad_gefaltet(&q.pfad) == gesucht)
             .cloned()
             .collect();
         if !exakt_pfad.is_empty() {
@@ -460,7 +461,7 @@ pub fn blatt_aus_text(
         }
         let im_text: Vec<_> = alle
             .iter()
-            .filter(|q| q.pfad.contains('/') && gesucht.contains(&dateien::gefaltet(&q.pfad)))
+            .filter(|q| q.pfad.contains('/') && gesucht.contains(&plan::pfad_gefaltet(&q.pfad)))
             .cloned()
             .collect();
         if im_text.len() == 1 {
@@ -621,10 +622,6 @@ pub(crate) fn cortex_und_name(vault: &Vault, w: &UebungWunsch) -> Result<Option<
         .map_or(name.as_str(), |(n, _)| n)
         .to_string();
     Ok(Some((cortex, ohne)))
-}
-
-fn name_von(pfad: &str) -> String {
-    pfad.rsplit('/').next().unwrap_or(pfad).to_string()
 }
 
 /// Parses the tutor's exercise outline and rejects duplicate sub-task letters within a task or

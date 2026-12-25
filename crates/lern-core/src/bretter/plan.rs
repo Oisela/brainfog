@@ -14,6 +14,7 @@ use super::{abgelehnt, whiteboards, BrettKopf, MAX_TITEL};
 use crate::buehne::{self, Markierung};
 use crate::gefuehrt::inhalte::{anteil, woerter, MAX_KONTEXT_ZEICHEN, MIN_ANTEIL};
 use crate::gefuehrt::TutorPlanStand;
+use crate::learnharness::dateiname;
 use crate::{dateien, pdftext, Id, Result, Vault};
 
 /// How plain he speaks.
@@ -675,20 +676,28 @@ pub fn quellen_im_chat(
         .collect())
 }
 
+/// A path ready to compare: folded, with `/` even where it was typed the Windows way.
+pub(super) fn pfad_gefaltet(pfad: &str) -> String {
+    dateien::gefaltet(&pfad.replace('\\', "/"))
+}
+
 /// Matches one chosen path, file ID or exact file name against `kandidaten`.
 fn finde_quelle<'a>(kandidaten: &'a [LektionQuelle], wahl: &str) -> Option<&'a LektionQuelle> {
     let roh = wahl
         .trim()
         .trim_matches(|c| matches!(c, '`' | '"' | '\'' | '„' | '“'));
-    let gesucht = dateien::gefaltet(roh);
+    let gesucht = pfad_gefaltet(roh);
     if gesucht.is_empty() {
         return None;
     }
-    let name = |p: &str| dateien::gefaltet(p.rsplit('/').next().unwrap_or(p));
     kandidaten
         .iter()
-        .find(|q| q.datei == roh || dateien::gefaltet(&q.pfad) == gesucht)
-        .or_else(|| kandidaten.iter().find(|q| name(&q.pfad) == gesucht))
+        .find(|q| q.datei == roh || pfad_gefaltet(&q.pfad) == gesucht)
+        .or_else(|| {
+            kandidaten
+                .iter()
+                .find(|q| dateien::gefaltet(&dateiname(&q.pfad)) == gesucht)
+        })
 }
 
 /// He chose „mit diesen Quellen“ (`seite` `start`) or „anpassen“ (`quellen`) for a lesson asked
@@ -940,7 +949,7 @@ pub fn vorbereiten(
             let Some((pfad, ort)) = datei_von(vault, id)? else {
                 break 'quelle format!("{id}: nicht auf diesem Gerät");
             };
-            let name = pfad.rsplit('/').next().unwrap_or(&pfad).to_string();
+            let name = dateiname(&pfad);
             if !darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone())) {
                 break 'quelle format!("{name}: für den Tutor gesperrt");
             }
@@ -1221,8 +1230,8 @@ fn thema_aus_quellen(vault: &Vault, w: &LektionWunsch) -> Result<String> {
         let Some((pfad, _)) = datei_von(vault, id)? else {
             continue;
         };
-        let name = pfad.rsplit('/').next().unwrap_or(&pfad);
-        let name = name.rsplit_once('.').map_or(name, |(n, _)| n);
+        let name = dateiname(&pfad);
+        let name = name.rsplit_once('.').map_or(name.as_str(), |(n, _)| n);
         let bereiche = bereiche_von(w, id);
         let mut t = name.to_string();
         if !bereiche.is_empty() {
@@ -2836,7 +2845,7 @@ fn mit_skriptum(
         // Never back, never beyond (Z2b-K, test point 4: the tutor opened pages 38, then 4): where
         // no read page fits, the script stays where an earlier dot left it.
         if let Some((pfad, seite)) = zuletzt_gezeigt(vault, brett, &l.plan)? {
-            let name = pfad.rsplit('/').next().unwrap_or(&pfad);
+            let name = dateiname(&pfad);
             *auftrag = auftrag.replace(&zeige_pdf(&pfad), "");
             auftrag.push_str(&format!(
                 "\nRechts bleibt {name} auf Seite {seite}; dafür kein `zeige_pdf`."
@@ -2848,7 +2857,7 @@ fn mit_skriptum(
         return Ok(Some(q));
     }
     if let Some(gerahmt) = zeige_gerahmt(vault, &pfad, q.seite, zeile) {
-        let name = pfad.rsplit('/').next().unwrap_or(&pfad);
+        let name = dateiname(&pfad);
         let rahmen = if gerahmt {
             ", die Stelle eingerahmt"
         } else {
@@ -3671,10 +3680,7 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
             continue;
         };
         let pfad = datei_von(vault, id)?.map(|(p, _)| p);
-        let name = pfad
-            .as_deref()
-            .map_or(id, |p| p.rsplit('/').next().unwrap_or(p))
-            .to_string();
+        let name = pfad.as_deref().map_or_else(|| id.to_string(), dateiname);
         let zeigen = pfad
             .filter(|p| p.to_lowercase().ends_with(".pdf"))
             .map_or(String::new(), |p| zeige_pdf(&p));
