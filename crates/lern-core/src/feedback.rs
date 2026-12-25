@@ -420,7 +420,7 @@ fn speichere_als(vault: &Vault, fb: &Feedback, id: Id) -> Result<PathBuf> {
         if let Err(e) = sichere_ignore(vault) {
             // Fail closed: remove newly written images so no unignored >400 KB / >10 MB file stays.
             for bild in bilder.drain(..) {
-                let _ = std::fs::remove_file(bild);
+                let _ = crate::atomic::remove_file(&bild);
             }
             doc.meta.remove("screenshot");
             doc.meta.remove("screenshot_roh");
@@ -455,7 +455,7 @@ fn speichere_als(vault: &Vault, fb: &Feedback, id: Id) -> Result<PathBuf> {
     if let Err(e) = frontmatter::write(&path, &doc) {
         // No orphaned images without the file that explains them.
         for bild in bilder {
-            let _ = std::fs::remove_file(bild);
+            let _ = crate::atomic::remove_file(&bild);
         }
         return Err(e);
     }
