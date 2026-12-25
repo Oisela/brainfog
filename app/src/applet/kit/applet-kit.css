@@ -147,6 +147,7 @@ body {
   gap: var(--s3);
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: var(--s3) var(--s4) var(--s4);
   border-right: 1px solid var(--rule);
   scrollbar-width: thin;
@@ -374,6 +375,7 @@ body {
 .kit-text {
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: var(--s5) var(--s6) var(--s8);
   scrollbar-width: thin;
 }
@@ -553,6 +555,7 @@ body {
     display: flex;
     flex-direction: column;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     scrollbar-width: thin;
   }
   .kit-buehne {

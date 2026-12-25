@@ -50,6 +50,7 @@
   height: min(22rem, 60vh);
   padding: var(--s1);
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .flaechen-datei p {
   margin: 0;
@@ -62,6 +63,7 @@
 .flaechen-suche [role="listbox"] {
   max-height: 18rem;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 /* A group (0.8.9, A6): a frame under the tiles that lets clicks through to the plane; only its title
