@@ -634,6 +634,7 @@ fn aufraeumen_ausser(
         }
     }
     let mut weg = Vec::new();
+    let mut denied = 0u32;
     for (i, (e, _)) in eintraege.iter().enumerate() {
         let alter = (heute - e.datum).num_days();
         let pfad = PathBuf::from(&e.pfad);
@@ -641,20 +642,43 @@ fn aufraeumen_ausser(
             || neueste_der_woche.values().any(|&j| j == i)
             || i + IMMER_BEHALTEN >= eintraege.len()
             || (behalte.is_some() && pfad.file_name() == behalte);
-        if !bleibt && loesche(&pfad)? {
+        if !bleibt && loesche(&pfad, &mut denied, || std::fs::remove_file(&pfad))? {
             weg.push(pfad);
         }
     }
     Ok(weg)
 }
 
-/// Removes one old bundle; `false` if it was already gone (another run, e.g. the daily
-/// backup in the background and "Backup jetzt", cleaned up at the same time).
-fn loesche(pfad: &Path) -> Result<bool> {
-    match std::fs::remove_file(pfad) {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(io(pfad)(e)),
+/// Removes one old bundle with `remove`; `false` if it was already gone (another run, e.g. the
+/// daily backup in the background and "Backup jetzt", cleaned up at the same time).
+///
+/// Tries again while a virus scanner or sync tool briefly holds the file. The caller shares
+/// `denied` across the whole cleanup: it runs under the sync lock, so many locked files must
+/// not add up their waits. What is still locked then goes on the next run.
+fn loesche(
+    pfad: &Path,
+    denied: &mut u32,
+    mut remove: impl FnMut() -> std::io::Result<()>,
+) -> Result<bool> {
+    use std::io::ErrorKind;
+    loop {
+        let e = match remove() {
+            Ok(()) => return Ok(true),
+            Err(e) => e,
+        };
+        // Windows reports a file held open as "sharing violation" (os error 32), which std
+        // leaves uncategorized; see `atomic`.
+        let kind = if cfg!(windows) && e.raw_os_error() == Some(32) {
+            ErrorKind::PermissionDenied
+        } else {
+            e.kind()
+        };
+        if kind == ErrorKind::NotFound {
+            return Ok(false);
+        }
+        if !retry_rename(kind, denied) {
+            return Err(io(pfad)(e));
+        }
     }
 }
 
@@ -1377,8 +1401,76 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let weg = tmp.path().join("lern-2020-01-01.bundle");
         fs::write(&weg, "x").unwrap();
-        assert!(loesche(&weg).unwrap());
-        assert!(!loesche(&weg).unwrap(), "second removal finds nothing");
+        let mut denied = 0;
+        let mut entferne = || loesche(&weg, &mut denied, || fs::remove_file(&weg)).unwrap();
+        assert!(entferne());
+        assert!(!entferne(), "second removal finds nothing");
+        assert_eq!(denied, 0, "a missing file is not worth waiting for");
+    }
+
+    #[test]
+    fn a_briefly_locked_bundle_is_deleted_after_a_retry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let weg = tmp.path().join("lern-2020-01-01.bundle");
+        fs::write(&weg, "x").unwrap();
+        let mut calls = 0;
+        let r = loesche(&weg, &mut 0, || {
+            calls += 1;
+            if calls < 3 {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            } else {
+                fs::remove_file(&weg)
+            }
+        });
+        assert!(r.unwrap());
+        assert_eq!(calls, 3);
+        assert!(!weg.exists());
+    }
+
+    #[test]
+    fn locked_bundles_share_one_waiting_budget() {
+        let weg = Path::new("lern-2020-01-01.bundle");
+        let mut denied = 0;
+        let mut versuche = || {
+            let mut calls = 0;
+            let r = loesche(weg, &mut denied, || {
+                calls += 1;
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            });
+            assert!(matches!(r, Err(Error::Io { .. })), "{r:?}");
+            calls
+        };
+        assert!(versuche() > 1);
+        assert_eq!(versuche(), 1, "the budget is used up, no more waiting");
+    }
+
+    /// A scanner or sync tool holding an old bundle open blocks its deletion on Windows
+    /// (os error 32) until it is closed; the cleanup waits that out.
+    #[cfg(windows)]
+    #[test]
+    fn cleanup_waits_for_a_briefly_locked_bundle() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        for tage in 0..8 {
+            let d = tag("2025-01-01") + chrono::Duration::days(tage);
+            fs::write(tmp.path().join(format!("lern-{d}.bundle")), "x").unwrap();
+        }
+        fs::write(tmp.path().join("lern-2026-10-28.bundle"), "x").unwrap();
+        let alt = tmp.path().join("lern-2025-01-01.bundle");
+        let gesperrt = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&alt)
+            .unwrap();
+        assert_eq!(fs::remove_file(&alt).unwrap_err().raw_os_error(), Some(32));
+        let frei = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            drop(gesperrt);
+        });
+        let weg = aufraeumen(tmp.path(), tag("2026-10-29")).unwrap();
+        frei.join().unwrap();
+        assert_eq!(weg.len(), 2, "{weg:?}");
+        assert!(!alt.exists());
     }
 
     #[test]
