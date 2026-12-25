@@ -577,10 +577,10 @@ pub fn datei_vaults(gedaechtnis: &Vault, ort: &Path) -> Result<()> {
     let eingerichtet = dateien::einrichten(&v2, &zwei.join("vault-a"))?;
     dateien::einlesen(&v2, eingerichtet.id)?;
     let lokal = v2.path(crate::vault::LOCAL_DIR);
-    std::fs::remove_dir_all(&lokal).map_err(io(&lokal))?;
+    crate::atomic::remove_dir_all(&lokal)?;
     v2.set_device(GERAET_2)?;
     let fehlt = zwei.join("vault-a").join(LANGES_PDF);
-    std::fs::remove_file(&fehlt).map_err(io(&fehlt))?;
+    crate::atomic::remove_file(&fehlt)?;
     v06::datei_vaults(gedaechtnis, ort)?;
     v07::datei_vaults(gedaechtnis, ort)
 }
