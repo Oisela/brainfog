@@ -267,3 +267,41 @@ fn the_file_of_a_lecture_counts_as_its_sound_and_is_never_deleted() {
     std::fs::remove_file(&datei_pfad).unwrap();
     assert!(!ton_da(f.ton.path(), f.vo.id));
 }
+
+#[test]
+fn deleting_a_lecture_or_its_sound_invalidates_the_file_cache() {
+    let f = fix();
+    let ton_pfad = ton::fertig_pfad(f.ton.path(), f.vo.id);
+    std::fs::write(&ton_pfad, b"fLaC").unwrap();
+    assert_eq!(
+        crate::datei_cache::lies_bytes_pfad(&ton_pfad).unwrap(),
+        b"fLaC"
+    );
+    assert!(crate::datei_cache::global_enthaelt(&ton_pfad));
+
+    assert!(ton_loeschen(f.ton.path(), f.vo.id).unwrap());
+    assert!(!crate::datei_cache::global_enthaelt(&ton_pfad));
+    // Calling again tolerates NotFound cleanly.
+    assert!(!ton_loeschen(f.ton.path(), f.vo.id).unwrap());
+
+    let fach = uebersicht::fach_verzeichnis(&f.v, &f.vo.fach)
+        .unwrap()
+        .unwrap();
+    let md_pfad = fach.join(ORDNER).join(format!("{}.md", f.vo.id));
+    let _ = crate::datei_cache::lies_bytes_pfad(&md_pfad).unwrap();
+    assert!(crate::datei_cache::global_enthaelt(&md_pfad));
+
+    loeschen(&f.v, f.ton.path(), f.vo.id).unwrap();
+    assert!(!md_pfad.exists());
+    assert!(!crate::datei_cache::global_enthaelt(&md_pfad));
+}
+
+#[test]
+fn ton_loeschen_propagates_errors_other_than_not_found() {
+    let f = fix();
+    let ton_pfad = ton::fertig_pfad(f.ton.path(), f.vo.id);
+    // A directory at the audio path cannot be removed with remove_file (not NotFound).
+    std::fs::create_dir(&ton_pfad).unwrap();
+    let err = ton_loeschen(f.ton.path(), f.vo.id).unwrap_err();
+    assert!(matches!(err, crate::Error::Io { .. }), "{err}");
+}

@@ -48,10 +48,18 @@ fn mit_wiederholung<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Re
 
 /// `std::fs::rename` that tries again for a moment when Windows says "access denied"
 /// because a virus scanner or sync tool briefly holds the file.
-pub(crate) fn rename(from: &Path, to: &Path) -> Result<()> {
+pub fn rename(from: &Path, to: &Path) -> Result<()> {
     let r = mit_wiederholung(|| std::fs::rename(from, to)).map_err(io(from));
     crate::datei_cache::ungueltig(from);
     crate::datei_cache::ungueltig(to);
+    r
+}
+
+/// `std::fs::remove_file` that tries again for a moment when Windows says "access denied"
+/// or "sharing violation" because a scanner, indexer or audio player briefly holds the file.
+pub fn remove_file(path: &Path) -> Result<()> {
+    let r = mit_wiederholung(|| std::fs::remove_file(path)).map_err(io(path));
+    crate::datei_cache::ungueltig(path);
     r
 }
 
@@ -189,6 +197,17 @@ mod tests {
         assert!(matches!(rename(&alt, &neu), Err(Error::Io { .. })));
     }
 
+    #[test]
+    fn rename_moves_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let (alt, neu) = (dir.path().join(".neu-a"), dir.path().join("a"));
+        std::fs::create_dir(&alt).unwrap();
+        std::fs::write(alt.join("applet.js"), b"ok").unwrap();
+        rename(&alt, &neu).unwrap();
+        assert!(!alt.exists());
+        assert_eq!(std::fs::read(neu.join("applet.js")).unwrap(), b"ok");
+    }
+
     /// A file held open without sharing (like a scanner does) blocks the rename on Windows
     /// until it is closed; the retries wait that out.
     #[cfg(windows)]
@@ -216,6 +235,56 @@ mod tests {
         rename(&alt, &neu).unwrap();
         frei.join().unwrap();
         assert_eq!(std::fs::read(&neu).unwrap(), b"x");
+    }
+
+    #[test]
+    fn remove_file_deletes_invalidates_cache_and_reports_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.md");
+        std::fs::write(&p, b"inhalt").unwrap();
+        assert_eq!(crate::datei_cache::lies_bytes_pfad(&p).unwrap(), b"inhalt");
+        assert!(crate::datei_cache::global_enthaelt(&p));
+
+        remove_file(&p).unwrap();
+        assert!(!p.exists());
+        assert!(!crate::datei_cache::global_enthaelt(&p));
+
+        let err = remove_file(&p).unwrap_err();
+        match err {
+            Error::Io { source, .. } => {
+                assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    /// A file held open without sharing (scanner, indexer, audio player) blocks deletion on
+    /// Windows until it is closed; the retries wait that out.
+    #[cfg(windows)]
+    #[test]
+    fn remove_file_waits_for_a_briefly_locked_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("ton.flac");
+        std::fs::write(&p, b"fLaC").unwrap();
+        let gesperrt = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&p)
+            .unwrap();
+        let err = std::fs::remove_file(&p).unwrap_err();
+        assert_eq!(
+            wiederhol_art(&err),
+            std::io::ErrorKind::PermissionDenied,
+            "{err}"
+        );
+        let frei = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            drop(gesperrt);
+        });
+        remove_file(&p).unwrap();
+        frei.join().unwrap();
+        assert!(!p.exists());
     }
 
     #[test]

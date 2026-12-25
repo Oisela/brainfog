@@ -793,3 +793,59 @@ fn art_ki_probe_runs_full_exam_and_ki_probe_validation() {
     let v = json(&err);
     assert!(v["befunde"].to_string().contains("art: ki_probe"), "{v}");
 }
+
+#[test]
+fn lektion_meldungen_accepts_windows_backslash_path_for_filename_check() {
+    let (d, w) = beispiel();
+    let text = fs::read_to_string(d.path().join(format!(
+        "{FACH_ORDNER}/lektionen/{LEKTION}-federpendel-beispiel.md"
+    )))
+    .unwrap();
+
+    let ok = w.lektion_meldungen(
+        &text,
+        &format!("eingang\\lektionen\\{LEKTION}-federpendel-beispiel.md"),
+        None,
+        Modus::Bestand,
+    );
+    assert!(
+        !ok.iter().any(|m| m.regel == regeln::DATEINAME.0),
+        "unexpected filename error for backslash path: {ok:?}"
+    );
+
+    let falsch = w.lektion_meldungen(&text, "eingang\\lektionen\\falsch.md", None, Modus::Bestand);
+    assert!(
+        falsch.iter().any(|m| m.regel == regeln::DATEINAME.0),
+        "expected filename error for mismatched backslash path: {falsch:?}"
+    );
+}
+
+#[test]
+fn pruefungen_path_check_detects_windows_backslash_paths() {
+    assert!(in_pruefungen(&format!(
+        "{FACH_ORDNER}\\pruefungen\\kaputt.md"
+    )));
+    assert!(in_pruefungen("pruefungen\\kaputt.md"));
+    assert!(in_pruefungen(&format!(
+        "{FACH_ORDNER}/pruefungen/kaputt.md"
+    )));
+    assert!(!in_pruefungen(&format!(
+        "{FACH_ORDNER}\\lektionen\\kaputt.md"
+    )));
+
+    let (d, w) = beispiel();
+    schreibe(
+        d.path(),
+        &format!("{FACH_ORDNER}/pruefungen/kaputt.md"),
+        "kein frontmatter\n",
+    );
+    let err = w
+        .lektion_pruefen(
+            None,
+            Some(&format!("{FACH_ORDNER}\\pruefungen\\kaputt.md")),
+            None,
+            None,
+        )
+        .unwrap_err();
+    assert!(err.contains("liegt bei den Prüfungen"), "{err}");
+}

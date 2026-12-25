@@ -84,7 +84,11 @@ pub fn ablegen(vault: &Vault, tafel: &Tafel, cortex: &str) -> Result<Abgelegt> {
             "In {ordner} darf der Tutor nicht ablegen (Einstellungen › Dateien: „Tutor darf hier ablegen“)."
         )));
     }
-    let name = tafel.ordner.rsplit('/').next().unwrap_or(&tafel.ordner);
+    let name = tafel
+        .ordner
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&tafel.ordner);
     let pfad = format!("{ordner}/{name}");
     let quelle = vault.root().join(&tafel.ordner);
     let io = |p: &std::path::Path| {
@@ -236,5 +240,50 @@ mod tests {
         assert_eq!(md.cortex.as_deref(), Some("T3"));
         // A second time changes nothing and names the same file.
         assert_eq!(ablegen(&v, &tafel, "T3").unwrap(), a);
+    }
+
+    #[test]
+    fn ablegen_handles_windows_backslash_tafel_ordner() {
+        let (_d, v) = vault();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let neu = tafeln::neu(
+            &v,
+            "Fadenpendel",
+            Quelle::Html("<canvas></canvas><script>let t = 0;</script>"),
+            None,
+            &[],
+            jetzt,
+        )
+        .unwrap();
+        let tafel = tafeln::schreiben(&v, &neu).unwrap();
+        let name = tafel.ordner.rsplit('/').next().unwrap();
+
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("T3")).unwrap();
+        let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+        dateien::schalter_setzen(&v, vid, "T3", Schalter::Cortex, true).unwrap();
+        dateien::schalter_setzen(&v, vid, "T3", Schalter::Ablegen, true).unwrap();
+
+        let mut win_tafel = tafel.clone();
+        win_tafel.ordner = tafel.ordner.replace('/', "\\");
+        let win_quelle = v.root().join(&win_tafel.ordner);
+        if !win_quelle.exists() {
+            // On Unix `\` is a literal filename character; stage the source folder so `ablegen`
+            // can read from it and exercise the `tafel.ordner` basename extraction.
+            std::fs::create_dir_all(&win_quelle).unwrap();
+            for datei in ["tafel.md", "tafel.js"] {
+                std::fs::copy(
+                    v.root().join(&tafel.ordner).join(datei),
+                    win_quelle.join(datei),
+                )
+                .unwrap();
+            }
+        }
+
+        let a = ablegen(&v, &win_tafel, "T3").unwrap();
+        assert_eq!(a.pfad, format!("T3/Applets/{name}"));
+        for datei in ["tafel.md", "tafel.js"] {
+            assert!(drive.path().join(&a.pfad).join(datei).is_file());
+        }
     }
 }

@@ -399,7 +399,7 @@ impl Werkzeuge {
         let z = |k: &str| kopf_zeile(text, k);
         if datei != OHNE_DATEI {
             if let Some(id) = doc.id() {
-                let name = datei.rsplit('/').next().unwrap_or(datei);
+                let name = datei.rsplit(['/', '\\']).next().unwrap_or(datei);
                 if !name.starts_with(&format!("{id}-")) {
                     m.push(Meldung::fehler(
                         datei,
@@ -967,7 +967,7 @@ impl Werkzeuge {
             }
             // Without a readable `typ` the check itself reports the broken frontmatter, but a
             // file in an exam folder is never handed to the lesson check.
-            None if typ != Typ::Pruefung && rel.split('/').any(|teil| teil == "pruefungen") => {
+            None if typ != Typ::Pruefung && in_pruefungen(&rel) => {
                 return Err(format!("Fehler: {rel} liegt bei den Prüfungen."));
             }
             _ => {}
@@ -1123,6 +1123,10 @@ fn abs_unter_root(vault: &lern_core::Vault, abs: &Path) -> PathBuf {
         },
         Err(_) => abs.to_path_buf(),
     }
+}
+
+fn in_pruefungen(rel: &str) -> bool {
+    rel.split(['/', '\\']).any(|teil| teil == "pruefungen")
 }
 
 /// `<vault>/<teile…>` if every level exists as a real folder (no symlink) directly inside
