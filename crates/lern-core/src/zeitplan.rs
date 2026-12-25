@@ -413,7 +413,7 @@ mod tests {
         assert_eq!((ziele.len(), hinweis), (1, None));
         // A file where the log folder belongs: reading fails with an error other than "missing".
         let pfad = v.path("sitzungen");
-        let _ = std::fs::remove_dir_all(&pfad);
+        let _ = crate::atomic::remove_dir_all(&pfad);
         std::fs::write(&pfad, "x").unwrap();
         let (ziele, hinweis) = alle_ziele_mit_hinweis(&v, tag("2026-11-01"), None).unwrap();
         assert_eq!(ziele.len(), 1);
