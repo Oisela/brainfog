@@ -423,3 +423,31 @@ fn page_bounds_and_multibyte_utf8_truncation_do_not_panic() {
     assert!(!scan.abgeschnitten);
     assert_eq!(scan.weiter_ab_seite, None);
 }
+
+#[test]
+fn aufraeumen_removes_cached_text_and_invalidates_file_cache() {
+    let (_d, v, uni) = vault_mit_uni();
+    ablegen(&v, "Optik/Skript.pdf", &[seite(1, "Fresnel")]).unwrap();
+    ablegen(
+        &v,
+        "Altklausuren/SoSe.pdf",
+        &[seite(1, "Aufgabe 1: Gitter")],
+    )
+    .unwrap();
+
+    let skript_cache = datei(&v, "Optik/Skript.pdf");
+    let klausur_cache = datei(&v, "Altklausuren/SoSe.pdf");
+    let _ = crate::datei_cache::lies_bytes_pfad(&skript_cache).unwrap();
+    let _ = crate::datei_cache::lies_bytes_pfad(&klausur_cache).unwrap();
+    assert!(crate::datei_cache::global_enthaelt(&skript_cache));
+    assert!(crate::datei_cache::global_enthaelt(&klausur_cache));
+
+    std::fs::remove_file(uni.join("Optik/Skript.pdf")).unwrap();
+    zurueckhalten(&v, "sose.pdf");
+    assert!(offen(&v).unwrap().is_empty());
+
+    assert!(!skript_cache.exists());
+    assert!(!klausur_cache.exists());
+    assert!(!crate::datei_cache::global_enthaelt(&skript_cache));
+    assert!(!crate::datei_cache::global_enthaelt(&klausur_cache));
+}

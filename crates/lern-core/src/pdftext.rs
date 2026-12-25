@@ -152,7 +152,11 @@ fn aufraeumen(
         if steuerung::pdf_verdeckt(verdeckt, &k.quelle)
             || (alle_da && !da.contains(k.quelle.as_str()))
         {
-            std::fs::remove_file(e.path()).map_err(crate::error::io(e.path()))?;
+            match crate::atomic::remove_file(&e.path()) {
+                Ok(()) => {}
+                Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err),
+            }
         }
     }
     Ok(())
