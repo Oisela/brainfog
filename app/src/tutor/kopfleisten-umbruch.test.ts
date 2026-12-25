@@ -190,4 +190,43 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
     expect(Number(neu.order)).toBeLessThan(Number(hilfen.order));
     expect(hilfen.flexBasis).toBe("100%");
   });
+
+  it("keeps title, + Neuer Chat and Schließen on one line in .im-gespraech .tutor-start-kopf (#2916)", () => {
+    const css = `${lies("../design/tokens.css")}\n${lies("../design/base.css")}\n${lies("../layout/layout.css")}\n${lies("./tutor.css")}`;
+    const win = new Window({ innerWidth: 400, innerHeight: 720 });
+    const s = win.document.createElement("style");
+    s.textContent = css;
+    win.document.head.appendChild(s);
+    win.document.body.innerHTML =
+      `<section class="ansicht gefuehrt tutor-start im-gespraech">` +
+      `<div class="tutor-start-kopf">` +
+      `<h1 id="gefuehrt-titel">Tutor</h1>` +
+      `<div class="tutor-start-knoepfe">` +
+      `<button type="button">+ Neuer Chat</button>` +
+      `<button type="button">Schließen</button>` +
+      `</div></div></section>`;
+    const kopf = win.getComputedStyle(win.document.querySelector(".tutor-start-kopf")!);
+    const titel = win.getComputedStyle(win.document.querySelector("#gefuehrt-titel")!);
+    const knoepfe = win.getComputedStyle(win.document.querySelector(".tutor-start-knoepfe")!);
+    const buttons = [...win.document.querySelectorAll(".tutor-start-knoepfe button")].map((b) => win.getComputedStyle(b));
+
+    expect(kopf.flexWrap).toBe("nowrap");
+    expect(kopf.justifyContent).toBe("space-between");
+    expect(kopf.gap).toBe("8px");
+    expect(parseFloat(titel.minWidth)).toBe(0);
+    expect(titel.whiteSpace).toBe("nowrap");
+    expect(titel.overflow).toBe("hidden");
+    expect(titel.textOverflow).toBe("ellipsis");
+    expect(knoepfe.flexWrap).toBe("nowrap");
+    expect(knoepfe.flexShrink).toBe("0");
+    expect(knoepfe.gap).toBe("4px");
+    expect(buttons).toHaveLength(2);
+    for (const b of buttons) {
+      expect(b.whiteSpace).toBe("nowrap");
+      expect(b.flexShrink).toBe("0");
+      expect(b.paddingLeft).toBe("8px");
+      expect(b.paddingRight).toBe("8px");
+      expect(parseFloat(b.minHeight)).toBeGreaterThanOrEqual(32);
+    }
+  });
 });
