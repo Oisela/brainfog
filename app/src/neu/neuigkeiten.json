@@ -1,4 +1,30 @@
 {
+  "0.8.76": [
+    {
+      "id": "windows-haertung-ordner-marker-0876",
+      "titel": "Stabileres Aufräumen von Markern & leeren Ordnern",
+      "kurz": "Retry bei Dateisperren für Marker & leere Ordner.",
+      "satz": "Beim Beenden entfernt die App den Absturz-Marker mit Wiederholung bei kurzzeitigen Windows-Dateisperren, und auch leere Ordner beim Sortieren, Datei-Undo und MCP-Schreiben werden zuverlässig aufgeräumt.",
+      "ziel": "einstellungen/dateien",
+      "probier": "Unter Einstellungen › Dateien & Daten findest du die Verwaltung deiner Ordner und des Suchindex.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "tutor-liveblick-720-0876",
+      "titel": "Behoben: Live-Blick bleibt bei 720 px Höhe vollständig bedienbar",
+      "satz": "Bei 800×720 und 1280×720 scrollt die rechte Tutor-Spalte sauber, sodass das Live-Blick-Fach nicht mehr gequetscht wird, alle Aktionsknöpfe erreichbar bleiben und gekürzte Quellennamen per Tooltip lesbar sind.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "tutor-status-volle-breite-0876",
+      "titel": "Behoben: Statuszeile im rechten Tutor-Panel nutzt volle Breite",
+      "satz": "Bei 1280×720 und 1920×1080 bricht der Status- oder Fehlertext im rechten Tutor-Panel jetzt über die volle Zeilenbreite oberhalb der Aktionsknöpfe um und reserviert stabilen Platz für den Scrollbalken.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.75": [
     {
       "id": "windows-haertung-loeschen-0875",
