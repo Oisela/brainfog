@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Loesungsblatt } from "./Loesungsblatt";
 
@@ -169,5 +171,134 @@ describe("loesungsblatt-pdf (#1960)", () => {
 
     await expect(seitenAlsJpeg(erstelleMehrseitenBlatt())).rejects.toThrow(/Canvas-Kontext/i);
     expect(document.querySelector(".lb-druck")).toBeNull();
+  });
+
+  it("forces light tokens on .lb-druck in active dark mode (#2957)", async () => {
+    const tokensCss = readFileSync(resolve(__dirname, "../../design/tokens.css"), "utf8");
+    const stilEl = document.createElement("style");
+    stilEl.textContent = tokensCss;
+    document.head.appendChild(stilEl);
+
+    const vorherTheme = document.documentElement.dataset.theme;
+    const vorherGrund = document.documentElement.dataset.grundDunkel;
+    document.documentElement.dataset.theme = "dunkel";
+    document.documentElement.dataset.grundDunkel = "schwarz";
+
+    // Simulate a 2-page export so both the root `.lb-druck` and cloned page boxes are checked.
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get() {
+        return this.classList?.contains("lb-druck") ? A4_HOEHE * 2 : 180;
+      },
+    });
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.classList?.contains("lb-druck")) {
+        return { top: 0, bottom: A4_HOEHE * 2, left: 0, right: A4_BREITE, width: A4_BREITE, height: A4_HOEHE * 2, x: 0, y: 0, toJSON: () => ({}) };
+      }
+      const root = this.closest(".lb-druck");
+      const bloecke = root ? [...root.querySelectorAll(".lb-titel, .lb-ueberschrift, .lb-zeile")] : [];
+      const idx = bloecke.indexOf(this);
+      const top = idx >= 0 ? idx * 140 : 0;
+      return { top, bottom: top + 130, left: 0, right: A4_BREITE, width: A4_BREITE, height: 130, x: 0, y: top, toJSON: () => ({}) };
+    };
+
+    const geseheneThemes: (string | undefined)[] = [];
+    const geseheneTokens: Record<string, string>[] = [];
+    toCanvasMock.mockImplementation(async (node: HTMLElement, opts?: { width?: number; height?: number; pixelRatio?: number }) => {
+      geseheneThemes.push(node.dataset.theme);
+      const cs = getComputedStyle(node);
+      geseheneTokens.push({
+        ink: cs.getPropertyValue("--ink").trim(),
+        muted: cs.getPropertyValue("--muted").trim(),
+        sheet: cs.getPropertyValue("--sheet").trim(),
+        accent: cs.getPropertyValue("--accent").trim(),
+        bad: cs.getPropertyValue("--bad").trim(),
+        rule: cs.getPropertyValue("--rule").trim(),
+        x1: cs.getPropertyValue("--x1").trim(),
+        x3: cs.getPropertyValue("--x3").trim(),
+      });
+      const c = document.createElement("canvas");
+      const ratio = opts?.pixelRatio ?? 2;
+      c.width = (opts?.width ?? A4_BREITE) * ratio;
+      c.height = (opts?.height ?? A4_HOEHE) * ratio;
+      return c;
+    });
+
+    try {
+      const seiten = await seitenAlsJpeg(erstelleMehrseitenBlatt(), "ausfuehrlich");
+      expect(seiten.length).toBeGreaterThanOrEqual(2);
+      expect(geseheneThemes.every((t) => t === "hell")).toBe(true);
+      for (const tok of geseheneTokens) {
+        expect(tok).toEqual({
+          ink: "#1a1d23",
+          muted: "#5c636e",
+          sheet: "#fbfcfc",
+          accent: "#4a5d4e",
+          bad: "#a3402f",
+          rule: "#cdd1d5",
+          x1: "#3d5a80",
+          x3: "#855715",
+        });
+      }
+
+      // Also verify light semantic backgrounds used in `ausfuehrlich` mode are re-declared locally.
+      const hellBlock = /\[data-theme="hell"\]:not\(:root\)\s*\{([^}]+)\}/.exec(tokensCss)?.[1] ?? "";
+      expect(hellBlock).toContain("--farbe-aufgabe-soft:");
+      expect(hellBlock).toContain("--farbe-hilfe-soft:");
+    } finally {
+      stilEl.remove();
+      if (vorherTheme === undefined) delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = vorherTheme;
+      if (vorherGrund === undefined) delete document.documentElement.dataset.grundDunkel;
+      else document.documentElement.dataset.grundDunkel = vorherGrund;
+    }
+  });
+
+  it("keeps custom accent and light ground in light mode (#1037)", async () => {
+    const tokensCss = readFileSync(resolve(__dirname, "../../design/tokens.css"), "utf8");
+    const stilEl = document.createElement("style");
+    stilEl.textContent = tokensCss;
+    document.head.appendChild(stilEl);
+
+    const vorherTheme = document.documentElement.dataset.theme;
+    const vorherGrund = document.documentElement.dataset.grundHell;
+    const vorherAccent = document.documentElement.style.getPropertyValue("--accent");
+    document.documentElement.dataset.theme = "hell";
+    document.documentElement.dataset.grundHell = "warm";
+    document.documentElement.style.setProperty("--accent", "#2f5d8a");
+
+    let gesehenesTheme: string | undefined = "nicht-gesetzt";
+    let gesehenerAccent = "";
+    let gesehenesSheet = "";
+    toCanvasMock.mockImplementation(async (node: HTMLElement, opts?: { width?: number; height?: number; pixelRatio?: number }) => {
+      gesehenesTheme = node.dataset.theme;
+      const cs = getComputedStyle(node);
+      gesehenerAccent = cs.getPropertyValue("--accent").trim();
+      gesehenesSheet = cs.getPropertyValue("--sheet").trim();
+      const c = document.createElement("canvas");
+      const ratio = opts?.pixelRatio ?? 2;
+      c.width = (opts?.width ?? A4_BREITE) * ratio;
+      c.height = (opts?.height ?? A4_HOEHE) * ratio;
+      return c;
+    });
+
+    try {
+      await seitenAlsJpeg(erstelleMehrseitenBlatt());
+      const rootCs = getComputedStyle(document.documentElement);
+      expect(gesehenesTheme).toBeUndefined();
+      // happy-dom does not inherit custom properties in getComputedStyle(child): verify root keeps them and node sets no override.
+      expect(rootCs.getPropertyValue("--accent").trim()).toBe("#2f5d8a");
+      expect(rootCs.getPropertyValue("--sheet").trim()).toBe("#fcfaf5");
+      expect(gesehenerAccent === "" || gesehenerAccent === "#2f5d8a").toBe(true);
+      expect(gesehenesSheet === "" || gesehenesSheet === "#fcfaf5").toBe(true);
+    } finally {
+      stilEl.remove();
+      if (vorherTheme === undefined) delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = vorherTheme;
+      if (vorherGrund === undefined) delete document.documentElement.dataset.grundHell;
+      else document.documentElement.dataset.grundHell = vorherGrund;
+      if (vorherAccent) document.documentElement.style.setProperty("--accent", vorherAccent);
+      else document.documentElement.style.removeProperty("--accent");
+    }
   });
 });

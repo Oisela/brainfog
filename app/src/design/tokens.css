@@ -17,6 +17,7 @@
 
 /* ---- Light. Every text color holds 4.5 : 1 on paper, sheet and faint,
    so gray, rust and the subject colors are a little darker than in the draft. ---- */
+[data-theme="hell"]:not(:root),
 :root {
   color-scheme: light;
   --paper: #f2f3f3;
@@ -135,6 +136,20 @@
   --x3: #d9b25f;
   --x4: #e09f8c;
   --x5: #b1acd8;
+}
+
+/* Re-declare semantic color-mix() tokens so always-light surfaces inside dark mode do not inherit dark :root mixes (#2957). */
+[data-theme="hell"]:not(:root) {
+  --farbe-aufgabe: var(--x1);
+  --farbe-aufgabe-soft: color-mix(in srgb, var(--x1) 12%, var(--sheet));
+  --farbe-hilfe: var(--x3);
+  --farbe-hilfe-soft: color-mix(in srgb, var(--x3) 12%, var(--sheet));
+  --farbe-skript: var(--x5);
+  --farbe-skript-soft: color-mix(in srgb, var(--x5) 12%, var(--sheet));
+  --farbe-formel: var(--due);
+  --farbe-formel-soft: color-mix(in srgb, var(--due) 12%, var(--sheet));
+  --farbe-allein: var(--ok);
+  --farbe-allein-soft: color-mix(in srgb, var(--ok) 12%, var(--sheet));
 }
 
 :root {
