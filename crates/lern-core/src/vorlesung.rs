@@ -455,7 +455,7 @@ pub fn aus_datei(
     if let Err(e) = datei::quelle_merken(ton, v.id, datei) {
         // Without the place the text could never be written: no half lecture stays behind.
         if let Some((pfad, _)) = finden(vault, v.id)? {
-            let _ = std::fs::remove_file(pfad);
+            let _ = crate::atomic::remove_file(&pfad);
         }
         return Err(e);
     }
@@ -792,10 +792,10 @@ pub fn ton_aufraeumen(ordner: &Path, jetzt: DateTime<Utc>) -> Result<Vec<PathBuf
             .and_then(|s| s.parse().ok());
         let alt = id.is_some_and(|id| i64::try_from(id.ms()).is_ok_and(|ms| ms <= grenze));
         if alt && std::fs::symlink_metadata(&pfad).is_ok_and(|m| m.is_file()) {
-            match std::fs::remove_file(&pfad) {
+            match crate::atomic::remove_file(&pfad) {
                 Ok(()) => weg.push(pfad),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(io(&pfad)(e)),
+                Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
             }
         }
     }

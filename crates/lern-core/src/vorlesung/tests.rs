@@ -181,8 +181,13 @@ fn ton_wird_nach_sieben_tagen_geloescht() {
     let danach = aufnahme + chrono::Duration::days(TON_TAGE);
     let mut weg = vec![ton.clone(), teil.clone()];
     weg.sort();
+    crate::datei_cache::lies_bytes_pfad(&ton).unwrap();
+    assert!(crate::datei_cache::global_enthaelt(&ton));
     assert_eq!(ton_aufraeumen(dir.path(), danach).unwrap(), weg);
     assert!(!ton.exists() && !teil.exists() && fremd.exists());
+    assert!(!crate::datei_cache::global_enthaelt(&ton));
+    // Nothing old left: not an error either.
+    assert!(ton_aufraeumen(dir.path(), danach).unwrap().is_empty());
     // A missing folder is not an error: nothing was recorded yet.
     assert!(ton_aufraeumen(&dir.path().join("fehlt"), danach)
         .unwrap()
@@ -447,6 +452,10 @@ fn a_file_makes_a_lecture_with_its_length_and_a_file_that_is_no_sound_makes_none
     let text = f._dir.path().join("brief.mp3");
     fs::write(&text, "kein Ton").unwrap();
     assert!(aus_datei(&f.v, &ton, &f.fach, &text, tag("2026-12-07")).is_err());
+    assert_eq!(liste(&f.v, &f.fach).unwrap().len(), 1);
+    // A sound whose place cannot be remembered (the folder is a file): no half lecture either.
+    let ton_datei = datei::quelle_lesen(&ton, v.id).unwrap();
+    assert!(aus_datei(&f.v, &text, &f.fach, &ton_datei, tag("2026-12-07")).is_err());
     assert_eq!(liste(&f.v, &f.fach).unwrap().len(), 1);
 }
 
