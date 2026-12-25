@@ -888,6 +888,8 @@
   min-width: 180px;
   max-height: calc(100vh - var(--s3));
   overflow-y: auto;
+  /* Not D8's stable: as wide as its entries, it grows by the scrollbar itself; a gutter only leaves an empty strip. */
+  scrollbar-gutter: auto;
 }
 .explorer-kontext hr {
   width: 100%;
