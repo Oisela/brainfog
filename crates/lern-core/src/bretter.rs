@@ -12,7 +12,7 @@ use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::atomic::{rename, write_atomic};
+use crate::atomic::{remove_dir_all, rename, write_atomic};
 use crate::error::{io, Error, Result};
 use crate::frontmatter::{self, Document};
 use crate::karten::Befunde;
@@ -2338,7 +2338,7 @@ fn anlegen_mit(
     let gebaut =
         write_atomic(&bau.join(DATEI), doc.render().as_bytes()).and_then(|()| rename(&bau, &ziel));
     if gebaut.is_err() {
-        let _ = std::fs::remove_dir_all(&bau);
+        let _ = remove_dir_all(&bau);
     }
     gebaut?;
     Ok(kopf_aus(vault, &ziel, &doc))
