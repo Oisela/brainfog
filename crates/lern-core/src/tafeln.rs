@@ -11,7 +11,7 @@ use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::Serialize;
 use serde_yaml::Value;
 
-use crate::atomic::{rename, write_atomic};
+use crate::atomic::{remove_file, rename, write_atomic};
 use crate::error::{io, Error, Result};
 use crate::frontmatter::{self, Document};
 use crate::karten::Befunde;
@@ -568,9 +568,13 @@ fn fortschreiben_schreiben(vault: &Vault, neu: &Neu, alt: u64) -> Result<Tafel> 
             let pfad = bau.join(name);
             match inhalt {
                 Some(i) => write_atomic(&pfad, i.as_bytes()),
-                None => match std::fs::remove_file(&pfad) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(&pfad)(e)),
-                    _ => Ok(()),
+                None => match remove_file(&pfad) {
+                    Err(Error::Io { source, .. })
+                        if source.kind() == std::io::ErrorKind::NotFound =>
+                    {
+                        Ok(())
+                    }
+                    r => r,
                 },
             }
         };

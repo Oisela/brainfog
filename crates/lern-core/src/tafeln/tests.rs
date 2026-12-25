@@ -1017,6 +1017,42 @@ fn a_tafel_carried_on_keeps_its_id_and_the_old_versions() {
     assert!(befunde.is_empty(), "{befunde:?}");
 }
 
+/// A whole new page drops the script and the data of the old one. The first write deletes both,
+/// the second finds neither (`NotFound`), which is no error.
+#[test]
+fn a_new_page_drops_script_and_data_and_missing_ones_are_no_error() {
+    let (_d, v, _, _) = vault();
+    vorlage(&v);
+    let daten = json!({"schritte": ["$a$"]});
+    let t = schreiben(&v, &aus_vorlage(&v, "schritte", &daten).unwrap()).unwrap();
+    let ordner = v.root().join(&t.ordner);
+    assert!(ordner.join(SKRIPT).is_file() && ordner.join(DATEN).is_file());
+
+    // The files are deleted in the building folder: bytes cached from an earlier, broken-off
+    // build must not outlive them.
+    let bau = v.path(ORDNER).join(format!(".neu-{}", t.id));
+    std::fs::create_dir_all(&bau).unwrap();
+    let im_bau = [SKRIPT, DATEN].map(|n| bau.join(n));
+    for p in &im_bau {
+        std::fs::write(p, "alt").unwrap();
+        crate::datei_cache::lies_bytes_pfad(p).unwrap();
+        assert!(crate::datei_cache::global_enthaelt(p));
+    }
+
+    for fassung in [2, 3] {
+        let seite = Aenderung::Neu(Quelle::Html("<p>ganz neu</p>"));
+        let f = fortschreiben(&v, &t.id, None, None, None, seite, jetzt()).unwrap();
+        assert_eq!(schreiben(&v, &f).unwrap().fassung, fassung);
+        assert!(!ordner.join(SKRIPT).exists() && !ordner.join(DATEN).exists());
+        for p in &im_bau {
+            assert!(!crate::datei_cache::global_enthaelt(p));
+        }
+    }
+    // The old version keeps both.
+    let alt = ordner.join("verlauf/1");
+    assert!(alt.join(SKRIPT).is_file() && alt.join(DATEN).is_file());
+}
+
 #[test]
 fn a_refused_change_leaves_the_tafel_as_it_was() {
     let (_d, v, _t, _k) = vault();
