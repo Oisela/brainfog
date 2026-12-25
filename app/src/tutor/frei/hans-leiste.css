@@ -1089,8 +1089,8 @@
   border-radius: 0;
   container: hans-leiste / inline-size;
 }
-/* In narrow side panels (800×720), let status/error text wrap full-width above the action icons with a bounded scroll area (AT0874-LIVEBLICK-800). */
-@container hans-leiste (max-width: 360px) {
+/* In right/left side panels (<= 460 px: 800x720 ~280 px, 1280x720 ~409 px, 1920x1080 440 px), let status/error text wrap full-width above the action icons with a bounded scroll area (#2942, AT0874-LIVEBLICK-800). */
+@container hans-leiste (max-width: 460px) {
   .shell:has(> .hans-unten.hans-seite) .hans-leiste .hans-status {
     flex-wrap: wrap;
     justify-content: flex-end;
