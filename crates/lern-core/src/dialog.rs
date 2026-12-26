@@ -1368,9 +1368,51 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_o
         let vor = aussen_ohne_satzzeichen[..pos].trim_end();
         let verb = &aussen_ohne_satzzeichen[pos..pos + verb_len];
         let nach = aussen_ohne_satzzeichen[pos + verb_len..].trim_start();
-        if nach.contains(',') {
+        if nach.contains([',', '(', ')']) {
             return false;
         }
+        let unmarkierte_formeln_bekannt = || -> bool {
+            const FORMEL_ZEICHEN: &[char] = &[
+                '/', 'ℏ', '^', '√', '⟨', '⟩', '†', '±', '·', '×', '≤', '≥', '≠', '≈', '∑', '∫',
+                '∞', '∂', '∇', '−', '+', '*', '_', '{', '}', '\\',
+            ];
+            const OP_ZEICHEN: &[char] = &['/', '^', '√', '±', '·', '×', '−', '+', '*', '-'];
+            let ist_formel_tok = |s: &str| s.chars().any(|c| FORMEL_ZEICHEN.contains(&c));
+            let ist_op_tok = |s: &str| !s.is_empty() && s.chars().all(|c| OP_ZEICHEN.contains(&c));
+            let toks: Vec<&str> = aussen.split_whitespace().collect();
+            let mut i = 0;
+            while i < toks.len() {
+                if !ist_formel_tok(toks[i]) {
+                    i += 1;
+                    continue;
+                }
+                let mut start = i;
+                let mut end = i;
+                while start > 0
+                    && (ist_op_tok(toks[start])
+                        || toks[start].starts_with(OP_ZEICHEN)
+                        || toks[start - 1].ends_with(OP_ZEICHEN))
+                {
+                    start -= 1;
+                    if toks[start].starts_with('|') || toks[start].starts_with('⟨') {
+                        break;
+                    }
+                }
+                while end + 1 < toks.len()
+                    && (ist_op_tok(toks[end])
+                        || toks[end].ends_with(OP_ZEICHEN)
+                        || toks[end + 1].starts_with(OP_ZEICHEN))
+                {
+                    end += 1;
+                }
+                let f_norm = formel_norm(&toks[start..=end].join(" "));
+                if !referenzen.iter().any(|r| ist_bekannte_formel(r, &f_norm)) {
+                    return false;
+                }
+                i = end + 1;
+            }
+            true
+        };
         let vor_w = woerter(vor);
         let subject_ok = !vor_w.is_empty()
             && vor_w.iter().any(|t| ist_darstellung_nomen(t))
@@ -1425,11 +1467,20 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_o
             }
             _ => return false,
         };
-        rest.is_empty()
+        let hat_und_klausel = rest.windows(2).any(|w| {
+            matches!(w[0].as_str(), "und" | "sowie")
+                && matches!(
+                    w[1].as_str(),
+                    "der" | "die" | "das" | "ein" | "eine" | "es" | "sie" | "er"
+                )
+        });
+        (rest.is_empty()
             || (THEMA_PRAEP.contains(&rest[0].as_str())
+                && !hat_und_klausel
                 && rest
                     .iter()
-                    .all(|t| !KLAUSEL_ODER_VERB.contains(&t.as_str())))
+                    .all(|t| !KLAUSEL_ODER_VERB.contains(&t.as_str()))))
+            && unmarkierte_formeln_bekannt()
     };
     ANFAENGE.iter().any(|a| beginnt_mit_phrase(&k, a))
         || ORT_ANFAENGE.iter().any(|o| ort_mit_lage(o, true))
@@ -2207,6 +2258,19 @@ mod tests {
         for behalten in [
             "Das war es: Die Tabelle zeigt schon alles zum Thema, denn die Energie ist gequantelt.",
             "Das war es: Tabelle und Erzeugungsformel zeigen schon alles zum Unterschied zwischen |n⟩ und |0⟩ und die Eigenwerte sind reell.",
+            // Review #1090 (Muss 1): verb-list-independent structural guards after "und"/"sowie" and "(".
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und die Energie beträgt ℏω/2.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und der erste angeregte Zustand besitzt einen Knoten.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und der Erwartungswert entspricht dem Minimum.",
+            "Das war es: Die Tabelle zeigt schon alles zum Pendel und die Amplitude klingt exponentiell ab.",
+            "Das war es: Die Tabelle zeigt schon alles zum Thema (die Energie beträgt ℏω/2).",
+            // Review #1090 (Muss 2): unknown unmarked formula without `$...$` in topic phrase.
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand mit Energie ℏω/2.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand mit Energie ℏω / 2.",
+            "Das war es: Die Tabelle zeigt schon alles zu |2⟩.",
+            "Das war es: Die Tabelle zeigt schon alles zu x^2.",
+            "Das war es: Die Tabelle zeigt schon alles zu √2.",
+            "Das war es: Die Tabelle zeigt schon alles zu |n + 1⟩.",
             "Das war es: Die Tabelle zeigt, dass die Eigenwerte reell sind.",
             "Das war es: Die Tabelle zeigt eine lineare Abhängigkeit.",
             "Das war es: Die Tabelle zeigt positive Energien.",
