@@ -404,55 +404,8 @@ async fn a_write_error_during_cut_off_does_not_loop_forever() {
 }
 
 #[tokio::test]
-async fn stalled_build_times_out_retries_once_and_succeeds() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+async fn double_stall_error_fails_after_one_retry_and_runs_next_order() {
     use std::sync::Arc;
-    use std::time::Duration;
-
-    let (_d, v, kopf, haupt) = lektion();
-    lege_frage(&v, &kopf, "Warum die Gruppe?", "Skizze der Gruppe");
-    let versuche = Arc::new(AtomicUsize::new(0));
-    let modell = Attrappe::neu(baut(&kopf.id, &haupt, "Gruppe, gezeichnet"));
-    let (_tx, mut rx) = watch::channel(());
-    let mut zeilen = Vec::new();
-    let ergebnis = lern_ki_http::arbeite_ab_mit_frist(
-        &v,
-        &kopf.id,
-        &mut rx,
-        Duration::from_millis(60),
-        1,
-        |_b, text| {
-            let (modell, v, versuche) = (&modell, &v, Arc::clone(&versuche));
-            async move {
-                let n = versuche.fetch_add(1, Ordering::SeqCst);
-                if n == 0 {
-                    std::future::pending::<Result<(), String>>().await
-                } else {
-                    rufe(modell, v, &text).await
-                }
-            }
-        },
-        &mut |z: &str| zeilen.push(z.to_string()),
-        &mut || {},
-    )
-    .await;
-    assert_eq!(versuche.load(Ordering::SeqCst), 2);
-    assert_eq!(ergebnis.len(), 1);
-    assert!(matches!(&ergebnis[0].1, Ausgang::Fertig(Some(_))));
-    assert!(
-        zeilen
-            .iter()
-            .any(|z| z.contains("Kachel-Bau-Timeout") && z.contains("Retry")),
-        "expected diagnostic retry log line, got {zeilen:?}"
-    );
-    assert!(bau::offene(&v, &kopf.id, jetzt()).unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn double_stalled_build_fails_cleanly_and_runs_next_order() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-    use std::time::Duration;
 
     let (_d, v, kopf, haupt) = lektion();
     lege_frage(&v, &kopf, "Hängt?", "Skizze 1");
@@ -461,18 +414,19 @@ async fn double_stalled_build_fails_cleanly_and_runs_next_order() {
     let modell = Attrappe::neu(baut(&kopf.id, &haupt, "Läuft, gezeichnet"));
     let (_tx, mut rx) = watch::channel(());
     let mut zeilen = Vec::new();
-    let ergebnis = lern_ki_http::arbeite_ab_mit_frist(
+    let ergebnis = arbeite_ab(
         &v,
         &kopf.id,
         &mut rx,
-        Duration::from_millis(50),
-        1,
         |b, text| {
             let (modell, v, aufrufe) = (&modell, &v, Arc::clone(&aufrufe));
             async move {
                 aufrufe.fetch_add(1, Ordering::SeqCst);
                 if b.was == "Skizze 1" {
-                    std::future::pending::<Result<(), String>>().await
+                    Err(
+                        "Zeitüberschreitung: gemini-4-neon antwortet seit 90.0 s nicht (timed out)"
+                            .into(),
+                    )
                 } else {
                     rufe(modell, v, &text).await
                 }
@@ -490,17 +444,17 @@ async fn double_stalled_build_fails_cleanly_and_runs_next_order() {
     ));
     assert!(matches!(&ergebnis[1].1, Ausgang::Fertig(Some(_))));
     assert!(
-        zeilen.iter().any(|z| z.contains("endgültig abgebrochen")),
-        "expected final timeout diagnostic line, got {zeilen:?}"
+        zeilen
+            .iter()
+            .any(|z| z.contains("Kachel-Bau-Stall") && z.contains("Retry")),
+        "expected diagnostic retry line, got {zeilen:?}"
     );
     assert!(bau::offene(&v, &kopf.id, jetzt()).unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn stall_error_from_provider_retries_once_while_other_errors_do_not() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
-    use std::time::Duration;
 
     let (_d, v, kopf, haupt) = lektion();
     lege_frage(&v, &kopf, "Stall?", "Skizze stall");
@@ -510,12 +464,10 @@ async fn stall_error_from_provider_retries_once_while_other_errors_do_not() {
     let modell = Attrappe::neu(baut(&kopf.id, &haupt, "Nach Retry da"));
     let (_tx, mut rx) = watch::channel(());
     let mut zeilen = Vec::new();
-    let ergebnis = lern_ki_http::arbeite_ab_mit_frist(
+    let ergebnis = arbeite_ab(
         &v,
         &kopf.id,
         &mut rx,
-        Duration::from_secs(2),
-        1,
         |b, text| {
             let (modell, v) = (&modell, &v);
             let stall_versuche = Arc::clone(&stall_versuche);
@@ -545,10 +497,40 @@ async fn stall_error_from_provider_retries_once_while_other_errors_do_not() {
 }
 
 #[tokio::test]
-async fn abort_token_during_stalled_build_prevents_retry() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+async fn stall_error_after_tile_was_laid_does_not_retry() {
     use std::sync::Arc;
-    use std::time::Duration;
+
+    let (_d, v, kopf, haupt) = lektion();
+    lege_frage(&v, &kopf, "Schon gelegt?", "Skizze fertig");
+    let versuche = Arc::new(AtomicUsize::new(0));
+    let modell = Attrappe::neu(baut(&kopf.id, &haupt, "Schon gelegt"));
+    let (_tx, mut rx) = watch::channel(());
+    let mut zeilen = Vec::new();
+    let ergebnis = arbeite_ab(
+        &v,
+        &kopf.id,
+        &mut rx,
+        |_b, text| {
+            let (modell, v, versuche) = (&modell, &v, Arc::clone(&versuche));
+            async move {
+                versuche.fetch_add(1, Ordering::SeqCst);
+                let _ = rufe(modell, v, &text).await;
+                Err("Zeitüberschreitung im Datenstrom: gemini-4-neon sendet seit 90.0 s keinen Chunk (timed out)".into())
+            }
+        },
+        &mut |z: &str| zeilen.push(z.to_string()),
+        &mut || {},
+    )
+    .await;
+    assert_eq!(versuche.load(Ordering::SeqCst), 1);
+    assert_eq!(ergebnis.len(), 1);
+    assert!(matches!(&ergebnis[0].1, Ausgang::Fertig(Some(_))));
+    assert!(zeilen.is_empty(), "unexpected retry log: {zeilen:?}");
+}
+
+#[tokio::test]
+async fn abort_token_during_running_build_prevents_retry() {
+    use std::sync::Arc;
 
     let (_d, v, kopf, _haupt) = lektion();
     lege_frage(&v, &kopf, "Warum?", "Skizze");
@@ -557,12 +539,10 @@ async fn abort_token_during_stalled_build_prevents_retry() {
     let mut zeilen = Vec::new();
     let mut hoere = |z: &str| zeilen.push(z.to_string());
     let mut keine = || {};
-    let lauf = lern_ki_http::arbeite_ab_mit_frist(
+    let lauf = arbeite_ab(
         &v,
         &kopf.id,
         &mut rx,
-        Duration::from_secs(5),
-        1,
         |_b, _text| {
             let versuche = Arc::clone(&versuche);
             async move {

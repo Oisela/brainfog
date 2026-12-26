@@ -45,9 +45,7 @@ mod vorlesung;
 
 pub use abruf::{hole, hole_api, lade_datei, AbrufFehler};
 pub use anbieter::{anfrage_aus, bezahlt, bezahlt_mit_aufwand, zug_aus, Anbieter};
-pub use bau::{
-    arbeite_ab, arbeite_ab_mit_frist, ist_stall_fehler, Ausgang, BAU_STALL_RETRIES, BAU_TIMEOUT,
-};
+pub use bau::{arbeite_ab, ist_stall_fehler, Ausgang};
 pub use benchmark::{messe_benchmark_zug, BENCHMARK_MAX_TOKENS};
 pub use blatt::{
     blatt_bitte, blatt_lesen, BlattGelesen, BlattQuelle, BLATT_MAX_TOKENS, MAX_BLATT_FOTOS,
@@ -81,9 +79,7 @@ pub use gefuehrt::{
     budget_stopp, gefuehrter_zug, wahl_gueltig, GefuehrtAntwort, Modellwahl, AUFWAENDE,
     LEHR_AUFWAND, LEHR_MAX_TOKENS, LEHR_MODELL, MODELLE,
 };
-pub use gemini::{
-    Gemini, GeminiKonfig, GeminiSammler, GEMINI_MODELL, GEMINI_MODELLE, GEMINI_STILLE, GEMINI_URL,
-};
+pub use gemini::{Gemini, GeminiKonfig, GeminiSammler, GEMINI_MODELL, GEMINI_MODELLE, GEMINI_URL};
 pub use gemini_live::{
     live_aus, live_kosten_usd, GeminiLive, GeminiLiveKonfig, Live, LiveEmpfaenger, LiveSender,
     GEMINI_LIVE_MODELL, GEMINI_STIMMEN, LIVE_AUS_RATE, LIVE_EIN_RATE, LIVE_PFAD, LIVE_USD_AUS_TEXT,
