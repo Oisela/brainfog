@@ -45,18 +45,55 @@ pub fn ist_gross(f: &str) -> bool {
     GROSS.iter().any(|g| f.contains(g)) || operatoren(f) > 1
 }
 
+/// Where `marke` first stands in `text` without a backslash masking it (`\$`; `\\$` is not masked).
+fn unmaskiert(text: &str, marke: &str) -> Option<usize> {
+    let mut maskiert = false;
+    text.char_indices()
+        .find(|&(i, c)| {
+            if maskiert {
+                maskiert = false;
+                return false;
+            }
+            maskiert = c == '\\';
+            text[i..].starts_with(marke)
+        })
+        .map(|(i, _)| i)
+}
+
+/// The formula that opens with the `$` at the start of `text`, and its length with the dollars.
+/// The rules are the chat's (`app/src/markdown/render.ts`): in `$…$` no space next to the dollars
+/// and no digit after them, else a `$` is a dollar sign.
+fn formel_am_anfang(text: &str) -> Option<(&str, usize)> {
+    if let Some(innen) = text.strip_prefix("$$") {
+        if let Some(n) = unmaskiert(innen, "$$").filter(|n| *n > 0) {
+            return Some((&innen[..n], n + 4));
+        }
+    }
+    let innen = text.strip_prefix('$')?;
+    let n = unmaskiert(innen, "$")?;
+    let f = &innen[..n];
+    (!f.is_empty()
+        && !f.starts_with(char::is_whitespace)
+        && !f.ends_with(char::is_whitespace)
+        && !innen[n + 1..].starts_with(|c: char| c.is_ascii_digit()))
+    .then_some((f, n + 2))
+}
+
 /// The large formulas of `text` in `$…$` or `$$…$$`, each once, in order.
 pub fn grosse_formeln(text: &str) -> Vec<String> {
-    let norm = text.replace("$$", "$");
     let mut aus: Vec<String> = Vec::new();
-    for (i, teil) in norm.split('$').enumerate() {
-        let f = teil.trim();
-        // Odd parts stand between two `$`; the last one without its closing `$` is no formula.
-        if i % 2 == 1
-            && norm.split('$').count() > i + 1
-            && ist_gross(f)
-            && !aus.iter().any(|a| a == f)
-        {
+    let mut rest = text;
+    while let Some(i) = unmaskiert(rest, "$") {
+        rest = &rest[i..];
+        let Some((f, laenge)) = formel_am_anfang(rest) else {
+            rest = &rest[1..];
+            continue;
+        };
+        rest = &rest[laenge..];
+        let f = f.trim();
+        // A tile holds exactly one `$…$`: a display formula with dollars inside cannot be one, and
+        // the board would turn down the whole answer for it.
+        if ist_gross(f) && unmaskiert(f, "$").is_none() && !aus.iter().any(|a| a == f) {
             aus.push(f.to_string());
         }
     }
@@ -472,6 +509,59 @@ mod tests {
     fn finds_each_large_formula_of_a_text_once() {
         let t = "Teil durch $x^2$. Dann gilt $$E = \\frac{Q}{r^2}$$ und wieder $E = \\frac{Q}{r^2}$, offen $a+b+c";
         assert_eq!(grosse_formeln(t), vec!["E = \\frac{Q}{r^2}".to_string()]);
+    }
+
+    #[test]
+    fn reads_dollars_as_the_chat_does() {
+        let e = r"E = \frac{Q}{4\pi r^2}";
+        for (text, soll) in [
+            // Masked dollars are text, before a formula and inside one.
+            (r"Preis 5 \$ und dann $E = \frac{Q}{4\pi r^2}$", vec![e]),
+            (r"$K = 5\$ + 3\$$, also mehr", vec![r"K = 5\$ + 3\$"]),
+            (r"$$K = 5\$ + 3\$$$", vec![r"K = 5\$ + 3\$"]),
+            // Two backslashes are one real backslash: the dollar after them counts.
+            (r"Zeile\\$E = \frac{Q}{4\pi r^2}$", vec![e]),
+            (r"Zeile\\\$E = \frac{Q}{4\pi r^2}$", vec![]),
+            // Formulas side by side.
+            (r"$a$$$E = \frac{Q}{4\pi r^2}$$", vec![e]),
+            (r"$$E = \frac{Q}{4\pi r^2}$$$a+b+c$", vec![e, "a+b+c"]),
+            (r"$a+b+c$$E = \frac{Q}{4\pi r^2}$", vec!["a+b+c", e]),
+            // Not closed, or a price without a mask: text, and what follows is still read.
+            (r"$E = \frac{Q}{4\pi r^2}$ und $a+b+c", vec![e]),
+            (r"$E = \frac{Q}{4\pi r^2}$ und $$a+b+c", vec![e]),
+            (r"$$ offen, dann $E = \frac{Q}{4\pi r^2}$", vec![e]),
+            (r"Kostet 5 $, $6 oder $7, $E = \frac{Q}{4\pi r^2}$", vec![e]),
+            ("$", vec![]),
+            ("$$$$", vec![]),
+            // Dollars inside a display formula: no tile could hold it.
+            (
+                r"$$a+b+c \text{ mit $m$}$$ und $\sqrt{2}$",
+                vec![r"\sqrt{2}"],
+            ),
+            // Each once, small ones not.
+            (
+                r"$a+b+c$, $x^2$, $$ a+b+c $$, $E = mc^2$, $a+b+c$",
+                vec!["a+b+c"],
+            ),
+        ] {
+            assert_eq!(grosse_formeln(text), soll, "{text}");
+        }
+    }
+
+    #[test]
+    fn lays_a_formula_with_a_masked_dollar_as_one_tile() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let id = super::super::anlegen(&v, "Frei", None, None, None)
+            .unwrap()
+            .id;
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-05T15:00:00+01:00").unwrap();
+        let antwort = r"Für 5 \$ gilt $K = 5\$ + 3\$$.";
+        assert_eq!(auflegen(&v, &id, antwort, jetzt).unwrap(), 1);
+        let st = super::super::lesen(&v, &id).unwrap();
+        assert_eq!(st.elemente[0].element["formel"], r"$K = 5\$ + 3\$$");
+        assert_eq!(auflegen(&v, &id, antwort, jetzt).unwrap(), 0);
     }
 
     #[test]
