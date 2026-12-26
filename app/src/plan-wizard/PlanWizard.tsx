@@ -11,6 +11,7 @@ import { Schalter } from "../design/Schalter";
 import { lies, schreib } from "../einstellungen/speicher";
 import { istImeKomposition } from "../layout/tastatur";
 import { enthaelt, normalisiere } from "../lernen/liste";
+import { Markdown } from "../markdown/Markdown";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import type { PlanSeiteDaten, PostenAenderung } from "../tag/planApi";
 import { GrundChips, inLernreihenfolge, postenVon, wochenText, wocheVon } from "../tag/teile";
@@ -965,11 +966,17 @@ export function PlanWizard({
               Schreib oder sprich, was sich geändert hat — z. B. „Prüfung verschoben“, „Skript Kap. 4 ist jetzt Prio 1“ oder „mehr Altklausuren rechnen“.
             </p>
           )}
-          {tutorVerlauf.map((n, i) => (
-            <p key={i} className={`plan-wizard-blase plan-wizard-blase-${n.von}`}>
-              {n.text}
-            </p>
-          ))}
+          {tutorVerlauf.map((n, i) =>
+            n.von === "tutor" ? (
+              <div key={i} className="plan-wizard-blase plan-wizard-blase-tutor">
+                <Markdown text={n.text} latexKlammern />
+              </div>
+            ) : (
+              <p key={i} className="plan-wizard-blase plan-wizard-blase-ich">
+                {n.text}
+              </p>
+            ),
+          )}
         </div>
         {tutorVorschlaege.length > 0 && (
           <div className="plan-wizard-diffs">
@@ -1011,7 +1018,7 @@ export function PlanWizard({
           <input
             ref={tutorFeldRef}
             aria-label="Nachricht an Tutor-Begleitung"
-            placeholder="Was soll angepasst werden?"
+            placeholder="Was anpassen?"
             value={tutorEingabe}
             onChange={(e) => setTutorEingabe(e.target.value)}
             disabled={tutorLaeuft}

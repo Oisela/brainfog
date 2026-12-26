@@ -221,6 +221,18 @@
 .plan-wizard-blase-tutor {
   background: var(--faint);
 }
+.plan-wizard-blase-tutor .lesetext {
+  font-size: inherit;
+  line-height: 1.45;
+  max-width: 100%;
+}
+.plan-wizard-blase-tutor .lesetext > * + * {
+  margin-top: var(--s2);
+}
+.plan-wizard-blase-tutor .lesetext ul,
+.plan-wizard-blase-tutor .lesetext ol {
+  padding-left: var(--s4);
+}
 .plan-wizard-diffs {
   display: flex;
   flex-direction: column;
