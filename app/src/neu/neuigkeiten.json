@@ -1,4 +1,44 @@
 {
+  "0.8.81": [
+    {
+      "id": "latex-schmal-tooltip-0881",
+      "titel": "LaTeX-Editor bleibt schmal übersichtlich",
+      "kurz": "Ohne abgeschnittene Vorschläge.",
+      "satz": "Der LaTeX-Editor schaltet Split-Ansicht und Gliederung jetzt anhand der eigenen Container-Breite unter 800 px automatisch um, und Autovervollständigungs-Vorschläge werden nicht mehr vom Panel-Rand abgeschnitten.",
+      "ziel": "dateien",
+      "probier": "Öffne eine LaTeX-Datei in einem schmalen Bereich und tippe einen Befehl, um die Vorschläge unbeschnitten zu sehen.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "notizen-snippet-randfaelle-0881",
+      "titel": "Behoben: Snippet-Motor der Notizen",
+      "satz": "Beim Rückgängigmachen mit Strg+Z beendet der Notizen-Editor die Tab-Stopps des entfernten Snippets, Tab springt gezielt aus der aktuellen Klammer (mit getrennt gezählten geschweiften Klammern), Enter nach eingerücktem $$ hält den Einzug und schreibgeschützte Seiten bleiben unverändert.",
+      "ziel": "notizen",
+      "art": "bug"
+    },
+    {
+      "id": "chat-formel-dollar-0881",
+      "titel": "Behoben: Dollarzeichen in Chat-Formeln",
+      "satz": "Beim Übernehmen großer Formeln aus dem Chat auf das Whiteboard werden maskierte Dollarzeichen (\\$), angrenzende Formeln wie $a$$$b$$, Preise und ungeschlossene Dollarzeichen jetzt nach denselben Regeln wie in der Chat-Anzeige gelesen.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "brett-formel-zeilenumbruch-0881",
+      "titel": "Behoben: Zeilenumbrüche in Formel-Bausteinen",
+      "satz": "Die Klammerpaar-Erkennung für Formel-Umformungen überspringt \\\\-Zeilenumbrüche jetzt sauber, sodass dahinterstehende Befehle nicht mehr als falsches Klammerende gelesen werden.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "wiederholen-leere-wahl-0881",
+      "titel": "Behoben: Leere Einträge beim Wiederholen",
+      "satz": "Bei Lückentext- und Zuordnungsaufgaben werden leere Zeichenketten bei der Auswertung jetzt durchgängig als offen statt als falsche Antwort gezählt.",
+      "ziel": "wiederholen",
+      "art": "bug"
+    }
+  ],
   "0.8.80": [
     {
       "id": "brett-abdecken-sichtbar-0880",
