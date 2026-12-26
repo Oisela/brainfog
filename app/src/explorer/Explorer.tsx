@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
 import { DATEI_OEFFNEN, EXPLORER_GEMERKT, ohnePfad } from "./oeffnen";
 import { arbeitsort } from "../arbeitsort/arbeitsort";
 import type { AbgleichFehler } from "../../../typen/AbgleichFehler";
@@ -146,6 +146,8 @@ interface ExplorerCache {
   vorschlaegeJson: string;
 }
 const baumCache = new WeakMap<ExplorerApi, ExplorerCache>();
+/** How far down the tree he was; it comes back there with the cached tree (3051). */
+const baumScroll = new WeakMap<ExplorerApi, number>();
 
 const gleichJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -257,6 +259,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     });
   const schliesseSpalte = (id: number) => setAnsicht((a) => ({ aktiv: 1 - id, spalten: a.spalten.filter((s) => s.id !== id) }));
   const inhaltRef = useRef<HTMLDivElement>(null);
+  const baumRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (baumRef.current) baumRef.current.scrollTop = baumScroll.get(api) ?? 0;
+  }, [api]);
   const scrollWiederhergestelltRef = useRef<string | null>(null);
   const wiederherstellungAktivRef = useRef<string | null>(null);
   const { geheZu } = useNavigation();
@@ -1644,6 +1650,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           onFehler={setAnzeigeFehler}
           kopf={kopf}
           arbeitsortMerken={istAktiv}
+          merkeOrt={`datei:${vault}:${datei.kennung}`}
         />
       );
     }
@@ -1899,7 +1906,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   return (
     <div className="explorer" style={{ "--baum-breite": `${breite}px` } as CSSProperties}>
       <nav
+        ref={baumRef}
         className="explorer-baum"
+        onScroll={(e) => baumScroll.set(api, e.currentTarget.scrollTop)}
         aria-label={t("Dateien", "Files")}
         data-testid="explorer-baum"
         onDragOver={zugUeber}

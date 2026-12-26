@@ -14,7 +14,7 @@ import { schreibeMessung } from "../layout/messung";
 import { istTextfeld } from "../layout/tastatur";
 import { notizOeffnen, offenesSchreiben } from "./notiz-offen";
 import * as pdfLadenMod from "./pdf-laden";
-import { ladePdf, type Gliederung, type PdfDokument, type PdfLink, type PdfWerkzeug } from "./pdf-laden";
+import { ladePdf, pdfCacheUngueltig, type Gliederung, type PdfDokument, type PdfLink, type PdfWerkzeug } from "./pdf-laden";
 
 /** Safe lookup for optional exports so partial `vi.mock` modules in unrelated tests do not throw. */
 function optionalExport<T>(mod: object, name: string): T | undefined {
@@ -181,6 +181,18 @@ function meldeSynctex(
   onSynctexKlick({ seite: Number(blatt.dataset.seite), x: (clientX - r.left) / s, y: (clientY - r.top) / s });
 }
 
+/** Where he was in a PDF when its viewer closed; `formate` lays the pages out as they were before they are drawn. */
+interface GemerkterOrt {
+  seite: number;
+  zoom: number;
+  anker: { seite: number; anteil: number };
+  formate: Record<number, number>;
+  /** The jump (`PdfSprung.nr`) already made: coming back must not make it again. */
+  sprung?: number;
+}
+/** Per session and viewer (`merkeOrt`), so a change of page brings each PDF back as it was left (3051). */
+const orte = new Map<string, GemerkterOrt>();
+
 /** One switch of the bar: a symbol, its name as tooltip and for the screen reader. */
 function Schalter({ name, symbol, an, onClick }: { name: string; symbol: SymbolName; an?: boolean; onClick: () => void }) {
   return (
@@ -250,6 +262,7 @@ export function PdfFenster({
   kopf,
   melden = true,
   arbeitsortMerken = false,
+  merkeOrt,
   aussenSkala = 1,
   neuladen = 0,
 }: {
@@ -300,6 +313,8 @@ export function PdfFenster({
   melden?: boolean;
   /** True only for the main Explorer viewer so embedded PDFs do not overwrite `arbeitsort.datei`. */
   arbeitsortMerken?: boolean;
+  /** Under this name the viewer keeps page, place and zoom until the app closes, and comes back there. */
+  merkeOrt?: string;
   /** External CSS transform scale (e.g. whiteboard camera zoom), so canvases stay sharp when zoomed in (#2600). */
   aussenSkala?: number;
   /** Counts up when the bytes behind `datei` changed: reads them again and keeps page, place and zoom. */
@@ -316,13 +331,17 @@ export function PdfFenster({
   const [ladung, setLadung] = useState(0);
   const [gliederung, setGliederung] = useState<Gliederung[]>([]);
   const [inhaltOffen, setInhaltOffen] = useState(false);
+  const [ort] = useState(() => {
+    const o = merkeOrt ? orte.get(merkeOrt) : undefined;
+    return o && o.sprung === sprung?.nr ? o : null;
+  });
   const gemerktOrtRef = useRef(
-    arbeitsortMerken && !sprung && start <= 1 ? arbeitsort.dateiOrtFuer(kennung, datei) : null,
+    !ort && arbeitsortMerken && !sprung && start <= 1 ? arbeitsort.dateiOrtFuer(kennung, datei) : null,
   );
-  const startSeite = gemerktOrtRef.current?.seite ?? start;
-  const startZoom = gemerktOrtRef.current?.zoom
-    ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, gemerktOrtRef.current.zoom))
-    : 100;
+  const startSeite = ort?.seite ?? gemerktOrtRef.current?.seite ?? start;
+  const startZoom =
+    ort?.zoom ??
+    (gemerktOrtRef.current?.zoom ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, gemerktOrtRef.current.zoom)) : 100);
   const scrollWiederhergestelltRef = useRef(!arbeitsortMerken || !!sprung || !gemerktOrtRef.current);
   const [seite, setSeite] = useState(startSeite);
   // For the scroll handler: which page he went to last, before the render that shows it.
@@ -339,7 +358,7 @@ export function PdfFenster({
   const [marke, setMarke] = useState<Marke | null>(null);
   // The page last drawn: a mark scrolls into view only once its page has its size.
   const [gezeichnet, setGezeichnet] = useState(0);
-  const gescrollt = useRef(0);
+  const gescrollt = useRef(ort?.sprung ?? 0);
   const flaeche = useRef<HTMLDivElement>(null);
   const fensterRef = useRef<HTMLElement>(null);
   const fehlerMelden = useRef(onFehler);
@@ -362,13 +381,13 @@ export function PdfFenster({
   const planeSpeichernRef = useRef<(() => void) | null>(null);
   // The pages near the view, the shape (height per width) of those drawn, and the width+scale each canvas was drawn at.
   const [nahe, setNahe] = useState<ReadonlySet<number>>(new Set());
-  const [formate, setFormate] = useState<Record<number, number>>({});
+  const [formate, setFormate] = useState<Record<number, number>>(ort?.formate ?? {});
   const [seitenLinks, setSeitenLinks] = useState<Record<number, PdfLink[]>>({});
   const linksGeladen = useRef(new Set<number>());
   const gemalt = useRef(new Map<number, string>());
   // Where he reads: the page at the top of the view and how far down it. When a zoom or a page
   // drawn in its real shape moves the pages, the view stays there (WebKit has no scroll anchoring).
-  const anker = useRef({ seite: startSeite, anteil: 0 });
+  const anker = useRef(ort?.anker ?? { seite: startSeite, anteil: 0 });
   // shortcut: a page not drawn yet takes the shape of the first one drawn; a PDF of mixed formats moves a little as it draws.
   const form = (n: number) => formate[n] ?? Object.values(formate)[0] ?? Math.SQRT2;
 
@@ -479,11 +498,17 @@ export function PdfFenster({
     gemalt.current.clear();
     linksGeladen.current.clear();
     setSeitenLinks({});
-    setFormate({});
-    setNahe(new Set());
-    const lade = async (): Promise<{ dokument: PdfDokument; cacheHit: boolean }> => {
+    setFormate(ort?.formate ?? {});
+    // Coming back, the page he was at is drawn with the first picture, not only once the observer has answered.
+    setNahe(new Set(ort ? [seiteRef.current] : []));
+    const lade = async (): Promise<{ dokument: PdfDokument; cacheHit: boolean; frisch?: Promise<boolean> }> => {
       const oeffneGecacht = optionalExport<typeof pdfLadenMod.oeffnePdfGecacht>(pdfLadenMod, "oeffnePdfGecacht");
       if (cacheSchluessel && metaFn && oeffneGecacht) {
+        const sofort = optionalExport<typeof pdfLadenMod.pdfSofort>(pdfLadenMod, "pdfSofort")?.(cacheSchluessel, metaFn);
+        if (sofort) {
+          stand.wert = Promise.resolve(sofort.stand);
+          return sofort;
+        }
         try {
           const res = await oeffneGecacht({
             schluessel: cacheSchluessel,
@@ -502,8 +527,20 @@ export function PdfFenster({
       stand.wert = pdfVersion(daten);
       return { dokument: await ladePdf(daten), cacheHit: false };
     };
+    // The file changed while the PDF was closed: read the new one while the old one stays on screen, then swap.
+    const frischeAuf = async (d: PdfDokument) => {
+      await sofortSichern(d);
+      if (!aktuell) return;
+      const neu = await pdfLadenMod
+        .oeffnePdfGecacht({ schluessel: cacheSchluessel!, meta: metaFn!, lesen: () => leser(ziel), version: pdfVersion })
+        .catch(() => null);
+      neu?.dokument.schliesse();
+      // Gone or unreadable: the old version must not come up again, the new opening says why.
+      if (!neu) pdfCacheUngueltig(cacheSchluessel);
+      if (aktuell) setLadung((n) => n + 1);
+    };
     lade()
-      .then(({ dokument: d, cacheHit }) => {
+      .then(({ dokument: d, cacheHit, frisch }) => {
         if (!aktuell) {
           d.schliesse();
           return;
@@ -529,6 +566,9 @@ export function PdfFenster({
         d.markerFarbe?.(zuletztMarkerFarbe(PDF_MARKER_FARBEN).hex);
         d.werkzeug?.(schreiber ? werkzeugRef.current : "aus");
         setDokument(d);
+        void frisch?.then((ok) => {
+          if (!ok && aktuell) void frischeAuf(d);
+        });
         setSeite((s) => innerhalb(s, d.seiten));
         // Fewer pages than before: his place is gone, the last page is nearest.
         if (anker.current.seite > d.seiten) anker.current = { seite: d.seiten, anteil: 0 };
@@ -847,7 +887,7 @@ export function PdfFenster({
 
   // Keyed on `nr`: the caller renders the jump anew with every render of its own, and an equal
   // jump must not pull him back to its page (F36, F44).
-  const gesprungen = useRef("");
+  const gesprungen = useRef(ort && sprung ? `${sprung.nr}:${datei}` : "");
   useEffect(() => {
     if (!sprung || !dokument) return;
     // The same file read again must not repeat a jump already made.
@@ -856,6 +896,13 @@ export function PdfFenster({
     gesprungen.current = dieser;
     gehe(sprung.seite);
   }, [sprung?.nr, dokument]);
+
+  const merkeRef = useRef(() => {});
+  merkeRef.current = () => {
+    if (!merkeOrt || (sprung && gesprungen.current !== `${sprung.nr}:${datei}`)) return;
+    orte.set(merkeOrt, { seite: seiteRef.current, zoom, anker: anker.current, formate, sprung: sprung?.nr });
+  };
+  useEffect(() => () => merkeRef.current(), []);
 
   // Keyed on `nr` as well: the search runs once per command.
   useEffect(() => {

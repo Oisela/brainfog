@@ -29,7 +29,10 @@ const dokument = vi.hoisted(() => ({
   seiten: 24,
 }));
 const pdfCacheUngueltig = vi.hoisted(() => vi.fn());
-vi.mock("./pdf-laden", () => ({ ladePdf: vi.fn(async () => dokument), pdfCacheUngueltig }));
+// Without a cached document (the default) the viewer reads the file itself through `ladePdf`.
+const pdfSofort = vi.hoisted(() => vi.fn((): unknown => null));
+const oeffnePdfGecacht = vi.hoisted(() => vi.fn(async (): Promise<unknown> => Promise.reject(new Error("kein Cache"))));
+vi.mock("./pdf-laden", () => ({ ladePdf: vi.fn(async () => dokument), pdfCacheUngueltig, pdfSofort, oeffnePdfGecacht }));
 const protokolliere = vi.hoisted(() => vi.fn(async (_e: Record<string, unknown>) => {}));
 vi.mock("../brett/api", () => ({ protokolliere }));
 // Read by its quelle (no `lesen`): the bytes and the notes come from the core.
@@ -1163,6 +1166,71 @@ describe("PdfFenster annotations", () => {
       seite: 5,
       zoom: 125,
       scrollTop: 800,
+    });
+  });
+
+  describe("coming back (3051)", () => {
+    const zeige = async (sprung?: { seite: number; nr: number }) => {
+      wurzel = document.createElement("div");
+      document.body.append(wurzel);
+      root = createRoot(wurzel);
+      await act(async () =>
+        root.render(
+          <PdfFenster
+            datei="lang.pdf"
+            seite={sprung?.seite ?? 1}
+            sprung={sprung}
+            merkeOrt={sprung ? "leiste:lang.pdf" : "datei:lang"}
+            lesen={async () => new ArrayBuffer(1)}
+            meta={async () => ({ mtimeMs: 1, groesse: 1 })}
+            cacheSchluessel="datei:lang"
+            onFehler={() => {}}
+          />,
+        ),
+      );
+    };
+    const zu = () => {
+      act(() => root.unmount());
+      wurzel.remove();
+    };
+    const seite = () => wurzel.querySelector<HTMLInputElement>("input[aria-label='Seite']")!.value;
+    const klick = (name: string) => act(async () => wurzel.querySelector<HTMLElement>(`[aria-label='${name}']`)!.click());
+
+    it("comes back at page and zoom, and draws that page before the observer answers", async () => {
+      await zeige();
+      await klick("Nächste Seite");
+      await klick("Nächste Seite");
+      await klick("Größer");
+      zu();
+      dokument.zeichne.mockClear();
+      await zeige();
+      expect(seite()).toBe("3");
+      expect(wurzel.querySelector(".pdf-zoom-wert")!.textContent).toBe("125 %");
+      expect(dokument.zeichne.mock.calls[0]?.[0]).toBe(3);
+    });
+
+    it("does not repeat a jump already made, but makes a new one", async () => {
+      await zeige({ seite: 5, nr: 7 });
+      expect(seite()).toBe("5");
+      await klick("Nächste Seite");
+      zu();
+      await zeige({ seite: 5, nr: 7 });
+      expect(seite()).toBe("6");
+      zu();
+      await zeige({ seite: 9, nr: 8 });
+      expect(seite()).toBe("9");
+    });
+
+    it("keeps the old version on screen until the changed file is read, then opens the new one", async () => {
+      let fertig!: (r: unknown) => void;
+      const neu = { ...dokument, seiten: 30, schliesse: vi.fn() };
+      const treffer = (d: object, frisch: boolean) => ({ dokument: d, stand: "s", cacheHit: true, frisch: Promise.resolve(frisch) });
+      pdfSofort.mockReturnValueOnce(treffer(dokument, false)).mockReturnValueOnce(treffer(neu, true));
+      oeffnePdfGecacht.mockImplementationOnce(() => new Promise((r) => (fertig = r)));
+      await zeige();
+      expect(wurzel.querySelectorAll(".pdf-blatt")).toHaveLength(24);
+      await act(async () => fertig({ dokument: neu, stand: "s2", cacheHit: false }));
+      expect(wurzel.querySelectorAll(".pdf-blatt")).toHaveLength(30);
     });
   });
 

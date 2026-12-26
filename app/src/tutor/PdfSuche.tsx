@@ -17,6 +17,9 @@ export interface PdfSucheApi {
   textLesen?: (vault: string, kennung: string) => Promise<string>;
 }
 
+/** The list last read, per board: shown at once on the next opening while it is read again (3051). */
+const zuletzt = new WeakMap<object, { brett: string | null; cortex?: string; alle: SuchDatei[] }>();
+
 /** The picker of the sidebar: reads the file lists once per open and hands them to [`DateiBaum`]. */
 export function PdfSuche({
   brett,
@@ -33,8 +36,12 @@ export function PdfSuche({
   baum?: (vault: string) => Promise<Pick<Baum, "dateien">>;
   whiteboards?: () => Promise<Whiteboard[]>;
 }) {
-  const [alle, setAlle] = useState<SuchDatei[] | null>(null);
-  const [cortex, setCortex] = useState<string>();
+  const [gemerkt] = useState(() => {
+    const z = zuletzt.get(baum);
+    return z?.brett === brett ? z : undefined;
+  });
+  const [alle, setAlle] = useState<SuchDatei[] | null>(gemerkt?.alle ?? null);
+  const [cortex, setCortex] = useState(gemerkt?.cortex);
   const [fehler, setFehler] = useState<string | null>(null);
   const apiRef = useRef({ vaults, baum, whiteboards, onWaehle });
   apiRef.current = { vaults, baum, whiteboards, onWaehle };
@@ -53,9 +60,10 @@ export function PdfSuche({
         apiRef.current.onWaehle(pdfs[0]);
         return;
       }
+      zuletzt.set(apiRef.current.baum, { brett, cortex: c, alle: geladen });
       setCortex(c);
       setAlle(geladen);
-    })().catch((e) => aus || setFehler(String(e)));
+    })().catch((e) => aus || gemerkt || setFehler(String(e)));
     return () => {
       aus = true;
     };

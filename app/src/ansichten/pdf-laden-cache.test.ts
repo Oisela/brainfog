@@ -7,6 +7,7 @@ import {
   MAX_SEITEN_CACHE,
   oeffnePdfGecacht,
   pdfCacheUngueltig,
+  pdfSofort,
   unterstuetztModernesPdfJs,
 } from "./pdf-laden";
 
@@ -129,6 +130,32 @@ vi.mock("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url", () => ({ default: "" }
 afterEach(() => {
   leerePdfCache();
   mockState.reset();
+});
+
+describe("pdfSofort (3051)", () => {
+  const v1 = async () => ({ mtimeMs: 1000, groesse: 4096 });
+
+  it("hands out the cached document before the file was looked at, and says afterwards whether it changed", async () => {
+    expect(pdfSofort("datei:v1:d1", v1)).toBeNull();
+    const lesen = async () => new ArrayBuffer(16);
+    (await oeffnePdfGecacht({ schluessel: "datei:v1:d1", meta: v1, lesen, version: async () => "s1" })).dokument.schliesse();
+
+    const haengt = pdfSofort("datei:v1:d1", () => new Promise(() => {}))!;
+    expect(haengt).toMatchObject({ stand: "s1", cacheHit: true });
+    expect(await pdfSofort("datei:v1:d1", v1)!.frisch).toBe(true);
+    expect(await pdfSofort("datei:v1:d1", async () => ({ mtimeMs: 2000, groesse: 4096 }))!.frisch).toBe(false);
+    expect(await pdfSofort("datei:v1:d1", () => Promise.reject(new Error("weg")))!.frisch).toBe(false);
+  });
+
+  it("keeps an open document alive while a newer version replaces it in the cache", async () => {
+    const lesen = async () => new ArrayBuffer(16);
+    (await oeffnePdfGecacht({ schluessel: "datei:v1:d1", meta: v1, lesen })).dokument.schliesse();
+    const alt = pdfSofort("datei:v1:d1", v1)!;
+    await oeffnePdfGecacht({ schluessel: "datei:v1:d1", meta: async () => ({ mtimeMs: 2000, groesse: 1 }), lesen });
+    expect(mockState.created[0].destroy).not.toHaveBeenCalled();
+    alt.dokument.schliesse();
+    expect(mockState.created[0].destroy).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("LRU-PDF-Dokument-Cache (#2579)", () => {
