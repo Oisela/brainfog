@@ -230,7 +230,7 @@ export function DesignVergleich() {
             nr={2}
             buchstabe="C"
             titel="Vollhöhe mit Rahmen (44 px)"
-            wo="Heute: Hans-Eingabe, Diktat-Knopf"
+            wo="Heute: Tutor-Eingabe, Diktat-Knopf"
             grund="nur neben 44-px-Eingabefeldern"
             gewaehlt={wahl[2] === "C"}
           >
@@ -556,7 +556,7 @@ export function DesignVergleich() {
             nr={10}
             buchstabe="B"
             titel="Chips rund (Pille) + Suche eckig (6 px)"
-            wo="Heute: Home-Schilder, Plan-Marke, Hans-Schild"
+            wo="Heute: Home-Schilder, Plan-Marke, Tutor-Schild"
             gewaehlt={wahl[10] === "B"}
           >
             <div className="dv-zeile">
@@ -570,7 +570,7 @@ export function DesignVergleich() {
             nr={10}
             buchstabe="C"
             titel="Beides rund (Pille 999 px)"
-            wo="Heute: Whiteboard-Suche & Hans-Kachel-Badge"
+            wo="Heute: Whiteboard-Suche & Tutor-Kachel-Badge"
             gewaehlt={wahl[10] === "C"}
           >
             <div className="dv-zeile">

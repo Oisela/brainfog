@@ -374,7 +374,7 @@ describe("appSprache English UI coverage (AT1731)", () => {
       );
     });
     const text = ziel.textContent ?? "";
-    expect(text).toContain("Nothing due right now. Pick something from your files or ask Hans.");
+    expect(text).toContain("Nothing due right now. Pick something from your files or ask the tutor.");
     expect(text).toContain("Pick something from Files");
     expect(text).toContain("Guided session or past sessions");
   });

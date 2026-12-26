@@ -5,6 +5,7 @@ import { kontext, planWeiter, usePlanStand } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
 import { sendeAnTutor } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
+import { useTutorName } from "../tutor/tutorName";
 import {
   abgehakt,
   aktuelleFrage,
@@ -127,6 +128,7 @@ function Zeichen({ s, e }: { s: ZettelStand; e: ZettelEintrag }) {
  */
 export function ZettelRand({ brett }: Plaetze["rand"]) {
   const s = useZettel(brett);
+  const tutor = useTutorName();
   const [eingeklappt, setEingeklappt] = useState(false);
   const filter = useZettelFilter(
     s?.eintraege ?? [],
@@ -164,7 +166,7 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
         : s.eintraege.length > 0
           ? "Weitere Fragen einfach sagen oder tippen. Sonst unten auf „Das waren alle“."
           : "Stell deine Fragen per Mikrofon oder Chat. Wenn du fertig bist: „Das waren alle“."
-      : "Du redest einfach. Hans schreibt mit. Antippen ändert einen Eintrag.";
+      : `Du redest einfach. ${tutor} schreibt mit. Antippen ändert einen Eintrag.`;
   return (
     <aside
       className="zettel"

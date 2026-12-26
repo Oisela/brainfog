@@ -51,6 +51,7 @@ import { stundeStart, type Stunde } from "../../steuerung/api";
 import { BudgetLink } from "../gefuehrt/BudgetLink";
 import { frageAusAuswahl, hoereTutorAnfragen, hoereTutorFokus, hoereTutorOeffnen, hoereVorlagen } from "../anfrage";
 import { begleitKontext } from "../begleit";
+import { setzeHans, tutorName, useHansAn } from "../tutorName";
 import { befehlText, KOMMT_SPAETER, treffer, type Befehl } from "../befehle";
 import { sitzungswahl } from "../sitzungswahl";
 import { BlattBereich, BlattKnopf, useFreiStand } from "./BlattBereich";
@@ -116,7 +117,7 @@ export function statusZeile(z: FreiZustand, satz: string | null = null, sprache:
     const urteil = istAnsatzRunde(runde.frage) ? ersterSatz(text) : "";
     return [urteil, satz, frageAmEnde(text)].filter((t, i, alle) => t && (t === satz || !satz.includes(t)) && alle.indexOf(t) === i).join(" ");
   }
-  if (z.frage !== null) return (z.live && schreibtZeile(z.live, "Hans")) || uebersetze(sprache, "Hans denkt nach …", "Hans is thinking …");
+  if (z.frage !== null) return (z.live && schreibtZeile(z.live, tutorName(sprache))) || `${tutorName(sprache)} ${uebersetze(sprache, "denkt nach …", "is thinking …")}`;
   if (z.zeile) return z.zeile;
   if (!z.stand.bereit) return z.stand.grund ?? uebersetze(sprache, "Der Tutor ist gerade nicht bereit.", "The tutor is not ready right now.");
   const letzte = trenneWerkzeuge(sichtbar.at(-1)?.antwort ?? "").text;
@@ -405,7 +406,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const ueberall = lies(`${TUTOR_SEITE_KEY}.ueberall`) === "ja";
   const breiteSync = lies("lern.hansSpalteBreite.sync") === "ja";
   // Hans can be switched off in the gear.
-  const mitHans = lies("lern.hansZeigen") === "ja";
+  const mitHans = useHansAn();
   // Lektion + Vorlesen AN defaults to full-width lesson with compact bottom bar (#2026);
   // Vorlesen AUS (reading mode) and Übung keep the right side column.
   const platzKey = lektionVorlesen
@@ -1562,7 +1563,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 <Zeile text={kurzeZeile(zeile)} />
               </span>
             )}
-            {/* Folded: status badge sits right in the bar; unfolded: switches up into `.hans-karte-kopf`; hidden while idle (4. 12.) or when the status text already says "Hans denkt nach …" (#2006). */}
+            {/* Folded: status badge sits right in the bar; unfolded: switches up into `.hans-karte-kopf`; hidden while idle (4. 12.) or when the status text already says "… denkt nach …" (#2006). */}
             {!zeigeKarte && schild && schild !== "wartet" && schild !== "denkt" && (
               <span className={`hans-schild z-${schild}`} data-testid="hans-schild">
                 {schildText(schild, sprache)}
@@ -1709,10 +1710,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 <input
                   type="checkbox"
                   checked={mitHans}
-                  onChange={(e) => {
-                    schreib("lern.hansZeigen", e.target.checked ? "ja" : "nein");
-                    neuLesen((n) => n + 1);
-                  }}
+                  onChange={(e) => setzeHans(e.target.checked)}
                 />
                 {t("Hans zeigen", "Show Hans")}
               </label>

@@ -11,7 +11,7 @@ import { hoereFeedbackAnfragen, setzeAnfragenZurueck } from "../../feedback/anfr
 import { passendGemacht } from "../../feedback/bilder";
 import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import { fokussiereTutorFeld, legeVor, oeffneTutorLeiste, sendeAnTutor, setzeTutorAnfragenZurueck, tutorHoertZu } from "../anfrage";
-import { BEFEHLE } from "../befehle";
+import { BEFEHLE, befehlText } from "../befehle";
 import * as befehle from "../befehle";
 import type { AnsichtId } from "../../layout/ansichten";
 import type { Stunde } from "../../steuerung/api";
@@ -71,8 +71,8 @@ describe("status line", () => {
     expect(statusZeile(LEER)).toBe("Tutor lädt …");
     expect(statusZeile({ ...LEER, stand: STAND })).toBe("Bereit.");
     expect(statusZeile({ ...LEER, stand: { ...STAND, verbindung: "Claude-Abo · Opus" } })).toBe("Bereit, über Claude-Abo · Opus.");
-    expect(statusZeile({ ...LEER, stand: STAND, frage: "x", live: "" })).toBe("Hans denkt nach …");
-    expect(statusZeile({ ...LEER, stand: STAND, frage: "x", live: "Ja" })).toBe("Hans schreibt … 1 Wort");
+    expect(statusZeile({ ...LEER, stand: STAND, frage: "x", live: "" })).toBe("Der Tutor denkt nach …");
+    expect(statusZeile({ ...LEER, stand: STAND, frage: "x", live: "Ja" })).toBe("Der Tutor schreibt … 1 Wort");
     expect(statusZeile({ ...LEER, stand: STAND, blatt: { art: "liest", name: "blatt-4.pdf" } })).toBe("blatt-4.pdf wird gelesen …");
     expect(statusZeile({ ...LEER, stand: STAND, zeile: "Keine Verbindung." })).toBe("Keine Verbindung.");
     expect(statusZeile({ ...LEER, stand: { ...STAND, bereit: false, grund: "Keine Verbindung eingerichtet." } })).toBe(
@@ -120,7 +120,7 @@ describe("status line", () => {
     expect(statusZeile({ ...LEER, stand: mitVerlauf })).toBe("Erster Satz.");
     expect(statusZeile({ ...LEER, stand: { ...mitVerlauf, bereit: false, grund: "Kein Key." } })).toBe("Kein Key.");
     expect(statusZeile({ ...LEER, stand: mitVerlauf, zeile: "Hinweis." })).toBe("Hinweis.");
-    expect(statusZeile({ ...LEER, stand: mitVerlauf, frage: "x", live: "", zeile: "Hinweis." })).toBe("Hans denkt nach …");
+    expect(statusZeile({ ...LEER, stand: mitVerlauf, frage: "x", live: "", zeile: "Hinweis." })).toBe("Der Tutor denkt nach …");
     expect(statusZeile({ ...LEER, stand: mitVerlauf, frage: "x", live: "Live", zeile: null }, "Satz vom Block.")).toBe("Satz vom Block.");
     expect(statusZeile({ ...LEER, stand: mitVerlauf, zeile: "Fehler." }, "Satz vom Block.")).toBe("Fehler.");
     expect(statusZeile({ ...LEER, stand: mitVerlauf, zeile: "Warnung.", hinweis: true }, "Satz vom Block.")).toBe("Satz vom Block.");
@@ -253,6 +253,26 @@ describe("Hans' bar", () => {
     localStorage.setItem("lern.hansZeigen", "ja");
     await zeige(null, "tutor");
     expect(box.querySelector(".hans-ecke")).not.toBeNull();
+  });
+
+  it("names Hans in its texts only while „Hans zeigen“ is ticked, else the tutor", async () => {
+    zustand = { ...LEER, stand: STAND, frage: "x", live: "" };
+    // Folded at the bottom the status line says it, unfolded only the badge.
+    localStorage.setItem("lern.tutorSeite.tutor", "unten");
+    await zeige(null, "tutor");
+    const einklappen = box.querySelector<HTMLButtonElement>('button[title="Einklappen"]');
+    if (einklappen) await act(async () => einklappen.click());
+    const status = () => box.querySelector(".hans-status-text")?.textContent;
+    expect(status()).toBe("Der Tutor denkt nach …");
+    const ueben = BEFEHLE.find((b) => b.name === "/üben")!;
+    expect([befehlText(ueben), befehlText(ueben, "en")]).toEqual(["Der Tutor fragt dich ab", "The tutor quizzes you"]);
+    await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label="Einstellungen des Tutors"]')!.click());
+    const schalter = [...box.querySelectorAll("label")].find((l) => l.textContent === "Hans zeigen")!.querySelector("input")!;
+    await act(async () => schalter.click());
+    expect(status()).toBe("Hans denkt nach …");
+    expect([befehlText(ueben), befehlText(ueben, "en")]).toEqual(["Hans fragt dich ab", "Hans quizzes you"]);
+    await act(async () => schalter.click());
+    expect(status()).toBe("Der Tutor denkt nach …");
   });
 
   async function tippe(text: string) {
@@ -933,7 +953,7 @@ describe("Hans' bar", () => {
     await zeige(null, "heute");
     const einklappen = box.querySelector<HTMLButtonElement>('button[title="Einklappen"]');
     if (einklappen) await act(async () => einklappen.click());
-    expect(box.querySelector(".hans-status-text")?.textContent).toContain("Hans denkt nach");
+    expect(box.querySelector(".hans-status-text")?.textContent).toContain("Der Tutor denkt nach");
     expect(box.querySelector('[data-testid="hans-schild"]')).toBeNull();
   });
 

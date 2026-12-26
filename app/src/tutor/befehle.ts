@@ -2,6 +2,7 @@ import type { AppSprache } from "../einstellungen/appSprache";
 import type { SeiteId } from "../einstellungen/seiten";
 import type { AnsichtId } from "../layout/ansichten";
 import type { TutorModus } from "./gefuehrt/api";
+import { tutorName } from "./tutorName";
 
 /**
  * What a slash command does. Every kind is something the app already does elsewhere; the bar only
@@ -22,6 +23,7 @@ export type Handlung =
 
 export interface Befehl {
   name: string;
+  /** `{tutor}` stands for the tutor's name (`tutorName`). */
   text: string;
   textEn?: string;
   /** `null`: disabled command that stays inert in the menu. */
@@ -32,7 +34,7 @@ export const KOMMT_SPAETER = "derzeit nicht verfügbar";
 
 /** Returns the localized description of a slash command. */
 export function befehlText(b: Befehl, sprache: AppSprache = "de"): string {
-  return sprache === "en" ? (b.textEn ?? b.text) : b.text;
+  return (sprache === "en" ? (b.textEn ?? b.text) : b.text).replace("{tutor}", tutorName(sprache));
 }
 
 /** The one table: command → handling that exists today. Order as in the design. */
@@ -43,8 +45,8 @@ export const BEFEHLE: readonly Befehl[] = [
   { name: "/lernen", text: "Lektionen, eine öffnen", textEn: "lessons, open one", handlung: { art: "ort", ansicht: "lernen" } },
   { name: "/wiederholen", text: "fällige Karten wiederholen", textEn: "review due cards", handlung: { art: "ort", ansicht: "wiederholen" } },
   { name: "/öffnen", text: "eine Notiz öffnen (Strg+O)", textEn: "open a note (Ctrl+O)", handlung: { art: "notiz" } },
-  { name: "/erklären", text: "Hans erklärt dir etwas", textEn: "Hans explains something", handlung: { art: "frage", text: "Erkläre mir " } },
-  { name: "/üben", text: "Hans fragt dich ab", textEn: "Hans quizzes you", handlung: { art: "frage", text: "Frag mich ab zu " } },
+  { name: "/erklären", text: "{tutor} erklärt dir etwas", textEn: "{tutor} explains something", handlung: { art: "frage", text: "Erkläre mir " } },
+  { name: "/üben", text: "{tutor} fragt dich ab", textEn: "{tutor} quizzes you", handlung: { art: "frage", text: "Frag mich ab zu " } },
   { name: "/vergessen", text: "5 Minuten: Vergessenes zurückholen", textEn: "5 minutes: refresh forgotten topics", handlung: { art: "frage", text: "5 Minuten: Hol mir Vergessenes zurück in " } },
   { name: "/sitzung", text: "geführte Sitzung wählen, frühere Sitzungen", textEn: "choose guided session, past sessions", handlung: { art: "sitzung", modus: null } },
   { name: "/sitzung-lernen", text: "geführt lernen, Schritt für Schritt", textEn: "guided learning, step by step", handlung: { art: "sitzung", modus: "lehren" } },

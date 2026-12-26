@@ -4,6 +4,7 @@ import { tutorBrett } from "../brett/seite";
 import { uebungApi } from "../brett/uebung";
 import { useNavigation } from "../layout/navigation";
 import type { UebungWunsch } from "../../../typen/UebungWunsch";
+import { tutorName } from "../tutor/tutorName";
 import { planAbAufgabe } from "./aufgaben";
 
 export function BlattUebung({ datei, titel, nr, aufgabe, buchstabe, pruefung, onZu }: {
@@ -50,7 +51,7 @@ export function BlattUebung({ datei, titel, nr, aufgabe, buchstabe, pruefung, on
       <div className="lektion-seite">
         <p>{titel} · Aufgabe {nr}</p>
         {(liest || startet || bereit) && (
-          <p role="status">{liest ? "Hans bereitet die Aufgabe vor …" : startet ? "Übung wird geöffnet …" : "Bereit."}</p>
+          <p role="status">{liest ? `${tutorName()} bereitet die Aufgabe vor …` : startet ? "Übung wird geöffnet …" : "Bereit."}</p>
         )}
         {fehler && <p className="fehler" role="alert">{fehler}</p>}
       </div>

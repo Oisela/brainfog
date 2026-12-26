@@ -28,7 +28,7 @@
     { "gruppe": "global", "taste": "Strg+Umschalt+F", "beschreibung": "Fokus-Modus umschalten" },
     { "gruppe": "global", "taste": "Strg+Umschalt+M", "beschreibung": "Feedback-Dialog öffnen" },
     { "gruppe": "global", "taste": "Esc", "beschreibung": "Dialog/Fokus-Modus/Ansicht schließen bzw. zurück" },
-    { "gruppe": "tutor", "taste": "/", "beschreibung": "Befehle in Hans' Leiste öffnen (z. B. /feedback, /hilfe-tasten)" },
+    { "gruppe": "tutor", "taste": "/", "beschreibung": "Befehle in der Leiste des Tutors öffnen (z. B. /feedback, /hilfe-tasten)" },
     { "gruppe": "tutor", "taste": "Strg+V", "beschreibung": "Bis zu 4 Screenshots direkt ins Tutor-Eingabefeld einfügen" },
     { "gruppe": "lektion", "taste": "Leertaste / →", "beschreibung": "Nächster Schritt in der Lektion" },
     { "gruppe": "lektion", "taste": "1–9", "beschreibung": "Option bei Auswahlfragen wählen" },

@@ -138,8 +138,8 @@ export function Startkarte({ stunde, onUeben }: { stunde: Stunde; onUeben: (frag
           wege.length === 0 && (
             <p className="hans-start-satz">
               {t(
-                "Gerade steht nichts an. Hol dir etwas aus deinen Dateien oder frag Hans.",
-                "Nothing due right now. Pick something from your files or ask Hans.",
+                "Gerade steht nichts an. Hol dir etwas aus deinen Dateien oder frag den Tutor.",
+                "Nothing due right now. Pick something from your files or ask the tutor.",
               )}
             </p>
           )

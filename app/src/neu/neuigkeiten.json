@@ -3535,7 +3535,7 @@
     },
     {
       "id": "hans-leiste",
-      "titel": "Hans' Leiste mit /-Befehlen",
+      "titel": "Leiste des Tutors mit /-Befehlen",
       "satz": "Unten in Tutor, Ablage und Notizen tippst du „/“ und wählst einen Befehl, etwa /erklären, /üben oder /blatt.",
       "ziel": "tutor",
       "probier": "Tipp im Tutor unten „/üben“ und lass dir eine Aufgabe geben."

@@ -18,6 +18,7 @@ import { leiste, LiveKnopf, VorlesenKnopf, VorlesenPause } from "../sprache/Leis
 import { KartenStimmeSymbol } from "../wiederholen/KartenStimmeKnopf";
 import { MeldungsPlatz } from "../sprache/meldung";
 import { SCHILD } from "./frei/HansLeiste";
+import { tutorName } from "./tutorName";
 import { BudgetLink, zeitraumText } from "./gefuehrt/BudgetLink";
 import type { TutorSteuerung, TutorZustand } from "./steuerung";
 import type { AppletEintrag } from "./typen";
@@ -232,7 +233,7 @@ export function TutorAnsicht({
             <li aria-live="polite" aria-busy="true">
               <p className="tutor-frage">{z.frage}</p>
               {z.live ? <TutorAntwort text={z.live} /> : <p className="gedaempft">…</p>}
-              {z.live && <p className="gedaempft klein">{schreibtZeile(z.live, "Hans")}</p>}
+              {z.live && <p className="gedaempft klein">{schreibtZeile(z.live, tutorName())}</p>}
             </li>
           )}
           {!laeuft && <ModellZeile meldung={z.meldung} />}
