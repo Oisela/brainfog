@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import type { Kiste } from "../geometrie";
 import {
@@ -63,10 +63,13 @@ export function useAbdeckModus(brettId: string, elemente: readonly BrettLiegend[
   const [aktiv, setAktiv] = useState(false);
   const [zustand, setZustand] = useState<AbdeckZustand>(LEER_ZUSTAND);
 
-  useEffect(() => {
+  // Reset while rendering: an effect would first show the old board's covers on the new board.
+  const [letztesBrett, setLetztesBrett] = useState(brettId);
+  if (letztesBrett !== brettId) {
+    setLetztesBrett(brettId);
     setAktiv(false);
     setZustand(LEER_ZUSTAND);
-  }, [brettId]);
+  }
 
   const abdeckbare = useMemo(() => abdeckbareElemente(elemente), [elemente]);
   const { aufgedeckt: anzahlAufgedeckt, gesamt } = useMemo(
@@ -117,7 +120,8 @@ export function useAbdeckModus(brettId: string, elemente: readonly BrettLiegend[
 
   const alleAufdecken = useCallback(() => {
     setZustand((alt) => ({
-      aufgedeckt: new Set(abdeckbare.map((el) => el.id)),
+      // Keep removed tiles too: their ratings survive, and undo must not return them covered but rated.
+      aufgedeckt: new Set([...alt.aufgedeckt, ...abdeckbare.map((el) => el.id)]),
       bewertungen: alt.bewertungen,
     }));
   }, [abdeckbare]);
