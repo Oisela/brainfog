@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { bytesZuBase64 } from "../api";
 import { explorerApi } from "../explorer/api";
 import { Vorschau } from "./Kapitelwahl";
@@ -9,7 +9,7 @@ import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { KettenZeichen } from "./KettenZeichen";
 import { uebungApi, stillerModus, useStillerModus } from "./uebung";
 import { ketteApi, ketteStore, OHNE_BRETT, type KettenThema } from "./uebung-kette";
-import { haengtAb, machtGerade, modellKurz, THEORIE_STILLE_AB_S } from "./warten";
+import { haengtAb, machtGerade, modellKurz, THEORIE_GESAMT_AB_MIN, THEORIE_STILLE_AB_S } from "./warten";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import { hashFuer } from "../einstellungen/seiten";
@@ -436,6 +436,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const schrittIdx = zeilen.length > 0 ? (offeneZeileIdx >= 0 ? offeneZeileIdx : zeilen.length - 1) : fallbackIdx;
   const schrittNr = schrittIdx + 1;
   const schritteGesamt = zeilen.length > 0 ? zeilen.length : fallbackSchritte.length;
+  const fertigeSchritte = zeilen.length > 0 ? zeilen.filter((z) => z.stand === "fertig").length : fallbackIdx;
+  const fortschrittAnteil = schritteGesamt > 0 ? Math.min(100, Math.round((fertigeSchritte / schritteGesamt) * 100)) : 0;
   const aktiverSchritt =
     zeilen.length > 0 ? zeilen[schrittIdx]?.schritt : (["lesen", "planen", "schreiben"] as const)[fallbackIdx];
   const istTheorieSchritt = aktiverSchritt === "schreiben";
@@ -458,7 +460,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       {/* Outside the window so minimizing never stops live probing of theory tiles (UE3 / #1807). */}
       {lauf?.art === "liest" && <ProbeLaeufer />}
       <Dialog
-        className="lektion-fenster"
+        className="lektion-fenster uebung-fenster"
         label="Übung starten"
         groesseMerken="uebung"
         onSchliessen={ablegen}
@@ -774,9 +776,12 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                           <span>{z.text}</span>
                         </li>
                       ) : z.stand === "offen" ? (
-                        <Schritt key={z.schritt} fertig={false} laeuft={false}>
-                          {z.text}
-                        </Schritt>
+                        <li key={z.schritt} className="lektion-schritt uebung-schritt-offen">
+                          <span className="lektion-schritt-zeichen" aria-hidden="true">
+                            •
+                          </span>
+                          <span>{z.text}</span>
+                        </li>
                       ) : (
                         <Schritt key={z.schritt}>{gefunden && z.schritt === "planen" ? `${z.text}: ${anzahl(gefunden)} gefunden …` : `${z.text} …`}</Schritt>
                       ),
@@ -825,24 +830,42 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                 {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
               </ol>
               {lauf.art === "liest" && (
-                <p className="gedaempft lektion-live">
-                  {machtGerade({
-                    was: (
-                      lauf.aktion ??
-                      (loesungLaeuft
-                        ? "Lösungsblatt rechnen"
-                        : zeilen[schrittIdx]?.text ?? fallbackSchritte[fallbackIdx])
-                    ).replace(/\s*…$/, ""),
-                    zeichen: textStand.length,
-                    stilleS: stilleSek,
-                    modell: modellKurz(aktivesModell),
-                    schrittNr,
-                    schritteGesamt,
-                    timeoutS: istTheorieSchritt ? THEORIE_STILLE_AB_S : haengtAb(lauf.pause ?? 0),
-                    fristArt: istTheorieSchritt ? "timeout" : "hinweis",
-                    danach: danachSchritt,
-                  })}
-                </p>
+                <>
+                  <div className="uebung-fortschritt">
+                    <span
+                      className="lektion-balken anteil"
+                      role="progressbar"
+                      aria-label="Fortschritt der Vorbereitung"
+                      aria-valuemin={0}
+                      aria-valuemax={schritteGesamt}
+                      aria-valuenow={fertigeSchritte}
+                      aria-valuetext={`Schritt ${schrittNr} von ${schritteGesamt}`}
+                      style={{ "--anteil": `${fortschrittAnteil}%` } as CSSProperties}
+                    />
+                    <span className="uebung-fortschritt-text">
+                      Schritt {schrittNr}/{schritteGesamt}
+                    </span>
+                  </div>
+                  <p className="gedaempft lektion-live">
+                    {machtGerade({
+                      was: (
+                        lauf.aktion ??
+                        (loesungLaeuft
+                          ? "Lösungsblatt rechnen"
+                          : zeilen[schrittIdx]?.text ?? fallbackSchritte[fallbackIdx])
+                      ).replace(/\s*…$/, ""),
+                      zeichen: textStand.length,
+                      stilleS: stilleSek,
+                      modell: modellKurz(aktivesModell),
+                      schrittNr,
+                      schritteGesamt,
+                      timeoutS: istTheorieSchritt ? THEORIE_STILLE_AB_S : haengtAb(lauf.pause ?? 0),
+                      fristArt: istTheorieSchritt ? "timeout" : "hinweis",
+                      gesamtMin: istTheorieSchritt ? THEORIE_GESAMT_AB_MIN : undefined,
+                      danach: danachSchritt,
+                    })}
+                  </p>
+                </>
               )}
               {lauf.art === "liest" && haengt && (
                 <div className="lektion-haengt" role="status">

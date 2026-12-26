@@ -9,6 +9,9 @@ export const HAENGT_AB_S = 180;
 /** Silence timeout of the theory step, mirrors `THEORIE_FRISTEN.stille` in `tutor_uebung.rs` (#2708). */
 export const THEORIE_STILLE_AB_S = 120;
 
+/** Total timeout of the theory step in minutes, mirrors `THEORIE_FRISTEN.gesamt` in `tutor_uebung.rs` (#2708). */
+export const THEORIE_GESAMT_AB_MIN = 8;
+
 /**
  * Seconds of silence from which the window warns: 180 s, or twice the longest pause this run already
  * had and came back from, so a slow model that keeps answering is not called stuck.
@@ -34,6 +37,8 @@ export function machtGerade(o: {
   /** Optional silence limit in seconds: backend timeout or client warning threshold. */
   timeoutS?: number;
   fristArt?: "timeout" | "hinweis";
+  /** Optional overall backend limit in minutes (theory step, independent of token silence). */
+  gesamtMin?: number;
   /** Optional next step shown after the active one. */
   danach?: string;
 }): string {
@@ -41,15 +46,17 @@ export function machtGerade(o: {
     o.schrittNr !== undefined && o.schritteGesamt !== undefined
       ? `Schritt ${o.schrittNr}/${o.schritteGesamt}: ${o.was}`
       : `macht gerade: ${o.was}`;
-  const frist =
-    o.timeoutS !== undefined
-      ? ` · ${o.fristArt === "timeout" ? "Timeout bei" : "Hinweis ab"} ${o.timeoutS} s`
-      : "";
+  const istTheorieTimeout = o.timeoutS !== undefined && o.fristArt === "timeout";
+  const theorieFrist = istTheorieTimeout
+    ? ` · Abbruch nach ${o.timeoutS} s ohne neue Kachel${o.gesamtMin !== undefined ? `, max. ${o.gesamtMin} min` : ""}`
+    : "";
+  const hinweisFrist =
+    o.timeoutS !== undefined && !istTheorieTimeout ? ` · Hinweis ab ${o.timeoutS} s` : "";
   const status =
     o.zeichen > 0 && o.stilleS < 2
-      ? `${o.modell} schreibt (${o.zeichen} Zeichen)`
+      ? `${o.modell} schreibt (${o.zeichen} Zeichen)${theorieFrist}`
       : o.timeoutS !== undefined
-        ? `${o.stilleS} s${frist} · wartet auf ${o.modell}`
+        ? `${o.stilleS} s${hinweisFrist || theorieFrist} · wartet auf ${o.modell}`
         : `wartet seit ${o.stilleS} s auf ${o.modell}`;
   const weiter = o.danach ? ` · danach: ${o.danach}` : "";
   return `${kopf} · ${status}${weiter}`;

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { HAENGT_AB_S, THEORIE_STILLE_AB_S, haengtAb, machtGerade, modellKurz, pauseNach } from "./warten";
+import { HAENGT_AB_S, THEORIE_GESAMT_AB_MIN, THEORIE_STILLE_AB_S, haengtAb, machtGerade, modellKurz, pauseNach } from "./warten";
 
 describe("Statuszeile der Vorbereitung (T6j)", () => {
   it("warnt ab 180 s, bei einem langsamen Modell erst ab der doppelten längsten Pause", () => {
@@ -11,10 +11,12 @@ describe("Statuszeile der Vorbereitung (T6j)", () => {
     expect(haengtAb(100_000)).toBe(200);
   });
 
-  it("spiegelt das Theorie-Stille-Limit (120 s) aus tutor_uebung.rs", () => {
+  it("spiegelt die Theorie-Fristen (120 s Stille, 8 min gesamt) aus tutor_uebung.rs", () => {
     expect(THEORIE_STILLE_AB_S).toBe(120);
+    expect(THEORIE_GESAMT_AB_MIN).toBe(8);
     const rs = readFileSync(resolve(process.cwd(), "src-tauri/src/tutor_uebung.rs"), "utf8");
     expect(rs).toMatch(/stille:\s*Duration::from_secs\(120\)/);
+    expect(rs).toMatch(/gesamt:\s*Duration::from_secs\(8\s*\*\s*60\)/);
   });
 
   it("merkt sich die längste Pause", () => {
@@ -58,9 +60,28 @@ describe("Statuszeile der Vorbereitung (T6j)", () => {
         schritteGesamt: 3,
         timeoutS: 120,
         fristArt: "timeout",
+        gesamtMin: 8,
         danach: "Startbereit („Los“)",
       }),
-    ).toBe("Schritt 3/3: Theorie vorbereiten · 12 s · Timeout bei 120 s · wartet auf Gemini 4 Neon · danach: Startbereit („Los“)");
+    ).toBe(
+      "Schritt 3/3: Theorie vorbereiten · 12 s · Abbruch nach 120 s ohne neue Kachel, max. 8 min · wartet auf Gemini 4 Neon · danach: Startbereit („Los“)",
+    );
+    expect(
+      machtGerade({
+        was: "Theorie vorbereiten",
+        zeichen: 85,
+        stilleS: 0,
+        modell: "Gemini 4 Neon",
+        schrittNr: 3,
+        schritteGesamt: 3,
+        timeoutS: 120,
+        fristArt: "timeout",
+        gesamtMin: 8,
+        danach: "Startbereit („Los“)",
+      }),
+    ).toBe(
+      "Schritt 3/3: Theorie vorbereiten · Gemini 4 Neon schreibt (85 Zeichen) · Abbruch nach 120 s ohne neue Kachel, max. 8 min · danach: Startbereit („Los“)",
+    );
     expect(
       machtGerade({
         was: "Aufgaben planen",

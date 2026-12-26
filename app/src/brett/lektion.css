@@ -251,8 +251,7 @@
   overflow: hidden;
   animation: lektion-schritt-kommt 0.25s ease-out;
 }
-.lektion-schritt.laeuft,
-.lektion-schritt:not([data-fertig]) {
+.lektion-schritt.laeuft {
   color: var(--muted);
 }
 .lektion-schritt-zeichen {
@@ -262,9 +261,6 @@
   width: var(--s4);
   height: var(--s4);
   color: var(--ok);
-}
-.lektion-schritt:not(.laeuft):not([data-fertig]) > .lektion-schritt-zeichen {
-  color: var(--muted);
 }
 .lektion-schritt-zeichen.warnung {
   color: var(--status-hilfe);
@@ -316,10 +312,6 @@
   font-size: var(--t-xs);
   font-variant-numeric: tabular-nums;
 }
-/* Keep Abbrechen, Neu starten, and the longer Minimieren button on one row while preparing (#2986). */
-.dialog.lektion-fenster:has(.lektion-live) {
-  width: min(620px, calc(100vw - 2 * var(--s6)));
-}
 .lektion-haengt {
   margin-top: var(--s2);
   padding: var(--s2) var(--s3);
@@ -354,8 +346,6 @@
 .lektion-fuss {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   justify-content: flex-end;
   gap: var(--s2);
   padding-top: var(--s3);

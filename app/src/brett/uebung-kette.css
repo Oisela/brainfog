@@ -278,3 +278,32 @@
   color: var(--muted);
   font-size: 1rem;
 }
+
+/* Scoped to UebungFenster so lektion.css and LektionFenster stay untouched (#2986). */
+.uebung-fenster.dialog.lektion-fenster:has(.lektion-live) {
+  width: min(620px, calc(100vw - 2 * var(--s6)));
+}
+.uebung-fenster .lektion-fuss {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.uebung-fenster .uebung-schritt-offen,
+.uebung-fenster .uebung-schritt-offen > .lektion-schritt-zeichen {
+  color: var(--muted);
+}
+.uebung-fenster .uebung-fortschritt {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+.uebung-fenster .uebung-fortschritt > .lektion-balken {
+  flex: 1;
+  min-width: 0;
+}
+.uebung-fenster .uebung-fortschritt-text {
+  flex: none;
+  font-size: var(--t-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}

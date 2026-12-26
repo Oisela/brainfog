@@ -500,14 +500,28 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
       ]);
       expect(knopf("Abbrechen")).toBeDefined();
       expect(knopf("Neu starten")).toBeDefined();
-      // Upcoming step is visible in the checklist so the user knows what comes next.
-      expect(document.querySelector(".lektion-schritte")?.textContent).toContain("Theorie vorbereiten");
+      // Upcoming step is visible in the checklist with its own scoped class (never matching warning rows).
+      const offen = document.querySelector(".lektion-schritte .uebung-schritt-offen");
+      expect(offen?.textContent).toContain("Theorie vorbereiten");
+      // Progress bar reflects finished steps honestly and reports current step via aria-valuetext.
+      const balken = document.querySelector<HTMLElement>('[role="progressbar"]');
+      expect(balken?.getAttribute("aria-valuemin")).toBe("0");
+      expect(balken?.getAttribute("aria-valuemax")).toBe("3");
+      expect(balken?.getAttribute("aria-valuenow")).toBe("1");
+      expect(balken?.getAttribute("aria-valuetext")).toBe("Schritt 2 von 3");
+      expect(document.querySelector(".uebung-fortschritt-text")?.textContent).toBe("Schritt 2/3");
+      // Dialog styles stay scoped to .uebung-fenster (never leak to LektionFenster or override warning colors).
+      expect(document.querySelector(".dialog.uebung-fenster")).not.toBeNull();
+      const ketteCss = readFileSync(resolve(__dirname, "uebung-kette.css"), "utf8");
+      expect(ketteCss).not.toContain(":not([data-fertig])");
+      expect(ketteCss).toContain(".uebung-fenster.dialog.lektion-fenster:has(.lektion-live)");
+      expect(ketteCss).toContain(".uebung-fenster .uebung-schritt-offen");
       // Status line names step number, elapsed time, threshold, model, and next step.
       expect(document.querySelector(".lektion-live")?.textContent).toBe(
         "Schritt 2/3: Aufgaben planen · 2 s · Hinweis ab 180 s · wartet auf Gemini 4 Neon · danach: Theorie vorbereiten",
       );
 
-      // Moving into the theory step switches to the real 120 s backend silence timeout.
+      // Moving into the theory step advances the progress bar and names the real backend limits clearly.
       zeilen = [
         { schritt: "lesen", text: "Gelesen: Übungsblatt 5.pdf", stand: "fertig" },
         { schritt: "planen", text: "Aufgaben geplant", stand: "fertig" },
@@ -516,8 +530,11 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);
       });
+      expect(document.querySelector<HTMLElement>('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("2");
+      expect(document.querySelector<HTMLElement>('[role="progressbar"]')?.getAttribute("aria-valuetext")).toBe("Schritt 3 von 3");
+      expect(document.querySelector(".uebung-fortschritt-text")?.textContent).toBe("Schritt 3/3");
       expect(document.querySelector(".lektion-live")?.textContent).toContain(
-        "Schritt 3/3: Theorie vorbereiten · 4 s · Timeout bei 120 s · wartet auf Gemini 4 Neon · danach: Startbereit („Los“)",
+        "Schritt 3/3: Theorie vorbereiten · 4 s · Abbruch nach 120 s ohne neue Kachel, max. 8 min · wartet auf Gemini 4 Neon · danach: Startbereit („Los“)",
       );
 
       // Neu starten cancels the current run and immediately starts a new preparation.
