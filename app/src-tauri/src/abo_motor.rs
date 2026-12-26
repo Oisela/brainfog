@@ -219,9 +219,43 @@ pub fn mcp_konfig(
     .to_string()
 }
 
+/// Holds a temporary file containing the CLI system prompt so `claude` gets `--system-prompt-file`
+/// instead of a huge command-line argument (Windows limit 32,767 chars, os error 206).
+pub(crate) struct SystemPromptDatei(PathBuf);
+
+impl SystemPromptDatei {
+    pub(crate) fn schreiben(system: &str) -> std::io::Result<Self> {
+        let pfad =
+            std::env::temp_dir().join(format!("brainfog-system-{}.txt", lern_core::Id::new()));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&pfad)?;
+        let datei = Self(pfad);
+        file.write_all(system.as_bytes())?;
+        file.flush()?;
+        Ok(datei)
+    }
+
+    pub(crate) fn pfad(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for SystemPromptDatei {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// The whole call except the conversation, which goes in on stdin: a question starting with `-` must
 /// never read as a switch. `aufwand` is the effort of the tutor window, as on the API (0.7, K8).
-pub fn argumente(modell: &str, aufwand: &str, mcp: &str, system: &str) -> Vec<String> {
+pub fn argumente(modell: &str, aufwand: &str, mcp: &str, system_datei: &Path) -> Vec<String> {
+    let system_pfad = system_datei.to_string_lossy();
     [
         "-p",
         "--output-format",
@@ -232,8 +266,8 @@ pub fn argumente(modell: &str, aufwand: &str, mcp: &str, system: &str) -> Vec<St
         modell,
         "--effort",
         aufwand,
-        "--system-prompt",
-        system,
+        "--system-prompt-file",
+        &system_pfad,
         "--mcp-config",
         mcp,
         "--strict-mcp-config",
@@ -261,7 +295,7 @@ pub fn argumente(modell: &str, aufwand: &str, mcp: &str, system: &str) -> Vec<St
 /// another way, through `mcp`.
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-pub fn vorbereitet(
+pub(crate) fn vorbereitet(
     modell: &str,
     aufwand: &str,
     mcp: &str,
@@ -272,14 +306,14 @@ pub fn vorbereitet(
     verlauf: &[Austausch],
     frage: &str,
     bilder: &[Foto],
-) -> (Vec<String>, String) {
+) -> std::io::Result<(Vec<String>, String, SystemPromptDatei)> {
     vorbereitet_mit_zusatz(
         modell, aufwand, mcp, wahl, kontext, nutzer, redemenge, "", None, verlauf, frage, bilder,
     )
 }
 
 /// Like [`vorbereitet`], appending deterministic guardrails (`system_zusatz`) and an optional
-/// `# Didaktik-Regie` block to `--system-prompt`.
+/// `# Didaktik-Regie` block to the file passed via `--system-prompt-file`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn vorbereitet_mit_zusatz(
     modell: &str,
@@ -294,7 +328,7 @@ pub(crate) fn vorbereitet_mit_zusatz(
     verlauf: &[Austausch],
     frage: &str,
     bilder: &[Foto],
-) -> (Vec<String>, String) {
+) -> std::io::Result<(Vec<String>, String, SystemPromptDatei)> {
     let mut system = skills::system_text_schichten(wahl, kontext, nutzer) + redemenge;
     if !system_zusatz.is_empty() {
         system.push_str(system_zusatz);
@@ -306,7 +340,8 @@ pub(crate) fn vorbereitet_mit_zusatz(
         werkzeuge: Vec::new(),
         wahl: Wahl::Auto,
     });
-    let mut args = argumente(modell, aufwand, mcp, &anfrage.system);
+    let system_datei = SystemPromptDatei::schreiben(&anfrage.system)?;
+    let mut args = argumente(modell, aufwand, mcp, system_datei.pfad());
     let text = abschrift(&anfrage);
     let eingabe = if bilder.is_empty() {
         text
@@ -330,7 +365,7 @@ pub(crate) fn vorbereitet_mit_zusatz(
             })
         )
     };
-    (args, eingabe)
+    Ok((args, eingabe, system_datei))
 }
 
 /// An answer without a word would look finished with nothing on the screen, as with an API key.
@@ -1161,7 +1196,7 @@ pub async fn frage(
     } else {
         WiederholungRef::default()
     };
-    let (argumente, eingabe) = vorbereitet_mit_zusatz(
+    let (argumente, eingabe, system_datei) = vorbereitet_mit_zusatz(
         modell,
         aufwand,
         &mcp_konfig(
@@ -1183,7 +1218,8 @@ pub async fn frage(
         &verlauf,
         &frage,
         &bilder,
-    );
+    )
+    .map_err(|e| e.to_string())?;
     let kontext_ms = u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX);
     if let Some(live) = app.try_state::<crate::live::LiveState>() {
         live.merke_kontext();
@@ -1196,6 +1232,7 @@ pub async fn frage(
     let puls = phasen.puls(&kanal);
     let vault_log = vault.clone();
     let mut a = tauri::async_runtime::spawn_blocking(move || {
+        let _system_datei = system_datei;
         let vorn = kanal.clone();
         // Checked and placed like the real call, written by nobody: what it would refuse never shows.
         let mut vorab = |id: String, aufruf: Value| {
@@ -1434,14 +1471,24 @@ pub fn abschrift(a: &Anfrage) -> String {
     t
 }
 
-/// The whole call of one guided round, without the conversation, which goes in on stdin. Nothing
-/// of the CLI's own: no tools, no MCP, no settings, and no session left behind.
-pub fn gefuehrt_argumente(modell: &str, aufwand: &str, a: &Anfrage) -> Vec<String> {
-    let werkzeuge = mit_werkzeugen(a);
-    let system = match werkzeuge {
+/// The system prompt of one guided round, including its tool descriptions when tools are allowed.
+pub fn gefuehrt_system(a: &Anfrage) -> String {
+    match mit_werkzeugen(a) {
         Some(w) => format!("{}{}", a.system, werkzeug_text(w)),
         None => a.system.clone(),
-    };
+    }
+}
+
+/// The whole call of one guided round, without the conversation, which goes in on stdin. Nothing
+/// of the CLI's own: no tools, no MCP, no settings, and no session left behind.
+pub fn gefuehrt_argumente(
+    modell: &str,
+    aufwand: &str,
+    a: &Anfrage,
+    system_datei: &Path,
+) -> Vec<String> {
+    let werkzeuge = mit_werkzeugen(a);
+    let system_pfad = system_datei.to_string_lossy();
     let mut args: Vec<String> = [
         "-p",
         "--output-format",
@@ -1451,8 +1498,8 @@ pub fn gefuehrt_argumente(modell: &str, aufwand: &str, a: &Anfrage) -> Vec<Strin
         modell,
         "--effort",
         aufwand,
-        "--system-prompt",
-        &system,
+        "--system-prompt-file",
+        &system_pfad,
         "--strict-mcp-config",
         "--tools",
         "",
@@ -1571,7 +1618,11 @@ impl Transport for AboTransport {
         anfrage: &Anfrage,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> impl std::future::Future<Output = Result<ApiAntwort, HttpFehler>> + Send {
-        let mut args = gefuehrt_argumente(&self.modell, &self.aufwand, anfrage);
+        let system_datei = SystemPromptDatei::schreiben(&gefuehrt_system(anfrage));
+        let mut args = match &system_datei {
+            Ok(datei) => gefuehrt_argumente(&self.modell, &self.aufwand, anfrage, datei.pfad()),
+            Err(_) => Vec::new(),
+        };
         let eingabe = if !hat_bilder(anfrage) {
             abschrift(anfrage)
         } else {
@@ -1592,10 +1643,12 @@ impl Transport for AboTransport {
         let zustand = Arc::clone(&self.zustand);
         let ordner = self.ordner.clone();
         async move {
+            let system_datei = system_datei.map_err(|e| HttpFehler::Motor(e.to_string()))?;
             std::fs::create_dir_all(&ordner).map_err(|e| HttpFehler::Motor(e.to_string()))?;
             // shortcut: the answer reaches the window whole, not while it is written (`text` cannot
             // cross into the blocking thread); stream it through a channel if waiting shows.
             let a = tauri::async_runtime::spawn_blocking(move || {
+                let _system_datei = system_datei;
                 lauf(befehl, &eingabe, &zustand, STILLE, &mut |_| {})
             })
             .await
@@ -2061,7 +2114,8 @@ mod tests {
                 "--cortex-erlaubt=05-Ex III"
             ])
         );
-        let a = argumente("opus", "low", &mcp, "SYS");
+        let sys = SystemPromptDatei::schreiben("SYS").unwrap();
+        let a = argumente("opus", "low", &mcp, sys.pfad());
         let nach = |f: &str| a[a.iter().position(|x| x == f).unwrap() + 1].clone();
         assert_eq!(nach("--tools"), "");
         assert_eq!(nach("--allowedTools"), "mcp__lern");
@@ -2071,7 +2125,11 @@ mod tests {
         // Test point 38: the effort of the tutor window reaches the subscription too.
         assert_eq!(nach("--effort"), "low");
         assert_eq!(nach("--mcp-config"), mcp);
-        assert_eq!(nach("--system-prompt"), "SYS");
+        assert!(!a.contains(&"--system-prompt".into()));
+        assert_eq!(
+            std::fs::read_to_string(nach("--system-prompt-file")).unwrap(),
+            "SYS"
+        );
         assert!(a.contains(&"--strict-mcp-config".into()) && a.contains(&"-p".into()));
         assert!(a.contains(&"--no-session-persistence".into()));
         assert!(!a.contains(&"--resume".into()));
@@ -2157,7 +2215,7 @@ mod tests {
             cortex: Some("Optik".into()),
             cortex_regeln: vec!["Erst ein Strahlendiagramm skizzieren.".into()],
         };
-        let (a, eingabe) = vorbereitet(
+        let (a, eingabe, _sys) = vorbereitet(
             "opus",
             "medium",
             "MCP",
@@ -2168,11 +2226,13 @@ mod tests {
             &verlauf,
             "  Und der Abstand?  ",
             &[],
-        );
+        )
+        .unwrap();
         // What he asked to remember (Layer 2: global + Cortex) goes along, as on the API key.
-        let system = &a[a.iter().position(|x| x == "--system-prompt").unwrap() + 1];
+        let system_pfad = &a[a.iter().position(|x| x == "--system-prompt-file").unwrap() + 1];
+        let system = std::fs::read_to_string(system_pfad).unwrap();
         assert_eq!(
-            *system,
+            system,
             skills::system_text_schichten(&wahl, "Ansicht: faecher", &nutzer)
         );
         assert!(system.contains("Erst ein Strahlendiagramm skizzieren."));
@@ -2185,7 +2245,7 @@ mod tests {
         assert!(!a.contains(&"--input-format".into()));
         // A first question has no history, and nothing of it reads as a switch.
         let leer = skills::NutzerGedaechtnis::default();
-        let (a, eingabe) = vorbereitet(
+        let (a, eingabe, _sys2) = vorbereitet(
             "opus",
             "medium",
             "MCP",
@@ -2196,7 +2256,8 @@ mod tests {
             &[],
             "--resume x",
             &[],
-        );
+        )
+        .unwrap();
         assert!(eingabe.starts_with("### Lernender\n--resume x\n\n"));
         assert!(!a.contains(&"--resume".into()) && !a.iter().any(|x| x.contains("resume x")));
     }
@@ -2209,7 +2270,7 @@ mod tests {
         };
         let wahl = skills::waehle(skills::FREI);
         let leer = skills::NutzerGedaechtnis::default();
-        let (ohne_args, ohne_ein) = vorbereitet(
+        let (ohne_args, ohne_ein, _ohne_sys) = vorbereitet(
             "opus",
             "medium",
             "MCP",
@@ -2220,8 +2281,9 @@ mod tests {
             &[],
             "Stimmt das?",
             &[],
-        );
-        let (mit_args, mit_ein) = vorbereitet(
+        )
+        .unwrap();
+        let (mit_args, mit_ein, _mit_sys) = vorbereitet(
             "opus",
             "medium",
             "MCP",
@@ -2232,8 +2294,19 @@ mod tests {
             &[],
             "Stimmt das?",
             std::slice::from_ref(&foto),
-        );
-        assert_eq!(&mit_args[..ohne_args.len()], ohne_args.as_slice());
+        )
+        .unwrap();
+        assert_eq!(ohne_args.len() + 2, mit_args.len());
+        for (i, (a, b)) in ohne_args.iter().zip(mit_args.iter()).enumerate() {
+            if i > 0 && ohne_args[i - 1] == "--system-prompt-file" {
+                assert_eq!(
+                    std::fs::read_to_string(a).unwrap(),
+                    std::fs::read_to_string(b).unwrap()
+                );
+            } else {
+                assert_eq!(a, b);
+            }
+        }
         assert_eq!(
             &mit_args[ohne_args.len()..],
             &["--input-format".to_string(), "stream-json".to_string()]
@@ -2260,7 +2333,7 @@ mod tests {
         let zusatz =
             "\n\n# Modell-Leitplanken\n- Keine doppelte Zusammenfassung nach Werkzeugaufrufen.";
         for effort in ["low", "medium", "high"] {
-            let (args, _) = vorbereitet_mit_zusatz(
+            let (args, _, _sys) = vorbereitet_mit_zusatz(
                 "claude-sonnet-5-5",
                 effort,
                 "MCP",
@@ -2273,11 +2346,17 @@ mod tests {
                 &[],
                 "Test",
                 &[],
-            );
+            )
+            .unwrap();
             let e_idx = args.iter().position(|x| x == "--effort").unwrap();
             assert_eq!(args[e_idx + 1], effort);
-            let s_idx = args.iter().position(|x| x == "--system-prompt").unwrap();
-            assert!(args[s_idx + 1].ends_with(zusatz));
+            let s_idx = args
+                .iter()
+                .position(|x| x == "--system-prompt-file")
+                .unwrap();
+            assert!(std::fs::read_to_string(&args[s_idx + 1])
+                .unwrap()
+                .ends_with(zusatz));
         }
     }
 
@@ -2622,14 +2701,17 @@ mod tests {
     #[test]
     fn a_guided_round_asks_for_its_tool_as_data_and_runs_nothing_itself() {
         let a = anfrage(Some(json!({"type": "auto"})));
-        let args = gefuehrt_argumente("claude-opus-5-5", "medium", &a);
+        let sys = SystemPromptDatei::schreiben(&gefuehrt_system(&a)).unwrap();
+        let args = gefuehrt_argumente("claude-opus-5-5", "medium", &a, sys.pfad());
         let nach = |f: &str| args[args.iter().position(|x| x == f).unwrap() + 1].clone();
         assert_eq!(nach("--model"), "claude-opus-5-5");
         assert_eq!(nach("--effort"), "medium");
         assert_eq!(nach("--tools"), "");
         assert_eq!(nach("--setting-sources"), "");
-        assert!(nach("--system-prompt").starts_with("SYS\n\n## Werkzeuge"));
-        assert!(nach("--system-prompt").contains("`aufgabe_stellen`: stellt eine Aufgabe"));
+        assert!(!args.contains(&"--system-prompt".into()));
+        let system = std::fs::read_to_string(nach("--system-prompt-file")).unwrap();
+        assert!(system.starts_with("SYS\n\n## Werkzeuge"));
+        assert!(system.contains("`aufgabe_stellen`: stellt eine Aufgabe"));
         let schema: Value = serde_json::from_str(&nach("--json-schema")).unwrap();
         assert_eq!(
             schema["properties"]["werkzeug"]["enum"],
@@ -2641,10 +2723,20 @@ mod tests {
         assert!(args.contains(&"--no-session-persistence".into()));
 
         // The second round may not call a tool: plain text, no schema.
-        let zweite = gefuehrt_argumente("m", "low", &anfrage(Some(json!({"type": "none"}))));
+        let zweite_anfrage = anfrage(Some(json!({"type": "none"})));
+        let zweite_sys = SystemPromptDatei::schreiben(&gefuehrt_system(&zweite_anfrage)).unwrap();
+        let zweite = gefuehrt_argumente("m", "low", &zweite_anfrage, zweite_sys.pfad());
         assert!(!zweite.contains(&"--json-schema".into()));
+        assert!(!zweite.contains(&"--system-prompt".into()));
         assert_eq!(
-            zweite[zweite.iter().position(|x| x == "--system-prompt").unwrap() + 1],
+            std::fs::read_to_string(
+                &zweite[zweite
+                    .iter()
+                    .position(|x| x == "--system-prompt-file")
+                    .unwrap()
+                    + 1]
+            )
+            .unwrap(),
             "SYS"
         );
 
@@ -2653,6 +2745,61 @@ mod tests {
         assert!(t.contains("[Werkzeug `aufgabe_stellen`: {\"frage\":\"F\"}]"));
         assert!(t.contains("[Ergebnis des Werkzeugs: gestellt]"));
         assert!(t.ends_with("Schreib jetzt die nächste Antwort des Tutors."));
+    }
+
+    /// #3013: keeps CLI arguments far below Windows' 32,767-char limit (os error 206) even when
+    /// the system prompt is larger than 32,767 chars, and cleans up the temp file on drop.
+    #[test]
+    fn large_system_prompt_uses_temp_file_below_windows_limit() {
+        let riesig = "K".repeat(40_000);
+        let wahl = skills::waehle(skills::FREI);
+        let leer = skills::NutzerGedaechtnis::default();
+
+        // Free/exercise path (`vorbereitet_mit_zusatz`).
+        let (args, _, sys_frei) = vorbereitet_mit_zusatz(
+            "claude-sonnet-5-5",
+            "medium",
+            "{\"mcpServers\":{}}",
+            &wahl,
+            &riesig,
+            &leer,
+            "",
+            "",
+            None,
+            &[],
+            "Frage",
+            &[],
+        )
+        .unwrap();
+        let pfad_frei = sys_frei.pfad().to_path_buf();
+        assert!(!args.contains(&"--system-prompt".into()));
+        let summe_frei: usize = args.iter().map(|a| a.len() + 1).sum();
+        assert!(summe_frei < 4096, "args too long: {summe_frei}");
+        assert!(std::fs::read_to_string(&pfad_frei)
+            .unwrap()
+            .contains(&riesig));
+        drop(sys_frei);
+        assert!(!pfad_frei.exists(), "temp prompt file must be cleaned up");
+
+        // Guided path (`gefuehrt_argumente`).
+        let a = Anfrage {
+            system: riesig.clone(),
+            messages: vec![json!({"role": "user", "content": "Hi"})],
+            tools: None,
+            tool_choice: Some(json!({"type": "none"})),
+        };
+        let sys_gef = SystemPromptDatei::schreiben(&gefuehrt_system(&a)).unwrap();
+        let pfad_gef = sys_gef.pfad().to_path_buf();
+        let g_args = gefuehrt_argumente("claude-sonnet-5-5", "medium", &a, sys_gef.pfad());
+        assert!(!g_args.contains(&"--system-prompt".into()));
+        let summe_gef: usize = g_args.iter().map(|a| a.len() + 1).sum();
+        assert!(summe_gef < 4096, "guided args too long: {summe_gef}");
+        assert_eq!(std::fs::read_to_string(&pfad_gef).unwrap(), riesig);
+        drop(sys_gef);
+        assert!(
+            !pfad_gef.exists(),
+            "guided temp prompt file must be cleaned up"
+        );
     }
 
     #[test]
