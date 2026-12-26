@@ -1368,7 +1368,7 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_o
         let vor = aussen_ohne_satzzeichen[..pos].trim_end();
         let verb = &aussen_ohne_satzzeichen[pos..pos + verb_len];
         let nach = aussen_ohne_satzzeichen[pos + verb_len..].trim_start();
-        if nach.contains([',', '(', ')']) {
+        if nach.contains([',', '(', ')']) || nach.contains(" - ") {
             return false;
         }
         let unmarkierte_formeln_bekannt = || -> bool {
@@ -1467,16 +1467,17 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_o
             }
             _ => return false,
         };
-        let hat_und_klausel = rest.windows(2).any(|w| {
-            matches!(w[0].as_str(), "und" | "sowie")
-                && matches!(
-                    w[1].as_str(),
-                    "der" | "die" | "das" | "ein" | "eine" | "es" | "sie" | "er"
-                )
-        });
+        let hat_und_klausel = rest
+            .iter()
+            .position(|w| matches!(w.as_str(), "und" | "sowie"))
+            .is_some_and(|i| rest.len() > i + 2);
+        let hat_zahl_ohne_ket = rest
+            .iter()
+            .any(|w| !w.contains('⟩') && w.chars().any(char::is_numeric));
         (rest.is_empty()
             || (THEMA_PRAEP.contains(&rest[0].as_str())
                 && !hat_und_klausel
+                && !hat_zahl_ohne_ket
                 && rest
                     .iter()
                     .all(|t| !KLAUSEL_ODER_VERB.contains(&t.as_str()))))
@@ -2258,15 +2259,22 @@ mod tests {
         for behalten in [
             "Das war es: Die Tabelle zeigt schon alles zum Thema, denn die Energie ist gequantelt.",
             "Das war es: Tabelle und Erzeugungsformel zeigen schon alles zum Unterschied zwischen |n⟩ und |0⟩ und die Eigenwerte sind reell.",
-            // Review #1090 (Muss 1): verb-list-independent structural guards after "und"/"sowie" and "(".
+            // Review #1090 (Muss 1): verb-list-independent structural guards after "und"/"sowie", "(", and " - ".
             "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und die Energie beträgt ℏω/2.",
             "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und der erste angeregte Zustand besitzt einen Knoten.",
             "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und der Erwartungswert entspricht dem Minimum.",
             "Das war es: Die Tabelle zeigt schon alles zum Pendel und die Amplitude klingt exponentiell ab.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und jeder angeregte Zustand besitzt Knoten.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und dessen Energie entspricht dem Minimum.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und damit besitzt der Oszillator eine Nullpunktsenergie.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und beim Pendel klingt die Amplitude exponentiell ab.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand - die Energie beträgt 3 eV.",
             "Das war es: Die Tabelle zeigt schon alles zum Thema (die Energie beträgt ℏω/2).",
-            // Review #1090 (Muss 2): unknown unmarked formula without `$...$` in topic phrase.
+            // Review #1090 (Muss 2): unknown unmarked formula or number without `$...$` in topic phrase.
             "Das war es: Die Tabelle zeigt schon alles zum Grundzustand mit Energie ℏω/2.",
             "Das war es: Die Tabelle zeigt schon alles zum Grundzustand mit Energie ℏω / 2.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand mit Energie 13.6 eV.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand mit Energie E0.",
             "Das war es: Die Tabelle zeigt schon alles zu |2⟩.",
             "Das war es: Die Tabelle zeigt schon alles zu x^2.",
             "Das war es: Die Tabelle zeigt schon alles zu √2.",
