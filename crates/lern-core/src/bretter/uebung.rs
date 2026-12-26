@@ -10,10 +10,10 @@ use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::abgelehnt;
 use super::block::{self, Quelle, Stelle};
 use super::plan::{self, Begonnen, Lauf, LektionPlan, LektionQuelle, Vorbereitung};
 use super::protokoll::{self, MAX_ANSATZ_HILFE, MAX_HILFE, THEMA_NEU};
+use super::{abgelehnt, MAX_TITEL};
 use crate::gefuehrt::inhalte::{anteil, woerter, MAX_KONTEXT_ZEICHEN, MIN_ANTEIL};
 use crate::learnharness::dateiname as name_von;
 use crate::loesungsblatt::kern::{self, Wie};
@@ -310,7 +310,7 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          Nur die gewählten Aufgaben, jede Teilaufgabe genau einmal mit ihrer Aufgabenstellung \
          \
          im Wortlaut des Blatts, höchstens gekürzt, nie umformuliert \
-         (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, ohne LaTeX. Darunter je \
+         (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, höchstens {MAX_TITEL} Zeichen, ohne LaTeX. Darunter je \
          Aufgabe genau eine Zeile ohne Nummer und ohne Strich am Anfang: Aufgabe <Nummer auf dem \
          Blatt>: Angaben …; Hinweis vom Blatt (nur wenn einer auf dem Blatt steht, sonst weglassen); Theorie: <wo im Skriptum>; Merkmal: <woran \
          man den Ansatz erkennt>; Falle: <der typische Fehler>; Feynman: <2 bis 4 kurze Punkte, \
