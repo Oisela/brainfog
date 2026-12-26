@@ -277,6 +277,25 @@ describe("AbdeckModus", () => {
     expect(offen()).toEqual(["a", "b"]);
   });
 
+  it("lets the controls of an open tile grow from its lower edge towards the middle of the board", () => {
+    const kisten = new Map([
+      ["a", { x: 0, y: 10, b: 100, h: 50 }],
+      ["b", { x: 700, y: 10, b: 100, h: 50 }],
+    ]);
+    zeige(
+      <AbdeckEbene elemente={[A, B]} kisten={kisten} aufgedeckt={new Set(["a", "b"])} onUmschalten={() => {}} />,
+    );
+    const lage = [...kasten.querySelectorAll<HTMLElement>(".brett-abdeckung-gruppe")].map((g) => [
+      g.classList.contains("rechts"),
+      g.style.left,
+      g.style.top,
+    ]);
+    expect(lage).toEqual([
+      [false, "0px", "60px"],
+      [true, "800px", "60px"],
+    ]);
+  });
+
   it("is operable by keyboard: Enter/Space reveal and rate, g/n rate, shortcuts with modifiers pass through", () => {
     const { test, deckel, urteil, klick, offen, bewertung } = bedienung();
     zeige(<Probe brettId="1" elemente={[A, B]} />);

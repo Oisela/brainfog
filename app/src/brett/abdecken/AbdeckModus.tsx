@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
-import type { Kiste } from "../geometrie";
+import { huelle, mitte, type Kiste } from "../geometrie";
 import {
   abdeckBox,
   abdeckbareElemente,
@@ -274,22 +274,27 @@ export function AbdeckEbene({
   const kontext = ABDECK_KONTEXT.get(onUmschalten)?.current;
   const bewertungen = bewertungenProp ?? kontext?.bewertungen ?? LEER_BEWERTUNGEN;
   const bewerten = onBewerten ?? kontext?.bewerten;
+  const boxen = elemente.map((el) => abdeckBox(el, kisten.get(el.id)));
+  const brett = huelle(boxen);
+  const brettMitte = brett ? mitte(brett)[0] : 0;
 
   return (
     <>
-      {elemente.map((el) => {
-        const k = abdeckBox(el, kisten.get(el.id));
+      {elemente.map((el, i) => {
+        const k = boxen[i];
+        // Controls wider than their tile grow towards the middle of the board, never out of view.
+        const rechts = mitte(k)[0] > brettMitte;
         const istAuf = aufgedeckt.has(el.id);
         const bewertung = istAuf ? bewertungen.get(el.id) : undefined;
         const name = kachelBezeichnung(el);
         return (
           <div
             key={el.id}
-            className={`brett-abdeckung-gruppe${istAuf ? " aufgedeckt" : ""}`}
+            className={`brett-abdeckung-gruppe${istAuf ? " aufgedeckt" : ""}${istAuf && rechts ? " rechts" : ""}`}
             data-bewertung-stand={bewertung ?? undefined}
             style={
               istAuf
-                ? { left: k.x + k.b, top: k.y }
+                ? { left: rechts ? k.x + k.b : k.x, top: k.y + k.h }
                 : { left: k.x, top: k.y, width: k.b, height: k.h }
             }
             onPointerDown={(e) => e.stopPropagation()}
