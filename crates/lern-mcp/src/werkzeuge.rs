@@ -117,24 +117,26 @@ impl Werkzeuge {
     ) -> ToolResult {
         let anzahl = anzahl.unwrap_or(STANDARD_ANZAHL).clamp(1, MAX_ANZAHL);
         // One walk of the PDF folders per search, and only if one is needed (card 3019).
+        // Resolved inside `with_index`, after open/refresh, so a `lesen` toggle during that window
+        // takes effect in this search (card 3067).
         let mut bestand: Option<Vec<pdf::Fund>> = None;
-        let hauptskriptum = fach
-            .and_then(|id| quellenrang::hauptskriptum(&self.vault, id).ok().flatten())
-            .and_then(|quelle| {
-                // As `pdf::fund`: a file in quellen/dateien/ needs no walk.
-                if let Some(eigen) = pdf::fund_in(&self.vault, &quelle, &[]).ok()? {
-                    return Some(eigen);
-                }
-                let funde = bestand.insert(pdf_bestand(&self.vault).ok()?);
-                pdf::fund_in(&self.vault, &quelle, funde).ok()?
-            })
-            .map(|fund| pdftext::index_pfad(&fund.quelle));
-        let (haupttreffer, mut hits) = self.with_index(|idx| {
+        let (hauptskriptum, haupttreffer, mut hits) = self.with_index(|idx| {
+            let hauptskriptum = fach
+                .and_then(|id| quellenrang::hauptskriptum(&self.vault, id).ok().flatten())
+                .and_then(|quelle| {
+                    // As `pdf::fund`: a file in quellen/dateien/ needs no walk.
+                    if let Some(eigen) = pdf::fund_in(&self.vault, &quelle, &[]).ok()? {
+                        return Some(eigen);
+                    }
+                    let funde = bestand.insert(pdf_bestand(&self.vault).ok()?);
+                    pdf::fund_in(&self.vault, &quelle, funde).ok()?
+                })
+                .map(|fund| pdftext::index_pfad(&fund.quelle));
             let haupttreffer = match hauptskriptum.as_deref() {
                 Some(pfad) => idx.search_at(text, 1, Some(pfad))?,
                 None => Vec::new(),
             };
-            Ok((haupttreffer, idx.search(text, anzahl)?))
+            Ok((hauptskriptum, haupttreffer, idx.search(text, anzahl)?))
         })?;
         let zurueck = self.zurueckgehalten()?;
         let pdfs =
@@ -713,6 +715,92 @@ mod tests {
         // The walk is of this search only: a file deleted since is no hit.
         fs::remove_file(drive.path().join("Interferenz.pdf")).unwrap();
         assert_eq!(quelle("Beugung"), Value::Null);
+    }
+
+    /// Card 3067: disabling `lesen` while a search with `fach` is waiting on or refreshing the
+    /// index must take effect in the same search, not leak a locked PDF from a pre-index walk.
+    #[test]
+    fn disabling_lesen_while_waiting_for_index_blocks_locked_pdfs_immediately() {
+        use lern_core::dateien::{self, Schalter};
+        use lern_core::objekte::{self, Typ};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (_d, w) = setup();
+        w.vault.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir(drive.path().join("Optik")).unwrap();
+        fs::create_dir(drive.path().join("Privat")).unwrap();
+        for quelle in ["Optik/Kurs.pdf", "Privat/Geheim.pdf"] {
+            fs::write(drive.path().join(quelle), "pdf").unwrap();
+        }
+        let dv = dateien::einrichten(&w.vault, drive.path()).unwrap().id;
+        dateien::einlesen(&w.vault, dv).unwrap();
+        for (quelle, text) in [
+            ("Optik/Kurs.pdf", "Interferenz im Hauptskript"),
+            ("Privat/Geheim.pdf", "Interferenz im privaten PDF"),
+        ] {
+            pdftext::ablegen(
+                &w.vault,
+                quelle,
+                &[quelltext::SeitenText {
+                    seite: 1,
+                    text: text.into(),
+                }],
+            )
+            .unwrap();
+        }
+
+        let fach = objekte::create(&w.vault, Typ::Fach, "Optik", None).unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        let text = fs::read_to_string(&fach.path).unwrap();
+        let neu = text.replacen("\n---\n", "\nhauptskriptum: Optik/Kurs.pdf\n---\n", 1);
+        fs::write(&fach.path, neu).unwrap();
+
+        // Warm up the index and verify both PDFs are found while `lesen` is on.
+        let vorher = parse(
+            &w.suche_im_fach("Interferenz", None, Some(&fach_id))
+                .unwrap(),
+        );
+        assert_eq!(vorher["treffer"].as_array().unwrap().len(), 2, "{vorher}");
+
+        let suche_waehrend_sperre = |ordner: &str| {
+            let guard = w.index.lock().unwrap();
+            let (tx, rx) = mpsc::channel();
+            let w2 = w.clone();
+            let fach2 = fach_id.clone();
+            let handle = std::thread::spawn(move || {
+                tx.send(()).unwrap();
+                w2.suche_im_fach("Interferenz", None, Some(&fach2)).unwrap()
+            });
+            rx.recv().unwrap();
+            // Let the worker reach `with_index` (before the fix, `pdf_bestand` already ran here).
+            std::thread::sleep(Duration::from_millis(50));
+            dateien::schalter_setzen(&w.vault, dv, ordner, Schalter::Lesen, false).unwrap();
+            drop(guard);
+            handle.join().unwrap()
+        };
+
+        // Locking `Privat` during `with_index` must hide `Privat/Geheim.pdf` (name and snippet).
+        let nach_privat = suche_waehrend_sperre("Privat");
+        assert!(
+            !nach_privat.contains("Geheim") && !nach_privat.contains("privaten"),
+            "locked folder leaked into search result: {nach_privat}"
+        );
+        let treffer = parse(&nach_privat)["treffer"].as_array().unwrap().clone();
+        assert_eq!(treffer.len(), 1, "{nach_privat}");
+        assert_eq!(treffer[0]["quelle"], "Optik/Kurs.pdf");
+
+        // Locking `Optik` too must hide the main script itself in the same search.
+        let nach_optik = suche_waehrend_sperre("Optik");
+        assert!(
+            !nach_optik.contains("Kurs.pdf") && !nach_optik.contains("Hauptskript"),
+            "locked main script leaked into search result: {nach_optik}"
+        );
+        assert!(
+            parse(&nach_optik)["treffer"].as_array().unwrap().is_empty(),
+            "{nach_optik}"
+        );
     }
 
     #[test]
