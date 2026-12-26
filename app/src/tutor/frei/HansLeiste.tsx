@@ -719,6 +719,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   function sendeFrei(text: string, kennung?: string, anhaenge?: AngehaengtesBild[]) {
     amEnde.current = true;
     if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
+    // Only restore the input when the tutor refused to send at all; once sent, a failed or aborted stream leaves the field cleared.
+    const nichtBereit = !ref.current.bereit || freiSteuerung.zustand().blatt?.art === "liest";
     if (!freiSteuerung.laeuft() && ref.current.bereit && !chat.zustand().spielt) chat.setze({ angehalten: false });
     const stift = stiftVorbereiten();
     const k = ref.current.kontext(stift?.daten ?? null);
@@ -730,7 +732,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     return aufruf.then((ok) => {
       if (ok && stift) merkeStricheGesendet(stift.brettId, stift.ids);
       if (ok && kennung) vorlage.current = null;
-      if (!ok && !freiSteuerung.laeuft()) {
+      if (!ok && nichtBereit && !freiSteuerung.laeuft()) {
         setEingabe((jetzt) => jetzt || text);
         if (anhaenge && anhaenge.length > 0) setBilder((jetzt) => (jetzt.length > 0 ? jetzt : anhaenge));
       }
