@@ -137,6 +137,33 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     ]);
   });
 
+  it("sends the picked connection again on „Neu versuchen“ and the new one after „Anderes Modell“ (3026)", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }] });
+    const abo = { verbindung: "abo", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · Claude-Abo" };
+    const api = { verbindung: "api", modell: "claude-opus-5-5", name: "Claude Opus 5.5 · API-Schlüssel" };
+    befehle.tutor_frei_wahl = () => ({ modelle: [abo, api], gewaehlt: abo, vorbereiten: abo, aufwand: "medium", vorbereiten_aufwand: "high", aufwaende: ["low", "medium", "high"] });
+    befehle.tutor_uebung_vorbereiten = () => Promise.reject("Ausfall");
+    const key = lektionFenster.oeffne({ datei: "D5", uebung: true });
+    await act(async () => root.render(<StartFenster />));
+    const nimm = (wert: string) =>
+      act(async () => {
+        const s = document.querySelector<HTMLSelectElement>('select[aria-label="Modell für diese Übung"]')!;
+        s.value = wert;
+        s.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    const gesendet = () => aufrufe("tutor_uebung_vorbereiten").map((a) => (a.modell as { verbindung: string }).verbindung);
+    await klick("Los");
+    expect(gesendet()).toEqual(["abo"]);
+    // The header's „Anderes Modell“, then his pick and the button of the window.
+    await act(async () => void lektionFenster.anderesModell(key));
+    await nimm("api\nclaude-opus-5-5");
+    await klick("Los");
+    // Both retries, in the window and from the header mark.
+    await klick("Neu versuchen");
+    await act(async () => void lektionFenster.nochmal(key));
+    expect(gesendet()).toEqual(["abo", "api", "api", "api"]);
+  });
+
   it("started at a sheet: single-sheet window with Blatt, Aufgaben, Los, Bereit, Go, then the first part", async () => {
     befehle.tutor_lektion_start = () => ({
       cortex: "T3",

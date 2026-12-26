@@ -2206,6 +2206,29 @@ struct Ersatz {
     id: String,
     name: String,
     grund: lern_core::limit::AusweichGrund,
+    /// Why the connections before this one did not answer, starting with the intended one.
+    vorher: String,
+}
+
+impl Ersatz {
+    /// This one failed too: his own choice failed first, so its reason must not get lost (3026).
+    fn fehlschlag(&self, fehler: &str) -> String {
+        if fehler == ABGEBROCHEN {
+            return fehler.into();
+        }
+        format!(
+            "{} Ausweichen auf {} ebenfalls fehlgeschlagen: {}",
+            self.vorher,
+            self.name,
+            grund_satz(fehler)
+        )
+    }
+}
+
+/// A provider's error as one sentence of a longer message, without keys it may quote.
+fn grund_satz(fehler: &str) -> String {
+    let fehler = lern_core::absturz::redaktiere(fehler);
+    format!("{}.", fehler.trim().trim_end_matches('.'))
 }
 
 fn unkonfiguriert_fehler(fehler: &str) -> bool {
@@ -2234,10 +2257,18 @@ fn vorab_ausweichen_in(
     let n =
         verbindungen::ausweichen_mit_kostenschutz_aus(ordner, &[v.id.as_str()], s, jetzt, kosten)
             .verbindung?;
+    let warum = match grund {
+        lern_core::limit::AusweichGrund::Limit => "Ihr Limit war vor Kurzem erreicht",
+        lern_core::limit::AusweichGrund::Ausfall => "Sie ist vor Kurzem ausgefallen",
+    };
     Some(Ersatz {
         id: n.id,
         name: n.name,
         grund,
+        vorher: format!(
+            "Gewählte Verbindung ({}) nicht verfügbar: {warum}, sie wird noch übersprungen.",
+            v.name
+        ),
     })
 }
 
@@ -2282,10 +2313,17 @@ fn bei_limit_in(
         ),
         None => return (None, None),
     };
-    let aktuell = match ersatz {
-        Some(e) => e.id.clone(),
+    let (aktuell, vorher) = match ersatz {
+        Some(e) => (e.id.clone(), e.fehlschlag(fehler)),
         None => match lauf_aus(ordner, zweck, wahl) {
-            Ok((v, _, _)) => v.id,
+            Ok((v, _, _)) => (
+                v.id,
+                format!(
+                    "Gewählte Verbindung ({}) fehlgeschlagen: {}",
+                    v.name,
+                    grund_satz(fehler)
+                ),
+            ),
             Err(_) => return (None, None),
         },
     };
@@ -2301,6 +2339,7 @@ fn bei_limit_in(
         id: n.id,
         name: n.name,
         grund,
+        vorher,
     });
     (weiter, erg.kostenschutz)
 }
@@ -2800,8 +2839,9 @@ pub(crate) async fn frage_runde_mit_bildern(
             &vault,
             "Tutor-Latenz",
             &format!(
-                "router={router_ms}ms gesamt={}ms fehler={fehler}",
-                beginn.elapsed().as_millis()
+                "router={router_ms}ms gesamt={}ms fehler={}",
+                beginn.elapsed().as_millis(),
+                lern_core::absturz::redaktiere(&fehler)
             ),
         );
         let kosten = *kosten_cache
@@ -2829,8 +2869,19 @@ pub(crate) async fn frage_runde_mit_bildern(
                 });
                 ersatz = Some(weiter);
             }
-            (None, Some(sperre)) => break Err(format!("{fehler} {}", sperre.meldung())),
-            (None, None) => break r,
+            (None, sperre) => {
+                let mut meldung = match &ersatz {
+                    Some(e) => e.fehlschlag(&fehler),
+                    None => fehler,
+                };
+                if let Some(sperre) = sperre {
+                    meldung = format!("{meldung} {}", sperre.meldung());
+                }
+                if ersatz.is_some() && meldung != ABGEBROCHEN {
+                    lern_core::applog::schreibe(&vault, "Tutor-Ausweichen", &meldung);
+                }
+                break Err(meldung);
+            }
         }
     };
     // Said once in the hint line under the answer (AW1, T6p, KF2389).
@@ -5086,6 +5137,7 @@ mod tests {
         alle.fallback.kostenpflichtig_erlauben = true;
         alle.speichere(dir.path()).unwrap();
         let erste = alle.verbindungen[0].id.clone();
+        let erste_name = alle.verbindungen[0].name.clone();
 
         let kosten = lern_core::limit::FallbackKosten::default();
         let mut versucht = Vec::new();
@@ -5119,6 +5171,9 @@ mod tests {
                 id: "zweite".to_string(),
                 name: "Zweite".to_string(),
                 grund: lern_core::limit::AusweichGrund::Limit,
+                vorher: format!(
+                    "Gewählte Verbindung ({erste_name}) fehlgeschlagen: HTTP 429 Too Many Requests."
+                ),
             })
         );
         // The first one stays skipped for the next question.
@@ -5130,6 +5185,7 @@ mod tests {
                 id: "zweite".to_string(),
                 name: "Zweite".to_string(),
                 grund: lern_core::limit::AusweichGrund::Limit,
+                vorher: format!("Gewählte Verbindung ({erste_name}) nicht verfügbar: Ihr Limit war vor Kurzem erreicht, sie wird noch übersprungen."),
             })
         );
         // The second is empty too: nothing is left.
@@ -5161,6 +5217,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+        let api_name = alle.verbindungen[0].name.clone();
         // Three connections: "api" (default for preparing), "api-zwei", "api-drei".
         let mut zwei = alle.verbindungen[0].clone();
         zwei.id = "api-zwei".into();
@@ -5223,6 +5280,7 @@ mod tests {
                 id: "api-zwei".into(),
                 name: "API Zwei".into(),
                 grund: AusweichGrund::Limit,
+                vorher: format!("Gewählte Verbindung ({api_name}) nicht verfügbar: Ihr Limit war vor Kurzem erreicht, sie wird noch übersprungen."),
             })
         );
         assert_eq!(ohne_versucht, vec!["api".to_string()]);
@@ -5247,6 +5305,7 @@ mod tests {
                 id: "api-drei".into(),
                 name: "API Drei".into(),
                 grund: AusweichGrund::Limit,
+                vorher: "Gewählte Verbindung (API Zwei) fehlgeschlagen: Zu viele Anfragen. Versuch es später noch einmal.".into(),
             })
         );
         assert!(s.gesperrt("api-zwei", jetzt));
@@ -5289,6 +5348,101 @@ mod tests {
         assert_eq!(e2.id, "api-drei");
         assert_eq!(e2.grund, AusweichGrund::Ausfall);
         assert!(!s2.gesperrt("api-zwei", jetzt));
+    }
+
+    /// 3026: when the fallback fails too, the message names the reason of the chosen connection
+    /// and the one of every fallback, never a key; a cut-off stays the plain cut-off.
+    #[test]
+    fn failed_fallback_names_both_reasons() {
+        use lern_core::limit::{AusweichGrund, FallbackKosten, Sperren};
+        use lern_core::verbindungen::{Alt, Verbindungen};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+        for (id, name) in [("wahl", "Gewählt"), ("zwei", "Zwei")] {
+            let mut v = alle.verbindungen[0].clone();
+            v.id = id.into();
+            v.name = name.into();
+            v.schluessel = Some(format!("anthropic-api-key-{id}"));
+            alle.verbindungen.push(v);
+        }
+        alle.verbindungen[0].name = "Eins".into();
+        alle.fallback.kostenpflichtig_erlauben = true;
+        alle.speichere(dir.path()).unwrap();
+        let wahl = verbindungen::LektionModell {
+            verbindung: "wahl".into(),
+            modell: "claude-opus-5-5".into(),
+            aufwand: "low".into(),
+        };
+        let jetzt = Local::now().fixed_offset();
+        let kosten = FallbackKosten::default();
+        let bei = |ersatz: Option<&Ersatz>, fehler: &str, s: &mut Sperren, v: &mut Vec<String>| {
+            bei_limit_in(
+                dir.path(),
+                Zweck::Vorbereiten,
+                Some(&wahl),
+                ersatz,
+                fehler,
+                s,
+                jetzt,
+                kosten,
+                v,
+            )
+            .0
+        };
+        const START: &str = "Claude Code ließ sich nicht starten (os error 206).";
+
+        // The chosen one fails now, the fallback after it.
+        let (mut s, mut versucht) = (Sperren::default(), Vec::new());
+        let schluessel = "sk-ant-test-0123456789abcdef0123456789";
+        let fehler = format!("HTTP 429 Too Many Requests, key {schluessel}");
+        let eins = bei(None, &fehler, &mut s, &mut versucht).unwrap();
+        assert_eq!(eins.name, "Eins");
+        // A start failure is no reason to go on: the loop ends with this message.
+        assert_eq!(bei(Some(&eins), START, &mut s, &mut versucht), None);
+        let meldung = eins.fehlschlag(START);
+        assert!(
+            meldung.starts_with("Gewählte Verbindung (Gewählt) fehlgeschlagen: HTTP 429"),
+            "{meldung}"
+        );
+        assert!(
+            meldung.ends_with(&format!(
+                " Ausweichen auf Eins ebenfalls fehlgeschlagen: {START}"
+            )),
+            "{meldung}"
+        );
+        assert!(!meldung.contains(schluessel), "{meldung}");
+        assert_eq!(eins.fehlschlag(ABGEBROCHEN), ABGEBROCHEN);
+
+        // A second fallback keeps all three reasons.
+        let zwei = bei(Some(&eins), OHNE_KEY, &mut s, &mut versucht).unwrap();
+        let meldung = zwei.fehlschlag(START);
+        for teil in ["(Gewählt)", "429", "auf Eins", OHNE_KEY, "auf Zwei", START] {
+            assert!(meldung.contains(teil), "{teil}: {meldung}");
+        }
+
+        // The chosen one is still skipped from before.
+        for (grund, text) in [
+            (AusweichGrund::Limit, "Limit war vor Kurzem erreicht"),
+            (AusweichGrund::Ausfall, "vor Kurzem ausgefallen"),
+        ] {
+            let mut s = Sperren::default();
+            s.sperre_mit("wahl", jetzt + chrono::Duration::minutes(2), grund);
+            let meldung = vorab_ausweichen_in(
+                dir.path(),
+                Zweck::Vorbereiten,
+                Some(&wahl),
+                &s,
+                jetzt,
+                kosten,
+                &mut Vec::new(),
+            )
+            .unwrap()
+            .fehlschlag(START);
+            for teil in ["(Gewählt) nicht verfügbar", text, "auf Eins", START] {
+                assert!(meldung.contains(teil), "{teil}: {meldung}");
+            }
+        }
     }
 
     #[test]
