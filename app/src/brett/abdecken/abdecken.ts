@@ -106,3 +106,27 @@ export function abdeckBox(el: BrettLiegend, gemessen?: Kiste): Kiste {
   const h = "h" in el && typeof el.h === "number" && el.h > 0 ? el.h * EINHEIT : 8 * EINHEIT;
   return { x, y, b, h };
 }
+
+/** The buttons of an open tile reach this far (world px) below the edge they hang on (abdecken.css). */
+const KNOPF_UNTER_KANTE = 15;
+/** Top of a tile (world px) that holds its heading, plus the part of the buttons above their edge. */
+const KOPF_FREI = 64 + 13;
+/** Three symbol buttons side by side (world px). */
+const KNOPF_REIHE_MIN = 92;
+
+/**
+ * Where the buttons of an open tile hang: on its lower edge, or, when that lies outside the visible part
+ * of the board (`sicht`, world px), at the lower end of what is visible of the tile. Never on the heading.
+ */
+export function knopfLage(k: Kiste, sicht?: Kiste): { left: number; top: number; width: number } {
+  const kante = k.y + k.h;
+  const links = sicht ? Math.max(k.x, sicht.x) : k.x;
+  const rechts = sicht ? Math.min(k.x + k.b, sicht.x + sicht.b) : k.x + k.b;
+  if (!sicht || links >= rechts) return { left: k.x, top: kante, width: k.b };
+  const width = Math.max(rechts - links, Math.min(k.b, KNOPF_REIHE_MIN));
+  return {
+    left: Math.min(links, k.x + k.b - width),
+    top: Math.min(kante, Math.max(k.y + KOPF_FREI, sicht.y + sicht.h - KNOPF_UNTER_KANTE)),
+    width,
+  };
+}

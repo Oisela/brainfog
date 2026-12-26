@@ -51,7 +51,7 @@ describe.skipIf(!chromium)("Lage der Abdeck-Knöpfe im Browser", () => {
   });
 
   type Knopf = Kiste & { kachel: string; text: string; trefferFuer?: string };
-  async function miss(b: number, h: number, kam: Kamera, kisten = KISTEN): Promise<{ knoepfe: Knopf[]; leiste: Kiste; zeilen: number }> {
+  async function miss(b: number, h: number, kam: Kamera, kisten = KISTEN, anzahl = 5, bewertet = 0): Promise<{ knoepfe: Knopf[]; leiste: Kiste; zeilen: number }> {
     const nichts = () => {};
     const html = renderToStaticMarkup(
       <div className="brett" style={{ position: "fixed", inset: 0, border: 0 }}>
@@ -66,7 +66,7 @@ describe.skipIf(!chromium)("Lage der Abdeck-Knöpfe im Browser", () => {
             />
           </div>
         </div>
-        <AbdeckLeiste aufgedeckt={5} gesamt={5} onAlleAbdecken={nichts} onAlleAufdecken={nichts} onBeenden={nichts} />
+        <AbdeckLeiste aufgedeckt={anzahl} gesamt={anzahl} gewusst={bewertet} nochmal={bewertet} onAlleAbdecken={nichts} onAlleAufdecken={nichts} onBeenden={nichts} />
       </div>,
     );
     const datei = join(ORDNER, "lage.html");
@@ -111,6 +111,15 @@ describe.skipIf(!chromium)("Lage der Abdeck-Knöpfe im Browser", () => {
     const texte = (id: string) => knoepfe.filter((k) => k.kachel === id).map((k) => k.text);
     expect(texte("oben-mitte")).toEqual(["✓ Gewusst", "↺ Nochmal", "Abdecken"]);
     expect(texte("oben-links")).toEqual(["✓", "↺", ""]);
+  });
+
+  it("keeps the bar in one row on a board of 698 px (1280×720 with both side columns)", async () => {
+    const { leiste, zeilen } = await miss(698, 595, { x: 0, y: 0, k: 1 }, KISTEN, 88, 88);
+    expect(zeilen).toBe(1);
+    expect(leiste.h).toBeLessThan(42);
+    // 674 px fit; the app showed the bar 40 px wider than this page (641 to 601 px).
+    expect(leiste.b).toBeLessThan(620);
+    expect(drin(leiste, 698, 595)).toBe(true);
   });
 
   for (const [b, h] of [[800, 720], [1280, 720], [1280, 800], [1920, 1080]]) {

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, StrictMode, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import { AbdeckEbene, AbdeckLeiste, useAbdeckModus, type AbdeckSteuerung } from "./AbdeckModus";
 
@@ -103,13 +103,13 @@ describe("AbdeckModus", () => {
     expect(test("brett-abdeck-leiste")).toBeNull();
 
     klick(test("schalter"));
-    expect(zaehler()).toBe("0 / 2 aufgedeckt");
+    expect(zaehler()).toBe("0 / 2 offen");
     expect(deckel("titel")).toBeNull();
     expect(test("brett-abdeck-alle-zu").disabled).toBe(true);
 
     klick(deckel("a"));
     expect(offen()).toEqual(["a"]);
-    expect(zaehler()).toBe("1 / 2 aufgedeckt");
+    expect(zaehler()).toBe("1 / 2 offen");
     klick(deckel("a"));
     expect(offen()).toEqual([]);
 
@@ -123,7 +123,7 @@ describe("AbdeckModus", () => {
     klick(test("brett-abdeck-beenden"));
     expect(test("brett-abdeck-leiste")).toBeNull();
     klick(test("schalter"));
-    expect(zaehler()).toBe("0 / 2 aufgedeckt");
+    expect(zaehler()).toBe("0 / 2 offen");
   });
 
   it("rates revealed tiles, switches and withdraws a rating, and drops it when covering again", () => {
@@ -183,7 +183,7 @@ describe("AbdeckModus", () => {
     for (const c of commits) expect(c).toEqual({ aktiv: false, aufgedeckt: 0, nochmal: 0 });
 
     klick(test("schalter"));
-    expect(zaehler()).toBe("0 / 1 aufgedeckt");
+    expect(zaehler()).toBe("0 / 1 offen");
     expect(bewertung()).toBe("Gewusst: 0 · Nochmal: 0");
     zeige(<Probe brettId="1" elemente={[A, B]} beiCommit={merke} />);
     expect(test("brett-abdeck-leiste")).toBeNull();
@@ -196,7 +196,7 @@ describe("AbdeckModus", () => {
     klick(deckel("a"));
     zeige(<Probe brettId="1" elemente={[A, B]} />);
     expect(offen()).toEqual(["a"]);
-    expect(zaehler()).toBe("1 / 2 aufgedeckt");
+    expect(zaehler()).toBe("1 / 2 offen");
   });
 
   it("isolates two boards with equal tile ids, even when one renders inside the other or is replaced", () => {
@@ -236,7 +236,7 @@ describe("AbdeckModus", () => {
     for (const elemente of [[], [TITEL]]) {
       zeige(<Probe key={elemente.length} brettId="1" elemente={elemente} />);
       klick(test("schalter"));
-      expect(zaehler()).toBe("0 / 0 aufgedeckt");
+      expect(zaehler()).toBe("0 / 0 offen");
       for (const id of ["brett-abdeck-nur-nochmal", "brett-abdeck-alle-zu", "brett-abdeck-alle-auf"])
         expect(test(id).disabled).toBe(true);
       expect(kasten.querySelector("[data-abdeckung-fuer]")).toBeNull();
@@ -253,12 +253,12 @@ describe("AbdeckModus", () => {
     klick(urteil("a", "nochmal"));
 
     zeige(<Probe brettId="1" elemente={[B]} />);
-    expect(zaehler()).toBe("1 / 1 aufgedeckt");
+    expect(zaehler()).toBe("1 / 1 offen");
     expect(bewertung()).toBe("Gewusst: 0 · Nochmal: 0");
     expect(test("brett-abdeck-nur-nochmal").disabled).toBe(true);
 
     zeige(<Probe brettId="1" elemente={[]} />);
-    expect(zaehler()).toBe("0 / 0 aufgedeckt");
+    expect(zaehler()).toBe("0 / 0 offen");
     klick(test("brett-abdeck-beenden"));
     expect(test("brett-abdeck-leiste")).toBeNull();
   });
@@ -282,6 +282,112 @@ describe("AbdeckModus", () => {
     zeige(<AbdeckEbene elemente={[A]} kisten={kisten} aufgedeckt={new Set(["a"])} onUmschalten={() => {}} />);
     const { left, top, width } = kasten.querySelector<HTMLElement>(".brett-abdeckung-gruppe")!.style;
     expect([left, top, width]).toEqual(["700px", "60px", "100px"]);
+  });
+
+  describe("on a tall solution sheet in a small board", () => {
+    const BLATT = { x: 48, y: 180, b: 600, h: 2400 };
+    const LEISTE_OBEN = 550;
+    let leisteOben = LEISTE_OBEN;
+    let untenHoehe = 0;
+    const zeigeBlatt = (breite: number, transform: string) => {
+      const mass = (name: string, wert: (el: HTMLElement) => number) =>
+        vi.spyOn(HTMLElement.prototype, name as "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+          return wert(this);
+        });
+      mass("clientWidth", (el) => (el.className === "brett" ? breite : 0));
+      mass("clientHeight", (el) => (el.className === "brett" ? 600 : 0));
+      mass("offsetTop", (el) => (el.className === "brett-abdeck-leiste" ? leisteOben : 0));
+      mass("offsetHeight", (el) => (el.className === "brett-unten" ? untenHoehe : 0));
+      const nichts = () => {};
+      zeige(
+        <div className="brett">
+          <div className="brett-welt" style={{ transform }}>
+            <AbdeckEbene elemente={[A]} kisten={new Map([["a", BLATT]])} aufgedeckt={new Set(["a"])} onUmschalten={nichts} />
+          </div>
+          <AbdeckLeiste aufgedeckt={1} gesamt={1} onAlleAbdecken={nichts} onAlleAufdecken={nichts} onBeenden={nichts} />
+          <div className="brett-unten" />
+        </div>,
+      );
+    };
+    const lage = () => {
+      const { left, top, width } = kasten.querySelector<HTMLElement>(".brett-abdeckung-gruppe")!.style;
+      return { left: parseFloat(left), top: parseFloat(top), width: parseFloat(width) };
+    };
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      document.documentElement.style.removeProperty("--leiste-unten");
+      leisteOben = LEISTE_OBEN;
+      untenHoehe = 0;
+    });
+
+    for (const breite of [368, 698, 1338]) {
+      it(`keeps the buttons in view above the bar (board ${breite} px)`, () => {
+        zeigeBlatt(breite, "translate(0px, 0px) scale(1)");
+        const { left, top, width } = lage();
+        expect(left).toBe(48);
+        expect(left + width).toBe(Math.min(breite, 648));
+        expect(top + 15).toBeLessThan(LEISTE_OBEN);
+        expect(top).toBeGreaterThan(BLATT.y + 64);
+      });
+    }
+
+    it("follows a pan that only changes the transform, down to the tile's own lower edge", async () => {
+      zeigeBlatt(698, "translate(0px, 0px) scale(1)");
+      const vorher = lage().top;
+      const welt = kasten.querySelector<HTMLElement>(".brett-welt")!;
+      const schiebe = (transform: string) =>
+        act(async () => {
+          welt.style.transform = transform;
+          await new Promise((r) => setTimeout(r, 0));
+        });
+      await schiebe("translate(-100px, -300px) scale(1)");
+      expect(lage()).toEqual({ left: 100, top: vorher + 300, width: 548 });
+      await schiebe("translate(0px, -2200px) scale(1)");
+      expect(lage().top).toBe(2580);
+    });
+
+    it("follows the bar when only the tutor bar below it grows and shrinks", async () => {
+      zeigeBlatt(698, "translate(0px, 0px) scale(1)");
+      const vorher = lage().top;
+      const tutorLeiste = (px: number) =>
+        act(async () => {
+          leisteOben = LEISTE_OBEN - px;
+          document.documentElement.style.setProperty("--leiste-unten", `${px}px`);
+          await new Promise((r) => setTimeout(r, 0));
+        });
+      await tutorLeiste(120);
+      expect(lage().top).toBe(vorher - 120);
+      await tutorLeiste(0);
+      expect(lage().top).toBe(vorher);
+    });
+
+    it("lifts the bar above the board's own bottom bar, however high that wraps, and the buttons with it", async () => {
+      const melder: (() => void)[] = [];
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(melde: () => void) {
+            melder.push(melde);
+          }
+          observe() {}
+          disconnect() {}
+        },
+      );
+      zeigeBlatt(698, "translate(0px, 0px) scale(1)");
+      const vorher = lage().top;
+      const leiste = kasten.querySelector<HTMLElement>(".brett-abdeck-leiste")!;
+      expect(leiste.style.getPropertyValue("--abdeck-unten")).toBe("");
+      await act(async () => {
+        untenHoehe = 90;
+        melder.forEach((melde) => melde());
+        // What the browser does with the new height, after the observers have already run once.
+        leisteOben = LEISTE_OBEN - 98;
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(leiste.style.getPropertyValue("--abdeck-unten")).toContain("90px");
+      expect(lage().top).toBe(vorher - 98);
+    });
   });
 
   it("is operable by keyboard: Enter/Space reveal and rate, g/n rate, shortcuts with modifiers pass through", () => {
