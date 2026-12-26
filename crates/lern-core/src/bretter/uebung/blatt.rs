@@ -45,9 +45,18 @@ pub fn zum_brett(vault: &Vault, brett: &str) -> Result<Option<Loesungsblatt>> {
             })
         }
     };
-    for e in eintraege {
-        let Ok(e) = e else { continue };
-        let p = e.path();
+    let mut pfade: Vec<std::path::PathBuf> = eintraege
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| !n.starts_with('.') && n.ends_with(".json"))
+                && p.is_file()
+        })
+        .collect();
+    pfade.sort();
+    for p in pfade {
         // A broken file is `lern pruefe`'s to report; here it is only not this sheet.
         let Ok(b) = std::fs::read_to_string(&p)
             .map_err(|_| ())
@@ -56,7 +65,9 @@ pub fn zum_brett(vault: &Vault, brett: &str) -> Result<Option<Loesungsblatt>> {
             continue;
         };
         if b.brett == brett {
-            return loesungsblatt::kern::stand(vault, b.id);
+            if let Some(blatt) = loesungsblatt::kern::stand(vault, b.id)? {
+                return Ok(Some(blatt));
+            }
         }
     }
     Ok(None)
@@ -65,20 +76,23 @@ pub fn zum_brett(vault: &Vault, brett: &str) -> Result<Option<Loesungsblatt>> {
 /// Size of a task's sheet tile in board units: an A4 page 600 px wide; it grows with its lines.
 const KACHEL: [f64; 2] = [60.0, 85.0];
 
-/// Distinct tasks of the sheet in order of appearance; `[None]` when the sheet names no task.
+/// Distinct tasks of the sheet in order of appearance (NO9c). Returns `[None]` (one whole-sheet
+/// tile) when the sheet has no sections or starts with an untagged section; otherwise returns only
+/// the distinct `Some(nr)` tasks, because later untagged sections belong to the preceding task
+/// (`uebung::aufgabe_abschnitte`, `Loesungsblatt.tsx`).
 pub(super) fn aufgaben(b: &Loesungsblatt) -> Vec<Option<String>> {
-    let mut out: Vec<Option<String>> = Vec::new();
-    for a in &b.abschnitte {
-        if out.is_empty() {
-            out.push(a.aufgabe.clone());
-        } else if let Some(nr) = &a.aufgabe {
-            if !out.iter().any(|x| x.as_deref() == Some(nr.as_str())) {
-                out.push(Some(nr.clone()));
-            }
-        }
+    if b.abschnitte
+        .first()
+        .and_then(|a| a.aufgabe.as_deref())
+        .is_none()
+    {
+        return vec![None];
     }
-    if out.is_empty() {
-        out.push(None);
+    let mut out: Vec<Option<String>> = Vec::new();
+    for nr in b.abschnitte.iter().filter_map(|a| a.aufgabe.as_deref()) {
+        if !out.iter().any(|x| x.as_deref() == Some(nr)) {
+            out.push(Some(nr.to_string()));
+        }
     }
     out
 }
@@ -86,9 +100,22 @@ pub(super) fn aufgaben(b: &Loesungsblatt) -> Vec<Option<String>> {
 /// Marks a statement longer than a tile's text may be.
 pub(super) const GEKUERZT: &str = "[Gekürzt: der ganze Text steht im Original.]";
 
+fn kuerze_angabe(text: String, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text;
+    }
+    let platz = max.saturating_sub(GEKUERZT.chars().count() + 1);
+    let kurz: String = text.chars().take(platz).collect();
+    if kurz.is_empty() {
+        GEKUERZT.chars().take(max).collect()
+    } else {
+        format!("{kurz}\n{GEKUERZT}")
+    }
+}
+
 /// The statement of task `nr` word for word from the sheet, a PDF or a note (#2711).
 fn original_angabe(vault: &Vault, pfad: &str, ort: &std::path::Path, nr: u32) -> Option<String> {
-    let text = if pfad.to_lowercase().ends_with(".pdf") {
+    let text = if pfad.to_ascii_lowercase().ends_with(".pdf") {
         crate::pdftext::aufgabe::wortlaut(vault, pfad, nr).ok()??
     } else if plan::ist_bild_quelle(pfad) {
         return None;
@@ -96,15 +123,7 @@ fn original_angabe(vault: &Vault, pfad: &str, ort: &std::path::Path, nr: u32) ->
         let notiz = std::fs::read_to_string(ort).ok()?;
         crate::pdftext::aufgabe::wortlaut_aus(&[&notiz], nr)?
     };
-    let max = crate::bretter::MAX_TEXT;
-    if text.chars().count() <= max {
-        return Some(text);
-    }
-    let kurz: String = text
-        .chars()
-        .take(max - GEKUERZT.chars().count() - 1)
-        .collect();
-    Some(format!("{kurz}\n{GEKUERZT}"))
+    Some(kuerze_angabe(text, crate::bretter::MAX_TEXT))
 }
 
 /// Lays one tile per task of the sheet on its board unless it already lies there (NO9c: one column
@@ -411,4 +430,414 @@ pub fn offene(vault: &Vault) -> Result<Option<OffeneUebung>> {
         teilaufgabe,
         loesungsblatt,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bretter::uebung::{beginne, weiter, zeile_angesagt, Schreibort, UebungWunsch};
+    use crate::loesungsblatt::{Abschnitt, AbschnittArt, Herkunft, Inhalt, Schicht, Zeile};
+    use crate::quelltext::SeitenText;
+
+    fn um() -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339("2026-11-18T10:00:00+01:00").unwrap()
+    }
+
+    fn test_vault() -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        (dir, v)
+    }
+
+    fn abschnitt(aufgabe: Option<&str>) -> Abschnitt {
+        Abschnitt {
+            id: Id::new(),
+            art: AbschnittArt::Schritt,
+            aufgabe: aufgabe.map(str::to_string),
+            teil: None,
+            titel: Some("Schritt".into()),
+            zeilen: Vec::new(),
+        }
+    }
+
+    fn satz_fassung(text: &str, herkunft: Herkunft) -> Fassung {
+        Fassung {
+            inhalt: Inhalt::Satz {
+                text: text.to_string(),
+            },
+            herkunft,
+            skript: None,
+        }
+    }
+
+    #[test]
+    fn zum_brett_ignores_tmp_backup_hidden_dirs_and_broken_json() {
+        let (_dir, v) = test_vault();
+        let brett = Id::new();
+        let echt = kern::anlegen(&v, "Blatt 1", brett, Sprache::De, None, None).unwrap();
+        let ordner = v.path(loesungsblatt::ORDNER);
+
+        // Broken JSON sorting before the real file.
+        std::fs::write(ordner.join("000-kaputt.json"), "{nicht gueltiges json").unwrap();
+        // Directory with .json suffix must be ignored.
+        std::fs::create_dir_all(ordner.join("000-ordner.json")).unwrap();
+
+        // Valid JSON for the same board stored under non-.json / hidden / orphaned names.
+        let mut fake = echt.clone();
+        fake.id = Id::new();
+        let fake_json = serde_json::to_string(&fake).unwrap();
+        std::fs::write(ordner.join("000-rest.tmp"), &fake_json).unwrap();
+        std::fs::write(ordner.join("000-rest.json.tmp"), &fake_json).unwrap();
+        std::fs::write(ordner.join("000-rest.json.bak"), &fake_json).unwrap();
+        std::fs::write(ordner.join(".000-versteckt.json"), &fake_json).unwrap();
+        // Orphaned .json copy whose filename does not match its embedded ID.
+        std::fs::write(ordner.join("000-kopie.json"), &fake_json).unwrap();
+
+        let gefunden = zum_brett(&v, &brett.to_string()).unwrap().unwrap();
+        assert_eq!(gefunden.id, echt.id);
+
+        // Unknown board returns None; invalid board ID is rejected.
+        assert!(zum_brett(&v, &Id::new().to_string()).unwrap().is_none());
+        assert!(matches!(
+            zum_brett(&v, "keine-ulid"),
+            Err(Error::Rejected(_))
+        ));
+    }
+
+    #[test]
+    fn zum_brett_is_deterministic_with_multiple_sheets() {
+        let (_dir, v) = test_vault();
+        let brett = Id::new();
+        let b1 = kern::anlegen(&v, "Alpha", brett, Sprache::De, None, None).unwrap();
+        let b2 = kern::anlegen(&v, "Beta", brett, Sprache::De, None, None).unwrap();
+
+        let ordner = v.path(loesungsblatt::ORDNER);
+        let mut namen: Vec<String> = std::fs::read_dir(&ordner)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with('.') && n.ends_with(".json"))
+            .collect();
+        namen.sort();
+        let erwartet = if namen[0].starts_with(&b1.id.to_string()) {
+            b1.id
+        } else {
+            b2.id
+        };
+
+        for _ in 0..5 {
+            let gefunden = zum_brett(&v, &brett.to_string()).unwrap().unwrap();
+            assert_eq!(gefunden.id, erwartet);
+        }
+    }
+
+    #[test]
+    fn aufgaben_handles_none_and_some_consistently_without_loss() {
+        let brett = Id::new();
+
+        // Empty sheet -> [None].
+        let leer = Loesungsblatt::neu("Leer", brett, Sprache::De);
+        assert_eq!(aufgaben(&leer), vec![None]);
+
+        // Only None sections -> deduplicated [None].
+        let mut nur_none = Loesungsblatt::neu("Nur None", brett, Sprache::De);
+        nur_none.abschnitte = vec![abschnitt(None), abschnitt(None)];
+        assert_eq!(aufgaben(&nur_none), vec![None]);
+
+        // Leading None before Some: single whole-sheet tile ([None]), never mixed with task tiles
+        // (NO9c: otherwise kachel_legen would lay a whole-sheet tile alongside task tiles).
+        let mut none_zuerst = Loesungsblatt::neu("None zuerst", brett, Sprache::De);
+        none_zuerst.abschnitte = vec![
+            abschnitt(None),
+            abschnitt(Some("1")),
+            abschnitt(None),
+            abschnitt(Some("2")),
+            abschnitt(Some("1")),
+        ];
+        assert_eq!(aufgaben(&none_zuerst), vec![None]);
+
+        // Leading Some followed by None and duplicates: distinct Some(nr) in order of appearance
+        // (trailing None sections stay attached to the preceding task in aufgabe_abschnitte).
+        let mut some_zuerst = Loesungsblatt::neu("Some zuerst", brett, Sprache::De);
+        some_zuerst.abschnitte = vec![
+            abschnitt(Some("1")),
+            abschnitt(None),
+            abschnitt(Some("2")),
+            abschnitt(None),
+            abschnitt(Some("1")),
+        ];
+        assert_eq!(
+            aufgaben(&some_zuerst),
+            vec![Some("1".into()), Some("2".into())]
+        );
+    }
+
+    #[test]
+    fn original_angabe_truncates_multibyte_utf8_cleanly() {
+        let (dir, v) = test_vault();
+        let notiz_pfad = dir.path().join("blatt.md");
+        // Mix of umlauts, Greek letters, and math symbols crossing the truncation boundary.
+        let muster = "Änderung Δφ = ∫∂ψ/∂x dx ≤ ∑Ω·ℝ∞ üöß ";
+        let lang = format!("Aufgabe 1: {}", muster.repeat(120));
+        std::fs::write(&notiz_pfad, &lang).unwrap();
+
+        let text = original_angabe(&v, "T3/blatt.md", &notiz_pfad, 1).unwrap();
+        assert!(text.starts_with("Aufgabe 1: Änderung Δφ"));
+        assert!(text.ends_with(GEKUERZT));
+        assert_eq!(text.chars().count(), crate::bretter::MAX_TEXT);
+
+        // Exact boundary: length == MAX_TEXT is not truncated.
+        let genau_prefix = "Aufgabe 1: ";
+        let rest_len = crate::bretter::MAX_TEXT - genau_prefix.chars().count();
+        let genau = format!("{genau_prefix}{}", "Δ".repeat(rest_len));
+        std::fs::write(&notiz_pfad, &genau).unwrap();
+        let ungekuerzt = original_angabe(&v, "T3/blatt.md", &notiz_pfad, 1).unwrap();
+        assert_eq!(ungekuerzt, genau);
+        assert!(!ungekuerzt.ends_with(GEKUERZT));
+
+        // Tiny limit never underflows or splits multi-byte chars.
+        let winzig = kuerze_angabe("ÄÖÜΔ∫".repeat(20), 10);
+        assert_eq!(winzig.chars().count(), 10);
+    }
+
+    #[test]
+    fn original_angabe_handles_missing_moved_invalid_and_image_sources() {
+        let (dir, v) = test_vault();
+        let fehlt = dir.path().join("verschoben.md");
+        assert!(original_angabe(&v, "T3/verschoben.md", &fehlt, 1).is_none());
+
+        // Non-UTF-8 note file is handled cleanly without panic.
+        let binaer = dir.path().join("kaputt.md");
+        std::fs::write(&binaer, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+        assert!(original_angabe(&v, "T3/kaputt.md", &binaer, 1).is_none());
+
+        // Valid note file without the requested task number.
+        let andere = dir.path().join("andere.md");
+        std::fs::write(&andere, "Aufgabe 2: Nur Aufgabe zwei.").unwrap();
+        assert!(original_angabe(&v, "T3/andere.md", &andere, 1).is_none());
+
+        // Missing/moved PDF with no extracted pdftext returns None.
+        let pdf_fehlt = dir.path().join("fehlt.pdf");
+        assert!(original_angabe(&v, "T3/fehlt.pdf", &pdf_fehlt, 1).is_none());
+
+        // Image source returns None even if the file exists.
+        let bild = dir.path().join("scan.png");
+        std::fs::write(&bild, b"png").unwrap();
+        assert!(original_angabe(&v, "T3/scan.png", &bild, 1).is_none());
+
+        // Uppercase .PDF extension resolves through pdftext, and removing the file is safe.
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("T3")).unwrap();
+        let pdf_ort = drive.path().join("T3/BLATT.PDF");
+        std::fs::write(&pdf_ort, "%PDF").unwrap();
+        let vid = crate::dateien::einrichten(&v, drive.path()).unwrap().id;
+        crate::dateien::einlesen(&v, vid).unwrap();
+        crate::pdftext::ablegen(
+            &v,
+            "T3/BLATT.PDF",
+            &[SeitenText {
+                seite: 1,
+                text: "Aufgabe 1: Zeige ∫ f(x) dx = α + β.".into(),
+            }],
+        )
+        .unwrap();
+        let aus_pdf = original_angabe(&v, "T3/BLATT.PDF", &pdf_ort, 1).unwrap();
+        assert_eq!(aus_pdf, "Aufgabe 1: Zeige ∫ f(x) dx = α + β.");
+
+        // Moving/deleting the underlying PDF without cached pdftext returns None cleanly.
+        let weg_ort = drive.path().join("T3/weg.pdf");
+        std::fs::write(&weg_ort, "%PDF").unwrap();
+        crate::dateien::einlesen(&v, vid).unwrap();
+        std::fs::remove_file(&weg_ort).unwrap();
+        assert!(original_angabe(&v, "T3/weg.pdf", &weg_ort, 1).is_none());
+    }
+
+    #[test]
+    fn schreiben_anhaengen_and_ersetzen_edge_cases() {
+        let (_dir, v) = test_vault();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("T3")).unwrap();
+        std::fs::write(drive.path().join("T3/Blatt 1.pdf"), "%PDF").unwrap();
+        let vid = crate::dateien::einrichten(&v, drive.path()).unwrap().id;
+        crate::dateien::schalter_setzen(&v, vid, "T3", crate::dateien::Schalter::Cortex, true)
+            .unwrap();
+        crate::dateien::einlesen(&v, vid).unwrap();
+        let blatt_id = crate::dateien::dateien(&v, vid)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == "T3/Blatt 1.pdf")
+            .unwrap()
+            .kennung
+            .to_string();
+
+        let plan_text = "Titel: Blatt 1\n1. Aufgabe 1: Test\n   - a) Teil a";
+        let plan = plan::plan_aus(plan_text).unwrap();
+        let w = UebungWunsch {
+            cortex: Some("T3".into()),
+            blatt: blatt_id,
+            aufgaben: Vec::new(),
+            theorie_zuerst: false,
+            selbst: true,
+            pruefung: None,
+            erzeugen: false,
+            vorwissen: None,
+            schreibort: Schreibort::App,
+        };
+        let b = beginne(&v, &w, &plan, um()).unwrap();
+        let brett = b.kopf.id.as_str();
+        weiter(&v, brett, um()).unwrap();
+
+        // Hint without a sheet is rejected.
+        assert!(matches!(
+            hinweis(
+                &v,
+                brett,
+                Anker {
+                    zeile: Id::new(),
+                    ausschnitt: None,
+                },
+                "Hinweis"
+            ),
+            Err(Error::Rejected(_))
+        ));
+
+        // Announce one line so the K2 gate lets `Herkunft::Angesagt` through.
+        zeile_angesagt(&v, brett, "Erster Ansatz.", None, um()).unwrap();
+
+        // First line without `sprache` is rejected.
+        let err = schreiben(
+            &v,
+            brett,
+            Tat::Anhaengen(Wohin::Neu {
+                art: AbschnittArt::Schritt,
+                aufgabe: Some("1".into()),
+                teil: Some("a".into()),
+                titel: Some("Ansatz".into()),
+            }),
+            satz_fassung("Erster Ansatz.", Herkunft::Angesagt),
+            None,
+            um(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::Rejected(_)));
+
+        // Appending first line with `sprache` creates the sheet and the line.
+        let (blatt1, z1) = schreiben(
+            &v,
+            brett,
+            Tat::Anhaengen(Wohin::Neu {
+                art: AbschnittArt::Schritt,
+                aufgabe: Some("1".into()),
+                teil: Some("a".into()),
+                titel: Some("Ansatz".into()),
+            }),
+            satz_fassung("Erster Ansatz.", Herkunft::Angesagt),
+            Some(Sprache::De),
+            um(),
+        )
+        .unwrap();
+        assert_eq!(blatt1.abschnitte.len(), 1);
+        assert_eq!(blatt1.abschnitte[0].zeilen.len(), 1);
+
+        // Appending another line with `Wohin::Unten` extends the last section.
+        zeile_angesagt(&v, brett, "Zweite Zeile.", None, um()).unwrap();
+        let (blatt2, z2) = schreiben(
+            &v,
+            brett,
+            Tat::Anhaengen(Wohin::Unten),
+            satz_fassung("Zweite Zeile.", Herkunft::Angesagt),
+            None,
+            um(),
+        )
+        .unwrap();
+        assert_eq!(blatt2.abschnitte[0].zeilen.len(), 2);
+        assert_ne!(z1, z2);
+
+        // Replacing an unknown line ID is rejected.
+        let err = schreiben(
+            &v,
+            brett,
+            Tat::Ersetzen(Id::new()),
+            satz_fassung("Korrektur.", Herkunft::TutorHinweis),
+            None,
+            um(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::Rejected(_)));
+
+        // Replacing an existing line keeps the previous version in `vorher`.
+        let (blatt3, z_ersetzt) = schreiben(
+            &v,
+            brett,
+            Tat::Ersetzen(z1),
+            satz_fassung("Korrigierter Ansatz.", Herkunft::TutorHinweis),
+            None,
+            um(),
+        )
+        .unwrap();
+        assert_eq!(z_ersetzt, z1);
+        assert_eq!(blatt3.abschnitte[0].zeilen[0].vorher.len(), 1);
+        assert_eq!(
+            blatt3.abschnitte[0].zeilen[0].fassung.inhalt,
+            Inhalt::Satz {
+                text: "Korrigierter Ansatz.".into()
+            }
+        );
+
+        // Prepared sheet (LZ1): appending is refused, replacing in place succeeds.
+        let b2 = beginne(&v, &w, &plan, um()).unwrap();
+        let brett2 = b2.kopf.id.as_str();
+        weiter(&v, brett2, um()).unwrap();
+        let z_vorb = Id::new();
+        let abschn = Abschnitt {
+            id: Id::new(),
+            art: AbschnittArt::Schritt,
+            aufgabe: Some("1".into()),
+            teil: Some("a".into()),
+            titel: Some("Schritt".into()),
+            zeilen: vec![Zeile {
+                id: z_vorb,
+                fassung: satz_fassung("Vorbereitete Zeile.", Herkunft::Vorbereitet),
+                vorher: Vec::new(),
+                schicht: Some(Schicht::Ansatz),
+                verdeckt: true,
+                pruef_siegel: None,
+            }],
+        };
+        kern::anlegen_vorbereitet(
+            &v,
+            "Blatt 1",
+            brett_id(brett2).unwrap(),
+            Sprache::De,
+            None,
+            None,
+            vec![abschn],
+        )
+        .unwrap();
+
+        zeile_angesagt(&v, brett2, "Darf nicht angehaengt werden.", None, um()).unwrap();
+        let err = schreiben(
+            &v,
+            brett2,
+            Tat::Anhaengen(Wohin::Unten),
+            satz_fassung("Darf nicht angehaengt werden.", Herkunft::Angesagt),
+            None,
+            um(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::Rejected(_)));
+
+        let (blatt_v, id_v) = schreiben(
+            &v,
+            brett2,
+            Tat::Ersetzen(z_vorb),
+            satz_fassung("Angepasste Zeile.", Herkunft::TutorHinweis),
+            None,
+            um(),
+        )
+        .unwrap();
+        assert_eq!(id_v, z_vorb);
+        assert_eq!(blatt_v.abschnitte[0].zeilen[0].vorher.len(), 1);
+    }
 }
