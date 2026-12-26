@@ -2,7 +2,7 @@
    its middle over the tile's top edge, with room for the file name in between. */
 .kachel-leiste {
   position: absolute;
-  transform: translate(-50%, calc(-100% - var(--s6)));
+  transform: translate(-50%, calc(-100% - var(--s2)));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -116,9 +116,25 @@ button.kachel-datei-knopf:focus-visible {
 button.kachel-datei-knopf:active:not(:disabled) {
   transform: translateY(calc(-100% - var(--s1)));
 }
-/* The edges and corners of the chosen tile size it like a window's (0.8.9, R3): only the pointer shows them. */
+/* The edges and corners of the chosen tile size it like a window's (0.8.9, R3); subtle corner dots show the resize handles (3011). */
 .kachel-griff {
   position: absolute;
+}
+.kachel-griff[data-ziehe="nw"]::after,
+.kachel-griff[data-ziehe="ne"]::after,
+.kachel-griff[data-ziehe="sw"]::after,
+.kachel-griff[data-ziehe="se"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--s2);
+  height: var(--s2);
+  transform: translate(-50%, -50%);
+  background: var(--sheet);
+  border: 1.5px solid var(--accent);
+  border-radius: var(--r-xs);
+  pointer-events: none;
 }
 /* The rectangle he pulls with Shift on the empty plane (BR2): lines stay one pixel wide at any zoom. */
 .brett-auswahl {

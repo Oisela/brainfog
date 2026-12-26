@@ -302,7 +302,7 @@ export function BrettFlaeche({
     }
     const kachelOben = info.obenWelt * k.k + k.y;
     const kachelUnten = info.untenWelt * k.k + k.y;
-    const lift = Math.max(ueberDemNamen(info.el, k.k), info.kopfWeltH > 0 ? info.kopfWeltH * k.k - 16 : 0);
+    const lift = Math.max(ueberDemNamen(info.el, k.k), info.kopfWeltH > 0 ? info.kopfWeltH * k.k : 0);
     return { links, ...leistePlatz({ oben: kachelOben - lift, kachelOben, kachelUnten, ...grenzen }) };
   };
   const [gleitet, setGleitet] = useState(false);
@@ -1496,6 +1496,11 @@ export function BrettFlaeche({
       return radiere(e, true, p, p);
     }
     const ziel = (e.target as Element).closest<HTMLElement>("[data-id]");
+    // Clicking inside a web tile's reader selects it on release, while dragging still selects text without panning or moving the tile (3006, 3007).
+    if (wz === "schieben" && getroffen.closest(".brett-web-inhalt")) {
+      druck.current = aendern ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, id: ziel?.dataset.id ?? null } : null;
+      return;
+    }
     // Keep a double click on a note, whiteboard, or image tile targeted at its tile, even while the pointer is captured.
     const fang = wz === "schieben" && ziel?.matches(".brett-notiz, .brett-whiteboard, .brett-bild") ? ziel : raum.current;
     fangeZeiger(fang, e.pointerId);
@@ -1528,7 +1533,7 @@ export function BrettFlaeche({
       auswahlRef.current = { zeiger: e.pointerId, a: p, b: p };
       return setAuswahl(auswahlRef.current);
     }
-    const el = wz === "schieben" && ziel && aendern && !zug.current && zeiger.current.size === 0 ? elemente.find((x) => x.id === ziel.dataset.id) : undefined;
+    const el = wz === "schieben" && !e.shiftKey && ziel && aendern && !zug.current && zeiger.current.size === 0 ? elemente.find((x) => x.id === ziel.dataset.id) : undefined;
     if (el && SCHIEBBAR.has(el.art) && !teilEinerSkizze(el, elemente) && (!AM_TITEL.has(el.art) || (e.target as Element).closest(".brett-kasten-titel, .brett-dreid-titel, .brett-gruppe-titel"))) {
       // From where it is shown: once he moved it, the log has the place he saw.
       const groesse = !!(e.target as Element).closest(".brett-ausschnitt-groesse");
@@ -1678,11 +1683,14 @@ export function BrettFlaeche({
       const [y0, y1] = [Math.min(au.a[1], au.b[1]), Math.max(au.a[1], au.b[1])];
       // Every tile the rectangle touches, strokes left out (they have no tile bar); none clears the choice.
       const ids = elemente.filter((el) => {
-        const k = kisten.get(el.id);
-        return el.art !== "strich" && k && k.x <= x1 && k.x + k.b >= x0 && k.y <= y1 && k.y + k.h >= y0;
+        if (el.art === "strich") return false;
+        const g = elementGeometrie(el, kisten.get(el.id));
+        const k = Number.isFinite(g.x) && Number.isFinite(g.y) && g.breite > 0 && g.hoehe > 0 ? { x: g.x, y: g.y, b: g.breite, h: g.hoehe } : undefined;
+        return k && k.x <= x1 && k.x + k.b >= x0 && k.y <= y1 && k.y + k.h >= y0;
       }).map((el) => el.id);
       setWahl(ids[0] ?? null);
       setMehr(ids.slice(1));
+      if (ids.length > 0 && !istTextfeld(document.activeElement)) raum.current?.focus({ preventScroll: true });
       return;
     }
     // A click without a drag chooses the tile under it, or none on the plane.
@@ -1691,11 +1699,21 @@ export function BrettFlaeche({
       druck.current = null;
       if (e.type === "pointerup" && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) {
         const id = d.id;
-        if (e.shiftKey && id && wahl && id !== wahl) setMehr((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
-        else {
+        if (e.shiftKey && id) {
+          if (!wahl) {
+            setWahl(id);
+            setMehr([]);
+          } else if (id === wahl) {
+            setWahl(mehr[0] ?? null);
+            setMehr((m) => m.slice(1));
+          } else {
+            setMehr((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
+          }
+        } else {
           setWahl(id);
           setMehr([]);
         }
+        if (id && !istTextfeld(document.activeElement)) raum.current?.focus({ preventScroll: true });
       }
     }
     const t = tipp.current;
@@ -1789,16 +1807,22 @@ export function BrettFlaeche({
     if (warKam && zeiger.current.size === 0) syncKam();
   };
 
-  // Ctrl+Z undoes and Ctrl+Y / Ctrl+Shift+Z redoes even when focus is outside `.brett` (e.g. on a toolbar button like „Whiteboard leeren“, #1761).
+  // Ctrl+Z undoes, Ctrl+Y / Ctrl+Shift+Z redoes, and Delete/Backspace removes the selected tile even when focus is outside `.brett` (#1761, 3006).
   const zurueckRef = useRef({ id: stand.id, aendern });
   zurueckRef.current = { id: stand.id, aendern };
+  const loescheRef = useRef<(() => boolean) | null>(null);
   useEffect(() => {
     if (!aendern) return;
     const beimZurueck = (e: globalThis.KeyboardEvent) => {
       if (e.defaultPrevented || istAltGr(e)) return;
+      if (istTextfeld(e.target) || obersterDialog() || !raum.current?.isConnected) return;
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Delete" || e.key === "Backspace")) {
+        if (e.target instanceof Node && raum.current?.closest(".brett")?.contains(e.target)) return;
+        if (loescheRef.current?.()) e.preventDefault();
+        return;
+      }
       const aktion = verlaufKuerzel(e);
       if (!aktion) return;
-      if (istTextfeld(e.target) || obersterDialog() || !raum.current?.isConnected) return;
       e.preventDefault();
       const { id, aendern: schreibeFn } = zurueckRef.current;
       const lauf = aktion === "undo" ? werkzeug.zurueck(id, schreibeFn!) : werkzeug.vorwaerts(id, schreibeFn!);
@@ -1814,7 +1838,7 @@ export function BrettFlaeche({
     setze((k) => zoomUm(k, f, x + b / 2, y + h / 2));
   };
   const taste = (e: KeyboardEvent) => {
-    if ((e.target as Element).closest("input, textarea, select")) return;
+    if ((e.target as Element).closest("input, textarea, select, [contenteditable]")) return;
     if (glossarOffen && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -1835,17 +1859,10 @@ export function BrettFlaeche({
       abdecken.beenden();
       return;
     }
-    if ((kachel || verbindung) && (e.key === "Escape" || e.key === "Delete")) {
+    if ((kachel || verbindung) && (e.key === "Escape" || e.key === "Delete" || e.key === "Backspace")) {
       e.preventDefault();
       if (e.key === "Escape") return setWahl(null);
-      // Several chosen: all of his go in one step, one "Rückgängig" takes them back (BR2).
-      if (kachel && gewaehlte.length > 1) {
-        const eigene = elemente.filter((x) => gewaehlte.includes(x.id) && x.wer === "ich");
-        if (eigene.length < gewaehlte.length) setHinweis(NUR_EIGENES);
-        setWahl(null);
-        return schreibeAlle(eigene.map((x) => ({ art: "brett_weg", wer: "ich", id: x.id })));
-      }
-      return kachel ? entferne(kachel) : loescheVerbindung();
+      return entferneGewaehlte();
     }
     if (istAltGr(e)) return;
     const verlaufAktion = aendern ? verlaufKuerzel(e) : null;
@@ -1988,6 +2005,26 @@ export function BrettFlaeche({
     if (el.wer !== "ich") return setHinweis(NUR_EIGENES);
     setWahl(null);
     schreibe({ art: "brett_weg", wer: "ich", id: el.id });
+  };
+  const entferneGewaehlte = () => {
+    if (kachel) {
+      // Several chosen: all of his go in one step, one "Rückgängig" takes them back (BR2).
+      if (gewaehlte.length > 1) {
+        const eigene = elemente.filter((x) => gewaehlte.includes(x.id) && x.wer === "ich");
+        if (eigene.length < gewaehlte.length) setHinweis(NUR_EIGENES);
+        setWahl(null);
+        if (eigene.length) schreibeAlle(eigene.map((x) => ({ art: "brett_weg", wer: "ich", id: x.id })));
+        return;
+      }
+      entferne(kachel);
+      return;
+    }
+    if (verbindung) loescheVerbindung();
+  };
+  loescheRef.current = () => {
+    if (entwurf || menueRef.current || (!kachel && !verbindung)) return false;
+    entferneGewaehlte();
+    return true;
   };
   // Use the same live boxes for the frame and the connections during a drag.
   const kistenJetzt = useMemo(() => {
@@ -2163,8 +2200,42 @@ export function BrettFlaeche({
       setWahl(id);
       setMehr([]);
     }
-    const kisten = um.flatMap((i) => kisteJetzt(i) ?? []);
-    setMenue({ ...wo, inhalt: { art: "zeilen", gruppen: [{ name: "Kacheln", zeilen: [{ name: "Gruppe erstellen", symbol: "ordner", tu: () => schreibe(gruppeLegen(neueId(), kisten)) }] }] } });
+    const auswahlKisten = um.flatMap((i) => kisteJetzt(i) ?? []);
+    const eigene = elemente.filter((x) => um.includes(x.id) && x.wer === "ich");
+    setMenue({
+      ...wo,
+      inhalt: {
+        art: "zeilen",
+        gruppen: [
+          {
+            name: "Kacheln",
+            zeilen: [
+              {
+                name: um.length > 1 ? "Auswahl einpassen" : "Auf die Kachel zoomen",
+                symbol: "vergroessern",
+                tu: () => {
+                  folge(false);
+                  zeige(um, true, kisten, um.length === 1 ? passeKachel : rahme);
+                },
+              },
+              { name: "Gruppe erstellen", symbol: "ordner", tu: () => schreibe(gruppeLegen(neueId(), auswahlKisten)) },
+              {
+                name: "Löschen",
+                symbol: "papierkorb",
+                aus: eigene.length === 0,
+                titel: eigene.length === 0 ? NUR_EIGENES : undefined,
+                tu: () => {
+                  if (eigene.length < um.length) setHinweis(NUR_EIGENES);
+                  setWahl(null);
+                  if (eigene.length === 1) schreibe({ art: "brett_weg", wer: "ich", id: eigene[0].id });
+                  else if (eigene.length > 1) schreibeAlle(eigene.map((x) => ({ art: "brett_weg", wer: "ich", id: x.id })));
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
   };
   const klick = (e: MouseEvent) => {
     const v = (e.target as Element).closest<HTMLElement>("[data-verbindung]")?.dataset.verbindung;
@@ -2626,7 +2697,7 @@ export function BrettFlaeche({
               ];
             })}
             {kachel && leisteBei && aendern && !teilEinerSkizze(kachel, elemente) &&
-              griffe(kachel).map((s) => <div key={s} className="kachel-griff" data-ziehe={s} style={griffLage(s, leisteBei, 8 / kam.k)} />)}
+              griffe(kachel).map((s) => <div key={s} className="kachel-griff" data-ziehe={s} style={griffLage(s, leisteBei, 12 / kam.k)} />)}
             {abdecken.aktiv && (
               <AbdeckEbene
                 elemente={abdecken.abdeckbare}
@@ -2862,7 +2933,7 @@ export function BrettFlaeche({
                 links={lage.links}
                 oben={lage.oben}
                 unterhalb={lage.unterhalb}
-                entferne={() => entferne(kachel)}
+                entferne={entferneGewaehlte}
                 zoome={() => {
                   folge(false);
                   zeige([kachel.id], true, kisten, passeKachel);
