@@ -70,12 +70,13 @@ export function bausteine(tex: string): string[] {
     }
     return n;
   };
-  // After the `\zu` that closes the `\auf` just read, nested ones counted.
+  // After the `\zu` that closes the `\auf` just read, nested ones counted (skipping `\\` line breaks).
   const paar = (i: number, auf: string, zu: string) => {
-    const re = new RegExp(String.raw`\\(${auf}|${zu})(?![a-zA-Z])`, "g");
+    const re = new RegExp(String.raw`\\(?:\\|(${auf}|${zu})(?![a-zA-Z]))`, "g");
     re.lastIndex = i;
     let tiefe = 1;
     for (let m; (m = re.exec(tex)); ) {
+      if (!m[1]) continue;
       if (m[1] === auf) tiefe++;
       else if (--tiefe === 0) return m.index + m[0].length;
     }
