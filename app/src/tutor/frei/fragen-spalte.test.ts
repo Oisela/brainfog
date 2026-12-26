@@ -7,6 +7,7 @@ const css = ["../../design/tokens.css", "./hans-leiste.css", "../tutor-seite.css
 
 // #2955: without a bound the bar grew out of the top of the column, which clips it.
 describe("Fragen in der Tutor-Spalte", () => {
+  const banner = `<div class="hans-pruefung-banner"></div>`;
   it.each([
     [800, 560],
     [1280, 800],
@@ -50,7 +51,6 @@ describe("Fragen in der Tutor-Spalte", () => {
         `<div class="frage-offen frage-feynman"></div>${banner}</div></section></div></div>`;
       return win.getComputedStyle(win.document.querySelector(".hans-unten")!);
     };
-    const banner = `<div class="hans-pruefung-banner"></div>`;
     const mit = spalte(banner);
     expect(mit.overflowY).toBe("auto");
     expect(mit.scrollbarGutter).toBe("stable");
@@ -59,6 +59,43 @@ describe("Fragen in der Tutor-Spalte", () => {
     expect(win.getComputedStyle(win.document.querySelector(".hans-karte")!).minHeight).toBe("124px");
     expect(spalte("").overflowY).not.toBe("auto");
     expect(spalte(banner, "hans-spalte-zu").overflowY).not.toBe("auto");
+  });
+
+  const tutorSeite = (oben: string, dichte = "normal") => {
+    const win = new Window({ innerWidth: 800, innerHeight: 720 });
+    const s = win.document.createElement("style");
+    s.textContent = css + lies("../../layout/reiter-links.css");
+    win.document.head.appendChild(s);
+    win.document.documentElement.dataset.dichte = dichte;
+    win.document.body.innerHTML =
+      `<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"><section class="tutor-seite"></section></main>` +
+      `<div class="hans-unten hans-seite"><button class="hans-spalte-knopf"></button>${oben}<section class="hans-karte"></section>` +
+      `<section class="hans-leiste"><div class="hans-rechts"><div class="frage-offen"></div>${banner}</div></section></div></div>`;
+    return (sel: string) => win.getComputedStyle(win.document.querySelector(sel)!);
+  };
+
+  // reiter-links.css fixes the button at 30px in both densities.
+  it.each([
+    ["normal", "calc(32px + 2 * 8px)", "8px"],
+    ["kompakt", "calc(28px + 2 * 6px)", "6px"],
+  ])("keeps the question clear of the collapse button on the page Tutor (%s)", (dichte, platz, top) => {
+    const q = tutorSeite("", dichte);
+    expect(q(".hans-unten").paddingTop).toBe(platz);
+    expect([q(".hans-spalte-knopf").top, q(".hans-spalte-knopf").height]).toEqual([top, "30px"]);
+  });
+
+  it.each(["hans-kontext-leiste", "hans-kachel-buehne"])("adds no room above when .%s already stands there", (klasse) => {
+    expect(tutorSeite(`<div class="${klasse}"></div>`)(".hans-unten").paddingTop).toBe("0px");
+  });
+
+  it("lets the talk shrink below a board in focus", () => {
+    expect(tutorSeite(`<div class="hans-kachel-buehne"></div>`)(".hans-karte").minHeight).toBe("124px");
+    expect(tutorSeite(`<div class="hans-kachel-buehne fokus"></div>`)(".hans-karte").minHeight).not.toBe("124px");
+  });
+
+  // Without the banner it keeps 40dvh (first test).
+  it("shortens the question on low windows while the mock exam banner stands below it", () => {
+    expect(tutorSeite("")(".frage-offen").maxHeight).toBe("clamp(20dvh, 100dvh - 560px, 40dvh)");
   });
 
   it("stacks talk and questions in a narrow column", () => {

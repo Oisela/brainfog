@@ -1960,5 +1960,10 @@
 }
 /* The page "Tutor" hides the talk, so the question can reach the top: keep it clear of the collapse button. */
 .shell:has(> .hans-unten.hans-seite) > .hauptbereich:has(.tutor-seite) ~ .hans-unten:not(.hans-spalte-zu):has(.hans-pruefung-banner):not(:has(> .hans-kontext-leiste)):not(:has(> .hans-kachel-buehne)) {
-  padding-top: calc(var(--knopf-h-klein) + 2 * var(--s2));
+  padding-top: calc(var(--knopf-h) + 2 * var(--s2));
+}
+/* The question gives way first (it scrolls itself), so banner and "Senden" fit at 800x720; 35rem is what header,
+   talk, banner and field need. On tall windows it keeps its 40dvh (fragen.css). */
+.shell:has(> .hans-unten.hans-seite) .hans-rechts:has(> .hans-pruefung-banner) > .frage-offen {
+  max-height: clamp(20dvh, 100dvh - 35rem, 40dvh);
 }
