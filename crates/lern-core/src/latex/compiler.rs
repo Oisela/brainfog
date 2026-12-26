@@ -377,7 +377,7 @@ fn probe_version(pfad: &Path) -> Option<String> {
     kombiniert
         .lines()
         .map(str::trim)
-        .find(|l| !l.is_empty())
+        .find(|l| !l.is_empty() && !ist_miktex_update_hinweis(l))
         .map(str::to_string)
 }
 
@@ -525,10 +525,12 @@ pub(crate) fn kompilieren_mit_env(
         });
     }
 
-    // Drop any stale `.log` before spawning so a timeout, cancellation, or early exit never
-    // reports errors/warnings left over from a previous run.
+    // Drop any stale `.log` and `.pdf` before spawning (last valid PDF is already backed up in
+    // `pdf_sicherung`) so a timeout, cancellation, or early exit never reuses old artifacts or
+    // mistakes a stale PDF for a freshly generated one.
     let log_pfad = build_dir.join(format!("{stem}.log"));
     let _ = crate::atomic::remove_file(&log_pfad);
+    let _ = crate::atomic::remove_file(&pdf_ziel);
 
     let baue_cmd = || {
         let mut cmd = Command::new(&compiler_pfad);
@@ -585,10 +587,17 @@ pub(crate) fn kompilieren_mit_env(
         .iter()
         .filter(|m| m.schwere == LogSchwere::Fehler)
         .count();
-    let warnung_anzahl = meldungen
+    let mut warnung_anzahl = meldungen
         .iter()
         .filter(|m| m.schwere == LogSchwere::Warnung)
         .count();
+    let miktex_hinweis = hat_miktex_update_hinweis(&roh_log);
+    let frisches_pdf = ist_gueltiges_pdf(&pdf_ziel);
+    let miktex_erfolg = !lauf.erfolgreich
+        && frisches_pdf
+        && miktex_hinweis
+        && fehler_anzahl == 0
+        && !hat_fehler_hinweis_im_log(&roh_log);
 
     let (status, ok, pdf_pfad, pdf_veraltet, hinweis) = if lauf.abgebrochen {
         let (pdf, veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung, true);
@@ -611,11 +620,23 @@ pub(crate) fn kompilieren_mit_env(
                 optionen.timeout.as_secs()
             )),
         )
-    } else if lauf.erfolgreich && ist_gueltiges_pdf(&pdf_ziel) {
+    } else if (lauf.erfolgreich && frisches_pdf) || miktex_erfolg {
         if let Ok(bytes) = std::fs::read(&pdf_ziel) {
             let _ = write_atomic(&pdf_sicherung, &bytes);
         }
-        (KompilierStatus::Ok, true, Some(pdf_ziel), false, None)
+        let hinweis = if miktex_hinweis {
+            meldungen.push(LogMeldung {
+                schwere: LogSchwere::Warnung,
+                datei: None,
+                zeile: None,
+                text: MIKTEX_UPDATE_HINWEIS.to_string(),
+            });
+            warnung_anzahl += 1;
+            Some(MIKTEX_UPDATE_HINWEIS.to_string())
+        } else {
+            None
+        };
+        (KompilierStatus::Ok, true, Some(pdf_ziel), false, hinweis)
     } else {
         let (pdf, veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung, true);
         if fehler_anzahl == 0 {
@@ -727,20 +748,29 @@ fn fuege_logs_zusammen(stdout: &str, stderr: &str, datei_log: Option<&str>) -> S
     teile.join("\n")
 }
 
-fn fallback_fehler_text(roh_log: &str, exit_code: Option<i32>, erfolgreich: bool) -> String {
-    if erfolgreich {
-        return "Kompilieren abgeschlossen, aber es wurde keine gültige PDF-Datei erzeugt.".into();
-    }
-    const HINWEISE: &[&str] = &[
-        "fatal",
-        "error",
-        "return code",
-        "not found",
-        "can't find",
-        "emergency",
-        "no pages",
-        "failed",
-    ];
+const MIKTEX_UPDATE_HINWEIS: &str = "MiKTeX-Hinweis: Noch nicht nach MiKTeX-Updates gesucht (MiKTeX Console öffnen und Updates prüfen).";
+
+const FALLBACK_FEHLER_HINWEISE: &[&str] = &[
+    "fatal",
+    "error",
+    "return code",
+    "not found",
+    "can't find",
+    "emergency",
+    "no pages",
+    "failed",
+];
+
+fn ist_miktex_update_hinweis(zeile: &str) -> bool {
+    let klein = zeile.trim().to_ascii_lowercase();
+    klein.contains("major issue:") && klein.contains("miktex") && klein.contains("update")
+}
+
+fn hat_miktex_update_hinweis(roh_log: &str) -> bool {
+    roh_log.lines().any(ist_miktex_update_hinweis)
+}
+
+fn gefilterte_log_zeilen(roh_log: &str) -> Vec<&str> {
     let ist_rauschen = |klein: &str| {
         klein.is_empty()
             || klein.starts_with("running '")
@@ -757,6 +787,7 @@ fn fallback_fehler_text(roh_log: &str, exit_code: Option<i32>, erfolgreich: bool
             || klein.starts_with("package: infwarerr")
             || klein == "entering extended mode"
             || (klein.starts_with("this is ") && klein.contains("version "))
+            || ist_miktex_update_hinweis(klein)
     };
     let mut gefiltert = Vec::new();
     let mut in_sometimes = false;
@@ -777,6 +808,21 @@ fn fallback_fehler_text(roh_log: &str, exit_code: Option<i32>, erfolgreich: bool
             gefiltert.push(roh.trim());
         }
     }
+    gefiltert
+}
+
+fn hat_fehler_hinweis_im_log(roh_log: &str) -> bool {
+    gefilterte_log_zeilen(roh_log).into_iter().any(|l| {
+        let klein = l.to_ascii_lowercase();
+        FALLBACK_FEHLER_HINWEISE.iter().any(|h| klein.contains(h))
+    })
+}
+
+fn fallback_fehler_text(roh_log: &str, exit_code: Option<i32>, erfolgreich: bool) -> String {
+    if erfolgreich {
+        return "Kompilieren abgeschlossen, aber es wurde keine gültige PDF-Datei erzeugt.".into();
+    }
+    let gefiltert = gefilterte_log_zeilen(roh_log);
     // Search from the end because TeX and latexmk print the actual failure near the tail.
     let treffer = gefiltert
         .iter()
@@ -784,7 +830,7 @@ fn fallback_fehler_text(roh_log: &str, exit_code: Option<i32>, erfolgreich: bool
         .copied()
         .find(|l| {
             let klein = l.to_ascii_lowercase();
-            HINWEISE.iter().any(|h| klein.contains(h))
+            FALLBACK_FEHLER_HINWEISE.iter().any(|h| klein.contains(h))
         })
         .or_else(|| gefiltert.last().copied());
     match treffer {
@@ -793,10 +839,17 @@ fn fallback_fehler_text(roh_log: &str, exit_code: Option<i32>, erfolgreich: bool
             format!("{kurz}…")
         }
         Some(zeile) => zeile.to_string(),
-        None => match exit_code {
-            Some(code) => format!("Kompilieren fehlgeschlagen (Exit-Code {code})."),
-            None => "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log.".into(),
-        },
+        None => {
+            let basis = match exit_code {
+                Some(code) => format!("Kompilieren fehlgeschlagen (Exit-Code {code})."),
+                None => "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log.".into(),
+            };
+            if hat_miktex_update_hinweis(roh_log) {
+                format!("{basis} {MIKTEX_UPDATE_HINWEIS}")
+            } else {
+                basis
+            }
+        }
     }
 }
 
@@ -2109,5 +2162,229 @@ Latexmk: Sometimes, the -f option can be used to get latexmk
             letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung, true),
             (None, false)
         );
+    }
+
+    #[test]
+    fn fallback_skips_miktex_update_banners_and_prioritizes_real_errors() {
+        let de_mit_fehler = "\
+latexmk: The script engine could not be found.
+latexmk: major issue: Bis jetzt haben Sie noch nicht nach MiKTeX-Updates gesucht.
+";
+        assert_eq!(
+            fallback_fehler_text(de_mit_fehler, Some(1), false),
+            "latexmk: The script engine could not be found."
+        );
+
+        let en_mit_fehler = "\
+This is pdfTeX, Version 3.141592653-2.6-1.40.25 (MiKTeX 24.1)
+No pages of output.
+pdflatex: major issue: So far, you have not checked for MiKTeX updates.
+";
+        assert_eq!(
+            fallback_fehler_text(en_mit_fehler, Some(1), false),
+            "No pages of output."
+        );
+
+        for banner in [
+            "latexmk: major issue: Bis jetzt haben Sie noch nicht nach MiKTeX-Updates gesucht.",
+            "pdflatex: major issue: So far, you have not checked for MiKTeX updates.",
+            "xelatex: major issue: You have not checked for MiKTeX updates in a while.",
+            "lualatex: major issue: Sie haben schon lange nicht mehr nach MiKTeX-Updates gesucht.",
+            "miktex: major issue: So far, no MiKTeX administrator has checked for updates.",
+        ] {
+            let text = fallback_fehler_text(banner, Some(1), false);
+            assert!(
+                text.contains("MiKTeX-Hinweis") && text.contains("Exit-Code 1"),
+                "unexpected fallback for `{banner}`: {text}"
+            );
+            assert!(
+                !text.contains("major issue"),
+                "raw MiKTeX banner leaked for `{banner}`: {text}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn miktex_update_banner_handling_for_pdf_produced_vs_failed_and_real_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+        let projekt = tmp.path().join("notizen").join("miktex-win");
+        std::fs::create_dir_all(&projekt).unwrap();
+        std::fs::write(
+            projekt.join("main.tex"),
+            "\\documentclass{article}\n\\begin{document}Hallo\\end{document}\n",
+        )
+        .unwrap();
+
+        let bin = tempfile::tempdir().unwrap();
+
+        // 1. Fresh valid PDF + normal log + German MiKTeX update banner + non-zero exit -> Ok with warning hint.
+        schreibe_fake_binary(
+            bin.path(),
+            "latexmk",
+            "#!/bin/sh\n\
+             outdir=\"\"\n\
+             for a in \"$@\"; do\n\
+               case \"$a\" in -outdir=*) outdir=\"${a#-outdir=}\";; esac\n\
+             done\n\
+             printf '%%PDF-1.4\\nOK-MIKTEX-V1\\n%%%%EOF\\n' > \"$outdir/main.pdf\"\n\
+             printf 'This is pdfTeX, Version 3.141592653-2.6-1.40.25 (MiKTeX 24.1)\\nOutput written on main.pdf (1 page, 42 bytes).\\nTranscript written on main.log.\\n' > \"$outdir/main.log\"\n\
+             echo 'latexmk: major issue: Bis jetzt haben Sie noch nicht nach MiKTeX-Updates gesucht.' >&2\n\
+             exit 1\n",
+        );
+        let opt_lmk = KompilierOptionen {
+            compiler: Some(CompilerArt::Latexmk),
+            ..Default::default()
+        };
+        let erg_ok_de = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "main.tex",
+            &opt_lmk,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(erg_ok_de.status, KompilierStatus::Ok, "{erg_ok_de:?}");
+        assert!(erg_ok_de.ok);
+        assert!(!erg_ok_de.pdf_veraltet);
+        assert!(erg_ok_de.pdf_pfad.is_some());
+        assert_eq!(erg_ok_de.fehler_anzahl, 0);
+        assert_eq!(erg_ok_de.warnung_anzahl, 1);
+        assert!(erg_ok_de
+            .hinweis
+            .as_deref()
+            .is_some_and(|h| h.contains("MiKTeX-Hinweis")));
+        assert!(erg_ok_de
+            .meldungen
+            .iter()
+            .any(|m| m.schwere == LogSchwere::Warnung && m.text.contains("MiKTeX-Hinweis")));
+
+        // 2. Exit 0 + fresh valid PDF + English MiKTeX banner -> Ok with warning hint.
+        schreibe_fake_binary(
+            bin.path(),
+            "pdflatex",
+            "#!/bin/sh\n\
+             outdir=\"\"\n\
+             for a in \"$@\"; do\n\
+               case \"$a\" in -output-directory=*) outdir=\"${a#-output-directory=}\";; esac\n\
+             done\n\
+             printf '%%PDF-1.4\\nOK-MIKTEX-V2\\n%%%%EOF\\n' > \"$outdir/main.pdf\"\n\
+             echo 'pdflatex: major issue: So far, you have not checked for MiKTeX updates.' >&2\n\
+             exit 0\n",
+        );
+        let opt_pdf = KompilierOptionen {
+            compiler: Some(CompilerArt::Pdflatex),
+            ..Default::default()
+        };
+        let erg_ok_en = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "main.tex",
+            &opt_pdf,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(erg_ok_en.status, KompilierStatus::Ok, "{erg_ok_en:?}");
+        assert!(erg_ok_en.ok);
+        assert_eq!(erg_ok_en.fehler_anzahl, 0);
+        assert_eq!(erg_ok_en.warnung_anzahl, 1);
+        assert!(erg_ok_en
+            .hinweis
+            .as_deref()
+            .is_some_and(|h| h.contains("MiKTeX-Hinweis")));
+
+        // 3. Stale PDF from previous run exists, new run fails WITHOUT creating a PDF and prints only MiKTeX banner -> MUST fail.
+        schreibe_fake_binary(
+            bin.path(),
+            "latexmk",
+            "#!/bin/sh\n\
+             echo 'latexmk: major issue: Bis jetzt haben Sie noch nicht nach MiKTeX-Updates gesucht.' >&2\n\
+             exit 1\n",
+        );
+        let erg_ohne_pdf = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "main.tex",
+            &opt_lmk,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(erg_ohne_pdf.status, KompilierStatus::Fehler);
+        assert!(!erg_ohne_pdf.ok);
+        assert!(erg_ohne_pdf.pdf_veraltet);
+        assert_eq!(erg_ohne_pdf.fehler_anzahl, 1);
+        assert!(
+            erg_ohne_pdf.meldungen[0].text.contains("MiKTeX-Hinweis"),
+            "{:?}",
+            erg_ohne_pdf.meldungen
+        );
+        assert!(
+            !erg_ohne_pdf.meldungen[0].text.contains("major issue"),
+            "{:?}",
+            erg_ohne_pdf.meldungen
+        );
+
+        // 4. Real TeX error in `.log` + MiKTeX banner on stderr -> real TeX error prioritized, no banner override.
+        schreibe_fake_binary(
+            bin.path(),
+            "latexmk",
+            "#!/bin/sh\n\
+             outdir=\"\"\n\
+             for a in \"$@\"; do\n\
+               case \"$a\" in -outdir=*) outdir=\"${a#-outdir=}\";; esac\n\
+             done\n\
+             printf '(./main.tex\\n! Undefined control sequence.\\nl.5 \\\\kaputt\\n' > \"$outdir/main.log\"\n\
+             echo 'latexmk: major issue: Bis jetzt haben Sie noch nicht nach MiKTeX-Updates gesucht.' >&2\n\
+             exit 12\n",
+        );
+        let erg_echter_fehler = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "main.tex",
+            &opt_lmk,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(erg_echter_fehler.status, KompilierStatus::Fehler);
+        assert!(!erg_echter_fehler.ok);
+        assert_eq!(erg_echter_fehler.fehler_anzahl, 1);
+        assert_eq!(erg_echter_fehler.meldungen[0].zeile, Some(5));
+        assert_eq!(
+            erg_echter_fehler.meldungen[0].text,
+            "Undefined control sequence."
+        );
+        assert!(!erg_echter_fehler
+            .meldungen
+            .iter()
+            .any(|m| m.text.contains("MiKTeX")));
+
+        // 5. Real TeX error even when an error PDF with `%%EOF` was written + English MiKTeX banner -> MUST still fail.
+        schreibe_fake_binary(
+            bin.path(),
+            "pdflatex",
+            "#!/bin/sh\n\
+             outdir=\"\"\n\
+             for a in \"$@\"; do\n\
+               case \"$a\" in -output-directory=*) outdir=\"${a#-output-directory=}\";; esac\n\
+             done\n\
+             printf '%%PDF-1.4\\nFEHLER-PDF\\n%%%%EOF\\n' > \"$outdir/main.pdf\"\n\
+             printf './main.tex:8: Missing $ inserted.\\n' > \"$outdir/main.log\"\n\
+             echo 'pdflatex: major issue: So far, you have not checked for MiKTeX updates.' >&2\n\
+             exit 1\n",
+        );
+        let erg_fehler_mit_pdf = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "main.tex",
+            &opt_pdf,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(erg_fehler_mit_pdf.status, KompilierStatus::Fehler);
+        assert!(!erg_fehler_mit_pdf.ok);
+        assert!(erg_fehler_mit_pdf.pdf_veraltet);
+        assert_eq!(erg_fehler_mit_pdf.fehler_anzahl, 1);
+        assert_eq!(erg_fehler_mit_pdf.meldungen[0].text, "Missing $ inserted.");
     }
 }
