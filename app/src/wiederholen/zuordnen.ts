@@ -138,7 +138,7 @@ export function werteAus(paare: readonly ZuordnenPaar[], stand: Zuordnungen, ver
   let falsch = 0;
   let offen = 0;
   const befunde: ZuordnenPaarBefund[] = paare.map((p) => {
-    const gewaehlt = stand[p.id] ?? null;
+    const gewaehlt = stand[p.id] || null;
     if (gewaehlt === null) {
       offen++;
       return { paarId: p.id, gewaehltRechtsId: null, richtig: false };

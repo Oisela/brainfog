@@ -195,7 +195,7 @@ export function werteLueckentextAus(
   const richtigProLuecke: Record<string, boolean> = {};
 
   const befunde: LueckeBefund[] = luecken.map((l) => {
-    const gewaehlt = stand[l.id] ?? null;
+    const gewaehlt = stand[l.id] || null;
     if (gewaehlt === null) {
       offen++;
       richtigProLuecke[l.id] = false;
