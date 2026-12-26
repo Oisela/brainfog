@@ -1,4 +1,37 @@
 {
+  "0.8.79": [
+    {
+      "id": "tutor-probe-banner-0879",
+      "titel": "Tutor-Spalte bleibt bei Probeprüfung erreichbar",
+      "kurz": "Scrollbar bei offenem Banner.",
+      "satz": "In schmalen oder niedrigen Fenstern (etwa 800×560 und 800×720) scrollt die Tutor-Spalte bei geöffnetem Probeprüfungs-Banner und Feynman- oder Fragen-Block jetzt sauber, sodass Kopf, Banner und „Senden“ erreichbar bleiben.",
+      "ziel": "tutor",
+      "probier": "Öffne den Tutor in einem schmalen Fenster mit aktivem Probeprüfungs-Banner und prüfe, dass sich alle Bereiche erreichen lassen.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "brett-abdeckmodus-zustand-0879",
+      "titel": "Behoben: Zustandsfehler im Whiteboard-Abdeckmodus",
+      "satz": "Beim Wechsel zwischen Whiteboards werden keine Abdeckungen des vorigen Bretts mehr kurz angezeigt, und „Alle aufdecken“ bewahrt entfernte Kacheln aufgedeckt, damit sie beim Rückgängigmachen nicht verdeckt aber bewertet zurückkehren.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "latex-arbeitsplatz-lebenszyklus-0879",
+      "titel": "Behoben: Lebenszyklus im LaTeX-Arbeitsplatz",
+      "satz": "Der LaTeX-Arbeitsplatz synchronisiert externe Quellenwechsel ohne Editor-Neustart, aktualisiert Hervorhebungen sicher über ein eigenes Compartment und bricht Zoom-Animationen beim Schließen sauber ab.",
+      "ziel": "notizen",
+      "art": "bug"
+    },
+    {
+      "id": "uebung-blatt-laden-0879",
+      "titel": "Behoben: Robustes Laden von Lösungsblättern",
+      "satz": "Beim Laden von Lösungsblättern im Übungsfluss werden kaputte oder versteckte JSON-Dateien sauber übersprungen, gemischte Aufgabenabschnitte konsistent behandelt und Mehrbyte-UTF-8-Kürzungen abgesichert.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.78": [
     {
       "id": "loesungsblatt-pdf-dunkel-0878",
