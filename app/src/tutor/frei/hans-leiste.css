@@ -1921,7 +1921,6 @@
 
 /* Active written mock exam mute banner: never clips or truncates in narrow sidebars (#2768). */
 .hans-pruefung-banner {
-  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: var(--s2);
@@ -1960,11 +1959,13 @@
 .shell:has(> .hans-unten.hans-seite) > .hans-unten:has(.hans-pruefung-banner):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte {
   min-height: 124px;
 }
-/* Keep the one-time onboarding banner and its × Verstanden button reachable above the mock exam banner (#3066, as liveblick.css). */
+/* Keep the one-time onboarding banner and its × Verstanden button reachable above the mock exam banner (#3066, as liveblick.css).
+   DESIGN.md D8 exception: .hans-unten and .hans-karte-inhalt already reserve scrollbar-gutter: stable, so auto avoids a third gutter in narrow columns. */
 .shell:has(> .hans-unten.hans-seite) > .hans-unten:has(.hans-pruefung-banner):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte:has(> .eh-banner) {
   min-height: 184px;
+  overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 .shell:has(> .hans-unten.hans-seite) > .hans-unten:has(.hans-pruefung-banner):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte:has(> .eh-banner):has(> .hans-karte-kopf > .hans-hilfen):has(> .hans-karte-kopf > .hans-schild) {
   min-height: 224px;

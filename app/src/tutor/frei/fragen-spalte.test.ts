@@ -164,10 +164,11 @@ describe("Fragen in der Tutor-Spalte", () => {
   it("keeps the onboarding banner reachable and mock exam banner inset from the right edge at 800×720, 1280×720 and 1920×1080", () => {
     const hansCss = lies("./hans-leiste.css");
     const didaktikCss = lies("../didaktik-feedback.css");
+    const baseCss = lies("../../design/base.css");
     const baue = (innerWidth: number, innerHeight: number, kopfExtra = "") => {
       const win = new Window({ innerWidth, innerHeight });
       const s = win.document.createElement("style");
-      s.textContent = `${css}\n${didaktikCss}\n${lies("../../layout/reiter-links.css")}`;
+      s.textContent = `${baseCss}\n${css}\n${didaktikCss}\n${lies("../../layout/reiter-links.css")}`;
       win.document.head.appendChild(s);
       win.document.body.innerHTML =
         `<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"><section class="tutor-whiteboard"></section></main>` +
@@ -191,14 +192,16 @@ describe("Fragen in der Tutor-Spalte", () => {
 
       // happy-dom over-matches chained :has() on .hans-karte, so exact 184/224/124 floors are also checked on the stylesheet below.
       expect(Number.parseFloat(q1(".hans-karte").minHeight)).toBeGreaterThanOrEqual(184);
+      expect(q1(".hans-karte").overflowX).toBe("hidden");
       expect(q1(".hans-karte").overflowY).toBe("auto");
-      expect(q1(".hans-karte").scrollbarGutter).toBe("stable");
+      expect(q1(".hans-karte").scrollbarGutter).toBe("auto");
       expect(q1(".eh-banner").flexShrink).toBe("0");
 
       const q2 = baue(w, h, `<span class="hans-hilfen"></span><span class="hans-schild z-denkt">denkt</span>`);
       expect(Number.parseFloat(q2(".hans-karte").minHeight)).toBeGreaterThanOrEqual(224);
+      expect(q2(".hans-karte").overflowX).toBe("hidden");
       expect(q2(".hans-karte").overflowY).toBe("auto");
-      expect(q2(".hans-karte").scrollbarGutter).toBe("stable");
+      expect(q2(".hans-karte").scrollbarGutter).toBe("auto");
     }
 
     // Once dismissed, the tighter 124px floor applies again (stylesheet check because happy-dom over-matches chained :has()).
@@ -206,7 +209,7 @@ describe("Fragen in der Tutor-Spalte", () => {
       /\.shell:has\(>\s*\.hans-unten\.hans-seite\)\s*>\s*\.hans-unten:has\(\.hans-pruefung-banner\):not\(:has\(>\s*\.hans-kachel-buehne\.fokus\)\)\s*>\s*\.hans-karte\s*\{\s*min-height:\s*124px;/,
     );
     expect(hansCss).toMatch(
-      /\.hans-karte:has\(>\s*\.eh-banner\)\s*\{[^}]*min-height:\s*184px;[^}]*overflow-y:\s*auto;[^}]*scrollbar-gutter:\s*stable;/,
+      /\.hans-karte:has\(>\s*\.eh-banner\)\s*\{[^}]*min-height:\s*184px;[^}]*overflow-x:\s*hidden;[^}]*overflow-y:\s*auto;[^}]*scrollbar-gutter:\s*auto;/,
     );
     expect(hansCss).toMatch(
       /\.hans-karte:has\(>\s*\.eh-banner\):has\(>\s*\.hans-karte-kopf\s*>\s*\.hans-hilfen\):has\(>\s*\.hans-karte-kopf\s*>\s*\.hans-schild\)\s*\{\s*min-height:\s*224px;/,
