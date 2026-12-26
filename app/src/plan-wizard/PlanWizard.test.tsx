@@ -931,4 +931,42 @@ describe("PlanWizard", () => {
     expect(document.querySelector("[data-testid='plan-wizard-chip']")).toBeNull();
     expect(document.querySelector("[data-testid='dialog-schleier']")).toBeNull();
   });
+
+  it("renders tutor sidebar replies as safe Markdown and keeps learner messages plain text (#3065)", async () => {
+    const antwort = [
+      "**Wichtiger Hinweis** zu `skript.pdf`  ",
+      "Zweite Zeile im selben Absatz.",
+      "",
+      "- Erster Punkt",
+      "- Zweiter Punkt",
+      "",
+      "<script>alert(1)</script> und <img src=\"x\" onerror=\"alert(2)\">",
+    ].join("\n");
+    const { api } = fake({ tutorAntwort: antwort });
+    await oeffne(api);
+    await klick("Bestehenden Stand updaten");
+    await klick("Tutor-Begleitung");
+
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Nachricht an Tutor-Begleitung']")!;
+    expect(feld.placeholder).toBe("Was anpassen?");
+    await waehle(feld, "**Nutzertext** bleibt roh");
+    await klick("Fragen");
+
+    const ichBlase = document.querySelector(".plan-wizard-blase-ich")!;
+    expect(ichBlase.tagName).toBe("P");
+    expect(ichBlase.textContent).toBe("**Nutzertext** bleibt roh");
+    expect(ichBlase.querySelector("strong")).toBeNull();
+
+    const tutorBlase = document.querySelector(".plan-wizard-blase-tutor")!;
+    expect(tutorBlase.tagName).toBe("DIV");
+    expect(tutorBlase.querySelector(".lesetext")).not.toBeNull();
+    expect(tutorBlase.querySelector("strong")?.textContent).toBe("Wichtiger Hinweis");
+    expect(tutorBlase.querySelector("code")?.textContent).toBe("skript.pdf");
+    expect(tutorBlase.querySelector("br")).not.toBeNull();
+    expect([...tutorBlase.querySelectorAll("ul > li")].map((li) => li.textContent)).toEqual(["Erster Punkt", "Zweiter Punkt"]);
+    expect(tutorBlase.querySelector("script")).toBeNull();
+    expect(tutorBlase.querySelector("img")).toBeNull();
+    expect(tutorBlase.textContent).toContain("<script>alert(1)</script>");
+    expect(tutorBlase.textContent).toContain("Zweite Zeile im selben Absatz.");
+  });
 });
