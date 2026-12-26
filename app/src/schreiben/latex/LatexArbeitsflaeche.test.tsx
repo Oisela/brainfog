@@ -641,4 +641,50 @@ describe("LatexArbeitsflaeche", () => {
     const teile = el.querySelector(".latex-flaeche-teile")!;
     expect(teile.contains(popup)).toBe(false);
   });
+
+  it("themes .cm-tooltip-autocomplete with app design tokens in dark and light mode (#2998)", async () => {
+    const [tokensCss, latexCss] = ["../../design/tokens.css", "./latex.css"].map((p) => readFileSync(new URL(p, import.meta.url), "utf8"));
+    const style = document.createElement("style");
+    style.textContent = `${tokensCss}\n${latexCss}`;
+    document.head.append(style);
+    const prevTheme = document.documentElement.getAttribute("data-theme");
+    try {
+      await zeige(latex());
+      const v = view();
+      act(() => {
+        const pos = v.state.doc.length;
+        const einfuegen = () => v.state.update({ changes: { from: pos, to: pos, insert: "\\" }, selection: { anchor: pos + 1 }, userEvent: "input.type" });
+        if (!v.state.facet(EditorView.inputHandler).some((h) => h(v, pos, pos, "\\", einfuegen))) v.dispatch(einfuegen());
+      });
+      for (let i = 0; i < 40 && !document.body.querySelector(".cm-tooltip-autocomplete ul li[aria-selected]"); i++) await warte(20);
+      const popup = document.body.querySelector<HTMLElement>(".cm-tooltip.cm-tooltip-autocomplete");
+      const selected = popup?.querySelector<HTMLElement>("ul > li[aria-selected]");
+      const unselected = popup?.querySelector<HTMLElement>("ul > li:not([aria-selected])");
+      const detail = popup?.querySelector<HTMLElement>(".cm-completionDetail");
+      expect(popup).not.toBeNull();
+      expect(selected).not.toBeNull();
+      expect(unselected).not.toBeNull();
+      expect(detail).not.toBeNull();
+
+      // Verify latex.css declares token-based autocomplete rules with specificity higher than CodeMirror's baseTheme.
+      expect(latexCss).toMatch(/:root\s+body\s+\.cm-tooltip\.cm-tooltip-autocomplete\s*\{[^}]*background:\s*var\(--sheet\)/);
+      expect(latexCss).toMatch(/:root\s+body\s+\.cm-tooltip\.cm-tooltip-autocomplete\s*\{[^}]*color:\s*var\(--ink\)/);
+      expect(latexCss).toMatch(/:root\s+body\s+\.cm-tooltip\.cm-tooltip-autocomplete\s*>\s*ul\s*>\s*li\[aria-selected\]\s*\{[^}]*background:\s*var\(--accent-soft\)/);
+      expect(latexCss).toMatch(/:root\s+body\s+\.cm-tooltip\.cm-tooltip-autocomplete\s+\.cm-completionDetail\s*\{[^}]*color:\s*var\(--muted\)/);
+
+      // Verify computed styles resolve cleanly in both dark and light mode (never white-on-white).
+      document.documentElement.setAttribute("data-theme", "dunkel");
+      expect(getComputedStyle(popup!).backgroundColor).not.toBe("rgb(245, 245, 245)");
+      expect(getComputedStyle(popup!).backgroundColor).not.toBe(getComputedStyle(unselected!).color);
+      expect(getComputedStyle(selected!).backgroundColor).not.toBe("rgb(17, 119, 204)");
+
+      document.documentElement.setAttribute("data-theme", "hell");
+      expect(getComputedStyle(popup!).backgroundColor).not.toBe(getComputedStyle(unselected!).color);
+      expect(getComputedStyle(selected!).backgroundColor).not.toBe("rgb(17, 119, 204)");
+    } finally {
+      style.remove();
+      if (prevTheme === null) document.documentElement.removeAttribute("data-theme");
+      else document.documentElement.setAttribute("data-theme", prevTheme);
+    }
+  });
 });
