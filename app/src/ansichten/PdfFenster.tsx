@@ -411,6 +411,7 @@ export function PdfFenster({
     let daten = gespeichert.daten;
     let neuerStand: string;
     let aufgelegt = false;
+    let pausiert = false;
     // Only a final failure gives the strokes back; a retry that lands must not log them twice.
     try {
       neuerStand = await pdfVersion(daten);
@@ -419,6 +420,9 @@ export function PdfFenster({
       } catch (e) {
         // Someone else saved the file since it was read (0.7, C2): his strokes go onto that version.
         if (!String(e).includes("inzwischen geändert") || !d.legeAuf) throw e;
+        // Rest the pen until reload so no stroke slips into the old document with the new version tag.
+        pausiert = true;
+        d.werkzeug?.("aus");
         const frisch = await gebunden.leser(ziel);
         // pdf.js takes the buffer over, so the version is named before.
         const frischerStand = await pdfVersion(frisch);
@@ -430,6 +434,7 @@ export function PdfFenster({
     } catch (e) {
       // Not on disk: the strokes stay to be saved, the next save tries again.
       gespeichert.gescheitert();
+      if (pausiert) d.werkzeug?.(werkzeugRef.current);
       throw e;
     }
     stand.wert = Promise.resolve(neuerStand);

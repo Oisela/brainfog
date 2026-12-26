@@ -817,6 +817,39 @@ describe("PdfFenster annotations", () => {
     expect(protokolliere).not.toHaveBeenCalled();
   });
 
+  it("rests the pen before reading the newer file in a conflict merge and restores it on failure", async () => {
+    const folge: string[] = [];
+    const lesen = vi.fn(async () => new ArrayBuffer(1));
+    const schreiben = vi
+      .fn(async (_d: string, _daten: Uint8Array, _stand: string) => {})
+      .mockRejectedValueOnce("a.pdf hat sich inzwischen geändert, es wurde nichts gespeichert.")
+      .mockRejectedValueOnce("Datei gesperrt");
+    const fehler = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root.render(<PdfFenster datei="a.pdf" seite={1} lesen={lesen} schreiben={schreiben} onFehler={fehler} />));
+    await act(async () => wurzel.querySelector<HTMLElement>("[aria-label='Stift']")!.click());
+    dokument.werkzeug.mockImplementation((w: string) => {
+      folge.push(`werkzeug:${w}`);
+    });
+    lesen.mockImplementationOnce(async () => {
+      folge.push("lesen:frisch");
+      return new Uint8Array([9]).buffer;
+    });
+    dokument.legeAuf.mockResolvedValueOnce(new Uint8Array([9, 1]));
+    dokument.speichere.mockResolvedValueOnce({
+      daten: new Uint8Array([1]),
+      gezeichnet: [{ seite: 1, werkzeug: "stift" }],
+      gescheitert: vi.fn(),
+    });
+    await act(async () => allesSpeichern());
+    dokument.werkzeug.mockReset();
+
+    expect(folge).toEqual(["werkzeug:aus", "lesen:frisch", "werkzeug:stift"]);
+    expect(fehler).toHaveBeenCalledWith("Datei gesperrt");
+  });
+
   it("names a PDF without fixed ID as quelle and logs nothing when nothing changed", async () => {
     wurzel = document.createElement("div");
     document.body.append(wurzel);

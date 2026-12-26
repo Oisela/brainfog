@@ -925,7 +925,15 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
         const frisch = await andere.promise;
         // Serialized editors are plain values: the other document saves them as its own new annotations.
         for (const [k, v] of dokument.annotationStorage.serializable.map ?? []) frisch.annotationStorage.setValue(k, v);
-        return await frisch.saveDocument();
+        // Every stroke so far is in the merged copy; keep later edits dirty and restore on save failure.
+        const vorher = eintrag.geaendert;
+        eintrag.geaendert = false;
+        try {
+          return await frisch.saveDocument();
+        } catch (e) {
+          eintrag.geaendert ||= vorher;
+          throw e;
+        }
       } finally {
         void andere.destroy();
       }
