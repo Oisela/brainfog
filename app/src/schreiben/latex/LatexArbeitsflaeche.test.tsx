@@ -555,4 +555,90 @@ describe("LatexArbeitsflaeche", () => {
     await warte(0);
     expect(onPdfNeu).not.toHaveBeenCalled();
   });
+
+  it("collapses Split and outline by container width (not only window.matchMedia) and keeps manual outline toggle (#2973)", async () => {
+    const altRO = globalThis.ResizeObserver;
+    const altMM = window.matchMedia;
+    let beobachter: ResizeObserverCallback | null = null;
+    let ziel: Element | null = null;
+    let breite = 520;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const w = this.classList?.contains("latex-flaeche") ? breite : 0;
+      return { x: 0, y: 0, width: w, height: 600, top: 0, left: 0, right: w, bottom: 600, toJSON: () => ({}) } as DOMRect;
+    });
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        beobachter = cb;
+      }
+      observe(el: Element) {
+        ziel = el;
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+    window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as MediaQueryList);
+    try {
+      await zeige(latex());
+      // Narrow 520 px container (1280x800 with tree + tutor) collapses Split -> editor and hides outline.
+      expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("editor");
+      expect(knopf("Split")).toBeUndefined();
+      expect(el.querySelector("aside.latex-gliederung")).toBeNull();
+      expect(knopf("Gliederung")?.getAttribute("aria-pressed")).toBe("false");
+
+      // Widening back to >= 800 px restores Split and outline automatically when the user has not overridden it.
+      breite = 920;
+      await act(async () => {
+        beobachter?.([{ target: ziel!, contentRect: { width: 920 } as DOMRectReadOnly } as ResizeObserverEntry], {} as ResizeObserver);
+      });
+      expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("split");
+      expect(knopf("Split")).toBeDefined();
+      expect(el.querySelector("aside.latex-gliederung")).not.toBeNull();
+
+      // Narrowing again collapses outline again, and the user can still open it manually.
+      breite = 480;
+      await act(async () => {
+        beobachter?.([{ target: ziel!, contentRect: { width: 480 } as DOMRectReadOnly } as ResizeObserverEntry], {} as ResizeObserver);
+      });
+      expect(el.querySelector("aside.latex-gliederung")).toBeNull();
+      await act(async () => knopf("Gliederung")!.click());
+      expect(el.querySelector("aside.latex-gliederung")).not.toBeNull();
+      expect(knopf("Gliederung")?.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      rectSpy.mockRestore();
+      globalThis.ResizeObserver = altRO;
+      window.matchMedia = altMM;
+    }
+  });
+
+  it("falls back to window.matchMedia when ResizeObserver is unavailable (#2973)", async () => {
+    const altRO = globalThis.ResizeObserver;
+    const altMM = window.matchMedia;
+    (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver = undefined;
+    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as MediaQueryList);
+    try {
+      await zeige(latex());
+      expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("editor");
+      expect(knopf("Split")).toBeUndefined();
+      expect(el.querySelector("aside.latex-gliederung")).toBeNull();
+    } finally {
+      globalThis.ResizeObserver = altRO;
+      window.matchMedia = altMM;
+    }
+  });
+
+  it("renders .cm-tooltip-autocomplete outside .latex-flaeche-teile so overflow: hidden cannot clip it (#2973)", async () => {
+    await zeige(latex());
+    const v = view();
+    act(() => {
+      const pos = v.state.doc.length;
+      const einfuegen = () => v.state.update({ changes: { from: pos, to: pos, insert: "\\" }, selection: { anchor: pos + 1 }, userEvent: "input.type" });
+      if (!v.state.facet(EditorView.inputHandler).some((h) => h(v, pos, pos, "\\", einfuegen))) v.dispatch(einfuegen());
+    });
+    for (let i = 0; i < 40 && !document.body.querySelector(".cm-tooltip-autocomplete"); i++) await warte(20);
+    const popup = document.body.querySelector(".cm-tooltip-autocomplete");
+    expect(popup).not.toBeNull();
+    const teile = el.querySelector(".latex-flaeche-teile")!;
+    expect(teile.contains(popup)).toBe(false);
+  });
 });

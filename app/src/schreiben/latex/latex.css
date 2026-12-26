@@ -423,6 +423,10 @@
   overflow: hidden;
 }
 
+.cm-tooltip.cm-tooltip-autocomplete {
+  z-index: var(--z-schwebend);
+}
+
 .latex-flaeche-teile > .latex-links,
 .latex-flaeche-teile > .latex-vorschau {
   flex: 1 1 0;

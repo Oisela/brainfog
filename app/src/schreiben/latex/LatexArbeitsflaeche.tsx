@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { EditorView } from "@codemirror/view";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { EditorView, tooltips } from "@codemirror/view";
 import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
 import { notizSpeicher, type NotizSpeicher } from "../../ansichten/notiz-speicher";
 import { legeVor, oeffneTutorLeiste } from "../../tutor/anfrage";
@@ -13,6 +13,8 @@ import "./latex.css";
 
 /** Typing pause before the automatic build. */
 export const AUTO_MS = 1500;
+/** Container width below which Split and the outline collapse so the editor stays usable. */
+export const SCHMAL_BREITE = 800;
 /** A build shorter than this shows no loading line. */
 const LADE_MS = 200;
 // shortcut: a page not drawn yet counts as A4; other formats jump a little off until it is drawn.
@@ -58,15 +60,32 @@ function badgeText(stand: Stand, e: KompilierErgebnis | null, dirty = false) {
   return "Bereit";
 }
 
-function useSchmal() {
-  const abfrage = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 800px)") : null;
-  const [schmal, setSchmal] = useState(Boolean(abfrage?.matches));
+function useSchmal(ref: RefObject<HTMLElement | null>, bereit: boolean) {
+  const abfrage = () => (typeof window.matchMedia === "function" ? window.matchMedia(`(max-width: ${SCHMAL_BREITE}px)`) : null);
+  const [schmal, setSchmal] = useState(() => Boolean(abfrage()?.matches));
   useEffect(() => {
-    if (!abfrage) return;
-    const h = () => setSchmal(abfrage.matches);
-    abfrage.addEventListener("change", h);
-    return () => abfrage.removeEventListener("change", h);
-  }, []);
+    const el = ref.current;
+    if (el && typeof ResizeObserver === "function") {
+      const aktualisiere = (breite: number) => {
+        // Unlaid-out containers (e.g. happy-dom, hidden tabs) report 0: fall back to viewport media query.
+        if (breite > 0) setSchmal(breite < SCHMAL_BREITE);
+        else setSchmal(Boolean(abfrage()?.matches));
+      };
+      aktualisiere(el.getBoundingClientRect().width);
+      const obs = new ResizeObserver((entries) => {
+        const b = entries[0]?.contentRect.width ?? el.getBoundingClientRect().width;
+        aktualisiere(b);
+      });
+      obs.observe(el);
+      return () => obs.disconnect();
+    }
+    const mq = abfrage();
+    if (!mq) return;
+    const h = () => setSchmal(mq.matches);
+    h();
+    mq.addEventListener("change", h);
+    return () => mq.removeEventListener("change", h);
+  }, [ref, bereit]);
   return schmal;
 }
 
@@ -84,14 +103,15 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   const [pdfNr, setPdfNr] = useState(0);
   const [sprung, setSprung] = useState<PdfSprung | null>(null);
   const [konsole, setKonsole] = useState(false);
-  const [gliederung, setGliederung] = useState(true);
+  const [gliederungWahl, setGliederungWahl] = useState<boolean | null>(null);
   const [ansicht, setAnsicht] = useState<Ansicht>(startAnsicht);
   const [auto, setAuto] = useState(latexEinstellung.auto);
   const [dirty, setDirty] = useState(false);
   const [hinweis, setHinweis] = useState<string | null>(null);
   const [speicherFehler, setSpeicherFehler] = useState<string | null>(null);
-  const schmal = useSchmal();
   const wurzel = useRef<HTMLDivElement>(null);
+  const schmal = useSchmal(wurzel, Boolean(projekt));
+  const gliederung = gliederungWahl ?? !schmal;
   const flaeche = useRef<HTMLDivElement>(null);
   const textRef = useRef("");
   const hauptRef = useRef<string | null>(null);
@@ -102,6 +122,11 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   const lebt = useRef(true);
   const speichernScheitert = useRef(false);
   const { coach, randTeil, zeile: randZeile } = useSchreibRand(text ?? { id: pfad, titel: stamm(pfad) }, undefined, true);
+  // Mount autocomplete & coach tooltips on document.body so `.latex-flaeche-teile { overflow: hidden }` never clips them.
+  const editorErweiterungen = useMemo(
+    () => (typeof document === "undefined" ? coach.erweiterungen : [tooltips({ parent: document.body }), ...coach.erweiterungen]),
+    [coach.erweiterungen],
+  );
 
   useEffect(() => {
     lebt.current = true;
@@ -376,7 +401,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
         <button type="button" title="Strg+J" onClick={() => void vorwaerts()}>
           → PDF
         </button>
-        <button type="button" aria-pressed={gliederung} onClick={() => setGliederung(!gliederung)}>
+        <button type="button" aria-pressed={gliederung} onClick={() => setGliederungWahl(!gliederung)}>
           Gliederung
         </button>
         <button type="button" onClick={() => void exportiere()} disabled={pdfNr === 0}>
@@ -411,7 +436,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
           </aside>
         )}
         <div className="latex-links" hidden={zeige === "pdf"}>
-          <LatexQuelle key={pfad} quelle={projekt.inhalt} aendern={aendern} erweiterungen={coach.erweiterungen} />
+          <LatexQuelle key={pfad} quelle={projekt.inhalt} aendern={aendern} erweiterungen={editorErweiterungen} />
           <LatexKonsole
             meldungen={konsoleMeldungen}
             offen={konsole}
