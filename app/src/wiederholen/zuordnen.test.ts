@@ -39,8 +39,8 @@ describe("mischeRechts", () => {
     expect(PAARE).toEqual(kopie);
 
     // Falsy seeds (0 and "") are valid explicit seeds (nullish coalescing, not ||).
-    expect(mischeRechts(PAARE, { seed: 0 })).toEqual(mischeRechts(PAARE, { seed: 0 }));
-    expect(mischeRechts(PAARE, { seed: "" })).toEqual(mischeRechts(PAARE, { seed: "" }));
+    expect(mischeRechts(PAARE, { seed: 0 })).not.toEqual(mischeRechts(PAARE));
+    expect(mischeRechts(PAARE, { seed: "" })).not.toEqual(mischeRechts(PAARE));
 
     for (const anzahl of [2, 3, 4]) {
       const quelle = PAARE.slice(0, anzahl);

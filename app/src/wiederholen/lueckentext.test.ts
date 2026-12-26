@@ -96,8 +96,8 @@ describe("mischeBausteine", () => {
     expect(BAUSTEINE).toEqual(kopie);
 
     // Falsy seeds (0 and "") are valid explicit seeds (nullish coalescing, not ||).
-    expect(mischeBausteine(BAUSTEINE, { seed: 0 })).toEqual(mischeBausteine(BAUSTEINE, { seed: 0 }));
-    expect(mischeBausteine(BAUSTEINE, { seed: "" })).toEqual(mischeBausteine(BAUSTEINE, { seed: "" }));
+    expect(mischeBausteine(BAUSTEINE, { seed: 0 })).not.toEqual(mischeBausteine(BAUSTEINE));
+    expect(mischeBausteine(BAUSTEINE, { seed: "" })).not.toEqual(mischeBausteine(BAUSTEINE));
 
     for (const anzahl of [2, 3, 4]) {
       const quelle = BAUSTEINE.slice(0, anzahl);
