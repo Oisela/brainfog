@@ -1,4 +1,30 @@
 {
+  "0.8.80": [
+    {
+      "id": "brett-abdecken-sichtbar-0880",
+      "titel": "Abdeck-Knöpfe bleiben immer sichtbar",
+      "kurz": "Erreichbar auf hohen Kacheln.",
+      "satz": "Im Whiteboard-Abdeckmodus bleiben Bewertungs- und Wieder-abdecken-Knöpfe auch auf hohen A4-Lösungsblatt-Kacheln im sichtbaren Bereich, und die Aktionsleiste sitzt jetzt am unteren Rand.",
+      "ziel": "tutor",
+      "probier": "Starte den Abdeckmodus auf einem Whiteboard mit einer hohen Lösungsblatt-Kachel und scrolle oder zoome durch die Fläche.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "tutor-knopf-ueberlapp-0880",
+      "titel": "Behoben: Abstand unter dem Einklapp-Knopf im Tutor",
+      "satz": "In schmalen Fenstern (etwa 800×560) hält die Tutor-Spalte jetzt auch auf dem Tab „Tutor“ mit offenem Whiteboard oder Startkarte sowie in „Dateien“ ohne eingerückte Chatkarte Abstand zum Einklapp-Knopf, sodass kein offener Fragen- oder Feynman-Block mehr darunterrutscht.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "brett-fortschreiben-klammern-0880",
+      "titel": "Behoben: Formel-Zerlegung beim Fortschreiben",
+      "satz": "Die Formel-Zerlegung beim Whiteboard-Fortschreiben behandelt maskierte Klammern in verschachtelten Ausdrücken, links offene Intervalle wie ]a,b] sowie überzählige schließende Klammern jetzt korrekt.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.79": [
     {
       "id": "tutor-probe-banner-0879",
