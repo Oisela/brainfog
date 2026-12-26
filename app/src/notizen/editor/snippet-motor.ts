@@ -3,6 +3,7 @@ import { syntaxTree } from "@codemirror/language";
 import {
   ChangeSet,
   EditorSelection,
+  MapMode,
   Prec,
   StateEffect,
   StateField,
@@ -92,8 +93,16 @@ export interface Stopps {
 
 export const setzeStopps = StateEffect.define<Stopps | null>({ map: (v, m) => v && verschiebe(v, m) });
 
-function verschiebe(v: Stopps, m: ChangeDesc): Stopps {
-  return { ...v, liste: v.liste.map((s) => verschiebeStopp(s, m)) };
+/**
+ * The stops after a change. A stop goes with the text around it: after Ctrl+Z on `\frac{|}{}` Tab
+ * must not stop in what was typed before. `null` if there is no stop left to go to.
+ */
+function verschiebe(v: Stopps, m: ChangeDesc): Stopps | null {
+  const weg = (pos: number) => m.mapPos(pos, 1, MapMode.TrackDel) === null;
+  const bleibt = v.liste.map((s) => !weg(s.von) && !weg(s.bis));
+  const liste = v.liste.filter((_, i) => bleibt[i]).map((s) => verschiebeStopp(s, m));
+  const jetzt = bleibt.slice(0, v.jetzt).filter(Boolean).length;
+  return jetzt < liste.length - 1 ? { liste, jetzt } : null;
 }
 
 function verschiebeStopp(s: Stopp, m: ChangeDesc): Stopp {
@@ -114,6 +123,7 @@ export const stoppFeld = StateField.define<Stopps | null>({
     if (!v) return v;
     if (tr.isUserEvent("select.pointer")) return null;
     if (tr.docChanged) v = verschiebe(v, tr.changes);
+    if (!v) return v;
     const kopf = tr.state.selection.main.head;
     const von = Math.min(...v.liste.map((s) => s.von));
     const bis = Math.max(...v.liste.map((s) => s.bis));
@@ -197,8 +207,16 @@ function blockAusLeererFormel(state: EditorState, pos: number): TransactionSpec 
 function ausKlammern(state: EditorState, pos: number): TransactionSpec | null {
   const ort = formelAn(state, pos);
   if (!ort) return null;
-  const i = state.sliceDoc(pos, ort.innenBis).search(/[)\]}]/);
-  const ziel = i >= 0 ? pos + i + 1 : ort.bis;
+  let ziel = ort.bis;
+  // Brackets that open after the cursor are not the one it is in: `\frac{a| + (b)}` leaves the `}`.
+  let tiefe = 0;
+  for (const m of state.sliceDoc(pos, ort.innenBis).matchAll(/([([{])|[)\]}]/g)) {
+    tiefe += m[1] ? 1 : -1;
+    if (tiefe < 0) {
+      ziel = pos + m.index + 1;
+      break;
+    }
+  }
   return ziel === pos ? null : { selection: EditorSelection.cursor(ziel), scrollIntoView: true };
 }
 
@@ -221,12 +239,15 @@ export function enterSpec(state: EditorState): TransactionSpec | null {
   const zeile = state.doc.lineAt(pos);
   if (zeile.text.trim() !== "$$" || pos !== zeile.to) return null;
   const ort = formelAn(state, pos);
-  if (!ort || ort.art !== "block" || ort.geschlossen || ort.von !== zeile.from + zeile.text.indexOf("$$")) return null;
-  return entfaltung(state, pos, pos, "\n#1\n$$#0");
+  const einzug = zeile.text.slice(0, zeile.text.indexOf("$$"));
+  if (!ort || ort.art !== "block" || ort.geschlossen || ort.von !== zeile.from + einzug.length) return null;
+  // Without the indent of the `$$` the lines would fall out of its list item.
+  return entfaltung(state, pos, pos, `\n${einzug}#1\n${einzug}$$#0`);
 }
 
 function lauf(spec: (s: EditorState) => TransactionSpec | null) {
   return (view: EditorView) => {
+    if (view.state.readOnly) return false;
     const s = spec(view.state);
     if (!s) return false;
     view.dispatch(s);
