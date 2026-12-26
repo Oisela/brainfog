@@ -75,6 +75,10 @@ export class FreiSteuerung {
   private chatNr = 0;
   /** Running BG2 background preparation IDs in start order. */
   private hintergrundLaeufe = new Set<string>();
+  /** Foreground rounds explicitly aborted by the user (must not leak late chunks or answers). */
+  private abgebrocheneLaeufe = new Set<number>();
+  /** Background preparations explicitly aborted by the user. */
+  private abgebrocheneHintergruende = new Set<string>();
   private leseUhr: ReturnType<typeof setTimeout> | undefined;
   /** True while we paused playback ourselves for an in-between question (survives back-to-back questions). */
   private selbstAngehalten = false;
@@ -148,7 +152,8 @@ export class FreiSteuerung {
     this.setze({ frage, live: "", karten: [], zeile: null, meldung: null });
     // BG2: the core decides by the words whether this is bigger than one tile; the app only reads it.
     const ansage = eigenerRuf || hatBilder ? null : await Promise.resolve(this.api.hintergrundAnsage(frage)).catch(() => null);
-    // Cut off by a newer question while asking: that one owns the state now.
+    // Cut off by user stop or a newer question while asking.
+    if (this.abgebrocheneLaeufe.delete(lauf)) return false;
     if (this.lauf !== lauf) return true;
     if (ansage && !kontext.brett) {
       // Without a board the tutor takes it to the background and stays free to talk.
@@ -167,6 +172,7 @@ export class FreiSteuerung {
         if (this.lauf === lauf) this.setze({ live: (this.z.live ?? "") + t });
       };
       const a = await (hatBilder ? ruf(frage, kontext, stueckCb, bilder) : ruf(frage, kontext, stueckCb));
+      if (this.abgebrocheneLaeufe.has(lauf)) return false;
       if (this.lauf !== lauf) {
         // Answered just before it was cut off: what it proposed still waits for its click.
         this.setze({ vorhaben: [...this.z.vorhaben, ...a.vorhaben] });
@@ -195,7 +201,8 @@ export class FreiSteuerung {
       await this.lade();
       return true;
     } catch (e) {
-      // The one cut off says nothing: its successor is on screen.
+      // Aborted by the user or cut off by a newer question: leave the current UI state untouched.
+      if (this.abgebrocheneLaeufe.has(lauf)) return false;
       if (this.lauf !== lauf) return true;
       meldeAppFehler("tutor", e);
       fehler = text(e);
@@ -203,6 +210,7 @@ export class FreiSteuerung {
       await this.lade();
       return false;
     } finally {
+      this.abgebrocheneLaeufe.delete(lauf);
       halten.ende(lauf, fehler);
       // Whatever ended the turn (answer, error, cut off, an exception in between): the sign must not
       // stay on „schreibt“ (SH1). A turn that a newer one replaced leaves the state and timer to that one.
@@ -242,6 +250,7 @@ export class FreiSteuerung {
     halten.hintergrund(id);
     try {
       const a = await this.api.vorbereiten(id, frage, kontext);
+      if (this.abgebrocheneHintergruende.has(id)) return false;
       this.hintergrundLaeufe.delete(id);
       halten.hintergrundEnde(id);
       const modell = a.meldung?.gemeldet ?? a.meldung?.gewaehlt ?? null;
@@ -265,6 +274,7 @@ export class FreiSteuerung {
       await this.lade();
       return true;
     } catch (e) {
+      if (this.abgebrocheneHintergruende.has(id)) return false;
       meldeAppFehler("tutor", e);
       this.hintergrundLaeufe.delete(id);
       halten.hintergrundEnde(id);
@@ -272,6 +282,7 @@ export class FreiSteuerung {
       await this.lade();
       return false;
     } finally {
+      this.abgebrocheneHintergruende.delete(id);
       if (this.hintergrundLaeufe.delete(id)) {
         this.setze({ hintergrund: this.naechsterHintergrund() });
       }
@@ -279,18 +290,37 @@ export class FreiSteuerung {
     }
   }
 
-  /** The question (or free background preparation) in flight ends with its own calm line. */
+  /** The question (or free background preparation) in flight ends immediately in the UI and backend. */
   abbrechen(id?: string): void {
+    const beendeHintergrund = (ziel: string) => {
+      if (!this.hintergrundLaeufe.has(ziel)) return;
+      this.abgebrocheneHintergruende.add(ziel);
+      this.hintergrundLaeufe.delete(ziel);
+      halten.hintergrundEnde(ziel);
+      this.setze({ hintergrund: this.naechsterHintergrund(), zeile: "Abgebrochen." });
+      void this.api.abbrechen(ziel).catch(() => {});
+    };
     if (id !== undefined) {
-      if (this.hintergrundLaeufe.has(id)) void this.api.abbrechen(id).catch(() => {});
+      beendeHintergrund(id);
       return;
     }
     if (this.z.frage !== null) {
+      const lauf = this.lauf;
+      this.abgebrocheneLaeufe.add(lauf);
+      this.lauf++;
+      clearTimeout(this.leseUhr);
+      halten.ende(lauf, "Abgebrochen.");
+      this.setze({ frage: null, live: null, zeile: "Abgebrochen." });
+      if (this.selbstAngehalten) {
+        const darfWeiter = this.gestoppt === null;
+        this.selbstAngehalten = false;
+        if (darfWeiter) chat.setze({ angehalten: false });
+      }
       void this.api.abbrechen().catch(() => {});
       return;
     }
     const hintergrundId = this.z.hintergrund;
-    if (hintergrundId) void this.api.abbrechen(hintergrundId).catch(() => {});
+    if (hintergrundId) beendeHintergrund(hintergrundId);
   }
 
   async leeren(): Promise<void> {
