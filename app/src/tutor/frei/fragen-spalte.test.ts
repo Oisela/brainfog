@@ -33,6 +33,34 @@ describe("Fragen in der Tutor-Spalte", () => {
     expect(q(".frage-liste li > span:last-child").minWidth).toBe("0");
   });
 
+  // #2961: with the mock exam banner below it, even a short talk pushed the bar out of the top of the column.
+  it.each([
+    [800, 560],
+    [1280, 800],
+    [1920, 1080],
+  ])("scrolls the column at %i × %i only while the mock exam banner stands in it", (innerWidth, innerHeight) => {
+    const win = new Window({ innerWidth, innerHeight });
+    const s = win.document.createElement("style");
+    s.textContent = css;
+    win.document.head.appendChild(s);
+    const spalte = (banner: string, zu = "") => {
+      win.document.body.innerHTML =
+        `<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite ${zu}">` +
+        `<section class="hans-karte"></section><section class="hans-leiste"><div class="hans-rechts">` +
+        `<div class="frage-offen frage-feynman"></div>${banner}</div></section></div></div>`;
+      return win.getComputedStyle(win.document.querySelector(".hans-unten")!);
+    };
+    const banner = `<div class="hans-pruefung-banner"></div>`;
+    const mit = spalte(banner);
+    expect(mit.overflowY).toBe("auto");
+    expect(mit.scrollbarGutter).toBe("stable");
+    // Plain flex-end would push the head out of the top, where no scrolling reaches it.
+    expect(mit.justifyContent).toBe("safe flex-end");
+    expect(win.getComputedStyle(win.document.querySelector(".hans-karte")!).minHeight).toBe("124px");
+    expect(spalte("").overflowY).not.toBe("auto");
+    expect(spalte(banner, "hans-spalte-zu").overflowY).not.toBe("auto");
+  });
+
   it("stacks talk and questions in a narrow column", () => {
     const schmal = lies("./fragen.css").split("@container hans-leiste (max-width: 460px)")[1];
     expect(schmal).toMatch(/\.frage-feynman\s*\{[^}]*flex-direction:\s*column/);

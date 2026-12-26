@@ -1945,3 +1945,20 @@
   flex-wrap: wrap;
   gap: var(--s2);
 }
+
+/* Banner, question and field together can be taller than the column: it scrolls, and `safe` keeps the
+   overflow below instead of above the top edge, where no scrolling reaches it (#2961, as Live-Blick).
+   shortcut: .hans-spalte-knopf and .hans-spalte-griff scroll along; move them out if they must stay in view. */
+.shell:has(> .hans-unten.hans-seite) > .hans-unten:not(.hans-spalte-zu):has(.hans-pruefung-banner) {
+  justify-content: safe flex-end;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+/* The talk above keeps its head and a line, as above Live-Blick (liveblick.css). */
+.shell:has(> .hans-unten.hans-seite) > .hans-unten:has(.hans-pruefung-banner):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte {
+  min-height: 124px;
+}
+/* The page "Tutor" hides the talk, so the question can reach the top: keep it clear of the collapse button. */
+.shell:has(> .hans-unten.hans-seite) > .hauptbereich:has(.tutor-seite) ~ .hans-unten:not(.hans-spalte-zu):has(.hans-pruefung-banner):not(:has(> .hans-kontext-leiste)):not(:has(> .hans-kachel-buehne)) {
+  padding-top: calc(var(--knopf-h-klein) + 2 * var(--s2));
+}
