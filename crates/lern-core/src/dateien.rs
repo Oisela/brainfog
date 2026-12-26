@@ -970,6 +970,12 @@ pub fn dateien_auf_geraet(
     Ok(out)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Files [`dateien`] looked up on disk in this thread, for tests of paths that must not.
+    pub(crate) static GEPRUEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<Datei>> {
     let wurzel = wurzel(v, vault)?;
     let s = stand_von(v, vault)?;
@@ -985,7 +991,11 @@ fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<D
             art: d.art.clone(),
             cortex: d.cortex.clone(),
             herkunft: d.herkunft.clone(),
-            da: pfad_unter(&wurzel, pfad).is_file(),
+            da: {
+                #[cfg(test)]
+                GEPRUEFT.with(|n| n.set(n.get() + 1));
+                pfad_unter(&wurzel, pfad).is_file()
+            },
         }
     };
     let out: Vec<Datei> = match praefix.as_deref() {

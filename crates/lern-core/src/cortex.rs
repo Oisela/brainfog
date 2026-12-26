@@ -536,8 +536,13 @@ pub fn aufgesparte_pdfs(v: &Vault) -> Result<BTreeSet<String>> {
         if c.angaben.aufgespart.is_empty() {
             continue;
         }
+        // Not set up on this device: nothing of it lies here.
+        if dateien::wurzel(v, c.datei_vault).is_err() {
+            continue;
+        }
         let ids: BTreeSet<Id> = c.angaben.aufgespart.iter().copied().collect();
-        for d in dateien::dateien(v, c.datei_vault).unwrap_or_default() {
+        // Only names: `dateien` would `stat` the whole Datei-Vault, and this runs on every check.
+        for d in dateien::bekannte_dateien(v, c.datei_vault).unwrap_or_default() {
             if ids.contains(&d.kennung) {
                 gesperrt.insert(crate::pdf::name_von(&d.pfad).to_lowercase());
             }
