@@ -3120,6 +3120,7 @@ describe("Hans' bar", () => {
 
   it("restores frei-feld text when sending was refused while reading a sheet", async () => {
     zustand = { ...LEER, stand: STAND, blatt: { art: "liest", name: "blatt.pdf" } };
+    vi.spyOn(freiSteuerung, "laeuft").mockReturnValue(true);
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(false);
     await zeige(null, "tutor");
     await tippe("Noch nicht abgeschickt?");

@@ -732,7 +732,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     return aufruf.then((ok) => {
       if (ok && stift) merkeStricheGesendet(stift.brettId, stift.ids);
       if (ok && kennung) vorlage.current = null;
-      if (!ok && nichtBereit && !freiSteuerung.laeuft()) {
+      if (!ok && nichtBereit && freiSteuerung.zustand().frage === null) {
         setEingabe((jetzt) => jetzt || text);
         if (anhaenge && anhaenge.length > 0) setBilder((jetzt) => (jetzt.length > 0 ? jetzt : anhaenge));
       }
