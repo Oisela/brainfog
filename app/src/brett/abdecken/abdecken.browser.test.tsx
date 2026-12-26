@@ -50,7 +50,7 @@ describe.skipIf(!chromium)("Lage der Abdeck-Knöpfe im Browser", () => {
     rmSync(ORDNER, { recursive: true, force: true });
   });
 
-  type Knopf = Kiste & { kachel: string };
+  type Knopf = Kiste & { kachel: string; text: string; trefferFuer?: string };
   async function miss(b: number, h: number, kam: Kamera, kisten = KISTEN): Promise<{ knoepfe: Knopf[]; leiste: Kiste; zeilen: number }> {
     const nichts = () => {};
     const html = renderToStaticMarkup(
@@ -84,6 +84,12 @@ describe.skipIf(!chromium)("Lage der Abdeck-Knöpfe im Browser", () => {
         return {
           knoepfe: [...document.querySelectorAll<HTMLElement>(".brett-abdeckung-gruppe button")].map((k) => ({
             kachel: (k.dataset.bewertenFuer ?? k.dataset.abdeckungFuer)!,
+            text: k.innerText.replace(/\s+/g, " ").trim(),
+            // The tile a click on the middle of the button really reaches.
+            trefferFuer: ((r) => {
+              const ziel = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest("button");
+              return ziel === k ? (k.dataset.bewertenFuer ?? k.dataset.abdeckungFuer) : ziel?.outerHTML.slice(0, 80);
+            })(k.getBoundingClientRect()),
             ...box(k),
           })),
           leiste: box(leiste),
@@ -99,6 +105,13 @@ describe.skipIf(!chromium)("Lage der Abdeck-Knöpfe im Browser", () => {
   // 0.1 px: rounding of the scaled layout.
   const drin = (k: Kiste, b: number, h: number) => k.x >= -0.1 && k.y >= -0.1 && k.x + k.b <= b + 0.1 && k.y + k.h <= h + 0.1;
   const trifft = (p: Kiste, q: Kiste) => p.x < q.x + q.b && q.x < p.x + p.b && p.y < q.y + q.h && q.y < p.y + p.h;
+
+  it("writes the words out on wide tiles and shows only symbols on narrow ones", async () => {
+    const { knoepfe } = await miss(1280, 720, { x: 0, y: 0, k: 1 });
+    const texte = (id: string) => knoepfe.filter((k) => k.kachel === id).map((k) => k.text);
+    expect(texte("oben-mitte")).toEqual(["✓ Gewusst", "↺ Nochmal", "Abdecken"]);
+    expect(texte("oben-links")).toEqual(["✓", "↺", ""]);
+  });
 
   for (const [b, h] of [[800, 720], [1280, 720], [1280, 800], [1920, 1080]]) {
     it(`keeps every control in view and off all captions with the whole board shown (${b}×${h})`, async () => {
@@ -122,6 +135,35 @@ describe.skipIf(!chromium)("Lage der Abdeck-Knöpfe im Browser", () => {
       const { knoepfe } = await miss(b, h, passeKachel(hoch, b, h), new Map([["hoch", hoch]]));
       expect(knoepfe).toHaveLength(3);
       expect(knoepfe.filter((k) => !drin(k, b, h))).toEqual([]);
+    });
+
+    // Short formulas in one row, 32 px apart (ABSTAND_MIN); 44 px is about a single letter.
+    for (const [breite, anzahl] of [[134, 2], [134, 3], [200, 2], [44, 3]]) {
+      it(`keeps the controls of ${anzahl} tiles of ${breite} px side by side apart (${b}×${h})`, async () => {
+        const reihe = new Map(
+          Array.from({ length: anzahl }, (_, i): [string, Kiste] => [`k${i}`, { x: 20 + i * (breite + 32), y: 20, b: breite, h: 72 }]),
+        );
+        for (const maxK of [0.4, 1, 1.6]) {
+          const kam = rahme(huelle(reihe.values())!, b, h, 32, maxK);
+          const { knoepfe } = await miss(b, h, kam, reihe);
+          expect(knoepfe).toHaveLength(3 * anzahl);
+          expect(knoepfe.filter((k) => !drin(k, b, h))).toEqual([]);
+          expect(knoepfe.filter((k) => k.trefferFuer !== k.kachel)).toEqual([]);
+          expect(knoepfe.filter((k, i) => knoepfe.some((q, j) => i !== j && trifft(k, q)))).toEqual([]);
+          expect(knoepfe.filter((k) => [...reihe].some(([id, q]) => id !== k.kachel && trifft(k, schirm(q, kam))))).toEqual([]);
+          // D18: at 100 % every control is at least 24 × 24 px.
+          if (kam.k === 1) expect(knoepfe.filter((k) => k.b < 23.9 || k.h < 23.9)).toEqual([]);
+        }
+      });
+    }
+
+    it(`keeps the controls of the only coverable tile in view at either edge of the board (${b}×${h})`, async () => {
+      for (const x of [20, 706]) {
+        const kam = rahme({ x: 20, y: 20, b: 820, h: 272 }, b, h);
+        const { knoepfe } = await miss(b, h, kam, new Map([["einzig", { x, y: 20, b: 134, h: 72 }]]));
+        expect(knoepfe).toHaveLength(3);
+        expect(knoepfe.filter((k) => !drin(k, b, h))).toEqual([]);
+      }
     });
 
     it(`shows the whole bar, in one row from 1280 px on (${b}×${h})`, async () => {
