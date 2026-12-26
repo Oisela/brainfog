@@ -2,7 +2,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { neueId, tauriBrettApi, type BrettApi } from "./api";
 import { chat, spricht } from "./chat";
-import { EINHEIT, KACHEL_FAHREN } from "./geometrie";
+import { EINHEIT, KACHEL_FAHREN, KAPITEL_ZEIGEN } from "./geometrie";
+import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { LektionGliederung } from "../../../typen/LektionGliederung";
 import type { Befehl } from "../applet/protokoll";
 import type { Bruecke } from "../applet/bruecke";
@@ -24,6 +25,7 @@ import type { LektionAngebot } from "../../../typen/LektionAngebot";
 import type { LektionBegonnen } from "../../../typen/LektionBegonnen";
 import type { LektionPlan } from "../../../typen/LektionPlan";
 import type { LektionWunsch } from "../../../typen/LektionWunsch";
+import type { PlanPunkt } from "../../../typen/PlanPunkt";
 import type { PlanStand } from "../../../typen/PlanStand";
 import type { WegBefehl } from "../../../typen/WegBefehl";
 import type { Vorbereitung } from "../../../typen/Vorbereitung";
@@ -834,6 +836,34 @@ export const merkeAbspiel = (brett: string, plan: string, abschnitte: string, bi
     ereignis: { art: "wb_abspiel", brett, plan, abschnitte, ...(bis == null ? {} : { bis }), ...(teil == null ? {} : { teil }) },
   }).catch(() => {});
 
+/** The tiles of step `s`; in an exercise without the ones of the theory beside the task, unless there are no others. */
+export function schrittKacheln(st: PlanStand, s: PlanPunkt): string[] {
+  const theorie = new Set((st.theorie ?? []).map((t) => t.weg?.hauptkachel));
+  const alle = s.kacheln ?? [];
+  const ohne = alle.filter((id) => !theorie.has(id));
+  return ohne.length > 0 ? ohne : alle;
+}
+
+/** `detail` of `KAPITEL_ZEIGEN`: step `nummer` of the plan on `brett`, and its part `abschnitt` (both from 1). */
+export type KapitelSprung = { brett: string; nummer: number; abschnitt?: number | null };
+
+/** Where a chapter lies among `elemente`: the tile that plays, the task's sheet, the main tile, else all it laid. Empty while nothing lies there. */
+export function kapitelKacheln({ brett, nummer, abschnitt }: KapitelSprung, elemente: BrettLiegend[]): string[] {
+  const st = plan.stand(brett);
+  const s = st?.schritte[nummer - 1];
+  if (!st || !s) return [];
+  const a = abspiele.get(brett);
+  const gespielt = a?.punkt === nummer - 1 && a.tafel ? elemente.find((e) => e.art === "tafel" && e.ziel === a.tafel) : undefined;
+  // The core lays the sheets of all tasks at once, so they are no tiles of a later step.
+  const blaetter = st.ablauf === "uebung" ? (elemente as { art: string; id: string; aufgabe?: string }[]).filter((e) => e.art === "loesungsblatt") : [];
+  const nr = aktuelleAufgabeNr(st);
+  const blatt = blaetter.find((e) => e.aufgabe === nr) ?? blaetter.find((e) => e.aufgabe === undefined);
+  const haupt = gespielt?.id ?? blatt?.id ?? s.teile[(abschnitt ?? 1) - 1]?.weg?.hauptkachel ?? s.weg?.hauptkachel;
+  return haupt ? [haupt] : schrittKacheln(st, s);
+}
+
+export const zeigeKapitel = (sprung: KapitelSprung) => void document.dispatchEvent(new CustomEvent(KAPITEL_ZEIGEN, { detail: sprung }));
+
 /**
  * KW3: after the core moved the lesson to tile `b.nummer` (menu or his words): sections play again
  * without the model, a lesson whose playing was lost (restart, days later) gets it back. „Von hier
@@ -846,13 +876,19 @@ export async function nachWegBefehl(brett: string, b: WegBefehl, api: BrettApi =
   if (st?.abschnitte && !abspiele.has(brett)) await ladeAbspiel(brett, st.abschnitte, st.schritte.length, st.abspiel_bis);
   const k = b.nummer - 1;
   const a = abspiele.get(brett);
-  const ab = a?.abschnitte.find((x) => x.punkt === k);
+  // The section of a task is its theory, which only the core lays and logs, once he has read the task
+  // (`uebungAbspielWeiter`): the jump gives the task's own order again, „Weiter“ then asks for the theory.
+  const aufgabe = b.nochmal && st?.ablauf === "uebung";
+  const ab = aufgabe ? undefined : a?.abschnitte.find((x) => x.punkt === k);
   if (a) {
     halte(a);
     sende(a.tafel, [{ maus: false }]);
-    Object.assign(a, { punkt: k, tafel: ab?.tafel ?? null, zeile: b.nochmal ? -1 : (ab?.drehbuch.length ?? 0) });
+    Object.assign(a, { punkt: aufgabe ? null : k, tafel: ab?.tafel ?? null, zeile: b.nochmal ? -1 : (ab?.drehbuch.length ?? 0) });
   }
   if (b.nochmal && !ab) wieder.add(brett);
+  // A chapter not reached yet has no tile: its section would only be said, with nothing on the board.
+  if (b.nochmal && ab) await lege(brett, ab.tafel, api, k);
+  zeigeKapitel({ brett, ...b });
   await planWeiter(brett, api);
 }
 

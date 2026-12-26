@@ -107,7 +107,7 @@ export function FeedbackListe({ liste, jetzt }: { liste: readonly FeedbackEintra
   if (liste.length === 0) {
     return (
       <p className="gedaempft">
-        Noch keine Feedbacks. Schreib eines über das runde Symbol unten rechts, mit <kbd>Strg+Umschalt+M</kbd> oder mit <code>/feedback</code> in Hans’ Leiste.
+        Noch keine Feedbacks. Schreib eines über das runde Symbol unten rechts, mit <kbd>Strg+Umschalt+M</kbd> oder mit <code>/feedback</code> in der Leiste des Tutors.
       </p>
     );
   }

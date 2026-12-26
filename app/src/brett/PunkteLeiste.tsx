@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { protokolliere } from "./api";
 import { KACHEL_ZEIGEN } from "./geometrie";
-import { abKachel, brettWunsch, lektionFenster, plan, planWeiter } from "./lektion";
+import { abKachel, brettWunsch, lektionFenster, plan, planWeiter, schrittKacheln, zeigeKapitel } from "./lektion";
 import { Steckplatz } from "../design/steckplatz";
 import { tutorWartet } from "./wartet";
 import type { PlanStand } from "../../../typen/PlanStand";
@@ -79,6 +79,7 @@ export function PunkteUebersicht({
       if (abschnitt != null) ereignis.teil = abschnitt - 1;
       await protokolliere(ereignis).catch(() => {});
       await plan.lies(brett);
+      zeigeKapitel({ brett, nummer, abschnitt });
       void planWeiter(brett).catch(() => {});
     }
   };
@@ -111,11 +112,6 @@ export function PunkteUebersicht({
 
   const name = titel?.trim() || (stand.ablauf === "uebung" ? "Übung" : "Lektion");
   const theorieKacheln = (stand.theorie ?? []).filter((t) => t.weg?.hauptkachel);
-  const theorieIds = new Set(theorieKacheln.map((t) => t.weg!.hauptkachel!));
-  const nurAufgabe = (ids: string[]) => {
-    const ohne = ids.filter((id) => !theorieIds.has(id));
-    return ohne.length > 0 ? ohne : ids;
-  };
   return (
     <div className="plan-uebersicht" ref={leiste} role="group" aria-label={wo(stand)} title={wo(stand)} data-testid="plan-uebersicht">
       <span className="plan-ort" title={cortex ? `${name} · ${cortex}` : name}>
@@ -133,7 +129,7 @@ export function PunkteUebersicht({
                 {p.stand === "aktuell" && p.teile.map((t, k) => <i key={k} className={`plan-teil ${t.stand}`} title={t.titel} />)}
               </>
             );
-          const kacheln = p.stand === "kommend" ? [] : (p.kacheln ?? []);
+          const kacheln = p.stand === "kommend" ? [] : schrittKacheln(stand, p);
           if (!brett && kacheln.length === 0)
             return (
               <span key={j} className={`plan-schritt ${p.stand}`} style={farbe(j)} title={p.titel}>
@@ -150,7 +146,7 @@ export function PunkteUebersicht({
               aria-label={brett ? `${j + 1}. ${p.titel}: Schritte öffnen` : `${j + 1}. ${p.titel}: auf dem Brett zeigen`}
               aria-expanded={brett ? menueOffen : undefined}
               onClick={() => {
-                if (kacheln.length > 0) document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: nurAufgabe(kacheln) }));
+                if (kacheln.length > 0) document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: kacheln }));
                 if (brett) setMenueOffen((v) => !v);
               }}
             >
@@ -161,7 +157,6 @@ export function PunkteUebersicht({
         {brett && menueOffen && (
           <div className="plan-menue" role="menu" aria-label="Schritte wählen">
             {stand.schritte.map((p, j) => {
-              const pKacheln = p.stand === "kommend" ? [] : nurAufgabe(p.kacheln ?? []);
               return (
                 <div key={j} className="plan-menue-gruppe">
                   {p.stand === "aktuell" &&
@@ -186,10 +181,7 @@ export function PunkteUebersicht({
                     role="menuitem"
                     className={`plan-menue-zeile ${p.stand}`}
                     style={farbe(j)}
-                    onClick={() => {
-                      if (pKacheln.length > 0) document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: pKacheln }));
-                      void springe(j + 1);
-                    }}
+                    onClick={() => void springe(j + 1)}
                   >
                     <span className="plan-menue-nr">{p.stand === "besucht" ? "✓" : j + 1}</span>
                     <span className="plan-menue-titel">{p.titel}</span>
