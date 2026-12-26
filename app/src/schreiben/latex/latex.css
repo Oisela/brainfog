@@ -423,8 +423,54 @@
   overflow: hidden;
 }
 
-.cm-tooltip.cm-tooltip-autocomplete {
+/* Autocomplete popup is mounted on document.body (outside .latex-flaeche-teile), so no editor theme
+   wraps it; :root body raises specificity above CodeMirror's injected &light/&dark baseTheme (#2998). */
+:root body .cm-tooltip.cm-tooltip-autocomplete {
   z-index: var(--z-schwebend);
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  box-shadow: var(--schatten-menue);
+  overflow: hidden;
+}
+
+:root body .cm-tooltip.cm-tooltip-autocomplete > ul {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  max-height: 16em;
+  background: var(--sheet);
+  color: var(--ink);
+}
+
+:root body .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  padding: var(--s1) var(--s2);
+  color: var(--ink);
+}
+
+:root body .cm-tooltip.cm-tooltip-autocomplete > ul > li:hover:not([aria-selected]) {
+  background: var(--faint);
+}
+
+:root body .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+:root body .cm-tooltip.cm-tooltip-autocomplete .cm-completionLabel {
+  color: inherit;
+}
+
+:root body .cm-tooltip.cm-tooltip-autocomplete .cm-completionDetail {
+  margin-left: var(--s3);
+  color: var(--muted);
+  font-style: normal;
+}
+
+:root body .cm-tooltip.cm-tooltip-autocomplete .cm-completionMatchedText {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
 }
 
 .latex-flaeche-teile > .latex-links,
