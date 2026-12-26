@@ -10,6 +10,8 @@ export const EINHEIT = 10;
 export const KACHEL_ZEIGEN = "lern-kachel-zeigen";
 /** NO8b: the walk of fixed tiles moves the view to a tile (or the tafel beside it) and keeps following the tutor. */
 export const KACHEL_FAHREN = "lern-kachel-fahren";
+/** The lesson jumped to another chapter (`KapitelSprung`): the board goes along and waits there for the tutor's next block. */
+export const KAPITEL_ZEIGEN = "lern-kapitel-zeigen";
 /** Back to the solution sheet (0.8.21, A2b): the view glides to its bottom and stays until the tutor's next block. */
 export const BLATT_ZEIGEN = "lern-blatt-zeigen";
 

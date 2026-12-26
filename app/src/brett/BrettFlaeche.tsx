@@ -6,14 +6,14 @@ import { vorlesungStelle } from "../api";
 import { brettBildAblegen, brettKarteAnlegen, brettTonstelle, KARTE, neueId, whiteboardsListe, type BrettEreignis } from "./api";
 import { gesetzt } from "./formel/umformung";
 import { ZeileAntippen } from "./formel/Rechenzeile";
-import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_RAND, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rahmeGruppe, rahmenRand, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
+import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_RAND, KACHEL_ZEIGEN, KAPITEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rahmeGruppe, rahmenRand, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, FeldKontext, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
 import { dateiname, KachelLeiste, leistePlatz, mitRahmen, ueberDemNamen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
 import { AM_TITEL, AufklappKontext, bezug, eigenerText, gezogen, griffe, groesseNeu, KamSkalaKontext, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
-import { abspiel, aktuelleAufgabeNr, lektionFenster, plan } from "./lektion";
+import { abspiel, aktuelleAufgabeNr, kapitelKacheln, lektionFenster, plan, type KapitelSprung } from "./lektion";
 import { inTauschReihe } from "./gang";
 import { meldeBrettStand } from "./stift-bild";
 import { hilfe1Paare, uebungAngaben } from "./uebung";
@@ -315,12 +315,18 @@ export function BrettFlaeche({
   // A ref for the measuring below, a state for the button.
   const folgt = useRef(true);
   const [folgend, setFolgend] = useState(true);
+  const folgendJetzt = useRef(true);
   // Parked on the solution sheet by „Zurück zum Blatt“, not by him: the tutor's next block takes the view again.
   const amBlatt = useRef(false);
+  // The chapter the lesson jumped to: the tutor is there until his next block or tile, so „Zum Tutor“ leads there.
+  const kapitel = useRef<string[]>([]);
+  // A jump to a chapter whose tile is only being laid: the view goes there once it is measured.
+  const sprungOffen = useRef<KapitelSprung | null>(null);
   const folge = (an: boolean) => {
-    const vorher = folgt.current;
+    sprungOffen.current = null;
     folgt.current = an;
-    if (vorher !== an) setFolgend(an);
+    // Not on every wheel event: a pan must not render.
+    if (folgendJetzt.current !== an) setFolgend((folgendJetzt.current = an));
     amBlatt.current = false;
   };
 
@@ -550,6 +556,19 @@ export function BrettFlaeche({
   const letztesFahrZiel = useRef<string | null>(null);
   const [hatFahrZiel, setHatFahrZiel] = useState(false);
 
+  // Not following: the old block still counts as where he is, and a resize would pull the view back to it.
+  const zeigeKapitelJetzt = useRef(() => {});
+  zeigeKapitelJetzt.current = () => {
+    folge(true);
+    folgt.current = false;
+    amBlatt.current = true;
+    letztesFahrZiel.current = kapitel.current[0];
+    setHatFahrZiel(true);
+    const blatt = elemente.find((e) => e.id === kapitel.current[0] && (e.art as string) === "loesungsblatt");
+    const k = blatt && ([...(welt.current?.children ?? [])].find((n) => (n as HTMLElement).dataset?.id === blatt.id) as HTMLElement | undefined);
+    zeige(kapitel.current, true, kisten, blatt ? kameraFuerBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k) : passeKachel);
+  };
+
   // A tap on the slip at the edge (0.8, I1), or on a step in the lesson's bar with its tiles
   // (issue 1173): the view goes there and stays there.
   useEffect(() => {
@@ -558,10 +577,24 @@ export function BrettFlaeche({
       folge(false);
       zeige(typeof ziel === "string" ? [ziel] : ziel, true, kisten, passeKachel);
     };
+    const springe = (sprung: KapitelSprung) => {
+      kapitel.current = kapitelKacheln(sprung, elemente).filter((id) => kisten.has(id));
+      if (kapitel.current.length > 0) return zeigeKapitelJetzt.current();
+      // Nothing there yet: the view stays until the chapter's tile or the tutor's next block comes.
+      folgt.current = false;
+      amBlatt.current = true;
+      sprungOffen.current = sprung;
+    };
+    if (sprungOffen.current) springe(sprungOffen.current);
+    const zumKapitel = (e: Event) => {
+      const sprung = (e as CustomEvent<KapitelSprung>).detail;
+      if (sprung.brett === stand.id) springe(sprung);
+    };
     // NO8b / AB1: the walk of fixed tiles or „Weiter“ moves the view to the active tile(s) and keeps following the tutor.
     const fahre = (e: Event) => {
       const detail = (e as CustomEvent<string | string[] | null>).detail;
       folge(true);
+      kapitel.current = [];
       if (Array.isArray(detail) && detail.length > 0) {
         letztesFahrZiel.current = detail[0];
         setHatFahrZiel(true);
@@ -582,9 +615,11 @@ export function BrettFlaeche({
     };
     document.addEventListener(KACHEL_ZEIGEN, hin);
     document.addEventListener(KACHEL_FAHREN, fahre);
+    document.addEventListener(KAPITEL_ZEIGEN, zumKapitel);
     return () => {
       document.removeEventListener(KACHEL_ZEIGEN, hin);
       document.removeEventListener(KACHEL_FAHREN, fahre);
+      document.removeEventListener(KAPITEL_ZEIGEN, zumKapitel);
     };
   }, [zeige, kisten, blick?.id, elemente, stand.id, setze]);
 
@@ -922,6 +957,7 @@ export function BrettFlaeche({
         const neuBlock = blockId !== letzterBlock.current;
         letzterBlock.current = blockId;
         geblickt.current = blick.schritt;
+        if (neuBlock) kapitel.current = [];
         if (neuBlock && amBlatt.current) folge(true);
         if (folgt.current) setze((k) => zumBlick(neuBlock ? { ...k, k: 0 } : k, platz), hatteBlock);
       }
@@ -2479,6 +2515,7 @@ export function BrettFlaeche({
           type="button"
           className="brett-zum-tutor"
           onClick={() => {
+            if (kapitel.current.some((id) => kisten.has(id))) return zeigeKapitelJetzt.current();
             folge(true);
             if (!blick?.id && letztesFahrZiel.current && kisten.has(letztesFahrZiel.current)) {
               zeige([letztesFahrZiel.current], true, kisten, passeKachel);
