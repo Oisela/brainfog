@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL } from "./beispiel";
 import { BrettAbspielen } from "./BrettAbspielen";
 import { chat } from "./chat";
+import { KACHEL_FAHREN } from "./geometrie";
 import { lektionApi, plan } from "./lektion";
 import { bezug, eigenerText, kurzText, schrittAn, verschoben, weiterTat, WEITER } from "./stand";
 import { appZustand, meldeBuehne } from "../buehne/zustand";
@@ -297,6 +298,63 @@ describe("BrettAbspielen", () => {
       await zeige(mit([{ id: "f", gewaehlt: 0, text: "a", ist_richtig: true, t: "2026-11-12T09:00:00+01:00" }]));
       await enter(box.querySelector(".brett-raum")!);
       expect(gesendet).toEqual([{ aktion: "weiter", text: WEITER }]);
+    });
+
+    it("shows the notice and pans to an open question on a step-less plan board", async () => {
+      vi.spyOn(lektionApi, "stand").mockResolvedValue({
+        plan: "P1",
+        ablauf: "lektion",
+        fertig: false,
+        selbst: true,
+        schritte: [{ titel: "Eins", stand: "aktuell", teile: [] }],
+      });
+      const frage: BrettLiegend = { art: "frage", id: "f", text: "Gesucht?", optionen: [{ text: "a" }, { text: "b" }], richtig: [0], x: 0, y: 60, b: 30, h: 12, wer: "tutor" };
+      const stand: BrettStand = { ...BEISPIEL, elemente: [frage], schritte: [] };
+      const gefahren: unknown[] = [];
+      const hoere = (e: Event) => gefahren.push((e as CustomEvent).detail);
+      document.addEventListener(KACHEL_FAHREN, hoere);
+      try {
+        await act(async () => plan.lies(stand.id));
+        await zeige(stand);
+        expect(chat.zustand().weiter?.titel).toBe("Der Tutor erklärt den nächsten Punkt");
+        await act(async () => chat.zustand().weiter?.los());
+        expect(box.textContent).toContain("Beantworte zuerst die Frage.");
+        expect(document.activeElement?.getAttribute("data-id")).toBe("f");
+        expect(gefahren).toContain("f");
+      } finally {
+        document.removeEventListener(KACHEL_FAHREN, hoere);
+        plan.leere();
+      }
+    });
+
+    it("shows an error notice when planWeiter cannot start a turn on a step-less plan board", async () => {
+      vi.spyOn(lektionApi, "stand").mockResolvedValue({
+        plan: "P1",
+        ablauf: "lektion",
+        fertig: false,
+        selbst: true,
+        schritte: [{ titel: "Eins", stand: "aktuell", teile: [] }],
+      });
+      const z: FreiZustand = {
+        stand: { bereit: false, grund: "Kein Schlüssel hinterlegt.", budget: null, verlauf: [], laeuft: false },
+        frage: null,
+        live: null,
+        karten: [],
+        vorhaben: [],
+        blatt: null,
+        zeile: null,
+      };
+      vi.spyOn(freiSteuerung, "zustand").mockReturnValue(z);
+      vi.spyOn(freiSteuerung, "frage").mockResolvedValue(false);
+      const stand: BrettStand = { ...BEISPIEL, elemente: [BEISPIEL.elemente[0]], schritte: [] };
+      try {
+        await act(async () => plan.lies(stand.id));
+        await zeige(stand);
+        await act(async () => chat.zustand().weiter?.los());
+        await vi.waitFor(() => expect(box.textContent).toContain("Kein Schlüssel hinterlegt."));
+      } finally {
+        plan.leere();
+      }
     });
 
     it("leaves Enter to an open choice and a dialog on the board", async () => {

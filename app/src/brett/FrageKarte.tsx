@@ -33,7 +33,7 @@ function Kontrollkarte({ el, frage, style }: { el: Frage; frage: string; style: 
   const platz = useCallback((k: HTMLDivElement | null) => setzePlatz(frage, k), [frage]);
   const zeichen = (i: number) => (falsch.includes(i) ? "falsch" : richtig && el.richtig.includes(i) ? "richtig" : undefined);
   return (
-    <div className="brett-el brett-frage brett-kontrolle" data-id={el.id} data-offen={offen || undefined} style={style} role="group" aria-label="Kontrollfrage">
+    <div className="brett-el brett-frage brett-kontrolle" data-id={el.id} data-offen={offen || undefined} tabIndex={offen ? 0 : undefined} style={style} role="group" aria-label="Kontrollfrage">
       <p className="brett-kontrolle-kopf">Kontrollfrage</p>
       {offen ? (
         <div ref={platz} />

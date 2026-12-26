@@ -1045,6 +1045,10 @@ export async function planWeiter(brett: string, api: BrettApi = tauriBrettApi): 
     if (ok) wieder.delete(brett);
     else if (gerufen) wieder.add(brett);
     await plan.lies(brett);
+    if (!ok && !gerufen) {
+      const z = freiSteuerung.zustand();
+      throw new Error(z.blatt?.art === "liest" ? "Ein Blatt wird gerade noch gelesen." : (z.stand?.grund ?? "Der Tutor ist gerade nicht bereit."));
+    }
   } finally {
     zieht = false;
   }
