@@ -670,15 +670,20 @@ describe("PlanWizard", () => {
     expect(knopf("Plan übernehmen")!.disabled).toBe(true);
     expect(knopf("Zurück")!.disabled).toBe(true);
 
-    // Escape must not close while a write is in flight.
+    // Escape minimizes instead of closing or trapping the user while a write is in flight.
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     expect(zu).not.toHaveBeenCalled();
+    expect(document.querySelector<HTMLElement>("[data-testid='dialog-schleier']")?.hidden).toBe(true);
+    expect(document.querySelector("[data-testid='plan-wizard-chip']")?.textContent).toContain("Plan-Assistent denkt");
 
     await act(async () => {
       rejectEntscheiden(new Error("Speichern fehlgeschlagen"));
     });
+    expect(document.querySelector("[data-testid='plan-wizard-chip']")?.textContent).toContain("Fehler");
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-chip']")!.click());
+    expect(document.querySelector<HTMLElement>("[data-testid='dialog-schleier']")?.hidden).toBe(false);
     const alert = document.querySelector("[data-testid='plan-wizard'] [role='alert']");
     expect(alert?.textContent).toContain("Speichern fehlgeschlagen");
     expect(knopf("Plan übernehmen")!.disabled).toBe(false);
@@ -817,5 +822,113 @@ describe("PlanWizard", () => {
     expect(schritte().every((b) => b.disabled)).toBe(true);
 
     await act(async () => resolveEntscheiden());
+  });
+
+  it("lets the user minimize while Vorschlag holen is running, keeps the request alive, and restores the finished proposal (#2996)", async () => {
+    const { api } = fake();
+    let resolveVorschlag!: (antwort: string) => void;
+    let fertigeVorschlaege: PlanVorschlag[] = [];
+    api.plan = async () => seite(fertigeVorschlaege);
+    api.tutorFragen = vi.fn(
+      () =>
+        new Promise<string>((r) => {
+          resolveVorschlag = (antwort) => {
+            fertigeVorschlaege = [VORSCHLAG];
+            r(antwort);
+          };
+        }),
+    );
+    const zu = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root!.render(<PlanWizard api={api} startModus="neu" startSchritt={4} onSchliessen={zu} />));
+
+    await act(async () => knopf("Vorschlag holen")!.click());
+    const minKnopf = document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-minimieren']");
+    expect(minKnopf).not.toBeNull();
+    expect(minKnopf!.disabled).toBe(false);
+
+    // Clicking Minimieren hides the blocking modal veil without closing or cancelling the request.
+    await act(async () => minKnopf!.click());
+    expect(zu).not.toHaveBeenCalled();
+    expect(document.querySelector<HTMLElement>("[data-testid='dialog-schleier']")?.hidden).toBe(true);
+    const chip = document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-chip']");
+    expect(chip).not.toBeNull();
+    expect(chip!.dataset.stand).toBe("laeuft");
+    expect(chip!.textContent).toContain("Plan-Assistent denkt");
+
+    // Background request resolves while minimized -> chip switches to ready state.
+    await act(async () => resolveVorschlag("Vorschlag erstellt."));
+    expect(document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-chip']")?.dataset.stand).toBe("bereit");
+    expect(document.querySelector("[data-testid='plan-wizard-chip']")?.textContent).toContain("Plan-Vorschlag bereit");
+
+    // Clicking the floating chip restores the dialog with the completed proposal intact.
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-chip']")!.click());
+    expect(document.querySelector("[data-testid='plan-wizard-chip']")).toBeNull();
+    expect(document.querySelector<HTMLElement>("[data-testid='dialog-schleier']")?.hidden).toBe(false);
+    expect(document.body.textContent).toContain("Blatt 3");
+    expect(document.body.textContent).toContain("Vorschlag erstellt.");
+  });
+
+  it("minimizes on backdrop click while thinking and during tutor sidebar thinking without losing the reply (#2996)", async () => {
+    const { api } = fake();
+    let resolveBeraten!: (antwort: string) => void;
+    api.tutorBeraten = vi.fn(() => new Promise<string>((r) => (resolveBeraten = r)));
+    const zu = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root!.render(<PlanWizard api={api} startModus="update" startSchritt={0} onSchliessen={zu} />));
+
+    await klick("Tutor-Begleitung");
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Nachricht an Tutor-Begleitung']")!;
+    await waehle(feld, "T3 Priorität hoch");
+    await act(async () => knopf("Fragen")!.click());
+
+    // Clicking the backdrop while the tutor thinks minimizes instead of closing or blocking.
+    const schleier = document.querySelector<HTMLElement>("[data-testid='dialog-schleier']")!;
+    await act(async () => {
+      schleier.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    });
+    expect(zu).not.toHaveBeenCalled();
+    expect(schleier.hidden).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-chip']")?.dataset.stand).toBe("laeuft");
+
+    await act(async () => resolveBeraten("Alles klar, ich schaue mir T3 an."));
+    expect(document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-chip']")?.dataset.stand).toBe("bereit");
+
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-chip']")!.click());
+    expect(schleier.hidden).toBe(false);
+    expect(document.body.textContent).toContain("Alles klar, ich schaue mir T3 an.");
+  });
+
+  it("leaves no orphaned floating chip when closing after completion or when offen turns false (#2996)", async () => {
+    const { api } = fake({ vorschlaege: [VORSCHLAG] });
+    let resolveEntscheiden!: () => void;
+    api.entscheiden = vi.fn(() => new Promise<void>((r) => (resolveEntscheiden = r)));
+    const zu = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root!.render(<PlanWizard api={api} startModus="update" startSchritt={4} onSchliessen={zu} />));
+
+    await act(async () => knopf("Plan übernehmen")!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-minimieren']")!.click());
+    expect(document.querySelector("[data-testid='plan-wizard-chip']")).not.toBeNull();
+
+    // Completing Plan übernehmen while minimized clears the chip and notifies the caller.
+    await act(async () => resolveEntscheiden());
+    expect(zu).toHaveBeenCalledWith(true);
+    expect(document.querySelector("[data-testid='plan-wizard-chip']")).toBeNull();
+
+    // Re-open, minimize, then switch offen to false from outside -> chip disappears cleanly.
+    await act(async () => root!.render(<PlanWizard api={api} offen startModus="update" startSchritt={0} onSchliessen={zu} />));
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-minimieren']")!.click());
+    expect(document.querySelector("[data-testid='plan-wizard-chip']")).not.toBeNull();
+
+    await act(async () => root!.render(<PlanWizard api={api} offen={false} startModus="update" startSchritt={0} onSchliessen={zu} />));
+    expect(document.querySelector("[data-testid='plan-wizard-chip']")).toBeNull();
+    expect(document.querySelector("[data-testid='dialog-schleier']")).toBeNull();
   });
 });
