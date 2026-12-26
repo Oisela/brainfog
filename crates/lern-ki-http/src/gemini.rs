@@ -193,7 +193,7 @@ impl Gemini {
             .send()
             .await
             .map_err(|e| {
-                if e.is_timeout() {
+                if e.is_timeout() && !e.is_connect() {
                     HttpFehler::Netz(format!(
                         "Zeitüberschreitung: {} antwortet seit {:.1} s nicht (Stall-Timeout {} s, timed out)",
                         self.konfig.modell,
@@ -1333,5 +1333,51 @@ mod tests {
         srv.await.unwrap();
         assert_eq!(zug.text, "Hallo");
         assert_eq!(text, "Hallo");
+    }
+
+    #[tokio::test]
+    async fn connect_timeout_stays_keine_verbindung() {
+        use tokio::io::AsyncReadExt;
+        use tokio::net::TcpListener;
+
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adr = l.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf).await;
+            // Hold the TCP socket open without answering the TLS ClientHello.
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        });
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_millis(80))
+            .read_timeout(std::time::Duration::from_secs(5))
+            .no_proxy()
+            .build()
+            .unwrap();
+        let client = Gemini {
+            http,
+            konfig: GeminiKonfig {
+                basis_url: format!("https://{adr}"),
+                modell: "gemini-4-neon".into(),
+                ..GeminiKonfig::default()
+            },
+            api_key: "AIza-test".into(),
+            verbindung: None,
+            lebenszeichen: None,
+            stille: GEMINI_STILLE,
+        };
+
+        let err = client
+            .sende_bitte(&test_bitte(), &mut |_| {})
+            .await
+            .unwrap_err();
+        srv.abort();
+        assert!(
+            matches!(err, HttpFehler::KeineVerbindung(_)),
+            "expected KeineVerbindung on connect timeout, got {err:?}"
+        );
     }
 }
