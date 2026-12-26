@@ -75,6 +75,15 @@
   --pdf-text: #1a1a1a;
 }
 
+/* pdf_viewer.css (pdf.js) loads later with `:root { color-scheme: light dark }` and a `.dialog` of its
+   own: on a dark system every dialog and native control turned dark in the light scheme. The
+   attribute outranks it, as it already does for dark. */
+:root[data-theme="hell"] {
+  color-scheme: light;
+  /* pdf.js paints `.dialog` with this; unset it is plain white on every chosen ground. */
+  --background-color-canvas: var(--sheet);
+}
+
 /* ---- Dark, derived from the light scheme: the same roles on a dark sheet, the green lifted. ---- */
 :root[data-theme="dunkel"] {
   color-scheme: dark;
