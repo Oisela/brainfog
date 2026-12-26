@@ -407,7 +407,7 @@
   white-space: nowrap;
 }
 .plan-schritte {
-  position: relative;
+  anchor-name: --plan-schritte;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -415,11 +415,14 @@
 }
 .plan-menue {
   position: absolute;
-  top: calc(100% + var(--s2));
-  left: 0;
+  /* Hangs on the bar: under the steps, but never past the right end of the board. An engine
+     without anchors keeps the first `left`, the start of the bar. */
+  top: 100%;
+  left: var(--s4);
+  left: max(var(--s4), min(anchor(--plan-schritte left), 100% - 24rem - var(--s4)));
   z-index: var(--z-schwebend);
   min-width: 15rem;
-  max-width: 24rem;
+  max-width: min(24rem, calc(100% - 2 * var(--s4)));
   max-height: 60vh;
   overflow-y: auto;
   display: flex;
@@ -434,17 +437,6 @@
 /* A long menu scrolls; its rows must not shrink into each other instead. */
 .plan-menue > * {
   flex-shrink: 0;
-}
-/* On a narrow board the menu hangs on the bar, not on the steps, or it runs out on the right. */
-@container wb (max-width: 64rem) {
-  .plan-schritte {
-    position: static;
-  }
-  .plan-menue {
-    top: 100%;
-    left: var(--s4);
-    max-width: min(24rem, calc(100% - 2 * var(--s4)));
-  }
 }
 .plan-menue-gruppe {
   display: flex;
