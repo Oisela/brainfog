@@ -282,3 +282,65 @@
   align-items: center;
   gap: var(--s2);
 }
+
+.plan-wizard-minimieren {
+  margin-right: auto;
+}
+
+/* Floating status chip while the wizard is minimized (#2996).
+   Portalled to document.body (html/body stay at 100% viewport height),
+   so absolute positioning anchors to the viewport without adding position: fixed (D11). */
+.plan-wizard-chip-wrap {
+  position: absolute;
+  right: calc(var(--ecke-rechts, var(--s4)) + var(--knopf-h) + var(--s2));
+  bottom: var(--s4);
+  z-index: var(--z-schwebend);
+  max-width: calc(100vw - 2 * var(--s4) - var(--knopf-h) - var(--s2));
+  pointer-events: none;
+}
+.plan-wizard-chip {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: var(--knopf-h);
+  max-width: 100%;
+  padding: 0 var(--s3);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  font-weight: 500;
+  box-shadow: var(--schatten-menue);
+  cursor: pointer;
+}
+.plan-wizard-chip:hover {
+  background: var(--faint);
+}
+.plan-wizard-chip[data-stand="laeuft"] {
+  border-color: var(--accent);
+}
+.plan-wizard-chip[data-stand="bereit"] {
+  border-color: var(--ok);
+}
+.plan-wizard-chip[data-stand="fehler"] {
+  border-color: var(--bad);
+}
+.plan-wizard-chip-zeichen {
+  flex: none;
+  font-weight: 700;
+}
+.plan-wizard-chip[data-stand="bereit"] .plan-wizard-chip-zeichen {
+  color: var(--ok);
+}
+.plan-wizard-chip[data-stand="fehler"] .plan-wizard-chip-zeichen {
+  color: var(--bad);
+}
+.plan-wizard-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
