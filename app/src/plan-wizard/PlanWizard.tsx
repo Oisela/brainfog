@@ -344,6 +344,13 @@ export function PlanWizard({
     }
   }
 
+  async function quelleSetzen(fach: string, datei: string, entscheidung: Entscheidung) {
+    await api.lernmittelSetzen(fach, datei, entscheidung);
+    // A read still under way may have begun before this write; its answer must not undo the choice.
+    quellenSeqRef.current[fach] = (quellenSeqRef.current[fach] ?? 0) + 1;
+    setQuellen((alt) => ({ ...alt, [fach]: (alt[fach] ?? []).map((z) => (z.datei === datei ? { ...z, entscheidung } : z)) }));
+  }
+
   async function wendeAenderungAn(a: WizardAenderung) {
     switch (a.art) {
       case "datum":
@@ -359,11 +366,7 @@ export function PlanWizard({
         setBudget((alt) => ({ ...alt, [a.fachId]: a.nachher }));
         return;
       case "quelle":
-        await api.lernmittelSetzen(a.fachId, a.datei, a.nachher);
-        setQuellen((alt) => ({
-          ...alt,
-          [a.fachId]: (alt[a.fachId] ?? []).map((z) => (z.datei === a.datei ? { ...z, entscheidung: a.nachher } : z)),
-        }));
+        await quelleSetzen(a.fachId, a.datei, a.nachher);
         return;
       case "lernmodus": {
         const f = daten?.faecher.find((x) => x.id === a.fachId);
@@ -650,7 +653,15 @@ export function PlanWizard({
                   {f.pausiert ? "pausiert" : "aktiv"}
                 </Schalter>
               </span>
-              <select aria-label={`Priorität ${name(f)}`} value={f.prio ?? ""} disabled={laeuft} onChange={(e) => void tue(() => api.prioSetzen(f.id, (e.target.value || null) as Prio | null))}>
+              <select
+                aria-label={`Priorität ${name(f)}`}
+                value={f.prio ?? ""}
+                disabled={laeuft}
+                onChange={(e) => {
+                  const prio = (e.target.value || null) as Prio | null;
+                  void tue(() => api.prioSetzen(f.id, prio));
+                }}
+              >
                 <option value="">nach Datum</option>
                 <option value="hoch">hoch</option>
                 <option value="mittel">mittel</option>
@@ -698,12 +709,11 @@ export function PlanWizard({
                       aria-label={q.titel}
                       value={q.entscheidung ?? ""}
                       disabled={laeuft}
-                      onChange={(e) =>
-                        void tue(async () => {
-                          await api.lernmittelSetzen(f.id, q.datei, e.target.value as Entscheidung);
-                          setQuellen((alt) => ({ ...alt, [f.id]: alt[f.id].map((z) => (z.datei === q.datei ? { ...z, entscheidung: e.target.value as Entscheidung } : z)) }));
-                        })
-                      }
+                      onChange={(e) => {
+                        // Read now: while saving, React puts the controlled select back to its old value.
+                        const wert = e.target.value as Entscheidung;
+                        void tue(() => quelleSetzen(f.id, q.datei, wert));
+                      }}
                     >
                       <option value="" disabled>
                         noch offen
