@@ -537,6 +537,11 @@ export function PdfFenster({
       neu?.dokument.schliesse();
       // Gone or unreadable: the old version must not come up again, the new opening says why.
       if (!neu) pdfCacheUngueltig(cacheSchluessel);
+      if (!aktuell) return;
+      // What he drew while it was read is saved first, or the new version comes up without it. The pen rests
+      // meanwhile, so no further stroke slips in; the new version takes it up again.
+      d.werkzeug?.("aus");
+      await sofortSichern(d);
       if (aktuell) setLadung((n) => n + 1);
     };
     lade()

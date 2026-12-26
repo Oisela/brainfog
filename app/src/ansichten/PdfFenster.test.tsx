@@ -1170,7 +1170,7 @@ describe("PdfFenster annotations", () => {
   });
 
   describe("coming back (3051)", () => {
-    const zeige = async (sprung?: { seite: number; nr: number }) => {
+    const zeige = async (sprung?: { seite: number; nr: number }, schreiben?: () => Promise<void>) => {
       wurzel = document.createElement("div");
       document.body.append(wurzel);
       root = createRoot(wurzel);
@@ -1182,6 +1182,7 @@ describe("PdfFenster annotations", () => {
             sprung={sprung}
             merkeOrt={sprung ? "leiste:lang.pdf" : "datei:lang"}
             lesen={async () => new ArrayBuffer(1)}
+            schreiben={schreiben}
             meta={async () => ({ mtimeMs: 1, groesse: 1 })}
             cacheSchluessel="datei:lang"
             onFehler={() => {}}
@@ -1231,6 +1232,30 @@ describe("PdfFenster annotations", () => {
       expect(wurzel.querySelectorAll(".pdf-blatt")).toHaveLength(24);
       await act(async () => fertig({ dokument: neu, stand: "s2", cacheHit: false }));
       expect(wurzel.querySelectorAll(".pdf-blatt")).toHaveLength(30);
+    });
+
+    it("saves a stroke drawn while the new version is read before it swaps, and takes no new one meanwhile", async () => {
+      const folge: string[] = [];
+      let gelesen!: (r: unknown) => void;
+      let geschrieben!: () => void;
+      const treffer = (frisch: boolean) => ({ dokument, stand: "s", cacheHit: true, frisch: Promise.resolve(frisch) });
+      pdfSofort.mockReturnValueOnce(treffer(false)).mockImplementationOnce(() => (folge.push("neu offen"), treffer(true)));
+      oeffnePdfGecacht.mockImplementationOnce(() => new Promise((r) => (gelesen = r)));
+      const schreiben = vi.fn(() => {
+        folge.push("gesichert");
+        return new Promise<void>((r) => (geschrieben = r));
+      });
+      await zeige(undefined, schreiben);
+      await klick("Stift");
+      dokument.speichere.mockResolvedValueOnce({ daten: new Uint8Array([1]), gezeichnet: [], gescheitert: () => {} });
+      act(() => aenderungHoerer.forEach((fn) => fn()));
+      await act(async () => gelesen({ dokument: { ...dokument, schliesse: vi.fn() }, stand: "s2", cacheHit: false }));
+      expect(folge).toEqual(["gesichert"]);
+      expect(dokument.werkzeug).toHaveBeenLastCalledWith("aus");
+      await act(async () => geschrieben());
+      expect(folge).toEqual(["gesichert", "neu offen"]);
+      // The pen is his again in the new version.
+      expect(dokument.werkzeug).toHaveBeenLastCalledWith("stift");
     });
   });
 
