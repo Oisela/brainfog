@@ -493,7 +493,9 @@ async fn erkenne_lokal(
     lokal: &mut Option<Box<dyn Erkenner + Send>>,
     pcm: &[f32],
 ) -> Result<String, String> {
-    let mut erkenner = lokal.take().expect("local model loaded");
+    let Some(mut erkenner) = lokal.take() else {
+        return Err("Das lokale Sprachmodell ist nicht geladen.".into());
+    };
     let pcm = pcm.to_vec();
     let (erkenner, text) = tauri::async_runtime::spawn_blocking(move || {
         let text = aufschreiben(erkenner.as_mut(), &pcm, &mut |_, _| {});
@@ -599,27 +601,40 @@ async fn hoere_scribe_mit<F, L>(
 {
     let (audio_tx, mut audio_rx) = tokio::sync::mpsc::unbounded_channel::<Result<Vec<f32>, ()>>();
     let ende_mikro = Arc::clone(&ende);
-    std::thread::spawn(move || {
-        let mut stumm_seit: Option<std::time::Instant> = None;
-        while !ende_mikro.load(Ordering::SeqCst) {
-            let a = aufnahme.nimm();
-            if a.mono.is_empty() {
-                if stumm_seit
-                    .get_or_insert_with(std::time::Instant::now)
-                    .elapsed()
-                    >= STUMM_NACH
-                {
-                    let _ = audio_tx.send(Err(()));
-                    ende_mikro.store(true, Ordering::SeqCst);
-                    break;
+    if let Err(e) = std::thread::Builder::new()
+        .name("live-scribe-mikro".into())
+        .spawn(move || {
+            let mut stumm_seit: Option<std::time::Instant> = None;
+            while !ende_mikro.load(Ordering::SeqCst) {
+                let a = aufnahme.nimm();
+                if a.mono.is_empty() {
+                    if stumm_seit
+                        .get_or_insert_with(std::time::Instant::now)
+                        .elapsed()
+                        >= STUMM_NACH
+                    {
+                        let _ = audio_tx.send(Err(()));
+                        ende_mikro.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(30));
+                    continue;
                 }
-                std::thread::sleep(Duration::from_millis(30));
-                continue;
+                stumm_seit = None;
+                let _ = audio_tx.send(Ok(audio::auf_16k(&a.mono, a.rate)));
             }
-            stumm_seit = None;
-            let _ = audio_tx.send(Ok(audio::auf_16k(&a.mono, a.rate)));
+        })
+    {
+        if let Some((mut schreiber, _)) = offen.take() {
+            let _ = schreiber.buche(&vault);
+            let _ = schreiber.schliesse().await;
         }
-    });
+        melde(Meldung::Fehler {
+            text: format!("Die Mikrofon-Überwachung ließ sich nicht starten: {e}"),
+        });
+        ende.store(true, Ordering::SeqCst);
+        return;
+    }
 
     let mut ohr = Ohr::neu(regeln, erkennung);
     if let Some(pruefer) = turn_pruefer {
@@ -979,6 +994,18 @@ fn endpunkt_holen_wenn_fehlt(basis: std::path::PathBuf, laedt: Arc<AtomicBool>) 
     });
 }
 
+/// Spawns the local live-listening loop with the 16 MB stack used by Tokio workers so Windows'
+/// 1–2 MB default thread stack cannot overflow natively during speech/VAD inference (#2627).
+#[cfg(feature = "sprache")]
+fn starte_hoere_faden<T: Send + 'static>(
+    arbeit: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<T>> {
+    std::thread::Builder::new()
+        .name("live-hoere".into())
+        .stack_size(crate::TOKIO_STACK_BYTES)
+        .spawn(arbeit)
+}
+
 #[cfg(feature = "sprache")]
 #[allow(clippy::too_many_arguments)]
 async fn starte_lokal(
@@ -1017,11 +1044,23 @@ async fn starte_lokal(
     if let Some(pruefer) = turn_pruefer {
         ohr = ohr.mit_turn_pruefer(pruefer);
     }
-    std::thread::spawn(move || {
-        hoere(aufnahme, ohr, erkenner.as_mut(), &ende, &satz, &mut |m| {
-            melde_mit_messung(m, &messung, true, &kanal);
-        });
-    });
+    let ende_faden = Arc::clone(&ende);
+    starte_hoere_faden(move || {
+        hoere(
+            aufnahme,
+            ohr,
+            erkenner.as_mut(),
+            &ende_faden,
+            &satz,
+            &mut |m| {
+                melde_mit_messung(m, &messung, true, &kanal);
+            },
+        );
+    })
+    .map_err(|e| {
+        ende.store(true, Ordering::SeqCst);
+        format!("Der Live-Modus ließ sich nicht starten: {e}")
+    })?;
     Ok(())
 }
 
@@ -2162,6 +2201,31 @@ mod tests {
         los.send(()).unwrap();
         warte_auf(ist_gebucht).expect("the call ran to its end");
         assert!(sperre(&ausgabe.gegeben).is_empty());
+    }
+
+    #[test]
+    fn erkenne_lokal_returns_error_instead_of_panicking_when_model_is_missing() {
+        let mut lokal: Option<Box<dyn Erkenner + Send>> = None;
+        let err = tauri::async_runtime::block_on(erkenne_lokal(&mut lokal, &[0.0; 160]))
+            .expect_err("missing local model must return Err instead of panicking");
+        assert!(err.contains("nicht geladen"), "{err}");
+    }
+
+    #[test]
+    fn live_hoere_thread_provides_large_stack_like_tokio_workers() {
+        fn tief(rest: usize) -> usize {
+            let mut puffer = [0u8; 64 * 1024];
+            puffer[0] = (rest & 0xff) as u8;
+            let wert = std::hint::black_box(puffer[0]) as usize;
+            if rest == 0 {
+                wert
+            } else {
+                wert.wrapping_add(tief(rest - 1))
+            }
+        }
+        // 4 MB stack frames exceed Windows' 1–2 MB default thread stack but fit in 16 MB.
+        let handle = starte_hoere_faden(|| tief(64)).expect("live-hoere thread should spawn");
+        assert!(handle.join().unwrap() > 0);
     }
 
     #[test]

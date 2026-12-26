@@ -126,7 +126,9 @@ mod echt {
     }
 
     pub fn pegel_stopp() {
-        *sperre(&PEGEL) = None;
+        // Drop outside the lock so joining the cpal teardown thread never blocks pegel_lies/start.
+        let aufnahme = sperre(&PEGEL).take();
+        drop(aufnahme);
     }
 
     /// Plays a short tone on the chosen output and returns when it has sounded.

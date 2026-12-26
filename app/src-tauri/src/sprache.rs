@@ -664,12 +664,11 @@ pub fn feedback_nimm(state: &SpracheState) -> Result<Vec<f32>, String> {
 }
 
 /// Ends the recording and returns the audio since the last cut, at 16 kHz.
+/// Releases `state.feedback` before calling `beende()` so teardown never stalls callers on the lock.
 #[cfg(feature = "sprache")]
 pub fn feedback_beenden(state: &SpracheState) -> Result<Vec<f32>, String> {
-    let a = sperre(&state.feedback)
-        .take()
-        .ok_or(KEINE_AUFNAHME)?
-        .beende();
+    let aufnahme = sperre(&state.feedback).take().ok_or(KEINE_AUFNAHME)?;
+    let a = aufnahme.beende();
     Ok(audio::auf_16k(&a.mono, a.rate))
 }
 
@@ -772,8 +771,14 @@ pub async fn sprachfeedback_stopp() -> Result<String, String> {
 #[cfg(feature = "sprache")]
 #[tauri::command]
 pub async fn sprachfeedback_abbruch(state: State<'_, SpracheState>) -> Result<(), String> {
-    sperre(&state.feedback).take();
-    *sperre(&state.feedback_erkenner) = None;
+    let aufnahme = sperre(&state.feedback).take();
+    let cache = Arc::clone(&state.feedback_erkenner);
+    // Drop the audio stream and clear any cached model off the async runtime workers.
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        drop(aufnahme);
+        *sperre(&cache) = None;
+    })
+    .await;
     Ok(())
 }
 
@@ -1533,6 +1538,46 @@ mod speech_tests {
         assert_eq!(offen.load(Ordering::SeqCst), 1, "the dictation runs on");
         assert_eq!(feedback_nimm(&state).unwrap_err(), KEINE_AUFNAHME);
         assert_eq!(feedback_beenden(&state).unwrap_err(), KEINE_AUFNAHME);
+    }
+
+    #[test]
+    fn feedback_beenden_drops_state_lock_before_joining_aufnahme() {
+        struct LockCheckAufnahme {
+            state: *const SpracheState,
+            lock_war_frei: Arc<AtomicBool>,
+        }
+        // SAFETY: test-only synchronous call while `state` stays alive on the caller's stack.
+        unsafe impl Send for LockCheckAufnahme {}
+        impl Aufnahme for LockCheckAufnahme {
+            fn beende(self: Box<Self>) -> Aufgenommen {
+                let frei = unsafe { (*self.state).feedback.try_lock().is_ok() };
+                self.lock_war_frei.store(frei, Ordering::SeqCst);
+                Aufgenommen {
+                    mono: vec![0.1; 160],
+                    rate: 16_000,
+                }
+            }
+            fn nimm(&mut self) -> Aufgenommen {
+                Aufgenommen {
+                    mono: Vec::new(),
+                    rate: 16_000,
+                }
+            }
+        }
+
+        let (state, _) = zustand(None);
+        let lock_war_frei = Arc::new(AtomicBool::new(false));
+        *sperre(&state.feedback) = Some(Box::new(LockCheckAufnahme {
+            state: &state,
+            lock_war_frei: Arc::clone(&lock_war_frei),
+        }));
+
+        let pcm = feedback_beenden(&state).unwrap();
+        assert_eq!(pcm.len(), 160);
+        assert!(
+            lock_war_frei.load(Ordering::SeqCst),
+            "feedback mutex must be released before beende() joins the audio thread"
+        );
     }
 
     #[test]
