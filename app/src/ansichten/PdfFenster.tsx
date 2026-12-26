@@ -364,6 +364,7 @@ export function PdfFenster({
   const fehlerMelden = useRef(onFehler);
   fehlerMelden.current = onFehler;
   const dokKontextRef = useRef<{ wert: object } | null>(null);
+  const pausiertRef = useRef<{ wert: boolean } | null>(null);
   const blaetterRef = useRef<(HTMLElement | null)[]>([]);
   const scrollRafRef = useRef<number | null>(null);
   const messungRef = useRef<{ start: number; oeffnenMs: number; cacheHit: boolean; gemeldet: boolean } | null>(null);
@@ -402,6 +403,7 @@ export function PdfFenster({
       leser: typeof effektivLesen;
       cacheSchluessel: typeof effektivCacheSchluessel;
       kontext: { wert: object };
+      pausiert: { wert: boolean };
     },
   ): Promise<"nichts" | "gespeichert" | "aufgelegt"> {
     const schreiber = gebunden.schreiber;
@@ -420,8 +422,9 @@ export function PdfFenster({
       } catch (e) {
         // Someone else saved the file since it was read (0.7, C2): his strokes go onto that version.
         if (!String(e).includes("inzwischen geändert") || !d.legeAuf) throw e;
-        // Rest the pen until reload so no stroke slips into the old document with the new version tag.
+        // Rest the pen until reload so no stroke or highlight slips into the old document with the new version tag.
         pausiert = true;
+        gebunden.pausiert.wert = true;
         d.werkzeug?.("aus");
         const frisch = await gebunden.leser(ziel);
         // pdf.js takes the buffer over, so the version is named before.
@@ -434,19 +437,27 @@ export function PdfFenster({
     } catch (e) {
       // Not on disk: the strokes stay to be saved, the next save tries again.
       gespeichert.gescheitert();
-      if (pausiert) d.werkzeug?.(werkzeugRef.current);
+      if (pausiert) {
+        gebunden.pausiert.wert = false;
+        d.werkzeug?.(werkzeugRef.current);
+      }
       throw e;
     }
     stand.wert = Promise.resolve(neuerStand);
     optionalExport<typeof pdfLadenMod.pdfCacheUngueltig>(pdfLadenMod, "pdfCacheUngueltig")?.(gebunden.cacheSchluessel);
-    for (const { seite, werkzeug } of gespeichert.gezeichnet) {
-      await protokolliere({
-        art: "wb_pdf_gezeichnet",
-        seite,
-        werkzeug: werkzeug === "marker" ? "textmarker" : werkzeug,
-        ...wo,
-        ...gebunden.kontext.wert,
-      });
+    try {
+      for (const { seite, werkzeug } of gespeichert.gezeichnet) {
+        await protokolliere({
+          art: "wb_pdf_gezeichnet",
+          seite,
+          werkzeug: werkzeug === "marker" ? "textmarker" : werkzeug,
+          ...wo,
+          ...gebunden.kontext.wert,
+        });
+      }
+    } catch (e) {
+      // Save already landed; still reload on conflict so the pen never stays muted.
+      fehlerMelden.current(String(e));
     }
     return aufgelegt ? "aufgelegt" : "gespeichert";
   }
@@ -461,7 +472,9 @@ export function PdfFenster({
     const cacheSchluessel = effektivCacheSchluessel;
     const dokKontext = { wert: brettRef.current };
     dokKontextRef.current = dokKontext;
-    const gebunden = { schreiber, leser, cacheSchluessel, kontext: dokKontext };
+    const dokPausiert = { wert: false };
+    pausiertRef.current = dokPausiert;
+    const gebunden = { schreiber, leser, cacheSchluessel, kontext: dokKontext, pausiert: dokPausiert };
     let offen: PdfDokument | null = null;
     // One save after the other: closing the window and closing the view can ask at once.
     let speichern = Promise.resolve();
@@ -545,6 +558,7 @@ export function PdfFenster({
       if (!aktuell) return;
       // What he drew while it was read is saved first, or the new version comes up without it. The pen rests
       // meanwhile, so no further stroke slips in; the new version takes it up again.
+      dokPausiert.wert = true;
       d.werkzeug?.("aus");
       await sofortSichern(d);
       if (aktuell) setLadung((n) => n + 1);
@@ -589,6 +603,7 @@ export function PdfFenster({
     return () => {
       aktuell = false;
       if (dokKontextRef.current === dokKontext) dokKontextRef.current = null;
+      if (pausiertRef.current === dokPausiert) pausiertRef.current = null;
       if (scrollRafRef.current !== null) {
         cancelAnimationFrame(scrollRafRef.current);
         scrollRafRef.current = null;
@@ -624,9 +639,11 @@ export function PdfFenster({
   function waehleWerkzeug(ziel: "marker" | "stift") {
     const neu: PdfWerkzeug = werkzeug === ziel ? "aus" : ziel;
     setWerkzeug(neu);
-    if (neu === "marker") dokument?.markerFarbe?.(zuletztMarkerFarbe(PDF_MARKER_FARBEN).hex);
-    dokument?.werkzeug?.(neu);
-    void sofortSichernRef.current?.();
+    if (!pausiertRef.current?.wert) {
+      if (neu === "marker") dokument?.markerFarbe?.(zuletztMarkerFarbe(PDF_MARKER_FARBEN).hex);
+      dokument?.werkzeug?.(neu);
+      void sofortSichernRef.current?.();
+    }
     if (neu !== "aus") {
       setSchneiden(false);
       setNotieren(false);
@@ -692,7 +709,7 @@ export function PdfFenster({
       tutor,
       farben: PDF_MARKER_FARBEN,
       markiere: (farbe) => {
-        if (!farbe) return;
+        if (!farbe || pausiertRef.current?.wert) return;
         schreib(MARKER_FARBE_KEY, farbe);
         void (async () => {
           await dokument?.markiereAuswahl?.(farbe);

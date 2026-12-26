@@ -850,6 +850,90 @@ describe("PdfFenster annotations", () => {
     expect(fehler).toHaveBeenCalledWith("Datei gesperrt");
   });
 
+  it("blocks tool switches and text-selection highlights while a conflict merge is paused", async () => {
+    const { auswahlAktionenFuer } = await import("../feedback/auswahl-aktionen");
+    const markiereAuswahl = vi.fn(async () => {});
+    (dokument as unknown as { markiereAuswahl?: (f: string) => Promise<void> }).markiereAuswahl = markiereAuswahl;
+    const lesen = vi.fn(async () => new ArrayBuffer(1));
+    const schreiben = vi
+      .fn(async (_d: string, _daten: Uint8Array, _stand: string) => {})
+      .mockRejectedValueOnce("a.pdf hat sich inzwischen geändert, es wurde nichts gespeichert.")
+      .mockRejectedValueOnce("Datei gesperrt");
+    const fehler = vi.fn();
+    let legeAufFertig!: (daten: Uint8Array<ArrayBuffer>) => void;
+    dokument.legeAuf.mockImplementationOnce(
+      () =>
+        new Promise<Uint8Array<ArrayBuffer>>((resolve) => {
+          legeAufFertig = resolve;
+        }),
+    );
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root.render(<PdfFenster datei="a.pdf" seite={1} lesen={lesen} schreiben={schreiben} onFehler={fehler} />));
+    const stiftKnopf = wurzel.querySelector<HTMLElement>("[aria-label='Stift']")!;
+    const markerKnopf = wurzel.querySelector<HTMLElement>("[aria-label='Textmarker']")!;
+    await act(async () => stiftKnopf.click());
+    dokument.werkzeug.mockClear();
+
+    dokument.speichere.mockResolvedValueOnce({
+      daten: new Uint8Array([1]),
+      gezeichnet: [{ seite: 1, werkzeug: "stift" }],
+      gescheitert: vi.fn(),
+    });
+    const speicherLauf = allesSpeichern();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(dokument.werkzeug).toHaveBeenCalledWith("aus");
+    dokument.werkzeug.mockClear();
+
+    // Toggling tools or highlighting text while paused must not touch the old document.
+    const aktionen = auswahlAktionenFuer(blatt(1)!);
+    await act(async () => aktionen?.markiere?.("#FFFF98"));
+    await act(async () => markerKnopf.click());
+    expect(markiereAuswahl).not.toHaveBeenCalled();
+    expect(dokument.werkzeug).not.toHaveBeenCalled();
+
+    // When the merge fails, the latest tool choice is restored on the old document.
+    await act(async () => {
+      legeAufFertig(new Uint8Array([9, 1]));
+      await speicherLauf;
+    });
+    expect(dokument.werkzeug).toHaveBeenCalledWith("marker");
+    expect(fehler).toHaveBeenCalledWith("Datei gesperrt");
+  });
+
+  it("reloads the merged PDF even when protokolliere fails after a conflict write", async () => {
+    const lesen = vi.fn(async () => new ArrayBuffer(1));
+    const schreiben = vi
+      .fn(async (_d: string, _daten: Uint8Array, _stand: string) => {})
+      .mockRejectedValueOnce("a.pdf hat sich inzwischen geändert, es wurde nichts gespeichert.");
+    const fehler = vi.fn();
+    protokolliere.mockRejectedValueOnce("protokoll kaputt");
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root.render(<PdfFenster datei="a.pdf" seite={1} lesen={lesen} schreiben={schreiben} onFehler={fehler} />));
+    const stiftKnopf = wurzel.querySelector<HTMLElement>("[aria-label='Stift']")!;
+    await act(async () => stiftKnopf.click());
+    dokument.werkzeug.mockClear();
+    lesen.mockResolvedValueOnce(new Uint8Array([9]).buffer);
+    dokument.legeAuf.mockResolvedValueOnce(new Uint8Array([9, 1]));
+    dokument.speichere.mockResolvedValueOnce({
+      daten: new Uint8Array([1]),
+      gezeichnet: [{ seite: 1, werkzeug: "stift" }],
+      gescheitert: vi.fn(),
+    });
+    await act(async () => allesSpeichern());
+
+    expect(fehler).toHaveBeenCalledWith("protokoll kaputt");
+    // Read once on open, once for merge, once on reload.
+    expect(lesen).toHaveBeenCalledTimes(3);
+    expect(dokument.werkzeug).toHaveBeenLastCalledWith("stift");
+  });
+
   it("names a PDF without fixed ID as quelle and logs nothing when nothing changed", async () => {
     wurzel = document.createElement("div");
     document.body.append(wurzel);
