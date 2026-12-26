@@ -18,10 +18,13 @@ function Probe({
   brettId,
   elemente,
   beiCommit,
+  dazwischen,
 }: {
   brettId: string;
   elemente: BrettLiegend[];
   beiCommit?: (s: AbdeckSteuerung) => void;
+  /** Rendered after the hook but before the cover components read their context. */
+  dazwischen?: React.ReactNode;
 }) {
   const s = useAbdeckModus(brettId, elemente);
   useLayoutEffect(() => void beiCommit?.(s));
@@ -30,6 +33,7 @@ function Probe({
       <button type="button" data-testid="schalter" onClick={s.startenOderBeenden} />
       {s.aktiv && (
         <>
+          {dazwischen}
           <AbdeckEbene
             elemente={s.abdeckbare}
             kisten={new Map()}
@@ -64,8 +68,13 @@ afterEach(() => {
 
 const zeige = (knoten: React.ReactNode) => act(() => wurzel.render(knoten));
 
-function bedienung(ort: () => ParentNode = () => kasten) {
-  const knopf = (wahl: string) => ort().querySelector<HTMLButtonElement>(wahl)!;
+/** With `brettId`: only the controls of that probe, not those of one nested in it. */
+function bedienung(brettId?: string) {
+  const alle = (wahl: string) =>
+    [...kasten.querySelectorAll<HTMLButtonElement>(wahl)].filter(
+      (k) => !brettId || k.closest<HTMLElement>("[data-probe]")!.dataset.probe === brettId,
+    );
+  const knopf = (wahl: string) => alle(wahl)[0] ?? null;
   const test = (id: string) => knopf(`[data-testid="${id}"]`);
   const deckel = (id: string) => knopf(`[data-abdeckung-fuer="${id}"]`);
   const urteil = (id: string, wert: string) => knopf(`[data-bewerten-fuer="${id}"][data-bewertung="${wert}"]`);
@@ -74,8 +83,7 @@ function bedienung(ort: () => ParentNode = () => kasten) {
     deckel,
     urteil,
     klick: (k: HTMLButtonElement) => act(() => k.click()),
-    offen: () =>
-      [...ort().querySelectorAll<HTMLElement>('[data-aufgedeckt="true"]')].map((k) => k.dataset.abdeckungFuer),
+    offen: () => alle('[data-aufgedeckt="true"]').map((k) => k.dataset.abdeckungFuer),
     zaehler: () => test("brett-abdeck-zaehler").textContent,
     bewertung: () => test("brett-abdeck-bewertung-zaehler").textContent,
   };
@@ -191,32 +199,36 @@ describe("AbdeckModus", () => {
     expect(zaehler()).toBe("1 / 2 aufgedeckt");
   });
 
-  it("isolates two boards with equal tile ids, also after one is replaced (StrictMode)", () => {
-    const links = bedienung(() => kasten.querySelector('[data-probe="1"]')!);
-    const rechts = bedienung(() => kasten.querySelector('[data-probe="2"]')!);
+  it("isolates two boards with equal tile ids, even when one renders inside the other or is replaced", () => {
+    const aussen = bedienung("1");
+    const innen = bedienung("2");
+    // The inner hook runs between the outer hook and the outer bar, so a shared context would mix them up.
     const beide = (schluessel: string) => (
       <StrictMode>
-        <Probe key={schluessel} brettId="1" elemente={[A, B]} />
-        <Probe key="rechts" brettId="2" elemente={[A, B]} />
+        <Probe brettId="1" elemente={[A, B]} dazwischen={<Probe key={schluessel} brettId="2" elemente={[A, B]} />} />
       </StrictMode>
     );
     zeige(beide("alt"));
-    for (const seite of [links, rechts]) {
+    for (const seite of [aussen, innen]) {
       seite.klick(seite.test("schalter"));
       seite.klick(seite.deckel("a"));
     }
-    links.klick(links.urteil("a", "gewusst"));
-    rechts.klick(rechts.urteil("a", "nochmal"));
-    expect(links.bewertung()).toBe("Gewusst: 1 · Nochmal: 0");
-    expect(rechts.bewertung()).toBe("Gewusst: 0 · Nochmal: 1");
+    aussen.klick(aussen.urteil("a", "nochmal"));
+    innen.klick(innen.urteil("a", "gewusst"));
+    zeige(beide("alt"));
+    expect(aussen.bewertung()).toBe("Gewusst: 0 · Nochmal: 1");
+    expect(aussen.urteil("a", "nochmal").getAttribute("aria-pressed")).toBe("true");
+    expect(innen.bewertung()).toBe("Gewusst: 1 · Nochmal: 0");
 
     zeige(beide("neu"));
-    expect(links.test("brett-abdeck-leiste")).toBeNull();
-    links.klick(links.test("schalter"));
-    expect(links.bewertung()).toBe("Gewusst: 0 · Nochmal: 0");
-    rechts.klick(rechts.test("brett-abdeck-nur-nochmal"));
-    expect(rechts.offen()).toEqual([]);
-    expect(rechts.bewertung()).toBe("Gewusst: 0 · Nochmal: 0");
+    expect(innen.test("brett-abdeck-leiste")).toBeNull();
+    innen.klick(innen.test("schalter"));
+    expect(innen.bewertung()).toBe("Gewusst: 0 · Nochmal: 0");
+    expect(aussen.bewertung()).toBe("Gewusst: 0 · Nochmal: 1");
+    innen.klick(innen.deckel("a"));
+    aussen.klick(aussen.test("brett-abdeck-nur-nochmal"));
+    expect(aussen.offen()).toEqual([]);
+    expect(innen.offen()).toEqual(["a"]);
   });
 
   it("handles boards without coverable tiles", () => {
