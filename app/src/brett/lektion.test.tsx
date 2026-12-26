@@ -419,8 +419,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     expect(knopf("Los")).toBeDefined();
     await klick("Los");
     expect(document.querySelector(".lektion-schritt.laeuft")).not.toBeNull();
-    // MN1: while it runs, Los becomes „Minimieren“, with the hint that it goes on.
-    expect(knopf("Minimieren").disabled).toBe(false);
+    // MN1 / #3028: while it runs, Los becomes „Im Hintergrund weiterlaufen lassen (Minimieren)“, with the hint that it goes on.
+    expect(knopf("Im Hintergrund weiterlaufen lassen (Minimieren)").disabled).toBe(false);
     expect(document.body.textContent).toContain("Läuft weiter, ich sage Bescheid.");
     expect(aufrufe("tutor_lektion_vorbereiten")[0].wunsch).toEqual({
       cortex: "T3",
@@ -787,8 +787,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     await klick("Los");
     // NO2b: after Los the window stays visible; only „Minimieren“ puts it up into the header mark.
     expect(lektionFenster.klein()).toBe(false);
-    // The cross and „Minimieren“ (MN1) only put the window away while he prepares (4. 12.); „Abbrechen“ stops it, then it closes.
-    await klick("Minimieren");
+    // The cross and „Im Hintergrund weiterlaufen lassen (Minimieren)“ (MN1 / #3028) only put the window away while he prepares; „Abbrechen“ stops it, then it closes.
+    await klick("Im Hintergrund weiterlaufen lassen (Minimieren)");
     expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(0);
     expect(lektionFenster.klein()).toBe(true);
     expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "laeuft" });
@@ -979,7 +979,7 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});
       await zeigeImKopf();
       await klick("Los");
-      await klick("Minimieren");
+      await klick("Im Hintergrund weiterlaufen lassen (Minimieren)");
       expect(lektionFenster.klein()).toBe(true);
       await act(async () => {
         vi.advanceTimersByTime(74_000);
@@ -1351,6 +1351,66 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
     );
     expect(aufrufe("whiteboard_oeffnen")).toEqual([]);
     expect(tutorBrett.zustand()).toMatchObject({ brett: "NEU" });
+  });
+
+  it("shows clear Minimieren and Abbrechen footer buttons while building steps/tiles, keeps running when minimized, and aborts cleanly (#3028)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D1", pfad: "T3/Skriptum.pdf", gewaehlt: true }],
+    });
+    let kanal: { onmessage?: (m: unknown) => void } = {};
+    let versuch = 0;
+    befehle.tutor_lektion_vorbereiten = (a) => {
+      versuch += 1;
+      kanal = a.kanal as typeof kanal;
+      if (versuch === 2) return Promise.reject("Verbindung fehlgeschlagen.");
+      return new Promise(() => {});
+    };
+    await zeigeImKopf();
+    await klick("Los");
+
+    // Simulate „Schritte schreiben / Kachel bauen“ phase.
+    await act(async () => kanal.onmessage?.({ text: "Titel: QM\n1. Zustand\n2. Operator\n" }));
+    await act(async () => kanal.onmessage?.({ text: "", aktion: "Kachel 1 bauen" }));
+    await act(async () => kanal.onmessage?.({ text: "", aktion: "Schritt 1 schreiben" }));
+
+    const fuss = document.querySelector(".lektion-fuss")!;
+    expect([...fuss.querySelectorAll("button.primaer")].map((b) => b.textContent?.trim())).toEqual([
+      "Im Hintergrund weiterlaufen lassen (Minimieren)",
+    ]);
+    expect(knopf("Im Hintergrund weiterlaufen lassen (Minimieren)").disabled).toBe(false);
+    expect(knopf("Abbrechen").disabled).toBe(false);
+    expect(document.querySelector(".lektion-weiter")?.textContent).toContain("Minimieren");
+
+    // Minimieren puts the dialog into the header without cancelling; progress keeps arriving.
+    await klick("Im Hintergrund weiterlaufen lassen (Minimieren)");
+    expect(lektionFenster.klein()).toBe(true);
+    expect(lektionFenster.lauf()).toEqual({ was: "Lektion", art: "laeuft" });
+    expect(aufrufe("tutor_vorbereitung_weg")).toHaveLength(0);
+
+    await act(async () => kanal.onmessage?.({ text: "", aktion: "Schritt 2 schreiben" }));
+    await act(async () => lektionFenster.setzeKlein(false));
+    expect(lektionFenster.klein()).toBe(false);
+    expect(document.body.textContent).toContain("Schritt 2 schreiben");
+
+    // Abbrechen stops the running build cleanly and returns to the form without hanging state.
+    await klick("Abbrechen");
+    expect(aufrufe("tutor_vorbereitung_weg")).toHaveLength(1);
+    expect(lektionFenster.lauf()).toBeNull();
+    expect(document.querySelector(".lektion-live")).toBeNull();
+    expect(knopf("Los").disabled).toBe(false);
+
+    // Late stream messages from the aborted run must not resurrect a running state.
+    await act(async () => kanal.onmessage?.({ text: "", aktion: "Kachel 9 bauen" }));
+    expect(document.querySelector(".lektion-live")).toBeNull();
+    expect(lektionFenster.lauf()).toBeNull();
+
+    // After an error, Abbrechen is also available in the footer and closes the dialog cleanly.
+    await klick("Los");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Verbindung fehlgeschlagen.");
+    expect(knopf("Abbrechen")).toBeDefined();
+    await klick("Abbrechen");
+    expect(lektionFenster.zustand()).toBeNull();
   });
 });
 

@@ -16,6 +16,9 @@
   font-size: var(--t-s);
   line-height: var(--lh-s);
 }
+.dialog.lektion-fenster:has(.lektion-live) {
+  width: min(620px, calc(100vw - 2 * var(--s6)));
+}
 /* Small controls: the small height for all of them. */
 .lektion-fenster :is(button, select, input:not([type="radio"], [type="checkbox"])) {
   min-height: var(--knopf-h-klein);
@@ -346,6 +349,8 @@
 .lektion-fuss {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--s2);
   padding-top: var(--s3);
