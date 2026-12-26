@@ -1,4 +1,117 @@
 {
+  "0.8.83": [
+    {
+      "id": "kapitelsprung-whiteboard-0883",
+      "titel": "Kapitelsprung bewegt das Whiteboard mit",
+      "kurz": "Alle Schritte direkt im Blick.",
+      "satz": "Beim Sprung über die Plan-Leiste folgt das Whiteboard jetzt für alle Schritte und Abschnitte an die passende Stelle, auch nach einem Rücksprung.",
+      "ziel": "tutor",
+      "probier": "Öffne in einer Lektion das Schritte-Menü der Plan-Leiste und springe zu einem anderen Schritt.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "lektion-fenster-minimieren-0883",
+      "titel": "Klareres Lektion-erstellen-Fenster",
+      "kurz": "Minimieren und Abbrechen direkt greifbar.",
+      "satz": "Während eine Lektion gebaut wird, heißt der Hauptknopf jetzt „Im Hintergrund weiterlaufen lassen (Minimieren)“, und „Abbrechen“ steht im Dialog-Fuß jederzeit erreichbar bereit.",
+      "ziel": "tutor",
+      "probier": "Erstelle eine Lektion und sieh dir die Aktionsknöpfe unten im Fenster an.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "windows-mcp-config-0883",
+      "titel": "Behoben: Windows-Längenlimit bei langen Prompts",
+      "satz": "Die Claude-Code-Konfiguration wird jetzt über eine kurze temporäre Datei übergeben, sodass unter Windows kein os error 206 bei langen Prompts mehr auftritt.",
+      "ziel": "einstellungen/verbindungen",
+      "art": "bug"
+    },
+    {
+      "id": "openrouter-sse-stream-0883",
+      "titel": "Behoben: Abbrüche im OpenRouter-Datenstrom",
+      "satz": "Keepalive-Zeilen, [DONE]-Abschlüsse, führende BOMs und Fehlerframes im OpenRouter-Stream werden jetzt sauber verarbeitet statt als kaputte Zeile abzubrechen.",
+      "ziel": "einstellungen/verbindungen",
+      "art": "bug"
+    },
+    {
+      "id": "audio-teardown-haertung-0883",
+      "titel": "Behoben: Härtung bei Audio-Beenden und Sprachfeedback",
+      "satz": "Audio- und Live-Hör-Threads laufen mit größerem Stack, geben Sperren vor dem Beenden frei und lagern das Abbrechen von Sprachfeedback sauber in den Hintergrund aus.",
+      "ziel": "einstellungen/tutor",
+      "art": "bug"
+    },
+    {
+      "id": "kachel-bau-stall-retry-0883",
+      "titel": "Behoben: Lange Hänger beim Kachel-Bau",
+      "satz": "Der Kachel-Bau bricht bei einem hängenden Gemini-Stream jetzt nach 90 Sekunden sauber ab und wiederholt den Versuch einmalig statt über Minuten stehenzubleiben.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "ausweich-grund-meldung-0883",
+      "titel": "Behoben: Unklare Fehler beim Ausweichen",
+      "satz": "Scheitern die gewählte und die Ausweich-Verbindung nacheinander, nennen Meldung und Protokoll jetzt beide Fehlergründe klar ohne Schlüssel.",
+      "ziel": "einstellungen/verbindungen",
+      "art": "bug"
+    },
+    {
+      "id": "tutor-abbruch-sofort-0883",
+      "titel": "Behoben: Verzögerter Tutor-Abbruch",
+      "satz": "Beim Anhalten beendet der Tutor laufende Vorder- und Hintergrundläufe jetzt sofort und sicher ohne Doppelauslösung.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "tutor-eingabefeld-leer-0883",
+      "titel": "Behoben: Abgesendete Frage blieb im Eingabefeld",
+      "satz": "Nach einem Stream-Fehler oder Abbruch bleibt das Textfeld leer und stellt den Text nur noch wieder her, wenn die Frage gar nicht abgesendet werden konnte.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "plan-lange-zeilen-0883",
+      "titel": "Behoben: Zu lange Zeilen verwerfen ganzen Plan",
+      "satz": "Titel, Schritte und Teile über 200 Zeichen werden vor der Prüfung an einer Wortgrenze gekürzt, nie mitten in einer Formel.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "suche-pdf-ordner-sperre-0883",
+      "titel": "Behoben: Mehrfaches PDF-Scannen und späte Ordnersperre",
+      "satz": "Die Tutor-Suche läuft die PDF-Ordner nur noch einmal je Anfrage ab und bestimmt Hauptskriptum sowie PDF-Bestand erst nach dem Öffnen oder Aktualisieren des Suchindex, sodass abgeschaltete Ordner sofort gesperrt sind.",
+      "ziel": "einstellungen/dateien",
+      "art": "bug"
+    },
+    {
+      "id": "schritte-menue-ueber-kopf-0883",
+      "titel": "Behoben: Verdecktes Schritte-Menü der Plan-Leiste",
+      "satz": "Das Schritte-Menü liegt jetzt über dem Brett-Kopf, staucht keine Einträge bei vielen Schritten und bleibt bei jeder Brettbreite im sichtbaren Bereich.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "tutor-name-einstellung-0883",
+      "titel": "Behoben: Name „Hans“ nur bei aktiver Option",
+      "satz": "Sichtbare Texte zeigen den Namen „Hans“ jetzt nur noch, wenn die Option „Hans zeigen“ eingeschaltet ist.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "dialoge-hell-schema-0882-nachtrag",
+      "titel": "Behoben: Dialoge bei dunklem System im hellen Schema",
+      "satz": "Dialoge und native Bedienelemente bleiben im hellen Schema jetzt hell auf dem gewählten Blattgrund, auch wenn das Betriebssystem dunkel eingestellt ist.",
+      "ziel": "einstellungen/darstellung",
+      "art": "bug"
+    },
+    {
+      "id": "latex-kopf-explorer-filter-0882-nachtrag",
+      "titel": "Behoben: Kompakterer LaTeX-Kopf und Explorer-Typfilter",
+      "satz": "Die Kopfleiste des LaTeX-Arbeitsplatzes ist kompakter gruppiert und die Filter-Chips im Datei-Explorer brechen auf schmaleren Fenstern seltener um.",
+      "ziel": "dateien",
+      "art": "bug"
+    }
+  ],
   "0.8.82": [
     {
       "id": "uebung-dialog-status-0882",
