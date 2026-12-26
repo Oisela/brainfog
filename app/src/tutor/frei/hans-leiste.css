@@ -1924,6 +1924,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--s2);
+  margin: var(--s2) var(--s3) 0;
   padding: var(--s2) var(--s3);
   border: 1px solid var(--due);
   border-radius: var(--r-sm);
@@ -1957,6 +1958,17 @@
 /* The talk above keeps its head and a line, as above Live-Blick (liveblick.css). */
 .shell:has(> .hans-unten.hans-seite) > .hans-unten:has(.hans-pruefung-banner):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte {
   min-height: 124px;
+}
+/* Keep the one-time onboarding banner and its × Verstanden button reachable above the mock exam banner (#3066, as liveblick.css).
+   DESIGN.md D8 exception: .hans-unten and .hans-karte-inhalt already reserve scrollbar-gutter: stable, so auto avoids a third gutter in narrow columns. */
+.shell:has(> .hans-unten.hans-seite) > .hans-unten:has(.hans-pruefung-banner):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte:has(> .eh-banner) {
+  min-height: 184px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: auto;
+}
+.shell:has(> .hans-unten.hans-seite) > .hans-unten:has(.hans-pruefung-banner):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte:has(> .eh-banner):has(> .hans-karte-kopf > .hans-hilfen):has(> .hans-karte-kopf > .hans-schild) {
+  min-height: 224px;
 }
 /* Reserve the collapse button strip whenever nothing above .hans-leiste already clears it
    (no context bar, tile stage, or visible indented chat card; #2961, #2965, as liveblick.css). */

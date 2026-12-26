@@ -159,4 +159,60 @@ describe("Fragen in der Tutor-Spalte", () => {
     const schmal = lies("./fragen.css").split("@container hans-leiste (max-width: 460px)")[1];
     expect(schmal).toMatch(/\.frage-feynman\s*\{[^}]*flex-direction:\s*column/);
   });
+
+  // #3066 / AT0882-TUTOR-ONBOARDING: keep onboarding banner + × Verstanden reachable and banner borders clear of the right edge.
+  it("keeps the onboarding banner reachable and mock exam banner inset from the right edge at 800×720, 1280×720 and 1920×1080", () => {
+    const hansCss = lies("./hans-leiste.css");
+    const didaktikCss = lies("../didaktik-feedback.css");
+    const baseCss = lies("../../design/base.css");
+    const baue = (innerWidth: number, innerHeight: number, kopfExtra = "") => {
+      const win = new Window({ innerWidth, innerHeight });
+      const s = win.document.createElement("style");
+      s.textContent = `${baseCss}\n${css}\n${didaktikCss}\n${lies("../../layout/reiter-links.css")}`;
+      win.document.head.appendChild(s);
+      win.document.body.innerHTML =
+        `<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"><section class="tutor-whiteboard"></section></main>` +
+        `<div class="hans-unten hans-seite">` +
+        `<section class="hans-karte"><header class="hans-karte-kopf"><h2>Tutor</h2>${kopfExtra}</header>` +
+        `<aside class="eh-banner"><p class="eh-text">Hinweis</p><button class="eh-zu">Verstanden</button></aside></section>` +
+        `<section class="hans-leiste"><div class="hans-rechts"><div class="hans-pruefung-banner"></div></div></section></div></div>`;
+      return (sel: string) => win.getComputedStyle(win.document.querySelector(sel)!);
+    };
+
+    for (const [w, h] of [
+      [800, 720],
+      [1280, 720],
+      [1920, 1080],
+    ] as const) {
+      const q1 = baue(w, h);
+      expect(q1(".hans-pruefung-banner").boxSizing).toBe("border-box");
+      expect(q1(".hans-pruefung-banner").marginTop).toBe("8px");
+      expect(q1(".hans-pruefung-banner").marginLeft).toBe("12px");
+      expect(q1(".hans-pruefung-banner").marginRight).toBe("12px");
+
+      // happy-dom over-matches chained :has() on .hans-karte, so exact 184/224/124 floors are also checked on the stylesheet below.
+      expect(Number.parseFloat(q1(".hans-karte").minHeight)).toBeGreaterThanOrEqual(184);
+      expect(q1(".hans-karte").overflowX).toBe("hidden");
+      expect(q1(".hans-karte").overflowY).toBe("auto");
+      expect(q1(".hans-karte").scrollbarGutter).toBe("auto");
+      expect(q1(".eh-banner").flexShrink).toBe("0");
+
+      const q2 = baue(w, h, `<span class="hans-hilfen"></span><span class="hans-schild z-denkt">denkt</span>`);
+      expect(Number.parseFloat(q2(".hans-karte").minHeight)).toBeGreaterThanOrEqual(224);
+      expect(q2(".hans-karte").overflowX).toBe("hidden");
+      expect(q2(".hans-karte").overflowY).toBe("auto");
+      expect(q2(".hans-karte").scrollbarGutter).toBe("auto");
+    }
+
+    // Once dismissed, the tighter 124px floor applies again (stylesheet check because happy-dom over-matches chained :has()).
+    expect(hansCss).toMatch(
+      /\.shell:has\(>\s*\.hans-unten\.hans-seite\)\s*>\s*\.hans-unten:has\(\.hans-pruefung-banner\):not\(:has\(>\s*\.hans-kachel-buehne\.fokus\)\)\s*>\s*\.hans-karte\s*\{\s*min-height:\s*124px;/,
+    );
+    expect(hansCss).toMatch(
+      /\.hans-karte:has\(>\s*\.eh-banner\)\s*\{[^}]*min-height:\s*184px;[^}]*overflow-x:\s*hidden;[^}]*overflow-y:\s*auto;[^}]*scrollbar-gutter:\s*auto;/,
+    );
+    expect(hansCss).toMatch(
+      /\.hans-karte:has\(>\s*\.eh-banner\):has\(>\s*\.hans-karte-kopf\s*>\s*\.hans-hilfen\):has\(>\s*\.hans-karte-kopf\s*>\s*\.hans-schild\)\s*\{\s*min-height:\s*224px;/,
+    );
+  });
 });
