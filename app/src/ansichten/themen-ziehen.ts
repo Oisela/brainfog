@@ -29,10 +29,19 @@ export function abwurfBei(el: Element | null, y: number, kapitelJetzt: string): 
 export function useThemenZiehen(kapitelJetzt: string, onAbwurf: (thema: string, a: Abwurf) => void) {
   const [zieht, setZieht] = useState<string | null>(null);
   const [abwurf, setAbwurf] = useState<Abwurf | null>(null);
-  const stand = useRef<{ thema: string; abwurf: Abwurf | null } | null>(null);
+  const stand = useRef<{
+    thema: string;
+    abwurf: Abwurf | null;
+    griffEl: HTMLElement;
+    pointerId: number;
+  } | null>(null);
 
   function ende() {
+    const s = stand.current;
     stand.current = null;
+    if (s && (!s.griffEl.hasPointerCapture || s.griffEl.hasPointerCapture(s.pointerId))) {
+      s.griffEl.releasePointerCapture?.(s.pointerId);
+    }
     setZieht(null);
     setAbwurf(null);
   }
@@ -54,12 +63,13 @@ export function useThemenZiehen(kapitelJetzt: string, onAbwurf: (thema: string, 
       if (e.button !== 0) return;
       e.preventDefault();
       e.currentTarget.setPointerCapture?.(e.pointerId);
-      stand.current = { thema, abwurf: null };
+      stand.current = { thema, abwurf: null, griffEl: e.currentTarget, pointerId: e.pointerId };
       setZieht(thema);
     },
     onPointerMove(e: PointerEvent<HTMLElement>) {
       if (!stand.current) return;
-      const a = abwurfBei(document.elementFromPoint(e.clientX, e.clientY), e.clientY, kapitelJetzt);
+      const el = document.elementFromPoint?.(e.clientX, e.clientY) ?? null;
+      const a = abwurfBei(el, e.clientY, kapitelJetzt);
       stand.current.abwurf = a;
       setAbwurf(a);
     },
