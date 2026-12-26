@@ -309,6 +309,46 @@ describe("PdfSuche und PdfNotiz (0.7, I3)", () => {
     expect([...ziel.querySelectorAll(".wb-notiz-marke")].map((n) => n.textContent)).toEqual([gemeint]);
   });
 
+  it("keeps folded folders over a new opening, but shows every hit of a search (3051)", async () => {
+    const viele = Array.from({ length: 70 }, (_, i) => eintrag("V1", `Klapp${i % 2}/Datei ${i}.pdf`, null));
+    const zeige = async () => {
+      root = createRoot(ziel);
+      await act(async () => root.render(<DateiBaum alle={viele} onWaehle={() => {}} />));
+    };
+    const ordner = () => [...ziel.querySelectorAll<HTMLDetailsElement>("details")];
+    const klappe = (d: HTMLDetailsElement, auf: boolean) =>
+      act(async () => {
+        d.open = auf;
+        d.dispatchEvent(new Event("toggle"));
+      });
+    await zeige();
+    expect(ordner().map((d) => d.open)).toEqual([false, false]);
+    await klappe(ordner()[1], true);
+    act(() => root.unmount());
+    await zeige();
+    expect(ordner().map((d) => d.open)).toEqual([false, true]);
+    await act(async () => tippe(ziel.querySelector<HTMLInputElement>(".wb-pdf-suche")!, "datei 2"));
+    expect(ordner().every((d) => d.open)).toBe(true);
+  });
+
+  it("shows the list last read at once and refreshes it in the background (3051)", async () => {
+    const vaults = async (): Promise<DateiVault[]> => [{ id: "V1", name: "V", pfad: "/v" }];
+    const baum = vi.fn(async () => ({ dateien: BEISPIELE.map((e) => e.datei) }));
+    const zeige = async () => {
+      root = createRoot(ziel);
+      await act(async () => root.render(<PdfSuche brett={null} gleich={false} onWaehle={() => {}} vaults={vaults} baum={baum} />));
+    };
+    await zeige();
+    act(() => root.unmount());
+    let fertig!: (b: { dateien: Datei[] }) => void;
+    baum.mockImplementationOnce(() => new Promise((r) => (fertig = r)));
+    await zeige();
+    expect(ziel.textContent).toContain("Elektrostatik.pdf");
+    await act(async () => fertig({ dateien: [eintrag("V1", "Neu/Frisch.pdf", null).datei] }));
+    expect(ziel.textContent).toContain("Frisch.pdf");
+    expect(ziel.textContent).not.toContain("Elektrostatik.pdf");
+  });
+
   it("clears DateiBaum search on Escape and stops propagation only while non-empty", async () => {
     const elternEsc = vi.fn();
     root = createRoot(ziel);

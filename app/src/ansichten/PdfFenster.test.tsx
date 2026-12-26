@@ -29,7 +29,10 @@ const dokument = vi.hoisted(() => ({
   seiten: 24,
 }));
 const pdfCacheUngueltig = vi.hoisted(() => vi.fn());
-vi.mock("./pdf-laden", () => ({ ladePdf: vi.fn(async () => dokument), pdfCacheUngueltig }));
+// Without a cached document (the default) the viewer reads the file itself through `ladePdf`.
+const pdfSofort = vi.hoisted(() => vi.fn((): unknown => null));
+const oeffnePdfGecacht = vi.hoisted(() => vi.fn(async (): Promise<unknown> => Promise.reject(new Error("kein Cache"))));
+vi.mock("./pdf-laden", () => ({ ladePdf: vi.fn(async () => dokument), pdfCacheUngueltig, pdfSofort, oeffnePdfGecacht }));
 const protokolliere = vi.hoisted(() => vi.fn(async (_e: Record<string, unknown>) => {}));
 vi.mock("../brett/api", () => ({ protokolliere }));
 // Read by its quelle (no `lesen`): the bytes and the notes come from the core.
@@ -814,6 +817,123 @@ describe("PdfFenster annotations", () => {
     expect(protokolliere).not.toHaveBeenCalled();
   });
 
+  it("rests the pen before reading the newer file in a conflict merge and restores it on failure", async () => {
+    const folge: string[] = [];
+    const lesen = vi.fn(async () => new ArrayBuffer(1));
+    const schreiben = vi
+      .fn(async (_d: string, _daten: Uint8Array, _stand: string) => {})
+      .mockRejectedValueOnce("a.pdf hat sich inzwischen geändert, es wurde nichts gespeichert.")
+      .mockRejectedValueOnce("Datei gesperrt");
+    const fehler = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root.render(<PdfFenster datei="a.pdf" seite={1} lesen={lesen} schreiben={schreiben} onFehler={fehler} />));
+    await act(async () => wurzel.querySelector<HTMLElement>("[aria-label='Stift']")!.click());
+    dokument.werkzeug.mockImplementation((w: string) => {
+      folge.push(`werkzeug:${w}`);
+    });
+    lesen.mockImplementationOnce(async () => {
+      folge.push("lesen:frisch");
+      return new Uint8Array([9]).buffer;
+    });
+    dokument.legeAuf.mockResolvedValueOnce(new Uint8Array([9, 1]));
+    dokument.speichere.mockResolvedValueOnce({
+      daten: new Uint8Array([1]),
+      gezeichnet: [{ seite: 1, werkzeug: "stift" }],
+      gescheitert: vi.fn(),
+    });
+    await act(async () => allesSpeichern());
+    dokument.werkzeug.mockReset();
+
+    expect(folge).toEqual(["werkzeug:aus", "lesen:frisch", "werkzeug:stift"]);
+    expect(fehler).toHaveBeenCalledWith("Datei gesperrt");
+  });
+
+  it("blocks tool switches and text-selection highlights while a conflict merge is paused", async () => {
+    const { auswahlAktionenFuer } = await import("../feedback/auswahl-aktionen");
+    const markiereAuswahl = vi.fn(async () => {});
+    (dokument as unknown as { markiereAuswahl?: (f: string) => Promise<void> }).markiereAuswahl = markiereAuswahl;
+    const lesen = vi.fn(async () => new ArrayBuffer(1));
+    const schreiben = vi
+      .fn(async (_d: string, _daten: Uint8Array, _stand: string) => {})
+      .mockRejectedValueOnce("a.pdf hat sich inzwischen geändert, es wurde nichts gespeichert.")
+      .mockRejectedValueOnce("Datei gesperrt");
+    const fehler = vi.fn();
+    let legeAufFertig!: (daten: Uint8Array<ArrayBuffer>) => void;
+    dokument.legeAuf.mockImplementationOnce(
+      () =>
+        new Promise<Uint8Array<ArrayBuffer>>((resolve) => {
+          legeAufFertig = resolve;
+        }),
+    );
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root.render(<PdfFenster datei="a.pdf" seite={1} lesen={lesen} schreiben={schreiben} onFehler={fehler} />));
+    const stiftKnopf = wurzel.querySelector<HTMLElement>("[aria-label='Stift']")!;
+    const markerKnopf = wurzel.querySelector<HTMLElement>("[aria-label='Textmarker']")!;
+    await act(async () => stiftKnopf.click());
+    dokument.werkzeug.mockClear();
+
+    dokument.speichere.mockResolvedValueOnce({
+      daten: new Uint8Array([1]),
+      gezeichnet: [{ seite: 1, werkzeug: "stift" }],
+      gescheitert: vi.fn(),
+    });
+    const speicherLauf = allesSpeichern();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(dokument.werkzeug).toHaveBeenCalledWith("aus");
+    dokument.werkzeug.mockClear();
+
+    // Toggling tools or highlighting text while paused must not touch the old document.
+    const aktionen = auswahlAktionenFuer(blatt(1)!);
+    await act(async () => aktionen?.markiere?.("#FFFF98"));
+    await act(async () => markerKnopf.click());
+    expect(markiereAuswahl).not.toHaveBeenCalled();
+    expect(dokument.werkzeug).not.toHaveBeenCalled();
+
+    // When the merge fails, the latest tool choice is restored on the old document.
+    await act(async () => {
+      legeAufFertig(new Uint8Array([9, 1]));
+      await speicherLauf;
+    });
+    expect(dokument.werkzeug).toHaveBeenCalledWith("marker");
+    expect(fehler).toHaveBeenCalledWith("Datei gesperrt");
+  });
+
+  it("reloads the merged PDF even when protokolliere fails after a conflict write", async () => {
+    const lesen = vi.fn(async () => new ArrayBuffer(1));
+    const schreiben = vi
+      .fn(async (_d: string, _daten: Uint8Array, _stand: string) => {})
+      .mockRejectedValueOnce("a.pdf hat sich inzwischen geändert, es wurde nichts gespeichert.");
+    const fehler = vi.fn();
+    protokolliere.mockRejectedValueOnce("protokoll kaputt");
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root.render(<PdfFenster datei="a.pdf" seite={1} lesen={lesen} schreiben={schreiben} onFehler={fehler} />));
+    const stiftKnopf = wurzel.querySelector<HTMLElement>("[aria-label='Stift']")!;
+    await act(async () => stiftKnopf.click());
+    dokument.werkzeug.mockClear();
+    lesen.mockResolvedValueOnce(new Uint8Array([9]).buffer);
+    dokument.legeAuf.mockResolvedValueOnce(new Uint8Array([9, 1]));
+    dokument.speichere.mockResolvedValueOnce({
+      daten: new Uint8Array([1]),
+      gezeichnet: [{ seite: 1, werkzeug: "stift" }],
+      gescheitert: vi.fn(),
+    });
+    await act(async () => allesSpeichern());
+
+    expect(fehler).toHaveBeenCalledWith("protokoll kaputt");
+    // Read once on open, once for merge, once on reload.
+    expect(lesen).toHaveBeenCalledTimes(3);
+    expect(dokument.werkzeug).toHaveBeenLastCalledWith("stift");
+  });
+
   it("names a PDF without fixed ID as quelle and logs nothing when nothing changed", async () => {
     wurzel = document.createElement("div");
     document.body.append(wurzel);
@@ -1163,6 +1283,133 @@ describe("PdfFenster annotations", () => {
       seite: 5,
       zoom: 125,
       scrollTop: 800,
+    });
+  });
+
+  describe("coming back (3051)", () => {
+    const zeige = async (sprung?: { seite: number; nr: number }, schreiben?: () => Promise<void>) => {
+      wurzel = document.createElement("div");
+      document.body.append(wurzel);
+      root = createRoot(wurzel);
+      await act(async () =>
+        root.render(
+          <PdfFenster
+            datei="lang.pdf"
+            seite={sprung?.seite ?? 1}
+            sprung={sprung}
+            merkeOrt={sprung ? "leiste:lang.pdf" : "datei:lang"}
+            lesen={async () => new ArrayBuffer(1)}
+            schreiben={schreiben}
+            meta={async () => ({ mtimeMs: 1, groesse: 1 })}
+            cacheSchluessel="datei:lang"
+            onFehler={() => {}}
+          />,
+        ),
+      );
+    };
+    const zu = () => {
+      act(() => root.unmount());
+      wurzel.remove();
+    };
+    const seite = () => wurzel.querySelector<HTMLInputElement>("input[aria-label='Seite']")!.value;
+    const klick = (name: string) => act(async () => wurzel.querySelector<HTMLElement>(`[aria-label='${name}']`)!.click());
+
+    it("comes back at page and zoom, and draws that page before the observer answers", async () => {
+      await zeige();
+      await klick("Nächste Seite");
+      await klick("Nächste Seite");
+      await klick("Größer");
+      zu();
+      dokument.zeichne.mockClear();
+      await zeige();
+      expect(seite()).toBe("3");
+      expect(wurzel.querySelector(".pdf-zoom-wert")!.textContent).toBe("125 %");
+      expect(dokument.zeichne.mock.calls[0]?.[0]).toBe(3);
+    });
+
+    it("does not repeat a jump already made, but makes a new one", async () => {
+      await zeige({ seite: 5, nr: 7 });
+      expect(seite()).toBe("5");
+      await klick("Nächste Seite");
+      zu();
+      await zeige({ seite: 5, nr: 7 });
+      expect(seite()).toBe("6");
+      zu();
+      await zeige({ seite: 9, nr: 8 });
+      expect(seite()).toBe("9");
+    });
+
+    it("keeps the old version on screen until the changed file is read, then opens the new one", async () => {
+      let fertig!: (r: unknown) => void;
+      const neu = { ...dokument, seiten: 30, schliesse: vi.fn() };
+      const treffer = (d: object, frisch: boolean) => ({ dokument: d, stand: "s", cacheHit: true, frisch: Promise.resolve(frisch) });
+      pdfSofort.mockReturnValueOnce(treffer(dokument, false)).mockReturnValueOnce(treffer(neu, true));
+      oeffnePdfGecacht.mockImplementationOnce(() => new Promise((r) => (fertig = r)));
+      await zeige();
+      expect(wurzel.querySelectorAll(".pdf-blatt")).toHaveLength(24);
+      await act(async () => fertig({ dokument: neu, stand: "s2", cacheHit: false }));
+      expect(wurzel.querySelectorAll(".pdf-blatt")).toHaveLength(30);
+    });
+
+    it("saves a stroke drawn while the new version is read before it swaps, and takes no new one meanwhile", async () => {
+      const folge: string[] = [];
+      let gelesen!: (r: unknown) => void;
+      let geschrieben!: () => void;
+      const treffer = (frisch: boolean) => ({ dokument, stand: "s", cacheHit: true, frisch: Promise.resolve(frisch) });
+      pdfSofort.mockReturnValueOnce(treffer(false)).mockImplementationOnce(() => (folge.push("neu offen"), treffer(true)));
+      oeffnePdfGecacht.mockImplementationOnce(() => new Promise((r) => (gelesen = r)));
+      const schreiben = vi.fn(() => {
+        folge.push("gesichert");
+        return new Promise<void>((r) => (geschrieben = r));
+      });
+      await zeige(undefined, schreiben);
+      await klick("Stift");
+      dokument.speichere.mockResolvedValueOnce({ daten: new Uint8Array([1]), gezeichnet: [], gescheitert: () => {} });
+      act(() => aenderungHoerer.forEach((fn) => fn()));
+      await act(async () => gelesen({ dokument: { ...dokument, schliesse: vi.fn() }, stand: "s2", cacheHit: false }));
+      expect(folge).toEqual(["gesichert"]);
+      expect(dokument.werkzeug).toHaveBeenLastCalledWith("aus");
+      await act(async () => geschrieben());
+      expect(folge).toEqual(["gesichert", "neu offen"]);
+      // The pen is his again in the new version.
+      expect(dokument.werkzeug).toHaveBeenLastCalledWith("stift");
+    });
+
+    it("does not save a session place before the document has loaded, keeping the stored scrollTop", async () => {
+      const { arbeitsort } = await import("../arbeitsort/arbeitsort");
+      const { ladePdf } = await import("./pdf-laden");
+      arbeitsort.loesche();
+      arbeitsort.setzeVault("/v");
+      arbeitsort.aktualisiere({
+        ansicht: "dateien",
+        datei: { vault: "v1", kennung: "exp-1", pfad: "lang-unfertig.pdf", seite: 6, zoom: 125, scrollTop: 1234 },
+      });
+      arbeitsort.sofortSpeichern();
+
+      vi.mocked(ladePdf).mockImplementationOnce(() => new Promise(() => {}));
+      const zeigeMitArbeitsort = async () => {
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () =>
+          root.render(
+            <PdfFenster
+              datei="lang-unfertig.pdf"
+              kennung="exp-1"
+              seite={1}
+              merkeOrt="datei:lang-unfertig"
+              arbeitsortMerken
+              lesen={async () => new ArrayBuffer(1)}
+              onFehler={() => {}}
+            />,
+          ),
+        );
+      };
+      await zeigeMitArbeitsort();
+      zu();
+      await zeigeMitArbeitsort();
+      expect(seite()).toBe("6");
+      expect(wurzel.querySelector<HTMLElement>(".pdf-flaeche")!.scrollTop).toBe(1234);
     });
   });
 

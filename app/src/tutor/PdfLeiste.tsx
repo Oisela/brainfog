@@ -232,6 +232,7 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
             onFehler={setFehler}
             onAusschnitt={brett ? lege : undefined}
             onStelle={stelleAn}
+            merkeOrt={`leiste:${pdf.datei}`}
             kopf={zeigePdf && knoepfe}
           />
         </div>
