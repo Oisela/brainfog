@@ -104,6 +104,42 @@ describe("voice feedback", () => {
     expect(t.sf.zustand().meldung?.art).toBe("ok");
   });
 
+  it("does not stack overlapping schnitt() calls when transcription takes longer than a minute", async () => {
+    const t = aufbau();
+    let loeseErsten!: (text: string) => void;
+    let aufrufe = 0;
+    (t.api.schnitt as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      aufrufe += 1;
+      if (aufrufe === 1) {
+        return new Promise<string>((resolve) => {
+          loeseErsten = resolve;
+        });
+      }
+      return Promise.resolve(`schnitt ${aufrufe}`);
+    });
+
+    await t.sf.starte();
+    // Minute 1 triggers the first (slow) cut.
+    await t.vergeht(SCHNITT_MS);
+    expect(t.api.schnitt).toHaveBeenCalledTimes(1);
+
+    // Minutes 2 and 3 arrive while cut 1 is still running: must not pile up.
+    await t.vergeht(SCHNITT_MS * 2);
+    expect(t.api.schnitt).toHaveBeenCalledTimes(1);
+
+    // Cut 1 finishes; minute 4 can cut again and keeps timestamp 0 for cut 1.
+    loeseErsten("erster teil");
+    await Promise.resolve();
+    await Promise.resolve();
+    await t.vergeht(SCHNITT_MS);
+    expect(t.api.schnitt).toHaveBeenCalledTimes(2);
+
+    await t.sf.stoppe();
+    expect(t.gesendet).toHaveLength(1);
+    expect(t.gesendet[0].aufnahme.transkript[0]).toEqual({ sek: 0, text: "erster teil" });
+    expect(t.gesendet[0].aufnahme.transkript[1]).toEqual({ sek: 60, text: "schnitt 2" });
+  });
+
   it("stops by itself after 30 minutes and saves", async () => {
     const t = aufbau(Array.from({ length: 40 }, (_, i) => `teil ${i}`));
     await t.sf.starte();

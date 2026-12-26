@@ -280,6 +280,11 @@ fn fuelle<T: SizedSample + FromSample<f32>>(daten: &mut [T], kanaele: usize, q: 
     }
 }
 
+fn log_lautsprecher_fehler(e: cpal::Error) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "Lautsprecher: {e}");
+}
+
 fn baue<T>(
     geraet: &cpal::Device,
     konfig: cpal::StreamConfig,
@@ -292,7 +297,8 @@ where
     geraet.build_output_stream(
         konfig,
         move |daten: &mut [T], _: &cpal::OutputCallbackInfo| fuelle(daten, kanaele, &q),
-        |e| eprintln!("Lautsprecher: {e}"),
+        // Never use `eprintln!` inside a cpal callback: a write failure would panic and abort.
+        log_lautsprecher_fehler,
         None,
     )
 }
@@ -328,7 +334,19 @@ fn oeffne_geraet(q: &Warteschlange) -> Result<(cpal::Stream, u32), String> {
 pub struct Wiedergabe {
     q: Warteschlange,
     rate: u32,
-    _stopp: mpsc::Sender<()>,
+    stopp: Option<mpsc::Sender<()>>,
+    faden: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for Wiedergabe {
+    fn drop(&mut self) {
+        if let Some(stopp) = self.stopp.take() {
+            let _ = stopp.send(());
+        }
+        if let Some(faden) = self.faden.take() {
+            let _ = faden.join();
+        }
+    }
 }
 
 impl Wiedergabe {
@@ -336,26 +354,41 @@ impl Wiedergabe {
         let q: Warteschlange = Arc::new(Mutex::new(Puffer::neu(48_000)));
         let (bereit, offen) = mpsc::channel();
         let (stopp, warte) = mpsc::channel::<()>();
-        // A cpal stream must stay on the thread that built it (see `mikrofon`); the thread ends
-        // when the sender is dropped.
-        thread::spawn({
-            let q = Arc::clone(&q);
-            move || match oeffne_geraet(&q) {
-                Ok((strom, rate)) => {
-                    let _ = bereit.send(Ok(rate));
-                    let _ = warte.recv();
-                    drop(strom);
+        // A cpal stream must stay on the thread that built it (see `mikrofon`); dropping `Wiedergabe`
+        // signals and joins the thread so the device handle finishes closing deterministically.
+        let faden = thread::Builder::new()
+            .name("lautsprecher-cpal".into())
+            .stack_size(crate::TOKIO_STACK_BYTES)
+            .spawn({
+                let q = Arc::clone(&q);
+                move || match oeffne_geraet(&q) {
+                    Ok((strom, rate)) => {
+                        let _ = bereit.send(Ok(rate));
+                        let _ = warte.recv();
+                        drop(strom);
+                    }
+                    Err(e) => {
+                        let _ = bereit.send(Err(e));
+                    }
                 }
-                Err(e) => {
-                    let _ = bereit.send(Err(e));
-                }
+            })
+            .map_err(|_| KEIN_LAUTSPRECHER.to_string())?;
+        let rate = match offen.recv() {
+            Ok(Ok(rate)) => rate,
+            Ok(Err(e)) => {
+                let _ = faden.join();
+                return Err(e);
             }
-        });
-        let rate = offen.recv().map_err(|_| KEIN_LAUTSPRECHER.to_string())??;
+            Err(_) => {
+                let _ = faden.join();
+                return Err(KEIN_LAUTSPRECHER.to_string());
+            }
+        };
         Ok(Wiedergabe {
             q,
             rate,
-            _stopp: stopp,
+            stopp: Some(stopp),
+            faden: Some(faden),
         })
     }
 
@@ -487,6 +520,29 @@ impl crate::live::Ausgabe for TestAusgabe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_wiedergabe_waits_for_worker_thread_to_finish() {
+        let fertig = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fertig_faden = Arc::clone(&fertig);
+        let (stopp, warte) = mpsc::channel::<()>();
+        let faden = thread::spawn(move || {
+            let _ = warte.recv();
+            thread::sleep(std::time::Duration::from_millis(60));
+            fertig_faden.store(true, Ordering::SeqCst);
+        });
+        let wiedergabe = Wiedergabe {
+            q: Arc::new(Mutex::new(Puffer::neu(48_000))),
+            rate: 48_000,
+            stopp: Some(stopp),
+            faden: Some(faden),
+        };
+        drop(wiedergabe);
+        assert!(
+            fertig.load(Ordering::SeqCst),
+            "Drop must join the output thread before returning so WASAPI handles do not overlap"
+        );
+    }
 
     #[test]
     fn pcm16_becomes_samples() {

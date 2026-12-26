@@ -71,6 +71,9 @@ pub fn spitze_lesen() -> f32 {
 /// Mixes one callback's samples to mono onto `puffer`. A full buffer takes nothing more: speech
 /// beyond the limit is lost rather than memory running out.
 pub fn sammle(puffer: &Mutex<Vec<f32>>, proben: &[f32], kanaele: usize, rate: u32) {
+    if rate == 0 || proben.is_empty() {
+        return;
+    }
     let platz = MAX_SEKUNDEN as usize * rate as usize;
     let mono = lern_sprache::audio::mono(proben, kanaele);
     SPITZE.fetch_max(
@@ -80,6 +83,11 @@ pub fn sammle(puffer: &Mutex<Vec<f32>>, proben: &[f32], kanaele: usize, rate: u3
     let mut puffer = puffer.lock().unwrap_or_else(|e| e.into_inner());
     let frei = platz.saturating_sub(puffer.len());
     puffer.extend_from_slice(&mono[..mono.len().min(frei)]);
+}
+
+fn log_mikro_fehler(e: cpal::Error) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "Mikrofon: {e}");
 }
 
 fn baue<T>(
@@ -100,7 +108,8 @@ where
             sammle(&puffer, &proben, kanaele, rate);
         },
         // A hiccup or a lost device ends in less audio, which `sprache_stopp` handles.
-        |e| eprintln!("Mikrofon: {e}"),
+        // Never use `eprintln!` inside a cpal callback: a write failure would panic and abort.
+        log_mikro_fehler,
         None,
     )
 }
@@ -153,10 +162,27 @@ fn oeffne(puffer: Arc<Mutex<Vec<f32>>>) -> Result<(cpal::Stream, u32), String> {
 pub struct SystemMikrofon;
 
 struct SystemAufnahme {
-    stopp: mpsc::Sender<()>,
-    faden: thread::JoinHandle<()>,
+    stopp: Option<mpsc::Sender<()>>,
+    faden: Option<thread::JoinHandle<()>>,
     puffer: Arc<Mutex<Vec<f32>>>,
     rate: u32,
+}
+
+impl SystemAufnahme {
+    fn stoppe(&mut self) {
+        if let Some(stopp) = self.stopp.take() {
+            let _ = stopp.send(());
+        }
+        if let Some(faden) = self.faden.take() {
+            let _ = faden.join();
+        }
+    }
+}
+
+impl Drop for SystemAufnahme {
+    fn drop(&mut self) {
+        self.stoppe();
+    }
 }
 
 impl Mikrofon for SystemMikrofon {
@@ -166,9 +192,8 @@ impl Mikrofon for SystemMikrofon {
 }
 
 impl Aufnahme for SystemAufnahme {
-    fn beende(self: Box<Self>) -> Aufgenommen {
-        let _ = self.stopp.send(());
-        let _ = self.faden.join();
+    fn beende(mut self: Box<Self>) -> Aufgenommen {
+        self.stoppe();
         let mono = std::mem::take(&mut *self.puffer.lock().unwrap_or_else(|e| e.into_inner()));
         Aufgenommen {
             mono,
@@ -195,23 +220,37 @@ fn starte_cpal_mit(
     let (stopp, warte) = mpsc::channel::<()>();
     // A cpal stream must stay on the thread that built it, a Tauri command moves between
     // threads. Dropping the sender (a cancelled recording) ends this thread just like a stop.
-    let faden = thread::spawn({
-        let puffer = Arc::clone(&puffer);
-        move || match oeffner(puffer) {
-            Ok((strom, rate)) => {
-                let _ = bereit.send(Ok(rate));
-                let _ = warte.recv();
-                drop(strom);
+    let faden = thread::Builder::new()
+        .name("mikrofon-cpal".into())
+        .stack_size(crate::TOKIO_STACK_BYTES)
+        .spawn({
+            let puffer = Arc::clone(&puffer);
+            move || match oeffner(puffer) {
+                Ok((strom, rate)) => {
+                    let _ = bereit.send(Ok(rate));
+                    let _ = warte.recv();
+                    drop(strom);
+                }
+                Err(e) => {
+                    let _ = bereit.send(Err(e));
+                }
             }
-            Err(e) => {
-                let _ = bereit.send(Err(e));
-            }
+        })
+        .map_err(|_| fehler_text.to_string())?;
+    let rate = match offen.recv() {
+        Ok(Ok(rate)) => rate,
+        Ok(Err(e)) => {
+            let _ = faden.join();
+            return Err(e);
         }
-    });
-    let rate = offen.recv().map_err(|_| fehler_text.to_string())??;
+        Err(_) => {
+            let _ = faden.join();
+            return Err(fehler_text.to_string());
+        }
+    };
     Ok(Box::new(SystemAufnahme {
-        stopp,
-        faden,
+        stopp: Some(stopp),
+        faden: Some(faden),
         puffer,
         rate,
     }))
@@ -639,6 +678,37 @@ mod tests {
         let s = pc_ton_satz(ErrorKind::Other, "seltsam");
         assert_eq!(s, "PC-Ton ließ sich nicht öffnen: seltsam");
         assert!(!s.to_lowercase().contains("mikrofon"), "{s}");
+    }
+
+    #[test]
+    fn sammle_ignores_zero_rate_and_empty_samples_without_panicking() {
+        let puffer = Mutex::new(Vec::new());
+        sammle(&puffer, &[], 1, 16_000);
+        sammle(&puffer, &[0.5, -0.5], 2, 0);
+        assert!(puffer.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn dropping_system_aufnahme_waits_for_worker_thread_to_finish() {
+        let fertig = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fertig_faden = Arc::clone(&fertig);
+        let (stopp, warte) = mpsc::channel::<()>();
+        let faden = thread::spawn(move || {
+            let _ = warte.recv();
+            thread::sleep(std::time::Duration::from_millis(60));
+            fertig_faden.store(true, Ordering::SeqCst);
+        });
+        let aufnahme = SystemAufnahme {
+            stopp: Some(stopp),
+            faden: Some(faden),
+            puffer: Arc::new(Mutex::new(Vec::new())),
+            rate: 16_000,
+        };
+        drop(aufnahme);
+        assert!(
+            fertig.load(Ordering::SeqCst),
+            "Drop must join the audio thread before returning so WASAPI handles do not overlap"
+        );
     }
 
     #[test]

@@ -92,6 +92,7 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
   let spur: FeedbackZeitstueck[] = [];
   let offen: Promise<void>[] = [];
   let letzterSchnitt = 0;
+  let schnittLaeuft = false;
   let lauf = 0;
   let rettet = false;
   let schnittUhr: ReturnType<typeof setInterval> | undefined;
@@ -123,21 +124,29 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
   }
 
   function schneide() {
+    // Skip overlapping cuts while transcription is still busy; buffered audio stays for the next cut or stop.
+    if (schnittLaeuft) return;
+    schnittLaeuft = true;
     const dieserLauf = lauf;
     const sek = letzterSchnitt;
     const jetztSek = sekunde();
     letzterSchnitt = jetztSek;
     offen.push(
-      api.schnitt().then(
-        (text) => {
-          if (dieserLauf !== lauf) return;
-          merke(sek, text);
-        },
-        (e) => {
-          if (dieserLauf !== lauf) return;
-          spur.push({ sek: jetztSek, text: `Transkript fehlt ab ${mmss(sek)}: ${String(e)}` });
-        },
-      ),
+      api
+        .schnitt()
+        .then(
+          (text) => {
+            if (dieserLauf !== lauf) return;
+            merke(sek, text);
+          },
+          (e) => {
+            if (dieserLauf !== lauf) return;
+            spur.push({ sek: jetztSek, text: `Transkript fehlt ab ${mmss(sek)}: ${String(e)}` });
+          },
+        )
+        .finally(() => {
+          if (dieserLauf === lauf) schnittLaeuft = false;
+        }),
     );
   }
 
@@ -163,6 +172,7 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
     spur = [];
     offen = [];
     letzterSchnitt = 0;
+    schnittLaeuft = false;
     setze({ phase: "laeuft", seit: jetzt(), marken: 0 });
     abmelden = beobachte((zeile) => spur.push({ sek: sekunde(), text: zeile }));
     schnittUhr = setInterval(schneide, SCHNITT_MS);
