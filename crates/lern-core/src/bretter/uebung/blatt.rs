@@ -76,16 +76,23 @@ pub fn zum_brett(vault: &Vault, brett: &str) -> Result<Option<Loesungsblatt>> {
 /// Size of a task's sheet tile in board units: an A4 page 600 px wide; it grows with its lines.
 const KACHEL: [f64; 2] = [60.0, 85.0];
 
-/// Distinct tasks of the sheet in order of appearance; `[None]` when the sheet has no sections.
+/// Distinct tasks of the sheet in order of appearance (NO9c). Returns `[None]` (one whole-sheet
+/// tile) when the sheet has no sections or starts with an untagged section; otherwise returns only
+/// the distinct `Some(nr)` tasks, because later untagged sections belong to the preceding task
+/// (`uebung::aufgabe_abschnitte`, `Loesungsblatt.tsx`).
 pub(super) fn aufgaben(b: &Loesungsblatt) -> Vec<Option<String>> {
-    let mut out: Vec<Option<String>> = Vec::new();
-    for a in &b.abschnitte {
-        if !out.contains(&a.aufgabe) {
-            out.push(a.aufgabe.clone());
-        }
+    if b.abschnitte
+        .first()
+        .and_then(|a| a.aufgabe.as_deref())
+        .is_none()
+    {
+        return vec![None];
     }
-    if out.is_empty() {
-        out.push(None);
+    let mut out: Vec<Option<String>> = Vec::new();
+    for nr in b.abschnitte.iter().filter_map(|a| a.aufgabe.as_deref()) {
+        if !out.iter().any(|x| x.as_deref() == Some(nr)) {
+            out.push(Some(nr.to_string()));
+        }
     }
     out
 }
@@ -538,7 +545,8 @@ mod tests {
         nur_none.abschnitte = vec![abschnitt(None), abschnitt(None)];
         assert_eq!(aufgaben(&nur_none), vec![None]);
 
-        // None before Some with duplicates.
+        // Leading None before Some: single whole-sheet tile ([None]), never mixed with task tiles
+        // (NO9c: otherwise kachel_legen would lay a whole-sheet tile alongside task tiles).
         let mut none_zuerst = Loesungsblatt::neu("None zuerst", brett, Sprache::De);
         none_zuerst.abschnitte = vec![
             abschnitt(None),
@@ -547,12 +555,10 @@ mod tests {
             abschnitt(Some("2")),
             abschnitt(Some("1")),
         ];
-        assert_eq!(
-            aufgaben(&none_zuerst),
-            vec![None, Some("1".into()), Some("2".into())]
-        );
+        assert_eq!(aufgaben(&none_zuerst), vec![None]);
 
-        // Some before None with duplicates: None must not be dropped.
+        // Leading Some followed by None and duplicates: distinct Some(nr) in order of appearance
+        // (trailing None sections stay attached to the preceding task in aufgabe_abschnitte).
         let mut some_zuerst = Loesungsblatt::neu("Some zuerst", brett, Sprache::De);
         some_zuerst.abschnitte = vec![
             abschnitt(Some("1")),
@@ -563,7 +569,7 @@ mod tests {
         ];
         assert_eq!(
             aufgaben(&some_zuerst),
-            vec![Some("1".into()), None, Some("2".into())]
+            vec![Some("1".into()), Some("2".into())]
         );
     }
 
