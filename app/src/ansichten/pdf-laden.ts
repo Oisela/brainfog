@@ -522,6 +522,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
   let geschlossen = false;
   let geschuetzteSeiten = new Set<number>();
   let aktuellesWerkzeug: PdfWerkzeug = "aus";
+  let werkzeugGen = 0;
   let aktuelleMarkerFarbe: string | null = null;
   // "seite:werkzeug" already reported: each is logged once per opening, not with every save.
   const gemeldet = new Set<string>();
@@ -844,6 +845,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
   return {
     seiten: dokument.numPages,
     werkzeug(w) {
+      werkzeugGen++;
       aktuellesWerkzeug = w;
       if (manager) void manager.updateMode(editorModus(w), null, true);
     },
@@ -853,10 +855,12 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
     },
     async markiereAuswahl(farbe) {
       aktuelleMarkerFarbe = farbe;
-      if (!manager) return;
+      if (geschlossen || !manager) return;
+      const gen = werkzeugGen;
       const vorher = aktuellesWerkzeug;
       if (vorher !== "marker") {
         await manager.updateMode(pdfjs.AnnotationEditorType.HIGHLIGHT, null, true);
+        if (geschlossen || werkzeugGen !== gen) return;
       }
       manager.updateParams(pdfjs.AnnotationEditorParamsType.HIGHLIGHT_COLOR, farbe);
       manager.highlightSelection("floating_button");
@@ -909,6 +913,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
     },
     schliesse() {
       geschlossen = true;
+      werkzeugGen++;
       geschuetzteSeiten.clear();
       abbrechen();
       for (const fn of eigeneHoerer) eintrag.aenderungHoerer.delete(fn);

@@ -28,6 +28,9 @@ const mockState = vi.hoisted(() => {
   let customTextContent: { items: unknown[]; styles: Record<string, { fontFamily: string }> } | null = null;
   let customTextLayer: TextLayerHooks | null = null;
   const textLayerCancelSpy = vi.fn();
+  const updateModeSpy = vi.fn<(mode: number, id: string | null, mustUpdate: boolean) => Promise<void>>(async () => {});
+  const updateParamsSpy = vi.fn();
+  const highlightSelectionSpy = vi.fn();
 
   const getDocument = vi.fn(() => {
     const id = nextId++;
@@ -70,6 +73,9 @@ const mockState = vi.hoisted(() => {
     getDocument,
     created,
     textLayerCancelSpy,
+    updateModeSpy,
+    updateParamsSpy,
+    highlightSelectionSpy,
     getCustomTextLayer: () => customTextLayer,
     setCustomRender(fn: RenderFn | null) {
       customRender = fn;
@@ -87,6 +93,10 @@ const mockState = vi.hoisted(() => {
       customTextContent = null;
       customTextLayer = null;
       textLayerCancelSpy.mockClear();
+      updateModeSpy.mockReset();
+      updateModeSpy.mockImplementation(async () => {});
+      updateParamsSpy.mockClear();
+      highlightSelectionSpy.mockClear();
       getDocument.mockClear();
     },
   };
@@ -95,6 +105,7 @@ const mockState = vi.hoisted(() => {
 vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   GlobalWorkerOptions: {},
   AnnotationEditorType: { NONE: 0, HIGHLIGHT: 9, INK: 15 },
+  AnnotationEditorParamsType: { HIGHLIGHT_COLOR: 32 },
   PixelsPerInch: { PDF_TO_CSS_UNITS: 96 / 72 },
   getDocument: mockState.getDocument,
   TextLayer: class {
@@ -123,6 +134,15 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   AnnotationEditorUIManager: class {
     commitOrRemove() {}
     destroy() {}
+    updateMode(mode: number, id: string | null, mustUpdate: boolean) {
+      return mockState.updateModeSpy(mode, id, mustUpdate);
+    }
+    updateParams(type: number, value: unknown) {
+      mockState.updateParamsSpy(type, value);
+    }
+    highlightSelection(method: string) {
+      mockState.highlightSelectionSpy(method);
+    }
   },
 }));
 vi.mock("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url", () => ({ default: "" }));
@@ -627,6 +647,76 @@ describe("LRU-Seiten-Canvas-Cap & Render-Cancel-Race-Safety (#2638)", () => {
     expect(istAbbruchFehler({ name: "AbortError" })).toBe(true);
     expect(istAbbruchFehler(new Error("boom"))).toBe(false);
     d.schliesse();
+  });
+});
+
+describe("markiereAuswahl bei Pause oder Schließung (3051)", () => {
+  it("aborts highlighting and skips restoring the previous tool when paused during updateMode", async () => {
+    const d = await ladePdf(new ArrayBuffer(8));
+    const blatt = document.createElement("div");
+    blatt.className = "pdf-blatt";
+    const canvas = document.createElement("canvas");
+    blatt.append(canvas);
+    await d.zeichne(1, canvas, 500);
+
+    d.werkzeug!("stift");
+    mockState.updateModeSpy.mockClear();
+
+    let highlightFertig!: () => void;
+    mockState.updateModeSpy.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          highlightFertig = resolve;
+        }),
+    );
+
+    const lauf = d.markiereAuswahl!("#FFFF98");
+    expect(mockState.updateModeSpy).toHaveBeenCalledWith(9, null, true);
+
+    // Pause tool while updateMode(HIGHLIGHT) is still in flight.
+    d.werkzeug!("aus");
+    expect(mockState.updateModeSpy).toHaveBeenLastCalledWith(0, null, true);
+
+    highlightFertig();
+    await lauf;
+
+    expect(mockState.updateParamsSpy).not.toHaveBeenCalled();
+    expect(mockState.highlightSelectionSpy).not.toHaveBeenCalled();
+    expect(mockState.updateModeSpy.mock.calls).toEqual([
+      [9, null, true],
+      [0, null, true],
+    ]);
+    d.schliesse();
+  });
+
+  it("aborts cleanly when closed while updateMode is in flight", async () => {
+    const d = await ladePdf(new ArrayBuffer(8));
+    const blatt = document.createElement("div");
+    blatt.className = "pdf-blatt";
+    const canvas = document.createElement("canvas");
+    blatt.append(canvas);
+    await d.zeichne(1, canvas, 500);
+
+    d.werkzeug!("stift");
+    mockState.updateModeSpy.mockClear();
+
+    let highlightFertig!: () => void;
+    mockState.updateModeSpy.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          highlightFertig = resolve;
+        }),
+    );
+
+    const lauf = d.markiereAuswahl!("#FFFF98");
+    d.schliesse();
+
+    highlightFertig();
+    await expect(lauf).resolves.toBeUndefined();
+
+    expect(mockState.updateParamsSpy).not.toHaveBeenCalled();
+    expect(mockState.highlightSelectionSpy).not.toHaveBeenCalled();
+    expect(mockState.updateModeSpy.mock.calls).toEqual([[9, null, true]]);
   });
 });
 
