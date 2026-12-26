@@ -41,13 +41,13 @@ export function dateiname(el: BrettLiegend): string | undefined {
   return el.art === "bild" ? el.pfad.split("/").at(-1) : undefined;
 }
 
-/** Extra screen-pixel lift for tiles with a `.kachel-datei` label above them (up to 36 px world height + 8 px gap vs. 24 px base lift, #2436). */
+/** Extra screen-pixel lift for tiles with a `.kachel-datei` label above them (up to 36 px world height + 8 px gap vs. 8 px base lift, #2436, 3008). */
 export function ueberDemNamen(el: BrettLiegend, k: number): number {
-  return el.art === "notiz" || el.art === "pdf" || el.art === "loesungsblatt" || dateiname(el) ? Math.max(0, 36 * k - 16) : 0;
+  return el.art === "notiz" || el.art === "pdf" || el.art === "loesungsblatt" || dateiname(el) ? Math.max(0, 36 * k) : 0;
 }
 
 const LEISTE_H = 30;
-const LEISTE_ABSTAND = 24;
+export const LEISTE_ABSTAND = 8;
 const LEISTE_LUFT = 4;
 
 /** Keeps `.kachel-leiste` clear of floating top bars (`.wb-kopf`, `.wb-werkzeuge`, `.uebung-angaben`) and mask fade. */
