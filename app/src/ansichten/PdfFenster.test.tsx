@@ -1374,6 +1374,43 @@ describe("PdfFenster annotations", () => {
       // The pen is his again in the new version.
       expect(dokument.werkzeug).toHaveBeenLastCalledWith("stift");
     });
+
+    it("does not save a session place before the document has loaded, keeping the stored scrollTop", async () => {
+      const { arbeitsort } = await import("../arbeitsort/arbeitsort");
+      const { ladePdf } = await import("./pdf-laden");
+      arbeitsort.loesche();
+      arbeitsort.setzeVault("/v");
+      arbeitsort.aktualisiere({
+        ansicht: "dateien",
+        datei: { vault: "v1", kennung: "exp-1", pfad: "lang-unfertig.pdf", seite: 6, zoom: 125, scrollTop: 1234 },
+      });
+      arbeitsort.sofortSpeichern();
+
+      vi.mocked(ladePdf).mockImplementationOnce(() => new Promise(() => {}));
+      const zeigeMitArbeitsort = async () => {
+        wurzel = document.createElement("div");
+        document.body.append(wurzel);
+        root = createRoot(wurzel);
+        await act(async () =>
+          root.render(
+            <PdfFenster
+              datei="lang-unfertig.pdf"
+              kennung="exp-1"
+              seite={1}
+              merkeOrt="datei:lang-unfertig"
+              arbeitsortMerken
+              lesen={async () => new ArrayBuffer(1)}
+              onFehler={() => {}}
+            />,
+          ),
+        );
+      };
+      await zeigeMitArbeitsort();
+      zu();
+      await zeigeMitArbeitsort();
+      expect(seite()).toBe("6");
+      expect(wurzel.querySelector<HTMLElement>(".pdf-flaeche")!.scrollTop).toBe(1234);
+    });
   });
 
   it("restores page, zoom and scrollTop when arbeitsortMerken is enabled without overwriting scrollTop with 0", async () => {

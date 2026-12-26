@@ -926,7 +926,7 @@ export function PdfFenster({
 
   const merkeRef = useRef(() => {});
   merkeRef.current = () => {
-    if (!merkeOrt || (sprung && gesprungen.current !== `${sprung.nr}:${datei}`)) return;
+    if (!merkeOrt || !dokument || (sprung && gesprungen.current !== `${sprung.nr}:${datei}`)) return;
     orte.set(merkeOrt, { seite: seiteRef.current, zoom, anker: anker.current, formate, sprung: sprung?.nr });
   };
   useEffect(() => () => merkeRef.current(), []);
