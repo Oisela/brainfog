@@ -11,8 +11,10 @@ use lern_core::bretter::uebung::{self, UebungWunsch};
 use lern_core::bretter::vorbereitung::Was;
 use lern_core::gefuehrt::FreiChat;
 use lern_core::Vault;
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::{Emitter, State};
@@ -24,9 +26,124 @@ use crate::tutor_frei::{
 };
 use crate::tutor_lektion::{
     bis_frist, lauf_tutor, nimm_vorbereitung_mit, uebernimm_chat, vorbereiten_worker,
-    vorbereitungs_chat, Lauf, LektionVorbereitet, VORBEREITEN_FRIST,
+    vorbereitungs_chat, Lauf, LektionVorbereitet,
 };
 use crate::{aktueller_vault, AppState};
+
+/// Hard limit per planning LLM call when preparing an exercise (#2990), matching `THEORIE_FRISTEN.stille`.
+const UEBUNG_PLANUNG_FRIST: Duration = Duration::from_secs(120);
+/// Hard total cap for preparing an exercise (#2990), well below `VORBEREITEN_FRIST` (20 min).
+const UEBUNG_GESAMT_FRIST: Duration = Duration::from_secs(10 * 60);
+
+type UebungLaufEintrag = (Arc<TutorState>, tokio::sync::watch::Sender<bool>);
+
+static UEBUNG_LAEUFE: LazyLock<Mutex<HashMap<String, UebungLaufEintrag>>> =
+    LazyLock::new(Default::default);
+
+struct UebungAbbruchGuard {
+    schluessel: String,
+}
+
+impl Drop for UebungAbbruchGuard {
+    fn drop(&mut self) {
+        UEBUNG_LAEUFE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.schluessel);
+    }
+}
+
+fn registriere_uebung(
+    id: Option<&str>,
+    tutor: &Arc<TutorState>,
+) -> (tokio::sync::watch::Receiver<bool>, UebungAbbruchGuard) {
+    let schluessel = id
+        .map(str::to_string)
+        .unwrap_or_else(|| lern_core::Id::new().to_string());
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    UEBUNG_LAEUFE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(schluessel.clone(), (Arc::clone(tutor), tx));
+    (rx, UebungAbbruchGuard { schluessel })
+}
+
+/// Aborts a running exercise preparation (or all running ones when `vorbereitung` is `None`) so it
+/// stops promptly and can be restarted cleanly (#2990).
+#[tauri::command]
+pub async fn tutor_uebung_abbrechen(vorbereitung: Option<String>) -> Result<(), String> {
+    let ziele: Vec<UebungLaufEintrag> = {
+        let map = UEBUNG_LAEUFE.lock().unwrap_or_else(|e| e.into_inner());
+        match vorbereitung.as_deref() {
+            Some(id) => map.get(id).cloned().into_iter().collect(),
+            None => map.values().cloned().collect(),
+        }
+    };
+    for (tutor, tx) in ziele {
+        tx.send_replace(true);
+        tutor.frei_abbrechen();
+    }
+    Ok(())
+}
+
+async fn warte_auf_abbruch(abbruch: &mut tokio::sync::watch::Receiver<bool>) {
+    loop {
+        if *abbruch.borrow_and_update() {
+            return;
+        }
+        if abbruch.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+async fn bis_uebung_abbruch<T>(
+    abbruch: &mut tokio::sync::watch::Receiver<bool>,
+    tutor_abbruch: Option<&mut tokio::sync::watch::Receiver<()>>,
+    intern_abbruch: &AtomicBool,
+    fut: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    if *abbruch.borrow_and_update() {
+        return Err(crate::tutor_frei::ABGEBROCHEN.into());
+    }
+    let Some(tutor_rx) = tutor_abbruch else {
+        return tokio::select! {
+            r = fut => r,
+            () = warte_auf_abbruch(abbruch) => Err(crate::tutor_frei::ABGEBROCHEN.into()),
+        };
+    };
+    let mut fut = std::pin::pin!(fut);
+    loop {
+        tokio::select! {
+            r = &mut fut => return r,
+            () = warte_auf_abbruch(abbruch) => return Err(crate::tutor_frei::ABGEBROCHEN.into()),
+            res = tutor_rx.changed() => {
+                if res.is_err() {
+                    return fut.await;
+                }
+                if !intern_abbruch.swap(false, Ordering::SeqCst) {
+                    return Err(crate::tutor_frei::ABGEBROCHEN.into());
+                }
+            }
+        }
+    }
+}
+
+fn planung_timeout_text(frist: Duration) -> String {
+    let sek = frist.as_secs().max(1);
+    if sek >= 60 && sek.is_multiple_of(60) {
+        let min = sek / 60;
+        let einheit = if min == 1 { "Minute" } else { "Minuten" };
+        format!(
+            "Die Übungsplanung ist nach {min} {einheit} nicht fertig geworden; ich habe abgebrochen. Bitte erneut vorbereiten."
+        )
+    } else {
+        let einheit = if sek == 1 { "Sekunde" } else { "Sekunden" };
+        format!(
+            "Die Übungsplanung ist nach {sek} {einheit} nicht fertig geworden; ich habe abgebrochen. Bitte erneut vorbereiten."
+        )
+    }
+}
 
 /// Writes one immediately flushed/synced diagnostic step into `.lern/app.log` so even a hard
 /// native crash leaves the exact last reached preparation stage (#2627).
@@ -74,6 +191,9 @@ pub async fn tutor_uebung_vorbereiten(
     );
     // VH2: a chat of its own, so it runs beside other preparations.
     let tutor = lauf_tutor(vorbereitung.as_deref());
+    // Subscribe before PDF work or Decision-Router so cancels arriving before `antreten()` are not lost.
+    let mut tutor_abbruch = tutor.frei_abbruch.subscribe();
+    let (mut abbruch_rx, _abbruch_guard) = registriere_uebung(vorbereitung.as_deref(), &tutor);
     // VH1: logged like a lesson's, so the list and the way back come from the core.
     let lauf = match Lauf::beginnt(&vault, vorbereitung, Was::Uebung, &wunsch) {
         Ok(l) => l,
@@ -83,7 +203,16 @@ pub async fn tutor_uebung_vorbereiten(
         }
     };
     let r = Box::pin(uebung_vorbereiten(
-        app, state, tutor, &vault, wunsch, kontext, kanal, &lauf,
+        app,
+        state,
+        tutor,
+        &vault,
+        wunsch,
+        kontext,
+        kanal,
+        &lauf,
+        &mut abbruch_rx,
+        &mut tutor_abbruch,
     ))
     .await;
     lauf.ende(&vault, &r);
@@ -212,20 +341,23 @@ fn fehlende_theorie_punkte(vault: &Vault, plan_id: &str, aufgaben: usize) -> Vec
     (0..aufgaben).filter(|p| !gebaut.contains(p)).collect()
 }
 
-/// Limits of the step „Theorie vorbereiten“ (#2708). The connections only end a silent stream, and
-/// one round may take some thirty model calls, so without these the step ran into
-/// `VORBEREITEN_FRIST` (20 minutes) before he heard of it.
+/// Limits of the steps „Aufgaben planen“ (#2990) and „Theorie vorbereiten“ (#2708). The
+/// connections only end a silent stream, and one round may take some thirty model calls, so
+/// without these the preparation ran into `UEBUNG_GESAMT_FRIST` / `VORBEREITEN_FRIST`.
 #[derive(Clone, Copy)]
 struct TheorieFristen {
     /// No new tile or script in the log for this long: the tutor hangs.
     stille: Duration,
     /// The whole step, however well it goes on.
     gesamt: Duration,
+    /// One planning call before any theory tile arrives (#2990).
+    planung: Duration,
 }
 
 const THEORIE_FRISTEN: TheorieFristen = TheorieFristen {
     stille: Duration::from_secs(120),
     gesamt: Duration::from_secs(8 * 60),
+    planung: UEBUNG_PLANUNG_FRIST,
 };
 
 /// What the log shows of the theory of `plan_id`: tiles handed to the probe and finished sections.
@@ -242,17 +374,19 @@ fn theorie_zeilen(vault: &Vault, plan_id: &str) -> usize {
     })
 }
 
-/// `runde`, or why it was given up: nothing new in the log for `stille`, or `gesamt` since
-/// `beginn`. Without `beginn` the clock starts with the first theory line in the log.
+/// `runde`, or why it was given up: no answer within `fristen.planung` before the first theory
+/// line (`Err((false, ..))`), or nothing new for `stille` / `gesamt` since `beginn` (`Err((true, ..))`).
 async fn bis_theorie_haengt<T>(
     vault: &Vault,
     plan_id: &str,
     fristen: TheorieFristen,
     mut beginn: Option<Instant>,
     runde: impl Future<Output = T>,
-) -> Result<T, String> {
+) -> Result<T, (bool, String)> {
     let mut runde = std::pin::pin!(runde);
-    let takt = Duration::from_secs(1).min(fristen.stille);
+    let takt = Duration::from_secs(1)
+        .min(fristen.stille)
+        .min(fristen.planung);
     let mut zeilen = theorie_zeilen(vault, plan_id);
     let mut zuletzt = Instant::now();
     loop {
@@ -266,17 +400,28 @@ async fn bis_theorie_haengt<T>(
             zuletzt = Instant::now();
             beginn.get_or_insert(zuletzt);
         }
-        let Some(beginn) = beginn else { continue };
+        let Some(beginn) = beginn else {
+            if zuletzt.elapsed() >= fristen.planung {
+                return Err((false, planung_timeout_text(fristen.planung)));
+            }
+            continue;
+        };
         if beginn.elapsed() >= fristen.gesamt {
-            return Err(format!(
-                "nach {} Minuten noch nicht fertig, ich habe abgebrochen",
-                fristen.gesamt.as_secs() / 60
+            return Err((
+                true,
+                format!(
+                    "nach {} Minuten noch nicht fertig, ich habe abgebrochen",
+                    fristen.gesamt.as_secs() / 60
+                ),
             ));
         }
         if zuletzt.elapsed() >= fristen.stille {
-            return Err(format!(
-                "seit {} Sekunden kam nichts Neues, ich habe abgebrochen",
-                fristen.stille.as_secs()
+            return Err((
+                true,
+                format!(
+                    "seit {} Sekunden kam nichts Neues, ich habe abgebrochen",
+                    fristen.stille.as_secs()
+                ),
             ));
         }
     }
@@ -295,31 +440,48 @@ async fn plan_und_theorie<F: Future<Output = Result<FreiErgebnis, String>>>(
     abbrechen: impl Fn(),
     frage: impl Fn(String, bool) -> F,
 ) -> Result<(FreiErgebnis, LektionPlan), String> {
-    let planung = Box::pin(vorbereitungsrunde(vault, wunsch, auftrag, |a| {
-        frage(a, true)
-    }));
-    let Some(plan_id) = plan_id else {
-        return planung.await;
-    };
-    // A model that builds tiles before the plan shows him „Theorie vorbereiten“ already now.
-    let planen = TheorieFristen {
-        stille: fristen.gesamt,
-        ..fristen
-    };
-    let (mut antwort, plan) = match bis_theorie_haengt(vault, plan_id, planen, None, planung).await
-    {
-        Ok(r) => r?,
-        Err(grund) => {
-            abbrechen();
-            uebung_schritt_log(
-                vault,
-                "theorie_abbruch",
-                &format!("Phase „Theorie vorbereiten“ vor dem Plan: {grund}"),
-            );
-            return Err(format!(
+    let frage_planung = |a: String| async {
+        let fut = frage(a, true);
+        let Some(plan_id) = plan_id else {
+            return match tokio::time::timeout(fristen.planung, fut).await {
+                Ok(r) => r,
+                Err(_) => {
+                    abbrechen();
+                    let grund = planung_timeout_text(fristen.planung);
+                    uebung_schritt_log(vault, "planung_abbruch", &grund);
+                    Err(grund)
+                }
+            };
+        };
+        // A model that builds tiles before the plan shows him „Theorie vorbereiten“ already now.
+        let planen = TheorieFristen {
+            stille: fristen.gesamt,
+            ..fristen
+        };
+        match bis_theorie_haengt(vault, plan_id, planen, None, fut).await {
+            Ok(r) => r,
+            Err((true, grund)) => {
+                abbrechen();
+                uebung_schritt_log(
+                    vault,
+                    "theorie_abbruch",
+                    &format!("Phase „Theorie vorbereiten“ vor dem Plan: {grund}"),
+                );
+                Err(format!(
                     "Theorie-Kacheln fehlgeschlagen: {grund}. Bitte „Theorie erneut bauen“ versuchen oder ohne Theorie starten."
-                ));
+                ))
+            }
+            Err((false, grund)) => {
+                abbrechen();
+                uebung_schritt_log(vault, "planung_abbruch", &grund);
+                Err(grund)
+            }
         }
+    };
+    let (mut antwort, plan) =
+        Box::pin(vorbereitungsrunde(vault, wunsch, auftrag, frage_planung)).await?;
+    let Some(plan_id) = plan_id else {
+        return Ok((antwort, plan));
     };
     Box::pin(theorie_nachbauen(
         vault,
@@ -387,7 +549,7 @@ async fn theorie_nachbauen<F: Future<Output = Result<FreiErgebnis, String>>>(
             }
             Ok(Err(e)) if e == crate::tutor_frei::ABGEBROCHEN => return Err(e),
             Ok(Err(e)) => Some(e),
-            Err(grund) => {
+            Err((_, grund)) => {
                 abbrechen();
                 Some(grund)
             }
@@ -432,21 +594,33 @@ async fn uebung_vorbereiten(
     mut kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
     lauf: &Lauf,
+    abbruch_rx: &mut tokio::sync::watch::Receiver<bool>,
+    tutor_abbruch: &mut tokio::sync::watch::Receiver<()>,
 ) -> Result<LektionVorbereitet, String> {
+    let intern_abbruch = AtomicBool::new(false);
     let _ = kanal.send(TutorStueck {
         aktion: Some("Blatt lesen".into()),
         ..TutorStueck::default()
     });
     let vault_w = vault.clone();
     let wunsch_w = wunsch.clone();
-    let v = match vorbereiten_worker("uebung-vorbereiten", move || {
-        uebung::vorbereiten(&vault_w, &wunsch_w).map_err(|e| e.to_string())
-    })
+    let v = match Box::pin(bis_uebung_abbruch(
+        abbruch_rx,
+        Some(tutor_abbruch),
+        &intern_abbruch,
+        vorbereiten_worker("uebung-vorbereiten", move || {
+            uebung::vorbereiten(&vault_w, &wunsch_w).map_err(|e| e.to_string())
+        }),
+    ))
     .await
     {
         Ok(v) => v,
         Err(e) => {
-            uebung_schritt_log(vault, "vorbereiten_fehler", &e);
+            if e == crate::tutor_frei::ABGEBROCHEN {
+                uebung_schritt_log(vault, "runde_abbruch", &e);
+            } else {
+                uebung_schritt_log(vault, "vorbereiten_fehler", &e);
+            }
             return Err(e);
         }
     };
@@ -521,6 +695,10 @@ async fn uebung_vorbereiten(
         "runde_start",
         &format!("auftrag_bytes={}", v.auftrag.len()),
     );
+    let abbrechen_intern = || {
+        intern_abbruch.store(true, Ordering::SeqCst);
+        tutor.frei_abbrechen();
+    };
     let runde = plan_und_theorie(
         vault,
         &wunsch,
@@ -535,13 +713,19 @@ async fn uebung_vorbereiten(
                 ..TutorStueck::default()
             });
         },
-        || tutor.frei_abbrechen(),
+        abbrechen_intern,
         frage,
     );
-    let ergebnis = bis_frist(VORBEREITEN_FRIST, Box::pin(runde), || {
-        tutor.frei_abbrechen()
-    })
+    let ergebnis = Box::pin(bis_uebung_abbruch(
+        abbruch_rx,
+        Some(tutor_abbruch),
+        &intern_abbruch,
+        bis_frist(UEBUNG_GESAMT_FRIST, Box::pin(runde), abbrechen_intern),
+    ))
     .await;
+    if matches!(&ergebnis, Err(e) if e == crate::tutor_frei::ABGEBROCHEN) {
+        tutor.frei_abbrechen();
+    }
     runde_ende_log(vault, &ergebnis);
     let (antwort, plan) = ergebnis?;
     Ok(LektionVorbereitet {
@@ -1264,6 +1448,7 @@ mod tests {
     const KURZ: TheorieFristen = TheorieFristen {
         stille: Duration::from_millis(80),
         gesamt: Duration::from_secs(20),
+        planung: Duration::from_secs(20),
     };
 
     fn text_ergebnis(text: &str) -> FreiErgebnis {
@@ -1517,6 +1702,7 @@ mod tests {
             Some(&plan_id),
             TheorieFristen {
                 gesamt: Duration::from_millis(80),
+                planung: Duration::from_secs(5),
                 ..KURZ
             },
             || {},
@@ -1745,6 +1931,8 @@ mod tests {
                 dummy(),
                 dummy(),
                 dummy(),
+                dummy(),
+                dummy(),
             )
         });
         assert!(
@@ -1755,5 +1943,290 @@ mod tests {
             g_inner <= max_bytes,
             "uebung_vorbereiten future too large for Windows stack: {g_inner} bytes (limit {max_bytes})"
         );
+    }
+
+    /// #2990: reproduces the UE-10 hang where `theorie_zuerst: true` enters `plan_und_theorie`
+    /// and the planning call hangs without ever writing a theory tile (`wb_probe_bitte`/`wb_abschnitt`).
+    /// Must time out at `fristen.planung`, abort the call, log `planung_abbruch`, and return a clear error.
+    #[tokio::test]
+    async fn planning_timeout_stops_hanging_call_without_tiles_and_logs_abort() {
+        let (_d, _drive, v, wunsch) = blatt_mit_theorie();
+        let plan_id = lern_core::Id::new().to_string();
+        let fristen = TheorieFristen {
+            planung: Duration::from_millis(80),
+            stille: Duration::from_secs(5),
+            gesamt: Duration::from_secs(5),
+        };
+        let gestoppt = std::cell::Cell::new(0usize);
+        let los = Instant::now();
+        let err = plan_und_theorie(
+            &v,
+            &wunsch,
+            "Blatt lesen".into(),
+            Some(&plan_id),
+            fristen,
+            || {},
+            || gestoppt.set(gestoppt.get() + 1),
+            |_, _| std::future::pending(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            los.elapsed() < Duration::from_secs(2),
+            "planning hang lasted {:?}",
+            los.elapsed()
+        );
+        assert_eq!(gestoppt.get(), 1);
+        assert!(
+            err.contains("Übungsplanung")
+                && err.contains("nicht fertig geworden; ich habe abgebrochen"),
+            "{err}"
+        );
+        let log = lern_core::applog::letzte(&v, 5);
+        assert!(
+            log.iter()
+                .any(|z| z.contains("planung_abbruch") && z.contains("Übungsplanung")),
+            "{log:?}"
+        );
+    }
+
+    /// #2990: without `theorie_zuerst` (`plan_id = None`), a hanging planning call must also hit
+    /// the hard per-round timeout without retrying.
+    #[tokio::test]
+    async fn planning_timeout_without_theory_aborts_without_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let wunsch: UebungWunsch = serde_json::from_value(serde_json::json!({
+            "blatt": "blatt", "theorie_zuerst": false, "selbst": true
+        }))
+        .unwrap();
+        let fristen = TheorieFristen {
+            planung: Duration::from_millis(80),
+            stille: Duration::from_secs(5),
+            gesamt: Duration::from_secs(5),
+        };
+        let aufrufe = std::cell::Cell::new(0usize);
+        let gestoppt = std::cell::Cell::new(0usize);
+        let los = Instant::now();
+        let err = plan_und_theorie(
+            &v,
+            &wunsch,
+            "Blatt lesen".into(),
+            None,
+            fristen,
+            || {},
+            || gestoppt.set(gestoppt.get() + 1),
+            |_, _| {
+                aufrufe.set(aufrufe.get() + 1);
+                std::future::pending()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            los.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            los.elapsed()
+        );
+        assert_eq!(aufrufe.get(), 1, "must not retry after timeout");
+        assert_eq!(gestoppt.get(), 1);
+        assert!(
+            err.contains("nicht fertig geworden; ich habe abgebrochen"),
+            "{err}"
+        );
+        let log = lern_core::applog::letzte(&v, 5);
+        assert!(log.iter().any(|z| z.contains("planung_abbruch")), "{log:?}");
+    }
+
+    /// #2990: the planning timeout applies per round so a valid empty-answer retry can finish
+    /// even when the two rounds together exceed a single round's limit.
+    #[tokio::test]
+    async fn planning_round_retry_gets_its_own_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let wunsch: UebungWunsch = serde_json::from_value(serde_json::json!({
+            "blatt": "blatt", "theorie_zuerst": false, "selbst": true
+        }))
+        .unwrap();
+        let fristen = TheorieFristen {
+            planung: Duration::from_millis(180),
+            stille: Duration::from_secs(5),
+            gesamt: Duration::from_secs(5),
+        };
+        let aufrufe = std::cell::Cell::new(0usize);
+        let (_, plan) = plan_und_theorie(
+            &v,
+            &wunsch,
+            "Blatt lesen".into(),
+            None,
+            fristen,
+            || {},
+            || panic!("must not abort"),
+            |_, _| {
+                let n = aufrufe.get();
+                aufrufe.set(n + 1);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(110)).await;
+                    if n == 0 {
+                        Ok(leeres_ergebnis(0.))
+                    } else {
+                        Ok(text_ergebnis(PLAN_ZWEI))
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(aufrufe.get(), 2);
+        assert_eq!(plan.schritte.len(), 2);
+    }
+
+    /// #2990: `tutor_uebung_abbrechen` stops the targeted run immediately, leaves other runs
+    /// alone, cleans up the registry, and allows restarting the same exercise wish.
+    #[tokio::test]
+    async fn cancel_stops_targeted_exercise_and_allows_clean_restart() {
+        let (_d, _drive, v, wunsch) = blatt_mit_theorie();
+        let id1 = lern_core::Id::new().to_string();
+        let id_anderer = lern_core::Id::new().to_string();
+        let tutor1 = Arc::new(TutorState::default());
+        let tutor_anderer = Arc::new(TutorState::default());
+        let (mut rx1, guard1) = registriere_uebung(Some(&id1), &tutor1);
+        let (rx_anderer, _guard_anderer) = registriere_uebung(Some(&id_anderer), &tutor_anderer);
+        let mut tutor_rx1 = tutor1.frei_abbruch.subscribe();
+        let intern = std::sync::atomic::AtomicBool::new(false);
+
+        let lauf1 = Lauf::beginnt(&v, Some(id1.clone()), Was::Uebung, &wunsch).unwrap();
+        let abbrechen_task = tokio::spawn({
+            let id1 = id1.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                tutor_uebung_abbrechen(Some(id1)).await.unwrap();
+            }
+        });
+        let r1 = bis_uebung_abbruch(
+            &mut rx1,
+            Some(&mut tutor_rx1),
+            &intern,
+            std::future::pending::<Result<(), String>>(),
+        )
+        .await;
+        abbrechen_task.await.unwrap();
+        drop(guard1);
+        lauf1.ende(&v, &r1);
+
+        assert_eq!(r1.unwrap_err(), crate::tutor_frei::ABGEBROCHEN);
+        assert!(!*rx_anderer.borrow(), "other run must not be cancelled");
+        assert!(
+            !UEBUNG_LAEUFE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(&id1),
+            "finished run must be removed from registry"
+        );
+
+        // Restarting with the exact same wish must now succeed cleanly.
+        let id2 = lern_core::Id::new().to_string();
+        let lauf2 = Lauf::beginnt(&v, Some(id2.clone()), Was::Uebung, &wunsch).unwrap();
+        lauf2.ende(
+            &v,
+            &Ok::<_, String>(serde_json::json!({ "plan": { "titel": "Blatt 5" } })),
+        );
+        let st = lern_core::bretter::vorbereitung::stand(&v, &id2, crate::tutor_lektion::prozess())
+            .unwrap()
+            .unwrap();
+        assert_eq!(st.art, lern_core::bretter::vorbereitung::Art::Bereit);
+    }
+
+    /// #2990: an external `tutor.frei_abbrechen()` (e.g. from `tutor_vorbereitung_weg`) cancels
+    /// immediately even before the LLM call subscribes, while an internal theory timeout is NOT
+    /// masked as `ABGEBROCHEN`.
+    #[tokio::test]
+    async fn external_tutor_cancel_aborts_while_internal_timeout_keeps_its_error() {
+        let tutor = Arc::new(TutorState::default());
+        let (mut rx, _guard) = registriere_uebung(None, &tutor);
+        let mut tutor_rx = tutor.frei_abbruch.subscribe();
+        let intern = std::sync::atomic::AtomicBool::new(false);
+
+        // External cancel: fires before work completes.
+        tutor.frei_abbrechen();
+        let r_ext = bis_uebung_abbruch(
+            &mut rx,
+            Some(&mut tutor_rx),
+            &intern,
+            std::future::pending::<Result<(), String>>(),
+        )
+        .await;
+        assert_eq!(r_ext.unwrap_err(), crate::tutor_frei::ABGEBROCHEN);
+
+        // Internal timeout: sets `intern` before `frei_abbrechen()`, so the timeout error wins.
+        let intern2 = std::sync::atomic::AtomicBool::new(false);
+        let r_int = bis_uebung_abbruch(&mut rx, Some(&mut tutor_rx), &intern2, async {
+            intern2.store(true, std::sync::atomic::Ordering::SeqCst);
+            tutor.frei_abbrechen();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            Err::<(), String>("Theorie-Kacheln fehlgeschlagen".into())
+        })
+        .await;
+        assert_eq!(r_int.unwrap_err(), "Theorie-Kacheln fehlgeschlagen");
+    }
+
+    /// #2990: after a planning timeout ends run 1 with `Art::Fehler`, starting the same wish
+    /// again succeeds instead of being rejected as „wird schon vorbereitet“.
+    #[tokio::test]
+    async fn planning_timeout_ends_run_and_allows_clean_restart_with_same_wish() {
+        let (_d, _drive, v, wunsch) = blatt_mit_theorie();
+        let id1 = lern_core::Id::new().to_string();
+        let lauf1 = Lauf::beginnt(&v, Some(id1.clone()), Was::Uebung, &wunsch).unwrap();
+        let fristen = TheorieFristen {
+            planung: Duration::from_millis(80),
+            stille: Duration::from_secs(5),
+            gesamt: Duration::from_secs(5),
+        };
+        let err = plan_und_theorie(
+            &v,
+            &wunsch,
+            "Blatt lesen".into(),
+            Some(&lern_core::Id::new().to_string()),
+            fristen,
+            || {},
+            || {},
+            |_, _| std::future::pending(),
+        )
+        .await
+        .unwrap_err();
+        lauf1.ende(&v, &Err::<serde_json::Value, String>(err.clone()));
+        let st1 =
+            lern_core::bretter::vorbereitung::stand(&v, &id1, crate::tutor_lektion::prozess())
+                .unwrap()
+                .unwrap();
+        assert_eq!(st1.art, lern_core::bretter::vorbereitung::Art::Fehler);
+        assert_eq!(st1.fehler.as_deref(), Some(err.as_str()));
+
+        let id2 = lern_core::Id::new().to_string();
+        let lauf2 = Lauf::beginnt(&v, Some(id2.clone()), Was::Uebung, &wunsch).unwrap();
+        let (_, plan) = plan_und_theorie(
+            &v,
+            &wunsch,
+            "Blatt lesen".into(),
+            None,
+            fristen,
+            || {},
+            || {},
+            |_, _| std::future::ready(Ok(text_ergebnis(PLAN_ZWEI))),
+        )
+        .await
+        .unwrap();
+        lauf2.ende(&v, &Ok::<_, String>(serde_json::json!({ "plan": plan })));
+        let st2 =
+            lern_core::bretter::vorbereitung::stand(&v, &id2, crate::tutor_lektion::prozess())
+                .unwrap()
+                .unwrap();
+        assert_eq!(st2.art, lern_core::bretter::vorbereitung::Art::Bereit);
+    }
+
+    #[test]
+    fn ue_gesamt_frist_stays_well_below_sixteen_minutes() {
+        assert!(UEBUNG_PLANUNG_FRIST <= Duration::from_secs(120));
+        assert!(UEBUNG_GESAMT_FRIST <= Duration::from_secs(10 * 60));
     }
 }
