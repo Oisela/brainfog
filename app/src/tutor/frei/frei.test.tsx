@@ -626,18 +626,21 @@ describe("Abbrechen", () => {
 
   it("erlaubt direkt nach Abbruch eine neue Frage, während der alte Call noch nachläuft", async () => {
     const abbrechen = vi.fn(async () => {});
+    const verlauf: { frage: string; antwort: string }[] = [];
     let altAblehnen: (e: unknown) => void = () => {};
     let aufruf = 0;
     const s = new FreiSteuerung(
       api({
         abbrechen,
-        frage: () => {
+        stand: async () => ({ ...STAND, verlauf: [...verlauf] }),
+        frage: (f) => {
           aufruf++;
           if (aufruf === 1) {
             return new Promise((_, nein) => {
               altAblehnen = nein;
             });
           }
+          verlauf.push({ frage: f, antwort: "Neue Antwort." });
           return Promise.resolve({
             text: "Neue Antwort.",
             abgelehnt: false,
