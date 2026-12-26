@@ -686,45 +686,15 @@ async fn feedback_text(
         }
         return Ok(String::new());
     }
-    let modell = aktives_modell(app);
-    feedback_text_aus(&cache, pcm, modell, freigeben, |v, o| {
-        lern_sprache::laden(v, o)
-    })
-    .await
-}
-
-#[cfg(feature = "sprache")]
-async fn feedback_text_aus<L>(
-    cache: &Arc<Mutex<FeedbackErkenner>>,
-    pcm: Vec<f32>,
-    modell: Result<(modell::ModellVariante, PathBuf), String>,
-    freigeben: bool,
-    lade: L,
-) -> Result<String, String>
-where
-    L: FnOnce(
-            modell::ModellVariante,
-            &Path,
-        ) -> Result<Box<dyn Erkenner + Send>, lern_sprache::Fehler>
-        + Send
-        + 'static,
-{
-    if pcm.is_empty() {
-        if freigeben {
-            *sperre(cache) = None;
-        }
-        return Ok(String::new());
-    }
-    let (variante, ordner) = match modell {
+    let (variante, ordner) = match aktives_modell(app) {
         Ok(m) => m,
         Err(e) => {
             if freigeben {
-                *sperre(cache) = None;
+                *sperre(&cache) = None;
             }
             return Err(e);
         }
     };
-    let cache = Arc::clone(cache);
     tauri::async_runtime::spawn_blocking(move || {
         let mut slot = sperre(&cache);
         let neu_laden = !matches!(slot.as_ref(), Some((v, o, _)) if *v == variante && *o == ordner);
@@ -732,13 +702,11 @@ where
             *slot = Some((
                 variante,
                 ordner.clone(),
-                lade(variante, &ordner).map_err(|e| e.to_string())?,
+                lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())?,
             ));
         }
         let ergebnis = {
-            let Some((_, _, erkenner)) = slot.as_mut() else {
-                return Err("Das Sprachmodell konnte nicht geladen werden.".into());
-            };
+            let (_, _, erkenner) = slot.as_mut().expect("recognizer just loaded");
             aufschreiben(erkenner.as_mut(), &pcm, &mut |_, _| {}).map_err(|e| e.to_string())
         };
         if freigeben {
@@ -1570,22 +1538,6 @@ mod speech_tests {
         assert_eq!(offen.load(Ordering::SeqCst), 1, "the dictation runs on");
         assert_eq!(feedback_nimm(&state).unwrap_err(), KEINE_AUFNAHME);
         assert_eq!(feedback_beenden(&state).unwrap_err(), KEINE_AUFNAHME);
-    }
-
-    #[test]
-    fn feedback_text_aus_handles_failed_model_load_without_panicking() {
-        let cache: Arc<Mutex<FeedbackErkenner>> = Arc::new(Mutex::new(None));
-        let modell = modell_da();
-        let variante = modell::ModellVariante::Base;
-        let ergebnis = warte(feedback_text_aus(
-            &cache,
-            vec![0.1; 160],
-            Ok((variante, modell.path().to_path_buf())),
-            false,
-            |_, _| Err(lern_sprache::Fehler::Modell("kaputt".into())),
-        ));
-        assert!(ergebnis.is_err());
-        assert!(sperre(&cache).is_none());
     }
 
     #[test]

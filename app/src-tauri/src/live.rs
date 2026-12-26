@@ -995,7 +995,7 @@ fn endpunkt_holen_wenn_fehlt(basis: std::path::PathBuf, laedt: Arc<AtomicBool>) 
 }
 
 /// Spawns the local live-listening loop with the 16 MB stack used by Tokio workers so Windows'
-/// 1–2 MB default thread stack cannot overflow natively during speech/VAD inference (#2627, #3058).
+/// 1–2 MB default thread stack cannot overflow natively during speech/VAD inference (#2627).
 #[cfg(feature = "sprache")]
 fn starte_hoere_faden<T: Send + 'static>(
     arbeit: impl FnOnce() -> T + Send + 'static,
