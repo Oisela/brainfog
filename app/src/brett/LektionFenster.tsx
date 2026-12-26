@@ -614,6 +614,9 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   const [abschnittPlan, setAbschnittPlan] = useState<string | null>(null);
   const [probeAntworten, setProbeAntworten] = useState(0);
   const [probeAbgelaufen, setProbeAbgelaufen] = useState(false);
+  useEffect(() => {
+    if (!lauf) setAbschnittPlan(null);
+  }, [lauf]);
   const boxen = useRef(new Map<string, HTMLInputElement>());
   const klappeRef = useRef<HTMLElement | null>(null);
   const naechsterFokus = useRef<
@@ -808,8 +811,8 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
               ),
           }
       : lauf?.art === "liest"
-        ? // MN1: while it runs, the button says it may go into the background, so he finds out by himself.
-          { text: "Minimieren", aus: false, tu: ablegen }
+        ? // MN1 / #3028: while it runs, the button explicitly says it continues in the background.
+          { text: "Im Hintergrund weiterlaufen lassen (Minimieren)", aus: false, tu: ablegen }
         : {
             text: fehler ? "Neu versuchen" : "Los",
             aus: liest || ohneZiel,
@@ -1346,13 +1349,13 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
         </div>
       </div>
       <footer className="lektion-fuss">
-        {/* The cross only puts the window away while he prepares; this stops it. */}
-        {lauf && (
+        {/* The cross only puts the window away while he prepares; this stops or dismisses it. */}
+        {(lauf || fehler) && (
           <button
             type="button"
             className="lektion-abbrechen"
-            disabled={lauf.art === "go"}
-            onClick={lauf.art === "liest" ? abbrechen : zu}
+            disabled={lauf?.art === "go"}
+            onClick={lauf?.art === "liest" ? abbrechen : zu}
           >
             Abbrechen
           </button>
