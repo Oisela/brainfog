@@ -2530,6 +2530,7 @@ pub fn run() {
             zettel::zettel_vorwissen_ueberspringen,
             zettel::zettel_schliessen,
             tutor_uebung::tutor_uebung_vorbereiten,
+            tutor_uebung::tutor_uebung_abbrechen,
             tutor_lektion::tutor_vorbereitung_stand,
             tutor_lektion::tutor_messen_fragen,
             tutor_lektion::tutor_messen_abgeben,

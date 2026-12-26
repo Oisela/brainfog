@@ -460,6 +460,21 @@ pub(crate) fn lauf_tutor(id: Option<&str>) -> Arc<TutorState> {
     Arc::clone(alle.entry(id.to_string()).or_default())
 }
 
+/// Signals `frei_abbrechen()` on running lesson/exercise preparation `id` (or all of them when
+/// `id` is `None`), leaving them in `LAEUFE` until their own command finishes (#2990).
+pub(crate) fn lauf_abbrechen(id: Option<&str>) {
+    let ziele: Vec<Arc<TutorState>> = {
+        let alle = LAEUFE.lock().unwrap_or_else(|e| e.into_inner());
+        match id {
+            Some(id) => alle.get(id).cloned().into_iter().collect(),
+            None => alle.values().cloned().collect(),
+        }
+    };
+    for t in ziele {
+        t.frei_abbrechen();
+    }
+}
+
 /// The run is put away: what still runs in it ends, and its state is gone.
 pub(crate) fn lauf_beenden(id: &str) {
     if let Some(lauf) = FREIE_LAEUFE

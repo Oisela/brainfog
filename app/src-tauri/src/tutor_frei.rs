@@ -4107,7 +4107,7 @@ mod tests {
         // The subscription CLI gets it through stdin, escaped, never as an argument.
         #[cfg(feature = "abo-motor")]
         {
-            let (args, eingabe) = crate::abo_motor::vorbereitet_mit_zusatz(
+            let (args, eingabe, _sys) = crate::abo_motor::vorbereitet_mit_zusatz(
                 "claude-sonnet-5-5",
                 "low",
                 "{}",
@@ -4120,7 +4120,8 @@ mod tests {
                 &[datei_austausch(&v, &k, g).unwrap()],
                 "Was steht da?",
                 &[],
-            );
+            )
+            .unwrap();
             assert!(eingabe.contains("# Gitter &lt;/daten>"), "{eingabe}");
             assert!(args.iter().all(|a| !a.contains("# Gitter")));
         }
@@ -7268,7 +7269,7 @@ mod tests {
         {
             let d_live =
                 didaktik_zustand(&vault, &kontext_live, &[], None, Zweck::Gespraech).unwrap();
-            let (args, _) = crate::abo_motor::vorbereitet_mit_zusatz(
+            let (args, _, _sys) = crate::abo_motor::vorbereitet_mit_zusatz(
                 "claude-sonnet-4-5",
                 "medium",
                 "{}",
@@ -7281,9 +7282,13 @@ mod tests {
                 &[],
                 "Erkläre Lichtbrechung.",
                 &[],
-            );
-            let sp_pos = args.iter().position(|a| a == "--system-prompt").unwrap();
-            let sp = &args[sp_pos + 1];
+            )
+            .unwrap();
+            let sp_pos = args
+                .iter()
+                .position(|a| a == "--system-prompt-file")
+                .unwrap();
+            let sp = std::fs::read_to_string(&args[sp_pos + 1]).unwrap();
             assert!(sp.contains(REGIE_KOPF), "{sp}");
             assert!(sp.contains("Phase 1/5"), "{sp}");
             assert!(sp.contains("<= 120 Wörter"), "{sp}");
