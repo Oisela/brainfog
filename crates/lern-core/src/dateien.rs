@@ -2547,6 +2547,10 @@ fn ist_md(pfad: &str) -> bool {
     pfad.to_lowercase().ends_with(".md")
 }
 
+fn ist_tex(pfad: &str) -> bool {
+    pfad.to_lowercase().ends_with(".tex")
+}
+
 fn ist_whiteboard(pfad: &str) -> bool {
     pfad.to_lowercase().ends_with(".whiteboard")
 }
@@ -2572,13 +2576,15 @@ pub fn text_lesen(v: &Vault, vault: Id, datei: Id) -> Result<String> {
         .map_err(|_| abgelehnt(format!("{rel} ist kein UTF-8-Text")))
 }
 
-/// Saves the text of a known Markdown file exactly as given; the app never adds a header.
-/// `vorher` is the text the caller last read or wrote: if the disk holds something else, another
-/// device or program changed the file, and saving would destroy that change.
+/// Saves the text of a known Markdown or LaTeX (`.tex`) file exactly as given; the app never adds
+/// a header. `vorher` is the text the caller last read or wrote: if the disk holds something else,
+/// another device or program changed the file, and saving would destroy that change.
 pub fn text_schreiben(v: &Vault, vault: Id, datei: Id, vorher: &str, text: &str) -> Result<()> {
     let (pfad, rel) = auf_platte(v, vault, datei)?;
-    if !ist_md(&rel) {
-        return Err(abgelehnt(format!("{rel} ist keine Markdown-Datei")));
+    if !ist_md(&rel) && !ist_tex(&rel) {
+        return Err(abgelehnt(format!(
+            "{rel} ist keine Markdown- oder LaTeX-Datei"
+        )));
     }
     // shortcut: a change landing between this read and the write is not caught; needs a file lock if sync tools ever race this closely.
     if std::fs::read(&pfad).map_err(io(&pfad))? != vorher.as_bytes() {
@@ -4108,6 +4114,59 @@ mod tests {
             .filter_map(|e| text(e, "art").map(str::to_string))
             .collect();
         assert!(arten.contains(&"datei_geoeffnet".to_string()));
+    }
+
+    #[test]
+    fn text_schreiben_saves_latex_files_with_conflict_check_and_rejects_other_types() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        let alt = "\\documentclass{article}\n\\begin{document}Alt\\end{document}\n";
+        let neu = "\\documentclass{article}\n\\begin{document}Neu\\end{document}\n";
+        datei(drive.path(), "00_Inbox/test-latex/broken.tex", alt);
+        datei(drive.path(), "00_Inbox/test-latex/UPPER.TEX", "% old\n");
+        datei(drive.path(), "00_Inbox/test-latex/doc.pdf", "%PDF-1.4");
+        datei(drive.path(), "00_Inbox/test-latex/notes.txt", "plain");
+        datei(drive.path(), "00_Inbox/test-latex/meta.json", "{}");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+
+        let liste = nach_pfad(&v, id);
+        let tex = liste["00_Inbox/test-latex/broken.tex"].kennung;
+        let tex_upper = liste["00_Inbox/test-latex/UPPER.TEX"].kennung;
+        let pdf = liste["00_Inbox/test-latex/doc.pdf"].kennung;
+        let txt = liste["00_Inbox/test-latex/notes.txt"].kennung;
+        let json = liste["00_Inbox/test-latex/meta.json"].kennung;
+
+        assert_eq!(text_lesen(&v, id, tex).unwrap(), alt);
+        text_schreiben(&v, id, tex, alt, neu).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(drive.path().join("00_Inbox/test-latex/broken.tex")).unwrap(),
+            neu
+        );
+        assert_eq!(text_lesen(&v, id, tex).unwrap(), neu);
+
+        // Stale `vorher` must be refused without touching the file on disk.
+        assert!(text_schreiben(&v, id, tex, alt, "% overwrite").is_err());
+        assert_eq!(
+            std::fs::read_to_string(drive.path().join("00_Inbox/test-latex/broken.tex")).unwrap(),
+            neu
+        );
+
+        // Case-insensitive `.TEX` extension works too.
+        text_schreiben(&v, id, tex_upper, "% old\n", "% new\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(drive.path().join("00_Inbox/test-latex/UPPER.TEX")).unwrap(),
+            "% new\n"
+        );
+
+        // Non-Markdown / non-LaTeX files remain rejected.
+        for (datei_id, vorher) in [(pdf, "%PDF-1.4"), (txt, "plain"), (json, "{}")] {
+            let err = text_schreiben(&v, id, datei_id, vorher, "x").unwrap_err();
+            assert!(
+                err.to_string().contains("Markdown- oder LaTeX-Datei"),
+                "unexpected error: {err}"
+            );
+        }
     }
 
     #[test]
