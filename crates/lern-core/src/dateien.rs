@@ -974,6 +974,8 @@ pub fn dateien_auf_geraet(
 thread_local! {
     /// Files [`dateien`] looked up on disk in this thread, for tests of paths that must not.
     pub(crate) static GEPRUEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Paths [`normalisiere_pfad`] resolved on disk in this thread, likewise.
+    pub(crate) static AUFGELOEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<Datei>> {
@@ -1012,7 +1014,9 @@ fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<D
 
 /// Strips Windows verbatim prefixes (`\\?\` and `\\?\UNC\`) so canonicalized and regular paths
 /// match on Windows, and resolves `.`/`..` lexically when a path cannot be canonicalized.
-fn normalisiere_pfad(pfad: &Path) -> PathBuf {
+pub(crate) fn normalisiere_pfad(pfad: &Path) -> PathBuf {
+    #[cfg(test)]
+    AUFGELOEST.with(|n| n.set(n.get() + 1));
     let aufgeloest = pfad.canonicalize().unwrap_or_else(|_| {
         let mut out = PathBuf::new();
         for c in pfad.components() {
@@ -1083,6 +1087,13 @@ fn unter_wurzel(datei: &Path, wurzel: &Path) -> Option<PathBuf> {
 /// Whether the tutor may read a file, by its resolved path: no only below a folder of a
 /// Datei-Vault whose switch „lesen“ is off. Reads the memory once for many files.
 pub fn tutor_darf(v: &Vault) -> Result<impl Fn(&Path) -> bool> {
+    let darf = tutor_darf_aufgeloest(v)?;
+    Ok(move |datei: &Path| darf(&normalisiere_pfad(datei)))
+}
+
+/// [`tutor_darf`] for paths that already come from [`normalisiere_pfad`]. Any other path could
+/// lead into a locked folder unseen (`..`, symbolic link).
+pub(crate) fn tutor_darf_aufgeloest(v: &Vault) -> Result<impl Fn(&Path) -> bool> {
     let events = ereignisse(v)?;
     let wurzeln: Vec<(PathBuf, Arc<Stand>)> = vaults(v)?
         .into_iter()
@@ -1091,10 +1102,9 @@ pub fn tutor_darf(v: &Vault) -> Result<impl Fn(&Path) -> bool> {
             Some((normalisiere_pfad(Path::new(&roh)), stand_aus(&events, d.id)))
         })
         .collect();
-    Ok(move |datei: &Path| {
-        let echt = normalisiere_pfad(datei);
+    Ok(move |echt: &Path| {
         wurzeln.iter().all(|(w, s)| {
-            let Some(rel) = unter_wurzel(&echt, w) else {
+            let Some(rel) = unter_wurzel(echt, w) else {
                 return true;
             };
             let ordner = rel.parent().unwrap_or_else(|| Path::new(""));

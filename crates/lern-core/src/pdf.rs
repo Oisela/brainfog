@@ -306,7 +306,7 @@ pub(crate) fn bestand_mit_limit(
     let mut gesehen = std::collections::HashSet::new();
     let mut quellen = std::collections::HashSet::new();
     let mut abgeschnitten = false;
-    let darf = crate::dateien::tutor_darf(vault)?;
+    let darf = crate::dateien::tutor_darf_aufgeloest(vault)?;
     for ort in orte(vault)? {
         let mut hier = Vec::new();
         // Each location gets its own budget so one oversized folder cannot hide later ones.
@@ -327,7 +327,8 @@ pub(crate) fn bestand_mit_limit(
             // The first place wins: a quelle another place already has is not reachable by that
             // name, and two files must not take turns under one name (their text would be read
             // again on every run).
-            let echt = f.pfad.canonicalize().unwrap_or_else(|_| f.pfad.clone());
+            // Resolved once for both checks below, there are thousands of files (card 3019).
+            let echt = crate::dateien::normalisiere_pfad(&f.pfad);
             // A folder kept from the tutor is not there at all, so neither index nor MCP see it.
             if !darf(&echt) {
                 continue;
@@ -633,6 +634,27 @@ mod tests {
         ordner_hinzufuegen(&vault, &uni).unwrap();
         assert_eq!(namen(&vault).unwrap(), ["T3/blatt.pdf"]);
         assert_eq!(finde(&vault, "geheim.pdf").unwrap(), None);
+    }
+
+    /// Card 3019: each PDF was resolved on disk a second time for the switch `lesen`.
+    #[test]
+    fn a_walk_resolves_each_pdf_once() {
+        use crate::dateien::AUFGELOEST;
+        let (dir, vault) = fixture();
+        vault.set_device("pc").unwrap();
+        let uni = dir.path().join("uni");
+        std::fs::create_dir_all(&uni).unwrap();
+        crate::dateien::einrichten(&vault, &uni).unwrap();
+        let aufgeloest = || {
+            let vorher = AUFGELOEST.get();
+            bestand(&vault).unwrap();
+            AUFGELOEST.get() - vorher
+        };
+        let leer = aufgeloest();
+        for i in 0..20 {
+            std::fs::write(uni.join(format!("{i}.pdf")), "x").unwrap();
+        }
+        assert_eq!(aufgeloest() - leer, 20);
     }
 
     #[test]

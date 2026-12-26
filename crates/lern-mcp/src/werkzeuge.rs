@@ -116,9 +116,18 @@ impl Werkzeuge {
         fach: Option<&str>,
     ) -> ToolResult {
         let anzahl = anzahl.unwrap_or(STANDARD_ANZAHL).clamp(1, MAX_ANZAHL);
+        // One walk of the PDF folders per search, and only if one is needed (card 3019).
+        let mut bestand: Option<Vec<pdf::Fund>> = None;
         let hauptskriptum = fach
             .and_then(|id| quellenrang::hauptskriptum(&self.vault, id).ok().flatten())
-            .and_then(|quelle| pdf::fund(&self.vault, &quelle).ok().flatten())
+            .and_then(|quelle| {
+                // As `pdf::fund`: a file in quellen/dateien/ needs no walk.
+                if let Some(eigen) = pdf::fund_in(&self.vault, &quelle, &[]).ok()? {
+                    return Some(eigen);
+                }
+                let funde = bestand.insert(pdf_bestand(&self.vault).ok()?);
+                pdf::fund_in(&self.vault, &quelle, funde).ok()?
+            })
             .map(|fund| pdftext::index_pfad(&fund.quelle));
         let (haupttreffer, mut hits) = self.with_index(|idx| {
             let haupttreffer = match hauptskriptum.as_deref() {
@@ -130,7 +139,7 @@ impl Werkzeuge {
         let zurueck = self.zurueckgehalten()?;
         let pdfs =
             steuerung::zurueckgehaltene_pdfs(&self.vault).map_err(fehler("Zurückgehaltene"))?;
-        let haupttreffer = self.pdf_treffer(haupttreffer, text, fach)?;
+        let haupttreffer = self.pdf_treffer(haupttreffer, text, fach, &mut bestand)?;
         if !haupttreffer.is_empty() {
             hits.retain(|hit| Some(hit.pfad.as_str()) != hauptskriptum.as_deref());
         }
@@ -158,7 +167,7 @@ impl Werkzeuge {
         let mut treffer = haupttreffer;
         treffer.extend(dokumente);
         if !pdf_hits.is_empty() {
-            treffer.extend(self.pdf_treffer(pdf_hits, text, fach)?);
+            treffer.extend(self.pdf_treffer(pdf_hits, text, fach, &mut bestand)?);
         }
         treffer.truncate(anzahl);
         if treffer.is_empty() {
@@ -201,26 +210,33 @@ impl Werkzeuge {
 
     /// Hits in the text of a PDF of this device (`pdftext`): named by `quelle` as `zeige_pdf` and
     /// `lies` take it, with the page that fits best. A text whose PDF is gone or kept back stays out.
+    /// `bestand` is the walk of the PDF folders of this search, done here if it is still missing.
     fn pdf_treffer(
         &self,
         hits: Vec<lern_core::index::Hit>,
         suche: &str,
         fach: Option<&str>,
+        bestand: &mut Option<Vec<pdf::Fund>>,
     ) -> ToolResult<Vec<Value>> {
         if hits.is_empty() {
             return Ok(Vec::new());
         }
         let verdeckt =
             steuerung::zurueckgehaltene_pdfs(&self.vault).map_err(fehler("Zurückgehaltene"))?;
-        let da: BTreeSet<String> = pdf::namen(&self.vault)
-            .map_err(fehler("PDF-Ordner"))?
-            .into_iter()
+        if bestand.is_none() {
+            *bestand = Some(pdf_bestand(&self.vault).map_err(fehler("PDF-Ordner"))?);
+        }
+        let da: BTreeSet<&str> = bestand
+            .iter()
+            .flatten()
+            .map(|f| f.quelle.as_str())
             .collect();
         let hits: Vec<_> = hits
             .into_iter()
             .filter_map(|h| Some((pdftext::kopf(&self.vault, &h.pfad)?, h)))
             .filter(|(kopf, _)| {
-                !steuerung::pdf_verdeckt(&verdeckt, &kopf.quelle) && da.contains(&kopf.quelle)
+                !steuerung::pdf_verdeckt(&verdeckt, &kopf.quelle)
+                    && da.contains(kopf.quelle.as_str())
             })
             .collect();
         // Once for all hits: per hit it cost minutes with thousands of files (card 3002).
@@ -544,6 +560,18 @@ pub(crate) fn fehler(was: &'static str) -> impl Fn(lern_core::Error) -> String {
     move |e| format!("Fehler ({was}): {e}")
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Walks of the PDF folders in this thread, for the test that a search does one.
+    static BESTAND: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn pdf_bestand(vault: &Vault) -> lern_core::Result<Vec<pdf::Fund>> {
+    #[cfg(test)]
+    BESTAND.set(BESTAND.get() + 1);
+    pdf::bestand(vault)
+}
+
 pub(crate) fn pretty(value: &Value) -> ToolResult {
     serde_json::to_string_pretty(value).map_err(|e| format!("Fehler (JSON): {e}"))
 }
@@ -672,6 +700,19 @@ mod tests {
         );
         assert_eq!(quelle("Interferenz"), "Optik/Kurs.pdf");
         assert_eq!(quelle("Beugung"), "Interferenz.pdf");
+
+        // Card 3019: the main script, its hit and the other hits each walked all PDF folders.
+        let gaenge = |fach: Option<&str>| {
+            let vorher = BESTAND.get();
+            let t = parse(&w.suche_im_fach("Interferenz", None, fach).unwrap());
+            assert_eq!(t["treffer"].as_array().unwrap().len(), 2, "{t}");
+            BESTAND.get() - vorher
+        };
+        assert_eq!(gaenge(Some(&fach_id)), 1);
+        assert_eq!(gaenge(None), 1);
+        // The walk is of this search only: a file deleted since is no hit.
+        fs::remove_file(drive.path().join("Interferenz.pdf")).unwrap();
+        assert_eq!(quelle("Beugung"), Value::Null);
     }
 
     #[test]
