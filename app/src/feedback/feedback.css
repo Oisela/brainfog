@@ -18,6 +18,12 @@
   font-family: var(--sans);
   animation: feedback-ein 110ms ease-out;
 }
+/* User-chosen left placement so the dialog clears content on the right or under the capture area (3042). */
+.feedback[data-seite="links"] {
+  left: var(--s4);
+  right: auto;
+  width: calc(min(var(--feedback-max-breite, 420px), calc(100vw - var(--s4) * 2)));
+}
 /* Shift the feedback dialog and round button left of an open right-docked tutor column so chat, live-view and input stay clear (1881, 2788, 2790, 2793).
    Width mirrors hans-leiste.css / reiter-links.css; clamped so narrow viewports never clip off the left edge. */
 :root:has(.hans-unten.hans-seite) {
@@ -49,7 +55,7 @@
     --feedback-symbol-spalte-unten: var(--feedback-symbol-basis-unten);
   }
 }
-:root:has(.hans-unten.hans-seite) .feedback {
+:root:has(.hans-unten.hans-seite) .feedback:not([data-seite="links"]) {
   right: calc(min(calc(var(--ecke-rechts) + var(--feedback-tutor-breite, 0px)), max(var(--ecke-rechts), calc(100vw - 280px - var(--s4)))));
   width: calc(min(var(--feedback-max-breite, 420px), calc(100vw - var(--s4) * 2), max(280px, calc(100vw - var(--ecke-rechts) - var(--feedback-tutor-breite, 0px) - var(--s4)))));
 }
@@ -85,11 +91,21 @@
   gap: var(--s2);
 }
 .feedback-titel {
+  margin-right: auto;
   font-size: var(--t-s);
   font-weight: 700;
   color: var(--ink);
 }
+.feedback-kopf-aktionen {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  flex: none;
+}
+.feedback-kopf-aktion,
 .feedback-kopf-zu {
+  display: inline-grid;
+  place-items: center;
   width: 24px;
   height: 24px;
   min-width: 24px;
@@ -102,7 +118,10 @@
   font-size: var(--t-l);
   line-height: 1;
 }
-.feedback-kopf-zu:hover {
+.feedback-kopf-aktion:hover,
+.feedback-kopf-aktion:focus-visible,
+.feedback-kopf-zu:hover,
+.feedback-kopf-zu:focus-visible {
   background: var(--faint);
   color: var(--ink);
 }
@@ -1295,6 +1314,10 @@
     width: calc(100vw - var(--s3) * 2);
     right: var(--s3);
     bottom: var(--s3);
+  }
+  .feedback.feedback-dev-weit[data-seite="links"] {
+    left: var(--s3);
+    right: auto;
   }
   .feedback-dev-layout {
     grid-template-columns: minmax(0, 1fr);
