@@ -402,3 +402,165 @@ async fn a_write_error_during_cut_off_does_not_loop_forever() {
     .expect("arbeite_ab must not loop forever");
     assert!(!ergebnis.is_empty() && ergebnis.len() <= 2);
 }
+
+#[tokio::test]
+async fn double_stall_error_fails_after_one_retry_and_runs_next_order() {
+    use std::sync::Arc;
+
+    let (_d, v, kopf, haupt) = lektion();
+    lege_frage(&v, &kopf, "Hängt?", "Skizze 1");
+    lege_frage(&v, &kopf, "Läuft?", "Skizze 2");
+    let aufrufe = Arc::new(AtomicUsize::new(0));
+    let modell = Attrappe::neu(baut(&kopf.id, &haupt, "Läuft, gezeichnet"));
+    let (_tx, mut rx) = watch::channel(());
+    let mut zeilen = Vec::new();
+    let ergebnis = arbeite_ab(
+        &v,
+        &kopf.id,
+        &mut rx,
+        |b, text| {
+            let (modell, v, aufrufe) = (&modell, &v, Arc::clone(&aufrufe));
+            async move {
+                aufrufe.fetch_add(1, Ordering::SeqCst);
+                if b.was == "Skizze 1" {
+                    Err(
+                        "Zeitüberschreitung: gemini-4-neon antwortet seit 90.0 s nicht (timed out)"
+                            .into(),
+                    )
+                } else {
+                    rufe(modell, v, &text).await
+                }
+            }
+        },
+        &mut |z: &str| zeilen.push(z.to_string()),
+        &mut || {},
+    )
+    .await;
+    assert_eq!(aufrufe.load(Ordering::SeqCst), 3);
+    assert_eq!(ergebnis.len(), 2);
+    assert!(matches!(
+        &ergebnis[0].1,
+        Ausgang::Fehler(f) if f.contains("Zeitüberschreitung") && f.contains("timed out")
+    ));
+    assert!(matches!(&ergebnis[1].1, Ausgang::Fertig(Some(_))));
+    assert!(
+        zeilen
+            .iter()
+            .any(|z| z.contains("Kachel-Bau-Stall") && z.contains("Retry")),
+        "expected diagnostic retry line, got {zeilen:?}"
+    );
+    assert!(bau::offene(&v, &kopf.id, jetzt()).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn stall_error_from_provider_retries_once_while_other_errors_do_not() {
+    use std::sync::Arc;
+
+    let (_d, v, kopf, haupt) = lektion();
+    lege_frage(&v, &kopf, "Stall?", "Skizze stall");
+    lege_frage(&v, &kopf, "Kaputt?", "Skizze kaputt");
+    let stall_versuche = Arc::new(AtomicUsize::new(0));
+    let andere_versuche = Arc::new(AtomicUsize::new(0));
+    let modell = Attrappe::neu(baut(&kopf.id, &haupt, "Nach Retry da"));
+    let (_tx, mut rx) = watch::channel(());
+    let mut zeilen = Vec::new();
+    let ergebnis = arbeite_ab(
+        &v,
+        &kopf.id,
+        &mut rx,
+        |b, text| {
+            let (modell, v) = (&modell, &v);
+            let stall_versuche = Arc::clone(&stall_versuche);
+            let andere_versuche = Arc::clone(&andere_versuche);
+            async move {
+                if b.was == "Skizze stall" {
+                    if stall_versuche.fetch_add(1, Ordering::SeqCst) == 0 {
+                        Err("Zeitüberschreitung: gemini-4-neon antwortet seit 90.0 s nicht (timed out)".into())
+                    } else {
+                        rufe(modell, v, &text).await
+                    }
+                } else {
+                    andere_versuche.fetch_add(1, Ordering::SeqCst);
+                    Err("Ungültige Anfrage".into())
+                }
+            }
+        },
+        &mut |z: &str| zeilen.push(z.to_string()),
+        &mut || {},
+    )
+    .await;
+    assert_eq!(stall_versuche.load(Ordering::SeqCst), 2);
+    assert_eq!(andere_versuche.load(Ordering::SeqCst), 1);
+    assert!(matches!(&ergebnis[0].1, Ausgang::Fertig(Some(_))));
+    assert!(matches!(&ergebnis[1].1, Ausgang::Fehler(f) if f == "Ungültige Anfrage"));
+    assert!(zeilen.iter().any(|z| z.contains("Kachel-Bau-Stall")));
+}
+
+#[tokio::test]
+async fn stall_error_after_tile_was_laid_does_not_retry() {
+    use std::sync::Arc;
+
+    let (_d, v, kopf, haupt) = lektion();
+    lege_frage(&v, &kopf, "Schon gelegt?", "Skizze fertig");
+    let versuche = Arc::new(AtomicUsize::new(0));
+    let modell = Attrappe::neu(baut(&kopf.id, &haupt, "Schon gelegt"));
+    let (_tx, mut rx) = watch::channel(());
+    let mut zeilen = Vec::new();
+    let ergebnis = arbeite_ab(
+        &v,
+        &kopf.id,
+        &mut rx,
+        |_b, text| {
+            let (modell, v, versuche) = (&modell, &v, Arc::clone(&versuche));
+            async move {
+                versuche.fetch_add(1, Ordering::SeqCst);
+                let _ = rufe(modell, v, &text).await;
+                Err("Zeitüberschreitung im Datenstrom: gemini-4-neon sendet seit 90.0 s keinen Chunk (timed out)".into())
+            }
+        },
+        &mut |z: &str| zeilen.push(z.to_string()),
+        &mut || {},
+    )
+    .await;
+    assert_eq!(versuche.load(Ordering::SeqCst), 1);
+    assert_eq!(ergebnis.len(), 1);
+    assert!(matches!(&ergebnis[0].1, Ausgang::Fertig(Some(_))));
+    assert!(zeilen.is_empty(), "unexpected retry log: {zeilen:?}");
+}
+
+#[tokio::test]
+async fn abort_token_during_running_build_prevents_retry() {
+    use std::sync::Arc;
+
+    let (_d, v, kopf, _haupt) = lektion();
+    lege_frage(&v, &kopf, "Warum?", "Skizze");
+    let versuche = Arc::new(AtomicUsize::new(0));
+    let (tx, mut rx) = watch::channel(());
+    let mut zeilen = Vec::new();
+    let mut hoere = |z: &str| zeilen.push(z.to_string());
+    let mut keine = || {};
+    let lauf = arbeite_ab(
+        &v,
+        &kopf.id,
+        &mut rx,
+        |_b, _text| {
+            let versuche = Arc::clone(&versuche);
+            async move {
+                versuche.fetch_add(1, Ordering::SeqCst);
+                std::future::pending::<Result<(), String>>().await
+            }
+        },
+        &mut hoere,
+        &mut keine,
+    );
+    let stopp = async {
+        while versuche.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        tx.send(()).unwrap();
+    };
+    let (ergebnis, ()) = tokio::join!(lauf, stopp);
+    assert_eq!(versuche.load(Ordering::SeqCst), 1);
+    assert_eq!(ergebnis.len(), 1);
+    assert_eq!(ergebnis[0].1, Ausgang::Fehler("abgebrochen".into()));
+}

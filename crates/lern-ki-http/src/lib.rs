@@ -45,7 +45,7 @@ mod vorlesung;
 
 pub use abruf::{hole, hole_api, lade_datei, AbrufFehler};
 pub use anbieter::{anfrage_aus, bezahlt, bezahlt_mit_aufwand, zug_aus, Anbieter};
-pub use bau::{arbeite_ab, Ausgang};
+pub use bau::{arbeite_ab, ist_stall_fehler, Ausgang};
 pub use benchmark::{messe_benchmark_zug, BENCHMARK_MAX_TOKENS};
 pub use blatt::{
     blatt_bitte, blatt_lesen, BlattGelesen, BlattQuelle, BLATT_MAX_TOKENS, MAX_BLATT_FOTOS,
