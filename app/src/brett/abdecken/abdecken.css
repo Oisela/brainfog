@@ -17,6 +17,8 @@
   align-items: center;
   justify-content: center;
   gap: var(--s2);
+  /* Without a width of its own, `left: 50%` lets the bar use only half the board and wrap early. */
+  width: max-content;
   max-width: calc(100% - var(--s6));
   padding: var(--s1) var(--s2);
   background: var(--sheet);
@@ -49,13 +51,21 @@
   pointer-events: none;
 }
 
+/* On the lower edge of the tile: clear of its caption, over its padding only. The rest (15 px) just fits
+   the margin around a tile at the largest automatic zoom (KACHEL_RAND 24 px at KACHEL_ZOOM_MAX 1.6). */
 .brett-abdeckung-gruppe.aufgedeckt {
-  width: auto;
-  height: auto;
+  /* Above the covers of neighbouring tiles. */
+  z-index: var(--z-inhalt);
+  /* As wide as the tile (set inline), so the controls never reach a neighbour. */
+  container-type: inline-size;
   align-items: center;
+  justify-content: center;
   gap: var(--s1);
-  transform: translateX(-100%);
-  pointer-events: auto;
+  transform: translateY(calc(-1px - var(--s3)));
+}
+
+.brett-abdeckung-gruppe.aufgedeckt .symbol {
+  display: none;
 }
 
 .brett-abdeckung {
@@ -127,7 +137,7 @@
   color: var(--muted);
   border: 1px solid var(--rule);
   border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--sheet) 92%, transparent);
+  background: var(--sheet);
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
@@ -150,4 +160,30 @@
   border-color: var(--due);
   background: color-mix(in srgb, var(--due) 14%, var(--sheet));
   color: var(--due);
+}
+
+/* No room for the three words: symbols only, the names stay in aria-label and title. */
+@container (max-width: 270px) {
+  .brett-abdeckung.aufgedeckt,
+  .brett-abdeckung-urteil {
+    flex: 0 1 28px;
+    min-width: 24px;
+    padding: 0;
+  }
+
+  .brett-abdeckung-wort {
+    display: none;
+  }
+
+  .brett-abdeckung-gruppe.aufgedeckt .symbol {
+    display: block;
+  }
+}
+
+/* Barely wider than a letter: 3 × 24 px without gaps still stay clear of the neighbours. */
+@container (max-width: 92px) {
+  .brett-abdeckung.aufgedeckt,
+  .brett-abdeckung-urteil {
+    margin: 0 calc(-1 * var(--s-fein));
+  }
 }

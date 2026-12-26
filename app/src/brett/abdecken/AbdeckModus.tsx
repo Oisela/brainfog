@@ -252,6 +252,29 @@ export function AbdeckLeiste({
   );
 }
 
+/** A crossed-out eye, drawn like `SymbolBild`: stands for "Abdecken" where a narrow tile has no room for the word. */
+function AbdeckSymbol() {
+  return (
+    <svg
+      className="symbol"
+      viewBox="0 0 20 20"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M2.5 10S5.2 5 10 5s7.5 5 7.5 5-2.7 5-7.5 5-7.5-5-7.5-5Z" />
+      <circle cx="10" cy="10" r="2.2" />
+      <path d="m4 16.5 12-13" />
+    </svg>
+  );
+}
+
 /**
  * Clickable and keyboard-accessible cover overlays placed in `.brett-ebene` (world coordinates)
  * so every tile keeps its spatial position on the whiteboard.
@@ -289,7 +312,7 @@ export function AbdeckEbene({
             data-bewertung-stand={bewertung ?? undefined}
             style={
               istAuf
-                ? { left: k.x + k.b, top: k.y }
+                ? { left: k.x, top: k.y + k.h, width: k.b }
                 : { left: k.x, top: k.y, width: k.b, height: k.h }
             }
             onPointerDown={(e) => e.stopPropagation()}
@@ -329,7 +352,7 @@ export function AbdeckEbene({
                     }
                   }}
                 >
-                  <span aria-hidden="true">✓</span> Gewusst
+                  <span aria-hidden="true">✓</span> <span className="brett-abdeckung-wort">Gewusst</span>
                 </button>
                 <button
                   type="button"
@@ -351,7 +374,7 @@ export function AbdeckEbene({
                     }
                   }}
                 >
-                  <span aria-hidden="true">↺</span> Nochmal
+                  <span aria-hidden="true">↺</span> <span className="brett-abdeckung-wort">Nochmal</span>
                 </button>
               </>
             )}
@@ -375,7 +398,10 @@ export function AbdeckEbene({
                 }
               }}
             >
-              <span className="brett-abdeckung-hinweis">{istAuf ? "Abdecken" : `${name} aufdecken`}</span>
+              {istAuf && <AbdeckSymbol />}
+              <span className={istAuf ? "brett-abdeckung-wort" : "brett-abdeckung-hinweis"}>
+                {istAuf ? "Abdecken" : `${name} aufdecken`}
+              </span>
             </button>
           </div>
         );
