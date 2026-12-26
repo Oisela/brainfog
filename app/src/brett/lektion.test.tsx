@@ -1568,6 +1568,14 @@ describe("Weiter in einem Plan (0.7, A5)", () => {
     await plan.lies("B1");
     expect(planDran("B1")).toBeNull();
   });
+
+  it("reports when the tutor is not ready instead of failing silently", async () => {
+    befehle.tutor_frei_stand = () => ({ ...freiStand(), bereit: false, grund: "Kein Schlüssel hinterlegt." });
+    befehle.tutor_lektion_stand = () => planStand();
+    await freiSteuerung.lade();
+    await plan.lies("B1");
+    await expect(planWeiter("B1")).rejects.toThrow("Kein Schlüssel hinterlegt.");
+  });
 });
 
 describe("die Punkte (0.7, A5; 0.8, A1)", () => {

@@ -328,6 +328,7 @@ export function BrettAbspielen({
     if (gehalten) {
       const frage = rahmen.current?.querySelector<HTMLElement>(".brett-el[data-offen]");
       if (!frage && !chat.zustand().frage) return halten.start();
+      if (frage?.dataset.id) document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: frage.dataset.id }));
       frage?.focus();
       return setHinweis("Beantworte zuerst die Frage.");
     }
@@ -369,6 +370,7 @@ export function BrettAbspielen({
       // An open question on the board comes first: "Weiter" would ask the tutor past it.
       const frage = rahmen.current?.querySelector<HTMLElement>(".brett-el[data-offen]");
       if (frage) {
+        if (frage.dataset.id) document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: frage.dataset.id }));
         frage.focus();
         setHinweis("Beantworte zuerst die Frage.");
       } else if (chat.zustand().frage) {
@@ -393,7 +395,7 @@ export function BrettAbspielen({
         if (halt) chat.setze({ halt: false });
         zentriereAktiv();
         void planWeiter(stand.id)
-          .catch((f) => setHinweis(String(f)))
+          .catch((f) => setHinweis(f instanceof Error ? f.message : String(f)))
           .finally(() => {
             schrittSperre.current = false;
           });
@@ -543,14 +545,14 @@ export function BrettAbspielen({
         }}
         blick={!aufBlatt && bs ? { id: bs.kachel, schritt: `${akt?.id}:${spiel.n}`, mit: spiel.ruht ? undefined : bs.zeiger?.flatMap((z) => [z.stelle.kachel, ...(z.nach ? [z.nach.kachel] : [])]), gruppe: akt?.kacheln } : undefined}
         leiste={<ImTutor>{(imTutor) =>
-          block ? (
+          block || s.anzahl === 0 ? (
             // "Weiter" stands in the tutor bar; here only what the round does and a notice.
             (legt || hinweis) && (
-              <div className="brett-schritte" role="toolbar" aria-label="Block">
+              <div className="brett-schritte" role="toolbar" aria-label={block ? "Block" : "Lektion"}>
                 {tutorTeil}
               </div>
             )
-          ) : s.anzahl > 0 && (
+          ) : (
               <div className="brett-schritte" role="toolbar" aria-label="Schritte">
                 <button
                   type="button"
