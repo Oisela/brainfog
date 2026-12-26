@@ -1158,7 +1158,7 @@ pub fn vorbereiten(
          Wenige große Schritte, drei bis fünf, jeder ein ganzer Abschnitt und eine Kachel (KW5): \
          Alles, was zum Abschnitt gehört, steht in seiner Kachel, auch das Applet und das \
          Beispiel; aus dem Skriptum nennst du nur die Stelle, nicht seinen Text. Jede Zeile \
-         kurz; LaTeX in $…$ nur in den Fragen und Antworten.\n\
+         kurz, höchstens {MAX_TITEL} Zeichen; LaTeX in $…$ nur in den Fragen und Antworten.\n\
          Verlangt sein Wunsch mehrere Kapitel, ist jedes Kapitel ein Schritt mit der Rolle \
          `kapitel`, und die Abschnitte dieses Kapitels stehen als Teile darunter, drei bis \
          fünf je Kapitel, jeder eine Kachel; die Probe der Skizze stellt der letzte Abschnitt des letzten Kapitels. Die Kapitel stehen dann als Spalten nebeneinander \
@@ -1471,7 +1471,7 @@ fn plan_mit(text: &str, ersatz: impl Fn(&LektionPlan) -> String) -> Result<Lekti
         plan.titel = ersatz(&plan);
     }
     // A long title is cut, not refused after the long preparation (L9, #1109).
-    plan.titel = plan.titel.chars().take(super::MAX_TITEL).collect();
+    plan.titel = auf_zeile(&plan.titel);
     if plan.schritte.len() > 1
         && plan
             .schritte
@@ -1512,7 +1512,28 @@ fn frage(brett: &str, id: &str, plan: &str, f: &EinstiegFrage) -> Map<String, Va
     e.as_object().cloned().unwrap_or_default()
 }
 
-/// The outline as written, unchecked.
+/// A line of the outline, cut to what `wb_plan` takes ([`MAX_TITEL`] characters): at a gap
+/// between words, never inside `$…$`, with „…“ so the cut shows (3022).
+fn auf_zeile(t: &str) -> String {
+    if t.chars().count() <= MAX_TITEL {
+        return t.to_string();
+    }
+    let mut schnitt = crate::ki::Zuschnitt::mit(usize::MAX, MAX_TITEL - 2);
+    schnitt.stueck(t);
+    let (kurz, _) = schnitt.ende();
+    if !kurz.is_empty() {
+        return format!("{kurz} …");
+    }
+    // One word or one formula fills the whole line: half a formula stays readable only as text.
+    let kurz: String = t
+        .chars()
+        .filter(|&c| c != '$')
+        .take(MAX_TITEL - 1)
+        .collect();
+    format!("{kurz}…")
+}
+
+/// The outline as written, steps and parts cut to a line of the log, else unchecked.
 fn gliederung(text: &str) -> LektionPlan {
     let mut titel = String::new();
     let mut schritte: Vec<WbPlanSchritt> = Vec::new();
@@ -1550,13 +1571,13 @@ fn gliederung(text: &str) -> LektionPlan {
             fragen.push(f);
         } else if let Some(t) = z.strip_prefix(['-', '*', '•']) {
             if let Some(s) = schritte.last_mut() {
-                s.teile.push(t.trim().to_string());
+                s.teile.push(auf_zeile(t.trim()));
             }
         } else if let Some(t) = schritt_aus(z, ueberschrift) {
             let (rolle, t) = rolle_aus(t);
             rollen.push(rolle.to_string());
             schritte.push(WbPlanSchritt {
-                titel: t.to_string(),
+                titel: auf_zeile(t),
                 teile: Vec::new(),
                 merkmal: None,
                 falle: None,

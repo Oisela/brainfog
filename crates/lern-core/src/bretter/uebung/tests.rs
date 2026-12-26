@@ -2193,6 +2193,22 @@ fn help_stage_1_ignores_sheet_headers_footers_and_zero_overlap_script() {
     );
 }
 
+/// 3022: one part of 229 characters cost the whole exercise plan.
+#[test]
+fn a_part_of_229_characters_keeps_the_exercise_plan() {
+    let teil = format!("a) {}", "Berechne die Arbeit ".repeat(12));
+    let teil: String = teil.chars().take(229).collect();
+    assert_eq!(teil.trim().chars().count(), 229);
+    let p = plan_aus(&format!(
+        "Titel: Blatt 5\n1. Aufgabe 1: Gas\n   - {teil}\n   - b) Wärme"
+    ))
+    .unwrap();
+    let teile = &p.schritte[0].teile;
+    assert_eq!(teile.len(), 2);
+    assert!(teile[0].starts_with("a) Berechne") && teile[0].ends_with(" …"));
+    assert!(teile[0].chars().count() <= crate::bretter::MAX_TITEL);
+}
+
 /// L9 (#1109): the exercise outline reads the Markdown forms of `Titel:` and `Thema:` like the
 /// lesson plan has since L6, instead of „`Titel:` fehlt“.
 #[test]

@@ -2319,6 +2319,45 @@ fn a_too_long_title_is_cut_not_refused() {
     assert_eq!(p.titel.chars().count(), crate::bretter::MAX_TITEL);
 }
 
+/// 3022: a step or part longer than `wb_plan` takes is cut at a word, not refused after the long
+/// preparation; the plan of the free mode reads the same outline.
+#[test]
+fn too_long_steps_and_parts_are_cut_at_a_word() {
+    let lang = format!("{}Ende", "Größe ".repeat(40));
+    let text = format!("Titel: {lang}\n1. {lang}\n   - {lang}\n   - kurz");
+    let p = plan_aus(&text).unwrap();
+    let s = &p.schritte[0];
+    for t in [&p.titel, &s.titel, &s.teile[0]] {
+        assert_eq!(*t, format!("{}Größe …", "Größe ".repeat(32)));
+    }
+    assert_eq!(s.teile[1], "kurz");
+
+    let (_d, _dr, v, _) = vault();
+    let kopf = whiteboards::anlegen_frei(&v, "Frei", None, um()).unwrap();
+    plan_frei(&v, &kopf.id, &text, um()).unwrap();
+}
+
+/// 3022: the limit counts characters, a formula is never cut open, a text without any gap still
+/// fits, and structure stays checked.
+#[test]
+fn cutting_a_plan_line_keeps_formulas_whole() {
+    let max = crate::bretter::MAX_TITEL;
+    let genau = "ä".repeat(max);
+    assert_eq!(auf_zeile(&genau), genau);
+    assert_eq!(auf_zeile(&"ä".repeat(max + 1)).chars().count(), max);
+    // The gaps inside the formula are no place to cut.
+    let vor = "Wort ".repeat(36);
+    assert_eq!(
+        auf_zeile(&format!("{vor}$a + b + c + d + e + f + g$ und weiter")),
+        format!("{vor}…")
+    );
+    let nur_formel = auf_zeile(&format!("${}$", "a + ".repeat(80)));
+    assert!(!nur_formel.contains('$') && nur_formel.chars().count() <= max);
+
+    assert!(plan_aus("Titel: Gauß\n1. Fluss\n   -").is_err());
+    assert!(plan_aus("Titel: Gauß\n1.").is_err());
+}
+
 /// LZ1: preparing instructs one tile per tool call and keeping each tile small, so a turn does not
 /// hit `max_tokens`.
 #[test]
