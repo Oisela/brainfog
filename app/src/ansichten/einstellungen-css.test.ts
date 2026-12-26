@@ -46,4 +46,19 @@ describe("Einstellungen CSS at narrow widths (AT2518)", () => {
       /\.shell:has\(>\s*\.reiter-links\.reiter-zu\)\s+\.ansicht\.einstellungen\s*\{[^}]*padding-left:\s*max\(var\(--seite-rand\),\s*calc\(var\(--reiter-klapp-breite\)\s*\+\s*var\(--s2\)\)\);/,
     );
   });
+
+  it("puts the switch track at the right edge of a settings row, so all tracks of a card line up", () => {
+    const einstellungen = css("src/ansichten/einstellungen.css");
+    const regel = /\.einstellung-wert \.schalter,\s*\.einstellung > \.schalter\s*\{([^}]*)\}/.exec(einstellungen)?.[1] ?? "";
+    expect(regel).toMatch(/\bflex-direction:\s*row-reverse;/);
+    expect(regel).toMatch(/\bmargin-left:\s*auto;/);
+    // No inset on that side: the track ends where buttons and selects of the other rows end.
+    expect(regel).toMatch(/\bpadding-right:\s*0;/);
+    expect(regel).toMatch(/\bborder-right-width:\s*0;/);
+
+    // Everywhere else the track stays in front of its label.
+    const basis = /^\.schalter\s*\{([^}]*)\}/m.exec(css("src/design/base.css"))?.[1] ?? "";
+    expect(basis).toMatch(/\bdisplay:\s*inline-flex;/);
+    expect(basis).not.toMatch(/flex-direction/);
+  });
 });

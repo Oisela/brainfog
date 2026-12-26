@@ -285,6 +285,15 @@
   font-size: var(--t-m);
   margin-left: auto;
 }
+/* Labels differ in length: with the track last and flush right, all switches of a card line up.
+   Some rows hold the switch directly, without `.einstellung-wert` (sync). */
+.einstellung-wert .schalter,
+.einstellung > .schalter {
+  flex-direction: row-reverse;
+  margin-left: auto;
+  padding-right: 0;
+  border-right-width: 0;
+}
 .geraet-feld {
   width: 12em;
 }
