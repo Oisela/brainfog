@@ -119,16 +119,21 @@ const SERVER: &str = "lern";
 
 #[derive(Debug, Default)]
 pub struct AboState {
-    kind: Mutex<Option<Child>>,
+    /// Running child and whether `beenden` has already been invoked on it.
+    kind: Mutex<Option<(Child, bool)>>,
     abgebrochen: AtomicBool,
 }
 
 impl AboState {
     /// Ends the running `claude` for real, with everything it started.
+    /// Repeated clicks are idempotent so `taskkill` on Windows is never serialized behind earlier clicks.
     pub fn abbrechen(&self) {
         self.abgebrochen.store(true, Ordering::SeqCst);
-        if let Some(k) = self.kind.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            beenden(k);
+        if let Some((k, beendet)) = self.kind.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            if !*beendet {
+                *beendet = true;
+                beenden(k);
+            }
         }
     }
 }
@@ -922,6 +927,9 @@ fn lauf_innen(
     vorab: &mut dyn FnMut(String, Value) -> bool,
     lebenszeichen: &mut dyn FnMut(),
 ) -> Result<Antwort, String> {
+    if zustand.abgebrochen.load(Ordering::SeqCst) {
+        return Err(ABGEBROCHEN.into());
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut befehl, 0);
     let mut kind = befehl
@@ -936,10 +944,22 @@ fn lauf_innen(
     let ein = kind.stdin.take();
     let aus = kind.stdout.take();
     let err = kind.stderr.take();
-    *zustand.kind.lock().unwrap_or_else(|e| e.into_inner()) = Some(kind);
+    *zustand.kind.lock().unwrap_or_else(|e| e.into_inner()) = Some((kind, false));
     // A click on "Abbrechen" before the child was stored found nothing to end.
     if zustand.abgebrochen.load(Ordering::SeqCst) {
         zustand.abbrechen();
+        if let Some((mut k, beendet)) = zustand
+            .kind
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            if !beendet {
+                beenden(&mut k);
+            }
+            let _ = k.wait();
+        }
+        return Err(ABGEBROCHEN.into());
     }
     // A full stderr pipe would stop the child, so it is drained on the side.
     let fehler = std::thread::spawn(move || {
@@ -1012,13 +1032,15 @@ fn lauf_innen(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take();
-    let status = kind.and_then(|mut k| {
+    let status = kind.and_then(|(mut k, beendet)| {
         if kaputt.is_none() && !zustand.abgebrochen.load(Ordering::SeqCst) {
             abwarten(&mut k, ENDE);
         }
-        // On Unix `abwarten` uses `WNOWAIT`, so the child is still unreaped here and its PGID
-        // cannot have been recycled before `beenden` takes along any leftover grandchildren.
-        beenden(&mut k);
+        if !beendet {
+            // On Unix `abwarten` uses `WNOWAIT`, so the child is still unreaped here and its PGID
+            // cannot have been recycled before `beenden` takes along any leftover grandchildren.
+            beenden(&mut k);
+        }
         k.wait().ok()
     });
     if let Some(t) = schreiber {
@@ -1178,12 +1200,17 @@ pub async fn frage(
     kein_zeige_pdf: bool,
     begleit: Option<&Begleit>,
     grenze: &Fachgrenze,
+    abbruch: &tokio::sync::watch::Receiver<()>,
 ) -> Result<FreiErgebnis, String> {
     let beginn = phasen.beginn;
     let bauen = zweck == crate::tutor_frei::Zweck::Bauen;
     let ohne_buehne = zweck != crate::tutor_frei::Zweck::Gespraech;
-    // Before anything else, so a click during the preparation still counts.
+    // Reset before checking `abbruch`: any cancel before this point already marked `abbruch`,
+    // and any cancel after this point sets `abo.abgebrochen = true`.
     abo.abgebrochen.store(false, Ordering::SeqCst);
+    if abbruch.has_changed().unwrap_or(false) {
+        return Err(ABGEBROCHEN.into());
+    }
     let modell = MODELLE
         .iter()
         .find(|m| m.id == modell)
@@ -2603,6 +2630,45 @@ mod tests {
         let (r, dauer) = abbrechen_nach(&s, 300);
         assert_eq!(r.unwrap_err(), ABGEBROCHEN);
         assert!(dauer < Duration::from_secs(10), "{dauer:?}");
+    }
+
+    #[test]
+    fn a_pre_aborted_run_returns_immediately_without_spawning() {
+        let s = Schein::neu(&zeilen(&[init("connected")]), "exec sleep 30");
+        let zustand = AboState::default();
+        zustand.abbrechen();
+        let los = Instant::now();
+        let r = lauf(s.befehl(&[]), "", &zustand, LANG, &mut |_| {});
+        assert_eq!(r.unwrap_err(), ABGEBROCHEN);
+        assert!(
+            los.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            los.elapsed()
+        );
+        assert!(zustand.kind.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn repeated_abbrechen_calls_finish_cleanly() {
+        let s = Schein::neu(&zeilen(&[init("connected")]), "exec sleep 30");
+        let zustand = Arc::new(AboState::default());
+        let z = Arc::clone(&zustand);
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            for _ in 0..7 {
+                z.abbrechen();
+            }
+        });
+        let los = Instant::now();
+        let r = lauf(s.befehl(&[]), "", &zustand, LANG, &mut |_| {});
+        t.join().unwrap();
+        assert_eq!(r.unwrap_err(), ABGEBROCHEN);
+        assert!(
+            los.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            los.elapsed()
+        );
+        assert!(zustand.kind.lock().unwrap().is_none());
     }
 
     #[test]

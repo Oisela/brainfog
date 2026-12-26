@@ -2764,16 +2764,22 @@ pub(crate) async fn frage_runde_mit_bildern(
     let mut router_ms = 0;
     if router_noetig(&kontext, zweck, &frage) {
         let start = Instant::now();
-        let entscheidung = Box::pin(crate::ab_training::decision_router_fuer_anfrage(
-            Some(&daten),
-            Some(&vault),
-            &frage,
-        ))
-        .await;
+        let entscheidung = bis_abbruch(&mut abbruch, async {
+            Ok(Box::pin(crate::ab_training::decision_router_fuer_anfrage(
+                Some(&daten),
+                Some(&vault),
+                &frage,
+            ))
+            .await)
+        })
+        .await?;
         router_ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
         kontext.vorlage_empfehlung = lern_core::decision_router::empfehlung_text(&entscheidung);
     }
     let mut ergebnis = loop {
+        if abbruch.has_changed().unwrap_or(false) {
+            break Err(ABGEBROCHEN.into());
+        }
         let r = Box::pin(runde_frei(
             &app,
             tutor,
@@ -2795,6 +2801,9 @@ pub(crate) async fn frage_runde_mit_bildern(
         .await;
         let fehler = r.as_ref().err().cloned();
         let Some(fehler) = fehler else { break r };
+        if fehler == ABGEBROCHEN || abbruch.has_changed().unwrap_or(false) {
+            break Err(ABGEBROCHEN.into());
+        }
         // A turn that hung and then failed is the one worth reading.
         lern_core::applog::schreibe(
             &vault,
@@ -3042,6 +3051,7 @@ async fn runde_frei(
             kein_zeige_pdf,
             kontext.begleit.as_deref(),
             &grenze,
+            abbruch,
         ))
         .await;
     }
@@ -3052,7 +3062,7 @@ async fn runde_frei(
     let retry = ist_getippt || zweck != Zweck::Gespraech;
     let max_tokens = max_tokens_fuer(zweck);
     if v.art == ART_OPENAI_ABO {
-        let token = verbindungen::chatgpt_token(retry).await?;
+        let token = bis_abbruch(abbruch, verbindungen::chatgpt_token(retry)).await?;
         let konfig = OpenAiKonfig {
             modell: modell.clone(),
             max_tokens,
@@ -3100,7 +3110,9 @@ async fn runde_frei(
         ))
         .await;
     }
-    let key = verbindungen::key(&v, retry).await?.ok_or(OHNE_KEY)?;
+    let key = bis_abbruch(abbruch, verbindungen::key(&v, retry))
+        .await?
+        .ok_or(OHNE_KEY)?;
     let (denker_modell, denker_bau) = denker_vorbereiten(
         &v,
         &modell,
@@ -3505,6 +3517,24 @@ pub async fn tutor_frei_abbrechen(
     app: tauri::AppHandle,
     vorbereitung: Option<String>,
 ) -> Result<(), String> {
+    if vorbereitung.is_none() {
+        let vordergrund_laeuft = {
+            let tutor = app.state::<TutorState>();
+            let laeuft = tutor.frei_runde.try_lock().is_err();
+            // Wake async `bis_abbruch` waits immediately without waiting for a blocking thread.
+            tutor.frei_abbruch.send_replace(());
+            laeuft
+        };
+        return tauri::async_runtime::spawn_blocking(move || {
+            #[cfg(feature = "abo-motor")]
+            app.state::<TutorState>().abo.abbrechen();
+            if !vordergrund_laeuft {
+                crate::tutor_lektion::frei_vorbereitungen_abbrechen(None);
+            }
+        })
+        .await
+        .map_err(|e| e.to_string());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         frei_abbrechen_mit_vorbereitung(&app.state::<TutorState>(), vorbereitung.as_deref());
     })
@@ -5967,6 +5997,40 @@ mod tests {
         // Calling without ID signals the foreground turn.
         frei_abbrechen_mit_vorbereitung(&t, None);
         assert!(rx.has_changed().unwrap());
+    }
+
+    #[test]
+    fn bis_abbruch_cancels_pre_signaled_and_in_flight_awaits_immediately() {
+        let t = TutorState::default();
+        tauri::async_runtime::block_on(async {
+            // Already signaled before the async step starts (e.g. during pre-router work).
+            let mut rx = t.frei_abbruch.subscribe();
+            t.frei_abbrechen();
+            let los = std::time::Instant::now();
+            let r: Result<(), String> = bis_abbruch(&mut rx, async {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                Ok(())
+            })
+            .await;
+            assert_eq!(r.unwrap_err(), ABGEBROCHEN);
+            assert!(los.elapsed() < std::time::Duration::from_millis(200));
+
+            // Signaled while awaiting a slow step.
+            let mut rx2 = t.frei_abbruch.subscribe();
+            let tx = t.frei_abbruch.clone();
+            let los2 = std::time::Instant::now();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                tx.send_replace(());
+            });
+            let r2: Result<(), String> = bis_abbruch(&mut rx2, async {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                Ok(())
+            })
+            .await;
+            assert_eq!(r2.unwrap_err(), ABGEBROCHEN);
+            assert!(los2.elapsed() < std::time::Duration::from_millis(500));
+        });
     }
 
     #[test]

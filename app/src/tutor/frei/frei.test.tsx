@@ -551,6 +551,10 @@ describe("Abbrechen", () => {
 
       s.abbrechen();
       expect(abbrechen).toHaveBeenCalledWith(id);
+      // Immediately clears the background state without waiting for the backend call to settle.
+      expect(s.zustand().hintergrund).toBeNull();
+      expect(s.zustand().zeile).toBe("Abgebrochen.");
+      expect(halten.zustand()).toBeNull();
 
       abbrecheVorbereitung("Abgebrochen.");
       expect(await lauf).toBe(false);
@@ -560,6 +564,103 @@ describe("Abbrechen", () => {
     } finally {
       halten.leere();
     }
+  });
+
+  it("beendet Denken und Streaming sofort sichtbar und ignoriert verspätete Chunks und Antworten", async () => {
+    const abbrechen = vi.fn(async () => {});
+    let stueckFn: (t: string) => void = () => {};
+    let antworte: (a: {
+      text: string;
+      abgelehnt: boolean;
+      kosten_usd: number;
+      warnungen: string[];
+      karten: [];
+      vorhaben: { id: string; art: string; titel: string; vorschau: string }[];
+    }) => void = () => {};
+    const s = new FreiSteuerung(
+      api({
+        abbrechen,
+        frage: (_f, _k, stueck) => {
+          stueckFn = stueck;
+          return new Promise((ja) => {
+            antworte = ja;
+          });
+        },
+      }),
+    );
+    await s.lade();
+    const lauf = s.frage("Was ist ein Dipol?", KONTEXT);
+    await tick();
+    stueckFn("Ein Dipol");
+    expect(s.laeuft()).toBe(true);
+    expect(s.zustand().live).toBe("Ein Dipol");
+
+    // Clicking stop must leave thinking/streaming state synchronously, before the backend returns.
+    s.abbrechen();
+    expect(abbrechen).toHaveBeenCalledOnce();
+    expect(s.laeuft()).toBe(false);
+    expect(s.zustand().frage).toBeNull();
+    expect(s.zustand().live).toBeNull();
+    expect(s.zustand().zeile).toBe("Abgebrochen.");
+
+    // A second click while already stopped is a no-op.
+    s.abbrechen();
+    expect(abbrechen).toHaveBeenCalledOnce();
+
+    // Late chunks and a late resolved answer from the aborted call must not leak into UI state.
+    stueckFn(" noch mehr Text");
+    expect(s.zustand().live).toBeNull();
+    antworte({
+      text: "Späte Antwort.",
+      abgelehnt: false,
+      kosten_usd: 0,
+      warnungen: [],
+      karten: [],
+      vorhaben: [{ id: "V1", art: "notiz", titel: "T", vorschau: "D" }],
+    });
+    expect(await lauf).toBe(false);
+    expect(s.zustand().stand?.verlauf).toEqual([]);
+    expect(s.zustand().vorhaben).toEqual([]);
+    expect(s.zustand().zeile).toBe("Abgebrochen.");
+  });
+
+  it("erlaubt direkt nach Abbruch eine neue Frage, während der alte Call noch nachläuft", async () => {
+    const abbrechen = vi.fn(async () => {});
+    let altAblehnen: (e: unknown) => void = () => {};
+    let aufruf = 0;
+    const s = new FreiSteuerung(
+      api({
+        abbrechen,
+        frage: () => {
+          aufruf++;
+          if (aufruf === 1) {
+            return new Promise((_, nein) => {
+              altAblehnen = nein;
+            });
+          }
+          return Promise.resolve({
+            text: "Neue Antwort.",
+            abgelehnt: false,
+            kosten_usd: 0,
+            warnungen: [],
+            karten: [],
+            vorhaben: [],
+          });
+        },
+      }),
+    );
+    await s.lade();
+    const alt = s.frage("Alte Frage", KONTEXT);
+    await tick();
+    s.abbrechen();
+    expect(s.laeuft()).toBe(false);
+
+    const neu = s.frage("Neue Frage", KONTEXT);
+    altAblehnen(new Error("Abgebrochen."));
+    expect(await alt).toBe(false);
+    expect(await neu).toBe(true);
+    expect(s.zustand().stand?.verlauf).toEqual([{ frage: "Neue Frage", antwort: "Neue Antwort." }]);
+    expect(s.zustand().zeile).toBeNull();
   });
 });
 
