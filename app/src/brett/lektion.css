@@ -377,6 +377,10 @@
   border-bottom: 1px solid var(--rule);
   font-family: var(--sans);
 }
+/* Its open menu hangs over the board's head, which comes later on the same layer. */
+.plan-uebersicht:has(.plan-menue) {
+  z-index: var(--z-schwebend);
+}
 /* Title and Cortex stay whole on the left; short of room they are cut at the end, never at the
    start, and the `title` has all of it (issue 1173). */
 .plan-ort {
@@ -426,6 +430,21 @@
   border: 1px solid var(--rule);
   background: var(--sheet);
   box-shadow: var(--schatten-menue);
+}
+/* A long menu scrolls; its rows must not shrink into each other instead. */
+.plan-menue > * {
+  flex-shrink: 0;
+}
+/* On a narrow board the menu hangs on the bar, not on the steps, or it runs out on the right. */
+@container wb (max-width: 64rem) {
+  .plan-schritte {
+    position: static;
+  }
+  .plan-menue {
+    top: 100%;
+    left: var(--s4);
+    max-width: min(24rem, calc(100% - 2 * var(--s4)));
+  }
 }
 .plan-menue-gruppe {
   display: flex;
