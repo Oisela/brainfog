@@ -829,13 +829,16 @@
 .explorer-typ-filter > button {
   display: inline-flex;
   align-items: center;
-  gap: var(--s1);
+  gap: var(--s-fein);
   min-height: 24px;
-  padding: 0 var(--s2);
+  padding: 0 var(--s1);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
   white-space: nowrap;
 }
 .explorer-typ-filter-zahl {
   font-variant-numeric: tabular-nums;
+  opacity: 0.78;
 }
 .explorer-filter-leer {
   display: flex;

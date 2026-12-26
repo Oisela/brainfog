@@ -355,59 +355,81 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   return (
     <div className="latex-flaeche" ref={wurzel} onKeyDown={taste} role="region" aria-label={`LaTeX ${projekt.aktive_datei}`}>
       <header className="latex-flaeche-kopf">
-        <span className="latex-platz-titel">{projekt.aktive_datei}</span>
-        <label className="klein">
-          Hauptdatei{" "}
-          <select aria-label="Hauptdatei" value={haupt ?? ""} onChange={(e) => {
-              setHaupt(e.target.value);
-              // The viewer reads the new main file's PDF; old result and jump belonged to the old one.
-              setErgebnis(null);
-              setSprung(null);
-              setPdfNr((n) => n + 1);
-            }}>
-            {texDateien.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
+        <div className="latex-kopf-gruppe latex-kopf-ident">
+          <span className="latex-kopf-titel" aria-label={projekt.aktive_datei}>
+            {projekt.aktive_datei}
+          </span>
+          <span className="status latex-stand" data-testid="latex-stand" data-stand={stand} data-dirty={dirty || undefined}>
+            {badgeText(stand, ergebnis, dirty)}
+          </span>
+        </div>
+        <div className="latex-kopf-gruppe" role="group" aria-label="Kompilieren">
+          <button
+            type="button"
+            className="primaer"
+            title="Strg+Enter"
+            data-dirty={dirty || undefined}
+            onClick={() => void kompiliere()}
+            disabled={stand === "laeuft"}
+          >
+            Kompilieren
+            {dirty && stand !== "laeuft" && <span className="latex-dirty-punkt" aria-label="Änderungen nicht gebaut" />}
+          </button>
+          <button
+            type="button"
+            aria-pressed={auto}
+            aria-label={`Auto-Kompilieren ${auto ? "an" : "aus"}`}
+            title="Auto-Kompilieren: nach einer Tipp-Pause und mit Strg+S neu bauen"
+            onClick={() => {
+              if (auto) clearTimeout(autoUhr.current);
+              latexEinstellung.merkeAuto(!auto);
+              setAuto(!auto);
+            }}
+          >
+            Auto
+          </button>
+        </div>
+        <div className="latex-kopf-gruppe" role="group" aria-label="Ansicht und Navigation">
+          <span className="auswahl" role="group" aria-label="Ansicht">
+            {ansichten.map(([a, name]) => (
+              <button key={a} type="button" aria-pressed={zeige === a} onClick={() => setAnsicht(a)}>
+                {name}
+              </button>
             ))}
-          </select>
-        </label>
-        <button type="button" className="primaer" title="Strg+Enter" data-dirty={dirty || undefined} onClick={() => void kompiliere()} disabled={stand === "laeuft"}>
-          Kompilieren
-          {dirty && stand !== "laeuft" && <span className="latex-dirty-punkt" aria-label="Änderungen nicht gebaut" />}
-        </button>
-        <span className="status latex-stand" data-testid="latex-stand" data-stand={stand} data-dirty={dirty || undefined}>
-          {badgeText(stand, ergebnis, dirty)}
-        </span>
-        <button
-          type="button"
-          aria-pressed={auto}
-          title="Nach einer Tipp-Pause und mit Strg+S neu bauen"
-          onClick={() => {
-            if (auto) clearTimeout(autoUhr.current);
-            latexEinstellung.merkeAuto(!auto);
-            setAuto(!auto);
-          }}
-        >
-          Auto-Kompilieren {auto ? "an" : "aus"}
-        </button>
-        <span className="auswahl" role="group" aria-label="Ansicht">
-          {ansichten.map(([a, name]) => (
-            <button key={a} type="button" aria-pressed={zeige === a} onClick={() => setAnsicht(a)}>
-              {name}
-            </button>
-          ))}
-        </span>
-        <button type="button" title="Strg+J" onClick={() => void vorwaerts()}>
-          → PDF
-        </button>
-        <button type="button" aria-pressed={gliederung} onClick={() => setGliederungWahl(!gliederung)}>
-          Gliederung
-        </button>
-        <button type="button" onClick={() => void exportiere()} disabled={pdfNr === 0}>
-          PDF exportieren
-        </button>
-        {kopfAktionen}
+          </span>
+          <button type="button" title="Strg+J" onClick={() => void vorwaerts()}>
+            → PDF
+          </button>
+          <button type="button" aria-pressed={gliederung} onClick={() => setGliederungWahl(!gliederung)}>
+            Gliederung
+          </button>
+        </div>
+        <div className="latex-kopf-gruppe latex-kopf-neben">
+          <label className="latex-kopf-haupt">
+            <span>Hauptdatei</span>
+            <select
+              aria-label="Hauptdatei"
+              value={haupt ?? ""}
+              onChange={(e) => {
+                setHaupt(e.target.value);
+                // The viewer reads the new main file's PDF; old result and jump belonged to the old one.
+                setErgebnis(null);
+                setSprung(null);
+                setPdfNr((n) => n + 1);
+              }}
+            >
+              {texDateien.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" onClick={() => void exportiere()} disabled={pdfNr === 0}>
+            PDF exportieren
+          </button>
+          {kopfAktionen}
+        </div>
       </header>
       {(hinweis || speicherFehler) && (
         <p className="latex-hinweis klein" role="status">

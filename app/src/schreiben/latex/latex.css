@@ -368,9 +368,83 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s2);
-  padding: var(--s1) var(--s3);
+  gap: var(--s1) var(--s2);
+  padding: var(--s1) var(--s2);
   border-bottom: 1px solid var(--rule);
+  background: var(--sheet);
+}
+
+.latex-kopf-gruppe {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.latex-kopf-ident {
+  gap: var(--s2);
+  margin-right: auto;
+}
+
+.latex-kopf-titel {
+  min-width: 0;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.latex-kopf-gruppe > button {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  white-space: nowrap;
+}
+
+.latex-kopf-gruppe > button:not(.primaer) {
+  padding: 0 var(--s1);
+}
+
+.latex-kopf-gruppe > button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.latex-flaeche-kopf .auswahl > button {
+  min-height: 24px;
+  padding: 0 var(--s1);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+}
+
+.latex-kopf-haupt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+  font-size: var(--t-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.latex-kopf-haupt > select {
+  min-height: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  max-width: 10rem;
+  padding: 0 var(--s1);
+  font-size: var(--t-xs);
+}
+
+.latex-flaeche-kopf .latex-stand {
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  white-space: nowrap;
 }
 
 .latex-stand[data-stand="ok"] {

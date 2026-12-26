@@ -1,4 +1,92 @@
 {
+  "0.8.82": [
+    {
+      "id": "uebung-dialog-status-0882",
+      "titel": "Klarerer Übung-starten-Dialog",
+      "kurz": "Mit Fortschritt und Abbruch.",
+      "satz": "Der Übung-starten-Dialog zeigt dir jetzt Fortschrittsbalken und Warnfarben sowie klare Knöpfe zum Weiterlaufenlassen im Hintergrund (Minimieren), Abbrechen und Neu starten.",
+      "ziel": "tutor",
+      "probier": "Starte eine Übung auf dem Whiteboard und schau dir Fortschritt, Warnhinweise und die Aktionsknöpfe an.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "plan-assistent-minimieren-0882",
+      "titel": "Plan-Assistent beim Denken minimierbar",
+      "kurz": "Weiterarbeiten mit Status-Chip.",
+      "satz": "Du kannst den Plan-Assistenten während laufender Anfragen jetzt über den Minimieren-Knopf, Escape oder einen Klick daneben als schwebenden Status-Chip ablegen, ohne Ergebnisse zu verlieren.",
+      "ziel": "heute",
+      "probier": "Hol im Plan-Assistenten einen Vorschlag und minimiere den Dialog, während er arbeitet.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "webkachel-bedienung-0882",
+      "titel": "Bessere Bedienung für Web-Kacheln",
+      "kurz": "Shift-Auswahl, Löschen, 8 Griffe.",
+      "satz": "Web-Kacheln lassen sich jetzt im Lesebereich anklicken, mit Shift mehrfach markieren, per Entf oder Rücktaste löschen, an allen acht Griffen vergrößern und über ein einheitliches Kachel-Menü steuern.",
+      "ziel": "tutor",
+      "probier": "Wähle eine Web-Kachel auf dem Whiteboard aus, zieh sie an einem Eckgriff größer oder öffne das Rechtsklick-Menü.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "suche-performance-0882",
+      "titel": "Behoben: Langsame Suche auf großen Vaults",
+      "satz": "Die Suche des Tutors prüft nicht mehr je Treffer jede bekannte Datei auf der Platte, sodass lange Hänger auf großen Vaults verschwinden.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "uebung-timeout-abbruch-0882",
+      "titel": "Behoben: Hänger und Windows-Limit bei Übungsvorbereitung",
+      "satz": "Die Übungsvorbereitung hat jetzt harte Zeitlimits je Planungsrunde und insgesamt, ein zuverlässiges Abbruch-Signal und übergibt lange Systemtexte unter Windows per Datei statt über die Kommandozeile.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "plan-assistent-prioritaet-0882",
+      "titel": "Behoben: Quellen-Priorität im Plan-Assistenten",
+      "satz": "Deine gewählte Quellen-Priorität in Schritt 3 des Plan-Assistenten bleibt beim Speichern jetzt zuverlässig stehen und wird nicht mehr von veralteten Ladevorgängen überschrieben.",
+      "ziel": "heute",
+      "art": "bug"
+    },
+    {
+      "id": "latex-speichern-0882",
+      "titel": "Behoben: Speichern von LaTeX-Dateien",
+      "satz": "Im LaTeX-Arbeitsplatz lassen sich .tex-Dateien jetzt mit denselben Schutz- und Konfliktprüfungen wie Markdown-Dateien speichern.",
+      "ziel": "dateien",
+      "art": "bug"
+    },
+    {
+      "id": "latex-autocomplete-dunkel-0882",
+      "titel": "Behoben: LaTeX-Autovervollständigung im Dunkelmodus",
+      "satz": "Das Autovervollständigungs-Popup im LaTeX-Editor nutzt jetzt die Design-Tokens für Dunkel- und Hellmodus, damit alle Vorschläge sauber lesbar bleiben.",
+      "ziel": "dateien",
+      "art": "bug"
+    },
+    {
+      "id": "latex-miktex-banner-0882",
+      "titel": "Behoben: MiKTeX-Update-Hinweis beim Kompilieren",
+      "satz": "Update-Hinweise von MiKTeX auf Windows werden nicht mehr als Kompilierfehler gewertet, sondern bei erfolgreichem PDF-Bau nur als klarer Hinweis angezeigt.",
+      "ziel": "dateien",
+      "art": "bug"
+    },
+    {
+      "id": "einstellungen-schalter-rechts-0882",
+      "titel": "Behoben: Schalter-Ausrichtung in den Einstellungen",
+      "satz": "Die Schalter in Einstellungszeilen stehen jetzt hinter dem Text bündig am rechten Rand wie die Knöpfe und Felder der übrigen Zeilen.",
+      "ziel": "einstellungen",
+      "art": "bug"
+    },
+    {
+      "id": "lernzeit-uhr-0882",
+      "titel": "Behoben: Lernzeit-Tracker nach zurückgestellter Uhr",
+      "satz": "Wenn die Systemuhr zurückgestellt wurde, bleibt der Lernzeit-Tracker nicht mehr dauerhaft auf aktiv hängen, sondern zieht den letzten Zeitstempel auf die aktuelle Zeit zurück.",
+      "ziel": "heute",
+      "art": "bug"
+    }
+  ],
   "0.8.81": [
     {
       "id": "latex-schmal-tooltip-0881",
