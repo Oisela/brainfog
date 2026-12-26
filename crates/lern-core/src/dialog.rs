@@ -968,6 +968,18 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_o
         "gleichungen",
         "herleitung",
         "herleitungen",
+        "tabelle",
+        "tabellen",
+        "grafik",
+        "grafiken",
+        "diagramm",
+        "diagramme",
+        "skizze",
+        "skizzen",
+        "darstellung",
+        "darstellungen",
+        "abbildung",
+        "abbildungen",
         "teil",
         "teile",
         "element",
@@ -1197,9 +1209,284 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_o
                     .iter()
                     .any(|t| t == "alles" || META_NOMEN.contains(&t.as_str())))
     };
+    // Match board-artifact summaries without an explicit location (e.g. "Tabelle und
+    // Erzeugungsformel zeigen schon alles zum Unterschied ...") only when a completeness
+    // quantifier follows the verb and no comma/finite clause introduces content.
+    let darstellung_zeigt_alles = || -> bool {
+        const ZEIGE_VERBEN: &[&str] =
+            &["zeigt", "zeigen", "enthält", "enthalten", "fasst", "fassen"];
+        const BOARD_NOMEN: &[&str] = &[
+            "kachel",
+            "kacheln",
+            "brett",
+            "whiteboard",
+            "tafel",
+            "tafeln",
+        ];
+        const META_ENDUNGEN: &[&str] = &[
+            "formel",
+            "formeln",
+            "tabelle",
+            "tabellen",
+            "gleichung",
+            "gleichungen",
+            "übersicht",
+            "uebersicht",
+            "zusammenfassung",
+            "herleitung",
+            "herleitungen",
+            "skizze",
+            "skizzen",
+            "diagramm",
+            "diagramme",
+            "grafik",
+            "grafiken",
+            "darstellung",
+            "darstellungen",
+            "abbildung",
+            "abbildungen",
+        ];
+        const SUBJEKT_ZUSAETZE: &[&str] = &[
+            "der", "die", "das", "diese", "dieser", "dieses", "alle", "und", "sowie", "neue",
+            "neuen", "kompakte", "kurze",
+        ];
+        const META_ADJ: &[&str] = &[
+            "wichtige",
+            "wichtigen",
+            "wesentliche",
+            "wesentlichen",
+            "nötige",
+            "nötigen",
+            "noetige",
+            "noetigen",
+            "relevante",
+            "relevanten",
+            "zentrale",
+            "zentralen",
+        ];
+        const THEMA_PRAEP: &[&str] = &[
+            "zum", "zur", "zu", "über", "ueber", "für", "fuer", "dazu", "hierzu",
+        ];
+        const KLAUSEL_ODER_VERB: &[&str] = &[
+            "dass",
+            "denn",
+            "da",
+            "indem",
+            "wodurch",
+            "wobei",
+            "sodass",
+            "während",
+            "waehrend",
+            "bevor",
+            "nachdem",
+            "solange",
+            "ob",
+            "wo",
+            "wie",
+            "warum",
+            "weshalb",
+            "wieso",
+            "ist",
+            "sind",
+            "war",
+            "waren",
+            "bleibt",
+            "bleiben",
+            "ergibt",
+            "ergeben",
+            "liefert",
+            "liefern",
+            "führt",
+            "fuehrt",
+            "führen",
+            "fuehren",
+            "macht",
+            "machen",
+            "nimmt",
+            "nehmen",
+            "steigt",
+            "steigen",
+            "fällt",
+            "faellt",
+            "fallen",
+            "wächst",
+            "waechst",
+            "wachsen",
+            "verschwindet",
+            "verschwinden",
+            "endet",
+            "enden",
+            "bricht",
+            "brechen",
+            "liegt",
+            "liegen",
+            "steht",
+            "stehen",
+            "geht",
+            "gehen",
+            "kommt",
+            "kommen",
+            "gibt",
+            "geben",
+            "heißt",
+            "heisst",
+            "bedeutet",
+            "bedeuten",
+            "beschreibt",
+            "beschreiben",
+            "besteht",
+            "bestehen",
+            "hängt",
+            "haengt",
+            "abhängt",
+            "abhaengt",
+        ];
+        let ist_darstellung_nomen = |s: &str| {
+            META_NOMEN.contains(&s)
+                || BOARD_NOMEN.contains(&s)
+                || META_ENDUNGEN
+                    .iter()
+                    .any(|e| s.len() > e.len() && s.ends_with(e))
+        };
+        let Some((pos, verb_len)) = aussen_ohne_satzzeichen.char_indices().find_map(|(i, _)| {
+            let prev_ok = aussen_ohne_satzzeichen[..i]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphanumeric());
+            if !prev_ok {
+                return None;
+            }
+            let rest = &aussen_ohne_satzzeichen[i..];
+            ZEIGE_VERBEN.iter().find_map(|v| {
+                rest.strip_prefix(v)
+                    .filter(|n| n.chars().next().is_none_or(|c| !c.is_alphanumeric()))
+                    .map(|_| (i, v.len()))
+            })
+        }) else {
+            return false;
+        };
+        let vor = aussen_ohne_satzzeichen[..pos].trim_end();
+        let verb = &aussen_ohne_satzzeichen[pos..pos + verb_len];
+        let nach = aussen_ohne_satzzeichen[pos + verb_len..].trim_start();
+        if nach.contains([',', '(', ')']) || nach.contains(" - ") {
+            return false;
+        }
+        let unmarkierte_formeln_bekannt = || -> bool {
+            const FORMEL_ZEICHEN: &[char] = &[
+                '/', 'ℏ', '^', '√', '⟨', '⟩', '†', '±', '·', '×', '≤', '≥', '≠', '≈', '∑', '∫',
+                '∞', '∂', '∇', '−', '+', '*', '_', '{', '}', '\\',
+            ];
+            const OP_ZEICHEN: &[char] = &['/', '^', '√', '±', '·', '×', '−', '+', '*', '-'];
+            let ist_formel_tok = |s: &str| s.chars().any(|c| FORMEL_ZEICHEN.contains(&c));
+            let ist_op_tok = |s: &str| !s.is_empty() && s.chars().all(|c| OP_ZEICHEN.contains(&c));
+            let toks: Vec<&str> = aussen.split_whitespace().collect();
+            let mut i = 0;
+            while i < toks.len() {
+                if !ist_formel_tok(toks[i]) {
+                    i += 1;
+                    continue;
+                }
+                let mut start = i;
+                let mut end = i;
+                while start > 0
+                    && (ist_op_tok(toks[start])
+                        || toks[start].starts_with(OP_ZEICHEN)
+                        || toks[start - 1].ends_with(OP_ZEICHEN))
+                {
+                    start -= 1;
+                    if toks[start].starts_with('|') || toks[start].starts_with('⟨') {
+                        break;
+                    }
+                }
+                while end + 1 < toks.len()
+                    && (ist_op_tok(toks[end])
+                        || toks[end].ends_with(OP_ZEICHEN)
+                        || toks[end + 1].starts_with(OP_ZEICHEN))
+                {
+                    end += 1;
+                }
+                let f_norm = formel_norm(&toks[start..=end].join(" "));
+                if !referenzen.iter().any(|r| ist_bekannte_formel(r, &f_norm)) {
+                    return false;
+                }
+                i = end + 1;
+            }
+            true
+        };
+        let vor_w = woerter(vor);
+        let subject_ok = !vor_w.is_empty()
+            && vor_w.iter().any(|t| ist_darstellung_nomen(t))
+            && vor_w.iter().all(|t| {
+                let s = t.as_str();
+                SUBJEKT_ZUSAETZE.contains(&s)
+                    || LAGE_ZUSAETZE.contains(&s)
+                    || ZAHLEN.contains(&s)
+                    || ist_darstellung_nomen(s)
+            });
+        if !subject_ok {
+            return false;
+        }
+        let mut nach_w = woerter(nach);
+        if matches!(verb, "fasst" | "fassen") && nach_w.last().is_some_and(|w| w == "zusammen") {
+            nach_w.pop();
+        }
+        // `LAGE_ZUSAETZE` contains "alle"/"alles", so keep them for the quantifier match below.
+        let ist_zusatz = |s: &str| LAGE_ZUSAETZE.contains(&s) && !matches!(s, "alle" | "alles");
+        let start = nach_w
+            .iter()
+            .position(|t| !ist_zusatz(t.as_str()))
+            .unwrap_or(nach_w.len());
+        let kern = &nach_w[start..];
+        let rest = match kern.first().map(String::as_str) {
+            Some("alles") => {
+                let mut idx = 1;
+                while kern
+                    .get(idx)
+                    .is_some_and(|t| META_ADJ.contains(&t.as_str()) || ist_zusatz(t.as_str()))
+                {
+                    idx += 1;
+                }
+                &kern[idx..]
+            }
+            Some("alle") => {
+                let mut idx = 1;
+                while kern
+                    .get(idx)
+                    .is_some_and(|t| ZAHLEN.contains(&t.as_str()) || META_ADJ.contains(&t.as_str()))
+                {
+                    idx += 1;
+                }
+                if !kern.get(idx).is_some_and(|t| ist_darstellung_nomen(t)) {
+                    return false;
+                }
+                idx += 1;
+                while kern.get(idx).is_some_and(|t| ist_zusatz(t.as_str())) {
+                    idx += 1;
+                }
+                &kern[idx..]
+            }
+            _ => return false,
+        };
+        let hat_und_klausel = rest
+            .iter()
+            .position(|w| matches!(w.as_str(), "und" | "sowie"))
+            .is_some_and(|i| rest.len() > i + 2);
+        let hat_zahl_ohne_ket = rest
+            .iter()
+            .any(|w| !w.contains('⟩') && w.chars().any(char::is_numeric));
+        (rest.is_empty()
+            || (THEMA_PRAEP.contains(&rest[0].as_str())
+                && !hat_und_klausel
+                && !hat_zahl_ohne_ket
+                && rest
+                    .iter()
+                    .all(|t| !KLAUSEL_ODER_VERB.contains(&t.as_str()))))
+            && unmarkierte_formeln_bekannt()
+    };
     ANFAENGE.iter().any(|a| beginnt_mit_phrase(&k, a))
         || ORT_ANFAENGE.iter().any(|o| ort_mit_lage(o, true))
         || (erlaubte_orte && ORTE.iter().any(|o| ort_mit_lage(o, false)))
+        || darstellung_zeigt_alles()
 }
 
 fn formeln_aussen(teil: &str, referenzen: &[String]) -> Option<(String, bool)> {
@@ -1928,6 +2215,98 @@ mod tests {
             &frage_ref,
             "Das war es: Auf dem Brett steht $\\sin\\theta_B = n$."
         ));
+    }
+
+    #[test]
+    fn suppresses_table_and_formula_meta_wrap_up_without_board_location_3071() {
+        let bisher = "Der Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ ab: $a|n\\rangle = \\sqrt{n}|n-1\\rangle$. Beim Grundzustand $|0\\rangle$ bricht die Leiter ab.";
+        let bisher_mit_nicht = "Der Vernichtungsoperator $a$ senkt $|n\\rangle$ ab. Auf den Grundzustand $|0\\rangle$ darf man ihn nicht weiter anwenden.";
+        let brett_ref = "Erzeugungsformel\0Tabelle\0|n⟩\0|0⟩\0a|0⟩ = 0";
+
+        let repro_3071 = "Das war es: Tabelle und Erzeugungsformel zeigen schon alles zum Unterschied zwischen |n⟩ und |0⟩.";
+        assert!(ist_meta_abschluss(bisher, brett_ref, repro_3071));
+        assert!(ist_wiederholung_mit_referenz(bisher, brett_ref, repro_3071));
+        assert!(ist_wiederholung(bisher_mit_nicht, repro_3071));
+
+        for wrap_up in [
+            "Das war es: Die Tabelle zeigt schon alles.",
+            "Das war's: Tabelle und Formel fassen alles zusammen.",
+            "Fertig: Die Übersicht enthält bereits alles Wesentliche zum Oszillator.",
+            "Das war es: Beide Formeln zeigen schon alles.",
+            "Das war es: Die Tabelle und die Erzeugungsformel fassen alle Schritte zusammen.",
+            "Das war es: Übersicht, Tabelle und Erzeugungsformel zeigen schon alles.",
+            "Das war es: Die Tabelle zeigt schon alle drei Rechenschritte.",
+            "Das war es: Tabelle und Formel zeigen schon alles Nötige zum harmonischen Oszillator.",
+            "Es fehlt nichts mehr. Tabelle und Erzeugungsformel zeigen schon alles zum Unterschied zwischen |n⟩ und |0⟩. Das war's.",
+            "Das war es: Die Tabelle zeigt schon alles für $a|0\\rangle = 0$.",
+        ] {
+            assert!(
+                ist_meta_abschluss(bisher, brett_ref, wrap_up),
+                "should classify as meta wrap-up: {wrap_up}"
+            );
+            assert!(
+                ist_wiederholung_mit_referenz(bisher, brett_ref, wrap_up),
+                "should suppress meta wrap-up: {wrap_up}"
+            );
+        }
+
+        // Must never swallow unknown formulas, real explanations, clauses, edits, or questions.
+        assert!(!ist_meta_abschluss(
+            bisher,
+            "",
+            "Das war es: Die Tabelle zeigt schon alles für $a|0\\rangle = 0$."
+        ));
+        for behalten in [
+            "Das war es: Die Tabelle zeigt schon alles zum Thema, denn die Energie ist gequantelt.",
+            "Das war es: Tabelle und Erzeugungsformel zeigen schon alles zum Unterschied zwischen |n⟩ und |0⟩ und die Eigenwerte sind reell.",
+            // Review #1090 (Muss 1): verb-list-independent structural guards after "und"/"sowie", "(", and " - ".
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und die Energie beträgt ℏω/2.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und der erste angeregte Zustand besitzt einen Knoten.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und der Erwartungswert entspricht dem Minimum.",
+            "Das war es: Die Tabelle zeigt schon alles zum Pendel und die Amplitude klingt exponentiell ab.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und jeder angeregte Zustand besitzt Knoten.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und dessen Energie entspricht dem Minimum.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und damit besitzt der Oszillator eine Nullpunktsenergie.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand und beim Pendel klingt die Amplitude exponentiell ab.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand - die Energie beträgt 3 eV.",
+            "Das war es: Die Tabelle zeigt schon alles zum Thema (die Energie beträgt ℏω/2).",
+            // Review #1090 (Muss 2): unknown unmarked formula or number without `$...$` in topic phrase.
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand mit Energie ℏω/2.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand mit Energie ℏω / 2.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand mit Energie 13.6 eV.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand mit Energie E0.",
+            "Das war es: Die Tabelle zeigt schon alles zu |2⟩.",
+            "Das war es: Die Tabelle zeigt schon alles zu x^2.",
+            "Das war es: Die Tabelle zeigt schon alles zu √2.",
+            "Das war es: Die Tabelle zeigt schon alles zu |n + 1⟩.",
+            "Das war es: Die Tabelle zeigt, dass die Eigenwerte reell sind.",
+            "Das war es: Die Tabelle zeigt eine lineare Abhängigkeit.",
+            "Das war es: Die Tabelle zeigt positive Energien.",
+            "Das war es: Die Tabelle zeigt für negative Zeiten ein anderes Vorzeichen.",
+            "Das war es: Die Tabelle zeigt nicht den Grundzustand.",
+            "Das war es: Die Tabelle zeigt alles, aber ein Schritt fehlt noch.",
+            "Das war es: Die Erzeugungsformel liefert |1⟩ aus |0⟩.",
+            "Das war es: Die Wellenfunktion zeigt schon alles.",
+            "Das war es: Die Energieerhaltung zeigt schon alles.",
+            "Das war es: Die Tabelle zeigt alle positiven Energien.",
+            "Das war es: Die Tabelle zeigt alle drei Eigenwerte.",
+            "Das war es: Die Tabelle zeigt alles zum Grundzustand. Was gilt bei $n = 0$?",
+            "Das war es: Tabelle und Erzeugungsformel zeigen schon alles zu $n = 0$: daraus folgt $a|0\\rangle = 0$.",
+            "Das war es: Die Tabelle zeigt schon alles zum Grundzustand, probier $n = 2$ selbst.",
+            "Die Tabelle zeigt schon alles zum Unterschied zwischen |n⟩ und |0⟩.",
+            "Das war es: Die Tabelle zeigt schon alles außer dem Grenzfall.",
+            "Das war es: Die Tabelle zeigt schon alles — nur für kleine Winkel.",
+            "Das war es: Die Eigenwerte sind reell, Tabelle und Formel zeigen schon alles.",
+        ] {
+            assert!(
+                !ist_meta_abschluss(bisher, brett_ref, behalten),
+                "must not classify as meta wrap-up: {behalten}"
+            );
+            assert!(
+                !ist_wiederholung_mit_referenz(bisher, brett_ref, behalten),
+                "must keep substantive explanation: {behalten}"
+            );
+        }
     }
 
     #[test]
