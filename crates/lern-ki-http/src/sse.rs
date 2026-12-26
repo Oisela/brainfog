@@ -35,6 +35,7 @@ pub(crate) struct SseLeser {
     offset: usize,
     event: Option<String>,
     data: String,
+    bom_geprueft: bool,
 }
 
 impl SseLeser {
@@ -66,9 +67,13 @@ impl SseLeser {
             let start = self.offset;
             let ende = start + rel;
             self.offset = ende + 1;
-            let zeile = std::str::from_utf8(&self.puffer[start..ende])
+            let mut zeile = std::str::from_utf8(&self.puffer[start..ende])
                 .map_err(|_| "Zeile ist kein UTF-8")?
                 .trim_end_matches('\r');
+            if !self.bom_geprueft {
+                self.bom_geprueft = true;
+                zeile = zeile.strip_prefix('\u{FEFF}').unwrap_or(zeile);
+            }
             if zeile.is_empty() {
                 let data = std::mem::take(&mut self.data);
                 let event = self.event.take();
@@ -76,7 +81,7 @@ impl SseLeser {
                     self.puffer.clear();
                     self.offset = 0;
                 }
-                if !data.is_empty() {
+                if !data.trim().is_empty() {
                     return Ok(Some((event, data)));
                 }
             } else if !zeile.starts_with(':') {
@@ -588,5 +593,35 @@ data: {"type":"content_block_start","index":1000000000,"content_block":{"type":"
         }
         let err = fehler.expect("expected event size limit error");
         assert!(err.contains("SSE-Event"), "{err}");
+    }
+
+    #[test]
+    fn sse_leser_handles_openrouter_keepalives_blank_data_bom_and_split_utf8() {
+        let mut leser = SseLeser::default();
+        let mut roh = Vec::new();
+        roh.extend_from_slice(b"\xEF\xBB\xBF: OPENROUTER PROCESSING\n\n");
+        roh.extend_from_slice(b"data:\n\n");
+        roh.extend_from_slice(b"data:   \n\n");
+        roh.extend_from_slice(
+            "event: message\n: OPENROUTER PROCESSING\ndata: {\"t\":\"Übung → 🚀\"}\n\n".as_bytes(),
+        );
+        roh.extend_from_slice(b": keepalive\n");
+
+        let mut events = Vec::new();
+        // Feed 1 byte at a time to force splits in the middle of 2-, 3-, and 4-byte UTF-8 chars.
+        for b in roh.chunks(1) {
+            leser.fuettern(b).unwrap();
+            while let Some(ev) = leser.naechstes().unwrap() {
+                events.push(ev);
+            }
+        }
+        assert_eq!(
+            events,
+            vec![(
+                Some("message".to_string()),
+                "{\"t\":\"Übung → 🚀\"}".to_string()
+            )]
+        );
+        assert!(leser.leer());
     }
 }
