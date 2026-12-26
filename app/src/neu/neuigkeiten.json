@@ -8,14 +8,14 @@
       "ziel": "tutor",
       "probier": "Starte eine Übung auf dem Whiteboard und schau dir Fortschritt, Warnhinweise und die Aktionsknöpfe an.",
       "art": "feature",
-      "grafik": "whiteboard"
+      "grafik": "allgemein"
     },
     {
       "id": "plan-assistent-minimieren-0882",
       "titel": "Plan-Assistent beim Denken minimierbar",
       "kurz": "Weiterarbeiten mit Status-Chip.",
       "satz": "Du kannst den Plan-Assistenten während laufender Anfragen jetzt über den Minimieren-Knopf, Escape oder einen Klick daneben als schwebenden Status-Chip ablegen, ohne Ergebnisse zu verlieren.",
-      "ziel": "tutor",
+      "ziel": "heute",
       "probier": "Hol im Plan-Assistenten einen Vorschlag und minimiere den Dialog, während er arbeitet.",
       "art": "feature",
       "grafik": "allgemein"
@@ -28,12 +28,12 @@
       "ziel": "tutor",
       "probier": "Wähle eine Web-Kachel auf dem Whiteboard aus, zieh sie an einem Eckgriff größer oder öffne das Rechtsklick-Menü.",
       "art": "feature",
-      "grafik": "whiteboard"
+      "grafik": "allgemein"
     },
     {
       "id": "suche-performance-0882",
       "titel": "Behoben: Langsame Suche auf großen Vaults",
-      "satz": "Die Suche im Fach und im Tutor prüft nicht mehr je Treffer jede bekannte Datei auf der Platte, sodass lange Hänger auf großen Vaults verschwinden.",
+      "satz": "Die Suche des Tutors prüft nicht mehr je Treffer jede bekannte Datei auf der Platte, sodass lange Hänger auf großen Vaults verschwinden.",
       "ziel": "tutor",
       "art": "bug"
     },
@@ -48,7 +48,7 @@
       "id": "plan-assistent-prioritaet-0882",
       "titel": "Behoben: Quellen-Priorität im Plan-Assistenten",
       "satz": "Deine gewählte Quellen-Priorität in Schritt 3 des Plan-Assistenten bleibt beim Speichern jetzt zuverlässig stehen und wird nicht mehr von veralteten Ladevorgängen überschrieben.",
-      "ziel": "tutor",
+      "ziel": "heute",
       "art": "bug"
     },
     {
