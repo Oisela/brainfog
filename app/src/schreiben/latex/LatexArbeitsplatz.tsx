@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { autocompletion, completionStatus, type Completion, type CompletionContext } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, keymap, lineNumbers, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { SymbolBild } from "../../design/SymbolBild";
 import "../schreiben.css";
@@ -28,7 +28,15 @@ export interface LatexKarteProps {
 export function LatexKarte({ titel, seite, stand, oeffne }: LatexKarteProps) {
   const karte = useRef<HTMLButtonElement>(null);
   return (
-    <button type="button" ref={karte} className="latex-karte" aria-label={`${titel} öffnen`} onClick={() => oeffne(karte.current!.getBoundingClientRect())}>
+    <button
+      type="button"
+      ref={karte}
+      className="latex-karte"
+      aria-label={`${titel} öffnen`}
+      onClick={() => {
+        if (karte.current) oeffne(karte.current.getBoundingClientRect());
+      }}
+    >
       <span className="latex-karte-kopf">
         <SymbolBild name="text" />
         <span className="latex-karte-titel">{titel}</span>
@@ -134,29 +142,42 @@ const latexHighlight = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 );
 
-/** The LaTeX source in CodeMirror, with syntax highlighting, `\` autocompletion, and writing coach marks. `erweiterungen`: e.g. the real writing coach (L3), read once on mounting. */
+const LEERE_MARKEN: LatexMarke[] = [];
+const LEERE_ERWEITERUNGEN: Extension[] = [];
+
+function baueMarken(text: string, marken: LatexMarke[]): DecorationSet {
+  const stellen = marken
+    .filter((m) => m.text.length > 0)
+    .map((m) => ({ m, von: text.indexOf(m.text) }))
+    .filter(({ von }) => von >= 0)
+    .sort((a, b) => a.von - b.von)
+    .map(({ m, von }) => Decoration.mark({ class: `schreib-${m.art}`, attributes: { title: m.hinweis } }).range(von, von + m.text.length));
+  return Decoration.set(stellen, true);
+}
+
+/** The LaTeX source in CodeMirror, with syntax highlighting, `\` autocompletion, and writing coach marks. `erweiterungen`: e.g. the real writing coach (L3), read once on mounting. `folgtQuelle`: sync external `quelle` replacements into the editor without recreating it. */
 export function LatexQuelle({
   quelle,
   aendern,
-  marken = [],
-  erweiterungen = [],
+  marken = LEERE_MARKEN,
+  erweiterungen = LEERE_ERWEITERUNGEN,
+  folgtQuelle = false,
 }: {
   quelle: string;
   aendern: (text: string) => void;
   marken?: LatexMarke[];
   erweiterungen?: Extension[];
+  folgtQuelle?: boolean;
 }) {
   const editor = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const markenFach = useRef(new Compartment());
   const aendernRef = useRef(aendern);
   aendernRef.current = aendern;
   useEffect(() => {
-    const stellen = marken
-      .map((m) => ({ m, von: quelle.indexOf(m.text) }))
-      .filter(({ von }) => von >= 0)
-      .sort((a, b) => a.von - b.von)
-      .map(({ m, von }) => Decoration.mark({ class: `schreib-${m.art}`, attributes: { title: m.hinweis } }).range(von, von + m.text.length));
+    if (!editor.current) return;
     const view = new EditorView({
-      parent: editor.current!,
+      parent: editor.current,
       state: EditorState.create({
         doc: quelle,
         extensions: [
@@ -167,15 +188,33 @@ export function LatexQuelle({
           autocompletion({ override: [latexVorschlaege], activateOnTyping: true }),
           latexHighlight,
           EditorView.lineWrapping,
-          EditorView.decorations.of(Decoration.set(stellen)),
+          markenFach.current.of(EditorView.decorations.of(baueMarken(quelle, marken))),
           EditorView.updateListener.of((u) => u.docChanged && aendernRef.current(u.state.doc.toString())),
           ...erweiterungen,
         ],
       }),
     });
-    return () => view.destroy();
+    viewRef.current = view;
+    return () => {
+      viewRef.current = null;
+      view.destroy();
+    };
     // Re-initialize only when the caller mounts a different file key.
   }, []);
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!folgtQuelle || !view) return;
+    const aktuell = view.state.doc.toString();
+    if (aktuell === quelle) return;
+    view.dispatch({ changes: { from: 0, to: aktuell.length, insert: quelle } });
+  }, [quelle, folgtQuelle]);
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: markenFach.current.reconfigure(EditorView.decorations.of(baueMarken(view.state.doc.toString(), marken))),
+    });
+  }, [marken, quelle]);
   return <div className="latex-quelle" ref={editor} onPointerDown={(e) => e.stopPropagation()} />;
 }
 
@@ -218,7 +257,7 @@ export function LatexArbeitsplatz({
 
   const zoom = (rueckwaerts: boolean) => {
     const el = wurzel.current;
-    if (!el || !von) return undefined;
+    if (!el || !von || typeof el.animate !== "function") return undefined;
     const ziel = el.getBoundingClientRect();
     if (!ziel.width || !ziel.height) return undefined;
     const klein = `translate(${von.left - ziel.left}px, ${von.top - ziel.top}px) scale(${von.width / ziel.width}, ${von.height / ziel.height})`;
@@ -229,10 +268,19 @@ export function LatexArbeitsplatz({
     return el.animate(rueckwaerts ? bilder.reverse() : bilder, { duration: ZOOM_MS, easing: "cubic-bezier(.2,.7,.2,1)", fill: "forwards" });
   };
 
-  useLayoutEffect(() => void zoom(false), []);
+  const zoomAnim = useRef<Animation | undefined>(undefined);
+  useLayoutEffect(() => {
+    zoomAnim.current = zoom(false);
+    return () => {
+      zoomAnim.current?.cancel();
+      zoomAnim.current = undefined;
+    };
+  }, []);
 
   const schliesse = () => {
+    zoomAnim.current?.cancel();
     const a = zoom(true);
+    zoomAnim.current = a;
     if (a) a.onfinish = zu;
     else zu();
   };
@@ -366,7 +414,7 @@ export function LatexArbeitsplatz({
                     )}
                     {offen &&
                       liste.map((d) => {
-                        const name = d.pfad.split("/").pop()!;
+                        const name = d.pfad.split("/").pop() ?? d.pfad;
                         return (
                           <button
                             key={d.pfad}
@@ -403,7 +451,7 @@ export function LatexArbeitsplatz({
           <div className="latex-editor-hinweis">
             <span className="gedaempft klein">Tipp: Tippe <code>\</code> für LaTeX-Autovervollständigung (z. B. <code>\frac</code>, <code>\oint</code>, <code>\begin</code>)</span>
           </div>
-          <LatexQuelle key={aktiveDatei ?? titel} quelle={quelle} aendern={aendern} marken={marken} />
+          <LatexQuelle key={aktiveDatei ?? titel} quelle={quelle} aendern={aendern} marken={marken} folgtQuelle />
           {fehler}
         </div>
         <div className="latex-vorschau mit-viewer">{vorschau}</div>
