@@ -3,7 +3,7 @@
     {
       "id": "tutor-probe-banner-0879",
       "titel": "Tutor-Spalte bleibt bei Probeprüfung erreichbar",
-      "kurz": "Vollständig scrollbar bei offenem Banner.",
+      "kurz": "Scrollbar bei offenem Banner.",
       "satz": "In schmalen oder niedrigen Fenstern (etwa 800×560 und 800×720) scrollt die Tutor-Spalte bei geöffnetem Probeprüfungs-Banner und Feynman- oder Fragen-Block jetzt sauber, sodass Kopf, Banner und „Senden“ erreichbar bleiben.",
       "ziel": "tutor",
       "probier": "Öffne den Tutor in einem schmalen Fenster mit aktivem Probeprüfungs-Banner und prüfe, dass sich alle Bereiche erreichen lassen.",
