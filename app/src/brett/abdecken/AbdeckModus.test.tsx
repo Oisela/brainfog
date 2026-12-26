@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, StrictMode, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import { AbdeckEbene, AbdeckLeiste, useAbdeckModus, type AbdeckSteuerung } from "./AbdeckModus";
 
@@ -282,6 +282,60 @@ describe("AbdeckModus", () => {
     zeige(<AbdeckEbene elemente={[A]} kisten={kisten} aufgedeckt={new Set(["a"])} onUmschalten={() => {}} />);
     const { left, top, width } = kasten.querySelector<HTMLElement>(".brett-abdeckung-gruppe")!.style;
     expect([left, top, width]).toEqual(["700px", "60px", "100px"]);
+  });
+
+  describe("on a tall solution sheet in a small board", () => {
+    const BLATT = { x: 48, y: 180, b: 600, h: 2400 };
+    const LEISTE_OBEN = 550;
+    const zeigeBlatt = (breite: number, transform: string) => {
+      const mass = (name: string, wert: (el: HTMLElement) => number) =>
+        vi.spyOn(HTMLElement.prototype, name as "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+          return wert(this);
+        });
+      mass("clientWidth", (el) => (el.className === "brett" ? breite : 0));
+      mass("clientHeight", (el) => (el.className === "brett" ? 600 : 0));
+      mass("offsetTop", (el) => (el.className === "brett-abdeck-leiste" ? LEISTE_OBEN : 0));
+      const nichts = () => {};
+      zeige(
+        <div className="brett">
+          <div className="brett-welt" style={{ transform }}>
+            <AbdeckEbene elemente={[A]} kisten={new Map([["a", BLATT]])} aufgedeckt={new Set(["a"])} onUmschalten={nichts} />
+          </div>
+          <AbdeckLeiste aufgedeckt={1} gesamt={1} onAlleAbdecken={nichts} onAlleAufdecken={nichts} onBeenden={nichts} />
+        </div>,
+      );
+    };
+    const lage = () => {
+      const { left, top, width } = kasten.querySelector<HTMLElement>(".brett-abdeckung-gruppe")!.style;
+      return { left: parseFloat(left), top: parseFloat(top), width: parseFloat(width) };
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    for (const breite of [368, 698, 1338]) {
+      it(`keeps the buttons in view above the bar (board ${breite} px)`, () => {
+        zeigeBlatt(breite, "translate(0px, 0px) scale(1)");
+        const { left, top, width } = lage();
+        expect(left).toBe(48);
+        expect(left + width).toBe(Math.min(breite, 648));
+        expect(top + 15).toBeLessThan(LEISTE_OBEN);
+        expect(top).toBeGreaterThan(BLATT.y + 64);
+      });
+    }
+
+    it("follows a pan that only changes the transform, down to the tile's own lower edge", async () => {
+      zeigeBlatt(698, "translate(0px, 0px) scale(1)");
+      const vorher = lage().top;
+      const welt = kasten.querySelector<HTMLElement>(".brett-welt")!;
+      const schiebe = (transform: string) =>
+        act(async () => {
+          welt.style.transform = transform;
+          await new Promise((r) => setTimeout(r, 0));
+        });
+      await schiebe("translate(-100px, -300px) scale(1)");
+      expect(lage()).toEqual({ left: 100, top: vorher + 300, width: 548 });
+      await schiebe("translate(0px, -2200px) scale(1)");
+      expect(lage().top).toBe(2580);
+    });
   });
 
   it("is operable by keyboard: Enter/Space reveal and rate, g/n rate, shortcuts with modifiers pass through", () => {

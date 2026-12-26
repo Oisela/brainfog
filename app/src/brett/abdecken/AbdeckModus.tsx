@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import type { Kiste } from "../geometrie";
 import {
   abdeckBox,
   abdeckbareElemente,
   kachelBezeichnung,
+  knopfLage,
   wiederholeNochmal,
   zaehleAufgedeckt,
   zaehleBewertungen,
@@ -167,7 +168,7 @@ export function useAbdeckModus(brettId: string, elemente: readonly BrettLiegend[
   };
 }
 
-/** Compact top action bar shown while cover mode is active. */
+/** Compact action bar at the lower edge of the board, shown while cover mode is active. */
 export function AbdeckLeiste({
   aufgedeckt,
   gesamt,
@@ -217,7 +218,7 @@ export function AbdeckLeiste({
         disabled={nochmal === 0 || !nurNochmal}
         onClick={nurNochmal}
       >
-        Nur Nochmal abdecken
+        Nur Nochmal
       </button>
       <button
         type="button"
@@ -227,7 +228,7 @@ export function AbdeckLeiste({
         disabled={aufgedeckt === 0}
         onClick={onAlleAbdecken}
       >
-        Alle abdecken
+        Alle zu
       </button>
       <button
         type="button"
@@ -237,7 +238,7 @@ export function AbdeckLeiste({
         disabled={gesamt === 0 || aufgedeckt >= gesamt}
         onClick={onAlleAufdecken}
       >
-        Alle aufdecken
+        Alle auf
       </button>
       <button
         type="button"
@@ -276,6 +277,44 @@ function AbdeckSymbol() {
 }
 
 /**
+ * The part of the board above the action bar, in world pixels. Read from the DOM: while panning, the
+ * board moves only by the inline transform of `.brett-welt`, without rendering React (0.9, WBA1).
+ */
+function useSicht(marke: RefObject<HTMLElement | null>): Kiste | undefined {
+  const [sicht, setSicht] = useState<Kiste>();
+  const miss = useCallback(() => {
+    const welt = marke.current?.closest<HTMLElement>(".brett-welt");
+    const brett = welt?.closest<HTMLElement>(".brett");
+    if (!welt || !brett || !(brett.clientWidth > 0)) return;
+    const { a: k, e: x, f: y } = new DOMMatrixReadOnly(welt.style.transform);
+    const unten = brett.querySelector<HTMLElement>(":scope > .brett-abdeck-leiste")?.offsetTop ?? brett.clientHeight;
+    const neu = { x: -x / k, y: -y / k, b: brett.clientWidth / k, h: (unten - LUFT) / k };
+    setSicht((alt) => (alt && alt.x === neu.x && alt.y === neu.y && alt.b === neu.b && alt.h === neu.h ? alt : neu));
+  }, [marke]);
+
+  useLayoutEffect(miss);
+  useLayoutEffect(() => {
+    const welt = marke.current?.closest<HTMLElement>(".brett-welt");
+    const brett = welt?.closest<HTMLElement>(".brett");
+    if (!welt || !brett) return;
+    const bewegung = new MutationObserver(miss);
+    bewegung.observe(welt, { attributes: true, attributeFilter: ["style"] });
+    const groesse = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(miss);
+    groesse?.observe(brett);
+    const leiste = brett.querySelector(":scope > .brett-abdeck-leiste");
+    if (leiste) groesse?.observe(leiste);
+    return () => {
+      bewegung.disconnect();
+      groesse?.disconnect();
+    };
+  }, [marke, miss]);
+  return sicht;
+}
+
+/** Air between the buttons of a tile and the action bar, in screen pixels. */
+const LUFT = 4;
+
+/**
  * Clickable and keyboard-accessible cover overlays placed in `.brett-ebene` (world coordinates)
  * so every tile keeps its spatial position on the whiteboard.
  */
@@ -297,9 +336,12 @@ export function AbdeckEbene({
   const kontext = ABDECK_KONTEXT.get(onUmschalten)?.current;
   const bewertungen = bewertungenProp ?? kontext?.bewertungen ?? LEER_BEWERTUNGEN;
   const bewerten = onBewerten ?? kontext?.bewerten;
+  const marke = useRef<HTMLSpanElement>(null);
+  const sicht = useSicht(marke);
 
   return (
     <>
+      <span ref={marke} hidden />
       {elemente.map((el) => {
         const k = abdeckBox(el, kisten.get(el.id));
         const istAuf = aufgedeckt.has(el.id);
@@ -312,7 +354,7 @@ export function AbdeckEbene({
             data-bewertung-stand={bewertung ?? undefined}
             style={
               istAuf
-                ? { left: k.x, top: k.y + k.h, width: k.b }
+                ? knopfLage(k, sicht)
                 : { left: k.x, top: k.y, width: k.b, height: k.h }
             }
             onPointerDown={(e) => e.stopPropagation()}

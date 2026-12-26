@@ -8,7 +8,9 @@
 
 .brett-abdeck-leiste {
   position: absolute;
-  top: calc(var(--s3) + var(--wb-kopf-h, 0px));
+  /* At the lower edge: tiles are framed to the top, so up there the bar lay on their heading and tools. */
+  --abdeck-unten: var(--s3);
+  bottom: var(--abdeck-unten);
   left: 50%;
   transform: translateX(-50%);
   z-index: var(--z-leiste);
@@ -16,7 +18,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: var(--s2);
+  gap: var(--s1);
   /* Without a width of its own, `left: 50%` lets the bar use only half the board and wrap early. */
   width: max-content;
   max-width: calc(100% - var(--s6));
@@ -24,6 +26,16 @@
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-md);
+}
+
+/* Above the board's own bottom bar (`.brett-unten`), when something is in it. */
+.brett-abdeck-leiste:has(~ .brett-unten > :not([hidden])) {
+  --abdeck-unten: calc(var(--s3) + var(--knopf-h) + 2 * var(--s1) + 2px + var(--s2));
+}
+
+/* The page "Tutor" lies under the tutor bar, like its `.brett-unten`. */
+.tutor-whiteboard .brett-abdeck-leiste {
+  bottom: calc(var(--leiste-unten, 0px) + var(--abdeck-unten));
 }
 
 .brett-abdeck-zaehler,
@@ -51,7 +63,7 @@
   pointer-events: none;
 }
 
-/* On the lower edge of the tile: clear of its caption, over its padding only. The rest (15 px) just fits
+/* On the lower edge of the tile, or of its visible part (`knopfLage`): clear of its caption, over its padding only. The rest (15 px) just fits
    the margin around a tile at the largest automatic zoom (KACHEL_RAND 24 px at KACHEL_ZOOM_MAX 1.6). */
 .brett-abdeckung-gruppe.aufgedeckt {
   /* Above the covers of neighbouring tiles. */
