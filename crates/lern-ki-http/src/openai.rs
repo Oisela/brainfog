@@ -516,11 +516,25 @@ impl OpenAiSammler {
         data: &str,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(), HttpFehler> {
+        let data = data.trim();
+        // OpenRouter and OpenAI-compatible gateways terminate SSE streams with `data: [DONE]`.
+        if data.is_empty() || data == "[DONE]" {
+            return Ok(());
+        }
         let v: Value =
             serde_json::from_str(data).map_err(|_| self.abbruch("kaputte Zeile im Datenstrom"))?;
-        let typ = event
-            .filter(|e| !e.is_empty())
-            .or_else(|| v["type"].as_str())
+        if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
+            let meldung = err["message"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| err.as_str().filter(|s| !s.is_empty()))
+                .unwrap_or("Fehler im Antwortstrom.");
+            return Err(self.z.fehler(meldung));
+        }
+        let typ = v["type"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .or_else(|| event.filter(|e| !e.is_empty()))
             .unwrap_or("");
         match typ {
             "response.created" => {
@@ -1375,5 +1389,70 @@ mod tests {
         assert!(req.starts_with("GET /v1/models "), "{req}");
         assert!(!req.to_ascii_lowercase().contains("http-referer:"));
         assert!(!req.to_ascii_lowercase().contains("x-title:"));
+    }
+
+    #[test]
+    fn openrouter_sse_handles_keepalives_done_marker_split_utf8_and_message_event() {
+        let strom = concat!(
+            ": OPENROUTER PROCESSING\n\n",
+            "data:   \n\n",
+            "data: {\"type\":\"response.created\",\"response\":{\"model\":\"anthropic/claude-sonnet-4\"}}\n\n",
+            ": OPENROUTER PROCESSING\n\n",
+            "event: message\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Übung → 🚀\"}\n\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"model\":\"anthropic/claude-sonnet-4\",\"usage\":{\"input_tokens\":12,\"output_tokens\":4}}}\n\n",
+            "data: [DONE]\n\n",
+        );
+
+        let mut s = OpenAiSammler::neu("anthropic/claude-sonnet-4", 512);
+        let mut gestreamt = String::new();
+        // 1-byte chunks split every multi-byte UTF-8 character across chunk boundaries.
+        for b in strom.as_bytes().chunks(1) {
+            s.stueck(b, &mut |t| gestreamt.push_str(t)).unwrap();
+        }
+        let zug = s.ende().unwrap();
+        assert_eq!(gestreamt, "Übung → 🚀");
+        assert_eq!(zug.text, "Übung → 🚀");
+        assert_eq!(zug.modell, "anthropic/claude-sonnet-4");
+        assert_eq!(zug.verbrauch.tokens_ein, 12);
+        assert_eq!(zug.verbrauch.tokens_aus, 4);
+    }
+
+    #[test]
+    fn openrouter_error_frame_returns_provider_message_instead_of_broken_line() {
+        // OpenRouter mid-stream error without `event: error` or top-level `"type": "error"`.
+        let mut s = OpenAiSammler::neu("anthropic/claude-sonnet-4", 512);
+        let err = s
+            .stueck(
+                b": OPENROUTER PROCESSING\n\ndata: {\"error\":{\"code\":502,\"message\":\"Provider returned error\"}}\n\n",
+                &mut |_| {},
+            )
+            .unwrap_err();
+        match err {
+            HttpFehler::Stream { meldung, verbrauch } => {
+                assert_eq!(meldung, "Provider returned error");
+                assert_eq!(verbrauch, Some(lern_core::ki::Verbrauch::default()));
+            }
+            anderes => panic!("unerwarteter Fehler: {anderes:?}"),
+        }
+
+        // String-valued error field still reports its concrete message.
+        let mut s = OpenAiSammler::neu("anthropic/claude-sonnet-4", 512);
+        let err = s
+            .stueck(b"data: {\"error\":\"Upstream timeout\"}\n\n", &mut |_| {})
+            .unwrap_err();
+        match err {
+            HttpFehler::Stream { meldung, .. } => assert_eq!(meldung, "Upstream timeout"),
+            anderes => panic!("unerwarteter Fehler: {anderes:?}"),
+        }
+
+        // Truly malformed non-JSON data still fails as broken stream line.
+        let mut s = OpenAiSammler::neu("anthropic/claude-sonnet-4", 512);
+        let err = s.stueck(b"data: {kaputt\n\n", &mut |_| {}).unwrap_err();
+        match err {
+            HttpFehler::Stream { meldung, .. } => {
+                assert_eq!(meldung, "kaputte Zeile im Datenstrom")
+            }
+            anderes => panic!("unerwarteter Fehler: {anderes:?}"),
+        }
     }
 }
