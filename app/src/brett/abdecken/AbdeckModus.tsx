@@ -192,16 +192,33 @@ export function AbdeckLeiste({
   const gewusst = gewusstProp ?? kontext?.anzahlGewusst ?? 0;
   const nochmal = nochmalProp ?? kontext?.anzahlNochmal ?? 0;
   const nurNochmal = onNurNochmalAbdecken ?? kontext?.nurNochmalAbdecken;
+  const wurzel = useRef<HTMLDivElement>(null);
+
+  // `.brett-unten` wraps (a long step sentence), so the space it takes is measured, not assumed.
+  useLayoutEffect(() => {
+    const leiste = wurzel.current;
+    const unten = leiste?.parentElement?.querySelector<HTMLElement>(":scope > .brett-unten");
+    if (!leiste || !unten) return;
+    const miss = () => {
+      if (unten.offsetHeight > 0) leiste.style.setProperty("--abdeck-unten", `calc(var(--s3) + ${unten.offsetHeight}px + var(--s2))`);
+      else leiste.style.removeProperty("--abdeck-unten");
+    };
+    miss();
+    const groesse = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(miss);
+    groesse?.observe(unten);
+    return () => groesse?.disconnect();
+  }, []);
 
   return (
     <div
+      ref={wurzel}
       className="brett-abdeck-leiste"
       role="toolbar"
       aria-label="Abdeck-Modus"
       data-testid="brett-abdeck-leiste"
     >
       <span className="brett-abdeck-zaehler" aria-live="polite" data-testid="brett-abdeck-zaehler">
-        {aufgedeckt} / {gesamt} aufgedeckt
+        {aufgedeckt} / {gesamt} offen
       </span>
       <span
         className="brett-abdeck-bewertung-zaehler"
@@ -301,8 +318,14 @@ function useSicht(marke: RefObject<HTMLElement | null>): Kiste | undefined {
     bewegung.observe(welt, { attributes: true, attributeFilter: ["style"] });
     const groesse = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(miss);
     groesse?.observe(brett);
+    // The bar also moves without changing its size: with the tutor bar (`--leiste-unten` on the root)
+    // and with `.brett-unten` (`--abdeck-unten` on the bar itself).
+    bewegung.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
     const leiste = brett.querySelector(":scope > .brett-abdeck-leiste");
-    if (leiste) groesse?.observe(leiste);
+    if (leiste) {
+      groesse?.observe(leiste);
+      bewegung.observe(leiste, { attributes: true, attributeFilter: ["style"] });
+    }
     return () => {
       bewegung.disconnect();
       groesse?.disconnect();

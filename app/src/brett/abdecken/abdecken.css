@@ -8,7 +8,8 @@
 
 .brett-abdeck-leiste {
   position: absolute;
-  /* At the lower edge: tiles are framed to the top, so up there the bar lay on their heading and tools. */
+  /* At the lower edge: tiles are framed to the top, so up there the bar lay on their heading and tools.
+     AbdeckLeiste raises it above the board's own bottom bar (`.brett-unten`), when something is in that. */
   --abdeck-unten: var(--s3);
   bottom: var(--abdeck-unten);
   left: 50%;
@@ -26,11 +27,6 @@
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-md);
-}
-
-/* Above the board's own bottom bar (`.brett-unten`), when something is in it. */
-.brett-abdeck-leiste:has(~ .brett-unten > :not([hidden])) {
-  --abdeck-unten: calc(var(--s3) + var(--knopf-h) + 2 * var(--s1) + 2px + var(--s2));
 }
 
 /* The page "Tutor" lies under the tutor bar, like its `.brett-unten`. */

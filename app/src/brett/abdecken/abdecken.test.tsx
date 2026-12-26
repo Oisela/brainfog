@@ -217,7 +217,7 @@ describe("BrettFlaeche Abdeck-Modus (#2639)", () => {
     expect(schalter.getAttribute("aria-pressed")).toBe("true");
 
     const zaehler = () => el.querySelector('[data-testid="brett-abdeck-zaehler"]')?.textContent?.trim();
-    expect(zaehler()).toBe("0 / 3 aufgedeckt");
+    expect(zaehler()).toBe("0 / 3 offen");
 
     // Heading and frame are excluded; all 3 content tiles get covers
     expect(el.querySelector('[data-abdeckung-fuer="titel-1"]')).toBeNull();
@@ -234,7 +234,7 @@ describe("BrettFlaeche Abdeck-Modus (#2639)", () => {
     act(() => deckFormel.click());
     expect(deckFormel.dataset.aufgedeckt).toBe("true");
     expect(deckFormel.getAttribute("aria-pressed")).toBe("true");
-    expect(zaehler()).toBe("1 / 3 aufgedeckt");
+    expect(zaehler()).toBe("1 / 3 offen");
 
     // Reveal second tile by keyboard Enter
     act(() => {
@@ -242,7 +242,7 @@ describe("BrettFlaeche Abdeck-Modus (#2639)", () => {
       deckText.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     });
     expect(deckText.dataset.aufgedeckt).toBe("true");
-    expect(zaehler()).toBe("2 / 3 aufgedeckt");
+    expect(zaehler()).toBe("2 / 3 offen");
 
     // Reveal third tile by keyboard Space
     act(() => {
@@ -250,12 +250,12 @@ describe("BrettFlaeche Abdeck-Modus (#2639)", () => {
       deckRechnung.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
     });
     expect(deckRechnung.dataset.aufgedeckt).toBe("true");
-    expect(zaehler()).toBe("3 / 3 aufgedeckt");
+    expect(zaehler()).toBe("3 / 3 offen");
 
     // Re-cover first tile by clicking it again
     act(() => deckFormel.click());
     expect(deckFormel.dataset.aufgedeckt).toBe("false");
-    expect(zaehler()).toBe("2 / 3 aufgedeckt");
+    expect(zaehler()).toBe("2 / 3 offen");
 
     // No persistence calls, board JSON untouched
     expect(aendern).not.toHaveBeenCalled();
@@ -275,19 +275,19 @@ describe("BrettFlaeche Abdeck-Modus (#2639)", () => {
     const beenden = el.querySelector<HTMLButtonElement>('[data-testid="brett-abdeck-beenden"]')!;
     const zaehler = () => el.querySelector('[data-testid="brett-abdeck-zaehler"]')?.textContent?.trim();
 
-    expect(zaehler()).toBe("0 / 2 aufgedeckt");
+    expect(zaehler()).toBe("0 / 2 offen");
     expect(alleZu.disabled).toBe(true);
     expect(alleAuf.disabled).toBe(false);
 
     // Reveal all
     act(() => alleAuf.click());
-    expect(zaehler()).toBe("2 / 2 aufgedeckt");
+    expect(zaehler()).toBe("2 / 2 offen");
     expect(alleAuf.disabled).toBe(true);
     expect(alleZu.disabled).toBe(false);
 
     // Cover all again
     act(() => alleZu.click());
-    expect(zaehler()).toBe("0 / 2 aufgedeckt");
+    expect(zaehler()).toBe("0 / 2 offen");
     expect(alleZu.disabled).toBe(true);
 
     // Exit via button
@@ -306,7 +306,7 @@ describe("BrettFlaeche Abdeck-Modus (#2639)", () => {
     // Re-open, reveal one, then switch boards -> cover mode resets cleanly
     act(() => schalter.click());
     act(() => el.querySelector<HTMLButtonElement>('[data-abdeckung-fuer="formel-1"]')!.click());
-    expect(zaehler()).toBe("1 / 2 aufgedeckt");
+    expect(zaehler()).toBe("1 / 2 offen");
 
     renderBrett(standB);
     expect(el.querySelector('[data-testid="brett-abdeck-leiste"]')).toBeNull();
@@ -379,7 +379,7 @@ describe("BrettFlaeche Abdeck-Modus (#2639)", () => {
 
     // Trigger "Nur Nochmal abdecken"
     act(() => nurNochmal().click());
-    expect(aufZaehler()).toBe("2 / 3 aufgedeckt");
+    expect(aufZaehler()).toBe("2 / 3 offen");
     expect(bewZaehler()).toBe("Gewusst: 1 · Nochmal: 0");
     expect(nurNochmal().disabled).toBe(true);
 
