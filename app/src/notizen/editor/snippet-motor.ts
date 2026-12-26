@@ -93,11 +93,16 @@ export interface Stopps {
 
 export const setzeStopps = StateEffect.define<Stopps | null>({ map: (v, m) => v && verschiebe(v, m) });
 
+function verschiebe(v: Stopps, m: ChangeDesc): Stopps {
+  return { ...v, liste: v.liste.map((s) => verschiebeStopp(s, m)) };
+}
+
 /**
- * The stops after a change. A stop goes with the text around it: after Ctrl+Z on `\frac{|}{}` Tab
- * must not stop in what was typed before. `null` if there is no stop left to go to.
+ * The stops after Ctrl+Z. The stops of a snippet that is taken back go with it, or Tab would stop
+ * in what was typed before; `null` if there is none left to go to. Only for undo: Backspace in an
+ * empty `{|}` also deletes the text around a stop, but the way to the next one stays.
  */
-function verschiebe(v: Stopps, m: ChangeDesc): Stopps | null {
+function nimmZurueck(v: Stopps, m: ChangeDesc): Stopps | null {
   const weg = (pos: number) => m.mapPos(pos, 1, MapMode.TrackDel) === null;
   const bleibt = v.liste.map((s) => !weg(s.von) && !weg(s.bis));
   const liste = v.liste.filter((_, i) => bleibt[i]).map((s) => verschiebeStopp(s, m));
@@ -122,7 +127,7 @@ export const stoppFeld = StateField.define<Stopps | null>({
     for (const e of tr.effects) if (e.is(setzeStopps)) return e.value;
     if (!v) return v;
     if (tr.isUserEvent("select.pointer")) return null;
-    if (tr.docChanged) v = verschiebe(v, tr.changes);
+    if (tr.docChanged) v = tr.isUserEvent("undo") ? nimmZurueck(v, tr.changes) : verschiebe(v, tr.changes);
     if (!v) return v;
     const kopf = tr.state.selection.main.head;
     const von = Math.min(...v.liste.map((s) => s.von));
@@ -209,10 +214,12 @@ function ausKlammern(state: EditorState, pos: number): TransactionSpec | null {
   if (!ort) return null;
   let ziel = ort.bis;
   // Brackets that open after the cursor are not the one it is in: `\frac{a| + (b)}` leaves the `}`.
-  let tiefe = 0;
-  for (const m of state.sliceDoc(pos, ort.innenBis).matchAll(/([([{])|[)\]}]/g)) {
-    tiefe += m[1] ? 1 : -1;
-    if (tiefe < 0) {
+  // Braces count by themselves, they always come in pairs; `[0,1[` never closes its bracket.
+  const tiefe = { geschweift: 0, andere: 0 };
+  for (const m of state.sliceDoc(pos, ort.innenBis).matchAll(/[()[\]{}]/g)) {
+    const art = "{}".includes(m[0]) ? "geschweift" : "andere";
+    tiefe[art] += "([{".includes(m[0]) ? 1 : -1;
+    if (tiefe[art] < 0) {
       ziel = pos + m.index + 1;
       break;
     }

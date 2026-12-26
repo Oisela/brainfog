@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-import { history, undo } from "@codemirror/commands";
+import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import { history, historyKeymap, undo } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState, type Extension, type TransactionSpec } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, keymap } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
 import { formelAn, matheSyntax } from "./mathe";
 import { enterSpec, entfalte, entfaltung, snippets, snippetSpec, stoppFeld, stoppSpec, suche, tabSpec } from "./snippet-motor";
@@ -266,6 +267,8 @@ describe("tabSpec", () => {
     // Brackets that open after the cursor are not the ones it is in.
     ["$\\frac{a| + (b)}{c}$", "$\\frac{a + (b)}|{c}$"],
     ["$a| + f(x)$", "$a + f(x)$|"],
+    // A half-open interval never closes its bracket.
+    ["$\\frac{a| \\in [0,1[}{c}$", "$\\frac{a \\in [0,1[}|{c}$"],
   ])("leaves the bracket, then the formula: %j → %j", (mit, erwartet) => {
     expect(nach(mit)).toBe(erwartet);
   });
@@ -326,9 +329,9 @@ describe("the keys and the input handler", () => {
     return view;
   }
 
-  const CODES: Record<string, number> = { Tab: 9, Enter: 13, Escape: 27 };
-  function taste(v: EditorView, key: string, shiftKey = false): boolean {
-    const e = new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true });
+  const CODES: Record<string, number> = { Tab: 9, Enter: 13, Escape: 27, Backspace: 8, z: 90, y: 89 };
+  function taste(v: EditorView, key: string, mehr: KeyboardEventInit = {}): boolean {
+    const e = new KeyboardEvent("keydown", { key, ...mehr, bubbles: true, cancelable: true });
     // happy-dom leaves `keyCode` at 0; CodeMirror reads it.
     Object.defineProperty(e, "keyCode", { value: CODES[key] });
     v.contentDOM.dispatchEvent(e);
@@ -339,13 +342,66 @@ describe("the keys and the input handler", () => {
     const v = ansicht(bruch());
     expect(taste(v, "Tab")).toBe(true);
     expect(bild(v.state)).toBe("$\\frac{}{|}$ Text");
-    expect(taste(v, "Tab", true)).toBe(true);
+    expect(taste(v, "Tab", { shiftKey: true })).toBe(true);
     expect(bild(v.state)).toBe("$\\frac{|}{}$ Text");
     expect(taste(v, "Escape")).toBe(true);
     expect(v.state.field(stoppFeld)).toBeNull();
     expect(bild(v.state)).toBe("$\\frac{|}{}$ Text");
     // Without stops Escape is free for whoever comes next.
     expect(taste(v, "Escape")).toBe(false);
+  });
+
+  /** Bracket closing and history around the engine, in the order of `SeitenEditor`. */
+  function mitKlammern(): EditorView {
+    return ansicht(zustand("$|$", closeBrackets(), keymap.of([...closeBracketsKeymap, ...historyKeymap])));
+  }
+
+  /** Types through the input handlers, as CodeMirror does; `⇥` is Tab, `⌫` Backspace. */
+  function druecke(v: EditorView, eingabe: string) {
+    for (const z of eingabe) {
+      if (z === "⇥") taste(v, "Tab");
+      else if (z === "⌫") taste(v, "Backspace");
+      else {
+        const { from, to } = v.state.selection.main;
+        const einfuegen = () => v.state.update({ ...v.state.replaceSelection(z), userEvent: "input.type" });
+        if (!v.state.facet(EditorView.inputHandler).some((h) => h(v, from, to, z, einfuegen))) v.dispatch(einfuegen());
+      }
+    }
+  }
+
+  // Backspace in an empty `{|}` takes both brackets: the stop goes on without them.
+  it.each([
+    ["int⇥a⇥⌫b⇥", "$\\int_{a}^b | \\,\\mathrm{d}$"],
+    ["sum⇥a⇥⌫b⇥", "$\\sum_{a}^b |$"],
+    ["//⌫b⇥", "$\\fracb{|}$"],
+    ["//a⇥⌫b⇥", "$\\frac{a}b|$"],
+  ])("does not skip a stop after Backspace took the brackets: %j", (eingabe, erwartet) => {
+    const v = mitKlammern();
+    druecke(v, eingabe);
+    expect(bild(v.state)).toBe(erwartet);
+  });
+
+  it("keeps the way through the stops after Ctrl+Z and Ctrl+Y on that Backspace", () => {
+    const v = mitKlammern();
+    druecke(v, "int⇥a⇥⌫");
+    expect(taste(v, "z", { ctrlKey: true })).toBe(true);
+    expect(bild(v.state)).toBe("$\\int_{a}^{|}  \\,\\mathrm{d}$");
+    expect(taste(v, "y", { ctrlKey: true })).toBe(true);
+    expect(bild(v.state)).toBe("$\\int_{a}^|  \\,\\mathrm{d}$");
+    druecke(v, "b⇥");
+    expect(bild(v.state)).toBe("$\\int_{a}^b | \\,\\mathrm{d}$");
+  });
+
+  it("goes on with the outer snippet after Ctrl+Z and Ctrl+Y on an inner one", () => {
+    const v = mitKlammern();
+    druecke(v, "//vb⇥");
+    taste(v, "z", { ctrlKey: true });
+    expect(bild(v.state)).toBe("$\\frac{vb|}{}$");
+    taste(v, "y", { ctrlKey: true });
+    // CodeMirror puts the cursor behind what it brings back.
+    expect(bild(v.state)).toBe("$\\frac{\\vb{}|}{}$");
+    taste(v, "Tab");
+    expect(bild(v.state)).toBe("$\\frac{\\vb{}}{|}$");
   });
 
   it("marks the stops that are filled and not current", () => {
