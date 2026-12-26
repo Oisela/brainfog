@@ -61,18 +61,26 @@ describe("Fragen in der Tutor-Spalte", () => {
     expect(spalte(banner, "hans-spalte-zu").overflowY).not.toBe("auto");
   });
 
-  const tutorSeite = (oben: string, dichte = "normal") => {
-    const win = new Window({ innerWidth: 800, innerHeight: 720 });
+  const spalteMitBanner = ({
+    haupt = `<section class="tutor-seite"></section>`,
+    oben = "",
+    karte = `<section class="hans-karte"></section>`,
+    innerWidth = 800,
+    innerHeight = 720,
+    dichte = "normal",
+  } = {}) => {
+    const win = new Window({ innerWidth, innerHeight });
     const s = win.document.createElement("style");
     s.textContent = css + lies("../../layout/reiter-links.css");
     win.document.head.appendChild(s);
     win.document.documentElement.dataset.dichte = dichte;
     win.document.body.innerHTML =
-      `<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"><section class="tutor-seite"></section></main>` +
-      `<div class="hans-unten hans-seite"><button class="hans-spalte-knopf"></button>${oben}<section class="hans-karte"></section>` +
-      `<section class="hans-leiste"><div class="hans-rechts"><div class="frage-offen"></div>${banner}</div></section></div></div>`;
+      `<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich">${haupt}</main>` +
+      `<div class="hans-unten hans-seite"><button class="hans-spalte-knopf"></button>${oben}${karte}` +
+      `<section class="hans-leiste"><div class="hans-rechts"><div class="frage-offen frage-feynman"></div>${banner}</div></section></div></div>`;
     return (sel: string) => win.getComputedStyle(win.document.querySelector(sel)!);
   };
+  const tutorSeite = (oben: string, dichte = "normal") => spalteMitBanner({ oben, dichte });
 
   // reiter-links.css fixes the button at 30px in both densities.
   it.each([
@@ -82,6 +90,55 @@ describe("Fragen in der Tutor-Spalte", () => {
     const q = tutorSeite("", dichte);
     expect(q(".hans-unten").paddingTop).toBe(platz);
     expect([q(".hans-spalte-knopf").top, q(".hans-spalte-knopf").height]).toEqual([top, "30px"]);
+  });
+
+  // #2965: on Tutor with whiteboard/Startkarte or Dateien without a visible indented chat card,
+  // .hauptbereich has no .tutor-seite, yet .frage-offen still sat under .hans-spalte-knopf.
+  describe("keeps the question clear of the collapse button without .tutor-seite (#2965)", () => {
+    const masse = [
+      [800, 560],
+      [800, 720],
+      [1280, 800],
+      [1920, 1080],
+    ] as const;
+    const dichten = [
+      ["normal", "calc(32px + 2 * 8px)", "8px"],
+      ["kompakt", "calc(28px + 2 * 6px)", "6px"],
+    ] as const;
+    const faelle = [
+      ["Tutor whiteboard without chat card", `<section class="tutor-whiteboard"></section>`, "", ""],
+      ["Tutor whiteboard with Startkarte", `<section class="tutor-whiteboard"></section>`, "", `<section class="hans-karte hans-start"></section>`],
+      ["Dateien without chat card", `<section class="explorer"></section>`, "", ""],
+      ["Dateien with Vorwissen slip", `<section class="explorer"></section>`, `<section class="zettel-tutor"></section>`, `<section class="hans-karte"></section>`],
+    ] as const;
+
+    it.each(
+      faelle.flatMap(([name, haupt, oben, karte]) =>
+        dichten.flatMap(([dichte, platz, top]) =>
+          masse.map(([innerWidth, innerHeight]) => ({ name, haupt, oben, karte, dichte, platz, top, innerWidth, innerHeight })),
+        ),
+      ),
+    )("$name ($dichte, $innerWidth × $innerHeight)", ({ haupt, oben, karte, dichte, platz, top, innerWidth, innerHeight }) => {
+      const q = spalteMitBanner({ haupt, oben, karte, innerWidth, innerHeight, dichte });
+      const spalte = q(".hans-unten");
+      expect(spalte.paddingTop).toBe(platz);
+      expect(spalte.overflowY).toBe("auto");
+      expect(spalte.scrollbarGutter).toBe("stable");
+      expect(spalte.justifyContent).toBe("safe flex-end");
+      expect([q(".hans-spalte-knopf").top, q(".hans-spalte-knopf").height]).toEqual([top, "30px"]);
+    });
+
+    it.each([
+      ["Tutor whiteboard with chat card", `<section class="tutor-whiteboard"></section>`],
+      ["Dateien with chat card", `<section class="explorer"></section>`],
+    ])("adds no extra padding when a visible indented chat card sits above (%s)", (_name, haupt) => {
+      const q = spalteMitBanner({ haupt, innerWidth: 800, innerHeight: 560 });
+      expect(q(".hans-unten").paddingTop).toBe("0px");
+      expect(q(".hans-karte").minHeight).toBe("124px");
+      expect(q(".hans-unten").overflowY).toBe("auto");
+      expect(q(".hans-unten").scrollbarGutter).toBe("stable");
+      expect(q(".hans-unten").justifyContent).toBe("safe flex-end");
+    });
   });
 
   it.each(["hans-kontext-leiste", "hans-kachel-buehne"])("adds no room above when .%s already stands there", (klasse) => {
