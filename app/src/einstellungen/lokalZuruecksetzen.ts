@@ -31,6 +31,7 @@ export const LOKALE_KEYS: readonly string[] = [
   "lern.hansZeigen",
   "lern.hansKachelHoehe.v2",
   "lern.explorerBaumBreite",
+  "lern.explorerSplit",
   "lern.buehneGeteilt",
   "lern.buehneRechtsBreite",
   "lern.buehneVerlauf",
@@ -93,9 +94,11 @@ export const LOKALE_KEYS: readonly string[] = [
   "probe-ablauf-gesehen",
 ];
 
-/** Settings kept once per window, place or board. */
+/** Settings kept once per window, page, place or board. */
 export const LOKALE_PREFIXE: readonly string[] = [
   "lern.fenster.",
+  "lern.reiter.zu.",
+  "lern.dateienTutorZu.",
   "lern.tutorSeite.",
   "lern.hansSpalteBreite",
   "brett.ueberlappen.",
