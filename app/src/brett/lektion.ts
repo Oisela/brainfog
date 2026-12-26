@@ -744,16 +744,52 @@ function spieleKachel(a: Abspiel, weiterlaufen = true) {
   })();
 }
 
+const MATRIX_ZELLE_B = 56;
+const MATRIX_ZELLE_H = 44;
+const MATRIX_LUECKE = 4;
+const MATRIX_RAND = 3;
+
 /**
- * The section's tile at the room the core keeps for its step on the way (KW1/KW2: one column in plan
- * order), else to the right of all that lies (rule 6); not when it lies there already.
+ * The section's tile in its 2D Matrix-Raster cell (`weg.matrix`, aligned with `bretter/matrix.rs`),
+ * else at the room the core keeps (`weg.platz`), else right of all that lies; skipped when laid.
  */
 async function lege(brett: string, tafel: string, api: BrettApi, punkt: number) {
   const st = await api.lesen(brett);
   if (st.elemente.some((e) => e.art === "tafel" && e.ziel === tafel)) return;
   const rechts = Math.max(0, ...st.elemente.map((e) => ("x" in e && "b" in e && typeof e.b === "number" ? e.x + e.b + ABSTAND : 0)));
-  const platz = plan.stand(brett)?.schritte?.[punkt]?.weg?.platz;
-  const [x, y] = platz ?? [rechts, 0];
+  const weg = plan.stand(brett)?.schritte?.[punkt]?.weg;
+  const mx = weg?.matrix;
+  if (mx && mx.col !== undefined && mx.row !== undefined) {
+    const sb = mx.spanB ?? 1;
+    const sh = mx.spanH ?? 1;
+    const raster = mx.raster ?? "Lektion";
+    const anker = st.elemente.find(
+      (e) =>
+        "x" in e &&
+        "y" in e &&
+        "raster" in e &&
+        (e as { raster?: string }).raster === raster &&
+        typeof (e as { col?: number }).col === "number" &&
+        typeof (e as { row?: number }).row === "number",
+    ) as { x: number; y: number; col: number; row: number } | undefined;
+    const origin: [number, number] = anker
+      ? [
+          anker.x - MATRIX_RAND - anker.col * (MATRIX_ZELLE_B + MATRIX_LUECKE),
+          anker.y - MATRIX_RAND - anker.row * (MATRIX_ZELLE_H + MATRIX_LUECKE),
+        ]
+      : [0, 0];
+    const x = origin[0] + MATRIX_RAND + mx.col * (MATRIX_ZELLE_B + MATRIX_LUECKE);
+    const y = origin[1] + MATRIX_RAND + mx.row * (MATRIX_ZELLE_H + MATRIX_LUECKE);
+    const b = sb * MATRIX_ZELLE_B + (sb - 1) * MATRIX_LUECKE;
+    const h = sh * MATRIX_ZELLE_H + (sh - 1) * MATRIX_LUECKE;
+    await api.anhaengen(brett, {
+      art: "brett_lege",
+      wer: "tutor",
+      element: { art: "tafel", id: neueId(), ziel: tafel, x, y, b, h, ...mx, raster },
+    });
+    return;
+  }
+  const [x, y] = weg?.platz ?? [rechts, 0];
   await api.anhaengen(brett, { art: "brett_lege", wer: "tutor", element: { art: "tafel", id: neueId(), ziel: tafel, x, y, ...KACHEL } });
 }
 

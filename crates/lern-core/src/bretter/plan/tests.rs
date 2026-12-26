@@ -5973,3 +5973,171 @@ fn a_chosen_source_matches_with_both_separators() {
     }
     assert_eq!(finde(r"T4\Skript.pdf"), None);
 }
+
+#[test]
+fn vorbereiten_and_auftrag_mandate_2d_matrix_raster_and_tile_kinds() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Elektrostatik".into(),
+        stil: stil(),
+    };
+    let vorb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    for wort in [
+        "Matrix-Raster",
+        "col",
+        "row",
+        "spanB",
+        "spanH",
+        "1×1",
+        "2×1",
+        "1×2",
+        "2×2",
+        "2×3",
+        "abfrage",
+        "feynman",
+        "anwendung",
+        "rechenrahmen",
+        "aufdecken",
+        "kopie",
+        "dreid",
+    ] {
+        assert!(
+            vorb.auftrag.contains(wort),
+            "vorbereiten.auftrag fehlt `{wort}`"
+        );
+    }
+
+    let plan_text = "Ziel: Gaußsches Gesetz anwenden\nTitel: Gauß\n\
+        1. [einstieg] Fluss\n\
+        2. [bild] Feldlinien\n\
+        3. [beispiel] Kugel\n\
+        4. [probe] Check";
+    let b = beginne(&v, &w, &plan_aus(plan_text).unwrap(), um()).unwrap();
+    let auftrag = weiter(&v, &b.kopf.id, um()).unwrap();
+    for wort in [
+        "Matrix-Raster",
+        "raster",
+        "col",
+        "row",
+        "spanB",
+        "spanH",
+        "buchstabe",
+        "feynman",
+        "anwendung",
+        "rechenrahmen",
+        "aufdecken",
+        "kopie",
+        "dreid",
+    ] {
+        assert!(auftrag.contains(wort), "auftrag fehlt `{wort}`: {auftrag}");
+    }
+    let st = stand(&v, &b.kopf.id).unwrap().unwrap();
+    let m0 = st.schritte[0]
+        .weg
+        .as_ref()
+        .unwrap()
+        .matrix
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        (m0.col, m0.row, m0.span_b, m0.span_h),
+        (Some(0), Some(0), Some(2), Some(1))
+    );
+    assert_eq!(m0.buchstabe.as_deref(), Some("A"));
+}
+
+#[test]
+fn matrix_lesson_with_varied_tile_kinds_passes_assembler_abgleich() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let plan_text = "Ziel: Gauß anwenden\nTitel: Gauß Matrix\n\
+        1. [einstieg] Überblick\n\
+        2. [bild] Feld in 3D\n\
+        3. [beispiel] Vollkugel\n\
+        4. [probe] Feynman-Check";
+    let b = beginne(&v, &w, &plan_aus(plan_text).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let lege_matrix = |el: Value| {
+        let st = crate::bretter::lesen(&v, &brett).unwrap();
+        let liegt = crate::bretter::platz::liegt(&st, &Default::default());
+        let mut obj = el.as_object().unwrap().clone();
+        crate::bretter::platz::lege(liegt, vec![&mut obj]).unwrap();
+        let ev = json!({"art": "brett_lege", "wer": "tutor", "element": obj});
+        crate::bretter::anhaengen(&v, &brett, ev.as_object().cloned().unwrap(), um()).unwrap();
+    };
+    let tafel = {
+        let n = crate::tafeln::neu(
+            &v,
+            "Überblick",
+            crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+            None,
+            &[],
+            um(),
+        )
+        .unwrap();
+        crate::tafeln::schreiben(&v, &n).unwrap().id
+    };
+    // 2×1 intro banner
+    lege_matrix(json!({
+        "art": "tafel", "id": Id::new().to_string(), "ziel": tafel,
+        "raster": "Lektion", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A"
+    }));
+    // 2×2 3D visual
+    lege_matrix(json!({
+        "art": "dreid", "id": Id::new().to_string(),
+        "raster": "Lektion", "col": 2, "row": 0, "spanB": 2, "spanH": 2, "buchstabe": "B",
+        "koerper": [{"form": "kugel", "ort": [0, 0, 0], "mass": [1, 1, 1]}]
+    }));
+    // 1×2 application/example card
+    lege_matrix(json!({
+        "art": "anwendung", "id": Id::new().to_string(),
+        "raster": "Lektion", "col": 0, "row": 1, "spanB": 1, "spanH": 2, "buchstabe": "C",
+        "titel": "Faraday-Käfig", "text": "Im Inneren verschwindet das Feld."
+    }));
+    // 1×1 popup-copy tile
+    lege_matrix(json!({
+        "art": "kopie", "id": Id::new().to_string(),
+        "raster": "Lektion", "col": 1, "row": 1, "spanB": 1, "spanH": 1, "buchstabe": "D",
+        "popup": "einstieg", "titel": "Kurz-Check"
+    }));
+    // 2×2 calculation frame sharing one cell (formel + rechnung)
+    lege_matrix(json!({
+        "art": "formel", "id": Id::new().to_string(),
+        "raster": "Lektion", "col": 2, "row": 2, "spanB": 2, "spanH": 2,
+        "rechenrahmen": "gauss-1", "formel": "$Q = \\rho V$", "herkunft": "hergeleitet"
+    }));
+    lege_matrix(json!({
+        "art": "rechnung", "id": Id::new().to_string(),
+        "raster": "Lektion", "col": 2, "row": 2, "spanB": 2, "spanH": 2,
+        "rechenrahmen": "gauss-1", "titel": "Vollkugel",
+        "zeilen": [{"links": "$E \\cdot 4\\pi r^2$", "rechts": "$Q/\\varepsilon_0$", "herkunft": "hergeleitet"}]
+    }));
+    // 2×2 Feynman check, covered until tapped
+    lege_matrix(json!({
+        "art": "abfrage", "id": Id::new().to_string(),
+        "raster": "Lektion", "col": 0, "row": 3, "spanB": 2, "spanH": 2,
+        "buchstabe": "E", "aufdecken": true, "abfrage": "feynman", "titel": "Erklär es einfach"
+    }));
+
+    let ab = crate::assembler_abgleich::abgleich(&v, &brett).unwrap();
+    assert!(ab.ok, "{:?}", ab.befunde);
+    assert!(ab.befunde.is_empty(), "{:?}", ab.befunde);
+    assert_eq!(ab.matrix_kacheln, 7);
+    assert_eq!(ab.raster, ["Lektion"]);
+    let st = stand(&v, &brett).unwrap().unwrap();
+    let p0 = st.schritte[0].weg.as_ref().unwrap().platz;
+    let p1 = st.schritte[1].weg.as_ref().unwrap().platz;
+    let p2 = st.schritte[2].weg.as_ref().unwrap().platz;
+    // Unlaid steps follow the 2D Matrix-Raster (never stacked strictly in one column).
+    assert!(p1[0] > p0[0], "p0={p0:?} p1={p1:?}");
+    assert!(p2[1] > p0[1], "p0={p0:?} p2={p2:?}");
+}

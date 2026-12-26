@@ -1191,6 +1191,20 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(PROBEPRUEFUNG.trim()).unwrap() < frei.find(WHITEBOARD.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains("# Whiteboard"));
+        assert!(!t.contains("oder im Matrix-Raster"));
+        for pflicht in [
+            "Matrix-Raster",
+            "`feynman`",
+            "2×2",
+            "`anwendung`",
+            "`rechenrahmen`",
+            "`aufdecken`",
+            "`kopie`",
+            "`dreid`",
+            "`abfrage`",
+        ] {
+            assert!(t.contains(pflicht), "whiteboard.md fehlt {pflicht}");
+        }
     }
 
     /// Z1-K1: the kind is named in every new block (Abo left it out in 7 of 10), its order rules
@@ -1415,7 +1429,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 63);
+        assert_eq!(waehle(&["frei"])[0].version, 64);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));

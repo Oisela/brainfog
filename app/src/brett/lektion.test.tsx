@@ -2078,4 +2078,85 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
     expect(document.querySelector("#lektion-was")).not.toBeNull();
     expect(document.querySelector("fieldset.lektion-wahl")).not.toBeNull();
   });
+
+  it("places prepared lesson tiles in the 2D Matrix-Raster cell given by weg.matrix", async () => {
+    const angehaengt: Record<string, unknown>[] = [];
+    const matrixStand: PlanStand = {
+      plan: "P1",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: true,
+      abschnitte: "A1",
+      schritte: [
+        {
+          titel: "Einstieg",
+          stand: "aktuell",
+          teile: [],
+          weg: {
+            nummer: "1",
+            zustand: "aktuell",
+            nebenkacheln: [],
+            platz: [3, 3, 116, 44],
+            matrix: { raster: "Lektion", col: 0, row: 0, spanB: 2, spanH: 1, buchstabe: "A" },
+          },
+        },
+        {
+          titel: "Bild",
+          stand: "kommend",
+          teile: [],
+          weg: {
+            nummer: "2",
+            zustand: "kommt",
+            nebenkacheln: [],
+            platz: [123, 3, 116, 92],
+            matrix: { raster: "Lektion", col: 2, row: 0, spanB: 2, spanH: 2, buchstabe: "B" },
+          },
+        },
+      ],
+    };
+    befehle.erklaer_abschnitte = () => [
+      { punkt: 0, tafel: "T1", drehbuch: [{ satz: "Hallo" }], fragen: [], formeln: [] },
+      { punkt: 1, tafel: "T2", drehbuch: [{ satz: "Bild" }], fragen: [], formeln: [] },
+    ];
+    befehle.erklaer_stand = () => ({
+      abschnitte: [
+        { punkt: 0, spielbar: true },
+        { punkt: 1, spielbar: true },
+      ],
+    });
+    befehle.tutor_lektion_stand = () => matrixStand;
+    befehle.tutor_lektion_abschnitt = () => 1;
+    befehle.brett_lesen = () => ({
+      id: "B1",
+      titel: "Matrix",
+      elemente: [{ art: "tafel", id: "K1", ziel: "T1", x: 3, y: 3, b: 116, h: 44, raster: "Lektion", col: 0, row: 0, spanB: 2, spanH: 1, buchstabe: "A" }],
+      fremde: [],
+      verbindungen: [],
+      schritte: [],
+      gemeldet: [],
+    });
+    befehle.brett_anhaengen = (args) => {
+      angehaengt.push(args.ereignis as Record<string, unknown>);
+      return {};
+    };
+    await plan.lies("B1");
+    await planWeiter("B1", {
+      lesen: async () => befehle.brett_lesen({}) as never,
+      anhaengen: async (_b: string, e: unknown) => {
+        angehaengt.push(e as Record<string, unknown>);
+        return {} as never;
+      },
+    } as never);
+    expect(angehaengt).toHaveLength(1);
+    const el = angehaengt[0].element as Record<string, unknown>;
+    expect(el.art).toBe("tafel");
+    expect(el.ziel).toBe("T2");
+    expect(el.raster).toBe("Lektion");
+    expect(el.col).toBe(2);
+    expect(el.row).toBe(0);
+    expect(el.spanB).toBe(2);
+    expect(el.spanH).toBe(2);
+    expect(el.buchstabe).toBe("B");
+    expect([el.x, el.y, el.b, el.h]).toEqual([123, 3, 116, 92]);
+  });
 });

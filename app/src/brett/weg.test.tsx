@@ -441,4 +441,47 @@ describe("Eingefügter Schritt (LK5)", () => {
     expect(knoepfe[1]).not.toContain("Von hier weiter");
     expect(knoepfe[0]).toContain("Von hier weiter");
   });
+
+  it("connects horizontal 2D Matrix-Raster neighbors side-to-side instead of bottom-to-top", async () => {
+    const matrixPlan: PlanStand = {
+      ...PLAN,
+      schritte: [
+        {
+          titel: "Einstieg",
+          stand: "aktuell",
+          teile: [],
+          weg: {
+            nummer: "1",
+            hauptkachel: "K1",
+            zustand: "aktuell",
+            nebenkacheln: [],
+            platz: [3, 3, 116, 44],
+          },
+        },
+        {
+          titel: "Bild",
+          stand: "kommend",
+          teile: [],
+          weg: {
+            nummer: "2",
+            hauptkachel: "K2",
+            zustand: "kommt",
+            nebenkacheln: [],
+            platz: [123, 3, 116, 92],
+          },
+        },
+      ],
+    };
+    const kisten = new Map([
+      ["K1", { x: 30, y: 30, b: 1160, h: 440 }],
+      ["K2", { x: 1230, y: 30, b: 1160, h: 920 }],
+    ]);
+    await zeige(matrixPlan, kisten);
+    const linien = box.querySelectorAll(".weg-linien line");
+    expect(linien).toHaveLength(1);
+    expect(linien[0].getAttribute("x1")).toBe("1190");
+    expect(linien[0].getAttribute("y1")).toBe("250");
+    expect(linien[0].getAttribute("x2")).toBe("1230");
+    expect(linien[0].getAttribute("y2")).toBe("490");
+  });
 });

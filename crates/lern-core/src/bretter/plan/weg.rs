@@ -10,12 +10,17 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::super::block::Quelle;
+use super::super::matrix;
 use super::super::platz::{self, Kiste};
 use super::super::protokoll;
 use super::super::spalten;
 use super::zwischen::{self, Zwischenschritt};
 use super::{PlanPunkt, TutorPlanStand};
 use crate::{Result, Vault};
+
+/// Standard raster name and column count for non-chapter lessons laid in the 2D Matrix-Raster.
+pub(super) const MATRIX_RASTER: &str = "Lektion";
+const MATRIX_SPALTEN: u32 = 4;
 
 /// Where a step is on the way. Unlike the dots of the bar, a step the plan already passed but now
 /// lies after the place he went on from („Von hier weiter“) is `war_dran`, not `kommt`.
@@ -63,6 +68,11 @@ pub struct WegPunkt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub gang: Option<super::gang::KachelGang>,
+    /// Planned 2D Matrix-Raster cell (`raster`, `col`, `row`, `spanB`, `spanH`, `buchstabe`) for
+    /// this step so live turns and prepared playback share one non-overlapping grid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub matrix: Option<matrix::Matrix>,
 }
 
 /// The size a section's tile is laid at, in board units: the size its probe ran at (960 × 540
@@ -89,6 +99,29 @@ pub(super) fn setze(
 ) -> Result<Vec<Zwischenschritt>> {
     let log = protokoll::lesen(vault, Some(brett))?;
     let gang = super::gang::aus_log(&log, plan, schritte.len());
+    let rollen_roh: Vec<String> = log
+        .iter()
+        .rev()
+        .find(|e| {
+            e.get("art").and_then(Value::as_str) == Some("wb_skizze")
+                && e.get("plan").and_then(Value::as_str) == Some(plan)
+        })
+        .and_then(|e| e.get("rollen")?.as_array())
+        .map(|a| {
+            a.iter()
+                .map(|v| v.as_str().unwrap_or_default().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let rollen_opt: Vec<Option<&str>> = (0..schritte.len())
+        .map(|i| {
+            rollen_roh
+                .get(i)
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+        })
+        .collect();
+    let matrix_plaene = matrix_layout(&rollen_opt);
     let st = super::super::lesen(vault, brett)?;
     let liegt: BTreeMap<String, platz::Liegt> = platz::liegt(&st, &BTreeMap::new())
         .into_iter()
@@ -173,7 +206,14 @@ pub(super) fn setze(
             Folge::Zwischen(k) => zw[*k].kachel.clone().filter(|k| liegt.contains_key(k)),
         })
         .collect();
-    let plaetze = spalte(&haupt_folge, &liegt);
+    let folge_matrix: Vec<Option<matrix::Matrix>> = folge
+        .iter()
+        .map(|f| match f {
+            Folge::Schritt(i) => matrix_plaene.get(*i).cloned(),
+            Folge::Zwischen(_) => None,
+        })
+        .collect();
+    let plaetze = matrix_oder_spalte_folge(&haupt_folge, &folge_matrix, &liegt);
     let relevant = pruefungsrelevant(vault, st.cortex.as_deref(), &log, plan);
     let mut aus = Vec::new();
     for (j, f) in folge.iter().enumerate() {
@@ -190,6 +230,7 @@ pub(super) fn setze(
                     pruefungsrelevant: relevant && i == 0,
                     // NO8: the walk counts steps; a chapter's sections are not tiles of their own yet.
                     gang: gang.get(i).cloned(),
+                    matrix: matrix_plaene.get(i).cloned(),
                 });
             }
             Folge::Zwischen(k) => {
@@ -216,6 +257,7 @@ pub(super) fn setze(
                         quelle: None,
                         pruefungsrelevant: false,
                         gang: None,
+                        matrix: None,
                     },
                 });
             }
@@ -259,6 +301,7 @@ fn setze_kapitel_einschuebe(
                     quelle: None,
                     pruefungsrelevant: false,
                     gang: None,
+                    matrix: None,
                 },
             });
             unten = platz[1] + platz[3] + ABSTAND;
@@ -397,6 +440,7 @@ fn setze_kapitel(
             pruefungsrelevant: relevant && i == 0,
             // NO8: the walk counts steps; a chapter's sections are not tiles of their own yet.
             gang: None,
+            matrix: None,
         };
         match k.teil {
             Some(t) => schritte[k.schritt].teile[t].weg = Some(punkt),
@@ -606,6 +650,104 @@ fn aus_log(log: &[Map<String, Value>], plan: &str, zw: &BTreeSet<String>) -> Aus
     (weitest, erste, quellen)
 }
 
+/// Picks one of the five valid Matrix-Raster sizes (`1×1`, `2×1`, `1×2`, `2×2`, `2×3`) for a
+/// lesson step from its role (or a varied 2D rhythm when no role is given).
+fn matrix_span(i: usize, anzahl: usize, rolle: Option<&str>) -> (u32, u32) {
+    match rolle {
+        Some("einstieg") => (2, 1),
+        Some("bild" | "kern" | "beispiel" | "probe") => (2, 2),
+        Some("selbst") => (1, 2),
+        _ if i == 0 => (2, 1),
+        _ if i + 1 == anzahl && anzahl >= 3 => (2, 2),
+        _ => match i % 4 {
+            1 => (2, 2),
+            2 => (1, 2),
+            3 => (1, 1),
+            _ => (2, 1),
+        },
+    }
+}
+
+/// Assigns each step of a non-chapter lesson a non-overlapping 2D Matrix-Raster cell (`col`, `row`,
+/// `spanB`, `spanH` from [`matrix::GROESSEN`], `buchstabe` A–Z) packed into [`MATRIX_SPALTEN`] columns.
+pub(super) fn matrix_layout(rollen: &[Option<&str>]) -> Vec<matrix::Matrix> {
+    let anzahl = rollen.len();
+    let mut belegt: BTreeSet<(u32, u32)> = BTreeSet::new();
+    let mut out = Vec::with_capacity(anzahl);
+    for (i, &rolle) in rollen.iter().enumerate() {
+        let (sb, sh) = matrix_span(i, anzahl, rolle);
+        let mut ort = (0, 0);
+        'suche: for row in 0..=matrix::MAX_ZELLE {
+            for col in 0..=MATRIX_SPALTEN.saturating_sub(sb) {
+                let frei =
+                    (col..col + sb).all(|c| (row..row + sh).all(|r| !belegt.contains(&(c, r))));
+                if frei {
+                    ort = (col, row);
+                    break 'suche;
+                }
+            }
+        }
+        for c in ort.0..ort.0 + sb {
+            for r in ort.1..ort.1 + sh {
+                belegt.insert((c, r));
+            }
+        }
+        out.push(matrix::Matrix {
+            raster: Some(MATRIX_RASTER.into()),
+            col: Some(ort.0),
+            row: Some(ort.1),
+            span_b: Some(sb),
+            span_h: Some(sh),
+            buchstabe: (i < 26).then(|| ((b'A' + i as u8) as char).to_string()),
+            aufdecken: None,
+            rechenrahmen: None,
+        });
+    }
+    out
+}
+
+/// Uses the 2D Matrix-Raster origin once any laid tile carries a matrix cell; otherwise keeps the
+/// legacy column layout [`spalte`] so existing boards stay unchanged.
+#[cfg(test)]
+fn matrix_oder_spalte(
+    haupt: &[Option<String>],
+    layout: &[matrix::Matrix],
+    liegt: &BTreeMap<String, platz::Liegt>,
+) -> Vec<Kiste> {
+    let folge: Vec<Option<matrix::Matrix>> = layout.iter().cloned().map(Some).collect();
+    matrix_oder_spalte_folge(haupt, &folge, liegt)
+}
+
+fn matrix_oder_spalte_folge(
+    haupt: &[Option<String>],
+    layout: &[Option<matrix::Matrix>],
+    liegt: &BTreeMap<String, platz::Liegt>,
+) -> Vec<Kiste> {
+    let ursprung = liegt.values().find_map(|l| {
+        let z = l.zelle.as_ref()?;
+        Some(matrix::ursprung(z, l.kiste))
+    });
+    let Some(origin) = ursprung else {
+        return spalte(haupt, liegt);
+    };
+    let mut unten = origin[1];
+    (0..haupt.len())
+        .map(|i| {
+            let k = haupt[i]
+                .as_ref()
+                .and_then(|id| liegt.get(id))
+                .map(|l| l.kiste)
+                .or_else(|| {
+                    let z = layout.get(i).and_then(|m| m.as_ref())?.zelle()?;
+                    Some(matrix::kiste(origin, &z))
+                })
+                .unwrap_or([origin[0], unten + ABSTAND, KACHEL[0], KACHEL[1]]);
+            unten = unten.max(k[1] + k[3]);
+            k
+        })
+        .collect()
+}
+
 /// The column of main tiles: one that lies keeps its box; a step without one gets the room below
 /// the step before, at the column's left edge. The column starts at the first main tile that
 /// lies (counting back the room of the steps before it), else right of all that lies.
@@ -750,5 +892,84 @@ mod tests {
         assert_eq!(einschuebe[0].weg.platz, [30.0, 78.0, 96.0, 54.0]);
         assert_eq!(schritte[0].teile[1].weg.as_ref().unwrap().platz[1], 142.0);
         assert_eq!(schritte[0].teile[2].weg.as_ref().unwrap().platz[1], 200.0);
+    }
+
+    #[test]
+    fn matrix_layout_assigns_varied_valid_sizes_in_2d_without_overlap() {
+        let mit_rollen = [
+            Some("einstieg"),
+            Some("bild"),
+            Some("kern"),
+            Some("beispiel"),
+            Some("probe"),
+        ];
+        for (fall, rollen) in [
+            ("mit Rollen", mit_rollen.as_slice()),
+            ("ohne Rollen", &[None, None, None, None, None]),
+        ] {
+            let layout = matrix_layout(rollen);
+            assert_eq!(layout.len(), 5, "{fall}");
+            let zellen: Vec<matrix::Zelle> = layout
+                .iter()
+                .map(|m| m.zelle().expect("jede Stufe hat eine Matrix-Zelle"))
+                .collect();
+            let cols: BTreeSet<u32> = zellen.iter().map(|z| z.col).collect();
+            assert!(cols.len() >= 2, "{fall}: kein 1-Spalten-Stapel: {zellen:?}");
+            let groessen: BTreeSet<(u32, u32)> = zellen.iter().map(|z| (z.b, z.h)).collect();
+            assert!(
+                groessen.len() >= 2,
+                "{fall}: verschiedene Größen: {groessen:?}"
+            );
+            for z in &zellen {
+                assert!(matrix::GROESSEN.contains(&(z.b, z.h)), "{fall}: {z:?}");
+                assert_eq!(z.raster, MATRIX_RASTER, "{fall}");
+            }
+            for i in 0..zellen.len() {
+                for j in (i + 1)..zellen.len() {
+                    assert!(
+                        !matrix::ueberlappen(&zellen[i], &zellen[j]),
+                        "{fall}: {i} überlappt {j}: {:?} vs {:?}",
+                        zellen[i],
+                        zellen[j]
+                    );
+                }
+            }
+            let buchstaben: Vec<_> = layout
+                .iter()
+                .filter_map(|m| m.buchstabe.as_deref())
+                .collect();
+            assert_eq!(buchstaben, ["A", "B", "C", "D", "E"], "{fall}");
+        }
+    }
+
+    #[test]
+    fn setze_uses_matrix_grid_for_unlaid_steps_once_a_matrix_tile_lies() {
+        let layout = matrix_layout(&[None, None, None]);
+        let z0 = layout[0].zelle().unwrap();
+        let k0 = matrix::kiste([10.0, 20.0], &z0);
+        let mut liegt = BTreeMap::new();
+        liegt.insert(
+            "t0".to_string(),
+            platz::Liegt {
+                zelle: Some(z0.clone()),
+                id: "t0".into(),
+                kiste: k0,
+                art: "tafel".into(),
+                zeilen: 0,
+                rechnung: String::new(),
+                linie: None,
+                ich: false,
+                hat_titel: false,
+            },
+        );
+        let haupt = vec![Some("t0".to_string()), None, None];
+        let plaetze = matrix_oder_spalte(&haupt, &layout, &liegt);
+        assert_eq!(plaetze[0], k0);
+        let expected1 = matrix::kiste([10.0, 20.0], &layout[1].zelle().unwrap());
+        let expected2 = matrix::kiste([10.0, 20.0], &layout[2].zelle().unwrap());
+        assert_eq!(plaetze[1], expected1);
+        assert_eq!(plaetze[2], expected2);
+        // Placed in 2D: step 1 lies to the right of step 0, not stacked beneath it.
+        assert!(plaetze[1][0] > plaetze[0][0]);
     }
 }

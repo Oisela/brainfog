@@ -174,13 +174,22 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
           // The columns of chapters stand side by side: no line from one to the next.
           if (punkte[i].kapitel !== p.kapitel) return null;
           const a = punkte[i].kiste;
+          const b = p.kiste;
+          const [x1, y1, x2, y2] =
+            b.x >= a.x + a.b - 1
+              ? [a.x + a.b, a.y + a.h / 2, b.x, b.y + b.h / 2]
+              : a.x >= b.x + b.b - 1
+                ? [a.x, a.y + a.h / 2, b.x + b.b, b.y + b.h / 2]
+                : a.y >= b.y + b.h - 1
+                  ? [a.x + a.b / 2, a.y, b.x + b.b / 2, b.y + b.h]
+                  : [a.x + a.b / 2, a.y + a.h, b.x + b.b / 2, b.y];
           return (
             <line
               key={p.nummer}
-              x1={a.x + a.b / 2}
-              y1={a.y + a.h}
-              x2={p.kiste.x + p.kiste.b / 2}
-              y2={p.kiste.y}
+              x1={x1}
+              y1={y1}
+              x2={x2}
+              y2={y2}
               data-kommt={p.liegt ? undefined : ""}
             />
           );

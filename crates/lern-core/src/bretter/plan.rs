@@ -1159,6 +1159,11 @@ pub fn vorbereiten(
          Alles, was zum Abschnitt gehört, steht in seiner Kachel, auch das Applet und das \
          Beispiel; aus dem Skriptum nennst du nur die Stelle, nicht seinen Text. Jede Zeile \
          kurz, höchstens {MAX_TITEL} Zeichen; LaTeX in $…$ nur in den Fragen und Antworten.\n\
+         Layout-Standard: Plane jede Lektion verbindlich im 2D-Matrix-Raster (`raster`, `col`, \
+         `row`, `spanB`×`spanH` aus 1×1, 2×1, 1×2, 2×2, 2×3, `buchstabe`, `aufdecken`, \
+         `rechenrahmen` für Rechnung + Nebenformeln) statt als 1-Spalten-Stapel. Nutze die \
+         passenden Kachelarten (`anwendung`, `abfrage` inkl. `feynman` 2×2, `rechenrahmen`, \
+         `aufdecken`, `kopie`, `dreid`).\n\
          Verlangt sein Wunsch mehrere Kapitel, ist jedes Kapitel ein Schritt mit der Rolle \
          `kapitel`, und die Abschnitte dieses Kapitels stehen als Teile darunter, drei bis \
          fünf je Kapitel, jeder eine Kachel; die Probe der Skizze stellt der letzte Abschnitt des letzten Kapitels. Die Kapitel stehen dann als Spalten nebeneinander \
@@ -3654,12 +3659,42 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
         "lektion" => format!(" Er ist an Kachel {}.", kachel_nummer(l, s, t)),
         _ => String::new(),
     };
+    let matrix_hinweis = if ganze_kachel(l) {
+        let rollen_opt: Vec<Option<&str>> = (0..l.schritte.len())
+            .map(|i| {
+                l.skizze
+                    .as_ref()
+                    .and_then(|k| k.rollen.get(i))
+                    .map(String::as_str)
+                    .filter(|r| !r.is_empty())
+            })
+            .collect();
+        weg::matrix_layout(&rollen_opt).get(s).map(|m| {
+            format!(
+                "\nMatrix-Raster (verbindlich, kein 1-Spalten-Stapel): `raster`: \"{}\", \
+                 `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}, `buchstabe`: \"{}\". \
+                 Passende Kachelarten nutzen (`anwendung`, `abfrage` inkl. `feynman` 2×2, \
+                 `rechenrahmen`, `aufdecken`, `kopie`, `dreid`).",
+                m.raster.as_deref().unwrap_or(weg::MATRIX_RASTER),
+                m.col.unwrap_or(0),
+                m.row.unwrap_or(0),
+                m.span_b.unwrap_or(1),
+                m.span_h.unwrap_or(1),
+                m.buchstabe.as_deref().unwrap_or("A"),
+            )
+        })
+    } else {
+        None
+    };
     let mut auftrag = format!(
         "Schritt {} von {}: „{}“{teil}. {erklaere}, {schluss_satz}{ganz}{stil}{kachel}",
         s + 1,
         l.schritte.len(),
         schritt.titel,
     );
+    if let Some(mh) = matrix_hinweis {
+        auftrag.push_str(&mh);
+    }
     let mut erledigt: Vec<String> = l.schritte[..s]
         .iter()
         .map(|p| format!("„{}“", p.titel))
