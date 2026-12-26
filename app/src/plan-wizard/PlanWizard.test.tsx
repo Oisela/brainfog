@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FachZeile, TutorBrainUebersicht } from "../api";
+import type { Entscheidung } from "../cortex/fachApi";
 import type { PlanSeiteDaten, PlanVorschlag } from "../tag/planApi";
 import type { PlanWizardApi } from "./api";
 import { ABGLEICH_KEY, PlanWizard } from "./PlanWizard";
@@ -265,6 +266,68 @@ describe("PlanWizard", () => {
     expect(document.querySelector("[data-testid='quellen-priorisierung']")!.textContent).toContain("Prio 1");
     await waehle(document.querySelector<HTMLSelectElement>("[aria-label='Skript']")!, "durcharbeiten");
     expect(log).toEqual(["pause F-OP false", "prio F-T3 niedrig", "lernmittel F-T3 skript.pdf durcharbeiten"]);
+  });
+
+  describe("source priority in step 3 while the shell takes its time", () => {
+    const skript = () => document.querySelector<HTMLSelectElement>("[aria-label='Skript']")!;
+
+    /** Step 3 over a store that `lernmittelSetzen` changes only once `fertig` is called. */
+    async function schrittDrei() {
+      const { api } = fake();
+      const datei = { datei: "skript.pdf", titel: "Skript", art: "datei" as const, text: null };
+      let gespeichert: Entscheidung | null = null;
+      let fertig!: () => void;
+      let scheitern!: (e: Error) => void;
+      api.lernmittel = vi.fn(async () => [{ ...datei, entscheidung: gespeichert }]);
+      api.lernmittelSetzen = async (_f, _d, wert) => {
+        await new Promise<void>((ja, nein) => {
+          fertig = ja;
+          scheitern = nein;
+        });
+        gespeichert = wert;
+      };
+      await oeffne(api);
+      await klick("Alles neu planen");
+      await klick("Weiter");
+      await klick("Weiter");
+      return { api, datei, fertig: () => act(async () => fertig()), scheitern: (e: Error) => act(async () => scheitern(e)) };
+    }
+
+    it.each(["durcharbeiten", "nachschlagen", "nicht"])("keeps %s after saving and after coming back to the step", async (wert) => {
+      const { api, fertig } = await schrittDrei();
+      await waehle(skript(), wert);
+      expect(skript().disabled).toBe(true);
+      await fertig();
+      expect(skript().disabled).toBe(false);
+      expect(skript().value).toBe(wert);
+
+      await klick("Zurück");
+      await klick("Weiter");
+      expect(api.lernmittel).toHaveBeenCalledTimes(2);
+      expect(skript().value).toBe(wert);
+    });
+
+    it("shows the error and the stored value when saving fails", async () => {
+      const { fertig, scheitern } = await schrittDrei();
+      await waehle(skript(), "nachschlagen");
+      await fertig();
+      await waehle(skript(), "durcharbeiten");
+      await scheitern(new Error("Platte voll"));
+      expect(document.querySelector("[role='alert']")!.textContent).toContain("Platte voll");
+      expect(skript().value).toBe("nachschlagen");
+      expect(skript().disabled).toBe(false);
+    });
+
+    it("is not overwritten by a read that began before the choice was stored", async () => {
+      const { api, datei, fertig } = await schrittDrei();
+      let alterStand!: () => void;
+      api.lernmittel = () => new Promise((r) => (alterStand = () => r([{ ...datei, entscheidung: null }])));
+      await klick("Tutor-Begleitung");
+      await waehle(skript(), "durcharbeiten");
+      await fertig();
+      await act(async () => alterStand());
+      expect(skript().value).toBe("durcharbeiten");
+    });
   });
 
   it("step 4 sets the learning mode and examiner focus as rules and shows the exam details", async () => {
