@@ -2135,6 +2135,20 @@ describe("Explorer", () => {
     expect(wurzel.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("comes back to the same place in the tree (3051)", async () => {
+    const a = api();
+    await render(a);
+    const baum = () => wurzel.querySelector<HTMLElement>("[data-testid=explorer-baum]")!;
+    act(() => {
+      baum().scrollTop = 240;
+      baum().dispatchEvent(new Event("scroll"));
+    });
+    act(() => root.unmount());
+    root = createRoot(wurzel);
+    await act(async () => root.render(<Explorer api={a} />));
+    expect(baum().scrollTop).toBe(240);
+  });
+
   it("shows newly created notes and folders in the tree immediately before the background refresh finishes (#2411)", async () => {
     const a = api();
     await render(a);

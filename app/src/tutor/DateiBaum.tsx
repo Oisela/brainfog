@@ -8,6 +8,9 @@ const MAX_TREFFER = 20;
 /** Up to this many files every folder stands open; above it he opens the one he wants. */
 const ORDNER_OFFEN_BIS = 60;
 
+/** Folders he folded open or shut, until the app closes: the picker comes back as he left it (3051). */
+const geklappt = new Map<string, boolean>();
+
 export interface SuchDatei {
   vault: string;
   datei: Datei;
@@ -69,6 +72,8 @@ export function DateiBaum({ alle, cortex, fehler, onWaehle }: { alle: SuchDatei[
   );
   const ordner = useMemo(() => (treffer ? gruppiereNachOrdner(treffer) : []), [treffer]);
   const offen = (treffer?.length ?? 0) <= ORDNER_OFFEN_BIS;
+  const gesucht = suche.trim() !== "";
+  const klappId = (o: string) => `${o || "__root__"}:${offen}`;
   return (
     <div className="wb-pdf-explorer">
       <div className="wb-pdf-filterzeile">
@@ -122,7 +127,13 @@ export function DateiBaum({ alle, cortex, fehler, onWaehle }: { alle: SuchDatei[
       ) : (
         <div className="wb-pdf-baum" role="tree" aria-label="PDF-Explorer">
           {ordner.map((g) => (
-            <details key={`${g.ordner || "__root__"}:${offen}`} className="wb-pdf-ordner" open={offen || !g.ordner}>
+            <details
+              key={klappId(g.ordner)}
+              className="wb-pdf-ordner"
+              // While he searches every hit shows, whatever he folded before.
+              open={(gesucht ? undefined : geklappt.get(klappId(g.ordner))) ?? (offen || !g.ordner)}
+              onToggle={(e) => gesucht || geklappt.set(klappId(g.ordner), e.currentTarget.open)}
+            >
               {g.ordner && (
                 <summary className="wb-pdf-ordner-kopf" title={g.ordner}>
                   <SymbolBild name="ordner" />

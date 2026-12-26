@@ -295,6 +295,8 @@ export function istAbbruchFehler(e: unknown): boolean {
 
 const dokCache = new Map<string, CacheEintrag>();
 
+const stempelVon = (m: PdfDateiMeta) => `${m.mtimeMs}:${m.groesse}`;
+
 function leereSeitenCache(cache: Map<string, GecachteSeite>) {
   for (const s of cache.values()) s.canvas.width = s.canvas.height = 0;
   cache.clear();
@@ -372,6 +374,32 @@ function erstelleCacheEintrag(
   return eintrag;
 }
 
+/** Hands out a cached document once more and makes it the youngest of the cache. */
+function nimmTreffer(treffer: CacheEintrag): PdfGecachtErgebnis {
+  dokCache.delete(treffer.schluessel);
+  dokCache.set(treffer.schluessel, treffer);
+  treffer.aktiv++;
+  return {
+    dokument: baueDokumentHandle(treffer, () => gebeFrei(treffer)),
+    stand: treffer.stand,
+    cacheHit: true,
+  };
+}
+
+/**
+ * The cached document at once, before anyone looked at the file (3051); `null` when it is not in RAM.
+ * `frisch` says afterwards whether the file on disk is still the one that was read.
+ */
+export function pdfSofort(schluessel: string, meta: () => Promise<PdfDateiMeta>): (PdfGecachtErgebnis & { frisch: Promise<boolean> }) | null {
+  const treffer = dokCache.get(schluessel);
+  if (!treffer || treffer.veraltet) return null;
+  const frisch = meta().then(
+    (m) => stempelVon(m) === treffer.stempel,
+    () => false,
+  );
+  return { ...nimmTreffer(treffer), frisch };
+}
+
 /**
  * Opens a PDF through the in-memory LRU document cache, validated against file `mtimeMs` and size.
  * On cache hit, skips IPC byte transfer and pdf.js parsing completely (#2579).
@@ -383,18 +411,10 @@ export async function oeffnePdfGecacht(opts: {
   version?: (daten: ArrayBuffer) => Promise<string>;
   maxEintraege?: number;
 }): Promise<PdfGecachtErgebnis> {
-  const m = await opts.meta();
-  const stempel = `${m.mtimeMs}:${m.groesse}`;
+  const stempel = stempelVon(await opts.meta());
   const treffer = dokCache.get(opts.schluessel);
   if (treffer && !treffer.veraltet && treffer.stempel === stempel) {
-    dokCache.delete(opts.schluessel);
-    dokCache.set(opts.schluessel, treffer);
-    treffer.aktiv++;
-    return {
-      dokument: baueDokumentHandle(treffer, () => gebeFrei(treffer)),
-      stand: treffer.stand,
-      cacheHit: true,
-    };
+    return nimmTreffer(treffer);
   }
   if (treffer) verwerfeEintrag(treffer);
 
@@ -502,6 +522,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
   let geschlossen = false;
   let geschuetzteSeiten = new Set<number>();
   let aktuellesWerkzeug: PdfWerkzeug = "aus";
+  let werkzeugGen = 0;
   let aktuelleMarkerFarbe: string | null = null;
   // "seite:werkzeug" already reported: each is logged once per opening, not with every save.
   const gemeldet = new Set<string>();
@@ -824,6 +845,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
   return {
     seiten: dokument.numPages,
     werkzeug(w) {
+      werkzeugGen++;
       aktuellesWerkzeug = w;
       if (manager) void manager.updateMode(editorModus(w), null, true);
     },
@@ -833,10 +855,12 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
     },
     async markiereAuswahl(farbe) {
       aktuelleMarkerFarbe = farbe;
-      if (!manager) return;
+      if (geschlossen || !manager) return;
+      const gen = werkzeugGen;
       const vorher = aktuellesWerkzeug;
       if (vorher !== "marker") {
         await manager.updateMode(pdfjs.AnnotationEditorType.HIGHLIGHT, null, true);
+        if (geschlossen || werkzeugGen !== gen) return;
       }
       manager.updateParams(pdfjs.AnnotationEditorParamsType.HIGHLIGHT_COLOR, farbe);
       manager.highlightSelection("floating_button");
@@ -889,6 +913,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
     },
     schliesse() {
       geschlossen = true;
+      werkzeugGen++;
       geschuetzteSeiten.clear();
       abbrechen();
       for (const fn of eigeneHoerer) eintrag.aenderungHoerer.delete(fn);
@@ -905,7 +930,15 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
         const frisch = await andere.promise;
         // Serialized editors are plain values: the other document saves them as its own new annotations.
         for (const [k, v] of dokument.annotationStorage.serializable.map ?? []) frisch.annotationStorage.setValue(k, v);
-        return await frisch.saveDocument();
+        // Every stroke so far is in the merged copy; keep later edits dirty and restore on save failure.
+        const vorher = eintrag.geaendert;
+        eintrag.geaendert = false;
+        try {
+          return await frisch.saveDocument();
+        } catch (e) {
+          eintrag.geaendert ||= vorher;
+          throw e;
+        }
       } finally {
         void andere.destroy();
       }
