@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
+import { SymbolBild } from "../design/SymbolBild";
 import type { FeedbackArt } from "../../../typen/FeedbackArt";
 import { beiAutoSync, feedbackSenden, hoereBildAbwurf, type FeedbackAnhang } from "../api";
 import { hoereFeedbackAnfragen, setzeFeedbackOffen, type FeedbackAnfrage } from "./anfrage";
@@ -172,6 +173,7 @@ export function FeedbackOverlay({
   const [entwicklerAn] = useEntwicklerModus();
   const devBadge = useSyncExternalStore(beobachteDevBadge, devBadgeStand);
   const [ansicht, setAnsicht] = useState<"neu" | "threads">(startAnsicht);
+  const [seite, setSeite] = useState<"rechts" | "links">("rechts");
   const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
   // Questions to the learner first; routine notes below (FB2497).
   const rueckfragen = ungelesen.filter(brauchtDich);
@@ -639,6 +641,7 @@ export function FeedbackOverlay({
       fokusAuf={zeigeThreads ? undefined : feld}
       fallbackFokus={fallbackFokus}
       data-zieht={zieht ? "" : undefined}
+      data-seite={seite}
       onKeyDown={onKeyDown}
       {...{ [FEEDBACK_UI]: "" }}
     >
@@ -675,15 +678,26 @@ export function FeedbackOverlay({
             </button>
           </div>
         )}
-        <button
-          type="button"
-          className="feedback-kopf-zu"
-          aria-label="Feedback schließen"
-          title="Schließen (Esc)"
-          onClick={onSchliesse}
-        >
-          ×
-        </button>
+        <div className="feedback-kopf-aktionen">
+          <button
+            type="button"
+            className="feedback-kopf-aktion"
+            data-testid="feedback-seite-wechseln"
+            aria-label={seite === "rechts" ? "Nach links versetzen" : "Nach rechts versetzen"}
+            onClick={() => setSeite((s) => (s === "rechts" ? "links" : "rechts"))}
+          >
+            <SymbolBild name="seitenwechsel" groesse={16} />
+          </button>
+          <button
+            type="button"
+            className="feedback-kopf-zu"
+            aria-label="Feedback schließen"
+            title="Schließen (Esc)"
+            onClick={onSchliesse}
+          >
+            ×
+          </button>
+        </div>
       </div>
 
       {zeigeThreads ? (

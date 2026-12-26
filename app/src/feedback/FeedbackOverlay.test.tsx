@@ -1015,6 +1015,30 @@ describe("dialog and round button", () => {
     expect(document.querySelector<HTMLInputElement>('[data-testid="feedback-mit-log"] input')!.checked).toBe(false);
     expect(document.querySelector<HTMLInputElement>(".feedback-bild input")!.checked).toBe(true);
   });
+
+  it("toggles between right and left placement via header button and keeps the side while closed (3042)", async () => {
+    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    const dialog = () => document.querySelector<HTMLDivElement>(".feedback")!;
+    const wechsel = () => document.querySelector<HTMLButtonElement>('[data-testid="feedback-seite-wechseln"]')!;
+
+    expect(dialog().getAttribute("data-seite")).toBe("rechts");
+    expect(wechsel().getAttribute("aria-label")).toBe("Nach links versetzen");
+
+    await act(async () => wechsel().click());
+    expect(dialog().getAttribute("data-seite")).toBe("links");
+    expect(wechsel().getAttribute("aria-label")).toBe("Nach rechts versetzen");
+
+    // Closing and reopening preserves the chosen side during the session.
+    await act(async () => knopf("Schließen").click());
+    expect(document.querySelector(".feedback")).toBeNull();
+    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    expect(dialog().getAttribute("data-seite")).toBe("links");
+    expect(wechsel().getAttribute("aria-label")).toBe("Nach rechts versetzen");
+
+    await act(async () => wechsel().click());
+    expect(dialog().getAttribute("data-seite")).toBe("rechts");
+    expect(wechsel().getAttribute("aria-label")).toBe("Nach links versetzen");
+  });
 });
 
 describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
@@ -1044,6 +1068,7 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     html: string;
     hansSpalte?: number;
     devWeit?: boolean;
+    seite?: "links" | "rechts";
   }) {
     const win = new Window({ innerWidth: opts.vw, innerHeight: opts.vh ?? 720 });
     const doc = win.document;
@@ -1060,14 +1085,20 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     `;
     doc.head.appendChild(style);
     const fbKlasse = opts.devWeit ? "feedback feedback-dev-weit" : "feedback";
-    doc.body.innerHTML = `${opts.html}<div class="${fbKlasse}" role="dialog"></div>`;
+    const seiteAttr = opts.seite ? ` data-seite="${opts.seite}"` : "";
+    doc.body.innerHTML = `${opts.html}<div class="${fbKlasse}"${seiteAttr} role="dialog"></div>`;
     const fb = doc.querySelector(".feedback")!;
     const cs = win.getComputedStyle(fb);
-    const right = berechnePx(cs.right, opts.vw);
     const width = berechnePx(cs.width, opts.vw);
+    if (opts.seite === "links") {
+      const left = berechnePx(cs.left, opts.vw);
+      const rechteKante = left + width;
+      return { right: cs.right === "auto" ? opts.vw - rechteKante : berechnePx(cs.right, opts.vw), rightRaw: cs.right, width, left, rechteKante };
+    }
+    const right = berechnePx(cs.right, opts.vw);
     const left = opts.vw - right - width;
     const rechteKante = opts.vw - right;
-    return { right, width, left, rechteKante };
+    return { right, rightRaw: cs.right, width, left, rechteKante };
   }
 
   it("shifts left of an open right-docked tutor column at 1920x1080, 1280x720 and 800x720 without clipping", () => {
@@ -1155,6 +1186,53 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     const r800 = messeFeedback({ vw: 800, html: offen, hansSpalte: 410, devWeit: true });
     expect(r800.rechteKante).toBeLessThanOrEqual(800 - 280 - 16);
     expect(r800.left).toBeGreaterThanOrEqual(16);
+  });
+
+  it("places the feedback dialog cleanly on the left edge across 1920x1080, 1280x720, 800x720 and narrow viewports without clipping (3042)", () => {
+    const standard = '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main></div>';
+    const mitTutor =
+      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
+
+    for (const html of [standard, mitTutor]) {
+      for (const [vw, vh] of [
+        [1920, 1080],
+        [1280, 720],
+        [800, 720],
+        [480, 720],
+      ] as const) {
+        const m = messeFeedback({ vw, vh, html, hansSpalte: 440, seite: "links" });
+        expect(m.left, `${vw}x${vh}`).toBe(16);
+        expect(m.rightRaw, `${vw}x${vh}`).toBe("auto");
+        expect(m.width, `${vw}x${vh}`).toBe(420);
+        expect(m.rechteKante, `${vw}x${vh}`).toBeLessThanOrEqual(vw - 16);
+      }
+
+      // Very narrow viewport shrinks width to stay inside both margins
+      const m360 = messeFeedback({ vw: 360, vh: 720, html, hansSpalte: 280, seite: "links" });
+      expect(m360.left).toBe(16);
+      expect(m360.rightRaw).toBe("auto");
+      expect(m360.width).toBe(328);
+      expect(m360.rechteKante).toBeLessThanOrEqual(360 - 16);
+    }
+
+    // Wide developer threads view on the left edge stays inside viewport at all target sizes
+    const dev1920 = messeFeedback({ vw: 1920, vh: 1080, html: mitTutor, hansSpalte: 440, devWeit: true, seite: "links" });
+    expect(dev1920.left).toBe(16);
+    expect(dev1920.rightRaw).toBe("auto");
+    expect(dev1920.width).toBe(760);
+    expect(dev1920.rechteKante).toBeLessThanOrEqual(1920 - 16);
+
+    const dev1280 = messeFeedback({ vw: 1280, vh: 720, html: mitTutor, hansSpalte: 410, devWeit: true, seite: "links" });
+    expect(dev1280.left).toBe(16);
+    expect(dev1280.rightRaw).toBe("auto");
+    expect(dev1280.width).toBe(760);
+    expect(dev1280.rechteKante).toBeLessThanOrEqual(1280 - 16);
+
+    const dev800 = messeFeedback({ vw: 800, vh: 720, html: mitTutor, hansSpalte: 410, devWeit: true, seite: "links" });
+    expect(dev800.left).toBe(12);
+    expect(dev800.rightRaw).toBe("auto");
+    expect(dev800.width).toBe(776);
+    expect(dev800.rechteKante).toBeLessThanOrEqual(800 - 12);
   });
 
   it("never uses nested :has() selectors in feedback.css (CSS Selectors Level 4)", () => {
