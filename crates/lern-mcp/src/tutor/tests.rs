@@ -2878,7 +2878,14 @@ fn in_a_lesson_a_question_in_between_only_points_and_a_block_carries_the_style()
     let e = rufe(&mut k, "brett_block", neu.clone());
     assert!(!e.fehler, "{}", e.text);
     let kopf = lern_core::bretter::fuer_tutor(v, &brett).unwrap();
-    lern_core::bretter::protokoll::unterbrochen(v, &kopf, None, jetzt).unwrap();
+    // Calls below stamp with real time; stale `jetzt` sorts `wb_unterbrochen` before `wb_block` on a second rollover.
+    lern_core::bretter::protokoll::unterbrochen(
+        v,
+        &kopf,
+        None,
+        chrono::Local::now().fixed_offset(),
+    )
+    .unwrap();
     // KW4: one tile beside the main tile, never two.
     let zwei = json!({"brett": brett, "elemente": [{"art": "text", "text": "A"}, {"art": "text", "text": "B"}],
         "block": {"art": "was_ist_das", "thema": "Gruppe", "schritte": [{"kachel": 1, "satz": "A."}, {"kachel": 2, "satz": "B."}]}});
@@ -2894,7 +2901,13 @@ fn in_a_lesson_a_question_in_between_only_points_and_a_block_carries_the_style()
         "block": {"art": "was_ist_das", "thema": "Gruppe", "schritte": [{"kachel": 1, "teil": "skizze", "satz": "Die Gruppe."}]}});
     let e = rufe(&mut k, "brett_block", anders);
     assert!(!e.fehler, "{}", e.text);
-    lern_core::bretter::protokoll::unterbrochen(v, &kopf, None, jetzt).unwrap();
+    lern_core::bretter::protokoll::unterbrochen(
+        v,
+        &kopf,
+        None,
+        chrono::Local::now().fixed_offset(),
+    )
+    .unwrap();
     let zeigen = json!({"brett": brett,
         "block": {"schritte": [{"kachel": kachel, "satz": "Hier steht es."}]}});
     let e = rufe(&mut k, "brett_block", zeigen);
@@ -2906,7 +2919,13 @@ fn in_a_lesson_a_question_in_between_only_points_and_a_block_carries_the_style()
     assert!(e.fehler && e.text.contains("Zwischenfrage"), "{}", e.text);
     // PR #651, Prüfer 1, 2 (test point 28): a „Was wäre wenn“ asked for, judged first, then its
     // consequence is drawn.
-    lern_core::bretter::protokoll::unterbrochen(v, &kopf, None, jetzt).unwrap();
+    lern_core::bretter::protokoll::unterbrochen(
+        v,
+        &kopf,
+        None,
+        chrono::Local::now().fixed_offset(),
+    )
+    .unwrap();
     let e = rufe(
         &mut k,
         "frage_offen",
