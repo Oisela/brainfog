@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { AufgabenTreffer } from "../../../typen/AufgabenTreffer";
 import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
 import type { FachZeile, Prio, TutorBrainUebersicht } from "../api";
@@ -112,12 +113,14 @@ function aktuelleBudgets(seite: PlanSeiteDaten): Record<string, string> {
 
 export function PlanWizard({
   api = tauriPlanWizardApi,
+  offen = true,
   startModus = null,
   startSchritt = 0,
   geaenderteSchritte = [],
   onSchliessen,
 }: {
   api?: PlanWizardApi;
+  offen?: boolean;
   startModus?: Modus | null;
   startSchritt?: number;
   geaenderteSchritte?: readonly number[];
@@ -132,6 +135,7 @@ export function PlanWizard({
   const [quellen, setQuellen] = useState<Record<string, LernmittelZeile[]>>({});
   const [antwort, setAntwort] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
+  const [minimiert, setMinimiert] = useState(false);
   const [zuletzt] = useState(() => bekannteIds(lies(ABGLEICH_KEY)));
   const [regelCortex, setRegelCortex] = useState("");
   const [neueRegel, setNeueRegel] = useState("");
@@ -154,6 +158,10 @@ export function PlanWizard({
   const tutorLaeuftRef = useRef(false);
   const tutorSeqRef = useRef(0);
   const aufgabenSeqRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!offen) setMinimiert(false);
+  }, [offen]);
 
   useEffect(() => {
     montiertRef.current = true;
@@ -344,6 +352,13 @@ export function PlanWizard({
     }
   }
 
+  async function quelleSetzen(fach: string, datei: string, entscheidung: Entscheidung) {
+    await api.lernmittelSetzen(fach, datei, entscheidung);
+    // A read still under way may have begun before this write; its answer must not undo the choice.
+    quellenSeqRef.current[fach] = (quellenSeqRef.current[fach] ?? 0) + 1;
+    setQuellen((alt) => ({ ...alt, [fach]: (alt[fach] ?? []).map((z) => (z.datei === datei ? { ...z, entscheidung } : z)) }));
+  }
+
   async function wendeAenderungAn(a: WizardAenderung) {
     switch (a.art) {
       case "datum":
@@ -359,11 +374,7 @@ export function PlanWizard({
         setBudget((alt) => ({ ...alt, [a.fachId]: a.nachher }));
         return;
       case "quelle":
-        await api.lernmittelSetzen(a.fachId, a.datei, a.nachher);
-        setQuellen((alt) => ({
-          ...alt,
-          [a.fachId]: (alt[a.fachId] ?? []).map((z) => (z.datei === a.datei ? { ...z, entscheidung: a.nachher } : z)),
-        }));
+        await quelleSetzen(a.fachId, a.datei, a.nachher);
         return;
       case "lernmodus": {
         const f = daten?.faecher.find((x) => x.id === a.fachId);
@@ -650,7 +661,15 @@ export function PlanWizard({
                   {f.pausiert ? "pausiert" : "aktiv"}
                 </Schalter>
               </span>
-              <select aria-label={`Priorität ${name(f)}`} value={f.prio ?? ""} disabled={laeuft} onChange={(e) => void tue(() => api.prioSetzen(f.id, (e.target.value || null) as Prio | null))}>
+              <select
+                aria-label={`Priorität ${name(f)}`}
+                value={f.prio ?? ""}
+                disabled={laeuft}
+                onChange={(e) => {
+                  const prio = (e.target.value || null) as Prio | null;
+                  void tue(() => api.prioSetzen(f.id, prio));
+                }}
+              >
                 <option value="">nach Datum</option>
                 <option value="hoch">hoch</option>
                 <option value="mittel">mittel</option>
@@ -698,12 +717,11 @@ export function PlanWizard({
                       aria-label={q.titel}
                       value={q.entscheidung ?? ""}
                       disabled={laeuft}
-                      onChange={(e) =>
-                        void tue(async () => {
-                          await api.lernmittelSetzen(f.id, q.datei, e.target.value as Entscheidung);
-                          setQuellen((alt) => ({ ...alt, [f.id]: alt[f.id].map((z) => (z.datei === q.datei ? { ...z, entscheidung: e.target.value as Entscheidung } : z)) }));
-                        })
-                      }
+                      onChange={(e) => {
+                        // Read now: while saving, React puts the controlled select back to its old value.
+                        const wert = e.target.value as Entscheidung;
+                        void tue(() => quelleSetzen(f.id, q.datei, wert));
+                      }}
                     >
                       <option value="" disabled>
                         noch offen
@@ -1015,6 +1033,7 @@ export function PlanWizard({
       await api.entscheiden(vorschlag.id, true);
       if (!montiertRef.current) return;
       schreib(ABGLEICH_KEY, JSON.stringify([...regelnAlle, ...erinnerungen].map((e) => e.id)));
+      setMinimiert(false);
       onSchliessen(true);
     } catch (e) {
       if (montiertRef.current) setFehler(String(e));
@@ -1024,62 +1043,118 @@ export function PlanWizard({
     }
   }
 
+  if (!offen) return null;
+
+  const beschaeftigt = laeuft || tutorLaeuft;
+  const istBeschaeftigt = () => laeuftRef.current || tutorLaeuftRef.current;
+  const hatTutorAntwort = tutorVerlauf.some((n) => n.von === "tutor");
+  const chipStand = beschaeftigt ? "laeuft" : fehler ? "fehler" : vorschlag || antwort || hatTutorAntwort ? "bereit" : "offen";
+  const chipText = beschaeftigt
+    ? "Plan-Assistent denkt …"
+    : fehler
+      ? "Plan-Assistent: Fehler"
+      : vorschlag || antwort
+        ? "Plan-Vorschlag bereit"
+        : hatTutorAntwort
+          ? "Plan-Assistent bereit"
+          : "Plan-Assistent öffnen";
+  const chipZeichen = chipStand === "fehler" ? "!" : chipStand === "bereit" ? "✓" : null;
+
   return (
-    <Dialog
-      portal
-      fangTasten
-      label="Plan-Assistent"
-      className={tutorOffen && modus ? "plan-wizard mit-tutor" : "plan-wizard"}
-      data-testid="plan-wizard"
-      schliessenBeiEsc={(e) => {
-        if (istImeKomposition(e) || laeuftRef.current) return false;
-        if (filter && e.target instanceof HTMLInputElement && e.target.type === "search") {
-          e.preventDefault();
-          e.stopPropagation();
-          setFilter("");
-          return false;
-        }
-        return true;
-      }}
-      schliessenBeiSchleier={!laeuft}
-      onSchliessen={() => {
-        if (!laeuftRef.current) onSchliessen(false);
-      }}
-      groesseMerken="plan-wizard"
-    >
-      <div className={tutorOffen && modus ? "plan-wizard-raster" : undefined}>
-        <div className="plan-wizard-haupt">
-          {inhalt}
-          {fehler && daten && (
-            <p className="klein fehler" role="alert">
-              {fehler}
-            </p>
-          )}
-          {modus && (
-            <div className="plan-wizard-fuss">
-              <button type="button" disabled={laeuft} onClick={schrittZurueck}>
-                Zurück
-              </button>
-              {schritt < SCHRITTE.length - 1 ? (
-                <>
-                  <button type="button" className="verweis" disabled={laeuft} onClick={schrittWeiter}>
-                    Überspringen
-                  </button>
-                  <button type="button" className="primaer" disabled={laeuft} onClick={schrittWeiter}>
-                    Weiter
-                  </button>
-                </>
-              ) : (
-                <button type="button" className="primaer" disabled={!vorschlag || laeuft} onClick={() => void uebernehmen()}>
-                  Plan übernehmen
+    <>
+      <Dialog
+        portal
+        fangTasten
+        label="Plan-Assistent"
+        className={tutorOffen && modus ? "plan-wizard mit-tutor" : "plan-wizard"}
+        data-testid="plan-wizard"
+        versteckt={minimiert}
+        schliessenBeiEsc={(e) => {
+          if (istImeKomposition(e)) return false;
+          if (filter && e.target instanceof HTMLInputElement && e.target.type === "search") {
+            e.preventDefault();
+            e.stopPropagation();
+            setFilter("");
+            return false;
+          }
+          return true;
+        }}
+        schliessenBeiSchleier
+        onSchliessen={() => {
+          if (istBeschaeftigt()) {
+            setMinimiert(true);
+          } else {
+            setMinimiert(false);
+            onSchliessen(false);
+          }
+        }}
+        groesseMerken="plan-wizard"
+      >
+        <div className={tutorOffen && modus ? "plan-wizard-raster" : undefined}>
+          <div className="plan-wizard-haupt">
+            {inhalt}
+            {fehler && daten && (
+              <p className="klein fehler" role="alert">
+                {fehler}
+              </p>
+            )}
+            {modus && (
+              <div className="plan-wizard-fuss">
+                <button
+                  type="button"
+                  className="plan-wizard-minimieren"
+                  data-testid="plan-wizard-minimieren"
+                  onClick={() => setMinimiert(true)}
+                >
+                  Minimieren
                 </button>
-              )}
-            </div>
-          )}
+                <button type="button" disabled={laeuft} onClick={schrittZurueck}>
+                  Zurück
+                </button>
+                {schritt < SCHRITTE.length - 1 ? (
+                  <>
+                    <button type="button" className="verweis" disabled={laeuft} onClick={schrittWeiter}>
+                      Überspringen
+                    </button>
+                    <button type="button" className="primaer" disabled={laeuft} onClick={schrittWeiter}>
+                      Weiter
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="primaer" disabled={!vorschlag || laeuft} onClick={() => void uebernehmen()}>
+                    Plan übernehmen
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {tutorOffen && modus && daten && tutorSeitenleiste()}
         </div>
-        {tutorOffen && modus && daten && tutorSeitenleiste()}
-      </div>
-    </Dialog>
+      </Dialog>
+      {minimiert &&
+        createPortal(
+          <div className="plan-wizard-chip-wrap" role="status" aria-live="polite">
+            <button
+              type="button"
+              className="plan-wizard-chip"
+              data-testid="plan-wizard-chip"
+              data-stand={chipStand}
+              aria-label={`${chipText} – Dialog wieder öffnen`}
+              onClick={() => setMinimiert(false)}
+            >
+              {beschaeftigt ? (
+                <span className="dreht" aria-hidden="true" />
+              ) : chipZeichen ? (
+                <span className="plan-wizard-chip-zeichen" aria-hidden="true">
+                  {chipZeichen}
+                </span>
+              ) : null}
+              <span className="plan-wizard-chip-text">{chipText}</span>
+            </button>
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }
 

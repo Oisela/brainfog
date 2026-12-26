@@ -287,7 +287,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
         role="region"
         aria-label={name ? `PDF: ${name}` : "PDF-Kachel"}
         onPointerDown={(e) => {
-          if (aktiv) {
+          if (aktiv && !e.shiftKey) {
             e.stopPropagation();
             return;
           }

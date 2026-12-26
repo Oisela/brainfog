@@ -56,7 +56,13 @@ export function KachelRahmen({
       data-testid={testId}
       style={style}
       aria-busy={laedt || undefined}
-      onPointerDown={id ? (e) => e.stopPropagation() : undefined}
+      onPointerDown={
+        id
+          ? (e) => {
+              if ((e.target as Element).closest('button, input, textarea, select, a, [role="button"]')) e.stopPropagation();
+            }
+          : undefined
+      }
     >
       <div className="kachel-std-kopf">
         <span className="kachel-std-titel">

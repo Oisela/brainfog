@@ -184,11 +184,12 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
       </header>
 
       {pdf && (
-        <div className="brett-web-pdf" onPointerDown={halt}>
+        <div className="brett-web-pdf">
           <span>{pdf.arxiv_id ? `PDF-Hinweis · arXiv:${pdf.arxiv_id}` : "PDF-Hinweis · Direkter PDF-Link"}</span>
           <button
             type="button"
             className="brett-web-knopf"
+            onPointerDown={halt}
             onClick={() => void linkOeffnen(pdf.pdf_url).catch(() => {})}
             title={pdf.pdf_url}
           >
@@ -202,7 +203,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           {meldung}
         </p>
       )}
-      <div ref={leser} className="brett-web-inhalt" onPointerDown={halt} onWheel={halt} onMouseUp={merkeAuswahl} onKeyUp={merkeAuswahl}>
+      <div ref={leser} className="brett-web-inhalt" onWheel={halt} onMouseUp={merkeAuswahl} onKeyUp={merkeAuswahl}>
         {fehler ? (
           <div role="alert" className="brett-web-status">
             <p>{fehler}</p>
