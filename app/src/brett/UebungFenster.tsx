@@ -9,7 +9,7 @@ import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { KettenZeichen } from "./KettenZeichen";
 import { uebungApi, stillerModus, useStillerModus } from "./uebung";
 import { ketteApi, ketteStore, OHNE_BRETT, type KettenThema } from "./uebung-kette";
-import { haengtAb, machtGerade, modellKurz } from "./warten";
+import { haengtAb, machtGerade, modellKurz, THEORIE_STILLE_AB_S } from "./warten";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import { hashFuer } from "../einstellungen/seiten";
@@ -373,8 +373,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
           tu: () => void go(wunschLos!, lauf.v),
         }
       : lauf?.art === "liest"
-        ? // MN1: while it runs, the button says it may go into the background.
-          { text: "Minimieren", aus: false, tu: ablegen }
+        ? // MN1 / FB2986: while it runs, the button explicitly says it continues in the background.
+          { text: "Im Hintergrund weiterlaufen lassen (Minimieren)", aus: false, tu: ablegen }
         : !lauf && imVorwissen
           ? {
               text: "Los",
@@ -426,6 +426,23 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const textStand = lauf?.art === "liest" ? lauf.text : "";
   const loesungLaeuft = textStand.includes("```loesung") || textStand.includes('"abschnitte"');
   const loesungZeilen = useMemo(() => (loesungLaeuft ? (textStand.match(/"formel"|"text"/g) ?? []).length : 0), [loesungLaeuft, textStand]);
+  const fallbackSchritte = theorie
+    ? ["Blatt lesen", "Aufgaben planen", "Theorie vorbereiten"]
+    : ["Blatt lesen", "Aufgaben planen"];
+  const fallbackIdx =
+    gefunden > 0 || (lauf?.art === "liest" && lauf.gelesen.length > 0) || loesungLaeuft ? 1 : 0;
+  const aktiveZeileIdx = zeilen.findIndex((z) => z.stand === "laeuft");
+  const offeneZeileIdx = aktiveZeileIdx >= 0 ? aktiveZeileIdx : zeilen.findIndex((z) => z.stand === "offen");
+  const schrittIdx = zeilen.length > 0 ? (offeneZeileIdx >= 0 ? offeneZeileIdx : zeilen.length - 1) : fallbackIdx;
+  const schrittNr = schrittIdx + 1;
+  const schritteGesamt = zeilen.length > 0 ? zeilen.length : fallbackSchritte.length;
+  const aktiverSchritt =
+    zeilen.length > 0 ? zeilen[schrittIdx]?.schritt : (["lesen", "planen", "schreiben"] as const)[fallbackIdx];
+  const istTheorieSchritt = aktiverSchritt === "schreiben";
+  const danachSchritt =
+    zeilen.length > 0
+      ? (zeilen[schrittIdx + 1]?.text ?? "Startbereit („Los“)")
+      : (fallbackSchritte[schrittIdx + 1] ?? "Startbereit („Los“)");
 
   useEffect(() => {
     if (lauf?.art !== "liest") return;
@@ -743,7 +760,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                 {/* VH1: the core's fixed steps; the guessed lines only where the core has none. */}
                 {zeilen.length > 0 &&
                   zeilen
-                    .filter((z) => z.stand !== "offen")
+                    .filter((z) => lauf.art === "liest" || z.stand !== "offen")
                     .map((z) =>
                       z.stand === "fertig" ? (
                         <Schritt key={z.schritt} fertig>
@@ -756,6 +773,10 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                           </span>
                           <span>{z.text}</span>
                         </li>
+                      ) : z.stand === "offen" ? (
+                        <Schritt key={z.schritt} fertig={false} laeuft={false}>
+                          {z.text}
+                        </Schritt>
                       ) : (
                         <Schritt key={z.schritt}>{gefunden && z.schritt === "planen" ? `${z.text}: ${anzahl(gefunden)} gefunden …` : `${z.text} …`}</Schritt>
                       ),
@@ -806,10 +827,20 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
               {lauf.art === "liest" && (
                 <p className="gedaempft lektion-live">
                   {machtGerade({
-                    was: lauf.aktion ?? (loesungLaeuft ? "Lösungsblatt rechnen" : gefunden ? "Aufgaben planen" : "Blatt lesen"),
+                    was: (
+                      lauf.aktion ??
+                      (loesungLaeuft
+                        ? "Lösungsblatt rechnen"
+                        : zeilen[schrittIdx]?.text ?? fallbackSchritte[fallbackIdx])
+                    ).replace(/\s*…$/, ""),
                     zeichen: textStand.length,
                     stilleS: stilleSek,
                     modell: modellKurz(aktivesModell),
+                    schrittNr,
+                    schritteGesamt,
+                    timeoutS: istTheorieSchritt ? THEORIE_STILLE_AB_S : haengtAb(lauf.pause ?? 0),
+                    fristArt: istTheorieSchritt ? "timeout" : "hinweis",
+                    danach: danachSchritt,
                   })}
                 </p>
               )}
@@ -881,6 +912,11 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
         {(lauf || (fehler && !imVorwissen)) && (
           <button type="button" className="lektion-abbrechen" disabled={lauf?.art === "go"} onClick={lauf?.art === "liest" ? abbrechen : zu}>
             Abbrechen
+          </button>
+        )}
+        {lauf?.art === "liest" && wunschLos && !haengt && (
+          <button type="button" onClick={() => { abbrechen(); void los(wunschLos); }}>
+            Neu starten
           </button>
         )}
         {hatSchrittFehler && wunschLos && (
