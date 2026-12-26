@@ -687,4 +687,38 @@ describe("LatexArbeitsflaeche", () => {
       else document.documentElement.setAttribute("data-theme", prevTheme);
     }
   });
+
+  it("renders a compact, grouped header with accessible Auto toggle and token-sized controls (2994)", async () => {
+    const [tokensCss, baseCss, css] = ["../../design/tokens.css", "../../design/base.css", "./latex.css"].map((p) =>
+      readFileSync(new URL(p, import.meta.url), "utf8"),
+    );
+    const stil = document.createElement("style");
+    stil.textContent = `${tokensCss}\n${baseCss}\n${css}`;
+    document.head.append(stil);
+    try {
+      await zeige(latex());
+      const kopf = el.querySelector<HTMLElement>("header.latex-flaeche-kopf")!;
+      expect(kopf).not.toBeNull();
+      const gruppen = kopf.querySelectorAll(".latex-kopf-gruppe");
+      expect(gruppen.length).toBeGreaterThanOrEqual(4);
+      expect(kopf.querySelector(".latex-kopf-titel")?.getAttribute("aria-label")).toBe("main.tex");
+      expect(kopf.querySelector("[data-testid='latex-stand']")).not.toBeNull();
+
+      const autoKnopf = kopf.querySelector<HTMLButtonElement>("button[aria-label^='Auto-Kompilieren']")!;
+      expect(autoKnopf).not.toBeNull();
+      expect(autoKnopf.textContent?.trim()).toBe("Auto");
+      const vorher = autoKnopf.getAttribute("aria-pressed");
+      await act(async () => autoKnopf.click());
+      expect(autoKnopf.getAttribute("aria-pressed")).not.toBe(vorher);
+      expect(autoKnopf.getAttribute("aria-label")).toBe(vorher === "true" ? "Auto-Kompilieren aus" : "Auto-Kompilieren an");
+      // Restore default Auto setting for subsequent tests.
+      await act(async () => autoKnopf.click());
+
+      expect(getComputedStyle(kopf).flexWrap).toBe("wrap");
+      expect(css).toMatch(/\.latex-kopf-gruppe\s*>\s*button\s*\{[^}]*min-height:\s*var\(--knopf-h-klein\)/s);
+      expect(css).toMatch(/\.latex-kopf-haupt\s*>\s*select\s*\{[^}]*min-height:\s*var\(--knopf-h-klein\)/s);
+    } finally {
+      stil.remove();
+    }
+  });
 });
