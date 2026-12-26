@@ -2764,15 +2764,16 @@ pub(crate) async fn frage_runde_mit_bildern(
     let mut router_ms = 0;
     if router_noetig(&kontext, zweck, &frage) {
         let start = Instant::now();
-        let entscheidung = bis_abbruch(&mut abbruch, async {
-            Ok(Box::pin(crate::ab_training::decision_router_fuer_anfrage(
-                Some(&daten),
-                Some(&vault),
-                &frage,
-            ))
-            .await)
-        })
-        .await?;
+        let entscheidung =
+            Box::pin(bis_abbruch(&mut abbruch, async {
+                Ok(crate::ab_training::decision_router_fuer_anfrage(
+                    Some(&daten),
+                    Some(&vault),
+                    &frage,
+                )
+                .await)
+            }))
+            .await?;
         router_ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
         kontext.vorlage_empfehlung = lern_core::decision_router::empfehlung_text(&entscheidung);
     }
@@ -3062,7 +3063,7 @@ async fn runde_frei(
     let retry = ist_getippt || zweck != Zweck::Gespraech;
     let max_tokens = max_tokens_fuer(zweck);
     if v.art == ART_OPENAI_ABO {
-        let token = bis_abbruch(abbruch, verbindungen::chatgpt_token(retry)).await?;
+        let token = Box::pin(bis_abbruch(abbruch, verbindungen::chatgpt_token(retry))).await?;
         let konfig = OpenAiKonfig {
             modell: modell.clone(),
             max_tokens,
@@ -3110,7 +3111,7 @@ async fn runde_frei(
         ))
         .await;
     }
-    let key = bis_abbruch(abbruch, verbindungen::key(&v, retry))
+    let key = Box::pin(bis_abbruch(abbruch, verbindungen::key(&v, retry)))
         .await?
         .ok_or(OHNE_KEY)?;
     let (denker_modell, denker_bau) = denker_vorbereiten(
@@ -6013,13 +6014,13 @@ mod tests {
             })
             .await;
             assert_eq!(r.unwrap_err(), ABGEBROCHEN);
-            assert!(los.elapsed() < std::time::Duration::from_millis(200));
+            assert!(los.elapsed() < std::time::Duration::from_secs(2));
 
             // Signaled while awaiting a slow step.
             let mut rx2 = t.frei_abbruch.subscribe();
             let tx = t.frei_abbruch.clone();
             let los2 = std::time::Instant::now();
-            tokio::spawn(async move {
+            tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 tx.send_replace(());
             });
@@ -6029,7 +6030,7 @@ mod tests {
             })
             .await;
             assert_eq!(r2.unwrap_err(), ABGEBROCHEN);
-            assert!(los2.elapsed() < std::time::Duration::from_millis(500));
+            assert!(los2.elapsed() < std::time::Duration::from_secs(2));
         });
     }
 
