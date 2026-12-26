@@ -219,14 +219,15 @@ pub fn mcp_konfig(
     .to_string()
 }
 
-/// Holds a temporary file containing the CLI system prompt so `claude` gets `--system-prompt-file`
-/// instead of a huge command-line argument (Windows limit 32,767 chars, os error 206).
-pub(crate) struct SystemPromptDatei(PathBuf);
+/// Holds a temporary file passed to `claude` by path (`--system-prompt-file`, `--mcp-config`)
+/// instead of a large inline CLI argument (Windows limits: 8,191 chars for `cmd.exe`,
+/// 32,767 chars for `CreateProcessW`, os error 206).
+pub(crate) struct TempDatei(PathBuf);
 
-impl SystemPromptDatei {
-    pub(crate) fn schreiben(system: &str) -> std::io::Result<Self> {
+impl TempDatei {
+    pub(crate) fn schreiben(art: &str, endung: &str, inhalt: &str) -> std::io::Result<Self> {
         let pfad =
-            std::env::temp_dir().join(format!("brainfog-system-{}.txt", lern_core::Id::new()));
+            std::env::temp_dir().join(format!("brainfog-{art}-{}.{endung}", lern_core::Id::new()));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -236,7 +237,7 @@ impl SystemPromptDatei {
         }
         let mut file = opts.open(&pfad)?;
         let datei = Self(pfad);
-        file.write_all(system.as_bytes())?;
+        file.write_all(inhalt.as_bytes())?;
         file.flush()?;
         Ok(datei)
     }
@@ -246,16 +247,31 @@ impl SystemPromptDatei {
     }
 }
 
-impl Drop for SystemPromptDatei {
+impl Drop for TempDatei {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
 }
 
+/// Temporary files for one free/exercise CLI run; both are removed when dropped.
+pub(crate) struct CliDateien {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) system: TempDatei,
+    // Held for its `Drop` guard so the temp file stays alive while `claude` runs.
+    #[allow(dead_code)]
+    pub(crate) mcp: TempDatei,
+}
+
 /// The whole call except the conversation, which goes in on stdin: a question starting with `-` must
 /// never read as a switch. `aufwand` is the effort of the tutor window, as on the API (0.7, K8).
-pub fn argumente(modell: &str, aufwand: &str, mcp: &str, system_datei: &Path) -> Vec<String> {
+pub fn argumente(
+    modell: &str,
+    aufwand: &str,
+    mcp_datei: &Path,
+    system_datei: &Path,
+) -> Vec<String> {
     let system_pfad = system_datei.to_string_lossy();
+    let mcp_pfad = mcp_datei.to_string_lossy();
     [
         "-p",
         "--output-format",
@@ -269,7 +285,7 @@ pub fn argumente(modell: &str, aufwand: &str, mcp: &str, system_datei: &Path) ->
         "--system-prompt-file",
         &system_pfad,
         "--mcp-config",
-        mcp,
+        &mcp_pfad,
         "--strict-mcp-config",
         // No built-in tool: no shell, no files, no web. The bridge is all it has.
         "--tools",
@@ -306,7 +322,7 @@ pub(crate) fn vorbereitet(
     verlauf: &[Austausch],
     frage: &str,
     bilder: &[Foto],
-) -> std::io::Result<(Vec<String>, String, SystemPromptDatei)> {
+) -> std::io::Result<(Vec<String>, String, CliDateien)> {
     vorbereitet_mit_zusatz(
         modell, aufwand, mcp, wahl, kontext, nutzer, redemenge, "", None, verlauf, frage, bilder,
     )
@@ -328,7 +344,7 @@ pub(crate) fn vorbereitet_mit_zusatz(
     verlauf: &[Austausch],
     frage: &str,
     bilder: &[Foto],
-) -> std::io::Result<(Vec<String>, String, SystemPromptDatei)> {
+) -> std::io::Result<(Vec<String>, String, CliDateien)> {
     let mut system = skills::system_text_schichten(wahl, kontext, nutzer) + redemenge;
     if !system_zusatz.is_empty() {
         system.push_str(system_zusatz);
@@ -340,8 +356,9 @@ pub(crate) fn vorbereitet_mit_zusatz(
         werkzeuge: Vec::new(),
         wahl: Wahl::Auto,
     });
-    let system_datei = SystemPromptDatei::schreiben(&anfrage.system)?;
-    let mut args = argumente(modell, aufwand, mcp, system_datei.pfad());
+    let system = TempDatei::schreiben("system", "txt", &anfrage.system)?;
+    let mcp = TempDatei::schreiben("mcp", "json", mcp)?;
+    let mut args = argumente(modell, aufwand, mcp.pfad(), system.pfad());
     let text = abschrift(&anfrage);
     let eingabe = if bilder.is_empty() {
         text
@@ -365,7 +382,7 @@ pub(crate) fn vorbereitet_mit_zusatz(
             })
         )
     };
-    Ok((args, eingabe, system_datei))
+    Ok((args, eingabe, CliDateien { system, mcp }))
 }
 
 /// An answer without a word would look finished with nothing on the screen, as with an API key.
@@ -1196,7 +1213,7 @@ pub async fn frage(
     } else {
         WiederholungRef::default()
     };
-    let (argumente, eingabe, system_datei) = vorbereitet_mit_zusatz(
+    let (argumente, eingabe, dateien) = vorbereitet_mit_zusatz(
         modell,
         aufwand,
         &mcp_konfig(
@@ -1232,7 +1249,7 @@ pub async fn frage(
     let puls = phasen.puls(&kanal);
     let vault_log = vault.clone();
     let mut a = tauri::async_runtime::spawn_blocking(move || {
-        let _system_datei = system_datei;
+        let _dateien = dateien;
         let vorn = kanal.clone();
         // Checked and placed like the real call, written by nobody: what it would refuse never shows.
         let mut vorab = |id: String, aufruf: Value| {
@@ -1618,7 +1635,7 @@ impl Transport for AboTransport {
         anfrage: &Anfrage,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> impl std::future::Future<Output = Result<ApiAntwort, HttpFehler>> + Send {
-        let system_datei = SystemPromptDatei::schreiben(&gefuehrt_system(anfrage));
+        let system_datei = TempDatei::schreiben("system", "txt", &gefuehrt_system(anfrage));
         let mut args = match &system_datei {
             Ok(datei) => gefuehrt_argumente(&self.modell, &self.aufwand, anfrage, datei.pfad()),
             Err(_) => Vec::new(),
@@ -2114,8 +2131,9 @@ mod tests {
                 "--cortex-erlaubt=05-Ex III"
             ])
         );
-        let sys = SystemPromptDatei::schreiben("SYS").unwrap();
-        let a = argumente("opus", "low", &mcp, sys.pfad());
+        let sys = TempDatei::schreiben("system", "txt", "SYS").unwrap();
+        let mcp_datei = TempDatei::schreiben("mcp", "json", &mcp).unwrap();
+        let a = argumente("opus", "low", mcp_datei.pfad(), sys.pfad());
         let nach = |f: &str| a[a.iter().position(|x| x == f).unwrap() + 1].clone();
         assert_eq!(nach("--tools"), "");
         assert_eq!(nach("--allowedTools"), "mcp__lern");
@@ -2124,7 +2142,7 @@ mod tests {
         assert_eq!(nach("--model"), "opus");
         // Test point 38: the effort of the tutor window reaches the subscription too.
         assert_eq!(nach("--effort"), "low");
-        assert_eq!(nach("--mcp-config"), mcp);
+        assert_eq!(std::fs::read_to_string(nach("--mcp-config")).unwrap(), mcp);
         assert!(!a.contains(&"--system-prompt".into()));
         assert_eq!(
             std::fs::read_to_string(nach("--system-prompt-file")).unwrap(),
@@ -2298,7 +2316,12 @@ mod tests {
         .unwrap();
         assert_eq!(ohne_args.len() + 2, mit_args.len());
         for (i, (a, b)) in ohne_args.iter().zip(mit_args.iter()).enumerate() {
-            if i > 0 && ohne_args[i - 1] == "--system-prompt-file" {
+            if i > 0
+                && matches!(
+                    ohne_args[i - 1].as_str(),
+                    "--system-prompt-file" | "--mcp-config"
+                )
+            {
                 assert_eq!(
                     std::fs::read_to_string(a).unwrap(),
                     std::fs::read_to_string(b).unwrap()
@@ -2701,7 +2724,7 @@ mod tests {
     #[test]
     fn a_guided_round_asks_for_its_tool_as_data_and_runs_nothing_itself() {
         let a = anfrage(Some(json!({"type": "auto"})));
-        let sys = SystemPromptDatei::schreiben(&gefuehrt_system(&a)).unwrap();
+        let sys = TempDatei::schreiben("system", "txt", &gefuehrt_system(&a)).unwrap();
         let args = gefuehrt_argumente("claude-opus-5-5", "medium", &a, sys.pfad());
         let nach = |f: &str| args[args.iter().position(|x| x == f).unwrap() + 1].clone();
         assert_eq!(nach("--model"), "claude-opus-5-5");
@@ -2724,7 +2747,8 @@ mod tests {
 
         // The second round may not call a tool: plain text, no schema.
         let zweite_anfrage = anfrage(Some(json!({"type": "none"})));
-        let zweite_sys = SystemPromptDatei::schreiben(&gefuehrt_system(&zweite_anfrage)).unwrap();
+        let zweite_sys =
+            TempDatei::schreiben("system", "txt", &gefuehrt_system(&zweite_anfrage)).unwrap();
         let zweite = gefuehrt_argumente("m", "low", &zweite_anfrage, zweite_sys.pfad());
         assert!(!zweite.contains(&"--json-schema".into()));
         assert!(!zweite.contains(&"--system-prompt".into()));
@@ -2756,7 +2780,7 @@ mod tests {
         let leer = skills::NutzerGedaechtnis::default();
 
         // Free/exercise path (`vorbereitet_mit_zusatz`).
-        let (args, _, sys_frei) = vorbereitet_mit_zusatz(
+        let (args, _, dateien_frei) = vorbereitet_mit_zusatz(
             "claude-sonnet-5-5",
             "medium",
             "{\"mcpServers\":{}}",
@@ -2771,14 +2795,14 @@ mod tests {
             &[],
         )
         .unwrap();
-        let pfad_frei = sys_frei.pfad().to_path_buf();
+        let pfad_frei = dateien_frei.system.pfad().to_path_buf();
         assert!(!args.contains(&"--system-prompt".into()));
         let summe_frei: usize = args.iter().map(|a| a.len() + 1).sum();
         assert!(summe_frei < 4096, "args too long: {summe_frei}");
         assert!(std::fs::read_to_string(&pfad_frei)
             .unwrap()
             .contains(&riesig));
-        drop(sys_frei);
+        drop(dateien_frei);
         assert!(!pfad_frei.exists(), "temp prompt file must be cleaned up");
 
         // Guided path (`gefuehrt_argumente`).
@@ -2788,7 +2812,7 @@ mod tests {
             tools: None,
             tool_choice: Some(json!({"type": "none"})),
         };
-        let sys_gef = SystemPromptDatei::schreiben(&gefuehrt_system(&a)).unwrap();
+        let sys_gef = TempDatei::schreiben("system", "txt", &gefuehrt_system(&a)).unwrap();
         let pfad_gef = sys_gef.pfad().to_path_buf();
         let g_args = gefuehrt_argumente("claude-sonnet-5-5", "medium", &a, sys_gef.pfad());
         assert!(!g_args.contains(&"--system-prompt".into()));
@@ -2800,6 +2824,96 @@ mod tests {
             !pfad_gef.exists(),
             "guided temp prompt file must be cleaned up"
         );
+    }
+
+    /// #3029: keeps CLI arguments far below Windows' `cmd.exe` (8,191) and `CreateProcessW`
+    /// (32,767) limits even with >50 KB user prompt, >15 KB system prompt, and >15 KB MCP config,
+    /// passing prompt via stdin and system/MCP config via temp files cleaned up on drop.
+    #[test]
+    fn large_prompt_system_and_mcp_stay_off_cli_and_clean_up() {
+        let lange_frage = "F".repeat(52_000);
+        let langer_kontext = "S".repeat(20_000);
+        let erlaubt: Vec<String> = (0..400)
+            .map(|i| format!("Fach-{i:03}-Lange-Bezeichnung"))
+            .collect();
+        let riesiges_mcp = mcp_konfig(
+            Path::new("C:\\Users\\example\\AppData\\Local\\brainfog\\lern-mcp.exe"),
+            Path::new("C:\\Users\\example\\Documents\\Vault"),
+            &lange_frage,
+            Some(1_700_000_000_000),
+            false,
+            false,
+            None,
+            &Fachgrenze {
+                aktiv: Some("19-Optik".into()),
+                erlaubt,
+            },
+        );
+        assert!(riesiges_mcp.len() > 10_000);
+        let wahl = skills::waehle(skills::FREI);
+        let leer = skills::NutzerGedaechtnis::default();
+
+        let (args, eingabe, dateien) = vorbereitet_mit_zusatz(
+            "claude-sonnet-5-5",
+            "medium",
+            &riesiges_mcp,
+            &wahl,
+            &langer_kontext,
+            &leer,
+            "",
+            "",
+            None,
+            &[],
+            &lange_frage,
+            &[],
+        )
+        .unwrap();
+        let nach = |f: &str| args[args.iter().position(|x| x == f).unwrap() + 1].clone();
+        assert!(
+            eingabe.contains(&lange_frage),
+            "user prompt must go via stdin"
+        );
+        assert!(!args.iter().any(|a| a.contains(&lange_frage)));
+        assert!(!args.iter().any(|a| a.contains(&langer_kontext)));
+        assert!(!args.contains(&"--system-prompt".into()));
+        assert!(!nach("--mcp-config").contains("mcpServers"));
+        let summe: usize = args.iter().map(|a| a.len() + 1).sum();
+        assert!(summe < 4096, "args too long for Windows: {summe}");
+        let sys_pfad = PathBuf::from(nach("--system-prompt-file"));
+        let mcp_pfad = PathBuf::from(nach("--mcp-config"));
+        assert!(std::fs::read_to_string(&sys_pfad)
+            .unwrap()
+            .contains(&langer_kontext));
+        assert_eq!(std::fs::read_to_string(&mcp_pfad).unwrap(), riesiges_mcp);
+        drop(dateien);
+        assert!(
+            !sys_pfad.exists(),
+            "system temp file must be removed on drop"
+        );
+        assert!(!mcp_pfad.exists(), "mcp temp file must be removed on drop");
+
+        // Guided path keeps >50 KB prompt on stdin and >20 KB system prompt in a temp file.
+        let a = Anfrage {
+            system: langer_kontext.clone(),
+            messages: vec![json!({"role": "user", "content": lange_frage})],
+            tools: Some(
+                json!([{"name": "aufgabe_stellen", "description": "d", "input_schema": {"type": "object"}}]),
+            ),
+            tool_choice: Some(json!({"type": "auto"})),
+        };
+        assert!(abschrift(&a).contains(&lange_frage));
+        let sys_gef = TempDatei::schreiben("system", "txt", &gefuehrt_system(&a)).unwrap();
+        let g_pfad = sys_gef.pfad().to_path_buf();
+        let g_args = gefuehrt_argumente("claude-sonnet-5-5", "medium", &a, sys_gef.pfad());
+        let g_summe: usize = g_args.iter().map(|x| x.len() + 1).sum();
+        assert!(
+            g_summe < 4096,
+            "guided args too long for Windows: {g_summe}"
+        );
+        assert!(!g_args.iter().any(|x| x.contains(&lange_frage)));
+        assert!(!g_args.iter().any(|x| x.contains(&langer_kontext)));
+        drop(sys_gef);
+        assert!(!g_pfad.exists(), "guided temp file must be removed on drop");
     }
 
     #[test]
