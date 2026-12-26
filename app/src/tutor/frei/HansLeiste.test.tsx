@@ -3100,4 +3100,32 @@ describe("Hans' bar", () => {
       leereAktiveProbe();
     }
   });
+
+  it("keeps frei-feld cleared when a submitted tutor request fails or aborts later", async () => {
+    let aufloesen!: (ok: boolean) => void;
+    const frage = vi.spyOn(freiSteuerung, "frage").mockImplementation(
+      () => new Promise<boolean>((resolve) => { aufloesen = resolve; }),
+    );
+    await zeige(null, "tutor");
+    await tippe("Was ist die Brechzahl?");
+    await sende();
+    expect(frage).toHaveBeenCalledTimes(1);
+    expect(feld().value).toBe("");
+    await act(async () => {
+      aufloesen(false);
+      await Promise.resolve();
+    });
+    expect(feld().value).toBe("");
+  });
+
+  it("restores frei-feld text when sending was refused while reading a sheet", async () => {
+    zustand = { ...LEER, stand: STAND, blatt: { art: "liest", name: "blatt.pdf" } };
+    vi.spyOn(freiSteuerung, "laeuft").mockReturnValue(true);
+    const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(false);
+    await zeige(null, "tutor");
+    await tippe("Noch nicht abgeschickt?");
+    await sende();
+    expect(frage).toHaveBeenCalledTimes(1);
+    expect(feld().value).toBe("Noch nicht abgeschickt?");
+  });
 });
