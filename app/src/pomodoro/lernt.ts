@@ -18,6 +18,8 @@ export function regung(jetzt: number = Date.now()): void {
 }
 
 export function lerntGerade(jetzt: number = Date.now()): boolean {
+  // The system clock was set back: a sign of life in the future would count for all that time.
+  if (jetzt < letzteRegung) letzteRegung = jetzt;
   return angemeldet > 0 && jetzt - letzteRegung < RUHE_NACH_MS;
 }
 
