@@ -38,7 +38,7 @@
       "id": "audio-teardown-haertung-0883",
       "titel": "Behoben: Härtung bei Audio-Beenden und Sprachfeedback",
       "satz": "Audio- und Live-Hör-Threads laufen mit größerem Stack, geben Sperren vor dem Beenden frei und lagern das Abbrechen von Sprachfeedback sauber in den Hintergrund aus.",
-      "ziel": "einstellungen/sprache",
+      "ziel": "einstellungen/tutor",
       "art": "bug"
     },
     {
@@ -79,8 +79,8 @@
     {
       "id": "suche-pdf-ordner-sperre-0883",
       "titel": "Behoben: Mehrfaches PDF-Scannen und späte Ordnersperre",
-      "satz": "Die Suche läuft die PDF-Ordner nur noch einmal je Anfrage ab und prüft abgeschaltete Ordner unmittelbar bei der Index-Aktualisierung.",
-      "ziel": "dateien",
+      "satz": "Die Tutor-Suche läuft die PDF-Ordner nur noch einmal je Anfrage ab und bestimmt Hauptskriptum sowie PDF-Bestand erst nach dem Öffnen oder Aktualisieren des Suchindex, sodass abgeschaltete Ordner sofort gesperrt sind.",
+      "ziel": "einstellungen/dateien",
       "art": "bug"
     },
     {
@@ -94,7 +94,21 @@
       "id": "tutor-name-einstellung-0883",
       "titel": "Behoben: Name „Hans“ nur bei aktiver Option",
       "satz": "Sichtbare Texte zeigen den Namen „Hans“ jetzt nur noch, wenn die Option „Hans zeigen“ eingeschaltet ist.",
-      "ziel": "einstellungen/tutor",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "dialoge-hell-schema-0882-nachtrag",
+      "titel": "Behoben: Dialoge bei dunklem System im hellen Schema",
+      "satz": "Dialoge und native Bedienelemente bleiben im hellen Schema jetzt hell auf dem gewählten Blattgrund, auch wenn das Betriebssystem dunkel eingestellt ist.",
+      "ziel": "einstellungen/darstellung",
+      "art": "bug"
+    },
+    {
+      "id": "latex-kopf-explorer-filter-0882-nachtrag",
+      "titel": "Behoben: Kompakterer LaTeX-Kopf und Explorer-Typfilter",
+      "satz": "Die Kopfleiste des LaTeX-Arbeitsplatzes ist kompakter gruppiert und die Filter-Chips im Datei-Explorer brechen auf schmaleren Fenstern seltener um.",
+      "ziel": "dateien",
       "art": "bug"
     }
   ],
