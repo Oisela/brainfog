@@ -7,7 +7,8 @@ import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { PlanStand } from "../../../typen/PlanStand";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { BrettFlaeche } from "./BrettFlaeche";
-import { abspiel, plan } from "./lektion";
+import { chat } from "./chat";
+import { abspiel, plan, planWeiter } from "./lektion";
 import { PunkteUebersicht } from "./PunkteLeiste";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
@@ -136,6 +137,34 @@ describe("Kapitelsprung: das Whiteboard geht mit", () => {
     await male();
     const x = (elemente.at(-1) as unknown as { x: number }).x;
     expect(mitte()).toBeCloseTo(x * 10 + 100, 0);
+  });
+
+  it("starts a task with prepared theory as if he came to it: its order first, the theory laid by the core on „Weiter“", async () => {
+    blick = undefined;
+    elemente = [blatt("L1", "1", 0), blatt("L2", "2", 300)];
+    st = { ...st, ablauf: "uebung", schritte: [schritt("Aufgabe 1", "aktuell", ["L1", "L2"]), schritt("Aufgabe 2", "kommend")] } as unknown as PlanStand;
+    abspiel.beginne("B", [{ punkt: 1, tafel: "T2", fragen: [], formeln: [], drehbuch: [{ satz: "Theorie zu Aufgabe 2.", befehle: [] }] }]);
+    vi.mocked(freiSteuerung.frage).mockImplementation(async (f, k, ruf) => {
+      await ruf!(f, k, () => {});
+      return true;
+    });
+    const rufe: unknown[] = [];
+    vi.mocked(invoke).mockImplementation(async (befehl, args) => {
+      if (befehl === "wb_ab_punkt") st = { ...st, schritte: [{ ...st.schritte[0], stand: "besucht" }, { ...st.schritte[1], stand: "aktuell" }] };
+      if (befehl === "tutor_lektion_weiter") rufe.push((args as { nochmal: boolean }).nochmal ? "Aufgabe nochmal" : "weiter");
+      if (["brett_anhaengen", "tutor_uebung_theorie_abschnitt"].includes(befehl)) rufe.push(befehl);
+      if (befehl === "tutor_uebung_theorie_abschnitt") return 1;
+      if (befehl === "brett_lesen") return { elemente };
+      return befehl === "tutor_lektion_stand" ? st : null;
+    });
+    await male();
+    await waehle("Aufgabe 2");
+    expect(rufe).toEqual(["Aufgabe nochmal"]);
+    expect(mitte()).toBeCloseTo(3100, 0);
+    await act(async () => planWeiter("B"));
+    // The core lays the tile left of the sheet and logs it; the app lays nothing itself.
+    expect(rufe).toEqual(["Aufgabe nochmal", "tutor_uebung_theorie_abschnitt"]);
+    expect(chat.zustand().satz).toBe("Theorie zu Aufgabe 2.");
   });
 
   it("goes to the sheet of the task in an exercise", async () => {

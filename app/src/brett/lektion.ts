@@ -876,11 +876,14 @@ export async function nachWegBefehl(brett: string, b: WegBefehl, api: BrettApi =
   if (st?.abschnitte && !abspiele.has(brett)) await ladeAbspiel(brett, st.abschnitte, st.schritte.length, st.abspiel_bis);
   const k = b.nummer - 1;
   const a = abspiele.get(brett);
-  const ab = a?.abschnitte.find((x) => x.punkt === k);
+  // The section of a task is its theory, which only the core lays and logs, once he has read the task
+  // (`uebungAbspielWeiter`): the jump gives the task's own order again, „Weiter“ then asks for the theory.
+  const aufgabe = b.nochmal && st?.ablauf === "uebung";
+  const ab = aufgabe ? undefined : a?.abschnitte.find((x) => x.punkt === k);
   if (a) {
     halte(a);
     sende(a.tafel, [{ maus: false }]);
-    Object.assign(a, { punkt: k, tafel: ab?.tafel ?? null, zeile: b.nochmal ? -1 : (ab?.drehbuch.length ?? 0) });
+    Object.assign(a, { punkt: aufgabe ? null : k, tafel: ab?.tafel ?? null, zeile: b.nochmal ? -1 : (ab?.drehbuch.length ?? 0) });
   }
   if (b.nochmal && !ab) wieder.add(brett);
   // A chapter not reached yet has no tile: its section would only be said, with nothing on the board.
