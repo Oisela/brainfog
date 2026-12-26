@@ -216,23 +216,26 @@ impl Werkzeuge {
             .map_err(fehler("PDF-Ordner"))?
             .into_iter()
             .collect();
+        let hits: Vec<_> = hits
+            .into_iter()
+            .filter_map(|h| Some((pdftext::kopf(&self.vault, &h.pfad)?, h)))
+            .filter(|(kopf, _)| {
+                !steuerung::pdf_verdeckt(&verdeckt, &kopf.quelle) && da.contains(&kopf.quelle)
+            })
+            .collect();
+        // Once for all hits: per hit it cost minutes with thousands of files (card 3002).
+        let kennungen = lern_core::dateien::tutor::kennungen(
+            &self.vault,
+            &hits.iter().map(|(kopf, _)| kopf.quelle.as_str()).collect(),
+        )
+        .unwrap_or_default();
         let mut treffer: Vec<Value> = hits
             .into_iter()
-            .filter_map(|h| {
-                let kopf = pdftext::kopf(&self.vault, &h.pfad)?;
-                if steuerung::pdf_verdeckt(&verdeckt, &kopf.quelle) || !da.contains(&kopf.quelle) {
-                    return None;
-                }
-                let seiten = pdftext::lesen(&self.vault, &kopf.quelle).ok()??.1;
+            .filter_map(|(kopf, h)| {
+                let seiten = pdftext::lesen_mit(&self.vault, &kopf.quelle, &verdeckt)
+                    .ok()??
+                    .1;
                 let seite = quelltext::auswahl(&seiten, suche).first().map(|s| s.seite);
-                let kennung = lern_core::dateien::tutor::finden(&self.vault, &kopf.quelle)
-                    .ok()
-                    .and_then(|treffer| {
-                        treffer
-                            .into_iter()
-                            .find(|f| f.datei.pfad == kopf.quelle)
-                            .map(|f| f.datei.kennung.to_string())
-                    });
                 let mut obj = json!({
                     "typ": "pdf",
                     "quelle": kopf.quelle,
@@ -240,8 +243,8 @@ impl Werkzeuge {
                     "seite": seite,
                     "ausschnitt": h.ausschnitt,
                 });
-                if let Some(k) = kennung {
-                    obj["kennung"] = json!(k);
+                if let Some(k) = kennungen.get(&kopf.quelle) {
+                    obj["kennung"] = json!(k.to_string());
                 }
                 Some(obj)
             })
@@ -822,6 +825,37 @@ mod tests {
                 .unwrap_err(),
             ZURUECK
         );
+    }
+
+    /// Card 3002: the ID of a hit was looked up by a file search of its own, which costs a walk
+    /// over all files per hit and stops at 30 files with a similar name.
+    #[test]
+    fn a_hit_carries_its_id_however_many_files_have_a_similar_name() {
+        let (_d, w) = setup();
+        w.vault.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        for i in 0..35 {
+            fs::write(drive.path().join(format!("Blatt 0{i:02}1.pdf")), "pdf").unwrap();
+        }
+        fs::write(drive.path().join("Blatt 1.pdf"), "pdf").unwrap();
+        let dv = lern_core::dateien::einrichten(&w.vault, drive.path())
+            .unwrap()
+            .id;
+        lern_core::dateien::einlesen(&w.vault, dv).unwrap();
+        let s = [quelltext::SeitenText {
+            seite: 2,
+            text: "Brewster-Winkel".into(),
+        }];
+        pdftext::ablegen(&w.vault, "Blatt 1.pdf", &s).unwrap();
+        let soll = lern_core::dateien::dateien(&w.vault, dv)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == "Blatt 1.pdf")
+            .unwrap()
+            .kennung;
+        let t = parse(&w.suche("Brewster-Winkel", None).unwrap());
+        assert_eq!(t["treffer"][0]["quelle"], "Blatt 1.pdf", "{t}");
+        assert_eq!(t["treffer"][0]["kennung"], soll.to_string(), "{t}");
     }
 
     #[test]

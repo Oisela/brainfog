@@ -234,7 +234,16 @@ pub fn ablegen_mit_labels(
 
 /// The text of a PDF: `None` if it was not read yet. Exams kept back are refused.
 pub fn lesen(vault: &Vault, quelle: &str) -> Result<Option<(Kopf, Vec<SeitenText>)>> {
-    if steuerung::pdf_verdeckt(&steuerung::zurueckgehaltene_pdfs(vault)?, quelle) {
+    lesen_mit(vault, quelle, &steuerung::zurueckgehaltene_pdfs(vault)?)
+}
+
+/// [`lesen`] for many PDFs in a row, with [`steuerung::zurueckgehaltene_pdfs`] read once.
+pub fn lesen_mit(
+    vault: &Vault,
+    quelle: &str,
+    verdeckt: &std::collections::BTreeSet<String>,
+) -> Result<Option<(Kopf, Vec<SeitenText>)>> {
+    if steuerung::pdf_verdeckt(verdeckt, quelle) {
         return Err(Error::Rejected(
             "Dieses PDF gehört zu einer zurückgehaltenen Prüfung und bleibt verdeckt.".into(),
         ));

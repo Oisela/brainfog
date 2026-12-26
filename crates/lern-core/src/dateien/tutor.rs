@@ -3,12 +3,16 @@
 //! bridge both come through here. A folder with `lesen` off is not there at all: it is neither
 //! listed nor found, and its files cannot be read.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde::Serialize;
 
 use super::dokument::MAX_TEXT_BYTES;
-use super::{abgelehnt, auf_platte, dateien, gefaltet, lesen_erlaubt, ordner_liste, vaults, Datei};
+use super::{
+    abgelehnt, auf_platte, bekannte_dateien, dateien, gefaltet, lesen_erlaubt, ordner_liste,
+    vaults, Datei,
+};
 use crate::error::{io, Result};
 use crate::{Id, Vault};
 
@@ -122,6 +126,29 @@ pub fn finden(v: &Vault, text: &str) -> Result<Vec<Fund>> {
             }
         }
     })?;
+    Ok(out)
+}
+
+/// The fixed IDs of files by their exact path, of those the tutor may read; of two Datei-Vaults
+/// with the same path the first counts. One look into the memory for all paths and none on disk:
+/// a search asks for up to 50 hits at once, and [`finden`] checks every known file per call.
+pub fn kennungen(v: &Vault, pfade: &BTreeSet<&str>) -> Result<BTreeMap<String, Id>> {
+    let mut out = BTreeMap::new();
+    if pfade.is_empty() {
+        return Ok(out);
+    }
+    let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(v)?;
+    for d in vaults(v)?.into_iter().filter(|d| d.pfad.is_some()) {
+        let darf = lesen_erlaubt(v, d.id)?;
+        for f in bekannte_dateien(v, d.id)? {
+            if pfade.contains(f.pfad.as_str())
+                && !crate::steuerung::pdf_verdeckt(&verdeckt, &f.pfad)
+                && darf(eltern(&f.pfad))
+            {
+                out.entry(f.pfad).or_insert(f.kennung);
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -253,6 +280,36 @@ mod tests {
             .find(|d| d.pfad == pfad)
             .unwrap()
             .kennung
+    }
+
+    /// Card 3002: a search over thousands of files took minutes, because every hit looked up every
+    /// known file on disk, once more per Cortex with a saved exam.
+    #[test]
+    fn ids_of_hits_and_saved_exams_need_no_look_at_the_disk() {
+        let (_d, _drive, v) = aufbau();
+        let dv = vaults(&v).unwrap()[0].id;
+        let (blatt, uebung) = (kennung(&v, "T3/Blatt 5.pdf"), kennung(&v, "T3/Übung.md"));
+        crate::cortex::einrichten(
+            &v,
+            dv,
+            "T3",
+            crate::cortex::Angaben {
+                aufgespart: vec![blatt],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let pfade = BTreeSet::from([
+            "T3/Blatt 5.pdf",
+            "T3/Übung.md",
+            "T3/privat/Blatt 6.pdf",
+            "gibt/es/nicht.pdf",
+        ]);
+        super::super::GEPRUEFT.set(0);
+        let ids = kennungen(&v, &pfade).unwrap();
+        assert_eq!(super::super::GEPRUEFT.get(), 0);
+        // Neither the saved exam nor what is kept from the tutor.
+        assert_eq!(ids, BTreeMap::from([("T3/Übung.md".to_string(), uebung)]));
     }
 
     #[test]
