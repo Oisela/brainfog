@@ -253,7 +253,7 @@ async fn lektion_abschnitte_nachbauen<
     }
     on_schreiben();
     let mut letzter_grund = antwort.stop_grund.clone();
-    for _ in 0..2 {
+    for versuch in 0..2 {
         let punkte: String = fehlend
             .iter()
             .map(|&p| format!("- `punkt`: {p} ({})", plan.schritte[p].titel))
@@ -279,6 +279,18 @@ async fn lektion_abschnitte_nachbauen<
                 fehlend = fehlende_lektion_punkte(vault, plan_id, anzahl);
                 if fehlend.is_empty() {
                     return Ok(());
+                }
+                if versuch == 0 && lern_ki_http::ist_stall_fehler(&e) {
+                    lern_core::applog::schreibe(
+                        vault,
+                        "Lektion vorbereiten",
+                        &format!(
+                            "Stall-Abbruch ({e}), starte einmaligen Retry für {} fehlende Kapitel",
+                            fehlend.len()
+                        ),
+                    );
+                    letzter_grund = Some(e);
+                    continue;
                 }
                 if fehlend.len() >= anzahl {
                     return Err(e);
@@ -2379,6 +2391,46 @@ mod tests {
             "{:?}",
             antwort.warnungen
         );
+    }
+
+    #[tokio::test]
+    async fn lektion_abschnitte_nachbauen_retries_once_on_stall_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let plan = lektion_plan_test();
+        let plan_id = lern_core::Id::new().to_string();
+        let mut antwort = leeres_frei_ergebnis(0.05);
+        let versuche = std::cell::Cell::new(0usize);
+
+        lektion_abschnitte_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || {},
+            |_| {
+                let n = versuche.get();
+                versuche.set(n + 1);
+                if n == 0 {
+                    std::future::ready(Err(
+                        "Zeitüberschreitung: gemini-4-neon antwortet seit 90.0 s nicht (timed out)"
+                            .into(),
+                    ))
+                } else {
+                    for punkt in 0..plan.schritte.len() {
+                        lege_lektion_abschnitt(&vault, &plan_id, punkt);
+                    }
+                    std::future::ready(Ok(leeres_frei_ergebnis(0.02)))
+                }
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(versuche.get(), 2);
+        assert!(fehlende_lektion_punkte(&vault, &plan_id, plan.schritte.len()).is_empty());
+        assert!(antwort.warnungen.is_empty(), "{:?}", antwort.warnungen);
     }
 
     #[tokio::test]

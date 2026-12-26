@@ -14,10 +14,11 @@ use crate::{
 pub const GEMINI_URL: &str = "https://generativelanguage.googleapis.com";
 pub const GEMINI_MODELL: &str = "gemini-4-argon";
 
-/// How long Gemini may stay silent. It sends nothing while it thinks, not even the head of the
-/// answer; Gemini 4 Carbon at „Mittel“ and „Hoch“ thought longer than the usual 60 s, and 4 of 4
-/// runs ended in „error sending request“ (Z1b, test point 38).
-const GEMINI_STILLE: std::time::Duration = std::time::Duration::from_secs(240);
+/// How long Gemini may stay silent (head and per-chunk stream idle timeout). It sends nothing
+/// while it thinks, not even the head of the answer; Gemini 4 Carbon at „Mittel“ and „Hoch“
+/// thought longer than 60 s (Z1b, test point 38), so 90 s avoids premature aborts while still
+/// breaking hangs well before the 180 s UI warning (#3027).
+pub const GEMINI_STILLE: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// Gemini models offered in the settings dialog, in display order.
 pub const GEMINI_MODELLE: &[Modellwahl] = &[
@@ -82,6 +83,7 @@ pub struct Gemini {
     api_key: String,
     verbindung: Option<String>,
     lebenszeichen: Option<crate::sse::Lebenszeichen>,
+    stille: std::time::Duration,
 }
 
 /// Never prints the key.
@@ -104,7 +106,14 @@ impl Gemini {
             api_key: api_key.to_string(),
             verbindung: None,
             lebenszeichen: None,
+            stille: GEMINI_STILLE,
         })
+    }
+
+    /// Overrides the per-request and per-chunk idle timeout for Gemini streams.
+    pub fn mit_stille(mut self, stille: std::time::Duration) -> Self {
+        self.stille = stille;
+        self
     }
 
     /// The connection this key belongs to (`verbindungen.json`).
@@ -173,15 +182,26 @@ impl Gemini {
             self.konfig.modell
         );
         let body = self.body_mit_aufwand(bitte, aufwand);
-        let antwort = self
-            .http
-            .post(url)
-            .header("x-goog-api-key", self.key_header()?)
-            .header("content-type", "application/json")
-            .body(body.to_string())
-            .send()
-            .await
-            .map_err(netzfehler)?;
+        let warte_kopf = std::time::Instant::now();
+        let antwort = tokio::time::timeout(
+            self.stille,
+            self.http
+                .post(url)
+                .header("x-goog-api-key", self.key_header()?)
+                .header("content-type", "application/json")
+                .body(body.to_string())
+                .send(),
+        )
+        .await
+        .map_err(|_| {
+            HttpFehler::Netz(format!(
+                "Zeitüberschreitung: {} antwortet seit {:.1} s nicht (Stall-Timeout {} s, timed out)",
+                self.konfig.modell,
+                warte_kopf.elapsed().as_secs_f64(),
+                self.stille.as_secs()
+            ))
+        })?
+        .map_err(netzfehler)?;
 
         let mut antwort = nur_ok(antwort).await?;
         if let Some(l) = &self.lebenszeichen {
@@ -190,10 +210,19 @@ impl Gemini {
         let mut sammler = GeminiSammler::neu(&self.konfig.modell, self.konfig.max_tokens)
             .mit_lebenszeichen(self.lebenszeichen.clone());
         loop {
-            match antwort.chunk().await {
-                Ok(Some(stueck)) => sammler.stueck(&stueck, text)?,
-                Ok(None) => return sammler.ende(),
-                Err(e) => return Err(sammler.abbruch(&e.without_url().to_string())),
+            let warte_chunk = std::time::Instant::now();
+            match tokio::time::timeout(self.stille, antwort.chunk()).await {
+                Ok(Ok(Some(stueck))) => sammler.stueck(&stueck, text)?,
+                Ok(Ok(None)) => return sammler.ende(),
+                Ok(Err(e)) => return Err(sammler.abbruch(&e.without_url().to_string())),
+                Err(_) => {
+                    return Err(sammler.abbruch(&format!(
+                        "Zeitüberschreitung im Datenstrom: {} sendet seit {:.1} s keinen Chunk (Stall-Timeout {} s, timed out)",
+                        self.konfig.modell,
+                        warte_chunk.elapsed().as_secs_f64(),
+                        self.stille.as_secs()
+                    )));
+                }
             }
         }
     }
@@ -1152,5 +1181,105 @@ mod tests {
         assert_eq!(helium.name, "Gemini Helium");
         assert!(crate::gefuehrt::wahl_gueltig("gemini-helium", "medium"));
         assert!(!GEMINI_MODELLE.iter().any(|m| m.id == "gemini-4-helium"));
+    }
+
+    #[test]
+    fn gemini_stille_is_between_60s_and_180s() {
+        assert!(
+            GEMINI_STILLE >= std::time::Duration::from_secs(60)
+                && GEMINI_STILLE < std::time::Duration::from_secs(180),
+            "GEMINI_STILLE={GEMINI_STILLE:?} must stay >= 60 s and < 180 s"
+        );
+    }
+
+    #[tokio::test]
+    async fn head_stall_times_out_cleanly_as_outage() {
+        use tokio::io::AsyncReadExt;
+        use tokio::net::TcpListener;
+
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adr = l.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf).await;
+            // Hold the connection open without sending HTTP headers.
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        });
+
+        let client = Gemini::neu(
+            "AIza-test",
+            GeminiKonfig {
+                basis_url: format!("http://{adr}"),
+                modell: "gemini-4-neon".into(),
+                ..GeminiKonfig::default()
+            },
+        )
+        .unwrap()
+        .mit_stille(std::time::Duration::from_millis(80));
+
+        let err = client
+            .sende_bitte(&test_bitte(), &mut |_| {})
+            .await
+            .unwrap_err();
+        srv.abort();
+        let meldung = err.to_string();
+        assert!(matches!(err, HttpFehler::Netz(_)), "got {err:?}");
+        assert!(meldung.contains("Zeitüberschreitung"), "{meldung}");
+        assert!(meldung.contains("gemini-4-neon"), "{meldung}");
+        assert!(lern_core::limit::ist_ausfall(&meldung), "{meldung}");
+    }
+
+    #[tokio::test]
+    async fn stream_chunk_stall_times_out_cleanly_and_keeps_billing_state() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adr = l.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf).await;
+            let head =
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+            let chunk = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"denkt\"}]}}]}\n\n";
+            let _ = s.write_all(head.as_bytes()).await;
+            let _ = s.write_all(chunk.as_bytes()).await;
+            let _ = s.flush().await;
+            // Stall mid-stream without sending another chunk or closing.
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        });
+
+        let client = Gemini::neu(
+            "AIza-test",
+            GeminiKonfig {
+                basis_url: format!("http://{adr}"),
+                modell: "gemini-4-neon".into(),
+                ..GeminiKonfig::default()
+            },
+        )
+        .unwrap()
+        .mit_stille(std::time::Duration::from_millis(80));
+
+        let err = client
+            .sende_bitte(&test_bitte(), &mut |_| {})
+            .await
+            .unwrap_err();
+        srv.abort();
+        let meldung = err.to_string();
+        assert!(
+            matches!(
+                err,
+                HttpFehler::Stream {
+                    verbrauch: Some(_),
+                    ..
+                }
+            ),
+            "got {err:?}"
+        );
+        assert!(meldung.contains("Zeitüberschreitung"), "{meldung}");
+        assert!(meldung.contains("gemini-4-neon"), "{meldung}");
+        assert!(lern_core::limit::ist_ausfall(&meldung), "{meldung}");
     }
 }

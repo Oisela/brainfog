@@ -21,6 +21,17 @@ static LAUFEND: Mutex<BTreeSet<(PathBuf, String)>> = Mutex::new(BTreeSet::new())
 /// How often to retry opening the lock file when a scanner or indexer briefly holds it on Windows.
 const SPERR_VERSUCHE: u32 = 5;
 
+/// Hard timeout per tile build attempt (clearly below the 180 s UI stall warning).
+pub const BAU_TIMEOUT: Duration = Duration::from_secs(90);
+/// Number of retries after a stall/timeout during a tile build.
+pub const BAU_STALL_RETRIES: usize = 1;
+
+/// Whether an error string indicates a stream or request stall/timeout worth a single retry.
+pub fn ist_stall_fehler(grund: &str) -> bool {
+    let k = grund.to_lowercase();
+    k.contains("timed out") || k.contains("zeitüberschreitung")
+}
+
 struct BauSperre {
     schluessel: (PathBuf, String),
     datei: Option<File>,
@@ -138,6 +149,35 @@ pub async fn arbeite_ab<F, Fut>(
     vault: &Vault,
     brett: &str,
     abbruch: &mut watch::Receiver<()>,
+    bauen: F,
+    zeile: &mut (dyn FnMut(&str) + Send),
+    geaendert: &mut (dyn FnMut() + Send),
+) -> Vec<(Bau, Ausgang)>
+where
+    F: FnMut(Bau, String) -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    arbeite_ab_mit_frist(
+        vault,
+        brett,
+        abbruch,
+        BAU_TIMEOUT,
+        BAU_STALL_RETRIES,
+        bauen,
+        zeile,
+        geaendert,
+    )
+    .await
+}
+
+/// Like [`arbeite_ab`], with explicit per-attempt timeout and stall retry count.
+#[allow(clippy::too_many_arguments)]
+pub async fn arbeite_ab_mit_frist<F, Fut>(
+    vault: &Vault,
+    brett: &str,
+    abbruch: &mut watch::Receiver<()>,
+    frist: Duration,
+    retries: usize,
     mut bauen: F,
     zeile: &mut (dyn FnMut(&str) + Send),
     geaendert: &mut (dyn FnMut() + Send),
@@ -169,26 +209,85 @@ where
                 } else {
                     geaendert();
                     let text = bau::bau_text(&b);
-                    let lauf = bauen(b.clone(), text);
-                    tokio::pin!(lauf);
-                    let ende = tokio::select! {
-                        r = &mut lauf => Some(r),
-                        _ = abbruch.changed() => None,
-                    };
-                    match ende {
-                        Some(Ok(())) => {
-                            let log = protokoll::lesen(vault, Some(brett)).unwrap_or_default();
-                            match bau::gelegt(&log, &b) {
-                                Some(k) => Ausgang::Fertig(Some(k).filter(|k| !k.is_empty())),
-                                None => {
-                                    Ausgang::Fehler("Der Aufruf hat keine Kachel gelegt.".into())
-                                }
-                            }
-                        }
-                        Some(Err(f)) => Ausgang::Fehler(f),
-                        None => {
+                    let mut versuch = 0usize;
+                    loop {
+                        if abbruch.has_changed().unwrap_or(false) {
                             hart = true;
-                            Ausgang::Fehler("abgebrochen".into())
+                            break Ausgang::Fehler("abgebrochen".into());
+                        }
+                        let start = tokio::time::Instant::now();
+                        let lauf = bauen(b.clone(), text.clone());
+                        tokio::pin!(lauf);
+                        let ende = tokio::select! {
+                            biased;
+                            _ = abbruch.changed() => None,
+                            r = tokio::time::timeout(frist, &mut lauf) => Some(r),
+                        };
+                        match ende {
+                            None => {
+                                hart = true;
+                                break Ausgang::Fehler("abgebrochen".into());
+                            }
+                            Some(Ok(Ok(()))) => {
+                                let log = protokoll::lesen(vault, Some(brett)).unwrap_or_default();
+                                break match bau::gelegt(&log, &b) {
+                                    Some(k) => Ausgang::Fertig(Some(k).filter(|k| !k.is_empty())),
+                                    None => Ausgang::Fehler(
+                                        "Der Aufruf hat keine Kachel gelegt.".into(),
+                                    ),
+                                };
+                            }
+                            Some(Ok(Err(f))) => {
+                                if versuch < retries && ist_stall_fehler(&f) {
+                                    let log =
+                                        protokoll::lesen(vault, Some(brett)).unwrap_or_default();
+                                    if let Some(k) = bau::gelegt(&log, &b) {
+                                        break Ausgang::Fertig(Some(k).filter(|k| !k.is_empty()));
+                                    }
+                                    zeile(&format!(
+                                        "Kachel-Bau-Stall (Whiteboard {brett}, Auftrag {}): Versuch {}/{} nach {:.1} s fehlgeschlagen ({f}), starte Retry",
+                                        b.id,
+                                        versuch + 1,
+                                        retries + 1,
+                                        start.elapsed().as_secs_f64()
+                                    ));
+                                    versuch += 1;
+                                    continue;
+                                }
+                                break Ausgang::Fehler(f);
+                            }
+                            Some(Err(_)) => {
+                                let log = protokoll::lesen(vault, Some(brett)).unwrap_or_default();
+                                if let Some(k) = bau::gelegt(&log, &b) {
+                                    break Ausgang::Fertig(Some(k).filter(|k| !k.is_empty()));
+                                }
+                                let dauer = start.elapsed().as_secs_f64();
+                                if versuch < retries {
+                                    zeile(&format!(
+                                        "Kachel-Bau-Timeout (Whiteboard {brett}, Auftrag {}): Versuch {}/{} nach {:.1} s abgebrochen (Stall-Timeout {:.1} s), starte Retry",
+                                        b.id,
+                                        versuch + 1,
+                                        retries + 1,
+                                        dauer,
+                                        frist.as_secs_f64()
+                                    ));
+                                    versuch += 1;
+                                    continue;
+                                }
+                                zeile(&format!(
+                                    "Kachel-Bau-Timeout (Whiteboard {brett}, Auftrag {}): Versuch {}/{} nach {:.1} s endgültig abgebrochen (Stall-Timeout {:.1} s)",
+                                    b.id,
+                                    versuch + 1,
+                                    retries + 1,
+                                    dauer,
+                                    frist.as_secs_f64()
+                                ));
+                                break Ausgang::Fehler(format!(
+                                    "Zeitüberschreitung beim Kachel-Bau nach {:.1} s (Stall-Timeout {:.1} s, timed out)",
+                                    dauer,
+                                    frist.as_secs_f64()
+                                ));
+                            }
                         }
                     }
                 }

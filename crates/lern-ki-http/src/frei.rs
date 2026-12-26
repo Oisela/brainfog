@@ -565,6 +565,11 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             Err(e) if runden.is_empty() => return Err(budget_stopp(e)),
             Err(e) => {
                 let grund = format!("Fehler in Runde {}: {e}", runden.len() + 1);
+                lern_core::applog::schreibe(
+                    vault,
+                    "Tutor-Stream",
+                    &format!("{grund} (nach {:.1} s)", start.elapsed().as_secs_f64()),
+                );
                 runden_fehler = Some(grund.clone());
                 abbruch = Some(grund);
                 warnungen.push(format!("Die nächste Runde ging nicht: {e}"));
