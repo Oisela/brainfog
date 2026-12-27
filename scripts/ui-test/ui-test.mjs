@@ -158,7 +158,7 @@ const SEL = {
   wetteOption: T("wette-option", ".feld-wette-optionen button"),
   ende: T("lektion-ende", ".feld-ende"),
   feedbackStatus: T("feedback-status", ".feedback-status"),
-  feedbackSymbol: T("feedback-symbol", "button.feedback-symbol"),
+  feedbackSymbol: T("feedback-symbol", 'header.kopfzeile button[data-aktion="feedback"]'),
   notizKnopf: T("notiz-knopf", "button.notiz-knopf"),
   themaNotiz: T("thema-notiz", ".thema-notiz"),
   lernzeitHinweis: T("lernzeit-hinweis", ".lernzeit-hinweis"),
@@ -708,17 +708,16 @@ await schritt("lernzeit-heute", "Tagesgrenze nicht ständig sichtbar: tagsüber 
   return [`Grenze ${original || GRENZE_TEST} min${gesetzt ? ` („${gesetzt}“)` : ""}`, `Heute: ${zeile ? `„${zeile}“` : "keine Zeile"}`, ...(zurueck ? [`wieder entfernt: ${zurueck}`] : [])];
 });
 
-await schritt("feedback-symbol", "Rundes Feedback-Symbol unten rechts: Dialog mit Fokus im Feld, Art, Stelle markieren und Esc; nicht senden", async () => {
+await schritt("feedback-symbol", "Feedback-Symbol oben rechts: Dialog mit Fokus im Feld, Art, Stelle markieren und Esc; nicht senden", async () => {
   const vorherEingang = new Set(listeEingang());
-  // The round button stays only where Hans' bar is not (UI-G-2); there /feedback replaces it.
   await navKnopf("Bau").click();
   const symbol = page.locator(SEL.feedbackSymbol).first();
   await symbol.waitFor({ timeout: 4000 });
   const lageSymbol = await symbol.evaluate((el) => {
     const r = el.getBoundingClientRect();
-    return { rechts: Math.round(innerWidth - r.right), unten: Math.round(innerHeight - r.bottom), b: Math.round(r.width), h: Math.round(r.height), rund: getComputedStyle(el).borderRadius };
+    return { rechts: Math.round(innerWidth - r.right), oben: Math.round(r.top), b: Math.round(r.width), h: Math.round(r.height), rund: getComputedStyle(el).borderRadius };
   });
-  if (lageSymbol.rechts > 80 || lageSymbol.unten > 120) befund(`Feedback-Symbol liegt nicht unten rechts (Abstand rechts ${lageSymbol.rechts} px, unten ${lageSymbol.unten} px).`);
+  if (lageSymbol.oben > 120) befund(`Feedback-Symbol liegt nicht oben rechts (Abstand oben ${lageSymbol.oben} px, rechts ${lageSymbol.rechts} px).`);
   const t0 = Date.now();
   await symbol.click();
   const dialog = page.getByRole("dialog", { name: "Feedback" });
@@ -727,7 +726,6 @@ await schritt("feedback-symbol", "Rundes Feedback-Symbol unten rechts: Dialog mi
   await bisWahr(page, () => document.activeElement?.matches('[role="dialog"][aria-label="Feedback"] textarea') ?? false, null, 3000).catch(() => {});
   const fokusMs = Date.now() - t0;
   const fokus = await page.evaluate(() => document.activeElement?.matches('[role="dialog"][aria-label="Feedback"] textarea') ?? false);
-  if (await page.locator(SEL.feedbackSymbol).count()) befund("Das Feedback-Symbol bleibt sichtbar, während der Dialog offen ist (es landet im Screenshot).");
   const gruppe = dialog.getByRole("group", { name: "Art des Feedbacks" });
   const arten = (await gruppe.getByRole("button").allInnerTexts()).map(einzeilig);
   const wunsch = gruppe.getByRole("button", { name: "Wunsch", exact: true });
@@ -751,7 +749,7 @@ await schritt("feedback-symbol", "Rundes Feedback-Symbol unten rechts: Dialog mi
   const neu = listeEingang().filter((f) => !vorherEingang.has(f));
   if (neu.length) throw new Error(`Nichts gesendet, aber neu in eingang/: ${neu.join(", ")}`);
   return [
-    `Symbol: ${lageSymbol.b}×${lageSymbol.h} px, rechts ${lageSymbol.rechts} px, unten ${lageSymbol.unten} px, Radius ${lageSymbol.rund}`,
+    `Symbol: ${lageSymbol.b}×${lageSymbol.h} px, rechts ${lageSymbol.rechts} px, oben ${lageSymbol.oben} px, Radius ${lageSymbol.rund}`,
     `Arten: ${arten.join(" | ")}, „Wunsch“ gewählt und zurückgenommen`,
     `Feld fokussiert nach ${fokusMs} ms (Klick bis Fokus)`,
     `Markieren: „${leiste}“, mit Esc beendet, Dialog wieder da`,

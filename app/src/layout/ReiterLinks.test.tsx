@@ -4,7 +4,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tafelReiter } from "../buehne/tafelReiter";
-import { setzeAntwortenFuerTest, setzeAntwortenZurueck } from "../feedback/antworten";
 import { gruppiereVerlauf, ReiterLinks } from "./ReiterLinks";
 
 const liste = vi.fn();
@@ -38,7 +37,6 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     root = createRoot(ziel);
   });
   afterEach(() => {
-    setzeAntwortenZurueck();
     vi.restoreAllMocks();
     act(() => root.unmount());
     ziel.remove();
@@ -61,28 +59,6 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     await act(async () => ziel.querySelector<HTMLButtonElement>(".reiter-verlauf-eintrag")!.click());
     expect(onWaehle).toHaveBeenCalledWith("tutor");
     expect(oeffnen).toHaveBeenCalledWith("a");
-  });
-
-  it("counts only questions at the feedback button, not routine answers (FB2497)", async () => {
-    await zeige("tutor");
-    const fb = () => ziel.querySelector<HTMLButtonElement>('button[data-aktion="feedback"]')!;
-    const routine = {
-      id: "fb-r",
-      titel: "Abstand zu knapp",
-      art: null,
-      erstellt: "2026-12-10T10:00:00+01:00",
-      ansicht: "heute",
-      status: "erledigt" as const,
-      antwort: "Behoben in v0.8.46",
-      antwort_am: "2026-12-11T09:00:00+01:00",
-    };
-    await act(async () => setzeAntwortenFuerTest([routine, { ...routine, id: "fb-r2" }]));
-    expect(fb().hasAttribute("data-ungelesen")).toBe(false);
-    expect(fb().querySelector(".feedback-antwort-punkt")).toBeNull();
-    await act(async () => setzeAntwortenFuerTest([routine, { ...routine, id: "fb-q", antwort: "Welchen Abstand meinst du?" }]));
-    expect(fb().hasAttribute("data-ungelesen")).toBe(true);
-    expect(fb().getAttribute("aria-label")).toContain("1 Rückfrage");
-    expect(fb().getAttribute("aria-label")).not.toContain("2 Rückfragen");
   });
 
   it("finds umlauts and ß typed plain or spelled out, and still what it found before", async () => {
@@ -118,9 +94,10 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(eintraege()).toEqual(["Gitter", "Fresnel"]);
   });
 
-  it("folds per page (open by default on Tutor, folded on Home/Dateien) and keeps feedback and einstellungen at the bottom", async () => {
+  it("folds per page (open by default on Tutor, folded on Home/Dateien) and keeps einstellungen at the bottom without a feedback button (3088)", async () => {
     await zeige("tutor");
-    for (const name of ["Feedback", "Einstellungen"]) expect(knopf(name), name).not.toBeNull();
+    expect(knopf("Einstellungen")).not.toBeNull();
+    expect(knopf("Feedback")).toBeNull();
     expect(knopf("Bau")).toBeNull();
     expect(knopf("Schreiben")).toBeNull();
     await act(async () => knopf("Einstellungen").click());

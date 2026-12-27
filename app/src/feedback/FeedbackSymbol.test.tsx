@@ -3,7 +3,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hoereFeedbackAnfragen, setzeAnfragenZurueck, type FeedbackAnfrage } from "./anfrage";
-import { hakeAntwortAb, setzeAntwortenFuerTest, setzeAntwortenZurueck } from "./antworten";
 import { registriereAuswahlAktionen } from "./auswahl-aktionen";
 import { FeedbackSymbol } from "./FeedbackSymbol";
 import { hoereTutorAnfragen, sendeAnTutor, setzeTutorAnfragenZurueck, type TutorAnfrage } from "../tutor/anfrage";
@@ -19,7 +18,6 @@ describe("FeedbackSymbol text selection popup", () => {
   beforeEach(async () => {
     localStorage.clear();
     setzeAnfragenZurueck();
-    setzeAntwortenZurueck();
     setzeTutorAnfragenZurueck();
     box = document.createElement("div");
     document.body.appendChild(box);
@@ -389,33 +387,9 @@ describe("FeedbackSymbol text selection popup", () => {
     expect(sendeAnTutor({ aktion: "erklaeren", text: "Gesperrter Text in Probeprüfung" })).toBe(false);
   });
 
-  it("zeigt den dezenten Indikator nur bei ungelesenen Rückfragen und blendet ihn nach Abhaken aus", async () => {
+  it("renders no bottom floating feedback button (3088)", async () => {
     await act(async () => root.render(<FeedbackSymbol />));
-    const knopf = () => box.querySelector<HTMLButtonElement>('[data-testid="feedback-symbol"]')!;
-    expect(knopf().hasAttribute("data-ungelesen")).toBe(false);
-    expect(knopf().querySelector(".feedback-antwort-punkt")).toBeNull();
-
-    const eintrag = {
-      id: "fb-1",
-      titel: "Kürzel gesucht",
-      art: null,
-      erstellt: "2026-12-10T10:00:00+01:00",
-      ansicht: "heute",
-      status: "erledigt" as const,
-      antwort: "Geht schon mit Strg+M",
-      antwort_am: "2026-12-11T09:00:00+01:00",
-    };
-    await act(async () => setzeAntwortenFuerTest([eintrag]));
-    expect(knopf().hasAttribute("data-ungelesen")).toBe(false);
-
-    const rueckfrage = { ...eintrag, status: "neu" as const };
-    await act(async () => setzeAntwortenFuerTest([rueckfrage]));
-    expect(knopf().hasAttribute("data-ungelesen")).toBe(true);
-    expect(knopf().querySelector(".feedback-antwort-punkt")).not.toBeNull();
-    expect(knopf().getAttribute("aria-label")).toContain("1 Rückfrage");
-
-    await act(async () => hakeAntwortAb(rueckfrage));
-    expect(knopf().hasAttribute("data-ungelesen")).toBe(false);
-    expect(knopf().querySelector(".feedback-antwort-punkt")).toBeNull();
+    expect(box.querySelector('[data-testid="feedback-symbol"]')).toBeNull();
+    expect(box.querySelector(".feedback-symbol")).toBeNull();
   });
 });

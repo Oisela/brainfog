@@ -509,8 +509,7 @@
   order: 9;
 }
 
-/* 8. 12.: the moon for „Schluss für heute“ beside the timer, feedback down at the settings. */
-.shell:has(> .reiter-links) .kopf-rechts > .kopf-knopf[data-aktion="feedback"],
+/* 8. 12.: the moon for „Schluss für heute“ beside the timer. */
 .shell:has(> .reiter-links) [data-testid="schluss-fuer-heute"] {
   display: none;
 }
@@ -523,11 +522,6 @@
   display: none;
 }
 
-
-/* 8. 12.: with the rail folded its places stand in the header, as signs only, and feedback with them. */
-.shell:has(> .reiter-links.reiter-zu) .kopf-rechts > .kopf-knopf[data-aktion="feedback"] {
-  display: inline-flex;
-}
 .shell:has(> .reiter-links.reiter-zu) .kopf-orte[data-bereich="werkstatt"] .ort:has(.ort-zeichen) :is(.ort-titel, kbd) {
   display: none;
 }

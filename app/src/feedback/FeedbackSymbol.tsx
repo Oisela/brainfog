@@ -1,22 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
 import { beobachteFeedback, feedbackLage, fordereFeedbackAn } from "./anfrage";
-import { antwortenHinweis, beobachteAntworten, brauchtDich, ungeleseneAntwortenStand } from "./antworten";
 import { schreib } from "../einstellungen/speicher";
-import { useEntwicklerModus } from "../einstellungen/entwickler";
 import { auswahlAktionenFuer, MARKER_FARBE_KEY, zuletztMarkerFarbe } from "./auswahl-aktionen";
 import { FEEDBACK_UI, OHNE_AUSWAHL_LEISTE, rahmenAus, zielAusAuswahl, type Rahmen } from "./markierung";
-import {
-  badgeHinweisText,
-  badgeZeigtHinweis,
-  beobachteDevBadge,
-  devBadgeStand,
-  ladeDevBadge,
-} from "./threadBefehle";
 import { beobachteTutorAnfragen, sendeAnTutor, tutorHoertZu } from "../tutor/anfrage";
 
-/** Holding the button this long starts marking (touch has no right click). */
-export const LANG_MS = 500;
 const AUSWAHL_MIN = 2;
 
 /**
@@ -47,29 +36,17 @@ function kopiereText(text: string) {
 }
 
 /**
- * The small round feedback button in the bottom right corner of every view, and the compact
- * floating toolbar next to a text selection (highlight, note, copy, ask tutor, feedback).
+ * Compact floating toolbar next to a text selection (highlight, note, copy, ask tutor, feedback).
+ * The feedback button itself lives only in the top-right header (3088).
  */
 export function FeedbackSymbol() {
   const { bereit, offen } = useSyncExternalStore(beobachteFeedback, feedbackLage);
-  const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
-  const [entwicklerAn] = useEntwicklerModus();
-  const devBadge = useSyncExternalStore(beobachteDevBadge, devBadgeStand);
   const tutorAktiv = useSyncExternalStore(beobachteTutorAnfragen, tutorHoertZu);
   const [auswahl, setAuswahl] = useState<ReturnType<typeof auswahlZiel>>(null);
   const [unter, setUnter] = useState<null | "farben" | "tutor">(null);
   const [frage, setFrage] = useState("");
-  const lang = useRef<number | undefined>(undefined);
-  const warLang = useRef(false);
   const unterRef = useRef(unter);
   unterRef.current = unter;
-
-  useEffect(() => {
-    if (!entwicklerAn) return;
-    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-      void ladeDevBadge();
-    }
-  }, [entwicklerAn]);
 
   function schliesseAuswahl() {
     setAuswahl(null);
@@ -88,7 +65,6 @@ export function FeedbackSymbol() {
     document.addEventListener("selectionchange", onWechsel);
     return () => {
       document.removeEventListener("selectionchange", onWechsel);
-      window.clearTimeout(lang.current);
     };
   }, []);
 
@@ -132,28 +108,10 @@ export function FeedbackSymbol() {
     };
   }, [auswahl, bereit, offen]);
 
-  if (!bereit || offen) return null;
+  if (!bereit || offen || !auswahl) return null;
 
   const ui = { [FEEDBACK_UI]: "" };
-  const aktionen = auswahl ? auswahlAktionenFuer(auswahl.um) : null;
-  const antwortHinweis = antwortenHinweis(ungelesen.filter(brauchtDich).length);
-  const zeigeDevBadge = entwicklerAn && badgeZeigtHinweis(devBadge);
-  const devHinweis = zeigeDevBadge ? badgeHinweisText(devBadge) : null;
-  const gesamtHinweis = devHinweis ?? antwortHinweis;
-
-  function druecken(e: React.PointerEvent) {
-    if (e.button !== 0) return;
-    warLang.current = false;
-    window.clearTimeout(lang.current);
-    lang.current = window.setTimeout(() => {
-      warLang.current = true;
-      fordereFeedbackAn({ markieren: true });
-    }, LANG_MS);
-  }
-
-  function loslassen() {
-    window.clearTimeout(lang.current);
-  }
+  const aktionen = auswahlAktionenFuer(auswahl.um);
 
   function sendeStelle(zusatz: string) {
     if (!auswahl) return;
@@ -174,50 +132,6 @@ export function FeedbackSymbol() {
   }
 
   return (
-    <>
-      <button
-        type="button"
-        className="feedback-symbol"
-        data-testid="feedback-symbol"
-        data-ungelesen={gesamtHinweis ? "" : undefined}
-        aria-label={gesamtHinweis ? `Feedback (${gesamtHinweis})` : "Feedback"}
-        title={
-          gesamtHinweis
-            ? `Feedback – ${gesamtHinweis} (Strg+Umschalt+M). Rechtsklick: Stelle markieren`
-            : "Feedback (Strg+Umschalt+M). Rechtsklick: Stelle markieren"
-        }
-        {...ui}
-        onPointerDown={druecken}
-        onPointerUp={loslassen}
-        onPointerLeave={loslassen}
-        onPointerCancel={loslassen}
-        onClick={() => {
-          // The long press already went to marking; its release is no second request.
-          if (warLang.current) {
-            warLang.current = false;
-            return;
-          }
-          fordereFeedbackAn();
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          fordereFeedbackAn({ markieren: true });
-        }}
-      >
-        <SymbolBild name="feedback" />
-        {zeigeDevBadge ? (
-          <span
-            className="feedback-dev-badge"
-            data-testid="feedback-dev-badge"
-            aria-hidden="true"
-          >
-            {devBadge.gesamt}
-          </span>
-        ) : (
-          antwortHinweis && <span className="feedback-antwort-punkt" aria-hidden="true" />
-        )}
-      </button>
-      {auswahl && (
         <div
           className="feedback-auswahl"
           role="toolbar"
@@ -439,7 +353,5 @@ export function FeedbackSymbol() {
             <SymbolBild name="feedback" groesse={16} />
           </button>
         </div>
-      )}
-    </>
   );
 }

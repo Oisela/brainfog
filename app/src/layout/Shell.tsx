@@ -285,7 +285,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
         ref={hauptRef}
         tabIndex={-1}
       >
-        {/* In focus mode the round feedback button (feedback/FeedbackSymbol) stays reachable. */}
+        {/* In focus mode feedback stays reachable via Ctrl+Shift+M (3088). */}
         <NavigationKontext.Provider value={navigation}>
           <NotizNavigationKontext.Provider value={notizNavigation}>
             <Buehne ansicht={z.ansicht}>{inhalt(z.ansicht)}</Buehne>

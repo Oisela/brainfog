@@ -1,10 +1,18 @@
 import appSymbol from "../../src-tauri/icons/128x128.png";
-import { useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent, type Ref } from "react";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { ORTE_EN, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
+import { useEntwicklerModus } from "../einstellungen/entwickler";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import { antwortenHinweis, beobachteAntworten, brauchtDich, ungeleseneAntwortenStand } from "../feedback/antworten";
+import {
+  badgeHinweisText,
+  badgeZeigtHinweis,
+  beobachteDevBadge,
+  devBadgeStand,
+  ladeDevBadge,
+} from "../feedback/threadBefehle";
 import { TimerKnopf } from "../pomodoro/TimerKnopf";
 import { schlussSignal } from "../tag/schlussSignal";
 import { UpdateKnopf } from "../update/UpdateHinweis";
@@ -88,6 +96,17 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
   const tafelOffen = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().offen);
   const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
   const antwortHinweis = antwortenHinweis(ungelesen.filter(brauchtDich).length, sprache === "en");
+  const [entwicklerAn] = useEntwicklerModus();
+  const devBadge = useSyncExternalStore(beobachteDevBadge, devBadgeStand);
+  useEffect(() => {
+    if (!entwicklerAn) return;
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      void ladeDevBadge();
+    }
+  }, [entwicklerAn]);
+  const zeigeDevBadge = entwicklerAn && badgeZeigtHinweis(devBadge);
+  const devHinweis = zeigeDevBadge ? badgeHinweisText(devBadge) : null;
+  const gesamtHinweis = devHinweis ?? antwortHinweis;
   const ort = tafelOffen ? "tafel" : ortVon(aktiv);
   const orte = (bereich: Ort["bereich"]) =>
     ORTE.filter((o) => o.bereich === bereich && (o.id !== "tafel" || tafelDa || ort === "tafel")).map((o) =>
@@ -147,25 +166,36 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
           <VersionMarke />
         </span>
         <TimerKnopf />
-        {/* On every page: Hans' bar hides the round corner button (UI-FB-1). */}
+        {/* Single feedback button in the app, always top right (3088). */}
         <button
           className="kopf-knopf"
           data-aktion="feedback"
-          data-ungelesen={antwortHinweis ? "" : undefined}
-          aria-label={antwortHinweis ? `${t("Feedback", ORTE_EN.feedback)} (${antwortHinweis})` : t("Feedback", ORTE_EN.feedback)}
+          data-testid="feedback-symbol"
+          data-ungelesen={gesamtHinweis ? "" : undefined}
+          aria-label={gesamtHinweis ? `${t("Feedback", ORTE_EN.feedback)} (${gesamtHinweis})` : t("Feedback", ORTE_EN.feedback)}
           aria-keyshortcuts="Control+Shift+M"
           title={
-            antwortHinweis
-              ? `${t("Feedback", ORTE_EN.feedback)} – ${antwortHinweis} (${t("Strg+Umschalt+M", "Ctrl+Shift+M")})`
-              : t("Feedback (Strg+Umschalt+M)", "Feedback (Ctrl+Shift+M)")
+            gesamtHinweis
+              ? `${t("Feedback", ORTE_EN.feedback)} – ${gesamtHinweis} (${t("Strg+Umschalt+M", "Ctrl+Shift+M")}). ${t("Rechtsklick: Stelle markieren", "Right-click: mark area")}`
+              : `${t("Feedback (Strg+Umschalt+M)", "Feedback (Ctrl+Shift+M)")}. ${t("Rechtsklick: Stelle markieren", "Right-click: mark area")}`
           }
           onClick={(e) => {
             fordereFeedbackAn();
             loseFokus(e);
           }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            fordereFeedbackAn({ markieren: true });
+          }}
         >
           <SymbolBild name="feedback" />
-          {antwortHinweis && <span className="feedback-antwort-punkt" aria-hidden="true" />}
+          {zeigeDevBadge ? (
+            <span className="feedback-dev-badge" data-testid="feedback-dev-badge" aria-hidden="true">
+              {devBadge.gesamt}
+            </span>
+          ) : (
+            antwortHinweis && <span className="feedback-antwort-punkt" aria-hidden="true" />
+          )}
         </button>
         {/* Wiederholen is a place of its own at the top, no longer a sub-view of Cortex (NO1, 8. 12.). */}
         <button

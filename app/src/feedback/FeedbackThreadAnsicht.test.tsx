@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setzeEntwicklerModus } from "../einstellungen/entwickler";
 import { hoereFeedbackAnfragen, setzeAnfragenZurueck, setzeFeedbackOffen } from "./anfrage";
 import { FeedbackOverlay } from "./FeedbackOverlay";
-import { FeedbackSymbol } from "./FeedbackSymbol";
 import { FeedbackThreadAnsicht } from "./FeedbackThreadAnsicht";
 import {
   setzeDevBadgeFuerTest,
@@ -170,48 +169,12 @@ describe("2-Wege-Feedback-Entwicklermodus (#2746)", () => {
     });
 
     act(() =>
-      root.render(
-        <>
-          <FeedbackSymbol />
-          <FeedbackOverlay offen onSchliesse={() => {}} threadApi={baueMockApi()} />
-        </>,
-      ),
+      root.render(<FeedbackOverlay offen onSchliesse={() => {}} threadApi={baueMockApi()} />),
     );
 
     expect(document.querySelector('[data-testid="feedback-dev-badge"]')).toBeNull();
     expect(document.querySelector('[data-testid="feedback-tab-threads"]')).toBeNull();
     expect(document.querySelector('[data-testid="feedback-dev-threads"]')).toBeNull();
-  });
-
-  it("Anti-Nerv-Badge: zeigt Badge bei Entwickler AN nur bei echten Rückfragen/Vorschauen", () => {
-    setzeEntwicklerModus(true);
-    // Only queued offline items, zero open questions/previews -> NO badge!
-    setzeDevBadgeFuerTest({
-      gesamt: 0,
-      offene_rueckfragen: 0,
-      offene_vorschauen: 0,
-      hat_hinweis: false,
-      ausstehende_antworten: 4,
-    });
-
-    act(() => root.render(<FeedbackSymbol />));
-    expect(host.querySelector('[data-testid="feedback-dev-badge"]')).toBeNull();
-
-    // Real open question + preview -> badge shows exact count
-    act(() => {
-      setzeDevBadgeFuerTest({
-        gesamt: 2,
-        offene_rueckfragen: 1,
-        offene_vorschauen: 1,
-        hat_hinweis: true,
-        ausstehende_antworten: 0,
-      });
-    });
-    const badge = host.querySelector('[data-testid="feedback-dev-badge"]');
-    expect(badge?.textContent).toBe("2");
-    const knopf = host.querySelector('[data-testid="feedback-symbol"]');
-    expect(knopf?.getAttribute("aria-label")).toContain("1 Rückfrage");
-    expect(knopf?.getAttribute("aria-label")).toContain("1 Vorschau");
   });
 
   it("führt alle 1-Klick-Aktionen (Rückfrage, A/B/C-Vorschau, Abnahme) und Queue-Flush aus", async () => {

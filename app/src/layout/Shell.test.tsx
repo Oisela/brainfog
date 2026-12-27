@@ -260,8 +260,8 @@ describe("address #einstellungen/<seite>", () => {
     expect(ziel.querySelector("header.kopfzeile")).not.toBeNull();
   });
 
-  // UI-FB-1: Hans' bar hid the round button (#294), then both showed in the workshop. Exactly one.
-  it("shows exactly one feedback button, on every place, in focus mode and in a mock exam", async () => {
+  // Karte 3088: only the top-right feedback button in the header exists, never a bottom button.
+  it("shows only the top-right header feedback button on every place and never a bottom feedback button (3088)", async () => {
     const stil = document.createElement("style");
     // From the app folder: under happy-dom `?raw` gives CSS empty and import.meta.url is no file URL.
     stil.textContent = readFileSync("src/feedback/feedback.css", "utf8") + readFileSync("src/layout/reiter-links.css", "utf8");
@@ -280,24 +280,24 @@ describe("address #einstellungen/<seite>", () => {
     await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" })); // the tab Tafel exists only with a tafel (3. 12.)
     await act(async () => symbolRoot.render(<FeedbackSymbol />));
 
-    // Check Tutor and Tafel (open rail) before folded places so happy-dom doesn't carry a stale :has(.reiter-zu) cache.
     const offenStandard = (id: string) => id === "tutor" || id === "tafel";
     const reihenfolge = [...ORTE.filter((o) => offenStandard(o.id)), ...ORTE.filter((o) => !offenStandard(o.id))];
     for (const o of reihenfolge) {
       await klick(o.id === "tafel" ? "Große Tafel (ganze Arbeitsfläche)" : o.titel);
       expect(sichtbar(), o.titel).toHaveLength(1);
-      // Tutor and Tafel start with the rail open (feedback in .reiter-links); other places start folded (feedback in .kopfzeile).
-      const ortContainer = offenStandard(o.id) ? ".reiter-links" : ".kopfzeile";
-      expect(sichtbar()[0].closest(ortContainer), o.titel).not.toBeNull();
+      expect(sichtbar()[0].closest(".kopfzeile"), o.titel).not.toBeNull();
+      expect(document.querySelector(".feedback-symbol"), o.titel).toBeNull();
+      expect(document.querySelector('.reiter-links button[data-aktion="feedback"]'), o.titel).toBeNull();
     }
-    const probe = document.createElement("div");
-    probe.className = "probe";
-    document.body.appendChild(probe);
-    expect(sichtbar()).toHaveLength(2);
-    probe.remove();
-    await klick("Fokus-Modus");
+    const modal = document.createElement("div");
+    modal.className = "dialog-schleier";
+    document.body.appendChild(modal);
     expect(sichtbar()).toHaveLength(1);
-    expect(sichtbar()[0].classList.contains("feedback-symbol")).toBe(true);
+    expect(sichtbar()[0].closest(".kopfzeile")).not.toBeNull();
+    modal.remove();
+
+    await klick("Fokus-Modus");
+    expect(sichtbar()).toHaveLength(0);
 
     act(() => symbolRoot.unmount());
     symbolBox.remove();
