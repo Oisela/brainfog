@@ -2159,4 +2159,101 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
     expect(el.buchstabe).toBe("B");
     expect([el.x, el.y, el.b, el.h]).toEqual([123, 3, 116, 92]);
   });
+
+  it("places legacy column tiles without matrix fields at weg.platz verbatim", async () => {
+    const angehaengt: Record<string, unknown>[] = [];
+    const altStand: PlanStand = {
+      plan: "P1",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: true,
+      abschnitte: "A1",
+      schritte: [
+        { titel: "Einstieg", stand: "besucht", teile: [], weg: { nummer: "1", zustand: "fertig", nebenkacheln: [], platz: [0, 0, 96, 54], hauptkachel: "K1" } },
+        { titel: "Bild", stand: "aktuell", teile: [], weg: { nummer: "2", zustand: "aktuell", nebenkacheln: [], platz: [0, 58, 96, 54] } },
+      ],
+    };
+    befehle.erklaer_abschnitte = () => [
+      { punkt: 0, tafel: "T1", drehbuch: [{ satz: "Alt" }], fragen: [], formeln: [] },
+      { punkt: 1, tafel: "T2", drehbuch: [{ satz: "Neu" }], fragen: [], formeln: [] },
+    ];
+    befehle.erklaer_stand = () => ({ abschnitte: [{ punkt: 0, spielbar: true }, { punkt: 1, spielbar: true }] });
+    befehle.tutor_lektion_stand = () => altStand;
+    befehle.tutor_lektion_abschnitt = () => 1;
+    const altBrett = {
+      id: "B1",
+      titel: "Alt",
+      elemente: [{ art: "tafel", id: "K1", ziel: "T1", x: 0, y: 0, b: 96, h: 54 }],
+      fremde: [],
+      verbindungen: [],
+      schritte: [],
+      gemeldet: [],
+    };
+    befehle.brett_lesen = () => altBrett;
+    await plan.lies("B1");
+    await planWeiter("B1", {
+      lesen: async () => altBrett as never,
+      anhaengen: async (_b: string, e: unknown) => {
+        angehaengt.push(e as Record<string, unknown>);
+        return {} as never;
+      },
+    } as never);
+    expect(angehaengt).toHaveLength(1);
+    const el = angehaengt[0].element as Record<string, unknown>;
+    expect([el.x, el.y, el.b, el.h]).toEqual([0, 58, 96, 54]);
+    expect(el.raster).toBeUndefined();
+    expect(el.col).toBeUndefined();
+    expect(el.row).toBeUndefined();
+  });
+
+  it("uses the free origin computed by the core in weg.platz without resetting to [0, 0]", async () => {
+    const angehaengt: Record<string, unknown>[] = [];
+    const matrixStand: PlanStand = {
+      plan: "P1",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: true,
+      abschnitte: "A1",
+      schritte: [
+        {
+          titel: "Einstieg",
+          stand: "aktuell",
+          teile: [],
+          weg: {
+            nummer: "1",
+            zustand: "aktuell",
+            nebenkacheln: [],
+            platz: [47, 3, 116, 44],
+            matrix: { raster: "Lektion", col: 0, row: 0, spanB: 2, spanH: 1, buchstabe: "A" },
+          },
+        },
+      ],
+    };
+    befehle.erklaer_abschnitte = () => [{ punkt: 0, tafel: "T1", drehbuch: [{ satz: "Hallo" }], fragen: [], formeln: [] }];
+    befehle.erklaer_stand = () => ({ abschnitte: [{ punkt: 0, spielbar: true }] });
+    befehle.tutor_lektion_stand = () => matrixStand;
+    befehle.tutor_lektion_abschnitt = () => 0;
+    const brett = {
+      id: "B2",
+      titel: "Mit Notiz",
+      elemente: [{ art: "text", id: "N1", x: 0, y: 0, b: 40, h: 30, text: "Notiz" }],
+      fremde: [],
+      verbindungen: [],
+      schritte: [],
+      gemeldet: [],
+    };
+    befehle.brett_lesen = () => brett;
+    await plan.lies("B2");
+    await planWeiter("B2", {
+      lesen: async () => brett as never,
+      anhaengen: async (_b: string, e: unknown) => {
+        angehaengt.push(e as Record<string, unknown>);
+        return {} as never;
+      },
+    } as never);
+    expect(angehaengt).toHaveLength(1);
+    const el = angehaengt[0].element as Record<string, unknown>;
+    expect([el.x, el.y, el.b, el.h]).toEqual([47, 3, 116, 44]);
+    expect(el.raster).toBe("Lektion");
+  });
 });

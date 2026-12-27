@@ -30,6 +30,8 @@
   font-size: var(--brett-schrift-klein);
   padding: var(--s2);
   text-align: center;
+  line-height: 1.25;
+  overflow: hidden;
   pointer-events: none;
 }
 /* A tile that was there before he went on from an earlier one: paler, still readable. */

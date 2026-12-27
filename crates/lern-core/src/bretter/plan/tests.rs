@@ -3738,12 +3738,13 @@ fn the_way_of_a_lesson_names_main_tile_state_and_place_of_each_step() {
         Id::new().to_string(),
     );
 
-    // Before the first „Weiter“: three steps to come, each with room in one column.
+    // Before the first „Weiter“: three steps to come, planned in the 2D Matrix-Raster (no main
+    // tile lies yet); once a legacy non-matrix tile is laid below, the column layout takes over.
     assert_eq!(zustaende(), [Kommt, Kommt, Kommt]);
     assert_eq!((weg(0).nummer.as_str(), weg(2).nummer.as_str()), ("1", "3"));
     assert_eq!(weg(0).hauptkachel, None);
-    assert_eq!(weg(0).platz, [0.0, 0.0, 96.0, 54.0]);
-    assert_eq!(weg(2).platz, [0.0, 116.0, 96.0, 54.0]);
+    assert_eq!(weg(0).platz, [3.0, 3.0, 116.0, 44.0]);
+    assert_eq!(weg(2).platz, [3.0, 51.0, 116.0, 92.0]);
     assert!(weg(0).nebenkacheln.is_empty());
 
     // Step 1 is a prepared section: a note first, then its Erklärkachel, which is the main tile.
@@ -6003,6 +6004,11 @@ fn vorbereiten_and_auftrag_mandate_2d_matrix_raster_and_tile_kinds() {
         "aufdecken",
         "kopie",
         "dreid",
+        "560×440",
+        "1160×440",
+        "560×920",
+        "1160×920",
+        "1160×1400",
     ] {
         assert!(
             vorb.auftrag.contains(wort),
@@ -6140,4 +6146,83 @@ fn matrix_lesson_with_varied_tile_kinds_passes_assembler_abgleich() {
     // Unlaid steps follow the 2D Matrix-Raster (never stacked strictly in one column).
     assert!(p1[0] > p0[0], "p0={p0:?} p1={p1:?}");
     assert!(p2[1] > p0[1], "p0={p0:?} p2={p2:?}");
+}
+
+#[test]
+fn nochmal_auftrag_skips_occupied_matrix_cell_and_passes_platz_lege() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Elektrostatik".into(),
+        stil: stil(),
+    };
+    let plan_text = "Ziel: Feld berechnen\nTitel: Feld\n\
+        1. [einstieg] Start\n\
+        2. [bild] Feldlinien\n\
+        3. [kern] Gesetz\n\
+        4. [probe] Check";
+    let b = beginne(&v, &w, &plan_aus(plan_text).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+    weiter(&v, &brett, um()).unwrap();
+    // Place step 2's tile in its originally planned cell (col 2, row 0, 2×2).
+    let st = crate::bretter::lesen(&v, &brett).unwrap();
+    let liegt = crate::bretter::platz::liegt(&st, &Default::default());
+    let mut alt_el = json!({
+        "art": "anwendung", "id": Id::new().to_string(),
+        "raster": "Lektion", "col": 2, "row": 0, "spanB": 2, "spanH": 2,
+        "titel": "Alt", "text": "Schon da."
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    crate::bretter::platz::lege(liegt, vec![&mut alt_el]).unwrap();
+    crate::bretter::anhaengen(
+        &v,
+        &brett,
+        json!({"art": "brett_lege", "wer": "tutor", "element": alt_el})
+            .as_object()
+            .cloned()
+            .unwrap(),
+        um(),
+    )
+    .unwrap();
+
+    let auftrag_text = nochmal(&v, &brett).unwrap();
+    let zahl = |schluessel: &str| -> u32 {
+        let pos = auftrag_text
+            .find(schluessel)
+            .unwrap_or_else(|| panic!("fehlt `{schluessel}` in: {auftrag_text}"));
+        auftrag_text[pos + schluessel.len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse()
+            .unwrap()
+    };
+    let (col, row, sb, sh) = (
+        zahl("`col`: "),
+        zahl("`row`: "),
+        zahl("`spanB`: "),
+        zahl("`spanH`: "),
+    );
+    assert_ne!(
+        (col, row),
+        (2, 0),
+        "nochmal darf belegte Zelle nicht nennen"
+    );
+
+    let st2 = crate::bretter::lesen(&v, &brett).unwrap();
+    let liegt2 = crate::bretter::platz::liegt(&st2, &Default::default());
+    let mut neu_el = json!({
+        "art": "anwendung", "id": Id::new().to_string(),
+        "raster": "Lektion", "col": col, "row": row, "spanB": sb, "spanH": sh,
+        "titel": "Neu", "text": "Nochmal."
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    crate::bretter::platz::lege(liegt2, vec![&mut neu_el]).expect("Auftrag muss durch platz::lege");
 }

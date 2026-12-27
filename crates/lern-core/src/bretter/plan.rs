@@ -372,7 +372,7 @@ pub struct PlanPunkt {
     pub weg: Option<WegPunkt>,
 }
 
-pub use weg::{freigehalten, WegPunkt, WegZustand};
+pub use weg::{freigehalten, matrix_layout, matrix_pixel, WegPunkt, WegZustand};
 pub use zwischen::Zwischenschritt;
 
 /// The plan running on a whiteboard and how far it is, computed from its log.
@@ -1163,7 +1163,10 @@ pub fn vorbereiten(
          `row`, `spanB`×`spanH` aus 1×1, 2×1, 1×2, 2×2, 2×3, `buchstabe`, `aufdecken`, \
          `rechenrahmen` für Rechnung + Nebenformeln) statt als 1-Spalten-Stapel. Nutze die \
          passenden Kachelarten (`anwendung`, `abfrage` inkl. `feynman` 2×2, `rechenrahmen`, \
-         `aufdecken`, `kopie`, `dreid`).\n\
+         `aufdecken`, `kopie`, `dreid`). Übergib bei `erklaer_bauen` immer `breite` und `hoehe` \
+         in px passend zur geplanten Zelle: 1×1 = 560×440, 2×1 = 1160×440 (`einstieg`), \
+         1×2 = 560×920 (`selbst`), 2×2 = 1160×920 (`bild`, `kern`, `beispiel`, `probe`), \
+         2×3 = 1160×1400 (bei `kapitel`-Lektionen 960×540).\n\
          Verlangt sein Wunsch mehrere Kapitel, ist jedes Kapitel ein Schritt mit der Rolle \
          `kapitel`, und die Abschnitte dieses Kapitels stehen als Teile darunter, drei bis \
          fünf je Kapitel, jeder eine Kachel; die Probe der Skizze stellt der letzte Abschnitt des letzten Kapitels. Die Kapitel stehen dann als Spalten nebeneinander \
@@ -3669,7 +3672,16 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
                     .filter(|r| !r.is_empty())
             })
             .collect();
-        weg::matrix_layout(&rollen_opt).get(s).map(|m| {
+        let belegt_zellen: Vec<super::matrix::Zelle> = super::lesen(vault, brett)
+            .ok()
+            .map(|st| {
+                super::platz::liegt(&st, &std::collections::BTreeMap::new())
+                    .into_iter()
+                    .filter_map(|l| l.zelle)
+                    .collect()
+            })
+            .unwrap_or_default();
+        weg::freie_matrix_zelle(&rollen_opt, s, &belegt_zellen).map(|m| {
             format!(
                 "\nMatrix-Raster (verbindlich, kein 1-Spalten-Stapel): `raster`: \"{}\", \
                  `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}, `buchstabe`: \"{}\". \
