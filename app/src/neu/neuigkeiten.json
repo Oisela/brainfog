@@ -1,4 +1,50 @@
 {
+  "0.8.85": [
+    {
+      "id": "matrix-raster-lektion-0885",
+      "titel": "Lektionen im übersichtlichen Matrix-Raster",
+      "kurz": "Schritte von 1×1 bis 2×3 mit passenden Kacheln.",
+      "satz": "Neue Lektionen und Erklärungen ordnen ihre Schritte jetzt verbindlich in einem 2D-Matrix-Raster (1×1 bis 2×3) mit abwechslungsreichen Kachelarten an, während vorbereitete Tafeln und Verbindungslinien sauber um belegte Kacheln laufen und bestehende Spalten-Bretter erhalten bleiben.",
+      "ziel": "tutor",
+      "probier": "Starte eine neue Lektion oder lass dir ein Thema auf einem leeren Whiteboard erklären.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "tutor-entlastung-gold-beispiele-0885",
+      "titel": "Entlasteter Tutor mit klaren Erklär-Beispielen",
+      "kurz": "Automatische Standards und kurze Gold-Beispiele.",
+      "satz": "Standardgrößen und führende Relationszeichen in Rechenzeilen setzt jetzt der Code automatisch, sodass die Tutor-Anleitung schlanker wird und kurze Gold-Beispiele für anschauliche Erklärungen im Matrix-Raster enthält.",
+      "ziel": "tutor",
+      "probier": "Frag den Tutor nach einer neuen Erklärung auf einem leeren Whiteboard.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "feedback-fenster-seite-0884-nachtrag",
+      "titel": "Feedback-Fenster nach links oder rechts versetzbar",
+      "kurz": "Ein Klick legt darunterliegenden Inhalt frei.",
+      "satz": "Über den neuen Seitenwechsel-Knopf in der Kopfzeile des Feedback-Dialogs kannst du das Fenster zwischen rechtem und linkem Rand umschalten, um verdeckte Stellen oder den Screenshot-Bereich freizulegen.",
+      "ziel": "einstellungen/feedback",
+      "probier": "Öffne das Feedback-Fenster und klicke oben auf den Seitenwechsel-Knopf.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "sprachfeedback-kopfleiste-0885",
+      "titel": "Behoben: Sprach-Feedback-Status in der Kopfleiste",
+      "satz": "Alle Phasen des Sprach-Feedbacks (Starten, Aufnahme, Speichern, Gespeichert und Fehler) erscheinen jetzt vollständig in der Kopfleiste samt ungekürztem Fehlerhinweis, schmalem Modus unter 920 px und Rückfall-Banner bei verdeckter Kopfleiste.",
+      "ziel": "heute",
+      "art": "bug"
+    },
+    {
+      "id": "kontrollfrage-wiedereroeffnen-0885",
+      "titel": "Behoben: Offene Kontrollfrage beim Wiedereröffnen",
+      "satz": "Wenn du ein Whiteboard mit offener Kontrollfrage wieder öffnest, bleibt die Frage erhalten statt von der Tutor-Initialisierung gelöscht zu werden, während fremde Fragen anderer Bretter weiter sauber geleert werden.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.84": [
     {
       "id": "dateien-pdf-cache-0884",
