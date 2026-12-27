@@ -12,7 +12,7 @@ use lern_core::bretter::vorbereitung::Was;
 use lern_core::gefuehrt::FreiChat;
 use lern_core::Vault;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
@@ -29,7 +29,7 @@ use crate::tutor_lektion::{
 };
 use crate::{aktueller_vault, AppState};
 
-/// Hard limit per planning LLM call when preparing an exercise (#2990), matching `THEORIE_FRISTEN.stille`.
+/// Inactivity limit during exercise planning when no stream heartbeat or tool call arrives (#2990, #3090).
 const UEBUNG_PLANUNG_FRIST: Duration = Duration::from_secs(120);
 /// Hard total cap for preparing an exercise (#2990), well below `VORBEREITEN_FRIST` (20 min).
 const UEBUNG_GESAMT_FRIST: Duration = Duration::from_secs(10 * 60);
@@ -80,6 +80,13 @@ fn dauer_text(frist: Duration) -> String {
 fn planung_timeout_text(frist: Duration) -> String {
     format!(
         "Die Übungsplanung ist nach {} nicht fertig geworden; ich habe abgebrochen. Bitte erneut vorbereiten.",
+        dauer_text(frist)
+    )
+}
+
+fn planung_stille_text(frist: Duration) -> String {
+    format!(
+        "Die Übungsplanung ist nach {} ohne Fortschritt nicht fertig geworden; ich habe abgebrochen. Bitte erneut vorbereiten.",
         dauer_text(frist)
     )
 }
@@ -327,42 +334,61 @@ fn theorie_zeilen(vault: &Vault, plan_id: &str) -> usize {
     })
 }
 
-/// `runde`, or why it was given up: no answer within `fristen.planung` before the first theory
-/// line (`Err((false, ..))`), or nothing new for `stille` / `gesamt` since `beginn` (`Err((true, ..))`).
+/// `runde`, or why it was given up: no heartbeat/progress for `fristen.planung` or overall cap
+/// `fristen.lauf_gesamt` before the first theory line (`Err((false, ..))`), or nothing new for
+/// `stille` / `gesamt` since `beginn` (`Err((true, ..))`).
 async fn bis_theorie_haengt<T>(
     vault: &Vault,
-    plan_id: &str,
+    plan_id: Option<&str>,
     fristen: TheorieFristen,
     mut beginn: Option<Instant>,
+    aktivitaet: Option<&AtomicU64>,
     runde: impl Future<Output = T>,
 ) -> Result<T, (bool, String)> {
     let mut runde = std::pin::pin!(runde);
     let takt = Duration::from_secs(1)
         .min(fristen.stille)
         .min(fristen.planung)
-        .min(fristen.gesamt);
-    let mut zeilen = theorie_zeilen(vault, plan_id);
-    let mut zuletzt = Instant::now();
+        .min(fristen.gesamt)
+        .min(fristen.lauf_gesamt);
+    let mut zeilen = plan_id.map_or(0, |id| theorie_zeilen(vault, id));
+    let mut stand = aktivitaet.map_or(0, |a| a.load(Ordering::Relaxed));
+    let planung_start = Instant::now();
+    let mut zuletzt = planung_start;
     loop {
         let schlaf = match beginn {
             Some(b) => takt
                 .min(fristen.gesamt.saturating_sub(b.elapsed()))
                 .min(fristen.stille.saturating_sub(zuletzt.elapsed())),
-            None => takt.min(fristen.planung.saturating_sub(zuletzt.elapsed())),
+            None => takt
+                .min(fristen.lauf_gesamt.saturating_sub(planung_start.elapsed()))
+                .min(fristen.planung.saturating_sub(zuletzt.elapsed())),
         };
         tokio::select! {
             r = &mut runde => return Ok(r),
             () = tokio::time::sleep(schlaf) => {}
         }
-        let neu = theorie_zeilen(vault, plan_id);
-        if neu > zeilen {
-            zeilen = neu;
-            zuletzt = Instant::now();
-            beginn.get_or_insert(zuletzt);
+        if let Some(id) = plan_id {
+            let neu = theorie_zeilen(vault, id);
+            if neu > zeilen {
+                zeilen = neu;
+                zuletzt = Instant::now();
+                beginn.get_or_insert(zuletzt);
+            }
         }
         let Some(beginn) = beginn else {
+            if let Some(a) = aktivitaet {
+                let neu = a.load(Ordering::Relaxed);
+                if neu != stand {
+                    stand = neu;
+                    zuletzt = Instant::now();
+                }
+            }
+            if planung_start.elapsed() >= fristen.lauf_gesamt {
+                return Err((false, planung_timeout_text(fristen.lauf_gesamt)));
+            }
             if zuletzt.elapsed() >= fristen.planung {
-                return Err((false, planung_timeout_text(fristen.planung)));
+                return Err((false, planung_stille_text(fristen.planung)));
             }
             continue;
         };
@@ -396,6 +422,7 @@ async fn plan_und_theorie<F: Future<Output = Result<FreiErgebnis, String>>>(
     auftrag: String,
     plan_id: Option<&str>,
     fristen: TheorieFristen,
+    aktivitaet: &AtomicU64,
     on_schreiben: impl FnMut(),
     abbrechen: impl Fn(),
     frage: impl Fn(String, bool) -> F,
@@ -403,23 +430,13 @@ async fn plan_und_theorie<F: Future<Output = Result<FreiErgebnis, String>>>(
     let lauf_beginn = Instant::now();
     let frage_planung = |a: String| async {
         let fut = frage(a, true);
-        let Some(plan_id) = plan_id else {
-            return match tokio::time::timeout(fristen.planung, fut).await {
-                Ok(r) => r,
-                Err(_) => {
-                    abbrechen();
-                    let grund = planung_timeout_text(fristen.planung);
-                    uebung_schritt_log(vault, "planung_abbruch", &grund);
-                    Err(grund)
-                }
-            };
-        };
         // A model that builds tiles before the plan shows him „Theorie vorbereiten“ already now.
         let planen = TheorieFristen {
             stille: fristen.gesamt,
+            lauf_gesamt: fristen.lauf_gesamt.saturating_sub(lauf_beginn.elapsed()),
             ..fristen
         };
-        match bis_theorie_haengt(vault, plan_id, planen, None, fut).await {
+        match bis_theorie_haengt(vault, plan_id, planen, None, Some(aktivitaet), fut).await {
             Ok(r) => r,
             Err((true, grund)) => {
                 abbrechen();
@@ -514,8 +531,15 @@ async fn theorie_nachbauen<F: Future<Output = Result<FreiErgebnis, String>>>(
              mit `plan` = `{plan_id}` und dem jeweiligen `punkt` auf (je Zug höchstens eine Kachel, \
              klein und schlank; nur Theorie, nichts von der Aufgabe vorrechnen)."
         );
-        let ergebnis =
-            bis_theorie_haengt(vault, plan_id, fristen, Some(beginn), frage(auftrag)).await;
+        let ergebnis = bis_theorie_haengt(
+            vault,
+            Some(plan_id),
+            fristen,
+            Some(beginn),
+            None,
+            frage(auftrag),
+        )
+        .await;
         let grund = match ergebnis {
             Ok(Ok(nachbau)) => {
                 antwort.kosten_usd += nachbau.kosten_usd;
@@ -678,6 +702,7 @@ async fn uebung_vorbereiten(
         v.auftrag,
         v.plan.as_deref(),
         THEORIE_FRISTEN,
+        &tutor.aktivitaet,
         || {
             uebung_schritt_log(vault, "theorie_start", "Plan steht");
             lauf.schreiben(vault);
@@ -1494,6 +1519,7 @@ mod tests {
             vb.auftrag,
             Some(&plan_id),
             THEORIE_FRISTEN,
+            &AtomicU64::new(0),
             || {
                 lauf.schreiben(&v);
                 let z = zeilen(&v, &id);
@@ -1547,6 +1573,7 @@ mod tests {
             "Blatt lesen".into(),
             Some(&plan_id),
             KURZ,
+            &AtomicU64::new(0),
             || lauf.schreiben(&v),
             || gestoppt.set(gestoppt.get() + 1),
             |_, planen| async move {
@@ -1678,6 +1705,7 @@ mod tests {
                 planung: Duration::from_secs(5),
                 ..KURZ
             },
+            &AtomicU64::new(0),
             || {},
             || gestoppt.set(true),
             |_, _| async {
@@ -1938,6 +1966,7 @@ mod tests {
             "Blatt lesen".into(),
             Some(&plan_id),
             fristen,
+            &AtomicU64::new(0),
             || {},
             || gestoppt.set(gestoppt.get() + 1),
             |_, _| std::future::pending(),
@@ -1988,6 +2017,7 @@ mod tests {
             "Blatt lesen".into(),
             None,
             fristen,
+            &AtomicU64::new(0),
             || {},
             || gestoppt.set(gestoppt.get() + 1),
             |_, _| {
@@ -2035,6 +2065,7 @@ mod tests {
             "Blatt lesen".into(),
             None,
             fristen,
+            &AtomicU64::new(0),
             || {},
             || panic!("must not abort"),
             |_, _| {
@@ -2159,6 +2190,7 @@ mod tests {
             "Blatt lesen".into(),
             Some(&plan_id),
             fristen,
+            &AtomicU64::new(0),
             || {},
             || gestoppt.set(true),
             |_, planen| {
@@ -2221,6 +2253,7 @@ mod tests {
             "Blatt lesen".into(),
             Some(&lern_core::Id::new().to_string()),
             fristen,
+            &AtomicU64::new(0),
             || {},
             || {},
             |_, _| std::future::pending(),
@@ -2243,6 +2276,7 @@ mod tests {
             "Blatt lesen".into(),
             None,
             fristen,
+            &AtomicU64::new(0),
             || {},
             || {},
             |_, _| std::future::ready(Ok(text_ergebnis(PLAN_ZWEI))),
@@ -2255,6 +2289,149 @@ mod tests {
                 .unwrap()
                 .unwrap();
         assert_eq!(st2.art, lern_core::bretter::vorbereitung::Art::Bereit);
+    }
+
+    /// #3090: slow Opus+thinking planning that actively streams heartbeats past `fristen.planung`
+    /// must not be aborted at the 2-minute inactivity limit (without theory).
+    #[tokio::test]
+    async fn planning_with_heartbeats_continues_past_silence_limit_without_theory() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let wunsch: UebungWunsch = serde_json::from_value(serde_json::json!({
+            "blatt": "blatt", "theorie_zuerst": false, "selbst": true
+        }))
+        .unwrap();
+        let fristen = TheorieFristen {
+            planung: Duration::from_millis(120),
+            stille: Duration::from_secs(5),
+            gesamt: Duration::from_secs(5),
+            lauf_gesamt: Duration::from_secs(2),
+        };
+        let aktivitaet = AtomicU64::new(0);
+        let (_, plan) = plan_und_theorie(
+            &v,
+            &wunsch,
+            "Blatt lesen".into(),
+            None,
+            fristen,
+            &aktivitaet,
+            || {},
+            || panic!("active planning with heartbeats must not abort"),
+            |_, _| {
+                let a = &aktivitaet;
+                async move {
+                    for _ in 0..8 {
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                        a.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Ok(text_ergebnis(PLAN_ZWEI))
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(plan.schritte.len(), 2);
+    }
+
+    /// #3090: slow planning with heartbeats also finishes past `fristen.planung` when
+    /// `theorie_zuerst` is enabled (`plan_id = Some(...)`), then builds the theory sections.
+    #[tokio::test]
+    async fn planning_with_heartbeats_continues_past_silence_limit_with_theory() {
+        let (_d, _drive, v, wunsch) = blatt_mit_theorie();
+        let plan_id = lern_core::Id::new().to_string();
+        let fristen = TheorieFristen {
+            planung: Duration::from_millis(120),
+            stille: Duration::from_secs(5),
+            gesamt: Duration::from_secs(5),
+            lauf_gesamt: Duration::from_secs(2),
+        };
+        let aktivitaet = AtomicU64::new(0);
+        let (_, plan) = plan_und_theorie(
+            &v,
+            &wunsch,
+            "Blatt lesen".into(),
+            Some(&plan_id),
+            fristen,
+            &aktivitaet,
+            || {},
+            || panic!("active planning with heartbeats must not abort"),
+            |_, planen| {
+                let a = &aktivitaet;
+                let v = &v;
+                let plan_id = &plan_id;
+                async move {
+                    if planen {
+                        for _ in 0..8 {
+                            tokio::time::sleep(Duration::from_millis(30)).await;
+                            a.fetch_add(1, Ordering::Relaxed);
+                        }
+                        Ok(text_ergebnis(PLAN_ZWEI))
+                    } else {
+                        lege_theorie_abschnitt(v, plan_id, 0);
+                        lege_theorie_abschnitt(v, plan_id, 1);
+                        Ok(leeres_ergebnis(0.))
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(plan.schritte.len(), 2);
+    }
+
+    /// #3090: even with continuous heartbeats, a runaway planning loop is capped by `lauf_gesamt`.
+    #[tokio::test]
+    async fn planning_with_endless_heartbeats_stops_at_total_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let wunsch: UebungWunsch = serde_json::from_value(serde_json::json!({
+            "blatt": "blatt", "theorie_zuerst": false, "selbst": true
+        }))
+        .unwrap();
+        let fristen = TheorieFristen {
+            planung: Duration::from_millis(120),
+            stille: Duration::from_secs(5),
+            gesamt: Duration::from_secs(5),
+            lauf_gesamt: Duration::from_millis(260),
+        };
+        let aktivitaet = AtomicU64::new(0);
+        let gestoppt = std::cell::Cell::new(0usize);
+        let los = Instant::now();
+        let err = plan_und_theorie(
+            &v,
+            &wunsch,
+            "Blatt lesen".into(),
+            None,
+            fristen,
+            &aktivitaet,
+            || {},
+            || gestoppt.set(gestoppt.get() + 1),
+            |_, _| {
+                let a = &aktivitaet;
+                async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                        a.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            los.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            los.elapsed()
+        );
+        assert_eq!(gestoppt.get(), 1);
+        assert!(
+            err.contains("Übungsplanung")
+                && err.contains("nicht fertig geworden; ich habe abgebrochen")
+                && !err.contains("ohne Fortschritt"),
+            "{err}"
+        );
+        let log = lern_core::applog::letzte(&v, 5);
+        assert!(log.iter().any(|z| z.contains("planung_abbruch")), "{log:?}");
     }
 
     #[test]

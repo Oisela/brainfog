@@ -1811,6 +1811,8 @@ pub(crate) struct Phasen {
     router_ms: u32,
     /// The provider answered: head of the response, or first line of the CLI.
     verbunden: std::sync::Arc<std::sync::OnceLock<Instant>>,
+    /// Monotonic heartbeat counter shared with `TutorState` (#3090).
+    aktivitaet: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl Phasen {
@@ -1819,15 +1821,25 @@ impl Phasen {
             beginn,
             router_ms,
             verbunden: Default::default(),
+            aktivitaet: None,
         }
+    }
+
+    fn mit_aktivitaet(mut self, aktivitaet: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
+        self.aktivitaet = Some(aktivitaet);
+        self
     }
 
     /// The heartbeat of the stream; its first beat is the moment the provider answered.
     pub(crate) fn puls(&self, kanal: &Channel<TutorStueck>) -> lern_ki_http::Lebenszeichen {
         let verbunden = std::sync::Arc::clone(&self.verbunden);
+        let aktivitaet = self.aktivitaet.clone();
         let puls = lebenszeichen_ueber_api(kanal);
         std::sync::Arc::new(move || {
             verbunden.get_or_init(Instant::now);
+            if let Some(a) = &aktivitaet {
+                a.fetch_add(1, Ordering::Relaxed);
+            }
             puls();
         })
     }
@@ -2005,6 +2017,7 @@ struct MeldenderKasten<'a> {
     live: Option<&'a crate::live::LiveState>,
     /// When the first tile of the turn stood on the board (TW2).
     erste_kachel: &'a ErsteKachel,
+    aktivitaet: &'a std::sync::atomic::AtomicU64,
 }
 
 /// When the first tile of a turn stood on the board, by the finished call or ahead of it (TW2).
@@ -2102,6 +2115,7 @@ impl lern_core::dialog::Werkzeugkasten for MeldenderKasten<'_> {
         &mut self,
         aufruf: &lern_core::dialog::WerkzeugAufruf,
     ) -> lern_core::dialog::Ergebnis {
+        self.aktivitaet.fetch_add(1, Ordering::Relaxed);
         if let Some(aktion) = werkzeug_aktion(&aufruf.name, &aufruf.eingabe, &mut self.kachel_nr) {
             let _ = self.kanal.send(TutorStueck {
                 aktion: Some(aktion),
@@ -2136,6 +2150,7 @@ impl lern_core::dialog::Werkzeugkasten for MeldenderKasten<'_> {
         if let Some(live) = self.live {
             live.merke_werkzeug(aufruf.name.clone(), start.elapsed().as_millis() as u64);
         }
+        self.aktivitaet.fetch_add(1, Ordering::Relaxed);
         ergebnis
     }
 }
@@ -2834,7 +2849,8 @@ pub(crate) async fn frage_runde_mit_bildern(
             &mut abbruch,
             vorige_abgebrochen,
             ersatz.as_ref().map(|e| e.id.as_str()),
-            &Phasen::neu(beginn, router_ms),
+            &Phasen::neu(beginn, router_ms)
+                .mit_aktivitaet(std::sync::Arc::clone(&tutor.aktivitaet)),
             #[cfg(feature = "abo-motor")]
             None,
         ))
@@ -3401,6 +3417,7 @@ where
         kachel_nr: 0,
         live,
         erste_kachel,
+        aktivitaet: &tutor.aktivitaet,
     };
     let start_stand = tutor.frei_stand.load(Ordering::SeqCst);
     // A build writes no exchange: a `stand` that is none makes `merke` skip it (KW6).
@@ -3408,6 +3425,7 @@ where
     let mut erstes_wort = None;
     let mut erster_chunk_geloggt = false;
     let mut senden = |t: &str| {
+        tutor.melde_aktivitaet();
         if !t.trim().is_empty() {
             if zweck == Zweck::Vorbereiten && !erster_chunk_geloggt {
                 erster_chunk_geloggt = true;
@@ -6205,6 +6223,19 @@ mod tests {
         puls();
         puls();
         assert_eq!(gesendet.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn phasen_puls_zaehlt_aktivitaet() {
+        let tutor = TutorState::default();
+        let kanal = Channel::new(|_| Ok(()));
+        let phasen =
+            Phasen::neu(Instant::now(), 0).mit_aktivitaet(std::sync::Arc::clone(&tutor.aktivitaet));
+        let puls = phasen.puls(&kanal);
+        assert_eq!(tutor.aktivitaet.load(Ordering::Relaxed), 0);
+        puls();
+        puls();
+        assert_eq!(tutor.aktivitaet.load(Ordering::Relaxed), 2);
     }
 
     #[test]
