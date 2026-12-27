@@ -166,9 +166,6 @@ function elementGeometrie(el: BrettLiegend, kiste?: Kiste): KachelGeometrie {
   return { id: el.id, x: el.x * EINHEIT, y: el.y * EINHEIT, breite: b, hoehe: h };
 }
 
-/** Tracks the last editable board across remounts so Nur-Stift & stylus tools reset on board switch (#2763). */
-let letztesEditBrettId: string | null = null;
-
 /**
  * Frames a solution sheet (`loesungsblatt`) to the visible whiteboard width left of the tutor column (#2780),
  * capping zoom at 100 % for an active A4 writing sheet (#2760) while keeping top/bottom sheet alignment (AT1673).
@@ -259,9 +256,14 @@ export function BrettFlaeche({
   const rasterRef = useRef<HTMLDivElement>(null);
   const zoomTextRef = useRef<HTMLSpanElement>(null);
   const unten = useRef<HTMLDivElement>(null);
-  // The head of the page "Tutor" takes the view controls (0.7, G3); it is there before any board mounts.
+  // The head of the page "Tutor" takes the view controls (0.7, G3) and stylus bar (Karte 3073); it is there before any board mounts.
   const [imKopf, setImKopf] = useState<Element | null>(null);
-  useLayoutEffect(() => setImKopf(raum.current?.closest(".tutor-whiteboard")?.querySelector(".wb-kopf-ansicht") ?? null), []);
+  const [imKopfRechts, setImKopfRechts] = useState<Element | null>(null);
+  useLayoutEffect(() => {
+    const wb = raum.current?.closest(".tutor-whiteboard");
+    setImKopf(wb?.querySelector(".wb-kopf-ansicht") ?? null);
+    setImKopfRechts(wb?.querySelector(".wb-kopf-rechts") ?? null);
+  }, []);
   // Viewport size of `.brett-raum` for culling (#2674): starts at 0x0 so first render and jsdom tests fail open.
   const [viewport, setViewport] = useState<ViewportGroesse>({ breite: 0, hoehe: 0 });
   const [fokusKachelId, setFokusKachelId] = useState<string | null>(null);
@@ -1104,6 +1106,7 @@ export function BrettFlaeche({
       : undefined,
     fertig: () => setNotizEdit(null),
   }), [brettId, kannBearbeiten, wahl, notizEdit, coachAn]);
+  const [stiftAufBrett, setStiftAufBrett] = useState(false);
   const druck = useRef<{ zeiger: number; x: number; y: number; id: string | null } | null>(null);
   useEffect(() => {
     setEntwurf(null);
@@ -1114,22 +1117,23 @@ export function BrettFlaeche({
     setVerbindungsEntwurf(null);
     setMenue(null);
     setFehler(null);
+    setStiftAufBrett(false);
     letztesFahrZiel.current = null;
     setHatFahrZiel(false);
     setUeberlappenRoh(localStorage.getItem(`brett.ueberlappen.${stand.id}`) === "an");
     setCoachAnRoh(leseCoachAn(stand.id));
   }, [stand.id]);
+  const kannAendern = Boolean(aendern);
   useLayoutEffect(() => {
-    if (!aendern || !brettId) return;
-    if (letztesEditBrettId && letztesEditBrettId !== brettId) {
+    if (!kannAendern || !brettId) return;
+    return () => {
       setzeNurStift(false);
       const aktuell = werkzeug.wahl();
       if (aktuell === "stift" || aktuell === "radierer") {
         werkzeug.setze("schieben");
       }
-    }
-    letztesEditBrettId = brettId;
-  }, [aendern, brettId]);
+    };
+  }, [kannAendern, brettId]);
   useEffect(() => {
     const geleert = (e: Event) => {
       if ((e as CustomEvent<string>).detail !== stand.id) return;
@@ -1468,7 +1472,10 @@ export function BrettFlaeche({
     }
   }
   const runter = (e: PointerEvent) => {
-    if (e.pointerType === "pen") meldeStiftErkannt();
+    if (e.pointerType === "pen") {
+      meldeStiftErkannt();
+      if (aendern) setStiftAufBrett(true);
+    }
     // Middle mouse button pans the surface and never triggers Linux primary-selection paste (0.7, Z5-A).
     if (e.button === 1) {
       e.preventDefault();
@@ -1479,6 +1486,7 @@ export function BrettFlaeche({
     // Windows Ink stylus tail eraser (button 5 / buttons & 32) or pen side button (buttons & 2) erases temporarily without changing the selected tool.
     if (aendern && isStylusEraser(e)) {
       meldeStiftErkannt();
+      setStiftAufBrett(true);
       e.preventDefault();
       fangeZeiger(raum.current, e.pointerId);
       const p = inWelt(e.clientX, e.clientY);
@@ -3040,41 +3048,47 @@ export function BrettFlaeche({
       )}
       <div className="brett-unten" ref={unten}>
         {leiste}
-        {aendern && (wz === "stift" || wz === "radierer" || handballen.nurStift || handballen.stiftErkannt || redoTiefe > 0) && (
-          <div className="brett-stift-leiste" role="toolbar" aria-label="Stift-Steuerung">
-            <button
-              type="button"
-              className="brett-nur-stift"
-              data-testid="brett-nur-stift"
-              aria-pressed={handballen.nurStift}
-              title={nurStiftTooltip(handballen)}
-              onClick={() => setzeNurStift(!handballen.nurStift)}
-            >
-              <SymbolBild name="stift" />
-              <span>Nur Stift</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Rückgängig"
-              title="Rückgängig (Strg+Z)"
-              disabled={undoTiefe === 0}
-              onClick={() => void werkzeug.zurueck(stand.id, aendern).catch((f) => setFehler(String(f)))}
-            >
-              <SymbolBild name="zurueck" />
-            </button>
-            <button
-              type="button"
-              aria-label="Wiederherstellen"
-              title="Wiederherstellen (Strg+Y / Strg+Umschalt+Z)"
-              disabled={redoTiefe === 0}
-              onClick={() => void werkzeug.vorwaerts(stand.id, aendern).catch((f) => setFehler(String(f)))}
-            >
-              <span className="brett-symbol-vorwaerts">
+        {(() => {
+          if (!aendern || !(wz === "stift" || wz === "radierer" || handballen.nurStift || stiftAufBrett || redoTiefe > 0)) {
+            return null;
+          }
+          const stiftLeiste = (
+            <div className="brett-stift-leiste" role="toolbar" aria-label="Stift-Steuerung">
+              <button
+                type="button"
+                className="brett-nur-stift"
+                data-testid="brett-nur-stift"
+                aria-pressed={handballen.nurStift}
+                title={nurStiftTooltip(handballen)}
+                onClick={() => setzeNurStift(!handballen.nurStift)}
+              >
+                <SymbolBild name="stift" />
+                <span>Nur Stift</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Rückgängig"
+                title="Rückgängig (Strg+Z)"
+                disabled={undoTiefe === 0}
+                onClick={() => void werkzeug.zurueck(stand.id, aendern).catch((f) => setFehler(String(f)))}
+              >
                 <SymbolBild name="zurueck" />
-              </span>
-            </button>
-          </div>
-        )}
+              </button>
+              <button
+                type="button"
+                aria-label="Wiederherstellen"
+                title="Wiederherstellen (Strg+Y / Strg+Umschalt+Z)"
+                disabled={redoTiefe === 0}
+                onClick={() => void werkzeug.vorwaerts(stand.id, aendern).catch((f) => setFehler(String(f)))}
+              >
+                <span className="brett-symbol-vorwaerts">
+                  <SymbolBild name="zurueck" />
+                </span>
+              </button>
+            </div>
+          );
+          return imKopfRechts ? createPortal(stiftLeiste, imKopfRechts) : stiftLeiste;
+        })()}
         {imKopf ? createPortal(steuerung, imKopf) : steuerung}
       </div>
     </div>

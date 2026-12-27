@@ -934,10 +934,35 @@
 .tutor-whiteboard.pdf-offen.pdf-rechts:has(> .wb-rand:not(:empty)):has(.zettel-zu) > .wb-kopf {
   right: calc(var(--wb-pdf) + var(--s4));
 }
-/* Every symbol in the middle of its key. */
-.tutor-whiteboard > .wb-kopf button:has(> .symbol):not([role="menuitem"]) {
+/* Every symbol in the middle of its key (except icon+label toggles like Nur Stift). */
+.tutor-whiteboard > .wb-kopf button:has(> .symbol):not([role="menuitem"]):not(.brett-nur-stift) {
   display: inline-grid;
   place-items: center;
+}
+.wb-kopf-rechts > .brett-stift-leiste {
+  box-sizing: border-box;
+  min-height: calc(var(--knopf-h-klein) + 6px);
+  padding: var(--s-fein) var(--s1);
+  gap: var(--s-fein);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+.wb-kopf-rechts .brett-stift-leiste button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s1);
+  border-color: transparent;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.wb-kopf-rechts .brett-stift-leiste button.brett-nur-stift[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .tutor-whiteboard > .wb-kopf > * {
   min-height: calc(var(--knopf-h-klein) + 6px);
