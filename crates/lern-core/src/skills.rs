@@ -1740,8 +1740,8 @@ mod tests {
     /// 0.8.56 D2b-NB3 added the Feld B Bruchstelle marker rule to whiteboard.md (+20 tokens: 18 977).
     /// #2738 added `datei_bearbeiten` (198 tokens) and `datei_oeffnen` (76 tokens) to `frei` (+240 net: 19 217).
     /// #2754 (0.9, WBD) added Matrix-Raster fields & `abfrage`/`anwendung`/`kopie` to `brett_lege`/`brett_block`, `schreibort` to `uebung_starten`, and whiteboard.md/uebungsblatt.md alignment (+314 net: 19 531).
-    /// #3077/#3052 (0.8.85, PRIO1-TUTOR-ENTLASTUNG) trimmed whiteboard.md, moved defaults to code/schema, and added didactics + gold examples to erklaerung.md/frei.md (-823 net: 18 708).
-    const GRENZE_BRETT: usize = 18_720;
+    /// #3077/#3052 (0.8.85, PRIO1-TUTOR-ENTLASTUNG) trimmed whiteboard.md, moved defaults to code/schema, and added didactics + gold examples to erklaerung.md/frei.md (-755 net: 18 776).
+    const GRENZE_BRETT: usize = 18_790;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.

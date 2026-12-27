@@ -175,10 +175,12 @@ impl Begleit {
         let geaendert = e["aendere"].as_array().into_iter().flatten();
         for k in neu.into_iter().chain(geaendert.map(|a| &a["felder"])) {
             let zu_gross = |feld: &str, max: f64| k[feld].as_f64().is_some_and(|n| n > max);
+            let feynman_2x2 = k.as_object().is_some_and(platz::feynman_ohne_span);
             if zu_gross("b", ZELLE_B)
                 || zu_gross("h", ZELLE_H)
                 || zu_gross("spanB", 1.0)
                 || zu_gross("spanH", 1.0)
+                || feynman_2x2
             {
                 return Err(format!(
                     "Neben einer offenen Datei ist Platz für kompakte Kacheln: `b` höchstens {ZELLE_B}, `h` höchstens {ZELLE_H}, im Raster 1×1."
@@ -577,11 +579,19 @@ mod tests {
             json!({"art": "tafel", "b": 90, "h": 30}),
             json!({"art": "tafel", "b": 40, "h": 60}),
             json!({"art": "abfrage", "spanB": 2}),
+            json!({"art": "abfrage", "abfrage": "feynman", "col": 0, "row": 0}),
         ] {
             assert!(b
                 .pruefe("brett_lege", &json!({"elemente": [gross]}), 0)
                 .is_err());
         }
+        assert!(b
+            .pruefe(
+                "brett_lege",
+                &json!({"elemente": [{"art": "abfrage", "abfrage": "feynman", "col": 0, "row": 0, "spanB": 1, "spanH": 1}]}),
+                0
+            )
+            .is_ok());
         assert!(b
             .pruefe(
                 "brett_block",
