@@ -539,7 +539,7 @@ function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   );
 }
 
-/** The voice feedback that records now (SF1): the running time, the level, a stop. */
+/** The voice feedback in the header (SF1, #3046): starting, running, saving, saved or error. */
 function Aufnahme() {
   const z = useSyncExternalStore(sprachFeedback.abonniere, sprachFeedback.zustand);
   const [, tick] = useState(0);
@@ -548,9 +548,33 @@ function Aufnahme() {
     const uhr = window.setInterval(() => tick((n) => n + 1), 1000);
     return () => window.clearInterval(uhr);
   }, [z.phase]);
+  const ui = { [FEEDBACK_UI]: "" };
+  if (z.phase === "startet" || z.phase === "speichert") {
+    const text = z.phase === "startet" ? "Mikrofon startet …" : "Wird aufgeschrieben und gespeichert …";
+    return (
+      <span className="kopf-lauf kopf-aufnahme-text" role="status" aria-label={text} data-testid="status-aufnahme" {...ui}>
+        <span className="dreht" aria-hidden="true" />
+        <span className="kopf-aufnahme-wort">{text}</span>
+      </span>
+    );
+  }
+  if (z.phase === "ruhe" && z.meldung) {
+    return (
+      <span
+        className="kopf-lauf kopf-aufnahme-text"
+        data-art={z.meldung.art === "fehler" ? "wartet" : "bereit"}
+        role="status"
+        aria-label={z.meldung.text}
+        data-testid="status-aufnahme"
+        {...ui}
+      >
+        <span className="kopf-aufnahme-wort">{z.meldung.text}</span>
+      </span>
+    );
+  }
   if (z.phase !== "laeuft") return null;
   return (
-    <span className="kopf-lauf kopf-aufnahme" role="group" aria-label="Aufnahme" data-testid="status-aufnahme" {...{ [FEEDBACK_UI]: "" }}>
+    <span className="kopf-lauf kopf-aufnahme" role="group" aria-label="Aufnahme" data-testid="status-aufnahme" {...ui}>
       <span className="sprach-feedback-punkt" aria-hidden="true" />
       <span role="status">
         Aufnahme läuft <span className="sprach-feedback-zeit">{mmss(z.seit === null ? 0 : (Date.now() - z.seit) / 1000)}</span>

@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { statusPlatz } from "../layout/statusPlatz";
 import { SprachFeedbackAnzeige } from "./SprachFeedbackAnzeige";
 import { neuesSprachFeedback } from "./sprachFeedback";
 
@@ -100,5 +101,109 @@ describe("SprachFeedbackAnzeige (#2251)", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
     });
     expect(markeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the floating corner banner for all phases when the header status bar is mounted (#3046)", async () => {
+    const kopf = document.createElement("span");
+    document.body.appendChild(kopf);
+    let stoppResolve!: (s: string) => void;
+    let startResolve!: () => void;
+    let sendeResolve!: () => void;
+    const sf = neuesSprachFeedback({
+      api: {
+        start: () => new Promise<void>((r) => (startResolve = r)),
+        schnitt: async () => "",
+        stopp: () => new Promise<string>((r) => (stoppResolve = r)),
+        abbruch: async () => {},
+      },
+      jetzt: () => Date.now(),
+      beobachte: () => () => {},
+      sende: () => new Promise<void>((r) => (sendeResolve = r)),
+      entwurf: { lies: () => null, schreib: () => {}, loesche: () => {} },
+      markeText: () => "MARKE | Ansicht: tutor",
+    });
+    const markeSpy = vi.spyOn(sf, "marke");
+
+    try {
+      await act(async () => {
+        statusPlatz.setze(kopf);
+        root.render(<SprachFeedbackAnzeige sf={sf} />);
+      });
+
+      // Phase: startet
+      let startP!: Promise<void>;
+      await act(async () => {
+        startP = sf.starte();
+      });
+      expect(sf.zustand().phase).toBe("startet");
+      expect(box.querySelector('[data-testid="sprach-feedback"]')).toBeNull();
+
+      // Phase: laeuft (and Alt+K hotkey still works!)
+      await act(async () => {
+        startResolve();
+        await startP;
+      });
+      expect(sf.zustand().phase).toBe("laeuft");
+      expect(box.querySelector('[data-testid="sprach-feedback"]')).toBeNull();
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", altKey: true, bubbles: true, cancelable: true }));
+      });
+      expect(markeSpy).toHaveBeenCalledTimes(1);
+
+      // Phase: speichert ("Wird aufgeschrieben und gespeichert …")
+      let stoppP!: Promise<void>;
+      await act(async () => {
+        stoppP = sf.stoppe();
+      });
+      expect(sf.zustand().phase).toBe("speichert");
+      expect(box.querySelector('[data-testid="sprach-feedback"]')).toBeNull();
+
+      // Finish saving -> Phase: ruhe with ok meldung
+      await act(async () => {
+        stoppResolve("Hallo Welt");
+        await Promise.resolve();
+        await Promise.resolve();
+        sendeResolve();
+        await stoppP;
+      });
+      expect(sf.zustand().phase).toBe("ruhe");
+      expect(sf.zustand().meldung?.art).toBe("ok");
+      expect(box.querySelector('[data-testid="sprach-feedback"]')).toBeNull();
+
+      // Without header bar (e.g. focus mode), the corner fallback renders the message again.
+      await act(async () => statusPlatz.setze(null));
+      expect(box.querySelector('[data-testid="sprach-feedback"]')?.textContent).toContain("Sprach-Feedback gespeichert.");
+    } finally {
+      statusPlatz.setze(null);
+      kopf.remove();
+    }
+  });
+
+  it("still renders error and saving banner in the corner when no header bar exists (#3046)", async () => {
+    let stoppResolve!: (s: string) => void;
+    const sf = neuesSprachFeedback({
+      api: {
+        start: async () => {},
+        schnitt: async () => "",
+        stopp: () => new Promise<string>((r) => (stoppResolve = r)),
+        abbruch: async () => {},
+      },
+      jetzt: () => Date.now(),
+      beobachte: () => () => {},
+      sende: async () => {},
+      entwurf: { lies: () => null, schreib: () => {}, loesche: () => {} },
+    });
+    await act(async () => root.render(<SprachFeedbackAnzeige sf={sf} />));
+    await act(async () => sf.starte());
+    let stoppP!: Promise<void>;
+    await act(async () => {
+      stoppP = sf.stoppe();
+    });
+    expect(box.querySelector('[data-testid="sprach-feedback"]')?.textContent).toContain("Wird aufgeschrieben und gespeichert …");
+    await act(async () => {
+      stoppResolve("");
+      await stoppP;
+    });
+    expect(box.querySelector('[data-testid="sprach-feedback"] .sprach-feedback-fehler')).not.toBeNull();
   });
 });

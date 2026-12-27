@@ -40,8 +40,8 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
   }, [z.phase, sf]);
 
   if (z.phase === "ruhe" && !z.meldung) return null;
-  // The header bar shows the running recording (SL1); the corner keeps it only without a header.
-  if (z.phase === "laeuft" && imKopf) return null;
+  // The header bar shows all voice feedback states (SL1, #3046); the corner keeps them only without a header.
+  if (imKopf) return null;
   const ui = { [FEEDBACK_UI]: "" };
   const sek = z.seit === null ? 0 : Math.floor((Date.now() - z.seit) / 1000);
 

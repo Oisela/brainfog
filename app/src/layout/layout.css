@@ -207,6 +207,9 @@ span.kopf-lauf > .kopf-knopf:hover {
   .kopf-teiler {
     margin: var(--s2) var(--s1);
   }
+  .kopf-mitte {
+    max-width: 44%;
+  }
 }
 
 .hauptbereich {
@@ -458,6 +461,24 @@ body:has(.testvault-streifen) .live-marke {
 .kopf-aufnahme-stopp {
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
+}
+.kopf-aufnahme-text {
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+}
+.kopf-aufnahme-text[data-art="bereit"] {
+  border-color: var(--ok);
+}
+.kopf-aufnahme-text[data-art="wartet"] {
+  border-color: var(--due);
+}
+.kopf-aufnahme-wort {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* LI1: live mode on, in the accent with the pulsing dot of the live button. */
