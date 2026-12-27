@@ -411,4 +411,31 @@ describe.skipIf(!chromium)("Grundgerüst im Browser", () => {
       expect(schritte.flatMap((s) => s.befunde), `Breite ${breite}`).toEqual([]);
     }
   }, 30_000);
+
+  it("draws a circle tightly around a short display formula instead of spanning the whole .formel-zeile box (#3055)", async () => {
+    const tokensCss = readFileSync(new URL("../design/tokens.css", import.meta.url), "utf8");
+    const tafelRahmenCss = readFileSync(new URL("./tafel-rahmen.css", import.meta.url), "utf8");
+    const autoRenderJs = readFileSync(new URL("../../node_modules/katex/dist/contrib/auto-render.min.js", import.meta.url), "utf8");
+    const renderMath =
+      'renderMathInElement(document.body, { delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }], throwOnError: false });';
+    const html = `<style>${tokensCss}</style><style>${tafelRahmenCss}</style><style>${katexCss}</style><style>${erklaerCss}</style><script>${katexJs}</script><script>${autoRenderJs}</script>
+      <div class="formel-zeile" data-schritt="1" data-teil="kurz">$$E_n = \\hbar\\omega\\left(n + \\dfrac{1}{2}\\right)$$</div>`;
+    const { frame, sende } = await kachel(page, html, renderMath, { b: 800, h: 300 });
+    await sende({ typ: "init", tempo: 2 });
+    await sende({ typ: "befehl", nr: 1, befehl: { schritt: 1 } });
+    await sende({ typ: "befehl", nr: 2, befehl: { zeige: { art: "kreis", teil: "kurz" } } });
+    await frame.waitForSelector(".erklaer-zeige g[data-art=kreis] path");
+    const werte = await frame.evaluate(() => {
+      const box = document.querySelector("[data-teil=kurz]")!.getBoundingClientRect();
+      const kreis = document.querySelector(".erklaer-zeige g[data-art=kreis] path")!.getBoundingClientRect();
+      return {
+        boxW: box.width,
+        kreisW: kreis.width,
+        boxMitte: box.left + box.width / 2,
+        kreisMitte: kreis.left + kreis.width / 2,
+      };
+    });
+    expect(werte.kreisW).toBeLessThan(werte.boxW * 0.5);
+    expect(Math.abs(werte.kreisMitte - werte.boxMitte)).toBeLessThan(4);
+  }, 30_000);
 });

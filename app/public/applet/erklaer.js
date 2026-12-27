@@ -318,7 +318,6 @@
   // fractions, roots and exponents stick out of them: take the glyphs, fraction lines and root
   // signs, and what else is drawn in the part.
   function umriss(e) {
-    if (e.matches && e.matches(".katex-display, .formel-zeile") && formelClip(e)) return e.getBoundingClientRect();
     if (e.namespaceURI === NS || !(e.closest(".katex") || e.querySelector(".katex"))) return e.getBoundingClientRect();
     var l = Infinity, t = Infinity, r = -Infinity, u = -Infinity;
     function nimm(q) {
