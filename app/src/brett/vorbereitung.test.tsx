@@ -329,4 +329,60 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
     await warte();
     expect(document.body.textContent).toContain("Lektion erstellen");
   });
+
+  it("FB3087: Lektion und Übung zeigen dieselbe Live-Aktivitätsliste inkl. Assembler-Infos auch mit Kern-Schritten", async () => {
+    for (const art of ["lektion", "uebung"] as const) {
+      let kanal!: { onmessage?: (m: unknown) => void };
+      let fertig!: (v: unknown) => void;
+      const cmd = art === "lektion" ? "tutor_lektion_vorbereiten" : "tutor_uebung_vorbereiten";
+      befehle[cmd] = (a) => {
+        kanal = a.kanal as typeof kanal;
+        return new Promise((ok) => (fertig = ok));
+      };
+      befehle.tutor_vorbereitung_stand = (a) => ({
+        ...bereit,
+        id: a.id,
+        was: art,
+        art: "laeuft",
+        ergebnis: null,
+        zeilen: [
+          { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+          { schritt: "planen", text: art === "lektion" ? "Gliederung planen" : "Aufgaben planen", stand: "laeuft" },
+        ],
+      });
+      lektionFenster.oeffne({ dateien: ["D1"], datei: "D1", was: "Gauß", seite: "start", uebung: art === "uebung" });
+      await act(async () => root.render(<StartFenster />));
+      await warte();
+      await act(async () => knopf("Los").click());
+      await warte(2000);
+      await act(async () => {
+        kanal.onmessage?.({ text: "", aktion: "Assembler · Kern & Vorlagen: 12 Bausteine, 21 Vorlagen" });
+        kanal.onmessage?.({ text: "", aktion: "Assembler · Cortex-Wissen prüfen: Elektrostatik" });
+        kanal.onmessage?.({ text: "", aktion: art === "lektion" ? "Gliederung planen" : "Aufgaben planen" });
+      });
+
+      const protokoll = document.querySelector(".lektion-live-protokoll");
+      expect(protokoll, `${art}: Live-Protokoll fehlt`).not.toBeNull();
+      const tags = [...protokoll!.querySelectorAll(".lektion-live-tag")].map((t) => t.textContent?.trim());
+      expect(tags, `${art}: Assembler-Marken fehlen`).toEqual(["Assembler", "Assembler"]);
+      const eintraege = [...protokoll!.querySelectorAll(".lektion-live-zeile")].map((z) => [
+        z.textContent?.trim(),
+        z.hasAttribute("data-fertig"),
+      ]);
+      expect(eintraege).toEqual([
+        ["Assembler Kern & Vorlagen: 12 Bausteine, 21 Vorlagen", true],
+        ["Assembler Cortex-Wissen geprüft: Elektrostatik", true],
+        [art === "lektion" ? "Gliederung planen …" : "Aufgaben planen …", false],
+      ]);
+
+      await act(async () => fertig(ERGEBNIS));
+      await warte(100);
+      const fertigEintraege = [...document.querySelectorAll(".lektion-live-zeile")].map((z) =>
+        z.hasAttribute("data-fertig"),
+      );
+      expect(fertigEintraege).toEqual([true, true, true]);
+      act(() => lektionFenster.schliesse());
+      await warte();
+    }
+  });
 });

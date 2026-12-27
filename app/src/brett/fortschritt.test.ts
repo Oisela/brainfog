@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { abschnittHinweis, abschnitteBereit, fortschritt, uhr, verlaufZeilen, type LaufStand } from "./fortschritt";
+import { abschnittHinweis, abschnitteBereit, erledigt, fortschritt, uhr, verlaufZeilen, zerlegeAktion, type LaufStand } from "./fortschritt";
 
 const START: LaufStand = {
   quellen: 2,
@@ -171,6 +171,34 @@ describe("AT1895: Probe-Befunde im UI filtern und spielbare Abschnitte zählen",
     expect(fertig).toBe("Abschnitt 2 wird beim Start live erklärt.");
     expect(fertig).not.toContain("Probe mit Befund");
     expect(fertig).not.toContain("überdeckt");
+  });
+});
+
+describe("FB3087: Einheitliche Live-Schritte inkl. Assembler-Info", () => {
+  it("erkennt Assembler-Schritte und trennt das Präfix sauber ab", () => {
+    expect(zerlegeAktion("Assembler · Kern & Vorlagen: 12 Bausteine, 21 Vorlagen")).toEqual({
+      bereich: "Assembler",
+      text: "Kern & Vorlagen: 12 Bausteine, 21 Vorlagen",
+    });
+    expect(zerlegeAktion("Aufgaben planen")).toEqual({
+      bereich: null,
+      text: "Aufgaben planen",
+    });
+  });
+
+  it("formuliert fertige Assembler-, Planungs- und Übungsschritte sauber im Perfekt", () => {
+    expect(erledigt("Assembler · Lernstand abfragen")).toBe("Assembler · Lernstand abgefragt");
+    expect(erledigt("Assembler · Cortex-Wissen prüfen: Optik")).toBe("Assembler · Cortex-Wissen geprüft: Optik");
+    expect(erledigt("Assembler · Lernregeln laden")).toBe("Assembler · Lernregeln geladen");
+    expect(erledigt("Assembler · Suche: Gauß")).toBe("Assembler · Gesucht: Gauß");
+    expect(erledigt("Assembler · Suche: Kondensator laden")).toBe("Assembler · Gesucht: Kondensator laden");
+    expect(erledigt("Assembler · Suche: Ergebnis prüfen")).toBe("Assembler · Gesucht: Ergebnis prüfen");
+    expect(erledigt("Assembler · Suche: Status abfragen")).toBe("Assembler · Gesucht: Status abfragen");
+    expect(erledigt("Gliederung planen")).toBe("Gliederung geplant");
+    expect(erledigt("Aufgaben planen")).toBe("Aufgaben geplant");
+    expect(erledigt("Theorie vorbereiten")).toBe("Theorie vorbereitet");
+    expect(erledigt("Blatt lesen")).toBe("Blatt gelesen");
+    expect(erledigt("Vertieft planen")).toBe("Vertieft geplant");
   });
 });
 

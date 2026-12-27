@@ -1989,7 +1989,29 @@ pub(crate) fn max_tokens_fuer(zweck: Zweck) -> u32 {
     }
 }
 
-/// Live progress label for a tool call during preparation (0.8.14, LZ1).
+fn kurz_detail(eingabe: &serde_json::Value, keys: &[&str]) -> Option<String> {
+    let roh = keys
+        .iter()
+        .find_map(|k| eingabe.get(*k).and_then(serde_json::Value::as_str))?;
+    let sauber = roh.split_whitespace().collect::<Vec<_>>().join(" ");
+    if sauber.is_empty() {
+        return None;
+    }
+    let mut gekuerzt: String = sauber.chars().take(36).collect();
+    if sauber.chars().count() > 36 {
+        gekuerzt.push('…');
+    }
+    Some(gekuerzt)
+}
+
+fn mit_detail(basis: &str, eingabe: &serde_json::Value, keys: &[&str]) -> String {
+    match kurz_detail(eingabe, keys) {
+        Some(detail) => format!("{basis}: {detail}"),
+        None => basis.to_string(),
+    }
+}
+
+/// Live progress label for a tool call during preparation (0.8.14, LZ1; #3087).
 pub(crate) fn werkzeug_aktion(
     name: &str,
     eingabe: &serde_json::Value,
@@ -2005,7 +2027,27 @@ pub(crate) fn werkzeug_aktion(
             .and_then(serde_json::Value::as_u64)
             .map(|p| format!("Schritt {} schreiben", p + 1))
             .or_else(|| Some("Drehbuch schreiben".into())),
-        "datei_lesen" | "lernstand" => Some("Quelle lesen".into()),
+        "datei_lesen" => Some("Quelle lesen".into()),
+        "datei_finden" => Some(mit_detail("Quelle suchen", eingabe, &["text"])),
+        "dateien_ordner" => Some("Ordner prüfen".into()),
+        "lernstand" => Some("Assembler · Lernstand abfragen".into()),
+        "suche" => Some(mit_detail("Assembler · Suche", eingabe, &["text", "frage"])),
+        "lies" => Some("Assembler · Notiz lesen".into()),
+        "cortex_zettel" | "cortex_frage" => Some(mit_detail(
+            "Assembler · Cortex-Wissen prüfen",
+            eingabe,
+            &["thema"],
+        )),
+        "cortex_lernregeln" => Some("Assembler · Lernregeln laden".into()),
+        "tutor_brain" => Some("Assembler · Lernstand & Thema laden".into()),
+        "tutor_anleitung" => Some("Assembler · Anleitung laden".into()),
+        "plan_lesen" => Some("Assembler · Lernplan prüfen".into()),
+        "vorlesungen" | "vorlesung_lesen" => Some("Assembler · Vorlesung prüfen".into()),
+        "faecher" => Some("Assembler · Fächer prüfen".into()),
+        "tafeln" => Some("Assembler · Tafeln prüfen".into()),
+        "faehigkeit_holen" => Some(mit_detail("Assembler · Werkzeug laden", eingabe, &["name"])),
+        "denker_fragen" => Some("Vertieft planen".into()),
+        "brett_block" => Some("Kachel schreiben".into()),
         _ => None,
     }
 }
@@ -5163,6 +5205,44 @@ mod tests {
             )
             .as_deref(),
             Some("Schritt 2 schreiben")
+        );
+        assert_eq!(
+            werkzeug_aktion("lernstand", &serde_json::json!({}), &mut kachel).as_deref(),
+            Some("Assembler · Lernstand abfragen")
+        );
+        assert_eq!(
+            werkzeug_aktion(
+                "suche",
+                &serde_json::json!({"text": "Gaußsches\n  Gesetz"}),
+                &mut kachel
+            )
+            .as_deref(),
+            Some("Assembler · Suche: Gaußsches Gesetz")
+        );
+        assert_eq!(
+            werkzeug_aktion(
+                "cortex_zettel",
+                &serde_json::json!({"thema": "Elektrostatik"}),
+                &mut kachel
+            )
+            .as_deref(),
+            Some("Assembler · Cortex-Wissen prüfen: Elektrostatik")
+        );
+        assert_eq!(
+            werkzeug_aktion("cortex_lernregeln", &serde_json::json!({}), &mut kachel).as_deref(),
+            Some("Assembler · Lernregeln laden")
+        );
+        assert_eq!(
+            werkzeug_aktion("tutor_brain", &serde_json::json!({}), &mut kachel).as_deref(),
+            Some("Assembler · Lernstand & Thema laden")
+        );
+        assert_eq!(
+            werkzeug_aktion("denker_fragen", &serde_json::json!({}), &mut kachel).as_deref(),
+            Some("Vertieft planen")
+        );
+        assert_eq!(
+            werkzeug_aktion("brett_block", &serde_json::json!({}), &mut kachel).as_deref(),
+            Some("Kachel schreiben")
         );
         assert_eq!(
             werkzeug_aktion("unbekannt", &serde_json::json!({}), &mut kachel),

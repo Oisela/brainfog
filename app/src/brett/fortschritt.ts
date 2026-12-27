@@ -111,17 +111,41 @@ export interface VerlaufZeile {
   fertig: boolean;
 }
 
-// The live labels of the core (tutor_frei.rs, `werkzeug_aktion`) in their done form.
+// The live labels of the core (tutor_frei.rs, `werkzeug_aktion`, tutor_lektion/tutor_uebung) in their done form.
 const ERLEDIGT: [RegExp, string][] = [
   [/^Schritt (\d+) schreiben$/, "Schritt $1 geschrieben"],
   [/^Kachel (\d+) bauen$/, "Kachel $1 gebaut"],
+  [/^Kachel schreiben$/, "Kachel geschrieben"],
   [/^Drehbuch schreiben$/, "Drehbuch geschrieben"],
   [/^Quelle lesen$/, "Quelle gelesen"],
+  [/^Blatt lesen$/, "Blatt gelesen"],
+  [/^Quelle suchen(.*)$/, "Quelle gesucht$1"],
+  [/^Ordner prüfen$/, "Ordner geprüft"],
+  [/^Gliederung planen$/, "Gliederung geplant"],
+  [/^Aufgaben planen$/, "Aufgaben geplant"],
+  [/^Schritte schreiben$/, "Schritte geschrieben"],
+  [/^Theorie vorbereiten$/, "Theorie vorbereitet"],
+  [/^Vertieft planen$/, "Vertieft geplant"],
+  [/^Assembler · Suche(.*)$/, "Assembler · Gesucht$1"],
+  [/^Assembler · (.+) prüfen(.*)$/, "Assembler · $1 geprüft$2"],
+  [/^Assembler · (.+) abfragen(.*)$/, "Assembler · $1 abgefragt$2"],
+  [/^Assembler · (.+) laden(.*)$/, "Assembler · $1 geladen$2"],
+  [/^Assembler · Notiz lesen$/, "Assembler · Notiz gelesen"],
 ];
-const erledigt = (a: string) => {
+export const erledigt = (a: string) => {
   const r = ERLEDIGT.find(([m]) => m.test(a));
   return r ? a.replace(r[0], r[1]) : a;
 };
+
+const ASSEMBLER_PRAEFIX = "Assembler · ";
+
+/** Splits an Assembler live step label so the UI can show a quiet tag without text clutter (#3087). */
+export function zerlegeAktion(text: string): { bereich: "Assembler" | null; text: string } {
+  if (text.startsWith(ASSEMBLER_PRAEFIX)) {
+    return { bereich: "Assembler", text: text.slice(ASSEMBLER_PRAEFIX.length) };
+  }
+  return { bereich: null, text };
+}
 
 /**
  * LP1 (Nachtrag 4. 12.): what happened stays as a list with ticks instead of one line that changes.

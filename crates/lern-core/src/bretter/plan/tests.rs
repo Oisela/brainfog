@@ -6579,3 +6579,17 @@ fn plan_kachel_pixel_handles_matrix_and_chapter_lessons() {
         vec![Some((960, 540)), Some((960, 540))]
     );
 }
+
+#[test]
+fn vorbereiten_reports_cortex_resolved_from_source() {
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: vec![kennung(&v, vid, "T3/Notizen.md")],
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert_eq!(vb.cortex.as_deref(), Some("T3"));
+}

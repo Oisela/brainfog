@@ -330,6 +330,72 @@ async fn lektion_abschnitte_nachbauen<
     Ok(())
 }
 
+fn quelle_gelesen(zeile: &str) -> bool {
+    let status = zeile.split_once(": ").map_or(zeile, |(_, s)| s);
+    status.contains("gelesen") && !status.contains("nicht gelesen")
+}
+
+/// Deterministic live summary lines of what the Assembler loads/checks before planning (#3087).
+pub(crate) fn assembler_live_aktionen(
+    vault: &Vault,
+    cortex: Option<&str>,
+    gelesen: &[String],
+    bilder: usize,
+) -> Vec<String> {
+    let kern = lern_core::skills::FREI.len();
+    let vorlagen = lern_core::bretter::vorlagen::alle().len();
+    let cortex_name = cortex.map(str::trim).filter(|c| !c.is_empty());
+    // Both prep windows send no board/subject, so only global experiences reach the system prompt;
+    // Cortex learning rules arrive via `cortex::fuer_tutor_nach_name` unless the switch is off.
+    let global_regeln = lern_core::skills::gemerkt_schichten(vault, None)
+        .global
+        .len();
+    let cortex_regeln = match cortex_name {
+        Some(c) => match lern_core::cortex::alle(vault) {
+            Ok(alle) => {
+                let aus = alle.into_iter().find(|e| e.ordner == c).is_some_and(|e| {
+                    !lern_core::dateien::schalter(vault, e.datei_vault, &e.ordner)
+                        .is_ok_and(|s| s.cortex)
+                });
+                if aus {
+                    0
+                } else {
+                    lern_core::lehrhinweise::regeln_laden(vault, c)
+                        .map(|r| r.len())
+                        .unwrap_or(0)
+                }
+            }
+            Err(_) => 0,
+        },
+        None => 0,
+    };
+    let regeln_info = match (global_regeln, cortex_regeln) {
+        (0, 0) => "0 Regeln".into(),
+        (g, 0) => format!("{g} global"),
+        (0, c) => format!("{c} im Cortex"),
+        (g, c) => format!("{g} global, {c} im Cortex"),
+    };
+    let cortex_info = cortex_name
+        .map(|c| format!("Cortex „{c}“"))
+        .unwrap_or_else(|| "Ohne Cortex".into());
+    let quellen = gelesen.iter().filter(|z| quelle_gelesen(z)).count();
+    let quellen_text = if quellen == 1 {
+        "1 Quelle".into()
+    } else {
+        format!("{quellen} Quellen")
+    };
+    let bilder_text = match bilder {
+        0 => String::new(),
+        1 => ", 1 Bild".into(),
+        n => format!(", {n} Bilder"),
+    };
+    vec![
+        format!("Assembler · Kern & Vorlagen: {kern} Bausteine, {vorlagen} Vorlagen"),
+        format!("Assembler · Stil & Regeln: {regeln_info}"),
+        format!("Assembler · {cortex_info}: {quellen_text}{bilder_text}"),
+    ]
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn lektion_vorbereiten(
     app: tauri::AppHandle,
@@ -368,7 +434,17 @@ async fn lektion_vorbereiten(
         Some(r) => plan::auftrag_mit_antwort(&v.auftrag, &r.frage, &r.antwort),
         None => v.auftrag,
     };
+    for aktion in assembler_live_aktionen(&vault, v.cortex.as_deref(), &v.gelesen, v.bilder.len()) {
+        let _ = kanal.send(TutorStueck {
+            aktion: Some(aktion),
+            ..TutorStueck::default()
+        });
+    }
     lauf.planen(&vault, v.plan.as_deref());
+    let _ = kanal.send(TutorStueck {
+        aktion: Some("Gliederung planen".into()),
+        ..TutorStueck::default()
+    });
     // Planning draws nothing: no board in sight for this turn.
     kontext.brett = None;
     // H5: the app probes each tile the tutor builds (`wb_probe_bitte`) and fills the bar. With no
@@ -2469,5 +2545,143 @@ mod tests {
             .await
             .unwrap();
         assert!(ergebnis > 0);
+    }
+
+    #[test]
+    fn assembler_live_aktionen_reports_deterministic_vault_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let erwartet_bausteine = format!("{} Bausteine", lern_core::skills::FREI.len());
+        let ungelesen = vec![
+            "skript.pdf: Text noch nicht gelesen".into(),
+            "blatt.pdf: Text noch nicht gelesen, er liest selbst".into(),
+            "geheim.pdf: für den Tutor gesperrt".into(),
+            "abc123: nicht auf diesem Gerät".into(),
+            "scan.pdf: keine Seite mit Text, er sucht selbst".into(),
+        ];
+        let leer = assembler_live_aktionen(&vault, None, &ungelesen, 0);
+        assert_eq!(leer.len(), 3, "{leer:?}");
+        assert!(
+            leer[0].starts_with("Assembler · Kern & Vorlagen:"),
+            "{leer:?}"
+        );
+        assert!(
+            leer[0].contains(&erwartet_bausteine) && leer[0].contains("Vorlagen"),
+            "{leer:?}"
+        );
+        assert!(
+            leer[1].starts_with("Assembler · Stil & Regeln:"),
+            "{leer:?}"
+        );
+        assert!(
+            leer[2].contains("Ohne Cortex") && leer[2].contains("0 Quellen"),
+            "{leer:?}"
+        );
+
+        std::fs::create_dir_all(dir.path().join("cortex")).unwrap();
+        std::fs::write(dir.path().join("cortex/g2-kalibrierung.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("cortex/g3-ab-praeferenzen.json"), "{}").unwrap();
+        let gelesen = vec![
+            "a.pdf: Seite 2 gelesen".into(),
+            "b.md gelesen".into(),
+            "c.pdf gelesen (gekürzt)".into(),
+            "d.pdf: Text noch nicht gelesen".into(),
+        ];
+        let mit = assembler_live_aktionen(&vault, Some("T3"), &gelesen, 3);
+        assert!(!mit[0].contains("A/B aktiv"), "{mit:?}");
+        assert!(!mit[1].contains("A/B aktiv"), "{mit:?}");
+        assert!(
+            mit[2].contains("Cortex „T3“")
+                && mit[2].contains("3 Quellen")
+                && mit[2].contains("3 Bilder"),
+            "{mit:?}"
+        );
+    }
+
+    #[test]
+    fn assembler_live_aktionen_counts_only_loaded_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-27T12:00:00+01:00").unwrap();
+
+        // Cortex-scoped experiences are not loaded during prep; only learning rules are.
+        lern_core::gefuehrt::erfahrungen::anlegen_fuer_cortex(
+            &vault,
+            lern_core::Id::new(),
+            "Im Cortex T3 erst qualitativ skizzieren",
+            "Test",
+            None,
+            Some("T3"),
+            jetzt,
+        )
+        .unwrap();
+        let nur_erfahrung = assembler_live_aktionen(&vault, Some("T3"), &[], 0);
+        assert_eq!(
+            nur_erfahrung[1], "Assembler · Stil & Regeln: 0 Regeln",
+            "{nur_erfahrung:?}"
+        );
+
+        lern_core::lehrhinweise::regel_speichern(
+            &vault,
+            "T3",
+            "Zeichne Einheiten bei jeder Rechnung explizit hin.",
+            None,
+            jetzt,
+        )
+        .unwrap();
+        let nur_lernregel = assembler_live_aktionen(&vault, Some("T3"), &[], 0);
+        assert_eq!(
+            nur_lernregel[1], "Assembler · Stil & Regeln: 1 im Cortex",
+            "{nur_lernregel:?}"
+        );
+
+        lern_core::gefuehrt::erfahrungen::anlegen(
+            &vault,
+            lern_core::Id::new(),
+            "Immer kurze Zwischenschritte schreiben",
+            "Test",
+            None,
+            jetzt,
+        )
+        .unwrap();
+        let beide = assembler_live_aktionen(&vault, Some("T3"), &[], 0);
+        assert_eq!(
+            beide[1], "Assembler · Stil & Regeln: 1 global, 1 im Cortex",
+            "{beide:?}"
+        );
+
+        // When the Cortex switch is disabled, `fuer_tutor_nach_name` returns None (no rules).
+        let datei_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(datei_dir.path().join("T3")).unwrap();
+        let dv = lern_core::dateien::einrichten(&vault, datei_dir.path())
+            .unwrap()
+            .id;
+        lern_core::dateien::schalter_setzen(
+            &vault,
+            dv,
+            "T3",
+            lern_core::dateien::Schalter::Cortex,
+            true,
+        )
+        .unwrap();
+        lern_core::cortex::einrichten(&vault, dv, "T3", lern_core::cortex::Angaben::default())
+            .unwrap();
+        assert_eq!(
+            assembler_live_aktionen(&vault, Some("T3"), &[], 0)[1],
+            "Assembler · Stil & Regeln: 1 global, 1 im Cortex"
+        );
+        lern_core::dateien::schalter_setzen(
+            &vault,
+            dv,
+            "T3",
+            lern_core::dateien::Schalter::Cortex,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            assembler_live_aktionen(&vault, Some("T3"), &[], 0)[1],
+            "Assembler · Stil & Regeln: 1 global"
+        );
     }
 }

@@ -638,6 +638,17 @@ async fn uebung_vorbereiten(
             ..TutorStueck::default()
         });
     }
+    for aktion in crate::tutor_lektion::assembler_live_aktionen(
+        vault,
+        v.cortex.as_deref(),
+        &v.gelesen,
+        v.bilder.len(),
+    ) {
+        let _ = kanal.send(TutorStueck {
+            aktion: Some(aktion),
+            ..TutorStueck::default()
+        });
+    }
     lauf.planen(vault, v.plan.as_deref());
     let _ = kanal.send(TutorStueck {
         aktion: Some("Aufgaben planen".into()),

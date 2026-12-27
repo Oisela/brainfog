@@ -327,6 +327,7 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
         gelesen: vec![gelesen],
         plan: theorie_plan,
         bilder,
+        cortex,
     })
 }
 
