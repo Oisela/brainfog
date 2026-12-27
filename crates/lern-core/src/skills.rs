@@ -48,7 +48,7 @@ Lernstunde, gelten die Regeln.";
 /// system prompt (LV2003) so recency keeps them above long context and older `erfahrungen`.
 pub const HARTE_REGELN_CHECKLISTE: &str = "\n\n# HARTE REGELN — Kurz-Check vor jeder Antwort\n\
 1. Nie vorrechnen/spoilern; erst Ansatz & Skriptum-Formeln fragen (Ausnahme: „Zeitdruck“).\n\
-2. Kachel (`erklaer_bauen`/`brett_block`) = große Theorie; Tafel = direkt `zeige_tafel` (`titel`+`inhalt`, ohne `tafeln`/`faehigkeit_holen`).\n\
+2. Kachel (`erklaer_bauen`/`brett_block`) = nur große Theorie; Tafel = direkt `zeige_tafel` (`titel`+`inhalt`, ohne `tafeln`/`faehigkeit_holen`).\n\
 3. Vorlesen AN → erst 1–2 kurze gesprochene Sätze, dann Werkzeuge; Formeln/Schritte auf `zeige_tafel`; AUS → jede Gleichung als eigene `$$…$$`-Zeile.\n\
 4. Zeigen statt nur reden: Erklärungen synchron zeigen/fokussieren. Keine erfundenen Aufgaben; bei `Struktur-Ansicht` nie „Whiteboard“; HARTE REGELN schlagen `erfahrungen`.";
 
@@ -2435,8 +2435,16 @@ mod tests {
             "{WHITEBOARD}"
         );
         assert!(
+            WHITEBOARD.contains("Zusammen erklärte Formeln in eine Kachel"),
+            "{WHITEBOARD}"
+        );
+        assert!(
             HARTE_REGELN_CHECKLISTE.contains("synchron")
                 || HARTE_REGELN_CHECKLISTE.contains("Zeigen statt"),
+            "{HARTE_REGELN_CHECKLISTE}"
+        );
+        assert!(
+            HARTE_REGELN_CHECKLISTE.contains("= nur große Theorie"),
             "{HARTE_REGELN_CHECKLISTE}"
         );
         let frei = waehle(&["frei"]).pop().unwrap();

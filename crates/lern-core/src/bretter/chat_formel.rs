@@ -160,8 +160,7 @@ pub fn auflegen(
 }
 
 /// Like [`auflegen`], and also writes a single orange `zeigen` pointer step on the newly laid
-/// tile(s) (max. 2) unless the tutor already pointed or an open question or active lesson block
-/// owns the board since `seit`.
+/// tile(s) (max. 2) unless a block, open question or active lesson block owns the board since `seit`.
 pub fn auflegen_und_zeigen(
     vault: &Vault,
     brett: &str,
@@ -226,8 +225,9 @@ fn lege_aus_gesprochen(
 
 /// Shows up to two newly laid formula tiles with a single orange `zeigen` pointer block so the
 /// camera, pointer and highlight focus on them. Skipped when `kacheln` is empty, an open question
-/// exists (a second `wb_block` would close it in the UI), a pointer block was already written
-/// since `seit`, or an active lesson block owns the board.
+/// exists (a second `wb_block` would close it in the UI), any `wb_block` was already written
+/// since `seit` (it is the turn's block and must not be replaced by `letzterBlock`), or an active
+/// lesson block owns the board.
 pub fn zeige_seit(
     vault: &Vault,
     brett: &str,
@@ -247,31 +247,16 @@ pub fn zeige_seit(
     }
     let seit_ms = seit.timestamp_millis();
     let verlauf = super::protokoll::lesen(vault, Some(brett))?;
-    let schon_gezeigt_oder_frage = verlauf.iter().any(|e| {
+    let schon_block_oder_frage = verlauf.iter().any(|e| {
         let art = e.get("art").and_then(Value::as_str);
         let danach = e
             .get("t")
             .and_then(Value::as_str)
             .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
             .is_some_and(|dt| dt.timestamp_millis() >= seit_ms);
-        if !danach {
-            return false;
-        }
-        if art == Some("wb_frage") {
-            return true;
-        }
-        art == Some("wb_block")
-            && e.get("schritte")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .any(|s| {
-                    s.get("zeiger")
-                        .and_then(Value::as_array)
-                        .is_some_and(|z| !z.is_empty())
-                })
+        danach && matches!(art, Some("wb_frage" | "wb_block"))
     });
-    if schon_gezeigt_oder_frage {
+    if schon_block_oder_frage {
         return Ok(false);
     }
     let zeiger: Vec<super::block::Zeiger> = kacheln
@@ -952,8 +937,63 @@ mod tests {
         .unwrap();
         assert_eq!((n, gezeigt), (1, false));
 
+        // Tutor already wrote a block with sentences and NO pointers in this turn: do not replace
+        // it with an auto-highlight block (letzterBlock would cut off the spoken steps).
+        let t2b_seit = t2_jetzt + chrono::Duration::seconds(10);
+        let t2b_jetzt = t2b_seit + chrono::Duration::seconds(2);
+        let satz_block_id = Id::new().to_string();
+        let mut ev_satz = super::super::protokoll::block_ereignis(
+            &super::super::block::Block {
+                id: satz_block_id.clone(),
+                thema: None,
+                kacheln: Vec::new(),
+                schritte: vec![
+                    super::super::block::BlockSchritt {
+                        kachel: k0.clone(),
+                        zeile: None,
+                        satz: Some("Erster Schritt.".into()),
+                        zeiger: Vec::new(),
+                        teil: None,
+                    },
+                    super::super::block::BlockSchritt {
+                        kachel: k0.clone(),
+                        zeile: None,
+                        satz: Some("Zweiter Schritt.".into()),
+                        zeiger: Vec::new(),
+                        teil: None,
+                    },
+                    super::super::block::BlockSchritt {
+                        kachel: k0.clone(),
+                        zeile: None,
+                        satz: Some("Dritter Schritt.".into()),
+                        zeiger: Vec::new(),
+                        teil: None,
+                    },
+                ],
+                art: None,
+                genauigkeit: Some(super::super::arten::Genauigkeit::Normal),
+                quelle: None,
+                ersetzt: false,
+            },
+            &id,
+        );
+        ev_satz.insert("t".into(), json!(t2b_seit.to_rfc3339()));
+        super::super::protokoll::schreibe(&v, ev_satz, t2b_seit).unwrap();
+        let (n, gezeigt) = auflegen_gesprochen_und_zeigen(
+            &v,
+            &id,
+            "Die Leistung ist P gleich W durch t Quadrat plus null.",
+            t2b_seit,
+            t2b_jetzt,
+        )
+        .unwrap();
+        assert_eq!((n, gezeigt), (1, false));
+        let verlauf = super::super::protokoll::lesen(&v, Some(&id)).unwrap();
+        let letzter = verlauf.iter().rfind(|e| e["art"] == "wb_block").unwrap();
+        assert_eq!(letzter["block"], satz_block_id);
+
         // More than 2 new formulas: still caps highlight pointers at <= 2.
-        let t3_seit = t2_jetzt + chrono::Duration::seconds(10);
+        let t3_seit = t2b_jetzt + chrono::Duration::seconds(10);
         let t3_jetzt = t3_seit + chrono::Duration::seconds(2);
         let (n, gezeigt) = auflegen_und_zeigen(
             &v,
