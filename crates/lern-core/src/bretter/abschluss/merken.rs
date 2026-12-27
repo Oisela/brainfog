@@ -122,10 +122,15 @@ fn ziel_plan(vault: &Vault, brett: &str) -> Result<(String, bool, bool)> {
     }
 }
 
+/// Only script-sourced formulas without a formula sheet (`auswendig`) must stay on decision.
+fn muss_bleiben(f: &FormelVorschlag) -> bool {
+    matches!(f.herkunft, FormelHerkunft::Quelle(_)) && f.marke == FormelMarke::Auswendig
+}
+
 fn verknuepfte_titel(
     vault: &Vault,
     kopf: &super::super::BrettKopf,
-    karten_: &[KarteVorschlag],
+    themen_ids: &[String],
 ) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     let mut merke = |s: &str| {
@@ -151,8 +156,8 @@ fn verknuepfte_titel(
             merke(&t);
         }
     }
-    for k in karten_ {
-        if let Some(t) = titel_von(&k.thema)? {
+    for thema_id in themen_ids {
+        if let Some(t) = titel_von(thema_id)? {
             merke(&t);
         }
     }
@@ -326,7 +331,8 @@ pub fn vorschlagen(
         }
     }
     pruefe_karten(vault, &karten, true, &plan)?;
-    let verknuepft = verknuepfte_titel(vault, &kopf, &karten)?;
+    let themen_ids: Vec<String> = karten.iter().map(|k| k.thema.clone()).collect();
+    let verknuepft = verknuepfte_titel(vault, &kopf, &themen_ids)?;
     let e = json!({"art": "wb_abschluss_vorschlag", "brett": brett, "plan": plan,
                    "merken": merken, "karten": karten, "formeln": formeln});
     protokoll::schreibe(vault, ereignis(e), jetzt)?;
@@ -361,25 +367,15 @@ pub fn vorschlag(vault: &Vault, brett: &str) -> Result<Option<Vorschlag>> {
             };
             (e, l.plan)
         }
-        Some(l) => {
-            let start = log
-                .iter()
-                .rposition(|e| e["art"] == "wb_plan" && e.get("plan") == Some(&json!(l.plan)))
+        frei => {
+            let start = frei
+                .and_then(|l| {
+                    log.iter().rposition(|e| {
+                        e["art"] == "wb_plan" && e.get("plan") == Some(&json!(l.plan))
+                    })
+                })
                 .unwrap_or(0);
             let Some(e) = log[start..]
-                .iter()
-                .rev()
-                .find(|e| e["art"] == "wb_abschluss_vorschlag")
-            else {
-                return Ok(None);
-            };
-            let Some(pid) = e.get("plan").and_then(Value::as_str).map(str::to_string) else {
-                return Ok(None);
-            };
-            (e, pid)
-        }
-        None => {
-            let Some(e) = log
                 .iter()
                 .rev()
                 .find(|e| e["art"] == "wb_abschluss_vorschlag")
@@ -401,7 +397,26 @@ pub fn vorschlag(vault: &Vault, brett: &str) -> Result<Option<Vorschlag>> {
     let karten: Vec<KarteVorschlag> = serde_json::from_value(lies("karten")).unwrap_or_default();
     let formeln: Vec<FormelVorschlag> = serde_json::from_value(lies("formeln")).unwrap_or_default();
     let kopf = super::super::finde(vault, brett)?.1;
-    let verknuepft = verknuepfte_titel(vault, &kopf, &karten)?;
+    // After a decision, only list topics of the cards actually created.
+    let themen_ids: Vec<String> = match entschieden_ev {
+        Some(ev) => {
+            let ids: Vec<String> = ev
+                .get("karten")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            ids.iter()
+                .filter_map(|id| {
+                    let parsed = id.trim().parse::<Id>().ok()?;
+                    objekte::find(vault, parsed)
+                        .ok()?
+                        .and_then(|o| o.doc.get_str("thema").map(str::to_string))
+                })
+                .collect()
+        }
+        None => karten.iter().map(|k| k.thema.clone()).collect(),
+    };
+    let verknuepft = verknuepfte_titel(vault, &kopf, &themen_ids)?;
     let naechste = entschieden_ev.and_then(|ev| naechste_wiederholung(vault, ev));
     // The log checked these on writing.
     Ok(Some(Vorschlag {
@@ -461,6 +476,18 @@ pub fn entscheiden(
         return Err(abgelehnt(format!(
             "Jede Formel des Vorschlags bekommt höchstens eine Marke. Diese stehen doppelt: {}",
             doppelt.join(" · ")
+        )));
+    }
+    let pflicht_fehlt: Vec<&str> = v
+        .formeln
+        .iter()
+        .filter(|f| muss_bleiben(f) && !da.contains(&f.formel.as_str()))
+        .map(|f| f.formel.as_str())
+        .collect();
+    if !pflicht_fehlt.is_empty() {
+        return Err(abgelehnt(format!(
+            "Pflichtformeln aus dem Skriptum ohne Formelblatt dürfen nicht weggelassen werden: {}",
+            pflicht_fehlt.join(" · ")
         )));
     }
     let kopf = super::super::finde(vault, brett)?.1;

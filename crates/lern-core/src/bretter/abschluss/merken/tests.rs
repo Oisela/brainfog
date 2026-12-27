@@ -571,6 +571,85 @@ fn formulas_can_be_dropped_on_decision_but_unknown_or_empty_decisions_fail() {
 }
 
 #[test]
+fn script_formula_without_formula_sheet_cannot_be_dropped() {
+    let l = lektion("keine", true);
+    let v = vorschlagen(
+        &l.v,
+        &l.brett,
+        vec!["Kernformel merken.".into()],
+        vec![],
+        angaben(),
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(v.formeln[0].marke, FormelMarke::Auswendig);
+
+    let err = entscheiden(
+        &l.v,
+        &l.brett,
+        &Entscheidung {
+            merken: v.merken.clone(),
+            karten: vec![],
+            formeln: vec![FormelWahl {
+                formel: LINIE.into(),
+                marke: FormelMarke::Hergeleitet,
+            }],
+        },
+        jetzt(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("dürfen nicht weggelassen werden"), "{err}");
+    assert!(err.contains(GAUSS), "{err}");
+}
+
+#[test]
+fn verknuepft_omits_topics_of_deselected_cards_after_decision() {
+    let l = lektion("gestellt", true);
+    let fach = objekte::list(&l.v, Typ::Fach).unwrap().0[0].id();
+    let thema2 = objekte::create(&l.v, Typ::Thema, "Coulomb", fach)
+        .unwrap()
+        .id()
+        .unwrap()
+        .to_string();
+    let k1 = karte(&l, "Gaußsches Gesetz?");
+    let k2 = KarteVorschlag {
+        thema: thema2,
+        ..karte(&l, "Coulomb-Gesetz?")
+    };
+    let v = vorschlagen(
+        &l.v,
+        &l.brett,
+        vec!["Symmetrie zuerst.".into()],
+        vec![k1.clone(), k2],
+        angaben(),
+        jetzt(),
+    )
+    .unwrap();
+    assert!(v.verknuepft.iter().any(|t| t == "Gauß"));
+    assert!(v.verknuepft.iter().any(|t| t == "Coulomb"));
+
+    entscheiden(
+        &l.v,
+        &l.brett,
+        &Entscheidung {
+            merken: v.merken.clone(),
+            karten: vec![k1],
+            formeln: wahl(),
+        },
+        jetzt(),
+    )
+    .unwrap();
+    let nach = vorschlag(&l.v, &l.brett).unwrap().unwrap();
+    assert!(nach.verknuepft.iter().any(|t| t == "Gauß"));
+    assert!(
+        !nach.verknuepft.iter().any(|t| t == "Coulomb"),
+        "deselected card topic leaked into verknuepft: {:?}",
+        nach.verknuepft
+    );
+}
+
+#[test]
 fn a_formula_named_twice_is_called_twice() {
     let l = lektion("gestellt", true);
     vorschlagen(&l.v, &l.brett, vec![], vec![], angaben(), jetzt()).unwrap();

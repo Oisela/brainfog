@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { Dialog } from "../../design/Dialog";
 import { Markdown } from "../../markdown/Markdown";
 import { AbfrageInhalt, type AbfrageDaten, type KurzCheckAntwort } from "./Abfrage";
-import { confirmClosing, letzterAbschluss, raeumeAuf, readClosingProposal, readFeynmanOffen } from "../abschluss";
-import { protokolliere, tauriBrettApi, verlaufAktualisieren, type BrettEreignis } from "../api";
+import { confirmClosing, latestProposal, letzterAbschluss, mindmap, raeumeAuf, readClosingProposal, readFeynmanOffen } from "../abschluss";
+import { protokolliere, tauriBrettApi, useVerlauf, verlaufAktualisieren, type BrettEreignis } from "../api";
 import type { FeynmanOffen } from "../../../../typen/FeynmanOffen";
 import type { FormelMarke } from "../../../../typen/FormelMarke";
 import type { Vorschlag } from "../../../../typen/AbschlussVorschlag";
@@ -422,13 +422,26 @@ function Abschluss({ brett }: { brett: string | null }) {
   const [wahl, setWahl] = useState<Record<string, string>>({});
   const [merkenOffen, setMerkenOffen] = useState<Record<number, boolean>>({});
   const [karteOffen, setKarteOffen] = useState<number | null>(null);
-  const [rueckblick, setRueckblick] = useState<BrettEreignis | null>(null);
   const [feynman, setFeynman] = useState<FeynmanOffen[]>([]);
   const [fehler, setFehler] = useState<string | null>(null);
   const [ergebnis, setErgebnis] = useState<string | null>(null);
   const [speichert, setSpeichert] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   // State only counts after the next render, a double click is faster.
   const unterwegs = useRef(false);
+  const karte = useSyncExternalStore(mindmap.abonniere, mindmap.zustand)?.brett === brett;
+  const verlauf = useVerlauf(brett);
+  const proposalMeta = useMemo(() => (Array.isArray(verlauf) ? latestProposal(verlauf) : null), [verlauf]);
+  const revision = proposalMeta?.revision ?? null;
+  const proposalPlan = proposalMeta?.plan ?? null;
+  const rueckblick = useMemo(() => (Array.isArray(verlauf) ? letzterAbschluss(verlauf) : null), [verlauf]);
+  const geladenPlan = useRef<string | null | undefined>(undefined);
+  const geladenRev = useRef<string | null>(null);
+  const letzteBrett = useRef<string | null>(brett);
+  const aktuellePlan = useRef<string | null>(null);
+  const aktuelleRev = useRef<string | null>(null);
+  aktuellePlan.current = proposalPlan;
+  aktuelleRev.current = revision;
 
   const initWahl = (v: Vorschlag) =>
     Object.fromEntries([
@@ -438,9 +451,13 @@ function Abschluss({ brett }: { brett: string | null }) {
     ]);
 
   useEffect(() => {
+    if (letzteBrett.current !== brett) {
+      letzteBrett.current = brett;
+      geladenRev.current = null;
+    }
+    geladenPlan.current = undefined;
     setMerkenOffen({});
     setKarteOffen(null);
-    setRueckblick(null);
     setFeynman([]);
     setFehler(null);
     setErgebnis(null);
@@ -450,6 +467,10 @@ function Abschluss({ brett }: { brett: string | null }) {
     readClosingProposal(brett).then(
       (v) => {
         if (weg) return;
+        geladenPlan.current = v?.plan ?? null;
+        if (geladenRev.current === null && v?.plan && v.plan === aktuellePlan.current) {
+          geladenRev.current = aktuelleRev.current;
+        }
         setVorschlag(v);
         if (v) {
           setMerkenTexte(v.merken);
@@ -459,16 +480,25 @@ function Abschluss({ brett }: { brett: string | null }) {
       },
       (e) => !weg && setFehler(String(e)),
     );
-    Promise.resolve(tauriBrettApi.verlauf(brett)).then(
-      (v) => !weg && Array.isArray(v) && setRueckblick(letzterAbschluss(v)),
-      () => {},
-    );
     Promise.resolve(readFeynmanOffen(brett)).then(
       (f) => !weg && Array.isArray(f) && setFeynman(f),
       () => {},
     );
     return () => void (weg = true);
-  }, [brett]);
+  }, [brett, reloadKey]);
+
+  // Reload when a newer proposal revision arrives while the popup is open (e.g. second round on a free board).
+  useEffect(() => {
+    if (!brett || !revision || !proposalPlan || unterwegs.current) return;
+    if (geladenPlan.current === undefined) return;
+    if (geladenRev.current === null && geladenPlan.current === proposalPlan) {
+      geladenRev.current = revision;
+      return;
+    }
+    if (geladenRev.current === revision) return;
+    geladenRev.current = revision;
+    setReloadKey((k) => k + 1);
+  }, [brett, revision, proposalPlan]);
 
   const offen = vorschlag && !vorschlag.entschieden && !ergebnis ? vorschlag : null;
   // While saving it stays, else an error would go unseen.
@@ -533,11 +563,13 @@ function Abschluss({ brett }: { brett: string | null }) {
     setFehler(null);
     try {
       await raeumeAuf(brett);
-      kachelPopup.schliesse();
     } catch (e) {
       setFehler(String(e));
     }
   }
+
+  // Hide while the mind map is open on this board so unsaved edits survive toggling back.
+  if (karte) return null;
 
   return (
     <Dialog className="kachel-popup" label="Abschluss · Was willst du lernen?" aria-busy={speichert} onSchliessen={schliesse}>

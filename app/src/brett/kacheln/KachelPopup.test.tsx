@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { KopieKachel } from "./KachelRahmen";
 import { KachelPopup, kachelPopup } from "./KachelPopup";
+import { mindmap } from "../abschluss";
 import type { Vorschlag } from "../../../../typen/AbschlussVorschlag";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -57,6 +58,7 @@ afterEach(() => {
   act(() => root.unmount());
   box.remove();
   kachelPopup.schliesse();
+  mindmap.setze(null);
 });
 
 describe("Abschluss-Pop-up „Ins Gehirn übernehmen“ (0.9, WBB1P)", () => {
@@ -279,6 +281,86 @@ describe("Abschluss-Pop-up „Ins Gehirn übernehmen“ (0.9, WBB1P)", () => {
     await klick(knopf("Zur Übersicht"));
     expect(ruf).toHaveBeenCalledWith("brett_aufraeumen", { brett: "B1" });
     expect(box.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("preserves unsaved edits across Zur Übersicht and closing the mindmap", async () => {
+    ruf.mockImplementation((b) => {
+      if (b === "abschluss_vorschlag") return vorschlag();
+      if (b === "brett_aufraeumen")
+        return Promise.resolve({ mitte: "Gauß", kiste: [0, 0, 10, 5], aeste: [], ausgeblendet: [], eingeklappt: [] });
+      return Promise.resolve(null);
+    });
+    await zeige();
+
+    await klick(box.querySelector<HTMLButtonElement>('[aria-label="Merkpunkt 1 bearbeiten"]')!);
+    const mFeld = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(mFeld, "Mein Merksatz");
+      mFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await waehle(karte.frage, "Auswendig");
+
+    await klick(knopf("Zur Übersicht"));
+    expect(ruf).toHaveBeenCalledWith("brett_aufraeumen", { brett: "B1" });
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+
+    // Closing the mindmap brings the popup back with all edits and selections intact.
+    await act(async () => mindmap.setze(null));
+    expect(box.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!.value).toBe("Mein Merksatz");
+    const gruppe = [...box.querySelectorAll('[role="group"]')].find((g) => g.getAttribute("aria-label") === `Lernziel für ${karte.frage}`)!;
+    expect([...gruppe.querySelectorAll("button")].find((b) => b.textContent === "Auswendig")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("reloads automatically when a newer proposal revision arrives while open", async () => {
+    const P2: Vorschlag = {
+      ...VORSCHLAG,
+      plan: "P2",
+      merken: ["Zweite Abschluss-Runde."],
+      karten: [],
+      formeln: [],
+    };
+    let log: Record<string, unknown>[] = [{ ...VORSCHLAG, art: "wb_abschluss_vorschlag", brett: "B1" }];
+    let aktuell = VORSCHLAG;
+    let wbCb: (() => void) | null = null;
+    vi.mocked(listen).mockImplementation(async (ev, cb) => {
+      if (ev === "wb") wbCb = () => cb({ event: "wb", id: 1, payload: undefined });
+      return () => {
+        if (ev === "wb") wbCb = null;
+      };
+    });
+    ruf.mockImplementation((b) => {
+      if (b === "wb_verlauf") return Promise.resolve([...log]);
+      if (b === "abschluss_vorschlag") return Promise.resolve(aktuell);
+      if (b === "abschluss_entscheiden") return Promise.resolve([]);
+      return Promise.resolve(null);
+    });
+    await zeige();
+    expect(box.textContent).toContain("Symmetrie zuerst.");
+
+    // Tutor posts a second proposal on the free board while the popup is open.
+    aktuell = P2;
+    log = [...log, { ...P2, art: "wb_abschluss_vorschlag", brett: "B1" }];
+    await act(async () => {
+      wbCb?.();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(box.textContent).toContain("Zweite Abschluss-Runde.");
+    await klick(knopf("Ins Gehirn übernehmen"));
+    expect(gespeichert()).toEqual([
+      {
+        brett: "B1",
+        plan: "P2",
+        entscheidung: {
+          merken: ["Zweite Abschluss-Runde."],
+          karten: [],
+          formeln: [],
+        },
+      },
+    ]);
   });
 });
 

@@ -180,6 +180,10 @@ export function WasHaengenBlieb({ ansicht }: Plaetze["inhalt"]) {
   useEffect(() => {
     if (ansicht !== "tutor" || !brett || versteckt || !proposal || proposal.decided) return;
     const schluessel = `${brett}:${proposal.revision}`;
+    if (popupArt === "abschluss") {
+      geoeffneteVorschlaege.add(schluessel);
+      return;
+    }
     if (geoeffneteVorschlaege.has(schluessel) || popupArt !== null) return;
     geoeffneteVorschlaege.add(schluessel);
     kachelPopup.oeffne("abschluss");

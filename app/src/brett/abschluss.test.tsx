@@ -553,8 +553,9 @@ describe("Vorschläge im Abschluss (einheitliches Pop-up)", () => {
     kachelPopup.schliesse();
   });
 
-  it("keeps edits inside the unified popup when the mindmap toggles", async () => {
+  it("keeps edits inside the unified popup when clicking Zur Übersicht and closing the mindmap", async () => {
     const rev = { ...event, t: "2026-11-30T13:05:00+01:00" };
+    befehle.brett_aufraeumen = () => KARTE;
     await zeige([plan, ende, rev], "B-EDITS");
     await klick(host.querySelector<HTMLButtonElement>('[aria-label="Merkpunkt 1 bearbeiten"]')!);
     const feld = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!;
@@ -562,7 +563,8 @@ describe("Vorschläge im Abschluss (einheitliches Pop-up)", () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, "Eigene Formulierung");
       feld.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => mindmap.setze({ brett: "B-EDITS", karte: KARTE, auf: [] }));
+    await klick(knopf("Zur Übersicht"));
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(0);
     await act(async () => mindmap.setze(null));
     expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!.value).toBe("Eigene Formulierung");
     kachelPopup.schliesse();
