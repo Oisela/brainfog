@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { lektionFenster, plan, planWeiter, starteBrett, type LaufAnzeige } from "../brett/lektion";
 import { oeffneGespeichertesBrett } from "../tutor/einstieg";
@@ -20,7 +20,7 @@ import { uhr, vorlesungAufnahme } from "../vorlesung/aufnahme";
 import { AufnahmeFenster } from "../vorlesung/VorlesungAufnehmen";
 import { dollar, prozent, vorlesungText } from "../vorlesung/text";
 import type { AnsichtId } from "./ansichten";
-import { statusPlatz } from "./statusPlatz";
+import { statusPlatz, useKopfVerdeckt } from "./statusPlatz";
 import "./marken.css";
 
 const LAUF_TEXT = {
@@ -543,33 +543,62 @@ function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
 function Aufnahme() {
   const z = useSyncExternalStore(sprachFeedback.abonniere, sprachFeedback.zustand);
   const [, tick] = useState(0);
+  const fehlerRef = useRef<HTMLSpanElement>(null);
+  const [ort, setOrt] = useState({ x: 8, y: 46 });
+  const fehlerText = z.phase === "ruhe" && z.meldung?.art === "fehler" ? z.meldung.text : null;
+  const kopfVerdeckt = useKopfVerdeckt(!!fehlerText);
   useEffect(() => {
     if (z.phase !== "laeuft") return;
     const uhr = window.setInterval(() => tick((n) => n + 1), 1000);
     return () => window.clearInterval(uhr);
   }, [z.phase]);
+  useLayoutEffect(() => {
+    if (!fehlerText || kopfVerdeckt) return;
+    const messe = () => {
+      const r = fehlerRef.current?.getBoundingClientRect();
+      if (!r) return;
+      setOrt({ x: Math.max(8, Math.min(r.left + r.width / 2 - 144, window.innerWidth - 296)), y: r.bottom + 6 });
+    };
+    messe();
+    window.addEventListener("resize", messe);
+    return () => window.removeEventListener("resize", messe);
+  }, [fehlerText, kopfVerdeckt]);
   const ui = { [FEEDBACK_UI]: "" };
   if (z.phase === "startet" || z.phase === "speichert") {
-    const text = z.phase === "startet" ? "Mikrofon startet …" : "Wird aufgeschrieben und gespeichert …";
+    const kurz = z.phase === "startet" ? "Startet …" : "Speichert …";
+    const voll = z.phase === "startet" ? "Mikrofon startet …" : "Wird aufgeschrieben und gespeichert …";
     return (
-      <span className="kopf-lauf kopf-aufnahme-text" role="status" aria-label={text} data-testid="status-aufnahme" {...ui}>
+      <span className="kopf-lauf kopf-aufnahme-text" role="status" aria-label={voll} data-testid="status-aufnahme" {...ui}>
         <span className="dreht" aria-hidden="true" />
-        <span className="kopf-aufnahme-wort">{text}</span>
+        <span className="kopf-aufnahme-wort">{kurz}</span>
       </span>
     );
   }
   if (z.phase === "ruhe" && z.meldung) {
+    const istFehler = z.meldung.art === "fehler";
     return (
-      <span
-        className="kopf-lauf kopf-aufnahme-text"
-        data-art={z.meldung.art === "fehler" ? "wartet" : "bereit"}
-        role="status"
-        aria-label={z.meldung.text}
-        data-testid="status-aufnahme"
-        {...ui}
-      >
-        <span className="kopf-aufnahme-wort">{z.meldung.text}</span>
-      </span>
+      <>
+        <span
+          ref={istFehler ? fehlerRef : undefined}
+          className="kopf-lauf kopf-aufnahme-text"
+          data-art={istFehler ? "wartet" : "bereit"}
+          role={istFehler ? "group" : "status"}
+          aria-label={z.meldung.text}
+          data-testid="status-aufnahme"
+          {...ui}
+        >
+          <span className="kopf-aufnahme-wort">{istFehler ? "Fehler" : "Gespeichert"}</span>
+        </span>
+        {istFehler &&
+          !kopfVerdeckt &&
+          typeof document !== "undefined" &&
+          createPortal(
+            <div className="kopf-plan" role="alert" data-testid="status-aufnahme-fehler" style={{ left: ort.x, top: ort.y }} {...ui}>
+              <p className="kopf-plan-fehler">{z.meldung.text}</p>
+            </div>,
+            document.body,
+          )}
+      </>
     );
   }
   if (z.phase !== "laeuft") return null;

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 /**
  * Where the status bar of the main header takes chips of other places (SL1): the page Tutor hands
@@ -8,6 +8,10 @@ import { useSyncExternalStore } from "react";
  */
 let element: HTMLElement | null = null;
 const hoerer = new Set<() => void>();
+
+/** Selectors of full-surface views that cover (`.probe`) or hide (`.tag-seite`) a mounted header. */
+const KOPF_VERDECKT = ".probe, .tag-seite";
+const kopfVerdecktJetzt = () => typeof document !== "undefined" && document.querySelector(KOPF_VERDECKT) !== null;
 
 export const statusPlatz = {
   /** The ref of the header's holder: the element when it mounts, `null` when it goes. */
@@ -25,3 +29,21 @@ export const statusPlatz = {
 
 export const useStatusPlatz = (): HTMLElement | null =>
   useSyncExternalStore(statusPlatz.abonniere, statusPlatz.element, statusPlatz.element);
+
+/** True while a mounted header is hidden or covered (mock exam, check-in/out); observes only when `aktiv`. */
+export function useKopfVerdeckt(aktiv: boolean): boolean {
+  const [verdeckt, setVerdeckt] = useState(() => (aktiv ? kopfVerdecktJetzt() : false));
+  useEffect(() => {
+    if (!aktiv) {
+      setVerdeckt(false);
+      return;
+    }
+    const pruefe = () => setVerdeckt(kopfVerdecktJetzt());
+    pruefe();
+    if (typeof MutationObserver === "undefined") return;
+    const obs = new MutationObserver(pruefe);
+    obs.observe(document.body, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, [aktiv]);
+  return aktiv && (verdeckt || kopfVerdecktJetzt());
+}

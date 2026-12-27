@@ -86,38 +86,72 @@ describe("Statusleiste", () => {
     const zustand = vi.spyOn(sprachFeedback, "zustand");
     const zeige = (key: string) => act(async () => root.render(<Statusleiste onWaehle={() => {}} key={key} />));
     const chip = () => el.querySelector<HTMLElement>('[data-testid="status-aufnahme"]');
+    const fehlerFeld = () => document.body.querySelector<HTMLElement>('[data-testid="status-aufnahme-fehler"]');
+    const langerFehler = "Nichts verstanden. Ist das Sprachmodell geladen und das Mikrofon an?";
 
-    zustand.mockReturnValue({ phase: "startet", seit: null, meldung: null });
-    await zeige("startet");
-    expect(chip()?.textContent).toContain("Mikrofon startet …");
-    expect(chip()?.querySelector(".dreht")).not.toBeNull();
-    expect(chip()?.hasAttribute("data-feedback-ui")).toBe(true);
+    try {
+      zustand.mockReturnValue({ phase: "startet", seit: null, meldung: null });
+      await zeige("startet");
+      expect(chip()?.textContent).toContain("Startet …");
+      expect(chip()?.getAttribute("aria-label")).toBe("Mikrofon startet …");
+      expect(chip()?.querySelector(".dreht")).not.toBeNull();
+      expect(chip()?.hasAttribute("data-feedback-ui")).toBe(true);
+      expect(fehlerFeld()).toBeNull();
 
-    zustand.mockReturnValue({ phase: "speichert", seit: Date.now(), meldung: null });
-    await zeige("speichert");
-    expect(chip()?.textContent).toContain("Wird aufgeschrieben und gespeichert …");
-    expect(chip()?.querySelector(".dreht")).not.toBeNull();
-    expect(chip()?.getAttribute("aria-label")).toBe("Wird aufgeschrieben und gespeichert …");
-    expect(chip()?.hasAttribute("data-feedback-ui")).toBe(true);
+      zustand.mockReturnValue({ phase: "speichert", seit: Date.now(), meldung: null });
+      await zeige("speichert");
+      expect(chip()?.textContent).toContain("Speichert …");
+      expect(chip()?.querySelector(".dreht")).not.toBeNull();
+      expect(chip()?.getAttribute("aria-label")).toBe("Wird aufgeschrieben und gespeichert …");
+      expect(chip()?.hasAttribute("data-feedback-ui")).toBe(true);
+      expect(fehlerFeld()).toBeNull();
 
-    zustand.mockReturnValue({ phase: "ruhe", seit: null, meldung: { art: "ok", text: "Sprach-Feedback gespeichert." } });
-    await zeige("ok");
-    expect(chip()?.textContent).toContain("Sprach-Feedback gespeichert.");
-    expect(chip()?.dataset.art).toBe("bereit");
-    expect(chip()?.hasAttribute("data-feedback-ui")).toBe(true);
+      zustand.mockReturnValue({ phase: "ruhe", seit: null, meldung: { art: "ok", text: "Sprach-Feedback gespeichert." } });
+      await zeige("ok");
+      expect(chip()?.textContent).toContain("Gespeichert");
+      expect(chip()?.getAttribute("aria-label")).toBe("Sprach-Feedback gespeichert.");
+      expect(chip()?.dataset.art).toBe("bereit");
+      expect(chip()?.hasAttribute("data-feedback-ui")).toBe(true);
+      expect(fehlerFeld()).toBeNull();
 
-    zustand.mockReturnValue({ phase: "ruhe", seit: null, meldung: { art: "fehler", text: "Nicht gespeichert: Netz" } });
-    await zeige("fehler");
-    expect(chip()?.textContent).toContain("Nicht gespeichert: Netz");
-    expect(chip()?.dataset.art).toBe("wartet");
-    expect(chip()?.getAttribute("aria-label")).toBe("Nicht gespeichert: Netz");
-    expect(chip()?.hasAttribute("data-feedback-ui")).toBe(true);
+      zustand.mockReturnValue({ phase: "ruhe", seit: null, meldung: { art: "fehler", text: langerFehler } });
+      await zeige("fehler");
+      expect(chip()?.textContent).toContain("Fehler");
+      expect(chip()?.dataset.art).toBe("wartet");
+      expect(chip()?.getAttribute("aria-label")).toBe(langerFehler);
+      expect(chip()?.hasAttribute("data-feedback-ui")).toBe(true);
+      expect(fehlerFeld()?.classList.contains("kopf-plan")).toBe(true);
+      expect(fehlerFeld()?.getAttribute("role")).toBe("alert");
+      expect(fehlerFeld()?.hasAttribute("data-feedback-ui")).toBe(true);
+      expect(fehlerFeld()?.textContent).toBe(langerFehler);
 
-    zustand.mockReturnValue({ phase: "ruhe", seit: null, meldung: null });
-    await zeige("ruhe");
-    expect(chip()).toBeNull();
+      // Covered header (.probe / .tag-seite): do not show a stray error portal; corner fallback shows it.
+      const probe = document.createElement("div");
+      probe.className = "probe";
+      await act(async () => {
+        document.body.appendChild(probe);
+      });
+      expect(fehlerFeld()).toBeNull();
+      await act(async () => probe.remove());
+      expect(fehlerFeld()?.textContent).toBe(langerFehler);
 
-    zustand.mockRestore();
+      const tag = document.createElement("div");
+      tag.className = "tag-seite";
+      await act(async () => {
+        document.body.appendChild(tag);
+      });
+      expect(fehlerFeld()).toBeNull();
+      await act(async () => tag.remove());
+      expect(fehlerFeld()?.textContent).toBe(langerFehler);
+
+      zustand.mockReturnValue({ phase: "ruhe", seit: null, meldung: null });
+      await zeige("ruhe");
+      expect(chip()).toBeNull();
+      expect(fehlerFeld()).toBeNull();
+    } finally {
+      zustand.mockRestore();
+      document.querySelectorAll(".probe, .tag-seite").forEach((n) => n.remove());
+    }
   });
 
   it("shows a lecture that records with its clock, pause and stop; else what a crash left (VL3)", async () => {

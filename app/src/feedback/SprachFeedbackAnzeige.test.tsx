@@ -206,4 +206,44 @@ describe("SprachFeedbackAnzeige (#2251)", () => {
     });
     expect(box.querySelector('[data-testid="sprach-feedback"] .sprach-feedback-fehler')).not.toBeNull();
   });
+
+  it("shows the corner banner when the header is mounted but covered by .probe or .tag-seite (#3046)", async () => {
+    const kopf = document.createElement("span");
+    document.body.appendChild(kopf);
+    const sf = erstelleSf();
+    try {
+      await act(async () => {
+        statusPlatz.setze(kopf);
+        root.render(<SprachFeedbackAnzeige sf={sf} />);
+      });
+      await act(async () => sf.starte());
+      expect(box.querySelector('[data-testid="sprach-feedback"]')).toBeNull();
+
+      // Mock exam (.probe) covers the header with position: fixed; inset: 0.
+      const probe = document.createElement("div");
+      probe.className = "probe";
+      await act(async () => {
+        document.body.appendChild(probe);
+      });
+      expect(box.querySelector('[data-testid="sprach-feedback"]')?.textContent).toContain("Aufnahme läuft");
+
+      await act(async () => probe.remove());
+      expect(box.querySelector('[data-testid="sprach-feedback"]')).toBeNull();
+
+      // Check-in / check-out (.tag-seite) hides the header with display: none.
+      const tag = document.createElement("div");
+      tag.className = "tag-seite";
+      await act(async () => {
+        document.body.appendChild(tag);
+      });
+      expect(box.querySelector('[data-testid="sprach-feedback"]')?.textContent).toContain("Aufnahme läuft");
+
+      await act(async () => tag.remove());
+      expect(box.querySelector('[data-testid="sprach-feedback"]')).toBeNull();
+    } finally {
+      statusPlatz.setze(null);
+      kopf.remove();
+      document.querySelectorAll(".probe, .tag-seite").forEach((n) => n.remove());
+    }
+  });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useStatusPlatz } from "../layout/statusPlatz";
+import { useKopfVerdeckt, useStatusPlatz } from "../layout/statusPlatz";
 import { istMarkeTaste, istTextfeld } from "../layout/tastatur";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import { beobachteFeedback, feedbackLage } from "./anfrage";
@@ -16,6 +16,8 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
   const { bereit } = useSyncExternalStore(beobachteFeedback, feedbackLage);
   const [, tick] = useState(0);
   const imKopf = useStatusPlatz();
+  const aktiv = z.phase !== "ruhe" || !!z.meldung;
+  const kopfVerdeckt = useKopfVerdeckt(!!imKopf && aktiv);
 
   useEffect(() => {
     if (bereit) void sf.rette();
@@ -39,9 +41,9 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
     return () => window.removeEventListener("keydown", onTaste);
   }, [z.phase, sf]);
 
-  if (z.phase === "ruhe" && !z.meldung) return null;
-  // The header bar shows all voice feedback states (SL1, #3046); the corner keeps them only without a header.
-  if (imKopf) return null;
+  if (!aktiv) return null;
+  // The header bar shows all voice feedback states when visible (SL1, #3046); keep the corner when missing or covered.
+  if (imKopf && !kopfVerdeckt) return null;
   const ui = { [FEEDBACK_UI]: "" };
   const sek = z.seit === null ? 0 : Math.floor((Date.now() - z.seit) / 1000);
 
