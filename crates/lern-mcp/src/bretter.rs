@@ -2208,9 +2208,9 @@ mod tests {
         assert_eq!(dry["gespeichert"], false);
         assert_eq!(dry["trocken"], true);
 
-        // Real call on a free board without a lesson is refused cleanly by the core.
-        let err = w
-            .abschluss_vorschlagen(
+        // Real call on a free board without a lesson plan now succeeds cleanly.
+        let ok = parse(
+            &w.abschluss_vorschlagen(
                 &json!({
                     "brett": brett_id,
                     "merken": ["Energie bleibt in abgeschlossenen Systemen erhalten."],
@@ -2219,8 +2219,10 @@ mod tests {
                 }),
                 &echt,
             )
-            .unwrap_err();
-        assert!(err.contains("nur nach einer Lektion"), "{err}");
+            .unwrap(),
+        );
+        assert_eq!(ok["gespeichert"], true);
+        assert_eq!(ok["vorschlag"]["entschieden"], false);
     }
 
     #[test]

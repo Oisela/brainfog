@@ -23,6 +23,7 @@ const VORSCHLAG: Vorschlag = {
     { formel: "$E = 0$", herkunft: "hergeleitet", marke: "formelblatt", warum: "Steht am Blatt." },
   ],
   entschieden: false,
+  verknuepft: ["Elektrodynamik", "Gaußsches Gesetz"],
 };
 
 const ruf = vi.mocked(invoke);
@@ -160,6 +161,123 @@ describe("Abschluss-Pop-up „Ins Gehirn übernehmen“ (0.9, WBB1P)", () => {
   it("closes when the board changes, so a choice never lands on another board", async () => {
     await zeige();
     await act(async () => root.render(<KachelPopup brett="B2" />));
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("allows dropping derived or formula-sheet formulas, hides Weglassen on script formulas, and shows links & review date", async () => {
+    const gemischt: Vorschlag = {
+      ...VORSCHLAG,
+      formeln: [
+        { formel: "$A = 4\\pi r^2$", herkunft: "hergeleitet", marke: "hergeleitet", warum: "Hergeleitet." },
+        { formel: "$E = 0$", herkunft: "hergeleitet", marke: "formelblatt", warum: "Steht am Blatt." },
+        { formel: "$\\Phi = Q/\\varepsilon_0$", herkunft: { pdf: "Skript.pdf", seite: 12 }, marke: "auswendig", warum: "Kernformel." },
+      ],
+    };
+    vorschlag = async () => gemischt;
+    await zeige();
+
+    const gruppe = (punkt: string) =>
+      [...box.querySelectorAll('[role="group"]')].find((g) => g.getAttribute("aria-label") === `Lernziel für ${punkt}`)!;
+    expect(gruppe("$A = 4\\pi r^2$").textContent).toContain("Weglassen");
+    expect(gruppe("$E = 0$").textContent).toContain("Weglassen");
+    expect(gruppe("$\\Phi = Q/\\varepsilon_0$").textContent).not.toContain("Weglassen");
+
+    expect(box.textContent).toContain("Neu verknüpft");
+    expect(box.textContent).toContain("Elektrodynamik · Gaußsches Gesetz");
+    // Before ticking a card, no next review preview is shown.
+    expect(box.textContent).not.toContain("Nächste Wiederholung");
+
+    await waehle(karte.frage, "Auswendig");
+    expect(box.textContent).toContain("Nächste Wiederholung");
+    expect(box.textContent).toContain("Heute");
+
+    await waehle("$A = 4\\pi r^2$", "Weglassen");
+    vorschlag = async () => ({ ...gemischt, entschieden: true, naechste_wiederholung: "2026-12-30" });
+    await klick(knopf("Ins Gehirn übernehmen"));
+
+    expect(gespeichert()).toEqual([
+      {
+        brett: "B1",
+        plan: "P1",
+        entscheidung: {
+          merken: VORSCHLAG.merken,
+          karten: [karte],
+          formeln: [
+            { formel: "$E = 0$", marke: "formelblatt" },
+            { formel: "$\\Phi = Q/\\varepsilon_0$", marke: "auswendig" },
+          ],
+        },
+      },
+    ]);
+    expect(box.textContent).toContain("30.12.2026");
+  });
+
+  it("shows Rückblick, Feynman open points, inline edits, card select-all, and Zur Übersicht", async () => {
+    ruf.mockImplementation((b) => {
+      if (b === "abschluss_vorschlag") return vorschlag();
+      if (b === "abschluss_entscheiden") return entscheiden();
+      if (b === "abschluss_feynman_offen") return Promise.resolve([{ aufgabe: "Aufgabe 1", punkte: ["Q = -W"] }]);
+      if (b === "wb_verlauf")
+        return Promise.resolve([
+          {
+            art: "wb_abschluss",
+            brett: "B1",
+            allein: ["Symmetrie"],
+            mit_hilfe: [],
+            offen: ["Randbedingung"],
+            gedankenbild: "Kugelschale",
+          },
+        ]);
+      if (b === "brett_aufraeumen")
+        return Promise.resolve({ mitte: "Gauß", kiste: [0, 0, 10, 5], aeste: [], ausgeblendet: [], eingeklappt: [] });
+      return Promise.resolve(null);
+    });
+    await zeige();
+
+    expect(box.querySelector('[data-testid="ende-rueckblick"]')?.textContent).toContain("1/2 sitzen");
+    expect(box.querySelector('[data-testid="ende-rueckblick"]')?.textContent).toContain("Kugelschale");
+    expect(box.querySelector('[data-testid="ende-feynman"]')?.textContent).toContain("Q = -W");
+
+    await klick(knopf("Alle auswählen"));
+    expect(box.textContent).toContain("2 gewählt");
+    await klick(knopf("Keine auswählen"));
+    expect(box.textContent).toContain("0 gewählt");
+
+    // Edit Merkpunkt 1
+    await klick(box.querySelector<HTMLButtonElement>('[aria-label="Merkpunkt 1 bearbeiten"]')!);
+    const mFeld = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(mFeld, "Symmetrie immer prüfen.");
+      mFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // Expand & edit card 1
+    await klick(box.querySelector<HTMLButtonElement>(".kachel-popup-karte-titel")!);
+    const kFeld = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Frage der Karte 1"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(kFeld, "Wann gilt Gauß?");
+      kFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await waehle("Wann gilt Gauß?", "Auswendig");
+
+    await klick(knopf("Ins Gehirn übernehmen"));
+    expect(gespeichert()).toEqual([
+      {
+        brett: "B1",
+        plan: "P1",
+        entscheidung: {
+          merken: ["Symmetrie immer prüfen.", "Außen wie eine Punktladung."],
+          karten: [{ ...karte, frage: "Wann gilt Gauß?" }],
+          formeln: [
+            { formel: "$A = 4\\pi r^2$", marke: "hergeleitet" },
+            { formel: "$E = 0$", marke: "formelblatt" },
+          ],
+        },
+      },
+    ]);
+
+    await klick(knopf("Zur Übersicht"));
+    expect(ruf).toHaveBeenCalledWith("brett_aufraeumen", { brett: "B1" });
     expect(box.querySelector('[role="dialog"]')).toBeNull();
   });
 });

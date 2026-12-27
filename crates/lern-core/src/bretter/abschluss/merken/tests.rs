@@ -336,21 +336,238 @@ fn a_bad_card_is_refused_before_any_card_is_written() {
 }
 
 #[test]
-fn a_lesson_without_sections_has_no_close_with_suggestion() {
+fn an_unprepared_lesson_allows_closing_proposal_only_after_plan_end() {
     let l = lektion("gestellt", true);
     let alt = Id::new().to_string();
-    for z in [
-        json!({"art": "wb_plan", "brett": l.brett, "plan": alt, "ablauf": "lektion",
-               "schritte": [{"titel": "Gauß"}]}),
-        json!({"art": "wb_plan_ende", "brett": l.brett, "plan": alt}),
-    ] {
-        protokoll::schreibe(&l.v, ev(z), jetzt()).unwrap();
-    }
+    protokoll::schreibe(
+        &l.v,
+        ev(
+            json!({"art": "wb_plan", "brett": l.brett, "plan": alt, "ablauf": "lektion",
+                  "schritte": [{"titel": "Gauß"}]}),
+        ),
+        jetzt(),
+    )
+    .unwrap();
     let f = vorschlagen(&l.v, &l.brett, vec![], vec![], vec![], jetzt())
         .unwrap_err()
         .to_string();
-    assert!(f.contains("vorbereitete"), "{f}");
+    assert!(f.contains("erst am Ende der Lektion"), "{f}");
     assert_eq!(vorschlag(&l.v, &l.brett).unwrap(), None);
+
+    protokoll::schreibe(
+        &l.v,
+        ev(json!({"art": "wb_plan_ende", "brett": l.brett, "plan": alt})),
+        jetzt(),
+    )
+    .unwrap();
+    let v = vorschlagen(
+        &l.v,
+        &l.brett,
+        vec!["Symmetrie prüfen.".into()],
+        vec![karte(&l, "Wann gilt Gauß?")],
+        angaben()[..1].to_vec(),
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(v.plan, alt);
+    assert_eq!(v.formeln.len(), 1);
+    assert_eq!(v.formeln[0].marke, FormelMarke::Formelblatt);
+    assert_eq!(vorschlag(&l.v, &l.brett).unwrap(), Some(v));
+}
+
+#[test]
+fn exercise_board_allows_closing_proposal_after_end_and_refuses_mid_exercise() {
+    let d = tempfile::tempdir().unwrap();
+    let v = Vault::init(d.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let fach = crate::anlegen::fach_anlegen(&v, "Mechanik", true).unwrap();
+    let f = objekte::find(&v, fach.parse().unwrap()).unwrap().unwrap();
+    let thema = objekte::create(&v, Typ::Thema, "Energieerhaltung", f.id()).unwrap();
+    let brett = super::super::super::anlegen(
+        &v,
+        "Blatt 1",
+        Some(&fach),
+        Some(&thema.id().unwrap().to_string()),
+        None,
+    )
+    .unwrap()
+    .id;
+    let plan = Id::new().to_string();
+    protokoll::schreibe(
+        &v,
+        ev(
+            json!({"art": "wb_plan", "brett": brett, "plan": plan, "ablauf": "uebung",
+                  "schritte": [{"titel": "Aufgabe 1"}]}),
+        ),
+        jetzt(),
+    )
+    .unwrap();
+
+    let err = vorschlagen(
+        &v,
+        &brett,
+        vec!["Ansatz zuerst.".into()],
+        vec![],
+        vec![],
+        jetzt(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("erst am Ende der Übung"), "{err}");
+
+    protokoll::schreibe(
+        &v,
+        ev(json!({"art": "wb_plan_ende", "brett": brett, "plan": plan})),
+        jetzt(),
+    )
+    .unwrap();
+    let v_neu = vorschlagen(
+        &v,
+        &brett,
+        vec!["Energieansatz vor Kräftebilanz.".into()],
+        vec![KarteVorschlag {
+            art: "formel".into(),
+            thema: thema.id().unwrap().to_string(),
+            frage: "Gesamtenergie?".into(),
+            loesung: "$E = T + V$".into(),
+            warum: "In jeder Aufgabe gebraucht.".into(),
+        }],
+        vec![FormelAngabe {
+            formel: "$E = T + V$".into(),
+            herkunft: serde_json::from_value(json!("hergeleitet")).unwrap(),
+            warum: "Definition der mechanischen Energie.".into(),
+        }],
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(v_neu.plan, plan);
+    assert!(v_neu.verknuepft.iter().any(|t| t == "Mechanik"));
+    assert!(v_neu.verknuepft.iter().any(|t| t == "Energieerhaltung"));
+    assert_eq!(v_neu.naechste_wiederholung, None);
+
+    let e = Entscheidung {
+        merken: v_neu.merken.clone(),
+        karten: v_neu.karten.clone(),
+        formeln: vec![],
+    };
+    let ids = entscheiden(&v, &brett, &e, jetzt()).unwrap();
+    assert_eq!(ids.len(), 1);
+    let nach = vorschlag(&v, &brett).unwrap().unwrap();
+    assert!(nach.entschieden);
+    assert_eq!(nach.naechste_wiederholung.as_deref(), Some("2026-11-29"));
+}
+
+#[test]
+fn free_whiteboard_allows_closing_proposal_without_plan_and_new_round_after_decision() {
+    let d = tempfile::tempdir().unwrap();
+    let v = Vault::init(d.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let fach = crate::anlegen::fach_anlegen(&v, "Optik", true).unwrap();
+    let f = objekte::find(&v, fach.parse().unwrap()).unwrap().unwrap();
+    let thema = objekte::create(&v, Typ::Thema, "Brechung", f.id()).unwrap();
+    let brett = super::super::super::anlegen(
+        &v,
+        "Freies Brett",
+        Some(&fach),
+        Some(&thema.id().unwrap().to_string()),
+        None,
+    )
+    .unwrap()
+    .id;
+
+    let v1 = vorschlagen(
+        &v,
+        &brett,
+        vec!["Snellius prüfen.".into()],
+        vec![],
+        vec![FormelAngabe {
+            formel: "$n_1 \\sin \\alpha = n_2 \\sin \\beta$".into(),
+            herkunft: serde_json::from_value(json!("hergeleitet")).unwrap(),
+            warum: "Folgt aus dem Fermat-Prinzip.".into(),
+        }],
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(vorschlag(&v, &brett).unwrap(), Some(v1.clone()));
+    entscheiden(
+        &v,
+        &brett,
+        &Entscheidung {
+            merken: v1.merken.clone(),
+            karten: vec![],
+            formeln: vec![FormelWahl {
+                formel: "$n_1 \\sin \\alpha = n_2 \\sin \\beta$".into(),
+                marke: FormelMarke::Auswendig,
+            }],
+        },
+        jetzt(),
+    )
+    .unwrap();
+    let done = vorschlag(&v, &brett).unwrap().unwrap();
+    assert!(done.entschieden);
+    assert_eq!(done.naechste_wiederholung, None);
+
+    // Later on the same free board, a second closing round gets its own plan ID.
+    let v2 = vorschlagen(
+        &v,
+        &brett,
+        vec!["Totalreflexion merken.".into()],
+        vec![],
+        vec![],
+        jetzt(),
+    )
+    .unwrap();
+    assert_ne!(v2.plan, v1.plan);
+    assert!(!v2.entschieden);
+}
+
+#[test]
+fn formulas_can_be_dropped_on_decision_but_unknown_or_empty_decisions_fail() {
+    let l = lektion("gestellt", true);
+    let v = vorschlagen(
+        &l.v,
+        &l.brett,
+        vec!["Symmetrie zuerst.".into()],
+        vec![],
+        angaben(),
+        jetzt(),
+    )
+    .unwrap();
+
+    // Unknown formula is rejected.
+    let err = entscheiden(
+        &l.v,
+        &l.brett,
+        &Entscheidung {
+            merken: vec![],
+            karten: vec![],
+            formeln: vec![FormelWahl {
+                formel: "$F = ma$".into(),
+                marke: FormelMarke::Auswendig,
+            }],
+        },
+        jetzt(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("nicht im Vorschlag"), "{err}");
+
+    // Dropping one derived formula while keeping the other succeeds.
+    entscheiden(
+        &l.v,
+        &l.brett,
+        &Entscheidung {
+            merken: v.merken.clone(),
+            karten: vec![],
+            formeln: vec![FormelWahl {
+                formel: GAUSS.into(),
+                marke: FormelMarke::Formelblatt,
+            }],
+        },
+        jetzt(),
+    )
+    .unwrap();
+    assert!(vorschlag(&l.v, &l.brett).unwrap().unwrap().entschieden);
 }
 
 #[test]
