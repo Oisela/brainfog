@@ -106,16 +106,23 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
 
   it("lays a new card from the menu, and a double click on the plane lays none (test point 6, KD1)", async () => {
     befehl.mockImplementation(async (b) => (b === "brett_karte_anlegen" ? { kachel: "NEU", datei: "DATEI" } : null));
-    await rechts(raum());
-    await klick(zeile("Karte hinzufügen"));
-    expect(befehl).toHaveBeenCalledWith("brett_karte_anlegen", { id: STAND.id, x: expect.any(Number), y: expect.any(Number), kachel: expect.any(String), von: undefined });
-    const kachel = (befehl.mock.calls.find(([b]) => b === "brett_karte_anlegen")![1] as { kachel: string }).kachel;
-    await act(async () => werkzeug.zurueck(STAND.id, aendern));
-    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_weg", wer: "ich", id: kachel });
-    befehl.mockClear();
-    await klick(raum(), "dblclick");
-    expect(befehl.mock.calls.map(([b]) => b)).not.toContain("brett_karte_anlegen");
-    expect(box.querySelector(".brett-eigen")).toBeNull();
+    const geaendert = vi.fn();
+    window.addEventListener(DATEIEN_GEAENDERT, geaendert);
+    try {
+      await rechts(raum());
+      await klick(zeile("Karte hinzufügen"));
+      expect(befehl).toHaveBeenCalledWith("brett_karte_anlegen", { id: STAND.id, x: expect.any(Number), y: expect.any(Number), kachel: expect.any(String), von: undefined });
+      await vi.waitFor(() => expect(geaendert).toHaveBeenCalledTimes(1));
+      const kachel = (befehl.mock.calls.find(([b]) => b === "brett_karte_anlegen")![1] as { kachel: string }).kachel;
+      await act(async () => werkzeug.zurueck(STAND.id, aendern));
+      expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_weg", wer: "ich", id: kachel });
+      befehl.mockClear();
+      await klick(raum(), "dblclick");
+      expect(befehl.mock.calls.map(([b]) => b)).not.toContain("brett_karte_anlegen");
+      expect(box.querySelector(".brett-eigen")).toBeNull();
+    } finally {
+      window.removeEventListener(DATEIEN_GEAENDERT, geaendert);
+    }
   });
 
   it("draws a new card before the core answered, and takes it back with the error when saving fails (#2439)", async () => {

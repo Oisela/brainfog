@@ -349,6 +349,58 @@ describe("PdfSuche und PdfNotiz (0.7, I3)", () => {
     expect(ziel.textContent).not.toContain("Elektrostatik.pdf");
   });
 
+  it("refreshes open picker and invalidates cache on DATEIEN_GEAENDERT for new .md files (#3030)", async () => {
+    const vaults = async (): Promise<DateiVault[]> => [{ id: "V1", name: "V", pfad: "/v" }];
+    let stand: Datei[] = [eintrag("V1", "T3/Elektrostatik.pdf", T3).datei];
+    const baum = vi.fn(async () => ({ dateien: stand }));
+    const onWaehle = vi.fn();
+    root = createRoot(ziel);
+    await act(async () => root.render(<PdfSuche brett={null} gleich={false} onWaehle={onWaehle} vaults={vaults} baum={baum} />));
+    expect(ziel.textContent).toContain("Elektrostatik.pdf");
+    expect(ziel.textContent).not.toContain("Kruze Meinung.md");
+
+    // A new note is created while the picker is open; it appears at once without auto-opening the single PDF.
+    stand = [...stand, eintrag("V1", "T3/Whiteboards/Kruze Meinung.md", null).datei];
+    await act(async () => {
+      window.dispatchEvent(new Event("lern:dateien-geaendert"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(ziel.textContent).toContain("Kruze Meinung.md");
+    expect(onWaehle).not.toHaveBeenCalled();
+
+    // Another note arrives while the picker is closed; reopening must not flash the stale cached list.
+    act(() => root.unmount());
+    stand = [...stand, eintrag("V1", "T3/Whiteboards/Noch eine.md", null).datei];
+    window.dispatchEvent(new Event("lern:dateien-geaendert"));
+    let fertig!: (b: { dateien: Datei[] }) => void;
+    baum.mockImplementationOnce(() => new Promise((r) => (fertig = r)));
+    root = createRoot(ziel);
+    await act(async () => root.render(<PdfSuche brett={null} gleich={false} onWaehle={onWaehle} vaults={vaults} baum={baum} />));
+    expect(ziel.textContent).not.toContain("Elektrostatik.pdf");
+    await act(async () => fertig({ dateien: stand }));
+    expect(ziel.textContent).toContain("Noch eine.md");
+  });
+
+  it("does not auto-select a single PDF when refreshing an open picker on DATEIEN_GEAENDERT (#3030)", async () => {
+    const vaults = async (): Promise<DateiVault[]> => [{ id: "V1", name: "V", pfad: "/v" }];
+    let stand: Datei[] = [eintrag("V1", "T3/Eins.pdf", T3).datei, eintrag("V1", "T3/Zwei.pdf", T3).datei];
+    const baum = vi.fn(async () => ({ dateien: stand }));
+    const onWaehle = vi.fn();
+    root = createRoot(ziel);
+    await act(async () => root.render(<PdfSuche brett={null} gleich onWaehle={onWaehle} vaults={vaults} baum={baum} />));
+    expect(onWaehle).not.toHaveBeenCalled();
+
+    stand = [eintrag("V1", "T3/Eins.pdf", T3).datei, eintrag("V1", "T3/Whiteboards/Kruze Meinung.md", null).datei];
+    await act(async () => {
+      window.dispatchEvent(new Event("lern:dateien-geaendert"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onWaehle).not.toHaveBeenCalled();
+    expect(ziel.textContent).toContain("Kruze Meinung.md");
+  });
+
   it("clears DateiBaum search on Escape and stops propagation only while non-empty", async () => {
     const elternEsc = vi.fn();
     root = createRoot(ziel);

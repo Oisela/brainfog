@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { whiteboardsListe } from "../brett/api";
-import { explorerApi, type Baum } from "../explorer/api";
+import { DATEIEN_GEAENDERT, explorerApi, type Baum } from "../explorer/api";
 import { registriereAuswahlAktionen } from "../feedback/auswahl-aktionen";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { Markdown } from "../markdown/Markdown";
@@ -18,7 +18,12 @@ export interface PdfSucheApi {
 }
 
 /** The list last read, per board: shown at once on the next opening while it is read again (3051). */
-const zuletzt = new WeakMap<object, { brett: string | null; cortex?: string; alle: SuchDatei[] }>();
+let zuletzt = new WeakMap<object, { brett: string | null; cortex?: string; alle: SuchDatei[] }>();
+if (typeof window !== "undefined") {
+  window.addEventListener(DATEIEN_GEAENDERT, () => {
+    zuletzt = new WeakMap();
+  });
+}
 
 /** The picker of the sidebar: reads the file lists once per open and hands them to [`DateiBaum`]. */
 export function PdfSuche({
@@ -48,24 +53,36 @@ export function PdfSuche({
 
   useEffect(() => {
     let aus = false;
-    (async () => {
-      const c = brett ? (await apiRef.current.whiteboards()).find((w) => w.id === brett)?.cortex || undefined : undefined;
-      const vs = (await apiRef.current.vaults()).filter((v) => v.pfad);
-      const baeume = await Promise.all(vs.map(async (v) => ({ vault: v.id, dateien: (await apiRef.current.baum(v.id)).dateien })));
-      const geladen = baeume.flatMap((b) => b.dateien.map((datei) => ({ vault: b.vault, datei })));
-      if (aus) return;
-      // Point 10: from the tab with a single PDF there is nothing to choose, it opens at once.
-      const pdfs = waehleDateien(geladen, "", c).filter((e) => /\.pdf$/i.test(e.datei.pfad));
-      if (gleich && pdfs.length === 1) {
-        apiRef.current.onWaehle(pdfs[0]);
-        return;
-      }
-      zuletzt.set(apiRef.current.baum, { brett, cortex: c, alle: geladen });
-      setCortex(c);
-      setAlle(geladen);
-    })().catch((e) => aus || gemerkt || setFehler(String(e)));
+    let lauf = 0;
+    const lade = (autoWaehle: boolean) => {
+      const nr = ++lauf;
+      (async () => {
+        const c = brett ? (await apiRef.current.whiteboards()).find((w) => w.id === brett)?.cortex || undefined : undefined;
+        const vs = (await apiRef.current.vaults()).filter((v) => v.pfad);
+        const baeume = await Promise.all(vs.map(async (v) => ({ vault: v.id, dateien: (await apiRef.current.baum(v.id)).dateien })));
+        const geladen = baeume.flatMap((b) => b.dateien.map((datei) => ({ vault: b.vault, datei })));
+        if (aus || nr !== lauf) return;
+        // Point 10: from the tab with a single PDF there is nothing to choose, it opens at once.
+        const pdfs = waehleDateien(geladen, "", c).filter((e) => /\.pdf$/i.test(e.datei.pfad));
+        if (autoWaehle && pdfs.length === 1) {
+          apiRef.current.onWaehle(pdfs[0]);
+          return;
+        }
+        zuletzt.set(apiRef.current.baum, { brett, cortex: c, alle: geladen });
+        setCortex(c);
+        setAlle(geladen);
+        setFehler(null);
+      })().catch((e) => {
+        if (aus || nr !== lauf) return;
+        if (!gemerkt) setFehler(String(e));
+      });
+    };
+    lade(gleich);
+    const beiAenderung = () => lade(false);
+    window.addEventListener(DATEIEN_GEAENDERT, beiAenderung);
     return () => {
       aus = true;
+      window.removeEventListener(DATEIEN_GEAENDERT, beiAenderung);
     };
   }, [brett]);
 

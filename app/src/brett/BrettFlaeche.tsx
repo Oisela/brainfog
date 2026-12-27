@@ -31,9 +31,9 @@ import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { signal } from "./felder";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { ausweichen, platzMachen } from "./ausweichen";
-import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, lesbareDateien, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
+import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, lesbareDateien, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
 import { FlaechenMenue, type Inhalt } from "./FlaechenMenue";
-import { explorerApi } from "../explorer/api";
+import { DATEIEN_GEAENDERT, explorerApi } from "../explorer/api";
 import { oeffneInDateien } from "../explorer/oeffnen";
 import type { Datei } from "../../../typen/Datei";
 import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, faerbe, gegenteil, gegenteilAlle, gezeigteStelle, strich, textNeu, verbindungsPfad, verbindungsText, werkzeug, type StrichTon } from "./werkzeug";
@@ -2139,7 +2139,8 @@ export function BrettFlaeche({
     setWartend((w) => [...w, { art: "notiz", wer: "ich", id: kachel, ziel: "", x: kx, y: ky, b: KARTE[0], h: KARTE[1] }]);
     void brettKarteAnlegen(brettId, kx, ky, kachel, von).then(
       (antwort) => {
-        leereDateienCache();
+        // Also clears the board's own dateienCache via the listener in ./flaeche.
+        window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
         werkzeug.merke(brettId, { zurueck: [{ art: "brett_weg", wer: "ich", id: kachel }] });
         if (standIdRef.current === brettId && antwort?.datei) {
           setWartend((w) => w.map((e) => (e.id === kachel && e.art === "notiz" && !e.ziel ? { ...e, ziel: antwort.datei } : e)));
