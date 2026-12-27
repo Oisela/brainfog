@@ -2409,10 +2409,11 @@ mod tests {
             |_, _| {
                 let a = &aktivitaet;
                 async move {
-                    loop {
+                    for _ in 0..10_000 {
                         tokio::time::sleep(Duration::from_millis(25)).await;
                         a.fetch_add(1, Ordering::Relaxed);
                     }
+                    Ok(leeres_ergebnis(0.))
                 }
             },
         )
