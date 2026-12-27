@@ -145,7 +145,22 @@ interface ExplorerCache {
   vorschlaege: Vorschlag[];
   vorschlaegeJson: string;
 }
-const baumCache = new WeakMap<ExplorerApi, ExplorerCache>();
+let baumCache = new WeakMap<ExplorerApi, ExplorerCache>();
+let eigenesAenderungsEvent = false;
+if (typeof window !== "undefined") {
+  window.addEventListener(DATEIEN_GEAENDERT, () => {
+    if (!eigenesAenderungsEvent) baumCache = new WeakMap();
+  });
+}
+function meldeDateienGeaendert() {
+  // Explorer updates its own tree directly; skip its self-listener and cache clear (#3030).
+  eigenesAenderungsEvent = true;
+  try {
+    window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
+  } finally {
+    eigenesAenderungsEvent = false;
+  }
+}
 /** How far down the tree he was; it comes back there with the cached tree (3051). */
 const baumScroll = new WeakMap<ExplorerApi, number>();
 
@@ -637,7 +652,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     const hatCache = baumCache.has(api);
     void laden(hatCache);
     const uhr = hatCache ? undefined : setTimeout(() => setLangsam(true), 200);
-    const beiAenderung = () => void laden();
+    const beiAenderung = () => {
+      if (!eigenesAenderungsEvent) void laden();
+    };
     window.addEventListener(DATEIEN_GEAENDERT, beiAenderung);
     return () => {
       if (uhr !== undefined) clearTimeout(uhr);
@@ -652,7 +669,15 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         const o = ablageVon(document.elementFromPoint(x, y));
         if (!o || !pfade.length) return;
         void tue(async () => {
-          for (const p of pfade) await api.hineinlegen(o.vault, p, o.pfad);
+          let kopiert = false;
+          try {
+            for (const p of pfade) {
+              await api.hineinlegen(o.vault, p, o.pfad);
+              kopiert = true;
+            }
+          } finally {
+            if (kopiert) meldeDateienGeaendert();
+          }
           if (o.pfad) setAuf((s) => new Set(s).add(schluessel(o)));
         });
       }),
@@ -741,6 +766,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     setLadeFehler(null);
     try {
       const neueId = await api.herunterladen(vault, datei.kennung);
+      meldeDateienGeaendert();
       const neuBaeume = await laden();
       if (!lebt.current) return;
       const ziel = neuBaeume?.[vault]?.dateien.find((d) => d.kennung === neueId);
@@ -826,6 +852,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       if (n.art === "ordner") {
         const pfad = verbinde(n.pfad, zielName);
         await api.ordnerAnlegen(n.vault, pfad);
+        meldeDateienGeaendert();
         aktualisiereBaumLokal(n.vault, (alt) =>
           alt.ordner.includes(pfad) ? alt : { ...alt, ordner: [...alt.ordner, pfad] },
         );
@@ -837,6 +864,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       } else {
         const pfad = verbinde(n.pfad, zielName);
         const kennung = await api.notizAnlegen(n.vault, pfad);
+        meldeDateienGeaendert();
         const stammOrdner = pfad.includes("/") ? pfad.slice(0, pfad.indexOf("/")) : "";
         const cortex = baeumeRef.current[n.vault]?.cortex.includes(stammOrdner) ? stammOrdner : null;
         const neuDatei: Datei = { kennung, pfad, art: "notiz", cortex, herkunft: null, da: true };
@@ -862,6 +890,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     const ordner = verbinde(o.pfad, titel.replace(/[\\/]/g, "-"));
     const p = await latexApi.anlegen(`${wurzel}/${ordner}`, titel, vorlage);
     await latexApi.einlesen(o.vault);
+    meldeDateienGeaendert();
     await aktualisiereVault(o.vault);
     oeffneOrdnerKette(o.vault, ordner);
     const haupt = baeumeRef.current[o.vault]?.dateien.find((d) => d.pfad === verbinde(ordner, p.hauptdatei));
@@ -908,6 +937,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       merkeCache();
       setVorschlaege(rest);
       setAenderung((a) => (a && dabei.has(a.kennung) ? null : a));
+      meldeDateienGeaendert();
     } catch (e) {
       fehlerText = String(e);
     }
@@ -939,6 +969,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     if (!nach || nach === d.pfad) return;
     void tue(async () => {
       await api.verschieben(vault, d.kennung, nach);
+      meldeDateienGeaendert();
       aendereOffene((o) => (gleicheDatei(o, vault, d.kennung) ? { vault, datei: { ...o.datei, pfad: nach } } : o));
     });
   }

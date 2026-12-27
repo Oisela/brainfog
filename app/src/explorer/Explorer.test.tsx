@@ -1520,6 +1520,30 @@ describe("Explorer", () => {
     expect(a.hineinlegen).toHaveBeenCalledTimes(1);
   });
 
+  it("dispatches DATEIEN_GEAENDERT when a multi-file drop copies the first file and fails on the second", async () => {
+    const a = api();
+    await render(a);
+    const unter = vi.fn((): Element | null => knopf("00_Inbox"));
+    document.elementFromPoint = unter;
+    const geaendert = vi.fn();
+    window.addEventListener("lern:dateien-geaendert", geaendert);
+    try {
+      const orig = a.hineinlegen.getMockImplementation()!;
+      a.hineinlegen
+        .mockImplementationOnce(orig)
+        .mockRejectedValueOnce(new Error("Platte voll"));
+      await act(async () => a.fang.abwurf!(["/a/Erste.pdf", "/a/Zweite.pdf"], 10, 20));
+      expect(geaendert).toHaveBeenCalledTimes(1);
+
+      // Failing on the very first file copies nothing, so no change event is fired.
+      a.hineinlegen.mockRejectedValueOnce(new Error("Platte voll"));
+      await act(async () => a.fang.abwurf!(["/a/Keine.pdf"], 10, 20));
+      expect(geaendert).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("lern:dateien-geaendert", geaendert);
+    }
+  });
+
   it("renames a Markdown file from its name above the editor, shown without .md", async () => {
     const a = api({ "id-T3/alt.md": "Text\n" });
     await render(a);
@@ -2208,6 +2232,59 @@ describe("Explorer", () => {
       await Promise.resolve();
     });
     expect(knopf("Unterordner")).toBeDefined();
+  });
+
+  it("dispatches DATEIEN_GEAENDERT on note creation and rename without self-reloading (#3030)", async () => {
+    const a = api();
+    await render(a);
+    const geaendert = vi.fn();
+    window.addEventListener("lern:dateien-geaendert", geaendert);
+    try {
+      const vorNotizVaults = a.vaults.mock.calls.length;
+      await klick(knopf("Neu in 00_Inbox"));
+      await klick(knopf("Notiz"));
+      await tippeName("Kurze Meinung");
+      expect(a.notizAnlegen).toHaveBeenCalledWith("a", "00_Inbox/Kurze Meinung.md");
+      expect(geaendert).toHaveBeenCalledTimes(1);
+      // Explorer itself skips its own event and only refreshes the affected vault.
+      expect(a.vaults.mock.calls.length).toBe(vorNotizVaults);
+
+      const menue = await rechtsklick("Kurze Meinung.md");
+      await klick([...menue.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((b) => b.textContent?.includes("Umbenennen"))!);
+      await tippeName("Kruze Meinung.md");
+      expect(a.verschieben).toHaveBeenCalledWith("a", "id-00_Inbox/Kurze Meinung.md", "00_Inbox/Kruze Meinung.md");
+      expect(geaendert).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener("lern:dateien-geaendert", geaendert);
+    }
+  });
+
+  it("clears cached tree on external DATEIEN_GEAENDERT while unmounted so new .md files load fresh (#3030)", async () => {
+    const a = api();
+    await render(a);
+    act(() => root.unmount());
+
+    // Simulate a new .md note created from the whiteboard while Explorer is closed.
+    window.dispatchEvent(new Event("lern:dateien-geaendert"));
+    let loeseBaum!: (b: Baum) => void;
+    a.baum.mockImplementationOnce(() => new Promise((r) => (loeseBaum = r)));
+    root = createRoot(wurzel);
+    await act(async () => root.render(<Explorer api={a} />));
+    // Must not render the stale cached tree before the fresh one resolves.
+    expect(wurzel.textContent).not.toContain("T3");
+    await act(async () => {
+      loeseBaum({
+        dateien: [datei("T3/alt.md"), datei("T3/Whiteboards/Kruze Meinung.md")],
+        ordner: ["T3", "T3/Whiteboards"],
+        cortex: ["T3"],
+        verschieben: ["T3"],
+      });
+      await Promise.resolve();
+    });
+    expect(knopf("T3")).toBeDefined();
+    await klick(knopf("T3"));
+    await klick(knopf("Whiteboards"));
+    expect(knopf("Kruze Meinung.md")).toBeDefined();
   });
 
   it("offers 'In anderem Programm öffnen' in a file's right-click menu (not on folders) and reports opener errors (#2417)", async () => {
