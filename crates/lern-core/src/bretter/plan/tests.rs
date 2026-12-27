@@ -6599,7 +6599,7 @@ fn plan_kachel_pixel_handles_matrix_and_chapter_lessons() {
         rollen: vec!["einstieg".into(), "bild".into(), "selbst".into()],
         ..Lehrskizze::default()
     };
-    let px = plan_kachel_pixel(Some(&lektion), 3);
+    let px = plan_kachel_pixel(Some(&lektion), &[0, 0, 0]);
     assert_eq!(px.len(), 3);
     assert_eq!(px[0], Some((1160, 440)));
     assert_eq!(px[1], Some((1160, 920)));
@@ -6610,7 +6610,11 @@ fn plan_kachel_pixel_handles_matrix_and_chapter_lessons() {
         ..Lehrskizze::default()
     };
     assert_eq!(
-        plan_kachel_pixel(Some(&kapitel), 2),
+        plan_kachel_pixel(Some(&kapitel), &[0, 0]),
         vec![Some((1160, 440)), Some((1160, 920))]
+    );
+    assert_eq!(
+        plan_kachel_pixel(Some(&kapitel), &[2, 2]),
+        vec![Some((1160, 440)), Some((560, 920))]
     );
 }

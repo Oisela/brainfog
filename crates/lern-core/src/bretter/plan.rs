@@ -1166,7 +1166,9 @@ pub fn vorbereiten(
          `aufdecken`, `kopie`, `dreid`). Übergib bei `erklaer_bauen` immer `breite` und `hoehe` \
          in px passend zur geplanten Zelle: 1×1 = 560×440, 2×1 = 1160×440 (`einstieg`), \
          1×2 = 560×920 (`selbst`), 2×2 = 1160×920 (`bild`, `kern`, `beispiel`, `probe`), \
-         2×3 = 1160×1400 (bei `kapitel`-Lektionen 960×540).\n\
+         2×3 = 1160×1400 (bei `kapitel`-Lektionen ebenfalls die Matrix-Zellgrößen: \
+         1. Kachel 1160×440, 2. Kachel 1160×920, 3. Kachel 560×920, 4. Kachel 560×440, \
+         ab 3 Kacheln die letzte 1160×920; bei Rücklauf gilt die genannte Zellgröße).\n\
          Verlangt sein Wunsch mehrere Kapitel, ist jedes Kapitel ein Schritt mit der Rolle \
          `kapitel`, und die Abschnitte dieses Kapitels stehen als Teile darunter, drei bis \
          fünf je Kapitel, jeder eine Kachel; die Probe der Skizze stellt der letzte Abschnitt des letzten Kapitels. Die Kapitel stehen dann als Spalten nebeneinander \
@@ -3706,7 +3708,9 @@ fn auftrag(
                  `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}, `buchstabe`: \"{}\". \
                  Passende Kachelarten nutzen (`anwendung`, `abfrage` inkl. `feynman` 2×2, \
                  `rechenrahmen`, `aufdecken`, `kopie`, `dreid`).",
-                m.raster.as_deref().unwrap_or(weg::MATRIX_RASTER),
+                m.raster
+                    .as_deref()
+                    .unwrap_or(super::matrix::STANDARD_RASTER),
                 m.col.unwrap_or(0),
                 m.row.unwrap_or(0),
                 m.span_b.unwrap_or(1),

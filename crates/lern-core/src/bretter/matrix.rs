@@ -21,8 +21,24 @@ pub const RAND: f64 = 3.0;
 pub const GROESSEN: [(u32, u32); 5] = [(1, 1), (2, 1), (1, 2), (2, 2), (2, 3)];
 /// Highest `col` and `row`.
 pub const MAX_ZELLE: u32 = 50;
+/// Standard raster name for auto-assigned 2D Matrix-Raster blocks and lessons.
+pub const STANDARD_RASTER: &str = "Lektion";
+/// Default column count when packing tiles into a Matrix-Raster.
+pub const STANDARD_SPALTEN: u32 = 4;
 const MAX_RASTER: usize = 60;
 const MAX_RECHENRAHMEN: usize = 40;
+
+/// First free `(col, row)` in [`STANDARD_SPALTEN`] columns where a cell of width `sb` satisfies `frei`.
+pub fn freie_zelle(sb: u32, mut frei: impl FnMut(u32, u32) -> bool) -> Option<(u32, u32)> {
+    for row in 0..=MAX_ZELLE {
+        for col in 0..=STANDARD_SPALTEN.saturating_sub(sb) {
+            if frei(col, row) {
+                return Some((col, row));
+            }
+        }
+    }
+    None
+}
 
 /// The raster fields a tile may carry besides those of its `art`.
 pub const FELDER: &[&str] = &[

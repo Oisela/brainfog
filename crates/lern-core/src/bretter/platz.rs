@@ -347,25 +347,6 @@ fn im_feld(v: &Value, feld: &str) -> Result<[f64; 2], String> {
         .map_err(|_| format!("`{feld}` ist `[x, y]` im Feld der Kachel, je 0 bis 100."))
 }
 
-/// Sets the place of each new element of one call, in order, and takes the tutor's words for it
-/// (`neben`, `unter`, `an`, `zeile`, `punkt`) off again, so the log keeps the format it has.
-///
-/// - `an`: on a drawing ([`WIRTE`]): at `punkt` of its field (0–100), without one right beside it
-///   at half height (a label sits at its part, rule 4). `pfeil` and `strich` always need it; their
-///   points are in that field.
-/// - `neben`: right of that element, with `zeile` at the height of that line (a side calculation).
-/// - `unter`: below that element.
-/// - nothing, for a `zeile`: below the last `zeile` of its `rechnung`, so the steps of one
-///   calculation stand one under the other (rule 5).
-/// - nothing: the first below everything that lies, the next ones right of the one before, a new
-///   row once [`BREITE`] is full.
-///
-/// A place that is taken moves on (right or down) until it is free: tiles never overlap (rule 1).
-/// `x` and `y` of the tutor do not count.
-/// Standard raster name and column count for auto-assigned 2D Matrix-Raster blocks.
-const MATRIX_RASTER: &str = "Lektion";
-const MATRIX_SPALTEN: u32 = 4;
-
 fn soll_auto_matrix(liegt: &[Liegt]) -> bool {
     let hat_matrix = liegt.iter().any(|l| l.zelle.is_some());
     let hat_alt = liegt
@@ -386,30 +367,21 @@ fn auto_span(el: &Map<String, Value>, idx: usize) -> (u32, u32) {
     }
 }
 
-fn freie_matrix_zelle(
-    belegt: &[matrix::Zelle],
-    raster: &str,
-    sb: u32,
-    sh: u32,
-) -> Option<(u32, u32)> {
-    for row in 0..=matrix::MAX_ZELLE {
-        for col in 0..=MATRIX_SPALTEN.saturating_sub(sb) {
-            let kand = matrix::Zelle {
-                raster: raster.into(),
-                col,
-                row,
-                b: sb,
-                h: sh,
-                rahmen: None,
-            };
-            if !belegt.iter().any(|b| matrix::ueberlappen(b, &kand)) {
-                return Some((col, row));
-            }
-        }
-    }
-    None
-}
-
+/// Sets the place of each new element of one call, in order, and takes the tutor's words for it
+/// (`neben`, `unter`, `an`, `zeile`, `punkt`) off again, so the log keeps the format it has.
+///
+/// - `an`: on a drawing ([`WIRTE`]): at `punkt` of its field (0–100), without one right beside it
+///   at half height (a label sits at its part, rule 4). `pfeil` and `strich` always need it; their
+///   points are in that field.
+/// - `neben`: right of that element, with `zeile` at the height of that line (a side calculation).
+/// - `unter`: below that element.
+/// - nothing, for a `zeile`: below the last `zeile` of its `rechnung`, so the steps of one
+///   calculation stand one under the other (rule 5).
+/// - nothing: the first below everything that lies, the next ones right of the one before, a new
+///   row once [`BREITE`] is full.
+///
+/// A place that is taken moves on (right or down) until it is free: tiles never overlap (rule 1).
+/// `x` and `y` of the tutor do not count.
 pub fn lege(liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<(), String> {
     lege_ab(liegt, neu, None, None)
 }
@@ -458,17 +430,18 @@ fn lege_ab(
     let neu = skizze_dann_dreid(neu);
     let auto_active = anker.is_none() && auto_buchstaben.is_some() && soll_auto_matrix(&liegt);
     let mut belegt_buchstaben = auto_buchstaben.unwrap_or_default();
-    let default_raster = if liegt
-        .iter()
-        .any(|l| l.zelle.as_ref().is_some_and(|z| z.raster == MATRIX_RASTER))
-    {
-        MATRIX_RASTER.to_string()
+    let default_raster = if liegt.iter().any(|l| {
+        l.zelle
+            .as_ref()
+            .is_some_and(|z| z.raster == matrix::STANDARD_RASTER)
+    }) {
+        matrix::STANDARD_RASTER.to_string()
     } else {
         liegt
             .iter()
             .find_map(|l| l.zelle.as_ref().map(|z| z.raster.clone()))
             .filter(|r| !r.is_empty())
-            .unwrap_or_else(|| MATRIX_RASTER.to_string())
+            .unwrap_or_else(|| matrix::STANDARD_RASTER.to_string())
     };
     let mut belegt_zellen: Vec<matrix::Zelle> = Vec::new();
     let mut auto_idx = 0usize;
@@ -532,6 +505,18 @@ fn lege_ab(
     // The frame of the last sketch this call laid, for a 3D model beside it.
     let mut skizze: Option<Kiste> = None;
     let (mut reihe, mut unten) = (start[1], start[1] - ABSTAND);
+    let matrix_ursprung = |liegt: &[Liegt], raster: &str, unten: f64| {
+        liegt
+            .iter()
+            .find_map(|l| {
+                let lz = l.zelle.as_ref().filter(|lz| lz.raster == raster)?;
+                Some(matrix::ursprung(lz, l.kiste))
+            })
+            .unwrap_or(match anker {
+                Some([x, y, _]) => [x, y],
+                None => [start[0], unten + ABSTAND],
+            })
+    };
     for (i, el) in neu {
         let feld = format!("elemente[{i}]");
         let [neben, unter, an, zeile, punkt] = ["neben", "unter", "an", "zeile", "punkt"]
@@ -548,10 +533,12 @@ fn lege_ab(
         }
         // #3083: on new or matrix boards, a `brett_block` element without coordinates gets a free
         // 2D Matrix-Raster cell instead of falling back to the legacy vertical stack.
+        // Calculation lines (`zeile`) stay stacked under their `rechnung` (rule 5).
         if auto_active
             && neben.is_none()
             && unter.is_none()
             && an.is_none()
+            && art(el) != "zeile"
             && matrix::traegt(art(el))
             && zelle(el).is_none()
         {
@@ -565,7 +552,21 @@ fn lege_ab(
                 .filter(|r| !r.trim().is_empty())
                 .map_or_else(|| default_raster.clone(), str::to_string);
             let (sb, sh) = auto_span(el, auto_idx);
-            if let Some((col, row)) = freie_matrix_zelle(&belegt_zellen, &raster, sb, sh) {
+            let ursprung = matrix_ursprung(&liegt, &raster, unten);
+            let frei = matrix::freie_zelle(sb, |col, row| {
+                let kand = matrix::Zelle {
+                    raster: raster.clone(),
+                    col,
+                    row,
+                    b: sb,
+                    h: sh,
+                    rahmen: None,
+                };
+                let k = matrix::kiste(ursprung, &kand);
+                !belegt_zellen.iter().any(|b| matrix::ueberlappen(b, &kand))
+                    && !liegt.iter().any(|l| auf(&k, &l.platz()))
+            });
+            if let Some((col, row)) = frei {
                 el.insert("raster".into(), json!(raster));
                 el.insert("col".into(), json!(col));
                 el.insert("row".into(), json!(row));
@@ -602,16 +603,7 @@ fn lege_ab(
                     "`{feld}`: Die Matrix-Zelle (`col`, `row`) legt den Platz fest, ohne `neben`, `unter` oder `an`."
                 ));
             }
-            let ursprung = liegt
-                .iter()
-                .find_map(|l| {
-                    let lz = l.zelle.as_ref().filter(|lz| lz.raster == z.raster)?;
-                    Some(matrix::ursprung(lz, l.kiste))
-                })
-                .unwrap_or(match anker {
-                    Some([x, y, _]) => [x, y],
-                    None => [start[0], unten + ABSTAND],
-                });
+            let ursprung = matrix_ursprung(&liegt, &z.raster, unten);
             if let Some(l) = liegt.iter().find(|l| {
                 l.art != "weg"
                     && l.zelle
@@ -1763,6 +1755,51 @@ mod tests {
             json!({"id": "l", "art": "text", "text": "Wort ".repeat(17)}),
         )];
         assert!(lege_block(vec![], lang.iter_mut().collect(), None).is_err());
+    }
+
+    #[test]
+    fn lege_block_avoids_user_notes_non_cell_tiles_and_keeps_zeile_stacked() {
+        // User's own note (`ich: true`) must not be covered by an auto-assigned matrix cell.
+        let note = Liegt {
+            ich: true,
+            ..alt("n1", [2.0, 2.0, 60.0, 40.0])
+        };
+        let mut auf_notiz = [el(
+            json!({"id": "f1", "art": "formel", "formel": "$E=mc^2$"}),
+        )];
+        lege_block(vec![note.clone()], auf_notiz.iter_mut().collect(), None).unwrap();
+        assert!(!auf(&rahmen(&auf_notiz[0]), &note.platz()));
+
+        // A tile placed with `neben` has no cell; a following auto-matrix tile must not cover it.
+        let mut mit_neben = [
+            el(json!({"id": "a", "art": "graph"})),
+            el(json!({"id": "b", "art": "graph", "neben": "a"})),
+            el(json!({"id": "c", "art": "graph"})),
+        ];
+        lege_block(vec![], mit_neben.iter_mut().collect(), None).unwrap();
+        let kb: Vec<Kiste> = mit_neben.iter().map(rahmen).collect();
+        for i in 0..kb.len() {
+            for j in (i + 1)..kb.len() {
+                assert!(!auf(&kb[i], &kb[j]), "overlap {i}/{j}: {kb:?}");
+            }
+        }
+
+        // Three `zeile` steps of one calculation stay stacked vertically (rule 5), no cell letters.
+        let mut rechnung = [
+            el(json!({"id": "z1", "art": "zeile", "rechnung": "r1", "text": "a = 1"})),
+            el(json!({"id": "z2", "art": "zeile", "rechnung": "r1", "text": "b = 2"})),
+            el(json!({"id": "z3", "art": "zeile", "rechnung": "r1", "text": "c = 3"})),
+        ];
+        lege_block(vec![], rechnung.iter_mut().collect(), None).unwrap();
+        let kz: Vec<Kiste> = rechnung.iter().map(rahmen).collect();
+        for e in &rechnung {
+            assert!(e.get("col").is_none(), "zeile got cell: {e:?}");
+            assert!(e.get("buchstabe").is_none(), "zeile got letter: {e:?}");
+        }
+        assert_eq!(kz[0][0], kz[1][0]);
+        assert_eq!(kz[1][0], kz[2][0]);
+        assert_eq!(kz[1][1], kz[0][1] + kz[0][3] + ZEILE_ABSTAND);
+        assert_eq!(kz[2][1], kz[1][1] + kz[1][3] + ZEILE_ABSTAND);
     }
 
     fn zelle_aus(e: &Map<String, Value>) -> Option<matrix::Zelle> {
