@@ -294,12 +294,19 @@
   right: var(--s3);
   bottom: var(--s3);
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--s2);
   pointer-events: none;
 }
 .brett-unten > * {
   pointer-events: auto;
+}
+.brett-unten > .brett-stift-leiste {
+  margin-left: auto;
+}
+.brett-unten > .brett-stift-leiste + .brett-steuerung {
+  margin-left: 0;
 }
 .brett-steuerung {
   flex-shrink: 0;
@@ -624,8 +631,8 @@ textarea.brett-eigen {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: var(--s1);
-  padding: var(--s1);
+  gap: var(--s-fein);
+  padding: var(--s-fein) var(--s1);
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-md);
@@ -635,9 +642,10 @@ textarea.brett-eigen {
   align-items: center;
   gap: var(--s1);
   min-height: var(--knopf-h-klein);
-  padding: 0 var(--s2);
+  padding: 0 var(--s1);
   font-size: var(--t-s);
   border-radius: var(--r-sm);
+  white-space: nowrap;
 }
 .brett-stift-leiste button.brett-nur-stift[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));

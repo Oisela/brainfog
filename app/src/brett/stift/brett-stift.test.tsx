@@ -10,7 +10,7 @@ import { leereBrett } from "../leeren";
 import { StrichKachel } from "../kacheln/Strich";
 import { LoesungsblattKachel, type Loesungsblatt } from "../kacheln/Loesungsblatt";
 import { gegenteil, gegenteilAlle, strich, werkzeug } from "../werkzeug";
-import { NUR_STIFT_KEY, leereHandballenFuerTest } from "./eingabe";
+import { NUR_STIFT_KEY, handballenStand, leereHandballenFuerTest } from "./eingabe";
 
 const invokeMock = vi.hoisted(() => vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => null));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -797,6 +797,58 @@ describe("Windows Stylus Engine integration on BrettFlaeche, StrichKachel and Lo
     expect(nurStiftBtn()).toBeNull();
     expect(localStorage.getItem(NUR_STIFT_KEY)).toBe("aus");
     expect(werkzeug.wahl()).toBe("schieben");
+  });
+
+  it("hides the stylus bar on board switch or view return even after pen detection, without breaking pen/mouse distinction (Karte 3073)", async () => {
+    await renderBoard();
+    const nurStiftBtn = () => host.querySelector<HTMLButtonElement>('[data-testid="brett-nur-stift"]');
+    expect(nurStiftBtn()).toBeNull();
+
+    // Draw with pen in default "schieben" mode: detects pen globally and shows stylus bar on this board.
+    await act(async () => {
+      raum().dispatchEvent(makePointer("pointerdown", { pointerType: "pen", clientX: 60, clientY: 60, pressure: 0.6 }));
+      raum().dispatchEvent(makePointer("pointermove", { pointerType: "pen", clientX: 120, clientY: 60, pressure: 0.6 }));
+      raum().dispatchEvent(makePointer("pointerup", { pointerType: "pen", clientX: 120, clientY: 60, pressure: 0 }));
+    });
+    expect(nurStiftBtn()).not.toBeNull();
+
+    // Switch to another board: bar must disappear, while session pen detection stays active for zeigerWerkzeug.
+    const zweitesBrett: BrettStand = { ...STAND, id: "STIFT_B2", titel: "Zweites Brett" };
+    await renderBoard(zweitesBrett);
+    expect(nurStiftBtn()).toBeNull();
+    expect(werkzeug.wahl()).toBe("schieben");
+    expect(handballenStand().stiftErkannt).toBe(true);
+
+    // Returning to the same board after leaving the view (unmount -> remount) also starts without the bar.
+    await act(async () => werkzeug.setze("stift"));
+    await act(async () => nurStiftBtn()!.click());
+    expect(nurStiftBtn()!.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await renderBoard(zweitesBrett);
+    expect(nurStiftBtn()).toBeNull();
+    expect(localStorage.getItem(NUR_STIFT_KEY)).toBe("aus");
+  });
+
+  it("portals the stylus bar into .wb-kopf-rechts inside .tutor-whiteboard so bottom-left stays free (Karte 3073)", async () => {
+    const kachel = (
+      <div className="tutor-whiteboard">
+        <div className="wb-kopf">
+          <div className="wb-kopf-rechts">
+            <div className="wb-kopf-teil wb-kopf-ansicht" />
+          </div>
+        </div>
+        <BrettFlaeche stand={STAND} aendern={aendern} />
+      </div>
+    );
+    await act(async () => root.render(kachel));
+    await act(async () => werkzeug.setze("stift"));
+
+    const imKopf = host.querySelector(".wb-kopf-rechts .brett-stift-leiste");
+    const unten = host.querySelector(".brett-unten .brett-stift-leiste");
+    expect(imKopf).not.toBeNull();
+    expect(imKopf!.querySelector('[data-testid="brett-nur-stift"]')).not.toBeNull();
+    expect(unten).toBeNull();
   });
 
   it("distinguishes pen (draw) and mouse (select/move) automatically without manual tool switching", async () => {
