@@ -48,12 +48,14 @@ export function PdfSuche({
   const [alle, setAlle] = useState<SuchDatei[] | null>(gemerkt?.alle ?? null);
   const [cortex, setCortex] = useState(gemerkt?.cortex);
   const [fehler, setFehler] = useState<string | null>(null);
+  const hatListeRef = useRef(gemerkt !== undefined);
   const apiRef = useRef({ vaults, baum, whiteboards, onWaehle });
   apiRef.current = { vaults, baum, whiteboards, onWaehle };
 
   useEffect(() => {
     let aus = false;
     let lauf = 0;
+    let erstesFertig = false;
     const lade = (autoWaehle: boolean) => {
       const nr = ++lauf;
       (async () => {
@@ -62,6 +64,7 @@ export function PdfSuche({
         const baeume = await Promise.all(vs.map(async (v) => ({ vault: v.id, dateien: (await apiRef.current.baum(v.id)).dateien })));
         const geladen = baeume.flatMap((b) => b.dateien.map((datei) => ({ vault: b.vault, datei })));
         if (aus || nr !== lauf) return;
+        erstesFertig = true;
         // Point 10: from the tab with a single PDF there is nothing to choose, it opens at once.
         const pdfs = waehleDateien(geladen, "", c).filter((e) => /\.pdf$/i.test(e.datei.pfad));
         if (autoWaehle && pdfs.length === 1) {
@@ -69,16 +72,17 @@ export function PdfSuche({
           return;
         }
         zuletzt.set(apiRef.current.baum, { brett, cortex: c, alle: geladen });
+        hatListeRef.current = true;
         setCortex(c);
         setAlle(geladen);
         setFehler(null);
       })().catch((e) => {
         if (aus || nr !== lauf) return;
-        if (!gemerkt) setFehler(String(e));
+        if (!hatListeRef.current) setFehler(String(e));
       });
     };
     lade(gleich);
-    const beiAenderung = () => lade(false);
+    const beiAenderung = () => lade(gleich && !erstesFertig);
     window.addEventListener(DATEIEN_GEAENDERT, beiAenderung);
     return () => {
       aus = true;

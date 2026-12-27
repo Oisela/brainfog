@@ -1520,6 +1520,30 @@ describe("Explorer", () => {
     expect(a.hineinlegen).toHaveBeenCalledTimes(1);
   });
 
+  it("dispatches DATEIEN_GEAENDERT when a multi-file drop copies the first file and fails on the second", async () => {
+    const a = api();
+    await render(a);
+    const unter = vi.fn((): Element | null => knopf("00_Inbox"));
+    document.elementFromPoint = unter;
+    const geaendert = vi.fn();
+    window.addEventListener("lern:dateien-geaendert", geaendert);
+    try {
+      const orig = a.hineinlegen.getMockImplementation()!;
+      a.hineinlegen
+        .mockImplementationOnce(orig)
+        .mockRejectedValueOnce(new Error("Platte voll"));
+      await act(async () => a.fang.abwurf!(["/a/Erste.pdf", "/a/Zweite.pdf"], 10, 20));
+      expect(geaendert).toHaveBeenCalledTimes(1);
+
+      // Failing on the very first file copies nothing, so no change event is fired.
+      a.hineinlegen.mockRejectedValueOnce(new Error("Platte voll"));
+      await act(async () => a.fang.abwurf!(["/a/Keine.pdf"], 10, 20));
+      expect(geaendert).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("lern:dateien-geaendert", geaendert);
+    }
+  });
+
   it("renames a Markdown file from its name above the editor, shown without .md", async () => {
     const a = api({ "id-T3/alt.md": "Text\n" });
     await render(a);

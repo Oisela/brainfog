@@ -669,8 +669,15 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         const o = ablageVon(document.elementFromPoint(x, y));
         if (!o || !pfade.length) return;
         void tue(async () => {
-          for (const p of pfade) await api.hineinlegen(o.vault, p, o.pfad);
-          meldeDateienGeaendert();
+          let kopiert = false;
+          try {
+            for (const p of pfade) {
+              await api.hineinlegen(o.vault, p, o.pfad);
+              kopiert = true;
+            }
+          } finally {
+            if (kopiert) meldeDateienGeaendert();
+          }
           if (o.pfad) setAuf((s) => new Set(s).add(schluessel(o)));
         });
       }),

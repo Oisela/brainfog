@@ -401,6 +401,47 @@ describe("PdfSuche und PdfNotiz (0.7, I3)", () => {
     expect(ziel.textContent).toContain("Kruze Meinung.md");
   });
 
+  it("still auto-selects a single PDF when DATEIEN_GEAENDERT arrives during the first load", async () => {
+    const vaults = async (): Promise<DateiVault[]> => [{ id: "V1", name: "V", pfad: "/v" }];
+    const loeser: ((b: { dateien: Datei[] }) => void)[] = [];
+    const baum = vi.fn(() => new Promise<{ dateien: Datei[] }>((r) => loeser.push(r)));
+    const onWaehle = vi.fn();
+    root = createRoot(ziel);
+    await act(async () => root.render(<PdfSuche brett={null} gleich onWaehle={onWaehle} vaults={vaults} baum={baum} />));
+    await act(() => vi.waitFor(() => expect(loeser).toHaveLength(1)));
+
+    // Start-sync finishes before the first read resolves and fires DATEIEN_GEAENDERT.
+    await act(async () => {
+      window.dispatchEvent(new Event("lern:dateien-geaendert"));
+    });
+    await act(() => vi.waitFor(() => expect(loeser).toHaveLength(2)));
+    const einzeln = [eintrag("V1", "T3/Eins.pdf", T3).datei];
+    await act(async () => {
+      loeser[0]({ dateien: einzeln });
+      loeser[1]({ dateien: einzeln });
+      await Promise.resolve();
+    });
+    expect(onWaehle).toHaveBeenCalledTimes(1);
+    expect(onWaehle).toHaveBeenCalledWith(eintrag("V1", "T3/Eins.pdf", T3));
+  });
+
+  it("keeps the visible list when a background refresh on DATEIEN_GEAENDERT fails without cache", async () => {
+    const vaults = async (): Promise<DateiVault[]> => [{ id: "V1", name: "V", pfad: "/v" }];
+    const baum = vi.fn(async () => ({ dateien: [eintrag("V1", "T3/Ungecached.pdf", T3).datei] }));
+    root = createRoot(ziel);
+    await act(async () => root.render(<PdfSuche brett={null} gleich={false} onWaehle={() => {}} vaults={vaults} baum={baum} />));
+    await act(() => vi.waitFor(() => expect(ziel.textContent).toContain("Ungecached.pdf")));
+
+    baum.mockRejectedValueOnce(new Error("Lesefehler"));
+    await act(async () => {
+      window.dispatchEvent(new Event("lern:dateien-geaendert"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(ziel.textContent).toContain("Ungecached.pdf");
+    expect(ziel.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("clears DateiBaum search on Escape and stops propagation only while non-empty", async () => {
     const elternEsc = vi.fn();
     root = createRoot(ziel);
