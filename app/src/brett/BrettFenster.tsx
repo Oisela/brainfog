@@ -59,7 +59,12 @@ export function BrettFenster({ id, api = tauriBrettApi }: { id: string; api?: Br
       weg?.();
     };
   }, [api]);
-  useEffect(() => () => chat.setze({ frage: null }), [id]);
+  useEffect(
+    () => () => {
+      if (chat.zustand().frage?.brett === id) chat.setze({ frage: null });
+    },
+    [id],
+  );
 
   // The log is read only when `sitzungen/` changed, not with each state (audit finding 5):
   // BrettAbspielen holds a block's tiles back until its line comes, and its line before its tiles.

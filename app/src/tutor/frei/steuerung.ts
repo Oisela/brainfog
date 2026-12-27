@@ -1,6 +1,7 @@
 import { neueId, protokolliere } from "../../brett/api";
 import { lesezeit } from "../../brett/block";
 import { chat } from "../../brett/chat";
+import { tutorBrett } from "../../brett/seite";
 import { WEITER_BLOCK } from "../../brett/stand";
 import { tempo } from "../../brett/tempo";
 import { halten } from "../../brett/halten";
@@ -377,7 +378,10 @@ export class FreiSteuerung {
       meldung: null,
       letzteAntwortBrett: undefined,
     });
-    chat.setze({ satz: null, frage: null, spielt: null, angehalten: false, halt: false });
+    // An open wb_frage belongs to the active board log, not the old chat buffer (#3079).
+    const offenesBrett = tutorBrett.zustand()?.brett;
+    const frageBehalten = !!offenesBrett && chat.zustand().frage?.brett === offenesBrett;
+    chat.setze({ satz: null, ...(frageBehalten ? {} : { frage: null }), spielt: null, angehalten: false, halt: false });
     await this.lade();
   }
 

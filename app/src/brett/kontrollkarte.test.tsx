@@ -1,12 +1,19 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { BrettStand } from "../../../typen/BrettStand";
+import { ChatFrage } from "../tutor/frei/ChatFrage";
+import { freiSteuerung } from "../tutor/frei/steuerung";
+import { chat } from "./chat";
 import { FrageKarte } from "./FrageKarte";
 import { BrettKontext } from "./karten";
 import { useKartenPlatz } from "./kontrollkarte";
+import { tutorBrett } from "./seite";
+import { BrettFenster } from "./BrettFenster";
+import type { BrettApi } from "./api";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -38,6 +45,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => wurzel.unmount());
   box.remove();
+  tutorBrett.setze(null);
+  chat.setze({ frage: null, satz: null, angehalten: false, halt: false, spielt: null });
 });
 
 function Platz() {
@@ -72,5 +81,55 @@ describe("Kontrollkarte (KW4, point 6)", () => {
     expect(box.querySelector('[data-testid="platz"]')?.textContent).toBe("weg");
     const li = [...box.querySelectorAll(".brett-kontrolle li")];
     expect(li.map((l) => l.className)).toEqual(["richtig", "falsch"]);
+  });
+
+  it("keeps the question and options rendered in Kontrollkarte when freiSteuerung.frisch() runs after BrettFenster loads wb_verlauf (#3079)", async () => {
+    const stand = { ...STAND, elemente: [KARTE] } as unknown as BrettStand;
+    const brettApi: BrettApi = {
+      liste: async () => [],
+      lesen: async () => stand,
+      anlegen: async () => {
+        throw new Error("unused");
+      },
+      anhaengen: async () => stand,
+      wache: async () => {},
+      bei: async () => () => {},
+      verlauf: async () => [FRAGE],
+      beiVerlauf: async () => () => {},
+    };
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "wb_verlauf") return [FRAGE];
+      if (cmd === "tutor_frei_stand") return { bereit: true, grund: null, budget: null, verlauf: [], laeuft: false };
+      return null;
+    });
+
+    function PortalHost() {
+      const f = useSyncExternalStore(chat.abonniere, () => chat.zustand().frage);
+      const platz = useKartenPlatz(f?.frage);
+      if (!f || !platz) return null;
+      return createPortal(<ChatFrage frage={f} onBeantwortet={() => {}} onFehler={() => {}} />, platz);
+    }
+
+    await act(async () => {
+      tutorBrett.setze({ art: "brett", brett: "B1", titel: "Wellen" });
+      wurzel.render(
+        <>
+          <BrettFenster id="B1" api={brettApi} />
+          <PortalHost />
+        </>,
+      );
+    });
+    await act(() => vi.waitFor(() => expect(chat.zustand().frage?.frage).toBe("F1")));
+
+    // Simulate the racing frisch() call right after BrettFenster populated chat.frage.
+    await act(async () => {
+      await freiSteuerung.frisch();
+    });
+
+    expect(chat.zustand().frage?.frage).toBe("F1");
+    const karte = box.querySelector(".brett-kontrolle");
+    expect(karte?.textContent).toContain("Was läuft?");
+    expect(karte?.textContent).toContain("die Phase");
+    expect(karte?.textContent).toContain("das Paket");
   });
 });

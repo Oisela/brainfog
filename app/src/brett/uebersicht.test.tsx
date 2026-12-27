@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { type BrettApi } from "./api";
+import { chat } from "./chat";
 import { tutorBrett } from "./seite";
 import { letztesFach, ordne, vorschau, WhiteboardKopf, zuletzt } from "./Uebersicht";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -703,6 +704,46 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     await act(async () => waehleNeu("Optik"));
     expect(freiSteuerung.zustand().vorhaben).toEqual([]);
     expect(freiSteuerung.zustand().karten).toEqual([]);
+  });
+
+  it("keeps an open wb_frage for the board opened from Übersicht when freiSteuerung.frisch() runs (#3079)", async () => {
+    frischSpy.mockRestore();
+    const offeneFrage = {
+      brett: "B2",
+      frage: "F2",
+      form: "kontrollfrage",
+      text: "Was ist die Lorentzkraft?",
+      optionen: [{ text: "q(v×B)" }, { text: "qE" }],
+    };
+    const alteFrage = { ...offeneFrage, brett: "B1", frage: "F1" };
+    vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
+      const a = (args ?? {}) as Record<string, string>;
+      if (befehl === "tutor_frei_stand") return { bereit: true, grund: null, budget: null, verlauf: [], laeuft: false };
+      if (befehl === "whiteboards_liste") return liste;
+      if (befehl === "whiteboard_oeffnen") return staende[a.id];
+      throw `unbekannter Befehl ${befehl}`;
+    });
+
+    try {
+      // Simulate BrettFenster resolving B2's open question synchronously as soon as tutorBrett switches to B2.
+      const abmelden = tutorBrett.abonniere(() => {
+        if (tutorBrett.zustand()?.brett === "B2") chat.setze({ frage: offeneFrage });
+      });
+      try {
+        await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß Gesetz" }));
+        chat.setze({ frage: alteFrage });
+        await oeffneUebersicht();
+        await ladeUebersicht("Mechanik", 1);
+        const lorentz = [...dialog()!.querySelectorAll<HTMLButtonElement>(".wb-kachel")].find((k) => k.textContent?.includes("Lorentz"))!;
+        await act(async () => lorentz.click());
+        expect(tutorBrett.zustand()?.brett).toBe("B2");
+        expect(chat.zustand().frage).toEqual(offeneFrage);
+      } finally {
+        abmelden();
+      }
+    } finally {
+      chat.setze({ frage: null });
+    }
   });
 
   it("wraps cortex and title in .wb-kopf-titelgruppe without clipping the '+' menu (#1711, #1723)", async () => {

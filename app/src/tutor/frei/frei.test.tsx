@@ -16,6 +16,7 @@ import { hoereVorlagen } from "../anfrage";
 import { lesezeit } from "../../brett/block";
 import { chat } from "../../brett/chat";
 import { halten } from "../../brett/halten";
+import { tutorBrett } from "../../brett/seite";
 import { invoke } from "@tauri-apps/api/core";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null), Channel: class {} }));
@@ -958,5 +959,43 @@ describe("FreiPanel Wissensbasis & Start-Info", () => {
     expect(s.laeuft()).toBe(false);
     expect(s.zustand().zeile).toBeNull();
     expect(s.zustand().stand?.verlauf).toEqual([{ frage: "Zweite Frage", antwort: "Antwort auf Zweite Frage" }]);
+  });
+
+  it("keeps an open chat.frage for the currently open board during frisch() and clears foreign ones (#3079)", async () => {
+    const s = new FreiSteuerung(api());
+    await s.lade();
+    const frage = {
+      brett: "B-OPEN",
+      frage: "F1",
+      form: "kontrollfrage",
+      text: "Was gilt?",
+      optionen: [{ text: "A" }, { text: "B" }],
+    };
+
+    try {
+      // Active board matches chat.frage.brett -> preserved.
+      tutorBrett.setze({ art: "brett", brett: "B-OPEN", titel: "Wellen" });
+      chat.setze({ satz: "Alter Satz", frage, angehalten: true, halt: true });
+      await s.frisch();
+      expect(chat.zustand().frage).toEqual(frage);
+      expect(chat.zustand().satz).toBeNull();
+      expect(chat.zustand().angehalten).toBe(false);
+      expect(chat.zustand().halt).toBe(false);
+
+      // Different active board -> cleared.
+      tutorBrett.setze({ art: "brett", brett: "B-OTHER", titel: "Optik" });
+      chat.setze({ frage });
+      await s.frisch();
+      expect(chat.zustand().frage).toBeNull();
+
+      // No active board -> cleared.
+      tutorBrett.setze(null);
+      chat.setze({ frage });
+      await s.frisch();
+      expect(chat.zustand().frage).toBeNull();
+    } finally {
+      tutorBrett.setze(null);
+      chat.setze({ frage: null, satz: null, angehalten: false, halt: false });
+    }
   });
 });
