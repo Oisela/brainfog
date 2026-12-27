@@ -828,6 +828,14 @@ describe("Windows Stylus Engine integration on BrettFlaeche, StrichKachel and Lo
     await renderBoard(zweitesBrett);
     expect(nurStiftBtn()).toBeNull();
     expect(localStorage.getItem(NUR_STIFT_KEY)).toBe("aus");
+
+    // A tool explicitly selected before initial mount must not be wiped by mounting.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    werkzeug.setze("stift");
+    await renderBoard(zweitesBrett);
+    expect(werkzeug.wahl()).toBe("stift");
+    expect(nurStiftBtn()).not.toBeNull();
   });
 
   it("portals the stylus bar into .wb-kopf-rechts inside .tutor-whiteboard so bottom-left stays free (Karte 3073)", async () => {

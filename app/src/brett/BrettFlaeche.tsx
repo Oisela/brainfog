@@ -166,9 +166,6 @@ function elementGeometrie(el: BrettLiegend, kiste?: Kiste): KachelGeometrie {
   return { id: el.id, x: el.x * EINHEIT, y: el.y * EINHEIT, breite: b, hoehe: h };
 }
 
-/** Tracks the last editable board across remounts so Nur-Stift & stylus tools reset on board switch (#2763). */
-let letztesEditBrettId: string | null = null;
-
 /**
  * Frames a solution sheet (`loesungsblatt`) to the visible whiteboard width left of the tutor column (#2780),
  * capping zoom at 100 % for an active A4 writing sheet (#2760) while keeping top/bottom sheet alignment (AT1673).
@@ -1129,16 +1126,7 @@ export function BrettFlaeche({
   const kannAendern = Boolean(aendern);
   useLayoutEffect(() => {
     if (!kannAendern || !brettId) return;
-    if (letztesEditBrettId !== brettId) {
-      setzeNurStift(false);
-      const aktuell = werkzeug.wahl();
-      if (aktuell === "stift" || aktuell === "radierer") {
-        werkzeug.setze("schieben");
-      }
-    }
-    letztesEditBrettId = brettId;
     return () => {
-      letztesEditBrettId = null;
       setzeNurStift(false);
       const aktuell = werkzeug.wahl();
       if (aktuell === "stift" || aktuell === "radierer") {
