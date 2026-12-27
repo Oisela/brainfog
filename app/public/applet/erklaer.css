@@ -138,18 +138,35 @@
   z-index: 11;
 }
 
-/* Readable formulas in explanation tiles (#2025): at least 1rem, display math on its own line. */
+/* Readable formulas in explanation tiles (#2025, #3055): at least 1rem, centered display math
+   kept strictly within the tile width without double margins or clipped fractions/roots. */
 .katex {
   font-size: max(1rem, 1.05em);
 }
 .katex-display {
+  box-sizing: border-box;
   display: block;
-  margin: var(--s2) 0;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: var(--s3) auto;
+  padding-block: var(--s1, 4px);
   font-size: max(1.05rem, 1.1em);
+  text-align: center;
   overflow-x: auto;
   overflow-y: hidden;
 }
+.katex-display > .katex {
+  display: block;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  text-align: center;
+}
 .formel-zeile {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
   margin: var(--s2) 0;
   padding: var(--s2) var(--s3);
   border: 1px solid var(--rule);
@@ -158,6 +175,10 @@
   font-size: max(1rem, var(--t-l));
   text-align: center;
   overflow-x: auto;
+  overflow-y: hidden;
+}
+.formel-zeile > .katex-display {
+  margin: 0;
 }
 
 /* Clip drawing SVGs to their box (#2021) so circles/waves never overlap title or formula boxes. */

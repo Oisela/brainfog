@@ -132,4 +132,16 @@ describe("public/applet/kachel.js security & lifecycle", () => {
 
     expect(win.document.getElementById("stand")?.textContent).toBe("aktuell");
   });
+
+  it("centers display formulas and keeps them within the tile width (#3055)", () => {
+    const { win } = erstelleKachelFenster({ mitHaertung: true });
+    win.eval(KACHEL_JS);
+    sende(win, { typ: "kachel-html", html: '<div class="katex-display" id="kd"><span class="katex" id="k">x</span></div>' });
+    const css = win.document.getElementById("kachel-basis")?.textContent ?? "";
+    expect(css).toContain("max-width: 100%");
+    expect(css).toContain("text-align: center");
+    expect(css).toContain("overflow-x: auto");
+    expect(css).toContain("overflow-y: hidden");
+    expect(css).toContain(".katex-display > .katex");
+  });
 });

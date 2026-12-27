@@ -39,6 +39,25 @@ body {
   line-height: var(--lh-m);
   -webkit-font-smoothing: antialiased;
 }
+/* Display formulas stay centered and inside the tile width without clipping fractions (#3055). */
+.katex-display {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: var(--s3) auto;
+  padding-block: var(--s1);
+  text-align: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.katex-display > .katex {
+  display: block;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  text-align: center;
+}
 .tafel-fehler {
   margin: 0 0 var(--s3);
   padding: var(--s2) var(--s3);
