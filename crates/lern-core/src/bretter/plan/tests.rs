@@ -6226,3 +6226,123 @@ fn nochmal_auftrag_skips_occupied_matrix_cell_and_passes_platz_lege() {
     .clone();
     crate::bretter::platz::lege(liegt2, vec![&mut neu_el]).expect("Auftrag muss durch platz::lege");
 }
+
+#[test]
+fn first_matrix_tile_with_freigehalten_matches_weg_platz() {
+    for (fall, fremd) in [("leer", false), ("mit_bestand", true)] {
+        let (_d, _dr, v, _vid) = vault();
+        let w = LektionWunsch {
+            bereiche: Vec::new(),
+            cortex: None,
+            quellen: Vec::new(),
+            was: "Gauß".into(),
+            stil: stil(),
+        };
+        let plan_text = "Ziel: Fluss verstehen\nTitel: Gauß\n\
+            1. [einstieg] Idee\n\
+            2. [bild] Feld\n\
+            3. [kern] Gesetz\n\
+            4. [beispiel] Kugel\n\
+            5. [probe] Check";
+        let b = beginne(&v, &w, &plan_aus(plan_text).unwrap(), um()).unwrap();
+        let brett = b.kopf.id.clone();
+        if fremd {
+            crate::bretter::anhaengen(
+                &v,
+                &brett,
+                json!({
+                    "art": "brett_lege", "wer": "ich",
+                    "element": {"art": "text", "id": Id::new().to_string(), "x": 0, "y": 0, "b": 40, "text": "Alt"}
+                })
+                .as_object()
+                .cloned()
+                .unwrap(),
+                um(),
+            )
+            .unwrap();
+        }
+        let st_plan = stand(&v, &brett).unwrap().unwrap();
+        let w0 = st_plan.schritte[0].weg.as_ref().unwrap();
+        let m0 = w0.matrix.as_ref().unwrap();
+        let st = crate::bretter::lesen(&v, &brett).unwrap();
+        let mut liegt = crate::bretter::platz::liegt(&st, &Default::default());
+        liegt.extend(freigehalten(&v, &brett).unwrap());
+        let mut el = json!({
+            "art": "anwendung", "id": Id::new().to_string(),
+            "raster": m0.raster, "col": m0.col, "row": m0.row,
+            "spanB": m0.span_b, "spanH": m0.span_h,
+            "titel": "Idee", "text": "Einstieg."
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        crate::bretter::platz::lege(liegt, vec![&mut el]).unwrap();
+        let gelegt = [
+            el["x"].as_f64().unwrap(),
+            el["y"].as_f64().unwrap(),
+            el["b"].as_f64().unwrap(),
+            el["h"].as_f64().unwrap(),
+        ];
+        assert_eq!(gelegt, w0.platz, "{fall}");
+    }
+}
+
+#[test]
+fn legacy_column_board_weiter_omits_matrix_auftrag() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Kinematik".into(),
+        stil: stil(),
+    };
+    let plan_text = "Ziel: Bewegung\nTitel: Kinematik\n\
+        1. [einstieg] Ort\n\
+        2. [kern] Tempo\n\
+        3. [probe] Check";
+    let b = beginne(&v, &w, &plan_aus(plan_text).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+    let tafel = {
+        let n = crate::tafeln::neu(
+            &v,
+            "Ort",
+            crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+            None,
+            &[],
+            um(),
+        )
+        .unwrap();
+        crate::tafeln::schreiben(&v, &n).unwrap().id
+    };
+    let alt_id = Id::new().to_string();
+    let t1 = um() + chrono::Duration::seconds(5);
+    let t2 = um() + chrono::Duration::seconds(10);
+    crate::bretter::anhaengen(
+        &v,
+        &brett,
+        json!({
+            "art": "brett_lege", "wer": "tutor",
+            "element": {"art": "tafel", "id": alt_id, "x": 0, "y": 0, "b": 96, "h": 54, "ziel": tafel}
+        })
+        .as_object()
+        .cloned()
+        .unwrap(),
+        t1,
+    )
+    .unwrap();
+    let auftrag_text = weiter(&v, &brett, t2).unwrap();
+    let st = stand(&v, &brett).unwrap().unwrap();
+    let w1 = st.schritte[1].weg.as_ref().unwrap();
+    assert!(w1.matrix.is_none(), "altes Spalten-Brett: {:?}", w1.matrix);
+    assert_eq!(w1.platz, [0.0, 58.0, 96.0, 54.0]);
+    assert!(
+        !auftrag_text.contains("Matrix-Raster"),
+        "altes Spalten-Brett bekam Matrix-Auftrag: {auftrag_text}"
+    );
+    assert!(
+        !auftrag_text.contains("`col`:"),
+        "altes Spalten-Brett bekam col-Auftrag: {auftrag_text}"
+    );
+}

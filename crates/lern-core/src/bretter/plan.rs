@@ -3663,38 +3663,48 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
         _ => String::new(),
     };
     let matrix_hinweis = if ganze_kachel(l) {
-        let rollen_opt: Vec<Option<&str>> = (0..l.schritte.len())
-            .map(|i| {
-                l.skizze
-                    .as_ref()
-                    .and_then(|k| k.rollen.get(i))
-                    .map(String::as_str)
-                    .filter(|r| !r.is_empty())
+        let hat_matrix = stand(vault, brett).ok().flatten().is_some_and(|st| {
+            st.schritte
+                .get(s)
+                .and_then(|p| p.weg.as_ref())
+                .is_some_and(|w| w.matrix.is_some())
+        });
+        if hat_matrix {
+            let rollen_opt: Vec<Option<&str>> = (0..l.schritte.len())
+                .map(|i| {
+                    l.skizze
+                        .as_ref()
+                        .and_then(|k| k.rollen.get(i))
+                        .map(String::as_str)
+                        .filter(|r| !r.is_empty())
+                })
+                .collect();
+            let belegt_zellen: Vec<super::matrix::Zelle> = super::lesen(vault, brett)
+                .ok()
+                .map(|st| {
+                    super::platz::liegt(&st, &std::collections::BTreeMap::new())
+                        .into_iter()
+                        .filter_map(|l| l.zelle)
+                        .collect()
+                })
+                .unwrap_or_default();
+            weg::freie_matrix_zelle(&rollen_opt, s, &belegt_zellen).map(|m| {
+                format!(
+                    "\nMatrix-Raster (verbindlich, kein 1-Spalten-Stapel): `raster`: \"{}\", \
+                     `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}, `buchstabe`: \"{}\". \
+                     Passende Kachelarten nutzen (`anwendung`, `abfrage` inkl. `feynman` 2×2, \
+                     `rechenrahmen`, `aufdecken`, `kopie`, `dreid`).",
+                    m.raster.as_deref().unwrap_or(weg::MATRIX_RASTER),
+                    m.col.unwrap_or(0),
+                    m.row.unwrap_or(0),
+                    m.span_b.unwrap_or(1),
+                    m.span_h.unwrap_or(1),
+                    m.buchstabe.as_deref().unwrap_or("A"),
+                )
             })
-            .collect();
-        let belegt_zellen: Vec<super::matrix::Zelle> = super::lesen(vault, brett)
-            .ok()
-            .map(|st| {
-                super::platz::liegt(&st, &std::collections::BTreeMap::new())
-                    .into_iter()
-                    .filter_map(|l| l.zelle)
-                    .collect()
-            })
-            .unwrap_or_default();
-        weg::freie_matrix_zelle(&rollen_opt, s, &belegt_zellen).map(|m| {
-            format!(
-                "\nMatrix-Raster (verbindlich, kein 1-Spalten-Stapel): `raster`: \"{}\", \
-                 `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}, `buchstabe`: \"{}\". \
-                 Passende Kachelarten nutzen (`anwendung`, `abfrage` inkl. `feynman` 2×2, \
-                 `rechenrahmen`, `aufdecken`, `kopie`, `dreid`).",
-                m.raster.as_deref().unwrap_or(weg::MATRIX_RASTER),
-                m.col.unwrap_or(0),
-                m.row.unwrap_or(0),
-                m.span_b.unwrap_or(1),
-                m.span_h.unwrap_or(1),
-                m.buchstabe.as_deref().unwrap_or("A"),
-            )
-        })
+        } else {
+            None
+        }
     } else {
         None
     };

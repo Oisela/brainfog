@@ -433,9 +433,10 @@ fn lege_ab(
                     None => [start[0], unten + ABSTAND],
                 });
             if let Some(l) = liegt.iter().find(|l| {
-                l.zelle
-                    .as_ref()
-                    .is_some_and(|lz| matrix::ueberlappen(lz, &z))
+                l.art != "weg"
+                    && l.zelle
+                        .as_ref()
+                        .is_some_and(|lz| matrix::ueberlappen(lz, &z))
             }) {
                 return Err(format!(
                     "`{feld}`: Die Matrix-Zelle {}/{} ist schon belegt ({}).",

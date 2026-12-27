@@ -891,7 +891,7 @@ pub fn freigehalten(vault: &Vault, brett: &str) -> Result<Vec<platz::Liegt>> {
         .chain(st.theorie.iter().filter_map(|p| p.weg.as_ref()))
         .filter(|w| w.hauptkachel.is_none())
         .map(|w| platz::Liegt {
-            zelle: None,
+            zelle: w.matrix.as_ref().and_then(matrix::Matrix::zelle),
             id: String::new(),
             kiste: w.platz,
             art: "weg".into(),

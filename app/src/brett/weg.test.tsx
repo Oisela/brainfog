@@ -385,8 +385,8 @@ describe("Eingefügter Schritt (LK5)", () => {
       "Beispiel Kugel",
     ]);
     expect(h[0].style.top).toBe("580px");
-    // The plan's own numbers and lines are still there: four tiles, three lines.
-    expect(box.querySelectorAll(".weg-linien line")).toHaveLength(3);
+    // The plan's own numbers and lines are still there: four tiles, three connections (one routed around 3).
+    expect(box.querySelectorAll(".weg-linien line, .weg-linien polyline")).toHaveLength(3);
   });
 
   it("puts a chapter insertion immediately after its own section", () => {
@@ -483,5 +483,75 @@ describe("Eingefügter Schritt (LK5)", () => {
     expect(linien[0].getAttribute("y1")).toBe("250");
     expect(linien[0].getAttribute("x2")).toBe("1230");
     expect(linien[0].getAttribute("y2")).toBe("490");
+  });
+
+  it("routes connecting line around intervening tile 4 in the 5-step matrix layout", async () => {
+    const rects = [
+      { id: "K1", platz: [3, 3, 116, 44] as [number, number, number, number], liegt: true },
+      { id: "K2", platz: [123, 3, 116, 92] as [number, number, number, number], liegt: true },
+      { id: "K3", platz: [3, 51, 56, 92] as [number, number, number, number], liegt: true },
+      { id: "K4", platz: [63, 51, 56, 44] as [number, number, number, number], liegt: false },
+      { id: "K5", platz: [63, 99, 116, 92] as [number, number, number, number], liegt: false },
+    ];
+    const matrixPlan: PlanStand = {
+      ...PLAN,
+      schritte: rects.map((r, i) => ({
+        titel: `Schritt ${i + 1}`,
+        stand: r.liegt ? ("aktuell" as const) : ("kommend" as const),
+        teile: [],
+        weg: {
+          nummer: String(i + 1),
+          ...(r.liegt ? { hauptkachel: r.id } : {}),
+          zustand: r.liegt ? ("aktuell" as const) : ("kommt" as const),
+          nebenkacheln: [],
+          platz: r.platz,
+        },
+      })),
+    };
+    const kisten = new Map(
+      rects
+        .filter((r) => r.liegt)
+        .map((r) => [r.id, { x: r.platz[0] * 10, y: r.platz[1] * 10, b: r.platz[2] * 10, h: r.platz[3] * 10 }]),
+    );
+    await zeige(matrixPlan, kisten);
+    const poly = box.querySelectorAll(".weg-linien polyline");
+    expect(poly).toHaveLength(1);
+    const shapes = [...box.querySelectorAll(".weg-linien line, .weg-linien polyline")];
+    expect(shapes).toHaveLength(4);
+    const segmente: [number, number, number, number][] = [];
+    for (const el of shapes) {
+      if (el.tagName.toLowerCase() === "line") {
+        segmente.push([
+          Number(el.getAttribute("x1")),
+          Number(el.getAttribute("y1")),
+          Number(el.getAttribute("x2")),
+          Number(el.getAttribute("y2")),
+        ]);
+      } else {
+        const pts = (el.getAttribute("points") ?? "")
+          .trim()
+          .split(/\s+/)
+          .map((s) => s.split(",").map(Number));
+        for (let i = 1; i < pts.length; i++) {
+          segmente.push([pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]]);
+        }
+      }
+    }
+    const trifft = (x1: number, y1: number, x2: number, y2: number, [x, y, b, h]: number[]) => {
+      const [px, py, pb, ph] = [x * 10, y * 10, b * 10, h * 10];
+      const steps = 40;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const sx = x1 + (x2 - x1) * t;
+        const sy = y1 + (y2 - y1) * t;
+        if (sx > px + 2 && sx < px + pb - 2 && sy > py + 2 && sy < py + ph - 2) return true;
+      }
+      return false;
+    };
+    for (const seg of segmente) {
+      for (const r of rects) {
+        expect(trifft(...seg, r.platz), `${seg} schneidet ${r.id}`).toBe(false);
+      }
+    }
   });
 });

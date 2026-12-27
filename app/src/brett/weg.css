@@ -8,11 +8,13 @@
   overflow: visible;
   pointer-events: none;
 }
-.weg-linien line {
+.weg-linien :is(line, polyline) {
+  fill: none;
   stroke: var(--accent);
   stroke-width: 2;
+  stroke-linejoin: round;
 }
-.weg-linien line[data-kommt] {
+.weg-linien :is(line, polyline)[data-kommt] {
   stroke: var(--muted);
   stroke-dasharray: 6 6;
 }
