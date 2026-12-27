@@ -798,4 +798,103 @@ describe("Windows Stylus Engine integration on BrettFlaeche, StrichKachel and Lo
     expect(localStorage.getItem(NUR_STIFT_KEY)).toBe("aus");
     expect(werkzeug.wahl()).toBe("schieben");
   });
+
+  it("distinguishes pen (draw) and mouse (select/move) automatically without manual tool switching", async () => {
+    const kachel: BrettLiegend = { art: "text", id: "TEXT_1", text: "Notiz", wer: "ich", x: 3, y: 4 };
+    await renderBoard({ ...STAND, elemente: [...STAND.elemente, kachel] });
+    expect(werkzeug.wahl()).toBe("schieben");
+
+    // 1. In default "schieben" mode, pen draws directly without switching toolbar tool.
+    await act(async () => {
+      raum().dispatchEvent(makePointer("pointerdown", { pointerType: "pen", clientX: 60, clientY: 60, pressure: 0.6 }));
+      raum().dispatchEvent(makePointer("pointermove", { pointerType: "pen", clientX: 120, clientY: 60, pressure: 0.6 }));
+      raum().dispatchEvent(makePointer("pointerup", { pointerType: "pen", clientX: 120, clientY: 60, pressure: 0 }));
+    });
+    expect(aendern).toHaveBeenCalledTimes(1);
+    expect((aendern.mock.calls[0][0] as { art: string; element?: { art: string } }).art).toBe("brett_lege");
+    expect((aendern.mock.calls[0][0] as { element?: { art: string } }).element?.art).toBe("strich");
+    expect(werkzeug.wahl()).toBe("schieben");
+    aendern.mockClear();
+
+    // 2. Immediately afterwards, mouse selects a tile (and does not draw).
+    const tile = host.querySelector<HTMLElement>('[data-id="TEXT_1"]')!;
+    await act(async () => {
+      tile.dispatchEvent(makePointer("pointerdown", { pointerType: "mouse", clientX: 40, clientY: 40 }));
+      tile.dispatchEvent(makePointer("pointerup", { pointerType: "mouse", clientX: 40, clientY: 40 }));
+    });
+    expect(aendern).not.toHaveBeenCalled();
+    expect(tile.hasAttribute("data-vorn")).toBe(true);
+
+    // 3. Mouse drags the tile without switching tools.
+    await act(async () => {
+      tile.dispatchEvent(makePointer("pointerdown", { pointerType: "mouse", clientX: 40, clientY: 40 }));
+      raum().dispatchEvent(makePointer("pointermove", { pointerType: "mouse", clientX: 140, clientY: 90 }));
+      raum().dispatchEvent(makePointer("pointerup", { pointerType: "mouse", clientX: 140, clientY: 90 }));
+    });
+    expect(aendern).toHaveBeenCalledTimes(1);
+    expect((aendern.mock.calls[0][0] as { art: string; id?: string }).art).toBe("brett_aendere");
+    expect((aendern.mock.calls[0][0] as { id?: string }).id).toBe("TEXT_1");
+    aendern.mockClear();
+
+    // 4. Even if toolbar was switched to "stift", mouse automatically switches back to "schieben" once a pen is known.
+    await act(async () => werkzeug.setze("stift"));
+    await act(async () => {
+      tile.dispatchEvent(makePointer("pointerdown", { pointerType: "mouse", clientX: 40, clientY: 40 }));
+      tile.dispatchEvent(makePointer("pointerup", { pointerType: "mouse", clientX: 40, clientY: 40 }));
+    });
+    expect(aendern).not.toHaveBeenCalled();
+    expect(werkzeug.wahl()).toBe("schieben");
+    expect(tile.hasAttribute("data-vorn")).toBe(true);
+
+    // 5. Pen still draws immediately afterwards without touching the toolbar.
+    await act(async () => {
+      raum().dispatchEvent(makePointer("pointerdown", { pointerType: "pen", clientX: 70, clientY: 80, pressure: 0.5 }));
+      raum().dispatchEvent(makePointer("pointermove", { pointerType: "pen", clientX: 130, clientY: 80, pressure: 0.5 }));
+      raum().dispatchEvent(makePointer("pointerup", { pointerType: "pen", clientX: 130, clientY: 80, pressure: 0 }));
+    });
+    expect(aendern).toHaveBeenCalledTimes(1);
+    expect((aendern.mock.calls[0][0] as { element?: { art: string } }).element?.art).toBe("strich");
+    expect(werkzeug.wahl()).toBe("schieben");
+    aendern.mockClear();
+
+    // 6. When toolbar is on "radierer", pen erases instead of drawing.
+    await act(async () => werkzeug.setze("radierer"));
+    const [ax0, ay0] = worldToClient(150, 80);
+    const [ax1, ay1] = worldToClient(150, 120);
+    const efp = vi.spyOn(document, "elementFromPoint").mockReturnValue(raum());
+    try {
+      await act(async () => {
+        raum().dispatchEvent(makePointer("pointerdown", { pointerType: "pen", clientX: ax0, clientY: ay0 }));
+        raum().dispatchEvent(makePointer("pointermove", { pointerType: "pen", clientX: ax1, clientY: ay1 }));
+        raum().dispatchEvent(makePointer("pointerup", { pointerType: "pen", clientX: ax1, clientY: ay1 }));
+      });
+      expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_weg", wer: "ich", id: "STRICH_A" });
+    } finally {
+      efp.mockRestore();
+    }
+  });
+
+  it("keeps mouse drawing working in stift mode when no pen was detected and does not draw on read-only boards", async () => {
+    await renderBoard();
+    await act(async () => werkzeug.setze("stift"));
+
+    // Without pen detection or "Nur Stift", mouse can still draw when "stift" is explicitly selected.
+    await act(async () => {
+      raum().dispatchEvent(makePointer("pointerdown", { pointerType: "mouse", clientX: 50, clientY: 50 }));
+      raum().dispatchEvent(makePointer("pointermove", { pointerType: "mouse", clientX: 110, clientY: 50 }));
+      raum().dispatchEvent(makePointer("pointerup", { pointerType: "mouse", clientX: 110, clientY: 50 }));
+    });
+    expect(aendern).toHaveBeenCalledTimes(1);
+    expect((aendern.mock.calls[0][0] as { element?: { art: string } }).element?.art).toBe("strich");
+    aendern.mockClear();
+
+    // Read-only board (no aendern): pen must not draw.
+    await act(async () => root.render(<BrettFlaeche stand={STAND} />));
+    await act(async () => {
+      raum().dispatchEvent(makePointer("pointerdown", { pointerType: "pen", clientX: 50, clientY: 50 }));
+      raum().dispatchEvent(makePointer("pointermove", { pointerType: "pen", clientX: 110, clientY: 50 }));
+      raum().dispatchEvent(makePointer("pointerup", { pointerType: "pen", clientX: 110, clientY: 50 }));
+    });
+    expect(host.querySelector(".brett-spur")).toBeNull();
+  });
 });

@@ -53,6 +53,7 @@ import {
   smoothSvgPath,
   strokeBoardWidth,
   verlaufKuerzel,
+  zeigerWerkzeug,
   type StiftPunkt,
 } from "./stift";
 import { vorlesungAufnahme } from "../vorlesung/aufnahme";
@@ -1485,15 +1486,17 @@ export function BrettFlaeche({
       radiere(e, true, p, p);
       return;
     }
+    const effWz = zeigerWerkzeug(wz, e.pointerType, Boolean(aendern), handballenStand());
+    if (effWz === "schieben" && wz === "stift") werkzeug.setze("schieben");
     // Text and formula are laid by the click; a drag before it must not move the plane under it.
-    if (e.button !== 0 || wz === "text" || wz === "formel") return;
+    if (e.button !== 0 || effWz === "text" || effWz === "formel") return;
     // Palm rejection: ignore touch drawing/erasing once a pen was seen or "Nur Stift" is toggled on.
-    if ((wz === "stift" || wz === "radierer") && shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) return;
+    if ((effWz === "stift" || effWz === "radierer") && shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) return;
     const getroffen = e.target as Element;
     // Its scrollbar belongs to that line, not to the board.
     if (getroffen.closest(".lb-zu-breit")) return;
     const griff = getroffen.closest<SVGCircleElement>("[data-verbinde-von]");
-    if (griff && wz === "schieben" && aendern) {
+    if (griff && effWz === "schieben" && aendern) {
       if (spurJetzt.current && !spurJetzt.current.fertig) return;
       e.preventDefault();
       fangeZeiger(raum.current, e.pointerId);
@@ -1503,7 +1506,7 @@ export function BrettFlaeche({
       return male({ art: "verbinden", zeiger: e.pointerId, punkte: [p, p], von: griff.dataset.verbindeVon, vonSeite, rand: true });
     }
     const seite = getroffen.closest<HTMLElement>("[data-ziehe]")?.dataset.ziehe;
-    const gross = seite && wz === "schieben" && aendern ? elemente.find((x) => x.id === wahl) : undefined;
+    const gross = seite && effWz === "schieben" && aendern ? elemente.find((x) => x.id === wahl) : undefined;
     if (seite && gross && griffe(gross).includes(seite)) {
       e.preventDefault();
       fangeZeiger(raum.current, e.pointerId);
@@ -1521,11 +1524,11 @@ export function BrettFlaeche({
       zug.current = { el, zeiger: e.pointerId, start: [e.clientX, e.clientY], groesse: false, seite, box, mit: [] };
       return;
     }
-    if (wz === "schieben" && aendern && getroffen.closest("[data-verbindung]")) return;
+    if (effWz === "schieben" && aendern && getroffen.closest("[data-verbindung]")) return;
     const reihe = (e.target as Element).closest<HTMLElement>(".brett-rz[data-zeile]");
     const kachel = reihe?.closest<HTMLElement>(".brett-rechnung")?.dataset.id;
     tipp.current = tippe && reihe && kachel ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, kachel, zeile: Number(reihe.dataset.zeile) } : null;
-    if (wz === "radierer") {
+    if (effWz === "radierer") {
       fangeZeiger(raum.current, e.pointerId);
       const p = inWelt(e.clientX, e.clientY);
       radierZug.current = { zeiger: e.pointerId, letzterPunkt: p };
@@ -1533,23 +1536,24 @@ export function BrettFlaeche({
     }
     const ziel = (e.target as Element).closest<HTMLElement>("[data-id]");
     // Clicking inside a web tile's reader selects it on release, while dragging still selects text without panning or moving the tile (3006, 3007).
-    if (wz === "schieben" && getroffen.closest(".brett-web-inhalt")) {
+    if (effWz === "schieben" && getroffen.closest(".brett-web-inhalt")) {
       druck.current = aendern ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, id: ziel?.dataset.id ?? null } : null;
       return;
     }
     // Keep a double click on a note, whiteboard, or image tile targeted at its tile, even while the pointer is captured.
-    const fang = wz === "schieben" && ziel?.matches(".brett-notiz, .brett-whiteboard, .brett-bild") ? ziel : raum.current;
+    const fang = effWz === "schieben" && ziel?.matches(".brett-notiz, .brett-whiteboard, .brett-bild") ? ziel : raum.current;
     fangeZeiger(fang, e.pointerId);
-    druck.current = wz === "schieben" && aendern ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, id: ziel?.dataset.id ?? null } : null;
+    druck.current = effWz === "schieben" && aendern ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, id: ziel?.dataset.id ?? null } : null;
     strichTipp.current =
-      wz === "schieben" && hatTonStrich && (!ziel || ziel.matches(".brett-strich"))
+      effWz === "schieben" && hatTonStrich && (!ziel || ziel.matches(".brett-strich"))
         ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY }
         : null;
-    if (wz === "stift" || wz === "zeigen" || (wz === "verbinden" && ziel)) {
+    if (effWz === "stift" || effWz === "zeigen" || (effWz === "verbinden" && ziel)) {
       // A second finger does not start a second stroke.
       if (spurJetzt.current && !spurJetzt.current.fertig) return;
       clearTimeout(verblasst.current);
-      if (wz === "stift") {
+      if (effWz === "stift") {
+        if (e.pointerType === "pen") e.preventDefault();
         const stiftPunkte = extractWorldPoints(e.nativeEvent ?? e, inWelt);
         const punkte: [number, number][] = stiftPunkte.map((pt) => [pt.x, pt.y]);
         const aufn = vorlesungAufnahme.zustand().stand;
@@ -1560,16 +1564,16 @@ export function BrettFlaeche({
         return male({ art: "stift", zeiger: e.pointerId, punkte, stiftPunkte, zeigerArt: e.pointerType, von: ziel?.dataset.id, ton });
       }
       const p = inWelt(e.clientX, e.clientY);
-      return male({ art: wz, zeiger: e.pointerId, punkte: wz === "verbinden" ? [p, p] : [p], von: ziel?.dataset.id });
+      return male({ art: effWz, zeiger: e.pointerId, punkte: effWz === "verbinden" ? [p, p] : [p], von: ziel?.dataset.id });
     }
     // Shift and a drag on the empty plane pulls a rectangle instead of moving the plane (BR2).
-    if (wz === "schieben" && aendern && e.shiftKey && !ziel && zeiger.current.size === 0) {
+    if (effWz === "schieben" && aendern && e.shiftKey && !ziel && zeiger.current.size === 0) {
       e.preventDefault();
       const p = inWelt(e.clientX, e.clientY);
       auswahlRef.current = { zeiger: e.pointerId, a: p, b: p };
       return setAuswahl(auswahlRef.current);
     }
-    const el = wz === "schieben" && !e.shiftKey && ziel && aendern && !zug.current && zeiger.current.size === 0 ? elemente.find((x) => x.id === ziel.dataset.id) : undefined;
+    const el = effWz === "schieben" && !e.shiftKey && ziel && aendern && !zug.current && zeiger.current.size === 0 ? elemente.find((x) => x.id === ziel.dataset.id) : undefined;
     if (el && SCHIEBBAR.has(el.art) && !teilEinerSkizze(el, elemente) && (!AM_TITEL.has(el.art) || (e.target as Element).closest(".brett-kasten-titel, .brett-dreid-titel, .brett-gruppe-titel"))) {
       // From where it is shown: once he moved it, the log has the place he saw.
       const groesse = !!(e.target as Element).closest(".brett-ausschnitt-groesse");
@@ -2085,7 +2089,7 @@ export function BrettFlaeche({
   const randBei = aendern && wz === "schieben" && !versatz && (!spur || spur.fertig) && (randKachel ?? kachel?.id);
   const randKiste = randBei ? kisteJetzt(randBei) : undefined;
   const beruehreKachel = (e: PointerEvent) => {
-    if (!aendern || wz !== "schieben" || e.pointerType === "touch") return;
+    if (!aendern || zeigerWerkzeug(wz, e.pointerType, true, handballenStand()) !== "schieben" || e.pointerType === "touch") return;
     const ziel = e.target as Element;
     const id = ziel.closest<SVGCircleElement>("[data-verbinde-von]")?.dataset.verbindeVon ?? ziel.closest<HTMLElement>("[data-id]")?.dataset.id;
     setRandKachel(id && elemente.some((el) => el.id === id && VERBINDUNGS_KACHELN.has(el.art)) ? id : null);

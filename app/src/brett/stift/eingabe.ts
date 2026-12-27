@@ -1,4 +1,5 @@
 import { lies, loesche, schreib } from "../../einstellungen/speicher";
+import type { Werkzeug } from "../werkzeug";
 
 /** One sampled stylus or pointer point in world pixels with normalized pressure in (0, 1]. */
 export interface StiftPunkt {
@@ -133,6 +134,26 @@ export function isStylusEraser(e: Pick<ZeigerProbe, "pointerType" | "button" | "
   const buttons = e.buttons ?? 0;
   if (e.button === 5 || (buttons & 32) !== 0) return true;
   return e.pointerType === "pen" && (e.button === 2 || (buttons & 2) !== 0);
+}
+
+/**
+ * Resolves the effective whiteboard tool for a pointer event without manual toolbar switching:
+ * - Stylus (`pen`) draws directly when the toolbar is on `"schieben"` (on editable boards).
+ * - Mouse (`mouse`) selects/moves (`"schieben"`) when the toolbar is on `"stift"` and a stylus was
+ *   detected or "Nur Stift" is active; without a stylus, mouse can still draw when `"stift"` is chosen.
+ */
+export function zeigerWerkzeug(
+  werkzeug: Werkzeug,
+  pointerType: string | undefined,
+  aendern: boolean,
+  handballen: Pick<HandballenStand, "nurStift" | "stiftErkannt">,
+): Werkzeug {
+  if (!aendern) return "schieben";
+  if (pointerType === "pen" && werkzeug === "schieben") return "stift";
+  if (pointerType === "mouse" && werkzeug === "stift" && (handballen.stiftErkannt || handballen.nurStift)) {
+    return "schieben";
+  }
+  return werkzeug;
 }
 
 let stiftErkannt = false;

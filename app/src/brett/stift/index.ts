@@ -32,6 +32,7 @@ export {
   setzeNurStift,
   shouldIgnoreDrawingPointer,
   strokeBoardWidth,
+  zeigerWerkzeug,
   type HandballenStand,
   type StiftPunkt,
   type ZeigerProbe,
