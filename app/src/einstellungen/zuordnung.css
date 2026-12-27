@@ -1,0 +1,89 @@
+/* Settings › Verbindungen, "Wer nutzt welche Verbindung" (FB3033, #3033).
+   Scoped strictly to section[data-testid="zuordnung"] so the tutor gear popover keeps its compact styling. */
+section[data-testid="zuordnung"] > .einstellung {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 20rem);
+  align-items: start;
+  gap: var(--s2) var(--s4);
+}
+section[data-testid="zuordnung"] > .einstellung > .einstellung-wert {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-self: stretch;
+  width: 100%;
+  min-width: 0;
+  margin-left: 0;
+  gap: var(--s1);
+  text-align: right;
+}
+/* Stack the saved label calmly below the select so dropdowns keep one fixed edge and width. */
+section[data-testid="zuordnung"] > .einstellung > .einstellung-wert > .zeile-knoepfe {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: var(--s1);
+  width: 100%;
+  min-width: 0;
+}
+section[data-testid="zuordnung"] .gespeichert-marke {
+  align-self: flex-end;
+}
+/* Higher specificity than .modellwahl select in hans-leiste.css regardless of stylesheet load order. */
+section[data-testid="zuordnung"] select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--knopf-h);
+  height: auto;
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  text-overflow: ellipsis;
+}
+/* The Modellwahl matrix spans the full row width below its description. */
+section[data-testid="zuordnung"] > .einstellung:has(> .einstellung-wert > .modellwahl) {
+  grid-template-columns: minmax(0, 1fr);
+}
+section[data-testid="zuordnung"] > .einstellung > .einstellung-wert:has(> .modellwahl) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s1);
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+section[data-testid="zuordnung"] .modellwahl {
+  display: grid;
+  grid-template-columns: minmax(6.5rem, auto) minmax(0, 1fr) minmax(7rem, 10rem);
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+}
+section[data-testid="zuordnung"] .modellwahl-kopf {
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+section[data-testid="zuordnung"] .modellwahl > span:not(.modellwahl-kopf) {
+  font-size: var(--t-s);
+  color: var(--ink);
+}
+
+@media (max-width: 640px) {
+  section[data-testid="zuordnung"] > .einstellung {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  section[data-testid="zuordnung"] > .einstellung > .einstellung-wert {
+    align-items: stretch;
+    text-align: left;
+  }
+  section[data-testid="zuordnung"] .modellwahl {
+    grid-template-columns: minmax(5.5rem, auto) minmax(0, 1fr) minmax(5.5rem, 8rem);
+    gap: var(--s2);
+  }
+}
