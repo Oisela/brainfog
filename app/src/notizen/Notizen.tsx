@@ -3,7 +3,9 @@ import { obersterDialog } from "../design/Dialog";
 import { notizSeiteAnlegen, notizWiederherstellen } from "../api";
 import { lies, schreib } from "../einstellungen/speicher";
 import { useNavigation } from "../layout/navigation";
+import { istAltGr, istImeKomposition } from "../layout/tastatur";
 import { gedanken } from "../sprache/gedanke";
+import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { notizBestand, useNotizBestand } from "./bestand";
 import { NotizenUebersicht, type NeuZiel, type Sicht } from "./NotizenUebersicht";
 import { NotizLeiste } from "./NotizLeiste";
@@ -17,11 +19,10 @@ const SICHT_KEY = "lern.notizen.sicht";
 const ORDNER_KEY = "lern.notizen.ordner";
 const GLIEDERUNG_KEY = "lern.notizen.gliederung";
 
-/** A plain letter as a shortcut: not while typing, not with a modifier, not held down. */
+/** A plain letter as a shortcut: not while typing, in CodeMirror, with IME/AltGr/modifiers, or held down. */
 export function buchstabe(e: KeyboardEvent): string | null {
-  if (e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return null;
-  const el = e.target as HTMLElement | null;
-  if (el?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return null;
+  if (e.defaultPrevented || e.repeat || istImeKomposition(e) || istAltGr(e) || e.ctrlKey || e.metaKey || e.altKey) return null;
+  if (istTextEingabeAktiv(e)) return null;
   return e.key.length === 1 ? e.key.toLowerCase() : null;
 }
 

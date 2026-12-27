@@ -8,7 +8,7 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { Annotation, Compartment, EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
 import {
@@ -238,6 +238,8 @@ export default function SeitenEditor({
             ...completionKeymap,
             ...defaultKeymap,
             ...historyKeymap,
+            // Align Windows redo with verlaufKuerzel and kuerzel.json (historyKeymap only binds linux/mac).
+            { win: "Ctrl-Shift-z", run: redo, preventDefault: true },
             indentWithTab,
           ]),
           EditorView.updateListener.of((u) => {

@@ -40,6 +40,19 @@
     { "gruppe": "wiederholen", "taste": "Leertaste / Enter", "beschreibung": "Antwort aufdecken bzw. weiter" },
     { "gruppe": "wiederholen", "taste": "1 / 2 / 3", "beschreibung": "Karte bewerten (nicht gewusst, mit Mühe, gewusst)" },
     { "gruppe": "wiederholen", "taste": "E", "beschreibung": "Aktuelle Karte bearbeiten" },
-    { "gruppe": "wiederholen", "taste": "Esc", "beschreibung": "Wiederholrunde beenden" }
+    { "gruppe": "wiederholen", "taste": "Esc", "beschreibung": "Wiederholrunde beenden" },
+    { "gruppe": "whiteboard", "taste": "S / M / R / V / L", "beschreibung": "Schreibblatt: Stift, Marker, Radierer, Auswahl, Gerade" },
+    { "gruppe": "whiteboard", "taste": "1–5", "beschreibung": "Schreibblatt: Stiftfarbe wählen" },
+    { "gruppe": "whiteboard", "taste": "0 / Z", "beschreibung": "Ganzes Brett / Zum Schritt" },
+    { "gruppe": "whiteboard", "taste": "Pfeiltasten", "beschreibung": "Brett verschieben (Umschalt: weiter)" },
+    { "gruppe": "whiteboard", "taste": "+ / −", "beschreibung": "Brett vergrößern / verkleinern" },
+    { "gruppe": "whiteboard", "taste": "Strg+Z", "beschreibung": "Rückgängig" },
+    { "gruppe": "whiteboard", "taste": "Strg+Y / Strg+Umschalt+Z", "beschreibung": "Wiederholen" },
+    { "gruppe": "whiteboard", "taste": "Strg+D / Entf", "beschreibung": "Auswahl duplizieren / löschen" },
+    { "gruppe": "notizen", "taste": "Strg+S", "beschreibung": "Notiz sofort speichern" },
+    { "gruppe": "notizen", "taste": "Strg+Enter", "beschreibung": "Link unter dem Cursor öffnen" },
+    { "gruppe": "notizen", "taste": "Alt+C", "beschreibung": "Randkommentar zur Auswahl anlegen" },
+    { "gruppe": "notizen", "taste": "U / L", "beschreibung": "Ordner / Gliederung ein- oder ausblenden" },
+    { "gruppe": "notizen", "taste": "Esc", "beschreibung": "Bearbeitung beenden bzw. Leseansicht schließen" }
   ]
 }

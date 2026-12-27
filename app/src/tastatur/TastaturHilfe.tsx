@@ -23,14 +23,6 @@ export interface TastaturHilfeProps {
   initialOffen?: boolean;
 }
 
-const WHITEBOARD_EINTRAEGE: readonly TastaturHilfeEintrag[] = [
-  { taste: "S / M / R / V / L", beschreibung: "Stift, Marker, Radierer, Auswahl, Gerade" },
-  { taste: "1–5", beschreibung: "Stiftfarbe wählen" },
-  { taste: "0 / Z", beschreibung: "Ganzes Brett / Zum Schritt" },
-  { taste: "Strg+Z / Strg+Y", beschreibung: "Rückgängig / Wiederholen" },
-  { taste: "Strg+D / Entf", beschreibung: "Auswahl duplizieren / löschen" },
-];
-
 const HILFE_EINTRAG: TastaturHilfeEintrag = {
   taste: "?",
   beschreibung: "Tastaturkürzel-Übersicht öffnen/schließen",
@@ -61,7 +53,12 @@ export const TASTATUR_GRUPPEN: readonly TastaturHilfeGruppe[] = [
   {
     id: "whiteboard",
     titel: "Whiteboard",
-    eintraege: WHITEBOARD_EINTRAEGE,
+    eintraege: eintraegeFuer("whiteboard"),
+  },
+  {
+    id: "notizen",
+    titel: "Notizen",
+    eintraege: eintraegeFuer("notizen"),
   },
   {
     id: "lektion",

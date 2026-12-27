@@ -166,6 +166,13 @@ describe("settings", () => {
     expect(istSprung(k("KeyA", "a"), STANDARD_TASTE)).toBe(false);
   });
 
+  it("normalizes dead-key labels and never matches unrelated dead keys in istSprung (#3024)", () => {
+    localStorage.setItem("lern.schreiben.sprungtaste", JSON.stringify({ code: "Backquote", label: "Dead" }));
+    expect(sprungTaste()).toEqual({ code: "Backquote", label: "^" });
+    expect(istSprung({ code: "Equal", key: "Dead", ctrlKey: false, metaKey: false, altKey: false }, { code: "Backquote", label: "Dead" })).toBe(false);
+    expect(istSprung({ code: "Backquote", key: "Dead", ctrlKey: false, metaKey: false, altKey: false }, { code: "Backquote", label: "^" })).toBe(true);
+  });
+
   it("hint level and spelling", () => {
     expect(hinweisStufe()).toBe("grob");
     merkeHinweisStufe("frage");
