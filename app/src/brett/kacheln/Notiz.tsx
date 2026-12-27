@@ -9,11 +9,14 @@ import { DATEIEN_GEAENDERT, explorerApi } from "../../explorer/api";
 import { MdDatei } from "../../explorer/MdDatei";
 import { oeffneInDateien } from "../../explorer/oeffnen";
 import { useNavigation } from "../../layout/navigation";
-import { vaultDateien } from "../flaeche";
+import { kachelDatei, kachelDateiBekannt, vaultDateien, vaultDateienBekannt } from "../flaeche";
 import { EINHEIT } from "../geometrie";
 import { pdfLeiste } from "../pdf-leiste";
 import { NotizKachelKontext } from "../stand";
 import "./notiz.css";
+
+const gleicheDatei = (a: Datei, b: Datei) =>
+  a.kennung === b.kennung && a.pfad === b.pfad && a.da === b.da && a.art === b.art && a.cortex === b.cortex;
 
 export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "notiz" }> }) {
   const { brett, wahl, bearbeitet, coach, bearbeite, fertig } = useContext(NotizKachelKontext);
@@ -22,7 +25,12 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
   const karte = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const nameErledigt = useRef(false);
-  const [inhalt, setInhalt] = useState<{ vault: string; datei: Datei; dateien: Datei[] }>();
+  const [inhalt, setInhalt] = useState<{ vault: string; datei: Datei; dateien: Datei[] } | undefined>(() => {
+    if (!el.ziel) return undefined;
+    const bekannt = kachelDateiBekannt(el.ziel);
+    if (!bekannt?.[1].da) return undefined;
+    return { vault: bekannt[0], datei: bekannt[1], dateien: vaultDateienBekannt(bekannt[0]) ?? [] };
+  });
   const [fehler, setFehler] = useState("");
   const [nameFehler, setNameFehler] = useState("");
   const [pdf, setPdf] = useState<Datei | null>(null);
@@ -34,16 +42,37 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
     // A card the board drew before the core laid it (#2439) has no file yet.
     if (!el.ziel) return;
     let stand = 0;
+    const ladeDateien = (vault: string, kennung: string, nr: number) => {
+      void vaultDateien(vault)
+        .then((dateien) => {
+          if (nr !== stand) return;
+          setInhalt((alt) =>
+            alt && alt.vault === vault && alt.datei.kennung === kennung ? { ...alt, dateien } : alt,
+          );
+        })
+        .catch(() => {});
+    };
     const laden = async () => {
       const nr = ++stand;
       try {
-        const gefunden = await invoke<[string, Datei] | null>("brett_kachel_datei", { ziel: el.ziel });
+        const gefunden = await kachelDatei(el.ziel);
+        if (nr !== stand) return;
         if (!gefunden?.[1].da) throw "Diese Notiz ist auf diesem Gerät nicht verfügbar.";
         const [vault, datei] = gefunden;
-        const dateien = await vaultDateien(vault).catch(() => []);
-        if (nr !== stand) return;
-        setInhalt({ vault, datei, dateien });
+        // Show the note immediately; wikilink targets and attachment paths load in the background.
+        const sofortDateien = vaultDateienBekannt(vault);
+        setInhalt((alt) => {
+          if (alt && alt.vault === vault && gleicheDatei(alt.datei, datei) && (!sofortDateien || alt.dateien === sofortDateien)) {
+            return alt;
+          }
+          return {
+            vault,
+            datei,
+            dateien: sofortDateien ?? (alt?.vault === vault ? alt.dateien : []),
+          };
+        });
         setFehler("");
+        if (!sofortDateien) ladeDateien(vault, datei.kennung, nr);
       } catch (e) {
         if (nr === stand) setFehler(String(e));
       }
@@ -75,13 +104,16 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
     if (!inhalt) return false;
     const id = await explorerApi.verweis(inhalt.vault, inhalt.datei.kennung, link);
     if (!id) return false;
-    const datei = inhalt.dateien.find((d) => d.kennung === id);
+    const dateien = inhalt.dateien.some((d) => d.kennung === id)
+      ? inhalt.dateien
+      : await vaultDateien(inhalt.vault).catch(() => inhalt.dateien);
+    const datei = dateien.find((d) => d.kennung === id);
     if (!datei?.da) throw "Diese Datei ist auf diesem Gerät nicht verfügbar.";
     // Beside the board, where "Dateien" opens them; the dialog stays for a board without the sidebar.
     if (pdfLeiste.da()) {
       if (/\.pdf$/i.test(datei.pfad)) {
         // "X.original.pdf" is the untouched backup of "X.pdf" and never opens in the sidebar (lern-core pdf.rs): the PDF itself opens.
-        const echt = inhalt.dateien.find((d) => d.da && d.pfad === datei.pfad.replace(/\.original\.pdf$/i, ".pdf")) ?? datei;
+        const echt = dateien.find((d) => d.da && d.pfad === datei.pfad.replace(/\.original\.pdf$/i, ".pdf")) ?? datei;
         pdfLeiste.zeige(echt.pfad, 1, "ich", undefined, { kennung: echt.kennung, cortex: echt.cortex ?? undefined });
         return true;
       }

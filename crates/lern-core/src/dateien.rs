@@ -526,10 +526,9 @@ pub fn entfernen(v: &Vault, vault: Id) -> Result<()> {
     merke_wurzel(v, vault, None)
 }
 
-/// All active Datei-Vaults, side by side.
-pub fn vaults(v: &Vault) -> Result<Vec<DateiVault>> {
+fn vaults_aus(v: &Vault, events: &[Event]) -> Vec<DateiVault> {
     let karte = read_json_object(&lokal(v));
-    Ok(aktive(&ereignisse(v)?.events)
+    aktive(events)
         .into_iter()
         .map(|(id, name)| DateiVault {
             id,
@@ -539,7 +538,12 @@ pub fn vaults(v: &Vault) -> Result<Vec<DateiVault>> {
                 .and_then(Value::as_str)
                 .map(|s| ohne_verbatim(Path::new(s)).to_string_lossy().into_owned()),
         })
-        .collect())
+        .collect()
+}
+
+/// All active Datei-Vaults, side by side.
+pub fn vaults(v: &Vault) -> Result<Vec<DateiVault>> {
+    Ok(vaults_aus(v, &ereignisse(v)?.events))
 }
 
 /// Errors on a single entry or subfolder during scanning that should not abort the whole vault
@@ -879,7 +883,7 @@ pub(crate) fn dateien_im_ordner(v: &Vault, vault: Id, ordner: &str) -> Result<Ve
 /// Looks up one file by its fixed ID across local Datei-Vaults with one log read and one `stat`.
 pub fn datei_nach_kennung(v: &Vault, kennung: Id) -> Result<Option<(Id, Datei)>> {
     let log = ereignisse(v)?;
-    for dv in vaults(v)? {
+    for dv in vaults_aus(v, &log.events) {
         let Some(ref pfad) = dv.pfad else {
             continue;
         };
@@ -917,7 +921,7 @@ pub fn dateien_auf_geraet(
     let praefix = cortex.filter(|c| !c.is_empty()).map(|c| format!("{c}/"));
     let mut out = Vec::new();
     let mut vaults_mit_treffern = 0usize;
-    for dv in vaults(v)? {
+    for dv in vaults_aus(v, &log.events) {
         if vault.is_some_and(|id| id != dv.id) {
             continue;
         }

@@ -1,6 +1,24 @@
-import { describe, expect, it } from "vitest";
-import { dateiKachel, einrasten, gruppeLegen, istVorbereitetesBlatt, mitglieder, titelNeu, webAusschnitt, webKachel, type GruppeEl } from "./flaeche";
+import { describe, expect, it, vi } from "vitest";
+import {
+  dateiKachel,
+  einrasten,
+  gruppeLegen,
+  istVorbereitetesBlatt,
+  kachelDatei,
+  kachelDateiBekannt,
+  leereDateienCache,
+  mitglieder,
+  titelNeu,
+  vaultDateien,
+  vaultDateienBekannt,
+  webAusschnitt,
+  webKachel,
+  type GruppeEl,
+} from "./flaeche";
 import { EINHEIT } from "./geometrie";
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 describe("Gruppen und Einrasten (0.8.9, A6)", () => {
   it("counts a tile wholly inside the frame as part of the group, never the group itself", () => {
@@ -150,5 +168,97 @@ describe("webAusschnitt (0.9, RW2)", () => {
     for (const a of [quelle, daneben]) {
       expect(k.x + k.b <= a.x || a.x + a.b <= k.x || k.y + k.h <= a.y || a.y + a.h <= k.y).toBe(true);
     }
+  });
+});
+
+describe("kachelDatei and vaultDateien cache (#3023)", () => {
+  it("deduplicates concurrent lookups, serves sync snapshots, and ignores stale in-flight results after invalidation", async () => {
+    invoke.mockReset();
+    leereDateienCache();
+    const d1 = { kennung: "N1", pfad: "T3/Alt.md", art: null, cortex: "T3", herkunft: null, da: true };
+    const d2 = { kennung: "N1", pfad: "T3/Neu.md", art: null, cortex: "T3", herkunft: null, da: true };
+
+    let loeseAlt!: (v: [string, typeof d1]) => void;
+    let loeseListe!: (v: [string, typeof d1][]) => void;
+    invoke.mockImplementation((befehl: string) => {
+      if (befehl === "brett_kachel_datei") return new Promise((r) => { loeseAlt = r; });
+      if (befehl === "brett_dateien") return new Promise((r) => { loeseListe = r; });
+      return Promise.resolve(null);
+    });
+
+    const p1 = kachelDatei("N1");
+    const p2 = kachelDatei("N1");
+    expect(p1).toBe(p2);
+    expect(invoke.mock.calls.filter(([b]) => b === "brett_kachel_datei")).toHaveLength(1);
+    expect(kachelDateiBekannt("N1")).toBeUndefined();
+
+    const l1 = vaultDateien("V");
+    const l2 = vaultDateien("V");
+    expect(invoke.mock.calls.filter(([b]) => b === "brett_dateien")).toHaveLength(1);
+
+    // Invalidating while requests are in flight must prevent stale responses from repopulating the cache.
+    leereDateienCache();
+    loeseAlt(["V", d1]);
+    loeseListe([["V", d1]]);
+    await Promise.all([p1, l1, l2]);
+    expect(kachelDateiBekannt("N1")).toBeUndefined();
+    expect(vaultDateienBekannt("V")).toBeUndefined();
+
+    // Fresh requests populate both async and sync caches.
+    invoke.mockImplementation(async (befehl: string) =>
+      befehl === "brett_kachel_datei" ? ["V", d2] : [["V", d2]],
+    );
+    expect(await kachelDatei("N1")).toEqual(["V", d2]);
+    expect(kachelDateiBekannt("N1")).toEqual(["V", d2]);
+    expect(await vaultDateien("V")).toEqual([d2]);
+    expect(vaultDateienBekannt("V")).toEqual([d2]);
+
+    // Subsequent calls hit the cache without extra IPC.
+    const vor = invoke.mock.calls.length;
+    expect(await kachelDatei("N1")).toEqual(["V", d2]);
+    expect(await vaultDateien("V")).toEqual([d2]);
+    expect(invoke.mock.calls.length).toBe(vor);
+
+    leereDateienCache();
+  });
+
+  it("drops failed kachelDatei promises so a retry runs again", async () => {
+    invoke.mockReset();
+    leereDateienCache();
+    const d = { kennung: "N2", pfad: "T3/Retry.md", art: null, cortex: "T3", herkunft: null, da: true };
+    invoke
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce(["V", d]);
+
+    await expect(kachelDatei("N2")).rejects.toThrow("boom");
+    expect(kachelDateiBekannt("N2")).toBeUndefined();
+    expect(await kachelDatei("N2")).toEqual(["V", d]);
+    expect(invoke).toHaveBeenCalledTimes(2);
+
+    leereDateienCache();
+  });
+
+  it("does not cache null or da: false results so externally synced files appear on retry (#3023)", async () => {
+    invoke.mockReset();
+    leereDateienCache();
+    const weg = { kennung: "N3", pfad: "T3/Extern.md", art: null, cortex: "T3", herkunft: null, da: false };
+    const da = { ...weg, da: true };
+    invoke
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(["V", weg])
+      .mockResolvedValueOnce(["V", da]);
+
+    expect(await kachelDatei("N3")).toBeNull();
+    expect(kachelDateiBekannt("N3")).toBeUndefined();
+
+    expect(await kachelDatei("N3")).toEqual(["V", weg]);
+    expect(kachelDateiBekannt("N3")).toBeUndefined();
+
+    expect(await kachelDatei("N3")).toEqual(["V", da]);
+    expect(kachelDateiBekannt("N3")).toEqual(["V", da]);
+    expect(await kachelDatei("N3")).toEqual(["V", da]);
+    expect(invoke).toHaveBeenCalledTimes(3);
+
+    leereDateienCache();
   });
 });

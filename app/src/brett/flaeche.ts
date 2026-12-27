@@ -217,23 +217,70 @@ export function einrasten(k: Kiste, dx: number, dy: number, andere: Kiste[], an:
 /** Pictures the core stores under `anhang/wb/` (`brett_bild_ablegen`), by their ending. */
 export const BILD = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" } as const;
 
+let cacheStand = 0;
 const dateienCache = new Map<string, Promise<{ vault: string; datei: Datei }[]>>();
+const vaultDateienAufgeloest = new Map<string, Datei[]>();
+const kachelDateiCache = new Map<string, Promise<[string, Datei] | null>>();
+const kachelDateiAufgeloest = new Map<string, [string, Datei]>();
 export function leereDateienCache() {
+  cacheStand++;
   dateienCache.clear();
+  vaultDateienAufgeloest.clear();
+  kachelDateiCache.clear();
+  kachelDateiAufgeloest.clear();
 }
 if (typeof window !== "undefined") {
   // Same event name as DATEIEN_GEAENDERT in ../explorer/api; kept literal so partial mocks of ../explorer/api keep working.
   window.addEventListener("lern:dateien-geaendert", leereDateienCache);
 }
 
+/** Cached file lookup for a note/PDF tile target (`brett_kachel_datei`), cleared on `DATEIEN_GEAENDERT`. */
+export function kachelDatei(ziel: string): Promise<[string, Datei] | null> {
+  const hit = kachelDateiCache.get(ziel);
+  if (hit) return hit;
+  const stand = cacheStand;
+  const p = invoke<[string, Datei] | null>("brett_kachel_datei", { ziel })
+    .then((gefunden) => {
+      if (stand === cacheStand) {
+        // Keep only files present on this device; an external sync (e.g. Drive) emits no local event.
+        if (gefunden?.[1].da) kachelDateiAufgeloest.set(ziel, gefunden);
+        else kachelDateiCache.delete(ziel);
+      }
+      return gefunden;
+    })
+    .catch((e) => {
+      if (stand === cacheStand) kachelDateiCache.delete(ziel);
+      throw e;
+    });
+  kachelDateiCache.set(ziel, p);
+  return p;
+}
+
+/** Synchronous snapshot of a previously resolved `kachelDatei(ziel)` lookup so remounted tiles skip the loading state. */
+export function kachelDateiBekannt(ziel: string): [string, Datei] | undefined {
+  return kachelDateiAufgeloest.get(ziel);
+}
+
+/** Synchronous snapshot of previously resolved `vaultDateien(vault)` entries. */
+export function vaultDateienBekannt(vault: string): Datei[] | undefined {
+  return vaultDateienAufgeloest.get(vault);
+}
+
 function ladeBrettDateien(vault: string | null, cortex: string | null, art: "notiz" | "medien" | null): Promise<{ vault: string; datei: Datei }[]> {
   const key = `${vault ?? ""}|${cortex ?? ""}|${art ?? ""}`;
   const hit = dateienCache.get(key);
   if (hit) return hit;
+  const stand = cacheStand;
   const p = invoke<[string, Datei][]>("brett_dateien", { vault, cortex, art })
-    .then((liste) => (liste ?? []).map(([v, datei]) => ({ vault: v, datei })))
+    .then((liste) => {
+      const eintraege = (liste ?? []).map(([v, datei]) => ({ vault: v, datei }));
+      if (stand === cacheStand && vault && !cortex && !art) {
+        vaultDateienAufgeloest.set(vault, eintraege.map((e) => e.datei));
+      }
+      return eintraege;
+    })
     .catch((e) => {
-      dateienCache.delete(key);
+      if (stand === cacheStand) dateienCache.delete(key);
       throw e;
     });
   dateienCache.set(key, p);

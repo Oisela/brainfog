@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { vorlesungStelle } from "../api";
 import { brettBildAblegen, brettKarteAnlegen, brettTonstelle, KARTE, neueId, whiteboardsListe, type BrettEreignis } from "./api";
@@ -31,7 +31,7 @@ import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { signal } from "./felder";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { ausweichen, platzMachen } from "./ausweichen";
-import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, lesbareDateien, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
+import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, kachelDatei, lesbareDateien, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
 import { FlaechenMenue, type Inhalt } from "./FlaechenMenue";
 import { DATEIEN_GEAENDERT, explorerApi } from "../explorer/api";
 import { oeffneInDateien } from "../explorer/oeffnen";
@@ -210,7 +210,7 @@ export function BrettFlaeche({
   const { geheZu } = useNavigation();
   const oeffneKachelDatei = useCallback(
     (ziel: string) => {
-      void invoke<[string, Datei] | null>("brett_kachel_datei", { ziel })
+      void kachelDatei(ziel)
         .then((gefunden) => {
           if (!gefunden?.[1].da) return;
           oeffneInDateien(gefunden[0], gefunden[1].kennung);

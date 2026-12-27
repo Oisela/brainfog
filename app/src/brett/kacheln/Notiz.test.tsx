@@ -7,6 +7,8 @@ import { BEISPIEL } from "../beispiel";
 import "./Notiz";
 import "../../notizen/SeitenEditor";
 import { BrettAbspielen } from "../BrettAbspielen";
+import { leereDateienCache } from "../flaeche";
+import { DATEIEN_GEAENDERT } from "../../explorer/api";
 import { DATEI_OEFFNEN } from "../../explorer/oeffnen";
 import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import { werkzeug } from "../werkzeug";
@@ -48,6 +50,7 @@ const waehle = () => act(async () => {
 });
 
 beforeEach(async () => {
+  leereDateienCache();
   text = TEXT;
   notiz = { ...NOTIZ };
   invoke.mockReset().mockImplementation(async (befehl, args) => {
@@ -528,4 +531,98 @@ it("zeigt keinen Datei-öffnen-Knopf, wenn die Notiz-Kachel noch kein Dateiziel 
   await act(async () => root.render(<BrettAbspielen key="ohne-ziel" stand={{ ...BEISPIEL, elemente: [ohneZiel] }} aendern={aendern} />));
   const el = ort.querySelector<HTMLElement>('[data-id="OhneZiel"]')!;
   expect(el.querySelector('button[aria-label^="Datei öffnen"]')).toBeNull();
+});
+
+it("zeigt die Notiz sofort ohne auf brett_dateien zu warten und öffnet Links dennoch bei Bedarf (#3023)", async () => {
+  leereDateienCache();
+  let loeseDateien!: (v: unknown) => void;
+  invoke.mockReset().mockImplementation(async (befehl) => {
+    if (befehl === "brett_kachel_datei") return ["vault", notiz];
+    if (befehl === "brett_dateien") return await new Promise((resolve) => { loeseDateien = resolve; });
+    if (befehl === "dateien_text_lesen") return text;
+    if (befehl === "dateien_verweis") return PDF.kennung;
+    return null;
+  });
+
+  await act(async () => root.render(<BrettAbspielen key="schnell-notiz" stand={STAND} aendern={aendern} />));
+  // Even while brett_dateien (full vault stat scan) has NOT resolved, the note content is already rendered!
+  expect(karte().querySelector(".brett-notiz-scroll > p.gedaempft")).toBeNull();
+  expect(karte().querySelector(".cm-h1")?.textContent).toBe("Optik");
+
+  // Resolve background brett_dateien and verify wikilinks still open cleanly.
+  await act(async () => {
+    loeseDateien([["vault", notiz], ["vault", PDF]]);
+    await Promise.resolve();
+  });
+  await act(async () => (karte().querySelector(".cm-verweis") as HTMLElement).click());
+  const pdf = [...document.querySelectorAll("button")].find((el) => el.textContent === PDF.pfad)!;
+  expect(pdf).toBeDefined();
+});
+
+it("remountet Notiz-Kacheln ohne Ladezustand-Flackern und ohne redundantes brett_kachel_datei (#3023)", async () => {
+  const kachelCalls = () => invoke.mock.calls.filter(([b]) => b === "brett_kachel_datei").length;
+  expect(kachelCalls()).toBe(1);
+
+  // Unmount and remount to simulate viewport culling on pan/zoom.
+  await act(async () => root.render(<BrettAbspielen key="weg" stand={{ ...BEISPIEL, elemente: [] }} aendern={aendern} />));
+  await act(async () => root.render(<BrettAbspielen key="zurueck" stand={STAND} aendern={aendern} />));
+
+  expect(kachelCalls()).toBe(1);
+  expect(karte().querySelector(".brett-notiz-scroll > p.gedaempft")).toBeNull();
+  expect(karte().querySelector(".cm-h1")?.textContent).toBe("Optik");
+});
+
+it("behält die sichtbare Notiz bei DATEIEN_GEAENDERT und aktualisiert den Titel im Hintergrund (#3023)", async () => {
+  const titel = () => karte().querySelector<HTMLElement>(".brett-notiz-name")!;
+  expect(titel().textContent).toBe("Notiz.md");
+
+  let loeseNeu!: (v: unknown) => void;
+  const altImpl = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (befehl, args) => {
+    if (befehl === "brett_kachel_datei") return await new Promise((resolve) => { loeseNeu = resolve; });
+    return altImpl(befehl, args);
+  });
+
+  await act(async () => {
+    window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
+  });
+  // While refreshing in the background, the visible note must NOT fall back to p.gedaempft.
+  expect(karte().querySelector(".brett-notiz-scroll > p.gedaempft")).toBeNull();
+  expect(karte().querySelector(".cm-h1")?.textContent).toBe("Optik");
+
+  await act(async () => {
+    loeseNeu(["vault", { ...notiz, pfad: "Optik/Umbenannt.md" }]);
+    await Promise.resolve();
+  });
+  expect(titel().textContent).toBe("Umbenannt.md");
+});
+
+it("lädt Anhang-Bilder nach, wenn brett_dateien erst nach dem Notiztext ankommt (#3023)", async () => {
+  leereDateienCache();
+  const bild = { kennung: "01JF0000000000000000000003", pfad: "anhang/x.png", da: true };
+  const bytes = new Uint8Array([137, 80, 78, 71]).buffer;
+  let loeseDateien!: (v: unknown) => void;
+  invoke.mockReset().mockImplementation(async (befehl, args) => {
+    if (befehl === "brett_kachel_datei") return ["vault", notiz];
+    if (befehl === "brett_dateien") return await new Promise((resolve) => { loeseDateien = resolve; });
+    if (befehl === "dateien_text_lesen") return "# Optik\n\n![Skizze](anhang/x.png)\n\n[[blatt3.pdf]]";
+    if (befehl === "dateien_lesen" && args.datei === bild.kennung) return bytes;
+    return null;
+  });
+
+  await act(async () => root.render(<BrettAbspielen key="bild-spaet" stand={STAND} aendern={aendern} />));
+  // Text is already visible while the full vault file list is still pending.
+  expect(karte().querySelector(".cm-h1")?.textContent).toBe("Optik");
+
+  await act(async () => {
+    loeseDateien([["vault", notiz], ["vault", bild], ["vault", PDF]]);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  const img = karte().querySelector<HTMLImageElement>("img.anhang-img");
+  expect(img).not.toBeNull();
+  expect(img?.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+  expect(karte().textContent).not.toContain("Bild nicht gefunden");
 });
