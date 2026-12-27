@@ -11,6 +11,7 @@ import {
 } from "../tutor/verbindungen";
 import { GespeichertMarke } from "./gespeichert";
 import { Zeile } from "./Zeile";
+import "./zuordnung.css";
 
 /** Effective ordered list of LLM connections for automatic fallback (non-brain kinds excluded). */
 export function fallbackListe(daten: Verbindungen, arten: ArtWahl[]): Verbindung[] {
