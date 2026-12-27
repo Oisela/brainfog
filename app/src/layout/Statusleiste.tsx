@@ -606,13 +606,14 @@ function Aufnahme() {
     <span className="kopf-lauf kopf-aufnahme" role="group" aria-label="Aufnahme" data-testid="status-aufnahme" {...ui}>
       <span className="sprach-feedback-punkt" aria-hidden="true" />
       <span role="status">
-        Aufnahme läuft <span className="sprach-feedback-zeit">{mmss(z.seit === null ? 0 : (Date.now() - z.seit) / 1000)}</span>
+        <span className="kopf-aufnahme-lang">Aufnahme läuft </span>
+        <span className="sprach-feedback-zeit">{mmss(z.seit === null ? 0 : (Date.now() - z.seit) / 1000)}</span>
       </span>
       <MikrofonPegel />
       <button type="button" className="kopf-aufnahme-stopp" onClick={() => void sprachFeedback.stoppe()}>
         Stopp
       </button>
-      <button type="button" className="kopf-aufnahme-stopp" onClick={() => sprachFeedback.marke()}>
+      <button type="button" className="kopf-aufnahme-stopp kopf-aufnahme-marke" onClick={() => sprachFeedback.marke()}>
         Marke{z.marken ? ` (${z.marken})` : ""} <kbd>Alt+K</kbd>
       </button>
     </span>

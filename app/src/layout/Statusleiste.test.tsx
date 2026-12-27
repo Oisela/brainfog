@@ -125,24 +125,17 @@ describe("Statusleiste", () => {
       expect(fehlerFeld()?.hasAttribute("data-feedback-ui")).toBe(true);
       expect(fehlerFeld()?.textContent).toBe(langerFehler);
 
-      // Covered header (.probe / .tag-seite): do not show a stray error portal; corner fallback shows it.
-      const probe = document.createElement("div");
-      probe.className = "probe";
-      await act(async () => {
-        document.body.appendChild(probe);
-      });
-      expect(fehlerFeld()).toBeNull();
-      await act(async () => probe.remove());
-      expect(fehlerFeld()?.textContent).toBe(langerFehler);
-
-      const tag = document.createElement("div");
-      tag.className = "tag-seite";
-      await act(async () => {
-        document.body.appendChild(tag);
-      });
-      expect(fehlerFeld()).toBeNull();
-      await act(async () => tag.remove());
-      expect(fehlerFeld()?.textContent).toBe(langerFehler);
+      // Covered header (.probe / .pruef-wb-overlay / .tag-seite): do not show a stray error portal; corner fallback shows it.
+      for (const klasse of ["probe", "pruef-wb-overlay", "tag-seite"]) {
+        const decke = document.createElement("div");
+        decke.className = klasse;
+        await act(async () => {
+          document.body.appendChild(decke);
+        });
+        expect(fehlerFeld()).toBeNull();
+        await act(async () => decke.remove());
+        expect(fehlerFeld()?.textContent).toBe(langerFehler);
+      }
 
       zustand.mockReturnValue({ phase: "ruhe", seit: null, meldung: null });
       await zeige("ruhe");
@@ -150,7 +143,7 @@ describe("Statusleiste", () => {
       expect(fehlerFeld()).toBeNull();
     } finally {
       zustand.mockRestore();
-      document.querySelectorAll(".probe, .tag-seite").forEach((n) => n.remove());
+      document.querySelectorAll(".probe, .pruef-wb-overlay, .tag-seite").forEach((n) => n.remove());
     }
   });
 

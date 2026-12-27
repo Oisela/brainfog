@@ -207,7 +207,7 @@ describe("SprachFeedbackAnzeige (#2251)", () => {
     expect(box.querySelector('[data-testid="sprach-feedback"] .sprach-feedback-fehler')).not.toBeNull();
   });
 
-  it("shows the corner banner when the header is mounted but covered by .probe or .tag-seite (#3046)", async () => {
+  it("shows the corner banner when the header is mounted but covered by .probe, .pruef-wb-overlay or .tag-seite (#3046)", async () => {
     const kopf = document.createElement("span");
     document.body.appendChild(kopf);
     const sf = erstelleSf();
@@ -219,31 +219,21 @@ describe("SprachFeedbackAnzeige (#2251)", () => {
       await act(async () => sf.starte());
       expect(box.querySelector('[data-testid="sprach-feedback"]')).toBeNull();
 
-      // Mock exam (.probe) covers the header with position: fixed; inset: 0.
-      const probe = document.createElement("div");
-      probe.className = "probe";
-      await act(async () => {
-        document.body.appendChild(probe);
-      });
-      expect(box.querySelector('[data-testid="sprach-feedback"]')?.textContent).toContain("Aufnahme läuft");
+      for (const klasse of ["probe", "pruef-wb-overlay", "tag-seite"]) {
+        const decke = document.createElement("div");
+        decke.className = klasse;
+        await act(async () => {
+          document.body.appendChild(decke);
+        });
+        expect(box.querySelector('[data-testid="sprach-feedback"]')?.textContent).toContain("Aufnahme läuft");
 
-      await act(async () => probe.remove());
-      expect(box.querySelector('[data-testid="sprach-feedback"]')).toBeNull();
-
-      // Check-in / check-out (.tag-seite) hides the header with display: none.
-      const tag = document.createElement("div");
-      tag.className = "tag-seite";
-      await act(async () => {
-        document.body.appendChild(tag);
-      });
-      expect(box.querySelector('[data-testid="sprach-feedback"]')?.textContent).toContain("Aufnahme läuft");
-
-      await act(async () => tag.remove());
-      expect(box.querySelector('[data-testid="sprach-feedback"]')).toBeNull();
+        await act(async () => decke.remove());
+        expect(box.querySelector('[data-testid="sprach-feedback"]')).toBeNull();
+      }
     } finally {
       statusPlatz.setze(null);
       kopf.remove();
-      document.querySelectorAll(".probe, .tag-seite").forEach((n) => n.remove());
+      document.querySelectorAll(".probe, .pruef-wb-overlay, .tag-seite").forEach((n) => n.remove());
     }
   });
 });

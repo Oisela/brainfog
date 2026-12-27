@@ -207,6 +207,11 @@ span.kopf-lauf > .kopf-knopf:hover {
   .kopf-teiler {
     margin: var(--s2) var(--s1);
   }
+  .kopf-symbol,
+  .kopf-orte,
+  .kopf-rechts {
+    flex: none;
+  }
   .kopf-mitte {
     position: static;
     transform: none;
@@ -214,6 +219,14 @@ span.kopf-lauf > .kopf-knopf:hover {
     padding: 0 var(--s1);
     min-width: 0;
     max-width: none;
+  }
+  /* Narrow header (<= 920px): keep „Stopp“ visible during voice feedback; Alt+K still marks. */
+  .kopf-aufnahme[data-testid="status-aufnahme"] :is(.pegel-klein, .kopf-aufnahme-marke, .kopf-aufnahme-lang) {
+    display: none;
+  }
+  .kopf-aufnahme[data-testid="status-aufnahme"] {
+    gap: var(--s1);
+    padding: 0 var(--s1);
   }
 }
 
@@ -487,6 +500,18 @@ body:has(.testvault-streifen) .live-marke {
 }
 .kopf-live .live-punkt {
   position: static;
+}
+/* While a voice feedback records, keep the status bar in flex flow like update.css so Stopp stays unclipped at 1280 px too. */
+.kopfzeile:has([data-testid="status-aufnahme"].kopf-aufnahme) > :is(.kopf-symbol, .kopf-orte, .kopf-rechts) {
+  flex: none;
+}
+.kopfzeile:has([data-testid="status-aufnahme"].kopf-aufnahme) > .kopf-mitte {
+  position: static;
+  transform: none;
+  margin: 0 auto;
+  padding: 0 var(--s1);
+  min-width: 0;
+  max-width: none;
 }
 /* Nothing runs: the status bar is not there at all (7. 12.). */
 .kopf-mitte:not(:has(> :not(.kopf-marken:empty))) {

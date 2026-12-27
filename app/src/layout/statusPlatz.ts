@@ -9,8 +9,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 let element: HTMLElement | null = null;
 const hoerer = new Set<() => void>();
 
-/** Selectors of full-surface views that cover (`.probe`) or hide (`.tag-seite`) a mounted header. */
-const KOPF_VERDECKT = ".probe, .tag-seite";
+/** Selectors of full-surface views that cover (`.probe`, `.pruef-wb-overlay`) or hide (`.tag-seite`) a mounted header. */
+const KOPF_VERDECKT = ".probe, .pruef-wb-overlay, .tag-seite";
 const kopfVerdecktJetzt = () => typeof document !== "undefined" && document.querySelector(KOPF_VERDECKT) !== null;
 
 export const statusPlatz = {
