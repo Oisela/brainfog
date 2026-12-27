@@ -1392,8 +1392,16 @@ pub fn gleicher_block(
             || id.into(),
             |l| {
                 let mut m = l.element.clone();
-                for k in ["id", "x", "y"] {
+                let in_zelle = m.contains_key("col");
+                for k in ["id", "x", "y"]
+                    .into_iter()
+                    .chain(super::matrix::FELDER.iter().copied())
+                {
                     m.remove(k);
+                }
+                if in_zelle {
+                    m.remove("b");
+                    m.remove("h");
                 }
                 m.into()
             },

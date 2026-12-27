@@ -166,6 +166,7 @@ pub(super) fn setze(
         setze_kapitel(
             &liegt,
             &lebende,
+            &rollen_opt,
             (weitest, fertig, &begonnen(&log, plan)),
             relevant,
             &mut quellen,
@@ -292,6 +293,24 @@ fn setze_kapitel_einschuebe(
     liegt: &BTreeMap<String, platz::Liegt>,
     fertig: bool,
 ) -> Vec<Zwischenschritt> {
+    let hat_matrix = schritte.iter().any(|s| {
+        s.weg.as_ref().is_some_and(|w| w.matrix.is_some())
+            || s.teile
+                .iter()
+                .any(|t| t.weg.as_ref().is_some_and(|w| w.matrix.is_some()))
+    });
+    let mut matrix_unten = schritte
+        .iter()
+        .flat_map(|s| {
+            let teile: Vec<&WegPunkt> = s.teile.iter().filter_map(|t| t.weg.as_ref()).collect();
+            if teile.is_empty() {
+                s.weg.as_ref().into_iter().collect()
+            } else {
+                teile
+            }
+        })
+        .map(|w| w.platz[1] + w.platz[3])
+        .fold(0.0_f64, f64::max);
     let mut aus = Vec::new();
     let mut haenge_an = |w: &WegPunkt, nach: usize, abschnitt: Option<usize>| -> f64 {
         let mut unten = w.platz[1] + w.platz[3] + ABSTAND;
@@ -302,7 +321,18 @@ fn setze_kapitel_einschuebe(
             .enumerate()
         {
             let kachel = z.kachel.as_ref().and_then(|id| liegt.get(id));
-            let platz = kachel.map_or([w.platz[0], unten, KACHEL[0], KACHEL[1]], |l| l.kiste);
+            let platz = kachel.map_or_else(
+                || {
+                    if hat_matrix {
+                        let k = [w.platz[0], matrix_unten + ABSTAND, KACHEL[0], KACHEL[1]];
+                        matrix_unten = k[1] + k[3];
+                        k
+                    } else {
+                        [w.platz[0], unten, KACHEL[0], KACHEL[1]]
+                    }
+                },
+                |l| l.kiste,
+            );
             aus.push(Zwischenschritt {
                 nach: z.nach,
                 abschnitt: z.abschnitt,
@@ -325,7 +355,9 @@ fn setze_kapitel_einschuebe(
                 },
             });
             unten = platz[1] + platz[3] + ABSTAND;
-            schub += zwischen::SCHUB;
+            if !hat_matrix {
+                schub += zwischen::SCHUB;
+            }
         }
         schub
     };
@@ -358,9 +390,11 @@ enum Folge {
 /// KW5: the way of a lesson on chapters. The tiles laid while a chapter ran that are explainer
 /// tiles are its sections' main tiles, in order: the first is section 1, and so on; a section
 /// without one yet keeps its room. A chapter is a column, its sections lie below each other.
+#[allow(clippy::too_many_arguments)]
 fn setze_kapitel(
     liegt: &BTreeMap<String, platz::Liegt>,
     lebende: &dyn Fn(usize, &PlanPunkt) -> Vec<String>,
+    rollen: &[Option<&str>],
     (weitest, fertig, begonnen): (Option<usize>, bool, &[Begonnen]),
     relevant: bool,
     quellen: &mut BTreeMap<usize, Quelle>,
@@ -380,6 +414,38 @@ fn setze_kapitel(
                 .filter(|id| liegt.contains_key(id))
         })
         .collect();
+    let rollen_je_kachel: Vec<Option<&str>> = raster
+        .iter()
+        .map(|k| rollen.get(k.schritt).copied().flatten())
+        .collect();
+    let folge_matrix: Vec<Option<matrix::Matrix>> = if nutze_matrix(&haupt, liegt) {
+        let base = matrix_layout(&rollen_je_kachel);
+        let mut belegt_zellen: Vec<matrix::Zelle> =
+            liegt.values().filter_map(|l| l.zelle.clone()).collect();
+        (0..raster.len())
+            .map(|i| {
+                let m = if haupt[i].is_some() {
+                    base[i].clone()
+                } else if let Some(frei) = freie_matrix_zelle(&rollen_je_kachel, i, &belegt_zellen)
+                {
+                    if let Some(z) = frei.zelle() {
+                        belegt_zellen.push(z);
+                    }
+                    frei
+                } else {
+                    base[i].clone()
+                };
+                Some(m)
+            })
+            .collect()
+    } else {
+        vec![None; raster.len()]
+    };
+    let matrix_plaetze = if folge_matrix.iter().any(Option::is_some) {
+        Some(matrix_oder_spalte_folge(&haupt, &folge_matrix, liegt))
+    } else {
+        None
+    };
     let kiste = |i: usize| {
         haupt[i]
             .as_ref()
@@ -411,12 +477,16 @@ fn setze_kapitel(
         ),
     };
     let platz = |i: usize| {
-        kiste(i).unwrap_or([
-            x0 + raster[i].spalte as f64 * b,
-            y0 + raster[i].zeile as f64 * h,
-            KACHEL[0],
-            KACHEL[1],
-        ])
+        matrix_plaetze
+            .as_ref()
+            .map(|ps| ps[i])
+            .or_else(|| kiste(i))
+            .unwrap_or([
+                x0 + raster[i].spalte as f64 * b,
+                y0 + raster[i].zeile as f64 * h,
+                KACHEL[0],
+                KACHEL[1],
+            ])
     };
     // A part was there before when the lesson began it, or a later part or chapter; the chapter
     // itself when the farthest step is its own or later. A part still to come in the chapter that
@@ -460,7 +530,7 @@ fn setze_kapitel(
             pruefungsrelevant: relevant && i == 0,
             // NO8: the walk counts steps; a chapter's sections are not tiles of their own yet.
             gang: None,
-            matrix: None,
+            matrix: folge_matrix[i].clone(),
         };
         match k.teil {
             Some(t) => schritte[k.schritt].teile[t].weg = Some(punkt),
@@ -696,22 +766,13 @@ pub fn matrix_pixel(m: &matrix::Matrix) -> Option<(u32, u32)> {
     Some(((k[2] * 10.0).round() as u32, (k[3] * 10.0).round() as u32))
 }
 
-/// Returns the pixel size `(breite, hoehe)` of each step of a planned lesson: fixed `960×540`
-/// for chapter lessons, otherwise each step's planned Matrix-Raster cell size.
+/// Returns the pixel size `(breite, hoehe)` of each step of a planned lesson from its planned
+/// 2D Matrix-Raster cell size (including chapter lessons).
 pub fn plan_kachel_pixel(
     skizze: Option<&super::Lehrskizze>,
     anzahl: usize,
 ) -> Vec<Option<(u32, u32)>> {
     let rollen = super::rollen_aus_skizze(skizze, anzahl);
-    if rollen.contains(&Some(super::super::spalten::KAPITEL)) {
-        return vec![
-            Some((
-                (KACHEL[0] * 10.0).round() as u32,
-                (KACHEL[1] * 10.0).round() as u32,
-            ));
-            anzahl
-        ];
-    }
     matrix_layout(&rollen).iter().map(matrix_pixel).collect()
 }
 
@@ -1006,6 +1067,7 @@ mod tests {
         setze_kapitel(
             &liegt,
             &lebende,
+            &[Some("kapitel")],
             (Some(0), false, &[]),
             false,
             &mut quellen,
@@ -1190,5 +1252,95 @@ mod tests {
             .unwrap();
         assert!(!matrix::ueberlappen(&z1, &frei));
         assert_eq!((frei.b, frei.h), (z1.b, z1.h));
+    }
+
+    #[test]
+    fn fresh_chapter_lesson_uses_2d_matrix_raster_and_legacy_stays_columns() {
+        let mk = |titel: &str, teile: Vec<PlanPunkt>| PlanPunkt {
+            titel: titel.into(),
+            stand: TutorPlanStand::Kommend,
+            teile,
+            kacheln: Vec::new(),
+            weg: None,
+        };
+        let lebende = |_s: usize, _p: &PlanPunkt| -> Vec<String> { Vec::new() };
+        let rollen = [Some("kapitel"), Some("kapitel")];
+
+        // Fresh chapter lesson without sections: 2 chapters in 2D Matrix-Raster, not 96×54 stack.
+        let mut ohne_teile = vec![mk("Kapitel 1", vec![]), mk("Kapitel 2", vec![])];
+        setze_kapitel(
+            &BTreeMap::new(),
+            &lebende,
+            &rollen,
+            (None, false, &[]),
+            false,
+            &mut BTreeMap::new(),
+            (&[], "p", &[]),
+            &mut ohne_teile,
+        );
+        let m0 = ohne_teile[0].weg.as_ref().unwrap().matrix.as_ref().unwrap();
+        let m1 = ohne_teile[1].weg.as_ref().unwrap().matrix.as_ref().unwrap();
+        assert_eq!(m0.raster.as_deref(), Some(MATRIX_RASTER));
+        assert_eq!(m0.buchstabe.as_deref(), Some("A"));
+        assert_eq!(m1.buchstabe.as_deref(), Some("B"));
+        assert!(
+            ohne_teile[1].weg.as_ref().unwrap().platz[0]
+                > ohne_teile[0].weg.as_ref().unwrap().platz[0]
+        );
+        assert_ne!(
+            &ohne_teile[0].weg.as_ref().unwrap().platz[2..],
+            &[96.0, 54.0]
+        );
+
+        // Fresh chapter lesson with sections: every section gets a non-overlapping matrix cell.
+        let mut mit_teilen = vec![
+            mk("Kapitel 1", vec![mk("1.1", vec![]), mk("1.2", vec![])]),
+            mk("Kapitel 2", vec![mk("2.1", vec![]), mk("2.2", vec![])]),
+        ];
+        let zw = vec![zwischen::Roh {
+            nach: 1,
+            abschnitt: Some(1),
+            id: Some("zw1".into()),
+            titel: "Einschub".into(),
+            kachel: None,
+        }];
+        setze_kapitel(
+            &BTreeMap::new(),
+            &lebende,
+            &rollen,
+            (None, false, &[]),
+            false,
+            &mut BTreeMap::new(),
+            (&[], "p", &zw),
+            &mut mit_teilen,
+        );
+        let einschuebe = setze_kapitel_einschuebe(&mut mit_teilen, &zw, &BTreeMap::new(), false);
+        let teile_weg: Vec<&WegPunkt> = mit_teilen
+            .iter()
+            .flat_map(|s| s.teile.iter().map(|t| t.weg.as_ref().unwrap()))
+            .collect();
+        let zellen: Vec<matrix::Zelle> = teile_weg
+            .iter()
+            .map(|w| w.matrix.as_ref().unwrap().zelle().unwrap())
+            .collect();
+        assert_eq!(zellen.len(), 4);
+        assert_eq!(
+            teile_weg
+                .iter()
+                .map(|w| w.matrix.as_ref().unwrap().buchstabe.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            ["A", "B", "C", "D"]
+        );
+        for i in 0..zellen.len() {
+            for j in (i + 1)..zellen.len() {
+                assert!(!matrix::ueberlappen(&zellen[i], &zellen[j]));
+            }
+        }
+        // Unlaid Einschub lies below every planned matrix section cell (no overlap).
+        let max_unten = teile_weg
+            .iter()
+            .map(|w| w.platz[1] + w.platz[3])
+            .fold(0.0_f64, f64::max);
+        assert!(einschuebe[0].weg.platz[1] >= max_unten);
     }
 }

@@ -362,8 +362,82 @@ fn im_feld(v: &Value, feld: &str) -> Result<[f64; 2], String> {
 ///
 /// A place that is taken moves on (right or down) until it is free: tiles never overlap (rule 1).
 /// `x` and `y` of the tutor do not count.
+/// Standard raster name and column count for auto-assigned 2D Matrix-Raster blocks.
+const MATRIX_RASTER: &str = "Lektion";
+const MATRIX_SPALTEN: u32 = 4;
+
+fn soll_auto_matrix(liegt: &[Liegt]) -> bool {
+    let hat_matrix = liegt.iter().any(|l| l.zelle.is_some());
+    let hat_alt = liegt
+        .iter()
+        .any(|l| !l.ich && l.art != "weg" && matrix::traegt(&l.art) && l.zelle.is_none());
+    hat_matrix || !hat_alt
+}
+
+fn auto_span(el: &Map<String, Value>, idx: usize) -> (u32, u32) {
+    if art(el) == "abfrage" && el.get("abfrage").and_then(Value::as_str) == Some("feynman") {
+        return (2, 2);
+    }
+    match idx % 4 {
+        0 => (2, 1),
+        1 => (2, 2),
+        2 => (1, 2),
+        _ => (1, 1),
+    }
+}
+
+fn freie_matrix_zelle(
+    belegt: &[matrix::Zelle],
+    raster: &str,
+    sb: u32,
+    sh: u32,
+) -> Option<(u32, u32)> {
+    for row in 0..=matrix::MAX_ZELLE {
+        for col in 0..=MATRIX_SPALTEN.saturating_sub(sb) {
+            let kand = matrix::Zelle {
+                raster: raster.into(),
+                col,
+                row,
+                b: sb,
+                h: sh,
+                rahmen: None,
+            };
+            if !belegt.iter().any(|b| matrix::ueberlappen(b, &kand)) {
+                return Some((col, row));
+            }
+        }
+    }
+    None
+}
+
 pub fn lege(liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<(), String> {
-    lege_ab(liegt, neu, None)
+    lege_ab(liegt, neu, None, None)
+}
+
+/// Places a `brett_block` call: on new or matrix boards without legacy non-matrix tiles, elements
+/// lacking `col`/`row` (and `neben`/`unter`/`an`) automatically receive a free 2D Matrix-Raster
+/// cell (`raster`, `col`, `row`, `spanB`, `spanH`, `buchstabe`). Legacy boards stay untouched.
+pub fn lege_block(
+    liegt: Vec<Liegt>,
+    neu: Vec<&mut Map<String, Value>>,
+    vorher: Option<&BrettStand>,
+) -> Result<(), String> {
+    let mut buchstaben = std::collections::BTreeSet::new();
+    if let Some(st) = vorher {
+        for l in &st.elemente {
+            let id = l.element.get("id").and_then(Value::as_str);
+            if !liegt.iter().any(|x| Some(x.id.as_str()) == id) {
+                continue;
+            }
+            if let Ok(mx) = matrix::aus(&l.element) {
+                if let Some(b) = mx.buchstabe {
+                    let r = mx.raster.unwrap_or_default();
+                    buchstaben.insert((r, b));
+                }
+            }
+        }
+    }
+    lege_ab(liegt, neu, None, Some(buchstaben))
 }
 
 /// Start at the reservation for a single inserted lesson tile.
@@ -372,15 +446,50 @@ pub fn lege_am(
     neu: Vec<&mut Map<String, Value>>,
     [x, y, b, _]: Kiste,
 ) -> Result<(), String> {
-    lege_ab(liegt, neu, Some([x, y, b]))
+    lege_ab(liegt, neu, Some([x, y, b]), None)
 }
 
 fn lege_ab(
     mut liegt: Vec<Liegt>,
     neu: Vec<&mut Map<String, Value>>,
     anker: Option<[f64; 3]>,
+    auto_buchstaben: Option<std::collections::BTreeSet<(String, String)>>,
 ) -> Result<(), String> {
     let neu = skizze_dann_dreid(neu);
+    let auto_active = anker.is_none() && auto_buchstaben.is_some() && soll_auto_matrix(&liegt);
+    let mut belegt_buchstaben = auto_buchstaben.unwrap_or_default();
+    let default_raster = if liegt
+        .iter()
+        .any(|l| l.zelle.as_ref().is_some_and(|z| z.raster == MATRIX_RASTER))
+    {
+        MATRIX_RASTER.to_string()
+    } else {
+        liegt
+            .iter()
+            .find_map(|l| l.zelle.as_ref().map(|z| z.raster.clone()))
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| MATRIX_RASTER.to_string())
+    };
+    let mut belegt_zellen: Vec<matrix::Zelle> = Vec::new();
+    let mut auto_idx = 0usize;
+    if auto_active {
+        belegt_zellen.extend(liegt.iter().filter_map(|l| l.zelle.clone()));
+        auto_idx = belegt_zellen
+            .iter()
+            .filter(|z| z.raster == default_raster)
+            .count();
+        for (_, el) in &neu {
+            if let Some(z) = zelle(el) {
+                belegt_zellen.push(z);
+            }
+            if let Ok(mx) = matrix::aus(el) {
+                if let Some(b) = mx.buchstabe {
+                    let r = mx.raster.unwrap_or_else(|| default_raster.clone());
+                    belegt_buchstaben.insert((r, b));
+                }
+            }
+        }
+    }
     // His own notes and strokes do not steer the tutor's flow; they only stand in its way.
     // With a sketch's head: a column that begins with a sketch begins at its title (review 2).
     let alles: Vec<Kiste> = liegt.iter().filter(|l| !l.ich).map(Liegt::platz).collect();
@@ -436,6 +545,51 @@ fn lege_ab(
             return Err(format!(
                 "`{feld}`: nur eines von `neben`, `unter` und `an`."
             ));
+        }
+        // #3083: on new or matrix boards, a `brett_block` element without coordinates gets a free
+        // 2D Matrix-Raster cell instead of falling back to the legacy vertical stack.
+        if auto_active
+            && neben.is_none()
+            && unter.is_none()
+            && an.is_none()
+            && matrix::traegt(art(el))
+            && zelle(el).is_none()
+        {
+            if art(el) == "text" {
+                let text = el.get("text").and_then(Value::as_str).unwrap_or_default();
+                pruefe_merksatz(text).map_err(|f| format!("`{feld}`: {f}"))?;
+            }
+            let raster = el
+                .get("raster")
+                .and_then(Value::as_str)
+                .filter(|r| !r.trim().is_empty())
+                .map_or_else(|| default_raster.clone(), str::to_string);
+            let (sb, sh) = auto_span(el, auto_idx);
+            if let Some((col, row)) = freie_matrix_zelle(&belegt_zellen, &raster, sb, sh) {
+                el.insert("raster".into(), json!(raster));
+                el.insert("col".into(), json!(col));
+                el.insert("row".into(), json!(row));
+                el.insert("spanB".into(), json!(sb));
+                el.insert("spanH".into(), json!(sh));
+                if el.get("buchstabe").is_none_or(Value::is_null) {
+                    if let Some(ch) = ('A'..='Z')
+                        .map(|c| c.to_string())
+                        .find(|b| !belegt_buchstaben.contains(&(raster.clone(), b.clone())))
+                    {
+                        belegt_buchstaben.insert((raster.clone(), ch.clone()));
+                        el.insert("buchstabe".into(), json!(ch));
+                    }
+                }
+                belegt_zellen.push(matrix::Zelle {
+                    raster,
+                    col,
+                    row,
+                    b: sb,
+                    h: sh,
+                    rahmen: None,
+                });
+                auto_idx += 1;
+            }
         }
         // A tile in a Matrix-Raster cell lies where its cell is: never pushed, never in the flow.
         if let Some(mut z) = zelle(el) {
@@ -1491,5 +1645,127 @@ mod tests {
         let _ = lege(vec![], vec![&mut bad]);
         assert_eq!(bad["b"], json!(0));
         assert_eq!(bad["h"], json!(0));
+    }
+
+    #[test]
+    fn lege_block_assigns_2d_matrix_cells_on_new_board_and_keeps_legacy_board() {
+        // Fresh board without col/row/raster: auto-assigned 2D Matrix-Raster cells with letters.
+        let mut neu = vec![
+            el(json!({"id": "a", "art": "formel", "formel": "$E=mc^2$"})),
+            el(json!({"id": "b", "art": "text", "text": "Energie-Masse-Äquivalenz."})),
+            el(json!({"id": "c", "art": "abfrage", "abfrage": "feynman"})),
+        ];
+        lege_block(vec![], neu.iter_mut().collect(), None).unwrap();
+        let k: Vec<Kiste> = neu.iter().map(rahmen).collect();
+        for (i, e) in neu.iter().enumerate() {
+            assert_eq!(e["raster"], json!("Lektion"), "tile {i}: {e:?}");
+            assert!(e["col"].is_u64() && e["row"].is_u64(), "tile {i}: {e:?}");
+            let sb = e["spanB"].as_u64().unwrap() as u32;
+            let sh = e["spanH"].as_u64().unwrap() as u32;
+            assert!(matrix::GROESSEN.contains(&(sb, sh)), "tile {i}: {e:?}");
+        }
+        assert_eq!(
+            (
+                neu[0]["col"].as_u64(),
+                neu[0]["row"].as_u64(),
+                neu[0]["buchstabe"].as_str()
+            ),
+            (Some(0), Some(0), Some("A"))
+        );
+        assert_eq!(
+            (
+                neu[1]["col"].as_u64(),
+                neu[1]["row"].as_u64(),
+                neu[1]["buchstabe"].as_str()
+            ),
+            (Some(2), Some(0), Some("B"))
+        );
+        assert!(
+            k[1][0] > k[0][0],
+            "multi-column 2D, not 1-column stack: {k:?}"
+        );
+        assert_eq!((&neu[2]["spanB"], &neu[2]["spanH"]), (&json!(2), &json!(2)));
+        assert_eq!(neu[2]["buchstabe"], json!("C"));
+        for i in 0..k.len() {
+            for j in (i + 1)..k.len() {
+                assert!(!auf(&k[i], &k[j]), "{k:?}");
+            }
+        }
+
+        // Second call on the same matrix board skips occupied cells and existing letters.
+        let vorher = BrettStand {
+            id: "b1".into(),
+            titel: "Neu".into(),
+            fach: None,
+            thema: None,
+            lektion: None,
+            cortex: None,
+            elemente: neu
+                .iter()
+                .cloned()
+                .map(|element| crate::bretter::Liegend {
+                    element,
+                    wer: crate::bretter::Wer::Tutor,
+                    schritt: None,
+                })
+                .collect(),
+            fremde: vec![],
+            verbindungen: vec![],
+            schritte: vec![],
+            gemeldet: vec![],
+            antworten: vec![],
+            mit_art: false,
+            feld_analyse: None,
+        };
+        let belegt = liegt(&vorher, &BTreeMap::new());
+        let mut zweiter = [el(json!({"id": "d", "art": "graph"}))];
+        lege_block(belegt, zweiter.iter_mut().collect(), Some(&vorher)).unwrap();
+        assert_eq!(zweiter[0]["raster"], json!("Lektion"));
+        assert_eq!(zweiter[0]["buchstabe"], json!("D"));
+        let z_neu = zelle_aus(&zweiter[0]).unwrap();
+        for e in &neu {
+            assert!(!matrix::ueberlappen(&zelle_aus(e).unwrap(), &z_neu));
+        }
+
+        // Legacy board with non-matrix tiles stays untouched (no matrix fields injected).
+        let alt_lies = vec![alt("legacy", [2.0, 2.0, 40.0, 20.0])];
+        let mut alt_neu = [el(json!({"id": "e", "art": "formel", "formel": "$F=ma$"}))];
+        lege_block(alt_lies, alt_neu.iter_mut().collect(), None).unwrap();
+        assert!(alt_neu[0].get("raster").is_none());
+        assert!(alt_neu[0].get("col").is_none());
+        assert!(alt_neu[0].get("buchstabe").is_none());
+
+        // Mixed batch: auto-assigned element avoids explicit cell in the same call.
+        let mut gemischt = [
+            el(json!({"id": "m0", "art": "formel", "formel": "$a$"})),
+            el(
+                json!({"id": "m1", "art": "graph", "raster": "Lektion", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A"}),
+            ),
+        ];
+        lege_block(vec![], gemischt.iter_mut().collect(), None).unwrap();
+        assert!(!matrix::ueberlappen(
+            &zelle_aus(&gemischt[0]).unwrap(),
+            &zelle_aus(&gemischt[1]).unwrap()
+        ));
+        assert_ne!(gemischt[0]["buchstabe"], gemischt[1]["buchstabe"]);
+
+        // Explicit `an` on a drawing stays attached instead of taking a matrix cell.
+        let mut skizze = [
+            el(json!({"id": "p", "art": "pfad", "b": 20, "h": 20, "d": "M 0 0 L 100 100"})),
+            el(json!({"id": "t", "art": "text", "text": "x", "an": "p", "punkt": [50, 50]})),
+        ];
+        lege_block(vec![], skizze.iter_mut().collect(), None).unwrap();
+        assert!(skizze[0].get("col").is_some());
+        assert!(skizze[1].get("col").is_none());
+
+        // Too-long `text` merksatz is still rejected even when auto-assigned to a matrix cell.
+        let mut lang = [el(
+            json!({"id": "l", "art": "text", "text": "Wort ".repeat(17)}),
+        )];
+        assert!(lege_block(vec![], lang.iter_mut().collect(), None).is_err());
+    }
+
+    fn zelle_aus(e: &Map<String, Value>) -> Option<matrix::Zelle> {
+        matrix::aus(e).ok()?.zelle()
     }
 }

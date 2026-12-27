@@ -382,7 +382,10 @@ impl Werkzeuge {
             })?;
         let mut el = alt.element.clone();
         // Place and ties belong to the old board; the core places the copy and gives it an ID.
-        for k in ["id", "x", "y", "neben", "unter", "an", "graph"] {
+        for k in ["id", "x", "y", "neben", "unter", "an", "graph"]
+            .into_iter()
+            .chain(bretter::matrix::FELDER.iter().copied())
+        {
             el.remove(k);
         }
         let mut aufruf = json!({ "elemente": [Value::Object(el)] });
@@ -729,6 +732,7 @@ impl Werkzeuge {
         };
         match anker {
             Some(platz) => platz::lege_am(liegt, neue, platz),
+            None if block.is_some() => platz::lege_block(liegt, neue, vorher.as_ref()),
             None => platz::lege(liegt, neue),
         }
         .map_err(|f| format!("Fehler: {f}"))?;
@@ -1951,8 +1955,17 @@ mod tests {
             Some(k_neu.as_str())
         );
         assert!(
-            nach.schritte[1].weg.as_ref().unwrap().platz[1] > anker[1],
-            "step 2 placeholder must stay below the inserted step"
+            nach.schritte[0].weg.as_ref().unwrap().matrix.is_some()
+                && nach.schritte[1].weg.as_ref().unwrap().matrix.is_some(),
+            "lesson stays in 2D Matrix-Raster after brett_block"
+        );
+        let p2 = nach.schritte[1].weg.as_ref().unwrap().platz;
+        let ueberlappt = |a: [f64; 4], b: [f64; 4]| {
+            a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+        };
+        assert!(
+            !ueberlappt(p2, anker),
+            "inserted step {anker:?} must not overlap step 2 {p2:?}"
         );
 
         let bs = bretter::lesen(vault, &brett).unwrap();
@@ -2284,6 +2297,87 @@ mod tests {
         assert_eq!(elemente[1]["art"], "abfrage");
         assert_eq!(elemente[1]["aufdecken"], true);
         assert_eq!(elemente[2]["art"], "kopie");
+    }
+
+    #[test]
+    fn brett_block_auto_assigns_2d_matrix_cells_on_new_board_and_keeps_legacy_board() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let echt = Wunsch::default();
+
+        // New whiteboard without col/row/raster: auto-assigned 2D Matrix-Raster cells + letters.
+        let laid = crate::testhilfe::json(
+            &w.brett_block(
+                &json!({
+                    "neues_whiteboard": true,
+                    "titel": "Freier Tutor Matrix",
+                    "block": {
+                        "thema": "Impulserhaltung",
+                        "art": "frei",
+                        "schritte": [
+                            {"kachel": 1, "satz": "Hier steht der Impuls."},
+                            {"kachel": 2, "satz": "Daneben der Merksatz."}
+                        ]
+                    },
+                    "elemente": [
+                        {"art": "formel", "formel": "$p = m \\cdot v$", "herkunft": "hergeleitet"},
+                        {"art": "text", "text": "Impuls bleibt in abgeschlossenen Systemen erhalten."}
+                    ]
+                }),
+                &echt,
+            )
+            .unwrap(),
+        );
+        let brett_id = laid["brett"].as_str().unwrap();
+        let gelesen = crate::testhilfe::json(&w.brett_lesen(&json!({"brett": brett_id})).unwrap());
+        let elemente = gelesen["elemente"].as_array().unwrap();
+        assert_eq!(elemente.len(), 2, "{gelesen}");
+        assert_eq!(elemente[0]["raster"], "Lektion", "{gelesen}");
+        assert_eq!(elemente[1]["raster"], "Lektion", "{gelesen}");
+        assert_eq!(elemente[0]["buchstabe"], "A", "{gelesen}");
+        assert_eq!(elemente[1]["buchstabe"], "B", "{gelesen}");
+        assert!(
+            elemente[1]["lage"][0].as_i64().unwrap() > elemente[0]["lage"][0].as_i64().unwrap(),
+            "multi-column 2D layout instead of vertical stack: {gelesen}"
+        );
+        assert!(elemente[0]["spanB"].is_u64() && elemente[0]["spanH"].is_u64());
+
+        // Legacy board (separate board with existing non-matrix tile) stays in legacy layout.
+        let (_d2, w2) = crate::testhilfe::beispiel();
+        w2.vault().set_device("pc").unwrap();
+        let alt_laid = crate::testhilfe::json(
+            &w2.brett_lege(
+                &json!({
+                    "elemente": [{"art": "formel", "formel": "$E=mc^2$", "herkunft": "hergeleitet"}]
+                }),
+                &echt,
+            )
+            .unwrap(),
+        );
+        let alt_id = alt_laid["brett"].as_str().unwrap();
+        let _ = w2
+            .brett_block(
+                &json!({
+                    "brett": alt_id,
+                    "block": {
+                        "thema": "Nachsatz",
+                        "art": "frei",
+                        "schritte": [{"kachel": 1, "satz": "Noch eine Formel."}]
+                    },
+                    "elemente": [{"art": "text", "text": "Kurztext."}]
+                }),
+                &echt,
+            )
+            .unwrap();
+        let alt_gelesen =
+            crate::testhilfe::json(&w2.brett_lesen(&json!({"brett": alt_id})).unwrap());
+        let alt_el = alt_gelesen["elemente"].as_array().unwrap();
+        assert!(
+            alt_el
+                .iter()
+                .all(|e| e.get("raster").is_none() && e.get("buchstabe").is_none()),
+            "legacy board must stay non-matrix: {alt_gelesen}"
+        );
     }
 
     #[test]
