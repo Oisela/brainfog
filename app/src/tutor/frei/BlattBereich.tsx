@@ -140,6 +140,7 @@ export function BlattBereich({ steuerung, mitZeile = false }: { steuerung: FreiS
       <span>„{b.titel}“ steht unter Aufgaben.</span>
       <button
         className="verweis"
+        title="Eingetragenes Blatt im Fach öffnen"
         onClick={() => {
           oeffneFach({ fach: b.ergebnis.fach, reiter: "aufgaben", blatt: b.ergebnis.blatt });
           steuerung.blattZu();

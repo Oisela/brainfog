@@ -817,4 +817,14 @@ describe("Seite Tutor (0.6, A1)", () => {
       vi.mocked(invoke).mockImplementation(vorher);
     }
   });
+
+  it("FB3031: gives all start-card action buttons descriptive hover tooltips", async () => {
+    const startKarte = ziel.querySelector<HTMLElement>('[data-testid="tutor-start-karte"]')!;
+    expect(startKarte).not.toBeNull();
+    const knoepfe = [...startKarte.querySelectorAll<HTMLButtonElement>(".tutor-start-btn")];
+    expect(knoepfe.length).toBeGreaterThanOrEqual(4);
+    for (const b of knoepfe) {
+      expect(b.title, b.textContent ?? "").toBeTruthy();
+    }
+  });
 });

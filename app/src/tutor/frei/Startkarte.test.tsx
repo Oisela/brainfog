@@ -132,4 +132,14 @@ describe("start card", () => {
     const css = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
     expect(css).toContain(".shell:has(> .hans-unten.hans-seite) .hans-karte.hans-start > .hans-karte-kopf");
   });
+
+  it("FB3031: provides hover tooltips including keyboard shortcuts on start-card buttons", async () => {
+    await zeige();
+    for (const b of box.querySelectorAll<HTMLButtonElement>(".hans-weg")) {
+      expect(b.title).toBeTruthy();
+    }
+    expect(box.querySelector<HTMLButtonElement>('button[aria-keyshortcuts="U"]')?.title).toContain("(U)");
+    expect(box.querySelector<HTMLButtonElement>('button[aria-keyshortcuts="L"]')?.title).toContain("(L)");
+    expect(box.querySelector<HTMLButtonElement>('button[aria-keyshortcuts="O"]')?.title).toContain("(O)");
+  });
 });

@@ -295,6 +295,11 @@ function TutorStartKarte({ onOeffneWhiteboard }: { onOeffneWhiteboard: () => voi
           <button
             type="button"
             className="tutor-start-btn primaer"
+            title={
+              vorschlag
+                ? t("Offene Sitzung im Tutor fortsetzen", "Continue open session in tutor")
+                : t("Neue Lektion oder Übung erstellen", "Create new lesson or exercise")
+            }
             onClick={() => {
               if (vorschlag) void oeffneGespeichertesBrett(vorschlag);
               else lektionFenster.oeffne({});
@@ -315,13 +320,28 @@ function TutorStartKarte({ onOeffneWhiteboard }: { onOeffneWhiteboard: () => voi
               )}
         </p>
         <div className="tutor-start-aktionen">
-          <button type="button" className="tutor-start-btn" onClick={onOeffneWhiteboard}>
+          <button
+            type="button"
+            className="tutor-start-btn"
+            title={t("Interaktives Whiteboard anzeigen", "Show interactive whiteboard")}
+            onClick={onOeffneWhiteboard}
+          >
             {t("Whiteboard öffnen", "Open whiteboard")}
           </button>
-          <button type="button" className="tutor-start-btn" onClick={() => lektionFenster.oeffne({})}>
+          <button
+            type="button"
+            className="tutor-start-btn"
+            title={t("Neue Lektion aus deinen Dateien erstellen", "Create a new lesson from your files")}
+            onClick={() => lektionFenster.oeffne({})}
+          >
             {t("Lektion erstellen", "Create lesson")}
           </button>
-          <button type="button" className="tutor-start-btn" onClick={() => lektionFenster.oeffne({ uebung: true })}>
+          <button
+            type="button"
+            className="tutor-start-btn"
+            title={t("Neue Übung mit Theorie-Kacheln erstellen", "Create a new exercise with theory tiles")}
+            onClick={() => lektionFenster.oeffne({ uebung: true })}
+          >
             {t("Übung + Theorie", "Exercise + theory")}
           </button>
           <button

@@ -242,9 +242,15 @@ export function TutorAnsicht({
 
       {!laeuft && (hinweis !== null || z.angebot?.applet) && (
         <div className="tutor-angebot">
-          {hinweis !== null && hinweisMoeglich && <button onClick={onHinweis}>Nächsten Hinweis öffnen</button>}
+          {hinweis !== null && hinweisMoeglich && (
+            <button title="Nächsten Hinweis der Aufgabe öffnen" onClick={onHinweis}>
+              Nächsten Hinweis öffnen
+            </button>
+          )}
           {z.angebot?.applet && !z.applet && (
-            <button onClick={onApplet}>{`Applet zeigen: ${z.angebot.applet.titel}`}</button>
+            <button title={`Applet „${z.angebot.applet.titel}“ öffnen`} onClick={onApplet}>
+              {`Applet zeigen: ${z.angebot.applet.titel}`}
+            </button>
           )}
         </div>
       )}
@@ -252,13 +258,17 @@ export function TutorAnsicht({
       {z.applet && (
         <div className="tutor-applet">
           {applet}
-          <button className="tutor-zu" onClick={onAppletZu}>
+          <button className="tutor-zu" title="Applet schließen" onClick={onAppletZu}>
             Applet schließen
           </button>
         </div>
       )}
 
-      {schild && <span className={`hans-schild z-${schild}`}>{SCHILD[schild]}</span>}
+      {schild && (
+        <span className={`hans-schild z-${schild}`} title={`Tutor-Status: ${SCHILD[schild]}`}>
+          {SCHILD[schild]}
+        </span>
+      )}
       {/* Line and notices above the row: the field and its buttons stay where they are (test 29. 11.). */}
       {z.zeile && (
         <p className="gedaempft tutor-zeile" role="status">

@@ -1247,7 +1247,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       )}
       {/* Live context anchor so the Tutor always knows which Lektion/Übung is active. */}
       {spalte && strukturKontext && (
-        <div className="hans-kontext-leiste" data-testid="hans-kontext-leiste">
+        <div className="hans-kontext-leiste" data-testid="hans-kontext-leiste" title={strukturKontext}>
           <span className="hans-kontext-ort">
             <strong>{t("Kontext:", "Context:")}</strong> {strukturKontext}
           </span>
@@ -1312,7 +1312,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               </span>
             )}
             {schild && schild !== "wartet" && (
-              <span className={`hans-schild z-${schild}`} data-testid="hans-schild">
+              <span
+                className={`hans-schild z-${schild}`}
+                data-testid="hans-schild"
+                title={t(`Tutor-Status: ${schildText(schild, sprache)}`, `Tutor status: ${schildText(schild, sprache)}`)}
+              >
                 {schildText(schild, sprache)}
               </span>
             )}
@@ -1576,7 +1580,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             )}
             {/* Folded: status badge sits right in the bar; unfolded: switches up into `.hans-karte-kopf`; hidden while idle (4. 12.) or when the status text already says "… denkt nach …" (#2006). */}
             {!zeigeKarte && schild && schild !== "wartet" && schild !== "denkt" && (
-              <span className={`hans-schild z-${schild}`} data-testid="hans-schild">
+              <span
+                className={`hans-schild z-${schild}`}
+                data-testid="hans-schild"
+                title={t(`Tutor-Status: ${schildText(schild, sprache)}`, `Tutor status: ${schildText(schild, sprache)}`)}
+              >
                 {schildText(schild, sprache)}
               </span>
             )}
@@ -1593,7 +1601,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             {stand && !bereit && (stand.budget && stand.budget.rest_usd <= 0 ? (
               <BudgetLink />
             ) : (
-              <a className="gefuehrt-budget-knopf" href={hashFuer("verbindungen")}>
+              <a className="gefuehrt-budget-knopf" href={hashFuer("verbindungen")} title={t("Verbindungen und API-Schlüssel öffnen", "Open connections and API keys")}>
                 {t("Verbindungen", "Connections")}
               </a>
             ))}
@@ -1739,7 +1747,12 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 </select>
               </label>
               <div className="hans-zahnrad-fuss">
-                <a href={hashFuer("tutor")} className="hans-zahnrad-link" onClick={() => setZahnradAuf(false)}>
+                <a
+                  href={hashFuer("tutor")}
+                  className="hans-zahnrad-link"
+                  title={t("Spracheinstellungen und Live-Modus öffnen", "Open voice and live mode settings")}
+                  onClick={() => setZahnradAuf(false)}
+                >
                   <SymbolBild name="live" /> {t("Sprache und Live-Modus", "Voice & live mode")}
                 </a>
                 <details className="hans-guthaben">
@@ -1984,7 +1997,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 title={
                   pruefungGesperrt
                     ? t("Tutor ist während der laufenden Probeprüfung stummgeschaltet", "Tutor is muted while a mock exam is active")
-                    : weiterDran?.titel
+                    : (weiterDran?.titel ?? t("Nachricht senden (Enter)", "Send message (Enter)"))
                 }
                 disabled={pruefungGesperrt || (weiterDran ? !weiterDran.frei : gewaehlt >= 0 ? !liste[gewaehlt]?.handlung : !bereit || (!eingabe.trim() && !neueStriche && bilder.length === 0))}
               >

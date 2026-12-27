@@ -912,7 +912,7 @@ describe("Hans' bar", () => {
       expect(frage).not.toHaveBeenCalled();
       // Once he types it is "Senden", and his question goes out instead.
       await tippe("Warum?");
-      expect([knopf().textContent, knopf().title]).toEqual(["Senden ↵", ""]);
+      expect([knopf().textContent, knopf().title]).toEqual(["Senden ↵", "Nachricht senden (Enter)"]);
       await sende();
       expect(los).toHaveBeenCalledTimes(1);
       expect(frage).toHaveBeenCalledTimes(1);
@@ -3189,5 +3189,37 @@ describe("Hans' bar", () => {
     } finally {
       await act(async () => live.liveModus.aus());
     }
+  });
+
+  it("FB3031: provides hover tooltips (title) on tutor controls, fold button, status badge and send button", async () => {
+    zustand = { ...LEER, stand: STAND, frage: "Warum?" };
+    await zeige(null, "dateien");
+
+    const klappen = box.querySelector<HTMLButtonElement>('[data-testid="dateien-tutor-klappen"]')!;
+    expect(klappen.title).toBe("Tutor einklappen");
+
+    const senden = box.querySelector<HTMLButtonElement>(".hans-senden")!;
+    expect(senden.title).toBe("Nachricht senden (Enter)");
+
+    const schild = box.querySelector<HTMLElement>('[data-testid="hans-schild"]')!;
+    expect(schild.title).toContain("Tutor-Status:");
+
+    for (const sel of [
+      '[data-testid="hans-kamera-knopf"]',
+      '[data-testid="hans-liveblick-knopf"]',
+      'button[aria-label="Tutor in die Mitte"]',
+      'button[aria-label="Tutor anhalten"]',
+      'button[aria-label="Blatt geben"]',
+      '[data-testid="diktat-knopf"]',
+    ]) {
+      expect(box.querySelector<HTMLElement>(sel)?.title, sel).toBeTruthy();
+    }
+
+    // On "tutor", the gear button and its popover link also carry hover tooltips.
+    await zeige(null, "tutor");
+    const zahnrad = box.querySelector<HTMLButtonElement>(".hans-zahnrad-knopf")!;
+    expect(zahnrad.title).toBeTruthy();
+    await act(async () => zahnrad.click());
+    expect(box.querySelector<HTMLAnchorElement>(".hans-zahnrad-link")?.title).toBeTruthy();
   });
 });

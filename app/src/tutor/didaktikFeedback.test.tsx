@@ -648,4 +648,17 @@ describe("Einbindung in Tutor-Ansichten", () => {
       spyLade.mockRestore();
     }
   });
+
+  it("FB3031: provides hover tooltips on diagnose trigger and expectation banner close button", async () => {
+    const { host, unmount } = mount(
+      <>
+        <ErwartungsHinweis />
+        <DiagnoseFeedback nachrichtId="tt-1" nachrichtText="Test" phase="frei" modus="frei" />
+      </>,
+    );
+    await flush();
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="erwartungs-hinweis-zu"]')?.title).toBeTruthy();
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="diagnose-oeffnen"]')?.title).toBeTruthy();
+    unmount();
+  });
 });
