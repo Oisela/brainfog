@@ -692,14 +692,14 @@ impl Werkzeuge {
         liegt.retain(|l| !liste(e, "weg").is_ok_and(|w| w.iter().any(|id| *id == l.id)));
         // KW2: the room a lesson keeps for its steps to come is taken too (except when filling a
         // theory slot in an exercise, or `a2` would be pushed down below its own placeholder).
+        let mut reservierte_buchstaben = std::collections::BTreeSet::new();
         if let Some(st) = &vorher {
             if !legt_theorie {
-                liegt.extend(
-                    bretter::plan::freigehalten(&self.vault, &st.id)
-                        .map_err(fehler)?
-                        .into_iter()
-                        .filter(|l| Some(l.kiste) != anker),
-                );
+                let (frei, buchstaben) =
+                    bretter::plan::freigehalten_mit_buchstaben(&self.vault, &st.id)
+                        .map_err(fehler)?;
+                liegt.extend(frei.into_iter().filter(|l| Some(l.kiste) != anker));
+                reservierte_buchstaben = buchstaben;
             }
         }
         for a in liste(e, "aendere")? {
@@ -732,7 +732,9 @@ impl Werkzeuge {
         };
         match anker {
             Some(platz) => platz::lege_am(liegt, neue, platz),
-            None if block.is_some() => platz::lege_block(liegt, neue, vorher.as_ref()),
+            None if block.is_some() => {
+                platz::lege_block(liegt, neue, vorher.as_ref(), &reservierte_buchstaben)
+            }
             None => platz::lege(liegt, neue),
         }
         .map_err(|f| format!("Fehler: {f}"))?;
@@ -2377,6 +2379,100 @@ mod tests {
                 .iter()
                 .all(|e| e.get("raster").is_none() && e.get("buchstabe").is_none()),
             "legacy board must stay non-matrix: {alt_gelesen}"
+        );
+
+        // Lesson with 3 planned steps (A, B, C), step 1 laid as A: a free `brett_block` skips B and C.
+        let (_d3, w3) = crate::testhilfe::beispiel();
+        w3.vault().set_device("pc").unwrap();
+        let b_lektion = bretter::anlegen(w3.vault(), "Lektion Matrix", None, None, None)
+            .unwrap()
+            .id;
+        let plan_id = lern_core::id::Id::new().to_string();
+        let jetzt = chrono::Utc::now().fixed_offset();
+        for ev in [
+            json!({
+                "art": "wb_plan",
+                "brett": b_lektion,
+                "plan": plan_id,
+                "ablauf": "lektion",
+                "schritte": [
+                    {"titel": "Einstieg"},
+                    {"titel": "Kern"},
+                    {"titel": "Beispiel"}
+                ]
+            }),
+            json!({"art": "wb_schritt", "brett": b_lektion, "plan": plan_id, "schritt": 0}),
+        ] {
+            bretter::protokoll::schreibe(w3.vault(), ev.as_object().unwrap().clone(), jetzt)
+                .unwrap();
+        }
+        let plan_vorher = bretter::plan::stand(w3.vault(), &b_lektion)
+            .unwrap()
+            .unwrap();
+        let schritt0 = plan_vorher.schritte[0].weg.as_ref().unwrap();
+        let m0 = schritt0.matrix.as_ref().unwrap();
+        let k0_id = lern_core::id::Id::new().to_string();
+        let mut t0 = json!({
+            "art": "formel",
+            "id": k0_id,
+            "formel": "$v = s / t$",
+            "x": schritt0.platz[0],
+            "y": schritt0.platz[1],
+            "b": schritt0.platz[2],
+            "h": schritt0.platz[3],
+            "raster": m0.raster,
+            "col": m0.col,
+            "row": m0.row,
+            "spanB": m0.span_b,
+            "spanH": m0.span_h,
+            "buchstabe": m0.buchstabe
+        });
+        if let Some(obj) = t0.as_object_mut() {
+            obj.retain(|_, v| !v.is_null());
+        }
+        bretter::anhaengen(
+            w3.vault(),
+            &b_lektion,
+            json!({"art": "brett_lege", "wer": "tutor", "element": t0})
+                .as_object()
+                .unwrap()
+                .clone(),
+            jetzt,
+        )
+        .unwrap();
+        let plan_buchstaben: std::collections::BTreeSet<String> = plan_vorher
+            .schritte
+            .iter()
+            .filter_map(|s| s.weg.as_ref()?.matrix.as_ref()?.buchstabe.clone())
+            .collect();
+        assert_eq!(plan_buchstaben.len(), 3, "{plan_vorher:?}");
+
+        let _ = w3
+            .brett_block(
+                &json!({
+                    "brett": b_lektion,
+                    "block": {
+                        "thema": "Zusatz",
+                        "art": "was_ist_das",
+                        "schritte": [{"kachel": 1, "teil": "skizze", "satz": "Eine kurze Nebenformel."}]
+                    },
+                    "elemente": [{"art": "formel", "formel": "$a = v / t$", "herkunft": "hergeleitet"}]
+                }),
+                &echt,
+            )
+            .unwrap();
+        let lektion_gelesen =
+            crate::testhilfe::json(&w3.brett_lesen(&json!({"brett": b_lektion})).unwrap());
+        let neu_el = lektion_gelesen["elemente"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] != k0_id.as_str())
+            .unwrap();
+        let vergeben = neu_el["buchstabe"].as_str().unwrap();
+        assert!(
+            !plan_buchstaben.contains(vergeben),
+            "free brett_block reused planned lesson letter {vergeben:?}: {plan_buchstaben:?}"
         );
     }
 

@@ -349,9 +349,21 @@ fn im_feld(v: &Value, feld: &str) -> Result<[f64; 2], String> {
 
 fn soll_auto_matrix(liegt: &[Liegt]) -> bool {
     let hat_matrix = liegt.iter().any(|l| l.zelle.is_some());
-    let hat_alt = liegt
-        .iter()
-        .any(|l| !l.ich && l.art != "weg" && matrix::traegt(&l.art) && l.zelle.is_none());
+    // `an` is stripped when stored, so labels attached to a sketch are recognized on its `platz()`.
+    let an_pfad = |l: &Liegt| {
+        l.art == "text"
+            && liegt
+                .iter()
+                .any(|w| !w.ich && w.art == "pfad" && auf(&l.kiste, &w.platz()))
+    };
+    let hat_alt = liegt.iter().any(|l| {
+        !l.ich
+            && l.art != "weg"
+            && !matches!(l.art.as_str(), "pfad" | "zeile")
+            && !an_pfad(l)
+            && matrix::traegt(&l.art)
+            && l.zelle.is_none()
+    });
     hat_matrix || !hat_alt
 }
 
@@ -393,8 +405,9 @@ pub fn lege_block(
     liegt: Vec<Liegt>,
     neu: Vec<&mut Map<String, Value>>,
     vorher: Option<&BrettStand>,
+    geplant: &std::collections::BTreeSet<(String, String)>,
 ) -> Result<(), String> {
-    let mut buchstaben = std::collections::BTreeSet::new();
+    let mut buchstaben = geplant.clone();
     if let Some(st) = vorher {
         for l in &st.elemente {
             let id = l.element.get("id").and_then(Value::as_str);
@@ -1642,13 +1655,14 @@ mod tests {
 
     #[test]
     fn lege_block_assigns_2d_matrix_cells_on_new_board_and_keeps_legacy_board() {
+        let leer = std::collections::BTreeSet::new();
         // Fresh board without col/row/raster: auto-assigned 2D Matrix-Raster cells with letters.
         let mut neu = vec![
             el(json!({"id": "a", "art": "formel", "formel": "$E=mc^2$"})),
             el(json!({"id": "b", "art": "text", "text": "Energie-Masse-Äquivalenz."})),
             el(json!({"id": "c", "art": "abfrage", "abfrage": "feynman"})),
         ];
-        lege_block(vec![], neu.iter_mut().collect(), None).unwrap();
+        lege_block(vec![], neu.iter_mut().collect(), None, &leer).unwrap();
         let k: Vec<Kiste> = neu.iter().map(rahmen).collect();
         for (i, e) in neu.iter().enumerate() {
             assert_eq!(e["raster"], json!("Lektion"), "tile {i}: {e:?}");
@@ -1712,7 +1726,7 @@ mod tests {
         };
         let belegt = liegt(&vorher, &BTreeMap::new());
         let mut zweiter = [el(json!({"id": "d", "art": "graph"}))];
-        lege_block(belegt, zweiter.iter_mut().collect(), Some(&vorher)).unwrap();
+        lege_block(belegt, zweiter.iter_mut().collect(), Some(&vorher), &leer).unwrap();
         assert_eq!(zweiter[0]["raster"], json!("Lektion"));
         assert_eq!(zweiter[0]["buchstabe"], json!("D"));
         let z_neu = zelle_aus(&zweiter[0]).unwrap();
@@ -1723,7 +1737,7 @@ mod tests {
         // Legacy board with non-matrix tiles stays untouched (no matrix fields injected).
         let alt_lies = vec![alt("legacy", [2.0, 2.0, 40.0, 20.0])];
         let mut alt_neu = [el(json!({"id": "e", "art": "formel", "formel": "$F=ma$"}))];
-        lege_block(alt_lies, alt_neu.iter_mut().collect(), None).unwrap();
+        lege_block(alt_lies, alt_neu.iter_mut().collect(), None, &leer).unwrap();
         assert!(alt_neu[0].get("raster").is_none());
         assert!(alt_neu[0].get("col").is_none());
         assert!(alt_neu[0].get("buchstabe").is_none());
@@ -1735,7 +1749,7 @@ mod tests {
                 json!({"id": "m1", "art": "graph", "raster": "Lektion", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A"}),
             ),
         ];
-        lege_block(vec![], gemischt.iter_mut().collect(), None).unwrap();
+        lege_block(vec![], gemischt.iter_mut().collect(), None, &leer).unwrap();
         assert!(!matrix::ueberlappen(
             &zelle_aus(&gemischt[0]).unwrap(),
             &zelle_aus(&gemischt[1]).unwrap()
@@ -1747,7 +1761,7 @@ mod tests {
             el(json!({"id": "p", "art": "pfad", "b": 20, "h": 20, "d": "M 0 0 L 100 100"})),
             el(json!({"id": "t", "art": "text", "text": "x", "an": "p", "punkt": [50, 50]})),
         ];
-        lege_block(vec![], skizze.iter_mut().collect(), None).unwrap();
+        lege_block(vec![], skizze.iter_mut().collect(), None, &leer).unwrap();
         assert!(skizze[0].get("col").is_none());
         assert_eq!((&skizze[0]["b"], &skizze[0]["h"]), (&json!(20), &json!(20)));
         assert!(skizze[1].get("col").is_none());
@@ -1756,11 +1770,12 @@ mod tests {
         let mut lang = [el(
             json!({"id": "l", "art": "text", "text": "Wort ".repeat(17)}),
         )];
-        assert!(lege_block(vec![], lang.iter_mut().collect(), None).is_err());
+        assert!(lege_block(vec![], lang.iter_mut().collect(), None, &leer).is_err());
     }
 
     #[test]
     fn lege_block_avoids_user_notes_non_cell_tiles_and_keeps_zeile_stacked() {
+        let leer = std::collections::BTreeSet::new();
         // User's own note (`ich: true`) must not be covered by an auto-assigned matrix cell.
         let note = Liegt {
             ich: true,
@@ -1769,7 +1784,13 @@ mod tests {
         let mut auf_notiz = [el(
             json!({"id": "f1", "art": "formel", "formel": "$E=mc^2$"}),
         )];
-        lege_block(vec![note.clone()], auf_notiz.iter_mut().collect(), None).unwrap();
+        lege_block(
+            vec![note.clone()],
+            auf_notiz.iter_mut().collect(),
+            None,
+            &leer,
+        )
+        .unwrap();
         assert!(!auf(&rahmen(&auf_notiz[0]), &note.platz()));
 
         // A tile placed with `neben` has no cell; a following auto-matrix tile must not cover it.
@@ -1778,7 +1799,7 @@ mod tests {
             el(json!({"id": "b", "art": "graph", "neben": "a"})),
             el(json!({"id": "c", "art": "graph"})),
         ];
-        lege_block(vec![], mit_neben.iter_mut().collect(), None).unwrap();
+        lege_block(vec![], mit_neben.iter_mut().collect(), None, &leer).unwrap();
         let kb: Vec<Kiste> = mit_neben.iter().map(rahmen).collect();
         for i in 0..kb.len() {
             for j in (i + 1)..kb.len() {
@@ -1792,7 +1813,7 @@ mod tests {
             el(json!({"id": "z2", "art": "zeile", "rechnung": "r1", "text": "b = 2"})),
             el(json!({"id": "z3", "art": "zeile", "rechnung": "r1", "text": "c = 3"})),
         ];
-        lege_block(vec![], rechnung.iter_mut().collect(), None).unwrap();
+        lege_block(vec![], rechnung.iter_mut().collect(), None, &leer).unwrap();
         let kz: Vec<Kiste> = rechnung.iter().map(rahmen).collect();
         for e in &rechnung {
             assert!(e.get("col").is_none(), "zeile got cell: {e:?}");
@@ -1809,7 +1830,7 @@ mod tests {
             ),
             el(json!({"id": "f2", "art": "formel", "formel": "$r=1$"})),
         ];
-        lege_block(vec![], kreis.iter_mut().collect(), None).unwrap();
+        lege_block(vec![], kreis.iter_mut().collect(), None, &leer).unwrap();
         assert!(kreis[0].get("col").is_none());
         assert_eq!((&kreis[0]["b"], &kreis[0]["h"]), (&json!(24), &json!(24)));
         assert!(kreis[1].get("col").is_some());
@@ -1821,6 +1842,75 @@ mod tests {
             kk[3] + KOPF + RAND,
         ];
         assert!(!auf(&rahmen(&kreis[1]), &kk_mit_rand));
+    }
+
+    #[test]
+    fn lege_block_stays_matrix_after_sketch_or_zeile_and_skips_planned_letters() {
+        let leer = std::collections::BTreeSet::new();
+        // First call: sketch (`pfad`) with attached label (`an`). Second call: formula gets a matrix cell.
+        let mut skizze = [
+            el(json!({"id": "p", "art": "pfad", "b": 24, "h": 24, "d": "M 0 0 L 100 100"})),
+            el(json!({"id": "t", "art": "text", "text": "F", "an": "p", "punkt": [50, 50]})),
+        ];
+        lege_block(vec![], skizze.iter_mut().collect(), None, &leer).unwrap();
+        let st_skizze = BrettStand {
+            id: "b_sk".into(),
+            titel: "Skizze".into(),
+            fach: None,
+            thema: None,
+            lektion: None,
+            cortex: None,
+            elemente: skizze
+                .iter()
+                .cloned()
+                .map(|element| crate::bretter::Liegend {
+                    element,
+                    wer: crate::bretter::Wer::Tutor,
+                    schritt: None,
+                })
+                .collect(),
+            fremde: vec![],
+            verbindungen: vec![],
+            schritte: vec![],
+            gemeldet: vec![],
+            antworten: vec![],
+            mit_art: false,
+            feld_analyse: None,
+        };
+        let mut formel = [el(json!({"id": "f", "art": "formel", "formel": "$F=ma$"}))];
+        lege_block(
+            liegt(&st_skizze, &BTreeMap::new()),
+            formel.iter_mut().collect(),
+            Some(&st_skizze),
+            &leer,
+        )
+        .unwrap();
+        assert_eq!(formel[0]["raster"], json!("Lektion"));
+        assert!(formel[0]["col"].is_u64() && formel[0]["row"].is_u64());
+        assert_eq!(formel[0]["buchstabe"], json!("A"));
+
+        // Board starting with a `zeile` also stays in auto-matrix on the next call.
+        let z_liegt = vec![Liegt {
+            art: "zeile".into(),
+            rechnung: "r1".into(),
+            ..alt("z1", [2.0, 2.0, 40.0, 8.0])
+        }];
+        let mut formel2 = [el(json!({"id": "f2", "art": "formel", "formel": "$E=hf$"}))];
+        lege_block(z_liegt, formel2.iter_mut().collect(), None, &leer).unwrap();
+        assert_eq!(formel2[0]["raster"], json!("Lektion"));
+        assert_eq!(formel2[0]["buchstabe"], json!("A"));
+
+        // Reserved letters from unlaid lesson steps (`weg.matrix`) are skipped.
+        let geplant: std::collections::BTreeSet<(String, String)> = [
+            ("Lektion".into(), "A".into()),
+            ("Lektion".into(), "B".into()),
+            ("Lektion".into(), "C".into()),
+        ]
+        .into_iter()
+        .collect();
+        let mut frei = [el(json!({"id": "x", "art": "graph"}))];
+        lege_block(vec![], frei.iter_mut().collect(), None, &geplant).unwrap();
+        assert_eq!(frei[0]["buchstabe"], json!("D"));
     }
 
     fn zelle_aus(e: &Map<String, Value>) -> Option<matrix::Zelle> {

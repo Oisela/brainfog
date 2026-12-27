@@ -997,11 +997,22 @@ fn spalte(haupt: &[Option<String>], liegt: &BTreeMap<String, platz::Liegt>) -> V
 /// the core places (`platz::lege`), so nothing else lands where a step to come will stand. In an
 /// exercise also the theory tile to come beside the sheet (T6d: a „Merksatz“ lay in a1's room).
 pub fn freigehalten(vault: &Vault, brett: &str) -> Result<Vec<platz::Liegt>> {
+    Ok(freigehalten_mit_buchstaben(vault, brett)?.0)
+}
+
+/// `(raster, buchstabe)` pairs already planned for unlaid Matrix-Raster steps.
+pub type BelegteBuchstaben = BTreeSet<(String, String)>;
+
+/// Like [`freigehalten`], plus the `(raster, buchstabe)` pairs already planned for unlaid steps.
+pub fn freigehalten_mit_buchstaben(
+    vault: &Vault,
+    brett: &str,
+) -> Result<(Vec<platz::Liegt>, BelegteBuchstaben)> {
     let Some(st) = super::stand(vault, brett)? else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), BTreeSet::new()));
     };
     if st.fertig {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), BTreeSet::new()));
     }
     let punkte = st.schritte.iter().flat_map(|s| {
         let teile: Vec<&WegPunkt> = s.teile.iter().filter_map(|t| t.weg.as_ref()).collect();
@@ -1011,11 +1022,23 @@ pub fn freigehalten(vault: &Vault, brett: &str) -> Result<Vec<platz::Liegt>> {
             teile
         }
     });
-    Ok(punkte
+    let mut liegt = Vec::new();
+    let mut buchstaben = BTreeSet::new();
+    for w in punkte
         .chain(st.zwischen.iter().map(|z| &z.weg))
         .chain(st.theorie.iter().filter_map(|p| p.weg.as_ref()))
         .filter(|w| w.hauptkachel.is_none())
-        .map(|w| platz::Liegt {
+    {
+        if let Some(mx) = w.matrix.as_ref() {
+            if let Some(b) = mx.buchstabe.as_ref() {
+                let r = mx
+                    .raster
+                    .clone()
+                    .unwrap_or_else(|| matrix::STANDARD_RASTER.to_string());
+                buchstaben.insert((r, b.clone()));
+            }
+        }
+        liegt.push(platz::Liegt {
             zelle: w.matrix.as_ref().and_then(matrix::Matrix::zelle),
             id: String::new(),
             kiste: w.platz,
@@ -1025,8 +1048,9 @@ pub fn freigehalten(vault: &Vault, brett: &str) -> Result<Vec<platz::Liegt>> {
             linie: None,
             ich: false,
             hat_titel: false,
-        })
-        .collect())
+        });
+    }
+    Ok((liegt, buchstaben))
 }
 
 #[cfg(test)]

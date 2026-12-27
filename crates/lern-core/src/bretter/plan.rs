@@ -372,7 +372,10 @@ pub struct PlanPunkt {
     pub weg: Option<WegPunkt>,
 }
 
-pub use weg::{freigehalten, matrix_layout, matrix_pixel, plan_kachel_pixel, WegPunkt, WegZustand};
+pub use weg::{
+    freigehalten, freigehalten_mit_buchstaben, matrix_layout, matrix_pixel, plan_kachel_pixel,
+    WegPunkt, WegZustand,
+};
 pub use zwischen::Zwischenschritt;
 
 /// The plan running on a whiteboard and how far it is, computed from its log.
@@ -1170,8 +1173,8 @@ pub fn vorbereiten(
          bei Rücklauf gilt die genannte Zellgröße).\n\
          Verlangt sein Wunsch mehrere Kapitel, ist jedes Kapitel ein Schritt mit der Rolle \
          `kapitel`, und die Abschnitte dieses Kapitels stehen als Teile darunter, drei bis \
-         fünf je Kapitel, jeder eine Kachel; die Probe der Skizze stellt der letzte Abschnitt des letzten Kapitels. Die Kapitel stehen dann als Spalten nebeneinander \
-         (Kachel 2.1, 2.2 …), und die Fragen am Anfang beziehen sich auf den Schritt, also \
+         fünf je Kapitel, jeder eine Kachel; die Probe der Skizze stellt der letzte Abschnitt des letzten Kapitels. Die Kapitelabschnitte liegen dann ebenfalls im 2D-Matrix-Raster \
+         (je 2×2 = 1160×920 px, Kachel 2.1, 2.2 …; Spalten nur auf bestehenden Alt-Brettern), und die Fragen am Anfang beziehen sich auf den Schritt, also \
          das Kapitel.\n\
          {themenliste}\
          Danach baust du zu jedem Schritt des Plans einen Abschnitt, mit `plan` {plan} und \
