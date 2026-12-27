@@ -165,22 +165,37 @@ export function letzterAbschluss(verlauf: BrettEreignis[]): BrettEreignis | null
   return null;
 }
 
-/** A proposal can only belong to the latest plan on the board. */
+/**
+ * Latest closing proposal on the board: for a lesson or exercise it must follow `wb_plan_ende`;
+ * for a free whiteboard (no `wb_plan` or `ablauf === "frei"`) it is the newest proposal after the
+ * latest `wb_plan`.
+ */
 export function latestProposal(history: BrettEreignis[]) {
   const newestFirst = [...history].reverse();
   const start = newestFirst.findIndex((event) => event.art === "wb_plan");
-  const plan = newestFirst[start]?.plan;
-  if (typeof plan !== "string") return null;
-  const timeline = newestFirst.slice(0, start);
-  const end = timeline.findIndex((event) => event.art === "wb_plan_ende" && event.plan === plan);
-  if (end < 0) return null;
-  const closing = timeline.slice(0, end);
-  const proposal = closing.find((event) => event.art === "wb_abschluss_vorschlag" && event.plan === plan);
-  if (!proposal) return null;
+  if (start >= 0 && newestFirst[start]?.ablauf !== "frei") {
+    const plan = newestFirst[start]?.plan;
+    if (typeof plan !== "string") return null;
+    const timeline = newestFirst.slice(0, start);
+    const end = timeline.findIndex((event) => event.art === "wb_plan_ende" && event.plan === plan);
+    if (end < 0) return null;
+    const closing = timeline.slice(0, end);
+    const proposal = closing.find((event) => event.art === "wb_abschluss_vorschlag" && event.plan === plan);
+    if (!proposal) return null;
+    return {
+      plan,
+      revision: JSON.stringify(proposal),
+      decided: closing.some((event) => event.art === "wb_abschluss_entschieden" && event.plan === plan),
+    };
+  }
+  const timeline = start >= 0 ? newestFirst.slice(0, start) : newestFirst;
+  const proposal = timeline.find((event) => event.art === "wb_abschluss_vorschlag");
+  if (!proposal || typeof proposal.plan !== "string") return null;
+  const plan = proposal.plan;
   return {
     plan,
     revision: JSON.stringify(proposal),
-    decided: closing.some((event) => event.art === "wb_abschluss_entschieden" && event.plan === plan),
+    decided: timeline.some((event) => event.art === "wb_abschluss_entschieden" && event.plan === plan),
   };
 }
 

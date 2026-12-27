@@ -8,7 +8,7 @@ describe("scrollbar-gutter: stable auf den senkrechten Scrollflächen von Brett 
   it.each([
     ["./flaeche.css", [".flaechen-datei", '.flaechen-suche [role="listbox"]']],
     ["./uebung-kette.css", [".kette-rumpf"]],
-    ["./kacheln/standard.css", [".kachel-popup-inhalt", ".kachel-popup-liste"]],
+    ["./kacheln/standard.css", [".kachel-popup-inhalt"]],
     // .kit-koerper scrolls only in the narrow frame (media query).
     ["../applet/kit/applet-kit.css", [".kit-regler", ".kit-text", ".kit-koerper"]],
   ])("%s", (datei, erwartet) => {

@@ -54,7 +54,9 @@ pub async fn abschluss_entscheiden<R: tauri::Runtime>(
         let vault = aktueller_vault(&state)?;
         let proposal = merken::vorschlag(&vault, &brett).map_err(|e| e.to_string())?;
         if !proposal.is_some_and(|p| p.plan == plan) {
-            return Err("Der Abschluss gehört nicht mehr zur aktuellen Lektion.".into());
+            return Err(
+                "Der Abschluss gehört nicht mehr zum aktuellen Stand dieses Whiteboards.".into(),
+            );
         }
         let jetzt = Local::now().fixed_offset();
         let ids =

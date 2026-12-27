@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { KopieKachel } from "./KachelRahmen";
 import { KachelPopup, kachelPopup } from "./KachelPopup";
+import { mindmap } from "../abschluss";
 import type { Vorschlag } from "../../../../typen/AbschlussVorschlag";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -23,6 +24,7 @@ const VORSCHLAG: Vorschlag = {
     { formel: "$E = 0$", herkunft: "hergeleitet", marke: "formelblatt", warum: "Steht am Blatt." },
   ],
   entschieden: false,
+  verknuepft: ["Elektrodynamik", "Gaußsches Gesetz"],
 };
 
 const ruf = vi.mocked(invoke);
@@ -56,6 +58,7 @@ afterEach(() => {
   act(() => root.unmount());
   box.remove();
   kachelPopup.schliesse();
+  mindmap.setze(null);
 });
 
 describe("Abschluss-Pop-up „Ins Gehirn übernehmen“ (0.9, WBB1P)", () => {
@@ -161,6 +164,248 @@ describe("Abschluss-Pop-up „Ins Gehirn übernehmen“ (0.9, WBB1P)", () => {
     await zeige();
     await act(async () => root.render(<KachelPopup brett="B2" />));
     expect(box.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("allows dropping derived or formula-sheet formulas, hides Weglassen on script formulas, and shows links & review date", async () => {
+    const gemischt: Vorschlag = {
+      ...VORSCHLAG,
+      formeln: [
+        { formel: "$A = 4\\pi r^2$", herkunft: "hergeleitet", marke: "hergeleitet", warum: "Hergeleitet." },
+        { formel: "$E = 0$", herkunft: "hergeleitet", marke: "formelblatt", warum: "Steht am Blatt." },
+        { formel: "$\\Phi = Q/\\varepsilon_0$", herkunft: { pdf: "Skript.pdf", seite: 12 }, marke: "auswendig", warum: "Kernformel." },
+      ],
+    };
+    vorschlag = async () => gemischt;
+    await zeige();
+
+    const gruppe = (punkt: string) =>
+      [...box.querySelectorAll('[role="group"]')].find((g) => g.getAttribute("aria-label") === `Lernziel für ${punkt}`)!;
+    expect(gruppe("$A = 4\\pi r^2$").textContent).toContain("Weglassen");
+    expect(gruppe("$E = 0$").textContent).toContain("Weglassen");
+    expect(gruppe("$\\Phi = Q/\\varepsilon_0$").textContent).not.toContain("Weglassen");
+
+    expect(box.textContent).toContain("Neu verknüpft");
+    expect(box.textContent).toContain("Elektrodynamik · Gaußsches Gesetz");
+    // Before ticking a card, no next review preview is shown.
+    expect(box.textContent).not.toContain("Nächste Wiederholung");
+
+    await waehle(karte.frage, "Auswendig");
+    expect(box.textContent).toContain("Nächste Wiederholung");
+    expect(box.textContent).toContain("Heute");
+
+    await waehle("$A = 4\\pi r^2$", "Weglassen");
+    vorschlag = async () => ({ ...gemischt, entschieden: true, naechste_wiederholung: "2026-12-30" });
+    await klick(knopf("Ins Gehirn übernehmen"));
+
+    expect(gespeichert()).toEqual([
+      {
+        brett: "B1",
+        plan: "P1",
+        entscheidung: {
+          merken: VORSCHLAG.merken,
+          karten: [karte],
+          formeln: [
+            { formel: "$E = 0$", marke: "formelblatt" },
+            { formel: "$\\Phi = Q/\\varepsilon_0$", marke: "auswendig" },
+          ],
+        },
+      },
+    ]);
+    expect(box.textContent).toContain("30.12.2026");
+  });
+
+  it("shows Rückblick, Feynman open points, inline edits, card select-all, and Zur Übersicht", async () => {
+    ruf.mockImplementation((b) => {
+      if (b === "abschluss_vorschlag") return vorschlag();
+      if (b === "abschluss_entscheiden") return entscheiden();
+      if (b === "abschluss_feynman_offen") return Promise.resolve([{ aufgabe: "Aufgabe 1", punkte: ["Q = -W"] }]);
+      if (b === "wb_verlauf")
+        return Promise.resolve([
+          {
+            art: "wb_abschluss",
+            brett: "B1",
+            allein: ["Symmetrie"],
+            mit_hilfe: [],
+            offen: ["Randbedingung"],
+            gedankenbild: "Kugelschale",
+          },
+        ]);
+      if (b === "brett_aufraeumen")
+        return Promise.resolve({ mitte: "Gauß", kiste: [0, 0, 10, 5], aeste: [], ausgeblendet: [], eingeklappt: [] });
+      return Promise.resolve(null);
+    });
+    await zeige();
+
+    expect(box.querySelector('[data-testid="ende-rueckblick"]')?.textContent).toContain("1/2 sitzen");
+    expect(box.querySelector('[data-testid="ende-rueckblick"]')?.textContent).toContain("Kugelschale");
+    expect(box.querySelector('[data-testid="ende-feynman"]')?.textContent).toContain("Q = -W");
+
+    await klick(knopf("Alle auswählen"));
+    expect(box.textContent).toContain("2 gewählt");
+    await klick(knopf("Keine auswählen"));
+    expect(box.textContent).toContain("0 gewählt");
+
+    // Edit Merkpunkt 1
+    await klick(box.querySelector<HTMLButtonElement>('[aria-label="Merkpunkt 1 bearbeiten"]')!);
+    const mFeld = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(mFeld, "Symmetrie immer prüfen.");
+      mFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // Expand & edit card 1
+    await klick(box.querySelector<HTMLButtonElement>(".kachel-popup-karte-titel")!);
+    const kFeld = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Frage der Karte 1"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(kFeld, "Wann gilt Gauß?");
+      kFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await waehle("Wann gilt Gauß?", "Auswendig");
+
+    await klick(knopf("Ins Gehirn übernehmen"));
+    expect(gespeichert()).toEqual([
+      {
+        brett: "B1",
+        plan: "P1",
+        entscheidung: {
+          merken: ["Symmetrie immer prüfen.", "Außen wie eine Punktladung."],
+          karten: [{ ...karte, frage: "Wann gilt Gauß?" }],
+          formeln: [
+            { formel: "$A = 4\\pi r^2$", marke: "hergeleitet" },
+            { formel: "$E = 0$", marke: "formelblatt" },
+          ],
+        },
+      },
+    ]);
+
+    await klick(knopf("Zur Übersicht"));
+    expect(ruf).toHaveBeenCalledWith("brett_aufraeumen", { brett: "B1" });
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(kachelPopup.zustand()).toBeNull();
+
+    // Closing the mindmap after saving must not bring the finished dialog back.
+    await act(async () => mindmap.setze(null));
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("opens from KopieKachel while the mindmap is active and keeps unsaved edits intact", async () => {
+    ruf.mockImplementation((b) => {
+      if (b === "abschluss_vorschlag") return vorschlag();
+      if (b === "brett_aufraeumen")
+        return Promise.resolve({ mitte: "Gauß", kiste: [0, 0, 10, 5], aeste: [], ausgeblendet: [], eingeklappt: [] });
+      return Promise.resolve(null);
+    });
+    await act(async () =>
+      root.render(
+        <>
+          <KopieKachel el={{ id: "k", popup: "abschluss" }} brett="B1" style={{}} />
+          <KachelPopup brett="B1" />
+        </>,
+      ),
+    );
+    await act(async () => mindmap.setze({ brett: "B1", karte: { mitte: "Gauß", kiste: [0, 0, 10, 5], aeste: [], ausgeblendet: [], eingeklappt: [] }, auf: [] }));
+
+    // Opening directly via the Kopie tile button closes the mindmap and shows the dialog.
+    await klick(knopf("Auswahl öffnen"));
+    expect(mindmap.zustand()).toBeNull();
+    expect(box.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await klick(box.querySelector<HTMLButtonElement>('[aria-label="Merkpunkt 1 bearbeiten"]')!);
+    const mFeld = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(mFeld, "Unverändert behalten");
+      mFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await klick(knopf("Zur Übersicht"));
+    expect(mindmap.zustand()?.brett).toBe("B1");
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+
+    // Clicking "Auswahl öffnen" on the Kopie tile while hidden behind the mindmap restores the edits.
+    await klick(knopf("Auswahl öffnen"));
+    expect(mindmap.zustand()).toBeNull();
+    expect(box.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!.value).toBe("Unverändert behalten");
+  });
+
+  it("preserves unsaved edits across Zur Übersicht and closing the mindmap", async () => {
+    ruf.mockImplementation((b) => {
+      if (b === "abschluss_vorschlag") return vorschlag();
+      if (b === "brett_aufraeumen")
+        return Promise.resolve({ mitte: "Gauß", kiste: [0, 0, 10, 5], aeste: [], ausgeblendet: [], eingeklappt: [] });
+      return Promise.resolve(null);
+    });
+    await zeige();
+
+    await klick(box.querySelector<HTMLButtonElement>('[aria-label="Merkpunkt 1 bearbeiten"]')!);
+    const mFeld = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(mFeld, "Mein Merksatz");
+      mFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await waehle(karte.frage, "Auswendig");
+
+    await klick(knopf("Zur Übersicht"));
+    expect(ruf).toHaveBeenCalledWith("brett_aufraeumen", { brett: "B1" });
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+
+    // Closing the mindmap brings the popup back with all edits and selections intact.
+    await act(async () => mindmap.setze(null));
+    expect(box.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!.value).toBe("Mein Merksatz");
+    const gruppe = [...box.querySelectorAll('[role="group"]')].find((g) => g.getAttribute("aria-label") === `Lernziel für ${karte.frage}`)!;
+    expect([...gruppe.querySelectorAll("button")].find((b) => b.textContent === "Auswendig")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("reloads automatically when a newer proposal revision arrives while open", async () => {
+    const P2: Vorschlag = {
+      ...VORSCHLAG,
+      plan: "P2",
+      merken: ["Zweite Abschluss-Runde."],
+      karten: [],
+      formeln: [],
+    };
+    let log: Record<string, unknown>[] = [{ ...VORSCHLAG, art: "wb_abschluss_vorschlag", brett: "B1" }];
+    let aktuell = VORSCHLAG;
+    let wbCb: (() => void) | null = null;
+    vi.mocked(listen).mockImplementation(async (ev, cb) => {
+      if (ev === "wb") wbCb = () => cb({ event: "wb", id: 1, payload: undefined });
+      return () => {
+        if (ev === "wb") wbCb = null;
+      };
+    });
+    ruf.mockImplementation((b) => {
+      if (b === "wb_verlauf") return Promise.resolve([...log]);
+      if (b === "abschluss_vorschlag") return Promise.resolve(aktuell);
+      if (b === "abschluss_entscheiden") return Promise.resolve([]);
+      return Promise.resolve(null);
+    });
+    await zeige();
+    expect(box.textContent).toContain("Symmetrie zuerst.");
+
+    // Tutor posts a second proposal on the free board while the popup is open.
+    aktuell = P2;
+    log = [...log, { ...P2, art: "wb_abschluss_vorschlag", brett: "B1" }];
+    await act(async () => {
+      wbCb?.();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(box.textContent).toContain("Zweite Abschluss-Runde.");
+    await klick(knopf("Ins Gehirn übernehmen"));
+    expect(gespeichert()).toEqual([
+      {
+        brett: "B1",
+        plan: "P2",
+        entscheidung: {
+          merken: ["Zweite Abschluss-Runde."],
+          karten: [],
+          formeln: [],
+        },
+      },
+    ]);
   });
 });
 

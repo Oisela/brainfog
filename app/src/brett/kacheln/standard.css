@@ -470,8 +470,11 @@
 }
 
 /* Productive pop-up dialog ("Kurz-Check" & "Was willst du lernen?"). */
-.kachel-popup {
-  width: min(680px, 92vw);
+.dialog.kachel-popup {
+  width: min(740px, calc(100vw - 2 * var(--s4)));
+  max-width: min(740px, calc(100vw - 2 * var(--s4)));
+  max-height: calc(100vh - 2 * var(--s4));
+  padding: var(--s5);
   display: flex;
   flex-direction: column;
   gap: var(--s3);
@@ -494,15 +497,107 @@
   margin: var(--s1) 0 0;
 }
 
+.kachel-popup-zu {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+}
+
+.kachel-popup-zu:hover,
+.kachel-popup-zu:focus-visible {
+  background: var(--faint);
+  color: var(--ink);
+}
+
+.kachel-popup-rueckblick {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.kachel-popup-gedankenbild {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s1);
+}
+
+.kachel-popup-gedankenbild .lesetext {
+  color: inherit;
+  font-size: inherit;
+}
+
+.kachel-popup-feynman {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--due);
+  background: var(--paper);
+}
+
+.kachel-popup-feynman ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.kachel-popup-feynman li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
 .kachel-popup-inhalt {
-  /* The question area scrolls, so the save/close buttons stay in reach in a low window. */
+  /* The question/choice area scrolls, so the save/close buttons stay in reach in a low window. */
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
 }
 
 .kachel-popup-inhalt > .kachel-abf-kurz {
   height: auto;
+}
+
+.kachel-popup-kartenkopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: var(--s1);
+  padding: 0 var(--s1);
+}
+
+.kachel-popup-aktionen {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
 }
 
 .kachel-popup-fuss {
@@ -523,10 +618,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--s2);
-  /* The list scrolls, so the buttons stay in reach in a low window. */
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
 }
 
 .kachel-popup-zeile {
@@ -547,6 +638,69 @@
   min-width: 0;
 }
 
+.kachel-popup-artzeile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.kachel-popup-mini {
+  min-height: 24px;
+  padding: 0;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.kachel-popup-mini:hover,
+.kachel-popup-mini:focus-visible {
+  color: var(--accent);
+}
+
+.kachel-popup-karte-titel {
+  display: block;
+  width: 100%;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kachel-popup-karte-titel:hover {
+  text-decoration: underline;
+}
+
+.kachel-popup-edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin-top: var(--s2);
+  padding-left: var(--s2);
+  border-left: 2px solid var(--accent);
+}
+
+.kachel-popup-edit label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.kachel-popup-feld {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--s1) var(--s2);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+
 .kachel-popup-punkt p {
   margin: 0;
 }
@@ -554,6 +708,32 @@
 .kachel-popup-punkt .gedaempft .lesetext {
   color: inherit;
   font-size: inherit;
+}
+
+.kachel-popup-meta {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s6);
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.kachel-popup-meta > div {
+  min-width: 0;
+}
+
+.kachel-popup-meta dt {
+  margin: 0;
+}
+
+.kachel-popup-meta dd {
+  margin: 0;
+  font-size: var(--t-s);
+  font-weight: 500;
 }
 
 /* 3D tile reset button right in its head bar. */

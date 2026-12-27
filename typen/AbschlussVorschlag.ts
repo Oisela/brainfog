@@ -3,10 +3,18 @@ import type { FormelVorschlag } from "./AbschlussFormel";
 import type { KarteVorschlag } from "./AbschlussKarte";
 
 /**
- * The newest suggestion of the lesson on a board, for the app.
+ * The newest suggestion of a lesson, exercise or free whiteboard, for the app.
  */
 export type Vorschlag = { plan: string, merken: Array<string>, karten: Array<KarteVorschlag>, formeln: Array<FormelVorschlag>, 
 /**
  * He decided (`wb_abschluss_entschieden`): the cards exist.
  */
-entschieden: boolean, };
+entschieden: boolean, 
+/**
+ * Real Cortex/subject/topic/lesson titles linked by this closing.
+ */
+verknuepft?: Array<string>, 
+/**
+ * Earliest scheduled review date (`YYYY-MM-DD`) of cards created by this closing.
+ */
+naechste_wiederholung?: string, };

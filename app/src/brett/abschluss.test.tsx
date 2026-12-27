@@ -3,13 +3,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { aufgeraeumt, blattVon, letzteRechnung, letzterAbschluss, mindmap, raeumeAuf, schoeneLoesung, wegStationen } from "./abschluss";
+import { aufgeraeumt, blattVon, latestProposal, letzteRechnung, letzterAbschluss, mindmap, raeumeAuf, schoeneLoesung, wegStationen } from "./abschluss";
 import { AufraeumenKnopf, LoesungSpeichern, MerktLoesung, WasHaengenBlieb } from "./abschluss.platz";
 import type { BrettApi, BrettEreignis } from "./api";
 import { teileDerKacheln } from "./block";
 import { BrettFenster } from "./BrettFenster";
 import { Karte, RahmenKontext, rahmenTitel } from "./karten";
-import { kachelPopup } from "./kacheln/KachelPopup";
+import { KachelPopup, kachelPopup } from "./kacheln/KachelPopup";
 import { pdfLeiste } from "./pdf-leiste";
 import { tutorBrett } from "./seite";
 import { gezeigtesBrett, meldeBuehne } from "../buehne/zustand";
@@ -81,6 +81,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  kachelPopup.schliesse();
 });
 
 const knopf = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text)) as HTMLButtonElement | undefined;
@@ -460,7 +461,7 @@ describe("Zusammenfassen im Tutor-Fenster (0.7, A6, Testpunkt 9)", () => {
     expect(host.querySelector('[data-testid="abschluss"]')).toBeNull();
     await act(async () => mindmap.setze(null));
     expect(host.querySelector('[data-testid="abschluss"]')).not.toBeNull();
-    await klick(host.querySelector('[aria-label="Schließen"]')!);
+    await klick(host.querySelector('[data-testid="abschluss"] [aria-label="Schließen"]')!);
     expect(host.querySelector('[data-testid="abschluss"]')).toBeNull();
   });
 
@@ -475,7 +476,7 @@ describe("Zusammenfassen im Tutor-Fenster (0.7, A6, Testpunkt 9)", () => {
   });
 });
 
-describe("Vorschläge im Abschluss (0.8.9, H8, Testpunkt 10)", () => {
+describe("Vorschläge im Abschluss (einheitliches Pop-up)", () => {
   const plan = { art: "wb_plan", brett: "B1", plan: "P1", ablauf: "lektion" };
   const ende = { art: "wb_plan_ende", brett: "B1", plan: "P1" };
   const karte = { art: "formel", thema: "T1", frage: "Wie lautet die Formel?", loesung: "$E=mc^2$", warum: "Sie verbindet Masse und Energie." };
@@ -488,128 +489,91 @@ describe("Vorschläge im Abschluss (0.8.9, H8, Testpunkt 10)", () => {
   };
   const event = { ...vorschlag, art: "wb_abschluss_vorschlag", brett: "B1", t: "2026-11-30T12:30:00+01:00" };
 
-  async function zeige(verlauf: BrettEreignis[] = [plan, ende, event]) {
+  async function zeige(verlauf: BrettEreignis[] = [plan, ende, event], brett = "B1") {
     befehle.wb_verlauf = () => verlauf;
     befehle.abschluss_vorschlag = () => vorschlag;
-    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Energie" });
-    await act(async () => root.render(<WasHaengenBlieb ansicht="tutor" />));
+    tutorBrett.setze({ art: "brett", brett, titel: "Energie" });
+    await act(async () =>
+      root.render(
+        <>
+          <WasHaengenBlieb ansicht="tutor" />
+          <KachelPopup brett={brett} />
+        </>,
+      ),
+    );
   }
 
+  it("finds latestProposal for lessons, exercises after plan end, and free whiteboards without plan", () => {
+    const uPlan = { art: "wb_plan", brett: "B1", plan: "U1", ablauf: "uebung" };
+    const uEnde = { art: "wb_plan_ende", brett: "B1", plan: "U1" };
+    const uProp = { ...event, plan: "U1" };
+    expect(latestProposal([uPlan, uProp])).toBeNull();
+    expect(latestProposal([uPlan, uEnde, uProp])).toMatchObject({ plan: "U1", decided: false });
+
+    const freiProp = { ...event, plan: "F1" };
+    expect(latestProposal([freiProp])).toMatchObject({ plan: "F1", decided: false });
+    expect(latestProposal([freiProp, { art: "wb_abschluss_entschieden", brett: "B1", plan: "F1" }])).toMatchObject({
+      plan: "F1",
+      decided: true,
+    });
+
+    const freiPlan = { art: "wb_plan", brett: "B1", plan: "FP1", ablauf: "frei" };
+    expect(latestProposal([plan, ende, event, freiPlan])).toBeNull();
+    expect(latestProposal([plan, ende, event, freiPlan, freiProp])).toMatchObject({ plan: "F1", decided: false });
+  });
+
   it("shows neither a proposal nor formula marks during a new lesson on the same board", async () => {
-    await zeige([plan, ende, event, { ...plan, plan: "P2" }]);
-    expect(knopf("Weiter")).toBeUndefined();
+    await zeige([plan, ende, event, { ...plan, plan: "P2" }], "B-NEU");
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(0);
     expect(host.textContent).not.toContain("Formelblatt");
     expect(aufrufe("abschluss_vorschlag")).toEqual([]);
   });
 
-  it("keeps ClosingProposal edits when the mindmap opens and closes", async () => {
-    await zeige();
+  it("opens exactly one unified KachelPopup once, never re-opens on close, and keeps way back open", async () => {
+    const rev = { ...event, t: "2026-11-30T13:00:00+01:00" };
+    await zeige([plan, ende, BLOCK, ABSCHLUSS, rev], "B-UNIFIED");
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(host.querySelector("h2")?.textContent).toBe("Abschluss · Was willst du lernen?");
+    expect(host.querySelector('[data-testid="ende-rueckblick"]')?.textContent).toMatch(/^\d+\/\d+ sitzen/);
+
+    await klick(host.querySelector('[role="dialog"] [aria-label="Schließen"]')!);
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+    expect(kachelPopup.zustand()).toBeNull();
+    expect(host.textContent).toContain("Abschluss noch offen");
+
+    // Mindmap toggle must not auto-reopen the dismissed dialog.
+    await act(async () => mindmap.setze({ brett: "B-UNIFIED", karte: KARTE, auf: [] }));
+    await act(async () => mindmap.setze(null));
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+
+    // Explicit button still opens the unified pop-up.
+    await klick(knopf("Was willst du lernen?"));
+    expect(kachelPopup.zustand()).toBe("abschluss");
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    kachelPopup.schliesse();
+  });
+
+  it("keeps edits inside the unified popup when clicking Zur Übersicht and closing the mindmap", async () => {
+    const rev = { ...event, t: "2026-11-30T13:05:00+01:00" };
+    befehle.brett_aufraeumen = () => KARTE;
+    await zeige([plan, ende, rev], "B-EDITS");
+    await klick(host.querySelector<HTMLButtonElement>('[aria-label="Merkpunkt 1 bearbeiten"]')!);
     const feld = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, "Eigene Formulierung");
       feld.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => mindmap.setze({ brett: "B1", karte: KARTE, auf: [] }));
+    await klick(knopf("Zur Übersicht"));
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(0);
     await act(async () => mindmap.setze(null));
     expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!.value).toBe("Eigene Formulierung");
-  });
-
-  it("shows and edits the points, then sends the kept cards and changed formula mark only on confirmation", async () => {
-    await zeige();
-    expect(aufrufe("abschluss_vorschlag")).toEqual([{ brett: "B1" }]);
-    expect(host.textContent).toContain(vorschlag.formeln[0].warum);
-    expect(host.querySelector(".katex")).not.toBeNull();
-    const aendere = (name: string, text: string) => {
-      const feld = host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${name}"]`)!;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, text);
-      feld.dispatchEvent(new Event("input", { bubbles: true }));
-    };
-    await act(async () => aendere("Merkpunkt 1", "Energie und Masse sind äquivalent."));
-    await klick(host.querySelector('[aria-label="Merkpunkt 2 behalten"]')!);
-    // The back of a card shows on a click at its text; there it can be changed.
-    expect(host.querySelector('textarea[aria-label="Frage der Karte 1"]')).toBeNull();
-    await klick(host.querySelector<HTMLElement>(".ende-karte-text")!);
-    expect(host.textContent).toContain(karte.warum);
-    await act(async () => aendere("Frage der Karte 1", "Wie hängen Energie und Masse zusammen?"));
-    await klick(host.querySelector('[aria-label="Karte 1 behalten"]')!);
-    const marke = host.querySelector("select")!;
-    await act(async () => {
-      marke.value = "auswendig";
-      marke.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(aufrufe("abschluss_entscheiden")).toEqual([]);
-
-    let fertig!: (ids: string[]) => void;
-    befehle.abschluss_entscheiden = () => new Promise<string[]>((resolve) => (fertig = resolve));
-    await klick(knopf("Weiter"));
-    expect(knopf("Weiter")?.disabled).toBe(true);
-    await klick(knopf("Weiter"));
-    expect(aufrufe("abschluss_entscheiden")).toEqual([{
-      brett: "B1",
-      plan: "P1",
-      entscheidung: {
-        merken: ["Energie und Masse sind äquivalent."],
-        karten: [{ ...karte, frage: "Wie hängen Energie und Masse zusammen?" }],
-        formeln: [{ formel: "$E=mc^2$", marke: "auswendig" }],
-      },
-    }]);
-    await act(async () => fertig(["K1"]));
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("Abschluss gespeichert.");
-  });
-
-  it("makes no card he did not tick, and ticks all or none at once (NO3)", async () => {
-    await zeige();
-    const haken = () => [...host.querySelectorAll<HTMLButtonElement>('.ende-karten [aria-label^="Karte"]')].map((h) => h.getAttribute("aria-checked"));
-    expect(haken()).toEqual(["false", "false"]);
-    expect(host.textContent).toContain("0 gewählt");
-    await klick(knopf("Alle auswählen"));
-    expect(haken()).toEqual(["true", "true"]);
-    await klick(knopf("Keine auswählen"));
-    await klick(host.querySelector('[aria-label="Karte 2 behalten"]')!);
-    expect(host.textContent).toContain("1 gewählt");
-    befehle.abschluss_entscheiden = () => ["K2"];
-    await klick(knopf("Weiter"));
-    expect((aufrufe("abschluss_entscheiden")[0] as { entscheidung: { karten: unknown[] } }).entscheidung.karten).toEqual([{ ...karte, frage: "Was bedeutet c?" }]);
-  });
-
-  it("closes without deciding, and its look back shows what sat as tiles", async () => {
-    await zeige([plan, ende, BLOCK, ABSCHLUSS, event]);
-    expect(host.querySelector(".ende-marke")?.textContent).toMatch(/^\d+\/\d+ sitzen$/);
-    expect(host.querySelectorAll(".ende-kachel[data-gut]").length).toBeGreaterThan(0);
-    await klick(host.querySelector('[aria-label="Schließen"]')!);
-    expect(knopf("Weiter")).toBeUndefined();
-    expect(aufrufe("abschluss_entscheiden")).toEqual([]);
-    // WBB1P: the undecided closing stays in reach through the pop-up.
-    await klick(knopf("Was willst du lernen?"));
-    expect(kachelPopup.zustand()).toBe("abschluss");
     kachelPopup.schliesse();
   });
 
-  it("NO9b: shows the Feynman points the core counts as not named, and none without them", async () => {
-    befehle.abschluss_feynman_offen = () => [{ aufgabe: "Aufgabe 1: Gas", punkte: ["Q = -W", "dU = 0"] }];
-    await zeige();
-    expect(aufrufe("abschluss_feynman_offen")).toEqual([{ brett: "B1" }]);
-    const teil = host.querySelector('[data-testid="ende-feynman"]');
-    expect([...(teil?.querySelectorAll("strong") ?? [])].map((k) => k.textContent)).toEqual(["Q = -W", "dU = 0"]);
-    expect(teil?.textContent).toContain("Aufgabe 1: Gas");
-    act(() => root.unmount());
-    root = createRoot(host);
-    befehle.abschluss_feynman_offen = () => [];
-    await zeige();
-    expect(host.querySelector('[data-testid="ende-feynman"]')).toBeNull();
-  });
-
-  it("keeps decisions editable when the core rejects them", async () => {
-    await zeige();
-    befehle.abschluss_entscheiden = () => Promise.reject("In diesem Fach ist kein Formelblatt erlaubt.");
-    await klick(knopf("Weiter"));
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("kein Formelblatt");
-    expect(knopf("Weiter")?.disabled).toBe(false);
-  });
-
-  it("offers no confirmation after a decision from an earlier visit", async () => {
-    await zeige([plan, ende, event, { art: "wb_abschluss_entschieden", brett: "B1", plan: "P1" }]);
-    expect(knopf("Weiter")).toBeUndefined();
+  it("offers no dialog or confirmation after a decision from an earlier visit", async () => {
+    await zeige([plan, ende, event, { art: "wb_abschluss_entschieden", brett: "B1", plan: "P1" }], "B-DONE");
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+    expect(host.textContent).toContain("Abschluss gespeichert.");
   });
 });
 
