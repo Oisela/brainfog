@@ -67,7 +67,8 @@
       "canvas { display: block; max-width: 100%; }\n" +
       "svg { max-width: 100%; height: auto; display: block; }\n" +
       ".katex { font-size: max(1rem, 1.05em); }\n" +
-      ".katex-display { display: block; margin: 8px 0; font-size: max(1.05rem, 1.1em); overflow-x: auto; overflow-y: hidden; }\n" +
+      ".katex-display { box-sizing: border-box; display: block; width: 100%; max-width: 100%; min-width: 0; margin: 8px auto; padding-block: 4px; font-size: max(1.05rem, 1.1em); text-align: center; overflow-x: auto; overflow-y: hidden; }\n" +
+      ".katex-display > .katex { display: block; box-sizing: border-box; width: max-content; min-width: 100%; text-align: center; }\n" +
       "button, input, select { font: inherit; color: inherit; }";
   }
 

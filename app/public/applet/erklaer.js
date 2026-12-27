@@ -276,14 +276,53 @@
     return spiele(maus, frames, dauer(Math.min(1100, Math.max(250, d / (ruhig ? 0.5 : 1.1)))), { transform: ort(ziel) });
   }
 
+  // Horizontal clip box when a formula sits inside a scrolling/clipping display box (#3055).
+  function formelClip(e) {
+    if (!e || typeof e.closest !== "function" || typeof window.getComputedStyle !== "function") return null;
+    var box = e.closest(".katex-display, .formel-zeile");
+    if (!box || !/^(auto|scroll|hidden|clip)$/.test(window.getComputedStyle(box).overflowX)) return null;
+    var br = box.getBoundingClientRect();
+    return br.width > 0 ? br : null;
+  }
+  function clipH(q, clip) {
+    if (!clip) return q;
+    var cl = Math.max(q.left, clip.left), cr = Math.min(q.right, clip.right);
+    return cr > cl ? { left: cl, top: q.top, right: cr, bottom: q.bottom, width: cr - cl, height: q.bottom - q.top } : null;
+  }
+  // Scales wide display formulas down to a readable floor so they stay centered without needless
+  // scrollbars; extraordinarily long formulas fall back to horizontal scrolling inside `.katex-display`.
+  var FORMEL_MIN_FAKTOR = 0.72;
+  function passeFormelnEin() {
+    var liste = document.querySelectorAll(".katex-display");
+    for (var i = 0; i < liste.length; i++) {
+      var kd = liste[i];
+      if (kd.hasAttribute("data-erklaer-fs")) {
+        var orig = kd.getAttribute("data-erklaer-fs");
+        if (orig) kd.style.fontSize = orig;
+        else kd.style.removeProperty("font-size");
+        kd.removeAttribute("data-erklaer-fs");
+      }
+      var k = kd.querySelector(".katex");
+      if (!k) continue;
+      var verfuegbar = kd.clientWidth;
+      var innen = Math.max(k.scrollWidth || 0, k.getBoundingClientRect().width || 0);
+      if (!(verfuegbar > 0) || !(innen > verfuegbar + 1)) continue;
+      var basis = parseFloat(window.getComputedStyle(kd).fontSize);
+      if (!(basis > 0)) continue;
+      var faktor = Math.max(FORMEL_MIN_FAKTOR, (verfuegbar - 2) / innen);
+      kd.setAttribute("data-erklaer-fs", kd.style.fontSize || "");
+      kd.style.fontSize = (basis * faktor).toFixed(2) + "px";
+    }
+  }
   // The real outline of what is set there. KaTeX's own boxes are only as high as a line of text, so
   // fractions, roots and exponents stick out of them: take the glyphs, fraction lines and root
   // signs, and what else is drawn in the part.
   function umriss(e) {
+    if (e.matches && e.matches(".katex-display, .formel-zeile") && formelClip(e)) return e.getBoundingClientRect();
     if (e.namespaceURI === NS || !(e.closest(".katex") || e.querySelector(".katex"))) return e.getBoundingClientRect();
     var l = Infinity, t = Infinity, r = -Infinity, u = -Infinity;
     function nimm(q) {
-      if (!(q.width > 0 && q.height > 0)) return;
+      if (!q || !(q.width > 0 && q.height > 0)) return;
       l = Math.min(l, q.left);
       t = Math.min(t, q.top);
       r = Math.max(r, q.right);
@@ -294,11 +333,11 @@
     for (var n = gang.nextNode(); n; n = gang.nextNode()) {
       if (!n.nodeValue.trim() || n.parentElement.closest(".katex-mathml")) continue;
       bereich.selectNodeContents(n);
-      nimm(bereich.getBoundingClientRect());
+      nimm(clipH(bereich.getBoundingClientRect(), formelClip(n.parentElement)));
     }
     // The root sign is an SVG far wider than what shows: its clipping box is the visible part.
     e.querySelectorAll(".hide-tail, .frac-line, svg, canvas, img").forEach(function (x) {
-      if (x.matches(".hide-tail, .frac-line") || !x.closest(".katex")) nimm(x.getBoundingClientRect());
+      if (x.matches(".hide-tail, .frac-line") || !x.closest(".katex")) nimm(clipH(x.getBoundingClientRect(), formelClip(x)));
     });
     return l < r ? { left: l, top: t, right: r, bottom: u, width: r - l, height: u - t } : e.getBoundingClientRect();
   }
@@ -897,7 +936,9 @@
     });
     var texte = beschriftungen();
     texte.forEach(function (m) {
-      if (m.rects.some(function (r) { return ragt(r, B, H); })) befunde.push(vor + "Text „" + m.text + "“ ragt über den Rand der Kachel.");
+      var clip = m.formel ? formelClip(m.el) : null;
+      var rects = clip ? m.rects.map(function (r) { return clipH(r, clip); }).filter(Boolean) : m.rects;
+      if (rects.some(function (r) { return ragt(r, B, H); })) befunde.push(vor + "Text „" + m.text + "“ ragt über den Rand der Kachel.");
     });
     alleTeile().forEach(function (n) {
       if (n.indexOf("regler-") === 0 && regler[n.slice(7)]) return;
@@ -1091,6 +1132,7 @@
     var liste = [];
     for (var s = n ? 1 : 0; s <= n; s++) liste.push(s);
     window.scrollTo(0, 0);
+    passeFormelnEin();
     var befundeErst = [];
     document.querySelectorAll("[data-teil]").forEach(function (e) {
       var name = e.getAttribute("data-teil");
@@ -1234,6 +1276,7 @@
     var b = document.documentElement.clientWidth || 0;
     if (b > 0 && b !== letzteBreite) {
       letzteBreite = b;
+      passeFormelnEin();
       planeHoehe();
     }
   });
@@ -1251,8 +1294,14 @@
       // values now, or the tutor knows nothing until the first drag.
       meldeStand();
       letzteBreite = document.documentElement.clientWidth || 0;
+      passeFormelnEin();
       planeHoehe();
-      if (document.fonts && document.fonts.ready) document.fonts.ready.then(planeHoehe);
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(function () {
+          passeFormelnEin();
+          planeHoehe();
+        });
+      }
     } else if (d.typ === "befehl" && typeof d.nr === "number") {
       try {
         befehl(d.befehl);

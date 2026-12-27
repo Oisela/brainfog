@@ -371,4 +371,24 @@ describe("tafel-rahmen.css", () => {
       delete document.documentElement.dataset.theme;
     }
   });
+
+  it("centers display formulas and keeps them within the tile width without clipping (#3055)", () => {
+    const stil = document.createElement("style");
+    stil.textContent = ":root { --s1: 4px; --s3: 12px; }" + quelle("./tafel-rahmen.css");
+    document.head.appendChild(stil);
+    document.body.innerHTML = '<div class="katex-display" id="kd"><span class="katex" id="k">E=mc^2</span></div>';
+    try {
+      const kd = getComputedStyle(document.getElementById("kd")!);
+      expect(kd.boxSizing).toBe("border-box");
+      expect(kd.maxWidth).toBe("100%");
+      expect(kd.textAlign).toBe("center");
+      expect(kd.overflowX).toBe("auto");
+      expect(kd.overflowY).toBe("hidden");
+      const k = getComputedStyle(document.getElementById("k")!);
+      expect(k.minWidth).toBe("100%");
+      expect(k.textAlign).toBe("center");
+    } finally {
+      stil.remove();
+    }
+  });
 });

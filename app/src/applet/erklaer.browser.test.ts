@@ -337,4 +337,17 @@ describe.skipIf(!chromium)("Grundgerüst im Browser", () => {
       expect(schritte.flatMap((s) => s.befunde), `Vorlage ${name}`).toEqual([]);
     }
   }, 30_000);
+
+  it("centers display formulas cleanly and scales wide ones without overflow findings on a 560px tile (#3055)", async () => {
+    const tokensCss = readFileSync(new URL("../design/tokens.css", import.meta.url), "utf8");
+    const tafelRahmenCss = readFileSync(new URL("./tafel-rahmen.css", import.meta.url), "utf8");
+    const autoRenderJs = readFileSync(new URL("../../node_modules/katex/dist/contrib/auto-render.min.js", import.meta.url), "utf8");
+    const renderMath =
+      'renderMathInElement(document.body, { delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }], throwOnError: false });';
+    const html = `<style>${tokensCss}</style><style>${tafelRahmenCss}</style><style>${katexCss}</style><script>${katexJs}</script><script>${autoRenderJs}</script>
+      <div class="formel-zeile" data-schritt="1" data-teil="kurz">$$E_n = \\hbar\\omega\\left(n + \\dfrac{1}{2}\\right)$$</div>
+      <div class="formel-zeile" data-schritt="2" data-teil="sehrlang">$$\\psi_n(x) = \\dfrac{1}{\\sqrt{2^n n!}}\\left(\\dfrac{m\\omega}{\\pi\\hbar}\\right)^{1/4} e^{-\\frac{m\\omega x^2}{2\\hbar}} H_n\\!\\left(\\sqrt{\\dfrac{m\\omega}{\\hbar}}\\,x\\right) = \\sum_{k=0}^{\\lfloor n/2\\rfloor} c_{n,k}\\,\\xi^{n-2k} e^{-\\xi^2/2} + \\int_{-\\infty}^{\\infty} \\tilde{\\psi}_n(k) e^{ikx}\\,\\mathrm{d}k$$</div>`;
+    const schritte = await probe(html, renderMath, { b: 560, h: 540 });
+    expect(schritte.flatMap((s) => s.befunde)).toEqual([]);
+  }, 30_000);
 });
