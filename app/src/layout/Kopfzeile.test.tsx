@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setzeEntwicklerModus } from "../einstellungen/entwickler";
 import { hoereFeedbackAnfragen } from "../feedback/anfrage";
 import { hakeAntwortAb, setzeAntwortenFuerTest, setzeAntwortenZurueck } from "../feedback/antworten";
+import { setzeDevBadgeFuerTest, setzeDevBadgeZurueck } from "../feedback/threadBefehle";
 import { lektionFenster } from "../brett/lektion";
 import { messen } from "../brett/messen/messen";
 import { tafelReiter } from "../buehne/tafelReiter";
@@ -26,6 +28,8 @@ describe("Kopfzeile", () => {
   beforeEach(() => {
     localStorage.clear();
     setzeAntwortenZurueck();
+    setzeDevBadgeZurueck();
+    setzeEntwicklerModus(false);
     tafelReiter.leere();
     onWaehle.mockClear();
     onFokus.mockClear();
@@ -419,6 +423,47 @@ describe("Kopfzeile", () => {
     await act(async () => hakeAntwortAb(eintrag));
     expect(fb().hasAttribute("data-ungelesen")).toBe(false);
     expect(fb().querySelector(".feedback-antwort-punkt")).toBeNull();
+  });
+
+  it("opens area marking on right click on the top-right header feedback button (3088)", async () => {
+    const anfrage = vi.fn();
+    const weg = hoereFeedbackAnfragen(anfrage);
+    await zeige("heute");
+    const fb = ziel.querySelector<HTMLButtonElement>('[data-testid="feedback-symbol"]')!;
+    await act(async () => fb.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    expect(anfrage).toHaveBeenCalledWith({ markieren: true });
+    weg();
+  });
+
+  it("Anti-Nerv-Badge: zeigt Badge am Feedback-Knopf oben rechts nur bei Entwickler AN und echten Rückfragen/Vorschauen (3088)", async () => {
+    setzeEntwicklerModus(true);
+    setzeDevBadgeFuerTest({
+      gesamt: 0,
+      offene_rueckfragen: 0,
+      offene_vorschauen: 0,
+      hat_hinweis: false,
+      ausstehende_antworten: 4,
+    });
+    await zeige("heute");
+    expect(ziel.querySelector('[data-testid="feedback-dev-badge"]')).toBeNull();
+
+    await act(async () => {
+      setzeDevBadgeFuerTest({
+        gesamt: 2,
+        offene_rueckfragen: 1,
+        offene_vorschauen: 1,
+        hat_hinweis: true,
+        ausstehende_antworten: 0,
+      });
+    });
+    const badge = ziel.querySelector('[data-testid="feedback-dev-badge"]');
+    expect(badge?.textContent).toBe("2");
+    const knopfEl = ziel.querySelector('[data-testid="feedback-symbol"]');
+    expect(knopfEl?.getAttribute("aria-label")).toContain("1 Rückfrage");
+    expect(knopfEl?.getAttribute("aria-label")).toContain("1 Vorschau");
+
+    await act(async () => setzeEntwicklerModus(false));
+    expect(ziel.querySelector('[data-testid="feedback-dev-badge"]')).toBeNull();
   });
 
   it("gives the focus back after a mouse click, a keyboard press stays on the place", async () => {

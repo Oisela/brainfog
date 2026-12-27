@@ -30,7 +30,6 @@ describe("bottom right corner", () => {
 
   it.each([
     [".feedback", feedbackCss],
-    [".feedback-symbol", feedbackCss],
     [".start-hinweis", updateBereichCss],
     [".vorschlaege-panel", vorschlaegeCss],
     [".buehne-hinweis", buehneCss],

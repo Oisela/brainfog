@@ -8,8 +8,6 @@ import { SymbolBild } from "../design/SymbolBild";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
 import { APP_WOERTERBUCH, ORTE_EN, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
-import { fordereFeedbackAn } from "../feedback/anfrage";
-import { antwortenHinweis, beobachteAntworten, brauchtDich, ungeleseneAntwortenStand } from "../feedback/antworten";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { KontextMenue } from "../explorer/KontextMenue";
 import "../explorer/explorer.css";
@@ -112,14 +110,12 @@ const VerlaufEintrag = memo(function VerlaufEintrag({
 
 /**
  * The rail on the left (NO1, 8. 12., concept „geführt“): the history, every whiteboard he had,
- * newest first, one click opens it again; at the bottom feedback and the workshop places.
+ * newest first, one click opens it again; at the bottom the workshop places.
  */
 export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (id: AnsichtId) => void }) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const offen = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
-  const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
-  const antwortHinweis = antwortenHinweis(ungelesen.filter(brauchtDich).length, sprache === "en");
   const [verlauf, setVerlauf] = useState<Whiteboard[]>([]);
   useEffect(() => {
     let aus = false;
@@ -215,23 +211,6 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           </button>
         );
       })}
-      {/* Feedback sits with the settings (8. 12.), no longer in the header. */}
-      <button
-        type="button"
-        className="reiter-ort"
-        data-aktion="feedback"
-        data-ungelesen={antwortHinweis ? "" : undefined}
-        title={
-          antwortHinweis
-            ? `${t("Feedback", ORTE_EN.feedback)} – ${antwortHinweis} (${t("Strg+Umschalt+M", "Ctrl+Shift+M")})`
-            : t("Feedback (Strg+Umschalt+M)", "Feedback (Ctrl+Shift+M)")
-        }
-        aria-label={antwortHinweis ? `${t("Feedback", ORTE_EN.feedback)} (${antwortHinweis})` : t("Feedback", ORTE_EN.feedback)}
-        onClick={() => fordereFeedbackAn()}
-      >
-        <SymbolBild name="feedback" />
-        {antwortHinweis && <span className="feedback-antwort-punkt" aria-hidden="true" />}
-      </button>
     </div>
   );
   if (zu)

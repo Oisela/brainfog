@@ -14,7 +14,6 @@ import { leseFehler, merkeFehler, setzeFehlerZurueck } from "./konsole";
 import { setzeKontext, setzeKontextZurueck } from "./kontext";
 import { merkeNutzerEingabe, merkeSpur, merkeTutorNachricht, setzeRingpufferZurueck } from "./ringpuffer";
 import { FeedbackOverlay, baueAnhang, bildText, feedbackText, kannFeedbackSenden } from "./FeedbackOverlay";
-import { FeedbackSymbol } from "./FeedbackSymbol";
 import type { Markierung } from "./markierung";
 import { nimmMit, type Bildschirm } from "./screenshot";
 
@@ -143,7 +142,6 @@ describe("dialog and round button", () => {
       <>
         <main>Lektion</main>
         <FeedbackOverlay offen={offen} onOeffne={() => setOffen(true)} onSchliesse={() => setOffen(false)} aufnahme={aufnahme} />
-        <FeedbackSymbol />
       </>
     );
   }
@@ -172,23 +170,19 @@ describe("dialog and round button", () => {
   const bisAufruf = (n: number) =>
     vi.waitFor(() => expect(vi.mocked(feedbackSenden)).toHaveBeenCalledTimes(n), { timeout: 5000 });
 
-  it("renders the round button, opens the dialog with the field ready and no capture yet", async () => {
-    const symbol = document.querySelector(".feedback-symbol")!;
-    expect(symbol).not.toBeNull();
-    expect(nimmMit(symbol)).toBe(false);
-    await act(async () => (symbol as HTMLButtonElement).click());
+  it("opens the dialog with the field ready and no capture yet, without a bottom button (3088)", async () => {
+    expect(document.querySelector(".feedback-symbol")).toBeNull();
+    await act(async () => void fordereFeedbackAn());
     expect(document.querySelector(".feedback")).not.toBeNull();
     // The capture blocks the page for a while (html-to-image); typing must not wait for it.
     expect(document.activeElement).toBe(document.querySelector(".feedback textarea"));
     expect(aufnahme).not.toHaveBeenCalled();
-    // The button steps aside while the dialog is open, and the dialog is not in the picture.
-    expect(document.querySelector(".feedback-symbol")).toBeNull();
     expect(nimmMit(document.querySelector(".feedback")!)).toBe(false);
   });
 
   it("shows voice notices above the field, never over its text (0.9, SPRACHE-STATUS)", async () => {
     vi.mocked(tauriAufnahmeApi.start).mockRejectedValueOnce("Es wurde kein Mikrofon gefunden.");
-    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    await act(async () => void fordereFeedbackAn());
     await act(async () => document.querySelector<HTMLButtonElement>(".feedback .diktat-knopf")!.click());
     const fehler = document.querySelector('.feedback [data-testid="sprache-fehler"]')!;
     expect(fehler.closest(".feedback-meldung")).not.toBeNull();
@@ -197,25 +191,24 @@ describe("dialog and round button", () => {
   });
 
   it("a draft opened again later gets the picture of now, not the one of its first opening", async () => {
-    const symbol = () => document.querySelector(".feedback-symbol") as HTMLButtonElement;
     const tippe = (text: string) =>
       act(async () => {
         const feld = document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, text);
         feld.dispatchEvent(new Event("input", { bubbles: true }));
       });
-    await act(async () => symbol().click());
+    await act(async () => void fordereFeedbackAn());
     await tippe("Entwurf");
     await act(async () => knopf("Schließen").click());
     szene = "TkVV";
-    await act(async () => symbol().click());
+    await act(async () => void fordereFeedbackAn());
     await act(async () => knopf("Senden").click());
     await bisAufruf(1);
     expect(vi.mocked(feedbackSenden).mock.calls[0][3]?.screenshot).toBe("TkVV");
     // And the next feedback gets its own scene too.
     await act(async () => new Promise((r) => setTimeout(r, 1600)));
     szene = "RFJJVFQ=";
-    await act(async () => symbol().click());
+    await act(async () => void fordereFeedbackAn());
     await tippe("Zweites");
     await act(async () => knopf("Senden").click());
     await bisAufruf(2);
@@ -223,7 +216,7 @@ describe("dialog and round button", () => {
   });
 
   it("sends kind, debug section and screenshot", async () => {
-    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    await act(async () => void fordereFeedbackAn());
     await act(async () => knopf("Aussehen").click());
     const feld = document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
     await act(async () => {
@@ -249,7 +242,7 @@ describe("dialog and round button", () => {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, text);
         feld.dispatchEvent(new Event("input", { bubbles: true }));
       });
-    const oeffne = () => act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    const oeffne = () => act(async () => void fordereFeedbackAn());
     const feldText = () => document.querySelector<HTMLTextAreaElement>(".feedback textarea")?.value;
 
     it("the dialog is gone before saving has ended", async () => {
@@ -309,9 +302,9 @@ describe("dialog and round button", () => {
     await act(async () => knopf("Senden").click());
     await bisAufruf(1);
     expect(vi.mocked(feedbackSenden).mock.calls[0][2].neuerung).toBe("bau-bereich");
-    // The thank-you closes the dialog after a moment; a new one from the round button has no reference.
-    await vi.waitFor(() => expect(document.querySelector(".feedback-symbol")).not.toBeNull(), { timeout: 5000 });
-    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    // The thank-you closes the dialog after a moment; a new plain request has no reference.
+    await vi.waitFor(() => expect(document.querySelector(".feedback")).toBeNull(), { timeout: 5000 });
+    await act(async () => void fordereFeedbackAn());
     await tippe("Anderes");
     await act(async () => knopf("Senden").click());
     await bisAufruf(2);
@@ -319,7 +312,7 @@ describe("dialog and round button", () => {
   });
 
   it("a second click on the kind takes it back; the switch is a real switch", async () => {
-    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    await act(async () => void fordereFeedbackAn());
     await act(async () => knopf("Fehler").click());
     expect(knopf("Fehler").getAttribute("aria-pressed")).toBe("true");
     await act(async () => knopf("Fehler").click());
@@ -331,7 +324,7 @@ describe("dialog and round button", () => {
   });
 
   it("Esc cancels active dictation without closing the dialog, second Esc closes", async () => {
-    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    await act(async () => void fordereFeedbackAn());
     expect(document.querySelector(".feedback")).not.toBeNull();
 
     const diktat = document.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!;
@@ -351,9 +344,8 @@ describe("dialog and round button", () => {
     expect(document.querySelector(".feedback")).toBeNull();
   });
 
-  it("right click on the round button goes straight to marking", async () => {
-    const symbol = document.querySelector(".feedback-symbol")!;
-    await act(async () => symbol.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+  it("requesting markieren goes straight to marking", async () => {
+    await act(async () => void fordereFeedbackAn({ markieren: true }));
     expect(document.querySelector(".markier-ebene")).not.toBeNull();
     expect(document.querySelector(".feedback")).toBeNull();
     expect(nimmMit(document.querySelector(".markier-ebene")!)).toBe(false);
@@ -362,7 +354,7 @@ describe("dialog and round button", () => {
   });
 
   it("marking takes no picture; the one taken on sending has the marks drawn in", async () => {
-    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    await act(async () => void fordereFeedbackAn());
     await act(async () => knopf("Stelle markieren").click());
     await act(async () => knopf("Fertig").click());
     await act(async () => knopf("Stelle markieren").click());
@@ -390,7 +382,7 @@ describe("dialog and round button", () => {
   });
 
   describe("own pictures", () => {
-    const oeffne = () => act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    const oeffne = () => act(async () => void fordereFeedbackAn());
     const png = (name: string) => new File(["ABC"], name, { type: "image/png" });
 
     /** Waits for the picture chain. Short `act`s: React only renders when one ends, and FileReader needs real ticks. */
@@ -638,12 +630,7 @@ describe("dialog and round button", () => {
     });
   });
 
-  it("opens above an active modal dialog (even with fangTasten), takes focus, and keeps the corner button above overlays (#1807)", async () => {
-    const css = readFileSync("src/feedback/feedback.css", "utf8");
-    expect(css).toMatch(/\.feedback-symbol\s*\{[^}]*z-index:\s*var\(--z-feedback\);/);
-    expect(css).toMatch(/:root:has\(\.kopfzeile\):not\(:has\(\.probe,\s*\.dialog-schleier:not\(\[hidden\]\),\s*\.pause-flaeche\)\)\s*\.feedback-symbol/);
-    expect(css).toMatch(/:root:has\(\.hans-senden\):not\(:has\(\.hans-spalte-zu\)\)\s*\{[^}]*--feedback-symbol-unten:\s*calc\(var\(--s4\)\s*\+\s*var\(--s12\)\s*\*\s*4\);/s);
-
+  it("opens above an active modal dialog (even with fangTasten) and takes focus, without a bottom button (#1807, 3088)", async () => {
     const hintergrundZu = vi.fn();
     function MitModal() {
       const [fbOffen, setFbOffen] = useState(false);
@@ -653,13 +640,13 @@ describe("dialog and round button", () => {
             <button type="button">Aktion</button>
           </Dialog>
           <FeedbackOverlay offen={fbOffen} onOeffne={() => setFbOffen(true)} onSchliesse={() => setFbOffen(false)} aufnahme={aufnahme} />
-          <FeedbackSymbol />
         </>
       );
     }
     await act(async () => root.render(<MitModal />));
     const modal = document.querySelector<HTMLDivElement>('[aria-label="Offenes Pop-up"]')!;
     expect(obersterDialog()).toBe(modal);
+    expect(document.querySelector(".feedback-symbol")).toBeNull();
 
     // Ctrl+Shift+M must not be swallowed by fangTasten on the open modal.
     const taste = new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
@@ -667,7 +654,7 @@ describe("dialog and round button", () => {
     expect(taste.defaultPrevented).toBe(false);
 
     // Opening feedback puts it on top of the modal stack and focuses the textarea.
-    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    await act(async () => void fordereFeedbackAn());
     const fbDialog = document.querySelector<HTMLDivElement>(".feedback")!;
     expect(fbDialog).not.toBeNull();
     expect(obersterDialog()).toBe(fbDialog);
@@ -707,21 +694,7 @@ describe("dialog and round button", () => {
     };
     setzeAntwortenFuerTest([a, b]);
 
-    function MitSymbol() {
-      const [offen, setOffen] = useState(false);
-      return (
-        <>
-          <FeedbackOverlay offen={offen} onOeffne={() => setOffen(true)} onSchliesse={() => setOffen(false)} aufnahme={aufnahme} />
-          <FeedbackSymbol />
-        </>
-      );
-    }
-    await act(async () => root.render(<MitSymbol />));
-    const symbol = () => document.querySelector<HTMLButtonElement>('[data-testid="feedback-symbol"]');
-    expect(symbol()?.hasAttribute("data-ungelesen")).toBe(true);
-
-    // Open dialog via feedback button.
-    await act(async () => symbol()!.click());
+    await act(async () => void fordereFeedbackAn());
     const sektion = () => document.querySelector<HTMLElement>('[data-testid="feedback-antworten"]');
     expect(sektion()).not.toBeNull();
     const eintraege = () => [...document.querySelectorAll<HTMLLIElement>(".feedback-antwort-eintrag")];
@@ -742,15 +715,15 @@ describe("dialog and round button", () => {
     expect(feld.value).toContain("Tastenkürzel fehlt");
     expect(feld.value).toContain("fb-antwort-1");
 
-    // „Passt (abhaken)“ removes each entry; once all are ticked off, section and button indicator vanish.
+    // „Passt (abhaken)“ removes each entry; once all are ticked off, section vanishes.
     await act(async () => eintraege()[0].querySelector<HTMLButtonElement>('[data-aktion="abhaken"]')!.click());
     expect(eintraege()).toHaveLength(1);
     await act(async () => eintraege()[0].querySelector<HTMLButtonElement>('[data-aktion="abhaken"]')!.click());
     expect(sektion()).toBeNull();
 
-    // Close dialog and verify the button indicator is gone.
+    // Close dialog and verify all unread answers are cleared.
     await act(async () => document.querySelector<HTMLButtonElement>(".feedback-kopf-zu")!.click());
-    expect(symbol()?.hasAttribute("data-ungelesen")).toBe(false);
+    expect(ungeleseneAntwortenStand()).toEqual([]);
     await act(async () => setzeAntwortenZurueck());
     localStorage.clear();
   });
@@ -783,7 +756,7 @@ describe("dialog and round button", () => {
 
   it("shows no public GitHub toggle or notice while opt-in is off (default)", async () => {
     localStorage.clear();
-    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    await act(async () => void fordereFeedbackAn());
     expect(document.querySelector('[data-testid="feedback-extern-schalter"]')).toBeNull();
     expect(document.querySelector('[data-testid="feedback-oeffentlich-hinweis"]')).toBeNull();
 
@@ -1017,7 +990,7 @@ describe("dialog and round button", () => {
   });
 
   it("toggles between right and left placement via header button and keeps the side while closed (3042)", async () => {
-    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    await act(async () => void fordereFeedbackAn());
     const dialog = () => document.querySelector<HTMLDivElement>(".feedback")!;
     const wechsel = () => document.querySelector<HTMLButtonElement>('[data-testid="feedback-seite-wechseln"]')!;
 
@@ -1031,7 +1004,7 @@ describe("dialog and round button", () => {
     // Closing and reopening preserves the chosen side during the session.
     await act(async () => knopf("Schließen").click());
     expect(document.querySelector(".feedback")).toBeNull();
-    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    await act(async () => void fordereFeedbackAn());
     expect(dialog().getAttribute("data-seite")).toBe("links");
     expect(wechsel().getAttribute("aria-label")).toBe("Nach rechts versetzen");
 
@@ -1238,179 +1211,6 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
   it("never uses nested :has() selectors in feedback.css (CSS Selectors Level 4)", () => {
     const ohneKommentare = feedbackCss.replace(/\/\*[\s\S]*?\*\//g, "");
     expect(ohneKommentare).not.toMatch(/:has\([^)]*:has\(/);
-  });
-
-  function messeSymbol(opts: { vw: number; vh?: number; html: string; hansSpalte?: number }) {
-    const win = new Window({ innerWidth: opts.vw, innerHeight: opts.vh ?? 720 });
-    const doc = win.document;
-    const style = doc.createElement("style");
-    style.textContent = `
-      :root {
-        --s2: 8px; --s3: 12px; --s4: 16px; --s8: 32px; --s12: 48px;
-        --knopf-h: 32px; --z-feedback: 200; --sheet: #fff; --rule: #ccc;
-        --ink: #000; --muted: #666; --r-xs: 4px; --r-md: 8px; --sans: sans-serif; --schatten-menue: none;
-        ${opts.hansSpalte !== undefined ? `--hans-spalte: ${opts.hansSpalte}px;` : ""}
-      }
-      ${layoutCss}
-      ${feedbackCss}
-    `;
-    doc.head.appendChild(style);
-    doc.body.innerHTML = `${opts.html}<button type="button" class="feedback-symbol" data-testid="feedback-symbol"></button>`;
-    const sym = doc.querySelector(".feedback-symbol")!;
-    const cs = win.getComputedStyle(sym);
-    const right = berechnePx(cs.right, opts.vw);
-    const bottom = berechnePx(cs.bottom, opts.vw);
-    const width = berechnePx(cs.width, opts.vw);
-    const left = opts.vw - right - width;
-    const rechteKante = opts.vw - right;
-    return { right, bottom, width, left, rechteKante };
-  }
-
-  it("shifts .feedback-symbol left of an open right-docked tutor without an open modal at 1920x1080, 1280x720 and 800x720 (2790, 2793)", () => {
-    const mitTutor = (reiter: string, extra = "") =>
-      `<div class="shell"><header class="kopfzeile"></header><nav class="${reiter}"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button data-testid="hans-liveblick-knopf"></button><button class="hans-senden"></button></div></div>${extra}`;
-
-    // 1920x1080: tutor 440px -> button sits left of tutor column with 16px gap, at bottom 16px
-    const r1920 = messeSymbol({ vw: 1920, vh: 1080, html: mitTutor("reiter-links", '<div class="pause-flaeche"></div>'), hansSpalte: 440 });
-    expect(r1920.right).toBe(456);
-    expect(r1920.bottom).toBe(16);
-    expect(r1920.rechteKante).toBeLessThanOrEqual(1920 - 440 - 16);
-    expect(r1920.left).toBeGreaterThanOrEqual(16);
-
-    // 1280x720 (including closed/hidden modal): tutor 410px -> button sits left of tutor column with 16px gap, at bottom 16px
-    const r1280 = messeSymbol({
-      vw: 1280,
-      vh: 720,
-      html: mitTutor("reiter-links", '<div class="probe"></div><div class="dialog-schleier" hidden></div>'),
-      hansSpalte: 410,
-    });
-    expect(r1280.right).toBe(426);
-    expect(r1280.bottom).toBe(16);
-    expect(r1280.rechteKante).toBeLessThanOrEqual(1280 - 410 - 16);
-    expect(r1280.left).toBeGreaterThanOrEqual(16);
-
-    // 800x720 with rail open: tutor capped at 35vw = 280px
-    const r800 = messeSymbol({ vw: 800, vh: 720, html: mitTutor("reiter-links", '<div class="pause-flaeche"></div>'), hansSpalte: 410 });
-    expect(r800.right).toBe(296);
-    expect(r800.bottom).toBe(16);
-    expect(r800.rechteKante).toBeLessThanOrEqual(800 - 280 - 16);
-    expect(r800.left).toBeGreaterThanOrEqual(16);
-
-    // 800x720 with rail closed: tutor capped at 38vw = 304px
-    const r800Zu = messeSymbol({ vw: 800, vh: 720, html: mitTutor("reiter-links reiter-zu", '<div class="pause-flaeche"></div>'), hansSpalte: 410 });
-    expect(r800Zu.right).toBe(320);
-    expect(r800Zu.bottom).toBe(16);
-    expect(r800Zu.rechteKante).toBeLessThanOrEqual(800 - 304 - 16);
-    expect(r800Zu.left).toBeGreaterThanOrEqual(16);
-
-    // With lesson player (.spieler) and right-docked tutor: keeps player clearance vertically
-    const mitSpieler =
-      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"><div class="spieler"></div></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div>';
-    const rSpieler = messeSymbol({ vw: 1280, vh: 720, html: mitSpieler, hansSpalte: 410 });
-    expect(rSpieler.right).toBe(426);
-    expect(rSpieler.bottom).toBe(64);
-  });
-
-  it("keeps .feedback-symbol at the right edge when a modal dialog spans the viewport over an open right-docked tutor (AT0869-FB, #2847)", () => {
-    const mitModal = (reiter: string, dialogKlasse: string, extra = "") =>
-      `<div class="shell"><header class="kopfzeile"></header><nav class="${reiter}"></nav><main class="hauptbereich">${extra}</main><div class="hans-unten hans-seite"><button data-testid="hans-liveblick-knopf"></button><button class="hans-senden"></button></div></div><div class="dialog-schleier"><div class="dialog ${dialogKlasse}" role="dialog"></div></div>`;
-
-    for (const dialogKlasse of ["tastatur-hilfe", "wb-uebersicht", "neu-popup"]) {
-      for (const [vw, vh, reiter] of [
-        [1920, 1080, "reiter-links"],
-        [1280, 720, "reiter-links"],
-        [1024, 720, "reiter-links"],
-        [800, 720, "reiter-links"],
-        [800, 720, "reiter-links reiter-zu"],
-      ] as const) {
-        const m = messeSymbol({ vw, vh, html: mitModal(reiter, dialogKlasse), hansSpalte: 410 });
-        expect(m.right, `${dialogKlasse} @ ${vw}x${vh} (${reiter})`).toBe(16);
-        expect(m.bottom, `${dialogKlasse} @ ${vw}x${vh} (${reiter})`).toBe(16);
-      }
-    }
-
-    // With lesson player (.spieler) and open modal: stays at right edge, clears player bar vertically
-    const mSpieler = messeSymbol({
-      vw: 1280,
-      vh: 720,
-      html: mitModal("reiter-links", "tastatur-hilfe", '<div class="spieler"></div>'),
-      hansSpalte: 410,
-    });
-    expect(mSpieler.right).toBe(16);
-    expect(mSpieler.bottom).toBe(64);
-
-    // <760px with .reiter-links and open modal: right edge, bottom 16px
-    const m480 = messeSymbol({ vw: 480, html: mitModal("reiter-links", "wb-uebersicht"), hansSpalte: 280 });
-    expect(m480.right).toBe(16);
-    expect(m480.bottom).toBe(16);
-
-    // <760px without .reiter-links (bottom-bar fallback) and open modal: right edge, lifted above bottom bar
-    const ohneReiterSchmal =
-      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div><div class="dialog-schleier"><div class="dialog tastatur-hilfe" role="dialog"></div></div>';
-    const m700 = messeSymbol({ vw: 700, html: ohneReiterSchmal, hansSpalte: 280 });
-    expect(m700.right).toBe(16);
-    expect(m700.bottom).toBe(208);
-
-    // Plain bottom bar with open modal: right edge, lifted above bottom bar
-    const untenLeiste =
-      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten"><button class="hans-senden"></button></div></div><div class="dialog-schleier"><div class="dialog neu-popup" role="dialog"></div></div>';
-    const mUnten = messeSymbol({ vw: 1280, html: untenLeiste });
-    expect(mUnten.right).toBe(16);
-    expect(mUnten.bottom).toBe(208);
-  });
-
-  it("does not lift .feedback-symbol over a collapsed tutor column, with or without an open modal (#2861)", () => {
-    const spalteZu =
-      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-spalte-zu"><button class="hans-senden"></button></div></div>';
-    for (const modal of ["", '<div class="dialog-schleier" hidden></div>', '<div class="dialog-schleier"><div class="dialog plan-wizard" role="dialog"></div></div>']) {
-      for (const vw of [800, 1024, 1920]) {
-        const m = messeSymbol({ vw, html: spalteZu + modal, hansSpalte: 410 });
-        expect(m.right, `${vw} ${modal}`).toBe(16);
-        expect(m.bottom, `${vw} ${modal}`).toBe(16);
-      }
-    }
-  });
-
-  it("handles narrow viewports (<760px) and wide dragged tutor columns for .feedback-symbol without clipping (2793)", () => {
-    // <760px without .reiter-links: tutor falls back to bottom bar (--feedback-tutor-breite: 0px) -> right stays 16px, bottom lifts to 208px above bar
-    const ohneReiterSchmal =
-      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div>';
-    const m700 = messeSymbol({ vw: 700, html: ohneReiterSchmal, hansSpalte: 280 });
-    expect(m700.right).toBe(16);
-    expect(m700.bottom).toBe(208);
-
-    // <760px WITH .reiter-links: tutor stays side column (35vw = 168px at 480px) -> shifts left cleanly
-    const mitReiterSchmal =
-      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div>';
-    const m480 = messeSymbol({ vw: 480, html: mitReiterSchmal, hansSpalte: 280 });
-    expect(m480.right).toBe(184);
-    expect(m480.bottom).toBe(16);
-    expect(m480.left).toBeGreaterThanOrEqual(16);
-
-    // Wide dragged tutor (614px at 1024px): stays left of tutor without clipping
-    const m1024 = messeSymbol({ vw: 1024, html: mitReiterSchmal, hansSpalte: 614 });
-    expect(m1024.rechteKante).toBeLessThanOrEqual(1024 - 614 - 16);
-    expect(m1024.left).toBeGreaterThanOrEqual(16);
-  });
-
-  it("keeps .feedback-symbol at default right edge for focus mode, day view, left-docked, collapsed, or bottom-bar tutor (2793)", () => {
-    const ausnahmen = [
-      '<div class="shell"><main class="hauptbereich"></main></div>',
-      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-spalte-zu"><button class="hans-senden"></button></div></div>',
-      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-links"><button class="hans-senden"></button></div></div>',
-      '<div class="shell fokus"><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div>',
-      '<div class="shell"><main class="hauptbereich"><div class="tag-seite"></div></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div>',
-      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten"><button class="hans-senden"></button></div></div>',
-    ];
-    for (const html of ausnahmen) {
-      const m = messeSymbol({ vw: 1280, html, hansSpalte: 410 });
-      expect(m.right).toBe(16);
-    }
-
-    // Plain bottom bar keeps vertical lift above .hans-senden
-    const untenLeiste =
-      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten"><button class="hans-senden"></button></div></div>';
-    expect(messeSymbol({ vw: 1280, html: untenLeiste }).bottom).toBe(208);
   });
 });
 

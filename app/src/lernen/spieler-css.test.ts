@@ -19,17 +19,16 @@ describe("bottom space of the lesson player", () => {
     document.documentElement.className = kopfzeile ? "mit-kopf" : "ohne-kopf";
     document.body.innerHTML = `<div class="shell">${kopfzeile ? '<header class="kopfzeile"></header>' : ""}
       <main class="hauptbereich"><div class="spieler drei"></div></main>
-      <button class="feedback-symbol"></button>
     </div>`;
     return getComputedStyle(document.querySelector(".spieler")!).paddingBottom;
   }
 
-  it("keeps no room for the round feedback button while the header hides it", () => {
+  it("keeps no extra bottom room with header", () => {
     expect(platz(true)).toBe("32px");
   });
 
-  it("keeps room for the round button where it shows (focus mode, no header)", () => {
-    expect(platz(false)).not.toBe("32px");
+  it("keeps no extra bottom room in focus mode either without a bottom feedback button (3088)", () => {
+    expect(platz(false)).toBe("32px");
   });
 
   it("takes its bottom padding from that room in every layout", () => {
