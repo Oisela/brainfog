@@ -23,6 +23,7 @@ import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
 import { useNavigation } from "../layout/navigation";
 import { istAltGr, istImeKomposition, istTextfeld } from "../layout/tastatur";
+import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { legeVor } from "../tutor/anfrage";
 import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilder";
 import { ladeBild, ohnePrefix } from "../feedback/screenshot";
@@ -1862,8 +1863,8 @@ export function BrettFlaeche({
   useEffect(() => {
     if (!aendern) return;
     const beimZurueck = (e: globalThis.KeyboardEvent) => {
-      if (e.defaultPrevented || istAltGr(e)) return;
-      if (istTextfeld(e.target) || obersterDialog() || !raum.current?.isConnected) return;
+      if (e.defaultPrevented || istImeKomposition(e) || istAltGr(e)) return;
+      if (istTextEingabeAktiv(e) || obersterDialog() || !raum.current?.isConnected) return;
       if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Delete" || e.key === "Backspace")) {
         if (e.target instanceof Node && raum.current?.closest(".brett")?.contains(e.target)) return;
         if (loescheRef.current?.()) e.preventDefault();
@@ -1886,7 +1887,7 @@ export function BrettFlaeche({
     setze((k) => zoomUm(k, f, x + b / 2, y + h / 2));
   };
   const taste = (e: KeyboardEvent) => {
-    if ((e.target as Element).closest("input, textarea, select, [contenteditable]")) return;
+    if (e.defaultPrevented || istImeKomposition(e) || istTextEingabeAktiv(e.nativeEvent)) return;
     if (glossarOffen && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();

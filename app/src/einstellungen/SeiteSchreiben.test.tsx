@@ -111,10 +111,49 @@ describe("Einstellungen › Schreiben", () => {
     expect(sprungTaste().code).toBe("Backquote");
   });
 
-  it("names a key by what it types, else by its code", () => {
+  it("names a key by what it types, else by its code, and never stores 'Dead' (#3024)", () => {
     expect(tasteAus({ code: "Backquote", key: "§" })).toEqual({ code: "Backquote", label: "§" });
+    expect(tasteAus({ code: "Backquote", key: "Dead" })).toEqual({ code: "Backquote", label: "^" });
+    expect(tasteAus({ code: "Equal", key: "Dead" })).toEqual({ code: "Equal", label: "Equal" });
     expect(tasteAus({ code: "F4", key: "F4" })).toEqual({ code: "F4", label: "F4" });
     expect(tasteAus({ code: "Insert", key: "Insert" })).toEqual({ code: "Insert", label: "Insert" });
+  });
+
+  it("ignores standalone modifiers, blocks duplicate assignments, and offers Standard reset (#3024)", async () => {
+    await act(async () => knopf("Ändern").click());
+    await taste("ShiftLeft", "Shift");
+    await taste("ControlLeft", "Control");
+    expect(wurzel.querySelector('[role="alert"]')).toBeNull();
+    expect(per("sprungtaste-wartet")).not.toBeNull();
+    await taste("F2", "F2");
+    expect(sprungTaste()).toEqual({ code: "F2", label: "F2" });
+
+    // Assigning the same key (F2) to Ja-Taste is rejected with a conflict alert.
+    await act(async () => [...wurzel.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Ändern")[1]!.click());
+    await taste("F2", "F2");
+    expect(wurzel.querySelector('[role="alert"]')!.textContent).toContain("bereits");
+    expect(jaTaste().code).toBe("Space");
+    await taste("Escape", "Escape");
+
+    // Customizing Ja-Taste shows a Standard reset button that restores Leertaste.
+    await act(async () => [...wurzel.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Ändern")[1]!.click());
+    await taste("F6", "F6");
+    expect(jaTaste()).toEqual({ code: "F6", label: "F6" });
+    const resetKnoepfe = [...wurzel.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Standard");
+    expect(resetKnoepfe).toHaveLength(2);
+    await act(async () => resetKnoepfe[1]!.click());
+    expect(jaTaste()).toEqual({ code: "Space", label: "Leertaste" });
+    expect(per("jataste")!.textContent).toBe("Leertaste");
+
+    // Standard reset must also refuse colliding with another key (Sprungtaste F2, Ja-Taste -> §, reset Sprungtaste).
+    await act(async () => [...wurzel.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Ändern")[1]!.click());
+    await taste("Backquote", "§");
+    expect(jaTaste()).toEqual({ code: "Backquote", label: "§" });
+    const sprungReset = [...wurzel.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Standard")!;
+    await act(async () => sprungReset.click());
+    expect(wurzel.querySelector('[role="alert"]')!.textContent).toContain("bereits");
+    expect(sprungTaste()).toEqual({ code: "F2", label: "F2" });
+    expect(jaTaste()).toEqual({ code: "Backquote", label: "§" });
   });
 
   it("has the AI words switched on, Space and Esc as Ja and Nein", () => {

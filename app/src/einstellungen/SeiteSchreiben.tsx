@@ -11,8 +11,12 @@ import {
   merkeSprungTaste,
   merkeWoerterKi,
   neinTaste,
+  normalisiereTasteLabel,
   schweizerSs,
   sprungTaste,
+  STANDARD_JA,
+  STANDARD_NEIN,
+  STANDARD_TASTE,
   woerterKi,
   tasteErlaubt,
   type Hinweis,
@@ -42,10 +46,16 @@ const COMPILER: readonly { id: CompilerArt | "auto"; titel: string }[] = [
   { id: "latexmk", titel: "System-TeX (latexmk)" },
 ];
 
-/** The key as the jump key: what it types („§“), else its name („F2“). */
+/** The key as the jump key: what it types („§“), else its name („F2“); never literal „Dead“. */
 export function tasteAus(e: Pick<KeyboardEvent, "code" | "key">): Taste {
+  if (e.key === "Dead") return { code: e.code, label: normalisiereTasteLabel(e.code, e.key) };
   return { code: e.code, label: e.key.length === 1 ? e.key : e.code };
 }
+
+const MODIFIER_CODES = /^(Shift|Control|Alt|Meta)(Left|Right)?$|^AltGraph$/;
+const DOPPELT_FEHLER = "Diese Taste ist bereits belegt. Nimm eine andere.";
+const istBelegt = (neu: Taste, andere: readonly Taste[]) =>
+  andere.some((t) => t.code === neu.code || (t.label !== "Dead" && t.label === neu.label));
 
 /** Einstellungen › Schreiben (0.8.30, feature 8): all per device, stored at once. */
 export function SeiteSchreiben() {
@@ -92,7 +102,15 @@ export function SeiteSchreiben() {
   return (
     <section id="e-schreiben" aria-labelledby="h-schreiben">
       <h2 id="h-schreiben">Schreib-Coach</h2>
-      <TasteReihe zeile="sprungtaste" name="Taste zum Springen" hilfe="Springt zur nächsten Marke." lies={sprungTaste} merke={merkeSprungTaste} />
+      <TasteReihe
+        zeile="sprungtaste"
+        name="Taste zum Springen"
+        hilfe="Springt zur nächsten Marke."
+        lies={sprungTaste}
+        merke={merkeSprungTaste}
+        standard={STANDARD_TASTE}
+        andere={() => [jaTaste(), neinTaste()]}
+      />
       <Reihe zeile="hinweis" name="Hinweis beim Sprung" hilfe="Die Lösung kommt immer erst beim zweiten Mal.">
         <Wahl
           name="Hinweis beim Sprung"
@@ -142,8 +160,24 @@ export function SeiteSchreiben() {
           {ki ? "An" : "Aus"}
         </Schalter>
       </Reihe>
-      <TasteReihe zeile="jataste" name="Ja-Taste beim Verschieben" hilfe="Der ganze Satz wandert." lies={jaTaste} merke={merkeJaTaste} />
-      <TasteReihe zeile="neintaste" name="Nein-Taste beim Verschieben" hilfe="Alles bleibt, wie es ist." lies={neinTaste} merke={merkeNeinTaste} />
+      <TasteReihe
+        zeile="jataste"
+        name="Ja-Taste beim Verschieben"
+        hilfe="Der ganze Satz wandert."
+        lies={jaTaste}
+        merke={merkeJaTaste}
+        standard={STANDARD_JA}
+        andere={() => [sprungTaste(), neinTaste()]}
+      />
+      <TasteReihe
+        zeile="neintaste"
+        name="Nein-Taste beim Verschieben"
+        hilfe="Alles bleibt, wie es ist."
+        lies={neinTaste}
+        merke={merkeNeinTaste}
+        standard={STANDARD_NEIN}
+        andere={() => [sprungTaste(), jaTaste()]}
+      />
       <Reihe zeile="eigene" name="Eigene Wörter" hilfe="Wörter, die für dich stimmen. Sie gelten auf jedem Gerät. An der roten Marke: Strg+Enter.">
         <span className="gedaempft" data-testid="eigene-wort-zahl">
           {eigene.length === 0 ? "keine" : eigene.length}
@@ -246,17 +280,22 @@ function TasteReihe({
   hilfe,
   lies,
   merke,
+  standard,
+  andere,
 }: {
   zeile: string;
   name: string;
   hilfe: string;
   lies: () => Taste;
   merke: (t: Taste) => void;
+  standard: Taste;
+  andere: () => readonly Taste[];
 }) {
   const { melde } = useGespeichert();
   const [taste, setTaste] = useState(lies);
   const [wartet, setWartet] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
+  const istStandard = taste.code === standard.code && taste.label === standard.label;
 
   useEffect(() => {
     if (!wartet) return;
@@ -267,11 +306,16 @@ function TasteReihe({
         setWartet(false);
         return;
       }
+      if (MODIFIER_CODES.test(e.code) || e.key === "AltGraph") return;
       if (!tasteErlaubt(e.code, e.key) || e.ctrlKey || e.metaKey || e.altKey || istAltGr(e)) {
         setFehler("Diese Taste tippt oder bewegt den Cursor. Nimm eine andere.");
         return;
       }
       const neu = tasteAus(e);
+      if (istBelegt(neu, andere())) {
+        setFehler(DOPPELT_FEHLER);
+        return;
+      }
       merke(neu);
       setTaste(neu);
       setWartet(false);
@@ -280,7 +324,7 @@ function TasteReihe({
     }
     window.addEventListener("keydown", fang, true);
     return () => window.removeEventListener("keydown", fang, true);
-  }, [wartet, melde, merke, zeile]);
+  }, [wartet, melde, merke, zeile, andere]);
 
   return (
     <>
@@ -291,6 +335,23 @@ function TasteReihe({
           </span>
         ) : (
           <kbd data-testid={zeile}>{taste.label}</kbd>
+        )}
+        {!wartet && !istStandard && (
+          <button
+            type="button"
+            onClick={() => {
+              if (istBelegt(standard, andere())) {
+                setFehler(DOPPELT_FEHLER);
+                return;
+              }
+              merke(standard);
+              setTaste(standard);
+              setFehler(null);
+              melde(zeile);
+            }}
+          >
+            Standard
+          </button>
         )}
         <button
           type="button"

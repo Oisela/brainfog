@@ -29,7 +29,14 @@ import {
   smoothSvgPath,
   strokeHitTest,
 } from "./glaettung";
-import { verlaufKuerzel } from "./verlauf";
+import {
+  istDuplizierTaste,
+  istLoeschTaste,
+  pfeilRichtung,
+  stiftFarbKuerzel,
+  stiftWerkzeugKuerzel,
+  verlaufKuerzel,
+} from "./verlauf";
 
 describe("Stylus input: getCoalescedEvents, pressure curve, palm rejection, Windows Ink buttons", () => {
   beforeEach(() => {
@@ -286,5 +293,33 @@ describe("Undo / Redo keyboard shortcuts", () => {
     expect(key("z", { ctrlKey: false, metaKey: false })).toBeNull();
     expect(key("z", { altKey: true })).toBeNull();
     expect(key("y", { shiftKey: true })).toBeNull();
+    expect(key("z", { isComposing: true })).toBeNull();
+    expect(key("z", { defaultPrevented: true })).toBeNull();
+    expect(key("z", { getModifierState: (m: string) => m === "AltGraph" })).toBeNull();
+  });
+
+  it("blocks single-key sheet shortcuts inside CodeMirror (.cm-editor) widgets and role=textbox (#3024)", () => {
+    const cm = document.createElement("div");
+    cm.className = "cm-editor";
+    const widget = document.createElement("span");
+    cm.appendChild(widget);
+    const textbox = document.createElement("div");
+    textbox.setAttribute("role", "textbox");
+    const ev = (key: string, target: EventTarget, extra: Partial<KeyboardEvent> = {}) => ({
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      key,
+      target,
+      ...extra,
+    });
+    for (const target of [widget, textbox]) {
+      expect(stiftWerkzeugKuerzel(ev("s", target))).toBeNull();
+      expect(stiftFarbKuerzel(ev("1", target))).toBeNull();
+      expect(istLoeschTaste(ev("Backspace", target))).toBe(false);
+      expect(istDuplizierTaste(ev("d", target, { ctrlKey: true }))).toBe(false);
+      expect(pfeilRichtung(ev("ArrowLeft", target))).toBeNull();
+    }
   });
 });

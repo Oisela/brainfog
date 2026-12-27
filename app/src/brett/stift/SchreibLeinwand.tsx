@@ -1387,7 +1387,7 @@ export function SchreibLeinwand({
   };
 
   const beimTaste = (e: KeyboardEvent<HTMLDivElement>) => {
-    const verlaufAktion = verlaufKuerzel(e);
+    const verlaufAktion = verlaufKuerzel(e.nativeEvent);
     if (verlaufAktion) {
       e.preventDefault();
       e.stopPropagation();

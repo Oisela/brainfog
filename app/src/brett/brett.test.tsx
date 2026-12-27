@@ -1455,6 +1455,22 @@ describe("BrettFlaeche", () => {
         await act(async () => void feld.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
         expect(aendern).toHaveBeenCalledWith(expect.objectContaining({ art: "brett_lege", element: expect.objectContaining({ art: "text", text: "Zeile 1\nZeile 2" }) }));
 
+        // #3024: Ctrl+Z / Backspace / IME inside a CodeMirror widget (.cm-editor) must never trigger board undo while undo stack is non-empty.
+        const cmEditor = document.createElement("div");
+        cmEditor.className = "cm-editor";
+        const cmWidget = document.createElement("span");
+        cmEditor.appendChild(cmWidget);
+        document.body.appendChild(cmEditor);
+        try {
+          aendern.mockClear();
+          await act(async () => void cmWidget.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true })));
+          await act(async () => void cmWidget.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true })));
+          await act(async () => void ausserhalb.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, isComposing: true, bubbles: true, cancelable: true })));
+          expect(aendern).not.toHaveBeenCalled();
+        } finally {
+          cmEditor.remove();
+        }
+
         // #1761(b): Ctrl+Z triggers undo even when focus is on a toolbar button outside `.brett`.
         aendern.mockClear();
         ausserhalb.focus();

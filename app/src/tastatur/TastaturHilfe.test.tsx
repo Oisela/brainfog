@@ -232,8 +232,22 @@ describe("TastaturHilfe", () => {
     expect(alleTasten).toContain("Alt+Z");
     expect(alleTasten).toContain("Alt+T");
     expect(alleTasten).toContain("Alt+D");
+    expect(alleTasten).toContain("Alt+C");
     expect(alleTasten).toContain("Strg+Umschalt+M");
     expect(alleTasten).toContain("S / M / R / V / L");
+    expect(alleTasten).toContain("Strg+Z");
+    expect(alleTasten).toContain("Strg+Y / Strg+Umschalt+Z");
+    expect(alleTasten).toContain("Strg+S");
+    expect(alleTasten).toContain("Strg+Enter");
+    expect(alleTasten).toContain("U / L");
+
+    // Single source of truth: whiteboard and notizen groups are loaded from kuerzel.json (#3024).
+    const wbJson = kuerzelDaten.eintraege.filter((e) => e.gruppe === "whiteboard").map((e) => e.taste);
+    const notizJson = kuerzelDaten.eintraege.filter((e) => e.gruppe === "notizen").map((e) => e.taste);
+    expect(wbJson.length).toBeGreaterThan(0);
+    expect(notizJson.length).toBeGreaterThan(0);
+    expect(TASTATUR_GRUPPEN.find((g) => g.id === "whiteboard")?.eintraege.map((e) => e.taste)).toEqual(wbJson);
+    expect(TASTATUR_GRUPPEN.find((g) => g.id === "notizen")?.eintraege.map((e) => e.taste)).toEqual(notizJson);
   });
 
   it("keeps .tastatur-hilfe clear of the floating feedback button at 800x720, 1280x720 and 1920x1080 (#2819)", () => {

@@ -168,10 +168,18 @@ export function tasteErlaubt(code: string, key = ""): boolean {
   );
 }
 
+/** Avoid storing literal "Dead" on DE/AT layouts where Backquote is the dead circumflex key. */
+export function normalisiereTasteLabel(code: string, label: string): string {
+  if (label === "Dead") return code === "Backquote" ? "^" : code;
+  return label;
+}
+
 export function sprungTaste(): Taste {
   try {
     const t = JSON.parse(lies(TASTE_KEY) ?? "null") as Taste | null;
-    if (t && typeof t.code === "string" && typeof t.label === "string" && tasteErlaubt(t.code, t.label)) return t;
+    if (t && typeof t.code === "string" && typeof t.label === "string" && tasteErlaubt(t.code, t.label)) {
+      return { code: t.code, label: normalisiereTasteLabel(t.code, t.label) };
+    }
   } catch {
     // A broken entry is the default.
   }
@@ -218,7 +226,9 @@ export const STANDARD_NEIN: Taste = { code: "Escape", label: "Esc" };
 function lieseTaste(key: string, standard: Taste): Taste {
   try {
     const t = JSON.parse(lies(key) ?? "null") as Taste | null;
-    if (t && typeof t.code === "string" && typeof t.label === "string" && tasteErlaubt(t.code, t.label)) return t;
+    if (t && typeof t.code === "string" && typeof t.label === "string" && tasteErlaubt(t.code, t.label)) {
+      return { code: t.code, label: normalisiereTasteLabel(t.code, t.label) };
+    }
   } catch {
     // A broken entry is the default.
   }
@@ -248,5 +258,6 @@ export function istSprung(
   e: Pick<KeyboardEvent, "code" | "key" | "ctrlKey" | "metaKey" | "altKey"> & { getModifierState?: (keyArg: "AltGraph") => boolean },
   t: Taste,
 ): boolean {
-  return (e.code === t.code || e.key === t.label) && !e.ctrlKey && !e.metaKey && !e.altKey && !istAltGr(e);
+  const trifft = e.code === t.code || (e.key !== "Dead" && t.label !== "Dead" && e.key === t.label);
+  return trifft && !e.ctrlKey && !e.metaKey && !e.altKey && !istAltGr(e);
 }

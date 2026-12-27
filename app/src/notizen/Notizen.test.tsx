@@ -7,7 +7,7 @@ import { Dialog } from "../design/Dialog";
 import type { FachZeile, NotizListe, NotizSeite, VerweisZiel } from "../api";
 import type { EditorGriff } from "./SeitenEditor";
 import { notizBestand } from "./bestand";
-import { Notizen } from "./Notizen";
+import { buchstabe, Notizen } from "./Notizen";
 import { NOTIZ_SUCH_DEBOUNCE_MS } from "./NotizenUebersicht";
 import { notizWechsler } from "./Schnellwechsler";
 import { NOTIZ_FEHLT } from "./Seite";
@@ -675,5 +675,39 @@ describe("Notizen", () => {
     } finally {
       window.removeEventListener("keydown", windowEsc);
     }
+  });
+
+  it("ignores U/L shortcuts inside .cm-editor widgets, role=textbox, AltGraph and IME (#3024)", () => {
+    const cm = document.createElement("div");
+    cm.className = "cm-editor";
+    const widget = document.createElement("span");
+    cm.appendChild(widget);
+    const textbox = document.createElement("div");
+    textbox.setAttribute("role", "textbox");
+    const ev = (key: string, target: EventTarget | null, init: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+      if (target) Object.defineProperty(e, "target", { value: target });
+      return e;
+    };
+    expect(buchstabe(ev("u", widget))).toBeNull();
+    expect(buchstabe(ev("l", textbox))).toBeNull();
+    expect(buchstabe(ev("u", null, { isComposing: true }))).toBeNull();
+    expect(buchstabe(ev("u", null, { keyCode: 229 }))).toBeNull();
+    expect(
+      buchstabe({
+        key: "u",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        repeat: false,
+        defaultPrevented: false,
+        isComposing: false,
+        keyCode: 85,
+        target: null,
+        getModifierState: (m: string) => m === "AltGraph",
+      } as unknown as KeyboardEvent),
+    ).toBeNull();
+    expect(buchstabe(ev("u", document.body))).toBe("u");
   });
 });

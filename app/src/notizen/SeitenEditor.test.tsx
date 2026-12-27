@@ -188,7 +188,8 @@ describe("[[ link completion", () => {
     const v = editor("Text", [GAUSS]);
     tippe(v, " [[Gau");
     startCompletion(v);
-    await new Promise((r) => setTimeout(r, 150));
+    await vi.waitFor(() => expect(currentCompletions(v.state)).not.toHaveLength(0));
+    await new Promise((r) => setTimeout(r, 100));
     expect(acceptCompletion(v)).toBe(true);
     expect(v.state.doc.toString()).toBe("Text [[01M7DJM3T4N2NVTBJAMWN5P507-gausssches-gesetz|Gaußsches Gesetz]]");
   });
