@@ -126,8 +126,6 @@ const ERLEDIGT: [RegExp, string][] = [
   [/^Schritte schreiben$/, "Schritte geschrieben"],
   [/^Theorie vorbereiten$/, "Theorie vorbereitet"],
   [/^Vertieft planen$/, "Vertieft geplant"],
-  [/^Abschnitte prüfen$/, "Abschnitte geprüft"],
-  [/^Plan & Aufgaben prüfen$/, "Plan & Aufgaben geprüft"],
   [/^Assembler · Suche(.*)$/, "Assembler · Gesucht$1"],
   [/^Assembler · (.+) prüfen(.*)$/, "Assembler · $1 geprüft$2"],
   [/^Assembler · (.+) abfragen(.*)$/, "Assembler · $1 abgefragt$2"],
