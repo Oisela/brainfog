@@ -1155,3 +1155,54 @@ fn duplicate_question_ids_are_rejected_without_writing_in_abgeben_and_abgeben_fr
     assert!(err.to_string().contains("doppelt"), "{err}");
     assert!(lesen(&w.v, Some(&fm.thema.id)).unwrap().is_empty());
 }
+
+#[test]
+fn fragen_prompt_prioritizes_understanding_over_multi_step_calculations() {
+    let prompt = fragen_system();
+    let lower = prompt.to_lowercase();
+    assert!(lower.contains("verständnis"), "{prompt}");
+    assert!(lower.contains("konzepte"), "{prompt}");
+    assert!(lower.contains("zusammenhänge"), "{prompt}");
+    assert!(lower.contains("grenzfälle"), "{prompt}");
+    assert!(lower.contains("einheiten/vorzeichen"), "{prompt}");
+    assert!(lower.contains("keine langwierigen"), "{prompt}");
+    assert!(
+        lower.contains("kopf-") && lower.contains("überschlagsrechnung"),
+        "{prompt}"
+    );
+    assert!(lower.contains("qualitative bewertung"), "{prompt}");
+
+    // Existing JSON/tool schema stays compatible while clarifying question focus.
+    let tool = fragen_werkzeug();
+    assert_eq!(tool.name, FRAGEN_WERKZEUG);
+    let required = tool.schema["required"].as_array().unwrap();
+    assert_eq!(required.len(), 1);
+    assert_eq!(required[0], "fragen");
+    let frage_desc = tool.schema["properties"]["fragen"]["items"]["properties"]["frage"]
+        ["description"]
+        .as_str()
+        .unwrap()
+        .to_lowercase();
+    assert!(
+        frage_desc.contains("verständnis")
+            && frage_desc.contains("keine langwierige rechenaufgabe"),
+        "{frage_desc}"
+    );
+
+    // User request text reinforces understanding over calculation as well.
+    let w = welt();
+    let wunsch = json!({"cortex": "19-Optik", "was": "Brechung", "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}});
+    let k = kontext_fuer(&w.v, Was::Lektion, &wunsch).unwrap().unwrap();
+    let bitte = fragen_bitte(&k);
+    assert_eq!(bitte.system, prompt);
+    assert_eq!(bitte.werkzeuge.len(), 1);
+    assert_eq!(bitte.werkzeuge[0].name, FRAGEN_WERKZEUG);
+    let crate::dialog::Teil::Text(user_msg) = &bitte.nachrichten[0].teile[0] else {
+        panic!("expected text part in fragen_bitte message");
+    };
+    let user_msg = user_msg.to_lowercase();
+    assert!(
+        user_msg.contains("verständnis") && user_msg.contains("statt langwieriger rechenaufgaben"),
+        "{user_msg}"
+    );
+}

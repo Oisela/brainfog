@@ -702,6 +702,10 @@ pub fn fragen_system() -> &'static str {
      2. Erstelle genau 2 bis 3 konkrete fachliche Multiple-Choice-Fragen direkt zu diesen Konzepten und gib sie \
      über das Werkzeug `messen_fragen_setzen` ab.\n\n\
      Harte Regeln:\n\
+     - Verständnis vor Rechenarbeit: Prüfe primär Verständnis, Konzepte, Zusammenhänge, Grenzfälle, \
+       Einheiten/Vorzeichen und das Erkennen der richtigen Idee — KEINE langwierigen, mehrschrittigen \
+       Rechenaufgaben, die ohne Papier oder Taschenrechner nicht schnell lösbar sind. Kommt eine Rechnung vor, \
+       dann höchstens als kurze Kopf- oder Überschlagsrechnung bzw. qualitative Bewertung.\n\
      - Jede Frage hat 3 oder 4 plausible fachliche Antwort-Optionen, genau EINE richtige Option (`richtig`, 0-basiert) \
        und eine kurze fachliche Begründung (1–2 Sätze).\n\
      - Jede Frage muss aus sich heraus eindeutig verständlich sein: Nenne alle verwendeten Symbole/Variablen \
@@ -733,7 +737,7 @@ pub fn fragen_werkzeug() -> WerkzeugDef {
                         "required": ["konzept", "frage", "optionen", "richtig", "begruendung"],
                         "properties": {
                             "konzept": { "type": "string", "description": "Kurzer Name des geprüften Fachkonzepts" },
-                            "frage": { "type": "string", "description": "Aus sich heraus verständliche fachliche Prüffrage inkl. kurzem Kontext & Symbolbedeutung (nie Selbsteinschätzung)" },
+                            "frage": { "type": "string", "description": "Aus sich heraus verständliche Verständnis-/Konzeptfrage inkl. kurzem Kontext & Symbolbedeutung (keine langwierige Rechenaufgabe, nie Selbsteinschätzung)" },
                             "optionen": {
                                 "type": "array",
                                 "items": { "type": "string" },
@@ -785,7 +789,7 @@ pub fn fragen_bitte(kontext: &MessKontext) -> Bitte {
         ));
     }
     teile.push_str(
-        "\nErzeuge jetzt 2 bis 3 konkrete fachliche Multiple-Choice-Prüffragen mit `messen_fragen_setzen`.",
+        "\nErzeuge jetzt 2 bis 3 konkrete fachliche Multiple-Choice-Prüffragen mit `messen_fragen_setzen` — Fokus auf Verständnis, Konzepte und Grenzfälle statt langwieriger Rechenaufgaben.",
     );
     Bitte {
         system: fragen_system().into(),
