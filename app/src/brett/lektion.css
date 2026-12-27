@@ -315,6 +315,73 @@
   font-size: var(--t-xs);
   font-variant-numeric: tabular-nums;
 }
+/* Unified, calm, scrollable live activity log for both lesson and exercise preparation (#3087). */
+.lektion-live-protokoll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin-top: var(--s1);
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+  min-width: 0;
+}
+.lektion-live-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding-bottom: var(--s1);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--t-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.lektion-live-liste {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin: 0;
+  padding: var(--s-fein) 0 0;
+  max-height: min(8.5rem, 16vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  list-style: none;
+}
+.lektion-seite:has(.lektion-live-protokoll) {
+  padding-bottom: var(--s2);
+  gap: var(--s1);
+}
+.lektion-live-zeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  font-size: var(--t-xs);
+  line-height: var(--lh-s);
+  color: var(--ink);
+}
+.lektion-live-zeile.laeuft {
+  color: var(--muted);
+}
+.lektion-live-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lektion-live-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--s1);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--rule));
+  border-radius: var(--r-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--t-xs);
+  font-weight: 500;
+}
 .lektion-haengt {
   margin-top: var(--s2);
   padding: var(--s2) var(--s3);

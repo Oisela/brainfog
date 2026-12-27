@@ -14,7 +14,7 @@ import {
   type LektionWo,
   vorbereitungApi,
 } from "./lektion";
-import { abschnittFertig, abschnittHinweis, abschnitteBereit, fortschritt, verlaufZeilen } from "./fortschritt";
+import { abschnittFertig, abschnittHinweis, abschnitteBereit, erledigt, fortschritt, verlaufZeilen, zerlegeAktion } from "./fortschritt";
 import { Text } from "./karten";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
@@ -80,6 +80,49 @@ export function Schritt({ fertig = false, laeuft = !fertig, children }: { fertig
 }
 
 const schritteText = (n: number) => (n === 1 ? "1 Schritt" : `${n} Schritte`);
+
+/** Shared scrollable live activity list for lesson and exercise preparation (#3087). */
+export function LiveAktionsListe({ aktionen, laeuft }: { aktionen: string[]; laeuft: boolean }) {
+  const listeRef = useRef<HTMLOListElement | null>(null);
+  useEffect(() => {
+    if (!laeuft || !listeRef.current) return;
+    listeRef.current.scrollTop = listeRef.current.scrollHeight;
+  }, [aktionen.length, laeuft]);
+  if (aktionen.length === 0) return null;
+  return (
+    <section className="lektion-live-protokoll" aria-label="Live-Aktivität">
+      <div className="lektion-live-kopf">
+        <span>Live-Aktivität</span>
+        <span>{schritteText(aktionen.length)}</span>
+      </div>
+      <ol ref={listeRef} className="lektion-live-liste">
+        {aktionen.map((roh, i) => {
+          const aktiv = laeuft && i === aktionen.length - 1;
+          const anzeige = zerlegeAktion(aktiv ? roh : erledigt(roh));
+          return (
+            <li
+              key={`${i}-${roh}`}
+              className={aktiv ? "lektion-live-zeile laeuft" : "lektion-live-zeile"}
+              data-fertig={!aktiv || undefined}
+            >
+              <span className="lektion-schritt-zeichen" aria-hidden="true">
+                {aktiv ? <span className="dreht" /> : <Haken zieht />}
+              </span>
+              <span className="lektion-live-text">
+                {anzeige.bereich && (
+                  <>
+                    <span className="lektion-live-tag">{anzeige.bereich}</span>{" "}
+                  </>
+                )}
+                {aktiv ? `${anzeige.text} …` : anzeige.text}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
 
 const dateiname = (pfad: string) => pfad.split("/").pop()!;
 export const name = (pfad: string) =>
@@ -546,7 +589,13 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     }
   }
 
-  return { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt, setGemerkt };
+  // Keep the live action list across „bereit“ and „go“ so both dialogs retain what ran (#3087).
+  const aktionenRef = useRef<string[]>([]);
+  if (!lauf) aktionenRef.current = [];
+  else if (lauf.art === "liest") aktionenRef.current = lauf.aktionen;
+  const aktionen = aktionenRef.current;
+
+  return { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, aktionen, gemerkt, setGemerkt };
 }
 
 /** AT1895: bounded wait for an in-flight probe after plan completion (above PROBE_FRIST_MS = 10 s). */
@@ -574,7 +623,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   );
   // MW1: model and thinking level for this lesson only; the choice goes with every Los of it.
   const [modell, setModell] = useState<LektionModell | null>(null);
-  const { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen: kernZeilen, gemerkt } =
+  const { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen: kernZeilen, aktionen, gemerkt } =
     useVorbereiten<LektionWunsch>(
       { ...lektionApi, vorbereiten: (w, k, s, g, a, v, m, l) => lektionApi.vorbereiten(w, k, s, g, a, v, modell, m, l) },
       "Lektion",
@@ -747,14 +796,10 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   if (!lauf) hoechst.current = 0;
   else hoechst.current = f.fertig ? 1 : Math.max(hoechst.current, f.gesamt);
   const prozent = Math.floor(100 * hoechst.current);
-  // What happened stays after the run, too (Nachtrag 4. 12.): Bereit and Go keep the last list.
-  const aktionen = useRef<string[]>([]);
-  if (!lauf) aktionen.current = [];
-  else if (lauf.art === "liest") aktionen.current = lauf.aktionen;
   // VH1: the core's fixed steps; the guessed lines only where the core has none (no vault log).
   const geraten = verlaufZeilen({
     gelesen,
-    aktionen: aktionen.current,
+    aktionen,
     geplant: zahlGeplant,
     planFertig: !!v,
     // The sections have their own line with its bar below (UI 4. 12.).
@@ -1200,6 +1245,9 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     )}
                     {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
                   </ol>
+                  {kernZeilen.length > 0 && (
+                    <LiveAktionsListe aktionen={aktionen} laeuft={lauf.art === "liest"} />
+                  )}
                   {v?.antwort?.warnungen?.map((w) => (
                     <p key={w} className="gedaempft" role="status">
                       {w}

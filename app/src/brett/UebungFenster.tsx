@@ -4,7 +4,7 @@ import { explorerApi } from "../explorer/api";
 import { Vorschau } from "./Kapitelwahl";
 import { Text } from "./karten";
 import { lektionApi, lektionFenster, type LektionVorbereitet, type LektionWo } from "./lektion";
-import { alleDateien, art, geplant, name, Schritt, useVorbereiten, Wahl } from "./LektionFenster";
+import { alleDateien, art, geplant, LiveAktionsListe, name, Schritt, useVorbereiten, Wahl } from "./LektionFenster";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { KettenZeichen } from "./KettenZeichen";
 import { uebungApi, stillerModus, useStillerModus } from "./uebung";
@@ -217,7 +217,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [jetzt, setJetzt] = useState(() => Date.now());
   // T6n: model and thinking level for this exercise only, as the lesson's (MW1).
   const [modell, setModell] = useState<LektionModell | null>(null);
-  const { lauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, gemerkt } = useVorbereiten<UebungWunsch>(
+  const { lauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, aktionen, gemerkt } = useVorbereiten<UebungWunsch>(
     { ...uebungApi, vorbereiten: (w, k, s, g, a, v, m, l) => uebungApi.vorbereiten(w, k, s, g, a, v, modell, m, l) },
     "Übung",
     wo.wieder,
@@ -829,6 +829,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                   ))}
                 {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
               </ol>
+              <LiveAktionsListe aktionen={aktionen} laeuft={lauf.art === "liest"} />
               {lauf.art === "liest" && (
                 <>
                   <div className="uebung-fortschritt">
