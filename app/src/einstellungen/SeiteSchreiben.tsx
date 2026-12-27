@@ -53,6 +53,9 @@ export function tasteAus(e: Pick<KeyboardEvent, "code" | "key">): Taste {
 }
 
 const MODIFIER_CODES = /^(Shift|Control|Alt|Meta)(Left|Right)?$|^AltGraph$/;
+const DOPPELT_FEHLER = "Diese Taste ist bereits belegt. Nimm eine andere.";
+const istBelegt = (neu: Taste, andere: readonly Taste[]) =>
+  andere.some((t) => t.code === neu.code || (t.label !== "Dead" && t.label === neu.label));
 
 /** Einstellungen › Schreiben (0.8.30, feature 8): all per device, stored at once. */
 export function SeiteSchreiben() {
@@ -309,8 +312,8 @@ function TasteReihe({
         return;
       }
       const neu = tasteAus(e);
-      if (andere().some((t) => t.code === neu.code || (t.label !== "Dead" && t.label === neu.label))) {
-        setFehler("Diese Taste ist bereits belegt. Nimm eine andere.");
+      if (istBelegt(neu, andere())) {
+        setFehler(DOPPELT_FEHLER);
         return;
       }
       merke(neu);
@@ -337,6 +340,10 @@ function TasteReihe({
           <button
             type="button"
             onClick={() => {
+              if (istBelegt(standard, andere())) {
+                setFehler(DOPPELT_FEHLER);
+                return;
+              }
               merke(standard);
               setTaste(standard);
               setFehler(null);

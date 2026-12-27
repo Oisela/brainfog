@@ -144,6 +144,16 @@ describe("Einstellungen › Schreiben", () => {
     await act(async () => resetKnoepfe[1]!.click());
     expect(jaTaste()).toEqual({ code: "Space", label: "Leertaste" });
     expect(per("jataste")!.textContent).toBe("Leertaste");
+
+    // Standard reset must also refuse colliding with another key (Sprungtaste F2, Ja-Taste -> §, reset Sprungtaste).
+    await act(async () => [...wurzel.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Ändern")[1]!.click());
+    await taste("Backquote", "§");
+    expect(jaTaste()).toEqual({ code: "Backquote", label: "§" });
+    const sprungReset = [...wurzel.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Standard")!;
+    await act(async () => sprungReset.click());
+    expect(wurzel.querySelector('[role="alert"]')!.textContent).toContain("bereits");
+    expect(sprungTaste()).toEqual({ code: "F2", label: "F2" });
+    expect(jaTaste()).toEqual({ code: "Backquote", label: "§" });
   });
 
   it("has the AI words switched on, Space and Esc as Ja and Nein", () => {
