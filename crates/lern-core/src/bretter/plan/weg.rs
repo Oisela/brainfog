@@ -207,10 +207,26 @@ pub(super) fn setze(
         })
         .collect();
     let folge_matrix: Vec<Option<matrix::Matrix>> = if nutze_matrix(&haupt, &liegt) {
+        let mut belegt_zellen: Vec<matrix::Zelle> =
+            liegt.values().filter_map(|l| l.zelle.clone()).collect();
+        let mut schritt_matrix: Vec<matrix::Matrix> = Vec::with_capacity(schritte.len());
+        for i in 0..schritte.len() {
+            let m = if haupt[i].is_some() {
+                matrix_plaene[i].clone()
+            } else if let Some(frei) = freie_matrix_zelle(&rollen_opt, i, &belegt_zellen) {
+                if let Some(z) = frei.zelle() {
+                    belegt_zellen.push(z);
+                }
+                frei
+            } else {
+                matrix_plaene[i].clone()
+            };
+            schritt_matrix.push(m);
+        }
         folge
             .iter()
             .map(|f| match f {
-                Folge::Schritt(i) => matrix_plaene.get(*i).cloned(),
+                Folge::Schritt(i) => Some(schritt_matrix[*i].clone()),
                 Folge::Zwischen(_) => None,
             })
             .collect()
@@ -678,6 +694,25 @@ pub fn matrix_pixel(m: &matrix::Matrix) -> Option<(u32, u32)> {
     let z = m.zelle()?;
     let k = matrix::kiste([0.0, 0.0], &z);
     Some(((k[2] * 10.0).round() as u32, (k[3] * 10.0).round() as u32))
+}
+
+/// Returns the pixel size `(breite, hoehe)` of each step of a planned lesson: fixed `960×540`
+/// for chapter lessons, otherwise each step's planned Matrix-Raster cell size.
+pub fn plan_kachel_pixel(
+    skizze: Option<&super::Lehrskizze>,
+    anzahl: usize,
+) -> Vec<Option<(u32, u32)>> {
+    let rollen = super::rollen_aus_skizze(skizze, anzahl);
+    if rollen.contains(&Some(super::super::spalten::KAPITEL)) {
+        return vec![
+            Some((
+                (KACHEL[0] * 10.0).round() as u32,
+                (KACHEL[1] * 10.0).round() as u32,
+            ));
+            anzahl
+        ];
+    }
+    matrix_layout(&rollen).iter().map(matrix_pixel).collect()
 }
 
 fn freie_zelle(belegt: &BTreeSet<(u32, u32)>, sb: u32, sh: u32) -> Option<(u32, u32)> {

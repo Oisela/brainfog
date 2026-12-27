@@ -372,7 +372,7 @@ pub struct PlanPunkt {
     pub weg: Option<WegPunkt>,
 }
 
-pub use weg::{freigehalten, matrix_layout, matrix_pixel, WegPunkt, WegZustand};
+pub use weg::{freigehalten, matrix_layout, matrix_pixel, plan_kachel_pixel, WegPunkt, WegZustand};
 pub use zwischen::Zwischenschritt;
 
 /// The plan running on a whiteboard and how far it is, computed from its log.
@@ -2826,7 +2826,7 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
         return schluss(vault, brett, &l);
     };
     // The order first: a dot is only begun once there is an order for it (Runde 2, Kann 1).
-    let mut a = auftrag(vault, brett, &l, s, t)?;
+    let mut a = auftrag(vault, brett, &l, s, t, false)?;
     let quelle = mit_skriptum(vault, brett, &l, s, t, &mut a, jetzt)?;
     let mut e = json!({"art": "wb_schritt", "brett": brett, "plan": l.plan, "schritt": s});
     if let Some(t) = t {
@@ -3564,7 +3564,7 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
             "Die Lektion hat noch nicht begonnen: erst Weiter.",
         ));
     };
-    let mut a = auftrag(vault, brett, &l, s, t)?;
+    let mut a = auftrag(vault, brett, &l, s, t, true)?;
     mit_skriptum(
         vault,
         brett,
@@ -3585,9 +3585,28 @@ fn zeige_pdf(pfad: &str) -> String {
 /// SL2239 (#2239): explicit instruction against recapping or fast-forwarding completed chapters.
 const NICHT_WIEDERHOLEN: &str = "Wiederhole bereits erledigte Kapitel/Abschnitte NICHT und spule sie NICHT im Schnellvorlauf durch — knüpfe exakt am aktuellen Punkt an.";
 
+pub(super) fn rollen_aus_skizze(skizze: Option<&Lehrskizze>, anzahl: usize) -> Vec<Option<&str>> {
+    (0..anzahl)
+        .map(|i| {
+            skizze
+                .and_then(|k| k.rollen.get(i))
+                .map(String::as_str)
+                .filter(|r| !r.is_empty())
+        })
+        .collect()
+}
+
 /// The order for one dot: what to explain, in which style, and each source with how to read it
 /// (`datei_lesen`) and show a PDF on the right (`zeige_pdf`). The first dot also names the board.
-fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> Result<String> {
+/// `nochmal` picks another free matrix cell when the step's main tile is already laid.
+fn auftrag(
+    vault: &Vault,
+    brett: &str,
+    l: &Lauf,
+    s: usize,
+    t: Option<usize>,
+    nochmal: bool,
+) -> Result<String> {
     let schritt = &l.schritte[s];
     let teil = match t {
         Some(t) => format!(
@@ -3663,48 +3682,38 @@ fn auftrag(vault: &Vault, brett: &str, l: &Lauf, s: usize, t: Option<usize>) -> 
         _ => String::new(),
     };
     let matrix_hinweis = if ganze_kachel(l) {
-        let hat_matrix = stand(vault, brett).ok().flatten().is_some_and(|st| {
-            st.schritte
-                .get(s)
-                .and_then(|p| p.weg.as_ref())
-                .is_some_and(|w| w.matrix.is_some())
-        });
-        if hat_matrix {
-            let rollen_opt: Vec<Option<&str>> = (0..l.schritte.len())
-                .map(|i| {
-                    l.skizze
-                        .as_ref()
-                        .and_then(|k| k.rollen.get(i))
-                        .map(String::as_str)
-                        .filter(|r| !r.is_empty())
-                })
-                .collect();
-            let belegt_zellen: Vec<super::matrix::Zelle> = super::lesen(vault, brett)
-                .ok()
-                .map(|st| {
-                    super::platz::liegt(&st, &std::collections::BTreeMap::new())
-                        .into_iter()
-                        .filter_map(|l| l.zelle)
-                        .collect()
-                })
-                .unwrap_or_default();
-            weg::freie_matrix_zelle(&rollen_opt, s, &belegt_zellen).map(|m| {
-                format!(
-                    "\nMatrix-Raster (verbindlich, kein 1-Spalten-Stapel): `raster`: \"{}\", \
-                     `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}, `buchstabe`: \"{}\". \
-                     Passende Kachelarten nutzen (`anwendung`, `abfrage` inkl. `feynman` 2×2, \
-                     `rechenrahmen`, `aufdecken`, `kopie`, `dreid`).",
-                    m.raster.as_deref().unwrap_or(weg::MATRIX_RASTER),
-                    m.col.unwrap_or(0),
-                    m.row.unwrap_or(0),
-                    m.span_b.unwrap_or(1),
-                    m.span_h.unwrap_or(1),
-                    m.buchstabe.as_deref().unwrap_or("A"),
-                )
-            })
-        } else {
-            None
-        }
+        stand(vault, brett).ok().flatten().and_then(|st| {
+            let w = st.schritte.get(s)?.weg.as_ref()?;
+            let geplant = w.matrix.as_ref()?;
+            let m = if nochmal && w.hauptkachel.is_some() {
+                let rollen_opt = rollen_aus_skizze(l.skizze.as_ref(), l.schritte.len());
+                let belegt_zellen: Vec<super::matrix::Zelle> = super::lesen(vault, brett)
+                    .ok()
+                    .map(|bs| {
+                        super::platz::liegt(&bs, &std::collections::BTreeMap::new())
+                            .into_iter()
+                            .filter_map(|l| l.zelle)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                weg::freie_matrix_zelle(&rollen_opt, s, &belegt_zellen)
+                    .unwrap_or_else(|| geplant.clone())
+            } else {
+                geplant.clone()
+            };
+            Some(format!(
+                "\nMatrix-Raster (verbindlich, kein 1-Spalten-Stapel): `raster`: \"{}\", \
+                 `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}, `buchstabe`: \"{}\". \
+                 Passende Kachelarten nutzen (`anwendung`, `abfrage` inkl. `feynman` 2×2, \
+                 `rechenrahmen`, `aufdecken`, `kopie`, `dreid`).",
+                m.raster.as_deref().unwrap_or(weg::MATRIX_RASTER),
+                m.col.unwrap_or(0),
+                m.row.unwrap_or(0),
+                m.span_b.unwrap_or(1),
+                m.span_h.unwrap_or(1),
+                m.buchstabe.as_deref().unwrap_or("A"),
+            ))
+        })
     } else {
         None
     };

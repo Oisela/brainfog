@@ -254,29 +254,16 @@ async fn lektion_abschnitte_nachbauen<
     on_schreiben();
     let mut letzter_grund = antwort.stop_grund.clone();
     for versuch in 0..2 {
-        let rollen_opt: Vec<Option<&str>> = (0..anzahl)
-            .map(|i| {
-                plan.skizze
-                    .as_ref()
-                    .and_then(|k| k.rollen.get(i))
-                    .map(String::as_str)
-                    .filter(|r| !r.is_empty())
-            })
-            .collect();
-        let kapitel = rollen_opt.contains(&Some("kapitel"));
-        let layout = plan::matrix_layout(&rollen_opt);
+        let groessen = plan::plan_kachel_pixel(plan.skizze.as_ref(), anzahl);
         let punkte: String = fehlend
             .iter()
             .map(|&p| {
-                let groesse = if kapitel {
-                    " (`breite`: 960, `hoehe`: 540)".to_string()
-                } else {
-                    layout
-                        .get(p)
-                        .and_then(plan::matrix_pixel)
-                        .map(|(b, h)| format!(" (`breite`: {b}, `hoehe`: {h})"))
-                        .unwrap_or_default()
-                };
+                let groesse = groessen
+                    .get(p)
+                    .copied()
+                    .flatten()
+                    .map(|(b, h)| format!(" (`breite`: {b}, `hoehe`: {h})"))
+                    .unwrap_or_default();
                 format!("- `punkt`: {p} ({}){groesse}", plan.schritte[p].titel)
             })
             .collect::<Vec<_>>()

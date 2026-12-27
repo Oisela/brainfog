@@ -6143,9 +6143,25 @@ fn matrix_lesson_with_varied_tile_kinds_passes_assembler_abgleich() {
     let p0 = st.schritte[0].weg.as_ref().unwrap().platz;
     let p1 = st.schritte[1].weg.as_ref().unwrap().platz;
     let p2 = st.schritte[2].weg.as_ref().unwrap().platz;
-    // Unlaid steps follow the 2D Matrix-Raster (never stacked strictly in one column).
-    assert!(p1[0] > p0[0], "p0={p0:?} p1={p1:?}");
+    // Unlaid steps follow the 2D Matrix-Raster (never stacked strictly in one column)
+    // and move into free cells so they never overlap the 7 already-laid tiles.
+    assert_ne!(p1[0], p0[0], "p0={p0:?} p1={p1:?}");
     assert!(p2[1] > p0[1], "p0={p0:?} p2={p2:?}");
+    let bs = crate::bretter::lesen(&v, &brett).unwrap();
+    let belegt = crate::bretter::platz::liegt(&bs, &Default::default());
+    let ueberlappt = |a: [f64; 4], b: [f64; 4]| {
+        a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+    };
+    for (i, p) in [p0, p1, p2].into_iter().enumerate() {
+        for l in &belegt {
+            assert!(
+                !ueberlappt(p, l.kiste),
+                "unlaid step {i} {p:?} overlaps laid tile {} {:?}",
+                l.id,
+                l.kiste
+            );
+        }
+    }
 }
 
 #[test]
@@ -6344,5 +6360,222 @@ fn legacy_column_board_weiter_omits_matrix_auftrag() {
     assert!(
         !auftrag_text.contains("`col`:"),
         "altes Spalten-Brett bekam col-Auftrag: {auftrag_text}"
+    );
+}
+
+#[test]
+fn side_tile_in_planned_cell_moves_weg_platz_and_matches_auftrag() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let plan_text = "Ziel: Fluss berechnen\nTitel: Gauß\n\
+        1. [einstieg] Start\n\
+        2. [bild] Feldlinien\n\
+        3. [kern] Gesetz\n\
+        4. [probe] Check";
+    let b = beginne(&v, &w, &plan_aus(plan_text).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+
+    // Place a 1×1 side tile inside step 2's originally planned cell (col 2, row 0, 2×2).
+    let st = crate::bretter::lesen(&v, &brett).unwrap();
+    let mut liegt = crate::bretter::platz::liegt(&st, &Default::default());
+    liegt.extend(freigehalten(&v, &brett).unwrap());
+    let mut zusatz = json!({
+        "art": "anwendung", "id": Id::new().to_string(),
+        "raster": "Lektion", "col": 2, "row": 0, "spanB": 1, "spanH": 1,
+        "titel": "Zusatz", "text": "Zwischenkachel in Schritt 1."
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    crate::bretter::platz::lege(liegt, vec![&mut zusatz]).unwrap();
+    let zusatz_kiste = [
+        zusatz["x"].as_f64().unwrap(),
+        zusatz["y"].as_f64().unwrap(),
+        zusatz["b"].as_f64().unwrap(),
+        zusatz["h"].as_f64().unwrap(),
+    ];
+    let t1 = um() + chrono::Duration::seconds(5);
+    crate::bretter::anhaengen(
+        &v,
+        &brett,
+        json!({"art": "brett_lege", "wer": "tutor", "element": zusatz})
+            .as_object()
+            .cloned()
+            .unwrap(),
+        t1,
+    )
+    .unwrap();
+
+    let t2 = um() + chrono::Duration::seconds(10);
+    let auftrag_text = weiter(&v, &brett, t2).unwrap();
+    let zahl = |schluessel: &str| -> u32 {
+        let pos = auftrag_text
+            .find(schluessel)
+            .unwrap_or_else(|| panic!("fehlt `{schluessel}` in: {auftrag_text}"));
+        auftrag_text[pos + schluessel.len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse()
+            .unwrap()
+    };
+    let st_nach = stand(&v, &brett).unwrap().unwrap();
+    let w1 = st_nach.schritte[1].weg.as_ref().unwrap();
+    let m1 = w1.matrix.as_ref().unwrap();
+    assert_ne!(
+        (m1.col.unwrap(), m1.row.unwrap()),
+        (2, 0),
+        "weg.matrix darf belegte Zelle 2/0 nicht behalten"
+    );
+    assert_eq!(
+        (
+            zahl("`col`: "),
+            zahl("`row`: "),
+            zahl("`spanB`: "),
+            zahl("`spanH`: ")
+        ),
+        (
+            m1.col.unwrap(),
+            m1.row.unwrap(),
+            m1.span_b.unwrap(),
+            m1.span_h.unwrap()
+        ),
+        "auftrag() muss exakt weg.matrix übernehmen"
+    );
+    let ueberlappt = |a: [f64; 4], b: [f64; 4]| {
+        a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+    };
+    assert!(
+        !ueberlappt(w1.platz, zusatz_kiste),
+        "weg.platz {:?} überlappt Zusatzkachel {:?}",
+        w1.platz,
+        zusatz_kiste
+    );
+    for (i, s) in st_nach.schritte.iter().enumerate() {
+        if i == 1 {
+            continue;
+        }
+        let other = s.weg.as_ref().unwrap().platz;
+        assert!(
+            !ueberlappt(w1.platz, other),
+            "weg.platz {:?} überlappt Schritt {i} {:?}",
+            w1.platz,
+            other
+        );
+    }
+
+    // Laying step 2 with the exact cell from auftrag() lands on w1.platz.
+    let bs = crate::bretter::lesen(&v, &brett).unwrap();
+    let mut liegt2 = crate::bretter::platz::liegt(&bs, &Default::default());
+    liegt2.extend(freigehalten(&v, &brett).unwrap());
+    let tafel = {
+        let n = crate::tafeln::neu(
+            &v,
+            "Feldlinien",
+            crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+            None,
+            &[],
+            um(),
+        )
+        .unwrap();
+        crate::tafeln::schreiben(&v, &n).unwrap().id
+    };
+    let haupt_id = Id::new().to_string();
+    let mut el = json!({
+        "art": "tafel", "id": haupt_id, "ziel": tafel,
+        "raster": m1.raster, "col": m1.col, "row": m1.row,
+        "spanB": m1.span_b, "spanH": m1.span_h
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    crate::bretter::platz::lege(liegt2, vec![&mut el]).unwrap();
+    assert_eq!(
+        [
+            el["x"].as_f64().unwrap(),
+            el["y"].as_f64().unwrap(),
+            el["b"].as_f64().unwrap(),
+            el["h"].as_f64().unwrap(),
+        ],
+        w1.platz
+    );
+
+    // Once step 2's main tile is actually laid, nochmal() picks a different free cell.
+    let t3 = um() + chrono::Duration::seconds(15);
+    crate::bretter::anhaengen(
+        &v,
+        &brett,
+        json!({"art": "brett_lege", "wer": "tutor", "element": el})
+            .as_object()
+            .cloned()
+            .unwrap(),
+        t3,
+    )
+    .unwrap();
+    crate::bretter::protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_block",
+            "brett": brett,
+            "block": Id::new().to_string(),
+            "kacheln": [haupt_id],
+            "schritte": [{"kachel": haupt_id, "satz": "Feldlinien."}]
+        })
+        .as_object()
+        .cloned()
+        .unwrap(),
+        t3,
+    )
+    .unwrap();
+    let nochmal_text = nochmal(&v, &brett).unwrap();
+    let z_nochmal = |schluessel: &str| -> u32 {
+        let pos = nochmal_text
+            .find(schluessel)
+            .unwrap_or_else(|| panic!("fehlt `{schluessel}` in: {nochmal_text}"));
+        nochmal_text[pos + schluessel.len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse()
+            .unwrap()
+    };
+    assert_ne!(
+        (z_nochmal("`col`: "), z_nochmal("`row`: ")),
+        (m1.col.unwrap(), m1.row.unwrap()),
+        "nochmal mit schon liegender Hauptkachel muss eine andere Zelle wählen"
+    );
+    assert_ne!(
+        (z_nochmal("`col`: "), z_nochmal("`row`: ")),
+        (2, 0),
+        "nochmal darf auch die Zusatzkachel-Zelle 2/0 nicht wählen"
+    );
+}
+
+#[test]
+fn plan_kachel_pixel_handles_matrix_and_chapter_lessons() {
+    let lektion = Lehrskizze {
+        rollen: vec!["einstieg".into(), "bild".into(), "selbst".into()],
+        ..Lehrskizze::default()
+    };
+    let px = plan_kachel_pixel(Some(&lektion), 3);
+    assert_eq!(px.len(), 3);
+    assert_eq!(px[0], Some((1160, 440)));
+    assert_eq!(px[1], Some((1160, 920)));
+    assert_eq!(px[2], Some((560, 920)));
+
+    let kapitel = Lehrskizze {
+        rollen: vec!["kapitel".into(), "kapitel".into()],
+        ..Lehrskizze::default()
+    };
+    assert_eq!(
+        plan_kachel_pixel(Some(&kapitel), 2),
+        vec![Some((960, 540)), Some((960, 540))]
     );
 }
