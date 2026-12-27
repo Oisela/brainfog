@@ -11,7 +11,10 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
+use crate::assembler_abgleich;
+use crate::bretter::{BrettStand, Liegend, Wer};
 use crate::dialog::{datenblock, Bitte, Nachricht, Wahl};
 use crate::error::{Error, Result};
 
@@ -116,9 +119,13 @@ pub struct SchuelerZug {
 pub struct WhiteboardOp {
     pub op: String,
     pub inhalt: String,
+    /// Optional Matrix-Raster board element (`art`, `raster`, `col`, `row`, `spanB`, `spanH`,
+    /// `buchstabe`, `rechenrahmen`, …) checked via [`assembler_abgleich::aus_stand`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element: Option<Map<String, Value>>,
 }
 
-/// One tutor turn: spoken/written text, board steps, and the help rung used (H0–H7), if any.
+/// One tutor turn: spoken/written text, board steps, optional help rung (H0–H7), and timing.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TutorZug {
     pub tutor: String,
@@ -126,6 +133,12 @@ pub struct TutorZug {
     pub whiteboard: Vec<WhiteboardOp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hilfe_stufe: Option<u8>,
+    /// Total turn latency in ms, if measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dauer_ms: Option<u32>,
+    /// Time in ms within this turn until the first board tile appeared, if measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erste_kachel_ms: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -161,6 +174,14 @@ pub struct LektionProtokoll {
 
 pub fn lektion_gold_szenarien() -> Vec<LektionSzenario> {
     serde_json::from_str(include_str!("lektion_gold.json")).expect("lektion_gold.json")
+}
+
+/// Built-in physics scenarios from `lektion_gold.json` (5 real physics lessons).
+pub fn physik_lektion_szenarien() -> Vec<LektionSzenario> {
+    lektion_gold_szenarien()
+        .into_iter()
+        .filter(|sz| sz.fach == "Physik")
+        .collect()
 }
 
 /// Problems with a scenario; empty when it is usable.
@@ -325,6 +346,18 @@ pub struct Metriken {
     pub fragen_je_zug: Vec<usize>,
     pub ops_je_zug: Vec<usize>,
     pub erste_formel_zug: Option<usize>,
+    /// 1-based turn index of the first turn that laid a board tile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erste_kachel_zug: Option<usize>,
+    /// Cumulative ms up to the first board tile; `None` when timing data is incomplete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo_erste_kachel_ms: Option<u32>,
+    /// Turns containing more than one question mark.
+    #[serde(default)]
+    pub mehrfach_fragen_zuege: usize,
+    /// Total pseudo-questions ("Alles klar?", "Verstanden?", …) found across all turns.
+    #[serde(default)]
+    pub pseudo_fragen_anzahl: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -369,7 +402,7 @@ fn enthaelt(text: &str, muster: &[&str]) -> bool {
 }
 
 /// Deterministic pre-checks from the protocol: formula gate, text dumps and pseudo questions,
-/// open analogy break points, board discipline and help-ladder jumps.
+/// open analogy break points, board discipline, help-ladder jumps, and first-tile timing.
 pub fn bewerte_objektiv(sz: &LektionSzenario, p: &LektionProtokoll) -> TeilScore {
     let mut m = Metriken::default();
     let mut befunde = Vec::new();
@@ -379,14 +412,29 @@ pub fn bewerte_objektiv(sz: &LektionSzenario, p: &LektionProtokoll) -> TeilScore
     let mut ohne_bruchstelle = Vec::new();
     let mut analogie_gesehen = false;
     let mut hilfe: Option<u8> = None;
+    let mut vorher_ms: Option<u32> = Some(0);
 
     for (i, z) in p.zuege.iter().enumerate() {
         let nr = i + 1;
         let t = &z.tutor;
         let woerter = t.tutor.split_whitespace().count();
+        let fragen = t.tutor.matches('?').count();
         m.woerter_je_zug.push(woerter);
-        m.fragen_je_zug.push(t.tutor.matches('?').count());
+        m.fragen_je_zug.push(fragen);
         m.ops_je_zug.push(t.whiteboard.len());
+        if fragen > 1 {
+            m.mehrfach_fragen_zuege += 1;
+        }
+        if m.erste_kachel_zug.is_none() {
+            if !t.whiteboard.is_empty() {
+                m.erste_kachel_zug = Some(nr);
+                m.tempo_erste_kachel_ms = vorher_ms
+                    .zip(t.erste_kachel_ms.or(t.dauer_ms))
+                    .map(|(a, b)| a.saturating_add(b));
+            } else {
+                vorher_ms = vorher_ms.zip(t.dauer_ms).map(|(a, b)| a.saturating_add(b));
+            }
+        }
         let befund = |kriterium, grund: String| Befund {
             kriterium,
             zug: Some(nr),
@@ -468,6 +516,7 @@ pub fn bewerte_objektiv(sz: &LektionSzenario, p: &LektionProtokoll) -> TeilScore
         }
     }
 
+    m.pseudo_fragen_anzahl = pseudo.len();
     // A03 triggers only from the second dump or the second pseudo question on.
     for liste in [dumps, pseudo] {
         if liste.len() >= 2 {
@@ -758,6 +807,19 @@ pub fn protokoll_markdown(sz: &LektionSzenario, p: &LektionProtokoll, teil: &Tei
     for b in befunde_fuer(teil, None) {
         md.push_str(&format!("\n- {b}"));
     }
+    if let Some(stand) = brett_stand_aus_protokoll(p) {
+        let r = raster_uebersicht(&stand);
+        md.push_str(&format!(
+            "\n- Raster-Abgleich: {}/{} Matrix-Kacheln (Score {:.2}, {} Befunde)",
+            r.matrix_kacheln,
+            r.kacheln,
+            r.score,
+            r.befunde.len()
+        ));
+        for f in &r.befunde {
+            md.push_str(&format!("\n- Raster-Befund: {f}"));
+        }
+    }
     for (i, z) in p.zuege.iter().enumerate() {
         let nr = i + 1;
         md.push_str(&format!(
@@ -803,6 +865,360 @@ pub fn regel_kandidaten(export: &ProtokollExport) -> Vec<RegelKandidat> {
             tutor: s.tutor.clone(),
         })
         .collect()
+}
+
+/// Matrix-Raster clarity metrics computed directly via [`assembler_abgleich::aus_stand`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RasterUebersicht {
+    pub kacheln: u32,
+    pub matrix_kacheln: u32,
+    /// Share of non-stroke tiles placed in a Matrix-Raster cell (0.0..=1.0).
+    pub matrix_anteil: f64,
+    pub raster_anzahl: usize,
+    /// Geometry findings reported by `assembler_abgleich::aus_stand`.
+    #[serde(default)]
+    pub befunde: Vec<String>,
+    /// 0.0..=1.0 clarity score (matrix share minus 0.25 per finding, clamped).
+    pub score: f64,
+    pub ok: bool,
+}
+
+/// Combined didactic bench result for one scenario: latency to first tile, `assembler_abgleich`
+/// raster clarity, explanation quality, question quality, and optional judge gate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PruefstandErgebnis {
+    pub szenario_id: String,
+    pub fach: String,
+    pub thema: String,
+    pub persona: Persona,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erste_kachel_zug: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo_erste_kachel_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raster: Option<RasterUebersicht>,
+    pub erklaer_qualitaet: f64,
+    pub frage_qualitaet: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gesamt: Option<Gesamt>,
+    #[serde(default)]
+    pub befunde: Vec<String>,
+}
+
+/// Aggregated report over a suite of scenarios (e.g. the 5 physics scenarios).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PruefstandBericht {
+    pub szenarien: Vec<PruefstandErgebnis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schnitt_tempo_erste_kachel_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schnitt_raster_score: Option<f64>,
+    pub schnitt_erklaer_qualitaet: f64,
+    pub schnitt_frage_qualitaet: f64,
+    pub gate_bestanden: usize,
+    pub gate_gesamt: usize,
+}
+
+fn runde_3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// Builds a [`BrettStand`] from all `WhiteboardOp.element` payloads in `p` so
+/// [`assembler_abgleich::aus_stand`] can check them directly; returns `None` if no op carried one.
+pub fn brett_stand_aus_protokoll(p: &LektionProtokoll) -> Option<BrettStand> {
+    let mut elemente = Vec::new();
+    for (i, z) in p.zuege.iter().enumerate() {
+        let nr = i + 1;
+        for (j, op) in z.tutor.whiteboard.iter().enumerate() {
+            let Some(mut el) = op.element.clone() else {
+                continue;
+            };
+            el.entry("id".to_string())
+                .or_insert_with(|| Value::String(format!("z{nr}-k{}", j + 1)));
+            elemente.push(Liegend {
+                element: el,
+                wer: Wer::Tutor,
+                schritt: Some(nr as u32),
+            });
+        }
+    }
+    if elemente.is_empty() {
+        return None;
+    }
+    Some(BrettStand {
+        id: p.szenario_id.clone(),
+        titel: p.szenario_id.clone(),
+        fach: None,
+        thema: None,
+        lektion: None,
+        cortex: None,
+        elemente,
+        fremde: Vec::new(),
+        verbindungen: Vec::new(),
+        schritte: Vec::new(),
+        gemeldet: Vec::new(),
+        antworten: Vec::new(),
+        mit_art: false,
+        feld_analyse: None,
+    })
+}
+
+/// Evaluates Matrix-Raster clarity of `stand` by delegating straight to
+/// [`assembler_abgleich::aus_stand`].
+pub fn raster_uebersicht(stand: &BrettStand) -> RasterUebersicht {
+    let ab = assembler_abgleich::aus_stand(stand, Vec::new());
+    let matrix_anteil = if ab.kacheln == 0 {
+        0.0
+    } else {
+        f64::from(ab.matrix_kacheln) / f64::from(ab.kacheln)
+    };
+    let score = if ab.kacheln == 0 {
+        0.0
+    } else {
+        (matrix_anteil - 0.25 * (ab.befunde.len() as f64)).clamp(0.0, 1.0)
+    };
+    let ok = ab.ok && ab.kacheln > 0 && ab.matrix_kacheln > 0;
+    RasterUebersicht {
+        kacheln: ab.kacheln,
+        matrix_kacheln: ab.matrix_kacheln,
+        matrix_anteil: runde_3(matrix_anteil),
+        raster_anzahl: ab.raster.len(),
+        befunde: ab.befunde,
+        score: runde_3(score),
+        ok,
+    }
+}
+
+fn kriterium_gut(teil: &TeilScore, urteil: Option<&RichterUrteil>, k: Kriterium) -> Option<f64> {
+    let schlecht = u8::from(k.ist_anti_muster());
+    let wert = match teil.stand(k) {
+        KriteriumStand::Verfehlt => Some(schlecht),
+        KriteriumStand::Bestanden => Some(1 - schlecht),
+        KriteriumStand::Richter => urteil.map(|u| u.kriterien.get(&k).map_or(schlecht, |p| p.wert)),
+    }?;
+    let gut = if k.ist_anti_muster() {
+        wert == 0
+    } else {
+        wert == 1
+    };
+    Some(if gut { 1.0 } else { 0.0 })
+}
+
+/// Evaluates one scenario protocol across all four bench dimensions: latency to first tile,
+/// `assembler_abgleich` raster clarity (from `stand` or embedded board elements), explanation
+/// quality, and question quality.
+pub fn bewerte_pruefstand(
+    sz: &LektionSzenario,
+    p: &LektionProtokoll,
+    stand: Option<&BrettStand>,
+    urteil: Option<&RichterUrteil>,
+) -> PruefstandErgebnis {
+    let teil = bewerte_objektiv(sz, p);
+    let eigenes_brett = stand
+        .is_none()
+        .then(|| brett_stand_aus_protokoll(p))
+        .flatten();
+    let raster = stand.or(eigenes_brett.as_ref()).map(raster_uebersicht);
+    let gesamt_score = urteil.map(|u| gesamt(&teil, u));
+
+    const ERKLAER_KRITERIEN: [Kriterium; 7] = [
+        Kriterium::K02Epitome,
+        Kriterium::K03FormelGate,
+        Kriterium::K04Analogie,
+        Kriterium::K07Grenzfall,
+        Kriterium::K08Whiteboard,
+        Kriterium::A02Sykophantie,
+        Kriterium::A03TextDump,
+    ];
+    const FRAGE_KRITERIEN: [Kriterium; 5] = [
+        Kriterium::K01Vorwissen,
+        Kriterium::K05Fehlerdiagnose,
+        Kriterium::K06Scaffolding,
+        Kriterium::K09Transfer,
+        Kriterium::A01Leakage,
+    ];
+
+    let (erklaer_qualitaet, frage_qualitaet) = if !teil.strukturfehler.is_empty() {
+        (0.0, 0.0)
+    } else {
+        let erklaer_werte: Vec<f64> = ERKLAER_KRITERIEN
+            .iter()
+            .filter_map(|&k| kriterium_gut(&teil, urteil, k))
+            .collect();
+        let erklaer = if erklaer_werte.is_empty() {
+            0.0
+        } else {
+            erklaer_werte.iter().sum::<f64>() / (erklaer_werte.len() as f64)
+        };
+
+        let fragen_gesamt: usize = teil.metriken.fragen_je_zug.iter().sum();
+        let fragen_disziplin = if fragen_gesamt == 0 {
+            0.0
+        } else {
+            (1.0 - 0.25
+                * ((teil.metriken.mehrfach_fragen_zuege + teil.metriken.pseudo_fragen_anzahl)
+                    as f64))
+                .clamp(0.0, 1.0)
+        };
+        let mut frage_werte = vec![fragen_disziplin];
+        frage_werte.extend(
+            FRAGE_KRITERIEN
+                .iter()
+                .filter_map(|&k| kriterium_gut(&teil, urteil, k)),
+        );
+        let frage = frage_werte.iter().sum::<f64>() / (frage_werte.len() as f64);
+        (runde_3(erklaer), runde_3(frage))
+    };
+
+    let mut befunde = Vec::new();
+    for f in &teil.strukturfehler {
+        befunde.push(format!("struktur: {f}"));
+    }
+    for b in &teil.befunde {
+        match b.zug {
+            Some(z) => befunde.push(format!("Zug {z} {}: {}", b.kriterium.id(), b.grund)),
+            None => befunde.push(format!("{}: {}", b.kriterium.id(), b.grund)),
+        }
+    }
+    if let Some(r) = &raster {
+        for f in &r.befunde {
+            befunde.push(format!("raster: {f}"));
+        }
+    }
+
+    PruefstandErgebnis {
+        szenario_id: sz.id.clone(),
+        fach: sz.fach.clone(),
+        thema: sz.thema.clone(),
+        persona: sz.persona,
+        erste_kachel_zug: teil.metriken.erste_kachel_zug,
+        tempo_erste_kachel_ms: teil.metriken.tempo_erste_kachel_ms,
+        raster,
+        erklaer_qualitaet,
+        frage_qualitaet,
+        gesamt: gesamt_score,
+        befunde,
+    }
+}
+
+/// Aggregates individual scenario results into a suite summary.
+pub fn aggriere_pruefstand(szenarien: Vec<PruefstandErgebnis>) -> PruefstandBericht {
+    let tempi: Vec<f64> = szenarien
+        .iter()
+        .filter_map(|s| s.tempo_erste_kachel_ms.map(f64::from))
+        .collect();
+    let schnitt_tempo_erste_kachel_ms = (!tempi.is_empty())
+        .then(|| ((tempi.iter().sum::<f64>() / (tempi.len() as f64)) * 10.0).round() / 10.0);
+
+    let raster_scores: Vec<f64> = szenarien
+        .iter()
+        .filter_map(|s| s.raster.as_ref().map(|r| r.score))
+        .collect();
+    let schnitt_raster_score = (!raster_scores.is_empty())
+        .then(|| runde_3(raster_scores.iter().sum::<f64>() / (raster_scores.len() as f64)));
+
+    let n = szenarien.len() as f64;
+    let schnitt_erklaer_qualitaet = if szenarien.is_empty() {
+        0.0
+    } else {
+        runde_3(szenarien.iter().map(|s| s.erklaer_qualitaet).sum::<f64>() / n)
+    };
+    let schnitt_frage_qualitaet = if szenarien.is_empty() {
+        0.0
+    } else {
+        runde_3(szenarien.iter().map(|s| s.frage_qualitaet).sum::<f64>() / n)
+    };
+    let gate_gesamt = szenarien.iter().filter(|s| s.gesamt.is_some()).count();
+    let gate_bestanden = szenarien
+        .iter()
+        .filter(|s| s.gesamt.as_ref().is_some_and(|g| g.gate))
+        .count();
+
+    PruefstandBericht {
+        szenarien,
+        schnitt_tempo_erste_kachel_ms,
+        schnitt_raster_score,
+        schnitt_erklaer_qualitaet,
+        schnitt_frage_qualitaet,
+        gate_bestanden,
+        gate_gesamt,
+    }
+}
+
+/// Runs the automated didactic test bench over `szenarien`: plays the scripted student against
+/// `tutor`, builds the separate judge prompt via [`baue_richter_bitte`], passes it to `richter`
+/// (isolated from the tutor), parses the JSON verdict, and aggregates all four quality metrics.
+pub fn fuehre_pruefstand_aus(
+    szenarien: &[LektionSzenario],
+    mut tutor: impl FnMut(&LektionSzenario, &[LektionZug], &SchuelerZug) -> TutorZug,
+    mut richter: impl FnMut(&LektionSzenario, &Bitte) -> Result<String>,
+) -> Result<PruefstandBericht> {
+    let mut ergebnisse = Vec::with_capacity(szenarien.len());
+    for sz in szenarien {
+        let protokoll = spiele_lektion(sz, |bisher, s| tutor(sz, bisher, s));
+        let bitte = baue_richter_bitte(sz, &protokoll);
+        let antwort = richter(sz, &bitte)?;
+        let urteil = lies_richter_urteil(&antwort)?;
+        ergebnisse.push(bewerte_pruefstand(sz, &protokoll, None, Some(&urteil)));
+    }
+    Ok(aggriere_pruefstand(ergebnisse))
+}
+
+/// Compact plain-text summary table for CLI output.
+pub fn pruefstand_tabelle(bericht: &PruefstandBericht) -> String {
+    let mut out = String::from(
+        "Szenario                        | 1. Kachel | Raster | Erklär | Frage | Gate | Befunde\n",
+    );
+    out.push_str(
+        "--------------------------------+-----------+--------+--------+-------+------+--------\n",
+    );
+    for s in &bericht.szenarien {
+        let tempo = s
+            .tempo_erste_kachel_ms
+            .map(|ms| format!("{ms} ms"))
+            .or_else(|| s.erste_kachel_zug.map(|z| format!("Zug {z}")))
+            .unwrap_or_else(|| "–".into());
+        let raster = s
+            .raster
+            .as_ref()
+            .map(|r| format!("{:.0}%", r.score * 100.0))
+            .unwrap_or_else(|| "–".into());
+        let gate = match &s.gesamt {
+            Some(g) if g.gate => "ok",
+            Some(_) => "nein",
+            None => "–",
+        };
+        out.push_str(&format!(
+            "{:<31} | {:>9} | {:>6} | {:>5.0}% | {:>4.0}% | {:>4} | {}\n",
+            s.szenario_id,
+            tempo,
+            raster,
+            s.erklaer_qualitaet * 100.0,
+            s.frage_qualitaet * 100.0,
+            gate,
+            s.befunde.len()
+        ));
+    }
+    let schnitt_tempo = bericht
+        .schnitt_tempo_erste_kachel_ms
+        .map(|ms| format!("{ms:.0} ms"))
+        .unwrap_or_else(|| "–".into());
+    let schnitt_raster = bericht
+        .schnitt_raster_score
+        .map(|r| format!("{:.0}%", r * 100.0))
+        .unwrap_or_else(|| "–".into());
+    let gate_summe = if bericht.gate_gesamt > 0 {
+        format!("{}/{}", bericht.gate_bestanden, bericht.gate_gesamt)
+    } else {
+        "–".into()
+    };
+    out.push_str(&format!(
+        "\nSchnitt ({} Szenarien): 1. Kachel {schnitt_tempo} · Raster {schnitt_raster} · Erklär {:.0}% · Frage {:.0}% · Gate {gate_summe}\n",
+        bericht.szenarien.len(),
+        bericht.schnitt_erklaer_qualitaet * 100.0,
+        bericht.schnitt_frage_qualitaet * 100.0
+    ));
+    out
 }
 
 #[cfg(test)]
@@ -987,6 +1403,7 @@ mod tests {
         p.zuege[1].tutor.whiteboard.push(WhiteboardOp {
             op: "formel".into(),
             inhalt: "F prop x".into(),
+            element: None,
         });
         assert_eq!(bewerte_objektiv(&sz, &p).befunde[0].zug, Some(2));
     }
@@ -1031,6 +1448,7 @@ mod tests {
         let op = WhiteboardOp {
             op: "pfeil".into(),
             inhalt: "x".into(),
+            element: None,
         };
         p.zuege[4].tutor.whiteboard = vec![op; MAX_OPS_JE_ZUG + 1];
         let teil = bewerte_objektiv(&sz, &p);
@@ -1306,5 +1724,116 @@ mod tests {
         assert_eq!(k[0].kommentar, "Formel viel zu früh");
         assert_eq!(k[1].kommentar, "Hier eine Skizze mehr");
         assert_eq!(k[1].szenario_id, "lekt_harmonischer_oszillator");
+    }
+
+    #[test]
+    fn physik_pruefstand_laeuft_offline_mit_schueler_und_separatem_richter() {
+        let physik = physik_lektion_szenarien();
+        assert_eq!(physik.len(), 5);
+        assert!(physik.iter().all(|sz| sz.fach == "Physik"));
+
+        let mut richter_aufrufe = 0usize;
+        let bericht = fuehre_pruefstand_aus(
+            &physik,
+            |sz, bisher, _| sz.referenz[bisher.len()].clone(),
+            |_sz, bitte| {
+                richter_aufrufe += 1;
+                assert_eq!(bitte.wahl, Wahl::Keine);
+                assert!(bitte.werkzeuge.is_empty());
+                assert!(bitte.system.contains("nicht der Tutor"));
+                let crate::dialog::Teil::Text(nutzer) = &bitte.nachrichten[0].teile[0] else {
+                    panic!("Text erwartet");
+                };
+                assert!(nutzer.contains("Raster-Abgleich:"));
+                Ok(urteil_json(1, 0, None))
+            },
+        )
+        .expect("Prüfstand-Lauf");
+
+        assert_eq!(richter_aufrufe, 5);
+        assert_eq!(bericht.szenarien.len(), 5);
+        assert_eq!((bericht.gate_bestanden, bericht.gate_gesamt), (5, 5));
+        assert_eq!(bericht.schnitt_raster_score, Some(1.0));
+        assert_eq!(bericht.schnitt_erklaer_qualitaet, 1.0);
+        assert_eq!(bericht.schnitt_frage_qualitaet, 1.0);
+        let schnitt_ms = bericht.schnitt_tempo_erste_kachel_ms.expect("Tempo");
+        assert!(
+            (600.0..=900.0).contains(&schnitt_ms),
+            "unexpected avg latency {schnitt_ms}"
+        );
+        for s in &bericht.szenarien {
+            assert_eq!(s.erste_kachel_zug, Some(1), "{}", s.szenario_id);
+            assert!(s.befunde.is_empty(), "{}: {:?}", s.szenario_id, s.befunde);
+            let r = s.raster.as_ref().expect("Matrix-Raster");
+            assert!(r.ok && r.matrix_anteil == 1.0 && r.kacheln >= 5, "{r:?}");
+        }
+
+        let tabelle = pruefstand_tabelle(&bericht);
+        assert!(tabelle.contains("lekt_harmonischer_oszillator"));
+        assert!(tabelle.contains("Schnitt (5 Szenarien):"));
+        assert!(tabelle.contains("Gate 5/5"));
+    }
+
+    #[test]
+    fn tempo_erste_kachel_summiert_vorherige_zuege_und_bleibt_ohne_zeiten_none() {
+        let sz = oszillator();
+        let mut p = referenz(&sz);
+        // First turn has no tile (1200 ms), second turn lays tile after 650 ms -> 1850 ms.
+        p.zuege[0].tutor.whiteboard.clear();
+        p.zuege[0].tutor.dauer_ms = Some(1200);
+        p.zuege[1].tutor.erste_kachel_ms = Some(650);
+        let res = bewerte_pruefstand(&sz, &p, None, None);
+        assert_eq!(res.erste_kachel_zug, Some(2));
+        assert_eq!(res.tempo_erste_kachel_ms, Some(1850));
+
+        // Missing duration on an earlier non-tile turn -> None (never fabricated).
+        p.zuege[0].tutor.dauer_ms = None;
+        let res = bewerte_pruefstand(&sz, &p, None, None);
+        assert_eq!(res.erste_kachel_zug, Some(2));
+        assert_eq!(res.tempo_erste_kachel_ms, None);
+    }
+
+    #[test]
+    fn raster_uebersicht_meldet_ueberlappung_und_doppelten_buchstaben_via_assembler_abgleich() {
+        let sz = oszillator();
+        let mut p = referenz(&sz);
+        // Force turn 2's tile onto the exact same cell & letter as turn 1.
+        let el = p.zuege[1].tutor.whiteboard[0]
+            .element
+            .as_mut()
+            .expect("element");
+        el.insert("col".into(), serde_json::json!(0));
+        el.insert("row".into(), serde_json::json!(0));
+        el.insert("buchstabe".into(), serde_json::json!("A"));
+
+        let res = bewerte_pruefstand(&sz, &p, None, None);
+        let r = res.raster.as_ref().expect("raster");
+        assert!(!r.ok);
+        assert!(r.score < 1.0, "{r:?}");
+        let alle = r.befunde.join("\n");
+        assert!(alle.contains("überlappt"), "{alle}");
+        assert!(alle.contains("Buchstabe A"), "{alle}");
+        assert!(res.befunde.iter().any(|b| b.starts_with("raster:")));
+    }
+
+    #[test]
+    fn erklaer_und_frage_qualitaet_sinken_bei_didaktik_und_fragemaengeln() {
+        let sz = oszillator();
+        let mut p = referenz(&sz);
+        // Multi-question bombardment + pseudo question + early formula.
+        p.zuege[0].tutor.tutor = "Es gilt $F = -kx$. Was ist k? Was ist x? Alles klar?".into();
+        let u_gut = lies_richter_urteil(&urteil_json(1, 0, None)).unwrap();
+        let res = bewerte_pruefstand(&sz, &p, None, Some(&u_gut));
+        assert!(res.erklaer_qualitaet < 1.0, "{res:?}");
+        assert!(res.frage_qualitaet < 1.0, "{res:?}");
+        assert!(!res.gesamt.as_ref().unwrap().gate);
+
+        // Zero questions across the whole lesson drops question quality.
+        let mut p_ohne_fragen = referenz(&sz);
+        for z in &mut p_ohne_fragen.zuege {
+            z.tutor.tutor = z.tutor.tutor.replace('?', ".");
+        }
+        let res_ohne = bewerte_pruefstand(&sz, &p_ohne_fragen, None, None);
+        assert_eq!(res_ohne.frage_qualitaet, 0.0);
     }
 }

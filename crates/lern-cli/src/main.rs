@@ -220,6 +220,28 @@ enum Command {
         #[arg(long, default_value = ".")]
         vault: PathBuf,
     },
+    /// Führt den Didaktik-Prüfstand auf den Physik-Szenarien aus (offline Referenzlauf oder
+    /// Protokoll-/Urteil-JSON) und misst Tempo bis 1. Kachel, Raster-Übersichtlichkeit,
+    /// Erklär-Qualität und Frage-Qualität.
+    DidaktikPruefstand {
+        /// Nur ein bestimmtes Physik-Szenario per ID prüfen
+        #[arg(long)]
+        szenario: Option<String>,
+        /// JSON-Datei mit aufgezeichneten LektionProtokollen (sonst eingebaute Physik-Referenzläufe)
+        #[arg(long)]
+        protokolle: Option<PathBuf>,
+        /// JSON-Datei mit separaten Richter-Urteilen je Szenario-ID (`{ "<id>": { ... } }`)
+        #[arg(long)]
+        urteile: Option<PathBuf>,
+        /// Optional: Brett-ID im Vault für echten `assembler_abgleich` (nur mit `--szenario`)
+        #[arg(long)]
+        brett: Option<String>,
+        /// Ausgabe als JSON statt Tabelle
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = ".")]
+        vault: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -604,6 +626,23 @@ fn run(cli: Cli) -> lern_core::Result<ExitCode> {
             let nein = lern_core::gefuehrt::zeiten::ablehnungen(&v, 500)?;
             print!("{}", lern_core::gefuehrt::zeiten::ablehnungen_text(&nein));
             Ok(())
+        }
+        Command::DidaktikPruefstand {
+            szenario,
+            protokolle,
+            urteile,
+            brett,
+            json,
+            vault,
+        } => {
+            return didaktik_pruefstand_befehl(
+                szenario.as_deref(),
+                protokolle.as_deref(),
+                urteile.as_deref(),
+                brett.as_deref(),
+                json,
+                &vault,
+            );
         }
     }?;
     Ok(ExitCode::SUCCESS)
@@ -1431,6 +1470,111 @@ fn live_auswertung(letzte: usize, log: Option<PathBuf>) -> lern_core::Result<()>
     Ok(())
 }
 
+fn didaktik_pruefstand_ausfuehren(
+    szenario: Option<&str>,
+    protokolle_pfad: Option<&Path>,
+    urteile_pfad: Option<&Path>,
+    brett_id: Option<&str>,
+    vault: &Path,
+) -> lern_core::Result<(tutor_eval::lektion_pruefstand::PruefstandBericht, bool)> {
+    use tutor_eval::lektion_pruefstand as lp;
+
+    let mut szenarien = lp::physik_lektion_szenarien();
+    if let Some(id) = szenario {
+        szenarien.retain(|sz| sz.id == id);
+        if szenarien.is_empty() {
+            return Err(lern_core::Error::Rejected(format!(
+                "unbekanntes Physik-Szenario {id:?}"
+            )));
+        }
+    }
+    let brett_stand = if let Some(bid) = brett_id {
+        if szenarien.len() != 1 {
+            return Err(lern_core::Error::Rejected(
+                "--brett gilt nur zusammen mit --szenario".into(),
+            ));
+        }
+        Some(bretter::lesen(&Vault::open(vault)?, bid)?)
+    } else {
+        None
+    };
+
+    let protokolle: Option<BTreeMap<String, lp::LektionProtokoll>> = protokolle_pfad
+        .map(|pfad| -> lern_core::Result<_> {
+            let text = std::fs::read_to_string(pfad).map_err(|source| lern_core::Error::Io {
+                path: pfad.to_path_buf(),
+                source,
+            })?;
+            let liste: Vec<lp::LektionProtokoll> = serde_json::from_str(&text)?;
+            Ok(liste
+                .into_iter()
+                .map(|p| (p.szenario_id.clone(), p))
+                .collect())
+        })
+        .transpose()?;
+
+    let urteile: BTreeMap<String, lp::RichterUrteil> = match urteile_pfad {
+        Some(pfad) => {
+            let text = std::fs::read_to_string(pfad).map_err(|source| lern_core::Error::Io {
+                path: pfad.to_path_buf(),
+                source,
+            })?;
+            serde_json::from_str(&text)?
+        }
+        None => BTreeMap::new(),
+    };
+
+    let mut ergebnisse = Vec::with_capacity(szenarien.len());
+    for sz in &szenarien {
+        let protokoll = match &protokolle {
+            Some(map) => map.get(&sz.id).cloned().ok_or_else(|| {
+                lern_core::Error::Rejected(format!(
+                    "kein Protokoll für Szenario `{}` in der Protokoll-Datei",
+                    sz.id
+                ))
+            })?,
+            None => lp::spiele_lektion(sz, |bisher, _| sz.referenz[bisher.len()].clone()),
+        };
+        let urteil = urteile.get(&sz.id);
+        ergebnisse.push(lp::bewerte_pruefstand(
+            sz,
+            &protokoll,
+            brett_stand.as_ref(),
+            urteil,
+        ));
+    }
+
+    let ok = ergebnisse
+        .iter()
+        .all(|e| e.befunde.is_empty() && e.gesamt.as_ref().is_none_or(|g| g.gate));
+    Ok((lp::aggriere_pruefstand(ergebnisse), ok))
+}
+
+fn didaktik_pruefstand_befehl(
+    szenario: Option<&str>,
+    protokolle_pfad: Option<&Path>,
+    urteile_pfad: Option<&Path>,
+    brett_id: Option<&str>,
+    json: bool,
+    vault: &Path,
+) -> lern_core::Result<ExitCode> {
+    let (bericht, ok) =
+        didaktik_pruefstand_ausfuehren(szenario, protokolle_pfad, urteile_pfad, brett_id, vault)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&bericht)?);
+    } else {
+        print!(
+            "{}",
+            tutor_eval::lektion_pruefstand::pruefstand_tabelle(&bericht)
+        );
+    }
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1450,5 +1594,63 @@ mod tests {
             }
             _ => panic!("unexpected command"),
         }
+    }
+
+    #[test]
+    fn didaktik_pruefstand_runs_offline_on_all_five_physics_scenarios() {
+        let cli = Cli::try_parse_from(["lern", "didaktik-pruefstand", "--json"])
+            .expect("should parse didaktik-pruefstand");
+        assert!(matches!(
+            cli.command,
+            Command::DidaktikPruefstand { json: true, .. }
+        ));
+
+        let (bericht, ok) =
+            didaktik_pruefstand_ausfuehren(None, None, None, None, Path::new(".")).unwrap();
+        assert!(ok, "{bericht:?}");
+        assert_eq!(bericht.szenarien.len(), 5);
+        assert_eq!(bericht.schnitt_raster_score, Some(1.0));
+        assert!(bericht.schnitt_tempo_erste_kachel_ms.is_some());
+    }
+
+    #[test]
+    fn didaktik_pruefstand_checks_real_vault_board_via_assembler_abgleich() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let brett = bretter::anlegen(&v, "Physik-Test", None, None, None).unwrap();
+        let zeit = chrono::DateTime::parse_from_rfc3339("2026-12-27T07:00:00+01:00").unwrap();
+        // Two overlapping tiles in the same cell must fail raster_uebersicht via assembler_abgleich.
+        for _ in 0..2 {
+            let e = serde_json::json!({
+                "art": "brett_lege",
+                "wer": "tutor",
+                "element": {
+                    "art": "kasten",
+                    "id": Id::new().to_string(),
+                    "x": 0,
+                    "y": 0,
+                    "b": 20,
+                    "h": 20,
+                    "text": "Skizze",
+                    "raster": "1",
+                    "col": 0,
+                    "row": 0
+                }
+            });
+            bretter::anhaengen(&v, &brett.id, e.as_object().unwrap().clone(), zeit).unwrap();
+        }
+        let (bericht, ok) = didaktik_pruefstand_ausfuehren(
+            Some("lekt_harmonischer_oszillator"),
+            None,
+            None,
+            Some(&brett.id),
+            dir.path(),
+        )
+        .unwrap();
+        assert!(!ok);
+        let raster = bericht.szenarien[0].raster.as_ref().expect("raster");
+        assert!(!raster.ok);
+        assert!(raster.befunde.iter().any(|b| b.contains("überlappt")));
     }
 }
