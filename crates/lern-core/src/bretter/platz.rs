@@ -107,6 +107,28 @@ fn linie(el: &Map<String, Value>) -> Option<[f64; 4]> {
     (art(el) == "pfeil").then_some([p("von", 0)?, p("von", 1)?, p("nach", 0)?, p("nach", 1)?])
 }
 
+/// Default width and height in board units when a loose tile omits `b` or `h`.
+fn standard_groesse(art: &str) -> Option<(f64, f64)> {
+    match art {
+        "dreid" => Some((36.0, 36.0)),
+        "pfad" => Some((24.0, 24.0)),
+        "kasten" | "tafel" | "applet" | "lektion" | "notiz" | "pdf" | "brett" | "loesungsblatt"
+        | "web" | "gruppe" | "ausschnitt" | "bild" | "frage" | "graph" | "tabelle" | "abfrage"
+        | "anwendung" | "kopie" => Some((matrix::ZELLE_B, matrix::ZELLE_H)),
+        _ => None,
+    }
+}
+
+/// Whether a new `feynman` tile in a Matrix cell omitted both spans and defaults to 2×2.
+pub(super) fn feynman_ohne_span(el: &Map<String, Value>) -> bool {
+    art(el) == "abfrage"
+        && el.get("abfrage").and_then(Value::as_str) == Some("feynman")
+        && el.get("col").is_some_and(|v| !v.is_null())
+        && el.get("row").is_some_and(|v| !v.is_null())
+        && el.get("spanB").is_none_or(Value::is_null)
+        && el.get("spanH").is_none_or(Value::is_null)
+}
+
 fn zelle(el: &Map<String, Value>) -> Option<matrix::Zelle> {
     // `lege` runs before the core drops the raster fields of lines and strokes.
     if !matrix::traegt(art(el)) {
@@ -416,7 +438,11 @@ fn lege_ab(
             ));
         }
         // A tile in a Matrix-Raster cell lies where its cell is: never pushed, never in the flow.
-        if let Some(z) = zelle(el) {
+        if let Some(mut z) = zelle(el) {
+            let feynman_default = feynman_ohne_span(el);
+            if feynman_default {
+                (z.b, z.h) = (2, 2);
+            }
             if neben.is_some() || unter.is_some() || an.is_some() {
                 return Err(format!(
                     "`{feld}`: Die Matrix-Zelle (`col`, `row`) legt den Platz fest, ohne `neben`, `unter` oder `an`."
@@ -442,6 +468,10 @@ fn lege_ab(
                     "`{feld}`: Die Matrix-Zelle {}/{} ist schon belegt ({}).",
                     z.col, z.row, l.id
                 ));
+            }
+            if feynman_default {
+                el.insert("spanB".into(), json!(2));
+                el.insert("spanH".into(), json!(2));
             }
             let kiste = matrix::kiste(ursprung, &z);
             let felder = super::felder_der_art(art(el)).unwrap_or_default();
@@ -501,6 +531,13 @@ fn lege_ab(
         if !frei {
             el.remove("x");
             el.remove("y");
+            if let Some((sb, sh)) = standard_groesse(&art) {
+                for (k, v) in [("b", sb), ("h", sh)] {
+                    if el.get(k).is_none_or(Value::is_null) {
+                        el.insert(k.into(), json!(v as i64));
+                    }
+                }
+            }
         }
         let [_, _, b, h] = rahmen(el);
         if art == "dreid" && (b < MIN_DREID_B || h < MIN_DREID_H) {
@@ -1385,5 +1422,74 @@ mod tests {
         assert!(
             pruefe_merksatz("Feld durch Leiteroperatoren.\nHinweis vom Blatt: keiner.").is_ok()
         );
+    }
+
+    #[test]
+    fn missing_tile_sizes_fall_back_to_matrix_defaults_and_feynman_defaults_to_2x2() {
+        let mut neu = vec![
+            el(json!({"id": "g", "art": "graph"})),
+            el(json!({"id": "d", "art": "dreid"})),
+            el(
+                json!({"id": "f", "art": "abfrage", "abfrage": "feynman", "raster": "1", "col": 0, "row": 0}),
+            ),
+            el(
+                json!({"id": "f1", "art": "abfrage", "abfrage": "feynman", "raster": "1", "col": 2, "row": 0, "spanB": 1, "spanH": 1}),
+            ),
+        ];
+        let k = lege_alle(vec![], &mut neu).unwrap();
+        assert_eq!((k[0][2], k[0][3]), (matrix::ZELLE_B, matrix::ZELLE_H));
+        assert_eq!((k[1][2], k[1][3]), (36.0, 36.0));
+        // Feynman without explicit spans gets 2×2 in the Matrix-Raster AND persists spanB/spanH.
+        assert_eq!(
+            (k[2][2], k[2][3]),
+            (
+                2.0 * matrix::ZELLE_B + matrix::LUECKE,
+                2.0 * matrix::ZELLE_H + matrix::LUECKE
+            )
+        );
+        assert_eq!(neu[2]["spanB"], json!(2));
+        assert_eq!(neu[2]["spanH"], json!(2));
+        // Stored Feynman element matches assembler_abgleich without findings.
+        let stand_mit = |id: &str, element: Map<String, Value>| BrettStand {
+            id: id.into(),
+            titel: id.into(),
+            fach: None,
+            thema: None,
+            lektion: None,
+            cortex: None,
+            elemente: vec![crate::bretter::Liegend {
+                element,
+                wer: crate::bretter::Wer::Tutor,
+                schritt: None,
+            }],
+            fremde: vec![],
+            verbindungen: vec![],
+            schritte: vec![],
+            gemeldet: vec![],
+            antworten: vec![],
+            mit_art: false,
+            feld_analyse: None,
+        };
+        let ab = crate::assembler_abgleich::aus_stand(&stand_mit("b", neu[2].clone()), vec![]);
+        assert!(ab.ok, "{:?}", ab.befunde);
+        // Existing stored 1×1 Feynman without spans stays 1×1 so cell 1/0 remains free.
+        let alt = stand_mit(
+            "alt",
+            el(json!({
+                "id": "f_alt", "art": "abfrage", "abfrage": "feynman",
+                "raster": "1", "col": 0, "row": 0, "b": 56, "h": 44
+            })),
+        );
+        let belegt = liegt(&alt, &BTreeMap::new());
+        assert_eq!(belegt[0].zelle.as_ref().map(|z| (z.b, z.h)), Some((1, 1)));
+        let mut neben = el(json!({"id": "n", "art": "graph", "raster": "1", "col": 1, "row": 0}));
+        assert!(lege(belegt, vec![&mut neben]).is_ok());
+        // Explicit spans always win.
+        assert_eq!((k[3][2], k[3][3]), (matrix::ZELLE_B, matrix::ZELLE_H));
+        // Explicit invalid zero size is never silently overwritten.
+        let mut bad = el(json!({"id": "bad", "art": "graph", "b": 0, "h": 0}));
+        let _ = lege(vec![], vec![&mut bad]);
+        assert_eq!(bad["b"], json!(0));
+        assert_eq!(bad["h"], json!(0));
     }
 }

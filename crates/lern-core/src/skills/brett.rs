@@ -36,7 +36,7 @@ fn schema_brett_lege() -> Value {
             "; ohne: =),warum?,ausfuehrlich?,einsetzen? (ID/Nr.),herkunft,marke?}] (je ein $…$),titel?,b?}, ", "graph {b,h,funktionen:[{ausdruck (`variable`, `regler`, Zahlen, + - * / ^ ( ) und nur ",
             &FEST.join(" "),
             "; kein min, max, LaTeX),name?,farbe?}],x_achse:{von,bis,name?,einheit?},y_achse:{von,bis,name?,einheit?},variable?,regler?:[{name,von,bis,wert,schritt?}],titel?,groesse?}, tabelle {b,h,spalten:[{name,einheit?}],zeilen:[[]],graph? (ID/Nr.),titel?}, dreid {b,h,koerper?:[{form: kugel|quader|zylinder,ort:[x,y,z],mass:[x,y,z],farbe?}],pfeile?:[{von:[x,y,z],nach:[x,y,z],farbe?,text?}],feld?:{x,y,z,gitter?},bereich?,regler?,titel?}, strich {an,punkte:[[x,y],…],breite?}, abfrage {abfrage (inkl. feynman 2×2),titel?,daten?}, anwendung {text,titel?}, kopie {popup (einstieg|abschluss),titel?}; farbe/groesse wie Schema",
-            ". herkunft: {datei|pdf,seite?,abschnitt?,bereich?:{x,y,b,h}} oder \"hergeleitet\"; marke: auswendig|formelblatt|hergeleitet",
+            ". Ohne b/h: Raster-Standard (56×44; dreid 36×36); feynman ohne spanB/spanH: 2×2. herkunft: {datei|pdf,seite?,abschnitt?,bereich?:{x,y,b,h}} oder \"hergeleitet\"; marke: auswendig|formelblatt|hergeleitet",
         ].concat();
     json!({
         "type": "object",

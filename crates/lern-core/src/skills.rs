@@ -242,6 +242,8 @@ pub const BLATT: &[&str] = &["blatt-einlesen"];
 
 /// More text is money on every turn.
 pub const MAX_SKILL_ZEICHEN: usize = 900;
+/// Cap for the two didactic anchor skills (`erklaerung`, `frei`) that carry brief gold examples.
+pub const MAX_DIDAKTIK_SKILL_ZEICHEN: usize = 1_800;
 /// Hard character cap for Layer 2 (`NutzerGedaechtnis`) in [`system_text_schichten`] so live
 /// prompts stay bounded even with many global and per-Cortex rules.
 pub const MAX_SCHICHT2_ZEICHEN: usize = 2500;
@@ -887,10 +889,16 @@ mod tests {
         assert_eq!(alle.len(), DATEIEN.len());
         for s in &alle {
             assert!(!s.titel.is_empty() && !s.text.is_empty(), "{}", s.name);
+            let grenze = if matches!(s.name.as_str(), "erklaerung" | "frei") {
+                MAX_DIDAKTIK_SKILL_ZEICHEN
+            } else {
+                MAX_SKILL_ZEICHEN
+            };
             assert!(
-                s.text.chars().count() <= MAX_SKILL_ZEICHEN,
-                "{} is too long",
-                s.name
+                s.text.chars().count() <= grenze,
+                "{} is too long ({} > {grenze})",
+                s.name,
+                s.text.chars().count()
             );
             assert!(!s.werkzeuge.is_empty(), "{}", s.name);
             // `frei` left `brett_lesen` with 0.7 (G2): the core finds the place.
@@ -1187,7 +1195,8 @@ mod tests {
         // LA1: big blocks that go on by themselves (+123 on top of FG1, both wanted: 7413).
         // LK5: the plan starts with its goal and follows the arc of teaching (+110: 7523).
         // KW6: a redraw goes to `kachel_auftrag` and a second call (+60: 7590).
-        assert!(t.chars().count() <= 7600, "{}", t.chars().count());
+        // PRIO1-TUTOR-ENTLASTUNG (#3077): redundant tool/placement bureaucracy moved to code/schema.
+        assert!(t.chars().count() <= 5000, "{}", t.chars().count());
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(PROBEPRUEFUNG.trim()).unwrap() < frei.find(WHITEBOARD.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains("# Whiteboard"));
@@ -1429,7 +1438,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 64);
+        assert_eq!(waehle(&["frei"])[0].version, 65);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1731,7 +1740,8 @@ mod tests {
     /// 0.8.56 D2b-NB3 added the Feld B Bruchstelle marker rule to whiteboard.md (+20 tokens: 18 977).
     /// #2738 added `datei_bearbeiten` (198 tokens) and `datei_oeffnen` (76 tokens) to `frei` (+240 net: 19 217).
     /// #2754 (0.9, WBD) added Matrix-Raster fields & `abfrage`/`anwendung`/`kopie` to `brett_lege`/`brett_block`, `schreibort` to `uebung_starten`, and whiteboard.md/uebungsblatt.md alignment (+314 net: 19 531).
-    const GRENZE_BRETT: usize = 19_540;
+    /// #3077/#3052 (0.8.85, PRIO1-TUTOR-ENTLASTUNG) trimmed whiteboard.md, moved defaults to code/schema, and added didactics + gold examples to erklaerung.md/frei.md (-755 net: 18 776).
+    const GRENZE_BRETT: usize = 18_790;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
@@ -2022,7 +2032,27 @@ mod tests {
         assert!(LERNSTUNDE.contains("\\hat{E}=i\\hbar\\partial_t"));
         assert!(LERNSTUNDE.contains("\\hat{p}=-i\\hbar\\nabla"));
         assert!(LERNSTUNDE.contains("\\hat{E}^2=-\\hbar^2\\partial_t^2"));
-        assert!(erklaerung.text.chars().count() <= MAX_SKILL_ZEICHEN);
+        assert!(erklaerung.text.chars().count() <= MAX_DIDAKTIK_SKILL_ZEICHEN);
+        // PRIO1-TUTOR-ENTLASTUNG (#3077, #3052): didactics guideline + gold examples in erklaerung & frei.
+        for skill_name in ["erklaerung", "frei"] {
+            let s = waehle(&[skill_name]).pop().unwrap();
+            assert!(
+                s.text.contains("Großes & Ganzes")
+                    && s.text.contains("Analogie")
+                    && s.text.contains("1×1 bis 2×3")
+                    && s.text.contains("Verständnisfrage"),
+                "{skill_name} fehlt Didaktik-Leitlinie: {}",
+                s.text
+            );
+            assert!(
+                s.text.contains("Gold-Beispiel"),
+                "{skill_name} fehlt Gold-Beispiel: {}",
+                s.text
+            );
+        }
+        let frei = waehle(&["frei"]).pop().unwrap();
+        assert!(frei.text.contains("neues Whiteboard") || frei.text.contains("neuem Whiteboard"));
+        assert!(erklaerung.text.contains("Lektion"));
     }
 
     #[test]

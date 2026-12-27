@@ -554,18 +554,33 @@ pub fn setzbar(feld: &str, formel: &str) -> Result<(), String> {
     }
 }
 
-/// `rechts` that starts with a sign shows two signs („F = ≈ 2,3“): the sign is `zeichen`.
-/// Checked only in a block, so a tile already written still reads.
-fn zeichen_vorn(feld: &str, rechts: &str) -> Result<(), String> {
-    let innen = rechts.trim_start_matches('$').trim_start();
-    let vorn = ZEICHEN.iter().find(|z| {
-        innen.strip_prefix(**z).is_some_and(|rest| {
+/// Leading relation sign in `rechts` (e.g. `"$= 4$"` -> `("=", "$4$")`), ignoring `\left` etc.
+fn fuehrendes_zeichen(rechts: &str) -> Option<(&'static str, String)> {
+    let trim = rechts.trim();
+    let (war_dollar, ohne) = match trim.strip_prefix('$').and_then(|r| r.strip_suffix('$')) {
+        Some(i) => (true, i.trim_start()),
+        None => (false, trim.trim_start_matches('$').trim_start()),
+    };
+    let z = ZEICHEN.iter().find(|z| {
+        ohne.strip_prefix(**z).is_some_and(|rest| {
             // `\le` is not the start of `\left`.
             !z.starts_with('\\') || !rest.starts_with(|c: char| c.is_ascii_alphabetic())
         })
-    });
-    match vorn {
-        Some(z) => Err(format!(
+    })?;
+    let rest = ohne.strip_prefix(*z)?.trim();
+    let neu_rechts = if war_dollar {
+        format!("${rest}$")
+    } else {
+        rest.to_string()
+    };
+    Some((*z, neu_rechts))
+}
+
+/// `rechts` that starts with a sign shows two signs („F = ≈ 2,3“): the sign is `zeichen`.
+/// Checked only in a block, so a tile already written still reads.
+fn zeichen_vorn(feld: &str, rechts: &str) -> Result<(), String> {
+    match fuehrendes_zeichen(rechts) {
+        Some((z, _)) => Err(format!(
             "`{feld}` beginnt mit „{z}“: Das Zeichen zwischen den Seiten steht in `zeichen` (ohne: `=`), nicht in `rechts`."
         )),
         None => Ok(()),
@@ -706,6 +721,25 @@ pub fn richte_aufruf(aufruf: &mut Map<String, Value>) -> Result<(), String> {
         .filter_map(Value::as_object_mut)
     {
         let art = el.get("art").and_then(Value::as_str).unwrap_or_default();
+        if art == "rechnung" {
+            if let Some(zeilen) = el.get_mut("zeilen").and_then(Value::as_array_mut) {
+                for z in zeilen.iter_mut().filter_map(Value::as_object_mut) {
+                    if z.get("zeichen").is_some_and(|v| !v.is_null()) {
+                        continue;
+                    }
+                    let Some(r) = z.get("rechts").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    if let Some((op, rest)) = fuehrendes_zeichen(r) {
+                        if !rest.trim_matches('$').trim().is_empty() {
+                            z.insert("zeichen".into(), op.into());
+                            z.insert("rechts".into(), rest.into());
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         if !matches!(art, "formel" | "zeile") {
             continue;
         }
@@ -1885,6 +1919,51 @@ mod tests {
         assert!(
             f.starts_with("`elemente[1]`") && f.contains("`kachel_bauen`"),
             "{f}"
+        );
+    }
+
+    #[test]
+    fn richte_aufruf_moves_leading_relation_sign_into_zeichen() {
+        let a = gerichtet(json!({
+            "elemente": [{
+                "art": "rechnung",
+                "zeilen": [
+                    {"links": "$F$", "rechts": "$\\approx 2{,}3\\,\\mathrm{N}$"},
+                    {"links": "$a$", "rechts": "$= 4$"},
+                    {"links": "$x$", "rechts": "$\\left( a \\right)$"},
+                    {"links": "$y$", "rechts": "$-1$"},
+                    {"links": "$z$", "rechts": "$\\le 1$", "zeichen": "<"},
+                    {"links": "$w$", "rechts": "$=$"}
+                ]
+            }],
+            "block": {"art": "frei", "schritte": [{"kachel": 1, "zeile": 0}]}
+        }))
+        .unwrap();
+        let z = a["elemente"][0]["zeilen"].as_array().unwrap();
+        assert_eq!(
+            (z[0]["zeichen"].as_str(), z[0]["rechts"].as_str()),
+            (Some("\\approx"), Some("$2{,}3\\,\\mathrm{N}$"))
+        );
+        assert_eq!(
+            (z[1]["zeichen"].as_str(), z[1]["rechts"].as_str()),
+            (Some("="), Some("$4$"))
+        );
+        assert_eq!(
+            (z[2].get("zeichen"), z[2]["rechts"].as_str()),
+            (None, Some("$\\left( a \\right)$"))
+        );
+        assert_eq!(
+            (z[3].get("zeichen"), z[3]["rechts"].as_str()),
+            (None, Some("$-1$"))
+        );
+        // Explicit `zeichen` or empty RHS is left untouched for `pruefe`.
+        assert_eq!(
+            (z[4]["zeichen"].as_str(), z[4]["rechts"].as_str()),
+            (Some("<"), Some("$\\le 1$"))
+        );
+        assert_eq!(
+            (z[5].get("zeichen"), z[5]["rechts"].as_str()),
+            (None, Some("$=$"))
         );
     }
 }
