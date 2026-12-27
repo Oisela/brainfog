@@ -76,6 +76,10 @@ function fake(arten = [API_ART, ABO_ART], kaputt: string | null = null) {
       if (id === "abo") throw "Claude Code ist nicht angemeldet.";
       return "Der Schlüssel funktioniert.";
     }),
+    keyTesten: vi.fn(async (_art: string, key: string) => {
+      if (key.includes("bad")) throw "Der Schlüssel ist ungültig oder abgelaufen.";
+      return "Der Schlüssel funktioniert.";
+    }),
     budget: async () => BUDGET,
     grenzeSetzen: vi.fn(async (id: string, usd: number | null) => ({
       ...BUDGET,
@@ -630,6 +634,76 @@ describe("Verbindung testen", () => {
     const abo = div.querySelector('[data-testid="verbindung-abo"] [role="status"]')!;
     expect(abo.textContent).toBe("Geht nicht: Claude Code ist nicht angemeldet.");
     expect(abo.className).toContain("fehler");
+  });
+
+  it("tests an unsaved OpenRouter key in NeueVerbindung without saving or keeping stale results (0.8.87, FB3036-KEY-TEST)", async () => {
+    const OPENROUTER_ART = {
+      art: "openrouter",
+      name: "OpenRouter (API-Schlüssel)",
+      modelle: [
+        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4", hinweis: "Stark" },
+        { id: "google/gemini-2.5-flash", name: "Gemini 2.5 Flash", hinweis: "Schnell" },
+      ],
+    };
+    const { api, gespeichert } = fake([API_ART, OPENROUTER_ART]);
+    const div = await zeige(api);
+
+    await act(async () => knopf(div, "Verbindung anlegen").click());
+    const form = div.querySelector<HTMLFormElement>("form.vneu")!;
+    // Providers without a key field in NeueVerbindung do not get an extra test button here.
+    expect([...form.querySelectorAll("button")].find((b) => b.textContent === "Verbindung testen")).toBeUndefined();
+
+    await act(async () => knopf(form, "OpenRouter").click());
+    const testKnopf = knopf(form, "Verbindung testen");
+    expect(testKnopf.disabled).toBe(true);
+
+    const keyFeld = form.querySelector<HTMLInputElement>("#vneu-key")!;
+    await tippe(keyFeld, "   ");
+    expect(testKnopf.disabled).toBe(true);
+
+    await tippe(keyFeld, "  sk-or-v1-gut  ");
+    expect(testKnopf.disabled).toBe(false);
+    await act(async () => testKnopf.click());
+    expect(api.keyTesten).toHaveBeenCalledWith("openrouter", "sk-or-v1-gut", {
+      normal: "anthropic/claude-sonnet-4",
+      schnell: "google/gemini-2.5-flash",
+    });
+    expect(api.speichern).not.toHaveBeenCalled();
+    expect(api.keySetzen).not.toHaveBeenCalled();
+    expect(gespeichert).toHaveLength(0);
+    expect(form.querySelector('[role="status"]')!.textContent).toBe("Geht: Der Schlüssel funktioniert.");
+    expect(form.querySelector('[role="status"]')!.className).toContain("status-geloest");
+
+    // Editing the key clears the stale success result immediately.
+    await tippe(keyFeld, "sk-or-v1-bad");
+    expect(form.querySelector('[role="status"]')).toBeNull();
+    await act(async () => knopf(form, "Verbindung testen").click());
+    expect(form.querySelector('[role="status"]')!.textContent).toBe(
+      "Geht nicht: Der Schlüssel ist ungültig oder abgelaufen.",
+    );
+    expect(form.querySelector('[role="status"]')!.className).toContain("fehler");
+
+    // Editing a model clears the stale error; empty model disables the test button.
+    const normalFeld = form.querySelector<HTMLInputElement>("#vneu-normal")!;
+    await tippe(normalFeld, "");
+    expect(form.querySelector('[role="status"]')).toBeNull();
+    expect(knopf(form, "Verbindung testen").disabled).toBe(true);
+
+    // Restoring a valid model re-enables testing; changing the key while a request is in flight ignores the stale response.
+    await tippe(normalFeld, "anthropic/claude-sonnet-4");
+    let loeseErsten!: (s: string) => void;
+    api.keyTesten = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          loeseErsten = resolve;
+        }),
+    );
+    await act(async () => knopf(form, "Verbindung testen").click());
+    expect(form.textContent).toContain("Wird getestet …");
+    await tippe(keyFeld, "sk-or-v1-neu");
+    await act(async () => loeseErsten("Der Schlüssel funktioniert."));
+    expect(form.querySelector('[role="status"]')).toBeNull();
+    expect(form.textContent).not.toContain("Wird getestet …");
   });
 });
 

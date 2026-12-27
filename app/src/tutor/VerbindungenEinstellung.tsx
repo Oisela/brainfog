@@ -225,6 +225,7 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
           </ul>
         )}
         <NeueVerbindung
+          api={api}
           arten={arten}
           vorhanden={daten.verbindungen}
           fehler={neuFehler}
@@ -777,12 +778,14 @@ function GrenzeFeld({ id, wert, onGrenze }: { id: string; wert: number | undefin
 
 /** "Verbindung anlegen", then a small form: kind, name, the two models. The key follows in the row. */
 function NeueVerbindung({
+  api,
   arten,
   vorhanden,
   fehler,
   onFehlerWeg,
   onAnlegen,
 }: {
+  api: VerbindungenApi;
   arten: ArtWahl[];
   vorhanden: Verbindung[];
   fehler?: string | null;
@@ -885,16 +888,28 @@ function NeueVerbindung({
       {istOpenRouter && (
         <>
           <label htmlFor="vneu-key">Schlüssel</label>
-          <input
-            id="vneu-key"
-            className="key-feld"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={keyPlatzhalter(art.art)}
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-          />
+          <div className="vdetail-wert">
+            <input
+              id="vneu-key"
+              className="key-feld"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={keyPlatzhalter(art.art)}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+            />
+            <VerbindungTesten
+              testen={() =>
+                api.keyTesten(art.art, key.trim(), {
+                  normal: entwurf.modelle.normal.trim(),
+                  schnell: entwurf.modelle.schnell.trim(),
+                })
+              }
+              disabled={!key.trim() || !modelleGueltig}
+              resetKey={`${art.art}|${key}|${entwurf.modelle.normal}|${entwurf.modelle.schnell}`}
+            />
+          </div>
         </>
       )}
       {entwurf.schluessel && !istOpenRouter && <p className="voll gedaempft klein">Den Schlüssel hinterlegst du danach in der Zeile der Verbindung.</p>}
