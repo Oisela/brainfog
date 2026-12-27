@@ -79,6 +79,8 @@ export interface VerbindungenApi {
   neuAnlegen(): Promise<string>;
   /** Whether the connection answers now, in one sentence; rejects with why not. Costs nothing. */
   testen(id: string): Promise<string>;
+  /** Tests an unsaved API key directly without storing or logging it. */
+  keyTesten(art: string, key: string, modelle?: { normal: string; schnell: string }): Promise<string>;
   /** Spent and the limits per connection; they live in the vault (`ki.json`, `ausgaben/`). */
   budget(): Promise<Budgetstand>;
   grenzeSetzen(id: string, usd: number | null): Promise<Budgetstand>;
@@ -101,6 +103,13 @@ export const tauriVerbindungenApi: VerbindungenApi = {
   keyEntfernen: (id) => invoke<void>("verbindung_key_entfernen", { id }),
   neuAnlegen: () => invoke<string>("verbindungen_neu_anlegen", { alt: alt() }),
   testen: (id) => invoke<string>("verbindung_testen", { id }),
+  keyTesten: (art, key, modelle) =>
+    invoke<string>("verbindung_key_testen", {
+      art,
+      key,
+      modellNormal: modelle?.normal,
+      modellSchnell: modelle?.schnell,
+    }),
   budget: tutorBudget,
   grenzeSetzen: tutorBudgetVerbindungSetzen,
 };

@@ -783,6 +783,91 @@ pub async fn verbindungen_lesen(
     })
 }
 
+fn fehler_ohne_key(meldung: String, key: &str) -> String {
+    if key.is_empty() {
+        meldung
+    } else {
+        meldung.replace(key, "[Schlüssel ausgeblendet]")
+    }
+}
+
+fn openrouter_modelle_pruefen(
+    normal: Option<&str>,
+    schnell: Option<&str>,
+) -> Result<String, String> {
+    let normal = normal.map(str::trim).unwrap_or("");
+    if !lern_core::verbindungen::openrouter_modell_gueltig(normal) {
+        return Err(HttpFehler::ModellUnbekannt.to_string());
+    }
+    if let Some(s) = schnell.map(str::trim) {
+        if !lern_core::verbindungen::openrouter_modell_gueltig(s) {
+            return Err(HttpFehler::ModellUnbekannt.to_string());
+        }
+    }
+    Ok(normal.to_string())
+}
+
+/// Checks an API key for one of the key-based providers without storing or exposing it.
+async fn schluessel_testen(
+    art: &str,
+    key: String,
+    normal: Option<&str>,
+    schnell: Option<&str>,
+) -> Result<String, String> {
+    let k = key.trim().to_string();
+    if k.is_empty() {
+        return Err("Bitte zuerst einen Schlüssel eingeben.".into());
+    }
+    let pruef = match art {
+        ART_API => {
+            let client = Client::neu(&k, Konfig::default())
+                .map_err(|e| fehler_ohne_key(e.to_string(), &k))?;
+            client.pruefen().await
+        }
+        ART_OPENAI_API => {
+            let client = OpenAi::neu(&k, OpenAiKonfig::default())
+                .map_err(|e| fehler_ohne_key(e.to_string(), &k))?;
+            client.pruefen().await
+        }
+        ART_GOOGLE_API => {
+            let client = Gemini::neu(&k, GeminiKonfig::default())
+                .map_err(|e| fehler_ohne_key(e.to_string(), &k))?;
+            client.pruefen().await
+        }
+        ART_OPENROUTER => {
+            let modell = openrouter_modelle_pruefen(normal, schnell)?;
+            let client = OpenAi::openrouter(&k, OpenAiKonfig::openrouter(modell))
+                .map_err(|e| fehler_ohne_key(e.to_string(), &k))?;
+            client.pruefen().await
+        }
+        ART_ELEVENLABS => {
+            let client = ElevenLabs::neu(&k, ElevenLabsKonfig::default())
+                .map_err(|e| fehler_ohne_key(e.to_string(), &k))?;
+            client.pruefen().await
+        }
+        _ => return Err("Diese Art von Verbindung nutzt keinen API-Schlüssel.".into()),
+    };
+    pruef.map_err(|e| fehler_ohne_key(e.to_string(), &k))?;
+    Ok("Der Schlüssel funktioniert.".into())
+}
+
+/// Tests an unsaved API key directly without storing or logging it.
+#[tauri::command]
+pub async fn verbindung_key_testen(
+    art: String,
+    key: String,
+    modell_normal: Option<String>,
+    modell_schnell: Option<String>,
+) -> Result<String, String> {
+    schluessel_testen(
+        &art,
+        key,
+        modell_normal.as_deref(),
+        modell_schnell.as_deref(),
+    )
+    .await
+}
+
 /// "Verbindung testen": whether this connection would answer now, in one sentence. Costs nothing:
 /// the API is asked for its models, the subscription only for the sign-in of `claude`.
 #[tauri::command]
@@ -794,57 +879,14 @@ pub async fn verbindung_testen(app: tauri::AppHandle, id: String) -> Result<Stri
         .find(|v| v.id == id)
         .ok_or("Diese Verbindung gibt es nicht mehr.")?;
     match v.art.as_str() {
-        ART_API => {
-            let k = key(&v, false)
-                .await?
-                .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
-            let client = Client::neu(&k, Konfig::default()).map_err(|e| e.to_string())?;
-            drop(k);
-            client.pruefen().await.map_err(|e| e.to_string())?;
-            Ok("Der Schlüssel funktioniert.".into())
-        }
-        ART_OPENAI_API => {
-            let k = key(&v, false)
-                .await?
-                .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
-            let client = OpenAi::neu(&k, OpenAiKonfig::default()).map_err(|e| e.to_string())?;
-            drop(k);
-            client.pruefen().await.map_err(|e| e.to_string())?;
-            Ok("Der Schlüssel funktioniert.".into())
-        }
-        ART_GOOGLE_API => {
-            let k = key(&v, false)
-                .await?
-                .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
-            let client = Gemini::neu(&k, GeminiKonfig::default()).map_err(|e| e.to_string())?;
-            drop(k);
-            client.pruefen().await.map_err(|e| e.to_string())?;
-            Ok("Der Schlüssel funktioniert.".into())
-        }
-        ART_OPENROUTER => {
-            if !lern_core::verbindungen::openrouter_modell_gueltig(&v.modelle.normal)
-                || !lern_core::verbindungen::openrouter_modell_gueltig(&v.modelle.schnell)
-            {
-                return Err(HttpFehler::ModellUnbekannt.to_string());
+        ART_API | ART_OPENAI_API | ART_GOOGLE_API | ART_OPENROUTER | ART_ELEVENLABS => {
+            if v.art == ART_OPENROUTER {
+                openrouter_modelle_pruefen(Some(&v.modelle.normal), Some(&v.modelle.schnell))?;
             }
             let k = key(&v, false)
                 .await?
                 .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
-            let client = OpenAi::openrouter(&k, OpenAiKonfig::openrouter(v.modelle.normal.clone()))
-                .map_err(|e| e.to_string())?;
-            drop(k);
-            client.pruefen().await.map_err(|e| e.to_string())?;
-            Ok("Der Schlüssel funktioniert.".into())
-        }
-        ART_ELEVENLABS => {
-            let k = key(&v, false)
-                .await?
-                .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
-            let client =
-                ElevenLabs::neu(&k, ElevenLabsKonfig::default()).map_err(|e| e.to_string())?;
-            drop(k);
-            client.pruefen().await.map_err(|e| e.to_string())?;
-            Ok("Der Schlüssel funktioniert.".into())
+            schluessel_testen(&v.art, k, Some(&v.modelle.normal), Some(&v.modelle.schnell)).await
         }
         ART_OPENAI_ABO => {
             let token = chatgpt_token(false).await?;
@@ -1641,5 +1683,63 @@ mod tests {
                 "or1"
             );
         }
+    }
+
+    #[test]
+    fn key_testen_validates_key_kind_and_openrouter_models_and_redacts_key() {
+        assert_eq!(
+            fehler_ohne_key("Fehler mit sk-or-v1-geheim drin".into(), "sk-or-v1-geheim"),
+            "Fehler mit [Schlüssel ausgeblendet] drin"
+        );
+        assert_eq!(
+            fehler_ohne_key("Der Schlüssel funktioniert.".into(), "sk-or-v1-geheim"),
+            "Der Schlüssel funktioniert."
+        );
+
+        tauri::async_runtime::block_on(async {
+            let leer = schluessel_testen(ART_OPENROUTER, "   ".into(), None, None)
+                .await
+                .unwrap_err();
+            assert_eq!(leer, "Bitte zuerst einen Schlüssel eingeben.");
+
+            let abo = schluessel_testen(ART_ABO, "sk-test".into(), None, None)
+                .await
+                .unwrap_err();
+            assert_eq!(abo, "Diese Art von Verbindung nutzt keinen API-Schlüssel.");
+
+            let openai_abo = schluessel_testen(ART_OPENAI_ABO, "sk-test".into(), None, None)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                openai_abo,
+                "Diese Art von Verbindung nutzt keinen API-Schlüssel."
+            );
+
+            let bad_normal = schluessel_testen(
+                ART_OPENROUTER,
+                "sk-or-v1-test".into(),
+                Some("ohne-slash"),
+                Some("openai/gpt-4o"),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(bad_normal, HttpFehler::ModellUnbekannt.to_string());
+
+            let bad_schnell = schluessel_testen(
+                ART_OPENROUTER,
+                "sk-or-v1-test".into(),
+                Some("anthropic/claude-sonnet-4"),
+                Some("auch-falsch"),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(bad_schnell, HttpFehler::ModellUnbekannt.to_string());
+
+            let fehlendes_modell =
+                schluessel_testen(ART_OPENROUTER, "sk-or-v1-test".into(), None, None)
+                    .await
+                    .unwrap_err();
+            assert_eq!(fehlendes_modell, HttpFehler::ModellUnbekannt.to_string());
+        });
     }
 }

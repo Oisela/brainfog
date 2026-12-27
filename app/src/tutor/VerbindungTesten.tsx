@@ -1,26 +1,49 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { VerbindungenApi } from "./verbindungen";
 
-/** "Verbindung testen" for one connection, with what came back beside it. */
-export function VerbindungTesten({ api, id }: { api: VerbindungenApi; id: string }) {
+type Props = (
+  | { api: VerbindungenApi; id: string }
+  | { testen: () => Promise<string> }
+) & {
+  disabled?: boolean;
+  resetKey?: string;
+};
+
+/** "Verbindung testen" for one connection (saved or unsaved key), with what came back beside it. */
+export function VerbindungTesten(props: Props) {
   const [laeuft, setLaeuft] = useState(false);
   const [ergebnis, setErgebnis] = useState<{ text: string; gut: boolean } | null>(null);
+  const laufRef = useRef(0);
+
+  useEffect(() => {
+    laufRef.current += 1;
+    setLaeuft(false);
+    setErgebnis(null);
+  }, [props.resetKey]);
+
+  useEffect(() => {
+    return () => {
+      laufRef.current += 1;
+    };
+  }, []);
 
   async function teste() {
+    const lauf = ++laufRef.current;
     setLaeuft(true);
     setErgebnis(null);
     try {
-      setErgebnis({ text: `Geht: ${await api.testen(id)}`, gut: true });
+      const antwort = "testen" in props ? await props.testen() : await props.api.testen(props.id);
+      if (lauf === laufRef.current) setErgebnis({ text: `Geht: ${antwort}`, gut: true });
     } catch (e) {
-      setErgebnis({ text: `Geht nicht: ${String(e)}`, gut: false });
+      if (lauf === laufRef.current) setErgebnis({ text: `Geht nicht: ${String(e)}`, gut: false });
     } finally {
-      setLaeuft(false);
+      if (lauf === laufRef.current) setLaeuft(false);
     }
   }
 
   return (
     <span className="zeile-knoepfe">
-      <button type="button" disabled={laeuft} onClick={() => void teste()}>
+      <button type="button" disabled={laeuft || props.disabled} onClick={() => void teste()}>
         Verbindung testen
       </button>
       {laeuft && <span className="gedaempft klein">Wird getestet …</span>}

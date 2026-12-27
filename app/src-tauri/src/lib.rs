@@ -2563,6 +2563,7 @@ pub fn run() {
             verbindungen::verbindung_key_entfernen,
             verbindungen::verbindungen_neu_anlegen,
             verbindungen::verbindung_testen,
+            verbindungen::verbindung_key_testen,
             verbindungen::tutor_frei_wahl,
             verbindungen::tutor_frei_waehlen,
             verbindungen::tutor_vorbereiten_waehlen,
