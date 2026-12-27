@@ -167,6 +167,8 @@ export const kachelPopup = {
   oeffne(art: KachelPopupArt, opts?: { abfrage?: AbfrageDaten }) {
     einstiegDaten = opts?.abfrage ?? null;
     aktiv = art;
+    // Clicking "Auswahl öffnen" on the Kopie tile while the mindmap is open must show the pop-up.
+    if (art === "abschluss" && mindmap.zustand()) mindmap.setze(null);
     melde();
   },
   schliesse() {
@@ -563,6 +565,7 @@ function Abschluss({ brett }: { brett: string | null }) {
     setFehler(null);
     try {
       await raeumeAuf(brett);
+      if (!offen) kachelPopup.schliesse();
     } catch (e) {
       setFehler(String(e));
     }

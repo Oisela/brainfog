@@ -281,6 +281,51 @@ describe("Abschluss-Pop-up „Ins Gehirn übernehmen“ (0.9, WBB1P)", () => {
     await klick(knopf("Zur Übersicht"));
     expect(ruf).toHaveBeenCalledWith("brett_aufraeumen", { brett: "B1" });
     expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(kachelPopup.zustand()).toBeNull();
+
+    // Closing the mindmap after saving must not bring the finished dialog back.
+    await act(async () => mindmap.setze(null));
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("opens from KopieKachel while the mindmap is active and keeps unsaved edits intact", async () => {
+    ruf.mockImplementation((b) => {
+      if (b === "abschluss_vorschlag") return vorschlag();
+      if (b === "brett_aufraeumen")
+        return Promise.resolve({ mitte: "Gauß", kiste: [0, 0, 10, 5], aeste: [], ausgeblendet: [], eingeklappt: [] });
+      return Promise.resolve(null);
+    });
+    await act(async () =>
+      root.render(
+        <>
+          <KopieKachel el={{ id: "k", popup: "abschluss" }} brett="B1" style={{}} />
+          <KachelPopup brett="B1" />
+        </>,
+      ),
+    );
+    await act(async () => mindmap.setze({ brett: "B1", karte: { mitte: "Gauß", kiste: [0, 0, 10, 5], aeste: [], ausgeblendet: [], eingeklappt: [] }, auf: [] }));
+
+    // Opening directly via the Kopie tile button closes the mindmap and shows the dialog.
+    await klick(knopf("Auswahl öffnen"));
+    expect(mindmap.zustand()).toBeNull();
+    expect(box.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await klick(box.querySelector<HTMLButtonElement>('[aria-label="Merkpunkt 1 bearbeiten"]')!);
+    const mFeld = box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(mFeld, "Unverändert behalten");
+      mFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await klick(knopf("Zur Übersicht"));
+    expect(mindmap.zustand()?.brett).toBe("B1");
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+
+    // Clicking "Auswahl öffnen" on the Kopie tile while hidden behind the mindmap restores the edits.
+    await klick(knopf("Auswahl öffnen"));
+    expect(mindmap.zustand()).toBeNull();
+    expect(box.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(box.querySelector<HTMLTextAreaElement>('textarea[aria-label="Merkpunkt 1"]')!.value).toBe("Unverändert behalten");
   });
 
   it("preserves unsaved edits across Zur Übersicht and closing the mindmap", async () => {
