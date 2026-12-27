@@ -1513,16 +1513,19 @@ fn didaktik_pruefstand_ausfuehren(
         })
         .transpose()?;
 
-    let urteile: BTreeMap<String, lp::RichterUrteil> = match urteile_pfad {
-        Some(pfad) => {
+    let urteile: Option<BTreeMap<String, lp::RichterUrteil>> = urteile_pfad
+        .map(|pfad| -> lern_core::Result<_> {
             let text = std::fs::read_to_string(pfad).map_err(|source| lern_core::Error::Io {
                 path: pfad.to_path_buf(),
                 source,
             })?;
-            serde_json::from_str(&text)?
-        }
-        None => BTreeMap::new(),
-    };
+            let map: BTreeMap<String, lp::RichterUrteil> = serde_json::from_str(&text)?;
+            for u in map.values() {
+                lp::pruefe_richter_urteil(u)?;
+            }
+            Ok(map)
+        })
+        .transpose()?;
 
     let mut ergebnisse = Vec::with_capacity(szenarien.len());
     for sz in &szenarien {
@@ -1535,7 +1538,15 @@ fn didaktik_pruefstand_ausfuehren(
             })?,
             None => lp::spiele_lektion(sz, |bisher, _| sz.referenz[bisher.len()].clone()),
         };
-        let urteil = urteile.get(&sz.id);
+        let urteil = match &urteile {
+            Some(map) => Some(map.get(&sz.id).ok_or_else(|| {
+                lern_core::Error::Rejected(format!(
+                    "kein Richter-Urteil für Szenario `{}` in der Urteile-Datei",
+                    sz.id
+                ))
+            })?),
+            None => None,
+        };
         ergebnisse.push(lp::bewerte_pruefstand(
             sz,
             &protokoll,
@@ -1544,9 +1555,11 @@ fn didaktik_pruefstand_ausfuehren(
         ));
     }
 
-    let ok = ergebnisse
-        .iter()
-        .all(|e| e.befunde.is_empty() && e.gesamt.as_ref().is_none_or(|g| g.gate));
+    let ok = ergebnisse.iter().all(|e| {
+        e.befunde.is_empty()
+            && e.raster.as_ref().is_none_or(|r| r.ok)
+            && e.gesamt.as_ref().is_none_or(|g| g.gate)
+    });
     Ok((lp::aggriere_pruefstand(ergebnisse), ok))
 }
 
@@ -1619,6 +1632,23 @@ mod tests {
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("test").unwrap();
         let brett = bretter::anlegen(&v, "Physik-Test", None, None, None).unwrap();
+
+        // Empty board must fail the CLI gate (not exit 0).
+        let (leer_bericht, leer_ok) = didaktik_pruefstand_ausfuehren(
+            Some("lekt_harmonischer_oszillator"),
+            None,
+            None,
+            Some(&brett.id),
+            dir.path(),
+        )
+        .unwrap();
+        assert!(!leer_ok);
+        assert!(!leer_bericht.szenarien[0].raster.as_ref().unwrap().ok);
+        assert!(leer_bericht.szenarien[0]
+            .befunde
+            .iter()
+            .any(|b| b.starts_with("raster:")));
+
         let zeit = chrono::DateTime::parse_from_rfc3339("2026-12-27T07:00:00+01:00").unwrap();
         // Two overlapping tiles in the same cell must fail raster_uebersicht via assembler_abgleich.
         for _ in 0..2 {
@@ -1652,5 +1682,87 @@ mod tests {
         let raster = bericht.szenarien[0].raster.as_ref().expect("raster");
         assert!(!raster.ok);
         assert!(raster.befunde.iter().any(|b| b.contains("überlappt")));
+    }
+
+    #[test]
+    fn didaktik_pruefstand_validates_urteile_and_requires_every_scenario() {
+        use tutor_eval::lektion_pruefstand::Kriterium;
+
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = dir.path().join("urteile.json");
+        let baue_urteil = |wert: u8, ohne: Option<Kriterium>| {
+            let kriterien: serde_json::Map<_, _> = Kriterium::ALLE
+                .iter()
+                .filter(|&&k| Some(k) != ohne)
+                .map(|k| {
+                    let w = if k.ist_anti_muster() { 0 } else { wert };
+                    (
+                        k.id().to_string(),
+                        serde_json::json!({"belege": [1], "begruendung": "Zug 1", "wert": w}),
+                    )
+                })
+                .collect();
+            serde_json::json!({"kriterien": kriterien, "offene_rueckfragen": []})
+        };
+
+        // Invalid score (> 1) must be rejected.
+        std::fs::write(
+            &pfad,
+            serde_json::json!({"lekt_harmonischer_oszillator": baue_urteil(5, None)}).to_string(),
+        )
+        .unwrap();
+        let err = didaktik_pruefstand_ausfuehren(
+            Some("lekt_harmonischer_oszillator"),
+            None,
+            Some(&pfad),
+            None,
+            dir.path(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("erlaubt 0 oder 1"), "{err}");
+
+        // Missing criterion must be rejected.
+        std::fs::write(
+            &pfad,
+            serde_json::json!({
+                "lekt_harmonischer_oszillator": baue_urteil(1, Some(Kriterium::K07Grenzfall))
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let err = didaktik_pruefstand_ausfuehren(
+            Some("lekt_harmonischer_oszillator"),
+            None,
+            Some(&pfad),
+            None,
+            dir.path(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("k07_grenzfall"), "{err}");
+
+        // Valid verdict for one scenario fails when running all 5 (missing scenarios rejected).
+        std::fs::write(
+            &pfad,
+            serde_json::json!({"lekt_harmonischer_oszillator": baue_urteil(1, None)}).to_string(),
+        )
+        .unwrap();
+        let err = didaktik_pruefstand_ausfuehren(None, None, Some(&pfad), None, dir.path())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("kein Richter-Urteil für Szenario"), "{err}");
+
+        // Valid verdict for the selected scenario passes the gate.
+        let (bericht, ok) = didaktik_pruefstand_ausfuehren(
+            Some("lekt_harmonischer_oszillator"),
+            None,
+            Some(&pfad),
+            None,
+            dir.path(),
+        )
+        .unwrap();
+        assert!(ok, "{bericht:?}");
+        assert_eq!((bericht.gate_bestanden, bericht.gate_gesamt), (1, 1));
     }
 }

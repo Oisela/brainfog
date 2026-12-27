@@ -677,12 +677,8 @@ fn json_teil(antwort: &str) -> Option<&str> {
         .or_else(|| klammern(antwort))
 }
 
-/// Parses the judge's reply (tolerates prose or code fences around the JSON object) and checks
-/// that all 12 criteria are scored 0 or 1.
-pub fn lies_richter_urteil(antwort: &str) -> Result<RichterUrteil> {
-    let json = json_teil(antwort)
-        .ok_or_else(|| Error::Rejected("Richter-Antwort enthält kein JSON".into()))?;
-    let urteil: RichterUrteil = serde_json::from_str(json)?;
+/// Validates that `urteil` scores all 12 criteria with 0 or 1.
+pub fn pruefe_richter_urteil(urteil: &RichterUrteil) -> Result<()> {
     let fehlend: Vec<_> = Kriterium::ALLE
         .iter()
         .filter(|k| !urteil.kriterien.contains_key(k))
@@ -701,6 +697,16 @@ pub fn lies_richter_urteil(antwort: &str) -> Result<RichterUrteil> {
             p.wert
         )));
     }
+    Ok(())
+}
+
+/// Parses the judge's reply (tolerates prose or code fences around the JSON object) and checks
+/// that all 12 criteria are scored 0 or 1.
+pub fn lies_richter_urteil(antwort: &str) -> Result<RichterUrteil> {
+    let json = json_teil(antwort)
+        .ok_or_else(|| Error::Rejected("Richter-Antwort enthält kein JSON".into()))?;
+    let urteil: RichterUrteil = serde_json::from_str(json)?;
+    pruefe_richter_urteil(&urteil)?;
     Ok(urteil)
 }
 
@@ -1083,6 +1089,13 @@ pub fn bewerte_pruefstand(
     if let Some(r) = &raster {
         for f in &r.befunde {
             befunde.push(format!("raster: {f}"));
+        }
+        if !r.ok && r.befunde.is_empty() {
+            befunde.push(if r.kacheln == 0 {
+                "raster: keine Kacheln auf dem Brett".into()
+            } else {
+                format!("raster: 0 von {} Kacheln im Matrix-Raster", r.kacheln)
+            });
         }
     }
 
@@ -1835,5 +1848,56 @@ mod tests {
         }
         let res_ohne = bewerte_pruefstand(&sz, &p_ohne_fragen, None, None);
         assert_eq!(res_ohne.frage_qualitaet, 0.0);
+    }
+
+    #[test]
+    fn leeres_oder_loses_brett_erzeugt_raster_befund() {
+        let sz = oszillator();
+        let p = referenz(&sz);
+        let mut stand = BrettStand {
+            id: "b1".into(),
+            titel: "Leer".into(),
+            fach: None,
+            thema: None,
+            lektion: None,
+            cortex: None,
+            elemente: Vec::new(),
+            fremde: Vec::new(),
+            verbindungen: Vec::new(),
+            schritte: Vec::new(),
+            gemeldet: Vec::new(),
+            antworten: Vec::new(),
+            mit_art: false,
+            feld_analyse: None,
+        };
+        let res_leer = bewerte_pruefstand(&sz, &p, Some(&stand), None);
+        assert!(!res_leer.raster.as_ref().unwrap().ok);
+        assert!(
+            res_leer
+                .befunde
+                .iter()
+                .any(|b| b.contains("keine Kacheln auf dem Brett")),
+            "{:?}",
+            res_leer.befunde
+        );
+
+        let mut lose = Map::new();
+        lose.insert("art".into(), Value::String("kasten".into()));
+        lose.insert("id".into(), Value::String("k1".into()));
+        stand.elemente.push(Liegend {
+            element: lose,
+            wer: Wer::Tutor,
+            schritt: Some(1),
+        });
+        let res_los = bewerte_pruefstand(&sz, &p, Some(&stand), None);
+        assert!(!res_los.raster.as_ref().unwrap().ok);
+        assert!(
+            res_los
+                .befunde
+                .iter()
+                .any(|b| b.contains("0 von 1 Kacheln im Matrix-Raster")),
+            "{:?}",
+            res_los.befunde
+        );
     }
 }
