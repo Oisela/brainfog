@@ -285,6 +285,14 @@ pub struct ThreadEintrag {
 pub struct FeedbackThread {
     pub feedback_id: String,
     pub titel: String,
+    // Full body text of the learner's original feedback, when non-empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub text: Option<String>,
+    // Relative path to the attached screenshot under `eingang/feedback/` (e.g. `bilder/<id>.png`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub screenshot: Option<String>,
     pub status: FeedbackStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -1428,6 +1436,29 @@ fn haenge_eintrag_an_gesperrt(
     }
     eintraege.push(eintrag.clone());
     schreibe_thread_datei(vault, &basis.id, &eintraege)?;
+    if eintrag.art == ThreadEintragArt::NutzerAntwort {
+        match eintrag.aktion {
+            Some(NutzerAktion::ErledigtVerwerfen | NutzerAktion::AbnahmePasst)
+                if !basis.status.abgeschlossen() =>
+            {
+                let _ = feedback::feedback_beantworten(
+                    vault,
+                    &basis.id,
+                    FeedbackStatus::Erledigt,
+                    None,
+                );
+            }
+            Some(NutzerAktion::AbnahmeKaputt) if basis.status.abgeschlossen() => {
+                let _ = feedback::feedback_beantworten(
+                    vault,
+                    &basis.id,
+                    FeedbackStatus::InArbeit,
+                    None,
+                );
+            }
+            _ => {}
+        }
+    }
     Ok((eintrag, false))
 }
 
@@ -1792,6 +1823,40 @@ pub fn antwort_absenden(
     })
 }
 
+/// Reconciles the feedback frontmatter status with thread entries so threads already closed
+/// by the user (`ErledigtVerwerfen` / `AbnahmePasst`, including pending offline replies or
+/// legacy threads written before status sync) are recognized as `Erledigt`.
+fn abgeglichener_status(
+    basis_status: FeedbackStatus,
+    eintraege: &[ThreadEintrag],
+) -> FeedbackStatus {
+    let mut status = basis_status;
+    for eintrag in eintraege {
+        match eintrag.art {
+            ThreadEintragArt::NutzerAntwort => match eintrag.aktion {
+                Some(NutzerAktion::ErledigtVerwerfen | NutzerAktion::AbnahmePasst) => {
+                    if !status.abgeschlossen() {
+                        status = FeedbackStatus::Erledigt;
+                    }
+                }
+                Some(NutzerAktion::AbnahmeKaputt) => {
+                    status = FeedbackStatus::InArbeit;
+                }
+                _ => {}
+            },
+            ThreadEintragArt::Rueckfrage
+            | ThreadEintragArt::Vorschau
+            | ThreadEintragArt::Abnahme
+                if !basis_status.abgeschlossen() && status.abgeschlossen() =>
+            {
+                status = FeedbackStatus::InArbeit;
+            }
+            _ => {}
+        }
+    }
+    status
+}
+
 fn baue_thread_fuer_eintrag(
     vault: &Vault,
     basis: FeedbackEintrag,
@@ -1836,19 +1901,58 @@ fn baue_thread_fuer_eintrag(
         }
     }
 
-    let (offene_rueckfragen, offene_vorschauen) =
-        zaehle_offene_aufmerksamkeit(basis.status, &eintraege);
+    let status = abgeglichener_status(basis.status, &eintraege);
+    let (offene_rueckfragen, offene_vorschauen) = zaehle_offene_aufmerksamkeit(status, &eintraege);
 
     FeedbackThread {
         feedback_id: basis.id,
         titel: basis.titel,
-        status: basis.status,
+        text: basis.text,
+        screenshot: basis.screenshot,
+        status,
         erstellt: basis.erstellt,
         ansicht: basis.ansicht,
         eintraege,
         offene_rueckfragen,
         offene_vorschauen,
         benoetigt_aufmerksamkeit: offene_rueckfragen > 0 || offene_vorschauen > 0,
+    }
+}
+
+/// Safely resolves the attached screenshot file of a feedback thread inside
+/// `eingang/feedback/bilder/`. Returns `Ok(None)` if the feedback has no screenshot
+/// or the image file is absent on this device (e.g. excluded via `.gitignore`).
+pub fn screenshot_pfad_fuer_thread(vault: &Vault, feedback_id: &str) -> Result<Option<PathBuf>> {
+    let _guard = io_sperre();
+    let basis = pruefe_feedback_existiert(vault, feedback_id)?;
+    let Some(rel) = basis
+        .screenshot
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    let Some(dateiname) = rel.strip_prefix("bilder/") else {
+        return Ok(None);
+    };
+    if dateiname.is_empty()
+        || dateiname.contains('/')
+        || dateiname.contains('\\')
+        || dateiname == "."
+        || dateiname == ".."
+        || dateiname.contains('\0')
+    {
+        return Ok(None);
+    }
+    let ordner = vault.path("eingang/feedback/bilder");
+    pruefe_keine_symlinks_im_pfad(vault.root(), &ordner)?;
+    let pfad = ordner.join(dateiname);
+    match std::fs::symlink_metadata(&pfad) {
+        Ok(meta) if meta.file_type().is_file() => Ok(Some(pfad)),
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(crate::error::io(&pfad)(e)),
     }
 }
 
@@ -2624,5 +2728,116 @@ mod tests {
             .entfernte_muster
             .iter()
             .any(|m| m == "css-expression"));
+    }
+
+    #[test]
+    fn thread_enthaelt_vollen_text_und_loest_screenshot_pfad_sicher_auf() {
+        let (_dir, vault) = test_vault();
+        // Minimal valid 1x1 PNG
+        let png: Vec<u8> = vec![
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, b'I', b'D', b'A', b'T', 0x08,
+            0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d,
+            0xb0, 0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        let langer_text = "Ein sehr langer Feedback-Text der deutlich länger als sechzig Zeichen ist und im Detail-Feld vollständig sichtbar bleiben muss.\nZweite Zeile mit Details.";
+        let fb = Feedback {
+            text: langer_text.into(),
+            screenshot: Some(png),
+            kontext: Kontext {
+                ansicht: "lernen".into(),
+                app_version: "0.8.86".into(),
+                ..Kontext::default()
+            },
+            ..Feedback::default()
+        };
+        feedback::speichere(&vault, &fb).unwrap();
+        let id = feedback::feedback_liste(&vault).unwrap()[0].id.clone();
+
+        let thread = lade_thread(&vault, &id).unwrap();
+        assert_eq!(thread.text.as_deref(), Some(langer_text));
+        assert_eq!(
+            thread.screenshot.as_deref(),
+            Some(format!("bilder/{id}.png").as_str())
+        );
+
+        let pfad = screenshot_pfad_fuer_thread(&vault, &id).unwrap().unwrap();
+        assert!(pfad.is_file());
+        assert!(pfad.ends_with(format!("eingang/feedback/bilder/{id}.png")));
+
+        // Removing the local image (e.g. another synced device) returns Ok(None), never an error.
+        std::fs::remove_file(&pfad).unwrap();
+        assert_eq!(screenshot_pfad_fuer_thread(&vault, &id).unwrap(), None);
+
+        // Path traversal in frontmatter screenshot field is rejected safely as Ok(None).
+        let boese_id = "01JD0000000000000000000099";
+        std::fs::write(
+            vault
+                .path("eingang/feedback")
+                .join(format!("{boese_id}-boese.md")),
+            format!(
+                "---\nid: {boese_id}\ntyp: feedback\nschema: 1\ntitel: Boese\nscreenshot: bilder/../secret.png\n---\nText\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(screenshot_pfad_fuer_thread(&vault, boese_id).unwrap(), None);
+    }
+
+    #[test]
+    fn status_abgleich_schliesst_erledigte_threads_im_frontmatter_und_beim_lesen() {
+        let (_dir, vault) = test_vault();
+        let id = lege_feedback_an(&vault, "Alte Baustelle");
+        let ab =
+            fuege_abnahme_hinzu(&vault, &id, "Bitte nachtesten", Some("0.8.86".into())).unwrap();
+
+        // Answering "Passt" persists status: erledigt in the Markdown file and thread view.
+        antwort_absenden(
+            &vault,
+            NutzerAntwortEingabe {
+                feedback_id: id.clone(),
+                antwort_id: None,
+                antwort_auf: Some(ab.id),
+                aktion: NutzerAktion::AbnahmePasst,
+                ausgewaehlte_option: None,
+                freitext: None,
+                auto_kontext: None,
+            },
+            "0.8.86",
+            false,
+        )
+        .unwrap();
+
+        let thread = lade_thread(&vault, &id).unwrap();
+        assert_eq!(thread.status, FeedbackStatus::Erledigt);
+        let eintrag = feedback::feedback_liste(&vault)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.id == id)
+            .unwrap();
+        assert_eq!(eintrag.status, FeedbackStatus::Erledigt);
+
+        // Offline "Erledigt / Verwerfen" immediately reconciles as Erledigt on read even before flush.
+        let id2 = lege_feedback_an(&vault, "Verwerfen offline");
+        let rf = fuege_rueckfrage_hinzu(&vault, &id2, "Noch nötig?", vec!["Nein".into()]).unwrap();
+        antwort_absenden(
+            &vault,
+            NutzerAntwortEingabe {
+                feedback_id: id2.clone(),
+                antwort_id: None,
+                antwort_auf: Some(rf.id),
+                aktion: NutzerAktion::ErledigtVerwerfen,
+                ausgewaehlte_option: None,
+                freitext: None,
+                auto_kontext: None,
+            },
+            "0.8.86",
+            true,
+        )
+        .unwrap();
+
+        let thread2 = lade_thread(&vault, &id2).unwrap();
+        assert_eq!(thread2.status, FeedbackStatus::Erledigt);
+        assert!(!thread2.benoetigt_aufmerksamkeit);
     }
 }

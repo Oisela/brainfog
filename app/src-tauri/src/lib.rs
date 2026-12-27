@@ -1586,7 +1586,7 @@ async fn feedback_senden(
 
 /// A file dragged into the window as data URL. The native drop only hands the page a path, and
 /// its own file access stops at the sandbox. The UI then scales it like a pasted picture.
-fn bild_als_data_url(pfad: &Path) -> Result<String, String> {
+pub(crate) fn bild_als_data_url(pfad: &Path) -> Result<String, String> {
     use base64::Engine;
     let (art, bytes) = feedback::lies_bilddatei(pfad)?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -2701,6 +2701,7 @@ pub fn run() {
             meine_feedbacks::feedback_bilder_sync_setzen,
             feedback_thread::feedback_threads_laden,
             feedback_thread::feedback_thread_laden,
+            feedback_thread::feedback_thread_screenshot,
             feedback_thread::feedback_badge_stand,
             feedback_thread::feedback_thread_antworten,
             feedback_thread::feedback_queue_flushen,

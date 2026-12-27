@@ -51,6 +51,12 @@ export async function feedbackThreadLaden(feedbackId: string): Promise<FeedbackT
   return invoke<FeedbackThread>("feedback_thread_laden", { feedbackId });
 }
 
+/** Loads the attached screenshot of a feedback thread as a data URL (or null if absent). */
+export async function feedbackThreadScreenshot(feedbackId: string): Promise<string | null> {
+  if (!hatTauri()) return null;
+  return invoke<string | null>("feedback_thread_screenshot", { feedbackId });
+}
+
 /** Computes the anti-nag badge summary (only open `rueckfrage` + ready `vorschau`). */
 export async function feedbackBadgeStand(): Promise<FeedbackBadgeStand> {
   if (!hatTauri()) return LEERER_BADGE_STAND;
@@ -119,6 +125,7 @@ export async function feedbackAutoKontextBauen(
 export interface FeedbackThreadApi {
   threadsLaden: () => Promise<FeedbackThread[]>;
   threadLaden: (feedbackId: string) => Promise<FeedbackThread>;
+  screenshotLaden?: (feedbackId: string) => Promise<string | null>;
   badgeStand: () => Promise<FeedbackBadgeStand>;
   antworten: (
     eingabe: FeedbackNutzerAntwortEingabe,
@@ -132,6 +139,7 @@ export interface FeedbackThreadApi {
 export const standardThreadApi: FeedbackThreadApi = {
   threadsLaden: feedbackThreadsLaden,
   threadLaden: feedbackThreadLaden,
+  screenshotLaden: feedbackThreadScreenshot,
   badgeStand: feedbackBadgeStand,
   antworten: feedbackThreadAntworten,
   queueFlushen: feedbackQueueFlushen,

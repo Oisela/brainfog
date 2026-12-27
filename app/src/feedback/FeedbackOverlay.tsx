@@ -28,6 +28,7 @@ import { lageSchluessel, markiertesBild, nimmBildschirm, ohnePrefix, type Bildsc
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { MeldungsPlatz } from "../sprache/meldung";
 import { istEntwicklerModusAn, useEntwicklerModus } from "../einstellungen/entwickler";
+import { aktionFuer } from "../layout/tastatur";
 import { FeedbackThreadAnsicht } from "./FeedbackThreadAnsicht";
 import {
   badgeZeigtHinweis,
@@ -250,6 +251,7 @@ export function FeedbackOverlay({
     setTeilenErlaubt(erlaubt);
     if (!erlaubt) setIstExtern(false);
     if (!offen) {
+      setAnsicht("neu");
       if (leer()) {
         absturzDiagnose.current = null;
         onGesendetRef.current = null;
@@ -272,6 +274,22 @@ export function FeedbackOverlay({
   useEffect(() => {
     if (!entwicklerAn) setAnsicht("neu");
   }, [entwicklerAn]);
+
+  useEffect(() => {
+    // Ctrl/Cmd+Shift+M must always land in "Neu" with immediate focus in the text field,
+    // even if the dialog was left on "Threads" or is currently open on "Threads".
+    const beiKuerzel = (e: KeyboardEvent) => {
+      if (e.repeat || aktionFuer(e)?.art !== "feedback") return;
+      setAnsicht("neu");
+      if (zustand.current.offen) {
+        e.preventDefault();
+        e.stopPropagation();
+        window.setTimeout(() => feld.current?.focus(), 0);
+      }
+    };
+    window.addEventListener("keydown", beiKuerzel, { capture: true });
+    return () => window.removeEventListener("keydown", beiKuerzel, { capture: true });
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
@@ -351,6 +369,7 @@ export function FeedbackOverlay({
           setMitLog(false);
           setMitBild(true);
         }
+        setAnsicht("neu");
         if (a.neuerung) neuerung.current = a.neuerung;
         if (a.art) setArt(a.art);
         if (a.text !== undefined && zustand.current.text.trim() === "") setText(a.text);
@@ -379,8 +398,8 @@ export function FeedbackOverlay({
   }, [text, mitBild, anhaenge, markierungen, markieren]);
 
   useEffect(() => {
-    if (offen && !markieren) feld.current?.focus();
-  }, [markieren]);
+    if (offen && !markieren && ansicht === "neu") feld.current?.focus();
+  }, [offen, markieren, ansicht]);
 
   if (!offen) return null;
 

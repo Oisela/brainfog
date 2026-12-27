@@ -38,6 +38,24 @@ pub async fn feedback_thread_laden(
 }
 
 #[tauri::command]
+pub async fn feedback_thread_screenshot(
+    state: State<'_, AppState>,
+    feedback_id: String,
+) -> Result<Option<String>, String> {
+    let vault = aktueller_vault(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(pfad) = feedback_thread::screenshot_pfad_fuer_thread(&vault, &feedback_id)
+            .map_err(|e| format!("Feedback-Screenshot konnte nicht geladen werden: {e}"))?
+        else {
+            return Ok(None);
+        };
+        crate::bild_als_data_url(&pfad).map(Some)
+    })
+    .await
+    .map_err(|e| format!("Hintergrundaufgabe abgebrochen: {e}"))?
+}
+
+#[tauri::command]
 pub async fn feedback_badge_stand(
     state: State<'_, AppState>,
 ) -> Result<FeedbackBadgeStand, String> {

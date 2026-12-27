@@ -800,10 +800,45 @@ pub struct FeedbackEintrag {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub text: Option<String>,
+    // Relative path to the attached screenshot under `eingang/feedback/` (e.g. `bilder/<id>.png`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub screenshot: Option<String>,
     /// True when marked for public sharing (`extern: true`). Absent or false means private/local.
     #[serde(rename = "extern", skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(rename = "extern", as = "Option<bool>", optional))]
     pub ist_extern: bool,
+}
+
+/// Reads the feedback status from frontmatter, handling case differences, common closed/done
+/// synonyms, and explicit `erledigt: true` / `geschlossen: true` flags so already-finished
+/// entries in `eingang/feedback/` do not stay stuck as `neu`.
+fn status_aus_frontmatter(doc: &Document) -> FeedbackStatus {
+    if let Some(raw) = doc.get_str("status") {
+        let norm = raw.trim().to_ascii_lowercase();
+        if let Some(s) = FeedbackStatus::aus_text(&norm) {
+            return s;
+        }
+        match norm.as_str() {
+            "in_arbeit" | "in arbeit" | "in-progress" | "in_progress" => {
+                return FeedbackStatus::InArbeit;
+            }
+            "geschlossen" | "closed" | "done" | "fertig" | "umgesetzt" | "behoben" | "gebaut"
+            | "abgehakt" | "archiv" | "archiviert" => {
+                return FeedbackStatus::Erledigt;
+            }
+            "abgelehnt" | "wontfix" | "duplikat" | "duplicate" => {
+                return FeedbackStatus::Verworfen;
+            }
+            _ => {}
+        }
+    }
+    if doc.meta.get("erledigt").and_then(Value::as_bool) == Some(true)
+        || doc.meta.get("geschlossen").and_then(Value::as_bool) == Some(true)
+    {
+        return FeedbackStatus::Erledigt;
+    }
+    FeedbackStatus::Neu
 }
 
 /// All feedback files in `eingang/feedback/`, newest first (by `erstellt`, then id). A missing
@@ -850,10 +885,7 @@ fn eintrag_aus(pfad: &Path) -> Option<FeedbackEintrag> {
         "inhalt" => Some(Art::Inhalt),
         _ => None,
     });
-    let status = doc
-        .get_str("status")
-        .and_then(FeedbackStatus::aus_text)
-        .unwrap_or_default();
+    let status = status_aus_frontmatter(&doc);
     let body = doc.body.trim();
     Some(FeedbackEintrag {
         id,
@@ -868,6 +900,7 @@ fn eintrag_aus(pfad: &Path) -> Option<FeedbackEintrag> {
             .filter(|a| !a.is_empty()),
         antwort_am: text("antwort_am"),
         text: (!body.is_empty()).then(|| body.to_string()),
+        screenshot: text("screenshot"),
         feature: text("feature"),
         unterpunkt: text("unterpunkt"),
         neuerung: text("neuerung"),
@@ -2573,5 +2606,45 @@ mod tests {
             .unwrap();
         assert!(!alt.ist_extern);
         assert!(ext.ist_extern);
+    }
+
+    #[test]
+    fn feedback_liste_recognizes_closed_status_variants_and_screenshot_path() {
+        let (_d, v) = vault();
+        schreibe_md(
+            &v,
+            "01JD0000000000000000000020-closed.md",
+            "---\nid: 01JD0000000000000000000020\ntyp: feedback\nschema: 1\ntitel: Geschlossen\nstatus: Geschlossen\nscreenshot: bilder/01JD0000000000000000000020.png\n---\nVoller Text\n",
+        );
+        schreibe_md(
+            &v,
+            "01JD0000000000000000000021-flag.md",
+            "---\nid: 01JD0000000000000000000021\ntyp: feedback\nschema: 1\ntitel: Abgehakt\nerledigt: true\n---\nAlt\n",
+        );
+        schreibe_md(
+            &v,
+            "01JD0000000000000000000022-duplikat.md",
+            "---\nid: 01JD0000000000000000000022\ntyp: feedback\nschema: 1\ntitel: Doppelt\nstatus: duplikat\n---\nDoppelt\n",
+        );
+        let liste = feedback_liste(&v).unwrap();
+        let closed = liste
+            .iter()
+            .find(|e| e.id == "01JD0000000000000000000020")
+            .unwrap();
+        let flag = liste
+            .iter()
+            .find(|e| e.id == "01JD0000000000000000000021")
+            .unwrap();
+        let dup = liste
+            .iter()
+            .find(|e| e.id == "01JD0000000000000000000022")
+            .unwrap();
+        assert_eq!(closed.status, FeedbackStatus::Erledigt);
+        assert_eq!(
+            closed.screenshot.as_deref(),
+            Some("bilder/01JD0000000000000000000020.png")
+        );
+        assert_eq!(flag.status, FeedbackStatus::Erledigt);
+        assert_eq!(dup.status, FeedbackStatus::Verworfen);
     }
 }

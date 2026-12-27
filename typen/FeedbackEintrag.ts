@@ -30,7 +30,7 @@ neuerung?: string,
 /**
  * The whole body text, when non-empty.
  */
-text?: string, 
+text?: string, screenshot?: string, 
 /**
  * True when marked for public sharing (`extern: true`). Absent or false means private/local.
  */
