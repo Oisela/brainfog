@@ -254,10 +254,13 @@ export function neuerLive(
   let abonniereZugFn = abonniereZug;
   /** The board was halted by us, so ours to let go when it was only noise. */
   let angehalten = false;
+  /** True when `sendeTurn` handed our own pause to the tutor; `verwerfeTurn` takes it back if the turn never ran. */
+  let uebergebenAngehalten = false;
   /** Queued substantive utterance while the previous turn is still finishing (#1997). */
   let wartendeFrage: string | null = null;
   let warLaeuft = false;
   let stimmeFehler: string | null = null;
+  let verworfenFehler: string | null = null;
   let zugAbo: (() => void) | null = null;
   let chatAbo: (() => void) | null = null;
   const hoerer = new Set<() => void>();
@@ -273,7 +276,8 @@ export function neuerLive(
       ...api,
       sprich: (satz) => {
         const meinLauf = lauf;
-        const p = QUITTUNGEN.includes(satz)
+        const istQuittung = QUITTUNGEN.includes(satz);
+        const p = istQuittung
           ? api.sprich(satz, seit(satz), true)
           : api.sprich(satz, seit(satz));
         return p.then(
@@ -281,7 +285,11 @@ export function neuerLive(
             if (meinLauf !== lauf) return;
             const alt = stimmeFehler;
             stimmeFehler = null;
-            if (alt !== null && z.fehler === alt) setze({ fehler: null });
+            const verw = istQuittung ? null : verworfenFehler;
+            if (verw !== null) verworfenFehler = null;
+            if ((alt !== null && z.fehler === alt) || (verw !== null && z.fehler === verw)) {
+              setze({ fehler: null });
+            }
           },
           (e) => {
             const text = String(e);
@@ -355,6 +363,7 @@ export function neuerLive(
 
   function sendeTurn(text: string) {
     if (senden(text)) {
+      uebergebenAngehalten = angehalten;
       angehalten = false;
       warLaeuft = laeuftFn();
       satzende = performance.now();
@@ -363,6 +372,7 @@ export function neuerLive(
         warte = setTimeout(quittiere, QUITTUNG_NACH_MS);
       }
     } else {
+      uebergebenAngehalten = false;
       warLaeuft = false;
       loslassen();
       setze({ fehler: NIEMAND });
@@ -391,6 +401,8 @@ export function neuerLive(
     wartendeFrage = null;
     warLaeuft = false;
     stimmeFehler = null;
+    verworfenFehler = null;
+    uebergebenAngehalten = false;
     satzende = null;
     zugAbo?.();
     zugAbo = null;
@@ -519,8 +531,15 @@ export function neuerLive(
       warLaeuft = false;
       keineQuittung();
       satzende = null;
+      if (uebergebenAngehalten) {
+        chat.setze({ angehalten: false });
+        uebergebenAngehalten = false;
+      }
       loslassen();
-      if (z.an && fehler) setze({ fehler });
+      if (z.an && fehler) {
+        verworfenFehler = fehler;
+        setze({ fehler });
+      }
     },
     /** Binds turn-busy tracking to the active conversation (free tutor or lesson) and speech chain. */
     binde(neuLaeuft: () => boolean, neuAbonniere: (f: () => void) => () => void): void {

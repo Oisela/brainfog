@@ -668,9 +668,25 @@ describe("the acknowledgement while the tutor thinks (LF1)", () => {
     live.verwerfeTurn("Der Tutor ist gerade nicht bereit.");
     expect(live.zustand().an).toBe(true);
     expect(live.zustand().fehler).toBe("Der Tutor ist gerade nicht bereit.");
-    // sendeTurn handed off angehalten=false so freiSteuerung owns it; verwerfeTurn still cancels the timer.
+    expect(chat.zustand().angehalten).toBe(false);
     vi.advanceTimersByTime(QUITTUNG_NACH_MS + 1000);
     expect(api.gesprochen).toEqual([]);
+
+    // Once the tutor answers again with a real spoken sentence, the stale reason clears.
+    const antwort = spricht("Hier ist die Antwort.");
+    await Promise.resolve();
+    api.fertig();
+    await vi.runAllTimersAsync();
+    await antwort;
+    expect(live.zustand().fehler).toBeNull();
+
+    // A pause set by the user (not by live mode) is preserved across verwerfeTurn.
+    chat.setze({ angehalten: true });
+    api.hoert({ art: "beginnt" });
+    api.hoert({ art: "gehoert", text: "Noch eine Frage?" });
+    live.verwerfeTurn("Kein Guthaben mehr.");
+    expect(chat.zustand().angehalten).toBe(true);
+    expect(live.zustand().fehler).toBe("Kein Guthaben mehr.");
     await live.aus();
   });
 });

@@ -976,7 +976,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       const nichtBereit = !ref.current.bereit;
       const liestBlatt = freiSteuerung.zustand().blatt?.art === "liest";
       void sendeFrei(frageAusAuswahl(a.aktion, a.text), undefined, bild).then((ok) => {
-        if (!ok && liveModus.zustand().an && (nichtBereit || liestBlatt) && !freiSteuerung.laeuft()) {
+        if (!ok && liveModus.zustand().an && (nichtBereit || liestBlatt) && freiSteuerung.zustand().frage === null) {
           const grund = liestBlatt
             ? uebersetze(ref.current.sprache, "Gerade wird ein Blatt gelesen – kurz warten.", "A sheet is being read — please wait.")
             : (freiSteuerung.zustand().stand?.grund ?? uebersetze(ref.current.sprache, "Der Tutor ist gerade nicht bereit.", "The tutor is not ready right now."));
