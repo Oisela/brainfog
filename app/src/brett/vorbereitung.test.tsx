@@ -385,4 +385,82 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
       await warte();
     }
   });
+
+  it("AT0886-LEKTION-LIVE (#3093): abgeschlossene Gliederung bleibt in Live-Aktivität, macht gerade und Gesamt nicht bei Gliederung planen / 42 % stehen", async () => {
+    let kanal!: { onmessage?: (m: unknown) => void };
+    let fertig!: (v: unknown) => void;
+    let standZeilen = [
+      { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+      { schritt: "planen", text: "Gliederung planen", stand: "laeuft" },
+      { schritt: "schreiben", text: "Schritte schreiben", stand: "offen" },
+    ];
+    befehle.tutor_lektion_vorbereiten = (a) => {
+      kanal = a.kanal as typeof kanal;
+      return new Promise((ok) => (fertig = ok));
+    };
+    befehle.tutor_vorbereitung_stand = (a) => ({
+      ...bereit,
+      id: a.id,
+      was: "lektion",
+      art: "laeuft",
+      ergebnis: null,
+      zeilen: standZeilen,
+    });
+
+    lektionFenster.oeffne({ dateien: ["D1"], was: "Gauß", seite: "start" });
+    await act(async () => root.render(<StartFenster />));
+    await warte();
+    await act(async () => knopf("Los").click());
+    await warte(1600);
+
+    // Core sends gelesen, streamed plan steps, and "Gliederung planen"; no further "aktion" follows from the model.
+    await act(async () => {
+      kanal.onmessage?.({ text: "", gelesen: "Skript.pdf" });
+      kanal.onmessage?.({ text: "1. Feldlinien\n2. Fluss\n" });
+      kanal.onmessage?.({ text: "", aktion: "Gliederung planen" });
+    });
+    await warte(100);
+    expect(document.querySelector(".lektion-live-protokoll")?.textContent).toContain("Gliederung planen …");
+    expect(document.body.textContent).toContain("Die Zahl wächst, bis die Gliederung fertig ist.");
+
+    // Backend log advances to planning done and writing running with 4 steps finished.
+    standZeilen = [
+      { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+      { schritt: "planen", text: "Gliederung geplant", stand: "fertig" },
+      { schritt: "schreiben", text: "Schritte schreiben: 4 fertig", stand: "laeuft" },
+    ];
+    await warte(1600);
+
+    expect(document.body.textContent).not.toContain("Die Zahl wächst, bis die Gliederung fertig ist.");
+
+    const liveEintraege = [...document.querySelectorAll(".lektion-live-zeile")].map((z) => [
+      z.textContent?.trim(),
+      z.hasAttribute("data-fertig"),
+    ]);
+    expect(liveEintraege).toEqual([
+      ["Gliederung geplant", true],
+      ["Schritte schreiben: 4 fertig …", false],
+    ]);
+
+    const statusText = [...document.querySelectorAll(".lektion-live")]
+      .map((el) => el.textContent ?? "")
+      .join(" ");
+    expect(statusText).toContain("macht gerade: Schritte schreiben: 4 fertig");
+    expect(statusText).not.toContain("macht gerade: Gliederung planen");
+
+    // Verify Kachel 1/2 bauen advances schreibt/progress cleanly when emitted during preparation.
+    await act(async () => {
+      kanal.onmessage?.({ text: "", aktion: "Kachel 1 bauen" });
+      kanal.onmessage?.({ text: "", aktion: "Kachel 2 bauen" });
+    });
+    await warte(100);
+    const prozentText = document.querySelector(".lektion-prozent")?.textContent ?? "0 %";
+    const prozent = Number.parseInt(prozentText, 10);
+    expect(prozent).toBeGreaterThan(42);
+
+    await act(async () => fertig(ERGEBNIS));
+    await warte(100);
+    act(() => lektionFenster.schliesse());
+    await warte();
+  });
 });

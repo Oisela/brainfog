@@ -14,7 +14,7 @@ import {
   type LektionWo,
   vorbereitungApi,
 } from "./lektion";
-import { abschnittFertig, abschnittHinweis, abschnitteBereit, erledigt, fortschritt, verlaufZeilen, zerlegeAktion } from "./fortschritt";
+import { abschnittFertig, abschnittHinweis, abschnitteBereit, aktuelleLiveAktionen, erledigt, fortschritt, verlaufZeilen, zerlegeAktion } from "./fortschritt";
 import { Text } from "./karten";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
@@ -494,7 +494,11 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
                   aktionen: l.aktionen.at(-1) === a ? l.aktionen : [...l.aktionen, a],
                   schreibt: Math.max(
                     l.schreibt,
-                    Number(/^Schritt (\d+) schreiben$/.exec(a)?.[1] ?? 0),
+                    Number(
+                      /^Schritt (\d+) schreiben$/.exec(a)?.[1] ??
+                        /^Kachel (\d+) bauen$/.exec(a)?.[1] ??
+                        0,
+                    ),
                   ),
                 }
               : l,
@@ -808,6 +812,11 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   const zeilen = kernZeilen.length
     ? kernZeilen.filter((z) => z.stand !== "offen").map((z) => ({ text: z.stand === "laeuft" ? `${z.text} …` : z.text, fertig: z.stand === "fertig" }))
     : geraten;
+  const live = aktuelleLiveAktionen(
+    aktionen,
+    kernZeilen,
+    abschnitte ? { bereit: fertigeAbschnitte, geplant: abschnitte.geplant } : null,
+  );
   // NO2b: a stalled preparation shows on the header's error mark instead of popping the window open.
   useEffect(() => {
     setWarnung(haengt ? `${modellKurz(aktivesModell)} antwortet seit ${stilleSek} s nicht.` : null);
@@ -1182,7 +1191,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                       />
                     </div>
                   )}
-                  {lauf.art === "liest" && zahlGeplant > 0 && lauf.schreibt === 0 && (
+                  {lauf.art === "liest" && zahlGeplant > 0 && lauf.schreibt === 0 && !live.planAbgeschlossen && (
                     <p className="gedaempft">Die Zahl wächst, bis die Gliederung fertig ist.</p>
                   )}
                   {lauf.art === "liest" && <p className="gedaempft lektion-live">{f.zeit}</p>}
@@ -1246,7 +1255,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
                   </ol>
                   {kernZeilen.length > 0 && (
-                    <LiveAktionsListe aktionen={aktionen} laeuft={lauf.art === "liest"} />
+                    <LiveAktionsListe aktionen={live.aktionen} laeuft={lauf.art === "liest"} />
                   )}
                   {v?.antwort?.warnungen?.map((w) => (
                     <p key={w} className="gedaempft" role="status">
@@ -1260,7 +1269,10 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                       </p>
                       <p className="gedaempft lektion-live">
                         {machtGerade({
-                          was: lauf.aktion ?? [...zeilen].reverse().find((z) => !z.fertig)?.text.replace(/ …$/, "") ?? "bereitet vor",
+                          was:
+                            live.laufend ??
+                            [...zeilen].reverse().find((z) => !z.fertig)?.text.replace(/ …$/, "") ??
+                            "bereitet vor",
                           zeichen: lauf.text.length,
                           stilleS: stilleSek,
                           modell: modellKurz(aktivesModell),

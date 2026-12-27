@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { abschnittHinweis, abschnitteBereit, erledigt, fortschritt, uhr, verlaufZeilen, zerlegeAktion, type LaufStand } from "./fortschritt";
+import { abschnittHinweis, abschnitteBereit, aktuelleLiveAktionen, erledigt, fortschritt, uhr, verlaufZeilen, zerlegeAktion, type LaufStand } from "./fortschritt";
 
 const START: LaufStand = {
   quellen: 2,
@@ -199,6 +199,86 @@ describe("FB3087: Einheitliche Live-Schritte inkl. Assembler-Info", () => {
     expect(erledigt("Theorie vorbereiten")).toBe("Theorie vorbereitet");
     expect(erledigt("Blatt lesen")).toBe("Blatt gelesen");
     expect(erledigt("Vertieft planen")).toBe("Vertieft geplant");
+  });
+});
+
+describe("AT0886-LEKTION-LIVE (#3093): Fortschritt und Live-Aktivität bleiben nicht bei Gliederung planen / 42 % hängen", () => {
+  it("lässt Gesamt über 42 % wachsen, sobald Abschnitte fertig sind, auch wenn schreibt noch 0 ist", () => {
+    const nurGelesenUndPlan = fortschritt({
+      ...START,
+      gelesen: 2,
+      geplant: 2,
+      schreibt: 0,
+      abschnitte: { bereit: 1, geplant: 2 },
+    });
+    expect(nurGelesenUndPlan.gesamt).toBeGreaterThan(0.42);
+    expect(nurGelesenUndPlan.gesamt).toBeCloseTo(0.65);
+    expect(nurGelesenUndPlan.schritt.text).toBe("Schritte schreiben: 1 von 2");
+
+    const alleAbschnitteBereit = fortschritt({
+      ...START,
+      gelesen: 2,
+      geplant: 2,
+      schreibt: 0,
+      abschnitte: { bereit: 2, geplant: 2 },
+    });
+    expect(alleAbschnitteBereit.gesamt).toBeCloseTo(0.99);
+    expect(alleAbschnitteBereit.fertig).toBe(false);
+    expect(alleAbschnitteBereit.schritt.text).toBe("Abschnitte prüfen: 2 von 2");
+  });
+
+  it("löst ein veraltetes Gliederung planen durch den echten Kern-Schritt ab", () => {
+    const live = aktuelleLiveAktionen(
+      ["Assembler · Kern & Vorlagen: 12 Bausteine, 21 Vorlagen", "Gliederung planen"],
+      [
+        { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+        { schritt: "planen", text: "Gliederung geplant", stand: "fertig" },
+        { schritt: "schreiben", text: "Schritte schreiben: 4 fertig", stand: "laeuft" },
+      ],
+      { bereit: 2, geplant: 2 },
+    );
+    expect(live.planAbgeschlossen).toBe(true);
+    expect(live.laufend).toBe("Schritte schreiben: 4 fertig");
+    expect(live.aktionen).toEqual([
+      "Assembler · Kern & Vorlagen: 12 Bausteine, 21 Vorlagen",
+      "Gliederung planen",
+      "Schritte schreiben: 4 fertig",
+    ]);
+
+    const ohneKernSchreibZeile = aktuelleLiveAktionen(
+      ["Gliederung planen"],
+      [
+        { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+        { schritt: "planen", text: "Gliederung geplant", stand: "fertig" },
+        { schritt: "schreiben", text: "Schritte geschrieben", stand: "fertig" },
+      ],
+      { bereit: 2, geplant: 2 },
+    );
+    expect(ohneKernSchreibZeile.laufend).toBe("Schritte schreiben");
+    expect(erledigt(ohneKernSchreibZeile.laufend!)).toBe("Schritte geschrieben");
+
+    const waehrendPlanung = aktuelleLiveAktionen(
+      ["Gliederung planen"],
+      [
+        { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+        { schritt: "planen", text: "Gliederung planen", stand: "laeuft" },
+      ],
+      null,
+    );
+    expect(waehrendPlanung.planAbgeschlossen).toBe(false);
+    expect(waehrendPlanung.aktionen).toEqual(["Gliederung planen"]);
+    expect(waehrendPlanung.laufend).toBe("Gliederung planen");
+
+    const nachNeuermLabel = aktuelleLiveAktionen(
+      ["Gliederung planen", "Kachel 1 bauen"],
+      [
+        { schritt: "planen", text: "Gliederung geplant", stand: "fertig" },
+        { schritt: "schreiben", text: "Schritte schreiben: 1 fertig", stand: "laeuft" },
+      ],
+      { bereit: 1, geplant: 2 },
+    );
+    expect(nachNeuermLabel.aktionen).toEqual(["Gliederung planen", "Kachel 1 bauen"]);
+    expect(nachNeuermLabel.laufend).toBe("Kachel 1 bauen");
   });
 });
 

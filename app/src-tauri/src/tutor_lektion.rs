@@ -397,6 +397,80 @@ pub(crate) fn assembler_live_aktionen(
     ]
 }
 
+/// Tracks live section-build progress written to the protocol log (e.g. by subscription CLIs via
+/// MCP) so `Live-Aktivität`, `schreibt`, and `lauf.schreiben` advance during
+/// `lektion_vorbereitungsrunde` (#3093).
+#[derive(Default)]
+struct AbschnittLiveMelder {
+    schreiben_gestartet: bool,
+    kacheln: std::collections::BTreeSet<String>,
+    abschnitte: std::collections::BTreeSet<usize>,
+}
+
+impl AbschnittLiveMelder {
+    fn neue_aktionen(&mut self, vault: &Vault, plan_id: &str) -> (bool, Vec<String>) {
+        let Ok(log) = lern_core::bretter::protokoll::lesen(vault, None) else {
+            return (false, Vec::new());
+        };
+        let mut gestartet = false;
+        let mut aktionen = Vec::new();
+        for e in log {
+            if e.get("plan").and_then(serde_json::Value::as_str) != Some(plan_id) {
+                continue;
+            }
+            match e.get("art").and_then(serde_json::Value::as_str) {
+                Some("wb_probe_bitte") => {
+                    if let Some(tafel) = e.get("tafel").and_then(serde_json::Value::as_str) {
+                        if self.kacheln.insert(tafel.to_string()) {
+                            if !self.schreiben_gestartet {
+                                self.schreiben_gestartet = true;
+                                gestartet = true;
+                            }
+                            aktionen.push(format!("Kachel {} bauen", self.kacheln.len()));
+                        }
+                    }
+                }
+                Some("wb_abschnitt") => {
+                    if let Some(punkt) = e.get("punkt").and_then(serde_json::Value::as_u64) {
+                        let punkt = punkt as usize;
+                        if self.abschnitte.insert(punkt) {
+                            if !self.schreiben_gestartet {
+                                self.schreiben_gestartet = true;
+                                gestartet = true;
+                            }
+                            aktionen.push(format!("Schritt {} schreiben", punkt + 1));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        (gestartet, aktionen)
+    }
+}
+
+fn melde_neue_abschnitte(
+    vault: &Vault,
+    plan_id: &str,
+    melder: &Mutex<AbschnittLiveMelder>,
+    lauf: &Lauf,
+    kanal: &Channel<TutorStueck>,
+) {
+    let (gestartet, aktionen) = melder
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .neue_aktionen(vault, plan_id);
+    if gestartet {
+        lauf.schreiben(vault);
+    }
+    for aktion in aktionen {
+        let _ = kanal.send(TutorStueck {
+            aktion: Some(aktion),
+            ..TutorStueck::default()
+        });
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn lektion_vorbereiten(
     app: tauri::AppHandle,
@@ -450,10 +524,25 @@ async fn lektion_vorbereiten(
     kontext.brett = None;
     // H5: the app probes each tile the tutor builds (`wb_probe_bitte`) and fills the bar. With no
     // board open nothing else tells it the log grew, so it is watched while the round runs.
+    let melder = Arc::new(Mutex::new(AbschnittLiveMelder::default()));
     let ordner = vault.path(lern_core::bretter::protokoll::ORDNER);
     let handle = app.clone();
+    let plan_wache = v.plan.clone();
+    let vault_wache = vault.clone();
+    let lauf_wache = lauf.clone();
+    let kanal_wache = kanal.clone();
+    let melder_wache = Arc::clone(&melder);
     let _wache = std::fs::create_dir_all(&ordner).ok().and_then(|()| {
         lern_core::sync::AenderungsWache::start(&ordner, move || {
+            if let Some(plan_id) = plan_wache.as_deref() {
+                melde_neue_abschnitte(
+                    &vault_wache,
+                    plan_id,
+                    &melder_wache,
+                    &lauf_wache,
+                    &kanal_wache,
+                );
+            }
             let _ = handle.emit(crate::brett::VERLAUF_EREIGNIS, ());
         })
         .ok()
@@ -482,21 +571,34 @@ async fn lektion_vorbereiten(
         ))
         .await?;
         if let Some(plan_id) = v.plan.as_deref() {
+            melde_neue_abschnitte(&vault, plan_id, &melder, lauf, &kanal);
             Box::pin(lektion_abschnitte_nachbauen(
                 &vault,
                 plan_id,
                 &plan,
                 &mut antwort,
                 || {
-                    lauf.schreiben(&vault);
-                    let _ = kanal.send(TutorStueck {
-                        aktion: Some("Schritte schreiben".into()),
-                        ..TutorStueck::default()
-                    });
+                    let senden = {
+                        let mut m = melder.lock().unwrap_or_else(|e| e.into_inner());
+                        if m.schreiben_gestartet {
+                            false
+                        } else {
+                            m.schreiben_gestartet = true;
+                            true
+                        }
+                    };
+                    if senden {
+                        lauf.schreiben(&vault);
+                        let _ = kanal.send(TutorStueck {
+                            aktion: Some("Schritte schreiben".into()),
+                            ..TutorStueck::default()
+                        });
+                    }
                 },
                 &frage,
             ))
             .await?;
+            melde_neue_abschnitte(&vault, plan_id, &melder, lauf, &kanal);
         }
         Ok((antwort, plan, hinweis))
     };
@@ -2683,6 +2785,108 @@ mod tests {
         assert_eq!(
             assembler_live_aktionen(&vault, Some("T3"), &[], 0)[1],
             "Assembler · Stil & Regeln: 1 global"
+        );
+    }
+
+    #[test]
+    fn abschnitt_live_melder_emits_only_new_events_for_matching_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-27T12:00:00+01:00").unwrap();
+        let plan_id = lern_core::Id::new().to_string();
+        let anderer_plan = lern_core::Id::new().to_string();
+        let mut melder = AbschnittLiveMelder::default();
+
+        // Initially empty.
+        assert_eq!(melder.neue_aktionen(&vault, &plan_id), (false, vec![]));
+
+        let lege_tafel = |titel: &str| {
+            let neu = lern_core::tafeln::neu(
+                &vault,
+                titel,
+                lern_core::tafeln::Quelle::Geruest(
+                    r#"<div data-schritt="1" data-teil="k">K</div>"#,
+                ),
+                None,
+                &[],
+                jetzt,
+            )
+            .unwrap();
+            lern_core::tafeln::schreiben(&vault, &neu).unwrap().id
+        };
+
+        // Event for another plan must be ignored.
+        let t_anders = lege_tafel("Andere Kachel");
+        lern_core::bretter::protokoll::schreibe(
+            &vault,
+            serde_json::json!({
+                "art": "wb_probe_bitte",
+                "plan": anderer_plan,
+                "tafel": t_anders,
+                "breite": 800,
+                "hoehe": 450
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            jetzt,
+        )
+        .unwrap();
+        assert_eq!(melder.neue_aktionen(&vault, &plan_id), (false, vec![]));
+
+        // First tile request marks writing started and emits „Kachel 1 bauen“.
+        let t1 = lege_tafel("Kachel 1");
+        lern_core::bretter::protokoll::schreibe(
+            &vault,
+            serde_json::json!({
+                "art": "wb_probe_bitte",
+                "plan": plan_id,
+                "tafel": t1,
+                "breite": 800,
+                "hoehe": 450
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            jetzt,
+        )
+        .unwrap();
+        assert_eq!(
+            melder.neue_aktionen(&vault, &plan_id),
+            (true, vec!["Kachel 1 bauen".to_string()])
+        );
+        // Polling again without new events produces nothing.
+        assert_eq!(melder.neue_aktionen(&vault, &plan_id), (false, vec![]));
+
+        // Built section emits „Schritt 1 schreiben“ and never flips `gestartet` again.
+        lege_lektion_abschnitt(&vault, &plan_id, 0);
+        assert_eq!(
+            melder.neue_aktionen(&vault, &plan_id),
+            (false, vec!["Schritt 1 schreiben".to_string()])
+        );
+        assert_eq!(melder.neue_aktionen(&vault, &plan_id), (false, vec![]));
+
+        // Second tile and section advance cleanly to Kachel 2 / Schritt 2.
+        let t2 = lege_tafel("Kachel 2");
+        lern_core::bretter::protokoll::schreibe(
+            &vault,
+            serde_json::json!({
+                "art": "wb_probe_bitte",
+                "plan": plan_id,
+                "tafel": t2,
+                "breite": 800,
+                "hoehe": 450
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            jetzt,
+        )
+        .unwrap();
+        assert_eq!(
+            melder.neue_aktionen(&vault, &plan_id),
+            (false, vec!["Kachel 2 bauen".to_string()])
         );
     }
 }
