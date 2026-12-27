@@ -311,6 +311,94 @@ fn a_script_whose_first_sentence_leaves_the_tile_at_step_zero_is_refused() {
 }
 
 #[test]
+fn a_script_rejects_telling_the_learner_to_move_a_slider_while_moving_it_itself() {
+    for aufforderung in [
+        "Stell mal auf 2 oder 3 — was passiert?",
+        "Stell auf 2.",
+        "Stell auf zwei.",
+        "Stell mal auf zwei oder drei.",
+        "Stell Q auf etwa 2.",
+        "Stell mal 2 oder 3 ein.",
+        "Setz Q auf 2.",
+        "Du kannst jetzt auf 2 stellen.",
+        "Stell den Regler auf 2.",
+        "Stelle den Wert auf -1.",
+        "Probier mal 2 oder 3 aus.",
+        "Zieh am Regler und schau genau hin.",
+        "Schieb den Regler auf 1.",
+        "Dreh auf 2.",
+        "Verstell den Regler.",
+        "Jetzt du: stell auf 2.",
+        "Ich stelle λ auf 2 — probier danach 3.",
+    ] {
+        assert!(satz_fordert_regler_auf(aufforderung), "{aufforderung}");
+        let mit_regler = drehbuch(json!([
+            {"satz": aufforderung, "befehle": [{"schritt": 1}, {"regler": {"name": "lambda", "wert": 2}}]}
+        ]));
+        let f = pruefe_drehbuch(&mit_regler, Some(&probe()));
+        assert!(
+            f.iter()
+                .any(|m| m.contains("Ich-Form") && m.contains("`regler`")),
+            "{aufforderung}: {f:?}"
+        );
+        // Without a slider command in the same step, asking the learner is allowed.
+        let ohne_regler = drehbuch(json!([
+            {"satz": aufforderung, "befehle": [{"schritt": 1}]}
+        ]));
+        assert_eq!(
+            pruefe_drehbuch(&ohne_regler, Some(&probe())),
+            Vec::<String>::new(),
+            "{aufforderung}"
+        );
+    }
+
+    // Demonstrating in first person, idioms and unrelated imperatives must pass.
+    for erlaubt in [
+        "Ich stelle den Regler jetzt auf 2 — siehst du, was passiert?",
+        "Ich stell es jetzt auf 2.",
+        "Jetzt stelle ich den Regler auf 2.",
+        "Stell dir vor, das Feld wird stärker.",
+        "Stell die Formel auf.",
+        "Zieh die Wurzel, dann bleibt 2.",
+        "Zieh 3 von beiden Seiten ab.",
+        "Dreh das Vorzeichen um.",
+        "Setz die 2 ein.",
+        "Du kannst die Wurzel ziehen.",
+        "Ich kann den Regler auf 2 stellen.",
+        "Wir probieren jetzt 2 aus.",
+        "Mehr Ladung.",
+    ] {
+        assert!(!satz_fordert_regler_auf(erlaubt), "{erlaubt}");
+        let mit_regler = drehbuch(json!([
+            {"satz": erlaubt, "befehle": [{"schritt": 1}, {"regler": {"name": "lambda", "wert": 2}}]}
+        ]));
+        assert_eq!(
+            pruefe_drehbuch(&mit_regler, Some(&probe())),
+            Vec::<String>::new(),
+            "{erlaubt}"
+        );
+    }
+}
+
+#[test]
+fn a_saved_section_with_a_pre_update_slider_prompt_stays_playable() {
+    let (_d, v) = vault();
+    let plan = Id::new().to_string();
+    let a = erklaerkachel(&v, SEITE);
+    let alt = json!([
+        {"satz": "Stell λ auf 2.", "befehle": [{"schritt": 1}, {"regler": {"name": "lambda", "wert": 2}}]}
+    ]);
+    // Write directly to the log to simulate a section stored before 0.8.86.
+    let e = abschnitt(&plan, 0, &a, alt).as_object().cloned().unwrap();
+    crate::log::append(&v.path(protokoll::ORDNER), "pc", e).unwrap();
+    schreibe(&v, probe_ereignis(&plan, &a, json!([]))).unwrap();
+    let st = stand(&v, &plan, 1).unwrap();
+    assert!(st.abschnitte[0].drehbuch.is_empty(), "{st:?}");
+    assert!(st.abschnitte[0].spielbar && st.abschnitte[0].bereit);
+    assert_eq!(st.bereit, 1);
+}
+
+#[test]
 fn the_form_of_a_script_is_checked_without_a_probe() {
     let fehler = |v: Value| pruefe_drehbuch(&drehbuch(v), None).join(" ");
     assert!(

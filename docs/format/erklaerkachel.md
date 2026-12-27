@@ -131,6 +131,7 @@ Der Kern spielt das Drehbuch im Kopf mit: Er beginnt bei Schritt 0, ein Befehl `
 - `teil` und `nach` gibt es in der Probe und sie sind im laufenden Schritt schon zu sehen (`ab` ≤ Schritt).
 - `regler.name` gibt es in der Probe, `wert` liegt in `von`…`bis`.
 - Hat die Probe Schritte, setzt der erste Satz einen Schritt ab 1. Sonst steht die Kachel beim ersten Satz auf Schritt 0 und zeigt nur, was ohne `data-schritt` steht, meist nur Titel und Regler (LK1, 0.8.14).
+- Fordert ein Satz den Nutzer zum Verstellen auf („Stell mal auf 2 …“, „Du kannst jetzt auf 2 stellen.“), darf derselbe Schritt keinen `regler`-Befehl enthalten (trennen: warten ohne `regler`, oder in der Ich-Form ankündigen). Gilt beim Schreiben und im `trocken`-Lauf, nicht rückwirkend in `erklaer::stand`.
 
 Jeder Fehler nennt die Stelle und was es gibt: „`drehbuch[1].befehle[1]`: Teil „zylinder“ ist erst ab Schritt 3 zu sehen, das Drehbuch steht hier auf Schritt 2.“, „`drehbuch[3].befehle[0]`: Regler „lambda“ geht von -2 bis 2, nicht 5.“
 

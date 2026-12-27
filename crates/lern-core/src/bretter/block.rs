@@ -1100,6 +1100,13 @@ pub fn pruefe(stand: &BrettStand, block: &Block) -> Result<(), String> {
         pruefe_stelle(stand, &feld, &ort)?;
         if let Some(satz) = &s.satz {
             sprechbar(&format!("{feld}.satz"), satz)?;
+            if s.zeiger.iter().any(|z| z.art == ZeigerArt::Regler)
+                && crate::erklaer::satz_fordert_regler_auf(satz)
+            {
+                return Err(format!(
+                    "`{feld}`: Der Satz fordert den Nutzer zum Verstellen auf, setzt aber im selben Schritt einen `regler`-Zeiger. Trenne beides: ohne `regler` warten oder in der Ich-Form ankündigen („Ich stelle den Regler jetzt auf …“)."
+                ));
+            }
         }
         if s.zeiger.len() > MAX_ZEIGER {
             return Err(format!(
@@ -1686,6 +1693,25 @@ mod tests {
             zeiger(json!({"art": "kreis", "stelle": {"kachel": RECHNUNG, "zeile": 0}, "wert": 2})),
             "nur bei der Art `regler`",
         );
+        // PRIO1-APPLET-REGIE (#3045): asking the learner to move the slider and moving it in the
+        // same step is rejected; demonstrating in first person or waiting without `regler` passes.
+        nein(
+            json!([{"kachel": GRAPH, "satz": "Stell mal auf 2 oder 3.",
+                "zeiger": [{"art": "regler", "stelle": {"kachel": GRAPH}, "regler": "Q", "wert": 2}]}]),
+            "Ich-Form",
+        );
+        assert!(pruefe(
+            &brett(),
+            &block(json!([{"kachel": GRAPH,
+                "satz": "Ich stelle den Regler jetzt auf 2 — siehst du, was passiert?",
+                "zeiger": [{"art": "regler", "stelle": {"kachel": GRAPH}, "regler": "Q", "wert": 2}]}]))
+        )
+        .is_ok());
+        assert!(pruefe(
+            &brett(),
+            &block(json!([{"kachel": GRAPH, "satz": "Stell mal auf 2 oder 3."}]))
+        )
+        .is_ok());
         nein(
             zeiger(
                 json!({"art": "kreis", "stelle": {"kachel": RECHNUNG, "zeile": 0}, "nach": {"kachel": GRAPH}}),

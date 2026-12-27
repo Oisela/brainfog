@@ -511,9 +511,178 @@ fn liste(namen: impl IntoIterator<Item = String>) -> String {
     }
 }
 
+/// Whether a spoken/written sentence tells the learner to move or try a slider themselves
+/// (Du-imperative or `du kannst/darfst/...` + slider infinitive) rather than announcing a tutor
+/// action in Ich-Form or using an idiom like „Stell dir vor“.
+pub(crate) fn satz_fordert_regler_auf(satz: &str) -> bool {
+    const FUELLER: &[&str] = &[
+        "und", "dann", "jetzt", "bitte", "mal", "erst", "aber", "oder", "so", "nun", "doch",
+    ];
+    const WERT_FUELLER: &[&str] = &[
+        "etwa",
+        "ungefähr",
+        "ungefaehr",
+        "rund",
+        "ca",
+        "knapp",
+        "gut",
+        "fast",
+        "genau",
+        "mindestens",
+        "höchstens",
+        "hoechstens",
+        "über",
+        "ueber",
+        "unter",
+        "minus",
+        "plus",
+    ];
+    const ZAHLWOERTER: &[&str] = &[
+        "null",
+        "eins",
+        "zwei",
+        "drei",
+        "vier",
+        "fünf",
+        "fuenf",
+        "sechs",
+        "sieben",
+        "acht",
+        "neun",
+        "zehn",
+        "elf",
+        "zwölf",
+        "zwoelf",
+        "dreizehn",
+        "vierzehn",
+        "fünfzehn",
+        "fuenfzehn",
+        "sechzehn",
+        "siebzehn",
+        "achtzehn",
+        "neunzehn",
+        "zwanzig",
+        "dreißig",
+        "dreissig",
+        "vierzig",
+        "fünfzig",
+        "fuenfzig",
+        "sechzig",
+        "siebzig",
+        "achtzig",
+        "neunzig",
+        "hundert",
+        "tausend",
+        "halb",
+        "wert",
+    ];
+    const MODALE: &[&str] = &["kannst", "darfst", "sollst", "solltest", "magst", "musst"];
+    const INFINITIVE: &[&str] = &[
+        "stellen",
+        "setzen",
+        "schieben",
+        "ziehen",
+        "drehen",
+        "verstellen",
+    ];
+    let ist_wert = |w: &str| {
+        let ohne_vorzeichen = w.strip_prefix(['-', '−']).unwrap_or(w);
+        ohne_vorzeichen.starts_with(|c: char| c.is_ascii_digit()) || ZAHLWOERTER.contains(&w)
+    };
+    let hat_regler_ziel = |woerter: &[String], mit_ein: bool| {
+        let hat_regler = woerter.iter().any(|w| w.contains("regler"));
+        let hat_auf_wert = woerter.iter().enumerate().any(|(idx, w)| {
+            if w != "auf" {
+                return false;
+            }
+            let mut j = idx + 1;
+            while j < woerter.len() && WERT_FUELLER.contains(&woerter[j].as_str()) {
+                j += 1;
+            }
+            woerter.get(j).is_some_and(|n| ist_wert(n))
+        });
+        let hat_ein_wert = mit_ein
+            && woerter.iter().enumerate().any(|(idx, w)| {
+                w == "ein"
+                    && (idx + 1 == woerter.len()
+                        || matches!(woerter[idx + 1].as_str(), "und" | "dann" | "so"))
+            })
+            && woerter.iter().any(|w| ist_wert(w));
+        hat_regler || hat_auf_wert || hat_ein_wert
+    };
+    for klausel in satz.split(['.', '!', '?', ':', ';', '—', '–', ',']) {
+        let woerter: Vec<String> = klausel
+            .split_whitespace()
+            .map(|w| {
+                w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '−')
+                    .to_lowercase()
+            })
+            .filter(|w| !w.is_empty())
+            .collect();
+        let hat_du_modal = woerter.windows(2).any(|p| {
+            (p[0] == "du" && MODALE.contains(&p[1].as_str()))
+                || (MODALE.contains(&p[0].as_str()) && p[1] == "du")
+        });
+        if hat_du_modal {
+            if let Some(inf) = woerter.iter().find(|w| INFINITIVE.contains(&w.as_str())) {
+                if hat_regler_ziel(&woerter, inf == "stellen") {
+                    return true;
+                }
+            }
+        }
+        let mut i = 0;
+        while i < woerter.len() && FUELLER.contains(&woerter[i].as_str()) {
+            i += 1;
+        }
+        let Some(verb) = woerter.get(i).map(String::as_str) else {
+            continue;
+        };
+        let rest = &woerter[i + 1..];
+        let naechstes = rest.first().map(String::as_str).unwrap_or_default();
+        if matches!(naechstes, "ich" | "wir" | "man" | "sich") {
+            continue;
+        }
+        match verb {
+            "stell" | "stelle" => {
+                if naechstes != "dir" && hat_regler_ziel(rest, true) {
+                    return true;
+                }
+            }
+            "setz" | "setze" | "schieb" | "schiebe" | "zieh" | "ziehe" | "dreh" | "drehe"
+            | "verstell" | "verstelle" => {
+                if naechstes != "dir" && hat_regler_ziel(rest, false) {
+                    return true;
+                }
+            }
+            "probier" | "probiere" => {
+                let hat_ziel = rest.iter().any(|w| {
+                    w.contains("regler")
+                        || ist_wert(w)
+                        || matches!(w.as_str(), "selbst" | "aus" | "mal")
+                });
+                if hat_ziel {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Everything wrong with a script: its form, and with a probe whether every command names a
 /// step, part or slider the tile has (a part seen by then, a value in the slider's range).
 pub fn pruefe_drehbuch(drehbuch: &[DrehbuchSchritt], probe: Option<&Probe>) -> Vec<String> {
+    pruefe_drehbuch_kern(drehbuch, probe, true)
+}
+
+/// Shared script check; `stand()` passes `mit_regie = false` so sections saved before 0.8.86
+/// stay playable.
+fn pruefe_drehbuch_kern(
+    drehbuch: &[DrehbuchSchritt],
+    probe: Option<&Probe>,
+    mit_regie: bool,
+) -> Vec<String> {
     let mut aus = Vec::new();
     if !(1..=MAX_DREHBUCH).contains(&drehbuch.len()) {
         aus.push(format!(
@@ -527,6 +696,14 @@ pub fn pruefe_drehbuch(drehbuch: &[DrehbuchSchritt], probe: Option<&Probe>) -> V
         if s.befehle.len() > MAX_BEFEHLE {
             aus.push(format!(
                 "`drehbuch[{i}].befehle`: höchstens {MAX_BEFEHLE} Befehle je Schritt."
+            ));
+        }
+        if mit_regie
+            && s.befehle.iter().any(|b| matches!(b, Befehl::Regler(_)))
+            && satz_fordert_regler_auf(&s.satz)
+        {
+            aus.push(format!(
+                "`drehbuch[{i}]`: Der Satz fordert den Nutzer zum Verstellen auf, setzt aber im selben Schritt einen `regler`-Befehl. Trenne beides: ohne `regler`-Befehl warten oder in der Ich-Form ankündigen („Ich stelle den Regler jetzt auf …“)."
             ));
         }
         for (j, b) in s.befehle.iter().enumerate() {
@@ -851,7 +1028,7 @@ pub fn stand(vault: &Vault, plan: &str, geplant: usize) -> Result<Vorbereitung> 
                 None => (ProbeStand::Keine, Vec::new(), Vec::new()),
                 Some((_, p)) => {
                     let p = probe_mit_fach(vault, &a.tafel, p.clone());
-                    let drehbuch = pruefe_drehbuch(&a.drehbuch, Some(&p));
+                    let drehbuch = pruefe_drehbuch_kern(&a.drehbuch, Some(&p), false);
                     (
                         match p.befunde.is_empty() {
                             true => ProbeStand::Bestanden,

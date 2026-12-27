@@ -1438,7 +1438,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 65);
+        assert_eq!(waehle(&["frei"])[0].version, 66);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1741,7 +1741,8 @@ mod tests {
     /// #2738 added `datei_bearbeiten` (198 tokens) and `datei_oeffnen` (76 tokens) to `frei` (+240 net: 19 217).
     /// #2754 (0.9, WBD) added Matrix-Raster fields & `abfrage`/`anwendung`/`kopie` to `brett_lege`/`brett_block`, `schreibort` to `uebung_starten`, and whiteboard.md/uebungsblatt.md alignment (+314 net: 19 531).
     /// #3077/#3052 (0.8.85, PRIO1-TUTOR-ENTLASTUNG) trimmed whiteboard.md, moved defaults to code/schema, and added didactics + gold examples to erklaerung.md/frei.md (-755 net: 18 776).
-    const GRENZE_BRETT: usize = 18_790;
+    /// #3045 (0.8.86, PRIO1-APPLET-REGIE) added Applet-Regie separation (user prompt without `regler` vs. Ich-Form demo with command) to frei.md, whiteboard.md, lernstunde.md, and brett_block (+52 net: 18 828).
+    const GRENZE_BRETT: usize = 18_840;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
@@ -2374,5 +2375,54 @@ mod tests {
             prompt.contains("konkret statt floskelhaft"),
             "concrete confirmation nuance missing from tutor system prompt"
         );
+    }
+
+    /// PRIO1-APPLET-REGIE (#3045): skills and tool schemas must separate asking the learner to
+    /// move a slider (no `regler` command, wait) from demonstrating it in Ich-Form (with command).
+    #[test]
+    fn prio1_applet_regie_separates_user_prompt_from_tutor_slider_command() {
+        let erklaerung = waehle(&["erklaerung"]).pop().unwrap();
+        assert!(
+            erklaerung.text.contains("Applet-Regie")
+                && erklaerung.text.contains("Ich-Form")
+                && erklaerung.text.contains("kein")
+                && erklaerung.text.contains("`regler`"),
+            "{}",
+            erklaerung.text
+        );
+        let frei = waehle(&["frei"]).pop().unwrap();
+        assert!(
+            frei.text.contains("Applet-Regie")
+                && frei.text.contains("Ich-Form")
+                && frei.text.contains("warten"),
+            "{}",
+            frei.text
+        );
+        assert!(
+            WHITEBOARD.contains("Ich-Form") && WHITEBOARD.contains("ohne Befehl"),
+            "{WHITEBOARD}"
+        );
+        assert!(
+            LERNSTUNDE.contains("nie zugleich mit") && LERNSTUNDE.contains("Stell auf"),
+            "{LERNSTUNDE}"
+        );
+        let drehbuch_regler = werkzeug("drehbuch_schreiben").unwrap().def().schema["properties"]
+            ["drehbuch"]["items"]["properties"]["befehle"]["items"]["properties"]["regler"]
+            ["description"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(drehbuch_regler.contains("Ich-Form"), "{drehbuch_regler}");
+        let befehl_desc = werkzeug("erklaer_befehl").unwrap().beschreibung;
+        assert!(
+            befehl_desc.contains("Ich-Form") && befehl_desc.contains("warten"),
+            "{befehl_desc}"
+        );
+        let block_zeiger = werkzeug("brett_block").unwrap().def().schema["properties"]["block"]
+            ["properties"]["schritte"]["items"]["properties"]["zeiger"]["description"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(block_zeiger.contains("Ich-Form"), "{block_zeiger}");
     }
 }
