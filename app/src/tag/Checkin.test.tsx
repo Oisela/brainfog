@@ -178,4 +178,18 @@ describe("Check-in (0.8.20, S1)", () => {
       weg();
     }
   });
+
+  it("shows one feedback button while loading and when checkinVorschau fails (AT0886-TAG-FEEDBACK)", async () => {
+    let ablehnen!: (e: unknown) => void;
+    const { api } = fakeApi();
+    api.checkinVorschau = () => new Promise((_, r) => (ablehnen = r));
+    await zeige(api);
+    expect(wurzel.textContent).toContain("Dein Tag wird vorbereitet …");
+    expect(wurzel.querySelectorAll(".tag-oben .tag-aktionen button[data-aktion='feedback'][data-testid='feedback-symbol']")).toHaveLength(1);
+    expect(wurzel.querySelectorAll('[data-testid="feedback-symbol"]')).toHaveLength(1);
+    await act(async () => ablehnen(new Error("Vorschau fehlgeschlagen")));
+    expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Vorschau fehlgeschlagen");
+    expect(wurzel.querySelectorAll(".tag-oben .tag-aktionen button[data-aktion='feedback'][data-testid='feedback-symbol']")).toHaveLength(1);
+    expect(wurzel.querySelectorAll('[data-testid="feedback-symbol"]')).toHaveLength(1);
+  });
 });

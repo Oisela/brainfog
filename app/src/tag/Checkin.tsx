@@ -100,7 +100,9 @@ export function Checkin({
   if (!vorschau) {
     return (
       <div className="tag-seite" data-testid="checkin">
-        {fehlerZeile ?? <p className="gedaempft">Dein Tag wird vorbereitet …</p>}
+        <Blatt schritt={0} von={3} schritte={SCHRITTE}>
+          {fehlerZeile ?? <p className="gedaempft">Dein Tag wird vorbereitet …</p>}
+        </Blatt>
       </div>
     );
   }
