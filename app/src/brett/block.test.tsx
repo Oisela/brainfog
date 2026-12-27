@@ -537,6 +537,34 @@ describe("Block abspielen", () => {
     expect(gesendet).toEqual([]);
   });
 
+  it("does not auto-send WEITER_BLOCK for a pure auto-pointer highlight block (FB3097)", async () => {
+    const z = freiSteuerung.zustand();
+    vi.spyOn(freiSteuerung, "zustand").mockImplementation(
+      () =>
+        ({
+          ...z,
+          letzteAntwortBrett: STAND.id,
+          stand: {
+            bereit: true,
+            grund: null,
+            budget: null,
+            laeuft: false,
+            verbindung: null,
+            abbrechbar: true,
+            meldungen: [],
+            verlauf: [{ frage: "Erklär die Formel.", antwort: "Die Energie ist $\\frac{1}{2} m v^2$." }],
+          },
+        }) as typeof z,
+    );
+    await zeige({
+      id: "BL-AUTO",
+      kacheln: [],
+      schritte: [{ kachel: "ALT", zeiger: [{ art: "zeigen", stelle: { kachel: "ALT" }, farbe: "orange" }] }],
+    });
+    for (let i = 0; i < 4; i++) await vor(s(i));
+    expect(gesendet).toEqual([]);
+  });
+
   it("does not auto-send WEITER_BLOCK when the tutor's last chat reply ends with an open question (AT2505)", async () => {
     const z = freiSteuerung.zustand();
     for (const antwort of [

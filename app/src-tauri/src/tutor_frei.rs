@@ -2845,7 +2845,8 @@ pub(crate) async fn frage_runde_mit_bildern(
         .flatten()
         .map(|b| (bloecke_mit_zeiger(&vault, &b), b));
     let gefragt = frage.clone();
-    let seit_ms = Local::now().timestamp_millis();
+    let seit = Local::now().fixed_offset();
+    let seit_ms = seit.timestamp_millis();
     let daten = crate::sicherung::daten_ordner(&app)?;
     let mut versucht: Vec<String> = Vec::new();
     let mut ersatz = vorab_ausweichen(
@@ -3007,6 +3008,31 @@ pub(crate) async fn frage_runde_mit_bildern(
     if vorschlag_geaendert {
         let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
     }
+    // FW1: a larger formula he wrote or said in the chat stands on the board too (the core's rule),
+    // and is highlighted synchronously if no pointer block or open question owns this turn.
+    if let (Ok(e), Some(brett)) = (&mut ergebnis, &brett_id) {
+        let angelegt = if vorschlag_neu.is_none() {
+            bretter::chat_formel::auflegen_und_zeigen(
+                &vault,
+                brett,
+                &e.text,
+                seit,
+                Local::now().fixed_offset(),
+            )
+            .map(|(n, _)| n)
+        } else {
+            bretter::chat_formel::auflegen(&vault, brett, &e.text, Local::now().fixed_offset())
+        };
+        match angelegt {
+            Ok(0) => {}
+            Ok(_) => {
+                let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
+            }
+            Err(f) => e
+                .warnungen
+                .push(format!("Die Formel ließ sich nicht aufs Brett legen: {f}")),
+        }
+    }
     if vorschlag_neu.is_none() {
         if let (Ok(e), Some((vorher, brett))) = (&ergebnis, zeigen) {
             if bloecke_mit_zeiger(&vault, &brett) == vorher {
@@ -3024,18 +3050,6 @@ pub(crate) async fn frage_runde_mit_bildern(
                     let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
                 }
             }
-        }
-    }
-    // FW1: a larger formula he wrote or said in the chat stands on the board too (the core's rule).
-    if let (Ok(e), Some(brett)) = (&mut ergebnis, &brett_id) {
-        match bretter::chat_formel::auflegen(&vault, brett, &e.text, Local::now().fixed_offset()) {
-            Ok(0) => {}
-            Ok(_) => {
-                let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
-            }
-            Err(f) => e
-                .warnungen
-                .push(format!("Die Formel ließ sich nicht aufs Brett legen: {f}")),
         }
     }
     let lektion = bretter::plan::lektion_im_chat(&vault).ok().flatten();

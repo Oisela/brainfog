@@ -156,7 +156,22 @@ pub fn auflegen(
     text: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<usize> {
-    lege_aus(vault, brett, |st| fehlende(st, text), jetzt)
+    Ok(lege_aus(vault, brett, |st| fehlende(st, text), jetzt)?.0)
+}
+
+/// Like [`auflegen`], and also writes a single orange `zeigen` pointer step on the newly laid
+/// tile(s) (max. 2) unless the tutor already pointed or an open question or active lesson block
+/// owns the board since `seit`.
+pub fn auflegen_und_zeigen(
+    vault: &Vault,
+    brett: &str,
+    text: &str,
+    seit: DateTime<FixedOffset>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<(usize, bool)> {
+    let (n, ids) = lege_aus(vault, brett, |st| fehlende(st, text), jetzt)?;
+    let gezeigt = zeige_seit(vault, brett, &ids, seit, jetzt)?;
+    Ok((n, gezeigt))
 }
 
 /// [`auflegen`] for what the tutor's voice said in Live (FW1, Folgestück): the transcript has no
@@ -169,6 +184,29 @@ pub fn auflegen_gesprochen(
     worte: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<usize> {
+    Ok(lege_aus_gesprochen(vault, brett, worte, jetzt)?.0)
+}
+
+/// Like [`auflegen_gesprochen`], and also highlights the newly laid tile(s) synchronously via
+/// [`zeige_seit`].
+pub fn auflegen_gesprochen_und_zeigen(
+    vault: &Vault,
+    brett: &str,
+    worte: &str,
+    seit: DateTime<FixedOffset>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<(usize, bool)> {
+    let (n, ids) = lege_aus_gesprochen(vault, brett, worte, jetzt)?;
+    let gezeigt = zeige_seit(vault, brett, &ids, seit, jetzt)?;
+    Ok((n, gezeigt))
+}
+
+fn lege_aus_gesprochen(
+    vault: &Vault,
+    brett: &str,
+    worte: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<(usize, Vec<String>)> {
     lege_aus(
         vault,
         brett,
@@ -186,16 +224,105 @@ pub fn auflegen_gesprochen(
     )
 }
 
+/// Shows up to two newly laid formula tiles with a single orange `zeigen` pointer block so the
+/// camera, pointer and highlight focus on them. Skipped when `kacheln` is empty, an open question
+/// exists (a second `wb_block` would close it in the UI), a pointer block was already written
+/// since `seit`, or an active lesson block owns the board.
+pub fn zeige_seit(
+    vault: &Vault,
+    brett: &str,
+    kacheln: &[String],
+    seit: DateTime<FixedOffset>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<bool> {
+    if kacheln.is_empty() {
+        return Ok(false);
+    }
+    if super::protokoll::offene_frage_zeile(vault, brett)?.is_some() {
+        return Ok(false);
+    }
+    let laufend = super::plan::laufend(vault, brett)?;
+    if laufend.is_some() && !super::plan::nur_zeigen(vault, brett)? {
+        return Ok(false);
+    }
+    let seit_ms = seit.timestamp_millis();
+    let verlauf = super::protokoll::lesen(vault, Some(brett))?;
+    let schon_gezeigt_oder_frage = verlauf.iter().any(|e| {
+        let art = e.get("art").and_then(Value::as_str);
+        let danach = e
+            .get("t")
+            .and_then(Value::as_str)
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+            .is_some_and(|dt| dt.timestamp_millis() >= seit_ms);
+        if !danach {
+            return false;
+        }
+        if art == Some("wb_frage") {
+            return true;
+        }
+        art == Some("wb_block")
+            && e.get("schritte")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|s| {
+                    s.get("zeiger")
+                        .and_then(Value::as_array)
+                        .is_some_and(|z| !z.is_empty())
+                })
+    });
+    if schon_gezeigt_oder_frage {
+        return Ok(false);
+    }
+    let zeiger: Vec<super::block::Zeiger> = kacheln
+        .iter()
+        .take(2)
+        .map(|k| super::block::Zeiger {
+            art: super::block::ZeigerArt::Zeigen,
+            stelle: super::block::Stelle {
+                kachel: k.clone(),
+                zeile: None,
+                marke: None,
+                punkt: None,
+            },
+            nach: None,
+            farbe: Some(super::Farbe::Orange),
+            regler: None,
+            wert: None,
+        })
+        .collect();
+    let block = super::block::Block {
+        id: Id::new().to_string(),
+        thema: None,
+        kacheln: Vec::new(),
+        schritte: vec![super::block::BlockSchritt {
+            kachel: kacheln[0].clone(),
+            zeile: None,
+            satz: None,
+            zeiger,
+            teil: None,
+        }],
+        art: None,
+        genauigkeit: Some(super::arten::Genauigkeit::Normal),
+        quelle: None,
+        ersetzt: false,
+    };
+    let ev = super::protokoll::block_ereignis(&block, brett);
+    super::protokoll::schreibe(vault, ev, jetzt)?;
+    Ok(true)
+}
+
 fn lege_aus(
     vault: &Vault,
     brett: &str,
     waehle: impl FnOnce(&BrettStand) -> Vec<String>,
     jetzt: DateTime<FixedOffset>,
-) -> Result<usize> {
-    let mut gelegt = 0;
+) -> Result<(usize, Vec<String>)> {
+    let mut gelegt = 0usize;
+    let mut vorher: Vec<(String, Value)> = Vec::new();
     // Read, deduplicate, place and append under the board's lock so concurrent writers cannot lay
     // the same formula twice or pick overlapping coordinates.
-    super::anhaengen_mit_stand(
+    let (_, nachher) = super::anhaengen_mit_stand(
         vault,
         brett,
         |st| {
@@ -203,6 +330,14 @@ fn lege_aus(
             if formeln.is_empty() {
                 return Ok(Vec::new());
             }
+            vorher = st
+                .elemente
+                .iter()
+                .filter_map(|l| {
+                    let id = l.element.get("id")?.as_str()?.to_string();
+                    Some((id, Value::Object(l.element.clone())))
+                })
+                .collect();
             let mut liegt = platz::liegt(st, &super::gezeigt(vault, brett, jetzt));
             // KW2: not where a lesson keeps room for a step to come.
             liegt.extend(super::plan::freigehalten(vault, brett)?);
@@ -228,7 +363,25 @@ fn lege_aus(
         },
         jetzt,
     )?;
-    Ok(gelegt)
+    if gelegt == 0 {
+        return Ok((0, Vec::new()));
+    }
+    // `fortschreiben::zusammenfassen` may fold new `formel` tiles into one `rechnung` tile, so
+    // collect the real IDs that were added or updated in the resulting board state.
+    let ziel_ids: Vec<String> = nachher
+        .elemente
+        .iter()
+        .filter_map(|l| {
+            let id = l.element.get("id")?.as_str()?;
+            let wert = Value::Object(l.element.clone());
+            let geaendert = match vorher.iter().find(|(vid, _)| vid == id) {
+                None => true,
+                Some((_, alt)) => alt != &wert,
+            };
+            geaendert.then(|| id.to_string())
+        })
+        .collect();
+    Ok((gelegt, ziel_ids))
 }
 
 /// The letters, Greek commands and numbers of a formula as compared, sorted.
@@ -701,5 +854,165 @@ mod tests {
         drop(sperre);
         assert_eq!(handle.join().unwrap().unwrap(), 0);
         assert_eq!(super::super::lesen(&v, &id).unwrap().elemente.len(), 2);
+    }
+
+    #[test]
+    fn auflegen_und_zeigen_highlights_new_formula_and_respects_existing_pointer_or_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let id = super::super::anlegen(&v, "Frei", None, None, None)
+            .unwrap()
+            .id;
+        let seit = chrono::DateTime::parse_from_rfc3339("2026-12-27T10:00:00+01:00").unwrap();
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-27T10:00:05+01:00").unwrap();
+
+        // Fresh board: WB2 folds consecutive equation tiles into one `rechnung` tile, and
+        // `auflegen_und_zeigen` writes 1 pure `zeigen` highlight block on that real tile ID.
+        let (n, gezeigt) = auflegen_und_zeigen(
+            &v,
+            &id,
+            "Die Energie ist $E = \\frac{1}{2} m v^2$ und $p = m \\cdot v + 0$.",
+            seit,
+            jetzt,
+        )
+        .unwrap();
+        assert_eq!(n, 2);
+        assert!(gezeigt);
+        let st = super::super::lesen(&v, &id).unwrap();
+        assert_eq!(st.elemente.len(), 1);
+        assert_eq!(st.elemente[0].element["art"], "rechnung");
+        let k0 = st.elemente[0].element["id"].as_str().unwrap().to_string();
+        let verlauf = super::super::protokoll::lesen(&v, Some(&id)).unwrap();
+        let bloecke: Vec<_> = verlauf.iter().filter(|e| e["art"] == "wb_block").collect();
+        assert_eq!(bloecke.len(), 1);
+        assert_eq!(bloecke[0]["kacheln"], json!([]));
+        let zeiger = bloecke[0]["schritte"][0]["zeiger"].as_array().unwrap();
+        assert_eq!(zeiger.len(), 1);
+        assert_eq!(zeiger[0]["art"], "zeigen");
+        assert_eq!(zeiger[0]["farbe"], "orange");
+        assert_eq!(zeiger[0]["stelle"]["kachel"], k0);
+
+        // Same formulas again: nothing laid, nothing shown.
+        assert_eq!(
+            auflegen_und_zeigen(
+                &v,
+                &id,
+                "Nochmal $E = \\frac{1}{2} m v^2$.",
+                jetzt,
+                jetzt + chrono::Duration::seconds(5),
+            )
+            .unwrap(),
+            (0, false)
+        );
+
+        // Tutor already pointed in this turn: formula is laid, no duplicate highlight block.
+        let t2_seit = jetzt + chrono::Duration::seconds(10);
+        let t2_jetzt = t2_seit + chrono::Duration::seconds(2);
+        let mut ev = super::super::protokoll::block_ereignis(
+            &super::super::block::Block {
+                id: Id::new().to_string(),
+                thema: None,
+                kacheln: Vec::new(),
+                schritte: vec![super::super::block::BlockSchritt {
+                    kachel: k0.clone(),
+                    zeile: None,
+                    satz: None,
+                    zeiger: vec![super::super::block::Zeiger {
+                        art: super::super::block::ZeigerArt::Farbe,
+                        stelle: super::super::block::Stelle {
+                            kachel: k0.clone(),
+                            zeile: None,
+                            marke: None,
+                            punkt: None,
+                        },
+                        nach: None,
+                        farbe: Some(super::super::Farbe::Accent),
+                        regler: None,
+                        wert: None,
+                    }],
+                    teil: None,
+                }],
+                art: None,
+                genauigkeit: Some(super::super::arten::Genauigkeit::Normal),
+                quelle: None,
+                ersetzt: false,
+            },
+            &id,
+        );
+        ev.insert("t".into(), json!(t2_seit.to_rfc3339()));
+        super::super::protokoll::schreibe(&v, ev, t2_seit).unwrap();
+        let (n, gezeigt) = auflegen_und_zeigen(
+            &v,
+            &id,
+            "Neu dazu: $F = \\frac{m \\cdot a}{2}$.",
+            t2_seit,
+            t2_jetzt,
+        )
+        .unwrap();
+        assert_eq!((n, gezeigt), (1, false));
+
+        // More than 2 new formulas: still caps highlight pointers at <= 2.
+        let t3_seit = t2_jetzt + chrono::Duration::seconds(10);
+        let t3_jetzt = t3_seit + chrono::Duration::seconds(2);
+        let (n, gezeigt) = auflegen_und_zeigen(
+            &v,
+            &id,
+            "$a = \\frac{1}{2}$, $b = \\frac{3}{4}$, $c = \\frac{5}{6}$.",
+            t3_seit,
+            t3_jetzt,
+        )
+        .unwrap();
+        assert_eq!((n, gezeigt), (3, true));
+        let verlauf = super::super::protokoll::lesen(&v, Some(&id)).unwrap();
+        let letzter = verlauf.iter().rfind(|e| e["art"] == "wb_block").unwrap();
+        assert!(letzter["schritte"][0]["zeiger"].as_array().unwrap().len() <= 2);
+
+        // Spoken formula in Live mode: lays AND highlights.
+        let t4_seit = t3_jetzt + chrono::Duration::seconds(10);
+        let t4_jetzt = t4_seit + chrono::Duration::seconds(2);
+        let (n, gezeigt) = auflegen_gesprochen_und_zeigen(
+            &v,
+            &id,
+            "Dann ist E gleich Q durch vier Pi Epsilon null r Quadrat.",
+            t4_seit,
+            t4_jetzt,
+        )
+        .unwrap();
+        assert_eq!((n, gezeigt), (1, true));
+
+        // Open question on the board: formula is still laid, no `wb_block` written (would close it).
+        let t5_seit = t4_jetzt + chrono::Duration::seconds(10);
+        let t5_jetzt = t5_seit + chrono::Duration::seconds(2);
+        let frage = match json!({
+            "art": "wb_frage",
+            "brett": id,
+            "frage": Id::new().to_string(),
+            "text": "Was passiert?",
+            "optionen": [
+                {"text": "Mehr", "erklaerung": "a"},
+                {"text": "Weniger", "erklaerung": "b"}
+            ],
+            "richtig": [0]
+        }) {
+            Value::Object(m) => m,
+            _ => unreachable!(),
+        };
+        super::super::protokoll::schreibe(&v, frage, t5_seit).unwrap();
+        let bloecke_vor = super::super::protokoll::lesen(&v, Some(&id))
+            .unwrap()
+            .iter()
+            .filter(|e| e["art"] == "wb_block")
+            .count();
+        let (n, gezeigt) =
+            auflegen_und_zeigen(&v, &id, "Und $W = \\frac{1}{2} k x^2$.", t5_seit, t5_jetzt)
+                .unwrap();
+        assert_eq!((n, gezeigt), (1, false));
+        let bloecke_nach = super::super::protokoll::lesen(&v, Some(&id))
+            .unwrap()
+            .iter()
+            .filter(|e| e["art"] == "wb_block")
+            .count();
+        assert_eq!(bloecke_vor, bloecke_nach);
     }
 }
