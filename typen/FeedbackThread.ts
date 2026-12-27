@@ -5,4 +5,4 @@ import type { FeedbackThreadEintrag } from "./FeedbackThreadEintrag";
 /**
  * Full view of a feedback item together with its 2-way thread and anti-nag counts.
  */
-export type FeedbackThread = { feedback_id: string, titel: string, status: FeedbackStatus, erstellt?: string, ansicht?: string, eintraege: Array<FeedbackThreadEintrag>, offene_rueckfragen: number, offene_vorschauen: number, benoetigt_aufmerksamkeit: boolean, };
+export type FeedbackThread = { feedback_id: string, titel: string, text?: string, screenshot?: string, status: FeedbackStatus, erstellt?: string, ansicht?: string, eintraege: Array<FeedbackThreadEintrag>, offene_rueckfragen: number, offene_vorschauen: number, benoetigt_aufmerksamkeit: boolean, };

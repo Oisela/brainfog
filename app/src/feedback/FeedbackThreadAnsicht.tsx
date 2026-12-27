@@ -51,34 +51,57 @@ function istOffenerEintrag(
   );
 }
 
-type ThreadFilter = "alle" | "offen" | "beantwortet";
+type ThreadFilter = "braucht-mich" | "laeuft" | "erledigt";
 
 const FILTER_NAME: Record<ThreadFilter, string> = {
-  alle: "Alle",
-  offen: "Offen",
-  beantwortet: "Beantwortet",
+  "braucht-mich": "Braucht mich",
+  laeuft: "Läuft",
+  erledigt: "Erledigt",
 };
 
+const DIAGNOSE_TRENNER =
+  /(?:^|\n)(## (?:Konsolenfehler|Debug|Kontext|Technische Diagnose|Absturz-Diagnose)\b[\s\S]*)$/;
+
+/** Splits the user's own feedback text from appended technical diagnostic sections. */
+function teileFeedbackText(
+  text: string | undefined,
+  titel: string,
+): { haupttext: string; diagnose: string | null } {
+  const roh = text?.trim() ?? "";
+  if (!roh) return { haupttext: titel, diagnose: null };
+  const treffer = roh.match(DIAGNOSE_TRENNER);
+  if (!treffer || treffer.index === undefined) {
+    return { haupttext: roh, diagnose: null };
+  }
+  const haupttext = roh.slice(0, treffer.index).trim();
+  const diagnose = treffer[1].trim();
+  return {
+    haupttext: haupttext || titel,
+    diagnose: diagnose || null,
+  };
+}
+
+function istErledigterThread(t: FeedbackThread): boolean {
+  return t.status === "erledigt" || t.status === "verworfen";
+}
+
 /** Open acceptance checks count too; the core leaves them out of `benoetigt_aufmerksamkeit` (anti-nag badge). */
-function istOffenerThread(t: FeedbackThread): boolean {
+function brauchtMichThread(t: FeedbackThread): boolean {
+  if (istErledigterThread(t)) return false;
   if (t.benoetigt_aufmerksamkeit) return true;
-  if (t.status === "erledigt" || t.status === "verworfen") return false;
   return t.eintraege.some((e) => e.art === "abnahme" && istOffenerEintrag(e, t.eintraege));
 }
 
-/** Threads without any answer yet are neither open nor answered: they only show under "Alle". */
 function passtZumFilter(t: FeedbackThread, filter: ThreadFilter): boolean {
-  if (filter === "alle") return true;
-  if (filter === "offen") return istOffenerThread(t);
-  return (
-    !istOffenerThread(t) &&
-    t.eintraege.some((e) => e.art === "nutzer-antwort" || e.art === "legacy-antwort")
-  );
+  if (filter === "braucht-mich") return brauchtMichThread(t);
+  if (filter === "erledigt") return istErledigterThread(t);
+  return !istErledigterThread(t) && !brauchtMichThread(t);
 }
 
 function passtZurSuche(t: FeedbackThread, q: string): boolean {
   return [
     t.titel,
+    t.text,
     t.status,
     t.ansicht,
     ...t.eintraege.flatMap((e) => [
@@ -116,8 +139,9 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
   const [flusht, setFlusht] = useState(false);
   const [notizen, setNotizen] = useState<Record<string, string>>({});
   const [varianteWahl, setVarianteWahl] = useState<Record<string, string>>({});
+  const [screenshots, setScreenshots] = useState<Record<string, string | null>>({});
 
-  const [filter, setFilter] = useState<ThreadFilter>("alle");
+  const [filter, setFilter] = useState<ThreadFilter>("braucht-mich");
   const [suche, setSuche] = useState("");
 
   const sucheRef = useRef<HTMLInputElement>(null);
@@ -145,9 +169,11 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
         apiRef.current.queueStand().catch(() => [] as FeedbackQueueEintrag[]),
       ]);
       if (!lebtRef.current || runde !== ladeRundeRef.current) return;
-      // Sort threads needing attention first so open questions & previews stay on top.
+      // Sort threads needing attention first (questions & previews, then open acceptance checks).
       const sortiert = [...liste].sort(
-        (a, b) => Number(b.benoetigt_aufmerksamkeit) - Number(a.benoetigt_aufmerksamkeit),
+        (a, b) =>
+          Number(b.benoetigt_aufmerksamkeit) - Number(a.benoetigt_aufmerksamkeit) ||
+          Number(brauchtMichThread(b)) - Number(brauchtMichThread(a)),
       );
       setThreads(sortiert);
       setQueue(warteschlange);
@@ -223,6 +249,41 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
     : threads;
   const sichtbar = gefunden.filter((t) => passtZumFilter(t, filter));
   const aktiverThread = sichtbar.find((t) => t.feedback_id === aktivId) ?? sichtbar[0] ?? null;
+
+  const aktiverScreenshotPfad = aktiverThread?.screenshot;
+  const aktiverThreadId = aktiverThread?.feedback_id;
+  const hatGecachtenScreenshot =
+    aktiverThreadId !== undefined && Object.prototype.hasOwnProperty.call(screenshots, aktiverThreadId);
+
+  useEffect(() => {
+    if (!aktiverThreadId || !aktiverScreenshotPfad) return;
+    if (aktiverScreenshotPfad.startsWith("data:image/")) return;
+    if (hatGecachtenScreenshot) return;
+    const ladeBild = apiRef.current.screenshotLaden;
+    if (!ladeBild) return;
+    let abgebrochen = false;
+    void ladeBild(aktiverThreadId)
+      .then((url) => {
+        if (!abgebrochen && lebtRef.current) {
+          setScreenshots((prev) => ({ ...prev, [aktiverThreadId]: url }));
+        }
+      })
+      .catch(() => {
+        if (!abgebrochen && lebtRef.current) {
+          setScreenshots((prev) => ({ ...prev, [aktiverThreadId]: null }));
+        }
+      });
+    return () => {
+      abgebrochen = true;
+    };
+  }, [aktiverThreadId, aktiverScreenshotPfad, hatGecachtenScreenshot]);
+
+  const aktiverScreenshot =
+    aktiverThread && aktiverScreenshotPfad
+      ? aktiverScreenshotPfad.startsWith("data:image/")
+        ? aktiverScreenshotPfad
+        : (screenshots[aktiverThread.feedback_id] ?? null)
+      : null;
 
   async function sendeAktion(
     thread: FeedbackThread,
@@ -360,10 +421,15 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
           name="feedback"
           was="Threads"
           suche={suche}
-          filter={filter === "alle" ? undefined : FILTER_NAME[filter]}
+          filter={FILTER_NAME[filter]}
           onZuruecksetzen={() => {
-            setFilter("alle");
-            setSuche("");
+            if (suche) setSuche("");
+            if (!threads.some((t) => passtZumFilter(t, filter))) {
+              const naechster = (Object.keys(FILTER_NAME) as ThreadFilter[]).find((id) =>
+                threads.some((t) => passtZumFilter(t, id)),
+              );
+              if (naechster) setFilter(naechster);
+            }
             sucheRef.current?.focus();
           }}
         />
@@ -403,7 +469,9 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
             })}
           </ul>
 
-          {aktiverThread && (
+          {aktiverThread && (() => {
+            const ursprung = teileFeedbackText(aktiverThread.text, aktiverThread.titel);
+            return (
             <section
               className="feedback-dev-detail"
               aria-label={`Thread: ${aktiverThread.titel}`}
@@ -414,6 +482,28 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                 <span className="feedback-dev-status">{aktiverThread.status}</span>
               </header>
 
+              <div className="feedback-dev-ursprung" data-testid="feedback-dev-ursprung">
+                <p className="feedback-dev-ursprung-text" data-testid="feedback-dev-ursprung-text">
+                  {ursprung.haupttext}
+                </p>
+                {aktiverScreenshot && (
+                  <figure className="feedback-dev-screenshot" data-testid="feedback-dev-screenshot">
+                    <img src={aktiverScreenshot} alt={`Screenshot zu ${aktiverThread.titel}`} />
+                  </figure>
+                )}
+                {ursprung.diagnose && (
+                  <details className="feedback-dev-diagnose" data-testid="feedback-dev-diagnose">
+                    <summary>Technische Details</summary>
+                    <pre className="feedback-dev-diagnose-text">{ursprung.diagnose}</pre>
+                  </details>
+                )}
+              </div>
+
+              {aktiverThread.eintraege.length === 0 ? (
+                <p className="feedback-dev-verlauf-leer" data-testid="feedback-dev-verlauf-leer">
+                  Noch keine Antworten.
+                </p>
+              ) : (
               <ol className="feedback-dev-eintraege" aria-label="Verlauf">
                 {aktiverThread.eintraege.map((eintrag) => {
                   const offen = istOffenerEintrag(eintrag, aktiverThread.eintraege);
@@ -633,8 +723,10 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                   );
                 })}
               </ol>
+              )}
             </section>
-          )}
+            );
+          })()}
         </div>
       )}
     </div>
