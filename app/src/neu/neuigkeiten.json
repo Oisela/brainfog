@@ -1,4 +1,108 @@
 {
+  "0.8.86": [
+    {
+      "id": "abschluss-popup-einheitlich-0886",
+      "titel": "Einheitliches Abschluss-Pop-up",
+      "kurz": "Für Lektionen, Übungen und freie Boards.",
+      "satz": "Beim Abschließen einer Lektion, Übung oder eines freien Whiteboards öffnet sich jetzt dasselbe aufgeräumte Pop-up, das ungespeicherte Vorschläge beim kurzen Wechsel zur Übersicht erhält und Pflichtformeln ohne Formelblatt schützt.",
+      "ziel": "tutor",
+      "probier": "Schließe ein freies Whiteboard, eine Lektion oder eine Übung ab und sieh dir das neue Pop-up an.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "whiteboard-stift-maus-0886",
+      "titel": "Stift und Maus automatisch getrennt",
+      "kurz": "Zeichnen mit Stift, schieben mit Maus.",
+      "satz": "Das Whiteboard unterscheidet jetzt automatisch per pointerType zwischen Stift und Maus, sodass der Stift direkt zeichnet, während die Maus Kacheln bewegt und die brettgebundene Stift-Leiste sauber in der Kopfzeile sitzt.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Whiteboard und wechsle im Schieben-Modus direkt zwischen Stift und Maus.",
+      "art": "feature",
+      "grafik": "stift"
+    },
+    {
+      "id": "feedback-filter-detail-0886",
+      "titel": "Überarbeitete Feedback-Übersicht",
+      "kurz": "Drei Filter-Gruppen und voller Detailblick.",
+      "satz": "Im Feedback-Fenster gruppieren drei klare Filter („Braucht mich“, „Läuft“, „Erledigt“) deine Meldungen, die Detailansicht zeigt Text, Screenshot und Verlauf vollständig an, und Strg+Umschalt+M springt direkt auf „Neu“ mit Fokus im Textfeld.",
+      "ziel": "einstellungen/feedback",
+      "probier": "Drücke Strg+Umschalt+M für eine neue Meldung oder wechsle oben zu den drei Filter-Gruppen.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "vorbereitung-live-schritte-0886",
+      "titel": "Feine Live-Schritte beim Vorbereiten",
+      "kurz": "Live-Aktivität und genauer Gesamt-Fortschritt.",
+      "satz": "Während eine Lektion oder Übung vorbereitet wird, zeigt eine ruhige Live-Liste die einzelnen Assembler- und Werkzeugschritte an, ersetzt überholte Einträge und führt den Gesamt-Fortschritt auch bei fertigen Abschnitten zuverlässig nach.",
+      "ziel": "tutor",
+      "probier": "Starte eine neue Lektion oder Übung und beobachte die Live-Schritte im Vorbereitungsfenster.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "matrix-raster-frei-kapitel-0886",
+      "titel": "Matrix-Raster für freie Blöcke und Kapitel",
+      "kurz": "Automatische 2D-Zellen ohne Überlappung.",
+      "satz": "Neue freie Blöcke und frische Kapitel-Lektionen landen jetzt automatisch in freien 2D-Matrix-Zellen statt als Ein-Spalten-Stapel, während bestehende Alt-Bretter unverändert bleiben.",
+      "ziel": "tutor",
+      "probier": "Lass dir auf einem leeren Whiteboard mehrere Blöcke oder eine neue Kapitel-Lektion anlegen.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "didaktik-pruefstand-0886",
+      "titel": "Didaktik-Prüfstand für Lektionen",
+      "kurz": "Tempo, Raster und Erklärqualität prüfbar.",
+      "satz": "Der erweiterte Didaktik-Prüfstand bewertet Tempo bis zur ersten Kachel, Matrix-Raster sowie Erklär- und Fragequalität über fünf Physik-Szenarien samt neuem CLI-Unterbefehl.",
+      "ziel": "einstellungen/werkstatt",
+      "probier": "Starte im Terminal „lern didaktik-pruefstand“ für den Offline-Referenzlauf über alle fünf Szenarien.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "applet-regie-trennung-0886",
+      "titel": "Behoben: Applet-Regie mischte Demo und Aufforderung",
+      "satz": "Ein Erklärschritt mit automatischem Regler-Befehl fordert dich nicht mehr im selben Zug zum Verstellen auf, während ältere gespeicherte Abschnitte unverändert spielbar bleiben.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "brett-buchstabe-abstand-0886",
+      "titel": "Behoben: Buchstaben-Badge überdeckte Hinweis",
+      "satz": "Hinweisleiste und Kachelfuß reservieren jetzt genug rechten Abstand, damit das kleine Buchstaben-Badge auf kompakten Matrix-Zellen keinen Text mehr verdeckt.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "uebung-planungs-inaktivitaet-0886",
+      "titel": "Behoben: Vorzeitiger Abbruch bei Übungsplanung",
+      "satz": "Die 120-Sekunden-Planungsfrist zählt jetzt nur noch echte Inaktivität und wird bei laufenden Lebenszeichen zurückgesetzt, während die 10-Minuten-Gesamtgrenze weiter schützt.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "messfragen-verstaendnis-0886",
+      "titel": "Behoben: Messfragen fragten zu viel Rechenarbeit ab",
+      "satz": "Messfragen prüfen jetzt vorrangig Verständnis, Konzepte, Zusammenhänge, Grenzfälle sowie Einheiten und Vorzeichen statt langwieriger mehrschrittiger Rechnungen.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "feedback-symbol-oben-rechts-0886",
+      "titel": "Behoben: Doppeltes Feedback-Symbol am unteren Rand",
+      "satz": "Die Feedback-Knöpfe am unteren Rand sind entfernt, sodass überall nur noch das einheitliche Symbol oben rechts erscheint – auch auf Morgen-Check-in und Abend-Check-out.",
+      "ziel": "heute",
+      "art": "bug"
+    },
+    {
+      "id": "erklaer-formeln-zentriert-0885-nachtrag",
+      "titel": "Behoben: Display-Formeln in Erklärkacheln",
+      "satz": "Breite Display-Formeln in Erklärkacheln werden jetzt sauber zentriert, nur bis zur lesbaren Untergrenze verkleinert und bei Bedarf horizontal scrollbar dargestellt.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.85": [
     {
       "id": "matrix-raster-lektion-0885",
