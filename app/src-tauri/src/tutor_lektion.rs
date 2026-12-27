@@ -399,7 +399,8 @@ pub(crate) fn assembler_live_aktionen(
 
 /// Tracks live section-build progress written to the protocol log (e.g. by subscription CLIs via
 /// MCP) so `Live-Aktivität`, `schreibt`, and `lauf.schreiben` advance during
-/// `lektion_vorbereitungsrunde` (#3093).
+/// `lektion_vorbereitungsrunde` (#3093). Tiles use an unnumbered label so they never collide with
+/// the per-round counter in `MeldenderKasten` (API path).
 #[derive(Default)]
 struct AbschnittLiveMelder {
     schreiben_gestartet: bool,
@@ -426,7 +427,7 @@ impl AbschnittLiveMelder {
                                 self.schreiben_gestartet = true;
                                 gestartet = true;
                             }
-                            aktionen.push(format!("Kachel {} bauen", self.kacheln.len()));
+                            aktionen.push("Kachel bauen".to_string());
                         }
                     }
                 }
@@ -2835,7 +2836,7 @@ mod tests {
         .unwrap();
         assert_eq!(melder.neue_aktionen(&vault, &plan_id), (false, vec![]));
 
-        // First tile request marks writing started and emits „Kachel 1 bauen“.
+        // First tile request marks writing started and emits unnumbered „Kachel bauen“.
         let t1 = lege_tafel("Kachel 1");
         lern_core::bretter::protokoll::schreibe(
             &vault,
@@ -2854,7 +2855,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             melder.neue_aktionen(&vault, &plan_id),
-            (true, vec!["Kachel 1 bauen".to_string()])
+            (true, vec!["Kachel bauen".to_string()])
         );
         // Polling again without new events produces nothing.
         assert_eq!(melder.neue_aktionen(&vault, &plan_id), (false, vec![]));
@@ -2867,7 +2868,7 @@ mod tests {
         );
         assert_eq!(melder.neue_aktionen(&vault, &plan_id), (false, vec![]));
 
-        // Second tile and section advance cleanly to Kachel 2 / Schritt 2.
+        // Second tile (e.g. revision round) also uses „Kachel bauen“ without a competing counter.
         let t2 = lege_tafel("Kachel 2");
         lern_core::bretter::protokoll::schreibe(
             &vault,
@@ -2886,7 +2887,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             melder.neue_aktionen(&vault, &plan_id),
-            (false, vec!["Kachel 2 bauen".to_string()])
+            (false, vec!["Kachel bauen".to_string()])
         );
     }
 }

@@ -484,25 +484,27 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
         },
         (a) =>
           aktuell() &&
-          setLauf((l) =>
-            l?.art === "liest"
-              ? {
-                  ...l,
-                  aktion: a,
-                  letzteAktivitaet: Date.now(),
-                  pause: pauseNach(l, Date.now()),
-                  aktionen: l.aktionen.at(-1) === a ? l.aktionen : [...l.aktionen, a],
-                  schreibt: Math.max(
-                    l.schreibt,
-                    Number(
-                      /^Schritt (\d+) schreiben$/.exec(a)?.[1] ??
-                        /^Kachel (\d+) bauen$/.exec(a)?.[1] ??
-                        0,
-                    ),
-                  ),
-                }
-              : l,
-          ),
+          setLauf((l) => {
+            if (l?.art !== "liest") return l;
+            const letzte = l.aktionen.at(-1) ?? "";
+            // Unnumbered `Kachel bauen` from the protocol log matches the API path's `Kachel N bauen` right before it.
+            const doppelt =
+              letzte === a ||
+              (a === "Kachel bauen" && /^Kachel \d+ bauen$/.test(letzte));
+            return {
+              ...l,
+              aktion: doppelt ? l.aktion : a,
+              letzteAktivitaet: Date.now(),
+              pause: pauseNach(l, Date.now()),
+              aktionen: doppelt ? l.aktionen : [...l.aktionen, a],
+              // Tile messages only prove writing started; revised tiles must not count as new steps.
+              schreibt: Math.max(
+                l.schreibt,
+                Number(/^Schritt (\d+) schreiben$/.exec(a)?.[1] ?? 0),
+                /^Kachel (?:\d+ )?bauen$/.test(a) ? 1 : 0,
+              ),
+            };
+          }),
         neu,
         (m) =>
           aktuell() &&

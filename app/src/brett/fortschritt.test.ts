@@ -199,6 +199,7 @@ describe("FB3087: Einheitliche Live-Schritte inkl. Assembler-Info", () => {
     expect(erledigt("Theorie vorbereiten")).toBe("Theorie vorbereitet");
     expect(erledigt("Blatt lesen")).toBe("Blatt gelesen");
     expect(erledigt("Vertieft planen")).toBe("Vertieft geplant");
+    expect(erledigt("Kachel bauen")).toBe("Kachel gebaut");
   });
 });
 
@@ -225,6 +226,29 @@ describe("AT0886-LEKTION-LIVE (#3093): Fortschritt und Live-Aktivität bleiben n
     expect(alleAbschnitteBereit.gesamt).toBeCloseTo(0.99);
     expect(alleAbschnitteBereit.fertig).toBe(false);
     expect(alleAbschnitteBereit.schritt.text).toBe("Abschnitte prüfen: 2 von 2");
+  });
+
+  it("zählt nachgebesserte Kacheln nicht als neue Schritte (nur Start von Schreiben)", () => {
+    // 4 planned steps, Kachel 1..4 emitted (capped at schreibt=1), 1 section ready -> NOT „4 von 4“ / 72 %.
+    const eineBereit = fortschritt({
+      ...START,
+      gelesen: 2,
+      geplant: 4,
+      schreibt: 1,
+      abschnitte: { bereit: 1, geplant: 4 },
+    });
+    expect(eineBereit.schritt.text).toBe("Schritte schreiben: 1 von 4");
+    expect(eineBereit.gesamt).toBeCloseTo(0.475);
+
+    const zweiBereit = fortschritt({
+      ...START,
+      gelesen: 2,
+      geplant: 4,
+      schreibt: 1,
+      abschnitte: { bereit: 2, geplant: 4 },
+    });
+    expect(zweiBereit.schritt.text).toBe("Schritte schreiben: 2 von 4");
+    expect(zweiBereit.gesamt).toBeCloseTo(0.65);
   });
 
   it("löst ein veraltetes Gliederung planen durch den echten Kern-Schritt ab", () => {

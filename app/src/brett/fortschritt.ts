@@ -78,6 +78,7 @@ export function fortschritt(l: LaufStand): Fortschritt {
     !!l.abschnitte &&
     l.abschnitte.geplant > 0 &&
     l.abschnitte.bereit >= l.abschnitte.geplant;
+  const schreibtWert = Math.max(l.schreibt, fertigAbschnitte);
   const schritt = fertig
     ? { text: "Fertig", anteil: 1 }
     : (l.planFertig || abschnitteAlleDa) && l.abschnitte
@@ -85,16 +86,11 @@ export function fortschritt(l: LaufStand): Fortschritt {
           text: `Abschnitte prüfen: ${l.abschnitte.bereit} von ${l.abschnitte.geplant}`,
           anteil: pruefen,
         }
-      : l.schreibt > 0 && l.geplant > 0
+      : schreibtWert > 0 && l.geplant > 0
         ? {
-            text: `Schritte schreiben: ${Math.min(l.schreibt, l.geplant)} von ${l.geplant}`,
+            text: `Schritte schreiben: ${Math.min(schreibtWert, l.geplant)} von ${l.geplant}`,
             anteil: schreiben,
           }
-        : fertigAbschnitte > 0 && l.geplant > 0
-          ? {
-              text: `Schritte schreiben: ${Math.min(fertigAbschnitte, l.geplant)} von ${l.geplant}`,
-              anteil: schreiben,
-            }
           : l.geplant > 0 ||
               (l.quellen > 0 && l.gelesen >= l.quellen) ||
               l.quellen === 0
@@ -131,6 +127,7 @@ export interface VerlaufZeile {
 const ERLEDIGT: [RegExp, string][] = [
   [/^Schritt (\d+) schreiben$/, "Schritt $1 geschrieben"],
   [/^Kachel (\d+) bauen$/, "Kachel $1 gebaut"],
+  [/^Kachel bauen$/, "Kachel gebaut"],
   [/^Kachel schreiben$/, "Kachel geschrieben"],
   [/^Drehbuch schreiben$/, "Drehbuch geschrieben"],
   [/^Quelle lesen$/, "Quelle gelesen"],
