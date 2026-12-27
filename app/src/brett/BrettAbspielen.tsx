@@ -453,9 +453,15 @@ export function BrettAbspielen({
     freiSteuerung.abonniere,
     () => freiSteuerung.zustand().letzteAntwortBrett ?? null,
   );
+  const nurZeiger =
+    !!block &&
+    !block.art &&
+    block.kacheln.length === 0 &&
+    block.schritte.length > 0 &&
+    block.schritte.every((s) => !s.satz && !!s.zeiger?.length);
   const selbst = useRef<string | null>(null);
   useEffect(() => {
-    if (!block || bestaetigt || !fertig || legt || laeuft || !hoert || halt || fragtAnsatz || planFertig || istBrettGestoppt(echt.id)) return;
+    if (!block || nurZeiger || bestaetigt || !fertig || legt || laeuft || !hoert || halt || fragtAnsatz || planFertig || istBrettGestoppt(echt.id)) return;
     if (selbst.current === block.id || geschrieben.current === block.id) return;
     if (chat.zustand().frage || rahmen.current?.querySelector(".brett-el[data-offen]")) return;
     const antwortFuerDiesesBrett = letzteAntwortBrett === null || letzteAntwortBrett === echt.id;

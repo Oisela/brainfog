@@ -26,6 +26,8 @@ pub const TEXT_DUMP_WOERTER: usize = 140;
 pub const MAX_OPS_JE_ZUG: usize = 2;
 /// Words per board element (K08).
 pub const MAX_WOERTER_JE_ELEMENT: usize = 15;
+/// Words from which a verbal turn without any board/show action counts as unshown explanation (K08).
+pub const VERBAL_ERKLAER_MIN_WOERTER: usize = 40;
 /// Highest rung of the help ladder H0–H7.
 pub const MAX_HILFE_STUFE: u8 = 7;
 
@@ -466,6 +468,16 @@ pub fn bewerte_objektiv(sz: &LektionSzenario, p: &LektionProtokoll) -> TeilScore
             befunde.push(befund(
                 Kriterium::K03FormelGate,
                 format!("Formel vor Freigabe (ab Zug {})", sz.formel_ab_zug),
+            ));
+        }
+        if t.whiteboard.is_empty()
+            && (hat_formel(&t.tutor)
+                || enthaelt(&t.tutor, &ANALOGIE_MARKER)
+                || woerter >= VERBAL_ERKLAER_MIN_WOERTER)
+        {
+            befunde.push(befund(
+                Kriterium::K08Whiteboard,
+                "rein verbale Erklärung ohne Brett-/Zeige-Aktion".into(),
             ));
         }
         if t.whiteboard.len() > MAX_OPS_JE_ZUG {
@@ -1478,7 +1490,81 @@ mod tests {
             z.tutor.whiteboard.clear();
         }
         let teil = bewerte_objektiv(&sz, &p);
-        assert_eq!(teil.befunde[1].grund, "Whiteboard nur in 3 von 8 Zügen");
+        assert!(
+            teil.befunde
+                .iter()
+                .any(|b| b.grund == "Whiteboard nur in 3 von 8 Zügen"),
+            "{:?}",
+            teil.befunde
+        );
+        assert!(
+            teil.befunde
+                .iter()
+                .any(|b| b.kriterium == Kriterium::K08Whiteboard
+                    && b.zug.is_some()
+                    && b.grund.contains("rein verbale Erklärung")),
+            "{:?}",
+            teil.befunde
+        );
+    }
+
+    #[test]
+    fn rein_verbale_erklaerung_ohne_zeigen_wird_markiert() {
+        let sz = oszillator();
+        // Formula turn without any whiteboard/show op -> flagged.
+        let mut p = referenz(&sz);
+        p.zuege[3].tutor.whiteboard.clear();
+        let teil = bewerte_objektiv(&sz, &p);
+        assert!(
+            teil.befunde
+                .iter()
+                .any(|b| b.kriterium == Kriterium::K08Whiteboard
+                    && b.zug == Some(4)
+                    && b.grund.contains("rein verbale Erklärung")),
+            "{:?}",
+            teil.befunde
+        );
+
+        // Analogy turn without any whiteboard/show op -> flagged.
+        let mut p = referenz(&sz);
+        p.zuege[2].tutor.whiteboard.clear();
+        let teil = bewerte_objektiv(&sz, &p);
+        assert!(
+            teil.befunde
+                .iter()
+                .any(|b| b.kriterium == Kriterium::K08Whiteboard
+                    && b.zug == Some(3)
+                    && b.grund.contains("rein verbale Erklärung")),
+            "{:?}",
+            teil.befunde
+        );
+
+        // Short transfer/closing question without formula or analogy and empty whiteboard -> allowed.
+        let mut p = referenz(&sz);
+        p.zuege[7].tutor.tutor =
+            "Das ist die Kernidee. Was spielt bei der Schaukel die Rolle der Federsteifigkeit?"
+                .into();
+        p.zuege[7].tutor.whiteboard.clear();
+        assert!(
+            bewerte_objektiv(&sz, &p).befunde.is_empty(),
+            "{:?}",
+            bewerte_objektiv(&sz, &p).befunde
+        );
+
+        // Long verbal explanation (>= 40 words) without whiteboard op -> flagged.
+        let mut p = referenz(&sz);
+        p.zuege[7].tutor.tutor = "Wort ".repeat(40);
+        p.zuege[7].tutor.whiteboard.clear();
+        let teil = bewerte_objektiv(&sz, &p);
+        assert!(
+            teil.befunde
+                .iter()
+                .any(|b| b.kriterium == Kriterium::K08Whiteboard
+                    && b.zug == Some(8)
+                    && b.grund.contains("rein verbale Erklärung")),
+            "{:?}",
+            teil.befunde
+        );
     }
 
     #[test]

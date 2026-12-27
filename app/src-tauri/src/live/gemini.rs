@@ -567,12 +567,14 @@ async fn conversation(
             }
             let jetzt = Local::now().fixed_offset();
             let brett = aktuelles_brett(&vault, live_brett.as_deref(), jetzt);
-            // FW1: a larger formula the voice said stands on the board too; a failure only loses the tile.
+            // FW1: a larger formula the voice said stands on the board too and is highlighted; a failure only loses the tile.
             if let Some(b) = brett.as_deref().filter(|_| !answer.is_empty()) {
-                if let Ok(n) =
-                    lern_core::bretter::chat_formel::auflegen_gesprochen(&vault, b, answer, jetzt)
+                if let Ok((n, gezeigt)) =
+                    lern_core::bretter::chat_formel::auflegen_gesprochen_und_zeigen(
+                        &vault, b, answer, seit, jetzt,
+                    )
                 {
-                    if n > 0 {
+                    if n > 0 || gezeigt {
                         let _ = tauri::Emitter::emit(app, crate::brett::VERLAUF_EREIGNIS, ());
                     }
                 }
