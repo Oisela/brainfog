@@ -158,7 +158,6 @@ export class FreiSteuerung {
     if (this.lauf !== lauf) return true;
     if (ansage && !kontext.brett) {
       // Without a board the tutor takes it to the background and stays free to talk.
-      this.setze({ frage: null, live: null });
       if (dazwischen && this.selbstAngehalten && this.gestoppt === null) {
         this.selbstAngehalten = false;
         chat.setze({ angehalten: false });
@@ -247,7 +246,7 @@ export class FreiSteuerung {
       this.z.stand && { ...this.z.stand, verlauf: [...this.z.stand.verlauf, { frage: f, antwort }] };
     this.hintergrundLaeufe.add(id);
     this.ladeNr++;
-    this.setze({ hintergrund: id, stand: dazu(frage, ansage), zeile: null, meldung: null });
+    this.setze({ frage: null, live: null, hintergrund: id, stand: dazu(frage, ansage), zeile: null, meldung: null });
     halten.hintergrund(id);
     try {
       const a = await this.api.vorbereiten(id, frage, kontext);

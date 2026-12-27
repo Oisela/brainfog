@@ -28,7 +28,12 @@ interface Teile {
 /** A talk with the tutor as far as the bar reads it: the free tutor or the column of a lesson. */
 export interface Gespraech {
   /** `live`: the answer so far while it streams. */
-  zustand: () => { frage: string | null; live?: string | null; stand: { verlauf: { antwort: string }[] } | null };
+  zustand: () => {
+    frage: string | null;
+    live?: string | null;
+    hintergrund?: string | null;
+    stand: { verlauf: { antwort: string }[] } | null;
+  };
   abonniere: (f: () => void) => () => void;
 }
 
@@ -310,6 +315,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
       bereitschaft.add(f);
       return () => bereitschaft.delete(f);
     },
+    () => steuerung.zustand().hintergrund ?? null,
   );
   let knoepfe = 0;
   let ausUhr: ReturnType<typeof setTimeout> | null = null;

@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chat, meldeSprecher, spricht } from "../brett/chat";
 import { ansichtStand } from "../layout/ansichtStand";
-import type { FreiZustand } from "../tutor/frei/steuerung";
+import { FreiSteuerung, type FreiZustand } from "../tutor/frei/steuerung";
+import type { FreiApi } from "../tutor/frei/api";
 import { neueAufnahme } from "./aufnahme";
 import { MAX_TTS_WARTESCHLANGE, neueLeiste, saetze, VORLESEN_KEY } from "./leiste";
 import { LIVE_REGELN_KEY, merkeRegeln, neuerLive, type LiveApi, type LiveMeldung } from "./live";
@@ -654,6 +655,146 @@ describe("an answer sentence by sentence (LF1)", () => {
       steuerung.antwortet("Das darf nicht mehr vorgelesen werden.");
       await Promise.resolve();
       expect(api.gesprochen).toEqual([]);
+      await live.aus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#3049: recovers cleanly after a failed tutor turn in Kette mode without a stray acknowledgement", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = stimme();
+      const gesendet: string[] = [];
+      const steuerung = tutor();
+      const live = neuerLive(api, (text) => {
+        gesendet.push(text);
+        steuerung.fragt(text);
+        return true;
+      });
+      const leiste = neueLeiste({ api, live, aufnahme: neueAufnahme(mikrofon()), steuerung });
+      await live.ein();
+
+      api.hoert({ art: "gehoert", text: "Erste Frage" });
+      expect(leiste.zustand().verarbeitet).toBe(true);
+
+      vi.advanceTimersByTime(400);
+      steuerung.scheitert();
+      expect(leiste.zustand().verarbeitet).toBe(false);
+      expect(live.zustand().an).toBe(true);
+
+      // No delayed acknowledgement plays after the failed turn.
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(api.gesprochen).toEqual([]);
+
+      // Next spoken turn immediately works and is spoken.
+      api.hoert({ art: "gehoert", text: "Zweite Frage" });
+      expect(gesendet).toEqual(["Erste Frage", "Zweite Frage"]);
+      expect(leiste.zustand().verarbeitet).toBe(true);
+      steuerung.antwortet("Antwort auf die zweite Frage.");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(leiste.zustand().verarbeitet).toBe(false);
+      expect(api.gesprochen).toEqual(["Antwort auf die zweite Frage."]);
+      leiste.zerstoere();
+      await live.aus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#3049: surfaces TTS failure in live Kette mode and leaves verarbeitet cleared", async () => {
+    const api = stimme();
+    api.fehlt = true;
+    const steuerung = tutor();
+    const live = neuerLive(api, (text) => {
+      steuerung.fragt(text);
+      return true;
+    });
+    const leiste = neueLeiste({ api, live, aufnahme: neueAufnahme(mikrofon()), steuerung });
+    await live.ein();
+
+    api.hoert({ art: "gehoert", text: "Was ist ein Feld?" });
+    steuerung.antwortet("Ein Feld ordnet jedem Punkt einen Wert zu.");
+    await vi.waitFor(() =>
+      expect(live.zustand().fehler).toBe("Für die Stimme fehlt eine Verbindung zu ElevenLabs."),
+    );
+    expect(live.zustand().an).toBe(true);
+    expect(leiste.zustand().verarbeitet).toBe(false);
+    leiste.zerstoere();
+    await live.aus();
+  });
+
+  it("#3049: speaks the background announcement (or keeps waiting acknowledgement) when a question moves to BG2", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = stimme();
+      let beendeBg!: (v: Awaited<ReturnType<FreiApi["vorbereiten"]>>) => void;
+      const frei = new FreiSteuerung({
+        stand: async () => ({ bereit: true, grund: null, budget: null, verlauf: [], laeuft: false }),
+        frage: async () => ({ text: "", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] }),
+        hintergrundAnsage: async () => "Ich bereite das vor, einen Moment.",
+        vorbereiten: () => new Promise((r) => (beendeBg = r)),
+        leeren: async () => {},
+        oeffnen: async () => {},
+        loeschen: async () => {},
+        vorhabenAusfuehren: async () => {},
+        vorhabenVerwerfen: async () => {},
+        blattLesen: async () => {
+          throw new Error("nicht erwartet");
+        },
+        blattEintragen: async () => ({ blatt: "B", fach: "F" }),
+        abbrechen: async () => {},
+      });
+      await frei.lade();
+      const live = neuerLive(api, (text) => {
+        void frei.frage(text, { ansicht: "heute", fach: null, blatt: null });
+        return true;
+      });
+      const leiste = neueLeiste({ api, live, aufnahme: neueAufnahme(mikrofon()), steuerung: frei });
+      await live.ein();
+
+      api.hoert({ art: "gehoert", text: "Erkläre den Satz von Gauß ausführlich." });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(frei.zustand().hintergrund).toBeTruthy();
+
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(api.gesprochen.length).toBeGreaterThan(0);
+      expect(api.gesprochen).toEqual(["Ich bereite das vor, einen Moment."]);
+      expect(leiste.zustand().verarbeitet).toBe(false);
+
+      beendeBg({ text: "Fertig.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      leiste.zerstoere();
+      await live.aus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#3049: preserves seitMs on the first spoken sentence when an answer is only spoken at turn end", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = stimme();
+      const steuerung = tutor();
+      const live = neuerLive(api, (text) => {
+        steuerung.fragt(text);
+        return true;
+      });
+      const leiste = neueLeiste({ api, live, aufnahme: neueAufnahme(mikrofon()), steuerung });
+      await live.ein();
+
+      api.hoert({ art: "gehoert", text: "Was ist ein Fluss?" });
+      vi.advanceTimersByTime(500);
+      steuerung.antwortet("Ein Fluss geht durch eine Fläche.");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(api.gesprochen).toEqual(["Ein Fluss geht durch eine Fläche."]);
+      expect(api.sprich).toHaveBeenCalledTimes(1);
+      expect(api.sprich.mock.calls[0]).toEqual(["Ein Fluss geht durch eine Fläche.", 500]);
+
+      api.fertig();
+      await vi.advanceTimersByTimeAsync(0);
+      leiste.zerstoere();
       await live.aus();
     } finally {
       vi.useRealTimers();
