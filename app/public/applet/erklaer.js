@@ -289,29 +289,29 @@
     var cl = Math.max(q.left, clip.left), cr = Math.min(q.right, clip.right);
     return cr > cl ? { left: cl, top: q.top, right: cr, bottom: q.bottom, width: cr - cl, height: q.bottom - q.top } : null;
   }
-  // Scales wide display formulas down to a readable floor so they stay centered without needless
-  // scrollbars; extraordinarily long formulas fall back to horizontal scrolling inside `.katex-display`.
-  var FORMEL_MIN_FAKTOR = 0.72;
+  // Scales wide display formulas down to the 1rem readability floor (#2025, #3055);
+  // formulas still wider at 1rem fall back to horizontal scrolling inside `.katex-display`.
   function passeFormelnEin() {
+    var minPx = parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
     var liste = document.querySelectorAll(".katex-display");
     for (var i = 0; i < liste.length; i++) {
       var kd = liste[i];
-      if (kd.hasAttribute("data-erklaer-fs")) {
-        var orig = kd.getAttribute("data-erklaer-fs");
-        if (orig) kd.style.fontSize = orig;
-        else kd.style.removeProperty("font-size");
-        kd.removeAttribute("data-erklaer-fs");
-      }
       var k = kd.querySelector(".katex");
       if (!k) continue;
+      if (k.hasAttribute("data-erklaer-fs")) {
+        var orig = k.getAttribute("data-erklaer-fs");
+        if (orig) k.style.fontSize = orig;
+        else k.style.removeProperty("font-size");
+        k.removeAttribute("data-erklaer-fs");
+      }
       var verfuegbar = kd.clientWidth;
       var innen = Math.max(k.scrollWidth || 0, k.getBoundingClientRect().width || 0);
       if (!(verfuegbar > 0) || !(innen > verfuegbar + 1)) continue;
-      var basis = parseFloat(window.getComputedStyle(kd).fontSize);
-      if (!(basis > 0)) continue;
-      var faktor = Math.max(FORMEL_MIN_FAKTOR, (verfuegbar - 2) / innen);
-      kd.setAttribute("data-erklaer-fs", kd.style.fontSize || "");
-      kd.style.fontSize = (basis * faktor).toFixed(2) + "px";
+      var basis = parseFloat(window.getComputedStyle(k).fontSize);
+      if (!(basis > minPx)) continue;
+      var ziel = Math.max(minPx, (basis * (verfuegbar - 2)) / innen);
+      k.setAttribute("data-erklaer-fs", k.style.fontSize || "");
+      k.style.fontSize = ziel.toFixed(2) + "px";
     }
   }
   // The real outline of what is set there. KaTeX's own boxes are only as high as a line of text, so
@@ -937,8 +937,8 @@
     var texte = beschriftungen();
     texte.forEach(function (m) {
       var clip = m.formel ? formelClip(m.el) : null;
-      var rects = clip ? m.rects.map(function (r) { return clipH(r, clip); }).filter(Boolean) : m.rects;
-      if (rects.some(function (r) { return ragt(r, B, H); })) befunde.push(vor + "Text „" + m.text + "“ ragt über den Rand der Kachel.");
+      if (clip) m.rects = m.rects.map(function (r) { return clipH(r, clip); }).filter(Boolean);
+      if (m.rects.some(function (r) { return ragt(r, B, H); })) befunde.push(vor + "Text „" + m.text + "“ ragt über den Rand der Kachel.");
     });
     alleTeile().forEach(function (n) {
       if (n.indexOf("regler-") === 0 && regler[n.slice(7)]) return;

@@ -344,10 +344,71 @@ describe.skipIf(!chromium)("Grundgerüst im Browser", () => {
     const autoRenderJs = readFileSync(new URL("../../node_modules/katex/dist/contrib/auto-render.min.js", import.meta.url), "utf8");
     const renderMath =
       'renderMathInElement(document.body, { delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }], throwOnError: false });';
-    const html = `<style>${tokensCss}</style><style>${tafelRahmenCss}</style><style>${katexCss}</style><script>${katexJs}</script><script>${autoRenderJs}</script>
+    const html = `<style>${tokensCss}</style><style>${tafelRahmenCss}</style><style>${katexCss}</style><style>${erklaerCss}</style><script>${katexJs}</script><script>${autoRenderJs}</script>
       <div class="formel-zeile" data-schritt="1" data-teil="kurz">$$E_n = \\hbar\\omega\\left(n + \\dfrac{1}{2}\\right)$$</div>
       <div class="formel-zeile" data-schritt="2" data-teil="sehrlang">$$\\psi_n(x) = \\dfrac{1}{\\sqrt{2^n n!}}\\left(\\dfrac{m\\omega}{\\pi\\hbar}\\right)^{1/4} e^{-\\frac{m\\omega x^2}{2\\hbar}} H_n\\!\\left(\\sqrt{\\dfrac{m\\omega}{\\hbar}}\\,x\\right) = \\sum_{k=0}^{\\lfloor n/2\\rfloor} c_{n,k}\\,\\xi^{n-2k} e^{-\\xi^2/2} + \\int_{-\\infty}^{\\infty} \\tilde{\\psi}_n(k) e^{ikx}\\,\\mathrm{d}k$$</div>`;
     const schritte = await probe(html, renderMath, { b: 560, h: 540 });
     expect(schritte.flatMap((s) => s.befunde)).toEqual([]);
+  }, 30_000);
+
+  it("fits a moderately wide display formula to scrollWidth <= clientWidth without dropping below 1rem (#3055)", async () => {
+    const tokensCss = readFileSync(new URL("../design/tokens.css", import.meta.url), "utf8");
+    const tafelRahmenCss = readFileSync(new URL("./tafel-rahmen.css", import.meta.url), "utf8");
+    const autoRenderJs = readFileSync(new URL("../../node_modules/katex/dist/contrib/auto-render.min.js", import.meta.url), "utf8");
+    const renderMath =
+      'renderMathInElement(document.body, { delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }], throwOnError: false });';
+    const html = `<style>${tokensCss}</style><style>${tafelRahmenCss}</style><style>${katexCss}</style><style>${erklaerCss}</style><script>${katexJs}</script><script>${autoRenderJs}</script>
+      <div id="wrap" data-schritt="1">$$a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9 + a_{10} + a_{11} + a_{12}$$</div>`;
+    const { frame, sende } = await kachel(page, html, renderMath, { b: 900, h: 300 });
+    await sende({ typ: "init" });
+    await sende({ typ: "befehl", nr: 1, befehl: { schritt: 1 } });
+    await frame.waitForSelector("#wrap .katex-display .katex");
+    const natural = await frame.evaluate(() => {
+      const k = document.querySelector("#wrap .katex-display .katex")!;
+      const r = document.createRange();
+      r.selectNodeContents(k.querySelector(".katex-html")!);
+      const cs = getComputedStyle(document.body);
+      const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      return { w: r.getBoundingClientRect().width, fs: parseFloat(getComputedStyle(k).fontSize), pad };
+    });
+    const zielBreite = Math.ceil(natural.w * 0.95 + natural.pad);
+    await page.evaluate((b: number) => {
+      const f = document.getElementById("k")!;
+      f.style.width = `${b}px`;
+    }, zielBreite);
+    await frame.waitForFunction((b: number) => innerWidth === b, zielBreite);
+    await sende({ typ: "init" });
+    await new Promise((r) => setTimeout(r, 80));
+    const nachher = await frame.evaluate(() => {
+      const kd = document.querySelector("#wrap .katex-display")!;
+      const k = kd.querySelector(".katex")!;
+      const rootFs = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      return {
+        scrollW: kd.scrollWidth,
+        clientW: kd.clientWidth,
+        fs: parseFloat(getComputedStyle(k).fontSize),
+        rootFs,
+      };
+    });
+    expect(nachher.fs).toBeGreaterThanOrEqual(nachher.rootFs - 0.01);
+    expect(nachher.fs).toBeLessThan(natural.fs);
+    expect(nachher.scrollW).toBeLessThanOrEqual(nachher.clientW);
+  }, 30_000);
+
+  it("does not report a false overlap between a scrolled long formula and a neighbour in a 2-column grid (#3055)", async () => {
+    const tokensCss = readFileSync(new URL("../design/tokens.css", import.meta.url), "utf8");
+    const tafelRahmenCss = readFileSync(new URL("./tafel-rahmen.css", import.meta.url), "utf8");
+    const autoRenderJs = readFileSync(new URL("../../node_modules/katex/dist/contrib/auto-render.min.js", import.meta.url), "utf8");
+    const renderMath =
+      'renderMathInElement(document.body, { delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }], throwOnError: false });';
+    const html = `<style>${tokensCss}</style><style>${tafelRahmenCss}</style><style>${katexCss}</style><style>${erklaerCss}</style><script>${katexJs}</script><script>${autoRenderJs}</script>
+      <div data-schritt="1" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="formel-zeile">$$a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9 + a_{10} + a_{11} + a_{12}$$</div>
+        <div class="formel-zeile">$$F = ma$$</div>
+      </div>`;
+    for (const breite of [800, 560, 480]) {
+      const schritte = await probe(html, renderMath, { b: breite, h: 300 });
+      expect(schritte.flatMap((s) => s.befunde), `Breite ${breite}`).toEqual([]);
+    }
   }, 30_000);
 });

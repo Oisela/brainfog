@@ -669,9 +669,9 @@ describe("getippte Zeilen", () => {
     expect(css).toMatch(/\.formel-zeile\s*>\s*\.katex-display\s*\{[^}]*margin:\s*0/);
   });
 
-  it("scales wide .katex-display formulas down to a readable floor and clips scrolled fallback in probe (#3055)", async () => {
+  it("scales wide .katex-display > .katex formulas down to the 1rem floor and clips scrolled fallback in probe (#3055)", async () => {
     const { doc, gesendet, sende } = kachel(
-      '<div class="formel-zeile" id="fz" data-schritt="1" data-teil="sehrlang" style="overflow-x:auto"><span class="katex-display" id="kd" style="overflow-x:auto;font-size:18px"><span class="katex" id="k">E = mc^2 + ...</span></span></div>',
+      '<div class="formel-zeile" id="fz" data-schritt="1" data-teil="sehrlang" style="overflow-x:auto"><span class="katex-display" id="kd" style="overflow-x:auto"><span class="katex" id="k" style="font-size:18px">E = mc^2 + ...</span></span></div>',
     );
     Object.defineProperty(doc.documentElement, "clientWidth", { value: 560, configurable: true });
     Object.defineProperty(doc.documentElement, "clientHeight", { value: 400, configurable: true });
@@ -684,7 +684,7 @@ describe("getippte Zeilen", () => {
     fz.getBoundingClientRect = () => rect(24, 20, 512, 60);
     kd.getBoundingClientRect = () => rect(36, 28, 488, 44);
     Object.defineProperty(kd, "clientWidth", { value: 488, configurable: true });
-    // Formula is wider than 488px: auto-scaling reduces font-size, floored at 72% (12.96px).
+    // Formula is far wider than 488px: auto-scaling stops at the 1rem (16px) floor (#2025).
     let formelBreite = 800;
     Object.defineProperty(k, "scrollWidth", { get: () => formelBreite, configurable: true });
     k.getBoundingClientRect = () => rect(36, 28, formelBreite, 44);
@@ -692,22 +692,23 @@ describe("getippte Zeilen", () => {
 
     sende({ typ: "probe", nr: 3055 });
     await new Promise((r) => setTimeout(r, 30));
-    expect(kd.style.fontSize).toBe("12.96px");
+    expect(k.style.fontSize).toBe("16px");
+    expect(kd.style.fontSize).toBe("");
     const schritt1 = gesendet.find((n) => n.typ === "probe" && n.nr === 3055 && n.schritt === 1);
     const befunde = schritt1 && schritt1.typ === "probe" ? schritt1.befunde : [];
     expect(befunde).toEqual([]);
 
-    // Moderately wide formula (600px in 488px box) scales proportionally to fit (486/600 * 18 = 14.58px).
-    formelBreite = 600;
+    // Moderately wide formula (520px in 488px box) scales proportionally to fit (486/520 * 18 = 16.82px).
+    formelBreite = 520;
     sende({ typ: "init" });
     await new Promise((r) => setTimeout(r, 20));
-    expect(kd.style.fontSize).toBe("14.58px");
+    expect(k.style.fontSize).toBe("16.82px");
 
     // Once the container grows wide enough, original inline font-size is restored cleanly.
     formelBreite = 400;
     sende({ typ: "probe", nr: 3056 });
     await new Promise((r) => setTimeout(r, 30));
-    expect(kd.style.fontSize).toBe("18px");
+    expect(k.style.fontSize).toBe("18px");
 
     // A formula box whose own card sticks out over the tile edge is still flagged by probe.
     fz.getBoundingClientRect = () => rect(24, 20, 620, 60);
