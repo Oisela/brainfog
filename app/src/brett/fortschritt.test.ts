@@ -191,6 +191,9 @@ describe("FB3087: Einheitliche Live-Schritte inkl. Assembler-Info", () => {
     expect(erledigt("Assembler · Cortex-Wissen prüfen: Optik")).toBe("Assembler · Cortex-Wissen geprüft: Optik");
     expect(erledigt("Assembler · Lernregeln laden")).toBe("Assembler · Lernregeln geladen");
     expect(erledigt("Assembler · Suche: Gauß")).toBe("Assembler · Gesucht: Gauß");
+    expect(erledigt("Assembler · Suche: Kondensator laden")).toBe("Assembler · Gesucht: Kondensator laden");
+    expect(erledigt("Assembler · Suche: Ergebnis prüfen")).toBe("Assembler · Gesucht: Ergebnis prüfen");
+    expect(erledigt("Assembler · Suche: Status abfragen")).toBe("Assembler · Gesucht: Status abfragen");
     expect(erledigt("Gliederung planen")).toBe("Gliederung geplant");
     expect(erledigt("Aufgaben planen")).toBe("Aufgaben geplant");
     expect(erledigt("Theorie vorbereiten")).toBe("Theorie vorbereitet");

@@ -349,6 +349,8 @@ pub struct Vorbereitung {
     /// Vision image attachments loaded from image sources (`.png`/`.jpg`/`.webp`), scaled to at
     /// most 1568 px, ready to be sent alongside `auftrag` (#2013).
     pub bilder: Vec<crate::korrektur::Foto>,
+    /// The Cortex resolved from the wish or its selected source / sheet.
+    pub cortex: Option<String>,
 }
 
 /// A dot of the bar: a step (big) or a part of one (small).
@@ -1218,6 +1220,7 @@ pub fn vorbereiten(
         gelesen,
         plan: Some(plan),
         bilder,
+        cortex,
     })
 }
 

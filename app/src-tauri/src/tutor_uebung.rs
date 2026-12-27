@@ -640,8 +640,8 @@ async fn uebung_vorbereiten(
     }
     for aktion in crate::tutor_lektion::assembler_live_aktionen(
         vault,
-        wunsch.cortex.as_deref(),
-        v.gelesen.len(),
+        v.cortex.as_deref(),
+        &v.gelesen,
         v.bilder.len(),
     ) {
         let _ = kanal.send(TutorStueck {
@@ -736,10 +736,6 @@ async fn uebung_vorbereiten(
     }
     runde_ende_log(vault, &ergebnis);
     let (antwort, plan) = ergebnis?;
-    let _ = kanal.send(TutorStueck {
-        aktion: Some("Plan & Aufgaben prüfen".into()),
-        ..TutorStueck::default()
-    });
     Ok(LektionVorbereitet {
         plan,
         gelesen: v.gelesen,

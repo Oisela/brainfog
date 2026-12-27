@@ -330,28 +330,21 @@ async fn lektion_abschnitte_nachbauen<
     Ok(())
 }
 
-/// Deterministic live summary lines of what the Assembler checks/loads before planning (#3087).
+fn quelle_gelesen(zeile: &str) -> bool {
+    let status = zeile.split_once(": ").map_or(zeile, |(_, s)| s);
+    status.contains("gelesen") && !status.contains("nicht gelesen")
+}
+
+/// Deterministic live summary lines of what the Assembler loads/checks before planning (#3087).
 pub(crate) fn assembler_live_aktionen(
     vault: &Vault,
     cortex: Option<&str>,
-    quellen: usize,
+    gelesen: &[String],
     bilder: usize,
 ) -> Vec<String> {
-    let datei =
-        |pfad: &str| std::fs::symlink_metadata(vault.root().join(pfad)).is_ok_and(|m| m.is_file());
-    let kern = lern_core::skills::FREI.len() + lern_core::skills::NACHLADBAR.len();
+    let kern = lern_core::skills::FREI.len();
     let vorlagen = lern_core::bretter::vorlagen::alle().len();
-    let g2_ab = if datei("cortex/g2-kalibrierung.json") {
-        " · A/B aktiv"
-    } else {
-        ""
-    };
     let gedaechtnis = lern_core::skills::gemerkt_schichten(vault, cortex);
-    let g3_ab = if datei("cortex/g3-ab-praeferenzen.json") {
-        " · A/B aktiv"
-    } else {
-        ""
-    };
     let regeln_info = match (gedaechtnis.global.len(), gedaechtnis.cortex_regeln.len()) {
         (0, 0) => "0 Regeln".into(),
         (g, 0) => format!("{g} global"),
@@ -363,6 +356,7 @@ pub(crate) fn assembler_live_aktionen(
         .filter(|c| !c.is_empty())
         .map(|c| format!("Cortex „{c}“"))
         .unwrap_or_else(|| "Ohne Cortex".into());
+    let quellen = gelesen.iter().filter(|z| quelle_gelesen(z)).count();
     let quellen_text = if quellen == 1 {
         "1 Quelle".into()
     } else {
@@ -374,8 +368,8 @@ pub(crate) fn assembler_live_aktionen(
         n => format!(", {n} Bilder"),
     };
     vec![
-        format!("Assembler · Kern & Vorlagen: {kern} Bausteine, {vorlagen} Vorlagen{g2_ab}"),
-        format!("Assembler · Stil & Regeln: {regeln_info}{g3_ab}"),
+        format!("Assembler · Kern & Vorlagen: {kern} Bausteine, {vorlagen} Vorlagen"),
+        format!("Assembler · Stil & Regeln: {regeln_info}"),
         format!("Assembler · {cortex_info}: {quellen_text}{bilder_text}"),
     ]
 }
@@ -418,12 +412,7 @@ async fn lektion_vorbereiten(
         Some(r) => plan::auftrag_mit_antwort(&v.auftrag, &r.frage, &r.antwort),
         None => v.auftrag,
     };
-    for aktion in assembler_live_aktionen(
-        &vault,
-        wunsch.cortex.as_deref(),
-        v.gelesen.len(),
-        v.bilder.len(),
-    ) {
+    for aktion in assembler_live_aktionen(&vault, v.cortex.as_deref(), &v.gelesen, v.bilder.len()) {
         let _ = kanal.send(TutorStueck {
             aktion: Some(aktion),
             ..TutorStueck::default()
@@ -485,10 +474,6 @@ async fn lektion_vorbereiten(
                 &frage,
             ))
             .await?;
-            let _ = kanal.send(TutorStueck {
-                aktion: Some("Abschnitte prüfen".into()),
-                ..TutorStueck::default()
-            });
         }
         Ok((antwort, plan, hinweis))
     };
@@ -2544,14 +2529,22 @@ mod tests {
     fn assembler_live_aktionen_reports_deterministic_vault_context() {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::init(dir.path()).unwrap();
-        let leer = assembler_live_aktionen(&vault, None, 1, 0);
+        let erwartet_bausteine = format!("{} Bausteine", lern_core::skills::FREI.len());
+        let ungelesen = vec![
+            "skript.pdf: Text noch nicht gelesen".into(),
+            "blatt.pdf: Text noch nicht gelesen, er liest selbst".into(),
+            "geheim.pdf: für den Tutor gesperrt".into(),
+            "abc123: nicht auf diesem Gerät".into(),
+            "scan.pdf: keine Seite mit Text, er sucht selbst".into(),
+        ];
+        let leer = assembler_live_aktionen(&vault, None, &ungelesen, 0);
         assert_eq!(leer.len(), 3, "{leer:?}");
         assert!(
             leer[0].starts_with("Assembler · Kern & Vorlagen:"),
             "{leer:?}"
         );
         assert!(
-            leer[0].contains("Bausteine") && leer[0].contains("Vorlagen"),
+            leer[0].contains(&erwartet_bausteine) && leer[0].contains("Vorlagen"),
             "{leer:?}"
         );
         assert!(
@@ -2559,19 +2552,25 @@ mod tests {
             "{leer:?}"
         );
         assert!(
-            leer[2].contains("Ohne Cortex") && leer[2].contains("1 Quelle"),
+            leer[2].contains("Ohne Cortex") && leer[2].contains("0 Quellen"),
             "{leer:?}"
         );
 
         std::fs::create_dir_all(dir.path().join("cortex")).unwrap();
         std::fs::write(dir.path().join("cortex/g2-kalibrierung.json"), "{}").unwrap();
         std::fs::write(dir.path().join("cortex/g3-ab-praeferenzen.json"), "{}").unwrap();
-        let mit = assembler_live_aktionen(&vault, Some("T3"), 2, 3);
-        assert!(mit[0].contains("A/B aktiv"), "{mit:?}");
-        assert!(mit[1].contains("A/B aktiv"), "{mit:?}");
+        let gelesen = vec![
+            "a.pdf: Seite 2 gelesen".into(),
+            "b.md gelesen".into(),
+            "c.pdf gelesen (gekürzt)".into(),
+            "d.pdf: Text noch nicht gelesen".into(),
+        ];
+        let mit = assembler_live_aktionen(&vault, Some("T3"), &gelesen, 3);
+        assert!(!mit[0].contains("A/B aktiv"), "{mit:?}");
+        assert!(!mit[1].contains("A/B aktiv"), "{mit:?}");
         assert!(
             mit[2].contains("Cortex „T3“")
-                && mit[2].contains("2 Quellen")
+                && mit[2].contains("3 Quellen")
                 && mit[2].contains("3 Bilder"),
             "{mit:?}"
         );

@@ -1751,7 +1751,9 @@ fn the_tutor_picks_the_topic_and_the_log_carries_it() {
     let (entropie, _carnot) = (thema("Entropie"), thema("Carnot-Prozess"));
     let mut w = wunsch(&blatt, false, false);
     w.cortex = None;
-    let auftrag = vorbereiten(&v, &w).unwrap().auftrag;
+    let vb = vorbereiten(&v, &w).unwrap();
+    assert_eq!(vb.cortex.as_deref(), Some("T3"));
+    let auftrag = vb.auftrag;
     assert!(
         auftrag.contains(&format!("- {entropie}: Entropie")),
         "{auftrag}"

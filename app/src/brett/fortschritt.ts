@@ -128,10 +128,10 @@ const ERLEDIGT: [RegExp, string][] = [
   [/^Vertieft planen$/, "Vertieft geplant"],
   [/^Abschnitte prüfen$/, "Abschnitte geprüft"],
   [/^Plan & Aufgaben prüfen$/, "Plan & Aufgaben geprüft"],
+  [/^Assembler · Suche(.*)$/, "Assembler · Gesucht$1"],
   [/^Assembler · (.+) prüfen(.*)$/, "Assembler · $1 geprüft$2"],
   [/^Assembler · (.+) abfragen(.*)$/, "Assembler · $1 abgefragt$2"],
   [/^Assembler · (.+) laden(.*)$/, "Assembler · $1 geladen$2"],
-  [/^Assembler · Suche(.*)$/, "Assembler · Gesucht$1"],
   [/^Assembler · Notiz lesen$/, "Assembler · Notiz gelesen"],
 ];
 export const erledigt = (a: string) => {
