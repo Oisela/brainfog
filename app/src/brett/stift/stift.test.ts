@@ -17,6 +17,7 @@ import {
   setzeNurStift,
   shouldIgnoreDrawingPointer,
   strokeBoardWidth,
+  zeigerWerkzeug,
   type ZeigerProbe,
 } from "./eingabe";
 import {
@@ -163,6 +164,37 @@ describe("Stylus input: getCoalescedEvents, pressure curve, palm rejection, Wind
 
     // Normal pen tip must NOT trigger eraser.
     expect(isStylusEraser({ pointerType: "pen", button: 0, buttons: 1 })).toBe(false);
+  });
+
+  it("resolves effective whiteboard tool by pointerType (pen draws, mouse selects/moves when stylus is active)", () => {
+    const ohneStift = { nurStift: false, stiftErkannt: false };
+    const mitStift = { nurStift: false, stiftErkannt: true };
+    const nurStift = { nurStift: true, stiftErkannt: false };
+
+    // Pen draws directly in schieben mode on editable boards, never on read-only boards.
+    expect(zeigerWerkzeug("schieben", "pen", true, ohneStift)).toBe("stift");
+    expect(zeigerWerkzeug("schieben", "pen", false, mitStift)).toBe("schieben");
+
+    // Explicit non-schieben tools stay intact for pen (e.g. eraser, laser pointer, connect).
+    expect(zeigerWerkzeug("radierer", "pen", true, mitStift)).toBe("radierer");
+    expect(zeigerWerkzeug("zeigen", "pen", true, mitStift)).toBe("zeigen");
+    expect(zeigerWerkzeug("verbinden", "pen", true, mitStift)).toBe("verbinden");
+    expect(zeigerWerkzeug("text", "pen", true, mitStift)).toBe("text");
+    expect(zeigerWerkzeug("formel", "pen", true, mitStift)).toBe("formel");
+
+    // Mouse selects/moves in schieben mode, and also in stift mode once a pen is known or "Nur Stift" is on.
+    expect(zeigerWerkzeug("schieben", "mouse", true, ohneStift)).toBe("schieben");
+    expect(zeigerWerkzeug("stift", "mouse", true, mitStift)).toBe("schieben");
+    expect(zeigerWerkzeug("stift", "mouse", true, nurStift)).toBe("schieben");
+
+    // Without pen detection / "Nur Stift", mouse (and empty pointerType in jsdom/happy-dom) can still draw in stift mode.
+    expect(zeigerWerkzeug("stift", "mouse", true, ohneStift)).toBe("stift");
+    expect(zeigerWerkzeug("stift", "", true, ohneStift)).toBe("stift");
+    expect(zeigerWerkzeug("stift", undefined, true, ohneStift)).toBe("stift");
+
+    // Touch keeps toolbar tool (palm rejection is handled by shouldIgnoreDrawingPointer).
+    expect(zeigerWerkzeug("schieben", "touch", true, mitStift)).toBe("schieben");
+    expect(zeigerWerkzeug("stift", "touch", true, ohneStift)).toBe("stift");
   });
 });
 
