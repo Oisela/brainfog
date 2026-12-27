@@ -1,4 +1,44 @@
 {
+  "0.8.84": [
+    {
+      "id": "dateien-pdf-cache-0884",
+      "titel": "Dateien und PDFs bleiben beim Wechseln sofort da",
+      "kurz": "Stelle, Zoom und Baum bleiben erhalten.",
+      "satz": "Beim Zurückwechseln erscheinen PDFs sofort aus dem Zwischenspeicher (Änderungen werden im Hintergrund geprüft), und Seite, Scrollstelle, Zoom, Ordnerauswahl sowie Baumposition bleiben für die Sitzung erhalten.",
+      "ziel": "dateien",
+      "probier": "Öffne ein PDF, blättere und zoome hinein, wechsle kurz in eine andere Ansicht und kehre zurück.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "tutor-onboarding-banner-800x720-0884",
+      "titel": "Behoben: Onboarding-Hinweis bei schmaler Tutor-Spalte",
+      "satz": "In schmalen Tutor-Seitenleisten (etwa bei 800×720) bei aktivem Probeprüfungs-Banner bleiben Onboarding-Hinweis und sein Schließen-Knopf erreichbar, und das Banner hält seitlichen Abstand zum Rand.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "live-tutor-meta-filter-0884",
+      "titel": "Behoben: Überflüssige Meta-Abschlusssätze nach dem Legen",
+      "satz": "Kurze Abschlusssätze ohne Ortsangabe wie „Tabelle und Formel zeigen schon alles“ werden nach dem Legen auf dem Whiteboard herausgefiltert, während inhaltliche Erklärungen erhalten bleiben.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "lektion-weiter-hinweis-fokus-0884",
+      "titel": "Behoben: Hinweise bei blockiertem Lektions-Weiter",
+      "satz": "Auch auf Brettern ohne Schritte zeigt die Lektion jetzt klar an, warum „Weiter“ blockiert ist (offene Frage, gerade lesendes Blatt oder nicht bereiter Tutor), fährt zur offenen Kontrollfrage und setzt den Fokus darauf.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "plan-wizard-markdown-0883-nachtrag",
+      "titel": "Behoben: Markdown in der Plan-Assistent-Begleitung",
+      "satz": "Antworten in der Tutor-Begleitung des Plan-Assistenten werden jetzt formatiert statt mit rohen **-Sternen dargestellt, und der Eingabe-Platzhalter „Was anpassen?“ passt ohne Abschneiden.",
+      "ziel": "lernen",
+      "art": "bug"
+    }
+  ],
   "0.8.83": [
     {
       "id": "kapitelsprung-whiteboard-0883",
