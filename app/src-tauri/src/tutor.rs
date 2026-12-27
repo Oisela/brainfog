@@ -80,12 +80,19 @@ pub struct TutorState {
     /// The running `claude` of the subscription engine and its session.
     #[cfg(feature = "abo-motor")]
     pub(crate) abo: std::sync::Arc<crate::abo_motor::AboState>,
+    /// Monotonic heartbeat counter bumped on stream events and tool calls (#3090).
+    pub(crate) aktivitaet: std::sync::Arc<AtomicU64>,
 }
 
 impl TutorState {
     pub fn vergiss(&self) {
         self.panel.vergiss();
         self.vergiss_frei();
+    }
+
+    /// Marks stream or tool progress so inactivity timeouts reset while the model is working (#3090).
+    pub(crate) fn melde_aktivitaet(&self) {
+        self.aktivitaet.fetch_add(1, Ordering::Relaxed);
     }
 
     /// "Abbrechen" and a question in between: the free question in flight ends at once.
