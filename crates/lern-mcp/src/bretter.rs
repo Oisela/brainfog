@@ -382,7 +382,10 @@ impl Werkzeuge {
             })?;
         let mut el = alt.element.clone();
         // Place and ties belong to the old board; the core places the copy and gives it an ID.
-        for k in ["id", "x", "y", "neben", "unter", "an", "graph"] {
+        for k in ["id", "x", "y", "neben", "unter", "an", "graph"]
+            .into_iter()
+            .chain(bretter::matrix::FELDER.iter().copied())
+        {
             el.remove(k);
         }
         let mut aufruf = json!({ "elemente": [Value::Object(el)] });
@@ -689,14 +692,28 @@ impl Werkzeuge {
         liegt.retain(|l| !liste(e, "weg").is_ok_and(|w| w.iter().any(|id| *id == l.id)));
         // KW2: the room a lesson keeps for its steps to come is taken too (except when filling a
         // theory slot in an exercise, or `a2` would be pushed down below its own placeholder).
+        let mut reservierte_buchstaben = std::collections::BTreeSet::new();
+        let mut plan_auto_matrix = None;
         if let Some(st) = &vorher {
             if !legt_theorie {
-                liegt.extend(
-                    bretter::plan::freigehalten(&self.vault, &st.id)
-                        .map_err(fehler)?
-                        .into_iter()
-                        .filter(|l| Some(l.kiste) != anker),
-                );
+                let (frei, buchstaben) =
+                    bretter::plan::freigehalten_mit_buchstaben(&self.vault, &st.id)
+                        .map_err(fehler)?;
+                liegt.extend(frei.into_iter().filter(|l| Some(l.kiste) != anker));
+                reservierte_buchstaben = buchstaben;
+            }
+            if block.is_some() && anker.is_none() {
+                if let Some(plan) = bretter::plan::stand(&self.vault, &st.id).map_err(fehler)? {
+                    if plan.ablauf == "lektion" {
+                        let hat_matrix = plan.schritte.iter().any(|s| {
+                            s.weg.as_ref().is_some_and(|w| w.matrix.is_some())
+                                || s.teile
+                                    .iter()
+                                    .any(|t| t.weg.as_ref().is_some_and(|w| w.matrix.is_some()))
+                        });
+                        plan_auto_matrix = Some(hat_matrix);
+                    }
+                }
             }
         }
         for a in liste(e, "aendere")? {
@@ -729,6 +746,13 @@ impl Werkzeuge {
         };
         match anker {
             Some(platz) => platz::lege_am(liegt, neue, platz),
+            None if block.is_some() => platz::lege_block(
+                liegt,
+                neue,
+                vorher.as_ref(),
+                &reservierte_buchstaben,
+                plan_auto_matrix,
+            ),
             None => platz::lege(liegt, neue),
         }
         .map_err(|f| format!("Fehler: {f}"))?;
@@ -1951,8 +1975,17 @@ mod tests {
             Some(k_neu.as_str())
         );
         assert!(
-            nach.schritte[1].weg.as_ref().unwrap().platz[1] > anker[1],
-            "step 2 placeholder must stay below the inserted step"
+            nach.schritte[0].weg.as_ref().unwrap().matrix.is_some()
+                && nach.schritte[1].weg.as_ref().unwrap().matrix.is_some(),
+            "lesson stays in 2D Matrix-Raster after brett_block"
+        );
+        let p2 = nach.schritte[1].weg.as_ref().unwrap().platz;
+        let ueberlappt = |a: [f64; 4], b: [f64; 4]| {
+            a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+        };
+        assert!(
+            !ueberlappt(p2, anker),
+            "inserted step {anker:?} must not overlap step 2 {p2:?}"
         );
 
         let bs = bretter::lesen(vault, &brett).unwrap();
@@ -2286,6 +2319,483 @@ mod tests {
         assert_eq!(elemente[1]["art"], "abfrage");
         assert_eq!(elemente[1]["aufdecken"], true);
         assert_eq!(elemente[2]["art"], "kopie");
+    }
+
+    #[test]
+    fn brett_block_auto_assigns_2d_matrix_cells_on_new_board_and_keeps_legacy_board() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let echt = Wunsch::default();
+
+        // New whiteboard without col/row/raster: auto-assigned 2D Matrix-Raster cells + letters.
+        let laid = crate::testhilfe::json(
+            &w.brett_block(
+                &json!({
+                    "neues_whiteboard": true,
+                    "titel": "Freier Tutor Matrix",
+                    "block": {
+                        "thema": "Impulserhaltung",
+                        "art": "frei",
+                        "schritte": [
+                            {"kachel": 1, "satz": "Hier steht der Impuls."},
+                            {"kachel": 2, "satz": "Daneben der Merksatz."}
+                        ]
+                    },
+                    "elemente": [
+                        {"art": "formel", "formel": "$p = m \\cdot v$", "herkunft": "hergeleitet"},
+                        {"art": "text", "text": "Impuls bleibt in abgeschlossenen Systemen erhalten."}
+                    ]
+                }),
+                &echt,
+            )
+            .unwrap(),
+        );
+        let brett_id = laid["brett"].as_str().unwrap();
+        let gelesen = crate::testhilfe::json(&w.brett_lesen(&json!({"brett": brett_id})).unwrap());
+        let elemente = gelesen["elemente"].as_array().unwrap();
+        assert_eq!(elemente.len(), 2, "{gelesen}");
+        assert_eq!(elemente[0]["raster"], "Lektion", "{gelesen}");
+        assert_eq!(elemente[1]["raster"], "Lektion", "{gelesen}");
+        assert_eq!(elemente[0]["buchstabe"], "A", "{gelesen}");
+        assert_eq!(elemente[1]["buchstabe"], "B", "{gelesen}");
+        assert!(
+            elemente[1]["lage"][0].as_i64().unwrap() > elemente[0]["lage"][0].as_i64().unwrap(),
+            "multi-column 2D layout instead of vertical stack: {gelesen}"
+        );
+        assert!(elemente[0]["spanB"].is_u64() && elemente[0]["spanH"].is_u64());
+
+        // Legacy board (separate board with existing non-matrix tile) stays in legacy layout.
+        let (_d2, w2) = crate::testhilfe::beispiel();
+        w2.vault().set_device("pc").unwrap();
+        let alt_laid = crate::testhilfe::json(
+            &w2.brett_lege(
+                &json!({
+                    "elemente": [{"art": "formel", "formel": "$E=mc^2$", "herkunft": "hergeleitet"}]
+                }),
+                &echt,
+            )
+            .unwrap(),
+        );
+        let alt_id = alt_laid["brett"].as_str().unwrap();
+        let _ = w2
+            .brett_block(
+                &json!({
+                    "brett": alt_id,
+                    "block": {
+                        "thema": "Nachsatz",
+                        "art": "frei",
+                        "schritte": [{"kachel": 1, "satz": "Noch eine Formel."}]
+                    },
+                    "elemente": [{"art": "text", "text": "Kurztext."}]
+                }),
+                &echt,
+            )
+            .unwrap();
+        let alt_gelesen =
+            crate::testhilfe::json(&w2.brett_lesen(&json!({"brett": alt_id})).unwrap());
+        let alt_el = alt_gelesen["elemente"].as_array().unwrap();
+        assert!(
+            alt_el
+                .iter()
+                .all(|e| e.get("raster").is_none() && e.get("buchstabe").is_none()),
+            "legacy board must stay non-matrix: {alt_gelesen}"
+        );
+
+        // Lesson with 3 planned steps (A, B, C), step 1 laid as A: a free `brett_block` skips B and C.
+        let (_d3, w3) = crate::testhilfe::beispiel();
+        w3.vault().set_device("pc").unwrap();
+        let b_lektion = bretter::anlegen(w3.vault(), "Lektion Matrix", None, None, None)
+            .unwrap()
+            .id;
+        let plan_id = lern_core::id::Id::new().to_string();
+        let jetzt = chrono::Utc::now().fixed_offset();
+        for ev in [
+            json!({
+                "art": "wb_plan",
+                "brett": b_lektion,
+                "plan": plan_id,
+                "ablauf": "lektion",
+                "schritte": [
+                    {"titel": "Einstieg"},
+                    {"titel": "Kern"},
+                    {"titel": "Beispiel"}
+                ]
+            }),
+            json!({"art": "wb_schritt", "brett": b_lektion, "plan": plan_id, "schritt": 0}),
+        ] {
+            bretter::protokoll::schreibe(w3.vault(), ev.as_object().unwrap().clone(), jetzt)
+                .unwrap();
+        }
+        let plan_vorher = bretter::plan::stand(w3.vault(), &b_lektion)
+            .unwrap()
+            .unwrap();
+        let schritt0 = plan_vorher.schritte[0].weg.as_ref().unwrap();
+        let m0 = schritt0.matrix.as_ref().unwrap();
+        let k0_id = lern_core::id::Id::new().to_string();
+        let mut t0 = json!({
+            "art": "formel",
+            "id": k0_id,
+            "formel": "$v = s / t$",
+            "x": schritt0.platz[0],
+            "y": schritt0.platz[1],
+            "b": schritt0.platz[2],
+            "h": schritt0.platz[3],
+            "raster": m0.raster,
+            "col": m0.col,
+            "row": m0.row,
+            "spanB": m0.span_b,
+            "spanH": m0.span_h,
+            "buchstabe": m0.buchstabe
+        });
+        if let Some(obj) = t0.as_object_mut() {
+            obj.retain(|_, v| !v.is_null());
+        }
+        bretter::anhaengen(
+            w3.vault(),
+            &b_lektion,
+            json!({"art": "brett_lege", "wer": "tutor", "element": t0})
+                .as_object()
+                .unwrap()
+                .clone(),
+            jetzt,
+        )
+        .unwrap();
+        let plan_buchstaben: std::collections::BTreeSet<String> = plan_vorher
+            .schritte
+            .iter()
+            .filter_map(|s| s.weg.as_ref()?.matrix.as_ref()?.buchstabe.clone())
+            .collect();
+        assert_eq!(plan_buchstaben.len(), 3, "{plan_vorher:?}");
+
+        let _ = w3
+            .brett_block(
+                &json!({
+                    "brett": b_lektion,
+                    "block": {
+                        "thema": "Zusatz",
+                        "art": "was_ist_das",
+                        "schritte": [{"kachel": 1, "teil": "skizze", "satz": "Eine kurze Nebenformel."}]
+                    },
+                    "elemente": [{"art": "formel", "formel": "$a = v / t$", "herkunft": "hergeleitet"}]
+                }),
+                &echt,
+            )
+            .unwrap();
+        let lektion_gelesen =
+            crate::testhilfe::json(&w3.brett_lesen(&json!({"brett": b_lektion})).unwrap());
+        let neu_el = lektion_gelesen["elemente"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] != k0_id.as_str())
+            .unwrap();
+        let vergeben = neu_el["buchstabe"].as_str().unwrap();
+        assert!(
+            !plan_buchstaben.contains(vergeben),
+            "free brett_block reused planned lesson letter {vergeben:?}: {plan_buchstaben:?}"
+        );
+    }
+
+    #[test]
+    fn kapitel_auftrag_nennt_abschnitt_zelle_und_brett_block_legt_volle_breite_und_nochmal() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let jetzt = chrono::Utc::now().fixed_offset();
+        let wunsch = bretter::plan::LektionWunsch {
+            cortex: None,
+            quellen: Vec::new(),
+            was: "Elektro- und Magnetostatik".into(),
+            stil: bretter::plan::Stil {
+                sprache: bretter::plan::Sprache::Normal,
+                naehe: bretter::plan::Naehe::Genau,
+                genauigkeit: bretter::arten::Genauigkeit::Normal,
+            },
+            bereiche: Vec::new(),
+        };
+        let plan = bretter::plan::plan_aus(
+            "Ziel: Felder berechnen\nTitel: Kapitel Matrix\n\
+             1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n   - Fluss\n\
+             2. [kapitel] Magnetostatik\n   - Strom\n   - Feld\n   - Induktion",
+        )
+        .unwrap();
+        let begonnen = bretter::plan::beginne(w.vault(), &wunsch, &plan, jetzt).unwrap();
+        let brett = begonnen.kopf.id;
+        let echt = Wunsch::default();
+
+        let st_plan = bretter::plan::stand(w.vault(), &brett).unwrap().unwrap();
+        let w11 = st_plan.schritte[0].teile[0].weg.clone().unwrap();
+        let w12 = st_plan.schritte[0].teile[1].weg.clone().unwrap();
+        let m11 = w11.matrix.as_ref().unwrap();
+        let m12 = w12.matrix.as_ref().unwrap();
+        assert_eq!(w11.platz, [3.0, 3.0, 116.0, 92.0]);
+        assert_eq!(w12.platz, [123.0, 3.0, 116.0, 92.0]);
+
+        let erwartung = |m: &bretter::matrix::Matrix| {
+            format!(
+                "`raster`: \"{}\", `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}, `buchstabe`: \"{}\"",
+                m.raster.as_deref().unwrap(),
+                m.col.unwrap(),
+                m.row.unwrap(),
+                m.span_b.unwrap(),
+                m.span_h.unwrap(),
+                m.buchstabe.as_deref().unwrap(),
+            )
+        };
+        for (nr, (weg_punkt, m)) in [(&w11, m11), (&w12, m12)].into_iter().enumerate() {
+            let auftrag = bretter::plan::weiter(
+                w.vault(),
+                &brett,
+                jetzt + chrono::Duration::seconds(nr as i64 + 1),
+            )
+            .unwrap();
+            assert!(
+                auftrag.contains(&erwartung(m)),
+                "Abschnitt 1.{}: Auftrag fehlt {}: {auftrag}",
+                nr + 1,
+                erwartung(m)
+            );
+            let tafel_id = {
+                let n = lern_core::tafeln::neu(
+                    w.vault(),
+                    &format!("Tafel 1.{}", nr + 1),
+                    lern_core::tafeln::Quelle::Geruest(
+                        r#"<div data-schritt="1" data-teil="a">A</div>"#,
+                    ),
+                    None,
+                    &[],
+                    jetzt,
+                )
+                .unwrap();
+                lern_core::tafeln::schreiben(w.vault(), &n).unwrap().id
+            };
+            let _ = w
+                .brett_block(
+                    &json!({
+                        "brett": brett,
+                        "block": {
+                            "thema": format!("Abschnitt 1.{}", nr + 1),
+                            "art": "was_ist_das",
+                            "schritte": [{"kachel": 1, "teil": "skizze", "satz": "Kurz."}]
+                        },
+                        "elemente": [{
+                            "art": "tafel",
+                            "ziel": tafel_id,
+                            "b": 116,
+                            "h": 92,
+                            "raster": m.raster,
+                            "col": m.col,
+                            "row": m.row,
+                            "spanB": m.span_b,
+                            "spanH": m.span_h,
+                            "buchstabe": m.buchstabe
+                        }]
+                    }),
+                    &echt,
+                )
+                .unwrap();
+            let stand_brett = bretter::lesen(w.vault(), &brett).unwrap();
+            let el = stand_brett
+                .elemente
+                .iter()
+                .map(|l| &l.element)
+                .find(|e| e.get("ziel").and_then(Value::as_str) == Some(tafel_id.as_str()))
+                .unwrap();
+            assert_eq!(
+                [
+                    el["x"].as_f64().unwrap(),
+                    el["y"].as_f64().unwrap(),
+                    el["b"].as_f64().unwrap(),
+                    el["h"].as_f64().unwrap(),
+                ],
+                weg_punkt.platz,
+                "Abschnitt 1.{} muss exakt auf weg.platz landen",
+                nr + 1
+            );
+            assert_eq!(el["buchstabe"].as_str(), m.buchstabe.as_deref());
+        }
+
+        // `nochmal` at 1.2 (already laid) must pick a free 2×2 cell outside all other planned sections.
+        let nochmal_text = bretter::plan::nochmal(w.vault(), &brett).unwrap();
+        let zahl = |schluessel: &str| -> u32 {
+            let pos = nochmal_text
+                .find(schluessel)
+                .unwrap_or_else(|| panic!("fehlt `{schluessel}` in: {nochmal_text}"));
+            nochmal_text[pos + schluessel.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse()
+                .unwrap()
+        };
+        let n_col = zahl("`col`: ");
+        let n_row = zahl("`row`: ");
+        let n_sb = zahl("`spanB`: ");
+        let n_sh = zahl("`spanH`: ");
+        assert_eq!((n_sb, n_sh), (2, 2));
+        let neu_zelle = bretter::matrix::Zelle {
+            raster: "Lektion".into(),
+            col: n_col,
+            row: n_row,
+            b: n_sb,
+            h: n_sh,
+            rahmen: None,
+        };
+        assert_ne!((n_col, n_row), (m12.col.unwrap(), m12.row.unwrap()));
+        for s in &st_plan.schritte {
+            for teil in &s.teile {
+                let andere = teil
+                    .weg
+                    .as_ref()
+                    .unwrap()
+                    .matrix
+                    .as_ref()
+                    .unwrap()
+                    .zelle()
+                    .unwrap();
+                assert!(
+                    !bretter::matrix::ueberlappen(&neu_zelle, &andere),
+                    "nochmal {neu_zelle:?} kollidiert mit Abschnittszelle {andere:?}"
+                );
+            }
+        }
+        assert!(
+            nochmal_text.contains(&format!(
+                "`buchstabe`: \"{}\"",
+                m12.buchstabe.as_deref().unwrap()
+            )),
+            "nochmal muss Buchstabe von 1.2 behalten: {nochmal_text}"
+        );
+    }
+
+    #[test]
+    fn alte_lektion_mit_skizze_und_formel_bleibt_ohne_matrix_bei_brett_block() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let brett = bretter::anlegen(w.vault(), "Alte Lektion Skizze", None, None, None)
+            .unwrap()
+            .id;
+        let plan_id = lern_core::id::Id::new().to_string();
+        let pfad_id = lern_core::id::Id::new().to_string();
+        let formel_id = lern_core::id::Id::new().to_string();
+        let jetzt = chrono::Utc::now().fixed_offset();
+        for ev in [
+            json!({
+                "art": "wb_plan",
+                "brett": brett,
+                "plan": plan_id,
+                "ablauf": "lektion",
+                "schritte": [
+                    {"titel": "Einstieg"},
+                    {"titel": "Kern"},
+                    {"titel": "Beispiel"}
+                ]
+            }),
+            json!({"art": "wb_schritt", "brett": brett, "plan": plan_id, "schritt": 0}),
+        ] {
+            bretter::protokoll::schreibe(w.vault(), ev.as_object().unwrap().clone(), jetzt)
+                .unwrap();
+        }
+        for el in [
+            json!({
+                "art": "pfad",
+                "id": pfad_id,
+                "d": "M 0 0 L 100 100",
+                "x": 4,
+                "y": 5,
+                "b": 24,
+                "h": 24
+            }),
+            json!({
+                "art": "formel",
+                "id": formel_id,
+                "formel": "$F = m a$",
+                "herkunft": "hergeleitet",
+                "x": 34,
+                "y": 5,
+                "b": 20,
+                "h": 8
+            }),
+        ] {
+            bretter::anhaengen(
+                w.vault(),
+                &brett,
+                json!({"art": "brett_lege", "wer": "tutor", "element": el})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                jetzt,
+            )
+            .unwrap();
+        }
+        bretter::protokoll::schreibe(
+            w.vault(),
+            json!({
+                "art": "wb_block",
+                "brett": brett,
+                "block": lern_core::id::Id::new().to_string(),
+                "kacheln": [pfad_id, formel_id],
+                "schritte": [{"kachel": pfad_id, "satz": "Eine Skizze."}]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            jetzt,
+        )
+        .unwrap();
+
+        let plan_vorher = bretter::plan::stand(w.vault(), &brett).unwrap().unwrap();
+        for s in &plan_vorher.schritte {
+            assert!(
+                s.weg.as_ref().unwrap().matrix.is_none(),
+                "vorher muss weg.matrix leer sein: {plan_vorher:?}"
+            );
+        }
+        let platz_1_vorher = plan_vorher.schritte[1].weg.as_ref().unwrap().platz;
+        let platz_2_vorher = plan_vorher.schritte[2].weg.as_ref().unwrap().platz;
+
+        let echt = Wunsch::default();
+        let _ = w
+            .brett_block(
+                &json!({
+                    "brett": brett,
+                    "block": {
+                        "thema": "Zusatz",
+                        "art": "was_ist_das",
+                        "schritte": [{"kachel": 1, "teil": "skizze", "satz": "Noch eine Formel."}]
+                    },
+                    "elemente": [{"art": "formel", "formel": "$E = m c^2$", "herkunft": "hergeleitet"}]
+                }),
+                &echt,
+            )
+            .unwrap();
+
+        let plan_nachher = bretter::plan::stand(w.vault(), &brett).unwrap().unwrap();
+        for s in &plan_nachher.schritte {
+            assert!(
+                s.weg.as_ref().unwrap().matrix.is_none(),
+                "nachher muss weg.matrix leer bleiben: {plan_nachher:?}"
+            );
+        }
+        assert_eq!(
+            plan_nachher.schritte[1].weg.as_ref().unwrap().platz,
+            platz_1_vorher
+        );
+        assert_eq!(
+            plan_nachher.schritte[2].weg.as_ref().unwrap().platz,
+            platz_2_vorher
+        );
+
+        let gelesen = crate::testhilfe::json(&w.brett_lesen(&json!({"brett": brett})).unwrap());
+        let neu_el = gelesen["elemente"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] != pfad_id.as_str() && e["id"] != formel_id.as_str())
+            .unwrap();
+        assert!(neu_el.get("raster").is_none(), "{neu_el}");
+        assert!(neu_el.get("col").is_none(), "{neu_el}");
+        assert!(neu_el.get("row").is_none(), "{neu_el}");
+        assert!(neu_el.get("buchstabe").is_none(), "{neu_el}");
     }
 
     #[test]

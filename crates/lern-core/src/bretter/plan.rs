@@ -374,7 +374,10 @@ pub struct PlanPunkt {
     pub weg: Option<WegPunkt>,
 }
 
-pub use weg::{freigehalten, matrix_layout, matrix_pixel, plan_kachel_pixel, WegPunkt, WegZustand};
+pub use weg::{
+    freigehalten, freigehalten_mit_buchstaben, matrix_layout, matrix_pixel, plan_kachel_pixel,
+    WegPunkt, WegZustand,
+};
 pub use zwischen::Zwischenschritt;
 
 /// The plan running on a whiteboard and how far it is, computed from its log.
@@ -1168,11 +1171,12 @@ pub fn vorbereiten(
          `aufdecken`, `kopie`, `dreid`). Übergib bei `erklaer_bauen` immer `breite` und `hoehe` \
          in px passend zur geplanten Zelle: 1×1 = 560×440, 2×1 = 1160×440 (`einstieg`), \
          1×2 = 560×920 (`selbst`), 2×2 = 1160×920 (`bild`, `kern`, `beispiel`, `probe`), \
-         2×3 = 1160×1400 (bei `kapitel`-Lektionen 960×540).\n\
+         2×3 = 1160×1400 (bei `kapitel`-Lektionen immer 1160×920, d. h. 2×2; \
+         bei Rücklauf gilt die genannte Zellgröße).\n\
          Verlangt sein Wunsch mehrere Kapitel, ist jedes Kapitel ein Schritt mit der Rolle \
          `kapitel`, und die Abschnitte dieses Kapitels stehen als Teile darunter, drei bis \
-         fünf je Kapitel, jeder eine Kachel; die Probe der Skizze stellt der letzte Abschnitt des letzten Kapitels. Die Kapitel stehen dann als Spalten nebeneinander \
-         (Kachel 2.1, 2.2 …), und die Fragen am Anfang beziehen sich auf den Schritt, also \
+         fünf je Kapitel, jeder eine Kachel; die Probe der Skizze stellt der letzte Abschnitt des letzten Kapitels. Die Kapitelabschnitte liegen dann ebenfalls im 2D-Matrix-Raster \
+         (je 2×2 = 1160×920 px, Kachel 2.1, 2.2 …; Spalten nur auf bestehenden Alt-Brettern), und die Fragen am Anfang beziehen sich auf den Schritt, also \
          das Kapitel.\n\
          {themenliste}\
          Danach baust du zu jedem Schritt des Plans einen Abschnitt, mit `plan` {plan} und \
@@ -3684,9 +3688,17 @@ fn auftrag(
         "lektion" => format!(" Er ist an Kachel {}.", kachel_nummer(l, s, t)),
         _ => String::new(),
     };
-    let matrix_hinweis = if ganze_kachel(l) {
+    let matrix_hinweis = if l.ablauf == "lektion" {
         stand(vault, brett).ok().flatten().and_then(|st| {
-            let w = st.schritte.get(s)?.weg.as_ref()?;
+            let ist_kapitel = l
+                .skizze
+                .as_ref()
+                .is_some_and(|k| super::spalten::hat_kapitel(&k.rollen));
+            let schritt_stand = st.schritte.get(s)?;
+            let w = match (ist_kapitel, t) {
+                (true, Some(ti)) => schritt_stand.teile.get(ti)?.weg.as_ref()?,
+                _ => schritt_stand.weg.as_ref()?,
+            };
             let geplant = w.matrix.as_ref()?;
             let m = if nochmal && w.hauptkachel.is_some() {
                 let rollen_opt = rollen_aus_skizze(l.skizze.as_ref(), l.schritte.len());
@@ -3699,22 +3711,38 @@ fn auftrag(
                             .collect()
                     })
                     .unwrap_or_default();
-                weg::freie_matrix_zelle(&rollen_opt, s, &belegt_zellen)
+                let (rollen_plan, idx) = if ist_kapitel {
+                    let zahlen: Vec<usize> = l.schritte.iter().map(|p| p.teile.len()).collect();
+                    let (raster, rollen_je_kachel, _) =
+                        weg::kapitel_matrix_plan(&zahlen, &rollen_opt);
+                    let pos = raster.iter().position(|k| k.schritt == s && k.teil == t)?;
+                    (rollen_je_kachel, pos)
+                } else {
+                    (rollen_opt, s)
+                };
+                weg::freie_matrix_zelle(&rollen_plan, idx, &belegt_zellen)
                     .unwrap_or_else(|| geplant.clone())
             } else {
                 geplant.clone()
             };
+            let buchstabe = m
+                .buchstabe
+                .as_deref()
+                .filter(|b| !b.is_empty())
+                .map(|b| format!(", `buchstabe`: \"{b}\""))
+                .unwrap_or_default();
             Some(format!(
                 "\nMatrix-Raster (verbindlich, kein 1-Spalten-Stapel): `raster`: \"{}\", \
-                 `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}, `buchstabe`: \"{}\". \
+                 `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}{buchstabe}. \
                  Passende Kachelarten nutzen (`anwendung`, `abfrage` inkl. `feynman` 2×2, \
                  `rechenrahmen`, `aufdecken`, `kopie`, `dreid`).",
-                m.raster.as_deref().unwrap_or(weg::MATRIX_RASTER),
+                m.raster
+                    .as_deref()
+                    .unwrap_or(super::matrix::STANDARD_RASTER),
                 m.col.unwrap_or(0),
                 m.row.unwrap_or(0),
                 m.span_b.unwrap_or(1),
                 m.span_h.unwrap_or(1),
-                m.buchstabe.as_deref().unwrap_or("A"),
             ))
         })
     } else {

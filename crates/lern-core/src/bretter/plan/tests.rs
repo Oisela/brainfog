@@ -4223,19 +4223,54 @@ fn zwischen_in_a_chapter_preserves_both_columns_and_the_section_numbers() {
         aus
     };
 
-    // Nothing laid yet: two columns side by side, rows below each other, all to come.
-    let vor = nr(&st());
+    // Nothing laid yet: fresh chapter lesson uses the 2D Matrix-Raster (not legacy 96×54 columns).
+    let s_vor = st();
+    let vor = nr(&s_vor);
     let namen: Vec<&str> = vor.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(namen, ["1", "1.1", "1.2", "2", "2.1", "2.2"]);
-    let (a, b2, c) = (vor[1].1, vor[2].1, vor[4].1);
-    assert_eq!(a[0], b2[0], "one column for a chapter");
-    assert_eq!(b2[1], a[1] + 54.0 + 4.0, "sections below each other");
+    let m11 = s_vor.schritte[0].teile[0]
+        .weg
+        .as_ref()
+        .unwrap()
+        .matrix
+        .as_ref()
+        .unwrap();
+    let m12 = s_vor.schritte[0].teile[1]
+        .weg
+        .as_ref()
+        .unwrap()
+        .matrix
+        .as_ref()
+        .unwrap();
+    let m21 = s_vor.schritte[1].teile[0]
+        .weg
+        .as_ref()
+        .unwrap()
+        .matrix
+        .as_ref()
+        .unwrap();
+    let m22 = s_vor.schritte[1].teile[1]
+        .weg
+        .as_ref()
+        .unwrap()
+        .matrix
+        .as_ref()
+        .unwrap();
+    assert_eq!(m11.raster.as_deref(), Some("Lektion"));
     assert_eq!(
-        c[0],
-        a[0] + 96.0 + 4.0 + 40.0,
-        "the next chapter beside it, with a lane for side tiles"
+        [
+            m11.buchstabe.as_deref(),
+            m12.buchstabe.as_deref(),
+            m21.buchstabe.as_deref(),
+            m22.buchstabe.as_deref()
+        ],
+        [Some("A"), Some("B"), Some("C"), Some("D")]
     );
-    assert_eq!(vor[3].1, c, "a chapter lies where its first section does");
+    assert!(vor[2].1[0] > vor[1].1[0], "2D multi-column layout");
+    assert_eq!(
+        vor[3].1, vor[4].1,
+        "a chapter lies where its first section does"
+    );
 
     // The first section's tile lies: it is the main tile of 1.1 and keeps its place.
     weiter(&v, &brett, spaeter(1)).unwrap();
@@ -6564,7 +6599,7 @@ fn plan_kachel_pixel_handles_matrix_and_chapter_lessons() {
         rollen: vec!["einstieg".into(), "bild".into(), "selbst".into()],
         ..Lehrskizze::default()
     };
-    let px = plan_kachel_pixel(Some(&lektion), 3);
+    let px = plan_kachel_pixel(Some(&lektion), &[0, 0, 0]);
     assert_eq!(px.len(), 3);
     assert_eq!(px[0], Some((1160, 440)));
     assert_eq!(px[1], Some((1160, 920)));
@@ -6575,9 +6610,34 @@ fn plan_kachel_pixel_handles_matrix_and_chapter_lessons() {
         ..Lehrskizze::default()
     };
     assert_eq!(
-        plan_kachel_pixel(Some(&kapitel), 2),
-        vec![Some((960, 540)), Some((960, 540))]
+        plan_kachel_pixel(Some(&kapitel), &[0, 0]),
+        vec![Some((1160, 920)), Some((1160, 920))]
     );
+    assert_eq!(
+        plan_kachel_pixel(Some(&kapitel), &[2, 2]),
+        vec![Some((1160, 920)), Some((1160, 920))]
+    );
+    assert_eq!(
+        plan_kachel_pixel(Some(&kapitel), &[3, 3]),
+        vec![Some((1160, 920)), Some((1160, 920))]
+    );
+
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert!(
+        vb.auftrag
+            .contains("bei `kapitel`-Lektionen immer 1160×920"),
+        "{}",
+        vb.auftrag
+    );
+    assert!(!vb.auftrag.contains("1. Kachel 1160×440"));
 }
 
 #[test]

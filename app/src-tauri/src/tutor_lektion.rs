@@ -253,8 +253,9 @@ async fn lektion_abschnitte_nachbauen<
     }
     on_schreiben();
     let mut letzter_grund = antwort.stop_grund.clone();
+    let teile: Vec<usize> = plan.schritte.iter().map(|s| s.teile.len()).collect();
     for versuch in 0..2 {
-        let groessen = plan::plan_kachel_pixel(plan.skizze.as_ref(), anzahl);
+        let groessen = plan::plan_kachel_pixel(plan.skizze.as_ref(), &teile);
         let punkte: String = fehlend
             .iter()
             .map(|&p| {
