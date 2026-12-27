@@ -25,7 +25,12 @@ export async function oeffneGespeichertesBrett(
   if (vorher && vorher !== brett.id) halteBrett(vorher);
   starteBrett(brett.id);
   freiSteuerung.gestoppt = null;
-  chat.setze({ angehalten: false, halt: false, satz: null, frage: null });
+  chat.setze({
+    angehalten: false,
+    halt: false,
+    satz: null,
+    ...(chat.zustand().frage?.brett === brett.id ? {} : { frage: null }),
+  });
   hansKachelBus.schliesse("tutor");
 
   tutorBrett.setze({ art: "brett", brett: brett.id, titel: brett.titel });

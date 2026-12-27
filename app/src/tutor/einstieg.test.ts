@@ -653,4 +653,35 @@ describe("H5 Einstiegswege & Verlauf-Wechsel (AT1877)", () => {
     expect(lektionFenster.zustand()?.uebung).toBeFalsy();
     frisch.mockRestore();
   });
+
+  it("keeps an open wb_frage for the reopened board when freiSteuerung.frisch() runs during oeffneGespeichertesBrett (#3079)", async () => {
+    const offeneFrage = {
+      brett: "B-F",
+      frage: "F1",
+      form: "kontrollfrage",
+      text: "Welche Gleichung gilt?",
+      optionen: [{ text: "Gauß" }, { text: "Ohm" }],
+    };
+    const fremdeFrage = { ...offeneFrage, brett: "B-ALT", frage: "F-ALT" };
+
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "whiteboard_oeffnen") {
+        // Simulate BrettFenster resolving wb_verlauf before freiSteuerung.frisch() finishes.
+        chat.setze({ frage: offeneFrage });
+        return { id: "B-F", titel: "Elektrostatik", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      }
+      if (cmd === "tutor_frei_stand") return { bereit: true, grund: null, budget: null, verlauf: [], laeuft: false };
+      if (cmd === "tutor_lektion_stand") return null;
+      return null;
+    });
+
+    // Opening B-F while B-ALT had an open question clears B-ALT and preserves B-F's question after frisch().
+    chat.setze({ frage: fremdeFrage });
+    await oeffneGespeichertesBrett({ id: "B-F", titel: "Elektrostatik", cortex: "T3" });
+    expect(chat.zustand().frage).toEqual(offeneFrage);
+
+    // Reopening the already-open board B-F must not wipe its own open question either.
+    await oeffneGespeichertesBrett({ id: "B-F", titel: "Elektrostatik", cortex: "T3" });
+    expect(chat.zustand().frage).toEqual(offeneFrage);
+  });
 });
