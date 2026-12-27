@@ -184,8 +184,10 @@ export default function SeitenEditor({
   const wurzel = useRef<HTMLDivElement>(null);
   const ansicht = useRef<EditorView | null>(null);
   // The editor lives as long as the page; callbacks must not rebuild it (undo history, cursor).
-  const rueck = useRef({ ziele, onAendern, onSpeichern, onScroll, onLink, bildLader, onKommentieren });
-  rueck.current = { ziele, onAendern, onSpeichern, onScroll, onLink, bildLader, onKommentieren };
+  const rueck = useRef({ ziele, onAendern, onSpeichern, onScroll, onLink, onKommentieren });
+  rueck.current = { ziele, onAendern, onSpeichern, onScroll, onLink, onKommentieren };
+  const optionen = useRef(new Compartment());
+  const bildLaderGesetzt = useRef(bildLader);
   const live = useRef(new Compartment());
   const zusatz = useRef(new Compartment());
   const bearbeiten = useRef(new Compartment());
@@ -208,11 +210,13 @@ export default function SeitenEditor({
           // Only brackets that belong to links and LaTeX: quotes would get in the way of German text.
           markdownLanguage.data.of({ closeBrackets: { brackets: ["(", "[", "{", "$"] } }),
           closeBrackets(),
-          liveOptionen.of({
-            titelVon: titel,
-            onLink: (ziel) => rueck.current.onLink?.(ziel),
-            bildLader: rueck.current.bildLader ? (pfad) => rueck.current.bildLader!(pfad) : undefined,
-          }),
+          optionen.current.of(
+            liveOptionen.of({
+              titelVon: titel,
+              onLink: (ziel) => rueck.current.onLink?.(ziel),
+              bildLader,
+            }),
+          ),
           live.current.of(quelltext ? [] : liveVorschau()),
           formelPopup,
           snippets(),
@@ -311,6 +315,23 @@ export default function SeitenEditor({
   useEffect(() => {
     ansicht.current?.dispatch({ effects: titelNeu.of(null) });
   }, [zieleStand]);
+
+  useEffect(() => {
+    if (bildLaderGesetzt.current === bildLader) return;
+    bildLaderGesetzt.current = bildLader;
+    ansicht.current?.dispatch({
+      effects: [
+        optionen.current.reconfigure(
+          liveOptionen.of({
+            titelVon: (id) => zielVon(rueck.current.ziele(), id)?.titel,
+            onLink: (ziel) => rueck.current.onLink?.(ziel),
+            bildLader,
+          }),
+        ),
+        titelNeu.of(null),
+      ],
+    });
+  }, [bildLader]);
 
   useEffect(() => {
     const view = ansicht.current;

@@ -237,4 +237,28 @@ describe("kachelDatei and vaultDateien cache (#3023)", () => {
 
     leereDateienCache();
   });
+
+  it("does not cache null or da: false results so externally synced files appear on retry (#3023)", async () => {
+    invoke.mockReset();
+    leereDateienCache();
+    const weg = { kennung: "N3", pfad: "T3/Extern.md", art: null, cortex: "T3", herkunft: null, da: false };
+    const da = { ...weg, da: true };
+    invoke
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(["V", weg])
+      .mockResolvedValueOnce(["V", da]);
+
+    expect(await kachelDatei("N3")).toBeNull();
+    expect(kachelDateiBekannt("N3")).toBeUndefined();
+
+    expect(await kachelDatei("N3")).toEqual(["V", weg]);
+    expect(kachelDateiBekannt("N3")).toBeUndefined();
+
+    expect(await kachelDatei("N3")).toEqual(["V", da]);
+    expect(kachelDateiBekannt("N3")).toEqual(["V", da]);
+    expect(await kachelDatei("N3")).toEqual(["V", da]);
+    expect(invoke).toHaveBeenCalledTimes(3);
+
+    leereDateienCache();
+  });
 });

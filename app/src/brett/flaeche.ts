@@ -221,7 +221,7 @@ let cacheStand = 0;
 const dateienCache = new Map<string, Promise<{ vault: string; datei: Datei }[]>>();
 const vaultDateienAufgeloest = new Map<string, Datei[]>();
 const kachelDateiCache = new Map<string, Promise<[string, Datei] | null>>();
-const kachelDateiAufgeloest = new Map<string, [string, Datei] | null>();
+const kachelDateiAufgeloest = new Map<string, [string, Datei]>();
 export function leereDateienCache() {
   cacheStand++;
   dateienCache.clear();
@@ -241,7 +241,11 @@ export function kachelDatei(ziel: string): Promise<[string, Datei] | null> {
   const stand = cacheStand;
   const p = invoke<[string, Datei] | null>("brett_kachel_datei", { ziel })
     .then((gefunden) => {
-      if (stand === cacheStand) kachelDateiAufgeloest.set(ziel, gefunden);
+      if (stand === cacheStand) {
+        // Keep only files present on this device; an external sync (e.g. Drive) emits no local event.
+        if (gefunden?.[1].da) kachelDateiAufgeloest.set(ziel, gefunden);
+        else kachelDateiCache.delete(ziel);
+      }
       return gefunden;
     })
     .catch((e) => {
@@ -253,7 +257,7 @@ export function kachelDatei(ziel: string): Promise<[string, Datei] | null> {
 }
 
 /** Synchronous snapshot of a previously resolved `kachelDatei(ziel)` lookup so remounted tiles skip the loading state. */
-export function kachelDateiBekannt(ziel: string): [string, Datei] | null | undefined {
+export function kachelDateiBekannt(ziel: string): [string, Datei] | undefined {
   return kachelDateiAufgeloest.get(ziel);
 }
 

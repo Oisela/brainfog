@@ -596,3 +596,33 @@ it("behält die sichtbare Notiz bei DATEIEN_GEAENDERT und aktualisiert den Titel
   });
   expect(titel().textContent).toBe("Umbenannt.md");
 });
+
+it("lädt Anhang-Bilder nach, wenn brett_dateien erst nach dem Notiztext ankommt (#3023)", async () => {
+  leereDateienCache();
+  const bild = { kennung: "01JF0000000000000000000003", pfad: "anhang/x.png", da: true };
+  const bytes = new Uint8Array([137, 80, 78, 71]).buffer;
+  let loeseDateien!: (v: unknown) => void;
+  invoke.mockReset().mockImplementation(async (befehl, args) => {
+    if (befehl === "brett_kachel_datei") return ["vault", notiz];
+    if (befehl === "brett_dateien") return await new Promise((resolve) => { loeseDateien = resolve; });
+    if (befehl === "dateien_text_lesen") return "# Optik\n\n![Skizze](anhang/x.png)\n\n[[blatt3.pdf]]";
+    if (befehl === "dateien_lesen" && args.datei === bild.kennung) return bytes;
+    return null;
+  });
+
+  await act(async () => root.render(<BrettAbspielen key="bild-spaet" stand={STAND} aendern={aendern} />));
+  // Text is already visible while the full vault file list is still pending.
+  expect(karte().querySelector(".cm-h1")?.textContent).toBe("Optik");
+
+  await act(async () => {
+    loeseDateien([["vault", notiz], ["vault", bild], ["vault", PDF]]);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  const img = karte().querySelector<HTMLImageElement>("img.anhang-img");
+  expect(img).not.toBeNull();
+  expect(img?.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+  expect(karte().textContent).not.toContain("Bild nicht gefunden");
+});
