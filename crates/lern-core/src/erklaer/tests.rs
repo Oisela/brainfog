@@ -315,6 +315,12 @@ fn a_script_rejects_telling_the_learner_to_move_a_slider_while_moving_it_itself(
     for aufforderung in [
         "Stell mal auf 2 oder 3 — was passiert?",
         "Stell auf 2.",
+        "Stell auf zwei.",
+        "Stell mal auf zwei oder drei.",
+        "Stell Q auf etwa 2.",
+        "Stell mal 2 oder 3 ein.",
+        "Setz Q auf 2.",
+        "Du kannst jetzt auf 2 stellen.",
         "Stell den Regler auf 2.",
         "Stelle den Wert auf -1.",
         "Probier mal 2 oder 3 aus.",
@@ -353,6 +359,12 @@ fn a_script_rejects_telling_the_learner_to_move_a_slider_while_moving_it_itself(
         "Jetzt stelle ich den Regler auf 2.",
         "Stell dir vor, das Feld wird stärker.",
         "Stell die Formel auf.",
+        "Zieh die Wurzel, dann bleibt 2.",
+        "Zieh 3 von beiden Seiten ab.",
+        "Dreh das Vorzeichen um.",
+        "Setz die 2 ein.",
+        "Du kannst die Wurzel ziehen.",
+        "Ich kann den Regler auf 2 stellen.",
         "Wir probieren jetzt 2 aus.",
         "Mehr Ladung.",
     ] {
@@ -366,6 +378,24 @@ fn a_script_rejects_telling_the_learner_to_move_a_slider_while_moving_it_itself(
             "{erlaubt}"
         );
     }
+}
+
+#[test]
+fn a_saved_section_with_a_pre_update_slider_prompt_stays_playable() {
+    let (_d, v) = vault();
+    let plan = Id::new().to_string();
+    let a = erklaerkachel(&v, SEITE);
+    let alt = json!([
+        {"satz": "Stell λ auf 2.", "befehle": [{"schritt": 1}, {"regler": {"name": "lambda", "wert": 2}}]}
+    ]);
+    // Write directly to the log to simulate a section stored before 0.8.86.
+    let e = abschnitt(&plan, 0, &a, alt).as_object().cloned().unwrap();
+    crate::log::append(&v.path(protokoll::ORDNER), "pc", e).unwrap();
+    schreibe(&v, probe_ereignis(&plan, &a, json!([]))).unwrap();
+    let st = stand(&v, &plan, 1).unwrap();
+    assert!(st.abschnitte[0].drehbuch.is_empty(), "{st:?}");
+    assert!(st.abschnitte[0].spielbar && st.abschnitte[0].bereit);
+    assert_eq!(st.bereit, 1);
 }
 
 #[test]
