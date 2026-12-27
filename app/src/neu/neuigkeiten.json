@@ -20,7 +20,7 @@
     {
       "id": "live-tutor-meta-filter-0884",
       "titel": "Behoben: Überflüssige Meta-Abschlusssätze nach dem Legen",
-      "satz": "Kurze Abschlusssätze ohne Ortsangabe wie „Tabelle und Formel zeigen schon alles“ werden nach dem Legen auf dem Whiteboard herausgefiltert, während inhaltliche Erklärungen erhalten bleiben.",
+      "satz": "Kurze Abschlusssätze ohne Ortsangabe wie „Das war es: Tabelle und Formel zeigen schon alles“ werden nach dem Legen auf dem Whiteboard herausgefiltert, während inhaltliche Erklärungen erhalten bleiben.",
       "ziel": "tutor",
       "art": "bug"
     },
@@ -35,7 +35,7 @@
       "id": "plan-wizard-markdown-0883-nachtrag",
       "titel": "Behoben: Markdown in der Plan-Assistent-Begleitung",
       "satz": "Antworten in der Tutor-Begleitung des Plan-Assistenten werden jetzt formatiert statt mit rohen **-Sternen dargestellt, und der Eingabe-Platzhalter „Was anpassen?“ passt ohne Abschneiden.",
-      "ziel": "lernen",
+      "ziel": "heute",
       "art": "bug"
     }
   ],
