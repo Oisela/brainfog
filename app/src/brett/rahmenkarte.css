@@ -51,7 +51,8 @@
 }
 .brett-karte-hinweis {
   position: absolute;
-  right: 8px;
+  /* Keep clear of the 4.5 × --s1 letter badge overlay rendered at right: --s1 (BrettFlaeche.tsx). */
+  right: calc(4.5 * var(--s1) + 2 * var(--s1));
   bottom: 4px;
   color: var(--muted);
   font-size: var(--brett-schrift-notiz);
