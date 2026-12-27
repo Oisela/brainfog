@@ -431,9 +431,9 @@
   white-space: nowrap;
 }
 
-/* The letter sits in the tile's bottom right corner, over the last button without this room. */
+/* The letter badge (4.5 × --s1, --s1 from the edge) is a sibling overlay in BrettFlaeche.tsx; reserve room unconditionally. */
 .brett-el > .kachel-std-fuss {
-  padding-right: var(--s4);
+  padding-right: calc(4.5 * var(--s1) + 2 * var(--s1));
 }
 
 .brett-buchstabe {
