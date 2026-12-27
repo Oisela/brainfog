@@ -400,7 +400,7 @@
   pointer-events: none;
 }
 
-.brett-raster-rahmen::before {
+.brett-raster-rahmen[data-raster-titel]::before {
   content: attr(data-raster-titel);
   position: absolute;
   left: var(--s2);

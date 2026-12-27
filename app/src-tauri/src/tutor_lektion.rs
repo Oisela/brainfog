@@ -254,9 +254,18 @@ async fn lektion_abschnitte_nachbauen<
     on_schreiben();
     let mut letzter_grund = antwort.stop_grund.clone();
     for versuch in 0..2 {
+        let groessen = plan::plan_kachel_pixel(plan.skizze.as_ref(), anzahl);
         let punkte: String = fehlend
             .iter()
-            .map(|&p| format!("- `punkt`: {p} ({})", plan.schritte[p].titel))
+            .map(|&p| {
+                let groesse = groessen
+                    .get(p)
+                    .copied()
+                    .flatten()
+                    .map(|(b, h)| format!(" (`breite`: {b}, `hoehe`: {h})"))
+                    .unwrap_or_default();
+                format!("- `punkt`: {p} ({}){groesse}", plan.schritte[p].titel)
+            })
             .collect::<Vec<_>>()
             .join("\n");
         let auftrag = format!(

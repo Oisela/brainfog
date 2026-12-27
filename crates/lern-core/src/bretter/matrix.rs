@@ -4,7 +4,7 @@
 //! tutor never gives x/y and a tile in a cell is never pushed aside. Same numbers as the sketch
 //! in `app/src/dev/spiel/raster.ts` (`MATRIX_ZELLE`, `LUECKE`, `KOPF`).
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::platz::Kiste;
@@ -42,36 +42,36 @@ pub fn traegt(art: &str) -> bool {
 }
 
 /// The raster fields of an element, all optional, so old boards read as before.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "BrettMatrix.ts"))]
 pub struct Matrix {
     /// Which raster on the board the cell belongs to; cells of one raster share it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub raster: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub col: Option<u32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub row: Option<u32>,
-    #[serde(default, rename = "spanB")]
+    #[serde(default, rename = "spanB", skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub span_b: Option<u32>,
-    #[serde(default, rename = "spanH")]
+    #[serde(default, rename = "spanH", skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub span_h: Option<u32>,
     /// `A`, `B`, … inside bottom right of the tile.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub buchstabe: Option<String>,
     /// Blurred until the tutor takes it or the learner taps it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub aufdecken: Option<bool>,
     /// A calculation and its side formulas share one frame: the same name on each of them.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub rechenrahmen: Option<String>,
 }

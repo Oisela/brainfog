@@ -2596,7 +2596,7 @@ export function BrettFlaeche({
               <div
                 key={`raster-${rasterName}`}
                 className="brett-raster-rahmen"
-                data-raster-titel={rasterName}
+                data-raster-titel={rasterName === "Lektion" ? undefined : rasterName}
                 aria-hidden="true"
                 style={{ left: h.x - rand, top: h.y - rand, width: h.b + 2 * rand, height: h.h + 2 * rand }}
               />

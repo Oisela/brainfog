@@ -1471,4 +1471,24 @@ describe("BrettFlaeche", () => {
       werkzeug.leere();
     }
   });
+
+  it("omits the raster title for the lesson grid so badge 1 never overlaps it", async () => {
+    const stand: BrettStand = {
+      id: "MATRIX",
+      titel: "Gaußsches Gesetz",
+      elemente: [
+        { art: "text", id: "L1", text: "Eins", x: 0, y: 0, wer: "tutor", raster: "Lektion" },
+        { art: "text", id: "R1", text: "Zwei", x: 100, y: 0, wer: "tutor", raster: "Skizzenblock" },
+      ] as BrettLiegend[],
+      fremde: [],
+      verbindungen: [],
+      schritte: [],
+      gemeldet: [],
+    };
+    await act(async () => root.render(<BrettFlaeche stand={stand} />));
+    const rahmen = [...box.querySelectorAll<HTMLElement>(".brett-raster-rahmen")];
+    expect(rahmen).toHaveLength(2);
+    expect(rahmen[0].getAttribute("data-raster-titel")).toBeNull();
+    expect(rahmen[1].getAttribute("data-raster-titel")).toBe("Skizzenblock");
+  });
 });

@@ -8,11 +8,13 @@
   overflow: visible;
   pointer-events: none;
 }
-.weg-linien line {
+.weg-linien :is(line, polyline) {
+  fill: none;
   stroke: var(--accent);
   stroke-width: 2;
+  stroke-linejoin: round;
 }
-.weg-linien line[data-kommt] {
+.weg-linien :is(line, polyline)[data-kommt] {
   stroke: var(--muted);
   stroke-dasharray: 6 6;
 }
@@ -30,6 +32,8 @@
   font-size: var(--brett-schrift-klein);
   padding: var(--s2);
   text-align: center;
+  line-height: 1.25;
+  overflow: hidden;
   pointer-events: none;
 }
 /* A tile that was there before he went on from an earlier one: paler, still readable. */

@@ -173,14 +173,28 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
         {punkte.slice(1).map((p, i) => {
           // The columns of chapters stand side by side: no line from one to the next.
           if (punkte[i].kapitel !== p.kapitel) return null;
-          const a = punkte[i].kiste;
+          const pfad = verbindung(
+            punkte[i].kiste,
+            p.kiste,
+            punkte.map((q) => q.kiste),
+          );
+          if (!pfad) return null;
+          if (pfad.length === 2) {
+            return (
+              <line
+                key={p.nummer}
+                x1={pfad[0][0]}
+                y1={pfad[0][1]}
+                x2={pfad[1][0]}
+                y2={pfad[1][1]}
+                data-kommt={p.liegt ? undefined : ""}
+              />
+            );
+          }
           return (
-            <line
+            <polyline
               key={p.nummer}
-              x1={a.x + a.b / 2}
-              y1={a.y + a.h}
-              x2={p.kiste.x + p.kiste.b / 2}
-              y2={p.kiste.y}
+              points={pfad.map(([px, py]) => `${px},${py}`).join(" ")}
               data-kommt={p.liegt ? undefined : ""}
             />
           );
@@ -232,6 +246,80 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
       })}
     </>
   );
+}
+
+function schneidetKiste(x1: number, y1: number, x2: number, y2: number, k: Kiste): boolean {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let t0 = 0;
+  let t1 = 1;
+  const grenzen: [number, number][] = [
+    [-dx, x1 - (k.x + 1)],
+    [dx, k.x + k.b - 1 - x1],
+    [-dy, y1 - (k.y + 1)],
+    [dy, k.y + k.h - 1 - y1],
+  ];
+  for (const [p, q] of grenzen) {
+    if (p === 0) {
+      if (q < 0) return false;
+      continue;
+    }
+    const r = q / p;
+    if (p < 0) {
+      if (r > t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return false;
+      if (r < t1) t1 = r;
+    }
+  }
+  return t0 <= t1;
+}
+
+function wegFrei(pfad: [number, number][], hindernisse: Kiste[]): boolean {
+  for (let i = 1; i < pfad.length; i++) {
+    const [x1, y1] = pfad[i - 1];
+    const [x2, y2] = pfad[i];
+    if (hindernisse.some((k) => schneidetKiste(x1, y1, x2, y2, k))) return false;
+  }
+  return true;
+}
+
+function kuerze(pfad: [number, number][]): [number, number][] {
+  return pfad.filter((p, i) => i === 0 || p[0] !== pfad[i - 1][0] || p[1] !== pfad[i - 1][1]);
+}
+
+function verbindung(a: Kiste, b: Kiste, hindernisse: Kiste[]): [number, number][] | null {
+  const [x1, y1, x2, y2] =
+    b.x >= a.x + a.b - 1
+      ? [a.x + a.b, a.y + a.h / 2, b.x, b.y + b.h / 2]
+      : a.x >= b.x + b.b - 1
+        ? [a.x, a.y + a.h / 2, b.x + b.b, b.y + b.h / 2]
+        : a.y >= b.y + b.h - 1
+          ? [a.x + a.b / 2, a.y, b.x + b.b / 2, b.y + b.h]
+          : [a.x + a.b / 2, a.y + a.h, b.x + b.b / 2, b.y];
+  const direkt: [number, number][] = [
+    [x1, y1],
+    [x2, y2],
+  ];
+  if (wegFrei(direkt, hindernisse)) return direkt;
+  // Route through the 40 px grid gap around intervening tiles; omit if no path stays clear.
+  const gap = 2 * EINHEIT;
+  const yKandidaten = [b.y - gap, a.y + a.h + gap, a.y - gap, b.y + b.h + gap];
+  const xKandidaten = [b.x + b.b + gap, b.x - gap, a.x - gap, a.x + a.b + gap];
+  for (const gy of yKandidaten) {
+    for (const gx of xKandidaten) {
+      const pfad = kuerze([
+        [x1, y1],
+        [x1, gy],
+        [gx, gy],
+        [gx, y2],
+        [x2, y2],
+      ]);
+      if (wegFrei(pfad, hindernisse)) return pfad;
+    }
+  }
+  return null;
 }
 
 fuelle("ebene", Weg);

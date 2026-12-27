@@ -745,16 +745,20 @@ function spieleKachel(a: Abspiel, weiterlaufen = true) {
 }
 
 /**
- * The section's tile at the room the core keeps for its step on the way (KW1/KW2: one column in plan
- * order), else to the right of all that lies (rule 6); not when it lies there already.
+ * The section's tile at the room the core keeps (`weg.platz`, carrying `weg.matrix` when laid in
+ * the 2D Matrix-Raster), else right of all that lies; skipped when laid already.
  */
 async function lege(brett: string, tafel: string, api: BrettApi, punkt: number) {
   const st = await api.lesen(brett);
   if (st.elemente.some((e) => e.art === "tafel" && e.ziel === tafel)) return;
   const rechts = Math.max(0, ...st.elemente.map((e) => ("x" in e && "b" in e && typeof e.b === "number" ? e.x + e.b + ABSTAND : 0)));
-  const platz = plan.stand(brett)?.schritte?.[punkt]?.weg?.platz;
-  const [x, y] = platz ?? [rechts, 0];
-  await api.anhaengen(brett, { art: "brett_lege", wer: "tutor", element: { art: "tafel", id: neueId(), ziel: tafel, x, y, ...KACHEL } });
+  const weg = plan.stand(brett)?.schritte?.[punkt]?.weg;
+  const [x, y, b, h] = weg?.platz ?? [rechts, 0, KACHEL.b, KACHEL.h];
+  await api.anhaengen(brett, {
+    art: "brett_lege",
+    wer: "tutor",
+    element: { art: "tafel", id: neueId(), ziel: tafel, x, y, b, h, ...(weg?.matrix ?? {}) },
+  });
 }
 
 export const abspiel = {

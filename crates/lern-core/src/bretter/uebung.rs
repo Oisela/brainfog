@@ -2126,6 +2126,7 @@ fn theorie_punkt(
             quelle,
             pruefungsrelevant: false,
             gang: None,
+            matrix: None,
         }),
     }
 }
