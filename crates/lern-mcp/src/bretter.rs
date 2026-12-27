@@ -693,6 +693,7 @@ impl Werkzeuge {
         // KW2: the room a lesson keeps for its steps to come is taken too (except when filling a
         // theory slot in an exercise, or `a2` would be pushed down below its own placeholder).
         let mut reservierte_buchstaben = std::collections::BTreeSet::new();
+        let mut plan_auto_matrix = None;
         if let Some(st) = &vorher {
             if !legt_theorie {
                 let (frei, buchstaben) =
@@ -700,6 +701,19 @@ impl Werkzeuge {
                         .map_err(fehler)?;
                 liegt.extend(frei.into_iter().filter(|l| Some(l.kiste) != anker));
                 reservierte_buchstaben = buchstaben;
+            }
+            if block.is_some() && anker.is_none() {
+                if let Some(plan) = bretter::plan::stand(&self.vault, &st.id).map_err(fehler)? {
+                    if plan.ablauf == "lektion" {
+                        let hat_matrix = plan.schritte.iter().any(|s| {
+                            s.weg.as_ref().is_some_and(|w| w.matrix.is_some())
+                                || s.teile
+                                    .iter()
+                                    .any(|t| t.weg.as_ref().is_some_and(|w| w.matrix.is_some()))
+                        });
+                        plan_auto_matrix = Some(hat_matrix);
+                    }
+                }
             }
         }
         for a in liste(e, "aendere")? {
@@ -732,9 +746,13 @@ impl Werkzeuge {
         };
         match anker {
             Some(platz) => platz::lege_am(liegt, neue, platz),
-            None if block.is_some() => {
-                platz::lege_block(liegt, neue, vorher.as_ref(), &reservierte_buchstaben)
-            }
+            None if block.is_some() => platz::lege_block(
+                liegt,
+                neue,
+                vorher.as_ref(),
+                &reservierte_buchstaben,
+                plan_auto_matrix,
+            ),
             None => platz::lege(liegt, neue),
         }
         .map_err(|f| format!("Fehler: {f}"))?;
@@ -2645,6 +2663,137 @@ mod tests {
             )),
             "nochmal muss Buchstabe von 1.2 behalten: {nochmal_text}"
         );
+    }
+
+    #[test]
+    fn alte_lektion_mit_skizze_und_formel_bleibt_ohne_matrix_bei_brett_block() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let brett = bretter::anlegen(w.vault(), "Alte Lektion Skizze", None, None, None)
+            .unwrap()
+            .id;
+        let plan_id = lern_core::id::Id::new().to_string();
+        let pfad_id = lern_core::id::Id::new().to_string();
+        let formel_id = lern_core::id::Id::new().to_string();
+        let jetzt = chrono::Utc::now().fixed_offset();
+        for ev in [
+            json!({
+                "art": "wb_plan",
+                "brett": brett,
+                "plan": plan_id,
+                "ablauf": "lektion",
+                "schritte": [
+                    {"titel": "Einstieg"},
+                    {"titel": "Kern"},
+                    {"titel": "Beispiel"}
+                ]
+            }),
+            json!({"art": "wb_schritt", "brett": brett, "plan": plan_id, "schritt": 0}),
+        ] {
+            bretter::protokoll::schreibe(w.vault(), ev.as_object().unwrap().clone(), jetzt)
+                .unwrap();
+        }
+        for el in [
+            json!({
+                "art": "pfad",
+                "id": pfad_id,
+                "d": "M 0 0 L 100 100",
+                "x": 4,
+                "y": 5,
+                "b": 24,
+                "h": 24
+            }),
+            json!({
+                "art": "formel",
+                "id": formel_id,
+                "formel": "$F = m a$",
+                "herkunft": "hergeleitet",
+                "x": 34,
+                "y": 5,
+                "b": 20,
+                "h": 8
+            }),
+        ] {
+            bretter::anhaengen(
+                w.vault(),
+                &brett,
+                json!({"art": "brett_lege", "wer": "tutor", "element": el})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                jetzt,
+            )
+            .unwrap();
+        }
+        bretter::protokoll::schreibe(
+            w.vault(),
+            json!({
+                "art": "wb_block",
+                "brett": brett,
+                "block": lern_core::id::Id::new().to_string(),
+                "kacheln": [pfad_id, formel_id],
+                "schritte": [{"kachel": pfad_id, "satz": "Eine Skizze."}]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            jetzt,
+        )
+        .unwrap();
+
+        let plan_vorher = bretter::plan::stand(w.vault(), &brett).unwrap().unwrap();
+        for s in &plan_vorher.schritte {
+            assert!(
+                s.weg.as_ref().unwrap().matrix.is_none(),
+                "vorher muss weg.matrix leer sein: {plan_vorher:?}"
+            );
+        }
+        let platz_1_vorher = plan_vorher.schritte[1].weg.as_ref().unwrap().platz;
+        let platz_2_vorher = plan_vorher.schritte[2].weg.as_ref().unwrap().platz;
+
+        let echt = Wunsch::default();
+        let _ = w
+            .brett_block(
+                &json!({
+                    "brett": brett,
+                    "block": {
+                        "thema": "Zusatz",
+                        "art": "was_ist_das",
+                        "schritte": [{"kachel": 1, "teil": "skizze", "satz": "Noch eine Formel."}]
+                    },
+                    "elemente": [{"art": "formel", "formel": "$E = m c^2$", "herkunft": "hergeleitet"}]
+                }),
+                &echt,
+            )
+            .unwrap();
+
+        let plan_nachher = bretter::plan::stand(w.vault(), &brett).unwrap().unwrap();
+        for s in &plan_nachher.schritte {
+            assert!(
+                s.weg.as_ref().unwrap().matrix.is_none(),
+                "nachher muss weg.matrix leer bleiben: {plan_nachher:?}"
+            );
+        }
+        assert_eq!(
+            plan_nachher.schritte[1].weg.as_ref().unwrap().platz,
+            platz_1_vorher
+        );
+        assert_eq!(
+            plan_nachher.schritte[2].weg.as_ref().unwrap().platz,
+            platz_2_vorher
+        );
+
+        let gelesen = crate::testhilfe::json(&w.brett_lesen(&json!({"brett": brett})).unwrap());
+        let neu_el = gelesen["elemente"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] != pfad_id.as_str() && e["id"] != formel_id.as_str())
+            .unwrap();
+        assert!(neu_el.get("raster").is_none(), "{neu_el}");
+        assert!(neu_el.get("col").is_none(), "{neu_el}");
+        assert!(neu_el.get("row").is_none(), "{neu_el}");
+        assert!(neu_el.get("buchstabe").is_none(), "{neu_el}");
     }
 
     #[test]

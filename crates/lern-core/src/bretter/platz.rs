@@ -424,17 +424,20 @@ fn auto_span(el: &Map<String, Value>, idx: usize) -> (u32, u32) {
 /// A place that is taken moves on (right or down) until it is free: tiles never overlap (rule 1).
 /// `x` and `y` of the tutor do not count.
 pub fn lege(liegt: Vec<Liegt>, neu: Vec<&mut Map<String, Value>>) -> Result<(), String> {
-    lege_ab(liegt, neu, None, None)
+    lege_ab(liegt, neu, None, None, None)
 }
 
 /// Places a `brett_block` call: on new or matrix boards without legacy non-matrix tiles, elements
 /// lacking `col`/`row` (and `neben`/`unter`/`an`) automatically receive a free 2D Matrix-Raster
 /// cell (`raster`, `col`, `row`, `spanB`, `spanH`, `buchstabe`). Legacy boards stay untouched.
+/// When a lesson plan runs on the board, `plan_auto_matrix` overrides the heuristic (`Some(true)`
+/// if its `weg.matrix` is set, `Some(false)` if empty).
 pub fn lege_block(
     liegt: Vec<Liegt>,
     neu: Vec<&mut Map<String, Value>>,
     vorher: Option<&BrettStand>,
     geplant: &std::collections::BTreeSet<(String, String)>,
+    plan_auto_matrix: Option<bool>,
 ) -> Result<(), String> {
     let mut buchstaben = geplant.clone();
     if let Some(st) = vorher {
@@ -451,7 +454,7 @@ pub fn lege_block(
             }
         }
     }
-    lege_ab(liegt, neu, None, Some(buchstaben))
+    lege_ab(liegt, neu, None, Some(buchstaben), plan_auto_matrix)
 }
 
 /// Start at the reservation for a single inserted lesson tile.
@@ -460,7 +463,7 @@ pub fn lege_am(
     neu: Vec<&mut Map<String, Value>>,
     [x, y, b, _]: Kiste,
 ) -> Result<(), String> {
-    lege_ab(liegt, neu, Some([x, y, b]), None)
+    lege_ab(liegt, neu, Some([x, y, b]), None, None)
 }
 
 fn lege_ab(
@@ -468,9 +471,12 @@ fn lege_ab(
     neu: Vec<&mut Map<String, Value>>,
     anker: Option<[f64; 3]>,
     auto_buchstaben: Option<std::collections::BTreeSet<(String, String)>>,
+    plan_auto_matrix: Option<bool>,
 ) -> Result<(), String> {
     let neu = skizze_dann_dreid(neu);
-    let auto_active = anker.is_none() && auto_buchstaben.is_some() && soll_auto_matrix(&liegt);
+    let auto_active = anker.is_none()
+        && auto_buchstaben.is_some()
+        && plan_auto_matrix.unwrap_or_else(|| soll_auto_matrix(&liegt));
     let mut belegt_buchstaben = auto_buchstaben.unwrap_or_default();
     let default_raster = if liegt.iter().any(|l| {
         l.zelle
@@ -1691,7 +1697,7 @@ mod tests {
             el(json!({"id": "b", "art": "text", "text": "Energie-Masse-Äquivalenz."})),
             el(json!({"id": "c", "art": "abfrage", "abfrage": "feynman"})),
         ];
-        lege_block(vec![], neu.iter_mut().collect(), None, &leer).unwrap();
+        lege_block(vec![], neu.iter_mut().collect(), None, &leer, None).unwrap();
         let k: Vec<Kiste> = neu.iter().map(rahmen).collect();
         for (i, e) in neu.iter().enumerate() {
             assert_eq!(e["raster"], json!("Lektion"), "tile {i}: {e:?}");
@@ -1755,7 +1761,14 @@ mod tests {
         };
         let belegt = liegt(&vorher, &BTreeMap::new());
         let mut zweiter = [el(json!({"id": "d", "art": "graph"}))];
-        lege_block(belegt, zweiter.iter_mut().collect(), Some(&vorher), &leer).unwrap();
+        lege_block(
+            belegt,
+            zweiter.iter_mut().collect(),
+            Some(&vorher),
+            &leer,
+            None,
+        )
+        .unwrap();
         assert_eq!(zweiter[0]["raster"], json!("Lektion"));
         assert_eq!(zweiter[0]["buchstabe"], json!("D"));
         let z_neu = zelle_aus(&zweiter[0]).unwrap();
@@ -1766,7 +1779,7 @@ mod tests {
         // Legacy board with non-matrix tiles stays untouched (no matrix fields injected).
         let alt_lies = vec![alt("legacy", [2.0, 2.0, 40.0, 20.0])];
         let mut alt_neu = [el(json!({"id": "e", "art": "formel", "formel": "$F=ma$"}))];
-        lege_block(alt_lies, alt_neu.iter_mut().collect(), None, &leer).unwrap();
+        lege_block(alt_lies, alt_neu.iter_mut().collect(), None, &leer, None).unwrap();
         assert!(alt_neu[0].get("raster").is_none());
         assert!(alt_neu[0].get("col").is_none());
         assert!(alt_neu[0].get("buchstabe").is_none());
@@ -1778,7 +1791,7 @@ mod tests {
                 json!({"id": "m1", "art": "graph", "raster": "Lektion", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A"}),
             ),
         ];
-        lege_block(vec![], gemischt.iter_mut().collect(), None, &leer).unwrap();
+        lege_block(vec![], gemischt.iter_mut().collect(), None, &leer, None).unwrap();
         assert!(!matrix::ueberlappen(
             &zelle_aus(&gemischt[0]).unwrap(),
             &zelle_aus(&gemischt[1]).unwrap()
@@ -1790,7 +1803,7 @@ mod tests {
             el(json!({"id": "p", "art": "pfad", "b": 20, "h": 20, "d": "M 0 0 L 100 100"})),
             el(json!({"id": "t", "art": "text", "text": "x", "an": "p", "punkt": [50, 50]})),
         ];
-        lege_block(vec![], skizze.iter_mut().collect(), None, &leer).unwrap();
+        lege_block(vec![], skizze.iter_mut().collect(), None, &leer, None).unwrap();
         assert!(skizze[0].get("col").is_none());
         assert_eq!((&skizze[0]["b"], &skizze[0]["h"]), (&json!(20), &json!(20)));
         assert!(skizze[1].get("col").is_none());
@@ -1799,7 +1812,7 @@ mod tests {
         let mut lang = [el(
             json!({"id": "l", "art": "text", "text": "Wort ".repeat(17)}),
         )];
-        assert!(lege_block(vec![], lang.iter_mut().collect(), None, &leer).is_err());
+        assert!(lege_block(vec![], lang.iter_mut().collect(), None, &leer, None).is_err());
     }
 
     #[test]
@@ -1818,6 +1831,7 @@ mod tests {
             auf_notiz.iter_mut().collect(),
             None,
             &leer,
+            None,
         )
         .unwrap();
         assert!(!auf(&rahmen(&auf_notiz[0]), &note.platz()));
@@ -1828,7 +1842,7 @@ mod tests {
             el(json!({"id": "b", "art": "graph", "neben": "a"})),
             el(json!({"id": "c", "art": "graph"})),
         ];
-        lege_block(vec![], mit_neben.iter_mut().collect(), None, &leer).unwrap();
+        lege_block(vec![], mit_neben.iter_mut().collect(), None, &leer, None).unwrap();
         let kb: Vec<Kiste> = mit_neben.iter().map(rahmen).collect();
         for i in 0..kb.len() {
             for j in (i + 1)..kb.len() {
@@ -1842,7 +1856,7 @@ mod tests {
             el(json!({"id": "z2", "art": "zeile", "rechnung": "r1", "text": "b = 2"})),
             el(json!({"id": "z3", "art": "zeile", "rechnung": "r1", "text": "c = 3"})),
         ];
-        lege_block(vec![], rechnung.iter_mut().collect(), None, &leer).unwrap();
+        lege_block(vec![], rechnung.iter_mut().collect(), None, &leer, None).unwrap();
         let kz: Vec<Kiste> = rechnung.iter().map(rahmen).collect();
         for e in &rechnung {
             assert!(e.get("col").is_none(), "zeile got cell: {e:?}");
@@ -1859,7 +1873,7 @@ mod tests {
             ),
             el(json!({"id": "f2", "art": "formel", "formel": "$r=1$"})),
         ];
-        lege_block(vec![], kreis.iter_mut().collect(), None, &leer).unwrap();
+        lege_block(vec![], kreis.iter_mut().collect(), None, &leer, None).unwrap();
         assert!(kreis[0].get("col").is_none());
         assert_eq!((&kreis[0]["b"], &kreis[0]["h"]), (&json!(24), &json!(24)));
         assert!(kreis[1].get("col").is_some());
@@ -1881,7 +1895,7 @@ mod tests {
             el(json!({"id": "p", "art": "pfad", "b": 24, "h": 24, "d": "M 0 0 L 100 100"})),
             el(json!({"id": "t", "art": "text", "text": "F", "an": "p", "punkt": [50, 50]})),
         ];
-        lege_block(vec![], skizze.iter_mut().collect(), None, &leer).unwrap();
+        lege_block(vec![], skizze.iter_mut().collect(), None, &leer, None).unwrap();
         let st_skizze = BrettStand {
             id: "b_sk".into(),
             titel: "Skizze".into(),
@@ -1912,6 +1926,7 @@ mod tests {
             formel.iter_mut().collect(),
             Some(&st_skizze),
             &leer,
+            None,
         )
         .unwrap();
         assert_eq!(formel[0]["raster"], json!("Lektion"));
@@ -1925,7 +1940,7 @@ mod tests {
             ..alt("z1", [2.0, 2.0, 40.0, 8.0])
         }];
         let mut formel2 = [el(json!({"id": "f2", "art": "formel", "formel": "$E=hf$"}))];
-        lege_block(z_liegt, formel2.iter_mut().collect(), None, &leer).unwrap();
+        lege_block(z_liegt, formel2.iter_mut().collect(), None, &leer, None).unwrap();
         assert_eq!(formel2[0]["raster"], json!("Lektion"));
         assert_eq!(formel2[0]["buchstabe"], json!("A"));
 
@@ -1938,7 +1953,7 @@ mod tests {
         .into_iter()
         .collect();
         let mut frei = [el(json!({"id": "x", "art": "graph"}))];
-        lege_block(vec![], frei.iter_mut().collect(), None, &geplant).unwrap();
+        lege_block(vec![], frei.iter_mut().collect(), None, &geplant, None).unwrap();
         assert_eq!(frei[0]["buchstabe"], json!("D"));
 
         // First call: `pfad` + `text` `neben` it (or `formel` `unter` it).
@@ -1957,7 +1972,7 @@ mod tests {
                 el(json!({"id": "p", "art": "pfad", "b": 24, "h": 24, "d": "M 0 0 L 100 100"})),
                 el(erster_zweiter),
             ];
-            lege_block(vec![], erster.iter_mut().collect(), None, &leer).unwrap();
+            lege_block(vec![], erster.iter_mut().collect(), None, &leer, None).unwrap();
             let st_erster = BrettStand {
                 id: format!("b_{name}"),
                 titel: name.into(),
@@ -1991,6 +2006,7 @@ mod tests {
                 zweiter.iter_mut().collect(),
                 Some(&st_erster),
                 &leer,
+                None,
             )
             .unwrap();
             for item in &zweiter {

@@ -3722,9 +3722,15 @@ fn auftrag(
             } else {
                 geplant.clone()
             };
+            let buchstabe = m
+                .buchstabe
+                .as_deref()
+                .filter(|b| !b.is_empty())
+                .map(|b| format!(", `buchstabe`: \"{b}\""))
+                .unwrap_or_default();
             Some(format!(
                 "\nMatrix-Raster (verbindlich, kein 1-Spalten-Stapel): `raster`: \"{}\", \
-                 `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}, `buchstabe`: \"{}\". \
+                 `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}{buchstabe}. \
                  Passende Kachelarten nutzen (`anwendung`, `abfrage` inkl. `feynman` 2×2, \
                  `rechenrahmen`, `aufdecken`, `kopie`, `dreid`).",
                 m.raster
@@ -3734,7 +3740,6 @@ fn auftrag(
                 m.row.unwrap_or(0),
                 m.span_b.unwrap_or(1),
                 m.span_h.unwrap_or(1),
-                m.buchstabe.as_deref().unwrap_or("A"),
             ))
         })
     } else {
