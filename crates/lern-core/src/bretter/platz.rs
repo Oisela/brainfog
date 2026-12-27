@@ -533,12 +533,13 @@ fn lege_ab(
         }
         // #3083: on new or matrix boards, a `brett_block` element without coordinates gets a free
         // 2D Matrix-Raster cell instead of falling back to the legacy vertical stack.
-        // Calculation lines (`zeile`) stay stacked under their `rechnung` (rule 5).
+        // Calculation lines (`zeile`) stay stacked under their `rechnung` (rule 5); drawings
+        // (`pfad`) keep their aspect ratio because the app stretches them to `b`/`h`.
         if auto_active
             && neben.is_none()
             && unter.is_none()
             && an.is_none()
-            && art(el) != "zeile"
+            && !matches!(art(el), "zeile" | "pfad")
             && matrix::traegt(art(el))
             && zelle(el).is_none()
         {
@@ -1741,13 +1742,14 @@ mod tests {
         ));
         assert_ne!(gemischt[0]["buchstabe"], gemischt[1]["buchstabe"]);
 
-        // Explicit `an` on a drawing stays attached instead of taking a matrix cell.
+        // Drawings (`pfad`) stay out of auto-matrix so their aspect ratio is preserved; `an` stays attached.
         let mut skizze = [
             el(json!({"id": "p", "art": "pfad", "b": 20, "h": 20, "d": "M 0 0 L 100 100"})),
             el(json!({"id": "t", "art": "text", "text": "x", "an": "p", "punkt": [50, 50]})),
         ];
         lege_block(vec![], skizze.iter_mut().collect(), None).unwrap();
-        assert!(skizze[0].get("col").is_some());
+        assert!(skizze[0].get("col").is_none());
+        assert_eq!((&skizze[0]["b"], &skizze[0]["h"]), (&json!(20), &json!(20)));
         assert!(skizze[1].get("col").is_none());
 
         // Too-long `text` merksatz is still rejected even when auto-assigned to a matrix cell.
@@ -1800,6 +1802,25 @@ mod tests {
         assert_eq!(kz[1][0], kz[2][0]);
         assert_eq!(kz[1][1], kz[0][1] + kz[0][3] + ZEILE_ABSTAND);
         assert_eq!(kz[2][1], kz[1][1] + kz[1][3] + ZEILE_ABSTAND);
+        // A circle `pfad` keeps its exact dimensions (no cell stretching) and a following auto tile avoids it.
+        let mut kreis = [
+            el(
+                json!({"id": "k", "art": "pfad", "b": 24, "h": 24, "d": "M 50 2 A 48 48 0 1 1 49.9 2 Z"}),
+            ),
+            el(json!({"id": "f2", "art": "formel", "formel": "$r=1$"})),
+        ];
+        lege_block(vec![], kreis.iter_mut().collect(), None).unwrap();
+        assert!(kreis[0].get("col").is_none());
+        assert_eq!((&kreis[0]["b"], &kreis[0]["h"]), (&json!(24), &json!(24)));
+        assert!(kreis[1].get("col").is_some());
+        let kk = rahmen(&kreis[0]);
+        let kk_mit_rand = [
+            kk[0] - RAND,
+            kk[1] - KOPF,
+            kk[2] + 2.0 * RAND,
+            kk[3] + KOPF + RAND,
+        ];
+        assert!(!auf(&rahmen(&kreis[1]), &kk_mit_rand));
     }
 
     fn zelle_aus(e: &Map<String, Value>) -> Option<matrix::Zelle> {

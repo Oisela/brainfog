@@ -736,7 +736,7 @@ fn aus_log(log: &[Map<String, Value>], plan: &str, zw: &BTreeSet<String>) -> Aus
 fn matrix_span(i: usize, anzahl: usize, rolle: Option<&str>) -> (u32, u32) {
     match rolle {
         Some("einstieg") => (2, 1),
-        Some("bild" | "kern" | "beispiel" | "probe") => (2, 2),
+        Some("bild" | "kern" | "beispiel" | "probe" | spalten::KAPITEL) => (2, 2),
         Some("selbst") => (1, 2),
         _ if i == 0 => (2, 1),
         _ if i + 1 == anzahl && anzahl >= 3 => (2, 2),
@@ -770,7 +770,13 @@ fn kapitel_matrix_plan<'a>(
     let raster = spalten::weg_aus_zahlen(teile, true);
     let rollen_je_kachel: Vec<Option<&'a str>> = raster
         .iter()
-        .map(|k| rollen.get(k.schritt).copied().flatten())
+        .map(|k| {
+            rollen
+                .get(k.schritt)
+                .copied()
+                .flatten()
+                .or(Some(spalten::KAPITEL))
+        })
         .collect();
     let layout = matrix_layout(&rollen_je_kachel);
     (raster, rollen_je_kachel, layout)
@@ -1366,7 +1372,7 @@ mod tests {
             .fold(0.0_f64, f64::max);
         assert!(einschuebe[0].weg.platz[1] >= max_unten);
 
-        // plan_kachel_pixel matches the placed chapter weg.platz × 10 (with sections).
+        // plan_kachel_pixel matches the placed chapter weg.platz × 10 (with 2 and 3 sections each).
         let skizze = super::super::Lehrskizze {
             rollen: vec!["kapitel".into(), "kapitel".into()],
             ..super::super::Lehrskizze::default()
@@ -1380,5 +1386,37 @@ mod tests {
             })
             .collect();
         assert_eq!(px, aus_platz);
+        assert_eq!(px, vec![Some((1160, 920)), Some((1160, 920))]);
+
+        let mut drei_teile = vec![
+            mk(
+                "Kapitel 1",
+                vec![mk("1.1", vec![]), mk("1.2", vec![]), mk("1.3", vec![])],
+            ),
+            mk(
+                "Kapitel 2",
+                vec![mk("2.1", vec![]), mk("2.2", vec![]), mk("2.3", vec![])],
+            ),
+        ];
+        setze_kapitel(
+            &BTreeMap::new(),
+            &lebende,
+            &rollen,
+            (None, false, &[]),
+            false,
+            &mut BTreeMap::new(),
+            (&[], "p", &[]),
+            &mut drei_teile,
+        );
+        let px3 = plan_kachel_pixel(Some(&skizze), &[3, 3]);
+        let aus_platz3: Vec<Option<(u32, u32)>> = drei_teile
+            .iter()
+            .map(|s| {
+                let p = s.weg.as_ref().unwrap().platz;
+                Some(((p[2] * 10.0).round() as u32, (p[3] * 10.0).round() as u32))
+            })
+            .collect();
+        assert_eq!(px3, vec![Some((1160, 920)), Some((1160, 920))]);
+        assert_eq!(px3, aus_platz3);
     }
 }

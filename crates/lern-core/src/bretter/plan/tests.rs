@@ -6611,10 +6611,31 @@ fn plan_kachel_pixel_handles_matrix_and_chapter_lessons() {
     };
     assert_eq!(
         plan_kachel_pixel(Some(&kapitel), &[0, 0]),
-        vec![Some((1160, 440)), Some((1160, 920))]
+        vec![Some((1160, 920)), Some((1160, 920))]
     );
     assert_eq!(
         plan_kachel_pixel(Some(&kapitel), &[2, 2]),
-        vec![Some((1160, 440)), Some((560, 920))]
+        vec![Some((1160, 920)), Some((1160, 920))]
     );
+    assert_eq!(
+        plan_kachel_pixel(Some(&kapitel), &[3, 3]),
+        vec![Some((1160, 920)), Some((1160, 920))]
+    );
+
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Kapitel 1 und 2".into(),
+        stil: stil(),
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert!(
+        vb.auftrag
+            .contains("bei `kapitel`-Lektionen immer 1160×920"),
+        "{}",
+        vb.auftrag
+    );
+    assert!(!vb.auftrag.contains("1. Kachel 1160×440"));
 }
