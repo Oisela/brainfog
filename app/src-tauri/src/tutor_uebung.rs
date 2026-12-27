@@ -2184,13 +2184,14 @@ mod tests {
         };
         let gestoppt = std::cell::Cell::new(false);
         let runde_nr = std::cell::Cell::new(0usize);
+        let aktivitaet = AtomicU64::new(0);
         let runde = plan_und_theorie(
             &v,
             &wunsch,
             "Blatt lesen".into(),
             Some(&plan_id),
             fristen,
-            &AtomicU64::new(0),
+            &aktivitaet,
             || {},
             || gestoppt.set(true),
             |_, planen| {
