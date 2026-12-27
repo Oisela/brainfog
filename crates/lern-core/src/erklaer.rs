@@ -511,6 +511,67 @@ fn liste(namen: impl IntoIterator<Item = String>) -> String {
     }
 }
 
+/// Whether a spoken/written sentence tells the learner to move or try a slider themselves
+/// (Du-imperative) rather than announcing a tutor action in Ich-Form or using an idiom like
+/// „Stell dir vor“.
+pub(crate) fn satz_fordert_regler_auf(satz: &str) -> bool {
+    const FUELLER: &[&str] = &[
+        "und", "dann", "jetzt", "bitte", "mal", "erst", "aber", "oder", "so", "nun", "doch",
+    ];
+    for klausel in satz.split(['.', '!', '?', ':', ';', '—', '–', ',']) {
+        let woerter: Vec<String> = klausel
+            .split_whitespace()
+            .map(|w| {
+                w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-')
+                    .to_lowercase()
+            })
+            .filter(|w| !w.is_empty())
+            .collect();
+        let mut i = 0;
+        while i < woerter.len() && FUELLER.contains(&woerter[i].as_str()) {
+            i += 1;
+        }
+        let Some(verb) = woerter.get(i).map(String::as_str) else {
+            continue;
+        };
+        let rest = &woerter[i + 1..];
+        let naechstes = rest.first().map(String::as_str).unwrap_or_default();
+        if matches!(naechstes, "ich" | "wir" | "man" | "sich") {
+            continue;
+        }
+        match verb {
+            "schieb" | "schiebe" | "zieh" | "ziehe" | "dreh" | "drehe" | "verstell"
+            | "verstelle" => return true,
+            "stell" | "stelle" => {
+                if naechstes == "dir" {
+                    continue;
+                }
+                let hat_regler = rest.iter().any(|w| w.contains("regler"));
+                let hat_auf_wert = rest.windows(2).any(|p| {
+                    p[0] == "auf"
+                        && (p[1].starts_with(|c: char| c.is_ascii_digit() || c == '-')
+                            || matches!(p[1].as_str(), "wert" | "null"))
+                });
+                if hat_regler || hat_auf_wert {
+                    return true;
+                }
+            }
+            "probier" | "probiere" => {
+                let hat_ziel = rest.iter().any(|w| {
+                    w.contains("regler")
+                        || w.chars().any(|c| c.is_ascii_digit())
+                        || matches!(w.as_str(), "selbst" | "aus" | "mal")
+                });
+                if hat_ziel {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Everything wrong with a script: its form, and with a probe whether every command names a
 /// step, part or slider the tile has (a part seen by then, a value in the slider's range).
 pub fn pruefe_drehbuch(drehbuch: &[DrehbuchSchritt], probe: Option<&Probe>) -> Vec<String> {
@@ -527,6 +588,13 @@ pub fn pruefe_drehbuch(drehbuch: &[DrehbuchSchritt], probe: Option<&Probe>) -> V
         if s.befehle.len() > MAX_BEFEHLE {
             aus.push(format!(
                 "`drehbuch[{i}].befehle`: höchstens {MAX_BEFEHLE} Befehle je Schritt."
+            ));
+        }
+        if s.befehle.iter().any(|b| matches!(b, Befehl::Regler(_)))
+            && satz_fordert_regler_auf(&s.satz)
+        {
+            aus.push(format!(
+                "`drehbuch[{i}]`: Der Satz fordert den Nutzer zum Verstellen auf, setzt aber im selben Schritt einen `regler`-Befehl. Trenne beides: ohne `regler`-Befehl warten oder in der Ich-Form ankündigen („Ich stelle den Regler jetzt auf …“)."
             ));
         }
         for (j, b) in s.befehle.iter().enumerate() {

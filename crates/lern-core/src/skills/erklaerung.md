@@ -2,7 +2,7 @@
 typ: skill
 name: erklaerung
 titel: Erklärkachel und Abschnitt
-version: 8
+version: 9
 werkzeuge: [erklaer_vorlagen, erklaer_bauen, drehbuch_schreiben, erklaer_befehl]
 ---
 Nur wenn der Auftrag eine Lektion vorbereitet: Abschnitte.
@@ -14,4 +14,5 @@ Nur wenn der Auftrag eine Lektion vorbereitet: Abschnitte.
 - **Gold-Beispiel Lektion (kompakt):** „Schau links auf die Steigung: Dort kippt das Vorzeichen. Warum bleibt die Gesamtenergie im Tal trotzdem konstant?“
 - **Probe:** `erklaer_bauen` meldet Befunde; einmal mit demselben `titel` berichtigen.
 - **Drehbuch:** `drehbuch_schreiben` je Schritt (nur mit Namen aus der Probe), Fragen mit Rückmeldung, alle Formeln des Abschnitts.
+- **Applet-Regie:** Nutzer probiert („Stell mal auf 2 oder 3 …“) → **kein** `regler`-Befehl, warten; Demo → Ich-Form („Ich stelle den Regler jetzt auf 2 — siehst du, was passiert?“) + `regler`.
 - **Zwischenfrage:** `erklaer_befehl`.

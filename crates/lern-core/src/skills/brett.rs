@@ -162,7 +162,7 @@ fn schema_brett_block() -> Value {
                             "zeiger": {
                                 "type": "array",
                                 "maxItems": 5,
-                                "description": "vergehen mit dem Schritt, nur `streichen` bleibt; ein bleibender Pfeil ist `verbinde`. `pfeil` von `stelle` nach `nach`; eine Zeile zeigst du mit `farbe` und `zeile`; `kreis` um `zeile`, `marke` oder `punkt`, einer je Schritt; `zeigen`: Zeiger geht hin, Stelle leuchtet; `regler`: schiebt Regler `regler` eines `graph` auf `wert`",
+                                "description": "vergehen mit dem Schritt, nur `streichen` bleibt; ein bleibender Pfeil ist `verbinde`. `pfeil` von `stelle` nach `nach`; eine Zeile zeigst du mit `farbe` und `zeile`; `kreis` um `zeile`, `marke` oder `punkt`, einer je Schritt; `zeigen`: Zeiger geht hin, Stelle leuchtet; `regler`: schiebt Regler `regler` eines `graph` auf `wert` (nur Ich-Form, nie bei Aufforderung)",
                                 "items": {
                                     "type": "object",
                                     "properties": {

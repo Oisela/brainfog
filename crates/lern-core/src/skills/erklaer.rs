@@ -63,7 +63,7 @@ fn befehl() -> Value {
                     "nach": name("nur und immer beim `pfeil`: der Teil, auf den er zeigt"),
                 },
                 "required": ["art", "teil"]},
-            "regler": {"type": "object", "description": "stellt einen Regler",
+            "regler": {"type": "object", "description": "stellt einen Regler (nur in Ich-Form, nie zugleich mit Aufforderung wie „Stell auf …“)",
                 "properties": {
                     "name": name("der Regler"),
                     "wert": {"type": "number", "description": "im Bereich des Reglers (`von` bis `bis` der Probe)"},
@@ -173,7 +173,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Stunde,
         beschreibung: "Bei einer Zwischenfrage in der vorbereiteten Lektion: Befehle an die \
                        gezeigte Erklärkachel, die sofort wirken (`schritt`, `zeige`, `regler`, \
-                       `weg`). `plan`, `punkt` und `zeile` stehen in der Zwischenfrage. Der Kern \
+                       `weg`). `regler` nur bei Ich-Form-Demo — soll er selbst probieren, keinen `regler`-Befehl senden und warten. `plan`, `punkt` und `zeile` stehen in der Zwischenfrage. Der Kern \
                        prüft jeden Befehl gegen die Probe und den Schritt, auf dem die Kachel \
                        steht, und lehnt mit allen Fehlern ab. Nach seinem „Weiter“ geht das \
                        Drehbuch an derselben Stelle weiter.",
@@ -283,7 +283,7 @@ mod tests {
             .into_iter()
             .find(|s| s.name == "erklaerung")
             .expect("erklaerung in FREI");
-        assert_eq!(skill.version, 8);
+        assert_eq!(skill.version, 9);
         assert_eq!(
             skill.werkzeuge,
             [

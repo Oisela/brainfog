@@ -120,7 +120,10 @@ pub fn kontext(vault: &Vault, plan: &str, punkt: usize, zeile: usize) -> Result<
     aus.push_str(&format!(
         "\nAntworte kurz im Chat. Zeig dabei in der Kachel mit `erklaer_befehl` (`plan` {plan}, \
          `punkt` {punkt}, `zeile` {zeile}); es wirkt sofort: `schritt`, `zeige` auf einen Teil, \
-         der zu sehen ist, `regler`, `weg`. Braucht die Antwort ein neues Bild, bau eine Kachel \
+         der zu sehen ist, `regler`, `weg`. Bei `regler` klar trennen: Soll er selbst \
+         ausprobieren („Stell mal auf …“), ruf keinen `regler`-Befehl auf und warte; \
+         demonstrierst du es selbst, sag es in der Ich-Form („Ich stelle den Regler jetzt \
+         auf …“) und setze den Befehl. Braucht die Antwort ein neues Bild, bau eine Kachel \
          mit `erklaer_bauen` (derselbe `plan`) und sag vorher kurz „ich zeichne kurz“; \
          `erklaer_bauen` legt nichts aufs Whiteboard, also leg sie danach mit `brett_lege` als \
          `tafel` hin (`ziel` die zurückgegebene `tafel`, `b` und `h` ihre Größe in px durch 10, \
@@ -298,6 +301,8 @@ mod tests {
             "„ich zeichne kurz“",
             "mit `brett_lege` als `tafel` hin (`ziel` die zurückgegebene `tafel`",
             "an derselben Stelle weiter",
+            "keinen `regler`-Befehl",
+            "Ich-Form",
         ] {
             assert!(k.contains(w), "{w} fehlt: {k}");
         }
