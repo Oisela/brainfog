@@ -245,6 +245,7 @@ export function neuerLive(
   senden: (text: string) => boolean = (text) => sendeAnTutor({ aktion: "weiter", text }),
   laeuft: () => boolean = () => freiSteuerung.laeuft(),
   abonniereZug: (f: () => void) => () => void = freiSteuerung.abonniere,
+  hintergrund: () => string | null = () => freiSteuerung.zustand().hintergrund ?? null,
 ) {
   let z = AUS;
   let chain = true;
@@ -252,6 +253,7 @@ export function neuerLive(
   let sprechEpoche = 0;
   let laeuftFn = laeuft;
   let abonniereZugFn = abonniereZug;
+  let hintergrundFn = hintergrund;
   /** The board was halted by us, so ours to let go when it was only noise. */
   let angehalten = false;
   /** True when `sendeTurn` handed our own pause to the tutor; `verwerfeTurn` takes it back if the turn never ran. */
@@ -259,6 +261,7 @@ export function neuerLive(
   /** Queued substantive utterance while the previous turn is still finishing (#1997). */
   let wartendeFrage: string | null = null;
   let warLaeuft = false;
+  let startHintergrund: string | null = null;
   let stimmeFehler: string | null = null;
   let verworfenFehler: string | null = null;
   let zugAbo: (() => void) | null = null;
@@ -366,6 +369,7 @@ export function neuerLive(
       uebergebenAngehalten = angehalten;
       angehalten = false;
       warLaeuft = laeuftFn();
+      startHintergrund = hintergrundFn();
       satzende = performance.now();
       keineQuittung();
       if (chain && quittungAn() && quittung === null) {
@@ -374,6 +378,7 @@ export function neuerLive(
     } else {
       uebergebenAngehalten = false;
       warLaeuft = false;
+      startHintergrund = null;
       loslassen();
       setze({ fehler: NIEMAND });
     }
@@ -383,8 +388,9 @@ export function neuerLive(
     const laeuftJetzt = laeuftFn();
     if (warLaeuft && !laeuftJetzt) {
       warLaeuft = false;
-      keineQuittung();
-      satzende = null;
+      const bg = hintergrundFn();
+      // A turn handing off to a new BG2 background run is still working; keep the acknowledgement alive.
+      if (bg === null || bg === startHintergrund) keineQuittung();
     } else if (laeuftJetzt) {
       warLaeuft = true;
     }
@@ -400,6 +406,7 @@ export function neuerLive(
     brichQuittungAb();
     wartendeFrage = null;
     warLaeuft = false;
+    startHintergrund = null;
     stimmeFehler = null;
     verworfenFehler = null;
     uebergebenAngehalten = false;
@@ -529,6 +536,7 @@ export function neuerLive(
     },
     verwerfeTurn(fehler?: string): void {
       warLaeuft = false;
+      startHintergrund = null;
       keineQuittung();
       satzende = null;
       if (uebergebenAngehalten) {
@@ -542,9 +550,14 @@ export function neuerLive(
       }
     },
     /** Binds turn-busy tracking to the active conversation (free tutor or lesson) and speech chain. */
-    binde(neuLaeuft: () => boolean, neuAbonniere: (f: () => void) => () => void): void {
+    binde(
+      neuLaeuft: () => boolean,
+      neuAbonniere: (f: () => void) => () => void,
+      neuHintergrund?: () => string | null,
+    ): void {
       laeuftFn = neuLaeuft;
       abonniereZugFn = neuAbonniere;
+      hintergrundFn = neuHintergrund ?? (() => null);
       if (z.an) {
         zugAbo?.();
         zugAbo = abonniereZugFn(leereWarteschlange);

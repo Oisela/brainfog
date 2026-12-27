@@ -655,6 +655,49 @@ describe("the acknowledgement while the tutor thinks (LF1)", () => {
     await live.aus();
   });
 
+  it("#3049: keeps the acknowledgement timer when a turn moves to a new background run, and cancels it when failing during an existing one", async () => {
+    vi.useFakeTimers();
+    const api = attrappe();
+    let denkt = false;
+    let hintergrund: string | null = null;
+    const hoerer = new Set<() => void>();
+    const live = neuerLive(
+      api,
+      () => {
+        denkt = true;
+        return true;
+      },
+      () => denkt,
+      (f) => {
+        hoerer.add(f);
+        return () => hoerer.delete(f);
+      },
+      () => hintergrund,
+    );
+    await live.ein();
+
+    // First turn hands off into a new background preparation (bg-1): acknowledgement still fires.
+    api.hoert({ art: "gehoert", text: "Große Frage" });
+    vi.advanceTimersByTime(100);
+    denkt = false;
+    hintergrund = "bg-1";
+    for (const f of hoerer) f();
+    vi.advanceTimersByTime(QUITTUNG_NACH_MS);
+    expect(api.gesprochen).toHaveLength(1);
+    expect(QUITTUNGEN).toContain(api.gesprochen[0]);
+    api.fertig();
+    await vi.runAllTimersAsync();
+
+    // Second turn fails while bg-1 was already running: acknowledgement must be cancelled.
+    api.hoert({ art: "gehoert", text: "Kaputte Frage" });
+    vi.advanceTimersByTime(500);
+    denkt = false;
+    for (const f of hoerer) f();
+    vi.advanceTimersByTime(QUITTUNG_NACH_MS + 1000);
+    expect(api.gesprochen).toHaveLength(1);
+    await live.aus();
+  });
+
   it("#3049: verwerfeTurn cancels acknowledgement, releases pause, and surfaces the reason while staying on", async () => {
     vi.useFakeTimers();
     const api = attrappe();

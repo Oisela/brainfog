@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chat, meldeSprecher, spricht } from "../brett/chat";
 import { ansichtStand } from "../layout/ansichtStand";
-import type { FreiZustand } from "../tutor/frei/steuerung";
+import { FreiSteuerung, type FreiZustand } from "../tutor/frei/steuerung";
+import type { FreiApi } from "../tutor/frei/api";
 import { neueAufnahme } from "./aufnahme";
 import { MAX_TTS_WARTESCHLANGE, neueLeiste, saetze, VORLESEN_KEY } from "./leiste";
 import { LIVE_REGELN_KEY, merkeRegeln, neuerLive, type LiveApi, type LiveMeldung } from "./live";
@@ -721,5 +722,82 @@ describe("an answer sentence by sentence (LF1)", () => {
     expect(leiste.zustand().verarbeitet).toBe(false);
     leiste.zerstoere();
     await live.aus();
+  });
+
+  it("#3049: speaks the background announcement (or keeps waiting acknowledgement) when a question moves to BG2", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = stimme();
+      let beendeBg!: (v: Awaited<ReturnType<FreiApi["vorbereiten"]>>) => void;
+      const frei = new FreiSteuerung({
+        stand: async () => ({ bereit: true, grund: null, budget: null, verlauf: [], laeuft: false }),
+        frage: async () => ({ text: "", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] }),
+        hintergrundAnsage: async () => "Ich bereite das vor, einen Moment.",
+        vorbereiten: () => new Promise((r) => (beendeBg = r)),
+        leeren: async () => {},
+        oeffnen: async () => {},
+        loeschen: async () => {},
+        vorhabenAusfuehren: async () => {},
+        vorhabenVerwerfen: async () => {},
+        blattLesen: async () => {
+          throw new Error("nicht erwartet");
+        },
+        blattEintragen: async () => ({ blatt: "B", fach: "F" }),
+        abbrechen: async () => {},
+      });
+      await frei.lade();
+      const live = neuerLive(api, (text) => {
+        void frei.frage(text, { ansicht: "heute", fach: null, blatt: null });
+        return true;
+      });
+      const leiste = neueLeiste({ api, live, aufnahme: neueAufnahme(mikrofon()), steuerung: frei });
+      await live.ein();
+
+      api.hoert({ art: "gehoert", text: "Erkläre den Satz von Gauß ausführlich." });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(frei.zustand().hintergrund).toBeTruthy();
+
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(api.gesprochen.length).toBeGreaterThan(0);
+      expect(api.gesprochen).toEqual(["Ich bereite das vor, einen Moment."]);
+      expect(leiste.zustand().verarbeitet).toBe(false);
+
+      beendeBg({ text: "Fertig.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      leiste.zerstoere();
+      await live.aus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#3049: preserves seitMs on the first spoken sentence when an answer is only spoken at turn end", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = stimme();
+      const steuerung = tutor();
+      const live = neuerLive(api, (text) => {
+        steuerung.fragt(text);
+        return true;
+      });
+      const leiste = neueLeiste({ api, live, aufnahme: neueAufnahme(mikrofon()), steuerung });
+      await live.ein();
+
+      api.hoert({ art: "gehoert", text: "Was ist ein Fluss?" });
+      vi.advanceTimersByTime(500);
+      steuerung.antwortet("Ein Fluss geht durch eine Fläche.");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(api.gesprochen).toEqual(["Ein Fluss geht durch eine Fläche."]);
+      expect(api.sprich).toHaveBeenCalledTimes(1);
+      expect(api.sprich.mock.calls[0]).toEqual(["Ein Fluss geht durch eine Fläche.", 500]);
+
+      api.fertig();
+      await vi.advanceTimersByTimeAsync(0);
+      leiste.zerstoere();
+      await live.aus();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
