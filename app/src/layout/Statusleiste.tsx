@@ -141,7 +141,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
               data-art={art}
               data-warnung={hatWarnung ? "ja" : undefined}
               aria-label={`${titel} ${wo}`}
-              title={`${titel} ${wo}`}
+              title={`${titel} ${wo} – klicken zum Öffnen`}
               aria-expanded={sichtbar}
               onMouseEnter={(e) => zeigeNah(lauf.key, e.currentTarget)}
               onMouseLeave={lassNah}
@@ -219,6 +219,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                       <button
                         type="button"
                         className="primaer kopf-plan-los"
+                        title={teil ? "Mit den fertigen Kapiteln starten" : "Vorbereitete Sitzung starten"}
                         onClick={() => {
                           if (messen.wartet(lauf.key)) {
                             zu();
@@ -237,6 +238,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                         <button
                           type="button"
                           className="kopf-plan-ab"
+                          title="Vorbereitung von vorn starten"
                           onClick={() => {
                             zu();
                             lektionFenster.vonVorn(lauf.key);
@@ -247,6 +249,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                         <button
                           type="button"
                           className="kopf-plan-ab"
+                          title="Vorbereitung abbrechen und schließen"
                           onClick={() => {
                             zu();
                             lektionFenster.schliesse(lauf.key);
@@ -263,6 +266,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                         <button
                           type="button"
                           className="primaer"
+                          title="Fehlgeschlagenen Schritt erneut ausführen"
                           onClick={() => {
                             zu();
                             if (!lektionFenster.nochmal(lauf.key)) zeigeFenster(lauf.key);
@@ -272,6 +276,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                         </button>
                         <button
                           type="button"
+                          title="Mit einem anderen Modell erneut versuchen"
                           onClick={() => {
                             zu();
                             if (!lektionFenster.anderesModell(lauf.key)) zeigeFenster(lauf.key);
@@ -282,6 +287,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                         {hatSchrittFehler && lauf.was === "Übung" && (
                           <button
                             type="button"
+                            title="Übung ohne Theorie-Kacheln starten"
                             onClick={() => {
                               zu();
                               onWaehle("tutor");
@@ -295,6 +301,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                       <button
                         type="button"
                         className="kopf-plan-ab"
+                        title="Vorbereitung abbrechen und schließen"
                         onClick={() => {
                           zu();
                           lektionFenster.schliesse(lauf.key);
@@ -308,6 +315,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                     <div className="kopf-plan-aktionen">
                       <button
                         type="button"
+                        title="Vorbereitung erneut starten"
                         onClick={() => {
                           zu();
                           if (!lektionFenster.nochmal(lauf.key)) zeigeFenster(lauf.key);
@@ -317,6 +325,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                       </button>
                       <button
                         type="button"
+                        title="Mit einem anderen Modell erneut versuchen"
                         onClick={() => {
                           zu();
                           if (!lektionFenster.anderesModell(lauf.key)) zeigeFenster(lauf.key);
@@ -330,6 +339,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                     <button
                       type="button"
                       className="primaer kopf-plan-los"
+                      title="Offene Rückfragen öffnen und beantworten"
                       onClick={() => {
                         if (!messen.wartet(lauf.key)) return zeigeFenster(lauf.key);
                         zu();
@@ -343,6 +353,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                     <button
                       type="button"
                       className="kopf-plan-ab"
+                      title="Vorbereitung abbrechen und schließen"
                       onClick={() => {
                         zu();
                         lektionFenster.schliesse(lauf.key);
@@ -387,7 +398,7 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   if (h.art === "fehler")
     return (
       <span className="kopf-lauf" data-art="wartet" role="group" data-testid="status-halten" title={h.fehler}>
-        <button type="button" className="kopf-knopf" onClick={(e) => { halten.zeige(); onWaehle("tutor"); loseFokus(e); }}>
+        <button type="button" className="kopf-knopf" title={h.fehler || "Zur abgebrochenen Vorbereitung springen"} onClick={(e) => { halten.zeige(); onWaehle("tutor"); loseFokus(e); }}>
           <span role="status">{titel ? `${titel}: abgebrochen` : HALT_TEXT.fehler}</span>
         </button>
         <button type="button" className="kopf-knopf" aria-label="Wegnehmen" title="Wegnehmen" onClick={() => halten.verwirf()}>
@@ -401,6 +412,7 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
         <button
           type="button"
           className="kopf-knopf"
+          title="Zum Rahmen auf dem Whiteboard"
           onClick={(e) => {
             halten.zeige();
             onWaehle("tutor");
@@ -426,6 +438,7 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
         <button
           type="button"
           className="kopf-knopf"
+          title="Zum laufenden Tutor-Gespräch wechseln"
           onClick={(e) => {
             halten.zeige();
             onWaehle("tutor");
@@ -496,7 +509,7 @@ function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const wo = w.wartet ? "wartet auf dich" : w.fertig ? "Antwort fertig" : nichtBegonnen ? "noch nicht begonnen" : `${planIdx + 1} von ${s.schritte.length}`;
   const art = w.fertig && !w.wartet ? "bereit" : w.wartet || nichtBegonnen ? "wartet" : undefined;
   return (
-    <span className="kopf-lauf" data-art={art} role="group" aria-label={`${was} ${wo}`}>
+    <span className="kopf-lauf" data-art={art} role="group" aria-label={`${was} ${wo}`} title={`${was} ${wo}`}>
       <button
         type="button"
         className="kopf-knopf kopf-offen"
@@ -568,7 +581,7 @@ function Aufnahme() {
     const kurz = z.phase === "startet" ? "Startet …" : "Speichert …";
     const voll = z.phase === "startet" ? "Mikrofon startet …" : "Wird aufgeschrieben und gespeichert …";
     return (
-      <span className="kopf-lauf kopf-aufnahme-text" role="status" aria-label={voll} data-testid="status-aufnahme" {...ui}>
+      <span className="kopf-lauf kopf-aufnahme-text" role="status" aria-label={voll} title={voll} data-testid="status-aufnahme" {...ui}>
         <span className="dreht" aria-hidden="true" />
         <span className="kopf-aufnahme-wort">{kurz}</span>
       </span>
@@ -584,6 +597,7 @@ function Aufnahme() {
           data-art={istFehler ? "wartet" : "bereit"}
           role={istFehler ? "group" : "status"}
           aria-label={z.meldung.text}
+          title={z.meldung.text}
           data-testid="status-aufnahme"
           {...ui}
         >
@@ -603,17 +617,17 @@ function Aufnahme() {
   }
   if (z.phase !== "laeuft") return null;
   return (
-    <span className="kopf-lauf kopf-aufnahme" role="group" aria-label="Aufnahme" data-testid="status-aufnahme" {...ui}>
+    <span className="kopf-lauf kopf-aufnahme" role="group" aria-label="Aufnahme" title="Sprach-Feedback-Aufnahme läuft" data-testid="status-aufnahme" {...ui}>
       <span className="sprach-feedback-punkt" aria-hidden="true" />
       <span role="status">
         <span className="kopf-aufnahme-lang">Aufnahme läuft </span>
         <span className="sprach-feedback-zeit">{mmss(z.seit === null ? 0 : (Date.now() - z.seit) / 1000)}</span>
       </span>
       <MikrofonPegel />
-      <button type="button" className="kopf-aufnahme-stopp" onClick={() => void sprachFeedback.stoppe()}>
+      <button type="button" className="kopf-aufnahme-stopp" title="Sprach-Feedback beenden und speichern" onClick={() => void sprachFeedback.stoppe()}>
         Stopp
       </button>
-      <button type="button" className="kopf-aufnahme-stopp kopf-aufnahme-marke" onClick={() => sprachFeedback.marke()}>
+      <button type="button" className="kopf-aufnahme-stopp kopf-aufnahme-marke" title="Zeitmarke in der Aufnahme setzen (Alt+K)" onClick={() => sprachFeedback.marke()}>
         Marke{z.marken ? ` (${z.marken})` : ""} <kbd>Alt+K</kbd>
       </button>
     </span>
@@ -631,17 +645,17 @@ function Vorlesung() {
   return (
     <>
       {s && (
-        <span className="kopf-lauf kopf-aufnahme" role="group" aria-label="Vorlesungsaufnahme" data-testid="status-vorlesung">
+        <span className="kopf-lauf kopf-aufnahme" role="group" aria-label="Vorlesungsaufnahme" title="Vorlesungsaufnahme läuft" data-testid="status-vorlesung">
           {!s.pausiert && <span className="sprach-feedback-punkt" aria-hidden="true" />}
           <span role="status">
             {s.titel}
             {s.pausiert ? " Pause" : ""} <span className="sprach-feedback-zeit">{uhr(s.sekunden)}</span>
           </span>
           {!s.pausiert && <MikrofonPegel />}
-          <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungAufnahme.pause(!s.pausiert)}>
+          <button type="button" className="kopf-aufnahme-stopp" title={s.pausiert ? "Vorlesungsaufnahme fortsetzen" : "Vorlesungsaufnahme pausieren"} onClick={() => void vorlesungAufnahme.pause(!s.pausiert)}>
             {s.pausiert ? "Weiter" : "Pause"}
           </button>
-          <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungAufnahme.stopp()}>
+          <button type="button" className="kopf-aufnahme-stopp" title="Vorlesungsaufnahme beenden und speichern" onClick={() => void vorlesungAufnahme.stopp()}>
             Stopp
           </button>
           <button type="button" className="kopf-aufnahme-stopp" title="Marker setzen, Notiz, Todo oder Idee" onClick={() => vorlesungAufnahme.zeige(true)}>
@@ -695,11 +709,11 @@ function VorlesungText() {
             : `Mit Scribe schreiben für ${dollar(p.usd)}${p.fachwoerter > 0 ? ` (mit ${p.fachwoerter} Fachwörtern)` : ""}?`}
         </span>
         {!ueber && (
-          <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungText.start(z.frage!.id, "scribe")}>
+          <button type="button" className="kopf-aufnahme-stopp" title="Text mit Scribe neu erstellen" onClick={() => void vorlesungText.start(z.frage!.id, "scribe")}>
             Ja
           </button>
         )}
-        <button type="button" className="kopf-aufnahme-stopp" onClick={() => vorlesungText.verwirf()}>
+        <button type="button" className="kopf-aufnahme-stopp" title={ueber ? "Hinweis schließen" : "Ohne Scribe fortfahren"} onClick={() => vorlesungText.verwirf()}>
           {ueber ? "Schließen" : "Nein"}
         </button>
       </span>
@@ -730,17 +744,17 @@ function VorlesungText() {
           {s.titel}: {wo}
         </span>
         {!s.fertig && (
-          <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungText.abbrechen()}>
+          <button type="button" className="kopf-aufnahme-stopp" title="Texterstellung abbrechen" onClick={() => void vorlesungText.abbrechen()}>
             Abbrechen
           </button>
         )}
         {s.fertig && halb && s.weg === "lokal" && !s.fehler && (
-          <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungText.start(s.id, "lokal")}>
+          <button type="button" className="kopf-aufnahme-stopp" title="Texterstellung fortsetzen" onClick={() => void vorlesungText.start(s.id, "lokal")}>
             Weiter
           </button>
         )}
         {s.fertig && !halb && !s.fehler && s.weg === "lokal" && (
-          <button type="button" className="kopf-aufnahme-stopp" onClick={() => void vorlesungText.fragScribe(s.id)}>
+          <button type="button" className="kopf-aufnahme-stopp" title="Vorlesungstext mit Scribe neu erstellen" onClick={() => void vorlesungText.fragScribe(s.id)}>
             Mit Scribe neu schreiben
           </button>
         )}
@@ -784,7 +798,7 @@ function Live() {
     <button
       type="button"
       className="kopf-lauf kopf-live"
-      title="Live-Modus beenden"
+      title="Live-Modus aktiv – klicken zum Beenden"
       data-testid="status-live"
       onClick={(e) => {
         void liveModus.aus();
@@ -839,7 +853,7 @@ function TutorFundStatus() {
         className="kopf-marke"
         data-art={alleFertig ? "bereit" : "laeuft"}
         aria-label={`${name} ${alleFertig ? "ist bereit" : "wird vorbereitet"}`}
-        title={`${name} ${alleFertig ? "ist bereit" : "wird vorbereitet"}`}
+        title={`${name} ${alleFertig ? "ist bereit" : "wird vorbereitet"} – klicken für Details`}
         aria-expanded={offen}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
@@ -880,6 +894,7 @@ function TutorFundStatus() {
               <button
                 type="button"
                 className="primaer kopf-plan-los"
+                title={s.aktion.label}
                 onClick={() => {
                   setOffen(false);
                   s.aktion!.onClick();
@@ -889,10 +904,10 @@ function TutorFundStatus() {
               </button>
             )}
             <div className="kopf-plan-fuss">
-              <button type="button" className="kopf-plan-ab" onClick={() => setRunde((x) => x + 1)}>
+              <button type="button" className="kopf-plan-ab" title="Vorbereitung von vorn starten" onClick={() => setRunde((x) => x + 1)}>
                 Neu starten
               </button>
-              <button type="button" className="kopf-plan-ab" onClick={() => tutorFund.leere()}>
+              <button type="button" className="kopf-plan-ab" title="Vorbereitung abbrechen und schließen" onClick={() => tutorFund.leere()}>
                 Abbrechen
               </button>
             </div>

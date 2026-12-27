@@ -110,6 +110,7 @@ function DiagnoseFeedbackInhalt({
           data-gesetzt={eintrag ? "true" : undefined}
           aria-expanded={offen}
           aria-label="Hakt etwas?"
+          title={eintrag ? `Rückmeldung: ${eintrag.label}` : "Rückmeldung zu dieser Tutor-Antwort geben"}
           onClick={() => setOffen((v) => !v)}
         >
           <SymbolBild name="feedback" groesse={15} />

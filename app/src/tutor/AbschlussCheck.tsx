@@ -39,6 +39,7 @@ export function ErwartungsHinweis() {
         className="eh-zu"
         data-testid="erwartungs-hinweis-zu"
         aria-label="Lernhinweis schließen"
+        title="Lernhinweis schließen"
         onClick={schliesseOnboardingHinweis}
       >
         <SymbolBild name="schliessen" groesse={13} />
@@ -152,6 +153,7 @@ export function AbschlussCheck({ brettId, titel, kern = null, cortex = null, mod
               type="button"
               className="ac-wahl"
               aria-label={`Erklär-Zutrauen ${n} von 5`}
+              title={`Erklär-Zutrauen ${n} von 5`}
               aria-pressed={zutrauen === n}
               disabled={Boolean(gespeichert) || speichert}
               onClick={() => setZutrauen(n)}

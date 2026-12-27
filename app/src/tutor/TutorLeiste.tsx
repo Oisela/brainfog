@@ -114,6 +114,7 @@ export function TutorLeiste(props: PanelProps) {
         <div
           className="tutor-ziehgriff"
           aria-label="Tutor-Breite anpassen"
+          title="Ziehen, Doppelklick: wie vorher"
           {...griff}
         />
         <button className="tutor-einklappen tutor-symbol" aria-label="Einklappen" title="Tutor-Leiste einklappen" aria-expanded={true} onClick={() => setze(false)}>

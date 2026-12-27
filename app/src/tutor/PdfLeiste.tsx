@@ -248,7 +248,7 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
             <strong>{fehlt.name || "Die Datei"}</strong> liegt nicht mehr dort, wo die Formel sie nennt.
           </p>
           <p className="gedaempft">Umbenannt oder verschoben? Zeig einmal auf die neue Datei. Alle Formeln daraus finden dann wieder hin.</p>
-          <button type="button" className="mit-symbol" onClick={pdfLeiste.oeffnePicker}>
+          <button type="button" className="mit-symbol" title="Fehlende Datei im Vault neu zuordnen" onClick={pdfLeiste.oeffnePicker}>
             <SymbolBild name="ordner" /> Datei neu zuordnen
           </button>
         </div>

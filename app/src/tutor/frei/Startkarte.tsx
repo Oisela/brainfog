@@ -156,6 +156,7 @@ export function Startkarte({ stunde, onUeben }: { stunde: Stunde; onUeben: (frag
                 key={w.weg.art}
                 className={i === 0 ? "primaer hans-weg" : "hans-weg"}
                 aria-keyshortcuts={i === 0 ? "1 Enter" : String(i + 1)}
+                title={`${w.titel} (${i + 1})`}
                 onClick={() => void nimm(w.weg)}
               >
                 <b>{w.titel}</b>
@@ -168,15 +169,15 @@ export function Startkarte({ stunde, onUeben }: { stunde: Stunde; onUeben: (frag
           </div>
         )}
         <p className="hans-start-reihe" role="group" aria-label={t("Übung oder Lektion", "Exercise or lesson")}>
-          <button aria-keyshortcuts="U" onClick={() => setSprung("uebung")}>
+          <button aria-keyshortcuts="U" title={t("Übung öffnen (U)", "Open exercise (U)")} onClick={() => setSprung("uebung")}>
             {t("Übung", "Exercise")} <kbd>U</kbd>
           </button>
-          <button aria-keyshortcuts="L" onClick={() => setSprung("lektion")}>
+          <button aria-keyshortcuts="L" title={t("Lektion öffnen (L)", "Open lesson (L)")} onClick={() => setSprung("lektion")}>
             {t("Lektion", "Lesson")} <kbd>L</kbd>
           </button>
         </p>
         <p className="hans-start-reihe">
-          <button aria-keyshortcuts="O" onClick={() => geheZu("dateien")}>
+          <button aria-keyshortcuts="O" title={t("Dateien öffnen (O)", "Open Files (O)")} onClick={() => geheZu("dateien")}>
             {t("Etwas aus den Dateien holen", "Pick something from Files")} <kbd>O</kbd>
           </button>
           {!wahl && (

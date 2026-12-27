@@ -733,4 +733,77 @@ describe("Statusleiste", () => {
       act(() => lektionFenster.leere());
     }
   });
+
+  it("FB3031: provides descriptive hover tooltips (title) on status chips and action buttons", async () => {
+    const liveZustand = vi.spyOn(liveModus, "zustand").mockReturnValue({ ...liveModus.zustand(), an: true });
+    const aufnahmeZustand = vi.spyOn(sprachFeedback, "zustand").mockReturnValue({ phase: "laeuft", seit: Date.now(), meldung: null, marken: 1 });
+    const vlZustand = vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({
+      stand: { id: "A", titel: "VO 03", sekunden: 120, audio_ms: 120000, pausiert: false, abgebrochen: false },
+      angefangene: [],
+      meldung: null,
+      marker: [],
+      fenster: false,
+    });
+    const textZustand = vi.spyOn(vorlesungText, "zustand").mockReturnValue({
+      stand: { id: "A", titel: "VO 03", weg: "lokal", bis: 300, dauer: 600, fertig: false, abgebrochen: false, fehler: null },
+      offen: [],
+      frage: null,
+      meldung: null,
+    });
+    let key = "";
+    act(() => {
+      key = lektionFenster.oeffne({ datei: "D-TT" });
+      lektionFenster.melde({ was: "Lektion", art: "laeuft" }, key, {
+        vid: "V-TT",
+        fertig: 1,
+        gesamt: 3,
+        schritte: [{ text: "Gliederung", stand: "laeuft" }],
+        fehler: null,
+      });
+    });
+
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      const live = el.querySelector<HTMLButtonElement>('[data-testid="status-live"]')!;
+      expect(live.title).toBe("Live-Modus aktiv – klicken zum Beenden");
+
+      const fensterMarke = el.querySelector<HTMLButtonElement>(`button.kopf-marke[data-key="${key}"]`)!;
+      expect(fensterMarke.title).toContain("wird vorbereitet");
+      expect(fensterMarke.title).toContain("klicken zum Öffnen");
+      act(() => fensterMarke.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+      const fensterAb = document.body.querySelector<HTMLButtonElement>(".kopf-plan .kopf-plan-ab")!;
+      expect(fensterAb.title).toBeTruthy();
+
+      const aufnahme = el.querySelector<HTMLElement>('[data-testid="status-aufnahme"]')!;
+      expect(aufnahme.title).toBeTruthy();
+      const [stopp, marke] = aufnahme.querySelectorAll<HTMLButtonElement>("button");
+      expect(stopp.title).toBeTruthy();
+      expect(marke.title).toContain("Alt+K");
+
+      const vl = el.querySelector<HTMLElement>('[data-testid="status-vorlesung"]')!;
+      expect(vl.title).toBeTruthy();
+      for (const b of vl.querySelectorAll<HTMLButtonElement>("button")) {
+        expect(b.title).toBeTruthy();
+      }
+
+      const txt = el.querySelector<HTMLElement>('[data-testid="status-text"]')!;
+      for (const b of txt.querySelectorAll<HTMLButtonElement>("button")) {
+        expect(b.title).toBeTruthy();
+      }
+
+      aufnahmeZustand.mockReturnValue({ phase: "startet", seit: null, meldung: null });
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} key="startet-tt" />));
+      expect(el.querySelector<HTMLElement>('[data-testid="status-aufnahme"]')?.title).toBe("Mikrofon startet …");
+
+      aufnahmeZustand.mockReturnValue({ phase: "ruhe", seit: null, meldung: { art: "ok", text: "Sprach-Feedback gespeichert." } });
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} key="ok-tt" />));
+      expect(el.querySelector<HTMLElement>('[data-testid="status-aufnahme"]')?.title).toBe("Sprach-Feedback gespeichert.");
+    } finally {
+      liveZustand.mockRestore();
+      aufnahmeZustand.mockRestore();
+      vlZustand.mockRestore();
+      textZustand.mockRestore();
+      act(() => lektionFenster.leere());
+    }
+  });
 });

@@ -166,14 +166,14 @@ export function Hineinspringen({ art: start, onZu }: { art: Sprung; onZu: () => 
       <header className="lektion-kopf">
         <h2>Gleich hineinspringen</h2>
         <div className="uebung-modus" role="group" aria-label="Was willst du machen?">
-          <button type="button" aria-pressed={art === "uebung"} disabled={!!wartet} onClick={() => setArt("uebung")}>
+          <button type="button" aria-pressed={art === "uebung"} title="Übungsblätter öffnen" disabled={!!wartet} onClick={() => setArt("uebung")}>
             Übung
           </button>
-          <button type="button" aria-pressed={art === "lektion"} disabled={!!wartet} onClick={() => setArt("lektion")}>
+          <button type="button" aria-pressed={art === "lektion"} title="Gespeicherte Lektionen öffnen" disabled={!!wartet} onClick={() => setArt("lektion")}>
             Lektion
           </button>
         </div>
-        <button type="button" className="mit-symbol" aria-label="Schließen" onClick={onZu}>
+        <button type="button" className="mit-symbol" aria-label="Schließen" title="Schließen" onClick={onZu}>
           ×
         </button>
       </header>
@@ -222,6 +222,7 @@ export function Hineinspringen({ art: start, onZu }: { art: Sprung; onZu: () => 
                         className="sprung-kapitel-toggle"
                         data-testid={`sprung-kapitel-toggle-${w.id}`}
                         aria-expanded={offen}
+                        title={offen ? "Kapitelliste ausblenden" : "Kapitel der Lektion anzeigen"}
                         disabled={!!wartet}
                         onClick={() => setKapitelOffen(offen ? null : w.id)}
                       >

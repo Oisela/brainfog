@@ -16,7 +16,7 @@ export function TutorFundStreifen({ ansicht }: Plaetze["inhalt"]) {
     <div className="tutor-fund" data-testid="tutor-fund-frage" data-art="frage" role="region" aria-label="Antwort des Tutors">
       <div className="tutor-fund-kopf">
         <span className="tutor-fund-frage">Du: „{s.frage}“</span>
-        <button type="button" className="tutor-fund-zu" aria-label="Schließen" onClick={tutorFund.leere}>
+        <button type="button" className="tutor-fund-zu" aria-label="Schließen" title="Schließen" onClick={tutorFund.leere}>
           ×
         </button>
       </div>
