@@ -874,7 +874,7 @@ describe("Windows Stylus Engine integration on BrettFlaeche, StrichKachel and Lo
     }
   });
 
-  it("keeps mouse drawing working in stift mode when no pen was detected and does not draw on read-only boards", async () => {
+  it("keeps mouse drawing working in stift mode when no pen was detected", async () => {
     await renderBoard();
     await act(async () => werkzeug.setze("stift"));
 
@@ -886,13 +886,16 @@ describe("Windows Stylus Engine integration on BrettFlaeche, StrichKachel and Lo
     });
     expect(aendern).toHaveBeenCalledTimes(1);
     expect((aendern.mock.calls[0][0] as { element?: { art: string } }).element?.art).toBe("strich");
-    aendern.mockClear();
+  });
 
-    // Read-only board (no aendern): pen must not draw.
+  it("does not draw with pen on read-only boards", async () => {
     await act(async () => root.render(<BrettFlaeche stand={STAND} />));
     await act(async () => {
       raum().dispatchEvent(makePointer("pointerdown", { pointerType: "pen", clientX: 50, clientY: 50 }));
       raum().dispatchEvent(makePointer("pointermove", { pointerType: "pen", clientX: 110, clientY: 50 }));
+    });
+    expect(host.querySelector(".brett-spur")).toBeNull();
+    await act(async () => {
       raum().dispatchEvent(makePointer("pointerup", { pointerType: "pen", clientX: 110, clientY: 50 }));
     });
     expect(host.querySelector(".brett-spur")).toBeNull();
