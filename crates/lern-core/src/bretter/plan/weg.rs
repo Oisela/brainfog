@@ -759,7 +759,7 @@ pub fn matrix_pixel(m: &matrix::Matrix) -> Option<(u32, u32)> {
 
 /// Shared chapter grid and matrix cell plan used by both [`setze_kapitel`] and
 /// [`plan_kachel_pixel`] so reported build sizes match placed `weg.platz` boxes exactly.
-fn kapitel_matrix_plan<'a>(
+pub(super) fn kapitel_matrix_plan<'a>(
     teile: &[usize],
     rollen: &[Option<&'a str>],
 ) -> (

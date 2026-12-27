@@ -2477,6 +2477,177 @@ mod tests {
     }
 
     #[test]
+    fn kapitel_auftrag_nennt_abschnitt_zelle_und_brett_block_legt_volle_breite_und_nochmal() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let jetzt = chrono::Utc::now().fixed_offset();
+        let wunsch = bretter::plan::LektionWunsch {
+            cortex: None,
+            quellen: Vec::new(),
+            was: "Elektro- und Magnetostatik".into(),
+            stil: bretter::plan::Stil {
+                sprache: bretter::plan::Sprache::Normal,
+                naehe: bretter::plan::Naehe::Genau,
+                genauigkeit: bretter::arten::Genauigkeit::Normal,
+            },
+            bereiche: Vec::new(),
+        };
+        let plan = bretter::plan::plan_aus(
+            "Ziel: Felder berechnen\nTitel: Kapitel Matrix\n\
+             1. [kapitel] Elektrostatik\n   - Ladung\n   - Feld\n   - Fluss\n\
+             2. [kapitel] Magnetostatik\n   - Strom\n   - Feld\n   - Induktion",
+        )
+        .unwrap();
+        let begonnen = bretter::plan::beginne(w.vault(), &wunsch, &plan, jetzt).unwrap();
+        let brett = begonnen.kopf.id;
+        let echt = Wunsch::default();
+
+        let st_plan = bretter::plan::stand(w.vault(), &brett).unwrap().unwrap();
+        let w11 = st_plan.schritte[0].teile[0].weg.clone().unwrap();
+        let w12 = st_plan.schritte[0].teile[1].weg.clone().unwrap();
+        let m11 = w11.matrix.as_ref().unwrap();
+        let m12 = w12.matrix.as_ref().unwrap();
+        assert_eq!(w11.platz, [3.0, 3.0, 116.0, 92.0]);
+        assert_eq!(w12.platz, [123.0, 3.0, 116.0, 92.0]);
+
+        let erwartung = |m: &bretter::matrix::Matrix| {
+            format!(
+                "`raster`: \"{}\", `col`: {}, `row`: {}, `spanB`: {}, `spanH`: {}, `buchstabe`: \"{}\"",
+                m.raster.as_deref().unwrap(),
+                m.col.unwrap(),
+                m.row.unwrap(),
+                m.span_b.unwrap(),
+                m.span_h.unwrap(),
+                m.buchstabe.as_deref().unwrap(),
+            )
+        };
+        for (nr, (weg_punkt, m)) in [(&w11, m11), (&w12, m12)].into_iter().enumerate() {
+            let auftrag = bretter::plan::weiter(
+                w.vault(),
+                &brett,
+                jetzt + chrono::Duration::seconds(nr as i64 + 1),
+            )
+            .unwrap();
+            assert!(
+                auftrag.contains(&erwartung(m)),
+                "Abschnitt 1.{}: Auftrag fehlt {}: {auftrag}",
+                nr + 1,
+                erwartung(m)
+            );
+            let tafel_id = {
+                let n = lern_core::tafeln::neu(
+                    w.vault(),
+                    &format!("Tafel 1.{}", nr + 1),
+                    lern_core::tafeln::Quelle::Geruest(
+                        r#"<div data-schritt="1" data-teil="a">A</div>"#,
+                    ),
+                    None,
+                    &[],
+                    jetzt,
+                )
+                .unwrap();
+                lern_core::tafeln::schreiben(w.vault(), &n).unwrap().id
+            };
+            let _ = w
+                .brett_block(
+                    &json!({
+                        "brett": brett,
+                        "block": {
+                            "thema": format!("Abschnitt 1.{}", nr + 1),
+                            "art": "was_ist_das",
+                            "schritte": [{"kachel": 1, "teil": "skizze", "satz": "Kurz."}]
+                        },
+                        "elemente": [{
+                            "art": "tafel",
+                            "ziel": tafel_id,
+                            "b": 116,
+                            "h": 92,
+                            "raster": m.raster,
+                            "col": m.col,
+                            "row": m.row,
+                            "spanB": m.span_b,
+                            "spanH": m.span_h,
+                            "buchstabe": m.buchstabe
+                        }]
+                    }),
+                    &echt,
+                )
+                .unwrap();
+            let stand_brett = bretter::lesen(w.vault(), &brett).unwrap();
+            let el = stand_brett
+                .elemente
+                .iter()
+                .map(|l| &l.element)
+                .find(|e| e.get("ziel").and_then(Value::as_str) == Some(tafel_id.as_str()))
+                .unwrap();
+            assert_eq!(
+                [
+                    el["x"].as_f64().unwrap(),
+                    el["y"].as_f64().unwrap(),
+                    el["b"].as_f64().unwrap(),
+                    el["h"].as_f64().unwrap(),
+                ],
+                weg_punkt.platz,
+                "Abschnitt 1.{} muss exakt auf weg.platz landen",
+                nr + 1
+            );
+            assert_eq!(el["buchstabe"].as_str(), m.buchstabe.as_deref());
+        }
+
+        // `nochmal` at 1.2 (already laid) must pick a free 2×2 cell outside all other planned sections.
+        let nochmal_text = bretter::plan::nochmal(w.vault(), &brett).unwrap();
+        let zahl = |schluessel: &str| -> u32 {
+            let pos = nochmal_text
+                .find(schluessel)
+                .unwrap_or_else(|| panic!("fehlt `{schluessel}` in: {nochmal_text}"));
+            nochmal_text[pos + schluessel.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse()
+                .unwrap()
+        };
+        let n_col = zahl("`col`: ");
+        let n_row = zahl("`row`: ");
+        let n_sb = zahl("`spanB`: ");
+        let n_sh = zahl("`spanH`: ");
+        assert_eq!((n_sb, n_sh), (2, 2));
+        let neu_zelle = bretter::matrix::Zelle {
+            raster: "Lektion".into(),
+            col: n_col,
+            row: n_row,
+            b: n_sb,
+            h: n_sh,
+            rahmen: None,
+        };
+        assert_ne!((n_col, n_row), (m12.col.unwrap(), m12.row.unwrap()));
+        for s in &st_plan.schritte {
+            for teil in &s.teile {
+                let andere = teil
+                    .weg
+                    .as_ref()
+                    .unwrap()
+                    .matrix
+                    .as_ref()
+                    .unwrap()
+                    .zelle()
+                    .unwrap();
+                assert!(
+                    !bretter::matrix::ueberlappen(&neu_zelle, &andere),
+                    "nochmal {neu_zelle:?} kollidiert mit Abschnittszelle {andere:?}"
+                );
+            }
+        }
+        assert!(
+            nochmal_text.contains(&format!(
+                "`buchstabe`: \"{}\"",
+                m12.buchstabe.as_deref().unwrap()
+            )),
+            "nochmal muss Buchstabe von 1.2 behalten: {nochmal_text}"
+        );
+    }
+
+    #[test]
     fn rechnen_mcp_tool_verifies_unit_conversions_and_rejects_mismatches() {
         let (_d, w) = crate::testhilfe::beispiel();
         let ok = crate::testhilfe::json(

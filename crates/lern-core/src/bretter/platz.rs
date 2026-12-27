@@ -347,24 +347,53 @@ fn im_feld(v: &Value, feld: &str) -> Result<[f64; 2], String> {
         .map_err(|_| format!("`{feld}` ist `[x, y]` im Feld der Kachel, je 0 bis 100."))
 }
 
+fn neben_oder_unter(l: &Liegt, w: &Liegt) -> bool {
+    let wp = w.platz();
+    let [wk_x, wk_y, wk_b, wk_h] = w.kiste;
+    let [x, y, _, h] = l.kiste;
+    auf(&l.kiste, &wp)
+        || ((x - (wk_x + wk_b + 1.0)).abs() <= 1.0 && y + h >= wk_y - 1.0 && y <= wk_y + wk_h + 1.0)
+        || ((x - (wp[0] + wp[2] + ABSTAND)).abs() <= 1.0
+            && y + h >= wp[1] - 1.0
+            && y <= wp[1] + wp[3] + 1.0)
+        || ((x - wp[0]).abs() <= 1.0 && (y - (wp[1] + wp[3] + ABSTAND)).abs() <= 1.0)
+}
+
 fn soll_auto_matrix(liegt: &[Liegt]) -> bool {
-    let hat_matrix = liegt.iter().any(|l| l.zelle.is_some());
-    // `an` is stripped when stored, so labels attached to a sketch are recognized on its `platz()`.
-    let an_pfad = |l: &Liegt| {
-        l.art == "text"
-            && liegt
-                .iter()
-                .any(|w| !w.ich && w.art == "pfad" && auf(&l.kiste, &w.platz()))
-    };
-    let hat_alt = liegt.iter().any(|l| {
-        !l.ich
-            && l.art != "weg"
-            && !matches!(l.art.as_str(), "pfad" | "zeile")
-            && !an_pfad(l)
-            && matrix::traegt(&l.art)
-            && l.zelle.is_none()
-    });
-    hat_matrix || !hat_alt
+    if liegt.iter().any(|l| l.zelle.is_some()) {
+        return true;
+    }
+    // `an`/`neben`/`unter` are stripped on save, so walk anchors starting from sketches/lines.
+    let mut nicht_alt: Vec<bool> = liegt
+        .iter()
+        .map(|l| l.ich || l.art == "weg" || matches!(l.art.as_str(), "pfad" | "zeile"))
+        .collect();
+    loop {
+        let mut neu = false;
+        for (i, l) in liegt.iter().enumerate() {
+            if nicht_alt[i] || !matrix::traegt(&l.art) {
+                continue;
+            }
+            let an_anker = liegt.iter().enumerate().any(|(j, w)| {
+                nicht_alt[j]
+                    && !w.ich
+                    && w.art != "weg"
+                    && matrix::traegt(&w.art)
+                    && neben_oder_unter(l, w)
+            });
+            if an_anker {
+                nicht_alt[i] = true;
+                neu = true;
+            }
+        }
+        if !neu {
+            break;
+        }
+    }
+    !liegt
+        .iter()
+        .enumerate()
+        .any(|(i, l)| !nicht_alt[i] && matrix::traegt(&l.art))
 }
 
 fn auto_span(el: &Map<String, Value>, idx: usize) -> (u32, u32) {
@@ -1911,6 +1940,69 @@ mod tests {
         let mut frei = [el(json!({"id": "x", "art": "graph"}))];
         lege_block(vec![], frei.iter_mut().collect(), None, &geplant).unwrap();
         assert_eq!(frei[0]["buchstabe"], json!("D"));
+
+        // First call: `pfad` + `text` `neben` it (or `formel` `unter` it).
+        // Second call: `formel` + `graph` without place still receive matrix cells.
+        for (name, erster_zweiter) in [
+            (
+                "neben",
+                json!({"id": "t_n", "art": "text", "text": "F", "neben": "p"}),
+            ),
+            (
+                "unter",
+                json!({"id": "f_u", "art": "formel", "formel": "$F=ma$", "unter": "p"}),
+            ),
+        ] {
+            let mut erster = [
+                el(json!({"id": "p", "art": "pfad", "b": 24, "h": 24, "d": "M 0 0 L 100 100"})),
+                el(erster_zweiter),
+            ];
+            lege_block(vec![], erster.iter_mut().collect(), None, &leer).unwrap();
+            let st_erster = BrettStand {
+                id: format!("b_{name}"),
+                titel: name.into(),
+                fach: None,
+                thema: None,
+                lektion: None,
+                cortex: None,
+                elemente: erster
+                    .iter()
+                    .cloned()
+                    .map(|element| crate::bretter::Liegend {
+                        element,
+                        wer: crate::bretter::Wer::Tutor,
+                        schritt: None,
+                    })
+                    .collect(),
+                fremde: vec![],
+                verbindungen: vec![],
+                schritte: vec![],
+                gemeldet: vec![],
+                antworten: vec![],
+                mit_art: false,
+                feld_analyse: None,
+            };
+            let mut zweiter = [
+                el(json!({"id": "f2", "art": "formel", "formel": "$E=hf$"})),
+                el(json!({"id": "g2", "art": "graph"})),
+            ];
+            lege_block(
+                liegt(&st_erster, &BTreeMap::new()),
+                zweiter.iter_mut().collect(),
+                Some(&st_erster),
+                &leer,
+            )
+            .unwrap();
+            for item in &zweiter {
+                assert_eq!(item["raster"], json!("Lektion"), "{name}: {item:?}");
+                assert!(
+                    item["col"].is_u64() && item["row"].is_u64(),
+                    "{name}: {item:?}"
+                );
+                assert!(item["buchstabe"].is_string(), "{name}: {item:?}");
+            }
+            assert_ne!(zweiter[0]["buchstabe"], zweiter[1]["buchstabe"], "{name}");
+        }
     }
 
     fn zelle_aus(e: &Map<String, Value>) -> Option<matrix::Zelle> {

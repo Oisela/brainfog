@@ -3685,9 +3685,17 @@ fn auftrag(
         "lektion" => format!(" Er ist an Kachel {}.", kachel_nummer(l, s, t)),
         _ => String::new(),
     };
-    let matrix_hinweis = if ganze_kachel(l) {
+    let matrix_hinweis = if l.ablauf == "lektion" {
         stand(vault, brett).ok().flatten().and_then(|st| {
-            let w = st.schritte.get(s)?.weg.as_ref()?;
+            let ist_kapitel = l
+                .skizze
+                .as_ref()
+                .is_some_and(|k| super::spalten::hat_kapitel(&k.rollen));
+            let schritt_stand = st.schritte.get(s)?;
+            let w = match (ist_kapitel, t) {
+                (true, Some(ti)) => schritt_stand.teile.get(ti)?.weg.as_ref()?,
+                _ => schritt_stand.weg.as_ref()?,
+            };
             let geplant = w.matrix.as_ref()?;
             let m = if nochmal && w.hauptkachel.is_some() {
                 let rollen_opt = rollen_aus_skizze(l.skizze.as_ref(), l.schritte.len());
@@ -3700,7 +3708,16 @@ fn auftrag(
                             .collect()
                     })
                     .unwrap_or_default();
-                weg::freie_matrix_zelle(&rollen_opt, s, &belegt_zellen)
+                let (rollen_plan, idx) = if ist_kapitel {
+                    let zahlen: Vec<usize> = l.schritte.iter().map(|p| p.teile.len()).collect();
+                    let (raster, rollen_je_kachel, _) =
+                        weg::kapitel_matrix_plan(&zahlen, &rollen_opt);
+                    let pos = raster.iter().position(|k| k.schritt == s && k.teil == t)?;
+                    (rollen_je_kachel, pos)
+                } else {
+                    (rollen_opt, s)
+                };
+                weg::freie_matrix_zelle(&rollen_plan, idx, &belegt_zellen)
                     .unwrap_or_else(|| geplant.clone())
             } else {
                 geplant.clone()
