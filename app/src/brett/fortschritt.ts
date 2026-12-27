@@ -49,13 +49,20 @@ export function uhr(ms: number): string {
 }
 
 export function fortschritt(l: LaufStand): Fortschritt {
-  const schreibtSchon = l.schreibt > 0 || l.planFertig;
+  const fertigAbschnitte =
+    l.abschnitte && l.abschnitte.geplant > 0 ? l.abschnitte.bereit : 0;
+  const schreibtSchon = l.schreibt > 0 || fertigAbschnitte > 0 || l.planFertig;
   const lesen =
     l.quellen === 0 || l.geplant > 0 || schreibtSchon
       ? 1
       : anteil(l.gelesen, l.quellen);
   const planen = schreibtSchon ? 1 : l.geplant > 0 ? PLAN_HALB : 0;
-  const schreiben = l.planFertig ? 1 : anteil(l.schreibt - 1, l.geplant);
+  const abschnitteSchreibAnteil = l.abschnitte
+    ? anteil(fertigAbschnitte, l.abschnitte.geplant)
+    : 0;
+  const schreiben = l.planFertig
+    ? 1
+    : Math.max(anteil(l.schreibt - 1, l.geplant), abschnitteSchreibAnteil);
   const pruefen = l.abschnitte
     ? anteil(l.abschnitte.bereit, l.abschnitte.geplant)
     : l.planFertig
@@ -67,32 +74,37 @@ export function fortschritt(l: LaufStand): Fortschritt {
   // Only "done" may fill the bar; until then a hair stays open.
   const gesamt = fertig ? 1 : Math.min(0.99, summe);
 
+  const abschnitteAlleDa =
+    !!l.abschnitte &&
+    l.abschnitte.geplant > 0 &&
+    l.abschnitte.bereit >= l.abschnitte.geplant;
+  const schreibtWert = Math.max(l.schreibt, fertigAbschnitte);
   const schritt = fertig
     ? { text: "Fertig", anteil: 1 }
-    : l.planFertig && l.abschnitte
+    : (l.planFertig || abschnitteAlleDa) && l.abschnitte
       ? {
           text: `Abschnitte prüfen: ${l.abschnitte.bereit} von ${l.abschnitte.geplant}`,
           anteil: pruefen,
         }
-      : l.schreibt > 0 && l.geplant > 0
+      : schreibtWert > 0 && l.geplant > 0
         ? {
-            text: `Schritte schreiben: ${Math.min(l.schreibt, l.geplant)} von ${l.geplant}`,
+            text: `Schritte schreiben: ${Math.min(schreibtWert, l.geplant)} von ${l.geplant}`,
             anteil: schreiben,
           }
-        : l.geplant > 0 ||
-            (l.quellen > 0 && l.gelesen >= l.quellen) ||
-            l.quellen === 0
-          ? {
-              text:
-                l.geplant > 0
-                  ? `Gliederung: ${l.geplant} Schritte bisher`
-                  : "Gliederung",
-              anteil: null,
-            }
-          : {
-              text: `Quellen lesen: ${l.gelesen} von ${l.quellen}`,
-              anteil: lesen,
-            };
+          : l.geplant > 0 ||
+              (l.quellen > 0 && l.gelesen >= l.quellen) ||
+              l.quellen === 0
+            ? {
+                text:
+                  l.geplant > 0
+                    ? `Gliederung: ${l.geplant} Schritte bisher`
+                    : "Gliederung",
+                anteil: null,
+              }
+            : {
+                text: `Quellen lesen: ${l.gelesen} von ${l.quellen}`,
+                anteil: lesen,
+              };
 
   let zeit = uhr(l.seitMs);
   if (!fertig && gesamt >= SCHAETZEN_AB && l.seitMs >= SCHAETZEN_AB_MS) {
@@ -115,6 +127,7 @@ export interface VerlaufZeile {
 const ERLEDIGT: [RegExp, string][] = [
   [/^Schritt (\d+) schreiben$/, "Schritt $1 geschrieben"],
   [/^Kachel (\d+) bauen$/, "Kachel $1 gebaut"],
+  [/^Kachel bauen$/, "Kachel gebaut"],
   [/^Kachel schreiben$/, "Kachel geschrieben"],
   [/^Drehbuch schreiben$/, "Drehbuch geschrieben"],
   [/^Quelle lesen$/, "Quelle gelesen"],
@@ -145,6 +158,37 @@ export function zerlegeAktion(text: string): { bereich: "Assembler" | null; text
     return { bereich: "Assembler", text: text.slice(ASSEMBLER_PRAEFIX.length) };
   }
   return { bereich: null, text };
+}
+
+/**
+ * Reconciles streamed `aktionen` with authoritative core step states (`kernZeilen`) and built
+ * section counts so a finished „Gliederung planen“ step never stays active or masks real progress
+ * in `Live-Aktivität` and `macht gerade:` (#3093).
+ */
+export function aktuelleLiveAktionen(
+  aktionen: string[],
+  kernZeilen: { schritt: string; text: string; stand: string }[],
+  abschnitte: { bereit: number; geplant: number } | null = null,
+): { aktionen: string[]; planAbgeschlossen: boolean; laufend: string | null } {
+  const planenFertig = kernZeilen.some((z) => z.schritt === "planen" && z.stand === "fertig");
+  const schreibtZeile = kernZeilen.find((z) => z.schritt === "schreiben" && z.stand === "laeuft");
+  const fertigAbschnitte = abschnitte && abschnitte.geplant > 0 ? abschnitte.bereit : 0;
+  const planAbgeschlossen = planenFertig || !!schreibtZeile || fertigAbschnitte > 0;
+  const letzte = aktionen.at(-1);
+  const planVeraltet = planAbgeschlossen && !!letzte && /^Gliederung planen/.test(letzte);
+  if (!planVeraltet) {
+    return { aktionen, planAbgeschlossen, laufend: letzte ?? null };
+  }
+  const naechste =
+    schreibtZeile?.text ??
+    (abschnitte && abschnitte.geplant > 0 && abschnitte.bereit < abschnitte.geplant
+      ? `Schritte schreiben: ${abschnitte.bereit} fertig`
+      : "Schritte schreiben");
+  return {
+    aktionen: aktionen.at(-1) === naechste ? aktionen : [...aktionen, naechste],
+    planAbgeschlossen,
+    laufend: naechste,
+  };
 }
 
 /**

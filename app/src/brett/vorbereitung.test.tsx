@@ -385,4 +385,101 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
       await warte();
     }
   });
+
+  it("AT0886-LEKTION-LIVE (#3093): abgeschlossene Gliederung bleibt in Live-Aktivität, macht gerade und Gesamt nicht bei Gliederung planen / 42 % stehen", async () => {
+    let kanal!: { onmessage?: (m: unknown) => void };
+    let fertig!: (v: unknown) => void;
+    let standZeilen = [
+      { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+      { schritt: "planen", text: "Gliederung planen", stand: "laeuft" },
+      { schritt: "schreiben", text: "Schritte schreiben", stand: "offen" },
+    ];
+    befehle.tutor_lektion_vorbereiten = (a) => {
+      kanal = a.kanal as typeof kanal;
+      return new Promise((ok) => (fertig = ok));
+    };
+    befehle.tutor_vorbereitung_stand = (a) => ({
+      ...bereit,
+      id: a.id,
+      was: "lektion",
+      art: "laeuft",
+      ergebnis: null,
+      zeilen: standZeilen,
+    });
+
+    lektionFenster.oeffne({ dateien: ["D1"], was: "Gauß", seite: "start" });
+    await act(async () => root.render(<StartFenster />));
+    await warte();
+    await act(async () => knopf("Los").click());
+    await warte(1600);
+
+    // Core sends gelesen, streamed 4-step plan, and "Gliederung planen"; no further "aktion" follows from the model.
+    await act(async () => {
+      kanal.onmessage?.({ text: "", gelesen: "Skript.pdf" });
+      kanal.onmessage?.({ text: "1. Feldlinien\n2. Fluss\n3. Hülle\n4. Anwendung\n" });
+      kanal.onmessage?.({ text: "", aktion: "Gliederung planen" });
+    });
+    await warte(100);
+    expect(document.querySelector(".lektion-live-protokoll")?.textContent).toContain("Gliederung planen …");
+    expect(document.body.textContent).toContain("Die Zahl wächst, bis die Gliederung fertig ist.");
+
+    // Backend log advances to planning done and writing running with 4 steps finished.
+    standZeilen = [
+      { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+      { schritt: "planen", text: "Gliederung geplant", stand: "fertig" },
+      { schritt: "schreiben", text: "Schritte schreiben: 4 fertig", stand: "laeuft" },
+    ];
+    await warte(1600);
+
+    expect(document.body.textContent).not.toContain("Die Zahl wächst, bis die Gliederung fertig ist.");
+
+    const liveEintraege = [...document.querySelectorAll(".lektion-live-zeile")].map((z) => [
+      z.textContent?.trim(),
+      z.hasAttribute("data-fertig"),
+    ]);
+    expect(liveEintraege).toEqual([
+      ["Gliederung geplant", true],
+      ["Schritte schreiben: 4 fertig …", false],
+    ]);
+
+    const statusText = [...document.querySelectorAll(".lektion-live")]
+      .map((el) => el.textContent ?? "")
+      .join(" ");
+    expect(statusText).toContain("macht gerade: Schritte schreiben: 4 fertig");
+    expect(statusText).not.toContain("macht gerade: Gliederung planen");
+
+    // 4 Kachel events (e.g. revised tiles) must only mark writing started (schreibt = 1), never "4 von 4".
+    // Mixing API ("Kachel 1 bauen") with the unnumbered log event ("Kachel bauen") must not duplicate the entry.
+    await act(async () => {
+      kanal.onmessage?.({ text: "", aktion: "Kachel 1 bauen" });
+      kanal.onmessage?.({ text: "", aktion: "Kachel bauen" });
+      kanal.onmessage?.({ text: "", aktion: "Kachel 2 bauen" });
+      kanal.onmessage?.({ text: "", aktion: "Kachel 3 bauen" });
+      kanal.onmessage?.({ text: "", aktion: "Kachel 4 bauen" });
+      kanal.onmessage?.({ text: "", aktion: "Kachel bauen" });
+    });
+    await warte(100);
+    expect(document.body.textContent).toContain("Schritte schreiben: 1 von 4");
+    expect(document.body.textContent).not.toContain("Schritte schreiben: 4 von 4");
+    const kachelZeilen = [...document.querySelectorAll(".lektion-live-zeile")].map((z) =>
+      z.textContent?.trim(),
+    );
+    expect(kachelZeilen.filter((z) => z?.includes("Kachel bauen") || z?.includes("Kachel gebaut"))).toEqual([]);
+    expect(kachelZeilen.at(-1)).toBe("Kachel 4 bauen …");
+    const prozentText = document.querySelector(".lektion-prozent")?.textContent ?? "0 %";
+    expect(Number.parseInt(prozentText, 10)).toBe(30);
+
+    // Explicit step event advances the counter beyond 1.
+    await act(async () => {
+      kanal.onmessage?.({ text: "", aktion: "Schritt 2 schreiben" });
+    });
+    await warte(100);
+    expect(document.body.textContent).toContain("Schritte schreiben: 2 von 4");
+    expect(Number.parseInt(document.querySelector(".lektion-prozent")?.textContent ?? "0 %", 10)).toBe(42);
+
+    await act(async () => fertig(ERGEBNIS));
+    await warte(100);
+    act(() => lektionFenster.schliesse());
+    await warte();
+  });
 });
