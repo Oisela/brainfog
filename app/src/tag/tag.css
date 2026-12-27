@@ -95,6 +95,12 @@
   gap: var(--s2);
   margin-left: auto;
 }
+.tag-aktionen > .tag-feedback {
+  flex: none;
+  min-width: var(--knopf-h);
+  min-height: var(--knopf-h);
+  padding: 0;
+}
 
 .tag-schritt {
   flex: 1;

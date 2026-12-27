@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { hoereFeedbackAnfragen } from "../feedback/anfrage";
 import { Checkin } from "./Checkin";
 import { FAECHER, fakeApi, punkt, WOCHE } from "./testhilfe";
 
@@ -149,5 +150,46 @@ describe("Check-in (0.8.20, S1)", () => {
     root = null;
     await act(async () => resolveSave());
     expect(fertig).toBe(0);
+  });
+
+  it("shows one feedback button in the top action bar and wires click/right-click (AT0886-TAG-FEEDBACK)", async () => {
+    const anfrage = vi.fn();
+    const weg = hoereFeedbackAnfragen(anfrage);
+    try {
+      const { api } = fakeApi();
+      await zeige(api);
+      for (const schrittText of [null, "Weiter", "Passt so"]) {
+        if (schrittText) await act(async () => knopf(schrittText).click());
+        const knoepfe = wurzel.querySelectorAll<HTMLButtonElement>(".tag-oben .tag-aktionen button[data-aktion='feedback'][data-testid='feedback-symbol']");
+        expect(knoepfe).toHaveLength(1);
+        expect(wurzel.querySelectorAll('[data-testid="feedback-symbol"]')).toHaveLength(1);
+      }
+      const fb = wurzel.querySelector<HTMLButtonElement>(".tag-oben .tag-aktionen [data-testid='feedback-symbol']")!;
+      expect(fb.getAttribute("aria-label")).toBe("Feedback");
+      expect(fb.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+M");
+      act(() => fb.focus());
+      await act(async () => fb.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      expect(anfrage).toHaveBeenLastCalledWith({});
+      expect(document.activeElement).not.toBe(fb);
+      await act(async () => fb.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+      expect(anfrage).toHaveBeenLastCalledWith({ markieren: true });
+      expect(anfrage).toHaveBeenCalledTimes(2);
+    } finally {
+      weg();
+    }
+  });
+
+  it("shows one feedback button while loading and when checkinVorschau fails (AT0886-TAG-FEEDBACK)", async () => {
+    let ablehnen!: (e: unknown) => void;
+    const { api } = fakeApi();
+    api.checkinVorschau = () => new Promise((_, r) => (ablehnen = r));
+    await zeige(api);
+    expect(wurzel.textContent).toContain("Dein Tag wird vorbereitet …");
+    expect(wurzel.querySelectorAll(".tag-oben .tag-aktionen button[data-aktion='feedback'][data-testid='feedback-symbol']")).toHaveLength(1);
+    expect(wurzel.querySelectorAll('[data-testid="feedback-symbol"]')).toHaveLength(1);
+    await act(async () => ablehnen(new Error("Vorschau fehlgeschlagen")));
+    expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Vorschau fehlgeschlagen");
+    expect(wurzel.querySelectorAll(".tag-oben .tag-aktionen button[data-aktion='feedback'][data-testid='feedback-symbol']")).toHaveLength(1);
+    expect(wurzel.querySelectorAll('[data-testid="feedback-symbol"]')).toHaveLength(1);
   });
 });

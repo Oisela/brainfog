@@ -2,7 +2,8 @@
 import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { hoereFeedbackAnfragen } from "../feedback/anfrage";
 import { BisMorgen, Checkout } from "./Checkout";
 import { FAECHER, fakeApi, punkt } from "./testhilfe";
 
@@ -297,5 +298,60 @@ describe("Check-out (0.8.20, S1)", () => {
     const schritt0 = [...wurzel.querySelectorAll<HTMLButtonElement>(".tag-punkte button")][0]!;
     await act(async () => schritt0.click());
     expect(wurzel.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("100");
+  });
+
+  it("shows one visible feedback button in the top action bar while .kopfzeile is hidden (AT0886-TAG-FEEDBACK)", async () => {
+    const anfrage = vi.fn();
+    const weg = hoereFeedbackAnfragen(anfrage);
+    const stil = document.createElement("style");
+    stil.textContent = [
+      "src/design/tokens.css",
+      "src/design/base.css",
+      "src/layout/layout.css",
+      "src/tag/tag.css",
+    ]
+      .map((p) => readFileSync(p, "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    wurzel = document.createElement("div");
+    wurzel.innerHTML = `<div class="shell">
+      <header class="kopfzeile"><button data-aktion="feedback" data-testid="feedback-symbol"></button></header>
+      <main class="hauptbereich"><div id="checkout-host"></div></main>
+    </div>`;
+    document.body.appendChild(wurzel);
+    const host = wurzel.querySelector<HTMLElement>("#checkout-host")!;
+    root = createRoot(host);
+    try {
+      const { api } = fakeApi();
+      await act(async () =>
+        root!.render(<Checkout datum="Freitag, 11. Dezember" faecher={FAECHER} onFertig={() => {}} onAbbrechen={() => {}} api={api} />),
+      );
+      const kopf = wurzel.querySelector<HTMLElement>(".kopfzeile")!;
+      expect(getComputedStyle(kopf).display).toBe("none");
+      const fb = host.querySelector<HTMLButtonElement>(".tag-oben .tag-aktionen button[data-aktion='feedback'][data-testid='feedback-symbol']")!;
+      expect(fb).not.toBeNull();
+      expect(getComputedStyle(fb).display).not.toBe("none");
+      await act(async () => fb.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      expect(anfrage).toHaveBeenLastCalledWith({});
+      await act(async () => fb.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+      expect(anfrage).toHaveBeenLastCalledWith({ markieren: true });
+    } finally {
+      weg();
+      stil.remove();
+    }
+  });
+
+  it("shows one feedback button while loading and when checkoutVorschau fails (AT0886-TAG-FEEDBACK)", async () => {
+    let ablehnen!: (e: unknown) => void;
+    const { api } = fakeApi();
+    api.checkoutVorschau = () => new Promise((_, r) => (ablehnen = r));
+    await zeige(api);
+    expect(wurzel.textContent).toContain("Dein Tag wird zusammengezählt …");
+    expect(wurzel.querySelectorAll(".tag-oben .tag-aktionen button[data-aktion='feedback'][data-testid='feedback-symbol']")).toHaveLength(1);
+    expect(wurzel.querySelectorAll('[data-testid="feedback-symbol"]')).toHaveLength(1);
+    await act(async () => ablehnen(new Error("Vorschau fehlgeschlagen")));
+    expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Vorschau fehlgeschlagen");
+    expect(wurzel.querySelectorAll(".tag-oben .tag-aktionen button[data-aktion='feedback'][data-testid='feedback-symbol']")).toHaveLength(1);
+    expect(wurzel.querySelectorAll('[data-testid="feedback-symbol"]')).toHaveLength(1);
   });
 });

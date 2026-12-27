@@ -1,8 +1,10 @@
 import { useMemo, type CSSProperties, type ReactNode } from "react";
 import type { FachZeile } from "../api";
 import { fachFarbe } from "../ansichten/faecherHelfer";
+import { SymbolBild } from "../design/SymbolBild";
 import { Balken, Haken } from "../design/Tinte";
-import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
+import { leseAppSprache, ORTE_EN, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
+import { fordereFeedbackAn } from "../feedback/anfrage";
 import type { TagesPunkt, WocheStand } from "./api";
 import type { PostenAenderung } from "./planApi";
 import "./tag.css";
@@ -56,6 +58,37 @@ export function umfangText(anzahl: number, sprache: AppSprache = "de"): string {
   return `${anzahl} Punkte · vielleicht 1–2 parken?`;
 }
 
+function TagFeedbackKnopf() {
+  const [sprache] = useAppSprache();
+  const label = uebersetze(sprache, "Feedback", ORTE_EN.feedback);
+  const hinweis = uebersetze(
+    sprache,
+    "Feedback (Strg+Umschalt+M). Rechtsklick: Stelle markieren",
+    "Feedback (Ctrl+Shift+M). Right-click: mark area",
+  );
+  return (
+    <button
+      type="button"
+      className="kopf-knopf tag-feedback"
+      data-aktion="feedback"
+      data-testid="feedback-symbol"
+      aria-label={label}
+      aria-keyshortcuts="Control+Shift+M"
+      title={hinweis}
+      onClick={(e) => {
+        fordereFeedbackAn();
+        if (e.detail > 0) e.currentTarget.blur();
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        fordereFeedbackAn({ markieren: true });
+      }}
+    >
+      <SymbolBild name="feedback" />
+    </button>
+  );
+}
+
 export function Blatt({
   schritt,
   von,
@@ -101,7 +134,10 @@ export function Blatt({
               );
             })}
           </nav>
-          {aktionen && <div className="tag-aktionen">{aktionen}</div>}
+          <div className="tag-aktionen">
+            {aktionen}
+            <TagFeedbackKnopf />
+          </div>
         </header>
       )}
       {/* A new key per step lets the step come in sharp again. */}

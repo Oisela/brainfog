@@ -141,7 +141,9 @@ export function Checkout({
   if (!vorschau) {
     return (
       <div className="tag-seite" data-testid="checkout">
-        {fehlerZeile ?? <p className="gedaempft">Dein Tag wird zusammengezählt …</p>}
+        <Blatt schritt={0} von={4} schritte={SCHRITTE}>
+          {fehlerZeile ?? <p className="gedaempft">Dein Tag wird zusammengezählt …</p>}
+        </Blatt>
       </div>
     );
   }
