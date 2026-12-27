@@ -256,6 +256,8 @@ export function neuerLive(
   let angehalten = false;
   /** Queued substantive utterance while the previous turn is still finishing (#1997). */
   let wartendeFrage: string | null = null;
+  let warLaeuft = false;
+  let stimmeFehler: string | null = null;
   let zugAbo: (() => void) | null = null;
   let chatAbo: (() => void) | null = null;
   const hoerer = new Set<() => void>();
@@ -269,8 +271,28 @@ export function neuerLive(
   const stimme = stimmeSprecher(
     {
       ...api,
-      sprich: (satz) =>
-        QUITTUNGEN.includes(satz) ? api.sprich(satz, seit(satz), true) : api.sprich(satz, seit(satz)),
+      sprich: (satz) => {
+        const meinLauf = lauf;
+        const p = QUITTUNGEN.includes(satz)
+          ? api.sprich(satz, seit(satz), true)
+          : api.sprich(satz, seit(satz));
+        return p.then(
+          () => {
+            if (meinLauf !== lauf) return;
+            const alt = stimmeFehler;
+            stimmeFehler = null;
+            if (alt !== null && z.fehler === alt) setze({ fehler: null });
+          },
+          (e) => {
+            const text = String(e);
+            if (meinLauf === lauf && z.an && text !== stimmeFehler) {
+              stimmeFehler = text;
+              setze({ fehler: text });
+            }
+            throw e;
+          },
+        );
+      },
     },
     () => (z.an ? "hoert" : null),
   );
@@ -334,19 +356,29 @@ export function neuerLive(
   function sendeTurn(text: string) {
     if (senden(text)) {
       angehalten = false;
+      warLaeuft = laeuftFn();
       satzende = performance.now();
       keineQuittung();
       if (chain && quittungAn() && quittung === null) {
         warte = setTimeout(quittiere, QUITTUNG_NACH_MS);
       }
     } else {
+      warLaeuft = false;
       loslassen();
       setze({ fehler: NIEMAND });
     }
   }
 
   function leereWarteschlange() {
-    if (!z.an || !wartendeFrage || laeuftFn() || chat.zustand().stimme === "spricht") return;
+    const laeuftJetzt = laeuftFn();
+    if (warLaeuft && !laeuftJetzt) {
+      warLaeuft = false;
+      keineQuittung();
+      satzende = null;
+    } else if (laeuftJetzt) {
+      warLaeuft = true;
+    }
+    if (!z.an || !wartendeFrage || laeuftJetzt || chat.zustand().stimme === "spricht") return;
     const text = wartendeFrage;
     wartendeFrage = null;
     sendeTurn(text);
@@ -357,6 +389,9 @@ export function neuerLive(
     const hatteQuittung = quittungAbbruch !== null;
     brichQuittungAb();
     wartendeFrage = null;
+    warLaeuft = false;
+    stimmeFehler = null;
+    satzende = null;
     zugAbo?.();
     zugAbo = null;
     chatAbo?.();
@@ -479,6 +514,13 @@ export function neuerLive(
     },
     vergissFehler(): void {
       if (z.fehler) setze({ fehler: null });
+    },
+    verwerfeTurn(fehler?: string): void {
+      warLaeuft = false;
+      keineQuittung();
+      satzende = null;
+      loslassen();
+      if (z.an && fehler) setze({ fehler });
     },
     /** Binds turn-busy tracking to the active conversation (free tutor or lesson) and speech chain. */
     binde(neuLaeuft: () => boolean, neuAbonniere: (f: () => void) => () => void): void {

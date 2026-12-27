@@ -3148,4 +3148,24 @@ describe("Hans' bar", () => {
     expect(frage).toHaveBeenCalledTimes(1);
     expect(feld().value).toBe("Noch nicht abgeschickt?");
   });
+
+  it("#3049: reports the reason in liveModus when a spoken turn arrives while the tutor is not ready", async () => {
+    const live = await import("../../sprache/live");
+    zustand = { ...LEER, stand: { ...STAND, bereit: false, grund: "Kein Guthaben mehr." } };
+    vi.spyOn(freiSteuerung, "frage").mockResolvedValue(false);
+    vi.spyOn(live.tauriLiveApi, "start").mockResolvedValue(undefined);
+    vi.spyOn(live.tauriLiveApi, "stopp").mockResolvedValue(undefined);
+    await zeige(null, "tutor");
+    await act(async () => live.liveModus.ein());
+    try {
+      await act(async () => {
+        sendeAnTutor({ aktion: "weiter", text: "Was ist Entropie?" });
+        await Promise.resolve();
+      });
+      expect(live.liveModus.zustand().an).toBe(true);
+      expect(live.liveModus.zustand().fehler).toBe("Kein Guthaben mehr.");
+    } finally {
+      await act(async () => live.liveModus.aus());
+    }
+  });
 });

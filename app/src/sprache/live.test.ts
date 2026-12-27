@@ -548,4 +548,129 @@ describe("the acknowledgement while the tutor thinks (LF1)", () => {
     expect(gesendet[1]).toContain("Nachfrage-59");
     await live.aus();
   });
+
+  it("#3049: surfaces TTS failures in Kette mode once per cause without ending the session, and clears on recovery", async () => {
+    vi.useFakeTimers();
+    const fehlt = "Für die Stimme fehlt eine Verbindung zu ElevenLabs.";
+    let scheitern = true;
+    const api = Object.assign(attrappe(), {
+      sprich: vi.fn((satz: string) => {
+        if (scheitern) return Promise.reject(fehlt);
+        api.gesprochen.push(satz);
+        return Promise.resolve();
+      }),
+    });
+    const live = neuerLive(api, () => true);
+    await live.ein();
+
+    const s1 = spricht("Erster Satz.");
+    await vi.runAllTimersAsync();
+    await expect(s1).resolves.toBeUndefined();
+    expect(live.zustand().an).toBe(true);
+    expect(live.zustand().fehler).toBe(fehlt);
+    expect(chat.zustand().stimme).toBe("hoert");
+
+    // Closing the notice suppresses repeats of the same cause until the voice recovers.
+    live.vergissFehler();
+    expect(live.zustand().fehler).toBeNull();
+    const s2 = spricht("Zweiter Satz.");
+    await vi.runAllTimersAsync();
+    await expect(s2).resolves.toBeUndefined();
+    expect(live.zustand().fehler).toBeNull();
+
+    // Recovery resets deduplication so a future failure is reported again.
+    scheitern = false;
+    const s3 = spricht("Dritter Satz.");
+    await vi.runAllTimersAsync();
+    await s3;
+    expect(api.gesprochen).toEqual(["Dritter Satz."]);
+    scheitern = true;
+    const s4 = spricht("Vierter Satz.");
+    await vi.runAllTimersAsync();
+    await expect(s4).resolves.toBeUndefined();
+    expect(live.zustand().fehler).toBe(fehlt);
+
+    // Working again clears the active TTS error automatically.
+    scheitern = false;
+    const s5 = spricht("Fünfter Satz.");
+    await vi.runAllTimersAsync();
+    await s5;
+    expect(live.zustand().fehler).toBeNull();
+    await live.aus();
+  });
+
+  it("#3049: ignores a stale TTS rejection from a stopped session after restarting live mode", async () => {
+    vi.useFakeTimers();
+    let lehneAb!: (e: unknown) => void;
+    let aufruf = 0;
+    const api = Object.assign(attrappe(), {
+      sprich: vi.fn((satz: string) => {
+        aufruf++;
+        if (aufruf === 1) return new Promise<void>((_r, reject) => (lehneAb = reject));
+        api.gesprochen.push(satz);
+        return Promise.resolve();
+      }),
+    });
+    const live = neuerLive(api, () => true);
+    await live.ein();
+    const alterSatz = spricht("Alter Satz.");
+    await live.aus();
+    await live.ein();
+
+    lehneAb("Alte Verbindung getrennt.");
+    await vi.runAllTimersAsync();
+    await alterSatz;
+    expect(live.zustand().an).toBe(true);
+    expect(live.zustand().fehler).toBeNull();
+    await live.aus();
+  });
+
+  it("#3049: cancels the acknowledgement timer when the turn fails or finishes before QUITTUNG_NACH_MS", async () => {
+    vi.useFakeTimers();
+    const api = attrappe();
+    let denkt = false;
+    const hoerer = new Set<() => void>();
+    const live = neuerLive(
+      api,
+      () => {
+        denkt = true;
+        return true;
+      },
+      () => denkt,
+      (f) => {
+        hoerer.add(f);
+        return () => hoerer.delete(f);
+      },
+    );
+    await live.ein();
+
+    api.hoert({ art: "gehoert", text: "Was ist ein Feld?" });
+    vi.advanceTimersByTime(500);
+    // Underlying tutor turn fails before the acknowledgement threshold.
+    denkt = false;
+    for (const f of hoerer) f();
+
+    vi.advanceTimersByTime(QUITTUNG_NACH_MS + 1000);
+    expect(api.gesprochen).toEqual([]);
+    await live.aus();
+  });
+
+  it("#3049: verwerfeTurn cancels acknowledgement, releases pause, and surfaces the reason while staying on", async () => {
+    vi.useFakeTimers();
+    const api = attrappe();
+    const live = neuerLive(api, () => true);
+    await live.ein();
+    chat.setze({ spielt: { brett: "b", block: "k", kachel: "1" } });
+    api.hoert({ art: "beginnt" });
+    api.hoert({ art: "gehoert", text: "Hallo?" });
+    expect(chat.zustand().angehalten).toBe(true);
+
+    live.verwerfeTurn("Der Tutor ist gerade nicht bereit.");
+    expect(live.zustand().an).toBe(true);
+    expect(live.zustand().fehler).toBe("Der Tutor ist gerade nicht bereit.");
+    // sendeTurn handed off angehalten=false so freiSteuerung owns it; verwerfeTurn still cancels the timer.
+    vi.advanceTimersByTime(QUITTUNG_NACH_MS + 1000);
+    expect(api.gesprochen).toEqual([]);
+    await live.aus();
+  });
 });

@@ -973,7 +973,16 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     if (belegt) return;
     const ohneAnfragen = hoereTutorAnfragen((a) => {
       const bild = a.bild && [{ schluessel: ++naechstesBild, name: "Stelle im PDF", medientyp: a.bild.medientyp ?? "image/jpeg", dataUrl: a.bild.daten }];
-      void sendeFrei(frageAusAuswahl(a.aktion, a.text), undefined, bild);
+      const nichtBereit = !ref.current.bereit;
+      const liestBlatt = freiSteuerung.zustand().blatt?.art === "liest";
+      void sendeFrei(frageAusAuswahl(a.aktion, a.text), undefined, bild).then((ok) => {
+        if (!ok && liveModus.zustand().an && (nichtBereit || liestBlatt) && !freiSteuerung.laeuft()) {
+          const grund = liestBlatt
+            ? uebersetze(ref.current.sprache, "Gerade wird ein Blatt gelesen – kurz warten.", "A sheet is being read — please wait.")
+            : (freiSteuerung.zustand().stand?.grund ?? uebersetze(ref.current.sprache, "Der Tutor ist gerade nicht bereit.", "The tutor is not ready right now."));
+          liveModus.verwerfeTurn(grund);
+        }
+      });
     });
     const ohneVorlagen = hoereVorlagen((text, kennung) => {
       if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
