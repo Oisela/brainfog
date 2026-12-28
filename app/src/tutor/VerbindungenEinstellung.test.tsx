@@ -407,41 +407,91 @@ describe("Verbindungen", () => {
     expect(arten).toEqual(["Anthropic-API", "ChatGPT-API", "ChatGPT-Abo", "Gemini-API", "OpenRouter", "Claude-Abo"]);
   });
 
-  it("offers OpenRouter with API key input and free model ID entry (0.9, OR2016)", async () => {
+  it("offers OpenRouter with custom model list, API key input, and no arbitrary numbering (0.9, OR2016, FB3032)", async () => {
     const OPENROUTER_ART = {
       art: "openrouter",
       name: "OpenRouter (API-Schlüssel)",
       modelle: [
-        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4 (OpenRouter)", hinweis: "Stark, Vorschlag" },
-        { id: "google/gemini-2.5-pro", name: "Gemini 2.5 Pro (OpenRouter)", hinweis: "Stark bei Herleitungen" },
-        { id: "openai/gpt-4o", name: "GPT-4o (OpenRouter)", hinweis: "Vielseitig, schnell" },
+        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4", hinweis: "Stark, Empfehlung" },
+        { id: "google/gemini-2.5-pro", name: "Gemini 2.5 Pro", hinweis: "Stark bei Herleitungen" },
+        { id: "openai/gpt-4o", name: "GPT-4o", hinweis: "Vielseitig, schnell" },
       ],
     };
 
     const vorlage = neueVerbindung(OPENROUTER_ART, DATEN.verbindungen);
     expect(vorlage).toMatchObject({
       id: "v3",
-      name: "OpenRouter 3",
+      name: "OpenRouter",
       art: "openrouter",
       schluessel: "openrouter-api-key-v3",
-      modelle: { normal: "anthropic/claude-sonnet-4", schnell: "google/gemini-2.5-pro" },
+      modelle: {
+        normal: "anthropic/claude-sonnet-4",
+        schnell: "google/gemini-2.5-pro",
+        auswahl: ["anthropic/claude-sonnet-4", "google/gemini-2.5-pro"],
+      },
     });
+    // A second OpenRouter connection avoids global connection counts like "OpenRouter 5".
+    const zweite = neueVerbindung(OPENROUTER_ART, [...DATEN.verbindungen, vorlage]);
+    expect(zweite.name).toBe("OpenRouter 2");
 
     const { api, gespeichert } = fake([API_ART, OPENROUTER_ART]);
     const div = await zeige(api);
     await act(async () => knopf(div, "Verbindung anlegen").click());
     await act(async () => knopf(div, "OpenRouter").click());
 
-    // Free text model inputs with datalist and key field.
-    const normalFeld = div.querySelector<HTMLInputElement>("#vneu-normal")!;
-    const schnellFeld = div.querySelector<HTMLInputElement>("#vneu-schnell")!;
-    expect(normalFeld.tagName).toBe("INPUT");
-    expect(normalFeld.value).toBe("anthropic/claude-sonnet-4");
-    expect(schnellFeld.value).toBe("google/gemini-2.5-pro");
-    expect(div.querySelector(`#${normalFeld.getAttribute("list")}`)!.querySelectorAll("option").length).toBe(3);
+    // No ordered lists / weird numbering inside OpenRouter configuration.
+    expect(div.querySelector("form.vneu ol")).toBeNull();
+    expect(div.querySelector<HTMLInputElement>("#vneu-name")!.value).toBe("OpenRouter");
 
-    await tippe(normalFeld, "deepseek/deepseek-r1:free");
-    await tippe(schnellFeld, "openai/gpt-4o");
+    // Normal/schnell dropdowns only contain models in the user's own allow-list.
+    const normalSel = div.querySelector<HTMLSelectElement>("#vneu-normal")!;
+    const schnellSel = div.querySelector<HTMLSelectElement>("#vneu-schnell")!;
+    expect(normalSel.tagName).toBe("SELECT");
+    expect([...normalSel.options].map((o) => o.value)).toEqual([
+      "anthropic/claude-sonnet-4",
+      "google/gemini-2.5-pro",
+    ]);
+    expect([...schnellSel.options].map((o) => o.value)).toEqual([
+      "anthropic/claude-sonnet-4",
+      "google/gemini-2.5-pro",
+    ]);
+
+    // Add a custom model ID (validates invalid & duplicate entries first).
+    const addFeld = div.querySelector<HTMLInputElement>('[aria-label="OpenRouter-Modell-ID hinzufügen"]')!;
+    await tippe(addFeld, "ohne-slash");
+    await act(async () => knopf(div, "Hinzufügen").click());
+    expect(div.querySelector('form.vneu [role="alert"]')?.textContent).toContain("provider/model");
+
+    await tippe(addFeld, "deepseek/deepseek-r1:free");
+    await act(async () => addFeld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(addFeld.value).toBe("");
+    expect(div.querySelector("form.vneu")).not.toBeNull();
+
+    // Duplicate entry is rejected with a clear inline message.
+    await tippe(addFeld, "deepseek/deepseek-r1:free");
+    await act(async () => knopf(div, "Hinzufügen").click());
+    expect(div.querySelector('form.vneu [role="alert"]')?.textContent).toContain("schon in der Liste");
+
+    // Toggle recommended preset GPT-4o into the list with one click.
+    const presetGruppe = div.querySelector('[aria-label="Empfohlene OpenRouter-Modelle"]')!;
+    const gptChip = [...presetGruppe.querySelectorAll("button")].find((b) => b.textContent === "GPT-4o")!;
+    expect(gptChip.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => gptChip.click());
+    expect(gptChip.getAttribute("aria-pressed")).toBe("true");
+
+    // Select custom model for normal and preset for schnell.
+    await waehle(normalSel, "deepseek/deepseek-r1:free");
+    await waehle(schnellSel, "openai/gpt-4o");
+
+    // Remove Gemini 2.5 Pro -> excluded from dropdowns immediately.
+    await act(async () =>
+      div.querySelector<HTMLButtonElement>('[aria-label="google/gemini-2.5-pro entfernen"]')!.click(),
+    );
+    expect([...normalSel.options].map((o) => o.value)).toEqual([
+      "anthropic/claude-sonnet-4",
+      "deepseek/deepseek-r1:free",
+      "openai/gpt-4o",
+    ]);
 
     const keyFeld = div.querySelector<HTMLInputElement>("#vneu-key")!;
     expect(keyFeld.type).toBe("password");
@@ -451,22 +501,89 @@ describe("Verbindungen", () => {
     await act(async () => knopf(div, "Anlegen").click());
     expect(gespeichert[0].verbindungen[2]).toMatchObject({
       id: "v3",
+      name: "OpenRouter",
       art: "openrouter",
       schluessel: "openrouter-api-key-v3",
-      modelle: { normal: "deepseek/deepseek-r1:free", schnell: "openai/gpt-4o" },
+      modelle: {
+        normal: "deepseek/deepseek-r1:free",
+        schnell: "openai/gpt-4o",
+        auswahl: ["anthropic/claude-sonnet-4", "deepseek/deepseek-r1:free", "openai/gpt-4o"],
+      },
     });
     expect(api.keySetzen).toHaveBeenCalledWith("v3", "sk-or-v1-test-nicht-echt");
 
-    // Opened detail row keeps the key link and free model editing.
+    // Opened detail row keeps the key link, custom model list editing, and safe removal fallback.
     const detail = div.querySelector('[data-testid="verbindung-v3"]')!;
     expect(detail.querySelector(".status")!.textContent).toBe("bereit");
-    const detailSchnell = detail.querySelector<HTMLInputElement>("#v-v3-schnell")!;
-    await tippe(detailSchnell, "meta-llama/llama-3.3-70b-instruct");
-    await act(async () => detailSchnell.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    expect(gespeichert[1].verbindungen[2].modelle.schnell).toBe("meta-llama/llama-3.3-70b-instruct");
+    const detailAdd = detail.querySelector<HTMLInputElement>('[aria-label="OpenRouter-Modell-ID hinzufügen"]')!;
+    await tippe(detailAdd, "meta-llama/llama-3.3-70b-instruct");
+    await act(async () => knopf(detail as HTMLElement, "Hinzufügen").click());
+    expect(gespeichert[1].verbindungen[2].modelle.auswahl).toContain("meta-llama/llama-3.3-70b-instruct");
+
+    // Removing the active `schnell` model reassigns it to the first remaining model.
+    await act(async () =>
+      detail.querySelector<HTMLButtonElement>('[aria-label="openai/gpt-4o entfernen"]')!.click(),
+    );
+    expect(gespeichert[2].verbindungen[2].modelle.schnell).toBe("anthropic/claude-sonnet-4");
 
     await act(async () => knopf(detail as HTMLElement, "Schlüssel holen bei OpenRouter ↗").click());
     expect(linkOeffnen).toHaveBeenCalledWith("https://openrouter.ai/keys");
+  });
+
+  it("loads legacy OpenRouter connections without auswahl and guards removing the last model (FB3032)", async () => {
+    const OPENROUTER_ART = {
+      art: "openrouter",
+      name: "OpenRouter (API-Schlüssel)",
+      modelle: [
+        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4", hinweis: "Stark" },
+        { id: "google/gemini-2.5-pro", name: "Gemini 2.5 Pro", hinweis: "Herleitungen" },
+      ],
+    };
+    const { api, gespeichert } = fake([API_ART, OPENROUTER_ART]);
+    api.lesen = vi.fn(async () => ({
+      daten: {
+        schema: "verbindungen/1",
+        verbindungen: [
+          {
+            id: "or-alt",
+            name: "OpenRouter",
+            art: "openrouter",
+            modelle: { normal: "deepseek/deepseek-r1:free", schnell: "openai/gpt-4o" },
+            schluessel: "openrouter-api-key-or-alt",
+          },
+        ],
+        tutoren: { frei: "or-alt" },
+      },
+      arten: [API_ART, OPENROUTER_ART],
+      schluessel_da: { "or-alt": true },
+    }));
+    const div = await zeige(api);
+    await oeffne(div, "or-alt");
+    const detail = div.querySelector('[data-testid="verbindung-or-alt"]')!;
+    const chips = [...detail.querySelectorAll('[aria-label="Eingetragene OpenRouter-Modelle"] > li')];
+    expect(chips.map((c) => c.querySelector(".or-chip-id")?.textContent)).toEqual([
+      "deepseek/deepseek-r1:free",
+      "openai/gpt-4o",
+    ]);
+    // Recommended presets are NOT auto-enabled when the legacy connection only uses custom IDs.
+    expect(
+      [...detail.querySelectorAll('[aria-label="Empfohlene OpenRouter-Modelle"] button')].every(
+        (b) => b.getAttribute("aria-pressed") === "false",
+      ),
+    ).toBe(true);
+
+    await act(async () =>
+      detail.querySelector<HTMLButtonElement>('[aria-label="openai/gpt-4o entfernen"]')!.click(),
+    );
+    expect(gespeichert[0].verbindungen[0].modelle).toMatchObject({
+      normal: "deepseek/deepseek-r1:free",
+      schnell: "deepseek/deepseek-r1:free",
+      auswahl: ["deepseek/deepseek-r1:free"],
+    });
+    // Last remaining model cannot be removed.
+    expect(detail.querySelector<HTMLButtonElement>('[aria-label="deepseek/deepseek-r1:free entfernen"]')!.disabled).toBe(
+      true,
+    );
   });
 
   it("keeps NeueVerbindung open with all inputs and shows the error inside the form when saving fails (0.8.51, AT2509)", async () => {
@@ -474,8 +591,8 @@ describe("Verbindungen", () => {
       art: "openrouter",
       name: "OpenRouter (API-Schlüssel)",
       modelle: [
-        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4 (OpenRouter)", hinweis: "Stark, Vorschlag" },
-        { id: "google/gemini-2.5-pro", name: "Gemini 2.5 Pro (OpenRouter)", hinweis: "Stark bei Herleitungen" },
+        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4", hinweis: "Stark, Empfehlung" },
+        { id: "google/gemini-2.5-pro", name: "Gemini 2.5 Pro", hinweis: "Stark bei Herleitungen" },
       ],
     };
     const fehlerText =
@@ -491,8 +608,6 @@ describe("Verbindungen", () => {
     await act(async () => knopf(div, "OpenRouter").click());
 
     await tippe(div.querySelector<HTMLInputElement>("#vneu-name")!, "Mein OR");
-    await tippe(div.querySelector<HTMLInputElement>("#vneu-normal")!, "ohne-slash");
-    await tippe(div.querySelector<HTMLInputElement>("#vneu-schnell")!, "openai/gpt-4o");
     await tippe(div.querySelector<HTMLInputElement>("#vneu-key")!, "sk-or-v1-test-bleibt");
 
     await act(async () => knopf(div, "Anlegen").click());
@@ -500,8 +615,6 @@ describe("Verbindungen", () => {
     const form = div.querySelector<HTMLFormElement>("form.vneu")!;
     expect(form).not.toBeNull();
     expect(form.querySelector<HTMLInputElement>("#vneu-name")!.value).toBe("Mein OR");
-    expect(form.querySelector<HTMLInputElement>("#vneu-normal")!.value).toBe("ohne-slash");
-    expect(form.querySelector<HTMLInputElement>("#vneu-schnell")!.value).toBe("openai/gpt-4o");
     expect(form.querySelector<HTMLInputElement>("#vneu-key")!.value).toBe("sk-or-v1-test-bleibt");
     const meldung = form.querySelector('[role="alert"]');
     expect(meldung?.textContent).toBe(fehlerText);
@@ -514,26 +627,24 @@ describe("Verbindungen", () => {
     await act(async () => knopf(div, "Verbindung anlegen").click());
     expect(div.querySelector('form.vneu [role="alert"]')).toBeNull();
 
-    // After a failure, fixing the ID and submitting again closes the form.
+    // After a failure, retrying when saving succeeds closes the form.
     await act(async () => knopf(div, "OpenRouter").click());
     await tippe(div.querySelector<HTMLInputElement>("#vneu-name")!, "Mein OR");
-    await tippe(div.querySelector<HTMLInputElement>("#vneu-normal")!, "ohne-slash");
     await act(async () => knopf(div, "Anlegen").click());
     expect(div.querySelector('form.vneu [role="alert"]')?.textContent).toContain("provider/model");
 
     sollFehler = false;
-    await tippe(div.querySelector<HTMLInputElement>("#vneu-normal")!, "anthropic/claude-sonnet-4");
     await act(async () => knopf(div, "Anlegen").click());
     expect(div.querySelector("form.vneu")).toBeNull();
   });
 
-  it("supports 1-click OpenRouter presets for normal/schnell and shows sole OpenRouter as standard connection (0.9, OR-1KEY)", async () => {
+  it("supports 1-click OpenRouter presets and shows sole OpenRouter as standard connection (0.9, OR-1KEY, FB3032)", async () => {
     const OPENROUTER_ART = {
       art: "openrouter",
       name: "OpenRouter (API-Schlüssel)",
       modelle: [
-        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4 (normal)", hinweis: "Stark, Standard" },
-        { id: "google/gemini-2.5-flash", name: "Gemini 2.5 Flash (schnell)", hinweis: "Schnell und günstig" },
+        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4", hinweis: "Stark, Standard" },
+        { id: "google/gemini-2.5-flash", name: "Gemini 2.5 Flash", hinweis: "Schnell und günstig" },
         { id: "openai/gpt-4o", name: "GPT-4o", hinweis: "Vielseitig, schnell" },
       ],
     };
@@ -560,29 +671,34 @@ describe("Verbindungen", () => {
     await act(async () => knopf(div, "Verbindung anlegen").click());
     await act(async () => knopf(div, "OpenRouter").click());
 
-    const normalFeld = div.querySelector<HTMLInputElement>("#vneu-normal")!;
-    const schnellFeld = div.querySelector<HTMLInputElement>("#vneu-schnell")!;
-    expect(normalFeld.value).toBe("anthropic/claude-sonnet-4");
-    expect(schnellFeld.value).toBe("google/gemini-2.5-flash");
+    const normalSel = div.querySelector<HTMLSelectElement>("#vneu-normal")!;
+    const schnellSel = div.querySelector<HTMLSelectElement>("#vneu-schnell")!;
+    expect(normalSel.value).toBe("anthropic/claude-sonnet-4");
+    expect(schnellSel.value).toBe("google/gemini-2.5-flash");
 
-    // 1-click preset button updates schnell without typing.
-    const presetGruppen = div.querySelectorAll('[aria-label="OpenRouter-Vorlagen"]');
-    expect(presetGruppen).toHaveLength(2);
+    // One compact row of recommended presets adds GPT-4o with one click.
+    const presetGruppen = div.querySelectorAll('[aria-label="Empfohlene OpenRouter-Modelle"]');
+    expect(presetGruppen).toHaveLength(1);
     await act(async () =>
-      [...presetGruppen[1].querySelectorAll("button")].find((b) => b.textContent === "GPT-4o")!.click(),
+      [...presetGruppen[0].querySelectorAll("button")].find((b) => b.textContent === "GPT-4o")!.click(),
     );
-    expect(schnellFeld.value).toBe("openai/gpt-4o");
+    await waehle(schnellSel, "openai/gpt-4o");
 
     await tippe(div.querySelector<HTMLInputElement>("#vneu-key")!, "sk-or-v1-sole");
     await act(async () => knopf(div, "Anlegen").click());
 
     expect(gespeichert[0].tutoren.frei).toBe("v2");
     expect(gespeichert[0].verbindungen[1]).toMatchObject({
+      name: "OpenRouter",
       art: "openrouter",
       schluessel: "openrouter-api-key-v2",
-      modelle: { normal: "anthropic/claude-sonnet-4", schnell: "openai/gpt-4o" },
+      modelle: {
+        normal: "anthropic/claude-sonnet-4",
+        schnell: "openai/gpt-4o",
+        auswahl: ["anthropic/claude-sonnet-4", "google/gemini-2.5-flash", "openai/gpt-4o"],
+      },
     });
-    expect(div.querySelector('[data-testid="standard-verbindung"]')!.textContent).toBe("OpenRouter 2");
+    expect(div.querySelector('[data-testid="standard-verbindung"]')!.textContent).toBe("OpenRouter");
   });
 
   it("matches backend standard_verbindung_aus priority (vorbereiten ?? frei first, legacy fallback only when unset or key missing)", () => {
@@ -683,14 +799,14 @@ describe("Verbindung testen", () => {
     );
     expect(form.querySelector('[role="status"]')!.className).toContain("fehler");
 
-    // Editing a model clears the stale error; empty model disables the test button.
-    const normalFeld = form.querySelector<HTMLInputElement>("#vneu-normal")!;
-    await tippe(normalFeld, "");
+    // Editing a model clears the stale error; switching active models updates the key test payload.
+    const normalSel = form.querySelector<HTMLSelectElement>("#vneu-normal")!;
+    await waehle(normalSel, "google/gemini-2.5-flash");
     expect(form.querySelector('[role="status"]')).toBeNull();
-    expect(knopf(form, "Verbindung testen").disabled).toBe(true);
+    expect(knopf(form, "Verbindung testen").disabled).toBe(false);
 
-    // Restoring a valid model re-enables testing; changing the key while a request is in flight ignores the stale response.
-    await tippe(normalFeld, "anthropic/claude-sonnet-4");
+    // Changing the key while a request is in flight ignores the stale response.
+    await waehle(normalSel, "anthropic/claude-sonnet-4");
     let loeseErsten!: (s: string) => void;
     api.keyTesten = vi.fn(
       () =>

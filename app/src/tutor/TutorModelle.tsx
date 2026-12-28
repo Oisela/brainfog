@@ -5,6 +5,7 @@ import { gemerkterGespraechsweg } from "../sprache/live";
 import { freiSteuerung } from "./frei/steuerung";
 import { AUFWAENDE, AUFWAND_AUTO, AUFWAND_TEXT, FREI_AUFWAENDE, STANDARD_AUFWAND } from "./gefuehrt/aufwand";
 import {
+  openrouterAuswahl,
   tauriVerbindungenApi,
   VERBINDUNGEN_GEAENDERT,
   type Verbindungen,
@@ -72,6 +73,12 @@ export function TutorModelle({
   const gehirnModelle = daten.verbindungen.flatMap((v) => {
     const a = arten.find((x) => x.art === v.art);
     if (!a || a.modelle.length === 0) return [];
+    if (v.art === "openrouter") {
+      return openrouterAuswahl(v).map((id) => {
+        const label = a.modelle.find((m) => m.id === id)?.name ?? id;
+        return { schluessel: `${v.id}\n${id}`, name: `${label} · ${v.name}` };
+      });
+    }
     const eintraege = a.modelle.map((m) => ({
       schluessel: `${v.id}\n${m.id}`,
       name: `${m.name} · ${v.name}`,

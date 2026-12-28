@@ -8,7 +8,7 @@ export interface Verbindung {
   id: string;
   name: string;
   art: string;
-  modelle: { normal: string; schnell: string; [weiter: string]: unknown };
+  modelle: { normal: string; schnell: string; auswahl?: string[]; [weiter: string]: unknown };
   schluessel?: string;
   /** Fields of later versions travel along unchanged, here and in every object of the file. */
   [weiter: string]: unknown;
@@ -147,6 +147,41 @@ export function standardVerbindung(
   return legacy;
 }
 
+/** Client-side mirror of `lern_core::verbindungen::openrouter_modell_gueltig`. */
+export function openrouterModellGueltig(id: string): boolean {
+  return (
+    id.length > 0 &&
+    id.length <= 128 &&
+    id.includes("/") &&
+    !id.startsWith("/") &&
+    !id.endsWith("/") &&
+    !id.includes("//") &&
+    /^[A-Za-z0-9/_\-.:]+$/.test(id)
+  );
+}
+
+/**
+ * Effective OpenRouter model allow-list for a connection: uses explicit `modelle.auswahl`
+ * when present (excluding unlisted presets), or `[normal, schnell]` for legacy entries.
+ */
+export function openrouterAuswahl(v: Pick<Verbindung, "modelle">): string[] {
+  const roh = Array.isArray(v.modelle.auswahl) ? v.modelle.auswahl : [];
+  const quellen = roh.length > 0 ? [...roh, v.modelle.normal, v.modelle.schnell] : [v.modelle.normal, v.modelle.schnell];
+  const out: string[] = [];
+  for (const id of quellen) {
+    const t = typeof id === "string" ? id.trim() : "";
+    if (t && !out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
+function openrouterName(vorhanden: Verbindung[]): string {
+  if (!vorhanden.some((v) => v.name === "OpenRouter")) return "OpenRouter";
+  let k = 2;
+  while (vorhanden.some((v) => v.name === `OpenRouter ${k}`)) k++;
+  return `OpenRouter ${k}`;
+}
+
 /**
  * A new connection of a kind, with the shell's key account for its own key. Without a standard API
  * connection left, a new API connection becomes it, so the shared key can always be set.
@@ -165,7 +200,7 @@ export function neueVerbindung(art: ArtWahl, vorhanden: Verbindung[]): Verbindun
         : art.art === "google-api"
           ? `Gemini ${n}`
           : art.art === "openrouter"
-            ? `OpenRouter ${n}`
+            ? openrouterName(vorhanden)
             : art.art === "openai-abo"
               ? `ChatGPT-Abo ${n}`
               : art.art === "elevenlabs"
@@ -185,11 +220,15 @@ export function neueVerbindung(art: ArtWahl, vorhanden: Verbindung[]): Verbindun
             : art.art === "elevenlabs"
               ? `${ELEVENLABS_KONTO}-${id}`
               : undefined;
+  const modelle =
+    art.art === "openrouter"
+      ? { normal, schnell, auswahl: [...new Set([normal, schnell].filter(Boolean))] }
+      : { normal, schnell };
   return {
     id,
     name,
     art: art.art,
-    modelle: { normal, schnell },
+    modelle,
     ...(schluessel ? { schluessel } : {}),
   };
 }

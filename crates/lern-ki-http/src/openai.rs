@@ -22,12 +22,12 @@ pub const OPENROUTER_TITLE: &str = "Brainfog";
 pub const OPENROUTER_MODELLE: &[Modellwahl] = &[
     Modellwahl {
         id: OPENROUTER_MODELL,
-        name: "Claude Sonnet 4 (normal)",
-        hinweis: "Stark, Standard (Empfehlung)",
+        name: "Claude Sonnet 4",
+        hinweis: "Stark, Empfehlung",
     },
     Modellwahl {
         id: OPENROUTER_SCHNELL_MODELL,
-        name: "Gemini 2.5 Flash (schnell)",
+        name: "Gemini 2.5 Flash",
         hinweis: "Schnell und günstig",
     },
     Modellwahl {

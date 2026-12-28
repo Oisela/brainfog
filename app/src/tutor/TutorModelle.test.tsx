@@ -155,11 +155,14 @@ describe("TutorModelle (0.8.22, VB1)", () => {
     expect(onVerbindungen).toHaveBeenCalledTimes(2);
   });
 
-  it("includes custom OpenRouter model IDs in the conversation and lesson pickers (0.9, OR2016)", async () => {
+  it("includes only the configured OpenRouter models in conversation and lesson pickers (0.9, OR2016, FB3032)", async () => {
     const OR_ART: ArtWahl = {
       art: "openrouter",
       name: "OpenRouter (API-Schlüssel)",
-      modelle: [{ id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4 (OpenRouter)", hinweis: "Vorschlag" }],
+      modelle: [
+        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4", hinweis: "Vorschlag" },
+        { id: "google/gemini-2.5-pro", name: "Gemini 2.5 Pro", hinweis: "Nicht gewählt" },
+      ],
     };
     const daten: Verbindungen = {
       schema: "verbindungen/1",
@@ -169,7 +172,11 @@ describe("TutorModelle (0.8.22, VB1)", () => {
           id: "or1",
           name: "OpenRouter",
           art: "openrouter",
-          modelle: { normal: "deepseek/deepseek-r1:free", schnell: "openai/gpt-4o" },
+          modelle: {
+            normal: "deepseek/deepseek-r1:free",
+            schnell: "openai/gpt-4o",
+            auswahl: ["deepseek/deepseek-r1:free", "openai/gpt-4o", "meta-llama/llama-3.3-70b-instruct"],
+          },
           schluessel: "openrouter-api-key-or1",
         },
       ],
@@ -179,5 +186,11 @@ describe("TutorModelle (0.8.22, VB1)", () => {
     const lektion = div.querySelector<HTMLSelectElement>('[aria-label="Standard-Modell für Lektion"]')!;
     expect(gespraech.value).toBe("or1\nopenai/gpt-4o");
     expect(lektion.value).toBe("or1\ndeepseek/deepseek-r1:free");
+    const werte = [...gespraech.options].map((o) => o.value);
+    expect(werte).toEqual([
+      "or1\ndeepseek/deepseek-r1:free",
+      "or1\nopenai/gpt-4o",
+      "or1\nmeta-llama/llama-3.3-70b-instruct",
+    ]);
   });
 });

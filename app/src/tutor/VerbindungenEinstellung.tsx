@@ -25,6 +25,8 @@ import {
   neueVerbindung,
   nutzer,
   ohne,
+  openrouterAuswahl,
+  openrouterModellGueltig,
   standardVerbindung,
   STANDARD_KONTO,
   tauriVerbindungenApi,
@@ -350,77 +352,179 @@ function Kaputt({ grund, onNeu }: { grund: string; onNeu: () => Promise<void> })
   );
 }
 
+/**
+ * OpenRouter model manager: users maintain their own allow-list of `provider/model` IDs,
+ * toggle recommended presets optionally, and pick active `normal`/`schnell` strictly from it.
+ */
+function OpenRouterModelle({
+  idPrefix,
+  art,
+  modelle,
+  onAendere,
+}: {
+  idPrefix: string;
+  art: ArtWahl;
+  modelle: Verbindung["modelle"];
+  onAendere: (neu: Verbindung["modelle"]) => void;
+}) {
+  const [eingabe, setEingabe] = useState("");
+  const [fehler, setFehler] = useState<string | null>(null);
+  const liste = openrouterAuswahl({ modelle });
+
+  const setzeListe = (neuListe: string[], wunschNormal = modelle.normal, wunschSchnell = modelle.schnell) => {
+    const normal = neuListe.includes(wunschNormal) ? wunschNormal : neuListe[0];
+    const schnell = neuListe.includes(wunschSchnell) ? wunschSchnell : neuListe[0];
+    onAendere({ ...modelle, normal, schnell, auswahl: neuListe });
+  };
+
+  const hinzufuegen = () => {
+    const id = eingabe.trim();
+    if (!openrouterModellGueltig(id)) {
+      setFehler("Ungültige OpenRouter-Modell-ID. Bitte im Format provider/model angeben (z. B. anthropic/claude-sonnet-4).");
+      return;
+    }
+    if (liste.includes(id)) {
+      setFehler("Dieses Modell steht schon in der Liste.");
+      return;
+    }
+    setFehler(null);
+    setEingabe("");
+    setzeListe([...liste, id]);
+  };
+
+  const entfernen = (id: string) => {
+    if (liste.length <= 1) return;
+    setFehler(null);
+    setzeListe(liste.filter((x) => x !== id));
+  };
+
+  const umschaltenPreset = (id: string) => {
+    if (liste.includes(id)) {
+      entfernen(id);
+    } else {
+      setFehler(null);
+      setzeListe([...liste, id]);
+    }
+  };
+
+  const presetLabel = (id: string) => {
+    const name = art.modelle.find((m) => m.id === id)?.name;
+    return name ? `${name} (${id})` : id;
+  };
+
+  return (
+    <>
+      <label htmlFor={`${idPrefix}-add`} className="or-etikett">Eigene Modelle</label>
+      <div className="or-verwaltung">
+        <div className="or-zeile">
+          <input
+            id={`${idPrefix}-add`}
+            type="text"
+            className="mono"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="z. B. anthropic/claude-sonnet-4"
+            aria-label="OpenRouter-Modell-ID hinzufügen"
+            value={eingabe}
+            onChange={(e) => {
+              setEingabe(e.target.value);
+              if (fehler) setFehler(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                hinzufuegen();
+              }
+            }}
+          />
+          <button type="button" onClick={hinzufuegen}>
+            Hinzufügen
+          </button>
+        </div>
+        {fehler && (
+          <p className="fehler klein" role="alert">
+            {fehler}
+          </p>
+        )}
+        <ul className="or-liste" aria-label="Eingetragene OpenRouter-Modelle">
+          {liste.map((id) => (
+            <li key={id} className="or-chip">
+              <span className="or-chip-id mono">{id}</span>
+              <button
+                type="button"
+                className="or-chip-x"
+                aria-label={`${id} entfernen`}
+                title={`${id} entfernen`}
+                disabled={liste.length <= 1}
+                onClick={() => entfernen(id)}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+        {art.modelle.length > 0 && (
+          <div className="or-empfohlen">
+            <span className="gedaempft klein">Empfohlen</span>
+            <div className="or-presets" role="group" aria-label="Empfohlene OpenRouter-Modelle">
+              {art.modelle.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className="or-preset"
+                  aria-pressed={liste.includes(m.id)}
+                  disabled={liste.includes(m.id) && liste.length <= 1}
+                  onClick={() => umschaltenPreset(m.id)}
+                >
+                  {m.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <p className="gedaempft klein">Nur deine eingetragenen Modelle erscheinen in der Auswahl.</p>
+      </div>
+      <label htmlFor={`${idPrefix}-normal`}>Modell normal</label>
+      <select
+        id={`${idPrefix}-normal`}
+        className="or-modell-select"
+        value={liste.includes(modelle.normal) ? modelle.normal : liste[0]}
+        onChange={(e) => setzeListe(liste, e.target.value, modelle.schnell)}
+      >
+        {liste.map((id) => (
+          <option key={id} value={id}>
+            {presetLabel(id)}
+          </option>
+        ))}
+      </select>
+      <label htmlFor={`${idPrefix}-schnell`}>Modell schnell</label>
+      <select
+        id={`${idPrefix}-schnell`}
+        className="or-modell-select"
+        value={liste.includes(modelle.schnell) ? modelle.schnell : liste[0]}
+        onChange={(e) => setzeListe(liste, modelle.normal, e.target.value)}
+      >
+        {liste.map((id) => (
+          <option key={id} value={id}>
+            {presetLabel(id)}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+}
+
 function ModellWahl({
   id,
   art,
   wert,
   onWahl,
-  sofort = false,
 }: {
   id: string;
   art: ArtWahl;
   wert: string;
   onWahl: (m: string) => void;
-  sofort?: boolean;
 }) {
-  const [eingabe, setEingabe] = useState(wert);
-  useEffect(() => {
-    setEingabe(wert);
-  }, [wert]);
-
-  if (art.art === "openrouter") {
-    const listeId = `${id}-vorschlaege`;
-    const aktuell = (sofort ? wert : eingabe).trim();
-    const uebernehmen = () => {
-      const m = eingabe.trim();
-      if (m && m !== wert) onWahl(m);
-      else setEingabe(wert);
-    };
-    return (
-      <div className="or-modell-feld">
-        <input
-          id={id}
-          type="text"
-          list={listeId}
-          className="mono"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="z. B. anthropic/claude-sonnet-4"
-          value={sofort ? wert : eingabe}
-          onChange={(e) => {
-            if (sofort) onWahl(e.target.value);
-            else setEingabe(e.target.value);
-          }}
-          onBlur={sofort ? undefined : uebernehmen}
-          onKeyDown={sofort ? undefined : (e) => e.key === "Enter" && uebernehmen()}
-        />
-        <datalist id={listeId}>
-          {art.modelle.map((m) => (
-            <option key={m.id} value={m.id} label={`${m.name} (${m.hinweis})`} />
-          ))}
-        </datalist>
-        {art.modelle.length > 0 && (
-          <div className="or-presets" role="group" aria-label="OpenRouter-Vorlagen">
-            {art.modelle.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                className="or-preset"
-                aria-pressed={aktuell === m.id}
-                onClick={() => {
-                  setEingabe(m.id);
-                  onWahl(m.id);
-                }}
-              >
-                {m.name}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  }
-
   return (
     <select id={id} value={wert} onChange={(e) => onWahl(e.target.value)}>
       {!art.modelle.some((m) => m.id === wert) && <option value={wert}>{wert}</option>}
@@ -547,7 +651,14 @@ function VerbindungZeile({
             <GespeichertMarke zeile={p} />
           </span>
           {!art && <p className="voll gedaempft klein">Diese Fassung der App kann diese Art nicht nutzen: nicht eingebaut oder neuer als die App. Die Verbindung bleibt stehen, ist aber nicht wählbar.</p>}
-          {art && art.modelle.length > 0 && (
+          {art && art.art === "openrouter" ? (
+            <OpenRouterModelle
+              idPrefix={p}
+              art={art}
+              modelle={v.modelle}
+              onAendere={(modelle) => onAendere({ ...v, modelle })}
+            />
+          ) : art && art.modelle.length > 0 ? (
             <>
               <label htmlFor={`${p}-normal`}>Modell normal</label>
               <ModellWahl id={`${p}-normal`} art={art} wert={v.modelle.normal} onWahl={(m) => onAendere({ ...v, modelle: { ...v.modelle, normal: m } })} />
@@ -573,7 +684,7 @@ function VerbindungZeile({
                 </>
               )}
             </>
-          )}
+          ) : null}
           {v.schluessel && (
             <>
               <label htmlFor={`${p}-key`}>Schlüssel</label>
@@ -865,14 +976,20 @@ function NeueVerbindung({
       </span>
       <label htmlFor="vneu-name">Name</label>
       <input id="vneu-name" autoFocus value={entwurf.name} onChange={(e) => setEntwurf({ ...entwurf, name: e.target.value })} />
-      {art.modelle.length > 0 && (
+      {istOpenRouter ? (
+        <OpenRouterModelle
+          idPrefix="vneu"
+          art={art}
+          modelle={entwurf.modelle}
+          onAendere={(modelle) => setEntwurf({ ...entwurf, modelle })}
+        />
+      ) : art.modelle.length > 0 ? (
         <>
           <label htmlFor="vneu-normal">Modell normal</label>
           <ModellWahl
             id="vneu-normal"
             art={art}
             wert={entwurf.modelle.normal}
-            sofort
             onWahl={(m) => setEntwurf({ ...entwurf, modelle: { ...entwurf.modelle, normal: m } })}
           />
           <label htmlFor="vneu-schnell">Modell schnell</label>
@@ -880,11 +997,10 @@ function NeueVerbindung({
             id="vneu-schnell"
             art={art}
             wert={entwurf.modelle.schnell}
-            sofort
             onWahl={(m) => setEntwurf({ ...entwurf, modelle: { ...entwurf.modelle, schnell: m } })}
           />
         </>
-      )}
+      ) : null}
       {istOpenRouter && (
         <>
           <label htmlFor="vneu-key">Schlüssel</label>

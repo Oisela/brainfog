@@ -44,6 +44,9 @@ pub const OHNE_VERBINDUNG: &str =
 pub struct Modelle {
     pub normal: String,
     pub schnell: String,
+    /// Optional explicit allow-list of models (OpenRouter: restricts pickers to these IDs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auswahl: Vec<String>,
     /// A purpose of a later version (e.g. `sprache`) survives a write by this one.
     #[serde(flatten)]
     pub rest: BTreeMap<String, Value>,
@@ -54,6 +57,7 @@ impl Default for Modelle {
         Modelle {
             normal: OPUS.into(),
             schnell: SONNET.into(),
+            auswahl: Vec::new(),
             rest: BTreeMap::new(),
         }
     }
@@ -78,6 +82,24 @@ impl Verbindung {
     /// subscriptions (`claude-abo`, `openai-abo`).
     pub fn kostet(&self) -> bool {
         !matches!(self.art.as_str(), ART_ABO | ART_OPENAI_ABO)
+    }
+
+    /// Effective OpenRouter model list: explicit `modelle.auswahl` (when set) plus active
+    /// `normal`/`schnell`, deduplicated in order so unlisted presets stay excluded.
+    pub fn openrouter_modelle(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut push = |id: &str| {
+            let id = id.trim();
+            if openrouter_modell_gueltig(id) && !out.iter().any(|x: &String| x == id) {
+                out.push(id.to_string());
+            }
+        };
+        for id in &self.modelle.auswahl {
+            push(id);
+        }
+        push(&self.modelle.normal);
+        push(&self.modelle.schnell);
+        out
     }
 }
 
@@ -185,6 +207,7 @@ fn verbindung(id: &str, name: &str, art: &str, normal: &str, schnell: &str) -> V
         modelle: Modelle {
             normal: normal.into(),
             schnell: schnell.into(),
+            auswahl: Vec::new(),
             rest: BTreeMap::new(),
         },
         schluessel: (art == ART_API).then(|| STANDARD_KONTO.to_string()),
@@ -292,6 +315,10 @@ impl Verbindungen {
                 if v.art == ART_OPENROUTER {
                     if !openrouter_modell_gueltig(&v.modelle.normal)
                         || !openrouter_modell_gueltig(&v.modelle.schnell)
+                        || v.modelle
+                            .auswahl
+                            .iter()
+                            .any(|m| !openrouter_modell_gueltig(m))
                     {
                         return Err(format!("„{}“: {OPENROUTER_MODELL_FEHLER}", v.name));
                     }
@@ -797,7 +824,7 @@ mod tests {
                 modelle: Modelle {
                     normal: "gpt-6.1-sol".into(),
                     schnell: "gpt-6-luna".into(),
-                    rest: BTreeMap::new(),
+                    ..Modelle::default()
                 },
                 schluessel: Some(openai_konto_fuer("chatgpt")),
                 rest: BTreeMap::new(),
@@ -837,7 +864,7 @@ mod tests {
                 modelle: Modelle {
                     normal: "gpt-6.1-sol".into(),
                     schnell: "gpt-6-luna".into(),
-                    rest: BTreeMap::new(),
+                    ..Modelle::default()
                 },
                 schluessel: None,
                 rest: BTreeMap::new(),
@@ -868,7 +895,7 @@ mod tests {
                 modelle: Modelle {
                     normal: "gemini-4-argon".into(),
                     schnell: "gemini-3.8-flash".into(),
-                    rest: BTreeMap::new(),
+                    ..Modelle::default()
                 },
                 schluessel: Some(google_konto_fuer("gemini")),
                 rest: BTreeMap::new(),
@@ -957,7 +984,7 @@ mod tests {
             modelle: Modelle {
                 normal: "future-1".into(),
                 schnell: "future-mini".into(),
-                rest: BTreeMap::new(),
+                ..Modelle::default()
             },
             schluessel: Some("future-api-key-zukunft".into()),
             rest: BTreeMap::new(),
@@ -1065,7 +1092,7 @@ mod tests {
                 modelle: Modelle {
                     normal: "anthropic/claude-sonnet-4".into(),
                     schnell: "google/gemini-2.5-pro".into(),
-                    rest: BTreeMap::new(),
+                    ..Modelle::default()
                 },
                 schluessel: Some(openrouter_konto_fuer("or1")),
                 rest: BTreeMap::new(),
@@ -1134,6 +1161,74 @@ mod tests {
     }
 
     #[test]
+    fn openrouter_auswahl_is_backwards_compatible_validated_and_excludes_unlisted() {
+        let arten = &[(
+            ART_OPENROUTER,
+            &["anthropic/claude-sonnet-4", "openai/gpt-4o"][..],
+        )];
+        let dir = tempfile::tempdir().unwrap();
+
+        // Legacy OpenRouter JSON without `auswahl` loads cleanly and exposes normal/schnell.
+        let alt_json = serde_json::json!({
+            "schema": SCHEMA,
+            "verbindungen": [{
+                "id": "or1",
+                "name": "OpenRouter",
+                "art": ART_OPENROUTER,
+                "modelle": {
+                    "normal": "anthropic/claude-sonnet-4",
+                    "schnell": "google/gemini-2.5-flash"
+                },
+                "schluessel": openrouter_konto_fuer("or1")
+            }],
+            "tutoren": { "frei": "or1" }
+        });
+        std::fs::write(dir.path().join(DATEI), alt_json.to_string()).unwrap();
+        let geladen = Verbindungen::lade(dir.path()).unwrap().unwrap();
+        geladen.pruefe(arten).unwrap();
+        assert!(geladen.verbindungen[0].modelle.auswahl.is_empty());
+        assert_eq!(
+            geladen.verbindungen[0].openrouter_modelle(),
+            vec!["anthropic/claude-sonnet-4", "google/gemini-2.5-flash"]
+        );
+
+        // Non-OpenRouter connections omit empty `auswahl` when serialized.
+        let standard = Verbindungen::aus_alt(&Alt::default(), false);
+        let raw = serde_json::to_value(&standard).unwrap();
+        assert!(raw["verbindungen"][0]["modelle"].get("auswahl").is_none());
+
+        // Custom `auswahl` round-trips cleanly and preserves exact user order.
+        let mut custom = geladen;
+        custom.verbindungen[0].modelle.auswahl = vec![
+            "deepseek/deepseek-r1:free".into(),
+            "anthropic/claude-sonnet-4".into(),
+            "meta-llama/llama-3.3-70b-instruct".into(),
+        ];
+        custom.verbindungen[0].modelle.normal = "deepseek/deepseek-r1:free".into();
+        custom.verbindungen[0].modelle.schnell = "anthropic/claude-sonnet-4".into();
+        custom.pruefe(arten).unwrap();
+        custom.speichere(dir.path()).unwrap();
+        let wieder = Verbindungen::lade(dir.path()).unwrap().unwrap();
+        assert_eq!(
+            wieder.verbindungen[0].openrouter_modelle(),
+            vec![
+                "deepseek/deepseek-r1:free",
+                "anthropic/claude-sonnet-4",
+                "meta-llama/llama-3.3-70b-instruct",
+            ]
+        );
+
+        // Invalid model IDs inside `auswahl` are rejected with a provider/model hint.
+        let mut kaputt = wieder;
+        kaputt.verbindungen[0]
+            .modelle
+            .auswahl
+            .push("ohne-slash".into());
+        let err = kaputt.pruefe(arten).expect_err("invalid auswahl must fail");
+        assert!(err.contains("provider/model"), "unexpected error: {err}");
+    }
+
+    #[test]
     fn sole_openrouter_covers_all_roles_without_second_provider_key() {
         let arten = &[(
             ART_OPENROUTER,
@@ -1148,7 +1243,7 @@ mod tests {
                 modelle: Modelle {
                     normal: "anthropic/claude-sonnet-4".into(),
                     schnell: "google/gemini-2.5-flash".into(),
-                    rest: BTreeMap::new(),
+                    ..Modelle::default()
                 },
                 schluessel: Some(openrouter_konto_fuer("or1")),
                 rest: BTreeMap::new(),
@@ -1202,7 +1297,7 @@ mod tests {
             modelle: Modelle {
                 normal: "gemini-4-argon".into(),
                 schnell: "gemini-3.5-flash-lite".into(),
-                rest: BTreeMap::new(),
+                ..Modelle::default()
             },
             schluessel: Some(google_konto_fuer("g1")),
             rest: BTreeMap::new(),
@@ -1214,7 +1309,7 @@ mod tests {
             modelle: Modelle {
                 normal: "gemini-4-argon".into(),
                 schnell: "gemini-3.5-flash-lite".into(),
-                rest: BTreeMap::new(),
+                ..Modelle::default()
             },
             schluessel: Some(google_konto_fuer("g2")),
             rest: BTreeMap::new(),
