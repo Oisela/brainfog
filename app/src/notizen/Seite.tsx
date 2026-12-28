@@ -40,6 +40,9 @@ import { Zuordnung, type Bezuege } from "./Zuordnung";
 import { vorschlagSteuerung } from "./editor/vorschlaege";
 import { useRandkommentare } from "./Randkommentare";
 import { Vorschlaege } from "./Vorschlaege";
+import { CoachZeile } from "../schreiben/CoachZeile";
+import { useSchreibRand } from "../schreiben/useSchreibRand";
+import "../schreiben/schreiben.css";
 
 // CodeMirror is large and only needed once a page opens: it must not slow the start of the app.
 const SeitenEditor = lazy(() => import("./SeitenEditor"));
@@ -152,9 +155,10 @@ export function Seite({
   // Suggestions: one link between editor and list per note, its extension before the given ones.
   const vorschlaege = useMemo(() => vorschlagSteuerung(), [id]);
   const kommentare = useRandkommentare({ notiz: id, steuerung: vorschlaege, steuertMarken: false });
+  const { coach, randTeil, zeile: randZeile } = useSchreibRand({ id, titel: seite?.titel ?? "" });
   const alleErweiterungen = useMemo(
-    () => [vorschlaege.erweiterung, ...(erweiterungen ?? [])],
-    [vorschlaege, erweiterungen],
+    () => [vorschlaege.erweiterung, ...coach.erweiterungen, ...(erweiterungen ?? [])],
+    [vorschlaege, coach.erweiterungen, erweiterungen],
   );
 
   const stand = useRef("");
@@ -711,6 +715,18 @@ export function Seite({
             {kommentare.spalte}
           </div>
         </article>
+        {seite && (
+          <div className="explorer-md-coach">
+            {randTeil}
+            <CoachZeile
+              {...coach.zeile}
+              {...randZeile}
+              onUeberdenken={() =>
+                void (textSpeicher.current?.sofort() ?? Promise.resolve()).then(() => coach.steuerung.ueberdenke(id))
+              }
+            />
+          </div>
+        )}
       </div>
       {gliederung && (
         <NotizInfo text={verzText} notizId={id} onOeffne={onOeffne} onSpringeZu={springeZu} onSchliessen={onGliederung}>

@@ -7,6 +7,7 @@ import type { SchreibAuftrag } from "../../../typen/SchreibAuftrag";
 import type { SchreibAuftragInhalt } from "../../../typen/SchreibAuftragInhalt";
 import type { SchreibAuftragStand } from "../../../typen/SchreibAuftragStand";
 import type { SchreibUebWort } from "../../../typen/SchreibUebWort";
+import type { CoachQualitaet } from "./stufe";
 
 export type { SchreibZaehlung };
 
@@ -56,8 +57,18 @@ export function schreibenKi(
   woerter: boolean,
   schnell = false,
   latex = false,
+  qualitaet?: CoachQualitaet,
 ): Promise<KiStand> {
-  return invoke<KiStand>("schreiben_ki", { text, cursor, idle, saetze, woerter, schnell, ...(latex && { latex }) });
+  return invoke<KiStand>("schreiben_ki", {
+    text,
+    cursor,
+    idle,
+    saetze,
+    woerter,
+    schnell,
+    ...(latex && { latex }),
+    ...(qualitaet && qualitaet !== "sanft" && { qualitaet }),
+  });
 }
 
 /** The own words of this vault, sorted. */
@@ -85,8 +96,12 @@ export interface UeberdenkenStand {
 }
 
 /** „Überdenken“: the whole text goes to the AI, only on his click. `id` is the text. */
-export function schreibenUeberdenken(id: string, text: string): Promise<UeberdenkenStand> {
-  return invoke<UeberdenkenStand>("schreiben_ueberdenken", { id, text });
+export function schreibenUeberdenken(id: string, text: string, qualitaet?: CoachQualitaet): Promise<UeberdenkenStand> {
+  return invoke<UeberdenkenStand>("schreiben_ueberdenken", {
+    id,
+    text,
+    ...(qualitaet && qualitaet !== "ausgewogen" && { qualitaet }),
+  });
 }
 
 /** The end of a round of „Überdenken“ for the log: what he did with the remarks and moves. */

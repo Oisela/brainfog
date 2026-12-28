@@ -184,10 +184,10 @@ describe("Seite", () => {
     const eigene = { extension: [] };
     const erweiterungen = [eigene] as const;
     await zeige({ erweiterungen });
-    // After the one of the suggestions (Vorschlaege), which the page adds itself.
+    // After suggestions (Vorschlaege) and writing coach extensions, which the page adds itself.
     const bekommen = editor.props.erweiterungen as readonly unknown[];
-    expect(bekommen).toHaveLength(2);
-    expect(bekommen[1]).toBe(eigene);
+    expect(bekommen.length).toBeGreaterThanOrEqual(2);
+    expect(bekommen.at(-1)).toBe(eigene);
   });
 
   it("reloads by itself when the file changed outside and nothing is unsaved", async () => {
@@ -752,5 +752,13 @@ describe("Seite", () => {
 
     // Flush must use the updated post-rename stand "s-titel", not the initial "s1"
     expect(api.notizSeiteSpeichern).toHaveBeenCalledWith("N1", "Nach Umbenennen getippt", "s-titel");
+  });
+
+  it("shows the writing coach bar and settings button in Notizen (#3020)", async () => {
+    api.notizSeiteLesen.mockResolvedValue(SEITE);
+    await zeige({ id: "N1" });
+    expect(per("coach-zeile")).not.toBeNull();
+    expect(per("coach-einstellungen-knopf")).not.toBeNull();
+    expect(per("coach-stufe-woerter")?.getAttribute("aria-pressed")).toBe("true");
   });
 });

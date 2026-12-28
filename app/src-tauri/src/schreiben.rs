@@ -59,6 +59,8 @@ pub struct SchreibState {
     /// The findings of the sentence check by sentence text; an entry, also an empty one, means
     /// the sentence was asked, so an unchanged sentence is never asked twice.
     saetze: Mutex<Findings>,
+    /// The thoroughness used for the cached live AI results; changing it clears them (#3020).
+    ki_qualitaet: Mutex<Option<CoachQualitaet>>,
 }
 
 impl SchreibState {
@@ -77,6 +79,41 @@ impl SchreibState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        *self.ki_qualitaet.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// Switches the cached live AI quality. If it changed, clears sentence and word AI caches
+    /// and removes AI-overridden word verdicts so they are judged and asked anew (#3020).
+    fn waehle_qualitaet(&self, q: CoachQualitaet) -> bool {
+        let wechsel = {
+            let mut alt = self.ki_qualitaet.lock().unwrap_or_else(|e| e.into_inner());
+            let wechsel = alt.is_some_and(|a| a != q);
+            *alt = Some(q);
+            wechsel
+        };
+        if wechsel {
+            let alte_ki: Vec<String> = {
+                let mut k = self.ki_urteile.lock().unwrap_or_else(|e| e.into_inner());
+                let keys = k.keys().cloned().collect();
+                k.clear();
+                keys
+            };
+            if !alte_ki.is_empty() {
+                let mut u = self.urteile.lock().unwrap_or_else(|e| e.into_inner());
+                for w in alte_ki {
+                    u.1.remove(&w);
+                }
+            }
+            self.ki_gefragt
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            self.saetze
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
+        wechsel
     }
 }
 
@@ -321,7 +358,9 @@ async fn arbeit<A: Anbieter>(
     woerter: bool,
     liste: bool,
     schnell: bool,
+    qualitaet: CoachQualitaet,
 ) -> KiStand {
+    st.waehle_qualitaet(qualitaet);
     let mut stand = KiStand::default();
     if woerter {
         let fragen: Vec<String> = {
@@ -419,28 +458,64 @@ async fn arbeit<A: Anbieter>(
     stand
 }
 
-/// Takes the tutor's slot and picks the connection of the guided tutor. `gruendlich`: the normal
-/// model instead of the fast one (the one call over the whole text may be slower and better).
+/// How thoroughly the writing coach checks text: model choice and reasoning effort.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoachQualitaet {
+    /// Fast model, low effort (backward-compatible default for live checks).
+    #[default]
+    Sanft,
+    /// Normal model, medium effort (backward-compatible default for „Überdenken“).
+    Ausgewogen,
+    /// Normal model, high effort.
+    Gruendlich,
+}
+
+fn qualitaet_aus(raw: Option<&str>, standard: CoachQualitaet) -> CoachQualitaet {
+    match raw.map(str::trim).unwrap_or("") {
+        "sanft" => CoachQualitaet::Sanft,
+        "ausgewogen" => CoachQualitaet::Ausgewogen,
+        "gruendlich" => CoachQualitaet::Gruendlich,
+        _ => standard,
+    }
+}
+
+fn modell_und_aufwand(
+    qualitaet: CoachQualitaet,
+    normal: &str,
+    schnell: &str,
+) -> (String, &'static str) {
+    match qualitaet {
+        CoachQualitaet::Sanft => {
+            let modell = if schnell.trim().is_empty() {
+                normal
+            } else {
+                schnell
+            };
+            (modell.to_string(), "low")
+        }
+        CoachQualitaet::Ausgewogen => (normal.to_string(), "medium"),
+        CoachQualitaet::Gruendlich => (normal.to_string(), "high"),
+    }
+}
+
+/// Takes the tutor's slot and picks the connection of the guided tutor according to `qualitaet`.
 /// The text of an `Err` is for the coach line.
 async fn weg_waehlen(
     app: &AppHandle,
     tutor: &TutorState,
-    gruendlich: bool,
+    qualitaet: CoachQualitaet,
     max_tokens: u32,
 ) -> Result<verbindungen::Motor, String> {
     let v = verbindungen::fuer(app, Tutor::Gefuehrt)?;
-    let modell = if gruendlich || v.modelle.schnell.trim().is_empty() {
-        v.modelle.normal.clone()
-    } else {
-        v.modelle.schnell.clone()
-    };
-    let aufwand = if gruendlich { "medium" } else { "low" };
+    let (modell, aufwand) = modell_und_aufwand(qualitaet, &v.modelle.normal, &v.modelle.schnell);
     verbindungen::motor_fuer(app, tutor, &v, modell, aufwand, max_tokens, false).await
 }
 
-/// The AI work of the coach, one round, on the connection of the guided tutor with its fast
-/// model (subscription or API). It shares the tutor's slot: while the tutor talks, this waits and
-/// says so. Never an `Err`: a missing connection or budget is a line in the coach, not a failure.
+/// The AI work of the coach, one round, on the connection of the guided tutor. Defaults to
+/// `sanft` (fast model, low effort) when `qualitaet` is absent or unknown. It shares the tutor's
+/// slot: while the tutor talks, this waits and says so. Never an `Err`: a missing connection or
+/// budget is a line in the coach, not a failure.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn schreiben_ki(
@@ -455,8 +530,10 @@ pub async fn schreiben_ki(
     woerter: bool,
     schnell: Option<bool>,
     latex: Option<bool>,
+    qualitaet: Option<String>,
 ) -> Result<KiStand, String> {
     let schnell = schnell.unwrap_or(false);
+    let qualitaet = qualitaet_aus(qualitaet.as_deref(), CoachQualitaet::Sanft);
     let (text, cursor, _) = fliesstext(text, cursor, latex);
     let fehler = |m: String| KiStand {
         fehler: Some(m),
@@ -468,13 +545,24 @@ pub async fn schreiben_ki(
     let Ok(_belegt) = tutor.panel.belege() else {
         return Ok(fehler("Der Tutor ist gerade beschäftigt.".into()));
     };
-    let liste = liste_von(&app, &state).0.is_some();
-    let weg = match weg_waehlen(&app, &tutor, false, SCHREIBEN_SATZ_MAX_TOKENS).await {
+    let liste_arc = liste_von(&app, &state).0;
+    let liste = liste_arc.is_some();
+    let weg = match weg_waehlen(&app, &tutor, qualitaet, SCHREIBEN_SATZ_MAX_TOKENS).await {
         Ok(w) => w,
         Err(e) => return Ok(fehler(e)),
     };
+    if state.waehle_qualitaet(qualitaet) && woerter {
+        if let Some(l) = liste_arc.as_deref() {
+            let eigene = eigene_von(&app_state);
+            let mut u = state.urteile.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(s) = u.0 {
+                let offen = schreiben::pending_words(&text, &u.1, cursor);
+                u.1.extend(l.urteile(&offen, &eigene, s));
+            }
+        }
+    }
     Ok(arbeit(
-        &weg, &vault, &state, &text, cursor, idle, saetze, woerter, liste, schnell,
+        &weg, &vault, &state, &text, cursor, idle, saetze, woerter, liste, schnell, qualitaet,
     )
     .await)
 }
@@ -498,7 +586,9 @@ pub async fn schreiben_ueberdenken(
     tutor: State<'_, TutorState>,
     id: String,
     text: String,
+    qualitaet: Option<String>,
 ) -> Result<UeberdenkenStand, String> {
+    let qualitaet = qualitaet_aus(qualitaet.as_deref(), CoachQualitaet::Ausgewogen);
     let fehler = |m: String| UeberdenkenStand {
         fehler: Some(m),
         ..UeberdenkenStand::default()
@@ -512,7 +602,7 @@ pub async fn schreiben_ueberdenken(
     let Ok(_belegt) = tutor.panel.belege() else {
         return Ok(fehler("Der Tutor ist gerade beschäftigt.".into()));
     };
-    let weg = match weg_waehlen(&app, &tutor, true, SCHREIBEN_UEBERDENKEN_MAX_TOKENS).await {
+    let weg = match weg_waehlen(&app, &tutor, qualitaet, SCHREIBEN_UEBERDENKEN_MAX_TOKENS).await {
         Ok(w) => w,
         Err(e) => return Ok(fehler(e)),
     };
@@ -915,7 +1005,17 @@ mod tests {
             ),
         ]));
         let stand = tauri::async_runtime::block_on(arbeit(
-            &f, &v, &st, t, None, true, true, true, true, false,
+            &f,
+            &v,
+            &st,
+            t,
+            None,
+            true,
+            true,
+            true,
+            true,
+            false,
+            CoachQualitaet::Sanft,
         ));
         assert_eq!(stand.fehler, None);
         // One word and both sentences: the first only after the AI freed its word.
@@ -931,7 +1031,17 @@ mod tests {
         drop(f2);
         // Nothing is left to ask; the scripted model has no answer for another call.
         let nochmal = tauri::async_runtime::block_on(arbeit(
-            &f, &v, &st, t, None, true, true, true, true, false,
+            &f,
+            &v,
+            &st,
+            t,
+            None,
+            true,
+            true,
+            true,
+            true,
+            false,
+            CoachQualitaet::Sanft,
         ));
         assert_eq!(nochmal.gefragt, 0);
         // The coach's words are in `ausgaben/` under their own purposes.
@@ -1120,6 +1230,7 @@ mod tests {
             .insert("Foo".into(), "Foo".into());
         st.ki_gefragt.lock().unwrap().insert("Foo".into());
         st.saetze.lock().unwrap().insert("Satz.".into(), Vec::new());
+        *st.ki_qualitaet.lock().unwrap() = Some(CoachQualitaet::Gruendlich);
 
         st.leeren();
 
@@ -1127,5 +1238,151 @@ mod tests {
         assert!(st.ki_urteile.lock().unwrap().is_empty());
         assert!(st.ki_gefragt.lock().unwrap().is_empty());
         assert!(st.saetze.lock().unwrap().is_empty());
+        assert_eq!(*st.ki_qualitaet.lock().unwrap(), None);
+    }
+
+    #[test]
+    fn wechsel_der_gruendlichkeit_fragt_denselben_satz_und_ki_woerter_erneut() {
+        let d = tempfile::tempdir().unwrap();
+        let v = lern_core::Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let st = SchreibState::default();
+        let t = "Ich glaube das ist gut.";
+        {
+            let mut u = st.urteile.lock().unwrap();
+            u.0 = Some(Schreibung::Eszett);
+            for w in schreiben::words(t) {
+                u.1.insert(w.word.clone(), w.word.clone());
+            }
+        }
+        let f = Fake(Mutex::new(vec![
+            ("satz", serde_json::json!({"befunde": []})),
+            (
+                "satz",
+                serde_json::json!({"befunde": [{"stelle": "glaube das", "art": "komma", "frage": "Fehlt etwas?", "richtig": "glaube, das"}]}),
+            ),
+        ]));
+        let erst = tauri::async_runtime::block_on(arbeit(
+            &f,
+            &v,
+            &st,
+            t,
+            None,
+            true,
+            true,
+            false,
+            true,
+            false,
+            CoachQualitaet::Sanft,
+        ));
+        assert_eq!(erst.gefragt, 1);
+        assert!(st.saetze.lock().unwrap()[t].is_empty());
+
+        // Same quality reuses the cache.
+        let gleich = tauri::async_runtime::block_on(arbeit(
+            &f,
+            &v,
+            &st,
+            t,
+            None,
+            true,
+            true,
+            false,
+            true,
+            false,
+            CoachQualitaet::Sanft,
+        ));
+        assert_eq!(gleich.gefragt, 0);
+
+        // Switching to Gruendlich clears the cache (including word AI verdicts) and re-asks.
+        st.ki_urteile
+            .lock()
+            .unwrap()
+            .insert("Schrödingergleichung".into(), "Schrödingergleichung".into());
+        st.ki_gefragt
+            .lock()
+            .unwrap()
+            .insert("Schrödingergleichung".into());
+        st.urteile
+            .lock()
+            .unwrap()
+            .1
+            .insert("Schrödingergleichung".into(), "Schrödingergleichung".into());
+
+        let neu = tauri::async_runtime::block_on(arbeit(
+            &f,
+            &v,
+            &st,
+            t,
+            None,
+            true,
+            true,
+            false,
+            true,
+            false,
+            CoachQualitaet::Gruendlich,
+        ));
+        assert_eq!(neu.gefragt, 1);
+        assert_eq!(st.saetze.lock().unwrap()[t][0].right, "glaube, das");
+        assert!(st.ki_gefragt.lock().unwrap().is_empty());
+        assert!(st.ki_urteile.lock().unwrap().is_empty());
+        assert!(!st
+            .urteile
+            .lock()
+            .unwrap()
+            .1
+            .contains_key("Schrödingergleichung"));
+    }
+
+    #[test]
+    fn coach_qualitaet_faellt_bei_fehlendem_oder_unbekanntem_wert_auf_standard_zurueck() {
+        assert_eq!(
+            qualitaet_aus(None, CoachQualitaet::Sanft),
+            CoachQualitaet::Sanft
+        );
+        assert_eq!(
+            qualitaet_aus(None, CoachQualitaet::Ausgewogen),
+            CoachQualitaet::Ausgewogen
+        );
+        assert_eq!(
+            qualitaet_aus(Some(""), CoachQualitaet::Ausgewogen),
+            CoachQualitaet::Ausgewogen
+        );
+        assert_eq!(
+            qualitaet_aus(Some("unbekannt"), CoachQualitaet::Sanft),
+            CoachQualitaet::Sanft
+        );
+        assert_eq!(
+            qualitaet_aus(Some(" sanft "), CoachQualitaet::Ausgewogen),
+            CoachQualitaet::Sanft
+        );
+        assert_eq!(
+            qualitaet_aus(Some("ausgewogen"), CoachQualitaet::Sanft),
+            CoachQualitaet::Ausgewogen
+        );
+        assert_eq!(
+            qualitaet_aus(Some("gruendlich"), CoachQualitaet::Sanft),
+            CoachQualitaet::Gruendlich
+        );
+    }
+
+    #[test]
+    fn coach_qualitaet_waehlt_passendes_modell_und_aufwand() {
+        assert_eq!(
+            modell_und_aufwand(CoachQualitaet::Sanft, "normal-m", "fast-m"),
+            ("fast-m".into(), "low")
+        );
+        assert_eq!(
+            modell_und_aufwand(CoachQualitaet::Sanft, "normal-m", "   "),
+            ("normal-m".into(), "low")
+        );
+        assert_eq!(
+            modell_und_aufwand(CoachQualitaet::Ausgewogen, "normal-m", "fast-m"),
+            ("normal-m".into(), "medium")
+        );
+        assert_eq!(
+            modell_und_aufwand(CoachQualitaet::Gruendlich, "normal-m", "fast-m"),
+            ("normal-m".into(), "high")
+        );
     }
 }

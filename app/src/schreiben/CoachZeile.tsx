@@ -1,8 +1,25 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { SymbolBild } from "../design/SymbolBild";
 import type { KiStand, SchreibMarken, SchreibZaehlung } from "./api";
 import { KLASSE, sprungTaste } from "./reparatur";
 import type { UeberStand } from "./coach";
-import { COACH_STUFEN, STUFEN, markenText, mitSaetzen, woerterText, type Stufe } from "./stufe";
+import {
+  abonniereCoachEinstellung,
+  COACH_QUALITAETEN,
+  COACH_STUFEN,
+  coachQualitaet,
+  gesetzteCoachQualitaet,
+  markenText,
+  merkeCoachQualitaet,
+  merkeStartStufe,
+  mitSaetzen,
+  startStufe,
+  STUFEN,
+  woerterText,
+  type CoachQualitaet,
+  type Stufe,
+} from "./stufe";
 
 interface Props {
   stufe: Stufe;
@@ -36,6 +53,246 @@ interface Props {
 /** What stands at the margin of the page: the assignment (list or form) or the words to practise. */
 export type Rand = "auftrag" | "anlegen" | "ueben" | null;
 
+const MENUE_RAND = 8;
+const MENUE_LUECKE = 4;
+
+/** Viewport-clamped fixed position for the portaled coach settings popover (#3020). */
+export function berechneMenuePosition(
+  anker: Pick<DOMRect, "top" | "bottom" | "left" | "right">,
+  menue: { width: number; height: number },
+  viewport: { width: number; height: number },
+  lage: "oben" | "unten" | "auto",
+  ausrichtung: "links" | "rechts",
+): { left: number; top: number; maxHeight: number; seite: "oben" | "unten" } {
+  const maxHeight = Math.max(120, viewport.height - 2 * MENUE_RAND);
+  const breite = Math.min(menue.width, Math.max(0, viewport.width - 2 * MENUE_RAND));
+  const hoehe = Math.min(menue.height, maxHeight);
+  const rawLeft = ausrichtung === "rechts" ? anker.right - breite : anker.left;
+  const left = Math.min(Math.max(MENUE_RAND, rawLeft), Math.max(MENUE_RAND, viewport.width - breite - MENUE_RAND));
+
+  const platzOben = anker.top - MENUE_RAND - MENUE_LUECKE;
+  const platzUnten = viewport.height - anker.bottom - MENUE_RAND - MENUE_LUECKE;
+  let seite: "oben" | "unten";
+  if (lage === "oben") {
+    seite = platzOben >= hoehe || platzOben >= platzUnten ? "oben" : "unten";
+  } else if (lage === "unten") {
+    seite = platzUnten >= hoehe || platzUnten >= platzOben ? "unten" : "oben";
+  } else {
+    const bevorzugtOben = anker.bottom > viewport.height * 0.55;
+    if (bevorzugtOben) {
+      seite = platzOben >= hoehe || platzOben >= platzUnten ? "oben" : "unten";
+    } else {
+      seite = platzUnten >= hoehe || platzUnten >= platzOben ? "unten" : "oben";
+    }
+  }
+  const rawTop = seite === "oben" ? anker.top - MENUE_LUECKE - hoehe : anker.bottom + MENUE_LUECKE;
+  const top = Math.min(Math.max(MENUE_RAND, rawTop), Math.max(MENUE_RAND, viewport.height - hoehe - MENUE_RAND));
+  return { left, top, maxHeight, seite };
+}
+
+/**
+ * Reusable coach settings popover (#3020): rendered via portal outside clipping containers
+ * (board tiles, tutor header) and positioned relative to its trigger button.
+ */
+export function CoachEinstellungsMenue({
+  ankerRef,
+  lage = "auto",
+  ausrichtung = "links",
+  onSchliessen,
+  brettCoach,
+  stufe,
+  onStufe,
+  nurLesen = false,
+}: {
+  ankerRef?: RefObject<HTMLElement | null>;
+  lage?: "oben" | "unten" | "auto";
+  ausrichtung?: "links" | "rechts";
+  onSchliessen: () => void;
+  brettCoach?: { an: boolean; onWechsel: (an: boolean) => void };
+  stufe?: Stufe;
+  onStufe?: (s: Stufe) => void;
+  nurLesen?: boolean;
+}) {
+  const [qualitaet, setQualitaet] = useState<CoachQualitaet>(coachQualitaet);
+  const [gesetzt, setGesetzt] = useState<CoachQualitaet | undefined>(gesetzteCoachQualitaet);
+  const [standard, setStandard] = useState<Stufe>(startStufe);
+  const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number; seite: "oben" | "unten" }>({
+    left: MENUE_RAND,
+    top: MENUE_RAND,
+    maxHeight: 480,
+    seite: lage === "unten" ? "unten" : "oben",
+  });
+  const menueRef = useRef<HTMLDivElement>(null);
+
+  const aktualisierePosition = useCallback(() => {
+    const anker = ankerRef?.current;
+    const menue = menueRef.current;
+    if (!anker || !menue || typeof window === "undefined") return;
+    const ar = anker.getBoundingClientRect();
+    const mr = menue.getBoundingClientRect();
+    setPos(
+      berechneMenuePosition(
+        ar,
+        { width: mr.width || 300, height: mr.height || 260 },
+        { width: window.innerWidth, height: window.innerHeight },
+        lage,
+        ausrichtung,
+      ),
+    );
+  }, [ankerRef, lage, ausrichtung]);
+
+  useLayoutEffect(() => {
+    aktualisierePosition();
+  }, [aktualisierePosition, qualitaet, standard, brettCoach?.an, stufe, gesetzt]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const beiScroll = (e: Event) => {
+      if (menueRef.current?.contains(e.target as Node)) return;
+      aktualisierePosition();
+    };
+    window.addEventListener("resize", aktualisierePosition);
+    window.addEventListener("scroll", beiScroll, true);
+    return () => {
+      window.removeEventListener("resize", aktualisierePosition);
+      window.removeEventListener("scroll", beiScroll, true);
+    };
+  }, [aktualisierePosition]);
+
+  useEffect(() => {
+    const sync = () => {
+      setQualitaet(coachQualitaet());
+      setGesetzt(gesetzteCoachQualitaet());
+      setStandard(startStufe());
+    };
+    return abonniereCoachEinstellung(sync);
+  }, []);
+
+  useEffect(() => {
+    menueRef.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    const daneben = (e: PointerEvent) => {
+      const ziel = e.target as Element | null;
+      if (menueRef.current?.contains(ziel) || ziel?.closest("[data-coach-menue-ausloeser]")) return;
+      onSchliessen();
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      onSchliessen();
+      ankerRef?.current?.focus();
+    };
+    document.addEventListener("pointerdown", daneben, true);
+    document.addEventListener("keydown", esc, true);
+    return () => {
+      document.removeEventListener("pointerdown", daneben, true);
+      document.removeEventListener("keydown", esc, true);
+    };
+  }, [onSchliessen, ankerRef]);
+
+  const basisHilfe = COACH_QUALITAETEN.find((q) => q.id === qualitaet)?.hilfe ?? "";
+  const aktiveHilfe =
+    qualitaet === "sanft" && !gesetzt
+      ? `${basisHilfe} Ohne eigene Wahl nutzt „Überdenken“ „Ausgewogen“.`
+      : basisHilfe;
+  const stufen = nurLesen ? STUFEN : COACH_STUFEN;
+
+  const inhalt = (
+    <div
+      ref={menueRef}
+      className={`menue coach-einstellungen-menue coach-menue-${pos.seite}`}
+      style={{ left: `${pos.left}px`, top: `${pos.top}px`, maxHeight: `${pos.maxHeight}px` }}
+      role="dialog"
+      aria-label="Schreib-Coach-Einstellungen"
+      data-testid="coach-einstellungen-menue"
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {brettCoach && (
+        <div className="coach-menue-gruppe">
+          <span className="coach-menue-label">Auf diesem Brett</span>
+          <span className="auswahl" role="group" aria-label="Schreib-Coach auf diesem Brett">
+            <button
+              type="button"
+              aria-pressed={!brettCoach.an}
+              data-testid="coach-menue-brett-aus"
+              onClick={() => brettCoach.onWechsel(false)}
+            >
+              Aus
+            </button>
+            <button
+              type="button"
+              aria-pressed={brettCoach.an}
+              data-testid="coach-menue-brett-an"
+              onClick={() => brettCoach.onWechsel(true)}
+            >
+              An
+            </button>
+          </span>
+        </div>
+      )}
+      {stufe && onStufe && (
+        <div className="coach-menue-gruppe">
+          <span className="coach-menue-label">Stufe</span>
+          <span className="auswahl" role="group" aria-label="Coach-Stufe im Menü">
+            {stufen.map((s) => (
+              <button key={s.id} type="button" aria-pressed={stufe === s.id} onClick={() => onStufe(s.id)}>
+                {s.titel}
+              </button>
+            ))}
+          </span>
+        </div>
+      )}
+      <div className="coach-menue-gruppe">
+        <span className="coach-menue-label">Gründlichkeit</span>
+        <span className="auswahl" role="group" aria-label="Gründlichkeit">
+          {COACH_QUALITAETEN.map((q) => (
+            <button
+              key={q.id}
+              type="button"
+              aria-pressed={qualitaet === q.id}
+              data-testid={`coach-qualitaet-${q.id}`}
+              onClick={() => {
+                merkeCoachQualitaet(q.id);
+                setQualitaet(q.id);
+                setGesetzt(q.id);
+              }}
+            >
+              {q.titel}
+            </button>
+          ))}
+        </span>
+        <span className="coach-menue-hilfe klein gedaempft" data-testid="coach-qualitaet-hilfe">
+          {aktiveHilfe}
+        </span>
+      </div>
+      <div className="coach-menue-gruppe">
+        <span className="coach-menue-label">Standard beim Öffnen</span>
+        <span className="auswahl" role="group" aria-label="Standard beim Öffnen">
+          {STUFEN.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              aria-pressed={standard === s.id}
+              data-testid={`coach-standard-${s.id}`}
+              onClick={() => {
+                merkeStartStufe(s.id);
+                setStandard(s.id);
+              }}
+            >
+              {s.titel}
+            </button>
+          ))}
+        </span>
+      </div>
+    </div>
+  );
+  return typeof document !== "undefined" ? createPortal(inhalt, document.body) : inhalt;
+}
+
 /**
  * Everything of the coach in one line below the page, which stays while the page scrolls
  * (feature 1). "Auftrag" and "Üben" open the margin (A5). Nothing stands in the line before it works.
@@ -60,6 +317,8 @@ export function CoachZeile({
   nurLesen = false,
 }: Props) {
   const [infoOffen, setInfoOffen] = useState(false);
+  const [menueOffen, setMenueOffen] = useState(false);
+  const menueKnopfRef = useRef<HTMLButtonElement>(null);
   const an = stufe !== "aus";
   const stufen = nurLesen ? STUFEN : COACH_STUFEN;
   const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
@@ -113,6 +372,31 @@ export function CoachZeile({
       >
         ?
       </button>
+      <span className="coach-menue-anker">
+        <button
+          ref={menueKnopfRef}
+          type="button"
+          className="coach-einstellungen-knopf"
+          aria-label="Schreib-Coach-Einstellungen"
+          aria-expanded={menueOffen}
+          title="Schreib-Coach-Einstellungen: Gründlichkeit und Standard-Stufe"
+          data-coach-menue-ausloeser=""
+          data-testid="coach-einstellungen-knopf"
+          onClick={() => setMenueOffen((o) => !o)}
+        >
+          <SymbolBild name="einstellungen" groesse={15} />
+        </button>
+        {menueOffen && (
+          <CoachEinstellungsMenue
+            ankerRef={menueKnopfRef}
+            lage="oben"
+            stufe={stufe}
+            onStufe={onStufe}
+            nurLesen={nurLesen}
+            onSchliessen={() => setMenueOffen(false)}
+          />
+        )}
+      </span>
       {stufe === "schnell" && (
         <span className="klein" role="status" data-testid="coach-schnell">
           Schnell: Der Coach verbessert selbst. <kbd>Strg</kbd>+<kbd>Z</kbd> nimmt jede Änderung zurück.

@@ -66,11 +66,19 @@ describe("Einstellungen › Schreiben", () => {
     expect(localStorage.getItem("lern.latex.auto")).toBe("aus");
   });
 
-  it("shows the defaults: §, grob, Wörter, ß", () => {
+  it("shows the defaults: §, grob, Wörter, Sanft, ß", () => {
     expect(per("sprungtaste")!.textContent).toBe("§");
     expect(knopf("grob", "Hinweis beim Sprung").getAttribute("aria-pressed")).toBe("true");
     expect(knopf("Wörter", "Coach beim Öffnen").getAttribute("aria-pressed")).toBe("true");
+    expect(knopf("Sanft", "Gründlichkeit").getAttribute("aria-pressed")).toBe("true");
     expect(knopf("ß", "ß oder ss").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("stores coach thoroughness (Gründlichkeit) and syncs with open coach menus (#3020)", async () => {
+    await act(async () => knopf("Gründlich", "Gründlichkeit").click());
+    expect(localStorage.getItem("lern.schreiben.qualitaet")).toBe("gruendlich");
+    expect(knopf("Gründlich", "Gründlichkeit").getAttribute("aria-pressed")).toBe("true");
+    expect(wurzel.textContent).toContain("Gespeichert");
   });
 
   it("stores each choice at once, for the coach to read", async () => {

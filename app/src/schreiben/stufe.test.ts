@@ -1,8 +1,22 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
-import { markenText, merkeStartStufe, mitSaetzen, startStufe, STUFEN, woerterText, type Stufe } from "./stufe";
+import {
+  abonniereCoachEinstellung,
+  COACH_QUALITAETEN,
+  coachQualitaet,
+  markenText,
+  merkeCoachQualitaet,
+  merkeStartStufe,
+  mitSaetzen,
+  startStufe,
+  STUFEN,
+  woerterText,
+  type CoachQualitaet,
+  type Stufe,
+} from "./stufe";
 
 const STUFE_KEY = "lern.schreiben.stufe";
+const QUALITAET_KEY = "lern.schreiben.qualitaet";
 
 beforeEach(() => localStorage.clear());
 
@@ -75,5 +89,34 @@ describe("markenText", () => {
     [3, "3 Marken"],
   ])("%i: %j", (n, erwartet) => {
     expect(markenText(n)).toBe(erwartet);
+  });
+});
+
+describe("coachQualitaet (#3020)", () => {
+  it("falls back to sanft when unset or unknown", () => {
+    expect(coachQualitaet()).toBe("sanft");
+    localStorage.setItem(QUALITAET_KEY, "quatsch");
+    expect(coachQualitaet()).toBe("sanft");
+    localStorage.setItem(QUALITAET_KEY, "");
+    expect(coachQualitaet()).toBe("sanft");
+  });
+
+  it("offers Sanft, Ausgewogen and Gründlich and persists each choice", () => {
+    expect(COACH_QUALITAETEN.map((q) => q.id)).toEqual(["sanft", "ausgewogen", "gruendlich"]);
+    for (const q of ["sanft", "ausgewogen", "gruendlich"] as CoachQualitaet[]) {
+      merkeCoachQualitaet(q);
+      expect(localStorage.getItem(QUALITAET_KEY)).toBe(q);
+      expect(coachQualitaet()).toBe(q);
+    }
+  });
+
+  it("notifies subscribers when default stage or quality changes", () => {
+    let calls = 0;
+    const stop = abonniereCoachEinstellung(() => calls++);
+    merkeCoachQualitaet("gruendlich");
+    merkeStartStufe("saetze");
+    stop();
+    merkeCoachQualitaet("sanft");
+    expect(calls).toBe(2);
   });
 });

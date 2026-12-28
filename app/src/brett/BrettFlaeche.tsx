@@ -64,6 +64,7 @@ import { vorlesungAufnahme } from "../vorlesung/aufnahme";
 import { spieleStelle, type Lauf, type SpielerBauer } from "../vorlesung/stelle";
 import { BRETT_GELEERT } from "./leeren";
 import { AbdeckEbene, AbdeckLeiste, useAbdeckModus } from "./abdecken/AbdeckModus";
+import { CoachEinstellungsMenue } from "../schreiben/CoachZeile";
 import { STANDARD_OVERSCAN_PX, ermittleSichtbareKacheln, type KachelGeometrie, type ViewportGroesse } from "./steuerung/viewportCulling";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -1089,6 +1090,8 @@ export function BrettFlaeche({
     return k ? localStorage.getItem(k) === "an" : false;
   };
   const [coachAn, setCoachAnRoh] = useState(() => leseCoachAn(stand.id));
+  const [coachMenueOffen, setCoachMenueOffen] = useState(false);
+  const coachMenueKnopfRef = useRef<HTMLButtonElement>(null);
   const setCoachAn = (an: boolean) => {
     const k = coachSchluessel(stand.id);
     if (k) localStorage.setItem(k, an ? "an" : "aus");
@@ -1126,6 +1129,7 @@ export function BrettFlaeche({
     setHatFahrZiel(false);
     setUeberlappenRoh(localStorage.getItem(`brett.ueberlappen.${stand.id}`) === "an");
     setCoachAnRoh(leseCoachAn(stand.id));
+    setCoachMenueOffen(false);
   }, [stand.id]);
   const kannAendern = Boolean(aendern);
   useLayoutEffect(() => {
@@ -2228,6 +2232,7 @@ export function BrettFlaeche({
             { name: "Am Raster ausrichten", symbol: "uebersicht", haken: ausrichten.raster, tu: () => setAusrichten((a) => ({ ...a, raster: !a.raster })) },
             { name: "An Objekten ausrichten", symbol: "griff", haken: ausrichten.objekte, tu: () => setAusrichten((a) => ({ ...a, objekte: !a.objekte })) },
             { name: "Überlappen erlauben", symbol: "kopieren", haken: ueberlappen, tu: () => setUeberlappen(!ueberlappen) },
+            { name: "Schreib-Coach", symbol: "haken", haken: coachAn, tu: () => setCoachAn(!coachAn) },
             { name: "Nur Leseansicht", symbol: "buch", haken: nurLesen, tu: () => setNurLesen((n) => !n) },
           ],
         },
@@ -2494,18 +2499,44 @@ export function BrettFlaeche({
         </span>
       </button>
       {elemente.some((el) => el.art === "notiz") && (
-        <button
-          type="button"
-          className="brett-coach-schalter"
-          aria-label="Schreib-Coach"
-          aria-pressed={coachAn}
-          title={coachAn ? "Schreib-Coach in Markdown-Kacheln ausschalten" : "Schreib-Coach in Markdown-Kacheln einschalten"}
-          data-testid="brett-coach-schalter"
-          onClick={() => setCoachAn(!coachAn)}
-        >
-          <SymbolBild name="haken" />
-          <span className="brett-wort">Schreib-Coach</span>
-        </button>
+        <>
+          <button
+            type="button"
+            className="brett-coach-schalter"
+            aria-label="Schreib-Coach"
+            aria-pressed={coachAn}
+            title={coachAn ? "Schreib-Coach in Markdown-Kacheln ausschalten" : "Schreib-Coach in Markdown-Kacheln einschalten"}
+            data-testid="brett-coach-schalter"
+            onClick={() => setCoachAn(!coachAn)}
+          >
+            <SymbolBild name="haken" />
+            <span className="brett-wort">Schreib-Coach</span>
+          </button>
+          <span className="coach-menue-anker">
+            <button
+              ref={coachMenueKnopfRef}
+              type="button"
+              className="brett-coach-menue-knopf"
+              aria-label="Schreib-Coach-Einstellungen"
+              aria-expanded={coachMenueOffen}
+              title="Schreib-Coach-Einstellungen: Gründlichkeit und Standard-Stufe"
+              data-coach-menue-ausloeser=""
+              data-testid="brett-coach-menue-knopf"
+              onClick={() => setCoachMenueOffen((o) => !o)}
+            >
+              <SymbolBild name="einstellungen" groesse={14} />
+            </button>
+            {coachMenueOffen && (
+              <CoachEinstellungsMenue
+                ankerRef={coachMenueKnopfRef}
+                lage="auto"
+                ausrichtung="rechts"
+                brettCoach={{ an: coachAn, onWechsel: setCoachAn }}
+                onSchliessen={() => setCoachMenueOffen(false)}
+              />
+            )}
+          </span>
+        </>
       )}
       <button
         type="button"

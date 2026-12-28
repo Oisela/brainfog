@@ -1201,7 +1201,9 @@
 .wb-kopf-ansicht .brett-wort {
   display: none;
 }
-.wb-kopf-ansicht .brett-steuerung button {
+/* Keep muted color on direct toolbar buttons so portaled/nested .auswahl buttons keep contrast. */
+.wb-kopf-ansicht .brett-steuerung > button,
+.wb-kopf-ansicht .brett-steuerung > .coach-menue-anker > button {
   min-width: var(--knopf-h-klein);
   padding: 0 var(--s1);
   color: var(--muted);

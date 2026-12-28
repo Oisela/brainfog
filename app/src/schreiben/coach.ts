@@ -51,7 +51,7 @@ import {
   woerterKi,
   type Reparatur,
 } from "./reparatur";
-import { mitSaetzen, type Stufe } from "./stufe";
+import { abonniereCoachEinstellung, gesetzteCoachQualitaet, mitSaetzen, type Stufe } from "./stufe";
 import { OHNE_AUSWAHL_LEISTE } from "../feedback/markierung";
 import {
   anmerkungFeld,
@@ -286,11 +286,28 @@ export function coach(
     wortNein = new Set<string>();
     /** What the stage „Schnell“ put in once (word and solution): never put in again (SW2). */
     schnellGemacht = new Set<string>();
+    /** Last seen explicit coach thoroughness; changes re-check the open text (#3020). */
+    letzteQualitaet = gesetzteCoachQualitaet();
+    stopEinstellung: () => void;
 
     constructor(readonly view: EditorView) {
       aktiv = this;
+      this.stopEinstellung = abonniereCoachEinstellung(() => this.beiEinstellung());
       this.plane();
       this.ruheStart();
+    }
+
+    beiEinstellung() {
+      const neu = gesetzteCoachQualitaet();
+      if (neu === this.letzteQualitaet) return;
+      this.letzteQualitaet = neu;
+      this.kiFehlerBei = null;
+      if (aus() || this.rep) return;
+      if (this.kiLauf) {
+        this.kiNachholen = true;
+        return;
+      }
+      if (this.idle) this.kiRunden(this.text);
     }
 
     /** Without typing the text counts as paused: an opened text is asked once, too. */
@@ -383,6 +400,10 @@ export function coach(
       }
       this.kiLauf = this.kiRundenLauf(text, woerter, saetze).finally(() => {
         this.kiLauf = null;
+        if (this.kiNachholen && aktiv === this && this.idle && !this.ueberLaeuft && !this.rep && !aus()) {
+          this.kiNachholen = false;
+          this.kiRunden(this.text);
+        }
       });
     }
 
@@ -394,7 +415,16 @@ export function coach(
             return;
           }
           const sel = this.view.state.selection.main;
-          const k = await schreibenKi(text, sel.empty ? sel.head : null, true, saetze, woerter, stufe === "schnell", latex);
+          const k = await schreibenKi(
+            text,
+            sel.empty ? sel.head : null,
+            true,
+            saetze,
+            woerter,
+            stufe === "schnell",
+            latex,
+            gesetzteCoachQualitaet(),
+          );
           if (aktiv !== this || this.text !== text || aus()) return;
           if (k.fehler) this.kiFehlerBei = text;
           meldeKi(k);
@@ -617,7 +647,7 @@ export function coach(
         }
         hatteRuhe = this.ruheStopp() || hatteRuhe;
         const text = this.text;
-        const r = await schreibenUeberdenken(id, text);
+        const r = await schreibenUeberdenken(id, text, gesetzteCoachQualitaet());
         if (aktiv !== this) {
           meldeUeber({ laeuft: false, anmerkungen: 0, vorschlaege: 0, fehler: null });
           return;
@@ -824,6 +854,7 @@ export function coach(
 
     destroy() {
       this.logge();
+      this.stopEinstellung();
       clearTimeout(this.uhr);
       this.ruheStopp();
       clearTimeout(this.gruen);
