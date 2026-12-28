@@ -401,6 +401,17 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     schreib(zuKey, zu ? "1" : "0");
     zuNeu((n) => n + 1);
   };
+  // #3105: an exercise or lesson opening on the Tutor page brings the tutor out; a fold made during it stays.
+  const aufgeklapptFuer = useRef<string | null>(null);
+  const offeneLektion = ansicht === "tutor" ? (unterwegs?.brettId ?? null) : null;
+  useEffect(() => {
+    if (!offeneLektion || aufgeklapptFuer.current === offeneLektion) return;
+    aufgeklapptFuer.current = offeneLektion;
+    if (lies(zuKey) === "1") {
+      schreib(zuKey, "0");
+      zuNeu((n) => n + 1);
+    }
+  }, [offeneLektion, zuKey]);
   // Where the tutor stands, kept per page (3. 12.): right column by default (NO1b), or below/left.
   const vorlesenAktiv = useSyncExternalStore(
     leiste.abonniere,
