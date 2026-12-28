@@ -30,7 +30,7 @@ const ANLEITUNG: &str = "Zugriff auf den Lern-Vault der Lernplattform. \
 Zuerst `bauanleitung` ohne Angaben: alle Inhaltsarten, Grenzen und Regeln; mit `art` die Regeln, ein \
 Beispiel und die typischen Fehler einer Art. `status` sagt, ob Schreiben freigegeben ist. \
 Lesen: `faecher`, `objekte`, `lektionen`, `lektion_lesen`, `pruefungen`, `pruefung_lesen`, `ausblick`, \
-`applets_liste`, `applet_lesen`, `fortschritt`, `lernstand`, `heute`, `wiederholen`, `lage`, `sitzungen`, `eingang_liste`, `feedback_liste`, \
+`applets_liste`, `applet_lesen`, `fortschritt`, `lernstand`, `heute`, `wiederholen`, `lage`, `sitzungen`, `eingang_liste`, `feedback_liste`, `feedback_thread_lesen`, \
 `ideen_liste`, `notiz_vorschlaege`, `schreibspur`, `suche`, `lies`, `status`. \
 Schreiben: `fach_schreiben`, `thema_schreiben`, `lektion_schreiben`, `aufgabe_schreiben`, \
 `pruefung_schreiben`, `karte_schreiben`, `notiz_schreiben`, `bild_schreiben`, `applet_schreiben`, `leseplan_schreiben` \
@@ -45,7 +45,7 @@ mit dem `stand` der Fassung, nie etwas still. Fortschritt, Wiederholungen, Logs,
 einem Import stammt, sind nicht schreibbar. Prüfen ohne Speichern geht auch mit `lektion_pruefen`, \
 `pruefung_pruefen`, `applet_pruefen`. Die Prompts `lernpfad_bauen`, `aufgabe_aus_altpruefung` und \
 `altpruefung_erfassen` führen durch die Reihenfolge. Rückweg zum Nutzer: `feedback_liste` zeigt sein \
-Feedback, `feedback_beantworten` setzt nur `status`, `antwort` und `antwort_am`. Ideen für die Plattform \
+Feedback, `feedback_thread_lesen` den 2-Wege-Thread inkl. Nutzer-Antworten, `feedback_beantworten` setzt nur `status`, `antwort` und `antwort_am`, `feedback_vorschau` hängt eine bereinigte A/B/C-Vorschau (2–3 Varianten) an den Thread, `feedback_rueckfrage` eine Rückfrage mit 1-Klick-Optionen. Ideen für die Plattform \
 stehen in `ideen.md` (`ideen_liste`); `idee_vorschlagen` hängt dort eine neue an. \
 Als Tutor: zuerst `wo_bin_ich` (wo der Nutzer gerade in der App ist; `app` meldet die App selbst) und `tutor_anleitung` (Methode, Prompts der App, Lernprofil), nach jeder Frage und jedem Lösungsschritt `beleg_melden`, zum Üben `aufgabe_stellen` und Hilfe dazu nur über `hinweis_geben`, `schritt_vorrechnen` und `loesung_zeigen` (Lösung erst nach seinem Versuch), nach jeder Teilaufgabe eines Blatts `blatt_stand`, in der Übung der App (`wo_bin_ich` `uebung`) das Lösungsblatt nur mit `loesungsblatt_schreiben` nach seinem Wort (`zeile_angesagt`, `uebung_hilfe`, `uebung_zeitdruck`), die Theorie zuerst mit `uebung_theorie`, am Ende einmal \
 `tutor_sitzung_eintragen`; zeigen statt beschreiben mit `zeige_pdf`, `zeige_lektion`, `zeige_applet` und `zeige_link` (Bühne: die App öffnet es), hinschauen mit `buehne_bild`, und was fehlt, baust du in Sekunden als Tafel mit `zeige_tafel` (`tafeln` listet sie), Schritt für Schritt erklären mit `brett_lege` aufs Brett (vorher `brett_lesen`); die Prompts `tutor_begleitung` und `status_besprechen` führen durch. \
@@ -1099,6 +1099,60 @@ pub struct FeedbackAntwortParams {
         description = "Antwort an den Lernenden, kurz und konkret (höchstens 4000 Zeichen, mehrere Zeilen erlaubt). Setzt auch antwort_am. Ohne: nur der Status ändert sich."
     )]
     pub antwort: Option<String>,
+    #[schemars(description = "true: nur prüfen, nichts schreiben.")]
+    pub trocken: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct FeedbackThreadLesenParams {
+    #[schemars(description = "ID des Feedbacks (aus `feedback_liste`).")]
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct FeedbackVorschauVarianteParams {
+    #[schemars(description = "Kurze Kennung der Variante (z. B. `A`, `B`, `C`).")]
+    pub id: String,
+    #[schemars(description = "Kurzer Titel der Variante.")]
+    pub titel: String,
+    #[schemars(description = "Optionale Kurzbeschreibung.")]
+    pub beschreibung: Option<String>,
+    #[schemars(description = "HTML-Snippet (wird bereinigt, ohne Skripte/externe URLs).")]
+    pub html: Option<String>,
+    #[schemars(description = "CSS-Snippet (wird bereinigt, ohne @import/externe URLs).")]
+    pub css: Option<String>,
+    #[schemars(description = "SVG-Snippet (wird bereinigt).")]
+    pub svg: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct FeedbackVorschauParams {
+    #[schemars(description = "ID des Feedbacks (aus `feedback_liste`).")]
+    pub id: String,
+    #[schemars(description = "Kurzer Begleittext zur Vorschau.")]
+    pub text: String,
+    #[schemars(
+        description = "2 bis 3 A/B/C-Vorschau-Varianten (je max. 16 KiB, gesamt max. 40 KiB)."
+    )]
+    pub varianten: Vec<FeedbackVorschauVarianteParams>,
+    #[schemars(description = "true: nur prüfen und bereinigen, nichts schreiben.")]
+    pub trocken: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct FeedbackRueckfrageParams {
+    #[schemars(description = "ID des Feedbacks (aus `feedback_liste`).")]
+    pub id: String,
+    #[schemars(description = "Rückfrage an den Nutzer (höchstens 4000 Zeichen).")]
+    pub text: String,
+    #[schemars(
+        description = "1-Klick-Antwortoptionen (mindestens 1, höchstens 8; längere Listen werden auf 8 gekürzt)."
+    )]
+    pub optionen: Option<Vec<String>>,
     #[schemars(description = "true: nur prüfen, nichts schreiben.")]
     pub trocken: Option<bool>,
 }
@@ -2984,6 +3038,79 @@ impl LernServer {
     ) -> Result<CallToolResult, McpError> {
         let wunsch = nur_trocken(&peer, p.trocken);
         self.run(move |w| w.feedback_beantworten(&p.id, &p.status, p.antwort.as_deref(), &wunsch))
+            .await
+    }
+
+    #[tool(
+        name = "feedback_thread_lesen",
+        description = "Liest den 2-Wege-Feedback-Thread zu einer Feedback-ID (`eingang/feedback/threads/<id>.json`) inkl. älterer Frontmatter-Antwort, ausstehender Offline-Antworten und Nutzer-Antworten (`so-bauen`, `aendern`, `erledigt-verwerfen`, gewählte Option/Variante). Liest nur.",
+        annotations(
+            title = "Feedback-Thread lesen",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn feedback_thread_lesen(
+        &self,
+        Parameters(p): Parameters<FeedbackThreadLesenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.feedback_thread_lesen(&p.id)).await
+    }
+
+    #[tool(
+        name = "feedback_vorschau",
+        description = "Hängt eine bereinigte A/B/C-Vorschau (2–3 Varianten mit HTML/CSS/SVG, Größenlimits und Sanitization im Kern) an den 2-Wege-Feedback-Thread (`eingang/feedback/threads/<id>.json`) an. Braucht die Freigabe des Nutzers; `trocken: true` prüft und bereinigt nur.",
+        annotations(
+            title = "Feedback-Vorschau anlegen",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn feedback_vorschau(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<FeedbackVorschauParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let wunsch = nur_trocken(&peer, p.trocken);
+        let varianten = p
+            .varianten
+            .into_iter()
+            .map(|v| lern_core::feedback_thread::VorschauVarianteEingabe {
+                id: v.id,
+                titel: v.titel,
+                beschreibung: v.beschreibung,
+                html: v.html,
+                css: v.css,
+                svg: v.svg,
+            })
+            .collect();
+        self.run(move |w| w.feedback_vorschau(&p.id, &p.text, varianten, &wunsch))
+            .await
+    }
+
+    #[tool(
+        name = "feedback_rueckfrage",
+        description = "Hängt eine Rückfrage mit 1-Klick-Antwortoptionen (mindestens 1, max. 8) an den 2-Wege-Feedback-Thread (`eingang/feedback/threads/<id>.json`) an. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        annotations(
+            title = "Feedback-Rückfrage anlegen",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn feedback_rueckfrage(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<FeedbackRueckfrageParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let wunsch = nur_trocken(&peer, p.trocken);
+        let optionen = p.optionen.unwrap_or_default();
+        self.run(move |w| w.feedback_rueckfrage(&p.id, &p.text, optionen, &wunsch))
             .await
     }
 

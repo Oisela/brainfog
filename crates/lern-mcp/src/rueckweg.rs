@@ -3,13 +3,16 @@
 //! these tools only check the folder and shape JSON.
 //!
 //! Writes, on purpose and nothing else: `feedback_beantworten` changes `status`, `antwort`
-//! and `antwort_am` of one real file directly in `eingang/feedback/`; `idee_vorschlagen`
-//! appends a new idea with `status: vorschlag` to `ideen.md` and never changes or removes one.
+//! and `antwort_am` of one real file directly in `eingang/feedback/`; `feedback_vorschau`
+//! and `feedback_rueckfrage` append entries to `eingang/feedback/threads/<id>.json` via
+//! `lern_core::feedback_thread`; `idee_vorschlagen` appends a new idea with `status: vorschlag`
+//! to `ideen.md` and never changes or removes one.
 
 use std::path::Path;
 
 use lern_core::bruecke::SpurNeu;
 use lern_core::feedback::{self, FeedbackEintrag, FeedbackStatus};
+use lern_core::feedback_thread::{self, ThreadEintrag, VorschauVarianteEingabe};
 use lern_core::ideen::{self, Idee};
 use serde_json::{json, Value};
 
@@ -151,6 +154,137 @@ impl Werkzeuge {
             "Nur status, antwort und antwort_am geändert. Die App zeigt die Antwort unter Bau › Feedback."
         );
         pretty(&out)
+    }
+
+    pub fn feedback_thread_lesen(&self, id: &str) -> ToolResult {
+        self.feedback_ordner_pruefen()?;
+        let thread =
+            feedback_thread::lade_thread(&self.vault, id).map_err(fehler("Feedback-Thread"))?;
+        let v = serde_json::to_value(&thread).map_err(|e| format!("Fehler: {e}"))?;
+        pretty(&v)
+    }
+
+    fn feedback_thread_eintrag_schreiben<F>(
+        &self,
+        werkzeug: &str,
+        label: &'static str,
+        id: &str,
+        w: &Wunsch,
+        schreib: F,
+    ) -> ToolResult
+    where
+        F: FnOnce(&str) -> lern_core::error::Result<ThreadEintrag>,
+    {
+        let _sperre = self.sperre(w)?;
+        let thread = feedback_thread::lade_thread(&self.vault, id).map_err(fehler(label))?;
+        let datei = self.vault.path(&format!(
+            "eingang/feedback/threads/{}.json",
+            thread.feedback_id
+        ));
+        let vorher = std::fs::read(&datei).ok();
+        let eintrag = schreib(&thread.feedback_id).map_err(fehler(label))?;
+        let geschrieben = std::fs::read(&datei).unwrap_or_default();
+        let rel = relativ(self.vault.root(), &datei);
+        self.spur_oder_zurueck(
+            SpurNeu {
+                werkzeug: werkzeug.into(),
+                aktion: "neu".into(),
+                pfad: rel.clone(),
+                id: Some(eintrag.id.clone()),
+                client: w.client.clone(),
+                ..SpurNeu::default()
+            },
+            &datei,
+            &geschrieben,
+            vorher.as_deref(),
+        )?;
+        pretty(&json!({
+            "feedback_id": thread.feedback_id,
+            "pfad": rel,
+            "gespeichert": true,
+            "eintrag": eintrag,
+            "hinweis": "Im 2-Wege-Feedback-Thread gespeichert.",
+        }))
+    }
+
+    pub fn feedback_vorschau(
+        &self,
+        id: &str,
+        text: &str,
+        varianten: Vec<VorschauVarianteEingabe>,
+        w: &Wunsch,
+    ) -> ToolResult {
+        self.schreiben_frei(w)?;
+        self.feedback_ordner_pruefen()?;
+        if w.trocken {
+            let thread = feedback_thread::lade_thread(&self.vault, id)
+                .map_err(fehler("Feedback-Vorschau"))?;
+            if text.trim().is_empty() {
+                return Err("Fehler: Feedback-Vorschau: vorschau text is empty".into());
+            }
+            let bereinigt = feedback_thread::pruefe_und_bereinige_vorschau(varianten)
+                .map_err(fehler("Feedback-Vorschau"))?;
+            return pretty(&json!({
+                "feedback_id": thread.feedback_id,
+                "pfad": format!("eingang/feedback/threads/{}.json", thread.feedback_id),
+                "gespeichert": false,
+                "trocken": true,
+                "varianten": bereinigt,
+                "hinweis": "Trockenlauf ohne Fehler, nichts gespeichert.",
+            }));
+        }
+        self.feedback_thread_eintrag_schreiben(
+            "feedback_vorschau",
+            "Feedback-Vorschau",
+            id,
+            w,
+            |fid| feedback_thread::fuege_vorschau_hinzu(&self.vault, fid, text, varianten),
+        )
+    }
+
+    pub fn feedback_rueckfrage(
+        &self,
+        id: &str,
+        text: &str,
+        optionen: Vec<String>,
+        w: &Wunsch,
+    ) -> ToolResult {
+        self.schreiben_frei(w)?;
+        self.feedback_ordner_pruefen()?;
+        if w.trocken {
+            let thread = feedback_thread::lade_thread(&self.vault, id)
+                .map_err(fehler("Feedback-Rückfrage"))?;
+            if text.trim().is_empty() {
+                return Err("Fehler: Feedback-Rückfrage: rueckfrage text is empty".into());
+            }
+            let bereinigt: Vec<String> = optionen
+                .into_iter()
+                .map(|o| o.trim().to_string())
+                .filter(|o| !o.is_empty())
+                .take(feedback_thread::OPTIONEN_MAX)
+                .collect();
+            if bereinigt.is_empty() {
+                return Err(
+                    "Fehler: Feedback-Rückfrage: rueckfrage requires at least one 1-click option"
+                        .into(),
+                );
+            }
+            return pretty(&json!({
+                "feedback_id": thread.feedback_id,
+                "pfad": format!("eingang/feedback/threads/{}.json", thread.feedback_id),
+                "gespeichert": false,
+                "trocken": true,
+                "optionen": bereinigt,
+                "hinweis": "Trockenlauf ohne Fehler, nichts gespeichert.",
+            }));
+        }
+        self.feedback_thread_eintrag_schreiben(
+            "feedback_rueckfrage",
+            "Feedback-Rückfrage",
+            id,
+            w,
+            |fid| feedback_thread::fuege_rueckfrage_hinzu(&self.vault, fid, text, optionen),
+        )
     }
 
     pub fn ideen_liste(&self, status: Option<&str>) -> ToolResult {
@@ -450,5 +584,228 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("idee_vorschlagen"));
+    }
+
+    #[test]
+    fn feedback_thread_vorschau_rueckfrage_und_lesen() {
+        use lern_core::feedback_thread::{
+            antwort_absenden, NutzerAktion, NutzerAntwortEingabe, VorschauVarianteEingabe,
+        };
+
+        let (d, w) = beispiel();
+        let rel = format!("eingang/feedback/{ID}-knopf.md");
+        schreibe(d.path(), &rel, &feedback_text(ID));
+
+        let varianten = vec![
+            VorschauVarianteEingabe {
+                id: "A".into(),
+                titel: "Kompakt".into(),
+                beschreibung: Some("Schmal".into()),
+                html: Some("<div onclick=\"evil()\"><script>x()</script>OK</div>".into()),
+                css: Some(".a { color: #fff; }".into()),
+                svg: None,
+            },
+            VorschauVarianteEingabe {
+                id: "B".into(),
+                titel: "Mit Icon".into(),
+                beschreibung: None,
+                html: Some("<div>Neu</div>".into()),
+                css: None,
+                svg: Some(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle cx=\"4\" cy=\"4\" r=\"2\"/></svg>"
+                        .into(),
+                ),
+            },
+        ];
+
+        // Dry run validates and sanitizes without writing a thread file or trail entry.
+        let trocken = Wunsch {
+            trocken: true,
+            ..Wunsch::default()
+        };
+        let dry_vs = json(
+            &w.feedback_vorschau(ID, "Zwei Varianten", varianten.clone(), &trocken)
+                .unwrap(),
+        );
+        assert_eq!(dry_vs["gespeichert"], false);
+        assert_eq!(dry_vs["trocken"], true);
+        assert_eq!(dry_vs["varianten"].as_array().unwrap().len(), 2);
+        assert_eq!(dry_vs["varianten"][0]["sanitization"]["bereinigt"], true);
+        let thread_pfad = d.path().join(format!("eingang/feedback/threads/{ID}.json"));
+        assert!(!thread_pfad.exists());
+
+        // Real preview with 2 variants writes sanitized JSON atomically and records trail.
+        let out_vs = json(
+            &w.feedback_vorschau(ID, "Zwei Varianten", varianten.clone(), &jetzt())
+                .unwrap(),
+        );
+        assert_eq!(out_vs["gespeichert"], true);
+        assert_eq!(
+            out_vs["pfad"],
+            format!("eingang/feedback/threads/{ID}.json")
+        );
+        let html_a = out_vs["eintrag"]["varianten"][0]["html"].as_str().unwrap();
+        assert!(!html_a.contains("<script"));
+        assert!(!html_a.contains("onclick"));
+        assert_eq!(
+            out_vs["eintrag"]["varianten"][0]["sanitization"]["bereinigt"],
+            true
+        );
+        assert!(thread_pfad.is_file());
+
+        // 3 variants also succeed.
+        let mut drei = varianten.clone();
+        drei.push(VorschauVarianteEingabe {
+            id: "C".into(),
+            titel: "Minimal".into(),
+            html: Some("<span>C</span>".into()),
+            ..Default::default()
+        });
+        let out_3 = json(
+            &w.feedback_vorschau(ID, "Drei Varianten", drei, &jetzt())
+                .unwrap(),
+        );
+        assert_eq!(out_3["eintrag"]["varianten"].as_array().unwrap().len(), 3);
+
+        // Fewer than 2 variants rejected.
+        assert!(w
+            .feedback_vorschau(ID, "Nur eine", vec![varianten[0].clone()], &jetzt())
+            .is_err());
+
+        // Dry run & real rueckfrage.
+        let dry_rf = json(
+            &w.feedback_rueckfrage(
+                ID,
+                "Welche Variante?",
+                vec!["A".into(), "B".into()],
+                &trocken,
+            )
+            .unwrap(),
+        );
+        assert_eq!(dry_rf["gespeichert"], false);
+        assert_eq!(dry_rf["trocken"], true);
+
+        let out_rf = json(
+            &w.feedback_rueckfrage(
+                ID,
+                "Welche Variante?",
+                vec!["A".into(), "B".into(), "C".into()],
+                &jetzt(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(out_rf["gespeichert"], true);
+        assert_eq!(out_rf["eintrag"]["art"], "rueckfrage");
+        assert_eq!(out_rf["eintrag"]["optionen"].as_array().unwrap().len(), 3);
+
+        // Empty options rejected both in dry run and real mode.
+        assert!(w
+            .feedback_rueckfrage(ID, "Ohne Optionen", vec![], &trocken)
+            .is_err());
+        assert!(w
+            .feedback_rueckfrage(ID, "Ohne Optionen", vec![], &jetzt())
+            .is_err());
+
+        // Simulate user reply (SoBauen on selected variant) and read back via feedback_thread_lesen.
+        let vs_id = out_vs["eintrag"]["id"].as_str().unwrap().to_string();
+        antwort_absenden(
+            &w.vault,
+            NutzerAntwortEingabe {
+                feedback_id: ID.into(),
+                antwort_id: Some("antw-test-1".into()),
+                antwort_auf: Some(vs_id.clone()),
+                aktion: NutzerAktion::SoBauen,
+                ausgewaehlte_option: Some("A".into()),
+                freitext: Some("Variante A passt.".into()),
+                auto_kontext: None,
+            },
+            "0.8.89",
+            false,
+        )
+        .unwrap();
+
+        let thread = json(&w.feedback_thread_lesen(ID).unwrap());
+        assert_eq!(thread["feedback_id"], ID);
+        let eintraege = thread["eintraege"].as_array().unwrap();
+        assert_eq!(eintraege.len(), 4);
+        assert_eq!(eintraege[3]["art"], "nutzer-antwort");
+        assert_eq!(eintraege[3]["aktion"], "so-bauen");
+        assert_eq!(eintraege[3]["ausgewaehlte_option"], "A");
+        assert_eq!(eintraege[3]["antwort_auf"], vs_id);
+        // Only the 2nd vorschau and the rueckfrage remain open.
+        assert_eq!(thread["offene_vorschauen"], 1);
+        assert_eq!(thread["offene_rueckfragen"], 1);
+
+        // Unknown feedback ID rejected.
+        assert!(w
+            .feedback_thread_lesen("01JD0000000000000000000009")
+            .unwrap_err()
+            .starts_with("Fehler"));
+        assert!(w
+            .feedback_vorschau("01JD0000000000000000000009", "Text", varianten, &jetzt())
+            .unwrap_err()
+            .starts_with("Fehler"));
+        assert!(w
+            .feedback_rueckfrage(
+                "01JD0000000000000000000009",
+                "Text",
+                vec!["A".into()],
+                &jetzt()
+            )
+            .unwrap_err()
+            .starts_with("Fehler"));
+
+        // Trail contains both write tools.
+        let spur = json(&w.schreibspur(Some(10)).unwrap());
+        let werkzeuge: Vec<&str> = spur["spur"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["werkzeug"].as_str())
+            .collect();
+        assert!(werkzeuge.contains(&"feedback_vorschau"));
+        assert!(werkzeuge.contains(&"feedback_rueckfrage"));
+    }
+
+    #[test]
+    fn feedback_vorschau_und_rueckfrage_brauchen_freigabe_ausser_trocken() {
+        use lern_core::feedback_thread::VorschauVarianteEingabe;
+
+        let (d, w) = beispiel();
+        lern_core::bruecke::schreiben_setzen(&w.vault, false).unwrap();
+        let rel = format!("eingang/feedback/{ID}-knopf.md");
+        schreibe(d.path(), &rel, &feedback_text(ID));
+
+        let varianten = vec![
+            VorschauVarianteEingabe {
+                id: "A".into(),
+                titel: "A".into(),
+                html: Some("<p>A</p>".into()),
+                ..Default::default()
+            },
+            VorschauVarianteEingabe {
+                id: "B".into(),
+                titel: "B".into(),
+                html: Some("<p>B</p>".into()),
+                ..Default::default()
+            },
+        ];
+
+        assert!(w
+            .feedback_vorschau(ID, "Text", varianten.clone(), &jetzt())
+            .is_err());
+        assert!(w
+            .feedback_rueckfrage(ID, "Frage?", vec!["Ja".into()], &jetzt())
+            .is_err());
+
+        let trocken = Wunsch {
+            trocken: true,
+            ..Wunsch::default()
+        };
+        assert!(w.feedback_vorschau(ID, "Text", varianten, &trocken).is_ok());
+        assert!(w
+            .feedback_rueckfrage(ID, "Frage?", vec!["Ja".into()], &trocken)
+            .is_ok());
+        assert!(w.feedback_thread_lesen(ID).is_ok());
     }
 }
