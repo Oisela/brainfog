@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -730,6 +731,63 @@ describe("Verbindungen", () => {
     expect(
       standardVerbindung({ ...beide, tutoren: { frei: "api", vorbereiten: "or1" } }, { api: true, or1: true })?.id,
     ).toBe("or1");
+  });
+
+  it("keeps .vzeile-marken in the rightmost track of one row with or without verbrauch (#3098)", async () => {
+    const ELEVEN_ART = { art: "elevenlabs", name: "ElevenLabs", modelle: [] };
+    const mitUndOhne: Verbindungen = {
+      ...DATEN,
+      verbindungen: [
+        DATEN.verbindungen[0],
+        DATEN.verbindungen[1],
+        { id: "el1", name: "ElevenLabs", art: "elevenlabs", modelle: { normal: "", schnell: "" }, schluessel: "elevenlabs-api-key-el1" },
+      ],
+    };
+
+    // With budget: API and Claude-Abo render 6 children (including verbrauch), ElevenLabs renders 4.
+    const { api: mitBudget } = fake([API_ART, ABO_ART, ELEVEN_ART]);
+    mitBudget.lesen = async () => ({ daten: mitUndOhne, arten: [API_ART, ABO_ART, ELEVEN_ART], schluessel_da: { api: true, el1: true }, abo_angemeldet: true });
+    const div1 = await zeige(mitBudget);
+    const apiZeile = div1.querySelector('[data-testid="verbindung-api"] .vzeile')!;
+    const aboZeile = div1.querySelector('[data-testid="verbindung-abo"] .vzeile')!;
+    const elZeile = div1.querySelector('[data-testid="verbindung-el1"] .vzeile')!;
+    expect(apiZeile.children).toHaveLength(6);
+    expect(aboZeile.children).toHaveLength(6);
+    expect(elZeile.children).toHaveLength(4);
+    expect(apiZeile.lastElementChild?.className).toBe("vzeile-marken");
+    expect(aboZeile.lastElementChild?.className).toBe("vzeile-marken");
+    expect(elZeile.lastElementChild?.className).toBe("vzeile-marken");
+
+    // Without budget (e.g. no vault): API renders 5 children (verbrauch omitted), while .vzeile-marken stays last.
+    document.body.innerHTML = "";
+    const { api: ohneBudget } = fake([API_ART, ABO_ART]);
+    ohneBudget.budget = () => Promise.reject(new Error("kein Vault"));
+    const div2 = await zeige(ohneBudget);
+    const apiOhneVerbrauch = div2.querySelector('[data-testid="verbindung-api"] .vzeile')!;
+    expect(apiOhneVerbrauch.children).toHaveLength(5);
+    expect(apiOhneVerbrauch.lastElementChild?.className).toBe("vzeile-marken");
+
+    // CSS grid must provide 6 tracks on desktop so 6 children never wrap .vzeile-marken to row 2,
+    // and pin .vzeile-marken to the rightmost track so 4/5-child rows stay right-aligned.
+    const css = readFileSync("src/ansichten/einstellungen.css", "utf8");
+    const desktopRegel = /\.einstellungen-inhalt button\.vzeile\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    const spalten = /grid-template-columns:\s*([^;]+);/.exec(desktopRegel)?.[1] ?? "";
+    const spuren = spalten.match(/minmax\([^)]+\)|\S+/g) ?? [];
+    expect(spuren).toHaveLength(6);
+    expect(spuren[5]).toBe("auto");
+
+    const markenRegel = /\.vzeile\s*>\s*\.vzeile-marken\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(markenRegel).toMatch(/grid-column:\s*(-2\s*\/\s*-1|6)\s*;/);
+
+    const zellenRegel = /\.vzeile\s*>\s*span:not\(\.vzeile-marken\)\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(zellenRegel).toMatch(/\bmin-width:\s*0;/);
+    expect(zellenRegel).toMatch(/\boverflow-wrap:\s*anywhere;/);
+
+    // Narrow layout (<= 860px) keeps the 2-column grid with badges on row 1, col 2.
+    const schmal = /@media\s*\(max-width:\s*860px\)\s*\{\s*\.einstellungen-inhalt button\.vzeile\s*\{([^}]*)\}[\s\S]*?\.vzeile-marken\s*\{([^}]*)\}/.exec(css);
+    expect(schmal?.[1]).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;/);
+    expect(schmal?.[2]).toMatch(/grid-column:\s*2;/);
+    expect(schmal?.[2]).toMatch(/grid-row:\s*1;/);
   });
 });
 

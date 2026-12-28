@@ -846,7 +846,7 @@
   cursor: pointer;
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(8em, 1.3fr) minmax(6em, 1fr) minmax(7em, 1fr) minmax(7em, 1fr) auto;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
   gap: var(--s1) var(--s3);
   align-items: center;
   padding: var(--s3) var(--s2);
@@ -872,11 +872,19 @@
   font-size: var(--t-m);
   overflow-wrap: anywhere;
 }
+.vzeile > span:not(.vzeile-marken) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .vzeile-marken {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--s2);
+}
+/* Pin status badges to the rightmost track even when optional model or budget cells are omitted. */
+.vzeile > .vzeile-marken {
+  grid-column: -2 / -1;
 }
 .vmarke {
   font-size: var(--t-xs);
