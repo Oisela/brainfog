@@ -932,6 +932,72 @@ describe("FreiPanel Wissensbasis & Start-Info", () => {
     expect(sBg.zustand().stand?.verlauf).toEqual([]);
   });
 
+  it("keeps existing chat history when switching connections and even if stand() fails afterward", async () => {
+    let verbindung = "Claude-Abo · Opus 5.5";
+    let sollFehlen = false;
+    const verlauf = [
+      { frage: "Was ist Energie?", antwort: "Die Fähigkeit, Arbeit zu verrichten." },
+      { frage: "Einheit?", antwort: "Joule." },
+    ];
+    const s = new FreiSteuerung(
+      api({
+        stand: async () => {
+          if (sollFehlen) throw new Error("Verbindung vorübergehend nicht erreichbar.");
+          return { ...STAND, chat_id: "chat-1", verbindung, verlauf };
+        },
+      }),
+    );
+
+    await s.lade();
+    expect(s.zustand().stand?.verbindung).toBe("Claude-Abo · Opus 5.5");
+    expect(s.zustand().stand?.verlauf).toEqual(verlauf);
+
+    // Switch connection and reload stand: history stays intact.
+    verbindung = "OpenAI · GPT";
+    await s.lade();
+    expect(s.zustand().stand?.verbindung).toBe("OpenAI · GPT");
+    expect(s.zustand().stand?.verlauf).toEqual(verlauf);
+
+    // Transient stand failure after switching must not wipe visible chat history.
+    sollFehlen = true;
+    await s.lade();
+    expect(s.zustand().stand?.bereit).toBe(false);
+    expect(s.zustand().stand?.chat_id).toBe("chat-1");
+    expect(s.zustand().stand?.verlauf).toEqual(verlauf);
+  });
+
+  it("clears the active chat via frisch() on deletion so a subsequent stand() failure does not revive it", async () => {
+    let sollFehlen = false;
+    const verlauf = [{ frage: "Hallo", antwort: "Hi" }];
+    const loeschen = vi.fn(async () => {});
+    const s = new FreiSteuerung(
+      api({
+        loeschen,
+        stand: async () => {
+          if (sollFehlen) throw new Error("Stand fehlgeschlagen.");
+          return { ...STAND, chat_id: "chat-offen", verlauf };
+        },
+      }),
+    );
+
+    await s.lade();
+    expect(s.zustand().stand?.chat_id).toBe("chat-offen");
+    expect(s.zustand().stand?.verlauf).toEqual(verlauf);
+
+    // Deleting a different chat keeps the active chat visible even if stand() fails afterward.
+    sollFehlen = true;
+    await s.loeschen("chat-anderer");
+    expect(loeschen).toHaveBeenCalledWith("chat-anderer");
+    expect(s.zustand().stand?.chat_id).toBe("chat-offen");
+    expect(s.zustand().stand?.verlauf).toEqual(verlauf);
+
+    // Deleting the active chat clears it immediately before lade(), so stand() failure cannot revive it.
+    await s.loeschen("chat-offen");
+    expect(loeschen).toHaveBeenCalledWith("chat-offen");
+    expect(s.zustand().stand?.chat_id).toBeNull();
+    expect(s.zustand().stand?.verlauf).toEqual([]);
+  });
+
   it("recovers cleanly after „Der Tutor antwortet noch. Einen Moment.“ so the next prompt succeeds (#2401)", async () => {
     let aufruf = 0;
     const s = new FreiSteuerung(
