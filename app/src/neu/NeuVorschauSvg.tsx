@@ -1,17 +1,20 @@
 import type { NeuigkeitGrafik } from "./neuigkeiten";
 
 function waehleGrafik(grafik: NeuigkeitGrafik | undefined, ziel: string | undefined): NeuigkeitGrafik {
+  // Respect explicit grafik (including "allgemein"); derive from ziel only when grafik is omitted.
   if (grafik) return grafik;
   const basis = ziel?.replace(/^#/, "").split("/")[0];
   if (basis === "gehirn") return "gehirn";
   if (basis === "wiederholen") return "wiederholen";
-  if (basis === "tutor" || basis === "faecher") return "whiteboard";
+  if (basis === "tutor" || basis === "faecher" || basis === "lernen") return "whiteboard";
+  if (basis === "dateien" || basis === "notizen" || basis === "ablage" || basis === "eingang") return "dokument";
   return "allgemein";
 }
 
 /**
- * Themed SVG preview illustrations for the 2-column "Was ist neu" showcase.
- * Uses only DESIGN.md CSS variables so light and dark themes stay crisp and high-contrast.
+ * Lightweight animated SVG previews for the 2-column "Was ist neu" showcase.
+ * Uses only DESIGN.md CSS variables so light and dark themes stay crisp, and pauses automatically
+ * under :root[data-anim="aus"] ("Weniger Bewegung"). Every frame is complete without animation.
  */
 export function NeuVorschauSvg({
   grafik,
@@ -34,7 +37,7 @@ export function NeuVorschauSvg({
         data-grafik="stift"
       >
         <rect x="0" y="0" width="460" height="212" rx="8" fill="var(--sheet)" />
-        {/* Kariertes A4-Schreibblatt */}
+        {/* Kariertes Schreibblatt */}
         <rect x="20" y="16" width="420" height="136" rx="6" fill="var(--paper)" stroke="var(--rule)" strokeWidth="1.5" />
         <g stroke="var(--rule)" strokeWidth="0.7" opacity="0.55">
           <line x1="20" y1="44" x2="440" y2="44" />
@@ -50,17 +53,17 @@ export function NeuVorschauSvg({
 
         {/* Handgeschriebener Zug + Auswahlrahmen */}
         <path
-          d="M58 106 C84 62, 118 62, 142 104 C160 132, 186 84, 212 88"
+          d="M54 106 C80 62, 114 62, 138 104 C156 132, 182 84, 208 88"
           fill="none"
           stroke="var(--ink)"
           strokeWidth="3"
           strokeLinecap="round"
         />
         <rect
-          x="248"
-          y="46"
-          width="156"
-          height="78"
+          x="244"
+          y="42"
+          width="164"
+          height="84"
           rx="6"
           fill="var(--accent-soft)"
           stroke="var(--accent)"
@@ -68,65 +71,74 @@ export function NeuVorschauSvg({
           strokeDasharray="5 4"
         />
         <path
-          className="neu-anim-pfad"
-          d="M270 96 Q304 56 338 92 T386 76"
+          className="neu-anim-zug"
+          d="M266 94 Q302 52 338 90 T390 72"
           fill="none"
           stroke="var(--x3)"
           strokeWidth="3.5"
           strokeLinecap="round"
+          pathLength="100"
         />
-        <text x="326" y="114" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--accent)">
-          Auswahl · 1–5 Farbe · ↑↓←→
+        <text x="326" y="114" textAnchor="middle" fontSize="11" fontWeight="600" fill="var(--accent)">
+          Stift zeichnet · Maus schiebt
         </text>
 
-        {/* Werkzeugleiste unten: 5 Farben + Nur Stift */}
+        {/* Werkzeugleiste unten: 5 Farben + Status */}
         <g transform="translate(20, 166)">
           <circle cx="16" cy="16" r="10" fill="var(--ink)" stroke="var(--rule-stark)" strokeWidth="1.5" />
-          <text x="16" y="20" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--sheet)">
+          <text x="16" y="20" textAnchor="middle" fontSize="10" fontWeight="700" fill="var(--sheet)">
             1
           </text>
           <circle cx="44" cy="16" r="10" fill="var(--x1)" stroke="var(--rule-stark)" strokeWidth="1.5" />
-          <text x="44" y="20" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--sheet)">
+          <text x="44" y="20" textAnchor="middle" fontSize="10" fontWeight="700" fill="var(--sheet)">
             2
           </text>
           <circle cx="72" cy="16" r="10" fill="var(--bad)" stroke="var(--rule-stark)" strokeWidth="1.5" />
-          <text x="72" y="20" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--sheet)">
+          <text x="72" y="20" textAnchor="middle" fontSize="10" fontWeight="700" fill="var(--sheet)">
             3
           </text>
           <circle cx="100" cy="16" r="10" fill="var(--ok)" stroke="var(--rule-stark)" strokeWidth="1.5" />
-          <text x="100" y="20" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--sheet)">
+          <text x="100" y="20" textAnchor="middle" fontSize="10" fontWeight="700" fill="var(--sheet)">
             4
           </text>
-          <circle cx="128" cy="16" r="10" fill="var(--x3)" stroke="var(--accent)" strokeWidth="2.5" />
-          <text x="128" y="20" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--sheet)">
+          <circle
+            className="neu-anim-knoten"
+            cx="128"
+            cy="16"
+            r="10"
+            fill="var(--x3)"
+            stroke="var(--accent)"
+            strokeWidth="2.5"
+          />
+          <text x="128" y="20" textAnchor="middle" fontSize="10" fontWeight="700" fill="var(--sheet)">
             5
           </text>
 
           <rect
             x="160"
             y="3"
-            width="138"
+            width="142"
             height="26"
-            rx="13"
+            rx="6"
             fill="var(--accent-soft)"
             stroke="var(--ok)"
             strokeWidth="1.2"
           />
-          <text x="229" y="20" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--ok)">
+          <text x="231" y="20" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ok)">
             ✓ Nur Stift zeichnet
           </text>
 
           <rect
-            x="310"
+            x="314"
             y="3"
-            width="110"
+            width="106"
             height="26"
-            rx="13"
+            rx="6"
             fill="var(--paper)"
             stroke="var(--rule-stark)"
             strokeWidth="1.2"
           />
-          <text x="365" y="20" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--ink)">
+          <text x="367" y="20" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ink)">
             ↩ Strg+Z
           </text>
         </g>
@@ -144,54 +156,67 @@ export function NeuVorschauSvg({
         data-grafik="whiteboard"
       >
         <rect x="0" y="0" width="460" height="212" rx="8" fill="var(--sheet)" />
-        {/* Äußere, ausgeblendete Kacheln außerhalb des Sichtfelds */}
-        <rect x="18" y="22" width="74" height="44" rx="6" fill="var(--faint)" stroke="var(--rule)" strokeDasharray="3 3" />
-        <rect x="368" y="22" width="74" height="44" rx="6" fill="var(--faint)" stroke="var(--rule)" strokeDasharray="3 3" />
-        <rect x="18" y="130" width="74" height="44" rx="6" fill="var(--faint)" stroke="var(--rule)" strokeDasharray="3 3" />
-        <rect x="368" y="130" width="74" height="44" rx="6" fill="var(--faint)" stroke="var(--rule)" strokeDasharray="3 3" />
+        {/* Äußere, gedämpfte Kacheln außerhalb des Sichtfelds */}
+        <rect x="18" y="24" width="70" height="44" rx="6" fill="var(--faint)" stroke="var(--rule)" strokeDasharray="3 3" />
+        <rect x="372" y="24" width="70" height="44" rx="6" fill="var(--faint)" stroke="var(--rule)" strokeDasharray="3 3" />
+        <rect x="18" y="128" width="70" height="44" rx="6" fill="var(--faint)" stroke="var(--rule)" strokeDasharray="3 3" />
+        <rect x="372" y="128" width="70" height="44" rx="6" fill="var(--faint)" stroke="var(--rule)" strokeDasharray="3 3" />
 
-        {/* Sichtfeld-Rahmen (Viewport) */}
+        {/* Sichtfeld-Rahmen */}
         <rect
-          x="104"
-          y="18"
-          width="252"
-          height="140"
+          x="100"
+          y="16"
+          width="260"
+          height="144"
           rx="8"
           fill="var(--paper)"
           stroke="var(--accent)"
-          strokeWidth="2"
+          strokeWidth="1.8"
         />
-        <text x="116" y="34" fontSize="9.5" fontWeight="600" fill="var(--accent)">
+        <text x="114" y="34" fontSize="10.5" fontWeight="600" fill="var(--accent)">
           Sichtbarer Ausschnitt
         </text>
 
-        {/* Aktive Kacheln im Sichtfeld */}
-        <rect x="118" y="44" width="106" height="46" rx="6" fill="var(--sheet)" stroke="var(--rule-stark)" strokeWidth="1.4" />
-        <line x1="130" y1="60" x2="196" y2="60" stroke="var(--ink)" strokeWidth="2.5" strokeLinecap="round" />
-        <line x1="130" y1="73" x2="178" y2="73" stroke="var(--muted)" strokeWidth="2" strokeLinecap="round" />
-
-        <rect
-          className="neu-anim-knoten"
-          x="236"
-          y="44"
-          width="106"
-          height="46"
-          rx="6"
-          fill="var(--accent-soft)"
-          stroke="var(--ok)"
+        {/* Verbindungslinie zwischen Matrix-Zellen */}
+        <path
+          className="neu-anim-pfad"
+          d="M220 67 H240 M292 90 V106 H230"
+          fill="none"
+          stroke="var(--accent)"
           strokeWidth="1.8"
+          strokeLinecap="round"
         />
-        <line x1="248" y1="60" x2="318" y2="60" stroke="var(--ok)" strokeWidth="2.5" strokeLinecap="round" />
-        <line x1="248" y1="73" x2="294" y2="73" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" />
 
+        {/* Kachel 1 */}
+        <rect x="114" y="44" width="106" height="46" rx="6" fill="var(--sheet)" stroke="var(--rule-stark)" strokeWidth="1.4" />
+        <line x1="126" y1="60" x2="194" y2="60" stroke="var(--ink)" strokeWidth="2.5" strokeLinecap="round" />
+        <line x1="126" y1="73" x2="174" y2="73" stroke="var(--muted)" strokeWidth="2" strokeLinecap="round" />
+
+        {/* Aktive Kachel 2 gleitet ruhig ins Raster */}
+        <g className="neu-anim-kachel">
+          <rect
+            x="240"
+            y="44"
+            width="106"
+            height="46"
+            rx="6"
+            fill="var(--accent-soft)"
+            stroke="var(--ok)"
+            strokeWidth="1.8"
+          />
+          <line x1="252" y1="60" x2="322" y2="60" stroke="var(--ok)" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="252" y1="73" x2="298" y2="73" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" />
+        </g>
+
+        {/* Kachel 3 */}
         <rect x="166" y="102" width="128" height="44" rx="6" fill="var(--sheet)" stroke="var(--rule-stark)" strokeWidth="1.4" />
         <line x1="180" y1="118" x2="274" y2="118" stroke="var(--ink)" strokeWidth="2.5" strokeLinecap="round" />
         <line x1="180" y1="131" x2="244" y2="131" stroke="var(--muted)" strokeWidth="2" strokeLinecap="round" />
 
-        {/* Status-Leiste */}
-        <rect x="116" y="172" width="228" height="26" rx="13" fill="var(--accent-soft)" stroke="var(--ok)" strokeWidth="1.1" />
-        <text x="230" y="189" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--ok)">
-          ✓ Nur sichtbare &amp; gewählte Kacheln aktiv
+        {/* Status-Zeile */}
+        <rect x="112" y="172" width="236" height="26" rx="6" fill="var(--accent-soft)" stroke="var(--ok)" strokeWidth="1.1" />
+        <text x="230" y="189" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ok)">
+          ✓ Raster &amp; Kacheln live
         </text>
       </svg>
     );
@@ -220,16 +245,16 @@ export function NeuVorschauSvg({
           stroke="var(--accent)"
           strokeWidth="2"
         />
-        <circle cx="152" cy="104" r="14" fill="var(--faint)" stroke="var(--rule-stark)" strokeWidth="1.5" />
+        <circle className="neu-anim-knoten" cx="152" cy="104" r="14" fill="var(--faint)" stroke="var(--rule-stark)" strokeWidth="1.5" />
         <text x="152" y="108" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--ink)">
           G1
         </text>
-        <circle cx="212" cy="74" r="14" fill="var(--faint)" stroke="var(--rule-stark)" strokeWidth="1.5" />
+        <circle className="neu-anim-knoten-2" cx="212" cy="74" r="14" fill="var(--faint)" stroke="var(--rule-stark)" strokeWidth="1.5" />
         <text x="212" y="78" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--ink)">
           G2
         </text>
         <circle
-          className="neu-anim-knoten"
+          className="neu-anim-knoten-3"
           cx="276"
           cy="100"
           r="19"
@@ -240,13 +265,16 @@ export function NeuVorschauSvg({
         <text x="276" y="104" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--ok)">
           G3
         </text>
-        <circle cx="236" cy="132" r="16" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="2" />
+        <circle className="neu-anim-knoten-2" cx="236" cy="132" r="16" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="2" />
         <text x="236" y="136" textAnchor="middle" fontSize="10" fontWeight="700" fill="var(--accent)">
           G5
         </text>
-        <rect x="92" y="172" width="276" height="26" rx="13" fill="var(--accent-soft)" stroke="var(--ok)" strokeWidth="1.1" />
-        <text x="230" y="189" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--ok)">
-          Cortex · Lernstand &amp; Verknüpfungen live
+
+        {/* Fortschrittsbalken */}
+        <rect x="92" y="174" width="276" height="22" rx="6" fill="var(--faint)" stroke="var(--rule)" strokeWidth="1.1" />
+        <rect className="neu-anim-balken" x="94" y="176" width="272" height="18" rx="4" fill="var(--accent-soft)" />
+        <text x="230" y="189" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ok)">
+          Cortex &amp; Live-Schritte aktiv
         </text>
       </svg>
     );
@@ -262,16 +290,18 @@ export function NeuVorschauSvg({
         data-grafik="wiederholen"
       >
         <rect x="0" y="0" width="460" height="212" rx="8" fill="var(--sheet)" />
-        <rect x="52" y="24" width="356" height="122" rx="8" fill="var(--paper)" stroke="var(--rule-stark)" strokeWidth="1.6" />
-        <text x="72" y="48" fontSize="10" fontWeight="600" fill="var(--accent)">
+        <rect x="52" y="20" width="356" height="130" rx="8" fill="var(--paper)" stroke="var(--rule-stark)" strokeWidth="1.6" />
+        <text x="72" y="46" fontSize="10.5" fontWeight="600" fill="var(--accent)">
           Karte · Aktives Abrufen
         </text>
         <line x1="72" y1="68" x2="340" y2="68" stroke="var(--ink)" strokeWidth="3" strokeLinecap="round" />
         <line x1="72" y1="86" x2="296" y2="86" stroke="var(--muted)" strokeWidth="2.5" strokeLinecap="round" />
-        <rect x="72" y="104" width="140" height="26" rx="6" fill="var(--accent-soft)" stroke="var(--ok)" strokeWidth="1.3" />
-        <text x="142" y="121" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--ok)">
-          ✓ Antwort geprüft
-        </text>
+        <g className="neu-anim-zeile">
+          <rect x="72" y="104" width="156" height="28" rx="6" fill="var(--accent-soft)" stroke="var(--ok)" strokeWidth="1.3" />
+          <text x="150" y="122" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ok)">
+            ✓ Antwort aufgedeckt
+          </text>
+        </g>
 
         {/* Bewertungs-Knöpfe */}
         <g transform="translate(52, 164)">
@@ -283,15 +313,81 @@ export function NeuVorschauSvg({
           <text x="133" y="18" textAnchor="middle" fontSize="10" fill="var(--muted)">
             2 Schwer
           </text>
-          <rect x="184" y="0" width="82" height="28" rx="6" fill="var(--accent-soft)" stroke="var(--ok)" strokeWidth="1.5" />
-          <text x="225" y="18" textAnchor="middle" fontSize="10" fontWeight="700" fill="var(--ok)">
-            3 Gut
-          </text>
+          <g className="neu-anim-knoten">
+            <rect x="184" y="0" width="82" height="28" rx="6" fill="var(--accent-soft)" stroke="var(--ok)" strokeWidth="1.6" />
+            <text x="225" y="18" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--ok)">
+              3 Gut
+            </text>
+          </g>
           <rect x="276" y="0" width="80" height="28" rx="6" fill="var(--paper)" stroke="var(--rule)" />
           <text x="316" y="18" textAnchor="middle" fontSize="10" fill="var(--muted)">
             4 Leicht
           </text>
         </g>
+      </svg>
+    );
+  }
+
+  if (art === "dokument") {
+    return (
+      <svg
+        className="neu-popup-svg"
+        viewBox="0 0 460 212"
+        role="img"
+        aria-label={`Vorschau: ${titel}`}
+        data-grafik="dokument"
+      >
+        <rect x="0" y="0" width="460" height="212" rx="8" fill="var(--sheet)" />
+        {/* Linke Editor-Hälfte */}
+        <rect x="22" y="18" width="206" height="142" rx="6" fill="var(--paper)" stroke="var(--rule-stark)" strokeWidth="1.4" />
+        <text x="36" y="38" fontSize="10.5" fontWeight="600" fill="var(--accent)">
+          Quelltext &amp; Notizen
+        </text>
+        <line x1="36" y1="54" x2="178" y2="54" stroke="var(--ink)" strokeWidth="2.5" strokeLinecap="round" />
+        <line x1="36" y1="70" x2="152" y2="70" stroke="var(--muted)" strokeWidth="2" strokeLinecap="round" />
+        <line x1="36" y1="86" x2="128" y2="86" stroke="var(--muted)" strokeWidth="2" strokeLinecap="round" />
+        <rect className="neu-anim-cursor" x="134" y="79" width="2" height="14" fill="var(--accent)" />
+
+        {/* Schwebender Vorschlag (Autocomplete) */}
+        <g className="neu-anim-zeile">
+          <rect x="52" y="98" width="160" height="50" rx="6" fill="var(--sheet)" stroke="var(--accent)" strokeWidth="1.3" />
+          <rect x="58" y="104" width="148" height="18" rx="4" fill="var(--accent-soft)" />
+          <text x="66" y="117" fontFamily="var(--mono)" fontSize="11" fontWeight="600" fill="var(--accent)">
+            \begin&#123;align&#125;
+          </text>
+          <text x="66" y="138" fontFamily="var(--mono)" fontSize="11" fill="var(--muted)">
+            \frac&#123;a&#125;&#123;b&#125;
+          </text>
+        </g>
+
+        {/* Rechte Vorschau-Hälfte */}
+        <rect x="242" y="18" width="196" height="142" rx="6" fill="var(--paper)" stroke="var(--rule)" strokeWidth="1.4" />
+        <text x="256" y="38" fontSize="10.5" fontWeight="600" fill="var(--muted)">
+          PDF / Vorschau
+        </text>
+        <rect x="258" y="50" width="164" height="94" rx="4" fill="var(--sheet)" stroke="var(--rule)" strokeWidth="1" />
+        <line x1="274" y1="70" x2="404" y2="70" stroke="var(--ink)" strokeWidth="2.5" strokeLinecap="round" />
+        <line x1="274" y1="88" x2="380" y2="88" stroke="var(--muted)" strokeWidth="2" strokeLinecap="round" />
+        <rect
+          className="neu-anim-knoten"
+          x="274"
+          y="104"
+          width="116"
+          height="24"
+          rx="4"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
+          strokeWidth="1"
+        />
+        <text x="332" y="120" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--accent)">
+          E = mc²
+        </text>
+
+        {/* Status-Leiste */}
+        <rect x="116" y="172" width="228" height="26" rx="6" fill="var(--accent-soft)" stroke="var(--ok)" strokeWidth="1.1" />
+        <text x="230" y="189" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ok)">
+          ✓ Vorschau &amp; Suche synchron
+        </text>
       </svg>
     );
   }
@@ -305,16 +401,34 @@ export function NeuVorschauSvg({
       data-grafik="allgemein"
     >
       <rect x="0" y="0" width="460" height="212" rx="8" fill="var(--sheet)" />
-      <rect x="34" y="22" width="392" height="168" rx="8" fill="var(--paper)" stroke="var(--rule)" strokeWidth="1.5" />
-      <rect x="54" y="42" width="96" height="22" rx="11" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1.2" />
-      <text x="102" y="57" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--accent)">
-        Neu im Release
+      {/* Mini-Fenster */}
+      <rect x="24" y="18" width="412" height="176" rx="8" fill="var(--paper)" stroke="var(--rule-stark)" strokeWidth="1.5" />
+      {/* Linke Seitenleiste */}
+      <rect x="36" y="32" width="110" height="148" rx="6" fill="var(--sheet)" stroke="var(--rule)" strokeWidth="1" />
+      <rect x="46" y="44" width="90" height="22" rx="4" fill="var(--faint)" />
+      <rect className="neu-anim-knoten" x="46" y="74" width="90" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1.2" />
+      <text x="91" y="90" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--accent)">
+        Neu aktiv
       </text>
-      <line x1="54" y1="86" x2="348" y2="86" stroke="var(--ink)" strokeWidth="3.2" strokeLinecap="round" />
-      <line x1="54" y1="106" x2="310" y2="106" stroke="var(--muted)" strokeWidth="2.4" strokeLinecap="round" />
-      <line x1="54" y1="124" x2="270" y2="124" stroke="var(--rule-stark)" strokeWidth="2.4" strokeLinecap="round" />
-      <rect x="54" y="148" width="128" height="24" rx="12" fill="var(--sheet)" stroke="var(--ok)" strokeWidth="1.2" />
-      <text x="118" y="164" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--ok)">
+      <rect x="46" y="106" width="90" height="20" rx="4" fill="var(--faint)" />
+      <rect x="46" y="134" width="70" height="20" rx="4" fill="var(--faint)" />
+
+      {/* Rechte Detailkarte */}
+      <g className="neu-anim-zeile">
+        <rect x="160" y="32" width="262" height="106" rx="6" fill="var(--sheet)" stroke="var(--rule)" strokeWidth="1.2" />
+        <rect x="176" y="46" width="106" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1" />
+        <text x="229" y="61" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--accent)">
+          Neu im Release
+        </text>
+        <line x1="176" y1="84" x2="394" y2="84" stroke="var(--ink)" strokeWidth="3" strokeLinecap="round" />
+        <line x1="176" y1="102" x2="352" y2="102" stroke="var(--muted)" strokeWidth="2.4" strokeLinecap="round" />
+        <line x1="176" y1="118" x2="310" y2="118" stroke="var(--rule-stark)" strokeWidth="2.2" strokeLinecap="round" />
+      </g>
+
+      {/* Live-Fortschritt unten */}
+      <rect x="160" y="150" width="262" height="30" rx="6" fill="var(--faint)" stroke="var(--rule)" strokeWidth="1" />
+      <rect className="neu-anim-balken" x="162" y="152" width="258" height="26" rx="4" fill="var(--accent-soft)" />
+      <text x="291" y="169" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ok)">
         ✓ Direkt ausprobieren
       </text>
     </svg>

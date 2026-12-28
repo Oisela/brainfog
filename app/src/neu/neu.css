@@ -221,6 +221,7 @@
   width: 100%;
   height: auto;
   display: block;
+  font-family: var(--sans);
 }
 .neu-popup-bild {
   display: block;
@@ -230,8 +231,15 @@
   border-radius: var(--r-sm);
   background: var(--sheet);
 }
+.neu-popup-medien-pause {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+}
 .neu-popup-medien-knopf {
-  margin: var(--s4) 0;
+  margin: 0;
 }
 .neu-popup-buehne-text {
   display: flex;
@@ -325,7 +333,8 @@
   color: var(--ink);
 }
 
-/* Dezente SVG-Animationen (werden über :root[data-anim="aus"] in base.css automatisch angehalten) */
+/* Animierte SVG-Vorschauen (werden über :root[data-anim="aus"] in base.css automatisch angehalten).
+   Grundzustand bleibt ohne Animation vollständig lesbar (DESIGN.md). */
 @keyframes neu-puls {
   0%,
   100% {
@@ -343,10 +352,74 @@
     stroke-dashoffset: 0;
   }
 }
+@keyframes neu-zeichnen {
+  0% {
+    stroke-dashoffset: 100;
+  }
+  45%,
+  85% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: 100;
+  }
+}
+@keyframes neu-gleit {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes neu-balken {
+  0% {
+    transform: scaleX(0.35);
+  }
+  60%,
+  100% {
+    transform: scaleX(1);
+  }
+}
+@keyframes neu-cursor {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.25;
+  }
+}
 .neu-anim-knoten {
-  animation: neu-puls 2.8s ease-in-out infinite;
+  animation: neu-puls 2.6s ease-in-out infinite;
+}
+.neu-anim-knoten-2 {
+  animation: neu-puls 2.6s ease-in-out 0.6s infinite;
+}
+.neu-anim-knoten-3 {
+  animation: neu-puls 2.6s ease-in-out 1.2s infinite;
 }
 .neu-anim-pfad {
   stroke-dasharray: 6 6;
   animation: neu-leitung 2.2s linear infinite;
+}
+.neu-anim-zug {
+  stroke-dasharray: 100;
+  animation: neu-zeichnen 3.6s ease-in-out infinite;
+}
+.neu-anim-kachel {
+  animation: neu-gleit 3s ease-in-out infinite;
+}
+.neu-anim-zeile {
+  animation: neu-gleit 3.2s ease-in-out infinite;
+}
+.neu-anim-balken {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: neu-balken 3.6s ease-in-out infinite;
+}
+.neu-anim-cursor {
+  animation: neu-cursor 1.1s steps(1) infinite;
 }

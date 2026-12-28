@@ -21,7 +21,7 @@ import daten from "./neuigkeiten.json";
 
 export type NeuigkeitArt = "feature" | "bug";
 
-export const NEUIGKEIT_GRAFIKEN = ["stift", "whiteboard", "gehirn", "wiederholen", "allgemein"] as const;
+export const NEUIGKEIT_GRAFIKEN = ["stift", "whiteboard", "gehirn", "wiederholen", "dokument", "allgemein"] as const;
 export type NeuigkeitGrafik = (typeof NEUIGKEIT_GRAFIKEN)[number];
 
 export interface Neuigkeit {

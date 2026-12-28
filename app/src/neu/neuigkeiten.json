@@ -198,7 +198,7 @@
       "ziel": "tutor",
       "probier": "Öffne in einer Lektion das Schritte-Menü der Plan-Leiste und springe zu einem anderen Schritt.",
       "art": "feature",
-      "grafik": "allgemein"
+      "grafik": "whiteboard"
     },
     {
       "id": "lektion-fenster-minimieren-0883",
@@ -399,7 +399,7 @@
       "ziel": "dateien",
       "probier": "Öffne eine LaTeX-Datei in einem schmalen Bereich und tippe einen Befehl, um die Vorschläge unbeschnitten zu sehen.",
       "art": "feature",
-      "grafik": "allgemein"
+      "grafik": "dokument"
     },
     {
       "id": "notizen-snippet-randfaelle-0881",
