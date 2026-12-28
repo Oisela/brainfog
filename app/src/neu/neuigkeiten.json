@@ -1,4 +1,117 @@
 {
+  "0.8.88": [
+    {
+      "id": "einheitliche-modellliste-0888",
+      "titel": "Einheitliche, gruppierte Modellliste überall",
+      "kurz": "Nach Abo / API und Verbindung sortiert.",
+      "satz": "Alle Modell-Auswahlen in Tutor, Einstellungen und Werkstatt zeigen jetzt dieselbe gruppierte Liste (Abo / API, Verbindung und Anbieter, Modell) samt sitzungsbezogener Verbindungswahl im geführten Tutor ohne stilles Ausweichen.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Öffne im Tutor oder in Einstellungen › Verbindungen & MCP die Modellliste und vergleiche die Gruppierung nach Abo und API.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "openrouter-eigene-modelle-0888",
+      "titel": "Eigene OpenRouter-Modellliste pflegen",
+      "kurz": "Nur gewählte Modelle, ohne Nummerierung.",
+      "satz": "Bei OpenRouter-Verbindungen verwaltest du jetzt deine eigene Liste aus provider/model-Einträgen und empfohlenen Presets ohne globale Nummerierung, sodass nur diese Modelle in den Auswahlen erscheinen.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Öffne Einstellungen › Verbindungen & MCP, bearbeite eine OpenRouter-Verbindung und füge eigene Modelle oder Presets hinzu.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "fallback-schalter-dnd-0888",
+      "titel": "Automatisches Ausweichen steuern und per Ziehen sortieren",
+      "kurz": "Schalter, Zieh-Griff und stabiler Chat-Verlauf.",
+      "satz": "Unter Einstellungen › Verbindungen & MCP kannst du das automatische Ausweichen jetzt abschalten und die Fallback-Reihenfolge per Griff oder Pfeilen sortieren, während dein Chat-Verlauf bei Verbindungswechsel erhalten bleibt.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Öffne Einstellungen › Verbindungen & MCP und teste unter „Automatisches Ausweichen & Kostenschutz“ den Schalter und den Zieh-Griff.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "api-verbrauch-kopfzeile-0888",
+      "titel": "Kompakte API-Verbrauchsanzeige in der Kopfzeile",
+      "kurz": "Aktueller Verbrauch und Details per Klick.",
+      "satz": "Sobald API-Verbrauch oder ein Budget vorliegt, zeigt ein kompaktes Badge in der Kopfzeile deinen aktuellen Stand und öffnet per Klick die Aufschlüsselung nach Zeitraum, Stimme und Verbindung.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Klicke bei aktiver API-Verbindung oben in der Kopfzeile auf das Verbrauchs-Badge für die Detailansicht.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "schreib-coach-notizen-brett-0888",
+      "titel": "Schreib-Coach in Notizen, Whiteboard und mit Gründlichkeit",
+      "kurz": "Sanft, Ausgewogen oder Gründlich wählbar.",
+      "satz": "Der Schreib-Coach lässt sich jetzt in Notizen und direkt pro Whiteboard ein- oder ausschalten und bietet über sein neues Menü die Gründlichkeit (Sanft, Ausgewogen, Gründlich) sowie den Standard beim Öffnen.",
+      "ziel": "notizen",
+      "probier": "Öffne eine Notiz oder ein Whiteboard und klicke bei „Schreib-Coach“ auf das Einstellungs-Symbol für Gründlichkeit und Standard-Stufe.",
+      "art": "feature",
+      "grafik": "stift"
+    },
+    {
+      "id": "latex-panels-layout-0888",
+      "titel": "LaTeX-Bereiche verschieben, skalieren und minimieren",
+      "kurz": "Flexibles Layout für Editor, PDF und Konsole.",
+      "satz": "In der LaTeX-Arbeitsfläche kannst du Gliederung, Editor, PDF-Vorschau und Konsole jetzt per Ziehen oder Pfeilknöpfen anordnen, an den Trennlinien in der Größe anpassen und bei Bedarf minimieren.",
+      "ziel": "dateien",
+      "probier": "Öffne eine .tex-Datei und teste die Pfeil-, Minimieren- und Größen-Regler an den einzelnen Bereichen.",
+      "art": "feature",
+      "grafik": "dokument"
+    },
+    {
+      "id": "web-kachel-suche-0888",
+      "titel": "Link-Vorschläge und Suchmaschine für Web-Kacheln",
+      "kurz": "Vorhandene Links vorschlagen, Suche im Browser.",
+      "satz": "Web-Kacheln auf dem Whiteboard schlagen dir jetzt vorhandene Links vor und öffnen normale Suchbegriffe direkt über deine unter Einstellungen › Darstellung gewählte Suchmaschine im Systembrowser.",
+      "ziel": "einstellungen/darstellung",
+      "probier": "Wähle unter Einstellungen › Darstellung deine Suchmaschine für Web-Kacheln und gib auf dem Whiteboard eine URL oder einen Suchbegriff ein.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "tutor-wikilink-autocomplete-0888",
+      "titel": "Wikilinks mit [[ direkt im Tutor-Eingabefeld",
+      "kurz": "Vault-Dateien und Notizen schnell verlinken.",
+      "satz": "Im Tutor-Eingabefeld öffnet [[ jetzt eine Autovervollständigung für Dateien und Notizen aus deinem Vault, damit du sie per Mausklick, Enter oder Tab direkt einfügen kannst.",
+      "ziel": "tutor",
+      "probier": "Tippe im Tutor-Eingabefeld „[[“ ein und wähle eine Notiz oder Datei aus der Vorschlagsliste.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "pdf-ausschnitte-seitenpruefung-0888",
+      "titel": "Fehlertolerante PDF-Ausschnitte auf dem Whiteboard",
+      "kurz": "Echtes Seitenformat und Vorab-Seitenprüfung.",
+      "satz": "PDF-Ausschnitte auf dem Whiteboard prüfen die Seitenzahl jetzt vorab, berechnen fehlende Kachelmaße aus dem echten Seitenformat samt Hochformat-Erkennung und bleiben ohne abgeschnittene Ränder lesbar.",
+      "ziel": "tutor",
+      "probier": "Lass dir vom Tutor eine Abbildung aus einem PDF-Skriptum als Ausschnitt aufs Whiteboard legen.",
+      "art": "feature",
+      "grafik": "dokument"
+    },
+    {
+      "id": "audio-ausgabe-waechter-0888",
+      "titel": "Behoben: Sprachausgabe lief nach Kopfhörer-Trennung weiter",
+      "satz": "Ein nativer Audio-Ausgabe-Wächter schaltet laufende Sprach- und Live-Ausgabe beim Trennen der Kopfhörer sofort stumm, während aktive Symbol-Schalter in Sprach- und Tutor-Leiste klarer hervorgehoben sind.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "web-eingabe-position-0888",
+      "titel": "Behoben: Web-Kachel-URL-Eingabe überdeckte Vorschläge",
+      "satz": "Das Eingabefeld in Web-Kacheln ist jetzt aus der absoluten Positionierung gelöst, sodass Fokus, Vorschläge und Fehlermeldungen ohne Layout-Konflikt sichtbar bleiben.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "vzeile-grid-marken-0888",
+      "titel": "Behoben: Umbrechende Status-Marken in Verbindungszeilen",
+      "satz": "Verbindungszeilen in Einstellungen › Verbindungen & MCP nutzen jetzt ein 6-Spalten-Grid mit rechtsbündigen Status-Marken und umbrechenden Textzellen, damit auch Zeilen mit Verbrauchsanzeige sauber auf einer Linie bleiben.",
+      "ziel": "einstellungen/verbindungen",
+      "art": "bug"
+    }
+  ],
   "0.8.87": [
     {
       "id": "key-vor-anlegen-testen-0887",
