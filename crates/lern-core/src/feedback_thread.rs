@@ -1471,13 +1471,8 @@ fn haenge_eintrag_an(
     haenge_eintrag_an_gesperrt(vault, feedback_id, eintrag)
 }
 
-/// Appends a `rueckfrage` entry with 1-click options to a feedback thread.
-pub fn fuege_rueckfrage_hinzu(
-    vault: &Vault,
-    feedback_id: &str,
-    text: &str,
-    optionen: Vec<String>,
-) -> Result<ThreadEintrag> {
+/// Validates and cleans text and 1-click options for a `rueckfrage` entry.
+pub fn pruefe_rueckfrage(text: &str, optionen: Vec<String>) -> Result<(String, Vec<String>)> {
     let text = kuerze(bereinige(text).trim(), TEXT_MAX_ZEICHEN);
     if text.is_empty() {
         return Err(Error::Rejected("rueckfrage text is empty".into()));
@@ -1493,6 +1488,30 @@ pub fn fuege_rueckfrage_hinzu(
             "rueckfrage requires at least one 1-click option".into(),
         ));
     }
+    Ok((text, optionen))
+}
+
+/// Validates and cleans text together with 2–3 preview variants for a `vorschau` entry.
+pub fn pruefe_vorschau(
+    text: &str,
+    varianten: Vec<VorschauVarianteEingabe>,
+) -> Result<(String, Vec<VorschauVariante>)> {
+    let text = kuerze(bereinige(text).trim(), TEXT_MAX_ZEICHEN);
+    if text.is_empty() {
+        return Err(Error::Rejected("vorschau text is empty".into()));
+    }
+    let varianten = pruefe_und_bereinige_vorschau(varianten)?;
+    Ok((text, varianten))
+}
+
+/// Appends a `rueckfrage` entry with 1-click options to a feedback thread.
+pub fn fuege_rueckfrage_hinzu(
+    vault: &Vault,
+    feedback_id: &str,
+    text: &str,
+    optionen: Vec<String>,
+) -> Result<ThreadEintrag> {
+    let (text, optionen) = pruefe_rueckfrage(text, optionen)?;
     let eintrag = ThreadEintrag {
         id: Id::new().to_string(),
         art: ThreadEintragArt::Rueckfrage,
@@ -1518,11 +1537,7 @@ pub fn fuege_vorschau_hinzu(
     text: &str,
     varianten: Vec<VorschauVarianteEingabe>,
 ) -> Result<ThreadEintrag> {
-    let text = kuerze(bereinige(text).trim(), TEXT_MAX_ZEICHEN);
-    if text.is_empty() {
-        return Err(Error::Rejected("vorschau text is empty".into()));
-    }
-    let varianten = pruefe_und_bereinige_vorschau(varianten)?;
+    let (text, varianten) = pruefe_vorschau(text, varianten)?;
     let eintrag = ThreadEintrag {
         id: Id::new().to_string(),
         art: ThreadEintragArt::Vorschau,

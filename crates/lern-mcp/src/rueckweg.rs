@@ -219,16 +219,14 @@ impl Werkzeuge {
         if w.trocken {
             let thread = feedback_thread::lade_thread(&self.vault, id)
                 .map_err(fehler("Feedback-Vorschau"))?;
-            if text.trim().is_empty() {
-                return Err("Fehler: Feedback-Vorschau: vorschau text is empty".into());
-            }
-            let bereinigt = feedback_thread::pruefe_und_bereinige_vorschau(varianten)
+            let (text, bereinigt) = feedback_thread::pruefe_vorschau(text, varianten)
                 .map_err(fehler("Feedback-Vorschau"))?;
             return pretty(&json!({
                 "feedback_id": thread.feedback_id,
                 "pfad": format!("eingang/feedback/threads/{}.json", thread.feedback_id),
                 "gespeichert": false,
                 "trocken": true,
+                "text": text,
                 "varianten": bereinigt,
                 "hinweis": "Trockenlauf ohne Fehler, nichts gespeichert.",
             }));
@@ -254,26 +252,14 @@ impl Werkzeuge {
         if w.trocken {
             let thread = feedback_thread::lade_thread(&self.vault, id)
                 .map_err(fehler("Feedback-Rückfrage"))?;
-            if text.trim().is_empty() {
-                return Err("Fehler: Feedback-Rückfrage: rueckfrage text is empty".into());
-            }
-            let bereinigt: Vec<String> = optionen
-                .into_iter()
-                .map(|o| o.trim().to_string())
-                .filter(|o| !o.is_empty())
-                .take(feedback_thread::OPTIONEN_MAX)
-                .collect();
-            if bereinigt.is_empty() {
-                return Err(
-                    "Fehler: Feedback-Rückfrage: rueckfrage requires at least one 1-click option"
-                        .into(),
-                );
-            }
+            let (text, bereinigt) = feedback_thread::pruefe_rueckfrage(text, optionen)
+                .map_err(fehler("Feedback-Rückfrage"))?;
             return pretty(&json!({
                 "feedback_id": thread.feedback_id,
                 "pfad": format!("eingang/feedback/threads/{}.json", thread.feedback_id),
                 "gespeichert": false,
                 "trocken": true,
+                "text": text,
                 "optionen": bereinigt,
                 "hinweis": "Trockenlauf ohne Fehler, nichts gespeichert.",
             }));
@@ -807,5 +793,76 @@ mod tests {
             .feedback_rueckfrage(ID, "Frage?", vec!["Ja".into()], &trocken)
             .is_ok());
         assert!(w.feedback_thread_lesen(ID).is_ok());
+    }
+
+    #[test]
+    fn feedback_trockenlauf_gleicht_kern_und_bauanleitung_nennt_werkzeuge() {
+        use lern_core::feedback_thread::VorschauVarianteEingabe;
+
+        let (d, w) = beispiel();
+        let rel = format!("eingang/feedback/{ID}-knopf.md");
+        schreibe(d.path(), &rel, &feedback_text(ID));
+        let trocken = Wunsch {
+            trocken: true,
+            ..Wunsch::default()
+        };
+
+        // Long option (> 160 chars) is truncated identically in dry run and real write.
+        let lang = "x".repeat(300);
+        let dry_rf = json(
+            &w.feedback_rueckfrage(ID, "Frage\u{0007}?", vec![lang.clone()], &trocken)
+                .unwrap(),
+        );
+        let real_rf = json(
+            &w.feedback_rueckfrage(ID, "Frage\u{0007}?", vec![lang], &jetzt())
+                .unwrap(),
+        );
+        assert_eq!(dry_rf["text"], real_rf["eintrag"]["text"]);
+        assert_eq!(dry_rf["optionen"], real_rf["eintrag"]["optionen"]);
+        assert!(dry_rf["optionen"][0].as_str().unwrap().chars().count() < 200);
+
+        // Control-char-only option or vorschau text is rejected in dry run like in core.
+        assert!(w
+            .feedback_rueckfrage(ID, "Frage?", vec!["\u{0007}".into()], &trocken)
+            .is_err());
+        let varianten = vec![
+            VorschauVarianteEingabe {
+                id: "A".into(),
+                titel: "A".into(),
+                html: Some("<p>A</p>".into()),
+                ..Default::default()
+            },
+            VorschauVarianteEingabe {
+                id: "B".into(),
+                titel: "B".into(),
+                html: Some("<p>B</p>".into()),
+                ..Default::default()
+            },
+        ];
+        assert!(w
+            .feedback_vorschau(ID, "\u{0007}", varianten.clone(), &trocken)
+            .is_err());
+        let dry_vs = json(
+            &w.feedback_vorschau(ID, "Text\u{0007}!", varianten.clone(), &trocken)
+                .unwrap(),
+        );
+        let real_vs = json(
+            &w.feedback_vorschau(ID, "Text\u{0007}!", varianten, &jetzt())
+                .unwrap(),
+        );
+        assert_eq!(dry_vs["text"], real_vs["eintrag"]["text"]);
+
+        // Build guide lists all three feedback write tools under `nicht_schreibbar`.
+        let anleitung = json(&w.bauanleitung_uebersicht().unwrap());
+        let eintrag = anleitung["nicht_schreibbar"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .find(|s| s.starts_with("eingang/feedback/"))
+            .unwrap();
+        assert!(eintrag.contains("feedback_beantworten"));
+        assert!(eintrag.contains("feedback_vorschau"));
+        assert!(eintrag.contains("feedback_rueckfrage"));
     }
 }
