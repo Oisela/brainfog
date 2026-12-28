@@ -16,11 +16,17 @@ describe("Whiteboard & Tutor-Kopf Symmetrie (FB2988, #2988)", () => {
   const brettCss = ohneKommentare(lies("./brett.css"));
   const tutorSeiteCss = ohneKommentare(lies("../tutor/tutor-seite.css"));
 
-  it("keeps all four edges of the board focus ring unmasked inside .tutor-whiteboard", () => {
+  it("keeps all four edges of the board focus ring unmasked and above tiles inside .tutor-whiteboard", () => {
     expect(regel(brettCss, ".tutor-whiteboard .brett-raum:focus-visible")).toMatch(/\boutline-color:\s*transparent;/);
-    const rahmen = regel(brettCss, ".tutor-whiteboard .brett:has(> .brett-raum:focus-visible)");
-    expect(rahmen).toMatch(/\boutline:\s*2px solid var\(--accent\);/);
-    expect(rahmen).toMatch(/\boutline-offset:\s*-2px;/);
+    expect(regel(brettCss, ".tutor-whiteboard .brett:has(> .brett-raum:focus-visible)")).toBe("");
+    const rahmen = regel(brettCss, ".tutor-whiteboard .brett:has(> .brett-raum:focus-visible)::after");
+    expect(rahmen).toMatch(/\bcontent:\s*"";/);
+    expect(rahmen).toMatch(/\bposition:\s*absolute;/);
+    expect(rahmen).toMatch(/\binset:\s*0;/);
+    expect(rahmen).toMatch(/\bbox-sizing:\s*border-box;/);
+    expect(rahmen).toMatch(/\bborder:\s*2px solid var\(--accent\);/);
+    expect(rahmen).toMatch(/\bborder-radius:\s*inherit;/);
+    expect(rahmen).toMatch(/\bpointer-events:\s*none;/);
     // Avoid literal `outline: none` so scripts/ui-pruefe.sh stays clean.
     expect(brettCss).not.toMatch(/\boutline:\s*(none|0)\b/);
   });
@@ -35,12 +41,46 @@ describe("Whiteboard & Tutor-Kopf Symmetrie (FB2988, #2988)", () => {
     expect(stift).toMatch(/\bgap:\s*var\(--s1\);/);
   });
 
-  it("gives .wb-kopf its own inline-size container so narrow PDF/Zettel layouts drop cortex/slash and zoom percentage", () => {
+  it("gives .wb-kopf its own inline-size container without a duplicate wb query", () => {
     expect(tutorSeiteCss).toMatch(/\.tutor-whiteboard\s*>\s*\.wb-kopf[^{]*\{[^}]*\bcontainer:\s*wb-kopf\s*\/\s*inline-size;/);
+    expect(tutorSeiteCss).not.toMatch(/@container\s+wb\s*\(max-width:\s*520px\)/);
     const containerBlock = tutorSeiteCss.match(/@container\s+wb-kopf\s*\(max-width:\s*520px\)\s*\{([\s\S]*?)\n\}/);
     expect(containerBlock).not.toBeNull();
-    expect(containerBlock![1]).toMatch(/\.wb-kopf-cortex,\s*\.wb-kopf-schraeg\s*\{[^}]*display:\s*none;/);
-    expect(containerBlock![1]).toMatch(/\.wb-kopf-ansicht\s+\.brett-zoom\s*\{[^}]*display:\s*none;/);
+    const block = containerBlock![1];
+    expect(block).toMatch(/\.wb-kopf-cortex,\s*\.wb-kopf-schraeg\s*\{[^}]*display:\s*none;/);
+    expect(block).toMatch(/\.wb-kopf-ansicht\s+\.brett-zoom\s*\{[^}]*display:\s*none;/);
+    expect(block).toContain(".tutor-whiteboard > .wb-kopf > .wb-kopf-teil");
+    expect(block).toContain(".wb-kopf-rechts > .wb-kopf-teil");
+    expect(block.indexOf(".wb-kopf-rechts > .wb-kopf-aufraeumen")).toBeGreaterThan(block.indexOf(".wb-kopf-rechts > .wb-kopf-teil"));
+    const block440 = tutorSeiteCss.match(/@container\s+wb\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n\}/);
+    expect(block440?.[1]).toContain(".tutor-whiteboard.pdf-offen > .wb-kopf > .wb-kopf-rechts");
+    expect(block440?.[1]).toContain(".tutor-whiteboard.pdf-offen > .wb-kopf > .wb-werkzeuge");
+  });
+
+  it("keeps compact header pills and square tidy button when wb-kopf is <= 520 px", () => {
+    const containerBlock = tutorSeiteCss.match(/@container\s+wb-kopf\s*\(max-width:\s*520px\)\s*\{([\s\S]*?)\n\}/);
+    expect(containerBlock).not.toBeNull();
+    const schmalCss = tutorSeiteCss.replace(containerBlock![0], containerBlock![1]);
+
+    for (const theme of ["hell", "dunkel"] as const) {
+      const win = new Window({ innerWidth: 800, innerHeight: 720 });
+      win.document.documentElement.setAttribute("data-theme", theme);
+      const s = win.document.createElement("style");
+      s.textContent = `${tokensCss}\n${brettCss}\n${schmalCss}`;
+      win.document.head.appendChild(s);
+      win.document.body.innerHTML =
+        `<section class="tutor-whiteboard"><div class="wb-kopf"><div class="wb-kopf-teil"></div><div class="wb-werkzeuge"></div>` +
+        `<div class="wb-kopf-rechts"><div class="wb-kopf-teil wb-kopf-aufraeumen"><button type="button"></button></div>` +
+        `<div class="wb-kopf-teil wb-kopf-ansicht"></div></div></div></section>`;
+      const cs = (sel: string) => win.getComputedStyle(win.document.querySelector(sel)!);
+      expect(cs(".wb-kopf > .wb-kopf-teil").paddingLeft).toBe("4px");
+      expect(cs(".wb-kopf > .wb-kopf-teil").paddingRight).toBe("4px");
+      expect(cs(".wb-kopf > .wb-kopf-teil").gap).toBe("2px");
+      expect(cs(".wb-kopf-rechts > .wb-kopf-aufraeumen").paddingLeft).toBe("2px");
+      expect(cs(".wb-kopf-rechts > .wb-kopf-aufraeumen").paddingRight).toBe("2px");
+      expect(cs(".wb-kopf-rechts > .wb-kopf-ansicht").paddingLeft).toBe("4px");
+      expect(cs(".wb-kopf-rechts > .wb-kopf-ansicht").paddingRight).toBe("4px");
+    }
   });
 
   it("keeps header pills symmetric in padding and makes the single-icon tidy button square", () => {

@@ -45,13 +45,19 @@
   outline-offset: -2px;
 }
 /* Inside .tutor-whiteboard, mask-image on .brett-raum clips the top edge of its outline (FB2988).
-   Keep the keyboard focus ring on the unmasked .brett wrapper so all four edges stay symmetric. */
+   Draw the keyboard focus ring as an overlay on the unmasked .brett wrapper so all four edges stay
+   symmetric and above board tiles. */
 .tutor-whiteboard .brett-raum:focus-visible {
   outline-color: transparent;
 }
-.tutor-whiteboard .brett:has(> .brett-raum:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+.tutor-whiteboard .brett:has(> .brett-raum:focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border: 2px solid var(--accent);
+  border-radius: inherit;
+  pointer-events: none;
 }
 
 .brett-welt {

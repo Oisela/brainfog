@@ -1276,7 +1276,8 @@
   .wb-kopf-ansicht .brett-zoom {
     display: none;
   }
-  .wb-kopf-teil {
+  .tutor-whiteboard > .wb-kopf > .wb-kopf-teil,
+  .wb-kopf-rechts > .wb-kopf-teil {
     gap: var(--s-fein);
     padding: var(--s-fein) var(--s1);
   }
@@ -1295,42 +1296,19 @@
     padding: 0 var(--s-fein);
   }
 }
-@container wb (max-width: 520px) {
-  .wb-kopf-cortex,
-  .wb-kopf-schraeg {
-    display: none;
-  }
-  .wb-kopf-ansicht .brett-zoom {
-    display: none;
-  }
-  .tutor-whiteboard > .wb-kopf > .wb-kopf-teil,
-  .wb-kopf-rechts > .wb-kopf-teil {
-    gap: var(--s-fein);
-    padding: var(--s-fein) var(--s1);
-  }
-  .wb-kopf-name {
-    max-width: none;
-    padding: 0 var(--s1);
-  }
-  .wb-kopf-ansicht .brett-steuerung {
-    gap: 0;
-  }
-  .wb-kopf-ansicht .brett-steuerung button,
-  .wb-kopf-aufraeumen button {
-    padding: 0 var(--s-fein);
-  }
-}
 @container wb (max-width: 440px) {
   .tutor-whiteboard > .wb-kopf > .wb-kopf-teil:first-child {
     grid-column: 1 / -1;
     grid-row: 1;
   }
-  .tutor-whiteboard > .wb-kopf > .wb-kopf-rechts {
+  .tutor-whiteboard > .wb-kopf > .wb-kopf-rechts,
+  .tutor-whiteboard.pdf-offen > .wb-kopf > .wb-kopf-rechts {
     grid-column: 1 / -1;
     grid-row: 2;
     justify-self: start;
   }
-  .tutor-whiteboard > .wb-kopf > .wb-werkzeuge {
+  .tutor-whiteboard > .wb-kopf > .wb-werkzeuge,
+  .tutor-whiteboard.pdf-offen > .wb-kopf > .wb-werkzeuge {
     grid-column: 1 / -1;
     grid-row: 3;
     justify-self: start;
