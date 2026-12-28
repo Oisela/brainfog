@@ -34,6 +34,9 @@ import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { ausweichen, platzMachen } from "./ausweichen";
 import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, kachelDatei, lesbareDateien, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
 import { FlaechenMenue, type Inhalt } from "./FlaechenMenue";
+import { WebEingabe } from "./WebEingabe";
+import { sammleVorhandeneLinks } from "./webSuche";
+import { linkOeffnen } from "../link/oeffnen";
 import { DATEIEN_GEAENDERT, explorerApi } from "../explorer/api";
 import { oeffneInDateien } from "../explorer/oeffnen";
 import type { Datei } from "../../../typen/Datei";
@@ -2836,8 +2839,8 @@ export function BrettFlaeche({
               ))}
             </svg>
           )}
-          {entwurf && (() => {
-            const mehrzeilig = !entwurf.formel && !entwurf.gruppe && !entwurf.web;
+          {entwurf && !entwurf.web && (() => {
+            const mehrzeilig = !entwurf.formel && !entwurf.gruppe;
             const fokusAufBrett = () => {
               abbruchEntwurf.current = true;
               raum.current?.focus({ preventScroll: true });
@@ -2853,17 +2856,9 @@ export function BrettFlaeche({
                   ? titelNeu(alt as unknown as GruppeEl, text)
                   : alt && alt.art === "text"
                     ? textNeu(alt, text)
-                    : entwurf.web
-                      ? webKachel(text, entwurf.x, entwurf.y, neueId())
-                      : entwurf.formel
-                        ? eigeneFormel(text, entwurf.x, entwurf.y, neueId())
-                        : eigenerText(text, entwurf.x, entwurf.y, neueId());
-              if (!alt && entwurf.web && text.trim() && !ev) {
-                setFehler("Bitte eine gültige http- oder https-Adresse eingeben.");
-                setEntwurf({ ...entwurf, text });
-                if (vonEnter) feld.focus();
-                return;
-              }
+                    : entwurf.formel
+                      ? eigeneFormel(text, entwurf.x, entwurf.y, neueId())
+                      : eigenerText(text, entwurf.x, entwurf.y, neueId());
               // Never a LaTeX error on the whiteboard: his formula is checked before it appears, like the tutor's.
               if (!alt && entwurf.formel && ev && gesetzt("\\displaystyle " + (ev.element as { formel: string }).formel.slice(1, -1), "keins") === null) {
                 setFehler("Diese Formel lässt sich nicht setzen. Sieh das LaTeX noch einmal durch.");
@@ -2901,8 +2896,8 @@ export function BrettFlaeche({
             };
             const gemeinsam = {
               className: "brett-eigen",
-              "aria-label": entwurf.gruppe ? "Titel der Gruppe" : entwurf.web ? "Webseite / Link (URL)" : entwurf.formel ? "Eigene Formel in LaTeX" : "Eigener Text",
-              placeholder: entwurf.web ? "https://…, Enter legt die Web-Kachel" : entwurf.formel ? "LaTeX, Enter setzt die Formel" : entwurf.gruppe ? "Titel der Gruppe" : "Text, Enter legt ihn, Shift+Enter Zeilenumbruch",
+              "aria-label": entwurf.gruppe ? "Titel der Gruppe" : entwurf.formel ? "Eigene Formel in LaTeX" : "Eigener Text",
+              placeholder: entwurf.formel ? "LaTeX, Enter setzt die Formel" : entwurf.gruppe ? "Titel der Gruppe" : "Text, Enter legt ihn, Shift+Enter Zeilenumbruch",
               autoFocus: true,
               defaultValue: entwurf.text,
               style: { left: entwurf.x, top: entwurf.y },
@@ -3004,6 +2999,41 @@ export function BrettFlaeche({
           }
           return null;
         })()}
+        {entwurf?.web && (
+          <WebEingabe
+            links={sammleVorhandeneLinks(elemente)}
+            posLinks={entwurf.x * kam.k + kam.x}
+            posOben={entwurf.y * kam.k + kam.y}
+            startText={entwurf.text}
+            onWaehleUrl={(url) => {
+              const ev = webKachel(url, entwurf.x, entwurf.y, neueId());
+              if (!ev) {
+                setFehler("Bitte eine gültige http- oder https-Adresse eingeben.");
+                return;
+              }
+              setEntwurf(null);
+              abbruchEntwurf.current = true;
+              raum.current?.focus({ preventScroll: true });
+              abbruchEntwurf.current = false;
+              schreibe(ev, () => setEntwurf({ ...entwurf, text: url }));
+            }}
+            onSuche={(url) => {
+              setEntwurf(null);
+              abbruchEntwurf.current = true;
+              raum.current?.focus({ preventScroll: true });
+              abbruchEntwurf.current = false;
+              setFehler(null);
+              void linkOeffnen(url).catch((e) => setFehler(e instanceof Error ? e.message : String(e)));
+            }}
+            onAbbrechen={() => {
+              setEntwurf(null);
+              setFehler(null);
+              abbruchEntwurf.current = true;
+              raum.current?.focus({ preventScroll: true });
+              abbruchEntwurf.current = false;
+            }}
+          />
+        )}
         {menue && <FlaechenMenue links={menue.links} oben={menue.oben} inhalt={menue.inhalt} zu={zuMenue} />}
       </div>
       {abdecken.aktiv && (

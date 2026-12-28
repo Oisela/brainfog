@@ -42,6 +42,7 @@ import { GeraetEinstellung } from "../einstellungen/GeraetEinstellung";
 import { SeiteMcp } from "../einstellungen/SeiteMcp";
 import { SeiteSchreiben } from "../einstellungen/SeiteSchreiben";
 import { SeiteSprache } from "../einstellungen/SeiteSprache";
+import { SuchmaschineEinstellung } from "../einstellungen/SuchmaschineEinstellung";
 import { Zeile } from "../einstellungen/Zeile";
 import { KalenderEinstellung, WetterEinstellung } from "../einstellungen/SeiteHeute";
 import { KartenGrenzenEinstellung, PausenEinstellung, Tagesgrenze } from "../einstellungen/SeiteLernen";
@@ -551,6 +552,7 @@ function SeiteDarstellung() {
             }}
           />
         </Zeile>
+        <SuchmaschineEinstellung />
         <details className="einst-alt">
           <summary className="klein gedaempft">{t("Alter Lektionsspieler (veraltet – nur noch für frühere Lektionen)", "Legacy lesson player (deprecated — only for older lessons)")}</summary>
           <Zeile name={t("Applet in der Lektion", "Applet in lesson")} hilfe={t("Das Applet ist die Bühne; hier steht es.", "The applet is the stage; choose where it sits.")}>

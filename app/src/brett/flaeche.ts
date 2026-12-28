@@ -97,7 +97,7 @@ function istOeffentlicheIpv4(a: number, b: number, c: number): boolean {
   return a < 224;
 }
 
-function istOeffentlicheUrl(roh: string): boolean {
+export function istOeffentlicheUrl(roh: string): boolean {
   if (!/^https?:\/\/\S+$/i.test(roh) || /["<>\\`^{}|]/.test(roh)) return false;
   let parsed: URL;
   try {
