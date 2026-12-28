@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -309,5 +310,33 @@ describe("WebEingabe (FB3005)", () => {
     const feld = box.querySelector<HTMLInputElement>('input[aria-label="Webseite / Link (URL)"]')!;
     await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(abbrechen).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the input in static flex flow instead of absolute .brett-eigen positioning (#3099)", async () => {
+    const stil = document.createElement("style");
+    // Production bundle order: flaeche.css is imported before brett.css in BrettFlaeche.tsx.
+    stil.textContent =
+      readFileSync("src/brett/flaeche.css", "utf8") + "\n" + readFileSync("src/brett/brett.css", "utf8");
+    document.head.appendChild(stil);
+    try {
+      await act(async () =>
+        root.render(
+          <WebEingabe
+            links={LINKS}
+            posLinks={40}
+            posOben={60}
+            onWaehleUrl={vi.fn()}
+            onSuche={vi.fn()}
+            onAbbrechen={vi.fn()}
+          />,
+        ),
+      );
+      const feld = box.querySelector<HTMLInputElement>(".brett-web-feld")!;
+      expect(feld).not.toBeNull();
+      expect(feld.classList.contains("brett-eigen")).toBe(false);
+      expect(getComputedStyle(feld).position).toBe("static");
+    } finally {
+      stil.remove();
+    }
   });
 });
