@@ -100,6 +100,62 @@ fn block_aus(e: &Value, neu: &[String]) -> ToolResult<Block> {
     block::aus_json(&b).map_err(|f| format!("Fehler: `block`: {f}"))
 }
 
+/// Makes `ausschnitt` calls fault-tolerant without weakening the core's log schema:
+/// missing `bereich` defaults to the whole page, `[x, y, w, h]` converts to `{x, y, b, h}`,
+/// and missing/blank `text` defaults to `<filename>, S. <page>`.
+fn normalisiere_ausschnitt(el: &mut Map<String, Value>) -> ToolResult<()> {
+    if el.get("art").and_then(Value::as_str) != Some("ausschnitt") {
+        return Ok(());
+    }
+    match el.get("bereich") {
+        None | Some(Value::Null) => {
+            el.insert(
+                "bereich".into(),
+                json!({"x": 0.0, "y": 0.0, "b": 1.0, "h": 1.0}),
+            );
+        }
+        Some(Value::Array(werte)) => {
+            let [Some(x), Some(y), Some(b), Some(h)] = [
+                werte.first().and_then(Value::as_f64),
+                werte.get(1).and_then(Value::as_f64),
+                werte.get(2).and_then(Value::as_f64),
+                werte.get(3).and_then(Value::as_f64),
+            ] else {
+                return Err(
+                    "Fehler: `bereich` als Liste braucht genau 4 Zahlen `[x, y, b, h]` (Anteile von 0 bis 1)."
+                        .into(),
+                );
+            };
+            if werte.len() != 4 || ![x, y, b, h].into_iter().all(f64::is_finite) {
+                return Err(
+                    "Fehler: `bereich` als Liste braucht genau 4 Zahlen `[x, y, b, h]` (Anteile von 0 bis 1)."
+                        .into(),
+                );
+            }
+            el.insert("bereich".into(), json!({"x": x, "y": y, "b": b, "h": h}));
+        }
+        Some(_) => {}
+    }
+    let text_leer = el
+        .get("text")
+        .and_then(Value::as_str)
+        .is_none_or(|t| t.trim().is_empty());
+    if text_leer {
+        let quelle = el.get("quelle").and_then(Value::as_str).unwrap_or_default();
+        let name: String = if quelle.is_empty() || quelle.parse::<Id>().is_ok() {
+            "PDF-Ausschnitt".into()
+        } else {
+            lern_core::pdf::name_von(quelle).chars().take(200).collect()
+        };
+        let caption = match el.get("seite").and_then(Value::as_u64).filter(|&s| s > 0) {
+            Some(seite) => format!("{name}, S. {seite}"),
+            None => name,
+        };
+        el.insert("text".into(), Value::String(caption));
+    }
+    Ok(())
+}
+
 /// The events of one call, in this order: `aendere`, `weg`, `elemente`, `verbinde`. New elements
 /// and connections get their ID here; `verbinde` may name an element of this call by its number
 /// (`1` is the first of `elemente`), and so may `neben`, `unter` and `an` of an element. The place
@@ -147,6 +203,7 @@ fn ereignisse(e: &Value) -> ToolResult<(Vec<Event>, Vec<String>, Vec<String>)> {
         };
         let mut el = el.clone();
         el.insert("id".into(), neu[i].clone().into());
+        normalisiere_ausschnitt(&mut el)?;
         let tabelle = el.get("art").and_then(Value::as_str) == Some("tabelle");
         if let Some(g) = el.get("graph").filter(|_| tabelle) {
             let g = nummer(&neu, g, &format!("elemente[{i}].graph"))?;
@@ -2816,5 +2873,120 @@ mod tests {
             .unwrap(),
         );
         assert_eq!(err["schritte"][0]["ergebnis"], "einheit", "{err}");
+    }
+
+    #[test]
+    fn brett_lege_ausschnitt_normalizes_array_and_defaults_caption_and_whole_page() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let pdf_pfad = vault
+            .path("quellen")
+            .join("dateien")
+            .join("Optik/Skript.pdf");
+        std::fs::create_dir_all(pdf_pfad.parent().unwrap()).unwrap();
+        std::fs::write(&pdf_pfad, lern_core::testvault::pdf("Skript", 2)).unwrap();
+
+        let board = bretter::anlegen(vault, "Abbildungen", None, None, None).unwrap();
+        let wunsch = Wunsch::default();
+
+        // 1. Array `[x, y, w, h]` normalized to `{x, y, b, h}` + automatic caption + default size.
+        let r1 = w.brett_lege(
+            &json!({
+                "brett": board.id,
+                "elemente": [{
+                    "art": "ausschnitt",
+                    "quelle": "Optik/Skript.pdf",
+                    "seite": 2,
+                    "bereich": [0.1, 0.2, 0.6, 0.3]
+                }]
+            }),
+            &wunsch,
+        );
+        assert!(r1.is_ok(), "{r1:?}");
+
+        // 2. Whole page when `bereich` is omitted + explicit caption kept.
+        let r2 = w.brett_lege(
+            &json!({
+                "brett": board.id,
+                "elemente": [{
+                    "art": "ausschnitt",
+                    "quelle": "Optik/Skript.pdf",
+                    "seite": 1,
+                    "text": "Abb. 1: Übersicht"
+                }]
+            }),
+            &wunsch,
+        );
+        assert!(r2.is_ok(), "{r2:?}");
+
+        // 3. Invalid page rejected with German message.
+        let err_seite = w
+            .brett_lege(
+                &json!({
+                    "brett": board.id,
+                    "elemente": [{
+                        "art": "ausschnitt",
+                        "quelle": "Optik/Skript.pdf",
+                        "seite": 5
+                    }]
+                }),
+                &wunsch,
+            )
+            .unwrap_err();
+        assert!(
+            err_seite.contains("nur 2 Seiten") && err_seite.contains("Seite 5"),
+            "{err_seite}"
+        );
+
+        // 4. Invalid array length rejected.
+        let err_bereich = w
+            .brett_lege(
+                &json!({
+                    "brett": board.id,
+                    "elemente": [{
+                        "art": "ausschnitt",
+                        "quelle": "Optik/Skript.pdf",
+                        "seite": 1,
+                        "bereich": [0.1, 0.2]
+                    }]
+                }),
+                &wunsch,
+            )
+            .unwrap_err();
+        assert!(err_bereich.contains("4 Zahlen"), "{err_bereich}");
+
+        // 5. Path traversal rejected.
+        let err_pfad = w
+            .brett_lege(
+                &json!({
+                    "brett": board.id,
+                    "elemente": [{
+                        "art": "ausschnitt",
+                        "quelle": "../geheim.pdf",
+                        "seite": 1
+                    }]
+                }),
+                &wunsch,
+            )
+            .unwrap_err();
+        assert!(err_pfad.contains("`quelle`"), "{err_pfad}");
+
+        let stand = bretter::lesen(vault, &board.id).unwrap();
+        assert_eq!(stand.elemente.len(), 2);
+        let e1 = &stand.elemente[0].element;
+        assert_eq!(e1["text"], "Skript.pdf, S. 2");
+        assert_eq!(
+            e1["bereich"],
+            json!({"x": 0.1, "y": 0.2, "b": 0.6, "h": 0.3})
+        );
+        assert_eq!(e1["b"], 56);
+        assert_eq!(e1["h"], 44);
+        let e2 = &stand.elemente[1].element;
+        assert_eq!(e2["text"], "Abb. 1: Übersicht");
+        assert_eq!(
+            e2["bereich"],
+            json!({"x": 0.0, "y": 0.0, "b": 1.0, "h": 1.0})
+        );
     }
 }

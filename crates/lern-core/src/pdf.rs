@@ -529,6 +529,24 @@ pub fn meta(vault: &Vault, datei: &str) -> Result<(u64, u64)> {
     Ok((mtime_ms, m.len()))
 }
 
+/// Number of pages in a local PDF, parsed with `lopdf` on the large-stack PDF worker.
+pub fn seitenanzahl(pfad: &Path) -> Result<u32> {
+    let groesse = std::fs::metadata(pfad).map_err(io(pfad))?.len();
+    if groesse > MAX_BYTES {
+        return Err(Error::Rejected(format!(
+            "Das PDF ist zu groß zum Prüfen ({} MB).",
+            groesse / (1024 * 1024)
+        )));
+    }
+    let pfad = pfad.to_path_buf();
+    crate::pdftext::mit_pdf_worker(move || {
+        let doc = lopdf::Document::load(&pfad)
+            .map_err(|e| Error::Rejected(format!("Das PDF konnte nicht gelesen werden: {e}")))?;
+        u32::try_from(doc.get_pages().len())
+            .map_err(|_| Error::Rejected("Das PDF hat zu viele Seiten.".into()))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -962,5 +980,20 @@ mod tests {
         std::fs::write(&pfad, b"%PDF-1.4\n1234567890").unwrap();
         let (_mtime2, len2) = meta(&vault, "kap1.pdf").unwrap();
         assert_eq!(len2, 19);
+    }
+
+    #[test]
+    fn seitenanzahl_counts_valid_pdf_pages_and_rejects_bad_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf_pfad = dir.path().join("skript.pdf");
+        std::fs::write(&pdf_pfad, crate::testvault::pdf("Skript", 3)).unwrap();
+        assert_eq!(seitenanzahl(&pdf_pfad).unwrap(), 3);
+
+        let kaputt = dir.path().join("kaputt.pdf");
+        std::fs::write(&kaputt, b"kein pdf").unwrap();
+        assert!(seitenanzahl(&kaputt).is_err());
+
+        let fehlt = dir.path().join("fehlt.pdf");
+        assert!(seitenanzahl(&fehlt).is_err());
     }
 }

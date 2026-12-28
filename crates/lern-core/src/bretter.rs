@@ -2488,15 +2488,42 @@ fn ziel_fehler(
     }
     // Checked when laid, on the device that lays it; a path laid elsewhere stays valid (ziel_da).
     let quelle = el.get("quelle").and_then(Value::as_str).unwrap_or_default();
-    // A malformed quelle is left to the element's own check and its message.
-    if ausschnitt
-        && quelle.parse::<Id>().is_err()
-        && crate::pdf::gueltige_quelle(quelle)
-        && crate::pdf::fund(vault, quelle)?.is_none()
-    {
-        return Ok(Some(format!(
-            "Ein PDF „{quelle}“ gibt es auf diesem Gerät nicht. Schick als `quelle` `app.pdf.datei` aus `wo_bin_ich` oder die `quelle` eines `suche`-Treffers mit `typ: pdf` (vorher mit `zeige_pdf` prüfen)."
-        )));
+    if ausschnitt {
+        let ist_id = quelle.parse::<Id>().is_ok();
+        // A malformed quelle is left to the element's own check and its message.
+        let datei = if ist_id {
+            ausschnitt_datei(vault, el)?
+        } else if crate::pdf::gueltige_quelle(quelle) {
+            Some(quelle.to_string())
+        } else {
+            None
+        };
+        if let Some(datei) = datei {
+            let Some(fund) = crate::pdf::fund(vault, &datei)? else {
+                if !ist_id {
+                    return Ok(Some(format!(
+                        "Ein PDF „{quelle}“ gibt es auf diesem Gerät nicht. Schick als `quelle` `app.pdf.datei` aus `wo_bin_ich` oder die `quelle` eines `suche`-Treffers mit `typ: pdf` (vorher mit `zeige_pdf` prüfen)."
+                    )));
+                }
+                return Ok(None);
+            };
+            let seite = el
+                .get("seite")
+                .and_then(Value::as_u64)
+                .and_then(|s| u32::try_from(s).ok())
+                .filter(|&s| s > 0);
+            if let Some(seite) = seite {
+                // Only reject when lopdf can parse the file; minimal/exotic PDFs fall back to pdf.js.
+                if let Ok(seiten) = crate::pdf::seitenanzahl(&fund.pfad) {
+                    if seite > seiten {
+                        return Ok(Some(format!(
+                            "Das PDF „{datei}“ hat nur {seiten} {}, nicht Seite {seite}.",
+                            if seiten == 1 { "Seite" } else { "Seiten" }
+                        )));
+                    }
+                }
+            }
+        }
     }
     Ok(None)
 }
