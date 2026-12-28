@@ -1,0 +1,140 @@
+/* Pinned formula/line strip above the scrollable PDF area (0.8.89, #3122).
+   Tokens only (--bg, --sheet, --faint, --rule, --accent, --ink, --muted); works identically in light and dark. */
+
+.pdf-pin-hinweis {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+}
+
+.pdf-pin-hinweis-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.pdf-pin-abbrechen {
+  flex: none;
+  min-height: 24px;
+  height: 24px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+}
+
+.pdf-pin-abbrechen:hover {
+  background: var(--faint);
+  border-color: var(--rule-stark);
+}
+
+.pdf-pin-streifen {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-bottom: 2px solid var(--accent);
+  border-left: 3px solid var(--accent);
+  color: var(--ink);
+  font-family: var(--sans);
+}
+
+.pdf-pin-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s-fein) var(--s2);
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+}
+
+.pdf-pin-seite,
+.pdf-pin-loesen {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0 var(--s2);
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.pdf-pin-seite {
+  color: var(--accent);
+}
+
+.pdf-pin-seite:hover,
+.pdf-pin-loesen:hover {
+  background: var(--faint);
+  border-color: var(--rule);
+  color: var(--ink);
+}
+
+.pdf-pin-seite:focus-visible,
+.pdf-pin-loesen:focus-visible,
+.pdf-pin-abbrechen:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.pdf-pin-inhalt {
+  max-height: 28vh;
+  overflow: auto;
+  scrollbar-gutter: stable both-edges;
+  padding: var(--s1) var(--s3);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+/* PDF pages render on white paper in both light and dark themes (matches .pdf-blatt). */
+.pdf-pin-bild {
+  flex: none;
+  max-width: 100%;
+  background: white;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+}
+
+.pdf-pin-canvas {
+  display: block;
+  width: 100% !important;
+  height: auto;
+}
+
+/* Drag overlay on visible PDF pages while selecting a line/area to pin. */
+.pdf-pin-ebene {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-inhalt);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.pdf-pin-auswahl {
+  position: absolute;
+  z-index: var(--z-leiste);
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border: 2px solid var(--accent);
+  border-radius: var(--r-xs);
+}
