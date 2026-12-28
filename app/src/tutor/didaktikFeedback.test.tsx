@@ -547,6 +547,7 @@ describe("Einbindung in Tutor-Ansichten", () => {
       kosten_usd: 0,
       quellen: [],
       pdf: null,
+      verbindung: null,
       modell: "m1",
       aufwand: "normal",
     };

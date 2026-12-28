@@ -35,6 +35,7 @@ function datum(t: string): string {
 /** "Tutor": one centred column. A free chat, with the guided sessions a click away before it starts. */
 export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
   const steuerung = useMemo(() => new GefuehrtSteuerung(api), [api]);
+  const einstiegsWahl = useRef<{ verbindung: string; modell: string } | undefined>(undefined);
   const z = useSyncExternalStore(steuerung.abonniere, steuerung.zustand, steuerung.zustand);
   const frei = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.zustand, freiSteuerung.zustand);
   const wahl = useSyncExternalStore(sitzungswahl.abonniere, sitzungswahl.zustand, sitzungswahl.zustand);
@@ -44,9 +45,17 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
   useEffect(() => {
     const gemerkt = lies(OFFEN_KEY);
     if (!wahl && !gemerkt) return;
-    void steuerung.lade();
-    // Opening calls no model, even if a turn is due.
-    if (gemerkt) void steuerung.oeffneGemerkte(gemerkt).then((ok) => ok || loesche(OFFEN_KEY));
+    // Opening calls no model, even if a turn is due; it loads the session's own connection stand.
+    if (gemerkt) {
+      void steuerung.oeffneGemerkte(gemerkt).then((ok) => {
+        if (!ok) {
+          loesche(OFFEN_KEY);
+          void steuerung.lade(einstiegsWahl.current);
+        }
+      });
+    } else {
+      void steuerung.lade(einstiegsWahl.current);
+    }
   }, [steuerung, wahl]);
 
   const offen = z.ansicht?.id ?? null;
@@ -55,6 +64,7 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
   }, [offen]);
 
   function zurStartseite() {
+    einstiegsWahl.current = undefined;
     loesche(OFFEN_KEY);
     sitzungswahl.setze(null);
     void steuerung.schliesse();
@@ -85,7 +95,10 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
     <Einstieg
       z={z}
       onWunsch={(w) => void steuerung.pruefe(w)}
-      onVerbindungWahl={(w) => steuerung.lade(w)}
+      onVerbindungWahl={(w) => {
+        einstiegsWahl.current = w;
+        return steuerung.lade(w);
+      }}
       onStart={(w, inhalte) => void steuerung.starte(w, inhalte)}
       onAngebotZu={() => steuerung.angebotZu()}
       onLernpfad={(t) =>
@@ -93,9 +106,9 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
       }
       onOeffne={(id) => void steuerung.oeffne(id)}
       onChat={(id) => void freiSteuerung.oeffnen(id)}
-      onChatLoeschen={(id) => void freiSteuerung.loeschen(id).then(() => steuerung.lade())}
+      onChatLoeschen={(id) => void freiSteuerung.loeschen(id).then(() => steuerung.lade(einstiegsWahl.current))}
       imGespraech={(frei.stand?.verlauf.some((e) => !istVerdeckteRunde(e.frage)) ?? false) || frei.frage !== null}
-      onNeu={() => void freiSteuerung.leeren().then(() => steuerung.lade())}
+      onNeu={() => void freiSteuerung.leeren().then(() => steuerung.lade(einstiegsWahl.current))}
       frei={<FreiPanel steuerung={freiSteuerung} />}
       onZu={() => sitzungswahl.setze(null)}
       modusStart={wahl && wahl !== "alle" ? wahl : null}

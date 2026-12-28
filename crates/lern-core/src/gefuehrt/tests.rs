@@ -988,9 +988,14 @@ fn session_roundtrips_optional_verbindung_and_defaults_old_events_to_none() {
     assert_eq!(s.verbindung(), Some("abo"));
     let geladen = TutorSitzung::lade(&v, s.id()).unwrap();
     assert_eq!(geladen.verbindung(), Some("abo"));
+    assert_eq!(
+        geladen.ansicht().unwrap().verbindung.as_deref(),
+        Some("abo")
+    );
 
     let alt = TutorSitzung::starte(&v, start(TutorModus::Lehren, vec![])).unwrap();
     assert_eq!(alt.verbindung(), None);
     let alt_geladen = TutorSitzung::lade(&v, alt.id()).unwrap();
     assert_eq!(alt_geladen.verbindung(), None);
+    assert_eq!(alt_geladen.ansicht().unwrap().verbindung, None);
 }

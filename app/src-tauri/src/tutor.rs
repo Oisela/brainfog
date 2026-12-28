@@ -1346,6 +1346,7 @@ mod tests {
         let vault = lern_core::Vault::init(dir.path()).unwrap();
         let panel = TutorPanel::neu();
 
+        // No key account assigned guarantees `key_may_exist` is false regardless of host keyring.
         let api_ohne_key = Ok(lern_core::verbindungen::Verbindung {
             id: "api".into(),
             name: "Anthropic".into(),
@@ -1355,15 +1356,14 @@ mod tests {
                 schnell: "claude-haiku-5-5".into(),
                 ..Default::default()
             },
-            schluessel: Some("anthropic-api-key".into()),
+            schluessel: None,
             rest: std::collections::BTreeMap::new(),
         });
         let (bereit_api, grund_api, key_api, _) =
             bereitschaft_und_budget(&api_ohne_key, &vault, &panel, Some("claude-opus-5-5"));
-        assert!(!bereit_api || key_api);
-        if !key_api {
-            assert!(grund_api.is_some());
-        }
+        assert!(!bereit_api);
+        assert!(!key_api);
+        assert!(grund_api.is_some());
 
         if cfg!(feature = "abo-motor") {
             let abo = Ok(lern_core::verbindungen::Verbindung {

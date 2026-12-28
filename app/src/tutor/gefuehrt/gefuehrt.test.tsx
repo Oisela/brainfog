@@ -34,6 +34,7 @@ function ansicht(teil: Partial<SitzungsAnsicht> = {}): SitzungsAnsicht {
     id: "S1",
     thema: "Federpendel",
     modus: "lehren",
+    verbindung: null,
     modell: "claude-opus-5-5",
     aufwand: "medium",
     phase: "probe",
@@ -414,6 +415,57 @@ describe("no call without an action", () => {
     s.abbrechen();
     expect(abgebrochen).toBe(1);
     expect(sitzung(ansicht(), { live: "" })).not.toContain(">Abbrechen</button>");
+  });
+
+  it("reopening a session on another connection loads its own label and cancel flag, including after a failed turn", async () => {
+    const aboAnsicht = ansicht({ verbindung: "abo", modell: "claude-sonnet-5-5", zug_offen: true });
+    const f = fake(
+      stand({ abbrechbar: false, verbindung: "API", verbindung_id: "api" }),
+      aboAnsicht,
+    );
+    const standAufrufe: ({ verbindung: string; modell?: string } | undefined)[] = [];
+    let abgebrochen = 0;
+    f.api.abbrechen = async () => {
+      abgebrochen++;
+    };
+    f.api.stand = async (w) => {
+      standAufrufe.push(w);
+      if (w?.verbindung === "abo") {
+        return stand({
+          abbrechbar: true,
+          verbindung: "Claude-Abo",
+          verbindung_id: "abo",
+          modelle: [{ id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", hinweis: "Mittel" }],
+          modell: "claude-sonnet-5-5",
+          budget: null,
+        });
+      }
+      return stand({ abbrechbar: false, verbindung: "API", verbindung_id: "api" });
+    };
+
+    const s = new GefuehrtSteuerung(f.api);
+    await s.lade();
+    expect(s.zustand().stand?.verbindung_id).toBe("api");
+    // While the session's own stand is missing/mismatched, the wrong default connection is not shown.
+    expect(sitzung(aboAnsicht, s.zustand())).not.toContain("API ·");
+
+    await s.oeffne("S1");
+    expect(standAufrufe.at(-1)).toEqual({ verbindung: "abo", modell: "claude-sonnet-5-5" });
+    expect(sitzung(aboAnsicht, s.zustand())).toContain("Claude-Abo · Sonnet 5.5");
+    expect(sitzung(aboAnsicht, s.zustand())).not.toContain("API ·");
+
+    // Failed turn triggers `nachladen`, which keeps the session's connection stand (and cancel flag).
+    f.log.fehler = new Error("Netz weg");
+    await s.hole("weiter");
+    expect(standAufrufe.at(-1)).toEqual({ verbindung: "abo", modell: "claude-sonnet-5-5" });
+    expect(s.zustand().stand?.abbrechbar).toBe(true);
+
+    // Next running turn on the reopened subscription session can be cancelled.
+    f.api.zug = () => new Promise(() => {});
+    void s.hole("weiter");
+    expect(sitzung(aboAnsicht, s.zustand())).toContain(">Abbrechen</button>");
+    s.abbrechen();
+    expect(abgebrochen).toBe(1);
   });
 });
 

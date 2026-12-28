@@ -298,6 +298,8 @@ pub struct TutorAnsicht {
     pub id: String,
     pub thema: String,
     pub modus: TutorModus,
+    /// Optional connection ID chosen when the session was started.
+    pub verbindung: Option<String>,
     pub modell: String,
     pub aufwand: String,
     pub phase: TutorPhase,
@@ -1232,6 +1234,7 @@ impl TutorSitzung {
             id: self.id.to_string(),
             thema: self.thema.clone(),
             modus: self.modus,
+            verbindung: self.verbindung.clone(),
             modell: self.modell.clone(),
             aufwand: self.aufwand.clone(),
             phase: self.phase,
