@@ -814,6 +814,36 @@ pub fn budgetstand_am(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Bud
     })
 }
 
+/// Compact API usage overview for the always-visible header indicator (FB3034).
+/// Derived on read from `ausgaben/` and `ki.json`; nothing derived is stored.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "ApiVerbrauch.ts"))]
+pub struct ApiVerbrauch {
+    pub heute_usd: f64,
+    pub monat_usd: f64,
+    pub gesamt_usd: f64,
+    pub budget: Budgetstand,
+    /// Voice spending this calendar month (ElevenLabs + Gemini Live), apart from the brain budget.
+    pub stimme_monat_usd: f64,
+}
+
+pub fn api_verbrauch(vault: &Vault) -> Result<ApiVerbrauch> {
+    api_verbrauch_am(vault, Local::now().fixed_offset())
+}
+
+pub fn api_verbrauch_am(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<ApiVerbrauch> {
+    let heute = jetzt.date_naive();
+    Ok(ApiVerbrauch {
+        heute_usd: ausgegeben_seit_usd(vault, heute)?,
+        monat_usd: ausgegeben_seit_usd(vault, Zeitraum::Monat.beginn(heute))?,
+        gesamt_usd: ausgegeben_usd(vault)?,
+        budget: budgetstand_am(vault, jetzt)?,
+        stimme_monat_usd: stimme_stand_am(vault, ANBIETER_ELEVENLABS, jetzt)?.ausgegeben_usd
+            + stimme_stand_am(vault, ANBIETER_GEMINI_LIVE, jetzt)?.ausgegeben_usd,
+    })
+}
+
 /// Rough upper bound of the tokens of a text. Real tokenizers average three
 /// to four bytes per token; two keeps the budget check on the safe side.
 pub fn schaetze_tokens(text: &str) -> u64 {

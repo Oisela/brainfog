@@ -31,7 +31,7 @@ use lern_ki_http::{
 use lern_mcp::tutor::Vorhaben;
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::verbindungen::{self, bezeichnung};
 use crate::{aktueller_vault, AppState};
@@ -356,6 +356,47 @@ pub(crate) async fn blockierend<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(f)
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Emitted after `ausgaben/` or a budget setting may have changed the API usage totals (FB3034).
+pub const API_VERBRAUCH_EREIGNIS: &str = "api-verbrauch";
+
+/// Holds the active `ausgaben/` file watcher for the currently open vault (FB3034).
+#[derive(Default)]
+pub struct AusgabenWacheState {
+    pub(crate) wache: Mutex<Option<lern_core::sync::AenderungsWache>>,
+}
+
+/// Starts watching `ausgaben/` of the opened vault, replacing any previous watch.
+/// Covers every paid call path (free tutor, sheets, coach, voice, etc.) including settlement
+/// after `ki::reserviere`.
+pub fn ausgaben_wache_starten<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    vault: &lern_core::Vault,
+) {
+    let Some(state) = app.try_state::<AusgabenWacheState>() else {
+        return;
+    };
+    let mut guard = state.wache.lock().unwrap_or_else(|e| e.into_inner());
+    // End the previous vault's watch first so late events never fire for the new vault.
+    *guard = None;
+    let ordner = vault.path(ki::ORDNER_AUSGABEN);
+    let handle = app.clone();
+    *guard = std::fs::create_dir_all(&ordner)
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            lern_core::sync::AenderungsWache::start(&ordner, move || {
+                let _ = tauri::Emitter::emit(&handle, API_VERBRAUCH_EREIGNIS, ());
+            })
+            .map_err(|e| e.to_string())
+        })
+        .inspect_err(|e| eprintln!("API-Verbrauch ohne Dateiwache: {e}"))
+        .ok();
+}
+
+/// Notifies open windows when `ki.json` budget settings change (writes outside `ausgaben/`).
+fn melde_api_verbrauch(app: &tauri::AppHandle) {
+    let _ = tauri::Emitter::emit(app, API_VERBRAUCH_EREIGNIS, ());
 }
 
 /// Ready or grey (with one calm sentence), budget and history of the lesson.
@@ -846,12 +887,18 @@ pub async fn quelle_text_ablegen(
 }
 
 #[tauri::command]
+pub async fn api_verbrauch(state: State<'_, AppState>) -> Result<ki::ApiVerbrauch, String> {
+    ki::api_verbrauch(&aktueller_vault(&state)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn tutor_budget(state: State<'_, AppState>) -> Result<Budgetstand, String> {
     ki::budgetstand(&aktueller_vault(&state)?).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn tutor_budget_setzen(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     budget_usd: f64,
     zeitraum: Option<ki::Zeitraum>,
@@ -859,7 +906,9 @@ pub async fn tutor_budget_setzen(
     let vault = aktueller_vault(&state)?;
     ki::setze_budget(&vault, budget_usd).map_err(|e| e.to_string())?;
     ki::setze_zeitraum(&vault, zeitraum).map_err(|e| e.to_string())?;
-    ki::budgetstand(&vault).map_err(|e| e.to_string())
+    let stand = ki::budgetstand(&vault).map_err(|e| e.to_string())?;
+    melde_api_verbrauch(&app);
+    Ok(stand)
 }
 
 /// How much the tutor talks (RM1), for all devices (`ki.json`).
@@ -882,24 +931,30 @@ pub async fn tutor_redemenge_setzen(
 /// default, Monday or the 1st.
 #[tauri::command]
 pub async fn tutor_zeitraum_start_setzen(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     start: Option<u32>,
 ) -> Result<Budgetstand, String> {
     let vault = aktueller_vault(&state)?;
     ki::setze_zeitraum_start(&vault, start).map_err(|e| e.to_string())?;
-    ki::budgetstand(&vault).map_err(|e| e.to_string())
+    let stand = ki::budgetstand(&vault).map_err(|e| e.to_string())?;
+    melde_api_verbrauch(&app);
+    Ok(stand)
 }
 
 /// The limit of one connection on top of the total; `None` removes it.
 #[tauri::command]
 pub async fn tutor_budget_verbindung_setzen(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     id: String,
     budget_usd: Option<f64>,
 ) -> Result<Budgetstand, String> {
     let vault = aktueller_vault(&state)?;
     ki::setze_budget_verbindung(&vault, &id, budget_usd).map_err(|e| e.to_string())?;
-    ki::budgetstand(&vault).map_err(|e| e.to_string())
+    let stand = ki::budgetstand(&vault).map_err(|e| e.to_string())?;
+    melde_api_verbrauch(&app);
+    Ok(stand)
 }
 
 /// What the view shows before a part is sent to the tutor. Without a key nothing is offered.
@@ -1514,5 +1569,28 @@ mod tests {
             gefuehrt_modell_fuer(&openrouter, "openai/gpt-4o"),
             "openai/gpt-4o"
         );
+    }
+
+    #[test]
+    fn ausgaben_wache_emits_api_verbrauch_on_change() {
+        use tauri::Listener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = lern_core::Vault::init(dir.path()).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(AusgabenWacheState::default());
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.listen(API_VERBRAUCH_EREIGNIS, move |_| {
+            let _ = tx.send(());
+        });
+
+        ausgaben_wache_starten(app.handle(), &vault);
+        let ausgaben = vault.path(ki::ORDNER_AUSGABEN);
+        assert!(ausgaben.is_dir());
+
+        std::fs::write(ausgaben.join("test.jsonl"), "{}\n").unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("writing to ausgaben/ should emit api-verbrauch");
     }
 }
