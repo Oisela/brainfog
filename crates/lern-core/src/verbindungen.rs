@@ -81,10 +81,13 @@ impl Verbindung {
     }
 }
 
-/// Ordered fallback list and cost-protection settings for automatic connection failover (KF2389).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// Ordered fallback list and cost-protection settings for automatic connection failover (KF2389, #3035).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Fallback {
+    /// Whether automatic fallback to other connections on error or limit is enabled.
+    /// Defaults to `true` for backwards compatibility with existing configurations.
+    pub aktiv: bool,
     /// Explicit ordered list of connection IDs to try as fallbacks.
     /// Empty means: follow the order of `verbindungen`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -102,6 +105,19 @@ pub struct Fallback {
     /// Fields of a later version survive a write by this one.
     #[serde(flatten)]
     pub rest: BTreeMap<String, Value>,
+}
+
+impl Default for Fallback {
+    fn default() -> Self {
+        Self {
+            aktiv: true,
+            reihenfolge: Vec::new(),
+            kostenpflichtig_erlauben: false,
+            max_tages_usd: None,
+            max_monats_usd: None,
+            rest: BTreeMap::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -958,6 +974,7 @@ mod tests {
     #[test]
     fn fallback_settings_default_conservatively_and_validate() {
         let mut v = Verbindungen::aus_alt(&Alt::default(), true);
+        assert!(v.fallback.aktiv);
         assert!(!v.fallback.kostenpflichtig_erlauben);
         assert!(v.fallback.reihenfolge.is_empty());
         assert_eq!(v.fallback.max_tages_usd, None);
@@ -986,6 +1003,36 @@ mod tests {
         let mut nan = v.clone();
         nan.fallback.max_monats_usd = Some(f64::NAN);
         assert!(nan.pruefe(ARTEN).is_err());
+    }
+
+    #[test]
+    fn fallback_aktiv_defaults_to_true_for_legacy_json_and_roundtrips_false() {
+        let ohne_fallback: Verbindungen =
+            serde_json::from_str(r#"{"schema":"verbindungen/1","verbindungen":[],"tutoren":{}}"#)
+                .unwrap();
+        assert!(ohne_fallback.fallback.aktiv);
+
+        let leeres_fallback: Verbindungen = serde_json::from_str(
+            r#"{"schema":"verbindungen/1","verbindungen":[],"tutoren":{},"fallback":{}}"#,
+        )
+        .unwrap();
+        assert!(leeres_fallback.fallback.aktiv);
+
+        let ohne_aktiv: Verbindungen = serde_json::from_str(
+            r#"{"schema":"verbindungen/1","verbindungen":[],"tutoren":{},"fallback":{"kostenpflichtig_erlauben":true}}"#,
+        )
+        .unwrap();
+        assert!(ohne_aktiv.fallback.aktiv);
+        assert!(ohne_aktiv.fallback.kostenpflichtig_erlauben);
+
+        let aus: Verbindungen = serde_json::from_str(
+            r#"{"schema":"verbindungen/1","verbindungen":[],"tutoren":{},"fallback":{"aktiv":false}}"#,
+        )
+        .unwrap();
+        assert!(!aus.fallback.aktiv);
+        let json = serde_json::to_string(&aus).unwrap();
+        let wieder: Verbindungen = serde_json::from_str(&json).unwrap();
+        assert!(!wieder.fallback.aktiv);
     }
 
     #[test]

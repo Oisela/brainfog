@@ -244,6 +244,9 @@ impl Verbindungen {
         jetzt: DateTime<FixedOffset>,
         arten: &[(&str, &[&str])],
     ) -> Option<&Verbindung> {
+        if !self.fallback.aktiv {
+            return None;
+        }
         self.fallback_kandidaten().into_iter().find(|v| {
             !nicht.contains(&v.id.as_str())
                 && !sperren.gesperrt(&v.id, jetzt)
@@ -262,6 +265,9 @@ impl Verbindungen {
         arten: &[(&str, &[&str])],
         kosten: FallbackKosten,
     ) -> AusweichWahl<'_> {
+        if !self.fallback.aktiv {
+            return AusweichWahl::Keine;
+        }
         let mut blockiert: Option<KostenschutzSperre> = None;
         for v in self.fallback_kandidaten() {
             if nicht.contains(&v.id.as_str())
@@ -601,5 +607,55 @@ mod tests {
         assert_eq!(ausweich_grund(verbindung_voll), Some(AusweichGrund::Limit));
         assert!(!ist_limit(gesamt_voll));
         assert_eq!(ausweich_grund(gesamt_voll), None);
+    }
+
+    #[test]
+    fn fallback_disabled_prevents_ausweichen_and_cost_guard_switch() {
+        let jetzt = t("2026-12-05T10:00:00+01:00");
+        let m: &[&str] = &["m"];
+        let arten: &[(&str, &[&str])] =
+            &[("claude-abo", m), ("openai-abo", m), ("anthropic-api", m)];
+        let s = Sperren::default();
+
+        let mut alle = Verbindungen {
+            schema: "verbindungen/1".into(),
+            verbindungen: vec![
+                v("abo", "claude-abo"),
+                v("gpt", "openai-abo"),
+                v("api", "anthropic-api"),
+            ],
+            tutoren: Tutoren::default(),
+            fallback: Default::default(),
+            decision_router: None,
+            rest: Default::default(),
+        };
+
+        // Default (aktiv = true): switches to next free subscription as before.
+        assert_eq!(
+            alle.ausweichen(&["abo"], &s, jetzt, arten).unwrap().id,
+            "gpt"
+        );
+        assert_eq!(
+            alle.ausweichen_mit_kostenschutz(&["abo"], &s, jetzt, arten, FallbackKosten::default()),
+            AusweichWahl::Verbindung(&alle.verbindungen[1])
+        );
+
+        // Disabled (aktiv = false): never switches and never reports Kostenschutz.
+        alle.fallback.aktiv = false;
+        assert!(alle.ausweichen(&["abo"], &s, jetzt, arten).is_none());
+        assert_eq!(
+            alle.ausweichen_mit_kostenschutz(&["abo"], &s, jetzt, arten, FallbackKosten::default()),
+            AusweichWahl::Keine
+        );
+        assert_eq!(
+            alle.ausweichen_mit_kostenschutz(
+                &["abo", "gpt"],
+                &s,
+                jetzt,
+                arten,
+                FallbackKosten::default()
+            ),
+            AusweichWahl::Keine
+        );
     }
 }

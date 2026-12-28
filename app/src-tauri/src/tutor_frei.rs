@@ -2306,6 +2306,9 @@ fn vorab_ausweichen_in(
     kosten: lern_core::limit::FallbackKosten,
     versucht: &mut Vec<String>,
 ) -> Option<Ersatz> {
+    if !verbindungen::fallback_aktiv_aus(ordner) {
+        return None;
+    }
     let (v, _, _) = lauf_aus(ordner, zweck, wahl).ok()?;
     let grund = s.grund(&v.id, jetzt)?;
     if !versucht.contains(&v.id) {
@@ -2358,6 +2361,9 @@ fn bei_limit_in(
     kosten: lern_core::limit::FallbackKosten,
     versucht: &mut Vec<String>,
 ) -> (Option<Ersatz>, Option<lern_core::limit::KostenschutzSperre>) {
+    if !verbindungen::fallback_aktiv_aus(ordner) {
+        return (None, None);
+    }
     let (grund, sperren_grund) = match lern_core::limit::ausweich_grund(fehler) {
         Some(g) => (g, Some(g)),
         // Unconfigured / signed-out connection: skip without locking it so it recovers as soon as
@@ -5757,6 +5763,83 @@ mod tests {
             alle.kostenpflichtig_erlaubt(kosten),
             Err(KostenschutzSperre::TageslimitErreicht)
         );
+    }
+
+    #[test]
+    fn disabled_fallback_keeps_chosen_connection_error_without_switching_or_locking() {
+        use lern_core::limit::{FallbackKosten, Sperren};
+        use lern_core::verbindungen::{Alt, Verbindungen, ART_OPENAI_ABO};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+        let mut abo = alle.verbindungen[0].clone();
+        abo.id = "gpt-abo".into();
+        abo.name = "ChatGPT-Abo".into();
+        abo.art = ART_OPENAI_ABO.into();
+        abo.schluessel = None;
+        alle.verbindungen.insert(0, abo);
+        alle.tutoren.frei = Some("gpt-abo".into());
+        alle.fallback.aktiv = false;
+        alle.fallback.kostenpflichtig_erlauben = true;
+        alle.speichere(dir.path()).unwrap();
+
+        let jetzt = Local::now().fixed_offset();
+        let mut s = Sperren::default();
+        let mut versucht = Vec::new();
+        for fehler in [
+            "HTTP 429 Too Many Requests",
+            "HTTP 503 Service Unavailable",
+            "Der API-Schlüssel wurde abgelehnt.",
+        ] {
+            let (ersatz, sperre) = bei_limit_in(
+                dir.path(),
+                Zweck::Gespraech,
+                None,
+                None,
+                fehler,
+                &mut s,
+                jetzt,
+                FallbackKosten::default(),
+                &mut versucht,
+            );
+            assert_eq!(ersatz, None, "{fehler}");
+            assert_eq!(sperre, None, "{fehler}");
+            assert!(!s.gesperrt("gpt-abo", jetzt), "{fehler}");
+            assert!(versucht.is_empty(), "{fehler}");
+        }
+
+        // Even if the chosen connection was locked before fallback was turned off, do not switch.
+        s.sperre("gpt-abo", jetzt + chrono::Duration::minutes(30));
+        assert_eq!(
+            vorab_ausweichen_in(
+                dir.path(),
+                Zweck::Gespraech,
+                None,
+                &s,
+                jetzt,
+                FallbackKosten::default(),
+                &mut versucht,
+            ),
+            None
+        );
+        assert!(versucht.is_empty());
+
+        // Re-enabling fallback restores automatic switching immediately.
+        alle.fallback.aktiv = true;
+        alle.speichere(dir.path()).unwrap();
+        let (ersatz, sperre) = bei_limit_in(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            None,
+            "HTTP 429 Too Many Requests",
+            &mut s,
+            jetzt,
+            FallbackKosten::default(),
+            &mut versucht,
+        );
+        assert_eq!(ersatz.as_ref().map(|e| e.id.as_str()), Some("api"));
+        assert_eq!(sperre, None);
     }
 
     #[test]

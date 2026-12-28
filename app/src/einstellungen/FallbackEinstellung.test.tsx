@@ -48,10 +48,22 @@ function render(daten: Verbindungen, onSpeichere: (neu: Verbindungen, wo: string
   };
 }
 
+function schalterNachText(container: HTMLElement, text: string): HTMLButtonElement {
+  const treffer = Array.from(container.querySelectorAll("button[role='switch']")).find((el) =>
+    el.textContent?.includes(text),
+  ) as HTMLButtonElement | undefined;
+  expect(treffer, `Schalter „${text}“ nicht gefunden`).toBeDefined();
+  return treffer!;
+}
+
 describe("FallbackEinstellung", () => {
-  it("lists only LLM connections, defaults to protected cost guard, and reorders fallback chain", () => {
+  it("lists only LLM connections, defaults to active fallback with protected cost guard, and reorders fallback chain", () => {
     const onSpeichere = vi.fn();
     const { container, unmount } = render(beispielDaten(), onSpeichere);
+
+    expect(container.textContent).toContain("Automatisches Ausweichen auf andere Verbindungen");
+    const aktivSchalter = schalterNachText(container, "Automatisches Ausweichen");
+    expect(aktivSchalter.getAttribute("aria-checked")).toBe("true");
 
     const items = Array.from(container.querySelectorAll("[data-testid='fallback-liste'] > li"));
     expect(items.map((el) => el.getAttribute("data-testid"))).toEqual([
@@ -59,8 +71,12 @@ describe("FallbackEinstellung", () => {
       "fallback-eintrag-gpt",
       "fallback-eintrag-api",
     ]);
+    for (const el of items) {
+      expect(el.classList.contains("zeile-knoepfe")).toBe(false);
+      expect(el.querySelector(":scope > span.zeile-knoepfe")).not.toBeNull();
+    }
 
-    const schalter = container.querySelector("button[role='switch']") as HTMLButtonElement;
+    const schalter = schalterNachText(container, "Kostenpflichtigen API-Fallback erlauben");
     expect(schalter.getAttribute("aria-checked")).toBe("false");
     expect(container.querySelector("#fallback-tageslimit")).toBeNull();
 
@@ -71,6 +87,44 @@ describe("FallbackEinstellung", () => {
     unmount();
   });
 
+  it("toggles automatic fallback off and back on while preserving existing fallback settings", () => {
+    const onSpeichere = vi.fn();
+    const { container, unmount } = render(beispielDaten(), onSpeichere);
+    const anSchalter = schalterNachText(container, "Automatisches Ausweichen");
+    expect(anSchalter.getAttribute("aria-checked")).toBe("true");
+    act(() => anSchalter.click());
+    expect(onSpeichere).toHaveBeenCalledTimes(1);
+    expect(onSpeichere.mock.calls[0][0].fallback?.aktiv).toBe(false);
+    expect(onSpeichere.mock.calls[0][1]).toBe("fallback-aktiv");
+    unmount();
+
+    const onSpeichere2 = vi.fn();
+    const ausDaten: Verbindungen = {
+      ...beispielDaten(),
+      fallback: {
+        aktiv: false,
+        reihenfolge: ["gpt", "abo", "api"],
+        kostenpflichtig_erlauben: true,
+        max_tages_usd: 3.0,
+      },
+    };
+    const zweiter = render(ausDaten, onSpeichere2);
+    const ausSchalter = schalterNachText(zweiter.container, "Automatisches Ausweichen");
+    expect(ausSchalter.getAttribute("aria-checked")).toBe("false");
+    expect(zweiter.container.querySelector("[data-testid='fallback-liste']")).toBeNull();
+    expect(zweiter.container.querySelector("[data-testid='fallback-aus-hinweis']")).not.toBeNull();
+    act(() => ausSchalter.click());
+    expect(onSpeichere2).toHaveBeenCalledTimes(1);
+    expect(onSpeichere2.mock.calls[0][0].fallback).toEqual({
+      aktiv: true,
+      reihenfolge: ["gpt", "abo", "api"],
+      kostenpflichtig_erlauben: true,
+      max_tages_usd: 3.0,
+    });
+    expect(onSpeichere2.mock.calls[0][1]).toBe("fallback-aktiv");
+    zweiter.unmount();
+  });
+
   it("enables paid fallback and saves daily and monthly limits with validation", () => {
     const onSpeichere = vi.fn();
     const daten = {
@@ -79,7 +133,7 @@ describe("FallbackEinstellung", () => {
     };
     const { container, unmount } = render(daten, onSpeichere);
 
-    const schalter = container.querySelector("button[role='switch']") as HTMLButtonElement;
+    const schalter = schalterNachText(container, "Kostenpflichtigen API-Fallback erlauben");
     expect(schalter.getAttribute("aria-checked")).toBe("true");
 
     const tagesFeld = container.querySelector("#fallback-tageslimit") as HTMLInputElement;
@@ -131,6 +185,10 @@ describe("FallbackEinstellung", () => {
       "fallback-eintrag-gpt",
       "fallback-eintrag-api",
     ]);
+    for (const el of items) {
+      expect(el.classList.contains("zeile-knoepfe")).toBe(false);
+      expect(el.querySelector(":scope > span.zeile-knoepfe")).not.toBeNull();
+    }
     unmount();
   });
 });
