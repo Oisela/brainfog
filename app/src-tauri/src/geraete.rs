@@ -12,10 +12,69 @@ mod echt {
 
     use cpal::traits::{DeviceTrait, HostTrait};
     use lern_sprache::geraete::{pegel, testton, waehle};
+    use tauri::{Emitter, Manager};
 
     use crate::lautsprecher::Wiedergabe;
     use crate::mikrofon::SystemMikrofon;
     use crate::sprache::{Aufnahme, Mikrofon};
+
+    /// Tauri event emitted when the active audio output disappears or the system default switches
+    /// without a new device appearing (FB3064).
+    pub const AUSGABE_GETRENNT_EREIGNIS: &str = "ausgabe-getrennt";
+    const AUSGABE_TAKT: Duration = Duration::from_millis(500);
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct AusgabeZustand {
+        pub ausgaenge: Vec<String>,
+        pub standard: Option<String>,
+        pub gewaehlt: Option<String>,
+    }
+
+    /// Returns `true` when the active output disappeared or (when using the system default) the
+    /// default switched without a new device appearing. Plugging in headphones returns `false`.
+    pub fn ausgabe_getrennt(vorher: &AusgabeZustand, nachher: &AusgabeZustand) -> bool {
+        if vorher.gewaehlt != nachher.gewaehlt {
+            return false;
+        }
+        let gewaehlt_aktiv = vorher
+            .gewaehlt
+            .as_deref()
+            .filter(|g| !g.is_empty() && vorher.ausgaenge.iter().any(|a| a == g));
+        if let Some(aktiv) = gewaehlt_aktiv {
+            return !nachher.ausgaenge.iter().any(|a| a == aktiv);
+        }
+        let alt = vorher.standard.as_deref();
+        if alt.is_some_and(|a| vorher.ausgaenge.iter().any(|x| x == a)) {
+            if let Some(aktiv) = alt {
+                if !nachher.ausgaenge.iter().any(|a| a == aktiv) {
+                    return true;
+                }
+            }
+        }
+        if vorher.standard.is_some() && nachher.standard != vorher.standard {
+            let neues_geraet = nachher
+                .ausgaenge
+                .iter()
+                .any(|a| !vorher.ausgaenge.contains(a));
+            return !neues_geraet;
+        }
+        false
+    }
+
+    pub(crate) fn beobachte_ausgabe_mit(
+        mut lese: impl FnMut() -> AusgabeZustand,
+        mut bei_trennung: impl FnMut(),
+        mut weiter: impl FnMut() -> bool,
+    ) {
+        let mut vorher = lese();
+        while weiter() {
+            let nachher = lese();
+            if ausgabe_getrennt(&vorher, &nachher) {
+                bei_trennung();
+            }
+            vorher = nachher;
+        }
+    }
 
     #[derive(Default)]
     pub struct Wahl {
@@ -69,6 +128,35 @@ mod echt {
         cpal::default_host()
             .default_output_device()
             .map(|g| name_von(&g))
+    }
+
+    pub fn ausgabe_zustand() -> AusgabeZustand {
+        let gewaehlt = sperre(&WAHL).ausgang.clone();
+        AusgabeZustand {
+            ausgaenge: ausgaenge(),
+            standard: standard_ausgang(),
+            gewaehlt,
+        }
+    }
+
+    /// Watches the active native output device on a background thread so disconnect handling does
+    /// not depend on webview media permissions.
+    pub fn starte_ausgabe_waechter(app: tauri::AppHandle) {
+        let _ = std::thread::Builder::new()
+            .name("ausgabe-waechter".into())
+            .spawn(move || {
+                beobachte_ausgabe_mit(
+                    ausgabe_zustand,
+                    || {
+                        crate::live::ausgabe_stumm(&app.state::<crate::live::LiveState>());
+                        let _ = app.emit(AUSGABE_GETRENNT_EREIGNIS, ());
+                    },
+                    || {
+                        std::thread::sleep(AUSGABE_TAKT);
+                        true
+                    },
+                );
+            });
     }
 
     /// The chosen microphone, or the system default when none is chosen or the chosen one is not
@@ -147,7 +235,7 @@ mod echt {
 }
 
 #[cfg(feature = "sprache")]
-pub use echt::{ausgang, eingang};
+pub use echt::{ausgang, eingang, starte_ausgabe_waechter};
 
 /// What the settings page lists: the names the system reports and its defaults.
 #[derive(Debug, Serialize)]
@@ -251,3 +339,121 @@ mod ohne {
 }
 #[cfg(not(feature = "sprache"))]
 pub use ohne::*;
+
+#[cfg(all(test, feature = "sprache"))]
+mod tests {
+    use super::echt::{ausgabe_getrennt, beobachte_ausgabe_mit, AusgabeZustand};
+    use std::cell::Cell;
+
+    fn zustand(
+        ausgaenge: &[&str],
+        standard: Option<&str>,
+        gewaehlt: Option<&str>,
+    ) -> AusgabeZustand {
+        AusgabeZustand {
+            ausgaenge: ausgaenge.iter().map(|s| (*s).to_string()).collect(),
+            standard: standard.map(str::to_string),
+            gewaehlt: gewaehlt.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn detects_disconnect_of_active_default_output() {
+        let vorher = zustand(&["Lautsprecher", "Kopfhörer"], Some("Kopfhörer"), None);
+        let nachher = zustand(&["Lautsprecher"], Some("Lautsprecher"), None);
+        assert!(ausgabe_getrennt(&vorher, &nachher));
+    }
+
+    #[test]
+    fn detects_disconnect_when_only_output_disappears() {
+        let vorher = zustand(&["Kopfhörer"], Some("Kopfhörer"), None);
+        let nachher = zustand(&[], None, None);
+        assert!(ausgabe_getrennt(&vorher, &nachher));
+    }
+
+    #[test]
+    fn detects_default_switch_without_new_device() {
+        let vorher = zustand(&["Lautsprecher", "Kopfhörer"], Some("Kopfhörer"), None);
+        let nachher = zustand(&["Lautsprecher", "Kopfhörer"], Some("Lautsprecher"), None);
+        assert!(ausgabe_getrennt(&vorher, &nachher));
+    }
+
+    #[test]
+    fn does_not_trigger_when_plugging_in_headphones_changes_default() {
+        let vorher = zustand(&["Lautsprecher"], Some("Lautsprecher"), None);
+        let nachher = zustand(&["Lautsprecher", "Kopfhörer"], Some("Kopfhörer"), None);
+        assert!(!ausgabe_getrennt(&vorher, &nachher));
+    }
+
+    #[test]
+    fn detects_disconnect_of_explicitly_chosen_output_only() {
+        let vorher = zustand(
+            &["Lautsprecher", "Kopfhörer", "HDMI"],
+            Some("Lautsprecher"),
+            Some("Kopfhörer"),
+        );
+        let anderer_weg = zustand(
+            &["Lautsprecher", "Kopfhörer"],
+            Some("Lautsprecher"),
+            Some("Kopfhörer"),
+        );
+        let gewaehlter_weg = zustand(
+            &["Lautsprecher", "HDMI"],
+            Some("Lautsprecher"),
+            Some("Kopfhörer"),
+        );
+        assert!(!ausgabe_getrennt(&vorher, &anderer_weg));
+        assert!(ausgabe_getrennt(&vorher, &gewaehlter_weg));
+    }
+
+    #[test]
+    fn falls_back_to_standard_when_chosen_device_was_already_absent() {
+        let vorher = zustand(&["Lautsprecher"], Some("Lautsprecher"), Some("Kopfhörer"));
+        let nachher = zustand(&[], None, Some("Kopfhörer"));
+        assert!(ausgabe_getrennt(&vorher, &nachher));
+    }
+
+    #[test]
+    fn ignores_intentional_setting_change_and_default_appearing() {
+        let vorher = zustand(&["Lautsprecher", "Kopfhörer"], Some("Lautsprecher"), None);
+        let wahl_geaendert = zustand(
+            &["Lautsprecher", "Kopfhörer"],
+            Some("Lautsprecher"),
+            Some("Kopfhörer"),
+        );
+        assert!(!ausgabe_getrennt(&vorher, &wahl_geaendert));
+
+        let ohne_standard = zustand(&["Lautsprecher"], None, None);
+        let mit_standard = zustand(&["Lautsprecher"], Some("Lautsprecher"), None);
+        assert!(!ausgabe_getrennt(&ohne_standard, &mit_standard));
+    }
+
+    #[test]
+    fn does_not_false_alarm_when_standard_name_is_not_in_device_list() {
+        let vorher = zustand(&["pipewire", "pulse"], Some("default"), None);
+        let nachher = zustand(&["pipewire", "pulse"], Some("default"), None);
+        assert!(!ausgabe_getrennt(&vorher, &nachher));
+    }
+
+    #[test]
+    fn watcher_loop_updates_baseline_and_fires_once_per_disconnect() {
+        let schnitte = [
+            zustand(&["Lautsprecher"], Some("Lautsprecher"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Kopfhörer"), None),
+            zustand(&["Lautsprecher"], Some("Lautsprecher"), None),
+            zustand(&["Lautsprecher"], Some("Lautsprecher"), None),
+        ];
+        let i = Cell::new(0usize);
+        let mut meldungen = 0usize;
+        beobachte_ausgabe_mit(
+            || {
+                let k = i.get();
+                i.set(k + 1);
+                schnitte[k].clone()
+            },
+            || meldungen += 1,
+            || i.get() < schnitte.len(),
+        );
+        assert_eq!(meldungen, 1);
+    }
+}

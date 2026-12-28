@@ -5,8 +5,29 @@ import { ansichtStand } from "../layout/ansichtStand";
 import { FreiSteuerung, type FreiZustand } from "../tutor/frei/steuerung";
 import type { FreiApi } from "../tutor/frei/api";
 import { neueAufnahme } from "./aufnahme";
-import { AUSGABE_GETRENNT, MAX_TTS_WARTESCHLANGE, neueLeiste, saetze, VORLESEN_KEY } from "./leiste";
+import {
+  AUSGABE_GETRENNT,
+  AUSGABE_GETRENNT_EREIGNIS,
+  MAX_TTS_WARTESCHLANGE,
+  neueLeiste,
+  saetze,
+  VORLESEN_KEY,
+} from "./leiste";
 import { LIVE_REGELN_KEY, merkeRegeln, neuerLive, type LiveApi, type LiveMeldung } from "./live";
+
+const tauriEvents = vi.hoisted(() => ({
+  handlers: new Map<string, () => void>(),
+  unlisten: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (event: string, cb: () => void) => {
+    tauriEvents.handlers.set(event, cb);
+    return () => {
+      tauriEvents.handlers.delete(event);
+      tauriEvents.unlisten(event);
+    };
+  }),
+}));
 
 /** The shell without speakers: `fertig` ends the sentence that is spoken. */
 function stimme() {
@@ -803,45 +824,19 @@ describe("an answer sentence by sentence (LF1)", () => {
 });
 
 describe("headphone disconnect safety (FB3064)", () => {
-  function mockMediaDevices(initial: { deviceId: string; kind: string; label: string; groupId: string }[]) {
-    const vorher = navigator.mediaDevices;
-    let liste = initial;
-    const hoerer = new Set<() => void>();
-    const enumerateDevices = vi.fn(async () => liste);
-    Object.defineProperty(navigator, "mediaDevices", {
-      configurable: true,
-      value: {
-        enumerateDevices,
-        addEventListener: (art: string, cb: () => void) => {
-          if (art === "devicechange") hoerer.add(cb);
-        },
-        removeEventListener: (art: string, cb: () => void) => {
-          if (art === "devicechange") hoerer.delete(cb);
-        },
-      },
-    });
-    return {
-      enumerateDevices,
-      setze: (neu: typeof initial) => {
-        liste = neu;
-      },
-      feuere: () => {
-        for (const cb of [...hoerer]) cb();
-      },
-      wiederherstellen: () => {
-        Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: vorher });
-      },
-    };
-  }
+  beforeEach(() => {
+    tauriEvents.handlers.clear();
+    tauriEvents.unlisten.mockClear();
+  });
 
-  const SPK = { deviceId: "spk", kind: "audiooutput", label: "Lautsprecher", groupId: "g1" };
-  const HP = { deviceId: "hp", kind: "audiooutput", label: "Kopfhörer", groupId: "g2" };
+  const feuereTrennung = async () => {
+    await vi.waitFor(() => expect(tauriEvents.handlers.has(AUSGABE_GETRENNT_EREIGNIS)).toBe(true));
+    tauriEvents.handlers.get(AUSGABE_GETRENNT_EREIGNIS)?.();
+  };
 
-  it("stops active TTS and turns Vorlesen off with a notice when an audiooutput disconnects", async () => {
-    const media = mockMediaDevices([SPK, HP]);
+  it("stops active TTS and turns Vorlesen off with a notice on native ausgabe-getrennt event", async () => {
     const { api, steuerung, leiste } = baue();
     try {
-      await vi.waitFor(() => expect(media.enumerateDevices).toHaveBeenCalledTimes(1));
       leiste.schalteVorlesen();
       steuerung.fragt("Erkläre Gauß.");
       steuerung.schreibt("Das Feld geht nach außen. Und weiter");
@@ -849,9 +844,8 @@ describe("headphone disconnect safety (FB3064)", () => {
       expect(api.gesprochen).toEqual(["Das Feld geht nach außen."]);
       expect(chat.zustand().stimme).toBe("spricht");
 
-      media.setze([SPK]);
-      media.feuere();
-      await vi.waitFor(() => expect(leiste.zustand().vorlesen).toBe(false));
+      await feuereTrennung();
+      expect(leiste.zustand().vorlesen).toBe(false);
       expect(api.still).toHaveBeenCalled();
       expect(localStorage.getItem(VORLESEN_KEY)).toBe("aus");
       expect(leiste.zustand().hinweis).toBe(AUSGABE_GETRENNT);
@@ -867,66 +861,34 @@ describe("headphone disconnect safety (FB3064)", () => {
       expect(leiste.zustand().hinweis).toBeNull();
     } finally {
       leiste.zerstoere();
-      media.wiederherstellen();
     }
+    expect(tauriEvents.unlisten).toHaveBeenCalledWith(AUSGABE_GETRENNT_EREIGNIS);
   });
 
-  it("stops active live tutor mode when an audiooutput disconnects", async () => {
-    const media = mockMediaDevices([SPK, HP]);
+  it("stops active live tutor mode on native ausgabe-getrennt event", async () => {
     const { api, live, leiste } = baue();
     try {
-      await vi.waitFor(() => expect(media.enumerateDevices).toHaveBeenCalledTimes(1));
       await live.ein();
       expect(live.zustand().an).toBe(true);
 
-      media.setze([SPK]);
-      media.feuere();
+      await feuereTrennung();
       await vi.waitFor(() => expect(live.zustand().an).toBe(false));
       expect(api.stopp).toHaveBeenCalled();
       expect(api.still).toHaveBeenCalled();
       expect(leiste.zustand().hinweis).toBe(AUSGABE_GETRENNT);
     } finally {
       leiste.zerstoere();
-      media.wiederherstellen();
     }
   });
 
-  it("does not interrupt TTS or live mode when a new audiooutput device is added", async () => {
-    const media = mockMediaDevices([SPK]);
-    const { api, live, leiste } = baue();
-    try {
-      await vi.waitFor(() => expect(media.enumerateDevices).toHaveBeenCalledTimes(1));
-      leiste.schalteVorlesen();
-      await live.ein();
-      api.still.mockClear();
-
-      media.setze([SPK, HP]);
-      media.feuere();
-      await vi.waitFor(() => expect(media.enumerateDevices).toHaveBeenCalledTimes(2));
-      expect(leiste.zustand().vorlesen).toBe(true);
-      expect(live.zustand().an).toBe(true);
-      expect(leiste.zustand().hinweis).toBeNull();
-      expect(api.still).not.toHaveBeenCalled();
-    } finally {
-      await live.aus();
-      leiste.zerstoere();
-      media.wiederherstellen();
-    }
-  });
-
-  it("stays quiet when no TTS or live session is active on disconnect", async () => {
-    const media = mockMediaDevices([SPK, HP]);
+  it("stays quiet when no TTS or live session is active on ausgabe-getrennt", async () => {
     const { api, leiste } = baue();
     try {
-      await vi.waitFor(() => expect(media.enumerateDevices).toHaveBeenCalledTimes(1));
-      media.setze([SPK]);
-      media.feuere();
-      await vi.waitFor(() => expect(media.enumerateDevices).toHaveBeenCalledTimes(2));
+      await feuereTrennung();
       expect(leiste.zustand().hinweis).toBeNull();
       expect(api.still).not.toHaveBeenCalled();
     } finally {
       leiste.zerstoere();
-      media.wiederherstellen();
     }
   });
 });

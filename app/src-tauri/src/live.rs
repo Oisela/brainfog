@@ -1263,6 +1263,18 @@ pub(crate) fn stop_session(state: &LiveState) {
     verstumme(&state.satz);
 }
 
+/// Immediately silences active speech and live mode after an output device disconnect and drops
+/// the cached stream so the next playback opens the current output device.
+#[cfg(feature = "sprache")]
+pub(crate) fn ausgabe_stumm(state: &LiveState) {
+    stop_session(state);
+    // Drop outside the lock so closing the stale cpal device handle never blocks callers.
+    if let Some(w) = sperre(&state.wach).take() {
+        w.still();
+        drop(w);
+    }
+}
+
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
 pub async fn live_stopp() -> Result<(), String> {
@@ -1943,6 +1955,28 @@ mod tests {
     }
 
     struct Text(&'static str);
+
+    #[test]
+    fn ausgabe_stumm_stops_live_session_and_aborts_current_sentence() {
+        let state = LiveState::default();
+        let ende = Arc::new(AtomicBool::new(false));
+        let abbruch = Arc::new(Abbruch::mit_text("Test".into()));
+        *sperre(&state.ende) = Some(Arc::clone(&ende));
+        *sperre(&state.satz) = Some(Arc::clone(&abbruch));
+        sperre(&state.vorlauf).insert(
+            ("v".into(), "satz".into()),
+            VorlaufEintrag::Fertig(Arc::new(vec![1, 2])),
+        );
+
+        ausgabe_stumm(&state);
+
+        assert!(ende.load(Ordering::SeqCst));
+        assert!(abbruch.gesetzt());
+        assert!(sperre(&state.ende).is_none());
+        assert!(sperre(&state.satz).is_none());
+        assert!(sperre(&state.vorlauf).is_empty());
+        assert!(sperre(&state.wach).is_none());
+    }
     impl Erkenner for Text {
         fn erkenne(&mut self, _: &[f32]) -> Result<String, Fehler> {
             Ok(self.0.into())

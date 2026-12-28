@@ -1,12 +1,13 @@
+import { listen } from "@tauri-apps/api/event";
 import { ansichtStand } from "../layout/ansichtStand";
 import { chat, meldeSprecher, spricht, type Sprecher } from "../brett/chat";
 import { lies, schreib } from "../einstellungen/speicher";
 import { trenneWerkzeuge } from "../tutor/TutorAntwort";
-import { starteAusgabeWaechter } from "./ausgabeWaechter";
 import type { Aufnahme } from "./aufnahme";
 import { gemerkteRegeln, stimmeSprecher, type LiveApi, type neuerLive } from "./live";
 
 export const VORLESEN_KEY = "lern.vorlesen";
+export const AUSGABE_GETRENNT_EREIGNIS = "ausgabe-getrennt";
 export const AUSGABE_GETRENNT = "Audio-Ausgabe getrennt — Sprachausgabe gestoppt.";
 
 export interface LeisteZustand {
@@ -338,7 +339,19 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     void api.still().catch(() => {});
     if (liveAn) void live.aus();
   }
-  const ausgabeAbo = starteAusgabeWaechter(ausgabeGetrennt);
+  let ausgabeWeg = false;
+  let ausgabeUnlisten: (() => void) | undefined;
+  try {
+    void Promise.resolve(listen<void>(AUSGABE_GETRENNT_EREIGNIS, () => ausgabeGetrennt()))
+      .then((fn) => {
+        if (typeof fn !== "function") return;
+        if (ausgabeWeg) fn();
+        else ausgabeUnlisten = fn;
+      })
+      .catch(() => {});
+  } catch {
+    // Tests may partially mock `@tauri-apps/api/event` without exporting `listen`.
+  }
 
   return {
     zustand: (): LeisteZustand => z,
@@ -415,7 +428,8 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
       }
       brichLesenAb();
       runde = null;
-      ausgabeAbo();
+      ausgabeWeg = true;
+      ausgabeUnlisten?.();
       liveAbo();
       aufnahmeAbo();
       chatAbo();
