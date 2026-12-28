@@ -296,7 +296,7 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
             </select>
           </span>
         </Zeile>
-        <Zeile name="Geführter Tutor" hilfe="Sitzungen mit Plan. Eine neue Sitzung bietet „normal“ (vorgewählt) und „schnell“ an.">
+        <Zeile name="Geführter Tutor" hilfe="Sitzungen mit Plan. In einer neuen Sitzung kannst du jedes Modell jeder Verbindung wählen.">
           <span className="zeile-knoepfe">
             <GespeichertMarke zeile="z-gefuehrt" />
             <select aria-label="Verbindung des geführten Tutors" value={daten.tutoren.gefuehrt ?? ""} onChange={(e) => tutor("gefuehrt", e.target.value)}>

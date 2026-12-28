@@ -146,6 +146,7 @@ fn sitzung(v: &Vault, modus: TutorModus) -> TutorSitzung {
             quelle: None,
             thema: "Federpendel".into(),
             modus,
+            verbindung: None,
             modell: "claude-haiku-5-5".into(),
             aufwand: "low".into(),
             lektionen: vec![],
@@ -584,6 +585,7 @@ async fn guided_turn_runs_over_anbieter_with_tool_round() {
         Start {
             thema: "Federpendel".into(),
             modus: TutorModus::Lehren,
+            verbindung: None,
             modell: "gemini-4-argon".into(),
             aufwand: "medium".into(),
             lektionen: vec![],

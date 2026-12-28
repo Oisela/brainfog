@@ -26,8 +26,6 @@ export const modellwahlApi = {
     invoke<void>("tutor_frei_waehlen", { verbindung: m.verbindung, modell: m.modell, aufwand }),
   setzeVorbereiten: (m: FreiModell, aufwand: string) =>
     invoke<void>("tutor_vorbereiten_waehlen", { verbindung: m.verbindung, modell: m.modell, aufwand }),
-  setzeGefuehrt: (m: FreiModell) =>
-    invoke<void>("tutor_gefuehrt_waehlen", { verbindung: m.verbindung, modell: m.modell }),
 };
 
 /** The model list of every brain connection; shared by the gear, settings, and lesson/exercise dialogs (MW1, FB3037). */

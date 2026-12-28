@@ -268,6 +268,7 @@ mod tests {
         let start = crate::gefuehrt::Start {
             thema: "x".into(),
             modus: TutorModus::Extern,
+            verbindung: None,
             modell: String::new(),
             aufwand: String::new(),
             lektionen: vec![],

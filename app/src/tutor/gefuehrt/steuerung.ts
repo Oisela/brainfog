@@ -121,10 +121,10 @@ export class GefuehrtSteuerung {
     return this.z.live !== null;
   }
 
-  async lade(): Promise<void> {
+  async lade(wahl?: { verbindung: string; modell?: string }): Promise<void> {
     const nr = ++this.ladeNr;
     try {
-      const stand = await this.api.stand();
+      const stand = wahl ? await this.api.stand(wahl) : await this.api.stand();
       if (nr === this.ladeNr) this.setze({ stand });
     } catch (e) {
       meldeAppFehler("tutor", e);

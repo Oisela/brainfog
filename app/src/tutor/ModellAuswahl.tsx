@@ -14,6 +14,8 @@ export interface FreiModell {
   modell_name?: string;
   /** `true` for paid per-call API connections, `false` for flat-rate subscriptions. */
   kostenpflichtig?: boolean;
+  /** `true` for saved legacy/custom IDs no longer offered by the provider (shown, not selectable). */
+  veraltet?: boolean;
 }
 
 export interface ModellGruppe {
@@ -46,7 +48,7 @@ export function modelleAusVerbindungen(stand: Pick<VerbindungenStand, "daten" | 
     const a = arten.find((x) => x.art === v.art);
     if (!a || a.modelle.length === 0) return [];
     const kostenpflichtig = istKostenpflichtig(v);
-    const bau = (id: string, modellName: string): FreiModell => ({
+    const bau = (id: string, modellName: string, veraltet = false): FreiModell => ({
       verbindung: v.id,
       modell: id,
       name: `${modellName} · ${v.name}`,
@@ -54,17 +56,18 @@ export function modelleAusVerbindungen(stand: Pick<VerbindungenStand, "daten" | 
       verbindung_name: v.name,
       modell_name: modellName,
       kostenpflichtig,
+      veraltet,
     });
     if (v.art === "openrouter") {
       return openrouterAuswahl(v).map((id) => {
         const label = a.modelle.find((m) => m.id === id)?.name ?? id;
-        return bau(id, label);
+        return bau(id, label, false);
       });
     }
-    const out: FreiModell[] = a.modelle.map((m) => bau(m.id, m.name));
+    const out: FreiModell[] = a.modelle.map((m) => bau(m.id, m.name, false));
     for (const id of [v.modelle.normal, v.modelle.schnell]) {
       const t = typeof id === "string" ? id.trim() : "";
-      if (t && !out.some((m) => m.modell === t)) out.push(bau(t, t));
+      if (t && !out.some((m) => m.modell === t)) out.push(bau(t, t, true));
     }
     return out;
   });
@@ -130,8 +133,10 @@ export function ModellAuswahl({
 }) {
   const gruppen = gruppiereModelle(modelle);
   const vorhanden = wert !== "" && modelle.some((m) => wertSchluessel(m) === wert);
-  const labelFuer = (m: FreiModell, inGruppe: boolean) =>
-    eintragText ? eintragText(m) : inGruppe && m.modell_name ? m.modell_name : m.name;
+  const labelFuer = (m: FreiModell) => {
+    const basis = eintragText ? eintragText(m) : m.name;
+    return m.veraltet ? `${basis} (nicht mehr verfügbar)` : basis;
+  };
 
   return (
     <select
@@ -140,7 +145,10 @@ export function ModellAuswahl({
       aria-label={ariaLabel}
       value={wert}
       disabled={disabled}
-      onChange={(e) => onWahl(modelle.find((m) => wertSchluessel(m) === e.target.value))}
+      onChange={(e) => {
+        const gefunden = modelle.find((m) => wertSchluessel(m) === e.target.value);
+        onWahl(gefunden?.veraltet ? undefined : gefunden);
+      }}
     >
       {wert === "" && (
         <option value="" disabled={leerDisabled}>
@@ -154,8 +162,8 @@ export function ModellAuswahl({
               {g.modelle.map((m) => {
                 const k = wertSchluessel(m);
                 return (
-                  <option key={k} value={k}>
-                    {labelFuer(m, true)}
+                  <option key={k} value={k} disabled={Boolean(m.veraltet)}>
+                    {labelFuer(m)}
                   </option>
                 );
               })}
@@ -164,8 +172,8 @@ export function ModellAuswahl({
         : modelle.map((m) => {
             const k = wertSchluessel(m);
             return (
-              <option key={k} value={k}>
-                {labelFuer(m, false)}
+              <option key={k} value={k} disabled={Boolean(m.veraltet)}>
+                {labelFuer(m)}
               </option>
             );
           })}

@@ -155,6 +155,7 @@ fn stellen_mit(vault: &Vault, s: &Stellen, trocken: bool) -> Result<Gestellt> {
                 thema,
                 // Begleiten: rungs and solution a task lacks may come from the tutor.
                 modus: TutorModus::Begleiten,
+                verbindung: None,
                 modell: s.client.clone(),
                 aufwand: String::new(),
                 // No lesson named: each such session would add another "read" of it to the

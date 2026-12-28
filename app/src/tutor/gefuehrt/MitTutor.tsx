@@ -85,6 +85,7 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
     <Einstieg
       z={z}
       onWunsch={(w) => void steuerung.pruefe(w)}
+      onVerbindungWahl={(w) => steuerung.lade(w)}
       onStart={(w, inhalte) => void steuerung.starte(w, inhalte)}
       onAngebotZu={() => steuerung.angebotZu()}
       onLernpfad={(t) =>
@@ -105,6 +106,8 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
 interface EinstiegProps {
   z: GefuehrtZustand;
   onWunsch: (w: Wunsch) => void;
+  /** Reloads readiness and budget for the connection/model picked for this session (without saving globally). */
+  onVerbindungWahl?: (w: { verbindung: string; modell: string }) => Promise<void>;
   onStart: (w: Wunsch, inhalte: readonly TutorTreffer[]) => void;
   onAngebotZu: () => void;
   onLernpfad: (t: TutorTreffer) => void;
@@ -126,6 +129,7 @@ interface EinstiegProps {
 export function Einstieg({
   z,
   onWunsch,
+  onVerbindungWahl,
   onStart,
   onAngebotZu,
   onLernpfad,
@@ -153,7 +157,7 @@ export function Einstieg({
       {frei}
       {!stand && !z.zeile && <p className="gedaempft">Tutor lädt …</p>}
       {/* Errors and the connection stand once, in the status line of Hans' bar (UI-G-3b). */}
-      {stand && <Wunschfeld key={modusStart ?? ""} stand={stand} start={modusStart} onWunsch={onWunsch} />}
+      {stand && <Wunschfeld key={modusStart ?? ""} stand={stand} start={modusStart} onWunsch={onWunsch} onVerbindungWahl={onVerbindungWahl} />}
       {z.liest && (
         <p className="gedaempft klein" role="status">
           Die PDF wird gelesen, das passiert nur beim ersten Mal und kostet nichts.
@@ -170,12 +174,24 @@ export function Einstieg({
   );
 }
 
-function Wunschfeld({ stand, start, onWunsch }: { stand: GefuehrtStand; start: TutorModus | null; onWunsch: (w: Wunsch) => void }) {
+function Wunschfeld({
+  stand,
+  start,
+  onWunsch,
+  onVerbindungWahl,
+}: {
+  stand: GefuehrtStand;
+  start: TutorModus | null;
+  onWunsch: (w: Wunsch) => void;
+  onVerbindungWahl?: (w: { verbindung: string; modell: string }) => Promise<void>;
+}) {
   const [thema, setThema] = useState("");
   const [modus, setModus] = useState<TutorModus | null>(start);
   const [wahl, setWahl] = useState(() => gemerkteWahl(stand));
   const [freiWahl, setFreiWahl] = useState<FreiWahl | null>(null);
   const [gewaehltesFreiModell, setGewaehltesFreiModell] = useState<FreiModell | null>(null);
+  const [wechselLaeuft, setWechselLaeuft] = useState(false);
+  const wechselRef = useRef(0);
   const [quelleDatei, setQuelleDatei] = useState("");
   const [quellSuche, setQuellSuche] = useState("");
   const { modell, aufwand } = wahl;
@@ -198,9 +214,10 @@ function Wunschfeld({ stand, start, onWunsch }: { stand: GefuehrtStand; start: T
   }, []);
 
   const standModelle: FreiModell[] = stand.modelle.map((m) => ({
-    verbindung: stand.verbindung ?? "",
+    verbindung: stand.verbindung_id ?? stand.verbindung ?? "",
     modell: m.id,
     name: `${m.name} (${m.hinweis})`,
+    veraltet: m.veraltet,
   }));
   const nutzeFreiListe = Boolean(freiWahl && freiWahl.modelle.length > 0);
   const aktFreiModell =
@@ -219,10 +236,22 @@ function Wunschfeld({ stand, start, onWunsch }: { stand: GefuehrtStand; start: T
   function abschicken(e: FormEvent) {
     e.preventDefault();
     if (!modus) return;
-    onWunsch({ thema, modus, modell, aufwand, quelle: modus === "quelle" ? quelle : null });
+    onWunsch({
+      thema,
+      modus,
+      verbindung: nutzeFreiListe && aktFreiModell ? aktFreiModell.verbindung : undefined,
+      modell: nutzeFreiListe && aktFreiModell ? aktFreiModell.modell : modell,
+      aufwand,
+      quelle: modus === "quelle" ? quelle : null,
+    });
   }
 
-  const startbar = stand.bereit && !!thema.trim() && (modus !== "quelle" || quelle !== null);
+  const startbar =
+    stand.bereit &&
+    !wechselLaeuft &&
+    !(nutzeFreiListe && aktFreiModell?.veraltet) &&
+    !!thema.trim() &&
+    (modus !== "quelle" || quelle !== null);
 
   return (
     <form className="stapel gefuehrt-wunsch" onSubmit={abschicken}>
@@ -297,7 +326,13 @@ function Wunschfeld({ stand, start, onWunsch }: { stand: GefuehrtStand; start: T
                     if (!m) return;
                     setGewaehltesFreiModell(m);
                     waehle({ ...wahl, modell: m.modell });
-                    void modellwahlApi.setzeGefuehrt(m).catch(() => {});
+                    if (onVerbindungWahl) {
+                      const nr = ++wechselRef.current;
+                      setWechselLaeuft(true);
+                      void onVerbindungWahl({ verbindung: m.verbindung, modell: m.modell }).finally(() => {
+                        if (nr === wechselRef.current) setWechselLaeuft(false);
+                      });
+                    }
                   }}
                 />
               ) : (

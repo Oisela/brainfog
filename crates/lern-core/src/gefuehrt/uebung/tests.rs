@@ -372,6 +372,7 @@ fn a_guided_session_of_the_app_is_out_of_reach() {
     let start = |modus| Start {
         thema: "Federpendel".into(),
         modus,
+        verbindung: None,
         modell: "m".into(),
         aufwand: "low".into(),
         lektionen: vec![LEKTION.parse().unwrap()],

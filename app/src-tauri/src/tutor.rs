@@ -565,12 +565,15 @@ pub(crate) fn key_entfernen_aus(konto: &str) -> Result<(), String> {
     session.remove(service, konto, || eintrag_fuer(service, konto))
 }
 
-/// One model offered for a guided session (`normal` / `schnell`, including custom OpenRouter IDs).
+/// One model offered for a guided session, matching the unified list in `verbindungen.rs`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GefuehrtModell {
     pub id: String,
     pub name: String,
     pub hinweis: String,
+    /// `true` for saved legacy/custom IDs no longer offered by the provider.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub veraltet: bool,
 }
 
 /// Start of "Mit Tutor lernen": ready or not, and what can be picked or continued.
@@ -581,7 +584,7 @@ pub struct GefuehrtStand {
     pub grund: Option<String>,
     pub key_da: bool,
     pub budget: Option<Budgetstand>,
-    /// The two models of the connection: `normal` (the default) and `schnell`.
+    /// All models of the connection (matching `verbindungen.rs::modelle_fuer_verbindung`).
     pub modelle: Vec<GefuehrtModell>,
     pub modell: String,
     pub aufwaende: &'static [&'static str],
@@ -592,6 +595,9 @@ pub struct GefuehrtStand {
     pub quellen: Vec<QuelleZeile>,
     /// The name of the connection the guided tutor runs on.
     pub verbindung: Option<String>,
+    /// The ID of the connection evaluated for `bereit` and `budget`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verbindung_id: Option<String>,
     /// A running turn can be cancelled: the subscription engine ends its process.
     pub abbrechbar: bool,
 }
@@ -627,6 +633,7 @@ fn modelle_von(v: &Verbindung) -> Vec<GefuehrtModell> {
                 id: fm.modell,
                 name: fm.modell_name,
                 hinweis,
+                veraltet: fm.veraltet,
             }
         })
         .collect()
@@ -655,17 +662,28 @@ fn sitzungs_id(id: &str) -> Result<Id, String> {
         .map_err(|_| "Diese Sitzung gibt es nicht.".to_string())
 }
 
-/// Ready or not with the cheapest model: as long as that fits, a session can run. On a connection
-/// without cost per call there is no budget to fit. `key_da`: the connection has what it needs.
-#[tauri::command]
-pub async fn gefuehrt_stand(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    tutor: State<'_, TutorState>,
-) -> Result<GefuehrtStand, String> {
-    let vault = aktueller_vault(&state)?;
-    let v = verbindungen::fuer(&app, Tutor::Gefuehrt);
-    let (bereit, grund, key_da, budget) = match &v {
+/// Resolves the connection and effective model for a guided turn without silently rerouting a
+/// session whose connection was explicitly chosen at start.
+fn verbindung_fuer_sitzung(
+    ordner: &std::path::Path,
+    sitzung_verbindung: Option<&str>,
+    sitzung_modell: &str,
+) -> Result<(Verbindung, String), String> {
+    let v = match sitzung_verbindung.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => verbindungen::fuer_id_aus(ordner, id)?,
+        None => verbindungen::fuer_aus(ordner, Tutor::Gefuehrt)?,
+    };
+    let modell = gefuehrt_modell_fuer(&v, sitzung_modell);
+    Ok((v, modell))
+}
+
+fn bereitschaft_und_budget(
+    v: &Result<Verbindung, String>,
+    vault: &lern_core::Vault,
+    panel: &TutorPanel,
+    modell: Option<&str>,
+) -> (bool, Option<String>, bool, Option<Budgetstand>) {
+    match v {
         Err(grund) => (false, Some(grund.clone()), false, None),
         Ok(v) if v.art == ART_ABO => (true, None, true, None),
         Ok(v) if v.art == ART_OPENAI_ABO => {
@@ -677,19 +695,54 @@ pub async fn gefuehrt_stand(
         }
         Ok(v) => {
             let key_da = verbindungen::key_may_exist(v);
-            let modell = if v.modelle.schnell.trim().is_empty() {
-                v.modelle.normal.as_str()
-            } else {
-                v.modelle.schnell.as_str()
-            };
-            let panel = tutor
-                .panel
-                .stand(Some(&vault), key_da, None, modell, LEHR_MAX_TOKENS);
-            (panel.bereit, panel.grund, key_da, panel.budget)
+            let chosen = modell
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|m| gefuehrt_modell_fuer(v, m));
+            let modell = chosen.as_deref().unwrap_or_else(|| {
+                if v.modelle.schnell.trim().is_empty() {
+                    v.modelle.normal.as_str()
+                } else {
+                    v.modelle.schnell.as_str()
+                }
+            });
+            let stand = panel.stand(Some(vault), key_da, None, modell, LEHR_MAX_TOKENS);
+            (stand.bereit, stand.grund, key_da, stand.budget)
         }
+    }
+}
+
+/// Ready or not with the chosen connection (or default `Tutor::Gefuehrt`) and model. On a
+/// connection without cost per call there is no budget to fit.
+#[tauri::command]
+pub async fn gefuehrt_stand(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    verbindung: Option<String>,
+    modell: Option<String>,
+) -> Result<GefuehrtStand, String> {
+    let vault = aktueller_vault(&state)?;
+    let v = match verbindung
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(id) => verbindungen::fuer_id(&app, id),
+        None => verbindungen::fuer(&app, Tutor::Gefuehrt),
     };
+    let (bereit, grund, key_da, budget) =
+        bereitschaft_und_budget(&v, &vault, &tutor.panel, modell.as_deref());
     let (modelle, modell) = match &v {
-        Ok(v) => (modelle_von(v), v.modelle.normal.clone()),
+        Ok(v) => {
+            let standard = modell
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|m| gefuehrt_modell_fuer(v, m))
+                .unwrap_or_else(|| v.modelle.normal.clone());
+            (modelle_von(v), standard)
+        }
         Err(_) => (
             MODELLE
                 .iter()
@@ -697,10 +750,16 @@ pub async fn gefuehrt_stand(
                     id: m.id.to_string(),
                     name: m.name.to_string(),
                     hinweis: m.hinweis.to_string(),
+                    veraltet: false,
                 })
                 .collect(),
             LEHR_MODELL.to_string(),
         ),
+    };
+    let abbrechbar = v.as_ref().is_ok_and(|v| v.art == ART_ABO);
+    let (verbindung, verbindung_id) = match v.ok() {
+        Some(v) => (Some(v.name), Some(v.id)),
+        None => (None, None),
     };
     Ok(GefuehrtStand {
         bereit,
@@ -714,8 +773,9 @@ pub async fn gefuehrt_stand(
         sitzungen: gefuehrt::liste(&vault).map_err(|e| e.to_string())?,
         fortschritt: gefuehrt::fortschritt(&vault).map_err(|e| e.to_string())?,
         quellen: quelltext::liste(&vault).map_err(|e| e.to_string())?,
-        abbrechbar: v.as_ref().is_ok_and(|v| v.art == ART_ABO),
-        verbindung: v.ok().map(|v| v.name),
+        abbrechbar,
+        verbindung,
+        verbindung_id,
     })
 }
 
@@ -730,10 +790,13 @@ pub async fn gefuehrt_suche(
 
 /// Writes the start of a session; the first paid call is `gefuehrt_zug`.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn gefuehrt_start(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     thema: String,
     modus: TutorModus,
+    verbindung: Option<String>,
     modell: String,
     aufwand: String,
     lektionen: Vec<String>,
@@ -741,6 +804,12 @@ pub async fn gefuehrt_start(
 ) -> Result<TutorAnsicht, String> {
     if !wahl_gueltig(&modell, &aufwand) {
         return Err("Dieses Modell oder dieser Aufwand steht nicht zur Wahl.".into());
+    }
+    let verbindung = verbindung
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    if let Some(id) = verbindung.as_deref() {
+        verbindungen::gefuehrt_einmal_aus(&crate::sicherung::daten_ordner(&app)?, id, &modell)?;
     }
     let lektionen = lektionen
         .iter()
@@ -755,6 +824,7 @@ pub async fn gefuehrt_start(
     let start = Start {
         thema,
         modus,
+        verbindung,
         modell,
         aufwand,
         lektionen,
@@ -818,8 +888,11 @@ pub async fn gefuehrt_zug(
             if !wahl_gueltig(sitzung.modell(), sitzung.aufwand()) {
                 return Err("Das Modell dieser Sitzung steht hier nicht zur Wahl.".into());
             }
-            let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
-            let modell = gefuehrt_modell_fuer(&v, sitzung.modell());
+            let (v, modell) = verbindung_fuer_sitzung(
+                &crate::sicherung::daten_ordner(&app)?,
+                sitzung.verbindung(),
+                sitzung.modell(),
+            )?;
             let verbindung = bezeichnung(&v, &modell);
             let mut senden = |t: &str| {
                 // A closed window only loses the live view; the turn itself finishes.
@@ -1195,9 +1268,119 @@ mod tests {
         assert_eq!(l.len(), MODELLE.len());
 
         v.modelle.normal = "claude-legacy-custom".into();
-        let l_legacy: Vec<_> = modelle_von(&v).into_iter().map(|m| m.id).collect();
-        assert!(l_legacy.contains(&"claude-legacy-custom".to_string()));
-        assert_eq!(l_legacy.len(), MODELLE.len() + 1);
+        let mit_legacy = modelle_von(&v);
+        let legacy = mit_legacy
+            .iter()
+            .find(|m| m.id == "claude-legacy-custom")
+            .unwrap();
+        assert!(legacy.veraltet);
+        assert!(mit_legacy
+            .iter()
+            .filter(|m| m.id != "claude-legacy-custom")
+            .all(|m| !m.veraltet));
+        assert_eq!(mit_legacy.len(), MODELLE.len() + 1);
+    }
+
+    #[test]
+    fn verbindung_fuer_sitzung_keeps_session_connection_without_silent_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let daten = lern_core::verbindungen::Verbindungen {
+            schema: lern_core::verbindungen::SCHEMA.into(),
+            verbindungen: vec![
+                lern_core::verbindungen::Verbindung {
+                    id: "api".into(),
+                    name: "Anthropic".into(),
+                    art: lern_core::verbindungen::ART_API.into(),
+                    modelle: lern_core::verbindungen::Modelle {
+                        normal: "claude-opus-5-5".into(),
+                        schnell: "claude-haiku-5-5".into(),
+                        ..Default::default()
+                    },
+                    schluessel: Some("anthropic-api-key".into()),
+                    rest: std::collections::BTreeMap::new(),
+                },
+                lern_core::verbindungen::Verbindung {
+                    id: "g1".into(),
+                    name: "Gemini".into(),
+                    art: lern_core::verbindungen::ART_GOOGLE_API.into(),
+                    modelle: lern_core::verbindungen::Modelle {
+                        normal: "gemini-4-argon".into(),
+                        schnell: "gemini-3.8-flash".into(),
+                        ..Default::default()
+                    },
+                    schluessel: Some("google-api-key-g1".into()),
+                    rest: std::collections::BTreeMap::new(),
+                },
+            ],
+            tutoren: lern_core::verbindungen::Tutoren {
+                frei: Some("api".into()),
+                vorbereiten: Some("api".into()),
+                gefuehrt: Some("api".into()),
+                ..Default::default()
+            },
+            fallback: Default::default(),
+            decision_router: None,
+            rest: std::collections::BTreeMap::new(),
+        };
+        daten.speichere(dir.path()).unwrap();
+
+        // Explicit session connection overrides the default slot.
+        let (v, m) = verbindung_fuer_sitzung(dir.path(), Some("g1"), "gemini-3.8-flash").unwrap();
+        assert_eq!(v.id, "g1");
+        assert_eq!(m, "gemini-3.8-flash");
+
+        // Deleted session connection errors instead of silently falling back to a paid default.
+        assert!(
+            verbindung_fuer_sitzung(dir.path(), Some("geloescht"), "gemini-3.8-flash").is_err()
+        );
+
+        // Legacy session without connection follows `tutoren.gefuehrt`.
+        let (v, m) = verbindung_fuer_sitzung(dir.path(), None, "claude-haiku-5-5").unwrap();
+        assert_eq!(v.id, "api");
+        assert_eq!(m, "claude-haiku-5-5");
+    }
+
+    #[test]
+    fn bereitschaft_und_budget_follows_selected_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = lern_core::Vault::init(dir.path()).unwrap();
+        let panel = TutorPanel::neu();
+
+        let api_ohne_key = Ok(lern_core::verbindungen::Verbindung {
+            id: "api".into(),
+            name: "Anthropic".into(),
+            art: lern_core::verbindungen::ART_API.into(),
+            modelle: lern_core::verbindungen::Modelle {
+                normal: "claude-opus-5-5".into(),
+                schnell: "claude-haiku-5-5".into(),
+                ..Default::default()
+            },
+            schluessel: Some("anthropic-api-key".into()),
+            rest: std::collections::BTreeMap::new(),
+        });
+        let (bereit_api, grund_api, key_api, _) =
+            bereitschaft_und_budget(&api_ohne_key, &vault, &panel, Some("claude-opus-5-5"));
+        assert!(!bereit_api || key_api);
+        if !key_api {
+            assert!(grund_api.is_some());
+        }
+
+        if cfg!(feature = "abo-motor") {
+            let abo = Ok(lern_core::verbindungen::Verbindung {
+                id: "abo".into(),
+                name: "Claude-Abo".into(),
+                art: ART_ABO.into(),
+                modelle: lern_core::verbindungen::Modelle::default(),
+                schluessel: None,
+                rest: std::collections::BTreeMap::new(),
+            });
+            let (bereit_abo, grund_abo, key_abo, budget_abo) =
+                bereitschaft_und_budget(&abo, &vault, &panel, Some("claude-haiku-5-5"));
+            assert!(bereit_abo);
+            assert!(grund_abo.is_none());
+            assert!(key_abo);
+            assert!(budget_abo.is_none());
+        }
     }
 
     #[test]

@@ -126,6 +126,9 @@ pub struct FreiModell {
     pub modell_name: String,
     /// `true` for paid per-call API connections, `false` for flat-rate subscriptions.
     pub kostenpflichtig: bool,
+    /// `true` for saved legacy/custom IDs no longer offered by the provider (shown, not selectable).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub veraltet: bool,
 }
 
 /// What the gear of the tutor window offers and what holds now.
@@ -181,7 +184,7 @@ pub fn modelle_fuer_verbindung(v: &Verbindung) -> Vec<FreiModell> {
         return Vec::new();
     }
     let kostenpflichtig = v.kostet();
-    let bau = |id: &str, modell_name: &str| FreiModell {
+    let bau = |id: &str, modell_name: &str, veraltet: bool| FreiModell {
         verbindung: v.id.clone(),
         modell: id.to_string(),
         name: format!("{modell_name} · {}", v.name),
@@ -189,6 +192,7 @@ pub fn modelle_fuer_verbindung(v: &Verbindung) -> Vec<FreiModell> {
         verbindung_name: v.name.clone(),
         modell_name: modell_name.to_string(),
         kostenpflichtig,
+        veraltet,
     };
     if v.art == ART_OPENROUTER {
         return v
@@ -199,15 +203,15 @@ pub fn modelle_fuer_verbindung(v: &Verbindung) -> Vec<FreiModell> {
                     .iter()
                     .find(|m| m.id == id)
                     .map_or(id.as_str(), |m| m.name);
-                bau(&id, label)
+                bau(&id, label, false)
             })
             .collect();
     }
-    let mut out: Vec<FreiModell> = a.modelle.iter().map(|m| bau(m.id, m.name)).collect();
+    let mut out: Vec<FreiModell> = a.modelle.iter().map(|m| bau(m.id, m.name, false)).collect();
     for id in [&v.modelle.normal, &v.modelle.schnell] {
         let id = id.trim();
         if !id.is_empty() && !out.iter().any(|m| m.modell == id) {
-            out.push(bau(id, id));
+            out.push(bau(id, id, true));
         }
     }
     out
@@ -278,15 +282,6 @@ pub fn vorbereiten_waehlen_in(
     alle.speichere(ordner).map_err(|e| e.to_string())
 }
 
-pub fn gefuehrt_waehlen_in(ordner: &Path, verbindung: &str, modell: &str) -> Result<(), String> {
-    let mut alle = Verbindungen::lade(ordner)
-        .map_err(|_| KAPUTT.to_string())?
-        .ok_or("Die Verbindungen sind noch nicht angelegt.")?;
-    mit_arten(|a| alle.waehle_gefuehrt(verbindung, modell, a))?;
-    pruefe(&alle)?;
-    alle.speichere(ordner).map_err(|e| e.to_string())
-}
-
 /// The gear of the tutor window: conversation and preparation models, and the effort.
 #[tauri::command]
 pub async fn tutor_frei_wahl(app: tauri::AppHandle) -> Result<FreiWahl, String> {
@@ -314,16 +309,6 @@ pub async fn tutor_vorbereiten_waehlen(
     aufwand: String,
 ) -> Result<(), String> {
     vorbereiten_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell, &aufwand)
-}
-
-/// Sets the guided tutor's connection and default model; keeps free and preparation unchanged.
-#[tauri::command]
-pub async fn tutor_gefuehrt_waehlen(
-    app: tauri::AppHandle,
-    verbindung: String,
-    modell: String,
-) -> Result<(), String> {
-    gefuehrt_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell)
 }
 
 /// What a tutor says while the file cannot be read; the settings offer the way back.
@@ -404,13 +389,41 @@ pub fn vorbereiten_einmal_aus(
     Ok((v, m, w.aufwand.clone()))
 }
 
+/// Validates one guided-session connection and model without modifying `verbindungen.json`.
+pub fn gefuehrt_einmal_aus(ordner: &Path, id: &str, modell: &str) -> Result<Verbindung, String> {
+    let mut alle = lade_aus(ordner)?;
+    mit_arten(|a| alle.waehle_vorbereiten(id, modell, AUFWAENDE[0], a, AUFWAENDE))?;
+    let v = alle
+        .verbindungen
+        .iter()
+        .find(|v| v.id == id)
+        .cloned()
+        .ok_or_else(|| "Die Verbindung dieser Sitzung gibt es nicht mehr.".to_string())?;
+    pruefe_gebaut(v)
+}
+
 /// The connection a tutor runs on, if this build can run it.
 pub fn fuer_aus(ordner: &Path, tutor: Tutor) -> Result<Verbindung, String> {
     fuer_in(&lade_aus(ordner)?, tutor)
 }
 
+/// A specific configured connection by ID, if this build can run it as a brain.
+pub fn fuer_id_aus(ordner: &Path, id: &str) -> Result<Verbindung, String> {
+    let alle = lade_aus(ordner)?;
+    let v = alle
+        .verbindungen
+        .iter()
+        .find(|v| v.id == id)
+        .cloned()
+        .ok_or_else(|| "Die Verbindung dieser Sitzung gibt es nicht mehr.".to_string())?;
+    pruefe_gebaut(v)
+}
+
 fn fuer_in(alle: &Verbindungen, tutor: Tutor) -> Result<Verbindung, String> {
-    let v = alle.fuer(tutor)?;
+    pruefe_gebaut(alle.fuer(tutor)?.clone())
+}
+
+fn pruefe_gebaut(v: Verbindung) -> Result<Verbindung, String> {
     if !arten()
         .iter()
         .any(|a| a.art == v.art && !a.modelle.is_empty())
@@ -420,7 +433,7 @@ fn fuer_in(alle: &Verbindungen, tutor: Tutor) -> Result<Verbindung, String> {
             v.name
         ));
     }
-    Ok(v.clone())
+    Ok(v)
 }
 
 /// Any brain connection of this build behind one [`Anbieter`] implementation.
@@ -655,6 +668,10 @@ pub async fn motor_fuer(
 
 pub fn fuer(app: &tauri::AppHandle, tutor: Tutor) -> Result<Verbindung, String> {
     fuer_aus(&daten_ordner(app)?, tutor)
+}
+
+pub fn fuer_id(app: &tauri::AppHandle, id: &str) -> Result<Verbindung, String> {
+    fuer_id_aus(&daten_ordner(app)?, id)
 }
 
 /// Resolves the connection for standard app tasks (corrections, generated exams, sheets,
@@ -1910,7 +1927,7 @@ mod tests {
         let wahl = frei_wahl_aus(dir.path()).unwrap();
         // Voice-only never appears.
         assert!(!wahl.modelle.iter().any(|m| m.verbindung == "voice"));
-        // Legacy custom ID on Anthropic stays selectable with metadata.
+        // Legacy custom ID on Anthropic stays visible as saved value, but marked `veraltet`.
         let legacy = wahl
             .modelle
             .iter()
@@ -1920,6 +1937,13 @@ mod tests {
         assert_eq!(legacy.verbindung_name, "Anthropic");
         assert_eq!(legacy.modell_name, "claude-legacy-custom");
         assert!(legacy.kostenpflichtig);
+        assert!(legacy.veraltet);
+        let aktuell = wahl
+            .modelle
+            .iter()
+            .find(|m| m.verbindung == "api" && m.modell == "claude-sonnet-5-5")
+            .unwrap();
+        assert!(!aktuell.veraltet);
         // OpenRouter respects its configured allow-list (including custom IDs, excluding unselected presets).
         let or_ids: Vec<&str> = wahl
             .modelle
@@ -1947,18 +1971,26 @@ mod tests {
             assert!(!abo.kostenpflichtig);
         }
 
-        // Switching guided tutor updates only `tutoren.gefuehrt` and the target connection's `normal`.
-        gefuehrt_waehlen_in(dir.path(), "api", "claude-sonnet-5-5").unwrap();
+        // Per-session validation accepts a model on a shared connection without changing `verbindungen.json`.
+        let vorher = std::fs::read_to_string(dir.path().join("verbindungen.json")).unwrap();
+        let v = gefuehrt_einmal_aus(dir.path(), "or1", "deepseek/deepseek-r1:free").unwrap();
+        assert_eq!(v.id, "or1");
+        assert!(gefuehrt_einmal_aus(dir.path(), "api", "claude-legacy-custom").is_err());
+        assert!(gefuehrt_einmal_aus(dir.path(), "voice", "x").is_err());
+        let nachher = std::fs::read_to_string(dir.path().join("verbindungen.json")).unwrap();
+        assert_eq!(vorher, nachher);
         let nach = frei_wahl_aus(dir.path()).unwrap();
+        assert_eq!(
+            nach.vorbereiten
+                .as_ref()
+                .map(|m| (m.verbindung.as_str(), m.modell.as_str())),
+            Some(("or1", "anthropic/claude-sonnet-4"))
+        );
         assert_eq!(
             nach.gefuehrt
                 .as_ref()
                 .map(|m| (m.verbindung.as_str(), m.modell.as_str())),
-            Some(("api", "claude-sonnet-5-5"))
-        );
-        assert_eq!(
-            nach.vorbereiten.as_ref().map(|m| m.verbindung.as_str()),
-            Some("or1")
+            Some(("or1", "anthropic/claude-sonnet-4"))
         );
     }
 }

@@ -1375,6 +1375,7 @@ mod tests {
             Start {
                 thema: "Federpendel".into(),
                 modus: TutorModus::Lehren,
+                verbindung: None,
                 modell: MODELL.into(),
                 aufwand: AUFWAND.into(),
                 lektionen: Vec::new(),
@@ -1404,6 +1405,7 @@ mod tests {
         let start = Start {
             thema: "x".into(),
             modus: TutorModus::Frei,
+            verbindung: None,
             modell: MODELL.into(),
             aufwand: AUFWAND.into(),
             lektionen: Vec::new(),

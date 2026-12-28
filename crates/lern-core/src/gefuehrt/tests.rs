@@ -37,6 +37,7 @@ fn start(modus: TutorModus, lektionen: Vec<Id>) -> Start {
         quelle: None,
         thema: "Federpendel".into(),
         modus,
+        verbindung: None,
         modell: "claude-haiku-5-5".into(),
         aufwand: "low".into(),
         lektionen,
@@ -971,4 +972,25 @@ fn aufgabe_stellen_requires_ueben_phase_mode_and_no_open_task() {
     let w2 = ueben.werkzeug("aufgabe_stellen", &payload).unwrap();
     assert!(w2.fehler);
     assert!(w2.text.contains("noch eine Aufgabe offen"));
+}
+
+#[test]
+fn session_roundtrips_optional_verbindung_and_defaults_old_events_to_none() {
+    let (_d, v) = vault();
+    let s = TutorSitzung::starte(
+        &v,
+        Start {
+            verbindung: Some("abo".into()),
+            ..start(TutorModus::Lehren, vec![])
+        },
+    )
+    .unwrap();
+    assert_eq!(s.verbindung(), Some("abo"));
+    let geladen = TutorSitzung::lade(&v, s.id()).unwrap();
+    assert_eq!(geladen.verbindung(), Some("abo"));
+
+    let alt = TutorSitzung::starte(&v, start(TutorModus::Lehren, vec![])).unwrap();
+    assert_eq!(alt.verbindung(), None);
+    let alt_geladen = TutorSitzung::lade(&v, alt.id()).unwrap();
+    assert_eq!(alt_geladen.verbindung(), None);
 }

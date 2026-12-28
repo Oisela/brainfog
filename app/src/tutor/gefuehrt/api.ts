@@ -23,7 +23,7 @@ export interface GefuehrtStand {
   grund: string | null;
   key_da: boolean;
   budget: Budgetstand | null;
-  modelle: { id: string; name: string; hinweis: string }[];
+  modelle: { id: string; name: string; hinweis: string; veraltet?: boolean }[];
   modell: string;
   aufwaende: string[];
   aufwand: string;
@@ -32,6 +32,8 @@ export interface GefuehrtStand {
   quellen: QuelleZeile[];
   /** Name of the connection the guided tutor runs on; `null` without one. */
   verbindung?: string | null;
+  /** ID of the connection evaluated for `bereit` and `budget`. */
+  verbindung_id?: string | null;
   /** A running turn can be cancelled (the subscription ends its process). */
   abbrechbar?: boolean;
 }
@@ -57,6 +59,8 @@ export type Zugart = "weiter" | "neue_aufgabe" | "vorschlaege" | "hinweis" | "lo
 export interface Wunsch {
   thema: string;
   modus: TutorModus;
+  /** Optional connection ID chosen only for this session. */
+  verbindung?: string;
   modell: string;
   aufwand: string;
   /** The source of a question on one. */
@@ -68,7 +72,7 @@ export interface Wunsch {
  * never appears here, and only `zug` costs money: the UI calls it on a click and nowhere else.
  */
 export interface GefuehrtApi {
-  stand(): Promise<GefuehrtStand>;
+  stand(wahl?: { verbindung: string; modell?: string }): Promise<GefuehrtStand>;
   suche(thema: string): Promise<TutorTreffer[]>;
   start(wunsch: Wunsch, lektionen: string[]): Promise<SitzungsAnsicht>;
   laden(id: string): Promise<SitzungsAnsicht>;
@@ -93,12 +97,19 @@ async function pruefsumme(daten: ArrayBuffer): Promise<string | null> {
 }
 
 export const tauriGefuehrtApi: GefuehrtApi = {
-  stand: () => einrichten().then(() => invoke<GefuehrtStand>("gefuehrt_stand")),
+  stand: (wahl) =>
+    einrichten().then(() =>
+      invoke<GefuehrtStand>(
+        "gefuehrt_stand",
+        wahl ? { verbindung: wahl.verbindung, modell: wahl.modell ?? null } : undefined,
+      ),
+    ),
   suche: (thema) => invoke<TutorTreffer[]>("gefuehrt_suche", { thema }),
   start: (w, lektionen) =>
     invoke<SitzungsAnsicht>("gefuehrt_start", {
       thema: w.thema,
       modus: w.modus,
+      verbindung: w.verbindung ?? null,
       modell: w.modell,
       aufwand: w.aufwand,
       lektionen,

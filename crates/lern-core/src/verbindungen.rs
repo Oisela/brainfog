@@ -502,23 +502,6 @@ impl Verbindungen {
         self.tutoren.vorbereiten_aufwand = Some(aufwand.into());
         Ok(())
     }
-
-    /// Sets the guided tutor's connection and its `normal` model without touching free or
-    /// preparation slots. Preserves legacy OpenRouter effective models before overwriting `normal`.
-    pub fn waehle_gefuehrt(
-        &mut self,
-        id: &str,
-        modell: &str,
-        arten: &[(&str, &[&str])],
-    ) -> Result<(), String> {
-        let v = self.pruefe_gehirn_modell(id, modell, arten)?;
-        if v.art == ART_OPENROUTER {
-            v.modelle.auswahl = v.openrouter_modelle();
-        }
-        v.modelle.normal = modell.into();
-        self.tutoren.gefuehrt = Some(id.into());
-        Ok(())
-    }
 }
 
 /// Moves an unreadable file aside as `verbindungen.kaputt-<datum>.json` (`-2`, `-3`, … if that is
@@ -1403,70 +1386,5 @@ mod tests {
         let geladen = Verbindungen::lade(dir.path()).unwrap().unwrap();
         assert_eq!(geladen.decision_router, Some(false));
         assert!(!geladen.decision_router_erlaubt());
-    }
-
-    #[test]
-    fn waehle_gefuehrt_sets_only_guided_tutor_and_preserves_openrouter_auswahl() {
-        let arten = &[
-            (ART_API, &["claude-opus-5-5", "claude-sonnet-5-5"][..]),
-            (ART_GOOGLE_API, &["gemini-4-argon", "gemini-3.8-flash"][..]),
-            (ART_OPENROUTER, &["anthropic/claude-sonnet-4"][..]),
-            (ART_ELEVENLABS, &[][..]),
-        ];
-        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
-        v.verbindungen.push(Verbindung {
-            id: "g1".into(),
-            name: "Gemini".into(),
-            art: ART_GOOGLE_API.into(),
-            modelle: Modelle {
-                normal: "gemini-4-argon".into(),
-                schnell: "gemini-3.8-flash".into(),
-                ..Modelle::default()
-            },
-            schluessel: Some(google_konto_fuer("g1")),
-            rest: BTreeMap::new(),
-        });
-        v.verbindungen.push(Verbindung {
-            id: "or1".into(),
-            name: "OpenRouter".into(),
-            art: ART_OPENROUTER.into(),
-            modelle: Modelle {
-                normal: "anthropic/claude-sonnet-4".into(),
-                schnell: "deepseek/deepseek-r1:free".into(),
-                ..Modelle::default()
-            },
-            schluessel: Some(openrouter_konto_fuer("or1")),
-            rest: BTreeMap::new(),
-        });
-        v.verbindungen.push(Verbindung {
-            id: "el1".into(),
-            name: "ElevenLabs".into(),
-            art: ART_ELEVENLABS.into(),
-            modelle: Modelle {
-                normal: String::new(),
-                schnell: String::new(),
-                ..Modelle::default()
-            },
-            schluessel: Some(elevenlabs_konto_fuer("el1")),
-            rest: BTreeMap::new(),
-        });
-
-        v.waehle_gefuehrt("g1", "gemini-3.8-flash", arten).unwrap();
-        assert_eq!(v.tutoren.frei.as_deref(), Some("api"));
-        assert_eq!(v.tutoren.vorbereiten, None);
-        assert_eq!(v.tutoren.gefuehrt.as_deref(), Some("g1"));
-        assert_eq!(v.verbindungen[1].modelle.normal, "gemini-3.8-flash");
-
-        // Legacy OpenRouter without `auswahl` retains both effective models when switching.
-        v.waehle_gefuehrt("or1", "openai/gpt-4o", arten).unwrap();
-        assert_eq!(v.tutoren.gefuehrt.as_deref(), Some("or1"));
-        assert_eq!(v.verbindungen[2].modelle.normal, "openai/gpt-4o");
-        assert_eq!(
-            v.verbindungen[2].modelle.auswahl,
-            vec!["anthropic/claude-sonnet-4", "deepseek/deepseek-r1:free"]
-        );
-
-        // Voice-only connection is refused.
-        assert!(v.waehle_gefuehrt("el1", "x", arten).is_err());
     }
 }
