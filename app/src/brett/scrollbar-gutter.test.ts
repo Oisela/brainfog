@@ -6,7 +6,7 @@ const lies = (pfad: string) => readFileSync(new URL(pfad, import.meta.url), "utf
 // D8: the reserved gutter keeps the content from jumping sideways when the scrollbar appears.
 describe("scrollbar-gutter: stable auf den senkrechten Scrollflächen von Brett und Applet (D8)", () => {
   it.each([
-    ["./flaeche.css", [".flaechen-datei", '.flaechen-suche [role="listbox"]']],
+    ["./flaeche.css", [".flaechen-datei", '.flaechen-suche [role="listbox"]', ".brett-web-vorschlaege"]],
     ["./uebung-kette.css", [".kette-rumpf"]],
     ["./kacheln/standard.css", [".kachel-popup-inhalt"]],
     // .kit-koerper scrolls only in the narrow frame (media query).

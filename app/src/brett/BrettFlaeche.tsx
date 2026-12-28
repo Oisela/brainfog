@@ -34,6 +34,8 @@ import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { ausweichen, platzMachen } from "./ausweichen";
 import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, kachelDatei, lesbareDateien, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
 import { FlaechenMenue, type Inhalt } from "./FlaechenMenue";
+import { WebEingabe } from "./WebEingabe";
+import { sammleVorhandeneLinks } from "./webSuche";
 import { DATEIEN_GEAENDERT, explorerApi } from "../explorer/api";
 import { oeffneInDateien } from "../explorer/oeffnen";
 import type { Datei } from "../../../typen/Datei";
@@ -2836,8 +2838,8 @@ export function BrettFlaeche({
               ))}
             </svg>
           )}
-          {entwurf && (() => {
-            const mehrzeilig = !entwurf.formel && !entwurf.gruppe && !entwurf.web;
+          {entwurf && !entwurf.web && (() => {
+            const mehrzeilig = !entwurf.formel && !entwurf.gruppe;
             const fokusAufBrett = () => {
               abbruchEntwurf.current = true;
               raum.current?.focus({ preventScroll: true });
@@ -3004,6 +3006,33 @@ export function BrettFlaeche({
           }
           return null;
         })()}
+        {entwurf?.web && (
+          <WebEingabe
+            links={sammleVorhandeneLinks(elemente)}
+            posLinks={entwurf.x * kam.k + kam.x}
+            posOben={entwurf.y * kam.k + kam.y}
+            startText={entwurf.text}
+            onWaehleUrl={(url) => {
+              const ev = webKachel(url, entwurf.x, entwurf.y, neueId());
+              if (!ev) {
+                setFehler("Bitte eine gültige http- oder https-Adresse eingeben.");
+                return;
+              }
+              setEntwurf(null);
+              abbruchEntwurf.current = true;
+              raum.current?.focus({ preventScroll: true });
+              abbruchEntwurf.current = false;
+              schreibe(ev, () => setEntwurf({ ...entwurf, text: url }));
+            }}
+            onAbbrechen={() => {
+              setEntwurf(null);
+              setFehler(null);
+              abbruchEntwurf.current = true;
+              raum.current?.focus({ preventScroll: true });
+              abbruchEntwurf.current = false;
+            }}
+          />
+        )}
         {menue && <FlaechenMenue links={menue.links} oben={menue.oben} inhalt={menue.inhalt} zu={zuMenue} />}
       </div>
       {abdecken.aktiv && (
