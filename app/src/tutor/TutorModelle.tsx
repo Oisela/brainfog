@@ -4,6 +4,7 @@ import { Zeile } from "../einstellungen/Zeile";
 import { gemerkterGespraechsweg } from "../sprache/live";
 import { freiSteuerung } from "./frei/steuerung";
 import { AUFWAENDE, AUFWAND_AUTO, AUFWAND_TEXT, FREI_AUFWAENDE, STANDARD_AUFWAND } from "./gefuehrt/aufwand";
+import { ModellAuswahl, modelleAusVerbindungen, modellSchluessel } from "./ModellAuswahl";
 import {
   openrouterAuswahl,
   tauriVerbindungenApi,
@@ -68,28 +69,9 @@ export function TutorModelle({
     );
   }
 
-  const { daten, arten } = stand;
-  // Kinds without models (e.g. ElevenLabs voice) are never a tutor brain.
-  const gehirnModelle = daten.verbindungen.flatMap((v) => {
-    const a = arten.find((x) => x.art === v.art);
-    if (!a || a.modelle.length === 0) return [];
-    if (v.art === "openrouter") {
-      return openrouterAuswahl(v).map((id) => {
-        const label = a.modelle.find((m) => m.id === id)?.name ?? id;
-        return { schluessel: `${v.id}\n${id}`, name: `${label} · ${v.name}` };
-      });
-    }
-    const eintraege = a.modelle.map((m) => ({
-      schluessel: `${v.id}\n${m.id}`,
-      name: `${m.name} · ${v.name}`,
-    }));
-    for (const id of [v.modelle.normal, v.modelle.schnell]) {
-      if (id && !eintraege.some((e) => e.schluessel === `${v.id}\n${id}`)) {
-        eintraege.push({ schluessel: `${v.id}\n${id}`, name: `${id} · ${v.name}` });
-      }
-    }
-    return eintraege;
-  });
+  const { daten } = stand;
+  // Shared source of truth with Settings › Verbindungen, gear, lessons, exercises, and Werkstatt.
+  const gehirnModelle = modelleAusVerbindungen(stand);
 
   if (gehirnModelle.length === 0) {
     return (
@@ -125,7 +107,7 @@ export function TutorModelle({
     const v = daten.verbindungen.find((x) => x.id === id);
     if (!v) return "";
     const k = `${v.id}\n${v.modelle[zweck]}`;
-    return gehirnModelle.some((m) => m.schluessel === k) ? k : "";
+    return gehirnModelle.some((m) => modellSchluessel(m) === k) ? k : "";
   };
   const freiWert = modellWert(daten.tutoren.frei, "schnell");
   const vorbereitenWert = modellWert(daten.tutoren.vorbereiten ?? daten.tutoren.frei, "normal");
@@ -174,14 +156,14 @@ export function TutorModelle({
       >
         <span className="zeile-knoepfe">
           <GespeichertMarke zeile="t-frei" />
-          <select aria-label="Standard-Modell für Gespräch" value={freiWert} onChange={(e) => waehleGespraech(e.target.value)}>
-            {!freiWert && <option value="">Keine</option>}
-            {gehirnModelle.map((m) => (
-              <option key={m.schluessel} value={m.schluessel}>
-                {m.name}
-              </option>
-            ))}
-          </select>
+          <ModellAuswahl
+            ariaLabel="Standard-Modell für Gespräch"
+            modelle={gehirnModelle}
+            wert={freiWert}
+            leerText="Keine"
+            leerDisabled={false}
+            onWahl={(m) => m && waehleGespraech(modellSchluessel(m))}
+          />
           <select
             aria-label="Standard-Aufwand für Gespräch"
             value={freiAufwandWert(daten.tutoren.frei_aufwand)}
@@ -212,14 +194,14 @@ export function TutorModelle({
       >
         <span className="zeile-knoepfe">
           <GespeichertMarke zeile="t-vorbereiten" />
-          <select aria-label="Standard-Modell für Lektion" value={vorbereitenWert} onChange={(e) => waehleVorbereiten(e.target.value)}>
-            {!vorbereitenWert && <option value="">Keine</option>}
-            {gehirnModelle.map((m) => (
-              <option key={m.schluessel} value={m.schluessel}>
-                {m.name}
-              </option>
-            ))}
-          </select>
+          <ModellAuswahl
+            ariaLabel="Standard-Modell für Lektion"
+            modelle={gehirnModelle}
+            wert={vorbereitenWert}
+            leerText="Keine"
+            leerDisabled={false}
+            onWahl={(m) => m && waehleVorbereiten(modellSchluessel(m))}
+          />
           <select
             aria-label="Standard-Aufwand für Lektion"
             value={aufwandWert(daten.tutoren.vorbereiten_aufwand)}

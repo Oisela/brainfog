@@ -22,6 +22,7 @@ import {
   type EmpfohlenProfil,
 } from "./empfohleneProfile";
 import {
+  istKostenpflichtig,
   neueVerbindung,
   nutzer,
   ohne,
@@ -179,16 +180,26 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
     void speichere({ ...daten, tutoren: { ...daten.tutoren, [welcher]: wert || undefined } }, `z-${welcher}`);
 
   const artVon = (v: Verbindung) => arten.find((a) => a.art === v.art) ?? null;
-  const optionen = daten.verbindungen
-    .filter((v) => {
-      const a = artVon(v);
-      return !a || a.modelle.length > 0;
-    })
-    .map((v) => (
-      <option key={v.id} value={v.id} disabled={!artVon(v)}>
-        {`${v.name} (${modellName(artVon(v), v.modelle.normal)})`}
-      </option>
-    ));
+  const gehirne = daten.verbindungen.filter((v) => {
+    const a = artVon(v);
+    return !a || a.modelle.length > 0;
+  });
+  const aboOptionen = gehirne.filter((v) => !istKostenpflichtig(v));
+  const apiOptionen = gehirne.filter((v) => istKostenpflichtig(v));
+  const verbindungsOption = (v: Verbindung) => (
+    <option key={v.id} value={v.id} disabled={!artVon(v)}>
+      {`${v.name} (${modellName(artVon(v), v.modelle.normal)})`}
+    </option>
+  );
+  const optionen = (
+    <>
+      {aboOptionen.length > 0 && <optgroup label="Abo">{aboOptionen.map(verbindungsOption)}</optgroup>}
+      {apiOptionen.length > 0 && <optgroup label="API">{apiOptionen.map(verbindungsOption)}</optgroup>}
+    </>
+  );
+  const modellSignatur = daten.verbindungen
+    .map((v) => `${v.id}:${v.name}:${v.modelle.normal}:${v.modelle.schnell}:${(v.modelle.auswahl ?? []).join(",")}`)
+    .join("|");
 
   return (
     <>
@@ -285,7 +296,7 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
             </select>
           </span>
         </Zeile>
-        <Zeile name="Geführter Tutor" hilfe="Sitzungen mit Plan. Eine neue Sitzung bietet „normal“ (vorgewählt) und „schnell“ an.">
+        <Zeile name="Geführter Tutor" hilfe="Sitzungen mit Plan. In einer neuen Sitzung kannst du jedes Modell jeder Verbindung wählen.">
           <span className="zeile-knoepfe">
             <GespeichertMarke zeile="z-gefuehrt" />
             <select aria-label="Verbindung des geführten Tutors" value={daten.tutoren.gefuehrt ?? ""} onChange={(e) => tutor("gefuehrt", e.target.value)}>
@@ -300,7 +311,7 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
         >
           {/* Read again when a connection changed above; the choice itself saves at once. */}
           <Modellwahl
-            key={`${daten.tutoren.frei}|${daten.tutoren.vorbereiten}|${daten.verbindungen.length}`}
+            key={`${daten.tutoren.frei}|${daten.tutoren.vorbereiten}|${modellSignatur}`}
             onGeaendert={() => {
               api.lesen().then((s) => setStand(s), () => {});
               melde("z-modell");

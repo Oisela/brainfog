@@ -14,7 +14,11 @@ import type { TutorVorschlag } from "./TutorVorschlag";
 /**
  * Everything the session view draws. Holds no answer key.
  */
-export type TutorAnsicht = { id: string, thema: string, modus: TutorModus, modell: string, aufwand: string, phase: TutorPhase, 
+export type TutorAnsicht = { id: string, thema: string, modus: TutorModus, 
+/**
+ * Optional connection ID chosen when the session was started.
+ */
+verbindung: string | null, modell: string, aufwand: string, phase: TutorPhase, 
 /**
  * Only in the phase `schritt`.
  */

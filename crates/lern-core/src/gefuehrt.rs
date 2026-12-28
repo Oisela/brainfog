@@ -298,6 +298,8 @@ pub struct TutorAnsicht {
     pub id: String,
     pub thema: String,
     pub modus: TutorModus,
+    /// Optional connection ID chosen when the session was started.
+    pub verbindung: Option<String>,
     pub modell: String,
     pub aufwand: String,
     pub phase: TutorPhase,
@@ -392,6 +394,8 @@ pub struct TutorFortschritt {
 pub struct Start {
     pub thema: String,
     pub modus: TutorModus,
+    /// Optional connection ID chosen for this session; `None` follows `tutoren.gefuehrt`.
+    pub verbindung: Option<String>,
     pub modell: String,
     pub aufwand: String,
     /// Lessons of the vault to use as context and as source of tasks.
@@ -476,6 +480,8 @@ pub struct TutorSitzung {
     id: Id,
     thema: String,
     modus: TutorModus,
+    /// Connection ID fixed for this session (`None` on older sessions follows `tutoren.gefuehrt`).
+    verbindung: Option<String>,
     modell: String,
     aufwand: String,
     lektionen: Vec<Id>,
@@ -585,6 +591,9 @@ impl TutorSitzung {
             "aufwand": start.aufwand,
             "lektionen": lektionen,
         });
+        if let Some(v) = start.verbindung.as_deref().filter(|s| !s.is_empty()) {
+            felder["verbindung"] = v.into();
+        }
         if let Some(q) = start.quelle {
             felder["quelle"] = q.to_string().into();
         }
@@ -631,6 +640,7 @@ impl TutorSitzung {
             id,
             thema: String::new(),
             modus: TutorModus::Lehren,
+            verbindung: None,
             modell: String::new(),
             aufwand: String::new(),
             lektionen: Vec::new(),
@@ -663,6 +673,10 @@ impl TutorSitzung {
 
     pub fn vault(&self) -> &Vault {
         &self.vault
+    }
+
+    pub fn verbindung(&self) -> Option<&str> {
+        self.verbindung.as_deref()
     }
 
     pub fn modell(&self) -> &str {
@@ -716,6 +730,11 @@ impl TutorSitzung {
                     Some("extern") => TutorModus::Extern,
                     _ => TutorModus::Lehren,
                 };
+                self.verbindung = e
+                    .get("verbindung")
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string);
                 self.modell = text_von(e, "modell");
                 self.aufwand = text_von(e, "aufwand");
                 self.lektionen = e
@@ -1215,6 +1234,7 @@ impl TutorSitzung {
             id: self.id.to_string(),
             thema: self.thema.clone(),
             modus: self.modus,
+            verbindung: self.verbindung.clone(),
             modell: self.modell.clone(),
             aufwand: self.aufwand.clone(),
             phase: self.phase,

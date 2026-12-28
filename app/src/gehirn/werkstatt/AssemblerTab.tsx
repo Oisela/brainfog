@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { modellwahlApi, type FreiModell, type FreiWahl } from "../../tutor/frei/modellwahl.platz";
+import { ModellAuswahl } from "../../tutor/ModellAuswahl";
 import {
   baueMinitestAnfrage,
   demoVaultFallback,
@@ -348,11 +349,11 @@ export function AssemblerTab({
 
           <label className="cw-feld">
             <span className="cw-klein cw-muted">Modell</span>
-            <select
-              aria-label="Modell"
-              value={modellSchluessel(aktModell)}
-              onChange={(e) => {
-                const gefunden = verfuegbareModelle.find((m) => modellSchluessel(m) === e.target.value);
+            <ModellAuswahl
+              ariaLabel="Modell"
+              modelle={verfuegbareModelle}
+              wert={modellSchluessel(aktModell)}
+              onWahl={(gefunden) => {
                 if (!gefunden) return;
                 onAuftrag({
                   ...effektiverAuftrag,
@@ -361,13 +362,7 @@ export function AssemblerTab({
                   modellName: gefunden.name,
                 });
               }}
-            >
-              {verfuegbareModelle.map((m) => (
-                <option key={modellSchluessel(m)} value={modellSchluessel(m)}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+            />
           </label>
 
           <label className="cw-feld">

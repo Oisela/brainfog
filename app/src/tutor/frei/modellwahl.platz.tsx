@@ -2,20 +2,18 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { fuelle } from "../../design/steckplatz";
 import { AUFWAND_TEXT, FREI_AUFWAENDE } from "../gefuehrt/aufwand";
+import { ModellAuswahl, modellSchluessel, type FreiModell } from "../ModellAuswahl";
 import { freiSteuerung } from "./steuerung";
 
-/** Mirrors `verbindungen.rs::FreiModell`: a model on a connection, "Claude Opus 5.5 · Claude-Abo". */
-export interface FreiModell {
-  verbindung: string;
-  modell: string;
-  name: string;
-}
+export type { FreiModell };
 
 /** Mirrors `verbindungen.rs::FreiWahl`. */
 export interface FreiWahl {
   modelle: FreiModell[];
   gewaehlt: FreiModell | null;
   vorbereiten: FreiModell | null;
+  /** The connection of the guided tutor and its `normal` model (optional for older fixtures). */
+  gefuehrt?: FreiModell | null;
   aufwand: string;
   /** The thinking level for preparing, its own since 0.8.18. */
   vorbereiten_aufwand: string;
@@ -30,23 +28,15 @@ export const modellwahlApi = {
     invoke<void>("tutor_vorbereiten_waehlen", { verbindung: m.verbindung, modell: m.modell, aufwand }),
 };
 
-const schluessel = (m: FreiModell) => `${m.verbindung}\n${m.modell}`;
-
-/** The model list of every brain connection; shared by the gear and the lesson window (MW1). */
+/** The model list of every brain connection; shared by the gear, settings, and lesson/exercise dialogs (MW1, FB3037). */
 function ModellListe({ wahl, wert, onWahl, name }: { wahl: FreiWahl; wert: FreiModell | null; onWahl: (m: FreiModell | undefined) => void; name: string }) {
   return (
-    <select aria-label={name} value={wert ? schluessel(wert) : ""} onChange={(e) => onWahl(wahl.modelle.find((m) => schluessel(m) === e.target.value))}>
-      {!wert && (
-        <option value="" disabled>
-          Keine Verbindung
-        </option>
-      )}
-      {wahl.modelle.map((m) => (
-        <option key={schluessel(m)} value={schluessel(m)}>
-          {m.name}
-        </option>
-      ))}
-    </select>
+    <ModellAuswahl
+      ariaLabel={name}
+      modelle={wahl.modelle}
+      wert={wert ? modellSchluessel(wert) : ""}
+      onWahl={onWahl}
+    />
   );
 }
 

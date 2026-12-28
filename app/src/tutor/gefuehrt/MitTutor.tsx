@@ -10,8 +10,10 @@ import { BudgetLink, zeitraumText } from "./BudgetLink";
 import { InfoKnopf } from "./InfoKnopf";
 import { sitzungswahl } from "../sitzungswahl";
 import { FreiPanel } from "../frei/FreiPanel";
+import { modellwahlApi, type FreiWahl } from "../frei/modellwahl.platz";
 import { freiSteuerung } from "../frei/steuerung";
 import { istKartenVerbessern, istVerdeckteRunde } from "../frei/verdeckt";
+import { ModellAuswahl, modellSchluessel, type FreiModell } from "../ModellAuswahl";
 import { TutorSeite } from "../TutorSeite";
 import { Sitzung } from "./Sitzung";
 import { filtereSitzungen, GefuehrtSteuerung, kosten, lernpfade, type GefuehrtZustand } from "./steuerung";
@@ -33,6 +35,7 @@ function datum(t: string): string {
 /** "Tutor": one centred column. A free chat, with the guided sessions a click away before it starts. */
 export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
   const steuerung = useMemo(() => new GefuehrtSteuerung(api), [api]);
+  const einstiegsWahl = useRef<{ verbindung: string; modell: string } | undefined>(undefined);
   const z = useSyncExternalStore(steuerung.abonniere, steuerung.zustand, steuerung.zustand);
   const frei = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.zustand, freiSteuerung.zustand);
   const wahl = useSyncExternalStore(sitzungswahl.abonniere, sitzungswahl.zustand, sitzungswahl.zustand);
@@ -42,9 +45,17 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
   useEffect(() => {
     const gemerkt = lies(OFFEN_KEY);
     if (!wahl && !gemerkt) return;
-    void steuerung.lade();
-    // Opening calls no model, even if a turn is due.
-    if (gemerkt) void steuerung.oeffneGemerkte(gemerkt).then((ok) => ok || loesche(OFFEN_KEY));
+    // Opening calls no model, even if a turn is due; it loads the session's own connection stand.
+    if (gemerkt) {
+      void steuerung.oeffneGemerkte(gemerkt).then((ok) => {
+        if (!ok) {
+          loesche(OFFEN_KEY);
+          void steuerung.lade(einstiegsWahl.current);
+        }
+      });
+    } else {
+      void steuerung.lade(einstiegsWahl.current);
+    }
   }, [steuerung, wahl]);
 
   const offen = z.ansicht?.id ?? null;
@@ -53,6 +64,7 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
   }, [offen]);
 
   function zurStartseite() {
+    einstiegsWahl.current = undefined;
     loesche(OFFEN_KEY);
     sitzungswahl.setze(null);
     void steuerung.schliesse();
@@ -83,6 +95,10 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
     <Einstieg
       z={z}
       onWunsch={(w) => void steuerung.pruefe(w)}
+      onVerbindungWahl={(w) => {
+        einstiegsWahl.current = w;
+        return steuerung.lade(w);
+      }}
       onStart={(w, inhalte) => void steuerung.starte(w, inhalte)}
       onAngebotZu={() => steuerung.angebotZu()}
       onLernpfad={(t) =>
@@ -90,12 +106,13 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
       }
       onOeffne={(id) => void steuerung.oeffne(id)}
       onChat={(id) => void freiSteuerung.oeffnen(id)}
-      onChatLoeschen={(id) => void freiSteuerung.loeschen(id).then(() => steuerung.lade())}
+      onChatLoeschen={(id) => void freiSteuerung.loeschen(id).then(() => steuerung.lade(einstiegsWahl.current))}
       imGespraech={(frei.stand?.verlauf.some((e) => !istVerdeckteRunde(e.frage)) ?? false) || frei.frage !== null}
-      onNeu={() => void freiSteuerung.leeren().then(() => steuerung.lade())}
+      onNeu={() => void freiSteuerung.leeren().then(() => steuerung.lade(einstiegsWahl.current))}
       frei={<FreiPanel steuerung={freiSteuerung} />}
       onZu={() => sitzungswahl.setze(null)}
       modusStart={wahl && wahl !== "alle" ? wahl : null}
+      startVerbindung={einstiegsWahl.current}
     />
   );
 }
@@ -103,6 +120,8 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
 interface EinstiegProps {
   z: GefuehrtZustand;
   onWunsch: (w: Wunsch) => void;
+  /** Reloads readiness and budget for the connection/model picked for this session (without saving globally). */
+  onVerbindungWahl?: (w: { verbindung: string; modell: string }) => Promise<void>;
   onStart: (w: Wunsch, inhalte: readonly TutorTreffer[]) => void;
   onAngebotZu: () => void;
   onLernpfad: (t: TutorTreffer) => void;
@@ -117,6 +136,8 @@ interface EinstiegProps {
   onNeu?: () => void;
   /** The kind of session already open. */
   modusStart?: TutorModus | null;
+  /** Remembered connection/model choice so reopening keeps field and stand in sync. */
+  startVerbindung?: { verbindung: string; modell: string };
   onZu?: () => void;
 }
 
@@ -124,6 +145,7 @@ interface EinstiegProps {
 export function Einstieg({
   z,
   onWunsch,
+  onVerbindungWahl,
   onStart,
   onAngebotZu,
   onLernpfad,
@@ -134,6 +156,7 @@ export function Einstieg({
   imGespraech = false,
   onNeu,
   modusStart = null,
+  startVerbindung,
   onZu,
 }: EinstiegProps) {
   const stand = z.stand;
@@ -151,7 +174,16 @@ export function Einstieg({
       {frei}
       {!stand && !z.zeile && <p className="gedaempft">Tutor lädt …</p>}
       {/* Errors and the connection stand once, in the status line of Hans' bar (UI-G-3b). */}
-      {stand && <Wunschfeld key={modusStart ?? ""} stand={stand} start={modusStart} onWunsch={onWunsch} />}
+      {stand && (
+        <Wunschfeld
+          key={modusStart ?? ""}
+          stand={stand}
+          start={modusStart}
+          onWunsch={onWunsch}
+          onVerbindungWahl={onVerbindungWahl}
+          startVerbindung={startVerbindung}
+        />
+      )}
       {z.liest && (
         <p className="gedaempft klein" role="status">
           Die PDF wird gelesen, das passiert nur beim ersten Mal und kostet nichts.
@@ -168,15 +200,66 @@ export function Einstieg({
   );
 }
 
-function Wunschfeld({ stand, start, onWunsch }: { stand: GefuehrtStand; start: TutorModus | null; onWunsch: (w: Wunsch) => void }) {
+function Wunschfeld({
+  stand,
+  start,
+  onWunsch,
+  onVerbindungWahl,
+  startVerbindung,
+}: {
+  stand: GefuehrtStand;
+  start: TutorModus | null;
+  onWunsch: (w: Wunsch) => void;
+  onVerbindungWahl?: (w: { verbindung: string; modell: string }) => Promise<void>;
+  startVerbindung?: { verbindung: string; modell: string };
+}) {
+  const startVerbindungRef = useRef(startVerbindung);
   const [thema, setThema] = useState("");
   const [modus, setModus] = useState<TutorModus | null>(start);
   const [wahl, setWahl] = useState(() => gemerkteWahl(stand));
+  const [freiWahl, setFreiWahl] = useState<FreiWahl | null>(null);
+  const [gewaehltesFreiModell, setGewaehltesFreiModell] = useState<FreiModell | null>(null);
+  const [wechselLaeuft, setWechselLaeuft] = useState(false);
+  const wechselRef = useRef(0);
   const [quelleDatei, setQuelleDatei] = useState("");
   const [quellSuche, setQuellSuche] = useState("");
   const { modell, aufwand } = wahl;
   const angebot = quellenAngebot(stand.quellen, quellSuche);
   const quelle = angebot.find((q) => q.datei === quelleDatei) ?? angebot[0] ?? null;
+
+  useEffect(() => {
+    let aktiv = true;
+    void modellwahlApi.lies().then(
+      (w) => {
+        if (!aktiv || !w?.modelle?.length) return;
+        setFreiWahl(w);
+        const gemerkt = startVerbindungRef.current;
+        const treffer = gemerkt
+          ? w.modelle.find((m) => m.verbindung === gemerkt.verbindung && m.modell === gemerkt.modell)
+          : undefined;
+        if (treffer) setGewaehltesFreiModell(treffer);
+        else if (!gemerkt && w.gefuehrt) setGewaehltesFreiModell(w.gefuehrt);
+      },
+      () => {},
+    );
+    return () => {
+      aktiv = false;
+    };
+  }, []);
+
+  const standModelle: FreiModell[] = stand.modelle.map((m) => ({
+    verbindung: stand.verbindung_id ?? stand.verbindung ?? "",
+    modell: m.id,
+    name: `${m.name} (${m.hinweis})`,
+    veraltet: m.veraltet,
+  }));
+  const nutzeFreiListe = Boolean(freiWahl && freiWahl.modelle.length > 0);
+  const aktFreiModell =
+    gewaehltesFreiModell ??
+    freiWahl?.gefuehrt ??
+    freiWahl?.modelle.find((m) => m.modell === modell && (!stand.verbindung || m.verbindung_name === stand.verbindung)) ??
+    freiWahl?.modelle.find((m) => m.modell === modell) ??
+    null;
 
   // The last choice stays the default on this device.
   function waehle(neu: typeof wahl) {
@@ -187,10 +270,22 @@ function Wunschfeld({ stand, start, onWunsch }: { stand: GefuehrtStand; start: T
   function abschicken(e: FormEvent) {
     e.preventDefault();
     if (!modus) return;
-    onWunsch({ thema, modus, modell, aufwand, quelle: modus === "quelle" ? quelle : null });
+    onWunsch({
+      thema,
+      modus,
+      verbindung: nutzeFreiListe && aktFreiModell ? aktFreiModell.verbindung : undefined,
+      modell: nutzeFreiListe && aktFreiModell ? aktFreiModell.modell : modell,
+      aufwand,
+      quelle: modus === "quelle" ? quelle : null,
+    });
   }
 
-  const startbar = stand.bereit && !!thema.trim() && (modus !== "quelle" || quelle !== null);
+  const startbar =
+    stand.bereit &&
+    !wechselLaeuft &&
+    !(nutzeFreiListe && aktFreiModell?.veraltet) &&
+    !!thema.trim() &&
+    (modus !== "quelle" || quelle !== null);
 
   return (
     <form className="stapel gefuehrt-wunsch" onSubmit={abschicken}>
@@ -256,11 +351,34 @@ function Wunschfeld({ stand, start, onWunsch }: { stand: GefuehrtStand; start: T
           <div className="gefuehrt-wahl">
             <label className="klein gedaempft">
               Modell{" "}
-              <select value={modell} onChange={(e) => waehle({ ...wahl, modell: e.target.value })}>
-                {stand.modelle.map((m) => (
-                  <option key={m.id} value={m.id}>{`${m.name} (${m.hinweis})`}</option>
-                ))}
-              </select>
+              {nutzeFreiListe && freiWahl ? (
+                <ModellAuswahl
+                  ariaLabel="Modell für die geführte Sitzung"
+                  modelle={freiWahl.modelle}
+                  wert={aktFreiModell ? modellSchluessel(aktFreiModell) : ""}
+                  onWahl={(m) => {
+                    if (!m) return;
+                    setGewaehltesFreiModell(m);
+                    waehle({ ...wahl, modell: m.modell });
+                    if (onVerbindungWahl) {
+                      const nr = ++wechselRef.current;
+                      setWechselLaeuft(true);
+                      void onVerbindungWahl({ verbindung: m.verbindung, modell: m.modell }).finally(() => {
+                        if (nr === wechselRef.current) setWechselLaeuft(false);
+                      });
+                    }
+                  }}
+                />
+              ) : (
+                <ModellAuswahl
+                  ariaLabel="Modell für die geführte Sitzung"
+                  modelle={standModelle}
+                  wert={modell}
+                  wertSchluessel={(m) => m.modell}
+                  eintragText={(m) => m.name}
+                  onWahl={(m) => m && waehle({ ...wahl, modell: m.modell })}
+                />
+              )}
             </label>
             <label className="klein gedaempft">
               Aufwand{" "}

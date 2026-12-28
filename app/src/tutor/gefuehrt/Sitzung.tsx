@@ -36,9 +36,11 @@ export function zugKnopf(a: SitzungsAnsicht, fehlgeschlagen: boolean): string {
 }
 
 /** "Claude-Abo · Opus 5.5": what the last turn ran on, before the first one what the next will. */
-export function verbindungText(z: Pick<GefuehrtZustand, "verbindung" | "stand">, a: Pick<SitzungsAnsicht, "modell">): string | null {
+export function verbindungText(z: Pick<GefuehrtZustand, "verbindung" | "stand">, a: Pick<SitzungsAnsicht, "modell" | "verbindung">): string | null {
   if (z.verbindung) return z.verbindung;
   if (!z.stand?.verbindung) return null;
+  // Avoid flashing the previous/default connection before the session's own stand finishes loading.
+  if (a.verbindung && z.stand.verbindung_id && z.stand.verbindung_id !== a.verbindung) return null;
   const modell = z.stand.modelle.find((m) => m.id === a.modell)?.name.replace(/^Claude /, "") ?? a.modell;
   return `${z.stand.verbindung} · ${modell}`;
 }

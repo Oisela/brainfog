@@ -50,6 +50,10 @@ export function fehlerText(e: unknown): string {
   return "Unbekannter Fehler.";
 }
 
+function standWahl(ansicht: SitzungsAnsicht | null): { verbindung: string; modell: string } | undefined {
+  return ansicht?.verbindung ? { verbindung: ansicht.verbindung, modell: ansicht.modell } : undefined;
+}
+
 /** Earlier sessions matching a search, over the topic and the own core statement. */
 export function filtereSitzungen(liste: readonly TutorSitzungZeile[], suche: string): TutorSitzungZeile[] {
   const s = normalisiere(suche.trim());
@@ -121,10 +125,10 @@ export class GefuehrtSteuerung {
     return this.z.live !== null;
   }
 
-  async lade(): Promise<void> {
+  async lade(wahl?: { verbindung: string; modell?: string }): Promise<void> {
     const nr = ++this.ladeNr;
     try {
-      const stand = await this.api.stand();
+      const stand = wahl ? await this.api.stand(wahl) : await this.api.stand();
       if (nr === this.ladeNr) this.setze({ stand });
     } catch (e) {
       meldeAppFehler("tutor", e);
@@ -187,7 +191,7 @@ export class GefuehrtSteuerung {
     try {
       const ansicht = await this.api.start(wunsch, inhalte.map((t) => t.lektion));
       this.oeffneNr++;
-      this.setze({ ansicht, angebot: null, zeile: null, stopp: false });
+      this.setze({ ansicht, angebot: null, zeile: null, stopp: false, verbindung: null });
       return true;
     } catch (e) {
       meldeAppFehler("tutor", e);
@@ -215,8 +219,9 @@ export class GefuehrtSteuerung {
       if (this.oeffneNr !== nr) return false;
       // Only now: if the loading fails, the running turn keeps the view and still ends its „schreibt“.
       this.zugNr++;
-      this.setze({ ansicht, angebot: null, live: null, zeile: null, stopp: false, meldung: null });
-      return true;
+      this.setze({ ansicht, angebot: null, live: null, zeile: null, stopp: false, meldung: null, verbindung: null });
+      await this.lade(standWahl(ansicht));
+      return this.oeffneNr === nr;
     } catch (e) {
       if (this.oeffneNr !== nr) return false;
       this.setze({ zeile: fehlerText(e) });
@@ -235,7 +240,7 @@ export class GefuehrtSteuerung {
   async schliesse(): Promise<void> {
     this.oeffneNr++;
     this.zugNr++;
-    this.setze({ ansicht: null, angebot: null, live: null, zeile: null, stopp: false, meldung: null });
+    this.setze({ ansicht: null, angebot: null, live: null, zeile: null, stopp: false, meldung: null, verbindung: null });
     await this.lade();
   }
 
@@ -316,13 +321,17 @@ export class GefuehrtSteuerung {
   }
 
   private async nachladen(id: string): Promise<void> {
+    let ziel: SitzungsAnsicht | null = this.z.ansicht?.id === id ? this.z.ansicht : null;
     try {
       const ansicht = await this.api.laden(id);
-      if (this.z.ansicht?.id === id) this.setze({ ansicht });
+      if (this.z.ansicht?.id === id) {
+        ziel = ansicht;
+        this.setze({ ansicht });
+      }
     } catch {
       // The line above already says what went wrong.
     }
-    await this.lade();
+    await this.lade(standWahl(ziel));
   }
 
   private setze(teil: Partial<GefuehrtZustand>): void {

@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GefuehrtApi, GefuehrtStand, TutorSitzungZeile } from "./api";
 import { useTutorStartOffen } from "../frei/belegt";
+import { modellwahlApi } from "../frei/modellwahl.platz";
+import { modellSchluessel } from "../ModellAuswahl";
 import { sitzungswahl } from "../sitzungswahl";
 import { lektionFenster } from "../../brett/lektion";
 import { MitTutor } from "./MitTutor";
@@ -120,6 +122,98 @@ describe("Start der Seite Tutor", () => {
     await klick("Schließen");
     expect(ort.querySelector(".tutor-whiteboard")).not.toBeNull();
   });
+
+  it("hält Modellwahl, Bereitschaft und stand-Aufruf nach Schließen/Wiederöffnen und modusStart-Wechsel synchron", async () => {
+    const abo = {
+      verbindung: "abo",
+      modell: "claude-opus-5-5",
+      name: "Claude Opus 5.5 · Claude-Abo",
+      art: "claude-abo",
+      verbindung_name: "Claude-Abo",
+      modell_name: "Claude Opus 5.5",
+      kostenpflichtig: false,
+    };
+    const apiConn = {
+      verbindung: "api-1",
+      modell: "gemini-4-argon",
+      name: "Gemini 4 Argon · Uni-API",
+      art: "google-api",
+      verbindung_name: "Uni-API",
+      modell_name: "Gemini 4 Argon",
+      kostenpflichtig: true,
+    };
+    const wahlSpy = vi.spyOn(modellwahlApi, "lies").mockResolvedValue({
+      modelle: [abo, apiConn],
+      gewaehlt: abo,
+      vorbereiten: abo,
+      gefuehrt: abo,
+      aufwand: "medium",
+      vorbereiten_aufwand: "medium",
+      aufwaende: ["low", "medium", "high"],
+    });
+    const standSpy = vi.fn(async (w?: { verbindung: string; modell?: string }): Promise<GefuehrtStand> => {
+      const istApi = w?.verbindung === "api-1";
+      return {
+        bereit: !istApi,
+        grund: istApi ? "API-Schlüssel fehlt." : null,
+        key_da: !istApi,
+        budget: null,
+        modelle: [],
+        modell: istApi ? apiConn.modell : abo.modell,
+        aufwaende: ["medium"],
+        aufwand: "medium",
+        sitzungen: [],
+        fortschritt: { sitzungen: 0, beendet: 0, schritte_verstanden: 0, aufgaben: 0, aufgaben_richtig: 0 },
+        quellen: [],
+        verbindung: istApi ? "Uni-API" : "Claude-Abo",
+        verbindung_id: istApi ? "api-1" : "abo",
+      };
+    });
+    const customApi: GefuehrtApi = { ...api(), stand: standSpy };
+
+    const tippe = async (wert: string) => {
+      const feld = ort.querySelector<HTMLInputElement>("#gefuehrt-thema")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, wert);
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const pruefeApiSynchron = async () => {
+      await tippe("Federpendel");
+      const modellFeld = ort.querySelector<HTMLSelectElement>('select[aria-label="Modell für die geführte Sitzung"]')!;
+      expect(modellFeld.value).toBe(modellSchluessel(apiConn));
+      expect(knopf("Los").disabled).toBe(true);
+      expect(standSpy.mock.calls.at(-1)).toEqual([{ verbindung: "api-1", modell: "gemini-4-argon" }]);
+    };
+
+    try {
+      sitzungswahl.setze("lehren");
+      await zeige(customApi);
+      const modellFeld = ort.querySelector<HTMLSelectElement>('select[aria-label="Modell für die geführte Sitzung"]')!;
+      expect(modellFeld.value).toBe(modellSchluessel(abo));
+      await tippe("Federpendel");
+      expect(knopf("Los").disabled).toBe(false);
+
+      await act(async () => {
+        modellFeld.value = modellSchluessel(apiConn);
+        modellFeld.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await pruefeApiSynchron();
+
+      // Schließen und wieder öffnen: Feld, Los-Bereitschaft und stand-Aufruf bleiben bei api-1.
+      await klick("Schließen");
+      expect(ort.querySelector(".tutor-whiteboard")).not.toBeNull();
+      await act(async () => sitzungswahl.setze("lehren"));
+      await pruefeApiSynchron();
+
+      // modusStart-Wechsel baut Wunschfeld über key neu auf: bleibt ebenfalls synchron bei api-1.
+      await act(async () => sitzungswahl.setze("ueben"));
+      await pruefeApiSynchron();
+    } finally {
+      wahlSpy.mockRestore();
+    }
+  });
+
   it("geht für „Lektion daraus“ aus der Sitzungswahl auf das Whiteboard, das Fenster ist da (0.7, A5)", async () => {
     await zeige();
     expect(ort.textContent).toContain("Frühere Sitzungen");

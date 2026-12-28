@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import { modellwahlApi, type FreiModell, type FreiWahl } from "../../tutor/frei/modellwahl.platz";
+import { ModellAuswahl } from "../../tutor/ModellAuswahl";
 import { hatTauriBackend } from "./kalibrierungStore";
 
 export type BenchmarkKategorie =
@@ -236,33 +237,23 @@ export function ModellBenchmarkBereich({
         <div className="cw-assembler-form" aria-label="Modell-Paar messen">
           <label className="cw-feld">
             <span className="cw-klein cw-muted">Schnelles Modell (low / medium)</span>
-            <select
-              aria-label="Schnelles Modell"
-              value={schnellKey}
-              onChange={(e) => setSchnellKey(e.target.value)}
+            <ModellAuswahl
+              ariaLabel="Schnelles Modell"
+              modelle={modelle}
+              wert={schnellKey}
               disabled={laeuft}
-            >
-              {modelle.map((m) => (
-                <option key={modellKey(m)} value={modellKey(m)}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+              onWahl={(m) => m && setSchnellKey(modellKey(m))}
+            />
           </label>
           <label className="cw-feld">
             <span className="cw-klein cw-muted">Denker-Modell (high)</span>
-            <select
-              aria-label="Denker-Modell"
-              value={denkerKey}
-              onChange={(e) => setDenkerKey(e.target.value)}
+            <ModellAuswahl
+              ariaLabel="Denker-Modell"
+              modelle={modelle}
+              wert={denkerKey}
               disabled={laeuft}
-            >
-              {modelle.map((m) => (
-                <option key={modellKey(m)} value={modellKey(m)}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+              onWahl={(m) => m && setDenkerKey(modellKey(m))}
+            />
           </label>
           <div className="cw-aktionen">
             <button
