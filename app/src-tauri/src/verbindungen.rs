@@ -287,6 +287,12 @@ pub struct AusweichErgebnis {
     pub kostenschutz: Option<lern_core::limit::KostenschutzSperre>,
 }
 
+/// Whether automatic fallback to other connections is enabled in `ordner`.
+/// Returns `false` when the settings file cannot be read (matching `ausweichen_mit_kostenschutz_aus`).
+pub fn fallback_aktiv_aus(ordner: &Path) -> bool {
+    lade_aus(ordner).is_ok_and(|alle| alle.fallback.aktiv)
+}
+
 /// The connection to try when the one in use hit its limit, outage, or missing auth (AW1, KF2389):
 /// enforces cost protection before switching to paid per-call API connections.
 pub fn ausweichen_mit_kostenschutz_aus(

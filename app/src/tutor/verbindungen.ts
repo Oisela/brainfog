@@ -15,6 +15,7 @@ export interface Verbindung {
 }
 
 export interface FallbackEinstellungen {
+  aktiv?: boolean;
   reihenfolge?: string[];
   kostenpflichtig_erlauben?: boolean;
   max_tages_usd?: number | null;
