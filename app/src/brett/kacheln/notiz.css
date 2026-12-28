@@ -17,10 +17,54 @@
   margin: 0;
   padding: 0;
 }
+.brett-notiz .explorer-md:has(> .explorer-md-coach) {
+  height: 100%;
+  min-height: 0;
+}
+.brett-notiz .explorer-md:has(> .explorer-md-coach) > .kommentar-layout {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.brett-notiz-scroll[data-gewaehlt] .explorer-md:has(> .explorer-md-coach) > .kommentar-layout {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 .brett-notiz .explorer-md > .explorer-md-coach {
-  bottom: 0;
+  position: static;
+  flex: none;
+  margin-top: 0;
   margin-inline: 0;
   border-bottom: 0;
+}
+/* Compact single-row controls inside whiteboard markdown tiles so the settings button never wraps or clips (#3020). */
+.brett-notiz .explorer-md-coach .coach-zeile {
+  padding: var(--s-fein) var(--s2);
+  gap: var(--s-fein) var(--s2);
+}
+.brett-notiz .explorer-md-coach .coach-name {
+  display: none;
+}
+.brett-notiz .explorer-md-coach .coach-teil {
+  gap: var(--s-fein) var(--s1);
+}
+.brett-notiz .explorer-md-coach .coach-stand {
+  flex: 1 1 100%;
+}
+.brett-notiz .explorer-md-coach button {
+  min-height: 1.375rem;
+  padding: 0 0.375rem;
+  font-size: 0.6875rem;
+}
+.brett-notiz .explorer-md-coach .auswahl button {
+  min-height: 1.375rem;
+  padding: 0 0.3125rem;
+  font-size: 0.6875rem;
+}
+.brett-notiz .explorer-md-coach .coach-info-knopf,
+.brett-notiz .explorer-md-coach .coach-einstellungen-knopf {
+  min-width: 1.375rem;
+  padding-inline: var(--s-fein);
 }
 .brett-notiz-kopf {
   left: 0;

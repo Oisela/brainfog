@@ -169,6 +169,10 @@ export function CoachEinstellungsMenue({
   }, []);
 
   useEffect(() => {
+    menueRef.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
     const daneben = (e: PointerEvent) => {
       const ziel = e.target as Element | null;
       if (menueRef.current?.contains(ziel) || ziel?.closest("[data-coach-menue-ausloeser]")) return;
@@ -179,6 +183,7 @@ export function CoachEinstellungsMenue({
       e.preventDefault();
       e.stopPropagation();
       onSchliessen();
+      ankerRef?.current?.focus();
     };
     document.addEventListener("pointerdown", daneben, true);
     document.addEventListener("keydown", esc, true);
@@ -186,7 +191,7 @@ export function CoachEinstellungsMenue({
       document.removeEventListener("pointerdown", daneben, true);
       document.removeEventListener("keydown", esc, true);
     };
-  }, [onSchliessen]);
+  }, [onSchliessen, ankerRef]);
 
   const basisHilfe = COACH_QUALITAETEN.find((q) => q.id === qualitaet)?.hilfe ?? "";
   const aktiveHilfe =

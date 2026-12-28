@@ -225,6 +225,8 @@ describe("Coach-Zeile ohne KI-Verbindung (Testpunkt 27)", () => {
     expect(menue).not.toBeNull();
     expect(menue.parentElement).toBe(document.body);
     expect(el.contains(menue)).toBe(false);
+    // Focus moves into the portaled popover on open.
+    expect(menue.contains(document.activeElement)).toBe(true);
     expect(menue.querySelector('[data-testid="coach-qualitaet-sanft"]')?.getAttribute("aria-pressed")).toBe("true");
     // Unset quality explains honestly that „Überdenken“ still uses „Ausgewogen“.
     expect(menue.querySelector('[data-testid="coach-qualitaet-hilfe"]')?.textContent).toContain("Überdenken");
@@ -242,6 +244,8 @@ describe("Coach-Zeile ohne KI-Verbindung (Testpunkt 27)", () => {
     });
     expect(document.querySelector('[data-testid="coach-einstellungen-menue"]')).toBeNull();
     expect(knopf.getAttribute("aria-expanded")).toBe("false");
+    // Focus returns to the trigger button after Escape.
+    expect(document.activeElement).toBe(knopf);
   });
 
   it("clamps portaled coach settings popover inside viewport vertically and horizontally (#3020)", () => {
