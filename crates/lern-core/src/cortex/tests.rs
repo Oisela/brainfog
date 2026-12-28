@@ -1414,3 +1414,57 @@ fn datei_prioritaet_setzen_und_lesen_erhaelt_andere_felder_und_prueft_grenzen() 
         Some(&crate::uebersicht::Prio::Hoch)
     );
 }
+
+#[test]
+fn datei_prioritaet_erhaelt_vorschlaege_und_ueberlebt_einrichten() {
+    let (_d, drive, v, vault) = geraet();
+    dateien::schalter_setzen(&v, vault, "T3", Schalter::Cortex, true).unwrap();
+    let blatt = kennung(&v, vault, "T3/Blatt 1.pdf");
+    let fremd = kennung(&v, vault, "Andere/y.pdf");
+    dateien::einordnen(&v, vault, fremd, "uebungsblatt", Some("T3")).unwrap();
+
+    // 1. Before setup exists, setting a priority keeps all proposals from `durchsehen`.
+    let vorher = durchsehen(&v, vault, "T3").unwrap();
+    assert!(!vorher.gespeichert);
+    assert!(vorher.angaben.hauptskriptum.is_some());
+    assert!(!vorher.angaben.relevant.is_empty());
+    assert!(!vorher.angaben.altpruefungen.is_empty());
+
+    datei_prioritaet_setzen(&v, vault, "T3", blatt, Some(crate::uebersicht::Prio::Hoch)).unwrap();
+    let nachher = durchsehen(&v, vault, "T3").unwrap();
+    assert_eq!(nachher.angaben.hauptskriptum, vorher.angaben.hauptskriptum);
+    assert_eq!(nachher.angaben.relevant, vorher.angaben.relevant);
+    assert_eq!(nachher.angaben.altpruefungen, vorher.angaben.altpruefungen);
+    assert_eq!(nachher.angaben.pruefer, vorher.angaben.pruefer);
+    assert_eq!(nachher.angaben.form, vorher.angaben.form);
+    assert_eq!(nachher.angaben.hilfsmittel, vorher.angaben.hilfsmittel);
+    assert!(nachher.angaben.entwurf);
+    assert_eq!(
+        nachher.angaben.prioritaeten.get(&blatt),
+        Some(&crate::uebersicht::Prio::Hoch)
+    );
+
+    // 2. Saving `durchsehen` output via `einrichten` keeps priorities hidden from `durchsehen`
+    //    (assigned file outside the folder and a locally missing file).
+    datei_prioritaet_setzen(&v, vault, "T3", fremd, Some(crate::uebersicht::Prio::Hoch)).unwrap();
+    let blatt_pfad = drive.path().join("T3/Blatt 1.pdf");
+    let blatt_inhalt = std::fs::read(&blatt_pfad).unwrap();
+    std::fs::remove_file(&blatt_pfad).unwrap();
+    dateien::einlesen(&v, vault).unwrap();
+
+    let gefiltert = durchsehen(&v, vault, "T3").unwrap();
+    assert!(!gefiltert.angaben.prioritaeten.contains_key(&fremd));
+    assert!(!gefiltert.angaben.prioritaeten.contains_key(&blatt));
+    einrichten(&v, vault, "T3", gefiltert.angaben).unwrap();
+
+    let gespeichert = lesen(&v, vault, "T3").unwrap().unwrap();
+    assert_eq!(
+        gespeichert.angaben.prioritaeten.get(&fremd),
+        Some(&crate::uebersicht::Prio::Hoch)
+    );
+    assert_eq!(
+        gespeichert.angaben.prioritaeten.get(&blatt),
+        Some(&crate::uebersicht::Prio::Hoch)
+    );
+    std::fs::write(&blatt_pfad, blatt_inhalt).unwrap();
+}

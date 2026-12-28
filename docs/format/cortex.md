@@ -31,7 +31,7 @@ Bei `projekt` und `forschung` gelten `pruefer`, `form`, `hilfsmittel` und `altpr
 
 ## Einrichten und entfernen
 
-- **Einrichten** (`cortex::einrichten`) schaltet `cortex` für den Ordner an, wenn er aus ist, und schreibt die Datei (neu oder über die alte, mit ihrer ID).
+- **Einrichten** (`cortex::einrichten`) schaltet `cortex` für den Ordner an, wenn er aus ist, und schreibt die Datei (neu oder über die alte, mit ihrer ID). Gespeicherte `prioritaeten` bleiben dabei erhalten; sie ändert nur `cortex::datei_prioritaet_setzen`.
 - **Entfernen** (`cortex::entfernen`) schaltet `cortex` aus. Die Datei der Angaben bleibt liegen (so kommt beim nächsten Einrichten alles wieder), die Dateien des Ordners und der Lernstand bleiben unberührt.
 - **Lage eines Ordners** (`cortex::lage`): ob er ein Cortex ist, in welchem Cortex er liegt und ob er einer werden kann (nur oberste Ebene).
 

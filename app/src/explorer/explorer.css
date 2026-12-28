@@ -44,6 +44,8 @@
   background: linear-gradient(var(--accent), var(--accent)) 50% 0 / 2px 100% no-repeat;
 }
 .explorer-baum {
+  container-type: inline-size;
+  container-name: explorer-baum;
   min-width: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
@@ -936,6 +938,22 @@
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+/* Narrow tree column (e.g. 800x720 with tutor sidebar): compact H/M/N badge and hide the redundant type badge so filenames stay readable (FB3102). */
+@container explorer-baum (max-width: 240px) {
+  .explorer-prio-badge {
+    min-width: 1.5em;
+    margin-right: var(--s1);
+    text-align: center;
+    font-size: 0;
+  }
+  .explorer-prio-badge::before {
+    content: attr(data-prio-kurz);
+    font-size: var(--t-xs);
+  }
+  .explorer-prio-badge + .explorer-typ-badge {
+    display: none;
+  }
 }
 .explorer-kontext-prio {
   display: flex;

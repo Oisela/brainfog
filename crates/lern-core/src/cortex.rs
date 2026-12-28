@@ -485,14 +485,30 @@ pub fn alle(v: &Vault) -> Result<Vec<Cortex>> {
 }
 
 /// Turns the Cortex switch on if needed and writes the answers (new file, or over the old one
-/// keeping its ID and unknown fields).
-pub fn einrichten(v: &Vault, vault: Id, ordner: &str, angaben: Angaben) -> Result<Cortex> {
+/// keeping its ID, unknown fields, and stored file priorities).
+pub fn einrichten(v: &Vault, vault: Id, ordner: &str, mut angaben: Angaben) -> Result<Cortex> {
+    let bestehend = finde(v, vault, ordner)?;
+    if let Some((_, _, ref alt)) = bestehend {
+        // Only `datei_prioritaet_setzen` changes priorities; other callers may pass filtered
+        // snapshots from `durchsehen` or a stale detail view.
+        angaben.prioritaeten = alt.angaben.prioritaeten.clone();
+    }
+    schreibe(v, vault, ordner, angaben, bestehend)
+}
+
+fn schreibe(
+    v: &Vault,
+    vault: Id,
+    ordner: &str,
+    angaben: Angaben,
+    bestehend: Option<(PathBuf, Document, Cortex)>,
+) -> Result<Cortex> {
     let mut angaben = bereinigt(angaben)?;
     angaben.verknuepft.retain(|c| c != ordner);
     if !dateien::schalter(v, vault, ordner)?.cortex {
         dateien::schalter_setzen(v, vault, ordner, Schalter::Cortex, true)?;
     }
-    let (pfad, mut doc, id) = match finde(v, vault, ordner)? {
+    let (pfad, mut doc, id) = match bestehend {
         Some((p, d, c)) => (p, d, c.id),
         None => {
             let id = Id::new();
@@ -648,9 +664,17 @@ pub fn datei_prioritaet_setzen(
             "Diese Datei gehört nicht zum angegebenen Cortex.",
         ));
     }
-    let mut angaben = lesen(v, vault, ordner)?
-        .map(|c| c.angaben)
-        .unwrap_or_default();
+    let bestehend = finde(v, vault, ordner)?;
+    let mut angaben = match &bestehend {
+        Some((_, _, c)) => c.angaben.clone(),
+        // Keep the look-through proposals intact so setting one priority before setup never
+        // replaces them with empty defaults.
+        None => {
+            let mut a = durchsehen(v, vault, ordner)?.angaben;
+            a.entwurf = true;
+            a
+        }
+    };
     match prio {
         Some(p) => {
             angaben.prioritaeten.insert(datei, p);
@@ -659,7 +683,7 @@ pub fn datei_prioritaet_setzen(
             angaben.prioritaeten.remove(&datei);
         }
     }
-    einrichten(v, vault, ordner, angaben)?;
+    schreibe(v, vault, ordner, angaben, bestehend)?;
     Ok(prio)
 }
 

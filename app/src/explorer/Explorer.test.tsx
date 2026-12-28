@@ -1182,9 +1182,11 @@ describe("Explorer", () => {
     const klausurBadge = () => knopf("Klausur 2024.pdf").closest(".baum-zeile")?.querySelector(".explorer-prio-badge");
     expect(skriptBadge()?.textContent).toBe("Hoch");
     expect(skriptBadge()?.getAttribute("data-prio")).toBe("hoch");
+    expect(skriptBadge()?.getAttribute("data-prio-kurz")).toBe("H");
     expect(skriptBadge()?.getAttribute("aria-label")).toBe("Priorität: Hoch");
     expect(klausurBadge()?.textContent).toBe("Mittel");
     expect(klausurBadge()?.getAttribute("data-prio")).toBe("mittel");
+    expect(klausurBadge()?.getAttribute("data-prio-kurz")).toBe("M");
 
     // Change Klausur priority from Mittel -> Niedrig via context menu.
     const m = await rechtsklick("Klausur 2024.pdf");
@@ -1195,6 +1197,7 @@ describe("Explorer", () => {
     expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
     expect(klausurBadge()?.textContent).toBe("Niedrig");
     expect(klausurBadge()?.getAttribute("data-prio")).toBe("niedrig");
+    expect(klausurBadge()?.getAttribute("data-prio-kurz")).toBe("N");
     // No extra tree reload triggered.
     expect(a.baum.mock.calls.length).toBe(baumVorher);
 

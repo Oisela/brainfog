@@ -1374,6 +1374,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                   <span
                     className="explorer-prio-badge"
                     data-prio={prio}
+                    data-prio-kurz={prioWort(prio)[0]}
                     aria-label={t(`Priorität: ${prioWort(prio)}`, `Priority: ${prioWort(prio)}`)}
                     title={t(`Priorität: ${prioWort(prio)}`, `Priority: ${prioWort(prio)}`)}
                   >
