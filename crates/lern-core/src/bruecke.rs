@@ -64,7 +64,7 @@ pub const GESCHUETZT: &[&str] = &[
     "knoten/ (nur über eingang/knoten/)",
     "papierkorb/notizen/",
     "papierkorb/eingang/",
-    "eingang/feedback/ (nur `feedback_beantworten`)",
+    "eingang/feedback/ (nur `feedback_beantworten`, `feedback_vorschau`, `feedback_rueckfrage`)",
     "erfahrungen/ (nur `anleitung_aendern` und `anleitung_zurueck`)",
     "vault.json",
     "ki.json",
