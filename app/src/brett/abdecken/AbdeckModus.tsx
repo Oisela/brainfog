@@ -240,7 +240,7 @@ export function AbdeckLeiste({
       <button
         type="button"
         aria-label="Alle Kacheln abdecken"
-        title="Alle Kacheln wieder abdecken"
+        title="Alle Kacheln wieder abdecken (Bewertungen zurücksetzen)"
         data-testid="brett-abdeck-alle-zu"
         disabled={aufgedeckt === 0}
         onClick={onAlleAbdecken}
@@ -250,7 +250,7 @@ export function AbdeckLeiste({
       <button
         type="button"
         aria-label="Alle Kacheln aufdecken"
-        title="Alle Kacheln aufdecken"
+        title="Alle verdeckten Kacheln aufdecken"
         data-testid="brett-abdeck-alle-auf"
         disabled={gesamt === 0 || aufgedeckt >= gesamt}
         onClick={onAlleAufdecken}
@@ -260,7 +260,7 @@ export function AbdeckLeiste({
       <button
         type="button"
         aria-label="Abdeck-Modus beenden"
-        title="Abdeck-Modus beenden (Esc)"
+        title="Abdeck-Modus beenden und alle Kacheln normal anzeigen (Esc)"
         data-testid="brett-abdeck-beenden"
         onClick={onBeenden}
       >
@@ -450,7 +450,11 @@ export function AbdeckEbene({
               data-aufgedeckt={istAuf ? "true" : "false"}
               aria-pressed={istAuf}
               aria-label={istAuf ? `${name} wieder abdecken` : `${name} aufdecken`}
-              title={istAuf ? `${name} wieder abdecken (G: Gewusst, N: Nochmal)` : `${name} aufdecken (Klick, Enter oder Leertaste)`}
+              title={
+                istAuf
+                  ? `${name} wieder abdecken (G: Gewusst, N: Nochmal)`
+                  : `${name} aufdecken (Klick, Enter oder Leertaste) – danach mit Gewusst (G) oder Nochmal (N) bewerten`
+              }
               onClick={(e) => {
                 e.stopPropagation();
                 onUmschalten(el.id);

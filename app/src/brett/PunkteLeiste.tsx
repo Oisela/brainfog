@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSPropert
 import { protokolliere } from "./api";
 import { KACHEL_ZEIGEN } from "./geometrie";
 import { abKachel, brettWunsch, lektionFenster, plan, planWeiter, schrittKacheln, zeigeKapitel } from "./lektion";
+import { Hilfe } from "../design/Hilfe";
 import { Steckplatz } from "../design/steckplatz";
 import { tutorWartet } from "./wartet";
 import type { PlanStand } from "../../../typen/PlanStand";
@@ -142,7 +143,7 @@ export function PunkteUebersicht({
               type="button"
               className={`plan-schritt ${p.stand}`}
               style={farbe(j)}
-              title={brett ? `${p.titel}: Schritte öffnen` : `${p.titel}: auf dem Brett zeigen`}
+              title={brett ? `${p.titel} – klicken für Schritt-Menü und direkten Sprung` : `${p.titel}: auf dem Brett zeigen`}
               aria-label={brett ? `${j + 1}. ${p.titel}: Schritte öffnen` : `${j + 1}. ${p.titel}: auf dem Brett zeigen`}
               aria-expanded={brett ? menueOffen : undefined}
               onClick={() => {
@@ -167,6 +168,7 @@ export function PunkteUebersicht({
                         role="menuitem"
                         className="plan-menue-zeile"
                         style={farbe(1)}
+                        title={`Theorie „${th.titel}“ auf dem Brett zeigen`}
                         onClick={() => {
                           setMenueOffen(false);
                           document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: [th.weg!.hauptkachel!] }));
@@ -181,6 +183,7 @@ export function PunkteUebersicht({
                     role="menuitem"
                     className={`plan-menue-zeile ${p.stand}`}
                     style={farbe(j)}
+                    title={`Zu „${p.titel}“ springen`}
                     onClick={() => void springe(j + 1)}
                   >
                     <span className="plan-menue-nr">{p.stand === "besucht" ? "✓" : j + 1}</span>
@@ -195,6 +198,7 @@ export function PunkteUebersicht({
                           role="menuitem"
                           className={`plan-menue-teil ${t.stand}`}
                           style={farbe(j)}
+                          title={`Zu Teil „${t.titel}“ springen`}
                           onClick={() => void springe(j + 1, k + 1)}
                         >
                           <i className={`plan-teil ${t.stand}`} aria-hidden="true" />
@@ -210,6 +214,7 @@ export function PunkteUebersicht({
               type="button"
               role="menuitem"
               className="plan-menue-zeile"
+              title="Lektion oder Übung mit einem anderen Modell neu erstellen"
               onClick={() => {
                 setMenueOffen(false);
                 const gemerkt = brettWunsch(brett);
@@ -220,13 +225,27 @@ export function PunkteUebersicht({
               <span className="plan-menue-titel">Neu erstellen (anderes Modell …)</span>
             </button>
             {!stand.fertig && (
-              <button type="button" role="menuitem" className="plan-menue-ab" onClick={abbrechen}>
+              <button
+                type="button"
+                role="menuitem"
+                className="plan-menue-ab"
+                title={stand.ablauf === "uebung" ? "Laufende Übung abbrechen" : "Laufende Lektion abbrechen"}
+                onClick={abbrechen}
+              >
                 {stand.ablauf === "uebung" ? "Übung abbrechen" : "Lektion abbrechen"}
               </button>
             )}
           </div>
         )}
       </div>
+      <Hilfe
+        name={stand.ablauf === "uebung" ? "Aufgaben-Schritte" : "Lektions-Schritte"}
+        text={
+          stand.ablauf === "uebung"
+            ? "Zeigt deinen Fortschritt durch die Aufgaben. Klick auf eine Nummer öffnet das Menü zum Springen zwischen Aufgaben, Teilaufgaben oder zum Abbrechen."
+            : "Zeigt deinen Fortschritt durch die Lektion. Klick auf eine Nummer öffnet das Menü zum Springen zwischen Schritten oder zum Abbrechen."
+        }
+      />
       {/* Detail chips (Theorie 1/4, Anfang allein, Hilfe n) stay right here in the lesson/exercise bar,
           never crowding the global header status bar (which only holds the top-level items). */}
       <div className="plan-marken">

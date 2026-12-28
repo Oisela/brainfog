@@ -513,8 +513,9 @@ button.lektion-live-kopieren:hover {
   border-bottom: 1px solid var(--rule);
   font-family: var(--sans);
 }
-/* Its open menu hangs over the board's head, which comes later on the same layer. */
-.plan-uebersicht:has(.plan-menue) {
+/* Its open menu or help popover hangs over the board's head, which comes later on the same layer. */
+.plan-uebersicht:has(.plan-menue),
+.plan-uebersicht:has(.hilfe-text:not([hidden])) {
   z-index: var(--z-schwebend);
 }
 /* Title and Cortex stay whole on the left; short of room they are cut at the end, never at the
