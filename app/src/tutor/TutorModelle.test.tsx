@@ -142,6 +142,26 @@ describe("TutorModelle (0.8.22, VB1)", () => {
     expect(div.querySelector('[data-testid="tutor-modelle"]')!.textContent).toContain("Gespeichert 21:40");
   });
 
+  it("offers the provider's fetched models in both pickers and stores one (FB3010)", async () => {
+    const live = [{ id: "claude-neu-9", name: "Claude Neu 9" }];
+    const { api, gespeichert } = fake({ arten: [{ ...API_ART, live }, ABO_ART, ELEVEN_ART] });
+    const div = await zeige(api);
+    const gespraechModell = div.querySelector<HTMLSelectElement>('[aria-label="Standard-Modell für Gespräch"]')!;
+    const lektionModell = div.querySelector<HTMLSelectElement>('[aria-label="Standard-Modell für Lektion"]')!;
+    for (const sel of [gespraechModell, lektionModell]) {
+      expect([...sel.options].map((o) => o.value)).toContain("api\nclaude-neu-9");
+    }
+    await waehle(gespraechModell, "api\nclaude-neu-9");
+    expect(gespeichert[0].verbindungen[0].modelle.schnell).toBe("claude-neu-9");
+
+    // Offline or without a key: the built-in list alone, never an empty picker.
+    document.body.innerHTML = "";
+    const ohne = await zeige(fake().api);
+    const opts = [...ohne.querySelector<HTMLSelectElement>('[aria-label="Standard-Modell für Gespräch"]')!.options];
+    expect(opts.map((o) => o.value)).toContain("api\nclaude-opus-5-5");
+    expect(opts.map((o) => o.value)).not.toContain("api\nclaude-neu-9");
+  });
+
   it("links to Verbindungen when no model connection exists or the file is broken", async () => {
     const onVerbindungen = vi.fn();
     const leer = await zeige(fake({ daten: { schema: "verbindungen/1", tutoren: {}, verbindungen: [] } }).api, onVerbindungen);

@@ -113,6 +113,35 @@ describe("ModellAuswahl (FB3037)", () => {
     vi.restoreAllMocks();
   });
 
+  it("adds fetched models after the built-in ones, keeps saved IDs and the OpenRouter allow-list (FB3010)", () => {
+    const arten = ARTEN.map((a) =>
+      a.art === "google-api"
+        ? { ...a, live: [{ id: "gemini-neu-5", name: "Gemini Neu 5" }] }
+        : a.art === "openrouter"
+          ? { ...a, live: [{ id: "meta-llama/llama-3.3-70b-instruct", name: "Llama 3.3 70B" }, { id: "x-ai/grok-9", name: "Grok 9" }] }
+          : a,
+    );
+    const daten: Verbindungen = {
+      ...DATEN,
+      verbindungen: DATEN.verbindungen.map((v) =>
+        v.id === "g1" ? { ...v, modelle: { ...v.modelle, schnell: "gemini-gespeichert-alt" } } : v,
+      ),
+    };
+    const modelle = modelleAusVerbindungen({ daten, arten });
+    const g1 = modelle.filter((m) => m.verbindung === "g1");
+    expect(g1.map((m) => [m.modell, m.modell_name, Boolean(m.veraltet)])).toEqual([
+      ["gemini-4-argon", "Gemini 4 Argon (normal)", false],
+      ["gemini-3.8-flash", "Gemini 3.8 Flash (schnell)", false],
+      ["gemini-neu-5", "Gemini Neu 5", false],
+      ["gemini-gespeichert-alt", "gemini-gespeichert-alt", true],
+    ]);
+    const or = modelle.filter((m) => m.verbindung === "or1");
+    expect(or.map((m) => m.modell)).not.toContain("x-ai/grok-9");
+    expect(or.find((m) => m.modell === "meta-llama/llama-3.3-70b-instruct")!.modell_name).toBe("Llama 3.3 70B");
+    // Without fetched lists (offline, no key): the built-in list alone, never empty.
+    expect(modelleAusVerbindungen(STAND).filter((m) => m.verbindung === "g1")).toHaveLength(2);
+  });
+
   it("builds and groups all brain models as Abo before API -> connection -> model, including custom OpenRouter models", () => {
     const modelle = modelleAusVerbindungen(STAND);
     // ElevenLabs voice-only connection is excluded; unselected OpenRouter preset stays excluded.

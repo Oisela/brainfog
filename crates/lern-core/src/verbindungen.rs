@@ -12,6 +12,8 @@ use serde_json::Value;
 use crate::atomic::write_json;
 use crate::error::io;
 
+pub mod modellcache;
+
 pub const DATEI: &str = "verbindungen.json";
 pub const SCHEMA: &str = "verbindungen/1";
 pub const ART_API: &str = "anthropic-api";

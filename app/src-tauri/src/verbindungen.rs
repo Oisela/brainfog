@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use lern_core::verbindungen::modellcache::{LiveModell, ModellCache};
 use lern_core::verbindungen::{
     Alt, Tutor, Verbindung, Verbindungen, ART_ABO, ART_API, ART_ELEVENLABS, ART_GOOGLE_API,
     ART_OPENAI_ABO, ART_OPENAI_API, ART_OPENROUTER, OPENAI_ABO_KONTO,
@@ -14,7 +15,7 @@ use lern_ki_http::{
     anmeldung_vorbereiten, code_tauschen, gueltiges_token, Anbieter, ChatGptToken, Client,
     ElevenLabs, ElevenLabsKonfig, Gemini, GeminiKonfig, HttpFehler, Konfig, Modellwahl, OpenAi,
     OpenAiKonfig, ANMELDUNG_TIMEOUT, AUFWAENDE, AUTH_BASIS_URL, ERST_CLIENT_ID, GEMINI_MODELLE,
-    LEHR_AUFWAND, MODELLE, NEU_ANMELDEN, OHNE_KEY, OPENAI_MODELLE, OPENROUTER_MODELLE,
+    LEHR_AUFWAND, LIVE_ARTEN, MODELLE, NEU_ANMELDEN, OHNE_KEY, OPENAI_MODELLE, OPENROUTER_MODELLE,
 };
 use serde::{Deserialize, Serialize};
 use tauri_plugin_opener::OpenerExt;
@@ -29,49 +30,90 @@ const MIT_ABO: bool = cfg!(feature = "abo-motor");
 pub struct ArtWahl {
     pub art: &'static str,
     pub name: &'static str,
+    /// The built-in list: always there, the fallback when nothing was fetched (FB3010).
     pub modelle: &'static [Modellwahl],
+    /// The provider's current models from `modelle-cache.json`, those not in `modelle` (FB3010).
+    /// OpenRouter: its catalog, only offered for adding to its own allow-list (#1133).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub live: Vec<LiveModell>,
+}
+
+impl ArtWahl {
+    /// Every selectable model ID of this kind: built-in first, then fetched.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        let live = self.live.iter().map(|m| m.id.as_str());
+        self.modelle.iter().map(|m| m.id).chain(live)
+    }
+}
+
+/// What the pickers say next to a model that came from the provider's list, not the built-in one.
+pub const LIVE_HINWEIS: &str = "vom Anbieter";
+
+/// The last fetched model lists, loaded at start and replaced by each refresh. Empty until then:
+/// the built-in lists alone.
+static LIVE: std::sync::RwLock<Option<ModellCache>> = std::sync::RwLock::new(None);
+
+fn live_setzen(cache: ModellCache) {
+    *LIVE.write().unwrap_or_else(|e| e.into_inner()) = Some(cache);
 }
 
 /// The CLI takes the full names of the API (`claude --help`: "an alias … or a model's full name").
 pub fn arten() -> Vec<ArtWahl> {
+    match LIVE.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some(c) => arten_mit(c),
+        None => arten_mit(&ModellCache::default()),
+    }
+}
+
+fn arten_mit(cache: &ModellCache) -> Vec<ArtWahl> {
+    // `quelle`: the kind whose fetched list counts. Subscriptions have no list endpoint of their
+    // own and run the models of their API.
+    let art = |art, name, modelle: &'static [Modellwahl], quelle: &str| ArtWahl {
+        art,
+        name,
+        modelle,
+        live: cache
+            .modelle(quelle)
+            .iter()
+            .filter(|l| !modelle.iter().any(|m| m.id == l.id))
+            .cloned()
+            .collect(),
+    };
     let mut a = vec![
-        ArtWahl {
-            art: ART_API,
-            name: "API-Schlüssel",
-            modelle: MODELLE,
-        },
-        ArtWahl {
-            art: ART_OPENAI_API,
-            name: "ChatGPT (API-Schlüssel)",
-            modelle: OPENAI_MODELLE,
-        },
-        ArtWahl {
-            art: ART_OPENAI_ABO,
-            name: "ChatGPT-Abo",
-            modelle: OPENAI_MODELLE,
-        },
-        ArtWahl {
-            art: ART_GOOGLE_API,
-            name: "Gemini (API-Schlüssel)",
-            modelle: GEMINI_MODELLE,
-        },
-        ArtWahl {
-            art: ART_OPENROUTER,
-            name: "OpenRouter (API-Schlüssel)",
-            modelle: OPENROUTER_MODELLE,
-        },
-        ArtWahl {
-            art: ART_ELEVENLABS,
-            name: "ElevenLabs (Stimme)",
-            modelle: &[],
-        },
+        art(ART_API, "API-Schlüssel", MODELLE, ART_API),
+        art(
+            ART_OPENAI_API,
+            "ChatGPT (API-Schlüssel)",
+            OPENAI_MODELLE,
+            ART_OPENAI_API,
+        ),
+        art(
+            ART_OPENAI_ABO,
+            "ChatGPT-Abo",
+            OPENAI_MODELLE,
+            ART_OPENAI_API,
+        ),
+        art(
+            ART_GOOGLE_API,
+            "Gemini (API-Schlüssel)",
+            GEMINI_MODELLE,
+            ART_GOOGLE_API,
+        ),
+        art(
+            ART_OPENROUTER,
+            "OpenRouter (API-Schlüssel)",
+            OPENROUTER_MODELLE,
+            ART_OPENROUTER,
+        ),
+        art(ART_ELEVENLABS, "ElevenLabs (Stimme)", &[], ART_ELEVENLABS),
     ];
     if MIT_ABO {
-        a.push(ArtWahl {
-            art: ART_ABO,
-            name: "Claude-Abo (Claude Code auf diesem Rechner)",
-            modelle: MODELLE,
-        });
+        a.push(art(
+            ART_ABO,
+            "Claude-Abo (Claude Code auf diesem Rechner)",
+            MODELLE,
+            ART_API,
+        ));
     }
     a
 }
@@ -79,10 +121,7 @@ pub fn arten() -> Vec<ArtWahl> {
 /// `arten()` in the form the rules of `lern_core::verbindungen` take.
 fn mit_arten<T>(f: impl FnOnce(&[(&str, &[&str])]) -> T) -> T {
     let liste = arten();
-    let ids: Vec<Vec<&str>> = liste
-        .iter()
-        .map(|a| a.modelle.iter().map(|m| m.id).collect())
-        .collect();
+    let ids: Vec<Vec<&str>> = liste.iter().map(|a| a.ids().collect()).collect();
     let arten: Vec<(&str, &[&str])> = liste
         .iter()
         .zip(&ids)
@@ -176,7 +215,10 @@ pub fn vorbereiten_aufwand_aus(ordner: &Path) -> String {
 /// OpenRouter respects its configured allow-list (`v.openrouter_modelle()`); other brain
 /// connections offer every provider model plus any non-empty custom `normal`/`schnell` IDs.
 pub fn modelle_fuer_verbindung(v: &Verbindung) -> Vec<FreiModell> {
-    let liste = arten();
+    modelle_in(&arten(), v)
+}
+
+fn modelle_in(liste: &[ArtWahl], v: &Verbindung) -> Vec<FreiModell> {
     let Some(a) = liste.iter().find(|a| a.art == v.art) else {
         return Vec::new();
     };
@@ -202,12 +244,15 @@ pub fn modelle_fuer_verbindung(v: &Verbindung) -> Vec<FreiModell> {
                 let label = OPENROUTER_MODELLE
                     .iter()
                     .find(|m| m.id == id)
-                    .map_or(id.as_str(), |m| m.name);
+                    .map(|m| m.name)
+                    .or_else(|| a.live.iter().find(|m| m.id == id).map(|m| m.name.as_str()))
+                    .unwrap_or(id.as_str());
                 bau(&id, label, false)
             })
             .collect();
     }
     let mut out: Vec<FreiModell> = a.modelle.iter().map(|m| bau(m.id, m.name, false)).collect();
+    out.extend(a.live.iter().map(|m| bau(&m.id, &m.name, false)));
     for id in [&v.modelle.normal, &v.modelle.schnell] {
         let id = id.trim();
         if !id.is_empty() && !out.iter().any(|m| m.modell == id) {
@@ -808,6 +853,8 @@ pub struct VerbindungenStand {
     /// A subscription connection exists and `claude` is signed in to a subscription. Asked anew
     /// on every read, so it holds over restarts without anything stored.
     pub abo_angemeldet: bool,
+    /// Unix seconds of the newest fetched model list; `None`: built-in lists only (FB3010).
+    pub modelle_abgerufen: Option<i64>,
 }
 
 /// Only asked when there is a subscription connection: it starts a process.
@@ -843,6 +890,7 @@ pub async fn verbindungen_lesen(
                 schluessel_da: BTreeMap::new(),
                 kaputt: Some(e.to_string()),
                 abo_angemeldet: false,
+                modelle_abgerufen: live_zuletzt(),
             })
         }
         Err(e) => return Err(e.to_string()),
@@ -859,7 +907,134 @@ pub async fn verbindungen_lesen(
         arten: arten(),
         schluessel_da,
         kaputt: None,
+        modelle_abgerufen: live_zuletzt(),
     })
+}
+
+fn live_zuletzt() -> Option<i64> {
+    LIVE.read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(ModellCache::zuletzt)
+}
+
+/// A refresh of the model lists, for the settings: when they are from, whether anything new came,
+/// and one calm line per provider that failed (its last good list stays).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModellAbruf {
+    pub abgerufen: Option<i64>,
+    pub geaendert: bool,
+    pub fehler: Vec<String>,
+}
+
+/// One refresh at a time, so two never write the cache over each other.
+static ABRUF: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+
+fn anbieter_name(art: &str) -> &'static str {
+    match art {
+        ART_API => "Anthropic",
+        ART_OPENAI_API => "OpenAI",
+        ART_GOOGLE_API => "Gemini",
+        ART_OPENROUTER => "OpenRouter",
+        _ => "Anbieter",
+    }
+}
+
+/// Fetches the list of every kind with a connection whose list is missing or old (all with
+/// `erzwingen`), trying its connections in file order until one answers. A failure keeps the
+/// last good list; without one the built-in list holds. Returns the new cache for [`LIVE`].
+async fn aktualisieren_in<F, Fut>(
+    ordner: &Path,
+    jetzt: i64,
+    erzwingen: bool,
+    mut holen: F,
+) -> (ModellAbruf, ModellCache)
+where
+    F: FnMut(Verbindung) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<LiveModell>, String>>,
+{
+    let mut cache = ModellCache::lade(ordner);
+    let alle = lade_aus(ordner).map(|a| a.verbindungen).unwrap_or_default();
+    let mut fehler = Vec::new();
+    let mut geaendert = false;
+    for art in LIVE_ARTEN {
+        let vs: Vec<Verbindung> = alle.iter().filter(|v| v.art == *art).cloned().collect();
+        if vs.is_empty() || (!erzwingen && !cache.abgelaufen(art, jetzt)) {
+            continue;
+        }
+        let mut letzter = None;
+        for v in vs {
+            match holen(v).await {
+                Ok(m) if !m.is_empty() => {
+                    geaendert |= cache.setze(art, jetzt, m);
+                    letzter = None;
+                    break;
+                }
+                Ok(_) => letzter = Some("Der Anbieter hat keine Modelle gemeldet.".to_string()),
+                Err(e) => letzter = Some(e),
+            }
+        }
+        if let Some(e) = letzter {
+            fehler.push(format!("{}: {e}", anbieter_name(art)));
+        }
+    }
+    if geaendert {
+        if let Err(e) = cache.speichere(ordner) {
+            fehler.push(format!("Die Modellliste ließ sich nicht speichern: {e}"));
+        }
+    }
+    let abruf = ModellAbruf {
+        abgerufen: cache.zuletzt(),
+        geaendert,
+        fehler,
+    };
+    (abruf, cache)
+}
+
+/// The live list of one connection. OpenRouter's catalog is public; the others need their key,
+/// which never shows up in a message.
+async fn hole_live(v: Verbindung) -> Result<Vec<LiveModell>, String> {
+    let k = if v.art == ART_OPENROUTER {
+        None
+    } else {
+        let k = match key_may_exist(&v) {
+            true => key(&v, false).await?,
+            false => None,
+        };
+        Some(k.ok_or("Kein Schlüssel im Schlüsselbund.")?)
+    };
+    lern_ki_http::modelle_abrufen(&v.art, k.as_deref(), None)
+        .await
+        .map_err(|e| fehler_ohne_key(e.to_string(), k.as_deref().unwrap_or("")))
+}
+
+pub async fn modelle_aktualisieren_aus(ordner: &Path, erzwingen: bool) -> ModellAbruf {
+    let _einer = ABRUF.lock().await;
+    let jetzt = chrono::Utc::now().timestamp();
+    let (abruf, cache) = aktualisieren_in(ordner, jetzt, erzwingen, hole_live).await;
+    live_setzen(cache);
+    abruf
+}
+
+/// At start: the last fetched lists at once, a fresh fetch in the background when they are old.
+/// Never holds the start; a failure is silent and the built-in lists hold.
+pub fn modelle_beim_start(app: &tauri::AppHandle) {
+    let Ok(ordner) = daten_ordner(app) else {
+        return;
+    };
+    live_setzen(ModellCache::lade(&ordner));
+    tauri::async_runtime::spawn(async move {
+        modelle_aktualisieren_aus(&ordner, false).await;
+    });
+}
+
+/// "Aktualisieren" in the settings (`erzwingen`), or a quiet check when they open.
+#[tauri::command]
+pub async fn modelle_aktualisieren(
+    app: tauri::AppHandle,
+    erzwingen: bool,
+) -> Result<ModellAbruf, String> {
+    Ok(modelle_aktualisieren_aus(&daten_ordner(&app)?, erzwingen).await)
 }
 
 fn fehler_ohne_key(meldung: String, key: &str) -> String {
@@ -1991,6 +2166,117 @@ mod tests {
                 .as_ref()
                 .map(|m| (m.verbindung.as_str(), m.modell.as_str())),
             Some(("or1", "anthropic/claude-sonnet-4"))
+        );
+    }
+
+    fn live(ids: &[&str]) -> Vec<LiveModell> {
+        ids.iter()
+            .map(|id| LiveModell {
+                id: (*id).into(),
+                name: format!("Name {id}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn fetched_models_join_after_the_built_in_ones_and_openrouter_keeps_its_allow_list() {
+        let mut cache = ModellCache::default();
+        cache.setze(ART_API, 1, live(&["claude-opus-5-5", "claude-neu-9"]));
+        cache.setze(ART_OPENAI_API, 1, live(&["gpt-neu"]));
+        cache.setze(ART_OPENROUTER, 1, live(&["x-ai/grok-9"]));
+        let liste = arten_mit(&cache);
+        let art = |a: &str| liste.iter().find(|x| x.art == a).unwrap();
+
+        // A built-in ID is not offered twice; the subscription takes its API's list.
+        assert_eq!(art(ART_API).live, live(&["claude-neu-9"]));
+        assert_eq!(art(ART_OPENAI_ABO).live, live(&["gpt-neu"]));
+        assert!(art(ART_GOOGLE_API).live.is_empty());
+        assert!(art(ART_API).ids().any(|i| i == "claude-neu-9"));
+        assert!(art(ART_API).ids().any(|i| i == "claude-sonnet-5-5"));
+        // Without a cache: the built-in lists alone.
+        assert!(arten_mit(&ModellCache::default())
+            .iter()
+            .all(|a| a.live.is_empty()));
+
+        let mut api = Verbindungen::aus_alt(&Alt::default(), false).verbindungen[0].clone();
+        api.modelle.normal = "claude-gespeichert-alt".into();
+        let m = modelle_in(&liste, &api);
+        let ids: Vec<&str> = m.iter().map(|m| m.modell.as_str()).collect();
+        let n = MODELLE.len();
+        assert_eq!(&ids[..n], MODELLE.iter().map(|m| m.id).collect::<Vec<_>>());
+        assert_eq!(&ids[n..], ["claude-neu-9", "claude-gespeichert-alt"]);
+        assert_eq!(m[n].modell_name, "Name claude-neu-9");
+        assert!(!m[n].veraltet);
+        // A saved model the provider no longer lists never disappears.
+        assert!(m[n + 1].veraltet);
+
+        let mut or = api.clone();
+        or.art = ART_OPENROUTER.into();
+        or.modelle.normal = "x-ai/grok-9".into();
+        or.modelle.schnell = "x-ai/grok-9".into();
+        let m = modelle_in(&liste, &or);
+        assert_eq!(m.len(), 1, "only the allow-list, never the whole catalog");
+        assert_eq!(m[0].modell_name, "Name x-ai/grok-9");
+    }
+
+    #[test]
+    fn refresh_fetches_old_lists_only_and_keeps_the_last_good_one_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut daten = Verbindungen::aus_alt(&Alt::default(), false);
+        for (id, art) in [("gpt", ART_OPENAI_API), ("gem", ART_GOOGLE_API)] {
+            let mut v = daten.verbindungen[0].clone();
+            v.id = id.into();
+            v.art = art.into();
+            daten.verbindungen.push(v);
+        }
+        daten.speichere(dir.path()).unwrap();
+
+        let lauf = |jetzt: i64, erzwingen: bool, api_ok: bool| {
+            let mut gefragt = Vec::new();
+            let (abruf, cache) = tauri::async_runtime::block_on(aktualisieren_in(
+                dir.path(),
+                jetzt,
+                erzwingen,
+                |v| {
+                    gefragt.push(v.art.clone());
+                    std::future::ready(match v.art.as_str() {
+                        ART_API if api_ok => Ok(live(&["claude-neu-9"])),
+                        ART_GOOGLE_API => Ok(Vec::new()),
+                        _ => Err("Keine Verbindung zum KI-Dienst.".to_string()),
+                    })
+                },
+            ));
+            (abruf, cache, gefragt)
+        };
+
+        let (abruf, cache, gefragt) = lauf(1_000, false, true);
+        assert_eq!(gefragt, [ART_API, ART_OPENAI_API, ART_GOOGLE_API]);
+        assert!(abruf.geaendert);
+        assert_eq!(abruf.abgerufen, Some(1_000));
+        assert_eq!(
+            abruf.fehler,
+            [
+                "OpenAI: Keine Verbindung zum KI-Dienst.",
+                "Gemini: Der Anbieter hat keine Modelle gemeldet.",
+            ]
+        );
+        assert_eq!(cache.modelle(ART_API), live(&["claude-neu-9"]));
+        assert_eq!(ModellCache::lade(dir.path()), cache);
+
+        // Within a day only what is missing is asked again.
+        let (abruf, _, gefragt) = lauf(2_000, false, true);
+        assert_eq!(gefragt, [ART_OPENAI_API, ART_GOOGLE_API]);
+        assert!(!abruf.geaendert);
+
+        // Forced and offline: the last good list stays, on disk too.
+        let (abruf, cache, gefragt) = lauf(3_000, true, false);
+        assert_eq!(gefragt, [ART_API, ART_OPENAI_API, ART_GOOGLE_API]);
+        assert_eq!(abruf.fehler.len(), 3);
+        assert_eq!(cache.modelle(ART_API), live(&["claude-neu-9"]));
+        assert_eq!(abruf.abgerufen, Some(1_000));
+        assert_eq!(
+            ModellCache::lade(dir.path()).modelle(ART_API),
+            live(&["claude-neu-9"])
         );
     }
 }

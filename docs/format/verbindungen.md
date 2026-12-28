@@ -71,6 +71,12 @@ Auf oberster Ebene (additiv):
 
 Nennt ein Tutor keine oder eine nicht vorhandene Verbindung, sagt er ruhig: „Für diesen Tutor ist keine Verbindung eingestellt …“ und bleibt grau.
 
+## Aktuelle Modelllisten (0.8.89, #3010)
+
+Neben dieser Datei liegt `modelle-cache.json` (Schema `modelle-cache/1`): je Art (`anthropic-api`, `openai-api`, `google-api`, `openrouter`) die zuletzt vom Anbieter geholte Modellliste (`id`, `name`) und der Zeitpunkt (`abgerufen`, Unix-Sekunden). Keine Schlüssel, nichts Persönliches. Die App holt eine Liste beim Start und beim Öffnen von Einstellungen › Verbindungen im Hintergrund neu, wenn sie fehlt oder älter als 24 Stunden ist; „Modelle aktualisieren“ holt alle sofort. Geholt wird über den offiziellen Listen-Endpunkt (Anthropic und OpenAI `GET /v1/models`, Gemini `GET /v1beta/models`, OpenRouter `GET /api/v1/models`, öffentlich), gefiltert auf Chat-Modelle (keine Embeddings, Sprache, Bilder, Moderation).
+
+Die Auswahl zeigt je Verbindung zuerst die eingebaute Liste, dann die geholten Modelle, die dort fehlen (in den Einstellungen mit „vom Anbieter“); die Abos nehmen die Liste ihrer API. Ein gespeichertes Modell, das der Anbieter nicht mehr nennt, bleibt sichtbar (als „nicht mehr verfügbar“). Schlägt ein Abruf fehl (offline, Zeitüberschreitung, Schlüssel fehlt oder abgelehnt), bleibt die letzte gute Liste, sonst gilt die eingebaute. OpenRouter behält seine eigene Liste (`modelle.auswahl`); der Katalog dient nur als Vorschlag beim Hinzufügen. Fehlt die Datei oder ist sie unlesbar, gilt sie als leer.
+
 ## Spätere Arten
 
 Das Format ist offen: `art` ist ein Text, und Felder, die diese Version nicht kennt, bleiben beim Schreiben erhalten, überall in der Datei (oben, in `tutoren`, in jeder Verbindung und in `modelle`). Eine Verbindung, deren Art diese Fassung der App nicht ausführen kann (unbekannte Art, oder `claude-abo` ohne Feature `abo-motor`), bleibt in der Liste stehen, ist aber nicht wählbar (Zustand „nicht in diesem Build“). Geplant: `antigravity` und `sprache` (Live-Transkript; dafür kommt ein weiterer Zweck neben `normal` und `schnell`).

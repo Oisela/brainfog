@@ -627,7 +627,8 @@ fn modelle_von(v: &Verbindung) -> Vec<GefuehrtModell> {
             let hinweis = match bekannt {
                 Some(m) => m.hinweis.to_string(),
                 None if v.art == ART_OPENROUTER => "OpenRouter".into(),
-                None => "Gespeichert".into(),
+                None if fm.veraltet => "Gespeichert".into(),
+                None => verbindungen::LIVE_HINWEIS.into(),
             };
             GefuehrtModell {
                 id: fm.modell,
@@ -648,7 +649,7 @@ fn gefuehrt_modell_fuer(v: &Verbindung, sitzung_modell: &str) -> String {
         verbindungen::arten()
             .into_iter()
             .find(|a| a.art == v.art)
-            .is_some_and(|a| a.modelle.iter().any(|m| m.id == sitzung_modell))
+            .is_some_and(|a| a.ids().any(|m| m == sitzung_modell))
     };
     if bekannt {
         sitzung_modell.to_string()

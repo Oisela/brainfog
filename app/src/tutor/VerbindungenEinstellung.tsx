@@ -44,8 +44,13 @@ const STANDARD_HILFE =
 
 /** "Opus 5.5" for "claude-opus-5-5"; an id this build does not know stays as it is. */
 function modellName(art: ArtWahl | null, id: string): string {
-  return art?.modelle.find((m) => m.id === id)?.name.replace(/^Claude /, "") ?? id;
+  const m = art?.modelle.find((m) => m.id === id) ?? art?.live?.find((m) => m.id === id);
+  return m?.name.replace(/^Claude /, "") ?? id;
 }
+
+/** "28.12., 16:40" for the time a model list was fetched. */
+const abrufZeit = (s: number) =>
+  new Date(s * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 const ART_NAMEN: Record<string, string> = {
   "anthropic-api": "Anthropic-API",
@@ -103,6 +108,13 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
     // Without a vault there is no budget; the rows then simply show none.
     api.budget().then(
       (b) => aktiv && setBudget(b),
+      () => {},
+    );
+    // Old or missing model lists are fetched in the background; the page never waits for it.
+    api.modelleAktualisieren?.(false).then(
+      (r) => {
+        if (aktiv && r.geaendert) api.lesen().then((s) => aktiv && setStand(s), () => {});
+      },
       () => {},
     );
     return () => {
@@ -268,6 +280,7 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
             return true;
           }}
         />
+        <ModelleAktualisieren api={api} abgerufen={stand.modelle_abgerufen} onStand={setStand} />
         {zeile && (
           <p className={zeile.fehler ? "fehler klein" : "gedaempft klein"} role="status">
             {zeile.text}
@@ -334,6 +347,55 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
         onSpeichere={(neu, wo) => void speichere(neu, wo)}
       />
     </>
+  );
+}
+
+/** FB3010: when the model lists are from, and a refresh at once. A failure keeps the last list. */
+function ModelleAktualisieren({
+  api,
+  abgerufen,
+  onStand,
+}: {
+  api: VerbindungenApi;
+  abgerufen?: number | null;
+  onStand: (s: VerbindungenStand) => void;
+}) {
+  const [laeuft, setLaeuft] = useState(false);
+  const [meldung, setMeldung] = useState<{ text: string; fehler: boolean } | null>(null);
+  if (!api.modelleAktualisieren) return null;
+
+  async function jetzt() {
+    if (laeuft || !api.modelleAktualisieren) return;
+    setLaeuft(true);
+    try {
+      const r = await api.modelleAktualisieren(true);
+      onStand(await api.lesen());
+      setMeldung(
+        r.fehler.length > 0
+          ? { text: `${r.fehler.join(" · ")} Die letzte Liste bleibt.`, fehler: true }
+          : { text: "Modelllisten aktualisiert.", fehler: false },
+      );
+    } catch (e) {
+      setMeldung({ text: String(e), fehler: true });
+    } finally {
+      setLaeuft(false);
+    }
+  }
+
+  return (
+    <div className="zeile-knoepfe modelle-aktualisieren" data-testid="modelle-aktualisieren">
+      <span className="gedaempft klein">
+        {abgerufen ? `Modelllisten: Stand ${abrufZeit(abgerufen)}` : "Modelllisten: eingebaute Liste"}
+      </span>
+      <button type="button" onClick={() => void jetzt()} disabled={laeuft}>
+        {laeuft ? "Aktualisiere …" : "Modelle aktualisieren"}
+      </button>
+      {meldung && (
+        <span className={meldung.fehler ? "fehler klein" : "gedaempft klein"} role="status">
+          {meldung.text}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -419,9 +481,10 @@ function OpenRouterModelle({
   };
 
   const presetLabel = (id: string) => {
-    const name = art.modelle.find((m) => m.id === id)?.name;
+    const name = art.modelle.find((m) => m.id === id)?.name ?? art.live?.find((m) => m.id === id)?.name;
     return name ? `${name} (${id})` : id;
   };
+  const katalog = art.live ?? [];
 
   return (
     <>
@@ -436,6 +499,7 @@ function OpenRouterModelle({
             spellCheck={false}
             placeholder="z. B. anthropic/claude-sonnet-4"
             aria-label="OpenRouter-Modell-ID hinzufügen"
+            list={katalog.length > 0 ? `${idPrefix}-katalog` : undefined}
             value={eingabe}
             onChange={(e) => {
               setEingabe(e.target.value);
@@ -451,6 +515,15 @@ function OpenRouterModelle({
           <button type="button" onClick={hinzufuegen}>
             Hinzufügen
           </button>
+          {katalog.length > 0 && (
+            <datalist id={`${idPrefix}-katalog`} data-testid="or-katalog">
+              {katalog.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </datalist>
+          )}
         </div>
         {fehler && (
           <p className="fehler klein" role="alert">
@@ -538,9 +611,12 @@ function ModellWahl({
 }) {
   return (
     <select id={id} value={wert} onChange={(e) => onWahl(e.target.value)}>
-      {!art.modelle.some((m) => m.id === wert) && <option value={wert}>{wert}</option>}
+      {![...art.modelle, ...(art.live ?? [])].some((m) => m.id === wert) && <option value={wert}>{wert}</option>}
       {art.modelle.map((m) => (
         <option key={m.id} value={m.id}>{`${m.name} (${m.hinweis})`}</option>
+      ))}
+      {art.live?.map((m) => (
+        <option key={m.id} value={m.id}>{`${m.name} (vom Anbieter)`}</option>
       ))}
     </select>
   );
