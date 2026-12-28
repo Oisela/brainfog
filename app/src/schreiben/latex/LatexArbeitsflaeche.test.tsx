@@ -839,4 +839,85 @@ describe("LatexArbeitsflaeche", () => {
     expect(ordnung(".latex-links")).toBeLessThan(ordnung(".latex-vorschau"));
     expect(localStorage.getItem("lern.latex.layout")).toBeNull();
   });
+
+  it("drops a panel head onto .cm-content without inserting text into the .tex source (#3003)", async () => {
+    const api = latex();
+    const speichern = await zeige(api);
+    const ordnung = (sel: string) => Number(el.querySelector<HTMLElement>(sel)!.style.order);
+    const pdfKopf = el.querySelector<HTMLElement>(".latex-vorschau .latex-panel-kopf")!;
+    const cmContent = el.querySelector<HTMLElement>(".cm-content")!;
+
+    const daten = new Map<string, string>();
+    const dt = {
+      effectAllowed: "none",
+      dropEffect: "none",
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+      get types() {
+        return [...daten.keys()];
+      },
+      setData: (typ: string, wert: string) => {
+        daten.set(typ.toLowerCase() === "text" ? "text/plain" : typ.toLowerCase(), wert);
+      },
+      getData: (typ: string) => daten.get(typ.toLowerCase() === "text" ? "text/plain" : typ.toLowerCase()) ?? "",
+      clearData: (typ?: string) => (typ ? daten.delete(typ.toLowerCase()) : daten.clear()),
+    } as unknown as DataTransfer;
+
+    const dragEvent = (typ: string) => {
+      const ev = new Event(typ, { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(ev, "dataTransfer", { value: dt });
+      return ev;
+    };
+
+    expect(ordnung(".latex-links")).toBeLessThan(ordnung(".latex-vorschau"));
+    await act(async () => {
+      pdfKopf.dispatchEvent(dragEvent("dragstart"));
+      cmContent.dispatchEvent(dragEvent("dragover"));
+      cmContent.dispatchEvent(dragEvent("drop"));
+    });
+    expect(dt.getData("text/plain")).toBe("");
+    expect(dt.getData("Text")).toBe("");
+    expect(dt.getData("application/x-latex-panel")).toBe("pdf");
+    expect(view().state.doc.toString()).toBe(TEX);
+    expect(speichern).not.toHaveBeenCalled();
+    expect(ordnung(".latex-vorschau")).toBeLessThan(ordnung(".latex-links"));
+  });
+
+  it("does not persist tab switches from a narrow container into the wide layout (#3003)", async () => {
+    const altRO = globalThis.ResizeObserver;
+    const altMM = window.matchMedia;
+    let breite = 700;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const w = this.classList?.contains("latex-flaeche") ? breite : 0;
+      return { x: 0, y: 0, width: w, height: 600, top: 0, left: 0, right: w, bottom: 600, toJSON: () => ({}) } as DOMRect;
+    });
+    class FakeResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+    window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as MediaQueryList);
+    try {
+      await zeige(latex());
+      expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("editor");
+      await act(async () => knopf("PDF")!.click());
+      expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("pdf");
+      expect(localStorage.getItem("lern.latex.layout")).toBeNull();
+      expect(knopf("Layout zurücksetzen")).toBeUndefined();
+
+      // Reopen in a wide container -> must still be Split with both panels visible.
+      act(() => root.unmount());
+      breite = 1280;
+      root = createRoot(el);
+      await zeige(latex());
+      expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("split");
+      expect(el.querySelector(".latex-links")?.hasAttribute("hidden")).toBe(false);
+      expect(el.querySelector(".latex-vorschau")?.hasAttribute("hidden")).toBe(false);
+    } finally {
+      rectSpy.mockRestore();
+      globalThis.ResizeObserver = altRO;
+      window.matchMedia = altMM;
+    }
+  });
 });

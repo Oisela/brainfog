@@ -30,6 +30,8 @@ import "./latex.css";
 export const AUTO_MS = 1500;
 /** Container width below which Split and the outline collapse so the editor stays usable. */
 export const SCHMAL_BREITE = 800;
+/** Custom MIME type so CodeMirror never inserts a dragged panel ID as plain text. */
+const PANEL_MIME = "application/x-latex-panel";
 /** A build shorter than this shows no loading line. */
 const LADE_MS = 200;
 // shortcut: a page not drawn yet counts as A4; other formats jump a little off until it is drawn.
@@ -180,7 +182,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
 
   function waehleAnsicht(neu: Ansicht) {
     setAnsicht(neu);
-    if (startAnsicht === undefined) {
+    if (startAnsicht === undefined && !schmal) {
       const minimiert: LatexPanelId[] = neu === "editor" ? ["pdf"] : neu === "pdf" ? ["editor"] : [];
       aktualisiereLayout((alt) => ({ ...alt, minimiert }));
     }
@@ -638,7 +640,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
                 setZiehePanel(id);
                 if (e.dataTransfer) {
                   e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("text/plain", id);
+                  e.dataTransfer.setData(PANEL_MIME, id);
                 }
               }}
               onDragEnd={() => {

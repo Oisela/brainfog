@@ -320,6 +320,7 @@
 .latex-vorschau.mit-viewer {
   padding: 0;
   overflow: hidden;
+  scrollbar-gutter: auto;
 }
 
 /* Way 2: the source unfolded left of its PDF tile, in the board's world. */
