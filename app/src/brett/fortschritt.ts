@@ -257,3 +257,113 @@ export function abschnittHinweis(
   return `Abschnitt ${nr} wird beim Start live erklärt.`;
 }
 
+/** Token usage reported for an AI step during preparation (#3103). */
+export interface LiveVerbrauch {
+  tokens_ein: number;
+  tokens_aus: number;
+}
+
+export type SchrittQuelle = "code" | "ki";
+
+const CODE_SCHRITT = /^(?:Assembler · |Quelle (?:lesen|gelesen|suchen|gesucht)|Blatt (?:lesen|gelesen)|Ordner (?:prüfen|geprüft))/;
+
+/** Distinguishes deterministic local code steps (0 AI tokens) from AI-driven steps (#3103). */
+export function schrittQuelle(text: string): SchrittQuelle {
+  return CODE_SCHRITT.test(text) ? "code" : "ki";
+}
+
+/** Formats token counts with German thousands separators for tabular display and clipboard export. */
+export function formatiereTokens(n: number): string {
+  return Math.max(0, Math.round(n)).toLocaleString("de-DE");
+}
+
+/** Attributes an incoming AI token usage event to the most recent AI step (or -1 as fallback). */
+export function bucheLiveVerbrauch(
+  aktionen: string[],
+  bisher: Record<number, LiveVerbrauch>,
+  neu: LiveVerbrauch,
+): Record<number, LiveVerbrauch> {
+  if (neu.tokens_ein <= 0 && neu.tokens_aus <= 0) return bisher;
+  let ziel = -1;
+  for (let i = aktionen.length - 1; i >= 0; i--) {
+    if (schrittQuelle(aktionen[i]) === "ki") {
+      ziel = i;
+      break;
+    }
+  }
+  const alt = bisher[ziel];
+  return {
+    ...bisher,
+    [ziel]: {
+      tokens_ein: (alt?.tokens_ein ?? 0) + Math.max(0, neu.tokens_ein),
+      tokens_aus: (alt?.tokens_aus ?? 0) + Math.max(0, neu.tokens_aus),
+    },
+  };
+}
+
+/** Compact per-step source & token label shown on each live activity row (#3103). */
+export function schrittTokenText(quelle: SchrittQuelle, tokens: LiveVerbrauch | undefined, aktiv: boolean): string {
+  if (quelle === "code") return "Code · 0 Tokens";
+  if (tokens && (tokens.tokens_ein > 0 || tokens.tokens_aus > 0)) {
+    const gesamt = tokens.tokens_ein + tokens.tokens_aus;
+    return `KI · ${formatiereTokens(gesamt)} Tokens (${formatiereTokens(tokens.tokens_ein)} In / ${formatiereTokens(tokens.tokens_aus)} Out)`;
+  }
+  return aktiv ? "KI · läuft" : "KI";
+}
+
+export interface LiveBilanz {
+  codeSchritte: number;
+  kiSchritte: number;
+  tokensEin: number;
+  tokensAus: number;
+  tokensGesamt: number;
+  text: string;
+}
+
+/** Summarizes local-code vs. AI steps and total token usage across the live activity log (#3103). */
+export function liveBilanz(aktionen: string[], verbrauch?: Record<number, LiveVerbrauch>): LiveBilanz {
+  let codeSchritte = 0;
+  let kiSchritte = 0;
+  for (const a of aktionen) {
+    if (schrittQuelle(a) === "code") codeSchritte += 1;
+    else kiSchritte += 1;
+  }
+  let tokensEin = 0;
+  let tokensAus = 0;
+  if (verbrauch) {
+    for (const v of Object.values(verbrauch)) {
+      tokensEin += Math.max(0, v.tokens_ein);
+      tokensAus += Math.max(0, v.tokens_aus);
+    }
+  }
+  const tokensGesamt = tokensEin + tokensAus;
+  const gesamtText =
+    tokensGesamt > 0
+      ? `Gesamt: ${formatiereTokens(tokensGesamt)} Tokens (${formatiereTokens(tokensEin)} In / ${formatiereTokens(tokensAus)} Out)`
+      : "Gesamt: 0 Tokens";
+  const text = `Code: ${codeSchritte} (0 Tokens) · KI: ${kiSchritte} · ${gesamtText}`;
+  return { codeSchritte, kiSchritte, tokensEin, tokensAus, tokensGesamt, text };
+}
+
+/** Formats the structured live activity log for clipboard export (#3103). */
+export function formatiereLiveProtokoll(
+  aktionen: string[],
+  laeuft: boolean,
+  verbrauch?: Record<number, LiveVerbrauch>,
+): string {
+  const bilanz = liveBilanz(aktionen, verbrauch);
+  const schritte = aktionen.length === 1 ? "1 Schritt" : `${aktionen.length} Schritte`;
+  const kopf = `Live-Aktivität (${schritte} · ${bilanz.text})`;
+  if (aktionen.length === 0) return kopf;
+  const zeilen = aktionen.map((roh, i) => {
+    const aktiv = laeuft && i === aktionen.length - 1;
+    const quelle = schrittQuelle(roh);
+    const zeichen = aktiv ? "…" : "✓";
+    const badge = schrittTokenText(quelle, verbrauch?.[i], aktiv);
+    const text = aktiv ? `${roh} …` : erledigt(roh);
+    return `${i + 1}. [${zeichen}] [${badge}] ${text}`;
+  });
+  return [kopf, ...zeilen].join("\n");
+}
+
+

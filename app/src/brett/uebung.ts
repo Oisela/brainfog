@@ -31,11 +31,12 @@ export const uebungApi = {
     modell?: LektionModell | null,
     aktivesModell?: (name: string) => void,
     lebt?: () => void,
+    verbrauch?: (v: { tokens_ein: number; tokens_aus: number }) => void,
   ) =>
     invoke<LektionVorbereitet>("tutor_uebung_vorbereiten", {
       wunsch,
       kontext,
-      kanal: kanal(stueck, gelesen, aktion, aktivesModell, lebt),
+      kanal: kanal(stueck, gelesen, aktion, aktivesModell, lebt, verbrauch),
       vorbereitung: vorbereitung ?? null,
       modell: modell ?? null,
     }),

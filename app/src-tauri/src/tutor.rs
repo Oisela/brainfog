@@ -121,6 +121,13 @@ impl TutorState {
     }
 }
 
+/// Token usage reported for an AI turn during preparation (#3103).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct LiveVerbrauch {
+    pub tokens_ein: u64,
+    pub tokens_aus: u64,
+}
+
 /// One piece of the streamed answer; always a prefix of the final text.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct TutorStueck {
@@ -141,6 +148,9 @@ pub struct TutorStueck {
     /// Heartbeat from an active stream (thinking/tool-JSON/SSE) while no visible text arrives (LV1982).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lebt: bool,
+    /// Token usage of a finished AI round during preparation (#3103), with an empty `text`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verbrauch: Option<LiveVerbrauch>,
 }
 
 // Only these targets have a keyring backend enabled in Cargo.toml. Everywhere
@@ -1693,6 +1703,18 @@ mod tests {
         })
         .unwrap();
         assert_eq!(l, serde_json::json!({"text": "", "lebt": true}));
+        let v = serde_json::to_value(TutorStueck {
+            verbrauch: Some(LiveVerbrauch {
+                tokens_ein: 1_200,
+                tokens_aus: 340,
+            }),
+            ..TutorStueck::default()
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"text": "", "verbrauch": {"tokens_ein": 1200, "tokens_aus": 340}})
+        );
     }
 
     #[test]

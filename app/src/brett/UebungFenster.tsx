@@ -217,8 +217,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [jetzt, setJetzt] = useState(() => Date.now());
   // T6n: model and thinking level for this exercise only, as the lesson's (MW1).
   const [modell, setModell] = useState<LektionModell | null>(null);
-  const { lauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, aktionen, gemerkt } = useVorbereiten<UebungWunsch>(
-    { ...uebungApi, vorbereiten: (w, k, s, g, a, v, m, l) => uebungApi.vorbereiten(w, k, s, g, a, v, modell, m, l) },
+  const { lauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, aktionen, verbrauch, gemerkt } = useVorbereiten<UebungWunsch>(
+    { ...uebungApi, vorbereiten: (w, k, s, g, a, v, m, l, t) => uebungApi.vorbereiten(w, k, s, g, a, v, modell, m, l, t) },
     "Übung",
     wo.wieder,
     schluessel,
@@ -829,7 +829,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                   ))}
                 {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
               </ol>
-              <LiveAktionsListe aktionen={aktionen} laeuft={lauf.art === "liest"} />
+              <LiveAktionsListe aktionen={aktionen} laeuft={lauf.art === "liest"} verbrauch={verbrauch} />
               {lauf.art === "liest" && (
                 <>
                   <div className="uebung-fortschritt">

@@ -50,19 +50,29 @@ export interface ProbeBitte {
   t: string;
 }
 
-/** The stream of a turn; while preparing, `gelesen` is a source just read (K4b), `aktion` live activity (LZ1), `modell` the running model (T6p) and `lebt` a stream heartbeat (LV1982). */
+/** The stream of a turn; while preparing, `gelesen` is a source just read (K4b), `aktion` live activity (LZ1), `modell` the running model (T6p), `lebt` a stream heartbeat (LV1982) and `verbrauch` AI token usage (#3103). */
 export function kanal(
   stueck: (text: string) => void,
   gelesen?: (zeile: string) => void,
   aktion?: (text: string) => void,
   modell?: (name: string) => void,
   lebt?: () => void,
+  verbrauch?: (v: { tokens_ein: number; tokens_aus: number }) => void,
 ) {
-  const k = new Channel<{ text: string; gelesen?: string; vorschau?: Vorschau; aktion?: string; modell?: string; lebt?: boolean }>();
+  const k = new Channel<{
+    text: string;
+    gelesen?: string;
+    vorschau?: Vorschau;
+    aktion?: string;
+    modell?: string;
+    lebt?: boolean;
+    verbrauch?: { tokens_ein: number; tokens_aus: number };
+  }>();
   k.onmessage = (m) => {
     if (m.gelesen !== undefined) gelesen?.(m.gelesen);
     else if (m.aktion !== undefined) aktion?.(m.aktion);
     else if (m.modell !== undefined) modell?.(m.modell);
+    else if (m.verbrauch !== undefined) verbrauch?.(m.verbrauch);
     else if (m.lebt) lebt?.();
     else stueckOderVorschau(m, stueck);
   };
@@ -86,11 +96,12 @@ export const lektionApi = {
     modell?: LektionModell | null,
     aktivesModell?: (name: string) => void,
     lebt?: () => void,
+    verbrauch?: (v: { tokens_ein: number; tokens_aus: number }) => void,
   ) =>
     invoke<LektionVorbereitet>("tutor_lektion_vorbereiten", {
       wunsch,
       kontext,
-      kanal: kanal(stueck, gelesen, aktion, aktivesModell, lebt),
+      kanal: kanal(stueck, gelesen, aktion, aktivesModell, lebt, verbrauch),
       rueckfrage: null,
       vorbereitung: vorbereitung ?? null,
       // MW1: his pick for this one lesson; without it the core takes the preparation default.
