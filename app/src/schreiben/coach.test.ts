@@ -7,6 +7,7 @@ import type { SchreibMarke } from "../../../typen/SchreibMarke";
 import { history, undo } from "@codemirror/commands";
 import { coach, einzusetzen, GRUEN_MS, MARKEN_MS, RUHE_MS, type CoachSteuerung, type UeberStand } from "./coach";
 import type { KiStand, SchreibMarken } from "./api";
+import { merkeCoachQualitaet, merkeStartStufe } from "./stufe";
 
 // A stand-in for the core: two wrong words, the word at the cursor waits (as `lern_core::schreiben`).
 const FALSCH: Record<string, string> = { dan: "dann", Stopuhr: "Stoppuhr", dahn: "dann" };
@@ -614,9 +615,9 @@ describe("stage „Schnell“ (SW2)", () => {
     expect(einzusetzen([m(0, 3, "X"), m(1, 2, "Y")], t, null, [], new Set())).toHaveLength(1);
   });
 
-  it("forwards non-default coach thoroughness (qualitaet) to schreiben_ki (#3020)", async () => {
+  it("forwards non-default coach thoroughness (qualitaet) to schreiben_ki and re-checks on change (#3020)", async () => {
     vi.useFakeTimers();
-    localStorage.setItem("lern.schreiben.qualitaet", "gruendlich");
+    localStorage.setItem("lern.schreiben.qualitaet", "sanft");
     const st = coach("saetze", () => {});
     const parent = document.createElement("div");
     document.body.appendChild(parent);
@@ -626,13 +627,24 @@ describe("stage „Schnell“ (SW2)", () => {
         state: EditorState.create({ doc: "Ein ganzer Satz.", selection: { anchor: 16 }, extensions: [st.erweiterung] }),
       });
       await vi.advanceTimersByTimeAsync(MARKEN_MS + RUHE_MS);
-      expect(
-        vi.mocked(invoke).mock.calls.some(
-          (c) => c[0] === "schreiben_ki" && (c[1] as { qualitaet?: string }).qualitaet === "gruendlich",
-        ),
-      ).toBe(true);
+      const aufrufe = () => vi.mocked(invoke).mock.calls.filter((c) => c[0] === "schreiben_ki");
+      expect(aufrufe()).toHaveLength(1);
+      // "sanft" is the backward-compatible default of schreiben_ki and is omitted on the wire.
+      expect((aufrufe()[0][1] as { qualitaet?: string }).qualitaet).toBeUndefined();
+
+      // Changing default opening stage must NOT re-ask the AI for the open text.
+      merkeStartStufe("woerter");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(aufrufe()).toHaveLength(1);
+
+      // Switching thoroughness re-asks the open idle text immediately with the new quality.
+      merkeCoachQualitaet("gruendlich");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(aufrufe()).toHaveLength(2);
+      expect((aufrufe()[1][1] as { qualitaet?: string }).qualitaet).toBe("gruendlich");
     } finally {
       localStorage.removeItem("lern.schreiben.qualitaet");
+      localStorage.removeItem("lern.schreiben.stufe");
     }
   });
 });

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CoachZeile } from "./CoachZeile";
+import { berechneMenuePosition, CoachZeile } from "./CoachZeile";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -209,7 +209,7 @@ describe("Coach-Zeile ohne KI-Verbindung (Testpunkt 27)", () => {
     expect(el.querySelector('[data-testid="coach-info"]')).toBeNull();
   });
 
-  it("opens CoachEinstellungsMenue from CoachZeile, persists quality and default stage, and closes on Esc (#3020)", async () => {
+  it("opens CoachEinstellungsMenue via portal outside clipping containers, persists quality and default stage, and closes on Esc (#3020)", async () => {
     localStorage.clear();
     await act(async () =>
       root.render(<CoachZeile stufe="woerter" onStufe={() => {}} zaehlung={ZAEHLUNG} marken={null} onSpringe={() => {}} />),
@@ -217,13 +217,17 @@ describe("Coach-Zeile ohne KI-Verbindung (Testpunkt 27)", () => {
     const knopf = el.querySelector<HTMLButtonElement>('[data-testid="coach-einstellungen-knopf"]')!;
     expect(knopf).not.toBeNull();
     expect(knopf.getAttribute("aria-expanded")).toBe("false");
-    expect(el.querySelector('[data-testid="coach-einstellungen-menue"]')).toBeNull();
+    expect(document.querySelector('[data-testid="coach-einstellungen-menue"]')).toBeNull();
 
     await act(async () => knopf.click());
     expect(knopf.getAttribute("aria-expanded")).toBe("true");
-    const menue = el.querySelector<HTMLElement>('[data-testid="coach-einstellungen-menue"]')!;
+    const menue = document.querySelector<HTMLElement>('[data-testid="coach-einstellungen-menue"]')!;
     expect(menue).not.toBeNull();
+    expect(menue.parentElement).toBe(document.body);
+    expect(el.contains(menue)).toBe(false);
     expect(menue.querySelector('[data-testid="coach-qualitaet-sanft"]')?.getAttribute("aria-pressed")).toBe("true");
+    // Unset quality explains honestly that „Überdenken“ still uses „Ausgewogen“.
+    expect(menue.querySelector('[data-testid="coach-qualitaet-hilfe"]')?.textContent).toContain("Überdenken");
 
     await act(async () => menue.querySelector<HTMLButtonElement>('[data-testid="coach-qualitaet-gruendlich"]')!.click());
     expect(localStorage.getItem("lern.schreiben.qualitaet")).toBe("gruendlich");
@@ -236,7 +240,76 @@ describe("Coach-Zeile ohne KI-Verbindung (Testpunkt 27)", () => {
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    expect(el.querySelector('[data-testid="coach-einstellungen-menue"]')).toBeNull();
+    expect(document.querySelector('[data-testid="coach-einstellungen-menue"]')).toBeNull();
     expect(knopf.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("clamps portaled coach settings popover inside viewport vertically and horizontally (#3020)", () => {
+    // Low space above inside a short tile flips below instead of clipping the top edge.
+    const kurz = berechneMenuePosition(
+      { top: 120, bottom: 148, left: 40, right: 70 },
+      { width: 260, height: 237 },
+      { width: 800, height: 720 },
+      "oben",
+      "links",
+    );
+    expect(kurz.seite).toBe("unten");
+    expect(kurz.top).toBe(152);
+    expect(kurz.left).toBe(40);
+
+    // Narrow viewport right edge clamps the menu inside 8px margins.
+    const schmal = berechneMenuePosition(
+      { top: 300, bottom: 328, left: 360, right: 390 },
+      { width: 260, height: 237 },
+      { width: 420, height: 720 },
+      "oben",
+      "links",
+    );
+    expect(schmal.left).toBe(420 - 260 - 8);
+    expect(schmal.top).toBeGreaterThanOrEqual(8);
+  });
+
+  it("keeps selected .auswahl button color readable when loaded with tutor-seite.css (#3020)", async () => {
+    const stil = document.createElement("style");
+    stil.textContent = [
+      "src/design/tokens.css",
+      "src/design/base.css",
+      "src/schreiben/schreiben.css",
+      "src/brett/brett.css",
+      "src/tutor/tutor-seite.css",
+    ]
+      .map((p) => readFileSync(p, "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    const kopf = document.createElement("div");
+    kopf.className = "wb-kopf-ansicht";
+    const steuerung = document.createElement("div");
+    steuerung.className = "brett-steuerung";
+    const anker = document.createElement("span");
+    anker.className = "coach-menue-anker";
+    const ausloeser = document.createElement("button");
+    ausloeser.className = "brett-coach-menue-knopf";
+    anker.appendChild(ausloeser);
+    steuerung.appendChild(anker);
+    const menue = document.createElement("div");
+    menue.className = "menue coach-einstellungen-menue";
+    const auswahl = document.createElement("span");
+    auswahl.className = "auswahl";
+    const aktiv = document.createElement("button");
+    aktiv.setAttribute("aria-pressed", "true");
+    aktiv.textContent = "Ausgewogen";
+    auswahl.appendChild(aktiv);
+    menue.appendChild(auswahl);
+    // Even if nested inside .brett-steuerung, the toolbar rule must not override .auswahl.
+    steuerung.appendChild(menue);
+    kopf.appendChild(steuerung);
+    document.body.appendChild(kopf);
+    try {
+      expect(getComputedStyle(aktiv).color).not.toBe(getComputedStyle(ausloeser).color);
+      expect(readFileSync("src/tutor/tutor-seite.css", "utf8")).not.toMatch(/\.wb-kopf-ansicht\s+\.brett-steuerung\s+button\s*\{/);
+    } finally {
+      kopf.remove();
+      stil.remove();
+    }
   });
 });

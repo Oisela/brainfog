@@ -638,8 +638,9 @@ it("öffnet das Schreib-Coach-Einstellungsmenü auf dem Whiteboard, schaltet Coa
     expect(menueKnopf.getAttribute("aria-expanded")).toBe("false");
 
     await act(async () => menueKnopf.click());
-    const menue = ort.querySelector<HTMLElement>('[data-testid="coach-einstellungen-menue"]')!;
+    const menue = document.querySelector<HTMLElement>('[data-testid="coach-einstellungen-menue"]')!;
     expect(menue).not.toBeNull();
+    expect(menue.parentElement).toBe(document.body);
 
     await act(async () => menue.querySelector<HTMLButtonElement>('[data-testid="coach-qualitaet-ausgewogen"]')!.click());
     expect(localStorage.getItem("lern.schreiben.qualitaet")).toBe("ausgewogen");

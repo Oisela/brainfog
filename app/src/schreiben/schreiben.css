@@ -231,10 +231,13 @@
   background: var(--accent-soft);
 }
 .coach-einstellungen-menue {
-  position: absolute;
+  position: fixed;
+  top: 0;
   left: 0;
   z-index: var(--z-schwebend);
-  min-width: min(260px, 85vw);
+  width: min(300px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
   padding: var(--s3);
   display: flex;
   flex-direction: column;
@@ -245,16 +248,6 @@
   box-shadow: var(--schatten-menue);
   white-space: normal;
   text-align: left;
-}
-.coach-menue-oben {
-  bottom: calc(100% + var(--s1));
-}
-.coach-menue-unten {
-  top: calc(100% + var(--s1));
-}
-.coach-menue-rechts {
-  left: auto;
-  right: 0;
 }
 .coach-menue-gruppe {
   display: flex;

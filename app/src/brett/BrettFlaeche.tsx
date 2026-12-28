@@ -1091,6 +1091,7 @@ export function BrettFlaeche({
   };
   const [coachAn, setCoachAnRoh] = useState(() => leseCoachAn(stand.id));
   const [coachMenueOffen, setCoachMenueOffen] = useState(false);
+  const coachMenueKnopfRef = useRef<HTMLButtonElement>(null);
   const setCoachAn = (an: boolean) => {
     const k = coachSchluessel(stand.id);
     if (k) localStorage.setItem(k, an ? "an" : "aus");
@@ -2513,6 +2514,7 @@ export function BrettFlaeche({
           </button>
           <span className="coach-menue-anker">
             <button
+              ref={coachMenueKnopfRef}
               type="button"
               className="brett-coach-menue-knopf"
               aria-label="Schreib-Coach-Einstellungen"
@@ -2526,6 +2528,7 @@ export function BrettFlaeche({
             </button>
             {coachMenueOffen && (
               <CoachEinstellungsMenue
+                ankerRef={coachMenueKnopfRef}
                 lage="auto"
                 ausrichtung="rechts"
                 brettCoach={{ an: coachAn, onWechsel: setCoachAn }}

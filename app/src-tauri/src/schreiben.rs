@@ -59,6 +59,8 @@ pub struct SchreibState {
     /// The findings of the sentence check by sentence text; an entry, also an empty one, means
     /// the sentence was asked, so an unchanged sentence is never asked twice.
     saetze: Mutex<Findings>,
+    /// The thoroughness used for the cached live AI results; changing it clears them (#3020).
+    ki_qualitaet: Mutex<Option<CoachQualitaet>>,
 }
 
 impl SchreibState {
@@ -77,6 +79,41 @@ impl SchreibState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        *self.ki_qualitaet.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// Switches the cached live AI quality. If it changed, clears sentence and word AI caches
+    /// and removes AI-overridden word verdicts so they are judged and asked anew (#3020).
+    fn waehle_qualitaet(&self, q: CoachQualitaet) -> bool {
+        let wechsel = {
+            let mut alt = self.ki_qualitaet.lock().unwrap_or_else(|e| e.into_inner());
+            let wechsel = alt.is_some_and(|a| a != q);
+            *alt = Some(q);
+            wechsel
+        };
+        if wechsel {
+            let alte_ki: Vec<String> = {
+                let mut k = self.ki_urteile.lock().unwrap_or_else(|e| e.into_inner());
+                let keys = k.keys().cloned().collect();
+                k.clear();
+                keys
+            };
+            if !alte_ki.is_empty() {
+                let mut u = self.urteile.lock().unwrap_or_else(|e| e.into_inner());
+                for w in alte_ki {
+                    u.1.remove(&w);
+                }
+            }
+            self.ki_gefragt
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            self.saetze
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
+        wechsel
     }
 }
 
@@ -321,7 +358,9 @@ async fn arbeit<A: Anbieter>(
     woerter: bool,
     liste: bool,
     schnell: bool,
+    qualitaet: CoachQualitaet,
 ) -> KiStand {
+    st.waehle_qualitaet(qualitaet);
     let mut stand = KiStand::default();
     if woerter {
         let fragen: Vec<String> = {
@@ -506,13 +545,24 @@ pub async fn schreiben_ki(
     let Ok(_belegt) = tutor.panel.belege() else {
         return Ok(fehler("Der Tutor ist gerade beschäftigt.".into()));
     };
-    let liste = liste_von(&app, &state).0.is_some();
+    let liste_arc = liste_von(&app, &state).0;
+    let liste = liste_arc.is_some();
     let weg = match weg_waehlen(&app, &tutor, qualitaet, SCHREIBEN_SATZ_MAX_TOKENS).await {
         Ok(w) => w,
         Err(e) => return Ok(fehler(e)),
     };
+    if state.waehle_qualitaet(qualitaet) && woerter {
+        if let Some(l) = liste_arc.as_deref() {
+            let eigene = eigene_von(&app_state);
+            let mut u = state.urteile.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(s) = u.0 {
+                let offen = schreiben::pending_words(&text, &u.1, cursor);
+                u.1.extend(l.urteile(&offen, &eigene, s));
+            }
+        }
+    }
     Ok(arbeit(
-        &weg, &vault, &state, &text, cursor, idle, saetze, woerter, liste, schnell,
+        &weg, &vault, &state, &text, cursor, idle, saetze, woerter, liste, schnell, qualitaet,
     )
     .await)
 }
@@ -955,7 +1005,17 @@ mod tests {
             ),
         ]));
         let stand = tauri::async_runtime::block_on(arbeit(
-            &f, &v, &st, t, None, true, true, true, true, false,
+            &f,
+            &v,
+            &st,
+            t,
+            None,
+            true,
+            true,
+            true,
+            true,
+            false,
+            CoachQualitaet::Sanft,
         ));
         assert_eq!(stand.fehler, None);
         // One word and both sentences: the first only after the AI freed its word.
@@ -971,7 +1031,17 @@ mod tests {
         drop(f2);
         // Nothing is left to ask; the scripted model has no answer for another call.
         let nochmal = tauri::async_runtime::block_on(arbeit(
-            &f, &v, &st, t, None, true, true, true, true, false,
+            &f,
+            &v,
+            &st,
+            t,
+            None,
+            true,
+            true,
+            true,
+            true,
+            false,
+            CoachQualitaet::Sanft,
         ));
         assert_eq!(nochmal.gefragt, 0);
         // The coach's words are in `ausgaben/` under their own purposes.
@@ -1160,6 +1230,7 @@ mod tests {
             .insert("Foo".into(), "Foo".into());
         st.ki_gefragt.lock().unwrap().insert("Foo".into());
         st.saetze.lock().unwrap().insert("Satz.".into(), Vec::new());
+        *st.ki_qualitaet.lock().unwrap() = Some(CoachQualitaet::Gruendlich);
 
         st.leeren();
 
@@ -1167,6 +1238,100 @@ mod tests {
         assert!(st.ki_urteile.lock().unwrap().is_empty());
         assert!(st.ki_gefragt.lock().unwrap().is_empty());
         assert!(st.saetze.lock().unwrap().is_empty());
+        assert_eq!(*st.ki_qualitaet.lock().unwrap(), None);
+    }
+
+    #[test]
+    fn wechsel_der_gruendlichkeit_fragt_denselben_satz_und_ki_woerter_erneut() {
+        let d = tempfile::tempdir().unwrap();
+        let v = lern_core::Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let st = SchreibState::default();
+        let t = "Ich glaube das ist gut.";
+        {
+            let mut u = st.urteile.lock().unwrap();
+            u.0 = Some(Schreibung::Eszett);
+            for w in schreiben::words(t) {
+                u.1.insert(w.word.clone(), w.word.clone());
+            }
+        }
+        let f = Fake(Mutex::new(vec![
+            ("satz", serde_json::json!({"befunde": []})),
+            (
+                "satz",
+                serde_json::json!({"befunde": [{"stelle": "glaube das", "art": "komma", "frage": "Fehlt etwas?", "richtig": "glaube, das"}]}),
+            ),
+        ]));
+        let erst = tauri::async_runtime::block_on(arbeit(
+            &f,
+            &v,
+            &st,
+            t,
+            None,
+            true,
+            true,
+            false,
+            true,
+            false,
+            CoachQualitaet::Sanft,
+        ));
+        assert_eq!(erst.gefragt, 1);
+        assert!(st.saetze.lock().unwrap()[t].is_empty());
+
+        // Same quality reuses the cache.
+        let gleich = tauri::async_runtime::block_on(arbeit(
+            &f,
+            &v,
+            &st,
+            t,
+            None,
+            true,
+            true,
+            false,
+            true,
+            false,
+            CoachQualitaet::Sanft,
+        ));
+        assert_eq!(gleich.gefragt, 0);
+
+        // Switching to Gruendlich clears the cache (including word AI verdicts) and re-asks.
+        st.ki_urteile
+            .lock()
+            .unwrap()
+            .insert("Schrödingergleichung".into(), "Schrödingergleichung".into());
+        st.ki_gefragt
+            .lock()
+            .unwrap()
+            .insert("Schrödingergleichung".into());
+        st.urteile
+            .lock()
+            .unwrap()
+            .1
+            .insert("Schrödingergleichung".into(), "Schrödingergleichung".into());
+
+        let neu = tauri::async_runtime::block_on(arbeit(
+            &f,
+            &v,
+            &st,
+            t,
+            None,
+            true,
+            true,
+            false,
+            true,
+            false,
+            CoachQualitaet::Gruendlich,
+        ));
+        assert_eq!(neu.gefragt, 1);
+        assert_eq!(st.saetze.lock().unwrap()[t][0].right, "glaube, das");
+        assert!(st.ki_gefragt.lock().unwrap().is_empty());
+        assert!(st.ki_urteile.lock().unwrap().is_empty());
+        assert!(!st
+            .urteile
+            .lock()
+            .unwrap()
+            .1
+            .contains_key("Schrödingergleichung"));
     }
 
     #[test]

@@ -158,7 +158,7 @@ export function SeiteSchreiben() {
       <Reihe
         zeile="qualitaet"
         name="Gründlichkeit"
-        hilfe="Wie gründlich die KI beim Prüfen vorgeht (Modell und Aufwand)."
+        hilfe="Wie gründlich die KI beim Prüfen vorgeht (Modell und Aufwand). Ohne eigene Wahl nutzt „Überdenken“ „Ausgewogen“."
       >
         <Wahl
           name="Gründlichkeit"
