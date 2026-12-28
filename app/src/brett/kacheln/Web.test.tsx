@@ -118,6 +118,107 @@ describe("WebKachel", () => {
     expect(box.querySelector('[role="alert"]')).toBeNull();
     expect(box.querySelector(".brett-web-inhalt p")?.textContent).toBe("Inhalt da.");
   });
+
+  it("navigates URLs and searches inside the tile with history, reload, and inline validation (FB3120)", async () => {
+    const seiten: Record<string, WebInhalt> = {
+      "https://arxiv.org/abs/2301.07041": {
+        url: "https://arxiv.org/abs/2301.07041",
+        domain: "arxiv.org",
+        titel: "Startseite",
+        absaetze: [{ art: "absatz", text: "Starttext." }],
+        lesetext: "Starttext.",
+      },
+      "https://example.org/ziel": {
+        url: "https://example.org/ziel",
+        domain: "example.org",
+        titel: "Zielseite",
+        absaetze: [{ art: "absatz", text: "Zieltext." }],
+        lesetext: "Zieltext.",
+      },
+      "https://duckduckgo.com/?q=Optik": {
+        url: "https://duckduckgo.com/?q=Optik",
+        domain: "duckduckgo.com",
+        titel: "Optik",
+        absaetze: [],
+        lesetext: "",
+      },
+    };
+    let ladeZaehler = 0;
+    befehl.mockImplementation(async (cmd, args) => {
+      if (cmd !== "web_kachel_laden") return null;
+      ladeZaehler += 1;
+      const url = (args as { url: string }).url;
+      return seiten[url] ?? { url, domain: "unbekannt", titel: url, absaetze: [], lesetext: "" };
+    });
+
+    await act(async () => {
+      root.render(<WebKachel el={WEB_EL} style={{ left: 0, top: 0, width: 420, height: 300 }} />);
+    });
+
+    const feld = () => box.querySelector<HTMLInputElement>('.brett-web-nav input[aria-label="Adresse oder Suchbegriff"]')!;
+    const knopf = (label: string) => box.querySelector<HTMLButtonElement>(`.brett-web-nav button[aria-label="${label}"]`)!;
+    const tippe = async (wert: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld(), wert);
+        feld().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const absenden = async () => {
+      await act(async () => {
+        box.querySelector<HTMLFormElement>(".brett-web-nav")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+    };
+
+    expect(feld().value).toBe(WEB_EL.url);
+    expect(knopf("Zurück").disabled).toBe(true);
+    expect(knopf("Vorwärts").disabled).toBe(true);
+
+    // Invalid scheme shows inline error without losing current page or leaving the tile.
+    await tippe("javascript:alert(1)");
+    await absenden();
+    expect(box.querySelector('.brett-web-status[role="alert"]')?.textContent).toContain("http");
+    expect(box.querySelector(".brett-web-inhalt p")?.textContent).toBe("Starttext.");
+    expect(befehl).not.toHaveBeenCalledWith("buehne_link_oeffnen", expect.anything());
+
+    // Navigating to a URL updates the tile and history inside the mini-browser.
+    await tippe("example.org/ziel");
+    await absenden();
+    expect(befehl).toHaveBeenCalledWith("web_kachel_laden", { url: "https://example.org/ziel" });
+    expect(box.querySelector(".brett-web-inhalt p")?.textContent).toBe("Zieltext.");
+    expect(feld().value).toBe("https://example.org/ziel");
+    expect(knopf("Zurück").disabled).toBe(false);
+    expect(knopf("Vorwärts").disabled).toBe(true);
+
+    // Search query stays inside the tile and shows clear fallback hint when no reader text is embeddable.
+    await tippe("Optik");
+    await absenden();
+    expect(befehl).toHaveBeenCalledWith("web_kachel_laden", { url: "https://duckduckgo.com/?q=Optik" });
+    expect(befehl).not.toHaveBeenCalledWith("buehne_link_oeffnen", expect.anything());
+    expect(box.querySelector(".brett-web-inhalt")?.textContent).toContain("X-Frame-Options");
+    expect(feld().value).toBe("https://duckduckgo.com/?q=Optik");
+
+    // "Original öffnen" uses the currently navigated URL, not the initial el.url.
+    const original = [...box.querySelectorAll<HTMLButtonElement>(".brett-web-kopf .brett-web-knopf")].find((b) => b.textContent === "Original öffnen")!;
+    await act(async () => original.click());
+    expect(befehl).toHaveBeenCalledWith("buehne_link_oeffnen", { url: "https://duckduckgo.com/?q=Optik" });
+
+    // Back / Forward navigate the in-tile history.
+    await act(async () => knopf("Zurück").click());
+    expect(box.querySelector(".brett-web-inhalt p")?.textContent).toBe("Zieltext.");
+    expect(knopf("Vorwärts").disabled).toBe(false);
+
+    await act(async () => knopf("Zurück").click());
+    expect(box.querySelector(".brett-web-inhalt p")?.textContent).toBe("Starttext.");
+    expect(knopf("Zurück").disabled).toBe(true);
+
+    await act(async () => knopf("Vorwärts").click());
+    expect(box.querySelector(".brett-web-inhalt p")?.textContent).toBe("Zieltext.");
+
+    // Reload bypasses webCache and fetches the active URL again.
+    const vorher = ladeZaehler;
+    await act(async () => knopf("Neu laden").click());
+    expect(ladeZaehler).toBe(vorher + 1);
+  });
 });
 
 describe("Aus der Web-Kachel aufs Whiteboard ziehen (0.9, RW2)", () => {

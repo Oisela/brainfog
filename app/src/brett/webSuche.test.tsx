@@ -200,7 +200,7 @@ describe("WebEingabe (FB3005)", () => {
     expect(box.textContent).not.toContain("Quanteneffekte");
     expect(box.textContent).toContain("Mit Google suchen");
 
-    // Enter without arrow-selecting a link opens the search engine URL instead of adding a tile.
+    // Enter without arrow-selecting a link emits the search engine URL via onSuche.
     await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(suche).toHaveBeenCalledExactlyOnceWith("https://www.google.com/search?q=Optik");
     expect(waehleUrl).not.toHaveBeenCalled();

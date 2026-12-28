@@ -527,6 +527,7 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
       ]);
       expect(knopf("Abbrechen")).toBeDefined();
       expect(knopf("Neu starten")).toBeDefined();
+      expect(knopf("Neu starten")!.title).toBe("Vorbereitung abbrechen und von vorn starten");
       // Upcoming step is visible in the checklist with its own scoped class (never matching warning rows).
       const offen = document.querySelector(".lektion-schritte .uebung-schritt-offen");
       expect(offen?.textContent).toContain("Theorie vorbereiten");
