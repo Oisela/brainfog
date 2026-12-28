@@ -3222,4 +3222,20 @@ describe("Hans' bar", () => {
     await act(async () => zahnrad.click());
     expect(box.querySelector<HTMLAnchorElement>(".hans-zahnrad-link")?.title).toBeTruthy();
   });
+
+  it("FB3064: marks active gear, expand and pause icon toggles with aria-expanded / aria-pressed", async () => {
+    zustand = { ...LEER, stand: STAND };
+    await zeige(null, "tutor");
+    const zahnrad = box.querySelector<HTMLButtonElement>(".hans-zahnrad-knopf")!;
+    expect(zahnrad.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => zahnrad.click());
+    expect(zahnrad.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => zahnrad.click());
+    expect(zahnrad.getAttribute("aria-expanded")).toBe("false");
+
+    const pause = box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]')!;
+    expect(pause.getAttribute("aria-pressed")).toBe("false");
+    act(() => chat.setze({ angehalten: true }));
+    expect(box.querySelector<HTMLButtonElement>('button[aria-label="Weiter abspielen"]')?.getAttribute("aria-pressed")).toBe("true");
+  });
 });

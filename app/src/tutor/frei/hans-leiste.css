@@ -543,7 +543,13 @@
 .hans-eingabe > .tutor-symbol:is([aria-pressed="true"], [aria-expanded="true"]) {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--ink);
+  color: var(--accent);
+}
+.hans-status > .tutor-symbol:is([aria-pressed="true"], .aktiv) {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-xs);
 }
 
 @media (max-width: 760px) {
@@ -640,29 +646,49 @@
 .hans-feld > .diktat > .diktat-knopf[data-phase="hoert"] {
   background: var(--accent);
   color: var(--on-accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-xs);
 }
 .hans-feld > .diktat-knopf[data-phase="schreibt"],
 .hans-feld > .diktat > .diktat-knopf[data-phase="schreibt"] {
   background: var(--accent-soft);
   color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-xs);
+}
+/* Active icon toggles inside .hans-feld stay unmistakably lit in light and dark mode (FB3064). */
+.hans-feld > button.tutor-symbol:is([aria-pressed="true"], [aria-expanded="true"], .aktiv) {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-xs);
+}
+.hans-feld > button.tutor-symbol:is([aria-pressed="true"], [aria-expanded="true"], .aktiv):disabled {
+  opacity: 0.85;
 }
 .hans-feld > button.tutor-symbol.live-knopf[aria-pressed="true"] {
   background: var(--accent);
   color: var(--on-accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-xs);
 }
 .hans-feld > button.tutor-symbol.live-knopf[data-live-zustand="nimmt_auf"] {
   background: var(--bad);
   color: var(--on-accent);
+  border: 1px solid var(--bad);
+  border-radius: var(--r-xs);
 }
 .hans-feld > button.tutor-symbol.live-knopf[data-live-zustand="pausiert"] {
   background: var(--accent-soft);
   color: var(--accent);
   border: 1px dashed var(--accent);
+  border-radius: var(--r-xs);
 }
 .hans-feld > button.tutor-symbol.live-knopf[data-live-zustand="verarbeitet"] {
   background: var(--accent-soft);
   color: var(--accent);
   border: 1px solid var(--accent);
+  border-radius: var(--r-xs);
 }
 /* Every key of the tutor in its field (3. 12.): symbols left, pause beside "Senden" right. */
 .hans-feld > .tutor-symbol .symbol,

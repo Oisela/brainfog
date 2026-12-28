@@ -111,7 +111,17 @@ export function VorlesenKnopf() {
       >
         <SymbolBild name={an ? "vorlesen" : "vorlesen_aus"} />
       </button>
-      <Meldung>{z.fehler && <SpracheFehler text={z.fehler} onSchliessen={() => leiste.vergissFehler()} />}</Meldung>
+      <Meldung>
+        {z.hinweis && (
+          <span className="klein gedaempft" role="status" data-testid="ausgabe-hinweis">
+            {z.hinweis}{" "}
+            <button type="button" className="verweis" onMouseDown={(e) => e.preventDefault()} onClick={() => leiste.vergissHinweis()}>
+              Schließen
+            </button>
+          </span>
+        )}
+        {z.fehler && <SpracheFehler text={z.fehler} onSchliessen={() => leiste.vergissFehler()} />}
+      </Meldung>
     </>
   );
 }

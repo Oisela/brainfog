@@ -5,7 +5,7 @@ import { ansichtStand } from "../layout/ansichtStand";
 import { FreiSteuerung, type FreiZustand } from "../tutor/frei/steuerung";
 import type { FreiApi } from "../tutor/frei/api";
 import { neueAufnahme } from "./aufnahme";
-import { MAX_TTS_WARTESCHLANGE, neueLeiste, saetze, VORLESEN_KEY } from "./leiste";
+import { AUSGABE_GETRENNT, MAX_TTS_WARTESCHLANGE, neueLeiste, saetze, VORLESEN_KEY } from "./leiste";
 import { LIVE_REGELN_KEY, merkeRegeln, neuerLive, type LiveApi, type LiveMeldung } from "./live";
 
 /** The shell without speakers: `fertig` ends the sentence that is spoken. */
@@ -798,6 +798,135 @@ describe("an answer sentence by sentence (LF1)", () => {
       await live.aus();
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("headphone disconnect safety (FB3064)", () => {
+  function mockMediaDevices(initial: { deviceId: string; kind: string; label: string; groupId: string }[]) {
+    const vorher = navigator.mediaDevices;
+    let liste = initial;
+    const hoerer = new Set<() => void>();
+    const enumerateDevices = vi.fn(async () => liste);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        enumerateDevices,
+        addEventListener: (art: string, cb: () => void) => {
+          if (art === "devicechange") hoerer.add(cb);
+        },
+        removeEventListener: (art: string, cb: () => void) => {
+          if (art === "devicechange") hoerer.delete(cb);
+        },
+      },
+    });
+    return {
+      enumerateDevices,
+      setze: (neu: typeof initial) => {
+        liste = neu;
+      },
+      feuere: () => {
+        for (const cb of [...hoerer]) cb();
+      },
+      wiederherstellen: () => {
+        Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: vorher });
+      },
+    };
+  }
+
+  const SPK = { deviceId: "spk", kind: "audiooutput", label: "Lautsprecher", groupId: "g1" };
+  const HP = { deviceId: "hp", kind: "audiooutput", label: "Kopfhörer", groupId: "g2" };
+
+  it("stops active TTS and turns Vorlesen off with a notice when an audiooutput disconnects", async () => {
+    const media = mockMediaDevices([SPK, HP]);
+    const { api, steuerung, leiste } = baue();
+    try {
+      await vi.waitFor(() => expect(media.enumerateDevices).toHaveBeenCalledTimes(1));
+      leiste.schalteVorlesen();
+      steuerung.fragt("Erkläre Gauß.");
+      steuerung.schreibt("Das Feld geht nach außen. Und weiter");
+      await Promise.resolve();
+      expect(api.gesprochen).toEqual(["Das Feld geht nach außen."]);
+      expect(chat.zustand().stimme).toBe("spricht");
+
+      media.setze([SPK]);
+      media.feuere();
+      await vi.waitFor(() => expect(leiste.zustand().vorlesen).toBe(false));
+      expect(api.still).toHaveBeenCalled();
+      expect(localStorage.getItem(VORLESEN_KEY)).toBe("aus");
+      expect(leiste.zustand().hinweis).toBe(AUSGABE_GETRENNT);
+      expect(chat.zustand().stimme).toBeNull();
+
+      // Next tutor reply must NOT start speaking over the built-in speakers.
+      api.gesprochen.length = 0;
+      steuerung.antwortet("Ein zweiter Satz über Lautsprecher.");
+      await Promise.resolve();
+      expect(api.gesprochen).toEqual([]);
+
+      leiste.vergissHinweis();
+      expect(leiste.zustand().hinweis).toBeNull();
+    } finally {
+      leiste.zerstoere();
+      media.wiederherstellen();
+    }
+  });
+
+  it("stops active live tutor mode when an audiooutput disconnects", async () => {
+    const media = mockMediaDevices([SPK, HP]);
+    const { api, live, leiste } = baue();
+    try {
+      await vi.waitFor(() => expect(media.enumerateDevices).toHaveBeenCalledTimes(1));
+      await live.ein();
+      expect(live.zustand().an).toBe(true);
+
+      media.setze([SPK]);
+      media.feuere();
+      await vi.waitFor(() => expect(live.zustand().an).toBe(false));
+      expect(api.stopp).toHaveBeenCalled();
+      expect(api.still).toHaveBeenCalled();
+      expect(leiste.zustand().hinweis).toBe(AUSGABE_GETRENNT);
+    } finally {
+      leiste.zerstoere();
+      media.wiederherstellen();
+    }
+  });
+
+  it("does not interrupt TTS or live mode when a new audiooutput device is added", async () => {
+    const media = mockMediaDevices([SPK]);
+    const { api, live, leiste } = baue();
+    try {
+      await vi.waitFor(() => expect(media.enumerateDevices).toHaveBeenCalledTimes(1));
+      leiste.schalteVorlesen();
+      await live.ein();
+      api.still.mockClear();
+
+      media.setze([SPK, HP]);
+      media.feuere();
+      await vi.waitFor(() => expect(media.enumerateDevices).toHaveBeenCalledTimes(2));
+      expect(leiste.zustand().vorlesen).toBe(true);
+      expect(live.zustand().an).toBe(true);
+      expect(leiste.zustand().hinweis).toBeNull();
+      expect(api.still).not.toHaveBeenCalled();
+    } finally {
+      await live.aus();
+      leiste.zerstoere();
+      media.wiederherstellen();
+    }
+  });
+
+  it("stays quiet when no TTS or live session is active on disconnect", async () => {
+    const media = mockMediaDevices([SPK, HP]);
+    const { api, leiste } = baue();
+    try {
+      await vi.waitFor(() => expect(media.enumerateDevices).toHaveBeenCalledTimes(1));
+      media.setze([SPK]);
+      media.feuere();
+      await vi.waitFor(() => expect(media.enumerateDevices).toHaveBeenCalledTimes(2));
+      expect(leiste.zustand().hinweis).toBeNull();
+      expect(api.still).not.toHaveBeenCalled();
+    } finally {
+      leiste.zerstoere();
+      media.wiederherstellen();
     }
   });
 });
