@@ -36,6 +36,7 @@ import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGr
 import { FlaechenMenue, type Inhalt } from "./FlaechenMenue";
 import { WebEingabe } from "./WebEingabe";
 import { sammleVorhandeneLinks } from "./webSuche";
+import { linkOeffnen } from "../link/oeffnen";
 import { DATEIEN_GEAENDERT, explorerApi } from "../explorer/api";
 import { oeffneInDateien } from "../explorer/oeffnen";
 import type { Datei } from "../../../typen/Datei";
@@ -3107,38 +3108,41 @@ export function BrettFlaeche({
           }
           return null;
         })()}
-        {entwurf?.web && (() => {
-          const legeWebKachel = (url: string) => {
-            const ev = webKachel(url, entwurf.x, entwurf.y, neueId());
-            if (!ev) {
-              setFehler("Bitte eine gültige http- oder https-Adresse eingeben.");
-              return;
-            }
-            setEntwurf(null);
-            setFehler(null);
-            abbruchEntwurf.current = true;
-            raum.current?.focus({ preventScroll: true });
-            abbruchEntwurf.current = false;
-            schreibe(ev, () => setEntwurf({ ...entwurf, text: url }));
-          };
-          return (
-            <WebEingabe
-              links={sammleVorhandeneLinks(elemente)}
-              posLinks={entwurf.x * kam.k + kam.x}
-              posOben={entwurf.y * kam.k + kam.y}
-              startText={entwurf.text}
-              onWaehleUrl={legeWebKachel}
-              onSuche={legeWebKachel}
-              onAbbrechen={() => {
-                setEntwurf(null);
-                setFehler(null);
-                abbruchEntwurf.current = true;
-                raum.current?.focus({ preventScroll: true });
-                abbruchEntwurf.current = false;
-              }}
-            />
-          );
-        })()}
+        {entwurf?.web && (
+          <WebEingabe
+            links={sammleVorhandeneLinks(elemente)}
+            posLinks={entwurf.x * kam.k + kam.x}
+            posOben={entwurf.y * kam.k + kam.y}
+            startText={entwurf.text}
+            onWaehleUrl={(url) => {
+              const ev = webKachel(url, entwurf.x, entwurf.y, neueId());
+              if (!ev) {
+                setFehler("Bitte eine gültige http- oder https-Adresse eingeben.");
+                return;
+              }
+              setEntwurf(null);
+              abbruchEntwurf.current = true;
+              raum.current?.focus({ preventScroll: true });
+              abbruchEntwurf.current = false;
+              schreibe(ev, () => setEntwurf({ ...entwurf, text: url }));
+            }}
+            onSuche={(url) => {
+              setEntwurf(null);
+              abbruchEntwurf.current = true;
+              raum.current?.focus({ preventScroll: true });
+              abbruchEntwurf.current = false;
+              setFehler(null);
+              void linkOeffnen(url).catch((e) => setFehler(e instanceof Error ? e.message : String(e)));
+            }}
+            onAbbrechen={() => {
+              setEntwurf(null);
+              setFehler(null);
+              abbruchEntwurf.current = true;
+              raum.current?.focus({ preventScroll: true });
+              abbruchEntwurf.current = false;
+            }}
+          />
+        )}
         {menue && <FlaechenMenue links={menue.links} oben={menue.oben} inhalt={menue.inhalt} zu={zuMenue} />}
       </div>
       {abdecken.aktiv && (

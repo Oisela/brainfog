@@ -264,7 +264,7 @@ describe("Whiteboard Web-Kachel & Bedienung (3006, 3007, 3008, 3011)", () => {
     expect(box.querySelector('.kachel-leiste button[aria-label="Entfernen"]')).not.toBeNull();
   });
 
-  it("FB3005 / FB3120: search creates a web tile on the whiteboard instead of leaving to the system browser, and nav input keeps keys isolated", async () => {
+  it("FB3005 / FB3120: search opens in the system browser while URLs create a web tile, and nav input keeps keys isolated", async () => {
     localStorage.clear();
     const oeffneWebEingabe = async () => {
       await rechts(raum());
@@ -281,27 +281,19 @@ describe("Whiteboard Web-Kachel & Bedienung (3006, 3007, 3008, 3011)", () => {
     let feld = await oeffneWebEingabe();
     await tippeWert(feld, "Optik");
     await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    expect(befehl).not.toHaveBeenCalledWith("buehne_link_oeffnen", expect.anything());
-    expect(aendern).toHaveBeenCalledWith(
-      expect.objectContaining({
-        art: "brett_lege",
-        wer: "ich",
-        element: expect.objectContaining({ art: "web", url: "https://duckduckgo.com/?q=Optik" }),
-      }),
-    );
+    expect(befehl).toHaveBeenCalledWith("buehne_link_oeffnen", { url: "https://duckduckgo.com/?q=Optik" });
+    expect(aendern).not.toHaveBeenCalled();
 
-    aendern.mockClear();
+    befehl.mockImplementationOnce(async (cmd) => {
+      if (cmd === "buehne_link_oeffnen") throw new Error("kein Browser");
+      return null;
+    });
     feld = await oeffneWebEingabe();
     await tippeWert(feld, "Definition: Energie");
     await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    expect(befehl).not.toHaveBeenCalledWith("buehne_link_oeffnen", expect.anything());
-    expect(aendern).toHaveBeenCalledWith(
-      expect.objectContaining({
-        art: "brett_lege",
-        wer: "ich",
-        element: expect.objectContaining({ art: "web", url: "https://duckduckgo.com/?q=Definition%3A%20Energie" }),
-      }),
-    );
+    expect(befehl).toHaveBeenCalledWith("buehne_link_oeffnen", { url: "https://duckduckgo.com/?q=Definition%3A%20Energie" });
+    expect(aendern).not.toHaveBeenCalled();
+    expect(box.querySelector('.brett-hinweis.fehler[role="alert"]')?.textContent).toContain("Link ließ sich nicht öffnen");
 
     aendern.mockClear();
     befehl.mockClear();

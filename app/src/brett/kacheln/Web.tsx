@@ -159,8 +159,11 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     e.preventDefault();
     const art = klassifiziereWebEingabe(eingabe);
     if (art.art === "url") navigiere(art.url);
-    else if (art.art === "suche") navigiere(suchUrl(art.begriff, maschine));
-    else if (art.art === "fehler") setMeldung(art.meldung);
+    else if (art.art === "suche") {
+      // Reader mode cannot render JS-only search results or clickable links yet, so keep search in the browser.
+      setMeldung(null);
+      void linkOeffnen(suchUrl(art.begriff, maschine)).catch((err) => setMeldung(String(err instanceof Error ? err.message : err)));
+    } else if (art.art === "fehler") setMeldung(art.meldung);
   };
   const adresseTaste = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || istImeKomposition(e)) return;
@@ -278,6 +281,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           className="brett-web-adresse"
           aria-label="Adresse oder Suchbegriff"
           placeholder="URL oder Suchbegriff …"
+          title="URL hier laden, Suchbegriff im Browser öffnen"
           value={eingabe}
           onChange={(e) => {
             setEingabe(e.currentTarget.value);
@@ -285,7 +289,12 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           }}
           onKeyDown={adresseTaste}
         />
-        <button type="submit" className="brett-web-knopf" aria-label="Öffnen oder suchen">
+        <button
+          type="submit"
+          className="brett-web-knopf"
+          aria-label="Öffnen oder suchen"
+          title="URL in der Kachel öffnen oder Suchbegriff im Browser suchen"
+        >
           Los
         </button>
       </form>
@@ -351,21 +360,10 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           <p className="brett-web-status">Direkter PDF-Link erkannt. Öffne das Dokument über „PDF öffnen“.</p>
         ) : (
           <div className="brett-web-status">
-            <p>
-              Diese Seite liefert keinen direkt einbettbaren Lesetext (z. B. reine JavaScript-Suche oder durch{" "}
-              <code>X-Frame-Options</code> / CSP blockiert).
-            </p>
+            <p>Diese Seite liefert keinen Lesetext (z. B. Seiten, die nur per JavaScript laden).</p>
             <div className="brett-web-status-aktionen">
               <button type="button" className="brett-web-knopf" onClick={neuLaden}>
                 Erneut versuchen
-              </button>
-              <button
-                type="button"
-                className="brett-web-knopf"
-                onClick={() => void linkOeffnen(aktiveUrl).catch(() => {})}
-                title={aktiveUrl}
-              >
-                Original öffnen
               </button>
             </div>
           </div>

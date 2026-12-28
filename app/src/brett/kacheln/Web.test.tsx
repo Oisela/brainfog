@@ -119,7 +119,7 @@ describe("WebKachel", () => {
     expect(box.querySelector(".brett-web-inhalt p")?.textContent).toBe("Inhalt da.");
   });
 
-  it("navigates URLs and searches inside the tile with history, reload, and inline validation (FB3120)", async () => {
+  it("navigates URLs inside the tile with history, reload, and inline validation, and opens searches in the browser (FB3120)", async () => {
     const seiten: Record<string, WebInhalt> = {
       "https://arxiv.org/abs/2301.07041": {
         url: "https://arxiv.org/abs/2301.07041",
@@ -135,10 +135,10 @@ describe("WebKachel", () => {
         absaetze: [{ art: "absatz", text: "Zieltext." }],
         lesetext: "Zieltext.",
       },
-      "https://duckduckgo.com/?q=Optik": {
-        url: "https://duckduckgo.com/?q=Optik",
-        domain: "duckduckgo.com",
-        titel: "Optik",
+      "https://example.org/leer": {
+        url: "https://example.org/leer",
+        domain: "example.org",
+        titel: "Leere Seite",
         absaetze: [],
         lesetext: "",
       },
@@ -189,18 +189,28 @@ describe("WebKachel", () => {
     expect(knopf("Zurück").disabled).toBe(false);
     expect(knopf("Vorwärts").disabled).toBe(true);
 
-    // Search query stays inside the tile and shows clear fallback hint when no reader text is embeddable.
+    // Search query opens in the system browser instead of stranding the tile on an empty reader page.
     await tippe("Optik");
     await absenden();
-    expect(befehl).toHaveBeenCalledWith("web_kachel_laden", { url: "https://duckduckgo.com/?q=Optik" });
-    expect(befehl).not.toHaveBeenCalledWith("buehne_link_oeffnen", expect.anything());
-    expect(box.querySelector(".brett-web-inhalt")?.textContent).toContain("X-Frame-Options");
-    expect(feld().value).toBe("https://duckduckgo.com/?q=Optik");
+    expect(befehl).toHaveBeenCalledWith("buehne_link_oeffnen", { url: "https://duckduckgo.com/?q=Optik" });
+    expect(befehl).not.toHaveBeenCalledWith("web_kachel_laden", { url: "https://duckduckgo.com/?q=Optik" });
+    expect(box.querySelector(".brett-web-inhalt p")?.textContent).toBe("Zieltext.");
 
     // "Original öffnen" uses the currently navigated URL, not the initial el.url.
+    befehl.mockClear();
     const original = [...box.querySelectorAll<HTMLButtonElement>(".brett-web-kopf .brett-web-knopf")].find((b) => b.textContent === "Original öffnen")!;
     await act(async () => original.click());
-    expect(befehl).toHaveBeenCalledWith("buehne_link_oeffnen", { url: "https://duckduckgo.com/?q=Optik" });
+    expect(befehl).toHaveBeenCalledWith("buehne_link_oeffnen", { url: "https://example.org/ziel" });
+
+    // A page with empty reader text shows an honest notice without a duplicate "Original öffnen" button.
+    await tippe("example.org/leer");
+    await absenden();
+    expect(befehl).toHaveBeenCalledWith("web_kachel_laden", { url: "https://example.org/leer" });
+    const inhalt = box.querySelector(".brett-web-inhalt")!;
+    expect(inhalt.textContent).toContain("Diese Seite liefert keinen Lesetext (z. B. Seiten, die nur per JavaScript laden).");
+    expect(inhalt.textContent).not.toContain("X-Frame-Options");
+    expect(inhalt.textContent).not.toContain("CSP");
+    expect([...inhalt.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Erneut versuchen"]);
 
     // Back / Forward navigate the in-tile history.
     await act(async () => knopf("Zurück").click());
