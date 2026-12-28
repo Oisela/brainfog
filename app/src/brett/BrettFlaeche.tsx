@@ -2623,8 +2623,8 @@ export function BrettFlaeche({
           abdecken.gesamt === 0 && !abdecken.aktiv
             ? "Keine abdeckbaren Kacheln auf diesem Brett"
             : abdecken.aktiv
-              ? "Abdeck-Modus beenden"
-              : "Kacheln zum Abfragen abdecken"
+              ? "Abdeck-Modus beenden (Esc)"
+              : "Abdeck-Modus: Kacheln zum Selbstabfragen verdecken, einzeln aufdecken und mit Gewusst/Nochmal bewerten"
         }
         data-testid="brett-abdecken-schalter"
         onClick={abdecken.startenOderBeenden}
@@ -2637,6 +2637,7 @@ export function BrettFlaeche({
         <button
           type="button"
           className="brett-zum-tutor"
+          title="Ansicht wieder auf den aktuellen Schritt des Tutors ausrichten und automatisch folgen"
           onClick={() => {
             if (kapitel.current.some((id) => kisten.has(id))) return zeigeKapitelJetzt.current();
             folge(true);
@@ -2874,7 +2875,7 @@ export function BrettFlaeche({
               const mx = el as { buchstabe?: string; aufdecken?: boolean };
               const k = kistenJetzt.get(el.id);
               if (!k || (!mx.buchstabe && !mx.aufdecken)) return null;
-              const verdeckt = mx.aufdecken === true && !aufgedecktZellen.has(el.id);
+              const verdeckt = !abdecken.aktiv && mx.aufdecken === true && !aufgedecktZellen.has(el.id);
               return [
                 verdeckt && (
                   <button

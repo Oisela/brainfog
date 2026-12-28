@@ -1635,6 +1635,29 @@ describe("die Punkte (0.7, A5; 0.8, A1)", () => {
     }
   });
 
+  it("explains the plan bar via Hilfe and gives menu items clear tooltips (#3110)", async () => {
+    await act(async () =>
+      root.render(<PunkteUebersicht stand={planStand()} titel="Blatt 5" cortex="Optik" brett="B1" />),
+    );
+    const leiste = ziel.querySelector<HTMLElement>('[data-testid="plan-uebersicht"]')!;
+    const hilfeKnopf = leiste.querySelector<HTMLButtonElement>("button.hilfe-zeichen")!;
+    expect(hilfeKnopf).not.toBeNull();
+    const tooltip = leiste.querySelector<HTMLElement>('[role="tooltip"]')!;
+    expect(tooltip.hidden).toBe(true);
+    expect(tooltip.textContent).toContain("Menü");
+    act(() => hilfeKnopf.click());
+    expect(tooltip.hidden).toBe(false);
+
+    // Step buttons and menu rows carry clear tooltips.
+    const schritt = leiste.querySelector<HTMLButtonElement>("button.plan-schritt")!;
+    expect(schritt.title).toContain("Schritt-Menü");
+    await act(async () => schritt.click());
+    const menue = leiste.querySelector<HTMLElement>(".plan-menue")!;
+    for (const btn of menue.querySelectorAll<HTMLButtonElement>("button")) {
+      expect(btn.title.trim().length).toBeGreaterThan(0);
+    }
+  });
+
   it("a done or the current step with tiles jumps to them on the board, the plan stays; open steps do not (issue 1173)", async () => {
     const st = planStand();
     st.schritte[0].kacheln = ["k1", "k2"];

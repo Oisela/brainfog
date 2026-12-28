@@ -485,4 +485,40 @@ describe("BrettFlaeche Abdeck-Modus (#2639)", () => {
       expect(tag).toMatch(/\baria-label\s*=/);
     }
   });
+
+  it("explains cover mode on the toggle and in AbdeckLeiste via Hilfe, and hides duplicate matrix veils while active (#3110)", () => {
+    const matrixKachel = { ...FORMEL, id: "matrix-1", aufdecken: true } as BrettLiegend;
+    const stand = machBrett("b-3110", [matrixKachel, MERKSATZ]);
+    const el = renderBrett(stand);
+
+    const schalter = el.querySelector<HTMLButtonElement>('[data-testid="brett-abdecken-schalter"]')!;
+    expect(schalter.title).toContain("Selbstabfragen");
+    expect(schalter.title).toContain("Gewusst/Nochmal");
+    // Before cover mode, the matrix tile has its own veil.
+    expect(el.querySelectorAll(".brett-aufdecken-schleier")).toHaveLength(1);
+
+    // Activate cover mode: toggle explains Esc exit, no duplicate matrix veil on top of cover mode.
+    act(() => schalter.click());
+    expect(schalter.title).toContain("Esc");
+    expect(el.querySelectorAll(".brett-aufdecken-schleier")).toHaveLength(0);
+    expect(el.querySelector('[data-abdeckung-fuer="matrix-1"]')).not.toBeNull();
+
+    // AbdeckLeiste offers an on-demand Hilfe explanation (hover/focus/tap).
+    const leiste = el.querySelector<HTMLElement>('[data-testid="brett-abdeck-leiste"]')!;
+    const hilfeKnopf = leiste.querySelector<HTMLButtonElement>("button.hilfe-zeichen")!;
+    expect(hilfeKnopf).not.toBeNull();
+    const tooltip = leiste.querySelector<HTMLElement>('[role="tooltip"]')!;
+    expect(tooltip.hidden).toBe(true);
+    expect(tooltip.textContent).toContain("Gewusst");
+    expect(tooltip.textContent).toContain("Nochmal");
+    expect(tooltip.textContent).toContain("Esc");
+
+    act(() => hilfeKnopf.click());
+    expect(tooltip.hidden).toBe(false);
+
+    // Leaving cover mode restores the matrix veil.
+    act(() => el.querySelector<HTMLButtonElement>('[data-testid="brett-abdeck-beenden"]')!.click());
+    expect(el.querySelectorAll(".brett-aufdecken-schleier")).toHaveLength(1);
+  });
 });
+
