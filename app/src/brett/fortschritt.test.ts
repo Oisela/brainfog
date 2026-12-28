@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { abschnittHinweis, abschnitteBereit, aktuelleLiveAktionen, erledigt, fortschritt, uhr, verlaufZeilen, zerlegeAktion, type LaufStand } from "./fortschritt";
+import {
+  abschnittHinweis,
+  abschnitteBereit,
+  aktuelleLiveAktionen,
+  bucheLiveVerbrauch,
+  erledigt,
+  formatiereLiveProtokoll,
+  fortschritt,
+  liveBilanz,
+  schrittQuelle,
+  schrittTokenText,
+  uhr,
+  verlaufZeilen,
+  zerlegeAktion,
+  type LaufStand,
+} from "./fortschritt";
 
 const START: LaufStand = {
   quellen: 2,
@@ -305,4 +320,74 @@ describe("AT0886-LEKTION-LIVE (#3093): Fortschritt und Live-Aktivität bleiben n
     expect(nachNeuermLabel.laufend).toBe("Kachel 1 bauen");
   });
 });
+
+describe("FB3103-LIVE-AKTIVITAET-TOKENS (#3103): Code vs. KI, Token-Summen & Protokoll-Export", () => {
+  it("trennt lokale Code-Schritte (0 Tokens) zuverlässig von KI-Schritten", () => {
+    expect(schrittQuelle("Quelle lesen")).toBe("code");
+    expect(schrittQuelle("Blatt gelesen")).toBe("code");
+    expect(schrittQuelle("Quelle suchen: Gauß")).toBe("code");
+    expect(schrittQuelle("Ordner prüfen")).toBe("code");
+    expect(schrittQuelle("Assembler · Kern & Vorlagen: 12 Bausteine, 21 Vorlagen")).toBe("code");
+    expect(schrittQuelle("Assembler · Cortex-Wissen geprüft: Elektrostatik")).toBe("code");
+
+    expect(schrittQuelle("Gliederung planen")).toBe("ki");
+    expect(schrittQuelle("Aufgaben planen")).toBe("ki");
+    expect(schrittQuelle("Kachel 1 bauen")).toBe("ki");
+    expect(schrittQuelle("Schritt 2 schreiben")).toBe("ki");
+    expect(schrittQuelle("Theorie vorbereiten")).toBe("ki");
+    expect(schrittQuelle("Vertieft planen")).toBe("ki");
+  });
+
+  it("bucht Token-Verbrauch auf den letzten KI-Schritt und summiert korrekt in der Bilanz", () => {
+    const aktionen = [
+      "Quelle lesen",
+      "Assembler · Kern & Vorlagen: 12 Bausteine, 21 Vorlagen",
+      "Gliederung planen",
+      "Assembler · Cortex-Wissen prüfen: Optik",
+      "Kachel 1 bauen",
+    ];
+    let verbrauch = bucheLiveVerbrauch(aktionen.slice(0, 3), {}, { tokens_ein: 1200, tokens_aus: 250 });
+    verbrauch = bucheLiveVerbrauch(aktionen, verbrauch, { tokens_ein: 800, tokens_aus: 400 });
+    verbrauch = bucheLiveVerbrauch(aktionen, verbrauch, { tokens_ein: 100, tokens_aus: 50 });
+
+    expect(verbrauch[2]).toEqual({ tokens_ein: 1200, tokens_aus: 250 });
+    expect(verbrauch[4]).toEqual({ tokens_ein: 900, tokens_aus: 450 });
+    expect(schrittTokenText("code", undefined, false)).toBe("Code · 0 Tokens");
+    expect(schrittTokenText("ki", verbrauch[2], false)).toBe("KI · 1.450 Tokens (1.200 In / 250 Out)");
+    expect(schrittTokenText("ki", undefined, true)).toBe("KI · läuft");
+    expect(schrittTokenText("ki", undefined, false)).toBe("KI");
+
+    const bilanz = liveBilanz(aktionen, verbrauch);
+    expect(bilanz).toEqual({
+      codeSchritte: 3,
+      kiSchritte: 2,
+      tokensEin: 2100,
+      tokensAus: 700,
+      tokensGesamt: 2800,
+      text: "Code: 3 (0 Tokens) · KI: 2 · Gesamt: 2.800 Tokens (2.100 In / 700 Out)",
+    });
+
+    const leer = liveBilanz([], {});
+    expect(leer.text).toBe("Code: 0 (0 Tokens) · KI: 0 · Gesamt: 0 Tokens");
+  });
+
+  it("formatiert das Live-Protokoll strukturiert inkl. Code-/KI-Badges und Token-Infos zum Kopieren", () => {
+    const aktionen = [
+      "Assembler · Kern & Vorlagen: 12 Bausteine, 21 Vorlagen",
+      "Gliederung planen",
+      "Kachel 1 bauen",
+    ];
+    const verbrauch = { 1: { tokens_ein: 1000, tokens_aus: 250 } };
+    const text = formatiereLiveProtokoll(aktionen, true, verbrauch);
+    expect(text).toBe(
+      [
+        "Live-Aktivität (3 Schritte · Code: 1 (0 Tokens) · KI: 2 · Gesamt: 1.250 Tokens (1.000 In / 250 Out))",
+        "1. [✓] [Code · 0 Tokens] Assembler · Kern & Vorlagen: 12 Bausteine, 21 Vorlagen",
+        "2. [✓] [KI · 1.250 Tokens (1.000 In / 250 Out)] Gliederung geplant",
+        "3. […] [KI · läuft] Kachel 1 bauen …",
+      ].join("\n"),
+    );
+  });
+});
+
 

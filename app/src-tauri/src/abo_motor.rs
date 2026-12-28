@@ -433,6 +433,10 @@ pub struct Antwort {
     pub cache_treffer: Option<u64>,
     /// Thinking/reasoning tokens reported in the CLI `result` usage (#2342).
     pub thinking_tokens: Option<u64>,
+    /// Input tokens (including prompt-cache read/write) reported in CLI `result` usage (#3103).
+    pub tokens_ein: u64,
+    /// Output tokens reported in CLI `result` usage (#3103).
+    pub tokens_aus: u64,
 }
 
 /// One tool call of a run as it came (0.8, N3).
@@ -489,6 +493,8 @@ struct Strom {
     modell: Option<String>,
     cache_treffer: Option<u64>,
     thinking_tokens: Option<u64>,
+    tokens_ein: u64,
+    tokens_aus: u64,
     /// Buffered follow-up text block `(stream_index, check_repeat, text)` to strip tool-schema
     /// leaks and suppress self-repetition (#2476, #2483).
     puffer: Option<(u64, bool, String)>,
@@ -786,6 +792,10 @@ impl Strom {
                 {
                     self.thinking_tokens = Some(n);
                 }
+                self.tokens_ein = u["input_tokens"].as_u64().unwrap_or(0)
+                    + u["cache_read_input_tokens"].as_u64().unwrap_or(0)
+                    + u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+                self.tokens_aus = u["output_tokens"].as_u64().unwrap_or(0);
             }
             _ => {}
         }
@@ -1095,6 +1105,8 @@ fn lauf_innen(
                 modell: strom.modell,
                 cache_treffer: strom.cache_treffer,
                 thinking_tokens: strom.thinking_tokens,
+                tokens_ein: strom.tokens_ein,
+                tokens_aus: strom.tokens_aus,
             })
         }
         _ if zustand.abgebrochen.load(Ordering::SeqCst) => Err(ABGEBROCHEN.into()),
@@ -1273,6 +1285,7 @@ pub async fn frage(
     let werkzeuge = lern_mcp::Werkzeuge::new(vault.clone());
     let app_live = app.clone();
     let puls = phasen.puls(&kanal);
+    let kanal_verbrauch = kanal.clone();
     let vault_log = vault.clone();
     let mut a = tauri::async_runtime::spawn_blocking(move || {
         let _dateien = dateien;
@@ -1331,6 +1344,15 @@ pub async fn frage(
     })
     .await
     .map_err(|e| e.to_string())??;
+    if a.tokens_ein > 0 || a.tokens_aus > 0 {
+        let _ = kanal_verbrauch.send(TutorStueck {
+            verbrauch: Some(crate::tutor::LiveVerbrauch {
+                tokens_ein: a.tokens_ein,
+                tokens_aus: a.tokens_aus,
+            }),
+            ..TutorStueck::default()
+        });
+    }
     if let Some(live) = app.try_state::<crate::live::LiveState>() {
         for aufruf in &a.aufrufe {
             let dauer_ms = aufruf.fertig.map_or(0, |f| {
@@ -2432,6 +2454,8 @@ mod tests {
             modell: None,
             cache_treffer: None,
             thinking_tokens: None,
+            tokens_ein: 0,
+            tokens_aus: 0,
         };
         pruefe_abo_antwort(&v, &mut a, Some(&d));
         assert!(!a.text.contains("Alles klar?"), "{}", a.text);
@@ -3028,6 +3052,8 @@ mod tests {
             modell: Some("claude-opus-5-5".into()),
             cache_treffer: None,
             thinking_tokens: None,
+            tokens_ein: 0,
+            tokens_aus: 0,
         });
         // What the CLI named goes on to the answer, none stays none (MA1).
         assert_eq!(ohne.modell, "claude-opus-5-5");
@@ -3217,6 +3243,7 @@ mod tests {
             "usage": {
                 "input_tokens": 120,
                 "cache_read_input_tokens": 18_500,
+                "cache_creation_input_tokens": 380,
                 "output_tokens": 90,
                 "thinking_tokens": 210
             }
@@ -3226,6 +3253,8 @@ mod tests {
         s.zeile(&zeile, &mut stueck).unwrap();
         assert_eq!(s.cache_treffer, Some(18_500));
         assert_eq!(s.thinking_tokens, Some(210));
+        assert_eq!(s.tokens_ein, 19_000);
+        assert_eq!(s.tokens_aus, 90);
     }
 
     #[test]

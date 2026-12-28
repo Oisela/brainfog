@@ -14,7 +14,24 @@ import {
   type LektionWo,
   vorbereitungApi,
 } from "./lektion";
-import { abschnittFertig, abschnittHinweis, abschnitteBereit, aktuelleLiveAktionen, erledigt, fortschritt, verlaufZeilen, zerlegeAktion } from "./fortschritt";
+import {
+  abschnittFertig,
+  abschnittHinweis,
+  abschnitteBereit,
+  aktuelleLiveAktionen,
+  bucheLiveVerbrauch,
+  erledigt,
+  formatiereLiveProtokoll,
+  formatiereTokens,
+  fortschritt,
+  liveBilanz,
+  schrittQuelle,
+  schrittTokenText,
+  verlaufZeilen,
+  zerlegeAktion,
+  type LiveVerbrauch,
+} from "./fortschritt";
+import { kopiereInZwischenablage } from "../zwischenablage";
 import { Text } from "./karten";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { Kapitelwahl, spanne, type KapitelWahl } from "./Kapitelwahl";
@@ -81,29 +98,75 @@ export function Schritt({ fertig = false, laeuft = !fertig, children }: { fertig
 
 const schritteText = (n: number) => (n === 1 ? "1 Schritt" : `${n} Schritte`);
 
-/** Shared scrollable live activity list for lesson and exercise preparation (#3087). */
-export function LiveAktionsListe({ aktionen, laeuft }: { aktionen: string[]; laeuft: boolean }) {
+/** Shared scrollable live activity list for lesson and exercise preparation (#3087, #3103). */
+export function LiveAktionsListe({
+  aktionen,
+  laeuft,
+  verbrauch,
+}: {
+  aktionen: string[];
+  laeuft: boolean;
+  verbrauch?: Record<number, LiveVerbrauch>;
+}) {
   const listeRef = useRef<HTMLOListElement | null>(null);
+  const timerRef = useRef<number | undefined>(undefined);
+  const [kopierStand, setKopierStand] = useState<"bereit" | "ok" | "fehler">("bereit");
   useEffect(() => {
     if (!laeuft || !listeRef.current) return;
     listeRef.current.scrollTop = listeRef.current.scrollHeight;
   }, [aktionen.length, laeuft]);
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
   if (aktionen.length === 0) return null;
+  const bilanz = liveBilanz(aktionen, verbrauch);
+  const kopiere = async () => {
+    window.clearTimeout(timerRef.current);
+    try {
+      await kopiereInZwischenablage(formatiereLiveProtokoll(aktionen, laeuft, verbrauch));
+      setKopierStand("ok");
+    } catch {
+      setKopierStand("fehler");
+    }
+    timerRef.current = window.setTimeout(() => setKopierStand("bereit"), 2000);
+  };
   return (
     <section className="lektion-live-protokoll" aria-label="Live-Aktivität">
       <div className="lektion-live-kopf">
-        <span>Live-Aktivität</span>
-        <span>{schritteText(aktionen.length)}</span>
+        <span className="lektion-live-titel">Live-Aktivität</span>
+        <span className="lektion-live-kopf-rechts">
+          <span>{schritteText(aktionen.length)}</span>
+          <button
+            type="button"
+            className="lektion-live-kopieren"
+            aria-label="Live-Aktivität kopieren"
+            onClick={() => void kopiere()}
+          >
+            {kopierStand === "ok"
+              ? "Kopiert"
+              : kopierStand === "fehler"
+                ? "Kopieren fehlgeschlagen"
+                : "Kopieren"}
+          </button>
+        </span>
+      </div>
+      <div className="lektion-live-bilanz" aria-label="Token-Übersicht">
+        <span className="lektion-live-quelle code">Code: {bilanz.codeSchritte} (0 Tokens)</span>
+        <span className="lektion-live-quelle ki">
+          {bilanz.tokensGesamt > 0
+            ? `KI: ${bilanz.kiSchritte} · ${formatiereTokens(bilanz.tokensGesamt)} Tokens (${formatiereTokens(bilanz.tokensEin)} In / ${formatiereTokens(bilanz.tokensAus)} Out)`
+            : `KI: ${bilanz.kiSchritte} · 0 Tokens`}
+        </span>
       </div>
       <ol ref={listeRef} className="lektion-live-liste">
         {aktionen.map((roh, i) => {
           const aktiv = laeuft && i === aktionen.length - 1;
           const anzeige = zerlegeAktion(aktiv ? roh : erledigt(roh));
+          const quelle = schrittQuelle(roh);
           return (
             <li
               key={`${i}-${roh}`}
               className={aktiv ? "lektion-live-zeile laeuft" : "lektion-live-zeile"}
               data-fertig={!aktiv || undefined}
+              data-quelle={quelle}
             >
               <span className="lektion-schritt-zeichen" aria-hidden="true">
                 {aktiv ? <span className="dreht" /> : <Haken zieht />}
@@ -115,6 +178,9 @@ export function LiveAktionsListe({ aktionen, laeuft }: { aktionen: string[]; lae
                   </>
                 )}
                 {aktiv ? `${anzeige.text} …` : anzeige.text}
+              </span>
+              <span className={`lektion-live-quelle ${quelle}`}>
+                {schrittTokenText(quelle, verbrauch?.[i], aktiv)}
               </span>
             </li>
           );
@@ -170,6 +236,8 @@ export type Lauf =
       schreibt: number;
       /** The core's live labels in order, each once in a row: the list that stays (LP1). */
       aktionen: string[];
+      /** Token usage booked onto AI steps in `aktionen` (#3103). */
+      verbrauch: Record<number, LiveVerbrauch>;
       /** Model and connection actually running this attempt, reported by the core (T6p). */
       modell?: string;
     }
@@ -248,6 +316,7 @@ export interface Vorbereiter<W> {
     vorbereitung?: string,
     aktivesModell?: (name: string) => void,
     lebt?: () => void,
+    verbrauch?: (v: LiveVerbrauch) => void,
   ) => Promise<LektionVorbereitet>;
   go: (
     wunsch: W,
@@ -271,7 +340,17 @@ function laufVon(w: Vorbereitung | undefined): Lauf | null {
   if (w?.art === "bereit" && istLektionVorbereitet(w.ergebnis)) return { art: "bereit", v: w.ergebnis };
   if (w?.art !== "laeuft") return null;
   const jetzt = Date.now();
-  return { art: "liest", text: "", gelesen: [], aktion: null, letzteAktivitaet: jetzt, seit: jetzt, schreibt: 0, aktionen: [] };
+  return {
+    art: "liest",
+    text: "",
+    gelesen: [],
+    aktion: null,
+    letzteAktivitaet: jetzt,
+    seit: jetzt,
+    schreibt: 0,
+    aktionen: [],
+    verbrauch: {},
+  };
 }
 
 /**
@@ -433,6 +512,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       seit: Date.now(),
       schreibt: 0,
       aktionen: [],
+      verbrauch: {},
     });
     // NO7 / #1950: MC/Feynman measurement runs strictly before lessons, never before exercises.
     if (schluessel) {
@@ -529,6 +609,18 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
                 }
               : l,
           ),
+        (t) =>
+          aktuell() &&
+          setLauf((l) =>
+            l?.art === "liest"
+              ? {
+                  ...l,
+                  verbrauch: bucheLiveVerbrauch(l.aktionen, l.verbrauch, t),
+                  letzteAktivitaet: Date.now(),
+                  pause: pauseNach(l, Date.now()),
+                }
+              : l,
+          ),
       ));
       laufSpeicher.weg(neu);
       if (!aktuell()) return;
@@ -595,13 +687,20 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     }
   }
 
-  // Keep the live action list across „bereit“ and „go“ so both dialogs retain what ran (#3087).
+  // Keep the live action list and token usage across „bereit“ and „go“ so both dialogs retain what ran (#3087, #3103).
   const aktionenRef = useRef<string[]>([]);
-  if (!lauf) aktionenRef.current = [];
-  else if (lauf.art === "liest") aktionenRef.current = lauf.aktionen;
+  const verbrauchRef = useRef<Record<number, LiveVerbrauch>>({});
+  if (!lauf) {
+    aktionenRef.current = [];
+    verbrauchRef.current = {};
+  } else if (lauf.art === "liest") {
+    aktionenRef.current = lauf.aktionen;
+    verbrauchRef.current = lauf.verbrauch;
+  }
   const aktionen = aktionenRef.current;
+  const verbrauch = verbrauchRef.current;
 
-  return { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, aktionen, gemerkt, setGemerkt };
+  return { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, aktionen, verbrauch, gemerkt, setGemerkt };
 }
 
 /** AT1895: bounded wait for an in-flight probe after plan completion (above PROBE_FRIST_MS = 10 s). */
@@ -629,9 +728,9 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   );
   // MW1: model and thinking level for this lesson only; the choice goes with every Los of it.
   const [modell, setModell] = useState<LektionModell | null>(null);
-  const { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen: kernZeilen, aktionen, gemerkt } =
+  const { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen: kernZeilen, aktionen, verbrauch, gemerkt } =
     useVorbereiten<LektionWunsch>(
-      { ...lektionApi, vorbereiten: (w, k, s, g, a, v, m, l) => lektionApi.vorbereiten(w, k, s, g, a, v, modell, m, l) },
+      { ...lektionApi, vorbereiten: (w, k, s, g, a, v, m, l, t) => lektionApi.vorbereiten(w, k, s, g, a, v, modell, m, l, t) },
       "Lektion",
       wo.wieder,
       schluessel,
@@ -1257,7 +1356,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
                   </ol>
                   {kernZeilen.length > 0 && (
-                    <LiveAktionsListe aktionen={live.aktionen} laeuft={lauf.art === "liest"} />
+                    <LiveAktionsListe aktionen={live.aktionen} laeuft={lauf.art === "liest"} verbrauch={verbrauch} />
                   )}
                   {v?.antwort?.warnungen?.map((w) => (
                     <p key={w} className="gedaempft" role="status">

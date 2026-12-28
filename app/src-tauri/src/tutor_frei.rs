@@ -3606,6 +3606,17 @@ where
     if let Some(l) = live {
         l.merke_verbrauch(messung.cache_treffer, messung.thinking_tokens);
     }
+    let tokens_ein: u64 = messung.runden.iter().map(|r| r.kontext_tokens).sum();
+    let tokens_aus: u64 = messung.runden.iter().map(|r| r.aus_tokens).sum();
+    if tokens_ein > 0 || tokens_aus > 0 {
+        let _ = kanal.send(TutorStueck {
+            verbrauch: Some(crate::tutor::LiveVerbrauch {
+                tokens_ein,
+                tokens_aus,
+            }),
+            ..TutorStueck::default()
+        });
+    }
     phasen.logge(vault, modell, aufwand, &messung);
     // Paid for and on the screen: a full disk must not take the answer away again.
     let unterdrueckter_weiter_block = !a.abgelehnt
@@ -7849,6 +7860,8 @@ mod tests {
                 modell: None,
                 cache_treffer: None,
                 thinking_tokens: None,
+                tokens_ein: 0,
+                tokens_aus: 0,
             };
             crate::abo_motor::pruefe_abo_antwort(&vault, &mut abo_antwort, Some(&d_live));
             assert!(!abo_antwort.text.contains("Alles klar?"));
