@@ -196,9 +196,14 @@
 .tutor-seite .tutor-eingabe {
   padding-top: var(--s3);
 }
-.tutor-eingabe > .tutor-symbol[aria-pressed="true"] {
+.tutor-eingabe > .tutor-symbol:is([aria-pressed="true"], [aria-expanded="true"], .aktiv) {
   background: var(--accent-soft);
-  color: var(--ink);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-xs);
+}
+.tutor-eingabe > .tutor-symbol:is([aria-pressed="true"], [aria-expanded="true"], .aktiv):disabled {
+  opacity: 0.85;
 }
 /* Full-width input on its own row so the placeholder is never cut off, with all icon controls on one row below. */
 .tutor-eingabe input[type="text"] {

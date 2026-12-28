@@ -2243,6 +2243,8 @@ pub fn run() {
             recover_web_process(&_window)?;
             #[cfg(target_os = "linux")]
             kamera::berechtigung_einrichten(&_window)?;
+            #[cfg(feature = "sprache")]
+            geraete::starte_ausgabe_waechter(app.handle().clone());
             liveblick::kuerzel_einrichten(app.handle());
             #[cfg(target_os = "linux")]
             startsymbol_pflegen();

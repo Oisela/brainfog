@@ -183,12 +183,14 @@ button.tutor-symbol.live-knopf[aria-pressed="true"] {
   position: relative;
   background: var(--accent);
   color: var(--on-accent);
-  border-color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-xs);
 }
 button.tutor-symbol.live-knopf[data-live-zustand="nimmt_auf"] {
   background: var(--bad);
   color: var(--on-accent);
-  border-color: var(--bad);
+  border: 1px solid var(--bad);
+  border-radius: var(--r-xs);
 }
 button.tutor-symbol.live-knopf[data-live-zustand="pausiert"] {
   background: var(--accent-soft);

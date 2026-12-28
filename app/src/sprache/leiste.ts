@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { ansichtStand } from "../layout/ansichtStand";
 import { chat, meldeSprecher, spricht, type Sprecher } from "../brett/chat";
 import { lies, schreib } from "../einstellungen/speicher";
@@ -6,12 +7,16 @@ import type { Aufnahme } from "./aufnahme";
 import { gemerkteRegeln, stimmeSprecher, type LiveApi, type neuerLive } from "./live";
 
 export const VORLESEN_KEY = "lern.vorlesen";
+export const AUSGABE_GETRENNT_EREIGNIS = "ausgabe-getrennt";
+export const AUSGABE_GETRENNT = "Audio-Ausgabe getrennt — Sprachausgabe gestoppt.";
 
 export interface LeisteZustand {
   /** "Vorlesen" as he set it; in the live mode it is on whatever this says. */
   vorlesen: boolean;
   /** One sentence when the voice failed. */
   fehler: string | null;
+  /** Calm non-error notice (e.g. output device disconnected). */
+  hinweis: string | null;
   /** The voice holds where it is until he goes on (VP1). */
   pausiert: boolean;
   /** The active conversation (free tutor or lesson) is currently answering a question. */
@@ -88,6 +93,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
   let z: LeisteZustand = {
     vorlesen: lies(VORLESEN_KEY) === "an",
     fehler: null,
+    hinweis: null,
     pausiert: false,
     verarbeitet: start.zustand().frage !== null,
   };
@@ -320,6 +326,33 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
   let knoepfe = 0;
   let ausUhr: ReturnType<typeof setTimeout> | null = null;
 
+  /** Fail-safe stop when an audio output disconnects so speech never falls through to built-in speakers. */
+  function ausgabeGetrennt(): void {
+    const liveAn = live.zustand().an;
+    const ttsAktiv = z.vorlesen || aktuelleKette !== null || chat.zustand().stimme === "spricht";
+    if (!liveAn && !ttsAktiv) return;
+    if (z.vorlesen) schreib(VORLESEN_KEY, "aus");
+    brichLesenAb();
+    gesagt = null;
+    setze({ vorlesen: false, pausiert: false, fehler: null, hinweis: AUSGABE_GETRENNT });
+    melde();
+    void api.still().catch(() => {});
+    if (liveAn) void live.aus();
+  }
+  let ausgabeWeg = false;
+  let ausgabeUnlisten: (() => void) | undefined;
+  try {
+    void Promise.resolve(listen<void>(AUSGABE_GETRENNT_EREIGNIS, () => ausgabeGetrennt()))
+      .then((fn) => {
+        if (typeof fn !== "function") return;
+        if (ausgabeWeg) fn();
+        else ausgabeUnlisten = fn;
+      })
+      .catch(() => {});
+  } catch {
+    // Tests may partially mock `@tauri-apps/api/event` without exporting `listen`.
+  }
+
   return {
     zustand: (): LeisteZustand => z,
     abonniere: (f: () => void) => {
@@ -330,7 +363,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
       const an = !z.vorlesen;
       schreib(VORLESEN_KEY, an ? "an" : "aus");
       if (an) gesagt = null;
-      setze({ vorlesen: an, fehler: null });
+      setze({ vorlesen: an, fehler: null, ...(an ? { hinweis: null } : {}) });
       melde();
       if (!an && !live.zustand().an) {
         brichLesenAb();
@@ -348,8 +381,12 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
       brichLesenAb();
       void api.still().catch(() => {});
     },
+    ausgabeGetrennt,
     vergissFehler(): void {
       if (z.fehler) setze({ fehler: null });
+    },
+    vergissHinweis(): void {
+      if (z.hinweis) setze({ hinweis: null });
     },
     /** The talk that gets what he says now (the column of a lesson); gives back how to return. */
     nimm(s: Gespraech): () => void {
@@ -380,6 +417,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     async schalteLive(): Promise<void> {
       if (live.zustand().an) return live.aus();
       if (aufnahme.zustand().phase !== "ruhe") return;
+      if (z.hinweis) setze({ hinweis: null });
       await live.ein(gemerkteRegeln());
     },
     /** Releases all store subscriptions, pending timers, and queued TTS sentences. */
@@ -390,6 +428,8 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
       }
       brichLesenAb();
       runde = null;
+      ausgabeWeg = true;
+      ausgabeUnlisten?.();
       liveAbo();
       aufnahmeAbo();
       chatAbo();

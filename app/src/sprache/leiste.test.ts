@@ -5,8 +5,29 @@ import { ansichtStand } from "../layout/ansichtStand";
 import { FreiSteuerung, type FreiZustand } from "../tutor/frei/steuerung";
 import type { FreiApi } from "../tutor/frei/api";
 import { neueAufnahme } from "./aufnahme";
-import { MAX_TTS_WARTESCHLANGE, neueLeiste, saetze, VORLESEN_KEY } from "./leiste";
+import {
+  AUSGABE_GETRENNT,
+  AUSGABE_GETRENNT_EREIGNIS,
+  MAX_TTS_WARTESCHLANGE,
+  neueLeiste,
+  saetze,
+  VORLESEN_KEY,
+} from "./leiste";
 import { LIVE_REGELN_KEY, merkeRegeln, neuerLive, type LiveApi, type LiveMeldung } from "./live";
+
+const tauriEvents = vi.hoisted(() => ({
+  handlers: new Map<string, () => void>(),
+  unlisten: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (event: string, cb: () => void) => {
+    tauriEvents.handlers.set(event, cb);
+    return () => {
+      tauriEvents.handlers.delete(event);
+      tauriEvents.unlisten(event);
+    };
+  }),
+}));
 
 /** The shell without speakers: `fertig` ends the sentence that is spoken. */
 function stimme() {
@@ -798,6 +819,76 @@ describe("an answer sentence by sentence (LF1)", () => {
       await live.aus();
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("headphone disconnect safety (FB3064)", () => {
+  beforeEach(() => {
+    tauriEvents.handlers.clear();
+    tauriEvents.unlisten.mockClear();
+  });
+
+  const feuereTrennung = async () => {
+    await vi.waitFor(() => expect(tauriEvents.handlers.has(AUSGABE_GETRENNT_EREIGNIS)).toBe(true));
+    tauriEvents.handlers.get(AUSGABE_GETRENNT_EREIGNIS)?.();
+  };
+
+  it("stops active TTS and turns Vorlesen off with a notice on native ausgabe-getrennt event", async () => {
+    const { api, steuerung, leiste } = baue();
+    try {
+      leiste.schalteVorlesen();
+      steuerung.fragt("Erkläre Gauß.");
+      steuerung.schreibt("Das Feld geht nach außen. Und weiter");
+      await Promise.resolve();
+      expect(api.gesprochen).toEqual(["Das Feld geht nach außen."]);
+      expect(chat.zustand().stimme).toBe("spricht");
+
+      await feuereTrennung();
+      expect(leiste.zustand().vorlesen).toBe(false);
+      expect(api.still).toHaveBeenCalled();
+      expect(localStorage.getItem(VORLESEN_KEY)).toBe("aus");
+      expect(leiste.zustand().hinweis).toBe(AUSGABE_GETRENNT);
+      expect(chat.zustand().stimme).toBeNull();
+
+      // Next tutor reply must NOT start speaking over the built-in speakers.
+      api.gesprochen.length = 0;
+      steuerung.antwortet("Ein zweiter Satz über Lautsprecher.");
+      await Promise.resolve();
+      expect(api.gesprochen).toEqual([]);
+
+      leiste.vergissHinweis();
+      expect(leiste.zustand().hinweis).toBeNull();
+    } finally {
+      leiste.zerstoere();
+    }
+    expect(tauriEvents.unlisten).toHaveBeenCalledWith(AUSGABE_GETRENNT_EREIGNIS);
+  });
+
+  it("stops active live tutor mode on native ausgabe-getrennt event", async () => {
+    const { api, live, leiste } = baue();
+    try {
+      await live.ein();
+      expect(live.zustand().an).toBe(true);
+
+      await feuereTrennung();
+      await vi.waitFor(() => expect(live.zustand().an).toBe(false));
+      expect(api.stopp).toHaveBeenCalled();
+      expect(api.still).toHaveBeenCalled();
+      expect(leiste.zustand().hinweis).toBe(AUSGABE_GETRENNT);
+    } finally {
+      leiste.zerstoere();
+    }
+  });
+
+  it("stays quiet when no TTS or live session is active on ausgabe-getrennt", async () => {
+    const { api, leiste } = baue();
+    try {
+      await feuereTrennung();
+      expect(leiste.zustand().hinweis).toBeNull();
+      expect(api.still).not.toHaveBeenCalled();
+    } finally {
+      leiste.zerstoere();
     }
   });
 });

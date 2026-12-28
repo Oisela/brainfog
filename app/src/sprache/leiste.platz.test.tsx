@@ -175,6 +175,22 @@ describe("the voice buttons in the tutor bar", () => {
       merkeGespraechsweg("kette");
     }
   });
+
+  it("shows and dismisses the output-disconnect notice in VorlesenKnopf (FB3064)", async () => {
+    zeige();
+    await act(async () => knopf(/^Vorlesen/).click());
+    expect(knopf(/^Vorlesen/).getAttribute("aria-pressed")).toBe("true");
+    expect(box.querySelector('[data-testid="ausgabe-hinweis"]')).toBeNull();
+
+    act(() => {
+      leiste.ausgabeGetrennt();
+    });
+    expect(knopf(/^Vorlesen/).getAttribute("aria-pressed")).toBe("false");
+    const hinweis = box.querySelector('[data-testid="ausgabe-hinweis"]');
+    expect(hinweis?.textContent).toContain("Audio-Ausgabe getrennt");
+    await act(async () => hinweis!.querySelector("button")!.click());
+    expect(box.querySelector('[data-testid="ausgabe-hinweis"]')).toBeNull();
+  });
 });
 
 it("pulses the live dot three times only, never in a loop", () => {
@@ -182,4 +198,36 @@ it("pulses the live dot three times only, never in a loop", () => {
   const regel = css.match(/\.live-punkt \{[^}]*\}/)![0];
   expect(regel).toMatch(/animation: live-puls [\d.]+s ease-in-out 3;/);
   expect(regel).not.toContain("infinite");
+});
+
+it("highlights active tutor bar icon toggles inside .hans-feld and .tutor-eingabe (FB3064)", () => {
+  const hansCss = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+  const tutorCss = readFileSync("src/tutor/tutor.css", "utf8");
+  const spracheCss = readFileSync("src/sprache/sprache.css", "utf8");
+
+  const hansAktiv = hansCss.match(
+    /\.hans-feld\s*>\s*button\.tutor-symbol:is\(\[aria-pressed="true"\],\s*\[aria-expanded="true"\],\s*\.aktiv\)\s*\{([^}]*)\}/,
+  )?.[1];
+  expect(hansAktiv).toBeTruthy();
+  expect(hansAktiv).toContain("background: var(--accent-soft);");
+  expect(hansAktiv).toContain("color: var(--accent);");
+  expect(hansAktiv).toContain("border: 1px solid var(--accent);");
+  expect(hansAktiv).toContain("border-radius: var(--r-xs);");
+
+  const statusAktiv = hansCss.match(
+    /\.hans-status\s*>\s*\.tutor-symbol:is\(\[aria-pressed="true"\],\s*\.aktiv\)\s*\{([^}]*)\}/,
+  )?.[1];
+  expect(statusAktiv).toBeTruthy();
+  expect(statusAktiv).toContain("border: 1px solid var(--accent);");
+
+  const tutorAktiv = tutorCss.match(
+    /\.tutor-eingabe\s*>\s*\.tutor-symbol:is\(\[aria-pressed="true"\],\s*\[aria-expanded="true"\],\s*\.aktiv\)\s*\{([^}]*)\}/,
+  )?.[1];
+  expect(tutorAktiv).toBeTruthy();
+  expect(tutorAktiv).toContain("background: var(--accent-soft);");
+  expect(tutorAktiv).toContain("color: var(--accent);");
+  expect(tutorAktiv).toContain("border: 1px solid var(--accent);");
+
+  const liveAktiv = spracheCss.match(/button\.tutor-symbol\.live-knopf\[aria-pressed="true"\]\s*\{([^}]*)\}/)?.[1];
+  expect(liveAktiv).toContain("border: 1px solid var(--accent);");
 });
