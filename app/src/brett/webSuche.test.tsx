@@ -65,6 +65,8 @@ describe("klassifiziereWebEingabe (FB3005)", () => {
     expect(klassifiziereWebEingabe("E=mc^2")).toEqual({ art: "suche", begriff: "E=mc^2" });
     expect(klassifiziereWebEingabe("Definition: Energie")).toEqual({ art: "suche", begriff: "Definition: Energie" });
     expect(klassifiziereWebEingabe("Satz: Pythagoras")).toEqual({ art: "suche", begriff: "Satz: Pythagoras" });
+    expect(klassifiziereWebEingabe("Data: Messung")).toEqual({ art: "suche", begriff: "Data: Messung" });
+    expect(klassifiziereWebEingabe("File: x")).toEqual({ art: "suche", begriff: "File: x" });
     expect(klassifiziereWebEingabe("site:arxiv.org Quanten")).toEqual({ art: "suche", begriff: "site:arxiv.org Quanten" });
     expect(klassifiziereWebEingabe("site:arxiv.org")).toEqual({ art: "suche", begriff: "site:arxiv.org" });
   });
@@ -97,6 +99,37 @@ describe("sammleVorhandeneLinks & filtereLinks (FB3005)", () => {
     expect(links).toEqual([
       { url: "https://arxiv.org/abs/2301.07041", titel: "Quanteneffekte", domain: "arxiv.org" },
       { url: "https://de.wikipedia.org/wiki/Optik", titel: "Wikipedia Optik", domain: "de.wikipedia.org" },
+      { url: "https://example.org/skript", titel: "example.org", domain: "example.org" },
+    ]);
+  });
+
+  it("preserves balanced parentheses in URLs across web tiles, markdown links, and raw text", () => {
+    const IMPULS = "https://de.wikipedia.org/wiki/Impuls_(Physik)";
+    expect(
+      sammleVorhandeneLinks([
+        { art: "web", id: "W1", url: IMPULS, titel: "Impuls", x: 0, y: 0, b: 40, h: 30, wer: "ich" },
+      ]),
+    ).toEqual([{ url: IMPULS, titel: "Impuls", domain: "de.wikipedia.org" }]);
+
+    expect(
+      sammleVorhandeneLinks([
+        { art: "text", id: "T1", text: `Siehe [Impuls](${IMPULS}).`, x: 0, y: 0, wer: "ich" },
+      ]),
+    ).toEqual([{ url: IMPULS, titel: "Impuls", domain: "de.wikipedia.org" }]);
+
+    expect(
+      sammleVorhandeneLinks([
+        {
+          art: "text",
+          id: "T2",
+          text: `Vgl. (${IMPULS}) und (https://example.org/skript).`,
+          x: 0,
+          y: 0,
+          wer: "ich",
+        },
+      ]),
+    ).toEqual([
+      { url: IMPULS, titel: "de.wikipedia.org", domain: "de.wikipedia.org" },
       { url: "https://example.org/skript", titel: "example.org", domain: "example.org" },
     ]);
   });

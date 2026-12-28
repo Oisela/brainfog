@@ -16,10 +16,10 @@ export type WebEingabeArt =
 
 const FEHLER_URL = "Bitte eine gültige öffentliche http- oder https-Adresse eingeben.";
 const SCHEMA_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
-const UNSICHERES_SCHEMA_RE = /^(?:javascript|data|file|vbscript|blob|about|mailto|tel):/i;
+const UNSICHERES_SCHEMA_RE = /^(?:javascript|data|file|vbscript|blob|about|mailto|tel):(?!\s)/i;
 const DOMAIN_RE = /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#].*)?$/i;
 const LOKAL_HOST_RE = /^(?:localhost(?::\d+)?(?:[/?#].*)?|\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:[/?#].*)?|\[[^\]]+\](?::\d+)?(?:[/?#].*)?)$/i;
-const MD_LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/gi;
+const MD_LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/gi;
 const BARE_URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
 
 function domainAus(url: string): string {
@@ -56,8 +56,25 @@ export function klassifiziereWebEingabe(roh: string): WebEingabeArt {
   return { art: "suche", begriff: text };
 }
 
+function kuerzeRohUrl(roh: string): string {
+  let url = roh;
+  for (;;) {
+    if (/[.,;:!?]$/.test(url)) {
+      url = url.slice(0, -1);
+    } else if (url.endsWith(")")) {
+      const offen = (url.match(/\(/g) ?? []).length;
+      const zu = (url.match(/\)/g) ?? []).length;
+      if (zu > offen) url = url.slice(0, -1);
+      else break;
+    } else {
+      break;
+    }
+  }
+  return url;
+}
+
 function fuegeLinkEin(karte: Map<string, VorhandenerLink>, urlRoh: string, titelRoh?: string): void {
-  const url = urlRoh.trim().replace(/[.,;:!?)]+$/, "");
+  const url = urlRoh.trim();
   if (!istOeffentlicheUrl(url)) return;
   const domain = domainAus(url);
   const titel = titelRoh?.trim() || domain;
@@ -78,7 +95,7 @@ export function sammleVorhandeneLinks(elemente: readonly BrettLiegend[]): Vorhan
         fuegeLinkEin(karte, m[2], m[1]);
       }
       for (const m of el.text.matchAll(BARE_URL_RE)) {
-        fuegeLinkEin(karte, m[0]);
+        fuegeLinkEin(karte, kuerzeRohUrl(m[0]));
       }
     }
   }
