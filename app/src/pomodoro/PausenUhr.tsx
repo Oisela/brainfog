@@ -5,7 +5,7 @@ import { lernpauseMerken, pomodoroLesen, type PomodoroLaengen } from "../einstel
 import { pausenErfolg, type PausenErfolg } from "./erfolg";
 import { lerntGerade, regung } from "./lernt";
 import { PausenBaum } from "./PausenBaum";
-import { timerStore } from "./timerStore";
+import { pauseDauerText, timerStore } from "./timerStore";
 import { MAX_SCHRITT_MS, restText, schritt, START, type Laengen, type Uhr } from "./uhr";
 import "./pausen.css";
 
@@ -163,7 +163,7 @@ export function PausenUhr({ gesperrt }: Props) {
         </p>
         {fokusMin > 0 && (
           <p className="pause-fokus-info">
-            {fokusMin} min Fokus → {Math.round(manu.pauseZielMs / 60_000)} min Pause
+            {fokusMin} min Fokus → {pauseDauerText(manu.pauseZielMs)} Pause
           </p>
         )}
         <div role="status" className="pause-erfolg">

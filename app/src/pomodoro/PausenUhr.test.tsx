@@ -300,6 +300,72 @@ describe("PausenUhr in the shell", () => {
     expect(document.activeElement).toBe(knopf);
   });
 
+  it("labels Fokus break button with exact 1/5 duration and keeps fixed label only in Pomodoro (#3063)", async () => {
+    await act(async () => root.render(<Shell inhalt={() => <Lernort />} />));
+    const knopf = wurzel.querySelector<HTMLButtonElement>(".timer-knopf")!;
+    await act(async () => knopf.click());
+    const feld = () => document.body.querySelector<HTMLElement>(".timer-feld")!;
+    const reiter = (name: string) =>
+      [...feld().querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === name)!;
+    const pauseKnopf = () =>
+      [...feld().querySelectorAll<HTMLButtonElement>(".timer-knoepfe > button")].find((b) => b.textContent === "Pause")!;
+    const hinweis = () => feld().querySelector<HTMLElement>(".timer-hinweis")?.textContent;
+
+    // Fokus mode (< 10 min): minimum 2 min, clearly marked as 1/5.
+    await act(async () => reiter("Fokus").click());
+    await act(async () => feld().querySelector<HTMLButtonElement>('[aria-label="Starten"]')!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(pauseKnopf().getAttribute("aria-label")).toBe("Stoppen und 2 min Pause starten (1/5)");
+    expect(pauseKnopf().title).toBe("Stopp → 2 min Pause (1/5)");
+    expect(hinweis()).toBe("Stopp → 2 min Pause (1/5 der Fokuszeit)");
+
+    // At 12:30 focus: 1/5 is 2:30 min (not rounded to 3 min).
+    await act(async () => vi.advanceTimersByTimeAsync(12 * MIN + 25_000));
+    expect(pauseKnopf().getAttribute("aria-label")).toBe("Stoppen und 2:30 min Pause starten (1/5)");
+    expect(pauseKnopf().title).toBe("Stopp → 2:30 min Pause (1/5)");
+    expect(hinweis()).toBe("Stopp → 2:30 min Pause (1/5 der Fokuszeit)");
+
+    // At 22:30 focus: 1/5 is 4:30 min (not prematurely shown as Pomodoro's 5 min).
+    await act(async () => vi.advanceTimersByTimeAsync(10 * MIN));
+    expect(pauseKnopf().getAttribute("aria-label")).toBe("Stoppen und 4:30 min Pause starten (1/5)");
+    expect(pauseKnopf().title).toBe("Stopp → 4:30 min Pause (1/5)");
+
+    // At 25:00 focus: 1/5 is 5 min and stays clearly marked as 1/5.
+    await act(async () => vi.advanceTimersByTimeAsync(2 * MIN + 30_000));
+    expect(pauseKnopf().getAttribute("aria-label")).toBe("Stoppen und 5 min Pause starten (1/5)");
+    expect(pauseKnopf().title).toBe("Stopp → 5 min Pause (1/5)");
+
+    // Pausing preserves the exact 1/5 duration.
+    await act(async () => feld().querySelector<HTMLButtonElement>('[aria-label="Anhalten"]')!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(5 * MIN));
+    expect(pauseKnopf().getAttribute("aria-label")).toBe("Stoppen und 5 min Pause starten (1/5)");
+
+    // Starting the break and ending it restarts Fokus at 0:00 (2 min min break).
+    await act(async () => pauseKnopf().click());
+    expect(flaeche()!.querySelector(".pause-fokus-info")?.textContent).toBe("25 min Fokus → 5 min Pause");
+    taste("Escape");
+    await act(async () => knopf.click());
+    expect(pauseKnopf().getAttribute("aria-label")).toBe("Stoppen und 2 min Pause starten (1/5)");
+
+    // Exact 2:30 break info matches countdown in the break overlay.
+    await act(async () => feld().querySelector<HTMLButtonElement>('[aria-label="Zurücksetzen"]')!.click());
+    await act(async () => feld().querySelector<HTMLButtonElement>('[aria-label="Starten"]')!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(12 * MIN + 30_000));
+    await act(async () => pauseKnopf().click());
+    expect(flaeche()!.querySelector(".pause-rest")?.textContent).toContain("2:30");
+    expect(flaeche()!.querySelector(".pause-fokus-info")?.textContent).toBe("13 min Fokus → 2:30 min Pause");
+    taste("Escape");
+
+    // Pomodoro mode keeps the fixed break label without (1/5).
+    await act(async () => knopf.click());
+    await act(async () => reiter("Pomodoro").click());
+    await act(async () => feld().querySelector<HTMLButtonElement>('[aria-label="Starten"]')!.click());
+    expect(pauseKnopf().getAttribute("aria-label")).toBe("Stoppen und 5 min Pause starten");
+    expect(pauseKnopf().title).toBe("Stopp → 5 min Pause");
+    await act(async () => feld().querySelector<HTMLButtonElement>('[aria-label="Zurücksetzen"]')!.click());
+    taste("Escape");
+  });
+
   it("leaves the focus where a click outside the timer popup puts it", async () => {
     const zeige = (dialog: boolean) =>
       act(async () =>

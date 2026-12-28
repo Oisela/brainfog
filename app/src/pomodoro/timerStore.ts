@@ -34,6 +34,14 @@ export function fokusPauseMs(gearbeitetMs: number): number {
   return Math.max(2 * 60_000, Math.round(gearbeitetMs / 5));
 }
 
+/** Formats break milliseconds as "2 min" or "2:30 min" when seconds remain. */
+export function pauseDauerText(ms: number): string {
+  const sek = Math.max(0, Math.round(ms / 1000));
+  const min = Math.floor(sek / 60);
+  const rest = sek % 60;
+  return rest === 0 ? `${min} min` : `${min}:${String(rest).padStart(2, "0")} min`;
+}
+
 /** Formats milliseconds as "25:00" or "1:04:12". */
 export function zeitText(ms: number): string {
   const gesamt = Math.max(0, Math.floor(ms / 1000));
