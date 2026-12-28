@@ -244,6 +244,8 @@ pub struct Baum {
     pub ordner: Vec<String>,
     pub cortex: Vec<String>,
     pub verschieben: Vec<String>,
+    /// PDF source rank per active Cortex that matches a single subject (`lern_core::quellenrang`).
+    pub quellen_rang: std::collections::BTreeMap<String, lern_core::quellenrang::QuellenRang>,
 }
 
 pub fn baum_von(v: &Vault, vault: Id) -> lern_core::Result<Baum> {
@@ -259,11 +261,20 @@ pub fn baum_von(v: &Vault, vault: Id) -> lern_core::Result<Baum> {
             verschieben.push(o.to_string());
         }
     }
+    let mut quellen_rang = std::collections::BTreeMap::new();
+    for c in &cortex {
+        if let Some(fach) = lern_core::bretter::protokoll::fach_des_cortex(v, c)? {
+            if let Ok(rang) = lern_core::quellenrang::lesen(v, &fach.to_string()) {
+                quellen_rang.insert(c.clone(), rang);
+            }
+        }
+    }
     Ok(Baum {
         dateien: dateien::dateien(v, vault)?,
         ordner,
         cortex,
         verschieben,
+        quellen_rang,
     })
 }
 
@@ -1162,6 +1173,66 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(root_err, "kein dbus");
+    }
+
+    #[test]
+    fn baum_includes_subject_quellen_rang_for_matching_cortex() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gedaechtnis = tmp.path().join("vault");
+        let v = Vault::init(&gedaechtnis).unwrap();
+        v.set_device("pc").unwrap();
+        let fach =
+            lern_core::objekte::create(&v, lern_core::objekte::Typ::Fach, "Optik", None).unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        std::fs::write(
+            fach.path.parent().unwrap().join(lern_core::leseplan::DATEI),
+            format!(
+                "---\nid: 01M61H2CE45YKR6N0PCTWSMM3D\ntyp: leseplan\nschema: 1\ntitel: Skript\nfach: {fach_id}\nabschnitte:\n- nr: '1'\n  titel: Eins\n  link: 09-Optik/Skript.pdf#page=1\n- nr: '2'\n  titel: Zwei\n  link: 09-Optik/Klausur.pdf#page=2\n---\n"
+            ),
+        )
+        .unwrap();
+        let ordner = tmp.path().join("uni");
+        std::fs::create_dir_all(ordner.join("09-Optik")).unwrap();
+        std::fs::write(ordner.join("09-Optik/Skript.pdf"), b"%PDF").unwrap();
+        std::fs::write(ordner.join("09-Optik/Klausur.pdf"), b"%PDF").unwrap();
+        let state = AppState::default();
+        open_vault(&state, &gedaechtnis).unwrap();
+        let vault = with_vault(&state, |v| dateien::einrichten(v, &ordner))
+            .unwrap()
+            .id;
+        with_vault(&state, |v| {
+            dateien::schalter_setzen(v, vault, "09-Optik", Schalter::Cortex, true)
+        })
+        .unwrap();
+        with_vault(&state, |v| dateien::einlesen(v, vault)).unwrap();
+
+        let start = with_vault(&state, |v| baum_von(v, vault)).unwrap();
+        let rang = start.quellen_rang.get("09-Optik").unwrap();
+        assert_eq!(rang.fach, fach_id);
+        assert_eq!(
+            rang.quellen,
+            ["09-Optik/Skript.pdf", "09-Optik/Klausur.pdf"]
+        );
+        assert_eq!(rang.hauptskriptum, None);
+
+        crate::cortex::quellen_rang_setzen_von(
+            &state,
+            &fach_id,
+            &["09-Optik/Klausur.pdf".into(), "09-Optik/Skript.pdf".into()],
+            Some("09-Optik/Klausur.pdf"),
+        )
+        .unwrap();
+
+        let nachher = with_vault(&state, |v| baum_von(v, vault)).unwrap();
+        let rang_nach = nachher.quellen_rang.get("09-Optik").unwrap();
+        assert_eq!(
+            rang_nach.hauptskriptum.as_deref(),
+            Some("09-Optik/Klausur.pdf")
+        );
+        assert_eq!(
+            rang_nach.quellen,
+            ["09-Optik/Klausur.pdf", "09-Optik/Skript.pdf"]
+        );
     }
 }
 

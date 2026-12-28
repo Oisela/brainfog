@@ -7,8 +7,10 @@ import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
 import type { Abgleich } from "../../../typen/Abgleich";
 import type { Notiz as PdfNotiz } from "../../../typen/PdfNotiz";
+import type { QuellenRang } from "../../../typen/QuellenRang";
 import type { Vorschlag } from "../../../typen/Vorschlag";
 import { whiteboardsListe, type BrettLektion } from "../brett/api";
+import { quellenRangSetzen } from "../cortex/befehle";
 import { oeffneBrett } from "../tutor/Hineinspringen";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 
@@ -21,6 +23,8 @@ export interface Baum {
   cortex: string[];
   /** Folders (`""` the root) whose files may be moved. */
   verschieben: string[];
+  /** PDF source rank per active Cortex that matches a single subject (`lern_core::quellenrang`). */
+  quellen_rang?: Record<string, QuellenRang>;
 }
 
 /** Where a running sync is (`Abgleichstand` in `app/src-tauri/src/dateien.rs`). */
@@ -102,6 +106,9 @@ export const explorerApi = {
   cortexEinrichten: (vault: string, ordner: string, angaben: CortexAngaben) => invoke<unknown>("cortex_einrichten", { vault, ordner, angaben }),
   /** NO6: takes the Cortex away; files, its answers and the learning state stay. */
   cortexEntfernen: (vault: string, ordner: string) => invoke<void>("cortex_entfernen", { vault, ordner }),
+  /** Updates a subject's PDF source order and optional `hauptskriptum` (`lern_core::quellenrang`). */
+  quellenRangSetzen: (fach: string, quellen: string[], hauptskriptum: string | null) =>
+    quellenRangSetzen(fach, quellen, hauptskriptum),
 };
 
 export type ExplorerApi = typeof explorerApi;
