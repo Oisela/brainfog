@@ -966,6 +966,38 @@ describe("FreiPanel Wissensbasis & Start-Info", () => {
     expect(s.zustand().stand?.verlauf).toEqual(verlauf);
   });
 
+  it("clears the active chat via frisch() on deletion so a subsequent stand() failure does not revive it", async () => {
+    let sollFehlen = false;
+    const verlauf = [{ frage: "Hallo", antwort: "Hi" }];
+    const loeschen = vi.fn(async () => {});
+    const s = new FreiSteuerung(
+      api({
+        loeschen,
+        stand: async () => {
+          if (sollFehlen) throw new Error("Stand fehlgeschlagen.");
+          return { ...STAND, chat_id: "chat-offen", verlauf };
+        },
+      }),
+    );
+
+    await s.lade();
+    expect(s.zustand().stand?.chat_id).toBe("chat-offen");
+    expect(s.zustand().stand?.verlauf).toEqual(verlauf);
+
+    // Deleting a different chat keeps the active chat visible even if stand() fails afterward.
+    sollFehlen = true;
+    await s.loeschen("chat-anderer");
+    expect(loeschen).toHaveBeenCalledWith("chat-anderer");
+    expect(s.zustand().stand?.chat_id).toBe("chat-offen");
+    expect(s.zustand().stand?.verlauf).toEqual(verlauf);
+
+    // Deleting the active chat clears it immediately before lade(), so stand() failure cannot revive it.
+    await s.loeschen("chat-offen");
+    expect(loeschen).toHaveBeenCalledWith("chat-offen");
+    expect(s.zustand().stand?.chat_id).toBeNull();
+    expect(s.zustand().stand?.verlauf).toEqual([]);
+  });
+
   it("recovers cleanly after „Der Tutor antwortet noch. Einen Moment.“ so the next prompt succeeds (#2401)", async () => {
     let aufruf = 0;
     const s = new FreiSteuerung(

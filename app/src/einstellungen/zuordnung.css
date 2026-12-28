@@ -88,7 +88,7 @@ section[data-testid="zuordnung"] .modellwahl > span:not(.modellwahl-kopf) {
   }
 }
 
-/* Fallback drag-and-drop list (FB3053, #3053). */
+/* Fallback pointer-drag reorder list (FB3053, #3053). */
 section[data-testid="fallback-einstellung"] .fallback-reihenfolge {
   flex-direction: column;
   align-items: stretch;
@@ -103,15 +103,11 @@ section[data-testid="fallback-einstellung"] .fallback-liste {
   min-width: 0;
 }
 section[data-testid="fallback-einstellung"] .fallback-eintrag {
-  cursor: grab;
   padding: var(--s2);
   transition: background-color 150ms, opacity 150ms;
 }
 section[data-testid="fallback-einstellung"] .fallback-eintrag:hover {
   background: var(--faint);
-}
-section[data-testid="fallback-einstellung"] .fallback-eintrag:active {
-  cursor: grabbing;
 }
 section[data-testid="fallback-einstellung"] .fallback-eintrag.fallback-zieht {
   opacity: 0.55;
@@ -133,8 +129,29 @@ section[data-testid="fallback-einstellung"] .fallback-griff {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
   color: var(--muted);
+  cursor: grab;
+  touch-action: none;
   flex-shrink: 0;
+}
+section[data-testid="fallback-einstellung"] .fallback-griff:hover:not(:disabled) {
+  color: var(--ink);
+}
+section[data-testid="fallback-einstellung"] .fallback-griff:active:not(:disabled) {
+  cursor: grabbing;
+  transform: none;
+}
+section[data-testid="fallback-einstellung"] .fallback-griff:disabled {
+  cursor: default;
+  opacity: 0.4;
 }
 section[data-testid="fallback-einstellung"] .fallback-name {
   flex: 1 1 auto;
@@ -142,9 +159,7 @@ section[data-testid="fallback-einstellung"] .fallback-name {
   font-family: var(--sans);
   font-size: var(--t-s);
   color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 section[data-testid="fallback-einstellung"] .vmarke {

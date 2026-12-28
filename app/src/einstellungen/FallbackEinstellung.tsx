@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
 import { SymbolBild } from "../design/SymbolBild";
@@ -46,6 +46,14 @@ function verschiebeAuf(ids: readonly string[], von: number, nach: number): strin
   return neu;
 }
 
+/** Resolves the fallback list index under the pointer, constrained to this list. */
+function fallbackZielBei(el: Element | null, listeEl: Element | null, anzahl: number): number | null {
+  const zeile = el?.closest<HTMLElement>("[data-fallback-index]");
+  if (!zeile || (listeEl && !listeEl.contains(zeile))) return null;
+  const idx = Number(zeile.dataset.fallbackIndex);
+  return Number.isInteger(idx) && idx >= 0 && idx < anzahl ? idx : null;
+}
+
 function limitText(wert: number | null | undefined): string {
   return wert === null || wert === undefined ? "" : wert.toFixed(2);
 }
@@ -74,6 +82,12 @@ export function FallbackEinstellung({
   const [monatsFehler, setMonatsFehler] = useState(false);
   const [ziehtIndex, setZiehtIndex] = useState<number | null>(null);
   const [zielIndex, setZielIndex] = useState<number | null>(null);
+  const ziehStand = useRef<{
+    quelle: number;
+    ziel: number | null;
+    griffEl: HTMLElement;
+    pointerId: number;
+  } | null>(null);
 
   useEffect(() => {
     setTagesEingabe(limitText(fb.max_tages_usd));
@@ -82,6 +96,28 @@ export function FallbackEinstellung({
   useEffect(() => {
     setMonatsEingabe(limitText(fb.max_monats_usd));
   }, [fb.max_monats_usd]);
+
+  function ziehEnde() {
+    const s = ziehStand.current;
+    ziehStand.current = null;
+    if (s && (!s.griffEl.hasPointerCapture || s.griffEl.hasPointerCapture(s.pointerId))) {
+      s.griffEl.releasePointerCapture?.(s.pointerId);
+    }
+    setZiehtIndex(null);
+    setZielIndex(null);
+  }
+
+  useEffect(() => {
+    if (ziehtIndex === null) return;
+    function onTaste(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      ziehEnde();
+    }
+    window.addEventListener("keydown", onTaste, true);
+    return () => window.removeEventListener("keydown", onTaste, true);
+  }, [ziehtIndex]);
 
   function aendereFallback(teil: Partial<FallbackEinstellungen>, wo: string) {
     const neu: FallbackEinstellungen = { ...fb, ...teil };
@@ -95,41 +131,38 @@ export function FallbackEinstellung({
     if (neu) aendereFallback({ reihenfolge: neu }, "fallback-reihenfolge");
   }
 
-  function ziehStart(e: DragEvent<HTMLLIElement>, index: number, id: string) {
+  // Pointer events instead of HTML5 drag-and-drop: Tauri's native drop handler on Windows
+  // consumes non-file drag events (`api.ts`, `ansichten/themen-ziehen.ts`).
+  function ziehStart(e: PointerEvent<HTMLElement>, index: number) {
+    if (liste.length <= 1 || e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    ziehStand.current = { quelle: index, ziel: index, griffEl: e.currentTarget, pointerId: e.pointerId };
     setZiehtIndex(index);
     setZielIndex(index);
-    if (e.dataTransfer) {
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", id);
+  }
+
+  function ziehBewegen(e: PointerEvent<HTMLElement>) {
+    const s = ziehStand.current;
+    if (!s || s.pointerId !== e.pointerId) return;
+    const el = document.elementFromPoint?.(e.clientX, e.clientY) ?? null;
+    const ziel = fallbackZielBei(el, e.currentTarget.closest("[data-testid='fallback-liste']"), liste.length);
+    s.ziel = ziel;
+    if (zielIndex !== ziel) setZielIndex(ziel);
+  }
+
+  function ziehLoslassen(e: PointerEvent<HTMLElement>) {
+    const s = ziehStand.current;
+    if (!s || s.pointerId !== e.pointerId) return;
+    ziehEnde();
+    if (s.ziel !== null) {
+      const neu = verschiebeAuf(liste.map((v) => v.id), s.quelle, s.ziel);
+      if (neu) aendereFallback({ reihenfolge: neu }, "fallback-reihenfolge");
     }
   }
 
-  function ziehUeber(e: DragEvent<HTMLLIElement>, index: number) {
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-    if (zielIndex !== index) setZielIndex(index);
-  }
-
-  function ziehVerlassen(e: DragEvent<HTMLLIElement>, index: number) {
-    if (!e.currentTarget.contains(e.relatedTarget as Node | null) && zielIndex === index) {
-      setZielIndex(null);
-    }
-  }
-
-  function ziehAblegen(e: DragEvent<HTMLLIElement>, ziel: number) {
-    e.preventDefault();
-    const ids = liste.map((v) => v.id);
-    const id = e.dataTransfer?.getData("text/plain");
-    const quelle = ziehtIndex ?? (id ? ids.indexOf(id) : -1);
-    const neu = verschiebeAuf(ids, quelle, ziel);
-    setZiehtIndex(null);
-    setZielIndex(null);
-    if (neu) aendereFallback({ reihenfolge: neu }, "fallback-reihenfolge");
-  }
-
-  function ziehEnde() {
-    setZiehtIndex(null);
-    setZielIndex(null);
+  function ziehAbbruch(e: PointerEvent<HTMLElement>) {
+    if (ziehStand.current?.pointerId === e.pointerId) ziehEnde();
   }
 
   function speichereLimit(art: "tag" | "monat") {
@@ -205,18 +238,25 @@ export function FallbackEinstellung({
                     <li
                       key={v.id}
                       data-testid={`fallback-eintrag-${v.id}`}
+                      data-fallback-index={i}
                       className={klassen}
-                      draggable={liste.length > 1}
-                      onDragStart={(e) => ziehStart(e, i, v.id)}
-                      onDragOver={(e) => ziehUeber(e, i)}
-                      onDragLeave={(e) => ziehVerlassen(e, i)}
-                      onDrop={(e) => ziehAblegen(e, i)}
-                      onDragEnd={ziehEnde}
                     >
                       <span className="zeile-knoepfe">
-                        <span className="fallback-griff" aria-hidden="true">
+                        <button
+                          type="button"
+                          className="fallback-griff"
+                          data-testid={`fallback-griff-${v.id}`}
+                          tabIndex={-1}
+                          aria-hidden="true"
+                          title="Ziehen, um die Verbindung zu verschieben"
+                          disabled={liste.length <= 1}
+                          onPointerDown={(e) => ziehStart(e, i)}
+                          onPointerMove={ziehBewegen}
+                          onPointerUp={ziehLoslassen}
+                          onPointerCancel={ziehAbbruch}
+                        >
                           <SymbolBild name="griff" groesse={16} />
-                        </span>
+                        </button>
                         <span className="fallback-name">{`${i + 1}. ${v.name}`}</span>
                         <span className="vmarke">{istKostenpflichtig(v) ? "kostenpflichtig" : "Abo"}</span>
                         <span className="fallback-knoepfe">

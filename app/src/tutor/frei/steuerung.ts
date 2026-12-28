@@ -363,7 +363,8 @@ export class FreiSteuerung {
     if (this.laeuft()) return;
     try {
       await this.api.loeschen(id);
-      await this.lade();
+      if (this.z.stand?.chat_id === id) await this.frisch();
+      else await this.lade();
     } catch (e) {
       this.setze({ zeile: text(e) });
     }
