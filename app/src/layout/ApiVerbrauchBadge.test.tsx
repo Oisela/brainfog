@@ -3,10 +3,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiVerbrauch } from "../../../typen/ApiVerbrauch";
+import { APP_SPRACHE_KEY } from "../einstellungen/appSprache";
 import { BUDGET_ZIEL_KEY } from "../tutor/gefuehrt/BudgetLink";
 import { VERBINDUNGEN_GEAENDERT, type VerbindungenStand } from "../tutor/verbindungen";
 import {
-  API_VERBRAUCH_GEAENDERT,
+  API_VERBRAUCH_EREIGNIS,
   formatiereKurzUsd,
   formatiereUsd,
   zeigeApiVerbrauch,
@@ -15,7 +16,13 @@ import { ApiVerbrauchBadge } from "./ApiVerbrauchBadge";
 
 const apiMocks = vi.hoisted(() => ({
   invoke: vi.fn(),
-  listen: vi.fn(async () => () => {}),
+  listeners: new Map<string, () => void>(),
+  listen: vi.fn(async (event: string, cb: () => void) => {
+    apiMocks.listeners.set(event, cb);
+    return () => {
+      apiMocks.listeners.delete(event);
+    };
+  }),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -99,6 +106,7 @@ describe("ApiVerbrauchBadge", () => {
   beforeEach(() => {
     localStorage.clear();
     apiMocks.invoke.mockReset();
+    apiMocks.listeners.clear();
     apiMocks.listen.mockClear();
     (window as unknown as { __TAURI_INTERNALS__?: object }).__TAURI_INTERNALS__ = {};
     ziel = document.createElement("div");
@@ -205,7 +213,31 @@ describe("ApiVerbrauchBadge", () => {
     expect(document.activeElement).toBe(knopf);
   });
 
-  it("aktualisiert sich live bei API_VERBRAUCH_GEAENDERT und VERBINDUNGEN_GEAENDERT", async () => {
+  it("übergibt gespeicherte Alt-Einstellungen an verbindungen_lesen", async () => {
+    localStorage.setItem("lern.tutorMotor", "abo");
+    localStorage.setItem("lern.tutorAboModell", "opus");
+    localStorage.setItem("lern.tutorModell", "sonnet");
+    apiMocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "api_verbrauch") return verbrauch();
+      if (cmd === "verbindungen_lesen") return verbindungen("claude-abo");
+      return null;
+    });
+
+    await act(async () => {
+      root.render(<ApiVerbrauchBadge />);
+    });
+    await flush();
+
+    expect(apiMocks.invoke).toHaveBeenCalledWith("verbindungen_lesen", {
+      alt: {
+        abo: true,
+        abo_modell: "opus",
+        gefuehrt_modell: "sonnet",
+      },
+    });
+  });
+
+  it("aktualisiert sich live bei api-verbrauch, VERBINDUNGEN_GEAENDERT und beim Öffnen des Popovers", async () => {
     let stand = verbrauch({ gesamt_usd: 1.0, monat_usd: 1.0, heute_usd: 1.0, budget: { ...verbrauch().budget, ausgegeben_usd: 1.0, rest_usd: 9.0 } });
     let verb = verbindungen("claude-abo");
     apiMocks.invoke.mockImplementation(async (cmd: string) => {
@@ -220,12 +252,20 @@ describe("ApiVerbrauchBadge", () => {
     await flush();
     expect(ziel.querySelector('[data-testid="api-verbrauch-badge"]')?.textContent).toContain("1,00 $");
 
-    stand = verbrauch({ gesamt_usd: 2.5, monat_usd: 2.5, heute_usd: 2.5, budget: { ...verbrauch().budget, ausgegeben_usd: 2.5, rest_usd: 7.5 } });
-    await act(async () => {
-      window.dispatchEvent(new Event(API_VERBRAUCH_GEAENDERT));
-    });
-    await flush();
-    expect(ziel.querySelector('[data-testid="api-verbrauch-badge"]')?.textContent).toContain("2,50 $");
+    vi.useFakeTimers();
+    try {
+      stand = verbrauch({ gesamt_usd: 2.5, monat_usd: 2.5, heute_usd: 2.5, budget: { ...verbrauch().budget, ausgegeben_usd: 2.5, rest_usd: 7.5 } });
+      const cb = apiMocks.listeners.get(API_VERBRAUCH_EREIGNIS);
+      expect(cb).toBeDefined();
+      await act(async () => {
+        cb!();
+        vi.advanceTimersByTime(250);
+      });
+      await flush();
+      expect(ziel.querySelector('[data-testid="api-verbrauch-badge"]')?.textContent).toContain("2,50 $");
+    } finally {
+      vi.useRealTimers();
+    }
 
     verb = verbindungen("anthropic-api");
     stand = verbrauch();
@@ -234,5 +274,51 @@ describe("ApiVerbrauchBadge", () => {
     });
     await flush();
     expect(ziel.querySelector('[data-testid="api-verbrauch-badge"]')?.textContent).toContain("0,00 $");
+
+    // Reload on open prevents stale "Heute" values across midnight without an event.
+    stand = verbrauch({ heute_usd: 0.15, monat_usd: 0.15, gesamt_usd: 0.15, budget: { ...verbrauch().budget, ausgegeben_usd: 0.15, rest_usd: 9.85 } });
+    const knopf = ziel.querySelector<HTMLButtonElement>('[data-testid="api-verbrauch-badge"]')!;
+    await act(async () => knopf.click());
+    await flush();
+    expect(document.body.querySelector('[data-testid="api-verbrauch-popover"]')?.textContent).toContain("0,15 $");
+  });
+
+  it("rendert Budget- und Zeitraumtexte auf Englisch ohne deutsche Mischtexte", async () => {
+    localStorage.setItem(APP_SPRACHE_KEY, "en");
+    apiMocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "api_verbrauch") {
+        return verbrauch({
+          heute_usd: 0.42,
+          monat_usd: 2.35,
+          gesamt_usd: 7.8,
+          budget: {
+            budget_usd: 10,
+            ausgegeben_usd: 2.35,
+            rest_usd: 7.65,
+            zeitraum: "monat",
+            zeitraum_start: 1,
+            erneuert_am: "2027-01-01",
+            budget_je_verbindung: {},
+            ausgegeben_je_verbindung: { v1: 2.35 },
+          },
+        });
+      }
+      if (cmd === "verbindungen_lesen") return verbindungen("openrouter");
+      return null;
+    });
+
+    await act(async () => {
+      root.render(<ApiVerbrauchBadge />);
+    });
+    await flush();
+
+    const knopf = ziel.querySelector<HTMLButtonElement>('[data-testid="api-verbrauch-badge"]')!;
+    await act(async () => knopf.click());
+    const text = document.body.querySelector('[data-testid="api-verbrauch-popover"]')?.textContent ?? "";
+    expect(text).toContain("Left: 7,65 $ of 10 $ this month. Renews ");
+    expect(text).toContain("By connection this month");
+    expect(text).not.toContain(" von ");
+    expect(text).not.toContain("diesen Monat");
+    expect(text).not.toContain("Erneuert am");
   });
 });

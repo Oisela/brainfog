@@ -13,7 +13,7 @@ import "./api-verbrauch.css";
 export function ApiVerbrauchBadge() {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
-  const { verbrauch, verbindungen } = useApiVerbrauch();
+  const { verbrauch, verbindungen, neuLaden } = useApiVerbrauch();
   const [offen, setOffen] = useState(false);
   const [ort, setOrt] = useState({ top: 48, right: 12 });
   const knopfRef = useRef<HTMLButtonElement>(null);
@@ -78,6 +78,32 @@ export function ApiVerbrauchBadge() {
         ? t("diesen Monat", "this month")
         : t("gesamt", "total");
 
+  const zeitraumSuffix =
+    budget.zeitraum === "woche"
+      ? t(" diese Woche", " this week")
+      : budget.zeitraum === "monat"
+        ? t(" diesen Monat", " this month")
+        : "";
+
+  const budgetRestText =
+    sprache === "en"
+      ? `${formatiereUsd(budget.rest_usd)} of ${formatiereKurzUsd(budget.budget_usd)}${zeitraumSuffix}`
+      : guthabenText(budget);
+
+  const erneuertHinweis = !budget.erneuert_am
+    ? ""
+    : sprache === "en"
+      ? (() => {
+          const [j, m, tag] = budget.erneuert_am.split("-").map(Number);
+          const datum = new Date(j, m - 1, tag, 12).toLocaleDateString("en-US", {
+            weekday: "short",
+            day: "numeric",
+            month: "numeric",
+          });
+          return `. Renews ${datum}`;
+        })()
+      : `.${erneuertText(budget.erneuert_am)}`;
+
   const tooltip = [
     `${t("API-Verbrauch", "API usage")}${zustandHinweis}`,
     `${t("Heute", "Today")}: ${formatiereUsd(verbrauch.heute_usd)}`,
@@ -86,7 +112,7 @@ export function ApiVerbrauchBadge() {
     ...(verbrauch.stimme_monat_usd > 0
       ? [`${t("Stimme (Monat)", "Voice (month)")}: ${formatiereUsd(verbrauch.stimme_monat_usd)}`]
       : []),
-    ...(hatBudget ? [`${t("Budget", "Budget")}: ${guthabenText(budget)}`] : []),
+    ...(hatBudget ? [`${t("Budget", "Budget")}: ${budgetRestText}`] : []),
   ].join(" · ");
 
   const verbindungsZeilen = Object.entries(budget.ausgegeben_je_verbindung).map(([id, usd]) => ({
@@ -113,7 +139,10 @@ export function ApiVerbrauchBadge() {
         aria-expanded={offen}
         aria-haspopup="dialog"
         title={tooltip}
-        onClick={() => setOffen((o) => !o)}
+        onClick={() => {
+          if (!offen) neuLaden();
+          setOffen((o) => !o);
+        }}
       >
         <span className="kopf-verbrauch-icon" aria-hidden="true">
           <SymbolBild name="guthaben" />
@@ -171,8 +200,8 @@ export function ApiVerbrauchBadge() {
                 </div>
                 <p className="kopf-verbrauch-rest">
                   {t("Noch ", "Left: ")}
-                  {guthabenText(budget)}
-                  {budget.erneuert_am ? `.${erneuertText(budget.erneuert_am)}` : ""}
+                  {budgetRestText}
+                  {erneuertHinweis}
                 </p>
               </div>
             )}
@@ -181,7 +210,7 @@ export function ApiVerbrauchBadge() {
               <div className="kopf-verbrauch-verbindungen">
                 <span className="kopf-verbrauch-untertitel">
                   {t("Nach Verbindung", "By connection")}
-                  {zeitraumText(budget.zeitraum)}
+                  {sprache === "en" ? zeitraumSuffix : zeitraumText(budget.zeitraum)}
                 </span>
                 <dl className="kopf-verbrauch-liste">
                   {verbindungsZeilen.map((z) => (

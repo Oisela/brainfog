@@ -31,7 +31,7 @@ use lern_ki_http::{
 use lern_mcp::tutor::Vorhaben;
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::verbindungen::{self, bezeichnung};
 use crate::{aktueller_vault, AppState};
@@ -358,10 +358,43 @@ pub(crate) async fn blockierend<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
-/// Emitted after a call or budget setting may have changed the API usage totals (FB3034).
+/// Emitted after `ausgaben/` or a budget setting may have changed the API usage totals (FB3034).
 pub const API_VERBRAUCH_EREIGNIS: &str = "api-verbrauch";
 
-/// Notifies open windows to refresh the compact API usage badge without polling.
+/// Holds the active `ausgaben/` file watcher for the currently open vault (FB3034).
+#[derive(Default)]
+pub struct AusgabenWacheState {
+    pub(crate) wache: Mutex<Option<lern_core::sync::AenderungsWache>>,
+}
+
+/// Starts watching `ausgaben/` of the opened vault, replacing any previous watch.
+/// Covers every paid call path (free tutor, sheets, coach, voice, etc.) including settlement
+/// after `ki::reserviere`.
+pub fn ausgaben_wache_starten<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    vault: &lern_core::Vault,
+) {
+    let Some(state) = app.try_state::<AusgabenWacheState>() else {
+        return;
+    };
+    let mut guard = state.wache.lock().unwrap_or_else(|e| e.into_inner());
+    // End the previous vault's watch first so late events never fire for the new vault.
+    *guard = None;
+    let ordner = vault.path(ki::ORDNER_AUSGABEN);
+    let handle = app.clone();
+    *guard = std::fs::create_dir_all(&ordner)
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            lern_core::sync::AenderungsWache::start(&ordner, move || {
+                let _ = tauri::Emitter::emit(&handle, API_VERBRAUCH_EREIGNIS, ());
+            })
+            .map_err(|e| e.to_string())
+        })
+        .inspect_err(|e| eprintln!("API-Verbrauch ohne Dateiwache: {e}"))
+        .ok();
+}
+
+/// Notifies open windows when `ki.json` budget settings change (writes outside `ausgaben/`).
 fn melde_api_verbrauch(app: &tauri::AppHandle) {
     let _ = tauri::Emitter::emit(app, API_VERBRAUCH_EREIGNIS, ());
 }
@@ -465,9 +498,7 @@ pub async fn tutor_frage(
                         .zug(&motor, &vault, &mut kern, &prompt, &frage, &mut senden),
                 )
                 .await
-                .map_err(|e| e.to_string());
-            melde_api_verbrauch(&app);
-            let antwort = antwort?;
+                .map_err(|e| e.to_string())?;
             Ok(PanelMeldung {
                 meldung: melde(&gewaehlt, &aufwand, antwort.modell.as_deref()),
                 antwort,
@@ -819,9 +850,7 @@ pub async fn gefuehrt_zug(
             .await?;
             let antwort = Box::pin(gefuehrter_zug(&motor, &mut sitzung, art, &mut senden))
                 .await
-                .map_err(|e| e.to_string());
-            melde_api_verbrauch(&app);
-            let antwort = antwort?;
+                .map_err(|e| e.to_string())?;
             let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
             Ok(GefuehrtZug {
                 meldung: melde(&modell, sitzung.aufwand(), antwort.modell.as_deref()),
@@ -1039,11 +1068,9 @@ pub async fn korrektur_vorschlag_holen(
         true,
     )
     .await?;
-    let ergebnis = korrektur_vorschlagen(&motor, &vault, &auftrag)
+    korrektur_vorschlagen(&motor, &vault, &auftrag)
         .await
-        .map_err(|e| e.to_string());
-    melde_api_verbrauch(&app);
-    ergebnis
+        .map_err(|e| e.to_string())
 }
 
 /// The newest proposal per part; reads only.
@@ -1146,11 +1173,9 @@ pub async fn ki_probe_erzeugen(
         true,
     )
     .await?;
-    let ergebnis = probe_erzeugen(&motor, &vault, &auftrag)
+    probe_erzeugen(&motor, &vault, &auftrag)
         .await
-        .map_err(|e| e.to_string());
-    melde_api_verbrauch(&app);
-    ergebnis
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -1544,5 +1569,28 @@ mod tests {
             gefuehrt_modell_fuer(&openrouter, "openai/gpt-4o"),
             "openai/gpt-4o"
         );
+    }
+
+    #[test]
+    fn ausgaben_wache_emits_api_verbrauch_on_change() {
+        use tauri::Listener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = lern_core::Vault::init(dir.path()).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(AusgabenWacheState::default());
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.listen(API_VERBRAUCH_EREIGNIS, move |_| {
+            let _ = tx.send(());
+        });
+
+        ausgaben_wache_starten(app.handle(), &vault);
+        let ausgaben = vault.path(ki::ORDNER_AUSGABEN);
+        assert!(ausgaben.is_dir());
+
+        std::fs::write(ausgaben.join("test.jsonl"), "{}\n").unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("writing to ausgaben/ should emit api-verbrauch");
     }
 }

@@ -1,15 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ApiVerbrauch } from "../../../typen/ApiVerbrauch";
-import { VERLAUF_EREIGNIS } from "../brett/api";
-import { istKostenpflichtig, VERBINDUNGEN_GEAENDERT, type VerbindungenStand } from "../tutor/verbindungen";
+import {
+  istKostenpflichtig,
+  tauriVerbindungenApi,
+  VERBINDUNGEN_GEAENDERT,
+  type VerbindungenStand,
+} from "../tutor/verbindungen";
 import { VaultContext } from "../vault";
 
-/** Shell event emitted after API calls or budget edits may have changed usage totals. */
+/** Shell event emitted when `ausgaben/` or budget settings change API usage totals. */
 export const API_VERBRAUCH_EREIGNIS = "api-verbrauch";
-/** Window event for immediate frontend refreshes (settings, tests). */
-export const API_VERBRAUCH_GEAENDERT = "lern:api-verbrauch-geaendert";
 
 export function formatiereUsd(usd: number): string {
   const wert = Number.isFinite(usd) ? usd : 0;
@@ -62,10 +64,12 @@ export function zeigeApiVerbrauch(
 export function useApiVerbrauch(): {
   verbrauch: ApiVerbrauch | null;
   verbindungen: VerbindungenStand | null;
+  neuLaden: () => void;
 } {
   const vaultRoot = useContext(VaultContext)?.vault.root ?? null;
   const [verbrauch, setVerbrauch] = useState<ApiVerbrauch | null>(null);
   const [verbindungen, setVerbindungen] = useState<VerbindungenStand | null>(null);
+  const ladeRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
@@ -78,11 +82,12 @@ export function useApiVerbrauch(): {
         (v) => lebt && setVerbrauch(v),
         () => lebt && setVerbrauch(null),
       );
-      invoke<VerbindungenStand>("verbindungen_lesen", { alt: { abo: false } }).then(
+      tauriVerbindungenApi.lesen().then(
         (s) => lebt && setVerbindungen(s),
         () => {},
       );
     };
+    ladeRef.current = lade;
 
     const ladeVerzoegert = (ms: number) => {
       clearTimeout(timer);
@@ -92,27 +97,22 @@ export function useApiVerbrauch(): {
     lade();
 
     const beiVerbrauchEvent = () => ladeVerzoegert(200);
-    const beiVerlaufEvent = () => ladeVerzoegert(500);
-    window.addEventListener(API_VERBRAUCH_GEAENDERT, lade);
     window.addEventListener(VERBINDUNGEN_GEAENDERT, lade);
 
     void Promise.resolve(listen(API_VERBRAUCH_EREIGNIS, beiVerbrauchEvent)).then(
       (stop) => (lebt ? stopps.push(stop) : stop()),
       () => {},
     );
-    void Promise.resolve(listen(VERLAUF_EREIGNIS, beiVerlaufEvent)).then(
-      (stop) => (lebt ? stopps.push(stop) : stop()),
-      () => {},
-    );
 
     return () => {
       lebt = false;
+      ladeRef.current = () => {};
       clearTimeout(timer);
-      window.removeEventListener(API_VERBRAUCH_GEAENDERT, lade);
       window.removeEventListener(VERBINDUNGEN_GEAENDERT, lade);
       for (const stop of stopps) stop();
     };
   }, [vaultRoot]);
 
-  return { verbrauch, verbindungen };
+  const neuLaden = useCallback(() => ladeRef.current(), []);
+  return { verbrauch, verbindungen, neuLaden };
 }

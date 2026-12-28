@@ -319,6 +319,7 @@ fn oeffnen_und_wachen<R: tauri::Runtime>(
     brett::wache_beenden(app);
     buehne::starten(app, vault.clone());
     datei_edit::starten(app, vault.clone());
+    tutor::ausgaben_wache_starten(app, &vault);
     Ok((summary, vault))
 }
 
@@ -2197,6 +2198,7 @@ pub fn run() {
         .manage(AppState::default())
         .manage(absturz::AbsturzState::default())
         .manage(tutor::TutorState::default())
+        .manage(tutor::AusgabenWacheState::default())
         .manage(bauen::BauState::default())
         .manage(sprache::SpracheState::default())
         .manage(vorlesung_aufnahme::VorlesungState::default())
@@ -3118,6 +3120,7 @@ mod tests {
         app.manage(AppState::default());
         app.manage(buehne::BuehneState::default());
         app.manage(brett::BrettState::default());
+        app.manage(tutor::AusgabenWacheState::default());
         let app = app.handle();
         let state = app.state::<AppState>();
         let echt = tempfile::tempdir().unwrap();
@@ -3138,6 +3141,8 @@ mod tests {
         // Without the watch no stage command reaches the app (TESTWEG-2: test build via LERN_VAULT).
         let buehne = app.state::<buehne::BuehneState>();
         assert!(buehne.wache.lock().unwrap().is_some());
+        let ausgaben = app.state::<tutor::AusgabenWacheState>();
+        assert!(ausgaben.wache.lock().unwrap().is_some());
     }
 
     #[test]
