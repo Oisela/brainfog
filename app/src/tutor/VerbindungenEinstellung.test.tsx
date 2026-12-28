@@ -779,6 +779,10 @@ describe("Verbindungen", () => {
     const markenRegel = /\.vzeile\s*>\s*\.vzeile-marken\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(markenRegel).toMatch(/grid-column:\s*(-2\s*\/\s*-1|6)\s*;/);
 
+    const zellenRegel = /\.vzeile\s*>\s*span:not\(\.vzeile-marken\)\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(zellenRegel).toMatch(/\bmin-width:\s*0;/);
+    expect(zellenRegel).toMatch(/\boverflow-wrap:\s*anywhere;/);
+
     // Narrow layout (<= 860px) keeps the 2-column grid with badges on row 1, col 2.
     const schmal = /@media\s*\(max-width:\s*860px\)\s*\{\s*\.einstellungen-inhalt button\.vzeile\s*\{([^}]*)\}[\s\S]*?\.vzeile-marken\s*\{([^}]*)\}/.exec(css);
     expect(schmal?.[1]).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;/);
