@@ -7169,7 +7169,7 @@ mod tests {
             modelle: lern_core::verbindungen::Modelle {
                 schnell: "gemini-helium".into(),
                 normal: "gemini-4-neon".into(),
-                rest: Default::default(),
+                ..Default::default()
             },
             schluessel: None,
             rest: Default::default(),
@@ -7202,7 +7202,7 @@ mod tests {
             modelle: lern_core::verbindungen::Modelle {
                 schnell: "claude-opus-5-5".into(),
                 normal: "claude-opus-5-5".into(),
-                rest: Default::default(),
+                ..Default::default()
             },
             schluessel: None,
             rest: Default::default(),
@@ -7280,7 +7280,7 @@ mod tests {
             modelle: lern_core::verbindungen::Modelle {
                 schnell: "gemini-helium".into(),
                 normal: "gemini-4-neon".into(),
-                rest: Default::default(),
+                ..Default::default()
             },
             schluessel: None,
             rest: Default::default(),

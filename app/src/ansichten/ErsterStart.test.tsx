@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { VerbindungenApi } from "../tutor/verbindungen";
+import { openrouterAuswahl, type VerbindungenApi } from "../tutor/verbindungen";
 import { ErsterStart } from "./ErsterStart";
 import type { dateienApi } from "./ersterStartLogik";
 
@@ -253,8 +253,9 @@ describe("Claude verbinden", () => {
     expect(orVerb).toMatchObject({
       art: "openrouter",
       schluessel: `openrouter-api-key-${orVerb.id}`,
-      modelle: { normal: "deepseek/deepseek-r1:free", schnell: "openai/gpt-4o" },
     });
+    expect(orVerb.modelle).toEqual({ normal: "deepseek/deepseek-r1:free", schnell: "openai/gpt-4o" });
+    expect(openrouterAuswahl(orVerb)).toEqual(["deepseek/deepseek-r1:free", "openai/gpt-4o"]);
     // Replaces unconfigured default `api` as `tutoren.frei` so 1 key covers all roles.
     expect(gespeichert[0].tutoren.frei).toBe(orVerb.id);
     expect(keySetzen).toHaveBeenCalledWith(orVerb.id, "sk-or-v1-test");

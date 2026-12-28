@@ -568,35 +568,36 @@ pub struct GefuehrtZug {
 
 /// The models a connection offers for a new session, `normal` first.
 fn modelle_von(v: &Verbindung) -> Vec<GefuehrtModell> {
-    let mut l: Vec<GefuehrtModell> = [&v.modelle.normal, &v.modelle.schnell]
-        .iter()
-        .filter_map(|id| {
-            if let Some(m) = MODELLE
-                .iter()
-                .chain(OPENAI_MODELLE)
-                .chain(GEMINI_MODELLE)
-                .chain(OPENROUTER_MODELLE)
-                .find(|m| m.id == id.as_str())
-            {
-                Some(GefuehrtModell {
-                    id: m.id.to_string(),
-                    name: m.name.to_string(),
-                    hinweis: m.hinweis.to_string(),
-                })
-            } else if v.art == ART_OPENROUTER
-                && lern_core::verbindungen::openrouter_modell_gueltig(id)
-            {
-                Some(GefuehrtModell {
-                    id: (*id).clone(),
-                    name: (*id).clone(),
-                    hinweis: "OpenRouter".into(),
-                })
-            } else {
-                None
-            }
-        })
+    let quellen: Vec<&String> = [&v.modelle.normal, &v.modelle.schnell]
+        .into_iter()
+        .chain(v.modelle.auswahl.iter().filter(|_| v.art == ART_OPENROUTER))
         .collect();
-    l.dedup();
+    let mut l: Vec<GefuehrtModell> = Vec::new();
+    for id in quellen {
+        if l.iter().any(|x| x.id == *id) {
+            continue;
+        }
+        if let Some(m) = MODELLE
+            .iter()
+            .chain(OPENAI_MODELLE)
+            .chain(GEMINI_MODELLE)
+            .chain(OPENROUTER_MODELLE)
+            .find(|m| m.id == id.as_str())
+        {
+            l.push(GefuehrtModell {
+                id: m.id.to_string(),
+                name: m.name.to_string(),
+                hinweis: m.hinweis.to_string(),
+            });
+        } else if v.art == ART_OPENROUTER && lern_core::verbindungen::openrouter_modell_gueltig(id)
+        {
+            l.push(GefuehrtModell {
+                id: id.clone(),
+                name: id.clone(),
+                hinweis: "OpenRouter".into(),
+            });
+        }
+    }
     l
 }
 
@@ -1464,7 +1465,7 @@ mod tests {
             modelle: lern_core::verbindungen::Modelle {
                 normal: normal.into(),
                 schnell: schnell.into(),
-                rest: std::collections::BTreeMap::new(),
+                ..Default::default()
             },
             schluessel: None,
             rest: std::collections::BTreeMap::new(),

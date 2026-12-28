@@ -168,27 +168,31 @@ pub fn frei_wahl_aus(ordner: &Path) -> Result<FreiWahl, String> {
         modell: m.id.to_string(),
         name: format!("{} · {}", m.name, v.name),
     };
-    let mut modelle: Vec<FreiModell> = alle
+    let modelle: Vec<FreiModell> = alle
         .verbindungen
         .iter()
         .filter_map(|v| liste.iter().find(|a| a.art == v.art).map(|a| (v, a)))
-        .flat_map(|(v, a)| a.modelle.iter().map(move |m| eintrag(v, m)))
-        .collect();
-    for v in alle.verbindungen.iter().filter(|v| v.art == ART_OPENROUTER) {
-        for id in [&v.modelle.normal, &v.modelle.schnell] {
-            if lern_core::verbindungen::openrouter_modell_gueltig(id)
-                && !modelle
-                    .iter()
-                    .any(|m| m.verbindung == v.id && m.modell == *id)
-            {
-                modelle.push(FreiModell {
-                    verbindung: v.id.clone(),
-                    modell: id.clone(),
-                    name: format!("{id} · {}", v.name),
-                });
+        .flat_map(|(v, a)| {
+            if v.art == ART_OPENROUTER {
+                v.openrouter_modelle()
+                    .into_iter()
+                    .map(|id| {
+                        let label = OPENROUTER_MODELLE
+                            .iter()
+                            .find(|m| m.id == id)
+                            .map_or(id.as_str(), |m| m.name);
+                        FreiModell {
+                            verbindung: v.id.clone(),
+                            name: format!("{label} · {}", v.name),
+                            modell: id,
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                a.modelle.iter().map(|m| eintrag(v, m)).collect()
             }
-        }
-    }
+        })
+        .collect();
     let finde = |v: &Verbindung, id: &str| {
         modelle
             .iter()
@@ -1205,7 +1209,7 @@ mod tests {
             modelle: lern_core::verbindungen::Modelle {
                 normal: "gpt-6.1-sol".into(),
                 schnell: "gpt-6-luna".into(),
-                rest: BTreeMap::new(),
+                ..Default::default()
             },
             schluessel: Some(openai_konto_fuer("gpt")),
             rest: BTreeMap::new(),
@@ -1283,7 +1287,7 @@ mod tests {
             modelle: lern_core::verbindungen::Modelle {
                 normal: "gpt-6.1-sol".into(),
                 schnell: "gpt-6-luna".into(),
-                rest: BTreeMap::new(),
+                ..Default::default()
             },
             schluessel: None,
             rest: BTreeMap::new(),
@@ -1313,7 +1317,7 @@ mod tests {
             modelle: lern_core::verbindungen::Modelle {
                 normal: "gemini-4-argon".into(),
                 schnell: "gemini-3.8-flash".into(),
-                rest: BTreeMap::new(),
+                ..Default::default()
             },
             schluessel: Some(google_konto_fuer("gem")),
             rest: BTreeMap::new(),
@@ -1393,7 +1397,7 @@ mod tests {
                 modelle: lern_core::verbindungen::Modelle {
                     normal: normal.into(),
                     schnell: schnell.into(),
-                    rest: BTreeMap::new(),
+                    ..Default::default()
                 },
                 schluessel,
                 rest: BTreeMap::new(),
@@ -1613,7 +1617,7 @@ mod tests {
             modelle: lern_core::verbindungen::Modelle {
                 normal: "anthropic/claude-sonnet-4".into(),
                 schnell: "deepseek/deepseek-r1:free".into(),
-                rest: BTreeMap::new(),
+                ..Default::default()
             },
             schluessel: Some(openrouter_konto_fuer("or1")),
             rest: BTreeMap::new(),
@@ -1635,6 +1639,35 @@ mod tests {
         assert_eq!(
             wahl.gewaehlt.as_ref().map(|m| m.modell.as_str()),
             Some("deepseek/deepseek-r1:free")
+        );
+        // Unlisted built-in OpenRouter presets are excluded from the picker.
+        assert!(!wahl
+            .modelle
+            .iter()
+            .any(|m| m.verbindung == "or1" && m.modell == "openai/gpt-4o"));
+
+        // Explicit `auswahl` restricts the picker strictly to the user's chosen OpenRouter models.
+        v.verbindungen[1].modelle.auswahl = vec![
+            "anthropic/claude-sonnet-4".into(),
+            "deepseek/deepseek-r1:free".into(),
+            "meta-llama/llama-3.3-70b-instruct".into(),
+        ];
+        pruefe(&v).unwrap();
+        v.speichere(dir.path()).unwrap();
+        let wahl_auswahl = frei_wahl_aus(dir.path()).unwrap();
+        let or_ids: Vec<&str> = wahl_auswahl
+            .modelle
+            .iter()
+            .filter(|m| m.verbindung == "or1")
+            .map(|m| m.modell.as_str())
+            .collect();
+        assert_eq!(
+            or_ids,
+            vec![
+                "anthropic/claude-sonnet-4",
+                "deepseek/deepseek-r1:free",
+                "meta-llama/llama-3.3-70b-instruct",
+            ]
         );
 
         #[cfg(feature = "abo-motor")]
@@ -1666,7 +1699,7 @@ mod tests {
                 modelle: lern_core::verbindungen::Modelle {
                     normal: OPENROUTER_MODELLE[0].id.into(),
                     schnell: OPENROUTER_MODELLE[1].id.into(),
-                    rest: BTreeMap::new(),
+                    ..Default::default()
                 },
                 schluessel: Some(openrouter_konto_fuer("or1")),
                 rest: BTreeMap::new(),

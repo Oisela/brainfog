@@ -1775,7 +1775,7 @@ mod tests {
                 modelle: lern_core::verbindungen::Modelle {
                     normal: "gemini-4-argon".into(),
                     schnell: "gemini-3.5-flash-lite".into(),
-                    rest: Default::default(),
+                    ..Default::default()
                 },
                 schluessel: Some(lern_core::verbindungen::google_konto_fuer("g1")),
                 rest: Default::default(),
@@ -1899,7 +1899,7 @@ mod tests {
                 modelle: lern_core::verbindungen::Modelle {
                     normal: "gemini-4-argon".into(),
                     schnell: "gemini-3.5-flash-lite".into(),
-                    rest: Default::default(),
+                    ..Default::default()
                 },
                 schluessel: Some(lern_core::verbindungen::google_konto_fuer("g1")),
                 rest: Default::default(),
@@ -1911,7 +1911,7 @@ mod tests {
                 modelle: lern_core::verbindungen::Modelle {
                     normal: "gemini-4-argon".into(),
                     schnell: "gemini-3.5-flash-lite".into(),
-                    rest: Default::default(),
+                    ..Default::default()
                 },
                 schluessel: Some(lern_core::verbindungen::google_konto_fuer("g2")),
                 rest: Default::default(),

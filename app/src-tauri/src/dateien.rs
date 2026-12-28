@@ -811,7 +811,7 @@ mod tests {
             modelle: Modelle {
                 normal: "gemini-3.5-pro".into(),
                 schnell: "   ".into(),
-                rest: Default::default(),
+                ..Default::default()
             },
             rest: Default::default(),
         };
