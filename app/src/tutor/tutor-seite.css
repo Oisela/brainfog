@@ -84,7 +84,7 @@
   background: none;
   border: 0;
 }
-.wb-kopf-ansicht button {
+.wb-kopf-ansicht button:not(.hilfe-zeichen) {
   border-color: transparent;
   border-radius: var(--r-sm);
 }
@@ -766,7 +766,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .wb-kopf-ansicht button,
+  .wb-kopf-ansicht button:not(.hilfe-zeichen),
   .wb-kopf-aufraeumen button {
     min-height: var(--knopf-h-klein);
     padding: 0 var(--s2);
@@ -1294,7 +1294,7 @@
   .wb-kopf-ansicht .brett-steuerung {
     gap: 0;
   }
-  .wb-kopf-ansicht .brett-steuerung button,
+  .wb-kopf-ansicht .brett-steuerung button:not(.hilfe-zeichen),
   .wb-kopf-aufraeumen button {
     padding: 0 var(--s-fein);
   }
