@@ -5,6 +5,7 @@ import type { AbgleichFehler } from "../../../typen/AbgleichFehler";
 import type { CortexLage } from "../../../typen/CortexLage";
 import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
+import type { Prio } from "../../../typen/Prio";
 import type { Vorschlag } from "../../../typen/Vorschlag";
 import { PdfFenster } from "../ansichten/PdfFenster";
 import { lektionFenster } from "../brett/lektion";
@@ -107,6 +108,15 @@ const schluessel = (o: Ort) => `${o.vault}\0${o.pfad}`;
 const verbinde = (ordner: string, name: string) => (ordner ? `${ordner}/${name}` : name);
 const nameVon = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1);
 const mitMd = (name: string) => (endung(name) === "md" ? name : `${name}.md`);
+const PRIO_STUFEN: readonly Prio[] = ["hoch", "mittel", "niedrig"];
+const APP_DATEI_ARTEN = new Set(["whiteboard", "applet", "lektion"]);
+const cortexFuerDatei = (d: Datei, cortexe: readonly string[]): string | null => {
+  if (d.cortex && cortexe.includes(d.cortex)) return d.cortex;
+  const i = d.pfad.indexOf("/");
+  if (i <= 0) return null;
+  const oben = d.pfad.slice(0, i);
+  return cortexe.includes(oben) ? oben : null;
+};
 const GOOGLE_DOKUMENTE = new Set(["gdoc", "gsheet", "gslides"]);
 const istGoogleDokument = (pfad: string) => GOOGLE_DOKUMENTE.has(endung(pfad));
 
@@ -196,6 +206,8 @@ function mischeBaeume(
 export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const prioWort = (p: Prio) =>
+    p === "hoch" ? t("Hoch", "High") : p === "mittel" ? t("Mittel", "Medium") : t("Niedrig", "Low");
   /** "Mit Tutor durchgehen" (WBB3): the file beside its one companion board. */
   const begleite = (vault: string, d: Datei) => {
     setAnzeigeFehler(null);
@@ -526,6 +538,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   );
   const offeneEinordnungen = useRef(0);
   const offeneVaults = useRef(new Set<string>());
+  const prioStatus = useRef(
+    new Map<
+      string,
+      {
+        neuesteNr: number;
+        angezeigtNr: number;
+        offen: number;
+        bestaetigtNr: number;
+        bestaetigt: Prio | null;
+      }
+    >(),
+  );
   const lebt = useRef(true);
 
   useEffect(() => {
@@ -983,6 +1007,60 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     aendereOffene((o) => (gleicheDatei(o, vault, kennung) ? { vault, datei: { ...o.datei, art, cortex } } : o));
   }
 
+  function setzeDateiPrioritaetLokal(vault: string, kennung: string, prio: Prio | null) {
+    aktualisiereBaumLokal(vault, (alt) => {
+      const bisher = alt.prioritaeten ?? {};
+      if ((bisher[kennung] ?? null) === prio) return alt;
+      const prioritaeten = { ...bisher };
+      if (prio === null) delete prioritaeten[kennung];
+      else prioritaeten[kennung] = prio;
+      return { ...alt, prioritaeten };
+    });
+  }
+
+  /** Updates a Cortex file's priority optimistically without reloading the tree (FB3102). */
+  function setzePrioritaet(vault: string, ordner: string, d: Datei, prio: Prio | null) {
+    const key = schluessel({ vault, pfad: d.kennung });
+    const aktuell = baeumeRef.current[vault]?.prioritaeten?.[d.kennung] ?? null;
+    if (prio === aktuell) return;
+    const bestehend = prioStatus.current.get(key);
+    const status = bestehend ?? {
+      neuesteNr: 0,
+      angezeigtNr: 0,
+      offen: 0,
+      bestaetigtNr: 0,
+      bestaetigt: aktuell,
+    };
+    if (!bestehend) prioStatus.current.set(key, status);
+    const nr = ++status.neuesteNr;
+    status.angezeigtNr = nr;
+    status.offen += 1;
+    setAnzeigeFehler(null);
+    setzeDateiPrioritaetLokal(vault, d.kennung, prio);
+    void api
+      .cortexDateiPrioritaetSetzen(vault, ordner, d.kennung, prio)
+      .then(
+        () => {
+          if (nr > status.bestaetigtNr) {
+            status.bestaetigtNr = nr;
+            status.bestaetigt = prio;
+          }
+        },
+        (e) => {
+          if (!lebt.current) return;
+          setAnzeigeFehler(String(e));
+          if (status.angezeigtNr === nr) {
+            status.angezeigtNr = status.bestaetigtNr;
+            setzeDateiPrioritaetLokal(vault, d.kennung, status.bestaetigt);
+          }
+        },
+      )
+      .finally(() => {
+        status.offen -= 1;
+        if (status.offen === 0) prioStatus.current.delete(key);
+      });
+  }
+
   /** Updates the kind of an already filed file optimistically and rolls back on backend error. */
   function ordneEin(vault: string, d: Datei, art: string, cortex: string | null) {
     if (art === d.art) return;
@@ -1251,6 +1329,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           {(() => {
             const gdoc = !d.da && istGoogleDokument(d.pfad);
             const typ = dokumentTypLabel(endung(d.pfad));
+            const prio = baeume[vault]?.prioritaeten?.[d.kennung] ?? null;
             const fehltText = gdoc
               ? t("Google-Dokument · Jetzt laden als PDF", "Google Doc · Download as PDF")
               : t("kommt noch", "pending");
@@ -1258,7 +1337,14 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
               <>
                 <button
                   className="baum-notiz"
-                  title={[name, d.da ? d.art && artWort(d.art) : gdoc ? fehltText : "kommt noch", d.da && d.herkunft].filter(Boolean).join(" · ")}
+                  title={[
+                    name,
+                    d.da ? d.art && artWort(d.art) : gdoc ? fehltText : "kommt noch",
+                    prio && t(`Priorität: ${prioWort(prio)}`, `Priority: ${prioWort(prio)}`),
+                    d.da && d.herkunft,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                   aria-current={gewaehlt ? "page" : undefined}
                   data-kommt-noch={d.da ? undefined : ""}
                   draggable={!!d.da}
@@ -1284,6 +1370,16 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                   {!d.da && <span className="gedaempft"> {fehltText}</span>}
                   {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
                 </button>
+                {prio && (
+                  <span
+                    className="explorer-prio-badge"
+                    data-prio={prio}
+                    aria-label={t(`Priorität: ${prioWort(prio)}`, `Priority: ${prioWort(prio)}`)}
+                    title={t(`Priorität: ${prioWort(prio)}`, `Priority: ${prioWort(prio)}`)}
+                  >
+                    {prioWort(prio)}
+                  </span>
+                )}
                 {typ && (
                   <span
                     className="explorer-typ-badge"
@@ -1422,6 +1518,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     }
     const { d } = kontext;
     const cortex = d.cortex && baeume[vault]?.cortex.includes(d.cortex) ? d.cortex : null;
+    const prioCortex =
+      !APP_DATEI_ARTEN.has(d.art ?? "") && d.da ? cortexFuerDatei(d, baeume[vault]?.cortex ?? []) : null;
+    const aktuellePrio = prioCortex ? (baeume[vault]?.prioritaeten?.[d.kennung] ?? null) : null;
     const fehlt = d.da ? undefined : t("Diese Datei ist noch nicht auf diesem Gerät", "This file is not on this device yet");
     const istWindows = detectPlatform(typeof navigator !== "undefined" ? navigator.userAgent : "") === "windows";
     return (
@@ -1482,6 +1581,35 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           >
             <SymbolBild name="uhr" /> {t("Probeprüfung starten", "Start mock exam")}
           </button>
+        )}
+        {prioCortex && (
+          <>
+            <hr />
+            <span className="explorer-kontext-titel">{t("Priorität", "Priority")}</span>
+            <div className="explorer-kontext-prio" role="group" aria-label={t("Priorität", "Priority")}>
+              {PRIO_STUFEN.map((p) => {
+                const istAktiv = aktuellePrio === p;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={istAktiv}
+                    className={istAktiv ? "aktiv" : undefined}
+                    data-prio={p}
+                    title={
+                      istAktiv
+                        ? t(`Priorität ${prioWort(p)} entfernen`, `Clear priority ${prioWort(p)}`)
+                        : t(`Priorität auf ${prioWort(p)} setzen`, `Set priority to ${prioWort(p)}`)
+                    }
+                    onClick={tu(() => setzePrioritaet(vault, prioCortex, d, istAktiv ? null : p))}
+                  >
+                    {prioWort(p)}
+                  </button>
+                );
+              })}
+            </div>
+          </>
         )}
         {d.art && d.art in ARTEN && (
           <>

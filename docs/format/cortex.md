@@ -18,6 +18,7 @@ Ein Cortex ist ein Ordner der obersten Ebene eines Datei-Vaults mit dem Schalter
 | `tiefe` | nein | `auswendig`, `herleiten` (verstehen und herleiten) oder `nachschauen` |
 | `relevant` | nein | Liste von Datei-Kennungen, die für die Prüfung zählen (je Datei; je Kapitel später) |
 | `altpruefungen` | nein | Liste, je Eintrag: `datei` (Kennung, Pflicht), `jahr`, `von` (`gleich`, `anders`, `unbekannt`; Standard `unbekannt`), `pruefer`, `aufgaben` (Liste von Nummern als Text; leer heißt alle), `anmerkung` (eine Zeile) |
+| `prioritaeten` | nein | Zuordnung Datei-Kennung → `hoch`, `mittel` oder `niedrig` für Dateien des Cortex (im Datei-Explorer sichtbar und per Rechtsklick änderbar) |
 | `mathe_kontext` | nein | Rechen- und Notationskontext; optionales Feld `notations_delta` (Liste einzeiliger Abweichungen vom Standard ohne Steuerzeichen, höchstens 12 Zeilen und 760 formatierte Zeichen / unter 200 Tokens; `cortex::bereinigt` lehnt größere oder fehlerhafte Werte ab) |
 
 Bei `projekt` und `forschung` gelten `pruefer`, `form`, `hilfsmittel` und `altpruefungen` nicht: Das Schreiben lässt sie weg. Eine Altprüfung streichen heißt, sie aus der Liste zu nehmen; dazunehmen heißt, sie einzutragen. Unbekannte Felder bleiben beim Schreiben erhalten. Andere Werte als die genannten lehnt das Schreiben ab.

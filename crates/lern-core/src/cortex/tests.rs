@@ -1265,3 +1265,152 @@ fn fuer_tutor_renders_notation_table_and_strict_aufgespart_lock_list() {
     assert!(!text.contains("Klausur WS23"), "{text}");
     assert!(!text.contains("Geheime Musteraufgabe"), "{text}");
 }
+
+#[test]
+fn datei_prioritaet_setzen_und_lesen_erhaelt_andere_felder_und_prueft_grenzen() {
+    let (_d, drive, v, vault) = geraet();
+    let skript = kennung(&v, vault, "T3/Skriptum Optik.pdf");
+    let klausur = kennung(&v, vault, "T3/Klausur 2019.pdf");
+    let fremd = kennung(&v, vault, "Andere/y.pdf");
+
+    einrichten(
+        &v,
+        vault,
+        "T3",
+        Angaben {
+            art: "fach".into(),
+            hauptskriptum: Some(skript),
+            dauer_min: Some(90),
+            ..Angaben::default()
+        },
+    )
+    .unwrap();
+    let vor_id = lesen(&v, vault, "T3").unwrap().unwrap().id;
+
+    // Set priorities for script and past exam.
+    assert_eq!(
+        datei_prioritaet_setzen(&v, vault, "T3", skript, Some(crate::uebersicht::Prio::Hoch))
+            .unwrap(),
+        Some(crate::uebersicht::Prio::Hoch)
+    );
+    assert_eq!(
+        datei_prioritaet_setzen(
+            &v,
+            vault,
+            "T3",
+            klausur,
+            Some(crate::uebersicht::Prio::Mittel)
+        )
+        .unwrap(),
+        Some(crate::uebersicht::Prio::Mittel)
+    );
+    let map = datei_prioritaeten(&v, vault).unwrap();
+    assert_eq!(map.get(&skript), Some(&crate::uebersicht::Prio::Hoch));
+    assert_eq!(map.get(&klausur), Some(&crate::uebersicht::Prio::Mittel));
+
+    // Existing Cortex ID and other fields remain untouched.
+    let nach = lesen(&v, vault, "T3").unwrap().unwrap();
+    assert_eq!(nach.id, vor_id);
+    assert_eq!(nach.angaben.hauptskriptum, Some(skript));
+    assert_eq!(nach.angaben.dauer_min, Some(90));
+
+    // Change and clear priority.
+    assert_eq!(
+        datei_prioritaet_setzen(
+            &v,
+            vault,
+            "T3",
+            klausur,
+            Some(crate::uebersicht::Prio::Niedrig)
+        )
+        .unwrap(),
+        Some(crate::uebersicht::Prio::Niedrig)
+    );
+    assert_eq!(
+        datei_prioritaeten(&v, vault).unwrap().get(&klausur),
+        Some(&crate::uebersicht::Prio::Niedrig)
+    );
+    assert_eq!(
+        datei_prioritaet_setzen(&v, vault, "T3", klausur, None).unwrap(),
+        None
+    );
+    assert!(!datei_prioritaeten(&v, vault)
+        .unwrap()
+        .contains_key(&klausur));
+
+    // File outside T3 folder without Cortex assignment is rejected; once assigned it works.
+    assert!(
+        datei_prioritaet_setzen(&v, vault, "T3", fremd, Some(crate::uebersicht::Prio::Hoch))
+            .is_err()
+    );
+    dateien::einordnen(&v, vault, fremd, "uebungsblatt", Some("T3")).unwrap();
+    assert_eq!(
+        datei_prioritaet_setzen(
+            &v,
+            vault,
+            "T3",
+            fremd,
+            Some(crate::uebersicht::Prio::Mittel)
+        )
+        .unwrap(),
+        Some(crate::uebersicht::Prio::Mittel)
+    );
+
+    // Non-Cortex folder and unknown file ID are rejected.
+    assert!(datei_prioritaet_setzen(
+        &v,
+        vault,
+        "Andere",
+        fremd,
+        Some(crate::uebersicht::Prio::Hoch)
+    )
+    .is_err());
+    assert!(datei_prioritaet_setzen(
+        &v,
+        vault,
+        "T3",
+        Id::new(),
+        Some(crate::uebersicht::Prio::Hoch)
+    )
+    .is_err());
+
+    // Different Datei-Vault does not see T3's priorities.
+    assert!(datei_prioritaeten(&v, Id::new()).unwrap().is_empty());
+
+    // Disabling the Cortex hides its priorities without deleting them from the file.
+    entfernen(&v, vault, "T3").unwrap();
+    assert!(datei_prioritaeten(&v, vault).unwrap().is_empty());
+    assert!(datei_prioritaet_setzen(
+        &v,
+        vault,
+        "T3",
+        skript,
+        Some(crate::uebersicht::Prio::Niedrig)
+    )
+    .is_err());
+    assert_eq!(
+        lesen(&v, vault, "T3")
+            .unwrap()
+            .unwrap()
+            .angaben
+            .prioritaeten
+            .get(&skript),
+        Some(&crate::uebersicht::Prio::Hoch)
+    );
+
+    // Setting priority works on an active Cortex that has no cortexe/*.md file yet.
+    std::fs::create_dir_all(drive.path().join("E4")).unwrap();
+    std::fs::write(drive.path().join("E4/Folien.pdf"), b"%PDF-1.4").unwrap();
+    dateien::einlesen(&v, vault).unwrap();
+    dateien::schalter_setzen(&v, vault, "E4", Schalter::Cortex, true).unwrap();
+    let folien = kennung(&v, vault, "E4/Folien.pdf");
+    assert_eq!(
+        datei_prioritaet_setzen(&v, vault, "E4", folien, Some(crate::uebersicht::Prio::Hoch))
+            .unwrap(),
+        Some(crate::uebersicht::Prio::Hoch)
+    );
+    assert_eq!(
+        datei_prioritaeten(&v, vault).unwrap().get(&folien),
+        Some(&crate::uebersicht::Prio::Hoch)
+    );
+}

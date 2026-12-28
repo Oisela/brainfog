@@ -180,6 +180,13 @@ function api(texte: Record<string, string> = {}) {
     })),
     cortexEinrichten: vi.fn(async (_v: string, _o: string, _a: unknown) => ({})),
     cortexEntfernen: vi.fn(async (_v: string, _o: string) => {}),
+    cortexDateiPrioritaetSetzen: vi.fn(async (_v: string, _o: string, kennung: string, prio: "hoch" | "mittel" | "niedrig" | null) => {
+      const next = { ...(baum.prioritaeten ?? {}) };
+      if (prio === null) delete next[kennung];
+      else next[kennung] = prio;
+      baum.prioritaeten = next;
+      return prio;
+    }),
     hineinlegen: vi.fn(async (_v: string, quelle: string, ordner: string) => {
       const pfad = `${ordner ? `${ordner}/` : ""}${quelle.slice(quelle.lastIndexOf("/") + 1)}`;
       baum.dateien = [...baum.dateien, datei(pfad)];
@@ -1150,6 +1157,119 @@ describe("Explorer", () => {
     expect(knopf("Blatt 5.pdf").title).toBe("Blatt 5.pdf · Skript");
     expect(JSON.parse(sessionStorage.getItem("lern.explorer")!).offen.datei.art).toBe("skript");
     expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("Speichern fehlgeschlagen");
+  });
+
+  it("shows Cortex file priority badges and changes or clears them via right-click without reloading the tree (FB3102)", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = [
+      { ...datei("T3/Skript.pdf"), art: "skript", cortex: "T3" },
+      { ...datei("T3/Klausur 2024.pdf"), art: "altpruefung", cortex: "T3" },
+      { ...datei("T3/Whiteboards/Board.whiteboard"), art: "whiteboard", cortex: "T3" },
+      datei("00_Inbox/Notiz.md"),
+    ];
+    b.prioritaeten = {
+      "id-T3/Skript.pdf": "hoch",
+      "id-T3/Klausur 2024.pdf": "mittel",
+    };
+    a.baum.mockResolvedValue(b);
+
+    await render(a);
+    await klick(knopf("T3"));
+    const baumVorher = a.baum.mock.calls.length;
+
+    const skriptBadge = () => knopf("Skript.pdf").closest(".baum-zeile")?.querySelector(".explorer-prio-badge");
+    const klausurBadge = () => knopf("Klausur 2024.pdf").closest(".baum-zeile")?.querySelector(".explorer-prio-badge");
+    expect(skriptBadge()?.textContent).toBe("Hoch");
+    expect(skriptBadge()?.getAttribute("data-prio")).toBe("hoch");
+    expect(skriptBadge()?.getAttribute("aria-label")).toBe("Priorität: Hoch");
+    expect(klausurBadge()?.textContent).toBe("Mittel");
+    expect(klausurBadge()?.getAttribute("data-prio")).toBe("mittel");
+
+    // Change Klausur priority from Mittel -> Niedrig via context menu.
+    const m = await rechtsklick("Klausur 2024.pdf");
+    const prioGruppe = m.querySelector(".explorer-kontext-prio")!;
+    expect(prioGruppe.querySelector('[data-prio="mittel"]')?.getAttribute("aria-checked")).toBe("true");
+    await klick(prioGruppe.querySelector('[data-prio="niedrig"]')!);
+    expect(a.cortexDateiPrioritaetSetzen).toHaveBeenCalledWith("a", "T3", "id-T3/Klausur 2024.pdf", "niedrig");
+    expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
+    expect(klausurBadge()?.textContent).toBe("Niedrig");
+    expect(klausurBadge()?.getAttribute("data-prio")).toBe("niedrig");
+    // No extra tree reload triggered.
+    expect(a.baum.mock.calls.length).toBe(baumVorher);
+
+    // Clicking the already active priority clears it.
+    const m2 = await rechtsklick("Skript.pdf");
+    await klick(m2.querySelector('.explorer-kontext-prio [data-prio="hoch"]')!);
+    expect(a.cortexDateiPrioritaetSetzen).toHaveBeenCalledWith("a", "T3", "id-T3/Skript.pdf", null);
+    expect(skriptBadge()).toBeNull();
+
+    // App-managed files inside a Cortex do not expose the priority section.
+    await klick(knopf("Whiteboards"));
+    const mApp = await rechtsklick("Board.whiteboard");
+    expect(mApp.querySelector(".explorer-kontext-prio")).toBeNull();
+
+    // Files outside a Cortex show neither badge nor priority section.
+    await klick(knopf("00_Inbox"));
+    expect(knopf("Notiz.md").closest(".baum-zeile")?.querySelector(".explorer-prio-badge")).toBeNull();
+    const mFremd = await rechtsklick("Notiz.md");
+    expect(mFremd.querySelector(".explorer-kontext-prio")).toBeNull();
+  });
+
+  it("rolls back a Cortex file priority when saving fails and keeps a newer priority intact (FB3102)", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = [{ ...datei("T3/Skript.pdf"), art: "skript", cortex: "T3" }];
+    b.prioritaeten = { "id-T3/Skript.pdf": "mittel" };
+    a.baum.mockResolvedValue(b);
+    let scheiternErster!: (e: Error) => void;
+    let resolveZweiter!: (p: "hoch" | null) => void;
+    let aufruf = 0;
+    a.cortexDateiPrioritaetSetzen.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          aufruf += 1;
+          if (aufruf === 1) scheiternErster = reject;
+          else resolveZweiter = resolve;
+        }),
+    );
+
+    await render(a);
+    await klick(knopf("T3"));
+    const badge = () => knopf("Skript.pdf").closest(".baum-zeile")?.querySelector(".explorer-prio-badge");
+    expect(badge()?.textContent).toBe("Mittel");
+
+    // 1. Single failing change rolls back to Mittel and displays an error.
+    const m1 = await rechtsklick("Skript.pdf");
+    await klick(m1.querySelector('.explorer-kontext-prio [data-prio="niedrig"]')!);
+    expect(badge()?.textContent).toBe("Niedrig");
+
+    await act(async () => {
+      scheiternErster(new Error("Cortex-Speichern fehlgeschlagen"));
+      await Promise.resolve();
+    });
+    expect(badge()?.textContent).toBe("Mittel");
+    expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("Cortex-Speichern fehlgeschlagen");
+
+    // 2. Rapid newer change wins even when an earlier request fails afterward.
+    aufruf = 0;
+    const m2 = await rechtsklick("Skript.pdf");
+    await klick(m2.querySelector('.explorer-kontext-prio [data-prio="niedrig"]')!);
+    const m3 = await rechtsklick("Skript.pdf");
+    await klick(m3.querySelector('.explorer-kontext-prio [data-prio="hoch"]')!);
+    expect(badge()?.textContent).toBe("Hoch");
+
+    await act(async () => {
+      scheiternErster(new Error("alter Fehler"));
+      await Promise.resolve();
+    });
+    expect(badge()?.textContent).toBe("Hoch");
+
+    await act(async () => {
+      resolveZweiter("hoch");
+      await Promise.resolve();
+    });
+    expect(badge()?.textContent).toBe("Hoch");
   });
 
   it("does not roll back a newer file kind when an earlier request fails", async () => {

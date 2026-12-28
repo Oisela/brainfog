@@ -7,6 +7,7 @@ import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
 import type { Abgleich } from "../../../typen/Abgleich";
 import type { Notiz as PdfNotiz } from "../../../typen/PdfNotiz";
+import type { Prio } from "../../../typen/Prio";
 import type { Vorschlag } from "../../../typen/Vorschlag";
 import { whiteboardsListe, type BrettLektion } from "../brett/api";
 import { oeffneBrett } from "../tutor/Hineinspringen";
@@ -21,6 +22,8 @@ export interface Baum {
   cortex: string[];
   /** Folders (`""` the root) whose files may be moved. */
   verschieben: string[];
+  /** Explicit file priorities (`hoch`, `mittel`, `niedrig`) from active Cortices, keyed by file ID. */
+  prioritaeten?: Record<string, Prio>;
 }
 
 /** Where a running sync is (`Abgleichstand` in `app/src-tauri/src/dateien.rs`). */
@@ -102,6 +105,9 @@ export const explorerApi = {
   cortexEinrichten: (vault: string, ordner: string, angaben: CortexAngaben) => invoke<unknown>("cortex_einrichten", { vault, ordner, angaben }),
   /** NO6: takes the Cortex away; files, its answers and the learning state stay. */
   cortexEntfernen: (vault: string, ordner: string) => invoke<void>("cortex_entfernen", { vault, ordner }),
+  /** Sets or clears (`null`) a file's priority in an active Cortex atomically (FB3102). */
+  cortexDateiPrioritaetSetzen: (vault: string, ordner: string, datei: string, prio: Prio | null) =>
+    invoke<Prio | null>("cortex_datei_prioritaet_setzen", { vault, ordner, datei, prio }),
 };
 
 export type ExplorerApi = typeof explorerApi;

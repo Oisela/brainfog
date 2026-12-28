@@ -244,6 +244,8 @@ pub struct Baum {
     pub ordner: Vec<String>,
     pub cortex: Vec<String>,
     pub verschieben: Vec<String>,
+    /// Explicit file priorities (`hoch`, `mittel`, `niedrig`) from active Cortices, keyed by file ID.
+    pub prioritaeten: std::collections::BTreeMap<Id, lern_core::uebersicht::Prio>,
 }
 
 pub fn baum_von(v: &Vault, vault: Id) -> lern_core::Result<Baum> {
@@ -259,11 +261,13 @@ pub fn baum_von(v: &Vault, vault: Id) -> lern_core::Result<Baum> {
             verschieben.push(o.to_string());
         }
     }
+    let prioritaeten = lern_core::cortex::datei_prioritaeten(v, vault)?;
     Ok(Baum {
         dateien: dateien::dateien(v, vault)?,
         ordner,
         cortex,
         verschieben,
+        prioritaeten,
     })
 }
 
@@ -1163,6 +1167,59 @@ mod tests {
         .unwrap_err();
         assert_eq!(root_err, "kein dbus");
     }
+
+    #[test]
+    fn baum_includes_cortex_priorities_and_updates_atomically() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gedaechtnis = tmp.path().join("vault");
+        Vault::init(&gedaechtnis).unwrap();
+        let ordner = tmp.path().join("uni");
+        std::fs::create_dir_all(ordner.join("T3")).unwrap();
+        std::fs::write(ordner.join("T3/Skript.pdf"), b"%PDF").unwrap();
+        std::fs::write(ordner.join("T3/Klausur.pdf"), b"%PDF").unwrap();
+        let state = AppState::default();
+        open_vault(&state, &gedaechtnis).unwrap();
+        let vault = with_vault(&state, |v| dateien::einrichten(v, &ordner))
+            .unwrap()
+            .id;
+        with_vault(&state, |v| {
+            dateien::schalter_setzen(v, vault, "T3", Schalter::Cortex, true)
+        })
+        .unwrap();
+        with_vault(&state, |v| dateien::einlesen(v, vault)).unwrap();
+        let start = with_vault(&state, |v| baum_von(v, vault)).unwrap();
+        assert!(start.prioritaeten.is_empty());
+        let skript = start
+            .dateien
+            .iter()
+            .find(|d| d.pfad == "T3/Skript.pdf")
+            .unwrap()
+            .kennung;
+
+        let gesetzt = cortex_datei_prioritaet_setzen_von(
+            &state,
+            vault,
+            "T3",
+            skript,
+            Some(lern_core::uebersicht::Prio::Hoch),
+        )
+        .unwrap();
+        assert_eq!(gesetzt, Some(lern_core::uebersicht::Prio::Hoch));
+
+        let nachher = with_vault(&state, |v| baum_von(v, vault)).unwrap();
+        assert_eq!(
+            nachher.prioritaeten.get(&skript),
+            Some(&lern_core::uebersicht::Prio::Hoch)
+        );
+
+        let geloescht =
+            cortex_datei_prioritaet_setzen_von(&state, vault, "T3", skript, None).unwrap();
+        assert_eq!(geloescht, None);
+        assert!(with_vault(&state, |v| baum_von(v, vault))
+            .unwrap()
+            .prioritaeten
+            .is_empty());
+    }
 }
 
 /// NO6: where a folder stands (Cortex, inside one, can become one), for its right-click menu.
@@ -1206,6 +1263,30 @@ pub async fn cortex_entfernen(
     ordner: String,
 ) -> Result<(), String> {
     with_vault(&state, |v| lern_core::cortex::entfernen(v, vault, &ordner))
+}
+
+pub fn cortex_datei_prioritaet_setzen_von(
+    state: &AppState,
+    vault: Id,
+    ordner: &str,
+    datei: Id,
+    prio: Option<lern_core::uebersicht::Prio>,
+) -> Result<Option<lern_core::uebersicht::Prio>, String> {
+    with_vault(state, |v| {
+        lern_core::cortex::datei_prioritaet_setzen(v, vault, ordner, datei, prio)
+    })
+}
+
+/// Sets or clears (`null`) the priority of a file in an active Cortex atomically.
+#[tauri::command]
+pub async fn cortex_datei_prioritaet_setzen(
+    state: State<'_, AppState>,
+    vault: Id,
+    ordner: String,
+    datei: Id,
+    prio: Option<lern_core::uebersicht::Prio>,
+) -> Result<Option<lern_core::uebersicht::Prio>, String> {
+    cortex_datei_prioritaet_setzen_von(&state, vault, &ordner, datei, prio)
 }
 
 /// CX1: lists persistent learning rules for a Cortex.

@@ -2755,6 +2755,7 @@ pub fn run() {
             dateien::cortex_durchsehen,
             dateien::cortex_einrichten,
             dateien::cortex_entfernen,
+            dateien::cortex_datei_prioritaet_setzen,
             dateien::cortex_lernregeln,
             dateien::cortex_lernregel_speichern,
             dateien::cortex_lernregel_entfernen,
