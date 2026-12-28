@@ -486,7 +486,7 @@ describe("BrettFlaeche Abdeck-Modus (#2639)", () => {
     }
   });
 
-  it("explains cover mode on the toggle and in AbdeckLeiste via Hilfe, and hides duplicate matrix veils while active (#3110)", () => {
+  it("explains cover mode on the toggle and via Hilfe in the board toolbar (not in AbdeckLeiste), and hides duplicate matrix veils while active (#3110)", () => {
     const matrixKachel = { ...FORMEL, id: "matrix-1", aufdecken: true } as BrettLiegend;
     const stand = machBrett("b-3110", [matrixKachel, MERKSATZ]);
     const el = renderBrett(stand);
@@ -494,20 +494,11 @@ describe("BrettFlaeche Abdeck-Modus (#2639)", () => {
     const schalter = el.querySelector<HTMLButtonElement>('[data-testid="brett-abdecken-schalter"]')!;
     expect(schalter.title).toContain("Selbstabfragen");
     expect(schalter.title).toContain("Gewusst/Nochmal");
-    // Before cover mode, the matrix tile has its own veil.
-    expect(el.querySelectorAll(".brett-aufdecken-schleier")).toHaveLength(1);
-
-    // Activate cover mode: toggle explains Esc exit, no duplicate matrix veil on top of cover mode.
-    act(() => schalter.click());
-    expect(schalter.title).toContain("Esc");
-    expect(el.querySelectorAll(".brett-aufdecken-schleier")).toHaveLength(0);
-    expect(el.querySelector('[data-abdeckung-fuer="matrix-1"]')).not.toBeNull();
-
-    // AbdeckLeiste offers an on-demand Hilfe explanation (hover/focus/tap).
-    const leiste = el.querySelector<HTMLElement>('[data-testid="brett-abdeck-leiste"]')!;
-    const hilfeKnopf = leiste.querySelector<HTMLButtonElement>("button.hilfe-zeichen")!;
+    // Hilfe sits in the board toolbar next to the toggle (no transform containing block, no bar budget hit).
+    const steuerung = schalter.closest<HTMLElement>(".brett-steuerung")!;
+    const hilfeKnopf = steuerung.querySelector<HTMLButtonElement>("button.hilfe-zeichen")!;
     expect(hilfeKnopf).not.toBeNull();
-    const tooltip = leiste.querySelector<HTMLElement>('[role="tooltip"]')!;
+    const tooltip = steuerung.querySelector<HTMLElement>('[role="tooltip"]')!;
     expect(tooltip.hidden).toBe(true);
     expect(tooltip.textContent).toContain("Gewusst");
     expect(tooltip.textContent).toContain("Nochmal");
@@ -516,9 +507,24 @@ describe("BrettFlaeche Abdeck-Modus (#2639)", () => {
     act(() => hilfeKnopf.click());
     expect(tooltip.hidden).toBe(false);
 
+    // Before cover mode, the matrix tile has its own veil.
+    expect(el.querySelectorAll(".brett-aufdecken-schleier")).toHaveLength(1);
+
+    // Activate cover mode: toggle explains Esc exit, no duplicate matrix veil, and AbdeckLeiste stays compact without Hilfe.
+    act(() => schalter.click());
+    expect(schalter.title).toContain("Esc");
+    expect(el.querySelectorAll(".brett-aufdecken-schleier")).toHaveLength(0);
+    expect(el.querySelector('[data-abdeckung-fuer="matrix-1"]')).not.toBeNull();
+    const leiste = el.querySelector<HTMLElement>('[data-testid="brett-abdeck-leiste"]')!;
+    expect(leiste.querySelector("button.hilfe-zeichen")).toBeNull();
+
     // Leaving cover mode restores the matrix veil.
     act(() => el.querySelector<HTMLButtonElement>('[data-testid="brett-abdeck-beenden"]')!.click());
     expect(el.querySelectorAll(".brett-aufdecken-schleier")).toHaveLength(1);
+
+    // `.wb-kopf` raises its stacking context when a Hilfe popover is open so sibling bars never cover it.
+    const tutorCss = readFileSync("src/tutor/tutor-seite.css", "utf8");
+    expect(tutorCss).toMatch(/\.wb-kopf:has\(\.hilfe-text:not\(\[hidden\]\)\)\s*\{[^}]*z-index:\s*var\(--z-schwebend\)/);
   });
 });
 

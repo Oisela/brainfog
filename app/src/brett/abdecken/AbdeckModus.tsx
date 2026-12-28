@@ -1,6 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
-import { Hilfe } from "../../design/Hilfe";
 import type { Kiste } from "../geometrie";
 import {
   abdeckBox,
@@ -267,10 +266,6 @@ export function AbdeckLeiste({
       >
         Beenden
       </button>
-      <Hilfe
-        name="Abdeck-Modus"
-        text="Deckt Inhalts-Kacheln zum Selbstabfragen ab (Überschriften bleiben sichtbar). Klicke eine Kachel zum Aufdecken, markiere sie mit „Gewusst“ (G) oder „Nochmal“ (N) und wiederhole offene Punkte mit „Nur Nochmal“. Esc beendet den Modus."
-      />
     </div>
   );
 }

@@ -19,6 +19,7 @@ import { meldeBrettStand } from "./stift-bild";
 import { hilfe1Paare, uebungAngaben } from "./uebung";
 import { meldeKisten } from "../buehne/zustand";
 import { obersterDialog } from "../design/Dialog";
+import { Hilfe } from "../design/Hilfe";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
 import { useNavigation } from "../layout/navigation";
@@ -2632,6 +2633,10 @@ export function BrettFlaeche({
         <SymbolBild name="liveblick" />
         <span className="brett-wort">Abdecken</span>
       </button>
+      <Hilfe
+        name="Abdeck-Modus"
+        text="Deckt Inhalts-Kacheln zum Selbstabfragen ab (Überschriften bleiben sichtbar). Klicke eine Kachel zum Aufdecken, markiere sie mit „Gewusst“ (G) oder „Nochmal“ (N) und wiederhole offene Punkte mit „Nur Nochmal“. Esc beendet den Modus."
+      />
       {/* Last, so appearing moves nothing under the pointer (F9). */}
       {(blick || fahrZiel) && !folgend && (
         <button

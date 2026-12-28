@@ -1656,6 +1656,10 @@ describe("die Punkte (0.7, A5; 0.8, A1)", () => {
     for (const btn of menue.querySelectorAll<HTMLButtonElement>("button")) {
       expect(btn.title.trim().length).toBeGreaterThan(0);
     }
+
+    // `.plan-uebersicht` raises its stacking context when a Hilfe popover is open so `.wb-kopf` never covers it.
+    const css = readFileSync("src/brett/lektion.css", "utf8");
+    expect(css).toMatch(/\.plan-uebersicht:has\(\.hilfe-text:not\(\[hidden\]\)\)\s*\{[^}]*z-index:\s*var\(--z-schwebend\)/);
   });
 
   it("a done or the current step with tiles jumps to them on the board, the plan stays; open steps do not (issue 1173)", async () => {
