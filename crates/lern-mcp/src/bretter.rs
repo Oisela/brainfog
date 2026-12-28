@@ -100,6 +100,133 @@ fn block_aus(e: &Value, neu: &[String]) -> ToolResult<Block> {
     block::aus_json(&b).map_err(|f| format!("Fehler: `block`: {f}"))
 }
 
+/// Makes `ausschnitt` calls fault-tolerant without weakening the core's log schema:
+/// missing `bereich` defaults to the whole page, `[x, y, w, h]` converts to `{x, y, b, h}`,
+/// and missing/blank `text` defaults to `<filename>, S. <page>`.
+fn normalisiere_ausschnitt(el: &mut Map<String, Value>) -> ToolResult<()> {
+    if el.get("art").and_then(Value::as_str) != Some("ausschnitt") {
+        return Ok(());
+    }
+    match el.get("bereich") {
+        None | Some(Value::Null) => {
+            el.insert(
+                "bereich".into(),
+                json!({"x": 0.0, "y": 0.0, "b": 1.0, "h": 1.0}),
+            );
+        }
+        Some(Value::Array(werte)) => {
+            let [Some(x), Some(y), Some(b), Some(h)] = [
+                werte.first().and_then(Value::as_f64),
+                werte.get(1).and_then(Value::as_f64),
+                werte.get(2).and_then(Value::as_f64),
+                werte.get(3).and_then(Value::as_f64),
+            ] else {
+                return Err(
+                    "Fehler: `bereich` als Liste braucht genau 4 Zahlen `[x, y, b, h]` (Anteile von 0 bis 1)."
+                        .into(),
+                );
+            };
+            if werte.len() != 4 || ![x, y, b, h].into_iter().all(f64::is_finite) {
+                return Err(
+                    "Fehler: `bereich` als Liste braucht genau 4 Zahlen `[x, y, b, h]` (Anteile von 0 bis 1)."
+                        .into(),
+                );
+            }
+            el.insert("bereich".into(), json!({"x": x, "y": y, "b": b, "h": h}));
+        }
+        Some(_) => {}
+    }
+    let text_leer = el
+        .get("text")
+        .and_then(Value::as_str)
+        .is_none_or(|t| t.trim().is_empty());
+    if text_leer {
+        let quelle = el.get("quelle").and_then(Value::as_str).unwrap_or_default();
+        let name: String = if quelle.is_empty() || quelle.parse::<Id>().is_ok() {
+            "PDF-Ausschnitt".into()
+        } else {
+            lern_core::pdf::name_von(quelle).chars().take(200).collect()
+        };
+        let caption = match el.get("seite").and_then(Value::as_u64).filter(|&s| s > 0) {
+            Some(seite) => format!("{name}, S. {seite}"),
+            None => name,
+        };
+        el.insert("text".into(), Value::String(caption));
+    }
+    Ok(())
+}
+
+/// Derives missing `b`/`h` for an `ausschnitt` from the PDF page aspect ratio and `bereich`,
+/// matching `app/src/brett/werkzeug.ts` (`AUSSCHNITT_B = 40`, `QUELLZEILE = 4`). Uses `ceil` so
+/// the rendered canvas never overflows its stored height.
+fn ergaenze_ausschnitt_groesse(vault: &lern_core::Vault, el: &mut Map<String, Value>) {
+    const AUSSCHNITT_B: f64 = 40.0;
+    const QUELLZEILE: f64 = 4.0;
+    if el.get("art").and_then(Value::as_str) != Some("ausschnitt") {
+        return;
+    }
+    let hat_b = el.get("b").and_then(Value::as_f64).filter(|&v| v > 0.0);
+    let hat_h = el.get("h").and_then(Value::as_f64).filter(|&v| v > 0.0);
+    if hat_b.is_some() && hat_h.is_some() {
+        return;
+    }
+    let Some(quelle) = el.get("quelle").and_then(Value::as_str) else {
+        return;
+    };
+    let Some(seite) = el
+        .get("seite")
+        .and_then(Value::as_u64)
+        .and_then(|s| u32::try_from(s).ok())
+        .filter(|&s| s > 0)
+    else {
+        return;
+    };
+    let Some(bereich) = el.get("bereich").and_then(Value::as_object) else {
+        return;
+    };
+    let (Some(bb), Some(bh)) = (
+        bereich
+            .get("b")
+            .and_then(Value::as_f64)
+            .filter(|&v| v > 0.0),
+        bereich
+            .get("h")
+            .and_then(Value::as_f64)
+            .filter(|&v| v > 0.0),
+    ) else {
+        return;
+    };
+    let Ok(datei) = bretter::ausschnitt_pdf(vault, quelle) else {
+        return;
+    };
+    let Ok(Some(fund)) = lern_core::pdf::fund(vault, &datei) else {
+        return;
+    };
+    let Ok(format) = lern_core::pdf::seitenformat(&fund.pfad, seite) else {
+        return;
+    };
+    let verhaeltnis = (bh * format) / bb;
+    if !verhaeltnis.is_finite() || verhaeltnis <= 0.0 {
+        return;
+    }
+    match (hat_b, hat_h) {
+        (None, None) => {
+            let h = (AUSSCHNITT_B * verhaeltnis).ceil().max(1.0) + QUELLZEILE;
+            el.insert("b".into(), json!(AUSSCHNITT_B as i64));
+            el.insert("h".into(), json!(h as i64));
+        }
+        (Some(b), None) => {
+            let h = (b * verhaeltnis).ceil().max(1.0) + QUELLZEILE;
+            el.insert("h".into(), json!(h as i64));
+        }
+        (None, Some(h)) => {
+            let b = ((h - QUELLZEILE).max(1.0) / verhaeltnis).floor().max(1.0);
+            el.insert("b".into(), json!(b as i64));
+        }
+        (Some(_), Some(_)) => {}
+    }
+}
+
 /// The events of one call, in this order: `aendere`, `weg`, `elemente`, `verbinde`. New elements
 /// and connections get their ID here; `verbinde` may name an element of this call by its number
 /// (`1` is the first of `elemente`), and so may `neben`, `unter` and `an` of an element. The place
@@ -147,6 +274,7 @@ fn ereignisse(e: &Value) -> ToolResult<(Vec<Event>, Vec<String>, Vec<String>)> {
         };
         let mut el = el.clone();
         el.insert("id".into(), neu[i].clone().into());
+        normalisiere_ausschnitt(&mut el)?;
         let tabelle = el.get("art").and_then(Value::as_str) == Some("tabelle");
         if let Some(g) = el.get("graph").filter(|_| tabelle) {
             let g = nummer(&neu, g, &format!("elemente[{i}].graph"))?;
@@ -734,6 +862,9 @@ impl Werkzeuge {
             .filter(|ev| ev.get("art").and_then(Value::as_str) == Some("brett_lege"))
             .filter_map(|ev| ev.get_mut("element").and_then(Value::as_object_mut))
             .collect::<Vec<_>>();
+        for el in &mut neue {
+            ergaenze_ausschnitt_groesse(&self.vault, el);
+        }
         let lag = vorher.as_ref().map_or(&[][..], |st| &st.elemente[..]);
         bretter::felder::in_felder(lag, &liegt, &mut neue).map_err(|f| format!("Fehler: {f}"))?;
         let neue_ref: Vec<&serde_json::Map<String, Value>> = neue.iter().map(|m| &**m).collect();
@@ -2816,5 +2947,179 @@ mod tests {
             .unwrap(),
         );
         assert_eq!(err["schritte"][0]["ergebnis"], "einheit", "{err}");
+    }
+
+    #[test]
+    fn brett_lege_ausschnitt_normalizes_array_and_defaults_caption_and_whole_page() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let pdf_pfad = vault
+            .path("quellen")
+            .join("dateien")
+            .join("Optik/Skript.pdf");
+        std::fs::create_dir_all(pdf_pfad.parent().unwrap()).unwrap();
+        std::fs::write(&pdf_pfad, lern_core::testvault::pdf("Skript", 2)).unwrap();
+
+        let board = bretter::anlegen(vault, "Abbildungen", None, None, None).unwrap();
+        let wunsch = Wunsch::default();
+
+        // 1. Array `[x, y, w, h]` normalized to `{x, y, b, h}` + automatic caption + default size.
+        let r1 = w.brett_lege(
+            &json!({
+                "brett": board.id,
+                "elemente": [{
+                    "art": "ausschnitt",
+                    "quelle": "Optik/Skript.pdf",
+                    "seite": 2,
+                    "bereich": [0.1, 0.2, 0.6, 0.3]
+                }]
+            }),
+            &wunsch,
+        );
+        assert!(r1.is_ok(), "{r1:?}");
+
+        // 2. Whole page when `bereich` is omitted + explicit caption kept.
+        let r2 = w.brett_lege(
+            &json!({
+                "brett": board.id,
+                "elemente": [{
+                    "art": "ausschnitt",
+                    "quelle": "Optik/Skript.pdf",
+                    "seite": 1,
+                    "text": "Abb. 1: Übersicht"
+                }]
+            }),
+            &wunsch,
+        );
+        assert!(r2.is_ok(), "{r2:?}");
+
+        // 3. Invalid page rejected with German message.
+        let err_seite = w
+            .brett_lege(
+                &json!({
+                    "brett": board.id,
+                    "elemente": [{
+                        "art": "ausschnitt",
+                        "quelle": "Optik/Skript.pdf",
+                        "seite": 5
+                    }]
+                }),
+                &wunsch,
+            )
+            .unwrap_err();
+        assert!(
+            err_seite.contains("nur 2 Seiten") && err_seite.contains("Seite 5"),
+            "{err_seite}"
+        );
+
+        // 4. Invalid array length rejected.
+        let err_bereich = w
+            .brett_lege(
+                &json!({
+                    "brett": board.id,
+                    "elemente": [{
+                        "art": "ausschnitt",
+                        "quelle": "Optik/Skript.pdf",
+                        "seite": 1,
+                        "bereich": [0.1, 0.2]
+                    }]
+                }),
+                &wunsch,
+            )
+            .unwrap_err();
+        assert!(err_bereich.contains("4 Zahlen"), "{err_bereich}");
+
+        // 5. Path traversal rejected.
+        let err_pfad = w
+            .brett_lege(
+                &json!({
+                    "brett": board.id,
+                    "elemente": [{
+                        "art": "ausschnitt",
+                        "quelle": "../geheim.pdf",
+                        "seite": 1
+                    }]
+                }),
+                &wunsch,
+            )
+            .unwrap_err();
+        assert!(err_pfad.contains("`quelle`"), "{err_pfad}");
+
+        let stand = bretter::lesen(vault, &board.id).unwrap();
+        assert_eq!(stand.elemente.len(), 2);
+        let e1 = &stand.elemente[0].element;
+        assert_eq!(e1["text"], "Skript.pdf, S. 2");
+        assert_eq!(
+            e1["bereich"],
+            json!({"x": 0.1, "y": 0.2, "b": 0.6, "h": 0.3})
+        );
+        // Crop on A4 portrait (595×842): ceil(40 * 0.3 * 842 / (0.6 * 595)) + 4 = 29 + 4 = 33.
+        assert_eq!(e1["b"], 40);
+        assert_eq!(e1["h"], 33);
+        let e2 = &stand.elemente[1].element;
+        assert_eq!(e2["text"], "Abb. 1: Übersicht");
+        assert_eq!(
+            e2["bereich"],
+            json!({"x": 0.0, "y": 0.0, "b": 1.0, "h": 1.0})
+        );
+        // Whole A4 portrait page (595×842): ceil(40 * 842 / 595) + 4 = 57 + 4 = 61.
+        assert_eq!(e2["b"], 40);
+        assert_eq!(e2["h"], 61);
+        let format = 842.0 / 595.0;
+        let bild_h = e2["b"].as_f64().unwrap() * format;
+        assert!(e2["h"].as_f64().unwrap() - 4.0 >= bild_h, "{e2:?}");
+
+        // 6. Portrait whole page in an explicit 1×1 matrix cell shrinks width instead of clipping.
+        let r_matrix = w.brett_lege(
+            &json!({
+                "brett": board.id,
+                "elemente": [{
+                    "art": "ausschnitt",
+                    "quelle": "Optik/Skript.pdf",
+                    "seite": 1,
+                    "raster": "Abb",
+                    "col": 0,
+                    "row": 0
+                }]
+            }),
+            &wunsch,
+        );
+        assert!(r_matrix.is_ok(), "{r_matrix:?}");
+        let stand = bretter::lesen(vault, &board.id).unwrap();
+        let em = &stand.elemente[2].element;
+        assert_eq!(em["h"], 44);
+        let emb = em["b"].as_f64().unwrap();
+        assert!(emb < 40.0 && emb * format <= 40.0, "{em:?}");
+
+        // 7. Portrait whole page in a `brett_block` auto-matrix gets a 1×2 cell and fits cleanly.
+        let block_board = bretter::anlegen(vault, "BlockAbb", None, None, None).unwrap();
+        let r_block = w.brett_block(
+            &json!({
+                "brett": block_board.id,
+                "elemente": [{
+                    "art": "ausschnitt",
+                    "quelle": "Optik/Skript.pdf",
+                    "seite": 1
+                }],
+                "block": {
+                    "thema": "Abbildung",
+                    "art": "frei",
+                    "schritte": [{
+                        "satz": "Hier ist die ganze Seite aus dem Skript.",
+                        "kachel": 1
+                    }]
+                }
+            }),
+            &wunsch,
+        );
+        assert!(r_block.is_ok(), "{r_block:?}");
+        let bstand = bretter::lesen(vault, &block_board.id).unwrap();
+        let eb = &bstand.elemente[0].element;
+        assert_eq!(eb["spanB"], 1, "{eb:?}");
+        assert_eq!(eb["spanH"], 2, "{eb:?}");
+        assert_eq!(eb["b"], 56, "{eb:?}");
+        let ebh = eb["h"].as_f64().unwrap();
+        assert!(ebh <= 92.0 && ebh - 4.0 >= 56.0 * format, "{eb:?}");
     }
 }

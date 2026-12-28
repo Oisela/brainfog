@@ -1540,6 +1540,35 @@ fn an_ausschnitt_of_a_pdf_not_on_this_device_is_refused_with_what_to_send() {
 }
 
 #[test]
+fn an_ausschnitt_rejects_page_beyond_real_pdf_and_accepts_valid_page() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "PDF", None, None, None).unwrap();
+    let pfad = v.path("quellen").join("dateien").join("Optik/Skript.pdf");
+    std::fs::create_dir_all(pfad.parent().unwrap()).unwrap();
+    std::fs::write(&pfad, crate::testvault::pdf("Skript", 2)).unwrap();
+
+    let lege = |seite: u32, quelle: &str| {
+        let mut el = ausschnitt_el(quelle);
+        el["seite"] = json!(seite);
+        anhaengen(
+            &v,
+            &k.id,
+            ev(json!({"art": "brett_lege", "element": el, "wer": "tutor"})),
+            jetzt(),
+        )
+    };
+
+    lege(2, "Optik/Skript.pdf").unwrap();
+    let err = lege(3, "Optik/Skript.pdf").unwrap_err().to_string();
+    assert!(
+        err.contains("nur 2 Seiten") && err.contains("Seite 3"),
+        "{err}"
+    );
+    let traversal = lege(1, "../geheim.pdf").unwrap_err().to_string();
+    assert!(traversal.contains("`quelle`"), "{traversal}");
+}
+
+#[test]
 fn an_ausschnitt_of_an_exam_kept_back_is_refused_and_never_shown() {
     let (d, v) = beispiel();
     pdf_zurueckhalten(d.path());

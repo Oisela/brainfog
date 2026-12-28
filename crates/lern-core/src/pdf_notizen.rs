@@ -64,7 +64,7 @@ fn text_pruefen(text: &str) -> Result<&str> {
 }
 
 /// The visible box of a page (`/CropBox`, else `/MediaBox`, also inherited) as x0, y0, x1, y1.
-fn rahmen(doc: &Document, seite: ObjectId) -> Option<[f32; 4]> {
+pub(crate) fn rahmen(doc: &Document, seite: ObjectId) -> Option<[f32; 4]> {
     let mut knoten = doc.get_dictionary(seite).ok()?;
     // A page tree deeper than this is a loop.
     for _ in 0..32 {

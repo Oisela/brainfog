@@ -529,6 +529,75 @@ pub fn meta(vault: &Vault, datei: &str) -> Result<(u64, u64)> {
     Ok((mtime_ms, m.len()))
 }
 
+fn oeffne_lopdf(pfad: &Path) -> Result<(u64, std::path::PathBuf)> {
+    let groesse = std::fs::metadata(pfad).map_err(io(pfad))?.len();
+    if groesse > MAX_BYTES {
+        return Err(Error::Rejected(format!(
+            "Das PDF ist zu groß zum Prüfen ({} MB).",
+            groesse / (1024 * 1024)
+        )));
+    }
+    Ok((groesse, pfad.to_path_buf()))
+}
+
+/// Number of pages in a local PDF, parsed with `lopdf` on the large-stack PDF worker.
+/// Zero pages (e.g. password-protected PDFs loaded silently by `lopdf`) count as unreadable so
+/// callers fall back to `pdf.js`.
+pub fn seitenanzahl(pfad: &Path) -> Result<u32> {
+    let (_groesse, pfad) = oeffne_lopdf(pfad)?;
+    crate::pdftext::mit_pdf_worker(move || {
+        let doc = lopdf::Document::load(&pfad)
+            .map_err(|e| Error::Rejected(format!("Das PDF konnte nicht gelesen werden: {e}")))?;
+        let len = doc.get_pages().len();
+        if len == 0 {
+            return Err(Error::Rejected(
+                "Das PDF enthält keine lesbaren Seiten.".into(),
+            ));
+        }
+        u32::try_from(len).map_err(|_| Error::Rejected("Das PDF hat zu viele Seiten.".into()))
+    })
+}
+
+/// Display aspect ratio (`height / width`) of 1-based page `seite`, respecting `/CropBox`,
+/// `/MediaBox`, and `/Rotate` (including inherited values).
+pub fn seitenformat(pfad: &Path, seite: u32) -> Result<f64> {
+    let (_groesse, pfad) = oeffne_lopdf(pfad)?;
+    crate::pdftext::mit_pdf_worker(move || {
+        let doc = lopdf::Document::load(&pfad)
+            .map_err(|e| Error::Rejected(format!("Das PDF konnte nicht gelesen werden: {e}")))?;
+        let id = *doc
+            .get_pages()
+            .get(&seite)
+            .ok_or_else(|| Error::Rejected(format!("Seite {seite} gibt es im PDF nicht.")))?;
+        let [x0, y0, x1, y1] = crate::pdf_notizen::rahmen(&doc, id)
+            .ok_or_else(|| Error::Rejected("Das PDF hat keine gültige Seitengröße.".into()))?;
+        let (mut b, mut h) = ((x1 - x0) as f64, (y1 - y0) as f64);
+        let mut knoten = doc.get_dictionary(id).ok();
+        for _ in 0..32 {
+            let Some(dict) = knoten else { break };
+            if let Ok(rot) = dict
+                .get_deref(b"Rotate", &doc)
+                .and_then(lopdf::Object::as_i64)
+            {
+                if rot.rem_euclid(180) == 90 {
+                    std::mem::swap(&mut b, &mut h);
+                }
+                break;
+            }
+            knoten = dict
+                .get_deref(b"Parent", &doc)
+                .ok()
+                .and_then(|o| o.as_dict().ok());
+        }
+        if !(b.is_finite() && h.is_finite() && b > 0.0 && h > 0.0) {
+            return Err(Error::Rejected(
+                "Das PDF hat keine gültige Seitengröße.".into(),
+            ));
+        }
+        Ok(h / b)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -962,5 +1031,83 @@ mod tests {
         std::fs::write(&pfad, b"%PDF-1.4\n1234567890").unwrap();
         let (_mtime2, len2) = meta(&vault, "kap1.pdf").unwrap();
         assert_eq!(len2, 19);
+    }
+
+    #[test]
+    fn seitenanzahl_counts_valid_pdf_pages_and_rejects_bad_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf_pfad = dir.path().join("skript.pdf");
+        std::fs::write(&pdf_pfad, crate::testvault::pdf("Skript", 3)).unwrap();
+        assert_eq!(seitenanzahl(&pdf_pfad).unwrap(), 3);
+
+        let kaputt = dir.path().join("kaputt.pdf");
+        std::fs::write(&kaputt, b"kein pdf").unwrap();
+        assert!(seitenanzahl(&kaputt).is_err());
+
+        let fehlt = dir.path().join("fehlt.pdf");
+        assert!(seitenanzahl(&fehlt).is_err());
+
+        // Zero-page PDFs (as lopdf yields for encrypted files) must return Err so callers fall back.
+        use lopdf::dictionary;
+        let mut leer_doc = lopdf::Document::with_version("1.5");
+        let pages_id = leer_doc.add_object(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![],
+            "Count" => 0,
+        });
+        let catalog_id = leer_doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        leer_doc.trailer.set("Root", catalog_id);
+        let leer_pfad = dir.path().join("leer.pdf");
+        leer_doc.save(&leer_pfad).unwrap();
+        assert!(seitenanzahl(&leer_pfad).is_err());
+    }
+
+    #[test]
+    fn seitenformat_respects_mediabox_cropbox_and_rotate() {
+        let dir = tempfile::tempdir().unwrap();
+        let a4_pfad = dir.path().join("a4.pdf");
+        std::fs::write(&a4_pfad, crate::testvault::pdf("Skript", 1)).unwrap();
+        let f = seitenformat(&a4_pfad, 1).unwrap();
+        assert!((f - (842.0 / 595.0)).abs() < 1e-4, "{f}");
+        assert!(seitenformat(&a4_pfad, 2).is_err());
+
+        use lopdf::dictionary;
+        let mut doc = lopdf::Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let p_rot = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Rotate" => 90,
+        });
+        let p_crop = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "CropBox" => vec![0.into(), 0.into(), 400.into(), 200.into()],
+        });
+        doc.objects.insert(
+            pages_id,
+            lopdf::Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![p_rot.into(), p_crop.into()],
+                "Count" => 2,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let pfad = dir.path().join("sonder.pdf");
+        doc.save(&pfad).unwrap();
+
+        let f_rot = seitenformat(&pfad, 1).unwrap();
+        assert!((f_rot - (595.0 / 842.0)).abs() < 1e-4, "{f_rot}");
+        let f_crop = seitenformat(&pfad, 2).unwrap();
+        assert!((f_crop - 0.5).abs() < 1e-4, "{f_crop}");
     }
 }
