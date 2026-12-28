@@ -142,12 +142,14 @@ function ProbeRahmen({ bitte, fertig, tafelApi }: { bitte: ProbeBitte; fertig: (
     void schreibe(e).finally(() => fertigRef.current());
   };
   const stumm = () => abschluss({ schritte: 0, teile: [], regler: [], befunde: [{ schritt: 0, text: STUMM }] });
+  const stummRef = useRef(stumm);
+  stummRef.current = stumm;
   useEffect(() => {
     let aktuell = true;
     erledigt.current = false;
     tafelApi
       .tafel(bitte.tafel)
-      .then((d) => aktuell && setQuelle(erklaerQuelle(d, tafelApi)))
+      .then((d) => aktuell && !erledigt.current && setQuelle(erklaerQuelle(d, tafelApi)))
       // A tafel the core cannot show takes no `wb_probe` either: the preparation hears it from its own wait.
       .catch(() => {
         if (!aktuell || erledigt.current) return;
@@ -158,12 +160,11 @@ function ProbeRahmen({ bitte, fertig, tafelApi }: { bitte: ProbeBitte; fertig: (
       aktuell = false;
     };
   }, [bitte.tafel, tafelApi]);
-  // If the frame never fires `onBereit` or `onKeinApplet`, report STUMM after 10 s so the queue never hangs.
+  // Run the 10 s guard from mount so a hanging `tafelApi.tafel()` never blocks the single global probe slot.
   useEffect(() => {
-    if (!quelle) return;
-    const t = setTimeout(() => stumm(), 10_000);
+    const t = setTimeout(() => stummRef.current(), 10_000);
     return () => clearTimeout(t);
-  }, [quelle]);
+  }, []);
   if (!quelle) return null;
   return (
     <div style={{ ...VERBORGEN, width: bitte.breite ?? GROESSE.breite, height: bitte.hoehe ?? GROESSE.hoehe }} aria-hidden="true">
@@ -289,7 +290,8 @@ export function ProbeLaeufer({
       if (gabFrei) meldeProbeFrei();
     };
   }, [api]);
-  const naechste = offen[0];
+  const aktivBitte = aktivKey ? offen.find((x) => x.tafel + x.t === aktivKey) : undefined;
+  const naechste = aktivBitte ?? offen.at(-1);
   const naechsteKey = naechste ? naechste.tafel + naechste.t : null;
   // Claim the single global probe slot in an effect (StrictMode/concurrent safe).
   useEffect(() => {

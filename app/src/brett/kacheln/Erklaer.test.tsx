@@ -176,8 +176,8 @@ describe("die Probe im verborgenen Rahmen (Testpunkt 2)", () => {
     );
     await warte();
 
-    // Only the first probe iframe is started while it is still loading; the second waits.
-    expect(offenTaefel).toEqual([TAFEL]);
+    // Newest pending probe runs first so fresh requests never wait behind stale silent ones; only one frame runs at a time.
+    expect(offenTaefel).toEqual([TAFEL2]);
     expect(ziel.querySelectorAll(".rahmen")).toHaveLength(0);
 
     // Rapid beiVerlauf notifications do not duplicate the in-flight probe.
@@ -186,21 +186,64 @@ describe("die Probe im verborgenen Rahmen (Testpunkt 2)", () => {
       beiVerlaufCb?.();
     });
     await warte();
-    expect(offenTaefel).toEqual([TAFEL]);
+    expect(offenTaefel).toEqual([TAFEL2]);
 
-    // Finish probe 1: probe 2 starts right after.
-    await act(async () => {
-      aufloeser[TAFEL](tafelDaten(TAFEL));
-    });
-    await warte();
-    expect(offenTaefel).toEqual([TAFEL, TAFEL2]);
-
+    // Finish probe 2: probe 1 starts right after.
     await act(async () => {
       aufloeser[TAFEL2](tafelDaten(TAFEL2));
     });
     await warte();
+    expect(offenTaefel).toEqual([TAFEL2, TAFEL]);
+
+    await act(async () => {
+      aufloeser[TAFEL](tafelDaten(TAFEL));
+    });
+    await warte();
     expect(ziel.querySelectorAll(".rahmen")).toHaveLength(0);
     expect(aufrufe("wb_protokoll")).toHaveLength(2);
+  });
+
+  it("releases the single global probe slot after 10 s even if tafelApi.tafel() hangs forever", async () => {
+    vi.useFakeTimers();
+    try {
+      befehle.erklaer_proben_offen = () => [
+        { plan: PLAN, tafel: TAFEL, t: "h1" },
+        { plan: PLAN, tafel: TAFEL2, t: "h2" },
+      ];
+      const offenTaefel: string[] = [];
+      let loeseErste: ((d: ReturnType<typeof tafelDaten>) => void) | undefined;
+      const tafelApi = {
+        tafel: (id: string) => {
+          offenTaefel.push(id);
+          if (id === TAFEL2) return new Promise<ReturnType<typeof tafelDaten>>(() => {});
+          return new Promise<ReturnType<typeof tafelDaten>>((res) => {
+            loeseErste = res;
+          });
+        },
+      } as never;
+      const probeApi = { beiVerlauf: async () => () => {} } as never;
+
+      await act(async () => root.render(<ProbeLaeufer api={probeApi} tafelApi={tafelApi} />));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(offenTaefel).toEqual([TAFEL2]);
+
+      // After 10 s the hanging probe reports STUMM and frees the slot for the next probe.
+      await act(async () => vi.advanceTimersByTimeAsync(10_000));
+      expect(aufrufe("wb_protokoll")).toEqual([
+        expect.objectContaining({
+          ereignis: expect.objectContaining({ art: "wb_probe", tafel: TAFEL2, befunde: [{ schritt: 0, text: "Die Probe kam nicht zurück (10 s)." }] }),
+        }),
+      ]);
+      expect(offenTaefel).toEqual([TAFEL2, TAFEL]);
+
+      await act(async () => {
+        loeseErste?.(tafelDaten(TAFEL));
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(aufrufe("wb_protokoll")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("coalesces overlapping beiVerlauf calls so erklaer_proben_offen runs at most one follow-up (#3116)", async () => {
