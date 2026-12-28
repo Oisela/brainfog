@@ -407,6 +407,39 @@ body:has(.testvault-streifen) .live-marke {
     opacity: 0.35;
   }
 }
+/* #3119: the sync-now cloud next to the dot, coloured like the state. */
+.sync-jetzt {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.sync-jetzt:hover:not(:disabled) {
+  background: var(--faint);
+  color: var(--ink);
+}
+.sync-jetzt:disabled {
+  cursor: default;
+}
+.sync-jetzt.laeuft {
+  color: var(--status-laeuft);
+}
+.sync-jetzt.laeuft svg {
+  animation: sync-puls 1.2s ease-in-out infinite;
+}
+.sync-jetzt.warnung {
+  color: var(--status-hilfe);
+}
+.sync-jetzt.fehler {
+  color: var(--status-fehler);
+}
 
 /* Hans' bar (UI-G-2, tutor/frei/HansLeiste) stands at the bottom of the places to learn: what floats
    in the bottom corner sits above it instead of over its field. --leiste-unten is measured. */

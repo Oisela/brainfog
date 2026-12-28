@@ -387,6 +387,8 @@ export interface FeedbackAnhang {
   extern?: boolean;
   /** Opt-in flag (CR2632): appends strictly redacted technical log lines (no study data). */
   mit_log?: boolean;
+  /** Opt-in flag (#3118): an answer or A/B/C preview from the lead is wanted. */
+  rueckmeldung_gewuenscht?: boolean;
 }
 
 export type { AbsturzBefund };

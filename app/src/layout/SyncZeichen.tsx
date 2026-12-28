@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { autoSyncStand, beiAutoSync, type AutoStand } from "../api";
+import { syncJetzt } from "../einstellungen/befehle";
+import { zeitpunktText } from "../einstellungen/meldungen";
 import { meldeAppFehler } from "../feedback/konsole";
 import { KonfliktDialog } from "../sync/KonfliktDialog";
 import { syncV2Store } from "../sync/store";
@@ -16,6 +18,8 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   const [popoverOrt, setPopoverOrt] = useState({ top: 48, right: 12 });
   const [assistentOffen, setAssistentOffen] = useState(false);
   const [konflikteOffen, setKonflikteOffen] = useState(false);
+  // Manual git sync in flight: its outcome arrives as an auto-sync event (`Botschaft::NachHand`).
+  const [gitLaeuft, setGitLaeuft] = useState(false);
   const knopfRef = useRef<HTMLButtonElement>(null);
   // Re-renders the "heute 08:12" of the last sync after midnight; once a minute is plenty.
   const [jetzt, setJetzt] = useState(() => new Date());
@@ -88,6 +92,22 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   } else {
     z = gitZeichen ?? { text: "Sync einrichten", titel: "Sync v2 einrichten.", art: "ruhig" };
   }
+  if (gitLaeuft && !v2Aktiv) z = { ...z, text: "Gleicht ab …", art: "laeuft" };
+  const kannJetzt = v2Aktiv || gitZeichen !== null;
+  const zuletzt = v2Aktiv && v2.zuletzt ? ` Zuletzt abgeglichen ${zeitpunktText(v2.zuletzt, jetzt)}.` : "";
+
+  /** #3119: one click syncs at once, through the same paths as the popover and the settings. */
+  function jetztAbgleichen() {
+    if (v2Aktiv) {
+      void syncV2Store.jetztAbgleichen();
+      return;
+    }
+    setGitLaeuft(true);
+    // A failure is shown by the auto-sync event that follows, so it is not reported twice here.
+    syncJetzt()
+      .catch(() => {})
+      .finally(() => setGitLaeuft(false));
+  }
 
   useEffect(() => {
     if (!popoverOffen) return;
@@ -124,6 +144,23 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
         </svg>
         {!schmal && <span className="sync-text">{z.text}</span>}
       </button>
+      {kannJetzt && (
+        <button
+          type="button"
+          className={`sync-jetzt ${z.art}`}
+          aria-label="Jetzt abgleichen"
+          title={`${z.text}. ${z.titel}${zuletzt} Klicken: jetzt abgleichen.`}
+          data-testid="sync-jetzt"
+          disabled={z.art === "laeuft"}
+          onClick={jetztAbgleichen}
+        >
+          {/* A cloud, not circling arrows: those already mean "Karten wiederholen" in the header. */}
+          <svg viewBox="0 0 24 24" width={17} height={17} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M7 19a4.5 4.5 0 0 1-.7-8.95A6 6 0 0 1 17.7 9.1 4.5 4.5 0 0 1 17 19H7Z" />
+            <path d="M12 16.5v-5M9.8 13.7 12 11.5l2.2 2.2" />
+          </svg>
+        </button>
+      )}
 
       {popoverOffen &&
         createPortal(

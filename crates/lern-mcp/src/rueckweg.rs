@@ -49,6 +49,9 @@ fn feedback_json(e: &FeedbackEintrag) -> Value {
     if e.ist_extern {
         v["extern"] = json!(true);
     }
+    if e.rueckmeldung_gewuenscht {
+        v["rueckmeldung_gewuenscht"] = json!(true);
+    }
     v
 }
 

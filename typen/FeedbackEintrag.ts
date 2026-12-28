@@ -34,4 +34,8 @@ text?: string, screenshot?: string,
 /**
  * True when marked for public sharing (`extern: true`). Absent or false means private/local.
  */
-extern?: boolean, };
+extern?: boolean, 
+/**
+ * True when the learner asked for an answer or A/B/C preview (`rueckmeldung_gewuenscht: true`).
+ */
+rueckmeldung_gewuenscht?: boolean, };

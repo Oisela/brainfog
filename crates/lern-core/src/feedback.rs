@@ -177,6 +177,9 @@ pub struct Feedback {
     /// Opt-in flag: true when marked for public sharing (written as `extern: true` in frontmatter).
     /// False by default so local/private feedback stays unchanged.
     pub ist_extern: bool,
+    /// The learner explicitly wants an answer or an A/B/C preview from the lead (#3118);
+    /// without it the lead decides. Written as `rueckmeldung_gewuenscht: true`, omitted if false.
+    pub rueckmeldung_gewuenscht: bool,
 }
 
 /// Longest voice feedback in seconds: the app stops by itself after 30 minutes.
@@ -339,6 +342,9 @@ fn speichere_als(vault: &Vault, fb: &Feedback, id: Id) -> Result<PathBuf> {
     }
     if fb.ist_extern {
         doc.set("extern", true);
+    }
+    if fb.rueckmeldung_gewuenscht {
+        doc.set("rueckmeldung_gewuenscht", true);
     }
 
     let k = &fb.kontext;
@@ -808,6 +814,10 @@ pub struct FeedbackEintrag {
     #[serde(rename = "extern", skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(rename = "extern", as = "Option<bool>", optional))]
     pub ist_extern: bool,
+    /// True when the learner asked for an answer or A/B/C preview (`rueckmeldung_gewuenscht: true`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub rueckmeldung_gewuenscht: bool,
 }
 
 /// Reads the feedback status from frontmatter, handling case differences, common closed/done
@@ -907,6 +917,11 @@ fn eintrag_aus(pfad: &Path) -> Option<FeedbackEintrag> {
         ist_extern: doc
             .meta
             .get("extern")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        rueckmeldung_gewuenscht: doc
+            .meta
+            .get("rueckmeldung_gewuenscht")
             .and_then(Value::as_bool)
             .unwrap_or(false),
     })
@@ -2580,6 +2595,58 @@ mod tests {
                 .and_then(serde_json::Value::as_bool),
             Some(true)
         );
+    }
+
+    #[test]
+    fn rueckmeldung_gewuenscht_roundtrips_and_is_omitted_when_false() {
+        let (_d, v) = vault();
+        let ohne_pfad = speichere(&v, &fb("Main entscheidet")).unwrap();
+        assert!(!frontmatter::read(&ohne_pfad)
+            .unwrap()
+            .meta
+            .contains_key("rueckmeldung_gewuenscht"));
+
+        let mut mit = fb("Bitte A/B/C zeigen");
+        mit.rueckmeldung_gewuenscht = true;
+        let mit_doc = frontmatter::read(&speichere(&v, &mit).unwrap()).unwrap();
+        assert_eq!(
+            mit_doc
+                .meta
+                .get("rueckmeldung_gewuenscht")
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(mit_doc.meta.get("schema").and_then(Value::as_u64), Some(1));
+
+        let liste = feedback_liste(&v).unwrap();
+        let e_ohne = liste
+            .iter()
+            .find(|e| e.titel == "Main entscheidet")
+            .unwrap();
+        let e_mit = liste
+            .iter()
+            .find(|e| e.titel == "Bitte A/B/C zeigen")
+            .unwrap();
+        assert!(!e_ohne.rueckmeldung_gewuenscht);
+        assert!(e_mit.rueckmeldung_gewuenscht);
+        let json_ohne = serde_json::to_value(e_ohne).unwrap();
+        assert!(json_ohne.get("rueckmeldung_gewuenscht").is_none());
+        assert_eq!(
+            serde_json::to_value(e_mit).unwrap()["rueckmeldung_gewuenscht"],
+            serde_json::Value::Bool(true)
+        );
+    }
+
+    #[test]
+    fn old_markdown_without_rueckmeldung_gewuenscht_reads_as_false() {
+        let (_d, v) = vault();
+        schreibe_md(
+            &v,
+            "01JD0000000000000000000020-alt.md",
+            "---\nid: 01JD0000000000000000000020\ntyp: feedback\nschema: 1\ntitel: Alt\n---\nText\n",
+        );
+        let liste = feedback_liste(&v).unwrap();
+        assert!(!liste[0].rueckmeldung_gewuenscht);
     }
 
     #[test]
