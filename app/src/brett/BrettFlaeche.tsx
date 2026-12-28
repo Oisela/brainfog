@@ -491,8 +491,8 @@ export function BrettFlaeche({
   };
   leisteGrenzenRef.current = leisteGrenzen;
 
-  const zeige = useCallback(
-    (ids: Iterable<string> | null, gleitend = true, k = kisten, kamera = rahme) => {
+  const kamFuer = useCallback(
+    (ids: Iterable<string> | null, k = kisten, kamera = rahme): Kamera | null => {
       const liste = ids ? [...ids] : null;
       // Include `.lb-kopf` (style picker + PDF button above the sheet) only when framing, not in tile bounds.
       const koepfe = new Map<string, HTMLElement>();
@@ -514,9 +514,16 @@ export function BrettFlaeche({
       const ziel = liste ? huelle(auswahl) : (huelle(auswahl) ?? huelle(k.values()));
       const frei = groesse();
       const neu = ziel && kamera(ziel, frei.b, frei.h);
-      if (neu) setze({ ...neu, x: neu.x + frei.x, y: neu.y + frei.y }, gleitend);
+      return neu ? { ...neu, x: neu.x + frei.x, y: neu.y + frei.y } : null;
     },
-    [kisten, setze],
+    [kisten],
+  );
+  const zeige = useCallback(
+    (ids: Iterable<string> | null, gleitend = true, k = kisten, kamera = rahme) => {
+      const neu = kamFuer(ids, k, kamera);
+      if (neu) setze(neu, gleitend);
+    },
+    [kamFuer, setze],
   );
 
   // Where the tutor is: the middle of his block's tiles shown so far (F10), measured in `m`.
@@ -562,9 +569,10 @@ export function BrettFlaeche({
     return folgeBlick(kam, kisten(kern), gruppe, frei, 32, offen);
   };
 
-  // Remember the last tile targeted by KACHEL_FAHREN so "Zum Tutor" also works cleanly on dev/step boards without a live `blick`.
-  const letztesFahrZiel = useRef<string | null>(null);
+  // Remember the last tile(s) targeted by KACHEL_FAHREN so "Zum Tutor" also works cleanly on dev/step boards without a live `blick`.
+  const letztesFahrZiel = useRef<string[] | null>(null);
   const [fahrZiel, setFahrZiel] = useState<string | null>(null);
+  const fahrKisten = (ids: string[]) => (ids.every((id) => gemessen.current.has(id)) ? gemessen.current : kisten);
 
   // Not following: the old block still counts as where he is, and a resize would pull the view back to it.
   const zeigeKapitelJetzt = useRef(() => {});
@@ -572,8 +580,8 @@ export function BrettFlaeche({
     folge(true);
     folgt.current = false;
     amBlatt.current = true;
-    letztesFahrZiel.current = kapitel.current[0];
-    setFahrZiel(letztesFahrZiel.current);
+    letztesFahrZiel.current = [kapitel.current[0]];
+    setFahrZiel(kapitel.current[0]);
     const blatt = elemente.find((e) => e.id === kapitel.current[0] && (e.art as string) === "loesungsblatt");
     const k = blatt && ([...(welt.current?.children ?? [])].find((n) => (n as HTMLElement).dataset?.id === blatt.id) as HTMLElement | undefined);
     zeige(kapitel.current, true, kisten, blatt ? kameraFuerBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k) : passeKachel);
@@ -606,14 +614,14 @@ export function BrettFlaeche({
       folge(true);
       kapitel.current = [];
       if (Array.isArray(detail) && detail.length > 0) {
-        letztesFahrZiel.current = detail[0];
-        setFahrZiel(letztesFahrZiel.current);
-        return zeige(detail, true, kisten, passeKachel);
+        letztesFahrZiel.current = [...detail];
+        setFahrZiel(detail[0]);
+        return zeige(detail, true, fahrKisten(detail), passeKachel);
       }
       if (typeof detail === "string" && detail) {
-        letztesFahrZiel.current = detail;
-        setFahrZiel(letztesFahrZiel.current);
-        return zeige([detail], true, kisten, passeKachel);
+        letztesFahrZiel.current = [detail];
+        setFahrZiel(detail);
+        return zeige([detail], true, fahrKisten([detail]), passeKachel);
       }
       if (blick?.id && (kisten.has(blick.id) || gemessen.current.has(blick.id))) {
         const m = gemessen.current.has(blick.id) ? gemessen.current : kisten;
@@ -622,8 +630,11 @@ export function BrettFlaeche({
       }
       const gespielt = abspiel.tafel(stand.id);
       const kachel = gespielt ? elemente.find((x) => x.art === "tafel" && x.ziel === gespielt) : undefined;
-      if (kachel) letztesFahrZiel.current = kachel.id;
-      if (kachel) zeige([kachel.id], true, kisten, passeKachel);
+      if (kachel) {
+        letztesFahrZiel.current = [kachel.id];
+        setFahrZiel(kachel.id);
+        zeige([kachel.id], true, fahrKisten([kachel.id]), passeKachel);
+      }
     };
     document.addEventListener(KACHEL_ZEIGEN, hin);
     document.addEventListener(KACHEL_FAHREN, fahre);
@@ -685,9 +696,13 @@ export function BrettFlaeche({
   // Following a tile he went to without a block (exercise): a resize keeps that tile, not the sheet (#3107).
   const fahrZielJetzt = useRef((): boolean => false);
   fahrZielJetzt.current = () => {
-    const id = letztesFahrZiel.current;
-    if (blick || !id || !gemessen.current.has(id)) return false;
-    zeige([id], false, gemessen.current, passeKachel);
+    const ids = letztesFahrZiel.current;
+    if (blick || !ids || !ids.every((id) => gemessen.current.has(id))) return false;
+    const neu = kamFuer(ids, gemessen.current, passeKachel);
+    if (!neu) return false;
+    const alt = kamRef.current;
+    if (Math.abs(neu.x - alt.x) < 0.5 && Math.abs(neu.y - alt.y) < 0.5 && Math.abs(neu.k - alt.k) < 0.001) return true;
+    setze(neu, false);
     return true;
   };
   useEffect(() => {
@@ -983,6 +998,10 @@ export function BrettFlaeche({
         if (geblickt.current !== blick.schritt) nurSchrittRef.current = false;
         geblickt.current = blick.schritt;
         if (neuBlock) kapitel.current = [];
+        if (letztesFahrZiel.current !== null) {
+          letztesFahrZiel.current = null;
+          setFahrZiel(null);
+        }
         if (neuBlock && amBlatt.current) folge(true);
         if (folgt.current) setze((k) => zumBlick(neuBlock ? { ...k, k: 0 } : k, platz), hatteBlock);
       }
@@ -1144,6 +1163,7 @@ export function BrettFlaeche({
     setStiftAufBrett(false);
     letztesFahrZiel.current = null;
     setFahrZiel(null);
+    nurSchrittRef.current = false;
     setUeberlappenRoh(localStorage.getItem(`brett.ueberlappen.${stand.id}`) === "an");
     setCoachAnRoh(leseCoachAn(stand.id));
     setCoachMenueOffen(false);
@@ -2585,8 +2605,9 @@ export function BrettFlaeche({
             if (kapitel.current.some((id) => kisten.has(id))) return zeigeKapitelJetzt.current();
             folge(true);
             // Same boxes and framing as the following after it, so the view does not move again (#3107).
-            if (!blick?.id && letztesFahrZiel.current && gemessen.current.has(letztesFahrZiel.current)) {
-              zeige([letztesFahrZiel.current], true, gemessen.current, passeKachel);
+            if (!blick?.id && letztesFahrZiel.current?.some((id) => gemessen.current.has(id) || kisten.has(id))) {
+              const ids = letztesFahrZiel.current;
+              zeige(ids, true, fahrKisten(ids), passeKachel);
               return;
             }
             nurSchrittRef.current = false;
