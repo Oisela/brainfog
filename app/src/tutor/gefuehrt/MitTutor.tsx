@@ -112,6 +112,7 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
       frei={<FreiPanel steuerung={freiSteuerung} />}
       onZu={() => sitzungswahl.setze(null)}
       modusStart={wahl && wahl !== "alle" ? wahl : null}
+      startVerbindung={einstiegsWahl.current}
     />
   );
 }
@@ -135,6 +136,8 @@ interface EinstiegProps {
   onNeu?: () => void;
   /** The kind of session already open. */
   modusStart?: TutorModus | null;
+  /** Remembered connection/model choice so reopening keeps field and stand in sync. */
+  startVerbindung?: { verbindung: string; modell: string };
   onZu?: () => void;
 }
 
@@ -153,6 +156,7 @@ export function Einstieg({
   imGespraech = false,
   onNeu,
   modusStart = null,
+  startVerbindung,
   onZu,
 }: EinstiegProps) {
   const stand = z.stand;
@@ -170,7 +174,16 @@ export function Einstieg({
       {frei}
       {!stand && !z.zeile && <p className="gedaempft">Tutor lädt …</p>}
       {/* Errors and the connection stand once, in the status line of Hans' bar (UI-G-3b). */}
-      {stand && <Wunschfeld key={modusStart ?? ""} stand={stand} start={modusStart} onWunsch={onWunsch} onVerbindungWahl={onVerbindungWahl} />}
+      {stand && (
+        <Wunschfeld
+          key={modusStart ?? ""}
+          stand={stand}
+          start={modusStart}
+          onWunsch={onWunsch}
+          onVerbindungWahl={onVerbindungWahl}
+          startVerbindung={startVerbindung}
+        />
+      )}
       {z.liest && (
         <p className="gedaempft klein" role="status">
           Die PDF wird gelesen, das passiert nur beim ersten Mal und kostet nichts.
@@ -192,12 +205,15 @@ function Wunschfeld({
   start,
   onWunsch,
   onVerbindungWahl,
+  startVerbindung,
 }: {
   stand: GefuehrtStand;
   start: TutorModus | null;
   onWunsch: (w: Wunsch) => void;
   onVerbindungWahl?: (w: { verbindung: string; modell: string }) => Promise<void>;
+  startVerbindung?: { verbindung: string; modell: string };
 }) {
+  const startVerbindungRef = useRef(startVerbindung);
   const [thema, setThema] = useState("");
   const [modus, setModus] = useState<TutorModus | null>(start);
   const [wahl, setWahl] = useState(() => gemerkteWahl(stand));
@@ -217,7 +233,12 @@ function Wunschfeld({
       (w) => {
         if (!aktiv || !w?.modelle?.length) return;
         setFreiWahl(w);
-        if (w.gefuehrt) setGewaehltesFreiModell(w.gefuehrt);
+        const gemerkt = startVerbindungRef.current;
+        const treffer = gemerkt
+          ? w.modelle.find((m) => m.verbindung === gemerkt.verbindung && m.modell === gemerkt.modell)
+          : undefined;
+        if (treffer) setGewaehltesFreiModell(treffer);
+        else if (!gemerkt && w.gefuehrt) setGewaehltesFreiModell(w.gefuehrt);
       },
       () => {},
     );
