@@ -1,8 +1,8 @@
 import type { NeuigkeitGrafik } from "./neuigkeiten";
 
 function waehleGrafik(grafik: NeuigkeitGrafik | undefined, ziel: string | undefined): NeuigkeitGrafik {
-  // Most historical release entries store "allgemein" as a placeholder default; derive a matching demo from ziel.
-  if (grafik && grafik !== "allgemein") return grafik;
+  // Respect explicit grafik (including "allgemein"); derive from ziel only when grafik is omitted.
+  if (grafik) return grafik;
   const basis = ziel?.replace(/^#/, "").split("/")[0];
   if (basis === "gehirn") return "gehirn";
   if (basis === "wiederholen") return "wiederholen";

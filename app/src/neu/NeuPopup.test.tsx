@@ -412,13 +412,14 @@ describe("NeuPopup", () => {
     expect(document.body.querySelector('img[src="/neu/demo.gif"]')).not.toBeNull();
   });
 
-  it("derives specific preview SVGs from ziel when grafik is omitted or allgemein, and animates every grafik", async () => {
+  it("derives preview SVGs from ziel only when grafik is omitted, keeps explicit allgemein, and animates every grafik", async () => {
     const fälle: ReadonlyArray<{ eintrag: Neuigkeit; erwartet: string }> = [
       { eintrag: { id: "g-stift", titel: "Stift", satz: "Test.", grafik: "stift", ziel: "tutor" }, erwartet: "stift" },
-      { eintrag: { id: "g-wb", titel: "WB", satz: "Test.", grafik: "allgemein", ziel: "tutor" }, erwartet: "whiteboard" },
-      { eintrag: { id: "g-gehirn", titel: "Gehirn", satz: "Test.", grafik: "allgemein", ziel: "gehirn" }, erwartet: "gehirn" },
-      { eintrag: { id: "g-wdh", titel: "Wdh", satz: "Test.", grafik: "allgemein", ziel: "wiederholen" }, erwartet: "wiederholen" },
-      { eintrag: { id: "g-dateien", titel: "Dateien", satz: "Test.", grafik: "allgemein", ziel: "dateien" }, erwartet: "dokument" },
+      { eintrag: { id: "g-explizit-allg", titel: "Explizit", satz: "Test.", grafik: "allgemein", ziel: "faecher" }, erwartet: "allgemein" },
+      { eintrag: { id: "g-wb", titel: "WB", satz: "Test.", ziel: "tutor" }, erwartet: "whiteboard" },
+      { eintrag: { id: "g-gehirn", titel: "Gehirn", satz: "Test.", ziel: "gehirn" }, erwartet: "gehirn" },
+      { eintrag: { id: "g-wdh", titel: "Wdh", satz: "Test.", ziel: "wiederholen" }, erwartet: "wiederholen" },
+      { eintrag: { id: "g-dateien", titel: "Dateien", satz: "Test.", ziel: "dateien" }, erwartet: "dokument" },
       { eintrag: { id: "g-notizen", titel: "Notizen", satz: "Test.", ziel: "notizen" }, erwartet: "dokument" },
       { eintrag: { id: "g-allg", titel: "Allgemein", satz: "Test." }, erwartet: "allgemein" },
     ];
@@ -438,7 +439,7 @@ describe("NeuPopup", () => {
     }
   });
 
-  it("renders animated previews for real 0.8.81 and 0.8.86 release entries", async () => {
+  it("renders animated previews for real 0.8.81, 0.8.83 and 0.8.86 release entries", async () => {
     app.version = "0.8.81";
     localStorage.setItem(GESEHEN_KEY, "0.8.80");
     await zeige({ daten: { "0.8.81": NEUIGKEITEN["0.8.81"] } });
@@ -446,6 +447,21 @@ describe("NeuPopup", () => {
     const svg81 = document.body.querySelector<SVGSVGElement>('[data-testid="neu-popup-buehne"] svg.neu-popup-svg');
     expect(svg81?.getAttribute("data-grafik")).toBe("dokument");
     expect(svg81?.querySelectorAll('[class*="neu-anim-"]').length).toBeGreaterThan(0);
+
+    act(() => root.unmount());
+    root = createRoot(box);
+    app.version = "0.8.83";
+    localStorage.setItem(GESEHEN_KEY, "0.8.82");
+    await zeige({ daten: { "0.8.83": NEUIGKEITEN["0.8.83"] } });
+
+    const svg83 = document.body.querySelector<SVGSVGElement>('[data-testid="neu-popup-buehne"] svg.neu-popup-svg');
+    expect(svg83?.getAttribute("data-grafik")).toBe("whiteboard");
+    expect(svg83?.querySelectorAll('[class*="neu-anim-"]').length).toBeGreaterThan(0);
+
+    const zweiterTab83 = document.body.querySelector<HTMLButtonElement>('[role="tab"][data-id="lektion-fenster-minimieren-0883"]')!;
+    await act(async () => zweiterTab83.click());
+    const svg83b = document.body.querySelector<SVGSVGElement>('[data-testid="neu-popup-buehne"] svg.neu-popup-svg');
+    expect(svg83b?.getAttribute("data-grafik")).toBe("allgemein");
 
     act(() => root.unmount());
     root = createRoot(box);
