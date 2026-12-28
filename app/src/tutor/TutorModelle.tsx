@@ -134,15 +134,21 @@ export function TutorModelle({
   const freiAufwandWert = (w: string | undefined) =>
     w && (FREI_AUFWAENDE as readonly string[]).includes(w) ? w : AUFWAND_AUTO;
 
+  const setzeModell = (v: Verbindungen["verbindungen"][number], zweck: "schnell" | "normal", modell: string) => ({
+    ...v,
+    modelle:
+      v.art === "openrouter"
+        ? { ...v.modelle, auswahl: openrouterAuswahl(v), [zweck]: modell }
+        : { ...v.modelle, [zweck]: modell },
+  });
+
   const waehleGespraech = (wert: string) => {
     const [id, modell] = wert.split("\n");
     if (!id || !modell) return;
     const wechsel = id !== daten.tutoren.frei;
     const gefuehrt = wechsel ? (daten.tutoren.gefuehrt ?? daten.tutoren.frei) : daten.tutoren.gefuehrt;
     const vorbereiten = wechsel ? (daten.tutoren.vorbereiten ?? daten.tutoren.frei) : daten.tutoren.vorbereiten;
-    const verbindungen = daten.verbindungen.map((v) =>
-      v.id === id ? { ...v, modelle: { ...v.modelle, schnell: modell } } : v,
-    );
+    const verbindungen = daten.verbindungen.map((v) => (v.id === id ? setzeModell(v, "schnell", modell) : v));
     void speichere(
       { ...daten, verbindungen, tutoren: { ...daten.tutoren, frei: id, gefuehrt, vorbereiten } },
       "t-frei",
@@ -152,9 +158,7 @@ export function TutorModelle({
   const waehleVorbereiten = (wert: string) => {
     const [id, modell] = wert.split("\n");
     if (!id || !modell) return;
-    const verbindungen = daten.verbindungen.map((v) =>
-      v.id === id ? { ...v, modelle: { ...v.modelle, normal: modell } } : v,
-    );
+    const verbindungen = daten.verbindungen.map((v) => (v.id === id ? setzeModell(v, "normal", modell) : v));
     void speichere({ ...daten, verbindungen, tutoren: { ...daten.tutoren, vorbereiten: id } }, "t-vorbereiten");
   };
 

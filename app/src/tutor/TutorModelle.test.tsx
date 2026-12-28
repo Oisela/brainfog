@@ -193,4 +193,50 @@ describe("TutorModelle (0.8.22, VB1)", () => {
       "or1\nmeta-llama/llama-3.3-70b-instruct",
     ]);
   });
+
+  it("preserves both models when switching a legacy OpenRouter connection without auswahl (FB3032)", async () => {
+    const OR_ART: ArtWahl = {
+      art: "openrouter",
+      name: "OpenRouter (API-Schlüssel)",
+      modelle: [{ id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4", hinweis: "Vorschlag" }],
+    };
+    const daten: Verbindungen = {
+      schema: "verbindungen/1",
+      tutoren: { frei: "or1", vorbereiten: "or1" },
+      verbindungen: [
+        {
+          id: "or1",
+          name: "OpenRouter",
+          art: "openrouter",
+          modelle: {
+            normal: "anthropic/claude-sonnet-4",
+            schnell: "deepseek/deepseek-r1:free",
+          },
+          schluessel: "openrouter-api-key-or1",
+        },
+      ],
+    };
+    const { api, gespeichert } = fake({ daten, arten: [OR_ART], schluessel_da: { or1: true } });
+    const div = await zeige(api);
+
+    const gespraech = div.querySelector<HTMLSelectElement>('[aria-label="Standard-Modell für Gespräch"]')!;
+    const lektion = div.querySelector<HTMLSelectElement>('[aria-label="Standard-Modell für Lektion"]')!;
+    await waehle(gespraech, "or1\nanthropic/claude-sonnet-4");
+    expect(gespeichert[0].verbindungen[0].modelle).toMatchObject({
+      normal: "anthropic/claude-sonnet-4",
+      schnell: "anthropic/claude-sonnet-4",
+      auswahl: ["anthropic/claude-sonnet-4", "deepseek/deepseek-r1:free"],
+    });
+    expect([...gespraech.options].map((o) => o.value)).toEqual([
+      "or1\nanthropic/claude-sonnet-4",
+      "or1\ndeepseek/deepseek-r1:free",
+    ]);
+
+    await waehle(lektion, "or1\ndeepseek/deepseek-r1:free");
+    expect(gespeichert[1].verbindungen[0].modelle).toMatchObject({
+      normal: "deepseek/deepseek-r1:free",
+      schnell: "anthropic/claude-sonnet-4",
+      auswahl: ["anthropic/claude-sonnet-4", "deepseek/deepseek-r1:free"],
+    });
+  });
 });

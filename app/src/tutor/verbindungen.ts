@@ -220,15 +220,11 @@ export function neueVerbindung(art: ArtWahl, vorhanden: Verbindung[]): Verbindun
             : art.art === "elevenlabs"
               ? `${ELEVENLABS_KONTO}-${id}`
               : undefined;
-  const modelle =
-    art.art === "openrouter"
-      ? { normal, schnell, auswahl: [...new Set([normal, schnell].filter(Boolean))] }
-      : { normal, schnell };
   return {
     id,
     name,
     art: art.art,
-    modelle,
+    modelle: { normal, schnell },
     ...(schluessel ? { schluessel } : {}),
   };
 }

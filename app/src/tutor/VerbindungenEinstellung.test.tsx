@@ -419,7 +419,7 @@ describe("Verbindungen", () => {
     };
 
     const vorlage = neueVerbindung(OPENROUTER_ART, DATEN.verbindungen);
-    expect(vorlage).toMatchObject({
+    expect(vorlage).toEqual({
       id: "v3",
       name: "OpenRouter",
       art: "openrouter",
@@ -427,7 +427,6 @@ describe("Verbindungen", () => {
       modelle: {
         normal: "anthropic/claude-sonnet-4",
         schnell: "google/gemini-2.5-pro",
-        auswahl: ["anthropic/claude-sonnet-4", "google/gemini-2.5-pro"],
       },
     });
     // A second OpenRouter connection avoids global connection counts like "OpenRouter 5".

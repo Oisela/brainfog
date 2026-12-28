@@ -464,6 +464,9 @@ impl Verbindungen {
             return Err("Diese Denkstufe gibt es nicht.".into());
         }
         let v = self.pruefe_gehirn_modell(id, modell, arten)?;
+        if v.art == ART_OPENROUTER {
+            v.modelle.auswahl = v.openrouter_modelle();
+        }
         v.modelle.schnell = modell.into();
         if self.tutoren.gefuehrt.is_none() {
             self.tutoren.gefuehrt.clone_from(&self.tutoren.frei);
@@ -491,6 +494,9 @@ impl Verbindungen {
             return Err("Diese Denkstufe gibt es nicht.".into());
         }
         let v = self.pruefe_gehirn_modell(id, modell, arten)?;
+        if v.art == ART_OPENROUTER {
+            v.modelle.auswahl = v.openrouter_modelle();
+        }
         v.modelle.normal = modell.into();
         self.tutoren.vorbereiten = Some(id.into());
         self.tutoren.vorbereiten_aufwand = Some(aufwand.into());
@@ -1226,6 +1232,58 @@ mod tests {
             .push("ohne-slash".into());
         let err = kaputt.pruefe(arten).expect_err("invalid auswahl must fail");
         assert!(err.contains("provider/model"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn switching_openrouter_model_preserves_legacy_models_without_auswahl() {
+        let arten = &[(ART_OPENROUTER, &["anthropic/claude-sonnet-4"][..])];
+        let basis = || Verbindungen {
+            schema: SCHEMA.into(),
+            verbindungen: vec![Verbindung {
+                id: "or1".into(),
+                name: "OpenRouter".into(),
+                art: ART_OPENROUTER.into(),
+                modelle: Modelle {
+                    normal: "anthropic/claude-sonnet-4".into(),
+                    schnell: "deepseek/deepseek-r1:free".into(),
+                    auswahl: Vec::new(),
+                    rest: BTreeMap::new(),
+                },
+                schluessel: Some(openrouter_konto_fuer("or1")),
+                rest: BTreeMap::new(),
+            }],
+            tutoren: Tutoren {
+                frei: Some("or1".into()),
+                ..Tutoren::default()
+            },
+            fallback: Fallback::default(),
+            decision_router: None,
+            rest: BTreeMap::new(),
+        };
+
+        let mut frei = basis();
+        frei.waehle_frei("or1", "anthropic/claude-sonnet-4", "low", arten, AUFWAENDE)
+            .unwrap();
+        assert_eq!(
+            frei.verbindungen[0].modelle.auswahl,
+            vec!["anthropic/claude-sonnet-4", "deepseek/deepseek-r1:free"]
+        );
+        assert_eq!(
+            frei.verbindungen[0].openrouter_modelle(),
+            vec!["anthropic/claude-sonnet-4", "deepseek/deepseek-r1:free"]
+        );
+
+        let mut vorb = basis();
+        vorb.waehle_vorbereiten("or1", "deepseek/deepseek-r1:free", "high", arten, AUFWAENDE)
+            .unwrap();
+        assert_eq!(
+            vorb.verbindungen[0].modelle.auswahl,
+            vec!["anthropic/claude-sonnet-4", "deepseek/deepseek-r1:free"]
+        );
+        assert_eq!(
+            vorb.verbindungen[0].openrouter_modelle(),
+            vec!["anthropic/claude-sonnet-4", "deepseek/deepseek-r1:free"]
+        );
     }
 
     #[test]
