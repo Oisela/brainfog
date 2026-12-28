@@ -5,7 +5,7 @@
 use chrono::{DateTime, FixedOffset, Local};
 use lern_agent::muendlich_modus::MuendlichModus;
 use lern_core::altpruefung_import::{self, AusblickLuecke, ImportEntwurf, ImportErgebnis};
-use lern_core::dialog::{Bitte, Nachricht, Wahl};
+use lern_core::dialog::{Bitte, Nachricht, Rolle, Teil, Wahl};
 use lern_core::muendlich_auswertung::{self, ThemenAuswertung};
 use lern_core::pruefung_muendlich::{
     self, MuendlichFrage, MuendlichKonfig, MuendlichProtokoll, ProbeEntwurf, ThemaBewertung,
@@ -303,17 +303,30 @@ pub fn probe_entwurf_loeschen_von(state: &AppState, probe_id: &str) -> Result<bo
 }
 
 fn baue_nachrichten(verlauf: &[MuendlichNachricht]) -> Vec<Nachricht> {
-    verlauf
-        .iter()
-        .filter(|n| !n.text.trim().is_empty())
-        .map(|n| {
-            if n.rolle == "pruefer" || n.rolle == "assistant" {
-                Nachricht::modell(n.text.trim())
-            } else {
-                Nachricht::nutzer(n.text.trim())
+    let mut nachrichten: Vec<Nachricht> = Vec::new();
+    for eintrag in verlauf {
+        let text = eintrag.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let rolle = if eintrag.rolle == "pruefer" || eintrag.rolle == "assistant" {
+            Rolle::Modell
+        } else {
+            Rolle::Nutzer
+        };
+        if let Some(letzte) = nachrichten.last_mut().filter(|m| m.rolle == rolle) {
+            if let Some(Teil::Text(bisher)) = letzte.teile.last_mut() {
+                bisher.push_str("\n\n");
+                bisher.push_str(text);
+                continue;
             }
-        })
-        .collect()
+        }
+        nachrichten.push(match rolle {
+            Rolle::Modell => Nachricht::modell(text),
+            Rolle::Nutzer => Nachricht::nutzer(text),
+        });
+    }
+    nachrichten
 }
 
 #[tauri::command]
@@ -467,6 +480,8 @@ pub async fn muendlich_ki_zug(
     verlauf: Vec<MuendlichNachricht>,
 ) -> Result<String, String> {
     let vault = aktueller_vault(&state)?;
+    pruefe_tutor_nicht_stumm(&vault)?;
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
     let modell = if v.modelle.schnell.trim().is_empty() {
         v.modelle.normal.clone()
@@ -852,5 +867,51 @@ mod tests {
 
         let nach_abgabe = uebersicht::finde_pruefung(&vault, erg.id).unwrap().unwrap();
         assert!(!nach_abgabe.pruefung.unberuehrt);
+    }
+
+    #[test]
+    fn baue_nachrichten_merges_consecutive_same_role_messages() {
+        let verlauf = vec![
+            MuendlichNachricht {
+                rolle: "nutzer".into(),
+                text: "  Erste Antwort  ".into(),
+            },
+            MuendlichNachricht {
+                rolle: "pruefer".into(),
+                text: "   ".into(),
+            },
+            MuendlichNachricht {
+                rolle: "user".into(),
+                text: "Nachtrag".into(),
+            },
+            MuendlichNachricht {
+                rolle: "pruefer".into(),
+                text: "Nachfrage 1".into(),
+            },
+            MuendlichNachricht {
+                rolle: "assistant".into(),
+                text: "Nachfrage 2".into(),
+            },
+            MuendlichNachricht {
+                rolle: "nutzer".into(),
+                text: "Abschluss".into(),
+            },
+        ];
+
+        let nachrichten = baue_nachrichten(&verlauf);
+        assert_eq!(nachrichten.len(), 3);
+        assert_eq!(nachrichten[0].rolle, Rolle::Nutzer);
+        assert_eq!(
+            nachrichten[0].teile,
+            vec![Teil::Text("Erste Antwort\n\nNachtrag".into())]
+        );
+        assert_eq!(nachrichten[1].rolle, Rolle::Modell);
+        assert_eq!(
+            nachrichten[1].teile,
+            vec![Teil::Text("Nachfrage 1\n\nNachfrage 2".into())]
+        );
+        assert_eq!(nachrichten[2].rolle, Rolle::Nutzer);
+        assert_eq!(nachrichten[2].teile, vec![Teil::Text("Abschluss".into())]);
+        assert!(baue_nachrichten(&[]).is_empty());
     }
 }
