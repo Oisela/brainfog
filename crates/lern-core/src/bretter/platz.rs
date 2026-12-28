@@ -400,11 +400,39 @@ fn auto_span(el: &Map<String, Value>, idx: usize) -> (u32, u32) {
     if art(el) == "abfrage" && el.get("abfrage").and_then(Value::as_str) == Some("feynman") {
         return (2, 2);
     }
+    if art(el) == "ausschnitt" {
+        let [_, _, b, h] = rahmen(el);
+        return if b > 0.0 && h > b { (1, 2) } else { (1, 1) };
+    }
     match idx % 4 {
         0 => (2, 1),
         1 => (2, 2),
         2 => (1, 2),
         _ => (1, 1),
+    }
+}
+
+/// Keeps an `ausschnitt`'s aspect ratio (picture height + source line) inside a Matrix cell.
+fn passe_ausschnitt(el: &Map<String, Value>, max_b: f64, max_h: f64) -> (f64, f64) {
+    const QUELLZEILE: f64 = 4.0;
+    let (Some(eb), Some(eh)) = (
+        el.get("b").and_then(Value::as_f64).filter(|&v| v > 0.0),
+        el.get("h")
+            .and_then(Value::as_f64)
+            .filter(|&v| v > QUELLZEILE),
+    ) else {
+        return (max_b, max_h);
+    };
+    let ratio = (eh - QUELLZEILE) / eb;
+    let fit_h = (max_b * ratio).ceil().max(1.0) + QUELLZEILE;
+    if fit_h <= max_h {
+        (max_b, fit_h)
+    } else {
+        let fit_b = ((max_h - QUELLZEILE).max(1.0) / ratio)
+            .floor()
+            .max(1.0)
+            .min(max_b);
+        (fit_b, max_h)
     }
 }
 
@@ -669,12 +697,17 @@ fn lege_ab(
                 el.insert("spanH".into(), json!(2));
             }
             let kiste = matrix::kiste(ursprung, &z);
+            let (ziel_b, ziel_h) = if art(el) == "ausschnitt" {
+                passe_ausschnitt(el, kiste[2], kiste[3])
+            } else {
+                (kiste[2], kiste[3])
+            };
             let felder = super::felder_der_art(art(el)).unwrap_or_default();
             for (k, v) in [
                 ("x", kiste[0]),
                 ("y", kiste[1]),
-                ("b", kiste[2]),
-                ("h", kiste[3]),
+                ("b", ziel_b),
+                ("h", ziel_h),
             ] {
                 if felder.contains(&k) {
                     el.insert(k.into(), json!(v as i64));
@@ -2023,5 +2056,30 @@ mod tests {
 
     fn zelle_aus(e: &Map<String, Value>) -> Option<matrix::Zelle> {
         matrix::aus(e).ok()?.zelle()
+    }
+
+    #[test]
+    fn ausschnitt_keeps_aspect_ratio_in_matrix_cells_and_auto_span() {
+        let mut hoch = el(json!({
+            "art": "ausschnitt", "id": "h", "quelle": "Skript.pdf", "seite": 1,
+            "bereich": {"x": 0.0, "y": 0.0, "b": 1.0, "h": 1.0}, "text": "S. 1",
+            "b": 40, "h": 61
+        }));
+        assert_eq!(auto_span(&hoch, 0), (1, 2));
+        let quer = el(json!({
+            "art": "ausschnitt", "id": "q", "quelle": "Skript.pdf", "seite": 1,
+            "bereich": {"x": 0.0, "y": 0.0, "b": 1.0, "h": 1.0}, "text": "Abb.",
+            "b": 40, "h": 26
+        }));
+        assert_eq!(auto_span(&quer, 0), (1, 1));
+
+        // Explicit 1×1 cell (56×44) shrinks width instead of clipping portrait height.
+        hoch.insert("raster".into(), json!("R"));
+        hoch.insert("col".into(), json!(0));
+        hoch.insert("row".into(), json!(0));
+        let mut neu = [hoch];
+        lege(Vec::new(), neu.iter_mut().collect()).unwrap();
+        assert_eq!(neu[0]["b"], 28);
+        assert_eq!(neu[0]["h"], 44);
     }
 }
