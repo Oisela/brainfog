@@ -348,6 +348,22 @@
   color: var(--muted);
   font-size: var(--t-s);
 }
+.hans-befehle.hans-verweise li {
+  justify-content: space-between;
+  align-items: baseline;
+}
+.hans-befehle.hans-verweise b {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.hans-befehle.hans-verweise span {
+  flex: none;
+  white-space: nowrap;
+}
 
 /* The answer: a card from the bar upwards, a little narrower, folds away. */
 .hans-karte {

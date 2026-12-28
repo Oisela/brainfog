@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Datei } from "../../../typen/Datei";
-import type { VerweisZiel } from "../api";
 import { istAnhangPfad, type BildLader } from "../bild/bild";
 import { BildKontext } from "../bild/BildDialog";
 import { obersterDialog } from "../design/Dialog";
@@ -21,7 +20,7 @@ import {
   mdZoomSetzen,
 } from "../notizen/seitenLayout";
 import { Zeichen } from "../notizen/Zeichen";
-import { artWort } from "./ArtZeichen";
+import { dateiVerweisZiele } from "../notizen/verweise";
 import { DATEIEN_GEAENDERT, type ExplorerApi } from "./api";
 import { dateiEditApi, passtZuDatei, type DateiEditApi } from "./dateiEdit";
 import { TutorEditLeiste } from "./TutorEditLeiste";
@@ -34,22 +33,10 @@ import "../schreiben/schreiben.css";
 
 const SeitenEditor = lazy(() => import("../notizen/SeitenEditor"));
 
+export { dateiVerweisZiele };
+
 const nameVon = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1);
 const stammVon = (pfad: string) => nameVon(pfad).replace(/\.md$/i, "");
-
-/** Turns the vault's files into link targets; duplicate names carry their relative path. */
-export function dateiVerweisZiele(dateien: readonly Datei[]): VerweisZiel[] {
-  const anzahl = new Map<string, number>();
-  for (const d of dateien) {
-    const k = stammVon(d.pfad).toLowerCase();
-    anzahl.set(k, (anzahl.get(k) ?? 0) + 1);
-  }
-  return dateien.map((d) => {
-    const titel = stammVon(d.pfad);
-    const link = (anzahl.get(titel.toLowerCase()) ?? 0) > 1 ? d.pfad.replace(/\.md$/i, "") : titel;
-    return { id: d.kennung, link, art: d.art ? artWort(d.art) : "", titel, aussage: null, fach: null, thema: null };
-  });
-}
 
 const WORT: Record<SpeicherZustand, string> = {
   ruhe: "Gespeichert",

@@ -292,6 +292,11 @@ export function vaultDateien(vault: string): Promise<Datei[]> {
   return ladeBrettDateien(vault, null, null).then((liste) => liste.map((e) => e.datei));
 }
 
+/** All known Datei-Vault files on this device for wikilink autocomplete, from the same cache. */
+export function alleBrettDateien(): Promise<Datei[]> {
+  return ladeBrettDateien(null, null, null).then((liste) => liste.map((e) => e.datei));
+}
+
 /** Every PDF and Markdown note on this device, for "Datei einfügen" (WBB3); from the same cache. */
 export async function lesbareDateien(): Promise<{ vault: string; datei: Datei }[]> {
   const liste = await ladeBrettDateien(null, null, null);

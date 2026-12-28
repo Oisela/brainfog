@@ -32,6 +32,7 @@ import { WEITER_BLOCK } from "../../brett/stand";
 import { uebungApi } from "../../brett/uebung";
 import { leiste } from "../../sprache/LeisteKnoepfe";
 import { tauriAufnahmeApi } from "../../sprache/api";
+import { leereDateienCache } from "../../brett/flaeche";
 
 const tauriEvents = vi.hoisted(() => ({
   handlers: new Map<string, (ev: { payload: unknown }) => void>(),
@@ -3221,5 +3222,153 @@ describe("Hans' bar", () => {
     expect(zahnrad.title).toBeTruthy();
     await act(async () => zahnrad.click());
     expect(box.querySelector<HTMLAnchorElement>(".hans-zahnrad-link")?.title).toBeTruthy();
+  });
+
+  describe("[[ wikilink autocomplete in frei-feld (#3060)", () => {
+    const mockDateien = () => [
+      ["v1", { kennung: "D1", pfad: "Optik/Notiz.md", art: "notiz", cortex: "Optik", herkunft: null, da: true }],
+      ["v1", { kennung: "D2", pfad: "E4/Übungsblatt 1.pdf", art: "uebungsblatt", cortex: "E4", herkunft: null, da: true }],
+      ["v1", { kennung: "D3", pfad: "Optik/Skript.pdf", art: "skript", cortex: "Optik", herkunft: null, da: true }],
+      ["v1", { kennung: "D4", pfad: "T3/Skript.pdf", art: "skript", cortex: "T3", herkunft: null, da: true }],
+    ];
+    const mockZiele = () => [
+      { id: "01ABC000000000000000000001", link: "01ABC000000000000000000001-bloch", art: "notiz", titel: "Bloch-Theorem", aussage: null, fach: null, thema: null },
+      { id: "01ABC000000000000000000002", link: "01ABC000000000000000000002-thema", art: "thema", titel: "Bloch als Thema", aussage: null, fach: null, thema: null },
+    ];
+
+    beforeEach(() => {
+      leereDateienCache();
+      vi.mocked(invoke).mockImplementation(async (cmd) => {
+        if (cmd === "brett_dateien") return mockDateien();
+        if (cmd === "verweis_ziele") return mockZiele();
+        return null;
+      });
+    });
+
+    afterEach(() => {
+      leereDateienCache();
+    });
+
+    const verweisListe = () => box.querySelector<HTMLUListElement>('[data-testid="frei-verweise"]');
+    const verweisOptionen = () => [...(verweisListe()?.querySelectorAll<HTMLLIElement>('[role="option"]') ?? [])];
+
+    it("opens suggestions on [[, filters with umlaut folding, and excludes topics", async () => {
+      await zeige();
+      await tippe("Erkläre mir [[");
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(verweisListe()).not.toBeNull();
+      expect(feld().getAttribute("aria-expanded")).toBe("true");
+      const titel = verweisOptionen().map((li) => li.querySelector("b")?.textContent);
+      expect(titel).toContain("Notiz");
+      expect(titel).toContain("Übungsblatt 1.pdf");
+      expect(titel).toContain("Bloch-Theorem");
+      expect(titel).not.toContain("Bloch als Thema");
+
+      await tippe("Erkläre mir [[ueb");
+      expect(verweisOptionen().map((li) => li.querySelector("b")?.textContent)).toEqual(["Übungsblatt 1.pdf"]);
+    });
+
+    it("navigates with ArrowDown/ArrowUp and inserts via Enter without submitting", async () => {
+      const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+      await zeige();
+      await tippe("Siehe [[");
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const opts = verweisOptionen();
+      expect(opts.length).toBeGreaterThanOrEqual(2);
+      expect(opts[0].getAttribute("aria-selected")).toBe("true");
+
+      await taste("ArrowDown");
+      expect(verweisOptionen()[1].getAttribute("aria-selected")).toBe("true");
+      expect(feld().getAttribute("aria-activedescendant")).toBe(verweisOptionen()[1].id);
+
+      await taste("ArrowUp");
+      expect(verweisOptionen()[0].getAttribute("aria-selected")).toBe("true");
+
+      // Filter to unique file "Notiz" and accept with Enter
+      await tippe("Siehe [[Not");
+      expect(verweisOptionen().map((li) => li.querySelector("b")?.textContent)).toEqual(["Notiz"]);
+
+      const verhindert = await taste("Enter");
+      expect(verhindert).toBe(true);
+      expect(frage).not.toHaveBeenCalled();
+      expect(feld().value).toBe("Siehe [[Notiz]]");
+      expect(feld().selectionStart).toBe("Siehe [[Notiz]]".length);
+      expect(verweisListe()).toBeNull();
+    });
+
+    it("inserts via Tab and via click, including disambiguated duplicate filenames", async () => {
+      await zeige();
+      await tippe("Lies [[Bloch");
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const verhindert = await taste("Tab");
+      expect(verhindert).toBe(true);
+      expect(feld().value).toBe("Lies [[01ABC000000000000000000001-bloch|Bloch-Theorem]]");
+      expect(verweisListe()).toBeNull();
+
+      // Duplicate filenames show relative path and insert [[path|title]] on click
+      await tippe("Vergleiche [[Skript");
+      const opts = verweisOptionen();
+      expect(opts).toHaveLength(2);
+      expect(opts[0].textContent).toContain("Optik/Skript.pdf");
+      expect(opts[1].textContent).toContain("T3/Skript.pdf");
+
+      await act(async () => {
+        opts[1].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+        opts[1].click();
+      });
+      expect(feld().value).toBe("Vergleiche [[T3/Skript.pdf|Skript.pdf]]");
+      expect(verweisListe()).toBeNull();
+    });
+
+    it("dismisses suggestions on Escape without clearing the typed text", async () => {
+      await zeige();
+      await tippe("Frage zu [[Not");
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(verweisListe()).not.toBeNull();
+
+      const verhindert = await taste("Escape");
+      expect(verhindert).toBe(true);
+      expect(verweisListe()).toBeNull();
+      expect(feld().value).toBe("Frage zu [[Not");
+    });
+
+    it("inserts at mid-text cursor position and replaces trailing ]] without doubling", async () => {
+      await zeige();
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+        setter.call(feld(), "Vergleiche [[Not mit der Formel");
+        feld().setSelectionRange(16, 16);
+        feld().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(verweisOptionen().map((li) => li.querySelector("b")?.textContent)).toEqual(["Notiz"]);
+
+      await taste("Enter");
+      expect(feld().value).toBe("Vergleiche [[Notiz]] mit der Formel");
+      expect(feld().selectionStart).toBe("Vergleiche [[Notiz]]".length);
+
+      // Trailing ]] right after cursor is replaced cleanly
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+        setter.call(feld(), "Siehe [[Not]] hier");
+        feld().setSelectionRange(11, 11);
+        feld().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await taste("Enter");
+      expect(feld().value).toBe("Siehe [[Notiz]] hier");
+      expect(feld().selectionStart).toBe("Siehe [[Notiz]]".length);
+    });
   });
 });

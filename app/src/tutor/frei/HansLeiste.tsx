@@ -74,9 +74,23 @@ import {
   ladeAktiveProbe,
   useAktiveProbe,
 } from "../../pruefung/api";
+import { verweisZiele, type VerweisZiel } from "../../api";
+import { alleBrettDateien } from "../../brett/flaeche";
+import { artWort as verweisArtWort, dateiVerweisZiele, offenerVerweis, verweisText, vorschlaege } from "../../notizen/verweise";
 import { offeneDatei, type BildAnhang, type StiftBild } from "./api";
 import { freiSteuerung, type FreiZustand } from "./steuerung";
 import "./hans-leiste.css";
+
+const VERWEIS_SUCHE_ZEICHEN = 120;
+
+function verweisDetail(z: VerweisZiel): string {
+  const art = z.art ? verweisArtWort(z.art) : "";
+  // Show relative path for duplicate Datei-Vault filenames so the user can tell them apart.
+  if (z.link !== z.titel && !/^[0-9A-Za-z]{26}(?:-|$)/.test(z.link)) {
+    return art ? `${art} · ${z.link}` : z.link;
+  }
+  return art;
+}
 
 /**
  * First sentence, up to `.`, `!` or `?` before whitespace or the end; the whole trimmed text otherwise.
@@ -324,6 +338,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   }, [eingabe]);
   const [bilder, setBilder] = useState<AngehaengtesBild[]>([]);
   const [wahl, setWahl] = useState(0);
+  const [cursor, setCursor] = useState(0);
+  const [verweisWahl, setVerweisWahl] = useState(0);
+  const [verweisZuBei, setVerweisZuBei] = useState<number | null>(null);
+  const [verweisZieleListe, setVerweisZieleListe] = useState<VerweisZiel[] | null>(null);
   const [hinweis, setHinweis] = useState<string | null>(null);
   const [feldImpuls, setFeldImpuls] = useState(false);
   const [karteAuf, setKarteAuf] = useState(false);
@@ -499,6 +517,17 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const hintergrundLaeuft = !!z.hintergrund;
   const liste = treffer(eingabe);
   const gewaehlt = liste.length ? Math.min(wahl, liste.length - 1) : -1;
+  const verweisPos = Math.min(cursor, eingabe.length);
+  const verweisAb = Math.max(0, verweisPos - VERWEIS_SUCHE_ZEICHEN);
+  const verweisRel = liste.length === 0 ? offenerVerweis(eingabe.slice(verweisAb, verweisPos)) : null;
+  const verweisVon = verweisRel !== null ? verweisAb + verweisRel : null;
+  const verweisOffen =
+    verweisVon !== null && verweisVon !== verweisZuBei
+      ? { von: verweisVon, suche: eingabe.slice(verweisVon, verweisPos) }
+      : null;
+  const verweisListe = verweisOffen && verweisZieleListe ? vorschlaege(verweisZieleListe, verweisOffen.suche, "") : [];
+  const verweisGewaehlt = verweisListe.length ? Math.min(verweisWahl, verweisListe.length - 1) : -1;
+  const aktiveWahl = gewaehlt >= 0 ? gewaehlt : verweisGewaehlt;
   const verlauf = (stand?.verlauf ?? [])
     .map((e, origIdx) => ({ ...e, origIdx, meldung: stand?.meldungen?.[origIdx] ?? null }))
     .filter((e) => !istVerdeckteRunde(e.frage))
@@ -584,9 +613,39 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const imVerlauf = zeigeKarte && ansicht === "tutor";
 
   useEffect(() => {
-    if (gewaehlt < 0) return;
-    befehleListe.current?.children[gewaehlt]?.scrollIntoView?.({ block: "nearest" });
-  }, [gewaehlt, liste.length]);
+    if (aktiveWahl < 0) return;
+    befehleListe.current?.children[aktiveWahl]?.scrollIntoView?.({ block: "nearest" });
+  }, [aktiveWahl, liste.length, verweisListe.length]);
+
+  useEffect(() => {
+    const leere = () => setVerweisZieleListe(null);
+    window.addEventListener("lern:dateien-geaendert", leere);
+    return () => window.removeEventListener("lern:dateien-geaendert", leere);
+  }, []);
+
+  const verweisSichtbar = verweisOffen !== null;
+  useEffect(() => {
+    if (!verweisSichtbar || verweisZieleListe !== null) return;
+    let aktiv = true;
+    void Promise.allSettled([alleBrettDateien(), verweisZiele()]).then(([dateienErg, objekteErg]) => {
+      if (!aktiv) return;
+      const ausDateien =
+        dateienErg.status === "fulfilled" && Array.isArray(dateienErg.value) ? dateiVerweisZiele(dateienErg.value) : [];
+      const ausVault =
+        objekteErg.status === "fulfilled" && Array.isArray(objekteErg.value) ? objekteErg.value : [];
+      const gesehen = new Set<string>();
+      const alle: VerweisZiel[] = [];
+      for (const ziel of [...ausDateien, ...ausVault]) {
+        if (gesehen.has(ziel.id)) continue;
+        gesehen.add(ziel.id);
+        alle.push(ziel);
+      }
+      setVerweisZieleListe(alle);
+    });
+    return () => {
+      aktiv = false;
+    };
+  }, [verweisSichtbar, verweisZieleListe]);
 
   // A key or a budget set in another view shows when the bar comes back; a stale dictation error does not follow across views (0.8, F5, point 6).
   useEffect(() => {
@@ -1150,6 +1209,28 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         geheZu("tutor");
         return;
     }
+  }
+
+  function uebernehmeVerweis(ziel: VerweisZiel) {
+    const el = feld.current;
+    const pos = el?.selectionStart ?? Math.min(cursor, eingabe.length);
+    const ab = Math.max(0, pos - VERWEIS_SUCHE_ZEICHEN);
+    const offen = offenerVerweis(eingabe.slice(ab, pos));
+    if (offen === null) return;
+    const von = ab + offen;
+    // Auto-closing or manual `]]` right after the cursor: replace it instead of doubling.
+    const bis = eingabe.slice(pos, pos + 2) === "]]" ? pos + 2 : pos;
+    const einfuegen = verweisText(ziel);
+    const neu = eingabe.slice(0, von - 2) + einfuegen + eingabe.slice(bis);
+    const neuPos = von - 2 + einfuegen.length;
+    flushSync(() => {
+      setEingabe(neu);
+      setCursor(neuPos);
+      setVerweisWahl(0);
+      setVerweisZuBei(null);
+    });
+    el?.focus();
+    el?.setSelectionRange(neuPos, neuPos);
   }
 
   async function schicke(direkt?: string) {
@@ -1789,6 +1870,34 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               ))}
             </ul>
           )}
+          {liste.length === 0 && verweisListe.length > 0 && (
+            <ul
+              ref={befehleListe}
+              className="hans-befehle hans-verweise"
+              id={listeId}
+              role="listbox"
+              data-testid="frei-verweise"
+              aria-label={t("Dateien und Notizen", "Files and notes")}
+            >
+              {verweisListe.map((ziel, i) => {
+                const detail = verweisDetail(ziel);
+                return (
+                  <li
+                    key={ziel.id}
+                    id={`${listeId}-${i}`}
+                    role="option"
+                    aria-selected={i === verweisGewaehlt}
+                    // Keep the focus in the field: a mousedown would take it before the click.
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => uebernehmeVerweis(ziel)}
+                  >
+                    <b>{ziel.titel || ziel.id}</b>
+                    {detail && <span>{detail}</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {/* The steps of the board beside it open here, between his answer and the field (BrettAbspielen.tsx). */}
           <div className="hans-schritte-platz" />
           <MeldungsPlatz value={meldungsPlatz}>
@@ -1831,9 +1940,9 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 value={eingabe}
                 disabled={pruefungGesperrt}
                 role="combobox"
-                aria-expanded={liste.length > 0}
+                aria-expanded={liste.length > 0 || verweisListe.length > 0}
                 aria-controls={listeId}
-                aria-activedescendant={gewaehlt >= 0 ? `${listeId}-${gewaehlt}` : undefined}
+                aria-activedescendant={aktiveWahl >= 0 ? `${listeId}-${aktiveWahl}` : undefined}
                 aria-autocomplete="list"
                 aria-label={t("Frage an den Tutor oder Befehl", "Question for the tutor or command")}
                 aria-keyshortcuts="Alt+T"
@@ -1854,12 +1963,21 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 }}
                 onChange={(e) => {
                   const neu = e.target.value;
+                  const neuPos = e.target.selectionStart ?? neu.length;
                   setEingabe(neu);
+                  setCursor(neuPos);
                   setWahl(0);
+                  setVerweisWahl(0);
+                  if (offenerVerweis(neu.slice(Math.max(0, neuPos - VERWEIS_SUCHE_ZEICHEN), neuPos)) === null) {
+                    setVerweisZuBei(null);
+                  }
                   setHinweis(null);
                   sprachAufnahme.vergissFehler();
                   if (neu.trim()) unterbrichWiedergabe();
                 }}
+                onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+                onClick={(e) => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+                onKeyUp={(e) => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
                 onPaste={(e) => {
                   const sofort = bilderAusAblage(e.clipboardData);
                   if (sofort.length > 0) {
@@ -1876,6 +1994,25 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                  if (verweisGewaehlt >= 0) {
+                    if ((e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) || e.key === "Tab") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (!e.repeat) uebernehmeVerweis(verweisListe[verweisGewaehlt]);
+                      return;
+                    }
+                    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setVerweisWahl((verweisGewaehlt + (e.key === "ArrowDown" ? 1 : -1) + verweisListe.length) % verweisListe.length);
+                      return;
+                    }
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (verweisOffen) setVerweisZuBei(verweisOffen.von);
+                      return;
+                    }
+                  }
                   if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
                     if (gewaehlt >= 0 && !liste[gewaehlt]?.handlung) {
                       e.preventDefault();
