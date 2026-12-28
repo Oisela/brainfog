@@ -18,6 +18,8 @@
 /* What the board says at the bottom (a notice, the steps of an old board) stays above the floating
    bar (--leiste-unten, HansLeiste), in the middle. "Weiter" stands in the bar itself (0.7, G3). */
 .tutor-whiteboard .brett-unten {
+  left: var(--s4);
+  right: var(--s4);
   bottom: calc(var(--leiste-unten, 0px) + var(--s3));
 }
 .tutor-whiteboard .brett-schritte {
@@ -262,7 +264,7 @@
   border-radius: var(--r-md) var(--r-md) 0 0;
 }
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-unten:has(> .hans-karte:not(.hans-start)) .hans-leiste {
-  border-radius: 0 0 20px 20px;
+  border-radius: 0 0 var(--r-md) var(--r-md);
 }
 /* Never over the top edge (test Z1d, E6: at 800 × 600 card and question reached past it and hid
    the board): the card ends below the head and scrolls, so does a long question. */
@@ -853,6 +855,7 @@
 .tutor-whiteboard > .wb-kopf,
 .tutor-whiteboard:not(.pdf-offen) > .wb-kopf,
 .tutor-whiteboard.pdf-offen > .wb-kopf {
+  container: wb-kopf / inline-size;
   left: var(--s4);
   right: var(--s4);
   max-width: none;
@@ -909,6 +912,12 @@
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-md);
+}
+.wb-kopf-rechts > .wb-kopf-ansicht {
+  padding: var(--s-fein) var(--s1);
+}
+.wb-kopf-rechts > .wb-kopf-aufraeumen {
+  padding: var(--s-fein);
 }
 .wb-kopf-rechts .wb-kopf-aufraeumen .brett-wort {
   display: none;
@@ -983,7 +992,7 @@
   flex-direction: row;
   gap: var(--s-fein);
   max-height: none;
-  padding: var(--s-fein) var(--s2);
+  padding: var(--s-fein) var(--s1);
   overflow: visible;
 }
 /* The menu at the plus: every field round. */
@@ -1210,7 +1219,7 @@
   .tutor-whiteboard:not(.pdf-offen) > .wb-kopf,
   .tutor-whiteboard.pdf-offen > .wb-kopf {
     grid-template-columns: minmax(min(100%, 6rem), 1fr) auto;
-    row-gap: var(--s1);
+    row-gap: var(--s2);
   }
   .tutor-whiteboard > .wb-kopf > .wb-kopf-rechts {
     grid-column: 2;
@@ -1227,7 +1236,7 @@
 @container wb (max-width: 1240px) {
   .tutor-whiteboard:has(> .wb-rand:not(:empty)):not(:has(.zettel-zu)) > .wb-kopf {
     grid-template-columns: minmax(min(100%, 6rem), 1fr) auto;
-    row-gap: var(--s1);
+    row-gap: var(--s2);
   }
   .tutor-whiteboard:has(> .wb-rand:not(:empty)):not(:has(.zettel-zu)) > .wb-kopf > .wb-kopf-rechts {
     grid-column: 2;
@@ -1244,7 +1253,7 @@
 @container wb (max-width: 1460px) {
   .tutor-whiteboard.pdf-offen > .wb-kopf {
     grid-template-columns: minmax(min(100%, 6rem), 1fr) auto;
-    row-gap: var(--s1);
+    row-gap: var(--s2);
   }
   .tutor-whiteboard.pdf-offen > .wb-kopf > .wb-kopf-rechts {
     grid-column: 2;
@@ -1256,6 +1265,34 @@
     justify-self: center;
     max-width: 100%;
     overflow-x: auto;
+  }
+}
+/* Query .wb-kopf itself so open PDF or Zettel sidebars trigger compact pills without orphan slash or wrapped tidy button (FB2988). */
+@container wb-kopf (max-width: 520px) {
+  .wb-kopf-cortex,
+  .wb-kopf-schraeg {
+    display: none;
+  }
+  .wb-kopf-ansicht .brett-zoom {
+    display: none;
+  }
+  .wb-kopf-teil {
+    gap: var(--s-fein);
+    padding: var(--s-fein) var(--s1);
+  }
+  .wb-kopf-rechts > .wb-kopf-aufraeumen {
+    padding: var(--s-fein);
+  }
+  .wb-kopf-name {
+    max-width: none;
+    padding: 0 var(--s1);
+  }
+  .wb-kopf-ansicht .brett-steuerung {
+    gap: 0;
+  }
+  .wb-kopf-ansicht .brett-steuerung button,
+  .wb-kopf-aufraeumen button {
+    padding: 0 var(--s-fein);
   }
 }
 @container wb (max-width: 520px) {
