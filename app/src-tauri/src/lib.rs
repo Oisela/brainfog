@@ -2493,6 +2493,7 @@ pub fn run() {
             tutor::tutor_key_entfernen,
             tutor::gefuehrt_gehirnbild,
             tutor::quelle_text_ablegen,
+            tutor::api_verbrauch,
             tutor::tutor_budget,
             tutor::tutor_budget_setzen,
             tutor::tutor_redemenge,

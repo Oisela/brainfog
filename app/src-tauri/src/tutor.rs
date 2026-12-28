@@ -358,6 +358,14 @@ pub(crate) async fn blockierend<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
+/// Emitted after a call or budget setting may have changed the API usage totals (FB3034).
+pub const API_VERBRAUCH_EREIGNIS: &str = "api-verbrauch";
+
+/// Notifies open windows to refresh the compact API usage badge without polling.
+fn melde_api_verbrauch(app: &tauri::AppHandle) {
+    let _ = tauri::Emitter::emit(app, API_VERBRAUCH_EREIGNIS, ());
+}
+
 /// Ready or grey (with one calm sentence), budget and history of the lesson.
 #[tauri::command]
 pub async fn tutor_stand(
@@ -457,7 +465,9 @@ pub async fn tutor_frage(
                         .zug(&motor, &vault, &mut kern, &prompt, &frage, &mut senden),
                 )
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string());
+            melde_api_verbrauch(&app);
+            let antwort = antwort?;
             Ok(PanelMeldung {
                 meldung: melde(&gewaehlt, &aufwand, antwort.modell.as_deref()),
                 antwort,
@@ -809,7 +819,9 @@ pub async fn gefuehrt_zug(
             .await?;
             let antwort = Box::pin(gefuehrter_zug(&motor, &mut sitzung, art, &mut senden))
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string());
+            melde_api_verbrauch(&app);
+            let antwort = antwort?;
             let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
             Ok(GefuehrtZug {
                 meldung: melde(&modell, sitzung.aufwand(), antwort.modell.as_deref()),
@@ -846,12 +858,18 @@ pub async fn quelle_text_ablegen(
 }
 
 #[tauri::command]
+pub async fn api_verbrauch(state: State<'_, AppState>) -> Result<ki::ApiVerbrauch, String> {
+    ki::api_verbrauch(&aktueller_vault(&state)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn tutor_budget(state: State<'_, AppState>) -> Result<Budgetstand, String> {
     ki::budgetstand(&aktueller_vault(&state)?).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn tutor_budget_setzen(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     budget_usd: f64,
     zeitraum: Option<ki::Zeitraum>,
@@ -859,7 +877,9 @@ pub async fn tutor_budget_setzen(
     let vault = aktueller_vault(&state)?;
     ki::setze_budget(&vault, budget_usd).map_err(|e| e.to_string())?;
     ki::setze_zeitraum(&vault, zeitraum).map_err(|e| e.to_string())?;
-    ki::budgetstand(&vault).map_err(|e| e.to_string())
+    let stand = ki::budgetstand(&vault).map_err(|e| e.to_string())?;
+    melde_api_verbrauch(&app);
+    Ok(stand)
 }
 
 /// How much the tutor talks (RM1), for all devices (`ki.json`).
@@ -882,24 +902,30 @@ pub async fn tutor_redemenge_setzen(
 /// default, Monday or the 1st.
 #[tauri::command]
 pub async fn tutor_zeitraum_start_setzen(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     start: Option<u32>,
 ) -> Result<Budgetstand, String> {
     let vault = aktueller_vault(&state)?;
     ki::setze_zeitraum_start(&vault, start).map_err(|e| e.to_string())?;
-    ki::budgetstand(&vault).map_err(|e| e.to_string())
+    let stand = ki::budgetstand(&vault).map_err(|e| e.to_string())?;
+    melde_api_verbrauch(&app);
+    Ok(stand)
 }
 
 /// The limit of one connection on top of the total; `None` removes it.
 #[tauri::command]
 pub async fn tutor_budget_verbindung_setzen(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     id: String,
     budget_usd: Option<f64>,
 ) -> Result<Budgetstand, String> {
     let vault = aktueller_vault(&state)?;
     ki::setze_budget_verbindung(&vault, &id, budget_usd).map_err(|e| e.to_string())?;
-    ki::budgetstand(&vault).map_err(|e| e.to_string())
+    let stand = ki::budgetstand(&vault).map_err(|e| e.to_string())?;
+    melde_api_verbrauch(&app);
+    Ok(stand)
 }
 
 /// What the view shows before a part is sent to the tutor. Without a key nothing is offered.
@@ -1013,9 +1039,11 @@ pub async fn korrektur_vorschlag_holen(
         true,
     )
     .await?;
-    korrektur_vorschlagen(&motor, &vault, &auftrag)
+    let ergebnis = korrektur_vorschlagen(&motor, &vault, &auftrag)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    melde_api_verbrauch(&app);
+    ergebnis
 }
 
 /// The newest proposal per part; reads only.
@@ -1118,9 +1146,11 @@ pub async fn ki_probe_erzeugen(
         true,
     )
     .await?;
-    probe_erzeugen(&motor, &vault, &auftrag)
+    let ergebnis = probe_erzeugen(&motor, &vault, &auftrag)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    melde_api_verbrauch(&app);
+    ergebnis
 }
 
 #[cfg(test)]

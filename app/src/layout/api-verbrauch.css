@@ -1,0 +1,177 @@
+/* Compact API usage indicator and popover in the header (FB3034). */
+.kopf-verbrauch {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.kopf-verbrauch:hover,
+.kopf-verbrauch:focus-visible {
+  background: var(--faint);
+  color: var(--ink);
+  border-color: var(--rule-stark);
+}
+.kopf-verbrauch:focus-visible {
+  outline-offset: -2px;
+}
+.kopf-verbrauch[data-stand="knapp"] {
+  border-color: var(--due);
+  color: var(--due);
+}
+.kopf-verbrauch[data-stand="voll"] {
+  border-color: var(--bad);
+  color: var(--bad);
+  font-weight: 600;
+}
+.kopf-verbrauch-icon {
+  display: inline-flex;
+  align-items: center;
+}
+.kopf-verbrauch-icon .symbol {
+  width: 14px;
+  height: 14px;
+}
+.kopf-verbrauch-budget {
+  color: var(--muted);
+}
+@media (max-width: 1024px) {
+  .kopf-verbrauch-budget {
+    display: none;
+  }
+}
+@media (max-width: 920px) {
+  .kopf-verbrauch {
+    padding: 0 var(--s1);
+  }
+  .kopf-verbrauch-icon {
+    display: none;
+  }
+}
+
+.kopf-verbrauch-popover {
+  position: absolute;
+  z-index: calc(var(--z-schwebend) + 5);
+  width: min(17rem, calc(100vw - var(--s4)));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  box-shadow: var(--schatten-menue);
+}
+.kopf-verbrauch-titel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  font-size: var(--t-s);
+}
+.kopf-verbrauch-hinweis[data-stand="knapp"] {
+  color: var(--due);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+.kopf-verbrauch-hinweis[data-stand="voll"] {
+  color: var(--bad);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+.kopf-verbrauch-liste {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin: 0;
+}
+.kopf-verbrauch-liste > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-width: 0;
+}
+.kopf-verbrauch-liste dt {
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kopf-verbrauch-liste dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kopf-verbrauch-budgetbox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+.kopf-verbrauch-balken {
+  height: 6px;
+  border-radius: var(--r-xs);
+  background: var(--faint);
+  overflow: hidden;
+}
+.kopf-verbrauch-balken > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.kopf-verbrauch-balken > span[data-stand="knapp"] {
+  background: var(--due);
+}
+.kopf-verbrauch-balken > span[data-stand="voll"] {
+  background: var(--bad);
+}
+.kopf-verbrauch-rest {
+  margin: 0;
+  color: var(--muted);
+}
+.kopf-verbrauch-verbindungen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+.kopf-verbrauch-untertitel {
+  color: var(--muted);
+  font-weight: 600;
+}
+.kopf-verbrauch-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--knopf-h-klein);
+  margin-top: var(--s1);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  text-decoration: none;
+}
+.kopf-verbrauch-link:hover,
+.kopf-verbrauch-link:focus-visible {
+  background: var(--faint);
+  border-color: var(--rule-stark);
+}

@@ -874,3 +874,52 @@ fn concurrent_ki_settings_updates_keep_all_keys() {
         })
     );
 }
+
+#[test]
+fn api_verbrauch_starts_at_zero_on_empty_vault() {
+    let (_dir, v) = vault();
+    let s = api_verbrauch_am(&v, jetzt("2026-12-28T12:00:00+01:00")).unwrap();
+    assert_eq!(s.heute_usd, 0.0);
+    assert_eq!(s.monat_usd, 0.0);
+    assert_eq!(s.gesamt_usd, 0.0);
+    assert_eq!(s.stimme_monat_usd, 0.0);
+    assert_eq!(s.budget.budget_usd, STANDARD_BUDGET_USD);
+    assert_eq!(s.budget.ausgegeben_usd, 0.0);
+    assert_eq!(s.budget.rest_usd, STANDARD_BUDGET_USD);
+}
+
+#[test]
+fn api_verbrauch_aggregates_today_month_total_and_voice() {
+    let (_dir, v) = vault();
+    setze_budget(&v, 10.0).unwrap();
+    setze_zeitraum(&v, Some(Zeitraum::Monat)).unwrap();
+
+    // Previous month, earlier this month, and today (in local offset).
+    ein_dollar_am(&v, "2026-11-30T22:00:00+01:00");
+    ein_dollar_am(&v, "2026-12-05T09:00:00+01:00");
+    ein_dollar_am(&v, "2026-12-28T00:15:00+01:00");
+
+    // Voice expense in the current month and in the previous month.
+    let mut stimme_jetzt = Event::new();
+    stimme_jetzt.insert("art".into(), "stimme".into());
+    stimme_jetzt.insert("anbieter".into(), ANBIETER_ELEVENLABS.into());
+    stimme_jetzt.insert("kosten_usd".into(), 0.42.into());
+    stimme_jetzt.insert("t".into(), "2026-12-20T10:00:00+01:00".into());
+    log::append(&v.path(ORDNER_AUSGABEN), "pc", stimme_jetzt).unwrap();
+
+    let mut stimme_alt = Event::new();
+    stimme_alt.insert("art".into(), "stimme".into());
+    stimme_alt.insert("anbieter".into(), ANBIETER_GEMINI_LIVE.into());
+    stimme_alt.insert("kosten_usd".into(), 0.99.into());
+    stimme_alt.insert("t".into(), "2026-11-15T10:00:00+01:00".into());
+    log::append(&v.path(ORDNER_AUSGABEN), "pc", stimme_alt).unwrap();
+
+    let s = api_verbrauch_am(&v, jetzt("2026-12-28T12:00:00+01:00")).unwrap();
+    assert!((s.heute_usd - 1.0).abs() < 1e-9);
+    assert!((s.monat_usd - 2.0).abs() < 1e-9);
+    assert!((s.gesamt_usd - 3.0).abs() < 1e-9);
+    assert!((s.stimme_monat_usd - 0.42).abs() < 1e-9);
+    assert!((s.budget.ausgegeben_usd - 2.0).abs() < 1e-9);
+    assert!((s.budget.rest_usd - 8.0).abs() < 1e-9);
+    assert_eq!(s.budget.zeitraum, Some(Zeitraum::Monat));
+}

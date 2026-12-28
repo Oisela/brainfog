@@ -18,6 +18,7 @@ import { schlussSignal } from "../tag/schlussSignal";
 import { UpdateKnopf } from "../update/UpdateHinweis";
 import VersionMarke from "../update/VersionMarke";
 import { ORTE, ortVon, type AnsichtId, type Ort } from "./ansichten";
+import { ApiVerbrauchBadge } from "./ApiVerbrauchBadge";
 import { Statusleiste } from "./Statusleiste";
 import { SyncZeichen } from "./SyncZeichen";
 
@@ -161,6 +162,7 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
         <span className="kopf-update">
           <UpdateKnopf />
         </span>
+        <ApiVerbrauchBadge />
         <SyncZeichen schmal />
         <span className="kopf-version">
           <VersionMarke />
