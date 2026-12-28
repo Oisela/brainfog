@@ -1,13 +1,28 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { EditorView, tooltips } from "@codemirror/view";
 import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
 import { notizSpeicher, type NotizSpeicher } from "../../ansichten/notiz-speicher";
+import { SymbolBild } from "../../design/SymbolBild";
 import { legeVor, oeffneTutorLeiste } from "../../tutor/anfrage";
 import { CoachZeile } from "../CoachZeile";
 import { useSchreibRand, type SchreibText } from "../useSchreibRand";
 import { latexApi, latexEinstellung, type KompilierErgebnis, type LatexApi, type LatexProjekt, type LogMeldung } from "./api";
 import { LatexQuelle } from "./LatexArbeitsplatz";
 import { LatexKonsole } from "./LatexKonsole";
+import {
+  DEFAULT_LAYOUT,
+  istStandardLayout,
+  klemme,
+  LAYOUT_GRENZEN,
+  liesLatexLayout,
+  loescheLatexLayout,
+  PANEL_NAMEN,
+  schreibLatexLayout,
+  tauschePanels,
+  verschiebePanel,
+  type LatexLayout,
+  type LatexPanelId,
+} from "./panelLayout";
 import "../schreiben.css";
 import "./latex.css";
 
@@ -15,6 +30,8 @@ import "./latex.css";
 export const AUTO_MS = 1500;
 /** Container width below which Split and the outline collapse so the editor stays usable. */
 export const SCHMAL_BREITE = 800;
+/** Custom MIME type so CodeMirror never inserts a dragged panel ID as plain text. */
+const PANEL_MIME = "application/x-latex-panel";
 /** A build shorter than this shows no loading line. */
 const LADE_MS = 200;
 // shortcut: a page not drawn yet counts as A4; other formats jump a little off until it is drawn.
@@ -93,7 +110,10 @@ function useSchmal(ref: RefObject<HTMLElement | null>, bereit: boolean) {
  * The LaTeX workspace of Dateien (0.9, L3): source and live PDF side by side, auto build after a
  * pause, SyncTeX both ways, the compiler's console and the writing coach on the prose only.
  */
-export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdfNeu, startAnsicht = "split", kopfAktionen, latex = latexApi }: Props) {
+export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdfNeu, startAnsicht, kopfAktionen, latex = latexApi }: Props) {
+  const [layout, setLayout] = useState<LatexLayout>(() => liesLatexLayout());
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
   const [projekt, setProjekt] = useState<LatexProjekt | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [haupt, setHaupt] = useState<string | null>(null);
@@ -104,14 +124,32 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   const [sprung, setSprung] = useState<PdfSprung | null>(null);
   const [konsole, setKonsole] = useState(false);
   const [gliederungWahl, setGliederungWahl] = useState<boolean | null>(null);
-  const [ansicht, setAnsicht] = useState<Ansicht>(startAnsicht);
+  const [ansicht, setAnsicht] = useState<Ansicht>(() => {
+    if (startAnsicht !== undefined) return startAnsicht;
+    const min = layout.minimiert;
+    if (min.includes("editor")) return "pdf";
+    if (min.includes("pdf")) return "editor";
+    return "split";
+  });
+  const [ziehePanel, setZiehePanel] = useState<LatexPanelId | null>(null);
+  const [dropZiel, setDropZiel] = useState<LatexPanelId | null>(null);
+  const ziehePanelRef = useRef<LatexPanelId | null>(null);
+  const ziehenRef = useRef<{
+    art: "gliederung" | "split" | "konsole";
+    startPos: number;
+    startWert: number;
+    richtung: 1 | -1;
+    rahmenMass: number;
+  } | null>(null);
   const [auto, setAuto] = useState(latexEinstellung.auto);
   const [dirty, setDirty] = useState(false);
   const [hinweis, setHinweis] = useState<string | null>(null);
   const [speicherFehler, setSpeicherFehler] = useState<string | null>(null);
   const wurzel = useRef<HTMLDivElement>(null);
+  const teileRef = useRef<HTMLDivElement>(null);
+  const linksRef = useRef<HTMLDivElement>(null);
   const schmal = useSchmal(wurzel, Boolean(projekt));
-  const gliederung = gliederungWahl ?? !schmal;
+  const gliederung = gliederungWahl ?? (!schmal && !layout.gliederungMinimiert);
   const flaeche = useRef<HTMLDivElement>(null);
   const textRef = useRef("");
   const hauptRef = useRef<string | null>(null);
@@ -127,6 +165,37 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
     () => (typeof document === "undefined" ? coach.erweiterungen : [tooltips({ parent: document.body }), ...coach.erweiterungen]),
     [coach.erweiterungen],
   );
+
+  useEffect(() => () => document.documentElement.classList.remove("zieht"), []);
+
+  function aktualisiereLayout(aendern: (alt: LatexLayout) => LatexLayout, merken = true) {
+    setLayout((alt) => {
+      const neu = aendern(alt);
+      layoutRef.current = neu;
+      if (merken) {
+        if (istStandardLayout(neu)) loescheLatexLayout();
+        else schreibLatexLayout(neu);
+      }
+      return neu;
+    });
+  }
+
+  function waehleAnsicht(neu: Ansicht) {
+    setAnsicht(neu);
+    if (startAnsicht === undefined && !schmal) {
+      const minimiert: LatexPanelId[] = neu === "editor" ? ["pdf"] : neu === "pdf" ? ["editor"] : [];
+      aktualisiereLayout((alt) => ({ ...alt, minimiert }));
+    }
+  }
+
+  function layoutZuruecksetzen() {
+    loescheLatexLayout();
+    const frisch = { ...DEFAULT_LAYOUT, reihenfolge: [...DEFAULT_LAYOUT.reihenfolge], minimiert: [] };
+    layoutRef.current = frisch;
+    setLayout(frisch);
+    setGliederungWahl(null);
+    setAnsicht(startAnsicht ?? "split");
+  }
 
   useEffect(() => {
     lebt.current = true;
@@ -231,7 +300,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
     }
     const v = view();
     if (!v) return;
-    if (ansicht === "pdf") setAnsicht(schmal ? "editor" : "split");
+    if (ansicht === "pdf") waehleAnsicht(schmal ? "editor" : "split");
     const line = v.state.doc.line(Math.max(1, Math.min(zeile, v.state.doc.lines)));
     v.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "center" }) });
     v.focus();
@@ -246,7 +315,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
       if (!s) return setHinweis("Zu dieser Zeile gibt es im PDF keine Stelle (erst kompilieren).");
       const p = pdfPt(flaeche.current?.querySelector(`.pdf-blatt[data-seite="${s.seite}"]`));
       setSprung({ seite: s.seite, nr: Date.now(), markiere: { bereich: { x: s.x / p.b, y: s.y / p.h, b: s.w / p.b, h: s.h / p.h } } });
-      if (ansicht === "editor") setAnsicht(schmal ? "pdf" : "split");
+      if (ansicht === "editor") waehleAnsicht(schmal ? "pdf" : "split");
     } catch (f) {
       setHinweis(String(f));
     }
@@ -392,7 +461,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
         <div className="latex-kopf-gruppe" role="group" aria-label="Ansicht und Navigation">
           <span className="auswahl" role="group" aria-label="Ansicht">
             {ansichten.map(([a, name]) => (
-              <button key={a} type="button" aria-pressed={zeige === a} onClick={() => setAnsicht(a)}>
+              <button key={a} type="button" aria-pressed={zeige === a} onClick={() => waehleAnsicht(a)}>
                 {name}
               </button>
             ))}
@@ -400,7 +469,15 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
           <button type="button" title="Strg+J" onClick={() => void vorwaerts()}>
             → PDF
           </button>
-          <button type="button" aria-pressed={gliederung} onClick={() => setGliederungWahl(!gliederung)}>
+          <button
+            type="button"
+            aria-pressed={gliederung}
+            onClick={() => {
+              const neu = !gliederung;
+              setGliederungWahl(neu);
+              if (!schmal) aktualisiereLayout((alt) => ({ ...alt, gliederungMinimiert: !neu }));
+            }}
+          >
             Gliederung
           </button>
         </div>
@@ -428,6 +505,11 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
           <button type="button" onClick={() => void exportiere()} disabled={pdfNr === 0}>
             PDF exportieren
           </button>
+          {!istStandardLayout(layout) && (
+            <button type="button" onClick={layoutZuruecksetzen}>
+              Layout zurücksetzen
+            </button>
+          )}
           {kopfAktionen}
         </div>
       </header>
@@ -439,67 +521,371 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
           </button>
         </p>
       )}
-      <div className="latex-flaeche-teile" data-ansicht={zeige}>
-        {gliederung && (
-          <aside className="latex-gliederung" aria-label="Gliederung">
-            {projekt.gliederung.length === 0 ? (
-              <p className="gedaempft klein">Keine Abschnitte.</p>
-            ) : (
-              <ul>
-                {projekt.gliederung.map((g) => (
-                  <li key={`${g.zeile}-${g.titel}`} className={g.ebene > 1 ? "sub" : undefined}>
-                    <button type="button" className="latex-baum-datei" onClick={() => springeZu(null, g.zeile)}>
-                      {g.titel} <span className="gedaempft">Z.{g.zeile}</span>
+      {(() => {
+        const panelSichtbar = (id: LatexPanelId) => (id === "gliederung" ? gliederung : id === "editor" ? zeige !== "pdf" : zeige !== "editor");
+        const sichtbar = layout.reihenfolge.filter(panelSichtbar);
+        const reihenIndex = (id: LatexPanelId) => layout.reihenfolge.indexOf(id);
+        const konsoleMaxPx = () => {
+          const h = linksRef.current?.getBoundingClientRect().height ?? 0;
+          return h > 0 ? Math.max(LAYOUT_GRENZEN.konsoleMin, Math.min(LAYOUT_GRENZEN.konsoleMax, Math.floor(h * 0.5))) : LAYOUT_GRENZEN.konsoleMax;
+        };
+        const gliederungMaxPx = () => {
+          const w = teileRef.current?.getBoundingClientRect().width ?? 0;
+          return w > 0 ? Math.max(LAYOUT_GRENZEN.gliederungMin, Math.min(LAYOUT_GRENZEN.gliederungMax, Math.floor(w * 0.4))) : LAYOUT_GRENZEN.gliederungMax;
+        };
+        const editorSolo = zeige === "editor";
+        const pdfSolo = zeige === "pdf";
+
+        function setzePanelGroesse(art: "gliederung" | "split" | "konsole", roh: number, merken: boolean) {
+          aktualisiereLayout((alt) => {
+            if (art === "gliederung") return { ...alt, gliederungBreite: Math.round(klemme(roh, LAYOUT_GRENZEN.gliederungMin, gliederungMaxPx())) };
+            if (art === "split") return { ...alt, splitProzent: Math.round(klemme(roh, LAYOUT_GRENZEN.splitMin, LAYOUT_GRENZEN.splitMax)) };
+            return { ...alt, konsoleHoehe: Math.round(klemme(roh, LAYOUT_GRENZEN.konsoleMin, konsoleMaxPx())) };
+          }, merken);
+        }
+
+        function starteZiehen(art: "gliederung" | "split" | "konsole", e: ReactPointerEvent<HTMLElement>, richtung: 1 | -1) {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          const l = layoutRef.current;
+          const rahmenMass =
+            art === "split"
+              ? Math.max(1, (teileRef.current?.getBoundingClientRect().width ?? 0) - (gliederung ? l.gliederungBreite : 0))
+              : 1;
+          const startWert =
+            art === "gliederung"
+              ? l.gliederungBreite
+              : art === "split"
+                ? l.splitProzent
+                : (l.konsoleHoehe ?? Math.round(linksRef.current?.querySelector(".latex-konsole")?.getBoundingClientRect().height || LAYOUT_GRENZEN.konsoleStandard));
+          ziehenRef.current = { art, startPos: art === "konsole" ? e.clientY : e.clientX, startWert, richtung, rahmenMass };
+          document.documentElement.classList.add("zieht");
+        }
+
+        function bewegeZiehen(e: ReactPointerEvent<HTMLElement>) {
+          const z = ziehenRef.current;
+          if (!z) return;
+          const delta = ((z.art === "konsole" ? e.clientY : e.clientX) - z.startPos) * z.richtung;
+          const neu = z.art === "split" ? z.startWert + (delta / z.rahmenMass) * 100 : z.startWert + delta;
+          setzePanelGroesse(z.art, neu, false);
+        }
+
+        function beendeZiehen(e: ReactPointerEvent<HTMLElement>, merken: boolean) {
+          if (!ziehenRef.current) return;
+          e.currentTarget.releasePointerCapture?.(e.pointerId);
+          ziehenRef.current = null;
+          document.documentElement.classList.remove("zieht");
+          if (merken) aktualisiereLayout((alt) => alt, true);
+        }
+
+        function minimieren(id: LatexPanelId) {
+          if (id === "gliederung") {
+            setGliederungWahl(false);
+            if (!schmal) aktualisiereLayout((alt) => ({ ...alt, gliederungMinimiert: true }));
+          } else if (id === "editor" && !pdfSolo) {
+            waehleAnsicht("pdf");
+          } else if (id === "pdf" && !editorSolo) {
+            waehleAnsicht("editor");
+          }
+        }
+
+        function wiederherstellen(id: LatexPanelId) {
+          if (id === "gliederung") {
+            setGliederungWahl(true);
+            aktualisiereLayout((alt) => ({ ...alt, gliederungMinimiert: false }));
+          } else {
+            waehleAnsicht("split");
+          }
+        }
+
+        function verschiebe(id: LatexPanelId, richtung: -1 | 1) {
+          aktualisiereLayout((alt) => ({ ...alt, reihenfolge: verschiebePanel(alt.reihenfolge, id, richtung, sichtbar) }));
+        }
+
+        const dragProps = (id: LatexPanelId) => ({
+          onDragOver: (e: DragEvent) => {
+            if (!ziehePanelRef.current || ziehePanelRef.current === id) return;
+            e.preventDefault();
+            if (dropZiel !== id) setDropZiel(id);
+          },
+          onDragLeave: (e: DragEvent) => {
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+            if (dropZiel === id) setDropZiel(null);
+          },
+          onDrop: (e: DragEvent) => {
+            const quelle = ziehePanelRef.current;
+            if (!quelle || quelle === id) return;
+            e.preventDefault();
+            ziehePanelRef.current = null;
+            setZiehePanel(null);
+            setDropZiel(null);
+            aktualisiereLayout((alt) => ({ ...alt, reihenfolge: tauschePanels(alt.reihenfolge, quelle, id) }));
+          },
+          "data-drop-ziel": dropZiel === id || undefined,
+        });
+
+        const panelKopf = (id: LatexPanelId, titel: string, sperreMinimieren = false) => {
+          const idx = sichtbar.indexOf(id);
+          const kannLinks = !schmal && idx > 0;
+          const kannRechts = !schmal && idx >= 0 && idx < sichtbar.length - 1;
+          return (
+            <div
+              className="latex-panel-kopf"
+              data-panel-ziehen={id}
+              draggable={!schmal}
+              onDragStart={(e) => {
+                if (schmal) return;
+                ziehePanelRef.current = id;
+                setZiehePanel(id);
+                if (e.dataTransfer) {
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData(PANEL_MIME, id);
+                }
+              }}
+              onDragEnd={() => {
+                ziehePanelRef.current = null;
+                setZiehePanel(null);
+                setDropZiel(null);
+              }}
+            >
+              <span className="latex-panel-titel">
+                {!schmal && <SymbolBild name="griff" groesse={14} />}
+                <span>{titel}</span>
+              </span>
+              <span className="latex-panel-aktionen">
+                {!schmal && (
+                  <>
+                    <button
+                      type="button"
+                      className="latex-panel-btn"
+                      aria-label={`${PANEL_NAMEN[id]} nach links verschieben`}
+                      disabled={!kannLinks}
+                      draggable={false}
+                      onClick={() => verschiebe(id, -1)}
+                    >
+                      ←
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </aside>
-        )}
-        <div className="latex-links" hidden={zeige === "pdf"}>
-          <LatexQuelle key={pfad} quelle={projekt.inhalt} aendern={aendern} erweiterungen={editorErweiterungen} />
-          <LatexKonsole
-            meldungen={konsoleMeldungen}
-            offen={konsole}
-            onUmschalten={() => setKonsole(!konsole)}
-            onSpringe={(m) => m.zeile !== null && springeZu(m.datei, m.zeile)}
-            onTutor={frageTutor}
-            rohLog={ergebnis?.roh_log}
-          />
-        </div>
-        <div className="latex-vorschau mit-viewer" ref={flaeche} hidden={zeige === "editor"}>
-          {keinCompiler ? (
-            <div className="latex-kein-compiler" role="alert">
-              <p>
-                <strong>Kein LaTeX-Compiler gefunden.</strong>
-              </p>
-              <p className="klein">
-                Installiere Tectonic (empfohlen, lädt fehlende Pakete selbst) oder ein System-TeX mit latexmk/pdflatex und kompiliere dann erneut.
-              </p>
-              {ergebnis?.hinweis && <p className="klein gedaempft">{ergebnis.hinweis}</p>}
-              <button type="button" onClick={() => void kompiliere()}>
-                Erneut prüfen
-              </button>
+                    <button
+                      type="button"
+                      className="latex-panel-btn"
+                      aria-label={`${PANEL_NAMEN[id]} nach rechts verschieben`}
+                      disabled={!kannRechts}
+                      draggable={false}
+                      onClick={() => verschiebe(id, 1)}
+                    >
+                      →
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="latex-panel-btn"
+                  aria-label={`${PANEL_NAMEN[id]} minimieren`}
+                  disabled={sperreMinimieren}
+                  draggable={false}
+                  onClick={() => minimieren(id)}
+                >
+                  −
+                </button>
+              </span>
             </div>
-          ) : pdfNr > 0 ? (
-            <PdfFenster
-              key={pdfNr}
-              datei={`${projekt.projekt_ordner}/${stamm(haupt ?? projekt.hauptdatei)}.pdf`}
-              seite={1}
-              sprung={sprung}
-              lesen={() => latex.pdfLesen(pfad, hauptRef.current)}
-              onSynctexKlick={(stelle) => void rueckwaertsStelle(stelle)}
-              onFehler={setHinweis}
-              melden={false}
-            />
-          ) : (
-            <p className="gedaempft explorer-leer">{stand === "laeuft" ? "" : "Noch kein PDF. Strg+Enter kompiliert."}</p>
-          )}
-          {stand === "laeuft" && langsam && <p className="latex-laedt klein">Kompiliert {haupt} …</p>}
-          {stand !== "laeuft" && ergebnis?.pdf_veraltet && <p className="latex-laedt klein">Stand veraltet</p>}
-        </div>
-      </div>
+          );
+        };
+
+        const minimiertLeiste = (id: LatexPanelId, kurz: string) => (
+          <button
+            key={`leiste-${id}`}
+            type="button"
+            className="latex-panel-leiste"
+            data-panel={id}
+            style={{ order: reihenIndex(id) * 2 }}
+            aria-label={`${PANEL_NAMEN[id]} wiederherstellen`}
+            onClick={() => wiederherstellen(id)}
+          >
+            <span aria-hidden="true">+</span>
+            <span>{kurz}</span>
+          </button>
+        );
+
+        const trenner = !schmal
+          ? sichtbar.slice(0, -1).map((linksId, i) => {
+              const rechtsId = sichtbar[i + 1];
+              const ordnung = reihenIndex(linksId) * 2 + 1;
+              if (linksId === "gliederung" || rechtsId === "gliederung") {
+                const richtung: 1 | -1 = linksId === "gliederung" ? 1 : -1;
+                return (
+                  <div
+                    key={`trenner-${linksId}-${rechtsId}`}
+                    className="latex-trenner-senkrecht"
+                    style={{ order: ordnung }}
+                    role="separator"
+                    tabIndex={0}
+                    aria-orientation="vertical"
+                    aria-label="Breite der Gliederung ändern"
+                    aria-valuenow={layout.gliederungBreite}
+                    aria-valuemin={LAYOUT_GRENZEN.gliederungMin}
+                    aria-valuemax={LAYOUT_GRENZEN.gliederungMax}
+                    onPointerDown={(e) => starteZiehen("gliederung", e, richtung)}
+                    onPointerMove={bewegeZiehen}
+                    onPointerUp={(e) => beendeZiehen(e, true)}
+                    onPointerCancel={(e) => beendeZiehen(e, false)}
+                    onDoubleClick={() => setzePanelGroesse("gliederung", LAYOUT_GRENZEN.gliederungStandard, true)}
+                    onKeyDown={(e) => {
+                      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                      e.preventDefault();
+                      const schritt = (e.key === "ArrowRight" ? 16 : -16) * richtung;
+                      setzePanelGroesse("gliederung", layoutRef.current.gliederungBreite + schritt, true);
+                    }}
+                  />
+                );
+              }
+              const richtung: 1 | -1 = linksId === "editor" ? 1 : -1;
+              return (
+                <div
+                  key={`trenner-${linksId}-${rechtsId}`}
+                  className="latex-trenner-senkrecht"
+                  style={{ order: ordnung }}
+                  role="separator"
+                  tabIndex={0}
+                  aria-orientation="vertical"
+                  aria-label="Verhältnis zwischen Editor und PDF ändern"
+                  aria-valuenow={layout.splitProzent}
+                  aria-valuemin={LAYOUT_GRENZEN.splitMin}
+                  aria-valuemax={LAYOUT_GRENZEN.splitMax}
+                  onPointerDown={(e) => starteZiehen("split", e, richtung)}
+                  onPointerMove={bewegeZiehen}
+                  onPointerUp={(e) => beendeZiehen(e, true)}
+                  onPointerCancel={(e) => beendeZiehen(e, false)}
+                  onDoubleClick={() => setzePanelGroesse("split", LAYOUT_GRENZEN.splitStandard, true)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                    e.preventDefault();
+                    const schritt = (e.key === "ArrowRight" ? 2 : -2) * richtung;
+                    setzePanelGroesse("split", layoutRef.current.splitProzent + schritt, true);
+                  }}
+                />
+              );
+            })
+          : null;
+
+        const beideOffen = !schmal && zeige === "split";
+        return (
+          <div className="latex-flaeche-teile" ref={teileRef} data-ansicht={zeige} data-zieht-panel={ziehePanel ?? undefined}>
+            {!schmal && !gliederung && layout.gliederungMinimiert && minimiertLeiste("gliederung", "Gliederung")}
+            {!schmal && zeige === "pdf" && minimiertLeiste("editor", ".tex")}
+            {!schmal && zeige === "editor" && minimiertLeiste("pdf", "PDF")}
+            {gliederung && (
+              <aside
+                className="latex-gliederung"
+                aria-label="Gliederung"
+                style={{ order: reihenIndex("gliederung") * 2, width: schmal ? undefined : `${layout.gliederungBreite}px` }}
+                {...dragProps("gliederung")}
+              >
+                {panelKopf("gliederung", "Gliederung")}
+                <div className="latex-gliederung-inhalt">
+                  {projekt.gliederung.length === 0 ? (
+                    <p className="gedaempft klein">Keine Abschnitte.</p>
+                  ) : (
+                    <ul>
+                      {projekt.gliederung.map((g) => (
+                        <li key={`${g.zeile}-${g.titel}`} className={g.ebene > 1 ? "sub" : undefined}>
+                          <button type="button" className="latex-baum-datei" onClick={() => springeZu(null, g.zeile)}>
+                            {g.titel} <span className="gedaempft">Z.{g.zeile}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </aside>
+            )}
+            <div
+              className="latex-links"
+              ref={linksRef}
+              hidden={zeige === "pdf"}
+              style={{ order: reihenIndex("editor") * 2, flex: beideOffen ? `${layout.splitProzent} 1 0` : "1 1 0" }}
+              {...dragProps("editor")}
+            >
+              {panelKopf("editor", ".tex-Editor", editorSolo)}
+              <LatexQuelle key={pfad} quelle={projekt.inhalt} aendern={aendern} erweiterungen={editorErweiterungen} />
+              {konsole && (
+                <div
+                  className="latex-trenner-waagrecht"
+                  role="separator"
+                  tabIndex={0}
+                  aria-orientation="horizontal"
+                  aria-label="Höhe der Konsole ändern"
+                  aria-valuenow={layout.konsoleHoehe ?? LAYOUT_GRENZEN.konsoleStandard}
+                  aria-valuemin={LAYOUT_GRENZEN.konsoleMin}
+                  aria-valuemax={LAYOUT_GRENZEN.konsoleMax}
+                  onPointerDown={(e) => starteZiehen("konsole", e, -1)}
+                  onPointerMove={bewegeZiehen}
+                  onPointerUp={(e) => beendeZiehen(e, true)}
+                  onPointerCancel={(e) => beendeZiehen(e, false)}
+                  onDoubleClick={() => aktualisiereLayout((alt) => ({ ...alt, konsoleHoehe: null }))}
+                  onKeyDown={(e) => {
+                    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+                    e.preventDefault();
+                    const aktuell = layoutRef.current.konsoleHoehe ?? LAYOUT_GRENZEN.konsoleStandard;
+                    setzePanelGroesse("konsole", aktuell + (e.key === "ArrowUp" ? 16 : -16), true);
+                  }}
+                />
+              )}
+              <LatexKonsole
+                meldungen={konsoleMeldungen}
+                offen={konsole}
+                hoehe={layout.konsoleHoehe}
+                onUmschalten={() => setKonsole(!konsole)}
+                onSpringe={(m) => m.zeile !== null && springeZu(m.datei, m.zeile)}
+                onTutor={frageTutor}
+                rohLog={ergebnis?.roh_log}
+              />
+            </div>
+            <div
+              className="latex-vorschau mit-viewer"
+              ref={flaeche}
+              hidden={zeige === "editor"}
+              style={{ order: reihenIndex("pdf") * 2, flex: beideOffen ? `${100 - layout.splitProzent} 1 0` : "1 1 0" }}
+              {...dragProps("pdf")}
+            >
+              {panelKopf("pdf", "PDF", pdfSolo)}
+              <div className="latex-vorschau-inhalt">
+                {keinCompiler ? (
+                  <div className="latex-kein-compiler" role="alert">
+                    <p>
+                      <strong>Kein LaTeX-Compiler gefunden.</strong>
+                    </p>
+                    <p className="klein">
+                      Installiere Tectonic (empfohlen, lädt fehlende Pakete selbst) oder ein System-TeX mit latexmk/pdflatex und kompiliere dann erneut.
+                    </p>
+                    {ergebnis?.hinweis && <p className="klein gedaempft">{ergebnis.hinweis}</p>}
+                    <button type="button" onClick={() => void kompiliere()}>
+                      Erneut prüfen
+                    </button>
+                  </div>
+                ) : pdfNr > 0 ? (
+                  <PdfFenster
+                    key={pdfNr}
+                    datei={`${projekt.projekt_ordner}/${stamm(haupt ?? projekt.hauptdatei)}.pdf`}
+                    seite={1}
+                    sprung={sprung}
+                    lesen={() => latex.pdfLesen(pfad, hauptRef.current)}
+                    onSynctexKlick={(stelle) => void rueckwaertsStelle(stelle)}
+                    onFehler={setHinweis}
+                    melden={false}
+                  />
+                ) : (
+                  <p className="gedaempft explorer-leer">{stand === "laeuft" ? "" : "Noch kein PDF. Strg+Enter kompiliert."}</p>
+                )}
+                {stand === "laeuft" && langsam && <p className="latex-laedt klein">Kompiliert {haupt} …</p>}
+                {stand !== "laeuft" && ergebnis?.pdf_veraltet && <p className="latex-laedt klein">Stand veraltet</p>}
+              </div>
+            </div>
+            {trenner}
+          </div>
+        );
+      })()}
       <div className="latex-coach">
         {randTeil}
         {/* No „Überdenken“: it would send the raw source (preamble, environments) to the AI and could move LaTeX lines. */}

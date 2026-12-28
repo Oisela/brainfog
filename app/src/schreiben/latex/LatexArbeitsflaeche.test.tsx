@@ -74,6 +74,7 @@ const ergebnis = (e: Partial<KompilierErgebnis>): KompilierErgebnis => ({
 let el: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  localStorage.clear();
   el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -719,6 +720,204 @@ describe("LatexArbeitsflaeche", () => {
       expect(css).toMatch(/\.latex-kopf-haupt\s*>\s*select\s*\{[^}]*min-height:\s*var\(--knopf-h-klein\)/s);
     } finally {
       stil.remove();
+    }
+  });
+
+  it("minimizes and restores Gliederung, Editor, PDF and prevents hiding both Editor and PDF (#3003)", async () => {
+    await zeige(latex());
+    const btn = (label: string) => el.querySelector<HTMLButtonElement>(`button[aria-label='${label}']`)!;
+
+    // Minimize Gliederung -> outline unmounts, slim restore strip appears, header button updates.
+    await act(async () => btn("Gliederung minimieren").click());
+    expect(el.querySelector("aside.latex-gliederung")).toBeNull();
+    expect(knopf("Gliederung")?.getAttribute("aria-pressed")).toBe("false");
+    expect(btn("Gliederung wiederherstellen")).not.toBeNull();
+
+    // Restore Gliederung from the slim strip.
+    await act(async () => btn("Gliederung wiederherstellen").click());
+    expect(el.querySelector("aside.latex-gliederung")).not.toBeNull();
+
+    // Minimize PDF -> Editor fills and its minimize button is disabled so both cannot disappear.
+    await act(async () => btn("PDF-Vorschau minimieren").click());
+    expect(el.querySelector(".latex-vorschau")?.hasAttribute("hidden")).toBe(true);
+    expect(el.querySelector(".latex-links")?.hasAttribute("hidden")).toBe(false);
+    expect(btn("PDF-Vorschau wiederherstellen")).not.toBeNull();
+    expect(btn(".tex-Editor minimieren").disabled).toBe(true);
+
+    // Restore PDF, then minimize Editor -> PDF fills and its minimize button is disabled.
+    await act(async () => btn("PDF-Vorschau wiederherstellen").click());
+    expect(el.querySelector(".latex-vorschau")?.hasAttribute("hidden")).toBe(false);
+    await act(async () => btn(".tex-Editor minimieren").click());
+    expect(el.querySelector(".latex-links")?.hasAttribute("hidden")).toBe(true);
+    expect(el.querySelector(".latex-vorschau")?.hasAttribute("hidden")).toBe(false);
+    expect(btn("PDF-Vorschau minimieren").disabled).toBe(true);
+    await act(async () => btn(".tex-Editor wiederherstellen").click());
+    expect(el.querySelector(".latex-links")?.hasAttribute("hidden")).toBe(false);
+  });
+
+  it("resizes Gliederung, Editor/PDF split and open Konsole with bounds via keyboard and resets on double-click (#3003)", async () => {
+    await zeige(latex());
+    const sep = (label: string) => el.querySelector<HTMLElement>(`[role='separator'][aria-label='${label}']`)!;
+
+    const gliederungSep = sep("Breite der Gliederung ändern");
+    expect(gliederungSep).not.toBeNull();
+    await act(async () => {
+      gliederungSep.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    expect(Number(gliederungSep.getAttribute("aria-valuenow"))).toBe(240);
+    await act(async () => {
+      gliederungSep.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    expect(Number(gliederungSep.getAttribute("aria-valuenow"))).toBe(224);
+
+    const splitSep = sep("Verhältnis zwischen Editor und PDF ändern");
+    expect(splitSep).not.toBeNull();
+    await act(async () => {
+      splitSep.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    expect(Number(splitSep.getAttribute("aria-valuenow"))).toBe(52);
+    // Double-click resets split back to 50 %.
+    await act(async () => {
+      splitSep.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    expect(Number(splitSep.getAttribute("aria-valuenow"))).toBe(50);
+
+    // Open console -> horizontal resize separator appears with bounds.
+    await act(async () => el.querySelector<HTMLButtonElement>(".latex-konsole-badge")!.click());
+    const konsoleSep = sep("Höhe der Konsole ändern");
+    expect(konsoleSep).not.toBeNull();
+    await act(async () => {
+      konsoleSep.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    });
+    expect(Number(konsoleSep.getAttribute("aria-valuenow"))).toBe(176);
+    expect(JSON.parse(localStorage.getItem("lern.latex.layout")!).konsoleHoehe).toBe(176);
+  });
+
+  it("reorders .tex, PDF and Gliederung via move buttons and drag-and-drop and persists across remount (#3003)", async () => {
+    await zeige(latex());
+    const btn = (label: string) => el.querySelector<HTMLButtonElement>(`button[aria-label='${label}']`)!;
+    const ordnung = (sel: string) => Number(el.querySelector<HTMLElement>(sel)!.style.order);
+
+    // Initially: Gliederung (0), Editor (2), PDF (4).
+    expect(ordnung(".latex-gliederung")).toBeLessThan(ordnung(".latex-links"));
+    expect(ordnung(".latex-links")).toBeLessThan(ordnung(".latex-vorschau"));
+
+    // Move PDF left -> swaps with Editor.
+    await act(async () => btn("PDF-Vorschau nach links verschieben").click());
+    expect(ordnung(".latex-vorschau")).toBeLessThan(ordnung(".latex-links"));
+
+    // Drag-and-drop Gliederung onto Editor -> swaps positions.
+    const gliedKopf = el.querySelector<HTMLElement>(".latex-gliederung .latex-panel-kopf")!;
+    const editorPanel = el.querySelector<HTMLElement>(".latex-links")!;
+    await act(async () => {
+      gliedKopf.dispatchEvent(new Event("dragstart", { bubbles: true }));
+      editorPanel.dispatchEvent(new Event("dragover", { bubbles: true, cancelable: true }));
+      editorPanel.dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+    });
+    expect(ordnung(".latex-links")).toBeLessThan(ordnung(".latex-gliederung"));
+
+    // Remount -> persisted order [editor, pdf, gliederung] is restored; reset restores default.
+    const gespeichert = localStorage.getItem("lern.latex.layout");
+    expect(gespeichert).not.toBeNull();
+    act(() => root.unmount());
+    root = createRoot(el);
+    await zeige(latex());
+    expect(ordnung(".latex-links")).toBeLessThan(ordnung(".latex-vorschau"));
+    expect(ordnung(".latex-vorschau")).toBeLessThan(ordnung(".latex-gliederung"));
+
+    // Explicit startAnsicht="editor" (board overlay) is respected even if stored layout differs.
+    act(() => root.unmount());
+    root = createRoot(el);
+    await act(async () =>
+      root.render(<LatexArbeitsflaeche pfad="/uni/Labor/Pendel/main.tex" speichern={vi.fn(async () => {})} startAnsicht="editor" latex={latex()} />),
+    );
+    await warte(0);
+    expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("editor");
+
+    await act(async () => knopf("Layout zurücksetzen")!.click());
+    expect(ordnung(".latex-gliederung")).toBeLessThan(ordnung(".latex-links"));
+    expect(ordnung(".latex-links")).toBeLessThan(ordnung(".latex-vorschau"));
+    expect(localStorage.getItem("lern.latex.layout")).toBeNull();
+  });
+
+  it("drops a panel head onto .cm-content without inserting text into the .tex source (#3003)", async () => {
+    const api = latex();
+    const speichern = await zeige(api);
+    const ordnung = (sel: string) => Number(el.querySelector<HTMLElement>(sel)!.style.order);
+    const pdfKopf = el.querySelector<HTMLElement>(".latex-vorschau .latex-panel-kopf")!;
+    const cmContent = el.querySelector<HTMLElement>(".cm-content")!;
+
+    const daten = new Map<string, string>();
+    const dt = {
+      effectAllowed: "none",
+      dropEffect: "none",
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+      get types() {
+        return [...daten.keys()];
+      },
+      setData: (typ: string, wert: string) => {
+        daten.set(typ.toLowerCase() === "text" ? "text/plain" : typ.toLowerCase(), wert);
+      },
+      getData: (typ: string) => daten.get(typ.toLowerCase() === "text" ? "text/plain" : typ.toLowerCase()) ?? "",
+      clearData: (typ?: string) => (typ ? daten.delete(typ.toLowerCase()) : daten.clear()),
+    } as unknown as DataTransfer;
+
+    const dragEvent = (typ: string) => {
+      const ev = new Event(typ, { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(ev, "dataTransfer", { value: dt });
+      return ev;
+    };
+
+    expect(ordnung(".latex-links")).toBeLessThan(ordnung(".latex-vorschau"));
+    await act(async () => {
+      pdfKopf.dispatchEvent(dragEvent("dragstart"));
+      cmContent.dispatchEvent(dragEvent("dragover"));
+      cmContent.dispatchEvent(dragEvent("drop"));
+    });
+    expect(dt.getData("text/plain")).toBe("");
+    expect(dt.getData("Text")).toBe("");
+    expect(dt.getData("application/x-latex-panel")).toBe("pdf");
+    expect(view().state.doc.toString()).toBe(TEX);
+    expect(speichern).not.toHaveBeenCalled();
+    expect(ordnung(".latex-vorschau")).toBeLessThan(ordnung(".latex-links"));
+  });
+
+  it("does not persist tab switches from a narrow container into the wide layout (#3003)", async () => {
+    const altRO = globalThis.ResizeObserver;
+    const altMM = window.matchMedia;
+    let breite = 700;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const w = this.classList?.contains("latex-flaeche") ? breite : 0;
+      return { x: 0, y: 0, width: w, height: 600, top: 0, left: 0, right: w, bottom: 600, toJSON: () => ({}) } as DOMRect;
+    });
+    class FakeResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+    window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as MediaQueryList);
+    try {
+      await zeige(latex());
+      expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("editor");
+      await act(async () => knopf("PDF")!.click());
+      expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("pdf");
+      expect(localStorage.getItem("lern.latex.layout")).toBeNull();
+      expect(knopf("Layout zurücksetzen")).toBeUndefined();
+
+      // Reopen in a wide container -> must still be Split with both panels visible.
+      act(() => root.unmount());
+      breite = 1280;
+      root = createRoot(el);
+      await zeige(latex());
+      expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("split");
+      expect(el.querySelector(".latex-links")?.hasAttribute("hidden")).toBe(false);
+      expect(el.querySelector(".latex-vorschau")?.hasAttribute("hidden")).toBe(false);
+    } finally {
+      rectSpy.mockRestore();
+      globalThis.ResizeObserver = altRO;
+      window.matchMedia = altMM;
     }
   });
 });
