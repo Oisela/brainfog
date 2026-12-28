@@ -132,4 +132,39 @@ describe("MarkierEbene", () => {
     act(() => root.render(<MarkierEbene markierungen={voll} onAendere={vi.fn()} onFertig={vi.fn()} />));
     expect(document.body.textContent).toContain(`Höchstens ${MARKIERUNGEN_MAX} Markierungen.`);
   });
+
+  it("batches drag frame updates into one requestAnimationFrame instead of re-rendering per pointermove (#3117)", () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = (cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    };
+    globalThis.cancelAnimationFrame = () => {};
+    try {
+      act(() => root.render(<MarkierEbene markierungen={[]} onAendere={vi.fn()} onFertig={vi.fn()} />));
+      const flaeche = document.body.querySelector<HTMLElement>('[data-testid="markier-flaeche"]')!;
+      act(() => {
+        flaeche.dispatchEvent(ptr("pointerdown", { clientX: 10, clientY: 10 }));
+      });
+      act(() => {
+        flaeche.dispatchEvent(ptr("pointermove", { clientX: 40, clientY: 30 }));
+        flaeche.dispatchEvent(ptr("pointermove", { clientX: 80, clientY: 60 }));
+        flaeche.dispatchEvent(ptr("pointermove", { clientX: 120, clientY: 90 }));
+      });
+      expect(rafQueue).toHaveLength(1);
+      expect(document.body.querySelector(".markier-zug")).toBeNull();
+      act(() => {
+        rafQueue.shift()!(16);
+      });
+      const zug = document.body.querySelector<HTMLElement>(".markier-zug");
+      expect(zug).not.toBeNull();
+      expect(zug!.style.width).toBe("110px");
+      expect(zug!.style.height).toBe("80px");
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancel;
+    }
+  });
 });

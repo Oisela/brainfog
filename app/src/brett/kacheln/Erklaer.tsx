@@ -142,12 +142,14 @@ function ProbeRahmen({ bitte, fertig, tafelApi }: { bitte: ProbeBitte; fertig: (
     void schreibe(e).finally(() => fertigRef.current());
   };
   const stumm = () => abschluss({ schritte: 0, teile: [], regler: [], befunde: [{ schritt: 0, text: STUMM }] });
+  const stummRef = useRef(stumm);
+  stummRef.current = stumm;
   useEffect(() => {
     let aktuell = true;
     erledigt.current = false;
     tafelApi
       .tafel(bitte.tafel)
-      .then((d) => aktuell && setQuelle(erklaerQuelle(d, tafelApi)))
+      .then((d) => aktuell && !erledigt.current && setQuelle(erklaerQuelle(d, tafelApi)))
       // A tafel the core cannot show takes no `wb_probe` either: the preparation hears it from its own wait.
       .catch(() => {
         if (!aktuell || erledigt.current) return;
@@ -158,12 +160,11 @@ function ProbeRahmen({ bitte, fertig, tafelApi }: { bitte: ProbeBitte; fertig: (
       aktuell = false;
     };
   }, [bitte.tafel, tafelApi]);
-  // If the frame never fires `onBereit` or `onKeinApplet`, report STUMM after 10 s so the queue never hangs.
+  // Run the 10 s guard from mount so a hanging `tafelApi.tafel()` never blocks the single global probe slot.
   useEffect(() => {
-    if (!quelle) return;
-    const t = setTimeout(() => stumm(), 10_000);
+    const t = setTimeout(() => stummRef.current(), 10_000);
     return () => clearTimeout(t);
-  }, [quelle]);
+  }, []);
   if (!quelle) return null;
   return (
     <div style={{ ...VERBORGEN, width: bitte.breite ?? GROESSE.breite, height: bitte.hoehe ?? GROESSE.hoehe }} aria-hidden="true">
@@ -190,6 +191,12 @@ function ProbeRahmen({ bitte, fertig, tafelApi }: { bitte: ProbeBitte; fertig: (
 
 /** Active probes shared across mounted `ProbeLaeufer` instances so global + local mounts never double-probe. */
 const laufendeProben = new Set<string>();
+/** At most one hidden 960×540 probe iframe runs anywhere at a time so restarts never saturate the main thread (#3116). */
+let aktiveProbe: string | null = null;
+const warteAufProbeSlot = new Set<() => void>();
+const meldeProbeFrei = () => {
+  for (const fn of [...warteAufProbeSlot]) fn();
+};
 
 /**
  * Answers every `wb_probe_bitte` (0.8.9, H5, test point 2): loads the tile unseen in its planned
@@ -208,6 +215,8 @@ export function ProbeLaeufer({
   tafelApi?: TafelApi;
 }) {
   const [offen, setOffen] = useState<ProbeBitte[]>([]);
+  const [aktivKey, setAktivKey] = useState<string | null>(null);
+  const [, setSlotTakt] = useState(0);
   // Each request once, by tafel and time: the log answers it only after the write.
   const gesehen = useRef(new Set<string>());
   const eigene = useRef(new Set<string>());
@@ -216,57 +225,100 @@ export function ProbeLaeufer({
   const beiAntwortRef = useRef(beiAntwort);
   beiAntwortRef.current = beiAntwort;
   useEffect(() => {
+    const wecke = () => setSlotTakt((n) => n + 1);
+    warteAufProbeSlot.add(wecke);
+    return () => {
+      warteAufProbeSlot.delete(wecke);
+    };
+  }, []);
+  useEffect(() => {
     let aus = false;
     let weg: (() => void) | undefined;
-    const pruefe = () =>
-      lektionApi.probenOffen().then((l) => {
-        if (aus || !Array.isArray(l)) return;
-        const neu = l.filter((b) => !gesehen.current.has(b.tafel + b.t));
-        const zuLaufen: ProbeBitte[] = [];
-        neu.forEach((b) => {
-          const key = b.tafel + b.t;
-          gesehen.current.add(key);
-          beiPlanRef.current?.(b.plan);
-          if (!laufendeProben.has(key)) {
-            laufendeProben.add(key);
-            eigene.current.add(key);
-            zuLaufen.push(b);
+    let laeuft = false;
+    let nochmal = false;
+    const pruefe = () => {
+      if (laeuft) {
+        nochmal = true;
+        return;
+      }
+      laeuft = true;
+      void lektionApi
+        .probenOffen()
+        .then((l) => {
+          if (aus || !Array.isArray(l)) return;
+          const neu = l.filter((b) => !gesehen.current.has(b.tafel + b.t));
+          const zuLaufen: ProbeBitte[] = [];
+          neu.forEach((b) => {
+            const key = b.tafel + b.t;
+            gesehen.current.add(key);
+            beiPlanRef.current?.(b.plan);
+            if (!laufendeProben.has(key)) {
+              laufendeProben.add(key);
+              eigene.current.add(key);
+              zuLaufen.push(b);
+            }
+          });
+          if (zuLaufen.length) setOffen((o) => [...o, ...zuLaufen]);
+        })
+        // Outside the app (no vault, no shell) there is nothing to probe.
+        .catch(() => {})
+        .finally(() => {
+          laeuft = false;
+          if (!aus && nochmal) {
+            nochmal = false;
+            pruefe();
           }
         });
-        if (zuLaufen.length) setOffen((o) => [...o, ...zuLaufen]);
-      })
-        // Outside the app (no vault, no shell) there is nothing to probe.
-        .catch(() => {});
-    void pruefe();
-    api.beiVerlauf(() => void pruefe()).then(
+    };
+    pruefe();
+    api.beiVerlauf(pruefe).then(
       (w) => (aus ? w() : (weg = w)),
       () => {},
     );
     return () => {
       aus = true;
       weg?.();
-      for (const k of eigene.current) laufendeProben.delete(k);
+      let gabFrei = false;
+      for (const k of eigene.current) {
+        laufendeProben.delete(k);
+        if (aktiveProbe === k) {
+          aktiveProbe = null;
+          gabFrei = true;
+        }
+      }
       eigene.current.clear();
+      if (gabFrei) meldeProbeFrei();
     };
   }, [api]);
+  const aktivBitte = aktivKey ? offen.find((x) => x.tafel + x.t === aktivKey) : undefined;
+  const naechste = aktivBitte ?? offen.at(-1);
+  const naechsteKey = naechste ? naechste.tafel + naechste.t : null;
+  // Claim the single global probe slot in an effect (StrictMode/concurrent safe).
+  useEffect(() => {
+    if (naechsteKey === null) {
+      setAktivKey((alt) => (alt === null ? alt : null));
+      return;
+    }
+    if (aktiveProbe === null || aktiveProbe === naechsteKey) {
+      aktiveProbe = naechsteKey;
+      setAktivKey((alt) => (alt === naechsteKey ? alt : naechsteKey));
+    }
+  });
+  if (!naechste || naechsteKey === null || aktivKey !== naechsteKey) return null;
   return (
-    <>
-      {offen.map((b) => {
-        const key = b.tafel + b.t;
-        return (
-          <ProbeRahmen
-            key={key}
-            bitte={b}
-            tafelApi={tafelApi}
-            fertig={() => {
-              laufendeProben.delete(key);
-              eigene.current.delete(key);
-              setOffen((o) => o.filter((x) => x !== b));
-              beiAntwortRef.current?.();
-            }}
-          />
-        );
-      })}
-    </>
+    <ProbeRahmen
+      key={naechsteKey}
+      bitte={naechste}
+      tafelApi={tafelApi}
+      fertig={() => {
+        laufendeProben.delete(naechsteKey);
+        eigene.current.delete(naechsteKey);
+        if (aktiveProbe === naechsteKey) aktiveProbe = null;
+        setAktivKey(null);
+        setOffen((o) => o.filter((x) => x !== naechste));
+        meldeProbeFrei();
+        beiAntwortRef.current?.();
+      }}
+    />
   );
 }

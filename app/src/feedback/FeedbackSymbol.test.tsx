@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hoereFeedbackAnfragen, setzeAnfragenZurueck, type FeedbackAnfrage } from "./anfrage";
+import { hoereFeedbackAnfragen, setzeAnfragenZurueck, setzeFeedbackOffen, type FeedbackAnfrage } from "./anfrage";
 import { registriereAuswahlAktionen } from "./auswahl-aktionen";
 import { FeedbackSymbol } from "./FeedbackSymbol";
 import { hoereTutorAnfragen, sendeAnTutor, setzeTutorAnfragenZurueck, type TutorAnfrage } from "../tutor/anfrage";
@@ -391,5 +391,36 @@ describe("FeedbackSymbol text selection popup", () => {
     await act(async () => root.render(<FeedbackSymbol />));
     expect(box.querySelector('[data-testid="feedback-symbol"]')).toBeNull();
     expect(box.querySelector(".feedback-symbol")).toBeNull();
+  });
+
+  it("ignores selectionchange events while the feedback dialog is open so typing triggers no DOM/layout queries (#3117)", async () => {
+    await act(async () => root.render(<FeedbackSymbol />));
+    await act(async () => {
+      waehleText("Vorherige Auswahl");
+    });
+    expect(box.querySelector(".feedback-auswahl")).not.toBeNull();
+
+    const getSelectionSpy = vi.spyOn(document, "getSelection");
+    const qsaSpy = vi.spyOn(document, "querySelectorAll");
+    try {
+      await act(async () => {
+        setzeFeedbackOffen(true);
+      });
+      expect(box.querySelector(".feedback-auswahl")).toBeNull();
+      getSelectionSpy.mockClear();
+      qsaSpy.mockClear();
+
+      await act(async () => {
+        for (let i = 0; i < 10; i++) {
+          document.dispatchEvent(new Event("selectionchange"));
+        }
+      });
+
+      expect(getSelectionSpy).not.toHaveBeenCalled();
+      expect(qsaSpy).not.toHaveBeenCalled();
+    } finally {
+      getSelectionSpy.mockRestore();
+      qsaSpy.mockRestore();
+    }
   });
 });

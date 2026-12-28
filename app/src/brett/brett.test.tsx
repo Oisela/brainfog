@@ -1055,6 +1055,10 @@ describe("BrettFlaeche", () => {
   it("measures once per state and again with the current elements when fonts arrive (audit 0.6, finding 15)", async () => {
     const schriften = Object.assign(new EventTarget(), { ready: Promise.resolve() });
     Object.defineProperty(document, "fonts", { value: schriften, configurable: true });
+    let breite = 100;
+    const offW = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.dataset?.id ? breite : 0;
+    });
     const messungen = new Set<Map<string, unknown>>();
     let letzte = new Map<string, unknown>();
     const dazu = (k: Map<string, unknown>) => {
@@ -1071,10 +1075,13 @@ describe("BrettFlaeche", () => {
       messungen.add(letzte);
       await act(async () => root.render(<BrettFlaeche stand={neu} dazu={dazu} />));
       expect(messungen.size - 1).toBe(1);
+      // Fonts arriving change rendered tile widths; re-measuring publishes the new boxes with current elements.
+      breite = 120;
       await act(async () => void schriften.dispatchEvent(new Event("loadingdone")));
       expect(messungen.size - 1).toBe(2);
       expect([...letzte.keys()]).toEqual(neu.elemente.map((e) => e.id));
     } finally {
+      offW.mockRestore();
       delete (document as { fonts?: unknown }).fonts;
     }
   });

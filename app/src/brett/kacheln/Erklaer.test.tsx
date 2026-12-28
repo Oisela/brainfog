@@ -142,6 +142,148 @@ describe("die Probe im verborgenen Rahmen (Testpunkt 2)", () => {
     // Done: the hidden frame goes, and the same request is not probed twice.
     expect(ziel.querySelector(".rahmen")).toBeNull();
   });
+
+  it("runs multiple pending probes sequentially (at most one hidden frame at a time) across instances (#3116)", async () => {
+    befehle.erklaer_proben_offen = () => [
+      { plan: PLAN, tafel: TAFEL, t: "t1" },
+      { plan: PLAN, tafel: TAFEL2, t: "t2" },
+    ];
+    const offenTaefel: string[] = [];
+    const aufloeser: Record<string, (d: ReturnType<typeof tafelDaten>) => void> = {};
+    const tafelApi = {
+      tafel: (id: string) =>
+        new Promise<ReturnType<typeof tafelDaten>>((res) => {
+          offenTaefel.push(id);
+          aufloeser[id] = res;
+        }),
+    } as never;
+
+    let beiVerlaufCb: (() => void) | undefined;
+    const probeApi = {
+      beiVerlauf: async (cb: () => void) => {
+        beiVerlaufCb = cb;
+        return () => {};
+      },
+    } as never;
+
+    await act(async () =>
+      root.render(
+        <>
+          <ProbeLaeufer api={probeApi} tafelApi={tafelApi} />
+          <ProbeLaeufer api={probeApi} tafelApi={tafelApi} />
+        </>,
+      ),
+    );
+    await warte();
+
+    // Newest pending probe runs first so fresh requests never wait behind stale silent ones; only one frame runs at a time.
+    expect(offenTaefel).toEqual([TAFEL2]);
+    expect(ziel.querySelectorAll(".rahmen")).toHaveLength(0);
+
+    // Rapid beiVerlauf notifications do not duplicate the in-flight probe.
+    await act(async () => {
+      beiVerlaufCb?.();
+      beiVerlaufCb?.();
+    });
+    await warte();
+    expect(offenTaefel).toEqual([TAFEL2]);
+
+    // Finish probe 2: probe 1 starts right after.
+    await act(async () => {
+      aufloeser[TAFEL2](tafelDaten(TAFEL2));
+    });
+    await warte();
+    expect(offenTaefel).toEqual([TAFEL2, TAFEL]);
+
+    await act(async () => {
+      aufloeser[TAFEL](tafelDaten(TAFEL));
+    });
+    await warte();
+    expect(ziel.querySelectorAll(".rahmen")).toHaveLength(0);
+    expect(aufrufe("wb_protokoll")).toHaveLength(2);
+  });
+
+  it("releases the single global probe slot after 10 s even if tafelApi.tafel() hangs forever", async () => {
+    vi.useFakeTimers();
+    try {
+      befehle.erklaer_proben_offen = () => [
+        { plan: PLAN, tafel: TAFEL, t: "h1" },
+        { plan: PLAN, tafel: TAFEL2, t: "h2" },
+      ];
+      const offenTaefel: string[] = [];
+      let loeseErste: ((d: ReturnType<typeof tafelDaten>) => void) | undefined;
+      const tafelApi = {
+        tafel: (id: string) => {
+          offenTaefel.push(id);
+          if (id === TAFEL2) return new Promise<ReturnType<typeof tafelDaten>>(() => {});
+          return new Promise<ReturnType<typeof tafelDaten>>((res) => {
+            loeseErste = res;
+          });
+        },
+      } as never;
+      const probeApi = { beiVerlauf: async () => () => {} } as never;
+
+      await act(async () => root.render(<ProbeLaeufer api={probeApi} tafelApi={tafelApi} />));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(offenTaefel).toEqual([TAFEL2]);
+
+      // After 10 s the hanging probe reports STUMM and frees the slot for the next probe.
+      await act(async () => vi.advanceTimersByTimeAsync(10_000));
+      expect(aufrufe("wb_protokoll")).toEqual([
+        expect.objectContaining({
+          ereignis: expect.objectContaining({ art: "wb_probe", tafel: TAFEL2, befunde: [{ schritt: 0, text: "Die Probe kam nicht zurück (10 s)." }] }),
+        }),
+      ]);
+      expect(offenTaefel).toEqual([TAFEL2, TAFEL]);
+
+      await act(async () => {
+        loeseErste?.(tafelDaten(TAFEL));
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(aufrufe("wb_protokoll")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("coalesces overlapping beiVerlauf calls so erklaer_proben_offen runs at most one follow-up (#3116)", async () => {
+    let probeAnfragen = 0;
+    let aufloesen: (() => void) | undefined;
+    befehle.erklaer_proben_offen = () => {
+      probeAnfragen++;
+      return new Promise((res) => {
+        aufloesen = () => res([]);
+      });
+    };
+    let beiVerlaufCb: (() => void) | undefined;
+    const probeApi = {
+      beiVerlauf: async (cb: () => void) => {
+        beiVerlaufCb = cb;
+        return () => {};
+      },
+    } as never;
+
+    await act(async () => root.render(<ProbeLaeufer api={probeApi} />));
+    expect(probeAnfragen).toBe(1);
+
+    await act(async () => {
+      beiVerlaufCb?.();
+      beiVerlaufCb?.();
+      beiVerlaufCb?.();
+    });
+    expect(probeAnfragen).toBe(1);
+
+    await act(async () => {
+      aufloesen?.();
+    });
+    await warte();
+    expect(probeAnfragen).toBe(2);
+    await act(async () => {
+      aufloesen?.();
+    });
+    await warte();
+    expect(probeAnfragen).toBe(2);
+  });
 });
 
 describe("der ehrliche Balken (Testpunkt 2)", () => {
