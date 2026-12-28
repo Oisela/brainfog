@@ -7,7 +7,7 @@ import { STANDARD, wendeDarstellungAn } from "../einstellungen/darstellung";
 import { hoereFeedbackAnfragen, setzeAnfragenZurueck, type FeedbackAnfrage } from "../feedback/anfrage";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { GESEHEN_KEY, VOR_UPDATE_KEY, fordereNeuPopupAn, medienUrl, sollPopupZeigen, teileNachArt } from "./logik";
-import type { Neuigkeit } from "./neuigkeiten";
+import { NEUIGKEITEN, type Neuigkeit } from "./neuigkeiten";
 import { NeuPopup } from "./NeuPopup";
 
 const DATEN: Readonly<Record<string, readonly Neuigkeit[]>> = {
@@ -375,11 +375,12 @@ describe("NeuPopup", () => {
     // First tab shows static PNG.
     expect(document.body.querySelector('img[src="/neu/vorschau.png"]')).not.toBeNull();
 
-    // Switching to second tab pauses animated GIF behind a button.
+    // Switching to second tab pauses animated GIF behind a button while keeping a fallback preview visible.
     const zweiterTab = document.body.querySelector<HTMLButtonElement>('[role="tab"][data-id="feature-legacy-gif"]')!;
     await act(async () => zweiterTab.click());
 
     expect(document.body.querySelector('img[src="/neu/demo.gif"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="neu-popup-buehne"] svg.neu-popup-svg')).not.toBeNull();
     const platzhalter = document.body.querySelector<HTMLButtonElement>(
       '[data-testid="neu-medien-platzhalter-feature-legacy-gif"]',
     );
@@ -387,6 +388,79 @@ describe("NeuPopup", () => {
 
     await act(async () => platzhalter!.click());
     expect(document.body.querySelector('img[src="/neu/demo.gif"]')).not.toBeNull();
+  });
+
+  it("falls back cleanly to a themed SVG preview when a medien image fails to load", async () => {
+    localStorage.setItem(GESEHEN_KEY, "0.8.46");
+    await zeige();
+
+    const img = document.body.querySelector<HTMLImageElement>('img[src="/neu/vorschau.png"]')!;
+    expect(img).not.toBeNull();
+
+    await act(async () => {
+      img.dispatchEvent(new Event("error"));
+    });
+
+    expect(document.body.querySelector('img[src="/neu/vorschau.png"]')).toBeNull();
+    const fallbackSvg = document.body.querySelector('[data-testid="neu-popup-buehne"] svg.neu-popup-svg');
+    expect(fallbackSvg).not.toBeNull();
+    expect(fallbackSvg?.getAttribute("role")).toBe("img");
+
+    // Switching tabs resets the image error state so the next entry still loads its own asset.
+    const zweiterTab = document.body.querySelector<HTMLButtonElement>('[role="tab"][data-id="feature-legacy-gif"]')!;
+    await act(async () => zweiterTab.click());
+    expect(document.body.querySelector('img[src="/neu/demo.gif"]')).not.toBeNull();
+  });
+
+  it("derives specific preview SVGs from ziel when grafik is omitted or allgemein, and animates every grafik", async () => {
+    const fälle: ReadonlyArray<{ eintrag: Neuigkeit; erwartet: string }> = [
+      { eintrag: { id: "g-stift", titel: "Stift", satz: "Test.", grafik: "stift", ziel: "tutor" }, erwartet: "stift" },
+      { eintrag: { id: "g-wb", titel: "WB", satz: "Test.", grafik: "allgemein", ziel: "tutor" }, erwartet: "whiteboard" },
+      { eintrag: { id: "g-gehirn", titel: "Gehirn", satz: "Test.", grafik: "allgemein", ziel: "gehirn" }, erwartet: "gehirn" },
+      { eintrag: { id: "g-wdh", titel: "Wdh", satz: "Test.", grafik: "allgemein", ziel: "wiederholen" }, erwartet: "wiederholen" },
+      { eintrag: { id: "g-dateien", titel: "Dateien", satz: "Test.", grafik: "allgemein", ziel: "dateien" }, erwartet: "dokument" },
+      { eintrag: { id: "g-notizen", titel: "Notizen", satz: "Test.", ziel: "notizen" }, erwartet: "dokument" },
+      { eintrag: { id: "g-allg", titel: "Allgemein", satz: "Test." }, erwartet: "allgemein" },
+    ];
+
+    localStorage.setItem(GESEHEN_KEY, "0.8.46");
+    await zeige({ daten: { "0.8.47": fälle.map((f) => f.eintrag) } });
+
+    for (const f of fälle) {
+      const tab = document.body.querySelector<HTMLButtonElement>(`[role="tab"][data-id="${f.eintrag.id}"]`)!;
+      await act(async () => tab.click());
+      const svg = document.body.querySelector<SVGSVGElement>('[data-testid="neu-popup-buehne"] svg.neu-popup-svg');
+      expect(svg, f.eintrag.id).not.toBeNull();
+      expect(svg?.getAttribute("role"), f.eintrag.id).toBe("img");
+      expect(svg?.getAttribute("data-grafik"), f.eintrag.id).toBe(f.erwartet);
+      expect(svg?.getAttribute("aria-label")?.trim().length, f.eintrag.id).toBeGreaterThan(0);
+      expect(svg?.querySelectorAll('[class*="neu-anim-"]').length, `${f.eintrag.id} animiert`).toBeGreaterThan(0);
+    }
+  });
+
+  it("renders animated previews for real 0.8.81 and 0.8.86 release entries", async () => {
+    app.version = "0.8.81";
+    localStorage.setItem(GESEHEN_KEY, "0.8.80");
+    await zeige({ daten: { "0.8.81": NEUIGKEITEN["0.8.81"] } });
+
+    const svg81 = document.body.querySelector<SVGSVGElement>('[data-testid="neu-popup-buehne"] svg.neu-popup-svg');
+    expect(svg81?.getAttribute("data-grafik")).toBe("dokument");
+    expect(svg81?.querySelectorAll('[class*="neu-anim-"]').length).toBeGreaterThan(0);
+
+    act(() => root.unmount());
+    root = createRoot(box);
+    app.version = "0.8.86";
+    localStorage.setItem(GESEHEN_KEY, "0.8.85");
+    await zeige({ daten: { "0.8.86": NEUIGKEITEN["0.8.86"] } });
+
+    const tabs86 = [...document.body.querySelectorAll<HTMLButtonElement>('[data-testid="neu-popup-features"] [role="tab"]')];
+    expect(tabs86.length).toBeGreaterThan(0);
+    for (const tab of tabs86) {
+      await act(async () => tab.click());
+      const svg = document.body.querySelector<SVGSVGElement>('[data-testid="neu-popup-buehne"] svg.neu-popup-svg');
+      expect(svg, tab.getAttribute("data-id") ?? "").not.toBeNull();
+      expect(svg?.querySelectorAll('[class*="neu-anim-"]').length, tab.getAttribute("data-id") ?? "").toBeGreaterThan(0);
+    }
   });
 
   it("does not overlay focus mode while gesperrt is true", async () => {

@@ -61,9 +61,11 @@ function FeatureBuehne({
   const nav = useNavigation();
   const buehneRef = useRef<HTMLDivElement>(null);
   const [gifAktiv, setGifAktiv] = useState(false);
+  const [bildFehler, setBildFehler] = useState(false);
   const ziel = zielAuf(n.ziel);
   const bild = medienUrl(n.medien);
-  const gifPausiert = bild !== null && istGif(bild) && bewegungAus && !gifAktiv;
+  const zeigeBild = bild !== null && !bildFehler;
+  const gifPausiert = zeigeBild && istGif(bild) && bewegungAus && !gifAktiv;
   const aktionText = n.probier ? "Probier das" : "Zeigen";
 
   return (
@@ -77,20 +79,29 @@ function FeatureBuehne({
       data-testid="neu-popup-buehne"
     >
       <div className="neu-popup-vorschau">
-        {bild ? (
+        {zeigeBild ? (
           gifPausiert ? (
-            <button
-              type="button"
-              className="neu-popup-medien-knopf"
-              data-testid={`neu-medien-platzhalter-${n.id}`}
-              aria-label={`Vorschau abspielen: ${n.titel}`}
-              title="Vorschau abspielen"
-              onClick={() => setGifAktiv(true)}
-            >
-              Vorschau abspielen
-            </button>
+            <div className="neu-popup-medien-pause">
+              <NeuVorschauSvg grafik={n.grafik} ziel={n.ziel} titel={n.titel} />
+              <button
+                type="button"
+                className="neu-popup-medien-knopf"
+                data-testid={`neu-medien-platzhalter-${n.id}`}
+                aria-label={`Vorschau abspielen: ${n.titel}`}
+                title="Vorschau abspielen"
+                onClick={() => setGifAktiv(true)}
+              >
+                Vorschau abspielen
+              </button>
+            </div>
           ) : (
-            <img className="neu-popup-bild" src={bild} alt={n.titel} loading="lazy" />
+            <img
+              className="neu-popup-bild"
+              src={bild}
+              alt={n.titel}
+              loading="lazy"
+              onError={() => setBildFehler(true)}
+            />
           )
         ) : (
           <NeuVorschauSvg grafik={n.grafik} ziel={n.ziel} titel={n.titel} />
