@@ -551,6 +551,14 @@
 .latex-flaeche-teile > .latex-vorschau {
   flex: 1 1 0;
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 0;
+}
+
+.latex-flaeche-teile .latex-quelle {
+  border-right: 0;
 }
 
 .latex-flaeche-teile > [hidden] {
@@ -560,11 +568,190 @@
 .latex-flaeche-teile > .latex-gliederung {
   flex: 0 0 auto;
   width: min(14rem, 30%);
+  max-width: 40%;
+  min-width: 0;
+  min-height: 0;
   margin: 0;
-  padding: var(--s2);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-top: 0;
+  border-right: 0;
+  background: var(--sheet);
+}
+
+.latex-gliederung-inhalt {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable;
+  padding: var(--s2);
+}
+
+.latex-vorschau-inhalt {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.latex-panel-kopf {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1);
+  min-width: 0;
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s1) 0 var(--s2);
+  border-bottom: 1px solid var(--rule);
+  background: var(--faint);
+  font-size: var(--t-xs);
+  color: var(--muted);
+  cursor: grab;
+  user-select: none;
+}
+
+.latex-panel-kopf:active {
+  cursor: grabbing;
+}
+
+.latex-panel-titel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.latex-panel-aktionen {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-fein);
+}
+
+.latex-panel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--s6);
+  min-height: var(--s6);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink);
+  opacity: 0.78;
+  font-size: var(--t-s);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.latex-panel-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+  opacity: 1;
+}
+
+.latex-panel-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.latex-panel-leiste {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--s2);
+  min-width: var(--knopf-h-klein);
+  padding: var(--s2) var(--s-fein);
+  border: 0;
   border-right: 1px solid var(--rule);
+  border-radius: 0;
+  background: var(--faint);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  cursor: pointer;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+}
+
+.latex-panel-leiste:not(:first-child) {
+  border-left: 1px solid var(--rule);
+}
+
+.latex-panel-leiste:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+/* Vertical resize handle between Gliederung, .tex-Editor and PDF-Vorschau (matches .explorer-ziehgriff). */
+.latex-trenner-senkrecht {
+  position: relative;
+  flex: 0 0 0;
+  width: 0;
+  z-index: var(--z-inhalt);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.latex-trenner-senkrecht::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -6px;
+  width: 12px;
+  background: linear-gradient(var(--rule), var(--rule)) 50% 0 / 1px 100% no-repeat;
+}
+
+.latex-trenner-senkrecht:hover::after,
+.latex-trenner-senkrecht:focus-visible::after,
+:root.zieht .latex-trenner-senkrecht::after {
+  background: linear-gradient(var(--accent), var(--accent)) 50% 0 / 2px 100% no-repeat;
+}
+
+/* Horizontal resize handle above the open compiler console. */
+.latex-trenner-waagrecht {
+  position: relative;
+  flex: 0 0 0;
+  height: 0;
+  z-index: var(--z-inhalt);
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.latex-trenner-waagrecht::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -6px;
+  height: 12px;
+  background: linear-gradient(var(--rule), var(--rule)) 0 50% / 100% 1px no-repeat;
+}
+
+.latex-trenner-waagrecht:hover::after,
+.latex-trenner-waagrecht:focus-visible::after,
+:root.zieht .latex-trenner-waagrecht::after {
+  background: linear-gradient(var(--accent), var(--accent)) 0 50% / 100% 2px no-repeat;
+}
+
+.latex-flaeche-teile > [data-drop-ziel="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .latex-flaeche .latex-vorschau {
