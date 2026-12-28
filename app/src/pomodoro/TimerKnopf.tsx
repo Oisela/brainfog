@@ -5,7 +5,7 @@ import { Hilfe } from "../design/Hilfe";
 import { useFokusFalle } from "../design/useFokusFalle";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { ansichtStand } from "../layout/ansichtStand";
-import { fokusPauseMs, POMODORO_PRESETS, timerStore, zeitText } from "./timerStore";
+import { fokusPauseMs, pauseDauerText, POMODORO_PRESETS, timerStore, zeitText } from "./timerStore";
 import "./pausen.css";
 
 const UMFANG = 2 * Math.PI * 80;
@@ -87,7 +87,7 @@ export function TimerKnopf() {
   const aktiv = s.status === "laeuft" || s.status === "pausiert";
   const restMs = Math.max(0, s.arbeitMin * 60_000 - s.vergangenMs);
   const anzeigeMs = istFokus ? s.vergangenMs : restMs;
-  const pauseMinFokus = Math.round(fokusPauseMs(s.vergangenMs) / 60_000);
+  const fokusPauseLabel = pauseDauerText(fokusPauseMs(s.vergangenMs));
   // In Fokus work mode keep the header free of ticking digits so checking the time is a deliberate stop.
   const kopfZeit =
     s.status === "pause"
@@ -222,12 +222,12 @@ export function TimerKnopf() {
                   type="button"
                   aria-label={
                     istFokus
-                      ? t(`Stoppen und ${pauseMinFokus} min Pause starten`, `Stop and start ${pauseMinFokus} min break`)
+                      ? t(`Stoppen und ${fokusPauseLabel} Pause starten (1/5)`, `Stop and start ${fokusPauseLabel} break (1/5)`)
                       : t(`Stoppen und ${s.pauseMin} min Pause starten`, `Stop and start ${s.pauseMin} min break`)
                   }
                   title={
                     istFokus
-                      ? t(`Stopp → ${pauseMinFokus} min Pause`, `Stop → ${pauseMinFokus} min break`)
+                      ? t(`Stopp → ${fokusPauseLabel} Pause (1/5)`, `Stop → ${fokusPauseLabel} break (1/5)`)
                       : t(`Stopp → ${s.pauseMin} min Pause`, `Stop → ${s.pauseMin} min break`)
                   }
                   onClick={stoppeUndPause}
@@ -241,8 +241,8 @@ export function TimerKnopf() {
               <p className="klein gedaempft timer-hinweis">
                 {aktiv
                   ? t(
-                      `Stopp → ${pauseMinFokus} min Pause (1/5 der Fokuszeit)`,
-                      `Stop → ${pauseMinFokus} min break (1/5 of focus time)`,
+                      `Stopp → ${fokusPauseLabel} Pause (1/5 der Fokuszeit)`,
+                      `Stop → ${fokusPauseLabel} break (1/5 of focus time)`,
                     )
                   : t(
                       "Zählt leise mit · Stopp startet mind. 2 min Pause.",

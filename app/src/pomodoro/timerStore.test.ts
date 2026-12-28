@@ -8,7 +8,7 @@ vi.mock("../einstellungen/befehle", () => ({
 }));
 
 import { lernpauseMerken } from "../einstellungen/befehle";
-import { fokusPauseMs, POMODORO_PRESETS, timerStore } from "./timerStore";
+import { fokusPauseMs, pauseDauerText, POMODORO_PRESETS, timerStore } from "./timerStore";
 
 afterEach(() => {
   timerStore.zuruecksetzen();
@@ -17,7 +17,23 @@ afterEach(() => {
 
 it("fokusPauseMs: 1/5 der Arbeit, mindestens 2 min", () => {
   expect(fokusPauseMs(0)).toBe(120_000);
+  expect(fokusPauseMs(5_000)).toBe(120_000);
+  expect(fokusPauseMs(9 * 60_000 + 59_000)).toBe(120_000);
+  expect(fokusPauseMs(10 * 60_000)).toBe(120_000);
+  expect(fokusPauseMs(12 * 60_000 + 30_000)).toBe(150_000);
+  expect(fokusPauseMs(15 * 60_000)).toBe(180_000);
+  expect(fokusPauseMs(22 * 60_000 + 30_000)).toBe(270_000);
   expect(fokusPauseMs(25 * 60_000)).toBe(5 * 60_000);
+  expect(fokusPauseMs(50 * 60_000)).toBe(10 * 60_000);
+});
+
+it("pauseDauerText formats whole minutes and minute:second durations", () => {
+  expect(pauseDauerText(120_000)).toBe("2 min");
+  expect(pauseDauerText(150_000)).toBe("2:30 min");
+  expect(pauseDauerText(270_000)).toBe("4:30 min");
+  expect(pauseDauerText(300_000)).toBe("5 min");
+  expect(pauseDauerText(132_000)).toBe("2:12 min");
+  expect(pauseDauerText(120_200)).toBe("2 min");
 });
 
 it("ein Fokus-Stopp nach 5 s startet eine Pause von 2 min", () => {
@@ -165,5 +181,35 @@ describe("wall clock", () => {
     timerStore.starte();
     vi.advanceTimersByTime(MIN);
     expect(timerStore.zustand().vergangenMs).toBe(5 * MIN);
+  });
+
+  it("ignores configured Pomodoro break length in Fokus while running, paused, and after break", () => {
+    timerStore.setzeModus("fokus");
+    timerStore.setzeLaengen(25, 10);
+    timerStore.starte();
+    vi.advanceTimersByTime(12 * MIN + 30_000);
+    timerStore.pausiere();
+    vi.advanceTimersByTime(5 * MIN);
+    timerStore.startePause();
+    expect(timerStore.zustand()).toMatchObject({
+      modus: "fokus",
+      status: "pause",
+      gearbeitetMs: 12 * MIN + 30_000,
+      pauseZielMs: 150_000,
+    });
+
+    // Ending a Fokus break seamlessly restarts at 0:00, so an immediate stop gets the 2 min minimum.
+    timerStore.beendePause();
+    expect(timerStore.zustand()).toMatchObject({ modus: "fokus", status: "laeuft", vergangenMs: 0 });
+    timerStore.startePause();
+    expect(timerStore.zustand()).toMatchObject({ modus: "fokus", status: "pause", pauseZielMs: 120_000, gearbeitetMs: 0 });
+
+    // Pomodoro uses its fixed break length instead.
+    timerStore.setzeModus("pomodoro");
+    timerStore.setzeLaengen(25, 10);
+    timerStore.starte();
+    vi.advanceTimersByTime(30_000);
+    timerStore.startePause();
+    expect(timerStore.zustand()).toMatchObject({ modus: "pomodoro", status: "pause", pauseZielMs: 10 * MIN });
   });
 });
