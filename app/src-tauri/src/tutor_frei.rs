@@ -5843,6 +5843,123 @@ mod tests {
     }
 
     #[test]
+    fn custom_fallback_order_drives_bei_limit_and_vorab_ausweichen() {
+        use lern_core::limit::{FallbackKosten, Sperren};
+        use lern_core::verbindungen::{Alt, Verbindungen, ART_GOOGLE_API, ART_OPENAI_ABO};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+        let mut abo = alle.verbindungen[0].clone();
+        abo.id = "gpt-abo".into();
+        abo.name = "ChatGPT-Abo".into();
+        abo.art = ART_OPENAI_ABO.into();
+        abo.schluessel = None;
+        let mut gem = alle.verbindungen[0].clone();
+        gem.id = "gem".into();
+        gem.name = "Gemini".into();
+        gem.art = ART_GOOGLE_API.into();
+        gem.schluessel = Some(lern_core::verbindungen::google_konto_fuer("gem"));
+        alle.verbindungen = vec![abo, alle.verbindungen[0].clone(), gem];
+        alle.tutoren.frei = Some("gpt-abo".into());
+        alle.fallback.kostenpflichtig_erlauben = true;
+        alle.fallback.reihenfolge = vec!["gem".into(), "api".into(), "gpt-abo".into()];
+        alle.speichere(dir.path()).unwrap();
+
+        let jetzt = Local::now().fixed_offset();
+        let mut s = Sperren::default();
+        let mut versucht = Vec::new();
+        let (ersatz, sperre) = bei_limit_in(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            None,
+            "HTTP 429 Too Many Requests",
+            &mut s,
+            jetzt,
+            FallbackKosten::default(),
+            &mut versucht,
+        );
+        assert_eq!(ersatz.as_ref().map(|e| e.id.as_str()), Some("gem"));
+        assert_eq!(sperre, None);
+
+        let mut vorab_versucht = Vec::new();
+        let vorab = vorab_ausweichen_in(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            &s,
+            jetzt,
+            FallbackKosten::default(),
+            &mut vorab_versucht,
+        );
+        assert_eq!(vorab.as_ref().map(|e| e.id.as_str()), Some("gem"));
+    }
+
+    #[test]
+    fn switching_connection_preserves_free_chat_history_for_next_call() {
+        use lern_core::verbindungen::{Alt, Verbindungen, ART_OPENAI_API};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+        let mut zweite = alle.verbindungen[0].clone();
+        zweite.id = "openai".into();
+        zweite.name = "OpenAI".into();
+        zweite.art = ART_OPENAI_API.into();
+        zweite.modelle.normal = "gpt-6.1-sol".into();
+        zweite.modelle.schnell = "gpt-6-luna".into();
+        zweite.schluessel = Some(lern_core::verbindungen::openai_konto_fuer("openai"));
+        alle.verbindungen.push(zweite);
+        alle.tutoren.frei = Some("api".into());
+        alle.speichere(dir.path()).unwrap();
+
+        let (_vd, v) = vault();
+        let t = TutorState::default();
+        let jetzt = Local::now().fixed_offset();
+        merke(
+            &t,
+            &v,
+            0,
+            jetzt,
+            "Was ist ein Impuls?",
+            "p = m * v.",
+            "claude-sonnet-5-5",
+            "low",
+            None,
+        )
+        .unwrap();
+        merke(
+            &t,
+            &v,
+            0,
+            jetzt,
+            "Und die Einheit?",
+            "Kilogramm mal Meter pro Sekunde.",
+            "claude-sonnet-5-5",
+            "low",
+            None,
+        )
+        .unwrap();
+
+        // Switch active connection for the free tutor to OpenAI.
+        verbindungen::frei_waehlen_in(dir.path(), "openai", "gpt-6-luna", "low").unwrap();
+        let (neue_v, neues_modell, _) = lauf_aus(dir.path(), Zweck::Gespraech, None).unwrap();
+        assert_eq!(neue_v.id, "openai");
+        assert_eq!(neues_modell, "gpt-6-luna");
+
+        let verlauf = fuer_modell(t.frei.lock().unwrap().verlauf());
+        assert_eq!(verlauf.len(), 2);
+        assert_eq!(verlauf[0].frage, "Was ist ein Impuls?");
+        assert_eq!(verlauf[0].antwort, "p = m * v.");
+        assert_eq!(verlauf[1].frage, "Und die Einheit?");
+        assert_eq!(verlauf[1].antwort, "Kilogramm mal Meter pro Sekunde.");
+
+        // Cross-provider conversion emits provider-agnostic messages without raw blocks.
+        let nachrichten = lern_ki_http::gespraech(&verlauf, "Noch ein Beispiel?");
+        assert_eq!(nachrichten.len(), 5);
+        assert!(nachrichten.iter().all(|n| n.roh.is_none()));
+    }
+
+    #[test]
     fn effort_is_chosen_per_purpose() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(

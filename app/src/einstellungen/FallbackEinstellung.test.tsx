@@ -191,4 +191,77 @@ describe("FallbackEinstellung", () => {
     }
     unmount();
   });
+
+  it("reorders fallback entries via drag and drop with grip handles and ignores same-row drops", () => {
+    const onSpeichere = vi.fn();
+    const { container, unmount } = render(beispielDaten(), onSpeichere);
+    const items = Array.from(container.querySelectorAll<HTMLLIElement>("[data-testid='fallback-liste'] > li"));
+    expect(items.length).toBe(3);
+    for (const el of items) {
+      expect(el.getAttribute("draggable")).toBe("true");
+      expect(el.querySelector("[data-symbol='griff']")).not.toBeNull();
+    }
+
+    const erstelleDragEvent = (typ: string, daten: Map<string, string>) => {
+      const ev = new Event(typ, { bubbles: true, cancelable: true }) as Event & {
+        dataTransfer: {
+          effectAllowed: string;
+          dropEffect: string;
+          setData: (k: string, v: string) => void;
+          getData: (k: string) => string;
+        };
+      };
+      Object.defineProperty(ev, "dataTransfer", {
+        value: {
+          effectAllowed: "none",
+          dropEffect: "none",
+          setData: (k: string, v: string) => daten.set(k, v),
+          getData: (k: string) => daten.get(k) ?? "",
+        },
+      });
+      return ev;
+    };
+
+    // Drag entry 3 ("api") onto entry 1 ("abo").
+    const transfer = new Map<string, string>();
+    act(() => {
+      items[2].dispatchEvent(erstelleDragEvent("dragstart", transfer));
+    });
+    expect(transfer.get("text/plain")).toBe("api");
+    expect(items[2].classList.contains("fallback-zieht")).toBe(true);
+
+    act(() => {
+      items[0].dispatchEvent(erstelleDragEvent("dragover", transfer));
+    });
+    expect(items[0].classList.contains("fallback-ziel")).toBe(true);
+
+    act(() => {
+      items[0].dispatchEvent(erstelleDragEvent("drop", transfer));
+      items[2].dispatchEvent(erstelleDragEvent("dragend", transfer));
+    });
+    expect(items[2].classList.contains("fallback-zieht")).toBe(false);
+    expect(items[0].classList.contains("fallback-ziel")).toBe(false);
+    expect(onSpeichere).toHaveBeenCalledTimes(1);
+    expect(onSpeichere.mock.calls[0][0].fallback?.reihenfolge).toEqual(["api", "abo", "gpt"]);
+    expect(onSpeichere.mock.calls[0][1]).toBe("fallback-reihenfolge");
+
+    // Drag entry 1 ("abo") onto entry 1 ("abo"): no-op.
+    onSpeichere.mockClear();
+    const gleicher = new Map<string, string>();
+    act(() => {
+      items[0].dispatchEvent(erstelleDragEvent("dragstart", gleicher));
+      items[0].dispatchEvent(erstelleDragEvent("drop", gleicher));
+      items[0].dispatchEvent(erstelleDragEvent("dragend", gleicher));
+    });
+    expect(onSpeichere).not.toHaveBeenCalled();
+
+    // Synthetic drop using only dataTransfer payload ("gpt" -> index 2).
+    const nurTransfer = new Map<string, string>([["text/plain", "gpt"]]);
+    act(() => {
+      items[2].dispatchEvent(erstelleDragEvent("drop", nurTransfer));
+    });
+    expect(onSpeichere).toHaveBeenCalledTimes(1);
+    expect(onSpeichere.mock.calls[0][0].fallback?.reihenfolge).toEqual(["abo", "api", "gpt"]);
+    unmount();
+  });
 });

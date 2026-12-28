@@ -7,7 +7,7 @@ import { tempo } from "../../brett/tempo";
 import { halten } from "../../brett/halten";
 import { meldeAppFehler } from "../../feedback/konsole";
 import { merkeNutzerEingabe, merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
-import type { Modellmeldung, PanelStand } from "../typen";
+import type { Modellmeldung } from "../typen";
 import { istVerdeckteRunde } from "./verdeckt";
 import {
   tauriFreiApi,
@@ -56,8 +56,16 @@ function text(e: unknown): string {
   return "Unbekannter Fehler.";
 }
 
-function grau(grund: string): PanelStand {
-  return { bereit: false, grund, budget: null, verlauf: [], laeuft: false };
+function grau(grund: string, bisher?: FreiStand | null): FreiStand {
+  return {
+    bereit: false,
+    grund,
+    budget: null,
+    chat_id: bisher?.chat_id ?? null,
+    verlauf: bisher?.verlauf ?? [],
+    meldungen: bisher?.meldungen,
+    laeuft: false,
+  };
 }
 
 /**
@@ -110,7 +118,7 @@ export class FreiSteuerung {
       if (nr === this.ladeNr) this.setze({ stand });
     } catch (e) {
       meldeAppFehler("tutor", e);
-      if (nr === this.ladeNr) this.setze({ stand: grau(text(e)) });
+      if (nr === this.ladeNr) this.setze({ stand: grau(text(e), this.z.stand) });
     }
   }
 

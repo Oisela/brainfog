@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type DragEvent } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
+import { SymbolBild } from "../design/SymbolBild";
 import { budgetAusEingabe } from "../tutor/BudgetEinstellung";
 import {
   istKostenpflichtig,
@@ -36,6 +37,15 @@ export function fallbackListe(daten: Verbindungen, arten: ArtWahl[]): Verbindung
   return geordnet;
 }
 
+/** Returns a new ID order with the item at `von` moved to `nach`, or `null` for a no-op/invalid move. */
+function verschiebeAuf(ids: readonly string[], von: number, nach: number): string[] | null {
+  if (von < 0 || nach < 0 || von >= ids.length || nach >= ids.length || von === nach) return null;
+  const neu = [...ids];
+  const [eintrag] = neu.splice(von, 1);
+  neu.splice(nach, 0, eintrag);
+  return neu;
+}
+
 function limitText(wert: number | null | undefined): string {
   return wert === null || wert === undefined ? "" : wert.toFixed(2);
 }
@@ -62,6 +72,8 @@ export function FallbackEinstellung({
   const [monatsEingabe, setMonatsEingabe] = useState(() => limitText(fb.max_monats_usd));
   const [tagesFehler, setTagesFehler] = useState(false);
   const [monatsFehler, setMonatsFehler] = useState(false);
+  const [ziehtIndex, setZiehtIndex] = useState<number | null>(null);
+  const [zielIndex, setZielIndex] = useState<number | null>(null);
 
   useEffect(() => {
     setTagesEingabe(limitText(fb.max_tages_usd));
@@ -79,11 +91,45 @@ export function FallbackEinstellung({
   }
 
   function verschiebe(index: number, richtung: -1 | 1) {
-    const ziel = index + richtung;
-    if (ziel < 0 || ziel >= liste.length) return;
+    const neu = verschiebeAuf(liste.map((v) => v.id), index, index + richtung);
+    if (neu) aendereFallback({ reihenfolge: neu }, "fallback-reihenfolge");
+  }
+
+  function ziehStart(e: DragEvent<HTMLLIElement>, index: number, id: string) {
+    setZiehtIndex(index);
+    setZielIndex(index);
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", id);
+    }
+  }
+
+  function ziehUeber(e: DragEvent<HTMLLIElement>, index: number) {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    if (zielIndex !== index) setZielIndex(index);
+  }
+
+  function ziehVerlassen(e: DragEvent<HTMLLIElement>, index: number) {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null) && zielIndex === index) {
+      setZielIndex(null);
+    }
+  }
+
+  function ziehAblegen(e: DragEvent<HTMLLIElement>, ziel: number) {
+    e.preventDefault();
     const ids = liste.map((v) => v.id);
-    [ids[index], ids[ziel]] = [ids[ziel], ids[index]];
-    aendereFallback({ reihenfolge: ids }, "fallback-reihenfolge");
+    const id = e.dataTransfer?.getData("text/plain");
+    const quelle = ziehtIndex ?? (id ? ids.indexOf(id) : -1);
+    const neu = verschiebeAuf(ids, quelle, ziel);
+    setZiehtIndex(null);
+    setZielIndex(null);
+    if (neu) aendereFallback({ reihenfolge: neu }, "fallback-reihenfolge");
+  }
+
+  function ziehEnde() {
+    setZiehtIndex(null);
+    setZielIndex(null);
   }
 
   function speichereLimit(art: "tag" | "monat") {
@@ -137,42 +183,66 @@ export function FallbackEinstellung({
       {aktiv && (
         <>
           {liste.length > 0 && (
-            <div className="einstellung">
+            <div className="einstellung fallback-reihenfolge">
               <div className="einstellung-text">
                 <span className="einstellung-name">
                   Fallback-Reihenfolge <GespeichertMarke zeile="fallback-reihenfolge" />
                 </span>
                 <span className="klein gedaempft">
-                  Jede Verbindung wird pro Anfrage höchstens einmal versucht.
+                  Per Ziehen oder mit den Pfeilen sortieren. Jede Verbindung wird pro Anfrage höchstens einmal versucht.
                 </span>
               </div>
-              <ol className="vliste" aria-label="Fallback-Reihenfolge" data-testid="fallback-liste">
-                {liste.map((v, i) => (
-                  <li key={v.id} data-testid={`fallback-eintrag-${v.id}`}>
-                    <span className="zeile-knoepfe">
-                      <span>{`${i + 1}. ${v.name}`}</span>
-                      <span className="vmarke">{istKostenpflichtig(v) ? "kostenpflichtig" : "Abo"}</span>
-                      <button
-                        type="button"
-                        aria-label={`${v.name} nach oben`}
-                        title={`${v.name} nach oben`}
-                        disabled={i === 0}
-                        onClick={() => verschiebe(i, -1)}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`${v.name} nach unten`}
-                        title={`${v.name} nach unten`}
-                        disabled={i === liste.length - 1}
-                        onClick={() => verschiebe(i, 1)}
-                      >
-                        ↓
-                      </button>
-                    </span>
-                  </li>
-                ))}
+              <ol className="vliste fallback-liste" aria-label="Fallback-Reihenfolge" data-testid="fallback-liste">
+                {liste.map((v, i) => {
+                  const klassen = [
+                    "fallback-eintrag",
+                    ziehtIndex === i ? "fallback-zieht" : "",
+                    zielIndex === i && ziehtIndex !== null && ziehtIndex !== i ? "fallback-ziel" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
+                  return (
+                    <li
+                      key={v.id}
+                      data-testid={`fallback-eintrag-${v.id}`}
+                      className={klassen}
+                      draggable={liste.length > 1}
+                      onDragStart={(e) => ziehStart(e, i, v.id)}
+                      onDragOver={(e) => ziehUeber(e, i)}
+                      onDragLeave={(e) => ziehVerlassen(e, i)}
+                      onDrop={(e) => ziehAblegen(e, i)}
+                      onDragEnd={ziehEnde}
+                    >
+                      <span className="zeile-knoepfe">
+                        <span className="fallback-griff" aria-hidden="true">
+                          <SymbolBild name="griff" groesse={16} />
+                        </span>
+                        <span className="fallback-name">{`${i + 1}. ${v.name}`}</span>
+                        <span className="vmarke">{istKostenpflichtig(v) ? "kostenpflichtig" : "Abo"}</span>
+                        <span className="fallback-knoepfe">
+                          <button
+                            type="button"
+                            aria-label={`${v.name} nach oben`}
+                            title={`${v.name} nach oben`}
+                            disabled={i === 0}
+                            onClick={() => verschiebe(i, -1)}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`${v.name} nach unten`}
+                            title={`${v.name} nach unten`}
+                            disabled={i === liste.length - 1}
+                            onClick={() => verschiebe(i, 1)}
+                          >
+                            ↓
+                          </button>
+                        </span>
+                      </span>
+                    </li>
+                  );
+                })}
               </ol>
             </div>
           )}

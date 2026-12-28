@@ -87,3 +87,80 @@ section[data-testid="zuordnung"] .modellwahl > span:not(.modellwahl-kopf) {
     gap: var(--s2);
   }
 }
+
+/* Fallback drag-and-drop list (FB3053, #3053). */
+section[data-testid="fallback-einstellung"] .fallback-reihenfolge {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s2);
+}
+section[data-testid="fallback-einstellung"] .fallback-reihenfolge > .einstellung-text {
+  flex: 0 0 auto;
+}
+section[data-testid="fallback-einstellung"] .fallback-liste {
+  margin-top: var(--s1);
+  width: 100%;
+  min-width: 0;
+}
+section[data-testid="fallback-einstellung"] .fallback-eintrag {
+  cursor: grab;
+  padding: var(--s2);
+  transition: background-color 150ms, opacity 150ms;
+}
+section[data-testid="fallback-einstellung"] .fallback-eintrag:hover {
+  background: var(--faint);
+}
+section[data-testid="fallback-einstellung"] .fallback-eintrag:active {
+  cursor: grabbing;
+}
+section[data-testid="fallback-einstellung"] .fallback-eintrag.fallback-zieht {
+  opacity: 0.55;
+}
+section[data-testid="fallback-einstellung"] .fallback-eintrag.fallback-ziel {
+  background: var(--accent-soft);
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
+section[data-testid="fallback-einstellung"] .fallback-eintrag > .zeile-knoepfe {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-width: 0;
+}
+section[data-testid="fallback-einstellung"] .fallback-griff {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+section[data-testid="fallback-einstellung"] .fallback-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+section[data-testid="fallback-einstellung"] .vmarke {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+section[data-testid="fallback-einstellung"] .fallback-knoepfe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  flex-shrink: 0;
+}
+section[data-testid="fallback-einstellung"] .fallback-knoepfe > button {
+  min-width: var(--knopf-h-klein);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s1);
+  border-radius: var(--r-xs);
+  line-height: 1;
+}

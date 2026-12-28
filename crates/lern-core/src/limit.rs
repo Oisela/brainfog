@@ -531,6 +531,16 @@ mod tests {
             alle.ausweichen_mit_kostenschutz(&["abo"], &s, jetzt, arten, FallbackKosten::default()),
             AusweichWahl::Verbindung(&alle.verbindungen[2])
         );
+        // Custom order can also promote a paid API connection ahead of a subscription when allowed.
+        alle.fallback.reihenfolge = vec!["api".into(), "gpt".into()];
+        assert_eq!(
+            alle.ausweichen(&["abo"], &s, jetzt, arten).unwrap().id,
+            "api"
+        );
+        assert_eq!(
+            alle.ausweichen_mit_kostenschutz(&["abo"], &s, jetzt, arten, FallbackKosten::default()),
+            AusweichWahl::Verbindung(&alle.verbindungen[1])
+        );
     }
 
     #[test]

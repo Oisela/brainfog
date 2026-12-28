@@ -1036,6 +1036,24 @@ mod tests {
     }
 
     #[test]
+    fn fallback_reihenfolge_defaults_empty_when_missing_and_roundtrips_custom_order() {
+        let ohne_reihenfolge: Verbindungen = serde_json::from_str(
+            r#"{"schema":"verbindungen/1","verbindungen":[],"tutoren":{},"fallback":{"aktiv":true}}"#,
+        )
+        .unwrap();
+        assert!(ohne_reihenfolge.fallback.reihenfolge.is_empty());
+
+        let mit_reihenfolge: Verbindungen = serde_json::from_str(
+            r#"{"schema":"verbindungen/1","verbindungen":[{"id":"a","name":"A","art":"claude-abo"},{"id":"b","name":"B","art":"openai-abo"}],"tutoren":{},"fallback":{"reihenfolge":["b","a"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(mit_reihenfolge.fallback.reihenfolge, vec!["b", "a"]);
+        let json = serde_json::to_string(&mit_reihenfolge).unwrap();
+        let wieder: Verbindungen = serde_json::from_str(&json).unwrap();
+        assert_eq!(wieder.fallback.reihenfolge, vec!["b", "a"]);
+    }
+
+    #[test]
     fn openrouter_accepts_free_model_ids_and_own_key() {
         let arten = &[(ART_OPENROUTER, &["anthropic/claude-sonnet-4"][..])];
         let base = || Verbindungen {
