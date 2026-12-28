@@ -613,4 +613,26 @@ describe("stage „Schnell“ (SW2)", () => {
     // Two marks on the same spot: only one goes in.
     expect(einzusetzen([m(0, 3, "X"), m(1, 2, "Y")], t, null, [], new Set())).toHaveLength(1);
   });
+
+  it("forwards non-default coach thoroughness (qualitaet) to schreiben_ki (#3020)", async () => {
+    vi.useFakeTimers();
+    localStorage.setItem("lern.schreiben.qualitaet", "gruendlich");
+    const st = coach("saetze", () => {});
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    try {
+      view = new EditorView({
+        parent,
+        state: EditorState.create({ doc: "Ein ganzer Satz.", selection: { anchor: 16 }, extensions: [st.erweiterung] }),
+      });
+      await vi.advanceTimersByTimeAsync(MARKEN_MS + RUHE_MS);
+      expect(
+        vi.mocked(invoke).mock.calls.some(
+          (c) => c[0] === "schreiben_ki" && (c[1] as { qualitaet?: string }).qualitaet === "gruendlich",
+        ),
+      ).toBe(true);
+    } finally {
+      localStorage.removeItem("lern.schreiben.qualitaet");
+    }
+  });
 });

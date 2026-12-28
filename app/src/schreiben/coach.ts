@@ -51,7 +51,7 @@ import {
   woerterKi,
   type Reparatur,
 } from "./reparatur";
-import { mitSaetzen, type Stufe } from "./stufe";
+import { gesetzteCoachQualitaet, mitSaetzen, type Stufe } from "./stufe";
 import { OHNE_AUSWAHL_LEISTE } from "../feedback/markierung";
 import {
   anmerkungFeld,
@@ -394,7 +394,16 @@ export function coach(
             return;
           }
           const sel = this.view.state.selection.main;
-          const k = await schreibenKi(text, sel.empty ? sel.head : null, true, saetze, woerter, stufe === "schnell", latex);
+          const k = await schreibenKi(
+            text,
+            sel.empty ? sel.head : null,
+            true,
+            saetze,
+            woerter,
+            stufe === "schnell",
+            latex,
+            gesetzteCoachQualitaet(),
+          );
           if (aktiv !== this || this.text !== text || aus()) return;
           if (k.fehler) this.kiFehlerBei = text;
           meldeKi(k);
@@ -617,7 +626,7 @@ export function coach(
         }
         hatteRuhe = this.ruheStopp() || hatteRuhe;
         const text = this.text;
-        const r = await schreibenUeberdenken(id, text);
+        const r = await schreibenUeberdenken(id, text, gesetzteCoachQualitaet());
         if (aktiv !== this) {
           meldeUeber({ laeuft: false, anmerkungen: 0, vorschlaege: 0, fehler: null });
           return;

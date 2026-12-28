@@ -419,28 +419,64 @@ async fn arbeit<A: Anbieter>(
     stand
 }
 
-/// Takes the tutor's slot and picks the connection of the guided tutor. `gruendlich`: the normal
-/// model instead of the fast one (the one call over the whole text may be slower and better).
+/// How thoroughly the writing coach checks text: model choice and reasoning effort.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoachQualitaet {
+    /// Fast model, low effort (backward-compatible default for live checks).
+    #[default]
+    Sanft,
+    /// Normal model, medium effort (backward-compatible default for „Überdenken“).
+    Ausgewogen,
+    /// Normal model, high effort.
+    Gruendlich,
+}
+
+fn qualitaet_aus(raw: Option<&str>, standard: CoachQualitaet) -> CoachQualitaet {
+    match raw.map(str::trim).unwrap_or("") {
+        "sanft" => CoachQualitaet::Sanft,
+        "ausgewogen" => CoachQualitaet::Ausgewogen,
+        "gruendlich" => CoachQualitaet::Gruendlich,
+        _ => standard,
+    }
+}
+
+fn modell_und_aufwand(
+    qualitaet: CoachQualitaet,
+    normal: &str,
+    schnell: &str,
+) -> (String, &'static str) {
+    match qualitaet {
+        CoachQualitaet::Sanft => {
+            let modell = if schnell.trim().is_empty() {
+                normal
+            } else {
+                schnell
+            };
+            (modell.to_string(), "low")
+        }
+        CoachQualitaet::Ausgewogen => (normal.to_string(), "medium"),
+        CoachQualitaet::Gruendlich => (normal.to_string(), "high"),
+    }
+}
+
+/// Takes the tutor's slot and picks the connection of the guided tutor according to `qualitaet`.
 /// The text of an `Err` is for the coach line.
 async fn weg_waehlen(
     app: &AppHandle,
     tutor: &TutorState,
-    gruendlich: bool,
+    qualitaet: CoachQualitaet,
     max_tokens: u32,
 ) -> Result<verbindungen::Motor, String> {
     let v = verbindungen::fuer(app, Tutor::Gefuehrt)?;
-    let modell = if gruendlich || v.modelle.schnell.trim().is_empty() {
-        v.modelle.normal.clone()
-    } else {
-        v.modelle.schnell.clone()
-    };
-    let aufwand = if gruendlich { "medium" } else { "low" };
+    let (modell, aufwand) = modell_und_aufwand(qualitaet, &v.modelle.normal, &v.modelle.schnell);
     verbindungen::motor_fuer(app, tutor, &v, modell, aufwand, max_tokens, false).await
 }
 
-/// The AI work of the coach, one round, on the connection of the guided tutor with its fast
-/// model (subscription or API). It shares the tutor's slot: while the tutor talks, this waits and
-/// says so. Never an `Err`: a missing connection or budget is a line in the coach, not a failure.
+/// The AI work of the coach, one round, on the connection of the guided tutor. Defaults to
+/// `sanft` (fast model, low effort) when `qualitaet` is absent or unknown. It shares the tutor's
+/// slot: while the tutor talks, this waits and says so. Never an `Err`: a missing connection or
+/// budget is a line in the coach, not a failure.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn schreiben_ki(
@@ -455,8 +491,10 @@ pub async fn schreiben_ki(
     woerter: bool,
     schnell: Option<bool>,
     latex: Option<bool>,
+    qualitaet: Option<String>,
 ) -> Result<KiStand, String> {
     let schnell = schnell.unwrap_or(false);
+    let qualitaet = qualitaet_aus(qualitaet.as_deref(), CoachQualitaet::Sanft);
     let (text, cursor, _) = fliesstext(text, cursor, latex);
     let fehler = |m: String| KiStand {
         fehler: Some(m),
@@ -469,7 +507,7 @@ pub async fn schreiben_ki(
         return Ok(fehler("Der Tutor ist gerade beschäftigt.".into()));
     };
     let liste = liste_von(&app, &state).0.is_some();
-    let weg = match weg_waehlen(&app, &tutor, false, SCHREIBEN_SATZ_MAX_TOKENS).await {
+    let weg = match weg_waehlen(&app, &tutor, qualitaet, SCHREIBEN_SATZ_MAX_TOKENS).await {
         Ok(w) => w,
         Err(e) => return Ok(fehler(e)),
     };
@@ -498,7 +536,9 @@ pub async fn schreiben_ueberdenken(
     tutor: State<'_, TutorState>,
     id: String,
     text: String,
+    qualitaet: Option<String>,
 ) -> Result<UeberdenkenStand, String> {
+    let qualitaet = qualitaet_aus(qualitaet.as_deref(), CoachQualitaet::Ausgewogen);
     let fehler = |m: String| UeberdenkenStand {
         fehler: Some(m),
         ..UeberdenkenStand::default()
@@ -512,7 +552,7 @@ pub async fn schreiben_ueberdenken(
     let Ok(_belegt) = tutor.panel.belege() else {
         return Ok(fehler("Der Tutor ist gerade beschäftigt.".into()));
     };
-    let weg = match weg_waehlen(&app, &tutor, true, SCHREIBEN_UEBERDENKEN_MAX_TOKENS).await {
+    let weg = match weg_waehlen(&app, &tutor, qualitaet, SCHREIBEN_UEBERDENKEN_MAX_TOKENS).await {
         Ok(w) => w,
         Err(e) => return Ok(fehler(e)),
     };
@@ -1127,5 +1167,57 @@ mod tests {
         assert!(st.ki_urteile.lock().unwrap().is_empty());
         assert!(st.ki_gefragt.lock().unwrap().is_empty());
         assert!(st.saetze.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn coach_qualitaet_faellt_bei_fehlendem_oder_unbekanntem_wert_auf_standard_zurueck() {
+        assert_eq!(
+            qualitaet_aus(None, CoachQualitaet::Sanft),
+            CoachQualitaet::Sanft
+        );
+        assert_eq!(
+            qualitaet_aus(None, CoachQualitaet::Ausgewogen),
+            CoachQualitaet::Ausgewogen
+        );
+        assert_eq!(
+            qualitaet_aus(Some(""), CoachQualitaet::Ausgewogen),
+            CoachQualitaet::Ausgewogen
+        );
+        assert_eq!(
+            qualitaet_aus(Some("unbekannt"), CoachQualitaet::Sanft),
+            CoachQualitaet::Sanft
+        );
+        assert_eq!(
+            qualitaet_aus(Some(" sanft "), CoachQualitaet::Ausgewogen),
+            CoachQualitaet::Sanft
+        );
+        assert_eq!(
+            qualitaet_aus(Some("ausgewogen"), CoachQualitaet::Sanft),
+            CoachQualitaet::Ausgewogen
+        );
+        assert_eq!(
+            qualitaet_aus(Some("gruendlich"), CoachQualitaet::Sanft),
+            CoachQualitaet::Gruendlich
+        );
+    }
+
+    #[test]
+    fn coach_qualitaet_waehlt_passendes_modell_und_aufwand() {
+        assert_eq!(
+            modell_und_aufwand(CoachQualitaet::Sanft, "normal-m", "fast-m"),
+            ("fast-m".into(), "low")
+        );
+        assert_eq!(
+            modell_und_aufwand(CoachQualitaet::Sanft, "normal-m", "   "),
+            ("normal-m".into(), "low")
+        );
+        assert_eq!(
+            modell_und_aufwand(CoachQualitaet::Ausgewogen, "normal-m", "fast-m"),
+            ("normal-m".into(), "medium")
+        );
+        assert_eq!(
+            modell_und_aufwand(CoachQualitaet::Gruendlich, "normal-m", "fast-m"),
+            ("normal-m".into(), "high")
+        );
     }
 }

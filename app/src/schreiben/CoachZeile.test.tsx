@@ -208,4 +208,35 @@ describe("Coach-Zeile ohne KI-Verbindung (Testpunkt 27)", () => {
     await act(async () => infoKnopf.click());
     expect(el.querySelector('[data-testid="coach-info"]')).toBeNull();
   });
+
+  it("opens CoachEinstellungsMenue from CoachZeile, persists quality and default stage, and closes on Esc (#3020)", async () => {
+    localStorage.clear();
+    await act(async () =>
+      root.render(<CoachZeile stufe="woerter" onStufe={() => {}} zaehlung={ZAEHLUNG} marken={null} onSpringe={() => {}} />),
+    );
+    const knopf = el.querySelector<HTMLButtonElement>('[data-testid="coach-einstellungen-knopf"]')!;
+    expect(knopf).not.toBeNull();
+    expect(knopf.getAttribute("aria-expanded")).toBe("false");
+    expect(el.querySelector('[data-testid="coach-einstellungen-menue"]')).toBeNull();
+
+    await act(async () => knopf.click());
+    expect(knopf.getAttribute("aria-expanded")).toBe("true");
+    const menue = el.querySelector<HTMLElement>('[data-testid="coach-einstellungen-menue"]')!;
+    expect(menue).not.toBeNull();
+    expect(menue.querySelector('[data-testid="coach-qualitaet-sanft"]')?.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => menue.querySelector<HTMLButtonElement>('[data-testid="coach-qualitaet-gruendlich"]')!.click());
+    expect(localStorage.getItem("lern.schreiben.qualitaet")).toBe("gruendlich");
+    expect(menue.querySelector('[data-testid="coach-qualitaet-gruendlich"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(menue.querySelector('[data-testid="coach-qualitaet-hilfe"]')?.textContent).toContain("hoher Aufwand");
+
+    await act(async () => menue.querySelector<HTMLButtonElement>('[data-testid="coach-standard-saetze"]')!.click());
+    expect(localStorage.getItem("lern.schreiben.stufe")).toBe("saetze");
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(el.querySelector('[data-testid="coach-einstellungen-menue"]')).toBeNull();
+    expect(knopf.getAttribute("aria-expanded")).toBe("false");
+  });
 });

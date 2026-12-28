@@ -22,7 +22,17 @@ import {
   type Hinweis,
   type Taste,
 } from "../schreiben/reparatur";
-import { merkeStartStufe, startStufe, STUFEN, type Stufe } from "../schreiben/stufe";
+import {
+  abonniereCoachEinstellung,
+  COACH_QUALITAETEN,
+  coachQualitaet,
+  merkeCoachQualitaet,
+  merkeStartStufe,
+  startStufe,
+  STUFEN,
+  type CoachQualitaet,
+  type Stufe,
+} from "../schreiben/stufe";
 import { latexApi, latexEinstellung, type CompilerArt, type CompilerStatus } from "../schreiben/latex/api";
 import { Schalter } from "../design/Schalter";
 import { GespeichertMarke, useGespeichert } from "./gespeichert";
@@ -62,12 +72,22 @@ export function SeiteSchreiben() {
   const { melde } = useGespeichert();
   const [hinweis, setHinweis] = useState(hinweisStufe);
   const [stufe, setStufe] = useState(startStufe);
+  const [qualitaet, setQualitaet] = useState(coachQualitaet);
   const [ss, setSs] = useState(schweizerSs);
   const [ki, setKi] = useState(woerterKi);
   const [eigene, setEigene] = useState<string[]>([]);
   const [eigeneFehler, setEigeneFehler] = useState<string | null>(null);
   const entferntRef = useRef<Set<string>>(new Set());
   const lebtRef = useRef(true);
+
+  useEffect(
+    () =>
+      abonniereCoachEinstellung(() => {
+        setStufe(startStufe());
+        setQualitaet(coachQualitaet());
+      }),
+    [],
+  );
 
   useEffect(() => {
     lebtRef.current = true;
@@ -132,6 +152,22 @@ export function SeiteSchreiben() {
             setStufe(s);
             merkeStartStufe(s);
             melde("stufe");
+          }}
+        />
+      </Reihe>
+      <Reihe
+        zeile="qualitaet"
+        name="Gründlichkeit"
+        hilfe="Wie gründlich die KI beim Prüfen vorgeht (Modell und Aufwand)."
+      >
+        <Wahl
+          name="Gründlichkeit"
+          wahl={COACH_QUALITAETEN}
+          an={qualitaet}
+          onWahl={(q: CoachQualitaet) => {
+            setQualitaet(q);
+            merkeCoachQualitaet(q);
+            melde("qualitaet");
           }}
         />
       </Reihe>
@@ -217,6 +253,7 @@ function LatexEinstellungen() {
   const [auto, setAuto] = useState(latexEinstellung.auto);
   const [status, setStatus] = useState<CompilerStatus | null>(null);
   const [statusFehler, setStatusFehler] = useState<string | null>(null);
+
   useEffect(() => {
     let weg = false;
     latexApi

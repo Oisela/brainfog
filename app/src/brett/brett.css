@@ -642,6 +642,21 @@ textarea.brett-eigen {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
   color: var(--accent);
 }
+.brett-steuerung button.brett-coach-menue-knopf {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: var(--s1);
+  color: var(--muted);
+}
+.brett-steuerung button.brett-coach-menue-knopf .symbol {
+  display: inline-block;
+}
+.brett-steuerung button.brett-coach-menue-knopf[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .brett-stift-leiste {
   flex-shrink: 0;
   display: flex;

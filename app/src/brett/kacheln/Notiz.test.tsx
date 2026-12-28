@@ -626,3 +626,34 @@ it("lädt Anhang-Bilder nach, wenn brett_dateien erst nach dem Notiztext ankommt
   expect(img?.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
   expect(karte().textContent).not.toContain("Bild nicht gefunden");
 });
+
+it("öffnet das Schreib-Coach-Einstellungsmenü auf dem Whiteboard, schaltet Coach & Gründlichkeit um und übernimmt Standard-Stufe (#3020)", async () => {
+  localStorage.removeItem(`brett.coach.${STAND.id}`);
+  localStorage.removeItem("lern.schreiben.qualitaet");
+  localStorage.removeItem("lern.schreiben.stufe");
+  try {
+    await act(async () => root.render(<BrettAbspielen key="coach-menue" stand={STAND} aendern={aendern} />));
+    const menueKnopf = ort.querySelector<HTMLButtonElement>('[data-testid="brett-coach-menue-knopf"]')!;
+    expect(menueKnopf).not.toBeNull();
+    expect(menueKnopf.getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => menueKnopf.click());
+    const menue = ort.querySelector<HTMLElement>('[data-testid="coach-einstellungen-menue"]')!;
+    expect(menue).not.toBeNull();
+
+    await act(async () => menue.querySelector<HTMLButtonElement>('[data-testid="coach-qualitaet-ausgewogen"]')!.click());
+    expect(localStorage.getItem("lern.schreiben.qualitaet")).toBe("ausgewogen");
+
+    await act(async () => menue.querySelector<HTMLButtonElement>('[data-testid="coach-standard-saetze"]')!.click());
+    expect(localStorage.getItem("lern.schreiben.stufe")).toBe("saetze");
+
+    await act(async () => menue.querySelector<HTMLButtonElement>('[data-testid="coach-menue-brett-an"]')!.click());
+    expect(localStorage.getItem(`brett.coach.${STAND.id}`)).toBe("an");
+    expect(karte().querySelector('[data-testid="coach-zeile"]')).not.toBeNull();
+    expect(karte().querySelector('[data-testid="coach-stufe-saetze"]')?.getAttribute("aria-pressed")).toBe("true");
+  } finally {
+    localStorage.removeItem(`brett.coach.${STAND.id}`);
+    localStorage.removeItem("lern.schreiben.qualitaet");
+    localStorage.removeItem("lern.schreiben.stufe");
+  }
+});

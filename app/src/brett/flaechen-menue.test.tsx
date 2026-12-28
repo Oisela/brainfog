@@ -86,7 +86,7 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(zeilen.map((z) => z.textContent)).toEqual([
       "Text einfügen", "Formel einfügen", "Karte hinzufügen", "Datei einfügen", "Bild / Whiteboard hinzufügen", "Webseite / Link", "Gruppe erstellen",
       "Lektion erstellen", "Übung erstellen",
-      "Rückgängig", "Einfügen", "Am Raster ausrichten", "An Objekten ausrichten", "Überlappen erlauben", "Nur Leseansicht",
+      "Rückgängig", "Einfügen", "Am Raster ausrichten", "An Objekten ausrichten", "Überlappen erlauben", "Schreib-Coach", "Nur Leseansicht",
     ]);
     expect(zeilen.every((z) => z.querySelector("svg"))).toBe(true);
     expect(box.textContent).toContain("Webseite / Link");

@@ -26,6 +26,7 @@ import { dateiEditApi, passtZuDatei, type DateiEditApi } from "./dateiEdit";
 import { TutorEditLeiste } from "./TutorEditLeiste";
 import type { UndoInfo as DateiEditUndoInfo } from "../../../typen/DateiEditUndoInfo";
 import { CoachZeile } from "../schreiben/CoachZeile";
+import { startStufe } from "../schreiben/stufe";
 import { useSchreibRand } from "../schreiben/useSchreibRand";
 import { vorschlagSteuerung } from "../notizen/editor/vorschlaege";
 import { useRandkommentare } from "../notizen/Randkommentare";
@@ -172,8 +173,13 @@ export function MdDatei({
   const kachelNurLesen = Boolean(kachel && !kachel.bearbeitet && !kachel.bearbeite);
   const coachStufeRef = useRef(coach.zeile.stufe);
   coachStufeRef.current = coach.zeile.stufe;
+  const warKachelCoach = useRef(kachelCoach);
   useEffect(() => {
-    if (kachelCoach && coach.zeile.stufe === "aus") coach.zeile.onStufe("woerter");
+    const neuAn = kachelCoach && !warKachelCoach.current;
+    warKachelCoach.current = kachelCoach;
+    if (!kachelCoach || (!neuAn && coach.zeile.stufe !== "aus")) return;
+    const ziel = startStufe();
+    coach.zeile.onStufe(ziel === "aus" ? "woerter" : ziel);
   }, [kachelCoach]);
   useEffect(() => {
     if (!kachelNurLesen) return;
