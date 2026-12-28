@@ -71,6 +71,10 @@ describe("FallbackEinstellung", () => {
       "fallback-eintrag-gpt",
       "fallback-eintrag-api",
     ]);
+    for (const el of items) {
+      expect(el.classList.contains("zeile-knoepfe")).toBe(false);
+      expect(el.querySelector(":scope > span.zeile-knoepfe")).not.toBeNull();
+    }
 
     const schalter = schalterNachText(container, "Kostenpflichtigen API-Fallback erlauben");
     expect(schalter.getAttribute("aria-checked")).toBe("false");
@@ -181,6 +185,10 @@ describe("FallbackEinstellung", () => {
       "fallback-eintrag-gpt",
       "fallback-eintrag-api",
     ]);
+    for (const el of items) {
+      expect(el.classList.contains("zeile-knoepfe")).toBe(false);
+      expect(el.querySelector(":scope > span.zeile-knoepfe")).not.toBeNull();
+    }
     unmount();
   });
 });

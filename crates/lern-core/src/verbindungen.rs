@@ -81,17 +81,12 @@ impl Verbindung {
     }
 }
 
-fn standard_aktiv() -> bool {
-    true
-}
-
 /// Ordered fallback list and cost-protection settings for automatic connection failover (KF2389, #3035).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Fallback {
     /// Whether automatic fallback to other connections on error or limit is enabled.
     /// Defaults to `true` for backwards compatibility with existing configurations.
-    #[serde(default = "standard_aktiv")]
     pub aktiv: bool,
     /// Explicit ordered list of connection IDs to try as fallbacks.
     /// Empty means: follow the order of `verbindungen`.

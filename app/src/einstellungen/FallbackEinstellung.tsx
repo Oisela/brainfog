@@ -148,27 +148,29 @@ export function FallbackEinstellung({
               </div>
               <ol className="vliste" aria-label="Fallback-Reihenfolge" data-testid="fallback-liste">
                 {liste.map((v, i) => (
-                  <li key={v.id} className="zeile-knoepfe" data-testid={`fallback-eintrag-${v.id}`}>
-                    <span>{`${i + 1}. ${v.name}`}</span>
-                    <span className="vmarke">{istKostenpflichtig(v) ? "kostenpflichtig" : "Abo"}</span>
-                    <button
-                      type="button"
-                      aria-label={`${v.name} nach oben`}
-                      title={`${v.name} nach oben`}
-                      disabled={i === 0}
-                      onClick={() => verschiebe(i, -1)}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`${v.name} nach unten`}
-                      title={`${v.name} nach unten`}
-                      disabled={i === liste.length - 1}
-                      onClick={() => verschiebe(i, 1)}
-                    >
-                      ↓
-                    </button>
+                  <li key={v.id} data-testid={`fallback-eintrag-${v.id}`}>
+                    <span className="zeile-knoepfe">
+                      <span>{`${i + 1}. ${v.name}`}</span>
+                      <span className="vmarke">{istKostenpflichtig(v) ? "kostenpflichtig" : "Abo"}</span>
+                      <button
+                        type="button"
+                        aria-label={`${v.name} nach oben`}
+                        title={`${v.name} nach oben`}
+                        disabled={i === 0}
+                        onClick={() => verschiebe(i, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`${v.name} nach unten`}
+                        title={`${v.name} nach unten`}
+                        disabled={i === liste.length - 1}
+                        onClick={() => verschiebe(i, 1)}
+                      >
+                        ↓
+                      </button>
+                    </span>
                   </li>
                 ))}
               </ol>
