@@ -1487,6 +1487,38 @@ describe("Hans' bar", () => {
     expect(box.querySelector('[data-testid="hans-karte"]')?.textContent).toContain("Neue Aufgabe");
   });
 
+  it("unfolds a collapsed tutor column when an exercise or lesson opens on the Tutor page, but keeps a fold made during it (#3105)", async () => {
+    localStorage.setItem("lern.dateienTutorZu.tutor", "1");
+    const alt = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "tutor_lektion_stand") return { plan: "P-3105", ablauf: "uebung", fertig: false, schritte: [{ titel: "A1", stand: "aktuell", teile: [] }] };
+      return alt ? alt(cmd, args as never) : null;
+    });
+    const klappen = () => box.querySelector<HTMLButtonElement>('[data-testid="dateien-tutor-klappen"]')!;
+    try {
+      // Free mode: the learner's fold stays.
+      await zeige(null, "tutor");
+      expect(klappen().getAttribute("aria-expanded")).toBe("false");
+      // „Übung erstellen → Los“: the exercise opens on the Tutor page and the tutor is there.
+      await plan.lies("B-3105");
+      await act(async () => tutorBrett.setze({ art: "brett", brett: "B-3105", titel: "Übung" }, { ablauf: "uebung" }));
+      expect(klappen().getAttribute("aria-expanded")).toBe("true");
+      expect(box.querySelector(".hans-unten")!.classList.contains("hans-spalte-zu")).toBe(false);
+      // Folded by hand during the same exercise: stays folded on the next render.
+      await act(async () => klappen().click());
+      await zeige(null, "tutor");
+      expect(klappen().getAttribute("aria-expanded")).toBe("false");
+      // The next exercise unfolds it again.
+      await plan.lies("B-3105b");
+      await act(async () => tutorBrett.setze({ art: "brett", brett: "B-3105b", titel: "Übung 2" }, { ablauf: "uebung" }));
+      expect(klappen().getAttribute("aria-expanded")).toBe("true");
+    } finally {
+      if (alt) vi.mocked(invoke).mockImplementation(alt);
+      plan.leere();
+      tutorBrett.setze(null);
+    }
+  });
+
   it("closes the tutor gear popover on Escape even when focus stays on body or the trigger button (#1708)", async () => {
     zustand = { ...LEER, stand: STAND };
     await zeige(null, "tutor");

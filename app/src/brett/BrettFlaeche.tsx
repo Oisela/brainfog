@@ -522,7 +522,9 @@ export function BrettFlaeche({
   // Where the tutor is: the middle of his block's tiles shown so far (F10), measured in `m`.
   // A sketch includes its frame and all labels laid at it (0.7, Z4-A: top frame slid under head, right label clipped).
   // `nurSchritt` („Zum Schritt“): his tile itself in the middle; the block's middle lay between two tiles (ZS1).
-  const zumBlick = (kam: Kamera, m: Map<string, Kiste>, nurSchritt = false) => {
+  // Kept until his next step, so following after „Zum Schritt“ frames the same tile, not the block (#3107).
+  const nurSchrittRef = useRef(false);
+  const zumBlick = (kam: Kamera, m: Map<string, Kiste>, nurSchritt = nurSchrittRef.current) => {
     if (!blick || !m.has(blick.id)) return kam;
     const teil = skizzeVon(elemente);
     const rahmen = new Map(skizzen(elemente, m).map(({ id, kiste }) => [id, umSkizze(kiste)]));
@@ -562,7 +564,7 @@ export function BrettFlaeche({
 
   // Remember the last tile targeted by KACHEL_FAHREN so "Zum Tutor" also works cleanly on dev/step boards without a live `blick`.
   const letztesFahrZiel = useRef<string | null>(null);
-  const [hatFahrZiel, setHatFahrZiel] = useState(false);
+  const [fahrZiel, setFahrZiel] = useState<string | null>(null);
 
   // Not following: the old block still counts as where he is, and a resize would pull the view back to it.
   const zeigeKapitelJetzt = useRef(() => {});
@@ -571,7 +573,7 @@ export function BrettFlaeche({
     folgt.current = false;
     amBlatt.current = true;
     letztesFahrZiel.current = kapitel.current[0];
-    setHatFahrZiel(true);
+    setFahrZiel(letztesFahrZiel.current);
     const blatt = elemente.find((e) => e.id === kapitel.current[0] && (e.art as string) === "loesungsblatt");
     const k = blatt && ([...(welt.current?.children ?? [])].find((n) => (n as HTMLElement).dataset?.id === blatt.id) as HTMLElement | undefined);
     zeige(kapitel.current, true, kisten, blatt ? kameraFuerBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k) : passeKachel);
@@ -605,20 +607,22 @@ export function BrettFlaeche({
       kapitel.current = [];
       if (Array.isArray(detail) && detail.length > 0) {
         letztesFahrZiel.current = detail[0];
-        setHatFahrZiel(true);
+        setFahrZiel(letztesFahrZiel.current);
         return zeige(detail, true, kisten, passeKachel);
       }
       if (typeof detail === "string" && detail) {
         letztesFahrZiel.current = detail;
-        setHatFahrZiel(true);
+        setFahrZiel(letztesFahrZiel.current);
         return zeige([detail], true, kisten, passeKachel);
       }
       if (blick?.id && (kisten.has(blick.id) || gemessen.current.has(blick.id))) {
-        const m = kisten.has(blick.id) ? kisten : gemessen.current;
-        return setze((kam) => zumBlickJetzt.current(kam, m, true), true);
+        const m = gemessen.current.has(blick.id) ? gemessen.current : kisten;
+        nurSchrittRef.current = true;
+        return setze((kam) => zumBlickJetzt.current(kam, m), true);
       }
       const gespielt = abspiel.tafel(stand.id);
       const kachel = gespielt ? elemente.find((x) => x.art === "tafel" && x.ziel === gespielt) : undefined;
+      if (kachel) letztesFahrZiel.current = kachel.id;
       if (kachel) zeige([kachel.id], true, kisten, passeKachel);
     };
     document.addEventListener(KACHEL_ZEIGEN, hin);
@@ -678,11 +682,20 @@ export function BrettFlaeche({
   };
   const rahmeBlattJetzt = useRef(rahmeBlattBeiResize);
   rahmeBlattJetzt.current = rahmeBlattBeiResize;
+  // Following a tile he went to without a block (exercise): a resize keeps that tile, not the sheet (#3107).
+  const fahrZielJetzt = useRef((): boolean => false);
+  fahrZielJetzt.current = () => {
+    const id = letztesFahrZiel.current;
+    if (blick || !id || !gemessen.current.has(id)) return false;
+    zeige([id], false, gemessen.current, passeKachel);
+    return true;
+  };
   useEffect(() => {
     if (typeof ResizeObserver === "undefined") return;
     const wb = raum.current?.closest(".tutor-whiteboard");
     const leiste = wb ? document.querySelector(".hans-unten") : null;
     const nach = () => {
+      if (folgt.current && fahrZielJetzt.current()) return;
       if (folgt.current) setze((k) => zumBlickJetzt.current(k, gemessen.current), true);
       if (folgt.current || amBlatt.current) rahmeBlattJetzt.current();
     };
@@ -719,7 +732,10 @@ export function BrettFlaeche({
   const zumSchritt = (gleitend = true, k = kisten) => {
     if (blick?.id && k.has(blick.id)) {
       folge(true);
-      return setze((kam) => zumBlick(kam, k, true), gleitend);
+      nurSchrittRef.current = true;
+      // The same boxes the following measures with, so nothing reframes afterwards (#3107).
+      const m = k === kisten && gemessen.current.has(blick.id) ? gemessen.current : k;
+      return setze((kam) => zumBlick(kam, m, true), gleitend);
     }
     // A played lesson lays tafel tiles without a step: the tile Hans speaks about now, not the
     // whole board between two tiles (TA1).
@@ -964,6 +980,7 @@ export function BrettFlaeche({
         const hatteBlock = letzterBlock.current !== null;
         const neuBlock = blockId !== letzterBlock.current;
         letzterBlock.current = blockId;
+        if (geblickt.current !== blick.schritt) nurSchrittRef.current = false;
         geblickt.current = blick.schritt;
         if (neuBlock) kapitel.current = [];
         if (neuBlock && amBlatt.current) folge(true);
@@ -1126,7 +1143,7 @@ export function BrettFlaeche({
     setFehler(null);
     setStiftAufBrett(false);
     letztesFahrZiel.current = null;
-    setHatFahrZiel(false);
+    setFahrZiel(null);
     setUeberlappenRoh(localStorage.getItem(`brett.ueberlappen.${stand.id}`) === "an");
     setCoachAnRoh(leseCoachAn(stand.id));
     setCoachMenueOffen(false);
@@ -1964,10 +1981,12 @@ export function BrettFlaeche({
   // Signalling (0.8.55, D2) and field marks (0.8.56, D2b): the newest piece, Feld B breaking
   // points, and Feld C covered tutor elements. Set again when a lazy tile swaps in.
   const blickMit = blick?.mit?.join(" ");
+  // Without a block the tile he went to is where he is: it carries the accent frame (#3107).
+  const ortId = blick?.id ?? fahrZiel;
   const aktiv = useMemo(
-    () => new Set(signal(elemente, blick && { id: blick.id, mit: blickMit ? blickMit.split(" ") : undefined })),
+    () => new Set(signal(elemente, ortId ? { id: ortId, mit: blickMit ? blickMit.split(" ") : undefined } : undefined)),
     // `blick` is a new object each render; its id and `mit` are what count.
-    [elemente, blick?.id, blickMit],
+    [elemente, ortId, blickMit],
   );
   const analyse = stand.feld_analyse;
   const [glossarOffen, setGlossarOffen] = useState(false);
@@ -2558,18 +2577,20 @@ export function BrettFlaeche({
         <span className="brett-wort">Abdecken</span>
       </button>
       {/* Last, so appearing moves nothing under the pointer (F9). */}
-      {(blick || hatFahrZiel) && !folgend && (
+      {(blick || fahrZiel) && !folgend && (
         <button
           type="button"
           className="brett-zum-tutor"
           onClick={() => {
             if (kapitel.current.some((id) => kisten.has(id))) return zeigeKapitelJetzt.current();
             folge(true);
-            if (!blick?.id && letztesFahrZiel.current && kisten.has(letztesFahrZiel.current)) {
-              zeige([letztesFahrZiel.current], true, kisten, passeKachel);
+            // Same boxes and framing as the following after it, so the view does not move again (#3107).
+            if (!blick?.id && letztesFahrZiel.current && gemessen.current.has(letztesFahrZiel.current)) {
+              zeige([letztesFahrZiel.current], true, gemessen.current, passeKachel);
               return;
             }
-            setze((kam) => zumBlick(kam, kisten), true);
+            nurSchrittRef.current = false;
+            setze((kam) => zumBlick(kam, gemessen.current), true);
           }}
         >
           Zum Tutor
