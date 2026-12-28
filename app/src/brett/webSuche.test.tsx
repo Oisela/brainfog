@@ -32,6 +32,10 @@ describe("klassifiziereWebEingabe (FB3005)", () => {
       art: "url",
       url: "https://de.wikipedia.org/wiki/Optik",
     });
+    expect(klassifiziereWebEingabe("example.org:8080/a")).toEqual({
+      art: "url",
+      url: "https://example.org:8080/a",
+    });
   });
 
   it("rejects dangerous schemes and private/local addresses", () => {
@@ -39,6 +43,9 @@ describe("klassifiziereWebEingabe (FB3005)", () => {
       "javascript:alert(1)",
       "file:///etc/passwd",
       "data:text/html,hi",
+      "vbscript:msgbox(1)",
+      "about:blank",
+      "mailto:a@b.de",
       "ftp://example.org/a",
       "http://localhost/",
       "http://127.0.0.1/admin",
@@ -52,10 +59,14 @@ describe("klassifiziereWebEingabe (FB3005)", () => {
     }
   });
 
-  it("treats normal text as a search query", () => {
+  it("treats normal text and colons without a URL scheme as a search query", () => {
     expect(klassifiziereWebEingabe("Quantenmechanik")).toEqual({ art: "suche", begriff: "Quantenmechanik" });
     expect(klassifiziereWebEingabe("Maxwell Gleichungen")).toEqual({ art: "suche", begriff: "Maxwell Gleichungen" });
     expect(klassifiziereWebEingabe("E=mc^2")).toEqual({ art: "suche", begriff: "E=mc^2" });
+    expect(klassifiziereWebEingabe("Definition: Energie")).toEqual({ art: "suche", begriff: "Definition: Energie" });
+    expect(klassifiziereWebEingabe("Satz: Pythagoras")).toEqual({ art: "suche", begriff: "Satz: Pythagoras" });
+    expect(klassifiziereWebEingabe("site:arxiv.org Quanten")).toEqual({ art: "suche", begriff: "site:arxiv.org Quanten" });
+    expect(klassifiziereWebEingabe("site:arxiv.org")).toEqual({ art: "suche", begriff: "site:arxiv.org" });
   });
 });
 
@@ -134,6 +145,7 @@ describe("WebEingabe (FB3005)", () => {
   it("shows matching existing links and the configured search engine action for text queries", async () => {
     speichereSuchmaschine("google");
     const waehleUrl = vi.fn();
+    const suche = vi.fn();
     const abbrechen = vi.fn();
     await act(async () =>
       root.render(
@@ -142,6 +154,7 @@ describe("WebEingabe (FB3005)", () => {
           posLinks={40}
           posOben={60}
           onWaehleUrl={waehleUrl}
+          onSuche={suche}
           onAbbrechen={abbrechen}
         />,
       ),
@@ -153,9 +166,49 @@ describe("WebEingabe (FB3005)", () => {
     expect(box.textContent).not.toContain("Quanteneffekte");
     expect(box.textContent).toContain("Mit Google suchen");
 
-    // Enter without arrow-selecting a link triggers the search engine URL.
+    // Enter without arrow-selecting a link opens the search engine URL instead of adding a tile.
     await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    expect(waehleUrl).toHaveBeenCalledExactlyOnceWith("https://www.google.com/search?q=Optik");
+    expect(suche).toHaveBeenCalledExactlyOnceWith("https://www.google.com/search?q=Optik");
+    expect(waehleUrl).not.toHaveBeenCalled();
+
+    // Clicking the search row also triggers onSuche.
+    suche.mockClear();
+    const sucheKnopf = box.querySelector<HTMLButtonElement>(".brett-web-suche-zeile")!;
+    await act(async () => sucheKnopf.click());
+    expect(suche).toHaveBeenCalledExactlyOnceWith("https://www.google.com/search?q=Optik");
+    expect(waehleUrl).not.toHaveBeenCalled();
+  });
+
+  it("offers search alongside URL for bare domains without a scheme, and hides search for full URLs", async () => {
+    const waehleUrl = vi.fn();
+    const suche = vi.fn();
+    await act(async () =>
+      root.render(
+        <WebEingabe
+          links={LINKS}
+          posLinks={40}
+          posOben={60}
+          onWaehleUrl={waehleUrl}
+          onSuche={suche}
+          onAbbrechen={vi.fn()}
+        />,
+      ),
+    );
+    const feld = box.querySelector<HTMLInputElement>('input[aria-label="Webseite / Link (URL)"]')!;
+    await tippe(feld, "Node.js");
+    expect(box.textContent).toContain("Mit DuckDuckGo suchen: „Node.js“");
+
+    await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(waehleUrl).toHaveBeenCalledExactlyOnceWith("https://Node.js");
+    expect(suche).not.toHaveBeenCalled();
+
+    waehleUrl.mockClear();
+    await act(async () => box.querySelector<HTMLButtonElement>(".brett-web-suche-zeile")!.click());
+    expect(suche).toHaveBeenCalledExactlyOnceWith("https://duckduckgo.com/?q=Node.js");
+    expect(waehleUrl).not.toHaveBeenCalled();
+
+    await tippe(feld, "https://example.org/artikel");
+    expect(box.querySelector(".brett-web-suche-zeile")).toBeNull();
   });
 
   it("selects an existing link with ArrowDown + Enter or click", async () => {
@@ -167,6 +220,7 @@ describe("WebEingabe (FB3005)", () => {
           posLinks={40}
           posOben={60}
           onWaehleUrl={waehleUrl}
+          onSuche={vi.fn()}
           onAbbrechen={vi.fn()}
         />,
       ),
@@ -184,6 +238,7 @@ describe("WebEingabe (FB3005)", () => {
 
   it("keeps blocked/invalid schemes as error and never searches them", async () => {
     const waehleUrl = vi.fn();
+    const suche = vi.fn();
     await act(async () =>
       root.render(
         <WebEingabe
@@ -191,6 +246,7 @@ describe("WebEingabe (FB3005)", () => {
           posLinks={40}
           posOben={60}
           onWaehleUrl={waehleUrl}
+          onSuche={suche}
           onAbbrechen={vi.fn()}
         />,
       ),
@@ -199,6 +255,7 @@ describe("WebEingabe (FB3005)", () => {
     await tippe(feld, "javascript:alert(1)");
     await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(waehleUrl).not.toHaveBeenCalled();
+    expect(suche).not.toHaveBeenCalled();
     expect(box.querySelector('[role="alert"]')?.textContent).toContain("http");
   });
 
@@ -211,6 +268,7 @@ describe("WebEingabe (FB3005)", () => {
           posLinks={40}
           posOben={60}
           onWaehleUrl={vi.fn()}
+          onSuche={vi.fn()}
           onAbbrechen={abbrechen}
         />,
       ),

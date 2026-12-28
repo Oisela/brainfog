@@ -15,7 +15,8 @@ export type WebEingabeArt =
   | { art: "fehler"; meldung: string };
 
 const FEHLER_URL = "Bitte eine gültige öffentliche http- oder https-Adresse eingeben.";
-const SCHEMA_RE = /^[a-z][a-z0-9+.-]*:/i;
+const SCHEMA_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+const UNSICHERES_SCHEMA_RE = /^(?:javascript|data|file|vbscript|blob|about|mailto|tel):/i;
 const DOMAIN_RE = /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#].*)?$/i;
 const LOKAL_HOST_RE = /^(?:localhost(?::\d+)?(?:[/?#].*)?|\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:[/?#].*)?|\[[^\]]+\](?::\d+)?(?:[/?#].*)?)$/i;
 const MD_LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/gi;
@@ -37,16 +38,19 @@ export function klassifiziereWebEingabe(roh: string): WebEingabeArt {
   const text = roh.trim();
   if (!text) return { art: "leer" };
 
-  if (SCHEMA_RE.test(text)) {
-    return istOeffentlicheUrl(text) ? { art: "url", url: text } : { art: "fehler", meldung: FEHLER_URL };
-  }
-
   if (!/\s/.test(text)) {
     if (LOKAL_HOST_RE.test(text)) return { art: "fehler", meldung: FEHLER_URL };
     if (DOMAIN_RE.test(text)) {
       const kandidat = `https://${text}`;
       return istOeffentlicheUrl(kandidat) ? { art: "url", url: kandidat } : { art: "fehler", meldung: FEHLER_URL };
     }
+  }
+
+  if (SCHEMA_RE.test(text)) {
+    return istOeffentlicheUrl(text) ? { art: "url", url: text } : { art: "fehler", meldung: FEHLER_URL };
+  }
+  if (UNSICHERES_SCHEMA_RE.test(text)) {
+    return { art: "fehler", meldung: FEHLER_URL };
   }
 
   return { art: "suche", begriff: text };

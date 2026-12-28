@@ -263,4 +263,48 @@ describe("Whiteboard Web-Kachel & Bedienung (3006, 3007, 3008, 3011)", () => {
     await tippe(stueck("ANW1"));
     expect(box.querySelector('.kachel-leiste button[aria-label="Entfernen"]')).not.toBeNull();
   });
+
+  it("FB3005: search opens in browser without creating a tile and shows errors, while URL creates a web tile", async () => {
+    localStorage.clear();
+    const oeffneWebEingabe = async () => {
+      await rechts(raum());
+      await act(async () => menueZeile("Webseite / Link")!.click());
+      return box.querySelector<HTMLInputElement>('input[aria-label="Webseite / Link (URL)"]')!;
+    };
+    const tippe = async (feld: HTMLInputElement, wert: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, wert);
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    let feld = await oeffneWebEingabe();
+    await tippe(feld, "Optik");
+    await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(befehl).toHaveBeenCalledWith("buehne_link_oeffnen", { url: "https://duckduckgo.com/?q=Optik" });
+    expect(aendern).not.toHaveBeenCalled();
+
+    befehl.mockImplementationOnce(async (cmd) => {
+      if (cmd === "buehne_link_oeffnen") throw new Error("kein Browser");
+      return null;
+    });
+    feld = await oeffneWebEingabe();
+    await tippe(feld, "Definition: Energie");
+    await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(aendern).not.toHaveBeenCalled();
+    expect(box.querySelector('.brett-hinweis.fehler[role="alert"]')?.textContent).toContain("Link ließ sich nicht öffnen");
+
+    befehl.mockClear();
+    feld = await oeffneWebEingabe();
+    await tippe(feld, "https://example.org/neu");
+    await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(befehl).not.toHaveBeenCalledWith("buehne_link_oeffnen", expect.anything());
+    expect(aendern).toHaveBeenCalledWith(
+      expect.objectContaining({
+        art: "brett_lege",
+        wer: "ich",
+        element: expect.objectContaining({ art: "web", url: "https://example.org/neu" }),
+      }),
+    );
+  });
 });

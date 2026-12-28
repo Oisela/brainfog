@@ -12,11 +12,12 @@ interface WebEingabeProps {
   posOben: number;
   startText?: string;
   onWaehleUrl: (url: string) => void;
+  onSuche: (url: string) => void;
   onAbbrechen: () => void;
 }
 
 /** Popover input for adding a whiteboard web tile: accepts URLs, suggests existing links, or searches with the configured engine. */
-export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleUrl, onAbbrechen }: WebEingabeProps) {
+export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleUrl, onSuche, onAbbrechen }: WebEingabeProps) {
   const huelle = useRef<HTMLDivElement>(null);
   const feld = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(startText);
@@ -51,7 +52,8 @@ export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleU
   const art = klassifiziereWebEingabe(text);
   const passend = art.art === "fehler" ? [] : filtereLinks(links, text);
   const sucheName = suchmaschineName(maschine);
-  const sucheZiel = art.art === "suche" ? suchUrl(art.begriff, maschine) : null;
+  const sucheBegriff = art.art === "suche" ? art.begriff : art.art === "url" && !/:\/\//.test(text.trim()) ? text.trim() : null;
+  const sucheZiel = sucheBegriff ? suchUrl(sucheBegriff, maschine) : null;
   const gesamtOptionen = passend.length + (sucheZiel ? 1 : 0);
 
   const bestaetige = (roh = text) => {
@@ -60,14 +62,14 @@ export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleU
       return;
     }
     if (sucheZiel && aktiv === passend.length) {
-      onWaehleUrl(sucheZiel);
+      onSuche(sucheZiel);
       return;
     }
     const zielArt = roh === text ? art : klassifiziereWebEingabe(roh);
     if (zielArt.art === "url") {
       onWaehleUrl(zielArt.url);
     } else if (zielArt.art === "suche") {
-      onWaehleUrl(suchUrl(zielArt.begriff, maschine));
+      onSuche(suchUrl(zielArt.begriff, maschine));
     } else if (zielArt.art === "fehler") {
       setFehler(zielArt.meldung);
       feld.current?.focus();
@@ -152,7 +154,7 @@ export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleU
               ))}
             </>
           )}
-          {sucheZiel && art.art === "suche" && (
+          {sucheZiel && sucheBegriff && (
             <>
               {passend.length > 0 && <div role="separator" className="flaechen-menue-trenner" />}
               <button
@@ -161,11 +163,11 @@ export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleU
                 aria-selected={aktiv === passend.length}
                 className={`flaechen-menue-zeile brett-web-vorschlag brett-web-suche-zeile${aktiv === passend.length ? " aktiv" : ""}`}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onWaehleUrl(sucheZiel)}
+                onClick={() => onSuche(sucheZiel)}
               >
                 <SymbolBild name="oeffnen" groesse={16} />
                 <span className="brett-web-vorschlag-titel">
-                  Mit {sucheName} suchen: „{art.begriff}“
+                  Mit {sucheName} suchen: „{sucheBegriff}“
                 </span>
               </button>
             </>
