@@ -154,6 +154,105 @@ describe("Verbindungen", () => {
     expect(kopf(div)).toBe("Gespeichert 21:40");
   });
 
+  it("fetches old model lists quietly on open and offers the fetched models after the built-in ones (FB3010)", async () => {
+    const { api } = fake();
+    const live = [{ id: "claude-neu-9", name: "Claude Neu 9" }];
+    let neu = false;
+    const lesen = api.lesen;
+    api.lesen = async () => {
+      const s = await lesen();
+      return neu ? { ...s, arten: [{ ...API_ART, live }, ABO_ART], modelle_abgerufen: 1 } : s;
+    };
+    api.modelleAktualisieren = vi.fn(async () => {
+      neu = true;
+      return { abgerufen: 1, geaendert: true, fehler: [] };
+    });
+    const div = await zeige(api);
+    expect(api.modelleAktualisieren).toHaveBeenCalledWith(false);
+    await oeffne(div, "api");
+    const optionen = [...div.querySelector<HTMLSelectElement>("#v-api-normal")!.options].map((o) => o.textContent);
+    expect(optionen).toEqual(["Claude Opus 5.5 (Stark)", "Claude Sonnet 5.5 (Mittel)", "Claude Neu 9 (vom Anbieter)"]);
+  });
+
+  it("reloads when a refresh running since start wrote the cache meanwhile (geaendert false, #1141)", async () => {
+    const { api } = fake();
+    const live = [{ id: "claude-neu-9", name: "Claude Neu 9" }];
+    let neu = false;
+    const lesen = api.lesen;
+    api.lesen = async () => {
+      const s = await lesen();
+      return neu ? { ...s, arten: [{ ...API_ART, live }, ABO_ART], modelle_abgerufen: 5 } : { ...s, modelle_abgerufen: null };
+    };
+    api.modelleAktualisieren = vi.fn(async () => {
+      neu = true;
+      return { abgerufen: 5, geaendert: false, fehler: [] };
+    });
+    const div = await zeige(api);
+    await oeffne(div, "api");
+    const optionen = [...div.querySelector<HTMLSelectElement>("#v-api-normal")!.options].map((o) => o.textContent);
+    expect(optionen).toContain("Claude Neu 9 (vom Anbieter)");
+  });
+
+  it("'Modelle aktualisieren' forces a refresh, shows when and a calm error that keeps the last list (FB3010)", async () => {
+    const { api } = fake();
+    const zeit = new Date(2026, 10, 11, 21, 40).getTime() / 1000;
+    const lesen = api.lesen;
+    let gelesen = 0;
+    api.lesen = async () => ({ ...(await lesen()), modelle_abgerufen: gelesen++ === 0 ? null : zeit });
+    api.modelleAktualisieren = vi.fn(async (erzwingen: boolean) =>
+      erzwingen
+        ? { abgerufen: zeit, geaendert: true, fehler: ["OpenAI: Der API-Schlüssel wurde abgelehnt."] }
+        : { abgerufen: null, geaendert: false, fehler: [] },
+    );
+    const div = await zeige(api);
+    const bereich = () => div.querySelector('[data-testid="modelle-aktualisieren"]')!;
+    expect(bereich().textContent).toContain("Modelllisten: eingebaute Liste");
+
+    await act(async () => knopf(div, "Modelle aktualisieren").click());
+    expect(api.modelleAktualisieren).toHaveBeenLastCalledWith(true);
+    expect(bereich().textContent).toContain("Modelllisten: Stand 11.11., 21:40");
+    expect(bereich().querySelector('[role="status"]')!.textContent).toBe(
+      "OpenAI: Der API-Schlüssel wurde abgelehnt. Die letzte Liste bleibt.",
+    );
+
+    api.modelleAktualisieren = vi.fn(async () => {
+      throw "Keine Verbindung zum KI-Dienst.";
+    });
+    await act(async () => knopf(div, "Modelle aktualisieren").click());
+    expect(bereich().querySelector('[role="status"]')!.textContent).toBe("Keine Verbindung zum KI-Dienst.");
+    // The page and its lists stay usable.
+    expect(div.querySelector('[data-testid="verbindung-api"]')).not.toBeNull();
+  });
+
+  it("without a refresh command (older shell) shows no button and keeps the built-in list", async () => {
+    const div = await zeige(fake().api);
+    expect(div.querySelector('[data-testid="modelle-aktualisieren"]')).toBeNull();
+    await oeffne(div, "api");
+    expect(div.querySelector<HTMLSelectElement>("#v-api-normal")!.options).toHaveLength(2);
+  });
+
+  it("offers OpenRouter's fetched catalog only as suggestions for its own list (FB3010)", async () => {
+    const OR_ART = {
+      art: "openrouter",
+      name: "OpenRouter (API-Schlüssel)",
+      modelle: [{ id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4", hinweis: "Stark" }],
+      live: [{ id: "x-ai/grok-9", name: "xAI: Grok 9" }],
+    };
+    const div = await zeige(fake([API_ART, OR_ART]).api);
+    await act(async () => knopf(div, "Verbindung anlegen").click());
+    await act(async () => knopf(div, "OpenRouter").click());
+    const feld = div.querySelector<HTMLInputElement>('[aria-label="OpenRouter-Modell-ID hinzufügen"]')!;
+    const katalog = div.querySelector<HTMLDataListElement>(`#${feld.getAttribute("list")}`)!;
+    expect([...katalog.querySelectorAll("option")].map((o) => [o.value, o.textContent])).toEqual([
+      ["x-ai/grok-9", "xAI: Grok 9"],
+    ]);
+    // Presets and the pickers stay the user's own list.
+    expect([...div.querySelectorAll(".or-preset")].map((b) => b.textContent)).toEqual(["Claude Sonnet 4"]);
+    expect([...div.querySelector<HTMLSelectElement>("#vneu-normal")!.options].map((o) => o.value)).not.toContain(
+      "x-ai/grok-9",
+    );
+  });
+
   it("renames on Enter and keeps what a later version wrote, everywhere", async () => {
     const { api, gespeichert } = fake();
     const div = await zeige(api);

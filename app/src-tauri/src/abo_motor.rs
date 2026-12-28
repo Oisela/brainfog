@@ -24,7 +24,7 @@ use lern_core::Vault;
 use lern_ki_http::{
     anfrage_aus, gespraech, Anfrage, Antwort as ApiAntwort, Austausch, HttpFehler, PanelStand,
     StopGrund, Transport, Werkzeugaufruf, FREI_MAX_TOKENS, FREI_OHNE_ANTWORT, FREI_ZU_LANG,
-    LEHR_MAX_TOKENS, LEHR_MODELL, MODELLE,
+    LEHR_MAX_TOKENS, LEHR_MODELL,
 };
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
@@ -1211,11 +1211,10 @@ pub async fn frage(
     if abbruch.has_changed().unwrap_or(false) {
         return Err(ABGEBROCHEN.into());
     }
-    let modell = MODELLE
-        .iter()
-        .find(|m| m.id == modell)
-        .ok_or("Dieses Modell gibt es für das Claude-Abo nicht.")?
-        .id;
+    // Built-in or fetched from the Anthropic API (FB3010); the subscription runs its API's models.
+    if !crate::verbindungen::art_kennt(lern_core::verbindungen::ART_ABO, modell) {
+        return Err("Dieses Modell gibt es für das Claude-Abo nicht.".into());
+    }
     if frage.trim().is_empty() {
         return Err(lern_ki_http::TutorFehler::LeereFrage.to_string());
     }

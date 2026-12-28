@@ -39,7 +39,7 @@ export const modellSchluessel = (m: Pick<FreiModell, "verbindung" | "modell">) =
 
 /**
  * Single client-side builder matching `verbindungen.rs::modelle_fuer_verbindung`:
- * includes all provider models plus any custom/legacy `normal`/`schnell` IDs, strictly
+ * includes all provider models (built-in, then fetched `live`) plus any custom/legacy `normal`/`schnell` IDs, strictly
  * respecting each OpenRouter connection's `modelle.auswahl`, and excluding voice-only kinds.
  */
 export function modelleAusVerbindungen(stand: Pick<VerbindungenStand, "daten" | "arten">): FreiModell[] {
@@ -60,11 +60,11 @@ export function modelleAusVerbindungen(stand: Pick<VerbindungenStand, "daten" | 
     });
     if (v.art === "openrouter") {
       return openrouterAuswahl(v).map((id) => {
-        const label = a.modelle.find((m) => m.id === id)?.name ?? id;
+        const label = a.modelle.find((m) => m.id === id)?.name ?? a.live?.find((m) => m.id === id)?.name ?? id;
         return bau(id, label, false);
       });
     }
-    const out: FreiModell[] = a.modelle.map((m) => bau(m.id, m.name, false));
+    const out: FreiModell[] = [...a.modelle, ...(a.live ?? [])].map((m) => bau(m.id, m.name, false));
     for (const id of [v.modelle.normal, v.modelle.schnell]) {
       const t = typeof id === "string" ? id.trim() : "";
       if (t && !out.some((m) => m.modell === t)) out.push(bau(t, t, true));

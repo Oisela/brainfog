@@ -953,6 +953,11 @@
   margin-top: var(--s3);
   align-items: center;
 }
+/* FB3010: its own line under "Verbindung anlegen", not glued to it. */
+.modelle-aktualisieren {
+  display: flex;
+  margin-top: var(--s3);
+}
 .vdetail .or-modell-feld > input {
   max-width: 24rem;
 }

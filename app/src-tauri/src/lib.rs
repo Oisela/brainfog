@@ -2248,6 +2248,7 @@ pub fn run() {
             #[cfg(feature = "sprache")]
             geraete::starte_ausgabe_waechter(app.handle().clone());
             liveblick::kuerzel_einrichten(app.handle());
+            verbindungen::modelle_beim_start(app.handle());
             #[cfg(target_os = "linux")]
             startsymbol_pflegen();
             // A test build opens the vault it is started with (scripts/testbuild-starten.sh), so it
@@ -2569,6 +2570,7 @@ pub fn run() {
             verbindungen::verbindungen_neu_anlegen,
             verbindungen::verbindung_testen,
             verbindungen::verbindung_key_testen,
+            verbindungen::modelle_aktualisieren,
             verbindungen::tutor_frei_wahl,
             verbindungen::tutor_frei_waehlen,
             verbindungen::tutor_vorbereiten_waehlen,

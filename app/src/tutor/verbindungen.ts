@@ -59,6 +59,15 @@ export interface ArtWahl {
   art: string;
   name: string;
   modelle: { id: string; name: string; hinweis: string }[];
+  /** The provider's current models not in `modelle` (FB3010); OpenRouter: its catalog for adding. */
+  live?: { id: string; name: string }[];
+}
+
+/** Mirrors `verbindungen.rs::ModellAbruf`: when the lists are from and what failed. */
+export interface ModellAbruf {
+  abgerufen: number | null;
+  geaendert: boolean;
+  fehler: string[];
 }
 
 export interface VerbindungenStand {
@@ -69,6 +78,8 @@ export interface VerbindungenStand {
   kaputt?: string | null;
   /** A subscription connection exists and `claude` is signed in; the shell asks on every read. */
   abo_angemeldet?: boolean;
+  /** Unix seconds of the newest fetched model list; missing/null: built-in lists only. */
+  modelle_abgerufen?: number | null;
 }
 
 export interface VerbindungenApi {
@@ -85,6 +96,8 @@ export interface VerbindungenApi {
   /** Spent and the limits per connection; they live in the vault (`ki.json`, `ausgaben/`). */
   budget(): Promise<Budgetstand>;
   grenzeSetzen(id: string, usd: number | null): Promise<Budgetstand>;
+  /** Refreshes the providers' model lists (all with `erzwingen`, else only old ones). */
+  modelleAktualisieren?(erzwingen: boolean): Promise<ModellAbruf>;
 }
 
 /** What this device kept before connections (#268 and the default of guided sessions). */
@@ -113,6 +126,7 @@ export const tauriVerbindungenApi: VerbindungenApi = {
     }),
   budget: tutorBudget,
   grenzeSetzen: tutorBudgetVerbindungSetzen,
+  modelleAktualisieren: (erzwingen) => invoke<ModellAbruf>("modelle_aktualisieren", { erzwingen }),
 };
 
 let eingerichtet: Promise<unknown> | null = null;

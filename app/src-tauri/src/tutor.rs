@@ -627,7 +627,8 @@ fn modelle_von(v: &Verbindung) -> Vec<GefuehrtModell> {
             let hinweis = match bekannt {
                 Some(m) => m.hinweis.to_string(),
                 None if v.art == ART_OPENROUTER => "OpenRouter".into(),
-                None => "Gespeichert".into(),
+                None if fm.veraltet => "Gespeichert".into(),
+                None => verbindungen::LIVE_HINWEIS.into(),
             };
             GefuehrtModell {
                 id: fm.modell,
@@ -645,16 +646,20 @@ fn gefuehrt_modell_fuer(v: &Verbindung, sitzung_modell: &str) -> String {
     let bekannt = if v.art == ART_OPENROUTER {
         lern_core::verbindungen::openrouter_modell_gueltig(sitzung_modell)
     } else {
-        verbindungen::arten()
-            .into_iter()
-            .find(|a| a.art == v.art)
-            .is_some_and(|a| a.modelle.iter().any(|m| m.id == sitzung_modell))
+        verbindungen::art_kennt(&v.art, sitzung_modell)
     };
     if bekannt {
         sitzung_modell.to_string()
     } else {
         v.modelle.normal.clone()
     }
+}
+
+/// The built-in lists plus the models fetched from the providers (FB3010). Unknown models are
+/// priced at the highest rate (`lern_core::ki::preis`).
+fn gefuehrt_wahl_gueltig(modell: &str, aufwand: &str) -> bool {
+    wahl_gueltig(modell, aufwand)
+        || (AUFWAENDE.contains(&aufwand) && verbindungen::modell_waehlbar(modell))
 }
 
 fn sitzungs_id(id: &str) -> Result<Id, String> {
@@ -802,7 +807,7 @@ pub async fn gefuehrt_start(
     lektionen: Vec<String>,
     quelle: Option<String>,
 ) -> Result<TutorAnsicht, String> {
-    if !wahl_gueltig(&modell, &aufwand) {
+    if !gefuehrt_wahl_gueltig(&modell, &aufwand) {
         return Err("Dieses Modell oder dieser Aufwand steht nicht zur Wahl.".into());
     }
     let verbindung = verbindung
@@ -885,7 +890,7 @@ pub async fn gefuehrt_zug(
             let mut sitzung =
                 TutorSitzung::lade(&vault, sitzungs_id(&id)?).map_err(|e| e.to_string())?;
             // A session synced from another version may name a model without a price here.
-            if !wahl_gueltig(sitzung.modell(), sitzung.aufwand()) {
+            if !gefuehrt_wahl_gueltig(sitzung.modell(), sitzung.aufwand()) {
                 return Err("Das Modell dieser Sitzung steht hier nicht zur Wahl.".into());
             }
             let (v, modell) = verbindung_fuer_sitzung(
