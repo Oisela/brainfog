@@ -112,7 +112,7 @@ export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleU
       <input
         ref={feld}
         type="text"
-        className="brett-eigen brett-web-feld"
+        className="brett-web-feld"
         aria-label="Webseite / Link (URL)"
         aria-invalid={fehler !== null}
         placeholder="URL oder Suchbegriff …"
