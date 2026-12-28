@@ -607,39 +607,29 @@ pub struct GefuehrtZug {
     pub meldung: Modellmeldung,
 }
 
-/// The models a connection offers for a new session, `normal` first.
+/// All models a connection offers for a new session, matching the unified list in `verbindungen.rs`.
 fn modelle_von(v: &Verbindung) -> Vec<GefuehrtModell> {
-    let quellen: Vec<&String> = [&v.modelle.normal, &v.modelle.schnell]
+    verbindungen::modelle_fuer_verbindung(v)
         .into_iter()
-        .chain(v.modelle.auswahl.iter().filter(|_| v.art == ART_OPENROUTER))
-        .collect();
-    let mut l: Vec<GefuehrtModell> = Vec::new();
-    for id in quellen {
-        if l.iter().any(|x| x.id == *id) {
-            continue;
-        }
-        if let Some(m) = MODELLE
-            .iter()
-            .chain(OPENAI_MODELLE)
-            .chain(GEMINI_MODELLE)
-            .chain(OPENROUTER_MODELLE)
-            .find(|m| m.id == id.as_str())
-        {
-            l.push(GefuehrtModell {
-                id: m.id.to_string(),
-                name: m.name.to_string(),
-                hinweis: m.hinweis.to_string(),
-            });
-        } else if v.art == ART_OPENROUTER && lern_core::verbindungen::openrouter_modell_gueltig(id)
-        {
-            l.push(GefuehrtModell {
-                id: id.clone(),
-                name: id.clone(),
-                hinweis: "OpenRouter".into(),
-            });
-        }
-    }
-    l
+        .map(|fm| {
+            let bekannt = MODELLE
+                .iter()
+                .chain(OPENAI_MODELLE)
+                .chain(GEMINI_MODELLE)
+                .chain(OPENROUTER_MODELLE)
+                .find(|m| m.id == fm.modell.as_str());
+            let hinweis = match bekannt {
+                Some(m) => m.hinweis.to_string(),
+                None if v.art == ART_OPENROUTER => "OpenRouter".into(),
+                None => "Gespeichert".into(),
+            };
+            GefuehrtModell {
+                id: fm.modell,
+                name: fm.modell_name,
+                hinweis,
+            }
+        })
+        .collect()
 }
 
 /// Model for a guided turn: the session's model if the connection's provider knows it, else its
@@ -1193,15 +1183,21 @@ mod tests {
     }
 
     #[test]
-    fn a_session_offers_the_two_models_of_its_connection() {
+    fn a_session_offers_all_models_of_its_connection_including_legacy_ids() {
         let mut v = lern_core::verbindungen::Verbindungen::aus_alt(&Default::default(), false)
             .verbindungen
             .remove(0);
         v.modelle.schnell = "claude-haiku-5-5".into();
         let l: Vec<_> = modelle_von(&v).into_iter().map(|m| m.id).collect();
-        assert_eq!(l, ["claude-opus-5-5", "claude-haiku-5-5"]);
-        v.modelle.schnell = v.modelle.normal.clone();
-        assert_eq!(modelle_von(&v).len(), 1);
+        for m in MODELLE {
+            assert!(l.contains(&m.id.to_string()));
+        }
+        assert_eq!(l.len(), MODELLE.len());
+
+        v.modelle.normal = "claude-legacy-custom".into();
+        let l_legacy: Vec<_> = modelle_von(&v).into_iter().map(|m| m.id).collect();
+        assert!(l_legacy.contains(&"claude-legacy-custom".to_string()));
+        assert_eq!(l_legacy.len(), MODELLE.len() + 1);
     }
 
     #[test]
@@ -1532,7 +1528,7 @@ mod tests {
             "gemini-3.8-flash",
         );
         let ids: Vec<String> = modelle_von(&gemini).into_iter().map(|m| m.id).collect();
-        assert_eq!(ids, ["gemini-4-argon", "gemini-3.8-flash"]);
+        assert_eq!(ids, GEMINI_MODELLE.iter().map(|m| m.id).collect::<Vec<_>>());
         assert_eq!(
             gefuehrt_modell_fuer(&gemini, "gemini-3.8-flash"),
             "gemini-3.8-flash"
@@ -1548,22 +1544,31 @@ mod tests {
             "gpt-6-luna",
         );
         let ids: Vec<String> = modelle_von(&openai).into_iter().map(|m| m.id).collect();
-        assert_eq!(ids, ["gpt-6.1-sol", "gpt-6-luna"]);
+        assert_eq!(ids, OPENAI_MODELLE.iter().map(|m| m.id).collect::<Vec<_>>());
         assert_eq!(gefuehrt_modell_fuer(&openai, "gpt-6-luna"), "gpt-6-luna");
         assert_eq!(
             gefuehrt_modell_fuer(&openai, "gemini-4-argon"),
             "gpt-6.1-sol"
         );
 
-        let openrouter = verbindung(
+        let mut openrouter = verbindung(
             lern_core::verbindungen::ART_OPENROUTER,
             "anthropic/claude-sonnet-4",
             "deepseek/deepseek-r1:free",
         );
+        openrouter.modelle.auswahl = vec![
+            "anthropic/claude-sonnet-4".into(),
+            "deepseek/deepseek-r1:free".into(),
+            "meta-llama/llama-3.3-70b-instruct".into(),
+        ];
         let ids: Vec<String> = modelle_von(&openrouter).into_iter().map(|m| m.id).collect();
         assert_eq!(
             ids,
-            ["anthropic/claude-sonnet-4", "deepseek/deepseek-r1:free"]
+            [
+                "anthropic/claude-sonnet-4",
+                "deepseek/deepseek-r1:free",
+                "meta-llama/llama-3.3-70b-instruct",
+            ]
         );
         assert_eq!(
             gefuehrt_modell_fuer(&openrouter, "openai/gpt-4o"),

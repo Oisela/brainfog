@@ -2572,6 +2572,7 @@ pub fn run() {
             verbindungen::tutor_frei_wahl,
             verbindungen::tutor_frei_waehlen,
             verbindungen::tutor_vorbereiten_waehlen,
+            verbindungen::tutor_gefuehrt_waehlen,
             verbindungen::chatgpt_anmelden,
             verbindungen::chatgpt_abmelden,
             verbindungen::chatgpt_stand,

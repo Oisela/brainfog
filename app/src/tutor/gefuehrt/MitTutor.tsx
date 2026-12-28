@@ -10,8 +10,10 @@ import { BudgetLink, zeitraumText } from "./BudgetLink";
 import { InfoKnopf } from "./InfoKnopf";
 import { sitzungswahl } from "../sitzungswahl";
 import { FreiPanel } from "../frei/FreiPanel";
+import { modellwahlApi, type FreiWahl } from "../frei/modellwahl.platz";
 import { freiSteuerung } from "../frei/steuerung";
 import { istKartenVerbessern, istVerdeckteRunde } from "../frei/verdeckt";
+import { ModellAuswahl, modellSchluessel, type FreiModell } from "../ModellAuswahl";
 import { TutorSeite } from "../TutorSeite";
 import { Sitzung } from "./Sitzung";
 import { filtereSitzungen, GefuehrtSteuerung, kosten, lernpfade, type GefuehrtZustand } from "./steuerung";
@@ -172,11 +174,41 @@ function Wunschfeld({ stand, start, onWunsch }: { stand: GefuehrtStand; start: T
   const [thema, setThema] = useState("");
   const [modus, setModus] = useState<TutorModus | null>(start);
   const [wahl, setWahl] = useState(() => gemerkteWahl(stand));
+  const [freiWahl, setFreiWahl] = useState<FreiWahl | null>(null);
+  const [gewaehltesFreiModell, setGewaehltesFreiModell] = useState<FreiModell | null>(null);
   const [quelleDatei, setQuelleDatei] = useState("");
   const [quellSuche, setQuellSuche] = useState("");
   const { modell, aufwand } = wahl;
   const angebot = quellenAngebot(stand.quellen, quellSuche);
   const quelle = angebot.find((q) => q.datei === quelleDatei) ?? angebot[0] ?? null;
+
+  useEffect(() => {
+    let aktiv = true;
+    void modellwahlApi.lies().then(
+      (w) => {
+        if (!aktiv || !w?.modelle?.length) return;
+        setFreiWahl(w);
+        if (w.gefuehrt) setGewaehltesFreiModell(w.gefuehrt);
+      },
+      () => {},
+    );
+    return () => {
+      aktiv = false;
+    };
+  }, []);
+
+  const standModelle: FreiModell[] = stand.modelle.map((m) => ({
+    verbindung: stand.verbindung ?? "",
+    modell: m.id,
+    name: `${m.name} (${m.hinweis})`,
+  }));
+  const nutzeFreiListe = Boolean(freiWahl && freiWahl.modelle.length > 0);
+  const aktFreiModell =
+    gewaehltesFreiModell ??
+    freiWahl?.gefuehrt ??
+    freiWahl?.modelle.find((m) => m.modell === modell && (!stand.verbindung || m.verbindung_name === stand.verbindung)) ??
+    freiWahl?.modelle.find((m) => m.modell === modell) ??
+    null;
 
   // The last choice stays the default on this device.
   function waehle(neu: typeof wahl) {
@@ -256,11 +288,28 @@ function Wunschfeld({ stand, start, onWunsch }: { stand: GefuehrtStand; start: T
           <div className="gefuehrt-wahl">
             <label className="klein gedaempft">
               Modell{" "}
-              <select value={modell} onChange={(e) => waehle({ ...wahl, modell: e.target.value })}>
-                {stand.modelle.map((m) => (
-                  <option key={m.id} value={m.id}>{`${m.name} (${m.hinweis})`}</option>
-                ))}
-              </select>
+              {nutzeFreiListe && freiWahl ? (
+                <ModellAuswahl
+                  ariaLabel="Modell für die geführte Sitzung"
+                  modelle={freiWahl.modelle}
+                  wert={aktFreiModell ? modellSchluessel(aktFreiModell) : ""}
+                  onWahl={(m) => {
+                    if (!m) return;
+                    setGewaehltesFreiModell(m);
+                    waehle({ ...wahl, modell: m.modell });
+                    void modellwahlApi.setzeGefuehrt(m).catch(() => {});
+                  }}
+                />
+              ) : (
+                <ModellAuswahl
+                  ariaLabel="Modell für die geführte Sitzung"
+                  modelle={standModelle}
+                  wert={modell}
+                  wertSchluessel={(m) => m.modell}
+                  eintragText={(m) => m.name}
+                  onWahl={(m) => m && waehle({ ...wahl, modell: m.modell })}
+                />
+              )}
             </label>
             <label className="klein gedaempft">
               Aufwand{" "}

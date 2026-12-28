@@ -118,6 +118,14 @@ pub struct FreiModell {
     pub modell: String,
     /// "Claude Opus 5.5 · Claude-Abo".
     pub name: String,
+    /// Provider kind (e.g. `"claude-abo"`, `"openrouter"`, `"google-api"`).
+    pub art: String,
+    /// Display name of the configured connection.
+    pub verbindung_name: String,
+    /// Display name of the model without the connection suffix.
+    pub modell_name: String,
+    /// `true` for paid per-call API connections, `false` for flat-rate subscriptions.
+    pub kostenpflichtig: bool,
 }
 
 /// What the gear of the tutor window offers and what holds now.
@@ -128,6 +136,8 @@ pub struct FreiWahl {
     pub gewaehlt: Option<FreiModell>,
     /// The connection for preparing lessons/exercises and its `normal` (strong); `None` without one.
     pub vorbereiten: Option<FreiModell>,
+    /// The connection of the guided tutor and its `normal` model; `None` without one.
+    pub gefuehrt: Option<FreiModell>,
     pub aufwand: String,
     /// The effort for preparing (0.8.18), its own since "Denkstufe getrennt".
     pub vorbereiten_aufwand: String,
@@ -159,39 +169,57 @@ pub fn vorbereiten_aufwand_aus(ordner: &Path) -> String {
     )
 }
 
+/// Single source of truth for all selectable models of one connection:
+/// OpenRouter respects its configured allow-list (`v.openrouter_modelle()`); other brain
+/// connections offer every provider model plus any non-empty custom `normal`/`schnell` IDs.
+pub fn modelle_fuer_verbindung(v: &Verbindung) -> Vec<FreiModell> {
+    let liste = arten();
+    let Some(a) = liste.iter().find(|a| a.art == v.art) else {
+        return Vec::new();
+    };
+    if a.modelle.is_empty() {
+        return Vec::new();
+    }
+    let kostenpflichtig = v.kostet();
+    let bau = |id: &str, modell_name: &str| FreiModell {
+        verbindung: v.id.clone(),
+        modell: id.to_string(),
+        name: format!("{modell_name} · {}", v.name),
+        art: v.art.clone(),
+        verbindung_name: v.name.clone(),
+        modell_name: modell_name.to_string(),
+        kostenpflichtig,
+    };
+    if v.art == ART_OPENROUTER {
+        return v
+            .openrouter_modelle()
+            .into_iter()
+            .map(|id| {
+                let label = OPENROUTER_MODELLE
+                    .iter()
+                    .find(|m| m.id == id)
+                    .map_or(id.as_str(), |m| m.name);
+                bau(&id, label)
+            })
+            .collect();
+    }
+    let mut out: Vec<FreiModell> = a.modelle.iter().map(|m| bau(m.id, m.name)).collect();
+    for id in [&v.modelle.normal, &v.modelle.schnell] {
+        let id = id.trim();
+        if !id.is_empty() && !out.iter().any(|m| m.modell == id) {
+            out.push(bau(id, id));
+        }
+    }
+    out
+}
+
 /// Every model of every connection this build can run as a brain, the voice never among them.
 pub fn frei_wahl_aus(ordner: &Path) -> Result<FreiWahl, String> {
     let alle = lade_aus(ordner)?;
-    let liste = arten();
-    let eintrag = |v: &Verbindung, m: &Modellwahl| FreiModell {
-        verbindung: v.id.clone(),
-        modell: m.id.to_string(),
-        name: format!("{} · {}", m.name, v.name),
-    };
     let modelle: Vec<FreiModell> = alle
         .verbindungen
         .iter()
-        .filter_map(|v| liste.iter().find(|a| a.art == v.art).map(|a| (v, a)))
-        .flat_map(|(v, a)| {
-            if v.art == ART_OPENROUTER {
-                v.openrouter_modelle()
-                    .into_iter()
-                    .map(|id| {
-                        let label = OPENROUTER_MODELLE
-                            .iter()
-                            .find(|m| m.id == id)
-                            .map_or(id.as_str(), |m| m.name);
-                        FreiModell {
-                            verbindung: v.id.clone(),
-                            name: format!("{label} · {}", v.name),
-                            modell: id,
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            } else {
-                a.modelle.iter().map(|m| eintrag(v, m)).collect()
-            }
-        })
+        .flat_map(modelle_fuer_verbindung)
         .collect();
     let finde = |v: &Verbindung, id: &str| {
         modelle
@@ -207,10 +235,15 @@ pub fn frei_wahl_aus(ordner: &Path) -> Result<FreiWahl, String> {
         .fuer(Tutor::Vorbereiten)
         .ok()
         .and_then(|v| finde(v, &v.modelle.normal));
+    let gefuehrt = alle
+        .fuer(Tutor::Gefuehrt)
+        .ok()
+        .and_then(|v| finde(v, &v.modelle.normal));
     Ok(FreiWahl {
         modelle,
         gewaehlt,
         vorbereiten,
+        gefuehrt,
         aufwand: frei_aufwand_aus(ordner),
         vorbereiten_aufwand: vorbereiten_aufwand_aus(ordner),
         aufwaende: AUFWAENDE,
@@ -245,6 +278,15 @@ pub fn vorbereiten_waehlen_in(
     alle.speichere(ordner).map_err(|e| e.to_string())
 }
 
+pub fn gefuehrt_waehlen_in(ordner: &Path, verbindung: &str, modell: &str) -> Result<(), String> {
+    let mut alle = Verbindungen::lade(ordner)
+        .map_err(|_| KAPUTT.to_string())?
+        .ok_or("Die Verbindungen sind noch nicht angelegt.")?;
+    mit_arten(|a| alle.waehle_gefuehrt(verbindung, modell, a))?;
+    pruefe(&alle)?;
+    alle.speichere(ordner).map_err(|e| e.to_string())
+}
+
 /// The gear of the tutor window: conversation and preparation models, and the effort.
 #[tauri::command]
 pub async fn tutor_frei_wahl(app: tauri::AppHandle) -> Result<FreiWahl, String> {
@@ -272,6 +314,16 @@ pub async fn tutor_vorbereiten_waehlen(
     aufwand: String,
 ) -> Result<(), String> {
     vorbereiten_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell, &aufwand)
+}
+
+/// Sets the guided tutor's connection and default model; keeps free and preparation unchanged.
+#[tauri::command]
+pub async fn tutor_gefuehrt_waehlen(
+    app: tauri::AppHandle,
+    verbindung: String,
+    modell: String,
+) -> Result<(), String> {
+    gefuehrt_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell)
 }
 
 /// What a tutor says while the file cannot be read; the settings offer the way back.
@@ -1780,5 +1832,133 @@ mod tests {
                     .unwrap_err();
             assert_eq!(fehlendes_modell, HttpFehler::ModellUnbekannt.to_string());
         });
+    }
+
+    #[test]
+    fn frei_wahl_aus_exposes_unified_metadata_custom_openrouter_and_legacy_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut verbindungen = vec![
+            Verbindung {
+                id: "api".into(),
+                name: "Anthropic".into(),
+                art: ART_API.into(),
+                modelle: lern_core::verbindungen::Modelle {
+                    normal: "claude-legacy-custom".into(),
+                    schnell: "claude-sonnet-5-5".into(),
+                    auswahl: Vec::new(),
+                    rest: BTreeMap::new(),
+                },
+                schluessel: Some("anthropic-api-key".into()),
+                rest: BTreeMap::new(),
+            },
+            Verbindung {
+                id: "or1".into(),
+                name: "OpenRouter".into(),
+                art: ART_OPENROUTER.into(),
+                modelle: lern_core::verbindungen::Modelle {
+                    normal: "anthropic/claude-sonnet-4".into(),
+                    schnell: "deepseek/deepseek-r1:free".into(),
+                    auswahl: vec![
+                        "anthropic/claude-sonnet-4".into(),
+                        "deepseek/deepseek-r1:free".into(),
+                        "meta-llama/llama-3.3-70b-instruct".into(),
+                    ],
+                    rest: BTreeMap::new(),
+                },
+                schluessel: Some("openrouter-api-key-or1".into()),
+                rest: BTreeMap::new(),
+            },
+            Verbindung {
+                id: "voice".into(),
+                name: "ElevenLabs".into(),
+                art: ART_ELEVENLABS.into(),
+                modelle: lern_core::verbindungen::Modelle {
+                    normal: String::new(),
+                    schnell: String::new(),
+                    auswahl: Vec::new(),
+                    rest: BTreeMap::new(),
+                },
+                schluessel: Some("elevenlabs-api-key-voice".into()),
+                rest: BTreeMap::new(),
+            },
+        ];
+        if MIT_ABO {
+            verbindungen.push(Verbindung {
+                id: "abo".into(),
+                name: "Claude-Abo".into(),
+                art: ART_ABO.into(),
+                modelle: lern_core::verbindungen::Modelle::default(),
+                schluessel: None,
+                rest: BTreeMap::new(),
+            });
+        }
+        let daten = Verbindungen {
+            schema: lern_core::verbindungen::SCHEMA.into(),
+            verbindungen,
+            tutoren: lern_core::verbindungen::Tutoren {
+                frei: Some("api".into()),
+                vorbereiten: Some("or1".into()),
+                gefuehrt: Some("or1".into()),
+                ..Default::default()
+            },
+            fallback: Default::default(),
+            decision_router: None,
+            rest: BTreeMap::new(),
+        };
+        daten.speichere(dir.path()).unwrap();
+
+        let wahl = frei_wahl_aus(dir.path()).unwrap();
+        // Voice-only never appears.
+        assert!(!wahl.modelle.iter().any(|m| m.verbindung == "voice"));
+        // Legacy custom ID on Anthropic stays selectable with metadata.
+        let legacy = wahl
+            .modelle
+            .iter()
+            .find(|m| m.verbindung == "api" && m.modell == "claude-legacy-custom")
+            .unwrap();
+        assert_eq!(legacy.art, ART_API);
+        assert_eq!(legacy.verbindung_name, "Anthropic");
+        assert_eq!(legacy.modell_name, "claude-legacy-custom");
+        assert!(legacy.kostenpflichtig);
+        // OpenRouter respects its configured allow-list (including custom IDs, excluding unselected presets).
+        let or_ids: Vec<&str> = wahl
+            .modelle
+            .iter()
+            .filter(|m| m.verbindung == "or1")
+            .map(|m| m.modell.as_str())
+            .collect();
+        assert_eq!(
+            or_ids,
+            [
+                "anthropic/claude-sonnet-4",
+                "deepseek/deepseek-r1:free",
+                "meta-llama/llama-3.3-70b-instruct",
+            ]
+        );
+        // Guided default is exposed directly.
+        assert_eq!(
+            wahl.gefuehrt
+                .as_ref()
+                .map(|m| (m.verbindung.as_str(), m.modell.as_str())),
+            Some(("or1", "anthropic/claude-sonnet-4"))
+        );
+        if MIT_ABO {
+            let abo = wahl.modelle.iter().find(|m| m.verbindung == "abo").unwrap();
+            assert!(!abo.kostenpflichtig);
+        }
+
+        // Switching guided tutor updates only `tutoren.gefuehrt` and the target connection's `normal`.
+        gefuehrt_waehlen_in(dir.path(), "api", "claude-sonnet-5-5").unwrap();
+        let nach = frei_wahl_aus(dir.path()).unwrap();
+        assert_eq!(
+            nach.gefuehrt
+                .as_ref()
+                .map(|m| (m.verbindung.as_str(), m.modell.as_str())),
+            Some(("api", "claude-sonnet-5-5"))
+        );
+        assert_eq!(
+            nach.vorbereiten.as_ref().map(|m| m.verbindung.as_str()),
+            Some("or1")
+        );
     }
 }

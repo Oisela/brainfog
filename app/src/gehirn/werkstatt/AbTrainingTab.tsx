@@ -5,6 +5,7 @@ import { lies, schreib } from "../../einstellungen/speicher";
 import { FeldDiktat } from "../../sprache/DiktatKnopf";
 import { MeldungsPlatz } from "../../sprache/meldung";
 import { modellwahlApi, type FreiModell, type FreiWahl } from "../../tutor/frei/modellwahl.platz";
+import { ModellAuswahl } from "../../tutor/ModellAuswahl";
 import { AUFWAND_TEXT } from "../../tutor/gefuehrt/aufwand";
 import { abHintergrundStore } from "./abHintergrundStore";
 import {
@@ -731,28 +732,18 @@ export function AbTrainingTab({
     <div className="cw-tags">
       <label className="cw-tags">
         <span className="cw-klein cw-muted">API / Modell:</span>
-        <select
-          aria-label="Verbindung und KI-Modell für A/B-Training"
-          value={aktModell ? modellKey(aktModell) : ""}
-          onChange={(e) => {
-            const gefunden = aktiveWahl.modelle.find((m) => modellKey(m) === e.target.value);
+        <ModellAuswahl
+          ariaLabel="Verbindung und KI-Modell für A/B-Training"
+          modelle={aktiveWahl.modelle}
+          wert={aktModell ? modellKey(aktModell) : ""}
+          leerText="Keine Verbindung aktiv"
+          onWahl={(gefunden) => {
             if (gefunden) {
               setGewaehltesModell(gefunden);
               schreib(AB_MODELL_KEY, modellKey(gefunden));
             }
           }}
-        >
-          {aktiveWahl.modelle.length === 0 && (
-            <option value="" disabled>
-              Keine Verbindung aktiv
-            </option>
-          )}
-          {aktiveWahl.modelle.map((m) => (
-            <option key={modellKey(m)} value={modellKey(m)}>
-              {m.name}
-            </option>
-          ))}
-        </select>
+        />
       </label>
       {aktiveWahl.aufwaende.length > 0 && (
         <select
