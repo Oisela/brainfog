@@ -174,6 +174,25 @@ describe("Verbindungen", () => {
     expect(optionen).toEqual(["Claude Opus 5.5 (Stark)", "Claude Sonnet 5.5 (Mittel)", "Claude Neu 9 (vom Anbieter)"]);
   });
 
+  it("reloads when a refresh running since start wrote the cache meanwhile (geaendert false, #1141)", async () => {
+    const { api } = fake();
+    const live = [{ id: "claude-neu-9", name: "Claude Neu 9" }];
+    let neu = false;
+    const lesen = api.lesen;
+    api.lesen = async () => {
+      const s = await lesen();
+      return neu ? { ...s, arten: [{ ...API_ART, live }, ABO_ART], modelle_abgerufen: 5 } : { ...s, modelle_abgerufen: null };
+    };
+    api.modelleAktualisieren = vi.fn(async () => {
+      neu = true;
+      return { abgerufen: 5, geaendert: false, fehler: [] };
+    });
+    const div = await zeige(api);
+    await oeffne(div, "api");
+    const optionen = [...div.querySelector<HTMLSelectElement>("#v-api-normal")!.options].map((o) => o.textContent);
+    expect(optionen).toContain("Claude Neu 9 (vom Anbieter)");
+  });
+
   it("'Modelle aktualisieren' forces a refresh, shows when and a calm error that keeps the last list (FB3010)", async () => {
     const { api } = fake();
     const zeit = new Date(2026, 10, 11, 21, 40).getTime() / 1000;

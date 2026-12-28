@@ -93,9 +93,10 @@ pub async fn modelle_abrufen(
     Ok(modelle_aus(art, &json))
 }
 
-/// IDs come from the network and end up in files and pickers: only plain characters.
+/// IDs come from the network and end up in files, pickers and `--model`: only plain characters,
+/// starting with a letter or digit (never read as a CLI option).
 fn id_gueltig(id: &str) -> bool {
-    !id.is_empty()
+    id.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
         && id.len() <= 128
         && id
             .bytes()
@@ -191,6 +192,7 @@ mod tests {
             {"id": "claude-sonnet-5-5", "display_name": "", "type": "model"},
             {"id": "claude-opus-5-5", "display_name": "doppelt"},
             {"id": "bad id with spaces"},
+            {"id": "--dangerously-skip-permissions"},
         ], "has_more": false});
         let m = modelle_aus(ART_API, &j);
         assert_eq!(ids(&m), ["claude-opus-5-5", "claude-sonnet-5-5"]);

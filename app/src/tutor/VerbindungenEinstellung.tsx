@@ -102,19 +102,27 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
   useEffect(() => {
     let aktiv = true;
     api.lesen().then(
-      (s) => aktiv && setStand(s),
+      (s) => {
+        if (!aktiv) return;
+        setStand(s);
+        // Old or missing model lists are fetched in the background; the page never waits for it.
+        // A refresh already running at start may have written the cache meanwhile (`geaendert`
+        // false, but a newer stand than the one read): reload then too.
+        const anfangs = s.modelle_abgerufen ?? null;
+        api.modelleAktualisieren?.(false).then(
+          (r) => {
+            if (aktiv && (r.geaendert || r.abgerufen !== anfangs)) {
+              api.lesen().then((s) => aktiv && setStand(s), () => {});
+            }
+          },
+          () => {},
+        );
+      },
       (e) => aktiv && setZeile({ text: String(e), fehler: true }),
     );
     // Without a vault there is no budget; the rows then simply show none.
     api.budget().then(
       (b) => aktiv && setBudget(b),
-      () => {},
-    );
-    // Old or missing model lists are fetched in the background; the page never waits for it.
-    api.modelleAktualisieren?.(false).then(
-      (r) => {
-        if (aktiv && r.geaendert) api.lesen().then((s) => aktiv && setStand(s), () => {});
-      },
       () => {},
     );
     return () => {

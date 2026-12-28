@@ -65,6 +65,30 @@ pub fn arten() -> Vec<ArtWahl> {
     }
 }
 
+/// Whether connections of `art` offer `modell`, built-in or fetched (FB3010).
+pub fn art_kennt(art: &str, modell: &str) -> bool {
+    kennt_in(&arten(), art, modell)
+}
+
+/// Whether any kind offers `modell`. OpenRouter's catalog is only suggestions, never a choice.
+pub fn modell_waehlbar(modell: &str) -> bool {
+    waehlbar_in(&arten(), modell)
+}
+
+fn kennt_in(arten: &[ArtWahl], art: &str, modell: &str) -> bool {
+    arten
+        .iter()
+        .find(|a| a.art == art)
+        .is_some_and(|a| a.ids().any(|m| m == modell))
+}
+
+fn waehlbar_in(arten: &[ArtWahl], modell: &str) -> bool {
+    arten
+        .iter()
+        .filter(|a| a.art != ART_OPENROUTER)
+        .any(|a| a.ids().any(|m| m == modell))
+}
+
 fn arten_mit(cache: &ModellCache) -> Vec<ArtWahl> {
     // `quelle`: the kind whose fetched list counts. Subscriptions have no list endpoint of their
     // own and run the models of their API.
@@ -2193,6 +2217,17 @@ mod tests {
         assert!(art(ART_GOOGLE_API).live.is_empty());
         assert!(art(ART_API).ids().any(|i| i == "claude-neu-9"));
         assert!(art(ART_API).ids().any(|i| i == "claude-sonnet-5-5"));
+        // Fetched models pass the guided tutor and the subscription checks; the OpenRouter
+        // catalog does not (#1141).
+        assert!(waehlbar_in(&liste, "claude-neu-9"));
+        assert!(waehlbar_in(&liste, "gpt-neu"));
+        assert!(!waehlbar_in(&liste, "x-ai/grok-9"));
+        assert!(!waehlbar_in(&liste, "gibt-es-nicht"));
+        assert!(kennt_in(&liste, ART_OPENAI_ABO, "gpt-neu"));
+        assert!(!kennt_in(&liste, ART_GOOGLE_API, "gpt-neu"));
+        if MIT_ABO {
+            assert!(kennt_in(&liste, ART_ABO, "claude-neu-9"));
+        }
         // Without a cache: the built-in lists alone.
         assert!(arten_mit(&ModellCache::default())
             .iter()

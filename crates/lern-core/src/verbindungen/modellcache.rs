@@ -32,9 +32,10 @@ pub struct CacheEintrag {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModellCache {
-    pub schema: String,
+    // Fields in key order: the file is written with sorted keys (docs/FORMAT.md).
     #[serde(default)]
     pub arten: BTreeMap<String, CacheEintrag>,
+    pub schema: String,
 }
 
 impl Default for ModellCache {
@@ -150,6 +151,8 @@ mod tests {
         c.setze("anthropic-api", 1, vec![m("claude-x")]);
         c.speichere(dir.path()).unwrap();
         let text = std::fs::read_to_string(dir.path().join(CACHE_DATEI)).unwrap();
+        // Sorted keys on disk, not only in the parsed value.
+        assert!(text.find("\"arten\"").unwrap() < text.find("\"schema\"").unwrap());
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(
             v,
