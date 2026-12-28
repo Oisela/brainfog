@@ -629,6 +629,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     let aktiv = true;
     void Promise.allSettled([alleBrettDateien(), verweisZiele()]).then(([dateienErg, objekteErg]) => {
       if (!aktiv) return;
+      if (dateienErg.status !== "fulfilled" && objekteErg.status !== "fulfilled") return;
       const ausDateien =
         dateienErg.status === "fulfilled" && Array.isArray(dateienErg.value) ? dateiVerweisZiele(dateienErg.value) : [];
       const ausVault =
@@ -1245,6 +1246,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     if (!t.trim() && !neueStriche && aktuelleBilder.length === 0) return direkt === undefined ? chat.zustand().weiter?.los() : undefined;
     unterbrichWiedergabe();
     setEingabe("");
+    setVerweisZuBei(null);
     if (aktuelleBilder.length > 0) setBilder([]);
     window.clearTimeout(antwortTimer.current);
     setHinweis(null);
@@ -1995,7 +1997,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                   if (verweisGewaehlt >= 0) {
-                    if ((e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) || e.key === "Tab") {
+                    if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
                       e.preventDefault();
                       e.stopPropagation();
                       if (!e.repeat) uebernehmeVerweis(verweisListe[verweisGewaehlt]);

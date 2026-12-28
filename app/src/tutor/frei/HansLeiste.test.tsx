@@ -3370,5 +3370,47 @@ describe("Hans' bar", () => {
       expect(feld().value).toBe("Siehe [[Notiz]] hier");
       expect(feld().selectionStart).toBe("Siehe [[Notiz]]".length);
     });
+
+    it("does not intercept Shift+Tab while suggestions are open", async () => {
+      await zeige();
+      await tippe("Lies [[Bloch");
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(verweisListe()).not.toBeNull();
+
+      const verhindert = await taste("Tab", feld(), { shiftKey: true });
+      expect(verhindert).toBe(false);
+      expect(feld().value).toBe("Lies [[Bloch");
+      expect(verweisListe()).not.toBeNull();
+    });
+
+    it("retries loading targets on the next [[ when both initial fetches reject", async () => {
+      let fehlgeschlagen = true;
+      vi.mocked(invoke).mockImplementation(async (cmd) => {
+        if (cmd === "brett_dateien" || cmd === "verweis_ziele") {
+          if (fehlgeschlagen) throw new Error("vorübergehend nicht erreichbar");
+          return cmd === "brett_dateien" ? mockDateien() : mockZiele();
+        }
+        return null;
+      });
+
+      await zeige();
+      await tippe("Test [[");
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(verweisListe()).toBeNull();
+
+      fehlgeschlagen = false;
+      await tippe("Test ");
+      await tippe("Test [[Not");
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(verweisOptionen().map((li) => li.querySelector("b")?.textContent)).toEqual(["Notiz"]);
+    });
   });
 });
