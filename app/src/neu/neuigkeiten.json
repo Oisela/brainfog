@@ -1,4 +1,94 @@
 {
+  "0.8.87": [
+    {
+      "id": "key-vor-anlegen-testen-0887",
+      "titel": "OpenRouter-Schlüssel vor dem Anlegen testen",
+      "kurz": "Vor dem Speichern direkt prüfen.",
+      "satz": "In den Verbindungs-Einstellungen kannst du einen neuen OpenRouter-Schlüssel jetzt direkt vor dem Speichern testen, ohne dass er vorab abgelegt oder protokolliert wird.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Öffne Einstellungen › Verbindungen, lege eine OpenRouter-Verbindung an, gib den Schlüssel ein und klicke auf „Verbindung testen“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "tutor-erklaerungen-zeigen-0887",
+      "titel": "Tutor zeigt Erklärungen synchron auf dem Whiteboard",
+      "kurz": "Automatische Zeiger auf passende Formelkacheln.",
+      "satz": "Bei Formelerklärungen im Text- und Live-Modus setzt der Tutor jetzt automatisch orangefarbene Zeiger auf die passenden Whiteboard-Kacheln, während der Lektions-Prüfstand rein verbale Erklärzüge erkennt.",
+      "ziel": "tutor",
+      "probier": "Lass dir im Tutor-Chat eine Formel erklären und achte auf die hervorgehobenen Kacheln auf dem Whiteboard.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "whiteboard-notiz-cache-0887",
+      "titel": "Notiz-Kacheln auf dem Whiteboard schneller laden",
+      "kurz": "Ohne blockierenden Vault-Scan, mit Cache.",
+      "satz": "Notiz-Kacheln auf dem Whiteboard werden jetzt ohne blockierenden Vault-Scan und mit Zwischenspeicher geladen, sodass große Sammlungen deutlich flüssiger öffnen und fehlende Dateien nicht zwischengespeichert werden.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Whiteboard mit mehreren Notiz-Kacheln und vergleiche das flüssigere Laden beim erneuten Öffnen.",
+      "art": "feature",
+      "grafik": "dokument"
+    },
+    {
+      "id": "was-ist-neu-vorschau-0887",
+      "titel": "Animierte Vorschau im Was-ist-neu-Pop-up",
+      "kurz": "Lebendige Vector-Demos und sauberer Fallback.",
+      "satz": "Das Was-ist-neu-Pop-up zeigt jetzt für alle sechs Grafik-Typen animierte, themengerechte Vector-Vorschauen (inklusive neuem Dokument-Motiv) und fällt bei fehlenden Bildern oder pausierten GIFs sauber darauf zurück.",
+      "probier": "Klicke oben in der Kopfzeile auf die Versionsnummer und dann links durch die einzelnen Tabs.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "md-notizen-sofort-sichtbar-0887",
+      "titel": "Behoben: Neue und umbenannte .md-Notizen fehlten kurzzeitig",
+      "satz": "Neu angelegte oder umbenannte Markdown-Notizen erscheinen jetzt sofort in Dateiliste, Explorer und PDF-Suche, ohne dass du die Ansicht manuell neu laden musst.",
+      "ziel": "dateien",
+      "art": "bug"
+    },
+    {
+      "id": "live-kette-tts-fehler-0887",
+      "titel": "Behoben: Stille TTS-Fehler und hängende Timer im Live-Kette-Modus",
+      "satz": "Im Live-Kette-Modus werden Sprachausgabe-Fehler jetzt einmal je Ursache gemeldet, abgelaufene Quittungs-Timer beim Zugende sauber beendet und abgelehnte Züge beim Blattlesen klar zurückgemeldet.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "tutor-statusleiste-tooltips-0887",
+      "titel": "Behoben: Fehlende Hover-Tooltips in Statusleiste und Tutor",
+      "satz": "Status-Chips, Aufnahme-Aktionen und Steuerelemente im Tutor-Bereich zeigen jetzt knappe deutsche Hover-Tooltips inklusive Tastenkürzel, wo eines vergeben ist.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "zuordnung-zeilen-symmetrie-0887",
+      "titel": "Behoben: Unruhige Zuordnungs-Zeilen in den Einstellungen",
+      "satz": "Die Zuordnungs-Zeilen unter Einstellungen › Verbindungen nutzen jetzt ein ruhiges Raster mit einheitlichen Höhen, voller Breite für die Modellwahl und fester Position für die Gespeichert-Marke.",
+      "ziel": "einstellungen/verbindungen",
+      "art": "bug"
+    },
+    {
+      "id": "tastatur-kuerzel-editor-schutz-0887",
+      "titel": "Behoben: Abweichende Tastatur-Einstellungen und fehlender Editor-Schutz",
+      "satz": "Whiteboard- und Notiz-Kürzel stammen jetzt aus einer gemeinsamen Quelle mit Dead-Key-, IME- und AltGr-Schutz, Doppelbelegungs-Prüfung beim Zurücksetzen auf Standard sowie Redo per Strg+Umschalt+Z unter Windows.",
+      "ziel": "einstellungen/lernen",
+      "art": "bug"
+    },
+    {
+      "id": "timer-flowtime-beschriftung-0887",
+      "titel": "Behoben: Ungenaue 1/5-Pausenbeschriftung im Fokus-Modus",
+      "satz": "Im Fokus-Modus (Flowtime) zeigen Timer-Knopf und Pausen-Overlay die 1/5-Pause jetzt sekundengenau und eindeutig mit „(1/5)“ beschriftet statt vorzeitig auf ganze Minuten zu runden.",
+      "ziel": "heute",
+      "art": "bug"
+    },
+    {
+      "id": "whiteboard-symmetrie-fokusrahmen-0887",
+      "titel": "Behoben: Abgeschnittener Fokusrahmen und verschobener Whiteboard-Kopf",
+      "satz": "Das Whiteboard zeigt jetzt einen vollständigen vierseitigen Fokusrahmen über den Randkacheln, richtet Kopfzeilen-Pillen und den Aufräumen-Knopf auch bei schmaler Breite mit offenem PDF symmetrisch aus und vereinheitlicht die Abstände der schwebenden Leiste.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.86": [
     {
       "id": "abschluss-popup-einheitlich-0886",

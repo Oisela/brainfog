@@ -1,4 +1,6 @@
+import type { Datei } from "../../../typen/Datei";
 import type { VerweisZiel } from "../api";
+import { artWort as dateiArtWort } from "../explorer/ArtZeichen";
 import { falte, normalisiere } from "../lernen/liste";
 import { linkZiel } from "../markdown/link-ziel";
 
@@ -11,6 +13,23 @@ const ART_WORT: Record<string, string> = {
 
 export function artWort(art: string): string {
   return ART_WORT[art] ?? art;
+}
+
+const nameVon = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1);
+const stammVon = (pfad: string) => nameVon(pfad).replace(/\.md$/i, "");
+
+/** Turns the vault's files into link targets; duplicate names carry their relative path. */
+export function dateiVerweisZiele(dateien: readonly Datei[]): VerweisZiel[] {
+  const anzahl = new Map<string, number>();
+  for (const d of dateien) {
+    const k = stammVon(d.pfad).toLowerCase();
+    anzahl.set(k, (anzahl.get(k) ?? 0) + 1);
+  }
+  return dateien.map((d) => {
+    const titel = stammVon(d.pfad);
+    const link = (anzahl.get(titel.toLowerCase()) ?? 0) > 1 ? d.pfad.replace(/\.md$/i, "") : titel;
+    return { id: d.kennung, link, art: d.art ? dateiArtWort(d.art) : "", titel, aussage: null, fach: null, thema: null };
+  });
 }
 
 /**
