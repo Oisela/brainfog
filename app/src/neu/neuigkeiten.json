@@ -2,11 +2,11 @@
   "0.8.87": [
     {
       "id": "key-vor-anlegen-testen-0887",
-      "titel": "API-Schlüssel vor dem Anlegen testen",
+      "titel": "OpenRouter-Schlüssel vor dem Anlegen testen",
       "kurz": "Vor dem Speichern direkt prüfen.",
-      "satz": "In den Verbindungs-Einstellungen kannst du einen neuen API-Schlüssel jetzt direkt vor dem Speichern testen, ohne dass er vorab abgelegt oder protokolliert wird.",
+      "satz": "In den Verbindungs-Einstellungen kannst du einen neuen OpenRouter-Schlüssel jetzt direkt vor dem Speichern testen, ohne dass er vorab abgelegt oder protokolliert wird.",
       "ziel": "einstellungen/verbindungen",
-      "probier": "Öffne Einstellungen › Verbindungen, gib einen Schlüssel ein und klicke auf „Verbindung testen“.",
+      "probier": "Öffne Einstellungen › Verbindungen, lege eine OpenRouter-Verbindung an, gib den Schlüssel ein und klicke auf „Verbindung testen“.",
       "art": "feature",
       "grafik": "allgemein"
     },
@@ -35,8 +35,7 @@
       "titel": "Animierte Vorschau im Was-ist-neu-Pop-up",
       "kurz": "Lebendige Vector-Demos und sauberer Fallback.",
       "satz": "Das Was-ist-neu-Pop-up zeigt jetzt für alle sechs Grafik-Typen animierte, themengerechte Vector-Vorschauen (inklusive neuem Dokument-Motiv) und fällt bei fehlenden Bildern oder pausierten GIFs sauber darauf zurück.",
-      "ziel": "einstellungen/ueber",
-      "probier": "Öffne dieses Pop-up über Einstellungen › Über und klicke dich links durch die einzelnen Tabs.",
+      "probier": "Klicke oben in der Kopfzeile auf die Versionsnummer und dann links durch die einzelnen Tabs.",
       "art": "feature",
       "grafik": "allgemein"
     },
