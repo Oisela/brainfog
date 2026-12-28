@@ -11,7 +11,6 @@ use serde_yaml::Value;
 use crate::dateien::{self, Datei, Schalter};
 use crate::error::{io, Error, Result};
 use crate::frontmatter::{self, Document};
-use crate::uebersicht::Prio;
 use crate::{Id, Vault};
 
 pub const ORDNER: &str = "cortexe";
@@ -152,9 +151,6 @@ pub struct Angaben {
     /// Subject-specific math/physics context for deterministic step checking (#2348).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mathe_kontext: Option<MatheKontext>,
-    /// Explicit file priorities (`hoch`, `mittel`, `niedrig`) keyed by file ID.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub prioritaeten: BTreeMap<Id, Prio>,
 }
 
 impl Angaben {
@@ -199,12 +195,11 @@ impl Default for Angaben {
             notation: Vec::new(),
             entwurf: false,
             mathe_kontext: None,
-            prioritaeten: BTreeMap::new(),
         }
     }
 }
 
-const FELDER: [&str; 22] = [
+const FELDER: [&str; 21] = [
     "art",
     "hauptskriptum",
     "zweitskript",
@@ -226,7 +221,6 @@ const FELDER: [&str; 22] = [
     "notation",
     "entwurf",
     "mathe_kontext",
-    "prioritaeten",
 ];
 
 /// A stored Cortex: its file's ID, where it is and what he said.
@@ -485,30 +479,14 @@ pub fn alle(v: &Vault) -> Result<Vec<Cortex>> {
 }
 
 /// Turns the Cortex switch on if needed and writes the answers (new file, or over the old one
-/// keeping its ID, unknown fields, and stored file priorities).
-pub fn einrichten(v: &Vault, vault: Id, ordner: &str, mut angaben: Angaben) -> Result<Cortex> {
-    let bestehend = finde(v, vault, ordner)?;
-    if let Some((_, _, ref alt)) = bestehend {
-        // Only `datei_prioritaet_setzen` changes priorities; other callers may pass filtered
-        // snapshots from `durchsehen` or a stale detail view.
-        angaben.prioritaeten = alt.angaben.prioritaeten.clone();
-    }
-    schreibe(v, vault, ordner, angaben, bestehend)
-}
-
-fn schreibe(
-    v: &Vault,
-    vault: Id,
-    ordner: &str,
-    angaben: Angaben,
-    bestehend: Option<(PathBuf, Document, Cortex)>,
-) -> Result<Cortex> {
+/// keeping its ID and unknown fields).
+pub fn einrichten(v: &Vault, vault: Id, ordner: &str, angaben: Angaben) -> Result<Cortex> {
     let mut angaben = bereinigt(angaben)?;
     angaben.verknuepft.retain(|c| c != ordner);
     if !dateien::schalter(v, vault, ordner)?.cortex {
         dateien::schalter_setzen(v, vault, ordner, Schalter::Cortex, true)?;
     }
-    let (pfad, mut doc, id) = match bestehend {
+    let (pfad, mut doc, id) = match finde(v, vault, ordner)? {
         Some((p, d, c)) => (p, d, c.id),
         None => {
             let id = Id::new();
@@ -621,70 +599,6 @@ pub fn sync_notations_delta_fuer_hauptskriptum(
         }
     }
     Ok(aktualisiert)
-}
-
-/// Explicit file priorities from all active Cortices in one Datei-Vault, without walking disk.
-pub fn datei_prioritaeten(v: &Vault, vault: Id) -> Result<BTreeMap<Id, Prio>> {
-    let mut out = BTreeMap::new();
-    for c in alle(v)? {
-        if c.datei_vault != vault || c.angaben.prioritaeten.is_empty() {
-            continue;
-        }
-        if !dateien::schalter(v, vault, &c.ordner).is_ok_and(|s| s.cortex) {
-            continue;
-        }
-        for (datei, prio) in c.angaben.prioritaeten {
-            out.insert(datei, prio);
-        }
-    }
-    Ok(out)
-}
-
-/// Sets or clears (`None`) the priority of a single file in an active Cortex atomically.
-pub fn datei_prioritaet_setzen(
-    v: &Vault,
-    vault: Id,
-    ordner: &str,
-    datei: Id,
-    prio: Option<Prio>,
-) -> Result<Option<Prio>> {
-    let ordner = ordner.trim();
-    if ordner.is_empty() || ordner.contains('/') {
-        return Err(abgelehnt("Dieser Ordner ist kein aktiver Cortex."));
-    }
-    if !dateien::schalter(v, vault, ordner)?.cortex {
-        return Err(abgelehnt(format!("Kein aktiver Cortex für `{ordner}`.")));
-    }
-    let praefix = format!("{ordner}/");
-    let gehoert_dazu = dateien::bekannte_dateien(v, vault)?.into_iter().any(|d| {
-        d.kennung == datei && (d.pfad.starts_with(&praefix) || d.cortex.as_deref() == Some(ordner))
-    });
-    if !gehoert_dazu {
-        return Err(abgelehnt(
-            "Diese Datei gehört nicht zum angegebenen Cortex.",
-        ));
-    }
-    let bestehend = finde(v, vault, ordner)?;
-    let mut angaben = match &bestehend {
-        Some((_, _, c)) => c.angaben.clone(),
-        // Keep the look-through proposals intact so setting one priority before setup never
-        // replaces them with empty defaults.
-        None => {
-            let mut a = durchsehen(v, vault, ordner)?.angaben;
-            a.entwurf = true;
-            a
-        }
-    };
-    match prio {
-        Some(p) => {
-            angaben.prioritaeten.insert(datei, p);
-        }
-        None => {
-            angaben.prioritaeten.remove(&datei);
-        }
-    }
-    schreibe(v, vault, ordner, angaben, bestehend)?;
-    Ok(prio)
 }
 
 /// Takes the Cortex away: only the switch. Its answers, its files and the learning state stay.
@@ -932,7 +846,6 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
         angaben.aufgespart.retain(da);
         angaben.loesung_zu.retain(|k, v| da(k) && da(v));
         angaben.hauptskriptum = angaben.hauptskriptum.filter(da);
-        angaben.prioritaeten.retain(|id, _| da(id));
         return Ok(Durchsicht {
             dateien,
             angaben,

@@ -3,7 +3,6 @@ import type { CortexAltpruefung } from "./CortexAltpruefung";
 import type { CortexNotationsEintrag } from "./CortexNotationsEintrag";
 import type { Id } from "./Id";
 import type { MatheKontext } from "./MatheKontext";
-import type { Prio } from "./Prio";
 
 /**
  * The answers of the set-up. Exam fields are dropped for `projekt` and `forschung`.
@@ -76,8 +75,4 @@ entwurf?: boolean,
 /**
  * Subject-specific math/physics context for deterministic step checking (#2348).
  */
-mathe_kontext?: MatheKontext | null, 
-/**
- * Explicit file priorities (`hoch`, `mittel`, `niedrig`) keyed by file ID.
- */
-prioritaeten?: { [key in Id]: Prio }, };
+mathe_kontext?: MatheKontext | null, };

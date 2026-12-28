@@ -911,7 +911,7 @@
   width: 1em;
   color: var(--accent);
 }
-/* Cortex file priority badge in tree and compact row in right-click menu (FB3102). */
+/* Subject PDF source rank badge in tree (FB3102, driven by `lern_core::quellenrang`). */
 .explorer-prio-badge {
   display: inline-block;
   flex: none;
@@ -929,20 +929,20 @@
 .explorer-prio-badge:last-child {
   margin-right: var(--s1);
 }
-.explorer-prio-badge[data-prio="hoch"] {
+.explorer-prio-badge[data-haupt] {
   color: var(--due);
   border-color: color-mix(in srgb, var(--due) 45%, transparent);
   background: color-mix(in srgb, var(--due) 10%, transparent);
 }
-.explorer-prio-badge[data-prio="mittel"] {
+.explorer-prio-badge[data-rang="1"]:not([data-haupt]) {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
-/* Narrow tree column (e.g. 800x720 with tutor sidebar): compact H/M/N badge and hide the redundant type badge so filenames stay readable (FB3102). */
+/* Narrow tree column (e.g. 800x720 with tutor sidebar): compact P1/P2/P3 badge and hide the redundant type badge so filenames stay readable (FB3102). */
 @container explorer-baum (max-width: 240px) {
   .explorer-prio-badge {
-    min-width: 1.5em;
+    min-width: 1.8em;
     margin-right: var(--s1);
     text-align: center;
     font-size: 0;
@@ -954,46 +954,6 @@
   .explorer-prio-badge + .explorer-typ-badge {
     display: none;
   }
-}
-.explorer-kontext-prio {
-  display: flex;
-  gap: var(--s1);
-  padding: var(--s-fein) var(--s2) var(--s1);
-}
-.explorer-kontext-prio > button {
-  flex: 1;
-  min-width: 0;
-  min-height: var(--knopf-h-klein);
-  padding: 0 var(--s1);
-  border: 1px solid var(--rule);
-  border-radius: var(--r-xs);
-  background: var(--sheet);
-  color: var(--ink);
-  font-size: var(--t-xs);
-  font-weight: 400;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.explorer-kontext-prio > button:hover {
-  background: var(--faint);
-}
-.explorer-kontext-prio > button.aktiv[data-prio="hoch"] {
-  color: var(--due);
-  border-color: color-mix(in srgb, var(--due) 60%, transparent);
-  background: color-mix(in srgb, var(--due) 12%, transparent);
-  font-weight: 600;
-}
-.explorer-kontext-prio > button.aktiv[data-prio="mittel"] {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  font-weight: 600;
-}
-.explorer-kontext-prio > button.aktiv[data-prio="niedrig"] {
-  color: var(--ink);
-  border-color: var(--rule-stark);
-  background: var(--faint);
-  font-weight: 600;
 }
 
 /* 8. 12.: a row under the pointer gets one soft, round shimmer as in the rail, not a box in a box

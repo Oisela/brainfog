@@ -5,7 +5,7 @@ import type { AbgleichFehler } from "../../../typen/AbgleichFehler";
 import type { CortexLage } from "../../../typen/CortexLage";
 import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
-import type { Prio } from "../../../typen/Prio";
+import type { QuellenRang } from "../../../typen/QuellenRang";
 import type { Vorschlag } from "../../../typen/Vorschlag";
 import { PdfFenster } from "../ansichten/PdfFenster";
 import { lektionFenster } from "../brett/lektion";
@@ -108,7 +108,6 @@ const schluessel = (o: Ort) => `${o.vault}\0${o.pfad}`;
 const verbinde = (ordner: string, name: string) => (ordner ? `${ordner}/${name}` : name);
 const nameVon = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1);
 const mitMd = (name: string) => (endung(name) === "md" ? name : `${name}.md`);
-const PRIO_STUFEN: readonly Prio[] = ["hoch", "mittel", "niedrig"];
 const APP_DATEI_ARTEN = new Set(["whiteboard", "applet", "lektion"]);
 const cortexFuerDatei = (d: Datei, cortexe: readonly string[]): string | null => {
   if (d.cortex && cortexe.includes(d.cortex)) return d.cortex;
@@ -116,6 +115,23 @@ const cortexFuerDatei = (d: Datei, cortexe: readonly string[]): string | null =>
   if (i <= 0) return null;
   const oben = d.pfad.slice(0, i);
   return cortexe.includes(oben) ? oben : null;
+};
+const kurzQuelle = (pfad: string) =>
+  (pfad.split("#")[0] ?? "")
+    .split(/[/\\]/)
+    .pop()
+    ?.trim()
+    .toLowerCase() ?? "";
+const rangFuerPdf = (d: Datei, baum: Baum | undefined) => {
+  if (!baum || !d.da || endung(d.pfad) !== "pdf" || APP_DATEI_ARTEN.has(d.art ?? "")) return null;
+  if (d.pfad.toLowerCase().endsWith(".original.pdf")) return null;
+  const cortex = cortexFuerDatei(d, baum.cortex);
+  const rang = cortex ? baum.quellen_rang?.[cortex] : undefined;
+  if (!cortex || !rang) return null;
+  const k = kurzQuelle(d.pfad);
+  const index = rang.quellen.findIndex((q) => kurzQuelle(q) === k);
+  const istHaupt = rang.hauptskriptum !== null && kurzQuelle(rang.hauptskriptum) === k;
+  return { cortex, rang, index, istHaupt };
 };
 const GOOGLE_DOKUMENTE = new Set(["gdoc", "gsheet", "gslides"]);
 const istGoogleDokument = (pfad: string) => GOOGLE_DOKUMENTE.has(endung(pfad));
@@ -206,8 +222,12 @@ function mischeBaeume(
 export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
-  const prioWort = (p: Prio) =>
-    p === "hoch" ? t("Hoch", "High") : p === "mittel" ? t("Mittel", "Medium") : t("Niedrig", "Low");
+  const rangText = (index: number, istHaupt: boolean) =>
+    istHaupt && index === 0 ? t("Prio 1 · Haupt", "Prio 1 · Main") : `Prio ${index + 1}`;
+  const rangLabel = (index: number, istHaupt: boolean) =>
+    istHaupt
+      ? t(`Priorität ${index + 1} · Hauptskriptum`, `Priority ${index + 1} · Main script`)
+      : t(`Priorität ${index + 1}`, `Priority ${index + 1}`);
   /** "Mit Tutor durchgehen" (WBB3): the file beside its one companion board. */
   const begleite = (vault: string, d: Datei) => {
     setAnzeigeFehler(null);
@@ -538,7 +558,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   );
   const offeneEinordnungen = useRef(0);
   const offeneVaults = useRef(new Set<string>());
-  const prioStatus = useRef(
+  const rangStatus = useRef(
     new Map<
       string,
       {
@@ -546,7 +566,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         angezeigtNr: number;
         offen: number;
         bestaetigtNr: number;
-        bestaetigt: Prio | null;
+        bestaetigt: QuellenRang;
       }
     >(),
   );
@@ -1007,23 +1027,19 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     aendereOffene((o) => (gleicheDatei(o, vault, kennung) ? { vault, datei: { ...o.datei, art, cortex } } : o));
   }
 
-  function setzeDateiPrioritaetLokal(vault: string, kennung: string, prio: Prio | null) {
-    aktualisiereBaumLokal(vault, (alt) => {
-      const bisher = alt.prioritaeten ?? {};
-      if ((bisher[kennung] ?? null) === prio) return alt;
-      const prioritaeten = { ...bisher };
-      if (prio === null) delete prioritaeten[kennung];
-      else prioritaeten[kennung] = prio;
-      return { ...alt, prioritaeten };
-    });
+  function setzeQuellenRangLokal(vault: string, cortex: string, rang: QuellenRang) {
+    aktualisiereBaumLokal(vault, (alt) => ({
+      ...alt,
+      quellen_rang: { ...(alt.quellen_rang ?? {}), [cortex]: rang },
+    }));
   }
 
-  /** Updates a Cortex file's priority optimistically without reloading the tree (FB3102). */
-  function setzePrioritaet(vault: string, ordner: string, d: Datei, prio: Prio | null) {
-    const key = schluessel({ vault, pfad: d.kennung });
-    const aktuell = baeumeRef.current[vault]?.prioritaeten?.[d.kennung] ?? null;
-    if (prio === aktuell) return;
-    const bestehend = prioStatus.current.get(key);
+  /** Updates a subject's PDF source rank optimistically without reloading the tree (FB3102). */
+  function setzeQuellenRang(vault: string, cortex: string, rang: QuellenRang, quellen: string[], hauptskriptum: string | null) {
+    const key = schluessel({ vault, pfad: cortex });
+    const aktuell = baeumeRef.current[vault]?.quellen_rang?.[cortex] ?? rang;
+    const optimistisch: QuellenRang = { ...aktuell, quellen, hauptskriptum };
+    const bestehend = rangStatus.current.get(key);
     const status = bestehend ?? {
       neuesteNr: 0,
       angezeigtNr: 0,
@@ -1031,19 +1047,22 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       bestaetigtNr: 0,
       bestaetigt: aktuell,
     };
-    if (!bestehend) prioStatus.current.set(key, status);
+    if (!bestehend) rangStatus.current.set(key, status);
     const nr = ++status.neuesteNr;
     status.angezeigtNr = nr;
     status.offen += 1;
     setAnzeigeFehler(null);
-    setzeDateiPrioritaetLokal(vault, d.kennung, prio);
+    setzeQuellenRangLokal(vault, cortex, optimistisch);
     void api
-      .cortexDateiPrioritaetSetzen(vault, ordner, d.kennung, prio)
+      .quellenRangSetzen(aktuell.fach, quellen, hauptskriptum)
       .then(
-        () => {
+        (stand) => {
           if (nr > status.bestaetigtNr) {
             status.bestaetigtNr = nr;
-            status.bestaetigt = prio;
+            status.bestaetigt = stand;
+          }
+          if (lebt.current && status.angezeigtNr === nr) {
+            setzeQuellenRangLokal(vault, cortex, stand);
           }
         },
         (e) => {
@@ -1051,14 +1070,24 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           setAnzeigeFehler(String(e));
           if (status.angezeigtNr === nr) {
             status.angezeigtNr = status.bestaetigtNr;
-            setzeDateiPrioritaetLokal(vault, d.kennung, status.bestaetigt);
+            setzeQuellenRangLokal(vault, cortex, status.bestaetigt);
           }
         },
       )
       .finally(() => {
         status.offen -= 1;
-        if (status.offen === 0) prioStatus.current.delete(key);
+        if (status.offen === 0) rangStatus.current.delete(key);
       });
+  }
+
+  function verschiebeQuelle(vault: string, cortex: string, rang: QuellenRang, index: number, delta: -1 | 1) {
+    const ziel = index + delta;
+    if (ziel < 0 || ziel >= rang.quellen.length) return;
+    const neu = [...rang.quellen];
+    [neu[index], neu[ziel]] = [neu[ziel], neu[index]];
+    // Keep a pinned main script on Prio 1, matching `CortexEinstellungen.tsx`.
+    const haupt = rang.hauptskriptum !== null ? neu[0] : null;
+    setzeQuellenRang(vault, cortex, rang, neu, haupt);
   }
 
   /** Updates the kind of an already filed file optimistically and rolls back on backend error. */
@@ -1329,7 +1358,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           {(() => {
             const gdoc = !d.da && istGoogleDokument(d.pfad);
             const typ = dokumentTypLabel(endung(d.pfad));
-            const prio = baeume[vault]?.prioritaeten?.[d.kennung] ?? null;
+            const rangInfo = rangFuerPdf(d, baeume[vault]);
+            const hatRang = rangInfo !== null && rangInfo.index >= 0;
             const fehltText = gdoc
               ? t("Google-Dokument · Jetzt laden als PDF", "Google Doc · Download as PDF")
               : t("kommt noch", "pending");
@@ -1340,7 +1370,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                   title={[
                     name,
                     d.da ? d.art && artWort(d.art) : gdoc ? fehltText : "kommt noch",
-                    prio && t(`Priorität: ${prioWort(prio)}`, `Priority: ${prioWort(prio)}`),
+                    hatRang && rangLabel(rangInfo.index, rangInfo.istHaupt),
                     d.da && d.herkunft,
                   ]
                     .filter(Boolean)
@@ -1370,15 +1400,16 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                   {!d.da && <span className="gedaempft"> {fehltText}</span>}
                   {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
                 </button>
-                {prio && (
+                {hatRang && (
                   <span
                     className="explorer-prio-badge"
-                    data-prio={prio}
-                    data-prio-kurz={prioWort(prio)[0]}
-                    aria-label={t(`Priorität: ${prioWort(prio)}`, `Priority: ${prioWort(prio)}`)}
-                    title={t(`Priorität: ${prioWort(prio)}`, `Priority: ${prioWort(prio)}`)}
+                    data-rang={rangInfo.index + 1}
+                    data-haupt={rangInfo.istHaupt ? "" : undefined}
+                    data-prio-kurz={`P${rangInfo.index + 1}`}
+                    aria-label={rangLabel(rangInfo.index, rangInfo.istHaupt)}
+                    title={rangLabel(rangInfo.index, rangInfo.istHaupt)}
                   >
-                    {prioWort(prio)}
+                    {rangText(rangInfo.index, rangInfo.istHaupt)}
                   </span>
                 )}
                 {typ && (
@@ -1519,9 +1550,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     }
     const { d } = kontext;
     const cortex = d.cortex && baeume[vault]?.cortex.includes(d.cortex) ? d.cortex : null;
-    const prioCortex =
-      !APP_DATEI_ARTEN.has(d.art ?? "") && d.da ? cortexFuerDatei(d, baeume[vault]?.cortex ?? []) : null;
-    const aktuellePrio = prioCortex ? (baeume[vault]?.prioritaeten?.[d.kennung] ?? null) : null;
+    const rangInfo = rangFuerPdf(d, baeume[vault]);
     const fehlt = d.da ? undefined : t("Diese Datei ist noch nicht auf diesem Gerät", "This file is not on this device yet");
     const istWindows = detectPlatform(typeof navigator !== "undefined" ? navigator.userAgent : "") === "windows";
     return (
@@ -1583,33 +1612,58 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             <SymbolBild name="uhr" /> {t("Probeprüfung starten", "Start mock exam")}
           </button>
         )}
-        {prioCortex && (
+        {rangInfo && (
           <>
             <hr />
-            <span className="explorer-kontext-titel">{t("Priorität", "Priority")}</span>
-            <div className="explorer-kontext-prio" role="group" aria-label={t("Priorität", "Priority")}>
-              {PRIO_STUFEN.map((p) => {
-                const istAktiv = aktuellePrio === p;
-                return (
-                  <button
-                    key={p}
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={istAktiv}
-                    className={istAktiv ? "aktiv" : undefined}
-                    data-prio={p}
-                    title={
-                      istAktiv
-                        ? t(`Priorität ${prioWort(p)} entfernen`, `Clear priority ${prioWort(p)}`)
-                        : t(`Priorität auf ${prioWort(p)} setzen`, `Set priority to ${prioWort(p)}`)
-                    }
-                    onClick={tu(() => setzePrioritaet(vault, prioCortex, d, istAktiv ? null : p))}
-                  >
-                    {prioWort(p)}
-                  </button>
-                );
-              })}
-            </div>
+            <span className="explorer-kontext-titel">{t("Quellen-Rangfolge", "Source rank")}</span>
+            {!(rangInfo.istHaupt && rangInfo.index === 0) ? (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={tu(() => {
+                  const neu = rangInfo.rang.hat_leseplan
+                    ? [d.pfad, ...rangInfo.rang.quellen.filter((q) => kurzQuelle(q) !== kurzQuelle(d.pfad))]
+                    : [d.pfad];
+                  setzeQuellenRang(vault, rangInfo.cortex, rangInfo.rang, neu, d.pfad);
+                })}
+              >
+                {t("Als Hauptskriptum (Prio 1)", "Set as main script (Prio 1)")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={tu(() =>
+                  setzeQuellenRang(
+                    vault,
+                    rangInfo.cortex,
+                    rangInfo.rang,
+                    rangInfo.rang.hat_leseplan ? rangInfo.rang.quellen : [],
+                    null,
+                  ),
+                )}
+              >
+                {t("Hauptskriptum entfernen", "Clear main script")}
+              </button>
+            )}
+            {rangInfo.rang.hat_leseplan && rangInfo.index > 0 && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={tu(() => verschiebeQuelle(vault, rangInfo.cortex, rangInfo.rang, rangInfo.index, -1))}
+              >
+                {t("Nach oben", "Move up")}
+              </button>
+            )}
+            {rangInfo.rang.hat_leseplan && rangInfo.index >= 0 && rangInfo.index < rangInfo.rang.quellen.length - 1 && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={tu(() => verschiebeQuelle(vault, rangInfo.cortex, rangInfo.rang, rangInfo.index, 1))}
+              >
+                {t("Nach unten", "Move down")}
+              </button>
+            )}
           </>
         )}
         {d.art && d.art in ARTEN && (

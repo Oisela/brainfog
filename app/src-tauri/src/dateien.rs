@@ -244,8 +244,8 @@ pub struct Baum {
     pub ordner: Vec<String>,
     pub cortex: Vec<String>,
     pub verschieben: Vec<String>,
-    /// Explicit file priorities (`hoch`, `mittel`, `niedrig`) from active Cortices, keyed by file ID.
-    pub prioritaeten: std::collections::BTreeMap<Id, lern_core::uebersicht::Prio>,
+    /// PDF source rank per active Cortex that matches a single subject (`lern_core::quellenrang`).
+    pub quellen_rang: std::collections::BTreeMap<String, lern_core::quellenrang::QuellenRang>,
 }
 
 pub fn baum_von(v: &Vault, vault: Id) -> lern_core::Result<Baum> {
@@ -261,13 +261,20 @@ pub fn baum_von(v: &Vault, vault: Id) -> lern_core::Result<Baum> {
             verschieben.push(o.to_string());
         }
     }
-    let prioritaeten = lern_core::cortex::datei_prioritaeten(v, vault)?;
+    let mut quellen_rang = std::collections::BTreeMap::new();
+    for c in &cortex {
+        if let Some(fach) = lern_core::bretter::protokoll::fach_des_cortex(v, c)? {
+            if let Ok(rang) = lern_core::quellenrang::lesen(v, &fach.to_string()) {
+                quellen_rang.insert(c.clone(), rang);
+            }
+        }
+    }
     Ok(Baum {
         dateien: dateien::dateien(v, vault)?,
         ordner,
         cortex,
         verschieben,
-        prioritaeten,
+        quellen_rang,
     })
 }
 
@@ -1169,56 +1176,63 @@ mod tests {
     }
 
     #[test]
-    fn baum_includes_cortex_priorities_and_updates_atomically() {
+    fn baum_includes_subject_quellen_rang_for_matching_cortex() {
         let tmp = tempfile::tempdir().unwrap();
         let gedaechtnis = tmp.path().join("vault");
-        Vault::init(&gedaechtnis).unwrap();
+        let v = Vault::init(&gedaechtnis).unwrap();
+        v.set_device("pc").unwrap();
+        let fach =
+            lern_core::objekte::create(&v, lern_core::objekte::Typ::Fach, "Optik", None).unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        std::fs::write(
+            fach.path.parent().unwrap().join(lern_core::leseplan::DATEI),
+            format!(
+                "---\nid: 01M61H2CE45YKR6N0PCTWSMM3D\ntyp: leseplan\nschema: 1\ntitel: Skript\nfach: {fach_id}\nabschnitte:\n- nr: '1'\n  titel: Eins\n  link: 09-Optik/Skript.pdf#page=1\n- nr: '2'\n  titel: Zwei\n  link: 09-Optik/Klausur.pdf#page=2\n---\n"
+            ),
+        )
+        .unwrap();
         let ordner = tmp.path().join("uni");
-        std::fs::create_dir_all(ordner.join("T3")).unwrap();
-        std::fs::write(ordner.join("T3/Skript.pdf"), b"%PDF").unwrap();
-        std::fs::write(ordner.join("T3/Klausur.pdf"), b"%PDF").unwrap();
+        std::fs::create_dir_all(ordner.join("09-Optik")).unwrap();
+        std::fs::write(ordner.join("09-Optik/Skript.pdf"), b"%PDF").unwrap();
+        std::fs::write(ordner.join("09-Optik/Klausur.pdf"), b"%PDF").unwrap();
         let state = AppState::default();
         open_vault(&state, &gedaechtnis).unwrap();
         let vault = with_vault(&state, |v| dateien::einrichten(v, &ordner))
             .unwrap()
             .id;
         with_vault(&state, |v| {
-            dateien::schalter_setzen(v, vault, "T3", Schalter::Cortex, true)
+            dateien::schalter_setzen(v, vault, "09-Optik", Schalter::Cortex, true)
         })
         .unwrap();
         with_vault(&state, |v| dateien::einlesen(v, vault)).unwrap();
-        let start = with_vault(&state, |v| baum_von(v, vault)).unwrap();
-        assert!(start.prioritaeten.is_empty());
-        let skript = start
-            .dateien
-            .iter()
-            .find(|d| d.pfad == "T3/Skript.pdf")
-            .unwrap()
-            .kennung;
 
-        let gesetzt = cortex_datei_prioritaet_setzen_von(
+        let start = with_vault(&state, |v| baum_von(v, vault)).unwrap();
+        let rang = start.quellen_rang.get("09-Optik").unwrap();
+        assert_eq!(rang.fach, fach_id);
+        assert_eq!(
+            rang.quellen,
+            ["09-Optik/Skript.pdf", "09-Optik/Klausur.pdf"]
+        );
+        assert_eq!(rang.hauptskriptum, None);
+
+        crate::cortex::quellen_rang_setzen_von(
             &state,
-            vault,
-            "T3",
-            skript,
-            Some(lern_core::uebersicht::Prio::Hoch),
+            &fach_id,
+            &["09-Optik/Klausur.pdf".into(), "09-Optik/Skript.pdf".into()],
+            Some("09-Optik/Klausur.pdf"),
         )
         .unwrap();
-        assert_eq!(gesetzt, Some(lern_core::uebersicht::Prio::Hoch));
 
         let nachher = with_vault(&state, |v| baum_von(v, vault)).unwrap();
+        let rang_nach = nachher.quellen_rang.get("09-Optik").unwrap();
         assert_eq!(
-            nachher.prioritaeten.get(&skript),
-            Some(&lern_core::uebersicht::Prio::Hoch)
+            rang_nach.hauptskriptum.as_deref(),
+            Some("09-Optik/Klausur.pdf")
         );
-
-        let geloescht =
-            cortex_datei_prioritaet_setzen_von(&state, vault, "T3", skript, None).unwrap();
-        assert_eq!(geloescht, None);
-        assert!(with_vault(&state, |v| baum_von(v, vault))
-            .unwrap()
-            .prioritaeten
-            .is_empty());
+        assert_eq!(
+            rang_nach.quellen,
+            ["09-Optik/Klausur.pdf", "09-Optik/Skript.pdf"]
+        );
     }
 }
 
@@ -1263,30 +1277,6 @@ pub async fn cortex_entfernen(
     ordner: String,
 ) -> Result<(), String> {
     with_vault(&state, |v| lern_core::cortex::entfernen(v, vault, &ordner))
-}
-
-pub fn cortex_datei_prioritaet_setzen_von(
-    state: &AppState,
-    vault: Id,
-    ordner: &str,
-    datei: Id,
-    prio: Option<lern_core::uebersicht::Prio>,
-) -> Result<Option<lern_core::uebersicht::Prio>, String> {
-    with_vault(state, |v| {
-        lern_core::cortex::datei_prioritaet_setzen(v, vault, ordner, datei, prio)
-    })
-}
-
-/// Sets or clears (`null`) the priority of a file in an active Cortex atomically.
-#[tauri::command]
-pub async fn cortex_datei_prioritaet_setzen(
-    state: State<'_, AppState>,
-    vault: Id,
-    ordner: String,
-    datei: Id,
-    prio: Option<lern_core::uebersicht::Prio>,
-) -> Result<Option<lern_core::uebersicht::Prio>, String> {
-    cortex_datei_prioritaet_setzen_von(&state, vault, &ordner, datei, prio)
 }
 
 /// CX1: lists persistent learning rules for a Cortex.
