@@ -171,6 +171,16 @@ function elementGeometrie(el: BrettLiegend, kiste?: Kiste): KachelGeometrie {
   return { id: el.id, x: el.x * EINHEIT, y: el.y * EINHEIT, breite: b, hoehe: h };
 }
 
+/** Compares two measured tile-box maps by value so unchanged measurements skip downstream renders (#3116). */
+function gleicheKisten(a: Map<string, Kiste>, b: Map<string, Kiste>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, k] of b) {
+    const alt = a.get(id);
+    if (!alt || alt.x !== k.x || alt.y !== k.y || alt.b !== k.b || alt.h !== k.h) return false;
+  }
+  return true;
+}
+
 /**
  * Frames a solution sheet (`loesungsblatt`) to the visible whiteboard width left of the tutor column (#2780),
  * capping zoom at 100 % for an active A4 writing sheet (#2760) while keeping top/bottom sheet alignment (AT1673).
@@ -804,6 +814,7 @@ export function BrettFlaeche({
   // side calculation lay on it until the next answer) is measured again too; its first report
   // after `observe` only counts when its size is not the one measured.
   const gesehen = useRef(new Map<string, [number, number]>());
+  const waechstKnotenRef = useRef(new Set<HTMLElement>());
   const waechst = useMemo(
     () =>
       typeof ResizeObserver === "undefined"
@@ -817,7 +828,13 @@ export function BrettFlaeche({
           }),
     [],
   );
-  useEffect(() => () => waechst?.disconnect(), [waechst]);
+  useEffect(
+    () => () => {
+      waechst?.disconnect();
+      waechstKnotenRef.current.clear();
+    },
+    [waechst],
+  );
   // Per-element value signature so culled tiles modified by Undo/stand updates invalidate their cached box (#2674).
   const elementSignatur = useMemo(() => new Map(elemente.map((e) => [e.id, JSON.stringify(e)])), [elemente]);
   // Last pre-entzerre DOM boxes per tile so culled off-screen tiles keep their measured bounds.
@@ -869,7 +886,10 @@ export function BrettFlaeche({
         }
         m.set(id, k);
         gesehen.current.set(id, [n.offsetWidth, n.offsetHeight]);
-        waechst?.observe(n);
+        if (waechst && !waechstKnotenRef.current.has(n)) {
+          waechst.observe(n);
+          waechstKnotenRef.current.add(n);
+        }
         const zeilen = n.querySelectorAll<HTMLElement>("[data-zeile], tbody tr");
         const p = { ...k, h: k.h + (fehlt.get(id) ?? 0) * (zeilen[zeilen.length - 1]?.offsetHeight ?? 0) };
         platz.set(id, p);
@@ -928,7 +948,7 @@ export function BrettFlaeche({
       meldeKisten(stand.id, meldung);
       const alt = geschoben.current;
       if (neu.size !== alt.size || [...neu].some(([id, d]) => alt.get(id)?.join() !== d.join())) setSchub(neu);
-      setKisten(m);
+      setKisten((vor) => (gleicheKisten(vor, m) ? vor : m));
       gemessen.current = platz;
       // The map, a branch opened in it, and the board again after it, are framed whole like a board just opened.
       const bild = alsKarte ? `${stand.id}:mindmap:${alsKarte.auf.length}` : stand.id;
@@ -2078,13 +2098,12 @@ export function BrettFlaeche({
     const beobachter = new MutationObserver((liste) => {
       for (const m of liste) {
         for (const n of m.addedNodes) {
-          if (!(n instanceof Element)) continue;
-          if (n.matches(".brett-el[data-id]")) markiere(n);
-          for (const el of n.querySelectorAll(".brett-el[data-id]")) markiere(el);
+          if (n instanceof Element && n.matches(".brett-el[data-id]")) markiere(n);
         }
       }
     });
-    beobachter.observe(wurzel, { childList: true, subtree: true });
+    // All `.brett-el[data-id]` nodes are direct children of `.brett-welt`; skip internal tile edits (#3116).
+    beobachter.observe(wurzel, { childList: true });
     return () => {
       beobachter.disconnect();
       wurzel.querySelectorAll<HTMLElement>("[data-signal]").forEach((el) => delete el.dataset.signal);
@@ -2357,9 +2376,16 @@ export function BrettFlaeche({
   const anSkizze = useMemo(() => skizzeVon(elemente), [elemente]);
   const skizzeDerWahl = kachel && skizzenRahmen.find(({ id }) => id === kachel.id || id === anSkizze.get(kachel.id));
   const gerahmtStand = gerahmt.current === stand.id || gerahmt.current?.startsWith(`${stand.id}:`);
+  const letzteSichtbarRef = useRef<BrettLiegend[]>([]);
   const sichtbareElemente = useMemo(() => {
+    const behalteStabil = (neu: BrettLiegend[]) => {
+      const alt = letzteSichtbarRef.current;
+      if (alt.length === neu.length && neu.every((el, i) => el === alt[i])) return alt;
+      letzteSichtbarRef.current = neu;
+      return neu;
+    };
     // Fail open before initial board framing or when viewport is 0x0 (first render, jsdom tests).
-    if (!gerahmtStand || viewport.breite <= 0 || viewport.hoehe <= 0) return elemente;
+    if (!gerahmtStand || viewport.breite <= 0 || viewport.hoehe <= 0) return behalteStabil(elemente);
     const immerSichtbar = new Set<string>();
     if (fokusKachelId) immerSichtbar.add(fokusKachelId);
     for (const id of mehr) immerSichtbar.add(id);
@@ -2389,13 +2415,15 @@ export function BrettFlaeche({
         el,
       };
     });
-    return ermittleSichtbareKacheln(kacheln, {
-      kamera: { x: kam.x, y: kam.y, zoom: kam.k },
-      viewport,
-      overscanPx: STANDARD_OVERSCAN_PX,
-      fokusId: wahl ?? fokusKachelId,
-      immerSichtbarIds: immerSichtbar,
-    }).map((k) => k.el);
+    return behalteStabil(
+      ermittleSichtbareKacheln(kacheln, {
+        kamera: { x: kam.x, y: kam.y, zoom: kam.k },
+        viewport,
+        overscanPx: STANDARD_OVERSCAN_PX,
+        fokusId: wahl ?? fokusKachelId,
+        immerSichtbarIds: immerSichtbar,
+      }).map((k) => k.el),
+    );
   }, [
     gerahmtStand,
     elemente,
@@ -2441,16 +2469,24 @@ export function BrettFlaeche({
   );
   // Tiles out of view become light boxes (#580); watched again whenever the tiles are rendered anew.
   useEffect(() => (welt.current && raum.current ? beobachteWeg(welt.current, raum.current) : undefined), [ebene]);
-  // Re-observe remounted tile DOM nodes after culling so late growth (Suspense/images/KaTeX) still re-measures (#2674).
+  // Observe only newly mounted tile DOM nodes and unobserve detached ones so pan/zoom never triggers full-board RO churn (#2674, #3116).
   useEffect(() => {
     if (!waechst || !welt.current) return;
-    const knoten: HTMLElement[] = [];
+    const aktuell = new Set<HTMLElement>();
     for (const n of welt.current.children as Iterable<HTMLElement>) {
       if (!n.dataset.id) continue;
-      waechst.observe(n);
-      knoten.push(n);
+      aktuell.add(n);
+      if (!waechstKnotenRef.current.has(n)) {
+        waechst.observe(n);
+        waechstKnotenRef.current.add(n);
+      }
     }
-    return () => knoten.forEach((n) => waechst.unobserve(n));
+    for (const n of waechstKnotenRef.current) {
+      if (!aktuell.has(n)) {
+        waechst.unobserve(n);
+        waechstKnotenRef.current.delete(n);
+      }
+    }
   }, [ebene, waechst]);
   const strecken = useMemo(() => {
     const kacheln = elemente.filter((e) => VERBINDUNGS_KACHELN.has(e.art) && kistenJetzt.has(e.id));

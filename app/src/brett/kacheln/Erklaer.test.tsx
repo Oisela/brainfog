@@ -142,6 +142,105 @@ describe("die Probe im verborgenen Rahmen (Testpunkt 2)", () => {
     // Done: the hidden frame goes, and the same request is not probed twice.
     expect(ziel.querySelector(".rahmen")).toBeNull();
   });
+
+  it("runs multiple pending probes sequentially (at most one hidden frame at a time) across instances (#3116)", async () => {
+    befehle.erklaer_proben_offen = () => [
+      { plan: PLAN, tafel: TAFEL, t: "t1" },
+      { plan: PLAN, tafel: TAFEL2, t: "t2" },
+    ];
+    const offenTaefel: string[] = [];
+    const aufloeser: Record<string, (d: ReturnType<typeof tafelDaten>) => void> = {};
+    const tafelApi = {
+      tafel: (id: string) =>
+        new Promise<ReturnType<typeof tafelDaten>>((res) => {
+          offenTaefel.push(id);
+          aufloeser[id] = res;
+        }),
+    } as never;
+
+    let beiVerlaufCb: (() => void) | undefined;
+    const probeApi = {
+      beiVerlauf: async (cb: () => void) => {
+        beiVerlaufCb = cb;
+        return () => {};
+      },
+    } as never;
+
+    await act(async () =>
+      root.render(
+        <>
+          <ProbeLaeufer api={probeApi} tafelApi={tafelApi} />
+          <ProbeLaeufer api={probeApi} tafelApi={tafelApi} />
+        </>,
+      ),
+    );
+    await warte();
+
+    // Only the first probe iframe is started while it is still loading; the second waits.
+    expect(offenTaefel).toEqual([TAFEL]);
+    expect(ziel.querySelectorAll(".rahmen")).toHaveLength(0);
+
+    // Rapid beiVerlauf notifications do not duplicate the in-flight probe.
+    await act(async () => {
+      beiVerlaufCb?.();
+      beiVerlaufCb?.();
+    });
+    await warte();
+    expect(offenTaefel).toEqual([TAFEL]);
+
+    // Finish probe 1: probe 2 starts right after.
+    await act(async () => {
+      aufloeser[TAFEL](tafelDaten(TAFEL));
+    });
+    await warte();
+    expect(offenTaefel).toEqual([TAFEL, TAFEL2]);
+
+    await act(async () => {
+      aufloeser[TAFEL2](tafelDaten(TAFEL2));
+    });
+    await warte();
+    expect(ziel.querySelectorAll(".rahmen")).toHaveLength(0);
+    expect(aufrufe("wb_protokoll")).toHaveLength(2);
+  });
+
+  it("coalesces overlapping beiVerlauf calls so erklaer_proben_offen runs at most one follow-up (#3116)", async () => {
+    let probeAnfragen = 0;
+    let aufloesen: (() => void) | undefined;
+    befehle.erklaer_proben_offen = () => {
+      probeAnfragen++;
+      return new Promise((res) => {
+        aufloesen = () => res([]);
+      });
+    };
+    let beiVerlaufCb: (() => void) | undefined;
+    const probeApi = {
+      beiVerlauf: async (cb: () => void) => {
+        beiVerlaufCb = cb;
+        return () => {};
+      },
+    } as never;
+
+    await act(async () => root.render(<ProbeLaeufer api={probeApi} />));
+    expect(probeAnfragen).toBe(1);
+
+    await act(async () => {
+      beiVerlaufCb?.();
+      beiVerlaufCb?.();
+      beiVerlaufCb?.();
+    });
+    expect(probeAnfragen).toBe(1);
+
+    await act(async () => {
+      aufloesen?.();
+    });
+    await warte();
+    expect(probeAnfragen).toBe(2);
+    await act(async () => {
+      aufloesen?.();
+    });
+    await warte();
+    expect(probeAnfragen).toBe(2);
+  });
 });
 
 describe("der ehrliche Balken (Testpunkt 2)", () => {

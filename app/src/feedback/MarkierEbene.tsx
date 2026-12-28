@@ -92,27 +92,27 @@ export function MarkierEbene({ markierungen, onAendere, onFertig }: Props) {
 
   function onPointerMove(e: React.PointerEvent) {
     const p = { x: e.clientX, y: e.clientY };
-    if (start && Math.hypot(p.x - start.x, p.y - start.y) >= ZIEH_MIN) {
-      if (raf.current !== null) {
-        cancelAnimationFrame(raf.current);
-        raf.current = null;
-      }
-      setZug(rahmenZwischen(start, p));
-      setzeHoverGleich(null);
-      return;
-    }
     punkt.current = p;
     if (raf.current !== null) return;
     raf.current = requestAnimationFrame(() => {
       raf.current = null;
       const ziel = punkt.current;
       if (!ziel) return;
+      if (start && Math.hypot(ziel.x - start.x, ziel.y - start.y) >= ZIEH_MIN) {
+        setZug(rahmenZwischen(start, ziel));
+        setzeHoverGleich(null);
+        return;
+      }
       const el = elementUnter(ziel.x, ziel.y);
       setzeHoverGleich(el ? rahmenAus(el.getBoundingClientRect()) : null);
     });
   }
 
   function onPointerUp(e: React.PointerEvent) {
+    if (raf.current !== null) {
+      cancelAnimationFrame(raf.current);
+      raf.current = null;
+    }
     if (!start) return;
     const p = { x: e.clientX, y: e.clientY };
     let neu: Markierung[] | null = null;

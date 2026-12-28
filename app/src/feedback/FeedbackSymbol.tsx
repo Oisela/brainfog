@@ -47,20 +47,35 @@ export function FeedbackSymbol() {
   const [frage, setFrage] = useState("");
   const unterRef = useRef(unter);
   unterRef.current = unter;
+  const offenRef = useRef(offen);
+  offenRef.current = offen;
+  const bereitRef = useRef(bereit);
+  bereitRef.current = bereit;
 
   function schliesseAuswahl() {
-    setAuswahl(null);
-    setUnter(null);
-    setFrage("");
+    setAuswahl((alt) => (alt === null ? alt : null));
+    setUnter((alt) => (alt === null ? alt : null));
+    setFrage((alt) => (alt === "" ? alt : ""));
   }
 
   useEffect(() => {
+    if (offen) schliesseAuswahl();
+  }, [offen]);
+
+  useEffect(() => {
     const onWechsel = () => {
+      // Skip selection/layout reads while feedback dialog is open or inactive (e.g. typing in feedback textarea, #3117).
+      if (offenRef.current || !bereitRef.current) return;
       // Focusing the tutor question input inside the popup clears the document selection: keep it open.
       if (unterRef.current === "tutor" && document.activeElement?.closest(`[${FEEDBACK_UI}]`)) return;
-      setAuswahl(auswahlZiel(document.getSelection()));
-      setUnter(null);
-      setFrage("");
+      const sel = document.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        schliesseAuswahl();
+        return;
+      }
+      setAuswahl(auswahlZiel(sel));
+      setUnter((alt) => (alt === null ? alt : null));
+      setFrage((alt) => (alt === "" ? alt : ""));
     };
     document.addEventListener("selectionchange", onWechsel);
     return () => {

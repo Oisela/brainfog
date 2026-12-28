@@ -3,6 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrettFlaeche } from "../BrettFlaeche";
+import { FeedbackOverlay } from "../../feedback/FeedbackOverlay";
+import { FeedbackSymbol } from "../../feedback/FeedbackSymbol";
+import { setzeAnfragenZurueck } from "../../feedback/anfrage";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../../typen/BrettStand";
 
@@ -299,5 +302,140 @@ describe("BrettFlaeche Viewport-Culling (#2674)", () => {
     expect(neuerKnoten).toBeTruthy();
     expect(neuerKnoten).not.toBe(alterKnoten);
     expect(FakeResizeObserver.instanzen.some((ro) => ro.ziele.has(neuerKnoten))).toBe(true);
+  });
+
+  it("does not churn ResizeObserver or IntersectionObserver when pan/zoom leaves the visible tile set unchanged (#3116)", () => {
+    let ioErzeugt = 0;
+    const origIO = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class {
+      constructor() {
+        ioErzeugt++;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof IntersectionObserver;
+    const observeSpy = vi.spyOn(FakeResizeObserver.prototype, "observe");
+    const unobserveSpy = vi.spyOn(FakeResizeObserver.prototype, "unobserve");
+    try {
+      const stand = grossesTestBrett(60);
+      act(() => {
+        root.render(<BrettFlaeche stand={stand} />);
+      });
+      const raum = host.querySelector<HTMLElement>(".brett-raum")!;
+      act(() => {
+        setzeRaumGroesse(raum, 1000, 800);
+        for (const ro of FakeResizeObserver.instanzen) ro.trigger(raum, 1000, 800);
+      });
+      act(() => {
+        host.querySelector<HTMLElement>(".brett-zoom")!.click();
+      });
+
+      const ioVorher = ioErzeugt;
+      const observeVorher = observeSpy.mock.calls.length;
+      const unobserveVorher = unobserveSpy.mock.calls.length;
+
+      // Tiny pan (1px / ArrowRight? No, use 1px pointer drag pan + release, keeping exact same visible tiles).
+      const brett = host.querySelector<HTMLElement>(".brett")!;
+      const vorIds = [...host.querySelectorAll<HTMLElement>(".brett-welt > [data-id]")].map((n) => n.dataset.id);
+      act(() => {
+        raum.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 7, clientX: 200, clientY: 200 }));
+        raum.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 0, pointerId: 7, clientX: 205, clientY: 200 }));
+        raum.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 7, clientX: 205, clientY: 200 }));
+      });
+      const nachIds = [...host.querySelectorAll<HTMLElement>(".brett-welt > [data-id]")].map((n) => n.dataset.id);
+      expect(nachIds).toEqual(vorIds);
+      expect(ioErzeugt).toBe(ioVorher);
+      expect(observeSpy.mock.calls.length).toBe(observeVorher);
+      expect(unobserveSpy.mock.calls.length).toBe(unobserveVorher);
+      expect(brett).toBeTruthy();
+    } finally {
+      globalThis.IntersectionObserver = origIO;
+    }
+  });
+
+  it("watches only direct children in the field-marking MutationObserver so internal tile edits do not trigger it (#3116)", () => {
+    const observeOptionen: MutationObserverInit[] = [];
+    const origMO = globalThis.MutationObserver;
+    globalThis.MutationObserver = class {
+      observe(_target: Node, opts?: MutationObserverInit) {
+        if (opts) observeOptionen.push(opts);
+      }
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    } as unknown as typeof MutationObserver;
+    try {
+      const stand: BrettStand = {
+        ...grossesTestBrett(4),
+        elemente: [
+          { id: "k-0", art: "text", wer: "tutor", text: "Hallo", x: 0, y: 0 },
+          { id: "k-1", art: "text", wer: "tutor", text: "Welt", x: 40, y: 0 },
+        ],
+      };
+      act(() => {
+        root.render(<BrettFlaeche stand={stand} blick={{ id: "k-0", schritt: "s1" }} />);
+      });
+      expect(observeOptionen.length).toBeGreaterThan(0);
+      expect(observeOptionen.every((o) => !o.subtree)).toBe(true);
+    } finally {
+      globalThis.MutationObserver = origMO;
+    }
+  });
+
+  it("leaves no listeners or observers behind and does not churn board tiles when opening, typing in, and closing FeedbackOverlay (#3117)", () => {
+    setzeAnfragenZurueck();
+    const stand = grossesTestBrett(20);
+    const addDoc = vi.spyOn(document, "addEventListener");
+    const remDoc = vi.spyOn(document, "removeEventListener");
+    const addWin = vi.spyOn(window, "addEventListener");
+    const remWin = vi.spyOn(window, "removeEventListener");
+    const beobachterVorher = FakeResizeObserver.instanzen.length;
+
+    const zeige = (offen: boolean) =>
+      act(() => {
+        root.render(
+          <>
+            <BrettFlaeche stand={stand} />
+            <FeedbackSymbol />
+            <FeedbackOverlay offen={offen} onSchliesse={() => {}} />
+          </>,
+        );
+      });
+
+    zeige(false);
+    const observeSpy = vi.spyOn(FakeResizeObserver.prototype, "observe");
+    const unobserveSpy = vi.spyOn(FakeResizeObserver.prototype, "unobserve");
+    const getSelectionSpy = vi.spyOn(document, "getSelection");
+    const roNachStart = FakeResizeObserver.instanzen.length;
+    const docVorOffen = addDoc.mock.calls.length - remDoc.mock.calls.length;
+    const winVorOffen = addWin.mock.calls.length - remWin.mock.calls.length;
+
+    zeige(true);
+    const feld = document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Feedback"]')!;
+    expect(feld).not.toBeNull();
+    getSelectionSpy.mockClear();
+
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      for (let i = 1; i <= 5; i++) {
+        setter.call(feld, "T".repeat(i));
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+        document.dispatchEvent(new Event("selectionchange"));
+      }
+    });
+
+    expect(getSelectionSpy).not.toHaveBeenCalled();
+    expect(observeSpy).not.toHaveBeenCalled();
+    expect(unobserveSpy).not.toHaveBeenCalled();
+    expect(FakeResizeObserver.instanzen.length).toBe(roNachStart);
+
+    zeige(false);
+    expect(document.body.querySelector('textarea[aria-label="Feedback"]')).toBeNull();
+    expect(addDoc.mock.calls.length - remDoc.mock.calls.length).toBe(docVorOffen);
+    expect(addWin.mock.calls.length - remWin.mock.calls.length).toBe(winVorOffen);
+    expect(FakeResizeObserver.instanzen.length).toBe(roNachStart);
+    expect(roNachStart).toBeGreaterThan(beobachterVorher);
   });
 });
