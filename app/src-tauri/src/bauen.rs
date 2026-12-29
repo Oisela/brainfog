@@ -5,6 +5,7 @@
 //! at a time, what counts as built) are in `lern_core::bretter::bau` and `lern_ki_http::arbeite_ab`.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Mutex;
 
 use chrono::Local;
@@ -56,9 +57,9 @@ impl BauState {
 /// turn of the tutor: with nothing open or a loop running it does nothing.
 pub fn anstossen(app: &AppHandle, vault: &Vault, brett: &str) {
     let now = Local::now().fixed_offset();
-    if !bau::naechster(vault, brett, now).is_ok_and(|b| b.is_some()) {
+    let Some(erster) = bau::naechster(vault, brett, now).ok().flatten() else {
         return;
-    }
+    };
     let state = app.state::<BauState>();
     let (tx, rx) = watch::channel(());
     #[cfg(feature = "abo-motor")]
@@ -78,29 +79,67 @@ pub fn anstossen(app: &AppHandle, vault: &Vault, brett: &str) {
         );
     }
     let (app, vault, brett) = (app.clone(), vault.clone(), brett.to_string());
+    let erster_id = erster.id;
     tauri::async_runtime::spawn(async move {
-        let mut rx = rx;
-        loop {
-            lauf(
-                &app,
-                &vault,
-                &brett,
-                &mut rx,
+        let state = app.state::<BauState>();
+        schleife(
+            &state,
+            &brett,
+            Some(erster_id),
+            || {
+                let (app, vault, brett, mut rx) =
+                    (app.clone(), vault.clone(), brett.clone(), rx.clone());
                 #[cfg(feature = "abo-motor")]
-                std::sync::Arc::clone(&abo),
-            )
-            .await;
-            let state = app.state::<BauState>();
-            let mut l = state.laeuft.lock().unwrap_or_else(|e| e.into_inner());
-            // An order that came in while the loop ended starts another round, not a lost one.
-            let neu = bau::naechster(&vault, &brett, Local::now().fixed_offset())
-                .is_ok_and(|b| b.is_some());
-            if !neu {
-                l.remove(&brett);
-                break;
-            }
-        }
+                let abo = std::sync::Arc::clone(&abo);
+                async move {
+                    lauf(
+                        &app,
+                        &vault,
+                        &brett,
+                        &mut rx,
+                        #[cfg(feature = "abo-motor")]
+                        abo,
+                    )
+                    .await
+                }
+            },
+            || {
+                bau::naechster(&vault, &brett, Local::now().fixed_offset())
+                    .ok()
+                    .flatten()
+                    .map(|b| b.id)
+            },
+        )
+        .await;
     });
+}
+
+async fn schleife<F, Fut, N>(
+    state: &BauState,
+    brett: &str,
+    mut vor_id: Option<String>,
+    mut runde: F,
+    mut naechster: N,
+) where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Option<String>>,
+    N: FnMut() -> Option<String>,
+{
+    loop {
+        let letzte_id = runde().await;
+        let mut l = state.laeuft.lock().unwrap_or_else(|e| e.into_inner());
+        let neu = naechster();
+        // An order that came in while the loop ended starts another round; an order that stayed
+        // open (e.g. write failure on `bau::gescheitert` or lock held elsewhere) ends the loop.
+        let weiter = neu
+            .as_deref()
+            .is_some_and(|id| vor_id.as_deref() != Some(id) && letzte_id.as_deref() != Some(id));
+        if !weiter {
+            l.remove(brett);
+            break;
+        }
+        vor_id = neu;
+    }
 }
 
 async fn lauf(
@@ -109,7 +148,7 @@ async fn lauf(
     brett: &str,
     rx: &mut watch::Receiver<()>,
     #[cfg(feature = "abo-motor")] abo: std::sync::Arc<crate::abo_motor::AboState>,
-) {
+) -> Option<String> {
     let mut zeilen = Vec::new();
     let mut hoere = |z: &str| zeilen.push(z.to_string());
     let mut geaendert = || {
@@ -143,6 +182,7 @@ async fn lauf(
         &mut geaendert,
     )
     .await;
+    let letzte_id = ergebnis.last().map(|(b, _)| b.id.clone());
     for z in &zeilen {
         lern_core::applog::schreibe(vault, "Kachel bauen", z);
     }
@@ -159,6 +199,7 @@ async fn lauf(
         }
     }
     let _ = app.emit(VERLAUF_EREIGNIS, ());
+    letzte_id
 }
 
 /// „Abbrechen“ at a placeholder: the build that runs and the ones that wait end, their
@@ -236,5 +277,111 @@ mod tests {
         assert!(!rx_b.has_changed().unwrap());
         state.alle_abbrechen();
         assert!(rx_b.has_changed().unwrap());
+    }
+
+    fn eintrag_einfuegen(state: &BauState, brett: &str) {
+        let (tx, _rx) = watch::channel(());
+        state.laeuft.lock().unwrap().insert(
+            brett.into(),
+            BauLauf {
+                stopp: tx,
+                #[cfg(feature = "abo-motor")]
+                abo: Default::default(),
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn schleife_bricht_bei_unveraendert_offenem_auftrag_ab() {
+        let state = BauState::default();
+        eintrag_einfuegen(&state, "brett-a");
+        eintrag_einfuegen(&state, "brett-b");
+        let mut runden = 0usize;
+
+        schleife(
+            &state,
+            "brett-a",
+            Some("auftrag-1".into()),
+            || {
+                runden += 1;
+                async { Some("auftrag-1".to_string()) }
+            },
+            || Some("auftrag-1".to_string()),
+        )
+        .await;
+
+        assert_eq!(runden, 1);
+        let l = state.laeuft.lock().unwrap();
+        assert!(!l.contains_key("brett-a"));
+        assert!(l.contains_key("brett-b"));
+    }
+
+    #[tokio::test]
+    async fn schleife_bricht_ab_wenn_zweiter_auftrag_offen_bleibt() {
+        let state = BauState::default();
+        eintrag_einfuegen(&state, "brett-a");
+        let mut runden = 0usize;
+
+        schleife(
+            &state,
+            "brett-a",
+            Some("auftrag-1".into()),
+            || {
+                runden += 1;
+                async { Some("auftrag-2".to_string()) }
+            },
+            || Some("auftrag-2".to_string()),
+        )
+        .await;
+
+        assert_eq!(runden, 1);
+        assert!(!state.laeuft.lock().unwrap().contains_key("brett-a"));
+    }
+
+    #[tokio::test]
+    async fn schleife_bricht_ohne_fortschritt_bei_leerem_lauf_ab() {
+        let state = BauState::default();
+        eintrag_einfuegen(&state, "brett-a");
+        let mut runden = 0usize;
+
+        schleife(
+            &state,
+            "brett-a",
+            Some("auftrag-1".into()),
+            || {
+                runden += 1;
+                async { None }
+            },
+            || Some("auftrag-1".to_string()),
+        )
+        .await;
+
+        assert_eq!(runden, 1);
+        assert!(!state.laeuft.lock().unwrap().contains_key("brett-a"));
+    }
+
+    #[tokio::test]
+    async fn schleife_arbeitet_folgeauftraege_ab() {
+        let state = BauState::default();
+        eintrag_einfuegen(&state, "brett-a");
+        let mut runden = 0usize;
+        let mut warteschlange =
+            std::collections::VecDeque::from([Some("auftrag-2".to_string()), None]);
+
+        schleife(
+            &state,
+            "brett-a",
+            Some("auftrag-1".into()),
+            || {
+                runden += 1;
+                let id = format!("auftrag-{runden}");
+                async move { Some(id) }
+            },
+            || warteschlange.pop_front().flatten(),
+        )
+        .await;
+
+        assert_eq!(runden, 2);
+        assert!(!state.laeuft.lock().unwrap().contains_key("brett-a"));
     }
 }
