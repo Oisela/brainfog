@@ -76,6 +76,8 @@ pub struct Abbruch {
     auslauf: AtomicBool,
     /// Spoken text of this sentence (plus overlapping tail), used to ignore echo.
     text: String,
+    /// Output stream silenced synchronously when this sentence is aborted.
+    ausgabe: Option<Arc<dyn Ausgabe>>,
 }
 
 #[cfg(feature = "sprache")]
@@ -87,7 +89,24 @@ impl Abbruch {
         }
     }
 
+    pub fn mit_text_und_ausgabe(text: String, ausgabe: Arc<dyn Ausgabe>) -> Self {
+        Self {
+            text,
+            ausgabe: Some(ausgabe),
+            ..Self::default()
+        }
+    }
+
     pub fn setze(&self) {
+        self.flag.store(true, Ordering::SeqCst);
+        if let Some(a) = &self.ausgabe {
+            a.still();
+        }
+        self.wecker.notify_one();
+    }
+
+    /// Ends this sentence's waiter on seamless handover without silencing its playing tail.
+    fn uebergeben(&self) {
         self.flag.store(true, Ordering::SeqCst);
         self.wecker.notify_one();
     }
@@ -138,7 +157,8 @@ pub(crate) fn abbruch_protokoll_zeile(
 /// Stops the voice mid-word.
 #[cfg(feature = "sprache")]
 pub fn verstumme(satz: &Satz) {
-    if let Some(a) = sperre(satz).take() {
+    let mut guard = sperre(satz);
+    if let Some(a) = guard.take() {
         a.setze();
     }
 }
@@ -251,11 +271,16 @@ async fn warte_vorlauf<'a>(
             Some(alt) if alt.auslauf.load(Ordering::SeqCst) => (alt.text.clone(), true),
             _ => (String::new(), false),
         };
-        let neu = Arc::new(Abbruch::mit_text(text));
+        let neu = Arc::new(match (&ausgabe, auslauf) {
+            (Some(a), true) => Abbruch::mit_text_und_ausgabe(text, Arc::clone(a)),
+            _ => Abbruch::mit_text(text),
+        });
         neu.auslauf.store(auslauf, Ordering::SeqCst);
         if let Some(alt) = guard.replace(Arc::clone(&neu)) {
-            alt.setze();
-            if !auslauf {
+            if auslauf {
+                alt.uebergeben();
+            } else {
+                alt.setze();
                 if let Some(a) = &ausgabe {
                     a.still();
                 }
@@ -319,6 +344,8 @@ fn vorlauf_abschliessen(
 pub struct LiveState {
     /// Set to end the live mode; its thread sets it too when it ends by itself.
     ende: Mutex<Option<Arc<AtomicBool>>>,
+    /// Wakes async live loops immediately when [`stop_session`] ends the run.
+    ende_wecker: Arc<tokio::sync::Notify>,
     satz: Satz,
     /// Library voices found once per run: their IDs do not change.
     stimmen: Mutex<HashMap<String, Stimme>>,
@@ -473,7 +500,7 @@ pub fn hoere(
                 ende.store(true, Ordering::SeqCst);
                 break;
             }
-            std::thread::sleep(Duration::from_millis(30));
+            std::thread::sleep(Duration::from_millis(10));
             continue;
         }
         stumm_seit = None;
@@ -778,7 +805,7 @@ async fn hoere_scribe_mit<F, L>(
                         ende_mikro.store(true, Ordering::SeqCst);
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(30));
+                    std::thread::sleep(Duration::from_millis(10));
                     continue;
                 }
                 stumm_seit = None;
@@ -1431,9 +1458,13 @@ pub(crate) fn stop_session(state: &LiveState) {
     if let Some(e) = sperre(&state.ende).take() {
         e.store(true, Ordering::SeqCst);
     }
+    state.ende_wecker.notify_waiters();
     sperre(&state.vorlauf).clear();
     state.messung.abschliessen(state.unterlaeufe_nehmen());
     verstumme(&state.satz);
+    if let Some(w) = sperre(&state.wach).clone() {
+        w.still();
+    }
 }
 
 /// Immediately silences active speech and live mode after an output device disconnect and drops
@@ -2041,11 +2072,16 @@ where
             }
             _ => satz_text,
         };
-        let neu = Arc::new(Abbruch::mit_text(voller_text));
+        let neu = Arc::new(Abbruch::mit_text_und_ausgabe(
+            voller_text,
+            Arc::clone(&ausgabe),
+        ));
         if let Some(alt) = guard.replace(Arc::clone(&neu)) {
-            alt.setze();
             // Only its end still plays: this one comes right behind it. Otherwise it is cut.
-            if !alt.auslauf.load(Ordering::SeqCst) {
+            if alt.auslauf.load(Ordering::SeqCst) {
+                alt.uebergeben();
+            } else {
+                alt.setze();
                 ausgabe.still();
             }
         }
@@ -2108,15 +2144,20 @@ pub async fn stimme_sprich(
 
 /// Stops the sentence the voice is speaking.
 #[cfg(feature = "sprache")]
-#[tauri::command]
-pub async fn stimme_still(state: State<'_, LiveState>) -> Result<(), String> {
+fn stimme_still_state(state: &LiveState) {
     state.messung.abbruch("nutzer");
     sperre(&state.vorlauf).clear();
     verstumme(&state.satz);
-    // A paused voice that is stopped must not hold the next one.
-    if let Some(w) = sperre(&state.wach).as_ref() {
-        w.pausiere(false);
+    // Wiedergabe::still clears buffers and unpauses atomically (no audio blip after pause+stop).
+    if let Some(w) = sperre(&state.wach).clone() {
+        w.still();
     }
+}
+
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn stimme_still(state: State<'_, LiveState>) -> Result<(), String> {
+    stimme_still_state(&state);
     Ok(())
 }
 
@@ -3791,5 +3832,102 @@ mod tests {
         assert!(state.wiedergabe_aktiv());
         verstumme(&state.satz);
         assert!(!state.wiedergabe_aktiv());
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn verstumme_silences_and_unpauses_test_ausgabe_synchronously_under_1ms() {
+        let slot: Satz = Arc::default();
+        let out = Arc::new(crate::lautsprecher::TestAusgabe::neu(16_000, 1.0).ohne_vorpuffer());
+        let (bereit_tx, bereit_rx) = tokio::sync::oneshot::channel::<()>();
+        let (freigabe_tx, freigabe_rx) = tokio::sync::oneshot::channel::<()>();
+        let a = Arc::clone(&out);
+        let slot_lauf = Arc::clone(&slot);
+        let lauf = tauri::async_runtime::spawn(async move {
+            sprich_mit(
+                &slot_lauf,
+                "Ein langer Satz.".into(),
+                move || Ok(a as Arc<dyn Ausgabe>),
+                |mut ton, _| async move {
+                    ton(&[0.4; 16_000]);
+                    let _ = bereit_tx.send(());
+                    let _ = freigabe_rx.await;
+                    Ok(())
+                },
+            )
+            .await
+        });
+        warte_auf(bereit_rx).unwrap();
+        assert!(out.spiele_frames(160).iter().any(|&s| s.abs() > 0.1));
+        out.pausiere(true);
+        assert!(out.pausiert());
+        assert!(out.uebrig() > 0);
+
+        let start = std::time::Instant::now();
+        verstumme(&slot);
+        let dauer = start.elapsed();
+
+        assert!(
+            dauer < Duration::from_millis(1),
+            "verstumme took {dauer:?}, expected < 1 ms"
+        );
+        assert_eq!(out.uebrig(), 0, "buffer must be empty synchronously");
+        assert!(!out.pausiert(), "pause must be cleared synchronously");
+        assert!(
+            out.spiele_frames(256).iter().all(|&s| s == 0.0),
+            "0 samples may play after verstumme"
+        );
+        assert!(!spricht(&slot));
+
+        let _ = freigabe_tx.send(());
+        assert_eq!(warte_auf(lauf).unwrap(), Ok(()));
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn stimme_still_silences_paused_test_ausgabe_synchronously_without_blip() {
+        let state = LiveState::default();
+        let out = Arc::new(crate::lautsprecher::TestAusgabe::neu(16_000, 1.0).ohne_vorpuffer());
+        let (bereit_tx, bereit_rx) = tokio::sync::oneshot::channel::<()>();
+        let (freigabe_tx, freigabe_rx) = tokio::sync::oneshot::channel::<()>();
+        let a = Arc::clone(&out);
+        let slot_lauf = Arc::clone(&state.satz);
+        let lauf = tauri::async_runtime::spawn(async move {
+            sprich_mit(
+                &slot_lauf,
+                "Pausierter Satz.".into(),
+                move || Ok(a as Arc<dyn Ausgabe>),
+                |mut ton, _| async move {
+                    ton(&[0.4; 16_000]);
+                    let _ = bereit_tx.send(());
+                    let _ = freigabe_rx.await;
+                    Ok(())
+                },
+            )
+            .await
+        });
+        warte_auf(bereit_rx).unwrap();
+        assert!(out.spiele_frames(160).iter().any(|&s| s.abs() > 0.1));
+        out.pausiere(true);
+        assert!(out.pausiert());
+        assert!(out.uebrig() > 0);
+
+        let start = std::time::Instant::now();
+        stimme_still_state(&state);
+        let dauer = start.elapsed();
+
+        assert!(
+            dauer < Duration::from_millis(1),
+            "stimme_still took {dauer:?}, expected < 1 ms"
+        );
+        assert_eq!(out.uebrig(), 0, "buffer must be empty synchronously");
+        assert!(!out.pausiert(), "pause must be cleared atomically");
+        assert!(
+            out.spiele_frames(256).iter().all(|&s| s == 0.0),
+            "0 samples may play after pause + stimme_still"
+        );
+
+        let _ = freigabe_tx.send(());
+        assert_eq!(warte_auf(lauf).unwrap(), Ok(()));
     }
 }
