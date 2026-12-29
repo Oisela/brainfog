@@ -6,7 +6,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Datei } from "../../../typen/Datei";
+import type { DateiEditEreignis } from "../../../typen/DateiEditEreignis";
 import type { ExplorerApi } from "./api";
+import type { DateiEditApi } from "./dateiEdit";
 import { Explorer } from "./Explorer";
 import { oeffneInDateien } from "./oeffnen";
 
@@ -406,6 +408,101 @@ describe("Auftrag and Üben in a Markdown file of Dateien (NO10)", () => {
     await klick(knopf("Andere Fassung laden"));
     expect(per("md-konflikt")).toBeNull();
     expect(view.state.doc.toString()).toBe("Von außen 2.");
+  });
+
+  it("ignores tutor edit events before initial load without showing a conflict banner, and still flags real conflicts after load", async () => {
+    const { MdDatei } = await import("./MdDatei");
+    let resolveInitial: ((t: string) => void) | null = null;
+    let aufrufe = 0;
+    let platte = "Stand vom Tutor.";
+    let listener: ((ev: DateiEditEreignis) => void) | null = null;
+    const editApi: DateiEditApi = {
+      undo: vi.fn(),
+      verwerfen: vi.fn(async () => {}),
+      offenerUndo: async () => null,
+      bei: async (fn) => {
+        listener = fn;
+        return () => {
+          listener = null;
+        };
+      },
+    };
+    const a = api();
+    a.textLesen = vi.fn(async () => {
+      aufrufe += 1;
+      if (aufrufe === 1) {
+        return await new Promise<string>((r) => {
+          resolveInitial = r;
+        });
+      }
+      return platte;
+    });
+
+    await act(async () => {
+      root.render(
+        <MdDatei api={a} vault="a" datei={datei("T3/Essay.md")} onLink={async () => true} editApi={editApi} />,
+      );
+      await warte(20);
+    });
+    expect(resolveInitial).not.toBeNull();
+    expect(listener).not.toBeNull();
+
+    // Both tutor edit and undo events arriving before initial load resolves must not trigger a bogus conflict.
+    await act(async () => {
+      listener!({
+        art: "bearbeitet",
+        neu_angelegt: false,
+        token: "TOK-EARLY-1",
+        pfad: "T3/Essay.md",
+        datei_vault: "a",
+        kennung: "id-T3/Essay.md",
+        zusammenfassung: "Absatz ergänzt",
+        zeit: "2026-12-29T08:00:00Z",
+      });
+      await warte(20);
+    });
+    expect(per("md-konflikt")).toBeNull();
+
+    await act(async () => {
+      listener!({
+        art: "zurueckgesetzt",
+        geloescht: false,
+        token: "TOK-EARLY-1",
+        pfad: "T3/Essay.md",
+        datei_vault: "a",
+        kennung: "id-T3/Essay.md",
+        zeit: "2026-12-29T08:01:00Z",
+      });
+      await warte(20);
+    });
+    expect(per("md-konflikt")).toBeNull();
+
+    // Complete initial load; editor opens cleanly without conflict.
+    await act(async () => {
+      resolveInitial!(platte);
+      await warte(20);
+    });
+    for (let i = 0; i < 100 && !wurzel.querySelector(".cm-editor"); i++) await warte(20);
+    expect(per("md-konflikt")).toBeNull();
+
+    // After load, unsaved local edits + tutor edit must still show the conflict banner.
+    const view = EditorView.findFromDOM(wurzel.querySelector(".cm-editor") as HTMLElement)!;
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "Ungespeichert lokal." } }));
+    platte = "Tutor nach Laden.";
+    await act(async () => {
+      listener!({
+        art: "bearbeitet",
+        neu_angelegt: false,
+        token: "TOK-LATE-2",
+        pfad: "T3/Essay.md",
+        datei_vault: "a",
+        kennung: "id-T3/Essay.md",
+        zusammenfassung: "Später Edit",
+        zeit: "2026-12-29T08:02:00Z",
+      });
+      await warte(20);
+    });
+    expect(per("md-konflikt")).not.toBeNull();
   });
 });
 

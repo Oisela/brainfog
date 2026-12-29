@@ -343,8 +343,8 @@ export function MdDatei({
         void api
           .textLesen(vault, datei.kennung)
           .then((neu) => {
-            if (!lebt) return;
-            if (!speicher.current?.uebernehmen(neu)) {
+            if (!lebt || !speicher.current) return;
+            if (!speicher.current.uebernehmen(neu)) {
               setKonflikt(neu);
               return;
             }
@@ -361,8 +361,8 @@ export function MdDatei({
           void api
             .textLesen(vault, datei.kennung)
             .then((neu) => {
-              if (!lebt) return;
-              if (!speicher.current?.uebernehmen(neu)) {
+              if (!lebt || !speicher.current) return;
+              if (!speicher.current.uebernehmen(neu)) {
                 setKonflikt(neu);
                 return;
               }
