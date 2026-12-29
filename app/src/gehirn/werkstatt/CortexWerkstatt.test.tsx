@@ -805,7 +805,7 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
         depthAlpha: 1,
         label: d.n.label,
         subText: zoom >= 1.35 || d.n.id === "g4_optik" ? d.n.sub : null,
-        subColor: "#FACC15",
+        subColor: "#d9b266",
         mustShow: d.n.id === "g4_optik",
         main: d.n.main,
       }));

@@ -148,7 +148,7 @@ describe("appSprache English UI coverage (AT1731)", () => {
         root.render(createElement(GehirnVisualTab, { gehirnDaten: daten, brainDaten: null, chronikDaten: [], auswahlId: "K-EN-1" }));
       });
       const text = ziel.textContent ?? "";
-      expect(text).toContain("OPEN COMPLETIONS");
+      expect(text).toContain("Open completions");
       expect(text).toContain("CONNECTED NEURONS");
       expect(text).toContain("What has my Brain / Cortex just learned from me?");
       expect(text).toContain("G1 Gold Core");
@@ -157,7 +157,7 @@ describe("appSprache English UI coverage (AT1731)", () => {
       expect(text).toContain("G4 Subjects");
       expect(text).toContain("G5 Mastery");
       expect(text).toContain("G6 Curation");
-      expect(text).not.toContain("OFFENE ABSCHLÜSSE");
+      expect(text).not.toContain("Offene Abschlüsse");
       expect(text).not.toContain("VERKNÜPFTE NEURONEN");
     } finally {
       abschlussBus.leere();
