@@ -342,12 +342,22 @@ struct FensterZiel {
     oben: bool,
 }
 
+#[cfg(test)]
 fn fenster_ziel(art: &str) -> Result<FensterZiel, String> {
+    fenster_ziel_fuer(art, "de")
+}
+
+fn fenster_ziel_fuer(art: &str, sprache: &str) -> Result<FensterZiel, String> {
+    let en = crate::normalisiere_sprache(sprache) == "en";
     match art {
         "liveblick" => Ok(FensterZiel {
             label: "liveblick",
             url: "index.html#liveblick",
-            titel: "Brainfog — Live-Blick",
+            titel: if en {
+                "Brainfog — Live View"
+            } else {
+                "Brainfog — Live-Blick"
+            },
             groesse: (420.0, 460.0),
             min: (320.0, 140.0),
             oben: true,
@@ -355,12 +365,20 @@ fn fenster_ziel(art: &str) -> Result<FensterZiel, String> {
         "schreibblatt" => Ok(FensterZiel {
             label: "schreibblatt",
             url: "index.html#schreibblatt",
-            titel: "Brainfog — Schreibblatt",
+            titel: if en {
+                "Brainfog — Scratchpad"
+            } else {
+                "Brainfog — Schreibblatt"
+            },
             groesse: (760.0, 960.0),
             min: (420.0, 480.0),
             oben: false,
         }),
-        _ => Err("Unbekanntes Live-Blick-Fenster.".into()),
+        _ => Err(crate::ipc_fehler(
+            sprache,
+            "Unbekanntes Live-Blick-Fenster.",
+            "Unknown Live View window.",
+        )),
     }
 }
 
@@ -421,8 +439,10 @@ pub fn kuerzel_einrichten(app: &tauri::AppHandle) {
 /// Opens (or focuses) the detached Live-Blick (`"liveblick"`) or Schreibblatt (`"schreibblatt"`) window.
 #[tauri::command]
 pub async fn liveblick_fenster_oeffnen(app: tauri::AppHandle, art: String) -> Result<(), String> {
-    let z = fenster_ziel(art.as_str())?;
+    let sprache = crate::aktuelle_sprache(&app.state::<AppState>());
+    let z = fenster_ziel_fuer(art.as_str(), sprache)?;
     if let Some(fenster) = app.get_webview_window(z.label) {
+        let _ = fenster.set_title(z.titel);
         let _ = fenster.show();
         let _ = fenster.unminimize();
         let _ = fenster.set_focus();
@@ -436,9 +456,13 @@ pub async fn liveblick_fenster_oeffnen(app: tauri::AppHandle, art: String) -> Re
     if z.oben {
         builder = builder.always_on_top(true);
     }
-    builder
-        .build()
-        .map_err(|e| format!("{} öffnen: {e}", z.titel))?;
+    builder.build().map_err(|e| {
+        crate::ipc_fehler(
+            sprache,
+            format!("{} öffnen: {e}", z.titel),
+            format!("Open {}: {e}", z.titel),
+        )
+    })?;
     Ok(())
 }
 
@@ -630,6 +654,34 @@ mod tests {
         assert_eq!(
             kuerzel_aktion(&Shortcut::new(Some(Modifiers::ALT), Code::KeyM)),
             None
+        );
+    }
+
+    #[test]
+    fn fenster_titel_and_errors_localize_de_and_en() {
+        assert_eq!(
+            fenster_ziel_fuer("liveblick", "de").unwrap().titel,
+            "Brainfog — Live-Blick"
+        );
+        assert_eq!(
+            fenster_ziel_fuer("liveblick", "en").unwrap().titel,
+            "Brainfog — Live View"
+        );
+        assert_eq!(
+            fenster_ziel_fuer("schreibblatt", "de").unwrap().titel,
+            "Brainfog — Schreibblatt"
+        );
+        assert_eq!(
+            fenster_ziel_fuer("schreibblatt", "en").unwrap().titel,
+            "Brainfog — Scratchpad"
+        );
+        assert_eq!(
+            fenster_ziel_fuer("unbekannt", "de").err().unwrap(),
+            "Unbekanntes Live-Blick-Fenster."
+        );
+        assert_eq!(
+            fenster_ziel_fuer("unbekannt", "en").err().unwrap(),
+            "Unknown Live View window."
         );
     }
 }

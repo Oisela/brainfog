@@ -429,29 +429,46 @@ fn wiederherstellen_mit(
     };
     let mut lernen = state.lernen.lock().unwrap_or_else(|e| e.into_inner());
 
+    let sprache = crate::aktuelle_sprache(state);
     let stand = UpdateStand::lade(datei);
     if !backups_von(guard.vault.as_ref(), &stand, basis)?
         .iter()
         .any(|w| w.pfad == pfad)
     {
-        return Err("Dieses Backup steht nicht (mehr) in der Liste.".into());
+        return Err(crate::ipc_fehler(
+            sprache,
+            "Dieses Backup steht nicht (mehr) in der Liste.",
+            "This backup is no longer in the list.",
+        ));
     }
     let (root, sicherung) = match guard.vault.as_ref() {
         Some(v) => (v.root().to_path_buf(), auto_ordner(basis, v)?),
         None => {
-            let ort = stand.vault.as_ref().ok_or("Es ist kein Vault bekannt.")?;
-            let backups = ort
-                .backups
-                .as_ref()
-                .ok_or("Der Backup-Ordner dieses Vaults ist nicht bekannt.")?;
+            let ort = stand.vault.as_ref().ok_or_else(|| {
+                crate::ipc_fehler(sprache, "Es ist kein Vault bekannt.", "No vault is known.")
+            })?;
+            let backups = ort.backups.as_ref().ok_or_else(|| {
+                crate::ipc_fehler(
+                    sprache,
+                    "Der Backup-Ordner dieses Vaults ist nicht bekannt.",
+                    "The backup folder for this vault is unknown.",
+                )
+            })?;
             (PathBuf::from(&ort.pfad), PathBuf::from(backups))
         }
     };
     let w = schritt(&root, &sicherung).map_err(wiederherstellen_err)?;
     let (neu, _) = lade_vault(&root).map_err(|e| {
-        format!(
-            "Wiederhergestellt, aber der Vault öffnet nicht: {e}. Der Stand davor liegt in {}.",
-            w.sicherung
+        crate::ipc_fehler(
+            sprache,
+            format!(
+                "Wiederhergestellt, aber der Vault öffnet nicht: {e}. Der Stand davor liegt in {}.",
+                w.sicherung
+            ),
+            format!(
+                "Restored, but the vault failed to open: {e}. The previous state is saved in {}.",
+                w.sicherung
+            ),
         )
     })?;
     guard.vault = None;

@@ -974,12 +974,14 @@ pub async fn quelle_text_ablegen(
 
 #[tauri::command]
 pub async fn api_verbrauch(state: State<'_, AppState>) -> Result<ki::ApiVerbrauch, String> {
-    ki::api_verbrauch(&aktueller_vault(&state)?).map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    ki::api_verbrauch(&aktueller_vault(&state)?).map_err(|e| crate::ki_fehler(sprache, e))
 }
 
 #[tauri::command]
 pub async fn tutor_budget(state: State<'_, AppState>) -> Result<Budgetstand, String> {
-    ki::budgetstand(&aktueller_vault(&state)?).map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    ki::budgetstand(&aktueller_vault(&state)?).map_err(|e| crate::ki_fehler(sprache, e))
 }
 
 #[tauri::command]
@@ -989,10 +991,11 @@ pub async fn tutor_budget_setzen(
     budget_usd: f64,
     zeitraum: Option<ki::Zeitraum>,
 ) -> Result<Budgetstand, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    ki::setze_budget(&vault, budget_usd).map_err(|e| e.to_string())?;
-    ki::setze_zeitraum(&vault, zeitraum).map_err(|e| e.to_string())?;
-    let stand = ki::budgetstand(&vault).map_err(|e| e.to_string())?;
+    ki::setze_budget(&vault, budget_usd).map_err(|e| crate::ki_fehler(sprache, e))?;
+    ki::setze_zeitraum(&vault, zeitraum).map_err(|e| crate::ki_fehler(sprache, e))?;
+    let stand = ki::budgetstand(&vault).map_err(|e| crate::ki_fehler(sprache, e))?;
     melde_api_verbrauch(&app);
     Ok(stand)
 }
@@ -1010,7 +1013,9 @@ pub async fn tutor_redemenge_setzen(
     state: State<'_, AppState>,
     redemenge: lern_core::redemenge::Redemenge,
 ) -> Result<(), String> {
-    lern_core::redemenge::setze(&aktueller_vault(&state)?, redemenge).map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    lern_core::redemenge::setze(&aktueller_vault(&state)?, redemenge)
+        .map_err(|e| crate::ki_fehler(sprache, e))
 }
 
 /// Where the budget period starts (weekday 1 to 7, day of the month 1 to 28); `None` is the

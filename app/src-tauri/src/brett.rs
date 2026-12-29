@@ -28,21 +28,24 @@ pub struct BrettState {
 /// evening button shows only for more than none, and names the number.
 #[tauri::command]
 pub async fn vergessen_anzahl(state: State<'_, AppState>) -> Result<usize, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
     let heute = chrono::Local::now().date_naive();
     bretter::vergessen::fach_waehlen(&vault, heute)
         .map(|w| w.map_or(0, |(_, liste)| liste.len()))
-        .map_err(|e| e.to_string())
+        .map_err(|e| crate::kern_fehler(sprache, e))
 }
 
 pub fn liste_von(state: &AppState) -> Result<Vec<BrettKopf>, String> {
-    bretter::liste(&aktueller_vault(state)?).map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(state);
+    bretter::liste(&aktueller_vault(state)?).map_err(|e| crate::kern_fehler(sprache, e))
 }
 
 pub fn lesen_von(state: &AppState, id: &str) -> Result<BrettStand, String> {
+    let sprache = crate::aktuelle_sprache(state);
     let vault = aktueller_vault(state)?;
     lern_core::absturz::setze_breadcrumb(&vault, "whiteboard");
-    bretter::lesen(&vault, id).map_err(|e| e.to_string())
+    bretter::lesen(&vault, id).map_err(|e| crate::kern_fehler(sprache, e))
 }
 
 /// `fach`, `thema` and `lektion` are IDs; without all three it is a free board.
@@ -53,16 +56,19 @@ pub fn anlegen_von(
     thema: Option<&str>,
     lektion: Option<&str>,
 ) -> Result<BrettKopf, String> {
+    let sprache = crate::aktuelle_sprache(state);
     let vault = aktueller_vault(state)?;
     lern_core::absturz::setze_breadcrumb(&vault, "whiteboard");
-    bretter::anlegen(&vault, titel, fach, thema, lektion).map_err(|e| e.to_string())
+    bretter::anlegen(&vault, titel, fach, thema, lektion)
+        .map_err(|e| crate::kern_fehler(sprache, e))
 }
 
 /// Appends one event and gives the state after it, so the app needs not wait for the watch.
 pub fn anhaengen_von(state: &AppState, id: &str, ereignis: Event) -> Result<BrettStand, String> {
+    let sprache = crate::aktuelle_sprache(state);
     let vault = aktueller_vault(state)?;
     bretter::anhaengen_und_lesen(&vault, id, ereignis, chrono::Local::now().fixed_offset())
-        .map_err(|e| e.to_string())
+        .map_err(|e| crate::kern_fehler(sprache, e))
 }
 
 #[tauri::command]

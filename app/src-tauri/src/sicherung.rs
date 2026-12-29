@@ -19,58 +19,87 @@ use tauri::{Emitter, Manager, State};
 use crate::{aktueller_vault, AppState, SelbsttestState};
 
 const GIT_FEHLT_TEXT: &str = "Git ist nicht installiert oder nicht im PATH. Backup und Sync brauchen es (git-scm.com, danach die App neu starten).";
+const GIT_FEHLT_TEXT_EN: &str = "Git is not installed or not in PATH. Backup and sync require it (git-scm.com, then restart the app).";
 
 /// Errors from backup and sync in German; anything unexpected stays as the core words it.
 pub(crate) fn sicherung_err(e: lern_core::Error) -> String {
-    sicherung_text(&e.to_string())
+    sicherung_err_fuer("de", e)
+}
+
+pub(crate) fn sicherung_err_fuer(sprache: &str, e: lern_core::Error) -> String {
+    sicherung_text_fuer(sprache, &e.to_string())
 }
 
 /// [`sicherung_err`] for an error that is only text by now (e.g. sent to the sync worker).
 fn sicherung_text(text: &str) -> String {
+    sicherung_text_fuer("de", text)
+}
+
+pub(crate) fn sicherung_text_fuer(sprache: &str, text: &str) -> String {
     let text = text.to_string();
     if text == sync::GIT_FEHLT {
-        return GIT_FEHLT_TEXT.to_string();
+        return crate::ipc_fehler(sprache, GIT_FEHLT_TEXT, GIT_FEHLT_TEXT_EN);
     }
     let bekannt = [
         (
             "is not a git repository",
             "Der Vault ist noch kein Git-Repository. Backup und Sync brauchen eins.",
+            "This vault is not a Git repository yet. Backup and sync require one.",
         ),
         (
             "no remote `origin`",
             "Für den Sync ist kein Ziel (Remote `origin`) eingerichtet.",
+            "No sync destination (remote `origin`) is configured.",
         ),
         (
             "has no commit yet",
             "Im Vault ist noch nichts committet, es gibt nichts zu sichern.",
+            "Nothing has been committed in the vault yet; there is nothing to back up.",
         ),
         (
             "a merge is still open",
             "Ein Abgleich ist noch offen: erst die Konflikte lösen.",
+            "A merge is still open: please resolve the conflicts first.",
         ),
     ];
     if let Some(dateien) = text.strip_prefix("conflict markers are still in: ") {
-        return format!("In diesen Dateien stehen noch Konfliktmarken: {dateien}");
-    }
-    if let Some(dateien) = text.strip_prefix("conflict without markers in: ") {
-        return format!(
-            "Diese Dateien wurden auf beiden Seiten geändert oder gelöscht und lassen sich nicht zusammenführen: {dateien}. Entscheide in Git, welche Fassung gilt (`git add` oder `git rm`)."
+        return crate::ipc_fehler(
+            sprache,
+            format!("In diesen Dateien stehen noch Konfliktmarken: {dateien}"),
+            format!("Conflict markers remain in these files: {dateien}"),
         );
     }
-    if let Some((_, deutsch)) = bekannt.iter().find(|(muster, _)| text.contains(muster)) {
-        return (*deutsch).to_string();
+    if let Some(dateien) = text.strip_prefix("conflict without markers in: ") {
+        return crate::ipc_fehler(
+            sprache,
+            format!(
+                "Diese Dateien wurden auf beiden Seiten geändert oder gelöscht und lassen sich nicht zusammenführen: {dateien}. Entscheide in Git, welche Fassung gilt (`git add` oder `git rm`)."
+            ),
+            format!(
+                "These files were modified or deleted on both sides and cannot be merged automatically: {dateien}. Decide in Git which version to keep (`git add` or `git rm`)."
+            ),
+        );
+    }
+    if let Some((_, de, en)) = bekannt.iter().find(|(muster, _, _)| text.contains(muster)) {
+        return crate::ipc_fehler(sprache, *de, *en);
     }
     match sync::hindernis(&text) {
-        Hindernis::Beschaeftigt => BESCHAEFTIGT_TEXT.to_string(),
-        Hindernis::Offline => OFFLINE_TEXT.to_string(),
+        Hindernis::Beschaeftigt => {
+            crate::ipc_fehler(sprache, BESCHAEFTIGT_TEXT, BESCHAEFTIGT_TEXT_EN)
+        }
+        Hindernis::Offline => crate::ipc_fehler(sprache, OFFLINE_TEXT, OFFLINE_TEXT_EN),
         Hindernis::Anderes => text,
     }
 }
 
 const BESCHAEFTIGT_TEXT: &str =
     "Gerade gleicht schon ein anderer Vorgang ab oder Git ist beschäftigt. In einem Moment klappt es.";
+const BESCHAEFTIGT_TEXT_EN: &str =
+    "Another sync is already running or Git is busy. Please try again in a moment.";
 const OFFLINE_TEXT: &str =
     "Der Server ist gerade nicht erreichbar. Deine Änderungen bleiben hier und werden später abgeglichen.";
+const OFFLINE_TEXT_EN: &str =
+    "The server is currently unreachable. Your changes stay safe here and will sync later.";
 
 /// Environment variable with another app data folder, for test instances. Tauri finds the
 /// normal folder through the Windows API, so `APPDATA` does not move it. Without this variable
@@ -115,18 +144,21 @@ pub fn backup_status_in(
     basis: &Path,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<BackupStatus, String> {
+    let sprache = crate::aktuelle_sprache(state);
     let vault = aktueller_vault(state)?;
     let dir = auto_ordner(basis, &vault)?;
-    backup::backup_status(vault.root(), &dir, jetzt).map_err(sicherung_err)
+    backup::backup_status(vault.root(), &dir, jetzt).map_err(|e| sicherung_err_fuer(sprache, e))
 }
 
 pub fn backup_jetzt_in(state: &AppState, basis: &Path) -> Result<BackupNeu, String> {
     // The ref of the saved state has one name (`refs/lern/stand`), so backups, sync and a restore
     // run one after the other.
+    let sprache = crate::aktuelle_sprache(state);
     let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
     let vault = aktueller_vault(state)?;
     let dir = auto_ordner(basis, &vault)?;
-    backup::backup_jetzt(vault.root(), &dir, Local::now().date_naive()).map_err(sicherung_err)
+    backup::backup_jetzt(vault.root(), &dir, Local::now().date_naive())
+        .map_err(|e| sicherung_err_fuer(sprache, e))
 }
 
 /// The daily backup of `vault`, one after the other with the others (see [`backup_jetzt_in`]).
@@ -155,12 +187,14 @@ pub fn auto_backup_starten(app: &tauri::AppHandle, vault: Vault) {
 }
 
 pub fn sync_status_von(state: &AppState) -> Result<SyncStand, String> {
+    let sprache = crate::aktuelle_sprache(state);
     let vault = aktueller_vault(state)?;
-    sync::stand(vault.root()).map_err(sicherung_err)
+    sync::stand(vault.root()).map_err(|e| sicherung_err_fuer(sprache, e))
 }
 
 pub fn sync_jetzt_von(state: &AppState) -> Result<SyncErgebnis, String> {
-    sync_jetzt_roh(state).map_err(|roh| sicherung_text(&roh))
+    let sprache = crate::aktuelle_sprache(state);
+    sync_jetzt_roh(state).map_err(|roh| sicherung_text_fuer(sprache, &roh))
 }
 
 /// "Jetzt abgleichen" with git's own words on failure, so the worker can still sort them with

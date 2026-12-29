@@ -992,11 +992,16 @@ pub fn stimme_grenze_setzen_von(
     anbieter: &str,
     usd: f64,
 ) -> Result<BTreeMap<String, StimmeStand>, String> {
+    let sprache = crate::aktuelle_sprache(state);
     if !STIMME_ANBIETER.contains(&anbieter) {
-        return Err(format!("Unbekannter Sprach-Anbieter: {anbieter}"));
+        return Err(crate::ipc_fehler(
+            sprache,
+            format!("Unbekannter Sprach-Anbieter: {anbieter}"),
+            format!("Unknown voice provider: {anbieter}"),
+        ));
     }
     let vault = aktueller_vault(state)?;
-    ki::setze_grenze_stimme(&vault, anbieter, usd).map_err(|e| e.to_string())?;
+    ki::setze_grenze_stimme(&vault, anbieter, usd).map_err(|e| crate::ki_fehler(sprache, e))?;
     stimme_kosten_von(state)
 }
 

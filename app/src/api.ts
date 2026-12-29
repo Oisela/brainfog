@@ -1,7 +1,111 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as rawInvoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { leseAppSprache, type AppSprache } from "./einstellungen/appSprache";
 import type { Stand } from "./lernen/typen";
+
+const IPC_CODES: Record<string, { de: string; en: string }> = {
+  NO_VAULT: { de: "Es ist kein Vault geöffnet.", en: "No vault is open." },
+  KERN_KEIN_VAULT: { de: "Kein Vault (vault.json fehlt).", en: "Not a vault (missing vault.json)." },
+  KERN_KEIN_GERAET: {
+    de: "Für diesen Vault ist kein Gerätename gesetzt (führe `lern geraet <name>` aus).",
+    en: "No device name set for this vault (run `lern geraet <name>`).",
+  },
+  KERN_LEERES_FEEDBACK: { de: "Der Feedback-Text ist leer.", en: "Feedback text is empty." },
+  ABLAUF_NICHT_GESTARTET: { de: "Keine Lektion läuft.", en: "No lesson is running." },
+};
+
+const IPC_EXAKT_EN: Record<string, string> = {
+  "Es ist kein Vault geöffnet.": "No vault is open.",
+  "Ungültige Lektions-ID.": "Invalid lesson ID.",
+  "Keine Live-Quelle aktiv.": "No live source active.",
+  "Unbekanntes Live-Blick-Fenster.": "Unknown Live View window.",
+  "Befehle nur aus dem Hauptfenster.": "Commands are only allowed from the main window.",
+  "Bitte zuerst einen Schlüssel eingeben.": "Please enter an API key first.",
+  "Diese Denkstufe gibt es nicht.": "This reasoning level does not exist.",
+  "Diese Art von Verbindung nutzt keinen API-Schlüssel.": "This connection type does not use an API key.",
+  "Diese Art von Verbindung gibt es in dieser Fassung der App nicht.": "This connection type is not available in this build of the app.",
+  "Keine Verbindung zum KI-Dienst.": "No connection to the AI service.",
+  "Das Abo gibt es in dieser Fassung der App nicht.": "Subscription mode is not available in this build of the app.",
+  "Dieses Backup steht nicht (mehr) in der Liste.": "This backup is no longer in the list.",
+  "Es ist kein Vault bekannt.": "No vault is known.",
+  "Der Backup-Ordner dieses Vaults ist nicht bekannt.": "The backup folder for this vault is unknown.",
+  "Das Modell hat die Erzeugung abgelehnt.": "The model refused to generate a response.",
+  "Die Antwort wurde am Token-Limit abgeschnitten. Bitte noch einmal versuchen oder knapperes Feedback geben.":
+    "The response was cut off at the token limit. Please try again or give shorter feedback.",
+  "Antwort enthält keine `variante_a`. Bitte Minitest erneut starten.":
+    "Response is missing `variante_a`. Please restart the mini test.",
+  "Antwort enthält keine `variante_b`. Bitte Minitest erneut starten.":
+    "Response is missing `variante_b`. Please restart the mini test.",
+  "Mindestens eine Variante hat leeres HTML geliefert.": "At least one variant returned empty HTML.",
+  "Das Modell hat keine gültigen A/B-Varianten geliefert.": "The model did not return valid A/B variants.",
+  "G2-Kalibrierung muss ein JSON-Objekt sein.": "G2 calibration must be a JSON object.",
+  "Vorlagen-HTML darf nicht leer sein.": "Template HTML must not be empty.",
+  "Keine Verbindung für den Benchmark gewählt.": "No connection selected for the benchmark.",
+  "Das Modell wird schon geladen.": "The model is already downloading.",
+  "Gerade wird ein Modell geladen. Lösche danach.": "A model is currently downloading. Delete afterwards.",
+  "Diese Fassung hat keine Sprache eingebaut.": "Speech recognition is not included in this build.",
+  "Ungültige Zeichen im Drive-Befehl.": "Invalid characters in Drive command.",
+  "Git ist nicht installiert oder nicht im PATH. Backup und Sync brauchen es (git-scm.com, danach die App neu starten).":
+    "Git is not installed or not in PATH. Backup and sync require it (git-scm.com, then restart the app).",
+  "Der Vault ist noch kein Git-Repository. Backup und Sync brauchen eins.":
+    "This vault is not a Git repository yet. Backup and sync require one.",
+  "Für den Sync ist kein Ziel (Remote `origin`) eingerichtet.":
+    "No sync destination (remote `origin`) is configured.",
+  "Im Vault ist noch nichts committet, es gibt nichts zu sichern.":
+    "Nothing has been committed in the vault yet; there is nothing to back up.",
+  "Ein Abgleich ist noch offen: erst die Konflikte lösen.":
+    "A merge is still open: please resolve the conflicts first.",
+  "Gerade gleicht schon ein anderer Vorgang ab oder Git ist beschäftigt. In einem Moment klappt es.":
+    "Another sync is already running or Git is busy. Please try again in a moment.",
+  "Der Server ist gerade nicht erreichbar. Deine Änderungen bleiben hier und werden später abgeglichen.":
+    "The server is currently unreachable. Your changes stay safe here and will sync later.",
+};
+
+const IPC_PRAEFIX_EN: readonly [string, string][] = [
+  ["Unbekannte Stufe ", "Unknown level "],
+  ["Ungültige A/B-Datei im Vault: ", "Invalid A/B file in vault: "],
+  ["Ungültige G2-Kalibrierungsdatei im Vault: ", "Invalid G2 calibration file in vault: "],
+  ["Ungültige Vorlage-ID: ", "Invalid template ID: "],
+  ["Benchmark-Datei im Vault ungültig: ", "Invalid benchmark file in vault: "],
+  ["Benchmark konnte nicht gespeichert werden: ", "Could not save benchmark: "],
+  ["Unbekannter Sprach-Anbieter: ", "Unknown voice provider: "],
+  ["Datenordner nicht gefunden: ", "Data folder not found: "],
+  ["Kamera-Fenster öffnen: ", "Open camera window: "],
+  ["Kamera-Berechtigung: ", "Camera permission: "],
+  ["Ungültige Update-Adresse: ", "Invalid update URL: "],
+  ["In diesen Dateien stehen noch Konfliktmarken: ", "Conflict markers remain in these files: "],
+  ["E/A-Fehler bei ", "I/O error at "],
+  ["Kein Vault (vault.json fehlt): ", "Not a vault (missing vault.json): "],
+  ["Ungültiges Frontmatter in ", "Invalid frontmatter in "],
+  ["JSON-Fehler: ", "JSON error: "],
+];
+
+/** Translates known Tauri IPC error codes and German core messages into the active UI language without dropping technical details. */
+export function uebersetzeIpcFehler(fehler: unknown, sprache: AppSprache = leseAppSprache()): string {
+  const roh = typeof fehler === "string" ? fehler : fehler instanceof Error ? fehler.message : String(fehler);
+  const getrimmt = roh.trim();
+  const codeTreffer = IPC_CODES[getrimmt];
+  if (codeTreffer) return codeTreffer[sprache];
+  if (sprache !== "en") return roh;
+  if (IPC_EXAKT_EN[getrimmt]) return IPC_EXAKT_EN[getrimmt];
+  for (const [de, en] of IPC_PRAEFIX_EN) {
+    if (roh.startsWith(de)) return `${en}${roh.slice(de.length)}`;
+  }
+  return roh;
+}
+
+function invoke<T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
+  const aufruf =
+    options !== undefined
+      ? rawInvoke<T>(cmd, args, options)
+      : args !== undefined
+        ? rawInvoke<T>(cmd, args)
+        : rawInvoke<T>(cmd);
+  return aufruf.catch((err) => {
+    throw uebersetzeIpcFehler(err);
+  });
+}
 
 // Generated from lern-core by ts-rs (see typen/README.md), so Rust and the UI cannot drift
 // apart. Type-only imports: nothing from outside app/ ends up in the bundle.
@@ -121,6 +225,11 @@ import type { Bereit } from "../../typen/Bereit";
 import type { Todo } from "../../typen/Todo";
 import type { Whiteboard } from "../../typen/Whiteboard";
 export type { Bereit, Todo, Whiteboard };
+
+/** Syncs the active UI language (`"de"` / `"en"`) to the Tauri backend. */
+export function appSpracheSetzen(sprache: AppSprache): Promise<string> {
+  return invoke<string>("app_sprache_setzen", { sprache });
+}
 
 // Mirrors `VaultSummary` in src-tauri/src/lib.rs. Replace with the ts-rs types once F-TS lands.
 export interface VaultSummary {

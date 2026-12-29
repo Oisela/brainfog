@@ -87,6 +87,8 @@ if (nebenFenster) {
     // `--sandbox-selbsttest` answers true. Normally this is one IPC call that does not delay the
     // render above, and the self-test code is never loaded.
     if (isTauri()) {
+      // Sync persisted UI language to the Rust backend before user actions trigger IPC errors or secondary windows.
+      void import("./api").then((m) => m.appSpracheSetzen(startSprache)).catch(() => {});
       // After the first frame is on screen, not before: a blank window must count as a failed start (#1316).
       requestAnimationFrame(() => requestAnimationFrame(() => void startOk()));
       // The remembered microphone and output, so dictation and the live mode use them without the settings page open.

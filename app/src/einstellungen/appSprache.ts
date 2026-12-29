@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useSyncExternalStore } from "react";
 import type { SeiteId } from "./seiten";
 import { lies, schreib } from "./speicher";
@@ -21,11 +22,18 @@ export function wendeAppSpracheAn(sprache: AppSprache = leseAppSprache()): void 
   }
 }
 
-/** Persists the UI language, updates `<html lang>`, and notifies active subscribers. */
+/** Persists the UI language, updates `<html lang>`, syncs Tauri backend, and notifies active subscribers. */
 export function setzeAppSprache(sprache: AppSprache): void {
   const ziel: AppSprache = sprache === "en" ? "en" : "de";
   schreib(APP_SPRACHE_KEY, ziel);
   wendeAppSpracheAn(ziel);
+  try {
+    if (isTauri()) {
+      void invoke("app_sprache_setzen", { sprache: ziel }).catch(() => {});
+    }
+  } catch {
+    // Non-Tauri or test environment.
+  }
   for (const fn of zuhoerer) fn();
 }
 

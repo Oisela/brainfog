@@ -724,12 +724,13 @@ pub async fn sync_v2_abgleichen(
     state: State<'_, AppState>,
     automatisch: Option<bool>,
 ) -> Result<SyncV2BerichtDto, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let ordner = daten_ordner(&app)?;
     let vault = aktueller_vault(&state)?;
     let vault_wurzel = vault.root().to_path_buf();
     let geraet = vault
         .device()
-        .map_err(|e| e.to_string())?
+        .map_err(|e| crate::kern_fehler(sprache, e))?
         .unwrap_or_else(|| "geraet".to_string());
     let git_lauf = Arc::clone(&state.git_lauf);
     let schluesselbund_retry = !automatisch.unwrap_or(false);
