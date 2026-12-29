@@ -251,5 +251,20 @@ describe("PodcastPlayer and PodcastMiniLeiste", () => {
       exportBtn.click();
     });
     expect(el.querySelector('[role="alert"]')?.textContent).toContain(".wav");
+
+    // 4. Button label never promises MP3 even if metadata mentions .mp3.
+    await act(async () => {
+      root.render(
+        <PodcastPlayer
+          fachId="optik"
+          folge={{ ...testFolge, audio_datei: "legacy.mp3" }}
+          audioUrl={null}
+          onZurueck={() => {}}
+          onAktualisiert={() => {}}
+        />,
+      );
+    });
+    expect(el.textContent).toContain("Audio exportieren");
+    expect(el.textContent).not.toContain("Als MP3 exportieren");
   });
 });

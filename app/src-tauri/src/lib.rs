@@ -1611,14 +1611,16 @@ fn bild_pruefen(b64: &str) -> Result<(), String> {
 pub(crate) struct AbwurfPfade(Mutex<std::collections::VecDeque<std::path::PathBuf>>);
 
 impl AbwurfPfade {
-    const MAX: usize = 32;
+    const MAX: usize = 1024;
 
     pub(crate) fn merken(&self, pfade: &[std::path::PathBuf]) {
         let mut liste = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // Never evict earlier files of the same native bulk drop event.
+        let limit = Self::MAX.max(pfade.len());
         for p in pfade {
             if let Ok(echt) = std::fs::canonicalize(p) {
                 if !liste.iter().any(|x| x == &echt) {
-                    if liste.len() >= Self::MAX {
+                    while liste.len() >= limit {
                         liste.pop_front();
                     }
                     liste.push_back(echt);
@@ -1676,13 +1678,7 @@ fn feedback_bild_lesen_erlaubt(
     abwurf: &AbwurfPfade,
     pfad: &Path,
 ) -> Result<String, String> {
-    let echt = std::fs::canonicalize(pfad).map_err(|_| "Bild nicht lesbar".to_string())?;
-    if !abwurf.enthaelt(&echt) && !pfad_im_vault(state, &echt) {
-        return Err(
-            "Dieses Bild liegt außerhalb der erlaubten Ordner (nur im Vault oder direkt ins Fenster gezogen)."
-                .to_string(),
-        );
-    }
+    let echt = erlaubter_abwurf_pfad(state, abwurf, pfad)?;
     bild_als_data_url(&echt)
 }
 
@@ -4429,6 +4425,31 @@ mod tests {
         // After native window drop: allowed.
         abwurf.merken(std::slice::from_ref(&fremd));
         assert!(feedback_bild_lesen_erlaubt(&state, &abwurf, &fremd).is_ok());
+    }
+
+    #[test]
+    fn abwurf_pfade_keeps_all_files_of_large_single_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfade: Vec<_> = (0..40)
+            .map(|i| {
+                let p = dir.path().join(format!("blatt-{i:02}.pdf"));
+                std::fs::write(&p, b"%PDF-1.4").unwrap();
+                p
+            })
+            .collect();
+
+        let state = AppState::default();
+        let abwurf = AbwurfPfade::default();
+        abwurf.merken(&pfade);
+
+        // Even the very first file of a >32-file bulk drop must stay allowlisted.
+        for p in &pfade {
+            assert!(
+                erlaubter_abwurf_pfad(&state, &abwurf, p).is_ok(),
+                "expected {:?} to remain in AbwurfPfade",
+                p
+            );
+        }
     }
 
     #[test]

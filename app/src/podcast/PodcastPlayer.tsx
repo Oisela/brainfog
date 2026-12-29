@@ -143,7 +143,7 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
         </div>
         <div className="podcast-aktionen">
           <button type="button" onClick={() => void exportieren()} disabled={!folge.audio_datei}>
-            {folge.audio_datei?.toLowerCase().endsWith(".mp3") ? "Als MP3 exportieren" : "Audio exportieren"}
+            Audio exportieren
           </button>
           <button type="button" onClick={onZurueck}>
             Zurück zur Liste

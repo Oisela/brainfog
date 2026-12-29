@@ -1251,6 +1251,22 @@ pub async fn podcast_audio_pfad(
     Ok(Some(pfad.to_string_lossy().into_owned()))
 }
 
+/// Appends `.wav` to a bare filename returned by Linux GTK/rfd save dialogs when no extension was
+/// typed. Leaves existing extensions, directories and hidden dotfiles untouched so `exportiere_audio`
+/// keeps rejecting non-`.wav` and `.wav` dotfile paths.
+fn ergaenze_wav_endung(mut pfad: PathBuf) -> PathBuf {
+    if !pfad.is_dir()
+        && pfad.extension().is_none()
+        && pfad
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| !n.is_empty() && !n.starts_with('.'))
+    {
+        pfad.set_extension("wav");
+    }
+    pfad
+}
+
 #[tauri::command]
 pub async fn podcast_exportieren(
     app: tauri::AppHandle,
@@ -1283,10 +1299,10 @@ pub async fn podcast_exportieren(
         .await
         .map_err(|_| "Export-Dialog wurde unerwartet geschlossen.".to_string())?;
     let ziel = match auswahl {
-        Some(pfad) => Some(
+        Some(pfad) => Some(ergaenze_wav_endung(
             pfad.into_path()
                 .map_err(|_| "Ungültiger Export-Pfad.".to_string())?,
-        ),
+        )),
         None => None,
     };
     exportiere_audio_fuer_auswahl(basis, slug, ziel).await
@@ -1985,5 +2001,30 @@ mod tests {
         assert_eq!(erg.bytes, 12);
         assert_eq!(erg.format, "wav");
         assert_eq!(std::fs::read(&ok_ziel).unwrap(), b"RIFFblocking");
+    }
+
+    #[test]
+    fn ergaenze_wav_endung_only_completes_bare_filenames() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            ergaenze_wav_endung(dir.path().join("meine-folge")),
+            dir.path().join("meine-folge.wav")
+        );
+        assert_eq!(
+            ergaenze_wav_endung(dir.path().join("fertig.WAV")),
+            dir.path().join("fertig.WAV")
+        );
+        assert_eq!(
+            ergaenze_wav_endung(dir.path().join("falsch.mp3")),
+            dir.path().join("falsch.mp3")
+        );
+        assert_eq!(
+            ergaenze_wav_endung(dir.path().join(".wav")),
+            dir.path().join(".wav")
+        );
+        assert_eq!(
+            ergaenze_wav_endung(dir.path().to_path_buf()),
+            dir.path().to_path_buf()
+        );
     }
 }
