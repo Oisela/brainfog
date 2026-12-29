@@ -79,6 +79,7 @@ export interface SyncV2KonfliktEingabe {
   remote: string;
   markiert: string;
   loesung: KonfliktLoesungDto;
+  ist_binaer: boolean;
 }
 
 export interface SyncV2KonfliktAntwort {
