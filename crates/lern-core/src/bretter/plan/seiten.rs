@@ -382,30 +382,31 @@ pub(super) fn seitenliste(seiten: &[u32]) -> String {
     format!("{wort} {}", text.join(", "))
 }
 
-/// Pages `datei_lesen` gives at most per call (MCP and tutor tool alike).
+/// Pages `datei_lesen` gives at most per call (fallback for non-PDF sources).
 const DATEI_LESEN_SEITEN: u32 = 10;
 
 /// What [`lesestuecke`] left to the tutor and found missing, for the window's line.
 pub(super) struct Gelesen {
     /// Last page that went along in this call, if the selection did not fit whole.
     pub vorab_bis: Option<u32>,
-    /// Pieces he reads with `datei_lesen` before planning.
+    /// Pieces he reads with `pdf_seiten` (or `datei_lesen` fallback) before planning.
     pub stuecke: usize,
     /// Selected pages without text (a scan, an image page).
     pub luecken: Vec<u32>,
 }
 
 /// Writes the selected pages for the order without letting one call grow with the selection: the
-/// first pages within `budget` go along, the rest as pieces of at most [`DATEI_LESEN_SEITEN`] pages
-/// that the tutor reads with `datei_lesen` before the plan, each a bounded call of its own. Pages of
-/// `bereiche` up to `letzte` that have no text are named, so the tutor neither skips nor invents
-/// them and the window does not claim them read.
+/// first pages within `budget` go along, the rest as bounded pieces before the plan — for PDF
+/// paths up to [`crate::pdftext::ESKALATION_BEREICH_SEITEN`] pages via `pdf_seiten` (with
+/// `eskalation: true` above [`crate::pdftext::STANDARD_BEREICH_SEITEN`]), else via `datei_lesen`.
+/// Pages of `bereiche` up to `letzte` that have no text are named, so the tutor neither skips nor
+/// invents them and the window does not claim them read.
 pub(super) fn lesestuecke(
     seiten: &[&SeitenText],
     bereiche: &[(u32, u32)],
     letzte: u32,
     budget: usize,
-    datei: &str,
+    quelle: &str,
     text: &mut String,
 ) -> Gelesen {
     use std::fmt::Write as _;
@@ -418,25 +419,52 @@ pub(super) fn lesestuecke(
     for s in &seiten[..vorab] {
         let _ = writeln!(text, "[Seite {}]\n{}", s.seite, s.text);
     }
+    let ist_pdf = quelle.to_lowercase().ends_with(".pdf");
+    let max_seiten = if ist_pdf {
+        crate::pdftext::ESKALATION_BEREICH_SEITEN
+    } else {
+        DATEI_LESEN_SEITEN
+    };
     let mut stuecke: Vec<(u32, u32)> = Vec::new();
     for s in &seiten[vorab..] {
         match stuecke.last_mut() {
-            Some((a, e)) if s.seite < *a + DATEI_LESEN_SEITEN => *e = s.seite,
+            Some((a, e)) if s.seite < *a + max_seiten => *e = s.seite,
             _ => stuecke.push((s.seite, s.seite)),
         }
     }
     if !stuecke.is_empty() {
-        let _ = writeln!(
-            text,
-            "Weiter gewählt: Lies vor dem Plan jedes Stück mit `datei_lesen` (`datei`: `{datei}`), eins nach dem anderen:"
-        );
-        for (i, (a, e)) in stuecke.iter().enumerate() {
+        if ist_pdf {
             let _ = writeln!(
                 text,
-                "- Stück {}: `seite`: {a} (Seiten {})",
-                i + 1,
-                spanne(&a.to_string(), &e.to_string())
+                "Weiter gewählt: Lies vor dem Plan den Rest mit `pdf_seiten` (`quelle`: `{quelle}`):"
             );
+            for (i, (a, e)) in stuecke.iter().enumerate() {
+                let eskalation =
+                    if e.saturating_sub(*a) + 1 > crate::pdftext::STANDARD_BEREICH_SEITEN {
+                        ", `eskalation: true`"
+                    } else {
+                        ""
+                    };
+                let _ = writeln!(
+                    text,
+                    "- Stück {}: `von`: {a}, `bis`: {e}{eskalation} (Seiten {})",
+                    i + 1,
+                    spanne(&a.to_string(), &e.to_string())
+                );
+            }
+        } else {
+            let _ = writeln!(
+                text,
+                "Weiter gewählt: Lies vor dem Plan jedes Stück mit `datei_lesen` (`datei`: `{quelle}`):"
+            );
+            for (i, (a, e)) in stuecke.iter().enumerate() {
+                let _ = writeln!(
+                    text,
+                    "- Stück {}: `seite`: {a} (Seiten {})",
+                    i + 1,
+                    spanne(&a.to_string(), &e.to_string())
+                );
+            }
         }
     }
     let luecken: Vec<u32> = bereiche
@@ -793,5 +821,40 @@ mod tests {
         let w = waehle(&lang, &[], "Seite 20 bis 10", 100_000);
         let nr: Vec<u32> = w.seiten.iter().map(|s| s.seite).collect();
         assert_eq!(nr, (10..=20).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn lesestuecke_bundles_50_pdf_pages_with_pdf_seiten_and_escalation() {
+        let seiten: Vec<_> = (1..=50)
+            .map(|p| s(p, &format!("Inhalt Seite {p} {}", "x".repeat(1_500))))
+            .collect();
+        let refs: Vec<&SeitenText> = seiten.iter().collect();
+        let mut text = String::new();
+        let g = lesestuecke(&refs, &[(1, 50)], 50, 8_000, "Optik/Skript.pdf", &mut text);
+        assert!(g.vorab_bis.is_some());
+        assert!(
+            g.stuecke <= 2,
+            "expected <= 2 chunks, got {}: {text}",
+            g.stuecke
+        );
+        assert!(text.contains("`pdf_seiten`"), "{text}");
+        assert!(text.contains("Optik/Skript.pdf"), "{text}");
+        assert!(text.contains("`eskalation: true`"), "{text}");
+        assert!(!text.contains("eins nach dem anderen"), "{text}");
+        assert!(!text.contains("`datei_lesen`"), "{text}");
+    }
+
+    #[test]
+    fn lesestuecke_falls_back_to_datei_lesen_for_non_pdf_source() {
+        let seiten: Vec<_> = (1..=25)
+            .map(|p| s(p, &format!("Inhalt Seite {p} {}", "x".repeat(1_500))))
+            .collect();
+        let refs: Vec<&SeitenText> = seiten.iter().collect();
+        let mut text = String::new();
+        let g = lesestuecke(&refs, &[(1, 25)], 25, 8_000, "notiz-id-123", &mut text);
+        assert!(g.stuecke >= 2, "expected 10-page chunks, got {}", g.stuecke);
+        assert!(text.contains("`datei_lesen`"), "{text}");
+        assert!(text.contains("notiz-id-123"), "{text}");
+        assert!(!text.contains("eins nach dem anderen"), "{text}");
     }
 }

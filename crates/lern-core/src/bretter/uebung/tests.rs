@@ -6198,3 +6198,22 @@ fn the_chat_does_not_start_a_prepared_exercise_again() {
     vorbereitung::weg(&v, &id, um()).unwrap();
     assert!(start("Blatt 5", false, 30).is_ok());
 }
+
+#[test]
+fn vorbereiten_with_theory_first_omits_vorlagen_block_and_raw_html() {
+    let (_d, _drive, v, blatt) = vault();
+    let mit = vorbereiten(&v, &wunsch(&blatt, true, true)).unwrap();
+    assert!(
+        !mit.auftrag.contains("# Vorlagen der Erklärkachel"),
+        "turn 1 must not inject vorlagen_block: {}",
+        mit.auftrag
+    );
+    for verboten in ["```html", "<svg", "<script>"] {
+        assert!(
+            !mit.auftrag.contains(verboten),
+            "turn 1 must not contain {verboten}"
+        );
+    }
+    let ohne = vorbereiten(&v, &wunsch(&blatt, true, false)).unwrap();
+    assert!(!ohne.auftrag.contains("# Vorlagen der Erklärkachel"));
+}
