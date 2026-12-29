@@ -1,4 +1,5 @@
 import type { VaultSummary } from "./api";
+import { leseAppSprache, uebersetze, type AppSprache } from "./einstellungen/appSprache";
 
 export interface StartQuellen {
   /** Vault the Rust side already holds (e.g. after a webview reload). */
@@ -23,7 +24,10 @@ export interface StartErgebnis {
  * is forgotten, so the hint shows once instead of on every start.
  * Returns null if the user picked a vault meanwhile; the caller then keeps their choice.
  */
-export async function starteVault(q: StartQuellen): Promise<StartErgebnis | null> {
+export async function starteVault(
+  q: StartQuellen,
+  sprache: AppSprache = leseAppSprache(),
+): Promise<StartErgebnis | null> {
   const ueberholt = () => q.ueberholt?.() ?? false;
   const aktuell = await q.info().catch(() => null);
   if (ueberholt()) return null;
@@ -36,10 +40,21 @@ export async function starteVault(q: StartQuellen): Promise<StartErgebnis | null
   } catch {
     if (ueberholt()) return null;
     q.vergiss();
-    return { vault: null, hinweis: `Zuletzt geöffneter Vault nicht gefunden: ${pfad}` };
+    return {
+      vault: null,
+      hinweis: uebersetze(
+        sprache,
+        `Zuletzt geöffneter Vault nicht gefunden: ${pfad}`,
+        `Last opened vault not found: ${pfad}`,
+      ),
+    };
   }
 }
 
-export function fehlerText(e: unknown): string {
-  return `Vault konnte nicht geöffnet werden: ${String(e)}`;
+export function fehlerText(e: unknown, sprache: AppSprache = leseAppSprache()): string {
+  return uebersetze(
+    sprache,
+    `Vault konnte nicht geöffnet werden: ${String(e)}`,
+    `Could not open vault: ${String(e)}`,
+  );
 }

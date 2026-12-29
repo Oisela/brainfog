@@ -1,21 +1,21 @@
 {
   "orte": [
-    { "id": "heute", "titel": "Home", "kuerzel": "Strg+1", "ansicht": "heute", "bereich": "lernen" },
-    { "id": "tutor", "titel": "Tutor", "kuerzel": "Strg+2", "ansicht": "tutor", "bereich": "lernen" },
-    { "id": "gehirn", "titel": "Gehirn", "kuerzel": "Strg+3", "ansicht": "gehirn", "bereich": "lernen" },
-    { "id": "faecher", "titel": "Cortex", "kuerzel": "Strg+4", "ansicht": "faecher", "bereich": "lernen" },
-    { "id": "dateien", "titel": "Dateien", "kuerzel": "Strg+5", "ansicht": "dateien", "bereich": "lernen" },
-    { "id": "tafel", "titel": "Große Tafel", "ansicht": "tafel", "bereich": "lernen" },
-    { "id": "einstellungen", "titel": "Einstellungen", "symbol": "einstellungen", "kuerzel": "Strg+,", "ansicht": "einstellungen", "bereich": "werkstatt" }
+    { "id": "heute", "titel": "Home", "titelEn": "Home", "kuerzel": "Strg+1", "ansicht": "heute", "bereich": "lernen" },
+    { "id": "tutor", "titel": "Tutor", "titelEn": "Tutor", "kuerzel": "Strg+2", "ansicht": "tutor", "bereich": "lernen" },
+    { "id": "gehirn", "titel": "Gehirn", "titelEn": "Brain", "kuerzel": "Strg+3", "ansicht": "gehirn", "bereich": "lernen" },
+    { "id": "faecher", "titel": "Cortex", "titelEn": "Cortex", "kuerzel": "Strg+4", "ansicht": "faecher", "bereich": "lernen" },
+    { "id": "dateien", "titel": "Dateien", "titelEn": "Files", "kuerzel": "Strg+5", "ansicht": "dateien", "bereich": "lernen" },
+    { "id": "tafel", "titel": "Große Tafel", "titelEn": "Board", "ansicht": "tafel", "bereich": "lernen" },
+    { "id": "einstellungen", "titel": "Einstellungen", "titelEn": "Settings", "symbol": "einstellungen", "kuerzel": "Strg+,", "ansicht": "einstellungen", "bereich": "werkstatt" }
   ],
   "extra": [
-    { "id": "wiederholen", "titel": "Wiederholen" }
+    { "id": "wiederholen", "titel": "Wiederholen", "titelEn": "Review" }
   ],
   "versteckt": [
-    { "id": "eingang", "titel": "Eingang", "ort": "heute" },
-    { "id": "lernen", "titel": "Lernen", "ort": "faecher" },
-    { "id": "ablage", "titel": "Ablage", "ort": "dateien" },
-    { "id": "notizen", "titel": "Notizen", "ort": "dateien" },
-    { "id": "bau", "titel": "Bau", "ort": "einstellungen" }
+    { "id": "eingang", "titel": "Eingang", "titelEn": "Inbox", "ort": "heute" },
+    { "id": "lernen", "titel": "Lernen", "titelEn": "Learn", "ort": "faecher" },
+    { "id": "ablage", "titel": "Ablage", "titelEn": "Archive", "ort": "dateien" },
+    { "id": "notizen", "titel": "Notizen", "titelEn": "Notes", "ort": "dateien" },
+    { "id": "bau", "titel": "Bau", "titelEn": "Build", "ort": "einstellungen" }
   ]
 }
