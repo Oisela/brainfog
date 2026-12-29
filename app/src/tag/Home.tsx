@@ -873,7 +873,18 @@ export function HomeHeute({
                             <button
                               type="button"
                               className="verweis"
-                              onClick={() => nav.oeffneFach({ fach: f.fach!, reiter: "aufgaben", blatt: f.id! })}
+                              onClick={() => {
+                                const fachZeile = faecher.find((x) => x.id === f.fach);
+                                const cortex = fachVon(faecher, f.fach ?? null)?.name ?? null;
+                                void oeffneUebungEinstieg({
+                                  titel: f.titel,
+                                  fachId: f.fach!,
+                                  cortex,
+                                  fachTitel: fachZeile?.titel ?? f.fach_titel ?? null,
+                                  pruefung: f.id!,
+                                  geheZu: nav.geheZu,
+                                });
+                              }}
                             >
                               {text}
                             </button>

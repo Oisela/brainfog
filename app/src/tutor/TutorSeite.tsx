@@ -340,7 +340,7 @@ function TutorStartKarte({ onOeffneWhiteboard }: { onOeffneWhiteboard: () => voi
             type="button"
             className="tutor-start-btn"
             title={t("Neue Übung mit Theorie-Kacheln erstellen", "Create a new exercise with theory tiles")}
-            onClick={() => lektionFenster.oeffne({ uebung: true })}
+            onClick={() => lektionFenster.oeffne({ uebung: true, theorie: true })}
           >
             {t("Übung + Theorie", "Exercise + theory")}
           </button>

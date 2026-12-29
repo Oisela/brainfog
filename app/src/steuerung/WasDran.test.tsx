@@ -110,7 +110,7 @@ describe("WasDran", () => {
     expect(wurzel.querySelector('[data-testid="empfehlung"]')).toBeNull();
 
     await klick(knopf("Aufgabe üben"));
-    expect(nav.lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Griff", lektion: "L1" });
+    expect(nav.lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Griff", lektion: "L1", uebung: true });
     await klick(knopf("Dur"));
     expect(nav.oeffneKnoten).toHaveBeenCalledWith("K1");
   });

@@ -568,4 +568,98 @@ describe("address #einstellungen/<seite>", () => {
       act(() => tutorBrett.setze(null));
     }
   });
+
+  it("VF-09: routes lernpfad with uebung: true via oeffneUebungEinstieg and forwards fachOffen.blatt to HansLeiste", async () => {
+    const { useNavigation } = await import("./navigation");
+    const { useEffect } = await import("react");
+    const einstieg = await import("../tutor/einstieg");
+    const { freiSteuerung } = await import("../tutor/frei/steuerung");
+    const uebungSpy = vi.spyOn(einstieg, "oeffneUebungEinstieg").mockResolvedValue();
+    const lektionSpy = vi.spyOn(einstieg, "oeffneLektionEinstieg").mockResolvedValue();
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    const vorher = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
+      if (befehl === "feedback_liste") return [];
+      if (befehl === "tutor_frei_stand") return { bereit: true, grund: null, budget: null, verlauf: [], laeuft: false };
+      return vorher(befehl, args as never);
+    });
+    function ProbeAnsicht() {
+      const nav = useNavigation();
+      useEffect(() => {
+        nav.meldeFachOffen?.({ fach: "F-T3", reiter: ["themen", "aufgaben"], aktuell: "aufgaben", blatt: "B-42" });
+        return () => nav.meldeFachOffen?.(null);
+      }, [nav]);
+      return (
+        <div>
+          <button
+            type="button"
+            data-testid="vf09-uebung"
+            onClick={() => nav.lernpfad({ thema: "T1", titel: "Aufgabe 1", lektion: "L1", uebung: true })}
+          />
+          <button
+            type="button"
+            data-testid="vf09-lektion"
+            onClick={() => nav.lernpfad({ thema: "T1", titel: "Theorie 1", lektion: "L2" })}
+          />
+          <button
+            type="button"
+            data-testid="vf09-fach-ziel"
+            onClick={() => nav.oeffneFach({ fach: "F-T3", reiter: "aufgaben", blatt: "B-42" })}
+          />
+          <button
+            type="button"
+            data-testid="vf09-blatt-zu"
+            onClick={() => nav.meldeFachOffen?.({ fach: "F-T3", reiter: ["themen", "aufgaben"], aktuell: "aufgaben", blatt: null })}
+          />
+        </div>
+      );
+    }
+    try {
+      await act(async () => {
+        root.render(
+          <VaultContext.Provider
+            value={{ vault: { root: "C:/vault", id: "v", schema: 1, device: "pc", devices: [], stats: {} }, wechsle: () => {}, fehler: null }}
+          >
+            <Shell inhalt={() => <ProbeAnsicht />} />
+          </VaultContext.Provider>,
+        );
+      });
+      await warte();
+
+      await act(async () => ziel.querySelector<HTMLButtonElement>('[data-testid="vf09-uebung"]')!.click());
+      expect(uebungSpy).toHaveBeenCalledWith(expect.objectContaining({ titel: "Aufgabe 1" }));
+      expect(lektionSpy).not.toHaveBeenCalled();
+
+      await act(async () => ziel.querySelector<HTMLButtonElement>('[data-testid="vf09-lektion"]')!.click());
+      expect(lektionSpy).toHaveBeenCalledWith(expect.objectContaining({ titel: "Theorie 1", thema: "T1", lektion: "L2" }));
+
+      // Send a message through HansLeiste and confirm fachOffen.blatt reaches freiSteuerung.frage context.
+      const sende = async (text: string) => {
+        const feld = ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')!;
+        expect(feld).not.toBeNull();
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, text);
+          feld.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => {
+          feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        });
+        await warte();
+      };
+      await sende("Hilf mir bei 1a");
+      expect(frageSpy).toHaveBeenLastCalledWith("Hilf mir bei 1a", expect.objectContaining({ fach: "F-T3", blatt: "B-42" }));
+
+      // Opening via fachZiel and then closing the sheet in Faecher (blatt: null) must not fall back to stale fachZiel.blatt.
+      await act(async () => ziel.querySelector<HTMLButtonElement>('[data-testid="vf09-fach-ziel"]')!.click());
+      await act(async () => ziel.querySelector<HTMLButtonElement>('[data-testid="vf09-blatt-zu"]')!.click());
+      await warte();
+      await sende("Ohne Blatt weiter");
+      expect(frageSpy).toHaveBeenLastCalledWith("Ohne Blatt weiter", expect.objectContaining({ fach: "F-T3", blatt: null }));
+    } finally {
+      uebungSpy.mockRestore();
+      lektionSpy.mockRestore();
+      frageSpy.mockRestore();
+      vi.mocked(invoke).mockImplementation(vorher);
+    }
+  });
 });

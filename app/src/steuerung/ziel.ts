@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { gehirnSchrittOeffnen } from "../api";
 import { useNavigation } from "../layout/navigation";
 import type { Stufe } from "../lernen/typen";
+import { oeffneUebungEinstieg } from "../tutor/einstieg";
 import type { SteuerZiel } from "./api";
 import { gemischtQueue } from "./gemischt";
 
@@ -47,10 +48,24 @@ export function useZielOeffnen(vorher?: () => void) {
         }
         vorher?.();
         if (z.art === "karten") geheZu("wiederholen");
-        else if (z.art === "blatt") oeffneFach({ fach: z.fach, reiter: "aufgaben", blatt: z.blatt, ...(z.nr ? { nr: z.nr } : {}) });
-        else if (z.art === "probe") oeffneFach({ fach: z.fach, reiter: "probe" });
+        else if (z.art === "blatt") {
+          void oeffneUebungEinstieg({
+            titel: z.titel,
+            fachId: z.fach,
+            pruefung: z.blatt,
+            nr: z.nr ?? undefined,
+            geheZu,
+          });
+        } else if (z.art === "probe") oeffneFach({ fach: z.fach, reiter: "probe" });
         else if (z.art === "thema") lernpfad({ thema: z.thema, titel: z.titel, stufe: stufe ?? undefined });
-        else lernpfad({ thema: z.thema ?? "", titel: z.titel, lektion: z.lektion, stufe: stufe ?? undefined });
+        else
+          lernpfad({
+            thema: z.thema ?? "",
+            titel: z.titel,
+            lektion: z.lektion,
+            stufe: stufe ?? undefined,
+            ...(z.aufgabe ? { uebung: true } : {}),
+          });
       } catch (e) {
         setFehler(String(e));
       }
