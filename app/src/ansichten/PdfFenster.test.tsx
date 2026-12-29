@@ -31,7 +31,7 @@ const dokument = vi.hoisted(() => ({
 const pdfCacheUngueltig = vi.hoisted(() => vi.fn());
 // Without a cached document (the default) the viewer reads the file itself through `ladePdf`.
 const pdfSofort = vi.hoisted(() => vi.fn((): unknown => null));
-const oeffnePdfGecacht = vi.hoisted(() => vi.fn(async (): Promise<unknown> => Promise.reject(new Error("kein Cache"))));
+const oeffnePdfGecacht = vi.hoisted(() => vi.fn(async (_opts?: unknown): Promise<unknown> => Promise.reject(new Error("kein Cache"))));
 vi.mock("./pdf-laden", () => ({ ladePdf: vi.fn(async () => dokument), pdfCacheUngueltig, pdfSofort, oeffnePdfGecacht }));
 const protokolliere = vi.hoisted(() => vi.fn(async (_e: Record<string, unknown>) => {}));
 vi.mock("../brett/api", () => ({ protokolliere }));
@@ -1677,9 +1677,13 @@ describe("PdfFenster annotations", () => {
         ]),
       );
       for (let p = 1; p <= 14; p++) {
-        const c = blatt(p).querySelector("canvas")!;
-        expect(c.width).toBe(0);
-        expect(c.height).toBe(0);
+        const c = blatt(p).querySelector("canvas");
+        if (p === 1) {
+          expect(c!.width).toBe(0);
+          expect(c!.height).toBe(0);
+        } else {
+          expect(c).toBeNull();
+        }
       }
       expect(dokument.seiteEntfernen).toHaveBeenCalledTimes(14);
     } finally {
@@ -1739,6 +1743,206 @@ describe("PdfFenster annotations", () => {
 
     await act(async () => void seite1.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true, clientX: 200, clientY: 150 })));
     expect(onSynctexKlick).toHaveBeenLastCalledWith({ seite: 1, x: 50, y: 50 });
+  });
+
+  it("renders <canvas> only on active/near pages and reuses cached defaultFormat across 500 pages (VF-20)", async () => {
+    dokument.seiten = 500;
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(<PdfFenster datei="gross.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} />),
+    );
+    expect(wurzel.querySelectorAll(".pdf-blatt")).toHaveLength(500);
+    // Only page 1 (current `seite`) mounts a <canvas> before IntersectionObserver reports nearby pages.
+    expect(wurzel.querySelectorAll(".pdf-blatt canvas")).toHaveLength(1);
+    expect(blatt(1).querySelector("canvas")).not.toBeNull();
+    expect(blatt(250).querySelector("canvas")).toBeNull();
+
+    await act(async () => nahe([1, 2, 3].map((n) => ({ target: blatt(n), isIntersecting: true }))));
+    expect(wurzel.querySelectorAll(".pdf-blatt canvas")).toHaveLength(3);
+    // Default aspect ratio from page 1 (1.5) is applied to off-screen pages without O(N²) Object.values calls.
+    expect((blatt(500) as HTMLElement).style.height).toBe("900px");
+  });
+
+  it("keeps rendered canvas pixels across re-renders and frees backing store only on unmount (VF-20)", async () => {
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(<PdfFenster datei="bleibt.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} />),
+    );
+    await act(async () => nahe([1, 2].map((n) => ({ target: blatt(n), isIntersecting: true }))));
+
+    const canvas1 = blatt(1).querySelector("canvas")!;
+    const canvas2 = blatt(2).querySelector("canvas")!;
+    // After zeichne + setGezeichnet re-render, drawn canvases must keep their dimensions.
+    expect(canvas1.width).toBe(600);
+    expect(canvas1.height).toBe(900);
+    expect(canvas2.width).toBe(600);
+    expect(canvas2.height).toBe(900);
+
+    // Trigger another PdfFenster re-render (pin mode toggle) and confirm canvases are NOT cleared.
+    await act(async () => (wurzel.querySelector("[aria-label^='Anpinnen:']") as HTMLElement).click());
+    expect(canvas1.width).toBe(600);
+    expect(canvas1.height).toBe(900);
+    expect(canvas2.width).toBe(600);
+    expect(canvas2.height).toBe(900);
+
+    // Moving page 2 out of view (auf -> false) unmounts its canvas and releases its backing store.
+    await act(async () => nahe([{ target: blatt(2), isIntersecting: false }]));
+    expect(blatt(2).querySelector("canvas")).toBeNull();
+    expect(canvas2.width).toBe(0);
+    expect(canvas2.height).toBe(0);
+    expect(canvas1.width).toBe(600);
+    expect(canvas1.height).toBe(900);
+  });
+
+  it("captures scan cut-out via zeichneAusschnitt and releases the temporary offscreen canvas in finally (VF-20)", async () => {
+    const offscreenCanvases: HTMLCanvasElement[] = [];
+    const zeichneAusschnitt = vi.fn(async (_seite: number, canvas: HTMLCanvasElement, breite: number) => {
+      offscreenCanvases.push(canvas);
+      canvas.width = Math.round(breite * 0.5);
+      canvas.height = 400;
+      vi.spyOn(canvas, "getContext").mockReturnValue({
+        getImageData: () => ({ data: new Uint8ClampedArray([255, 255, 255, 255, ...Array(96).fill(255), 0, 0, 0, 255]) }),
+      } as unknown as CanvasRenderingContext2D);
+      vi.spyOn(canvas, "toDataURL").mockReturnValue("data:image/jpeg;base64,ABC");
+    });
+    (dokument as unknown as { zeichneAusschnitt?: typeof zeichneAusschnitt }).zeichneAusschnitt = zeichneAusschnitt;
+    const onStelle = vi.fn();
+    const onFehler = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    try {
+      await act(async () =>
+        root.render(
+          <PdfFenster
+            datei="scan.pdf"
+            seite={1}
+            lesen={async () => new ArrayBuffer(1)}
+            onStelle={onStelle}
+            onFehler={onFehler}
+          />,
+        ),
+      );
+      await act(async () => nahe([{ target: blatt(1), isIntersecting: true }]));
+      dokument.zeichne.mockClear();
+
+      // Enter Ausschnitt mode and draw a frame on page 1.
+      await act(async () => (wurzel.querySelector("[aria-label^='Ausschnitt:']") as HTMLElement).click());
+      const schnitt = blatt(1).querySelector(".pdf-schnitt") as HTMLElement;
+      vi.spyOn(schnitt, "getBoundingClientRect").mockReturnValue({
+        left: 0,
+        top: 0,
+        width: 200,
+        height: 200,
+        right: 200,
+        bottom: 200,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+      await act(async () => {
+        schnitt.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 20, clientY: 20 }));
+      });
+      await act(async () => {
+        schnitt.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 120, clientY: 120 }));
+      });
+      await act(async () => {
+        schnitt.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 120, clientY: 120 }));
+      });
+
+      const frageBtn = [...wurzel.querySelectorAll("button")].find((b) => b.textContent?.includes("Frag zu dieser Stelle"))!;
+      await act(async () => frageBtn.click());
+
+      expect(zeichneAusschnitt).toHaveBeenCalledTimes(1);
+      expect(dokument.zeichne).not.toHaveBeenCalled();
+      expect(onStelle).toHaveBeenCalledWith(
+        "frage",
+        expect.objectContaining({ seite: 1, bild: { medientyp: "image/jpeg", daten: "data:image/jpeg;base64,ABC" } }),
+      );
+      expect(onFehler).not.toHaveBeenCalled();
+      // Offscreen canvas backing store must be released immediately in finally.
+      expect(offscreenCanvases).toHaveLength(1);
+      expect(offscreenCanvases[0].width).toBe(0);
+      expect(offscreenCanvases[0].height).toBe(0);
+    } finally {
+      delete (dokument as unknown as { zeichneAusschnitt?: typeof zeichneAusschnitt }).zeichneAusschnitt;
+    }
+  });
+
+  it("does not re-read or re-parse the PDF after a real read/parse error in oeffnePdfGecacht (VF-20)", async () => {
+    const { ladePdf } = await import("./pdf-laden");
+    vi.mocked(ladePdf).mockClear();
+    const lesen = vi.fn(async () => new ArrayBuffer(16));
+    const meta = vi.fn(async () => ({ mtimeMs: 1000, groesse: 16 }));
+    const onFehler = vi.fn();
+
+    // Simulate oeffnePdfGecacht succeeding on meta(), reading bytes, and failing on PDF parse.
+    oeffnePdfGecacht.mockImplementationOnce(async (opts: unknown) => {
+      const o = opts as { meta: () => Promise<unknown>; lesen: () => Promise<ArrayBuffer> };
+      await o.meta();
+      await o.lesen();
+      throw new Error("Invalid PDF structure");
+    });
+
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(
+        <PdfFenster
+          datei="kaputt.pdf"
+          seite={1}
+          lesen={lesen}
+          meta={meta}
+          cacheSchluessel="pdf:kaputt.pdf"
+          onFehler={onFehler}
+        />,
+      ),
+    );
+
+    expect(meta).toHaveBeenCalledTimes(1);
+    expect(lesen).toHaveBeenCalledTimes(1);
+    expect(ladePdf).not.toHaveBeenCalled();
+    expect(onFehler).toHaveBeenCalledWith(expect.stringContaining("Invalid PDF structure"));
+  });
+
+  it("still falls back to direct read when meta() is unsupported (VF-20)", async () => {
+    const { ladePdf } = await import("./pdf-laden");
+    vi.mocked(ladePdf).mockClear();
+    const lesen = vi.fn(async () => new ArrayBuffer(16));
+    const meta = vi.fn(async () => Promise.reject(new Error("meta unsupported")));
+    const onFehler = vi.fn();
+
+    oeffnePdfGecacht.mockImplementationOnce(async (opts: unknown) => {
+      const o = opts as { meta: () => Promise<unknown> };
+      await o.meta();
+      return { dokument, stand: "s1", cacheHit: false };
+    });
+
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(
+        <PdfFenster
+          datei="fallback.pdf"
+          seite={1}
+          lesen={lesen}
+          meta={meta}
+          cacheSchluessel="pdf:fallback.pdf"
+          onFehler={onFehler}
+        />,
+      ),
+    );
+
+    expect(meta).toHaveBeenCalledTimes(1);
+    expect(lesen).toHaveBeenCalledTimes(1);
+    expect(ladePdf).toHaveBeenCalledTimes(1);
+    expect(onFehler).not.toHaveBeenCalled();
   });
 });
 
