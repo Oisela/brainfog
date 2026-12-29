@@ -1,10 +1,10 @@
-//! Level-2 step checker (#2347): a local SymPy helper (BSD) in a `python3` subprocess, used only
+//! Level-2 step checker (#2347): a local SymPy helper (BSD) in a Python 3 subprocess, used only
 //! where Level 1 answers [`PruefUrteil::Unentscheidbar`] (integrals, limits, derivatives, `≈`).
 //!
 //! Input is plain SymPy syntax (`integrate(2*x, x) = x^2 + C`, `limit(sin(x)/x, x, 0) = 1`,
 //! `sin(x) ≈ x`), never LaTeX. It is sanitised here before it leaves the process, parsed in
 //! Python with `parse_expr` against a positive list, and the child is killed after [`FRIST`].
-//! Without `python3` or `sympy` the result is [`SympyUrteil::NichtVerfuegbar`], never a panic.
+//! Without Python 3 or `sympy` the result is [`SympyUrteil::NichtVerfuegbar`], never a panic.
 
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -17,6 +17,8 @@ use super::{befund, pruefe_kette, Fehlerklasse, MatheKontext, PruefUrteil};
 const SKRIPT: &str = include_str!("stufe2.py");
 /// Hard wall-clock limit for one SymPy run (including the SymPy import).
 const FRIST: Duration = Duration::from_secs(3);
+/// Exit code of the Windows Microsoft Store `python.exe`/`python3.exe` app execution alias.
+const STORE_STUB_EXIT_CODE: i32 = 9009;
 const MAX_SCHRITT_LAENGE: usize = 500;
 const MAX_SCHRITTE: usize = 32;
 /// Names that never reach Python, even though the Python side has no builtins.
@@ -79,19 +81,59 @@ pub fn pruefe_kette_stufe2(schritte: &[&str], kontext: Option<&MatheKontext>) ->
     }
 }
 
+fn python_kandidaten_fuer(windows: bool) -> &'static [(&'static str, &'static [&'static str])] {
+    if windows {
+        &[("py", &["-3"]), ("python", &[]), ("python3", &[])]
+    } else {
+        &[("python3", &[]), ("python", &[])]
+    }
+}
+
+fn python_kandidaten() -> &'static [(&'static str, &'static [&'static str])] {
+    #[cfg(windows)]
+    {
+        python_kandidaten_fuer(true)
+    }
+    #[cfg(not(windows))]
+    {
+        python_kandidaten_fuer(false)
+    }
+}
+
 /// Checks a chain with the local SymPy helper only.
 pub fn pruefe_mit_sympy(schritte: &[&str]) -> SympyUrteil {
     if let Err(grund) = pruefe_eingabe(schritte) {
         return unbekannt(grund);
     }
-    let mut cmd = Command::new("python3");
-    cmd.args(["-I", "-c", SKRIPT]);
-    crate::sync::ohne_konsole(&mut cmd);
     let eingabe = serde_json::json!({ "schritte": schritte }).to_string();
-    match fuehre_aus(cmd, &eingabe, FRIST) {
-        Ok(ausgabe) => lies_antwort(&ausgabe),
-        Err(u) => u,
+    fuehre_mit_kandidaten(python_kandidaten(), &["-I", "-c", SKRIPT], &eingabe, FRIST)
+}
+
+fn fuehre_mit_kandidaten(
+    kandidaten: &[(&str, &[&str])],
+    skript_args: &[&str],
+    eingabe: &str,
+    frist: Duration,
+) -> SympyUrteil {
+    let mut letzter_fehler = None;
+    for &(programm, vor_args) in kandidaten {
+        let mut cmd = Command::new(programm);
+        cmd.args(vor_args).args(skript_args);
+        crate::sync::ohne_konsole(&mut cmd);
+        match fuehre_aus(cmd, eingabe, frist) {
+            Ok(ausgabe) => return lies_antwort(&ausgabe),
+            Err(SympyUrteil::NichtVerfuegbar { grund }) => letzter_fehler = Some(grund),
+            Err(urteil) => return urteil,
+        }
     }
+    SympyUrteil::NichtVerfuegbar {
+        grund: letzter_fehler.unwrap_or_else(|| "Kein Python-Interpreter gefunden.".into()),
+    }
+}
+
+fn ist_nicht_verfuegbar_exit(code: Option<i32>, ausgabe: &str) -> bool {
+    matches!(code, Some(STORE_STUB_EXIT_CODE))
+        || matches!(code, Some(c) if c != 0 && ausgabe.trim().is_empty())
 }
 
 /// Trust boundary: only short steps of plain math characters, no dunder, no attribute access,
@@ -132,24 +174,25 @@ fn pruefe_eingabe(schritte: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs `cmd` with `eingabe` on stdin; kills it after `frist`. Spawn failure = not available.
+/// Runs `cmd` with `eingabe` on stdin; kills it after `frist`. Spawn or stub failure = not available.
 fn fuehre_aus(mut cmd: Command, eingabe: &str, frist: Duration) -> Result<String, SympyUrteil> {
+    let programm = cmd.get_program().to_string_lossy().into_owned();
     let mut kind = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| SympyUrteil::NichtVerfuegbar {
-            grund: format!("python3 nicht startbar ({e})."),
+            grund: format!("{programm} nicht startbar ({e})."),
         })?;
     // Input is at most a few KiB, below any pipe buffer; a child that exits early gives BrokenPipe.
     if let Some(mut stdin) = kind.stdin.take() {
         let _ = stdin.write_all(eingabe.as_bytes());
     }
     let start = Instant::now();
-    loop {
+    let status = loop {
         match kind.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if start.elapsed() < frist => std::thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = kind.kill();
@@ -157,10 +200,19 @@ fn fuehre_aus(mut cmd: Command, eingabe: &str, frist: Duration) -> Result<String
                 return Err(unbekannt("Zeitlimit überschritten."));
             }
         }
-    }
+    };
     let mut ausgabe = String::new();
     if let Some(stdout) = kind.stdout.take() {
         let _ = stdout.take(64 * 1024).read_to_string(&mut ausgabe);
+    }
+    if ist_nicht_verfuegbar_exit(status.code(), &ausgabe) {
+        let code = status.code().unwrap_or_default();
+        let grund = if code == STORE_STUB_EXIT_CODE {
+            format!("{programm} ist ein Microsoft-Store-Stub (Exit-Code {code}).")
+        } else {
+            format!("{programm} nicht verfügbar (Exit-Code {code}).")
+        };
+        return Err(SympyUrteil::NichtVerfuegbar { grund });
     }
     Ok(ausgabe)
 }
@@ -175,12 +227,19 @@ mod tests {
     use super::*;
 
     fn sympy_da() -> bool {
-        let da = Command::new("python3")
-            .args(["-I", "-c", "import sympy"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        let laeuft = |programm: &str, vor_args: &[&str], code: &str| {
+            let mut cmd = Command::new(programm);
+            cmd.args(vor_args)
+                .args(["-I", "-c", code])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            crate::sync::ohne_konsole(&mut cmd);
+            cmd.status().is_ok_and(|s| s.success())
+        };
+        let da = python_kandidaten()
+            .iter()
+            .find(|&&(p, args)| laeuft(p, args, ""))
+            .is_some_and(|&(p, args)| laeuft(p, args, "import sympy"));
         if !da {
             eprintln!("SymPy fehlt, End-to-End-Test übersprungen.");
         }
@@ -248,6 +307,123 @@ mod tests {
             fuehre_aus(cmd, "{}", FRIST),
             Err(SympyUrteil::NichtVerfuegbar { .. })
         ));
+    }
+
+    #[test]
+    fn kandidaten_reihenfolge_windows_und_unix() {
+        assert_eq!(
+            python_kandidaten_fuer(true),
+            &[
+                ("py", &["-3"][..]),
+                ("python", &[][..]),
+                ("python3", &[][..])
+            ]
+        );
+        assert_eq!(
+            python_kandidaten_fuer(false),
+            &[("python3", &[][..]), ("python", &[][..])]
+        );
+        assert_eq!(python_kandidaten(), python_kandidaten_fuer(cfg!(windows)));
+    }
+
+    #[test]
+    fn store_stub_und_leer_fehler_exit_erkannt() {
+        assert!(ist_nicht_verfuegbar_exit(Some(STORE_STUB_EXIT_CODE), ""));
+        assert!(ist_nicht_verfuegbar_exit(
+            Some(STORE_STUB_EXIT_CODE),
+            "Python was not found"
+        ));
+        assert!(ist_nicht_verfuegbar_exit(Some(103), ""));
+        assert!(ist_nicht_verfuegbar_exit(Some(1), " \n "));
+        assert!(!ist_nicht_verfuegbar_exit(Some(1), "Traceback"));
+        assert!(!ist_nicht_verfuegbar_exit(Some(0), ""));
+        assert!(!ist_nicht_verfuegbar_exit(
+            Some(0),
+            r#"{"urteil":"korrekt"}"#
+        ));
+        assert!(!ist_nicht_verfuegbar_exit(None, ""));
+    }
+
+    #[test]
+    fn kandidaten_alle_nicht_verfuegbar() {
+        assert!(matches!(
+            fuehre_mit_kandidaten(
+                &[
+                    ("gibt-es-nicht-stufe2-a", &[]),
+                    ("gibt-es-nicht-stufe2-b", &["-3"]),
+                ],
+                &["-I", "-c", "pass"],
+                "{}",
+                FRIST,
+            ),
+            SympyUrteil::NichtVerfuegbar { .. }
+        ));
+        assert!(matches!(
+            fuehre_mit_kandidaten(&[], &[], "{}", FRIST),
+            SympyUrteil::NichtVerfuegbar { .. }
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kandidaten_fallback_bei_not_found_und_fehler_exit() {
+        let kandidaten: &[(&str, &[&str])] = &[
+            ("gibt-es-nicht-stufe2-python", &[]),
+            ("sh", &["-c", "exit 1", "sh"]),
+            (
+                "sh",
+                &[
+                    "-c",
+                    r#"test "$1" = "-3" && test "$2" = "-I" && printf '{"urteil":"korrekt"}'"#,
+                    "sh",
+                    "-3",
+                ],
+            ),
+        ];
+        assert_eq!(
+            fuehre_mit_kandidaten(kandidaten, &["-I"], "{}", FRIST),
+            SympyUrteil::Korrekt
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kandidaten_stoppt_bei_echter_antwort_und_zeitlimit() {
+        let ohne_sympy: &[(&str, &[&str])] = &[
+            (
+                "sh",
+                &[
+                    "-c",
+                    r#"printf '{"urteil":"nicht_verfuegbar","grund":"SymPy ist nicht installiert."}'"#,
+                    "sh",
+                ],
+            ),
+            ("sh", &["-c", r#"printf '{"urteil":"korrekt"}'"#, "sh"]),
+        ];
+        assert_eq!(
+            fuehre_mit_kandidaten(ohne_sympy, &[], "{}", FRIST),
+            SympyUrteil::NichtVerfuegbar {
+                grund: "SymPy ist nicht installiert.".into(),
+            }
+        );
+
+        let leere_antwort: &[(&str, &[&str])] = &[
+            ("sh", &["-c", "exit 0", "sh"]),
+            ("sh", &["-c", r#"printf '{"urteil":"korrekt"}'"#, "sh"]),
+        ];
+        assert!(matches!(
+            fuehre_mit_kandidaten(leere_antwort, &[], "{}", FRIST),
+            SympyUrteil::Unbekannt { .. }
+        ));
+
+        let zeitlimit: &[(&str, &[&str])] = &[
+            ("sleep", &["10"]),
+            ("sh", &["-c", r#"printf '{"urteil":"korrekt"}'"#, "sh"]),
+        ];
+        assert_eq!(
+            fuehre_mit_kandidaten(zeitlimit, &[], "{}", Duration::from_millis(150)),
+            unbekannt("Zeitlimit überschritten.")
+        );
     }
 
     #[cfg(unix)]
