@@ -208,8 +208,12 @@ pub async fn dateien_drive_befehl_setzen(
     state: State<'_, AppState>,
     befehl: Vec<String>,
 ) -> Result<(), String> {
-    pruefe_drive_befehl(&befehl)?;
-    with_vault(&state, |v| dateien::drive_befehl_setzen(v, &befehl))
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        pruefe_drive_befehl(&befehl)?;
+        with_vault(&state, |v| dateien::drive_befehl_setzen(v, &befehl))
+    })
+    .await
 }
 
 /// Files read of files on disk, for the band "Dateien werden eingelesen".
@@ -1418,7 +1422,8 @@ pub async fn cortex_auffrischen(
     vault: Id,
     ordner: String,
 ) -> Result<lern_core::cortex::AuffrischenErgebnis, String> {
-    cortex_auffrischen_von(&state, vault, ordner).await
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal(sprache, cortex_auffrischen_von(&state, vault, ordner).await)
 }
 
 async fn cortex_auffrischen_von(

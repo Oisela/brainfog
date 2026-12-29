@@ -57,6 +57,11 @@ fn standard_grund(grund: Option<String>) -> Option<String> {
     })
 }
 
+/// Why something is not ready, in the language of the window.
+pub(crate) fn grund_lokal(state: &AppState, grund: Option<String>) -> Option<String> {
+    grund.map(|g| crate::uebersetze(crate::aktuelle_sprache(state), g))
+}
+
 #[derive(Debug, Default)]
 pub struct TutorState {
     pub(crate) panel: TutorPanel,
@@ -435,12 +440,14 @@ pub async fn tutor_stand(
         .as_ref()
         .map(|l| l.sitzung().id());
     let (key_da, modell, kostet) = verbindungen::standard_verbindung_bereit(&app, Tutor::Frei);
-    Ok(tutor_stand_mit(
+    let mut stand = tutor_stand_mit(
         &tutor.panel,
         vault.as_ref(),
         sitzung,
         (key_da, &modell, kostet),
-    ))
+    );
+    stand.grund = grund_lokal(&state, stand.grund);
+    Ok(stand)
 }
 
 /// One turn of the panel; the text arrives piece by piece through `kanal`.
@@ -452,77 +459,84 @@ pub async fn tutor_frage(
     frage: String,
     kanal: Channel<TutorStueck>,
 ) -> Result<PanelMeldung, String> {
-    crate::inspektor::messe_async(
-        crate::inspektor::TraceKategorie::Llm,
-        "tutor_frage",
-        async {
-            let vault = aktueller_vault(&state)?;
-            crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
-            let mut prompt =
-                ki::lade_prompt(&vault, ki::STANDARD_NAME).map_err(|e| e.to_string())?;
-            let lektion = state
-                .lernen
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .map(|l| l.sitzung().lektion().clone());
-            if let Some(l) = lektion {
-                let titel = l.frontmatter.get_str("titel").unwrap_or_default();
-                let lektionen: Vec<Id> = l.id().into_iter().collect();
-                let gehirn = gefuehrt::gehirn_kontext(&vault, titel, &lektionen);
-                if !gehirn.is_empty() {
-                    prompt.text.push_str("\n\n");
-                    prompt.text.push_str(&gehirn);
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        crate::inspektor::messe_async(
+            crate::inspektor::TraceKategorie::Llm,
+            "tutor_frage",
+            async {
+                let vault = aktueller_vault(&state)?;
+                crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
+                let mut prompt =
+                    ki::lade_prompt(&vault, ki::STANDARD_NAME).map_err(|e| e.to_string())?;
+                let lektion = state
+                    .lernen
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .map(|l| l.sitzung().lektion().clone());
+                if let Some(l) = lektion {
+                    let titel = l.frontmatter.get_str("titel").unwrap_or_default();
+                    let lektionen: Vec<Id> = l.id().into_iter().collect();
+                    let gehirn = gefuehrt::gehirn_kontext(&vault, titel, &lektionen);
+                    if !gehirn.is_empty() {
+                        prompt.text.push_str("\n\n");
+                        prompt.text.push_str(&gehirn);
+                    }
                 }
-            }
-            let mut kern =
-                GeteilteSitzung::neu(&state.lernen).ok_or("Gerade läuft keine Lektion.")?;
-            // The panel gets the steps from the session itself; this adds title, subject and step n/m.
-            // An unreadable log must not cost the learner the tutor.
-            if let Ok(Some(l)) = wobinich::laufend(&vault, chrono::Local::now().fixed_offset()) {
-                if l.sitzung == kern.id().to_string() {
-                    prompt.text.push_str("\n\n");
-                    prompt.text.push_str(&l.als_text());
+                let mut kern =
+                    GeteilteSitzung::neu(&state.lernen).ok_or("Gerade läuft keine Lektion.")?;
+                // The panel gets the steps from the session itself; this adds title, subject and step n/m.
+                // An unreadable log must not cost the learner the tutor.
+                if let Ok(Some(l)) = wobinich::laufend(&vault, chrono::Local::now().fixed_offset())
+                {
+                    if l.sitzung == kern.id().to_string() {
+                        prompt.text.push_str("\n\n");
+                        prompt.text.push_str(&l.als_text());
+                    }
                 }
-            }
-            let v = verbindungen::standard_verbindung(&app, Tutor::Frei)?;
-            let gewaehlt = if v.modelle.schnell.is_empty() {
-                v.modelle.normal.clone()
-            } else {
-                v.modelle.schnell.clone()
-            };
-            let aufwand = "low".to_string();
-            let motor = verbindungen::motor_fuer(
-                &app,
-                &tutor,
-                &v,
-                gewaehlt.clone(),
-                &aufwand,
-                STANDARD_MAX_TOKENS,
-                true,
-            )
-            .await?;
-            let mut senden = |t: &str| {
-                // A closed window only loses the live view; the turn itself finishes.
-                let _ = kanal.send(TutorStueck {
-                    text: t.to_string(),
-                    ..TutorStueck::default()
-                });
-            };
-            let antwort =
-                Box::pin(
-                    tutor
-                        .panel
-                        .zug(&motor, &vault, &mut kern, &prompt, &frage, &mut senden),
+                let v = verbindungen::standard_verbindung(&app, Tutor::Frei)?;
+                let gewaehlt = if v.modelle.schnell.is_empty() {
+                    v.modelle.normal.clone()
+                } else {
+                    v.modelle.schnell.clone()
+                };
+                let aufwand = "low".to_string();
+                let motor = verbindungen::motor_fuer(
+                    &app,
+                    &tutor,
+                    &v,
+                    gewaehlt.clone(),
+                    &aufwand,
+                    STANDARD_MAX_TOKENS,
+                    true,
                 )
+                .await?;
+                let mut senden = |t: &str| {
+                    // A closed window only loses the live view; the turn itself finishes.
+                    let _ = kanal.send(TutorStueck {
+                        text: t.to_string(),
+                        ..TutorStueck::default()
+                    });
+                };
+                let antwort = Box::pin(tutor.panel.zug(
+                    &motor,
+                    &vault,
+                    &mut kern,
+                    &prompt,
+                    &frage,
+                    &mut senden,
+                ))
                 .await
                 .map_err(|e| e.to_string())?;
-            Ok(PanelMeldung {
-                meldung: melde(&gewaehlt, &aufwand, antwort.modell.as_deref()),
-                antwort,
-            })
-        },
-    )
+                Ok(PanelMeldung {
+                    meldung: melde(&gewaehlt, &aufwand, antwort.modell.as_deref()),
+                    antwort,
+                })
+            },
+        )
+        .await
+    })
     .await
 }
 
@@ -541,8 +555,15 @@ pub async fn tutor_key_da(app: tauri::AppHandle) -> Result<bool, String> {
 
 /// Stores the key in the keychain only; nothing of it is written elsewhere.
 #[tauri::command]
-pub async fn tutor_key_setzen(key: String) -> Result<(), String> {
-    blockierend(move || key_setzen_in(KONTO, &key, true)).await
+pub async fn tutor_key_setzen(
+    state: tauri::State<'_, crate::AppState>,
+    key: String,
+) -> Result<(), String> {
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal(
+        sprache,
+        blockierend(move || key_setzen_in(KONTO, &key, true)).await,
+    )
 }
 
 /// Pasted keys often carry a line break; inner whitespace means a wrong paste.
@@ -556,8 +577,9 @@ fn pruefe_key(key: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn tutor_key_entfernen() -> Result<(), String> {
-    blockierend(|| key_entfernen_aus(KONTO)).await
+pub async fn tutor_key_entfernen(state: tauri::State<'_, crate::AppState>) -> Result<(), String> {
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal(sprache, blockierend(|| key_entfernen_aus(KONTO)).await)
 }
 
 pub(crate) fn key_setzen_in(konto: &str, key: &str, retry: bool) -> Result<(), String> {
@@ -786,7 +808,7 @@ pub async fn gefuehrt_stand(
     };
     Ok(GefuehrtStand {
         bereit,
-        grund,
+        grund: grund_lokal(&state, grund),
         key_da,
         budget,
         modelle,
@@ -808,7 +830,11 @@ pub async fn gefuehrt_suche(
     state: State<'_, AppState>,
     thema: String,
 ) -> Result<Vec<TutorTreffer>, String> {
-    gefuehrt::finde(&aktueller_vault(&state)?, &thema).map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        gefuehrt::finde(&aktueller_vault(&state)?, &thema).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// Writes the start of a session; the first paid call is `gefuehrt_zug`.
@@ -825,37 +851,41 @@ pub async fn gefuehrt_start(
     lektionen: Vec<String>,
     quelle: Option<String>,
 ) -> Result<TutorAnsicht, String> {
-    if !gefuehrt_wahl_gueltig(&modell, &aufwand) {
-        return Err("Dieses Modell oder dieser Aufwand steht nicht zur Wahl.".into());
-    }
-    let verbindung = verbindung
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty());
-    if let Some(id) = verbindung.as_deref() {
-        verbindungen::gefuehrt_einmal_aus(&crate::sicherung::daten_ordner(&app)?, id, &modell)?;
-    }
-    let lektionen = lektionen
-        .iter()
-        .map(|l| l.parse())
-        .collect::<Result<Vec<Id>, _>>()
-        .map_err(|_| "Eine Lektion ist ungültig.".to_string())?;
-    let quelle = quelle
-        .map(|q| q.parse())
-        .transpose()
-        .map_err(|_| "Diese Quelle gibt es nicht.".to_string())?;
-    let vault = aktueller_vault(&state)?;
-    let start = Start {
-        thema,
-        modus,
-        verbindung,
-        modell,
-        aufwand,
-        lektionen,
-        quelle,
-    };
-    TutorSitzung::starte(&vault, start)
-        .and_then(|s| s.ansicht())
-        .map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        if !gefuehrt_wahl_gueltig(&modell, &aufwand) {
+            return Err("Dieses Modell oder dieser Aufwand steht nicht zur Wahl.".into());
+        }
+        let verbindung = verbindung
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        if let Some(id) = verbindung.as_deref() {
+            verbindungen::gefuehrt_einmal_aus(&crate::sicherung::daten_ordner(&app)?, id, &modell)?;
+        }
+        let lektionen = lektionen
+            .iter()
+            .map(|l| l.parse())
+            .collect::<Result<Vec<Id>, _>>()
+            .map_err(|_| "Eine Lektion ist ungültig.".to_string())?;
+        let quelle = quelle
+            .map(|q| q.parse())
+            .transpose()
+            .map_err(|_| "Diese Quelle gibt es nicht.".to_string())?;
+        let vault = aktueller_vault(&state)?;
+        let start = Start {
+            thema,
+            modus,
+            verbindung,
+            modell,
+            aufwand,
+            lektionen,
+            quelle,
+        };
+        TutorSitzung::starte(&vault, start)
+            .and_then(|s| s.ansicht())
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// An earlier session as it was left. Calls nothing, whatever is due.
@@ -864,9 +894,13 @@ pub async fn gefuehrt_laden(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<TutorAnsicht, String> {
-    TutorSitzung::lade(&aktueller_vault(&state)?, sitzungs_id(&id)?)
-        .and_then(|s| s.ansicht())
-        .map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        TutorSitzung::lade(&aktueller_vault(&state)?, sitzungs_id(&id)?)
+            .and_then(|s| s.ansicht())
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// One action of the learner: written to the log, never a call to the model.
@@ -877,12 +911,16 @@ pub async fn gefuehrt_aktion(
     id: String,
     aktion: TutorAktion,
 ) -> Result<TutorAnsicht, String> {
-    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let mut s = TutorSitzung::lade(&aktueller_vault(&state)?, sitzungs_id(&id)?)
-        .map_err(|e| e.to_string())?;
-    s.aktion(aktion)
-        .and_then(|()| s.ansicht())
-        .map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+        let mut s = TutorSitzung::lade(&aktueller_vault(&state)?, sitzungs_id(&id)?)
+            .map_err(|e| e.to_string())?;
+        s.aktion(aktion)
+            .and_then(|()| s.ansicht())
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// One paid turn, only ever on a click of the learner. Shares the slot of the panel:
@@ -896,56 +934,60 @@ pub async fn gefuehrt_zug(
     art: Zugart,
     kanal: Channel<TutorStueck>,
 ) -> Result<GefuehrtZug, String> {
-    crate::inspektor::messe_async(
-        crate::inspektor::TraceKategorie::Llm,
-        "gefuehrt_zug",
-        async {
-            let vault = aktueller_vault(&state)?;
-            crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
-            lern_core::absturz::setze_breadcrumb(&vault, "tutor_runde");
-            // Slot first: read before it, a second click would pay for a turn on an old state.
-            let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-            let mut sitzung =
-                TutorSitzung::lade(&vault, sitzungs_id(&id)?).map_err(|e| e.to_string())?;
-            // A session synced from another version may name a model without a price here.
-            if !gefuehrt_wahl_gueltig(sitzung.modell(), sitzung.aufwand()) {
-                return Err("Das Modell dieser Sitzung steht hier nicht zur Wahl.".into());
-            }
-            let (v, modell) = verbindung_fuer_sitzung(
-                &crate::sicherung::daten_ordner(&app)?,
-                sitzung.verbindung(),
-                sitzung.modell(),
-            )?;
-            let verbindung = bezeichnung(&v, &modell);
-            let mut senden = |t: &str| {
-                // A closed window only loses the live view; the turn itself finishes.
-                let _ = kanal.send(TutorStueck {
-                    text: t.to_string(),
-                    ..TutorStueck::default()
-                });
-            };
-            let motor = verbindungen::motor_fuer(
-                &app,
-                &tutor,
-                &v,
-                modell.clone(),
-                sitzung.aufwand(),
-                LEHR_MAX_TOKENS,
-                true,
-            )
-            .await?;
-            let antwort = Box::pin(gefuehrter_zug(&motor, &mut sitzung, art, &mut senden))
-                .await
-                .map_err(|e| e.to_string())?;
-            let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
-            Ok(GefuehrtZug {
-                meldung: melde(&modell, sitzung.aufwand(), antwort.modell.as_deref()),
-                antwort,
-                ansicht,
-                verbindung,
-            })
-        },
-    )
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        crate::inspektor::messe_async(
+            crate::inspektor::TraceKategorie::Llm,
+            "gefuehrt_zug",
+            async {
+                let vault = aktueller_vault(&state)?;
+                crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
+                lern_core::absturz::setze_breadcrumb(&vault, "tutor_runde");
+                // Slot first: read before it, a second click would pay for a turn on an old state.
+                let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+                let mut sitzung =
+                    TutorSitzung::lade(&vault, sitzungs_id(&id)?).map_err(|e| e.to_string())?;
+                // A session synced from another version may name a model without a price here.
+                if !gefuehrt_wahl_gueltig(sitzung.modell(), sitzung.aufwand()) {
+                    return Err("Das Modell dieser Sitzung steht hier nicht zur Wahl.".into());
+                }
+                let (v, modell) = verbindung_fuer_sitzung(
+                    &crate::sicherung::daten_ordner(&app)?,
+                    sitzung.verbindung(),
+                    sitzung.modell(),
+                )?;
+                let verbindung = bezeichnung(&v, &modell);
+                let mut senden = |t: &str| {
+                    // A closed window only loses the live view; the turn itself finishes.
+                    let _ = kanal.send(TutorStueck {
+                        text: t.to_string(),
+                        ..TutorStueck::default()
+                    });
+                };
+                let motor = verbindungen::motor_fuer(
+                    &app,
+                    &tutor,
+                    &v,
+                    modell.clone(),
+                    sitzung.aufwand(),
+                    LEHR_MAX_TOKENS,
+                    true,
+                )
+                .await?;
+                let antwort = Box::pin(gefuehrter_zug(&motor, &mut sitzung, art, &mut senden))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
+                Ok(GefuehrtZug {
+                    meldung: melde(&modell, sitzung.aufwand(), antwort.modell.as_deref()),
+                    antwort,
+                    ansicht,
+                    verbindung,
+                })
+            },
+        )
+        .await
+    })
     .await
 }
 
@@ -955,9 +997,13 @@ pub async fn gefuehrt_gehirnbild(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<TutorGehirnbild, String> {
-    TutorSitzung::lade(&aktueller_vault(&state)?, sitzungs_id(&id)?)
-        .and_then(|s| s.gehirnbild())
-        .map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        TutorSitzung::lade(&aktueller_vault(&state)?, sitzungs_id(&id)?)
+            .and_then(|s| s.gehirnbild())
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// The text the app read out of a PDF; the source is created on the first time.
@@ -1026,11 +1072,15 @@ pub async fn tutor_zeitraum_start_setzen(
     state: State<'_, AppState>,
     start: Option<u32>,
 ) -> Result<Budgetstand, String> {
-    let vault = aktueller_vault(&state)?;
-    ki::setze_zeitraum_start(&vault, start).map_err(|e| e.to_string())?;
-    let stand = ki::budgetstand(&vault).map_err(|e| e.to_string())?;
-    melde_api_verbrauch(&app);
-    Ok(stand)
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&state)?;
+        ki::setze_zeitraum_start(&vault, start).map_err(|e| e.to_string())?;
+        let stand = ki::budgetstand(&vault).map_err(|e| e.to_string())?;
+        melde_api_verbrauch(&app);
+        Ok(stand)
+    })
+    .await
 }
 
 /// The limit of one connection on top of the total; `None` removes it.
@@ -1041,11 +1091,15 @@ pub async fn tutor_budget_verbindung_setzen(
     id: String,
     budget_usd: Option<f64>,
 ) -> Result<Budgetstand, String> {
-    let vault = aktueller_vault(&state)?;
-    ki::setze_budget_verbindung(&vault, &id, budget_usd).map_err(|e| e.to_string())?;
-    let stand = ki::budgetstand(&vault).map_err(|e| e.to_string())?;
-    melde_api_verbrauch(&app);
-    Ok(stand)
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&state)?;
+        ki::setze_budget_verbindung(&vault, &id, budget_usd).map_err(|e| e.to_string())?;
+        let stand = ki::budgetstand(&vault).map_err(|e| e.to_string())?;
+        melde_api_verbrauch(&app);
+        Ok(stand)
+    })
+    .await
 }
 
 /// What the view shows before a part is sent to the tutor. Without a key nothing is offered.
@@ -1139,7 +1193,7 @@ pub async fn korrektur_stand(
     let pruefung = crate::pruefung_zur_probe(&vault, probe)?;
     let (key_da, modell, kostet) =
         verbindungen::standard_verbindung_bereit(&app, Tutor::Vorbereiten);
-    korrektur_stand_mit(
+    let stand = korrektur_stand_mit(
         &tutor.panel,
         &vault,
         probe,
@@ -1148,7 +1202,10 @@ pub async fn korrektur_stand(
         &text,
         foto,
         (key_da, &modell, kostet),
-    )
+    );
+    let mut stand = crate::lokal(crate::aktuelle_sprache(&state), stand)?;
+    stand.grund = grund_lokal(&state, stand.grund);
+    Ok(stand)
 }
 
 /// One paid call, only ever on a click. Writes a proposal, never a correction: those come from
@@ -1163,38 +1220,42 @@ pub async fn korrektur_vorschlag_holen(
     text: String,
     foto: Option<String>,
 ) -> Result<KorrekturErgebnis, String> {
-    let vault = aktueller_vault(&state)?;
-    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let probe: Id = crate::parse_id(&probe)?;
-    let pruefung = crate::pruefung_zur_probe(&vault, probe)?;
-    // The core decodes before it measures; some room for line breaks, as `bild_anhaenge_pruefen`.
-    if foto.as_ref().is_some_and(|f| {
-        crate::schutz::base64_zu_gross(f.len(), lern_core::bruecke::MAX_BILD + 1024)
-    }) {
-        return Err("Das Foto ist zu groß (höchstens 2 MB).".into());
-    }
-    let foto = foto
-        .as_deref()
-        .map(korrektur::foto_pruefen)
-        .transpose()
-        .map_err(|e| e.to_string())?;
-    let auftrag = korrektur::auftrag(&vault, probe, &pruefung, &nr, Some(&text), foto)
-        .map_err(|e| e.to_string())?;
-    let v = verbindungen::standard_verbindung(&app, Tutor::Vorbereiten)?;
-    let aufwand = verbindungen::vorbereiten_aufwand_aus(&crate::sicherung::daten_ordner(&app)?);
-    let motor = verbindungen::motor_fuer(
-        &app,
-        &tutor,
-        &v,
-        v.modelle.normal.clone(),
-        &aufwand,
-        KORREKTUR_MAX_TOKENS,
-        true,
-    )
-    .await?;
-    korrektur_vorschlagen(&motor, &vault, &auftrag)
-        .await
-        .map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&state)?;
+        let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+        let probe: Id = crate::parse_id(&probe)?;
+        let pruefung = crate::pruefung_zur_probe(&vault, probe)?;
+        // The core decodes before it measures; some room for line breaks, as `bild_anhaenge_pruefen`.
+        if foto.as_ref().is_some_and(|f| {
+            crate::schutz::base64_zu_gross(f.len(), lern_core::bruecke::MAX_BILD + 1024)
+        }) {
+            return Err("Das Foto ist zu groß (höchstens 2 MB).".into());
+        }
+        let foto = foto
+            .as_deref()
+            .map(korrektur::foto_pruefen)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        let auftrag = korrektur::auftrag(&vault, probe, &pruefung, &nr, Some(&text), foto)
+            .map_err(|e| e.to_string())?;
+        let v = verbindungen::standard_verbindung(&app, Tutor::Vorbereiten)?;
+        let aufwand = verbindungen::vorbereiten_aufwand_aus(&crate::sicherung::daten_ordner(&app)?);
+        let motor = verbindungen::motor_fuer(
+            &app,
+            &tutor,
+            &v,
+            v.modelle.normal.clone(),
+            &aufwand,
+            KORREKTUR_MAX_TOKENS,
+            true,
+        )
+        .await?;
+        korrektur_vorschlagen(&motor, &vault, &auftrag)
+            .await
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// The newest proposal per part; reads only.
@@ -1203,8 +1264,12 @@ pub async fn korrektur_vorschlaege(
     state: State<'_, AppState>,
     probe: String,
 ) -> Result<Vec<KorrekturVorschlag>, String> {
-    let probe: Id = crate::parse_id(&probe)?;
-    korrektur::vorschlaege(&aktueller_vault(&state)?, probe).map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let probe: Id = crate::parse_id(&probe)?;
+        korrektur::vorschlaege(&aktueller_vault(&state)?, probe).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// Whether a generated exam can be written now, its mix and what it costs at most. Reads only.
@@ -1275,7 +1340,7 @@ pub async fn ki_probe_stand(
         verbindungen::standard_verbindung_bereit(&app, Tutor::Vorbereiten);
     let heute = chrono::Local::now().date_naive();
     let optionen = optionen.unwrap_or_default();
-    Ok(ki_probe_stand_mit(
+    let mut stand = ki_probe_stand_mit(
         &tutor.panel,
         &vault,
         &fach_id,
@@ -1283,7 +1348,9 @@ pub async fn ki_probe_stand(
         dauer_min,
         &optionen,
         (key_da, &modell, kostet),
-    ))
+    );
+    stand.grund = grund_lokal(&state, stand.grund);
+    Ok(stand)
 }
 
 /// One paid call, only ever on a click of the learner. Shares the slot of the panel: the budget
@@ -1297,32 +1364,36 @@ pub async fn ki_probe_erzeugen(
     dauer_min: Option<u32>,
     optionen: Option<kiprobe::Optionen>,
 ) -> Result<ProbeErzeugt, String> {
-    let vault = aktueller_vault(&state)?;
-    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let heute = chrono::Local::now().date_naive();
-    let auftrag = kiprobe::auftrag_mit(
-        &vault,
-        &fach_id,
-        heute,
-        dauer_min,
-        &optionen.unwrap_or_default(),
-    )
-    .map_err(|e| e.to_string())?;
-    let v = verbindungen::standard_verbindung(&app, Tutor::Vorbereiten)?;
-    let aufwand = verbindungen::vorbereiten_aufwand_aus(&crate::sicherung::daten_ordner(&app)?);
-    let motor = verbindungen::motor_fuer(
-        &app,
-        &tutor,
-        &v,
-        v.modelle.normal.clone(),
-        &aufwand,
-        PROBE_MAX_TOKENS,
-        true,
-    )
-    .await?;
-    probe_erzeugen(&motor, &vault, &auftrag)
-        .await
-        .map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&state)?;
+        let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+        let heute = chrono::Local::now().date_naive();
+        let auftrag = kiprobe::auftrag_mit(
+            &vault,
+            &fach_id,
+            heute,
+            dauer_min,
+            &optionen.unwrap_or_default(),
+        )
+        .map_err(|e| e.to_string())?;
+        let v = verbindungen::standard_verbindung(&app, Tutor::Vorbereiten)?;
+        let aufwand = verbindungen::vorbereiten_aufwand_aus(&crate::sicherung::daten_ordner(&app)?);
+        let motor = verbindungen::motor_fuer(
+            &app,
+            &tutor,
+            &v,
+            v.modelle.normal.clone(),
+            &aufwand,
+            PROBE_MAX_TOKENS,
+            true,
+        )
+        .await?;
+        probe_erzeugen(&motor, &vault, &auftrag)
+            .await
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[cfg(test)]

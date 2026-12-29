@@ -291,8 +291,12 @@ pub async fn liveblick_starten(
     state: State<'_, AppState>,
     quelle: Quelle,
 ) -> Result<LiveStand, String> {
-    let v = vault_wenn(&state);
-    blockierend(move || starten(&mut sitzung(), quelle, v.as_ref())).await
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let v = vault_wenn(&state);
+        blockierend(move || starten(&mut sitzung(), quelle, v.as_ref())).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -302,35 +306,52 @@ pub async fn liveblick_stoppen() {
 
 #[tauri::command]
 pub async fn liveblick_status(state: State<'_, AppState>) -> Result<LiveStand, String> {
-    let v = vault_wenn(&state);
-    blockierend(move || stand(&mut sitzung(), v.as_ref())).await
-}
-
-#[tauri::command]
-pub async fn liveblick_pause(pausiert: bool) -> Result<LiveStand, String> {
-    pausieren(&mut sitzung(), pausiert)
-}
-
-// Decoding and diffing a full frame takes a moment: off the async worker.
-#[tauri::command]
-pub async fn liveblick_frame(
-    png_base64: String,
-    vertikal_drehen: Option<bool>,
-) -> Result<LiveStand, String> {
-    blockierend(move || {
-        frame(
-            &mut sitzung(),
-            &png_base64,
-            vertikal_drehen.unwrap_or(false),
-        )
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let v = vault_wenn(&state);
+        blockierend(move || stand(&mut sitzung(), v.as_ref())).await
     })
     .await
 }
 
 #[tauri::command]
+pub async fn liveblick_pause(
+    state: tauri::State<'_, crate::AppState>,
+    pausiert: bool,
+) -> Result<LiveStand, String> {
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal(sprache, pausieren(&mut sitzung(), pausiert))
+}
+
+// Decoding and diffing a full frame takes a moment: off the async worker.
+#[tauri::command]
+pub async fn liveblick_frame(
+    state: tauri::State<'_, crate::AppState>,
+    png_base64: String,
+    vertikal_drehen: Option<bool>,
+) -> Result<LiveStand, String> {
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal(
+        sprache,
+        blockierend(move || {
+            frame(
+                &mut sitzung(),
+                &png_base64,
+                vertikal_drehen.unwrap_or(false),
+            )
+        })
+        .await,
+    )
+}
+
+#[tauri::command]
 pub async fn liveblick_schauen(state: State<'_, AppState>) -> Result<Blickbild, String> {
-    let v = vault_wenn(&state);
-    blockierend(move || schauen(&mut sitzung(), v.as_ref())).await
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let v = vault_wenn(&state);
+        blockierend(move || schauen(&mut sitzung(), v.as_ref())).await
+    })
+    .await
 }
 
 struct FensterZiel {

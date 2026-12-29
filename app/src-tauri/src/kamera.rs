@@ -690,8 +690,12 @@ pub async fn kamera_kalibrierung_laden(
     app_state: State<'_, AppState>,
     kamera_id: Option<String>,
 ) -> Result<KameraKalibrierungStand, String> {
-    let vault = aktueller_vault(&app_state)?;
-    blockierend(move || kalibrierung_laden_in(&vault, kamera_id.as_deref())).await
+    let sprache = crate::aktuelle_sprache(&app_state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&app_state)?;
+        blockierend(move || kalibrierung_laden_in(&vault, kamera_id.as_deref())).await
+    })
+    .await
 }
 
 /// Validates and atomically saves one camera's 4-corner calibration under `.lern/kamera/`.
@@ -700,8 +704,12 @@ pub async fn kamera_kalibrierung_speichern(
     app_state: State<'_, AppState>,
     profil: KameraProfil,
 ) -> Result<KameraProfil, String> {
-    let vault = aktueller_vault(&app_state)?;
-    blockierend(move || kalibrierung_speichern_in(&vault, profil)).await
+    let sprache = crate::aktuelle_sprache(&app_state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&app_state)?;
+        blockierend(move || kalibrierung_speichern_in(&vault, profil)).await
+    })
+    .await
 }
 
 /// Rectifies one camera frame via `B0` homography, checks motion/stability and rate limits,
@@ -712,22 +720,26 @@ pub async fn kamera_frame_verarbeiten(
     state: State<'_, KameraState>,
     auftrag: FrameAuftrag,
 ) -> Result<FrameErgebnis, String> {
-    let vault = aktueller_vault(&app_state)?;
-    let sitzung = Arc::clone(&state.sitzung);
-    let jetzt = Local::now().fixed_offset();
-    #[allow(unused_mut)]
-    let mut ergebnis = blockierend(move || {
-        let mut guard = sperre(&sitzung);
-        verarbeite_frame(&vault, &mut guard, auftrag, jetzt)
-    })
-    .await?;
-    #[cfg(feature = "sprache")]
-    if ergebnis.gesendet {
-        if let Some(ref jpeg) = ergebnis.jpeg_base64 {
-            ergebnis.an_live_gesendet = state.versuche_live_bild_senden(jpeg);
+    let sprache = crate::aktuelle_sprache(&app_state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&app_state)?;
+        let sitzung = Arc::clone(&state.sitzung);
+        let jetzt = Local::now().fixed_offset();
+        #[allow(unused_mut)]
+        let mut ergebnis = blockierend(move || {
+            let mut guard = sperre(&sitzung);
+            verarbeite_frame(&vault, &mut guard, auftrag, jetzt)
+        })
+        .await?;
+        #[cfg(feature = "sprache")]
+        if ergebnis.gesendet {
+            if let Some(ref jpeg) = ergebnis.jpeg_base64 {
+                ergebnis.an_live_gesendet = state.versuche_live_bild_senden(jpeg);
+            }
         }
-    }
-    Ok(ergebnis)
+        Ok(ergebnis)
+    })
+    .await
 }
 
 struct FotoAuftrag {
@@ -794,18 +806,22 @@ pub async fn kamera_foto_speichern(
     spiegeln: Option<bool>,
     fach: Option<String>,
 ) -> Result<FotoErgebnis, String> {
-    let vault = aktueller_vault(&app_state)?;
-    let sitzung = Arc::clone(&state.sitzung);
-    let jetzt = Local::now().fixed_offset();
-    let auftrag = FotoAuftrag {
-        bild_base64,
-        ecken,
-        kontrast_an,
-        drehung_grad,
-        spiegeln,
-        fach,
-    };
-    blockierend(move || foto_speichern_in(&vault, &sitzung, auftrag, jetzt)).await
+    let sprache = crate::aktuelle_sprache(&app_state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&app_state)?;
+        let sitzung = Arc::clone(&state.sitzung);
+        let jetzt = Local::now().fixed_offset();
+        let auftrag = FotoAuftrag {
+            bild_base64,
+            ecken,
+            kontrast_an,
+            drehung_grad,
+            spiegeln,
+            fach,
+        };
+        blockierend(move || foto_speichern_in(&vault, &sitzung, auftrag, jetzt)).await
+    })
+    .await
 }
 
 /// Resets the motion/stability baseline (e.g. after switching camera or changing corners).

@@ -87,6 +87,7 @@ mod erklaer;
 mod feedback_thread;
 mod ideen;
 mod inspektor;
+mod ipc_text;
 mod meine_feedbacks;
 
 #[cfg(feature = "abo-motor")]
@@ -131,8 +132,9 @@ pub struct AppState {
     sprache: Mutex<String>,
 }
 
+pub(crate) use ipc_text::{lokal, lokal_async, uebersetze};
+
 pub(crate) const NO_VAULT: &str = "Es ist kein Vault geöffnet.";
-pub(crate) const NO_VAULT_EN: &str = "No vault is open.";
 
 pub(crate) fn normalisiere_sprache(sprache: &str) -> &'static str {
     if sprache.trim().to_ascii_lowercase().starts_with("en") {
@@ -167,8 +169,14 @@ pub(crate) fn ipc_fehler(sprache: &str, de: impl Into<String>, en: impl Into<Str
     }
 }
 
+/// The language of the window for code that only has the app; German before the state is there.
+pub(crate) fn sprache_von<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> &'static str {
+    app.try_state::<AppState>()
+        .map_or("de", |state| aktuelle_sprache(&state))
+}
+
 pub(crate) fn no_vault(sprache: &str) -> String {
-    ipc_fehler(sprache, NO_VAULT, NO_VAULT_EN)
+    uebersetze(sprache, NO_VAULT.to_string())
 }
 
 pub(crate) fn kern_fehler(sprache: &str, e: lern_core::Error) -> String {
@@ -181,10 +189,6 @@ pub(crate) fn ablauf_fehler(sprache: &str, e: AblaufFehler) -> String {
 
 pub(crate) fn ki_fehler(sprache: &str, e: lern_core::ki::KiFehler) -> String {
     e.meldung(normalisiere_sprache(sprache))
-}
-
-fn fehler(e: AblaufFehler) -> String {
-    e.to_string()
 }
 
 fn aktueller_vault(state: &AppState) -> Result<Vault, String> {
@@ -225,21 +229,17 @@ pub fn lektion_starten_mit(
     let sprache = aktuelle_sprache(state);
     let tiefe: Tiefe = tiefe
         .map(|t| t.parse::<Tiefe>())
-        .transpose()?
+        .transpose()
+        .map_err(|e| uebersetze(sprache, e))?
         .unwrap_or_default();
     let vault = aktueller_vault(state)?;
     let id: Id = lektion
         .parse()
-        .map_err(|_| ipc_fehler(sprache, "Ungültige Lektions-ID.", "Invalid lesson ID."))?;
+        .map_err(|_| uebersetze(sprache, "Ungültige Lektions-ID.".into()))?;
     let stufe: Option<Stufe> = stufe
         .map(|s| {
-            s.parse().map_err(|_| {
-                ipc_fehler(
-                    sprache,
-                    format!("Unbekannte Stufe {s:?}."),
-                    format!("Unknown level {s:?}."),
-                )
-            })
+            s.parse()
+                .map_err(|_| uebersetze(sprache, format!("Unbekannte Stufe {s:?}.")))
         })
         .transpose()?;
     let mut guard = state.lernen.lock().unwrap_or_else(|e| e.into_inner());
@@ -386,7 +386,7 @@ fn oeffnen_und_wachen<R: tauri::Runtime>(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let summary = open_vault(&state, path).map_err(|e| e.to_string())?;
+    let summary = open_vault(&state, path).map_err(|e| kern_fehler(aktuelle_sprache(&state), e))?;
     let vault = aktueller_vault(&state)?;
     let gewechselt = alter_vault.as_ref().map(|v| v.root()) != Some(vault.root());
     if gewechselt {
@@ -432,7 +432,7 @@ fn with_vault<T>(
     f: impl FnOnce(&Vault) -> lern_core::Result<T>,
 ) -> Result<T, String> {
     let vault = aktueller_vault(state)?;
-    f(&vault).map_err(core_err)
+    f(&vault).map_err(|e| uebersetze(aktuelle_sprache(state), core_err(e)))
 }
 
 /// Like [`with_vault`] for steps that have their own German error text (unknown IDs).
@@ -441,7 +441,7 @@ fn with_vault_text<T>(
     f: impl FnOnce(&Vault) -> Result<T, String>,
 ) -> Result<T, String> {
     let vault = aktueller_vault(state)?;
-    f(&vault)
+    lokal(aktuelle_sprache(state), f(&vault))
 }
 
 /// Subjects with days until the exam and stage progress per topic.
@@ -939,10 +939,14 @@ pub fn sende_feedback(
     anhang: FeedbackAnhang,
     app_version: &str,
 ) -> Result<String, String> {
+    let sprache = aktuelle_sprache(state);
     let guard = state.vault.lock().unwrap_or_else(|e| e.into_inner());
-    let vault = guard
-        .as_ref()
-        .ok_or_else(|| "Kein Vault geöffnet. Das Feedback wurde nicht gespeichert.".to_string())?;
+    let vault = guard.as_ref().ok_or_else(|| {
+        uebersetze(
+            sprache,
+            "Kein Vault geöffnet. Das Feedback wurde nicht gespeichert.".into(),
+        )
+    })?;
     let ist_sprache = anhang.sprache.is_some();
     let mut hinweise: Vec<String> = anhang.screenshot_hinweis.into_iter().collect();
     let screenshot = png_aus_base64(anhang.screenshot.as_deref(), "Screenshot", &mut hinweise);
@@ -1008,11 +1012,14 @@ pub fn sende_feedback(
     };
     match feedback::speichere(vault, &fb) {
         Ok(path) => Ok(path.display().to_string()),
-        Err(lern_core::Error::EmptyFeedback) if ist_sprache => {
-            Err("Im Sprach-Feedback war kein Wort zu verstehen.".to_string())
+        Err(lern_core::Error::EmptyFeedback) if ist_sprache => Err(uebersetze(
+            sprache,
+            "Im Sprach-Feedback war kein Wort zu verstehen.".into(),
+        )),
+        Err(lern_core::Error::EmptyFeedback) => {
+            Err(uebersetze(sprache, "Bitte schreib kurz etwas auf.".into()))
         }
-        Err(lern_core::Error::EmptyFeedback) => Err("Bitte schreib kurz etwas auf.".to_string()),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(kern_fehler(sprache, e)),
     }
 }
 
@@ -1216,20 +1223,26 @@ pub fn weiter_starten(
     jetzt: chrono::DateTime<chrono::FixedOffset>,
     t_ms: f64,
 ) -> Result<Stand, String> {
+    let sprache = aktuelle_sprache(state);
     let vault = aktueller_vault(state)?;
     let einstieg = heute::heute(&vault, jetzt)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| kern_fehler(sprache, e))?
         .weiter
-        .ok_or_else(|| "Es gibt noch keine Lektion zum Weitermachen.".to_string())?;
+        .ok_or_else(|| {
+            uebersetze(
+                sprache,
+                "Es gibt noch keine Lektion zum Weitermachen.".into(),
+            )
+        })?;
     let id: Id = einstieg
         .lektion
         .parse()
-        .map_err(|_| "Ungültige Lektions-ID.".to_string())?;
+        .map_err(|_| uebersetze(sprache, "Ungültige Lektions-ID.".into()))?;
     let mut guard = state.lernen.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(laufend) = guard.as_mut() {
         let stand = laufend
             .aktion(Aktion::Uhr, lernen::zeit(t_ms))
-            .map_err(fehler)?;
+            .map_err(|e| ablauf_fehler(sprache, e))?;
         if stand.lektion == einstieg.lektion && stand.ansicht.phase != Phase::Beendet {
             return Ok(stand);
         }
@@ -1241,7 +1254,7 @@ pub fn weiter_starten(
         einstieg.schritt.as_deref(),
         lernen::zeit(t_ms),
     )
-    .map_err(fehler)?;
+    .map_err(|e| ablauf_fehler(sprache, e))?;
     if let Some(mut alt) = guard.replace(sitzung) {
         let _ = alt.aktion(Aktion::Abbruch, lernen::zeit(t_ms));
     }
@@ -1381,11 +1394,12 @@ async fn lektion_voraussetzungen(
     state: State<'_, AppState>,
     lektion: String,
 ) -> Result<Vec<Voraussetzung>, String> {
+    let sprache = aktuelle_sprache(&state);
     let id: Id = lektion
         .parse()
-        .map_err(|_| "Ungültige Lektions-ID.".to_string())?;
+        .map_err(|_| uebersetze(sprache, "Ungültige Lektions-ID.".into()))?;
     lernen::unsichere_voraussetzungen(&aktueller_vault(&state)?, id, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())
+        .map_err(|e| kern_fehler(sprache, e))
 }
 
 #[tauri::command]
@@ -1659,7 +1673,7 @@ async fn update_sichern(
     version: String,
 ) -> Result<UpdateSicherung, String> {
     let vault = aktueller_vault(&state)?;
-    let dest = sicherung::auto_ordner(&sicherung::backup_basis(&app)?, &vault)?;
+    let dest = sicherung::auto_ordner(&sicherung::backup_basis(&app)?, &vault, sprache_von(&app))?;
     update_sichern_nach(&state, &dest, &version)
 }
 
@@ -1760,12 +1774,15 @@ pub(crate) fn erlaubter_abwurf_pfad(
     abwurf: &AbwurfPfade,
     pfad: &Path,
 ) -> Result<std::path::PathBuf, String> {
-    let echt = std::fs::canonicalize(pfad).map_err(|_| "Datei nicht lesbar.".to_string())?;
+    let sprache = aktuelle_sprache(state);
+    let echt = std::fs::canonicalize(pfad)
+        .map_err(|_| uebersetze(sprache, "Datei nicht lesbar.".into()))?;
     if !abwurf.enthaelt(&echt) && !pfad_im_vault(state, &echt) {
-        return Err(
+        return Err(uebersetze(
+            sprache,
             "Diese Datei liegt außerhalb der erlaubten Ordner (nur im Vault oder direkt ins Fenster gezogen)."
-                .to_string(),
-        );
+                .into(),
+        ));
     }
     Ok(echt)
 }
@@ -1859,57 +1876,37 @@ async fn applets_liste(
     applets_liste_von(&state, &fach_id)
 }
 
-/// The edit errors a user can run into, localized; the rest falls back to `kern_fehler`.
+/// The edit errors a user can run into, in German; the rest stays as the core words it.
 fn bearbeiten_err(e: lern_core::Error) -> String {
-    bearbeiten_err_fuer("de", e)
-}
-
-pub(crate) fn bearbeiten_err_fuer(sprache: &str, e: lern_core::Error) -> String {
     let text = e.to_string();
     let bekannt = [
         (
             "read-only in the app",
             "Das kommt aus einem Import und ist in der App schreibgeschützt.",
-            "This comes from an import and is read-only in the app.",
         ),
-        (
-            "title is empty",
-            "Der Name darf nicht leer sein.",
-            "The name must not be empty.",
-        ),
-        (
-            "text must be one line",
-            "Das muss in eine Zeile passen.",
-            "This must fit on one line.",
-        ),
-        (
-            "must be one line",
-            "Der Name muss in eine Zeile passen.",
-            "The name must fit on one line.",
-        ),
+        ("title is empty", "Der Name darf nicht leer sein."),
+        ("text must be one line", "Das muss in eine Zeile passen."),
+        ("must be one line", "Der Name muss in eine Zeile passen."),
         (
             "share their position",
             "Die beiden Themen haben keine eigene Nummer (nr), darum entscheidet der Titel. Die Reihenfolge lässt sich hier nicht ändern.",
-            "Both topics have no own number (nr), so the title decides their order. You cannot reorder them here.",
         ),
         (
             "please change it by hand",
             "Diese Zeile ist ungewöhnlich geschrieben. Bitte in der Datei selbst ändern.",
-            "This line uses an unusual format. Please edit it directly in the file.",
         ),
     ];
     bekannt
         .iter()
-        .find(|(muster, _, _)| text.contains(muster))
-        .map(|(_, de, en)| ipc_fehler(sprache, *de, *en))
-        .unwrap_or_else(|| kern_fehler(sprache, e))
+        .find(|(muster, _)| text.contains(muster))
+        .map(|(_, de)| de.to_string())
+        .unwrap_or(text)
 }
 
 /// Swaps the places of two topics of one chapter (their `knr` and `nr` lines).
 pub fn themen_tauschen_von(state: &AppState, a: &str, b: &str) -> Result<(), String> {
-    let sprache = aktuelle_sprache(state);
     with_vault_text(state, |v| {
-        lern_core::bearbeiten::tausche_themen(v, a, b).map_err(|e| bearbeiten_err_fuer(sprache, e))
+        lern_core::bearbeiten::tausche_themen(v, a, b).map_err(bearbeiten_err)
     })
 }
 
@@ -1920,10 +1917,9 @@ pub fn kapitel_titel_setzen_von(
     kapitel: u32,
     titel: &str,
 ) -> Result<(), String> {
-    let sprache = aktuelle_sprache(state);
     with_vault_text(state, |v| {
         lern_core::bearbeiten::setze_kapitel_titel(v, fach_id, kapitel, titel)
-            .map_err(|e| bearbeiten_err_fuer(sprache, e))
+            .map_err(bearbeiten_err)
     })
 }
 
@@ -2231,7 +2227,9 @@ fn nur_hauptfenster<R: tauri::Runtime>(
         let cmd = invoke.message.command().to_string();
         if !darf_befehl(invoke.message.webview_ref().label(), &cmd) {
             inspektor::aufzeichnen_dispatch(&cmd, false, false);
-            invoke.resolver.reject("Befehle nur aus dem Hauptfenster.");
+            let sprache = sprache_von(invoke.message.webview_ref().app_handle());
+            let text = uebersetze(sprache, "Befehle nur aus dem Hauptfenster.".into());
+            invoke.resolver.reject(text);
             return true;
         }
         let behandelt = befehle(invoke);
@@ -5110,7 +5108,7 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
         );
 
         app_sprache_setzen_auf(&state, "en");
-        assert_eq!(aktueller_vault(&state).unwrap_err(), NO_VAULT_EN);
+        assert_eq!(aktueller_vault(&state).unwrap_err(), "No vault is open.");
         assert_eq!(
             lektion_handeln(&state, Aktion::Uhr, 0.0).unwrap_err(),
             AblaufFehler::NichtGestartet.meldung("en")
@@ -5129,6 +5127,25 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
             lektion_starten_mit(&state, &id, Some("unbekannt"), None, 0.0).unwrap_err(),
             "Unknown level \"unbekannt\"."
         );
+        assert_eq!(
+            lektion_starten_mit(&state, &id, None, Some("tiefer"), 0.0).unwrap_err(),
+            "Unknown depth \"tiefer\"."
+        );
+        assert_eq!(
+            weiter_starten(&state, chrono::Local::now().fixed_offset(), 0.0).unwrap_err(),
+            "There is no lesson to continue yet."
+        );
+        assert_eq!(
+            with_vault(&state, |_| Err::<(), _>(lern_core::Error::Rejected(
+                "the mock exam must be running".into()
+            )))
+            .unwrap_err(),
+            "The mock exam is not running."
+        );
+        assert_eq!(
+            dateien::ordner_von(&state, Id::new()).unwrap_err(),
+            "This vault is not set up on this device."
+        );
 
         app_sprache_setzen_auf(&state, "de");
         assert_eq!(
@@ -5138,17 +5155,6 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
         assert_eq!(
             lektion_starten_mit(&state, &id, Some("unbekannt"), None, 0.0).unwrap_err(),
             "Unbekannte Stufe \"unbekannt\"."
-        );
-
-        let err = lern_core::Error::Rejected("title is empty".into());
-        assert_eq!(
-            bearbeiten_err_fuer("de", err),
-            "Der Name darf nicht leer sein."
-        );
-        let err_en = lern_core::Error::Rejected("title is empty".into());
-        assert_eq!(
-            bearbeiten_err_fuer("en", err_en),
-            "The name must not be empty."
         );
     }
 }

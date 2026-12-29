@@ -13,7 +13,7 @@ use lern_core::startpruefung::{
 use lern_core::Vault;
 use tauri::{Listener, State};
 
-use crate::sicherung::{auto_ordner, backup_basis, daten_ordner, sicherung_err};
+use crate::sicherung::{auto_ordner, backup_basis, daten_ordner, sicherung_err_fuer};
 use crate::tutor::TutorState;
 use crate::{aktueller_vault, beende_lektion, lade_vault, AppState};
 
@@ -48,7 +48,7 @@ pub fn start_in(
             pfad: p.display().to_string(),
             backups: Vault::open(p)
                 .ok()
-                .and_then(|v| auto_ordner(basis, &v).ok())
+                .and_then(|v| auto_ordner(basis, &v, "de").ok())
                 .map(|b| b.display().to_string()),
         }),
         _ => None,
@@ -195,7 +195,7 @@ fn vor_rueckfall_sichern(app: &tauri::AppHandle, stand: &Path, ziel: &str) -> Re
     let stand = UpdateStand::lade(stand);
     let pfad = stand.vault.ok_or("kein Vault bekannt")?.pfad;
     let vault = Vault::open(Path::new(&pfad)).map_err(|e| e.to_string())?;
-    let dest = auto_ordner(&backup_basis(app)?, &vault)?;
+    let dest = auto_ordner(&backup_basis(app)?, &vault, "de")?;
     let state = tauri::Manager::state::<AppState>(app);
     let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
     lern_core::backup::snapshot_vor_update(vault.root(), &dest, ziel).map_err(|e| e.to_string())?;
@@ -358,9 +358,13 @@ fn backups_von(
     vault: Option<&Vault>,
     stand: &UpdateStand,
     basis: &Path,
+    sprache: &str,
 ) -> Result<Vec<Wiederherstellbar>, String> {
     let (eigener, id) = match vault {
-        Some(v) => (Some(auto_ordner(basis, v)?), Some(v.info().id.to_string())),
+        Some(v) => (
+            Some(auto_ordner(basis, v, sprache)?),
+            Some(v.info().id.to_string()),
+        ),
         None => match &stand.vault {
             Some(ort) => (
                 ort.backups.as_ref().map(PathBuf::from),
@@ -372,7 +376,8 @@ fn backups_von(
     let Some(eigener) = eigener else {
         return Ok(Vec::new());
     };
-    wiederherstellen::wiederherstellbare_fuer(&eigener, basis, id.as_deref()).map_err(sicherung_err)
+    wiederherstellen::wiederherstellbare_fuer(&eigener, basis, id.as_deref())
+        .map_err(|e| sicherung_err_fuer(sprache, e))
 }
 
 pub fn backups_in(
@@ -381,7 +386,8 @@ pub fn backups_in(
     basis: &Path,
 ) -> Result<Vec<Wiederherstellbar>, String> {
     let vault = aktueller_vault(state).ok();
-    backups_von(vault.as_ref(), &UpdateStand::lade(datei), basis)
+    let sprache = crate::aktuelle_sprache(state);
+    backups_von(vault.as_ref(), &UpdateStand::lade(datei), basis, sprache)
 }
 
 /// Restores one backup of the list. Only paths the list offers are accepted, so the window
@@ -431,7 +437,7 @@ fn wiederherstellen_mit(
 
     let sprache = crate::aktuelle_sprache(state);
     let stand = UpdateStand::lade(datei);
-    if !backups_von(guard.vault.as_ref(), &stand, basis)?
+    if !backups_von(guard.vault.as_ref(), &stand, basis, sprache)?
         .iter()
         .any(|w| w.pfad == pfad)
     {
@@ -442,7 +448,7 @@ fn wiederherstellen_mit(
         ));
     }
     let (root, sicherung) = match guard.vault.as_ref() {
-        Some(v) => (v.root().to_path_buf(), auto_ordner(basis, v)?),
+        Some(v) => (v.root().to_path_buf(), auto_ordner(basis, v, sprache)?),
         None => {
             let ort = stand.vault.as_ref().ok_or_else(|| {
                 crate::ipc_fehler(sprache, "Es ist kein Vault bekannt.", "No vault is known.")
@@ -457,7 +463,7 @@ fn wiederherstellen_mit(
             (PathBuf::from(&ort.pfad), PathBuf::from(backups))
         }
     };
-    let w = schritt(&root, &sicherung).map_err(wiederherstellen_err)?;
+    let w = schritt(&root, &sicherung).map_err(|e| wiederherstellen_err(sprache, e))?;
     let (neu, _) = lade_vault(&root).map_err(|e| {
         crate::ipc_fehler(
             sprache,
@@ -479,27 +485,30 @@ fn wiederherstellen_mit(
     Ok(w)
 }
 
-fn wiederherstellen_err(e: lern_core::Error) -> String {
+fn wiederherstellen_err(sprache: &str, e: lern_core::Error) -> String {
     let text = e.to_string();
+    let satz = |de: String| crate::uebersetze(sprache, de);
     if text.contains("belongs to another vault") {
-        return "Dieses Backup gehört zu einem anderen Vault; nichts geändert.".into();
+        return satz("Dieses Backup gehört zu einem anderen Vault; nichts geändert.".into());
     }
     if text.contains("no readable ID") {
-        return "Dieser Vault hat keine lesbare ID mehr, darum lässt sich kein Backup zuordnen; nichts geändert.".into();
+        return satz("Dieser Vault hat keine lesbare ID mehr, darum lässt sich kein Backup zuordnen; nichts geändert.".into());
     }
     if text.contains("holds no vault") {
-        return "Im Backup ist kein Vault (vault.json fehlt); nichts geändert.".into();
+        return satz("Im Backup ist kein Vault (vault.json fehlt); nichts geändert.".into());
     }
     if let Some(dateien) = text.strip_prefix("the backup holds conflict markers in: ") {
-        return format!("Im Backup stehen Konfliktmarken, in: {dateien}; nichts geändert.");
+        return satz(format!(
+            "Im Backup stehen Konfliktmarken, in: {dateien}; nichts geändert."
+        ));
     }
     if text.starts_with("backup not found") {
-        return "Das Backup gibt es nicht mehr; nichts geändert.".into();
+        return satz("Das Backup gibt es nicht mehr; nichts geändert.".into());
     }
     if text.starts_with("restoring failed") {
-        return format!("Wiederherstellen fehlgeschlagen: {text}");
+        return satz(format!("Wiederherstellen fehlgeschlagen: {text}"));
     }
-    sicherung_err(e)
+    sicherung_err_fuer(sprache, e)
 }
 
 // async: the check reads every lesson; listing and restoring run git and verify bundles.
@@ -649,9 +658,13 @@ pub fn update_kanal(app: tauri::AppHandle) -> bool {
 /// if it does not.
 #[tauri::command]
 pub async fn zurueck_zu(app: tauri::AppHandle, version: String) -> Result<(), String> {
-    installiere_version(&app, &version).await?;
-    neustart(&app);
-    Ok(())
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        installiere_version(&app, &version).await?;
+        neustart(&app);
+        Ok(())
+    })
+    .await
 }
 
 /// Installs `version` like a normal update (same pubkey, signature checked). The default
@@ -1063,7 +1076,7 @@ mod tests {
             fs::read_to_string(u.root.join("notiz.md")).unwrap(),
             "eins\n"
         );
-        let eigener = auto_ordner(&u.basis, &Vault::open(&u.root).unwrap()).unwrap();
+        let eigener = auto_ordner(&u.basis, &Vault::open(&u.root).unwrap(), "de").unwrap();
         assert!(Path::new(&w.sicherung).starts_with(&eigener));
         assert_eq!(backups_in(&state, &u.datei, &u.basis).unwrap().len(), 3);
     }
@@ -1110,11 +1123,19 @@ mod tests {
     }
 
     #[test]
-    fn conflict_markers_in_a_backup_are_explained_in_german() {
-        let e = lern_core::Error::Git("the backup holds conflict markers in: a.md, b.md".into());
+    fn conflict_markers_in_a_backup_are_explained() {
+        let e = || lern_core::Error::Git("the backup holds conflict markers in: a.md, b.md".into());
         assert_eq!(
-            wiederherstellen_err(e),
+            wiederherstellen_err("de", e()),
             "Im Backup stehen Konfliktmarken, in: a.md, b.md; nichts geändert."
+        );
+        assert_eq!(
+            wiederherstellen_err("en", e()),
+            "The backup contains conflict markers in: a.md, b.md; nothing was changed."
+        );
+        assert_eq!(
+            wiederherstellen_err("en", lern_core::Error::Git(lern_core::sync::GIT_FEHLT.into())),
+            "Git is not installed or not in PATH. Backup and sync require it (git-scm.com, then restart the app)."
         );
     }
 

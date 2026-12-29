@@ -755,86 +755,6 @@ async fn ab_varianten_aus(
     client.ab_erzeugen(vault, anfrage).await
 }
 
-pub(crate) fn ab_fehler_lokalisieren(sprache: &str, fehler: String) -> String {
-    if crate::normalisiere_sprache(sprache) != "en" {
-        return fehler;
-    }
-    let exakt = [
-        (
-            "Antwort enthält kein gültiges Varianten-Objekt. Bitte Minitest erneut starten oder ein anderes Modell wählen.",
-            "Response does not contain a valid variants object. Please restart the mini test or pick another model.",
-        ),
-        (
-            "Antwort enthält keine `variante_a`. Bitte Minitest erneut starten.",
-            "Response is missing `variante_a`. Please restart the mini test.",
-        ),
-        (
-            "Antwort enthält keine `variante_b`. Bitte Minitest erneut starten.",
-            "Response is missing `variante_b`. Please restart the mini test.",
-        ),
-        (
-            "Mindestens eine Variante hat leeres HTML geliefert.",
-            "At least one variant returned empty HTML.",
-        ),
-        (
-            "Das Modell hat die Erzeugung abgelehnt.",
-            "The model refused to generate a response.",
-        ),
-        (
-            "Die Antwort wurde am Token-Limit abgeschnitten. Bitte noch einmal versuchen oder knapperes Feedback geben.",
-            "The response was cut off at the token limit. Please try again or give shorter feedback.",
-        ),
-        (
-            "Das Modell hat keine gültigen A/B-Varianten geliefert.",
-            "The model did not return valid A/B variants.",
-        ),
-        (
-            "Das Abo gibt es in dieser Fassung der App nicht.",
-            "Subscription mode is not available in this build of the app.",
-        ),
-        (
-            "G2-Kalibrierung muss ein JSON-Objekt sein.",
-            "G2 calibration must be a JSON object.",
-        ),
-        (
-            "Vorlagen-HTML darf nicht leer sein.",
-            "Template HTML must not be empty.",
-        ),
-        (
-            "Keine Verbindung für den Benchmark gewählt.",
-            "No connection selected for the benchmark.",
-        ),
-    ];
-    if let Some((_, en)) = exakt.iter().find(|(de, _)| *de == fehler) {
-        return (*en).to_string();
-    }
-    let praefixe = [
-        (
-            "Ungültige A/B-Datei im Vault: ",
-            "Invalid A/B file in vault: ",
-        ),
-        (
-            "Ungültige G2-Kalibrierungsdatei im Vault: ",
-            "Invalid G2 calibration file in vault: ",
-        ),
-        ("Ungültige Vorlage-ID: ", "Invalid template ID: "),
-        (
-            "Benchmark-Datei im Vault ungültig: ",
-            "Invalid benchmark file in vault: ",
-        ),
-        (
-            "Benchmark konnte nicht gespeichert werden: ",
-            "Could not save benchmark: ",
-        ),
-    ];
-    for (de, en) in praefixe {
-        if let Some(rest) = fehler.strip_prefix(de) {
-            return format!("{en}{rest}");
-        }
-    }
-    fehler
-}
-
 /// Generates 2 live interactive HTML tile variants on the chosen Brainfog connection & model.
 #[tauri::command]
 pub async fn ab_varianten_erzeugen(
@@ -848,7 +768,7 @@ pub async fn ab_varianten_erzeugen(
     let daten = daten_ordner(&app)?;
     ab_varianten_aus(&daten, &vault, &tutor, &anfrage)
         .await
-        .map_err(|e| ab_fehler_lokalisieren(sprache, e))
+        .map_err(|e| crate::uebersetze(sprache, e))
 }
 
 /// Runs the fail-safe Decision-Model Router before the deterministic Live-Assembler (#2636).
@@ -1000,7 +920,7 @@ pub async fn decision_router_waehlen(
 pub async fn ab_persoenlich_laden(state: State<'_, AppState>) -> Result<Value, String> {
     let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    ab_persoenlich_laden_aus(vault.root()).map_err(|e| ab_fehler_lokalisieren(sprache, e))
+    ab_persoenlich_laden_aus(vault.root()).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 fn ab_persoenlich_laden_aus(root: &Path) -> Result<Value, String> {
@@ -1018,8 +938,7 @@ pub async fn ab_persoenlich_speichern(
 ) -> Result<String, String> {
     let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    ab_persoenlich_speichern_in(vault.root(), &daten)
-        .map_err(|e| ab_fehler_lokalisieren(sprache, e))
+    ab_persoenlich_speichern_in(vault.root(), &daten).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 fn ab_persoenlich_speichern_in(root: &Path, daten: &Value) -> Result<String, String> {
@@ -1088,7 +1007,7 @@ fn g2_vorlage_speichern_in(root: &Path, key: &str, html: &str) -> Result<String,
 pub async fn g2_kalibrierung_laden(state: State<'_, AppState>) -> Result<Value, String> {
     let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    g2_kalibrierung_laden_aus(vault.root()).map_err(|e| ab_fehler_lokalisieren(sprache, e))
+    g2_kalibrierung_laden_aus(vault.root()).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 /// Atomically persists Admin G2 calibration data into the open Vault (`cortex/g2-kalibrierung.json`).
@@ -1099,8 +1018,7 @@ pub async fn g2_kalibrierung_speichern(
 ) -> Result<String, String> {
     let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    g2_kalibrierung_speichern_in(vault.root(), &daten)
-        .map_err(|e| ab_fehler_lokalisieren(sprache, e))
+    g2_kalibrierung_speichern_in(vault.root(), &daten).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1275,7 +1193,7 @@ pub async fn physik_benchmark_laden(
 ) -> Result<BenchmarkBericht, String> {
     let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    physik_benchmark_laden_aus(vault.root()).map_err(|e| ab_fehler_lokalisieren(sprache, e))
+    physik_benchmark_laden_aus(vault.root()).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 /// Runs the built-in physics gold set for one chosen model pair via Brainfog's configured
@@ -1292,7 +1210,7 @@ pub async fn physik_benchmark_laufen(
     let daten = daten_ordner(&app)?;
     physik_benchmark_aus(&daten, &vault, &tutor, &anfrage)
         .await
-        .map_err(|e| ab_fehler_lokalisieren(sprache, e))
+        .map_err(|e| crate::uebersetze(sprache, e))
 }
 
 /// Loads a saved Admin G2 winning HTML template from `<vault>/cortex/g2-vorlagen/<key>.html`.
@@ -1303,7 +1221,7 @@ pub async fn g2_vorlage_laden(
 ) -> Result<Option<String>, String> {
     let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    g2_vorlage_laden_aus(vault.root(), &key).map_err(|e| ab_fehler_lokalisieren(sprache, e))
+    g2_vorlage_laden_aus(vault.root(), &key).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 /// Atomically persists an Admin G2 winning HTML template under `<vault>/cortex/g2-vorlagen/<key>.html`.
@@ -1315,8 +1233,7 @@ pub async fn g2_vorlage_speichern(
 ) -> Result<String, String> {
     let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    g2_vorlage_speichern_in(vault.root(), &key, &html)
-        .map_err(|e| ab_fehler_lokalisieren(sprache, e))
+    g2_vorlage_speichern_in(vault.root(), &key, &html).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 #[cfg(test)]
@@ -2102,21 +2019,5 @@ mod tests {
         let daten = json!({ "version": 1, "eintraege": [{ "a": 1 }] });
         ab_persoenlich_speichern_in(dir.path(), &daten).unwrap();
         assert_eq!(ab_persoenlich_laden_aus(dir.path()).unwrap(), daten);
-    }
-
-    #[test]
-    fn ab_fehler_lokalisieren_translates_core_errors_and_keeps_details() {
-        let token = "Die Antwort wurde am Token-Limit abgeschnitten. Bitte noch einmal versuchen oder knapperes Feedback geben.";
-        assert_eq!(ab_fehler_lokalisieren("de", token.into()), token);
-        assert!(ab_fehler_lokalisieren("en", token.into()).contains("token limit"));
-
-        let var_a = "Antwort enthält keine `variante_a`. Bitte Minitest erneut starten.";
-        assert!(ab_fehler_lokalisieren("en", var_a.into()).contains("variante_a"));
-
-        let datei = "Ungültige A/B-Datei im Vault: expected value at line 1";
-        assert_eq!(
-            ab_fehler_lokalisieren("en", datei.into()),
-            "Invalid A/B file in vault: expected value at line 1"
-        );
     }
 }
