@@ -6166,7 +6166,8 @@ fn matrix_lesson_with_varied_tile_kinds_passes_assembler_abgleich() {
     lege_matrix(json!({
         "art": "abfrage", "id": Id::new().to_string(),
         "raster": "Lektion", "col": 0, "row": 3, "spanB": 2, "spanH": 2,
-        "buchstabe": "E", "aufdecken": true, "abfrage": "feynman", "titel": "Erklär es einfach"
+        "buchstabe": "E", "aufdecken": true, "abfrage": "feynman", "titel": "Erklär es einfach",
+        "daten": {"thema": "Gauß-Gesetz", "kernpunkte": ["Fluss = Ladung / ε₀"]}
     }));
 
     let ab = crate::assembler_abgleich::abgleich(&v, &brett).unwrap();
