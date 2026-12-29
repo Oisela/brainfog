@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Teilaufgabe } from "../api";
-import { probeAbgeben, probePausieren, probeWeiter } from "../api";
+import { probeAbgeben, probeKorrigieren, probePausieren, probeUhr, probeWeiter } from "../api";
 import { Dialog } from "../design/Dialog";
 import { useTutorBelegen } from "../tutor/frei/belegt";
 import { PruefbilanzKachel, type BilanzAufgabe } from "./PruefbilanzKachel";
@@ -39,7 +39,7 @@ export interface PruefWhiteboardProps {
  * - Calm Info-Balken (source, Cortex aids rules, aufgespart status)
  * - Left: Exam sheet (`Seiten` / `Scrollen`) + optional read-only Cortex aids
  * - Center: `PruefblattKachel` (`In der App` auto-save or `Auf Papier / Extern`)
- * - Right: Visibly muted Tutor margin until hand-in, then `PruefbilanzKachel`
+ * - Right: Visibly muted Tutor margin until hand-in, then Selbstbewertung + `PruefbilanzKachel`
  */
 export function PruefWhiteboard({
   probeId,
@@ -67,6 +67,11 @@ export function PruefWhiteboard({
   const [bearbeitetAnzahl, setBearbeitetAnzahl] = useState(0);
   const [infoOffen, setInfoOffen] = useState(false);
   const [statusFehler, setStatusFehler] = useState<string | null>(null);
+  const [externRestS, setExternRestS] = useState<number | null>(null);
+  const [externVergangenS, setExternVergangenS] = useState<number | null>(null);
+  const [punkteStand, setPunkteStand] = useState<Record<string, number>>({});
+  const [punkteSpeichert, setPunkteSpeichert] = useState(false);
+  const [punkteGespeichert, setPunkteGespeichert] = useState(false);
   const speicherRef = useRef<(() => Promise<void>) | null>(null);
   const abgabeLaeuftRef = useRef(false);
   const lebtRef = useRef(true);
@@ -77,6 +82,28 @@ export function PruefWhiteboard({
       lebtRef.current = false;
     };
   }, []);
+
+  // Sync remaining/elapsed clock from backend on mount/resume so restarted exams never reset to full duration.
+  useEffect(() => {
+    if (!hatBackendProbe || abgegeben) return;
+    let aktiv = true;
+    void probeUhr(probeId)
+      .then((uhr) => {
+        if (!aktiv || !lebtRef.current) return;
+        if (!uhr.ohne_limit && uhr.limit_s > 0) {
+          setExternRestS(uhr.rest_s);
+        }
+        setExternVergangenS(uhr.gerechnet_s);
+        if (uhr.abgegeben) {
+          setPausiert(false);
+          setAbgegeben(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      aktiv = false;
+    };
+  }, [hatBackendProbe, probeId, abgegeben]);
 
   // Lock HansLeiste / global tutor bar while written exam is active (hard-blocked in Rust too).
   useTutorBelegen(!abgegeben);
@@ -99,22 +126,29 @@ export function PruefWhiteboard({
     setAbgabeBestaetigen(false);
     setStatusFehler(null);
     try {
-      await speicherRef.current?.();
-    } catch {
-      // Never block hand-in if local draft flush fails.
-    }
-    if (!lebtRef.current) return;
-    if (hatBackendProbe) {
       try {
-        await probeAbgeben(probeId);
-        leereAktiveProbe();
-      } catch (e) {
-        if (lebtRef.current) setStatusFehler(String(e));
+        await speicherRef.current?.();
+      } catch {
+        // Never block hand-in if local draft flush fails.
       }
+      if (!lebtRef.current) return;
+      if (hatBackendProbe) {
+        try {
+          await probeAbgeben(probeId);
+          leereAktiveProbe();
+        } catch (e) {
+          if (lebtRef.current) {
+            setStatusFehler(e instanceof Error ? e.message : String(e));
+          }
+          return;
+        }
+      }
+      if (!lebtRef.current) return;
+      setPausiert(false);
+      setAbgegeben(true);
+    } finally {
+      abgabeLaeuftRef.current = false;
     }
-    if (!lebtRef.current) return;
-    setPausiert(false);
-    setAbgegeben(true);
   }, [abgegeben, hatBackendProbe, probeId]);
 
   function klickeAbgeben() {
@@ -133,17 +167,55 @@ export function PruefWhiteboard({
     void aktion.then(() => ladeAktiveProbe()).catch(() => {});
   }
 
+  function handleSchliessen() {
+    if (hatBackendProbe && !abgegeben && !pausiert) {
+      setPausiert(true);
+      void probePausieren(probeId)
+        .then(() => ladeAktiveProbe())
+        .catch(() => {});
+    }
+    onSchliessen();
+  }
+
+  function handlePunkteChange(nr: string, max: number, roh: string) {
+    const geparst = Number(roh.replace(",", "."));
+    const sicher = Number.isFinite(geparst) ? Math.min(Math.max(0, max), Math.max(0, geparst)) : 0;
+    setPunkteStand((prev) => ({ ...prev, [nr]: sicher }));
+    setPunkteGespeichert(false);
+  }
+
+  async function speichereSelbstbewertung() {
+    if (!hatBackendProbe || punkteSpeichert) return;
+    setPunkteSpeichert(true);
+    setStatusFehler(null);
+    try {
+      for (const t of teile) {
+        await probeKorrigieren(probeId, t.nr, punkteStand[t.nr] ?? 0);
+      }
+      if (lebtRef.current) setPunkteGespeichert(true);
+    } catch (e) {
+      if (lebtRef.current) {
+        setStatusFehler(e instanceof Error ? e.message : String(e));
+      }
+    } finally {
+      if (lebtRef.current) setPunkteSpeichert(false);
+    }
+  }
+
   const bilanzAufgaben: BilanzAufgabe[] = useMemo(
     () =>
       teile.map((t) => ({
         nr: t.nr,
         titel: t.titel ?? null,
         thema: t.themen[0] ?? t.familie ?? t.titel ?? null,
-        erreicht: 0,
+        erreicht: punkteStand[t.nr] ?? 0,
         max: t.punkte,
-        hinweis: "Bereit zur Selbstkorrektur oder Schritt-für-Schritt-Zerlegung.",
+        hinweis:
+          punkteStand[t.nr] !== undefined
+            ? "Selbstbewertung eingetragen."
+            : "Bereit zur Selbstkorrektur oder Schritt-für-Schritt-Zerlegung.",
       })),
-    [teile],
+    [teile, punkteStand],
   );
 
   return (
@@ -154,6 +226,8 @@ export function PruefWhiteboard({
         initialZeitAktiv={initialZeitAktiv}
         initialDauerMin={initialDauerMin}
         initialLaeuft={!initialPausiert}
+        externRestS={externRestS}
+        externVergangenS={externVergangenS}
         ansicht={ansicht}
         onAnsichtChange={setAnsicht}
         schreibModus={schreibModus}
@@ -193,7 +267,7 @@ export function PruefWhiteboard({
               className="pruef-kopf-knopf"
               title="Prüfungs-Whiteboard schließen"
               aria-label="Prüfungs-Whiteboard schließen"
-              onClick={onSchliessen}
+              onClick={handleSchliessen}
             >
               Schließen
             </button>
@@ -280,17 +354,74 @@ export function PruefWhiteboard({
           onAntwortenStand={(done) => setBearbeitetAnzahl(done)}
         />
 
-        {/* Right zone: Muted Tutor margin during exam -> PruefbilanzKachel after hand-in */}
+        {/* Right zone: Muted Tutor margin during exam -> Selbstbewertung + PruefbilanzKachel after hand-in */}
         {abgegeben ? (
-          <PruefbilanzKachel
-            titel="Auswertung & Bilanz"
-            probeId={hatBackendProbe ? probeId : null}
-            cortex={cortex}
-            aufgaben={bilanzAufgaben}
-            minuten={initialZeitAktiv ? initialDauerMin : null}
-            onAufgabeZerlegen={onAufgabeZerlegen}
-            onNachuebungGestartet={onSchliessen}
-          />
+          <div className="stapel pruefbilanz-kachel">
+            {teile.length > 0 && (
+              <section
+                className="pruef-kachel"
+                aria-label="Selbstbewertung"
+                data-testid="pruef-selbstbewertung"
+              >
+                <header className="pruef-kachel-kopf">
+                  <h2 className="pruef-kachel-titel">Selbstbewertung</h2>
+                  <span className="gedaempft klein">Punkte je Aufgabe</span>
+                </header>
+                <ul className="pruefbilanz-liste">
+                  {teile.map((t) => (
+                    <li key={t.nr} className="pruefbilanz-zeile">
+                      <div className="pruefbilanz-zeile-kopf">
+                        <label htmlFor={`pruef-punkte-${t.nr}`}>
+                          <strong className="mono">A{t.nr}</strong>
+                          {t.titel ? ` · ${t.titel}` : ""}
+                        </label>
+                        <div className="pruefung-zeile">
+                          <input
+                            id={`pruef-punkte-${t.nr}`}
+                            type="number"
+                            min={0}
+                            max={t.punkte}
+                            step={0.5}
+                            value={punkteStand[t.nr] ?? 0}
+                            aria-label={`Erreichte Punkte Aufgabe ${t.nr}`}
+                            data-testid={`pruef-punkte-${t.nr}`}
+                            style={{ width: "4.5rem" }}
+                            onChange={(e) => handlePunkteChange(t.nr, t.punkte, e.target.value)}
+                          />
+                          <span className="mono klein gedaempft">/ {t.punkte} P</span>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {hatBackendProbe && (
+                  <div className="pruefung-zeile-abstand">
+                    <span className="gedaempft klein">
+                      {punkteGespeichert ? "Punkte im Protokoll gespeichert." : ""}
+                    </span>
+                    <button
+                      type="button"
+                      className="pruef-kopf-knopf aktiv"
+                      data-testid="pruef-selbstbewertung-speichern"
+                      disabled={punkteSpeichert}
+                      onClick={() => void speichereSelbstbewertung()}
+                    >
+                      {punkteSpeichert ? "Speichert …" : "Punkte speichern"}
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+            <PruefbilanzKachel
+              titel="Auswertung & Bilanz"
+              probeId={hatBackendProbe ? probeId : null}
+              cortex={cortex}
+              aufgaben={bilanzAufgaben}
+              minuten={initialZeitAktiv ? initialDauerMin : null}
+              onAufgabeZerlegen={onAufgabeZerlegen}
+              onNachuebungGestartet={onSchliessen}
+            />
+          </div>
         ) : (
           <aside className="pruef-kachel pruef-tutor-stumm" data-testid="pruef-tutor-stumm" aria-label="Tutor stummgeschaltet">
             <header className="pruef-kachel-kopf">

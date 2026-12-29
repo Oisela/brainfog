@@ -9,6 +9,10 @@ export interface PruefKopfLeisteProps {
   initialZeitAktiv?: boolean;
   initialDauerMin?: number;
   initialLaeuft?: boolean;
+  /** Optional remaining seconds synced from backend `probe_uhr` on resume. */
+  externRestS?: number | null;
+  /** Optional elapsed seconds synced from backend `probe_uhr` on resume. */
+  externVergangenS?: number | null;
   ansicht: BlattAnsicht;
   onAnsichtChange: (ansicht: BlattAnsicht) => void;
   schreibModus: SchreibModus;
@@ -56,6 +60,8 @@ export function PruefKopfLeiste({
   initialZeitAktiv = true,
   initialDauerMin = 90,
   initialLaeuft = true,
+  externRestS = null,
+  externVergangenS = null,
   ansicht,
   onAnsichtChange,
   schreibModus,
@@ -71,9 +77,27 @@ export function PruefKopfLeiste({
 }: PruefKopfLeisteProps) {
   const [zeitAktiv, setZeitAktiv] = useState(initialZeitAktiv);
   const [dauerMin, setDauerMin] = useState(Math.max(1, Math.round(initialDauerMin)));
-  const [restS, setRestS] = useState(Math.max(1, Math.round(initialDauerMin)) * 60);
-  const [vergangenS, setVergangenS] = useState(0);
+  const [restS, setRestS] = useState(
+    externRestS != null && Number.isFinite(externRestS)
+      ? Math.max(0, Math.floor(externRestS))
+      : Math.max(1, Math.round(initialDauerMin)) * 60,
+  );
+  const [vergangenS, setVergangenS] = useState(
+    externVergangenS != null && Number.isFinite(externVergangenS) ? Math.max(0, Math.floor(externVergangenS)) : 0,
+  );
   const [laeuft, setLaeuft] = useState(initialLaeuft && !abgegeben);
+
+  useEffect(() => {
+    if (externRestS != null && Number.isFinite(externRestS)) {
+      setRestS(Math.max(0, Math.floor(externRestS)));
+    }
+  }, [externRestS]);
+
+  useEffect(() => {
+    if (externVergangenS != null && Number.isFinite(externVergangenS)) {
+      setVergangenS(Math.max(0, Math.floor(externVergangenS)));
+    }
+  }, [externVergangenS]);
 
   useEffect(() => {
     if (abgegeben) setLaeuft(false);
