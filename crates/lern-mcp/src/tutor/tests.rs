@@ -4941,6 +4941,97 @@ fn a_fetched_skill_brings_its_tools() {
 }
 
 #[test]
+fn faehigkeit_holen_respektiert_profil_klassen() {
+    let (_d, w) = beispiel();
+    let nur_lesen = lern_core::profil::Profil {
+        name: "nur-lesen",
+        klassen: &[Klasse::Lesen],
+    };
+    let mut k = kasten(&w, &["frei", "lernstunde"]).mit_profil(&nur_lesen);
+
+    let e = rufe(&mut k, "faehigkeit_holen", json!({"name": "uebung"}));
+    assert!(!e.fehler, "{}", e.text);
+    let antwort = parse(&e.text);
+    let gemeldet: Vec<&str> = antwort["werkzeuge"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        gemeldet
+            .iter()
+            .all(|name| skills::werkzeug(name).is_some_and(|w| w.klasse == Klasse::Lesen)),
+        "returned tools must stay within Klasse::Lesen: {gemeldet:?}"
+    );
+    assert!(
+        !gemeldet.contains(&"loesungsblatt_schreiben"),
+        "{gemeldet:?}"
+    );
+    assert!(
+        k.werkzeuge()
+            .iter()
+            .all(|d| skills::werkzeug(&d.name).is_some_and(|w| w.klasse == Klasse::Lesen)),
+        "kasten must contain 0 tools outside Klasse::Lesen"
+    );
+    let loesung = rufe(&mut k, "loesungsblatt_schreiben", json!({}));
+    assert!(loesung.fehler && loesung.text == ZU, "{}", loesung.text);
+    let tafel = rufe(
+        &mut k,
+        "zeige_tafel",
+        json!({"titel": "Skizze", "inhalt": "$a = b$"}),
+    );
+    assert!(tafel.fehler && tafel.text == ZU, "{}", tafel.text);
+
+    // A skill whose tools are all outside the profile is rejected cleanly.
+    let entwurf = rufe(&mut k, "faehigkeit_holen", json!({"name": "entwurf"}));
+    assert!(
+        entwurf.fehler && entwurf.text.contains("Profil"),
+        "{}",
+        entwurf.text
+    );
+    assert!(!k.geholt().iter().any(|g| g == "entwurf"));
+
+    // A show-only profile must also not gain Klasse::Stunde (which would unlock writing zeige_tafel).
+    let nur_zeigen = lern_core::profil::Profil {
+        name: "nur-zeigen",
+        klassen: &[Klasse::Lesen, Klasse::Zeigen],
+    };
+    let mut kz = kasten(&w, FREI).mit_profil(&nur_zeigen);
+    let ez = rufe(&mut kz, "faehigkeit_holen", json!({"name": "uebung"}));
+    assert!(!ez.fehler, "{}", ez.text);
+    assert!(kz.werkzeuge().iter().all(|d| {
+        skills::werkzeug(&d.name)
+            .is_some_and(|w| matches!(w.klasse, Klasse::Lesen | Klasse::Zeigen))
+    }));
+    let loesung_z = rufe(&mut kz, "loesungsblatt_schreiben", json!({}));
+    assert!(
+        loesung_z.fehler && loesung_z.text == ZU,
+        "{}",
+        loesung_z.text
+    );
+    let tafel_z = rufe(
+        &mut kz,
+        "zeige_tafel",
+        json!({"titel": "Skizze", "inhalt": "$a = b$"}),
+    );
+    assert!(
+        tafel_z.fehler && tafel_z.text.contains("Profil"),
+        "{}",
+        tafel_z.text
+    );
+
+    // Standard tutor profile still unlocks uebung write tools normally.
+    let mut voll = kasten(&w, &["frei", "lernstunde"]).mit_profil(&lern_core::profil::TUTOR);
+    let ev = rufe(&mut voll, "faehigkeit_holen", json!({"name": "uebung"}));
+    assert!(!ev.fehler, "{}", ev.text);
+    assert!(voll
+        .werkzeuge()
+        .iter()
+        .any(|d| d.name == "loesungsblatt_schreiben"));
+}
+
+#[test]
 fn app_hilfe_is_fetched_on_demand_on_the_board_and_searches_bundled_data() {
     let (_d, w) = beispiel();
     let lage = skills::fuer_lage(skills::Lage {

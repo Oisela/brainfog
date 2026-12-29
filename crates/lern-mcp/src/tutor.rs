@@ -315,6 +315,7 @@ pub struct Runde {
 pub struct TutorKasten {
     w: Werkzeuge,
     werkzeuge: Vec<&'static Werkzeug>,
+    profil_klassen: Option<&'static [Klasse]>,
     /// Read at the first `lies` or `suche`: most calls never need it (audit 25. 11., point 3).
     lage: std::sync::OnceLock<Result<Lage, String>>,
     jetzt: DateTime<FixedOffset>,
@@ -346,6 +347,7 @@ impl TutorKasten {
         Ok(TutorKasten {
             w,
             werkzeuge: skills::werkzeuge_von(skills),
+            profil_klassen: None,
             lage: std::sync::OnceLock::new(),
             jetzt,
             karten: Vec::new(),
@@ -394,9 +396,16 @@ impl TutorKasten {
 
     /// Restricts this kasten to the classes allowed by a profile.
     pub fn mit_profil(mut self, profil: &lern_core::profil::Profil) -> Self {
+        self.profil_klassen = Some(profil.klassen);
         self.werkzeuge
             .retain(|w| profil.klassen.contains(&w.klasse));
         self
+    }
+
+    fn erlaubt(&self, w: &Werkzeug) -> bool {
+        self.profil_klassen.is_none_or(|k| k.contains(&w.klasse))
+            && (!self.runde.ohne_buehne || w.klasse != Klasse::Zeigen)
+            && (!self.runde.kein_zeige_pdf || w.name != "zeige_pdf")
     }
 
     /// Runs without the stage: removes `Klasse::Zeigen` tools and suppresses QP1 auto-open (T6a).
@@ -965,7 +974,12 @@ impl TutorKasten {
         {
             return Err("Fehler: `id` zeigt eine vorhandene Tafel. Für eine neue Tafel `titel` mit Inhalt oder Vorlage angeben.".into());
         }
-        if id.is_none() && !self.werkzeuge.iter().any(|w| w.klasse == Klasse::Stunde) {
+        if id.is_none()
+            && (self
+                .profil_klassen
+                .is_some_and(|k| !k.contains(&Klasse::Stunde))
+                || !self.werkzeuge.iter().any(|w| w.klasse == Klasse::Stunde))
+        {
             return Err(
                 "Fehler: Neue Tafeln darf dieses Profil nicht schreiben, nur vorhandene mit `id` zeigen."
                     .into(),
@@ -1260,18 +1274,21 @@ impl TutorKasten {
     fn holen(&mut self, name: &str) -> ToolResult {
         let (skill, text) = skills::geholt(name)
             .ok_or_else(|| format!("Fehler: `{name}` lässt sich nicht holen."))?;
-        let neu: Vec<&str> = skills::werkzeuge_von(std::slice::from_ref(&skill))
+        let alle = skills::werkzeuge_von(std::slice::from_ref(&skill));
+        let neu: Vec<&str> = alle
             .iter()
+            .filter(|w| self.erlaubt(w))
             .map(|w| w.name)
             .collect();
+        if !alle.is_empty() && neu.is_empty() {
+            return Err(format!(
+                "Fehler: `{name}` enthält keine Werkzeuge, die dieses Profil erlaubt."
+            ));
+        }
         let mut da: Vec<&str> = self.werkzeuge.iter().map(|w| w.name).collect();
         da.extend(&neu);
         self.werkzeuge = skills::werkzeuge()
-            .filter(|w| {
-                da.contains(&w.name)
-                    && (!self.runde.ohne_buehne || w.klasse != Klasse::Zeigen)
-                    && (!self.runde.kein_zeige_pdf || w.name != "zeige_pdf")
-            })
+            .filter(|w| da.contains(&w.name) && self.erlaubt(w))
             .collect();
         if !self.geholt.iter().any(|g| g == name) {
             self.geholt.push(name.to_string());
