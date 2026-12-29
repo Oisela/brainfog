@@ -18,6 +18,11 @@ export interface PdfDokument {
    * canvas holds only that cut-out of the page at this scale. A new call replaces the running one.
    */
   zeichne(seite: number, canvas: HTMLCanvasElement, breite: number, bereich?: Bereich, aussenSkala?: number): Promise<void>;
+  /**
+   * Renders a cut-out of a page onto a dedicated canvas without cancelling the foreground page
+   * renderer (`laufend`) or touching text/editor layers.
+   */
+  zeichneAusschnitt?(seite: number, canvas: HTMLCanvasElement, breite: number, bereich: Bereich, aussenSkala?: number): Promise<void>;
   /** The text runs of a page with their boxes, for pointing at a text (BUEHNE-9). */
   stuecke(seite: number): Promise<TextStueck[]>;
   /** Switches the annotation tool (highlight, ink, or off). */
@@ -561,12 +566,149 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
   return baueDokumentHandle(eintrag, () => zerstoereEintrag(eintrag));
 }
 
+interface TextAuswahlEintrag {
+  textDiv: HTMLDivElement;
+  ende: HTMLDivElement;
+  ueberspringeEndeVerschiebung: boolean;
+  aktiv: boolean;
+  vorherRange: Range | null;
+}
+
+const textAuswahlEintraege = new Set<TextAuswahlEintrag>();
+let textAuswahlGlobalAbbruch: AbortController | null = null;
+let textAuswahlZeigerUnten = false;
+
+function istFirefoxOderModernesChromium(): boolean {
+  if (typeof navigator === "undefined") return false;
+  if (/\bFirefox\//.test(navigator.userAgent)) return true;
+  const uaDaten = (navigator as Navigator & { userAgentData?: { brands?: readonly { brand: string; version: string }[] } }).userAgentData;
+  const version =
+    uaDaten?.brands?.find(({ brand }) => brand === "Chromium")?.version ??
+    /\bChrome\/(\d+)\b/.exec(navigator.userAgent)?.[1];
+  return !!version && Number.parseInt(version, 10) >= 148;
+}
+
+function textAuswahlZurueck(eintrag: TextAuswahlEintrag) {
+  if (!eintrag.aktiv && eintrag.vorherRange === null && eintrag.textDiv.lastChild === eintrag.ende) return;
+  const { textDiv, ende } = eintrag;
+  if (ende.parentNode !== textDiv || textDiv.lastChild !== ende) textDiv.append(ende);
+  ende.style.width = "";
+  ende.style.height = "";
+  ende.style.userSelect = "";
+  textDiv.classList.remove("selecting");
+  eintrag.vorherRange = null;
+  eintrag.aktiv = false;
+}
+
+function alleTextAuswahlenZurueck() {
+  for (const eintrag of textAuswahlEintraege) {
+    if (eintrag.aktiv || eintrag.vorherRange !== null) textAuswahlZurueck(eintrag);
+  }
+}
+
+function starteTextAuswahlKoordinator() {
+  if (textAuswahlGlobalAbbruch) return;
+  const abbruch = new AbortController();
+  const { signal } = abbruch;
+  textAuswahlGlobalAbbruch = abbruch;
+
+  document.addEventListener("pointerdown", () => { textAuswahlZeigerUnten = true; }, { signal });
+  document.addEventListener("pointerup", () => {
+    textAuswahlZeigerUnten = false;
+    alleTextAuswahlenZurueck();
+  }, { signal });
+  window.addEventListener("blur", () => {
+    textAuswahlZeigerUnten = false;
+    alleTextAuswahlenZurueck();
+  }, { signal });
+  document.addEventListener("keyup", () => {
+    if (!textAuswahlZeigerUnten) alleTextAuswahlenZurueck();
+  }, { signal });
+  document.addEventListener("selectionchange", () => {
+    const sel = document.getSelection();
+    if (!sel || sel.rangeCount === 0) {
+      alleTextAuswahlenZurueck();
+      return;
+    }
+    for (const eintrag of textAuswahlEintraege) {
+      const { textDiv, ende } = eintrag;
+      let aktiv = false;
+      for (let i = 0; i < sel.rangeCount; i++) {
+        const r = sel.getRangeAt(i);
+        if (typeof r.intersectsNode === "function" ? r.intersectsNode(textDiv) : textDiv.contains(r.commonAncestorContainer)) {
+          aktiv = true;
+          break;
+        }
+      }
+      if (!aktiv) {
+        if (eintrag.aktiv || eintrag.vorherRange !== null) textAuswahlZurueck(eintrag);
+        continue;
+      }
+      eintrag.aktiv = true;
+      textDiv.classList.add("selecting");
+      if (eintrag.ueberspringeEndeVerschiebung) continue;
+      const range = sel.getRangeAt(0);
+      let startGeaendert = false;
+      if (eintrag.vorherRange !== null) {
+        try {
+          startGeaendert =
+            range.compareBoundaryPoints(Range.END_TO_END, eintrag.vorherRange) === 0 ||
+            range.compareBoundaryPoints(Range.START_TO_END, eintrag.vorherRange) === 0;
+        } catch {
+          startGeaendert = false;
+        }
+      }
+      let anker: Node | null = startGeaendert ? range.startContainer : range.endContainer;
+      if (anker.nodeType === Node.TEXT_NODE) anker = anker.parentNode;
+      if (anker instanceof Element && anker.classList.contains("highlight")) anker = anker.parentNode;
+      if (anker instanceof Element && anker !== ende && anker.parentElement?.closest(".textLayer") === textDiv) {
+        ende.style.width = textDiv.style.width;
+        ende.style.height = textDiv.style.height;
+        ende.style.userSelect = "text";
+        anker.parentElement.insertBefore(ende, startGeaendert ? anker : anker.nextSibling);
+      }
+      eintrag.vorherRange = range.cloneRange();
+    }
+  }, { signal });
+}
+
+/**
+ * Mirrors pdf.js's TextLayerBuilder selection handling through one shared global coordinator
+ * so dragging across whitespace never snaps to start/end without per-page listener fan-out (#2409).
+ */
+function bindeTextAuswahl(textDiv: HTMLDivElement, ende: HTMLDivElement): AbortController {
+  const abbruch = new AbortController();
+  const eintrag: TextAuswahlEintrag = {
+    textDiv,
+    ende,
+    ueberspringeEndeVerschiebung: istFirefoxOderModernesChromium(),
+    aktiv: false,
+    vorherRange: null,
+  };
+  textAuswahlEintraege.add(eintrag);
+  starteTextAuswahlKoordinator();
+  textDiv.addEventListener("mousedown", () => {
+    eintrag.aktiv = true;
+    textDiv.classList.add("selecting");
+  }, { signal: abbruch.signal });
+  abbruch.signal.addEventListener("abort", () => {
+    textAuswahlEintraege.delete(eintrag);
+    if (textAuswahlEintraege.size === 0 && textAuswahlGlobalAbbruch) {
+      textAuswahlGlobalAbbruch.abort();
+      textAuswahlGlobalAbbruch = null;
+      textAuswahlZeigerUnten = false;
+    }
+  }, { once: true });
+  return abbruch;
+}
+
 function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): PdfDokument {
   const { pdfjs, dokument, seitenCache } = eintrag;
 
   // A canvas takes one render at a time: the running one is cancelled and awaited first.
   let laufend: { abbrechen: () => void; fertig: Promise<void> } | null = null;
   let vorrenderLaufend: { abbrechen: () => void; fertig: Promise<void> } | null = null;
+  const ausschnittTasks = new Set<{ cancel: () => void }>();
   let geschlossen = false;
   let geschuetzteSeiten = new Set<number>();
   let aktuellesWerkzeug: PdfWerkzeug = "aus";
@@ -597,95 +739,6 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
     }
     return messCtx;
   };
-
-  function istFirefoxOderModernesChromium(): boolean {
-    if (typeof navigator === "undefined") return false;
-    if (/\bFirefox\//.test(navigator.userAgent)) return true;
-    const uaDaten = (navigator as Navigator & { userAgentData?: { brands?: readonly { brand: string; version: string }[] } }).userAgentData;
-    const version =
-      uaDaten?.brands?.find(({ brand }) => brand === "Chromium")?.version ??
-      /\bChrome\/(\d+)\b/.exec(navigator.userAgent)?.[1];
-    return !!version && Number.parseInt(version, 10) >= 148;
-  }
-
-  /**
-   * Mirrors pdf.js's TextLayerBuilder selection handling so dragging across whitespace between
-   * absolute-positioned text spans never snaps the selection to the start/end of the page (#2409).
-   */
-  function bindeTextAuswahl(textDiv: HTMLDivElement, ende: HTMLDivElement): AbortController {
-    const abbruch = new AbortController();
-    const { signal } = abbruch;
-    let zeigerUnten = false;
-    let vorherRange: Range | null = null;
-    const ueberspringeEndeVerschiebung = istFirefoxOderModernesChromium();
-
-    const zurueck = () => {
-      if (ende.parentNode !== textDiv || textDiv.lastChild !== ende) textDiv.append(ende);
-      ende.style.width = "";
-      ende.style.height = "";
-      ende.style.userSelect = "";
-      textDiv.classList.remove("selecting");
-      vorherRange = null;
-    };
-
-    textDiv.addEventListener("mousedown", () => textDiv.classList.add("selecting"), { signal });
-    document.addEventListener("pointerdown", () => { zeigerUnten = true; }, { signal });
-    document.addEventListener("pointerup", () => {
-      zeigerUnten = false;
-      zurueck();
-    }, { signal });
-    window.addEventListener("blur", () => {
-      zeigerUnten = false;
-      zurueck();
-    }, { signal });
-    document.addEventListener("keyup", () => {
-      if (!zeigerUnten) zurueck();
-    }, { signal });
-    document.addEventListener("selectionchange", () => {
-      const sel = document.getSelection();
-      if (!sel || sel.rangeCount === 0) {
-        zurueck();
-        return;
-      }
-      let aktiv = false;
-      for (let i = 0; i < sel.rangeCount; i++) {
-        const r = sel.getRangeAt(i);
-        if (typeof r.intersectsNode === "function" ? r.intersectsNode(textDiv) : textDiv.contains(r.commonAncestorContainer)) {
-          aktiv = true;
-          break;
-        }
-      }
-      if (!aktiv) {
-        zurueck();
-        return;
-      }
-      textDiv.classList.add("selecting");
-      if (ueberspringeEndeVerschiebung) return;
-      const range = sel.getRangeAt(0);
-      let startGeaendert = false;
-      if (vorherRange !== null) {
-        try {
-          startGeaendert =
-            range.compareBoundaryPoints(Range.END_TO_END, vorherRange) === 0 ||
-            range.compareBoundaryPoints(Range.START_TO_END, vorherRange) === 0;
-        } catch {
-          startGeaendert = false;
-        }
-      }
-      let anker: Node | null = startGeaendert ? range.startContainer : range.endContainer;
-      if (anker.nodeType === Node.TEXT_NODE) anker = anker.parentNode;
-      if (anker instanceof Element && anker.classList.contains("highlight")) anker = anker.parentNode;
-      if (anker instanceof Element && anker !== ende && anker.parentElement?.closest(".textLayer") === textDiv) {
-        ende.style.width = textDiv.style.width;
-        ende.style.height = textDiv.style.height;
-        ende.style.userSelect = "text";
-        anker.parentElement.insertBefore(ende, startGeaendert ? anker : anker.nextSibling);
-      }
-      vorherRange = range.cloneRange();
-    }, { signal });
-
-    return abbruch;
-  }
 
   function editorModus(w: PdfWerkzeug) {
     return w === "marker"
@@ -965,6 +1018,8 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       werkzeugGen++;
       geschuetzteSeiten.clear();
       abbrechen();
+      for (const task of ausschnittTasks) task.cancel();
+      ausschnittTasks.clear();
       for (const fn of eigeneHoerer) eintrag.aenderungHoerer.delete(fn);
       eigeneHoerer.clear();
       for (const s of [...ebenen.keys()]) seiteEntfernen(s);
@@ -1148,6 +1203,29 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
         },
       };
       return fertig;
+    },
+    async zeichneAusschnitt(seite, canvas, breite, bereich, aussenSkala = 1) {
+      if (geschlossen) return;
+      const page = await dokument.getPage(seite);
+      if (geschlossen) return;
+      const geo = seiteGeometrie(page, breite, bereich, aussenSkala);
+      canvas.width = geo.canvasBreite;
+      canvas.height = geo.canvasHoehe;
+      canvas.style.width = `${Math.ceil(geo.cssBreite)}px`;
+      const task = page.render({
+        canvas,
+        viewport: geo.viewport,
+        transform: geo.transform,
+      });
+      ausschnittTasks.add(task);
+      try {
+        await task.promise;
+      } catch (e: unknown) {
+        if (geschlossen || istAbbruchFehler(e)) return;
+        throw e;
+      } finally {
+        ausschnittTasks.delete(task);
+      }
     },
   };
 }

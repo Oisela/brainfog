@@ -5,6 +5,7 @@ import type { Notiz as PdfNotiz } from "../../../typen/PdfNotiz";
 import * as apiMod from "../api";
 import { pdfLesen, pdfNotizBearbeiten, pdfNotizLoeschen, pdfNotizSetzen, pdfSchreiben, pdfVersion, type PdfDateiMeta } from "../api";
 import { arbeitsort } from "../arbeitsort/arbeitsort";
+import { freigebenCanvas } from "../bild/speicher";
 import { protokolliere } from "../brett/api";
 import { meldePdf } from "../buehne/zustand";
 import { obersterDialog } from "../design/Dialog";
@@ -399,6 +400,7 @@ export function PdfFenster({
   const dokKontextRef = useRef<{ wert: object } | null>(null);
   const pausiertRef = useRef<{ wert: boolean } | null>(null);
   const blaetterRef = useRef<(HTMLElement | null)[]>([]);
+  const canvasRefs = useRef(new Map<number, HTMLCanvasElement>());
   const scrollRafRef = useRef<number | null>(null);
   const messungRef = useRef<{ start: number; oeffnenMs: number; cacheHit: boolean; gemeldet: boolean } | null>(null);
   // Read when the file is written, not when it was opened: the whiteboard beside it can come later.
@@ -423,7 +425,13 @@ export function PdfFenster({
   // drawn in its real shape moves the pages, the view stays there (WebKit has no scroll anchoring).
   const anker = useRef(ort?.anker ?? { seite: startSeite, anteil: 0 });
   // shortcut: a page not drawn yet takes the shape of the first one drawn; a PDF of mixed formats moves a little as it draws.
-  const form = (n: number) => formate[n] ?? Object.values(formate)[0] ?? Math.SQRT2;
+  let erstesForm: number | undefined;
+  for (const k in formate) {
+    erstesForm = formate[k];
+    break;
+  }
+  const defaultFormat = erstesForm ?? Math.SQRT2;
+  const form = (n: number) => formate[n] ?? defaultFormat;
 
   /** Saves his annotations; returns `"aufgelegt"` when a newer file on disk was merged and must be reloaded. */
   async function speichereDokument(
@@ -561,17 +569,27 @@ export function PdfFenster({
           stand.wert = Promise.resolve(sofort.stand);
           return sofort;
         }
+        let metaOk = false;
+        let gelesen = false;
         try {
           const res = await oeffneGecacht({
             schluessel: cacheSchluessel,
-            meta: metaFn,
-            lesen: () => leser(ziel),
+            meta: async () => {
+              const m = await metaFn();
+              metaOk = true;
+              return m;
+            },
+            lesen: () => {
+              gelesen = true;
+              return leser(ziel);
+            },
             version: pdfVersion,
           });
           stand.wert = Promise.resolve(res.stand);
           return { dokument: res.dokument, cacheHit: res.cacheHit };
-        } catch {
-          // Fall back to direct read so error messages and partial test mocks behave identically.
+        } catch (e) {
+          // Only fall back when meta/cache itself is unavailable; never re-read/re-parse after a real read or parse error.
+          if (metaOk || gelesen) throw e;
         }
       }
       const daten = await leser(ziel);
@@ -885,13 +903,20 @@ export function PdfFenster({
       const leinwand = document.createElement("canvas");
       try {
         // `breite` is that of the whole page: the cut-out itself gets `BILD_BREITE`.
-        await dokument.zeichne(stelle.seite, leinwand, Math.min(BILD_BREITE / stelle.bereich.b, BILD_BREITE * 3), stelle.bereich, 1);
+        const zielBreite = Math.min(BILD_BREITE / stelle.bereich.b, BILD_BREITE * 3);
+        if (dokument.zeichneAusschnitt) {
+          await dokument.zeichneAusschnitt(stelle.seite, leinwand, zielBreite, stelle.bereich, 1);
+        } else {
+          await dokument.zeichne(stelle.seite, leinwand, zielBreite, stelle.bereich, 1);
+        }
         if (istLeer(leinwand)) throw new Error("leer");
         stelle.bild = { medientyp: "image/jpeg", daten: leinwand.toDataURL("image/jpeg", 0.8) };
       } catch {
         abgegeben.current = false;
         fehlerMelden.current("Die Stelle hat keinen Text und ließ sich nicht als Bild lesen. Zieh einen größeren Rahmen auf.");
         return;
+      } finally {
+        freigebenCanvas(leinwand);
       }
     }
     onStelle(was, stelle);
@@ -1514,7 +1539,20 @@ export function PdfFenster({
               data-seite={n}
               style={{ width: w, height: w * form(n) }}
             >
-              <canvas />
+              {auf && (
+                <canvas
+                  ref={(el) => {
+                    if (el) canvasRefs.current.set(n, el);
+                    else {
+                      const alt = canvasRefs.current.get(n);
+                      if (alt) {
+                        freigebenCanvas(alt);
+                        canvasRefs.current.delete(n);
+                      }
+                    }
+                  }}
+                />
+              )}
               {auf && (
                 <div className="pdf-auflage">
                   {marke?.seite === n && marke.treffer.map((r, j) => <div key={j} className="pdf-marke" style={lage(r)} aria-hidden />)}
