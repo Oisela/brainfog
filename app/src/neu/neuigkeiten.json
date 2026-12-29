@@ -1,4 +1,159 @@
 {
+  "0.8.89": [
+    {
+      "id": "modellliste-auto-cache-0889",
+      "titel": "Modelle automatisch aktuell halten",
+      "kurz": "Anbieter-Listen mit lokalem 24-h-Cache.",
+      "satz": "Die App holt verfügbare Chat-Modelle deiner eingerichteten Anbieter jetzt automatisch über deren offizielle Listen, cacht sie lokal und zeigt sie in allen Modell-Auswahlen sowie als OpenRouter-Vorschläge an.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Öffne Einstellungen › Verbindungen & MCP und klicke auf „Modelle aktualisieren“, um die aktuellen Anbieter-Listen abzurufen.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "pdf-zeile-anpinnen-0889",
+      "titel": "PDF-Zeilen und Formeln oben anpinnen",
+      "kurz": "Wichtige Stelle beim Scrollen sichtbar halten.",
+      "satz": "Im PDF-Viewer und in der PDF-Leiste kannst du jetzt eine markierte Zeile oder einen aufgezogenen Formel-Ausschnitt oben fixieren, damit er beim Weiterscrollen im Blick bleibt.",
+      "ziel": "dateien",
+      "probier": "Öffne ein PDF unter Dateien, wähle oben in der Werkzeugleiste das Anpinnen-Symbol und markiere eine Zeile oder ziehe einen Ausschnitt auf.",
+      "art": "feature",
+      "grafik": "dokument"
+    },
+    {
+      "id": "kopfzeile-sync-feedback-wunsch-0889",
+      "titel": "Sync-Knopf in der Kopfzeile & Rückmeldung-Häkchen",
+      "kurz": "Ein Klick zum Abgleichen, gezielte Antwort anfordern.",
+      "satz": "In der Kopfzeile siehst du jetzt einen statusfarbigen Sync-Knopf zum direkten Abgleichen, und im Feedback-Dialog kannst du per Häkchen gezielt eine Rückmeldung oder A/B/C-Vorschau anfordern.",
+      "ziel": "einstellungen/daten",
+      "probier": "Klicke oben in der Kopfzeile auf das Wolken-Symbol zum Abgleichen oder öffne den Feedback-Dialog und prüfe das Häkchen „Antwort / A/B/C-Vorschau von Main gewünscht“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "explorer-cortex-prioritaet-0889",
+      "titel": "Cortex-Priorität direkt im Datei-Explorer",
+      "kurz": "Quellen-Rangfolge sehen und per Rechtsklick ändern.",
+      "satz": "Im Datei-Explorer siehst du bei PDFs in einem Cortex jetzt direkt ihre Quellen-Priorität (etwa Prio 1 · Haupt) und kannst die Reihenfolge per Rechtsklick anpassen.",
+      "ziel": "dateien",
+      "probier": "Öffne unter Dateien einen Ordner mit Cortex-Quellen und ändere die Priorität einer PDF-Datei über das Rechtsklick-Menü.",
+      "art": "feature",
+      "grafik": "dokument"
+    },
+    {
+      "id": "lektion-live-tokens-kopieren-0889",
+      "titel": "Live-Aktivität kopierbar & Code vs. KI-Tokens",
+      "kurz": "Transparenter Verbrauch je Vorbereitungsschritt.",
+      "satz": "Beim Erstellen von Lektionen und Übungen zeigt das Live-Protokoll jetzt für jeden Schritt, ob lokaler Code (0 Tokens) oder KI mit echten In-/Out-Tokens lief, und lässt sich per Klick kopieren.",
+      "ziel": "tutor",
+      "probier": "Starte eine Lektions- oder Übungsvorbereitung im Tutor und klicke im Live-Protokoll auf „Kopieren“.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "web-kachel-adressleiste-verlauf-0889",
+      "titel": "Web-Kachel mit Adressleiste, Verlauf & klarem Replay",
+      "kurz": "Zurück/Vorwärts direkt in der Kachel.",
+      "satz": "Web-Kacheln auf dem Whiteboard haben jetzt eine Adresszeile samt Zurück-, Vorwärts- und Neu-laden-Verlauf (auch nach dem Wegscrollen), während der Animations-Replay in der Statusleiste klar „Nochmal abspielen“ heißt.",
+      "ziel": "tutor",
+      "probier": "Öffne eine Web-Kachel auf dem Whiteboard und teste Zurück, Vorwärts und die Adresszeile.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "abdecken-kurzhilfe-0889",
+      "titel": "Kurz-Erklärung für den Abdecken-Modus",
+      "kurz": "Kürzel und Ablauf direkt neben dem Schalter.",
+      "satz": "Auf dem Whiteboard sind doppelte Steuerungen aufgeräumt, und direkt neben „Abdecken“ erklärt ein kompaktes Hilfe-Popover das Selbstabfragen mit „Gewusst“ (G), „Nochmal“ (N) und „Nur Nochmal“.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Whiteboard mit Kacheln und klicke neben „Abdecken“ auf das Hilfe-Symbol.",
+      "art": "feature",
+      "grafik": "wiederholen"
+    },
+    {
+      "id": "schreibblaetter-im-vault-0889",
+      "titel": "Handschrift-Schreibblätter sicher im Vault gespeichert",
+      "kurz": "Atomare Vault-Dateien statt Browser-Speicher.",
+      "satz": "Deine Handschrift-Schreibblätter werden jetzt atomar als Dateien im Vault abgelegt statt im Browser-Speicher, und bestehende Blätter werden einmalig verlustfrei übernommen.",
+      "ziel": "tutor",
+      "probier": "Öffne eine Übung oder ein Lösungsblatt mit dem Stift — deine Seiten werden automatisch im Vault gesichert.",
+      "art": "feature",
+      "grafik": "stift"
+    },
+    {
+      "id": "whiteboard-performance-pan-zoom-0889",
+      "titel": "Flüssigeres Whiteboard beim Verschieben und Zoomen",
+      "kurz": "Weniger Ruckler, schnellere Feedback-Markierung.",
+      "satz": "Das Whiteboard bündelt Erklärkachel-Proben, stabilisiert Sichtbarkeits- und Layout-Updates beim Pan und Zoom und macht das Aufziehen von Feedback-Markierungen spürbar flüssiger.",
+      "ziel": "tutor",
+      "probier": "Verschiebe und zoome ein größeres Whiteboard mit mehreren Kacheln und Erklärtafeln.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "probepruefung-schriftlich-muendlich-0889",
+      "titel": "Behoben: Schriftliche Probeprüfung und mündlicher Prüfungsdialog",
+      "satz": "Der Probeprüfungs-Dialog lädt verfügbare Altprüfungen jetzt direkt zur Auswahl, startet mündliche Probeprüfungen im produktiven Prüfungsdialog und blockiert globale Kürzel im Prüfungs-Whiteboard sauber.",
+      "ziel": "faecher",
+      "art": "bug"
+    },
+    {
+      "id": "sync-v2-binaer-etag-scheduler-0889",
+      "titel": "Behoben: Sync-v2-Binärkonflikte, ETag-Schutz und Auto-Sync-Takt",
+      "satz": "Sync v2 löst Binärkonflikte (PDF, Bilder, Audio) jetzt verlustfrei auf Byte-Ebene, lehnt leere S3-/WebDAV-ETags ab, startet den Auto-Sync-Scheduler zuverlässig beim App-Start und schützt E2E-Schlüssel beim Rollback.",
+      "ziel": "einstellungen/daten",
+      "art": "bug"
+    },
+    {
+      "id": "stummer-tutor-abo-budget-0889",
+      "titel": "Behoben: Stummer-Tutor-Sperre und Flatrate-Abo ohne API-Budget-Sperre",
+      "satz": "Die Stummer-Tutor-Sperre greift jetzt zentral in allen Tutor-, Live- und Prüfungswegen, während Flatrate-Abos nicht mehr fälschlich durch ein erschöpftes API-Budget gesperrt werden.",
+      "ziel": "einstellungen/verbindungen",
+      "art": "bug"
+    },
+    {
+      "id": "claude-abo-windows-mcp-0889",
+      "titel": "Behoben: Claude-Abo-Prozesssteuerung, Windows-CLI und MCP-Kontext",
+      "satz": "Parallele Claude-Abo-Läufe beenden sich nicht mehr gegenseitig, die Windows-Suche findet claude.exe/claude.cmd zuverlässig und der MCP-Server kennt wieder die aktuell offene Datei ohne unnötige Cache-Brüche.",
+      "ziel": "einstellungen/verbindungen",
+      "art": "bug"
+    },
+    {
+      "id": "geister-audio-resume-endlos-retry-0889",
+      "titel": "Behoben: Geister-Audio, Übungs-Resume und Endlos-Wiederholungen",
+      "satz": "Beim Verlassen eines Whiteboards läuft keine pausierte Ansage mehr nach, fortgesetzte Übungen starten wieder sauber in der Theorie-Kachel und Tutor-Fehler lösen keine Endlos-Retry-Schleife mehr aus.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "tutor-panel-kamera-abgeschlossen-0889",
+      "titel": "Behoben: Tutor-Spalte beim Übungsstart, stabile Kamera und fertige Pläne",
+      "satz": "Beim Öffnen einer Übung klappt die Tutor-Spalte einmalig auf, „Zum Tutor“ hält die fokussierte Kachel auch bei Größenänderungen ruhig im Bild, und abgeschlossene Lektionen blockieren keine neuen Whiteboards mehr.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "errorboundary-wasm-csp-0889",
+      "titel": "Behoben: Absturz-Auffangnetz und PDF-WASM-Bilder im Release",
+      "satz": "Eine produktive Fehler-Grenze fängt unerwartete UI-Abstürze samt Neustart- und Home-Knopf ab, das Claude-Banner hängt die Shell nicht mehr aus, und gebündelte PDF-WASM-Decoder laufen wieder im Release-Build.",
+      "ziel": "dateien",
+      "art": "bug"
+    },
+    {
+      "id": "ipc-pfadschutz-podcast-export-0889",
+      "titel": "Behoben: Datei-Abwurf-Schutz und nativer Podcast-Export",
+      "satz": "Das Ablegen von Dateien prüft Pfade jetzt streng gegen echte Drag-and-Drop-Abwürfe (auch bei großen Mengen) oder den Vault, und der Podcast-Export nutzt den nativen Speicherdialog ohne stilles Überschreiben.",
+      "ziel": "dateien",
+      "art": "bug"
+    },
+    {
+      "id": "lernstand-reset-fsrs-sympy-windows-0889",
+      "titel": "Behoben: Lernstand-Reset, FSRS-Spuren, Cortex-Auffrischen und SymPy unter Windows",
+      "satz": "Lernplan-Fortschritt respektiert ein Lernstand-Zurücksetzen, gezeigte Lösungen gelten nur noch für den jeweiligen Teil, Cortex-Auffrischen ist verdrahtet und die SymPy-Prüfung startet unter Windows über py -3 / python.",
+      "ziel": "heute",
+      "art": "bug"
+    }
+  ],
   "0.8.88": [
     {
       "id": "einheitliche-modellliste-0888",
