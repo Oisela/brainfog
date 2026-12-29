@@ -72,7 +72,7 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
 
   // The lesson window lives on the whiteboard (0.7, A5): "Lektion daraus" from a file leaves an open
   // session or the choice of sessions, else the window would open unseen and only show up later.
-  const lektion = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.zustand);
+  const lektion = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.gezeigt);
   useEffect(() => {
     if (lektion && (offen || wahl)) zurStartseite();
     // eslint-disable-next-line react-hooks/exhaustive-deps
