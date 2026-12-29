@@ -25,12 +25,12 @@
   --faint: #e7e9ea;
   --rule: #cdd1d5;
   /* The stronger line of controls (buttons, fields, the box of a tick). */
-  --rule-stark: #aeb4bb;
+  --rule-stark: #7d848d;
   --ink: #1a1d23;
   --muted: #5c636e;
   /* The one accent: main button, chosen, today, the one word of a title, handwriting. */
   --accent: #4a5d4e;
-  --accent-soft: #e3e9e4;
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--paper));
   --on-accent: #ffffff;
   --due: #984a25;
   --ok: #3b6b49;
@@ -85,17 +85,20 @@
 }
 
 /* ---- Dark, derived from the light scheme: the same roles on a dark sheet, the green lifted. ---- */
+[data-theme="dunkel"]:not(:root),
 :root[data-theme="dunkel"] {
   color-scheme: dark;
+  /* pdf.js paints `.dialog` with this; match the chosen dark ground as in light mode. */
+  --background-color-canvas: var(--sheet);
   --paper: #16181a;
   --sheet: #1e2123;
   --faint: #272b2e;
   --rule: #3b4147;
-  --rule-stark: #555c63;
+  --rule-stark: #6c747d;
   --ink: #e6e8ea;
   --muted: #9ea5ae;
   --accent: #a7c0ab;
-  --accent-soft: #2a332d;
+  --accent-soft: color-mix(in srgb, var(--accent) 20%, var(--paper));
   --on-accent: #16181a;
   --due: #dc9a70;
   --ok: #9cc7a3;
@@ -131,24 +134,9 @@
   --on-pause: #e6e8ea;
 }
 
-/* Always-dark surfaces inside light mode (e.g. fullscreen 3D cortex portal): reuse dark palette. */
+/* Re-declare semantic color-mix() tokens so scoped light/dark surfaces do not inherit opposite :root mixes (#2957). */
+[data-theme="hell"]:not(:root),
 [data-theme="dunkel"]:not(:root) {
-  color-scheme: dark;
-  --accent: #a7c0ab;
-  --accent-soft: #2a332d;
-  --on-accent: #16181a;
-  --due: #dc9a70;
-  --ok: #9cc7a3;
-  --bad: #e8897c;
-  --x1: #9db7d8;
-  --x2: #7fbfb8;
-  --x3: #d9b25f;
-  --x4: #e09f8c;
-  --x5: #b1acd8;
-}
-
-/* Re-declare semantic color-mix() tokens so always-light surfaces inside dark mode do not inherit dark :root mixes (#2957). */
-[data-theme="hell"]:not(:root) {
   --farbe-aufgabe: var(--x1);
   --farbe-aufgabe-soft: color-mix(in srgb, var(--x1) 12%, var(--sheet));
   --farbe-hilfe: var(--x3);
@@ -224,10 +212,6 @@
   --r-sm: 6px;
   --r-md: 8px;
   --r-rund: 999px;
-  --r1: var(--r-sm);
-  --r2: var(--r-sm);
-  --r3: var(--r-md);
-  --r4: var(--r-md);
 
   /* Layer scale (D5): content, bars, full-surface modes, floating elements, dialogs, pause, dev badge. */
   --z-grund: 0;
@@ -254,19 +238,10 @@
   /* Older names, kept so every component reads the same palette. */
   --bg: var(--paper);
   --flaeche: var(--sheet);
-  --hover: var(--faint);
-  --rand: var(--rule);
   --text: var(--ink);
-  --gedaempft: var(--muted);
-  --gefahr: var(--bad);
   --primaer-bg: var(--accent);
   --primaer-text: var(--on-accent);
   --neu: color-mix(in srgb, var(--accent) 12%, transparent);
-  --stufe-offen: var(--faint);
-  --stufe-c: var(--st1);
-  --stufe-h: var(--st2);
-  --stufe-av: var(--st2);
-  --stufe-a: var(--st3);
 
   /* Semantic colors (0.8, A1; v0.8.md): blue = task/progress, ochre = help, violet = script and
      questions, clay = formula, green = solved alone only. The task keeps a blue of its own, so it
@@ -287,14 +262,6 @@
    masks, so one drawing takes any color and both schemes; design/notizbuch.css puts them to use.
    Kept apart from the colors above: the contrast test reads those blocks. ---- */
 :root {
-  /* Almost smooth, calm paper: soft edges, fine dots, a breath of green top left. Plain gradients
-     only: the brushed noise of the draft (an SVG filter) came out as heavy streaks in WebKitGTK. */
-  --papier-bild:
-    linear-gradient(90deg, rgb(26 29 35 / 0.03), transparent 10%, transparent 90%, rgb(26 29 35 / 0.03)),
-    radial-gradient(rgb(26 29 35 / 0.1) 0.7px, transparent 1px),
-    radial-gradient(circle at 12% 4%, rgb(74 93 78 / 0.06), transparent 40%),
-    linear-gradient(#f7f8f8, #eff1f1);
-  --papier-mass: auto, 22px 22px, auto, auto;
   /* A line across, a stroke down the margin, the frame around what matters (outline and area),
      the outline of a progress bar and the scribble that fills it. */
   --tinte-strich: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 8' preserveAspectRatio='none'%3E%3Cpath d='M0 4.5C40 3.2 80 5.4 130 4.2 190 3 250 5.6 310 4 350 3.2 380 4.8 400 4.2' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
@@ -324,9 +291,6 @@
   --start-nebel-gruen: rgb(224 181 108 / 0.42);
 }
 :root[data-theme="dunkel"] {
-  /* Dark paper stays plain: only the dots, lighter than the sheet. */
-  --papier-bild: radial-gradient(rgb(230 232 234 / 0.07) 0.7px, transparent 1px);
-  --papier-mass: 22px 22px;
   --tinte-schatten: rgb(0 0 0 / 0.3);
   --schatten-menue: 0 8px 24px color-mix(in srgb, black 45%, transparent);
   --logo-grund: #0f1113;
@@ -337,26 +301,20 @@
   --paper: #ffffff;
   --sheet: #f5f6f7;
   --faint: #eaeced;
-  --papier-bild: none;
 }
 :root[data-theme="hell"][data-grund-hell="warm"] {
   --paper: #f6f2ea;
   --sheet: #fcfaf5;
   --faint: #ebe5d9;
   --rule: #d5cdbe;
-  --rule-stark: #b8ae9c;
-  --papier-bild:
-    radial-gradient(rgb(60 48 30 / 0.09) 0.7px, transparent 1px),
-    linear-gradient(#f8f5ee, #f2ede3);
-  --papier-mass: 22px 22px, auto;
+  --rule-stark: #8a8172;
 }
 :root[data-theme="dunkel"][data-grund-dunkel="schwarz"] {
   --paper: #000000;
   --sheet: #0c0d0f;
   --faint: #16181c;
-  --rule: #262a30;
-  --rule-stark: #3d434d;
-  --papier-bild: none;
+  --rule: #2b3037;
+  --rule-stark: #626a75;
   --logo-grund: #000000;
 }
 :root[data-theme="dunkel"][data-grund-dunkel="nacht"] {
@@ -364,7 +322,7 @@
   --sheet: #141b28;
   --faint: #1c2638;
   --rule: #2b374d;
-  --rule-stark: #415270;
+  --rule-stark: #627699;
   --logo-grund: #090d14;
 }
 :root[data-theme="dunkel"][data-grund-dunkel="warm"] {
@@ -372,7 +330,7 @@
   --sheet: #1b1917;
   --faint: #262320;
   --rule: #3a3530;
-  --rule-stark: #544d46;
+  --rule-stark: #746c64;
   --logo-grund: #0d0c0b;
 }
 
@@ -382,7 +340,7 @@
   --sheet: #1c1f21;
   --faint: #25292c;
   --rule: #3a4046;
-  --rule-stark: #565d64;
+  --rule-stark: #6b737b;
   --ink: #e8eaec;
   --muted: #a0a7b0;
   --logo-grund: #0f1113;

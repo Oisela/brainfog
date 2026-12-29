@@ -321,7 +321,7 @@ kbd {
 .mk-av {
   border: 1.5px solid var(--st2);
   color: var(--st2);
-  background: color-mix(in srgb, var(--st2) 16%, transparent);
+  background: color-mix(in srgb, var(--st2) 12%, var(--sheet));
 }
 .mk-a {
   border: 1.5px solid var(--st3);

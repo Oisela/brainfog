@@ -23,7 +23,7 @@ describe("Dialoge im hellen Schema trotz pdf_viewer.css", () => {
     expect(regel(tokens, `:root[data-theme="${thema}"]`)).toContain(`color-scheme: ${schema};`);
   });
 
-  it("the light dialog takes the sheet of the chosen ground", () => {
-    expect(regel(tokens, ':root[data-theme="hell"]')).toContain("--background-color-canvas: var(--sheet);");
+  it.each(["hell", "dunkel"])("the %s dialog takes the sheet of the chosen ground", (thema) => {
+    expect(regel(tokens, `:root[data-theme="${thema}"]`)).toContain("--background-color-canvas: var(--sheet);");
   });
 });

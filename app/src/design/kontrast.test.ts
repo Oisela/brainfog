@@ -48,6 +48,26 @@ function farbMischung(
   ];
 }
 
+function aufloesenZuRgb(wert: string, tokens: Record<string, string>, tiefe = 0): [number, number, number] {
+  if (tiefe > 8) throw new Error(`Zyklische Token-Referenz: ${wert}`);
+  const sauber = wert.trim();
+  if (sauber.startsWith("#")) return hexZuRgb(sauber);
+  const varMatch = sauber.match(/^var\((--[\w-]+)\)$/);
+  if (varMatch) {
+    const ziel = tokens[varMatch[1]];
+    if (!ziel) throw new Error(`Unbekanntes Token: ${varMatch[1]}`);
+    return aufloesenZuRgb(ziel, tokens, tiefe + 1);
+  }
+  const mixMatch = sauber.match(/^color-mix\(\s*in\s+srgb\s*,\s*([^,]+?)\s+(\d+(?:\.\d+)?)%\s*,\s*(.+?)\s*\)$/);
+  if (mixMatch) {
+    const c1 = aufloesenZuRgb(mixMatch[1], tokens, tiefe + 1);
+    const p = parseFloat(mixMatch[2]) / 100;
+    const c2 = aufloesenZuRgb(mixMatch[3], tokens, tiefe + 1);
+    return farbMischung(c1, c2, p);
+  }
+  throw new Error(`Nicht aufloesbarer Farbwert: ${wert}`);
+}
+
 function parseTokenBlock(cssText: string, selectorPattern: RegExp): Record<string, string> {
   const match = cssText.match(selectorPattern);
   const tokens: Record<string, string> = {};
@@ -64,6 +84,20 @@ function ladeFarbwelten(cssText: string): Record<string, Record<string, string>>
   const root = parseTokenBlock(cssText, /:root\s*\{([^}]+)\}/);
   const dunkel = parseTokenBlock(cssText, /:root\[data-theme="dunkel"\]\s*\{([^}]+)\}/);
   return { hell: root, dunkel: { ...root, ...dunkel } };
+}
+
+function ladeGrundPresets(cssText: string): Record<string, Record<string, string>> {
+  const { hell, dunkel } = ladeFarbwelten(cssText);
+  return {
+    "hell/papier": hell,
+    "hell/weiss": { ...hell, ...parseTokenBlock(cssText, /:root\[data-theme="hell"\]\[data-grund-hell="weiss"\]\s*\{([^}]+)\}/) },
+    "hell/warm": { ...hell, ...parseTokenBlock(cssText, /:root\[data-theme="hell"\]\[data-grund-hell="warm"\]\s*\{([^}]+)\}/) },
+    "dunkel/graphit": dunkel,
+    "dunkel/schwarz": { ...dunkel, ...parseTokenBlock(cssText, /:root\[data-theme="dunkel"\]\[data-grund-dunkel="schwarz"\]\s*\{([^}]+)\}/) },
+    "dunkel/nacht": { ...dunkel, ...parseTokenBlock(cssText, /:root\[data-theme="dunkel"\]\[data-grund-dunkel="nacht"\]\s*\{([^}]+)\}/) },
+    "dunkel/warm": { ...dunkel, ...parseTokenBlock(cssText, /:root\[data-theme="dunkel"\]\[data-grund-dunkel="warm"\]\s*\{([^}]+)\}/) },
+    "dunkel/optik": { ...dunkel, ...parseTokenBlock(cssText, /:root\[data-theme="dunkel"\]\[data-grund-dunkel="optik"\]\s*\{([^}]+)\}/) },
+  };
 }
 
 /**
@@ -171,7 +205,7 @@ describe("WCAG-Kontrast-Test (tokens.css)", () => {
   it("Sonderpaare (--on-accent, --on3, --on-pause, aktueller Ort) halten WCAG AA (4,5 : 1)", () => {
     for (const [welt, tokens] of Object.entries(welten)) {
       // The current place in the sidebar: accent text on its soft ground.
-      const ort = kontrastVerhaeltnis(hexZuRgb(tokens["--accent-soft"]), hexZuRgb(tokens["--accent"]));
+      const ort = kontrastVerhaeltnis(aufloesenZuRgb(tokens["--accent-soft"], tokens), hexZuRgb(tokens["--accent"]));
       expect(ort, `${welt}: --accent auf --accent-soft`).toBeGreaterThanOrEqual(4.5);
       if (tokens["--accent"] && tokens["--on-accent"]) {
         const r = kontrastVerhaeltnis(hexZuRgb(tokens["--accent"]), hexZuRgb(tokens["--on-accent"]));
@@ -246,7 +280,7 @@ describe("WCAG-Kontrast-Test (tokens.css)", () => {
 
       // fach: accent-soft
       if (tokens["--accent-soft"]) {
-        const fachBg = hexZuRgb(tokens["--accent-soft"]);
+        const fachBg = aufloesenZuRgb(tokens["--accent-soft"], tokens);
         const fachK = kontrastVerhaeltnis(fachBg, ink);
         expect(fachK, `${welt}: fach-marke Kontrast`).toBeGreaterThanOrEqual(4.5);
       }
@@ -323,6 +357,86 @@ describe("WCAG-Kontrast-Test (tokens.css)", () => {
     }
 
     expect(ueberfluessig, "Ausnahme(n) können aus BEKANNTE_VERSTOESSE entfernt werden!").toEqual([]);
+  });
+
+  it("--rule-stark hält WCAG 1.4.11 (3,0 : 1) gegen --paper, --sheet und --faint in allen 8 Grund-Presets", () => {
+    const presets = ladeGrundPresets(css);
+    expect(Object.keys(presets)).toHaveLength(8);
+    for (const [name, tokens] of Object.entries(presets)) {
+      const stark = aufloesenZuRgb(tokens["--rule-stark"], tokens);
+      for (const flaeche of flaechen) {
+        const v = kontrastVerhaeltnis(aufloesenZuRgb(tokens[flaeche], tokens), stark);
+        expect(v, `${name}: --rule-stark auf ${flaeche}`).toBeGreaterThanOrEqual(3.0);
+      }
+    }
+    const schwarz = presets["dunkel/schwarz"];
+    expect(
+      kontrastVerhaeltnis(hexZuRgb(schwarz["--sheet"]), hexZuRgb(schwarz["--rule"])),
+      "dunkel/schwarz: --rule auf --sheet",
+    ).toBeGreaterThanOrEqual(1.45);
+  });
+
+  it(".mk-h und .mk-av halten WCAG AA (4,5 : 1) in allen 8 Grund-Presets (auch über --faint-Hoverzeilen)", () => {
+    const baseCss = fs.readFileSync(path.resolve(__dirname, "base.css"), "utf8");
+    const block = baseCss.match(/\.mk-h,\s*\n?\.mk-av\s*\{([^}]+)\}/);
+    expect(block, ".mk-h, .mk-av Regel in base.css").toBeTruthy();
+    const bgMatch = block![1].match(/background:\s*([^;]+);/);
+    expect(bgMatch, ".mk-h, .mk-av background").toBeTruthy();
+    const bgWert = bgMatch![1].trim();
+    expect(bgWert, ".mk-h, .mk-av mischt gegen --sheet statt transparent").toContain("var(--sheet)");
+
+    const presets = ladeGrundPresets(css);
+    for (const [name, tokens] of Object.entries(presets)) {
+      const bg = aufloesenZuRgb(bgWert, tokens);
+      const fg = aufloesenZuRgb(tokens["--st2"], tokens);
+      expect(kontrastVerhaeltnis(bg, fg), `${name}: .mk-h/.mk-av`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it(".schalter-Aus-Zustand hält WCAG 1.4.11 (3,0 : 1) in allen 8 Grund-Presets", () => {
+    const baseCss = fs.readFileSync(path.resolve(__dirname, "base.css"), "utf8");
+    const bahn = baseCss.match(/\.schalter-bahn\s*\{([^}]+)\}/)?.[1] ?? "";
+    const knopf = baseCss.match(/\.schalter-knopf\s*\{([^}]+)\}/)?.[1] ?? "";
+    const bahnBgWert = bahn.match(/background:\s*([^;]+);/)?.[1]?.trim();
+    const knopfBgWert = knopf.match(/background:\s*([^;]+);/)?.[1]?.trim();
+    expect(bahnBgWert, ".schalter-bahn background").toBeTruthy();
+    expect(knopfBgWert, ".schalter-knopf background").toBeTruthy();
+
+    const presets = ladeGrundPresets(css);
+    for (const [name, tokens] of Object.entries(presets)) {
+      const bahnRgb = aufloesenZuRgb(bahnBgWert!, tokens);
+      const knopfRgb = aufloesenZuRgb(knopfBgWert!, tokens);
+      for (const flaeche of flaechen) {
+        expect(
+          kontrastVerhaeltnis(aufloesenZuRgb(tokens[flaeche], tokens), bahnRgb),
+          `${name}: .schalter-bahn auf ${flaeche}`,
+        ).toBeGreaterThanOrEqual(3.0);
+      }
+      expect(
+        kontrastVerhaeltnis(bahnRgb, knopfRgb),
+        `${name}: .schalter-knopf auf .schalter-bahn`,
+      ).toBeGreaterThanOrEqual(3.0);
+    }
+  });
+
+  it("--accent-soft wird dynamisch über color-mix() berechnet und hält WCAG AA (4,5 : 1) in allen 8 Grund-Presets", () => {
+    expect(welten.hell["--accent-soft"]).toMatch(/^color-mix\(in srgb, var\(--accent\) \d+%, var\(--paper\)\)$/);
+    expect(welten.dunkel["--accent-soft"]).toMatch(/^color-mix\(in srgb, var\(--accent\) \d+%, var\(--paper\)\)$/);
+    const presets = ladeGrundPresets(css);
+    for (const [name, tokens] of Object.entries(presets)) {
+      const soft = aufloesenZuRgb(tokens["--accent-soft"], tokens);
+      expect(kontrastVerhaeltnis(soft, hexZuRgb(tokens["--accent"])), `${name}: --accent auf --accent-soft`).toBeGreaterThanOrEqual(4.5);
+      expect(kontrastVerhaeltnis(soft, hexZuRgb(tokens["--ink"])), `${name}: --ink auf --accent-soft`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('[data-theme="dunkel"]:not(:root) konsolidiert alle Dunkel-Tokens inkl. --farbe-*-soft', () => {
+    expect(css).toMatch(/\[data-theme="dunkel"\]:not\(:root\),\s*\n:root\[data-theme="dunkel"\]\s*\{/);
+    const softBlock = css.match(/\[data-theme="hell"\]:not\(:root\),\s*\n\[data-theme="dunkel"\]:not\(:root\)\s*\{([^}]+)\}/);
+    expect(softBlock, 'gemeinsamer --farbe-*-soft-Block für [data-theme="hell|dunkel"]:not(:root)').toBeTruthy();
+    for (const token of ["--farbe-aufgabe-soft", "--farbe-hilfe-soft", "--farbe-skript-soft", "--farbe-formel-soft", "--farbe-allein-soft"]) {
+      expect(softBlock![1]).toContain(token);
+    }
   });
 });
 
