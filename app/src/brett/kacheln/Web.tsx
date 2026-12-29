@@ -14,9 +14,20 @@ import type { WebInhalt } from "../../../../typen/WebInhalt";
 import "./web.css";
 
 const webCache = new Map<string, Promise<WebInhalt>>();
+type WebVerlauf = { startUrl: string; verlauf: string[]; index: number };
+const webVerlauf = new Map<string, WebVerlauf>();
 
 export function leereWebCache() {
   webCache.clear();
+  webVerlauf.clear();
+}
+
+function holeVerlauf(id: string, startUrl: string): WebVerlauf {
+  const hit = webVerlauf.get(id);
+  if (hit && hit.startUrl === startUrl) return hit;
+  const neu: WebVerlauf = { startUrl, verlauf: [startUrl], index: 0 };
+  webVerlauf.set(id, neu);
+  return neu;
 }
 
 function ladeWeb(url: string): Promise<WebInhalt> {
@@ -65,16 +76,17 @@ export function auswahlAuszug(range: Range, wurzel: HTMLElement): Auswahl | null
 }
 
 export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
-  const [verlauf, setVerlauf] = useState<string[]>([el.url]);
-  const [verlaufIdx, setVerlaufIdx] = useState(0);
+  const [stand, setStand] = useState<WebVerlauf>(() => holeVerlauf(el.id, el.url));
+  const verlauf = stand.verlauf;
+  const verlaufIdx = stand.index;
   const aktiveUrl = verlauf[verlaufIdx] ?? el.url;
-  const [eingabe, setEingabe] = useState(el.url);
+  const [eingabe, setEingabe] = useState(aktiveUrl);
   const [maschine] = useSuchmaschine();
   const [inhalt, setInhalt] = useState<WebInhalt | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [versuch, setVersuch] = useState(0);
   const [auswahl, setAuswahl] = useState<Auswahl | null>(null);
-  const [leuchtet, setLeuchtet] = useState<number | null>(null);
+  const [leuchtet, setLeuchtet] = useState<{ stelle: number; url?: string } | null>(null);
   const [meldung, setMeldung] = useState<string | null>(null);
   const [ziehtBild, setZiehtBild] = useState(false);
   const ziehtBildRef = useRef(false);
@@ -83,11 +95,11 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const leser = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setVerlauf([el.url]);
-    setVerlaufIdx(0);
-    setEingabe(el.url);
+    const aktuell = holeVerlauf(el.id, el.url);
+    setStand((alt) => (alt === aktuell ? alt : aktuell));
+    setEingabe(aktuell.verlauf[aktuell.index] ?? el.url);
     setMeldung(null);
-  }, [el.url]);
+  }, [el.id, el.url]);
 
   useEffect(() => {
     setEingabe(aktiveUrl);
@@ -117,29 +129,53 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     };
   }, [aktiveUrl, versuch]);
 
-  // Back from a cut-out (WebAusschnittKarte): the block it came from lights up and scrolls into the reader.
+  // Back from a cut-out (WebAusschnittKarte): navigate to its source page if needed, then light up the block.
   useEffect(() => {
     const hin = (e: Event) => {
-      const d = (e as CustomEvent<{ id: string; stelle?: number }>).detail;
-      if (d.id === el.id) setLeuchtet(d.stelle ?? 0);
+      const d = (e as CustomEvent<{ id: string; stelle?: number; url?: string }>).detail;
+      if (d.id !== el.id) return;
+      if (d.url) {
+        const aktuell = holeVerlauf(el.id, el.url);
+        const aktuelleUrl = aktuell.verlauf[aktuell.index] ?? el.url;
+        if (d.url !== aktuelleUrl) {
+          const neu: WebVerlauf = {
+            startUrl: aktuell.startUrl,
+            verlauf: [...aktuell.verlauf.slice(0, aktuell.index + 1), d.url],
+            index: aktuell.index + 1,
+          };
+          webVerlauf.set(el.id, neu);
+          setStand(neu);
+          setEingabe(d.url);
+          setInhalt(null);
+          setFehler(null);
+          setMeldung(null);
+          setAuswahl(null);
+        }
+      }
+      setLeuchtet({ stelle: d.stelle ?? 0, url: d.url });
     };
     document.addEventListener(WEB_STELLE, hin);
     return () => document.removeEventListener(WEB_STELLE, hin);
-  }, [el.id]);
+  }, [el.id, el.url]);
+  const leuchtetStelle = leuchtet && (!leuchtet.url || leuchtet.url === aktiveUrl) ? leuchtet.stelle : null;
   useEffect(() => {
-    if (leuchtet === null || !inhalt) return;
+    if (leuchtetStelle === null || !inhalt) return;
     const box = leser.current;
-    const ziel = box?.querySelector<HTMLElement>(`[data-stelle="${leuchtet}"]`);
+    const ziel = box?.querySelector<HTMLElement>(`[data-stelle="${leuchtetStelle}"]`);
     // By hand, not scrollIntoView: that would also move the board around the tile.
     if (box && ziel) box.scrollTop = ziel.offsetTop - box.clientHeight / 3;
     const aus = setTimeout(() => setLeuchtet(null), 2500);
     return () => clearTimeout(aus);
-  }, [leuchtet, inhalt]);
+  }, [leuchtetStelle, inhalt]);
 
   const domain = inhalt?.domain || domainFallback(aktiveUrl);
   const titel = inhalt?.titel || (aktiveUrl === el.url ? el.titel : undefined) || domain;
   const pdf = inhalt?.pdf_hinweis;
   const halt = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  const aktualisiereVerlauf = (neu: WebVerlauf) => {
+    webVerlauf.set(el.id, neu);
+    setStand(neu);
+  };
   const neuLaden = () => {
     webCache.delete(aktiveUrl);
     setMeldung(null);
@@ -148,12 +184,18 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const navigiere = (zielUrl: string) => {
     setMeldung(null);
     setAuswahl(null);
-    if (zielUrl === aktiveUrl) {
+    setLeuchtet(null);
+    const aktuell = holeVerlauf(el.id, el.url);
+    const aktuelleUrl = aktuell.verlauf[aktuell.index] ?? el.url;
+    if (zielUrl === aktuelleUrl) {
       neuLaden();
       return;
     }
-    setVerlauf((alt) => [...alt.slice(0, verlaufIdx + 1), zielUrl]);
-    setVerlaufIdx((i) => i + 1);
+    aktualisiereVerlauf({
+      startUrl: aktuell.startUrl,
+      verlauf: [...aktuell.verlauf.slice(0, aktuell.index + 1), zielUrl],
+      index: aktuell.index + 1,
+    });
   };
   const absenden = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -248,7 +290,9 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           onClick={() => {
             setMeldung(null);
             setAuswahl(null);
-            setVerlaufIdx((i) => Math.max(0, i - 1));
+            setLeuchtet(null);
+            const aktuell = holeVerlauf(el.id, el.url);
+            aktualisiereVerlauf({ ...aktuell, index: Math.max(0, aktuell.index - 1) });
           }}
         >
           ←
@@ -262,7 +306,9 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           onClick={() => {
             setMeldung(null);
             setAuswahl(null);
-            setVerlaufIdx((i) => Math.min(verlauf.length - 1, i + 1));
+            setLeuchtet(null);
+            const aktuell = holeVerlauf(el.id, el.url);
+            aktualisiereVerlauf({ ...aktuell, index: Math.min(aktuell.verlauf.length - 1, aktuell.index + 1) });
           }}
         >
           →
@@ -331,7 +377,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           <p className="brett-web-status">Lädt Leseansicht …</p>
         ) : inhalt.absaetze.length > 0 ? (
           inhalt.absaetze.map((a, i) => {
-            const klasse = leuchtet === i ? "brett-web-leuchtet" : undefined;
+            const klasse = leuchtetStelle === i ? "brett-web-leuchtet" : undefined;
             if (a.art === "bild") {
               const bild = a.bild;
               // shortcut: the app's CSP keeps out pictures from the web, so the reader names them; show them once fetched like `web_bild_ablegen` if he misses them.
@@ -397,7 +443,7 @@ export function WebAusschnittKarte({ el, style }: { el: WebEl; style: CSSPropert
     if (el.von && brett?.elemente.some((x) => x.id === el.von)) {
       setMeldung(null);
       document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: el.von }));
-      document.dispatchEvent(new CustomEvent(WEB_STELLE, { detail: { id: el.von, stelle: el.stelle } }));
+      document.dispatchEvent(new CustomEvent(WEB_STELLE, { detail: { id: el.von, stelle: el.stelle, url: el.url } }));
       return;
     }
     setMeldung("Die Web-Kachel liegt nicht mehr auf diesem Whiteboard, die Seite öffnet sich im Browser.");

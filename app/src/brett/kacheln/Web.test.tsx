@@ -229,6 +229,67 @@ describe("WebKachel", () => {
     await act(async () => knopf("Neu laden").click());
     expect(ladeZaehler).toBe(vorher + 1);
   });
+
+  it("keeps navigated page and history across unmount/remount and resets when el.url changes", async () => {
+    const seiten: Record<string, WebInhalt> = {
+      "https://arxiv.org/abs/2301.07041": {
+        url: "https://arxiv.org/abs/2301.07041",
+        domain: "arxiv.org",
+        titel: "Seite A",
+        absaetze: [{ art: "absatz", text: "Inhalt A" }],
+        lesetext: "Inhalt A",
+      },
+      "https://example.org/b": {
+        url: "https://example.org/b",
+        domain: "example.org",
+        titel: "Seite B",
+        absaetze: [{ art: "absatz", text: "Inhalt B" }],
+        lesetext: "Inhalt B",
+      },
+      "https://example.org/c": {
+        url: "https://example.org/c",
+        domain: "example.org",
+        titel: "Seite C",
+        absaetze: [{ art: "absatz", text: "Inhalt C" }],
+        lesetext: "Inhalt C",
+      },
+    };
+    befehl.mockImplementation(async (cmd, args) => (cmd === "web_kachel_laden" ? seiten[(args as { url: string }).url] : null));
+
+    const feld = () => box.querySelector<HTMLInputElement>('.brett-web-nav input[aria-label="Adresse oder Suchbegriff"]')!;
+    const knopf = (label: string) => box.querySelector<HTMLButtonElement>(`.brett-web-nav button[aria-label="${label}"]`)!;
+
+    await act(async () => {
+      root.render(<WebKachel el={WEB_EL} style={{ left: 0, top: 0, width: 420, height: 300 }} />);
+    });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld(), "https://example.org/b");
+      feld().dispatchEvent(new Event("input", { bubbles: true }));
+      box.querySelector<HTMLFormElement>(".brett-web-nav")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(feld().value).toBe("https://example.org/b");
+    expect(box.querySelector(".brett-web-inhalt p")?.textContent).toBe("Inhalt B");
+
+    // Simulate viewport culling: unmount and remount the tile with the same id and el.url.
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    await act(async () => {
+      root.render(<WebKachel el={WEB_EL} style={{ left: 0, top: 0, width: 420, height: 300 }} />);
+    });
+    expect(feld().value).toBe("https://example.org/b");
+    expect(box.querySelector(".brett-web-inhalt p")?.textContent).toBe("Inhalt B");
+    expect(knopf("Zurück").disabled).toBe(false);
+    expect(knopf("Vorwärts").disabled).toBe(true);
+
+    // Changing el.url discards the stored history for that tile.
+    await act(async () => {
+      root.render(<WebKachel el={{ ...WEB_EL, url: "https://example.org/c" }} style={{ left: 0, top: 0, width: 420, height: 300 }} />);
+    });
+    expect(feld().value).toBe("https://example.org/c");
+    expect(box.querySelector(".brett-web-inhalt p")?.textContent).toBe("Inhalt C");
+    expect(knopf("Zurück").disabled).toBe(true);
+    expect(knopf("Vorwärts").disabled).toBe(true);
+  });
 });
 
 describe("Aus der Web-Kachel aufs Whiteboard ziehen (0.9, RW2)", () => {
@@ -357,8 +418,68 @@ describe("Aus der Web-Kachel aufs Whiteboard ziehen (0.9, RW2)", () => {
     document.removeEventListener(KACHEL_ZEIGEN, zeige);
     document.removeEventListener(WEB_STELLE, stelle);
     expect(gezeigt).toEqual(["W1"]);
-    expect(stellen).toEqual([{ id: "W1", stelle: 1 }]);
+    expect(stellen).toEqual([{ id: "W1", stelle: 1, url: WEB_EL.url }]);
     expect(befehl).not.toHaveBeenCalledWith("buehne_link_oeffnen", expect.anything());
+  });
+
+  it("navigates back to the cut-out's source URL before lighting up its paragraph", async () => {
+    const seiteA: WebInhalt = {
+      url: "https://example.org/a",
+      domain: "example.org",
+      titel: "Seite A",
+      absaetze: [
+        { art: "absatz", text: "A0" },
+        { art: "absatz", text: "A1" },
+      ],
+      lesetext: "",
+    };
+    const seiteB: WebInhalt = {
+      url: "https://example.org/b",
+      domain: "example.org",
+      titel: "Seite B",
+      absaetze: [
+        { art: "absatz", text: "B0" },
+        { art: "absatz", text: "B1" },
+      ],
+      lesetext: "",
+    };
+    const kachelEl: WebEl = { ...WEB_EL, url: seiteB.url };
+    const ausschnittA: WebEl = { ...kachelEl, id: "A1", url: seiteA.url, auszug: "A1", stelle: 1, von: "W1", b: 24, h: 10 };
+    const ausschnittB: WebEl = { ...kachelEl, id: "B1", url: seiteB.url, auszug: "B1", stelle: 1, von: "W1", b: 24, h: 10 };
+    let fertigA!: (wert: WebInhalt) => void;
+    befehl.mockImplementation((cmd, args) => {
+      if (cmd !== "web_kachel_laden") return Promise.resolve(null);
+      const url = (args as { url: string }).url;
+      if (url === seiteA.url) return new Promise<WebInhalt>((r) => (fertigA = r));
+      return Promise.resolve(seiteB);
+    });
+
+    await act(async () =>
+      root.render(
+        <BrettKontext.Provider value={stand([kachelEl, ausschnittA, ausschnittB] as BrettStand["elemente"])}>
+          <WebKachel el={kachelEl} style={STIL} />
+          <WebAusschnittKarte el={ausschnittA} style={STIL} />
+          <WebAusschnittKarte el={ausschnittB} style={STIL} />
+        </BrettKontext.Provider>,
+      ),
+    );
+    expect(box.querySelector('[data-stelle="1"]')?.textContent).toBe("B1");
+
+    // Jump back to A while A is still loading: B1 must not light up; once A arrives, A1 lights up.
+    const feld = box.querySelector<HTMLInputElement>('.brett-web-nav input[aria-label="Adresse oder Suchbegriff"]')!;
+    const quellen = box.querySelectorAll<HTMLButtonElement>(".brett-ausschnitt-quelle button");
+    await act(async () => quellen[0].click());
+    expect(feld.value).toBe(seiteA.url);
+    expect(box.querySelector(".brett-web-leuchtet")).toBeNull();
+    await act(async () => fertigA(seiteA));
+    expect(box.querySelector('[data-stelle="1"]')?.textContent).toBe("A1");
+    expect(box.querySelector('[data-stelle="1"]')?.classList.contains("brett-web-leuchtet")).toBe(true);
+
+    // Reverse: jump back to B from cut-out B -> navigates to B and lights up B1.
+    await act(async () => quellen[1].click());
+    expect(feld.value).toBe(seiteB.url);
+    expect(box.querySelector('[data-stelle="1"]')?.textContent).toBe("B1");
+    expect(box.querySelector('[data-stelle="1"]')?.classList.contains("brett-web-leuchtet")).toBe(true);
   });
 
   it("opens the page and says so when the source tile is gone", async () => {
