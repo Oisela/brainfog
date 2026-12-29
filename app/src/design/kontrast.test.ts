@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { AKZENTE, aufAkzent, GRUND_DUNKEL, GRUND_HELL } from "../einstellungen/darstellung";
 
 /**
  * WCAG-2.2-Kontrast-Test (UI-PRUEFE).
  * Liest tokens.css, berechnet relative Luminanz und Kontrastverhältnis
- * für alle Text/Fläche-Paare im hellen und im dunklen Schema (0.8.20, A1: ein Aussehen, das
- * Notizbuch; Lichtbank, Graphit und Papier sind darin aufgegangen). Die Kachelfarben
- * (brett/karten.tsx) und Formeln nutzen nur diese Text-Tokens, darum gilt der Test auch für sie.
+ * für alle Text/Fläche-Paare über alle 8 Gründe (3 Hell + 5 Dunkel) sowie
+ * alle 64 Themen-Kombinationen (8 Gründe × 8 Akzente aus darstellung.ts).
+ * Die Kachelfarben (brett/karten.tsx) und Formeln nutzen nur diese Text-Tokens,
+ * darum gilt der Test auch für sie.
  * Bekannte Verstöße (Feldränder --rule) stehen in der Ausnahmeliste.
  */
 
@@ -80,24 +82,26 @@ function parseTokenBlock(cssText: string, selectorPattern: RegExp): Record<strin
   return tokens;
 }
 
-function ladeFarbwelten(cssText: string): Record<string, Record<string, string>> {
-  const root = parseTokenBlock(cssText, /:root\s*\{([^}]+)\}/);
-  const dunkel = parseTokenBlock(cssText, /:root\[data-theme="dunkel"\]\s*\{([^}]+)\}/);
-  return { hell: root, dunkel: { ...root, ...dunkel } };
-}
+const GRUND_NAMEN = [
+  ...GRUND_HELL.map((g) => `hell/${g.id}`),
+  ...GRUND_DUNKEL.map((g) => `dunkel/${g.id}`),
+];
 
-function ladeGrundPresets(cssText: string): Record<string, Record<string, string>> {
-  const { hell, dunkel } = ladeFarbwelten(cssText);
-  return {
-    "hell/papier": hell,
-    "hell/weiss": { ...hell, ...parseTokenBlock(cssText, /:root\[data-theme="hell"\]\[data-grund-hell="weiss"\]\s*\{([^}]+)\}/) },
-    "hell/warm": { ...hell, ...parseTokenBlock(cssText, /:root\[data-theme="hell"\]\[data-grund-hell="warm"\]\s*\{([^}]+)\}/) },
-    "dunkel/graphit": dunkel,
-    "dunkel/schwarz": { ...dunkel, ...parseTokenBlock(cssText, /:root\[data-theme="dunkel"\]\[data-grund-dunkel="schwarz"\]\s*\{([^}]+)\}/) },
-    "dunkel/nacht": { ...dunkel, ...parseTokenBlock(cssText, /:root\[data-theme="dunkel"\]\[data-grund-dunkel="nacht"\]\s*\{([^}]+)\}/) },
-    "dunkel/warm": { ...dunkel, ...parseTokenBlock(cssText, /:root\[data-theme="dunkel"\]\[data-grund-dunkel="warm"\]\s*\{([^}]+)\}/) },
-    "dunkel/optik": { ...dunkel, ...parseTokenBlock(cssText, /:root\[data-theme="dunkel"\]\[data-grund-dunkel="optik"\]\s*\{([^}]+)\}/) },
-  };
+function ladeFarbwelten(cssText: string): Record<string, Record<string, string>> {
+  const hell = parseTokenBlock(cssText, /:root\s*\{([^}]+)\}/);
+  const dunkel = { ...hell, ...parseTokenBlock(cssText, /:root\[data-theme="dunkel"\]\s*\{([^}]+)\}/) };
+  const welten: Record<string, Record<string, string>> = {};
+  for (const g of GRUND_HELL) {
+    welten[`hell/${g.id}`] = g.id === "papier"
+      ? hell
+      : { ...hell, ...parseTokenBlock(cssText, new RegExp(`:root\\[data-theme="hell"\\]\\[data-grund-hell="${g.id}"\\]\\s*\\{([^}]+)\\}`)) };
+  }
+  for (const g of GRUND_DUNKEL) {
+    welten[`dunkel/${g.id}`] = g.id === "graphit"
+      ? dunkel
+      : { ...dunkel, ...parseTokenBlock(cssText, new RegExp(`:root\\[data-theme="dunkel"\\]\\[data-grund-dunkel="${g.id}"\\]\\s*\\{([^}]+)\\}`)) };
+  }
+  return welten;
 }
 
 /**
@@ -105,13 +109,10 @@ function ladeGrundPresets(cssText: string): Record<string, Record<string, string
  * Wird von der Folgeaufgabe UI-TOKENS-AUFRAEUMEN geleert.
  * Schlüsselformat: `${farbwelt} | ${flaeche} | ${text}`
  */
-const BEKANNTE_VERSTOESSE = new Set<string>([
+const BEKANNTE_VERSTOESSE = new Set<string>(
   // Every text token holds 4.5 : 1 on every surface; only the hairlines are light (floor checked below).
-  "hell | --paper | --rule",
-  "hell | --sheet | --rule",
-  "dunkel | --paper | --rule",
-  "dunkel | --sheet | --rule",
-]);
+  GRUND_NAMEN.flatMap((welt) => [`${welt} | --paper | --rule`, `${welt} | --sheet | --rule`]),
+);
 
 it("das dunkle Schema setzt jede Farbe des hellen neu (nichts Helles scheint durch)", () => {
   const css = fs.readFileSync(path.resolve(__dirname, "tokens.css"), "utf8");
@@ -158,8 +159,17 @@ describe("WCAG-Kontrast-Test (tokens.css)", () => {
     "--x5",
   ];
 
-  it("lädt alle Farbwelten vollständig aus tokens.css", () => {
-    expect(Object.keys(welten)).toEqual(["hell", "dunkel"]);
+  it("lädt alle 8 Farbwelten (3 Hell- + 5 Dunkel-Gründe) vollständig aus tokens.css", () => {
+    expect(Object.keys(welten)).toEqual([
+      "hell/papier",
+      "hell/weiss",
+      "hell/warm",
+      "dunkel/graphit",
+      "dunkel/schwarz",
+      "dunkel/nacht",
+      "dunkel/warm",
+      "dunkel/optik",
+    ]);
     for (const [name, tokens] of Object.entries(welten)) {
       expect(tokens["--paper"], `${name} hat --paper`).toBeDefined();
       expect(tokens["--sheet"], `${name} hat --sheet`).toBeDefined();
@@ -320,13 +330,16 @@ describe("WCAG-Kontrast-Test (tokens.css)", () => {
   });
 
   it("Haarlinien sind nicht schwächer als bisher in Graphit", () => {
-    // Graphit hell hatte 1,33 : 1 auf --paper und 1,42 : 1 auf --sheet; das bleibt die Untergrenze.
+    // Graphit hell hatte 1,33 : 1 auf --paper und 1,42 : 1 auf --sheet; das bleibt die Untergrenze
+    // (hell/weiss tauscht Hell/Dunkel zwischen --paper #ffffff und --sheet #f5f6f7, daher min/max).
     for (const [welt, tokens] of Object.entries(welten)) {
-      expect(kontrastVerhaeltnis(hexZuRgb(tokens["--paper"]), hexZuRgb(tokens["--rule"])), `${welt} --paper`).toBeGreaterThanOrEqual(1.33);
-      expect(kontrastVerhaeltnis(hexZuRgb(tokens["--sheet"]), hexZuRgb(tokens["--rule"])), `${welt} --sheet`).toBeGreaterThanOrEqual(1.42);
+      const aufPaper = kontrastVerhaeltnis(hexZuRgb(tokens["--paper"]), hexZuRgb(tokens["--rule"]));
+      const aufSheet = kontrastVerhaeltnis(hexZuRgb(tokens["--sheet"]), hexZuRgb(tokens["--rule"]));
+      expect(Math.min(aufPaper, aufSheet), `${welt} --rule min`).toBeGreaterThanOrEqual(1.33);
+      expect(Math.max(aufPaper, aufSheet), `${welt} --rule max`).toBeGreaterThanOrEqual(1.42);
       // Controls (buttons, fields) carry the stronger line.
       const stark = kontrastVerhaeltnis(hexZuRgb(tokens["--sheet"]), hexZuRgb(tokens["--rule-stark"]));
-      expect(stark, `${welt} --rule-stark`).toBeGreaterThan(kontrastVerhaeltnis(hexZuRgb(tokens["--sheet"]), hexZuRgb(tokens["--rule"])));
+      expect(stark, `${welt} --rule-stark`).toBeGreaterThan(aufSheet);
     }
   });
 
@@ -360,16 +373,15 @@ describe("WCAG-Kontrast-Test (tokens.css)", () => {
   });
 
   it("--rule-stark hält WCAG 1.4.11 (3,0 : 1) gegen --paper, --sheet und --faint in allen 8 Grund-Presets", () => {
-    const presets = ladeGrundPresets(css);
-    expect(Object.keys(presets)).toHaveLength(8);
-    for (const [name, tokens] of Object.entries(presets)) {
+    expect(Object.keys(welten)).toHaveLength(8);
+    for (const [name, tokens] of Object.entries(welten)) {
       const stark = aufloesenZuRgb(tokens["--rule-stark"], tokens);
       for (const flaeche of flaechen) {
         const v = kontrastVerhaeltnis(aufloesenZuRgb(tokens[flaeche], tokens), stark);
         expect(v, `${name}: --rule-stark auf ${flaeche}`).toBeGreaterThanOrEqual(3.0);
       }
     }
-    const schwarz = presets["dunkel/schwarz"];
+    const schwarz = welten["dunkel/schwarz"];
     expect(
       kontrastVerhaeltnis(hexZuRgb(schwarz["--sheet"]), hexZuRgb(schwarz["--rule"])),
       "dunkel/schwarz: --rule auf --sheet",
@@ -385,8 +397,7 @@ describe("WCAG-Kontrast-Test (tokens.css)", () => {
     const bgWert = bgMatch![1].trim();
     expect(bgWert, ".mk-h, .mk-av mischt gegen --sheet statt transparent").toContain("var(--sheet)");
 
-    const presets = ladeGrundPresets(css);
-    for (const [name, tokens] of Object.entries(presets)) {
+    for (const [name, tokens] of Object.entries(welten)) {
       const bg = aufloesenZuRgb(bgWert, tokens);
       const fg = aufloesenZuRgb(tokens["--st2"], tokens);
       expect(kontrastVerhaeltnis(bg, fg), `${name}: .mk-h/.mk-av`).toBeGreaterThanOrEqual(4.5);
@@ -402,8 +413,7 @@ describe("WCAG-Kontrast-Test (tokens.css)", () => {
     expect(bahnBgWert, ".schalter-bahn background").toBeTruthy();
     expect(knopfBgWert, ".schalter-knopf background").toBeTruthy();
 
-    const presets = ladeGrundPresets(css);
-    for (const [name, tokens] of Object.entries(presets)) {
+    for (const [name, tokens] of Object.entries(welten)) {
       const bahnRgb = aufloesenZuRgb(bahnBgWert!, tokens);
       const knopfRgb = aufloesenZuRgb(knopfBgWert!, tokens);
       for (const flaeche of flaechen) {
@@ -420,10 +430,9 @@ describe("WCAG-Kontrast-Test (tokens.css)", () => {
   });
 
   it("--accent-soft wird dynamisch über color-mix() berechnet und hält WCAG AA (4,5 : 1) in allen 8 Grund-Presets", () => {
-    expect(welten.hell["--accent-soft"]).toMatch(/^color-mix\(in srgb, var\(--accent\) \d+%, var\(--paper\)\)$/);
-    expect(welten.dunkel["--accent-soft"]).toMatch(/^color-mix\(in srgb, var\(--accent\) \d+%, var\(--paper\)\)$/);
-    const presets = ladeGrundPresets(css);
-    for (const [name, tokens] of Object.entries(presets)) {
+    expect(welten["hell/papier"]["--accent-soft"]).toMatch(/^color-mix\(in srgb, var\(--accent\) \d+%, var\(--paper\)\)$/);
+    expect(welten["dunkel/graphit"]["--accent-soft"]).toMatch(/^color-mix\(in srgb, var\(--accent\) \d+%, var\(--paper\)\)$/);
+    for (const [name, tokens] of Object.entries(welten)) {
       const soft = aufloesenZuRgb(tokens["--accent-soft"], tokens);
       expect(kontrastVerhaeltnis(soft, hexZuRgb(tokens["--accent"])), `${name}: --accent auf --accent-soft`).toBeGreaterThanOrEqual(4.5);
       expect(kontrastVerhaeltnis(soft, hexZuRgb(tokens["--ink"])), `${name}: --ink auf --accent-soft`).toBeGreaterThanOrEqual(4.5);
@@ -440,10 +449,62 @@ describe("WCAG-Kontrast-Test (tokens.css)", () => {
   });
 });
 
+describe("WCAG-AA-Matrix: alle 64 Themen-Kombinationen (8 Gründe × 8 Akzente)", () => {
+  const css = fs.readFileSync(path.resolve(__dirname, "tokens.css"), "utf8");
+  const welten = ladeFarbwelten(css);
+  const kombinationen = Object.entries(welten).flatMap(([welt, tokens]) =>
+    AKZENTE.map((akzent) => ({ welt, tokens, akzent })),
+  );
+
+  it("deckt exakt 64 Kombinationen (8 Gründe × 8 Akzente) ab", () => {
+    expect(Object.keys(welten)).toHaveLength(8);
+    expect(AKZENTE).toHaveLength(8);
+    expect(kombinationen).toHaveLength(64);
+  });
+
+  it.each(kombinationen)("$welt + $akzent.id hält WCAG AA (4,5 : 1) für --accent, --accent-soft und --on-accent", ({ welt, tokens, akzent }) => {
+    const modus = welt.startsWith("dunkel/") ? "dunkel" : "hell";
+    const accentHex = akzent[modus];
+    // Matches wendeDarstellungAn() in einstellungen/darstellung.ts: salbei uses tokens.css (12 % / 20 %), other presets 14 % / 20 %.
+    const accentSoft = akzent.id === "salbei"
+      ? tokens["--accent-soft"]
+      : `color-mix(in srgb, ${accentHex} ${modus === "dunkel" ? "20%" : "14%"}, var(--paper))`;
+    const onAccent = aufAkzent(accentHex);
+
+    if (akzent.id === "salbei") {
+      expect(accentHex.toLowerCase(), `${welt}: salbei entspricht tokens.css --accent`).toBe(tokens["--accent"].toLowerCase());
+      expect(onAccent.toLowerCase(), `${welt}: salbei entspricht tokens.css --on-accent`).toBe(tokens["--on-accent"].toLowerCase());
+    }
+
+    const kombiTokens = { ...tokens, "--accent": accentHex, "--accent-soft": accentSoft, "--on-accent": onAccent };
+    const accentRgb = hexZuRgb(accentHex);
+    const softRgb = aufloesenZuRgb(accentSoft, kombiTokens);
+
+    for (const flaeche of ["--paper", "--sheet", "--faint"] as const) {
+      expect(
+        kontrastVerhaeltnis(hexZuRgb(tokens[flaeche]), accentRgb),
+        `${welt} + ${akzent.id}: --accent auf ${flaeche}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(
+      kontrastVerhaeltnis(softRgb, accentRgb),
+      `${welt} + ${akzent.id}: --accent auf --accent-soft`,
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      kontrastVerhaeltnis(softRgb, hexZuRgb(tokens["--ink"])),
+      `${welt} + ${akzent.id}: --ink auf --accent-soft`,
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      kontrastVerhaeltnis(accentRgb, hexZuRgb(onAccent)),
+      `${welt} + ${akzent.id}: --on-accent auf --accent`,
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
 describe("sanfte Kachelfarben (--sk-*, 0.8.20)", () => {
   const css = fs.readFileSync(path.resolve(__dirname, "tokens.css"), "utf8");
   const welten = ladeFarbwelten(css);
-  const namen = Object.keys(welten.hell).filter((k) => k.startsWith("--sk-"));
+  const namen = Object.keys(welten["hell/papier"]).filter((k) => k.startsWith("--sk-"));
 
   it("es gibt elf, in Hell und Dunkel je eigen gesetzt", () => {
     expect(namen).toHaveLength(11);
@@ -451,7 +512,7 @@ describe("sanfte Kachelfarben (--sk-*, 0.8.20)", () => {
     expect(namen.filter((k) => !(k in dunkel))).toEqual([]);
   });
 
-  for (const welt of ["hell", "dunkel"]) {
+  for (const welt of Object.keys(welten)) {
     it(`Schrift in jeder sanften Farbe hält 4,5 : 1 auf Papier, Blatt und Fläche (${welt})`, () => {
       for (const fl of ["--paper", "--sheet", "--faint"]) {
         for (const n of namen) {
@@ -463,7 +524,7 @@ describe("sanfte Kachelfarben (--sk-*, 0.8.20)", () => {
   }
 
   it("die Farben unterscheiden sich (keine zwei gleich im selben Schema)", () => {
-    for (const welt of ["hell", "dunkel"]) {
+    for (const welt of ["hell/papier", "dunkel/graphit"]) {
       const werte = namen.map((n) => welten[welt][n].toLowerCase());
       expect(new Set(werte).size).toBe(werte.length);
     }
