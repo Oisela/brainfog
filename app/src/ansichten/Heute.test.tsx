@@ -554,12 +554,36 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     expect(ansichten).toEqual(["eingang", "wiederholen"]);
   });
 
-  it("keeps the greeting visible when reading subjects fails", async () => {
+  it("keeps the greeting visible when reading subjects fails and allows retrying (VF-29)", async () => {
     basisZustand();
     zustand.fehler = "kaputt";
     await zeige();
     expect(wurzel.textContent).toContain("kaputt");
     expect(wurzel.querySelector("h1")).not.toBeNull();
+    const retry = knopfIn(wurzel, "Erneut versuchen");
+    expect(retry).toBeTruthy();
+
+    zustand.fehler = null;
+    await act(async () => retry.click());
+    expect(wurzel.querySelector(".fehler")).toBeNull();
+    expect(wurzel.textContent).toContain("T3");
+  });
+
+  it("lets the user skip a failing Check-in and reach Home (VF-29)", async () => {
+    basisZustand();
+    zustand.heute!.checkin_faellig = true;
+    const tagMod = await import("../tag/api");
+    const spy = vi.spyOn(tagMod.tauriTagApi, "checkinVorschau").mockRejectedValueOnce(new Error("Check-in kaputt"));
+    try {
+      await zeige();
+      expect(wurzel.querySelector('[data-testid="checkin"]')).not.toBeNull();
+      expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Check-in kaputt");
+      await act(async () => knopfIn(wurzel, "Überspringen").click());
+      expect(wurzel.querySelector('[data-testid="checkin"]')).toBeNull();
+      expect(wurzel.textContent).toContain("T3");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

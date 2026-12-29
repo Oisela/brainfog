@@ -354,4 +354,33 @@ describe("Check-out (0.8.20, S1)", () => {
     expect(wurzel.querySelectorAll(".tag-oben .tag-aktionen button[data-aktion='feedback'][data-testid='feedback-symbol']")).toHaveLength(1);
     expect(wurzel.querySelectorAll('[data-testid="feedback-symbol"]')).toHaveLength(1);
   });
+
+  it("offers back and retry when checkoutVorschau fails (VF-29)", async () => {
+    const { api } = fakeApi();
+    const erfolg = api.checkoutVorschau;
+    let versuch = 0;
+    api.checkoutVorschau = async () => {
+      if (++versuch === 1) throw new Error("Checkout defekt");
+      return erfolg();
+    };
+    const abgebrochen = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root!.render(
+        <Checkout datum="Freitag, 11. Dezember" faecher={FAECHER} onFertig={() => {}} onAbbrechen={abgebrochen} api={api} />,
+      ),
+    );
+    expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Checkout defekt");
+    expect(knopf("Zurück")).toBeTruthy();
+    expect(knopf("Erneut versuchen")).toBeTruthy();
+
+    await act(async () => knopf("Zurück").click());
+    expect(abgebrochen).toHaveBeenCalledTimes(1);
+
+    await act(async () => knopf("Erneut versuchen").click());
+    expect(wurzel.textContent).toContain("Heute war ruhig.");
+    expect(wurzel.querySelector('[role="alert"]')).toBeNull();
+  });
 });

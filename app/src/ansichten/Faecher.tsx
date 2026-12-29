@@ -1219,7 +1219,11 @@ export function Faecher() {
     }
     setFehler(null);
     const hatStartDaten = gecacht !== undefined;
-    Promise.all([faecherUebersicht(), wirkungen(WIRKUNG_TAGE), ladeOrdnerCortexe()])
+    Promise.all([
+      faecherUebersicht(),
+      wirkungen(WIRKUNG_TAGE).catch(() => []),
+      ladeOrdnerCortexe().catch(() => []),
+    ])
       .then(([u, w, o]) => {
         if (!aktuell) return;
         const { wert } = ansichtCache.speichere<FaecherCacheEintrag>(cacheKey, {
@@ -1254,6 +1258,9 @@ export function Faecher() {
       <section className="ansicht">
         <h1>Cortex</h1>
         <p className="fehler">{t(`Die Fächer konnten nicht gelesen werden: ${fehler}`, `Could not load subjects: ${fehler}`)}</p>
+        <button type="button" onClick={() => setStand((n) => n + 1)}>
+          {t("Erneut versuchen", "Try again")}
+        </button>
       </section>
     );
   }

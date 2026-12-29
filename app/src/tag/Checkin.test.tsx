@@ -192,4 +192,34 @@ describe("Check-in (0.8.20, S1)", () => {
     expect(wurzel.querySelectorAll(".tag-oben .tag-aktionen button[data-aktion='feedback'][data-testid='feedback-symbol']")).toHaveLength(1);
     expect(wurzel.querySelectorAll('[data-testid="feedback-symbol"]')).toHaveLength(1);
   });
+
+  it("offers retry and skip when checkinVorschau fails (VF-29)", async () => {
+    const { api } = fakeApi({ notiz: "Nach Retry da" });
+    const erfolg = api.checkinVorschau;
+    let versuch = 0;
+    api.checkinVorschau = async () => {
+      if (++versuch === 1) throw new Error("Vorschau defekt");
+      return erfolg();
+    };
+    const uebersprungen = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root!.render(
+        <Checkin datum="Freitag, 11. Dezember" faecher={FAECHER} onFertig={() => {}} onUeberspringen={uebersprungen} api={api} />,
+      ),
+    );
+    expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Vorschau defekt");
+    expect(knopf("Erneut versuchen")).toBeTruthy();
+    expect(knopf("Überspringen")).toBeTruthy();
+
+    await act(async () => knopf("Überspringen").click());
+    expect(uebersprungen).toHaveBeenCalledTimes(1);
+
+    await act(async () => knopf("Erneut versuchen").click());
+    expect(wurzel.textContent).toContain("Guten Morgen.");
+    expect(wurzel.textContent).toContain("Nach Retry da");
+    expect(wurzel.querySelector('[role="alert"]')).toBeNull();
+  });
 });

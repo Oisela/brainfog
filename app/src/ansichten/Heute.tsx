@@ -131,6 +131,8 @@ export function Heute() {
   const { vault } = useVault();
   const [daten, setDaten] = useState<Uebersicht | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
+  const [ladeVersuch, setLadeVersuch] = useState(0);
+  const [checkinUebersprungen, setCheckinUebersprungen] = useState(false);
   const [heute, setHeute] = useState<HeuteDaten | null>(null);
   const [bereit, setBereit] = useState<Record<string, Bereit>>({});
   const [planStand, setPlanStand] = useState(0);
@@ -185,6 +187,7 @@ export function Heute() {
       vorigesVault.current = vault.root;
       setAbendOffen(false);
       setInRuhe(false);
+      setCheckinUebersprungen(false);
     }
     faecherUebersicht().then(
       (u) => aktuell && setDaten(u),
@@ -209,7 +212,7 @@ export function Heute() {
     return () => {
       aktuell = false;
     };
-  }, [vault.root]);
+  }, [vault.root, ladeVersuch]);
 
   // The ring, the due cards and the plan follow what is learned beside Home, not only the next
   // visit (PF1). Reads again without touching the evening state of the effect above.
@@ -265,7 +268,7 @@ export function Heute() {
           <span id="home-kw-platz" />
         </span>
       </header>
-      {Boolean(daten) && !fehler && !inRuhe && !abendOffen && !heute?.checkin_faellig && (
+      {Boolean(daten) && !fehler && !inRuhe && !abendOffen && (!heute?.checkin_faellig || checkinUebersprungen) && (
         <PlanUpdateHinweis
           version={planStand}
           onGeschlossen={() => {
@@ -278,7 +281,16 @@ export function Heute() {
     </section>
   );
 
-  if (fehler) return seite(<p className="fehler">{t(`Die Cortexe konnten nicht gelesen werden: ${fehler}`, `Could not load Cortex subjects: ${fehler}`)}</p>);
+  if (fehler) {
+    return seite(
+      <p className="fehler" role="alert">
+        {t(`Die Cortexe konnten nicht gelesen werden: ${fehler}`, `Could not load Cortex subjects: ${fehler}`)}{" "}
+        <button type="button" onClick={() => setLadeVersuch((n) => n + 1)}>
+          {t("Erneut versuchen", "Try again")}
+        </button>
+      </p>,
+    );
+  }
   if (!daten) return seite(<p className="gedaempft">{t("Dein Stand wird gelesen …", "Loading your status …")}</p>);
   // Test-vault shortcuts open Check-in or Check-out regardless of whether today's already ran.
   if (testTag.art === "checkin") {
@@ -287,6 +299,7 @@ export function Heute() {
         key={testTag.seq}
         datum={heuteText(new Date(), sprache)}
         faecher={daten.faecher}
+        onUeberspringen={schliesseTestTag}
         onFertig={() => {
           schliesseTestTag();
           setInRuhe(false);
@@ -332,11 +345,12 @@ export function Heute() {
       />
     );
   }
-  if (heute?.checkin_faellig) {
+  if (heute?.checkin_faellig && !checkinUebersprungen) {
     return (
       <Checkin
         datum={heuteText(new Date(), sprache)}
         faecher={daten.faecher}
+        onUeberspringen={() => setCheckinUebersprungen(true)}
         // Read anew: the core now holds the chosen day.
         onFertig={() => void heuteLaden().then(setHeute, () => {})}
       />
