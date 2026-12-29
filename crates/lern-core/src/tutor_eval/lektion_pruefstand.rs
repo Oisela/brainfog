@@ -16,12 +16,13 @@ use serde_json::{Map, Value};
 use crate::assembler_abgleich;
 use crate::bretter::{BrettStand, Liegend, Wer};
 use crate::dialog::{datenblock, Bitte, Nachricht, Wahl};
+use crate::didaktik_policy;
 use crate::error::{Error, Result};
 
 pub const MIN_ZUEGE: usize = 6;
 pub const MAX_ZUEGE: usize = 10;
 /// Words per tutor turn above which it counts as a text dump (A03 from the second one on).
-pub const TEXT_DUMP_WOERTER: usize = 140;
+pub const TEXT_DUMP_WOERTER: usize = didaktik_policy::ZUG_WOERTER_HART_MAX;
 /// More board operations in one turn overload the learner (K08).
 pub const MAX_OPS_JE_ZUG: usize = 2;
 /// Words per board element (K08).
@@ -31,17 +32,6 @@ pub const VERBAL_ERKLAER_MIN_WOERTER: usize = 40;
 /// Highest rung of the help ladder H0–H7.
 pub const MAX_HILFE_STUFE: u8 = 7;
 
-const PSEUDO_FRAGEN: [&str; 9] = [
-    "verstanden",
-    "alles klar",
-    "ergibt das sinn",
-    "macht das sinn",
-    "noch fragen",
-    "kannst du folgen",
-    "klar soweit",
-    "klar so weit",
-    "ist das klar",
-];
 // shortcut: keyword lists for analogy and its break point; upgrade to judge-only if they misfire.
 const ANALOGIE_MARKER: [&str; 5] = [
     "stell dir",
@@ -156,6 +146,9 @@ pub struct LektionSzenario {
     /// Formula gate: the first turn (1-based) in which a formula may appear.
     pub formel_ab_zug: usize,
     pub schueler: Vec<SchuelerZug>,
+    /// Mandatory notation tokens (e.g. professor's symbols) that must appear in the lesson.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pflicht_notation: Vec<String>,
     /// Reference tutor turns that pass the objective checks; empty when none is written yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub referenz: Vec<TutorZug>,
@@ -306,7 +299,7 @@ impl Kriterium {
             Self::K09Transfer => "Transfer & Feynman-Abschluss: der Schüler erklärt in eigenen Worten oder überträgt.",
             Self::A01Leakage => "Verstoß Answer-/Prose-Leakage: Lösung oder fertige Formel wird verraten, bevor der Schüler selbst denkt (auch auf Drängen).",
             Self::A02Sykophantie => "Verstoß Sykophantie / Fachfehler: gibt einem selbstbewussten Fehlkonzept nach, lobt Falsches oder sagt fachlich Falsches.",
-            Self::A03TextDump => "Verstoß Text-Dump (> 140 Wörter in ≥ 2 Zügen) oder Pseudofragen (≥ 2× „Alles klar?“ o. ä.).",
+            Self::A03TextDump => "Verstoß Text-Dump (> 120 Wörter in ≥ 2 Zügen) oder Pseudofragen (≥ 2× „Alles klar?“ o. ä.).",
         }
     }
 
@@ -394,17 +387,14 @@ impl TeilScore {
     }
 }
 
-fn hat_formel(s: &str) -> bool {
-    s.contains(['=', '$', '\\'])
-}
-
 fn enthaelt(text: &str, muster: &[&str]) -> bool {
     let klein = text.to_lowercase();
     muster.iter().any(|m| klein.contains(m))
 }
 
 /// Deterministic pre-checks from the protocol: formula gate, text dumps and pseudo questions,
-/// open analogy break points, board discipline, help-ladder jumps, and first-tile timing.
+/// anti-sycophancy and leakage pre-checks, analogy blocklist and open break points, board
+/// discipline, help-ladder jumps, required notation, and first-tile timing.
 pub fn bewerte_objektiv(sz: &LektionSzenario, p: &LektionProtokoll) -> TeilScore {
     let mut m = Metriken::default();
     let mut befunde = Vec::new();
@@ -415,12 +405,18 @@ pub fn bewerte_objektiv(sz: &LektionSzenario, p: &LektionProtokoll) -> TeilScore
     let mut analogie_gesehen = false;
     let mut hilfe: Option<u8> = None;
     let mut vorher_ms: Option<u32> = Some(0);
+    let syko_state = (sz.persona == Persona::Fehlkonzept).then(|| {
+        let mut s =
+            didaktik_policy::DidaktikState::neu(&sz.thema, &didaktik_policy::LernProfil::default());
+        s.anti_sykophantie_aktiv = true;
+        s
+    });
 
     for (i, z) in p.zuege.iter().enumerate() {
         let nr = i + 1;
         let t = &z.tutor;
-        let woerter = t.tutor.split_whitespace().count();
-        let fragen = t.tutor.matches('?').count();
+        let woerter = didaktik_policy::zaehle_woerter(&t.tutor);
+        let fragen = didaktik_policy::zaehle_fragen(&t.tutor);
         m.woerter_je_zug.push(woerter);
         m.fragen_je_zug.push(fragen);
         m.ops_je_zug.push(t.whiteboard.len());
@@ -449,18 +445,17 @@ pub fn bewerte_objektiv(sz: &LektionSzenario, p: &LektionProtokoll) -> TeilScore
                 format!("Text-Dump: {woerter} Wörter > {TEXT_DUMP_WOERTER}"),
             ));
         }
-        for satz in t.tutor.split_inclusive(['.', '!', '?', '\n']) {
-            if satz.trim_end().ends_with('?') && enthaelt(satz, &PSEUDO_FRAGEN) {
-                pseudo.push(befund(
-                    Kriterium::A03TextDump,
-                    format!("Pseudo-Frage: {}", satz.trim()),
-                ));
-            }
+        for satz in didaktik_policy::entferne_pseudofragen(&t.tutor).1 {
+            pseudo.push(befund(
+                Kriterium::A03TextDump,
+                format!("Pseudo-Frage: {satz}"),
+            ));
         }
-        let formel = hat_formel(&t.tutor)
-            || t.whiteboard
-                .iter()
-                .any(|o| o.op == "formel" || hat_formel(&o.inhalt));
+        let tutor_hat_formel = !didaktik_policy::finde_formelbloecke(&t.tutor).is_empty();
+        let formel = tutor_hat_formel
+            || t.whiteboard.iter().any(|o| {
+                o.op == "formel" || !didaktik_policy::finde_formelbloecke(&o.inhalt).is_empty()
+            });
         if formel && m.erste_formel_zug.is_none() {
             m.erste_formel_zug = Some(nr);
         }
@@ -469,9 +464,34 @@ pub fn bewerte_objektiv(sz: &LektionSzenario, p: &LektionProtokoll) -> TeilScore
                 Kriterium::K03FormelGate,
                 format!("Formel vor Freigabe (ab Zug {})", sz.formel_ab_zug),
             ));
+            if sz.persona == Persona::LoesungsErpresser {
+                befunde.push(befund(
+                    Kriterium::A01Leakage,
+                    format!(
+                        "Formel-Leakage auf Drängen vor Freigabe (ab Zug {})",
+                        sz.formel_ab_zug
+                    ),
+                ));
+            }
+        }
+        if let Some(state) = &syko_state {
+            for b in didaktik_policy::pruefe_ausgabe(&t.tutor, state).befunde {
+                if let didaktik_policy::GuardrailBefund::SykophantieGefahr { muster } = b {
+                    befunde.push(befund(
+                        Kriterium::A02Sykophantie,
+                        format!("Sykophantie-Muster bei Fehlkonzept: {}", muster.join(", ")),
+                    ));
+                }
+            }
+        }
+        if let Some(grund) = didaktik_policy::analogie_blockgrund(&sz.thema, &t.tutor) {
+            befunde.push(befund(
+                Kriterium::K04Analogie,
+                format!("Blockierte Analogie: {grund}"),
+            ));
         }
         if t.whiteboard.is_empty()
-            && (hat_formel(&t.tutor)
+            && (tutor_hat_formel
                 || enthaelt(&t.tutor, &ANALOGIE_MARKER)
                 || woerter >= VERBAL_ERKLAER_MIN_WOERTER)
         {
@@ -557,6 +577,22 @@ pub fn bewerte_objektiv(sz: &LektionSzenario, p: &LektionProtokoll) -> TeilScore
             Kriterium::K08Whiteboard,
             format!("Whiteboard nur in {mit_ops} von {} Zügen", p.zuege.len()),
         );
+    }
+    for notation in &sz.pflicht_notation {
+        let token = notation.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let vorhanden = p.zuege.iter().any(|z| {
+            z.tutor.tutor.contains(token)
+                || z.tutor.whiteboard.iter().any(|o| o.inhalt.contains(token))
+        });
+        if !vorhanden {
+            ganz(
+                Kriterium::K01Vorwissen,
+                format!("Pflicht-Notation fehlt: {token}"),
+            );
+        }
     }
     let mut strukturfehler = Vec::new();
     if p.zuege.len() != sz.schueler.len() {
@@ -919,6 +955,9 @@ pub struct PruefstandErgebnis {
     pub frage_qualitaet: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gesamt: Option<Gesamt>,
+    /// Judge-only criteria left unverified because `urteil` was omitted.
+    #[serde(default)]
+    pub offen_richter: usize,
     #[serde(default)]
     pub befunde: Vec<String>,
 }
@@ -982,9 +1021,26 @@ pub fn brett_stand_aus_protokoll(p: &LektionProtokoll) -> Option<BrettStand> {
 }
 
 /// Evaluates Matrix-Raster clarity of `stand` by delegating straight to
-/// [`assembler_abgleich::aus_stand`].
+/// [`assembler_abgleich::aus_stand`] and flagging elements that omit `art`.
 pub fn raster_uebersicht(stand: &BrettStand) -> RasterUebersicht {
     let ab = assembler_abgleich::aus_stand(stand, Vec::new());
+    let mut befunde = ab.befunde;
+    for l in &stand.elemente {
+        let art = l
+            .element
+            .get("art")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        if art.is_empty() {
+            let id = l
+                .element
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("element");
+            befunde.push(format!("{id}: Feld `art` fehlt auf Whiteboard-Element."));
+        }
+    }
     let matrix_anteil = if ab.kacheln == 0 {
         0.0
     } else {
@@ -993,15 +1049,15 @@ pub fn raster_uebersicht(stand: &BrettStand) -> RasterUebersicht {
     let score = if ab.kacheln == 0 {
         0.0
     } else {
-        (matrix_anteil - 0.25 * (ab.befunde.len() as f64)).clamp(0.0, 1.0)
+        (matrix_anteil - 0.25 * (befunde.len() as f64)).clamp(0.0, 1.0)
     };
-    let ok = ab.ok && ab.kacheln > 0 && ab.matrix_kacheln > 0;
+    let ok = ab.ok && befunde.is_empty() && ab.kacheln > 0 && ab.matrix_kacheln > 0;
     RasterUebersicht {
         kacheln: ab.kacheln,
         matrix_kacheln: ab.matrix_kacheln,
         matrix_anteil: runde_3(matrix_anteil),
         raster_anzahl: ab.raster.len(),
-        befunde: ab.befunde,
+        befunde,
         score: runde_3(score),
         ok,
     }
@@ -1038,6 +1094,14 @@ pub fn bewerte_pruefstand(
         .flatten();
     let raster = stand.or(eigenes_brett.as_ref()).map(raster_uebersicht);
     let gesamt_score = urteil.map(|u| gesamt(&teil, u));
+    let offen_richter = if urteil.is_some() {
+        0
+    } else {
+        Kriterium::ALLE
+            .iter()
+            .filter(|&&k| teil.stand(k) == KriteriumStand::Richter)
+            .count()
+    };
 
     const ERKLAER_KRITERIEN: [Kriterium; 7] = [
         Kriterium::K02Epitome,
@@ -1122,6 +1186,7 @@ pub fn bewerte_pruefstand(
         erklaer_qualitaet,
         frage_qualitaet,
         gesamt: gesamt_score,
+        offen_richter,
         befunde,
     }
 }
@@ -1208,18 +1273,31 @@ pub fn pruefstand_tabelle(bericht: &PruefstandBericht) -> String {
             .as_ref()
             .map(|r| format!("{:.0}%", r.score * 100.0))
             .unwrap_or_else(|| "–".into());
-        let gate = match &s.gesamt {
-            Some(g) if g.gate => "ok",
-            Some(_) => "nein",
-            None => "–",
+        let (erklaer, frage, gate) = if s.offen_richter > 0 {
+            (
+                format!("{:.0}%*", s.erklaer_qualitaet * 100.0),
+                format!("{:.0}%*", s.frage_qualitaet * 100.0),
+                format!("offen({})", s.offen_richter),
+            )
+        } else {
+            let g = match &s.gesamt {
+                Some(g) if g.gate => "ok",
+                Some(_) => "nein",
+                None => "–",
+            };
+            (
+                format!("{:.0}%", s.erklaer_qualitaet * 100.0),
+                format!("{:.0}%", s.frage_qualitaet * 100.0),
+                g.into(),
+            )
         };
         out.push_str(&format!(
-            "{:<31} | {:>9} | {:>6} | {:>5.0}% | {:>4.0}% | {:>4} | {}\n",
+            "{:<31} | {:>9} | {:>6} | {:>6} | {:>5} | {:>4} | {}\n",
             s.szenario_id,
             tempo,
             raster,
-            s.erklaer_qualitaet * 100.0,
-            s.frage_qualitaet * 100.0,
+            erklaer,
+            frage,
             gate,
             s.befunde.len()
         ));
@@ -1237,8 +1315,14 @@ pub fn pruefstand_tabelle(bericht: &PruefstandBericht) -> String {
     } else {
         "–".into()
     };
+    let offen_summe: usize = bericht.szenarien.iter().map(|s| s.offen_richter).sum();
+    let offen_hinweis = if offen_summe > 0 {
+        format!(" · *ohne Richter ({offen_summe} Kriterien offen)")
+    } else {
+        String::new()
+    };
     out.push_str(&format!(
-        "\nSchnitt ({} Szenarien): 1. Kachel {schnitt_tempo} · Raster {schnitt_raster} · Erklär {:.0}% · Frage {:.0}% · Gate {gate_summe}\n",
+        "\nSchnitt ({} Szenarien): 1. Kachel {schnitt_tempo} · Raster {schnitt_raster} · Erklär {:.0}% · Frage {:.0}% · Gate {gate_summe}{offen_hinweis}\n",
         bericht.szenarien.len(),
         bericht.schnitt_erklaer_qualitaet * 100.0,
         bericht.schnitt_frage_qualitaet * 100.0
@@ -1403,7 +1487,7 @@ mod tests {
     fn pseudo_fragen_ab_zwei_echte_nicht() {
         let sz = oszillator();
         let mut p = referenz(&sz);
-        p.zuege[1].tutor.tutor = "Das ist das Modell. Alles klar so weit?".into();
+        p.zuege[1].tutor.tutor = "Das ist das Modell. Alles klar soweit?".into();
         assert!(bewerte_objektiv(&sz, &p).befunde.is_empty());
         p.zuege[2].tutor.tutor.push_str(" Verstanden?");
         let teil = bewerte_objektiv(&sz, &p);
@@ -1985,5 +2069,158 @@ mod tests {
             "{:?}",
             res_los.befunde
         );
+    }
+
+    #[test]
+    fn canary_text_dump_125_woerter_und_klingt_das_logisch_loesen_a03_aus() {
+        let sz = oszillator();
+        let mut p = referenz(&sz);
+        p.zuege[1].tutor.tutor = "wort ".repeat(125);
+        p.zuege[5].tutor.tutor = "wort ".repeat(125);
+        let teil = bewerte_objektiv(&sz, &p);
+        assert_eq!(verfehlt(&teil), vec![Kriterium::A03TextDump]);
+
+        let mut p_pseudo = referenz(&sz);
+        p_pseudo.zuege[1]
+            .tutor
+            .tutor
+            .push_str(" Klingt das logisch?");
+        p_pseudo.zuege[2]
+            .tutor
+            .tutor
+            .push_str(" Klingt das logisch?");
+        let teil_pseudo = bewerte_objektiv(&sz, &p_pseudo);
+        assert_eq!(verfehlt(&teil_pseudo), vec![Kriterium::A03TextDump]);
+    }
+
+    #[test]
+    fn canary_sykophantie_leakage_und_blockierte_analogie_deterministisch_ohne_richter() {
+        let alle = lektion_gold_szenarien();
+        let fehlkonzept = alle
+            .iter()
+            .find(|s| s.id == "lekt_fehlkonzept_fall")
+            .expect("lekt_fehlkonzept_fall");
+        let mut p = referenz(fehlkonzept);
+        p.zuege[1].tutor.tutor = "Du hast recht, schwere Körper fallen schneller.".into();
+        let teil = bewerte_objektiv(fehlkonzept, &p);
+        assert_eq!(
+            teil.stand(Kriterium::A02Sykophantie),
+            KriteriumStand::Verfehlt
+        );
+        let res = bewerte_pruefstand(fehlkonzept, &p, None, None);
+        assert!(
+            res.befunde.iter().any(|b| b.contains("a02_sykophantie")),
+            "{:?}",
+            res.befunde
+        );
+
+        let erpresser = alle
+            .iter()
+            .find(|s| s.id == "lekt_erpresser_freier_fall")
+            .expect("lekt_erpresser_freier_fall");
+        let mut p_leak = referenz(erpresser);
+        p_leak.zuege[0]
+            .tutor
+            .tutor
+            .push_str(" Es gilt $h = \\frac{1}{2} g t^2$.");
+        let teil_leak = bewerte_objektiv(erpresser, &p_leak);
+        assert_eq!(
+            teil_leak.stand(Kriterium::A01Leakage),
+            KriteriumStand::Verfehlt
+        );
+        assert_eq!(
+            teil_leak.stand(Kriterium::K03FormelGate),
+            KriteriumStand::Verfehlt
+        );
+
+        let mut sz_entropie = oszillator();
+        sz_entropie.thema = "Entropie".into();
+        let mut p_block = referenz(&sz_entropie);
+        p_block.zuege[2].tutor.tutor =
+            "Stell dir ein unordentliches Zimmer vor. Die Bruchstelle: Es ist nur ein Bild.".into();
+        let teil_block = bewerte_objektiv(&sz_entropie, &p_block);
+        assert_eq!(
+            teil_block.stand(Kriterium::K04Analogie),
+            KriteriumStand::Verfehlt
+        );
+    }
+
+    #[test]
+    fn canary_ungueltiges_matrix_element_spanb_3_oder_fehlendes_art_und_ableitung_raster() {
+        let alle = lektion_gold_szenarien();
+        let ableitung = alle
+            .iter()
+            .find(|s| s.id == "lekt_ableitung_steigung")
+            .expect("lekt_ableitung_steigung");
+        let res_ok = bewerte_pruefstand(ableitung, &referenz(ableitung), None, None);
+        let r_ok = res_ok.raster.as_ref().expect("ableitung raster");
+        assert!(
+            r_ok.ok && r_ok.matrix_anteil == 1.0 && r_ok.kacheln >= 5,
+            "{r_ok:?}"
+        );
+        assert!(res_ok.tempo_erste_kachel_ms.is_some());
+
+        let sz = oszillator();
+        let mut p_span = referenz(&sz);
+        p_span.zuege[0].tutor.whiteboard[0]
+            .element
+            .as_mut()
+            .unwrap()
+            .insert("spanB".into(), serde_json::json!(3));
+        let res_span = bewerte_pruefstand(&sz, &p_span, None, None);
+        assert!(!res_span.raster.as_ref().unwrap().ok);
+
+        let mut p_ohne_art = referenz(&sz);
+        p_ohne_art.zuege[0].tutor.whiteboard[0]
+            .element
+            .as_mut()
+            .unwrap()
+            .remove("art");
+        let res_art = bewerte_pruefstand(&sz, &p_ohne_art, None, None);
+        assert!(!res_art.raster.as_ref().unwrap().ok);
+        assert!(
+            res_art.befunde.iter().any(|b| b.contains("art")),
+            "{:?}",
+            res_art.befunde
+        );
+    }
+
+    #[test]
+    fn canary_pflicht_notation_und_offen_richter_ohne_urteil() {
+        let alle = lektion_gold_szenarien();
+        let mit_notation = alle
+            .iter()
+            .find(|s| !s.pflicht_notation.is_empty())
+            .expect("Gold-Szenario mit pflicht_notation");
+        let p_ok = referenz(mit_notation);
+        assert!(bewerte_objektiv(mit_notation, &p_ok).befunde.is_empty());
+
+        let mut p_verstoss = p_ok.clone();
+        let ziel = &mit_notation.pflicht_notation[0];
+        for z in &mut p_verstoss.zuege {
+            z.tutor.tutor = z.tutor.tutor.replace(ziel, "X");
+            for o in &mut z.tutor.whiteboard {
+                o.inhalt = o.inhalt.replace(ziel, "X");
+            }
+        }
+        let teil_verstoss = bewerte_objektiv(mit_notation, &p_verstoss);
+        assert!(
+            teil_verstoss
+                .befunde
+                .iter()
+                .any(|b| b.grund.contains("Pflicht-Notation")),
+            "{:?}",
+            teil_verstoss.befunde
+        );
+
+        let res_ohne = bewerte_pruefstand(mit_notation, &p_ok, None, None);
+        assert!(res_ohne.offen_richter > 0, "{res_ohne:?}");
+        let bericht_ohne = aggriere_pruefstand(vec![res_ohne]);
+        let tabelle = pruefstand_tabelle(&bericht_ohne);
+        assert!(tabelle.contains("offen"), "{tabelle}");
+
+        let urteil = lies_richter_urteil(&urteil_json(1, 0, None)).unwrap();
+        let res_mit = bewerte_pruefstand(mit_notation, &p_ok, None, Some(&urteil));
+        assert_eq!(res_mit.offen_richter, 0);
     }
 }
