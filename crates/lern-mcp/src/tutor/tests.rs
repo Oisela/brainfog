@@ -5654,3 +5654,76 @@ fn a_pdf_of_another_subject_is_never_opened_unasked() {
     let e = rufe(&mut k, "zeige_pdf", zeige);
     assert!(!e.fehler, "{}", e.text);
 }
+
+#[test]
+fn suche_fundstelle_skips_stale_or_deleted_pdf_and_uses_fresh_text() {
+    let (_d, w) = beispiel();
+    let ordner = tempfile::tempdir().unwrap();
+    let pdf_pfad = ordner.path().join("Optik/Skript.pdf");
+    std::fs::create_dir_all(pdf_pfad.parent().unwrap()).unwrap();
+    std::fs::write(&pdf_pfad, "%PDF-1.4 alt").unwrap();
+    lern_core::pdf::ordner_hinzufuegen(w.vault(), ordner.path()).unwrap();
+
+    let seite = |seite, text: &str| lern_core::quelltext::SeitenText {
+        seite,
+        text: text.into(),
+    };
+    lern_core::pdftext::ablegen(
+        w.vault(),
+        "Optik/Skript.pdf",
+        &[
+            seite(1, "Deckblatt"),
+            seite(2, "Zonenplatte Fokus und Beugung"),
+        ],
+    )
+    .unwrap();
+
+    // Fresh cache: fundstelle points to page 2.
+    let mut k = kasten(&w, FREI);
+    let e = rufe(&mut k, "suche", json!({"text": "Zonenplatte"}));
+    assert!(!e.fehler, "{}", e.text);
+    let t = parse(&e.text);
+    assert_eq!(t["fundstelle"]["quelle"], "Optik/Skript.pdf", "{t}");
+    assert_eq!(t["fundstelle"]["seite"], 2, "{t}");
+
+    // Replaced PDF on disk without updated cache -> stale cache must not produce a fundstelle.
+    std::fs::write(
+        &pdf_pfad,
+        "%PDF-1.4 neue groessere fassung mit verschobenen seiten",
+    )
+    .unwrap();
+    let e = rufe(&mut k, "suche", json!({"text": "Zonenplatte"}));
+    assert!(!e.fehler, "{}", e.text);
+    let t = parse(&e.text);
+    assert!(
+        t.get("fundstelle").is_none(),
+        "stale PDF cache must not produce fundstelle: {t}"
+    );
+
+    // Re-cached PDF -> fundstelle uses the fresh page number.
+    lern_core::pdftext::ablegen(
+        w.vault(),
+        "Optik/Skript.pdf",
+        &[
+            seite(1, "Deckblatt"),
+            seite(2, "Einleitung"),
+            seite(5, "Zonenplatte Fokus und Beugung"),
+        ],
+    )
+    .unwrap();
+    let e = rufe(&mut k, "suche", json!({"text": "Zonenplatte"}));
+    assert!(!e.fehler, "{}", e.text);
+    let t = parse(&e.text);
+    assert_eq!(t["fundstelle"]["quelle"], "Optik/Skript.pdf", "{t}");
+    assert_eq!(t["fundstelle"]["seite"], 5, "{t}");
+
+    // Deleted PDF -> no broken fundstelle even while the old cache file is still on disk.
+    std::fs::remove_file(&pdf_pfad).unwrap();
+    let e = rufe(&mut k, "suche", json!({"text": "Zonenplatte"}));
+    assert!(!e.fehler, "{}", e.text);
+    let t = parse(&e.text);
+    assert!(
+        t.get("fundstelle").is_none(),
+        "deleted PDF must not produce fundstelle: {t}"
+    );
+}
