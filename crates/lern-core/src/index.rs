@@ -19,12 +19,16 @@ use crate::vault::LOCAL_DIR;
 use crate::Vault;
 
 /// Bump when tables, pragmas or the tokenizer change. A different value triggers a rebuild.
-const INDEX_VERSION: i64 = 6;
+const INDEX_VERSION: i64 = 7;
 /// The texts of the PDFs, see `pdftext`.
 const PDF_TEXTE: &str = ".lern/pdf-text";
+/// The script preprocessing caches (TOC + formulas), see `skript_cache`.
+const SKRIPT_CACHE: &str = ".lern/skript-cache";
 const DB_FILE: &str = "index.sqlite";
 /// Upper bound for OR terms; keeps pathological pasted text from building huge queries.
 const MAX_TRIGRAMS: usize = 200;
+/// Upper bound for word terms in `suche_wort` queries.
+const MAX_WORD_TERMS: usize = 16;
 /// Length of the excerpt shown with a hit, in characters.
 const SNIPPET_CHARS: usize = 160;
 /// How much of the excerpt window lies before the first match.
@@ -42,8 +46,10 @@ const MAX_LIMIT: usize = 1000;
 const MAX_SCAN_DEPTH: usize = 32;
 /// Maximum number of indexable files collected in a single scan.
 const MAX_SCAN_FILES: usize = 50_000;
-/// Skip files larger than this (4 MiB) before reading them into memory.
+/// Skip Markdown/JSON files larger than this (4 MiB) before reading them into memory.
 const MAX_INDEX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+/// Per-line safety limit when streaming `.lern/pdf-text/*.jsonl` (no whole-file 4 MiB cap).
+const MAX_PDF_LINE_BYTES: usize = 512 * 1024;
 /// Prefix size inspected for NUL bytes to detect binary files disguised with a text extension.
 const BINARY_PROBE_BYTES: usize = 8 * 1024;
 /// `update_path` trusts an unchanged mtime and size only if the file is older than this: on file
@@ -73,6 +79,36 @@ pub struct Hit {
     pub ausschnitt: String,
     /// bm25 as SQLite reports it: smaller (more negative) is better. 0 for the title fallback.
     pub rang: f64,
+    /// PDF source path (e.g. `Optik/Skript.pdf`) for `pdf_seite`, `toc`, and `formel` hits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quelle: Option<String>,
+    /// 1-based PDF page number for `pdf_seite`, `toc`, and `formel` hits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seite: Option<u32>,
+    /// Printed PDF page label (`/PageLabels`) if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Subject ID (`fach`) from frontmatter or folder/Cortex mapping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fach: Option<String>,
+    /// Cortex folder name from frontmatter or folder/Cortex mapping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cortex: Option<String>,
+}
+
+/// Context boosts and optional filters for [`Index::search_weighted`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchOptions {
+    /// Boost hits matching this subject (`docs.fach`).
+    pub fach: Option<String>,
+    /// Boost hits matching this Cortex folder (`docs.cortex`).
+    pub cortex: Option<String>,
+    /// Boost hits from this primary PDF source (`docs.quelle`).
+    pub hauptskriptum: Option<String>,
+    /// Optional exact vault-relative path filter (`docs.pfad`).
+    pub pfad: Option<String>,
+    /// Optional whitelist of `docs.typ` values (empty = all types).
+    pub typen: Vec<String>,
 }
 
 pub struct Index {
@@ -216,8 +252,7 @@ impl Index {
     /// Replaces a corrupted database file and repopulates it from the vault on disk.
     fn repair_and_rebuild(&self) -> Result<usize> {
         self.replace_db_file()?;
-        let mut files = scan(&self.root, &self.root)?;
-        files.extend(scan(&self.root, &self.root.join(PDF_TEXTE))?);
+        let files = scan_all(&self.root)?;
         let mut guard = self.conn.borrow_mut();
         let conn = guard
             .as_mut()
@@ -245,8 +280,7 @@ impl Index {
 
     /// Drops everything and reads all files again. Returns the number of indexed files.
     pub fn rebuild(&mut self) -> Result<usize> {
-        let mut files = scan(&self.root, &self.root)?;
-        files.extend(scan(&self.root, &self.root.join(PDF_TEXTE))?);
+        let files = scan_all(&self.root)?;
         self.ensure_conn()?;
         let res = {
             let mut guard = self.conn.borrow_mut();
@@ -281,7 +315,8 @@ impl Index {
     /// Meant for the file watcher. Accepts a vault-relative or an absolute path.
     pub fn update_path(&mut self, path: &Path) -> Result<()> {
         let rel = self.relative(path)?;
-        if is_hidden(&rel) && !crate::pdftext::ist_textdatei(&rel) {
+        if is_hidden(&rel) && !ist_lern_cache_datei(&rel) && rel != PDF_TEXTE && rel != SKRIPT_CACHE
+        {
             return Ok(());
         }
         // `symlink_metadata`: links are never followed, exactly like the scan. Otherwise the
@@ -330,15 +365,21 @@ impl Index {
                     Err(e) => return Err(e.into()),
                 }
             }
-            match read_doc(&self.root, &rel, &st) {
-                Some(doc) => {
+            match prepare_file(&self.root, &rel, &st) {
+                Some(prepared) => {
                     self.ensure_conn()?;
                     let res = {
                         let mut guard = self.conn.borrow_mut();
                         (|| -> rusqlite::Result<()> {
-                            let tx = write_tx(guard.as_mut().expect("connection ensured"))?;
+                            let conn = guard.as_mut().expect("connection ensured");
+                            let mut zuordnung = if ist_lern_cache_datei(&rel) {
+                                Zuordnung::laden(conn)?
+                            } else {
+                                Zuordnung::default()
+                            };
+                            let tx = write_tx(conn)?;
                             delete_exact(&tx, &rel)?;
-                            insert(&tx, &doc)?;
+                            insert_prepared(&tx, &self.root, &rel, &st, prepared, &mut zuordnung)?;
                             tx.commit()
                         })()
                     };
@@ -381,7 +422,8 @@ impl Index {
         }
     }
 
-    /// Typo-tolerant search over title and text, best hits first.
+    /// Typo-tolerant search over title and text, best hits first (backwards-compatible API:
+    /// maps `pdf_seite` rows to `typ = "pdf"`, one hit per PDF file, excludes `toc`/`formel`).
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
         self.search_at(query, limit, None)
     }
@@ -392,179 +434,168 @@ impl Index {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let grams = query_trigrams(query);
-        if grams.is_empty() {
-            return self.search_title_fallback(query, limit, path);
-        }
-        let fts = fts_expression(&grams);
-
-        let candidates = limit.saturating_mul(5).max(MIN_CANDIDATES);
-        let needle = fold(query.trim());
-        let needle_plain = fold_plain(query.trim());
+        let Some((and_expr, or_expr)) = word_query_expressions(query) else {
+            return self.search_title_fallback(query, limit, path, None, false);
+        };
         let needles = excerpt_needles(query);
-        let words = word_trigrams(query);
-
-        // Phase 1: pick the top `candidates` from FTS5 without reading content columns during
-        // sorting, then check exact title/text match in SQLite via `instr` (no full-text copy
-        // into Rust and no double-fetch of `anzeige` + `text`).
         self.with_read(|conn| {
-            let mut stmt = conn.prepare(
-                "WITH top AS MATERIALIZED (
-                     SELECT d.rowid AS rid, d.pfad, d.id, d.typ, d.titel,
-                            bm25(suche, 10.0, 1.0, 0.0) AS rang
-                     FROM suche JOIN docs d ON d.rowid = suche.rowid
-                     WHERE suche MATCH ?1 AND (?3 IS NULL OR d.pfad = ?3)
-                     ORDER BY (COALESCE(d.typ, '') = 'brett'), rang
-                     LIMIT ?2
-                 )
-                 SELECT top.rid, top.pfad, top.id, top.typ, top.titel,
-                        instr(s.titel, ?4) > 0,
-                        instr(s.text, ?4),
-                        top.rang
-                 FROM top CROSS JOIN suche s ON s.rowid = top.rid",
-            )?;
-            let rows = stmt.query_map(params![&fts, candidates as i64, path, &needle], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, bool>(5)?,
-                    r.get::<_, i64>(6)?,
-                    r.get::<_, f64>(7)?,
-                ))
-            })?;
-            let raw_candidates = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+            let mut out = Vec::new();
+            let mut seen_rowids = HashSet::new();
+            let mut seen_pdf_paths = HashSet::new();
+            let fetch_cap = (limit.saturating_mul(4)).max(limit + 16);
 
-            let mut anzeige_stmt = conn.prepare("SELECT anzeige FROM suche WHERE rowid = ?1")?;
-            let mut keyed = Vec::with_capacity(raw_candidates.len());
-            let mut unresolved = Vec::new();
-            let mut non_brett_class0 = 0usize;
-            let mut non_brett_c1_idxs = Vec::new();
-            let mut non_brett_class01 = 0usize;
-            let mut non_brett_class2 = 0usize;
-            let plain_can_upgrade =
-                needle != needle_plain || needle_plain.contains(['a', 'o', 'u']);
-
-            // Exact title hits (class 0) and exact folded text hits (class 1) need no `anzeige` fetch.
-            for (idx, (rowid, pfad, id, typ, titel, title_exact, text_pos, rang)) in
-                raw_candidates.into_iter().enumerate()
+            for expr in [Some(and_expr.as_str()), or_expr.as_deref()]
+                .into_iter()
+                .flatten()
             {
-                let is_brett = typ.as_deref() == Some("brett");
-                if title_exact || fold_plain(&titel).contains(&needle_plain) {
-                    if !is_brett {
-                        non_brett_class0 += 1;
-                        non_brett_class01 += 1;
-                    }
-                    keyed.push((idx, 0u8, rowid, pfad, id, typ, titel, text_pos, rang, None));
-                } else if text_pos > 0 {
-                    if !is_brett {
-                        non_brett_c1_idxs.push(idx);
-                        non_brett_class01 += 1;
-                    }
-                    keyed.push((idx, 1u8, rowid, pfad, id, typ, titel, text_pos, rang, None));
-                } else {
-                    unresolved.push((idx, rowid, pfad, id, typ, titel, rang));
+                if out.len() >= limit {
+                    break;
                 }
-            }
-
-            // Only inspect `anzeige` (one candidate at a time) for unresolved candidates that can
-            // still make the top `limit`: plain-umlaut exact matches (class 1) or fuzzy hits (class 2).
-            if non_brett_class0 < limit {
-                let rem_after_c0 = limit - non_brett_class0;
-                let mut promoted_non_brett_c1 = 0usize;
-                for (idx, rowid, pfad, id, typ, titel, rang) in unresolved {
-                    let is_brett = typ.as_deref() == Some("brett");
-                    if is_brett && non_brett_class01 + non_brett_class2 >= limit {
+                let mut stmt = conn.prepare(
+                    "SELECT d.rowid, d.pfad, d.id, d.typ, d.titel, d.quelle, d.seite, d.label,
+                            d.fach, d.cortex, bm25(suche_wort, 10.0, 1.0) AS rang
+                     FROM suche_wort JOIN docs d ON d.rowid = suche_wort.rowid
+                     WHERE suche_wort MATCH ?1
+                       AND (?3 IS NULL OR d.pfad = ?3)
+                       AND COALESCE(d.typ, '') NOT IN ('toc', 'formel')
+                     ORDER BY (COALESCE(d.typ, '') = 'brett'), rang
+                     LIMIT ?2",
+                )?;
+                let mut anzeige_stmt =
+                    conn.prepare_cached("SELECT anzeige FROM suche WHERE rowid = ?1")?;
+                let rows = stmt.query_map(params![expr, fetch_cap as i64, path], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                        r.get::<_, Option<i64>>(6)?,
+                        r.get::<_, Option<String>>(7)?,
+                        r.get::<_, Option<String>>(8)?,
+                        r.get::<_, Option<String>>(9)?,
+                        r.get::<_, f64>(10)?,
+                    ))
+                })?;
+                for row in rows {
+                    if out.len() >= limit {
                         break;
                     }
-                    let need_class2 = non_brett_class01 + non_brett_class2 < limit;
-                    // A plain-exact match (class 1) at `idx` can still enter top `limit` iff fewer
-                    // than `rem_after_c0` non-brett class-1 hits exist with a better BM25 rank (< idx).
-                    let c1_slots = rem_after_c0.saturating_sub(promoted_non_brett_c1);
-                    let need_plain = plain_can_upgrade
-                        && c1_slots > 0
-                        && non_brett_c1_idxs
-                            .get(c1_slots - 1)
-                            .is_none_or(|&cutoff| idx < cutoff);
-                    if !need_class2 && !need_plain {
-                        break;
+                    let (rowid, pfad, id, mut typ, titel, quelle, seite, label, fach, cortex, rang) =
+                        row?;
+                    if !seen_rowids.insert(rowid) {
+                        continue;
+                    }
+                    if typ.as_deref() == Some("pdf_seite") {
+                        if !seen_pdf_paths.insert(pfad.clone()) {
+                            continue;
+                        }
+                        typ = Some("pdf".into());
                     }
                     let anzeige: String = anzeige_stmt
                         .query_row([rowid], |r| r.get(0))
                         .optional()?
                         .unwrap_or_default();
-                    let plain_exact = need_plain
-                        && (needle != needle_plain || !anzeige.is_ascii())
-                        && fold_plain(&anzeige).contains(&needle_plain);
-                    if plain_exact {
-                        if !is_brett {
-                            non_brett_class01 += 1;
-                            promoted_non_brett_c1 += 1;
-                        }
-                        keyed.push((
-                            idx,
-                            1u8,
-                            rowid,
-                            pfad,
-                            id,
-                            typ,
-                            titel,
-                            0,
-                            rang,
-                            Some(anzeige),
-                        ));
-                    } else if need_class2 && has_trigram_share(&titel, &anzeige, &words) {
-                        if !is_brett {
-                            non_brett_class2 += 1;
-                        }
-                        keyed.push((
-                            idx,
-                            2u8,
-                            rowid,
-                            pfad,
-                            id,
-                            typ,
-                            titel,
-                            0,
-                            rang,
-                            Some(anzeige),
-                        ));
+                    out.push(Hit {
+                        pfad,
+                        id,
+                        typ,
+                        titel,
+                        ausschnitt: excerpt(&anzeige, &needles),
+                        rang,
+                        quelle,
+                        seite: seite.and_then(|s| u32::try_from(s).ok()),
+                        label,
+                        fach,
+                        cortex,
+                    });
+                }
+            }
+            if out.len() < limit {
+                let extra = trigram_search_conn(
+                    conn,
+                    query,
+                    limit - out.len(),
+                    path,
+                    None,
+                    false,
+                    &seen_rowids,
+                    &seen_pdf_paths,
+                )?;
+                out.extend(extra);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Read-only `< 2 ms` primary search over all v7 entries (`pdf_seite`, `toc`, `formel`,
+    /// and Vault `.md`) via `unicode61` FTS5 + SQLite `snippet()`, falling back to trigram
+    /// `suche` only when fewer than `limit` hits are found. Never requires `refresh()`.
+    pub fn search_fast(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
+        self.search_v7(query, limit, None)
+    }
+
+    /// Read-only context-weighted search (`hauptskriptum`, `fach`, `cortex`, optional `pfad`
+    /// and `typen` filters) via `unicode61` FTS5 with trigram fallback. Never requires `refresh()`.
+    pub fn search_weighted(
+        &self,
+        query: &str,
+        limit: usize,
+        opts: &SearchOptions,
+    ) -> Result<Vec<Hit>> {
+        self.search_v7(query, limit, Some(opts))
+    }
+
+    fn search_v7(
+        &self,
+        query: &str,
+        limit: usize,
+        opts: Option<&SearchOptions>,
+    ) -> Result<Vec<Hit>> {
+        let limit = limit.min(MAX_LIMIT);
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let path = opts.and_then(|o| o.pfad.as_deref());
+        let Some((and_expr, or_expr)) = word_query_expressions(query) else {
+            return self.search_title_fallback(query, limit, path, opts, true);
+        };
+        self.with_read(|conn| {
+            let mut out = Vec::new();
+            let mut seen_rowids = HashSet::new();
+            let empty_pdf = HashSet::new();
+
+            for expr in [Some(and_expr.as_str()), or_expr.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                if out.len() >= limit {
+                    break;
+                }
+                let fetch_limit = limit + seen_rowids.len();
+                let rows = query_word_v7_conn(conn, expr, fetch_limit, opts)?;
+                for (rowid, hit) in rows {
+                    if out.len() >= limit {
+                        break;
+                    }
+                    if seen_rowids.insert(rowid) {
+                        out.push(hit);
                     }
                 }
             }
-
-            // Stable sort: non-boards first, then match class; bm25 order (`idx`) kept within each group.
-            keyed.sort_by_key(|(idx, class, _, _, _, typ, ..)| {
-                (typ.as_deref() == Some("brett"), *class, *idx)
-            });
-            keyed.truncate(limit);
-
-            // Phase 2: fetch `anzeige` only for the `<= limit` surviving hits not already loaded.
-            let mut out = Vec::with_capacity(keyed.len());
-            for (_, _, rowid, pfad, id, typ, titel, text_pos, rang, cached_anzeige) in keyed {
-                let anzeige = match cached_anzeige {
-                    Some(text) => text,
-                    None => anzeige_stmt
-                        .query_row([rowid], |r| r.get(0))
-                        .optional()?
-                        .unwrap_or_default(),
-                };
-                let ausschnitt = if text_pos > 0 {
-                    let byte_pos = folded_char_to_byte(&anzeige, (text_pos - 1) as usize, true);
-                    excerpt_window(&anzeige, byte_pos)
-                } else {
-                    excerpt(&anzeige, &needles)
-                };
-                out.push(Hit {
-                    pfad,
-                    id,
-                    typ,
-                    titel,
-                    ausschnitt,
-                    rang,
-                });
+            if out.len() < limit {
+                let extra = trigram_search_conn(
+                    conn,
+                    query,
+                    limit - out.len(),
+                    path,
+                    opts,
+                    true,
+                    &seen_rowids,
+                    &empty_pdf,
+                )?;
+                out.extend(extra);
             }
             Ok(out)
         })
@@ -585,7 +616,7 @@ impl Index {
         })
     }
 
-    /// Number of indexed files.
+    /// Number of indexed entries.
     pub fn count(&self) -> Result<usize> {
         let n: i64 =
             self.with_read(|conn| conn.query_row("SELECT count(*) FROM docs", [], |r| r.get(0)))?;
@@ -598,18 +629,26 @@ impl Index {
         query: &str,
         limit: usize,
         path: Option<&str>,
+        opts: Option<&SearchOptions>,
+        v7_mode: bool,
     ) -> Result<Vec<Hit>> {
         let needle = fold(query.trim());
         if needle.is_empty() {
             return Ok(Vec::new());
         }
-        // Query only `docs` (using `idx_docs_titel` or the unique `pfad` index), filter/cap
+        // Query only `docs` (using `idx_docs_titel` or `idx_docs_pfad`), filter/cap
         // to `limit` in Rust, and load `substr(anzeige, 1, 161)` only for those `<= limit` hits.
         self.with_read(|conn| {
             let mut stmt = if path.is_some() {
-                conn.prepare("SELECT rowid, pfad, id, typ, titel FROM docs WHERE pfad = ?1")?
+                conn.prepare(
+                    "SELECT rowid, pfad, id, typ, titel, quelle, seite, label, fach, cortex
+                     FROM docs WHERE pfad = ?1",
+                )?
             } else {
-                conn.prepare("SELECT rowid, pfad, id, typ, titel FROM docs ORDER BY titel")?
+                conn.prepare(
+                    "SELECT rowid, pfad, id, typ, titel, quelle, seite, label, fach, cortex
+                     FROM docs ORDER BY titel",
+                )?
             };
             let mut rows = if let Some(p) = path {
                 stmt.query([p])?
@@ -618,36 +657,78 @@ impl Index {
             };
             // Done in Rust because SQLite's LIKE only ignores case for ASCII, not for "Ä".
             let mut hits = Vec::new();
+            let mut seen_pdf_paths = HashSet::new();
             let mut best_count = 0usize;
             while let Some(r) = rows.next()? {
                 let rowid: i64 = r.get(0)?;
                 let pfad: String = r.get(1)?;
                 let id: Option<String> = r.get(2)?;
-                let typ: Option<String> = r.get(3)?;
+                let mut typ: Option<String> = r.get(3)?;
                 let titel: String = r.get(4)?;
+                let quelle: Option<String> = r.get(5)?;
+                let seite: Option<i64> = r.get(6)?;
+                let label: Option<String> = r.get(7)?;
+                let fach: Option<String> = r.get(8)?;
+                let cortex: Option<String> = r.get(9)?;
+                if !v7_mode && matches!(typ.as_deref(), Some("toc" | "formel")) {
+                    continue;
+                }
+                if let Some(o) = opts {
+                    if !o.typen.is_empty()
+                        && !typ
+                            .as_deref()
+                            .is_some_and(|t| o.typen.iter().any(|allowed| allowed == t))
+                    {
+                        continue;
+                    }
+                }
                 let folded_titel = fold(&titel);
                 if !folded_titel.contains(&needle) {
                     continue;
                 }
+                if !v7_mode && typ.as_deref() == Some("pdf_seite") {
+                    if !seen_pdf_paths.insert(pfad.clone()) {
+                        continue;
+                    }
+                    typ = Some("pdf".into());
+                }
                 let is_brett = typ.as_deref() == Some("brett");
                 let starts = folded_titel.starts_with(&needle);
-                if !is_brett && starts {
+                let boost = opts.map_or(0.0, |o| {
+                    context_boost(
+                        o,
+                        quelle.as_deref(),
+                        fach.as_deref(),
+                        cortex.as_deref(),
+                        typ.as_deref(),
+                    )
+                });
+                if !is_brett && starts && opts.is_none() {
                     best_count += 1;
                 }
-                hits.push((is_brett, !starts, rowid, pfad, id, typ, titel));
+                hits.push((
+                    is_brett, !starts, boost, rowid, pfad, id, typ, titel, quelle, seite, label,
+                    fach, cortex,
+                ));
                 // Rows arrive ordered by `titel`, so once `limit` non-board prefix hits are
-                // collected, no later row can outrank them.
+                // collected (without context weighting), no later row can outrank them.
                 if best_count >= limit {
                     break;
                 }
             }
-            hits.sort_by_key(|(is_brett, not_starts, ..)| (*is_brett, *not_starts));
+            hits.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| a.2.total_cmp(&b.2))
+            });
             hits.truncate(limit);
             let mut preview_stmt =
                 conn.prepare("SELECT substr(anzeige, 1, ?2) FROM suche WHERE rowid = ?1")?;
             let preview_len = (SNIPPET_CHARS + 1) as i64;
             let mut out = Vec::with_capacity(hits.len());
-            for (_, _, rowid, pfad, id, typ, titel) in hits {
+            for (_, _, boost, rowid, pfad, id, typ, titel, quelle, seite, label, fach, cortex) in
+                hits
+            {
                 let preview: String = preview_stmt
                     .query_row(params![rowid, preview_len], |r| r.get(0))
                     .optional()?
@@ -658,7 +739,12 @@ impl Index {
                     typ,
                     titel,
                     ausschnitt: excerpt(&preview, &[]),
-                    rang: 0.0,
+                    rang: boost,
+                    quelle,
+                    seite: seite.and_then(|s| u32::try_from(s).ok()),
+                    label,
+                    fach,
+                    cortex,
                 });
             }
             Ok(out)
@@ -667,17 +753,11 @@ impl Index {
 
     /// Syncs the index with the files below `prefix` (`""` = whole vault).
     fn refresh_prefix(&mut self, prefix: &str) -> Result<()> {
-        let start = if prefix.is_empty() {
-            self.root.clone()
+        let on_disk = if prefix.is_empty() {
+            scan_all(&self.root)?
         } else {
-            self.root.join(prefix)
+            scan(&self.root, &self.root.join(prefix))?
         };
-        let mut on_disk = scan(&self.root, &start)?;
-        // The texts of the PDFs lie in `.lern/`, which the walk leaves out; they belong to the
-        // whole vault. The watcher does not see them, every refresh does.
-        if prefix.is_empty() {
-            on_disk.extend(scan(&self.root, &self.root.join(PDF_TEXTE))?);
-        }
         self.ensure_conn()?;
         let res = {
             let mut guard = self.conn.borrow_mut();
@@ -812,10 +892,534 @@ impl Index {
     }
 }
 
-/// Is `rel` indexed with exactly this mtime and size?
+/// Context boost (negative = better in BM25) for `search_weighted` and title fallback.
+fn context_boost(
+    opts: &SearchOptions,
+    quelle: Option<&str>,
+    fach: Option<&str>,
+    cortex: Option<&str>,
+    typ: Option<&str>,
+) -> f64 {
+    let mut delta = 0.0;
+    if opts
+        .hauptskriptum
+        .as_deref()
+        .is_some_and(|h| quelle == Some(h))
+    {
+        delta -= 5.0;
+    }
+    if opts.fach.as_deref().is_some_and(|f| fach == Some(f)) {
+        delta -= 3.0;
+    }
+    if opts
+        .cortex
+        .as_deref()
+        .is_some_and(|c| cortex.is_some_and(|dc| dc.eq_ignore_ascii_case(c)))
+    {
+        delta -= 3.0;
+    }
+    if matches!(typ, Some("toc" | "formel")) {
+        delta -= 1.5;
+    }
+    delta
+}
+
+/// Builds `(and_expr, optional_or_expr)` for `suche_wort` (`unicode61`) from folded query words.
+/// Returns `None` for queries shorter than 3 folded chars (handled by `search_title_fallback`).
+fn word_query_expressions(query: &str) -> Option<(String, Option<String>)> {
+    let words = query_words(query);
+    if words.is_empty() {
+        return None;
+    }
+    let mut seen_words = HashSet::new();
+    let mut groups = Vec::new();
+    for (ae, plain) in words {
+        let ae_str: String = ae.iter().collect();
+        if !seen_words.insert(ae_str.clone()) {
+            continue;
+        }
+        let mut variants = Vec::new();
+        let mut seen_v = HashSet::new();
+        let mut push_v = |s: String| {
+            if !s.is_empty() && seen_v.insert(s.clone()) {
+                variants.push(format!("\"{}\"*", s.replace('"', "\"\"")));
+            }
+        };
+        push_v(ae_str);
+        // Plain-typed umlaut queries ("Warme", "Lange", "Schrodinger"): add single-vowel
+        // expansions so they hit `suche_wort` on the < 2 ms fastpath instead of trigram.
+        if ae == plain && plain.len() <= 18 {
+            let mut expanded_count = 0usize;
+            for (i, &c) in plain.iter().enumerate() {
+                if matches!(c, 'a' | 'o' | 'u') && expanded_count < 4 {
+                    let mut expanded = String::with_capacity(plain.len() + 1);
+                    for &ch in &plain[..=i] {
+                        expanded.push(ch);
+                    }
+                    expanded.push('e');
+                    for &ch in &plain[i + 1..] {
+                        expanded.push(ch);
+                    }
+                    push_v(expanded);
+                    expanded_count += 1;
+                }
+            }
+        }
+        if variants.len() == 1 {
+            groups.push(variants.pop().unwrap());
+        } else {
+            groups.push(format!("({})", variants.join(" OR ")));
+        }
+        if groups.len() >= MAX_WORD_TERMS {
+            break;
+        }
+    }
+    if groups.is_empty() {
+        return None;
+    }
+    if groups.len() == 1 {
+        Some((groups.pop().unwrap(), None))
+    } else {
+        let and_expr = groups.join(" AND ");
+        let or_expr = groups.join(" OR ");
+        Some((and_expr, Some(or_expr)))
+    }
+}
+
+/// Executes the `< 2 ms` `suche_wort` (`unicode61`) primary query with SQLite `snippet()`.
+fn query_word_v7_conn(
+    conn: &Connection,
+    expr: &str,
+    limit: usize,
+    opts: Option<&SearchOptions>,
+) -> rusqlite::Result<Vec<(i64, Hit)>> {
+    let mut sql = String::from(
+        "SELECT d.rowid, d.pfad, d.id, d.typ, d.titel, d.quelle, d.seite, d.label,
+                d.fach, d.cortex,
+                COALESCE(
+                    NULLIF(snippet(suche_wort, 1, '', '', '…', 24), ''),
+                    snippet(suche_wort, 0, '', '', '…', 24)
+                ), ",
+    );
+    let mut param_values: Vec<rusqlite::types::Value> = vec![
+        rusqlite::types::Value::from(expr.to_string()),
+        rusqlite::types::Value::from(limit as i64),
+    ];
+    if let Some(o) = opts {
+        sql.push_str(
+            "(bm25(suche_wort, 10.0, 1.0)
+              - CASE WHEN ?3 IS NOT NULL AND d.quelle = ?3 THEN 5.0 ELSE 0.0 END
+              - CASE WHEN ?4 IS NOT NULL AND d.fach = ?4 THEN 3.0 ELSE 0.0 END
+              - CASE WHEN ?5 IS NOT NULL AND lower(COALESCE(d.cortex, '')) = lower(?5) THEN 3.0 ELSE 0.0 END
+              - CASE WHEN d.typ IN ('toc', 'formel') THEN 1.5 ELSE 0.0 END) AS rang ",
+        );
+        param_values.push(o.hauptskriptum.clone().into());
+        param_values.push(o.fach.clone().into());
+        param_values.push(o.cortex.clone().into());
+    } else {
+        sql.push_str("bm25(suche_wort, 10.0, 1.0) AS rang ");
+    }
+    sql.push_str(
+        "FROM suche_wort JOIN docs d ON d.rowid = suche_wort.rowid
+         WHERE suche_wort MATCH ?1",
+    );
+    if let Some(o) = opts {
+        if let Some(p) = &o.pfad {
+            let idx = param_values.len() + 1;
+            sql.push_str(&format!(" AND d.pfad = ?{idx}"));
+            param_values.push(p.clone().into());
+        }
+        if !o.typen.is_empty() {
+            let placeholders: Vec<String> = o
+                .typen
+                .iter()
+                .map(|t| {
+                    let idx = param_values.len() + 1;
+                    param_values.push(t.clone().into());
+                    format!("?{idx}")
+                })
+                .collect();
+            sql.push_str(&format!(" AND d.typ IN ({})", placeholders.join(", ")));
+        }
+    }
+    sql.push_str(" ORDER BY (COALESCE(d.typ, '') = 'brett'), rang LIMIT ?2");
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(param_values), |r| {
+        let rowid: i64 = r.get(0)?;
+        let raw_snippet: String = r.get(10)?;
+        let seite: Option<i64> = r.get(6)?;
+        Ok((
+            rowid,
+            Hit {
+                pfad: r.get(1)?,
+                id: r.get(2)?,
+                typ: r.get(3)?,
+                titel: r.get(4)?,
+                ausschnitt: tidy(&raw_snippet),
+                rang: r.get(11)?,
+                quelle: r.get(5)?,
+                seite: seite.and_then(|s| u32::try_from(s).ok()),
+                label: r.get(7)?,
+                fach: r.get(8)?,
+                cortex: r.get(9)?,
+            },
+        ))
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+}
+
+/// Stage-2 trigram fallback over `suche`, called only when `suche_wort` returned `< limit` hits.
+#[allow(clippy::too_many_arguments)]
+fn trigram_search_conn(
+    conn: &Connection,
+    query: &str,
+    limit: usize,
+    path: Option<&str>,
+    opts: Option<&SearchOptions>,
+    v7_mode: bool,
+    exclude_rowids: &HashSet<i64>,
+    exclude_pdf_paths: &HashSet<String>,
+) -> rusqlite::Result<Vec<Hit>> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let grams = query_trigrams(query);
+    if grams.is_empty() {
+        return Ok(Vec::new());
+    }
+    let fts = fts_expression(&grams);
+
+    let candidates = limit
+        .saturating_add(exclude_rowids.len())
+        .saturating_mul(5)
+        .max(MIN_CANDIDATES);
+    let needle = fold(query.trim());
+    let needle_plain = fold_plain(query.trim());
+    let needles = excerpt_needles(query);
+    let words = word_trigrams(query);
+
+    let mut sql = String::from(
+        "WITH top AS MATERIALIZED (
+             SELECT d.rowid AS rid, d.pfad, d.id, d.typ, d.titel, d.quelle, d.seite, d.label,
+                    d.fach, d.cortex, bm25(suche, 10.0, 1.0, 0.0) AS rang
+             FROM suche JOIN docs d ON d.rowid = suche.rowid
+             WHERE suche MATCH ?1 AND (?3 IS NULL OR d.pfad = ?3)",
+    );
+    let mut param_values: Vec<rusqlite::types::Value> = vec![
+        fts.into(),
+        (candidates as i64).into(),
+        path.map(str::to_string).into(),
+        needle.clone().into(),
+    ];
+    if !v7_mode {
+        sql.push_str(" AND COALESCE(d.typ, '') NOT IN ('toc', 'formel')");
+    }
+    if let Some(o) = opts {
+        if !o.typen.is_empty() {
+            let placeholders: Vec<String> = o
+                .typen
+                .iter()
+                .map(|t| {
+                    let idx = param_values.len() + 1;
+                    param_values.push(t.clone().into());
+                    format!("?{idx}")
+                })
+                .collect();
+            sql.push_str(&format!(" AND d.typ IN ({})", placeholders.join(", ")));
+        }
+    }
+    sql.push_str(
+        " ORDER BY (COALESCE(d.typ, '') = 'brett'), rang
+          LIMIT ?2
+         )
+         SELECT top.rid, top.pfad, top.id, top.typ, top.titel, top.quelle, top.seite, top.label,
+                top.fach, top.cortex,
+                instr(s.titel, ?4) > 0,
+                instr(s.text, ?4),
+                top.rang
+         FROM top CROSS JOIN suche s ON s.rowid = top.rid",
+    );
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(param_values), |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, Option<String>>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, Option<String>>(5)?,
+            r.get::<_, Option<i64>>(6)?,
+            r.get::<_, Option<String>>(7)?,
+            r.get::<_, Option<String>>(8)?,
+            r.get::<_, Option<String>>(9)?,
+            r.get::<_, bool>(10)?,
+            r.get::<_, i64>(11)?,
+            r.get::<_, f64>(12)?,
+        ))
+    })?;
+    let raw_candidates = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+
+    let mut anzeige_stmt = conn.prepare_cached("SELECT anzeige FROM suche WHERE rowid = ?1")?;
+    let mut keyed = Vec::with_capacity(raw_candidates.len());
+    let mut unresolved = Vec::new();
+    let mut non_brett_class0 = 0usize;
+    let mut non_brett_c1_idxs = Vec::new();
+    let mut non_brett_class01 = 0usize;
+    let mut non_brett_class2 = 0usize;
+    let plain_can_upgrade = needle != needle_plain || needle_plain.contains(['a', 'o', 'u']);
+
+    for (
+        idx,
+        (
+            rowid,
+            pfad,
+            id,
+            typ,
+            titel,
+            quelle,
+            seite,
+            label,
+            fach,
+            cortex,
+            title_exact,
+            text_pos,
+            rang,
+        ),
+    ) in raw_candidates.into_iter().enumerate()
+    {
+        if exclude_rowids.contains(&rowid) {
+            continue;
+        }
+        if !v7_mode && typ.as_deref() == Some("pdf_seite") && exclude_pdf_paths.contains(&pfad) {
+            continue;
+        }
+        let is_brett = typ.as_deref() == Some("brett");
+        let weighted_rang = rang
+            + opts.map_or(0.0, |o| {
+                context_boost(
+                    o,
+                    quelle.as_deref(),
+                    fach.as_deref(),
+                    cortex.as_deref(),
+                    typ.as_deref(),
+                )
+            });
+        if title_exact || fold_plain(&titel).contains(&needle_plain) {
+            if !is_brett {
+                non_brett_class0 += 1;
+                non_brett_class01 += 1;
+            }
+            keyed.push((
+                idx,
+                0u8,
+                rowid,
+                pfad,
+                id,
+                typ,
+                titel,
+                quelle,
+                seite,
+                label,
+                fach,
+                cortex,
+                text_pos,
+                weighted_rang,
+                None,
+            ));
+        } else if text_pos > 0 {
+            if !is_brett {
+                non_brett_c1_idxs.push(idx);
+                non_brett_class01 += 1;
+            }
+            keyed.push((
+                idx,
+                1u8,
+                rowid,
+                pfad,
+                id,
+                typ,
+                titel,
+                quelle,
+                seite,
+                label,
+                fach,
+                cortex,
+                text_pos,
+                weighted_rang,
+                None,
+            ));
+        } else {
+            unresolved.push((
+                idx,
+                rowid,
+                pfad,
+                id,
+                typ,
+                titel,
+                quelle,
+                seite,
+                label,
+                fach,
+                cortex,
+                weighted_rang,
+            ));
+        }
+    }
+
+    if non_brett_class0 < limit {
+        let rem_after_c0 = limit - non_brett_class0;
+        let mut promoted_non_brett_c1 = 0usize;
+        for (idx, rowid, pfad, id, typ, titel, quelle, seite, label, fach, cortex, weighted_rang) in
+            unresolved
+        {
+            let is_brett = typ.as_deref() == Some("brett");
+            if is_brett && non_brett_class01 + non_brett_class2 >= limit {
+                break;
+            }
+            let need_class2 = non_brett_class01 + non_brett_class2 < limit;
+            let c1_slots = rem_after_c0.saturating_sub(promoted_non_brett_c1);
+            let need_plain = plain_can_upgrade
+                && c1_slots > 0
+                && non_brett_c1_idxs
+                    .get(c1_slots - 1)
+                    .is_none_or(|&cutoff| idx < cutoff);
+            if !need_class2 && !need_plain {
+                break;
+            }
+            let anzeige: String = anzeige_stmt
+                .query_row([rowid], |r| r.get(0))
+                .optional()?
+                .unwrap_or_default();
+            let plain_exact = need_plain
+                && (needle != needle_plain || !anzeige.is_ascii())
+                && fold_plain(&anzeige).contains(&needle_plain);
+            if plain_exact {
+                if !is_brett {
+                    non_brett_class01 += 1;
+                    promoted_non_brett_c1 += 1;
+                }
+                keyed.push((
+                    idx,
+                    1u8,
+                    rowid,
+                    pfad,
+                    id,
+                    typ,
+                    titel,
+                    quelle,
+                    seite,
+                    label,
+                    fach,
+                    cortex,
+                    0,
+                    weighted_rang,
+                    Some(anzeige),
+                ));
+            } else if need_class2 && has_trigram_share(&titel, &anzeige, &words) {
+                if !is_brett {
+                    non_brett_class2 += 1;
+                }
+                keyed.push((
+                    idx,
+                    2u8,
+                    rowid,
+                    pfad,
+                    id,
+                    typ,
+                    titel,
+                    quelle,
+                    seite,
+                    label,
+                    fach,
+                    cortex,
+                    0,
+                    weighted_rang,
+                    Some(anzeige),
+                ));
+            }
+        }
+    }
+
+    keyed.sort_by(|a, b| {
+        (a.5.as_deref() == Some("brett"))
+            .cmp(&(b.5.as_deref() == Some("brett")))
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| {
+                if opts.is_some() {
+                    a.13.total_cmp(&b.13)
+                } else {
+                    a.0.cmp(&b.0)
+                }
+            })
+    });
+
+    let mut seen_pdf = exclude_pdf_paths.clone();
+    let mut out = Vec::with_capacity(limit.min(keyed.len()));
+    for (
+        _,
+        _,
+        rowid,
+        pfad,
+        id,
+        mut typ,
+        titel,
+        quelle,
+        seite,
+        label,
+        fach,
+        cortex,
+        text_pos,
+        rang,
+        cached_anzeige,
+    ) in keyed
+    {
+        if out.len() >= limit {
+            break;
+        }
+        if !v7_mode && typ.as_deref() == Some("pdf_seite") {
+            if !seen_pdf.insert(pfad.clone()) {
+                continue;
+            }
+            typ = Some("pdf".into());
+        }
+        let anzeige = match cached_anzeige {
+            Some(text) => text,
+            None => anzeige_stmt
+                .query_row([rowid], |r| r.get(0))
+                .optional()?
+                .unwrap_or_default(),
+        };
+        let ausschnitt = if text_pos > 0 {
+            let byte_pos = folded_char_to_byte(&anzeige, (text_pos - 1) as usize, true);
+            excerpt_window(&anzeige, byte_pos)
+        } else {
+            excerpt(&anzeige, &needles)
+        };
+        out.push(Hit {
+            pfad,
+            id,
+            typ,
+            titel,
+            ausschnitt,
+            rang,
+            quelle,
+            seite: seite.and_then(|s| u32::try_from(s).ok()),
+            label,
+            fach,
+            cortex,
+        });
+    }
+    Ok(out)
+}
+
+/// Is `rel` indexed with exactly this mtime and size? O(1) lookup via `datei_stand`.
 fn is_current_conn(conn: &Connection, rel: &str, st: &FileStat) -> rusqlite::Result<bool> {
-    conn.prepare_cached("SELECT 1 FROM docs WHERE pfad = ?1 AND mtime = ?2 AND groesse = ?3")?
-        .exists(params![rel, st.mtime, st.size])
+    conn.prepare_cached(
+        "SELECT 1 FROM datei_stand WHERE pfad = ?1 AND mtime = ?2 AND groesse = ?3",
+    )?
+    .exists(params![rel, st.mtime, st.size])
 }
 
 /// Clears all index tables and inserts all scanned files in one write transaction.
@@ -825,13 +1429,16 @@ fn populate_fresh(
     files: &[(String, FileStat)],
 ) -> rusqlite::Result<usize> {
     let tx = write_tx(conn)?;
+    tx.execute("DELETE FROM suche_wort", [])?;
     tx.execute("DELETE FROM suche", [])?;
     tx.execute("DELETE FROM docs", [])?;
+    tx.execute("DELETE FROM datei_stand", [])?;
     tx.execute("DELETE FROM cortex_cache", [])?;
+    let mut zuordnung = Zuordnung::default();
     let mut count = 0;
     for (rel, stat) in files {
-        if let Some(doc) = read_doc(root, rel, stat) {
-            insert(&tx, &doc)?;
+        if let Some(prepared) = prepare_file(root, rel, stat) {
+            insert_prepared(&tx, root, rel, stat, prepared, &mut zuordnung)?;
             count += 1;
         }
     }
@@ -839,7 +1446,7 @@ fn populate_fresh(
     Ok(count)
 }
 
-/// Compares `on_disk` against `docs` read-only and opens `BEGIN IMMEDIATE` only if rows change.
+/// Compares `on_disk` against `datei_stand` read-only and opens `BEGIN IMMEDIATE` only if rows change.
 fn refresh_prefix_conn(
     conn: &mut Connection,
     root: &Path,
@@ -849,10 +1456,10 @@ fn refresh_prefix_conn(
     let mut known: HashMap<String, (i64, i64)> = HashMap::new();
     {
         let mut stmt = conn.prepare(if prefix.is_empty() {
-            "SELECT pfad, mtime, groesse FROM docs WHERE ?1 = ''"
+            "SELECT pfad, mtime, groesse FROM datei_stand WHERE ?1 = ''"
         } else {
             // The folder itself or anything below it, see `delete_below`.
-            "SELECT pfad, mtime, groesse FROM docs
+            "SELECT pfad, mtime, groesse FROM datei_stand
              WHERE pfad = ?1 OR (pfad > ?1 || '/' AND pfad < ?1 || '0')"
         })?;
         let rows = stmt.query_map([prefix], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
@@ -872,13 +1479,13 @@ fn refresh_prefix_conn(
         .filter(|(rel, st)| known.get(rel) != Some(&(st.mtime, st.size)));
 
     // Avoid opening `BEGIN IMMEDIATE` when nothing changed (or when the only new files
-    // are skipped by `read_doc`, such as disguised binary `.md` files).
+    // are skipped by `prepare_file`, such as disguised binary `.md` files).
     let first_write = if deleted.is_empty() {
         let mut found = None;
         for (rel, st) in changed.by_ref() {
-            let doc = read_doc(root, rel, st);
-            if known.contains_key(rel) || doc.is_some() {
-                found = Some((rel, doc));
+            let prep = prepare_file(root, rel, st);
+            if known.contains_key(rel) || prep.is_some() {
+                found = Some((rel, st, prep));
                 break;
             }
         }
@@ -890,24 +1497,25 @@ fn refresh_prefix_conn(
         None
     };
 
+    let mut zuordnung = Zuordnung::laden(conn)?;
     let tx = write_tx(conn)?;
     for pfad in deleted {
         delete_exact(&tx, pfad)?;
     }
-    if let Some((rel, doc)) = first_write {
+    if let Some((rel, st, prep)) = first_write {
         delete_exact(&tx, rel)?;
-        if let Some(doc) = doc {
-            insert(&tx, &doc)?;
+        if let Some(prep) = prep {
+            insert_prepared(&tx, root, rel, st, prep, &mut zuordnung)?;
         }
     }
     for (rel, st) in changed {
-        let doc = read_doc(root, rel, st);
-        if !known.contains_key(rel) && doc.is_none() {
+        let prep = prepare_file(root, rel, st);
+        if !known.contains_key(rel) && prep.is_none() {
             continue;
         }
         delete_exact(&tx, rel)?;
-        if let Some(doc) = doc {
-            insert(&tx, &doc)?;
+        if let Some(prep) = prep {
+            insert_prepared(&tx, root, rel, st, prep, &mut zuordnung)?;
         }
     }
     tx.commit()
@@ -1057,6 +1665,10 @@ fn open_db(db: &Path) -> std::result::Result<Connection, DbError> {
         .optional()?;
     conn.query_row("SELECT rowid FROM suche LIMIT 1", [], |_| Ok(()))
         .optional()?;
+    conn.query_row("SELECT rowid FROM suche_wort LIMIT 1", [], |_| Ok(()))
+        .optional()?;
+    conn.query_row("SELECT mtime FROM datei_stand LIMIT 1", [], |_| Ok(()))
+        .optional()?;
     conn.query_row("SELECT id FROM cortex_cache LIMIT 1", [], |_| Ok(()))
         .optional()?;
     Ok(conn)
@@ -1074,23 +1686,39 @@ fn create_schema(conn: &Connection) -> std::result::Result<(), DbError> {
         }
         conn.execute_batch(&format!(
             "CREATE TABLE docs (
-                 -- explicit rowid: VACUUM may renumber an implicit one and break the link to `suche`
+                 -- explicit rowid: VACUUM may renumber an implicit one and break the link to FTS
                  rowid   INTEGER PRIMARY KEY,
-                 pfad    TEXT NOT NULL UNIQUE,
+                 pfad    TEXT NOT NULL,
                  id      TEXT,
                  typ     TEXT,
                  titel   TEXT NOT NULL,
+                 quelle  TEXT,
+                 seite   INTEGER,
+                 label   TEXT,
+                 fach    TEXT,
+                 cortex  TEXT,
                  mtime   INTEGER NOT NULL,
                  groesse INTEGER NOT NULL
              );
+             CREATE INDEX idx_docs_pfad ON docs(pfad);
              CREATE INDEX idx_docs_titel ON docs(titel);
              CREATE INDEX idx_docs_id ON docs(id);
+             CREATE INDEX idx_docs_quelle_seite ON docs(quelle, seite);
+             CREATE TABLE datei_stand (
+                 pfad    TEXT PRIMARY KEY,
+                 mtime   INTEGER NOT NULL,
+                 groesse INTEGER NOT NULL
+             );
              -- rowid equals docs.rowid. Trigrams make every 3-letter fragment a token, so a typo
              -- only ruins the few trigrams around it. `titel` and `text` hold the text already run
              -- through fold() (ö becomes oe), exactly like the query, so no tokenizer folding is
              -- wanted. `anzeige` is the original text for excerpts and not searchable.
              CREATE VIRTUAL TABLE suche USING fts5(
                  titel, text, anzeige UNINDEXED, tokenize = 'trigram'
+             );
+             -- rowid equals docs.rowid. Folded word-level FTS5 for the < 2 ms primary path.
+             CREATE VIRTUAL TABLE suche_wort USING fts5(
+                 titel, text, tokenize = 'unicode61'
              );
              CREATE TABLE cortex_cache (
                  pfad                 TEXT PRIMARY KEY,
@@ -1139,22 +1767,125 @@ struct Doc {
     id: Option<String>,
     typ: Option<String>,
     titel: String,
+    quelle: Option<String>,
+    seite: Option<u32>,
+    label: Option<String>,
+    fach: Option<String>,
+    cortex_name: Option<String>,
     text: String,
     mtime: i64,
     size: i64,
     cortex: Option<CortexCacheEintrag>,
 }
 
-fn insert(tx: &rusqlite::Transaction<'_>, doc: &Doc) -> rusqlite::Result<()> {
-    tx.execute(
-        "INSERT INTO docs (pfad, id, typ, titel, mtime, groesse) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![doc.pfad, doc.id, doc.typ, doc.titel, doc.mtime, doc.size],
-    )?;
+/// Folder/source -> `(fach, cortex)` lookup built from indexed `fach` docs and `cortex_cache`.
+#[derive(Default)]
+struct Zuordnung {
+    cortexe: HashMap<String, String>,
+    faecher_titel: HashMap<String, String>,
+    faecher_quelle: HashMap<String, String>,
+}
+
+impl Zuordnung {
+    fn laden(conn: &Connection) -> rusqlite::Result<Self> {
+        let mut z = Zuordnung::default();
+        {
+            let mut stmt = conn.prepare("SELECT ordner FROM cortex_cache")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            for ordner in rows {
+                let ordner = ordner?;
+                z.cortexe.insert(fold(&ordner), ordner);
+            }
+        }
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, titel, quelle FROM docs WHERE typ = 'fach' AND id IS NOT NULL",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, titel, quelle) = row?;
+                z.registriere_fach(&id, &titel, quelle.as_deref());
+            }
+        }
+        Ok(z)
+    }
+
+    fn registriere_fach(&mut self, id: &str, titel: &str, hauptskriptum: Option<&str>) {
+        let k = fold(titel.trim());
+        if !k.is_empty() {
+            self.faecher_titel.insert(k, id.to_string());
+        }
+        if let Some(q) = hauptskriptum.map(str::trim).filter(|s| !s.is_empty()) {
+            self.faecher_quelle.insert(fold(q), id.to_string());
+            let name = q.rsplit('/').next().unwrap_or(q);
+            self.faecher_quelle.insert(fold(name), id.to_string());
+        }
+    }
+
+    fn registriere_doc(&mut self, doc: &Doc) {
+        if let Some(c) = &doc.cortex {
+            self.cortexe.insert(fold(&c.ordner), c.ordner.clone());
+        }
+        if doc.typ.as_deref() == Some("fach") {
+            if let Some(id) = doc.id.as_deref() {
+                self.registriere_fach(id, &doc.titel, doc.quelle.as_deref());
+            }
+        }
+    }
+
+    fn fuer_quelle(&self, quelle: &str) -> (Option<String>, Option<String>) {
+        let ordner = quelle
+            .split_once('/')
+            .map(|(o, _)| o.trim())
+            .filter(|s| !s.is_empty());
+        let cortex = ordner.map(|o| {
+            self.cortexe
+                .get(&fold(o))
+                .cloned()
+                .unwrap_or_else(|| o.to_string())
+        });
+        let name = quelle.rsplit('/').next().unwrap_or(quelle);
+        let fach = self
+            .faecher_quelle
+            .get(&fold(quelle))
+            .or_else(|| self.faecher_quelle.get(&fold(name)))
+            .or_else(|| ordner.and_then(|o| self.faecher_titel.get(&fold(o))))
+            .cloned();
+        (fach, cortex)
+    }
+}
+
+fn insert_doc(tx: &rusqlite::Transaction<'_>, doc: &Doc) -> rusqlite::Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO docs (pfad, id, typ, titel, quelle, seite, label, fach, cortex, mtime, groesse)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+    )?
+    .execute(params![
+        doc.pfad,
+        doc.id,
+        doc.typ,
+        doc.titel,
+        doc.quelle,
+        doc.seite.map(i64::from),
+        doc.label,
+        doc.fach,
+        doc.cortex_name,
+        doc.mtime,
+        doc.size
+    ])?;
     let rowid = tx.last_insert_rowid();
-    tx.execute(
-        "INSERT INTO suche (rowid, titel, text, anzeige) VALUES (?1, ?2, ?3, ?4)",
-        params![rowid, fold(&doc.titel), fold(&doc.text), doc.text],
-    )?;
+    let folded_titel = fold(&doc.titel);
+    let folded_text = fold(&doc.text);
+    tx.prepare_cached("INSERT INTO suche (rowid, titel, text, anzeige) VALUES (?1, ?2, ?3, ?4)")?
+        .execute(params![rowid, folded_titel, folded_text, doc.text])?;
+    tx.prepare_cached("INSERT INTO suche_wort (rowid, titel, text) VALUES (?1, ?2, ?3)")?
+        .execute(params![rowid, folded_titel, folded_text])?;
     if let Some(c) = &doc.cortex {
         let hilfsmittel_json =
             serde_json::to_string(&c.hilfsmittel).unwrap_or_else(|_| "[]".into());
@@ -1198,17 +1929,31 @@ fn insert(tx: &rusqlite::Transaction<'_>, doc: &Doc) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn record_datei_stand(
+    tx: &rusqlite::Transaction<'_>,
+    pfad: &str,
+    st: &FileStat,
+) -> rusqlite::Result<()> {
+    tx.prepare_cached(
+        "INSERT OR REPLACE INTO datei_stand (pfad, mtime, groesse) VALUES (?1, ?2, ?3)",
+    )?
+    .execute(params![pfad, st.mtime, st.size])?;
+    Ok(())
+}
+
 fn delete_exact(tx: &rusqlite::Transaction<'_>, pfad: &str) -> rusqlite::Result<()> {
-    let rowid: Option<i64> = tx
-        .query_row("SELECT rowid FROM docs WHERE pfad = ?1", [pfad], |r| {
-            r.get(0)
-        })
-        .optional()?;
-    if let Some(rowid) = rowid {
-        tx.execute("DELETE FROM suche WHERE rowid = ?1", [rowid])?;
-        tx.execute("DELETE FROM docs WHERE rowid = ?1", [rowid])?;
-    }
-    tx.execute("DELETE FROM cortex_cache WHERE pfad = ?1", [pfad])?;
+    tx.prepare_cached(
+        "DELETE FROM suche_wort WHERE rowid IN (SELECT rowid FROM docs WHERE pfad = ?1)",
+    )?
+    .execute([pfad])?;
+    tx.prepare_cached("DELETE FROM suche WHERE rowid IN (SELECT rowid FROM docs WHERE pfad = ?1)")?
+        .execute([pfad])?;
+    tx.prepare_cached("DELETE FROM docs WHERE pfad = ?1")?
+        .execute([pfad])?;
+    tx.prepare_cached("DELETE FROM datei_stand WHERE pfad = ?1")?
+        .execute([pfad])?;
+    tx.prepare_cached("DELETE FROM cortex_cache WHERE pfad = ?1")?
+        .execute([pfad])?;
     Ok(())
 }
 
@@ -1216,12 +1961,21 @@ fn delete_below(tx: &rusqlite::Transaction<'_>, dir: &str) -> rusqlite::Result<(
     // A range uses the index on `pfad`, and '%' or '_' in folder names mean nothing special.
     // '0' is the character right after '/', so the range holds exactly what starts with `dir/`.
     tx.execute(
+        "DELETE FROM suche_wort WHERE rowid IN
+             (SELECT rowid FROM docs WHERE pfad > ?1 || '/' AND pfad < ?1 || '0')",
+        [dir],
+    )?;
+    tx.execute(
         "DELETE FROM suche WHERE rowid IN
              (SELECT rowid FROM docs WHERE pfad > ?1 || '/' AND pfad < ?1 || '0')",
         [dir],
     )?;
     tx.execute(
         "DELETE FROM docs WHERE pfad > ?1 || '/' AND pfad < ?1 || '0'",
+        [dir],
+    )?;
+    tx.execute(
+        "DELETE FROM datei_stand WHERE pfad > ?1 || '/' AND pfad < ?1 || '0'",
         [dir],
     )?;
     tx.execute(
@@ -1236,10 +1990,31 @@ fn is_hidden(rel: &str) -> bool {
     rel.split('/').any(|part| part.starts_with('.'))
 }
 
+/// `.lern/pdf-text/<name>.jsonl` (excluding dot-prefixed temp files).
+fn ist_pdf_textdatei(rel: &str) -> bool {
+    crate::pdftext::ist_textdatei(rel)
+        && rel
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| !name.starts_with('.'))
+}
+
+/// `.lern/skript-cache/<name>.json` (excluding dot-prefixed temp files).
+fn ist_skript_cache_datei(rel: &str) -> bool {
+    rel.strip_prefix(".lern/skript-cache/").is_some_and(|name| {
+        !name.contains('/') && !name.starts_with('.') && name.ends_with(".json")
+    })
+}
+
+/// Cache files under `.lern/` that both the search index and file watcher actively index.
+pub(crate) fn ist_lern_cache_datei(rel: &str) -> bool {
+    ist_pdf_textdatei(rel) || ist_skript_cache_datei(rel)
+}
+
 /// Markdown file outside `.lern/`, `.git/`, any other hidden folder and the bin of deleted notes
-/// (what was deleted must not turn up in a search), or the text of a PDF (`pdftext`).
+/// (what was deleted must not turn up in a search), PDF texts, or script caches.
 fn is_indexable(rel: &str) -> bool {
-    crate::pdftext::ist_textdatei(rel) || is_markdown(rel)
+    ist_lern_cache_datei(rel) || is_markdown(rel)
 }
 
 fn is_markdown(rel: &str) -> bool {
@@ -1265,6 +2040,15 @@ fn stat_from_meta(meta: &std::fs::Metadata) -> Option<FileStat> {
         mtime,
         size: i64::try_from(meta.len()).unwrap_or(i64::MAX),
     })
+}
+
+/// Scans Vault Markdown files first (so `fach.md` and `cortexe/*.md` populate `Zuordnung`),
+/// followed by `.lern/pdf-text/*.jsonl` and `.lern/skript-cache/*.json`.
+fn scan_all(root: &Path) -> Result<Vec<(String, FileStat)>> {
+    let mut files = scan(root, root)?;
+    files.extend(scan(root, &root.join(PDF_TEXTE))?);
+    files.extend(scan(root, &root.join(SKRIPT_CACHE))?);
+    Ok(files)
 }
 
 /// All indexable files below `start` as (relative path with `/`, stat), sorted by path.
@@ -1348,7 +2132,10 @@ fn walk(
             if is_indexable(&rel) {
                 // `DirEntry::metadata` does not follow symlinks and avoids a second open on Windows.
                 if let Some(st) = entry.metadata().ok().and_then(|m| stat_from_meta(&m)) {
-                    if st.size >= 0 && (st.size as u64) <= MAX_INDEX_FILE_BYTES {
+                    // PDF JSONL files are streamed line-by-line (no 4 MiB whole-file cap).
+                    let within_cap = ist_pdf_textdatei(&rel)
+                        || (st.size >= 0 && (st.size as u64) <= MAX_INDEX_FILE_BYTES);
+                    if st.size >= 0 && within_cap {
                         out.push((rel, st));
                     }
                 }
@@ -1391,66 +2178,356 @@ fn read_text_bytes(path: &Path, expected_size: i64, max_bytes: u64) -> Option<Ve
     Some(bytes)
 }
 
-/// Reads one file for the index. Unreadable, binary or oversized files are skipped (`None`)
+/// Reads one line into `buf` capped at `max_bytes`. Returns `Ok(None)` at EOF,
+/// `Ok(Some(true))` when the line fit within `max_bytes`, or `Ok(Some(false))` after draining
+/// an oversized line up to the next newline so subsequent lines stay aligned.
+fn read_line_bounded(
+    reader: &mut impl std::io::BufRead,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<Option<bool>> {
+    buf.clear();
+    let mut oversized = false;
+    loop {
+        let avail = reader.fill_buf()?;
+        if avail.is_empty() {
+            return if buf.is_empty() && !oversized {
+                Ok(None)
+            } else {
+                Ok(Some(!oversized))
+            };
+        }
+        if let Some(nl) = avail.iter().position(|&b| b == b'\n') {
+            if !oversized {
+                if buf.len() + nl <= max_bytes {
+                    buf.extend_from_slice(&avail[..nl]);
+                } else {
+                    oversized = true;
+                    buf.clear();
+                }
+            }
+            reader.consume(nl + 1);
+            return Ok(Some(!oversized));
+        }
+        let len = avail.len();
+        if !oversized {
+            if buf.len() + len <= max_bytes {
+                buf.extend_from_slice(avail);
+            } else {
+                oversized = true;
+                buf.clear();
+            }
+        }
+        reader.consume(len);
+    }
+}
+
+/// Strips raw ASCII control characters (except `\t`, `\n`, `\r`), matching `pdftext`.
+fn bereinige_pdf_text(roh: &str) -> String {
+    roh.chars()
+        .filter(|&c| !matches!(c, '\u{0000}'..='\u{001f}') || matches!(c, '\t' | '\n' | '\r'))
+        .collect()
+}
+
+fn probe_pdf_kopf(path: &Path) -> Option<crate::pdftext::Kopf> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = std::io::BufReader::new(file);
+    let mut buf = Vec::new();
+    match read_line_bounded(&mut reader, &mut buf, MAX_PDF_LINE_BYTES).ok()? {
+        Some(true) if !buf.contains(&0) => {
+            let line = String::from_utf8_lossy(&buf);
+            serde_json::from_str(line.strip_prefix('\u{FEFF}').unwrap_or(&line)).ok()
+        }
+        _ => None,
+    }
+}
+
+fn read_skript_cache(path: &Path, expected_size: i64) -> Option<crate::skript_cache::SkriptCache> {
+    let bytes = read_text_bytes(path, expected_size, MAX_INDEX_FILE_BYTES)?;
+    let raw = String::from_utf8_lossy(&bytes);
+    let cache: crate::skript_cache::SkriptCache = serde_json::from_str(&raw).ok()?;
+    (cache.schema == crate::skript_cache::SCHEMA && !cache.quelle.trim().is_empty())
+        .then_some(cache)
+}
+
+enum PreparedFile {
+    Markdown(Box<Doc>),
+    PdfJsonl,
+    SkriptCache(crate::skript_cache::SkriptCache),
+}
+
+fn prepare_file(root: &Path, rel: &str, st: &FileStat) -> Option<PreparedFile> {
+    if ist_pdf_textdatei(rel) {
+        probe_pdf_kopf(&root.join(rel)).map(|_| PreparedFile::PdfJsonl)
+    } else if ist_skript_cache_datei(rel) {
+        read_skript_cache(&root.join(rel), st.size).map(PreparedFile::SkriptCache)
+    } else {
+        read_doc(root, rel, st).map(|d| PreparedFile::Markdown(Box::new(d)))
+    }
+}
+
+fn insert_prepared(
+    tx: &rusqlite::Transaction<'_>,
+    root: &Path,
+    rel: &str,
+    st: &FileStat,
+    prepared: PreparedFile,
+    zuordnung: &mut Zuordnung,
+) -> rusqlite::Result<()> {
+    match prepared {
+        PreparedFile::Markdown(doc) => {
+            zuordnung.registriere_doc(&doc);
+            insert_doc(tx, &doc)?;
+            record_datei_stand(tx, rel, st)?;
+        }
+        PreparedFile::PdfJsonl => {
+            if stream_pdf_jsonl(tx, &root.join(rel), rel, st, zuordnung)? {
+                record_datei_stand(tx, rel, st)?;
+            }
+        }
+        PreparedFile::SkriptCache(cache) => {
+            insert_skript_cache(tx, rel, st, &cache, zuordnung)?;
+            record_datei_stand(tx, rel, st)?;
+        }
+    }
+    Ok(())
+}
+
+/// Streams `.lern/pdf-text/*.jsonl` line-by-line (no 4 MiB whole-file cap, only per-line cap)
+/// and inserts one `typ = 'pdf_seite'` row per non-empty page.
+fn stream_pdf_jsonl(
+    tx: &rusqlite::Transaction<'_>,
+    path: &Path,
+    rel: &str,
+    st: &FileStat,
+    zuordnung: &Zuordnung,
+) -> rusqlite::Result<bool> {
+    let Ok(file) = std::fs::File::open(path) else {
+        return Ok(false);
+    };
+    let mut reader = std::io::BufReader::new(file);
+    let mut buf = Vec::with_capacity(4096);
+    let kopf: crate::pdftext::Kopf =
+        match read_line_bounded(&mut reader, &mut buf, MAX_PDF_LINE_BYTES) {
+            Ok(Some(true)) if !buf.contains(&0) => {
+                let line = String::from_utf8_lossy(&buf);
+                let Ok(k) = serde_json::from_str(line.strip_prefix('\u{FEFF}').unwrap_or(&line))
+                else {
+                    return Ok(false);
+                };
+                k
+            }
+            _ => return Ok(false),
+        };
+    let (fach, cortex_name) = zuordnung.fuer_quelle(&kopf.quelle);
+    while let Ok(Some(within_cap)) = read_line_bounded(&mut reader, &mut buf, MAX_PDF_LINE_BYTES) {
+        if !within_cap || buf.is_empty() {
+            continue;
+        }
+        let line = String::from_utf8_lossy(&buf);
+        let Ok(s) = serde_json::from_str::<crate::quelltext::SeitenText>(&line) else {
+            continue;
+        };
+        if s.seite == 0 {
+            continue;
+        }
+        let sauber = bereinige_pdf_text(&s.text);
+        let sauber = sauber.trim();
+        if sauber.is_empty() {
+            continue;
+        }
+        let label = s
+            .seite
+            .checked_sub(1)
+            .and_then(|idx| kopf.labels.get(idx as usize))
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty())
+            .map(str::to_string);
+        let doc = Doc {
+            pfad: rel.to_string(),
+            id: None,
+            typ: Some("pdf_seite".into()),
+            titel: kopf.titel.clone(),
+            quelle: Some(kopf.quelle.clone()),
+            seite: Some(s.seite),
+            label,
+            fach: fach.clone(),
+            cortex_name: cortex_name.clone(),
+            text: sauber.to_string(),
+            mtime: st.mtime,
+            size: st.size,
+            cortex: None,
+        };
+        insert_doc(tx, &doc)?;
+    }
+    Ok(true)
+}
+
+fn insert_skript_cache(
+    tx: &rusqlite::Transaction<'_>,
+    rel: &str,
+    st: &FileStat,
+    cache: &crate::skript_cache::SkriptCache,
+    zuordnung: &Zuordnung,
+) -> rusqlite::Result<()> {
+    let (fach, cortex_name) = zuordnung.fuer_quelle(&cache.quelle);
+    for kap in &cache.toc {
+        let titel = kap.titel.trim();
+        if titel.is_empty() {
+            continue;
+        }
+        let text = if kap.von == kap.bis {
+            format!("{titel} (S. {})", kap.von)
+        } else {
+            format!("{titel} (S. {}-{})", kap.von, kap.bis)
+        };
+        let doc = Doc {
+            pfad: rel.to_string(),
+            id: None,
+            typ: Some("toc".into()),
+            titel: titel.to_string(),
+            quelle: Some(cache.quelle.clone()),
+            seite: Some(kap.von),
+            label: None,
+            fach: fach.clone(),
+            cortex_name: cortex_name.clone(),
+            text,
+            mtime: st.mtime,
+            size: st.size,
+            cortex: None,
+        };
+        insert_doc(tx, &doc)?;
+    }
+    for f in &cache.formeln {
+        let art = match f.art {
+            crate::skript_cache::FormelArt::Formel => "Formel",
+            crate::skript_cache::FormelArt::Definition => "Definition",
+            crate::skript_cache::FormelArt::Satz => "Satz",
+        };
+        let basis_titel = f.titel.trim();
+        let kurz = f.kurz.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if basis_titel.is_empty() && kurz.is_none() {
+            continue;
+        }
+        let titel = match f.nummer.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(nr) => format!("{art} {nr}: {basis_titel}"),
+            None => format!("{art}: {basis_titel}"),
+        };
+        let text = match kurz {
+            Some(k) => format!("{titel} — {k} (S. {})", f.seite),
+            None => format!("{titel} (S. {})", f.seite),
+        };
+        let doc = Doc {
+            pfad: rel.to_string(),
+            id: None,
+            typ: Some("formel".into()),
+            titel,
+            quelle: Some(cache.quelle.clone()),
+            seite: Some(f.seite),
+            label: None,
+            fach: fach.clone(),
+            cortex_name: cortex_name.clone(),
+            text,
+            mtime: st.mtime,
+            size: st.size,
+            cortex: None,
+        };
+        insert_doc(tx, &doc)?;
+    }
+    Ok(())
+}
+
+/// Extracts a subject ID from `faecher/<ULID>-<slug>/...` when frontmatter omits `fach`.
+fn fach_aus_pfad(rel: &str) -> Option<String> {
+    let rest = rel.strip_prefix("faecher/")?;
+    let seg = rest.split('/').next()?;
+    let prefix = seg.split('-').next()?;
+    prefix.parse::<crate::Id>().ok().map(|id| id.to_string())
+}
+
+/// Reads one Markdown file for the index. Unreadable, binary or oversized files are skipped (`None`)
 /// instead of failing the whole run; a file can vanish between scan and read.
 fn read_doc(root: &Path, rel: &str, st: &FileStat) -> Option<Doc> {
     let bytes = read_text_bytes(&root.join(rel), st.size, MAX_INDEX_FILE_BYTES)?;
     // Lossy: one stray byte in a hand-edited file must not hide the file from search.
     let raw = String::from_utf8_lossy(&bytes);
-    if crate::pdftext::ist_textdatei(rel) {
-        let (kopf, seiten) = crate::pdftext::aus_text(&raw)?;
-        return Some(Doc {
-            pfad: rel.to_string(),
-            id: None,
-            typ: Some("pdf".into()),
-            titel: kopf.titel,
-            text: seiten
-                .into_iter()
-                .map(|s| s.text)
-                .collect::<Vec<_>>()
-                .join("\n\n"),
-            mtime: st.mtime,
-            size: st.size,
-            cortex: None,
-        });
-    }
-    let (meta_title, id, typ, body, cortex) = match frontmatter::parse(&raw) {
-        Ok(doc) => {
-            let cortex =
-                crate::cortex::aus_doc(&doc).map(|(cid, dv, ordner, a)| CortexCacheEintrag {
-                    pfad: rel.to_string(),
-                    id: cid.to_string(),
-                    datei_vault: dv.to_string(),
-                    ordner,
-                    art: a.art,
-                    hauptskriptum: a.hauptskriptum.map(|x| x.to_string()),
-                    form: a.form,
-                    dauer_min: a.dauer_min,
-                    termin: a.termin,
-                    hilfsmittel: a.hilfsmittel,
-                    notenschluessel: a.notenschluessel,
-                    notation: a.notation,
-                    zweitskript: a.zweitskript.into_iter().map(|x| x.to_string()).collect(),
-                    loesung_zu: a
-                        .loesung_zu
-                        .into_iter()
-                        .map(|(k, v)| (k.to_string(), v.to_string()))
-                        .collect(),
-                    ignorieren: a.ignorieren.into_iter().map(|x| x.to_string()).collect(),
-                    aufgespart: a.aufgespart.into_iter().map(|x| x.to_string()).collect(),
-                    entwurf: a.entwurf,
-                });
-            (
-                doc.get_str("titel").map(str::to_string),
-                doc.get_str("id").map(str::to_string),
-                doc.get_str("typ").map(str::to_string),
-                doc.body,
-                cortex,
-            )
-        }
-        // Broken frontmatter: index the whole file as text, so it can still be found and fixed.
-        Err(_) => (None, None, None, raw.into_owned(), None),
-    };
+    let (meta_title, id, typ, quelle, fach, cortex_name, body, cortex) =
+        match frontmatter::parse(&raw) {
+            Ok(doc) => {
+                let cortex =
+                    crate::cortex::aus_doc(&doc).map(|(cid, dv, ordner, a)| CortexCacheEintrag {
+                        pfad: rel.to_string(),
+                        id: cid.to_string(),
+                        datei_vault: dv.to_string(),
+                        ordner,
+                        art: a.art,
+                        hauptskriptum: a.hauptskriptum.map(|x| x.to_string()),
+                        form: a.form,
+                        dauer_min: a.dauer_min,
+                        termin: a.termin,
+                        hilfsmittel: a.hilfsmittel,
+                        notenschluessel: a.notenschluessel,
+                        notation: a.notation,
+                        zweitskript: a.zweitskript.into_iter().map(|x| x.to_string()).collect(),
+                        loesung_zu: a
+                            .loesung_zu
+                            .into_iter()
+                            .map(|(k, v)| (k.to_string(), v.to_string()))
+                            .collect(),
+                        ignorieren: a.ignorieren.into_iter().map(|x| x.to_string()).collect(),
+                        aufgespart: a.aufgespart.into_iter().map(|x| x.to_string()).collect(),
+                        entwurf: a.entwurf,
+                    });
+                let id = doc.get_str("id").map(str::to_string);
+                let typ = doc.get_str("typ").map(str::to_string);
+                let quelle = (typ.as_deref() == Some("fach"))
+                    .then(|| {
+                        doc.get_str("hauptskriptum")
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                    })
+                    .flatten();
+                let fach = doc
+                    .get_str("fach")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        (typ.as_deref() == Some("fach"))
+                            .then(|| id.clone())
+                            .flatten()
+                    })
+                    .or_else(|| fach_aus_pfad(rel));
+                let cortex_name = doc
+                    .get_str("cortex")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| cortex.as_ref().map(|c| c.ordner.clone()));
+                (
+                    doc.get_str("titel").map(str::to_string),
+                    id,
+                    typ,
+                    quelle,
+                    fach,
+                    cortex_name,
+                    doc.body,
+                    cortex,
+                )
+            }
+            // Broken frontmatter: index the whole file as text, so it can still be found and fixed.
+            Err(_) => (
+                None,
+                None,
+                None,
+                None,
+                fach_aus_pfad(rel),
+                None,
+                raw.into_owned(),
+                None,
+            ),
+        };
     let titel = meta_title
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
@@ -1461,6 +2538,11 @@ fn read_doc(root: &Path, rel: &str, st: &FileStat) -> Option<Doc> {
         id,
         typ,
         titel,
+        quelle,
+        seite: None,
+        label: None,
+        fach,
+        cortex_name,
         text: body,
         mtime: st.mtime,
         size: st.size,
@@ -3365,7 +4447,7 @@ umwandeln.";
     }
 
     #[test]
-    fn v6_schema_has_titel_and_id_indexes_and_rebuilds_from_v5_and_corrupt_db() {
+    fn v7_schema_has_indexes_and_rebuilds_from_v6_and_corrupt_db() {
         let (_d, v) = vault();
         put(&v, "notizen/a.md", &note("Alpha", "Text"));
         let idx = built(&v);
@@ -3373,25 +4455,29 @@ umwandeln.";
             .conn()
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 6);
-        let has_index = |conn: &Connection, name: &str| -> bool {
+        assert_eq!(version, 7);
+        let has_obj = |conn: &Connection, kind: &str, name: &str| -> bool {
             conn.query_row(
-                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1",
-                [name],
+                "SELECT 1 FROM sqlite_master WHERE type = ?1 AND name = ?2",
+                params![kind, name],
                 |_| Ok(()),
             )
             .optional()
             .unwrap()
             .is_some()
         };
-        assert!(has_index(&idx.conn(), "idx_docs_titel"));
-        assert!(has_index(&idx.conn(), "idx_docs_id"));
+        assert!(has_obj(&idx.conn(), "index", "idx_docs_pfad"));
+        assert!(has_obj(&idx.conn(), "index", "idx_docs_titel"));
+        assert!(has_obj(&idx.conn(), "index", "idx_docs_id"));
+        assert!(has_obj(&idx.conn(), "index", "idx_docs_quelle_seite"));
+        assert!(has_obj(&idx.conn(), "table", "datei_stand"));
+        assert!(has_obj(&idx.conn(), "table", "suche_wort"));
         drop(idx);
 
-        // Downgrading user_version to 5 must trigger a clean rebuild to v6.
+        // Downgrading user_version to 6 must trigger a clean rebuild to v7.
         {
             let conn = Connection::open(db_path(&v)).unwrap();
-            conn.pragma_update(None, "user_version", 5).unwrap();
+            conn.pragma_update(None, "user_version", 6).unwrap();
         }
         let mut idx = Index::open(&v).unwrap();
         assert_eq!(count(&idx), 0);
@@ -3399,9 +4485,11 @@ umwandeln.";
             .conn()
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 6);
-        assert!(has_index(&idx.conn(), "idx_docs_titel"));
-        assert!(has_index(&idx.conn(), "idx_docs_id"));
+        assert_eq!(version, 7);
+        assert!(has_obj(&idx.conn(), "index", "idx_docs_pfad"));
+        assert!(has_obj(&idx.conn(), "index", "idx_docs_quelle_seite"));
+        assert!(has_obj(&idx.conn(), "table", "datei_stand"));
+        assert!(has_obj(&idx.conn(), "table", "suche_wort"));
         idx.refresh().unwrap();
         assert_eq!(count(&idx), 1);
 
@@ -3702,6 +4790,14 @@ umwandeln.";
                             .optional()
                             .is_ok()
                         && raw
+                            .query_row("SELECT rowid FROM suche_wort LIMIT 1", [], |_| Ok(()))
+                            .optional()
+                            .is_ok()
+                        && raw
+                            .query_row("SELECT mtime FROM datei_stand LIMIT 1", [], |_| Ok(()))
+                            .optional()
+                            .is_ok()
+                        && raw
                             .query_row("SELECT id FROM cortex_cache LIMIT 1", [], |_| Ok(()))
                             .optional()
                             .is_ok();
@@ -3753,9 +4849,9 @@ umwandeln.";
         );
         drop(idx);
 
-        // 2. Self-heal on `refresh` (read-only scan of `docs`).
+        // 2. Self-heal on `refresh` (read-only scan of `datei_stand`).
         corrupt_page_for("refresh", &|c| {
-            drain(c, "SELECT pfad, mtime, groesse FROM docs")
+            drain(c, "SELECT pfad, mtime, groesse FROM datei_stand")
         });
         let mut idx = Index::open(&v).unwrap();
         idx.refresh().unwrap();
@@ -3826,5 +4922,422 @@ umwandeln.";
             120,
             "busy error must not have wiped the existing database"
         );
+    }
+
+    #[test]
+    fn v7_streams_over_4mib_pdf_jsonl_page_by_page_with_labels_and_metadata() {
+        let (_d, v) = vault();
+        let fach_id = "01M61H2CE45YKR6N0PCTWSMM3C";
+        put(
+            &v,
+            &format!("faecher/{fach_id}-optik/fach.md"),
+            &format!(
+                "---\nid: {fach_id}\ntyp: fach\nschema: 1\ntitel: Optik\nhauptskriptum: Optik/Gross.pdf\n---\n"
+            ),
+        );
+        put(
+            &v,
+            "cortexe/optik.md",
+            "---\nid: 01M61H2CE45YKR6N0PCTWSMM3D\ntyp: cortex\nschema: 1\ndatei_vault: 01M61H2CE45YKR6N0PCTWSMM3E\nordner: Optik\nart: fach\n---\n",
+        );
+
+        let rel = ".lern/pdf-text/aabbccdd00112233445566778899aabb.jsonl";
+        let pfad = v.root().join(rel);
+        fs::create_dir_all(pfad.parent().unwrap()).unwrap();
+        let seiten_anzahl = 480u32;
+        let labels: Vec<String> = (1..=seiten_anzahl)
+            .map(|s| if s == 1 { "iv".into() } else { format!("S{s}") })
+            .collect();
+        let kopf = crate::pdftext::Kopf {
+            quelle: "Optik/Gross.pdf".into(),
+            titel: "Grosses Optikskript".into(),
+            stempel: "5000000-1700000000".into(),
+            seiten: seiten_anzahl,
+            labels,
+        };
+        let mut out = Vec::with_capacity(5 * 1024 * 1024);
+        use std::io::Write;
+        serde_json::to_writer(&mut out, &kopf).unwrap();
+        out.push(b'\n');
+        let fueller =
+            "Elektromagnetische Wellen, Beugung am Doppelspalt und Polarisation. ".repeat(145);
+        for s in 1..=seiten_anzahl {
+            let marker = match s {
+                1 => "AnfangsmarkerAlpha",
+                240 => "MittenmarkerBeta",
+                480 => "EndmarkerOmegaJenseits4MiB",
+                _ => "Standardabsatz",
+            };
+            let zeile = crate::quelltext::SeitenText {
+                seite: s,
+                text: format!("Seite {s} {marker}. {fueller}"),
+            };
+            serde_json::to_writer(&mut out, &zeile).unwrap();
+            out.push(b'\n');
+        }
+        // Oversized single page line (> MAX_PDF_LINE_BYTES) must be skipped without aborting.
+        writeln!(
+            &mut out,
+            "{{\"seite\":481,\"text\":\"{}\"}}",
+            "x".repeat(MAX_PDF_LINE_BYTES + 1024)
+        )
+        .unwrap();
+        let nach_riesen = crate::quelltext::SeitenText {
+            seite: 482,
+            text: "SeiteNachUebergrosserZeileGefunden".into(),
+        };
+        serde_json::to_writer(&mut out, &nach_riesen).unwrap();
+        out.push(b'\n');
+        assert!(
+            out.len() as u64 > MAX_INDEX_FILE_BYTES,
+            "fixture must exceed 4 MiB, got {} bytes",
+            out.len()
+        );
+        fs::write(&pfad, &out).unwrap();
+
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(idx.rebuild().unwrap(), 3);
+
+        // Read-only fastpath finds page 1, middle page, page 480 (past 4 MiB) and page 482.
+        let h1 = idx.search_fast("AnfangsmarkerAlpha", 5).unwrap();
+        assert_eq!(h1.len(), 1);
+        assert_eq!(h1[0].typ.as_deref(), Some("pdf_seite"));
+        assert_eq!(h1[0].quelle.as_deref(), Some("Optik/Gross.pdf"));
+        assert_eq!(h1[0].seite, Some(1));
+        assert_eq!(h1[0].label.as_deref(), Some("iv"));
+        assert_eq!(h1[0].fach.as_deref(), Some(fach_id));
+        assert_eq!(h1[0].cortex.as_deref(), Some("Optik"));
+
+        let h480 = idx.search_fast("EndmarkerOmegaJenseits4MiB", 5).unwrap();
+        assert_eq!(h480.len(), 1);
+        assert_eq!(h480[0].typ.as_deref(), Some("pdf_seite"));
+        assert_eq!(h480[0].seite, Some(480));
+        assert_eq!(h480[0].label.as_deref(), Some("S480"));
+        assert_eq!(h480[0].fach.as_deref(), Some(fach_id));
+        assert_eq!(h480[0].cortex.as_deref(), Some("Optik"));
+
+        let h482 = idx
+            .search_fast("SeiteNachUebergrosserZeileGefunden", 5)
+            .unwrap();
+        assert_eq!(h482.len(), 1);
+        assert_eq!(h482[0].seite, Some(482));
+
+        // O(1) incremental skip via `datei_stand`: unchanged refresh opens 0 write transactions.
+        let before = WRITE_TX_COUNT.get();
+        idx.refresh().unwrap();
+        assert_eq!(WRITE_TX_COUNT.get() - before, 0);
+
+        // Deleting the JSONL removes every page row cleanly.
+        fs::remove_file(&pfad).unwrap();
+        idx.update_path(Path::new(rel)).unwrap();
+        assert!(idx
+            .search_fast("EndmarkerOmegaJenseits4MiB", 5)
+            .unwrap()
+            .is_empty());
+        assert_eq!(count(&idx), 2);
+    }
+
+    #[test]
+    fn v7_indexes_skript_cache_toc_and_formeln_and_search_weighted_boosts_context() {
+        let (_d, v) = vault();
+        let fach_optik = "01M61H2CE45YKR6N0PCTWSMM3C";
+        let fach_mech = "01M61H2CE45YKR6N0PCTWSMM3F";
+        put(
+            &v,
+            &format!("faecher/{fach_optik}-optik/fach.md"),
+            &format!(
+                "---\nid: {fach_optik}\ntyp: fach\nschema: 1\ntitel: Optik\nhauptskriptum: Optik/Skript.pdf\n---\n"
+            ),
+        );
+        put(
+            &v,
+            &format!("faecher/{fach_mech}-mechanik/fach.md"),
+            &format!("---\nid: {fach_mech}\ntyp: fach\nschema: 1\ntitel: Mechanik\n---\n"),
+        );
+        put(
+            &v,
+            "notizen/optik-notiz.md",
+            &format!(
+                "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1B\ntyp: notiz\nschema: 1\ntitel: Wellenausbreitung Notiz\nfach: {fach_optik}\ncortex: Optik\n---\nWellenausbreitung in Medien.\n"
+            ),
+        );
+        put(
+            &v,
+            "notizen/mech-notiz.md",
+            &format!(
+                "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1C\ntyp: notiz\nschema: 1\ntitel: Wellenausbreitung Mechanik\nfach: {fach_mech}\ncortex: Mechanik\n---\nWellenausbreitung auf einer Saite.\n"
+            ),
+        );
+
+        let cache_rel = ".lern/skript-cache/11223344556677889900aabbccddeeff.json";
+        let cache_json = serde_json::json!({
+            "schema": crate::skript_cache::SCHEMA,
+            "quelle": "Optik/Skript.pdf",
+            "stempel": "100-200",
+            "seiten": 80,
+            "toc": [
+                {"titel": "Kapitel 4 Wellenausbreitung im Medium", "ebene": 1, "von": 32, "bis": 48},
+                {"titel": "Kapitel 5 Holographie", "ebene": 1, "von": 49, "bis": 60}
+            ],
+            "toc_herkunft": "lesezeichen",
+            "formeln": [
+                {
+                    "art": "formel",
+                    "nummer": "4.2",
+                    "titel": "Wellengleichung",
+                    "seite": 35,
+                    "kurz": "nabla^2 E = (1/c^2) d^2E/dt^2"
+                },
+                {
+                    "art": "satz",
+                    "nummer": "5.1",
+                    "titel": "Babinetsches Prinzip",
+                    "seite": 52,
+                    "kurz": "Komplementaere Beugungsschirme"
+                }
+            ]
+        });
+        crate::atomic::write_json(&v.root().join(cache_rel), &cache_json).unwrap();
+
+        let _built = built(&v);
+        // Fresh read-only Index handle without calling `refresh()`.
+        let reader = Index::open(&v).unwrap();
+
+        let toc = reader.search_fast("Holographie", 5).unwrap();
+        assert_eq!(toc.len(), 1);
+        assert_eq!(toc[0].typ.as_deref(), Some("toc"));
+        assert_eq!(toc[0].quelle.as_deref(), Some("Optik/Skript.pdf"));
+        assert_eq!(toc[0].seite, Some(49));
+        assert_eq!(toc[0].fach.as_deref(), Some(fach_optik));
+        assert_eq!(toc[0].cortex.as_deref(), Some("Optik"));
+
+        let formel = reader.search_fast("Babinetsches", 5).unwrap();
+        assert_eq!(formel.len(), 1);
+        assert_eq!(formel[0].typ.as_deref(), Some("formel"));
+        assert_eq!(formel[0].quelle.as_deref(), Some("Optik/Skript.pdf"));
+        assert_eq!(formel[0].seite, Some(52));
+        assert_eq!(formel[0].fach.as_deref(), Some(fach_optik));
+        assert_eq!(formel[0].cortex.as_deref(), Some("Optik"));
+
+        // Weighted search boosts matching fach/cortex/hauptskriptum and filters by type.
+        let boosted_optik = reader
+            .search_weighted(
+                "Wellenausbreitung",
+                5,
+                &SearchOptions {
+                    fach: Some(fach_optik.into()),
+                    cortex: Some("Optik".into()),
+                    hauptskriptum: Some("Optik/Skript.pdf".into()),
+                    ..SearchOptions::default()
+                },
+            )
+            .unwrap();
+        assert!(!boosted_optik.is_empty());
+        assert_eq!(boosted_optik[0].typ.as_deref(), Some("toc"));
+        assert_eq!(boosted_optik[0].quelle.as_deref(), Some("Optik/Skript.pdf"));
+
+        let boosted_mech = reader
+            .search_weighted(
+                "Wellenausbreitung",
+                5,
+                &SearchOptions {
+                    fach: Some(fach_mech.into()),
+                    cortex: Some("Mechanik".into()),
+                    typen: vec!["notiz".into()],
+                    ..SearchOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(boosted_mech[0].pfad, "notizen/mech-notiz.md");
+        assert_eq!(boosted_mech[0].fach.as_deref(), Some(fach_mech));
+        assert_eq!(boosted_mech[0].cortex.as_deref(), Some("Mechanik"));
+
+        // Typo fallback still works on `search_fast`.
+        let typo = reader.search_fast("Holografie", 5).unwrap();
+        assert!(!typo.is_empty());
+        assert_eq!(typo[0].typ.as_deref(), Some("toc"));
+    }
+
+    #[test]
+    fn v7_benchmark_1000_pdf_pages_200_notes_toc_formeln_under_10ms_debug() {
+        use std::time::Instant;
+
+        let (_d, v) = vault();
+        let fach_id = "01M61H2CE45YKR6N0PCTWSMM3C";
+        put(
+            &v,
+            &format!("faecher/{fach_id}-quanten/fach.md"),
+            &format!(
+                "---\nid: {fach_id}\ntyp: fach\nschema: 1\ntitel: Quantenphysik\nhauptskriptum: Quantenphysik/Skript.pdf\n---\n"
+            ),
+        );
+
+        // 1,000 PDF pages in one > 4 MiB JSONL file (~4.5 MiB).
+        let pdf_rel = ".lern/pdf-text/00112233445566778899aabbccddeeff.jsonl";
+        let pdf_pfad = v.root().join(pdf_rel);
+        fs::create_dir_all(pdf_pfad.parent().unwrap()).unwrap();
+        let labels: Vec<String> = (1..=1000).map(|s| format!("P{s}")).collect();
+        let kopf = crate::pdftext::Kopf {
+            quelle: "Quantenphysik/Skript.pdf".into(),
+            titel: "Skriptum Quantenphysik".into(),
+            stempel: "4600000-1700000000".into(),
+            seiten: 1000,
+            labels,
+        };
+        let mut raw = Vec::with_capacity(5 * 1024 * 1024);
+        serde_json::to_writer(&mut raw, &kopf).unwrap();
+        raw.push(b'\n');
+        let absatz = "Thermodynamik, Elektrodynamik, Mechanik, Wellenfunktion und Eigenwertproblem im Hilbertraum. ".repeat(48);
+        for s in 1..=1000u32 {
+            let extra = if s == 1000 {
+                "LetzteTausendsteSeiteJenseitsVierMiB."
+            } else if s == 999 {
+                "EinzigartigeSeiteNeunNeunNeun."
+            } else if s % 40 == 0 {
+                "Quantenchromodynamik und Gittereichtheorie."
+            } else {
+                "Allgemeine Herleitung der Bewegungsgleichung."
+            };
+            let zeile = crate::quelltext::SeitenText {
+                seite: s,
+                text: format!("Abschnitt {s}: {extra} {absatz}"),
+            };
+            serde_json::to_writer(&mut raw, &zeile).unwrap();
+            raw.push(b'\n');
+        }
+        assert!(
+            raw.len() as u64 > MAX_INDEX_FILE_BYTES,
+            "1000-page JSONL must exceed 4 MiB, got {} bytes",
+            raw.len()
+        );
+        fs::write(&pdf_pfad, &raw).unwrap();
+
+        // 200 notes, lessons, and exercises.
+        for i in 0..200u32 {
+            let (ordner, typ) = match i % 3 {
+                0 => ("notizen", "notiz"),
+                1 => (
+                    "faecher/01M61H2CE45YKR6N0PCTWSMM3C-quanten/lektionen",
+                    "lektion",
+                ),
+                _ => (
+                    "faecher/01M61H2CE45YKR6N0PCTWSMM3C-quanten/uebungen",
+                    "uebung",
+                ),
+            };
+            let extra = if i < 15 {
+                "Quantenchromodynamik Anwendung."
+            } else {
+                "Stoerungstheorie und Variationsprinzip."
+            };
+            put(
+                &v,
+                &format!("{ordner}/item-{i:03}.md"),
+                &format!(
+                    "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R{i:04}\ntyp: {typ}\nschema: 1\ntitel: Eintrag {i:03} {typ}\nfach: {fach_id}\ncortex: Quantenphysik\n---\n{extra} Grundbegriffe der Physik.\n"
+                ),
+            );
+        }
+
+        // TOC and formula register in `.lern/skript-cache/`.
+        let toc: Vec<_> = (1..=30u32)
+            .map(|k| {
+                serde_json::json!({
+                    "titel": format!("Kapitel {k} Quantenchromodynamik Teil {k}"),
+                    "ebene": 1,
+                    "von": (k - 1) * 33 + 1,
+                    "bis": (k * 33).min(1000),
+                })
+            })
+            .collect();
+        let formeln: Vec<_> = (1..=40u32)
+            .map(|f| {
+                serde_json::json!({
+                    "art": if f % 2 == 0 { "satz" } else { "formel" },
+                    "nummer": format!("{f}.1"),
+                    "titel": format!("Erhaltungssatz Nummer {f}"),
+                    "seite": f * 20,
+                    "kurz": format!("H_{f} psi = E_{f} psi"),
+                })
+            })
+            .collect();
+        let cache_json = serde_json::json!({
+            "schema": crate::skript_cache::SCHEMA,
+            "quelle": "Quantenphysik/Skript.pdf",
+            "stempel": "4600000-1700000000",
+            "seiten": 1000,
+            "toc": toc,
+            "toc_herkunft": "lesezeichen",
+            "formeln": formeln,
+        });
+        crate::atomic::write_json(
+            &v.root()
+                .join(".lern/skript-cache/00112233445566778899aabbccddeeff.json"),
+            &cache_json,
+        )
+        .unwrap();
+
+        let _warm = built(&v);
+        let reader = Index::open(&v).unwrap();
+        assert!(
+            reader.count().unwrap() >= 1270,
+            "expected >= 1270 indexed rows, got {}",
+            reader.count().unwrap()
+        );
+
+        // Verify page 1000 (> 4 MiB into JSONL) is found with exact page and label.
+        let p1000 = reader
+            .search_fast("LetzteTausendsteSeiteJenseitsVierMiB", 5)
+            .unwrap();
+        assert_eq!(p1000.len(), 1);
+        assert_eq!(p1000[0].typ.as_deref(), Some("pdf_seite"));
+        assert_eq!(p1000[0].seite, Some(1000));
+        assert_eq!(p1000[0].label.as_deref(), Some("P1000"));
+
+        // Latency target: `search_fast` < 10 ms in Debug (< 2 ms in Release).
+        let fast_budget = Duration::from_millis(if cfg!(debug_assertions) { 10 } else { 2 });
+        let (hits, elapsed) = (0..5)
+            .map(|_| {
+                let t = Instant::now();
+                let res = reader.search_fast("Quantenchromodynamik", 10).unwrap();
+                (res, t.elapsed())
+            })
+            .min_by_key(|(_, d)| *d)
+            .unwrap();
+        assert_eq!(hits.len(), 10);
+        assert!(
+            elapsed < fast_budget,
+            "search_fast on 1000 PDF pages + 200 notes + TOC/formeln took {elapsed:?}, expected < {fast_budget:?}"
+        );
+
+        let (weighted, w_elapsed) = (0..5)
+            .map(|_| {
+                let t = Instant::now();
+                let res = reader
+                    .search_weighted(
+                        "Quantenchromodynamik",
+                        10,
+                        &SearchOptions {
+                            fach: Some(fach_id.into()),
+                            cortex: Some("Quantenphysik".into()),
+                            hauptskriptum: Some("Quantenphysik/Skript.pdf".into()),
+                            ..SearchOptions::default()
+                        },
+                    )
+                    .unwrap();
+                (res, t.elapsed())
+            })
+            .min_by_key(|(_, d)| *d)
+            .unwrap();
+        assert_eq!(weighted.len(), 10);
+        assert_eq!(weighted[0].typ.as_deref(), Some("toc"));
+        assert!(
+            w_elapsed < fast_budget,
+            "search_weighted took {w_elapsed:?}, expected < {fast_budget:?}"
+        );
+
+        // Typo fallback still finds hits on the large index.
+        let typo = reader.search_fast("Quantenchromodynmik", 5).unwrap();
+        assert!(!typo.is_empty());
     }
 }
