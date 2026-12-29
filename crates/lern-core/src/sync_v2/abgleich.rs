@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::Utc;
 
@@ -29,6 +29,8 @@ use crate::sync_v2::speicher::SyncSpeicher;
 
 const MANIFEST_AAD: &[u8] = b"manifest";
 const PAPIERKORB_AAD: &[u8] = b"papierkorb";
+const RACY_MTIME_SCHUTZ: Duration = Duration::from_secs(5);
+const GERAET_AUFFRISCH_STUNDEN: i64 = 24;
 
 fn sperr_pfad(vault_wurzel: &Path) -> PathBuf {
     vault_wurzel
@@ -164,11 +166,9 @@ pub fn abgleichen(
     let (remote, erwartete_revision) =
         remote_manifest_laden(speicher, optionen.schluessel.as_ref())?;
 
-    let lokal = {
-        let _vault = vault_sperre(vault_wurzel)?;
-        lokalen_stand_scannen(vault_wurzel, basis_manifest_pfad, &basis, &optionen.geraet)?
-    };
+    let lokal = lokalen_stand_scannen(vault_wurzel, basis_manifest_pfad, &basis, &optionen.geraet)?;
     let plan = abgleich_plan(&lokal, &basis, &remote, &optionen.selektiv);
+    let plan_leer = plan.is_empty();
 
     let mut neues_remote = remote.clone();
     let mut neue_basis = basis.clone();
@@ -179,7 +179,7 @@ pub fn abgleichen(
     let mut bericht = AbgleichBericht::default();
     let jetzt = Utc::now();
 
-    let lauf = (|| -> Result<()> {
+    let lauf = (|| -> Result<bool> {
         for aktion in plan {
             match aktion {
                 Aktion::Hochladen { pfad } => {
@@ -378,6 +378,21 @@ pub fn abgleichen(
             }
         }
 
+        let geraet_aktuell = remote.geraete.get(&optionen.geraet).is_some_and(|info| {
+            info.name == optionen.geraete_name
+                && info.typ == optionen.geraete_typ
+                && jetzt.signed_duration_since(info.zuletzt_gesehen)
+                    < chrono::Duration::hours(GERAET_AUFFRISCH_STUNDEN)
+        });
+        if plan_leer
+            && neues_remote.eintraege == remote.eintraege
+            && geraet_aktuell
+            && neue_basis == basis
+            && basis_manifest_pfad.exists()
+        {
+            return Ok(false);
+        }
+
         let geraet_info = GeraeteInfo {
             geraet: optionen.geraet.clone(),
             name: optionen.geraete_name.clone(),
@@ -397,17 +412,22 @@ pub fn abgleichen(
             erwartete_revision.as_deref(),
             optionen.schluessel.as_ref(),
         )?;
-        Ok(())
+        Ok(true)
     })();
 
-    if let Err(err) = lauf {
-        if basis_geaendert {
-            let _ = abgesicherte_basis.speichern(basis_manifest_pfad);
+    let manifest_geschrieben = match lauf {
+        Ok(geschrieben) => geschrieben,
+        Err(err) => {
+            if basis_geaendert {
+                let _ = abgesicherte_basis.speichern(basis_manifest_pfad);
+            }
+            return Err(err);
         }
-        return Err(err);
-    }
+    };
 
-    neue_basis.speichern(basis_manifest_pfad)?;
+    if manifest_geschrieben {
+        neue_basis.speichern(basis_manifest_pfad)?;
+    }
     Ok(bericht)
 }
 
@@ -785,6 +805,71 @@ fn papierkorb_mit_krypto(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct ScanCacheEintrag {
+    mtime_ns: i128,
+    groesse: u64,
+    sha256: String,
+}
+
+type ScanCache = BTreeMap<String, ScanCacheEintrag>;
+
+fn scan_cache_pfad(basis_manifest_pfad: &Path) -> PathBuf {
+    basis_manifest_pfad.with_file_name("scan-cache.json")
+}
+
+fn scan_cache_laden(pfad: &Path) -> ScanCache {
+    if std::fs::symlink_metadata(pfad).is_ok_and(|m| m.file_type().is_symlink()) {
+        return ScanCache::new();
+    }
+    std::fs::read(pfad)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn scan_cache_speichern(pfad: &Path, cache: &ScanCache) {
+    if std::fs::symlink_metadata(pfad).is_ok_and(|m| m.file_type().is_symlink()) {
+        return;
+    }
+    if let Ok(bytes) = serde_json::to_vec(cache) {
+        let _ = write_atomic(pfad, &bytes);
+    }
+}
+
+fn system_time_ns(t: SystemTime) -> i128 {
+    match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => d.as_nanos() as i128,
+        Err(e) => -(e.duration().as_nanos() as i128),
+    }
+}
+
+/// Returns canonical paths for `pfade` that lie inside `vault_wurzel` outside any ignored folder,
+/// so `ordner_sammeln` avoids per-file `canonicalize` syscalls in the common case.
+fn auszuschliessende_pfade(vault_wurzel: &Path, pfade: &[&Path]) -> Vec<PathBuf> {
+    let Ok(wurzel_kanon) = std::fs::canonicalize(vault_wurzel) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for pfad in pfade {
+        let Ok(kanon) = std::fs::canonicalize(pfad) else {
+            continue;
+        };
+        let Ok(rel) = kanon.strip_prefix(&wurzel_kanon) else {
+            continue;
+        };
+        let in_ignoriertem_ordner = rel.components().any(|c| {
+            c.as_os_str()
+                .to_str()
+                .is_some_and(|s| IGNORIERTE_ORDNER.iter().any(|o| s.eq_ignore_ascii_case(o)))
+        });
+        if !in_ignoriertem_ordner {
+            out.push(kanon);
+        }
+    }
+    out
+}
+
 fn lokalen_stand_scannen(
     vault_wurzel: &Path,
     basis_manifest_pfad: &Path,
@@ -792,20 +877,53 @@ fn lokalen_stand_scannen(
     geraet: &str,
 ) -> Result<SyncManifest> {
     let mut manifest = SyncManifest::neu();
-    let basis_kanon = std::fs::canonicalize(basis_manifest_pfad).ok();
-    let mut gefundene = BTreeMap::<String, PathBuf>::new();
+    let cache_pfad = scan_cache_pfad(basis_manifest_pfad);
+    let alter_cache = scan_cache_laden(&cache_pfad);
+    let mut neuer_cache = ScanCache::new();
+    let auszuschliessen =
+        auszuschliessende_pfade(vault_wurzel, &[basis_manifest_pfad, &cache_pfad]);
+    let mut gefundene = BTreeMap::<String, (PathBuf, std::fs::Metadata)>::new();
 
-    ordner_sammeln(
-        vault_wurzel,
-        vault_wurzel,
-        basis_kanon.as_deref(),
-        &mut gefundene,
-    )?;
+    ordner_sammeln(vault_wurzel, vault_wurzel, &auszuschliessen, &mut gefundene)?;
 
     let jetzt = Utc::now();
-    for (rel, voll) in &gefundene {
-        let daten = std::fs::read(voll).map_err(io(voll))?;
-        let hash = sha256_hex(&daten);
+    let jetzt_sys = SystemTime::now();
+    for (rel, (voll, meta)) in &gefundene {
+        let mtime = meta.modified().ok();
+        let mtime_ns = mtime.map(system_time_ns);
+        let groesse_meta = meta.len();
+        // Only cache or reuse hashes when mtime is strictly older than 5s (racy-mtime guard).
+        let ist_stabil = mtime
+            .and_then(|m| jetzt_sys.duration_since(m).ok())
+            .is_some_and(|alter| alter > RACY_MTIME_SCHUTZ);
+
+        let (hash, groesse) = match (ist_stabil, mtime_ns, alter_cache.get(rel)) {
+            (true, Some(ns), Some(eintrag))
+                if eintrag.mtime_ns == ns && eintrag.groesse == groesse_meta =>
+            {
+                neuer_cache.insert(rel.clone(), eintrag.clone());
+                (eintrag.sha256.clone(), eintrag.groesse)
+            }
+            _ => {
+                let daten = std::fs::read(voll).map_err(io(voll))?;
+                let hash = sha256_hex(&daten);
+                let groesse = daten.len() as u64;
+                if ist_stabil {
+                    if let Some(ns) = mtime_ns {
+                        neuer_cache.insert(
+                            rel.clone(),
+                            ScanCacheEintrag {
+                                mtime_ns: ns,
+                                groesse,
+                                sha256: hash.clone(),
+                            },
+                        );
+                    }
+                }
+                (hash, groesse)
+            }
+        };
+
         let alt = basis.eintraege.get(rel);
         manifest.eintraege.insert(
             rel.clone(),
@@ -815,7 +933,7 @@ fn lokalen_stand_scannen(
                     .unwrap_or_else(|| ulid::Ulid::new().to_string()),
                 pfad: rel.clone(),
                 sha256: hash,
-                groesse: daten.len() as u64,
+                groesse,
                 geaendert: jetzt,
                 basis_hash: alt.and_then(|e| e.basis_hash.clone()),
                 geloescht: false,
@@ -823,6 +941,10 @@ fn lokalen_stand_scannen(
                 chunks: Vec::new(),
             },
         );
+    }
+
+    if neuer_cache != alter_cache {
+        scan_cache_speichern(&cache_pfad, &neuer_cache);
     }
 
     // Any previously synced live file that disappeared locally becomes a local tombstone.
@@ -853,8 +975,8 @@ fn lokalen_stand_scannen(
 fn ordner_sammeln(
     wurzel: &Path,
     aktuell: &Path,
-    basis_manifest_kanon: Option<&Path>,
-    out: &mut BTreeMap<String, PathBuf>,
+    auszuschliessen: &[PathBuf],
+    out: &mut BTreeMap<String, (PathBuf, std::fs::Metadata)>,
 ) -> Result<()> {
     if !aktuell.exists() {
         return Ok(());
@@ -862,7 +984,11 @@ fn ordner_sammeln(
     for eintrag in std::fs::read_dir(aktuell).map_err(io(aktuell))? {
         let eintrag = eintrag.map_err(io(aktuell))?;
         let pfad = eintrag.path();
-        let meta = std::fs::symlink_metadata(&pfad).map_err(io(&pfad))?;
+        let meta = match std::fs::symlink_metadata(&pfad) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(io(&pfad)(e)),
+        };
         if meta.file_type().is_symlink() {
             continue;
         }
@@ -877,11 +1003,13 @@ fn ordner_sammeln(
             {
                 continue;
             }
-            ordner_sammeln(wurzel, &pfad, basis_manifest_kanon, out)?;
+            ordner_sammeln(wurzel, &pfad, auszuschliessen, out)?;
         } else if meta.is_file() {
-            if let Some(bk) = basis_manifest_kanon {
-                if std::fs::canonicalize(&pfad).ok().as_deref() == Some(bk) {
-                    continue;
+            if !auszuschliessen.is_empty() {
+                if let Ok(kanon) = std::fs::canonicalize(&pfad) {
+                    if auszuschliessen.iter().any(|a| a == &kanon) {
+                        continue;
+                    }
                 }
             }
             let rel = pfad
@@ -893,7 +1021,7 @@ fn ordner_sammeln(
                 .collect::<Vec<_>>()
                 .join("/");
             let norm = pfad_pruefen(&rel_posix)?;
-            out.insert(norm, pfad);
+            out.insert(norm, (pfad, meta));
         }
     }
     Ok(())
@@ -1770,7 +1898,7 @@ mod tests {
         std::fs::write(dir.path().join("notizen/a.md"), "hallo").unwrap();
 
         let mut out = BTreeMap::new();
-        ordner_sammeln(dir.path(), dir.path(), None, &mut out).unwrap();
+        ordner_sammeln(dir.path(), dir.path(), &[], &mut out).unwrap();
         assert_eq!(
             out.keys().cloned().collect::<Vec<_>>(),
             vec!["notizen/a.md"]
@@ -2298,5 +2426,228 @@ mod tests {
         )
         .is_err());
         assert!(!aussen.path().join("ziel.md").exists());
+    }
+
+    fn setze_mtime(pfad: &Path, zeit: std::time::SystemTime) {
+        let f = std::fs::OpenOptions::new().write(true).open(pfad).unwrap();
+        f.set_modified(zeit).unwrap();
+    }
+
+    #[test]
+    fn warm_noop_abgleichen_skips_manifest_put_and_basis_rewrite_until_24h_elapsed() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct ZaehlSpeicher {
+            innen: SpeicherAttrappe,
+            manifest_puts: AtomicUsize,
+        }
+
+        impl SyncSpeicher for ZaehlSpeicher {
+            fn manifest_roh_laden(
+                &self,
+            ) -> Result<Option<crate::sync_v2::speicher::ManifestRohStand>> {
+                self.innen.manifest_roh_laden()
+            }
+            fn manifest_roh_speichern(
+                &self,
+                daten: &[u8],
+                erwartete_revision: Option<&str>,
+            ) -> Result<String> {
+                self.manifest_puts.fetch_add(1, Ordering::SeqCst);
+                self.innen.manifest_roh_speichern(daten, erwartete_revision)
+            }
+            fn blob_vorhanden(&self, schluessel: &str) -> Result<bool> {
+                self.innen.blob_vorhanden(schluessel)
+            }
+            fn blob_laden(&self, schluessel: &str) -> Result<Vec<u8>> {
+                self.innen.blob_laden(schluessel)
+            }
+            fn blob_speichern(&self, schluessel: &str, daten: &[u8]) -> Result<()> {
+                self.innen.blob_speichern(schluessel, daten)
+            }
+            fn papierkorb_sichern(
+                &self,
+                pfad: &str,
+                zeitstempel: chrono::DateTime<Utc>,
+                daten: &[u8],
+            ) -> Result<String> {
+                self.innen.papierkorb_sichern(pfad, zeitstempel, daten)
+            }
+        }
+
+        let speicher = ZaehlSpeicher {
+            innen: SpeicherAttrappe::neu(),
+            manifest_puts: AtomicUsize::new(0),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let basis = dir.path().join(".sync-v2/basis.json");
+        let cache = dir.path().join(".sync-v2/scan-cache.json");
+        let opt = AbgleichOptionen::neu("pc", "Desktop");
+
+        let datei = dir.path().join("notizen/a.md");
+        write_atomic(&datei, b"unveraendert").unwrap();
+        let alt = std::time::SystemTime::now() - Duration::from_secs(60);
+        setze_mtime(&datei, alt);
+
+        // 1. Initial sync uploads the file and writes remote manifest, basis, and scan cache.
+        let b1 = abgleichen(dir.path(), &basis, &speicher, &opt).unwrap();
+        assert_eq!(b1.hochgeladen, vec!["notizen/a.md"]);
+        assert_eq!(speicher.manifest_puts.load(Ordering::SeqCst), 1);
+        assert!(basis.exists());
+        assert!(cache.exists());
+
+        setze_mtime(&basis, alt);
+        setze_mtime(&cache, alt);
+        let basis_mtime_vorher = std::fs::metadata(&basis).unwrap().modified().unwrap();
+        let cache_mtime_vorher = std::fs::metadata(&cache).unwrap().modified().unwrap();
+
+        // 2. Warm no-op sync: 0 manifest PUTs, basis and scan cache must not be rewritten.
+        let b2 = abgleichen(dir.path(), &basis, &speicher, &opt).unwrap();
+        assert_eq!(b2, AbgleichBericht::default());
+        assert_eq!(speicher.manifest_puts.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            std::fs::metadata(&basis).unwrap().modified().unwrap(),
+            basis_mtime_vorher
+        );
+        assert_eq!(
+            std::fs::metadata(&cache).unwrap().modified().unwrap(),
+            cache_mtime_vorher
+        );
+
+        // 3. When zuletzt_gesehen >= 24h old, the device heartbeat is refreshed with a manifest PUT.
+        let stand = speicher.innen.manifest_laden().unwrap().unwrap();
+        let mut veraltet = stand.manifest;
+        veraltet.geraete.get_mut("pc").unwrap().zuletzt_gesehen =
+            Utc::now() - chrono::Duration::hours(25);
+        speicher
+            .innen
+            .manifest_speichern(&veraltet, Some(&stand.revision))
+            .unwrap();
+
+        let b3 = abgleichen(dir.path(), &basis, &speicher, &opt).unwrap();
+        assert_eq!(b3, AbgleichBericht::default());
+        assert_eq!(speicher.manifest_puts.load(Ordering::SeqCst), 2);
+        let aktuell = speicher.innen.manifest_aktuell().unwrap();
+        assert!(
+            Utc::now().signed_duration_since(aktuell.geraete["pc"].zuletzt_gesehen)
+                < chrono::Duration::minutes(1)
+        );
+    }
+
+    #[test]
+    fn scan_cache_reuses_hash_for_old_files_and_invalidates_on_change_or_fresh_mtime() {
+        let dir = tempfile::tempdir().unwrap();
+        // Put basis directly inside vault root to also verify neither basis nor scan-cache is scanned.
+        let basis = dir.path().join("basis.json");
+        let cache = dir.path().join("scan-cache.json");
+        SyncManifest::neu().speichern(&basis).unwrap();
+
+        let datei = dir.path().join("notizen/test.md");
+        write_atomic(&datei, b"inhalt v1").unwrap();
+        let alt_60s = std::time::SystemTime::now() - Duration::from_secs(60);
+        setze_mtime(&datei, alt_60s);
+
+        // 1. Cold scan populates scan-cache.json and excludes basis.json & scan-cache.json.
+        let s1 = lokalen_stand_scannen(dir.path(), &basis, &SyncManifest::neu(), "pc").unwrap();
+        assert_eq!(
+            s1.eintraege.keys().cloned().collect::<Vec<_>>(),
+            vec!["notizen/test.md"]
+        );
+        assert_eq!(
+            s1.eintraege["notizen/test.md"].sha256,
+            sha256_hex(b"inhalt v1")
+        );
+        assert!(cache.exists());
+
+        // 2. Replace cached hash with a sentinel -> cache hit must return sentinel without reading.
+        let sentinel = "c".repeat(64);
+        let mut cache_json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+        cache_json["notizen/test.md"]["sha256"] = serde_json::Value::String(sentinel.clone());
+        write_atomic(&cache, &serde_json::to_vec(&cache_json).unwrap()).unwrap();
+
+        let s2 = lokalen_stand_scannen(dir.path(), &basis, &SyncManifest::neu(), "pc").unwrap();
+        assert_eq!(s2.eintraege["notizen/test.md"].sha256, sentinel);
+
+        // 3. Size change (even with same old mtime) invalidates cache and rehashes.
+        write_atomic(&datei, b"inhalt v2 laenger").unwrap();
+        setze_mtime(&datei, alt_60s);
+        let s3 = lokalen_stand_scannen(dir.path(), &basis, &SyncManifest::neu(), "pc").unwrap();
+        assert_eq!(
+            s3.eintraege["notizen/test.md"].sha256,
+            sha256_hex(b"inhalt v2 laenger")
+        );
+
+        // 4. Mtime change (same size) invalidates cache and rehashes.
+        let mut cache_json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+        cache_json["notizen/test.md"]["sha256"] = serde_json::Value::String(sentinel.clone());
+        write_atomic(&cache, &serde_json::to_vec(&cache_json).unwrap()).unwrap();
+        let alt_30s = std::time::SystemTime::now() - Duration::from_secs(30);
+        setze_mtime(&datei, alt_30s);
+        let s4 = lokalen_stand_scannen(dir.path(), &basis, &SyncManifest::neu(), "pc").unwrap();
+        assert_eq!(
+            s4.eintraege["notizen/test.md"].sha256,
+            sha256_hex(b"inhalt v2 laenger")
+        );
+
+        // 5. Fresh mtime (<= 5s) must never hit the cache even when (mtime_ns, groesse) match.
+        let frisch = std::time::SystemTime::now() - Duration::from_secs(1);
+        setze_mtime(&datei, frisch);
+        let frisch_ns = std::fs::metadata(&datei)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as i128;
+        let groesse = std::fs::metadata(&datei).unwrap().len();
+        let frisch_cache = serde_json::json!({
+            "notizen/test.md": {
+                "mtime_ns": frisch_ns,
+                "groesse": groesse,
+                "sha256": sentinel,
+            }
+        });
+        write_atomic(&cache, &serde_json::to_vec(&frisch_cache).unwrap()).unwrap();
+        let s5 = lokalen_stand_scannen(dir.path(), &basis, &SyncManifest::neu(), "pc").unwrap();
+        assert_eq!(
+            s5.eintraege["notizen/test.md"].sha256,
+            sha256_hex(b"inhalt v2 laenger")
+        );
+
+        // 6. Corrupt cache falls back silently to normal hashing.
+        write_atomic(&cache, b"{kaputtes json").unwrap();
+        let s6 = lokalen_stand_scannen(dir.path(), &basis, &SyncManifest::neu(), "pc").unwrap();
+        assert_eq!(
+            s6.eintraege["notizen/test.md"].sha256,
+            sha256_hex(b"inhalt v2 laenger")
+        );
+        assert_eq!(
+            s6.eintraege.keys().cloned().collect::<Vec<_>>(),
+            vec!["notizen/test.md"]
+        );
+    }
+
+    #[test]
+    fn lokalen_stand_scannen_and_noop_abgleichen_do_not_require_vault_lock() {
+        let speicher = SpeicherAttrappe::neu();
+        let dir = tempfile::tempdir().unwrap();
+        let basis = dir.path().join(".sync-v2/basis.json");
+        let opt = AbgleichOptionen::neu("pc", "Desktop");
+
+        write_atomic(&dir.path().join("notizen/a.md"), b"hallo").unwrap();
+        abgleichen(dir.path(), &basis, &speicher, &opt).unwrap();
+
+        // Hold the exclusive vault write lock while scanning and running a no-op sync.
+        let _vault_sperre =
+            crate::bruecke::sperre_an(&crate::bruecke::sperr_pfad(dir.path()), Duration::ZERO)
+                .unwrap();
+
+        let scan = lokalen_stand_scannen(dir.path(), &basis, &SyncManifest::neu(), "pc").unwrap();
+        assert_eq!(scan.eintraege.len(), 1);
+
+        let bericht = abgleichen(dir.path(), &basis, &speicher, &opt).unwrap();
+        assert_eq!(bericht, AbgleichBericht::default());
     }
 }
