@@ -24,11 +24,17 @@ export function vorschau(stand: BrettStand): Kiste[] {
   for (const el of stand.elemente) {
     if (el.art === "strich") {
       if (el.punkte.length === 0) continue;
-      const xs = el.punkte.map((p) => p[0]);
-      const ys = el.punkte.map((p) => p[1]);
-      const x0 = Math.min(...xs);
-      const y0 = Math.min(...ys);
-      kisten.push({ x: x0, y: y0, b: Math.max(Math.max(...xs) - x0, 1), h: Math.max(Math.max(...ys) - y0, 1) });
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      for (const [x, y] of el.punkte) {
+        if (x < x0) x0 = x;
+        if (y < y0) y0 = y;
+        if (x > x1) x1 = x;
+        if (y > y1) y1 = y;
+      }
+      kisten.push({ x: x0, y: y0, b: Math.max(x1 - x0, 1), h: Math.max(y1 - y0, 1) });
     } else if (el.art === "pfeil") {
       const x0 = Math.min(el.von[0], el.nach[0]);
       const y0 = Math.min(el.von[1], el.nach[1]);
@@ -44,14 +50,27 @@ export function vorschau(stand: BrettStand): Kiste[] {
   return kisten;
 }
 
+export interface VorschauDaten {
+  box: Kiste | null;
+  kisten: Kiste[];
+}
+
+/** Compact miniature geometry for a board; drops the full BrettStand right after reading. */
+export function vorschauDaten(stand: BrettStand): VorschauDaten {
+  const kisten = vorschau(stand);
+  return { box: huelle(kisten), kisten };
+}
+
+const VORSCHAU_PARALLEL = 4;
+const VORSCHAU_SUCHE_DEBOUNCE_MS = 150;
+
 export function datum(zuletzt: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(zuletzt);
   return m ? `${Number(m[3])}. ${Number(m[2])}. ${m[1]}` : "";
 }
 
-function VorschauBild({ stand }: { stand?: BrettStand }) {
-  const kisten = useMemo(() => (stand ? vorschau(stand) : []), [stand]);
-  const box = useMemo(() => huelle(kisten), [kisten]);
+function VorschauBild({ daten }: { daten?: VorschauDaten }) {
+  const box = daten?.box ?? null;
   if (!box) return <svg className="wb-vorschau" viewBox="0 0 120 80" width={120} height={80} aria-hidden="true" />;
   const rand = Math.max(box.b, box.h) * 0.08 + 2;
   const r = Math.max(Math.min(box.b, box.h) * 0.03, 0.5);
@@ -63,7 +82,7 @@ function VorschauBild({ stand }: { stand?: BrettStand }) {
       height={80}
       aria-hidden="true"
     >
-      {kisten.map((k, i) => (
+      {daten!.kisten.map((k, i) => (
         <rect key={i} x={k.x} y={k.y} width={k.b} height={k.h} rx={r} vectorEffect="non-scaling-stroke" />
       ))}
     </svg>
@@ -150,7 +169,7 @@ function UebersichtDialog({
 }) {
   const [liste, setListe] = useState<Whiteboard[] | null>(null);
   const [cortexe, setCortexe] = useState<string[] | null>(null);
-  const [staende, setStaende] = useState<Record<string, BrettStand>>({});
+  const [vorschauen, setVorschauen] = useState<Record<string, VorschauDaten>>({});
   const [suche, setSuche] = useState("");
   const [fachFilter, setFachFilter] = useState<string>(ALLE);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -166,7 +185,7 @@ function UebersichtDialog({
   useEffect(() => {
     let aus = false;
     geladen.current.clear();
-    setStaende({});
+    setVorschauen({});
     whiteboardsListe().then(
       (l) => !aus && setListe(l),
       (e) => !aus && setFehler(String(e)),
@@ -208,35 +227,79 @@ function UebersichtDialog({
 
   const offenerCortex = auf === undefined ? (liste?.find((w) => w.id === offenesId)?.cortex ?? null) : auf;
   useEffect(() => {
-    let aus = false;
-    const offen: string[] = [];
+    const ids: string[] = [];
     for (const r of sichtbar) {
       if (!hatFilter && r.cortex !== offenerCortex) continue;
       for (const w of r.whiteboards) {
-        if (geladen.current.has(w.id)) continue;
-        geladen.current.add(w.id);
-        offen.push(w.id);
-        api.lesen(w.id).then(
+        if (!geladen.current.has(w.id)) ids.push(w.id);
+      }
+    }
+    if (ids.length === 0) return;
+
+    let aus = false;
+    let weiter = 0;
+    const laufend = new Set<string>();
+    let puffer: Record<string, VorschauDaten> = {};
+    let pufferAnzahl = 0;
+    let spuelTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const spuele = () => {
+      if (spuelTimer !== undefined) {
+        clearTimeout(spuelTimer);
+        spuelTimer = undefined;
+      }
+      if (aus || pufferAnzahl === 0) return;
+      const batch = puffer;
+      puffer = {};
+      pufferAnzahl = 0;
+      setVorschauen((alt) => ({ ...alt, ...batch }));
+    };
+
+    const pumpe = () => {
+      while (!aus && laufend.size < VORSCHAU_PARALLEL && weiter < ids.length) {
+        const id = ids[weiter++];
+        if (geladen.current.has(id)) continue;
+        geladen.current.add(id);
+        laufend.add(id);
+        api.lesen(id).then(
           (s) => {
-            if (aus) {
-              geladen.current.delete(w.id);
-              return;
+            if (aus) return;
+            laufend.delete(id);
+            if (s) {
+              puffer[id] = vorschauDaten(s);
+              pufferAnzahl += 1;
+            } else {
+              geladen.current.delete(id);
             }
-            const i = offen.indexOf(w.id);
-            if (i >= 0) offen.splice(i, 1);
-            setStaende((alt) => ({ ...alt, [w.id]: s }));
+            pumpe();
+            if (laufend.size === 0 || pufferAnzahl >= VORSCHAU_PARALLEL) {
+              spuele();
+            } else if (spuelTimer === undefined) {
+              spuelTimer = setTimeout(spuele, 32);
+            }
           },
           () => {
-            geladen.current.delete(w.id);
+            if (aus) return;
+            laufend.delete(id);
+            geladen.current.delete(id);
+            pumpe();
+            if (laufend.size === 0) spuele();
           },
         );
       }
-    }
+    };
+
+    const debounceTimer = anfrage ? setTimeout(pumpe, VORSCHAU_SUCHE_DEBOUNCE_MS) : undefined;
+    if (!anfrage) pumpe();
+
     return () => {
       aus = true;
-      for (const id of offen) geladen.current.delete(id);
+      if (debounceTimer !== undefined) clearTimeout(debounceTimer);
+      if (spuelTimer !== undefined) clearTimeout(spuelTimer);
+      for (const id of laufend) geladen.current.delete(id);
+      for (const id of Object.keys(puffer)) geladen.current.delete(id);
     };
-  }, [api, sichtbar, hatFilter, offenerCortex]);
+  }, [api, sichtbar, hatFilter, offenerCortex, anfrage]);
 
   async function oeffne(w: Whiteboard) {
     if (wartet) return;
@@ -400,7 +463,7 @@ function UebersichtDialog({
                     aria-current={w.id === offenesId ? "true" : undefined}
                     onClick={() => void oeffne(w)}
                   >
-                    <VorschauBild stand={staende[w.id]} />
+                    <VorschauBild daten={vorschauen[w.id]} />
                     <span className="wb-kachel-titel">{w.titel}</span>
                     {d && <span className="wb-kachel-datum">{d}</span>}
                   </button>
