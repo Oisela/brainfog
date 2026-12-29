@@ -264,14 +264,14 @@ describe("Whiteboard Web-Kachel & Bedienung (3006, 3007, 3008, 3011)", () => {
     expect(box.querySelector('.kachel-leiste button[aria-label="Entfernen"]')).not.toBeNull();
   });
 
-  it("FB3005: search opens in browser without creating a tile and shows errors, while URL creates a web tile", async () => {
+  it("FB3005 / FB3120: search opens in the system browser while URLs create a web tile, and nav input keeps keys isolated", async () => {
     localStorage.clear();
     const oeffneWebEingabe = async () => {
       await rechts(raum());
       await act(async () => menueZeile("Webseite / Link")!.click());
       return box.querySelector<HTMLInputElement>('input[aria-label="Webseite / Link (URL)"]')!;
     };
-    const tippe = async (feld: HTMLInputElement, wert: string) => {
+    const tippeWert = async (feld: HTMLInputElement, wert: string) => {
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, wert);
         feld.dispatchEvent(new Event("input", { bubbles: true }));
@@ -279,7 +279,7 @@ describe("Whiteboard Web-Kachel & Bedienung (3006, 3007, 3008, 3011)", () => {
     };
 
     let feld = await oeffneWebEingabe();
-    await tippe(feld, "Optik");
+    await tippeWert(feld, "Optik");
     await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(befehl).toHaveBeenCalledWith("buehne_link_oeffnen", { url: "https://duckduckgo.com/?q=Optik" });
     expect(aendern).not.toHaveBeenCalled();
@@ -289,14 +289,16 @@ describe("Whiteboard Web-Kachel & Bedienung (3006, 3007, 3008, 3011)", () => {
       return null;
     });
     feld = await oeffneWebEingabe();
-    await tippe(feld, "Definition: Energie");
+    await tippeWert(feld, "Definition: Energie");
     await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(befehl).toHaveBeenCalledWith("buehne_link_oeffnen", { url: "https://duckduckgo.com/?q=Definition%3A%20Energie" });
     expect(aendern).not.toHaveBeenCalled();
     expect(box.querySelector('.brett-hinweis.fehler[role="alert"]')?.textContent).toContain("Link ließ sich nicht öffnen");
 
+    aendern.mockClear();
     befehl.mockClear();
     feld = await oeffneWebEingabe();
-    await tippe(feld, "https://example.org/neu");
+    await tippeWert(feld, "https://example.org/neu");
     await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(befehl).not.toHaveBeenCalledWith("buehne_link_oeffnen", expect.anything());
     expect(aendern).toHaveBeenCalledWith(
@@ -306,5 +308,14 @@ describe("Whiteboard Web-Kachel & Bedienung (3006, 3007, 3008, 3011)", () => {
         element: expect.objectContaining({ art: "web", url: "https://example.org/neu" }),
       }),
     );
+
+    // Backspace/Delete inside the web tile's mini-browser address bar must not delete the selected tile.
+    aendern.mockClear();
+    await tippe(stueck("W1").querySelector(".brett-web-inhalt p")!);
+    const navFeld = stueck("W1").querySelector<HTMLInputElement>('.brett-web-nav input[aria-label="Adresse oder Suchbegriff"]')!;
+    navFeld.focus();
+    await act(async () => void navFeld.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true })));
+    await act(async () => void navFeld.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true })));
+    expect(aendern).not.toHaveBeenCalled();
   });
 });

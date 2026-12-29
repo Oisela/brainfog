@@ -1,19 +1,49 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useContext, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { useBildUrl } from "../../bild/Abbildung";
+import { suchUrl, useSuchmaschine } from "../../einstellungen/suchmaschine";
+import { istImeKomposition } from "../../layout/tastatur";
 import { linkOeffnen } from "../../link/oeffnen";
 import { webKachelLaden } from "../api";
 import { WEB_ABWURF, WEB_STELLE, type WebAbwurf } from "../flaeche";
 import { KACHEL_ZEIGEN } from "../geometrie";
 import { BrettKontext, Text } from "../karten";
+import { klassifiziereWebEingabe } from "../webSuche";
 import type { BrettElement } from "../../../../typen/BrettElement";
 import type { WebInhalt } from "../../../../typen/WebInhalt";
 import "./web.css";
 
 const webCache = new Map<string, Promise<WebInhalt>>();
+type WebVerlauf = { startUrl: string; verlauf: string[]; index: number };
+const webVerlauf = new Map<string, WebVerlauf>();
+type WebSprung = { stelle?: number; url?: string };
+const webSprung = new Map<string, WebSprung>();
 
 export function leereWebCache() {
   webCache.clear();
+  webVerlauf.clear();
+  webSprung.clear();
+}
+
+function holeVerlauf(id: string, startUrl: string): WebVerlauf {
+  const hit = webVerlauf.get(id);
+  if (hit && hit.startUrl === startUrl) return hit;
+  const neu: WebVerlauf = { startUrl, verlauf: [startUrl], index: 0 };
+  webVerlauf.set(id, neu);
+  return neu;
+}
+
+function merkeUrl(id: string, startUrl: string, zielUrl: string): WebVerlauf | null {
+  const aktuell = holeVerlauf(id, startUrl);
+  const aktuelleUrl = aktuell.verlauf[aktuell.index] ?? startUrl;
+  if (zielUrl === aktuelleUrl) return null;
+  const neu: WebVerlauf = {
+    startUrl: aktuell.startUrl,
+    verlauf: [...aktuell.verlauf.slice(0, aktuell.index + 1), zielUrl],
+    index: aktuell.index + 1,
+  };
+  webVerlauf.set(id, neu);
+  return neu;
 }
 
 function ladeWeb(url: string): Promise<WebInhalt> {
@@ -62,17 +92,34 @@ export function auswahlAuszug(range: Range, wurzel: HTMLElement): Auswahl | null
 }
 
 export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
+  const [stand, setStand] = useState<WebVerlauf>(() => holeVerlauf(el.id, el.url));
+  const verlauf = stand.verlauf;
+  const verlaufIdx = stand.index;
+  const aktiveUrl = verlauf[verlaufIdx] ?? el.url;
+  const [eingabe, setEingabe] = useState(aktiveUrl);
+  const [maschine] = useSuchmaschine();
   const [inhalt, setInhalt] = useState<WebInhalt | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [versuch, setVersuch] = useState(0);
   const [auswahl, setAuswahl] = useState<Auswahl | null>(null);
-  const [leuchtet, setLeuchtet] = useState<number | null>(null);
+  const [leuchtet, setLeuchtet] = useState<{ stelle: number; url?: string } | null>(null);
   const [meldung, setMeldung] = useState<string | null>(null);
   const [ziehtBild, setZiehtBild] = useState(false);
   const ziehtBildRef = useRef(false);
   const aktiv = useRef(true);
   const kachel = useRef<HTMLElement>(null);
   const leser = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const aktuell = holeVerlauf(el.id, el.url);
+    setStand((alt) => (alt === aktuell ? alt : aktuell));
+    setEingabe(aktuell.verlauf[aktuell.index] ?? el.url);
+    setMeldung(null);
+  }, [el.id, el.url]);
+
+  useEffect(() => {
+    setEingabe(aktiveUrl);
+  }, [aktiveUrl]);
 
   useEffect(() => {
     aktiv.current = true;
@@ -85,7 +132,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     let aktiv = true;
     setInhalt(null);
     setFehler(null);
-    ladeWeb(el.url).then(
+    ladeWeb(aktiveUrl).then(
       (daten) => {
         if (aktiv) setInhalt(daten);
       },
@@ -96,36 +143,86 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     return () => {
       aktiv = false;
     };
-  }, [el.url, versuch]);
+  }, [aktiveUrl, versuch]);
 
-  // Back from a cut-out (WebAusschnittKarte): the block it came from lights up and scrolls into the reader.
+  // Back from a cut-out (WebAusschnittKarte): navigate to its source page if needed, then light up the block.
   useEffect(() => {
+    const anwenden = (d: WebSprung) => {
+      webSprung.delete(el.id);
+      if (d.url) {
+        const neu = merkeUrl(el.id, el.url, d.url);
+        if (neu) {
+          setStand(neu);
+          setEingabe(d.url);
+          setInhalt(null);
+          setFehler(null);
+          setMeldung(null);
+          setAuswahl(null);
+        }
+      }
+      setLeuchtet({ stelle: d.stelle ?? 0, url: d.url });
+    };
+    const offen = webSprung.get(el.id);
+    if (offen) anwenden(offen);
     const hin = (e: Event) => {
-      const d = (e as CustomEvent<{ id: string; stelle?: number }>).detail;
-      if (d.id === el.id) setLeuchtet(d.stelle ?? 0);
+      const d = (e as CustomEvent<{ id: string } & WebSprung>).detail;
+      if (d.id !== el.id) return;
+      anwenden(d);
     };
     document.addEventListener(WEB_STELLE, hin);
     return () => document.removeEventListener(WEB_STELLE, hin);
-  }, [el.id]);
+  }, [el.id, el.url]);
+  const leuchtetStelle = leuchtet && (!leuchtet.url || leuchtet.url === aktiveUrl) ? leuchtet.stelle : null;
   useEffect(() => {
-    if (leuchtet === null || !inhalt) return;
+    if (leuchtetStelle === null || !inhalt) return;
     const box = leser.current;
-    const ziel = box?.querySelector<HTMLElement>(`[data-stelle="${leuchtet}"]`);
+    const ziel = box?.querySelector<HTMLElement>(`[data-stelle="${leuchtetStelle}"]`);
     // By hand, not scrollIntoView: that would also move the board around the tile.
     if (box && ziel) box.scrollTop = ziel.offsetTop - box.clientHeight / 3;
     const aus = setTimeout(() => setLeuchtet(null), 2500);
     return () => clearTimeout(aus);
-  }, [leuchtet, inhalt]);
+  }, [leuchtetStelle, inhalt]);
 
-  const domain = inhalt?.domain || domainFallback(el.url);
-  const titel = inhalt?.titel || el.titel || domain;
+  const domain = inhalt?.domain || domainFallback(aktiveUrl);
+  const titel = inhalt?.titel || (aktiveUrl === el.url ? el.titel : undefined) || domain;
   const pdf = inhalt?.pdf_hinweis;
   const halt = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  const aktualisiereVerlauf = (neu: WebVerlauf) => {
+    webVerlauf.set(el.id, neu);
+    setStand(neu);
+  };
+  const neuLaden = () => {
+    webCache.delete(aktiveUrl);
+    setMeldung(null);
+    setVersuch((n) => n + 1);
+  };
+  const navigiere = (zielUrl: string) => {
+    setMeldung(null);
+    setAuswahl(null);
+    setLeuchtet(null);
+    const neu = merkeUrl(el.id, el.url, zielUrl);
+    if (neu) setStand(neu);
+    else neuLaden();
+  };
+  const absenden = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const art = klassifiziereWebEingabe(eingabe);
+    if (art.art === "url") navigiere(art.url);
+    else if (art.art === "suche") {
+      // Reader mode cannot render JS-only search results or clickable links yet, so keep search in the browser.
+      setMeldung(null);
+      void linkOeffnen(suchUrl(art.begriff, maschine)).catch((err) => setMeldung(String(err instanceof Error ? err.message : err)));
+    } else if (art.art === "fehler") setMeldung(art.meldung);
+  };
+  const adresseTaste = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || istImeKomposition(e)) return;
+    if (e.key !== "Tab") e.stopPropagation();
+  };
   // Only a writable board listens for WEB_ABWURF; elsewhere a picture would land in the vault with no tile.
   const nurLesen = () => !!kachel.current?.closest(".brett-raum:not(.schreibbar)");
   const ziehe = (d: Omit<WebAbwurf, "von" | "url" | "titel">) => {
     if (nurLesen()) return;
-    const detail: WebAbwurf = { von: el.id, url: el.url, titel, ...d };
+    const detail: WebAbwurf = { von: el.id, url: aktiveUrl, titel, ...d };
     kachel.current?.dispatchEvent(new CustomEvent(WEB_ABWURF, { bubbles: true, detail }));
     setAuswahl(null);
   };
@@ -175,13 +272,85 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           <button
             type="button"
             className="brett-web-knopf"
-            onClick={() => void linkOeffnen(el.url).catch(() => {})}
-            title={el.url}
+            onClick={() => void linkOeffnen(aktiveUrl).catch(() => {})}
+            title={aktiveUrl}
           >
             Original öffnen
           </button>
         </div>
       </header>
+
+      <form
+        className="brett-web-nav"
+        onSubmit={absenden}
+        onPointerDown={halt}
+        onClick={halt}
+        onDoubleClick={halt}
+        onWheel={halt}
+      >
+        <button
+          type="button"
+          className="brett-web-knopf"
+          aria-label="Zurück"
+          title="Zurück"
+          disabled={verlaufIdx === 0}
+          onClick={() => {
+            setMeldung(null);
+            setAuswahl(null);
+            setLeuchtet(null);
+            const aktuell = holeVerlauf(el.id, el.url);
+            aktualisiereVerlauf({ ...aktuell, index: Math.max(0, aktuell.index - 1) });
+          }}
+        >
+          ←
+        </button>
+        <button
+          type="button"
+          className="brett-web-knopf"
+          aria-label="Vorwärts"
+          title="Vorwärts"
+          disabled={verlaufIdx >= verlauf.length - 1}
+          onClick={() => {
+            setMeldung(null);
+            setAuswahl(null);
+            setLeuchtet(null);
+            const aktuell = holeVerlauf(el.id, el.url);
+            aktualisiereVerlauf({ ...aktuell, index: Math.min(aktuell.verlauf.length - 1, aktuell.index + 1) });
+          }}
+        >
+          →
+        </button>
+        <button
+          type="button"
+          className="brett-web-knopf"
+          aria-label="Neu laden"
+          title="Seite in der Kachel neu laden"
+          onClick={neuLaden}
+        >
+          ↻
+        </button>
+        <input
+          type="text"
+          className="brett-web-adresse"
+          aria-label="Adresse oder Suchbegriff"
+          placeholder="URL oder Suchbegriff …"
+          title="URL hier laden, Suchbegriff im Browser öffnen"
+          value={eingabe}
+          onChange={(e) => {
+            setEingabe(e.currentTarget.value);
+            if (meldung) setMeldung(null);
+          }}
+          onKeyDown={adresseTaste}
+        />
+        <button
+          type="submit"
+          className="brett-web-knopf"
+          aria-label="Öffnen oder suchen"
+          title="URL in der Kachel öffnen oder Suchbegriff im Browser suchen"
+        >
+          Los
+        </button>
+      </form>
 
       {pdf && (
         <div className="brett-web-pdf">
@@ -207,14 +376,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
         {fehler ? (
           <div role="alert" className="brett-web-status">
             <p>{fehler}</p>
-            <button
-              type="button"
-              className="brett-web-knopf"
-              onClick={() => {
-                webCache.delete(el.url);
-                setVersuch((n) => n + 1);
-              }}
-            >
+            <button type="button" className="brett-web-knopf" onClick={neuLaden}>
               Erneut versuchen
             </button>
           </div>
@@ -222,7 +384,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           <p className="brett-web-status">Lädt Leseansicht …</p>
         ) : inhalt.absaetze.length > 0 ? (
           inhalt.absaetze.map((a, i) => {
-            const klasse = leuchtet === i ? "brett-web-leuchtet" : undefined;
+            const klasse = leuchtetStelle === i ? "brett-web-leuchtet" : undefined;
             if (a.art === "bild") {
               const bild = a.bild;
               // shortcut: the app's CSP keeps out pictures from the web, so the reader names them; show them once fetched like `web_bild_ablegen` if he misses them.
@@ -250,7 +412,14 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
         ) : pdf ? (
           <p className="brett-web-status">Direkter PDF-Link erkannt. Öffne das Dokument über „PDF öffnen“.</p>
         ) : (
-          <p className="brett-web-status">Kein Lesetext gefunden.</p>
+          <div className="brett-web-status">
+            <p>Diese Seite liefert keinen Lesetext (z. B. Seiten, die nur per JavaScript laden).</p>
+            <div className="brett-web-status-aktionen">
+              <button type="button" className="brett-web-knopf" onClick={neuLaden}>
+                Erneut versuchen
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </article>
@@ -280,8 +449,10 @@ export function WebAusschnittKarte({ el, style }: { el: WebEl; style: CSSPropert
   const zurueck = () => {
     if (el.von && brett?.elemente.some((x) => x.id === el.von)) {
       setMeldung(null);
+      const ziel: WebSprung = { stelle: el.stelle, url: el.url };
+      webSprung.set(el.von, ziel);
       document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: el.von }));
-      document.dispatchEvent(new CustomEvent(WEB_STELLE, { detail: { id: el.von, stelle: el.stelle } }));
+      document.dispatchEvent(new CustomEvent(WEB_STELLE, { detail: { id: el.von, ...ziel } }));
       return;
     }
     setMeldung("Die Web-Kachel liegt nicht mehr auf diesem Whiteboard, die Seite öffnet sich im Browser.");

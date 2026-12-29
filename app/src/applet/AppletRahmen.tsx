@@ -291,6 +291,7 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
         <button
           type="button"
           className="mit-symbol"
+          title={`${tafel ? "Tafel" : "Applet"}-Kachel ${neu.toLowerCase()}`}
           aria-label={`${tafel ? "Tafel" : "Applet"} ${neu.toLowerCase()}`}
           aria-disabled={aktiverZustand === "laedt" || undefined}
           onClick={neuLaden}

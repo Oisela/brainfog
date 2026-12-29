@@ -939,7 +939,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
           </button>
         )}
         {lauf?.art === "liest" && wunschLos && !haengt && (
-          <button type="button" onClick={() => { abbrechen(); void los(wunschLos); }}>
+          <button type="button" title="Vorbereitung abbrechen und von vorn starten" onClick={() => { abbrechen(); void los(wunschLos); }}>
             Neu starten
           </button>
         )}

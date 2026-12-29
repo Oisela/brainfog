@@ -238,7 +238,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                         <button
                           type="button"
                           className="kopf-plan-ab"
-                          title="Vorbereitung von vorn starten"
+                          title="Vorbereitung schließen und neu einrichten"
                           onClick={() => {
                             zu();
                             lektionFenster.vonVorn(lauf.key);
@@ -904,8 +904,8 @@ function TutorFundStatus() {
               </button>
             )}
             <div className="kopf-plan-fuss">
-              <button type="button" className="kopf-plan-ab" title="Vorbereitung von vorn starten" onClick={() => setRunde((x) => x + 1)}>
-                Neu starten
+              <button type="button" className="kopf-plan-ab" title="Fortschrittsanzeige erneut abspielen" onClick={() => setRunde((x) => x + 1)}>
+                Nochmal abspielen
               </button>
               <button type="button" className="kopf-plan-ab" title="Vorbereitung abbrechen und schließen" onClick={() => tutorFund.leere()}>
                 Abbrechen

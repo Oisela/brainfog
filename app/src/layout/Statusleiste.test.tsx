@@ -16,6 +16,7 @@ import { beobachteTutorWartet, tutorWartet } from "../brett/wartet";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { liveModus } from "../sprache/live";
 import { vorlesungAufnahme } from "../vorlesung/aufnahme";
+import { tutorFund } from "../tutor/frei/tutorFund";
 import { vorlesungText, type TextStand } from "../vorlesung/text";
 
 vi.mock("../sprache/MikrofonPegel", () => ({ MikrofonPegel: () => <span data-testid="pegel" /> }));
@@ -726,6 +727,7 @@ describe("Statusleiste", () => {
       expect(knoepfe.some((b) => b.textContent?.trim() === "Mit 3 von 5 starten")).toBe(true);
       const neuStarten = knoepfe.find((b) => b.textContent?.trim() === "Neu starten");
       expect(neuStarten).not.toBeUndefined();
+      expect(neuStarten!.title).toBe("Vorbereitung schließen und neu einrichten");
       act(() => neuStarten!.click());
       expect(vonVorn).toHaveBeenCalledWith(key);
     } finally {
@@ -804,6 +806,23 @@ describe("Statusleiste", () => {
       vlZustand.mockRestore();
       textZustand.mockRestore();
       act(() => lektionFenster.leere());
+    }
+  });
+
+  it("FB3111: TutorFundStatus labels its animation replay honestly instead of claiming to restart preparation", async () => {
+    act(() => {
+      tutorFund.zeigeFund("Lektion", [{ id: "t1", kurz: "Thema", detail: "Optik gefunden" }], { autoKompakt: false });
+    });
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      const dialog = document.body.querySelector(".kopf-plan")!;
+      const knoepfe = [...dialog.querySelectorAll<HTMLButtonElement>("button")];
+      expect(knoepfe.some((b) => b.textContent?.trim() === "Neu starten")).toBe(false);
+      const replay = knoepfe.find((b) => b.textContent?.trim() === "Nochmal abspielen");
+      expect(replay).toBeDefined();
+      expect(replay!.title).toBe("Fortschrittsanzeige erneut abspielen");
+    } finally {
+      act(() => tutorFund.leere());
     }
   });
 });

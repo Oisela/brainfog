@@ -175,6 +175,7 @@ describe("AppletRahmen mit einer Tafel", () => {
       expect(ziel.querySelector("iframe")).toBeNull();
       expect(rahmen().textContent).toContain("Diese Kachel rechnet zu lange und ist angehalten");
       const knopf = [...ziel.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Neu starten")!;
+      expect(knopf.title).toContain("Kachel");
       act(() => knopf.click());
       expect(ziel.querySelector("iframe")).not.toBeNull();
       expect(rahmen().getAttribute("data-zustand")).toBe("laedt");
@@ -302,6 +303,7 @@ describe("AppletRahmen mit einer Tafel", () => {
 
       // After "Neu starten", ongoing interaction and pulses keep the tile running.
       const knopf = [...ziel.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Neu starten")!;
+      expect(knopf.title).toContain("Kachel");
       act(() => knopf.click());
       bereit();
       vomRahmen({ typ: "puls" });
