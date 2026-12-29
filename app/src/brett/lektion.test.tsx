@@ -9,6 +9,7 @@ import {
   abspiel,
   istVorschlag,
   lektionFenster,
+  lektionImChat,
   plan,
   planDran,
   planWeiter,
@@ -2290,5 +2291,69 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
     const el = angehaengt[0].element as Record<string, unknown>;
     expect([el.x, el.y, el.b, el.h]).toEqual([47, 3, 116, 44]);
     expect(el.raster).toBe("Lektion");
+  });
+
+  it("VF-03: lektionImChat does not swallow a chat start while another lesson window is shown", async () => {
+    lektionFenster.leere();
+    const zeit = `2026-12-29T01:00:00Z-${Math.random()}`;
+    befehle.tutor_lektion_im_chat = () => ({
+      dateien: ["D1"],
+      was: "Maxwells Gleichungen",
+      seite: "start",
+      cortex: "T3",
+      t: zeit,
+    });
+    const k = lektionFenster.oeffne({ cortex: "T3", was: "Alt" });
+    try {
+      let geoeffnet = 0;
+      await lektionImChat(false, () => geoeffnet++);
+      expect(geoeffnet).toBe(0);
+      expect(lektionFenster.gezeigt()?.was).toBe("Alt");
+
+      lektionFenster.schliesse(k);
+      await lektionImChat(false, () => geoeffnet++);
+      expect(geoeffnet).toBe(1);
+      expect(lektionFenster.gezeigt()?.was).toBe("Maxwells Gleichungen");
+    } finally {
+      lektionFenster.leere();
+    }
+  });
+
+  it("VF-03: plan.lies discards a stale out-of-order tutor_lektion_stand response", async () => {
+    plan.leere();
+    let resolveAlt!: (v: PlanStand) => void;
+    let resolveNeu!: (v: PlanStand) => void;
+    let aufruf = 0;
+    befehle.tutor_lektion_stand = () =>
+      new Promise<PlanStand>((resolve) => {
+        if (aufruf++ === 0) resolveAlt = resolve;
+        else resolveNeu = resolve;
+      });
+
+    const pAlt = plan.lies("B_RACE");
+    const pNeu = plan.lies("B_RACE");
+
+    const neuerStand: PlanStand = {
+      plan: "P1",
+      ablauf: "lektion",
+      fertig: true,
+      selbst: false,
+      schritte: [{ titel: "Schritt 1", stand: "besucht", teile: [] }],
+    };
+    const alterStand: PlanStand = {
+      plan: "P1",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: false,
+      schritte: [{ titel: "Schritt 1", stand: "aktuell", teile: [] }],
+    };
+
+    resolveNeu(neuerStand);
+    await pNeu;
+    expect(plan.stand("B_RACE")).toEqual(neuerStand);
+
+    resolveAlt(alterStand);
+    await pAlt;
+    expect(plan.stand("B_RACE")).toEqual(neuerStand);
   });
 });

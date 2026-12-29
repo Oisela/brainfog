@@ -5,9 +5,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL } from "./beispiel";
 import { BrettAbspielen } from "./BrettAbspielen";
-import { chat } from "./chat";
+import { chat, meldeSprecher, spricht } from "./chat";
 import { KACHEL_FAHREN } from "./geometrie";
-import { lektionApi, plan } from "./lektion";
+import { abspiel, lektionApi, plan, planWeiter } from "./lektion";
+import { tutorBrett } from "./seite";
+import { lesezeit } from "./block";
+import { tempo } from "./tempo";
+import { Bruecke } from "../applet/bruecke";
+import { Dialog, obersterDialog } from "../design/Dialog";
 import { bezug, eigenerText, kurzText, schrittAn, verschoben, weiterTat, WEITER } from "./stand";
 import { appZustand, meldeBuehne } from "../buehne/zustand";
 import { hoereTutorAnfragen, setzeTutorAnfragenZurueck, type TutorAnfrage } from "../tutor/anfrage";
@@ -584,6 +589,143 @@ describe("BrettAbspielen", () => {
       expect(box.textContent).toContain("Schritt 1 von 4");
     } finally {
       leiste.remove();
+    }
+  });
+
+  it("VF-03: ignores Enter/Space while a modal Dialog is open and registers keydown listener once across re-renders", async () => {
+    const addSpy = vi.spyOn(window, "addEventListener");
+    try {
+      await zeige(BEISPIEL);
+      const keydownAnmeldungen = () => addSpy.mock.calls.filter(([typ]) => typ === "keydown").length;
+      const nachMount = keydownAnmeldungen();
+      expect(nachMount).toBe(1);
+
+      // Re-rendering BrettAbspielen must not re-register the window keydown listener.
+      await zeige({ ...BEISPIEL });
+      expect(keydownAnmeldungen()).toBe(1);
+
+      // While a modal Dialog is open, Enter and Space on window must not advance the board.
+      const dialogBox = document.createElement("div");
+      document.body.appendChild(dialogBox);
+      const dialogRoot = createRoot(dialogBox);
+      try {
+        await act(async () =>
+          dialogRoot.render(
+            <Dialog label="Test-Dialog" onSchliessen={() => {}}>
+              <p>Inhalt</p>
+            </Dialog>,
+          ),
+        );
+        expect(obersterDialog()).not.toBeNull();
+        for (const key of ["Enter", " "]) {
+          await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+        }
+        expect(box.textContent).toContain("Schritt 1 von 4");
+      } finally {
+        await act(async () => dialogRoot.unmount());
+        dialogBox.remove();
+      }
+    } finally {
+      addSpy.mockRestore();
+    }
+  });
+
+  it("VF-03: does not resume paused lesson playback as ghost audio after tile unmount, board switch, or BrettAbspielen unmount", async () => {
+    vi.useFakeTimers();
+    const standSpy = vi.spyOn(lektionApi, "stand").mockResolvedValue(null);
+    const abschnittSpy = vi.spyOn(lektionApi, "abschnitt").mockResolvedValue(0);
+    try {
+      abspiel.leere();
+      chat.setze({ satz: null, angehalten: false, halt: false });
+      tutorBrett.setze({ art: "brett", brett: BEISPIEL.id, titel: BEISPIEL.titel });
+      await zeige(BEISPIEL);
+      abspiel.beginne(BEISPIEL.id, [
+        {
+          punkt: 0,
+          tafel: "T_GHOST",
+          fragen: [],
+          formeln: [],
+          drehbuch: [
+            { satz: "Satz eins.", befehle: [] },
+            { satz: "Satz zwei.", befehle: [] },
+          ],
+        },
+      ]);
+      const fakeApi = {
+        lesen: async () => ({ ...BEISPIEL, elemente: [] }),
+        anhaengen: async () => ({}),
+      } as never;
+      abspiel.kachel("T_GHOST", new Bruecke({ postMessage: () => {} } as never));
+      await act(async () => planWeiter(BEISPIEL.id, fakeApi));
+      expect(abspiel.laeuft()).toBe(true);
+      expect(chat.zustand().satz).toBe("Satz eins.");
+
+      // Pause playback, then leave: tile unmounts and BrettAbspielen unmounts (which resets angehalten: false).
+      await act(async () => chat.setze({ angehalten: true }));
+      expect(abspiel.laeuft()).toBe(false);
+      abspiel.kachel("T_GHOST", null);
+      await act(async () => root.unmount());
+      root = createRoot(box);
+
+      expect(abspiel.laeuft()).toBe(false);
+      await act(async () => vi.advanceTimersByTimeAsync(lesezeit("Satz eins.", tempo.wert()) + 5000));
+      expect(abspiel.laeuft()).toBe(false);
+      expect(chat.zustand().satz).toBeNull();
+
+      // Also guard against resume when another board is active in tutorBrett.
+      abspiel.kachel("T_GHOST", new Bruecke({ postMessage: () => {} } as never));
+      await act(async () => planWeiter(BEISPIEL.id, fakeApi));
+      await act(async () => chat.setze({ angehalten: true }));
+      tutorBrett.setze({ art: "brett", brett: "ANDERES_BRETT", titel: "Anderes" });
+      await act(async () => chat.setze({ angehalten: false }));
+      expect(abspiel.laeuft()).toBe(false);
+    } finally {
+      abspiel.leere();
+      tutorBrett.setze(null);
+      standSpy.mockRestore();
+      abschnittSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("chat.ts spricht() Abbruch & Listener-Bereinigung (VF-03)", () => {
+  it("resolves immediately on abort and for already-aborted signals without calling speaker, and removes abort listener after timeout", async () => {
+    vi.useFakeTimers();
+    const sprecherSpy = vi.fn(() => Promise.resolve());
+    try {
+      // 1. Already-aborted signal resolves immediately and never invokes the speaker.
+      meldeSprecher(sprecherSpy);
+      const schonAb = new AbortController();
+      schonAb.abort();
+      let sofortFertig = false;
+      await spricht("Wird nicht gesprochen.", schonAb.signal).then(() => {
+        sofortFertig = true;
+      });
+      expect(sofortFertig).toBe(true);
+      expect(sprecherSpy).not.toHaveBeenCalled();
+
+      // 2. Aborting mid-wait resolves the promise instead of leaving it pending forever.
+      meldeSprecher(null);
+      const mitteAb = new AbortController();
+      let abgebrochenFertig = false;
+      const pAb = spricht("Langer Satz für Abbruch.", mitteAb.signal).then(() => {
+        abgebrochenFertig = true;
+      });
+      mitteAb.abort();
+      await pAb;
+      expect(abgebrochenFertig).toBe(true);
+
+      // 3. Normal timer completion removes the abort listener (no leak).
+      const normalAb = new AbortController();
+      const removeSpy = vi.spyOn(normalAb.signal, "removeEventListener");
+      const pNormal = spricht("Kurz.", normalAb.signal);
+      await vi.advanceTimersByTimeAsync(lesezeit("Kurz.", tempo.wert()) + 10);
+      await pNormal;
+      expect(removeSpy).toHaveBeenCalledWith("abort", expect.any(Function));
+    } finally {
+      meldeSprecher(null);
+      vi.useRealTimers();
     }
   });
 });
