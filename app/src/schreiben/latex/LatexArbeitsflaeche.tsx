@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { EditorView, tooltips } from "@codemirror/view";
 import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
+import { notizOeffnen, offenesSchreiben } from "../../ansichten/notiz-offen";
 import { notizSpeicher, type NotizSpeicher } from "../../ansichten/notiz-speicher";
 import { SymbolBild } from "../../design/SymbolBild";
 import { legeVor, oeffneTutorLeiste } from "../../tutor/anfrage";
@@ -157,7 +158,9 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   const speicher = useRef<NotizSpeicher | null>(null);
   const lauf = useRef(0);
   const autoUhr = useRef(0);
-  const lebt = useRef(true);
+  const pfadRef = useRef(pfad);
+  pfadRef.current = pfad;
+  const montiert = useRef(true);
   const speichernScheitert = useRef(false);
   const { coach, randTeil, zeile: randZeile } = useSchreibRand(text ?? { id: pfad, titel: stamm(pfad) }, undefined, true);
   // Mount autocomplete & coach tooltips on document.body so `.latex-flaeche-teile { overflow: hidden }` never clips them.
@@ -166,7 +169,13 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
     [coach.erweiterungen],
   );
 
-  useEffect(() => () => document.documentElement.classList.remove("zieht"), []);
+  useEffect(() => {
+    montiert.current = true;
+    return () => {
+      montiert.current = false;
+      document.documentElement.classList.remove("zieht");
+    };
+  }, []);
 
   function aktualisiereLayout(aendern: (alt: LatexLayout) => LatexLayout, merken = true) {
     setLayout((alt) => {
@@ -198,60 +207,85 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   }
 
   useEffect(() => {
-    lebt.current = true;
+    let aktiv = true;
+    let schliesse = () => {};
+    const schluessel = `latex:${pfad}`;
     let bekannt = "";
-    latex.laden(pfad).then(
-      (p) => {
-        if (!lebt.current) return;
-        bekannt = textRef.current = p.inhalt;
-        speicher.current = notizSpeicher(
-          async (neu) => {
-            await speichern(bekannt, neu);
-            bekannt = neu;
-          },
-          { anfang: p.inhalt, onZustand: (z, f) => {
-              speichernScheitert.current = z === "fehler";
-              if (lebt.current) setSpeicherFehler(z === "fehler" ? (f ?? "Speichern fehlgeschlagen.") : null);
+    offenesSchreiben(schluessel)
+      .then(() => (aktiv ? latex.laden(pfad) : null))
+      .then(
+        (p) => {
+          if (!aktiv || !p) return;
+          bekannt = textRef.current = p.inhalt;
+          speichernScheitert.current = false;
+          const meinSpeicher = notizSpeicher(
+            async (neu) => {
+              await speichern(bekannt, neu);
+              bekannt = neu;
             },
-          },
-        );
-        hauptRef.current = p.hauptdatei;
-        setHaupt(p.hauptdatei);
-        setProjekt(p);
-        setDirty(false);
-        // An earlier build shows at once; without one it builds once now.
-        if (p.pdf_pfad) setPdfNr(1);
-        else void kompiliere();
-      },
-      (e) => lebt.current && setLadeFehler(String(e)),
-    );
+            {
+              anfang: p.inhalt,
+              onZustand: (z, f) => {
+                if (!aktiv) return;
+                speichernScheitert.current = z === "fehler";
+                setSpeicherFehler(z === "fehler" ? (f ?? "Speichern fehlgeschlagen.") : null);
+              },
+            },
+          );
+          speicher.current = meinSpeicher;
+          // Closing the window tears nothing down: registered, the last words are still written.
+          schliesse = notizOeffnen(schluessel, meinSpeicher);
+          hauptRef.current = p.hauptdatei;
+          setHaupt(p.hauptdatei);
+          setProjekt(p);
+          setLadeFehler(null);
+          setSpeicherFehler(null);
+          setStand("bereit");
+          setLangsam(false);
+          setErgebnis(null);
+          setSprung(null);
+          setDirty(false);
+          // An earlier build shows at once; without one it builds once now.
+          if (p.pdf_pfad) setPdfNr((n) => n + 1);
+          else {
+            setPdfNr(0);
+            void kompiliere();
+          }
+        },
+        (e) => aktiv && setLadeFehler(String(e)),
+      );
     return () => {
-      lebt.current = false;
+      aktiv = false;
+      lauf.current++;
       clearTimeout(autoUhr.current);
+      speicher.current = null;
       // Leaving the file must not lose what was typed during the pause.
-      void speicher.current?.sofort();
+      schliesse();
     };
   }, [pfad]);
 
   async function kompiliere() {
     const nr = ++lauf.current;
+    const meinPfad = pfad;
+    const aktuell = () => montiert.current && nr === lauf.current && pfadRef.current === meinPfad;
     const gebaut = textRef.current;
     clearTimeout(autoUhr.current);
     setStand("laeuft");
-    const uhr = window.setTimeout(() => setLangsam(true), LADE_MS);
+    const uhr = window.setTimeout(() => {
+      if (aktuell()) setLangsam(true);
+    }, LADE_MS);
     try {
       await speicher.current?.sofort();
+      if (!aktuell()) return;
       // `sofort` reports a failed write only through `onZustand`: never build the old file on disk.
       if (speichernScheitert.current) {
-        if (lebt.current && nr === lauf.current) {
-          setStand("fehler");
-          setErgebnis(null);
-          setKonsole(true);
-        }
+        setStand("fehler");
+        setErgebnis(null);
+        setKonsole(true);
         return;
       }
-      const e = await latex.kompilieren(pfad, hauptRef.current);
-      if (!lebt.current || nr !== lauf.current) return;
+      const e = await latex.kompilieren(meinPfad, hauptRef.current);
+      if (!aktuell()) return;
       setErgebnis(e);
       setStand(e.ok ? "ok" : "fehler");
       if (e.ok && textRef.current === gebaut) setDirty(false);
@@ -263,16 +297,21 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
       }
       if (!e.ok && e.status !== "kein_compiler" && e.status !== "abgebrochen") setKonsole(true);
       // Outline and file list as saved now; the editor keeps its own text.
-      latex.laden(pfad).then((p) => lebt.current && setProjekt(p), () => {});
+      latex.laden(meinPfad).then(
+        (p) => {
+          if (aktuell()) setProjekt(p);
+        },
+        () => {},
+      );
     } catch (f) {
-      if (!lebt.current || nr !== lauf.current) return;
+      if (!aktuell()) return;
       setStand("fehler");
       setErgebnis(null);
       setHinweis(String(f));
       setKonsole(true);
     } finally {
       clearTimeout(uhr);
-      if (nr === lauf.current) setLangsam(false);
+      if (aktuell()) setLangsam(false);
     }
   }
   const kompiliereRef = useRef(kompiliere);
@@ -309,25 +348,29 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   async function vorwaerts() {
     const v = view();
     if (!v || !projekt) return;
+    const meinPfad = pfad;
     const zeile = v.state.doc.lineAt(v.state.selection.main.head).number;
     try {
-      const s = await latex.vorwaerts(pfad, hauptRef.current, projekt.aktive_datei, zeile);
+      const s = await latex.vorwaerts(meinPfad, hauptRef.current, projekt.aktive_datei, zeile);
+      if (!montiert.current || pfadRef.current !== meinPfad) return;
       if (!s) return setHinweis("Zu dieser Zeile gibt es im PDF keine Stelle (erst kompilieren).");
       const p = pdfPt(flaeche.current?.querySelector(`.pdf-blatt[data-seite="${s.seite}"]`));
       setSprung({ seite: s.seite, nr: Date.now(), markiere: { bereich: { x: s.x / p.b, y: s.y / p.h, b: s.w / p.b, h: s.h / p.h } } });
       if (ansicht === "editor") waehleAnsicht(schmal ? "pdf" : "split");
     } catch (f) {
-      setHinweis(String(f));
+      if (montiert.current && pfadRef.current === meinPfad) setHinweis(String(f));
     }
   }
 
   async function rueckwaertsStelle(stelle: { seite: number; x: number; y: number }) {
+    const meinPfad = pfad;
     try {
-      const q = await latex.rueckwaerts(pfad, hauptRef.current, stelle.seite, stelle.x, stelle.y);
+      const q = await latex.rueckwaerts(meinPfad, hauptRef.current, stelle.seite, stelle.x, stelle.y);
+      if (!montiert.current || pfadRef.current !== meinPfad) return;
       if (q) springeZu(q.datei, q.zeile);
       else setHinweis("Zu dieser Stelle im PDF gibt es keine Zeile im Quelltext.");
     } catch (f) {
-      setHinweis(String(f));
+      if (montiert.current && pfadRef.current === meinPfad) setHinweis(String(f));
     }
   }
 
@@ -355,15 +398,17 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
 
   async function exportiere() {
     if (!projekt) return;
+    const meinPfad = pfad;
     // From the path as opened, not the core's canonical folder (`\\?\C:\…` on Windows takes no `/`).
-    const ordner = pfad.endsWith(projekt.aktive_datei) ? pfad.slice(0, -projekt.aktive_datei.length - 1) : projekt.projekt_ordner;
+    const ordner = meinPfad.endsWith(projekt.aktive_datei) ? meinPfad.slice(0, -projekt.aktive_datei.length - 1) : projekt.projekt_ordner;
     const ziel = `${ordner}/${stamm(hauptRef.current ?? projekt.hauptdatei)}.pdf`;
     try {
-      const r = await latex.exportieren(pfad, hauptRef.current, ziel);
+      const r = await latex.exportieren(meinPfad, hauptRef.current, ziel);
+      if (!montiert.current || pfadRef.current !== meinPfad) return;
       setHinweis(`PDF gespeichert: ${r.pfad.replace(/^.*\//, "")}`);
       onDateienNeu?.();
     } catch (f) {
-      setHinweis(String(f));
+      if (montiert.current && pfadRef.current === meinPfad) setHinweis(String(f));
     }
   }
 
