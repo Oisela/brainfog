@@ -149,6 +149,20 @@ fn normiere_system_pfad(pfad: &Path) -> String {
     }
 }
 
+// Perl (`latexmk`) and kpathsea (`pdflatex`/MiKTeX/TeX Live) reject `\\?\` verbatim paths.
+fn ohne_verbatim(pfad: &Path) -> PathBuf {
+    let Some(s) = pfad.to_str() else {
+        return pfad.to_path_buf();
+    };
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        pfad.to_path_buf()
+    }
+}
+
 fn slug_kurz(name: &str) -> String {
     let mut out = String::new();
     let mut trenner = false;
@@ -384,7 +398,7 @@ fn probe_version(pfad: &Path) -> Option<String> {
 /// Builds the compiler CLI arguments. Output always targets the isolated `build_dir`,
 /// SyncTeX is enabled, interactive prompts are disabled, and shell-escape stays forbidden.
 pub fn compiler_argumente(art: CompilerArt, build_dir: &Path, hauptdatei: &str) -> Vec<String> {
-    let outdir = build_dir.to_string_lossy().to_string();
+    let outdir = ohne_verbatim(build_dir).to_string_lossy().into_owned();
     match art {
         CompilerArt::Tectonic => vec![
             "--outdir".into(),
@@ -532,9 +546,10 @@ pub(crate) fn kompilieren_mit_env(
     let _ = crate::atomic::remove_file(&log_pfad);
     let _ = crate::atomic::remove_file(&pdf_ziel);
 
+    let arbeits_dir = ohne_verbatim(&projekt_canon);
     let baue_cmd = || {
         let mut cmd = Command::new(&compiler_pfad);
-        cmd.current_dir(&projekt_canon);
+        cmd.current_dir(&arbeits_dir);
         cmd.args(compiler_argumente(compiler_art, &build_dir, &haupt_norm));
         // Paranoid Kpathsea mode prevents TeX from reading or writing outside the project/build dirs.
         cmd.env("openin_any", "p").env("openout_any", "p");
@@ -1007,8 +1022,8 @@ fn synctex_cli(
         return Ok(None);
     }
     let mut cmd = Command::new(cli);
-    cmd.current_dir(projekt_ordner);
-    cmd.args(args(&pdf.to_string_lossy()));
+    cmd.current_dir(ohne_verbatim(projekt_ordner));
+    cmd.args(args(&ohne_verbatim(&pdf).to_string_lossy()));
     ohne_konsole(&mut cmd);
     let Ok(lauf) = prozess_ausfuehren(cmd, PROBE_TIMEOUT, None, 256 * 1024) else {
         return Ok(None);
@@ -2386,5 +2401,65 @@ pdflatex: major issue: So far, you have not checked for MiKTeX updates.
         assert!(erg_fehler_mit_pdf.pdf_veraltet);
         assert_eq!(erg_fehler_mit_pdf.fehler_anzahl, 1);
         assert_eq!(erg_fehler_mit_pdf.meldungen[0].text, "Missing $ inserted.");
+    }
+
+    #[test]
+    fn ohne_verbatim_strips_windows_verbatim_and_unc_prefixes_only() {
+        assert_eq!(
+            ohne_verbatim(Path::new(r"\\?\C:\Users\demo\projekt")),
+            PathBuf::from(r"C:\Users\demo\projekt")
+        );
+        assert_eq!(
+            ohne_verbatim(Path::new(r"\\?\UNC\server\share\projekt")),
+            PathBuf::from(r"\\server\share\projekt")
+        );
+        assert_eq!(
+            ohne_verbatim(Path::new(r"C:\Users\demo\projekt")),
+            PathBuf::from(r"C:\Users\demo\projekt")
+        );
+        assert_eq!(
+            ohne_verbatim(Path::new(r"\\server\share\projekt")),
+            PathBuf::from(r"\\server\share\projekt")
+        );
+        assert_eq!(
+            ohne_verbatim(Path::new("/home/demo/projekt")),
+            PathBuf::from("/home/demo/projekt")
+        );
+    }
+
+    #[test]
+    fn compiler_argumente_strips_windows_verbatim_prefix_from_build_dir() {
+        let verbatim_lokal =
+            Path::new(r"\\?\C:\Users\demo\vault\.lern\tex-build\proj-1234567890ab");
+        let erwartet_lokal = r"C:\Users\demo\vault\.lern\tex-build\proj-1234567890ab";
+
+        let tec = compiler_argumente(CompilerArt::Tectonic, verbatim_lokal, "main.tex");
+        assert!(tec.contains(&erwartet_lokal.to_string()), "{tec:?}");
+        assert!(!tec.iter().any(|a| a.contains(r"\\?\")), "{tec:?}");
+
+        let lmk = compiler_argumente(CompilerArt::Latexmk, verbatim_lokal, "main.tex");
+        assert!(
+            lmk.contains(&format!("-outdir={erwartet_lokal}")),
+            "{lmk:?}"
+        );
+        assert!(!lmk.iter().any(|a| a.contains(r"\\?\")), "{lmk:?}");
+
+        let pdf = compiler_argumente(CompilerArt::Pdflatex, verbatim_lokal, "main.tex");
+        assert!(
+            pdf.contains(&format!("-output-directory={erwartet_lokal}")),
+            "{pdf:?}"
+        );
+        assert!(!pdf.iter().any(|a| a.contains(r"\\?\")), "{pdf:?}");
+
+        let verbatim_unc =
+            Path::new(r"\\?\UNC\filesrv\share\vault\.lern\tex-build\proj-1234567890ab");
+        let erwartet_unc = r"\\filesrv\share\vault\.lern\tex-build\proj-1234567890ab";
+
+        let lmk_unc = compiler_argumente(CompilerArt::Latexmk, verbatim_unc, "main.tex");
+        assert!(
+            lmk_unc.contains(&format!("-outdir={erwartet_unc}")),
+            "{lmk_unc:?}"
+        );
+        assert!(!lmk_unc.iter().any(|a| a.contains(r"\\?\")), "{lmk_unc:?}");
     }
 }
