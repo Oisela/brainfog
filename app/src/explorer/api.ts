@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { hoereBildAbwurf, koepfe, type PdfDateiMeta } from "../api";
 import type { CortexAngaben } from "../../../typen/CortexAngaben";
+import type { CortexAuffrischenErgebnis } from "../../../typen/CortexAuffrischenErgebnis";
 import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
 import type { CortexLage } from "../../../typen/CortexLage";
 import type { Datei } from "../../../typen/Datei";
@@ -106,6 +107,9 @@ export const explorerApi = {
   cortexEinrichten: (vault: string, ordner: string, angaben: CortexAngaben) => invoke<unknown>("cortex_einrichten", { vault, ordner, angaben }),
   /** NO6: takes the Cortex away; files, its answers and the learning state stay. */
   cortexEntfernen: (vault: string, ordner: string) => invoke<void>("cortex_entfernen", { vault, ordner }),
+  /** WF6: scans the Cortex folder on disk for new files and merges them without overwriting manual roles. */
+  cortexAuffrischen: (vault: string, ordner: string) =>
+    invoke<CortexAuffrischenErgebnis>("cortex_auffrischen", { vault, ordner }),
   /** Updates a subject's PDF source order and optional `hauptskriptum` (`lern_core::quellenrang`). */
   quellenRangSetzen: (fach: string, quellen: string[], hauptskriptum: string | null) =>
     quellenRangSetzen(fach, quellen, hauptskriptum),

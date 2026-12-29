@@ -1246,6 +1246,68 @@ mod tests {
     }
 
     #[test]
+    fn cortex_auffrischen_discovers_new_file_on_disk_and_keeps_manual_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gedaechtnis = tmp.path().join("vault");
+        let v = Vault::init(&gedaechtnis).unwrap();
+        v.set_device("pc").unwrap();
+
+        let ordner = tmp.path().join("uni");
+        std::fs::create_dir_all(ordner.join("Elektrostatik")).unwrap();
+        std::fs::write(ordner.join("Elektrostatik/Skript.pdf"), b"%PDF-1.4").unwrap();
+
+        let state = AppState::default();
+        open_vault(&state, &gedaechtnis).unwrap();
+        let vault = with_vault(&state, |v| dateien::einrichten(v, &ordner))
+            .unwrap()
+            .id;
+        with_vault(&state, |v| dateien::einlesen(v, vault)).unwrap();
+
+        let erste_durchsicht = with_vault(&state, |v| {
+            lern_core::cortex::durchsehen(v, vault, "Elektrostatik")
+        })
+        .unwrap();
+        let skript_id = erste_durchsicht.dateien[0].kennung;
+        let angaben = lern_core::cortex::Angaben {
+            art: "fach".into(),
+            hauptskriptum: Some(skript_id),
+            relevant: vec![skript_id],
+            ..Default::default()
+        };
+        with_vault(&state, |v| {
+            lern_core::cortex::einrichten(v, vault, "Elektrostatik", angaben)
+        })
+        .unwrap();
+
+        // Drop a new file on disk after setup without calling `einlesen` first.
+        std::fs::write(ordner.join("Elektrostatik/Blatt-01.pdf"), b"%PDF-1.4").unwrap();
+
+        let res = tauri::async_runtime::block_on(cortex_auffrischen_von(
+            &state,
+            vault,
+            "Elektrostatik".into(),
+        ))
+        .unwrap();
+        assert_eq!(res.neue_dateien.len(), 1);
+        assert_eq!(res.neue_dateien[0].pfad, "Elektrostatik/Blatt-01.pdf");
+        assert_eq!(res.cortex.angaben.hauptskriptum, Some(skript_id));
+        assert!(res
+            .cortex
+            .angaben
+            .relevant
+            .contains(&res.neue_dateien[0].kennung));
+
+        // Second refresh must be idempotent.
+        let nochmal = tauri::async_runtime::block_on(cortex_auffrischen_von(
+            &state,
+            vault,
+            "Elektrostatik".into(),
+        ))
+        .unwrap();
+        assert!(nochmal.neue_dateien.is_empty());
+    }
+
+    #[test]
     fn hineinlegen_erlaubt_blocks_arbitrary_host_paths_and_allows_drop_or_vault() {
         let tmp = tempfile::tempdir().unwrap();
         let gedaechtnis = tmp.path().join("vault");
@@ -1346,6 +1408,30 @@ pub async fn cortex_entfernen(
     ordner: String,
 ) -> Result<(), String> {
     with_vault(&state, |v| lern_core::cortex::entfernen(v, vault, &ordner))
+}
+
+/// WF6: scans the Cortex folder on disk for newly added files and merges them without
+/// overwriting manual roles, `aufgespart` locks, notation, or exam settings.
+#[tauri::command]
+pub async fn cortex_auffrischen(
+    state: State<'_, AppState>,
+    vault: Id,
+    ordner: String,
+) -> Result<lern_core::cortex::AuffrischenErgebnis, String> {
+    cortex_auffrischen_von(&state, vault, ordner).await
+}
+
+async fn cortex_auffrischen_von(
+    state: &AppState,
+    vault: Id,
+    ordner: String,
+) -> Result<lern_core::cortex::AuffrischenErgebnis, String> {
+    let v = aktueller_vault(state)?;
+    // Disk scan (`einlesen_im_ordner`) runs off the async worker threads.
+    crate::tutor::blockierend(move || {
+        lern_core::cortex::cortex_auffrischen(&v, vault, &ordner).map_err(crate::core_err)
+    })
+    .await
 }
 
 /// CX1: lists persistent learning rules for a Cortex.

@@ -1,5 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
 import katex from "katex";
+import { explorerApi } from "../explorer/api";
 import type { CortexAltpruefung } from "../../../typen/CortexAltpruefung";
 import type { CortexAngaben } from "../../../typen/CortexAngaben";
 import type { CortexAuffrischenErgebnis } from "../../../typen/CortexAuffrischenErgebnis";
@@ -352,7 +352,7 @@ export async function cortexAuffrischenSicher(
   }
 
   try {
-    const res = await invoke<CortexAuffrischenErgebnis>("cortex_auffrischen", { vault, ordner });
+    const res = await explorerApi.cortexAuffrischen(vault, ordner);
     const durchsicht = await api.cortexDurchsehen(vault, ordner).catch(() => null);
     return { neueDateien: res.neue_dateien, durchsicht };
   } catch (err) {

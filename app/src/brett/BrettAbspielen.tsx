@@ -9,7 +9,7 @@ import { Text } from "./karten";
 import { bezug, kennung, schrittAn, weiterTat, WEITER, WEITER_BLOCK } from "./stand";
 import { chat, spricht } from "./chat";
 import { halten } from "./halten";
-import { abonniereDran, halteBrett, istBrettGestoppt, LEKTION_WEITER, plan, planDran, planWeiter, starteBrett } from "./lektion";
+import { abonniereDran, abspiel, halteBrett, istBrettGestoppt, LEKTION_WEITER, plan, planDran, planWeiter, starteBrett } from "./lektion";
 import { tempo } from "./tempo";
 import { istUebungFrage, uebungFrage, uebungLaeuft, useAnsatzMitTheorie } from "./uebung";
 import { werkzeug } from "./werkzeug";
@@ -17,6 +17,7 @@ import { vorschau } from "./vorschau";
 import { Maus, Zeichen } from "./Zeichen";
 import { REGLER_DAUER } from "./fuehrung";
 import { meldeBrett } from "../buehne/zustand";
+import { obersterDialog } from "../design/Dialog";
 import { stillGewuenscht } from "../heute-himmel/bewegung";
 import { istTextfeld } from "../layout/tastatur";
 import { beobachteTutorAnfragen, legeVor, sendeAnTutor, tutorHoertZu } from "../tutor/anfrage";
@@ -259,7 +260,13 @@ export function BrettAbspielen({
   useEffect(() => {
     chat.setze({ spielt: akt && spieltKachel ? { brett: ganz.id, block: akt.id, kachel: spieltKachel } : null });
   }, [ganz.id, akt?.id, spieltKachel]);
-  useEffect(() => () => chat.setze({ satz: null, angehalten: false, spielt: null, weiter: null, halt: false }), []);
+  useEffect(() => {
+    const id = echt.id;
+    return () => {
+      abspiel.verlasse(id);
+      chat.setze({ satz: null, angehalten: false, spielt: null, weiter: null, halt: false });
+    };
+  }, [echt.id]);
   // Our own confirmation, until the log read again says so too.
   const geschrieben = useRef<string | null>(null);
   const s = schrittAn(stand, pos);
@@ -419,25 +426,25 @@ export function BrettAbspielen({
       }
     }
   };
-  // On the window: Enter/Space advance the board only when focus is outside text fields and controls (#2613).
-  // Every render anew, `weiter` reads the state of this one.
-  useEffect(() => {
-    const taste = (e: KeyboardEvent) => {
-      // A held key would race through the steps.
-      if (e.defaultPrevented || (e.key !== "Enter" && e.key !== " ") || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-      const ziel = e.target instanceof Element ? e.target : null;
-      // A focused text field (including the chat input), button, or open choice keeps its own keys.
-      if (istTextfeld(e.target) || ziel?.closest("button, a, input, textarea, select, [contenteditable], [role=radio], [role=option], [role=dialog]")) return;
-      e.preventDefault();
-      weiter(true);
-    };
-    window.addEventListener("keydown", taste);
-    return () => window.removeEventListener("keydown", taste);
-  });
   // "Weiter" of a block stands in the tutor bar (0.7, G3); `los` stays the same, it calls the `weiter` of this render.
   const weiterJetzt = useRef(weiter);
   weiterJetzt.current = weiter;
   const los = useRef((vonTaste = false) => weiterJetzt.current(vonTaste)).current;
+  // On the window: Enter/Space advance the board only when focus is outside text fields, controls, and open modals (#2613).
+  useEffect(() => {
+    const taste = (e: KeyboardEvent) => {
+      // A held key would race through the steps.
+      if (e.defaultPrevented || (e.key !== "Enter" && e.key !== " ") || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (obersterDialog()) return;
+      const ziel = e.target instanceof Element ? e.target : null;
+      // A focused text field (including the chat input), button, or open choice keeps its own keys.
+      if (istTextfeld(e.target) || ziel?.closest("button, a, input, textarea, select, [contenteditable], [role=radio], [role=option], [role=dialog]")) return;
+      e.preventDefault();
+      weiterJetzt.current(true);
+    };
+    window.addEventListener("keydown", taste);
+    return () => window.removeEventListener("keydown", taste);
+  }, []);
   const frei = (fertig || angehalten) && !legt && hoert;
   // A block that ends without a question goes on by itself (LA1): it stops only at a question to him or
   // when he stopped it. Once per block; "Weiter" by hand sets the same mark.

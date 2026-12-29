@@ -14,7 +14,7 @@ import { ZeileAntippen } from "./formel/Rechenzeile";
 import { BrettKontext } from "./karten";
 import { RechnungKachel } from "./kacheln/Rechnung";
 import { Bruecke } from "../applet/bruecke";
-import { abspiel, lektionFenster, plan, planWeiter } from "./lektion";
+import { abspiel, ladeAbspiel, lektionFenster, plan, planWeiter } from "./lektion";
 import { PunkteUebersicht } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
 import { hoereTutorAnfragen, hoereTutorOeffnen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
@@ -1638,6 +1638,36 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
     expect(aufrufe("tutor_lektion_weiter")).toHaveLength(1);
     expect(abspiel.tafel("B1")).toBeNull();
     abspiel.leere();
+  });
+
+  it("VF-03: resuming an exercise via ladeAbspiel keeps punkt null so Weiter plays prepared theory instead of skipping it", async () => {
+    abspiel.leere();
+    try {
+      befehle.tutor_lektion_stand = () => ({ ...uebungStand(true), abschnitte: "ABS1" });
+      befehle.erklaer_abschnitte = () => [
+        { punkt: 0, tafel: "T0", fragen: [], formeln: [], drehbuch: [{ satz: "Theorie zu Aufgabe 1.", befehle: [{ schritt: 1 }] }] },
+      ];
+      befehle.erklaer_stand = () => ({
+        plan: "ABS1",
+        geplant: 1,
+        bereit: 1,
+        abschnitte: [{ punkt: 0, bereit: true, spielbar: true }],
+      });
+      befehle.tutor_uebung_theorie_abschnitt = () => 0;
+      befehle.tutor_lektion_weiter = () => ergebnis("Wie fängst du an?");
+
+      await act(async () => plan.lies("B1"));
+      await act(async () => void (await ladeAbspiel("B1", "ABS1", 1)));
+      expect(abspiel.tafel("B1")).toBeNull();
+
+      await act(async () => planWeiter("B1"));
+      expect(aufrufe("tutor_uebung_theorie_abschnitt")).toEqual([{ brett: "B1" }]);
+      expect(aufrufe("tutor_lektion_weiter")).toHaveLength(0);
+      expect(abspiel.tafel("B1")).toBe("T0");
+      expect(chat.zustand().satz).toBe("Theorie zu Aufgabe 1.");
+    } finally {
+      abspiel.leere();
+    }
   });
 
   it("UE3/#1928: manual Weiter inside exercise prepared theory stays on the selected Drehbuch line after reading time", async () => {

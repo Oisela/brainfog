@@ -90,21 +90,26 @@ export function meldeSprecher(s: Sprecher | null): void {
  * The agreement "gesprochen" (0.7, G3): resolves when the sentence of a step is said, and the
  * whiteboard waits for that before its next step. Without a voice, or when the voice fails, it is
  * the time the sentence takes to read (`lesezeit`, by the tempo). Never rejects; cut off by `ende`
- * it stays open. With a voice the next step comes a pause after the sentence (`pauseNachStimme`).
+ * it resolves right away and cleans up its timer and listener. With a voice the next step comes a
+ * pause after the sentence (`pauseNachStimme`).
  */
 export function spricht(satz: string | undefined, ende?: AbortSignal): Promise<void> {
-  const gelesen = () =>
+  const warte = (ms: number) =>
     new Promise<void>((fertig) => {
-      if (ende?.aborted) return;
-      const t = setTimeout(fertig, lesezeit(satz, tempo.wert()));
-      ende?.addEventListener("abort", () => clearTimeout(t));
+      if (ende?.aborted) return fertig();
+      const ab = () => {
+        clearTimeout(t);
+        fertig();
+      };
+      const t = setTimeout(() => {
+        ende?.removeEventListener("abort", ab);
+        fertig();
+      }, ms);
+      ende?.addEventListener("abort", ab, { once: true });
     });
+  const gelesen = () => warte(lesezeit(satz, tempo.wert()));
   // With the voice the pause before the next step is the tempo's too, not only the reading time.
-  const pause = () =>
-    new Promise<void>((fertig) => {
-      if (ende?.aborted) return;
-      const t = setTimeout(fertig, pauseNachStimme(tempo.wert()));
-      ende?.addEventListener("abort", () => clearTimeout(t));
-    });
+  const pause = () => warte(pauseNachStimme(tempo.wert()));
+  if (ende?.aborted) return Promise.resolve();
   return sprecher && satz ? sprecher(satz, ende).then(pause, gelesen) : gelesen();
 }
