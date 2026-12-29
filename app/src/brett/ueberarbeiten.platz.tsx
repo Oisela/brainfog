@@ -64,6 +64,13 @@ export function Ueberarbeiten({ stand, kisten }: Plaetze["ebene"]) {
   const plan = usePlanStand(stand.id);
   const lektion = plan?.ablauf === "lektion" && !plan.fertig;
   const [fehler, setFehler] = useState<string | null>(null);
+  const lebt = useRef(true);
+  useEffect(() => {
+    lebt.current = true;
+    return () => {
+      lebt.current = false;
+    };
+  }, []);
   const fertig = u?.fertig ? kisten.get(u.fertig) : undefined;
   const weiter = async (kachel: string) => {
     try {
@@ -82,9 +89,19 @@ export function Ueberarbeiten({ stand, kisten }: Plaetze["ebene"]) {
           <div key={id} className="ueberarbeiten-schleier" style={{ left: k.x, top: k.y, width: k.b, height: k.h }} aria-busy="true">
             <span>Wird neu gezeichnet …</span>
             {u.im_bau?.includes(id) && (
-              <button type="button" onClick={() => void invoke("bau_abbrechen", { brett: stand.id })}>
-                Abbrechen
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void invoke("bau_abbrechen", { brett: stand.id }).catch((e) => lebt.current && setFehler(String(e)))}
+                >
+                  Abbrechen
+                </button>
+                {fehler && (
+                  <span className="gedaempft klein" role="status">
+                    {fehler}
+                  </span>
+                )}
+              </>
             )}
           </div>
         ) : null;
