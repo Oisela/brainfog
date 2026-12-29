@@ -109,6 +109,8 @@ pub struct SearchOptions {
     pub pfad: Option<String>,
     /// Optional whitelist of `docs.typ` values (empty = all types).
     pub typen: Vec<String>,
+    /// Whole words only: no trigram fallback, whose full scan costs many times the word search.
+    pub nur_woerter: bool,
 }
 
 pub struct Index {
@@ -626,7 +628,7 @@ impl Index {
                     }
                 }
             }
-            if out.len() < limit {
+            if out.len() < limit && !opts.is_some_and(|o| o.nur_woerter) {
                 let extra = trigram_search_conn(
                     conn,
                     query,
@@ -640,6 +642,21 @@ impl Index {
                 out.extend(extra);
             }
             Ok(out)
+        })
+    }
+
+    /// The stored text of a `pdf_seite`, `toc` or `formel` hit as the file spells it. The snippet of
+    /// [`Index::search_fast`] is folded (`E` becomes `e`), which no formula survives.
+    pub(crate) fn pdf_hit_text(&self, hit: &Hit) -> Result<Option<String>> {
+        self.with_read(|conn| {
+            conn.prepare_cached(
+                "SELECT s.anzeige FROM docs d JOIN suche s ON s.rowid = d.rowid
+                 WHERE d.quelle = ?1 AND d.seite = ?2 AND d.typ = ?3 AND d.titel = ?4 LIMIT 1",
+            )?
+            .query_row(params![hit.quelle, hit.seite, hit.typ, hit.titel], |r| {
+                r.get(0)
+            })
+            .optional()
         })
     }
 
@@ -1508,7 +1525,7 @@ fn trigram_search_conn(
         };
         let ausschnitt = if text_pos > 0 {
             let byte_pos = folded_char_to_byte(&anzeige, (text_pos - 1) as usize, true);
-            excerpt_window(&anzeige, byte_pos)
+            excerpt_window(&anzeige, byte_pos, SNIPPET_CHARS)
         } else {
             excerpt(&anzeige, &needles)
         };
@@ -3179,9 +3196,15 @@ fn excerpt_needles(query: &str) -> Vec<String> {
     needles
 }
 
-/// Slices a bounded UTF-8 window of `SNIPPET_CHARS` characters around `match_byte` (with up to
+/// [`excerpt`] of up to `max_chars` characters around the words of `query`, for
+/// `pre_retrieval`: in the spelling of the file, unlike the snippet of [`Index::search_fast`].
+pub(crate) fn excerpt_for(text: &str, query: &str, max_chars: usize) -> String {
+    excerpt_of(text, &excerpt_needles(query), max_chars)
+}
+
+/// Slices a bounded UTF-8 window of `max_chars` characters around `match_byte` (with up to
 /// `SNIPPET_LEAD` leading characters), without collecting the whole document into `Vec<char>`.
-fn excerpt_window(text: &str, match_byte: usize) -> String {
+fn excerpt_window(text: &str, match_byte: usize, max_chars: usize) -> String {
     let match_byte = match_byte.min(text.len());
     let start_byte = if match_byte == 0 || SNIPPET_LEAD == 0 {
         match_byte
@@ -3193,7 +3216,7 @@ fn excerpt_window(text: &str, match_byte: usize) -> String {
             .map_or(0, |(i, _)| i)
     };
     let rest = &text[start_byte..];
-    let (window, has_more) = match rest.char_indices().nth(SNIPPET_CHARS) {
+    let (window, has_more) = match rest.char_indices().nth(max_chars) {
         Some((end_rel, _)) => (&rest[..end_rel], true),
         None => (rest, false),
     };
@@ -3212,8 +3235,12 @@ fn excerpt_window(text: &str, match_byte: usize) -> String {
 /// newlines become spaces. (FTS5's own `snippet()` counts trigram tokens, which gives
 /// excerpts of a few letters.)
 fn excerpt(text: &str, needles: &[String]) -> String {
+    excerpt_of(text, needles, SNIPPET_CHARS)
+}
+
+fn excerpt_of(text: &str, needles: &[String], max_chars: usize) -> String {
     if needles.is_empty() {
-        return excerpt_window(text, 0);
+        return excerpt_window(text, 0, max_chars);
     }
     let folded = fold(text);
     let mut plain_cache: Option<String> = None;
@@ -3234,7 +3261,7 @@ fn excerpt(text: &str, needles: &[String]) -> String {
             None
         })
         .unwrap_or(0);
-    excerpt_window(text, match_byte)
+    excerpt_window(text, match_byte, max_chars)
 }
 
 /// The distinct trigrams of the folded query words (at most `MAX_TRIGRAMS`); empty if no
@@ -4983,7 +5010,7 @@ umwandeln.";
         let (win, win_ms) = (0..3)
             .map(|_| {
                 let t = Instant::now();
-                let res = excerpt_window(&big, target_byte);
+                let res = excerpt_window(&big, target_byte, SNIPPET_CHARS);
                 (res, t.elapsed())
             })
             .min_by_key(|(_, d)| *d)
