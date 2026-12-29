@@ -233,10 +233,7 @@ impl MuendlichModus {
         if bereinigt.is_empty() {
             return Err(MuendlichFehler::LeereBegruendung);
         }
-        let thema = self
-            .thema
-            .clone()
-            .expect("thema is always set in Frage and Nachbohren phases");
+        let thema = self.thema.clone().ok_or(MuendlichFehler::LeeresThema)?;
         let ergebnis = ThemenErgebnis {
             thema,
             urteil,
@@ -646,9 +643,14 @@ mod tests {
             assert!(p.contains("bewerte jetzt verbindlich"));
         }
 
-        let leer = MuendlichModus::aus_verlauf("   ", 0);
+        let mut leer = MuendlichModus::aus_verlauf("   ", 0);
         assert_eq!(leer.phase(), PruefPhase::Frage);
         assert_eq!(leer.thema(), None);
         assert!(leer.keine_hilfe());
+        assert_eq!(
+            leer.bewerten(PruefUrteil::Sitzt, "Gute Antwort."),
+            Err(MuendlichFehler::LeeresThema)
+        );
+        assert_eq!(leer.phase(), PruefPhase::Frage);
     }
 }

@@ -487,7 +487,7 @@ pub async fn muendlich_modus_prompt(thema: String) -> Result<String, String> {
     muendlich_modus_prompt_von(&thema)
 }
 
-fn muendlich_ki_system_prompt(konfig: &MuendlichKonfig, verlauf: &[MuendlichNachricht]) -> String {
+fn muendlich_ki_system_prompt(konfig: &MuendlichKonfig, nachrichten: &[Nachricht]) -> String {
     let basis = pruefung_muendlich::pruefer_prompt(konfig);
     let thema = konfig
         .themen
@@ -500,7 +500,7 @@ fn muendlich_ki_system_prompt(konfig: &MuendlichKonfig, verlauf: &[MuendlichNach
             (!fach.is_empty()).then_some(fach)
         })
         .unwrap_or("Prüfungs-Los");
-    let nutzer_runden = baue_nachrichten(verlauf)
+    let nutzer_runden = nachrichten
         .iter()
         .filter(|m| m.rolle == Rolle::Nutzer)
         .count();
@@ -526,8 +526,8 @@ pub async fn muendlich_ki_zug(
         v.modelle.schnell.clone()
     };
     let motor = verbindungen::motor_fuer(&app, &tutor, &v, modell, "low", 1200, false).await?;
-    let system = muendlich_ki_system_prompt(&konfig, &verlauf);
     let mut nachrichten = baue_nachrichten(&verlauf);
+    let system = muendlich_ki_system_prompt(&konfig, &nachrichten);
     if nachrichten.is_empty() {
         nachrichten.push(Nachricht::nutzer(
             "Beginne die mündliche Prüfung mit der ersten offenen Feynman-Frage.",
@@ -1127,7 +1127,7 @@ mod tests {
         };
 
         // verlauf.len() == 0 -> Frage
-        let p0 = muendlich_ki_system_prompt(&konfig, &[]);
+        let p0 = muendlich_ki_system_prompt(&konfig, &baue_nachrichten(&[]));
         assert!(p0.contains("Feynman-Prüfer-Modus"));
         assert!(p0.contains(lern_agent::muendlich_modus::MUENDLICH_KOPF));
         assert!(p0.contains("keine_hilfe=true"));
@@ -1137,7 +1137,7 @@ mod tests {
         // verlauf.len() == 2 -> Nachbohren (1/2)
         let v2 = vec![zug("pruefer", "Erste Frage"), zug("nutzer", "Antwort 1")];
         assert_eq!(v2.len(), 2);
-        let p2 = muendlich_ki_system_prompt(&konfig, &v2);
+        let p2 = muendlich_ki_system_prompt(&konfig, &baue_nachrichten(&v2));
         assert!(p2.contains(lern_agent::muendlich_modus::MUENDLICH_KOPF));
         assert!(p2.contains("keine_hilfe=true"));
         assert!(p2.contains("Phase: Nachbohren (Runde 1 von 2)"));
@@ -1151,7 +1151,7 @@ mod tests {
             zug("nutzer", "Antwort 2"),
         ];
         assert_eq!(v4.len(), 4);
-        let p4 = muendlich_ki_system_prompt(&konfig, &v4);
+        let p4 = muendlich_ki_system_prompt(&konfig, &baue_nachrichten(&v4));
         assert!(p4.contains(lern_agent::muendlich_modus::MUENDLICH_KOPF));
         assert!(p4.contains("keine_hilfe=true"));
         assert!(p4.contains("Phase: Nachbohren (Runde 2 von 2)"));
@@ -1167,7 +1167,7 @@ mod tests {
             zug("nutzer", "Antwort 3"),
         ];
         assert_eq!(v6.len(), 6);
-        let p6 = muendlich_ki_system_prompt(&konfig, &v6);
+        let p6 = muendlich_ki_system_prompt(&konfig, &baue_nachrichten(&v6));
         assert!(p6.contains(lern_agent::muendlich_modus::MUENDLICH_KOPF));
         assert!(p6.contains("keine_hilfe=true"));
         assert!(p6.contains("Phase: Bewertet."));
@@ -1179,7 +1179,7 @@ mod tests {
             themen: Vec::new(),
             ..konfig
         };
-        let p_fallback = muendlich_ki_system_prompt(&ohne_thema, &[]);
+        let p_fallback = muendlich_ki_system_prompt(&ohne_thema, &baue_nachrichten(&[]));
         assert!(p_fallback.contains("Aktuelles Thema: Quantenmechanik"));
     }
 }
