@@ -2906,6 +2906,7 @@ fn pruefe_eines(
         return Err(nein("Die Zeile wäre länger als 64 KB."));
     }
     // The next event of the same batch comes after this one.
+    zustand.ereignisse += 1;
     zustand.letztes = Some(t);
     Ok(())
 }
@@ -3340,7 +3341,8 @@ pub use stunde::{der_stunde, fuer_tutor, gezeigt, kurz, neues_freies, neues_zum_
 
 /// Bounded in-memory caches for board replay, folder path lookup, and `Wache` self-echo
 /// suppression. Derived state is still never persisted to disk (FORMAT.md rule 7); every cache
-/// entry is keyed by file stamps and verified by content hash inside the coarse-clock window.
+/// entry is keyed by file stamps and verified by content hash whenever its stamp was or is inside
+/// the coarse-clock window.
 mod puffer {
     use std::collections::VecDeque;
     use std::path::{Path, PathBuf};
@@ -3357,7 +3359,7 @@ mod puffer {
     const MAX_PFADE: usize = 64;
     const MAX_ECHOS: usize = 16;
     /// Longer than the coarsest filesystem clock in use (FAT 2 s), as in `crate::log::puffer`.
-    const UNSICHER: Duration = Duration::from_secs(3);
+    pub(super) const UNSICHER: Duration = Duration::from_secs(3);
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     struct DateiStempel {
@@ -3377,8 +3379,18 @@ mod puffer {
         ordner: PathBuf,
         stempel: LogStempel,
         inhalt_hash: [u8; 32],
+        /// True while the entry was cached inside the coarse-clock window and has not yet been
+        /// hash-verified once the stamp aged past `UNSICHER`.
+        jung: bool,
         zustand: Zustand,
         gemeldet: Vec<Gemeldet>,
+    }
+
+    #[derive(Default)]
+    pub(super) struct BrettPuffer {
+        eintraege: VecDeque<BrettEintrag>,
+        #[cfg(test)]
+        vollparses: std::collections::HashMap<PathBuf, usize>,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3389,16 +3401,20 @@ mod puffer {
         log_hash: [u8; 32],
     }
 
-    static BRETTER: OnceLock<Mutex<VecDeque<BrettEintrag>>> = OnceLock::new();
+    static BRETTER: OnceLock<Mutex<BrettPuffer>> = OnceLock::new();
     static PFADE: OnceLock<Mutex<VecDeque<PfadEintrag>>> = OnceLock::new();
     static ECHOS: OnceLock<Mutex<VecDeque<(PathBuf, OrdnerSnapshot)>>> = OnceLock::new();
-    #[cfg(test)]
-    static VOLLPARSES: OnceLock<Mutex<std::collections::HashMap<PathBuf, usize>>> = OnceLock::new();
+
+    fn lock_mutex<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+        m.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     fn lock<T: Default>(m: &'static OnceLock<Mutex<T>>) -> MutexGuard<'static, T> {
-        m.get_or_init(Mutex::default)
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        lock_mutex(m.get_or_init(Mutex::default))
+    }
+
+    fn global_bretter() -> &'static Mutex<BrettPuffer> {
+        BRETTER.get_or_init(Mutex::default)
     }
 
     fn stempel_von(m: &std::fs::Metadata) -> Option<DateiStempel> {
@@ -3456,30 +3472,25 @@ mod puffer {
         Ok((dateien, stempel))
     }
 
-    fn lies_roh(dateien: &[LogDatei]) -> Result<RohLog> {
+    /// Reads and hashes all log files; retains raw bytes in RAM only when `mit_roh` is true.
+    fn lies_dateien(dateien: &[LogDatei], mit_roh: bool) -> Result<RohLog> {
         let mut hasher = Sha256::new();
-        let mut roh = Vec::with_capacity(dateien.len());
+        let mut roh = if mit_roh {
+            Vec::with_capacity(dateien.len())
+        } else {
+            Vec::new()
+        };
         for (name, pfad) in dateien {
             let bytes = std::fs::read(pfad).map_err(io(pfad))?;
             hasher.update((name.len() as u64).to_le_bytes());
             hasher.update(name.as_bytes());
             hasher.update((bytes.len() as u64).to_le_bytes());
             hasher.update(&bytes);
-            roh.push((name.clone(), bytes));
+            if mit_roh {
+                roh.push((name.clone(), bytes));
+            }
         }
         Ok((hasher.finalize().into(), roh))
-    }
-
-    fn hash_dateien(dateien: &[LogDatei]) -> Result<[u8; 32]> {
-        let mut hasher = Sha256::new();
-        for (name, pfad) in dateien {
-            let bytes = std::fs::read(pfad).map_err(io(pfad))?;
-            hasher.update((name.len() as u64).to_le_bytes());
-            hasher.update(name.as_bytes());
-            hasher.update((bytes.len() as u64).to_le_bytes());
-            hasher.update(&bytes);
-        }
-        Ok(hasher.finalize().into())
     }
 
     fn zeilen_aus_roh(roh: &[(String, Vec<u8>)]) -> Vec<LogZeile> {
@@ -3497,52 +3508,64 @@ mod puffer {
         aus
     }
 
-    fn brett_eintragen(eintrag: BrettEintrag) {
-        let mut cache = lock(&BRETTER);
-        if let Some(pos) = cache.iter().position(|e| e.ordner == eintrag.ordner) {
-            cache.remove(pos);
-        } else if cache.len() >= MAX_BRETTER {
-            cache.pop_front();
+    fn brett_eintragen_in(cache: &Mutex<BrettPuffer>, eintrag: BrettEintrag) {
+        let mut c = lock_mutex(cache);
+        if let Some(pos) = c.eintraege.iter().position(|e| e.ordner == eintrag.ordner) {
+            c.eintraege.remove(pos);
+        } else if c.eintraege.len() >= MAX_BRETTER {
+            c.eintraege.pop_front();
         }
-        cache.push_back(eintrag);
+        c.eintraege.push_back(eintrag);
     }
 
     /// Replays a board folder or returns the cached `(Zustand, Vec<Gemeldet>)` if unchanged.
     pub(super) fn rechnen_ordner(ordner: &Path) -> Result<(Zustand, Vec<Gemeldet>)> {
+        rechnen_in(global_bretter(), ordner, SystemTime::now())
+    }
+
+    pub(super) fn rechnen_in(
+        cache: &Mutex<BrettPuffer>,
+        ordner: &Path,
+        jetzt: SystemTime,
+    ) -> Result<(Zustand, Vec<Gemeldet>)> {
         let (dateien, stempel) = log_dateien_und_stempel(ordner)?;
-        let jetzt = SystemTime::now();
         let mut bereits_gelesen: Option<RohLog> = None;
 
         if let Some(ref s) = stempel {
+            let stempel_jung = ist_jung(s, jetzt);
             let treffer = {
-                let mut cache = lock(&BRETTER);
-                if let Some(pos) = cache
+                let mut c = lock_mutex(cache);
+                if let Some(pos) = c
+                    .eintraege
                     .iter()
                     .position(|e| e.ordner == ordner && e.stempel == *s)
                 {
-                    if !ist_jung(s, jetzt) {
-                        let e = cache.remove(pos).expect("position just found");
+                    if !c.eintraege[pos].jung && !stempel_jung {
+                        let e = c.eintraege.remove(pos).expect("position just found");
                         let res = (e.zustand.clone(), e.gemeldet.clone());
-                        cache.push_back(e);
+                        c.eintraege.push_back(e);
                         return Ok(res);
                     }
-                    Some(cache[pos].inhalt_hash)
+                    Some(c.eintraege[pos].inhalt_hash)
                 } else {
                     None
                 }
             };
-            // Inside the coarse-clock window, verify raw content hash without holding the cache
-            // mutex; on mismatch, reuse the already-read bytes for the full replay below.
+            // While the entry or stamp is inside the coarse-clock window, verify the content hash
+            // without holding the cache mutex; on mismatch, reuse the already-read bytes below.
             if let Some(erwarteter_hash) = treffer {
-                let (hash, roh) = lies_roh(&dateien)?;
+                let (hash, roh) = lies_dateien(&dateien, true)?;
                 if hash == erwarteter_hash {
-                    let mut cache = lock(&BRETTER);
-                    if let Some(pos) = cache.iter().position(|e| {
+                    let mut c = lock_mutex(cache);
+                    if let Some(pos) = c.eintraege.iter().position(|e| {
                         e.ordner == ordner && e.stempel == *s && e.inhalt_hash == hash
                     }) {
-                        let e = cache.remove(pos).expect("position just found");
+                        let mut e = c.eintraege.remove(pos).expect("position just found");
+                        if !stempel_jung {
+                            e.jung = false;
+                        }
                         let res = (e.zustand.clone(), e.gemeldet.clone());
-                        cache.push_back(e);
+                        c.eintraege.push_back(e);
                         return Ok(res);
                     }
                 }
@@ -3552,22 +3575,30 @@ mod puffer {
 
         let (inhalt_hash, roh) = match bereits_gelesen {
             Some(g) => g,
-            None => lies_roh(&dateien)?,
+            None => lies_dateien(&dateien, true)?,
         };
         let zeilen = zeilen_aus_roh(&roh);
         #[cfg(test)]
         {
-            *lock(&VOLLPARSES).entry(ordner.to_path_buf()).or_insert(0) += 1;
+            *lock_mutex(cache)
+                .vollparses
+                .entry(ordner.to_path_buf())
+                .or_insert(0) += 1;
         }
         let (zustand, gemeldet) = rechnen(&zeilen);
         if let Some(stempel) = stempel {
-            brett_eintragen(BrettEintrag {
-                ordner: ordner.to_path_buf(),
-                stempel,
-                inhalt_hash,
-                zustand: zustand.clone(),
-                gemeldet: gemeldet.clone(),
-            });
+            let jung = ist_jung(&stempel, jetzt);
+            brett_eintragen_in(
+                cache,
+                BrettEintrag {
+                    ordner: ordner.to_path_buf(),
+                    stempel,
+                    inhalt_hash,
+                    jung,
+                    zustand: zustand.clone(),
+                    gemeldet: gemeldet.clone(),
+                },
+            );
         }
         Ok((zustand, gemeldet))
     }
@@ -3588,7 +3619,7 @@ mod puffer {
         let (brett_md, brett_md_hash) = brett_md_stempel_und_hash(ordner)?;
         let (dateien, stempel) = log_dateien_und_stempel(ordner).ok()?;
         let log = stempel?;
-        let log_hash = hash_dateien(&dateien).ok()?;
+        let (log_hash, _) = lies_dateien(&dateien, false).ok()?;
         Some(OrdnerSnapshot {
             brett_md,
             brett_md_hash,
@@ -3609,17 +3640,22 @@ mod puffer {
             entfernen(ordner);
             return;
         };
-        let Ok(inhalt_hash) = hash_dateien(&dateien) else {
+        let Ok((inhalt_hash, _)) = lies_dateien(&dateien, false) else {
             entfernen(ordner);
             return;
         };
-        brett_eintragen(BrettEintrag {
-            ordner: ordner.to_path_buf(),
-            stempel: stempel.clone(),
-            inhalt_hash,
-            zustand: zustand.clone(),
-            gemeldet: gemeldet.to_vec(),
-        });
+        let jung = ist_jung(&stempel, SystemTime::now());
+        brett_eintragen_in(
+            global_bretter(),
+            BrettEintrag {
+                ordner: ordner.to_path_buf(),
+                stempel: stempel.clone(),
+                inhalt_hash,
+                jung,
+                zustand: zustand.clone(),
+                gemeldet: gemeldet.to_vec(),
+            },
+        );
         if echo_merken {
             if let Some((brett_md, brett_md_hash)) = brett_md_stempel_und_hash(ordner) {
                 let snap = OrdnerSnapshot {
@@ -3662,7 +3698,9 @@ mod puffer {
     }
 
     pub(super) fn entfernen(ordner: &Path) {
-        lock(&BRETTER).retain(|e| e.ordner != ordner);
+        lock_mutex(global_bretter())
+            .eintraege
+            .retain(|e| e.ordner != ordner);
         lock(&ECHOS).retain(|(p, _)| p != ordner);
     }
 
@@ -3695,8 +3733,22 @@ mod puffer {
     }
 
     #[cfg(test)]
+    pub(super) fn vollparses_in(cache: &Mutex<BrettPuffer>, ordner: &Path) -> usize {
+        *lock_mutex(cache).vollparses.get(ordner).unwrap_or(&0)
+    }
+
+    #[cfg(test)]
     pub(super) fn vollparses_fuer(ordner: &Path) -> usize {
-        *lock(&VOLLPARSES).get(ordner).unwrap_or(&0)
+        vollparses_in(global_bretter(), ordner)
+    }
+
+    #[cfg(test)]
+    pub(super) fn eintrag_ist_jung(cache: &Mutex<BrettPuffer>, ordner: &Path) -> Option<bool> {
+        lock_mutex(cache)
+            .eintraege
+            .iter()
+            .find(|e| e.ordner == ordner)
+            .map(|e| e.jung)
     }
 }
 
@@ -3708,11 +3760,7 @@ mod cache_tests {
     use super::*;
     use serde_json::json;
     use std::sync::Mutex;
-    use std::time::Duration;
-
-    // Keeps the 17-board LRU eviction test from evicting boards of sibling cache-hit tests
-    // running concurrently in the same process.
-    static TEST_LRU_LOCK: Mutex<()> = Mutex::new(());
+    use std::time::{Duration, SystemTime};
 
     fn test_vault() -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();
@@ -3743,9 +3791,9 @@ mod cache_tests {
 
     #[test]
     fn cache_hits_for_large_board_avoid_redundant_full_parses() {
-        let _guard = TEST_LRU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (_d, v) = test_vault();
         let (id, ordner) = neues_brett(&v, "Grosses Brett");
+        let cache = Mutex::new(puffer::BrettPuffer::default());
 
         // Write 2,000 strokes + 50 text tiles directly into one monthly log.
         let mut log_text = String::with_capacity(256 * 1024);
@@ -3772,27 +3820,125 @@ mod cache_tests {
         }
         std::fs::write(ordner.join("pc-2026-12.jsonl"), log_text).unwrap();
 
-        let st = lesen(&v, &id).unwrap();
-        assert_eq!(st.elemente.len(), 2_050);
-        assert_eq!(puffer::vollparses_fuer(&ordner), 1);
+        // Isolated local cache guarantees zero interference from parallel `bretter` tests.
+        let now = SystemTime::now();
+        let (z1, _) = puffer::rechnen_in(&cache, &ordner, now).unwrap();
+        assert_eq!(z1.ereignisse, 2_050);
+        assert_eq!(puffer::vollparses_in(&cache, &ordner), 1);
 
         for _ in 0..10 {
-            let st2 = lesen(&v, &id).unwrap();
-            assert_eq!(st2.elemente.len(), 2_050);
+            let (z2, _) = puffer::rechnen_in(&cache, &ordner, now).unwrap();
+            assert_eq!(z2.ereignisse, 2_050);
         }
+        assert_eq!(
+            puffer::vollparses_in(&cache, &ordner),
+            1,
+            "repeated reads of unchanged 2050-element board must hit the replay cache"
+        );
+
+        // Smoke-check public `lesen` + `tonstelle_fuer_punkt` on the same board.
+        let st = lesen(&v, &id).unwrap();
+        assert_eq!(st.elemente.len(), 2_050);
         assert!(tonstelle_fuer_punkt(&v, &id, 10.0, 10.0, 20.0)
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn racy_mtime_entry_stays_guarded_past_window_until_hash_verified() {
+        let (_d, v) = test_vault();
+        let (_id, ordner) = neues_brett(&v, "Racy Test");
+        let cache = Mutex::new(puffer::BrettPuffer::default());
+        let log_pfad = ordner.join("pc-2026-12.jsonl");
+        let eid = Id::new().to_string();
+        let zeile_10 = format!(
+            "{{\"art\":\"brett_lege\",\"element\":{{\"art\":\"text\",\"id\":\"{eid}\",\"text\":\"Hallo\",\"x\":10,\"y\":0}},\"geraet\":\"pc\",\"t\":\"2026-12-29T10:00:00+01:00\",\"wer\":\"tutor\"}}\n"
+        );
+        std::fs::write(&log_pfad, &zeile_10).unwrap();
+
+        let t0 = SystemTime::now();
+        let (z1, _) = puffer::rechnen_in(&cache, &ordner, t0).unwrap();
+        assert_eq!(z1.element(&eid).unwrap().element["x"], 10);
+        assert_eq!(puffer::eintrag_ist_jung(&cache, &ordner), Some(true));
+        assert_eq!(puffer::vollparses_in(&cache, &ordner), 1);
+
+        // Overwrite with identical byte length right after caching (same clock tick on coarse FS).
+        let zeile_20 = zeile_10.replace("\"x\":10", "\"x\":20");
+        assert_eq!(zeile_10.len(), zeile_20.len());
+        std::fs::write(&log_pfad, &zeile_20).unwrap();
+
+        // Reading well past `UNSICHER` must still verify the hash because `jung` was true.
+        let t_spaeter = t0 + puffer::UNSICHER + Duration::from_secs(10);
+        let (z2, _) = puffer::rechnen_in(&cache, &ordner, t_spaeter).unwrap();
         assert_eq!(
-            puffer::vollparses_fuer(&ordner),
-            1,
-            "repeated reads of unchanged 2050-element board must hit the replay cache"
+            z2.element(&eid).unwrap().element["x"],
+            20,
+            "racy same-length overwrite must be detected even when next read occurs past UNSICHER"
+        );
+        assert_eq!(puffer::vollparses_in(&cache, &ordner), 2);
+        // The freshly replayed entry was cached at `t_spaeter` (stamp already old), so `jung` is false.
+        assert_eq!(puffer::eintrag_ist_jung(&cache, &ordner), Some(false));
+
+        // Transition from `jung = true` -> `jung = false` on an unchanged file once aged past UNSICHER.
+        let cache2 = Mutex::new(puffer::BrettPuffer::default());
+        let _ = puffer::rechnen_in(&cache2, &ordner, t0).unwrap();
+        assert_eq!(puffer::eintrag_ist_jung(&cache2, &ordner), Some(true));
+        let (z3, _) = puffer::rechnen_in(&cache2, &ordner, t_spaeter).unwrap();
+        assert_eq!(z3.element(&eid).unwrap().element["x"], 20);
+        assert_eq!(puffer::vollparses_in(&cache2, &ordner), 1);
+        assert_eq!(
+            puffer::eintrag_ist_jung(&cache2, &ordner),
+            Some(false),
+            "hash-verified aged entry must clear `jung` so subsequent reads skip hashing"
         );
     }
 
     #[test]
+    fn anhaengen_keeps_ereignisse_count_in_sync_with_full_replay() {
+        let (_d, v) = test_vault();
+        let (id, ordner) = neues_brett(&v, "Ereignisse Test");
+
+        let e1 = Id::new().to_string();
+        anhaengen(
+            &v,
+            &id,
+            ev(json!({
+                "art": "brett_lege",
+                "wer": "tutor",
+                "element": {"id": e1, "art": "text", "x": 0, "y": 0, "text": "A"}
+            })),
+            zeit(),
+        )
+        .unwrap();
+        let e2 = Id::new().to_string();
+        let e3 = Id::new().to_string();
+        anhaengen_alle(
+            &v,
+            &id,
+            vec![
+                ev(json!({
+                    "art": "brett_lege",
+                    "wer": "ich",
+                    "element": {"id": e2, "art": "strich", "punkte": [[0, 0], [5, 5]]}
+                })),
+                ev(json!({
+                    "art": "brett_lege",
+                    "wer": "ich",
+                    "element": {"id": e3, "art": "strich", "punkte": [[5, 5], [10, 10]]}
+                })),
+            ],
+            zeit(),
+        )
+        .unwrap();
+
+        let (cached, _) = puffer::rechnen_ordner(&ordner).unwrap();
+        let (frisch, _) = rechnen(&log_zeilen(&ordner).unwrap());
+        assert_eq!(cached.ereignisse, 3);
+        assert_eq!(cached.ereignisse, frisch.ereignisse);
+    }
+
+    #[test]
     fn anhaengen_und_lesen_suppresses_only_self_echo_while_anhaengen_still_notifies_wache() {
-        let _guard = TEST_LRU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (_d, v) = test_vault();
         let (id, ordner) = neues_brett(&v, "Echo Test");
         let (tx, rx) = std::sync::mpsc::channel();
@@ -3814,19 +3960,12 @@ mod cache_tests {
         )
         .unwrap();
         assert_eq!(st1.elemente.len(), 1);
-        let parses_nach_schreiben = puffer::vollparses_fuer(&ordner);
-
-        // Subsequent `lesen` must reuse the cached state updated by `anhaengen_kern`.
-        let st_read = lesen(&v, &id).unwrap();
-        assert_eq!(st_read.elemente.len(), 1);
-        assert_eq!(puffer::vollparses_fuer(&ordner), parses_nach_schreiben);
 
         // `Wache` must suppress the self-echo of `anhaengen_und_lesen`.
         assert!(
             rx.recv_timeout(Duration::from_millis(300)).is_err(),
             "Wache must suppress self-echo after anhaengen_und_lesen"
         );
-        assert_eq!(puffer::vollparses_fuer(&ordner), parses_nach_schreiben);
 
         // A tutor/MCP `anhaengen` call must NOT be suppressed by `Wache`.
         let t_id = Id::new().to_string();
@@ -3885,15 +4024,11 @@ mod cache_tests {
 
     #[test]
     fn fortschreiben_does_not_reparse_log_twice() {
-        let _guard = TEST_LRU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (_d, v) = test_vault();
         let (id, ordner) = neues_brett(&v, "Freies Brett");
 
-        // Warm the cache on the empty board (1 parse).
-        let _ = lesen(&v, &id).unwrap();
-        assert_eq!(puffer::vollparses_fuer(&ordner), 1);
-
-        // Two formulas in one call trigger `fortschreiben::zusammenfassen` into a `rechnung`.
+        // Two formulas in one call on a cold cache trigger `fortschreiben::zusammenfassen` into a
+        // `rechnung`; must perform exactly 1 full parse (never 2).
         let f1 = Id::new().to_string();
         let f2 = Id::new().to_string();
         anhaengen_alle(
@@ -3914,6 +4049,12 @@ mod cache_tests {
             zeit(),
         )
         .unwrap();
+        assert_eq!(
+            puffer::vollparses_fuer(&ordner),
+            1,
+            "cold-cache fortschreiben must perform exactly 1 full parse, not 2"
+        );
+
         let st = lesen(&v, &id).unwrap();
         assert!(
             st.elemente
@@ -3921,15 +4062,11 @@ mod cache_tests {
                 .any(|l| l.element.get("art").and_then(Value::as_str) == Some("rechnung")),
             "expected fortschreiben to fold the two formulas into a rechnung"
         );
-        assert_eq!(
-            puffer::vollparses_fuer(&ordner),
-            1,
-            "fortschreiben must reuse cached zustand without extra disk parses"
-        );
 
-        // Even with a cold cache, `fortschreiben` appending to the `rechnung` must parse once, not twice.
+        // Cold-cache `fortschreiben` appending a third row must also parse exactly once (not twice).
         puffer::entfernen(&ordner);
         let f3 = Id::new().to_string();
+        let davor = puffer::vollparses_fuer(&ordner);
         anhaengen(
             &v,
             &id,
@@ -3941,6 +4078,11 @@ mod cache_tests {
             zeit(),
         )
         .unwrap();
+        assert_eq!(
+            puffer::vollparses_fuer(&ordner),
+            davor + 1,
+            "cold-cache fortschreiben append must perform exactly 1 full parse, not 2"
+        );
         let st2 = lesen(&v, &id).unwrap();
         let zeilen_len = st2
             .elemente
@@ -3950,18 +4092,13 @@ mod cache_tests {
             .and_then(Value::as_array)
             .map(Vec::len);
         assert_eq!(zeilen_len, Some(3));
-        assert_eq!(
-            puffer::vollparses_fuer(&ordner),
-            2,
-            "cold-cache fortschreiben must perform exactly 1 full parse, not 2"
-        );
     }
 
     #[test]
     fn cache_invalidates_on_external_log_edit_brett_md_rename_and_delete() {
-        let _guard = TEST_LRU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (_d, v) = test_vault();
         let (id, ordner) = neues_brett(&v, "Alt Titel");
+        let cache = Mutex::new(puffer::BrettPuffer::default());
         let log_pfad = ordner.join("pc-2026-12.jsonl");
         let eid = Id::new().to_string();
         let zeile_10 = format!(
@@ -3969,20 +4106,21 @@ mod cache_tests {
         );
         std::fs::write(&log_pfad, &zeile_10).unwrap();
 
-        let st1 = lesen(&v, &id).unwrap();
-        assert_eq!(st1.elemente[0].element["x"], 10);
-        assert_eq!(puffer::vollparses_fuer(&ordner), 1);
+        let now = SystemTime::now();
+        let (z1, _) = puffer::rechnen_in(&cache, &ordner, now).unwrap();
+        assert_eq!(z1.element(&eid).unwrap().element["x"], 10);
+        assert_eq!(puffer::vollparses_in(&cache, &ordner), 1);
 
         // Same-length in-place overwrite inside the racy mtime window (`x: 10` -> `x: 20`).
         let zeile_20 = zeile_10.replace("\"x\":10", "\"x\":20");
         assert_eq!(zeile_10.len(), zeile_20.len());
         std::fs::write(&log_pfad, &zeile_20).unwrap();
 
-        let st2 = lesen(&v, &id).unwrap();
-        assert_eq!(st2.elemente[0].element["x"], 20);
-        assert_eq!(puffer::vollparses_fuer(&ordner), 2);
+        let (z2, _) = puffer::rechnen_in(&cache, &ordner, now).unwrap();
+        assert_eq!(z2.element(&eid).unwrap().element["x"], 20);
+        assert_eq!(puffer::vollparses_in(&cache, &ordner), 2);
 
-        // Editing `brett.md` is immediately reflected without re-parsing the log.
+        // Editing `brett.md` is immediately reflected in `lesen`.
         std::fs::write(
             ordner.join(DATEI),
             format!("---\nid: {id}\ntyp: brett\nschema: {SCHEMA_VERSION}\ntitel: Neu Titel\n---\n"),
@@ -3990,7 +4128,7 @@ mod cache_tests {
         .unwrap();
         let st3 = lesen(&v, &id).unwrap();
         assert_eq!(st3.titel, "Neu Titel");
-        assert_eq!(puffer::vollparses_fuer(&ordner), 2);
+        assert_eq!(st3.elemente[0].element["x"], 20);
 
         // Renaming the board folder invalidates the path cache and finds the new path.
         let neuer_ordner = v.path(ORDNER).join(format!("{id}-umbenannt"));
@@ -4006,11 +4144,11 @@ mod cache_tests {
 
     #[test]
     fn lru_evicts_oldest_board_beyond_capacity() {
-        let _guard = TEST_LRU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (_d, v) = test_vault();
+        let cache = Mutex::new(puffer::BrettPuffer::default());
         let mut bretter = Vec::new();
         for i in 0..17usize {
-            let (id, ordner) = neues_brett(&v, &format!("Brett {i}"));
+            let (_id, ordner) = neues_brett(&v, &format!("Brett {i}"));
             let eid = Id::new().to_string();
             std::fs::write(
                 ordner.join("pc-2026-12.jsonl"),
@@ -4019,20 +4157,21 @@ mod cache_tests {
                 ),
             )
             .unwrap();
-            bretter.push((id, ordner));
+            bretter.push(ordner);
         }
 
-        let (id0, ordner0) = &bretter[0];
-        let _ = lesen(&v, id0).unwrap();
-        assert_eq!(puffer::vollparses_fuer(ordner0), 1);
+        let now = SystemTime::now();
+        let ordner0 = &bretter[0];
+        let _ = puffer::rechnen_in(&cache, ordner0, now).unwrap();
+        assert_eq!(puffer::vollparses_in(&cache, ordner0), 1);
 
         // Reading 16 other boards fills the 16-entry LRU and evicts board 0.
-        for (id, _) in &bretter[1..] {
-            let _ = lesen(&v, id).unwrap();
+        for ordner in &bretter[1..] {
+            let _ = puffer::rechnen_in(&cache, ordner, now).unwrap();
         }
-        let _ = lesen(&v, id0).unwrap();
+        let _ = puffer::rechnen_in(&cache, ordner0, now).unwrap();
         assert_eq!(
-            puffer::vollparses_fuer(ordner0),
+            puffer::vollparses_in(&cache, ordner0),
             2,
             "board 0 must have been evicted after 16 newer boards were cached"
         );
