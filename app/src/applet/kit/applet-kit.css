@@ -208,6 +208,9 @@ body {
   content: " (fest)";
   color: var(--muted);
 }
+:root[lang="en"] .kit-zeile[data-fest="1"] .kit-zeile-name::after {
+  content: " (locked)";
+}
 .kit-zeile input[type="range"] {
   width: 100%;
   height: 20px;

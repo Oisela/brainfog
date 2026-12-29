@@ -2,11 +2,14 @@
    in front: turning while it runs, a tick once ready, a calling dot when it needs him. */
 .kopf-marke-platz {
   display: inline-flex;
+  min-width: 24px;
 }
 .kopf-marke {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
+  /* A block, not flex: text-overflow does nothing to the bare text in a flex box. */
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
   border: 1px solid var(--rule);
@@ -15,6 +18,11 @@
   color: inherit;
   font-size: var(--t-s);
   white-space: nowrap;
+}
+.kopf-marke > :first-child {
+  display: inline-block;
+  margin-right: var(--s2);
+  vertical-align: middle;
 }
 .kopf-marke[data-art="bereit"] {
   border-color: var(--ok);

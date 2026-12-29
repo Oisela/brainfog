@@ -4,6 +4,7 @@
   display: grid;
   gap: var(--s2);
   min-width: 0;
+  container-type: inline-size;
 }
 .cortex-liste > .filter-leiste {
   justify-content: space-between;
@@ -76,7 +77,9 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-@media (max-width: 760px) {
+/* By the width of the list, not of the window: the rail and the tutor column take their share.
+   45em = the five column minima plus gaps. */
+@container (max-width: 45em) {
   .cortex-spalten {
     display: none;
   }
@@ -336,6 +339,9 @@
   content: "Vorher";
   color: var(--bad);
 }
+:root[lang="en"] .verbessern-vorher::before {
+  content: "Before";
+}
 .verbessern-vorher .lesetext {
   color: var(--muted);
   max-width: none;
@@ -347,6 +353,9 @@
 .verbessern-nachher::before {
   content: "Nachher";
   color: var(--ok);
+}
+:root[lang="en"] .verbessern-nachher::before {
+  content: "After";
 }
 .verbessern-nachher .lesetext {
   max-width: none;

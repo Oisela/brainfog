@@ -360,6 +360,7 @@
 }
 .reiter-verlauf-kopf .reiter-verlauf-titel {
   flex: 1;
+  padding-right: 0;
 }
 .reiter-sort > summary {
   border-radius: 50%;
@@ -566,6 +567,13 @@
 
 /* #1919: keep the whiteboard usable at 800 × 900 px even with stored column widths. */
 @media (max-width: 1000px) {
+  /* "Tutor history" beside its two signs in the 152 px rail. */
+  .reiter-verlauf-kopf {
+    padding-right: 0;
+  }
+  .reiter-verlauf-kopf .reiter-verlauf-titel {
+    padding-left: var(--s3);
+  }
   .shell:has(> .reiter-links):not(.fokus):not(:has(.tag-seite)) {
     grid-template-columns: min(var(--reiter-breite, 152px), 20vw) minmax(0, 1fr);
   }
