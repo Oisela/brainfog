@@ -37,6 +37,10 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  delete document.documentElement.dataset.theme;
+  for (const token of ["--sheet", "--ink", "--muted", "--rule", "--accent"]) {
+    document.documentElement.style.removeProperty(token);
+  }
 });
 
 describe("VorschauSandbox (#2746)", () => {
@@ -57,6 +61,53 @@ describe("VorschauSandbox (#2746)", () => {
     expect(srcDoc).toContain("frame-src 'none'");
     expect(srcDoc).toContain("form-action 'none'");
     expect(srcDoc).toContain("Vorschau A");
+  });
+
+  it("übernimmt aktive berechnete CSS-Tokens von :root in den iframe-Style", () => {
+    document.documentElement.dataset.theme = "dunkel";
+    document.documentElement.style.setProperty("--sheet", "#141b28");
+    document.documentElement.style.setProperty("--ink", "#e6e8ea");
+    document.documentElement.style.setProperty("--muted", "#9ea5ae");
+    document.documentElement.style.setProperty("--rule", "#2b374d");
+    document.documentElement.style.setProperty("--accent", "#8fb4e8");
+
+    act(() => root.render(<VorschauSandbox variante={basisVariante} />));
+    const iframe = host.querySelector<HTMLIFrameElement>(
+      'iframe[data-testid="vorschau-sandbox-iframe"]',
+    );
+    const srcDoc = iframe?.getAttribute("srcdoc") ?? "";
+    expect(srcDoc).toContain("color-scheme:dark");
+    expect(srcDoc).toContain("--bg:#141b28");
+    expect(srcDoc).toContain("--fg:#e6e8ea");
+    expect(srcDoc).toContain("--muted:#9ea5ae");
+    expect(srcDoc).toContain("--rule:#2b374d");
+    expect(srcDoc).toContain("--accent:#8fb4e8");
+  });
+
+  it("fällt bei fehlenden :root-Tokens sauber auf die Hell-/Dunkel-Fallbacks zurück", () => {
+    document.documentElement.dataset.theme = "hell";
+    act(() => root.render(<VorschauSandbox variante={basisVariante} />));
+    const hellSrcDoc =
+      host
+        .querySelector<HTMLIFrameElement>('iframe[data-testid="vorschau-sandbox-iframe"]')
+        ?.getAttribute("srcdoc") ?? "";
+    expect(hellSrcDoc).toContain("--bg:#fbfcfc");
+    expect(hellSrcDoc).toContain("--fg:#1a1d23");
+    expect(hellSrcDoc).toContain("--muted:#5c636e");
+    expect(hellSrcDoc).toContain("--rule:#cdd1d5");
+    expect(hellSrcDoc).toContain("--accent:#4a5d4e");
+
+    document.documentElement.dataset.theme = "dunkel";
+    act(() => root.render(<VorschauSandbox variante={basisVariante} />));
+    const dunkelSrcDoc =
+      host
+        .querySelector<HTMLIFrameElement>('iframe[data-testid="vorschau-sandbox-iframe"]')
+        ?.getAttribute("srcdoc") ?? "";
+    expect(dunkelSrcDoc).toContain("--bg:#1e2123");
+    expect(dunkelSrcDoc).toContain("--fg:#e6e8ea");
+    expect(dunkelSrcDoc).toContain("--muted:#9ea5ae");
+    expect(dunkelSrcDoc).toContain("--rule:#3b4147");
+    expect(dunkelSrcDoc).toContain("--accent:#a7c0ab");
   });
 
   it("blockiert unsichere Snippets (script, event-handler, javascript:) und zeigt Text-Fallback", () => {
