@@ -391,10 +391,19 @@ impl Client {
             // prefix is tools, then system, then messages; where the learner is changes with
             // every question, so it sits behind the mark on system.
             let ephemeral = json!({"type": "ephemeral"});
-            let fest = anfrage
-                .system
-                .find(lern_core::skills::ANSICHT_KOPF)
-                .unwrap_or(anfrage.system.len());
+            if let Some(letztes) = b["tools"].as_array_mut().and_then(|a| a.last_mut()) {
+                if let Some(obj) = letztes.as_object_mut() {
+                    obj.insert("cache_control".into(), ephemeral.clone());
+                }
+            }
+            let fest = [
+                anfrage.system.find(lern_core::skills::ANSICHT_KOPF),
+                anfrage.system.find(lern_core::didaktik_policy::REGIE_KOPF),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(anfrage.system.len());
             let (fest, ansicht) = anfrage.system.split_at(fest);
             // The API takes no empty text block.
             if !fest.is_empty() {
@@ -777,11 +786,25 @@ pub async fn tutor_zug<A: Anbieter, K: TutorKern>(
             roh: None,
         });
     }
-    nachrichten.push(lern_core::dialog::Nachricht::nutzer(frage));
+    let mut letzte = lern_core::dialog::Nachricht::nutzer(frage);
+    let kontext = kern.kontext();
+    if !kontext.trim().is_empty() {
+        letzte.teile.push(lern_core::dialog::Teil::Text(format!(
+            "# Was der Lernende gerade sieht\n\n{}",
+            kontext.trim_end()
+        )));
+    }
+    let wurf = chrono::Utc::now().timestamp_millis().unsigned_abs();
+    if let Some(witz) = frei::witz_hinweis(wurf) {
+        letzte
+            .teile
+            .push(lern_core::dialog::Teil::Text(witz.to_string()));
+    }
+    nachrichten.push(letzte);
     let mut bitte = lern_core::dialog::Bitte {
-        system: ki::system_text(prompt, &kern.kontext())
+        system: prompt.text.clone()
             + &lern_core::gedaechtnis::abschnitt(vault, chrono::Local::now().date_naive())
-            + &lern_core::redemenge::abschnitt_jetzt(vault),
+            + &lern_core::redemenge::lies(vault).abschnitt(false),
         nachrichten,
         werkzeuge: anbieter::werkzeuge_aus(Some(ki::werkzeuge_mit(&katalog))),
         wahl: lern_core::dialog::Wahl::Auto,
@@ -813,6 +836,8 @@ pub async fn tutor_zug<A: Anbieter, K: TutorKern>(
         &mut warnungen,
     )
     .await?;
+    let warmer_praefix = erste.verbrauch.tokens_cache_lesen.unwrap_or(0)
+        + erste.verbrauch.tokens_cache_schreiben.unwrap_or(0);
 
     let Some(w) = erste
         .aufrufe
@@ -913,7 +938,7 @@ pub async fn tutor_zug<A: Anbieter, K: TutorKern>(
         prompt.version,
         kern.sitzung(),
         &bitte,
-        0,
+        warmer_praefix,
         None,
         &mut |d: &str| ausgabe.stueck(d),
         &mut warnungen,
@@ -1173,5 +1198,76 @@ mod tests {
         assert_eq!(HTTP2_KEEP_ALIVE_INTERVAL, Duration::from_secs(20));
         build_http_client(Duration::from_secs(60), false).unwrap();
         build_http_client(Duration::from_secs(60), true).unwrap();
+    }
+
+    #[test]
+    fn canary_bf_t01_body_marks_last_tool_and_splits_regie_kopf_out_of_cached_system() {
+        use lern_core::didaktik_policy::REGIE_KOPF;
+        use lern_core::skills::ANSICHT_KOPF;
+        use serde_json::json;
+
+        let client = super::Client::neu("sk-test", super::Konfig::default()).unwrap();
+        let ephemeral = json!({"type": "ephemeral"});
+        let tools = json!([
+            {"name": "alpha", "description": "a", "input_schema": {"type": "object"}},
+            {"name": "beta", "description": "b", "input_schema": {"type": "object"}}
+        ]);
+
+        let system = format!("Feste Regeln.\n\n{REGIE_KOPF}\nPhase 1/5{ANSICHT_KOPF}Brett 1");
+        let body = client.body_mit_aufwand(
+            &super::Anfrage {
+                system: system.clone(),
+                messages: vec![json!({"role": "user", "content": "Hi"})],
+                tools: Some(tools.clone()),
+                tool_choice: Some(json!({"type": "auto"})),
+            },
+            Some("medium"),
+        );
+
+        let body_tools = body["tools"].as_array().unwrap();
+        assert!(body_tools[0].get("cache_control").is_none());
+        assert_eq!(body_tools[1]["cache_control"], ephemeral);
+
+        let blocks = body["system"].as_array().unwrap();
+        assert_eq!(blocks.len(), 2);
+        for b in blocks {
+            if b.get("cache_control").is_some() {
+                let t = b["text"].as_str().unwrap();
+                assert!(
+                    !t.contains(REGIE_KOPF),
+                    "cached block contains REGIE_KOPF: {t}"
+                );
+                assert!(
+                    !t.contains(ANSICHT_KOPF),
+                    "cached block contains ANSICHT_KOPF: {t}"
+                );
+            }
+        }
+        assert_eq!(
+            format!(
+                "{}{}",
+                blocks[0]["text"].as_str().unwrap(),
+                blocks[1]["text"].as_str().unwrap()
+            ),
+            system
+        );
+
+        // Even when system starts directly with REGIE_KOPF, no cached system block carries it.
+        let nur_regie = client.body_mit_aufwand(
+            &super::Anfrage {
+                system: format!("{REGIE_KOPF}\nPhase 1/5"),
+                messages: vec![json!({"role": "user", "content": "Hi"})],
+                tools: Some(tools),
+                tool_choice: Some(json!({"type": "auto"})),
+            },
+            None,
+        );
+        if let Some(arr) = nur_regie["system"].as_array() {
+            for b in arr {
+                if b.get("cache_control").is_some() {
+                    assert!(!b["text"].as_str().unwrap().contains(REGIE_KOPF));
+                }
+            }
+        }
     }
 }

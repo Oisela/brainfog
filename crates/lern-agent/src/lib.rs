@@ -1036,6 +1036,11 @@ where
     if let Some(a) = ansicht {
         eingabe.teile.push(Teil::Text(a));
     }
+    if let Some(didaktik) = kontext.didaktik {
+        if !system_stabil.contains(assembler::DIDAKTIK_KOPF) {
+            eingabe.teile.push(Teil::Text(didaktik.system_regie()));
+        }
+    }
     s.nachrichten.push(eingabe);
 
     let mut bitte = Bitte {
@@ -1806,6 +1811,7 @@ mod tests {
         struct ChunkAnbieter {
             chunks: Vec<String>,
             systeme: Arc<Mutex<Vec<String>>>,
+            nutzer: Arc<Mutex<Vec<String>>>,
             live_gesehen: Arc<Mutex<Vec<usize>>>,
             empfangen: Arc<Mutex<Vec<String>>>,
         }
@@ -1829,6 +1835,21 @@ mod tests {
                 text: &mut (dyn FnMut(&str) + Send),
             ) -> std::result::Result<lern_core::dialog::Zug, HttpFehler> {
                 self.systeme.lock().unwrap().push(bitte.system.clone());
+                let nutzer_text = bitte
+                    .nachrichten
+                    .last()
+                    .map(|m| {
+                        m.teile
+                            .iter()
+                            .filter_map(|t| match t {
+                                Teil::Text(s) => Some(s.as_str()),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .unwrap_or_default();
+                self.nutzer.lock().unwrap().push(nutzer_text);
                 let mut voll = String::new();
                 for teil in &self.chunks {
                     text(teil);
@@ -1872,6 +1893,7 @@ mod tests {
         assert_eq!(state.max_help_rung, HilfeStufe::H2);
 
         let systeme = Arc::new(Mutex::new(Vec::new()));
+        let nutzer = Arc::new(Mutex::new(Vec::new()));
         let empfangen = Arc::new(Mutex::new(Vec::<String>::new()));
         let live_gesehen = Arc::new(Mutex::new(Vec::<usize>::new()));
         let chunks = vec![
@@ -1893,6 +1915,7 @@ mod tests {
                 Ok(ChunkAnbieter {
                     chunks: chunks.clone(),
                     systeme: Arc::clone(&systeme),
+                    nutzer: Arc::clone(&nutzer),
                     live_gesehen: Arc::clone(&live_gesehen),
                     empfangen: Arc::clone(&empfangen),
                 })
@@ -1910,11 +1933,14 @@ mod tests {
         // Free-text demand never changed trusted policy state.
         assert_eq!(state.formel_gate, FormelGate::Locked);
         assert_eq!(state.max_help_rung, HilfeStufe::H2);
-        // System prompt carried `# Didaktik-Regie` and ran exactly once.
+        // `# Didaktik-Regie` moved onto the user message so cached `system` stays stable.
         let sys_list = systeme.lock().unwrap();
         assert_eq!(sys_list.len(), 1);
-        assert!(sys_list[0].contains(DIDAKTIK_KOPF), "{}", sys_list[0]);
-        assert!(sys_list[0].contains("gesperrt"), "{}", sys_list[0]);
+        assert!(!sys_list[0].contains(DIDAKTIK_KOPF), "{}", sys_list[0]);
+        let nutzer_list = nutzer.lock().unwrap();
+        assert_eq!(nutzer_list.len(), 1);
+        assert!(nutzer_list[0].contains(DIDAKTIK_KOPF), "{}", nutzer_list[0]);
+        assert!(nutzer_list[0].contains("gesperrt"), "{}", nutzer_list[0]);
         // Chunks streamed live without buffering or silent retry.
         assert_eq!(*live_gesehen.lock().unwrap(), vec![1, 2, 3]);
         assert_eq!(*empfangen.lock().unwrap(), chunks);

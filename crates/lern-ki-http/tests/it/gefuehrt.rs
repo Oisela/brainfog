@@ -190,9 +190,16 @@ async fn a_turn_streams_a_short_answer_and_is_accounted() {
 
     let sent = f.anfrage(0);
     assert!(sent.system.contains("Jetzt misst du"));
+    assert!(!sent.system.contains("Was der Lernende gerade sieht"));
     assert_eq!(
         sent.messages[0]["content"][0]["text"],
         "Mein Thema: Federpendel"
+    );
+    assert!(
+        sent.messages[0]
+            .to_string()
+            .contains("Was der Lernende gerade sieht"),
+        "volatile context must be attached to the user message"
     );
     assert_eq!(sent.tools.unwrap()[0]["name"], "plan_setzen");
 
@@ -268,6 +275,14 @@ async fn a_finished_step_leads_to_the_next_prediction_in_the_same_turn() {
     zug(&f, &mut s, Zugart::Weiter).await.0.unwrap();
     s.aktion(TutorAktion::PlanOk).unwrap();
     zug(&f, &mut s, Zugart::Weiter).await.0.unwrap();
+    let nach_plan_ok = f.anfrage(1);
+    let letzte = nach_plan_ok.messages.last().unwrap();
+    assert_eq!(letzte["role"], "user");
+    assert!(
+        letzte.to_string().contains("Was der Lernende gerade sieht")
+            && letzte.to_string().contains("Kraft"),
+        "plan.kontext must reach the last user message after PlanOk: {letzte}"
+    );
     s.aktion(eingabe("Langsamer")).unwrap();
     zug(&f, &mut s, Zugart::Weiter).await.0.unwrap();
     s.aktion(eingabe("Die Periode wächst")).unwrap();
@@ -380,9 +395,10 @@ async fn an_attempt_is_judged_with_the_solution_in_the_context() {
     .unwrap();
     let (a, _) = zug(&f, &mut s, Zugart::Weiter).await;
     assert!(a.unwrap().ends_with('?'));
-    assert!(f.anfrage(1).system.contains("GEHEIM"));
     let sent = f.anfrage(1);
+    assert!(!sent.system.contains("GEHEIM"));
     let letzte = sent.messages.last().unwrap();
+    assert!(letzte.to_string().contains("GEHEIM"));
     assert!(letzte["content"][0]["text"]
         .as_str()
         .unwrap()
@@ -833,4 +849,50 @@ async fn no_guided_turn_forces_a_tool() {
     let _ = zug(&f, &mut s, Zugart::Weiter).await;
     let wahl = f.anfrage(0).tool_choice.unwrap();
     assert_eq!(wahl["type"], "auto");
+}
+
+#[tokio::test]
+async fn canary_bf_t01_gefuehrter_zug_system_stays_byte_identical_across_changing_context() {
+    let (_d, v) = vault();
+    let mut s = sitzung(&v, TutorModus::Ueben);
+    let aufgabe = json!({"aufgabe": "Aufgabe", "loesung": "GEHEIM", "hinweise": ["a"]});
+    let f = Fake::neu(vec![
+        werkzeug("", "aufgabe_stellen", aufgabe),
+        werkzeug("", "versuch_bewerten", json!({"ergebnis": "falsch"})),
+        text("Der Ansatz bricht beim Vorzeichen. Woher kommt es?"),
+        werkzeug("", "versuch_bewerten", json!({"ergebnis": "richtig"})),
+        text("Genau, das Vorzeichen stimmt jetzt. Was folgt für die Kraft?"),
+    ]);
+    zug(&f, &mut s, Zugart::NeueAufgabe).await.0.unwrap();
+    s.aktion(TutorAktion::Versuch {
+        text: "Mein erster Ansatz".into(),
+        sicherheit: Some(40),
+        weiss_nicht: false,
+    })
+    .unwrap();
+    zug(&f, &mut s, Zugart::Weiter).await.0.unwrap();
+
+    s.aktion(TutorAktion::Versuch {
+        text: "Mein korrigierter Ansatz".into(),
+        sicherheit: Some(90),
+        weiss_nicht: false,
+    })
+    .unwrap();
+    zug(&f, &mut s, Zugart::Weiter).await.0.unwrap();
+
+    // Requests 1 & 2 are Turn 1 (Versuch 1 + tool round); requests 3 & 4 are Turn 2 (Versuch 2).
+    let req1 = f.anfrage(1);
+    let req2 = f.anfrage(3);
+    assert_eq!(req1.system, req2.system, "system must be byte-identical");
+    assert!(!req1.system.contains("GEHEIM"));
+    assert!(!req2.system.contains("GEHEIM"));
+    assert!(!req1.system.contains("kleinen Witz"));
+    assert!(
+        req1.messages.last().unwrap().to_string().contains("GEHEIM"),
+        "volatile step context must be attached to the last user message"
+    );
+    assert!(
+        req2.messages.last().unwrap().to_string().contains("GEHEIM"),
+        "volatile step context must be attached to the last user message"
+    );
 }

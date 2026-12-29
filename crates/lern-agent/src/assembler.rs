@@ -108,13 +108,6 @@ pub fn baue_system(vault: &Vault, sitzung: Id, system: &str, kontext: &ZugKontex
         }
     }
 
-    // Appended last so earlier cached blocks stay byte-identical and A/B rules cannot starve it.
-    if let Some(didaktik) = kontext.didaktik {
-        if !kacheln::hat_abschnitt(&out, DIDAKTIK_KOPF) {
-            haenge_an(&mut out, &didaktik.system_regie());
-        }
-    }
-
     out
 }
 
@@ -594,23 +587,11 @@ mod tests {
                 ..ZugKontext::default()
             },
         );
-        assert!(mit.starts_with(&ohne), "prefix must stay cache-identical");
-        assert_eq!(mit.matches(DIDAKTIK_KOPF).count(), 1);
-        assert!(
-            mit.contains("Phase 1/5") && mit.contains("gesperrt"),
-            "{mit}"
+        assert_eq!(
+            mit, ohne,
+            "volatile Didaktik-Regie must not mutate stable system"
         );
-
-        let doppelt = baue_system(
-            &v,
-            Id::new(),
-            &mit,
-            &ZugKontext {
-                didaktik: Some(&state),
-                ..ZugKontext::default()
-            },
-        );
-        assert_eq!(doppelt.matches(DIDAKTIK_KOPF).count(), 1);
+        assert!(!mit.contains(DIDAKTIK_KOPF), "{mit}");
     }
 
     #[test]

@@ -541,3 +541,44 @@ async fn a_dropped_transport_call_closes_its_reservation() {
     assert_eq!(ereignisse[1]["zustand"], "fertig");
     assert_eq!(ereignisse[1]["tokens_aus"], 10);
 }
+
+#[tokio::test]
+async fn canary_bf_t01_tutor_zug_system_stays_byte_identical_across_changing_context() {
+    let (_d, v) = vault();
+    let (url, srv) = server(vec![text_stream(&["Gut."]), text_stream(&["Weiter."])]).await;
+    let c = client(&url);
+    let prompt = ki::standard_prompt();
+    let mut s1 = lektion(&v, Stufe::A);
+    let mut s2 = ohne_frage(&v, Stufe::A);
+    assert_ne!(
+        lern_core::ki::TutorKern::kontext(&s1),
+        lern_core::ki::TutorKern::kontext(&s2)
+    );
+
+    tutor_zug(&c, &v, &mut s1, &prompt, &[], "Frage 1?", &mut |_| {})
+        .await
+        .unwrap();
+    tutor_zug(&c, &v, &mut s2, &prompt, &[], "Frage 2?", &mut |_| {})
+        .await
+        .unwrap();
+
+    let anfragen = srv.await.unwrap();
+    assert_eq!(anfragen.len(), 2);
+    let b1 = body(&anfragen[0]);
+    let b2 = body(&anfragen[1]);
+    assert_eq!(b1["system"], b2["system"], "system must be byte-identical");
+    assert!(b1["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string()
+        .contains("Was der Lernende gerade sieht"));
+    assert!(b2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string()
+        .contains("Was der Lernende gerade sieht"));
+}

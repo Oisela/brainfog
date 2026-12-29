@@ -397,10 +397,15 @@ async fn tutor_turn_answers_the_tool_once_and_logs_every_call() {
 
     let anfragen = server.await.unwrap();
     let erste = body(&anfragen[0]);
-    // The context, then how much to talk (RM1).
+    // System stays static (prompt + Redemenge); volatile context lives on the user message.
     let system = erste["system"][0]["text"].as_str().unwrap();
-    let (vorn, _) = system.split_once("\n\n# Redemenge\n\n").unwrap();
-    assert!(vorn.ends_with("Kontext X"), "{system}");
+    assert!(system.contains("\n\n# Redemenge\n\n"), "{system}");
+    assert!(!system.contains("Kontext X"), "{system}");
+    assert!(
+        erste["messages"][0].to_string().contains("Kontext X"),
+        "{}",
+        erste["messages"][0]
+    );
     assert_eq!(erste["tools"][0]["name"], "hinweis_anfordern");
     let zweite = body(&anfragen[1]);
     assert_eq!(zweite["tool_choice"], json!({"type": "none"}));
