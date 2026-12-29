@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import {
+  AKZENTE,
   aktuelleAnimationen,
   aufAkzent,
   aufgeloestesThema,
+  GRUND_DUNKEL,
+  GRUND_HELL,
   hexZuRgb,
   kontrastFarbe,
   kontrastVerhaeltnis,
@@ -242,6 +245,60 @@ describe("aufAkzent", () => {
     expect(aufAkzent("#102a5c")).toBe("#ffffff");
     expect(aufAkzent("#000000")).toBe("#ffffff");
   });
+
+  it("picks the higher-contrast WCAG foreground on mid-luminance accents (Karte 3212)", () => {
+    for (const hex of ["#e08230", "#6495ed", "#34a853", "#a084ca"]) {
+      const fg = aufAkzent(hex);
+      expect(fg).toBe("#16181a");
+      const rgb = hexZuRgb(hex)!;
+      expect(kontrastVerhaeltnis(rgb, hexZuRgb(fg)!)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
+describe("AKZENTE × GRUND_* Kontrastmatrix (Karte 3212)", () => {
+  const mischeSrgb = (a: string, anteilA: number, b: string): [number, number, number] => {
+    const ra = hexZuRgb(a)!;
+    const rb = hexZuRgb(b)!;
+    return [
+      Math.round(ra[0] * anteilA + rb[0] * (1 - anteilA)),
+      Math.round(ra[1] * anteilA + rb[1] * (1 - anteilA)),
+      Math.round(ra[2] * anteilA + rb[2] * (1 - anteilA)),
+    ];
+  };
+
+  it("keeps >= 4.5:1 for all 8 AKZENTE on all 8 GRUND_* presets and --accent-soft", () => {
+    for (const a of AKZENTE) {
+      const hellRgb = hexZuRgb(a.hell)!;
+      expect(kontrastVerhaeltnis(hellRgb, hexZuRgb(aufAkzent(a.hell))!)).toBeGreaterThanOrEqual(4.5);
+      for (const g of GRUND_HELL) {
+        expect(kontrastVerhaeltnis(hellRgb, hexZuRgb(g.farbe)!), `${a.id} on ${g.id} paper`).toBeGreaterThanOrEqual(4.5);
+        expect(kontrastVerhaeltnis(hellRgb, hexZuRgb(g.flaeche)!), `${a.id} on ${g.id} sheet`).toBeGreaterThanOrEqual(4.5);
+        expect(kontrastVerhaeltnis(hellRgb, mischeSrgb(a.hell, 0.14, g.farbe)), `${a.id} on ${g.id} accent-soft`).toBeGreaterThanOrEqual(4.5);
+      }
+
+      const dunkelRgb = hexZuRgb(a.dunkel)!;
+      expect(kontrastVerhaeltnis(dunkelRgb, hexZuRgb(aufAkzent(a.dunkel))!)).toBeGreaterThanOrEqual(4.5);
+      for (const g of GRUND_DUNKEL) {
+        expect(kontrastVerhaeltnis(dunkelRgb, hexZuRgb(g.farbe)!), `${a.id} on ${g.id} paper`).toBeGreaterThanOrEqual(4.5);
+        expect(kontrastVerhaeltnis(dunkelRgb, hexZuRgb(g.flaeche)!), `${a.id} on ${g.id} sheet`).toBeGreaterThanOrEqual(4.5);
+        expect(kontrastVerhaeltnis(dunkelRgb, mischeSrgb(a.dunkel, 0.2, g.farbe)), `${a.id} on ${g.id} accent-soft`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+
+    const bernstein = AKZENTE.find((a) => a.id === "bernstein")!;
+    expect(bernstein.hell).toBe("#815113");
+    expect(kontrastVerhaeltnis(hexZuRgb(bernstein.hell)!, [255, 255, 255])).toBeGreaterThanOrEqual(6.5);
+  });
+
+  it("provides ink and rule tokens on every GRUND_HELL and GRUND_DUNKEL preset", () => {
+    for (const g of [...GRUND_HELL, ...GRUND_DUNKEL]) {
+      expect(hexZuRgb(g.ink)).not.toBeNull();
+      expect(hexZuRgb(g.rule)).not.toBeNull();
+      expect(kontrastVerhaeltnis(hexZuRgb(g.ink)!, hexZuRgb(g.farbe)!)).toBeGreaterThanOrEqual(4.5);
+      expect(kontrastVerhaeltnis(hexZuRgb(g.ink)!, hexZuRgb(g.flaeche)!)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
 });
 
 describe("kontrastFarbe", () => {
@@ -261,6 +318,27 @@ describe("kontrastFarbe", () => {
         expect(angepasst).not.toBe(farbe);
         expect(kontrast(angepasst, papier)).toBeGreaterThanOrEqual(4.5);
       }
+    }
+  });
+
+  it("guards extreme custom accent hex colors in wendeDarstellungAn (Karte 3212)", () => {
+    const el = document.createElement("div");
+    try {
+      // Extreme light color on light paper -> darkened to >= 4.5:1
+      wendeDarstellungAn({ ...STANDARD, thema: "hell", grundHell: "papier", akzentHell: "#ffff00" }, el);
+      const hellAngepasst = el.style.getPropertyValue("--accent");
+      expect(hellAngepasst).not.toBe("#ffff00");
+      expect(kontrastVerhaeltnis(hexZuRgb(hellAngepasst)!, hexZuRgb("#f2f3f3")!)).toBeGreaterThanOrEqual(4.5);
+      expect(el.style.getPropertyValue("--on-accent")).toBe(aufAkzent(hellAngepasst));
+
+      // Extreme dark color on dark paper -> lightened to >= 4.5:1
+      wendeDarstellungAn({ ...STANDARD, thema: "dunkel", grundDunkel: "graphit", akzentDunkel: "#101010" }, el);
+      const dunkelAngepasst = el.style.getPropertyValue("--accent");
+      expect(dunkelAngepasst).not.toBe("#101010");
+      expect(kontrastVerhaeltnis(hexZuRgb(dunkelAngepasst)!, hexZuRgb("#16181a")!)).toBeGreaterThanOrEqual(4.5);
+      expect(el.style.getPropertyValue("--on-accent")).toBe(aufAkzent(dunkelAngepasst));
+    } finally {
+      wendeDarstellungAn(STANDARD, document.createElement("div"));
     }
   });
 });
