@@ -4,9 +4,9 @@
 //! by file name (`wb_plan.blatt`, matched to the sheet's `link`); its parts are places in the plan
 //! (`schritt`, `teil`), which become the `nr` of the sheet's part here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::DateTime;
+use chrono::{DateTime, FixedOffset};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -18,8 +18,7 @@ use crate::gehirn::lernstand::{Versuch, WbKontext};
 use crate::log::Event;
 use crate::{pdf, Id};
 
-/// The state of a part as the subject shows it, in the order a later state wins: explained
-/// beats shown beats skipped explaining beats worked out.
+/// The state of a part as the subject shows it, taken from the latest completed event.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -46,27 +45,42 @@ pub(crate) struct TeilVerlauf {
 
 #[derive(Default)]
 struct Spur {
-    erklaert: bool,
-    uebersprungen: bool,
-    gezeigt: bool,
     fertig: bool,
+    letzter_stand: Option<(Option<DateTime<FixedOffset>>, UebungStand)>,
     versuche: Vec<Versuch>,
 }
 
 impl Spur {
+    fn setze_stand(&mut self, t: Option<DateTime<FixedOffset>>, stand: UebungStand) {
+        let neuer = match (self.letzter_stand, t) {
+            (Some((Some(alt), _)), Some(neu)) => neu >= alt,
+            _ => true,
+        };
+        if neuer {
+            self.letzter_stand = Some((t, stand));
+        }
+    }
+
     fn stand(&self) -> UebungStand {
-        if self.erklaert {
-            UebungStand::Erklaert
-        } else if self.gezeigt {
-            UebungStand::Gezeigt
-        } else if self.uebersprungen {
-            UebungStand::Uebersprungen
+        if let Some((_, stand)) = self.letzter_stand {
+            stand
         } else if self.fertig {
             UebungStand::Gerechnet
         } else {
             UebungStand::Offen
         }
     }
+}
+
+/// The step shown at the top of the ladder (`hilfe: 4`) is help: he works on after it. Only the
+/// whole solution from the tutor is shown.
+fn ist_gezeigt(e: &Event) -> bool {
+    let text = |k: &str| e.get(k).and_then(Value::as_str);
+    if text("art") != Some("wb_ansatz") || text("urteil") != Some("gezeigt") {
+        return false;
+    }
+    let hilfe = e.get("hilfe").and_then(Value::as_u64).unwrap_or(0);
+    text("grund") == Some("zeitdruck") || hilfe < 4
 }
 
 /// Every part of the given sheets with anything in the logs, by `(sheet, nr)`. Answers of
@@ -90,6 +104,19 @@ pub(crate) fn verlauf(
 
     let orte = orte(sitzungen, &blaetter);
     let ctx = WbKontext::aus(sitzungen);
+    // Track shown solutions per plan-part so a later independent session is not downgraded.
+    let mut gezeigt_teile: BTreeSet<(&str, u64, Option<u64>)> = BTreeSet::new();
+    for e in sitzungen {
+        if ist_gezeigt(e) {
+            if let (Some(plan), Some(schritt)) = (
+                e.get("plan").and_then(Value::as_str),
+                e.get("schritt").and_then(Value::as_u64),
+            ) {
+                gezeigt_teile.insert((plan, schritt, e.get("teil").and_then(Value::as_u64)));
+            }
+        }
+    }
+
     for e in sitzungen {
         let text = |k: &str| e.get(k).and_then(Value::as_str);
         let (Some(plan), Some(schritt)) = (text("plan"), e.get("schritt").and_then(Value::as_u64))
@@ -101,31 +128,38 @@ pub(crate) fn verlauf(
             continue;
         };
         let s = spuren.entry(ort.clone()).or_default();
+        let zeit = || text("t").and_then(|t| DateTime::parse_from_rfc3339(t).ok());
         match text("art") {
             Some("wb_teilaufgabe") => {
-                let Some(t) = text("t").and_then(|t| DateTime::parse_from_rfc3339(t).ok()) else {
+                let Some(t) = zeit() else {
                     continue;
                 };
                 let Some((allein, _)) = ctx.teilaufgabe_wert(e, t) else {
                     continue;
                 };
-                s.fertig = true;
+                // A shown plan-part was not his work: it comes again like one he could not do.
+                let (stand, note) = if gezeigt_teile.contains(&(plan, schritt, teil)) {
+                    (UebungStand::Gezeigt, Note::Nochmal)
+                } else {
+                    (
+                        UebungStand::Gerechnet,
+                        if allein { Note::Gut } else { Note::Schwer },
+                    )
+                };
+                s.setze_stand(Some(t), stand);
                 s.versuche.push(Versuch {
                     tag: t.date_naive(),
-                    note: if allein { Note::Gut } else { Note::Schwer },
+                    note,
                 });
             }
-            // The step shown at the top of the ladder (`hilfe: 4`) is help: he works on after
-            // it. Only the whole solution from the tutor is shown.
-            Some("wb_ansatz") if text("urteil") == Some("gezeigt") => {
-                let hilfe = e.get("hilfe").and_then(Value::as_u64).unwrap_or(0);
-                if text("grund") == Some("zeitdruck") || hilfe < 4 {
-                    s.gezeigt = true;
-                }
+            Some("wb_ansatz") if ist_gezeigt(e) => {
+                s.setze_stand(zeit(), UebungStand::Gezeigt);
             }
             Some("wb_erklaeren") => match text("urteil") {
-                Some("ohne_korrektur" | "mit_korrektur") => s.erklaert = true,
-                Some("uebersprungen") => s.uebersprungen = true,
+                Some("ohne_korrektur" | "mit_korrektur") => {
+                    s.setze_stand(zeit(), UebungStand::Erklaert);
+                }
+                Some("uebersprungen") => s.setze_stand(zeit(), UebungStand::Uebersprungen),
                 _ => {}
             },
             _ => {}
@@ -134,20 +168,14 @@ pub(crate) fn verlauf(
 
     spuren
         .into_iter()
-        .map(|(k, s)| {
-            let mut versuche = s.versuche.clone();
-            // A shown part was not his work: it comes again like one he could not do.
-            if s.gezeigt {
-                for v in &mut versuche {
-                    v.note = Note::Nochmal;
-                }
-            }
-            versuche.sort_by_key(|v| v.tag);
+        .map(|(k, mut s)| {
+            let stand = s.stand();
+            s.versuche.sort_by_key(|v| v.tag);
             (
                 k,
                 TeilVerlauf {
-                    stand: s.stand(),
-                    versuche,
+                    stand,
+                    versuche: s.versuche,
                 },
             )
         })
