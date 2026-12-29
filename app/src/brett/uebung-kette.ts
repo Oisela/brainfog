@@ -129,27 +129,35 @@ export const ketteStore = {
     if (!z || !s || (!weissNicht && z.gefragt === schrittId(s))) return;
     const id = schrittId(s);
     setze({ ...z, gefragt: id, fehler: null, hinweis: null });
-    const ok = await freiSteuerung.frage(weissNicht ? "Weiß nicht." : KETTE_FRAGE, kontext(z.brett), (_f, k, stueck) =>
-      ketteApi.frage(z.brett, z.kette.thema, id, weissNicht, k, stueck),
-    );
-    if (!ok && zustand) setze({ ...zustand, gefragt: null, fehler: "Der Tutor hat den Schritt nicht gestellt." });
+    let ok = false;
+    let fehler = "Der Tutor hat den Schritt nicht gestellt.";
+    try {
+      ok = await freiSteuerung.frage(weissNicht ? "Weiß nicht." : KETTE_FRAGE, kontext(z.brett), (_f, k, stueck) =>
+        ketteApi.frage(z.brett, z.kette.thema, id, weissNicht, k, stueck),
+      );
+    } catch (e) {
+      fehler = fehlerText(e);
+    }
+    if (!ok && zustand?.seit === z.seit) setze({ ...zustand, gefragt: null, fehler });
   },
   /** After each turn of the tutor: what he judged moves left, then the next step is asked. */
   async nachRunde(): Promise<void> {
     const z = zustand;
     if (!z) return;
+    let neu = false;
     try {
       const b = await ketteApi.beurteilt(z.brett, z.seit);
       const beurteilt = Object.fromEntries(b.map((x) => [x.schritt, x.satz]));
-      const neu = Object.keys(beurteilt).some((k) => !(k in z.beurteilt));
+      neu = Object.keys(beurteilt).some((k) => !(k in z.beurteilt));
       const stand = neu ? await aktualisiereStand(z.kette.thema, z.kette.stand) : z.kette.stand;
       if (zustand?.seit !== z.seit) return;
       setze({ ...zustand, beurteilt, kette: { ...zustand.kette, stand } });
     } catch (e) {
-      if (zustand) setze({ ...zustand, fehler: fehlerText(e) });
+      if (zustand?.seit === z.seit) setze({ ...zustand, fehler: fehlerText(e) });
       return;
     }
-    if (!freiSteuerung.laeuft()) await ketteStore.frage();
+    // Only advance on a new verdict and without a pending error; otherwise a failed `frage()` would loop.
+    if (neu && !zustand?.fehler && !freiSteuerung.laeuft()) await ketteStore.frage();
   },
   weissNicht: () => ketteStore.frage(true),
   /** „Überspringen“: a start counts as skipped (`wb_ansatz`), a card is left for later. */
