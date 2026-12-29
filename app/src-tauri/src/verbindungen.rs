@@ -1024,7 +1024,7 @@ where
 
 fn abruf_fehlertext(e: HttpFehler, key: &str) -> String {
     let meldung = match e {
-        HttpFehler::KeineVerbindung(_) => "Keine Verbindung zum Anbieter.".into(),
+        HttpFehler::KeineVerbindung(_) => "Anbieter nicht erreichbar.".into(),
         HttpFehler::Netz(m) if !m.trim().is_empty() => m,
         HttpFehler::Netz(_) => "Die Modellliste konnte nicht abgerufen werden.".into(),
         andere => andere.to_string(),
@@ -2339,7 +2339,7 @@ mod tests {
                 HttpFehler::KeineVerbindung("error sending request".into()),
                 "sk-geheim",
             ),
-            "Keine Verbindung zum Anbieter."
+            "Anbieter nicht erreichbar."
         );
         assert_eq!(
             abruf_fehlertext(

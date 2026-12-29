@@ -254,29 +254,105 @@ describe("Verbindungen", () => {
       const status = bereich().querySelector('[role="status"]')!;
       expect(status.textContent).toBe("Für Abo-Verbindungen gilt die eingebaute Modellliste.");
       expect(status.className).not.toContain("fehler");
-      expect(events).toBeGreaterThanOrEqual(1);
+      expect(events).toBe(0);
 
       // Missing trailing punctuation in provider error gets a clean period before "Die letzte Liste bleibt."
       api.modelleAktualisieren = vi.fn(async () => ({
         abgerufen: null,
         geaendert: false,
-        fehler: ["OpenAI: Anbieter nicht erreichbar"],
+        fehler: ["OpenAI: Die Anfrage wurde abgelehnt (400): ungültige Anfrage"],
       }));
       await act(async () => knopf(div, "Modelle aktualisieren").click());
       expect(bereich().querySelector('[role="status"]')!.textContent).toBe(
-        "OpenAI: Anbieter nicht erreichbar. Die letzte Liste bleibt.",
+        "OpenAI: Die Anfrage wurde abgelehnt (400): ungültige Anfrage. Die letzte Liste bleibt.",
       );
+      expect(events).toBe(0);
 
       // Multiple errors where the last lacks a period also get clean punctuation without double dots.
       api.modelleAktualisieren = vi.fn(async () => ({
         abgerufen: null,
         geaendert: false,
-        fehler: ["OpenAI: Keine Verbindung zum Anbieter.", "Gemini: Zeitüberschreitung beim Abruf"],
+        fehler: ["OpenAI: Anbieter nicht erreichbar.", "Gemini: Die Anfrage wurde abgelehnt (400): ungültige Anfrage"],
       }));
       await act(async () => knopf(div, "Modelle aktualisieren").click());
       expect(bereich().querySelector('[role="status"]')!.textContent).toBe(
-        "OpenAI: Keine Verbindung zum Anbieter. · Gemini: Zeitüberschreitung beim Abruf. Die letzte Liste bleibt.",
+        "OpenAI: Anbieter nicht erreichbar. · Gemini: Die Anfrage wurde abgelehnt (400): ungültige Anfrage. Die letzte Liste bleibt.",
       );
+      expect(events).toBe(0);
+    } finally {
+      window.removeEventListener(VERBINDUNGEN_GEAENDERT, zaehle);
+    }
+  });
+
+  it("shows 'Keine API-Verbindung zum Aktualisieren.' for subscription-only with stale cache and for empty or ElevenLabs-only setups (3130)", async () => {
+    const { api: aboAltApi } = fake([ABO_ART]);
+    const nurAbo: Verbindungen = {
+      ...DATEN,
+      verbindungen: [DATEN.verbindungen[1]],
+      tutoren: { frei: "abo" },
+    };
+    aboAltApi.lesen = async () => ({
+      daten: nurAbo,
+      arten: [ABO_ART],
+      schluessel_da: {},
+      abo_angemeldet: true,
+      modelle_abgerufen: 1700000000,
+    });
+    aboAltApi.modelleAktualisieren = vi.fn(async () => ({ abgerufen: 1700000000, geaendert: false, fehler: [] }));
+
+    let events = 0;
+    const zaehle = () => {
+      events++;
+    };
+    window.addEventListener(VERBINDUNGEN_GEAENDERT, zaehle);
+    try {
+      const divAboAlt = await zeige(aboAltApi);
+      await act(async () => knopf(divAboAlt, "Modelle aktualisieren").click());
+      const statusAboAlt = divAboAlt.querySelector('[data-testid="modelle-aktualisieren"] [role="status"]')!;
+      expect(statusAboAlt.textContent).toBe("Keine API-Verbindung zum Aktualisieren.");
+      expect(statusAboAlt.className).not.toContain("fehler");
+      expect(events).toBe(0);
+
+      document.body.innerHTML = "";
+      const EL_ART = { art: "elevenlabs", name: "ElevenLabs", modelle: [] };
+      const nurElevenLabs: Verbindungen = {
+        ...DATEN,
+        verbindungen: [
+          { id: "el", name: "ElevenLabs", art: "elevenlabs", modelle: { normal: "", schnell: "" }, schluessel: "elevenlabs-api-key" },
+        ],
+        tutoren: {},
+      };
+      const { api: elApi } = fake([EL_ART]);
+      elApi.lesen = async () => ({
+        daten: nurElevenLabs,
+        arten: [EL_ART],
+        schluessel_da: { el: true },
+        modelle_abgerufen: null,
+      });
+      elApi.modelleAktualisieren = vi.fn(async () => ({ abgerufen: null, geaendert: false, fehler: [] }));
+      const divEl = await zeige(elApi);
+      await act(async () => knopf(divEl, "Modelle aktualisieren").click());
+      const statusEl = divEl.querySelector('[data-testid="modelle-aktualisieren"] [role="status"]')!;
+      expect(statusEl.textContent).toBe("Keine API-Verbindung zum Aktualisieren.");
+      expect(statusEl.className).not.toContain("fehler");
+      expect(events).toBe(0);
+
+      document.body.innerHTML = "";
+      const leer: Verbindungen = { ...DATEN, verbindungen: [], tutoren: {} };
+      const { api: leerApi } = fake([API_ART]);
+      leerApi.lesen = async () => ({
+        daten: leer,
+        arten: [API_ART],
+        schluessel_da: {},
+        modelle_abgerufen: null,
+      });
+      leerApi.modelleAktualisieren = vi.fn(async () => ({ abgerufen: null, geaendert: false, fehler: [] }));
+      const divLeer = await zeige(leerApi);
+      await act(async () => knopf(divLeer, "Modelle aktualisieren").click());
+      const statusLeer = divLeer.querySelector('[data-testid="modelle-aktualisieren"] [role="status"]')!;
+      expect(statusLeer.textContent).toBe("Keine API-Verbindung zum Aktualisieren.");
+      expect(statusLeer.className).not.toContain("fehler");
+      expect(events).toBe(0);
     } finally {
       window.removeEventListener(VERBINDUNGEN_GEAENDERT, zaehle);
     }

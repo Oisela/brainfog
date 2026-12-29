@@ -391,16 +391,26 @@ function ModelleAktualisieren({
     setLaeuft(true);
     try {
       const r = await api.modelleAktualisieren(true);
-      onStand(await api.lesen());
-      window.dispatchEvent(new Event(VERBINDUNGEN_GEAENDERT));
+      const aktuell = await api.lesen();
+      onStand(aktuell);
+      if (r.geaendert || r.abgerufen !== (abgerufen ?? null)) {
+        window.dispatchEvent(new Event(VERBINDUNGEN_GEAENDERT));
+      }
       if (r.fehler.length > 0) {
         const text = r.fehler.map((f) => f.trim()).filter(Boolean).join(" · ");
         const mitPunkt = !text
           ? "Die letzte Liste bleibt."
           : `${/[.!?]$/.test(text) ? text : `${text}.`} Die letzte Liste bleibt.`;
         setMeldung({ text: mitPunkt, fehler: true });
-      } else if (r.abgerufen === null && !r.geaendert) {
-        setMeldung({ text: "Für Abo-Verbindungen gilt die eingebaute Modellliste.", fehler: false });
+      } else if (!r.geaendert) {
+        const hatAbo = aktuell.daten.verbindungen.some((v) => !istKostenpflichtig(v));
+        setMeldung({
+          text:
+            hatAbo && r.abgerufen === null
+              ? "Für Abo-Verbindungen gilt die eingebaute Modellliste."
+              : "Keine API-Verbindung zum Aktualisieren.",
+          fehler: false,
+        });
       } else {
         setMeldung({ text: "Modelllisten aktualisiert.", fehler: false });
       }
