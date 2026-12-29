@@ -411,17 +411,22 @@ fn objekt_aus_text(
     let xml_versuch = || {
         parameter_xml_zu_objekt(getrimmt).or_else(|| xml_tags_zu_objekt(getrimmt, tags, pflicht))
     };
-    let json_slice = lern_core::json_auszug::objekt_slice(getrimmt);
-    let json_pos =
-        json_slice.and_then(|s| (s.as_ptr() as usize).checked_sub(getrimmt.as_ptr() as usize));
-    let json_versuch = || match json_slice.and_then(|s| serde_json::from_str::<Value>(s).ok()) {
+    let parse_json = |slice: &str| match serde_json::from_str::<Value>(slice).ok() {
         Some(Value::Object(map)) => Some(map),
         _ => None,
     };
     let xml_pos = finde_xml_start(getrimmt, tags);
+    if xml_pos.is_some_and(|x| getrimmt.find('{').is_none_or(|j| x < j)) {
+        return xml_versuch()
+            .or_else(|| lern_core::json_auszug::objekt_slice(getrimmt).and_then(parse_json));
+    }
+    let Some(slice) = lern_core::json_auszug::objekt_slice(getrimmt) else {
+        return xml_versuch();
+    };
+    let json_pos = (slice.as_ptr() as usize).checked_sub(getrimmt.as_ptr() as usize);
     if xml_pos.is_some_and(|x| json_pos.is_none_or(|j| x < j)) {
-        xml_versuch().or_else(json_versuch)
-    } else if let Some(map) = json_versuch() {
+        xml_versuch().or_else(|| parse_json(slice))
+    } else if let Some(map) = parse_json(slice) {
         if xml_pos.is_some() && !pflicht.iter().any(|k| map.contains_key(*k)) {
             xml_versuch().or(Some(map))
         } else {

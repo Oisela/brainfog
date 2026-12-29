@@ -46,8 +46,9 @@ fn zaehle_backticks(s: &str) -> usize {
 }
 
 /// Collects `(is_json, body)` slices for Markdown code fences in `text`.
-/// Inline fences (not at line start) are only recognized before the first `{` or `[` so
-/// backticks inside bare JSON string values with a text preamble are never mistaken for fences.
+/// Inline fences (not at line start) are only recognized before the first `{` or `[`, and only
+/// when they carry a `json` tag/prefix or close on the same line, so stray ```` ``` ```` in
+/// prose never swallow a real fence on a following line.
 fn zaun_bloecke(text: &str) -> Vec<(bool, &str)> {
     let erster_json = text.find(['{', '[']).unwrap_or(text.len());
     let mut bloecke = Vec::new();
@@ -68,6 +69,7 @@ fn zaun_bloecke(text: &str) -> Vec<(bool, &str)> {
                 (zaehle_backticks(ohne_ws) >= 3).then_some(pos + (zeile.len() - ohne_ws.len()))
             })
             .flatten();
+        let ist_inline = zeilenanfang_zaun.is_none();
         let zaun_pos = zeilenanfang_zaun.or_else(|| {
             (pos < erster_json)
                 .then(|| {
@@ -89,28 +91,65 @@ fn zaun_bloecke(text: &str) -> Vec<(bool, &str)> {
         let zeilenrest_ende = text[nach_ticks..]
             .find('\n')
             .map_or(text.len(), |nl| nach_ticks + nl);
-        let tag = text[nach_ticks..zeilenrest_ende].trim();
-
-        let (ist_json, inhalt_start, mehrzeilig) = if tag
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            let start_inhalt = (zeilenrest_ende + 1).min(text.len());
-            (tag.eq_ignore_ascii_case("json"), start_inhalt, true)
-        } else {
-            let ohne_ws = text[nach_ticks..].trim_start_matches([' ', '\t']);
-            let ws_len = text[nach_ticks..].len() - ohne_ws.len();
-            if ohne_ws
+        let zeilenrest = &text[nach_ticks..zeilenrest_ende];
+        let tag = zeilenrest.trim();
+        let ist_json_tag = tag
+            .strip_suffix(':')
+            .unwrap_or(tag)
+            .eq_ignore_ascii_case("json");
+        let inline_json_start = {
+            let ohne_ws = zeilenrest.trim_start_matches([' ', '\t']);
+            let ws_len = zeilenrest.len() - ohne_ws.len();
+            (ohne_ws
                 .get(..4)
                 .is_some_and(|p| p.eq_ignore_ascii_case("json"))
                 && ohne_ws[4..]
-                    .starts_with(|c: char| c.is_whitespace() || matches!(c, '{' | '[' | '`'))
-            {
-                (true, nach_ticks + ws_len + 4, false)
-            } else {
-                (false, nach_ticks, false)
-            }
+                    .starts_with(|c: char| c.is_whitespace() || matches!(c, '{' | '[' | '`')))
+            .then_some(nach_ticks + ws_len + 4)
         };
+
+        let (ist_json, inhalt_start, mehrzeilig, nur_gleiche_zeile) = if ist_json_tag
+            || (!ist_inline
+                && tag
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+        {
+            (
+                ist_json_tag,
+                (zeilenrest_ende + 1).min(text.len()),
+                true,
+                false,
+            )
+        } else if let Some(s) = inline_json_start {
+            let nach_json = text[s..zeilenrest_ende].trim_start_matches([' ', '\t']);
+            if !ist_inline
+                || nach_json.starts_with(['{', '[', '`'])
+                || finde_inline_abschluss(&text[s..zeilenrest_ende], zaun_len).is_some()
+            {
+                (true, s, false, false)
+            } else {
+                pos = nach_ticks;
+                am_zeilenanfang = false;
+                continue;
+            }
+        } else if ist_inline {
+            (false, nach_ticks, false, true)
+        } else {
+            (false, nach_ticks, false, false)
+        };
+
+        if nur_gleiche_zeile {
+            if let Some((rel_ende, rel_nach)) =
+                finde_inline_abschluss(&text[inhalt_start..zeilenrest_ende], zaun_len)
+            {
+                bloecke.push((ist_json, &text[inhalt_start..inhalt_start + rel_ende]));
+                pos = inhalt_start + rel_nach;
+            } else {
+                pos = nach_ticks;
+            }
+            am_zeilenanfang = false;
+            continue;
+        }
 
         let inhalt_rest = &text[inhalt_start..];
         let abschluss = if mehrzeilig {
@@ -405,6 +444,51 @@ mod tests {
         assert_eq!(
             array_slice("```json\n```\n```json\n[1, 2]\n```"),
             Some("[1, 2]")
+        );
+    }
+
+    #[test]
+    fn ignores_stray_inline_backticks_in_prose_and_accepts_valid_inline_fences() {
+        let prosa_text = "Hinweis: Statt ```text liefere ich JSON:\n```json\n{\"ok\": true}\n```";
+        assert_eq!(entzaune(prosa_text), r#"{"ok": true}"#);
+        assert_eq!(objekt_slice(prosa_text), Some(r#"{"ok": true}"#));
+
+        let prosa_mit_alt_json =
+            "Hinweis: Statt ```text (z. B. {\"alt\": 1}) liefere ich JSON:\n```json\n{\"neu\": 2}\n```";
+        assert_eq!(entzaune(prosa_mit_alt_json), r#"{"neu": 2}"#);
+        assert_eq!(objekt_slice(prosa_mit_alt_json), Some(r#"{"neu": 2}"#));
+
+        let prosa_leer_zaun = "Hinweis: ```\n```json\n{\"ok\": true}\n```";
+        assert_eq!(entzaune(prosa_leer_zaun), r#"{"ok": true}"#);
+        assert_eq!(objekt_slice(prosa_leer_zaun), Some(r#"{"ok": true}"#));
+
+        let prosa_offenes_zitat = "Hinweis: nutze ``` für \"Code.\n```json\n{\"ok\": true}\n```";
+        assert_eq!(entzaune(prosa_offenes_zitat), r#"{"ok": true}"#);
+        assert_eq!(objekt_slice(prosa_offenes_zitat), Some(r#"{"ok": true}"#));
+
+        let prosa_json_wort =
+            "Hinweis: Statt ```json bitte kein Markdown:\n```json\n{\"ok\": true}\n```";
+        assert_eq!(entzaune(prosa_json_wort), r#"{"ok": true}"#);
+        assert_eq!(objekt_slice(prosa_json_wort), Some(r#"{"ok": true}"#));
+
+        // Valid inline fences: same-line closed untagged, inline json, and colon-tagged json.
+        assert_eq!(entzaune("Antwort: ```{\"a\": 1}```"), r#"{"a": 1}"#);
+        assert_eq!(
+            objekt_slice("Antwort: ```{\"a\": 1}```"),
+            Some(r#"{"a": 1}"#)
+        );
+        assert_eq!(entzaune("Antwort: ```json {\"a\": 1} ```"), r#"{"a": 1}"#);
+        assert_eq!(
+            objekt_slice("Antwort: ```json {\"a\": 1} ```"),
+            Some(r#"{"a": 1}"#)
+        );
+        assert_eq!(
+            entzaune("Antwort: ```json:\n{\"a\": 1}\n```"),
+            r#"{"a": 1}"#
+        );
+        assert_eq!(
+            objekt_slice("Antwort: ```json:\n{\"a\": 1}\n```"),
+            Some(r#"{"a": 1}"#)
         );
     }
 }
