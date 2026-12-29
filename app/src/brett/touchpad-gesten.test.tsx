@@ -222,12 +222,12 @@ describe("BrettFlaeche Touchpad-Gesten (FB3388)", () => {
     expect(nachher.k).toBeCloseTo(vorher.k, 6);
   });
 
-  it("klaut kein Scroll-Event aus einer intern scrollbaren Kachel (z. B. .cm-scroller / Text), solange sie noch scrollen kann", async () => {
+  it("klaut kein Scroll-Event aus einer intern scrollbaren Kachel (.brett-web-inhalt), solange sie noch scrollen kann", async () => {
     const { welt } = await renderBrett();
 
-    // Simulate a scrollable tile container inside .brett-raum (like .cm-scroller / .brett-lektion-text / .flaechen-datei).
+    // Real scrollable tile container inside .brett-raum (.brett-web-inhalt has overflow: auto).
     const scroller = document.createElement("div");
-    scroller.className = "cm-scroller";
+    scroller.className = "brett-web-inhalt";
     scroller.style.overflowY = "auto";
     scroller.style.overflowX = "auto";
     const inhalt = document.createElement("p");
@@ -303,5 +303,170 @@ describe("BrettFlaeche Touchpad-Gesten (FB3388)", () => {
     });
     expect(pinch.defaultPrevented).toBe(true);
     expect(leseTransform(welt).k).toBeGreaterThan(vorPinch.k);
+  });
+
+  it("lässt Scrollen und Pinch-Zoom in geöffneten Popovers (.flaechen-menue, .brett-web-eingabe) nicht ans Brett durch", async () => {
+    const aendern = vi.fn(async () => BEISPIEL);
+    await act(async () => root.render(<BrettFlaeche stand={BEISPIEL} aendern={aendern} />));
+    const raum = box.querySelector<HTMLElement>(".brett-raum")!;
+    const welt = box.querySelector<HTMLElement>(".brett-welt")!;
+
+    // Open context menu (.flaechen-menue) via right-click on the board.
+    await act(async () => {
+      raum.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 220, clientY: 160 }));
+    });
+    const menue = box.querySelector<HTMLElement>(".flaechen-menue");
+    expect(menue).not.toBeNull();
+    const start = leseTransform(welt);
+
+    // Wheel scroll inside .flaechen-menue (even without overflow / with deltaX) must neither close it nor pan the board.
+    const imMenue = radEvent({ deltaX: 12, deltaY: 60 });
+    await act(async () => {
+      menue!.dispatchEvent(imMenue);
+      await naechsterFrame();
+    });
+    expect(imMenue.defaultPrevented).toBe(false);
+    expect(box.querySelector(".flaechen-menue")).not.toBeNull();
+    expect(leseTransform(welt)).toEqual(start);
+
+    // Pinch-zoom inside .flaechen-menue prevents page zoom without closing or zooming the board.
+    const zoomImMenue = radEvent({ ctrlKey: true, deltaY: -10, clientX: 220, clientY: 160 });
+    await act(async () => {
+      menue!.dispatchEvent(zoomImMenue);
+      await naechsterFrame();
+    });
+    expect(zoomImMenue.defaultPrevented).toBe(true);
+    expect(box.querySelector(".flaechen-menue")).not.toBeNull();
+    expect(leseTransform(welt)).toEqual(start);
+
+    // Scroll inside .brett-web-eingabe keeps the board still too.
+    const webPopover = document.createElement("div");
+    webPopover.className = "brett-web-eingabe";
+    const liste = document.createElement("div");
+    liste.className = "brett-web-vorschlaege";
+    webPopover.appendChild(liste);
+    raum.appendChild(webPopover);
+
+    const imWeb = radEvent({ deltaX: 8, deltaY: 40 });
+    const zoomImWeb = radEvent({ metaKey: true, deltaY: -10, clientX: 250, clientY: 180 });
+    await act(async () => {
+      liste.dispatchEvent(imWeb);
+      liste.dispatchEvent(zoomImWeb);
+      await naechsterFrame();
+    });
+    expect(imWeb.defaultPrevented).toBe(false);
+    expect(zoomImWeb.defaultPrevented).toBe(true);
+    expect(leseTransform(welt)).toEqual(start);
+  });
+
+  it("ignorierter gesturestart auf .brett-pdf.aktiv springt bei Drift nach außen nicht; blur/visibilitychange/Ablauf lösen gesteSkala", async () => {
+    const { raum, welt } = await renderBrett();
+    const pdf = document.createElement("div");
+    pdf.className = "brett-pdf aktiv";
+    welt.appendChild(pdf);
+
+    const start = leseTransform(welt);
+
+    // 1. Pinch starts on active PDF and drifts onto .brett-raum -> no whiteboard zoom jump.
+    await act(async () => {
+      pdf.dispatchEvent(gesteEvent("gesturestart", 1, 300, 200));
+      raum.dispatchEvent(gesteEvent("gesturechange", 1.6, 450, 250));
+      raum.dispatchEvent(gesteEvent("gestureend", 1.6, 450, 250));
+      await naechsterFrame();
+    });
+    expect(leseTransform(welt)).toEqual(start);
+
+    // 2. Dropped gestureend -> window blur resets gesteSkala so ctrlKey wheel works immediately.
+    await act(async () => {
+      raum.dispatchEvent(gesteEvent("gesturestart", 1, 400, 250));
+      raum.dispatchEvent(gesteEvent("gesturechange", 1.1, 400, 250));
+      window.dispatchEvent(new Event("blur"));
+      await naechsterFrame();
+    });
+    const nachGeste1 = leseTransform(welt);
+    expect(nachGeste1.k).toBeCloseTo(start.k * 1.1, 4);
+
+    await act(async () => {
+      raum.dispatchEvent(radEvent({ ctrlKey: true, deltaY: -10, clientX: 400, clientY: 250 }));
+      await naechsterFrame();
+    });
+    const nachBlurWheel = leseTransform(welt);
+    expect(nachBlurWheel.k).toBeGreaterThan(nachGeste1.k);
+
+    // 3. Dropped gestureend -> document visibilitychange also resets gesteSkala.
+    await act(async () => {
+      raum.dispatchEvent(gesteEvent("gesturestart", 1, 400, 250));
+      raum.dispatchEvent(gesteEvent("gesturechange", 1.05, 400, 250));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await naechsterFrame();
+    });
+    const nachGeste2 = leseTransform(welt);
+    await act(async () => {
+      raum.dispatchEvent(radEvent({ ctrlKey: true, deltaY: -10, clientX: 400, clientY: 250 }));
+      await naechsterFrame();
+    });
+    expect(leseTransform(welt).k).toBeGreaterThan(nachGeste2.k);
+
+    // 4. Dropped gestureend without blur/visibilitychange -> stale gesture expires before permanently locking wheel zoom.
+    const jetztSpy = vi.spyOn(Date, "now");
+    try {
+      jetztSpy.mockReturnValue(10_000);
+      await act(async () => {
+        raum.dispatchEvent(gesteEvent("gesturestart", 1, 400, 250));
+        raum.dispatchEvent(gesteEvent("gesturechange", 1.05, 400, 250));
+        await naechsterFrame();
+      });
+      const nachGeste3 = leseTransform(welt);
+      jetztSpy.mockReturnValue(10_500);
+      await act(async () => {
+        raum.dispatchEvent(radEvent({ ctrlKey: true, deltaY: -10, clientX: 400, clientY: 250 }));
+        await naechsterFrame();
+      });
+      expect(leseTransform(welt).k).toBeGreaterThan(nachGeste3.k);
+    } finally {
+      jetztSpy.mockRestore();
+    }
+  });
+
+  it("pannt über ungewählter Notiz inkl. breiter Blockformel (.cm-formel-block) und vermeidet Style-Reads über normalen Kacheln (BF-P15)", async () => {
+    const { welt } = await renderBrett();
+
+    // Unselected note containing a wide overflow-x: auto block formula (.cm-formel-block).
+    const notiz = document.createElement("div");
+    notiz.className = "brett-notiz-scroll";
+    const formel = document.createElement("div");
+    formel.className = "cm-formel-block";
+    formel.style.overflowX = "auto";
+    notiz.appendChild(formel);
+    welt.appendChild(notiz);
+    setzeScrollMetrik(formel, { clientWidth: 200, scrollWidth: 600, scrollLeft: 20 });
+
+    const start = leseTransform(welt);
+    const styleSpy = vi.spyOn(window, "getComputedStyle");
+    try {
+      const quer = radEvent({ deltaX: 35, deltaY: 0 });
+      await act(async () => {
+        formel.dispatchEvent(quer);
+        await naechsterFrame();
+      });
+      expect(quer.defaultPrevented).toBe(true);
+      expect(leseTransform(welt).x).toBeCloseTo(start.x - 35, 4);
+      expect(styleSpy).not.toHaveBeenCalled();
+
+      // Panning over an ordinary tile inside .brett-welt triggers zero getComputedStyle calls (BF-P15).
+      const kachel = welt.querySelector<HTMLElement>("[data-id]")!;
+      const vorKachel = leseTransform(welt);
+      const ueberKachel = radEvent({ deltaX: 20, deltaY: 15 });
+      await act(async () => {
+        kachel.dispatchEvent(ueberKachel);
+        await naechsterFrame();
+      });
+      expect(ueberKachel.defaultPrevented).toBe(true);
+      expect(leseTransform(welt).x).toBeCloseTo(vorKachel.x - 20, 4);
+      expect(leseTransform(welt).y).toBeCloseTo(vorKachel.y - 15, 4);
+      expect(styleSpy).not.toHaveBeenCalled();
+    } finally {
+      styleSpy.mockRestore();
+    }
   });
 });

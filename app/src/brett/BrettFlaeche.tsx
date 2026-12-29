@@ -1158,17 +1158,34 @@ export function BrettFlaeche({
     const r = raum.current;
     if (!r) return;
     type GesteEvent = Event & { scale?: number; clientX?: number; clientY?: number };
+    const POPOVER_ZIELE = ".flaechen-menue, .brett-web-eingabe";
+    const GESTE_SPERRE = `.brett-pdf.aktiv, ${POPOVER_ZIELE}`;
+    const SCROLL_SPERRE = ".brett-pdf:not(.aktiv), .brett-notiz-scroll:not([data-gewaehlt])";
+    // Restrict scroll inspection to containers that actually scroll inside `.brett-raum`,
+    // keeping wheel panning over ordinary tiles free of layout/style reads (BF-P15).
+    const SCROLL_ZIELE =
+      ".brett-lektion-text, .brett-web-inhalt, .brett-tabelle-inhalt, .lb-satz, .kachel-popup-inhalt, .brett-feld-glossar, .lesetext pre, .lesetext .katex-display, textarea";
+    const GESTE_AUSLAUF_MS = 400;
     let gesteSkala: number | null = null;
+    let gesteSperre = false;
+    let gesteZeit = 0;
+    const gesteAbbruch = () => {
+      gesteSkala = null;
+      gesteSperre = false;
+    };
     const zielElement = (t: EventTarget | null) => (t instanceof Element ? t : (t as Node | null)?.parentElement ?? null);
     const kannScrollen = (ziel: Element | null, dx: number, dy: number): boolean => {
-      if (!ziel || ziel === r || ziel.closest(".brett-pdf:not(.aktiv)")) return false;
+      if (!ziel || ziel === r || ziel.closest(SCROLL_SPERRE)) return false;
       const achse = (delta: number, pos: number, client: number, scroll: number, overflow: string) =>
         Boolean(delta) &&
         scroll > client + 1 &&
         (overflow === "auto" || overflow === "scroll" || overflow === "overlay") &&
         (delta > 0 ? pos + client < scroll - 1 : pos > 0);
-      for (let el: Element | null = ziel; el && el !== r; el = el.parentElement) {
-        if (!(el instanceof HTMLElement)) continue;
+      for (
+        let el = ziel.closest<HTMLElement>(SCROLL_ZIELE);
+        el && r.contains(el) && el !== r;
+        el = el.parentElement?.closest<HTMLElement>(SCROLL_ZIELE) ?? null
+      ) {
         const hatY = dy !== 0 && el.scrollHeight > el.clientHeight + 1;
         const hatX = dx !== 0 && el.scrollWidth > el.clientWidth + 1;
         if (!hatY && !hatX) continue;
@@ -1185,10 +1202,20 @@ export function BrettFlaeche({
     const beimRad = (e: WheelEvent) => {
       const istZoom = e.ctrlKey || e.metaKey;
       const zielEl = zielElement(e.target);
+      // Popovers keep wheel scrolling to themselves (including momentum at edges) without closing or panning the board.
+      if (zielEl?.closest(POPOVER_ZIELE)) {
+        if (istZoom) e.preventDefault();
+        return;
+      }
       if (istZoom) {
         e.preventDefault();
-        // WebKit/macOS may dispatch ctrlKey wheel alongside gesturechange; avoid double-zooming.
-        if (gesteSkala !== null || !e.deltaY) return;
+        // WebKit/macOS may dispatch ctrlKey wheel alongside gesturechange; avoid double-zooming,
+        // while releasing stale gesture state if gestureend was dropped without blur/visibilitychange.
+        if (gesteSkala !== null) {
+          if (Date.now() - gesteZeit < GESTE_AUSLAUF_MS) return;
+          gesteAbbruch();
+        }
+        if (!e.deltaY) return;
         folge(false);
         const box = raumRectRef.current ?? (raumRectRef.current = r.getBoundingClientRect());
         bewegeKam((k) => rad(k, e, e.clientX - box.left, e.clientY - box.top), true);
@@ -1212,17 +1239,25 @@ export function BrettFlaeche({
     const gesteStart = (ev: Event) => {
       const e = ev as GesteEvent;
       e.preventDefault();
-      if (zielElement(e.target)?.closest(".brett-pdf.aktiv")) return;
+      gesteSkala = null;
+      gesteSperre = Boolean(zielElement(e.target)?.closest(GESTE_SPERRE));
+      if (gesteSperre) return;
       folge(false);
       gesteSkala = typeof e.scale === "number" && Number.isFinite(e.scale) && e.scale > 0 ? e.scale : 1;
+      gesteZeit = Date.now();
     };
     const gesteAendern = (ev: Event) => {
       const e = ev as GesteEvent;
       e.preventDefault();
-      if (gesteSkala === null && zielElement(e.target)?.closest(".brett-pdf.aktiv")) return;
+      if (gesteSperre) return;
+      if (gesteSkala === null && zielElement(e.target)?.closest(GESTE_SPERRE)) {
+        gesteSperre = true;
+        return;
+      }
       const skala = typeof e.scale === "number" && Number.isFinite(e.scale) && e.scale > 0 ? e.scale : 1;
       const alt = gesteSkala ?? 1;
       gesteSkala = skala;
+      gesteZeit = Date.now();
       const faktor = skala / alt;
       if (!Number.isFinite(faktor) || faktor <= 0 || faktor === 1) return;
       folge(false);
@@ -1233,22 +1268,21 @@ export function BrettFlaeche({
     };
     const gesteEnde = (ev: Event) => {
       ev.preventDefault();
-      gesteSkala = null;
-    };
-    const gesteAbbruch = () => {
-      gesteSkala = null;
+      gesteAbbruch();
     };
     r.addEventListener("wheel", beimRad, { passive: false });
     r.addEventListener("gesturestart", gesteStart, { passive: false });
     r.addEventListener("gesturechange", gesteAendern, { passive: false });
     r.addEventListener("gestureend", gesteEnde, { passive: false });
     window.addEventListener("blur", gesteAbbruch);
+    document.addEventListener("visibilitychange", gesteAbbruch);
     return () => {
       r.removeEventListener("wheel", beimRad);
       r.removeEventListener("gesturestart", gesteStart);
       r.removeEventListener("gesturechange", gesteAendern);
       r.removeEventListener("gestureend", gesteEnde);
       window.removeEventListener("blur", gesteAbbruch);
+      document.removeEventListener("visibilitychange", gesteAbbruch);
     };
   }, [bewegeKam]);
 
