@@ -649,7 +649,8 @@ textarea.brett-eigen {
   padding-inline: var(--s1);
   color: var(--muted);
 }
-.brett-steuerung button.brett-coach-menue-knopf .symbol {
+.brett-steuerung button.brett-coach-menue-knopf .symbol,
+.brett-steuerung button.hilfe-zeichen .symbol {
   display: inline-block;
 }
 .brett-steuerung button.brett-coach-menue-knopf[aria-expanded="true"] {

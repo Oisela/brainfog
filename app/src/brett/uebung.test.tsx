@@ -1418,6 +1418,20 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     expect(await marke([schritt()], { ...uebungStand(true), ablauf: "frei" })).toBeNull();
   });
 
+  it("explains the ansatz-marke status chip via Hilfe without changing its text (#3110)", async () => {
+    befehle.wb_verlauf = () => [schritt()];
+    neu();
+    await act(async () => root.render(<Steckplatz platz="marke" brett="B1" stand={uebungStand(true)} />));
+    expect(document.querySelector<HTMLElement>('[data-testid="ansatz-marke"]')?.textContent).toBe("Anfang allein");
+    const hilfeKnopf = document.querySelector<HTMLButtonElement>("button.hilfe-zeichen")!;
+    expect(hilfeKnopf).not.toBeNull();
+    const tooltip = document.querySelector<HTMLElement>('[role="tooltip"]')!;
+    expect(tooltip.hidden).toBe(true);
+    expect(tooltip.textContent).toContain("selbst");
+    act(() => hilfeKnopf.click());
+    expect(tooltip.hidden).toBe(false);
+  });
+
   it("a free place right of the task, below every tile in its way (F1, finding 4)", () => {
     const neben = { x: 0, y: 0, b: 100, h: 50 };
     expect(freierPlatz(neben, [], 200, 100, 40)).toEqual({ x: 140, y: 0, b: 200, h: 100 });

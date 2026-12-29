@@ -256,6 +256,7 @@ async fn wizard_tutor_fragen_mit<A: Anbieter>(
     vault: &Vault,
     frage: &str,
 ) -> Result<String, String> {
+    crate::pruefung::pruefe_tutor_nicht_stumm(vault)?;
     if frage.trim().is_empty() {
         return Err("Bitte gib eine kurze Nachricht ein.".into());
     }
@@ -332,6 +333,7 @@ pub async fn plan_wizard_tutor_fragen(
     frage: String,
 ) -> Result<String, String> {
     let vault = aktueller_vault(&state)?;
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
     let daten = crate::sicherung::daten_ordner(&app)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let (v, modell, _) =
@@ -874,5 +876,95 @@ mod tests {
         .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].aufgabe.nr, "1");
+    }
+
+    #[test]
+    fn wizard_tutor_fragen_blocks_during_active_written_exam() {
+        let (_d, state, vault, _plan, _montag) = aufbau();
+        let fach =
+            lern_core::objekte::create(&vault, lern_core::objekte::Typ::Fach, "Physik", None)
+                .unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        let entwurf = lern_core::altpruefung_import::ImportEntwurf {
+            titel: "Thermo Klausur".into(),
+            fach: fach_id,
+            datum: None,
+            pruefer: None,
+            dauer_min: Some(90),
+            hilfsmittel: Vec::new(),
+            pdf_pfad: None,
+            aufgespart: true,
+            aufgaben: vec![lern_core::altpruefung_import::ImportAufgabe {
+                nr: "1".into(),
+                titel: "Carnot".into(),
+                punkte: 10.0,
+                thema: None,
+                pdf_seite: None,
+                text: None,
+            }],
+        };
+        let erg = crate::pruefung::import_speichern_von(&state, &entwurf).unwrap();
+        let probe_id = crate::pruefung::probe_starten_optionen_von(
+            &state,
+            &erg.id.to_string(),
+            &lern_core::probepruefung::ProbeStartOptionen {
+                limit_min: None,
+                zeit_aktiv: false,
+                schreib_modus: Some("app".into()),
+                zwischen_korrektur: false,
+                brett_id: None,
+            },
+        )
+        .unwrap();
+
+        struct NieAufrufen;
+        impl Anbieter for NieAufrufen {
+            fn modell_name(&self) -> &str {
+                "nie"
+            }
+
+            fn antwort_grenze(&self) -> u32 {
+                1024
+            }
+
+            fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+                10
+            }
+
+            fn kostet(&self) -> bool {
+                false
+            }
+
+            async fn sende_bitte(
+                &self,
+                _bitte: &Bitte,
+                _text: &mut (dyn FnMut(&str) + Send),
+            ) -> Result<lern_core::dialog::Zug, lern_ki_http::HttpFehler> {
+                panic!("provider must not be called while written exam is active");
+            }
+        }
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let err = rt
+            .block_on(wizard_tutor_fragen_mit(
+                &NieAufrufen,
+                &vault,
+                "Hilf mir bei Aufgabe 1",
+            ))
+            .unwrap_err();
+        assert!(err.contains("stummgeschaltet"), "{err}");
+
+        crate::probe_abgeben_von(&state, &probe_id).unwrap();
+        let ok = FakeAnbieter {
+            stop: Stop::Ende,
+            text: "Wieder erlaubt",
+        };
+        assert_eq!(
+            rt.block_on(wizard_tutor_fragen_mit(&ok, &vault, "Plan anpassen"))
+                .unwrap(),
+            "Wieder erlaubt"
+        );
     }
 }

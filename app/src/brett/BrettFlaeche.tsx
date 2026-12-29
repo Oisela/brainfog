@@ -19,6 +19,7 @@ import { meldeBrettStand } from "./stift-bild";
 import { hilfe1Paare, uebungAngaben } from "./uebung";
 import { meldeKisten } from "../buehne/zustand";
 import { obersterDialog } from "../design/Dialog";
+import { Hilfe } from "../design/Hilfe";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
 import { useNavigation } from "../layout/navigation";
@@ -2623,8 +2624,8 @@ export function BrettFlaeche({
           abdecken.gesamt === 0 && !abdecken.aktiv
             ? "Keine abdeckbaren Kacheln auf diesem Brett"
             : abdecken.aktiv
-              ? "Abdeck-Modus beenden"
-              : "Kacheln zum Abfragen abdecken"
+              ? "Abdeck-Modus beenden (Esc)"
+              : "Abdeck-Modus: Kacheln zum Selbstabfragen verdecken, einzeln aufdecken und mit Gewusst/Nochmal bewerten"
         }
         data-testid="brett-abdecken-schalter"
         onClick={abdecken.startenOderBeenden}
@@ -2632,11 +2633,16 @@ export function BrettFlaeche({
         <SymbolBild name="liveblick" />
         <span className="brett-wort">Abdecken</span>
       </button>
+      <Hilfe
+        name="Abdeck-Modus"
+        text="Deckt Inhalts-Kacheln zum Selbstabfragen ab (Überschriften bleiben sichtbar). Klicke eine Kachel zum Aufdecken, markiere sie mit „Gewusst“ (G) oder „Nochmal“ (N) und wiederhole offene Punkte mit „Nur Nochmal“. Esc beendet den Modus."
+      />
       {/* Last, so appearing moves nothing under the pointer (F9). */}
       {(blick || fahrZiel) && !folgend && (
         <button
           type="button"
           className="brett-zum-tutor"
+          title="Ansicht wieder auf den aktuellen Schritt des Tutors ausrichten und automatisch folgen"
           onClick={() => {
             if (kapitel.current.some((id) => kisten.has(id))) return zeigeKapitelJetzt.current();
             folge(true);
@@ -2874,7 +2880,7 @@ export function BrettFlaeche({
               const mx = el as { buchstabe?: string; aufdecken?: boolean };
               const k = kistenJetzt.get(el.id);
               if (!k || (!mx.buchstabe && !mx.aufdecken)) return null;
-              const verdeckt = mx.aufdecken === true && !aufgedecktZellen.has(el.id);
+              const verdeckt = !abdecken.aktiv && mx.aufdecken === true && !aufgedecktZellen.has(el.id);
               return [
                 verdeckt && (
                   <button

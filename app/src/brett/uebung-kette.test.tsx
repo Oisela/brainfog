@@ -392,3 +392,105 @@ describe("Karten-Kette auf dem Brett (PR #870, Befund 1)", () => {
     expect(ketteStore.zustand()).toBeNull();
   });
 });
+
+describe("Karten-Kette Fehlerbehandlung (VF-02)", () => {
+  function simuliereTutor() {
+    let laeuft = false;
+    const lauscher = new Set<() => void>();
+    const melde = () => lauscher.forEach((l) => l());
+    vi.spyOn(freiSteuerung, "laeuft").mockImplementation(() => laeuft);
+    vi.spyOn(freiSteuerung, "abonniere").mockImplementation((l) => {
+      lauscher.add(l);
+      return () => lauscher.delete(l);
+    });
+    vi.spyOn(freiSteuerung, "frage").mockImplementation(async (text, k, r) => {
+      laeuft = true;
+      melde();
+      try {
+        await r!(text, k, () => {});
+        laeuft = false;
+        melde();
+        return true;
+      } catch {
+        laeuft = false;
+        melde();
+        return false;
+      }
+    });
+    return {
+      endeRunde: () => {
+        laeuft = true;
+        melde();
+        laeuft = false;
+        melde();
+      },
+    };
+  }
+
+  it("löst bei Tutor-Fehler trotz Race-Condition mit nachRunde keine endlose Retry-Schleife aus", async () => {
+    simuliereTutor();
+    befehle.steuerung_kette = () => beispielKette();
+    let anfragen = 0;
+    befehle.tutor_kette = () => {
+      anfragen++;
+      // Cap prevents test hang if the endless retry bug regresses.
+      if (anfragen > 5) return { text: "", karten: [], vorhaben: [], abgelehnt: false, warnungen: [] };
+      throw new Error("Offline");
+    };
+    let fertigBeurteilt!: (v: { schritt: string; satz: string | null }[]) => void;
+    befehle.kette_beurteilt = () => new Promise((r) => (fertigBeurteilt = r));
+
+    await ketteStore.starte("T-LINSEN", "B1");
+    expect(ketteStore.zustand()?.gefragt).toBeNull();
+    expect(ketteStore.zustand()?.fehler).toBe("Der Tutor hat den Schritt nicht gestellt.");
+
+    // nachRunde() finishes after frage() already reset gefragt = null.
+    fertigBeurteilt([]);
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(aufrufe("tutor_kette")).toHaveLength(1);
+    expect(ketteStore.zustand()?.fehler).toBe("Der Tutor hat den Schritt nicht gestellt.");
+    expect(ketteStore.zustand()?.gefragt).toBeNull();
+  });
+
+  it("erlaubt nach einem Fehler (false oder Exception) einen sauberen manuellen Retry und schaltet bei neuem Urteil weiter", async () => {
+    const tutor = simuliereTutor();
+    let beurteilt: { schritt: string; satz: string | null }[] = [];
+    befehle.steuerung_kette = () => beispielKette();
+    befehle.kette_beurteilt = () => beurteilt;
+    let fehlschlag = true;
+    befehle.tutor_kette = () => {
+      if (fehlschlag) throw new Error("Rate-Limit");
+      return { text: "Frage", karten: [], vorhaben: [], abgelehnt: false, warnungen: [] };
+    };
+
+    await ketteStore.starte("T-LINSEN", "B1");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(aufrufe("tutor_kette")).toHaveLength(1);
+    expect(ketteStore.zustand()?.fehler).toBe("Der Tutor hat den Schritt nicht gestellt.");
+
+    // Explicit manual retry clears the error and asks the step again.
+    fehlschlag = false;
+    await ketteStore.frage();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(aufrufe("tutor_kette")).toHaveLength(2);
+    expect(aufrufe("tutor_kette")[1]).toMatchObject({ schritt: "K-FORMEL" });
+    expect(ketteStore.zustand()?.fehler).toBeNull();
+    expect(ketteStore.zustand()?.gefragt).toBe("K-FORMEL");
+
+    // Regular progress on neu === true still advances to the next step.
+    beurteilt = [{ schritt: "K-FORMEL", satz: null }];
+    tutor.endeRunde();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(aufrufe("tutor_kette")).toHaveLength(3);
+    expect(aufrufe("tutor_kette")[2]).toMatchObject({ schritt: "BLATT5#2" });
+    expect(ketteStore.zustand()?.fehler).toBeNull();
+
+    // Also handles unexpected rejection from freiSteuerung.frage cleanly.
+    vi.spyOn(freiSteuerung, "frage").mockRejectedValueOnce(new Error("Unerwartet"));
+    await ketteStore.frage(true);
+    expect(ketteStore.zustand()?.gefragt).toBeNull();
+    expect(ketteStore.zustand()?.fehler).toBe("Unerwartet");
+  });
+});
+

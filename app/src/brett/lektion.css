@@ -329,6 +329,7 @@
 }
 .lektion-live-kopf {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
@@ -336,6 +337,41 @@
   border-bottom: 1px solid var(--rule);
   font-size: var(--t-xs);
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.lektion-live-titel {
+  font-weight: 600;
+  color: var(--ink);
+}
+.lektion-live-kopf-rechts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+button.lektion-live-kopieren {
+  height: var(--knopf-h-klein);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  line-height: 1;
+}
+button.lektion-live-kopieren:hover {
+  background: var(--faint);
+}
+.lektion-live-bilanz {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  padding-bottom: var(--s1);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--t-xs);
   font-variant-numeric: tabular-nums;
 }
 .lektion-live-liste {
@@ -356,8 +392,9 @@
 }
 .lektion-live-zeile {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s2);
+  gap: var(--s1) var(--s2);
   min-width: 0;
   font-size: var(--t-xs);
   line-height: var(--lh-s);
@@ -367,6 +404,7 @@
   color: var(--muted);
 }
 .lektion-live-text {
+  flex: 1 1 12rem;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -381,6 +419,32 @@
   color: var(--accent);
   font-size: var(--t-xs);
   font-weight: 500;
+}
+.lektion-live-quelle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0 var(--s1);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lektion-live-zeile .lektion-live-quelle {
+  margin-left: auto;
+}
+.lektion-live-quelle.code {
+  border-color: color-mix(in srgb, var(--ok) 35%, var(--rule));
+  background: color-mix(in srgb, var(--ok) 10%, var(--sheet));
+  color: var(--ok);
+}
+.lektion-live-quelle.ki {
+  border-color: color-mix(in srgb, var(--status-laeuft) 35%, var(--rule));
+  background: color-mix(in srgb, var(--status-laeuft) 10%, var(--sheet));
+  color: var(--status-laeuft);
 }
 .lektion-haengt {
   margin-top: var(--s2);
@@ -449,8 +513,9 @@
   border-bottom: 1px solid var(--rule);
   font-family: var(--sans);
 }
-/* Its open menu hangs over the board's head, which comes later on the same layer. */
-.plan-uebersicht:has(.plan-menue) {
+/* Its open menu or help popover hangs over the board's head, which comes later on the same layer. */
+.plan-uebersicht:has(.plan-menue),
+.plan-uebersicht:has(.hilfe-text:not([hidden])) {
   z-index: var(--z-schwebend);
 }
 /* Title and Cortex stay whole on the left; short of room they are cut at the end, never at the

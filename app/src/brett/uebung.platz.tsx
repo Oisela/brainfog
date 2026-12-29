@@ -10,6 +10,7 @@ import { KettenZeichen } from "./KettenZeichen";
 import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
 import { UebungSelbst } from "./UebungSelbst";
 import { useKette } from "./uebung-kette";
+import { Hilfe } from "../design/Hilfe";
 import { fuelle, Steckplatz, type Plaetze } from "../design/steckplatz";
 import { fokussiereTutorFeld } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -422,26 +423,40 @@ export function UebungMarke({ brett, stand }: Plaetze["marke"]) {
   const a = ansatzStand(useVerlauf(brett), stand);
   if (!a && !kette) return null;
   const gefuehrt = a ? a.urteil === "gezeigt" || a.urteil === "uebersprungen" || (!a.urteil && !stand.selbst) : false;
-  const [text, f] = !a
-    ? ["", ""]
+  const [text, f, info] = !a
+    ? ["", "", ""]
     : a.theorie !== null
-      ? [`Theorie ${a.theorie}/${THEORIE_SCHRITTE}`, "skript"]
+      ? [
+          `Theorie ${a.theorie}/${THEORIE_SCHRITTE}`,
+          "skript",
+          "Aktueller Schritt im kurzen Theorieteil vor den Aufgaben.",
+        ]
       : gefuehrt
-      ? ["geführt", "hilfe"]
-      : a.urteil !== "allein" && a.stufe > 0
-        ? [`Hilfe ${a.stufe}`, a.stufe === 2 ? "skript" : "hilfe"]
-        : ["Anfang allein", "allein"];
+        ? ["geführt", "hilfe", "Der Tutor führt dich Schritt für Schritt durch diese Teilaufgabe."]
+        : a.urteil !== "allein" && a.stufe > 0
+          ? [
+              `Hilfe ${a.stufe}`,
+              a.stufe === 2 ? "skript" : "hilfe",
+              "Aktuelle Hilfestufe für diese Teilaufgabe. Über „Hilfe“ holst du den nächsten Hinweis.",
+            ]
+          : [
+              "Anfang allein",
+              "allein",
+              "Du startest die Aufgabe zuerst selbst ohne Hilfe. Jeder Punkt steht für einen allein gefundenen Ansatz.",
+            ];
   return (
     <>
       {a && (
-        <span className="plan-marke" style={farbe(f)} data-testid="ansatz-marke">
-          {text}
-          {text === "Anfang allein" && a.allein > 0 && (
-            <span className="ansatz-punkte" aria-label={`${a.allein}-mal allein`}>
-              {" " + "●".repeat(a.allein)}
-            </span>
-          )}
-        </span>
+        <Hilfe name={text} text={info}>
+          <span className="plan-marke" style={farbe(f)} data-testid="ansatz-marke">
+            {text}
+            {text === "Anfang allein" && a.allein > 0 && (
+              <span className="ansatz-punkte" aria-label={`${a.allein}-mal allein`}>
+                {" " + "●".repeat(a.allein)}
+              </span>
+            )}
+          </span>
+        </Hilfe>
       )}
       {kette && <KettenZeichen stand={kette.kette.stand} />}
     </>

@@ -5,12 +5,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { lektionFenster, vorbereitungZurueck } from "./lektion";
 import { LektionFenster } from "./LektionFenster";
 import { StartFenster } from "./StartFenster";
 import type { Vorbereitung } from "../../../typen/Vorbereitung";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn(async () => {}) }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
   convertFileSrc: (p: string) => p,
@@ -22,6 +24,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const ruf = vi.mocked(invoke);
+const zwischenablage = vi.mocked(writeText);
 let befehle: Record<string, (a: Record<string, unknown>) => unknown>;
 const aufrufe = (cmd: string) => ruf.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1] as Record<string, unknown>);
 const WUNSCH = { cortex: null, quellen: ["D1"], was: "Linsen", stil: { sprache: "einfach", naehe: "genau", genauigkeit: "normal" } };
@@ -366,7 +369,7 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
       const tags = [...protokoll!.querySelectorAll(".lektion-live-tag")].map((t) => t.textContent?.trim());
       expect(tags, `${art}: Assembler-Marken fehlen`).toEqual(["Assembler", "Assembler"]);
       const eintraege = [...protokoll!.querySelectorAll(".lektion-live-zeile")].map((z) => [
-        z.textContent?.trim(),
+        z.querySelector(".lektion-live-text")?.textContent?.trim(),
         z.hasAttribute("data-fertig"),
       ]);
       expect(eintraege).toEqual([
@@ -434,7 +437,7 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
     expect(document.body.textContent).not.toContain("Die Zahl wächst, bis die Gliederung fertig ist.");
 
     const liveEintraege = [...document.querySelectorAll(".lektion-live-zeile")].map((z) => [
-      z.textContent?.trim(),
+      z.querySelector(".lektion-live-text")?.textContent?.trim(),
       z.hasAttribute("data-fertig"),
     ]);
     expect(liveEintraege).toEqual([
@@ -462,7 +465,7 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
     expect(document.body.textContent).toContain("Schritte schreiben: 1 von 4");
     expect(document.body.textContent).not.toContain("Schritte schreiben: 4 von 4");
     const kachelZeilen = [...document.querySelectorAll(".lektion-live-zeile")].map((z) =>
-      z.textContent?.trim(),
+      z.querySelector(".lektion-live-text")?.textContent?.trim(),
     );
     expect(kachelZeilen.filter((z) => z?.includes("Kachel bauen") || z?.includes("Kachel gebaut"))).toEqual([]);
     expect(kachelZeilen.at(-1)).toBe("Kachel 4 bauen …");
@@ -479,6 +482,94 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
 
     await act(async () => fertig(ERGEBNIS));
     await warte(100);
+    act(() => lektionFenster.schliesse());
+    await warte();
+  });
+
+  it("FB3103-LIVE-AKTIVITAET-TOKENS (#3103): zeigt Code-vs.-KI-Badges, Token-Summen und kopiert strukturiertes Protokoll", async () => {
+    zwischenablage.mockReset();
+    zwischenablage.mockResolvedValue(undefined);
+    let kanal!: { onmessage?: (m: unknown) => void };
+    let fertig!: (v: unknown) => void;
+    befehle.tutor_lektion_vorbereiten = (a) => {
+      kanal = a.kanal as typeof kanal;
+      return new Promise((ok) => (fertig = ok));
+    };
+    befehle.tutor_vorbereitung_stand = (a) => ({
+      ...bereit,
+      id: a.id,
+      was: "lektion",
+      art: "laeuft",
+      ergebnis: null,
+      zeilen: [
+        { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+        { schritt: "planen", text: "Gliederung planen", stand: "laeuft" },
+      ],
+    });
+
+    lektionFenster.oeffne({ dateien: ["D1"], was: "Gauß", seite: "start" });
+    await act(async () => root.render(<StartFenster />));
+    await warte();
+    await act(async () => knopf("Los").click());
+    await warte(1600);
+
+    await act(async () => {
+      kanal.onmessage?.({ text: "", aktion: "Quelle lesen" });
+      kanal.onmessage?.({ text: "", aktion: "Assembler · Kern & Vorlagen: 12 Bausteine, 21 Vorlagen" });
+      kanal.onmessage?.({ text: "", aktion: "Gliederung planen" });
+    });
+    await warte(50);
+
+    // Before tokens arrive: 0 tokens summary and distinct Code vs AI badges.
+    const bilanzVorher = document.querySelector(".lektion-live-bilanz")?.textContent ?? "";
+    expect(bilanzVorher).toContain("Code: 2 (0 Tokens)");
+    expect(bilanzVorher).toContain("KI: 1 · 0 Tokens");
+
+    // Token usage arrives for the AI step and persists after preparation finishes.
+    await act(async () => {
+      kanal.onmessage?.({ text: "", verbrauch: { tokens_ein: 1200, tokens_aus: 300 } });
+    });
+    await act(async () => fertig(ERGEBNIS));
+    await warte(100);
+
+    const bilanzNachher = document.querySelector(".lektion-live-bilanz")?.textContent ?? "";
+    expect(bilanzNachher).toContain("Code: 2 (0 Tokens)");
+    expect(bilanzNachher).toContain("KI: 1 · 1.500 Tokens (1.200 In / 300 Out)");
+
+    const quellen = [...document.querySelectorAll(".lektion-live-zeile")].map((z) => [
+      z.getAttribute("data-quelle"),
+      z.querySelector(".lektion-live-quelle")?.textContent?.trim(),
+    ]);
+    expect(quellen).toEqual([
+      ["code", "Code · 0 Tokens"],
+      ["code", "Code · 0 Tokens"],
+      ["ki", "KI · 1.500 Tokens (1.200 In / 300 Out)"],
+    ]);
+
+    // Copy button copies structured log and shows confirmation.
+    const kopierKnopf = document.querySelector<HTMLButtonElement>("button.lektion-live-kopieren");
+    expect(kopierKnopf).not.toBeNull();
+    expect(kopierKnopf?.textContent).toBe("Kopieren");
+    await act(async () => kopierKnopf!.click());
+    expect(zwischenablage).toHaveBeenCalledTimes(1);
+    const kopiertText = zwischenablage.mock.calls[0]?.[0] ?? "";
+    expect(kopiertText).toContain("Code: 2 (0 Tokens)");
+    expect(kopiertText).toContain("Gesamt: 1.500 Tokens (1.200 In / 300 Out)");
+    expect(kopiertText).toContain("[Code · 0 Tokens] Quelle gelesen");
+    expect(kopiertText).toContain("[KI · 1.500 Tokens (1.200 In / 300 Out)] Gliederung geplant");
+    expect(kopierKnopf?.textContent).toBe("Kopiert");
+
+    // Error handling when clipboard write fails.
+    zwischenablage.mockRejectedValueOnce(new Error("Clipboard gesperrt"));
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    try {
+      await act(async () => kopierKnopf!.click());
+      expect(kopierKnopf?.textContent).toBe("Kopieren fehlgeschlagen");
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { value: originalClipboard, configurable: true });
+    }
+
     act(() => lektionFenster.schliesse());
     await warte();
   });
