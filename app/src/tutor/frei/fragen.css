@@ -7,8 +7,7 @@
   margin: 0;
   font-size: var(--t-xs);
   line-height: var(--lh-xs);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-weight: 600;
   color: var(--muted);
 }
 /* A wrong pick stays struck through, in the colour of what falls away (rule 6). */

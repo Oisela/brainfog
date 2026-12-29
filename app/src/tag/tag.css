@@ -9,7 +9,7 @@
 /* Hold check-in animations until the startup overlay (.startbild) has finished revealing the page. */
 :root:has(.startbild) .tag-seite,
 :root:has(.startbild) .tag-seite * {
-  animation-play-state: paused !important;
+  animation-play-state: paused;
 }
 
 .tag-seite {
@@ -466,9 +466,7 @@
 }
 .tag-fokus-marke {
   font-size: var(--t-xs);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-weight: 600;
   color: var(--accent);
 }
 .tag-fokus-titel {
