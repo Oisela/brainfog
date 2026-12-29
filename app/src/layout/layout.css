@@ -152,7 +152,7 @@
 .kopf-lauf > .kopf-knopf:not(:has(> [role="status"])) {
   flex: none;
 }
-.kopf-lauf:not(.kopf-aufnahme) [role="status"] {
+.kopf-lauf:not(.kopf-aufnahme) :is([role="status"], [role="alert"]) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
