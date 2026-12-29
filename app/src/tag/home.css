@@ -90,9 +90,6 @@
     flex: none;
   }
 }
-.home-rechts :is(input, select, textarea) {
-  border-radius: var(--r-md);
-}
 .home-karte-kopf {
   display: flex;
   flex-wrap: wrap;
@@ -544,7 +541,6 @@ button.home-kal-tag:hover {
   }
   .home-kal-tag {
     height: 26px;
-    font-size: 0.6875rem;
   }
 }
 /* The numbers of the week as labels; the line in the middle of its room. */
@@ -604,7 +600,7 @@ button.home-kal-tag:hover {
   min-height: 3em;
   margin: 0;
   font-family: var(--serif);
-  font-size: 1.9rem;
+  font-size: var(--t-titel);
   text-align: center;
   color: var(--ink);
 }

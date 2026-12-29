@@ -223,11 +223,11 @@
 
 /* Templates under the tafel (idea of 10. 11.): a quiet list, the tafel keeps the room. */
 .tafel-vorlagen {
-  margin-top: 0.75rem;
+  margin-top: var(--s3);
 }
 .tafel-vorlagen ul {
-  margin: 0.5rem 0 0;
-  padding-left: 1.25rem;
+  margin: var(--s2) 0 0;
+  padding-left: var(--s5);
   display: grid;
-  gap: 0.4rem;
+  gap: var(--s2);
 }

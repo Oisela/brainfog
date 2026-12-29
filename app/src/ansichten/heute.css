@@ -73,10 +73,8 @@
   border: 0;
   border-radius: 0;
   border-bottom: 2px solid transparent;
-  padding: 0 0 var(--s1);
   background: none;
   color: var(--muted);
-  font-weight: 600;
 }
 .home-reiter > button:hover {
   background: none;
@@ -191,9 +189,18 @@
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
+  /* Spacing and weight of .reiter (base.css, D21), set here because the lazy .fach-reiter would
+     otherwise win over .home-reiter as soon as the Cortex was opened. */
+  gap: var(--s1) var(--s3);
 }
 .heute-kopf > .home-reiter > button {
   margin-bottom: 0;
+  align-items: baseline;
+  padding: var(--s1);
+  font-weight: 400;
+}
+.heute-kopf > .home-reiter > button[aria-selected="true"] {
+  font-weight: 600;
 }
 .home-kw-zeile {
   display: flex;
