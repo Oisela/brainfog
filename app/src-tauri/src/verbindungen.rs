@@ -1022,6 +1022,16 @@ where
     (abruf, cache)
 }
 
+fn abruf_fehlertext(e: HttpFehler, key: &str) -> String {
+    let meldung = match e {
+        HttpFehler::KeineVerbindung(_) => "Keine Verbindung zum Anbieter.".into(),
+        HttpFehler::Netz(m) if !m.trim().is_empty() => m,
+        HttpFehler::Netz(_) => "Die Modellliste konnte nicht abgerufen werden.".into(),
+        andere => andere.to_string(),
+    };
+    fehler_ohne_key(meldung, key)
+}
+
 /// The live list of one connection. OpenRouter's catalog is public; the others need their key,
 /// which never shows up in a message.
 async fn hole_live(v: Verbindung) -> Result<Vec<LiveModell>, String> {
@@ -1036,7 +1046,7 @@ async fn hole_live(v: Verbindung) -> Result<Vec<LiveModell>, String> {
     };
     lern_ki_http::modelle_abrufen(&v.art, k.as_deref(), None)
         .await
-        .map_err(|e| fehler_ohne_key(e.to_string(), k.as_deref().unwrap_or("")))
+        .map_err(|e| abruf_fehlertext(e, k.as_deref().unwrap_or("")))
 }
 
 pub async fn modelle_aktualisieren_aus(ordner: &Path, erzwingen: bool) -> ModellAbruf {
@@ -2320,5 +2330,76 @@ mod tests {
             ModellCache::lade(dir.path()).modelle(ART_API),
             live(&["claude-neu-9"])
         );
+    }
+
+    #[test]
+    fn abruf_fehlertext_is_calm_german_without_raw_reqwest_text_and_redacts_key() {
+        assert_eq!(
+            abruf_fehlertext(
+                HttpFehler::KeineVerbindung("error sending request".into()),
+                "sk-geheim",
+            ),
+            "Keine Verbindung zum Anbieter."
+        );
+        assert_eq!(
+            abruf_fehlertext(
+                HttpFehler::Netz("Zeitüberschreitung beim Abruf.".into()),
+                "sk-geheim",
+            ),
+            "Zeitüberschreitung beim Abruf."
+        );
+        assert_eq!(
+            abruf_fehlertext(HttpFehler::Netz(String::new()), "sk-geheim"),
+            "Die Modellliste konnte nicht abgerufen werden."
+        );
+        assert_eq!(
+            abruf_fehlertext(
+                HttpFehler::Anfrage {
+                    status: 400,
+                    meldung: "mit sk-geheim drin".into(),
+                },
+                "sk-geheim",
+            ),
+            "Die Anfrage wurde abgelehnt (400): mit [Schlüssel ausgeblendet] drin"
+        );
+    }
+
+    #[test]
+    fn refresh_with_only_subscription_queries_no_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let daten = Verbindungen {
+            schema: lern_core::verbindungen::SCHEMA.into(),
+            verbindungen: vec![Verbindung {
+                id: "gpt-abo".into(),
+                name: "ChatGPT-Abo".into(),
+                art: ART_OPENAI_ABO.into(),
+                modelle: lern_core::verbindungen::Modelle {
+                    normal: "gpt-6.1-sol".into(),
+                    schnell: "gpt-6-luna".into(),
+                    ..Default::default()
+                },
+                schluessel: None,
+                rest: BTreeMap::new(),
+            }],
+            tutoren: lern_core::verbindungen::Tutoren {
+                frei: Some("gpt-abo".into()),
+                ..Default::default()
+            },
+            fallback: Default::default(),
+            decision_router: None,
+            rest: BTreeMap::new(),
+        };
+        daten.speichere(dir.path()).unwrap();
+
+        let mut gefragt = Vec::new();
+        let (abruf, _) =
+            tauri::async_runtime::block_on(aktualisieren_in(dir.path(), 1_000, true, |v| {
+                gefragt.push(v.art);
+                std::future::ready(Ok(Vec::new()))
+            }));
+        assert!(gefragt.is_empty());
+        assert_eq!(abruf.abgerufen, None);
+        assert!(!abruf.geaendert);
+        assert!(abruf.fehler.is_empty());
     }
 }

@@ -9,6 +9,7 @@ import {
   nutzer,
   ohne,
   standardVerbindung,
+  VERBINDUNGEN_GEAENDERT,
   type Verbindungen,
   type VerbindungenApi,
   type VerbindungenStand,
@@ -222,6 +223,63 @@ describe("Verbindungen", () => {
     expect(bereich().querySelector('[role="status"]')!.textContent).toBe("Keine Verbindung zum KI-Dienst.");
     // The page and its lists stay usable.
     expect(div.querySelector('[data-testid="verbindung-api"]')).not.toBeNull();
+  });
+
+  it("shows an honest hint for subscription-only setups and clean punctuation before 'Die letzte Liste bleibt.' (3130)", async () => {
+    const { api } = fake([ABO_ART]);
+    const nurAbo: Verbindungen = {
+      ...DATEN,
+      verbindungen: [DATEN.verbindungen[1]],
+      tutoren: { frei: "abo" },
+    };
+    api.lesen = async () => ({
+      daten: nurAbo,
+      arten: [ABO_ART],
+      schluessel_da: {},
+      abo_angemeldet: true,
+      modelle_abgerufen: null,
+    });
+    api.modelleAktualisieren = vi.fn(async () => ({ abgerufen: null, geaendert: false, fehler: [] }));
+
+    let events = 0;
+    const zaehle = () => {
+      events++;
+    };
+    window.addEventListener(VERBINDUNGEN_GEAENDERT, zaehle);
+    try {
+      const div = await zeige(api);
+      const bereich = () => div.querySelector('[data-testid="modelle-aktualisieren"]')!;
+
+      await act(async () => knopf(div, "Modelle aktualisieren").click());
+      const status = bereich().querySelector('[role="status"]')!;
+      expect(status.textContent).toBe("Für Abo-Verbindungen gilt die eingebaute Modellliste.");
+      expect(status.className).not.toContain("fehler");
+      expect(events).toBeGreaterThanOrEqual(1);
+
+      // Missing trailing punctuation in provider error gets a clean period before "Die letzte Liste bleibt."
+      api.modelleAktualisieren = vi.fn(async () => ({
+        abgerufen: null,
+        geaendert: false,
+        fehler: ["OpenAI: Anbieter nicht erreichbar"],
+      }));
+      await act(async () => knopf(div, "Modelle aktualisieren").click());
+      expect(bereich().querySelector('[role="status"]')!.textContent).toBe(
+        "OpenAI: Anbieter nicht erreichbar. Die letzte Liste bleibt.",
+      );
+
+      // Multiple errors where the last lacks a period also get clean punctuation without double dots.
+      api.modelleAktualisieren = vi.fn(async () => ({
+        abgerufen: null,
+        geaendert: false,
+        fehler: ["OpenAI: Keine Verbindung zum Anbieter.", "Gemini: Zeitüberschreitung beim Abruf"],
+      }));
+      await act(async () => knopf(div, "Modelle aktualisieren").click());
+      expect(bereich().querySelector('[role="status"]')!.textContent).toBe(
+        "OpenAI: Keine Verbindung zum Anbieter. · Gemini: Zeitüberschreitung beim Abruf. Die letzte Liste bleibt.",
+      );
+    } finally {
+      window.removeEventListener(VERBINDUNGEN_GEAENDERT, zaehle);
+    }
   });
 
   it("without a refresh command (older shell) shows no button and keeps the built-in list", async () => {
@@ -1006,6 +1064,109 @@ describe("Modell und Denkstufe (0.8.22, MR1)", () => {
     await waehle(zuordnung.querySelector<HTMLSelectElement>("select[aria-label='Denkstufe fürs Gespräch']")!, "high");
     expect(vi.mocked(invoke)).toHaveBeenCalledWith("tutor_frei_waehlen", { verbindung: "api", modell: "claude-opus-5-5", aufwand: "high" });
     expect(lesen.mock.calls.length).toBeGreaterThan(vorher);
+  });
+
+  it("shows newly fetched live models in Zuordnung immediately after 'Modelle aktualisieren' and dispatches VERBINDUNGEN_GEAENDERT (3131)", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    let liveDa = false;
+    let zweitesLiveDa = false;
+    const basisModelle = [
+      {
+        verbindung: "api",
+        modell: "claude-opus-5-5",
+        name: "Claude Opus 5.5 · API-Schlüssel",
+        art: "anthropic-api",
+        verbindung_name: "API-Schlüssel",
+        modell_name: "Claude Opus 5.5",
+        kostenpflichtig: true,
+      },
+    ];
+    vi.mocked(invoke).mockImplementation(async (befehl: string) => {
+      if (befehl !== "tutor_frei_wahl") return undefined;
+      const modelle = [
+        ...basisModelle,
+        ...(liveDa
+          ? [
+              {
+                verbindung: "api",
+                modell: "claude-neu-9",
+                name: "Claude Neu 9 · API-Schlüssel",
+                art: "anthropic-api",
+                verbindung_name: "API-Schlüssel",
+                modell_name: "Claude Neu 9",
+                kostenpflichtig: true,
+              },
+            ]
+          : []),
+        ...(zweitesLiveDa
+          ? [
+              {
+                verbindung: "api",
+                modell: "claude-neu-10",
+                name: "Claude Neu 10 · API-Schlüssel",
+                art: "anthropic-api",
+                verbindung_name: "API-Schlüssel",
+                modell_name: "Claude Neu 10",
+                kostenpflichtig: true,
+              },
+            ]
+          : []),
+      ];
+      return {
+        modelle,
+        gewaehlt: modelle[0],
+        vorbereiten: modelle[0],
+        aufwand: "medium",
+        vorbereiten_aufwand: "medium",
+        aufwaende: ["low", "medium", "high"],
+      };
+    });
+
+    const { api } = fake();
+    const lesen = api.lesen;
+    api.lesen = async () => {
+      const s = await lesen();
+      const live = [
+        ...(liveDa ? [{ id: "claude-neu-9", name: "Claude Neu 9" }] : []),
+        ...(zweitesLiveDa ? [{ id: "claude-neu-10", name: "Claude Neu 10" }] : []),
+      ];
+      return {
+        ...s,
+        arten: [{ ...API_ART, ...(live.length > 0 ? { live } : {}) }, ABO_ART],
+        modelle_abgerufen: liveDa ? 1700000000 : null,
+      };
+    };
+    api.modelleAktualisieren = vi.fn(async (erzwingen: boolean) => {
+      if (!erzwingen) return { abgerufen: null, geaendert: false, fehler: [] };
+      if (!liveDa) liveDa = true;
+      else zweitesLiveDa = true;
+      return { abgerufen: 1700000000, geaendert: true, fehler: [] };
+    });
+
+    let events = 0;
+    const zaehle = () => {
+      events++;
+    };
+    window.addEventListener(VERBINDUNGEN_GEAENDERT, zaehle);
+    try {
+      const div = await zeige(api);
+      const gespraechOptionen = () =>
+        [...div.querySelectorAll<HTMLOptionElement>("[data-testid=zuordnung] select[aria-label='Modell fürs Gespräch'] option")].map(
+          (o) => o.textContent,
+        );
+      expect(gespraechOptionen()).not.toContain("Claude Neu 9 · API-Schlüssel");
+
+      await act(async () => knopf(div, "Modelle aktualisieren").click());
+      expect(events).toBe(1);
+      expect(gespraechOptionen()).toContain("Claude Neu 9 · API-Schlüssel");
+
+      // Even if modelle_abgerufen stays identical (same second), a changed live list still remounts Modellwahl.
+      await act(async () => knopf(div, "Modelle aktualisieren").click());
+      expect(events).toBe(2);
+      expect(gespraechOptionen()).toContain("Claude Neu 10 · API-Schlüssel");
+    } finally {
+      window.removeEventListener(VERBINDUNGEN_GEAENDERT, zaehle);
+    }
   });
 });
 

@@ -9,9 +9,7 @@ use serde_json::Value;
 
 use crate::gemini::GEMINI_URL;
 use crate::openai::{OPENAI_URL, OPENROUTER_URL};
-use crate::{
-    geheime_kopfzeile, http_client_mit, netzfehler, nur_ok, HttpFehler, API_URL, API_VERSION,
-};
+use crate::{geheime_kopfzeile, http_client_mit, nur_ok, HttpFehler, API_URL, API_VERSION};
 
 /// Kinds whose list can be fetched. OpenRouter's catalog is public, the others need the key.
 pub const LIVE_ARTEN: &[&str] = &[ART_API, ART_OPENAI_API, ART_GOOGLE_API, ART_OPENROUTER];
@@ -86,11 +84,24 @@ pub async fn modelle_abrufen(
     for (name, wert) in kopf {
         req = req.header(name, geheime_kopfzeile(&wert)?);
     }
-    let antwort = nur_ok(req.send().await.map_err(netzfehler)?).await?;
-    let text = antwort.text().await.map_err(netzfehler)?;
+    let antwort = nur_ok(req.send().await.map_err(abruffehler)?).await?;
+    let text = antwort.text().await.map_err(abruffehler)?;
     let json: Value = serde_json::from_str(&text)
         .map_err(|_| HttpFehler::Netz("Die Modellliste war kein gültiges JSON.".into()))?;
     Ok(modelle_aus(art, &json))
+}
+
+/// Calm German messages for model-list fetches without raw English `reqwest` text.
+fn abruffehler(e: reqwest::Error) -> HttpFehler {
+    if e.is_builder() {
+        HttpFehler::Einrichtung("Die Anfrage konnte nicht vorbereitet werden.".into())
+    } else if e.is_connect() {
+        HttpFehler::KeineVerbindung("Anbieter nicht erreichbar.".into())
+    } else if e.is_timeout() {
+        HttpFehler::Netz("Zeitüberschreitung beim Abruf.".into())
+    } else {
+        HttpFehler::Netz("Die Modellliste konnte nicht abgerufen werden.".into())
+    }
 }
 
 /// IDs come from the network and end up in files, pickers and `--model`: only plain characters,
@@ -342,5 +353,40 @@ mod tests {
             .unwrap_err();
         assert!(matches!(e, HttpFehler::Einrichtung(_)));
         assert!(e.to_string().contains("kein Schlüssel"));
+    }
+
+    #[tokio::test]
+    async fn offline_and_truncated_errors_are_calm_german_without_raw_reqwest_text() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_adr = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+
+        let e = modelle_abrufen(ART_OPENAI_API, Some("sk-x"), Some(&closed_adr))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(e, HttpFehler::KeineVerbindung(_) | HttpFehler::Netz(_)),
+            "{e:?}"
+        );
+        let msg = e.to_string();
+        assert!(
+            !msg.to_ascii_lowercase().contains("error sending request")
+                && !msg.to_ascii_lowercase().contains("reqwest"),
+            "raw english error leaked: {msg}"
+        );
+        assert!(msg.ends_with('.'), "missing trailing period: {msg}");
+
+        let (adr, _srv) = einmal("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{".into()).await;
+        let e = modelle_abrufen(ART_OPENROUTER, None, Some(&adr))
+            .await
+            .unwrap_err();
+        assert!(matches!(e, HttpFehler::Netz(_)), "{e:?}");
+        let msg = e.to_string();
+        assert!(
+            !msg.to_ascii_lowercase().contains("error")
+                && !msg.to_ascii_lowercase().contains("body"),
+            "raw english error leaked: {msg}"
+        );
+        assert!(msg.ends_with('.'), "missing trailing period: {msg}");
     }
 }

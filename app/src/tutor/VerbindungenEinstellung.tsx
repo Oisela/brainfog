@@ -112,7 +112,14 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
         api.modelleAktualisieren?.(false).then(
           (r) => {
             if (aktiv && (r.geaendert || r.abgerufen !== anfangs)) {
-              api.lesen().then((s) => aktiv && setStand(s), () => {});
+              api.lesen().then(
+                (s) => {
+                  if (!aktiv) return;
+                  setStand(s);
+                  window.dispatchEvent(new Event(VERBINDUNGEN_GEAENDERT));
+                },
+                () => {},
+              );
             }
           },
           () => {},
@@ -217,9 +224,16 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
       {apiOptionen.length > 0 && <optgroup label="API">{apiOptionen.map(verbindungsOption)}</optgroup>}
     </>
   );
-  const modellSignatur = daten.verbindungen
-    .map((v) => `${v.id}:${v.name}:${v.modelle.normal}:${v.modelle.schnell}:${(v.modelle.auswahl ?? []).join(",")}`)
+  const liveSignatur = arten
+    .map((a) => `${a.art}:${(a.live ?? []).map((m) => `${m.id}=${m.name}`).join(",")}`)
     .join("|");
+  const modellSignatur = [
+    stand.modelle_abgerufen ?? "",
+    liveSignatur,
+    ...daten.verbindungen.map(
+      (v) => `${v.id}:${v.name}:${v.modelle.normal}:${v.modelle.schnell}:${(v.modelle.auswahl ?? []).join(",")}`,
+    ),
+  ].join("|");
 
   return (
     <>
@@ -378,11 +392,18 @@ function ModelleAktualisieren({
     try {
       const r = await api.modelleAktualisieren(true);
       onStand(await api.lesen());
-      setMeldung(
-        r.fehler.length > 0
-          ? { text: `${r.fehler.join(" · ")} Die letzte Liste bleibt.`, fehler: true }
-          : { text: "Modelllisten aktualisiert.", fehler: false },
-      );
+      window.dispatchEvent(new Event(VERBINDUNGEN_GEAENDERT));
+      if (r.fehler.length > 0) {
+        const text = r.fehler.map((f) => f.trim()).filter(Boolean).join(" · ");
+        const mitPunkt = !text
+          ? "Die letzte Liste bleibt."
+          : `${/[.!?]$/.test(text) ? text : `${text}.`} Die letzte Liste bleibt.`;
+        setMeldung({ text: mitPunkt, fehler: true });
+      } else if (r.abgerufen === null && !r.geaendert) {
+        setMeldung({ text: "Für Abo-Verbindungen gilt die eingebaute Modellliste.", fehler: false });
+      } else {
+        setMeldung({ text: "Modelllisten aktualisiert.", fehler: false });
+      }
     } catch (e) {
       setMeldung({ text: String(e), fehler: true });
     } finally {
