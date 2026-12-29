@@ -432,8 +432,8 @@ describe("WCAG-Kontrast-Test (tokens.css)", () => {
 
   it('[data-theme="dunkel"]:not(:root) konsolidiert alle Dunkel-Tokens inkl. --farbe-*-soft', () => {
     expect(css).toMatch(/\[data-theme="dunkel"\]:not\(:root\),\s*\n:root\[data-theme="dunkel"\]\s*\{/);
-    const softBlock = css.match(/\[data-theme="hell"\]:not\(:root\),\s*\n\[data-theme="dunkel"\]:not\(:root\)\s*\{([^}]+)\}/);
-    expect(softBlock, 'gemeinsamer --farbe-*-soft-Block für [data-theme="hell|dunkel"]:not(:root)').toBeTruthy();
+    const softBlock = css.match(/\[data-theme="dunkel"\]:not\(:root\)\s*\{([^}]+)\}/);
+    expect(softBlock, '--farbe-*-soft-Block für [data-theme="dunkel"]:not(:root)').toBeTruthy();
     for (const token of ["--farbe-aufgabe-soft", "--farbe-hilfe-soft", "--farbe-skript-soft", "--farbe-formel-soft", "--farbe-allein-soft"]) {
       expect(softBlock![1]).toContain(token);
     }

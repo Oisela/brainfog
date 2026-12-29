@@ -134,8 +134,21 @@
   --on-pause: #e6e8ea;
 }
 
-/* Re-declare semantic color-mix() tokens so scoped light/dark surfaces do not inherit opposite :root mixes (#2957). */
-[data-theme="hell"]:not(:root),
+/* Re-declare semantic color-mix() tokens so always-light surfaces inside dark mode do not inherit dark :root mixes (#2957). */
+[data-theme="hell"]:not(:root) {
+  --farbe-aufgabe: var(--x1);
+  --farbe-aufgabe-soft: color-mix(in srgb, var(--x1) 12%, var(--sheet));
+  --farbe-hilfe: var(--x3);
+  --farbe-hilfe-soft: color-mix(in srgb, var(--x3) 12%, var(--sheet));
+  --farbe-skript: var(--x5);
+  --farbe-skript-soft: color-mix(in srgb, var(--x5) 12%, var(--sheet));
+  --farbe-formel: var(--due);
+  --farbe-formel-soft: color-mix(in srgb, var(--due) 12%, var(--sheet));
+  --farbe-allein: var(--ok);
+  --farbe-allein-soft: color-mix(in srgb, var(--ok) 12%, var(--sheet));
+}
+
+/* Re-declare semantic color-mix() tokens so always-dark surfaces inside light mode do not inherit light :root mixes. */
 [data-theme="dunkel"]:not(:root) {
   --farbe-aufgabe: var(--x1);
   --farbe-aufgabe-soft: color-mix(in srgb, var(--x1) 12%, var(--sheet));
