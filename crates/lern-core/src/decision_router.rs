@@ -750,7 +750,7 @@ pub fn normalisiere_decision(roh: RohEntscheidung, schwelle: f64, ms: u64) -> Op
 /// (`{"answers":{"vorlage":{"choice":"<id>","confidence":0.94,"probabilities":{...}}}}`)
 /// or the Flash-Lite fallback classifier (`{"vorlage":"<id>","konfidenz":0.94}`).
 pub fn parse_roh_antwort(text: &str) -> Option<RohEntscheidung> {
-    let bereinigt = entferne_codezaun(text);
+    let bereinigt = crate::json_auszug::objekt_slice(text)?;
     let wert: serde_json::Value = serde_json::from_str(bereinigt).ok()?;
     if let Some(antwort) = wert
         .get("answers")
@@ -781,18 +781,6 @@ fn parse_roh_objekt(obj: &serde_json::Map<String, serde_json::Value>) -> Option<
         return None;
     }
     Some(RohEntscheidung { vorlage, konfidenz })
-}
-
-fn entferne_codezaun(text: &str) -> &str {
-    let t = text.trim();
-    let Some(rest) = t.strip_prefix("```") else {
-        return t;
-    };
-    let rest = rest
-        .strip_prefix("json")
-        .or_else(|| rest.strip_prefix("JSON"))
-        .unwrap_or(rest);
-    rest.trim().strip_suffix("```").map_or(t, str::trim)
 }
 
 /// Compact prompt for the structured Gemini Flash-Lite classifier. Wraps learner input as data.

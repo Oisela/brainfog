@@ -138,14 +138,9 @@ pub fn kontrast_paket(sitzungen: &[Sitzungsbilanz]) -> Option<String> {
 /// The deltas of a reviewer's answer: the JSON array in it, inside the first code fence if
 /// there is one (brackets in the text around it do not count).
 pub fn deltas_lesen(antwort: &str) -> Result<Vec<RegelDelta>, String> {
-    let antwort = antwort.split("```").nth(1).unwrap_or(antwort);
-    let (Some(a), Some(e)) = (antwort.find('['), antwort.rfind(']')) else {
-        return Err("kein JSON-Array in der Antwort".into());
-    };
-    if e < a {
-        return Err("kein JSON-Array in der Antwort".into());
-    }
-    serde_json::from_str(&antwort[a..=e]).map_err(|e| format!("Regel-Deltas ungültig: {e}"))
+    let auszug = lern_core::json_auszug::array_slice(antwort)
+        .ok_or_else(|| "kein JSON-Array in der Antwort".to_string())?;
+    serde_json::from_str(auszug).map_err(|e| format!("Regel-Deltas ungültig: {e}"))
 }
 
 /// Checks each delta against the package it came from and against G1; `baseline` is the G1

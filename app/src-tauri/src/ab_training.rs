@@ -489,16 +489,8 @@ fn extrahiere_varianten_aus_text(text: &str) -> Result<Option<(AbVariante, AbVar
 }
 
 fn json_aus_text(text: &str) -> Option<Value> {
-    let getrimmt = text.trim();
-    if let Ok(v) = serde_json::from_str::<Value>(getrimmt) {
-        return Some(v);
-    }
-    let start = getrimmt.find('{')?;
-    let ende = getrimmt.rfind('}')?;
-    if ende <= start {
-        return None;
-    }
-    serde_json::from_str::<Value>(&getrimmt[start..=ende]).ok()
+    let slice = lern_core::json_auszug::objekt_slice(text)?;
+    serde_json::from_str::<Value>(slice).ok()
 }
 
 async fn fuehre_aus<A: Anbieter>(
