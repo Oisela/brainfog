@@ -4497,9 +4497,9 @@ impl LernServer {
     }
 }
 
-fn ist_lern_oder_tutor_werkzeug(name: &str) -> bool {
-    LERNEN.contains(&name) || lern_core::skills::werkzeug(name).is_some()
-}
+/// Pure admin/diagnostic tools that stay usable during an active written mock exam or when
+/// `sitzungen/` cannot be read; every other tool on `LernServer` fails closed.
+const ADMIN_OHNE_SPERRE: &[&str] = &["status", "feedback_liste", "ideen_liste"];
 
 #[tool_handler(router = self.tool_router)]
 #[prompt_handler(router = self.prompt_router)]
@@ -4509,7 +4509,7 @@ impl ServerHandler for LernServer {
         request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, McpError> {
-        if ist_lern_oder_tutor_werkzeug(&request.name) {
+        if !ADMIN_OHNE_SPERRE.contains(&request.name.as_ref()) {
             let vault = self.werkzeuge.vault().clone();
             let sperre =
                 tokio::task::spawn_blocking(move || crate::tutor::pruefe_nicht_stumm(&vault))
@@ -4942,14 +4942,24 @@ mod tests {
             assert!(text.contains("Prüfungsmodus"), "{tool}: {text}");
         }
 
-        // Default server: learning/tutor tools are muted, admin/diagnostic tools stay usable.
-        let (err, text) = mcp_call(
-            LernServer::new(w.clone()),
-            "suche",
-            serde_json::json!({"text": "Federpendel"}),
-        )
-        .await;
-        assert!(err && text.contains("Prüfungsmodus"), "{text}");
+        // Default server: all non-admin tools (including bridge tools outside `LERNEN` and
+        // `skills`) are muted fail-closed; only `ADMIN_OHNE_SPERRE` tools stay usable.
+        let standard_canaries = [
+            ("suche", serde_json::json!({"text": "Federpendel"})),
+            ("start_paket", serde_json::json!({})),
+            (
+                "lektion_lesen",
+                serde_json::json!({"id": crate::testhilfe::LEKTION}),
+            ),
+            ("pruefung_lesen", serde_json::json!({"id": pruefung_id})),
+            ("objekte", serde_json::json!({"typ": "knoten"})),
+            ("karte_vorlesen", serde_json::json!({"trocken": true})),
+        ];
+        for (tool, args) in &standard_canaries {
+            let (err, text) = mcp_call(LernServer::new(w.clone()), tool, args.clone()).await;
+            assert!(err, "default server {tool} must be blocked");
+            assert!(text.contains("Prüfungsmodus"), "{tool}: {text}");
+        }
 
         for admin in ["status", "feedback_liste", "ideen_liste"] {
             let (err, text) =
@@ -4970,7 +4980,7 @@ mod tests {
         .await;
         assert!(err && text.contains("Prüfungsmodus"), "{text}");
 
-        // After hand-in, learning tools work again across all modes.
+        // After hand-in, learning and bridge tools work again across all modes.
         lern_core::probepruefung::gib_ab(w.vault(), probe).unwrap();
         let (err, text) = mcp_call(
             LernServer::new(w.clone().mit_nur_lernen(true)),
@@ -4979,6 +4989,10 @@ mod tests {
         )
         .await;
         assert!(!err, "--satz lernen suche after hand-in: {text}");
+        for (tool, args) in &standard_canaries {
+            let (err, text) = mcp_call(LernServer::new(w.clone()), tool, args.clone()).await;
+            assert!(!err, "default server {tool} after hand-in: {text}");
+        }
         let (err, text) = mcp_call(
             LernServer::tutor(
                 w.clone(),
@@ -4991,8 +5005,8 @@ mod tests {
         .await;
         assert!(!err, "--rolle tutor suche after hand-in: {text}");
 
-        // Corrupt `sitzungen` directory (replaced by a file): fail-closed on learning tools,
-        // admin/diagnostic tools stay usable.
+        // Corrupt `sitzungen` directory (replaced by a file): fail-closed on every non-admin
+        // tool, while admin/diagnostic tools stay usable.
         let sitzungen = dir.path().join("sitzungen");
         if sitzungen.is_dir() {
             std::fs::remove_dir_all(&sitzungen).unwrap();
@@ -5007,13 +5021,14 @@ mod tests {
         .await;
         assert!(err && text.contains("Prüfungsstatus"), "{text}");
 
-        let (err, text) = mcp_call(
-            LernServer::new(w.clone()),
-            "suche",
-            serde_json::json!({"text": "Federpendel"}),
-        )
-        .await;
-        assert!(err && text.contains("Prüfungsstatus"), "{text}");
+        for (tool, args) in &standard_canaries {
+            let (err, text) = mcp_call(LernServer::new(w.clone()), tool, args.clone()).await;
+            assert!(
+                err,
+                "default server {tool} must fail closed on corrupt sitzungen"
+            );
+            assert!(text.contains("Prüfungsstatus"), "{tool}: {text}");
+        }
 
         let (err, text) =
             mcp_call(LernServer::new(w.clone()), "status", serde_json::json!({})).await;
