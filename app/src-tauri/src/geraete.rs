@@ -254,13 +254,18 @@ mod echt {
         Some((sinks, standard))
     }
 
+    /// Builds a host subprocess command without AppImage library overrides.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn host_cmd(programm: &str) -> std::process::Command {
+        let mut cmd = std::process::Command::new(programm);
+        lern_core::sync::ohne_konsole(&mut cmd);
+        cmd
+    }
+
     #[cfg(target_os = "linux")]
     fn linux_ausgabe() -> Option<(Vec<String>, Option<String>)> {
         pactl_ausgabe_mit(|args| {
-            let out = std::process::Command::new("pactl")
-                .args(args)
-                .output()
-                .ok()?;
+            let out = host_cmd("pactl").args(args).output().ok()?;
             if !out.status.success() {
                 return None;
             }
@@ -904,6 +909,23 @@ ungueltige-zeile
         );
         assert_eq!(meldungen, vec![3]);
         assert!(letzter_pactl.is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn host_cmd_setzt_programm_und_wendet_ohne_konsole_an() {
+        let cmd = super::echt::host_cmd("pactl");
+        let mut erwartet = std::process::Command::new("pactl");
+        lern_core::sync::ohne_konsole(&mut erwartet);
+
+        assert_eq!(cmd.get_program(), "pactl");
+        assert_eq!(cmd.get_args().count(), 0);
+        let envs = |c: &std::process::Command| -> Vec<_> {
+            c.get_envs()
+                .map(|(k, v)| (k.to_os_string(), v.map(std::ffi::OsStr::to_os_string)))
+                .collect()
+        };
+        assert_eq!(envs(&cmd), envs(&erwartet));
     }
 
     #[test]

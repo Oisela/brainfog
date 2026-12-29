@@ -3,12 +3,14 @@ import { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { leereHandballenFuerTest } from "./eingabe";
+import { berechneCanvasDpr } from "./raster";
 import {
   flusheSchreibblaetterFuerBlatt,
   ladeSchreibblatt,
   ladeSchreibblattAusVault,
   leereSchreibblattCacheFuerTest,
   setzeSchreibblattVaultScope,
+  speicherCacheGroesseFuerTest,
   speichereSchreibblatt,
   speichereSchreibblattImVault,
   erstelleSchreibblatt,
@@ -173,21 +175,25 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
     const initialBasisCalls = onBasisRedraw.mock.calls.length;
     expect(initialBasisCalls).toBe(1);
 
-    // Draw a stroke with 15 pointermove events: ONLY live canvas redraws; base canvas stays untouched!
+    // Draw a stroke with 15 pointermove events in one frame: ONLY live canvas redraws (coalesced via rAF); base canvas stays untouched!
     await act(async () => {
       liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 80 }));
       for (let i = 1; i <= 15; i++) {
         liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 40 + i * 10, clientY: 80 + i * 4 }));
       }
+      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
     });
     expect(onBasisRedraw).toHaveBeenCalledTimes(initialBasisCalls);
-    expect(onLiveRedraw.mock.calls.length).toBeGreaterThanOrEqual(15);
+    expect(onLiveRedraw.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(onLiveRedraw.mock.calls.length).toBeLessThanOrEqual(2);
 
-    // Commit stroke on pointerup -> base canvas redraws exactly once!
+    // Commit stroke on pointerup -> base canvas redraws exactly once and all sampled points are preserved!
     await act(async () => {
       liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 200, clientY: 140 }));
     });
     expect(onBasisRedraw).toHaveBeenCalledTimes(initialBasisCalls + 1);
+    flusheSchreibblaetterFuerBlatt("SW2_LAYERS");
+    expect(ladeSchreibblatt("SW2_LAYERS").seiten[0].striche[0].punkte.length).toBeGreaterThanOrEqual(16);
 
     // Undo -> removes stroke and redraws base canvas.
     const undoBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Rückgängig"]')!;
@@ -1538,5 +1544,186 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
     expect(nachLesen.raster).toBe("liniert");
     expect(nachLesen.seiten).toHaveLength(2);
     expect(nachLesen.seiten[0].striche).toHaveLength(3);
+  });
+
+  it("BF-P01: 200 pointermove events trigger 0 getComputedStyle, <=1 getBoundingClientRect before DOM writes, and <=1 live redraw per frame", async () => {
+    const onLiveRedraw = vi.fn();
+    const onBasisRedraw = vi.fn();
+    await act(async () =>
+      root.render(
+        <SchreibLeinwand blattId="BFP01_HOT" autosaveMs={500} onLiveRedraw={onLiveRedraw} onBasisRedraw={onBasisRedraw} />,
+      ),
+    );
+
+    const rafQueue: FrameRequestCallback[] = [];
+    let nextRafId = 1;
+    const rafMap = new Map<number, FrameRequestCallback>();
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++;
+      rafMap.set(id, cb);
+      rafQueue.push(cb);
+      return id;
+    });
+    const cafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafMap.delete(id);
+    });
+    const flushFrame = () => {
+      const batch = [...rafMap.entries()];
+      rafMap.clear();
+      for (const [, cb] of batch) cb(performance.now());
+    };
+
+    const gcsSpy = vi.spyOn(window, "getComputedStyle");
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+
+    try {
+      await act(async () => {
+        liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 20, clientY: 20 }));
+      });
+      gcsSpy.mockClear();
+      rectSpy.mockClear();
+      onLiveRedraw.mockClear();
+
+      // 200 pointermove events across 10 animation frames (20 moves per frame, each with 3 coalesced samples).
+      const frames = 10;
+      const perFrame = 20;
+      for (let f = 0; f < frames; f++) {
+        const beforeFrame = onLiveRedraw.mock.calls.length;
+        await act(async () => {
+          for (let j = 0; j < perFrame; j++) {
+            const idx = f * perFrame + j + 1;
+            const ev = makePointer("pointermove", { clientX: 20 + idx, clientY: 20 + (idx % 40) });
+            Object.defineProperty(ev, "getCoalescedEvents", {
+              value: () => [
+                { clientX: 20 + idx - 0.5, clientY: 20 + (idx % 40), pressure: 0.6, pointerType: "pen" },
+                { clientX: 20 + idx, clientY: 20 + (idx % 40), pressure: 0.6, pointerType: "pen" },
+                { clientX: 20 + idx + 0.5, clientY: 20 + (idx % 40), pressure: 0.6, pointerType: "pen" },
+              ],
+            });
+            liveCanvas().dispatchEvent(ev);
+          }
+          flushFrame();
+        });
+        expect(onLiveRedraw.mock.calls.length - beforeFrame).toBeLessThanOrEqual(1);
+      }
+
+      expect(gcsSpy).toHaveBeenCalledTimes(0);
+      expect(rectSpy.mock.calls.length).toBeLessThanOrEqual(frames * perFrame);
+
+      // Pen mode must not touch .sb-radierer-vorschau layout styles.
+      const kreis = host.querySelector<HTMLElement>(".sb-radierer-vorschau")!;
+      expect(kreis.hidden).toBe(true);
+      expect(kreis.style.left).toBe("");
+      expect(kreis.style.top).toBe("");
+
+      await act(async () => {
+        liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 230, clientY: 40 }));
+      });
+      flusheSchreibblaetterFuerBlatt("BFP01_HOT");
+      expect(ladeSchreibblatt("BFP01_HOT").seiten[0].striche[0].punkte.length).toBeGreaterThan(100);
+
+      // Eraser mode: read getBoundingClientRect strictly BEFORE writing transform/hidden, never write left/top,
+      // and batch coalesced eraser samples into a single setDaten/base redraw.
+      const radiererBtn = [...host.querySelectorAll<HTMLButtonElement>(".sb-werkzeugwahl button")].find(
+        (b) => b.textContent === "Radierer",
+      )!;
+      await act(async () => radiererBtn.click());
+
+      // Add a second stroke so one coalesced move can hit two strokes at once.
+      const stiftBtn = [...host.querySelectorAll<HTMLButtonElement>(".sb-werkzeugwahl button")].find(
+        (b) => b.textContent === "Stift",
+      )!;
+      await act(async () => stiftBtn.click());
+      await act(async () => {
+        liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 20, clientY: 200 }));
+        liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 120, clientY: 200 }));
+        liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 120, clientY: 200 }));
+      });
+      await act(async () => radiererBtn.click());
+
+      const transformsBeiRead: string[] = [];
+      const origRectImpl = rectSpy.getMockImplementation();
+      rectSpy.mockImplementation(function (this: HTMLElement) {
+        transformsBeiRead.push(kreis.style.transform);
+        return origRectImpl
+          ? origRectImpl.call(this)
+          : ({ top: 0, left: 0, bottom: 566, right: 400, width: 400, height: 566, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+      });
+
+      gcsSpy.mockClear();
+      onBasisRedraw.mockClear();
+      await act(async () => {
+        liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 10, clientY: 10 }));
+        const transformVorMove = kreis.style.transform;
+        transformsBeiRead.length = 0;
+        const ev = makePointer("pointermove", { clientX: 60, clientY: 200 });
+        Object.defineProperty(ev, "getCoalescedEvents", {
+          value: () => [
+            { clientX: 60, clientY: 30, pressure: 0.5, pointerType: "pen" },
+            { clientX: 60, clientY: 200, pressure: 0.5, pointerType: "pen" },
+          ],
+        });
+        liveCanvas().dispatchEvent(ev);
+        // Single getBoundingClientRect per pointermove, executed strictly before writing the new transform.
+        expect(transformsBeiRead).toEqual([transformVorMove]);
+        liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 60, clientY: 200 }));
+      });
+      expect(gcsSpy).toHaveBeenCalledTimes(0);
+      expect(kreis.style.left).toBe("");
+      expect(kreis.style.top).toBe("");
+      expect(kreis.style.transform).toContain("translate3d(");
+      expect(kreis.style.transform).toContain("translate(-50%, -50%)");
+      // Both strokes erased in a single coalesced pointermove -> exactly 1 base redraw!
+      expect(onBasisRedraw).toHaveBeenCalledTimes(1);
+    } finally {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+      gcsSpy.mockRestore();
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("BF-P01: releases basisRef and liveRef canvas backing stores (width=0, height=0) on unmount", async () => {
+    await act(async () => root.render(<SchreibLeinwand blattId="BFP01_UNMOUNT" zoom={2} />));
+    const basis = basisCanvas();
+    const live = liveCanvas();
+    expect(basis.width).toBeGreaterThan(0);
+    expect(basis.height).toBeGreaterThan(0);
+    expect(live.width).toBeGreaterThan(0);
+    expect(live.height).toBeGreaterThan(0);
+
+    await act(async () => root.unmount());
+    expect(basis.width).toBe(0);
+    expect(basis.height).toBe(0);
+    expect(live.width).toBe(0);
+    expect(live.height).toBe(0);
+    root = createRoot(host);
+  });
+
+  it("BF-P01: quantizes berechneCanvasDpr to 0.25 steps and caps speicherCache LRU at 24 sheets without evicting unsaved entries", async () => {
+    expect(berechneCanvasDpr(1, 1.03)).toBe(1);
+    expect(berechneCanvasDpr(1, 1.15)).toBe(1.25);
+    expect(berechneCanvasDpr(1, 1.38)).toBe(1.5);
+    expect(berechneCanvasDpr(2, 1.02)).toBe(2);
+
+    setzeTauriModus(true);
+    // Keep one sheet unsaved (failed IPC) so we can verify it is never evicted by LRU pressure.
+    invokeMock.mockImplementationOnce(async () => {
+      throw new Error("disk full");
+    });
+    const unsaved = fuegeStrichHinzu(erstelleSchreibblatt("BFP01_UNSAVED"), {
+      id: "S_KEEP",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [{ x: 10, y: 10, pressure: 0.5 }],
+    });
+    expect(await speichereSchreibblattImVault(unsaved)).toBe(false);
+
+    invokeMock.mockResolvedValue(null);
+    for (let i = 0; i < 40; i++) {
+      await speichereSchreibblattImVault(erstelleSchreibblatt(`BFP01_LRU_${i}`));
+    }
+    expect(speicherCacheGroesseFuerTest()).toBeLessThanOrEqual(24);
+    expect(ladeSchreibblatt("BFP01_UNSAVED").seiten[0].striche[0]?.id).toBe("S_KEEP");
   });
 });

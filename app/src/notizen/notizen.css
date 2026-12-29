@@ -217,8 +217,8 @@
    arrow, as in Obsidian; a little air keeps it apart from the folder's row (2. 11.). */
 .baum-liste .baum-liste,
 .baum-gedanken > .baum-liste {
-  margin: 2px 0 2px calc(var(--s1) + 7px);
-  padding-left: calc(var(--s1) + 2px);
+  margin: var(--s-fein) 0 var(--s-fein) var(--s3);
+  padding-left: calc(var(--s1) + var(--s-fein));
   border-left: 1px solid var(--rule);
 }
 .baum-zeile {
@@ -236,7 +236,7 @@
 }
 .baum-zeile > button {
   min-height: 28px;
-  padding: 1px var(--s1);
+  padding: var(--s-fein) var(--s1);
   border: 0;
   border-radius: var(--r-xs);
   background: none;
@@ -252,9 +252,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.baum-notiz {
+.baum-zeile > button.baum-notiz {
   /* In line with the names of folders, which have an arrow in front. */
-  padding-left: calc(var(--s1) + 16px) !important;
+  padding-left: calc(var(--s1) + var(--s4));
   color: color-mix(in srgb, var(--ink) 84%, transparent);
 }
 .baum-ordner {
@@ -324,10 +324,10 @@
   transition: opacity 0.15s ease-out;
   cursor: pointer;
 }
-.baum-griff {
+.baum-zeile > button.baum-griff {
   cursor: grab;
   touch-action: none;
-  padding: 0 !important;
+  padding: 0;
 }
 .baum-zeile:hover > .baum-griff,
 .baum-zeile:hover > .baum-mehr,
@@ -613,10 +613,8 @@
 .notiz-menue-ueberschrift {
   padding: var(--s1) var(--s3);
   font-size: var(--t-xs);
-  color: var(--muted);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  color: var(--muted);
 }
 
 .notiz-blatt {

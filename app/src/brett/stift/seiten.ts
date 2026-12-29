@@ -39,6 +39,8 @@ export interface SchreibblattDaten {
   aktualisiertMs: number;
 }
 
+export const MAX_SPEICHER_CACHE = 24;
+
 let seitenZaehler = 0;
 let aktiverVaultScope: string | null = null;
 let vaultScopeGen = 0;
@@ -48,6 +50,35 @@ const kettenAbhaengigkeiten = new WeakMap<Promise<void>, Set<Promise<unknown>>>(
 const schreibGen = new Map<string, number>();
 const cacheGen = new Map<string, number>();
 const ungespeichert = new Set<string>();
+
+function kuerzeSpeicherCache(behalten?: string): void {
+  if (speicherCache.size <= MAX_SPEICHER_CACHE) return;
+  for (const id of speicherCache.keys()) {
+    if (speicherCache.size <= MAX_SPEICHER_CACHE) break;
+    if (id === behalten || ungespeichert.has(id) || schreibKetten.has(id)) continue;
+    speicherCache.delete(id);
+  }
+}
+
+function leseSpeicherCache(blattId: string): SchreibblattDaten | undefined {
+  const wert = speicherCache.get(blattId);
+  if (wert !== undefined) {
+    speicherCache.delete(blattId);
+    speicherCache.set(blattId, wert);
+  }
+  return wert;
+}
+
+function schreibeSpeicherCache(blattId: string, daten: SchreibblattDaten): void {
+  speicherCache.delete(blattId);
+  speicherCache.set(blattId, daten);
+  kuerzeSpeicherCache(blattId);
+}
+
+/** Test-only helper to inspect the current in-memory sheet cache size. */
+export function speicherCacheGroesseFuerTest(): number {
+  return speicherCache.size;
+}
 
 function neueSeitenId(): string {
   seitenZaehler += 1;
@@ -219,7 +250,7 @@ export function ladeSchreibblatt(blattId: string): SchreibblattDaten {
   const standard = erstelleSchreibblatt(blattId);
   if (!blattId) return standard;
   if (hatTauriSchreibblatt()) {
-    const imCache = speicherCache.get(blattId);
+    const imCache = leseSpeicherCache(blattId);
     if (imCache) return imCache;
   }
   return leseAusLocalStorage(blattId) ?? standard;
@@ -260,12 +291,12 @@ async function ladeSchreibblattAusVaultIntern(
     offen = naechster;
   }
   if (vaultScopeGen !== scopeVorLesen) {
-    return speicherCache.get(blattId) ?? standard;
+    return leseSpeicherCache(blattId) ?? standard;
   }
 
   // Keep unpersisted in-memory strokes instead of overwriting them with older disk state.
   if (ungespeichert.has(blattId)) {
-    const imCache = speicherCache.get(blattId);
+    const imCache = leseSpeicherCache(blattId);
     if (imCache) return imCache;
   }
 
@@ -278,28 +309,28 @@ async function ladeSchreibblattAusVaultIntern(
       abhaengigerLauf ||
       Boolean(laufender && kettenAbhaengigkeiten.get(laufender)?.has(eigenesPromise()));
     if (vaultScopeGen !== scopeVorLesen || (cacheGen.get(blattId) ?? 0) !== cacheGenVorLesen) {
-      return speicherCache.get(blattId) ?? standard;
+      return leseSpeicherCache(blattId) ?? standard;
     }
     if (ungespeichert.has(blattId)) {
-      const imCache = speicherCache.get(blattId);
+      const imCache = leseSpeicherCache(blattId);
       if (imCache) return imCache;
     }
     if (roh !== null && roh !== undefined) {
       const geladen = bereinigeSchreibblatt(blattId, roh);
       if (geladen) {
         if (!hatAbhaengigenMerge) {
-          speicherCache.set(blattId, geladen);
+          schreibeSpeicherCache(blattId, geladen);
           entferneLegacyLocalStorage(blattId);
         }
         return geladen;
       }
     } else {
-      const imCache = speicherCache.get(blattId);
+      const imCache = leseSpeicherCache(blattId);
       if (imCache) return imCache;
       const lokal = leseAusLocalStorage(blattId);
       if (lokal) {
         if (!hatAbhaengigenMerge) {
-          speicherCache.set(blattId, lokal);
+          schreibeSpeicherCache(blattId, lokal);
           // One-time migration: legacy localStorage is removed only inside speichereSchreibblattImVault on success.
           await speichereSchreibblattImVault(lokal);
         }
@@ -310,7 +341,7 @@ async function ladeSchreibblattAusVaultIntern(
   } catch {
     // Fall back to in-memory cache or unmigrated localStorage when no vault is open yet.
   }
-  return speicherCache.get(blattId) ?? leseAusLocalStorage(blattId) ?? standard;
+  return leseSpeicherCache(blattId) ?? leseAusLocalStorage(blattId) ?? standard;
 }
 
 async function schreibeSchreibblattInVaultDirekt(
@@ -352,7 +383,7 @@ export async function speichereSchreibblattImVault(daten: SchreibblattDaten): Pr
   const meineGen = (schreibGen.get(blattId) ?? 0) + 1;
   schreibGen.set(blattId, meineGen);
   cacheGen.set(blattId, (cacheGen.get(blattId) ?? 0) + 1);
-  speicherCache.set(blattId, daten);
+  schreibeSpeicherCache(blattId, daten);
 
   const vorgaenger = schreibKetten.get(blattId);
   let ok = false;
@@ -365,7 +396,10 @@ export async function speichereSchreibblattImVault(daten: SchreibblattDaten): Pr
   if (vorgaengerAbh) kettenAbhaengigkeiten.set(lauf, vorgaengerAbh);
   schreibKetten.set(blattId, lauf);
   await lauf;
-  if (schreibKetten.get(blattId) === lauf) schreibKetten.delete(blattId);
+  if (schreibKetten.get(blattId) === lauf) {
+    schreibKetten.delete(blattId);
+    kuerzeSpeicherCache();
+  }
   return ok;
 }
 
@@ -395,7 +429,7 @@ export function planeMergeSpeichernNachLaden(
       if (schreibGen.get(blattId) === meineGen) {
         schreibeSeitenRaster(blattId, ziel.raster);
         cacheGen.set(blattId, (cacheGen.get(blattId) ?? 0) + 1);
-        speicherCache.set(blattId, ziel);
+        schreibeSpeicherCache(blattId, ziel);
       }
       ok = await schreibeSchreibblattInVaultDirekt(blattId, ziel, scopeVorMerge, meineGen);
     },
@@ -405,7 +439,10 @@ export function planeMergeSpeichernNachLaden(
   kettenAbhaengigkeiten.set(lauf, abh);
   schreibKetten.set(blattId, lauf);
   return lauf.then(() => {
-    if (schreibKetten.get(blattId) === lauf) schreibKetten.delete(blattId);
+    if (schreibKetten.get(blattId) === lauf) {
+      schreibKetten.delete(blattId);
+      kuerzeSpeicherCache();
+    }
     return ok;
   });
 }
