@@ -26,11 +26,25 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 type HmacSha256 = Hmac<Sha256>;
 
-fn cas_header(erwartete_revision: Option<&str>) -> Option<(HeaderName, String)> {
+fn cas_header(
+    erwartete_revision: Option<&str>,
+) -> Result<(HeaderName, String), SyncTransportFehler> {
     match erwartete_revision {
-        None => Some((IF_NONE_MATCH, "*".to_string())),
-        Some(rev) if !rev.is_empty() => Some((IF_MATCH, rev.to_string())),
-        Some(_) => None,
+        None => Ok((IF_NONE_MATCH, "*".to_string())),
+        Some(rev) if !rev.trim().is_empty() => Ok((IF_MATCH, rev.trim().to_string())),
+        Some(_) => Err(SyncTransportFehler::Format(
+            "Leere Manifest-Revision (ETag): bedingtes Speichern ohne If-Match nicht erlaubt."
+                .into(),
+        )),
+    }
+}
+
+fn etag_erforderlich(etag: Option<String>) -> Result<String, SyncTransportFehler> {
+    match etag {
+        Some(wert) if !wert.trim().is_empty() => Ok(wert.trim().to_string()),
+        _ => Err(SyncTransportFehler::Format(
+            "Sync-Server lieferte keinen gültigen ETag-Header für das Manifest.".into(),
+        )),
     }
 }
 
@@ -574,10 +588,14 @@ impl SyncSpeicher for S3Speicher {
             .senden_mit_bedingung(Method::GET, &pfad, None, None, None)
             .map_err(SyncTransportFehler::als_core_fehler)?;
         match status {
-            s if s.is_success() => Ok(Some(ManifestRohStand {
-                daten: bytes,
-                revision: etag.unwrap_or_default(),
-            })),
+            s if s.is_success() => {
+                let revision =
+                    etag_erforderlich(etag).map_err(SyncTransportFehler::als_core_fehler)?;
+                Ok(Some(ManifestRohStand {
+                    daten: bytes,
+                    revision,
+                }))
+            }
             StatusCode::NOT_FOUND => Ok(None),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 Err(SyncTransportFehler::Unberechtigt.als_core_fehler())
@@ -597,6 +615,8 @@ impl SyncSpeicher for S3Speicher {
         let pfad = self
             .objekt_pfad(MANIFEST_KEY)
             .map_err(SyncTransportFehler::als_core_fehler)?;
+        let bedingung =
+            cas_header(erwartete_revision).map_err(SyncTransportFehler::als_core_fehler)?;
         let content_type = if daten.starts_with(&FORMAT_MAGIC) {
             "application/octet-stream"
         } else {
@@ -608,11 +628,13 @@ impl SyncSpeicher for S3Speicher {
                 &pfad,
                 Some(daten),
                 Some(content_type),
-                cas_header(erwartete_revision),
+                Some(bedingung),
             )
             .map_err(SyncTransportFehler::als_core_fehler)?;
         match status {
-            s if s.is_success() => Ok(etag.unwrap_or_default()),
+            s if s.is_success() => {
+                etag_erforderlich(etag).map_err(SyncTransportFehler::als_core_fehler)
+            }
             StatusCode::PRECONDITION_FAILED | StatusCode::CONFLICT => {
                 Err(lern_core::Error::Rejected(
                     "remote manifest changed concurrently; retry sync".into(),
@@ -931,10 +953,14 @@ impl SyncSpeicher for WebDavSpeicher {
             .senden_mit_bedingung(Method::GET, url, None, None, None)
             .map_err(SyncTransportFehler::als_core_fehler)?;
         match status {
-            s if s.is_success() => Ok(Some(ManifestRohStand {
-                daten: bytes,
-                revision: etag.unwrap_or_default(),
-            })),
+            s if s.is_success() => {
+                let revision =
+                    etag_erforderlich(etag).map_err(SyncTransportFehler::als_core_fehler)?;
+                Ok(Some(ManifestRohStand {
+                    daten: bytes,
+                    revision,
+                }))
+            }
             StatusCode::NOT_FOUND => Ok(None),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 Err(SyncTransportFehler::Unberechtigt.als_core_fehler())
@@ -954,6 +980,8 @@ impl SyncSpeicher for WebDavSpeicher {
         let url = self
             .url_fuer_schluessel(MANIFEST_KEY)
             .map_err(SyncTransportFehler::als_core_fehler)?;
+        let bedingung =
+            cas_header(erwartete_revision).map_err(SyncTransportFehler::als_core_fehler)?;
         let content_type = if daten.starts_with(&FORMAT_MAGIC) {
             "application/octet-stream"
         } else {
@@ -965,11 +993,13 @@ impl SyncSpeicher for WebDavSpeicher {
                 url,
                 Some(daten),
                 Some(content_type),
-                cas_header(erwartete_revision),
+                Some(bedingung),
             )
             .map_err(SyncTransportFehler::als_core_fehler)?;
         match status {
-            s if s.is_success() => Ok(etag.unwrap_or_default()),
+            s if s.is_success() => {
+                etag_erforderlich(etag).map_err(SyncTransportFehler::als_core_fehler)
+            }
             StatusCode::PRECONDITION_FAILED | StatusCode::CONFLICT => {
                 Err(lern_core::Error::Rejected(
                     "remote manifest changed concurrently; retry sync".into(),
@@ -1087,6 +1117,7 @@ mod tests {
     struct MockAntwort {
         status: u16,
         grund: &'static str,
+        etag: Option<String>,
         body: Vec<u8>,
     }
 
@@ -1095,6 +1126,7 @@ mod tests {
             Self {
                 status: 200,
                 grund: "OK",
+                etag: None,
                 body,
             }
         }
@@ -1102,8 +1134,13 @@ mod tests {
             Self {
                 status,
                 grund,
+                etag: None,
                 body: Vec::new(),
             }
+        }
+        fn mit_etag(mut self, etag: impl Into<String>) -> Self {
+            self.etag = Some(etag.into());
+            self
         }
     }
 
@@ -1162,10 +1199,15 @@ mod tests {
                 let req = lese_http_anfrage(&mut stream);
                 let resp = handler(&req);
                 proto_clone.lock().unwrap().push(req);
+                let etag_zeile = match &resp.etag {
+                    Some(wert) => format!("ETag: {wert}\r\n"),
+                    None => String::new(),
+                };
                 let head = format!(
-                    "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 {} {}\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n",
                     resp.status,
                     resp.grund,
+                    etag_zeile,
                     resp.body.len()
                 );
                 stream.write_all(head.as_bytes()).expect("write head");
@@ -1349,7 +1391,7 @@ mod tests {
                 ("HEAD", "/mein-bucket") => MockAntwort::status(200, "OK"),
                 ("PUT", pfad) => {
                     db.insert(pfad.to_string(), req.body.clone());
-                    MockAntwort::status(200, "OK")
+                    MockAntwort::status(200, "OK").mit_etag("\"s3-etag-1\"")
                 }
                 ("HEAD", pfad) => {
                     if db.contains_key(pfad) {
@@ -1359,7 +1401,7 @@ mod tests {
                     }
                 }
                 ("GET", pfad) => match db.get(pfad) {
-                    Some(bytes) => MockAntwort::ok(bytes.clone()),
+                    Some(bytes) => MockAntwort::ok(bytes.clone()).mit_etag("\"s3-etag-1\""),
                     None => MockAntwort::status(404, "Not Found"),
                 },
                 _ => MockAntwort::status(405, "Method Not Allowed"),
@@ -1384,14 +1426,13 @@ mod tests {
         assert!(s3.manifest_laden().expect("empty manifest").is_none());
 
         let manifest = SyncManifest::neu();
-        s3.manifest_speichern(&manifest, None)
+        let rev = s3
+            .manifest_speichern(&manifest, None)
             .expect("save manifest");
-        assert_eq!(
-            s3.manifest_laden()
-                .expect("load manifest")
-                .map(|s| s.manifest),
-            Some(manifest)
-        );
+        assert_eq!(rev, "\"s3-etag-1\"");
+        let geladen = s3.manifest_laden().expect("load manifest").unwrap();
+        assert_eq!(geladen.manifest, manifest);
+        assert_eq!(geladen.revision, "\"s3-etag-1\"");
 
         let blob_key = "blobs/abcdef0123456789";
         assert!(!s3.blob_vorhanden(blob_key).expect("blob missing"));
@@ -1488,7 +1529,7 @@ mod tests {
                 ("MKCOL", _) => MockAntwort::status(201, "Created"),
                 ("PUT", pfad) => {
                     db.insert(pfad.to_string(), req.body.clone());
-                    MockAntwort::status(201, "Created")
+                    MockAntwort::status(201, "Created").mit_etag("\"dav-etag-1\"")
                 }
                 ("HEAD", pfad) => {
                     if db.contains_key(pfad) {
@@ -1498,7 +1539,7 @@ mod tests {
                     }
                 }
                 ("GET", pfad) => match db.get(pfad) {
-                    Some(bytes) => MockAntwort::ok(bytes.clone()),
+                    Some(bytes) => MockAntwort::ok(bytes.clone()).mit_etag("\"dav-etag-1\""),
                     None => MockAntwort::status(404, "Not Found"),
                 },
                 _ => MockAntwort::status(500, "Unexpected"),
@@ -1521,14 +1562,13 @@ mod tests {
         assert!(dav.manifest_laden().expect("empty manifest").is_none());
 
         let manifest = SyncManifest::neu();
-        dav.manifest_speichern(&manifest, None)
+        let rev = dav
+            .manifest_speichern(&manifest, None)
             .expect("save manifest");
-        assert_eq!(
-            dav.manifest_laden()
-                .expect("load manifest")
-                .map(|s| s.manifest),
-            Some(manifest)
-        );
+        assert_eq!(rev, "\"dav-etag-1\"");
+        let geladen = dav.manifest_laden().expect("load manifest").unwrap();
+        assert_eq!(geladen.manifest, manifest);
+        assert_eq!(geladen.revision, "\"dav-etag-1\"");
 
         dav.blob_speichern("blobs/ab/cd", b"blob-daten")
             .expect("put blob with mkcol");
@@ -1630,12 +1670,40 @@ mod tests {
 
     #[test]
     fn cas_header_and_secret_debug_masking_behave_safely() {
-        assert_eq!(cas_header(None), Some((IF_NONE_MATCH, "*".to_string())));
+        assert_eq!(cas_header(None), Ok((IF_NONE_MATCH, "*".to_string())));
         assert_eq!(
             cas_header(Some("\"etag-1\"")),
-            Some((IF_MATCH, "\"etag-1\"".to_string()))
+            Ok((IF_MATCH, "\"etag-1\"".to_string()))
         );
-        assert_eq!(cas_header(Some("")), None);
+        assert_eq!(
+            cas_header(Some(" \"etag-1\" ")),
+            Ok((IF_MATCH, "\"etag-1\"".to_string()))
+        );
+        assert!(matches!(
+            cas_header(Some("")),
+            Err(SyncTransportFehler::Format(_))
+        ));
+        assert!(matches!(
+            cas_header(Some("   \t ")),
+            Err(SyncTransportFehler::Format(_))
+        ));
+
+        assert_eq!(
+            etag_erforderlich(Some(" \"etag-1\" ".into())),
+            Ok("\"etag-1\"".to_string())
+        );
+        assert!(matches!(
+            etag_erforderlich(None),
+            Err(SyncTransportFehler::Format(_))
+        ));
+        assert!(matches!(
+            etag_erforderlich(Some(String::new())),
+            Err(SyncTransportFehler::Format(_))
+        ));
+        assert!(matches!(
+            etag_erforderlich(Some("  \t ".into())),
+            Err(SyncTransportFehler::Format(_))
+        ));
 
         let s3 = S3Konfig {
             endpoint: "https://s3.example.com".into(),
@@ -1656,6 +1724,114 @@ mod tests {
         let dav_bearer = WebDavAuth::Bearer(Geheimnis::neu("super-secret-bearer"));
         assert!(!format!("{dav_basic:?}").contains("super-secret-dav-pw"));
         assert!(!format!("{dav_bearer:?}").contains("super-secret-bearer"));
+    }
+
+    #[test]
+    fn s3_manifest_ohne_oder_mit_leerem_etag_wird_abgelehnt() {
+        let antworten = Arc::new(StdMutex::new(std::collections::VecDeque::from([
+            MockAntwort::ok(b"{}".to_vec()),
+            MockAntwort::ok(b"{}".to_vec()).mit_etag(""),
+            MockAntwort::ok(b"{}".to_vec()).mit_etag("   "),
+            MockAntwort::status(200, "OK"),
+            MockAntwort::status(200, "OK").mit_etag("  "),
+        ])));
+        let antworten_srv = Arc::clone(&antworten);
+        let (endpoint, anfragen, handle) = starte_mock_server(5, move |_| {
+            antworten_srv
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("prepared response")
+        });
+
+        let s3 = S3Speicher::neu(S3Konfig {
+            endpoint,
+            bucket: "mein-bucket".into(),
+            region: "auto".into(),
+            prefix: String::new(),
+            access_key_id: "AKIA_TEST".into(),
+            secret_access_key: Geheimnis::neu("GEHEIM"),
+        })
+        .unwrap();
+
+        // Missing, empty, and whitespace-only ETags on GET must fail.
+        assert!(s3.manifest_roh_laden().is_err());
+        assert!(s3.manifest_roh_laden().is_err());
+        assert!(s3.manifest_roh_laden().is_err());
+
+        // Empty or whitespace expected revision must fail locally without sending a PUT.
+        assert!(s3.manifest_roh_speichern(b"{}", Some("")).is_err());
+        assert!(s3.manifest_roh_speichern(b"{}", Some(" \t ")).is_err());
+
+        // Missing or whitespace-only ETag on PUT 200 must also fail.
+        assert!(s3.manifest_roh_speichern(b"{}", None).is_err());
+        assert!(s3
+            .manifest_roh_speichern(b"{}", Some("\"etag-1\""))
+            .is_err());
+
+        handle.join().expect("server thread");
+        let geloggt = anfragen.lock().unwrap();
+        assert_eq!(geloggt.len(), 5);
+        assert_eq!(
+            geloggt[3].header.get("if-none-match").map(String::as_str),
+            Some("*")
+        );
+        assert_eq!(
+            geloggt[4].header.get("if-match").map(String::as_str),
+            Some("\"etag-1\"")
+        );
+    }
+
+    #[test]
+    fn webdav_manifest_ohne_oder_mit_leerem_etag_wird_abgelehnt() {
+        let antworten = Arc::new(StdMutex::new(std::collections::VecDeque::from([
+            MockAntwort::ok(b"{}".to_vec()),
+            MockAntwort::ok(b"{}".to_vec()).mit_etag(""),
+            MockAntwort::ok(b"{}".to_vec()).mit_etag("   "),
+            MockAntwort::status(201, "Created"),
+            MockAntwort::status(204, "No Content").mit_etag("  "),
+        ])));
+        let antworten_srv = Arc::clone(&antworten);
+        let (base, anfragen, handle) = starte_mock_server(5, move |_| {
+            antworten_srv
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("prepared response")
+        });
+
+        let dav = WebDavSpeicher::neu(WebDavKonfig {
+            basis_url: format!("{base}/dav"),
+            auth: WebDavAuth::Bearer(Geheimnis::neu("TOKEN")),
+        })
+        .unwrap();
+
+        // Missing, empty, and whitespace-only ETags on GET must fail.
+        assert!(dav.manifest_roh_laden().is_err());
+        assert!(dav.manifest_roh_laden().is_err());
+        assert!(dav.manifest_roh_laden().is_err());
+
+        // Empty or whitespace expected revision must fail locally without sending a PUT.
+        assert!(dav.manifest_roh_speichern(b"{}", Some("")).is_err());
+        assert!(dav.manifest_roh_speichern(b"{}", Some(" \t ")).is_err());
+
+        // Missing or whitespace-only ETag on PUT 2xx must also fail.
+        assert!(dav.manifest_roh_speichern(b"{}", None).is_err());
+        assert!(dav
+            .manifest_roh_speichern(b"{}", Some("\"dav-etag-1\""))
+            .is_err());
+
+        handle.join().expect("server thread");
+        let geloggt = anfragen.lock().unwrap();
+        assert_eq!(geloggt.len(), 5);
+        assert_eq!(
+            geloggt[3].header.get("if-none-match").map(String::as_str),
+            Some("*")
+        );
+        assert_eq!(
+            geloggt[4].header.get("if-match").map(String::as_str),
+            Some("\"dav-etag-1\"")
+        );
     }
 
     #[test]
