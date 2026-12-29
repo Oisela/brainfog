@@ -81,6 +81,20 @@
     "pflicht_begriffe": ["kelvin", "wirkungsgrad"]
   },
   {
+    "id": "phys_med_04_prof_notation_spannung",
+    "kategorie": "lernfrage",
+    "aufwand": "medium",
+    "thema": "Elektrodynamik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Wie lautet die Formel für das Ohmsche Gesetz in unserer Vorlesungsnotation?",
+      "werkzeuge": ["zeige_tafel"]
+    },
+    "notations_delta": ["U statt V für elektrische Spannung"],
+    "pflicht_begriffe": ["u =", "u="]
+  },
+  {
     "id": "phys_high_01_euler_lagrange_pendel",
     "kategorie": "herleitung",
     "aufwand": "high",
