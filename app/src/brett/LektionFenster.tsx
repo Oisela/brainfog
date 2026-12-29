@@ -48,6 +48,7 @@ import { hashFuer } from "../einstellungen/seiten";
 import { useNavigation } from "../layout/navigation";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { explorerApi } from "../explorer/api";
+import { meldeAppFehler } from "../feedback/konsole";
 import type { FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { zettelApi } from "../zettel/zettel.api";
@@ -637,7 +638,11 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     void freiSteuerung.lade();
   }
 
+  const goLaeuftRef = useRef(false);
+
   async function go(wunsch: W, v: LektionVorbereitet) {
+    if (goLaeuftRef.current) return;
+    goLaeuftRef.current = true;
     setFehler(null);
     setLauf({ art: "go" });
     try {
@@ -681,9 +686,14 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
           return planWeiter(b.kopf.id);
         });
     } catch (e) {
-      if (!offen.current) return;
+      if (!offen.current) {
+        meldeAppFehler("lektion", e);
+        return;
+      }
       setLauf({ art: "bereit", v });
       setFehler(String(e));
+    } finally {
+      goLaeuftRef.current = false;
     }
   }
 

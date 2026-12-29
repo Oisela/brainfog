@@ -20,7 +20,7 @@ import { tutorBrett } from "./seite";
 import { hoereTutorAnfragen, hoereTutorOeffnen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
 import { planOrt } from "./planOrt";
 import { chat } from "./chat";
-import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, lesenHinweisWeg, nebenDemBlatt, RECHENWEG_VERGLEICHEN, STILLER_MODUS_KEY, stillerModus, THEORIE_SCHRITTE, theorieKommt, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, useUebungImChat, zuErklaeren } from "./uebung";
+import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, lesenHinweisWeg, nebenDemBlatt, RECHENWEG_VERGLEICHEN, STILLER_MODUS_KEY, stillerModus, THEORIE_SCHRITTE, theorieKommt, theorieStand, uebungAngaben, uebungFrage, uebungImChat, feynmanStand, uebungLaeuft, useUebungImChat, zuErklaeren } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { pdfLeiste } from "./pdf-leiste";
 import "./uebung.platz";
@@ -2660,5 +2660,66 @@ describe("Vorwissen-Zwischenschritt vor der Theorie-Vorbereitung (VW1983)", () =
     expect(chip).toContain("justify-content: center;");
     expect(css).not.toContain("var(--line)");
     expect(css).not.toContain("var(--surface-2");
+  });
+
+  it("VF-08: uebungImChat and UebungFenster preserve schreibort even when localStorage has a different value", async () => {
+    lektionFenster.leere();
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }],
+    });
+    befehle.tutor_uebung_im_chat = () => ({
+      datei: "D5",
+      blatt: "Übungsblatt 5.pdf",
+      cortex: "T3",
+      theorie_zuerst: false,
+      schreibort: "papier",
+    });
+
+    try {
+      localStorage.setItem("uebung.schreibort", "app");
+      await uebungImChat(false);
+      expect(lektionFenster.gezeigt()?.schreibort).toBe("papier");
+
+      await act(async () => root.render(<StartFenster />));
+      const papierRadio = [...document.querySelectorAll("label.lektion-chip")].find((l) =>
+        l.textContent?.includes("Auf Papier"),
+      )?.querySelector<HTMLInputElement>('input[type="radio"]');
+      expect(papierRadio?.checked).toBe(true);
+
+      await klick("Los");
+      const losAufruf = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten");
+      expect(losAufruf?.args?.wunsch).toMatchObject({ blatt: "D5", schreibort: "papier" });
+
+      // Also verify wiederWunsch.schreibort wins over a conflicting localStorage value.
+      act(() => lektionFenster.leere());
+      localStorage.setItem("uebung.schreibort", "papier");
+      await act(async () =>
+        root.render(
+          <UebungFenster
+            wo={{
+              datei: "D5",
+              uebung: true,
+              wieder: {
+                id: "V-VF08-ORT",
+                was: "uebung",
+                art: "unterbrochen",
+                zeilen: [],
+                wunsch: { cortex: "T3", blatt: "D5", theorie_zuerst: false, selbst: true, schreibort: "app" },
+                ergebnis: null,
+                fehler: null,
+              },
+            }}
+          />,
+        ),
+      );
+      const appRadio = [...document.querySelectorAll("label.lektion-chip")].find((l) =>
+        l.textContent?.includes("In der App"),
+      )?.querySelector<HTMLInputElement>('input[type="radio"]');
+      expect(appRadio?.checked).toBe(true);
+    } finally {
+      localStorage.removeItem("uebung.schreibort");
+      act(() => lektionFenster.leere());
+    }
   });
 });

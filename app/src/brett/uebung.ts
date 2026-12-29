@@ -80,7 +80,7 @@ export async function uebungImChat(merken = false, beiOeffnen?: () => void): Pro
   if (schluessel === imChatGesehen || (!merken && z && lektionFenster.gezeigt())) return;
   imChatGesehen = schluessel;
   if (z && !merken) {
-    lektionFenster.oeffne({ datei: z.datei, cortex: z.cortex, uebung: true, theorie: z.theorie_zuerst });
+    lektionFenster.oeffne({ datei: z.datei, cortex: z.cortex, uebung: true, theorie: z.theorie_zuerst, schreibort: z.schreibort });
     beiOeffnen?.();
   }
 }

@@ -32,6 +32,8 @@ import { ChatFrage } from "../tutor/frei/ChatFrage";
 import type { PlanStand } from "../../../typen/PlanStand";
 import { chat } from "./chat";
 import { messen } from "./messen/messen";
+import { tutorWartet } from "./wartet";
+import { leseFehler, vergissFehler } from "../feedback/konsole";
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
@@ -2355,5 +2357,95 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
     resolveAlt(alterStand);
     await pAlt;
     expect(plan.stand("B_RACE")).toEqual(neuerStand);
+  });
+
+  it("VF-08: double-clicking Go invokes tutor_lektion_go only once", async () => {
+    let fertig!: (v: unknown) => void;
+    befehle.tutor_lektion_go = () => new Promise((ja) => (fertig = ja));
+    befehle.tutor_lektion_stand = () => planStand();
+    befehle.tutor_lektion_weiter = () => ergebnis("Schritt eins.");
+
+    const wieder = {
+      id: "V-VF08-DBL",
+      was: "lektion" as const,
+      art: "bereit" as const,
+      zeilen: [],
+      wunsch: {
+        cortex: "T3",
+        quellen: ["D1"],
+        was: "Gauß",
+        stil: { sprache: "normal", naehe: "genau", genauigkeit: "normal" },
+      },
+      ergebnis: {
+        plan: { titel: "Gaußsches Gesetz", schritte: [{ titel: "Fluss", teile: [] }] },
+        gelesen: [],
+        antwort: ergebnis("…"),
+        chat: "C1",
+      },
+      fehler: null,
+    };
+
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D1", wieder }} />));
+    const goKnopf = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Go")!;
+    expect(goKnopf).toBeTruthy();
+
+    await act(async () => {
+      goKnopf.click();
+      goKnopf.click();
+    });
+    expect(aufrufe("tutor_lektion_go")).toHaveLength(1);
+
+    await act(async () => {
+      fertig({ kopf: { id: "NEU-DBL", titel: "Gaußsches Gesetz", ordner: "T3" }, plan: "P1" });
+    });
+  });
+
+  it("VF-08: post-close error in go() is reported via meldeAppFehler instead of swallowed", async () => {
+    vergissFehler(leseFehler());
+    lektionFenster.leere();
+    befehle.tutor_lektion_go = () => ({
+      kopf: { id: "NEU-ERR", titel: "Gaußsches Gesetz", ordner: "T3" },
+      plan: "P1",
+    });
+    befehle.tutor_lektion_stand = () => planStand();
+    const starteSpy = vi.spyOn(tutorWartet, "starte").mockRejectedValueOnce(new Error("post-close-boom"));
+
+    const wieder = {
+      id: "V-VF08-ERR",
+      was: "lektion" as const,
+      art: "bereit" as const,
+      zeilen: [],
+      wunsch: {
+        cortex: "T3",
+        quellen: ["D1"],
+        was: "Gauß",
+        stil: { sprache: "normal", naehe: "genau", genauigkeit: "normal" },
+      },
+      ergebnis: {
+        plan: { titel: "Gaußsches Gesetz", schritte: [{ titel: "Fluss", teile: [] }] },
+        gelesen: [],
+        antwort: ergebnis("…"),
+        chat: "C1",
+      },
+      fehler: null,
+    };
+
+    try {
+      lektionFenster.oeffne({ datei: "D1", wieder });
+      await act(async () => root.render(<StartFenster />));
+      const goKnopf = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Go")!;
+      expect(goKnopf).toBeTruthy();
+
+      await act(async () => {
+        goKnopf.click();
+      });
+
+      expect(lektionFenster.gezeigt()).toBeNull();
+      expect(leseFehler().some((z) => z.includes("[lektion]") && z.includes("post-close-boom"))).toBe(true);
+    } finally {
+      starteSpy.mockRestore();
+      vergissFehler(leseFehler());
+      lektionFenster.leere();
+    }
   });
 });

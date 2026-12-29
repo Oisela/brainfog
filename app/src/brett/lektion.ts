@@ -28,6 +28,7 @@ import type { LektionPlan } from "../../../typen/LektionPlan";
 import type { LektionWunsch } from "../../../typen/LektionWunsch";
 import type { PlanPunkt } from "../../../typen/PlanPunkt";
 import type { PlanStand } from "../../../typen/PlanStand";
+import type { Schreibort } from "../../../typen/Schreibort";
 import type { WegBefehl } from "../../../typen/WegBefehl";
 import type { Vorbereitung } from "../../../typen/Vorbereitung";
 
@@ -225,6 +226,8 @@ export interface LektionWo {
   uebung?: boolean;
   /** UE5: he asked for the theory first in the chat, so the window starts with „Erst die Theorie“. */
   theorie?: boolean;
+  /** WBA2/WBD: where he writes (`app` or `papier`), when started from chat or restored. */
+  schreibort?: Schreibort;
   /** Started in the chat (0.7, A9): the sources the core found ticked, "Was daraus?" filled, on that page. */
   dateien?: string[];
   was?: string;

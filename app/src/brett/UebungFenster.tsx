@@ -211,8 +211,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const vorwissenRef = useRef<HTMLTextAreaElement>(null);
   const [selbst, setSelbst] = useState(wiederWunsch?.selbst ?? true);
   const still = useStillerModus();
-  const [schreibort, setSchreibort] = useState<"papier" | "app">(() =>
-    localStorage.getItem("uebung.schreibort") === "papier" ? "papier" : "app",
+  const [schreibort, setSchreibort] = useState<"papier" | "app">(
+    () => wo.schreibort ?? wiederWunsch?.schreibort ?? (localStorage.getItem("uebung.schreibort") === "papier" ? "papier" : "app"),
   );
   const [jetzt, setJetzt] = useState(() => Date.now());
   // T6n: model and thinking level for this exercise only, as the lesson's (MW1).
