@@ -261,6 +261,93 @@ describe("LRU-PDF-Dokument-Cache (#2579)", () => {
     r.dokument.schliesse();
     expect(mockState.created[0].destroy).toHaveBeenCalledTimes(1);
   });
+
+  it("deduplicates concurrent in-flight loads for the same key and stamp (VF-19)", async () => {
+    let resolveLesen!: (buf: ArrayBuffer) => void;
+    const lesen = vi.fn(
+      () =>
+        new Promise<ArrayBuffer>((resolve) => {
+          resolveLesen = resolve;
+        }),
+    );
+    const meta = vi.fn(async () => ({ mtimeMs: 5000, groesse: 1024 }));
+    const version = vi.fn(async () => "sha-dedup");
+
+    const p1 = oeffnePdfGecacht({ schluessel: "pdf:parallel.pdf", meta, lesen, version });
+    const p2 = oeffnePdfGecacht({ schluessel: "pdf:parallel.pdf", meta, lesen, version });
+    const p3 = oeffnePdfGecacht({ schluessel: "pdf:parallel.pdf", meta, lesen, version });
+
+    // Wait a tick so all three pass meta() before lesen resolves.
+    await Promise.resolve();
+    await Promise.resolve();
+    resolveLesen(new ArrayBuffer(16));
+
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    expect(lesen).toHaveBeenCalledTimes(1);
+    expect(mockState.getDocument).toHaveBeenCalledTimes(1);
+    expect(r1.cacheHit).toBe(false);
+    expect(r2.cacheHit).toBe(true);
+    expect(r3.cacheHit).toBe(true);
+    expect(r1.stand).toBe("sha-dedup");
+    expect(r2.stand).toBe("sha-dedup");
+    expect(r3.stand).toBe("sha-dedup");
+
+    // Closing one handle twice must not double-decrement active count or destroy the cached document.
+    r1.dokument.schliesse();
+    r1.dokument.schliesse();
+    pdfCacheUngueltig("pdf:parallel.pdf");
+    expect(mockState.created[0].destroy).not.toHaveBeenCalled();
+    r2.dokument.schliesse();
+    expect(mockState.created[0].destroy).not.toHaveBeenCalled();
+    r3.dokument.schliesse();
+    expect(mockState.created[0].destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("destroys loading task and clears in-flight entry when version() rejects in Promise.all (VF-19)", async () => {
+    const lesen = vi.fn(async () => new ArrayBuffer(16));
+    const meta = async () => ({ mtimeMs: 10, groesse: 16 });
+    let fail = true;
+    const version = vi.fn(async () => {
+      if (fail) throw new Error("hash failed");
+      return "sha-ok";
+    });
+
+    await expect(
+      oeffnePdfGecacht({ schluessel: "pdf:kaputt.pdf", meta, lesen, version }),
+    ).rejects.toThrow("hash failed");
+    expect(mockState.created[0].destroy).toHaveBeenCalledTimes(1);
+
+    // Subsequent call must start cleanly without reusing the failed in-flight promise.
+    fail = false;
+    const ok = await oeffnePdfGecacht({ schluessel: "pdf:kaputt.pdf", meta, lesen, version });
+    expect(ok.cacheHit).toBe(false);
+    expect(ok.stand).toBe("sha-ok");
+    expect(lesen).toHaveBeenCalledTimes(2);
+    ok.dokument.schliesse();
+  });
+
+  it("does not store an in-flight load in the cache if invalidated before it settles (VF-19)", async () => {
+    let resolveLesen!: (buf: ArrayBuffer) => void;
+    const lesen = vi.fn(
+      () =>
+        new Promise<ArrayBuffer>((resolve) => {
+          resolveLesen = resolve;
+        }),
+    );
+    const meta = async () => ({ mtimeMs: 10, groesse: 16 });
+
+    const p = oeffnePdfGecacht({ schluessel: "pdf:inval.pdf", meta, lesen });
+    await Promise.resolve();
+    await Promise.resolve();
+    pdfCacheUngueltig("pdf:inval.pdf");
+    resolveLesen(new ArrayBuffer(16));
+
+    const r = await p;
+    expect(pdfSofort("pdf:inval.pdf", meta)).toBeNull();
+    expect(mockState.created[0].destroy).not.toHaveBeenCalled();
+    r.dokument.schliesse();
+    expect(mockState.created[0].destroy).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("Seiten-Vorrendern, Bitmap-Cache & Render-Abbruch (#2579)", () => {

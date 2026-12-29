@@ -3,7 +3,9 @@ import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 
 import type { BrettElement } from "../../../typen/BrettElement";
 import type { Bereich } from "../../../typen/PdfBereich";
 import { PdfFenster } from "../ansichten/PdfFenster";
-import { ladePdf } from "../ansichten/pdf-laden";
+import * as pdfLadenMod from "../ansichten/pdf-laden";
+import { ladePdf, type PdfDokument } from "../ansichten/pdf-laden";
+import * as apiMod from "../api";
 import { pdfLesen } from "../api";
 import { Dialog } from "../design/Dialog";
 import { EINHEIT } from "./geometrie";
@@ -15,6 +17,57 @@ type Ausschnitt = Extract<BrettElement, { art: "ausschnitt" }>;
 
 /** No page wider than this, however small the cut-out: pdf.js would be asked for an absurd zoom. */
 const HOECHSTENS_PX = 2400;
+
+/** Safe lookup for optional exports so partial `vi.mock` modules in unrelated tests do not throw. */
+function optionalExport<T>(mod: object, name: string): T | undefined {
+  try {
+    const val = (mod as Record<string, unknown>)[name];
+    return typeof val === "function" ? (val as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function oeffneAusschnittPdf(datei: string): Promise<PdfDokument> {
+  const oeffneGecacht = optionalExport<typeof pdfLadenMod.oeffnePdfGecacht>(pdfLadenMod, "oeffnePdfGecacht");
+  const pdfMetaFn = optionalExport<typeof apiMod.pdfMeta>(apiMod, "pdfMeta");
+  if (oeffneGecacht && pdfMetaFn) {
+    let metaOk = false;
+    try {
+      const res = await oeffneGecacht({
+        schluessel: `pdf:${datei}`,
+        meta: async () => {
+          const m = await pdfMetaFn(datei);
+          metaOk = true;
+          return m;
+        },
+        lesen: () => pdfLesen(datei),
+      });
+      return res.dokument;
+    } catch (e) {
+      if (metaOk) throw e;
+      // Fall back to direct read if meta validation fails or a test mock omits pdf_meta.
+    }
+  }
+  return ladePdf(await pdfLesen(datei));
+}
+
+/** Serializes cut-out renders per PDF file so concurrent tiles neither cancel nor contend on the same page. */
+const zeichenKetten = new Map<string, Promise<void>>();
+
+function reiheRenderEin<T>(datei: string, arbeit: () => Promise<T>): Promise<T> {
+  const vorher = zeichenKetten.get(datei) ?? Promise.resolve();
+  const lauf = vorher.catch(() => {}).then(arbeit);
+  const ende = lauf.then(
+    () => {},
+    () => {},
+  );
+  zeichenKetten.set(datei, ende);
+  void ende.finally(() => {
+    if (zeichenKetten.get(datei) === ende) zeichenKetten.delete(datei);
+  });
+  return lauf;
+}
 
 export type AusschnittLage =
   | { art: "laedt"; datei?: string }
@@ -55,8 +108,8 @@ export function hatCanvasInhalt(canvas: HTMLCanvasElement | null): boolean {
 }
 
 /**
- * Loads a PDF cut-out through the app's one PDF path (`brett_ausschnitt_pdf` + `pdf_lesen`, pdf.js),
- * draws `bereich` onto `leinwand`, and closes the document right away so no worker stays around.
+ * Loads a PDF cut-out through the app's cached PDF path (`brett_ausschnitt_pdf` + `oeffnePdfGecacht`, pdf.js),
+ * serializes draws per file, and releases only its cache handle once drawn.
  */
 export function usePdfAusschnitt(
   quelle: string,
@@ -91,16 +144,25 @@ export function usePdfAusschnitt(
               const canvas = leinwand.current;
               if (!canvas) throw "Canvas nicht bereit.";
               if (!(b > 0 && h > 0 && breite > 0)) throw "Ungültiger PDF-Bereich.";
-              const d = await ladePdf(await pdfLesen(datei));
-              schliesse = d.schliesse;
-              // Closed as soon as the cut-out is drawn: no pdf.js document and worker per tile on the board.
-              try {
-                if (!aktuell) return;
-                if (seite > d.seiten) throw `Das PDF hat nur ${d.seiten} Seiten, nicht ${seite}.`;
-                // shortcut: drawn once at the card's width, so a deep zoom on the board blurs; upgrade with a redraw on zoom.
-                await d.zeichne(seite, canvas, Math.min(breite / b, SEITE_TEXTGROSS, HOECHSTENS_PX), { x, y, b, h });
-              } finally {
+              const d = await oeffneAusschnittPdf(datei);
+              let geschlossen = false;
+              const gibFrei = () => {
+                if (geschlossen) return;
+                geschlossen = true;
                 d.schliesse();
+              };
+              schliesse = gibFrei;
+              // Release handle once drawn; the underlying parsed document stays in the LRU cache.
+              try {
+                await reiheRenderEin(datei, async () => {
+                  if (!aktuell) return;
+                  if (seite > d.seiten) throw `Das PDF hat nur ${d.seiten} Seiten, nicht ${seite}.`;
+                  // shortcut: drawn once at the card's width, so a deep zoom on the board blurs; upgrade with a redraw on zoom.
+                  await d.zeichne(seite, canvas, Math.min(breite / b, SEITE_TEXTGROSS, HOECHSTENS_PX), { x, y, b, h });
+                });
+              } finally {
+                schliesse = undefined;
+                gibFrei();
               }
               if (!aktuell) return;
               // Never mark "da" when the canvas stayed 0×0 or blank/transparent (e.g. cancelled render, #1998).
@@ -115,7 +177,7 @@ export function usePdfAusschnitt(
           // The core refuses a source that is gone and the PDF of an exam kept back.
           (e) => aktuell && setLage({ art: "fehlt", titel: String(e).includes("zurückgehalten") ? "PDF gesperrt" : "PDF fehlt", grund: String(e) }),
         );
-    // Each drawing reads the whole PDF: while he drags the corner, only once he stops.
+    // While he drags the corner, redraw only once he stops.
     let warte: ReturnType<typeof setTimeout> | undefined;
     if (gezeigt) warte = setTimeout(neu, 300);
     else void neu();

@@ -293,7 +293,13 @@ export function istAbbruchFehler(e: unknown): boolean {
   );
 }
 
+interface LaufendeLadung {
+  stempel: string;
+  promise: Promise<CacheEintrag>;
+}
+
 const dokCache = new Map<string, CacheEintrag>();
+const laufendeLadungen = new Map<string, LaufendeLadung>();
 
 const stempelVon = (m: PdfDateiMeta) => `${m.mtimeMs}:${m.groesse}`;
 
@@ -402,7 +408,7 @@ export function pdfSofort(schluessel: string, meta: () => Promise<PdfDateiMeta>)
 
 /**
  * Opens a PDF through the in-memory LRU document cache, validated against file `mtimeMs` and size.
- * On cache hit, skips IPC byte transfer and pdf.js parsing completely (#2579).
+ * On cache hit or matching in-flight load, skips IPC byte transfer and pdf.js parsing (#2579).
  */
 export async function oeffnePdfGecacht(opts: {
   schluessel: string;
@@ -418,21 +424,59 @@ export async function oeffnePdfGecacht(opts: {
   }
   if (treffer) verwerfeEintrag(treffer);
 
-  const daten = await opts.lesen();
-  // WebCrypto copies the bytes before pdf.js transfers them to the worker.
-  const standPromise = opts.version ? opts.version(daten) : Promise.resolve("");
-  const { pdfjs, aufgabe } = await oeffne(daten);
-  const [dokument, stand] = await Promise.all([aufgabe.promise, standPromise]);
-  const eintrag = erstelleCacheEintrag(opts.schluessel, stempel, pdfjs, aufgabe, dokument, stand);
+  const laufend = laufendeLadungen.get(opts.schluessel);
+  if (laufend && laufend.stempel === stempel) {
+    const eintrag = await laufend.promise;
+    if (!eintrag.veraltet && dokCache.get(opts.schluessel) === eintrag) {
+      return nimmTreffer(eintrag);
+    }
+    eintrag.aktiv++;
+    return {
+      dokument: baueDokumentHandle(eintrag, () => gebeFrei(eintrag)),
+      stand: eintrag.stand,
+      cacheHit: true,
+    };
+  }
 
-  const alt = dokCache.get(opts.schluessel);
-  if (alt) verwerfeEintrag(alt);
-  dokCache.set(opts.schluessel, eintrag);
-  verdraengeUeberschuss(opts.maxEintraege ?? MAX_CACHE_DOKUMENTE);
+  const lauf: LaufendeLadung = { stempel, promise: null! };
+  laufendeLadungen.set(opts.schluessel, lauf);
+  lauf.promise = (async () => {
+    try {
+      const daten = await opts.lesen();
+      // WebCrypto copies the bytes before pdf.js transfers them to the worker.
+      const standPromise = opts.version ? opts.version(daten) : Promise.resolve("");
+      void standPromise.catch(() => {});
+      const { pdfjs, aufgabe } = await oeffne(daten);
+      try {
+        const [dokument, stand] = await Promise.all([aufgabe.promise, standPromise]);
+        const eintrag = erstelleCacheEintrag(opts.schluessel, stempel, pdfjs, aufgabe, dokument, stand);
+        eintrag.aktiv = 0;
+        if (laufendeLadungen.get(opts.schluessel) === lauf) {
+          const alt = dokCache.get(opts.schluessel);
+          if (alt) verwerfeEintrag(alt);
+          dokCache.set(opts.schluessel, eintrag);
+        } else {
+          eintrag.veraltet = true;
+        }
+        return eintrag;
+      } catch (e) {
+        void aufgabe.destroy();
+        throw e;
+      }
+    } finally {
+      if (laufendeLadungen.get(opts.schluessel) === lauf) {
+        laufendeLadungen.delete(opts.schluessel);
+      }
+    }
+  })();
+
+  const eintrag = await lauf.promise;
+  eintrag.aktiv++;
+  if (!eintrag.veraltet) verdraengeUeberschuss(opts.maxEintraege ?? MAX_CACHE_DOKUMENTE);
 
   return {
     dokument: baueDokumentHandle(eintrag, () => gebeFrei(eintrag)),
-    stand,
+    stand: eintrag.stand,
     cacheHit: false,
   };
 }
@@ -440,12 +484,14 @@ export async function oeffnePdfGecacht(opts: {
 /** Invalidates one cached PDF document (e.g. after saving annotations). */
 export function pdfCacheUngueltig(schluessel?: string): void {
   if (!schluessel) return;
+  laufendeLadungen.delete(schluessel);
   const eintrag = dokCache.get(schluessel);
   if (eintrag) verwerfeEintrag(eintrag);
 }
 
 /** Evicts and destroys all idle cached PDF documents (primarily for tests). */
 export function leerePdfCache(): void {
+  laufendeLadungen.clear();
   for (const eintrag of [...dokCache.values()]) verwerfeEintrag(eintrag);
 }
 
@@ -912,6 +958,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       };
     },
     schliesse() {
+      if (geschlossen) return;
       geschlossen = true;
       werkzeugGen++;
       geschuetzteSeiten.clear();
