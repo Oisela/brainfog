@@ -5990,3 +5990,42 @@ fn corrupt_sitzungen_blocks_tutor_kasten_fail_closed() {
         );
     }
 }
+
+/// BF-T21 (Karte 3326): `TutorKasten::suche` must forward `hinweis` alongside `seite: null`
+/// on weak PDF hits so the in-app tutor receives the same verification hint as the MCP bridge.
+#[test]
+fn bf_t21_tutor_suche_forwards_weak_pdf_hit_hinweis() {
+    let (_d, w) = beispiel();
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(drive.path().join("Mechanik")).unwrap();
+    std::fs::write(drive.path().join("Mechanik/Skript.pdf"), "pdf").unwrap();
+    lern_core::pdf::ordner_hinzufuegen(w.vault(), drive.path()).unwrap();
+    let seiten: Vec<lern_core::quelltext::SeitenText> = (1..=5)
+        .map(|seite| lern_core::quelltext::SeitenText {
+            seite,
+            text: format!("Klassische Mechanik Seite {seite}: Kraft, Masse und Energie."),
+        })
+        .collect();
+    lern_core::pdftext::ablegen(w.vault(), "Mechanik/Skript.pdf", &seiten).unwrap();
+
+    let mut k = kasten(&w, FREI);
+    let e = rufe(
+        &mut k,
+        "suche",
+        json!({"text": "Loop-Quantengravitation Energie"}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let antwort = parse(&e.text);
+    let hit = antwort["treffer"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["quelle"] == "Mechanik/Skript.pdf")
+        .unwrap_or_else(|| panic!("expected weak PDF hit in {antwort}"));
+    assert!(hit["seite"].is_null(), "expected null seite: {hit}");
+    let hinweis = hit["hinweis"].as_str().unwrap_or_default();
+    assert!(
+        hinweis.contains("schwacher Worttreffer") && hinweis.contains("pdf_seiten"),
+        "expected forwarded weak-hit hinweis, got: {hit}"
+    );
+}
