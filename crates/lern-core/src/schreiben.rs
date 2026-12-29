@@ -314,10 +314,14 @@ pub fn all_marks(
             let a = s.start + su.byte(f.at);
             // `at` and `len` come from an AI answer: anything is possible, nothing may panic.
             let e = s.start + su.byte(f.at.saturating_add(f.len));
-            if a >= e {
+            if a >= e || text::touches_markdown(text, &masked, a, e, &f.right) {
                 return None;
             }
-            let nach = f.nach.map(|n| s.start + su.byte(n));
+            let nach = f.nach.map(|n| s.start + su.byte(n)).filter(|&n| {
+                n <= text.len()
+                    && (n == text.len() || masked.as_bytes()[n] == text.as_bytes()[n])
+                    && (n == 0 || masked.as_bytes()[n - 1] == text.as_bytes()[n - 1])
+            });
             let c = text::F {
                 start: a,
                 end: e,
@@ -484,7 +488,10 @@ pub fn connectors_at(text: &str, stellen: &[u32]) -> Vec<Anschluss> {
         else {
             continue;
         };
-        let lead = s.text.len() - s.text.trim_start().len();
+        let lead_ws = s.text.len() - s.text.trim_start().len();
+        let lead_md =
+            s.text[lead_ws..].len() - s.text[lead_ws..].trim_start_matches(text::MD_INLINE).len();
+        let lead = lead_ws + lead_md;
         let erstes: String = s.text[lead..]
             .chars()
             .take_while(|c| c.is_alphabetic())

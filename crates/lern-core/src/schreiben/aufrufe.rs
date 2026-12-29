@@ -256,6 +256,7 @@ impl SatzPruefung {
         let Some(liste) = eingabe["befunde"].as_array() else {
             return Err(abgelehnt("Das Modell hat keine Funde abgegeben."));
         };
+        let masked = super::text::mask(&self.satz);
         let mut out: Vec<Finding> = Vec::new();
         for e in liste {
             let art: Option<Art> = e["art"]
@@ -272,6 +273,16 @@ impl SatzPruefung {
             let Some((at, len)) = finde(&self.satz, &stelle) else {
                 continue;
             };
+            let byte_a = self.satz.find(&stelle).unwrap();
+            if super::text::touches_markdown(
+                &self.satz,
+                &masked,
+                byte_a,
+                byte_a + stelle.len(),
+                &richtig,
+            ) {
+                continue;
+            }
             // A clearer wording goes in without his look: of about the spot's size, or not at all.
             if art == Art::Klar && fassung_von(&json!(richtig), &stelle).is_empty() {
                 continue;
@@ -819,5 +830,25 @@ mod tests {
         let standard = SatzPruefung::neu(&v, "Ein Satz.", "").unwrap();
         assert_eq!(standard.rufen.prompt.version, 2);
         assert!(standard.rufen.prompt.datei.is_none());
+    }
+
+    #[test]
+    fn sentence_check_drops_findings_that_flag_or_strip_markdown() {
+        let (_d, v) = vault();
+        let s = "Wir nutzen **das Ergebnis** und `code` aus [Kapitel](https://example.com) sowie $E=mc^2$.";
+        let p = SatzPruefung::neu(&v, s, "").unwrap();
+        let f = p
+            .annehmen(&json!({"befunde": [
+                {"stelle": "**das Ergebnis**", "art": "zeichen", "frage": "Sterne weg?", "richtig": "das Ergebnis"},
+                {"stelle": "`code`", "art": "zeichen", "frage": "Backticks?", "richtig": "code"},
+                {"stelle": "[Kapitel](https://example.com)", "art": "zeichen", "frage": "Klammern?", "richtig": "Kapitel"},
+                {"stelle": "$E=mc^2$", "art": "zeichen", "frage": "Dollar?", "richtig": "E=mc^2"},
+                {"stelle": "das Ergebnis", "art": "grammatik", "frage": "Welcher Fall?", "richtig": "dem Ergebnis"},
+                {"stelle": "nutzen **das Ergebnis**", "art": "komma", "frage": "Komma?", "richtig": "nutzen, **das Ergebnis**"},
+            ]}))
+            .unwrap();
+        assert_eq!(f.len(), 2, "{f:?}");
+        assert_eq!(f[0].word, "das Ergebnis");
+        assert_eq!(f[1].word, "nutzen **das Ergebnis**");
     }
 }

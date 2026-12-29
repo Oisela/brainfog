@@ -897,3 +897,382 @@ fn a_sentence_that_leans_on_the_one_before_is_found_after_a_move() {
     let b = connectors_at(u, &[20]);
     assert_eq!(b[0].at, 18);
 }
+
+fn replace16(t: &str, m: &Mark) -> String {
+    let mut u: Vec<u16> = t.encode_utf16().collect();
+    let rep: Vec<u16> = m.right.encode_utf16().collect();
+    u.splice(m.start as usize..m.end as usize, rep);
+    String::from_utf16(&u).unwrap()
+}
+
+#[test]
+fn markdown_note_produces_no_false_positives() {
+    let note = "\
+---
+id: 01JXYZ00000000000000000000
+tags: [physik, mechanik]
+---
+
+# Überschrift
+
+## Unterüberschrift
+
+Kapitel
+=======
+
+Das ist **Fett**, *Kursiv*, _Unterstrich_, __Doppelt__, ~~Gestrichen~~ und ==Markiert==.
+Das ist **wichtig.** *Achtung!* _Wirklich?_ ==Genau.== **Hinweis:**
+Inline `let foo_bar = 42;` und ``foo ` bar`` sowie $E=mc^2$, \\(a+b\\), \\[c+d\\] und 100\\$.
+
+$$
+\\int_0^\\infty f(x)\\,dx
+$$
+
+```rust
+fn main() {
+    let fehler_wort = \"xyzzy\";
+}
+```
+
+~~~python
+def fehler_func():
+    return None
+~~~
+
+Siehe [Link](https://example.com), [Kraft](https://de.wikipedia.org/wiki/Kraft_(Physik)), [Datei](./ordner/notiz_1.md), [Anker](#mein-abschnitt), [Mail](mailto:test@example.com) und [Verweis][ref-1].
+Außerdem [[01ABC-mein-slug]] und [[01ABC-mein-slug|Anzeige]] sowie H<sub>2</sub>O<br>.
+
+![Diagramm](anhang/abb_1.png)
+![[diagramm_01.png]]
+
+[ref-1]: https://example.com \"Titel\"
+
+> Ein Zitat mit **Betonung.**
+> # Zitat-Titel
+> - Zitat-Punkt
+> [!NOTE] Hinweis
+
+- Punkt eins
+* Punkt zwei mit `inline_code`
++ Punkt drei
+1. Erster Punkt
+- [ ] Aufgabe offen
+- [x] Aufgabe erledigt.
+
+---
+
+***
+
+| Spalte A | Spalte B |
+| --- | --- |
+| Wert | Zahl |
+
+Begriff | Einheit
+--- | ---
+Kraft | Newton
+
+<!-- TODO: komisches_kommentar_wort -->
+";
+    // Dictionary contains ONLY the genuine prose words — none of the Markdown/code/URL/HTML tokens.
+    let prose = [
+        "Überschrift",
+        "Unterüberschrift",
+        "Kapitel",
+        "Das",
+        "ist",
+        "Fett",
+        "Kursiv",
+        "Unterstrich",
+        "Doppelt",
+        "Gestrichen",
+        "und",
+        "Markiert",
+        "wichtig",
+        "Achtung",
+        "Wirklich",
+        "Genau",
+        "Hinweis",
+        "Inline",
+        "sowie",
+        "Siehe",
+        "Link",
+        "Kraft",
+        "Datei",
+        "Anker",
+        "Mail",
+        "Verweis",
+        "Außerdem",
+        "Anzeige",
+        "Ein",
+        "Zitat",
+        "mit",
+        "Betonung",
+        "Zitat-Titel",
+        "Zitat-Punkt",
+        "Punkt",
+        "eins",
+        "zwei",
+        "drei",
+        "Erster",
+        "Aufgabe",
+        "offen",
+        "erledigt",
+        "Spalte",
+        "Wert",
+        "Zahl",
+        "Begriff",
+        "Einheit",
+        "Newton",
+    ];
+    let l = liste(&prose);
+    let offen = pending_words(note, &Verdicts::new(), None);
+    let urteile = l.urteile(&offen, &Default::default(), SZ);
+    let ms = marks(note, &urteile, &Findings::new(), None, true);
+    assert!(ms.is_empty(), "Fehlalarme auf Markdown-Notiz: {ms:#?}");
+}
+
+#[test]
+fn markdown_typos_keep_exact_offsets_and_preserve_syntax_on_replace() {
+    let cases = [
+        (
+            "# Übreschrift",
+            "Übreschrift",
+            "Überschrift",
+            "# Überschrift",
+        ),
+        (
+            "😀 Das ist **Froschungfrage**.",
+            "Froschungfrage",
+            "Forschungsfrage",
+            "😀 Das ist **Forschungsfrage**.",
+        ),
+        (
+            "Das ist *Froschungfrage*.",
+            "Froschungfrage",
+            "Forschungsfrage",
+            "Das ist *Forschungsfrage*.",
+        ),
+        (
+            "Das ist _Froschungfrage_.",
+            "Froschungfrage",
+            "Forschungsfrage",
+            "Das ist _Forschungsfrage_.",
+        ),
+        (
+            "Das ist ~~Froschungfrage~~.",
+            "Froschungfrage",
+            "Forschungsfrage",
+            "Das ist ~~Forschungsfrage~~.",
+        ),
+        (
+            "Das ist ==Froschungfrage==.",
+            "Froschungfrage",
+            "Forschungsfrage",
+            "Das ist ==Forschungsfrage==.",
+        ),
+        (
+            "- Froschungfrage",
+            "Froschungfrage",
+            "Forschungsfrage",
+            "- Forschungsfrage",
+        ),
+        (
+            "- [ ] Froschungfrage",
+            "Froschungfrage",
+            "Forschungsfrage",
+            "- [ ] Forschungsfrage",
+        ),
+        (
+            "> Froschungfrage.",
+            "Froschungfrage",
+            "Forschungsfrage",
+            "> Forschungsfrage.",
+        ),
+        (
+            "Siehe [Froschungfrage](https://example.com).",
+            "Froschungfrage",
+            "Forschungsfrage",
+            "Siehe [Forschungsfrage](https://example.com).",
+        ),
+        (
+            "Siehe [[01ABC-ziel|Froschungfrage]].",
+            "Froschungfrage",
+            "Forschungsfrage",
+            "Siehe [[01ABC-ziel|Forschungsfrage]].",
+        ),
+        (
+            "| Froschungfrage | Wert |",
+            "Froschungfrage",
+            "Forschungsfrage",
+            "| Forschungsfrage | Wert |",
+        ),
+    ];
+    for (input, wrong, right, want) in cases {
+        let mut v = all_ok(input);
+        v.insert(wrong.into(), right.into());
+        let ms = marks(input, &v, &Findings::new(), None, true);
+        assert_eq!(ms.len(), 1, "input={input:?}, marks={ms:?}");
+        assert_eq!(ms[0].art, Art::Wort, "input={input:?}");
+        assert_eq!(slice16(input, ms[0].start, ms[0].end), wrong);
+        assert_eq!(replace16(input, &ms[0]), want);
+    }
+}
+
+#[test]
+fn markdown_rules_preserve_syntax_and_split_sentences_correctly() {
+    // Link destination must not swallow the sentence-ending dot.
+    assert_eq!(
+        sents(
+            "Siehe [Beispiel](https://example.com). Danach weiter.",
+            None,
+            false
+        ),
+        [
+            s("Siehe [Beispiel](https://example.com).", true),
+            s("Danach weiter.", true),
+        ]
+    );
+    // Bold sentence end splits cleanly and lowercase start after it is caught.
+    assert_eq!(
+        sents("Er sagt **das ist gut.** danach gehen wir.", None, false),
+        [
+            s("Er sagt **das ist gut.**", true),
+            s("danach gehen wir.", true),
+        ]
+    );
+    assert_eq!(
+        rules("Er sagt **das ist gut.** danach gehen wir.", None, true),
+        [r("danach", Art::Gross, "Danach")]
+    );
+    // Lowercase sentence start inside formatting or blockquote preserves markers.
+    for (input, want) in [
+        ("**klein** am Anfang.", "**Klein** am Anfang."),
+        ("> klein am Anfang.", "> Klein am Anfang."),
+        ("Das ist **wichtig**", "Das ist **wichtig.**"),
+    ] {
+        let ms = marks(input, &all_ok(input), &Findings::new(), None, true);
+        assert_eq!(ms.len(), 1, "input={input:?}, ms={ms:?}");
+        assert_eq!(replace16(input, &ms[0]), want, "input={input:?}");
+    }
+    // No false positives on valid Markdown constructs.
+    for ok in [
+        "Das ist **wichtig.**",
+        "Das ist [ein Link](https://example.com)",
+        "- $x$ ist klein.",
+        "```rust\nfn unclosed_while_typing() { let foo_bar = 1; }",
+        "Siehe [mein Link](https://example.com) , oder?",
+    ] {
+        assert!(
+            rules(ok, None, true).is_empty(),
+            "unexpected rules for {ok:?}: {:?}",
+            rules(ok, None, true)
+        );
+    }
+    assert!(ws("```rust\nfn unclosed_while_typing() { let foo_bar = 1; }").is_empty());
+}
+
+#[test]
+fn markdown_ai_findings_cannot_flag_or_corrupt_syntax() {
+    let text =
+        "Wir nutzen **das Ergebnis** und `code` aus [Kapitel](https://example.com) sowie $E=mc^2$.";
+    let sent = &sentences(text, None, true)[0];
+    let u = Units::new(&sent.text);
+    let make = |needle: &str, art: Art, right: &str| {
+        let b = sent.text.find(needle).unwrap();
+        Finding {
+            at: u.u16(b),
+            len: needle.encode_utf16().count() as u32,
+            word: needle.into(),
+            art,
+            frage: "Hinweis".into(),
+            right: right.into(),
+            nach: None,
+        }
+    };
+    let f: Findings = [(
+        sent.text.clone(),
+        vec![
+            // Must be dropped: strips **, targets code/link/math/bare markers.
+            make("**das Ergebnis**", Art::Zeichen, "das Ergebnis"),
+            make("`code`", Art::Zeichen, "code"),
+            make("https://example.com", Art::Zeichen, "example"),
+            make("$E=mc^2$", Art::Zeichen, "E=mc^2"),
+            make("**", Art::Zeichen, ""),
+            // Must be kept: prose inside **...** without touching markers.
+            make("das Ergebnis", Art::Grammatik, "dem Ergebnis"),
+        ],
+    )]
+    .into();
+    let ms = marks(text, &all_ok(text), &f, None, true);
+    assert_eq!(ms.len(), 1, "{ms:?}");
+    assert_eq!(ms[0].word, "das Ergebnis");
+    assert_eq!(
+        replace16(text, &ms[0]),
+        "Wir nutzen **dem Ergebnis** und `code` aus [Kapitel](https://example.com) sowie $E=mc^2$."
+    );
+}
+
+#[test]
+fn never_panics_on_malformed_or_half_typed_markdown() {
+    let pool = [
+        "Wort",
+        "Übung",
+        "😀",
+        " ",
+        "\n",
+        "**",
+        "*",
+        "_",
+        "~~",
+        "==",
+        "> ",
+        "# ",
+        "- ",
+        "- [ ] ",
+        "1. ",
+        "|",
+        "---",
+        "===",
+        "```",
+        "~~~",
+        "`",
+        "``",
+        "[",
+        "](",
+        ")",
+        "[[",
+        "]]",
+        "![",
+        "![[",
+        "[^1]",
+        "<!--",
+        "-->",
+        "<br>",
+        "<https://a.de>",
+        "$",
+        "$$",
+        "\\",
+        "\\$",
+        ".",
+        ",",
+    ];
+    let mut seed: u64 = 42;
+    for _ in 0..300 {
+        let mut t = String::new();
+        for _ in 0..30 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            t.push_str(pool[(seed >> 33) as usize % pool.len()]);
+        }
+        let n = t.encode_utf16().count() as u32;
+        let v = all_ok(&t);
+        for c in [None, Some(0), Some(n / 2), Some(n)] {
+            let ms = marks(&t, &v, &Findings::new(), c, c.is_none());
+            for m in &ms {
+                assert!(m.start <= m.end && m.end <= n);
+            }
+            let _ = (words(&t), sentences(&t, c, true), count(&t));
+        }
+    }
+}
