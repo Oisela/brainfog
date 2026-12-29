@@ -173,10 +173,19 @@ export function TutorAnsicht({
   const stimme = useSyncExternalStore(chat.abonniere, chat.zustand, chat.zustand).stimme;
   const schild = !bereit ? null : (stimme ?? (laeuft ? (z.live ? "schreibt" : "denkt") : null));
 
-  // The newest answer stays in view.
+  // The newest answer stays in view, throttled to one scroll per frame during streaming.
   useEffect(() => {
     const ol = gespraech.current;
-    if (ol) ol.scrollTop = ol.scrollHeight;
+    if (!ol) return;
+    const scrolle = () => {
+      ol.scrollTop = ol.scrollHeight;
+    };
+    if (typeof requestAnimationFrame !== "function") {
+      scrolle();
+      return;
+    }
+    const rahmen = requestAnimationFrame(scrolle);
+    return () => cancelAnimationFrame(rahmen);
   }, [stand?.verlauf.length, z.frage, z.live]);
 
   function unterbrichWiedergabe() {
@@ -232,7 +241,7 @@ export function TutorAnsicht({
           {laeuft && (
             <li aria-live="polite" aria-busy="true">
               <p className="tutor-frage">{z.frage}</p>
-              {z.live ? <TutorAntwort text={z.live} /> : <p className="gedaempft">…</p>}
+              {z.live ? <TutorAntwort text={z.live} streaming /> : <p className="gedaempft">…</p>}
               {z.live && <p className="gedaempft klein">{schreibtZeile(z.live, tutorName())}</p>}
             </li>
           )}

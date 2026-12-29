@@ -1211,6 +1211,7 @@ describe("FreiPanel Wissensbasis & Start-Info", () => {
     expect(lauscher).toHaveBeenCalledTimes(1);
 
     stueckFn("Ladungen.");
+    s.flush();
     expect(s.zustand().live).toBe("Zwei Ladungen.");
     expect(lauscher).toHaveBeenCalledTimes(2);
     weg();
@@ -1218,5 +1219,129 @@ describe("FreiPanel Wissensbasis & Start-Info", () => {
     loese({ text: "Zwei Ladungen.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
     await lauf;
     expect(s.zustand().live).toBeNull();
+  });
+});
+
+describe("FreiSteuerung rAF-Stream-Puffer (Karte 3298)", () => {
+  function fakeRaf() {
+    const queue = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    const cancelSpy = vi.fn((id: number) => {
+      queue.delete(id);
+    });
+    globalThis.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextId++;
+      queue.set(id, cb);
+      return id;
+    });
+    globalThis.cancelAnimationFrame = cancelSpy;
+    return {
+      cancelSpy,
+      pending: () => queue.size,
+      step: () => {
+        const entries = [...queue.entries()];
+        queue.clear();
+        for (const [, cb] of entries) cb(16);
+      },
+      restore: () => {
+        globalThis.requestAnimationFrame = origRaf;
+        globalThis.cancelAnimationFrame = origCancel;
+      },
+    };
+  }
+
+  it("bündelt 100 Chunks innerhalb eines Frames auf <= 2 Store-Benachrichtigungen ohne Zeichenverlust", async () => {
+    const raf = fakeRaf();
+    try {
+      let stueckFn: (t: string) => void = () => {};
+      let loese: (a: { text: string; abgelehnt: boolean; kosten_usd: number; warnungen: string[]; karten: []; vorhaben: [] }) => void = () => {};
+      const s = new FreiSteuerung(
+        api({
+          frage: (_f, _k, stueck) => {
+            stueckFn = stueck;
+            return new Promise((ok) => {
+              loese = ok;
+            });
+          },
+        }),
+      );
+      await s.lade();
+      const lauf = s.frage("Erklär mir Maxwell.", KONTEXT);
+      await tick();
+
+      const lauscher = vi.fn();
+      const weg = s.abonniere(lauscher);
+      const erwartet = Array.from({ length: 100 }, (_, i) => `t${i} `).join("");
+      for (let i = 0; i < 100; i++) stueckFn(`t${i} `);
+
+      expect(lauscher.mock.calls.length).toBeLessThanOrEqual(1);
+      raf.step();
+      expect(lauscher.mock.calls.length).toBeLessThanOrEqual(2);
+      expect(s.zustand().live).toBe(erwartet);
+      weg();
+
+      loese({ text: erwartet, abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+      await lauf;
+      expect(s.zustand().live).toBeNull();
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it("spült gepufferte Chunks bei Turn-Ende und Abbruch synchron (0 Zeichenverlust, rAF abgebrochen)", async () => {
+    const raf = fakeRaf();
+    try {
+      let stueckFn: (t: string) => void = () => {};
+      let loese: (a: { text: string; abgelehnt: boolean; kosten_usd: number; warnungen: string[]; karten: []; vorhaben: [] }) => void = () => {};
+      const s = new FreiSteuerung(
+        api({
+          frage: (_f, _k, stueck) => {
+            stueckFn = stueck;
+            return new Promise((ok) => {
+              loese = ok;
+            });
+          },
+        }),
+      );
+      await s.lade();
+
+      // Turn end before rAF fires
+      const lauf1 = s.frage("Erste Frage", KONTEXT);
+      await tick();
+      const gesehen1: (string | null)[] = [];
+      const weg1 = s.abonniere(() => gesehen1.push(s.zustand().live));
+      const erwartet1 = Array.from({ length: 100 }, (_, i) => `a${i}`).join("");
+      for (let i = 0; i < 100; i++) stueckFn(`a${i}`);
+      expect(raf.pending()).toBe(1);
+      loese({ text: erwartet1, abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+      await lauf1;
+      weg1();
+      expect(gesehen1).toContain(erwartet1);
+      expect(raf.cancelSpy).toHaveBeenCalled();
+      expect(raf.pending()).toBe(0);
+      raf.step();
+      expect(s.zustand().live).toBeNull();
+
+      // Abort before rAF fires
+      const lauf2 = s.frage("Zweite Frage", KONTEXT);
+      await tick();
+      const gesehen2: (string | null)[] = [];
+      const weg2 = s.abonniere(() => gesehen2.push(s.zustand().live));
+      const erwartet2 = Array.from({ length: 100 }, (_, i) => `b${i}`).join("");
+      for (let i = 0; i < 100; i++) stueckFn(`b${i}`);
+      s.abbrechen();
+      weg2();
+      expect(gesehen2).toContain(erwartet2);
+      expect(s.zustand().live).toBeNull();
+      expect(raf.pending()).toBe(0);
+      raf.step();
+      expect(s.zustand().live).toBeNull();
+      loese({ text: "Spät", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+      await lauf2;
+    } finally {
+      raf.restore();
+    }
   });
 });

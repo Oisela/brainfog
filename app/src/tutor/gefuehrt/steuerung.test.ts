@@ -259,3 +259,119 @@ describe("GefuehrtSteuerung In-Flight-Guard (VF-15)", () => {
     expect(zuege).toBe(1);
   });
 });
+
+describe("GefuehrtSteuerung rAF-Stream-Puffer (Karte 3298)", () => {
+  function fakeRaf() {
+    const queue = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextId++;
+      queue.set(id, cb);
+      return id;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      queue.delete(id);
+    }) as typeof cancelAnimationFrame;
+    return {
+      pending: () => queue.size,
+      step: () => {
+        const entries = [...queue.entries()];
+        queue.clear();
+        for (const [, cb] of entries) cb(16);
+      },
+      restore: () => {
+        globalThis.requestAnimationFrame = origRaf;
+        globalThis.cancelAnimationFrame = origCancel;
+      },
+    };
+  }
+
+  it("bündelt 100 Chunks innerhalb eines Frames auf <= 2 Store-Benachrichtigungen ohne Zeichenverlust", async () => {
+    const raf = fakeRaf();
+    try {
+      const zug = deferred<{ antwort: { text: string; abgelehnt: boolean; kosten_usd: number; warnungen: string[] }; ansicht: SitzungsAnsicht }>();
+      let stueckFn: (t: string) => void = () => {};
+      const s = new GefuehrtSteuerung(
+        basisApi({
+          zug: (_id, _art, stueck) => {
+            stueckFn = stueck;
+            return zug.promise;
+          },
+        }),
+      );
+      await s.lade();
+      await s.oeffne("S1");
+      const lauf = s.hole("weiter");
+
+      let benachrichtigungen = 0;
+      const weg = s.abonniere(() => {
+        benachrichtigungen++;
+      });
+      const erwartet = Array.from({ length: 100 }, (_, i) => `k${i} `).join("");
+      for (let i = 0; i < 100; i++) stueckFn(`k${i} `);
+
+      expect(benachrichtigungen).toBeLessThanOrEqual(1);
+      raf.step();
+      expect(benachrichtigungen).toBeLessThanOrEqual(2);
+      expect(s.zustand().live).toBe(erwartet);
+      weg();
+
+      zug.resolve({ antwort: { text: erwartet, abgelehnt: false, kosten_usd: 0.01, warnungen: [] }, ansicht: ansicht() });
+      await lauf;
+      expect(s.zustand().live).toBeNull();
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it("spült gepufferte Chunks bei Turn-Ende und schliesse() synchron ohne Zeichenverlust", async () => {
+    const raf = fakeRaf();
+    try {
+      let zug = deferred<{ antwort: { text: string; abgelehnt: boolean; kosten_usd: number; warnungen: string[] }; ansicht: SitzungsAnsicht }>();
+      let stueckFn: (t: string) => void = () => {};
+      const s = new GefuehrtSteuerung(
+        basisApi({
+          zug: (_id, _art, stueck) => {
+            stueckFn = stueck;
+            return zug.promise;
+          },
+        }),
+      );
+      await s.lade();
+      await s.oeffne("S1");
+
+      // Turn end before rAF fires
+      const lauf1 = s.hole("weiter");
+      const gesehen1: (string | null)[] = [];
+      const weg1 = s.abonniere(() => gesehen1.push(s.zustand().live));
+      const erwartet1 = Array.from({ length: 100 }, (_, i) => `x${i}`).join("");
+      for (let i = 0; i < 100; i++) stueckFn(`x${i}`);
+      expect(raf.pending()).toBe(1);
+      zug.resolve({ antwort: { text: erwartet1, abgelehnt: false, kosten_usd: 0.01, warnungen: [] }, ansicht: ansicht() });
+      await lauf1;
+      weg1();
+      expect(gesehen1).toContain(erwartet1);
+      expect(raf.pending()).toBe(0);
+      expect(s.zustand().live).toBeNull();
+
+      // schliesse() (abort/reset) before rAF fires
+      zug = deferred();
+      const lauf2 = s.hole("weiter");
+      const gesehen2: (string | null)[] = [];
+      const weg2 = s.abonniere(() => gesehen2.push(s.zustand().live));
+      const erwartet2 = Array.from({ length: 100 }, (_, i) => `y${i}`).join("");
+      for (let i = 0; i < 100; i++) stueckFn(`y${i}`);
+      await s.schliesse();
+      weg2();
+      expect(gesehen2).toContain(erwartet2);
+      expect(raf.pending()).toBe(0);
+      expect(s.zustand().live).toBeNull();
+      zug.resolve({ antwort: { text: "Spät", abgelehnt: false, kosten_usd: 0.01, warnungen: [] }, ansicht: ansicht() });
+      await lauf2;
+    } finally {
+      raf.restore();
+    }
+  });
+});

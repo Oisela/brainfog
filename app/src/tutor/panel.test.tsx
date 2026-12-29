@@ -137,6 +137,7 @@ describe("tutor panel", () => {
     await s.lade();
     const laeuft = s.frage("  Ich hänge.  ");
     expect(s.laeuft()).toBe(true);
+    s.flush();
     expect(s.zustand().live).toBe("Was zieht die Masse");
     const h = html(s.zustand());
     expect(h).toContain("Ich hänge.");
