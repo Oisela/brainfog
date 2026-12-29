@@ -4,6 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { leiste } from "../sprache/LeisteKnoepfe";
+import { liveModus } from "../sprache/live";
 import type { LiveStand, Quelle, QuelleInfo } from "./api";
 import { LIVEBLICK_KANAL_NAME, speichereLiveBlickEinstellungen, type LiveBlickNachricht } from "./einstellungen";
 import { LiveBlickAnschluss, type LiveBlickApi } from "./LiveBlickAnschluss";
@@ -699,5 +701,184 @@ describe("LiveBlickAnschluss", () => {
       await pendingAlt;
     });
     expect(onBlick).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards onVorlesen over BroadcastChannel in detached window without calling local leiste/stimme_still and mirrors remote vorlesen/mikro state", async () => {
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockClear();
+    const schalteSpy = vi.spyOn(leiste, "schalteVorlesen");
+    vi.spyOn(leiste, "zustand").mockReturnValue({
+      vorlesen: true,
+      fehler: null,
+      hinweis: null,
+      pausiert: false,
+      verarbeitet: false,
+    });
+    vi.spyOn(liveModus, "zustand").mockReturnValue({
+      ...liveModus.zustand(),
+      an: true,
+    });
+
+    const empfangen: LiveBlickNachricht[] = [];
+    const kanal = new BroadcastChannel(LIVEBLICK_KANAL_NAME);
+    kanal.onmessage = (ev: MessageEvent<LiveBlickNachricht>) => {
+      empfangen.push(ev.data);
+    };
+
+    const api = fakeApi({
+      status: vi.fn(async () => ({ quelle: "boox" as const, status: "still" as const, pausiert: false })),
+    });
+
+    try {
+      await act(async () => {
+        root.render(
+          <LiveBlickAnschluss
+            api={api}
+            eigenesFenster
+            wahlOffen={false}
+            streifenOffen
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+          />,
+        );
+      });
+      await vi.waitFor(() => {
+        expect(el.textContent).toContain("Boox-Ordner");
+      });
+
+      // Local singletons are mocked true, but detached window must ignore them and start false until synced.
+      expect(knopf(el, "Vorlesen").getAttribute("aria-checked")).toBe("false");
+      expect(knopf(el, "Mikrofon").getAttribute("aria-pressed")).toBe("false");
+
+      // Synced initial zustand updates both switches.
+      await act(async () => {
+        kanal.postMessage({
+          art: "zustand",
+          modus: "zuruf",
+          tutorLaeuft: false,
+          antwort: null,
+          vorlesen: true,
+          mikro: true,
+        } satisfies LiveBlickNachricht);
+      });
+      await vi.waitFor(() => {
+        expect(knopf(el, "Vorlesen").getAttribute("aria-checked")).toBe("true");
+        expect(knopf(el, "Mikrofon").getAttribute("aria-pressed")).toBe("true");
+      });
+
+      // Clicking Vorlesen OFF in detached window forwards over BroadcastChannel without calling leiste or stimme_still.
+      await act(async () => {
+        knopf(el, "Vorlesen").click();
+      });
+      await vi.waitFor(() => {
+        expect(empfangen).toContainEqual({ art: "vorlesen", an: false });
+      });
+      expect(schalteSpy).not.toHaveBeenCalled();
+      expect(invokeMock).not.toHaveBeenCalledWith("stimme_still");
+
+      // Subsequent sprache broadcast updates both indicators.
+      await act(async () => {
+        kanal.postMessage({ art: "sprache", vorlesen: false, mikro: false } satisfies LiveBlickNachricht);
+      });
+      await vi.waitFor(() => {
+        expect(knopf(el, "Vorlesen").getAttribute("aria-checked")).toBe("false");
+        expect(knopf(el, "Mikrofon").getAttribute("aria-pressed")).toBe("false");
+      });
+    } finally {
+      kanal.close();
+    }
+  });
+
+  it("handles remote vorlesen requests in main window without blind toggling and broadcasts sprache updates to detached window", async () => {
+    const hauptEl = document.createElement("div");
+    const zweitEl = document.createElement("div");
+    document.body.append(hauptEl, zweitEl);
+    const hauptRoot = createRoot(hauptEl);
+    const zweitRoot = createRoot(zweitEl);
+    const beobachter = new BroadcastChannel(LIVEBLICK_KANAL_NAME);
+    const empfangen: LiveBlickNachricht[] = [];
+    beobachter.onmessage = (ev: MessageEvent<LiveBlickNachricht>) => {
+      empfangen.push(ev.data);
+    };
+
+    const startVorlesen = leiste.zustand().vorlesen;
+    if (startVorlesen) leiste.schalteVorlesen();
+    const schalteSpy = vi.spyOn(leiste, "schalteVorlesen");
+
+    const hauptApi = fakeApi();
+    const zweitApi = fakeApi({
+      status: vi.fn(async () => ({ quelle: "boox" as const, status: "still" as const, pausiert: false })),
+    });
+
+    try {
+      await act(async () => {
+        hauptRoot.render(
+          <LiveBlickAnschluss
+            api={hauptApi}
+            wahlOffen={false}
+            streifenOffen={false}
+            abgeloest
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+          />,
+        );
+      });
+      await act(async () => {
+        zweitRoot.render(
+          <LiveBlickAnschluss
+            api={zweitApi}
+            eigenesFenster
+            wahlOffen={false}
+            streifenOffen
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+          />,
+        );
+      });
+      await vi.waitFor(() => {
+        expect(zweitEl.textContent).toContain("Boox-Ordner");
+      });
+      expect(knopf(zweitEl, "Vorlesen").getAttribute("aria-checked")).toBe("false");
+
+      // Toggling Vorlesen ON in detached window updates main leiste and syncs back via sprache.
+      await act(async () => {
+        knopf(zweitEl, "Vorlesen").click();
+      });
+      await vi.waitFor(() => {
+        expect(leiste.zustand().vorlesen).toBe(true);
+        expect(knopf(zweitEl, "Vorlesen").getAttribute("aria-checked")).toBe("true");
+      });
+      expect(empfangen).toContainEqual({ art: "sprache", vorlesen: true, mikro: false });
+
+      // Duplicate request for already-active state must NOT blindly toggle leiste off, but still re-syncs sprache.
+      const callsBefore = schalteSpy.mock.calls.length;
+      empfangen.length = 0;
+      await act(async () => {
+        beobachter.postMessage({ art: "vorlesen", an: true } satisfies LiveBlickNachricht);
+      });
+      await vi.waitFor(() => {
+        expect(empfangen).toContainEqual({ art: "sprache", vorlesen: true, mikro: false });
+      });
+      expect(schalteSpy).toHaveBeenCalledTimes(callsBefore);
+      expect(leiste.zustand().vorlesen).toBe(true);
+
+      // Toggling Vorlesen OFF in detached window turns main leiste off and updates detached switch.
+      await act(async () => {
+        knopf(zweitEl, "Vorlesen").click();
+      });
+      await vi.waitFor(() => {
+        expect(leiste.zustand().vorlesen).toBe(false);
+        expect(knopf(zweitEl, "Vorlesen").getAttribute("aria-checked")).toBe("false");
+      });
+    } finally {
+      beobachter.close();
+      if (leiste.zustand().vorlesen !== startVorlesen) leiste.schalteVorlesen();
+      act(() => {
+        zweitRoot.unmount();
+        hauptRoot.unmount();
+      });
+      zweitEl.remove();
+      hauptEl.remove();
+    }
   });
 });

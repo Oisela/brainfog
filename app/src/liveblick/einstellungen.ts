@@ -21,8 +21,10 @@ export type LiveBlickNachricht =
   | { art: "whiteboard"; pngBase64: string }
   | { art: "schreibblatt_oeffnen" }
   | { art: "mikro" }
+  | { art: "vorlesen"; an: boolean }
+  | { art: "sprache"; vorlesen: boolean; mikro: boolean }
   | { art: "hallo" }
-  | { art: "zustand"; modus: Modus; tutorLaeuft: boolean; antwort: string | null }
+  | { art: "zustand"; modus: Modus; tutorLaeuft: boolean; antwort: string | null; vorlesen: boolean; mikro: boolean }
   | { art: "modus"; modus: Modus }
   | { art: "tutor_laeuft"; laeuft: boolean }
   | { art: "zurueck" }

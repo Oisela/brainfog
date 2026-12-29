@@ -140,16 +140,21 @@ export function LiveBlickAnschluss({
   const [hinweisAntwort, setHinweisAntwort] = useState<string | null>(null);
   const [inlineBlatt, setInlineBlatt] = useState(false);
 
-  const vorlesenAn = useSyncExternalStore(
+  const [vorlesenRemote, setVorlesenRemote] = useState(false);
+  const [mikroRemote, setMikroRemote] = useState(false);
+
+  const vorlesenLokal = useSyncExternalStore(
     leiste.abonniere,
     () => leiste.zustand().vorlesen,
     () => leiste.zustand().vorlesen,
   );
-  const mikroAn = useSyncExternalStore(
+  const mikroLokal = useSyncExternalStore(
     liveModus.abonniere,
     () => liveModus.zustand().an,
     () => liveModus.zustand().an,
   );
+  const vorlesenAn = eigenesFenster ? vorlesenRemote : vorlesenLokal;
+  const mikroAn = eigenesFenster ? mikroRemote : mikroLokal;
 
   const apiRef = useRef(api);
   apiRef.current = api;
@@ -346,7 +351,12 @@ export function LiveBlickAnschluss({
         if (msg.art === "zustand") {
           setModus(msg.modus);
           setTutorLaeuftRemote(msg.tutorLaeuft);
+          setVorlesenRemote(msg.vorlesen);
+          setMikroRemote(msg.mikro);
           if (msg.antwort !== null) setHinweisAntwort(msg.antwort);
+        } else if (msg.art === "sprache") {
+          setVorlesenRemote(msg.vorlesen);
+          setMikroRemote(msg.mikro);
         } else if (msg.art === "tutor_laeuft") {
           setTutorLaeuftRemote(msg.laeuft);
         } else if (msg.art === "antwort") {
@@ -361,7 +371,19 @@ export function LiveBlickAnschluss({
           modus: modusRef.current,
           tutorLaeuft: tutorBeschaeftigtRef.current || Boolean(tutorLaeuftRef.current?.()),
           antwort: externeAntwortRef.current,
+          vorlesen: leiste.zustand().vorlesen,
+          mikro: liveModus.zustand().an,
         } satisfies LiveBlickNachricht);
+      } else if (msg.art === "vorlesen") {
+        if (leiste.zustand().vorlesen !== msg.an) {
+          leiste.schalteVorlesen();
+        } else {
+          kanal.postMessage({
+            art: "sprache",
+            vorlesen: leiste.zustand().vorlesen,
+            mikro: liveModus.zustand().an,
+          } satisfies LiveBlickNachricht);
+        }
       } else if (msg.art === "zurueck") {
         onZurueckRef.current?.();
       } else if (msg.art === "schreibblatt_oeffnen") {
@@ -382,6 +404,16 @@ export function LiveBlickAnschluss({
     if (eigenesFenster || tutorAktiv === undefined) return;
     kanalRef.current?.postMessage({ art: "tutor_laeuft", laeuft: tutorAktiv } satisfies LiveBlickNachricht);
   }, [eigenesFenster, tutorAktiv]);
+
+  // Keep the detached strip informed whenever reading-aloud or microphone state changes.
+  useEffect(() => {
+    if (eigenesFenster) return;
+    kanalRef.current?.postMessage({
+      art: "sprache",
+      vorlesen: vorlesenLokal,
+      mikro: mikroLokal,
+    } satisfies LiveBlickNachricht);
+  }, [eigenesFenster, vorlesenLokal, mikroLokal]);
 
   // Return ownership to the main window when the floating window closes via the system X.
   useEffect(() => {
@@ -791,7 +823,11 @@ export function LiveBlickAnschluss({
               }
             }}
             onVorlesen={(an) => {
-              if (leiste.zustand().vorlesen !== an) leiste.schalteVorlesen();
+              if (eigenesFenster) {
+                kanalRef.current?.postMessage({ art: "vorlesen", an } satisfies LiveBlickNachricht);
+              } else if (leiste.zustand().vorlesen !== an) {
+                leiste.schalteVorlesen();
+              }
             }}
             onPause={(p) => void pauseWechsel(p)}
             onVertikalDrehen={setVertikalDrehen}
