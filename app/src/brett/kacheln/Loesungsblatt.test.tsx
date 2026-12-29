@@ -8,7 +8,7 @@ import { fuelle } from "../../design/steckplatz";
 import { BrettFlaeche } from "../BrettFlaeche";
 import { KACHEL_RAND } from "../geometrie";
 import { BrettKontext } from "../karten";
-import { bereinigeAngabeText, BlattInhalt, LoesungsblattKachel, LOESUNG_STIL_KEY, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
+import { bereinigeAngabeText, BlattInhalt, LoesungsblattKachel, LOESUNG_STIL_KEY, passeFormelnAn, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
 import { beispiel, id } from "./loesungsblatt.beispiel";
 import { readFileSync } from "node:fs";
 
@@ -932,6 +932,124 @@ describe("Kachel loesungsblatt", () => {
     const dunkelRegel = /^:root\[data-theme="dunkel"\]\s+\.lb-angabe-bild canvas:not\(\[hidden\]\)\s*\{[^}]*\}/m.exec(css)?.[0] ?? "";
     expect(hellRegel).not.toMatch(/filter\s*:/);
     expect(dunkelRegel).toMatch(/filter\s*:\s*invert\([^)]+\)\s+hue-rotate\(180deg\)/);
+  });
+
+  it("BF-P14: 10 tiles sharing el.ziel share one beiVerlauf/loesungsblattLesen IPC, skip unchanged re-renders, sync mutations, and clean up on unmount (Karte 3291)", async () => {
+    const zeilen = blatt.abschnitte.flatMap((a) => a.zeilen);
+    zeilen.forEach((z, i) => Object.assign(z, { verdeckt: true, schicht: i < 2 ? "ansatz" : "zwischen" }));
+
+    await act(async () => {
+      root.render(
+        <>
+          {Array.from({ length: 10 }, (_, i) => (
+            <LoesungsblattKachel key={i} el={{ ...el, id: `k-${i}` }} style={{ width: 600 }} />
+          ))}
+        </>,
+      );
+    });
+    expect(alle(".brett-loesungsblatt")).toHaveLength(10);
+    expect(aufrufe.filter((a) => a.befehl === "loesungsblatt_lesen")).toHaveLength(1);
+    expect(verlauf).toBeTypeOf("function");
+
+    // One beiVerlauf event with unchanged sheet: exactly 1 read IPC and 0 naechste_stufe IPCs.
+    aufrufe.length = 0;
+    await act(async () => verlauf!());
+    expect(aufrufe.filter((a) => a.befehl === "loesungsblatt_lesen")).toHaveLength(1);
+    expect(aufrufe.filter((a) => a.befehl === "loesungsblatt_naechste_stufe")).toHaveLength(0);
+
+    // Same fassung with changed content still propagates to all 10 tiles.
+    aufrufe.length = 0;
+    blatt.notizen = [...(blatt.notizen ?? []), { id: "N-same-fassung", anker: { zeile: zeilen[0].id }, text: "neu" }];
+    await act(async () => verlauf!());
+    expect(aufrufe.filter((a) => a.befehl === "loesungsblatt_lesen")).toHaveLength(1);
+
+    // Direct mutation on tile 0 updates all 10 sibling tiles consistently.
+    const kacheln = alle(".brett-loesungsblatt");
+    expect(kacheln.every((k) => k.querySelectorAll(".lb-verdeckt").length === zeilen.length)).toBe(true);
+    await act(async () => kacheln[0].querySelector<HTMLButtonElement>(".lb-aufdecken")!.click());
+    expect(kacheln.every((k) => k.querySelectorAll(".lb-verdeckt").length === zeilen.length - 2)).toBe(true);
+
+    // Unmounting all tiles unsubscribes beiVerlauf cleanly.
+    await act(async () => root.render(null));
+    expect(verlauf).toBeUndefined();
+  });
+
+  it("BF-P14: passeFormelnAn batches resets, reads, and writes into 3 strict phases without read-after-write reflows (Karte 3291)", () => {
+    const wurzel = document.createElement("div");
+    const zeilenBreiten = [
+      { frei: 200, formel: 120 },
+      { frei: 200, formel: 300 },
+      { frei: 200, formel: 500 },
+      { frei: 200, formel: 180 },
+    ];
+    const phasen: ("reset" | "read" | "write")[] = [];
+    const zeilen: HTMLElement[] = [];
+    const formeln: HTMLElement[] = [];
+
+    for (const { frei, formel: fBreit } of zeilenBreiten) {
+      const zeile = document.createElement("div");
+      zeile.className = "lb-scroll";
+      const formel = document.createElement("span");
+      zeile.appendChild(formel);
+      wurzel.appendChild(zeile);
+      zeilen.push(zeile);
+      formeln.push(formel);
+
+      const origRemove = zeile.classList.remove.bind(zeile.classList);
+      zeile.classList.remove = (...tokens: string[]) => {
+        phasen.push("reset");
+        return origRemove(...tokens);
+      };
+      const origAdd = zeile.classList.add.bind(zeile.classList);
+      zeile.classList.add = (...tokens: string[]) => {
+        phasen.push("write");
+        return origAdd(...tokens);
+      };
+      const origStyle = formel.style;
+      origStyle.fontSize = "0.7em";
+      const styleProxy = new Proxy(origStyle, {
+        set(target, prop, value, receiver) {
+          if (prop === "fontSize") phasen.push(value === "" ? "reset" : "write");
+          return Reflect.set(target, prop, value, receiver);
+        },
+      });
+      Object.defineProperty(formel, "style", { configurable: true, get: () => styleProxy });
+      Object.defineProperty(zeile, "clientWidth", {
+        configurable: true,
+        get: () => {
+          phasen.push("read");
+          return frei;
+        },
+      });
+      zeile.getBoundingClientRect = () => {
+        phasen.push("read");
+        return { width: frei, height: 20, top: 0, left: 0, right: frei, bottom: 20, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      };
+      formel.getBoundingClientRect = () => {
+        phasen.push("read");
+        return { width: fBreit, height: 20, top: 0, left: 0, right: fBreit, bottom: 20, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      };
+    }
+
+    passeFormelnAn(wurzel);
+
+    const ersteRead = phasen.indexOf("read");
+    const letzteRead = phasen.lastIndexOf("read");
+    const ersteWrite = phasen.indexOf("write");
+    const letzteReset = phasen.lastIndexOf("reset");
+    expect(ersteRead).toBeGreaterThan(-1);
+    expect(ersteWrite).toBeGreaterThan(-1);
+    expect(letzteReset).toBeLessThan(ersteRead);
+    expect(letzteRead).toBeLessThan(ersteWrite);
+
+    expect(formeln[0].style.fontSize).toBe("");
+    expect(zeilen[0].classList.contains("lb-zu-breit")).toBe(false);
+    expect(formeln[1].style.fontSize).toBe("0.65em");
+    expect(zeilen[1].classList.contains("lb-zu-breit")).toBe(false);
+    expect(formeln[2].style.fontSize).toBe("0.5em");
+    expect(zeilen[2].classList.contains("lb-zu-breit")).toBe(true);
+    expect(formeln[3].style.fontSize).toBe("");
+    expect(zeilen[3].classList.contains("lb-zu-breit")).toBe(false);
   });
 });
 

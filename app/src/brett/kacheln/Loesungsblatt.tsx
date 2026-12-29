@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from "react";
 import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
 import { usePdfAusschnitt } from "../AusschnittKarte";
@@ -184,6 +184,133 @@ export interface NotizSchreiben {
 
 type Lage = { art: "laedt" } | { art: "da"; blatt: Loesungsblatt } | { art: "fehlt"; grund: string };
 
+const LAEDT: Lage = { art: "laedt" };
+
+interface BlattEintrag {
+  lage: Lage;
+  hoerer: Set<() => void>;
+  gen: number;
+  laedt: boolean;
+  nachladen: boolean;
+}
+
+const blattSpeicher = {
+  eintraege: new Map<string, BlattEintrag>(),
+  weg: null as (() => void) | null,
+  wartend: false,
+  refCount: 0,
+};
+
+function blattUnveraendert(alt: Loesungsblatt, neu: Loesungsblatt): boolean {
+  return alt === neu || JSON.stringify(alt) === JSON.stringify(neu);
+}
+
+function blattUebernehmen(ziel: string, blatt: Loesungsblatt, erzwingen = false): void {
+  const eintrag = blattSpeicher.eintraege.get(ziel);
+  if (!eintrag) return;
+  if (erzwingen) {
+    eintrag.gen++;
+    eintrag.laedt = false;
+    eintrag.nachladen = false;
+  }
+  const alt = eintrag.lage;
+  if (
+    !erzwingen &&
+    alt.art === "da" &&
+    alt.blatt.id === blatt.id &&
+    (blatt.fassung < alt.blatt.fassung ||
+      (blatt.fassung === alt.blatt.fassung && blattUnveraendert(alt.blatt, blatt)))
+  ) {
+    return;
+  }
+  eintrag.lage = { art: "da", blatt };
+  for (const fn of eintrag.hoerer) fn();
+}
+
+function ladeBlattEintrag(ziel: string, eintrag: BlattEintrag): void {
+  if (eintrag.laedt) {
+    eintrag.nachladen = true;
+    return;
+  }
+  eintrag.laedt = true;
+  eintrag.nachladen = false;
+  const gen = ++eintrag.gen;
+  loesungsblattLesen(ziel).then(
+    (blatt) => {
+      if (eintrag.gen !== gen) return;
+      eintrag.laedt = false;
+      blattUebernehmen(ziel, blatt, false);
+      if (eintrag.nachladen && eintrag.hoerer.size > 0) {
+        eintrag.nachladen = false;
+        ladeBlattEintrag(ziel, eintrag);
+      }
+    },
+    (e) => {
+      if (eintrag.gen !== gen) return;
+      eintrag.laedt = false;
+      // A read that fails once the sheet stood (sync, lock) keeps it: the app shows nothing wrong (0.8.21, A2a).
+      if (eintrag.lage.art !== "da") {
+        const grund = String(e);
+        if (eintrag.lage.art !== "fehlt" || eintrag.lage.grund !== grund) {
+          eintrag.lage = { art: "fehlt", grund };
+          for (const fn of eintrag.hoerer) fn();
+        }
+      }
+      if (eintrag.nachladen && eintrag.hoerer.size > 0) {
+        eintrag.nachladen = false;
+        ladeBlattEintrag(ziel, eintrag);
+      }
+    },
+  );
+}
+
+function abonniereBlatt(ziel: string, fn: () => void): () => void {
+  blattSpeicher.refCount++;
+  if (!blattSpeicher.weg && !blattSpeicher.wartend) {
+    blattSpeicher.wartend = true;
+    tauriBrettApi
+      .beiVerlauf(() => {
+        for (const [z, e] of blattSpeicher.eintraege) ladeBlattEintrag(z, e);
+      })
+      .then(
+        (stop) => {
+          blattSpeicher.wartend = false;
+          if (blattSpeicher.refCount > 0) blattSpeicher.weg = stop;
+          else stop();
+        },
+        () => {
+          blattSpeicher.wartend = false;
+        },
+      );
+  }
+  let eintrag = blattSpeicher.eintraege.get(ziel);
+  const neu = !eintrag;
+  if (!eintrag) {
+    eintrag = { lage: LAEDT, hoerer: new Set(), gen: 0, laedt: false, nachladen: false };
+    blattSpeicher.eintraege.set(ziel, eintrag);
+  }
+  eintrag.hoerer.add(fn);
+  if (neu) ladeBlattEintrag(ziel, eintrag);
+  return () => {
+    eintrag.hoerer.delete(fn);
+    if (eintrag.hoerer.size === 0) {
+      eintrag.gen++;
+      blattSpeicher.eintraege.delete(ziel);
+    }
+    blattSpeicher.refCount--;
+    if (blattSpeicher.refCount === 0) {
+      blattSpeicher.weg?.();
+      blattSpeicher.weg = null;
+    }
+  };
+}
+
+function useLoesungsblatt(ziel: string): Lage {
+  const abonniere = useCallback((fn: () => void) => abonniereBlatt(ziel, fn), [ziel]);
+  const stand = useCallback(() => blattSpeicher.eintraege.get(ziel)?.lage ?? LAEDT, [ziel]);
+  return useSyncExternalStore(abonniere, stand, stand);
+}
+
 /** One formula `$…$` set by KaTeX with nothing trusted; one that does not set shows as a hint, never as source. */
 function Formel({ quelle }: { quelle: string }) {
   const tex = innen(quelle.trim());
@@ -192,14 +319,28 @@ function Formel({ quelle }: { quelle: string }) {
   return <span className="lb-tex" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+const SYMBOL_TEXT_MAX = 256;
+const symbolTextCache = new Map<string, string | null>();
+
 /** The text KaTeX shows for a symbol, to find it again in the set formulas. */
 function symbolText(zeichen: string): string | null {
-  const tex = innen(zeichen.trim());
+  const schluessel = zeichen.trim();
+  const bekannt = symbolTextCache.get(schluessel);
+  if (bekannt !== undefined) return bekannt;
+  const tex = innen(schluessel);
   const html = tex === null ? null : gesetzt(tex, "keins");
-  if (html === null) return null;
-  const d = document.createElement("div");
-  d.innerHTML = html;
-  return d.querySelector(".katex-html")?.textContent?.trim() || null;
+  let ergebnis: string | null = null;
+  if (html !== null) {
+    const d = document.createElement("div");
+    d.innerHTML = html;
+    ergebnis = d.querySelector(".katex-html")?.textContent?.trim() || null;
+  }
+  if (symbolTextCache.size >= SYMBOL_TEXT_MAX) {
+    const aeltester = symbolTextCache.keys().next().value;
+    if (aeltester !== undefined) symbolTextCache.delete(aeltester);
+  }
+  symbolTextCache.set(schluessel, ergebnis);
+  return ergebnis;
 }
 
 /**
@@ -211,17 +352,28 @@ export function passeFormelnAn(wurzel: HTMLElement): void {
   // Below half its size a formula is no longer readable: then the line scrolls instead, and the
   // board leaves wheel and drag over it to the line (`BrettFlaeche`, `.lb-zu-breit`).
   const KLEINSTE = 0.5;
+  const paare: { zeile: HTMLElement; formel: HTMLElement }[] = [];
+  // Phase 1 (Reset): clear previous scaling before any layout read.
   for (const zeile of wurzel.querySelectorAll<HTMLElement>(".lb-scroll")) {
     const formel = zeile.firstElementChild as HTMLElement | null;
     if (!formel) continue;
     formel.style.fontSize = "";
     zeile.classList.remove("lb-zu-breit");
+    paare.push({ zeile, formel });
+  }
+  // Phase 2 (Measure): read all line and formula widths in a single layout pass.
+  const anpassungen: { zeile: HTMLElement; formel: HTMLElement; faktor: number }[] = [];
+  for (const { zeile, formel } of paare) {
     const frei = zeile.clientWidth;
     // The formula's own box, not `scrollWidth`: a brace label may stick out a pixel or two anyway.
     const breit = formel.getBoundingClientRect().width / (zeile.getBoundingClientRect().width / frei || 1);
     // A little below the exact ratio: KaTeX's widths do not scale quite linearly.
     if (!(frei > 0 && breit > frei + 0.5)) continue;
     const faktor = Math.floor((frei / breit) * 98) / 100;
+    anpassungen.push({ zeile, formel, faktor });
+  }
+  // Phase 3 (Write): apply font sizes and overflow markers without interleaving reads.
+  for (const { zeile, formel, faktor } of anpassungen) {
     formel.style.fontSize = `${Math.max(faktor, KLEINSTE)}em`;
     if (faktor < KLEINSTE) zeile.classList.add("lb-zu-breit");
   }
@@ -235,7 +387,7 @@ export function passeFormelnAn(wurzel: HTMLElement): void {
  * the board's events grow, since every change of a line is logged there (`wb_blatt_geaendert`).
  */
 export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style: CSSProperties }) {
-  const [lage, setLage] = useState<Lage>({ art: "laedt" });
+  const lage = useLoesungsblatt(el.ziel);
   const [pdf, setPdf] = useState<{ datei: string; seite: number } | null>(null);
   const [pdfFehler, setPdfFehler] = useState<string | null>(null);
   const [gespeichert, setGespeichert] = useState<{ art: "laeuft" } | { art: "da"; pfad: string } | null>(null);
@@ -258,36 +410,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const aktuellNr = aktuelleAufgabeNr(planStand);
   const istAktuell = !el.aufgabe || !aktuellNr || el.aufgabe === aktuellNr;
 
-  const uebernehme = (blatt: Loesungsblatt, erzwingen = false) =>
-    setLage((alt) =>
-      !erzwingen && alt.art === "da" && alt.blatt.id === blatt.id && blatt.fassung < alt.blatt.fassung
-        ? alt
-        : { art: "da", blatt },
-    );
-
-  useEffect(() => {
-    let nr = 0;
-    let aus: (() => void) | undefined;
-    let weg = false;
-    const laden = () => {
-      const meins = ++nr;
-      loesungsblattLesen(el.ziel).then(
-        (blatt) => meins === nr && uebernehme(blatt),
-        // A read that fails once the sheet stood (sync, lock) keeps it: the app shows nothing wrong (0.8.21, A2a).
-        (e) => meins === nr && setLage((alt) => (alt.art === "da" ? alt : { art: "fehlt", grund: String(e) })),
-      );
-    };
-    laden();
-    tauriBrettApi.beiVerlauf(laden).then(
-      (stop) => (weg ? stop() : (aus = stop)),
-      () => {},
-    );
-    return () => {
-      nr++;
-      weg = true;
-      aus?.();
-    };
-  }, [el.ziel]);
+  const uebernehme = (blatt: Loesungsblatt, erzwingen = false) => blattUebernehmen(el.ziel, blatt, erzwingen);
 
   const blatt = lage.art === "da" ? lage.blatt : null;
   const schreibBlattId = blatt ? (el.aufgabe ? `${blatt.id}::${el.aufgabe}` : blatt.id) : null;
