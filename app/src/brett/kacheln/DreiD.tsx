@@ -7,6 +7,7 @@ import type { BrettElement } from "../../../../typen/BrettElement";
 import type { BrettRegler } from "../../../../typen/BrettRegler";
 import type { Farbe } from "../../../../typen/Farbe";
 import { useWebglSlot } from "../../applet/webgl";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { Text } from "../karten";
 import { registriereDreid } from "./dreid-orte";
 import { baueDreidSzene, type Punkt3, type SzenePfeil } from "./dreid-szene";
@@ -142,6 +143,7 @@ function startKameraPosition(b: number, host: HTMLElement): THREE.Vector3 {
  * z pointing up, orbit rotation without pan/zoom, and local slider state.
  */
 export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) {
+  const [sprache] = useAppSprache();
   const [werte, setWerte] = useState<Record<string, number>>(() => initWerte(el.regler));
   const reglerKey = JSON.stringify(el.regler ?? []);
   useEffect(() => {
@@ -378,13 +380,13 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
             }
           }}
         >
-          Zurück auf Anfang
+          {uebersetze(sprache, "Zurück auf Anfang", "Reset")}
         </button>
       </div>
       <div className="brett-dreid-szene" ref={szeneHost} onPointerDown={(e) => e.stopPropagation()} />
       {(szene.fehler || glFehler) && (
         <p className="brett-dreid-fehler" role="status">
-          {szene.fehler ?? "3D-Ansicht nicht verfügbar (kein WebGL)."}
+          {szene.fehler ?? uebersetze(sprache, "3D-Ansicht nicht verfügbar (kein WebGL).", "3D view unavailable (no WebGL).")}
         </p>
       )}
       {el.regler && el.regler.length > 0 && (

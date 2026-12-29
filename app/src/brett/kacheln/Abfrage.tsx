@@ -1,5 +1,6 @@
 import { createContext, useContext, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { SymbolBild } from "../../design/SymbolBild";
+import { uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import { Markdown } from "../../markdown/Markdown";
 import { KachelRahmen } from "./KachelRahmen";
 
@@ -29,6 +30,22 @@ const NAME: Record<AbfrageDaten["art"], string> = {
   feynman: "Feynman",
   kurzcheck: "Kurz-Check",
 };
+
+const NAME_EN: Record<AbfrageDaten["art"], string> = {
+  luecke: "Fill in the blank",
+  erinnern: "Recall",
+  zuordnen: "Match",
+  beschriften: "Label",
+  reihenfolge: "Order",
+  einsortieren: "Sort",
+  fehler: "Spot the error",
+  vorhersage: "Prediction",
+  mc: "Multiple choice",
+  feynman: "Feynman",
+  kurzcheck: "Quick check",
+};
+
+const artName = (art: AbfrageDaten["art"], sprache: AppSprache) => (sprache === "en" ? NAME_EN[art] : NAME[art]);
 
 type Urteil = { stand: "richtig" | "teils" | "falsch" | "weiss-nicht"; text: string };
 
@@ -151,11 +168,14 @@ export function mische<T>(a: readonly T[], seed = 1): T[] {
   return out;
 }
 
-const zaehle = (ok: boolean[], warum: string): Urteil => {
+const zaehle = (ok: boolean[], warum: string, sprache: AppSprache): Urteil => {
   const n = ok.filter(Boolean).length;
   return {
     stand: n === ok.length ? "richtig" : n ? "teils" : "falsch",
-    text: n === ok.length ? warum : `${n} von ${ok.length} stimmen. ${warum}`,
+    text:
+      n === ok.length
+        ? warum
+        : uebersetze(sprache, `${n} von ${ok.length} stimmen. ${warum}`, `${n} of ${ok.length} correct. ${warum}`),
   };
 };
 
@@ -169,7 +189,7 @@ function Schale({
   bereit,
   pruefe,
   children,
-  knopf = "Prüfen",
+  knopf,
   onFertig,
 }: {
   id?: string;
@@ -181,20 +201,28 @@ function Schale({
   knopf?: ReactNode;
   onFertig?: (u: Urteil) => void;
 }) {
+  const [sprache] = useAppSprache();
   const [urteil, setUrteil] = useState<Urteil | null>(null);
   const nochmal = useContext(NochmalKontext);
   const wn = "weiss-nicht";
+  const knopfText = knopf ?? uebersetze(sprache, "Prüfen", "Check");
+  const standTitel: Record<Urteil["stand"], string> = {
+    richtig: uebersetze(sprache, "Richtig.", "Correct."),
+    teils: uebersetze(sprache, "Teilweise.", "Partially correct."),
+    falsch: uebersetze(sprache, "Noch nicht.", "Not quite yet."),
+    "weiss-nicht": uebersetze(sprache, "Kein Problem.", "No problem."),
+  };
   return (
     <KachelRahmen
       id={id}
-      art={NAME[d.art]}
+      art={artName(d.art, sprache)}
       titel={d.titel}
       style={style}
       testId={`kachel-abfrage-${d.art}`}
       fuss={
         urteil ? (
           <button type="button" onClick={nochmal}>
-            Nochmal
+            {uebersetze(sprache, "Nochmal", "Try again")}
           </button>
         ) : (
           <>
@@ -206,7 +234,7 @@ function Schale({
                 onFertig?.(u);
               }}
             >
-              Weiß ich nicht
+              {uebersetze(sprache, "Weiß ich nicht", "I don't know")}
             </button>
             <button
               type="button"
@@ -219,7 +247,7 @@ function Schale({
                 onFertig?.(u);
               }}
             >
-              {knopf}
+              {knopfText}
             </button>
           </>
         )
@@ -230,9 +258,15 @@ function Schale({
       </div>
       {urteil && (
         <div className="kachel-std-erklaerung" data-stand={urteil.stand} role="status">
-          <b>{{ richtig: "Richtig.", teils: "Teilweise.", falsch: "Noch nicht.", "weiss-nicht": "Kein Problem." }[urteil.stand]}</b>{" "}
+          <b>{standTitel[urteil.stand]}</b>{" "}
           {urteil.stand === wn ? (
-            <Markdown text="Die Lösung steht oben. Die Abfrage kommt bald wieder und zählt nicht als falsch." />
+            <Markdown
+              text={uebersetze(
+                sprache,
+                "Die Lösung steht oben. Die Abfrage kommt bald wieder und zählt nicht als falsch.",
+                "The solution is shown above. This question will come back soon and does not count as wrong.",
+              )}
+            />
           ) : (
             <Markdown text={urteil.text} />
           )}
@@ -251,6 +285,7 @@ function Luecke({
   d: Extract<AbfrageDaten, { art: "luecke" | "erinnern" }>;
   style?: CSSProperties;
 }) {
+  const [sprache] = useAppSprache();
   const [aufgedeckt, setAufgedeckt] = useState(false);
   const [selbst, setSelbst] = useState<"wusste" | "nicht" | null>(null);
   const l = d.loesungen[0] ?? "";
@@ -260,13 +295,16 @@ function Luecke({
       d={d}
       style={style}
       bereit={aufgedeckt ? selbst !== null : true}
-      knopf={aufgedeckt ? "Weiter" : "Aufdecken"}
+      knopf={aufgedeckt ? uebersetze(sprache, "Weiter", "Continue") : uebersetze(sprache, "Aufdecken", "Reveal")}
       pruefe={() => {
         if (!aufgedeckt) {
           setAufgedeckt(true);
           return null;
         }
-        return { stand: selbst === "wusste" ? "richtig" : "falsch", text: `Lösung: $${l}$. ${d.warum}` };
+        return {
+          stand: selbst === "wusste" ? "richtig" : "falsch",
+          text: uebersetze(sprache, `Lösung: $${l}$. ${d.warum}`, `Solution: $${l}$. ${d.warum}`),
+        };
       }}
     >
       {(gezeigt) => {
@@ -283,8 +321,8 @@ function Luecke({
                 <button
                   type="button"
                   className="kachel-abf-luecke-punkt"
-                  title="Klicken zum Aufdecken"
-                  aria-label="Lücke aufdecken"
+                  title={uebersetze(sprache, "Klicken zum Aufdecken", "Click to reveal")}
+                  aria-label={uebersetze(sprache, "Lücke aufdecken", "Reveal blank")}
                   onClick={() => setAufgedeckt(true)}
                 >
                   <i />
@@ -296,15 +334,17 @@ function Luecke({
             </div>
             {!offen ? (
               <span className="kachel-abf-wege">
-                <span className="gedaempft klein">Was gehört an die blauen Punkte?</span>
+                <span className="gedaempft klein">
+                  {uebersetze(sprache, "Was gehört an die blauen Punkte?", "What goes in the blue dots?")}
+                </span>
               </span>
             ) : !gezeigt ? (
               <span className="kachel-abf-wege">
                 <button type="button" aria-pressed={selbst === "wusste"} onClick={() => setSelbst("wusste")}>
-                  Wusste ich ✓
+                  {uebersetze(sprache, "Wusste ich ✓", "I knew it ✓")}
                 </button>
                 <button type="button" aria-pressed={selbst === "nicht"} onClick={() => setSelbst("nicht")}>
-                  Noch nicht ✗
+                  {uebersetze(sprache, "Noch nicht ✗", "Not yet ✗")}
                 </button>
               </span>
             ) : null}
@@ -324,6 +364,7 @@ function Zuordnen({
   d: Extract<AbfrageDaten, { art: "zuordnen" | "beschriften" }>;
   style?: CSSProperties;
 }) {
+  const [sprache] = useAppSprache();
   const paare = d.art === "zuordnen" ? d.paare : d.marken;
   const rechts = useMemo(
     () => mische(paare.map((p) => p[1]), seedAusText(`${id ?? ""}:${d.titel}:${paare.map((p) => p[1]).join("\0")}`)),
@@ -332,7 +373,13 @@ function Zuordnen({
   const [wahl, setWahl] = useState<Record<number, string>>({});
   const ok = paare.map(([, r], i) => wahl[i] === r);
   return (
-    <Schale id={id} d={d} style={style} bereit={Object.keys(wahl).length === paare.length} pruefe={() => zaehle(ok, d.warum)}>
+    <Schale
+      id={id}
+      d={d}
+      style={style}
+      bereit={Object.keys(wahl).length === paare.length}
+      pruefe={() => zaehle(ok, d.warum, sprache)}
+    >
       {(gezeigt) => (
         <>
           {d.art === "beschriften" && (
@@ -350,7 +397,7 @@ function Zuordnen({
                 <Markdown text={l} />
                 <select value={wahl[i] ?? ""} disabled={gezeigt} onChange={(e) => setWahl({ ...wahl, [i]: e.target.value })}>
                   <option value="" disabled>
-                    wählen …
+                    {uebersetze(sprache, "wählen …", "choose …")}
                   </option>
                   {rechts.map((x, j) => (
                     <option key={`${j}-${x}`} value={x}>
@@ -377,6 +424,7 @@ function Reihenfolge({
   d: Extract<AbfrageDaten, { art: "reihenfolge" }>;
   style?: CSSProperties;
 }) {
+  const [sprache] = useAppSprache();
   const [liste, setListe] = useState(() => {
     const gemischt = mische(
       d.schritte.map((text, orig) => ({ orig, text })),
@@ -389,7 +437,7 @@ function Reihenfolge({
     setListe((l) => (j < 0 || j >= l.length ? l : l.map((x, k) => (k === i ? l[j] : k === j ? l[i] : x))));
   const ok = liste.map((s, i) => s.text === d.schritte[i]);
   return (
-    <Schale id={id} d={d} style={style} bereit pruefe={() => zaehle(ok, d.warum)}>
+    <Schale id={id} d={d} style={style} bereit pruefe={() => zaehle(ok, d.warum, sprache)}>
       {(gezeigt) => (
         <ol className="kachel-abf-reihe">
           {liste.map((s, i) => (
@@ -397,13 +445,27 @@ function Reihenfolge({
               <div className="kachel-abf-reihe-zeile">
                 <Markdown text={s.text} />
                 {gezeigt ? (
-                  !ok[i] && <span className="kachel-abf-loesung">war {s.orig + 1}.</span>
+                  !ok[i] && (
+                    <span className="kachel-abf-loesung">
+                      {uebersetze(sprache, `war ${s.orig + 1}.`, `was #${s.orig + 1}`)}
+                    </span>
+                  )
                 ) : (
                   <span className="kachel-abf-pfeile">
-                    <button type="button" aria-label="nach oben" disabled={i === 0} onClick={() => tausche(i, i - 1)}>
+                    <button
+                      type="button"
+                      aria-label={uebersetze(sprache, "nach oben", "move up")}
+                      disabled={i === 0}
+                      onClick={() => tausche(i, i - 1)}
+                    >
                       ↑
                     </button>
-                    <button type="button" aria-label="nach unten" disabled={i === liste.length - 1} onClick={() => tausche(i, i + 1)}>
+                    <button
+                      type="button"
+                      aria-label={uebersetze(sprache, "nach unten", "move down")}
+                      disabled={i === liste.length - 1}
+                      onClick={() => tausche(i, i + 1)}
+                    >
                       ↓
                     </button>
                   </span>
@@ -426,16 +488,23 @@ function Einsortieren({
   d: Extract<AbfrageDaten, { art: "einsortieren" }>;
   style?: CSSProperties;
 }) {
+  const [sprache] = useAppSprache();
   const [wahl, setWahl] = useState<Record<number, number>>({});
   const ok = d.dinge.map(([, g], i) => wahl[i] === g);
   return (
-    <Schale id={id} d={d} style={style} bereit={Object.keys(wahl).length === d.dinge.length} pruefe={() => zaehle(ok, d.warum)}>
+    <Schale
+      id={id}
+      d={d}
+      style={style}
+      bereit={Object.keys(wahl).length === d.dinge.length}
+      pruefe={() => zaehle(ok, d.warum, sprache)}
+    >
       {(gezeigt) => (
         <div className="kachel-abf-paare">
           {d.dinge.map(([t, g], i) => (
             <div key={`${i}-${t}`} className="kachel-abf-sortier" data-ok={gezeigt ? ok[i] : undefined}>
               <Markdown text={t} />
-              <span className="auswahl" role="group" aria-label={`Gruppe für ${t}`}>
+              <span className="auswahl" role="group" aria-label={uebersetze(sprache, `Gruppe für ${t}`, `Group for ${t}`)}>
                 {d.gruppen.map((name, k) => (
                   <button key={`${k}-${name}`} type="button" disabled={gezeigt} aria-pressed={wahl[i] === k} onClick={() => setWahl({ ...wahl, [i]: k })}>
                     {name}
@@ -460,6 +529,7 @@ function Fehler({
   d: Extract<AbfrageDaten, { art: "fehler" }>;
   style?: CSSProperties;
 }) {
+  const [sprache] = useAppSprache();
   const [wahl, setWahl] = useState<number | null>(null);
   return (
     <Schale
@@ -469,7 +539,11 @@ function Fehler({
       bereit={wahl !== null}
       pruefe={() => ({
         stand: wahl === d.falsch ? "richtig" : "falsch",
-        text: `Falsch war Zeile ${d.falsch + 1}. Richtig ist $${d.richtig}$. ${d.warum}`,
+        text: uebersetze(
+          sprache,
+          `Falsch war Zeile ${d.falsch + 1}. Richtig ist $${d.richtig}$. ${d.warum}`,
+          `Line ${d.falsch + 1} was wrong. Correct is $${d.richtig}$. ${d.warum}`,
+        ),
       })}
     >
       {(gezeigt) => (
@@ -495,6 +569,7 @@ function Fehler({
 function SofortMc({
   id,
   art,
+  testId,
   titel,
   style,
   frage,
@@ -506,6 +581,7 @@ function SofortMc({
 }: {
   id?: string;
   art: string;
+  testId: string;
   titel: string;
   style?: CSSProperties;
   frage: string;
@@ -515,6 +591,7 @@ function SofortMc({
   warumFalsch: (i: number) => string;
   onWahl?: (a: { gewaehlt: number; geraten: boolean } | { weissNicht: true }) => void;
 }) {
+  const [sprache] = useAppSprache();
   const [wahl, setWahl] = useState<number | null>(null);
   const [sicher, setSicher] = useState<"sicher" | "unsicher" | "geraten">("sicher");
   const [weissNicht, setWeissNicht] = useState(false);
@@ -536,11 +613,11 @@ function SofortMc({
       art={art}
       titel={titel}
       style={style}
-      testId={`kachel-abfrage-${art.toLowerCase()}`}
+      testId={testId}
       fuss={
         geprueft ? (
           <button type="button" onClick={nochmal}>
-            Nochmal
+            {uebersetze(sprache, "Nochmal", "Try again")}
           </button>
         ) : (
           <button
@@ -550,21 +627,21 @@ function SofortMc({
               onWahl?.({ weissNicht: true });
             }}
           >
-            Weiß ich nicht
+            {uebersetze(sprache, "Weiß ich nicht", "I don't know")}
           </button>
         )
       }
     >
       <div className="kachel-abf-inhalt">
         <Markdown text={frage} />
-        <div className="kachel-abf-confidence" role="group" aria-label="Wie sicher bist du?">
-          <span className="gedaempft klein">Wie sicher?</span>
+        <div className="kachel-abf-confidence" role="group" aria-label={uebersetze(sprache, "Wie sicher bist du?", "How confident are you?")}>
+          <span className="gedaempft klein">{uebersetze(sprache, "Wie sicher?", "How sure?")}</span>
           <span className="auswahl">
             {(
               [
-                ["sicher", "Sicher"],
-                ["unsicher", "Unsicher"],
-                ["geraten", "Geraten"],
+                ["sicher", uebersetze(sprache, "Sicher", "Sure")],
+                ["unsicher", uebersetze(sprache, "Unsicher", "Unsure")],
+                ["geraten", uebersetze(sprache, "Geraten", "Guessed")],
               ] as const
             ).map(([cid, label]) => (
               <button key={cid} type="button" disabled={geprueft} aria-pressed={sicher === cid} onClick={() => setSicher(cid)}>
@@ -593,8 +670,24 @@ function SofortMc({
       </div>
       {geprueft && (
         <div className="kachel-std-erklaerung" data-stand={weissNicht ? "weiss-nicht" : stimmt ? "richtig" : "falsch"} role="status">
-          <b>{weissNicht ? "Kein Problem." : stimmt ? (sicher === "geraten" ? "Richtig (geraten)." : "Richtig.") : "Noch nicht."}</b>{" "}
-          {!weissNicht && !stimmt && wahl !== null && warumFalsch(wahl) && <Markdown text={`**Warum deine nicht stimmt:** ${warumFalsch(wahl)}`} />}
+          <b>
+            {weissNicht
+              ? uebersetze(sprache, "Kein Problem.", "No problem.")
+              : stimmt
+                ? sicher === "geraten"
+                  ? uebersetze(sprache, "Richtig (geraten).", "Correct (guessed).")
+                  : uebersetze(sprache, "Richtig.", "Correct.")
+                : uebersetze(sprache, "Noch nicht.", "Not quite yet.")}
+          </b>{" "}
+          {!weissNicht && !stimmt && wahl !== null && warumFalsch(wahl) && (
+            <Markdown
+              text={uebersetze(
+                sprache,
+                `**Warum deine nicht stimmt:** ${warumFalsch(wahl)}`,
+                `**Why yours is wrong:** ${warumFalsch(wahl)}`,
+              )}
+            />
+          )}
           {warumRichtig && <Markdown text={warumRichtig} />}
         </div>
       )}
@@ -612,9 +705,12 @@ function Feynman({
   d: Extract<AbfrageDaten, { art: "feynman" }>;
   style?: CSSProperties;
 }) {
+  const [sprache] = useAppSprache();
   const [text, setText] = useState("");
   const [aktFrage, setAktFrage] = useState(0);
-  const fragen = d.fragen?.length ? d.fragen : [`Erklär ${d.thema} in eigenen Worten.`];
+  const fragen = d.fragen?.length
+    ? d.fragen
+    : [uebersetze(sprache, `Erklär ${d.thema} in eigenen Worten.`, `Explain ${d.thema} in your own words.`)];
   // shortcut: keyword match previews covered points locally; semantic grading belongs to the tutor.
   const drin = d.kernpunkte.map((k) =>
     k
@@ -628,8 +724,18 @@ function Feynman({
       d={d}
       style={style}
       bereit
-      knopf="Fertig"
-      pruefe={() => zaehle(drin, "Kernpunkte abgedeckt — der Rest kommt beim nächsten Mal zuerst.")}
+      knopf={uebersetze(sprache, "Fertig", "Done")}
+      pruefe={() =>
+        zaehle(
+          drin,
+          uebersetze(
+            sprache,
+            "Kernpunkte abgedeckt — der Rest kommt beim nächsten Mal zuerst.",
+            "Key points covered — the rest will come first next time.",
+          ),
+          sprache,
+        )
+      }
     >
       {(gezeigt) => (
         <div className="kachel-feynman-spalten">
@@ -647,15 +753,22 @@ function Feynman({
               ))}
             </ol>
             {d.kernpunkte.length > 0 && (
-              <ul className="kachel-feynman-fragen" aria-label="Kernpunkte">
+              <ul className="kachel-feynman-fragen" aria-label={uebersetze(sprache, "Kernpunkte", "Key points")}>
                 {d.kernpunkte.map((k, i) => {
                   const ok = Boolean(drin[i]);
                   return (
                     <li key={`${i}-${k}`} className="kachel-feynman-frage">
                       <span className="kachel-feynman-ftext">
-                        {ok || gezeigt ? <Markdown text={k} /> : `Kernpunkt ${i + 1} · offen`}
+                        {ok || gezeigt ? (
+                          <Markdown text={k} />
+                        ) : (
+                          uebersetze(sprache, `Kernpunkt ${i + 1} · offen`, `Key point ${i + 1} · open`)
+                        )}
                       </span>
-                      <span className={`kachel-feynman-haken${ok ? " ok" : ""}`} aria-label={ok ? "erklärt" : "offen"}>
+                      <span
+                        className={`kachel-feynman-haken${ok ? " ok" : ""}`}
+                        aria-label={ok ? uebersetze(sprache, "erklärt", "explained") : uebersetze(sprache, "offen", "open")}
+                      >
                         {ok ? "✓" : ""}
                       </span>
                     </li>
@@ -666,7 +779,7 @@ function Feynman({
           </div>
           <div className="kachel-feynman-transkript">
             <div className="kachel-feynman-transkript-kopf">
-              <span className="gedaempft klein">Transkript</span>
+              <span className="gedaempft klein">{uebersetze(sprache, "Transkript", "Transcript")}</span>
               <SymbolBild name="mikrofon" />
             </div>
             {gezeigt ? (
@@ -677,7 +790,11 @@ function Feynman({
                 rows={6}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                placeholder="Erklär die Fragen links in eigenen Worten …"
+                placeholder={uebersetze(
+                  sprache,
+                  "Erklär die Fragen links in eigenen Worten …",
+                  "Explain the questions on the left in your own words …",
+                )}
               />
             )}
           </div>
@@ -702,6 +819,7 @@ function KurzCheck({
   style?: CSSProperties;
   onAntwort?: (a: KurzCheckAntwort) => void;
 }) {
+  const [sprache] = useAppSprache();
   const [n, setN] = useState(0);
   const fertig = n >= d.fragen.length;
   const weiter = () => {
@@ -715,6 +833,7 @@ function KurzCheck({
       window.dispatchEvent(new CustomEvent("brainfog:kurzcheck-fertig", { detail: { titel: d.titel } }));
     }
   };
+  const kurzCheckLabel = artName("kurzcheck", sprache);
   return (
     <div
       className={id ? "brett-el kachel-std kachel-abf-kurz" : "kachel-abf-kurz"}
@@ -722,7 +841,7 @@ function KurzCheck({
       style={style}
       data-testid="kachel-abfrage-kurzcheck"
     >
-      <div className="kachel-abf-status" role="group" aria-label="Kurz-Check">
+      <div className="kachel-abf-status" role="group" aria-label={kurzCheckLabel}>
         {d.fragen.map((_, i) => (
           <button key={i} type="button" aria-current={i === n || undefined} data-fertig={i < n || undefined} onClick={() => setN(i)}>
             {i + 1}
@@ -730,17 +849,30 @@ function KurzCheck({
         ))}
         <span className="kachel-abf-status-luft" />
         <button type="button" className="primaer" onClick={weiter}>
-          {fertig ? "Nochmal" : n + 1 < d.fragen.length ? "Weiter →" : "Fertig"}
+          {fertig
+            ? uebersetze(sprache, "Nochmal", "Try again")
+            : n + 1 < d.fragen.length
+              ? uebersetze(sprache, "Weiter →", "Next →")
+              : uebersetze(sprache, "Fertig", "Done")}
         </button>
       </div>
       {fertig ? (
-        <KachelRahmen art="Kurz-Check" titel={d.titel}>
-          <Markdown text="**Fertig — weiter zur nächsten Kachel.** Was noch nicht sitzt, kommt morgen zuerst wieder." />
+        <KachelRahmen art={kurzCheckLabel} titel={d.titel}>
+          <Markdown
+            text={uebersetze(
+              sprache,
+              "**Fertig — weiter zur nächsten Kachel.** Was noch nicht sitzt, kommt morgen zuerst wieder.",
+              "**Done — move on to the next tile.** Anything that isn't solid yet will come back first tomorrow.",
+            )}
+          />
         </KachelRahmen>
       ) : (
         <AbfrageInhalt
           key={n}
-          d={{ ...d.fragen[n], titel: `${d.titel} · ${n + 1} von ${d.fragen.length}` }}
+          d={{
+            ...d.fragen[n],
+            titel: uebersetze(sprache, `${d.titel} · ${n + 1} von ${d.fragen.length}`, `${d.titel} · ${n + 1} of ${d.fragen.length}`),
+          }}
           onWahl={onAntwort ? (a) => onAntwort({ index: n, ...a }) : undefined}
         />
       )}
@@ -777,6 +909,7 @@ function AbfrageRunde({
   onAntwort?: (a: KurzCheckAntwort) => void;
   onWahl?: (a: { gewaehlt: number; geraten: boolean } | { weissNicht: true }) => void;
 }) {
+  const [sprache] = useAppSprache();
   switch (d.art) {
     case "luecke":
     case "erinnern":
@@ -794,7 +927,8 @@ function AbfrageRunde({
       return (
         <SofortMc
           id={id}
-          art="Vorhersage"
+          art={artName("vorhersage", sprache)}
+          testId="kachel-abfrage-vorhersage"
           titel={d.titel}
           style={style}
           frage={d.frage}
@@ -810,13 +944,18 @@ function AbfrageRunde({
       return (
         <SofortMc
           id={id}
-          art="Multiple Choice"
+          art={artName("mc", sprache)}
+          testId="kachel-abfrage-multiple choice"
           titel={d.titel}
           style={style}
           frage={d.frage}
           optionen={d.antworten.map((a) => a.text)}
           richtig={d.richtig}
-          warumRichtig={warum ? `**Warum die richtige stimmt:** ${warum}` : ""}
+          warumRichtig={
+            warum
+              ? uebersetze(sprache, `**Warum die richtige stimmt:** ${warum}`, `**Why the right one is correct:** ${warum}`)
+              : ""
+          }
           warumFalsch={(i) => d.antworten[i]?.warum ?? ""}
           onWahl={onWahl}
         />
@@ -837,14 +976,17 @@ export function AbfrageKachel({
   el: { id: string; abfrage: string; titel?: string; daten?: Record<string, unknown> };
   style: CSSProperties;
 }) {
+  const [sprache] = useAppSprache();
   const art = el.abfrage as AbfrageDaten["art"];
   if (!el.daten || !Object.hasOwn(NAME, art) || !istAbfrageDaten(art, el.daten)) {
     return (
-      <KachelRahmen id={el.id} art="Abfrage" titel={el.titel ?? el.abfrage} style={style}>
-        <p className="gedaempft klein">Abfrage-Daten fehlen oder sind unvollständig.</p>
+      <KachelRahmen id={el.id} art={uebersetze(sprache, "Abfrage", "Quiz")} titel={el.titel ?? el.abfrage} style={style}>
+        <p className="gedaempft klein">
+          {uebersetze(sprache, "Abfrage-Daten fehlen oder sind unvollständig.", "Quiz data is missing or incomplete.")}
+        </p>
       </KachelRahmen>
     );
   }
-  const daten = { ...el.daten, art, titel: (el.daten.titel as string | undefined) ?? el.titel ?? NAME[art] } as AbfrageDaten;
+  const daten = { ...el.daten, art, titel: (el.daten.titel as string | undefined) ?? el.titel ?? artName(art, sprache) } as AbfrageDaten;
   return <AbfrageInhalt id={el.id} d={daten} style={style} />;
 }

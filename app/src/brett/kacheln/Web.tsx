@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { useBildUrl } from "../../bild/Abbildung";
+import { formatiereDatum, leseAppSprache, uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { suchUrl, useSuchmaschine } from "../../einstellungen/suchmaschine";
 import { istImeKomposition } from "../../layout/tastatur";
 import { linkOeffnen } from "../../link/oeffnen";
@@ -92,6 +93,7 @@ export function auswahlAuszug(range: Range, wurzel: HTMLElement): Auswahl | null
 }
 
 export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
+  const [sprache] = useAppSprache();
   const [stand, setStand] = useState<WebVerlauf>(() => holeVerlauf(el.id, el.url));
   const verlauf = stand.verlauf;
   const verlaufIdx = stand.index;
@@ -241,7 +243,15 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           if (aktiv.current) ziehe({ bild, auszug: alt || undefined, stelle });
         },
         (e) => {
-          if (aktiv.current) setMeldung(`Bild ließ sich nicht übernehmen: ${String(e)}`);
+          if (aktiv.current) {
+            setMeldung(
+              uebersetze(
+                leseAppSprache(),
+                `Bild ließ sich nicht übernehmen: ${String(e)}`,
+                `Could not import image: ${String(e)}`,
+              ),
+            );
+          }
         },
       )
       .finally(() => {
@@ -249,6 +259,11 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
         if (aktiv.current) setZiehtBild(false);
       });
   };
+
+  const zurueckLabel = uebersetze(sprache, "Zurück", "Back");
+  const vorwaertsLabel = uebersetze(sprache, "Vorwärts", "Forward");
+  const aufsWhiteboardLabel = uebersetze(sprache, "Aufs Whiteboard ziehen", "Add to whiteboard");
+  const erneutLabel = uebersetze(sprache, "Erneut versuchen", "Try again");
 
   return (
     <article ref={kachel} className="brett-el brett-web" data-id={el.id} style={style}>
@@ -266,7 +281,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
         <div className="brett-web-aktionen" onPointerDown={halt}>
           {auswahl && (
             <button type="button" className="brett-web-knopf brett-web-ziehen" title={auswahl.auszug} onClick={() => ziehe(auswahl)}>
-              Aufs Whiteboard ziehen
+              {aufsWhiteboardLabel}
             </button>
           )}
           <button
@@ -275,7 +290,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
             onClick={() => void linkOeffnen(aktiveUrl).catch(() => {})}
             title={aktiveUrl}
           >
-            Original öffnen
+            {uebersetze(sprache, "Original öffnen", "Open original")}
           </button>
         </div>
       </header>
@@ -291,8 +306,8 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
         <button
           type="button"
           className="brett-web-knopf"
-          aria-label="Zurück"
-          title="Zurück"
+          aria-label={zurueckLabel}
+          title={zurueckLabel}
           disabled={verlaufIdx === 0}
           onClick={() => {
             setMeldung(null);
@@ -307,8 +322,8 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
         <button
           type="button"
           className="brett-web-knopf"
-          aria-label="Vorwärts"
-          title="Vorwärts"
+          aria-label={vorwaertsLabel}
+          title={vorwaertsLabel}
           disabled={verlaufIdx >= verlauf.length - 1}
           onClick={() => {
             setMeldung(null);
@@ -323,8 +338,8 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
         <button
           type="button"
           className="brett-web-knopf"
-          aria-label="Neu laden"
-          title="Seite in der Kachel neu laden"
+          aria-label={uebersetze(sprache, "Neu laden", "Reload")}
+          title={uebersetze(sprache, "Seite in der Kachel neu laden", "Reload page in tile")}
           onClick={neuLaden}
         >
           ↻
@@ -332,9 +347,9 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
         <input
           type="text"
           className="brett-web-adresse"
-          aria-label="Adresse oder Suchbegriff"
-          placeholder="URL oder Suchbegriff …"
-          title="URL hier laden, Suchbegriff im Browser öffnen"
+          aria-label={uebersetze(sprache, "Adresse oder Suchbegriff", "URL or search query")}
+          placeholder={uebersetze(sprache, "URL oder Suchbegriff …", "URL or search query …")}
+          title={uebersetze(sprache, "URL hier laden, Suchbegriff im Browser öffnen", "Load URL here, open search query in browser")}
           value={eingabe}
           onChange={(e) => {
             setEingabe(e.currentTarget.value);
@@ -345,16 +360,24 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
         <button
           type="submit"
           className="brett-web-knopf"
-          aria-label="Öffnen oder suchen"
-          title="URL in der Kachel öffnen oder Suchbegriff im Browser suchen"
+          aria-label={uebersetze(sprache, "Öffnen oder suchen", "Open or search")}
+          title={uebersetze(
+            sprache,
+            "URL in der Kachel öffnen oder Suchbegriff im Browser suchen",
+            "Open URL in tile or search query in browser",
+          )}
         >
-          Los
+          {uebersetze(sprache, "Los", "Go")}
         </button>
       </form>
 
       {pdf && (
         <div className="brett-web-pdf">
-          <span>{pdf.arxiv_id ? `PDF-Hinweis · arXiv:${pdf.arxiv_id}` : "PDF-Hinweis · Direkter PDF-Link"}</span>
+          <span>
+            {pdf.arxiv_id
+              ? uebersetze(sprache, `PDF-Hinweis · arXiv:${pdf.arxiv_id}`, `PDF notice · arXiv:${pdf.arxiv_id}`)
+              : uebersetze(sprache, "PDF-Hinweis · Direkter PDF-Link", "PDF notice · Direct PDF link")}
+          </span>
           <button
             type="button"
             className="brett-web-knopf"
@@ -362,7 +385,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
             onClick={() => void linkOeffnen(pdf.pdf_url).catch(() => {})}
             title={pdf.pdf_url}
           >
-            PDF öffnen
+            {uebersetze(sprache, "PDF öffnen", "Open PDF")}
           </button>
         </div>
       )}
@@ -377,11 +400,11 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           <div role="alert" className="brett-web-status">
             <p>{fehler}</p>
             <button type="button" className="brett-web-knopf" onClick={neuLaden}>
-              Erneut versuchen
+              {erneutLabel}
             </button>
           </div>
         ) : !inhalt ? (
-          <p className="brett-web-status">Lädt Leseansicht …</p>
+          <p className="brett-web-status">{uebersetze(sprache, "Lädt Leseansicht …", "Loading reader view …")}</p>
         ) : inhalt.absaetze.length > 0 ? (
           inhalt.absaetze.map((a, i) => {
             const klasse = leuchtetStelle === i ? "brett-web-leuchtet" : undefined;
@@ -390,10 +413,13 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
               // shortcut: the app's CSP keeps out pictures from the web, so the reader names them; show them once fetched like `web_bild_ablegen` if he misses them.
               return (
                 <figure key={i} data-stelle={i} className={["brett-web-bild", klasse].filter(Boolean).join(" ")}>
-                  <figcaption>Bild{a.text ? `: ${a.text}` : ""}</figcaption>
+                  <figcaption>
+                    {uebersetze(sprache, "Bild", "Image")}
+                    {a.text ? `: ${a.text}` : ""}
+                  </figcaption>
                   {bild && (
                     <button type="button" className="brett-web-knopf brett-web-ziehen" disabled={ziehtBild} onClick={() => zieheBild(bild, a.text, i)}>
-                      Aufs Whiteboard ziehen
+                      {aufsWhiteboardLabel}
                     </button>
                   )}
                 </figure>
@@ -410,13 +436,25 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
             );
           })
         ) : pdf ? (
-          <p className="brett-web-status">Direkter PDF-Link erkannt. Öffne das Dokument über „PDF öffnen“.</p>
+          <p className="brett-web-status">
+            {uebersetze(
+              sprache,
+              "Direkter PDF-Link erkannt. Öffne das Dokument über „PDF öffnen“.",
+              'Direct PDF link detected. Open the document via "Open PDF".',
+            )}
+          </p>
         ) : (
           <div className="brett-web-status">
-            <p>Diese Seite liefert keinen Lesetext (z. B. Seiten, die nur per JavaScript laden).</p>
+            <p>
+              {uebersetze(
+                sprache,
+                "Diese Seite liefert keinen Lesetext (z. B. Seiten, die nur per JavaScript laden).",
+                "This page provides no reader text (e.g. pages that only load via JavaScript).",
+              )}
+            </p>
             <div className="brett-web-status-aktionen">
               <button type="button" className="brett-web-knopf" onClick={neuLaden}>
-                Erneut versuchen
+                {erneutLabel}
               </button>
             </div>
           </div>
@@ -432,8 +470,17 @@ function datumDe(iso: string | undefined): string | undefined {
 }
 
 function AuszugBild({ pfad, alt }: { pfad: string; alt: string }) {
+  const [sprache] = useAppSprache();
   const lage = useBildUrl(pfad);
-  return lage.art === "da" ? <img src={lage.url} alt={alt} draggable={false} /> : <p className="gedaempft">{lage.art === "laedt" ? "Bild lädt …" : "Bild fehlt"}</p>;
+  return lage.art === "da" ? (
+    <img src={lage.url} alt={alt} draggable={false} />
+  ) : (
+    <p className="gedaempft">
+      {lage.art === "laedt"
+        ? uebersetze(sprache, "Bild lädt …", "Loading image …")
+        : uebersetze(sprache, "Bild fehlt", "Image missing")}
+    </p>
+  );
 }
 
 /**
@@ -442,10 +489,22 @@ function AuszugBild({ pfad, alt }: { pfad: string; alt: string }) {
  * tile and lights up the place; is the tile gone, it opens the page in the browser and says so.
  */
 export function WebAusschnittKarte({ el, style }: { el: WebEl; style: CSSProperties }) {
+  const [sprache] = useAppSprache();
   const brett = useContext(BrettKontext);
   const [meldung, setMeldung] = useState<string | null>(null);
   const domain = domainFallback(el.url);
-  const quelle = [el.titel, domain, el.abgerufen && `abgerufen ${datumDe(el.abgerufen)}`].filter(Boolean).join(" · ");
+  const quelle = [
+    el.titel,
+    domain,
+    el.abgerufen &&
+      uebersetze(
+        sprache,
+        `abgerufen ${datumDe(el.abgerufen)}`,
+        `retrieved ${formatiereDatum(el.abgerufen, undefined, "en")}`,
+      ),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const zurueck = () => {
     if (el.von && brett?.elemente.some((x) => x.id === el.von)) {
       setMeldung(null);
@@ -455,11 +514,23 @@ export function WebAusschnittKarte({ el, style }: { el: WebEl; style: CSSPropert
       document.dispatchEvent(new CustomEvent(WEB_STELLE, { detail: { id: el.von, ...ziel } }));
       return;
     }
-    setMeldung("Die Web-Kachel liegt nicht mehr auf diesem Whiteboard, die Seite öffnet sich im Browser.");
+    setMeldung(
+      uebersetze(
+        sprache,
+        "Die Web-Kachel liegt nicht mehr auf diesem Whiteboard, die Seite öffnet sich im Browser.",
+        "The web tile is no longer on this whiteboard; opening the page in the browser.",
+      ),
+    );
     void linkOeffnen(el.url).catch((e) => setMeldung(String(e instanceof Error ? e.message : e)));
   };
   return (
-    <div className="brett-el brett-ausschnitt brett-web-ausschnitt" data-id={el.id} style={style} role="figure" aria-label={`Ausschnitt: ${el.auszug ?? el.titel ?? domain}`}>
+    <div
+      className="brett-el brett-ausschnitt brett-web-ausschnitt"
+      data-id={el.id}
+      style={style}
+      role="figure"
+      aria-label={uebersetze(sprache, `Ausschnitt: ${el.auszug ?? el.titel ?? domain}`, `Excerpt: ${el.auszug ?? el.titel ?? domain}`)}
+    >
       <div className="brett-ausschnitt-bild">
         {el.bild ? (
           <AuszugBild pfad={el.bild} alt={el.auszug ?? ""} />
@@ -470,7 +541,13 @@ export function WebAusschnittKarte({ el, style }: { el: WebEl; style: CSSPropert
         )}
       </div>
       <p className="brett-ausschnitt-quelle">
-        <button type="button" className="verweis" title={`${el.url}: zur Quelle`} onPointerDown={(e) => e.stopPropagation()} onClick={zurueck}>
+        <button
+          type="button"
+          className="verweis"
+          title={uebersetze(sprache, `${el.url}: zur Quelle`, `${el.url}: go to source`)}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={zurueck}
+        >
           {quelle}
         </button>
       </p>

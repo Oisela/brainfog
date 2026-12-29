@@ -15,6 +15,7 @@ import { BrettKontext, Text } from "../karten";
 import { KamSkalaKontext } from "../stand";
 import { Steckplatz } from "../../design/steckplatz";
 import { lies, schreib } from "../../einstellungen/speicher";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { pdfLeiste } from "../pdf-leiste";
 import {
   SchreibLeinwand,
@@ -128,7 +129,11 @@ const UEBERSCHRIFT = {
     siegelFalschHinweis: "Deterministic check found a mismatch",
   },
 };
-const SCHICHT = { ansatz: "Ansatz", zwischen: "Zwischenschritt", ergebnis: "Ergebnis" } as const;
+const SCHICHT = {
+  ansatz: { de: "Ansatz", en: "Setup" },
+  zwischen: { de: "Zwischenschritt", en: "Intermediate step" },
+  ergebnis: { de: "Ergebnis", en: "Result" },
+} as const;
 
 export const AUSBLEND_STUFE_LABEL: Record<AusblendStufe, { de: string; en: string }> = {
   voll_beispiel: { de: "Vollständiges Beispiel", en: "Full example" },
@@ -139,10 +144,10 @@ export const AUSBLEND_STUFE_LABEL: Record<AusblendStufe, { de: string; en: strin
 
 export type LoesungStil = "standard" | "kompakt" | "ausfuehrlich";
 export const LOESUNG_STIL_KEY = "lern.loesungsblatt.stil";
-const LOESUNG_STILE: readonly { id: LoesungStil; label: string }[] = [
-  { id: "standard", label: "Standard" },
-  { id: "kompakt", label: "Kompakt" },
-  { id: "ausfuehrlich", label: "Ausführlich" },
+const LOESUNG_STILE: readonly { id: LoesungStil; de: string; en: string }[] = [
+  { id: "standard", de: "Standard", en: "Standard" },
+  { id: "kompakt", de: "Kompakt", en: "Compact" },
+  { id: "ausfuehrlich", de: "Ausführlich", en: "Detailed" },
 ];
 const stilHoerer = new Set<() => void>();
 
@@ -186,9 +191,16 @@ type Lage = { art: "laedt" } | { art: "da"; blatt: Loesungsblatt } | { art: "feh
 
 /** One formula `$…$` set by KaTeX with nothing trusted; one that does not set shows as a hint, never as source. */
 function Formel({ quelle }: { quelle: string }) {
+  const [sprache] = useAppSprache();
   const tex = innen(quelle.trim());
   const html = tex === null ? null : gesetzt("\\displaystyle " + tex, "keins");
-  if (html === null) return <span className="brett-formel-kaputt">Diese Formel lässt sich nicht setzen.</span>;
+  if (html === null) {
+    return (
+      <span className="brett-formel-kaputt">
+        {uebersetze(sprache, "Diese Formel lässt sich nicht setzen.", "This formula cannot be rendered.")}
+      </span>
+    );
+  }
   return <span className="lb-tex" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
@@ -235,6 +247,7 @@ export function passeFormelnAn(wurzel: HTMLElement): void {
  * the board's events grow, since every change of a line is logged there (`wb_blatt_geaendert`).
  */
 export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style: CSSProperties }) {
+  const [sprache] = useAppSprache();
   const [lage, setLage] = useState<Lage>({ art: "laedt" });
   const [pdf, setPdf] = useState<{ datei: string; seite: number } | null>(null);
   const [pdfFehler, setPdfFehler] = useState<string | null>(null);
@@ -338,7 +351,11 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   }, [schreibOffen]);
   const anzeige = blatt
     ? el.aufgabe
-      ? { ...blatt, titel: el.titel ?? `Aufgabe ${el.aufgabe}`, abschnitte: abschnitteFuerAufgabe(blatt.abschnitte, el.aufgabe) }
+      ? {
+          ...blatt,
+          titel: el.titel ?? uebersetze(sprache, `Aufgabe ${el.aufgabe}`, `Task ${el.aufgabe}`),
+          abschnitte: abschnitteFuerAufgabe(blatt.abschnitte, el.aufgabe),
+        }
       : el.titel
         ? { ...blatt, titel: el.titel }
         : blatt
@@ -437,7 +454,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       schreibFlushRef.current?.();
       flusheSchreibblaetterFuerBlatt(blatt.id);
       const { seitenAlsJpeg } = await import("./loesungsblatt-pdf");
-      const loesungSeiten = await seitenAlsJpeg(blatt, stil);
+      const loesungSeiten = await seitenAlsJpeg(blatt, stil, sprache);
       const schreibDaten = await Promise.all(
         schreibBlattIdsFuerExport(blatt, schreibBlattId).map((id) => ladeSchreibblattAusVault(id)),
       );
@@ -458,7 +475,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
           ? e.message
           : typeof e === "string" && e.trim()
             ? e
-            : "PDF-Export fehlgeschlagen.",
+            : uebersetze(sprache, "PDF-Export fehlgeschlagen.", "PDF export failed."),
       );
     }
   };
@@ -478,8 +495,17 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
 
   if (!blatt || !anzeige) {
     return (
-      <div className="brett-el brett-loesungsblatt" data-id={el.id} aria-busy={lage.art !== "fehlt" || undefined} style={style} role="group" aria-label="Lösungsblatt">
-        <p className="gedaempft">{lage.art === "fehlt" ? lage.grund : "Lösungsblatt wird geladen …"}</p>
+      <div
+        className="brett-el brett-loesungsblatt"
+        data-id={el.id}
+        aria-busy={lage.art !== "fehlt" || undefined}
+        style={style}
+        role="group"
+        aria-label={uebersetze(sprache, "Lösungsblatt", "Solution sheet")}
+      >
+        <p className="gedaempft">
+          {lage.art === "fehlt" ? lage.grund : uebersetze(sprache, "Lösungsblatt wird geladen …", "Loading solution sheet …")}
+        </p>
       </div>
     );
   }
@@ -533,7 +559,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       style={{ ...style, height: seite ? seite.hoehe * seite.zahl : "auto", minHeight: seite ? undefined : style.height, ["--a4-seite" as string]: seite ? `${seite.hoehe}px` : undefined }}
       data-seiten={seite?.zahl}
       role="group"
-      aria-label={`Lösungsblatt: ${anzeige.titel}`}
+      aria-label={uebersetze(sprache, `Lösungsblatt: ${anzeige.titel}`, `Solution sheet: ${anzeige.titel}`)}
       onPointerDown={schuetzeVorHandballen}
       onPointerMove={schuetzeVorHandballen}
       onPointerUp={schuetzeVorHandballen}
@@ -541,10 +567,10 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       onPointerLeave={beimBlattVerlassen}
     >
       <div className="lb-kopf" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="auswahl lb-stilwahl" role="group" aria-label="Stil des Lösungsblatts">
+        <div className="auswahl lb-stilwahl" role="group" aria-label={uebersetze(sprache, "Stil des Lösungsblatts", "Solution sheet style")}>
           {LOESUNG_STILE.map((opt) => (
             <button key={opt.id} type="button" aria-pressed={stil === opt.id} onClick={() => setzeLoesungStil(opt.id)}>
-              {opt.label}
+              {sprache === "en" ? opt.en : opt.de}
             </button>
           ))}
         </div>
@@ -555,24 +581,28 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
           title={nurStiftTooltip(handballen)}
           onClick={() => setzeNurStift(!handballen.nurStift)}
         >
-          Nur Stift
+          {uebersetze(sprache, "Nur Stift", "Pen only")}
         </button>
         <button
           type="button"
           className="lb-schreibblatt-knopf"
           aria-pressed={schreibOffen}
-          title="Mehrseitiges Schreibblatt mit Raster und HiDPI-Export ein- oder ausblenden"
+          title={uebersetze(
+            sprache,
+            "Mehrseitiges Schreibblatt mit Raster und HiDPI-Export ein- oder ausblenden",
+            "Show or hide multi-page scratchpad with grid and HiDPI export",
+          )}
           onClick={() => {
             schreibManuell.current = true;
             setSchreibOffen((an) => !an);
           }}
         >
-          Schreibblatt
+          {uebersetze(sprache, "Schreibblatt", "Scratchpad")}
         </button>
         <button
           type="button"
           className="lb-pdf"
-          title="Als PDF (A4) neben das Übungsblatt speichern"
+          title={uebersetze(sprache, "Als PDF (A4) neben das Übungsblatt speichern", "Save as A4 PDF beside the exercise sheet")}
           disabled={gespeichert?.art === "laeuft"}
           onClick={() => void speichere()}
         >
@@ -632,7 +662,11 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
             type="button"
             className="lb-korrigieren"
             data-testid="lb-korrigieren"
-            title="Speichert das Schreibblatt, schickt den Snapshot in den Live-Blick und bittet den Tutor um einen Rechenweg-Vergleich"
+            title={uebersetze(
+              sprache,
+              "Speichert das Schreibblatt, schickt den Snapshot in den Live-Blick und bittet den Tutor um einen Rechenweg-Vergleich",
+              "Saves the scratchpad, sends the snapshot to Live View, and asks the tutor to compare your work",
+            )}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => {
               setKorrekturHinweis(null);
@@ -645,7 +679,13 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
                 const zeilenIds = new Set(anzeige.abschnitte.flatMap((a) => a.zeilen).filter((z) => !z.verdeckt).map((z) => z.id));
                 const hatNotiz = (anzeige.notizen ?? []).some((n) => zeilenIds.has(n.anker.zeile) && n.text.trim().length > 0);
                 if (!hatStriche && !hatNotiz) {
-                  setKorrekturHinweis("Schreib oder skizziere erst deinen Rechenweg aufs Blatt, bevor du korrigieren lässt.");
+                  setKorrekturHinweis(
+                    uebersetze(
+                      sprache,
+                      "Schreib oder skizziere erst deinen Rechenweg aufs Blatt, bevor du korrigieren lässt.",
+                      "Write or sketch your solution on the sheet first before asking for a check.",
+                    ),
+                  );
                   return;
                 }
                 const aktiv = uebungLiveBlick.aktivesBlatt() === schreibBlattId;
@@ -673,16 +713,36 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
                         bild,
                       )
                       .catch(() => false);
-                    if (!gestartet) setKorrekturHinweis("Das Schreibblatt konnte nicht an den Live-Blick übergeben werden.");
+                    if (!gestartet) {
+                      setKorrekturHinweis(
+                        uebersetze(
+                          sprache,
+                          "Das Schreibblatt konnte nicht an den Live-Blick übergeben werden.",
+                          "Could not send the scratchpad to Live View.",
+                        ),
+                      );
+                    }
                   }
                 }
                 const gesendet = sendeAnTutor({ aktion: "weiter", text: RECHENWEG_VERGLEICHEN });
-                if (!gesendet) setKorrekturHinweis("Der Tutor ist hier gerade nicht da.");
+                if (!gesendet) {
+                  setKorrekturHinweis(
+                    uebersetze(sprache, "Der Tutor ist hier gerade nicht da.", "The tutor is not available here right now."),
+                  );
+                }
               };
-              startePruefung().catch(() => setKorrekturHinweis("Das Schreibblatt konnte nicht als Bild geschickt werden."));
+              startePruefung().catch(() =>
+                setKorrekturHinweis(
+                  uebersetze(
+                    sprache,
+                    "Das Schreibblatt konnte nicht als Bild geschickt werden.",
+                    "Could not send the scratchpad as an image.",
+                  ),
+                ),
+              );
             }}
           >
-            Korrigieren
+            {uebersetze(sprache, "Korrigieren", "Check work")}
           </button>
         )}
         {naechste && (
@@ -691,15 +751,30 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
             type="button"
             className="lb-aufdecken"
             disabled={deckt}
-            title="Deckt die nächste Stufe der Lösung auf. Zählt als Hilfe."
+            title={uebersetze(
+              sprache,
+              "Deckt die nächste Stufe der Lösung auf. Zählt als Hilfe.",
+              "Uncovers the next step of the solution. Counts as help.",
+            )}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={aufdecken}
           >
-            {deckt ? "…" : `Nächste Stufe aufdecken (${SCHICHT[naechste.schicht ?? "zwischen"]})`}
+            {deckt
+              ? "…"
+              : uebersetze(
+                  sprache,
+                  `Nächste Stufe aufdecken (${SCHICHT[naechste.schicht ?? "zwischen"].de})`,
+                  `Uncover next step (${SCHICHT[naechste.schicht ?? "zwischen"].en})`,
+                )}
           </button>
         )}
       </div>
-      {gespeichert?.art === "da" && <p className="lb-gespeichert">Gespeichert: {gespeichert.pfad}</p>}
+      {gespeichert?.art === "da" && (
+        <p className="lb-gespeichert">
+          {uebersetze(sprache, "Gespeichert: ", "Saved: ")}
+          {gespeichert.pfad}
+        </p>
+      )}
       {korrekturHinweis && (
         <p className="gedaempft" role="status">
           {korrekturHinweis}
@@ -709,7 +784,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       {pdf && (
         <Dialog className="dialog brett-ausschnitt-pdf" label={`PDF ${pdf.datei}`} onSchliessen={() => setPdf(null)} portal>
           <button type="button" onClick={() => setPdf(null)}>
-            Schließen
+            {uebersetze(sprache, "Schließen", "Close")}
           </button>
           <PdfFenster datei={pdf.datei} seite={pdf.seite} sprung={{ seite: pdf.seite, nr: 1 }} onFehler={setPdfFehler} />
         </Dialog>
@@ -794,6 +869,7 @@ export function BlattInhalt({
   ohneTitel?: boolean;
   ausblendStufe?: AusblendStufe;
 }) {
+  const [sprache] = useAppSprache();
   const w = UEBERSCHRIFT[blatt.sprache] ?? UEBERSCHRIFT.de;
   const anZeile = (liste: Notiz[] | undefined, zeile: string) => (liste ?? []).filter((n) => n.anker.zeile === zeile);
   // The note being written: at a line, new or one of his.
@@ -829,6 +905,7 @@ export function BlattInhalt({
                 aufdeckenLabel={w.aufdecken}
                 verdecktLabel={w.verdeckt}
                 skriptLabel={w.skript}
+                seiteKurz={uebersetze(sprache, "S.", "p.")}
                 oeffne={oeffne}
                 onAufdecken={onAufdecken}
               />
@@ -836,7 +913,7 @@ export function BlattInhalt({
           ) : (
           <div key={z.id} className="lb-zeile" data-art={z.art} data-zeile={z.id} data-schicht={z.schicht}>
             <div className="lb-haupt">
-              <ZeilenInhalt z={z} skriptLabel={w.skript} oeffne={oeffne} />
+              <ZeilenInhalt z={z} skriptLabel={w.skript} seiteKurz={uebersetze(sprache, "S.", "p.")} oeffne={oeffne} />
             </div>
             {/* The margin on the right, as on paper (3. 12.): the mark and comments (script link is the dot, #1984). */}
             <div className="lb-rand">
@@ -846,7 +923,14 @@ export function BlattInhalt({
                 notiz && schreibt?.alt?.id === n.id ? (
                   <NotizFeld key={n.id} start={n.text} speichern={(t) => notiz.aendern(n.id, t || null)} ende={() => setSchreibt(null)} />
                 ) : notiz ? (
-                  <button key={n.id} type="button" className="lb-notiz lb-notiz-knopf" title="Notiz ändern" onPointerDown={(e) => e.stopPropagation()} onClick={() => setSchreibt({ zeile: z.id, alt: n })}>
+                  <button
+                    key={n.id}
+                    type="button"
+                    className="lb-notiz lb-notiz-knopf"
+                    title={uebersetze(sprache, "Notiz ändern", "Edit note")}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => setSchreibt({ zeile: z.id, alt: n })}
+                  >
                     <Text text={n.text} />
                   </button>
                 ) : (
@@ -866,7 +950,14 @@ export function BlattInhalt({
             </div>
             {/* Out of the flow: on hover or focus only, so the sheet's layout stays as it is. */}
             {notiz && !schreibt && (
-              <button type="button" className="lb-notiz-neu" aria-label="Notiz an diese Zeile" title="Notiz an diese Zeile (LaTeX in $…$)" onPointerDown={(e) => e.stopPropagation()} onClick={() => setSchreibt({ zeile: z.id })}>
+              <button
+                type="button"
+                className="lb-notiz-neu"
+                aria-label={uebersetze(sprache, "Notiz an diese Zeile", "Add note to this line")}
+                title={uebersetze(sprache, "Notiz an diese Zeile (LaTeX in $…$)", "Add note to this line (LaTeX in $…$)")}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setSchreibt({ zeile: z.id })}
+              >
                 +
               </button>
             )}
@@ -898,6 +989,7 @@ export function BlattInhalt({
  * Escape leaves it as it was. A formula in `$…$` shows set below while he types.
  */
 function NotizFeld({ start, speichern, ende }: { start: string; speichern: (text: string) => Promise<void>; ende: () => void }) {
+  const [sprache] = useAppSprache();
   const [text, setText] = useState(start);
   const [fehler, setFehler] = useState<string | null>(null);
   const speichert = useRef(false);
@@ -919,7 +1011,7 @@ function NotizFeld({ start, speichern, ende }: { start: string; speichern: (text
         autoFocus
         rows={2}
         value={text}
-        aria-label="Notiz, LaTeX in $…$"
+        aria-label={uebersetze(sprache, "Notiz, LaTeX in $…$", "Note, LaTeX in $…$")}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
@@ -981,13 +1073,23 @@ function PruefSiegelMarke({ siegel, w }: { siegel?: PruefSiegel; w: (typeof UEBE
   );
 }
 
-function SkriptPunkt({ skript, skriptLabel, oeffne }: { skript: Skript; skriptLabel: string; oeffne: (s: Skript) => void }) {
+function SkriptPunkt({
+  skript,
+  skriptLabel,
+  seiteKurz,
+  oeffne,
+}: {
+  skript: Skript;
+  skriptLabel: string;
+  seiteKurz: string;
+  oeffne: (s: Skript) => void;
+}) {
   return (
     <button
       type="button"
       className="lb-punkt"
-      aria-label={`${skriptLabel}: ${skript.quelle}, S. ${skript.seite}`}
-      title={`${skript.quelle}, S. ${skript.seite}`}
+      aria-label={`${skriptLabel}: ${skript.quelle}, ${seiteKurz} ${skript.seite}`}
+      title={`${skript.quelle}, ${seiteKurz} ${skript.seite}`}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         e.stopPropagation();
@@ -1002,6 +1104,7 @@ function VerdeckteZeile({
   aufdeckenLabel,
   verdecktLabel,
   skriptLabel,
+  seiteKurz,
   oeffne,
   onAufdecken,
 }: {
@@ -1009,6 +1112,7 @@ function VerdeckteZeile({
   aufdeckenLabel: string;
   verdecktLabel: string;
   skriptLabel: string;
+  seiteKurz: string;
   oeffne: (s: Skript) => void;
   onAufdecken?: (zeile: BlattZeile) => void;
 }) {
@@ -1039,12 +1143,22 @@ function VerdeckteZeile({
   return (
     <div className="lb-zeile lb-verdeckt-zeile" data-zeile={z.id} data-schicht={z.schicht}>
       {balken}
-      <SkriptPunkt skript={z.skript} skriptLabel={skriptLabel} oeffne={oeffne} />
+      <SkriptPunkt skript={z.skript} skriptLabel={skriptLabel} seiteKurz={seiteKurz} oeffne={oeffne} />
     </div>
   );
 }
 
-function ZeilenInhalt({ z, skriptLabel, oeffne }: { z: BlattZeile; skriptLabel: string; oeffne: (s: Skript) => void }) {
+function ZeilenInhalt({
+  z,
+  skriptLabel,
+  seiteKurz,
+  oeffne,
+}: {
+  z: BlattZeile;
+  skriptLabel: string;
+  seiteKurz: string;
+  oeffne: (s: Skript) => void;
+}) {
   if (z.art === "satz") {
     return (
       <p className="lb-satz">
@@ -1052,7 +1166,7 @@ function ZeilenInhalt({ z, skriptLabel, oeffne }: { z: BlattZeile; skriptLabel: 
       </p>
     );
   }
-  const punkt = z.skript && <SkriptPunkt skript={z.skript} skriptLabel={skriptLabel} oeffne={oeffne} />;
+  const punkt = z.skript && <SkriptPunkt skript={z.skript} skriptLabel={skriptLabel} seiteKurz={seiteKurz} oeffne={oeffne} />;
   if (z.art === "kette") {
     return (
       <div className="lb-formel lb-kette">
