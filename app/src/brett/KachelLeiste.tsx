@@ -41,34 +41,115 @@ export function dateiname(el: BrettLiegend): string | undefined {
   return el.art === "bild" ? el.pfad.split("/").at(-1) : undefined;
 }
 
-/** Extra screen-pixel lift for tiles with a `.kachel-datei` label above them (up to 36 px world height + 8 px gap vs. 8 px base lift, #2436, 3008). */
+/** Extra screen-pixel lift for tiles with a `.kachel-datei` / title / `.lb-kopf` / `.brett-ausschnitt-quelle` above them (up to 36 px world height + 8 px gap vs. 8 px base lift, #2436, 3008, 3398). */
 export function ueberDemNamen(el: BrettLiegend, k: number): number {
-  return el.art === "notiz" || el.art === "pdf" || el.art === "loesungsblatt" || dateiname(el) ? Math.max(0, 36 * k) : 0;
+  return (
+    el.art === "notiz" ||
+    el.art === "pdf" ||
+    el.art === "loesungsblatt" ||
+    el.art === "gruppe" ||
+    el.art === "ausschnitt" ||
+    (el.art === "web" && Boolean(el.auszug || el.bild)) ||
+    dateiname(el)
+  )
+    ? Math.max(0, 36 * k)
+    : 0;
 }
 
 const LEISTE_H = 30;
+// Up to 5 buttons (notiz with ziel: 5×24 + 4×4 + 2×2 + 2×1 = 142 px; half 71 px + 4 px air = 75 px).
+const LEISTE_SEITE_H = 144;
+const LEISTE_HALBE_B = 75;
 export const LEISTE_ABSTAND = 8;
 const LEISTE_LUFT = 4;
 
-/** Keeps `.kachel-leiste` clear of floating top bars (`.wb-kopf`, `.wb-werkzeuge`, `.uebung-angaben`) and mask fade. */
+export type LeisteSeite = "oben" | "unten" | "rechts" | "links";
+
+export interface LeisteLage {
+  links?: number;
+  oben: number;
+  unterhalb: boolean;
+  seite: LeisteSeite;
+}
+
+/** Keeps `.kachel-leiste` outside tile bounds and clear of floating top bars (`.wb-kopf`, `.wb-werkzeuge`, `.uebung-angaben`) and mask fade. */
 export function leistePlatz({
+  links,
   oben,
+  kachelLinks,
+  kachelRechts,
   kachelOben,
   kachelUnten,
   minOben,
   maxUnten,
+  minLinks = 0,
+  maxRechts = Infinity,
 }: {
+  links?: number;
   oben: number;
+  kachelLinks?: number;
+  kachelRechts?: number;
   kachelOben: number;
   kachelUnten: number;
   minOben: number;
   maxUnten: number;
-}): { oben: number; unterhalb: boolean } {
-  if (minOben <= 0 || oben - LEISTE_ABSTAND - LEISTE_H >= minOben) return { oben, unterhalb: false };
-  const unten = kachelUnten + 2 * LEISTE_LUFT;
-  if (unten >= minOben && unten + LEISTE_H <= maxUnten - LEISTE_LUFT) return { oben: unten, unterhalb: true };
-  // Tall tiles (e.g. A4 solution sheet) place the bar just below the top edge, never over `.lb-kopf` or `.wb-werkzeuge`.
-  return { oben: Math.max(minOben, kachelOben + LEISTE_LUFT), unterhalb: true };
+  minLinks?: number;
+  maxRechts?: number;
+}): LeisteLage {
+  // Keep horizontal bars (`oben`/`unten`) inside the visible viewport when a tile is partially clipped on the left or right.
+  let x = links;
+  if (
+    x !== undefined &&
+    kachelLinks !== undefined &&
+    kachelRechts !== undefined &&
+    Number.isFinite(maxRechts) &&
+    kachelRechts > minLinks &&
+    kachelLinks < maxRechts &&
+    maxRechts - minLinks >= 2 * LEISTE_HALBE_B
+  ) {
+    x = Math.min(maxRechts - LEISTE_HALBE_B, Math.max(minLinks + LEISTE_HALBE_B, x));
+  }
+  const mitLinks = (lage: Omit<LeisteLage, "links">): LeisteLage => (x !== undefined ? { links: x, ...lage } : lage);
+
+  if (oben - LEISTE_ABSTAND - LEISTE_H >= minOben) {
+    return mitLinks({ oben, unterhalb: false, seite: "oben" });
+  }
+  const unten = kachelUnten + LEISTE_ABSTAND;
+  if (unten >= minOben && unten + LEISTE_H <= maxUnten - LEISTE_LUFT) {
+    return mitLinks({ oben: unten, unterhalb: true, seite: "unten" });
+  }
+
+  // Tall tiles or tiles near the top edge: place sideways outside the tile, never over tile content (3398).
+  if (kachelLinks !== undefined && kachelRechts !== undefined) {
+    const seiteOben = Math.min(Math.max(minOben, maxUnten - LEISTE_LUFT - LEISTE_SEITE_H), Math.max(minOben, kachelOben));
+    const rechtsX = kachelRechts + LEISTE_ABSTAND;
+    const linksX = kachelLinks - LEISTE_ABSTAND;
+    if (kachelUnten > minOben) {
+      if (rechtsX >= minLinks && rechtsX + LEISTE_H <= maxRechts - LEISTE_LUFT) {
+        return { links: rechtsX, oben: seiteOben, unterhalb: false, seite: "rechts" };
+      }
+      if (linksX - LEISTE_H >= minLinks + LEISTE_LUFT && linksX <= maxRechts) {
+        return { links: linksX, oben: seiteOben, unterhalb: false, seite: "links" };
+      }
+    }
+    // Even if all four sides are tight against the viewport edges, stay strictly outside the tile on the side with the most room.
+    const kandidaten: [number, LeisteLage][] = [
+      [maxRechts - rechtsX, { links: rechtsX, oben: seiteOben, unterhalb: false, seite: "rechts" }],
+      [linksX - minLinks, { links: linksX, oben: seiteOben, unterhalb: false, seite: "links" }],
+      [maxUnten - unten, mitLinks({ oben: unten, unterhalb: true, seite: "unten" })],
+      [oben - LEISTE_ABSTAND - minOben, mitLinks({ oben, unterhalb: false, seite: "oben" })],
+    ];
+    kandidaten.sort((a, b) => b[0] - a[0]);
+    return kandidaten[0][1];
+  }
+
+  // Point anchor (e.g. connection midpoint without a tile box): keep reachable below top bars.
+  if (kachelOben === kachelUnten) {
+    return mitLinks({ oben: Math.max(minOben, kachelOben + LEISTE_LUFT), unterhalb: true, seite: "unten" });
+  }
+  return oben - minOben >= maxUnten - kachelUnten
+    ? mitLinks({ oben, unterhalb: false, seite: "oben" })
+    : mitLinks({ oben: unten, unterhalb: true, seite: "unten" });
 }
 
 /**
@@ -81,6 +162,7 @@ export function KachelLeiste({
   links,
   oben,
   unterhalb = false,
+  seite = unterhalb ? "unten" : "oben",
   entferne,
   zoome,
   faerbe,
@@ -94,6 +176,7 @@ export function KachelLeiste({
   links: number;
   oben: number;
   unterhalb?: boolean;
+  seite?: LeisteSeite;
   entferne: () => void;
   zoome: () => void;
   faerbe: (f: Farbe | null) => void;
@@ -107,8 +190,9 @@ export function KachelLeiste({
   // An unknown color word draws as none (bretter.md), so it is marked as none.
   const jetzt = farbe(el.farbe) ? el.farbe : null;
   const halt = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  const seiteKlasse = seite === "unten" ? " unterhalb" : seite === "rechts" ? " rechts" : seite === "links" ? " links" : "";
   return (
-    <div className={`kachel-leiste${unterhalb ? " unterhalb" : ""}`} style={{ left: links, top: oben }} onPointerDown={halt} onDoubleClick={halt}>
+    <div className={`kachel-leiste${seiteKlasse}`} data-seite={seite} style={{ left: links, top: oben }} onPointerDown={halt} onDoubleClick={halt}>
       <div role="toolbar" aria-label={art} className="kachel-leiste-knoepfe">
         <button type="button" aria-label="Entfernen" title="Entfernen" onClick={entferne} disabled={gesperrt}>
           <SymbolBild name="papierkorb" />
