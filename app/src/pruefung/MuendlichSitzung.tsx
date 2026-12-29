@@ -59,10 +59,18 @@ export function MuendlichSitzung({
   const fragenLogRef = useRef<MuendlichFrage[]>([]);
   const haengerRef = useRef<string[]>([]);
   const beendetRef = useRef(false);
+  const lebtRef = useRef(true);
   const zeigeLaden = useVerzoegertesLaden(laedt);
 
   const themenListe = konfig.themen.length > 0 ? konfig.themen : ["Allgemein"];
   const aktuellesThema = themenListe[themaIndex % themenListe.length];
+
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const t = window.setInterval(() => {
@@ -77,14 +85,14 @@ export function MuendlichSitzung({
     setFehler(null);
     muendlichKiZug(konfig, [])
       .then((frage) => {
-        if (!lebt) return;
+        if (!lebt || beendetRef.current) return;
         aktuelleFrageRef.current = frage;
         setAktuelleFrage(frage);
         setVerlauf([{ rolle: "pruefer", text: frage }]);
         setLaedt(false);
       })
       .catch((e) => {
-        if (!lebt) return;
+        if (!lebt || beendetRef.current) return;
         setFehler({ text: String(e), verbindungen: true });
         setLaedt(false);
       });
@@ -94,16 +102,18 @@ export function MuendlichSitzung({
   }, [konfig]);
 
   async function sendeZug(nutzerText: string, istNachfrage: boolean) {
-    if (laedt) return;
+    if (laedt || beendetRef.current) return;
     const text = nutzerText.trim();
     if (!text) return;
     setFehler((bisher) => (bisher && !bisher.verbindungen ? bisher : null));
     setLaedt(true);
-    const neuerVerlauf: MuendlichNachricht[] = [...verlauf, { rolle: "nutzer", text }];
+    const alterVerlauf = verlauf;
+    const neuerVerlauf: MuendlichNachricht[] = [...alterVerlauf, { rolle: "nutzer", text }];
     setVerlauf(neuerVerlauf);
-    setAntwort("");
+    if (istNachfrage) setAntwort("");
     try {
       const prueferAntwort = await muendlichKiZug(konfig, neuerVerlauf);
+      if (!lebtRef.current || beendetRef.current) return;
       setVerlauf([...neuerVerlauf, { rolle: "pruefer", text: prueferAntwort }]);
       if (istNachfrage) {
         nachfragenRef.current = [...nachfragenRef.current, prueferAntwort];
@@ -112,9 +122,14 @@ export function MuendlichSitzung({
         setAktuelleFrage(prueferAntwort);
       }
     } catch (e) {
+      if (!lebtRef.current || beendetRef.current) return;
+      setVerlauf(alterVerlauf);
+      if (istNachfrage) setAntwort((alt) => alt || text);
       setFehler({ text: String(e), verbindungen: true });
     } finally {
-      setLaedt(false);
+      if (lebtRef.current && !beendetRef.current) {
+        setLaedt(false);
+      }
     }
   }
 
@@ -133,15 +148,18 @@ export function MuendlichSitzung({
     nachfragenRef.current = [];
     setAktuelleFrage("");
     fragenLogRef.current = [...fragenLogRef.current, eintrag];
-    await muendlichFrageEintragen(sitzungId, eintrag).catch((e) =>
-      setFehler({ text: String(e), verbindungen: false }),
-    );
+    await muendlichFrageEintragen(sitzungId, eintrag).catch((e) => {
+      if (lebtRef.current && !beendetRef.current) {
+        setFehler({ text: String(e), verbindungen: false });
+      }
+    });
   }
 
   async function naechstesThema() {
-    if (laedt) return;
+    if (laedt || beendetRef.current) return;
     setFehler(null);
     await frageAbschliessen(false);
+    if (!lebtRef.current || beendetRef.current) return;
     themaIndexRef.current += 1;
     setThemaIndex(themaIndexRef.current);
     const zielThema = themenListe[themaIndexRef.current % themenListe.length];
@@ -152,13 +170,14 @@ export function MuendlichSitzung({
   }
 
   async function weiterOhneAntwort() {
-    if (laedt) return;
+    if (laedt || beendetRef.current) return;
     setFehler(null);
     const uebersprungenesThema = themenListe[themaIndexRef.current % themenListe.length];
     if (!haengerRef.current.includes(uebersprungenesThema)) {
       haengerRef.current = [...haengerRef.current, uebersprungenesThema];
     }
     await frageAbschliessen(true);
+    if (!lebtRef.current || beendetRef.current) return;
 
     themaIndexRef.current += 1;
     setThemaIndex(themaIndexRef.current);
@@ -177,9 +196,10 @@ export function MuendlichSitzung({
   }
 
   async function beenden() {
-    if (beendetRef.current) return;
+    if (beendetRef.current || laedt) return;
     beendetRef.current = true;
     await frageAbschliessen(false);
+    if (!lebtRef.current) return;
     const dauerS = Math.max(1, verstrichenS || Math.floor((Date.now() - startZeit.current) / 1000));
     const bewertungen: ThemaBewertung[] = themenListe.map((thema) => ({
       thema,
@@ -326,6 +346,7 @@ export function MuendlichSitzung({
           <button
             type="button"
             data-testid="muendlich-beenden"
+            disabled={laedt}
             onClick={() => void beenden()}
           >
             Prüfung beenden

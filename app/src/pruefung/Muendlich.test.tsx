@@ -439,6 +439,114 @@ describe("MuendlichSitzung", () => {
     expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Platte voll");
     expect(wurzel.querySelector('a[href="#einstellungen/verbindungen"]')).toBeNull();
   });
+
+  it("rolls back optimistic history entry and restores answer text on AI error for retry", async () => {
+    vi.mocked(pruefungApi.muendlichKiZug)
+      .mockResolvedValueOnce("Erklär den Tunneleffekt.")
+      .mockRejectedValueOnce(new Error("Zeitüberschreitung"))
+      .mockResolvedValueOnce("Warum fällt die Amplitude exponentiell ab?");
+
+    await act(async () =>
+      root.render(
+        <MuendlichSitzung
+          sitzungId="S1"
+          konfig={{
+            fach: "F1",
+            themen: ["Tunneleffekt"],
+            dauer_min: 15,
+            stil: "nachbohrend",
+            eingabe: "tippen",
+            mit_whiteboard: false,
+            blindes_los: false,
+          }}
+          mikrofonDa={false}
+          onBeenden={vi.fn()}
+        />,
+      ),
+    );
+    await act(async () => {});
+
+    const eingabe = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="muendlich-antwort"]')!;
+    const senden = wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-senden"]')!;
+    const antwortText = "Elektronen durchdringen eine Potentialbarriere.";
+    await act(async () => setValue(eingabe, antwortText));
+    await act(async () => senden.click());
+
+    // Error shown, optimistic user message rolled back, answer restored for retry.
+    expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Zeitüberschreitung");
+    expect(wurzel.querySelectorAll(".muendlich-nachricht")).toHaveLength(1);
+    expect(eingabe.value).toBe(antwortText);
+    expect(senden.disabled).toBe(false);
+
+    // Retry succeeds with restored text.
+    await act(async () => senden.click());
+    expect(wurzel.querySelectorAll(".muendlich-nachricht")).toHaveLength(3);
+    expect(eingabe.value).toBe("");
+    expect(wurzel.textContent).toContain("Warum fällt die Amplitude exponentiell ab?");
+  });
+
+  it("disables finish button while AI request is in flight and ignores late responses after unmount", async () => {
+    let resolveStart!: (v: string) => void;
+    let resolveAntwort!: (v: string) => void;
+    vi.mocked(pruefungApi.muendlichKiZug)
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            resolveStart = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            resolveAntwort = resolve;
+          }),
+      );
+    const onBeenden = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <MuendlichSitzung
+          sitzungId="S1"
+          konfig={{
+            fach: "F1",
+            themen: ["Tunneleffekt"],
+            dauer_min: 15,
+            stil: "nachbohrend",
+            eingabe: "tippen",
+            mit_whiteboard: false,
+            blindes_los: false,
+          }}
+          mikrofonDa={false}
+          onBeenden={onBeenden}
+        />,
+      ),
+    );
+
+    const beendenBtn = wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-beenden"]')!;
+    expect(beendenBtn.disabled).toBe(true);
+
+    await act(async () => {
+      resolveStart("Erklär den Tunneleffekt.");
+    });
+    expect(beendenBtn.disabled).toBe(false);
+
+    const eingabe = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="muendlich-antwort"]')!;
+    await act(async () => setValue(eingabe, "Meine Antwort"));
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-senden"]')!.click();
+    });
+
+    expect(beendenBtn.disabled).toBe(true);
+    await act(async () => beendenBtn.click());
+    expect(onBeenden).not.toHaveBeenCalled();
+
+    // Unmount while in-flight, then settle late AI response without state updates.
+    await act(async () => root.unmount());
+    await act(async () => {
+      resolveAntwort("Verspätete Nachfrage");
+    });
+    expect(onBeenden).not.toHaveBeenCalled();
+  });
 });
 
 describe("MuendlichProtokollAnsicht", () => {
