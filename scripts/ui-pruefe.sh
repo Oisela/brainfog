@@ -95,6 +95,81 @@ suche() {
   done
 }
 
+# Custom properties count as defined when any stylesheet declares them (tokens.css included) or TS/TSX
+# sets them: "--x" as a quoted name, `--x:` in a style text, `--x${n}` as a prefix.
+definierte_variablen() {
+  local quellen=("$REPO_ROOT/app/src")
+  [ ${#PFADE[@]} -gt 0 ] && quellen+=("${PFADE[@]}")
+  find "${quellen[@]}" -type f \( -name "*.css" -o -name "*.ts" -o -name "*.tsx" \) \
+    ! -name "*.test.ts" ! -name "*.test.tsx" -print0 |
+    xargs -0 perl -0777 -ne '
+      s{/\*.*?\*/}{}gs;
+      if ($ARGV =~ /\.css$/) { print "$1\n" while /(?:^|[;{\s])(--[\w-]+)\s*:/g; print "$1\n" while /\@property\s+(--[\w-]+)/g; }
+      else { s{^\s*//.*$}{}gm; print "$1\n" while /(?<![\w-])(--[\w-]+)(?:["\x27`]|\s*:)/g; print "$1*\n" while /(?<![\w-])(--[\w-]+)\$\{/g; }
+    ' | sort -u
+}
+DEFINIERT="$(definierte_variablen)"
+export DEFINIERT
+
+# The rules that need more than one line: a declaration may wrap, `!important` depends on the selector
+# around it, and a variable on its definition. Prints file:line:text once per occurrence.
+suche_mehrzeilig() {
+  local f
+  for f in "${CSS_DATEIEN[@]}"; do
+    ohne_kommentare "$f" | REGEL="$1" DATEI="$f" perl -0777 -ne '
+      my $css = $_;
+      # Texts and data URLs are no rules of ours; blanked, so positions still match.
+      if ($ENV{REGEL} ne "important") { $css =~ s{("(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])*\x27)}{ (my $k = $1) =~ s/[^\n]/ /g; $k }gse; }
+      sub fund {
+        my ($pos, $text) = @_;
+        my $zeile = 1 + (substr($css, 0, $pos) =~ tr/\n//);
+        $text =~ s/\s+/ /g;
+        print "$ENV{DATEI}:$zeile:$text\n";
+      }
+      my $regel = $ENV{REGEL};
+      if ($regel eq "rem") {
+        while ($css =~ /(?<![\w-])((?:(?:margin|padding|inset)(?:-[a-z]+)*|(?:row-|column-)?gap|font-size|font)\s*:[^;{}]*)/g) {
+          my ($pos, $dekl) = ($-[1], $1);
+          # Zero is no size: var(--x, 0rem) needs its unit inside calc().
+          fund($pos, $dekl) if $dekl =~ /(?<![\w.-])-?(?=[\d.]*[1-9])(?:\d+\.?\d*|\.\d+)rem\b/;
+        }
+      } elsif ($regel eq "uppercase") {
+        fund($-[0], $&) while $css =~ /(?<![\w-])text-transform\s*:[^;{}]*\buppercase\b/gi;
+      } elsif ($regel eq "hsl") {
+        fund($-[0], $&) while $css =~ /(?<![\w-])hsla?\(/gi;
+      } elsif ($regel eq "var") {
+        my @namen = split /\n/, $ENV{DEFINIERT};
+        my %da = map { $_ => 1 } grep { !/\*$/ } @namen;
+        my @anfang = map { s/\*$//r } grep { /\*$/ } @namen;
+        # With a fallback, var(--x, ...) works without a definition.
+        while ($css =~ /(?<![\w-])var\(\s*(--[\w-]+)\s*\)/g) {
+          my ($pos, $name) = ($-[0], $1);
+          fund($pos, "var($name)") unless $da{$name} || grep { index($name, $_) == 0 } @anfang;
+        }
+      } elsif ($regel eq "important") {
+        # The blocks around the place; only those of the switch "Weniger Bewegung" may use it.
+        my (@block, $start);
+        $start = 0;
+        while ($css =~ /"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])*\x27|[{};]|!\s*important\b/gi) {
+          my ($pos, $ende, $t) = ($-[0], $+[0], $&);
+          if ($t eq "{") { push @block, substr($css, $start, $pos - $start); $start = $ende; }
+          elsif ($t eq "}") { pop @block; $start = $ende; }
+          elsif ($t eq ";") { $start = $ende; }
+          elsif ($t =~ /^!/) {
+            fund($pos, substr($css, $start, $ende - $start)) unless grep { nur_ohne_bewegung($_) } @block;
+          }
+        }
+      }
+      # Every selector of the list must hang on the switch, not just one of them.
+      sub nur_ohne_bewegung {
+        my ($liste) = @_;
+        1 while $liste =~ s/\([^()]*\)//g;
+        return !grep { !/^\s*:root\[data-anim=(["\x27]?)aus\1\]/ } split /,/, $liste;
+      }
+    '
+  done
+}
+
 pruefe_kategorie() {
   local schluessel="$1"
   local titel="$2"
@@ -124,7 +199,8 @@ pruefe_kategorie() {
   echo ""
 }
 
-# Prüfregeln: Schlüssel%%Titel%%Regex%%Zählmodus (multi = jedes Vorkommen, line = Zeilen, fixed = Ausnahmen filtern)
+# Prüfregeln: Schlüssel%%Titel%%Regex%%Zählmodus (multi = jedes Vorkommen, line = Zeilen, fixed = Ausnahmen filtern,
+# mehrzeilig = statt Regex der Name der Regel in suche_mehrzeilig)
 REGELN=(
   "farben_hex%%Hex-Farben%%#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b%%multi"
   "farben_rgb%%rgb()/rgba()-Farben%%\brgba?\(%%multi"
@@ -134,6 +210,11 @@ REGELN=(
   "outline_none%%outline: none / 0%%\boutline:\s*(none|0)\b%%line"
   "transition_all%%transition: all%%\btransition:\s*all\b%%line"
   "position_fixed%%position: fixed (außerhalb Ausnahmen)%%\bposition:\s*fixed\b%%fixed"
+  "masse_rem%%Rohe rem-Abstände und -Schriftgrößen%%rem%%mehrzeilig"
+  "grossbuchstaben%%text-transform: uppercase%%uppercase%%mehrzeilig"
+  "important%%!important (außerhalb :root[data-anim=\"aus\"])%%important%%mehrzeilig"
+  "farben_hsl%%hsl()/hsla()-Farben%%hsl%%mehrzeilig"
+  "var_undefiniert%%var(--x) ohne Definition und ohne Ersatzwert%%var%%mehrzeilig"
 )
 
 for regel in "${REGELN[@]}"; do
@@ -143,7 +224,12 @@ for regel in "${REGELN[@]}"; do
   rest="${rest#*%%}"
   regex="${rest%%%%*}"
   modus="${rest#*%%}"
-  funde=$(suche "$regex")
+  if [ "$modus" = mehrzeilig ]; then
+    funde=$(suche_mehrzeilig "$regex")
+    modus=line
+  else
+    funde=$(suche "$regex")
+  fi
   anzahl=0
   gefiltert=""
 
