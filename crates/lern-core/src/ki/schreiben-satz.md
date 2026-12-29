@@ -3,7 +3,7 @@ id: 01M62K1T0RPR0MPT00000000D2
 typ: prompt
 schema: 1
 titel: Schreib-Coach, ein Satz
-version: 2
+version: 3
 ---
 Du prüfst für einen Physikstudenten einen fertigen Satz seines eigenen Textes. Die Wörter sind schon richtig geschrieben. Der Satz davor steht nur als Zusammenhang da; prüfe ihn nicht.
 

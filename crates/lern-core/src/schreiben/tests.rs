@@ -1172,6 +1172,136 @@ fn markdown_rules_preserve_syntax_and_split_sentences_correctly() {
 }
 
 #[test]
+fn markdown_fences_footnotes_links_tables_and_callouts_handle_edge_cases() {
+    // Closing code fence must have only optional whitespace/CR on its line (no trailing info).
+    assert_eq!(
+        ws("```markdown\n```beispiel\nlet xyzzy_code = 1;\n```\nDanach Stopuhr."),
+        ["Danach", "Stopuhr"]
+    );
+    assert_eq!(
+        ws("```markdown\n``` beispiel\nlet xyzzy_code = 1;\n```\nDanach Stopuhr."),
+        ["Danach", "Stopuhr"]
+    );
+    assert!(ws("```markdown\n```beispiel\nlet xyzzy_code = 1;").is_empty());
+    assert_eq!(
+        ws("~~~markdown\n~~~info\nlet xyzzy_code = 1;\n~~~\nDanach Stopuhr."),
+        ["Danach", "Stopuhr"]
+    );
+    assert_eq!(
+        ws("```rust\r\nlet xyzzy_code = 1;\r\n```  \r\nStopuhr."),
+        ["Stopuhr"]
+    );
+
+    // Unclosed inline `>= 3` backticks stop at the next blank line (LF and CRLF) and never invert blocks.
+    let unclosed_lf = "Tipp: ```beispiel\n\nHier steht eine echte Stopuhr.\n\n```rust\nlet xyzzy = 1;\n```\nEnde.";
+    let got_lf = ws(unclosed_lf);
+    assert!(got_lf.contains(&"Stopuhr".to_string()), "{got_lf:?}");
+    assert!(got_lf.contains(&"Ende".to_string()), "{got_lf:?}");
+    assert!(!got_lf.contains(&"xyzzy".to_string()), "{got_lf:?}");
+    let unclosed_crlf = unclosed_lf.replace('\n', "\r\n");
+    assert_eq!(ws(&unclosed_crlf), got_lf);
+    // Closed multi-line inline ``` within one paragraph still masks its content.
+    assert_eq!(
+        ws("Tipp: ```zeile_eins\nzeile_zwei``` danach."),
+        ["Tipp", "danach"]
+    );
+
+    // Footnotes: inline ref, ref followed by [ref]: url on same line, and footnote definition prose.
+    assert_eq!(
+        ws("Das ist wichtig[^1] und richtig."),
+        ["Das", "ist", "wichtig", "und", "richtig"]
+    );
+    assert_eq!(
+        ws("[^1] verweist auf [ref]: https://example.com"),
+        ["verweist", "auf", "ref"]
+    );
+    assert_eq!(
+        sents("[^1]: klein am Anfang.", None, true),
+        [s("klein am Anfang.", true)]
+    );
+    let fn_input = "[^1]: klein am Anfang.";
+    let fn_ms = marks(fn_input, &all_ok(fn_input), &Findings::new(), None, true);
+    assert_eq!(fn_ms.len(), 1, "{fn_ms:?}");
+    assert_eq!(replace16(fn_input, &fn_ms[0]), "[^1]: Klein am Anfang.");
+    assert_eq!(
+        sents("[^1]: $x$ ist klein.", None, true),
+        [s("$x$ ist klein.", true)]
+    );
+    assert!(rules("[^1]: $x$ ist klein.", None, true).is_empty());
+
+    // Abbreviations inside links / wikilinks / bold links must not split sentences.
+    for abbr_case in [
+        "Siehe [Abb.](https://example.com) zeigt das.",
+        "Das ist [[01ABC-slug|z.B.]] gut.",
+        "Das ist **[Abb.](https://example.com)** zeigt das.",
+    ] {
+        assert_eq!(
+            sents(abbr_case, None, false),
+            [s(abbr_case, true)],
+            "{abbr_case:?}"
+        );
+        assert!(
+            rules(abbr_case, None, true).is_empty(),
+            "{abbr_case:?}: {:?}",
+            rules(abbr_case, None, true)
+        );
+    }
+    assert!(rules("Siehe **[Satz.](https://example.com)**", None, true).is_empty());
+
+    // Rule a) must never mark hidden Markdown syntax wrapped in inline emphasis.
+    for no_rule_a in [
+        "Siehe **[Link](https://example.com)**",
+        "Siehe **[Link](https://example.com/a_b)**",
+        "Siehe **[[01ABC-slug|Begriff]]**",
+        "Das ist **`code`**",
+        "Das ist **$E=mc^2$**",
+    ] {
+        assert!(
+            rules(no_rule_a, None, true).is_empty(),
+            "{no_rule_a:?}: {:?}",
+            rules(no_rule_a, None, true)
+        );
+    }
+
+    // Link reference definition vs prose `[Hinweis]: ...`.
+    assert_eq!(
+        ws("[Hinweis]: Bitte Stopuhr messen."),
+        ["Hinweis", "Bitte", "Stopuhr", "messen"]
+    );
+    assert_eq!(count("[Hinweis]: Bitte Stopuhr messen.").words, 4);
+    assert!(ws("[ref-1]: https://example.com \"Titel\"").is_empty());
+    assert!(ws("[ref-2]: <https://example.com/a b> 'Titel'").is_empty());
+
+    // Table detection respects blockquote depth and does not swallow prose outside the quote.
+    assert_eq!(
+        sents(
+            "> A | B\n> --- | ---\nDer Wert |x| ist positiv.",
+            None,
+            true
+        ),
+        [s("Der Wert |x| ist positiv.", true)]
+    );
+    assert_eq!(
+        sents("> A | B\n> --- | ---\n> 1 | 2\nDanach normal.", None, true),
+        [s("Danach normal.", true)]
+    );
+
+    // Callout marker requires a non-empty single-token type (no spaces inside `[!...]`).
+    assert_eq!(
+        ws("> [!Hinweis auf X] Stopuhr."),
+        ["Hinweis", "auf", "Stopuhr"]
+    );
+    assert_eq!(
+        sents("> [!Hinweis auf X] Stopuhr.", None, true),
+        [s("[!Hinweis auf X] Stopuhr.", true)]
+    );
+    assert_eq!(
+        sents("> [!NOTE] Titel\n> Inhalt.", None, true),
+        [s("Inhalt.", true)]
+    );
+}
+
+#[test]
 fn markdown_ai_findings_cannot_flag_or_corrupt_syntax() {
     let text =
         "Wir nutzen **das Ergebnis** und `code` aus [Kapitel](https://example.com) sowie $E=mc^2$.";

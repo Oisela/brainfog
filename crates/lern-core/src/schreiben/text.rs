@@ -111,6 +111,7 @@ fn fenced_code_end(text: &str, p: usize, line_end: usize) -> Option<usize> {
     } else {
         return Some(text.len());
     };
+    let mut loose_close = None;
     while i < text.len() {
         let nl = text[i..].find('\n').map_or(text.len(), |k| i + k);
         let q = i + quote_prefix_len(&text[i..nl]);
@@ -121,11 +122,18 @@ fn fenced_code_end(text: &str, p: usize, line_end: usize) -> Option<usize> {
             m += 1;
         }
         if m >= n {
-            return Some(fence_start + m);
+            let tail = &text[fence_start + m..nl];
+            if tail.trim_end_matches([' ', '\t', '\r']).is_empty() {
+                return Some(fence_start + m);
+            }
+            // Keep compatibility with ```` ```\ncode\n``` Ende ```` when no proper closing fence follows.
+            if loose_close.is_none() && tail.starts_with([' ', '\t']) {
+                loose_close = Some(fence_start + m);
+            }
         }
         i = if nl < text.len() { nl + 1 } else { nl };
     }
-    Some(text.len())
+    Some(loose_close.unwrap_or(text.len()))
 }
 
 /// End of a `$$` block starting on its own line (matches `mathe.ts`: stops at `$$` or blank line).
@@ -173,8 +181,25 @@ fn find_unescaped(s: &str, needle: &str) -> Option<usize> {
     None
 }
 
+/// Byte offset of the next blank line (LF/CRLF or blockquote-only blank line) after `from`.
+fn paragraph_end(text: &str, from: usize) -> usize {
+    let mut pos = from;
+    while let Some(k) = text[pos..].find('\n') {
+        let line_start = pos + k + 1;
+        let nl = text[line_start..]
+            .find('\n')
+            .map_or(text.len(), |m| line_start + m);
+        let q = quote_prefix_len(&text[line_start..nl]);
+        if text[line_start + q..nl].trim().is_empty() {
+            return pos + k;
+        }
+        pos = nl;
+    }
+    text.len()
+}
+
 /// Inline code span starting at `i` (at `` ` ``): exact run of `n` backticks on the same line,
-/// or multi-line fallback for `n >= 3` inline fences.
+/// or within the current paragraph (stopping at blank lines) for `n >= 3` inline fences.
 fn inline_code_end(text: &str, i: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut n = 0;
@@ -185,7 +210,7 @@ fn inline_code_end(text: &str, i: usize) -> Option<usize> {
         return None;
     }
     let limit = if n >= 3 {
-        text.len()
+        paragraph_end(text, i + n)
     } else {
         text[i + n..].find('\n').map_or(text.len(), |k| i + n + k)
     };
@@ -325,6 +350,74 @@ fn html_or_autolink_end(text: &str, i: usize) -> Option<usize> {
     valid_tag.then_some(i + 1 + close_rel + 1)
 }
 
+/// Length of a footnote definition prefix `[^id]:` at the start of `s` (non-empty `id` without
+/// whitespace or `]`).
+fn footnote_def_len(s: &str) -> Option<usize> {
+    let rest = s.strip_prefix("[^")?;
+    let k = rest.find("]:")?;
+    let id = &rest[..k];
+    (k > 0 && !id.contains(|c: char| c.is_whitespace() || c == ']')).then_some(2 + k + 2)
+}
+
+/// Length of an Obsidian/GitHub callout marker `[!KIND]`, `[!KIND]+`, or `[!KIND]-` at the start
+/// of `s` (non-empty `KIND` without whitespace).
+fn callout_marker_len(s: &str) -> Option<usize> {
+    let rest = s.strip_prefix("[!")?;
+    let k = rest.find(']')?;
+    if k == 0 || rest[..k].contains(char::is_whitespace) {
+        return None;
+    }
+    let mut end = 2 + k + 1;
+    if matches!(s.as_bytes().get(end), Some(b'+' | b'-')) {
+        end += 1;
+    }
+    Some(end)
+}
+
+/// Whether the remainder after `[label]:` is a valid CommonMark link reference destination
+/// (single non-whitespace token or `<...>`) plus an optional quoted/parenthesized title.
+fn is_link_ref_rest(s: &str) -> bool {
+    let s = s.trim();
+    if s.is_empty() {
+        return false;
+    }
+    let after_dest = if let Some(inner) = s.strip_prefix('<') {
+        let Some(gt) = find_unescaped(inner, ">") else {
+            return false;
+        };
+        if inner[..gt].contains('<') {
+            return false;
+        }
+        &inner[gt + 1..]
+    } else {
+        let end = s.find(char::is_whitespace).unwrap_or(s.len());
+        &s[end..]
+    };
+    let title = after_dest.trim();
+    if title.is_empty() {
+        return true;
+    }
+    if after_dest.len() == title.len() {
+        return false;
+    }
+    let (open, close) = match title.as_bytes()[0] {
+        b'"' => ('"', "\""),
+        b'\'' => ('\'', "'"),
+        b'(' => ('(', ")"),
+        _ => return false,
+    };
+    let inner = &title[open.len_utf8()..];
+    find_unescaped(inner, close).is_some_and(|k| k + close.len() == inner.len())
+}
+
+/// Number of `>` markers in `line[..prefix_len]`.
+fn quote_depth(line: &str, prefix_len: usize) -> usize {
+    line.as_bytes()[..prefix_len]
+        .iter()
+        .filter(|&&b| b == b'>')
+        .count()
+}
+
 /// The text with every never-checked part replaced by spaces (preserving `\n`), byte for byte,
 /// so offsets and line boundaries stay identical.
 pub(crate) fn mask(text: &str) -> String {
@@ -358,16 +451,15 @@ pub(crate) fn mask(text: &str) -> String {
                     continue;
                 }
                 // Footnote definition prefix `[^id]:` -> mask prefix only so its prose is checked.
-                if text[p..line_end].starts_with("[^") {
-                    if let Some(k) = text[p + 2..line_end].find("]:") {
-                        mask_bytes(&mut out, &mut skipped, p, p + 2 + k + 2);
-                    }
+                if let Some(len) = footnote_def_len(&text[p..line_end]) {
+                    mask_bytes(&mut out, &mut skipped, p, p + len);
                 } else if text[p..line_end].starts_with('[') && !text[p..line_end].starts_with("[[")
                 {
                     // Link reference definition `[id]: url ...` -> mask whole line.
                     if let Some(close) = find_closing_bracket(text, p) {
-                        if bytes.get(close + 1) == Some(&b':')
-                            && !text[close + 2..line_end].trim().is_empty()
+                        if close > p + 1
+                            && bytes.get(close + 1) == Some(&b':')
+                            && is_link_ref_rest(&text[close + 2..line_end])
                         {
                             mask_bytes(&mut out, &mut skipped, p, line_end);
                             i = line_end;
@@ -376,13 +468,9 @@ pub(crate) fn mask(text: &str) -> String {
                     }
                 }
                 // Blockquote callout marker `> [!NOTE]` / `> [!TIP]+`
-                if q > 0 && text[p..line_end].starts_with("[!") {
-                    if let Some(k) = text[p + 2..line_end].find(']') {
-                        let mut end = p + 2 + k + 1;
-                        if end < line_end && matches!(bytes[end], b'+' | b'-') {
-                            end += 1;
-                        }
-                        mask_bytes(&mut out, &mut skipped, p, end);
+                if q > 0 {
+                    if let Some(len) = callout_marker_len(&text[p..line_end]) {
+                        mask_bytes(&mut out, &mut skipped, p, p + len);
                     }
                 }
             }
@@ -596,8 +684,8 @@ pub(crate) fn touches_markdown(text: &str, masked: &str, a: usize, e: usize, rig
     if !has_prose {
         return true;
     }
-    for m in MD_INLINE {
-        if slice.matches(*m).count() != right.matches(*m).count() {
+    for pat in ["*", "_", "~~", "=="] {
+        if slice.matches(pat).count() != right.matches(pat).count() {
             return true;
         }
     }
@@ -646,7 +734,11 @@ pub(crate) struct W {
 
 /// The words to check: no digits, at least two letters, nothing in formulas, code or links.
 pub(crate) fn words(text: &str) -> Vec<W> {
-    tokens(&mask(text))
+    words_masked(text, &mask(text))
+}
+
+pub(crate) fn words_masked(text: &str, masked: &str) -> Vec<W> {
+    tokens(masked)
         .into_iter()
         .filter_map(|(start, end)| {
             let w = &text[start..end];
@@ -725,7 +817,10 @@ pub(crate) struct S {
 // shortcut: a list point counts as "without verb" when it has no end mark, upgrade if he writes
 // list points as sentences without one.
 pub(crate) fn sentences(text: &str, pos: Option<usize>, idle: bool) -> Vec<S> {
-    let masked = mask(text);
+    sentences_masked(text, &mask(text), pos, idle)
+}
+
+pub(crate) fn sentences_masked(text: &str, masked: &str, pos: Option<usize>, idle: bool) -> Vec<S> {
     let mut lines: Vec<(usize, usize)> = Vec::new();
     let mut ls = 0;
     for line in masked.split('\n') {
@@ -738,6 +833,7 @@ pub(crate) fn sentences(text: &str, pos: Option<usize>, idle: bool) -> Vec<S> {
     let mut table_row = vec![false; lines.len()];
     for (idx, &(a, b)) in lines.iter().enumerate() {
         let q = quote_prefix_len(&masked[a..b]);
+        let qd = quote_depth(&masked[a..b], q);
         let head = masked[a + q..b].trim_start();
         if head.starts_with('|') {
             table_row[idx] = true;
@@ -747,7 +843,7 @@ pub(crate) fn sentences(text: &str, pos: Option<usize>, idle: bool) -> Vec<S> {
             if idx > 0 {
                 let (pa, pb) = lines[idx - 1];
                 let pq = quote_prefix_len(&masked[pa..pb]);
-                if masked[pa + pq..pb].contains('|') {
+                if quote_depth(&masked[pa..pb], pq) == qd && masked[pa + pq..pb].contains('|') {
                     table_row[idx - 1] = true;
                 }
             }
@@ -755,7 +851,7 @@ pub(crate) fn sentences(text: &str, pos: Option<usize>, idle: bool) -> Vec<S> {
                 let (na, nb) = lines[k];
                 let nq = quote_prefix_len(&masked[na..nb]);
                 let nh = masked[na + nq..nb].trim_start();
-                if nh.is_empty() || !nh.contains('|') {
+                if quote_depth(&masked[na..nb], nq) != qd || nh.is_empty() || !nh.contains('|') {
                     break;
                 }
                 table_row[k] = true;
@@ -788,7 +884,17 @@ pub(crate) fn sentences(text: &str, pos: Option<usize>, idle: bool) -> Vec<S> {
         let line = &masked[line_start..le];
         let nl = le < text.len();
         let q = quote_prefix_len(line);
-        let content_start = line_start + q;
+        let qd = quote_depth(line, q);
+        let raw_trimmed = text[line_start + q..le].trim_start_matches([' ', '\t']);
+        let raw_start = le - raw_trimmed.len();
+        // Skip footnote definition prefix `[^id]:` like a list marker so sentence rules see prose.
+        let content_start = if let Some(fn_len) = footnote_def_len(raw_trimmed) {
+            let after = &raw_trimmed[fn_len..];
+            let sp = after.len() - after.trim_start_matches([' ', '\t']).len();
+            raw_start + fn_len + sp
+        } else {
+            line_start + q
+        };
         let content_masked = &masked[content_start..le];
         let head = content_masked.trim_start();
         let head_start = le - head.len();
@@ -796,13 +902,15 @@ pub(crate) fn sentences(text: &str, pos: Option<usize>, idle: bool) -> Vec<S> {
             continue;
         }
         // Callout header line `> [!NOTE] Titel` behaves like a heading.
-        if q > 0 && text[content_start..le].trim_start().starts_with("[!") {
+        if q > 0 && callout_marker_len(raw_trimmed).is_some() {
             continue;
         }
         // Setext heading: non-empty line immediately followed by `===` or `---`.
         if let Some(&(na, nb)) = lines.get(idx + 1) {
             let nq = quote_prefix_len(&masked[na..nb]);
-            if nq == q && is_setext_underline(masked[na + nq..nb].trim_start()) {
+            if quote_depth(&masked[na..nb], nq) == qd
+                && is_setext_underline(masked[na + nq..nb].trim_start())
+            {
                 continue;
             }
         }
@@ -812,8 +920,7 @@ pub(crate) fn sentences(text: &str, pos: Option<usize>, idle: bool) -> Vec<S> {
             .flatten();
         if item.is_some()
             && !content_masked
-                .trim_end()
-                .trim_end_matches(CLOSE_MD)
+                .trim_end_matches(|c: char| c.is_whitespace() || CLOSE_MD.contains(&c))
                 .ends_with(['.', '!', '?', ':', '…'])
         {
             continue;
@@ -821,16 +928,19 @@ pub(crate) fn sentences(text: &str, pos: Option<usize>, idle: bool) -> Vec<S> {
         // From the text, not the masked head: a leading formula belongs to the sentence.
         let mut s = item.map_or(content_start, |n| head_start + n);
         for (at, len, close) in end_marks(line, &text[line_start..le]) {
-            let cut = line_start + at + len + close;
+            let mark_end = line_start + at + len;
+            let cut = mark_end + close;
             if cut >= le {
                 break;
             }
             // The dot of a numbered list marker ("1. ") is not an end; the draft crashed here.
-            if cut <= s {
+            if cut <= s || mark_end <= s {
                 continue;
             }
             if &line[at..at + len] == "."
-                && is_abbr(trim_lead_nonword(last_token(&text[s..cut])).trim_end_matches(CLOSE_MD))
+                && is_abbr(
+                    trim_lead_nonword(last_token(&masked[s..mark_end])).trim_end_matches(CLOSE_MD),
+                )
             {
                 continue;
             }
@@ -839,8 +949,10 @@ pub(crate) fn sentences(text: &str, pos: Option<usize>, idle: bool) -> Vec<S> {
         }
         // . ! ? at the end of the text ends the sentence at once, unless the last token is an
         // abbreviation (or masked, as a URL).
-        let tok = trim_lead_nonword(last_token(line[s - line_start..].trim_end()))
-            .trim_end_matches(CLOSE_MD);
+        let tok = trim_lead_nonword(last_token(
+            line[s - line_start..]
+                .trim_end_matches(|c: char| c.is_whitespace() || CLOSE_MD.contains(&c)),
+        ));
         let ended = tok.ends_with(['.', '!', '?']) && !is_abbr(tok);
         add(s, le, (nl || ended).then_some(true));
     }
@@ -1010,27 +1122,28 @@ pub(crate) fn rule_findings(text: &str, masked: &str, s: &S) -> Vec<F> {
     // a) a done sentence or paragraph ends without . ! ? :
     if s.done
         && !masked[s.start..s.end]
-            .trim_end()
-            .trim_end_matches(CLOSE_MD)
+            .trim_end_matches(|c: char| c.is_whitespace() || CLOSE_MD.contains(&c))
             .ends_with(['.', '!', '?', ':', '…'])
     {
         let last = last_token(&s.text);
         let last_start = s.end - last.len();
-        // Skip when the sentence ends on a masked link/wikilink/HTML/code (`](url)`, `]]`),
-        // except inline math (`$...$`, which has its own test and stays atomic).
-        let ends_masked_non_math =
-            masked.as_bytes()[s.end - 1] != text.as_bytes()[s.end - 1] && !last.ends_with('$');
-        if !ends_masked_non_math {
-            // Trim outer Markdown inline formatting (`**wichtig**` -> `wichtig` -> `wichtig.`)
-            // so replacing keeps `**...**` intact and does not overlap hidden Live-Preview markers.
-            let trim_end = last.trim_end_matches(MD_INLINE);
-            let lead = trim_end.len() - trim_end.trim_start_matches(MD_INLINE).len();
-            let core = &trim_end[lead..];
-            let (mark_start, mark_word) = if !core.is_empty() && !core.contains(MD_INLINE) {
-                (last_start + lead, core)
-            } else {
-                (last_start, last)
-            };
+        // Trim outer Markdown inline formatting (`**wichtig**` -> `wichtig` -> `wichtig.`)
+        // so replacing keeps `**...**` intact and does not overlap hidden Live-Preview markers.
+        let trim_end = last.trim_end_matches(MD_INLINE);
+        let lead = trim_end.len() - trim_end.trim_start_matches(MD_INLINE).len();
+        let core = &trim_end[lead..];
+        let (mark_start, mark_word) = if !core.is_empty() && !core.contains(MD_INLINE) {
+            (last_start + lead, core)
+        } else {
+            (last_start, last)
+        };
+        let mark_end = mark_start + mark_word.len();
+        // Skip when the marked span touches masked Markdown syntax (links, wikilinks, HTML, code),
+        // except plain inline math (`$...$`, which stays atomic).
+        let masked_non_math = masked.as_bytes()[mark_start..mark_end]
+            != text.as_bytes()[mark_start..mark_end]
+            && !last.ends_with('$');
+        if !masked_non_math {
             let right = format!("{}.", mark_word.trim_end_matches([',', ';']));
             add(
                 mark_start,

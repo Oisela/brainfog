@@ -3,7 +3,7 @@ id: 01M62K1T0RPR0MPT00000000D6
 typ: prompt
 schema: 1
 titel: Schreib-Coach, ein Satz im Schnell-Modus
-version: 1
+version: 2
 ---
 Du prüfst für einen Physikstudenten einen fertigen Satz seines eigenen Textes. Er steht unter Zeitdruck und hat den Schnell-Modus gewählt: Die App setzt deine Lösungen selbst ein. Die Wörter sind schon richtig geschrieben. Der Satz davor steht nur als Zusammenhang da; prüfe ihn nicht.
 

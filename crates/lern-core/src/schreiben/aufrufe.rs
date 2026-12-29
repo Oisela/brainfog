@@ -63,15 +63,16 @@ fn zeile(v: &Value, max: usize) -> Option<String> {
         .then(|| s.to_string())
 }
 
-/// UTF-16 start and length of `stelle` in `text`, only if it stands there exactly once: with two
-/// places the core cannot know which one is meant, and a mark on the wrong one is worse than none.
-fn finde(text: &str, stelle: &str) -> Option<(u32, u32)> {
+/// Byte start plus UTF-16 start and length of `stelle` in `text`, only if it stands there exactly
+/// once: with two places the core cannot know which one is meant, and a mark on the wrong one is
+/// worse than none.
+fn finde(text: &str, stelle: &str) -> Option<(usize, u32, u32)> {
     let b = text.find(stelle)?;
     if text.rfind(stelle)? != b {
         return None;
     }
     let u16s = |s: &str| s.encode_utf16().count() as u32;
-    Some((u16s(&text[..b]), u16s(stelle)))
+    Some((b, u16s(&text[..b]), u16s(stelle)))
 }
 
 /// The coach's wording of a spot, if it can be used: not the spot itself, and of about its size
@@ -270,10 +271,9 @@ impl SatzPruefung {
             ) else {
                 continue;
             };
-            let Some((at, len)) = finde(&self.satz, &stelle) else {
+            let Some((byte_a, at, len)) = finde(&self.satz, &stelle) else {
                 continue;
             };
-            let byte_a = self.satz.find(&stelle).unwrap();
             if super::text::touches_markdown(
                 &self.satz,
                 &masked,
@@ -324,7 +324,7 @@ fn wort_nach(satz: &str, at: u32, len: u32, hinter: &Value) -> Option<u32> {
     if wort.contains(char::is_whitespace) || hinter.contains(char::is_whitespace) {
         return None;
     }
-    let (h_at, h_len) = finde(satz, &hinter)?;
+    let (_, h_at, h_len) = finde(satz, &hinter)?;
     let nach = h_at + h_len;
     // The blank before the word belongs to it: behind its predecessor is where it stands.
     let davor = String::from_utf16(&u[..at as usize]).ok()?;
@@ -481,7 +481,7 @@ impl Ueberdenken {
             ) else {
                 continue;
             };
-            let Some((at, len)) = finde(&self.text, &stelle) else {
+            let Some((_, at, len)) = finde(&self.text, &stelle) else {
                 continue;
             };
             let fassung = fassung_von(&e["fassung"], &stelle);
@@ -828,8 +828,10 @@ mod tests {
     fn a_prompt_file_in_the_vault_overrides_the_bundled_one() {
         let (_d, v) = vault();
         let standard = SatzPruefung::neu(&v, "Ein Satz.", "").unwrap();
-        assert_eq!(standard.rufen.prompt.version, 2);
+        assert_eq!(standard.rufen.prompt.version, 3);
         assert!(standard.rufen.prompt.datei.is_none());
+        let schnell = SatzPruefung::schnell(&v, "Ein Satz.", "").unwrap();
+        assert_eq!(schnell.rufen.prompt.version, 2);
     }
 
     #[test]
@@ -850,5 +852,20 @@ mod tests {
         assert_eq!(f.len(), 2, "{f:?}");
         assert_eq!(f[0].word, "das Ergebnis");
         assert_eq!(f[1].word, "nutzen **das Ergebnis**");
+
+        // Plain `=` and `~` outside `==`/`~~` markers may still be reworded, while `==`/`~~` are protected.
+        let s2 = "Für A = B gilt ~5 cm mit ==Begriff== und ~~Alt~~.";
+        let p2 = SatzPruefung::schnell(&v, s2, "").unwrap();
+        let f2 = p2
+            .annehmen(&json!({"befunde": [
+                {"stelle": "A = B", "art": "klar", "frage": "klarer", "richtig": "A ist gleich B"},
+                {"stelle": "~5 cm", "art": "klar", "frage": "klarer", "richtig": "etwa 5 cm"},
+                {"stelle": "==Begriff==", "art": "zeichen", "frage": "weg?", "richtig": "Begriff"},
+                {"stelle": "~~Alt~~", "art": "zeichen", "frage": "weg?", "richtig": "Alt"},
+            ]}))
+            .unwrap();
+        assert_eq!(f2.len(), 2, "{f2:?}");
+        assert_eq!(f2[0].word, "A = B");
+        assert_eq!(f2[1].word, "~5 cm");
     }
 }
