@@ -185,6 +185,11 @@ pub fn read_shared(dir: &Path) -> Result<Arc<LogRead>> {
     read_at(dir, std::time::SystemTime::now())
 }
 
+/// Clears all in-memory log caches (parsed files, raw byte buffers, and merged folders).
+pub fn leere_puffer() {
+    puffer::leeren();
+}
+
 /// `gelesen` is now; tests pass a later time to make the buffer trust what it holds.
 fn read_at(dir: &Path, gelesen: std::time::SystemTime) -> Result<Arc<LogRead>> {
     let entries = match std::fs::read_dir(dir) {
@@ -286,7 +291,7 @@ fn parse_into(out: &mut Datei, bytes: &[u8], davor: usize) {
 /// sort after everything already merged, they are appended to the merged folder instead of
 /// merging and sorting it all again. Both are only shortcuts to the same result as a full read.
 mod puffer {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, VecDeque};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -301,9 +306,11 @@ mod puffer {
     const UNSICHER: Duration = Duration::from_secs(3);
     /// Devices times months times log folders stay far below; old entries are only memory.
     const MAX_EINTRAEGE: usize = 10_000;
-    /// A file larger than this is not kept as bytes (unless it is young), so it is parsed whole
-    /// again when it changes.
-    const MAX_ROH: usize = 64 << 20;
+    /// Only files modified within this window keep raw bytes in RAM for incremental parsing;
+    /// older monthly logs are immutable in practice.
+    pub(super) const AKTIVES_FENSTER: Duration = Duration::from_secs(35 * 24 * 60 * 60);
+    /// Global RAM cap across all cached raw byte buffers (`Eintrag::roh`).
+    pub(super) const MAX_ROH_GESAMT: usize = 16 << 20;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(super) struct Stempel {
@@ -338,16 +345,111 @@ mod puffer {
         })
     }
 
-    struct Eintrag {
-        stempel: Stempel,
-        datei: Arc<Datei>,
+    pub(super) struct Eintrag {
+        pub(super) stempel: Stempel,
+        pub(super) datei: Arc<Datei>,
         /// The bytes behind `datei`: to compare while the stamp is too young to prove anything,
         /// and to see that a file only grew.
-        roh: Option<Vec<u8>>,
+        pub(super) roh: Option<Vec<u8>>,
         /// The stamp is too young to prove anything.
-        jung: bool,
+        pub(super) jung: bool,
         /// Changes whenever `datei` does; the merged folder remembers which one it was built from.
-        gen: u64,
+        pub(super) gen: u64,
+        /// Ticket assigned when `roh` was stored; oldest `roh` buffers are evicted first.
+        pub(super) roh_alter: u64,
+    }
+
+    #[derive(Default)]
+    pub(super) struct DateiPuffer {
+        eintraege: HashMap<PathBuf, Eintrag>,
+        roh_reihenfolge: VecDeque<(u64, PathBuf)>,
+        roh_bytes: usize,
+        naechstes_alter: u64,
+    }
+
+    impl DateiPuffer {
+        pub(super) fn get(&self, path: &Path) -> Option<&Eintrag> {
+            self.eintraege.get(path)
+        }
+
+        pub(super) fn remove(&mut self, path: &Path) -> Option<Eintrag> {
+            let alt = self.eintraege.remove(path)?;
+            if let Some(r) = &alt.roh {
+                self.roh_bytes -= r.len();
+            }
+            Some(alt)
+        }
+
+        pub(super) fn clear(&mut self) {
+            self.eintraege.clear();
+            self.roh_reihenfolge.clear();
+            self.roh_bytes = 0;
+        }
+
+        pub(super) fn einfuegen(
+            &mut self,
+            path: PathBuf,
+            mut eintrag: Eintrag,
+            max_roh_gesamt: usize,
+        ) {
+            if let Some(alt) = self.eintraege.remove(&path) {
+                if let Some(r) = &alt.roh {
+                    self.roh_bytes -= r.len();
+                }
+            }
+            if self.eintraege.len() >= MAX_EINTRAEGE {
+                self.clear();
+            }
+            if let Some(len) = eintrag.roh.as_ref().map(Vec::len) {
+                if len > max_roh_gesamt {
+                    eintrag.roh = None;
+                } else {
+                    while self.roh_bytes.saturating_add(len) > max_roh_gesamt {
+                        let Some((alter, pfad)) = self.roh_reihenfolge.pop_front() else {
+                            break;
+                        };
+                        if let Some(e) = self.eintraege.get_mut(&pfad) {
+                            if e.roh_alter == alter {
+                                if let Some(alt_roh) = e.roh.take() {
+                                    self.roh_bytes -= alt_roh.len();
+                                }
+                            }
+                        }
+                    }
+                    self.naechstes_alter = self.naechstes_alter.wrapping_add(1);
+                    let alter = self.naechstes_alter;
+                    eintrag.roh_alter = alter;
+                    self.roh_bytes += len;
+                    self.roh_reihenfolge.push_back((alter, path.clone()));
+                    if self.roh_reihenfolge.len() > MAX_EINTRAEGE * 2 {
+                        self.roh_reihenfolge.retain(|(a, p)| {
+                            self.eintraege
+                                .get(p)
+                                .is_some_and(|e| e.roh.is_some() && e.roh_alter == *a)
+                        });
+                    }
+                }
+            }
+            self.eintraege.insert(path, eintrag);
+        }
+
+        #[cfg(test)]
+        pub(super) fn len(&self) -> usize {
+            self.eintraege.len()
+        }
+
+        #[cfg(test)]
+        pub(super) fn roh_bytes(&self) -> usize {
+            self.roh_bytes
+        }
+
+        #[cfg(test)]
+        pub(super) fn exakte_roh_summe(&self) -> usize {
+            self.eintraege
+                .values()
+                .filter_map(|e| e.roh.as_ref().map(Vec::len))
+                .sum()
+        }
     }
 
     /// A parsed file with the number of its state.
@@ -377,8 +479,36 @@ mod puffer {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    static DATEIEN: OnceLock<Mutex<HashMap<PathBuf, Eintrag>>> = OnceLock::new();
+    static DATEIEN: OnceLock<Mutex<DateiPuffer>> = OnceLock::new();
     static ORDNER: OnceLock<Mutex<HashMap<PathBuf, Ordner>>> = OnceLock::new();
+
+    pub(super) fn leeren() {
+        lock(&DATEIEN).clear();
+        lock(&ORDNER).clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn datei_roh_len(path: &Path) -> Option<usize> {
+        lock(&DATEIEN)
+            .get(path)
+            .map(|e| e.roh.as_ref().map_or(0, Vec::len))
+    }
+
+    #[cfg(test)]
+    pub(super) fn gesamt_roh_bytes() -> (usize, usize) {
+        let p = lock(&DATEIEN);
+        (p.roh_bytes(), p.exakte_roh_summe())
+    }
+
+    #[cfg(test)]
+    pub(super) fn hat_datei(path: &Path) -> bool {
+        lock(&DATEIEN).get(path).is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn hat_ordner(dir: &Path) -> bool {
+        lock(&ORDNER).contains_key(dir)
+    }
 
     /// All files of a folder merged in time order. Kept while every file is the one it was.
     pub(super) fn ordner(
@@ -501,6 +631,9 @@ mod puffer {
         let bytes = std::fs::read(path).map_err(io(path))?;
         let alt = lock(&DATEIEN).remove(path);
         let sicher = s.zuletzt + UNSICHER <= gelesen;
+        let aktiv = !gelesen
+            .duration_since(s.geaendert)
+            .is_ok_and(|alter| alter > AKTIVES_FENSTER);
         let mut wuchs = None;
         let (datei, gen) = match alt {
             Some(e) if e.roh.as_ref() == Some(&bytes) => (e.datei, e.gen),
@@ -525,18 +658,15 @@ mod puffer {
             }
             _ => (Arc::new(parse_bytes(&bytes)), neue_gen()),
         };
-        let mut p = lock(&DATEIEN);
-        if p.len() >= MAX_EINTRAEGE {
-            p.clear();
-        }
         let eintrag = Eintrag {
             stempel: s,
             datei: Arc::clone(&datei),
             jung: !sicher,
-            roh: (!sicher || bytes.len() <= MAX_ROH).then_some(bytes),
+            roh: ((!sicher || aktiv) && bytes.len() <= MAX_ROH_GESAMT).then_some(bytes),
             gen,
+            roh_alter: 0,
         };
-        p.insert(path.to_path_buf(), eintrag);
+        lock(&DATEIEN).einfuegen(path.to_path_buf(), eintrag, MAX_ROH_GESAMT);
         Ok(Gelesen { datei, gen, wuchs })
     }
 }
@@ -750,8 +880,13 @@ mod tests {
             .collect()
     }
 
+    /// Serializes tests that clear or saturate the global caches against tests that assert
+    /// `Arc::ptr_eq` or incremental-read timing on those caches.
+    static PUFFER_TEST_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
     #[test]
     fn buffer_keeps_an_unchanged_file_and_sees_growth_and_truncation() {
+        let _g = PUFFER_TEST_LOCK.read().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("pc-2026-11.jsonl");
         std::fs::write(&p, "{\"art\":\"a\"}\n").unwrap();
@@ -771,6 +906,7 @@ mod tests {
 
     #[test]
     fn buffered_folder_sees_new_grown_and_gone_files() {
+        let _g = PUFFER_TEST_LOCK.read().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
         let spaeter = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
@@ -818,6 +954,7 @@ mod tests {
 
     #[test]
     fn read_all_never_gives_an_old_state() {
+        let _g = PUFFER_TEST_LOCK.read().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
         let p = d.join("pc-2026-11.jsonl");
@@ -901,6 +1038,7 @@ mod tests {
     /// Release is also held to 10 ms.
     #[test]
     fn read_after_append_is_fast() {
+        let _g = PUFFER_TEST_LOCK.read().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
         let evs: Vec<Event> = (0..20_000_usize)
@@ -937,6 +1075,190 @@ mod tests {
         if !cfg!(debug_assertions) {
             assert!(je < std::time::Duration::from_millis(10), "{je:?}");
         }
+    }
+
+    #[test]
+    fn raw_byte_budget_evicts_oldest_and_keeps_parsed_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let muster = dir.path().join("muster.jsonl");
+        std::fs::write(&muster, "{\"art\":\"a\"}\n").unwrap();
+        let stempel = puffer::stempel(&std::fs::metadata(&muster).unwrap()).unwrap();
+
+        let mut cache = puffer::DateiPuffer::default();
+        let one_mib = 1 << 20;
+        let mut dateien = Vec::new();
+        for i in 0..20_usize {
+            let p = PathBuf::from(format!("pc-2026-{i:02}.jsonl"));
+            let d = Arc::new(Datei::default());
+            dateien.push((p.clone(), Arc::clone(&d)));
+            cache.einfuegen(
+                p,
+                puffer::Eintrag {
+                    stempel,
+                    datei: d,
+                    roh: Some(vec![b'x'; one_mib]),
+                    jung: false,
+                    gen: i as u64 + 1,
+                    roh_alter: 0,
+                },
+                puffer::MAX_ROH_GESAMT,
+            );
+            assert!(cache.roh_bytes() <= puffer::MAX_ROH_GESAMT);
+            assert_eq!(cache.roh_bytes(), cache.exakte_roh_summe());
+        }
+        assert_eq!(cache.len(), 20);
+        assert_eq!(cache.roh_bytes(), puffer::MAX_ROH_GESAMT);
+        // Oldest 4 raw buffers were evicted, but `(stempel, datei)` stayed cached.
+        for (p, d) in &dateien[..4] {
+            let e = cache.get(p).unwrap();
+            assert!(e.roh.is_none());
+            assert_eq!(e.stempel, stempel);
+            assert!(Arc::ptr_eq(&e.datei, d));
+        }
+        for (p, _) in &dateien[4..] {
+            assert_eq!(
+                cache.get(p).unwrap().roh.as_ref().map(Vec::len),
+                Some(one_mib)
+            );
+        }
+
+        // An oversized single entry (> 16 MiB) is stored with `roh = None` without evicting others.
+        let gross = PathBuf::from("gross.jsonl");
+        let gross_d = Arc::new(Datei::default());
+        cache.einfuegen(
+            gross.clone(),
+            puffer::Eintrag {
+                stempel,
+                datei: Arc::clone(&gross_d),
+                roh: Some(vec![b'z'; puffer::MAX_ROH_GESAMT + 1]),
+                jung: false,
+                gen: 99,
+                roh_alter: 0,
+            },
+            puffer::MAX_ROH_GESAMT,
+        );
+        assert!(cache.get(&gross).unwrap().roh.is_none());
+        assert!(Arc::ptr_eq(&cache.get(&gross).unwrap().datei, &gross_d));
+        assert_eq!(cache.roh_bytes(), puffer::MAX_ROH_GESAMT);
+        assert_eq!(cache.roh_bytes(), cache.exakte_roh_summe());
+
+        // Updating and removing entries keeps the byte counter exact.
+        cache.einfuegen(
+            dateien[4].0.clone(),
+            puffer::Eintrag {
+                stempel,
+                datei: Arc::clone(&dateien[4].1),
+                roh: Some(vec![b'y'; 512]),
+                jung: false,
+                gen: 100,
+                roh_alter: 0,
+            },
+            puffer::MAX_ROH_GESAMT,
+        );
+        assert_eq!(cache.roh_bytes(), 15 * one_mib + 512);
+        assert_eq!(cache.roh_bytes(), cache.exakte_roh_summe());
+        assert!(cache.remove(&dateien[5].0).is_some());
+        assert_eq!(cache.roh_bytes(), 14 * one_mib + 512);
+        assert_eq!(cache.roh_bytes(), cache.exakte_roh_summe());
+
+        cache.clear();
+        assert_eq!(cache.len(), 0);
+        assert_eq!(cache.roh_bytes(), 0);
+    }
+
+    #[test]
+    fn raw_byte_budget_caps_global_cache_at_16_mib() {
+        let _g = PUFFER_TEST_LOCK.write().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let pad = "a".repeat((1 << 20) - 32);
+        let zeile = format!("{{\"art\":\"review\",\"p\":\"{pad}\"}}\n");
+        let spaeter = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+
+        let mut pfade = Vec::new();
+        let mut erste_datei = None;
+        for i in 0..18_usize {
+            let p = dir.path().join(format!("pc-2026-{i:02}.jsonl"));
+            std::fs::write(&p, &zeile).unwrap();
+            let s = puffer::stempel(&std::fs::metadata(&p).unwrap());
+            let gelesen = puffer::lies_gen(&p, s, spaeter).unwrap();
+            if i == 0 {
+                erste_datei = Some(gelesen.datei);
+            }
+            pfade.push(p);
+            let (gezaehlt, exakt) = puffer::gesamt_roh_bytes();
+            assert_eq!(gezaehlt, exakt);
+            assert!(gezaehlt <= puffer::MAX_ROH_GESAMT);
+        }
+
+        // Oldest raw buffer was dropped, yet the parsed entry stays cached and is reused.
+        assert_eq!(puffer::datei_roh_len(&pfade[0]), Some(0));
+        let s0 = puffer::stempel(&std::fs::metadata(&pfade[0]).unwrap());
+        let erneut = puffer::lies_gen(&pfade[0], s0, spaeter).unwrap().datei;
+        assert!(Arc::ptr_eq(&erste_datei.unwrap(), &erneut));
+        // Newest active file kept its raw bytes.
+        assert_eq!(
+            puffer::datei_roh_len(pfade.last().unwrap()),
+            Some(zeile.len())
+        );
+    }
+
+    #[test]
+    fn historical_files_keep_no_raw_bytes() {
+        let _g = PUFFER_TEST_LOCK.read().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let alt = dir.path().join("pc-2025-01.jsonl");
+        let aktiv = dir.path().join("pc-2026-11.jsonl");
+        let inhalt = "{\"art\":\"review\",\"t\":\"2025-01-10T10:00:00+01:00\"}\n";
+        std::fs::write(&alt, inhalt).unwrap();
+        std::fs::write(&aktiv, inhalt).unwrap();
+
+        let s_alt = puffer::stempel(&std::fs::metadata(&alt).unwrap()).unwrap();
+        let mtime_alt = std::fs::metadata(&alt).unwrap().modified().unwrap();
+        let nach_36_tagen =
+            mtime_alt + puffer::AKTIVES_FENSTER + std::time::Duration::from_secs(86_400);
+
+        let erst = puffer::lies_gen(&alt, Some(s_alt), nach_36_tagen)
+            .unwrap()
+            .datei;
+        assert_eq!(puffer::datei_roh_len(&alt), Some(0));
+        // Parsed entry is still cached and reused on the next read.
+        let zweit = puffer::lies_gen(&alt, Some(s_alt), nach_36_tagen)
+            .unwrap()
+            .datei;
+        assert!(Arc::ptr_eq(&erst, &zweit));
+
+        // Countercheck: a file within the 35-day active window keeps its raw bytes.
+        let s_aktiv = puffer::stempel(&std::fs::metadata(&aktiv).unwrap()).unwrap();
+        let mtime_aktiv = std::fs::metadata(&aktiv).unwrap().modified().unwrap();
+        let nach_10_tagen = mtime_aktiv + std::time::Duration::from_secs(10 * 86_400);
+        puffer::lies_gen(&aktiv, Some(s_aktiv), nach_10_tagen).unwrap();
+        assert_eq!(puffer::datei_roh_len(&aktiv), Some(inhalt.len()));
+    }
+
+    #[test]
+    fn leere_puffer_empties_file_and_folder_caches() {
+        let _g = PUFFER_TEST_LOCK.write().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let p = append(
+            d,
+            "pc",
+            event(json!({"art": "review", "t": "2026-11-14T10:00:00+01:00"})),
+        )
+        .unwrap();
+        let spaeter = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        let vorher = read_at(d, spaeter).unwrap();
+        assert!(puffer::hat_datei(&p));
+        assert!(puffer::hat_ordner(d));
+
+        leere_puffer();
+
+        assert!(!puffer::hat_datei(&p));
+        assert!(!puffer::hat_ordner(d));
+        let (gezaehlt, exakt) = puffer::gesamt_roh_bytes();
+        assert_eq!(gezaehlt, exakt);
+        let nachher = read_at(d, spaeter).unwrap();
+        assert!(!Arc::ptr_eq(&vorher, &nachher));
     }
 
     #[test]
