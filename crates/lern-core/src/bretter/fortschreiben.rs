@@ -44,7 +44,23 @@ fn zeichen_von(relation: &'static str) -> &'static str {
 
 /// What may stand at a `formel` that becomes a row: its place hints go to the tile.
 const FORMEL_FELDER: &[&str] = &[
-    "art", "id", "x", "y", "neben", "unter", "formel", "herkunft", "marke",
+    "art",
+    "id",
+    "x",
+    "y",
+    "b",
+    "h",
+    "neben",
+    "unter",
+    "raster",
+    "col",
+    "row",
+    "spanB",
+    "spanH",
+    "buchstabe",
+    "formel",
+    "herkunft",
+    "marke",
 ];
 
 /// `$links <relation> rechts$` at the first relation outside any bracket.
@@ -122,10 +138,23 @@ enum Kette {
 }
 
 fn ort(el: &Map<String, Value>) -> Map<String, Value> {
-    ["x", "y", "neben", "unter"]
-        .iter()
-        .filter_map(|k| Some((k.to_string(), el.get(*k)?.clone())))
-        .collect()
+    [
+        "x",
+        "y",
+        "b",
+        "h",
+        "neben",
+        "unter",
+        "raster",
+        "col",
+        "row",
+        "spanB",
+        "spanH",
+        "buchstabe",
+    ]
+    .iter()
+    .filter_map(|k| Some((k.to_string(), el.get(*k)?.clone())))
+    .collect()
 }
 
 fn lege_rechnung(id: &str, ort: &Map<String, Value>, zeilen: &[Value]) -> Event {

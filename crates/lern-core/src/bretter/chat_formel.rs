@@ -325,14 +325,18 @@ fn lege_aus(
                 .collect();
             let mut liegt = platz::liegt(st, &super::gezeigt(vault, brett, jetzt));
             // KW2: not where a lesson keeps room for a step to come.
-            liegt.extend(super::plan::freigehalten(vault, brett)?);
+            let (frei, buchstaben) = super::plan::freigehalten_mit_buchstaben(vault, brett)?;
+            liegt.extend(frei);
             let mut els: Vec<Value> = formeln
                 .iter()
                 .map(|f| json!({"art": "formel", "id": Id::new().to_string(), "formel": format!("${f}$"), "x": 0, "y": 0}))
                 .collect();
-            platz::lege(
+            platz::lege_block(
                 liegt,
                 els.iter_mut().filter_map(Value::as_object_mut).collect(),
+                Some(st),
+                &buchstaben,
+                None,
             )
             .map_err(abgelehnt)?;
             gelegt = formeln.len();
@@ -1054,5 +1058,109 @@ mod tests {
             .filter(|e| e["art"] == "wb_block")
             .count();
         assert_eq!(bloecke_vor, bloecke_nach);
+    }
+
+    #[test]
+    fn auflegen_on_empty_board_uses_matrix_cell_and_subsequent_lege_block_passes_abgleich() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let id = super::super::anlegen(&v, "Frei", None, None, None)
+            .unwrap()
+            .id;
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-29T10:00:00+01:00").unwrap();
+
+        assert_eq!(
+            auflegen(&v, &id, r"$$F = \frac{G m_1 m_2}{r^2}$$", jetzt).unwrap(),
+            1
+        );
+        let st = super::super::lesen(&v, &id).unwrap();
+        assert_eq!(st.elemente.len(), 1);
+        let el0 = &st.elemente[0].element;
+        assert_eq!(el0["raster"], "Lektion");
+        assert_eq!(el0["col"], 0);
+        assert_eq!(el0["row"], 0);
+        let sb0 = el0["spanB"].as_u64().unwrap() as u32;
+        let sh0 = el0["spanH"].as_u64().unwrap() as u32;
+        assert!(super::super::matrix::GROESSEN.contains(&(sb0, sh0)));
+        assert_eq!(el0["buchstabe"], "A");
+
+        // Follow-up `platz::lege_block` without explicit `col`/`row` must stay in 2D Matrix-Raster
+        // and receive a non-overlapping cell ("B").
+        let liegt = platz::liegt(&st, &super::super::gezeigt(&v, &id, jetzt));
+        let (_, buchstaben) = super::super::plan::freigehalten_mit_buchstaben(&v, &id).unwrap();
+        let mut neu =
+            json!({"art": "text", "id": Id::new().to_string(), "text": "Merksatz", "x": 0, "y": 0});
+        platz::lege_block(
+            liegt,
+            vec![neu.as_object_mut().unwrap()],
+            Some(&st),
+            &buchstaben,
+            None,
+        )
+        .unwrap();
+        assert_eq!(neu["raster"], "Lektion");
+        assert_eq!(neu["buchstabe"], "B");
+        let sb1 = neu["spanB"].as_u64().unwrap() as u32;
+        let sh1 = neu["spanH"].as_u64().unwrap() as u32;
+        assert!(super::super::matrix::GROESSEN.contains(&(sb1, sh1)));
+        let z0 = super::super::matrix::aus(el0).unwrap().zelle().unwrap();
+        let z1 = super::super::matrix::aus(neu.as_object().unwrap())
+            .unwrap()
+            .zelle()
+            .unwrap();
+        assert!(!super::super::matrix::ueberlappen(&z0, &z1));
+
+        let ev = match json!({"art": "brett_lege", "wer": "tutor", "element": neu}) {
+            Value::Object(m) => m,
+            _ => unreachable!(),
+        };
+        super::super::anhaengen(&v, &id, ev, jetzt + chrono::Duration::seconds(5)).unwrap();
+        let ab = crate::assembler_abgleich::abgleich(&v, &id).unwrap();
+        assert!(ab.ok, "assembler_abgleich findings: {:?}", ab.befunde);
+    }
+
+    #[test]
+    fn auflegen_on_legacy_board_keeps_legacy_without_raster() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let id = super::super::anlegen(&v, "Frei", None, None, None)
+            .unwrap()
+            .id;
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-29T10:00:00+01:00").unwrap();
+
+        // Existing legacy board with a non-matrix tile (`raster`/`col`/`row` absent).
+        let legacy = match json!({
+            "art": "brett_lege",
+            "wer": "tutor",
+            "element": {"art": "text", "id": Id::new().to_string(), "text": "Alt", "x": 2, "y": 2}
+        }) {
+            Value::Object(m) => m,
+            _ => unreachable!(),
+        };
+        super::super::anhaengen(&v, &id, legacy, jetzt).unwrap();
+
+        assert_eq!(
+            auflegen(
+                &v,
+                &id,
+                r"$$F = \frac{G m_1 m_2}{r^2}$$",
+                jetzt + chrono::Duration::seconds(5)
+            )
+            .unwrap(),
+            1
+        );
+        let st = super::super::lesen(&v, &id).unwrap();
+        assert_eq!(st.elemente.len(), 2);
+        let neu = &st.elemente[1].element;
+        assert_eq!(neu["art"], "formel");
+        assert!(neu.get("raster").is_none(), "unexpected raster: {neu:?}");
+        assert!(neu.get("col").is_none(), "unexpected col: {neu:?}");
+        assert!(neu.get("row").is_none(), "unexpected row: {neu:?}");
+        assert!(
+            neu.get("buchstabe").is_none(),
+            "unexpected buchstabe: {neu:?}"
+        );
     }
 }
