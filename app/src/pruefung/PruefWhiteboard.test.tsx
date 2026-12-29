@@ -23,6 +23,18 @@ import {
 const mockState = vi.hoisted(() => ({
   isTauri: false,
   probeAbgeben: vi.fn(async (): Promise<void> => {}),
+  probePausieren: vi.fn(async (): Promise<void> => {}),
+  probeWeiter: vi.fn(async (): Promise<void> => {}),
+  probeUhr: vi.fn(async () => ({
+    gerechnet_s: 0,
+    pausiert_s: 0,
+    limit_s: 5400,
+    rest_s: 5400,
+    ueberzogen_s: 0,
+    laeuft: true,
+    abgegeben: false,
+  })),
+  probeKorrigieren: vi.fn(async (): Promise<void> => {}),
   probeStartenOptionen: vi.fn(async () => "probe_backend_99"),
   probeAufgaben: vi.fn(async (): Promise<Teilaufgabe[]> => []),
   faecherUebersicht: vi.fn(async () => ({ faecher: [] as { id: string; titel: string; kurz?: string | null; themen?: { titel: string }[] }[] })),
@@ -44,6 +56,10 @@ vi.mock("../api", async (importOriginal) => {
   return {
     ...orig,
     probeAbgeben: (...args: unknown[]) => mockState.probeAbgeben(...(args as [])),
+    probePausieren: (...args: unknown[]) => mockState.probePausieren(...(args as [])),
+    probeWeiter: (...args: unknown[]) => mockState.probeWeiter(...(args as [])),
+    probeUhr: (...args: unknown[]) => mockState.probeUhr(...(args as [])),
+    probeKorrigieren: (...args: unknown[]) => mockState.probeKorrigieren(...(args as [])),
     probeAufgaben: (...args: unknown[]) => mockState.probeAufgaben(...(args as [])),
     faecherUebersicht: (...args: unknown[]) => mockState.faecherUebersicht(...(args as [])),
     altpruefungen: (...args: unknown[]) => mockState.altpruefungen(...(args as [string])),
@@ -76,6 +92,22 @@ beforeEach(() => {
   mockState.isTauri = false;
   mockState.probeAbgeben.mockReset();
   mockState.probeAbgeben.mockResolvedValue(undefined);
+  mockState.probePausieren.mockReset();
+  mockState.probePausieren.mockResolvedValue(undefined);
+  mockState.probeWeiter.mockReset();
+  mockState.probeWeiter.mockResolvedValue(undefined);
+  mockState.probeUhr.mockReset();
+  mockState.probeUhr.mockResolvedValue({
+    gerechnet_s: 0,
+    pausiert_s: 0,
+    limit_s: 5400,
+    rest_s: 5400,
+    ueberzogen_s: 0,
+    laeuft: true,
+    abgegeben: false,
+  });
+  mockState.probeKorrigieren.mockReset();
+  mockState.probeKorrigieren.mockResolvedValue(undefined);
   mockState.probeStartenOptionen.mockReset();
   mockState.probeStartenOptionen.mockResolvedValue("probe_backend_99");
   mockState.probeAufgaben.mockReset();
@@ -287,7 +319,7 @@ describe("WF3 Prüfungs-Whiteboard, Timer & ProbeStartDialog", () => {
     expect(checkedThemen).toEqual(["Brewster-Winkel", "Beugung"]);
   });
 
-  it("shows zwischenHinweis and tracks answered count in App mode of PruefblattKachel", async () => {
+  it("disables unbacked Zwischen-Korrektur without fake hint and tracks answered count in App mode of PruefblattKachel", async () => {
     const eineAufgabe: Teilaufgabe[] = [AUFGABEN[0]];
     await act(async () => {
       root.render(
@@ -304,14 +336,17 @@ describe("WF3 Prüfungs-Whiteboard, Timer & ProbeStartDialog", () => {
       );
     });
 
-    // Click Zwischen-Korrektur A1 -> hint must visibly render in App mode.
+    // Zwischen-Korrektur button is visibly disabled and never prints a fake check sentence.
     const zBtn = Array.from(host.querySelectorAll("button")).find(
       (b) => b.textContent === "Zwischen-Korrektur A1",
     )!;
+    expect(zBtn).toBeDefined();
+    expect(zBtn.disabled).toBe(true);
+    expect(host.querySelector('[data-testid="pruef-zwischen-nicht-aktiv"]')).not.toBeNull();
     await act(async () => {
       zBtn.click();
     });
-    expect(host.querySelector('[data-testid="pruef-zwischen-hinweis-1"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="pruef-zwischen-hinweis-1"]')).toBeNull();
 
     // Type an answer in App mode -> Abgeben hands in directly without "Alle Aufgaben sind noch leer" warning.
     const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
@@ -626,5 +661,145 @@ describe("WF3 Prüfungs-Whiteboard, Timer & ProbeStartDialog", () => {
       aufgabe: "2",
     });
     expect(geheZu).toHaveBeenCalledWith("tutor");
+  });
+
+  it("keeps exam active on probeAbgeben failure, shows error, and allows retry (VF-04 #1)", async () => {
+    mockState.probeAbgeben
+      .mockRejectedValueOnce(new Error("Vault nicht beschreibbar"))
+      .mockResolvedValueOnce(undefined);
+    const eineAufgabe: Teilaufgabe[] = [AUFGABEN[0]];
+
+    await act(async () => {
+      root.render(
+        <PruefWhiteboard
+          probeId="probe_retry"
+          hatBackendProbe={true}
+          titel="Probeprüfung · Retry"
+          teile={eineAufgabe}
+          hilfsmittel={[]}
+          initialZeitAktiv={false}
+          initialSchreibModus="app"
+          onSchliessen={() => {}}
+        />,
+      );
+    });
+
+    const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => {
+      const setVal = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setVal.call(textarea, "Lösungsversuch");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const abgebenBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Abgeben")!;
+    await act(async () => {
+      abgebenBtn.click();
+    });
+
+    // Must stay active (not abgegeben), keep tutor muted, and show the backend error.
+    expect(host.querySelector('[data-testid="pruef-whiteboard"]')?.getAttribute("data-abgegeben")).toBe("false");
+    expect(host.querySelector('[data-testid="pruef-tutor-stumm"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="pruefbilanz-kachel"]')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Vault nicht beschreibbar");
+
+    // Retry must be possible and succeed on the second click.
+    await act(async () => {
+      abgebenBtn.click();
+    });
+    expect(mockState.probeAbgeben).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-testid="pruef-whiteboard"]')?.getAttribute("data-abgegeben")).toBe("true");
+    expect(host.querySelector('[data-testid="pruefbilanz-kachel"]')).not.toBeNull();
+  });
+
+  it("allows per-task self-scoring after hand-in, updates PruefbilanzKachel, and saves via probeKorrigieren (VF-04 #2)", async () => {
+    await act(async () => {
+      root.render(
+        <PruefWhiteboard
+          probeId="probe_score"
+          hatBackendProbe={true}
+          titel="Probeprüfung · Punkte"
+          teile={AUFGABEN}
+          hilfsmittel={[]}
+          initialZeitAktiv={false}
+          onSchliessen={() => {}}
+        />,
+      );
+    });
+
+    const abgebenBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Abgeben")!;
+    await act(async () => {
+      abgebenBtn.click();
+    });
+    const trotzdemBtn = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === "Trotzdem abgeben",
+    )!;
+    await act(async () => {
+      trotzdemBtn.click();
+    });
+
+    expect(host.querySelector('[data-testid="pruef-selbstbewertung"]')).not.toBeNull();
+    const p1 = host.querySelector('[data-testid="pruef-punkte-1"]') as HTMLInputElement;
+    const p2 = host.querySelector('[data-testid="pruef-punkte-2"]') as HTMLInputElement;
+    const setInput = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+
+    await act(async () => {
+      setInput.call(p1, "9.5");
+      p1.dispatchEvent(new Event("input", { bubbles: true }));
+      setInput.call(p2, "6");
+      p2.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const bilanz = host.querySelector('[data-testid="pruefbilanz-kachel"]');
+    expect(bilanz?.textContent).toContain("15.5 / 30 Punkte");
+    expect(bilanz?.textContent).toContain("52 %");
+
+    const speichernBtn = host.querySelector('[data-testid="pruef-selbstbewertung-speichern"]') as HTMLButtonElement;
+    await act(async () => {
+      speichernBtn.click();
+    });
+
+    expect(mockState.probeKorrigieren).toHaveBeenCalledWith("probe_score", "1", 9.5);
+    expect(mockState.probeKorrigieren).toHaveBeenCalledWith("probe_score", "2", 6);
+    expect(mockState.probeKorrigieren).toHaveBeenCalledWith("probe_score", "3", 0);
+  });
+
+  it("resumes remaining time from probeUhr and pauses active backend exam on close (VF-04 #4)", async () => {
+    mockState.probeUhr.mockResolvedValue({
+      gerechnet_s: 1200,
+      pausiert_s: 0,
+      limit_s: 5400,
+      rest_s: 4200,
+      ueberzogen_s: 0,
+      laeuft: true,
+      abgegeben: false,
+    });
+    const onSchliessen = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <PruefWhiteboard
+          probeId="probe_resume"
+          hatBackendProbe={true}
+          titel="Probeprüfung · Resume"
+          teile={AUFGABEN}
+          hilfsmittel={[]}
+          initialZeitAktiv={true}
+          initialDauerMin={90}
+          initialPausiert={false}
+          onSchliessen={onSchliessen}
+        />,
+      );
+    });
+
+    expect(mockState.probeUhr).toHaveBeenCalledWith("probe_resume");
+    expect(host.querySelector('[data-testid="pruef-uhr-anzeige"]')?.textContent).toBe("1:10:00");
+
+    const schliessenBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Schließen")!;
+    await act(async () => {
+      schliessenBtn.click();
+    });
+
+    expect(mockState.probePausieren).toHaveBeenCalledWith("probe_resume");
+    expect(onSchliessen).toHaveBeenCalledTimes(1);
   });
 });

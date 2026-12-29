@@ -57,7 +57,9 @@ export function PruefblattKachel({
   const mitZwischen = zwischenKorrektur ?? el?.zwischen_korrektur ?? false;
 
   const [papierFertig, setPapierFertig] = useState<Record<string, boolean>>({});
-  const [zwischenHinweis, setZwischenHinweis] = useState<Record<string, string>>({});
+  // shortcut: Zwischen-Korrektur has no pre-hand-in backend check yet; remove disabled state once core supports it.
+  const zwischenHinweisText =
+    "Zwischen-Korrektur ist noch nicht angebunden — die Auswertung erfolgt nach der Abgabe.";
 
   function togglePapier(nr: string) {
     if (abgegeben) return;
@@ -67,13 +69,6 @@ export function PruefblattKachel({
       onAntwortenStand?.(anzahl, teile.length);
       return next;
     });
-  }
-
-  function pruefeZwischen(nr: string) {
-    setZwischenHinweis((prev) => ({
-      ...prev,
-      [nr]: "Zwischen-Check aktiv: Einheiten und Randbedingungen prüfen (ohne Lösungs-Spoiler).",
-    }));
   }
 
   const klassen = el ? "brett-el pruef-kachel pruefblatt-kachel" : "pruef-kachel pruefblatt-kachel";
@@ -128,23 +123,23 @@ export function PruefblattKachel({
                         <button
                           type="button"
                           className="pruef-kopf-knopf"
-                          title={`Zwischen-Korrektur für Aufgabe ${t.nr} ohne Lösungsspoiler`}
-                          aria-label={`Zwischen-Korrektur für Aufgabe ${t.nr}`}
-                          onClick={() => pruefeZwischen(t.nr)}
+                          disabled
+                          title={zwischenHinweisText}
+                          aria-label={`Zwischen-Korrektur für Aufgabe ${t.nr} (noch nicht verfügbar)`}
                         >
                           Zwischen-Korrektur
                         </button>
                       )}
                     </div>
-                    {zwischenHinweis[t.nr] && (
-                      <p className="pruef-zwischen-hinweis klein" role="status">
-                        {zwischenHinweis[t.nr]}
-                      </p>
-                    )}
                   </li>
                 );
               })}
             </ul>
+          )}
+          {mitZwischen && !abgegeben && teile.length > 0 && (
+            <p className="gedaempft klein" data-testid="pruef-zwischen-nicht-aktiv">
+              {zwischenHinweisText}
+            </p>
           )}
         </div>
       ) : teile.length > 0 ? (
@@ -158,26 +153,26 @@ export function PruefblattKachel({
             gesperrt={abgegeben}
           />
           {mitZwischen && !abgegeben && (
-            <div className="pruefblatt-zwischen-leiste">
-              {teile.map((t) => (
-                <button
-                  key={t.nr}
-                  type="button"
-                  className="pruef-kopf-knopf"
-                  title={`Zwischen-Korrektur für Aufgabe ${t.nr} ohne Lösungsspoiler`}
-                  aria-label={`Zwischen-Korrektur für Aufgabe ${t.nr}`}
-                  onClick={() => pruefeZwischen(t.nr)}
-                >
-                  Zwischen-Korrektur A{t.nr}
-                </button>
-              ))}
-            </div>
+            <>
+              <div className="pruefblatt-zwischen-leiste">
+                {teile.map((t) => (
+                  <button
+                    key={t.nr}
+                    type="button"
+                    className="pruef-kopf-knopf"
+                    disabled
+                    title={zwischenHinweisText}
+                    aria-label={`Zwischen-Korrektur für Aufgabe ${t.nr} (noch nicht verfügbar)`}
+                  >
+                    Zwischen-Korrektur A{t.nr}
+                  </button>
+                ))}
+              </div>
+              <p className="gedaempft klein" data-testid="pruef-zwischen-nicht-aktiv">
+                {zwischenHinweisText}
+              </p>
+            </>
           )}
-          {Object.entries(zwischenHinweis).map(([nr, text]) => (
-            <p key={nr} className="pruef-zwischen-hinweis klein" role="status" data-testid={`pruef-zwischen-hinweis-${nr}`}>
-              <strong className="mono">A{nr}:</strong> {text}
-            </p>
-          ))}
         </div>
       ) : (
         <p className="gedaempft klein">Lösungsblatt bereit (Probe-ID: {aktiveProbeId}).</p>
