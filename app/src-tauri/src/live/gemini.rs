@@ -22,9 +22,10 @@ use tauri::ipc::Channel;
 use tauri::Manager;
 
 use super::{
-    beginne, halte_wach, sperre, starte_lokal, Ausgabe, LiveState, MIKROFON_WEG, STUMM_NACH,
+    beginne, halte_wach, oeffne_wach, sperre, starte_lokal, Ausgabe, LiveState, MIKROFON_WEG,
+    STUMM_NACH,
 };
-use crate::lautsprecher::{PcmUmrechner, Wiedergabe};
+use crate::lautsprecher::PcmUmrechner;
 use crate::sprache::{Aufnahme, SpracheState};
 use crate::tutor::TutorState;
 use crate::tutor_frei::{
@@ -522,7 +523,7 @@ where
 
 async fn conversation(
     app: &tauri::AppHandle,
-    wach: Option<Arc<Wiedergabe>>,
+    wach: Option<Arc<dyn Ausgabe>>,
     ende: &AtomicBool,
     kanal: &Channel<Meldung>,
     regeln: &Regeln,
@@ -582,7 +583,7 @@ async fn conversation(
         .map_err(GeminiEnde::Geraet)?;
     let output: Arc<dyn Ausgabe> = match wach {
         Some(w) => w,
-        None => Arc::new(Wiedergabe::oeffne().map_err(|_| GeminiEnde::Ausweichen)?),
+        None => oeffne_wach().map_err(|_| GeminiEnde::Ausweichen)?,
     };
 
     let (bild_tx, bild_rx) = tokio::sync::mpsc::channel(4);
@@ -1172,7 +1173,7 @@ pub(super) async fn start(
 ) -> Result<(), String> {
     let (variante, ordner) = crate::sprache::aktives_modell(&app)?;
     let regeln = regeln.unwrap_or_default();
-    halte_wach(&state.wach, || Wiedergabe::oeffne().map(Arc::new));
+    halte_wach(&state.wach, oeffne_wach);
     let wach = sperre(&state.wach).clone();
     let ende = beginne(&state)?;
     let ende_wecker = Arc::clone(&state.ende_wecker);
