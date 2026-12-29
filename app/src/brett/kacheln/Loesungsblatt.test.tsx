@@ -1257,6 +1257,94 @@ describe("Schreibort & Korrigieren im Lösungsblatt (WBB1)", () => {
     }
   });
 
+  it("Korrigieren falls back to the last written page when the active page is blank (VF-14, Karte 3169)", async () => {
+    const { plan } = await import("../lektion");
+    const { hoereTutorAnfragen } = await import("../../tutor/anfrage");
+    const { uebungLiveBlick } = await import("../../liveblick/uebungBruecke");
+    const { erstelleSchreibblatt, fuegeSeiteHinzu, speichereSchreibblatt } = await import("../stift");
+    const stand = { id: "B-FALLBACK", titel: "Übung Fallback", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const spy = vi.spyOn(plan, "stand").mockReturnValue({
+      plan: "P-FALLBACK",
+      ablauf: "uebung",
+      fertig: false,
+      selbst: true,
+      schreibort: "app",
+      schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+    });
+    const gemalt = new WeakMap<object, number[]>();
+    const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+      const zahlen: number[] = [];
+      gemalt.set(this, zahlen);
+      return new Proxy({} as Record<string | symbol, unknown>, {
+        get: (o, k) => o[k] ?? ((...a: unknown[]) => void zahlen.push(...a.filter((x): x is number => typeof x === "number"))),
+      }) as never;
+    });
+    const urlSpy = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(function (this: HTMLCanvasElement) {
+      return `data:image/png;zahlen,${(gemalt.get(this) ?? []).join(",")}`;
+    });
+    const strich = (sid: string, x: number) => ({
+      id: sid,
+      werkzeug: "stift" as const,
+      farbe: "#111111",
+      breite: 2,
+      punkte: [
+        { x, y: x, druck: 0.5 },
+        { x: x + 40, y: x, druck: 0.5 },
+      ],
+    });
+    // Pages 1 and 2 have strokes, active page 3 is blank -> must export page 2 (1-based: 2).
+    const drei = fuegeSeiteHinzu(fuegeSeiteHinzu(erstelleSchreibblatt(blatt.id)));
+    drei.seiten[0].striche = [strich("s1", 211)] as never;
+    drei.seiten[1].striche = [strich("s2", 433)] as never;
+    expect(drei.aktiveSeite).toBe(2);
+    expect(drei.seiten[2].striche).toHaveLength(0);
+    speichereSchreibblatt(drei);
+
+    const ablauf: string[] = [];
+    const starten = vi.fn(async (_w: { seite?: number | null }, bild: string) => (ablauf.push(`start ${bild}`), true));
+    const abHost = uebungLiveBlick.registriereHost(() => {}, {
+      starten: starten as never,
+      frame: async (bild) => {
+        await Promise.resolve();
+        ablauf.push(`frame ${bild}`);
+      },
+      stoppen: async () => {},
+    });
+    const abTutor = hoereTutorAnfragen(() => ablauf.push("tutor"));
+    const fertig = () => act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+    try {
+      await act(async () => {
+        root.render(
+          <BrettKontext.Provider value={stand}>
+            <LoesungsblattKachel el={{ ...el, id: "k-fallback" }} style={{ width: 600 }} />
+          </BrettKontext.Provider>,
+        );
+      });
+      await fertig();
+      const knopf = box.querySelector<HTMLButtonElement>('[data-testid="lb-korrigieren"]')!;
+      await act(async () => knopf.click());
+      await fertig();
+      expect(ablauf.map((a) => a.split(" ")[0])).toEqual(["start", "tutor"]);
+      expect(starten.mock.calls[0][0].seite).toBe(2);
+      ablauf.push("--");
+      await act(async () => knopf.click());
+      await fertig();
+      const danach = ablauf.slice(ablauf.indexOf("--") + 1);
+      expect(danach.map((a) => a.split(" ")[0])).toEqual(["frame", "tutor"]);
+      for (const bild of [ablauf[0], danach[0]]) {
+        expect(bild).toContain("433");
+        expect(bild).not.toContain("211");
+      }
+    } finally {
+      abTutor();
+      abHost();
+      spy.mockRestore();
+      ctxSpy.mockRestore();
+      urlSpy.mockRestore();
+      localStorage.clear();
+    }
+  });
+
   it("Korrigieren does not send to tutor and shows a calm hint when both writing sheet and own notes are empty (#2915)", async () => {
     const { plan } = await import("../lektion");
     const { hoereTutorAnfragen } = await import("../../tutor/anfrage");

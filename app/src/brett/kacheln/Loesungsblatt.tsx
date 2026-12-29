@@ -649,7 +649,17 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
                   return;
                 }
                 const aktiv = uebungLiveBlick.aktivesBlatt() === schreibBlattId;
-                const seite = daten.seiten[daten.aktiveSeite];
+                // If the active page is blank, fall back to the last written page so the tutor does not get an empty sheet.
+                let seiteIndex = daten.aktiveSeite;
+                if (!daten.seiten[seiteIndex]?.striche.length) {
+                  for (let i = daten.seiten.length - 1; i >= 0; i -= 1) {
+                    if (daten.seiten[i].striche.length > 0) {
+                      seiteIndex = i;
+                      break;
+                    }
+                  }
+                }
+                const seite = daten.seiten[seiteIndex];
                 if (seite && (aktiv || hatSchreibblattInhalt(daten))) {
                   const bild = exportiereSeiteAlsDataUrl(seite, daten.raster, { format: "png", skala: LIVEBLICK_EXPORT_SKALA });
                   if (aktiv) {
@@ -659,7 +669,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
                     const gestartet = await uebungLiveBlick
                       .starteBlatt(
                         schreibBlattId,
-                        { brett, aufgabe: el.aufgabe ?? aktuellNr ?? null, titel: anzeige.titel, seite: daten.aktiveSeite + 1 },
+                        { brett, aufgabe: el.aufgabe ?? aktuellNr ?? null, titel: anzeige.titel, seite: seiteIndex + 1 },
                         bild,
                       )
                       .catch(() => false);
