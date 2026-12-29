@@ -3117,34 +3117,220 @@ pub const ZWISCHENFRAGE: &str =
      Bittet er, eine Kachel anders zu zeichnen: `kachel_auftrag` mit `kachel`, ebenfalls ohne zu \
      warten. Die Lektion geht danach mit seinem Weiter am selben Punkt weiter.\n";
 
+/// Deterministic return anchor for a side-branch question in a running lesson (DID-02).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeitenastKontext {
+    pub plan_id: String,
+    pub titel: String,
+    pub schritt_nr: usize,
+    pub gesamt: usize,
+    pub abschnitt_punkt: Option<usize>,
+    pub drehbuch_zeile: Option<usize>,
+    pub prof_notation_behalten: bool,
+}
+
+/// Deterministic return anchor for a side-branch question in a running non-exercise lesson:
+/// current step (`1..=gesamt`), its title, optional prepared section / script line, and whether
+/// the lesson keeps the script's notation. `None` outside a running lesson or before step 1.
+pub fn seitenast_anker(
+    vault: &Vault,
+    brett: &str,
+    abschnitt_punkt: Option<usize>,
+    drehbuch_zeile: Option<usize>,
+) -> Result<Option<SeitenastKontext>> {
+    let Some(l) = laufend(vault, brett)?.filter(|l| l.ablauf != "uebung") else {
+        return Ok(None);
+    };
+    let Some((schritt, teil)) = l.bei else {
+        return Ok(None);
+    };
+    let Some(s) = l.schritte.get(schritt) else {
+        return Ok(None);
+    };
+    let titel = teil
+        .and_then(|t| s.teile.get(t))
+        .map(|t| format!("{} – {t}", s.titel))
+        .unwrap_or_else(|| s.titel.clone());
+    let abschnitt_punkt = match abschnitt_punkt {
+        Some(p) => Some(p),
+        None => {
+            let log = protokoll::lesen(vault, Some(brett))?;
+            hat_vorbereiteten_abschnitt(vault, &l, &log, schritt)?.then_some(schritt)
+        }
+    };
+    Ok(Some(SeitenastKontext {
+        plan_id: l.plan,
+        titel,
+        schritt_nr: schritt + 1,
+        gesamt: l.schritte.len(),
+        abschnitt_punkt,
+        drehbuch_zeile,
+        prof_notation_behalten: l.stil.is_none_or(|st| st.naehe == Naehe::Genau),
+    }))
+}
+
+/// Formats [`ZWISCHENFRAGE`] with the concrete return anchor of `anker`.
+pub fn zwischenfrage_mit_anker(anker: &SeitenastKontext) -> String {
+    let naechster = if anker.schritt_nr < anker.gesamt {
+        format!(", kein Vorwegnehmen von Schritt {}", anker.schritt_nr + 1)
+    } else {
+        String::new()
+    };
+    let notation = if anker.prof_notation_behalten {
+        " Behalte die Notation aus dem Skriptum bei."
+    } else {
+        ""
+    };
+    format!(
+        "{ZWISCHENFRAGE}Danach springen wir zurück zu Schritt {}/{} ({}). \
+         Keine Kontrollfrage{naechster}.{notation}\n",
+        anker.schritt_nr, anker.gesamt, anker.titel,
+    )
+}
+
+/// True when step `schritt` of `l` has an active prepared `Erklaer` section (`wb_abschnitt`),
+/// either via `wb_abspiel` (within `bis`) or directly under `l.plan`.
+fn hat_vorbereiteten_abschnitt(
+    vault: &Vault,
+    l: &Lauf,
+    log: &[Map<String, Value>],
+    schritt: usize,
+) -> Result<bool> {
+    if let Some(ab) = log.iter().rev().find(|e| {
+        e.get("art").and_then(Value::as_str) == Some("wb_abspiel")
+            && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
+    }) {
+        let bis = ab.get("bis").and_then(Value::as_u64).map(|b| b as usize);
+        if bis.is_some_and(|b| schritt >= b) {
+            return Ok(false);
+        }
+        if let Some(vorb) = ab.get("abschnitte").and_then(Value::as_str) {
+            if crate::erklaer::abschnitte(vault, vorb)?
+                .iter()
+                .any(|a| a.punkt == schritt)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(crate::erklaer::abschnitte(vault, &l.plan)?
+        .iter()
+        .any(|a| a.punkt == schritt))
+}
+
+/// True when a standalone tile (`brett_lege`, not part of a `wb_block`) was laid on `brett`
+/// during the active step of `l`.
+fn hat_gelegte_kachel_im_punkt(
+    vault: &Vault,
+    brett: &str,
+    l: &Lauf,
+    log: &[Map<String, Value>],
+) -> Result<bool> {
+    let Some(pos) = log.iter().rposition(|e| {
+        e.get("art").and_then(Value::as_str) == Some("wb_schritt")
+            && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
+    }) else {
+        return Ok(false);
+    };
+    let Some(seit) = log[pos]
+        .get("t")
+        .and_then(Value::as_str)
+        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+    else {
+        return Ok(false);
+    };
+    let mut block_kacheln = std::collections::HashSet::new();
+    for e in log {
+        if e.get("art").and_then(Value::as_str) != Some("wb_block") {
+            continue;
+        }
+        for k in e
+            .get("kacheln")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            block_kacheln.insert(k);
+        }
+        for k in e
+            .get("schritte")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.get("kachel").and_then(Value::as_str))
+        {
+            block_kacheln.insert(k);
+        }
+    }
+    Ok(gelegt(vault, brett)?
+        .iter()
+        .any(|(t, id)| *t >= seit && !block_kacheln.contains(id.as_str())))
+}
+
+/// True when the active step of a running lesson already has prepared content (`wb_abschnitt`)
+/// or a tile laid via `brett_lege`, even without a `wb_block`.
+fn punkt_hat_vorbereiteten_inhalt(
+    vault: &Vault,
+    brett: &str,
+    log: &[Map<String, Value>],
+) -> Result<bool> {
+    let Some(l) = laufend(vault, brett)?.filter(|l| l.ablauf != "uebung") else {
+        return Ok(false);
+    };
+    let Some((schritt, _)) = l.bei else {
+        return Ok(false);
+    };
+    Ok(hat_vorbereiteten_abschnitt(vault, &l, log, schritt)?
+        || hat_gelegte_kachel_im_punkt(vault, brett, &l, log)?)
+}
+
 /// A question he types while a lesson runs is one in between (test point 8). Not in an exercise
-/// (the theory he asks for there is a block, test point 35) and not while an open question waits
-/// for his answer (after „Was wäre wenn“ the tutor draws the consequence).
+/// (the theory he asks for there is a block, test point 35), not while an open question waits
+/// for his answer (after „Was wäre wenn“ the tutor draws the consequence), and not while a
+/// question slip has un-ticked questions (an empty slip does not block).
 pub fn zwischenfrage_moeglich(vault: &Vault, brett: &str) -> Result<bool> {
+    let hat_offene_fragen = super::zettel::stand(vault, brett)?.is_some_and(|s| {
+        s.offen
+            && s.zettelart == protokoll::ZettelArt::Frage
+            && s.eintraege.iter().any(|e| !e.abgehakt)
+    });
     Ok(laufend(vault, brett)?.is_some_and(|l| l.ablauf != "uebung")
         && protokoll::offene_frage(vault, brett)?.is_none()
-        && !super::zettel::offene_fragen(vault, brett)?)
+        && !hat_offene_fragen)
 }
 
 /// [`zwischenfrage_moeglich`], and his question is the last thing: `wb_unterbrochen` after a
-/// `wb_block` of the current dot, with no `wb_frage_offen` since. Then the tutor lays no new tile
-/// and asks no check question; the next „Weiter“ ends it. A dot without a block is not shown yet
-/// (its round was cut off), and a form of question he asked for draws its consequence.
+/// `wb_block` or prepared content (`wb_abschnitt` / `brett_lege`) of the current dot, with no
+/// `wb_frage_offen` since. Then the tutor lays no new tile and asks no check question; the next
+/// „Weiter“ ends it. A dot without content is not shown yet (its round was cut off), and a form
+/// of question he asked for draws its consequence.
 pub fn nur_zeigen(vault: &Vault, brett: &str) -> Result<bool> {
     if !zwischenfrage_moeglich(vault, brett)? {
         return Ok(false);
     }
+    let log = protokoll::lesen(vault, Some(brett))?;
     let mut gefragt = false;
-    for e in protokoll::lesen(vault, Some(brett))?.iter().rev() {
+    for e in log.iter().rev() {
         match e.get("art").and_then(Value::as_str) {
             Some("wb_frage_offen") if !gefragt => return Ok(false),
             Some("wb_unterbrochen") => gefragt = true,
             Some("wb_block") if gefragt => return Ok(true),
-            Some("wb_schritt" | "wb_plan") => return Ok(false),
+            Some("wb_schritt" | "wb_plan") => {
+                return if gefragt {
+                    punkt_hat_vorbereiteten_inhalt(vault, brett, &log)
+                } else {
+                    Ok(false)
+                };
+            }
             _ => {}
         }
     }
-    Ok(false)
+    if gefragt {
+        punkt_hat_vorbereiteten_inhalt(vault, brett, &log)
+    } else {
+        Ok(false)
+    }
 }
 
 /// The main tile of dot `schritt` (KW1: its Erklärkachel, else the first of its first block).
@@ -3511,17 +3697,21 @@ pub fn zeige_zwischenfrage(
     Ok(Some(kachel.clone()))
 }
 
-/// The current dot of the lesson has a block already: only then is a question typed in it one in
-/// between (`wb_unterbrochen` once, PR #651, Prüfer 2).
+/// The current dot of the lesson has a block or prepared content (`wb_abschnitt` / `brett_lege`)
+/// already: only then is a question typed in it one in between (`wb_unterbrochen` once, PR #651,
+/// Prüfer 2; DID-02).
 pub fn punkt_hat_block(vault: &Vault, brett: &str) -> Result<bool> {
-    for e in protokoll::lesen(vault, Some(brett))?.iter().rev() {
+    let log = protokoll::lesen(vault, Some(brett))?;
+    for e in log.iter().rev() {
         match e.get("art").and_then(Value::as_str) {
             Some("wb_block") => return Ok(true),
-            Some("wb_schritt" | "wb_plan") => return Ok(false),
+            Some("wb_schritt" | "wb_plan") => {
+                return punkt_hat_vorbereiteten_inhalt(vault, brett, &log);
+            }
             _ => {}
         }
     }
-    Ok(false)
+    punkt_hat_vorbereiteten_inhalt(vault, brett, &log)
 }
 
 /// The dot after the current one: the first after Go, then the next part, else the next step;
