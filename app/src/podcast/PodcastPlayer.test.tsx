@@ -198,4 +198,73 @@ describe("PodcastPlayer and PodcastMiniLeiste", () => {
     expect(springeSpy).not.toHaveBeenCalled();
     expect(oeffnenSpy).not.toHaveBeenCalled();
   });
+
+  it("exports audio via Rust save dialog without JS save() and handles cancel and errors", async () => {
+    vi.mocked(api.podcastExportieren)
+      .mockResolvedValueOnce({
+        pfad: "/tmp/optik-player-01.wav",
+        format: "wav",
+        bytes: 4096,
+      })
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error("Zielpfad für den Audio-Export muss auf `.wav` enden."));
+
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+    await act(async () => {
+      root.render(
+        <PodcastPlayer
+          fachId="optik"
+          folge={testFolge}
+          audioUrl={null}
+          onZurueck={() => {}}
+          onAktualisiert={() => {}}
+        />,
+      );
+    });
+
+    const exportBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Audio exportieren"),
+    )!;
+
+    // 1. Successful export shows status message and passes only (fachId, slug).
+    await act(async () => {
+      exportBtn.click();
+    });
+    expect(api.podcastExportieren).toHaveBeenNthCalledWith(1, "optik", "optik-player-01");
+    expect(el.querySelector('[role="status"]')?.textContent).toContain(
+      "Exportiert als WAV (/tmp/optik-player-01.wav).",
+    );
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+
+    // 2. Cancelled dialog (null) clears previous status and shows no error.
+    await act(async () => {
+      exportBtn.click();
+    });
+    expect(api.podcastExportieren).toHaveBeenNthCalledWith(2, "optik", "optik-player-01");
+    expect(el.querySelector('[role="status"]')).toBeNull();
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+
+    // 3. Backend error shows alert.
+    await act(async () => {
+      exportBtn.click();
+    });
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain(".wav");
+
+    // 4. Button label never promises MP3 even if metadata mentions .mp3.
+    await act(async () => {
+      root.render(
+        <PodcastPlayer
+          fachId="optik"
+          folge={{ ...testFolge, audio_datei: "legacy.mp3" }}
+          audioUrl={null}
+          onZurueck={() => {}}
+          onAktualisiert={() => {}}
+        />,
+      );
+    });
+    expect(el.textContent).toContain("Audio exportieren");
+    expect(el.textContent).not.toContain("Als MP3 exportieren");
+  });
 });

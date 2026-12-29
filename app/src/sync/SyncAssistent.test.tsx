@@ -10,6 +10,8 @@ import type { SyncV2KonfigAntwort, SyncV2KonfigEingabe } from "./befehle";
 
 let speichernAntwort: SyncV2KonfigAntwort | null = null;
 let gespeicherteEingabe: SyncV2KonfigEingabe | null = null;
+let gespeicherteEingaben: SyncV2KonfigEingabe[] = [];
+let speichernFehlerBeiAufruf: number | null = null;
 let testFehler: string | null = null;
 let schluesselFehler: string | null = null;
 let lesenAntwort: SyncV2KonfigAntwort | null = null;
@@ -23,12 +25,20 @@ vi.mock("@tauri-apps/api/core", () => ({
       throw `unbekannter Befehl ${befehl}`;
     }
     if (befehl === "sync_v2_konfig_speichern") {
-      gespeicherteEingabe = args?.eingabe ?? null;
+      if (args?.eingabe) {
+        gespeicherteEingabe = args.eingabe;
+        gespeicherteEingaben.push(args.eingabe);
+      }
+      if (speichernFehlerBeiAufruf === gespeicherteEingaben.length) {
+        throw "Schlüsselbund nicht erreichbar";
+      }
       return (
         speichernAntwort ?? {
           konfig: args!.eingabe!.konfig,
-          hat_geheimnis: true,
-          hat_e2e_schluessel: args!.eingabe!.konfig.e2e_aktiv,
+          hat_geheimnis: Boolean(args!.eingabe!.geheimnis) || (!args!.eingabe!.geheimnis_loeschen && args!.eingabe!.konfig.ziel !== "aus"),
+          hat_e2e_schluessel:
+            Boolean(args!.eingabe!.e2e_schluessel) ||
+            (!args!.eingabe!.e2e_schluessel_loeschen && args!.eingabe!.konfig.e2e_aktiv),
         }
       );
     }
@@ -66,6 +76,8 @@ describe("SyncAssistent", () => {
   beforeEach(() => {
     speichernAntwort = null;
     gespeicherteEingabe = null;
+    gespeicherteEingaben = [];
+    speichernFehlerBeiAufruf = null;
     testFehler = null;
     schluesselFehler = null;
     lesenAntwort = null;
@@ -125,10 +137,11 @@ describe("SyncAssistent", () => {
     expect(onGespeichert).toHaveBeenCalledTimes(1);
   });
 
-  it("supports WebDAV setup with Bearer token and shows connection test error cleanly", async () => {
+  it("supports WebDAV setup with Bearer token and rolls back cleanly on connection test error", async () => {
+    const onGespeichert = vi.fn();
     testFehler = "Server antwortete mit 401 Unauthorized";
     await act(async () => {
-      root.render(<SyncAssistent onGespeichert={vi.fn()} onSchliessen={vi.fn()} />);
+      root.render(<SyncAssistent onGespeichert={onGespeichert} onSchliessen={vi.fn()} />);
     });
 
     await act(async () => klickKnopf(ziel, "WebDAV"));
@@ -150,12 +163,46 @@ describe("SyncAssistent", () => {
 
     await act(async () => {
       klickKnopf(ziel, "Speichern & testen");
-      for (let i = 0; i < 6; i++) await Promise.resolve();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
     });
-    expect(gespeicherteEingabe?.konfig.ziel).toBe("webdav");
-    expect(gespeicherteEingabe?.konfig.webdav_bearer).toBe(true);
-    expect(gespeicherteEingabe?.konfig.e2e_aktiv).toBe(false);
+    expect(gespeicherteEingaben).toHaveLength(2);
+    expect(gespeicherteEingaben[0].konfig.ziel).toBe("webdav");
+    expect(gespeicherteEingaben[0].konfig.webdav_bearer).toBe(true);
+    expect(gespeicherteEingaben[0].konfig.e2e_aktiv).toBe(false);
+    // Rollback restores "aus" and deletes the newly written bad credential.
+    expect(gespeicherteEingaben[1].konfig.ziel).toBe("aus");
+    expect(gespeicherteEingaben[1].geheimnis_loeschen).toBe(true);
+    expect(onGespeichert).not.toHaveBeenCalled();
+    expect(syncV2Store.zustand().konfigAntwort?.konfig.ziel).toBe("aus");
     expect(ziel.textContent).toContain("401 Unauthorized");
+  });
+
+  it("keeps store honest and reports failure when rollback after failed connection test also fails", async () => {
+    const onGespeichert = vi.fn();
+    testFehler = "403 Forbidden";
+    speichernFehlerBeiAufruf = 2;
+    await act(async () => {
+      root.render(<SyncAssistent onGespeichert={onGespeichert} onSchliessen={vi.fn()} />);
+    });
+
+    await act(async () => klickKnopf(ziel, "WebDAV"));
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-endpoint")!, "https://dav.example.com/vault");
+      klickKnopf(ziel, "Bearer-Token");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-geheimnis")!, "tok_abc");
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => ziel.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+    await act(async () => klickKnopf(ziel, "Weiter"));
+
+    await act(async () => {
+      klickKnopf(ziel, "Speichern & testen");
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(onGespeichert).toHaveBeenCalledTimes(1);
+    expect(ziel.textContent).toContain("403 Forbidden");
+    expect(ziel.textContent).toContain("Zurücksetzen fehlgeschlagen");
   });
 
   it("blocks step 2 when E2E is active without generated, entered, or stored key", async () => {
@@ -279,6 +326,114 @@ describe("SyncAssistent", () => {
     await act(async () => klickKnopf(ziel, "Weiter"));
     expect(ziel.textContent).toContain("bereits ein E2E-Schlüssel gespeichert");
     expect(ziel.textContent).not.toContain("Schlüssel erzeugen");
+  });
+
+  it("never deletes an existing E2E key on rollback after disconnect + restart and refreshes status on duplicate key generation", async () => {
+    const initialAus: SyncV2KonfigAntwort = {
+      konfig: {
+        ziel: "aus",
+        endpoint: "",
+        bucket: "",
+        region: "auto",
+        prefix: "",
+        zugang: "",
+        webdav_bearer: false,
+        selektiv: {
+          logs: true,
+          notizen_latex: true,
+          pdfs: true,
+          podcasts_audio: true,
+          bilder: true,
+        },
+        e2e_aktiv: true,
+        takt_s: 30,
+      },
+      hat_geheimnis: false,
+      hat_e2e_schluessel: false,
+    };
+    testFehler = "401 Unauthorized";
+    schluesselFehler = "Im Schlüsselbund ist bereits ein E2E-Schlüssel gespeichert.";
+    lesenAntwort = { ...initialAus, hat_e2e_schluessel: true };
+
+    await act(async () => {
+      root.render(
+        <SyncAssistent initial={initialAus} onGespeichert={vi.fn()} onSchliessen={vi.fn()} />,
+      );
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-endpoint")!, "https://acct.r2.cloudflarestorage.com");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-bucket")!, "mein-vault");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-zugang")!, "AKIA123");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-geheimnis")!, "SECRET456");
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+
+    // Clicking "Schlüssel erzeugen" fails because an E2E key already exists -> refreshes status.
+    await act(async () => {
+      klickKnopf(ziel, "Schlüssel erzeugen");
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(ziel.textContent).toContain("bereits ein E2E-Schlüssel gespeichert");
+
+    // Re-entering the recovery key on a failed connection test must NEVER delete the E2E key on rollback.
+    await act(async () => {
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-e2e-eingabe")!, "ABCD-EFGH-IJKL-MNOP");
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      klickKnopf(ziel, "Speichern & testen");
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(gespeicherteEingaben).toHaveLength(2);
+    expect(gespeicherteEingaben[1].konfig.ziel).toBe("aus");
+    expect(gespeicherteEingaben[1].geheimnis_loeschen).toBe(true);
+    expect(gespeicherteEingaben[1].e2e_schluessel_loeschen).toBeFalsy();
+  });
+
+  it("warns when a failed connection test overwrote an existing E2E key in the keychain", async () => {
+    const s3MitE2e: SyncV2KonfigAntwort = {
+      konfig: {
+        ziel: "s3",
+        endpoint: "https://acct.r2.cloudflarestorage.com",
+        bucket: "mein-vault",
+        region: "auto",
+        prefix: "",
+        zugang: "AKIA123",
+        webdav_bearer: false,
+        selektiv: {
+          logs: true,
+          notizen_latex: true,
+          pdfs: true,
+          podcasts_audio: true,
+          bilder: true,
+        },
+        e2e_aktiv: true,
+        takt_s: 30,
+      },
+      hat_geheimnis: true,
+      hat_e2e_schluessel: true,
+    };
+    testFehler = "403 Forbidden";
+    await act(async () => {
+      root.render(
+        <SyncAssistent initial={s3MitE2e} onGespeichert={vi.fn()} onSchliessen={vi.fn()} />,
+      );
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-e2e-eingabe")!, "NEUER-KEY-1234-5678");
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      klickKnopf(ziel, "Speichern & testen");
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(gespeicherteEingaben).toHaveLength(2);
+    expect(gespeicherteEingaben[1].e2e_schluessel_loeschen).toBeFalsy();
+    expect(ziel.textContent).toContain("403 Forbidden");
+    expect(ziel.textContent).toContain("vorherige E2E-Schlüssel im Schlüsselbund wurde bereits überschrieben");
   });
 
   it("closes on Escape key", async () => {

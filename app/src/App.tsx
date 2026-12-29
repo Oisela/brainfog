@@ -31,6 +31,7 @@ import { TestvaultRahmen } from "./layout/TestvaultRahmen";
 import { TABS_KEY } from "./notizen/tabs";
 import { ZULETZT_KEY } from "./brett/pdf-leiste";
 import { allesSpeichern } from "./ansichten/notiz-offen";
+import { syncV2Store } from "./sync/store";
 import { VaultContext } from "./vault";
 import { fehlerText, starteVault } from "./vaultStart";
 
@@ -204,6 +205,11 @@ export default function App() {
         setErsterStart("nein");
       },
     );
+  }, [root]);
+
+  useEffect(() => {
+    if (!root) return;
+    return syncV2Store.autoSyncStarten();
   }, [root]);
 
   useEffect(() => {

@@ -4,6 +4,8 @@
 //! so a refusal says, word for word, what is missing. And where the open exercise stands, for
 //! `wo_bin_ich`, so a tutor outside the app knows it without asking.
 
+use std::collections::HashSet;
+
 use chrono::{DateTime, FixedOffset};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -396,40 +398,49 @@ pub struct OffeneUebung {
     pub loesungsblatt: Option<String>,
 }
 
-/// The exercise begun last, if it is still running.
+/// The newest still-running exercise on an existing board.
 pub fn offene(vault: &Vault) -> Result<Option<OffeneUebung>> {
     let log = protokoll::lesen_ref(vault, None)?;
-    let Some(start) = log
-        .iter()
-        .rev()
-        .find(|e| {
-            e.get("art").and_then(Value::as_str) == Some("wb_plan")
-                && e.get("ablauf") == Some(&json!("uebung"))
-        })
-        .cloned()
-    else {
-        return Ok(None);
-    };
-    let text = |k: &str| start.get(k).and_then(Value::as_str).map(str::to_string);
-    let (Some(brett), Some(id)) = (text("brett"), text("plan")) else {
-        return Ok(None);
-    };
-    if plan::laufender_plan(vault, &brett)?.as_deref() != Some(id.as_str()) {
-        return Ok(None);
+    let mut gesehen = HashSet::new();
+    for start in log.iter().rev() {
+        if start.get("art").and_then(Value::as_str) != Some("wb_plan")
+            || start.get("ablauf").and_then(Value::as_str) != Some("uebung")
+        {
+            continue;
+        }
+        let text = |k: &str| start.get(k).and_then(Value::as_str);
+        let (Some(brett), Some(id)) = (text("brett"), text("plan")) else {
+            continue;
+        };
+        // Only the newest plan of each board counts, never an older superseded one.
+        if !gesehen.insert(brett) {
+            continue;
+        }
+        if plan::laufender_plan(vault, brett)?.as_deref() != Some(id) {
+            continue;
+        }
+        let (_, kopf) = match crate::bretter::finde(vault, brett) {
+            Ok(gefunden) => gefunden,
+            Err(Error::Rejected(_)) => continue,
+            Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+                continue
+            }
+            Err(e) => return Err(e),
+        };
+        let teilaufgabe = teilaufgaben(vault, brett)?
+            .into_iter()
+            .find(|t| t.jetzt)
+            .map(|t| t.name);
+        let loesungsblatt = zum_brett(vault, brett)?.map(|b| b.id.to_string());
+        return Ok(Some(OffeneUebung {
+            brett: brett.to_string(),
+            titel: kopf.titel,
+            blatt: text("blatt").map(str::to_string),
+            teilaufgabe,
+            loesungsblatt,
+        }));
     }
-    let (_, kopf) = crate::bretter::finde(vault, &brett)?;
-    let teilaufgabe = teilaufgaben(vault, &brett)?
-        .into_iter()
-        .find(|t| t.jetzt)
-        .map(|t| t.name);
-    let loesungsblatt = zum_brett(vault, &brett)?.map(|b| b.id.to_string());
-    Ok(Some(OffeneUebung {
-        brett,
-        titel: kopf.titel,
-        blatt: text("blatt"),
-        teilaufgabe,
-        loesungsblatt,
-    }))
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -839,5 +850,101 @@ mod tests {
         .unwrap();
         assert_eq!(id_v, z_vorb);
         assert_eq!(blatt_v.abschnitte[0].zeilen[0].vorher.len(), 1);
+    }
+
+    fn uebung_setup() -> (tempfile::TempDir, tempfile::TempDir, Vault, UebungWunsch) {
+        let (dir, v) = test_vault();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("T3")).unwrap();
+        std::fs::write(drive.path().join("T3/Blatt 1.pdf"), "%PDF").unwrap();
+        let vid = crate::dateien::einrichten(&v, drive.path()).unwrap().id;
+        crate::dateien::schalter_setzen(&v, vid, "T3", crate::dateien::Schalter::Cortex, true)
+            .unwrap();
+        crate::dateien::einlesen(&v, vid).unwrap();
+        let blatt_id = crate::dateien::dateien(&v, vid)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == "T3/Blatt 1.pdf")
+            .unwrap()
+            .kennung
+            .to_string();
+        let w = UebungWunsch {
+            cortex: Some("T3".into()),
+            blatt: blatt_id,
+            aufgaben: Vec::new(),
+            theorie_zuerst: false,
+            selbst: true,
+            pruefung: None,
+            erzeugen: false,
+            vorwissen: None,
+            schreibort: Schreibort::App,
+        };
+        (dir, drive, v, w)
+    }
+
+    #[test]
+    fn offene_finds_earlier_open_exercise_after_newer_board_deleted() {
+        let (_dir, _drive, v, w) = uebung_setup();
+        let plan_a = plan::plan_aus("Titel: Blatt A\n1. Aufgabe 1: Test\n   - a) Teil a").unwrap();
+        let plan_b = plan::plan_aus("Titel: Blatt B\n1. Aufgabe 1: Test\n   - a) Teil a").unwrap();
+
+        let a = beginne(&v, &w, &plan_a, um()).unwrap();
+        let brett_a = a.kopf.id.as_str();
+        weiter(&v, brett_a, um()).unwrap();
+
+        let b = beginne(&v, &w, &plan_b, um()).unwrap();
+        let brett_b = b.kopf.id.as_str();
+        weiter(&v, brett_b, um()).unwrap();
+        assert_eq!(offene(&v).unwrap().unwrap().brett, brett_b);
+
+        crate::bretter::whiteboards::loeschen(&v, brett_b).unwrap();
+        let gefunden = offene(&v).unwrap().unwrap();
+        assert_eq!(gefunden.brett, brett_a);
+        assert_eq!(gefunden.titel, "Blatt A");
+    }
+
+    #[test]
+    fn offene_finds_earlier_open_exercise_after_newer_board_finished() {
+        let (_dir, _drive, v, w) = uebung_setup();
+        let plan_a = plan::plan_aus("Titel: Blatt A\n1. Aufgabe 1: Test\n   - a) Teil a").unwrap();
+        let plan_b = plan::plan_aus("Titel: Blatt B\n1. Aufgabe 1: Test\n   - a) Teil a").unwrap();
+
+        let a = beginne(&v, &w, &plan_a, um()).unwrap();
+        let brett_a = a.kopf.id.as_str();
+        weiter(&v, brett_a, um()).unwrap();
+
+        let b = beginne(&v, &w, &plan_b, um()).unwrap();
+        let brett_b = b.kopf.id.as_str();
+        weiter(&v, brett_b, um()).unwrap();
+        assert_eq!(offene(&v).unwrap().unwrap().brett, brett_b);
+
+        crate::bretter::uebung::zeitdruck(&v, brett_b, um()).unwrap();
+        let gefunden = offene(&v).unwrap().unwrap();
+        assert_eq!(gefunden.brett, brett_a);
+        assert_eq!(gefunden.titel, "Blatt A");
+    }
+
+    #[test]
+    fn offene_does_not_fall_back_to_older_plan_on_same_board() {
+        let (_dir, _drive, v, w) = uebung_setup();
+        let plan_a = plan::plan_aus("Titel: Blatt A\n1. Aufgabe 1: Test\n   - a) Teil a").unwrap();
+
+        let a = beginne(&v, &w, &plan_a, um()).unwrap();
+        let brett_a = a.kopf.id.as_str();
+        weiter(&v, brett_a, um()).unwrap();
+
+        // Append a newer exercise plan on the same board and finish it without closing the older one.
+        let mut neuer_plan = protokoll::lesen(&v, Some(brett_a))
+            .unwrap()
+            .into_iter()
+            .find(|e| e.get("art").and_then(Value::as_str) == Some("wb_plan"))
+            .unwrap();
+        let neue_id = Id::new().to_string();
+        neuer_plan.insert("plan".into(), json!(neue_id));
+        protokoll::schreibe(&v, neuer_plan, um()).unwrap();
+        let ende = json!({"art": "wb_plan_ende", "brett": brett_a, "plan": neue_id});
+        protokoll::schreibe(&v, ende.as_object().unwrap().clone(), um()).unwrap();
+
+        assert!(offene(&v).unwrap().is_none());
     }
 }

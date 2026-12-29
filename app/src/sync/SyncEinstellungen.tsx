@@ -311,7 +311,7 @@ export function SyncEinstellungen() {
           initial={aktuelleAntwort}
           portal
           onGespeichert={(antwort) => {
-            syncV2Store.setzeKonfigAntwort(antwort);
+            syncV2Store.setzeKonfigAntwort(antwort, true);
             setLaden({ art: "da", antwort });
           }}
           onSchliessen={() => setAssistentOffen(false)}

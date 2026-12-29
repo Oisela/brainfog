@@ -1605,29 +1605,33 @@ fn bild_pruefen(b64: &str) -> Result<(), String> {
     feedback::pruefe_anhang(&bytes).map(|_| ())
 }
 
-/// Canonical paths recently dropped onto the native window, so `feedback_bild_lesen` only reads
-/// files the user explicitly dropped (or files inside the open vault / Datei-Vaults).
+/// Canonical paths recently dropped onto the native window, so `feedback_bild_lesen` and
+/// `dateien_hineinlegen` only read files the user explicitly dropped (or files inside the open
+/// vault / Datei-Vaults).
 #[derive(Default)]
-struct AbwurfPfade(Mutex<std::collections::VecDeque<std::path::PathBuf>>);
+pub(crate) struct AbwurfPfade(Mutex<std::collections::VecDeque<std::path::PathBuf>>);
 
 impl AbwurfPfade {
-    const MAX: usize = 32;
+    const MAX: usize = 1024;
 
-    fn merken(&self, pfade: &[std::path::PathBuf]) {
+    pub(crate) fn merken(&self, pfade: &[std::path::PathBuf]) {
         let mut liste = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // Never evict earlier files of the same native bulk drop event.
+        let limit = Self::MAX.max(pfade.len());
         for p in pfade {
             if let Ok(echt) = std::fs::canonicalize(p) {
-                if !liste.iter().any(|x| x == &echt) {
-                    if liste.len() >= Self::MAX {
-                        liste.pop_front();
-                    }
-                    liste.push_back(echt);
+                if let Some(pos) = liste.iter().position(|x| x == &echt) {
+                    liste.remove(pos);
                 }
+                while liste.len() >= limit {
+                    liste.pop_front();
+                }
+                liste.push_back(echt);
             }
         }
     }
 
-    fn enthaelt(&self, echt: &Path) -> bool {
+    pub(crate) fn enthaelt(&self, echt: &Path) -> bool {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1636,7 +1640,7 @@ impl AbwurfPfade {
     }
 }
 
-fn pfad_im_vault(state: &AppState, echt: &Path) -> bool {
+pub(crate) fn pfad_im_vault(state: &AppState, echt: &Path) -> bool {
     let Ok(guard) = state.vault.lock() else {
         return false;
     };
@@ -1656,18 +1660,27 @@ fn pfad_im_vault(state: &AppState, echt: &Path) -> bool {
     })
 }
 
+pub(crate) fn erlaubter_abwurf_pfad(
+    state: &AppState,
+    abwurf: &AbwurfPfade,
+    pfad: &Path,
+) -> Result<std::path::PathBuf, String> {
+    let echt = std::fs::canonicalize(pfad).map_err(|_| "Datei nicht lesbar.".to_string())?;
+    if !abwurf.enthaelt(&echt) && !pfad_im_vault(state, &echt) {
+        return Err(
+            "Diese Datei liegt außerhalb der erlaubten Ordner (nur im Vault oder direkt ins Fenster gezogen)."
+                .to_string(),
+        );
+    }
+    Ok(echt)
+}
+
 fn feedback_bild_lesen_erlaubt(
     state: &AppState,
     abwurf: &AbwurfPfade,
     pfad: &Path,
 ) -> Result<String, String> {
-    let echt = std::fs::canonicalize(pfad).map_err(|_| "Bild nicht lesbar".to_string())?;
-    if !abwurf.enthaelt(&echt) && !pfad_im_vault(state, &echt) {
-        return Err(
-            "Dieses Bild liegt außerhalb der erlaubten Ordner (nur im Vault oder direkt ins Fenster gezogen)."
-                .to_string(),
-        );
-    }
+    let echt = erlaubter_abwurf_pfad(state, abwurf, pfad)?;
     bild_als_data_url(&echt)
 }
 
@@ -2761,6 +2774,7 @@ pub fn run() {
             dateien::cortex_durchsehen,
             dateien::cortex_einrichten,
             dateien::cortex_entfernen,
+            dateien::cortex_auffrischen,
             dateien::cortex_lernregeln,
             dateien::cortex_lernregel_speichern,
             dateien::cortex_lernregel_entfernen,
@@ -4415,6 +4429,58 @@ mod tests {
         // After native window drop: allowed.
         abwurf.merken(std::slice::from_ref(&fremd));
         assert!(feedback_bild_lesen_erlaubt(&state, &abwurf, &fremd).is_ok());
+    }
+
+    #[test]
+    fn abwurf_pfade_keeps_all_files_of_large_single_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfade: Vec<_> = (0..40)
+            .map(|i| {
+                let p = dir.path().join(format!("blatt-{i:02}.pdf"));
+                std::fs::write(&p, b"%PDF-1.4").unwrap();
+                p
+            })
+            .collect();
+
+        let state = AppState::default();
+        let abwurf = AbwurfPfade::default();
+        abwurf.merken(&pfade);
+
+        // Even the very first file of a >32-file bulk drop must stay allowlisted.
+        for p in &pfade {
+            assert!(
+                erlaubter_abwurf_pfad(&state, &abwurf, p).is_ok(),
+                "expected {:?} to remain in AbwurfPfade",
+                p
+            );
+        }
+    }
+
+    #[test]
+    fn abwurf_pfade_refreshes_known_file_in_bulk_drop_at_max() {
+        let dir = tempfile::tempdir().unwrap();
+        let alt_behalten = dir.path().join("bekannt.pdf");
+        let alt_verdrangt = dir.path().join("alt.pdf");
+        std::fs::write(&alt_behalten, b"%PDF").unwrap();
+        std::fs::write(&alt_verdrangt, b"%PDF").unwrap();
+
+        let mut zweiter_drop = Vec::with_capacity(AbwurfPfade::MAX);
+        zweiter_drop.push(alt_behalten.clone());
+        for i in 1..AbwurfPfade::MAX {
+            let p = dir.path().join(format!("f-{i:04}.pdf"));
+            std::fs::write(&p, b"%PDF").unwrap();
+            zweiter_drop.push(p);
+        }
+
+        let state = AppState::default();
+        let abwurf = AbwurfPfade::default();
+        abwurf.merken(&[alt_behalten.clone(), alt_verdrangt.clone()]);
+        abwurf.merken(&zweiter_drop);
+
+        // The previously dropped file included again in a MAX-sized bulk drop must stay allowlisted.
+        assert!(erlaubter_abwurf_pfad(&state, &abwurf, &alt_behalten).is_ok());
+        assert!(erlaubter_abwurf_pfad(&state, &abwurf, zweiter_drop.last().unwrap()).is_ok());
+        assert!(erlaubter_abwurf_pfad(&state, &abwurf, &alt_verdrangt).is_err());
     }
 
     #[test]

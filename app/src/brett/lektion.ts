@@ -16,6 +16,7 @@ import { mitUebungLiveBlick } from "../liveblick/uebungBruecke";
 import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { planKontextText, planOrt } from "./planOrt";
+import { tutorBrett } from "./seite";
 import { leiste } from "../sprache/LeisteKnoepfe";
 import { liveModus } from "../sprache/live";
 import { istVerdeckteRunde } from "../tutor/frei/verdeckt";
@@ -476,9 +477,10 @@ let imChatGesehen: string | null = null;
 export async function lektionImChat(merken = false, beiOeffnen?: () => void): Promise<void> {
   const z = await invoke<LektionImChat | null>("tutor_lektion_im_chat").catch(() => null);
   const schluessel = z?.t ?? null;
-  if (schluessel === imChatGesehen) return;
+  // A window open: the line stays unseen, so the next line of the log opens it after.
+  if (schluessel === imChatGesehen || (!merken && z && lektionFenster.gezeigt())) return;
   imChatGesehen = schluessel;
-  if (z && !merken && !lektionFenster.gezeigt()) {
+  if (z && !merken) {
     lektionFenster.oeffne({ cortex: z.cortex, dateien: z.dateien, was: z.was, seite: z.seite });
     beiOeffnen?.();
   }
@@ -506,6 +508,7 @@ export function useLektionImChat(beiOeffnen?: () => void, api: BrettApi = tauriB
 // The plan of each board as last read, and the boards whose last "Weiter" failed: the next one
 // asks for the same dot again (`nochmal`, K4 M2), as the core wrote that dot already.
 const staende = new Map<string, PlanStand | null>();
+const leseGen = new Map<string, number>();
 const wieder = new Set<string>();
 const hoerer = new Set<() => void>();
 const melde = () => hoerer.forEach((l) => l());
@@ -519,17 +522,22 @@ export const plan = {
     return () => void hoerer.delete(l);
   },
   async lies(brett: string): Promise<void> {
+    const gen = (leseGen.get(brett) ?? 0) + 1;
+    leseGen.set(brett, gen);
+    let neu: PlanStand | null = null;
     try {
-      staende.set(brett, await lektionApi.stand(brett));
+      neu = await lektionApi.stand(brett);
     } catch {
       // Outside the app or a board without a log: no dots, the board works as before.
-      staende.set(brett, null);
     }
+    if (leseGen.get(brett) !== gen) return;
+    staende.set(brett, neu);
     melde();
   },
   /** For tests only. */
   leere() {
     staende.clear();
+    leseGen.clear();
     wieder.clear();
     melde();
   },
@@ -708,8 +716,9 @@ chat.abonniere(() => {
       halte(a);
     }
   } else {
+    const aktiv = tutorBrett.zustand()?.brett;
     for (const [brett, a] of abspiele) {
-      if (a.pausiert && !gestoppteBretter.has(brett)) {
+      if (a.pausiert && !gestoppteBretter.has(brett) && brett === aktiv && a.tafel && kacheln.has(a.tafel)) {
         a.pausiert = false;
         spieleKachel(a);
       }
@@ -777,6 +786,13 @@ export const abspiel = {
   beginne(brett: string, abschnitte: ErklaerAbschnitt[]) {
     abspiele.set(brett, { abschnitte, punkt: null, zeile: 0, tafel: null });
   },
+  /** Stops running playback and clears pause state when leaving `brett`. */
+  verlasse(brett: string) {
+    const a = abspiele.get(brett);
+    if (!a) return;
+    a.pausiert = false;
+    halte(a);
+  },
   /** E5: the board's pointer hands over to the explanation tile laid as element `el`, at `punkt` (shares of the tile). */
   mausAn(el: string, punkt: [number, number]) {
     for (const [tafel, e] of kachelEl) if (e === el) kacheln.get(tafel)?.befehl({ maus: punkt });
@@ -786,7 +802,12 @@ export const abspiel = {
     if (!bruecke) {
       kacheln.delete(tafel);
       kachelEl.delete(tafel);
-      for (const a of abspiele.values()) if (a.tafel === tafel) halte(a);
+      for (const a of abspiele.values()) {
+        if (a.tafel === tafel) {
+          a.pausiert = false;
+          halte(a);
+        }
+      }
       return;
     }
     kacheln.set(tafel, bruecke);
@@ -834,8 +855,9 @@ export async function ladeAbspiel(brett: string, abschnitte: string, geplant: nu
     abspiel.beginne(brett, bereit);
     // SL2239 (#2239): after a restart / next day, restore the current step & tile from the core plan
     // so playback never loses its exact position or rewinds to completed chapters.
+    // For exercises, keep `punkt: null` so `uebungAbspielWeiter` asks `tutor_uebung_theorie_abschnitt` first.
     const st = plan.stand(brett);
-    const aktIdx = st && !st.fertig ? st.schritte.findIndex((s) => s.stand === "aktuell") : -1;
+    const aktIdx = st && !st.fertig && st.ablauf !== "uebung" ? st.schritte.findIndex((s) => s.stand === "aktuell") : -1;
     const a = abspiele.get(brett);
     if (a && aktIdx >= 0) {
       const ab = bereit.find((x) => x.punkt === aktIdx);

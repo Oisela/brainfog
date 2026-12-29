@@ -127,8 +127,10 @@ export function syncV2VerbindungTesten(): Promise<void> {
   return invoke<void>("sync_v2_verbindung_testen");
 }
 
-export function syncV2Abgleichen(): Promise<SyncV2BerichtDto> {
-  return invoke<SyncV2BerichtDto>("sync_v2_abgleichen");
+export function syncV2Abgleichen(automatisch = false): Promise<SyncV2BerichtDto> {
+  return automatisch
+    ? invoke<SyncV2BerichtDto>("sync_v2_abgleichen", { automatisch: true })
+    : invoke<SyncV2BerichtDto>("sync_v2_abgleichen");
 }
 
 export function syncV2SchluesselErstellen(): Promise<string> {

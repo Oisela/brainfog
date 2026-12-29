@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Bruecke } from "../../applet/bruecke";
 import type { AppletHandle } from "../../applet/AppletRahmen";
 import { abKachel, abspiel, befehleFuer, ladeAbspiel, lektionFenster, nachspielen, plan, planWeiter } from "../lektion";
+import { tutorBrett } from "../seite";
 import { chat } from "../chat";
 import { lesezeit } from "../block";
 import { tempo } from "../tempo";
@@ -832,8 +833,11 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
   it("resumes an explainer tile script after pause and unpause", async () => {
     vi.useFakeTimers();
     try {
+      tutorBrett.setze({ art: "brett", brett: "B", titel: "Gauß" });
       abspiel.beginne("B", abschnitte);
       await act(async () => planWeiter("B"));
+      await act(async () => root.render(<TafelKarte el={{ id: elemente[0].id as string, ziel: TAFEL }} style={{}} />));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
       expect(chat.zustand().satz).toBe("Eine Linie mit Ladung.");
       await act(async () => chat.setze({ angehalten: true }));
       await act(async () => vi.advanceTimersByTimeAsync(60_000));
@@ -842,6 +846,7 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
       await act(async () => vi.advanceTimersByTimeAsync(lesezeit("Eine Linie mit Ladung.", tempo.wert())));
       expect(chat.zustand().satz).toBe("Das setzen wir ein.");
     } finally {
+      tutorBrett.setze(null);
       vi.useRealTimers();
     }
   });

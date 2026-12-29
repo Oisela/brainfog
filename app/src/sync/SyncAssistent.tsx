@@ -30,7 +30,10 @@ export function SyncAssistent({
   onGespeichert,
   onSchliessen,
 }: SyncAssistentProps) {
-  const start = initial?.konfig ?? standardKonfig();
+  const [gespeicherteBasis, setGespeicherteBasis] = useState<SyncV2KonfigAntwort | null>(
+    initial ?? null,
+  );
+  const start = gespeicherteBasis?.konfig ?? standardKonfig();
   const [schritt, setSchritt] = useState(0);
   const [ziel, setZiel] = useState<SyncV2Ziel>(start.ziel === "aus" ? "s3" : start.ziel);
   const [endpoint, setEndpoint] = useState(start.endpoint);
@@ -50,13 +53,14 @@ export function SyncAssistent({
   const zeigeLaden = useNachVerzoegerung(laeuft, 200);
   const [fehler, setFehler] = useState<string | null>(null);
   const [testErfolg, setTestErfolg] = useState(false);
-  const hatGespeichertesGeheimnis = initial?.hat_geheimnis ?? false;
+  const hatGespeichertesGeheimnis = gespeicherteBasis?.hat_geheimnis ?? false;
   const [schluesselErzeugt, setSchluesselErzeugt] = useState(false);
-  const hatGespeichertenSchluessel = schluesselErzeugt || (initial?.hat_e2e_schluessel ?? false);
+  const hatGespeichertenSchluessel =
+    schluesselErzeugt || (gespeicherteBasis?.hat_e2e_schluessel ?? false);
   // Switching backend or WebDAV auth mode must not silently reuse the old credential from the keychain.
   const geheimnisGesperrt =
-    ziel !== (initial?.konfig.ziel ?? "aus") ||
-    (ziel === "webdav" && webdavBearer !== (initial?.konfig.webdav_bearer ?? false));
+    ziel !== (gespeicherteBasis?.konfig.ziel ?? "aus") ||
+    (ziel === "webdav" && webdavBearer !== (gespeicherteBasis?.konfig.webdav_bearer ?? false));
   const kannAltesGeheimnisBehalten = hatGespeichertesGeheimnis && !geheimnisGesperrt;
 
   function baueKonfig(): SyncV2Konfig {
@@ -138,6 +142,9 @@ export function SyncAssistent({
       void syncV2Store.konfigLaden();
     } catch (e) {
       setFehler(syncFehlerText(e));
+      // Refresh keychain status: creating fails if a key already exists (e.g. after disconnect + restart).
+      const aktuell = await syncV2Store.konfigLaden();
+      if (aktuell) setGespeicherteBasis(aktuell);
     } finally {
       setLaeuft(false);
     }
@@ -162,21 +169,59 @@ export function SyncAssistent({
     setLaeuft(true);
     setFehler(null);
     setTestErfolg(false);
+    const vorher = gespeicherteBasis;
+    const neuesGeheimnis = geheimnis.trim() || undefined;
+    const neuerE2e = e2eEingabe.trim() || undefined;
+    let gespeichert: SyncV2KonfigAntwort | null = null;
     try {
-      const antwort = await syncV2KonfigSpeichern({
+      gespeichert = await syncV2KonfigSpeichern({
         konfig: baueKonfig(),
-        geheimnis: geheimnis.trim() || undefined,
-        e2e_schluessel: e2eEingabe.trim() || undefined,
+        geheimnis: neuesGeheimnis,
+        e2e_schluessel: neuerE2e,
       });
-      onGespeichert(antwort);
       if (testen) {
         await syncV2VerbindungTesten();
+        setGespeicherteBasis(gespeichert);
+        onGespeichert(gespeichert);
         setTestErfolg(true);
       } else {
+        setGespeicherteBasis(gespeichert);
+        onGespeichert(gespeichert);
         onSchliessen();
       }
     } catch (e) {
-      setFehler(syncFehlerText(e));
+      const meldung = syncFehlerText(e);
+      if (testen && gespeichert) {
+        const altesGeheimnisUeberschrieben =
+          (vorher?.hat_geheimnis ?? false) && Boolean(neuesGeheimnis);
+        const alterE2eUeberschrieben = hatGespeichertenSchluessel && Boolean(neuerE2e);
+        try {
+          // Never delete the E2E key on rollback: after disconnect + restart `hat_e2e_schluessel`
+          // is unknown (`false`), and a valid recovery key must never be destroyed on a test error.
+          const zurueck = await syncV2KonfigSpeichern({
+            konfig: vorher?.konfig ?? standardKonfig(),
+            geheimnis_loeschen: !(vorher?.hat_geheimnis ?? false) && Boolean(neuesGeheimnis),
+          });
+          setGespeicherteBasis(zurueck);
+          syncV2Store.setzeKonfigAntwort(zurueck);
+          const hinweis =
+            altesGeheimnisUeberschrieben && alterE2eUeberschrieben
+              ? " (Konfiguration zurückgesetzt; das vorherige Geheimnis und der E2E-Schlüssel im Schlüsselbund wurden bereits überschrieben und müssen ggf. neu eingegeben werden.)"
+              : altesGeheimnisUeberschrieben
+                ? " (Konfiguration zurückgesetzt; das vorherige Geheimnis im Schlüsselbund wurde bereits überschrieben und muss neu eingegeben werden.)"
+                : alterE2eUeberschrieben
+                  ? " (Konfiguration zurückgesetzt; der vorherige E2E-Schlüssel im Schlüsselbund wurde bereits überschrieben und muss ggf. neu eingegeben werden.)"
+                  : "";
+          setFehler(`${meldung}${hinweis}`);
+        } catch {
+          // Rollback failed: keep UI and store consistent with what stayed on disk.
+          setGespeicherteBasis(gespeichert);
+          onGespeichert(gespeichert);
+          setFehler(`${meldung} (Zurücksetzen fehlgeschlagen — Konfiguration bleibt gespeichert.)`);
+        }
+      } else {
+        setFehler(meldung);
+      }
     } finally {
       setLaeuft(false);
     }

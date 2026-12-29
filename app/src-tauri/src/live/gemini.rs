@@ -477,11 +477,12 @@ async fn conversation(
 
     let tutor = app.state::<TutorState>();
     let stand = tutor.frei_stand.load(Ordering::SeqCst);
-    let (history, chat_brett) = {
+    let (history, chat_brett, sitzung) = {
         let chat = sperre(&tutor.frei);
         (
             fuer_modell(chat.verlauf()),
             chat.brett().map(str::to_string),
+            chat.id(),
         )
     };
     let since = Local::now().fixed_offset();
@@ -500,14 +501,16 @@ async fn conversation(
     let tools = tools.mit_grenze(grenze.clone());
     let (context, didaktik) =
         live_kontext_mit_didaktik(&vault, view, chat_brett.as_deref(), &history, since);
+    let system_zusatz = crate::tutor_frei::assembler_system_zusatz(&vault, sitzung, "", None, &[]);
     let (mut sender, mut receiver) = tokio::time::timeout(
         Duration::from_secs(15),
-        client.verbinde_mit_didaktik(
+        client.verbinde_mit_zusatz(
             &vault,
             &tools,
             &skills,
             &context,
             &history,
+            &system_zusatz,
             didaktik.as_ref(),
         ),
     )

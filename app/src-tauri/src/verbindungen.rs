@@ -775,20 +775,22 @@ pub fn standard_verbindung(app: &tauri::AppHandle, tutor: Tutor) -> Result<Verbi
     standard_verbindung_aus(&daten_ordner(app)?, tutor)
 }
 
-/// Whether the standard task connection (`tutor`) in `ordner` may have credentials and which model ID it uses.
-pub fn standard_verbindung_bereit_aus(ordner: &Path, tutor: Tutor) -> (bool, String) {
+/// Whether the standard task connection (`tutor`) in `ordner` may have credentials, which model
+/// ID it uses, and whether calls on it cost API budget (`Verbindung::kostet`).
+pub fn standard_verbindung_bereit_aus(ordner: &Path, tutor: Tutor) -> (bool, String, bool) {
     let fallback_modell = match tutor {
         Tutor::Frei => lern_ki_http::STANDARD_MODELL.to_string(),
         Tutor::Vorbereiten | Tutor::Gefuehrt => lern_ki_http::LEHR_MODELL.to_string(),
     };
     let Ok(v) = standard_verbindung_aus(ordner, tutor) else {
-        return (false, fallback_modell);
+        return (false, fallback_modell, true);
     };
     let bereit = match v.art.as_str() {
         ART_ABO => true,
         ART_OPENAI_ABO => known_key(OPENAI_ABO_KONTO) != Some(false),
         _ => v.schluessel.is_none() || key_may_exist(&v),
     };
+    let kostet = v.kostet();
     let modell = match tutor {
         Tutor::Frei => {
             if v.modelle.schnell.is_empty() {
@@ -799,17 +801,22 @@ pub fn standard_verbindung_bereit_aus(ordner: &Path, tutor: Tutor) -> (bool, Str
         }
         Tutor::Vorbereiten | Tutor::Gefuehrt => v.modelle.normal,
     };
-    (bereit, modell)
+    (bereit, modell, kostet)
 }
 
-/// Whether the standard task connection (`tutor`) may have credentials and which model ID it uses.
-pub fn standard_verbindung_bereit(app: &tauri::AppHandle, tutor: Tutor) -> (bool, String) {
+/// Whether the standard task connection (`tutor`) may have credentials, which model ID it uses,
+/// and whether calls on it cost API budget (`Verbindung::kostet`).
+pub fn standard_verbindung_bereit(app: &tauri::AppHandle, tutor: Tutor) -> (bool, String, bool) {
     let fallback_modell = match tutor {
         Tutor::Frei => lern_ki_http::STANDARD_MODELL.to_string(),
         Tutor::Vorbereiten | Tutor::Gefuehrt => lern_ki_http::LEHR_MODELL.to_string(),
     };
     let Ok(ordner) = daten_ordner(app) else {
-        return (crate::tutor::standard_key_may_exist(), fallback_modell);
+        return (
+            crate::tutor::standard_key_may_exist(),
+            fallback_modell,
+            true,
+        );
     };
     standard_verbindung_bereit_aus(&ordner, tutor)
 }

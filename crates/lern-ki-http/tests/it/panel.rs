@@ -342,6 +342,22 @@ fn panel_is_grey_without_vault_key_or_budget() {
     let s = p.stand(Some(&v), true, None, modell, max);
     assert!(!s.bereit);
     assert_eq!(s.grund.as_deref(), Some(OHNE_BUDGET));
+
+    // Flat-rate subscriptions ignore API budget exhaustion, but still require vault and credentials.
+    ki::setze_budget(&v, 0.0).unwrap();
+    let abo_bereit = p.stand_fuer(Some(&v), true, false, None, modell, max);
+    assert!(abo_bereit.bereit, "{abo_bereit:?}");
+    assert_eq!(abo_bereit.grund, None);
+    assert_eq!(abo_bereit.budget, None);
+
+    let abo_ohne_key = p.stand_fuer(Some(&v), false, false, None, modell, max);
+    assert!(!abo_ohne_key.bereit);
+    assert_eq!(abo_ohne_key.grund.as_deref(), Some(OHNE_KEY));
+    assert_eq!(abo_ohne_key.budget, None);
+
+    let abo_ohne_vault = p.stand_fuer(None, true, false, None, modell, max);
+    assert!(!abo_ohne_vault.bereit);
+    assert_eq!(abo_ohne_vault.grund.as_deref(), Some(OHNE_VAULT));
 }
 
 #[tokio::test]

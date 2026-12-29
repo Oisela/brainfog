@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLAUDE_OFFEN_KEY, ONBOARDING_NEU_KEY } from "./ansichten/ersterStartLogik";
 import { ladeDarstellung, STANDARD, wendeDarstellungAn } from "./einstellungen/darstellung";
+import { standardKonfig } from "./sync/befehle";
+import { syncV2Store } from "./sync/store";
 import { VERBINDUNGEN_GEAENDERT } from "./tutor/verbindungen";
 
 const tauri = vi.hoisted(() => ({
@@ -73,10 +75,16 @@ beforeEach(() => {
   shellTest.wirf = false;
   location.hash = "";
   localStorage.clear();
+  syncV2Store.resetFuerTest();
   befehle = {
     vault_info: () => vault,
     dateien_vaults: () => [],
     verbindungen_lesen: () => verbindungen(false),
+    sync_v2_konfig_lesen: () => ({
+      konfig: standardKonfig(),
+      hat_geheimnis: false,
+      hat_e2e_schluessel: false,
+    }),
   };
   tauri.invoke.mockReset();
   tauri.invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => befehle[cmd]?.(args));
@@ -84,6 +92,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  syncV2Store.resetFuerTest();
   wurzel.remove();
 });
 
@@ -248,5 +257,65 @@ describe("App", () => {
     expect(knoepfe.map((b) => b.textContent)).toEqual(["Neu laden"]);
     expect(knoepfe[0].className).toBe("primaer");
     fehlerLog.mockRestore();
+  });
+
+  it("starts Sync v2 periodic auto-sync at app start independent of Shell/focus mode and triggers on online (VF-24)", async () => {
+    vi.useFakeTimers();
+    try {
+      befehle.dateien_vaults = () => [{ id: "a", name: "Uni", pfad: "/uni" }];
+      befehle.sync_v2_konfig_lesen = () => ({
+        konfig: {
+          ziel: "s3",
+          endpoint: "https://acct.r2.cloudflarestorage.com",
+          bucket: "vault",
+          region: "auto",
+          prefix: "",
+          zugang: "AKIA",
+          webdav_bearer: false,
+          selektiv: {
+            logs: true,
+            notizen_latex: true,
+            pdfs: true,
+            podcasts_audio: true,
+            bilder: true,
+          },
+          e2e_aktiv: true,
+          takt_s: 12,
+        },
+        hat_geheimnis: true,
+        hat_e2e_schluessel: true,
+      });
+      befehle.sync_v2_abgleichen = () => ({
+        hochgeladen: [],
+        heruntergeladen: [],
+        zusammengefuehrt: [],
+        lokal_geloescht: [],
+        remote_geloescht: [],
+        uebersprungen: [],
+        konflikte: [],
+        papierkorb_snapshots: [],
+      });
+
+      await starte();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(12_000);
+      });
+      expect(
+        tauri.invoke.mock.calls.filter(([cmd]) => cmd === "sync_v2_abgleichen"),
+      ).toEqual([["sync_v2_abgleichen", { automatisch: true }]]);
+
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(
+        tauri.invoke.mock.calls.filter(([cmd]) => cmd === "sync_v2_abgleichen"),
+      ).toEqual([
+        ["sync_v2_abgleichen", { automatisch: true }],
+        ["sync_v2_abgleichen", { automatisch: true }],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -90,6 +90,20 @@ impl TutorPanel {
         modell: &str,
         max_tokens: u32,
     ) -> PanelStand {
+        self.stand_fuer(vault, key_da, true, sitzung, modell, max_tokens)
+    }
+
+    /// Like [`Self::stand`], but skips the API budget check when `kostet` is `false`
+    /// (flat-rate subscriptions).
+    pub fn stand_fuer(
+        &self,
+        vault: Option<&Vault>,
+        key_da: bool,
+        kostet: bool,
+        sitzung: Option<Id>,
+        modell: &str,
+        max_tokens: u32,
+    ) -> PanelStand {
         let verlauf = {
             let v = self.verlauf.lock().unwrap_or_else(|e| e.into_inner());
             if v.sitzung == sitzung {
@@ -109,6 +123,18 @@ impl TutorPanel {
         let Some(vault) = vault else {
             return grau(OHNE_VAULT.into(), None);
         };
+        if !kostet {
+            if !key_da {
+                return grau(OHNE_KEY.into(), None);
+            }
+            return PanelStand {
+                bereit: true,
+                grund: None,
+                budget: None,
+                verlauf,
+                laeuft,
+            };
+        }
         let budget = match ki::budgetstand(vault) {
             Ok(b) => b,
             Err(e) => return grau(e.to_string(), None),

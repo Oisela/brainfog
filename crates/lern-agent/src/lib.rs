@@ -782,10 +782,13 @@ fn bereinige_antwort(
             }
             if bericht.bereinigter_text != roh_text {
                 antwort.teile.retain(|t| !matches!(t, Teil::Text(_)));
-                if !bericht.bereinigter_text.trim().is_empty() {
-                    antwort
-                        .teile
-                        .insert(0, Teil::Text(bericht.bereinigter_text));
+                let sauber = (!bericht.bereinigter_text.trim().is_empty())
+                    .then_some(bericht.bereinigter_text);
+                if ausgabe_text.is_some() {
+                    ausgabe_text = sauber.clone();
+                }
+                if let Some(t) = sauber {
+                    antwort.teile.insert(0, Teil::Text(t));
                 }
                 // Keep provider raw blocks on tool rounds so thinking signatures stay valid.
                 if !ist_werkzeugrunde {
@@ -1982,5 +1985,139 @@ mod tests {
             .teile
             .iter()
             .any(|t| matches!(t, Teil::Aufruf(a) if a.id == "c1"))));
+    }
+
+    #[tokio::test]
+    async fn didaktik_buffered_turn_emits_cleaned_text_not_raw_and_drops_empty() {
+        use lern_core::dialog::WEITER_BLOCK_AUFTRAG;
+        use lern_core::didaktik_policy::{DidaktikState, FormelGate, LernProfil, ZugEreignis};
+        use std::sync::{Arc, Mutex};
+
+        struct EinmalAnbieter {
+            chunks: Vec<String>,
+        }
+
+        impl Anbieter for EinmalAnbieter {
+            fn modell_name(&self) -> &str {
+                "test-didaktik"
+            }
+
+            fn antwort_grenze(&self) -> u32 {
+                512
+            }
+
+            fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+                100
+            }
+
+            async fn sende_bitte(
+                &self,
+                _bitte: &Bitte,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> std::result::Result<lern_core::dialog::Zug, HttpFehler> {
+                let mut voll = String::new();
+                for teil in &self.chunks {
+                    text(teil);
+                    voll.push_str(teil);
+                }
+                Ok(lern_core::dialog::Zug {
+                    text: voll,
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch: Verbrauch::default(),
+                    modell: "test-didaktik".into(),
+                    roh: None,
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let modelle = Modelle {
+            stark: Some("test-didaktik".into()),
+            ..Modelle::default()
+        };
+        let sitzung = starte(&v, &modelle).unwrap();
+        // Seed a prior assistant answer so `WEITER_BLOCK_AUFTRAG` triggers buffering.
+        schreibe_nachricht(&v, sitzung, &Nachricht::nutzer("Starte mit Kraft.")).unwrap();
+        schreibe_nachricht(
+            &v,
+            sitzung,
+            &Nachricht::modell("Ein Körper ändert seinen Bewegungszustand durch eine Kraft."),
+        )
+        .unwrap();
+
+        let mut state = DidaktikState::neu(
+            "Kraft",
+            &LernProfil {
+                vortest_quote: Some(0.2),
+                cortex_beherrschung: Some(0.2),
+                ..LernProfil::default()
+            },
+        );
+        state.schritt(&ZugEreignis::default()); // Phase 1, Locked
+        assert_eq!(state.formel_gate, FormelGate::Locked);
+
+        let mut reg = Registry::neu(modelle);
+        let empfangen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let empfangen_cb = Arc::clone(&empfangen);
+        let antwort = zug_mit_kontext(
+            &v,
+            sitzung,
+            &mut reg,
+            "Basis-System",
+            1,
+            WEITER_BLOCK_AUFTRAG,
+            &[],
+            |_| {
+                Ok(EinmalAnbieter {
+                    chunks: vec!["Es gilt $$F = m a$$. ".into(), "Alles klar?".into()],
+                })
+            },
+            None::<fn(&str) -> std::result::Result<lern_ki_http::Client, HttpFehler>>,
+            &ZugKontext {
+                didaktik: Some(&state),
+                ..ZugKontext::default()
+            },
+            &mut move |d| empfangen_cb.lock().unwrap().push(d.to_string()),
+        )
+        .await
+        .unwrap();
+
+        // Buffered output and returned text must carry the cleaned text, not the raw pseudo-question.
+        assert_eq!(antwort.text, "Es gilt $$F = m a$$.");
+        assert_eq!(*empfangen.lock().unwrap(), vec!["Es gilt $$F = m a$$."]);
+        let log = std::fs::read_to_string(lern_core::applog::pfad(&v)).unwrap();
+        assert!(log.contains("Formel trotz gesperrtem Gate"), "{log}");
+        assert!(log.contains("Pseudofrage entfernt"), "{log}");
+
+        // Session log matches emitted text.
+        let geladen = lade(&v, sitzung).unwrap();
+        let letzte_modell = geladen
+            .nachrichten
+            .iter()
+            .rev()
+            .find(|n| n.rolle == Rolle::Modell)
+            .unwrap();
+        assert_eq!(
+            letzte_modell.teile,
+            vec![Teil::Text("Es gilt $$F = m a$$.".into())]
+        );
+
+        // Edge case: when cleaning leaves an empty string, buffered output becomes `None`.
+        let mut nur_pseudo = Nachricht::modell("Alles klar?");
+        let ausgabe = bereinige_antwort(
+            &mut nur_pseudo,
+            "Alles klar?",
+            "Alles klar?",
+            Some("Vorherige Antwort ohne Überschneidung."),
+            "",
+            Some(&state),
+            false,
+            &v,
+        );
+        assert_eq!(ausgabe, None);
+        assert!(nur_pseudo.teile.is_empty());
     }
 }

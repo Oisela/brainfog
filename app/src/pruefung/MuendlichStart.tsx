@@ -27,6 +27,9 @@ export function MuendlichStart({
   fachId,
   fachTitel,
   themen,
+  initialStil,
+  initialDauerMin,
+  initialThemen,
   kiBereit,
   onGestartet,
   onProtokollOeffnen,
@@ -35,14 +38,20 @@ export function MuendlichStart({
   fachId: string;
   fachTitel: string;
   themen: string[];
+  initialStil?: PrueferStil;
+  initialDauerMin?: number | null;
+  initialThemen?: string[];
   kiBereit: boolean;
   onGestartet: (daten: { sitzungId: string; konfig: MuendlichKonfig }) => void;
   onProtokollOeffnen: (protokoll: MuendlichProtokoll) => void;
   onVerbindungenOeffnen?: () => void;
 }) {
-  const [gewaehlteThemen, setGewaehlteThemen] = useState<string[]>([]);
-  const [dauer, setDauer] = useState("20");
-  const [stil, setStil] = useState<PrueferStil>("nachbohrend");
+  const alleThemen = Array.from(new Set([...themen, ...(initialThemen ?? [])]));
+  const [gewaehlteThemen, setGewaehlteThemen] = useState<string[]>(() => initialThemen ?? []);
+  const [dauer, setDauer] = useState(() =>
+    initialDauerMin === undefined ? "20" : initialDauerMin === null ? "" : String(initialDauerMin),
+  );
+  const [stil, setStil] = useState<PrueferStil>(initialStil ?? "nachbohrend");
   // Live voice capture is not wired yet; default to typing to avoid a dead end.
   const [eingabe, setEingabe] = useState<MuendlichEingabe>("tippen");
   const [mitWhiteboard, setMitWhiteboard] = useState(false);
@@ -161,10 +170,10 @@ export function MuendlichStart({
         </div>
       </div>
 
-      {themen.length > 0 && (
+      {alleThemen.length > 0 && (
         <fieldset className="muendlich-themen">
           <legend>Themen (keines gewählt = ganzes Fach)</legend>
-          {themen.map((thema) => (
+          {alleThemen.map((thema) => (
             <label key={thema} className="pruefung-zeile klein">
               <input
                 type="checkbox"
