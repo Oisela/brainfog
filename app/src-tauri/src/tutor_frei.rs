@@ -3968,6 +3968,8 @@ where
     let quelle = blatt_quelle(datei)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let motor = motor_laden().await?;
+    // Re-check after async motor/token load in case a written exam started while waiting.
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
     let heute = Local::now().date_naive();
     let g = blatt_lesen(&motor, &vault, &quelle, heute)
         .await
@@ -8499,6 +8501,87 @@ mod tests {
                 panic!("LLM must not be called while written exam is active");
                 #[allow(unreachable_code)]
                 Err::<lern_ki_http::Client, String>(String::new())
+            },
+        ))
+        .unwrap_err();
+        assert!(err.contains("stummgeschaltet"), "{err}");
+    }
+
+    #[test]
+    fn pruefungsstart_waehrend_motor_laden_sperrt_blatt_lesen_vor_llm() {
+        struct NieAnbieter;
+        impl Anbieter for NieAnbieter {
+            fn modell_name(&self) -> &str {
+                "nie"
+            }
+            fn antwort_grenze(&self) -> u32 {
+                1024
+            }
+            fn schaetze_bitte(&self, _: &lern_core::dialog::Bitte) -> u64 {
+                10
+            }
+            async fn sende_bitte(
+                &self,
+                _: &lern_core::dialog::Bitte,
+                _: &mut (dyn FnMut(&str) + Send),
+            ) -> Result<lern_core::dialog::Zug, lern_ki_http::HttpFehler> {
+                panic!("LLM must not be called if written exam started during motor_laden");
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let fach =
+            lern_core::objekte::create(&vault, lern_core::objekte::Typ::Fach, "Physik", None)
+                .unwrap();
+        let state = AppState::default();
+        crate::open_vault(&state, dir.path()).unwrap();
+        let erg = crate::pruefung::import_speichern_von(
+            &state,
+            &lern_core::altpruefung_import::ImportEntwurf {
+                fach: fach.id().unwrap().to_string(),
+                titel: "Klausur TOCTOU".into(),
+                datum: None,
+                pruefer: None,
+                dauer_min: Some(90),
+                hilfsmittel: Vec::new(),
+                pdf_pfad: None,
+                aufgespart: true,
+                aufgaben: vec![lern_core::altpruefung_import::ImportAufgabe {
+                    nr: "1".into(),
+                    titel: "Aufgabe 1".into(),
+                    punkte: 10.0,
+                    thema: None,
+                    pdf_seite: None,
+                    text: None,
+                }],
+            },
+        )
+        .unwrap();
+        let tutor = TutorState::default();
+        let pruefung_id = erg.id.to_string();
+        let err = tauri::async_runtime::block_on(blatt_lesen_mit(
+            &state,
+            &tutor,
+            BlattDatei {
+                text: Some("Aufgabe 1: Berechne das Integral.".into()),
+                ..Default::default()
+            },
+            || async {
+                crate::pruefung::probe_starten_optionen_von(
+                    &state,
+                    &pruefung_id,
+                    &lern_core::probepruefung::ProbeStartOptionen {
+                        limit_min: None,
+                        zeit_aktiv: false,
+                        schreib_modus: Some("app".into()),
+                        zwischen_korrektur: false,
+                        brett_id: None,
+                    },
+                )
+                .unwrap();
+                Ok(NieAnbieter)
             },
         ))
         .unwrap_err();

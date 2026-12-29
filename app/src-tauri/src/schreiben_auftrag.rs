@@ -229,6 +229,10 @@ where
         Ok(m) => m,
         Err(e) => return nein(e),
     };
+    // Re-check after async motor/token load in case a written exam started while waiting.
+    if let Err(m) = crate::pruefung::pruefe_tutor_nicht_stumm(&vault) {
+        return nein(m);
+    }
     vorschlag(&motor, &vault, aufgabe).await
 }
 

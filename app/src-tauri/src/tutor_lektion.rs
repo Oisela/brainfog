@@ -94,6 +94,8 @@ where
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let auftrag = gliederung_modell::auftrag(&vault, datei).map_err(|e| e.to_string())?;
     let motor = motor_laden().await?;
+    // Re-check after async motor/token load in case a written exam started while waiting.
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
     gliederung_erkennen(&motor, &vault, &auftrag)
         .await
         .map(|e| e.gliederung)
@@ -903,8 +905,11 @@ async fn messen_fragen_mit_ki(
     kontext: &vorbereitung::messen::MessKontext,
 ) -> Result<vorbereitung::messen::Messung, String> {
     let daten = crate::sicherung::daten_ordner(app)?;
-    mit_schnell_anbieter!(&daten, tutor, MESSEN_MAX_TOKENS, |a| {
+    mit_schnell_anbieter!(&daten, tutor, MESSEN_MAX_TOKENS, |a| async {
+        crate::pruefung::pruefe_tutor_nicht_stumm(vault)?;
         messen_fragen_erzeugen(&a, vault, kontext)
+            .await
+            .map_err(|e| e.to_string())
     })
 }
 
@@ -917,8 +922,11 @@ async fn messen_feynman_mit_ki(
     erklaerung: &str,
 ) -> Result<vorbereitung::messen::FeynmanPruefung, String> {
     let daten = crate::sicherung::daten_ordner(app)?;
-    mit_schnell_anbieter!(&daten, tutor, MESSEN_MAX_TOKENS, |a| {
+    mit_schnell_anbieter!(&daten, tutor, MESSEN_MAX_TOKENS, |a| async {
+        crate::pruefung::pruefe_tutor_nicht_stumm(vault)?;
         messen_feynman_pruefen(&a, vault, thema, punkte, erklaerung)
+            .await
+            .map_err(|e| e.to_string())
     })
 }
 
