@@ -109,7 +109,7 @@ pub fn offen(vault: &Vault) -> Result<Vec<String>> {
 
 fn offen_fuer(vault: &Vault, bestand: Vec<pdf::Fund>, abgeschnitten: bool) -> Result<Vec<String>> {
     let verdeckt = steuerung::zurueckgehaltene_pdfs(vault)?;
-    aufraeumen(vault, &bestand, &verdeckt, abgeschnitten)?;
+    let vorhanden = aufraeumen(vault, &bestand, &verdeckt, abgeschnitten)?;
     let mut out: Vec<(std::time::SystemTime, String)> = Vec::new();
     for f in bestand {
         if steuerung::pdf_verdeckt(&verdeckt, &f.quelle) {
@@ -121,8 +121,8 @@ fn offen_fuer(vault: &Vault, bestand: Vec<pdf::Fund>, abgeschnitten: bool) -> Re
         if m.len() > MAX_BYTES {
             continue;
         }
-        let aktuell = kopf_von(&datei(vault, &f.quelle)).map(|k| k.stempel);
-        if aktuell.is_none() || aktuell != stempel(&f.pfad) {
+        let aktuell = vorhanden.get(&f.quelle).map(String::as_str);
+        if aktuell.is_none() || aktuell != stempel(&f.pfad).as_deref() {
             out.push((m.modified().unwrap_or(UNIX_EPOCH), f.quelle));
         }
     }
@@ -133,13 +133,14 @@ fn offen_fuer(vault: &Vault, bestand: Vec<pdf::Fund>, abgeschnitten: bool) -> Re
 /// Drops the texts of PDFs kept back now or gone, so no search finds them any more (the CLI
 /// searches the index without the bridge's filters). Gone counts only while every chosen folder
 /// is there and no folder was cut off at its entry limit: an unplugged drive or truncated scan
-/// must not cost cached texts.
+/// must not cost cached texts. Returns the `quelle -> stempel` map of kept cache files so
+/// [`offen_fuer`] does not re-open every `.jsonl`.
 fn aufraeumen(
     vault: &Vault,
     bestand: &[pdf::Fund],
     verdeckt: &std::collections::BTreeSet<String>,
     abgeschnitten: bool,
-) -> Result<()> {
+) -> Result<std::collections::HashMap<String, String>> {
     // A mount that is not there is often an empty folder: only one with something in it counts.
     // A truncated scan also leaves `bestand` incomplete, so vanished files are skipped while
     // held-back exams (`pdf_verdeckt`) are still removed.
@@ -148,24 +149,28 @@ fn aufraeumen(
             .iter()
             .all(|o| std::fs::read_dir(o).is_ok_and(|mut e| e.next().is_some()));
     let da: std::collections::HashSet<&str> = bestand.iter().map(|f| f.quelle.as_str()).collect();
+    let mut vorhanden = std::collections::HashMap::new();
     let Ok(liste) = std::fs::read_dir(ordner(vault)) else {
-        return Ok(());
+        return Ok(vorhanden);
     };
     for e in liste.flatten() {
-        let Some(k) = kopf_von(&e.path()) else {
+        let pfad = e.path();
+        let Some(k) = kopf_von(&pfad) else {
             continue;
         };
         if steuerung::pdf_verdeckt(verdeckt, &k.quelle)
             || (alle_da && !da.contains(k.quelle.as_str()))
         {
-            match crate::atomic::remove_file(&e.path()) {
+            match crate::atomic::remove_file(&pfad) {
                 Ok(()) => {}
                 Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {}
                 Err(err) => return Err(err),
             }
+        } else if pfad == datei(vault, &k.quelle) {
+            vorhanden.insert(k.quelle, k.stempel);
         }
     }
-    Ok(())
+    Ok(vorhanden)
 }
 
 /// The name of a quelle without `.pdf`.
@@ -530,10 +535,6 @@ pub fn bereich_lesen(
 
     let (kopf, ziel_bis, bis_begrenzt, fenster_bis, aus_cache, roh_seiten) =
         if let Some((kopf, cached)) = aktuell_mit_kopf(vault, quelle)? {
-            // Hidden folders (`lesen: false`) stay blocked even when cached text exists.
-            if pdf::fund(vault, &kopf.quelle)?.is_none() {
-                return Ok(None);
-            }
             let (ziel_bis, bis_begrenzt, fenster_bis) = if kopf.seiten == 0 {
                 (0, true, 0)
             } else {
@@ -642,3 +643,98 @@ pub fn kopf(vault: &Vault, rel: &str) -> Option<Kopf> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod fastpath_tests {
+    use super::*;
+
+    #[test]
+    fn bereich_lesen_cache_hit_works_and_blocks_lesen_false() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(&dir.path().join("v")).unwrap();
+        vault.set_device("pc").unwrap();
+
+        let uni = dir.path().join("uni");
+        std::fs::create_dir_all(uni.join("Optik")).unwrap();
+        std::fs::create_dir_all(uni.join("Privat")).unwrap();
+        std::fs::write(uni.join("Optik/Skript.pdf"), b"%PDF-1.4\noptik").unwrap();
+        std::fs::write(uni.join("Privat/Geheim.pdf"), b"%PDF-1.4\ngeheim").unwrap();
+        let id = crate::dateien::einrichten(&vault, &uni).unwrap().id;
+
+        ablegen(
+            &vault,
+            "Optik/Skript.pdf",
+            &[
+                SeitenText {
+                    seite: 1,
+                    text: "Seite eins".into(),
+                },
+                SeitenText {
+                    seite: 2,
+                    text: "Seite zwei".into(),
+                },
+            ],
+        )
+        .unwrap();
+        ablegen(
+            &vault,
+            "Privat/Geheim.pdf",
+            &[SeitenText {
+                seite: 1,
+                text: "Vertraulich".into(),
+            }],
+        )
+        .unwrap();
+
+        let abruf = bereich_lesen(&vault, "Optik/Skript.pdf", 1, 2, false)
+            .unwrap()
+            .unwrap();
+        assert!(abruf.aus_cache);
+        assert_eq!(abruf.seiten.len(), 2);
+        assert_eq!(abruf.seiten[0].text, "Seite eins");
+
+        // Switch `lesen: false` must block cached reads too.
+        crate::dateien::schalter_setzen(
+            &vault,
+            id,
+            "Privat",
+            crate::dateien::Schalter::Lesen,
+            false,
+        )
+        .unwrap();
+        assert!(bereich_lesen(&vault, "Privat/Geheim.pdf", 1, 1, false)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn offen_fuer_single_pass_detects_stale_missing_and_cleans_orphans() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(&dir.path().join("v")).unwrap();
+        let uni = dir.path().join("uni");
+        std::fs::create_dir_all(uni.join("Optik")).unwrap();
+        std::fs::write(uni.join("Optik/Aktuell.pdf"), b"%PDF-1.4\na").unwrap();
+        std::fs::write(uni.join("Optik/Geaendert.pdf"), b"%PDF-1.4\nb").unwrap();
+        std::fs::write(uni.join("Optik/Neu.pdf"), b"%PDF-1.4\nc").unwrap();
+        std::fs::write(uni.join("Optik/Weg.pdf"), b"%PDF-1.4\nd").unwrap();
+        pdf::ordner_hinzufuegen(&vault, &uni).unwrap();
+
+        ablegen(&vault, "Optik/Aktuell.pdf", &[]).unwrap();
+        ablegen(&vault, "Optik/Geaendert.pdf", &[]).unwrap();
+        ablegen(&vault, "Optik/Weg.pdf", &[]).unwrap();
+
+        // Mutate one file (size changes => stamp changes) and delete another.
+        std::fs::write(uni.join("Optik/Geaendert.pdf"), b"%PDF-1.4\nb-neu-laenger").unwrap();
+        std::fs::remove_file(uni.join("Optik/Weg.pdf")).unwrap();
+        let weg_cache = datei(&vault, "Optik/Weg.pdf");
+        assert!(weg_cache.is_file());
+
+        let mut ergebnis = offen(&vault).unwrap();
+        ergebnis.sort();
+        assert_eq!(ergebnis, ["Optik/Geaendert.pdf", "Optik/Neu.pdf"]);
+        assert!(
+            !weg_cache.exists(),
+            "orphaned cache file must be removed during single-pass cleanup"
+        );
+    }
+}

@@ -442,10 +442,67 @@ pub fn finde(vault: &Vault, quelle: &str) -> Result<Option<PathBuf>> {
 /// `Skript.pdf`), as its text is kept in `pdftext`.
 pub fn fund(vault: &Vault, quelle: &str) -> Result<Option<Fund>> {
     // Found in quellen/dateien/ or no quelle at all: no need to walk the folders.
-    match eigen(vault, quelle) {
-        Some(f) => Ok(f),
-        None => fund_in(vault, quelle, &bestand(vault)?),
+    if let Some(f) = eigen(vault, quelle) {
+        return Ok(f);
     }
+    if quelle.contains('/') {
+        if let Some(f) = direkt_in_ordnern(vault, quelle)? {
+            return Ok(Some(f));
+        }
+    }
+    fund_in(vault, quelle, &bestand(vault)?)
+}
+
+/// Checks each configured root directly in priority order (`O(K_roots)`) for an already-validated
+/// relative `quelle` containing `/`, enforcing the same symlink, depth, containment and `lesen`
+/// boundaries as [`bestand`].
+fn direkt_in_ordnern(vault: &Vault, quelle: &str) -> Result<Option<Fund>> {
+    if quelle.matches('/').count() > MAX_TIEFE {
+        return Ok(None);
+    }
+    let vault_echt = vault.root().canonicalize().ok();
+    let darf = crate::dateien::tutor_darf_aufgeloest(vault)?;
+    for ort in alle_ordner(vault)? {
+        let pfad = ort.join(quelle);
+        if !std::fs::symlink_metadata(&pfad).is_ok_and(|m| m.is_file())
+            || !ohne_symlink_ordner(&ort, quelle)
+        {
+            continue;
+        }
+        let (Ok(basis), Ok(echt)) = (ort.canonicalize(), pfad.canonicalize()) else {
+            continue;
+        };
+        if !echt.starts_with(&basis) {
+            continue;
+        }
+        if vault_echt.as_deref().is_some_and(|v| echt.starts_with(v)) {
+            continue;
+        }
+        let norm = crate::dateien::normalisiere_pfad(&pfad);
+        if !darf(&norm) {
+            continue;
+        }
+        return Ok(Some(Fund {
+            quelle: quelle.to_string(),
+            pfad,
+        }));
+    }
+    Ok(None)
+}
+
+fn ohne_symlink_ordner(ort: &Path, quelle: &str) -> bool {
+    let mut cur = ort.to_path_buf();
+    let mut teile = quelle.split('/').peekable();
+    while let Some(teil) = teile.next() {
+        if teile.peek().is_none() {
+            break;
+        }
+        cur.push(teil);
+        if !std::fs::symlink_metadata(&cur).is_ok_and(|m| m.is_dir()) {
+            return false;
+        }
+    }
+    true
 }
 
 /// `Some` when the answer needs no walk: the file in `quellen/dateien/`, or `None` for a name
@@ -512,14 +569,15 @@ pub fn namen(vault: &Vault) -> Result<Vec<String>> {
 pub fn lies(vault: &Vault, datei: &str) -> Result<Vec<u8>> {
     let path = finde(vault, datei)?
         .ok_or_else(|| Error::InvalidObject(format!("no local PDF named {datei}")))?;
-    let groesse = std::fs::metadata(&path).map_err(io(&path))?.len();
+    let meta = std::fs::metadata(&path).map_err(io(&path))?;
+    let groesse = meta.len();
     if groesse > MAX_BYTES {
         return Err(Error::InvalidObject(format!(
             "{datei} is too large to open ({} MB)",
             groesse / (1024 * 1024)
         )));
     }
-    std::fs::read(&path).map_err(io(&path))
+    crate::datei_cache::lies_bytes(&path, &meta)
 }
 
 /// File modification time (Unix ms) and byte length of a PDF found by [`finde`], for cache validation.
@@ -1139,5 +1197,126 @@ mod tests {
             ordner_entfernen(&vault, &link).unwrap();
             assert!(ordner(&vault).unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn fastpath_finds_nested_pdf_without_walking_and_enforces_security() {
+        use crate::dateien::AUFGELOEST;
+
+        let (dir, vault) = fixture();
+        vault.set_device("pc").unwrap();
+
+        let uni = dir.path().join("uni");
+        let zweit = dir.path().join("zweit");
+        let aussen = dir.path().join("aussen");
+        std::fs::create_dir_all(uni.join("Optik")).unwrap();
+        std::fs::create_dir_all(uni.join("Privat")).unwrap();
+        std::fs::create_dir_all(zweit.join("Optik")).unwrap();
+        std::fs::create_dir_all(zweit.join("Privat")).unwrap();
+        std::fs::create_dir_all(&aussen).unwrap();
+
+        // 500 PDFs spread across nested folders.
+        for g in 0..25 {
+            let sub = uni.join(format!("Semester{g:02}/Fach{g:02}"));
+            std::fs::create_dir_all(&sub).unwrap();
+            for i in 0..20 {
+                std::fs::write(sub.join(format!("blatt_{i:02}.pdf")), b"%PDF-1.4\n").unwrap();
+            }
+        }
+        let ziel = uni.join("Optik/Skript.pdf");
+        std::fs::write(&ziel, b"%PDF-1.4\noptik-uni").unwrap();
+        std::fs::write(uni.join("Optik/notiz.txt"), b"txt").unwrap();
+        std::fs::write(uni.join("Optik/Skript.original.pdf"), b"orig").unwrap();
+        std::fs::write(uni.join("Privat/Geheim.pdf"), b"%PDF-1.4\ngeheim").unwrap();
+        std::fs::write(zweit.join("Optik/Skript.pdf"), b"%PDF-1.4\noptik-zweit").unwrap();
+        std::fs::write(zweit.join("Privat/NurZweit.pdf"), b"%PDF-1.4\nzweit-ok").unwrap();
+        let aussen_pdf = aussen.join("extern.pdf");
+        std::fs::write(&aussen_pdf, b"%PDF-1.4\nextern").unwrap();
+
+        let uni_id = crate::dateien::einrichten(&vault, &uni).unwrap().id;
+        crate::dateien::einrichten(&vault, &zweit).unwrap();
+        crate::dateien::schalter_setzen(
+            &vault,
+            uni_id,
+            "Privat",
+            crate::dateien::Schalter::Lesen,
+            false,
+        )
+        .unwrap();
+
+        // Exact result matches `bestand` and respects root priority (`uni` before `zweit`).
+        let aus_bestand = bestand(&vault)
+            .unwrap()
+            .into_iter()
+            .find(|f| f.quelle == "Optik/Skript.pdf")
+            .unwrap();
+        let vorher = AUFGELOEST.get();
+        let t0 = std::time::Instant::now();
+        let (mtime, len) = meta(&vault, "Optik/Skript.pdf").unwrap();
+        let dauer = t0.elapsed();
+        let aufloesungen = AUFGELOEST.get() - vorher;
+
+        assert!(mtime > 0);
+        assert_eq!(len, b"%PDF-1.4\noptik-uni".len() as u64);
+        assert!(
+            aufloesungen < 20,
+            "fast-path must not walk 500 PDFs (resolved {aufloesungen} paths)"
+        );
+        assert!(
+            dauer < std::time::Duration::from_millis(20),
+            "meta() on 500-PDF vault took {dauer:?}"
+        );
+        assert_eq!(fund(&vault, "Optik/Skript.pdf").unwrap(), Some(aus_bestand));
+
+        // If the first root blocks a folder (`lesen: false`), a later allowed root still wins,
+        // while a file only in the blocked folder stays hidden.
+        assert_eq!(finde(&vault, "Privat/Geheim.pdf").unwrap(), None);
+        assert_eq!(
+            lies(&vault, "Privat/NurZweit.pdf").unwrap(),
+            b"%PDF-1.4\nzweit-ok"
+        );
+
+        // Traversal and non-PDFs remain blocked.
+        for boese in [
+            "../aussen/extern.pdf",
+            "Optik/../Optik/Skript.pdf",
+            "Optik/notiz.txt",
+            "Optik/Skript.original.pdf",
+            "/etc/passwd.pdf",
+        ] {
+            assert_eq!(finde(&vault, boese).unwrap(), None, "{boese}");
+        }
+
+        // Symlink file or symlink directory escaping the root remains blocked.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&aussen_pdf, uni.join("Optik/Escape.pdf")).unwrap();
+            std::os::unix::fs::symlink(&aussen, uni.join("EscapeDir")).unwrap();
+            assert_eq!(finde(&vault, "Optik/Escape.pdf").unwrap(), None);
+            assert_eq!(finde(&vault, "EscapeDir/extern.pdf").unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn lies_reads_through_datei_cache() {
+        let (dir, vault) = fixture();
+        let uni = dir.path().join("uni");
+        std::fs::create_dir_all(uni.join("Optik")).unwrap();
+        let pfad = uni.join("Optik/CacheTest.pdf");
+        std::fs::write(&pfad, b"%PDF-1.4\ncached-content").unwrap();
+        ordner_hinzufuegen(&vault, &uni).unwrap();
+
+        crate::datei_cache::ungueltig(&pfad);
+        assert!(!crate::datei_cache::global_enthaelt(&pfad));
+
+        let erst = lies(&vault, "Optik/CacheTest.pdf").unwrap();
+        assert_eq!(erst, b"%PDF-1.4\ncached-content");
+        assert!(
+            crate::datei_cache::global_enthaelt(&pfad),
+            "pdf::lies must populate datei_cache"
+        );
+
+        let zweit = lies(&vault, "Optik/CacheTest.pdf").unwrap();
+        assert_eq!(zweit, erst);
     }
 }

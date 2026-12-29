@@ -149,10 +149,9 @@ describe("SW12 UI", () => {
     expect(sichtbar()).toBe(false);
 
     await act(async () => setzeStiftWerkzeug({ werkzeug: "radierer" }));
-    expect(sichtbar()).toBe(true);
     await zeiger("pointermove", 397, 561.5);
-    expect(kreis().style.left).toBe("50%");
-    expect(kreis().style.top).toBe("50%");
+    expect(sichtbar()).toBe(true);
+    expect(kreis().style.transform).toBe("translate3d(397px, 561.5px, 0) translate(-50%, -50%)");
     expect(parseFloat(kreis().style.width)).toBeCloseTo((28 / SEITE_BREITE) * 100, 3);
 
     // React delegates pointerleave through pointerout.
