@@ -244,12 +244,13 @@ pub async fn vorlesung_text_start(
             bis.store(ab, Ordering::Relaxed);
             let (bis, abbruch) = (Arc::clone(&bis), Arc::clone(&abbruch));
             let dauer = v.dauer;
-            std::thread::spawn(move || {
+            starte_lokal_faden(move || {
                 let r = lokal_schreiben(&vault, id, dauer, klang, ab, &bis, &abbruch, || {
                     lern_sprache::laden(variante, &modell_ordner).map_err(|e| e.to_string())
                 });
                 melde(r.err());
-            });
+            })
+            .map_err(|e| format!("Die lokale Transkription ließ sich nicht starten: {e}"))?;
             None
         }
         Weg::Scribe => {
@@ -317,6 +318,18 @@ pub async fn vorlesung_text_start(
 #[tauri::command]
 pub async fn vorlesung_text_start(_id: String, _weg: Weg) -> Result<TextStand, String> {
     Err(crate::sprache::NICHT_EINGEBAUT.to_string())
+}
+
+/// Spawns the local Whisper transcription thread with the 16 MB stack used by Tokio workers so
+/// Windows' 1–2 MB default thread stack cannot overflow during speech inference.
+#[cfg(feature = "sprache")]
+fn starte_lokal_faden<T: Send + 'static>(
+    arbeit: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<T>> {
+    std::thread::Builder::new()
+        .name("vorlesung-whisper".into())
+        .stack_size(crate::TOKIO_STACK_BYTES)
+        .spawn(arbeit)
 }
 
 /// Checks the local model, opens the sound from `ton_ordner`, and only then resets the vault's
@@ -670,5 +683,28 @@ mod tests {
         assert_eq!(lies_begrenzt(&flac, 7).unwrap(), b"fLaC-ok");
         let err = lies_begrenzt(&flac, 6).unwrap_err();
         assert!(err.contains("zu groß"), "{err}");
+    }
+
+    #[test]
+    fn local_whisper_thread_uses_large_stack_and_expected_name() {
+        fn tief(rest: usize) -> usize {
+            let mut puffer = [0u8; 64 * 1024];
+            puffer[0] = (rest & 0xff) as u8;
+            let wert = std::hint::black_box(puffer[0]) as usize;
+            if rest == 0 {
+                wert
+            } else {
+                wert.wrapping_add(tief(rest - 1))
+            }
+        }
+        // 4 MB of stack frames exceed Windows' 1–2 MB default thread stack but fit in 16 MB.
+        let handle = starte_lokal_faden(|| {
+            let name = std::thread::current().name().map(str::to_owned);
+            (name, tief(64))
+        })
+        .expect("vorlesung-whisper thread should spawn");
+        let (name, summe) = handle.join().unwrap();
+        assert_eq!(name.as_deref(), Some("vorlesung-whisper"));
+        assert!(summe > 0);
     }
 }
