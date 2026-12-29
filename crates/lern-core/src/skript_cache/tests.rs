@@ -610,3 +610,63 @@ fn symlinks_in_cache_path_are_rejected_on_read_and_write() {
     assert!(annehmen(&v, &auf, &serde_json::json!({ "notations_delta": [] })).is_err());
     assert_eq!(std::fs::read_dir(&aussen_ordner).unwrap().count(), 0);
 }
+
+#[test]
+fn short_name_and_subfolder_path_share_canonical_cache() {
+    // 1. Stored via full subfolder path, queried and updated via short name.
+    let (_d, v, _pfad) = vault_mit_skript(&crate::testvault::pdf("Skript", 8));
+    let auf = auftrag(&v, "Optik/Skript.pdf").unwrap();
+    let eingabe = serde_json::json!({
+        "notations_delta": ["Gauß-Einheiten statt SI"],
+        "toc": [
+            {"titel": "1 Grundlagen", "ebene": 1, "seite": 1},
+            {"titel": "2 Wellen", "ebene": 1, "seite": 4},
+        ],
+        "formeln": [
+            {"art": "satz", "nummer": "2.1", "titel": "Gaußsches Gesetz", "seite": 4},
+        ],
+    });
+    let gespeichert = annehmen(&v, &auf, &eingabe).unwrap();
+    assert_eq!(gespeichert.quelle, "Optik/Skript.pdf");
+
+    let st_kurz = status(&v, "Skript.pdf").unwrap();
+    assert_eq!(st_kurz.status, CacheStatus::Aktuell);
+    assert_eq!(st_kurz.quelle, "Optik/Skript.pdf");
+    assert!(st_kurz.hat_notations_delta);
+    assert!(st_kurz.hat_toc);
+    assert_eq!(st_kurz.toc_eintraege, 2);
+    assert_eq!(st_kurz.formeln_anzahl, 1);
+
+    let gelesen = lesen_aktuell(&v, "Skript.pdf").unwrap().unwrap();
+    assert_eq!(gelesen.quelle, "Optik/Skript.pdf");
+    assert_eq!(gelesen.notations_delta, vec!["Gauß-Einheiten statt SI"]);
+    assert_eq!(gelesen.toc.len(), 2);
+    assert_eq!(gelesen.formeln.len(), 1);
+    assert_eq!(
+        formel_nachschlagen(&v, "Skript.pdf", "Gauß").unwrap().len(),
+        1
+    );
+
+    // Updating notations_delta via short name preserves existing TOC and formula register.
+    let neu = notations_delta_setzen(&v, "Skript.pdf", &["U statt V".into()]).unwrap();
+    assert_eq!(neu, vec!["U statt V"]);
+    let nach_voll = lesen_aktuell(&v, "Optik/Skript.pdf").unwrap().unwrap();
+    assert_eq!(nach_voll.notations_delta, vec!["U statt V"]);
+    assert_eq!(nach_voll.toc.len(), 2);
+    assert_eq!(nach_voll.formeln.len(), 1);
+
+    // 2. Reverse: stored via short name, queried via full subfolder path.
+    let (_d2, v2, _pfad2) = vault_mit_skript(&crate::testvault::pdf("Skript", 8));
+    let auf_kurz = auftrag(&v2, "Skript.pdf").unwrap();
+    assert_eq!(auf_kurz.quelle, "Optik/Skript.pdf");
+    let gespeichert2 = annehmen(&v2, &auf_kurz, &eingabe).unwrap();
+    assert_eq!(gespeichert2.quelle, "Optik/Skript.pdf");
+
+    let st_voll = status(&v2, "Optik/Skript.pdf").unwrap();
+    assert_eq!(st_voll.status, CacheStatus::Aktuell);
+    assert_eq!(st_voll.quelle, "Optik/Skript.pdf");
+    let gelesen2 = lesen_aktuell(&v2, "Optik/Skript.pdf").unwrap().unwrap();
+    assert_eq!(gelesen2.notations_delta, vec!["Gauß-Einheiten statt SI"]);
+    assert_eq!(gelesen2.toc.len(), 2);
+    assert_eq!(gelesen2.formeln.len(), 1);
+}

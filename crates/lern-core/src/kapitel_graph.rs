@@ -16,7 +16,7 @@ use crate::error::{Error, Result};
 use crate::ki::{self, Prompt};
 use crate::skript_cache::{self, CacheStatus};
 use crate::vault::LOCAL_DIR;
-use crate::{pdf, pdftext, Vault};
+use crate::{pdftext, Vault};
 
 pub(crate) const ORDNER: &str = "kapitel-graph";
 pub const SCHEMA: u32 = 1;
@@ -111,15 +111,6 @@ fn abgelehnt(text: impl Into<String>) -> Error {
     Error::Rejected(text.into())
 }
 
-fn pruefe_quelle<'a>(vault: &Vault, quelle: &'a str) -> Result<&'a str> {
-    let quelle = quelle.trim();
-    if !pdf::gueltige_quelle(quelle) {
-        return Err(abgelehnt(format!("Ungültige PDF-Quelle: `{quelle}`")));
-    }
-    pdftext::nicht_verdeckt(vault, quelle)?;
-    Ok(quelle)
-}
-
 fn lese_roh(vault: &Vault, quelle: &str) -> Option<KapitelGraph> {
     let text = std::fs::read_to_string(cache_datei(vault, quelle)).ok()?;
     let g: KapitelGraph = serde_json::from_str(&text).ok()?;
@@ -145,12 +136,12 @@ fn ist_aktuell(graph: &KapitelGraph, stempel: Option<&str>, toc_stempel: Option<
 
 /// Checks freshness against both the PDF `size-mtime` stamp and the current PC1 TOC hash.
 pub fn status(vault: &Vault, quelle: &str) -> Result<KapitelGraphStatus> {
-    let quelle = pruefe_quelle(vault, quelle)?;
-    let stempel_aktuell = pdf::finde(vault, quelle)?.and_then(|p| pdftext::stempel(&p));
-    let toc_aktuell = skript_cache::lesen_aktuell(vault, quelle)?
+    let (quelle, pfad) = skript_cache::kanonische_quelle(vault, quelle)?;
+    let stempel_aktuell = pfad.as_deref().and_then(pdftext::stempel);
+    let toc_aktuell = skript_cache::lesen_aktuell(vault, &quelle)?
         .filter(|c| !c.toc.is_empty())
         .map(|c| toc_hash(&c.toc));
-    let graph = lese_roh(vault, quelle);
+    let graph = lese_roh(vault, &quelle);
     let (status, stempel_cache, knoten_anzahl, kanten_anzahl) = match graph {
         None => (CacheStatus::Fehlt, None, 0, 0),
         Some(g) => {
@@ -163,7 +154,7 @@ pub fn status(vault: &Vault, quelle: &str) -> Result<KapitelGraphStatus> {
         }
     };
     Ok(KapitelGraphStatus {
-        quelle: quelle.to_string(),
+        quelle,
         status,
         stempel_aktuell,
         stempel_cache,
@@ -174,12 +165,12 @@ pub fn status(vault: &Vault, quelle: &str) -> Result<KapitelGraphStatus> {
 
 /// Returns the cached prerequisite graph only when both PDF stamp and PC1 TOC hash still match.
 pub fn lesen_aktuell(vault: &Vault, quelle: &str) -> Result<Option<KapitelGraph>> {
-    let quelle = pruefe_quelle(vault, quelle)?;
-    let Some(g) = lese_roh(vault, quelle) else {
+    let (quelle, pfad) = skript_cache::kanonische_quelle(vault, quelle)?;
+    let Some(g) = lese_roh(vault, &quelle) else {
         return Ok(None);
     };
-    let stempel_aktuell = pdf::finde(vault, quelle)?.and_then(|p| pdftext::stempel(&p));
-    let toc_aktuell = skript_cache::lesen_aktuell(vault, quelle)?
+    let stempel_aktuell = pfad.as_deref().and_then(pdftext::stempel);
+    let toc_aktuell = skript_cache::lesen_aktuell(vault, &quelle)?
         .filter(|c| !c.toc.is_empty())
         .map(|c| toc_hash(&c.toc));
     Ok(ist_aktuell(&g, stempel_aktuell.as_deref(), toc_aktuell.as_deref()).then_some(g))
@@ -295,14 +286,14 @@ pub fn ableiten(quelle: &str, stempel: &str, toc: &[LektionKapitel]) -> KapitelG
 /// Derives and stores the prerequisite DAG atomically from the current PC1 script cache.
 /// Returns `Ok(None)` when the PC1 cache is missing, stale, or has no TOC.
 pub fn aus_skript_cache(vault: &Vault, quelle: &str) -> Result<Option<KapitelGraph>> {
-    let quelle = pruefe_quelle(vault, quelle)?;
-    let Some(cache) = skript_cache::lesen_aktuell(vault, quelle)? else {
+    let (quelle, _) = skript_cache::kanonische_quelle(vault, quelle)?;
+    let Some(cache) = skript_cache::lesen_aktuell(vault, &quelle)? else {
         return Ok(None);
     };
     if cache.toc.is_empty() {
         return Ok(None);
     }
-    let graph = ableiten(quelle, &cache.stempel, &cache.toc);
+    let graph = ableiten(&quelle, &cache.stempel, &cache.toc);
     pruefe_dag(&graph.knoten, &graph.kanten)?;
     speichern(vault, &graph)?;
     Ok(Some(graph))
@@ -310,11 +301,11 @@ pub fn aus_skript_cache(vault: &Vault, quelle: &str) -> Result<Option<KapitelGra
 
 /// Prepares the TOC-only input for one cheap prerequisite-refinement model call.
 pub fn auftrag(vault: &Vault, quelle: &str) -> ki::Result<Auftrag> {
-    let quelle = pruefe_quelle(vault, quelle)?;
-    let cache = skript_cache::lesen_aktuell(vault, quelle)?
+    let (quelle, _) = skript_cache::kanonische_quelle(vault, quelle)?;
+    let cache = skript_cache::lesen_aktuell(vault, &quelle)?
         .filter(|c| !c.toc.is_empty())
         .ok_or_else(|| abgelehnt("Kein aktuelles Inhaltsverzeichnis im Skript-Cache."))?;
-    let basis = ableiten(quelle, &cache.stempel, &cache.toc);
+    let basis = ableiten(&quelle, &cache.stempel, &cache.toc);
     let mut kontext = format!("Skript „{quelle}“ — Kapitel-Liste (nur TOC):\n");
     for k in &basis.knoten {
         kontext.push_str(&format!(
@@ -323,7 +314,7 @@ pub fn auftrag(vault: &Vault, quelle: &str) -> ki::Result<Auftrag> {
         ));
     }
     Ok(Auftrag {
-        quelle: quelle.to_string(),
+        quelle,
         stempel: cache.stempel,
         toc_stempel: basis.toc_stempel,
         knoten: basis.knoten,
@@ -364,7 +355,7 @@ pub fn werkzeug() -> Value {
 /// Validates model-proposed prerequisite edges (dropping unknown IDs, self-edges, duplicates,
 /// and any edge that would introduce a cycle) and saves the resulting DAG atomically.
 pub fn annehmen(vault: &Vault, auftrag: &Auftrag, eingabe: &Value) -> Result<KapitelGraph> {
-    pdftext::nicht_verdeckt(vault, &auftrag.quelle)?;
+    let (quelle, _) = skript_cache::kanonische_quelle(vault, &auftrag.quelle)?;
     if !eingabe.is_object() {
         return Err(abgelehnt("Ungültige Antwort der Kapitel-Voraussetzungen."));
     }
@@ -399,7 +390,7 @@ pub fn annehmen(vault: &Vault, auftrag: &Auftrag, eingabe: &Value) -> Result<Kap
     }
     let graph = KapitelGraph {
         schema: SCHEMA,
-        quelle: auftrag.quelle.clone(),
+        quelle,
         stempel: auftrag.stempel.clone(),
         toc_stempel: auftrag.toc_stempel.clone(),
         herkunft: GraphHerkunft::Modell,

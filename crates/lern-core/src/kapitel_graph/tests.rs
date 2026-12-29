@@ -229,3 +229,50 @@ fn vorbedingungen_fuer_returns_nearest_predecessors_first() {
         ]
     );
 }
+
+#[test]
+fn short_name_and_subfolder_path_share_canonical_graph() {
+    // 1. Stored via full subfolder path, queried via short name.
+    let (_d, v, _pfad) = vault_mit_skript("Optik/Skript.pdf");
+    let graph = aus_skript_cache(&v, "Optik/Skript.pdf").unwrap().unwrap();
+    assert_eq!(graph.quelle, "Optik/Skript.pdf");
+    assert_eq!(graph.knoten.len(), 5);
+
+    let st_kurz = status(&v, "Skript.pdf").unwrap();
+    assert_eq!(st_kurz.status, CacheStatus::Aktuell);
+    assert_eq!(st_kurz.quelle, "Optik/Skript.pdf");
+    assert_eq!(st_kurz.knoten_anzahl, 5);
+
+    let gelesen_kurz = lesen_aktuell(&v, "Skript.pdf").unwrap().unwrap();
+    assert_eq!(gelesen_kurz.quelle, "Optik/Skript.pdf");
+    assert_eq!(gelesen_kurz.knoten, graph.knoten);
+
+    // 2. Reverse: derived and refined via short name, queried via full subfolder path.
+    let (_d2, v2, _pfad2) = vault_mit_skript("Optik/Skript.pdf");
+    let graph_kurz = aus_skript_cache(&v2, "Skript.pdf").unwrap().unwrap();
+    assert_eq!(graph_kurz.quelle, "Optik/Skript.pdf");
+    assert_eq!(graph_kurz.knoten.len(), 5);
+
+    let st_voll = status(&v2, "Optik/Skript.pdf").unwrap();
+    assert_eq!(st_voll.status, CacheStatus::Aktuell);
+    assert_eq!(st_voll.quelle, "Optik/Skript.pdf");
+    let gelesen_voll = lesen_aktuell(&v2, "Optik/Skript.pdf").unwrap().unwrap();
+    assert_eq!(gelesen_voll.knoten, graph_kurz.knoten);
+
+    let auf = auftrag(&v2, "Skript.pdf").unwrap();
+    assert_eq!(auf.quelle, "Optik/Skript.pdf");
+    let verfeinert = annehmen(
+        &v2,
+        &auf,
+        &serde_json::json!({
+            "kanten": [
+                {"von": "k1", "nach": "k4", "grund": "Grundlage"},
+            ]
+        }),
+    )
+    .unwrap();
+    assert_eq!(verfeinert.quelle, "Optik/Skript.pdf");
+    let nach = lesen_aktuell(&v2, "Optik/Skript.pdf").unwrap().unwrap();
+    assert_eq!(nach.herkunft, GraphHerkunft::Modell);
+    assert_eq!(nach.kanten.len(), 1);
+}
