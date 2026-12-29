@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { SymbolBild } from "../design/SymbolBild";
 import { Markdown } from "../markdown/Markdown";
 import { kopiereInZwischenablage } from "../zwischenablage";
@@ -67,8 +67,14 @@ export function AntwortKopierKnopf({ text }: { text: string }) {
 }
 
 /** A tutor answer: the text, a quiet copy button, and the tools it used as one muted line. */
-export function TutorAntwort({ text }: { text: string }) {
-  const t = trenneWerkzeuge(text);
+export const TutorAntwort = memo(function TutorAntwort({
+  text,
+  streaming,
+}: {
+  text: string;
+  streaming?: boolean;
+}) {
+  const t = useMemo(() => trenneWerkzeuge(text), [text]);
   return (
     <>
       {t.werkzeuge.length > 0 && (
@@ -79,10 +85,10 @@ export function TutorAntwort({ text }: { text: string }) {
       )}
       {t.text && (
         <>
-          <Markdown text={t.text} latexKlammern />
+          <Markdown text={t.text} latexKlammern streaming={streaming} />
           <AntwortKopierKnopf text={t.text} />
         </>
       )}
     </>
   );
-}
+});

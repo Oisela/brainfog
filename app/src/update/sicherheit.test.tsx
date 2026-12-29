@@ -190,7 +190,6 @@ describe("startOk and rueckfallQuittieren", () => {
 
 describe("vorigeUrl", () => {
   const neu = "https://github.com/Oisela/brainfog/releases";
-  const archiv = "https://github.com/Oisela/lernplattform-releases/releases";
   const release = (windows: string, pageUrl = `${neu}/tag/v0.4.0`): ReleaseInfo[] => [
     { version: "0.4.1", date: null, pageUrl: `${neu}/tag/v0.4.1`, assets: { windows: `${neu}/download/v0.4.1/s.exe` } },
     { version: "0.4.0", date: null, pageUrl, assets: { windows, linux: `${neu}/download/v0.4.0/s.AppImage` } },
@@ -203,9 +202,9 @@ describe("vorigeUrl", () => {
     expect(vorigeUrl("0.4.0", releases, "macos")).toBe(`${neu}/tag/v0.4.0`);
   });
 
-  it("falls back to the tag in the archive for a version that is not listed", () => {
-    for (const v of ["0.3.1", "v0.3.1", "V0.3.1", " 0.3.1 "]) {
-      expect(vorigeUrl(v, releases, "windows"), v).toBe(`${archiv}/tag/v0.3.1`);
+  it("falls back to the release tag in brainfog for a version that is not listed", () => {
+    for (const v of ["0.3.1", "v0.3.1", "V0.3.1", " 0.3.1 ", " v0.3.1 ", " V0.3.1 "]) {
+      expect(vorigeUrl(v, releases, "windows"), v).toBe(`${neu}/tag/v0.3.1`);
     }
   });
 

@@ -2123,12 +2123,29 @@ fn kopf_aus(vault: &Vault, ordner: &Path, doc: &Document) -> BrettKopf {
 pub(crate) fn finde(vault: &Vault, id: &str) -> Result<(PathBuf, BrettKopf)> {
     let fehlt = || abgelehnt(format!("Kein Brett mit der ID „{id}“."));
     let gesucht: Id = id.trim().parse().map_err(|_| fehlt())?;
+    if let Some(ordner) = puffer::pfad_holen(vault.root(), gesucht) {
+        if ordner_id(&ordner) == Some(gesucht)
+            && std::fs::symlink_metadata(&ordner).is_ok_and(|m| m.is_dir())
+        {
+            let datei = ordner.join(DATEI);
+            if datei.is_file() {
+                if let Ok(doc) = frontmatter::read(&datei) {
+                    let kopf = kopf_aus(vault, &ordner, &doc);
+                    if kopf.id.is_empty() || kopf.id == gesucht.to_string() {
+                        return Ok((ordner, kopf));
+                    }
+                }
+            }
+        }
+        puffer::pfad_vergessen(vault.root(), gesucht);
+    }
     let ordner = ordner_liste(vault)?
         .into_iter()
         .find(|o| ordner_id(o) == Some(gesucht))
         .ok_or_else(fehlt)?;
     let doc = frontmatter::read(&ordner.join(DATEI))?;
     let kopf = kopf_aus(vault, &ordner, &doc);
+    puffer::pfad_merken(vault.root(), gesucht, ordner.clone());
     Ok((ordner, kopf))
 }
 
@@ -2136,7 +2153,8 @@ pub(crate) fn finde(vault: &Vault, id: &str) -> Result<(PathBuf, BrettKopf)> {
 /// [`liste`].
 pub fn lesen(vault: &Vault, id: &str) -> Result<BrettStand> {
     let (ordner, kopf) = finde(vault, id)?;
-    fertig(vault, stand(&kopf, &log_zeilen(&ordner)?))
+    let (z, gemeldet) = puffer::rechnen_ordner(&ordner)?;
+    fertig(vault, stand_aus(&kopf, z, gemeldet))
 }
 
 /// What [`lesen`] adds to the computed state from the rest of the vault.
@@ -2567,7 +2585,7 @@ pub fn anhaengen_und_lesen(
 ) -> Result<BrettStand> {
     fertig(
         vault,
-        anhaengen_aus(vault, brett, |_| Ok(vec![ereignis]), jetzt)?.1,
+        anhaengen_kern(vault, brett, |_, _, _| Ok(vec![ereignis]), jetzt, true)?.1,
     )
 }
 
@@ -2579,7 +2597,7 @@ fn anhaengen_aus(
     mache: impl FnOnce(&Zustand) -> Result<Vec<Event>>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<(Vec<PathBuf>, BrettStand)> {
-    anhaengen_kern(vault, brett, |_, z, _| mache(z), jetzt)
+    anhaengen_kern(vault, brett, |_, z, _| mache(z), jetzt, false)
 }
 
 /// Like [`anhaengen_aus`], handing `mache` a [`BrettStand`] computed under the board's lock.
@@ -2598,6 +2616,7 @@ pub(super) fn anhaengen_mit_stand(
             mache(&st)
         },
         jetzt,
+        false,
     )
 }
 
@@ -2606,6 +2625,7 @@ fn anhaengen_kern(
     brett: &str,
     mache: impl FnOnce(&BrettKopf, &Zustand, &[Gemeldet]) -> Result<Vec<Event>>,
     jetzt: DateTime<FixedOffset>,
+    echo_merken: bool,
 ) -> Result<(Vec<PathBuf>, BrettStand)> {
     let geraet = vault.device()?.ok_or(Error::NoDevice)?;
     let (ordner, kopf) = finde(vault, brett)?;
@@ -2613,16 +2633,17 @@ fn anhaengen_kern(
     let _sperre = sperre(vault, ordner_id(&ordner).expect("found by its ID"))?;
     // Deleted (`whiteboards::loeschen`) while this writer waited for the lock.
     if !ordner.join(DATEI).is_file() {
+        puffer::entfernen(&ordner);
         return Err(abgelehnt(format!("Kein Brett mit der ID „{brett}“.")));
     }
-    let (mut zustand, gemeldet) = rechnen(&log_zeilen(&ordner)?);
+    let (mut zustand, gemeldet) = puffer::rechnen_ordner(&ordner)?;
     let mut ereignisse = mache(&kopf, &zustand, &gemeldet)?;
     if ereignisse.is_empty() {
         return Ok((Vec::new(), stand_aus(&kopf, zustand, gemeldet)));
     }
     // A free board grows in one tile (WB2); kept only if the folded events pass the same checks.
     if let Some(neu) = fortschreiben::zusammenfassen(&kopf, &zustand, &ereignisse) {
-        let (mut probe, _) = rechnen(&log_zeilen(&ordner)?);
+        let mut probe = zustand.clone();
         if pruefe_alle(
             vault,
             Some(&kopf.id),
@@ -2646,6 +2667,10 @@ fn anhaengen_kern(
     )?;
     // One call: a block lands whole or not at all, with one sync, and the watch sees it once.
     let pfade = log::append_many(&ordner, &geraet, ereignisse.clone())?;
+    // Update the in-memory replay cache under `_sperre` so subsequent reads/appends reuse `zustand`
+    // without re-parsing the log, and record the exact snapshot for `Wache` echo suppression only
+    // when the caller (`anhaengen_und_lesen`) already receives the updated `BrettStand`.
+    puffer::speichern_nach_schreiben(&ordner, &zustand, &gemeldet, echo_merken);
     kacheln::gelegt_protokollieren(vault, &kopf.id, &ereignisse, jetzt);
     // The checked events come after every line (`t` past the latest), so this is the replay.
     Ok((pfade, stand_aus(&kopf, zustand, gemeldet)))
@@ -2691,7 +2716,7 @@ pub fn pruefen(vault: &Vault, brett: Option<&str>, ereignisse: &[Event]) -> Resu
     let (mut zustand, kopf) = match brett {
         Some(b) => {
             let (ordner, kopf) = finde(vault, b)?;
-            (rechnen(&log_zeilen(&ordner)?).0, kopf)
+            (puffer::rechnen_ordner(&ordner)?.0, kopf)
         }
         None => (Zustand::default(), BrettKopf::default()),
     };
@@ -2881,6 +2906,7 @@ fn pruefe_eines(
         return Err(nein("Die Zeile wäre länger als 64 KB."));
     }
     // The next event of the same batch comes after this one.
+    zustand.ereignisse += 1;
     zustand.letztes = Some(t);
     Ok(())
 }
@@ -2929,13 +2955,19 @@ impl Wache {
         let aus = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ist_aus = aus.clone();
         let (vault, id) = (vault.clone(), id.to_string());
+        let ordner_wache = ordner;
         let worker = std::thread::Builder::new()
             .name("lern-brett".into())
             .spawn(move || {
                 buendeln(
                     &rx,
                     || ist_aus.load(Ordering::SeqCst),
-                    || bei_stand(lesen(&vault, &id)),
+                    || {
+                        if puffer::echo_ist_eigenes(&ordner_wache) {
+                            return;
+                        }
+                        bei_stand(lesen(&vault, &id));
+                    },
                 )
             })
             .map_err(|e| abgelehnt(format!("file watcher: {e}")))?;
@@ -3159,7 +3191,7 @@ pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, Befunde)> {
                 "Unter dem Frontmatter von `brett.md` steht Text; er gehört nicht dazu.".into(),
             );
         }
-        let (z, gemeldet) = rechnen(&log_zeilen(&o)?);
+        let (z, gemeldet) = puffer::rechnen_ordner(&o)?;
         for g in &gemeldet {
             let id = g.id.as_ref().map(|i| format!(" ({i})")).unwrap_or_default();
             befunde.push((
@@ -3307,5 +3339,841 @@ pub mod zettel;
 pub mod zuege;
 pub use stunde::{der_stunde, fuer_tutor, gezeigt, kurz, neues_freies, neues_zum_thema, Wahl};
 
+/// Bounded in-memory caches for board replay, folder path lookup, and `Wache` self-echo
+/// suppression. Derived state is still never persisted to disk (FORMAT.md rule 7); every cache
+/// entry is keyed by file stamps and verified by content hash whenever its stamp was or is inside
+/// the coarse-clock window.
+mod puffer {
+    use std::collections::VecDeque;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+    use std::time::{Duration, SystemTime};
+
+    use sha2::{Digest, Sha256};
+
+    use super::{eintraege, rechnen, Gemeldet, LogZeile, Zustand, DATEI};
+    use crate::error::{io, Result};
+    use crate::{log, Id};
+
+    const MAX_BRETTER: usize = 16;
+    const MAX_PFADE: usize = 64;
+    const MAX_ECHOS: usize = 16;
+    /// Longer than the coarsest filesystem clock in use (FAT 2 s), as in `crate::log::puffer`.
+    pub(super) const UNSICHER: Duration = Duration::from_secs(3);
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct DateiStempel {
+        laenge: u64,
+        geaendert: SystemTime,
+        zuletzt: SystemTime,
+        #[cfg(unix)]
+        inode: (u64, u64),
+    }
+
+    type LogStempel = Vec<(String, DateiStempel)>;
+    type LogDatei = (String, PathBuf);
+    type RohLog = ([u8; 32], Vec<(String, Vec<u8>)>);
+    type PfadEintrag = ((PathBuf, Id), PathBuf);
+
+    struct BrettEintrag {
+        ordner: PathBuf,
+        stempel: LogStempel,
+        inhalt_hash: [u8; 32],
+        /// True while the entry was cached inside the coarse-clock window and has not yet been
+        /// hash-verified once the stamp aged past `UNSICHER`.
+        jung: bool,
+        zustand: Zustand,
+        gemeldet: Vec<Gemeldet>,
+    }
+
+    #[derive(Default)]
+    pub(super) struct BrettPuffer {
+        eintraege: VecDeque<BrettEintrag>,
+        #[cfg(test)]
+        vollparses: std::collections::HashMap<PathBuf, usize>,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct OrdnerSnapshot {
+        brett_md: DateiStempel,
+        brett_md_hash: [u8; 32],
+        log: LogStempel,
+        log_hash: [u8; 32],
+    }
+
+    static BRETTER: OnceLock<Mutex<BrettPuffer>> = OnceLock::new();
+    static PFADE: OnceLock<Mutex<VecDeque<PfadEintrag>>> = OnceLock::new();
+    static ECHOS: OnceLock<Mutex<VecDeque<(PathBuf, OrdnerSnapshot)>>> = OnceLock::new();
+
+    fn lock_mutex<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+        m.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock<T: Default>(m: &'static OnceLock<Mutex<T>>) -> MutexGuard<'static, T> {
+        lock_mutex(m.get_or_init(Mutex::default))
+    }
+
+    fn global_bretter() -> &'static Mutex<BrettPuffer> {
+        BRETTER.get_or_init(Mutex::default)
+    }
+
+    fn stempel_von(m: &std::fs::Metadata) -> Option<DateiStempel> {
+        let geaendert = m.modified().ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let secs = u64::try_from(m.ctime()).ok()?;
+            let ctime =
+                SystemTime::UNIX_EPOCH + Duration::new(secs, u32::try_from(m.ctime_nsec()).ok()?);
+            Some(DateiStempel {
+                laenge: m.len(),
+                geaendert,
+                zuletzt: geaendert.max(ctime),
+                inode: (m.dev(), m.ino()),
+            })
+        }
+        #[cfg(not(unix))]
+        Some(DateiStempel {
+            laenge: m.len(),
+            geaendert,
+            zuletzt: geaendert,
+        })
+    }
+
+    fn ist_jung(stempel: &[(String, DateiStempel)], jetzt: SystemTime) -> bool {
+        stempel.iter().any(|(_, s)| {
+            jetzt
+                .duration_since(s.zuletzt)
+                .map_or(true, |d| d < UNSICHER)
+        })
+    }
+
+    fn log_dateien_und_stempel(ordner: &Path) -> Result<(Vec<LogDatei>, Option<LogStempel>)> {
+        let mut dateien = Vec::new();
+        let mut stempel = Some(Vec::new());
+        for (name, pfad) in eintraege(ordner)? {
+            if log::device_from_log_filename(&name).is_none() {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(&pfad) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            if let Some(liste) = stempel.as_mut() {
+                match stempel_von(&meta) {
+                    Some(s) => liste.push((name.clone(), s)),
+                    None => stempel = None,
+                }
+            }
+            dateien.push((name, pfad));
+        }
+        Ok((dateien, stempel))
+    }
+
+    /// Reads and hashes all log files; retains raw bytes in RAM only when `mit_roh` is true.
+    fn lies_dateien(dateien: &[LogDatei], mit_roh: bool) -> Result<RohLog> {
+        let mut hasher = Sha256::new();
+        let mut roh = if mit_roh {
+            Vec::with_capacity(dateien.len())
+        } else {
+            Vec::new()
+        };
+        for (name, pfad) in dateien {
+            let bytes = std::fs::read(pfad).map_err(io(pfad))?;
+            hasher.update((name.len() as u64).to_le_bytes());
+            hasher.update(name.as_bytes());
+            hasher.update((bytes.len() as u64).to_le_bytes());
+            hasher.update(&bytes);
+            if mit_roh {
+                roh.push((name.clone(), bytes));
+            }
+        }
+        Ok((hasher.finalize().into(), roh))
+    }
+
+    fn zeilen_aus_roh(roh: &[(String, Vec<u8>)]) -> Vec<LogZeile> {
+        let mut aus = Vec::new();
+        for (name, bytes) in roh {
+            for (i, zeile) in bytes.split(|b| *b == b'\n').enumerate() {
+                aus.push(LogZeile {
+                    datei: name.clone(),
+                    zeile: i + 1,
+                    // A line torn inside a character stays a line that is no JSON and is reported.
+                    text: String::from_utf8_lossy(zeile).into_owned(),
+                });
+            }
+        }
+        aus
+    }
+
+    fn brett_eintragen_in(cache: &Mutex<BrettPuffer>, eintrag: BrettEintrag) {
+        let mut c = lock_mutex(cache);
+        if let Some(pos) = c.eintraege.iter().position(|e| e.ordner == eintrag.ordner) {
+            c.eintraege.remove(pos);
+        } else if c.eintraege.len() >= MAX_BRETTER {
+            c.eintraege.pop_front();
+        }
+        c.eintraege.push_back(eintrag);
+    }
+
+    /// Replays a board folder or returns the cached `(Zustand, Vec<Gemeldet>)` if unchanged.
+    pub(super) fn rechnen_ordner(ordner: &Path) -> Result<(Zustand, Vec<Gemeldet>)> {
+        rechnen_in(global_bretter(), ordner, SystemTime::now())
+    }
+
+    pub(super) fn rechnen_in(
+        cache: &Mutex<BrettPuffer>,
+        ordner: &Path,
+        jetzt: SystemTime,
+    ) -> Result<(Zustand, Vec<Gemeldet>)> {
+        let (dateien, stempel) = log_dateien_und_stempel(ordner)?;
+        let mut bereits_gelesen: Option<RohLog> = None;
+
+        if let Some(ref s) = stempel {
+            let stempel_jung = ist_jung(s, jetzt);
+            let treffer = {
+                let mut c = lock_mutex(cache);
+                if let Some(pos) = c
+                    .eintraege
+                    .iter()
+                    .position(|e| e.ordner == ordner && e.stempel == *s)
+                {
+                    if !c.eintraege[pos].jung && !stempel_jung {
+                        let e = c.eintraege.remove(pos).expect("position just found");
+                        let res = (e.zustand.clone(), e.gemeldet.clone());
+                        c.eintraege.push_back(e);
+                        return Ok(res);
+                    }
+                    Some(c.eintraege[pos].inhalt_hash)
+                } else {
+                    None
+                }
+            };
+            // While the entry or stamp is inside the coarse-clock window, verify the content hash
+            // without holding the cache mutex; on mismatch, reuse the already-read bytes below.
+            if let Some(erwarteter_hash) = treffer {
+                let (hash, roh) = lies_dateien(&dateien, true)?;
+                if hash == erwarteter_hash {
+                    let mut c = lock_mutex(cache);
+                    if let Some(pos) = c.eintraege.iter().position(|e| {
+                        e.ordner == ordner && e.stempel == *s && e.inhalt_hash == hash
+                    }) {
+                        let mut e = c.eintraege.remove(pos).expect("position just found");
+                        if !stempel_jung {
+                            e.jung = false;
+                        }
+                        let res = (e.zustand.clone(), e.gemeldet.clone());
+                        c.eintraege.push_back(e);
+                        return Ok(res);
+                    }
+                }
+                bereits_gelesen = Some((hash, roh));
+            }
+        }
+
+        let (inhalt_hash, roh) = match bereits_gelesen {
+            Some(g) => g,
+            None => lies_dateien(&dateien, true)?,
+        };
+        let zeilen = zeilen_aus_roh(&roh);
+        #[cfg(test)]
+        {
+            *lock_mutex(cache)
+                .vollparses
+                .entry(ordner.to_path_buf())
+                .or_insert(0) += 1;
+        }
+        let (zustand, gemeldet) = rechnen(&zeilen);
+        if let Some(stempel) = stempel {
+            let jung = ist_jung(&stempel, jetzt);
+            brett_eintragen_in(
+                cache,
+                BrettEintrag {
+                    ordner: ordner.to_path_buf(),
+                    stempel,
+                    inhalt_hash,
+                    jung,
+                    zustand: zustand.clone(),
+                    gemeldet: gemeldet.clone(),
+                },
+            );
+        }
+        Ok((zustand, gemeldet))
+    }
+
+    fn brett_md_stempel_und_hash(ordner: &Path) -> Option<(DateiStempel, [u8; 32])> {
+        let pfad = ordner.join(DATEI);
+        let meta = std::fs::symlink_metadata(&pfad).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let stempel = stempel_von(&meta)?;
+        let bytes = std::fs::read(&pfad).ok()?;
+        let hash: [u8; 32] = Sha256::digest(&bytes).into();
+        Some((stempel, hash))
+    }
+
+    fn ordner_snapshot(ordner: &Path) -> Option<OrdnerSnapshot> {
+        let (brett_md, brett_md_hash) = brett_md_stempel_und_hash(ordner)?;
+        let (dateien, stempel) = log_dateien_und_stempel(ordner).ok()?;
+        let log = stempel?;
+        let (log_hash, _) = lies_dateien(&dateien, false).ok()?;
+        Some(OrdnerSnapshot {
+            brett_md,
+            brett_md_hash,
+            log,
+            log_hash,
+        })
+    }
+
+    /// Updates the replay cache right after `log::append_many` (under `_sperre`), and either
+    /// records (`echo_merken = true`, `anhaengen_und_lesen`) or clears the `Wache` echo snapshot.
+    pub(super) fn speichern_nach_schreiben(
+        ordner: &Path,
+        zustand: &Zustand,
+        gemeldet: &[Gemeldet],
+        echo_merken: bool,
+    ) {
+        let Ok((dateien, Some(stempel))) = log_dateien_und_stempel(ordner) else {
+            entfernen(ordner);
+            return;
+        };
+        let Ok((inhalt_hash, _)) = lies_dateien(&dateien, false) else {
+            entfernen(ordner);
+            return;
+        };
+        let jung = ist_jung(&stempel, SystemTime::now());
+        brett_eintragen_in(
+            global_bretter(),
+            BrettEintrag {
+                ordner: ordner.to_path_buf(),
+                stempel: stempel.clone(),
+                inhalt_hash,
+                jung,
+                zustand: zustand.clone(),
+                gemeldet: gemeldet.to_vec(),
+            },
+        );
+        if echo_merken {
+            if let Some((brett_md, brett_md_hash)) = brett_md_stempel_und_hash(ordner) {
+                let snap = OrdnerSnapshot {
+                    brett_md,
+                    brett_md_hash,
+                    log: stempel,
+                    log_hash: inhalt_hash,
+                };
+                let mut echos = lock(&ECHOS);
+                if let Some(pos) = echos.iter().position(|(p, _)| p == ordner) {
+                    echos.remove(pos);
+                } else if echos.len() >= MAX_ECHOS {
+                    echos.pop_front();
+                }
+                echos.push_back((ordner.to_path_buf(), snap));
+                return;
+            }
+        }
+        lock(&ECHOS).retain(|(p, _)| p != ordner);
+    }
+
+    /// Returns true strictly when `ordner` still matches the exact snapshot just returned by
+    /// `anhaengen_und_lesen`; clears any stale snapshot otherwise.
+    pub(super) fn echo_ist_eigenes(ordner: &Path) -> bool {
+        let erwartet = {
+            let echos = lock(&ECHOS);
+            echos
+                .iter()
+                .find(|(p, _)| p == ordner)
+                .map(|(_, s)| s.clone())
+        };
+        let Some(erwartet) = erwartet else {
+            return false;
+        };
+        if ordner_snapshot(ordner).as_ref() == Some(&erwartet) {
+            return true;
+        }
+        lock(&ECHOS).retain(|(p, _)| p != ordner);
+        false
+    }
+
+    pub(super) fn entfernen(ordner: &Path) {
+        lock_mutex(global_bretter())
+            .eintraege
+            .retain(|e| e.ordner != ordner);
+        lock(&ECHOS).retain(|(p, _)| p != ordner);
+    }
+
+    pub(super) fn pfad_holen(vault_root: &Path, id: Id) -> Option<PathBuf> {
+        let mut pfade = lock(&PFADE);
+        let pos = pfade
+            .iter()
+            .position(|((root, bid), _)| *bid == id && root == vault_root)?;
+        let eintrag = pfade.remove(pos).expect("position just found");
+        let ordner = eintrag.1.clone();
+        pfade.push_back(eintrag);
+        Some(ordner)
+    }
+
+    pub(super) fn pfad_merken(vault_root: &Path, id: Id, ordner: PathBuf) {
+        let mut pfade = lock(&PFADE);
+        if let Some(pos) = pfade
+            .iter()
+            .position(|((root, bid), _)| *bid == id && root == vault_root)
+        {
+            pfade.remove(pos);
+        } else if pfade.len() >= MAX_PFADE {
+            pfade.pop_front();
+        }
+        pfade.push_back(((vault_root.to_path_buf(), id), ordner));
+    }
+
+    pub(super) fn pfad_vergessen(vault_root: &Path, id: Id) {
+        lock(&PFADE).retain(|((root, bid), _)| !(*bid == id && root == vault_root));
+    }
+
+    #[cfg(test)]
+    pub(super) fn vollparses_in(cache: &Mutex<BrettPuffer>, ordner: &Path) -> usize {
+        *lock_mutex(cache).vollparses.get(ordner).unwrap_or(&0)
+    }
+
+    #[cfg(test)]
+    pub(super) fn vollparses_fuer(ordner: &Path) -> usize {
+        vollparses_in(global_bretter(), ordner)
+    }
+
+    #[cfg(test)]
+    pub(super) fn eintrag_ist_jung(cache: &Mutex<BrettPuffer>, ordner: &Path) -> Option<bool> {
+        lock_mutex(cache)
+            .eintraege
+            .iter()
+            .find(|e| e.ordner == ordner)
+            .map(|e| e.jung)
+    }
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::Mutex;
+    use std::time::{Duration, SystemTime};
+
+    fn test_vault() -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        (dir, vault)
+    }
+
+    fn neues_brett(vault: &Vault, titel: &str) -> (String, PathBuf) {
+        let id = Id::new().to_string();
+        let ordner = vault.path(ORDNER).join(format!("{id}-{}", slug(titel)));
+        std::fs::create_dir_all(&ordner).unwrap();
+        std::fs::write(
+            ordner.join(DATEI),
+            format!("---\nid: {id}\ntyp: brett\nschema: {SCHEMA_VERSION}\ntitel: {titel}\n---\n"),
+        )
+        .unwrap();
+        (id, ordner)
+    }
+
+    fn ev(v: Value) -> Event {
+        v.as_object().unwrap().clone()
+    }
+
+    fn zeit() -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339("2026-12-29T10:00:00+01:00").unwrap()
+    }
+
+    #[test]
+    fn cache_hits_for_large_board_avoid_redundant_full_parses() {
+        let (_d, v) = test_vault();
+        let (id, ordner) = neues_brett(&v, "Grosses Brett");
+        let cache = Mutex::new(puffer::BrettPuffer::default());
+
+        // Write 2,000 strokes + 50 text tiles directly into one monthly log.
+        let mut log_text = String::with_capacity(256 * 1024);
+        let base = zeit();
+        for i in 0..2_000usize {
+            let t = (base + chrono::Duration::seconds(i as i64))
+                .to_rfc3339_opts(SecondsFormat::Secs, false);
+            let eid = Id::new().to_string();
+            let x = (i % 100) * 10;
+            let y = (i / 100) * 10;
+            log_text.push_str(&format!(
+                "{{\"art\":\"brett_lege\",\"element\":{{\"art\":\"strich\",\"id\":\"{eid}\",\"punkte\":[[{x},{y}],[{},{}]]}},\"geraet\":\"pc\",\"t\":\"{t}\",\"wer\":\"ich\"}}\n",
+                x + 5,
+                y + 5
+            ));
+        }
+        for i in 0..50usize {
+            let t = (base + chrono::Duration::seconds(2_000 + i as i64))
+                .to_rfc3339_opts(SecondsFormat::Secs, false);
+            let eid = Id::new().to_string();
+            log_text.push_str(&format!(
+                "{{\"art\":\"brett_lege\",\"element\":{{\"art\":\"text\",\"id\":\"{eid}\",\"text\":\"Kachel {i}\",\"x\":{i},\"y\":0}},\"geraet\":\"pc\",\"t\":\"{t}\",\"wer\":\"tutor\"}}\n"
+            ));
+        }
+        std::fs::write(ordner.join("pc-2026-12.jsonl"), log_text).unwrap();
+
+        // Isolated local cache guarantees zero interference from parallel `bretter` tests.
+        let now = SystemTime::now();
+        let (z1, _) = puffer::rechnen_in(&cache, &ordner, now).unwrap();
+        assert_eq!(z1.ereignisse, 2_050);
+        assert_eq!(puffer::vollparses_in(&cache, &ordner), 1);
+
+        for _ in 0..10 {
+            let (z2, _) = puffer::rechnen_in(&cache, &ordner, now).unwrap();
+            assert_eq!(z2.ereignisse, 2_050);
+        }
+        assert_eq!(
+            puffer::vollparses_in(&cache, &ordner),
+            1,
+            "repeated reads of unchanged 2050-element board must hit the replay cache"
+        );
+
+        // Smoke-check public `lesen` + `tonstelle_fuer_punkt` on the same board.
+        let st = lesen(&v, &id).unwrap();
+        assert_eq!(st.elemente.len(), 2_050);
+        assert!(tonstelle_fuer_punkt(&v, &id, 10.0, 10.0, 20.0)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn racy_mtime_entry_stays_guarded_past_window_until_hash_verified() {
+        let (_d, v) = test_vault();
+        let (_id, ordner) = neues_brett(&v, "Racy Test");
+        let cache = Mutex::new(puffer::BrettPuffer::default());
+        let log_pfad = ordner.join("pc-2026-12.jsonl");
+        let eid = Id::new().to_string();
+        let zeile_10 = format!(
+            "{{\"art\":\"brett_lege\",\"element\":{{\"art\":\"text\",\"id\":\"{eid}\",\"text\":\"Hallo\",\"x\":10,\"y\":0}},\"geraet\":\"pc\",\"t\":\"2026-12-29T10:00:00+01:00\",\"wer\":\"tutor\"}}\n"
+        );
+        std::fs::write(&log_pfad, &zeile_10).unwrap();
+
+        let t0 = SystemTime::now();
+        let (z1, _) = puffer::rechnen_in(&cache, &ordner, t0).unwrap();
+        assert_eq!(z1.element(&eid).unwrap().element["x"], 10);
+        assert_eq!(puffer::eintrag_ist_jung(&cache, &ordner), Some(true));
+        assert_eq!(puffer::vollparses_in(&cache, &ordner), 1);
+
+        // Overwrite with identical byte length right after caching (same clock tick on coarse FS).
+        let zeile_20 = zeile_10.replace("\"x\":10", "\"x\":20");
+        assert_eq!(zeile_10.len(), zeile_20.len());
+        std::fs::write(&log_pfad, &zeile_20).unwrap();
+
+        // Reading well past `UNSICHER` must still verify the hash because `jung` was true.
+        let t_spaeter = t0 + puffer::UNSICHER + Duration::from_secs(10);
+        let (z2, _) = puffer::rechnen_in(&cache, &ordner, t_spaeter).unwrap();
+        assert_eq!(
+            z2.element(&eid).unwrap().element["x"],
+            20,
+            "racy same-length overwrite must be detected even when next read occurs past UNSICHER"
+        );
+        assert_eq!(puffer::vollparses_in(&cache, &ordner), 2);
+        // The freshly replayed entry was cached at `t_spaeter` (stamp already old), so `jung` is false.
+        assert_eq!(puffer::eintrag_ist_jung(&cache, &ordner), Some(false));
+
+        // Transition from `jung = true` -> `jung = false` on an unchanged file once aged past UNSICHER.
+        let cache2 = Mutex::new(puffer::BrettPuffer::default());
+        let _ = puffer::rechnen_in(&cache2, &ordner, t0).unwrap();
+        assert_eq!(puffer::eintrag_ist_jung(&cache2, &ordner), Some(true));
+        let (z3, _) = puffer::rechnen_in(&cache2, &ordner, t_spaeter).unwrap();
+        assert_eq!(z3.element(&eid).unwrap().element["x"], 20);
+        assert_eq!(puffer::vollparses_in(&cache2, &ordner), 1);
+        assert_eq!(
+            puffer::eintrag_ist_jung(&cache2, &ordner),
+            Some(false),
+            "hash-verified aged entry must clear `jung` so subsequent reads skip hashing"
+        );
+    }
+
+    #[test]
+    fn anhaengen_keeps_ereignisse_count_in_sync_with_full_replay() {
+        let (_d, v) = test_vault();
+        let (id, ordner) = neues_brett(&v, "Ereignisse Test");
+
+        let e1 = Id::new().to_string();
+        anhaengen(
+            &v,
+            &id,
+            ev(json!({
+                "art": "brett_lege",
+                "wer": "tutor",
+                "element": {"id": e1, "art": "text", "x": 0, "y": 0, "text": "A"}
+            })),
+            zeit(),
+        )
+        .unwrap();
+        let e2 = Id::new().to_string();
+        let e3 = Id::new().to_string();
+        anhaengen_alle(
+            &v,
+            &id,
+            vec![
+                ev(json!({
+                    "art": "brett_lege",
+                    "wer": "ich",
+                    "element": {"id": e2, "art": "strich", "punkte": [[0, 0], [5, 5]]}
+                })),
+                ev(json!({
+                    "art": "brett_lege",
+                    "wer": "ich",
+                    "element": {"id": e3, "art": "strich", "punkte": [[5, 5], [10, 10]]}
+                })),
+            ],
+            zeit(),
+        )
+        .unwrap();
+
+        let (cached, _) = puffer::rechnen_ordner(&ordner).unwrap();
+        let (frisch, _) = rechnen(&log_zeilen(&ordner).unwrap());
+        assert_eq!(cached.ereignisse, 3);
+        assert_eq!(cached.ereignisse, frisch.ereignisse);
+    }
+
+    #[test]
+    fn anhaengen_und_lesen_suppresses_only_self_echo_while_anhaengen_still_notifies_wache() {
+        let (_d, v) = test_vault();
+        let (id, ordner) = neues_brett(&v, "Echo Test");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _w = Wache::start(&v, &id, move |res| {
+            let _ = tx.send(res.unwrap());
+        })
+        .unwrap();
+
+        let s1_id = Id::new().to_string();
+        let st1 = anhaengen_und_lesen(
+            &v,
+            &id,
+            ev(json!({
+                "art": "brett_lege",
+                "wer": "ich",
+                "element": {"id": s1_id, "art": "strich", "punkte": [[0, 0], [10, 10]]}
+            })),
+            zeit(),
+        )
+        .unwrap();
+        assert_eq!(st1.elemente.len(), 1);
+
+        // `Wache` must suppress the self-echo of `anhaengen_und_lesen`.
+        assert!(
+            rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "Wache must suppress self-echo after anhaengen_und_lesen"
+        );
+
+        // A tutor/MCP `anhaengen` call must NOT be suppressed by `Wache`.
+        let t_id = Id::new().to_string();
+        anhaengen(
+            &v,
+            &id,
+            ev(json!({
+                "art": "brett_lege",
+                "wer": "tutor",
+                "element": {"id": t_id, "art": "text", "x": 5, "y": 5, "text": "Vom Tutor"}
+            })),
+            zeit(),
+        )
+        .unwrap();
+        let from_wache = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let from_wache = std::iter::once(from_wache)
+            .chain(rx.try_iter())
+            .last()
+            .unwrap();
+        assert_eq!(from_wache.elemente.len(), 2);
+
+        // Another `anhaengen_und_lesen` followed by a `brett.md` change must still wake `Wache`.
+        let s2_id = Id::new().to_string();
+        anhaengen_und_lesen(
+            &v,
+            &id,
+            ev(json!({
+                "art": "brett_lege",
+                "wer": "ich",
+                "element": {"id": s2_id, "art": "strich", "punkte": [[1, 1], [2, 2]]}
+            })),
+            zeit(),
+        )
+        .unwrap();
+        while let Ok(ev_st) = rx.recv_timeout(Duration::from_millis(250)) {
+            assert_ne!(
+                ev_st.elemente.len(),
+                3,
+                "Wache must suppress self-echo after second anhaengen_und_lesen"
+            );
+        }
+
+        // Same-length title edit in `brett.md` must still notify `Wache`.
+        std::fs::write(
+            ordner.join(DATEI),
+            format!("---\nid: {id}\ntyp: brett\nschema: {SCHEMA_VERSION}\ntitel: Neu0 Test\n---\n"),
+        )
+        .unwrap();
+        let md_event = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let md_event = std::iter::once(md_event)
+            .chain(rx.try_iter())
+            .last()
+            .unwrap();
+        assert_eq!(md_event.titel, "Neu0 Test");
+    }
+
+    #[test]
+    fn fortschreiben_does_not_reparse_log_twice() {
+        let (_d, v) = test_vault();
+        let (id, ordner) = neues_brett(&v, "Freies Brett");
+
+        // Two formulas in one call on a cold cache trigger `fortschreiben::zusammenfassen` into a
+        // `rechnung`; must perform exactly 1 full parse (never 2).
+        let f1 = Id::new().to_string();
+        let f2 = Id::new().to_string();
+        anhaengen_alle(
+            &v,
+            &id,
+            vec![
+                ev(json!({
+                    "art": "brett_lege",
+                    "wer": "tutor",
+                    "element": {"id": f1, "art": "formel", "x": 0, "y": 0, "formel": "$a = b$"}
+                })),
+                ev(json!({
+                    "art": "brett_lege",
+                    "wer": "tutor",
+                    "element": {"id": f2, "art": "formel", "x": 0, "y": 80, "formel": "$b = c$"}
+                })),
+            ],
+            zeit(),
+        )
+        .unwrap();
+        assert_eq!(
+            puffer::vollparses_fuer(&ordner),
+            1,
+            "cold-cache fortschreiben must perform exactly 1 full parse, not 2"
+        );
+
+        let st = lesen(&v, &id).unwrap();
+        assert!(
+            st.elemente
+                .iter()
+                .any(|l| l.element.get("art").and_then(Value::as_str) == Some("rechnung")),
+            "expected fortschreiben to fold the two formulas into a rechnung"
+        );
+
+        // Cold-cache `fortschreiben` appending a third row must also parse exactly once (not twice).
+        puffer::entfernen(&ordner);
+        let f3 = Id::new().to_string();
+        let davor = puffer::vollparses_fuer(&ordner);
+        anhaengen(
+            &v,
+            &id,
+            ev(json!({
+                "art": "brett_lege",
+                "wer": "tutor",
+                "element": {"id": f3, "art": "formel", "x": 0, "y": 160, "formel": "$c = d$"}
+            })),
+            zeit(),
+        )
+        .unwrap();
+        assert_eq!(
+            puffer::vollparses_fuer(&ordner),
+            davor + 1,
+            "cold-cache fortschreiben append must perform exactly 1 full parse, not 2"
+        );
+        let st2 = lesen(&v, &id).unwrap();
+        let zeilen_len = st2
+            .elemente
+            .iter()
+            .find(|l| l.element.get("art").and_then(Value::as_str) == Some("rechnung"))
+            .and_then(|l| l.element.get("zeilen"))
+            .and_then(Value::as_array)
+            .map(Vec::len);
+        assert_eq!(zeilen_len, Some(3));
+    }
+
+    #[test]
+    fn cache_invalidates_on_external_log_edit_brett_md_rename_and_delete() {
+        let (_d, v) = test_vault();
+        let (id, ordner) = neues_brett(&v, "Alt Titel");
+        let cache = Mutex::new(puffer::BrettPuffer::default());
+        let log_pfad = ordner.join("pc-2026-12.jsonl");
+        let eid = Id::new().to_string();
+        let zeile_10 = format!(
+            "{{\"art\":\"brett_lege\",\"element\":{{\"art\":\"text\",\"id\":\"{eid}\",\"text\":\"Hallo\",\"x\":10,\"y\":0}},\"geraet\":\"pc\",\"t\":\"2026-12-29T10:00:00+01:00\",\"wer\":\"tutor\"}}\n"
+        );
+        std::fs::write(&log_pfad, &zeile_10).unwrap();
+
+        let now = SystemTime::now();
+        let (z1, _) = puffer::rechnen_in(&cache, &ordner, now).unwrap();
+        assert_eq!(z1.element(&eid).unwrap().element["x"], 10);
+        assert_eq!(puffer::vollparses_in(&cache, &ordner), 1);
+
+        // Same-length in-place overwrite inside the racy mtime window (`x: 10` -> `x: 20`).
+        let zeile_20 = zeile_10.replace("\"x\":10", "\"x\":20");
+        assert_eq!(zeile_10.len(), zeile_20.len());
+        std::fs::write(&log_pfad, &zeile_20).unwrap();
+
+        let (z2, _) = puffer::rechnen_in(&cache, &ordner, now).unwrap();
+        assert_eq!(z2.element(&eid).unwrap().element["x"], 20);
+        assert_eq!(puffer::vollparses_in(&cache, &ordner), 2);
+
+        // Editing `brett.md` is immediately reflected in `lesen`.
+        std::fs::write(
+            ordner.join(DATEI),
+            format!("---\nid: {id}\ntyp: brett\nschema: {SCHEMA_VERSION}\ntitel: Neu Titel\n---\n"),
+        )
+        .unwrap();
+        let st3 = lesen(&v, &id).unwrap();
+        assert_eq!(st3.titel, "Neu Titel");
+        assert_eq!(st3.elemente[0].element["x"], 20);
+
+        // Renaming the board folder invalidates the path cache and finds the new path.
+        let neuer_ordner = v.path(ORDNER).join(format!("{id}-umbenannt"));
+        std::fs::rename(&ordner, &neuer_ordner).unwrap();
+        let st4 = lesen(&v, &id).unwrap();
+        assert_eq!(st4.titel, "Neu Titel");
+        assert_eq!(st4.elemente[0].element["x"], 20);
+
+        // Deleting the board folder invalidates the path cache and returns an error.
+        std::fs::remove_dir_all(&neuer_ordner).unwrap();
+        assert!(lesen(&v, &id).is_err());
+    }
+
+    #[test]
+    fn lru_evicts_oldest_board_beyond_capacity() {
+        let (_d, v) = test_vault();
+        let cache = Mutex::new(puffer::BrettPuffer::default());
+        let mut bretter = Vec::new();
+        for i in 0..17usize {
+            let (_id, ordner) = neues_brett(&v, &format!("Brett {i}"));
+            let eid = Id::new().to_string();
+            std::fs::write(
+                ordner.join("pc-2026-12.jsonl"),
+                format!(
+                    "{{\"art\":\"brett_lege\",\"element\":{{\"art\":\"text\",\"id\":\"{eid}\",\"text\":\"T{i}\",\"x\":0,\"y\":0}},\"geraet\":\"pc\",\"t\":\"2026-12-29T10:00:00+01:00\",\"wer\":\"tutor\"}}\n"
+                ),
+            )
+            .unwrap();
+            bretter.push(ordner);
+        }
+
+        let now = SystemTime::now();
+        let ordner0 = &bretter[0];
+        let _ = puffer::rechnen_in(&cache, ordner0, now).unwrap();
+        assert_eq!(puffer::vollparses_in(&cache, ordner0), 1);
+
+        // Reading 16 other boards fills the 16-entry LRU and evicts board 0.
+        for ordner in &bretter[1..] {
+            let _ = puffer::rechnen_in(&cache, ordner, now).unwrap();
+        }
+        let _ = puffer::rechnen_in(&cache, ordner0, now).unwrap();
+        assert_eq!(
+            puffer::vollparses_in(&cache, ordner0),
+            2,
+            "board 0 must have been evicted after 16 newer boards were cached"
+        );
+    }
+}

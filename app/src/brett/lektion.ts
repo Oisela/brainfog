@@ -9,6 +9,7 @@ import type { Befehl } from "../applet/protokoll";
 import type { Bruecke } from "../applet/bruecke";
 import type { ErklaerAbschnitt } from "../../../typen/ErklaerAbschnitt";
 import type { ErklaerDrehbuchSchritt } from "../../../typen/ErklaerDrehbuchSchritt";
+import type { ErklaerFrage } from "../../../typen/ErklaerFrage";
 import type { ErklaerVorbereitung } from "../../../typen/ErklaerVorbereitung";
 import { gezeigtesBrett } from "../buehne/zustand";
 import { offeneDatei, type FreiErgebnis, type FreiKontext } from "../tutor/frei/api";
@@ -642,13 +643,49 @@ interface Abspiel {
   /** The step of the plan played now, `null` before the first. */
   punkt: number | null;
   zeile: number;
+  /** Index of the active section question (`ab.fragen[frageIndex]`), or `null` while playing Drehbuch. */
+  frageIndex: number | null;
   tafel: string | null;
   /** T6k: while the tile plays its sentences one after another; `Weiter` then stops it. */
   lauf?: AbortController;
   /** Stopped by pause, so resuming continues right here. */
   pausiert?: boolean;
 }
+export type AbspielFrageStand = {
+  brett: string;
+  frage: ErklaerFrage;
+  index: number;
+  gesamt: number;
+};
 const abspiele = new Map<string, Abspiel>();
+const frageStaende = new Map<string, AbspielFrageStand>();
+const frageHoerer = new Set<() => void>();
+const meldeFrage = () => {
+  for (const l of frageHoerer) l();
+};
+function setzeAbspielFrage(brett: string, a?: Abspiel) {
+  const ab = a ? abschnittVon(a) : undefined;
+  const idx = a?.frageIndex ?? null;
+  const frage = ab && idx !== null ? ab.fragen[idx] : undefined;
+  const alt = frageStaende.get(brett);
+  if (!frage || idx === null || !ab) {
+    if (!alt) return;
+    frageStaende.delete(brett);
+    meldeFrage();
+    return;
+  }
+  if (alt && alt.index === idx && alt.frage === frage && alt.gesamt === ab.fragen.length) return;
+  frageStaende.set(brett, { brett, frage, index: idx, gesamt: ab.fragen.length });
+  meldeFrage();
+}
+/** Reactive store for the active prepared-section question (`drehbuch_schreiben.fragen`, BF-T09). */
+export const abspielFrage = {
+  stand: (brett: string | null): AbspielFrageStand | null => (brett ? (frageStaende.get(brett) ?? null) : null),
+  abonniere(l: () => void) {
+    frageHoerer.add(l);
+    return () => void frageHoerer.delete(l);
+  },
+};
   /** The explanation tiles on screen, by tafel: the bridge to send commands through. */
 const kacheln = new Map<string, Bruecke>();
 /** The whiteboard element ID per tafel, so `spieleKachel` can center an already-mounted tile too. */
@@ -741,6 +778,8 @@ export const halteBrett = (brett: string) => {
   const a = abspiele.get(brett);
   if (a) {
     a.pausiert = false;
+    a.frageIndex = null;
+    setzeAbspielFrage(brett);
     halte(a);
   }
 };
@@ -787,7 +826,8 @@ async function lege(brett: string, tafel: string, api: BrettApi, punkt: number) 
 export const abspiel = {
   /** After Go: the board plays the sections of the preparation `plan`. */
   beginne(brett: string, abschnitte: ErklaerAbschnitt[]) {
-    abspiele.set(brett, { abschnitte, punkt: null, zeile: 0, tafel: null });
+    abspiele.set(brett, { abschnitte, punkt: null, zeile: 0, frageIndex: null, tafel: null });
+    setzeAbspielFrage(brett);
   },
   /** Stops running playback and clears pause state when leaving `brett`. */
   verlasse(brett: string) {
@@ -843,6 +883,10 @@ export const abspiel = {
     kacheln.clear();
     kachelEl.clear();
     gestoppteBretter.clear();
+    if (frageStaende.size > 0) {
+      frageStaende.clear();
+      meldeFrage();
+    }
   },
 };
 
@@ -923,7 +967,8 @@ export async function nachWegBefehl(brett: string, b: WegBefehl, api: BrettApi =
   if (a) {
     halte(a);
     sende(a.tafel, [{ maus: false }]);
-    Object.assign(a, { punkt: aufgabe ? null : k, tafel: ab?.tafel ?? null, zeile: b.nochmal ? -1 : (ab?.drehbuch.length ?? 0) });
+    Object.assign(a, { punkt: aufgabe ? null : k, tafel: ab?.tafel ?? null, zeile: b.nochmal ? -1 : (ab?.drehbuch.length ?? 0), frageIndex: null });
+    setzeAbspielFrage(brett);
   }
   if (b.nochmal && !ab) wieder.add(brett);
   // A chapter not reached yet has no tile: its section would only be said, with nothing on the board.
@@ -965,14 +1010,14 @@ export async function restNeu(brett: string, nummer: number, abschnitt?: number)
 }
 
 /**
- * „Weiter“ in a played lesson: the next sentence of the section, else the next step with its
- * tile. `nochmal`: the step has no section, the model explains it; `modell`: the model's next dot
- * of such a step; `ende`: no step left.
+ * „Weiter“ in a played lesson: the next sentence of the section, then its prepared questions
+ * (`ab.fragen`, BF-T09), else the next step with its tile. `nochmal`: the step has no section,
+ * the model explains it; `modell`: the model's next dot of such a step; `ende`: no step left.
  */
 async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" | "nochmal" | "modell" | "ende"> {
   const a = abspiele.get(brett)!;
   const ab = abschnittVon(a);
-  if (ab && a.zeile + 1 < ab.drehbuch.length) {
+  if (ab && a.frageIndex === null && a.zeile + 1 < ab.drehbuch.length) {
     // #1928: step through the Drehbuch line-by-line on manual Weiter without auto-advancing afterwards.
     const neustart = a.zeile < 0;
     halte(a);
@@ -981,6 +1026,22 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
     return "gespielt";
   }
   if (ab) halte(a);
+  if (ab && ab.fragen.length > 0) {
+    if (a.frageIndex === null && a.zeile < ab.drehbuch.length) {
+      a.frageIndex = 0;
+      setzeAbspielFrage(brett, a);
+      return "gespielt";
+    }
+    if (a.frageIndex !== null) {
+      if (a.frageIndex + 1 < ab.fragen.length) {
+        a.frageIndex++;
+        setzeAbspielFrage(brett, a);
+        return "gespielt";
+      }
+      a.frageIndex = null;
+      setzeAbspielFrage(brett);
+    }
+  }
   // A step without a section goes dot by dot with the model: `abschnitt` would skip its open parts.
   if (a.punkt !== null && !ab) {
     const st = await lektionApi.stand(brett);
@@ -994,10 +1055,12 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
   sende(a.tafel, [{ maus: false }]);
   if (s === null) {
     abspiele.delete(brett);
+    setzeAbspielFrage(brett);
     chat.setze({ satz: null });
     return "ende";
   }
-  Object.assign(a, { punkt: s, zeile: 0, tafel: null });
+  Object.assign(a, { punkt: s, zeile: 0, frageIndex: null, tafel: null });
+  setzeAbspielFrage(brett);
   const neu = abschnittVon(a);
   await plan.lies(brett);
   if (!neu) {
@@ -1030,17 +1093,20 @@ async function uebungAbspielWeiter(brett: string): Promise<"gespielt" | "modell"
     }
     halte(a);
     sende(a.tafel, [{ maus: false }]);
-    Object.assign(a, { punkt: null, zeile: 0, tafel: null });
+    Object.assign(a, { punkt: null, zeile: 0, frageIndex: null, tafel: null });
+    setzeAbspielFrage(brett);
     chat.setze({ satz: null });
     return "modell";
   }
   const s = await invoke<number | null>("tutor_uebung_theorie_abschnitt", { brett });
   if (s === null) return "modell";
-  Object.assign(a, { punkt: s, zeile: 0, tafel: null });
+  Object.assign(a, { punkt: s, zeile: 0, frageIndex: null, tafel: null });
+  setzeAbspielFrage(brett);
   const neu = abschnittVon(a);
   await plan.lies(brett);
   if (!neu) {
-    Object.assign(a, { punkt: null, zeile: 0, tafel: null });
+    Object.assign(a, { punkt: null, zeile: 0, frageIndex: null, tafel: null });
+    setzeAbspielFrage(brett);
     chat.setze({ satz: null });
     return "modell";
   }

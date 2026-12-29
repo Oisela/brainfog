@@ -182,6 +182,7 @@ function ProbeRahmen({ bitte, fertig, tafelApi }: { bitte: ProbeBitte; fertig: (
         ref={rahmen}
         applet={quelle}
         farbschema={farbschema}
+        verborgen
         onBereit={() => {
           if (erledigt.current) return;
           const b = rahmen.current?.bruecke();

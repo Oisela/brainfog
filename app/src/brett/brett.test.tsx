@@ -1052,6 +1052,83 @@ describe("BrettFlaeche", () => {
     expect(welt.classList.contains("ueberblick")).toBe(true);
   });
 
+  it("avoids forced reflows and redundant zoom text writes during pan/zoom with a selected tile (BF-P15)", async () => {
+    const aendern = vi.fn(async (_ev: unknown) => BEISPIEL);
+    await act(async () => root.render(<BrettFlaeche stand={BEISPIEL} aendern={aendern} />));
+    const raum = box.querySelector<HTMLElement>(".brett-raum")!;
+    const welt = box.querySelector<HTMLElement>(".brett-welt")!;
+    const kachel = box.querySelector<HTMLElement>(".brett-welt > [data-id]")!;
+    // Select a tile so `.kachel-leiste` is mounted and tracked during pan/zoom.
+    await act(async () => {
+      kachel.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 10, button: 0, clientX: 50, clientY: 50, bubbles: true }));
+      kachel.dispatchEvent(new PointerEvent("pointerup", { pointerId: 10, button: 0, clientX: 50, clientY: 50, bubbles: true }));
+    });
+    const bar = box.querySelector<HTMLElement>(".kachel-leiste");
+    expect(bar).not.toBeNull();
+    // Disengage auto-follow once and settle idle sync.
+    await act(async () => raum.dispatchEvent(new WheelEvent("wheel", { deltaX: 1, deltaY: 0, bubbles: true, cancelable: true })));
+    await act(async () => new Promise((r) => setTimeout(r, 160)));
+
+    const zoomEl = box.querySelector<HTMLElement>(".brett-zoom")!;
+    const tcDesc = Object.getOwnPropertyDescriptor(Node.prototype, "textContent")!;
+    let zoomTextWrites = 0;
+    Object.defineProperty(zoomEl, "textContent", {
+      configurable: true,
+      get() {
+        return tcDesc.get!.call(this);
+      },
+      set(v: string | null) {
+        zoomTextWrites += 1;
+        tcDesc.set!.call(this, v);
+      },
+    });
+    const rectSpy = vi.spyOn(Element.prototype, "getBoundingClientRect");
+    const styleSpy = vi.spyOn(window, "getComputedStyle");
+    const nextFrame = () => act(async () => new Promise<void>((r) => requestAnimationFrame(() => r())));
+
+    try {
+      const barVorPan = bar!.style.left;
+      // 1. Rapid wheel pan + pointer pan: 0 layout reads and 0 zoom textContent writes.
+      await act(async () => {
+        for (let i = 0; i < 50; i++) {
+          raum.dispatchEvent(new WheelEvent("wheel", { deltaX: 10, deltaY: 5, bubbles: true, cancelable: true }));
+        }
+        raum.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 11, button: 1, clientX: 100, clientY: 100, bubbles: true }));
+        for (let i = 1; i <= 50; i++) {
+          raum.dispatchEvent(new PointerEvent("pointermove", { pointerId: 11, clientX: 100 + i * 2, clientY: 100 + i, bubbles: true }));
+        }
+      });
+      await nextFrame();
+      expect(rectSpy).not.toHaveBeenCalled();
+      expect(styleSpy).not.toHaveBeenCalled();
+      expect(zoomTextWrites).toBe(0);
+      expect(bar!.style.left).not.toBe(barVorPan);
+
+      // 2. Rapid ctrl+wheel zoom and pinch zoom in one frame: 0 layout reads, rAF coalesces zoom writes to 1.
+      const kVorZoom = Number(/scale\(([\d.]+)\)/.exec(welt.style.transform)![1]);
+      await act(async () => {
+        for (let i = 0; i < 20; i++) {
+          const ev = new WheelEvent("wheel", { deltaY: -120, ctrlKey: true, clientX: 200, clientY: 200, bubbles: true, cancelable: true });
+          if (!ev.ctrlKey) Object.defineProperty(ev, "ctrlKey", { value: true });
+          raum.dispatchEvent(ev);
+        }
+        // Two-finger pinch zoom.
+        raum.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 12, button: 1, clientX: 300, clientY: 300, bubbles: true }));
+        raum.dispatchEvent(new PointerEvent("pointermove", { pointerId: 12, clientX: 340, clientY: 340, bubbles: true }));
+        raum.dispatchEvent(new PointerEvent("pointermove", { pointerId: 12, clientX: 380, clientY: 380, bubbles: true }));
+      });
+      await nextFrame();
+      expect(rectSpy).not.toHaveBeenCalled();
+      expect(styleSpy).not.toHaveBeenCalled();
+      expect(zoomTextWrites).toBe(1);
+      expect(Number(/scale\(([\d.]+)\)/.exec(welt.style.transform)![1])).toBeGreaterThan(kVorZoom);
+    } finally {
+      delete (zoomEl as unknown as Record<string, unknown>).textContent;
+      rectSpy.mockRestore();
+      styleSpy.mockRestore();
+    }
+  });
+
   it("draws live pen strokes without re-rendering BrettFlaeche on pointermove (VF-21)", async () => {
     let renders = 0;
     const dazu = () => {
