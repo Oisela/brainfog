@@ -7,7 +7,9 @@ import { arbeitsort, ARBEITSORT_RUECKFALL_EVENT } from "../arbeitsort/arbeitsort
 import { meldeAnsicht } from "./messung";
 import { beobachteTutorWartet } from "../brett/wartet";
 import { StartFenster } from "../brett/StartFenster";
+import { MessenFenster } from "../brett/messen/MessenFenster";
 import { ProbeLaeufer } from "../brett/kacheln/Erklaer";
+import { AufnahmeFenster } from "../vorlesung/VorlesungAufnehmen";
 import { Buehne } from "../buehne/Buehne";
 import { obersterDialog } from "../design/Dialog";
 import { tafelReiter } from "../buehne/tafelReiter";
@@ -310,6 +312,8 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
       )}
       <NavigationKontext.Provider value={navigation}>
         <StartFenster />
+        <MessenFenster />
+        <AufnahmeFenster />
         <ProbeStartDialog />
         <NeuPopup gesperrt={z.fokus} erststart={erststart} />
       </NavigationKontext.Provider>

@@ -7,7 +7,6 @@ import { protokolliere, whiteboardsListe } from "../brett/api";
 import { tutorBrett } from "../brett/seite";
 import { tutorWartet } from "../brett/wartet";
 import { messen } from "../brett/messen/messen";
-import { MessenFenster } from "../brett/messen/MessenFenster";
 import { Haken } from "../design/Tinte";
 import { hashFuer } from "../einstellungen/seiten";
 import { FEEDBACK_UI } from "../feedback/markierung";
@@ -17,7 +16,6 @@ import { tutorFund } from "../tutor/frei/tutorFund";
 import { liveModus } from "../sprache/live";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import { uhr, vorlesungAufnahme } from "../vorlesung/aufnahme";
-import { AufnahmeFenster } from "../vorlesung/VorlesungAufnehmen";
 import { dollar, prozent, vorlesungText } from "../vorlesung/text";
 import type { AnsichtId } from "./ansichten";
 import { statusPlatz, useKopfVerdeckt } from "./statusPlatz";
@@ -482,9 +480,24 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
  * Stays reachable after switching views or whiteboards; clicking jumps back (and starts directly
  * when not begun yet). Step selection and cancel live in the step bar (`PunkteLeiste`).
  */
+// Survives header unmount/remount in focus mode so the open-board chip comes back.
+let gemerktesBrett: { brett: string; titel: string } | null = null;
+
 function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const brett = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand());
-  const [gemerkt, setGemerkt] = useState<{ brett: string; titel: string } | null>(null);
+  const [gemerkt, setGemerktState] = useState<{ brett: string; titel: string } | null>(() => gemerktesBrett);
+  const setGemerkt = (
+    wert:
+      | { brett: string; titel: string }
+      | null
+      | ((alt: { brett: string; titel: string } | null) => { brett: string; titel: string } | null),
+  ) => {
+    setGemerktState((alt) => {
+      const neu = typeof wert === "function" ? wert(alt) : wert;
+      gemerktesBrett = neu;
+      return neu;
+    });
+  };
   const aktuellerStand = useSyncExternalStore(plan.abonniere, () => plan.stand(brett?.brett ?? null));
   const gemerkterStand = useSyncExternalStore(plan.abonniere, () => plan.stand(gemerkt?.brett ?? null));
   const w = useSyncExternalStore(tutorWartet.abonniere, tutorWartet.stand);
@@ -663,7 +676,6 @@ function Vorlesung() {
           </button>
         </span>
       )}
-      <AufnahmeFenster />
       {!s &&
         z.angefangene.map((a) => (
           <button
@@ -824,6 +836,7 @@ function TutorFundStatus() {
   const [runde, setRunde] = useState(0);
   const [ort, setOrt] = useState({ x: 180, y: 46 });
   const knopfRef = useRef<HTMLButtonElement>(null);
+  const feldRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (s?.art !== "fund") return;
@@ -840,6 +853,28 @@ function TutorFundStatus() {
     }
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [s?.art === "fund" ? s.lauf : 0, runde]);
+
+  const zeigeDialog = offen && s?.art === "fund";
+  useEffect(() => {
+    if (!zeigeDialog) return;
+    const taste = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOffen(false);
+      knopfRef.current?.focus();
+      e.stopPropagation();
+    };
+    const aussen = (e: PointerEvent) => {
+      const ziel = e.target instanceof Node ? e.target : null;
+      if (feldRef.current?.contains(ziel) || knopfRef.current?.contains(ziel)) return;
+      setOffen(false);
+    };
+    window.addEventListener("keydown", taste, true);
+    document.addEventListener("pointerdown", aussen, true);
+    return () => {
+      window.removeEventListener("keydown", taste, true);
+      document.removeEventListener("pointerdown", aussen, true);
+    };
+  }, [zeigeDialog]);
 
   if (!s || s.art !== "fund") return null;
   const alleFertig = fertigBis >= s.punkte.length;
@@ -868,7 +903,7 @@ function TutorFundStatus() {
       {offen &&
         typeof document !== "undefined" &&
         createPortal(
-          <div className="kopf-plan" role="dialog" aria-label={name} style={{ left: ort.x, top: ort.y }}>
+          <div ref={feldRef} className="kopf-plan" role="dialog" aria-label={name} style={{ left: ort.x, top: ort.y }}>
             <strong>{name}</strong>
             <p className="gedaempft">{alleFertig ? "ist bereit" : "wird vorbereitet"}</p>
             <ul>
@@ -929,7 +964,6 @@ export function Statusleiste({ onWaehle }: { onWaehle: (id: AnsichtId) => void }
     <div className="kopf-mitte" role="group" aria-label="Status">
       <Vorbereitungen onWaehle={onWaehle} />
       <TutorFundStatus />
-      <MessenFenster />
       <Halten onWaehle={onWaehle} />
       <OffenesBrett onWaehle={onWaehle} />
       <span className="kopf-marken" ref={statusPlatz.setze} />

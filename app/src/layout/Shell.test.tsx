@@ -7,13 +7,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { Einstellungen } from "../ansichten/Einstellungen";
-import { lektionFenster } from "../brett/lektion";
+import { lektionFenster, plan } from "../brett/lektion";
+import { messen } from "../brett/messen/messen";
+import { tutorBrett } from "../brett/seite";
 import { SEITE_KEY } from "../einstellungen/seiten";
 import { Dialog } from "../design/Dialog";
 import { notizWechsler } from "../notizen/Schnellwechsler";
 import { VaultContext } from "../vault";
 import { hoereFeedbackAnfragen } from "../feedback/anfrage";
 import { FeedbackSymbol } from "../feedback/FeedbackSymbol";
+import { vorlesungAufnahme } from "../vorlesung/aufnahme";
 import { ORTE } from "./ansichten";
 import { Shell } from "./Shell";
 
@@ -480,6 +483,89 @@ describe("address #einstellungen/<seite>", () => {
       document.removeEventListener("pointerdown", zu);
       item.removeEventListener("keydown", schlucke);
       menue.remove();
+    }
+  });
+
+  it("VF-11: focus mode keeps MessenFenster and AufnahmeFenster mounted with their local state", async () => {
+    const stand = { id: "A", titel: "VO 03 · 07.12.", sekunden: 42, audio_ms: 42000, pausiert: false, abgebrochen: false };
+    const vlZustand = vi
+      .spyOn(vorlesungAufnahme, "zustand")
+      .mockReturnValue({ stand, angefangene: [], meldung: null, marker: [], fenster: true });
+    const vlPruefe = vi.spyOn(vorlesungAufnahme, "pruefe").mockResolvedValue();
+    const key = "vf11-messen";
+    try {
+      await zeige();
+      await act(async () => {
+        messen.frage(key, "01VF11", {
+          thema: { id: "vorwissen", titel: "Optik" },
+          luecken: true,
+          fragen: [{ id: "q1", knoten: [], frage: "Kurz erklären", optionen: [], richtig: [], eingabe: true, antwort: "Licht" }],
+        });
+        messen.zeige(key);
+      });
+
+      const messenFeld = document.body.querySelector<HTMLInputElement>('.messen-fenster input[aria-label="Deine Antwort"]')!;
+      expect(messenFeld).not.toBeNull();
+      const vlFeld = document.body.querySelector<HTMLInputElement>('.vl-aufnahme input[aria-label="Notiz, Todo oder Idee"]')!;
+      expect(vlFeld).not.toBeNull();
+
+      // Enter local draft state in both dialogs before entering focus mode.
+      const setzeWert = (input: HTMLInputElement, wert: string) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, wert);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      await act(async () => {
+        setzeWert(messenFeld, "Wellenlänge");
+        setzeWert(vlFeld, "Herleitung nachlesen");
+      });
+      expect(messenFeld.value).toBe("Wellenlänge");
+      expect(vlFeld.value).toBe("Herleitung nachlesen");
+
+      await klick("Fokus-Modus");
+      expect(ziel.querySelector("header.kopfzeile")).toBeNull();
+      expect(document.body.querySelector<HTMLInputElement>('.messen-fenster input[aria-label="Deine Antwort"]')?.value).toBe("Wellenlänge");
+      expect(document.body.querySelector<HTMLInputElement>('.vl-aufnahme input[aria-label="Notiz, Todo oder Idee"]')?.value).toBe("Herleitung nachlesen");
+
+      await act(async () => ziel.querySelector<HTMLButtonElement>("button.fokus-ende")!.click());
+      expect(ziel.querySelector("header.kopfzeile")).not.toBeNull();
+      expect(document.body.querySelector<HTMLInputElement>('.messen-fenster input[aria-label="Deine Antwort"]')?.value).toBe("Wellenlänge");
+      expect(document.body.querySelector<HTMLInputElement>('.vl-aufnahme input[aria-label="Notiz, Todo oder Idee"]')?.value).toBe("Herleitung nachlesen");
+    } finally {
+      act(() => messen.weg(key));
+      vlZustand.mockRestore();
+      vlPruefe.mockRestore();
+    }
+  });
+
+  it("VF-11: focus mode preserves OffenesBrett gemerkt across header unmount and remount", async () => {
+    const aktiv = {
+      plan: "P1",
+      ablauf: "uebung",
+      fertig: false,
+      selbst: true,
+      schritte: [
+        { titel: "A1", stand: "aktuell", teile: [] },
+        { titel: "A2", stand: "kommend", teile: [] },
+      ],
+    };
+    const planStand = vi.spyOn(plan, "stand").mockImplementation((brett) => (brett === "B1" ? (aktiv as never) : null));
+    try {
+      tutorBrett.setze({ art: "brett", brett: "B1", titel: "Blatt 5" });
+      await zeige();
+      expect(ziel.querySelector(".kopf-offen")?.textContent).toBe("Übung 1 von 2");
+
+      // Leave the whiteboard so OffenesBrett relies on its remembered board.
+      await act(async () => tutorBrett.setze(null));
+      expect(ziel.querySelector(".kopf-offen")?.textContent).toBe("Übung 1 von 2");
+
+      // Enter and exit focus mode: header unmounts and remounts, but the chip comes back.
+      await klick("Fokus-Modus");
+      expect(ziel.querySelector("header.kopfzeile")).toBeNull();
+      await act(async () => ziel.querySelector<HTMLButtonElement>("button.fokus-ende")!.click());
+      expect(ziel.querySelector(".kopf-offen")?.textContent).toBe("Übung 1 von 2");
+    } finally {
+      planStand.mockRestore();
+      act(() => tutorBrett.setze(null));
     }
   });
 });

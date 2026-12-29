@@ -11,6 +11,7 @@ import { halten } from "../brett/halten";
 import { plan, lektionFenster } from "../brett/lektion";
 import { LektionFenster } from "../brett/LektionFenster";
 import { messen, messenApi } from "../brett/messen/messen";
+import { MessenFenster } from "../brett/messen/MessenFenster";
 import { ansichtStand } from "./ansichtStand";
 import { beobachteTutorWartet, tutorWartet } from "../brett/wartet";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -319,7 +320,14 @@ describe("Statusleiste", () => {
   it("LK8: Los in Statusleiste opens MessenFenster first when check questions are still waiting", async () => {
     const start = vi.fn();
     let key = "";
-    await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+    await act(async () =>
+      root.render(
+        <>
+          <Statusleiste onWaehle={() => {}} />
+          <MessenFenster />
+        </>,
+      ),
+    );
     act(() => {
       key = lektionFenster.oeffne({});
       lektionFenster.setzeKlein(true, key);
@@ -821,6 +829,46 @@ describe("Statusleiste", () => {
       const replay = knoepfe.find((b) => b.textContent?.trim() === "Nochmal abspielen");
       expect(replay).toBeDefined();
       expect(replay!.title).toBe("Fortschrittsanzeige erneut abspielen");
+    } finally {
+      act(() => tutorFund.leere());
+    }
+  });
+
+  it("VF-11: TutorFundStatus popover closes on Escape (restoring focus) and outside pointerdown", async () => {
+    act(() => {
+      tutorFund.zeigeFund("Lektion", [{ id: "t1", kurz: "Thema", detail: "Optik gefunden" }], { autoKompakt: false });
+    });
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      const knopf = el.querySelector<HTMLButtonElement>('[data-testid="status-tutor-fund"] button.kopf-marke')!;
+      expect(document.body.querySelector(".kopf-plan")).not.toBeNull();
+
+      // Clicking inside the popover must not close it.
+      act(() => {
+        document.body.querySelector(".kopf-plan strong")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      });
+      expect(document.body.querySelector(".kopf-plan")).not.toBeNull();
+
+      // Pressing Escape closes the popover and returns focus to the status bar chip.
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(document.body.querySelector(".kopf-plan")).toBeNull();
+      expect(document.activeElement).toBe(knopf);
+
+      // Reopen via chip click, then click outside to close.
+      act(() => knopf.click());
+      expect(document.body.querySelector(".kopf-plan")).not.toBeNull();
+      const aussen = document.createElement("div");
+      document.body.appendChild(aussen);
+      try {
+        act(() => {
+          aussen.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        });
+        expect(document.body.querySelector(".kopf-plan")).toBeNull();
+      } finally {
+        aussen.remove();
+      }
     } finally {
       act(() => tutorFund.leere());
     }
