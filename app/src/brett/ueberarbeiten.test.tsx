@@ -55,6 +55,31 @@ describe("Kachel überarbeiten (KU1)", () => {
     expect(invoke).toHaveBeenCalledWith("bau_abbrechen", { brett: "B" });
   });
 
+  it("catches a rejected bau_abbrechen and shows the error", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      vi.mocked(invoke).mockImplementation(async (befehl: string) => {
+        if (befehl === "wb_ueberarbeitung") return { in_arbeit: ["K"], im_bau: ["K"] };
+        if (befehl === "bau_abbrechen") throw new Error("abbruch fehlgeschlagen");
+        return null;
+      });
+      await act(async () => root.render(<Ueberarbeiten stand={STAND} kisten={KISTEN} />));
+      await act(async () => {});
+      const knopf = [...box.querySelectorAll("button")].find((b) => b.textContent === "Abbrechen");
+      expect(knopf).toBeDefined();
+      await act(async () => {
+        knopf!.click();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(unhandled).toEqual([]);
+      expect(box.textContent).toContain("abbruch fehlgeschlagen");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
   it("has no „Abbrechen“ on a tile the tutor himself redraws", async () => {
     await zeige({ in_arbeit: ["K"], im_bau: [] });
     expect([...box.querySelectorAll("button")].some((b) => b.textContent === "Abbrechen")).toBe(false);
