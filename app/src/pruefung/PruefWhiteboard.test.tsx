@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Altpruefungen, Teilaufgabe } from "../api";
+import type { Altpruefungen, Teilaufgabe, UhrDaten } from "../api";
 import { lektionFenster } from "../brett/lektion";
 import { obersterDialog } from "../design/Dialog";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
@@ -25,15 +25,17 @@ const mockState = vi.hoisted(() => ({
   probeAbgeben: vi.fn(async (): Promise<void> => {}),
   probePausieren: vi.fn(async (): Promise<void> => {}),
   probeWeiter: vi.fn(async (): Promise<void> => {}),
-  probeUhr: vi.fn(async () => ({
-    gerechnet_s: 0,
-    pausiert_s: 0,
-    limit_s: 5400,
-    rest_s: 5400,
-    ueberzogen_s: 0,
-    laeuft: true,
-    abgegeben: false,
-  })),
+  probeUhr: vi.fn(
+    async (): Promise<UhrDaten> => ({
+      gerechnet_s: 0,
+      pausiert_s: 0,
+      limit_s: 5400,
+      rest_s: 5400,
+      ueberzogen_s: 0,
+      laeuft: true,
+      abgegeben: false,
+    }),
+  ),
   probeKorrigieren: vi.fn(async (): Promise<void> => {}),
   probeStartenOptionen: vi.fn(async () => "probe_backend_99"),
   probeAufgaben: vi.fn(async (): Promise<Teilaufgabe[]> => []),
@@ -801,5 +803,47 @@ describe("WF3 Prüfungs-Whiteboard, Timer & ProbeStartDialog", () => {
 
     expect(mockState.probePausieren).toHaveBeenCalledWith("probe_resume");
     expect(onSchliessen).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not overwrite restS with 0 or auto-hand-in for unlimited exams when toggling Zeit: AN", async () => {
+    mockState.probeUhr.mockResolvedValue({
+      gerechnet_s: 120,
+      pausiert_s: 0,
+      limit_s: 0,
+      ohne_limit: true,
+      rest_s: 0,
+      ueberzogen_s: 0,
+      laeuft: true,
+      abgegeben: false,
+    });
+
+    await act(async () => {
+      root.render(
+        <PruefWhiteboard
+          probeId="probe_ohne_limit"
+          hatBackendProbe={true}
+          titel="Probeprüfung · Ohne Limit"
+          teile={AUFGABEN}
+          hilfsmittel={[]}
+          initialZeitAktiv={false}
+          initialDauerMin={90}
+          initialPausiert={false}
+          onSchliessen={() => {}}
+        />,
+      );
+    });
+
+    expect(mockState.probeUhr).toHaveBeenCalledWith("probe_ohne_limit");
+    expect(host.querySelector('[data-testid="pruef-uhr-anzeige"]')?.textContent).toBe("02:00");
+
+    // Toggle "Zeit: AUS" -> "Zeit: AN" must NOT trigger forced hand-in.
+    const zeitBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Zeit: AUS")!;
+    await act(async () => {
+      zeitBtn.click();
+    });
+
+    expect(mockState.probeAbgeben).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="pruef-whiteboard"]')?.getAttribute("data-abgegeben")).toBe("false");
+    expect(host.querySelector('[data-testid="pruef-uhr-anzeige"]')?.textContent).toBe("1:30:00");
   });
 });

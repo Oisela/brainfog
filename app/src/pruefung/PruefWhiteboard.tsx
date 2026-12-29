@@ -90,7 +90,9 @@ export function PruefWhiteboard({
     void probeUhr(probeId)
       .then((uhr) => {
         if (!aktiv || !lebtRef.current) return;
-        setExternRestS(uhr.rest_s);
+        if (!uhr.ohne_limit && uhr.limit_s > 0) {
+          setExternRestS(uhr.rest_s);
+        }
         setExternVergangenS(uhr.gerechnet_s);
         if (uhr.abgegeben) {
           setPausiert(false);
