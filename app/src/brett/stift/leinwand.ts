@@ -14,7 +14,7 @@ export const EXPORT_SKALA = 2;
 /** Default margin around the written area for cropped exports, in page units. */
 export const EXPORT_RAND = 24;
 const EXPORT_JPEG_QUALITAET = 0.92;
-const EXPORT_TINTE = "#111827";
+const EXPORT_TINTE = "#1a1d23";
 
 export interface BasisEbeneOptionen {
   cssBreite: number;
@@ -166,9 +166,9 @@ export function zeichneBasisEbene(canvas: HTMLCanvasElement, opt: BasisEbeneOpti
   if (!ctx) return skala;
   const effDpr = Math.max(1, canvas.width / SEITE_BREITE);
   zeichneSeitenRaster(ctx, SEITE_BREITE, SEITE_HOEHE, opt.raster, {
-    hintergrund: opt.hintergrund ?? "#ffffff",
-    linie: opt.rasterFarbe ?? "#d4d4d8",
-    punkt: opt.punktFarbe ?? "#a1a1aa",
+    hintergrund: opt.hintergrund ?? "#fbfcfc",
+    linie: opt.rasterFarbe ?? "#cdd1d5",
+    punkt: opt.punktFarbe ?? "#5c636e",
     abstand: opt.abstand ?? RASTER_ABSTAND_PX,
     dpr: effDpr,
   });
@@ -223,7 +223,7 @@ export interface AuswahlOverlayOptionen {
   akzentFarbe?: string;
 }
 
-const AUSWAHL_AKZENT = "#1d4ed8";
+const AUSWAHL_AKZENT = "#4a5d4e";
 const ECKGRIFF_PX = 6;
 
 /**
@@ -277,7 +277,7 @@ export function zeichneAuswahlEbene(
       [x, y + h],
       [x + w, y + h],
     ]) {
-      ctx.fillStyle = "#ffffff";
+      ctx.fillStyle = "#fbfcfc";
       ctx.fillRect(cx - half, cy - half, ECKGRIFF_PX, ECKGRIFF_PX);
       ctx.strokeRect(cx - half, cy - half, ECKGRIFF_PX, ECKGRIFF_PX);
     }
@@ -344,9 +344,9 @@ export function exportiereSeiteAlsCanvas(
     }
     ctx.setTransform(sx, 0, 0, sy, 0 - box.minX * sx, 0 - box.minY * sy);
     zeichneSeitenRaster(ctx, SEITE_BREITE, SEITE_HOEHE, raster, {
-      hintergrund: optionen?.hintergrund ?? "#ffffff",
-      linie: optionen?.rasterFarbe ?? "#d4d4d8",
-      punkt: optionen?.punktFarbe ?? "#a1a1aa",
+      hintergrund: optionen?.hintergrund ?? "#fbfcfc",
+      linie: optionen?.rasterFarbe ?? "#cdd1d5",
+      punkt: optionen?.punktFarbe ?? "#5c636e",
       abstand: RASTER_ABSTAND_PX,
       dpr: sx,
     });

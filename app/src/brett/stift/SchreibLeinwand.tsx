@@ -642,9 +642,9 @@ export function SchreibLeinwand({
     const basis = basisRef.current;
     if (!basis) return;
     const wurzel = wurzelRef.current;
-    const hintergrund = leseCssFarbe(wurzel, "--sheet", "#ffffff");
-    const rasterFarbe = leseCssFarbe(wurzel, "--rule", "#d4d4d8");
-    const punktFarbe = leseCssFarbe(wurzel, "--muted", "#a1a1aa");
+    const hintergrund = leseCssFarbe(wurzel, "--sheet", "#fbfcfc");
+    const rasterFarbe = leseCssFarbe(wurzel, "--rule", "#cdd1d5");
+    const punktFarbe = leseCssFarbe(wurzel, "--muted", "#5c636e");
     const farbPalette = leseFarbPalette(wurzel);
     const sichtbareStriche =
       auswahlZieht && auswahlIds.size > 0
@@ -676,7 +676,7 @@ export function SchreibLeinwand({
       const { b, h } = groesseRef.current;
       const z = zoomRef.current;
       const az = auswahlZugRef.current;
-      const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#1d4ed8");
+      const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#4a5d4e");
       if (az) {
         if (az.art === "rahmen") {
           zeichneAuswahlEbene(
