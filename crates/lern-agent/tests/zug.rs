@@ -1445,3 +1445,85 @@ async fn zug_applies_ab_choices_and_ace_pruning_with_g1_guards_and_no_duplicates
     assert!(anfragen[0]["messages"][0].to_string().contains("Brett A"));
     assert!(anfragen[1]["messages"][2].to_string().contains("Brett B"));
 }
+
+#[tokio::test]
+async fn canary_bf_t01_zug_mit_kontext_keeps_system_byte_identical_with_changing_didaktik() {
+    use lern_agent::{zug_mit_kontext, ZugKontext};
+    use lern_core::didaktik_policy::{
+        DidaktikState, FormelGate, LernProfil, Phase, ZugEreignis, REGIE_KOPF,
+    };
+
+    let (_d, v) = vault();
+    let id = starte(&v, &modelle()).unwrap();
+    let (url, srv) = server(vec![text_stream("Gut."), text_stream("Weiter.")]).await;
+    let mut r = Registry::neu(modelle());
+
+    let mut d1 = DidaktikState::neu("Optik", &LernProfil::default());
+    d1.schritt(&ZugEreignis::default());
+    d1.phase = Phase::Epitome;
+    d1.formel_gate = FormelGate::Locked;
+
+    let mut d2 = d1.clone();
+    d2.phase = Phase::Intuition;
+    d2.formel_erfragt = true;
+
+    let zk1 = ZugKontext {
+        didaktik: Some(&d1),
+        ..ZugKontext::default()
+    };
+    let zk2 = ZugKontext {
+        didaktik: Some(&d2),
+        ..ZugKontext::default()
+    };
+
+    let sys_v1 = format!("Tutor-Basis{}Brett A", lern_core::skills::ANSICHT_KOPF);
+    let sys_v2 = format!("Tutor-Basis{}Brett B", lern_core::skills::ANSICHT_KOPF);
+
+    zug_mit_kontext(
+        &v,
+        id,
+        &mut r,
+        &sys_v1,
+        1,
+        "Erste Frage.",
+        &[],
+        client(&url),
+        None::<fn(&str) -> Result<Client, HttpFehler>>,
+        &zk1,
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    zug_mit_kontext(
+        &v,
+        id,
+        &mut r,
+        &sys_v2,
+        1,
+        "Zweite Frage.",
+        &[],
+        client(&url),
+        None::<fn(&str) -> Result<Client, HttpFehler>>,
+        &zk2,
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+
+    let anfragen = srv.await.unwrap();
+    assert_eq!(anfragen[0]["system"], anfragen[1]["system"]);
+    let sys_text = anfragen[0]["system"]
+        .as_str()
+        .or_else(|| anfragen[0]["system"][0]["text"].as_str())
+        .unwrap();
+    assert!(!sys_text.contains(REGIE_KOPF), "{sys_text}");
+    let m1 = anfragen[0]["messages"][0].to_string();
+    let m2 = anfragen[1]["messages"][2].to_string();
+    assert!(m1.contains(REGIE_KOPF) && m1.contains("Phase 1/5"), "{m1}");
+    assert!(m2.contains(REGIE_KOPF) && m2.contains("Phase 2/5"), "{m2}");
+    // Earlier user message in turn 2 must NOT carry stale `# Didaktik-Regie` from turn 1.
+    assert!(
+        !anfragen[1]["messages"][0].to_string().contains(REGIE_KOPF),
+        "stale didaktik leaked into persisted history"
+    );
+}

@@ -875,11 +875,10 @@ async fn api_turn_with_history_notes_that_earlier_tool_calls_are_omitted() {
     frei_zug(&ohne, &v, &mut k, &wahl, "", &[], "Hi", None, &mut still)
         .await
         .unwrap();
+    let sys_ohne = &ohne.anfragen()[0].system;
     assert!(
-        !ohne.anfragen()[0]
-            .system
-            .contains("Hinweis zum Chatverlauf"),
-        "no history, no note"
+        sys_ohne.contains("Hinweis zum Chatverlauf") && sys_ohne.contains("widerrufe"),
+        "static history note must be present from turn 1 for prompt cache stability: {sys_ohne}"
     );
 
     let mit = Attrappe::neu(vec![wort("Weiter geht es.")]);
@@ -901,9 +900,9 @@ async fn api_turn_with_history_notes_that_earlier_tool_calls_are_omitted() {
     .await
     .unwrap();
     let sys = &mit.anfragen()[0].system;
-    assert!(
-        sys.contains("Hinweis zum Chatverlauf") && sys.contains("widerrufe"),
-        "{sys}"
+    assert_eq!(
+        sys_ohne, sys,
+        "system prompt must stay byte-identical from turn 1 to turn 2"
     );
 }
 
@@ -1717,8 +1716,21 @@ async fn frei_zug_mit_optionen_streams_live_with_didaktik_and_never_retries_sile
     {
         let aufrufe = spion.aufrufe.lock().unwrap();
         assert_eq!(aufrufe.len(), 1);
-        assert_eq!(aufrufe[0].system.matches(REGIE_KOPF).count(), 1);
-        assert!(aufrufe[0].system.ends_with(&state.system_regie()));
+        assert!(!aufrufe[0].system.contains(REGIE_KOPF));
+        let nutzer = aufrufe[0]
+            .nachrichten
+            .last()
+            .unwrap()
+            .teile
+            .iter()
+            .filter_map(|t| match t {
+                Teil::Text(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(nutzer.matches(REGIE_KOPF).count(), 1);
+        assert!(nutzer.contains(&state.system_regie()));
     }
     // Guardrail findings go to the app log only, never into the visible hint line.
     assert!(r.warnungen.is_empty(), "{:?}", r.warnungen);
@@ -1765,12 +1777,144 @@ async fn frei_zug_mit_optionen_streams_live_with_didaktik_and_never_retries_sile
     assert!(r_dup.warnungen.is_empty(), "{:?}", r_dup.warnungen);
     let log = std::fs::read_to_string(lern_core::applog::pfad(&v)).unwrap();
     assert_eq!(log.matches("Pseudofrage entfernt").count(), 2, "{log}");
-    assert_eq!(spion_dup.aufrufe.lock().unwrap().len(), 1);
-    assert_eq!(
-        spion_dup.aufrufe.lock().unwrap()[0]
-            .system
-            .matches(REGIE_KOPF)
-            .count(),
-        1
+    let dup_aufrufe = spion_dup.aufrufe.lock().unwrap();
+    assert_eq!(dup_aufrufe.len(), 1);
+    assert_eq!(dup_aufrufe[0].system.matches(REGIE_KOPF).count(), 1);
+    assert!(
+        !dup_aufrufe[0]
+            .nachrichten
+            .last()
+            .unwrap()
+            .teile
+            .iter()
+            .any(|t| matches!(t, Teil::Text(s) if s.contains(REGIE_KOPF))),
+        "must not duplicate REGIE_KOPF into user message when already in system_zusatz"
     );
+}
+
+#[tokio::test]
+async fn canary_bf_t01_frei_prompt_cache_stays_byte_identical_across_turns() {
+    use lern_core::dialog::{Stop, Zug};
+    use lern_core::didaktik_policy::{
+        DidaktikState, FormelGate, LernProfil, Phase, ZugEreignis, REGIE_KOPF,
+    };
+    use lern_ki_http::{frei_zug_mit_optionen, Anbieter, FreiOptionen, HttpFehler};
+    use std::future::Future;
+    use std::sync::Mutex;
+
+    struct Spion {
+        aufrufe: Mutex<Vec<Bitte>>,
+    }
+
+    impl Anbieter for Spion {
+        fn modell_name(&self) -> &str {
+            "test-cache"
+        }
+        fn antwort_grenze(&self) -> u32 {
+            1024
+        }
+        fn schaetze_bitte(&self, _: &Bitte) -> u64 {
+            100
+        }
+        fn sende_bitte(
+            &self,
+            bitte: &Bitte,
+            text: &mut (dyn FnMut(&str) + Send),
+        ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+            self.aufrufe.lock().unwrap().push(bitte.clone());
+            text("Antwort.");
+            async move {
+                Ok(Zug {
+                    modell: "test-cache".into(),
+                    text: "Antwort.".into(),
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch: verbrauch(),
+                    roh: None,
+                })
+            }
+        }
+    }
+
+    let (_d, v) = beispiel();
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let spion = Spion {
+        aufrufe: Mutex::new(Vec::new()),
+    };
+
+    let mut d1 = DidaktikState::neu("Impuls", &LernProfil::default());
+    d1.schritt(&ZugEreignis::default());
+    d1.phase = Phase::Epitome;
+    d1.formel_gate = FormelGate::Locked;
+
+    let r1 = frei_zug_mit_optionen(
+        &spion,
+        &v,
+        &mut k,
+        &wahl,
+        "Offenes Brett: Impuls, Schritt 1",
+        &[],
+        "Erkläre Impuls.",
+        &[],
+        FreiOptionen {
+            didaktik: Some(&d1),
+            ..FreiOptionen::default()
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+
+    let mut d2 = d1.clone();
+    d2.phase = Phase::Intuition;
+    d2.formel_erfragt = true;
+    let verlauf = [Austausch {
+        frage: "Erkläre Impuls.".into(),
+        antwort: r1.text,
+    }];
+
+    frei_zug_mit_optionen(
+        &spion,
+        &v,
+        &mut k,
+        &wahl,
+        "Offenes Brett: Impuls, Schritt 2",
+        &verlauf,
+        "Welche Formel gilt dafür?",
+        &[],
+        FreiOptionen {
+            didaktik: Some(&d2),
+            ..FreiOptionen::default()
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+
+    let aufrufe = spion.aufrufe.lock().unwrap();
+    assert_eq!(aufrufe.len(), 2);
+    let (req1, req2) = (&aufrufe[0], &aufrufe[1]);
+    assert_eq!(req1.system, req2.system, "system must be byte-identical");
+    assert_eq!(req1.werkzeuge, req2.werkzeuge, "tools must stay identical");
+    assert!(!req1.system.contains(REGIE_KOPF));
+    assert!(req1.system.contains("Hinweis zum Chatverlauf"));
+
+    let letzte_text = |b: &Bitte| -> String {
+        b.nachrichten
+            .last()
+            .unwrap()
+            .teile
+            .iter()
+            .filter_map(|t| match t {
+                Teil::Text(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let u1 = letzte_text(req1);
+    let u2 = letzte_text(req2);
+    assert!(u1.contains(REGIE_KOPF) && u1.contains("Phase 1/5"), "{u1}");
+    assert!(u2.contains(REGIE_KOPF) && u2.contains("Phase 2/5"), "{u2}");
 }

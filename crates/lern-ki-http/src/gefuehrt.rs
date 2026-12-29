@@ -114,7 +114,7 @@ async fn zug<A: Anbieter>(
     let prompt = plan.prompt.clone();
     let sitzung_id = sitzung.sitzung();
     let mut warnungen = Vec::new();
-    let nachrichten: Vec<Nachricht> = plan
+    let mut nachrichten: Vec<Nachricht> = plan
         .nachrichten
         .iter()
         .map(|(lernender, t)| {
@@ -129,11 +129,23 @@ async fn zug<A: Anbieter>(
             }
         })
         .collect();
+    if let Some(letzte) = nachrichten.last_mut().filter(|m| m.rolle == Rolle::Nutzer) {
+        if !plan.kontext.trim().is_empty() {
+            letzte.teile.push(Teil::Text(format!(
+                "# Was der Lernende gerade sieht\n\n{}",
+                plan.kontext.trim_end()
+            )));
+        }
+        let wurf = chrono::Utc::now().timestamp_millis().unsigned_abs();
+        if let Some(witz) = crate::frei::witz_hinweis(wurf) {
+            letzte.teile.push(Teil::Text(witz.to_string()));
+        }
+    }
     let ablage = plan.ablage;
     let mut bitte = Bitte {
-        system: lern_core::ki::system_text(&prompt, &plan.kontext)
+        system: prompt.text.clone()
             + &lern_core::gedaechtnis::abschnitt(&vault, chrono::Local::now().date_naive())
-            + &lern_core::redemenge::abschnitt_jetzt(&vault),
+            + &lern_core::redemenge::lies(&vault).abschnitt(false),
         nachrichten,
         werkzeuge: werkzeuge_aus(plan.werkzeuge),
         wahl: Wahl::Auto,
@@ -160,6 +172,8 @@ async fn zug<A: Anbieter>(
     .await
     .map_err(budget_stopp)?;
     let modell = crate::gemeldet(&erste.modell);
+    let warmer_praefix = erste.verbrauch.tokens_cache_lesen.unwrap_or(0)
+        + erste.verbrauch.tokens_cache_schreiben.unwrap_or(0);
 
     let Some(w) = erste
         .aufrufe
@@ -248,7 +262,7 @@ async fn zug<A: Anbieter>(
         prompt.version,
         sitzung_id,
         &bitte,
-        0,
+        warmer_praefix,
         None,
         &mut |d: &str| ausgabe.stueck(d),
         &mut warnungen,

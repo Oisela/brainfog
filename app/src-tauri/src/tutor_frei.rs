@@ -7842,20 +7842,10 @@ mod tests {
         let aufrufe = log.lock().unwrap();
         assert_eq!(aufrufe.len(), 1, "no silent guardrail retry");
         let sys = &aufrufe[0].system;
-        for marker in [
-            REGIE_KOPF,
-            "Phase 1/5",
-            "Formel-Gate: gesperrt",
-            "H0–H7",
-            "2 Fehlern",
-            "Benjamin-Franklin-Rekonstruktion",
-            "Landkarten-Andocken",
-            "Normalsprache → Physiksprache",
-            "<= 120 Wörter",
-            "Pseudofragen",
-        ] {
-            assert!(sys.contains(marker), "missing {marker:?} in {sys}");
-        }
+        assert!(
+            !sys.contains(REGIE_KOPF),
+            "REGIE_KOPF must not pollute cached system: {sys}"
+        );
         assert!(
             aufrufe[0].werkzeuge.iter().any(|w| w.name == "pdf_seiten"),
             "pdf_seiten tool must be active in live tutor"
@@ -7873,6 +7863,16 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         for marker in [
+            REGIE_KOPF,
+            "Phase 1/5",
+            "Formel-Gate: gesperrt",
+            "H0–H7",
+            "2 Fehlern",
+            "Benjamin-Franklin-Rekonstruktion",
+            "Landkarten-Andocken",
+            "Normalsprache → Physiksprache",
+            "<= 120 Wörter",
+            "Pseudofragen",
             "Notations-Delta",
             "U statt V",
             "2 Brechung",
@@ -7881,7 +7881,7 @@ mod tests {
         ] {
             assert!(
                 user_text.contains(marker),
-                "missing PC1 {marker:?} in {user_text}"
+                "missing {marker:?} in {user_text}"
             );
         }
 

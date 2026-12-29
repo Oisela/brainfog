@@ -417,7 +417,7 @@ const WITZ_HINWEIS: &str =
     "Abweichend von „diesmal keine Witze“ oben: beim Nachschauen darfst du diesmal eine kurze \
      lockere Bemerkung oder einen kleinen Witz zum Stoff machen, höchstens einen.";
 
-fn witz_hinweis(wurf: u64) -> Option<&'static str> {
+pub(crate) fn witz_hinweis(wurf: u64) -> Option<&'static str> {
     redemenge::witz_erlaubt(wurf).then_some(WITZ_HINWEIS)
 }
 
@@ -452,9 +452,9 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                 daten: b.daten.clone(),
             });
         }
-        // #2028: attach the changing view and any one-turn joke roll once to this turn's
-        // question message instead of `system`, so `tools + system` stay stable across turns and
-        // every message stays byte-identical across tool rounds within the turn.
+        // #2028 / BF-T01: attach volatile per-turn context (view, joke roll, didactic control)
+        // once to this turn's user message instead of `system`, so `tools + system` stay
+        // byte-identical across turns and tool rounds for prompt caching.
         if !kontext.trim().is_empty() {
             letzte.teile.push(Teil::Text(format!(
                 "{}{}",
@@ -466,6 +466,11 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         if let Some(witz) = witz_hinweis(wurf) {
             letzte.teile.push(Teil::Text(witz.to_string()));
         }
+        if let Some(didaktik) = optionen.didaktik {
+            if !optionen.system_zusatz.contains(didaktik_policy::REGIE_KOPF) {
+                letzte.teile.push(Teil::Text(didaktik.system_regie()));
+            }
+        }
     }
     let nutzer = skills::gemerkt_fuer_kontext(vault, kontext);
     let mut system = skills::system_text_schichten(wahl, "", &nutzer);
@@ -474,11 +479,8 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     if !optionen.system_zusatz.is_empty() {
         system.push_str(optionen.system_zusatz);
     }
-    if !verlauf.is_empty() {
-        system.push_str(VERLAUF_HINWEIS);
-    }
-    // Appended last so earlier cached blocks stay byte-identical (matches lern-agent::assembler).
-    didaktik_policy::regie_anhaengen(&mut system, optionen.didaktik);
+    // Always append statically from turn 1 (~50 tokens) so turn 1 -> turn 2 never busts the cache.
+    system.push_str(VERLAUF_HINWEIS);
     let zusatz_def = optionen.zusatz_werkzeug.as_ref().map(|z| z.def());
     let mut bitte = Bitte {
         system,
@@ -1122,6 +1124,7 @@ mod tests {
         struct Gesehen {
             aufwaende: Vec<Option<String>>,
             systeme: Vec<String>,
+            nutzer_texte: Vec<String>,
             werkzeuge: Vec<Vec<String>>,
         }
 
@@ -1155,6 +1158,21 @@ mod tests {
                     let mut g = self.gesehen.lock().unwrap();
                     g.aufwaende.push(aufwand.map(str::to_string));
                     g.systeme.push(bitte.system.clone());
+                    let nutzer = bitte
+                        .nachrichten
+                        .first()
+                        .map(|m| {
+                            m.teile
+                                .iter()
+                                .filter_map(|t| match t {
+                                    Teil::Text(s) => Some(s.as_str()),
+                                    _ => None,
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        })
+                        .unwrap_or_default();
+                    g.nutzer_texte.push(nutzer);
                     g.werkzeuge
                         .push(bitte.werkzeuge.iter().map(|w| w.name.clone()).collect());
                     g.aufwaende.len()
@@ -1254,7 +1272,16 @@ mod tests {
         );
         for sys in &g.systeme {
             assert!(sys.contains("# A/B-Wahlen"), "system_zusatz missing: {sys}");
-            assert!(sys.contains(REGIE_KOPF), "didaktik missing: {sys}");
+            assert!(
+                !sys.contains(REGIE_KOPF),
+                "didaktik must not be in system: {sys}"
+            );
+        }
+        for u in &g.nutzer_texte {
+            assert!(
+                u.contains(REGIE_KOPF),
+                "didaktik missing in user message: {u}"
+            );
         }
         assert!(
             g.werkzeuge
