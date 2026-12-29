@@ -2973,6 +2973,8 @@ pub fn run() {
             if let tauri::RunEvent::Exit = ereignis {
                 // Running background tasks and any subscription `claude` + `lern-mcp` must not
                 // write after that sync.
+                #[cfg(feature = "sprache")]
+                geraete::stoppe_ausgabe_waechter();
                 hintergrund_stoppen(app);
                 sicherung::beim_beenden(app);
                 absturz::beim_beenden(app);

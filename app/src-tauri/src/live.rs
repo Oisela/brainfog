@@ -155,6 +155,142 @@ enum VorlaufEintrag {
 #[cfg(feature = "sprache")]
 static VORLAUF_ID: AtomicU64 = AtomicU64::new(1);
 
+/// Bounded mic-to-Scribe queue capacity: drops excess chunks under overload instead of growing
+/// RAM without bound while keeping the capture thread non-blocking.
+#[cfg(feature = "sprache")]
+const LIVE_AUDIO_KAPAZITAET: usize = 64;
+
+/// Sends one captured audio chunk or error onto the bounded live queue. Returns `false` once the
+/// receiver is closed so the capture thread can exit immediately.
+#[cfg(feature = "sprache")]
+fn sende_live_audio(
+    tx: &tokio::sync::mpsc::Sender<Result<Vec<f32>, ()>>,
+    wert: Result<Vec<f32>, ()>,
+) -> bool {
+    !matches!(
+        tx.try_send(wert),
+        Err(tokio::sync::mpsc::error::TrySendError::Closed(_))
+    )
+}
+
+/// Removes an in-flight pre-synthesis entry if its command future is cancelled or panics before
+/// [`vorlauf_abschliessen`] runs, preventing permanent leakage of the 3-entry cap.
+#[cfg(feature = "sprache")]
+struct VorlaufWaechter<'a> {
+    vorlauf: &'a Mutex<HashMap<(String, String), VorlaufEintrag>>,
+    schluessel: (String, String),
+    lauf_id: u64,
+}
+
+#[cfg(feature = "sprache")]
+impl Drop for VorlaufWaechter<'_> {
+    fn drop(&mut self) {
+        let mut v = sperre(self.vorlauf);
+        if matches!(
+            v.get(&self.schluessel),
+            Some(VorlaufEintrag::Laeuft { id, .. }) if *id == self.lauf_id
+        ) {
+            v.remove(&self.schluessel);
+        }
+    }
+}
+
+/// Cleans up a temporary `Abbruch` slot installed while waiting on pre-synthesis if the command
+/// returns early on error or is cancelled before [`sprich_mit_ton_erwartet`] replaces it.
+#[cfg(feature = "sprache")]
+struct SatzSlotGuard<'a> {
+    slot: &'a Satz,
+    abbruch: Arc<Abbruch>,
+    ausgabe: Option<Arc<dyn Ausgabe>>,
+}
+
+#[cfg(feature = "sprache")]
+impl Drop for SatzSlotGuard<'_> {
+    fn drop(&mut self) {
+        let mut guard = sperre(self.slot);
+        if guard
+            .as_ref()
+            .is_some_and(|a| Arc::ptr_eq(a, &self.abbruch))
+        {
+            *guard = None;
+            drop(guard);
+            if let Some(a) = &self.ausgabe {
+                a.still();
+            }
+        }
+    }
+}
+
+#[cfg(feature = "sprache")]
+enum VorlaufWarten<'a> {
+    Fertig {
+        pcm: Pcm16,
+        guard: SatzSlotGuard<'a>,
+    },
+    Fehlgeschlagen {
+        guard: SatzSlotGuard<'a>,
+    },
+    Abgebrochen,
+}
+
+/// Awaits an in-flight pre-synthesis while making the wait abortable through `slot` (barge-in,
+/// `stimme_still`, `stop_session`, or a newer sentence).
+#[cfg(feature = "sprache")]
+async fn warte_vorlauf<'a>(
+    slot: &'a Satz,
+    ausgabe: Option<Arc<dyn Ausgabe>>,
+    mut rx: tokio::sync::watch::Receiver<Option<Result<Pcm16, String>>>,
+) -> VorlaufWarten<'a> {
+    let abbruch = {
+        let mut guard = sperre(slot);
+        let (text, auslauf) = match guard.as_ref() {
+            Some(alt) if alt.auslauf.load(Ordering::SeqCst) => (alt.text.clone(), true),
+            _ => (String::new(), false),
+        };
+        let neu = Arc::new(Abbruch::mit_text(text));
+        neu.auslauf.store(auslauf, Ordering::SeqCst);
+        if let Some(alt) = guard.replace(Arc::clone(&neu)) {
+            alt.setze();
+            if !auslauf {
+                if let Some(a) = &ausgabe {
+                    a.still();
+                }
+            }
+        }
+        neu
+    };
+    let guard = SatzSlotGuard {
+        slot,
+        abbruch: Arc::clone(&abbruch),
+        ausgabe: ausgabe.clone(),
+    };
+    let ergebnis = tokio::select! {
+        biased;
+        _ = abbruch.wecker.notified() => None,
+        wert = rx.wait_for(|v| v.is_some()) => {
+            if abbruch.gesetzt() {
+                None
+            } else {
+                Some(wert.ok().and_then(|v| v.as_ref().and_then(|r| r.as_ref().ok().cloned())))
+            }
+        }
+    };
+    match ergebnis {
+        None => {
+            // If aborted via `verstumme` (not replaced by a newer sentence), silence any tail that
+            // kept playing when we took over an `auslauf` slot.
+            if sperre(slot).is_none() {
+                if let Some(a) = &ausgabe {
+                    a.still();
+                }
+            }
+            VorlaufWarten::Abgebrochen
+        }
+        Some(Some(pcm)) => VorlaufWarten::Fertig { pcm, guard },
+        Some(None) => VorlaufWarten::Fehlgeschlagen { guard },
+    }
+}
+
 /// Transitions a pre-synthesis entry to `Fertig` (or removes it on error) only if the exact same
 /// `Laeuft` run is still present, so consumed or cleared runs cannot leak stale PCM and stall the
 /// 3-entry cap.
@@ -233,6 +369,21 @@ impl LiveState {
     fn unterlaeufe_nehmen(&self) -> (u64, u64) {
         unterlaeufe_aus(&self.wach)
     }
+
+    /// True while a live session is running or speech audio is active/queued.
+    pub(crate) fn wiedergabe_aktiv(&self) -> bool {
+        let live_laeuft = sperre(&self.ende)
+            .as_ref()
+            .is_some_and(|e| !e.load(Ordering::SeqCst));
+        live_laeuft
+            || spricht(&self.satz)
+            || sperre(&self.wach).as_ref().is_some_and(|w| w.uebrig() > 0)
+    }
+
+    /// True while a silent keepalive output stream is currently open.
+    pub(crate) fn ausgabe_offen(&self) -> bool {
+        sperre(&self.wach).is_some()
+    }
 }
 
 #[cfg(feature = "sprache")]
@@ -278,6 +429,19 @@ fn halte_wach<T>(wach: &Mutex<Option<T>>, oeffne: impl FnOnce() -> Result<T, Str
     if w.is_none() {
         *w = oeffne().ok();
     }
+}
+
+#[cfg(feature = "sprache")]
+fn verwerfe_wach<T>(wach: &Mutex<Option<T>>) {
+    // Drop outside the lock so closing the cpal device handle never blocks callers.
+    let alt = sperre(wach).take();
+    drop(alt);
+}
+
+/// Drops the cached output stream so the next sentence opens the newly selected output device.
+#[cfg(feature = "sprache")]
+pub(crate) fn ausgabe_zuruecksetzen(state: &LiveState) {
+    verwerfe_wach(&state.wach);
 }
 
 /// No audio at all for this long ends the live mode: the device is gone (USB pulled).
@@ -599,7 +763,8 @@ async fn hoere_scribe_mit<F, L>(
     F: FnMut() -> ScribeFuture<'static, Result<ScribePaar, HttpFehler>> + Send,
     L: FnOnce() -> Result<Box<dyn Erkenner + Send>, String> + Send + 'static,
 {
-    let (audio_tx, mut audio_rx) = tokio::sync::mpsc::unbounded_channel::<Result<Vec<f32>, ()>>();
+    let (audio_tx, mut audio_rx) =
+        tokio::sync::mpsc::channel::<Result<Vec<f32>, ()>>(LIVE_AUDIO_KAPAZITAET);
     let ende_mikro = Arc::clone(&ende);
     if let Err(e) = std::thread::Builder::new()
         .name("live-scribe-mikro".into())
@@ -613,7 +778,7 @@ async fn hoere_scribe_mit<F, L>(
                         .elapsed()
                         >= STUMM_NACH
                     {
-                        let _ = audio_tx.send(Err(()));
+                        let _ = audio_tx.try_send(Err(()));
                         ende_mikro.store(true, Ordering::SeqCst);
                         break;
                     }
@@ -621,7 +786,9 @@ async fn hoere_scribe_mit<F, L>(
                     continue;
                 }
                 stumm_seit = None;
-                let _ = audio_tx.send(Ok(audio::auf_16k(&a.mono, a.rate)));
+                if !sende_live_audio(&audio_tx, Ok(audio::auf_16k(&a.mono, a.rate))) {
+                    break;
+                }
             }
         })
     {
@@ -1352,6 +1519,7 @@ pub async fn stimme_sprich(
     halte_wach(&state.wach, || Wiedergabe::oeffne().map(Arc::new));
     // One stream for all sentences, so the next one queues right behind the end of this one.
     let wach = sperre(&state.wach).clone();
+    let ausgabe_fuer_warten = wach.as_ref().map(|w| Arc::clone(w) as Arc<dyn Ausgabe>);
     let oeffne = || match wach {
         Some(w) => Ok(w as Arc<dyn Ausgabe>),
         None => Wiedergabe::oeffne().map(|w| Arc::new(w) as Arc<dyn Ausgabe>),
@@ -1359,22 +1527,29 @@ pub async fn stimme_sprich(
     let mut gemacht = sperre(&state.vorrat)
         .get(&(name.clone(), satz.clone()))
         .cloned();
+    let mut warte_guard: Option<SatzSlotGuard<'_>> = None;
     if gemacht.is_none() {
         let eintrag = sperre(&state.vorlauf).remove(&(name.clone(), satz.clone()));
         match eintrag {
             Some(VorlaufEintrag::Fertig(pcm)) => gemacht = Some(pcm),
-            Some(VorlaufEintrag::Laeuft { mut rx, .. }) => {
-                if let Ok(wert) = rx.wait_for(|v| v.is_some()).await {
-                    if let Some(Ok(pcm)) = wert.as_ref() {
-                        gemacht = Some(Arc::clone(pcm));
+            Some(VorlaufEintrag::Laeuft { rx, .. }) => {
+                match warte_vorlauf(&state.satz, ausgabe_fuer_warten, rx).await {
+                    VorlaufWarten::Fertig { pcm, guard } => {
+                        gemacht = Some(pcm);
+                        warte_guard = Some(guard);
                     }
+                    VorlaufWarten::Fehlgeschlagen { guard } => {
+                        warte_guard = Some(guard);
+                    }
+                    VorlaufWarten::Abgebrochen => return Ok(()),
                 }
             }
             None => {}
         }
     }
+    let erwartet = warte_guard.as_ref().map(|g| Arc::clone(&g.abbruch));
     if let Some(pcm) = gemacht {
-        return sprich_mit_ton(
+        return sprich_mit_ton_erwartet(
             &state.satz,
             satz.clone(),
             oeffne,
@@ -1388,13 +1563,17 @@ pub async fn stimme_sprich(
                 Ok(())
             },
             erster_ton,
+            erwartet.as_ref(),
         )
         .await;
+    }
+    if erwartet.as_ref().is_some_and(|e| e.gesetzt()) {
+        return Ok(());
     }
     let vault = crate::aktueller_vault(&app_state)?;
     let client = elevenlabs(&app).await?;
     let stimme = stimme_fertig(&client, &state, &wahl).await?;
-    sprich_mit_ton(
+    sprich_mit_ton_erwartet(
         &state.satz,
         satz.clone(),
         oeffne,
@@ -1417,6 +1596,7 @@ pub async fn stimme_sprich(
             Ok(())
         },
         erster_ton,
+        erwartet.as_ref(),
     )
     .await
 }
@@ -1457,6 +1637,11 @@ pub async fn stimme_vorladen(
         let (tx, rx) = tokio::sync::watch::channel(None);
         v.insert(schluessel.clone(), VorlaufEintrag::Laeuft { id, rx });
         (id, tx)
+    };
+    let _waechter = VorlaufWaechter {
+        vorlauf: &state.vorlauf,
+        schluessel: schluessel.clone(),
+        lauf_id,
     };
     let ergebnis: Result<Pcm16, String> = async {
         let vault = crate::aktueller_vault(&app_state)?;
@@ -1809,7 +1994,7 @@ where
 
 /// Like [`sprich_mit`], calling `erster_ton` once with the queued delay (ms) right before the
 /// first non-empty, non-aborted chunk reaches `ausgabe`.
-#[cfg(feature = "sprache")]
+#[cfg(all(test, feature = "sprache"))]
 async fn sprich_mit_ton<F>(
     slot: &Satz,
     satz_text: String,
@@ -1820,11 +2005,34 @@ async fn sprich_mit_ton<F>(
 where
     F: std::future::Future<Output = Result<(), String>> + Send + 'static,
 {
+    sprich_mit_ton_erwartet(slot, satz_text, oeffne, sprich, erster_ton, None).await
+}
+
+/// Like [`sprich_mit`], also cancelling before playback if a pre-synthesis wait guard (`erwartet`)
+/// was already aborted by barge-in, `stimme_still`, or a newer sentence.
+#[cfg(feature = "sprache")]
+async fn sprich_mit_ton_erwartet<F>(
+    slot: &Satz,
+    satz_text: String,
+    oeffne: impl FnOnce() -> Result<Arc<dyn Ausgabe>, String>,
+    sprich: impl FnOnce(Ton, u32) -> F,
+    erster_ton: impl FnOnce(u64) + Send + 'static,
+    erwartet: Option<&Arc<Abbruch>>,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+{
     // Only an open device makes him "speaking": otherwise the ear would wait for louder speech
     // and never count silence again.
     let ausgabe = oeffne()?;
     let abbruch = {
         let mut guard = sperre(slot);
+        if erwartet.is_some_and(|e| e.gesetzt()) {
+            if guard.is_none() {
+                ausgabe.still();
+            }
+            return Ok(());
+        }
         let voller_text = match guard.as_ref() {
             Some(alt) if alt.auslauf.load(Ordering::SeqCst) && !alt.text.is_empty() => {
                 if satz_text.is_empty() {
@@ -1837,9 +2045,9 @@ where
         };
         let neu = Arc::new(Abbruch::mit_text(voller_text));
         if let Some(alt) = guard.replace(Arc::clone(&neu)) {
+            alt.setze();
             // Only its end still plays: this one comes right behind it. Otherwise it is cut.
             if !alt.auslauf.load(Ordering::SeqCst) {
-                alt.setze();
                 ausgabe.still();
             }
         }
@@ -3215,5 +3423,240 @@ mod tests {
 
         crate::probe_abgeben_von(&state, &probe_id).unwrap();
         assert!(pruefe_live_nicht_stumm(&state).is_ok());
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn verwerfe_wach_drops_cached_stream_so_next_sentence_reopens() {
+        let wach = Mutex::new(None);
+        let mut geoeffnet = 0;
+        halte_wach(&wach, || {
+            geoeffnet += 1;
+            Ok(1)
+        });
+        assert_eq!(*sperre(&wach), Some(1));
+        verwerfe_wach(&wach);
+        assert_eq!(*sperre(&wach), None);
+        halte_wach(&wach, || {
+            geoeffnet += 1;
+            Ok(2)
+        });
+        assert_eq!(geoeffnet, 2);
+        assert_eq!(*sperre(&wach), Some(2));
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn vorlauf_waechter_removes_only_matching_running_entry_on_drop() {
+        let vorlauf: Mutex<HashMap<(String, String), VorlaufEintrag>> = Mutex::default();
+        let key = ("stimme".to_string(), "Abgebrochener Satz.".to_string());
+
+        // 1. Dropping the guard while Laeuft with matching id frees the slot (cancelled future).
+        let (_tx1, rx1) = tokio::sync::watch::channel(None);
+        sperre(&vorlauf).insert(key.clone(), VorlaufEintrag::Laeuft { id: 10, rx: rx1 });
+        {
+            let _waechter = VorlaufWaechter {
+                vorlauf: &vorlauf,
+                schluessel: key.clone(),
+                lauf_id: 10,
+            };
+        }
+        assert!(
+            sperre(&vorlauf).is_empty(),
+            "cancelled pre-synthesis must release its slot"
+        );
+
+        // 2. Normal completion replaced Laeuft with Fertig: dropping the guard leaves Fertig intact.
+        let pcm = Arc::new(vec![9u8, 8, 7, 6]);
+        let (_tx2, rx2) = tokio::sync::watch::channel(None);
+        sperre(&vorlauf).insert(key.clone(), VorlaufEintrag::Laeuft { id: 11, rx: rx2 });
+        {
+            let _waechter = VorlaufWaechter {
+                vorlauf: &vorlauf,
+                schluessel: key.clone(),
+                lauf_id: 11,
+            };
+            vorlauf_abschliessen(&vorlauf, &key, 11, &Ok(Arc::clone(&pcm)));
+        }
+        assert!(matches!(
+            sperre(&vorlauf).get(&key),
+            Some(VorlaufEintrag::Fertig(stored)) if Arc::ptr_eq(stored, &pcm)
+        ));
+
+        // 3. Stale guard for an older run id must never remove a newer Laeuft entry.
+        let (_tx3, rx3) = tokio::sync::watch::channel(None);
+        sperre(&vorlauf).insert(key.clone(), VorlaufEintrag::Laeuft { id: 12, rx: rx3 });
+        {
+            let _stale = VorlaufWaechter {
+                vorlauf: &vorlauf,
+                schluessel: key.clone(),
+                lauf_id: 11,
+            };
+        }
+        assert!(matches!(
+            sperre(&vorlauf).get(&key),
+            Some(VorlaufEintrag::Laeuft { id: 12, .. })
+        ));
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn warte_vorlauf_aborts_immediately_on_barge_in_or_still_and_silences_tail() {
+        // 1. Barge-in / stimme_still during rx wait aborts immediately and silences an auslauf tail.
+        let slot: Satz = Arc::default();
+        let alt = Arc::new(Abbruch::mit_text("Erster Satz.".into()));
+        alt.auslauf.store(true, Ordering::SeqCst);
+        *sperre(&slot) = Some(Arc::clone(&alt));
+
+        let band = Band::neu();
+        band.gib(&[1.0; 1_000]);
+        let (_tx, rx) = tokio::sync::watch::channel::<Option<Result<Pcm16, String>>>(None);
+        let slot_w = Arc::clone(&slot);
+        let ausgabe_w = Arc::clone(&band) as Arc<dyn Ausgabe>;
+        let lauf = tauri::async_runtime::spawn(async move {
+            matches!(
+                warte_vorlauf(&slot_w, Some(ausgabe_w), rx).await,
+                VorlaufWarten::Abgebrochen
+            )
+        });
+        // Wait until warte_vorlauf replaced `alt` with its own Abbruch in slot.
+        while sperre(&slot).as_ref().is_some_and(|a| Arc::ptr_eq(a, &alt)) {
+            std::thread::yield_now();
+        }
+        verstumme(&slot);
+        assert!(
+            warte_auf(lauf).unwrap(),
+            "verstumme must abort rx wait immediately"
+        );
+        assert!(sperre(&slot).is_none());
+        assert!(
+            band.gestillt.load(Ordering::SeqCst),
+            "silencing must stop an active handover tail"
+        );
+
+        // 2. Barge-in / stimme_still when slot started empty also aborts immediately.
+        let leer_slot: Satz = Arc::default();
+        let (_tx2, rx2) = tokio::sync::watch::channel::<Option<Result<Pcm16, String>>>(None);
+        let slot_w2 = Arc::clone(&leer_slot);
+        let lauf2 = tauri::async_runtime::spawn(async move {
+            matches!(
+                warte_vorlauf(&slot_w2, None, rx2).await,
+                VorlaufWarten::Abgebrochen
+            )
+        });
+        while !spricht(&leer_slot) {
+            std::thread::yield_now();
+        }
+        verstumme(&leer_slot);
+        assert!(warte_auf(lauf2).unwrap());
+        assert!(!spricht(&leer_slot));
+
+        // 3. A newer sentence replacing slot aborts the waiter without silencing the new sentence.
+        let slot3: Satz = Arc::default();
+        let band3 = Band::neu();
+        band3.gib(&[0.5; 1_000]);
+        let (_tx3, rx3) = tokio::sync::watch::channel::<Option<Result<Pcm16, String>>>(None);
+        let slot_w3 = Arc::clone(&slot3);
+        let ausgabe_w3 = Arc::clone(&band3) as Arc<dyn Ausgabe>;
+        let lauf3 = tauri::async_runtime::spawn(async move {
+            matches!(
+                warte_vorlauf(&slot_w3, Some(ausgabe_w3), rx3).await,
+                VorlaufWarten::Abgebrochen
+            )
+        });
+        while !spricht(&slot3) {
+            std::thread::yield_now();
+        }
+        let neu = Arc::new(Abbruch::mit_text("Neuer Satz.".into()));
+        if let Some(prev) = sperre(&slot3).replace(Arc::clone(&neu)) {
+            prev.setze();
+        }
+        assert!(warte_auf(lauf3).unwrap());
+        assert!(
+            !band3.gestillt.load(Ordering::SeqCst),
+            "preempted waiter must not silence the newer sentence"
+        );
+
+        // 4. An abort arriving right after rx resolves still prevents sprich_mit_ton_erwartet from speaking.
+        let slot4: Satz = Arc::default();
+        let probe4 = Arc::new(Probe {
+            abrufen: true,
+            ..Probe::default()
+        });
+        let (tx4, rx4) = tokio::sync::watch::channel::<Option<Result<Pcm16, String>>>(None);
+        tx4.send(Some(Ok(Arc::new(vec![0u8, 64, 0, 64])))).unwrap();
+        let ausgabe4 = Arc::clone(&probe4) as Arc<dyn Ausgabe>;
+        warte_auf(async {
+            let ergebnis = warte_vorlauf(&slot4, Some(Arc::clone(&ausgabe4)), rx4).await;
+            let VorlaufWarten::Fertig { guard, .. } = ergebnis else {
+                panic!("expected Fertig");
+            };
+            verstumme(&slot4);
+            let erwartet = Arc::clone(&guard.abbruch);
+            let res = sprich_mit_ton_erwartet(
+                &slot4,
+                "Zu spät.".into(),
+                move || Ok(ausgabe4),
+                |mut ton, _| async move {
+                    ton(&[0.5; 16]);
+                    Ok(())
+                },
+                |_| {},
+                Some(&erwartet),
+            )
+            .await;
+            assert_eq!(res, Ok(()));
+        });
+        assert!(
+            sperre(&probe4.gegeben).is_empty(),
+            "aborted sentence must not queue samples after rx resolved"
+        );
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn bounded_live_audio_channel_drops_excess_chunks_without_blocking_and_stops_on_close() {
+        assert!(
+            (64..=128).contains(&LIVE_AUDIO_KAPAZITAET),
+            "bounded capacity must be within 64..=128, got {LIVE_AUDIO_KAPAZITAET}"
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::channel(LIVE_AUDIO_KAPAZITAET);
+        for i in 0..(LIVE_AUDIO_KAPAZITAET + 20) {
+            assert!(
+                sende_live_audio(&tx, Ok(vec![i as f32])),
+                "overflow must drop chunk instead of failing or blocking"
+            );
+        }
+        let mut empfangen = 0usize;
+        while rx.try_recv().is_ok() {
+            empfangen += 1;
+        }
+        assert_eq!(empfangen, LIVE_AUDIO_KAPAZITAET);
+
+        drop(rx);
+        assert!(
+            !sende_live_audio(&tx, Ok(vec![0.0])),
+            "closed receiver must signal capture thread to stop"
+        );
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn wiedergabe_aktiv_tracks_live_session_and_active_speech() {
+        let state = LiveState::default();
+        assert!(!state.wiedergabe_aktiv());
+        assert!(!state.ausgabe_offen());
+
+        let ende = Arc::new(AtomicBool::new(false));
+        *sperre(&state.ende) = Some(Arc::clone(&ende));
+        assert!(state.wiedergabe_aktiv());
+        ende.store(true, Ordering::SeqCst);
+        assert!(!state.wiedergabe_aktiv());
+
+        let abbruch = Arc::new(Abbruch::mit_text("Test".into()));
+        *sperre(&state.satz) = Some(abbruch);
+        assert!(state.wiedergabe_aktiv());
+        verstumme(&state.satz);
+        assert!(!state.wiedergabe_aktiv());
     }
 }
