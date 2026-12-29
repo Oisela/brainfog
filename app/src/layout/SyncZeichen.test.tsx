@@ -251,4 +251,23 @@ describe("SyncZeichen: sync-now button in the header (#3119)", () => {
     )!;
     expect(webdavBtn.getAttribute("aria-pressed")).toBe("true");
   });
+
+  it("shows an error in the popover instead of opening SyncAssistent with null when konfigLaden fails", async () => {
+    await zeige();
+
+    await act(async () => {
+      ziel.querySelector<HTMLButtonElement>('[data-testid="sync-zeichen"]')!.click();
+    });
+    const einrichten = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="sync-popover"] button')].find(
+      (b) => b.textContent?.includes("einrichten"),
+    )!;
+    await act(async () => {
+      einrichten.click();
+      await Promise.resolve();
+    });
+
+    expect(document.querySelector("#sync-assistent-titel")).toBeNull();
+    const alert = document.querySelector('[data-testid="sync-popover"] [role="alert"]');
+    expect(alert?.textContent).toContain("ließ sich nicht laden");
+  });
 });

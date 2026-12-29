@@ -51,6 +51,7 @@ const hoerer = new Set<() => void>();
 let schedulerNutzer = 0;
 let autoTimer: number | null = null;
 let geplanterTaktMs: number | null = null;
+let konfigLaedt: Promise<SyncV2KonfigAntwort | null> | null = null;
 
 function melden() {
   for (const fn of hoerer) fn();
@@ -69,7 +70,8 @@ function darfAutoSyncen(): boolean {
     ziel !== undefined &&
     ziel !== "aus" &&
     !zustand.pausiert &&
-    zustand.stand !== "konflikt"
+    zustand.stand !== "konflikt" &&
+    zustand.stand !== "fehler"
   );
 }
 
@@ -93,13 +95,13 @@ function planeAutoSync() {
   autoTimer = window.setTimeout(() => {
     autoTimer = null;
     geplanterTaktMs = null;
-    if (darfAutoSyncen()) void syncV2Store.jetztAbgleichen();
+    if (darfAutoSyncen()) void syncV2Store.jetztAbgleichen(true);
   }, ms);
 }
 
 function beiOnline() {
   if (darfAutoSyncen() && zustand.stand !== "laeuft") {
-    void syncV2Store.jetztAbgleichen();
+    void syncV2Store.jetztAbgleichen(true);
   }
 }
 
@@ -139,19 +141,29 @@ export const syncV2Store = {
     };
   },
 
-  setzeKonfigAntwort(antwort: SyncV2KonfigAntwort) {
-    aktualisiere({ konfigAntwort: antwort });
+  setzeKonfigAntwort(antwort: SyncV2KonfigAntwort, fehlerZuruecksetzen = false) {
+    const teil: Partial<SyncV2Zustand> = { konfigAntwort: antwort };
+    if (fehlerZuruecksetzen && zustand.stand === "fehler") {
+      teil.stand = "synchron";
+      teil.fehler = null;
+    }
+    aktualisiere(teil);
   },
 
-  async konfigLaden(): Promise<SyncV2KonfigAntwort | null> {
-    try {
-      const antwort = await syncV2KonfigLesen();
-      if (!antwort) return null;
-      aktualisiere({ konfigAntwort: antwort });
-      return antwort;
-    } catch {
-      return null;
-    }
+  konfigLaden(): Promise<SyncV2KonfigAntwort | null> {
+    if (konfigLaedt) return konfigLaedt;
+    konfigLaedt = (async () => {
+      try {
+        const antwort = await syncV2KonfigLesen();
+        aktualisiere({ konfigAntwort: antwort });
+        return antwort;
+      } catch {
+        return null;
+      } finally {
+        konfigLaedt = null;
+      }
+    })();
+    return konfigLaedt;
   },
 
   setzePausiert(pausiert: boolean) {
@@ -163,11 +175,11 @@ export const syncV2Store = {
     syncV2Store.setzePausiert(!zustand.pausiert);
   },
 
-  async jetztAbgleichen(): Promise<void> {
+  async jetztAbgleichen(automatisch = false): Promise<void> {
     if (zustand.stand === "laeuft" || zustand.pausiert) return;
     aktualisiere({ stand: "laeuft", fortschritt: 20, fehler: null });
     try {
-      const bericht = await syncV2Abgleichen();
+      const bericht = await syncV2Abgleichen(automatisch);
       const konflikte = bericht.konflikte;
       aktualisiere({
         stand: konflikte.length > 0 ? "konflikt" : "synchron",
@@ -211,6 +223,7 @@ export const syncV2Store = {
 
   resetFuerTest() {
     stoppeTimer();
+    konfigLaedt = null;
     if (schedulerNutzer > 0) {
       window.removeEventListener("online", beiOnline);
       schedulerNutzer = 0;

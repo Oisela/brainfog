@@ -22,6 +22,7 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   const [gitLaeuft, setGitLaeuft] = useState(false);
   // Error shown locally when auto-sync is off (the backend sends only `aus`, no error event).
   const [gitFehler, setGitFehler] = useState<string | null>(null);
+  const [konfigFehler, setKonfigFehler] = useState<string | null>(null);
   // Guards a double click within one render tick, before `gitLaeuft` disables the button.
   const gitLaeuftRef = useRef(false);
   const lebtRef = useRef(true);
@@ -61,7 +62,9 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
       (s) => lebt && s && setStand((alt) => alt ?? s),
       () => {},
     );
-    void syncV2Store.konfigLaden();
+    if (!syncV2Store.zustand().konfigAntwort) {
+      void syncV2Store.konfigLaden();
+    }
     const uhr = window.setInterval(() => setJetzt(new Date()), 60_000);
     return () => {
       lebt = false;
@@ -142,7 +145,10 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   }
 
   useEffect(() => {
-    if (!popoverOffen) return;
+    if (!popoverOffen) {
+      setKonfigFehler(null);
+      return;
+    }
     const platziere = () => {
       const r = knopfRef.current?.getBoundingClientRect();
       if (!r) return;
@@ -159,15 +165,22 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   }
 
   async function oeffneAssistent() {
-    setPopoverOffen(false);
     if (assistentLaedtRef.current) return;
     assistentLaedtRef.current = true;
+    setKonfigFehler(null);
+    let geladen = null;
     try {
-      await syncV2Store.konfigLaden();
+      geladen = await syncV2Store.konfigLaden();
     } finally {
       assistentLaedtRef.current = false;
     }
-    if (lebtRef.current) setAssistentOffen(true);
+    if (!lebtRef.current) return;
+    if (!geladen && !syncV2Store.zustand().konfigAntwort) {
+      setKonfigFehler("Sync-Konfiguration ließ sich nicht laden. Bitte erneut versuchen.");
+      return;
+    }
+    setPopoverOffen(false);
+    setAssistentOffen(true);
   }
 
   return (
@@ -218,7 +231,7 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
             letzteDateien={v2.letzteDateien}
             konflikte={v2.konflikte}
             zuletzt={v2.zuletzt}
-            fehler={v2.fehler}
+            fehler={v2Aktiv ? v2.fehler : konfigFehler}
             onJetztAbgleichen={() => void syncV2Store.jetztAbgleichen()}
             onPauseToggle={() => syncV2Store.togglePause()}
             onKonfliktLoesen={() => {
@@ -235,7 +248,7 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
         <SyncAssistent
           portal
           initial={v2.konfigAntwort}
-          onGespeichert={(antwort) => syncV2Store.setzeKonfigAntwort(antwort)}
+          onGespeichert={(antwort) => syncV2Store.setzeKonfigAntwort(antwort, true)}
           onSchliessen={() => setAssistentOffen(false)}
         />
       )}

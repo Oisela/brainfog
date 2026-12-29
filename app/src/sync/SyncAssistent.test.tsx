@@ -328,6 +328,114 @@ describe("SyncAssistent", () => {
     expect(ziel.textContent).not.toContain("Schlüssel erzeugen");
   });
 
+  it("never deletes an existing E2E key on rollback after disconnect + restart and refreshes status on duplicate key generation", async () => {
+    const initialAus: SyncV2KonfigAntwort = {
+      konfig: {
+        ziel: "aus",
+        endpoint: "",
+        bucket: "",
+        region: "auto",
+        prefix: "",
+        zugang: "",
+        webdav_bearer: false,
+        selektiv: {
+          logs: true,
+          notizen_latex: true,
+          pdfs: true,
+          podcasts_audio: true,
+          bilder: true,
+        },
+        e2e_aktiv: true,
+        takt_s: 30,
+      },
+      hat_geheimnis: false,
+      hat_e2e_schluessel: false,
+    };
+    testFehler = "401 Unauthorized";
+    schluesselFehler = "Im Schlüsselbund ist bereits ein E2E-Schlüssel gespeichert.";
+    lesenAntwort = { ...initialAus, hat_e2e_schluessel: true };
+
+    await act(async () => {
+      root.render(
+        <SyncAssistent initial={initialAus} onGespeichert={vi.fn()} onSchliessen={vi.fn()} />,
+      );
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-endpoint")!, "https://acct.r2.cloudflarestorage.com");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-bucket")!, "mein-vault");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-zugang")!, "AKIA123");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-geheimnis")!, "SECRET456");
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+
+    // Clicking "Schlüssel erzeugen" fails because an E2E key already exists -> refreshes status.
+    await act(async () => {
+      klickKnopf(ziel, "Schlüssel erzeugen");
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(ziel.textContent).toContain("bereits ein E2E-Schlüssel gespeichert");
+
+    // Re-entering the recovery key on a failed connection test must NEVER delete the E2E key on rollback.
+    await act(async () => {
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-e2e-eingabe")!, "ABCD-EFGH-IJKL-MNOP");
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      klickKnopf(ziel, "Speichern & testen");
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(gespeicherteEingaben).toHaveLength(2);
+    expect(gespeicherteEingaben[1].konfig.ziel).toBe("aus");
+    expect(gespeicherteEingaben[1].geheimnis_loeschen).toBe(true);
+    expect(gespeicherteEingaben[1].e2e_schluessel_loeschen).toBeFalsy();
+  });
+
+  it("warns when a failed connection test overwrote an existing E2E key in the keychain", async () => {
+    const s3MitE2e: SyncV2KonfigAntwort = {
+      konfig: {
+        ziel: "s3",
+        endpoint: "https://acct.r2.cloudflarestorage.com",
+        bucket: "mein-vault",
+        region: "auto",
+        prefix: "",
+        zugang: "AKIA123",
+        webdav_bearer: false,
+        selektiv: {
+          logs: true,
+          notizen_latex: true,
+          pdfs: true,
+          podcasts_audio: true,
+          bilder: true,
+        },
+        e2e_aktiv: true,
+        takt_s: 30,
+      },
+      hat_geheimnis: true,
+      hat_e2e_schluessel: true,
+    };
+    testFehler = "403 Forbidden";
+    await act(async () => {
+      root.render(
+        <SyncAssistent initial={s3MitE2e} onGespeichert={vi.fn()} onSchliessen={vi.fn()} />,
+      );
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-e2e-eingabe")!, "NEUER-KEY-1234-5678");
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      klickKnopf(ziel, "Speichern & testen");
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(gespeicherteEingaben).toHaveLength(2);
+    expect(gespeicherteEingaben[1].e2e_schluessel_loeschen).toBeFalsy();
+    expect(ziel.textContent).toContain("403 Forbidden");
+    expect(ziel.textContent).toContain("vorherige E2E-Schlüssel im Schlüsselbund wurde bereits überschrieben");
+  });
+
   it("closes on Escape key", async () => {
     const onSchliessen = vi.fn();
     await act(async () => {

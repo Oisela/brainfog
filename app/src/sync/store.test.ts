@@ -157,9 +157,10 @@ describe("sync/store", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(mocks.syncV2Abgleichen).not.toHaveBeenCalled();
 
-      // Periodic tick after takt_s = 10s.
+      // Periodic tick after takt_s = 10s (automatic run passes true).
       await vi.advanceTimersByTimeAsync(10_000);
       expect(mocks.syncV2Abgleichen).toHaveBeenCalledTimes(1);
+      expect(mocks.syncV2Abgleichen).toHaveBeenLastCalledWith(true);
 
       // Next periodic tick after another 10s.
       await vi.advanceTimersByTimeAsync(10_000);
@@ -177,6 +178,7 @@ describe("sync/store", () => {
       window.dispatchEvent(new Event("online"));
       await vi.advanceTimersByTimeAsync(0);
       expect(mocks.syncV2Abgleichen).toHaveBeenCalledTimes(3);
+      expect(mocks.syncV2Abgleichen).toHaveBeenLastCalledWith(true);
 
       // Conflict stops periodic ticks and online triggers until resolved.
       mocks.syncV2Abgleichen.mockResolvedValueOnce({
@@ -222,6 +224,92 @@ describe("sync/store", () => {
       window.dispatchEvent(new Event("online"));
       await vi.advanceTimersByTimeAsync(0);
       expect(mocks.syncV2Abgleichen).toHaveBeenCalledTimes(6);
+
+      stopp();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops auto-sync on KEY_UNREADABLE / fehler, keeps retrying only on offline, and deduplicates concurrent konfigLaden", async () => {
+    vi.useFakeTimers();
+    try {
+      const leerBericht = {
+        hochgeladen: [],
+        heruntergeladen: [],
+        zusammengefuehrt: [],
+        lokal_geloescht: [],
+        remote_geloescht: [],
+        uebersprungen: [],
+        konflikte: [],
+        papierkorb_snapshots: [],
+      };
+      const s3Konfig = {
+        konfig: {
+          ziel: "s3" as const,
+          endpoint: "https://acct.r2.cloudflarestorage.com",
+          bucket: "vault",
+          region: "auto",
+          prefix: "",
+          zugang: "AKIA",
+          webdav_bearer: false,
+          selektiv: {
+            logs: true,
+            notizen_latex: true,
+            pdfs: true,
+            podcasts_audio: true,
+            bilder: true,
+          },
+          e2e_aktiv: true,
+          takt_s: 10,
+        },
+        hat_geheimnis: false,
+        hat_e2e_schluessel: false,
+      };
+
+      let resolveKonfig!: (v: unknown) => void;
+      mocks.syncV2KonfigLesen.mockImplementationOnce(
+        () => new Promise((res) => { resolveKonfig = res; }),
+      );
+
+      // Starting auto-sync and calling konfigLaden concurrently triggers only one IPC call.
+      const stopp = syncV2Store.autoSyncStarten();
+      const zweite = syncV2Store.konfigLaden();
+      expect(mocks.syncV2KonfigLesen).toHaveBeenCalledTimes(1);
+      resolveKonfig(s3Konfig);
+      await zweite;
+
+      // Offline error keeps scheduling periodic ticks and reacts to online events.
+      mocks.syncV2Abgleichen.mockRejectedValueOnce(new Error("network timeout: offline"));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(syncV2Store.zustand().stand).toBe("offline");
+      expect(mocks.syncV2Abgleichen).toHaveBeenCalledTimes(1);
+      expect(mocks.syncV2Abgleichen).toHaveBeenLastCalledWith(true);
+
+      // Next automatic run hits KEY_UNREADABLE -> stand = "fehler", scheduler pauses completely.
+      mocks.syncV2Abgleichen.mockRejectedValueOnce("Der API-Schlüssel ist gerade nicht lesbar.");
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(syncV2Store.zustand().stand).toBe("fehler");
+      expect(mocks.syncV2Abgleichen).toHaveBeenCalledTimes(2);
+      expect(mocks.syncV2Abgleichen).toHaveBeenLastCalledWith(true);
+
+      // No further automatic retries on timer or online while in "fehler".
+      await vi.advanceTimersByTimeAsync(60_000);
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.syncV2Abgleichen).toHaveBeenCalledTimes(2);
+
+      // Manual click uses automatisch = false (allowed to prompt keychain) and resumes scheduler on success.
+      mocks.syncV2Abgleichen.mockResolvedValue(leerBericht);
+      await syncV2Store.jetztAbgleichen();
+      expect(mocks.syncV2Abgleichen).toHaveBeenCalledTimes(3);
+      expect(mocks.syncV2Abgleichen).toHaveBeenLastCalledWith(false);
+      expect(syncV2Store.zustand().stand).toBe("synchron");
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(mocks.syncV2Abgleichen).toHaveBeenCalledTimes(4);
+      expect(mocks.syncV2Abgleichen).toHaveBeenLastCalledWith(true);
 
       stopp();
     } finally {

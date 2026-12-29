@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLAUDE_OFFEN_KEY, ONBOARDING_NEU_KEY } from "./ansichten/ersterStartLogik";
 import { ladeDarstellung, STANDARD, wendeDarstellungAn } from "./einstellungen/darstellung";
+import { standardKonfig } from "./sync/befehle";
 import { syncV2Store } from "./sync/store";
 import { VERBINDUNGEN_GEAENDERT } from "./tutor/verbindungen";
 
@@ -79,6 +80,11 @@ beforeEach(() => {
     vault_info: () => vault,
     dateien_vaults: () => [],
     verbindungen_lesen: () => verbindungen(false),
+    sync_v2_konfig_lesen: () => ({
+      konfig: standardKonfig(),
+      hat_geheimnis: false,
+      hat_e2e_schluessel: false,
+    }),
   };
   tauri.invoke.mockReset();
   tauri.invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => befehle[cmd]?.(args));
@@ -296,7 +302,7 @@ describe("App", () => {
       });
       expect(
         tauri.invoke.mock.calls.filter(([cmd]) => cmd === "sync_v2_abgleichen"),
-      ).toHaveLength(1);
+      ).toEqual([["sync_v2_abgleichen", { automatisch: true }]]);
 
       await act(async () => {
         window.dispatchEvent(new Event("online"));
@@ -304,7 +310,10 @@ describe("App", () => {
       });
       expect(
         tauri.invoke.mock.calls.filter(([cmd]) => cmd === "sync_v2_abgleichen"),
-      ).toHaveLength(2);
+      ).toEqual([
+        ["sync_v2_abgleichen", { automatisch: true }],
+        ["sync_v2_abgleichen", { automatisch: true }],
+      ]);
     } finally {
       vi.useRealTimers();
     }

@@ -142,6 +142,9 @@ export function SyncAssistent({
       void syncV2Store.konfigLaden();
     } catch (e) {
       setFehler(syncFehlerText(e));
+      // Refresh keychain status: creating fails if a key already exists (e.g. after disconnect + restart).
+      const aktuell = await syncV2Store.konfigLaden();
+      if (aktuell) setGespeicherteBasis(aktuell);
     } finally {
       setLaeuft(false);
     }
@@ -191,20 +194,25 @@ export function SyncAssistent({
       if (testen && gespeichert) {
         const altesGeheimnisUeberschrieben =
           (vorher?.hat_geheimnis ?? false) && Boolean(neuesGeheimnis);
+        const alterE2eUeberschrieben = hatGespeichertenSchluessel && Boolean(neuerE2e);
         try {
+          // Never delete the E2E key on rollback: after disconnect + restart `hat_e2e_schluessel`
+          // is unknown (`false`), and a valid recovery key must never be destroyed on a test error.
           const zurueck = await syncV2KonfigSpeichern({
             konfig: vorher?.konfig ?? standardKonfig(),
             geheimnis_loeschen: !(vorher?.hat_geheimnis ?? false) && Boolean(neuesGeheimnis),
-            e2e_schluessel_loeschen:
-              !(vorher?.hat_e2e_schluessel ?? false) && !schluesselErzeugt && Boolean(neuerE2e),
           });
           setGespeicherteBasis(zurueck);
           syncV2Store.setzeKonfigAntwort(zurueck);
-          setFehler(
-            altesGeheimnisUeberschrieben
-              ? `${meldung} (Konfiguration zurückgesetzt; das vorherige Geheimnis im Schlüsselbund wurde bereits überschrieben und muss neu eingegeben werden.)`
-              : meldung,
-          );
+          const hinweis =
+            altesGeheimnisUeberschrieben && alterE2eUeberschrieben
+              ? " (Konfiguration zurückgesetzt; das vorherige Geheimnis und der E2E-Schlüssel im Schlüsselbund wurden bereits überschrieben und müssen ggf. neu eingegeben werden.)"
+              : altesGeheimnisUeberschrieben
+                ? " (Konfiguration zurückgesetzt; das vorherige Geheimnis im Schlüsselbund wurde bereits überschrieben und muss neu eingegeben werden.)"
+                : alterE2eUeberschrieben
+                  ? " (Konfiguration zurückgesetzt; der vorherige E2E-Schlüssel im Schlüsselbund wurde bereits überschrieben und muss ggf. neu eingegeben werden.)"
+                  : "";
+          setFehler(`${meldung}${hinweis}`);
         } catch {
           // Rollback failed: keep UI and store consistent with what stayed on disk.
           setGespeicherteBasis(gespeichert);
