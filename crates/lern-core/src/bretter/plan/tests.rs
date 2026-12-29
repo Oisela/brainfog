@@ -6653,3 +6653,75 @@ fn vorbereiten_reports_cortex_resolved_from_source() {
     let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
     assert_eq!(vb.cortex.as_deref(), Some("T3"));
 }
+
+/// Canary (a2) for PC1: the real lesson-preparation prompt (`plan::vorbereiten`) carries the
+/// notation delta (`U statt V`), compact TOC and `pdf_seiten` hint from `fach.md`'s Prio-1 script,
+/// and never embeds the full PDF body text.
+#[test]
+fn canary_a2_main_script_delta_and_toc_reach_lektion_prompt_without_full_pdf_text() {
+    let (_d, drive, v, vid) = vault();
+    std::fs::write(
+        drive.path().join("T3/Skript.pdf"),
+        crate::testvault::pdf("Skript", 8),
+    )
+    .unwrap();
+    crate::pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+    let fach = crate::objekte::create(&v, crate::objekte::Typ::Fach, "T3", None).unwrap();
+    let fach_text = std::fs::read_to_string(&fach.path).unwrap();
+    std::fs::write(
+        &fach.path,
+        fach_text.replacen("\n---\n", "\nhauptskriptum: T3/Skript.pdf\n---\n", 1),
+    )
+    .unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    crate::cortex::einrichten(&v, vid, "T3", crate::cortex::Angaben::default()).unwrap();
+
+    pdftext::ablegen(
+        &v,
+        "T3/Skript.pdf",
+        &[
+            SeitenText {
+                seite: 1,
+                text: "TEXT_SEITE_1_EINLEITUNG".into(),
+            },
+            SeitenText {
+                seite: 6,
+                text: "GEHEIMER_VOLLTEXT_SEITE_6_NICHT_IM_KONTEXT\nSatz 3.1: Fermat".into(),
+            },
+        ],
+    )
+    .unwrap();
+    let auftrag = crate::skript_cache::auftrag(&v, "T3/Skript.pdf").unwrap();
+    crate::skript_cache::annehmen(
+        &v,
+        &auftrag,
+        &serde_json::json!({
+            "notations_delta": ["U statt V"],
+            "toc": [{"titel": "2 Wellenoptik", "ebene": 1, "seite": 6}],
+        }),
+    )
+    .unwrap();
+
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Wellenoptik".into(),
+        stil: stil(),
+    };
+    let vb = vorbereiten(&v, &w, um(), |_| {}).unwrap();
+    assert!(vb.auftrag.contains("U statt V"), "{}", vb.auftrag);
+    assert!(vb.auftrag.contains("2 Wellenoptik"), "{}", vb.auftrag);
+    assert!(vb.auftrag.contains("pdf_seiten"), "{}", vb.auftrag);
+    assert!(
+        !vb.auftrag
+            .contains("GEHEIMER_VOLLTEXT_SEITE_6_NICHT_IM_KONTEXT"),
+        "{}",
+        vb.auftrag
+    );
+    assert!(
+        !vb.auftrag.contains("TEXT_SEITE_1_EINLEITUNG"),
+        "{}",
+        vb.auftrag
+    );
+}
