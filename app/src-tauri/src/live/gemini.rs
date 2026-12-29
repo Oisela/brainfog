@@ -22,9 +22,10 @@ use tauri::ipc::Channel;
 use tauri::Manager;
 
 use super::{
-    beginne, halte_wach, sperre, starte_lokal, Ausgabe, LiveState, MIKROFON_WEG, STUMM_NACH,
+    beginne, halte_wach, oeffne_wach, sperre, starte_lokal, Ausgabe, LiveState, MIKROFON_WEG,
+    STUMM_NACH,
 };
-use crate::lautsprecher::{PcmUmrechner, Wiedergabe};
+use crate::lautsprecher::PcmUmrechner;
 use crate::sprache::{Aufnahme, SpracheState};
 use crate::tutor::TutorState;
 use crate::tutor_frei::{
@@ -522,7 +523,7 @@ where
 
 async fn conversation(
     app: &tauri::AppHandle,
-    wach: Option<Arc<Wiedergabe>>,
+    wach: Option<Arc<dyn Ausgabe>>,
     ende: &AtomicBool,
     kanal: &Channel<Meldung>,
     regeln: &Regeln,
@@ -582,7 +583,7 @@ async fn conversation(
         .map_err(GeminiEnde::Geraet)?;
     let output: Arc<dyn Ausgabe> = match wach {
         Some(w) => w,
-        None => Arc::new(Wiedergabe::oeffne().map_err(|_| GeminiEnde::Ausweichen)?),
+        None => oeffne_wach().map_err(|_| GeminiEnde::Ausweichen)?,
     };
 
     let (bild_tx, bild_rx) = tokio::sync::mpsc::channel(4);
@@ -1110,6 +1111,7 @@ fn live_kontext(
 /// Runs a Gemini Live session and falls back via `lern_core::ki::ausweichen()` on Gemini failure.
 async fn fuehre_gemini_aus<G, L, LF, M>(
     ende: Arc<AtomicBool>,
+    ende_wecker: Arc<tokio::sync::Notify>,
     lokal_da: bool,
     gespraech: G,
     starte_ersatz: L,
@@ -1121,8 +1123,14 @@ async fn fuehre_gemini_aus<G, L, LF, M>(
     M: FnMut(Meldung),
 {
     let stopped = async {
-        while !ende.load(Ordering::SeqCst) {
-            tokio::time::sleep(Duration::from_millis(40)).await;
+        loop {
+            let warten = ende_wecker.notified();
+            tokio::pin!(warten);
+            warten.as_mut().enable();
+            if ende.load(Ordering::SeqCst) {
+                return;
+            }
+            warten.await;
         }
     };
     let result = tokio::select! {
@@ -1165,9 +1173,10 @@ pub(super) async fn start(
 ) -> Result<(), String> {
     let (variante, ordner) = crate::sprache::aktives_modell(&app)?;
     let regeln = regeln.unwrap_or_default();
-    halte_wach(&state.wach, || Wiedergabe::oeffne().map(Arc::new));
+    halte_wach(&state.wach, oeffne_wach);
     let wach = sperre(&state.wach).clone();
     let ende = beginne(&state)?;
+    let ende_wecker = Arc::clone(&state.ende_wecker);
     let satz = Arc::clone(&state.satz);
     let lokal_da = variante.vorhanden(&ordner);
     tauri::async_runtime::spawn(async move {
@@ -1178,6 +1187,7 @@ pub(super) async fn start(
         let regeln_ersatz = regeln.clone();
         fuehre_gemini_aus(
             ende,
+            ende_wecker,
             lokal_da,
             conversation(&app, wach, &ende_lauf, &kanal, &regeln, &turn),
             move |ende_lokal| async move {
@@ -1446,6 +1456,7 @@ mod tests {
         let mut lokal_gestartet = false;
         warte_auf(fuehre_gemini_aus(
             Arc::clone(&ende),
+            Arc::default(),
             true,
             async { Err(GeminiEnde::Ausweichen) },
             |_| {
@@ -1468,6 +1479,7 @@ mod tests {
         let mut meldungen = Vec::new();
         warte_auf(fuehre_gemini_aus(
             Arc::clone(&ende),
+            Arc::default(),
             false,
             async { Err(GeminiEnde::Ausweichen) },
             |_| async { panic!("must not start local without model") },
@@ -1486,6 +1498,7 @@ mod tests {
         let mut meldungen = Vec::new();
         warte_auf(fuehre_gemini_aus(
             Arc::clone(&ende),
+            Arc::default(),
             true,
             async { Err(GeminiEnde::Geraet(MIKROFON_WEG.into())) },
             |_| async { panic!("must not fall back to local mic when mic is gone") },
@@ -1498,6 +1511,59 @@ mod tests {
                 text: MIKROFON_WEG.into()
             }]
         );
+    }
+
+    #[test]
+    fn fuehre_gemini_aus_aborts_under_5ms_on_stop_session() {
+        warte_auf(async {
+            let state = LiveState::default();
+            let ende = beginne(&state).unwrap();
+            let ende_wecker = Arc::clone(&state.ende_wecker);
+            let (bereit_tx, bereit_rx) = tokio::sync::oneshot::channel();
+            let lauf = tauri::async_runtime::spawn(async move {
+                fuehre_gemini_aus(
+                    ende,
+                    ende_wecker,
+                    true,
+                    async move {
+                        let _ = bereit_tx.send(());
+                        std::future::pending::<Result<(), GeminiEnde>>().await
+                    },
+                    |_| async { panic!("must not fall back after stop_session") },
+                    |_| panic!("must not emit message after stop_session"),
+                )
+                .await;
+            });
+            bereit_rx.await.unwrap();
+            let start = Instant::now();
+            crate::live::stop_session(&state);
+            lauf.await.unwrap();
+            let dauer = start.elapsed();
+            assert!(
+                dauer < Duration::from_millis(5),
+                "fuehre_gemini_aus took {dauer:?} after stop_session, expected < 5 ms"
+            );
+
+            // Pre-stopped session must also exit immediately without missing the wakeup.
+            let state2 = LiveState::default();
+            let ende2 = beginne(&state2).unwrap();
+            let wecker2 = Arc::clone(&state2.ende_wecker);
+            crate::live::stop_session(&state2);
+            let start2 = Instant::now();
+            fuehre_gemini_aus(
+                ende2,
+                wecker2,
+                true,
+                std::future::pending::<Result<(), GeminiEnde>>(),
+                |_| async { panic!("must not fall back when already stopped") },
+                |_| panic!("must not emit message when already stopped"),
+            )
+            .await;
+            assert!(
+                start2.elapsed() < Duration::from_millis(5),
+                "pre-stopped fuehre_gemini_aus must exit immediately"
+            );
+        });
     }
 
     #[test]
@@ -1642,6 +1708,7 @@ mod tests {
 
         warte_auf(fuehre_gemini_aus(
             ende,
+            Arc::default(),
             true,
             async move {
                 gemini_loop(

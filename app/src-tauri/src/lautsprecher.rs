@@ -512,6 +512,9 @@ impl crate::live::Ausgabe for TestAusgabe {
     fn still(&self) {
         sperre(&self.q).still();
     }
+    fn pausiere(&self, an: bool) {
+        TestAusgabe::pausiere(self, an);
+    }
     fn pausiert(&self) -> bool {
         sperre(&self.q).pausiert
     }
