@@ -10,6 +10,7 @@ import {
   type Verbindung,
   type Verbindungen,
 } from "../tutor/verbindungen";
+import { uebersetze, useAppSprache } from "./appSprache";
 import { GespeichertMarke } from "./gespeichert";
 import { Zeile } from "./Zeile";
 import "./zuordnung.css";
@@ -71,6 +72,8 @@ export function FallbackEinstellung({
   arten: ArtWahl[];
   onSpeichere: (neu: Verbindungen, wo: string) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const fb: FallbackEinstellungen = daten.fallback ?? {};
   const aktiv = fb.aktiv !== false;
   const erlaubt = fb.kostenpflichtig_erlauben === true;
@@ -185,16 +188,22 @@ export function FallbackEinstellung({
     <section id="e-fallback" aria-labelledby="h-fallback" data-testid="fallback-einstellung">
       <h2 id="h-fallback">
         <Hilfe
-          name="Automatisches Ausweichen & Kostenschutz"
-          text="Bei leerem Abo, Limit oder Ausfall wechselt die App automatisch in dieser Reihenfolge auf die nächste aktive Verbindung. Kostenpflichtige API-Verbindungen bleiben geschützt, bis du sie ausdrücklich erlaubst."
+          name={t("Automatisches Ausweichen & Kostenschutz", "Automatic failover & cost protection")}
+          text={t(
+            "Bei leerem Abo, Limit oder Ausfall wechselt die App automatisch in dieser Reihenfolge auf die nächste aktive Verbindung. Kostenpflichtige API-Verbindungen bleiben geschützt, bis du sie ausdrücklich erlaubst.",
+            "When a subscription runs out, hits a limit, or fails, the app automatically switches to the next active connection in this order. Paid API connections stay protected until you explicitly allow them.",
+          )}
         >
-          Automatisches Ausweichen & Kostenschutz
+          {t("Automatisches Ausweichen & Kostenschutz", "Automatic failover & cost protection")}
         </Hilfe>
       </h2>
 
       <Zeile
-        name="Automatisches Ausweichen auf andere Verbindungen"
-        hilfe="Standardmäßig an: Bei Limit, Ausfall oder fehlendem Schlüssel wechselt die App in dieser Reihenfolge auf die nächste aktive Verbindung. Aus: Bei einem Fehler wird direkt die Fehlermeldung der gewählten Verbindung angezeigt."
+        name={t("Automatisches Ausweichen auf andere Verbindungen", "Automatic failover to other connections")}
+        hilfe={t(
+          "Standardmäßig an: Bei Limit, Ausfall oder fehlendem Schlüssel wechselt die App in dieser Reihenfolge auf die nächste aktive Verbindung. Aus: Bei einem Fehler wird direkt die Fehlermeldung der gewählten Verbindung angezeigt.",
+          "On by default: on limit, outage, or missing key, the app switches to the next active connection in this order. Off: errors from the chosen connection are shown directly.",
+        )}
       >
         <span className="zeile-knoepfe">
           <GespeichertMarke zeile="fallback-aktiv" />
@@ -202,14 +211,17 @@ export function FallbackEinstellung({
             an={aktiv}
             onWechsel={(an) => aendereFallback({ aktiv: an }, "fallback-aktiv")}
           >
-            Automatisches Ausweichen
+            {t("Automatisches Ausweichen", "Automatic failover")}
           </Schalter>
         </span>
       </Zeile>
 
       {!aktiv && (
         <p className="klein gedaempft" data-testid="fallback-aus-hinweis">
-          Ausgeschaltet — bei Fehlern oder Limits wird direkt die Fehlermeldung der gewählten Verbindung angezeigt.
+          {t(
+            "Ausgeschaltet — bei Fehlern oder Limits wird direkt die Fehlermeldung der gewählten Verbindung angezeigt.",
+            "Disabled — on errors or limits, the error message from the chosen connection is shown directly.",
+          )}
         </p>
       )}
 
@@ -219,13 +231,20 @@ export function FallbackEinstellung({
             <div className="einstellung fallback-reihenfolge">
               <div className="einstellung-text">
                 <span className="einstellung-name">
-                  Fallback-Reihenfolge <GespeichertMarke zeile="fallback-reihenfolge" />
+                  {t("Fallback-Reihenfolge", "Fallback order")} <GespeichertMarke zeile="fallback-reihenfolge" />
                 </span>
                 <span className="klein gedaempft">
-                  Per Ziehen oder mit den Pfeilen sortieren. Jede Verbindung wird pro Anfrage höchstens einmal versucht.
+                  {t(
+                    "Per Ziehen oder mit den Pfeilen sortieren. Jede Verbindung wird pro Anfrage höchstens einmal versucht.",
+                    "Reorder by dragging or using the arrows. Each connection is tried at most once per request.",
+                  )}
                 </span>
               </div>
-              <ol className="vliste fallback-liste" aria-label="Fallback-Reihenfolge" data-testid="fallback-liste">
+              <ol
+                className="vliste fallback-liste"
+                aria-label={t("Fallback-Reihenfolge", "Fallback order")}
+                data-testid="fallback-liste"
+              >
                 {liste.map((v, i) => {
                   const klassen = [
                     "fallback-eintrag",
@@ -248,7 +267,7 @@ export function FallbackEinstellung({
                           data-testid={`fallback-griff-${v.id}`}
                           tabIndex={-1}
                           aria-hidden="true"
-                          title="Ziehen, um die Verbindung zu verschieben"
+                          title={t("Ziehen, um die Verbindung zu verschieben", "Drag to move connection")}
                           disabled={liste.length <= 1}
                           onPointerDown={(e) => ziehStart(e, i)}
                           onPointerMove={ziehBewegen}
@@ -258,12 +277,14 @@ export function FallbackEinstellung({
                           <SymbolBild name="griff" groesse={16} />
                         </button>
                         <span className="fallback-name">{`${i + 1}. ${v.name}`}</span>
-                        <span className="vmarke">{istKostenpflichtig(v) ? "kostenpflichtig" : "Abo"}</span>
+                        <span className="vmarke">
+                          {istKostenpflichtig(v) ? t("kostenpflichtig", "paid") : t("Abo", "Subscription")}
+                        </span>
                         <span className="fallback-knoepfe">
                           <button
                             type="button"
-                            aria-label={`${v.name} nach oben`}
-                            title={`${v.name} nach oben`}
+                            aria-label={t(`${v.name} nach oben`, `Move ${v.name} up`)}
+                            title={t(`${v.name} nach oben`, `Move ${v.name} up`)}
                             disabled={i === 0}
                             onClick={() => verschiebe(i, -1)}
                           >
@@ -271,8 +292,8 @@ export function FallbackEinstellung({
                           </button>
                           <button
                             type="button"
-                            aria-label={`${v.name} nach unten`}
-                            title={`${v.name} nach unten`}
+                            aria-label={t(`${v.name} nach unten`, `Move ${v.name} down`)}
+                            title={t(`${v.name} nach unten`, `Move ${v.name} down`)}
                             disabled={i === liste.length - 1}
                             onClick={() => verschiebe(i, 1)}
                           >
@@ -288,8 +309,11 @@ export function FallbackEinstellung({
           )}
 
           <Zeile
-            name="Kostenpflichtigen API-Fallback erlauben"
-            hilfe="Standardmäßig aus: Bei Limit oder Ausfall eines Abos wird nie unbemerkt auf kostenpflichtige API-Schlüssel ausgewichen."
+            name={t("Kostenpflichtigen API-Fallback erlauben", "Allow paid API fallback")}
+            hilfe={t(
+              "Standardmäßig aus: Bei Limit oder Ausfall eines Abos wird nie unbemerkt auf kostenpflichtige API-Schlüssel ausgewichen.",
+              "Off by default: when a subscription hits a limit or fails, paid API keys are never used silently.",
+            )}
           >
             <span className="zeile-knoepfe">
               <GespeichertMarke zeile="fallback-schutz" />
@@ -297,7 +321,7 @@ export function FallbackEinstellung({
                 an={erlaubt}
                 onWechsel={(an) => aendereFallback({ kostenpflichtig_erlauben: an }, "fallback-schutz")}
               >
-                Kostenpflichtigen API-Fallback erlauben
+                {t("Kostenpflichtigen API-Fallback erlauben", "Allow paid API fallback")}
               </Schalter>
             </span>
           </Zeile>
@@ -305,18 +329,21 @@ export function FallbackEinstellung({
           {erlaubt && (
             <>
               <Zeile
-                name="Tageslimit für API-Fallback"
-                hilfe="Maximaler Tagesverbrauch in Dollar, bis zu dem auf kostenpflichtige API-Verbindungen ausgewichen wird. Leer: kein zusätzliches Tageslimit."
+                name={t("Tageslimit für API-Fallback", "Daily limit for API fallback")}
+                hilfe={t(
+                  "Maximaler Tagesverbrauch in Dollar, bis zu dem auf kostenpflichtige API-Verbindungen ausgewichen wird. Leer: kein zusätzliches Tageslimit.",
+                  "Maximum daily spend in dollars up to which paid API fallback is used. Leave empty for no extra daily limit.",
+                )}
               >
                 <span className="zeile-knoepfe">
                   <GespeichertMarke zeile="fallback-tag" />
                   <span className="minuten-feld">
                     <input
                       id="fallback-tageslimit"
-                      aria-label="Tageslimit für API-Fallback"
+                      aria-label={t("Tageslimit für API-Fallback", "Daily limit for API fallback")}
                       inputMode="decimal"
                       autoComplete="off"
-                      placeholder="kein Limit"
+                      placeholder={t("kein Limit", "no limit")}
                       value={tagesEingabe}
                       onChange={(e) => {
                         setTagesEingabe(e.target.value);
@@ -331,23 +358,29 @@ export function FallbackEinstellung({
               </Zeile>
               {tagesFehler && (
                 <p className="fehler klein" role="alert">
-                  Bitte einen Betrag in Dollar eintragen, z. B. 2 oder 2,50, oder leer lassen.
+                  {t(
+                    "Bitte einen Betrag in Dollar eintragen, z. B. 2 oder 2,50, oder leer lassen.",
+                    "Please enter an amount in dollars, e.g. 2 or 2.50, or leave empty.",
+                  )}
                 </p>
               )}
 
               <Zeile
-                name="Monatslimit für API-Fallback"
-                hilfe="Maximaler Monatsverbrauch in Dollar, bis zu dem auf kostenpflichtige API-Verbindungen ausgewichen wird. Leer: kein zusätzliches Monatslimit."
+                name={t("Monatslimit für API-Fallback", "Monthly limit for API fallback")}
+                hilfe={t(
+                  "Maximaler Monatsverbrauch in Dollar, bis zu dem auf kostenpflichtige API-Verbindungen ausgewichen wird. Leer: kein zusätzliches Monatslimit.",
+                  "Maximum monthly spend in dollars up to which paid API fallback is used. Leave empty for no extra monthly limit.",
+                )}
               >
                 <span className="zeile-knoepfe">
                   <GespeichertMarke zeile="fallback-monat" />
                   <span className="minuten-feld">
                     <input
                       id="fallback-monatslimit"
-                      aria-label="Monatslimit für API-Fallback"
+                      aria-label={t("Monatslimit für API-Fallback", "Monthly limit for API fallback")}
                       inputMode="decimal"
                       autoComplete="off"
-                      placeholder="kein Limit"
+                      placeholder={t("kein Limit", "no limit")}
                       value={monatsEingabe}
                       onChange={(e) => {
                         setMonatsEingabe(e.target.value);
@@ -362,7 +395,10 @@ export function FallbackEinstellung({
               </Zeile>
               {monatsFehler && (
                 <p className="fehler klein" role="alert">
-                  Bitte einen Betrag in Dollar eintragen, z. B. 10 oder 15,00, oder leer lassen.
+                  {t(
+                    "Bitte einen Betrag in Dollar eintragen, z. B. 10 oder 15,00, oder leer lassen.",
+                    "Please enter an amount in dollars, e.g. 10 or 15.00, or leave empty.",
+                  )}
                 </p>
               )}
             </>

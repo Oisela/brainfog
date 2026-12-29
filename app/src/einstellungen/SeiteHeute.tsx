@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Hilfe } from "../design/Hilfe";
+import { uebersetze, useAppSprache, type AppSprache } from "./appSprache";
 import { aussenEinstellung, kalenderSetzen, wetterOrtSetzen, type AussenEinstellung } from "./befehle";
 import { bereinige } from "../feedback/konsole";
 import { fehlerText } from "./meldungen";
 
 /** Weather on "Heute": off until a place is set. The place is looked up once, on saving. */
 export function WetterEinstellung() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [ort, setOrt] = useState<string | null | undefined>(undefined);
   const [eingabe, setEingabe] = useState("");
   const [meldung, setMeldung] = useState<string | null>(null);
@@ -43,10 +46,10 @@ export function WetterEinstellung() {
       if (!lebtRef.current) return;
       setOrt(neu.wetter_ort);
       setEingabe(neu.wetter_ort ?? "");
-      setMeldung(neu.wetter_ort ? "Gespeichert." : "Wetter ist aus.");
+      setMeldung(neu.wetter_ort ? t("Gespeichert.", "Saved.") : t("Wetter ist aus.", "Weather is off."));
     } catch (err) {
       // No alarm: without a connection the setting just waits for the next try.
-      if (lebtRef.current) setMeldung(fehlerText(err));
+      if (lebtRef.current) setMeldung(fehlerText(err, sprache));
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) setLaeuft(false);
@@ -57,9 +60,15 @@ export function WetterEinstellung() {
     <>
       <form className="einstellung" onSubmit={(e) => void speichere(e)} data-testid="wetter">
         <div className="einstellung-text">
-          <Hilfe name="Wetter" text="Dein Ort, zum Beispiel eine Stadt. Leer lassen für kein Wetter. Die Daten kommen von Open-Meteo, ohne Konto.">
+          <Hilfe
+            name={t("Wetter", "Weather")}
+            text={t(
+              "Dein Ort, zum Beispiel eine Stadt. Leer lassen für kein Wetter. Die Daten kommen von Open-Meteo, ohne Konto.",
+              "Your location, for example a city. Leave empty for no weather. Data comes from Open-Meteo, no account needed.",
+            )}
+          >
             <label className="einstellung-name" htmlFor="wetter-ort">
-              Wetter
+              {t("Wetter", "Weather")}
             </label>
           </Hilfe>
         </div>
@@ -67,7 +76,7 @@ export function WetterEinstellung() {
           <input
             id="wetter-ort"
             autoComplete="off"
-            placeholder="aus"
+            placeholder={t("aus", "off")}
             value={eingabe}
             disabled={ort === undefined || laeuft}
             aria-describedby="wetter-meldung"
@@ -77,7 +86,7 @@ export function WetterEinstellung() {
             }}
           />
           <button type="submit" disabled={!geaendert || laeuft}>
-            Speichern
+            {t("Speichern", "Save")}
           </button>
         </div>
       </form>
@@ -88,8 +97,14 @@ export function WetterEinstellung() {
   );
 }
 
-function kalenderSatz(e: AussenEinstellung): string {
-  return e.kalender === "datei" ? "Aus einer Datei auf diesem Gerät." : "Aus einer Adresse, die nur dieses Gerät kennt.";
+function kalenderSatz(e: AussenEinstellung, sprache: AppSprache): string {
+  return e.kalender === "datei"
+    ? uebersetze(sprache, "Aus einer Datei auf diesem Gerät.", "From a file on this device.")
+    : uebersetze(
+        sprache,
+        "Aus einer Adresse, die nur dieses Gerät kennt.",
+        "From an address only this device knows.",
+      );
 }
 
 /**
@@ -97,6 +112,8 @@ function kalenderSatz(e: AussenEinstellung): string {
  * dots, it is emptied right after saving, and the shell never hands it back.
  */
 export function KalenderEinstellung() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [stand, setStand] = useState<AussenEinstellung | null>(null);
   const [eingabe, setEingabe] = useState("");
   const [meldung, setMeldung] = useState<string | null>(null);
@@ -109,13 +126,13 @@ export function KalenderEinstellung() {
     let aktiv = true;
     aussenEinstellung().then(
       (e) => aktiv && setStand(e),
-      (err) => aktiv && setMeldung(bereinige(fehlerText(err))),
+      (err) => aktiv && setMeldung(bereinige(fehlerText(err, sprache))),
     );
     return () => {
       aktiv = false;
       lebtRef.current = false;
     };
-  }, []);
+  }, [sprache]);
 
   async function speichere(e: FormEvent) {
     e.preventDefault();
@@ -129,9 +146,14 @@ export function KalenderEinstellung() {
       if (!lebtRef.current) return;
       setStand(neu);
       setEingabe("");
-      setMeldung("Gespeichert. „Heute“ zeigt die Termine, sobald der Kalender geladen ist.");
+      setMeldung(
+        t(
+          "Gespeichert. „Heute“ zeigt die Termine, sobald der Kalender geladen ist.",
+          "Saved. Home will show events once the calendar has loaded.",
+        ),
+      );
     } catch (err) {
-      if (lebtRef.current) setMeldung(bereinige(fehlerText(err)));
+      if (lebtRef.current) setMeldung(bereinige(fehlerText(err, sprache)));
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) setLaeuft(false);
@@ -147,9 +169,9 @@ export function KalenderEinstellung() {
       const neu = await kalenderSetzen("");
       if (!lebtRef.current) return;
       setStand(neu);
-      setMeldung("Kalender ist aus.");
+      setMeldung(t("Kalender ist aus.", "Calendar is off."));
     } catch (err) {
-      if (lebtRef.current) setMeldung(bereinige(fehlerText(err)));
+      if (lebtRef.current) setMeldung(bereinige(fehlerText(err, sprache)));
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) setLaeuft(false);
@@ -161,21 +183,27 @@ export function KalenderEinstellung() {
       {stand?.kalender ? (
         <div className="einstellung" data-testid="kalender">
           <div className="einstellung-text">
-            <span className="einstellung-name">Kalender</span>
-            <span className="klein gedaempft">{kalenderSatz(stand)}</span>
+            <span className="einstellung-name">{t("Kalender", "Calendar")}</span>
+            <span className="klein gedaempft">{kalenderSatz(stand, sprache)}</span>
           </div>
           <div className="einstellung-wert">
             <button type="button" disabled={laeuft} onClick={() => void entferne()}>
-              Entfernen
+              {t("Entfernen", "Remove")}
             </button>
           </div>
         </div>
       ) : (
         <form className="einstellung" onSubmit={(e) => void speichere(e)} data-testid="kalender">
           <div className="einstellung-text">
-            <Hilfe name="Kalender" text="Die ICS-Adresse deines Kalenders (https oder webcal) oder der Pfad einer ICS-Datei. Sie bleibt auf diesem Gerät und kommt nie in Git.">
+            <Hilfe
+              name={t("Kalender", "Calendar")}
+              text={t(
+                "Die ICS-Adresse deines Kalenders (https oder webcal) oder der Pfad einer ICS-Datei. Sie bleibt auf diesem Gerät und kommt nie in Git.",
+                "Your calendar's ICS address (https or webcal) or the path to an ICS file. It stays on this device and is never committed to Git.",
+              )}
+            >
               <label className="einstellung-name" htmlFor="kalender-quelle">
-                Kalender
+                {t("Kalender", "Calendar")}
               </label>
             </Hilfe>
           </div>
@@ -185,7 +213,7 @@ export function KalenderEinstellung() {
               type="password"
               autoComplete="off"
               spellCheck={false}
-              placeholder="aus"
+              placeholder={t("aus", "off")}
               value={eingabe}
               disabled={!stand || laeuft}
               aria-describedby="kalender-meldung"
@@ -195,7 +223,7 @@ export function KalenderEinstellung() {
               }}
             />
             <button type="submit" disabled={!eingabe.trim() || laeuft}>
-              Speichern
+              {t("Speichern", "Save")}
             </button>
           </div>
         </form>
