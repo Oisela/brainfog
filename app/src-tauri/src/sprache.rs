@@ -663,14 +663,21 @@ pub async fn sprachfeedback_start(
     app: tauri::AppHandle,
     state: State<'_, SpracheState>,
 ) -> Result<(), String> {
-    let (variante, ordner) = aktives_modell(&app)?;
-    feedback_starten(&state, &ordner, &variante)
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let (variante, ordner) = aktives_modell(&app)?;
+        feedback_starten(&state, &ordner, &variante)
+    })
+    .await
 }
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn sprachfeedback_start() -> Result<(), String> {
-    Err(NICHT_EINGEBAUT.to_string())
+pub async fn sprachfeedback_start(state: State<'_, AppState>) -> Result<(), String> {
+    crate::lokal(
+        crate::aktuelle_sprache(&state),
+        Err(NICHT_EINGEBAUT.to_string()),
+    )
 }
 
 /// The words since the last cut, while the recording goes on.
@@ -680,14 +687,21 @@ pub async fn sprachfeedback_schnitt(
     app: tauri::AppHandle,
     state: State<'_, SpracheState>,
 ) -> Result<String, String> {
-    let pcm = feedback_nimm(&state)?;
-    feedback_text(&app, Arc::clone(&state.feedback_erkenner), pcm, false).await
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let pcm = feedback_nimm(&state)?;
+        feedback_text(&app, Arc::clone(&state.feedback_erkenner), pcm, false).await
+    })
+    .await
 }
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn sprachfeedback_schnitt() -> Result<String, String> {
-    Err(NICHT_EINGEBAUT.to_string())
+pub async fn sprachfeedback_schnitt(state: State<'_, AppState>) -> Result<String, String> {
+    crate::lokal(
+        crate::aktuelle_sprache(&state),
+        Err(NICHT_EINGEBAUT.to_string()),
+    )
 }
 
 /// Ends the recording and returns the words since the last cut.
@@ -697,14 +711,21 @@ pub async fn sprachfeedback_stopp(
     app: tauri::AppHandle,
     state: State<'_, SpracheState>,
 ) -> Result<String, String> {
-    let pcm = feedback_beenden(&state)?;
-    feedback_text(&app, Arc::clone(&state.feedback_erkenner), pcm, true).await
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let pcm = feedback_beenden(&state)?;
+        feedback_text(&app, Arc::clone(&state.feedback_erkenner), pcm, true).await
+    })
+    .await
 }
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn sprachfeedback_stopp() -> Result<String, String> {
-    Err(NICHT_EINGEBAUT.to_string())
+pub async fn sprachfeedback_stopp(state: State<'_, AppState>) -> Result<String, String> {
+    crate::lokal(
+        crate::aktuelle_sprache(&state),
+        Err(NICHT_EINGEBAUT.to_string()),
+    )
 }
 
 #[cfg(feature = "sprache")]
@@ -883,13 +904,14 @@ pub fn gedanke_von(
 const STIMME_ANBIETER: [&str; 2] = [ANBIETER_ELEVENLABS, ANBIETER_GEMINI_LIVE];
 
 pub fn stimme_kosten_von(state: &AppState) -> Result<BTreeMap<String, StimmeStand>, String> {
+    let sprache = crate::aktuelle_sprache(state);
     let vault = aktueller_vault(state)?;
     STIMME_ANBIETER
         .iter()
         .map(|&a| {
             ki::stimme_stand(&vault, a)
                 .map(|s| (a.to_string(), s))
-                .map_err(|e| e.to_string())
+                .map_err(|e| crate::ki_fehler(sprache, e))
         })
         .collect()
 }
@@ -899,11 +921,16 @@ pub fn stimme_grenze_setzen_von(
     anbieter: &str,
     usd: f64,
 ) -> Result<BTreeMap<String, StimmeStand>, String> {
+    let sprache = crate::aktuelle_sprache(state);
     if !STIMME_ANBIETER.contains(&anbieter) {
-        return Err(format!("Unbekannter Sprach-Anbieter: {anbieter}"));
+        return Err(crate::ipc_fehler(
+            sprache,
+            format!("Unbekannter Sprach-Anbieter: {anbieter}"),
+            format!("Unknown voice provider: {anbieter}"),
+        ));
     }
     let vault = aktueller_vault(state)?;
-    ki::setze_grenze_stimme(&vault, anbieter, usd).map_err(|e| e.to_string())?;
+    ki::setze_grenze_stimme(&vault, anbieter, usd).map_err(|e| crate::ki_fehler(sprache, e))?;
     stimme_kosten_von(state)
 }
 
@@ -940,8 +967,11 @@ pub async fn sprache_stand(
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn sprache_stand() -> Result<SpracheStand, String> {
-    Err(NICHT_EINGEBAUT.to_string())
+pub async fn sprache_stand(state: State<'_, AppState>) -> Result<SpracheStand, String> {
+    crate::lokal(
+        crate::aktuelle_sprache(&state),
+        Err(NICHT_EINGEBAUT.to_string()),
+    )
 }
 
 #[cfg(feature = "sprache")]
@@ -951,20 +981,30 @@ pub async fn sprache_modell_waehlen(
     state: State<'_, SpracheState>,
     variante: String,
 ) -> Result<SpracheStand, String> {
-    let neu = modell::ModellVariante::aus_id(&variante)
-        .ok_or_else(|| format!("Unbekanntes Modell: {variante}"))?;
-    let basis = sprache_basis(&app)?;
-    std::fs::create_dir_all(&basis).map_err(|e| e.to_string())?;
-    let datei = basis.join(modell::EINSTELLUNG_DATEI);
-    let json = serde_json::to_vec_pretty(&neu).map_err(|e| e.to_string())?;
-    lern_core::atomic::write_atomic(&datei, &json).map_err(|e| e.to_string())?;
-    sprache_stand(app, state).await
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let neu = modell::ModellVariante::aus_id(&variante)
+            .ok_or_else(|| format!("Unbekanntes Modell: {variante}"))?;
+        let basis = sprache_basis(&app)?;
+        std::fs::create_dir_all(&basis).map_err(|e| e.to_string())?;
+        let datei = basis.join(modell::EINSTELLUNG_DATEI);
+        let json = serde_json::to_vec_pretty(&neu).map_err(|e| e.to_string())?;
+        lern_core::atomic::write_atomic(&datei, &json).map_err(|e| e.to_string())?;
+        sprache_stand(app, state).await
+    })
+    .await
 }
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn sprache_modell_waehlen(_variante: String) -> Result<SpracheStand, String> {
-    Err(NICHT_EINGEBAUT.to_string())
+pub async fn sprache_modell_waehlen(
+    state: State<'_, AppState>,
+    _variante: String,
+) -> Result<SpracheStand, String> {
+    crate::lokal(
+        crate::aktuelle_sprache(&state),
+        Err(NICHT_EINGEBAUT.to_string()),
+    )
 }
 
 #[cfg(feature = "sprache")]
@@ -978,97 +1018,111 @@ pub async fn sprache_start(
     fachbegriffe: Option<Vec<String>>,
     kanal: Channel<DiktatMeldung>,
 ) -> Result<(), String> {
-    let _ = fachbegriffe;
-    let gewaehlt = weg.unwrap_or_default();
-    pruefe_hoeren_weg(gewaehlt)?;
-    let basis = sprache_basis(&app)?;
-    let variante = modell::aktive_variante(&basis);
-    let ordner = basis.join(variante.name());
-    if gewaehlt == HoerenWeg::ElevenLabs {
-        {
-            let mut laufend = sperre(&state.laufend);
-            if laufend.is_some() {
-                return Err(LAEUFT_SCHON.to_string());
+    let sprache = crate::aktuelle_sprache(&app_state);
+    crate::lokal_async(sprache, async {
+        let _ = fachbegriffe;
+        let gewaehlt = weg.unwrap_or_default();
+        pruefe_hoeren_weg(gewaehlt)?;
+        let basis = sprache_basis(&app)?;
+        let variante = modell::aktive_variante(&basis);
+        let ordner = basis.join(variante.name());
+        if gewaehlt == HoerenWeg::ElevenLabs {
+            {
+                let mut laufend = sperre(&state.laufend);
+                if laufend.is_some() {
+                    return Err(LAEUFT_SCHON.to_string());
+                }
+                *laufend = Some(LaufendeAufnahme::Startet);
             }
-            *laufend = Some(LaufendeAufnahme::Startet);
-        }
-        struct StartWaechter<'a>(&'a Mutex<Option<LaufendeAufnahme>>);
-        impl Drop for StartWaechter<'_> {
-            fn drop(&mut self) {
-                let mut laufend = sperre(self.0);
-                if matches!(*laufend, Some(LaufendeAufnahme::Startet)) {
-                    *laufend = None;
+            struct StartWaechter<'a>(&'a Mutex<Option<LaufendeAufnahme>>);
+            impl Drop for StartWaechter<'_> {
+                fn drop(&mut self) {
+                    let mut laufend = sperre(self.0);
+                    if matches!(*laufend, Some(LaufendeAufnahme::Startet)) {
+                        *laufend = None;
+                    }
+                }
+            }
+            let _waechter = StartWaechter(&state.laufend);
+            let bereit = match vorbereite_scribe(&app, &app_state).await {
+                Ok((client, vault)) => client
+                    .scribe_mit(&self::fachwoerter(&vault, fachwoerter.unwrap_or(false)))
+                    .await
+                    .map(|(s, e)| (s, e, vault))
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e),
+            };
+            match bereit {
+                Ok((sender, empfaenger, vault)) => {
+                    let abgebrochen = {
+                        let mut laufend = sperre(&state.laufend);
+                        if !matches!(*laufend, Some(LaufendeAufnahme::Startet)) {
+                            true
+                        } else {
+                            let aufnahme = state.mikrofon.starte()?;
+                            let melde: Box<dyn FnMut(DiktatMeldung) + Send> = Box::new(move |m| {
+                                let m = match m {
+                                    DiktatMeldung::Hinweis { text } => DiktatMeldung::Hinweis {
+                                        text: crate::uebersetze(sprache, text),
+                                    },
+                                    m => m,
+                                };
+                                let _ = kanal.send(m);
+                            });
+                            *laufend = Some(LaufendeAufnahme::Scribe(starte_scribe_diktat(
+                                aufnahme,
+                                Box::new(sender),
+                                Box::new(empfaenger),
+                                vault,
+                                melde,
+                            )));
+                            return Ok(());
+                        }
+                    };
+                    if abgebrochen {
+                        let _ = sender.schliesse().await;
+                    }
+                    return Ok(());
+                }
+                Err(grund) => {
+                    {
+                        let mut laufend = sperre(&state.laufend);
+                        if !matches!(*laufend, Some(LaufendeAufnahme::Startet)) {
+                            return Ok(());
+                        }
+                        *laufend = None;
+                    }
+                    let hinweis = crate::uebersetze(sprache, scribe_hinweis(&grund));
+                    let _ = kanal.send(DiktatMeldung::Hinweis {
+                        text: hinweis.clone(),
+                    });
+                    return starten(&state, &ordner, &variante).map_err(|e| {
+                        if e == OHNE_MODELL {
+                            format!("{hinweis} {}", crate::uebersetze(sprache, e))
+                        } else {
+                            e
+                        }
+                    });
                 }
             }
         }
-        let _waechter = StartWaechter(&state.laufend);
-        let bereit = match vorbereite_scribe(&app, &app_state).await {
-            Ok((client, vault)) => client
-                .scribe_mit(&self::fachwoerter(&vault, fachwoerter.unwrap_or(false)))
-                .await
-                .map(|(s, e)| (s, e, vault))
-                .map_err(|e| e.to_string()),
-            Err(e) => Err(e),
-        };
-        match bereit {
-            Ok((sender, empfaenger, vault)) => {
-                let abgebrochen = {
-                    let mut laufend = sperre(&state.laufend);
-                    if !matches!(*laufend, Some(LaufendeAufnahme::Startet)) {
-                        true
-                    } else {
-                        let aufnahme = state.mikrofon.starte()?;
-                        let melde: Box<dyn FnMut(DiktatMeldung) + Send> = Box::new(move |m| {
-                            let _ = kanal.send(m);
-                        });
-                        *laufend = Some(LaufendeAufnahme::Scribe(starte_scribe_diktat(
-                            aufnahme,
-                            Box::new(sender),
-                            Box::new(empfaenger),
-                            vault,
-                            melde,
-                        )));
-                        return Ok(());
-                    }
-                };
-                if abgebrochen {
-                    let _ = sender.schliesse().await;
-                }
-                return Ok(());
-            }
-            Err(grund) => {
-                {
-                    let mut laufend = sperre(&state.laufend);
-                    if !matches!(*laufend, Some(LaufendeAufnahme::Startet)) {
-                        return Ok(());
-                    }
-                    *laufend = None;
-                }
-                let hinweis = scribe_hinweis(&grund);
-                let _ = kanal.send(DiktatMeldung::Hinweis {
-                    text: hinweis.clone(),
-                });
-                return starten(&state, &ordner, &variante).map_err(|e| {
-                    if e == OHNE_MODELL {
-                        format!("{hinweis} {OHNE_MODELL}")
-                    } else {
-                        e
-                    }
-                });
-            }
-        }
-    }
-    starten(&state, &ordner, &variante)
+        starten(&state, &ordner, &variante)
+    })
+    .await
 }
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
 pub async fn sprache_start(
+    state: State<'_, AppState>,
     _weg: Option<HoerenWeg>,
     _fachbegriffe: Option<Vec<String>>,
     _kanal: Channel<DiktatMeldung>,
 ) -> Result<(), String> {
-    Err(NICHT_EINGEBAUT.to_string())
+    crate::lokal(
+        crate::aktuelle_sprache(&state),
+        Err(NICHT_EINGEBAUT.to_string()),
+    )
 }
 
 /// Ends the recording and returns its words. Local recognition takes seconds to minutes on all
@@ -1080,29 +1134,39 @@ pub async fn sprache_stopp(
     state: State<'_, SpracheState>,
     kanal: Channel<Schreibstand>,
 ) -> Result<String, String> {
-    let (pcm, bisher) = match aufnahme_beenden(&state).await? {
-        AufnahmeEnde::Text(text) => {
-            if text.trim().is_empty() {
-                return Err(NICHTS_GEHOERT.to_string());
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let (pcm, bisher) = match aufnahme_beenden(&state).await? {
+            AufnahmeEnde::Text(text) => {
+                if text.trim().is_empty() {
+                    return Err(NICHTS_GEHOERT.to_string());
+                }
+                return Ok(text);
             }
-            return Ok(text);
-        }
-        AufnahmeEnde::Lokal { pcm, bisher } => (pcm, bisher),
-    };
-    let (variante, ordner) = aktives_modell(&app)?;
-    lokal_oder_bisher(variante, ordner, bisher, move |variante, ordner| {
-        let mut erkenner = lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())?;
-        zu_text(erkenner.as_mut(), &pcm, &mut |fertig, gesamt| {
-            let _ = kanal.send(Schreibstand { fertig, gesamt });
+            AufnahmeEnde::Lokal { pcm, bisher } => (pcm, bisher),
+        };
+        let (variante, ordner) = aktives_modell(&app)?;
+        lokal_oder_bisher(variante, ordner, bisher, move |variante, ordner| {
+            let mut erkenner = lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())?;
+            zu_text(erkenner.as_mut(), &pcm, &mut |fertig, gesamt| {
+                let _ = kanal.send(Schreibstand { fertig, gesamt });
+            })
         })
+        .await
     })
     .await
 }
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn sprache_stopp(_kanal: Channel<Schreibstand>) -> Result<String, String> {
-    Err(NICHT_EINGEBAUT.to_string())
+pub async fn sprache_stopp(
+    state: State<'_, AppState>,
+    _kanal: Channel<Schreibstand>,
+) -> Result<String, String> {
+    crate::lokal(
+        crate::aktuelle_sprache(&state),
+        Err(NICHT_EINGEBAUT.to_string()),
+    )
 }
 
 #[cfg(feature = "sprache")]
@@ -1114,8 +1178,11 @@ pub async fn sprache_abbruch(state: State<'_, SpracheState>) -> Result<(), Strin
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn sprache_abbruch() -> Result<(), String> {
-    Err(NICHT_EINGEBAUT.to_string())
+pub async fn sprache_abbruch(state: State<'_, AppState>) -> Result<(), String> {
+    crate::lokal(
+        crate::aktuelle_sprache(&state),
+        Err(NICHT_EINGEBAUT.to_string()),
+    )
 }
 
 /// Resolves when the model is complete, or with `false` after cancelling.
@@ -1126,37 +1193,47 @@ pub async fn sprache_modell_laden(
     state: State<'_, SpracheState>,
     kanal: Channel<Ladestand>,
 ) -> Result<bool, String> {
-    let basis = sprache_basis(&app)?;
-    let aktiv = modell::aktive_variante(&basis);
-    let ordner = basis.join(aktiv.name());
-    let dateien = aktiv.dateien();
-    let abbruch = lade_beginn(&state)?;
-    struct LadeWaechter<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
-    impl Drop for LadeWaechter<'_> {
-        fn drop(&mut self) {
-            sperre(self.0).take();
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let basis = sprache_basis(&app)?;
+        let aktiv = modell::aktive_variante(&basis);
+        let ordner = basis.join(aktiv.name());
+        let dateien = aktiv.dateien();
+        let abbruch = lade_beginn(&state)?;
+        struct LadeWaechter<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
+        impl Drop for LadeWaechter<'_> {
+            fn drop(&mut self) {
+                sperre(self.0).take();
+            }
         }
-    }
-    let _waechter = LadeWaechter(&state.laden);
-    let gesamt = aktiv.gesamt();
-    let bytes = std::sync::atomic::AtomicU64::new(0);
-    let melde = |neu: u64| {
-        let bytes = bytes.fetch_add(neu, Ordering::Relaxed) + neu;
-        let _ = kanal.send(Ladestand { bytes, gesamt });
-    };
-    let ende = modell_holen(&ordner, dateien, &abbruch, melde, |url, ziel| {
-        let abbruch = &abbruch;
-        let melde = &melde;
-        async move { lern_ki_http::lade_datei(&url, &ziel, abbruch, melde).await }
+        let _waechter = LadeWaechter(&state.laden);
+        let gesamt = aktiv.gesamt();
+        let bytes = std::sync::atomic::AtomicU64::new(0);
+        let melde = |neu: u64| {
+            let bytes = bytes.fetch_add(neu, Ordering::Relaxed) + neu;
+            let _ = kanal.send(Ladestand { bytes, gesamt });
+        };
+        let ende = modell_holen(&ordner, dateien, &abbruch, melde, |url, ziel| {
+            let abbruch = &abbruch;
+            let melde = &melde;
+            async move { lern_ki_http::lade_datei(&url, &ziel, abbruch, melde).await }
+        })
+        .await;
+        Ok(ende? == LadeEnde::Fertig)
     })
-    .await;
-    Ok(ende? == LadeEnde::Fertig)
+    .await
 }
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn sprache_modell_laden(_kanal: Channel<Ladestand>) -> Result<bool, String> {
-    Err(NICHT_EINGEBAUT.to_string())
+pub async fn sprache_modell_laden(
+    state: State<'_, AppState>,
+    _kanal: Channel<Ladestand>,
+) -> Result<bool, String> {
+    crate::lokal(
+        crate::aktuelle_sprache(&state),
+        Err(NICHT_EINGEBAUT.to_string()),
+    )
 }
 
 #[cfg(feature = "sprache")]
@@ -1170,8 +1247,11 @@ pub async fn sprache_modell_abbruch(state: State<'_, SpracheState>) -> Result<()
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn sprache_modell_abbruch() -> Result<(), String> {
-    Err(NICHT_EINGEBAUT.to_string())
+pub async fn sprache_modell_abbruch(state: State<'_, AppState>) -> Result<(), String> {
+    crate::lokal(
+        crate::aktuelle_sprache(&state),
+        Err(NICHT_EINGEBAUT.to_string()),
+    )
 }
 
 #[cfg(feature = "sprache")]
@@ -1181,15 +1261,25 @@ pub async fn sprache_modell_loeschen(
     state: State<'_, SpracheState>,
     variante: String,
 ) -> Result<SpracheStand, String> {
-    let basis = sprache_basis(&app)?;
-    loeschen(&state, &basis, &variante)?;
-    sprache_stand(app, state).await
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let basis = sprache_basis(&app)?;
+        loeschen(&state, &basis, &variante)?;
+        sprache_stand(app, state).await
+    })
+    .await
 }
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn sprache_modell_loeschen(_variante: String) -> Result<SpracheStand, String> {
-    Err(NICHT_EINGEBAUT.to_string())
+pub async fn sprache_modell_loeschen(
+    state: State<'_, AppState>,
+    _variante: String,
+) -> Result<SpracheStand, String> {
+    crate::lokal(
+        crate::aktuelle_sprache(&state),
+        Err(NICHT_EINGEBAUT.to_string()),
+    )
 }
 
 #[tauri::command]
@@ -1276,6 +1366,20 @@ mod tests {
         assert_eq!(stimme_kosten_von(&state).unwrap(), neu);
 
         assert!(stimme_grenze_setzen_von(&state, "unbekannt", 10.0).is_err());
+        crate::app_sprache_setzen_auf(&state, "en");
+        assert_eq!(
+            stimme_grenze_setzen_von(&state, "unbekannt", 10.0).unwrap_err(),
+            "Unknown voice provider: unbekannt"
+        );
+        for (de, en) in [
+            (OHNE_MODELL, "The speech model is missing."),
+            (NICHTS_GEHOERT, "I did not hear anything."),
+            (LAEUFT_SCHON, "A recording is already running."),
+            (KEINE_AUFNAHME, "No recording is running."),
+        ] {
+            let text = crate::uebersetze("en", de.to_string());
+            assert!(text.starts_with(en), "{text}");
+        }
     }
 
     #[cfg(not(feature = "sprache"))]

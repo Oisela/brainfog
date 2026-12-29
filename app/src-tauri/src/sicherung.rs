@@ -19,58 +19,80 @@ use tauri::{Emitter, Manager, State};
 use crate::{aktueller_vault, AppState, SelbsttestState};
 
 const GIT_FEHLT_TEXT: &str = "Git ist nicht installiert oder nicht im PATH. Backup und Sync brauchen es (git-scm.com, danach die App neu starten).";
+const GIT_FEHLT_TEXT_EN: &str = "Git is not installed or not in PATH. Backup and sync require it (git-scm.com, then restart the app).";
 
-/// Errors from backup and sync in German; anything unexpected stays as the core words it.
-pub(crate) fn sicherung_err(e: lern_core::Error) -> String {
-    sicherung_text(&e.to_string())
+/// Errors from backup and sync in the language of the window; anything unexpected stays as the
+/// core words it.
+pub(crate) fn sicherung_err_fuer(sprache: &str, e: lern_core::Error) -> String {
+    sicherung_text_fuer(sprache, &e.to_string())
 }
 
-/// [`sicherung_err`] for an error that is only text by now (e.g. sent to the sync worker).
-fn sicherung_text(text: &str) -> String {
+/// [`sicherung_err_fuer`] for an error that is only text by now (e.g. sent to the sync worker).
+pub(crate) fn sicherung_text_fuer(sprache: &str, text: &str) -> String {
     let text = text.to_string();
     if text == sync::GIT_FEHLT {
-        return GIT_FEHLT_TEXT.to_string();
+        return crate::ipc_fehler(sprache, GIT_FEHLT_TEXT, GIT_FEHLT_TEXT_EN);
     }
     let bekannt = [
         (
             "is not a git repository",
             "Der Vault ist noch kein Git-Repository. Backup und Sync brauchen eins.",
+            "This vault is not a Git repository yet. Backup and sync require one.",
         ),
         (
             "no remote `origin`",
             "Für den Sync ist kein Ziel (Remote `origin`) eingerichtet.",
+            "No sync destination (remote `origin`) is configured.",
         ),
         (
             "has no commit yet",
             "Im Vault ist noch nichts committet, es gibt nichts zu sichern.",
+            "Nothing has been committed in the vault yet; there is nothing to back up.",
         ),
         (
             "a merge is still open",
             "Ein Abgleich ist noch offen: erst die Konflikte lösen.",
+            "A merge is still open: please resolve the conflicts first.",
         ),
     ];
     if let Some(dateien) = text.strip_prefix("conflict markers are still in: ") {
-        return format!("In diesen Dateien stehen noch Konfliktmarken: {dateien}");
-    }
-    if let Some(dateien) = text.strip_prefix("conflict without markers in: ") {
-        return format!(
-            "Diese Dateien wurden auf beiden Seiten geändert oder gelöscht und lassen sich nicht zusammenführen: {dateien}. Entscheide in Git, welche Fassung gilt (`git add` oder `git rm`)."
+        return crate::ipc_fehler(
+            sprache,
+            format!("In diesen Dateien stehen noch Konfliktmarken: {dateien}"),
+            format!("Conflict markers remain in these files: {dateien}"),
         );
     }
-    if let Some((_, deutsch)) = bekannt.iter().find(|(muster, _)| text.contains(muster)) {
-        return (*deutsch).to_string();
+    if let Some(dateien) = text.strip_prefix("conflict without markers in: ") {
+        return crate::ipc_fehler(
+            sprache,
+            format!(
+                "Diese Dateien wurden auf beiden Seiten geändert oder gelöscht und lassen sich nicht zusammenführen: {dateien}. Entscheide in Git, welche Fassung gilt (`git add` oder `git rm`)."
+            ),
+            format!(
+                "These files were modified or deleted on both sides and cannot be merged automatically: {dateien}. Decide in Git which version to keep (`git add` or `git rm`)."
+            ),
+        );
+    }
+    if let Some((_, de, en)) = bekannt.iter().find(|(muster, _, _)| text.contains(muster)) {
+        return crate::ipc_fehler(sprache, *de, *en);
     }
     match sync::hindernis(&text) {
-        Hindernis::Beschaeftigt => BESCHAEFTIGT_TEXT.to_string(),
-        Hindernis::Offline => OFFLINE_TEXT.to_string(),
+        Hindernis::Beschaeftigt => {
+            crate::ipc_fehler(sprache, BESCHAEFTIGT_TEXT, BESCHAEFTIGT_TEXT_EN)
+        }
+        Hindernis::Offline => crate::ipc_fehler(sprache, OFFLINE_TEXT, OFFLINE_TEXT_EN),
         Hindernis::Anderes => text,
     }
 }
 
 const BESCHAEFTIGT_TEXT: &str =
     "Gerade gleicht schon ein anderer Vorgang ab oder Git ist beschäftigt. In einem Moment klappt es.";
+const BESCHAEFTIGT_TEXT_EN: &str =
+    "Another sync is already running or Git is busy. Please try again in a moment.";
 const OFFLINE_TEXT: &str =
     "Der Server ist gerade nicht erreichbar. Deine Änderungen bleiben hier und werden später abgeglichen.";
+const OFFLINE_TEXT_EN: &str =
+    "The server is currently unreachable. Your changes stay safe here and will sync later.";
 
 /// Environment variable with another app data folder, for test instances. Tauri finds the
 /// normal folder through the Windows API, so `APPDATA` does not move it. Without this variable
@@ -92,9 +114,13 @@ pub(crate) fn daten_ordner<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<PathBuf, String> {
     daten_ordner_aus(std::env::var_os(DATEN_VARIABLE), || {
-        app.path()
-            .app_data_dir()
-            .map_err(|e| format!("Datenordner nicht gefunden: {e}"))
+        app.path().app_data_dir().map_err(|e| {
+            crate::ipc_fehler(
+                crate::sprache_von(app),
+                format!("Datenordner nicht gefunden: {e}"),
+                format!("Data folder not found: {e}"),
+            )
+        })
     })
 }
 
@@ -103,8 +129,8 @@ pub(crate) fn backup_basis(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(daten_ordner(app)?.join("backups"))
 }
 
-pub(crate) fn auto_ordner(basis: &Path, vault: &Vault) -> Result<PathBuf, String> {
-    backup::auto_ordner(basis, vault).map_err(sicherung_err)
+pub(crate) fn auto_ordner(basis: &Path, vault: &Vault, sprache: &str) -> Result<PathBuf, String> {
+    backup::auto_ordner(basis, vault).map_err(|e| sicherung_err_fuer(sprache, e))
 }
 
 // The vault is cloned out of the state, so a backup or a slow network does not hold the
@@ -115,25 +141,30 @@ pub fn backup_status_in(
     basis: &Path,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<BackupStatus, String> {
+    let sprache = crate::aktuelle_sprache(state);
     let vault = aktueller_vault(state)?;
-    let dir = auto_ordner(basis, &vault)?;
-    backup::backup_status(vault.root(), &dir, jetzt).map_err(sicherung_err)
+    let dir = auto_ordner(basis, &vault, sprache)?;
+    backup::backup_status(vault.root(), &dir, jetzt).map_err(|e| sicherung_err_fuer(sprache, e))
 }
 
 pub fn backup_jetzt_in(state: &AppState, basis: &Path) -> Result<BackupNeu, String> {
     // The ref of the saved state has one name (`refs/lern/stand`), so backups, sync and a restore
     // run one after the other.
+    let sprache = crate::aktuelle_sprache(state);
     let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
     let vault = aktueller_vault(state)?;
-    let dir = auto_ordner(basis, &vault)?;
-    backup::backup_jetzt(vault.root(), &dir, Local::now().date_naive()).map_err(sicherung_err)
+    let dir = auto_ordner(basis, &vault, sprache)?;
+    backup::backup_jetzt(vault.root(), &dir, Local::now().date_naive())
+        .map_err(|e| sicherung_err_fuer(sprache, e))
 }
 
 /// The daily backup of `vault`, one after the other with the others (see [`backup_jetzt_in`]).
 pub fn auto_backup_in(state: &AppState, basis: &Path, vault: &Vault) -> Result<(), String> {
     let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = auto_ordner(basis, vault)?;
-    let neu = backup::auto_backup_heute(vault.root(), &dir).map_err(sicherung_err)?;
+    // Only for the log, so German like the rest of it.
+    let dir = auto_ordner(basis, vault, "de")?;
+    let neu =
+        backup::auto_backup_heute(vault.root(), &dir).map_err(|e| sicherung_err_fuer("de", e))?;
     if let Some(grund) = neu.and_then(|n| n.ohne_stand) {
         eprintln!("Automatisches Backup ohne nicht committete Änderungen: {grund}");
     }
@@ -155,16 +186,18 @@ pub fn auto_backup_starten(app: &tauri::AppHandle, vault: Vault) {
 }
 
 pub fn sync_status_von(state: &AppState) -> Result<SyncStand, String> {
+    let sprache = crate::aktuelle_sprache(state);
     let vault = aktueller_vault(state)?;
-    sync::stand(vault.root()).map_err(sicherung_err)
+    sync::stand(vault.root()).map_err(|e| sicherung_err_fuer(sprache, e))
 }
 
 pub fn sync_jetzt_von(state: &AppState) -> Result<SyncErgebnis, String> {
-    sync_jetzt_roh(state).map_err(|roh| sicherung_text(&roh))
+    let sprache = crate::aktuelle_sprache(state);
+    sync_jetzt_roh(state).map_err(|roh| sicherung_text_fuer(sprache, &roh))
 }
 
 /// "Jetzt abgleichen" with git's own words on failure, so the worker can still sort them with
-/// [`sync::hindernis`]; [`sicherung_text`] makes them German.
+/// [`sync::hindernis`]; [`sicherung_text_fuer`] words them for the window.
 fn sync_jetzt_roh(state: &AppState) -> Result<SyncErgebnis, String> {
     // Not the vault lock: a slow network must not hold up everything else (see above). This
     // one only keeps a restore from running through the middle of the sync.
@@ -257,13 +290,14 @@ fn auto_lauf(
     melden: &dyn Fn(&AutoStand),
 ) -> Lauf {
     let root = vault.root();
+    let sprache = crate::aktuelle_sprache(state);
     match sync::auto_sperre(root, testinstanz) {
         Ok(Some(grund)) => {
             melden(&AutoStand::Aus { grund });
             return Lauf::Aus;
         }
         Ok(None) => {}
-        Err(e) => return fehlgeschlagen(root, &e.to_string(), melden),
+        Err(e) => return fehlgeschlagen(root, &e.to_string(), sprache, melden),
     }
     // An open merge waits for the learner: committing a resolution half done is worse than
     // waiting. "Jetzt abgleichen" finishes it once the markers are gone.
@@ -275,7 +309,7 @@ fn auto_lauf(
             return Lauf::Ende(Ausgang::Fertig);
         }
         Ok(_) => {}
-        Err(e) => return fehlgeschlagen(root, &e.to_string(), melden),
+        Err(e) => return fehlgeschlagen(root, &e.to_string(), sprache, melden),
     }
     if anlass == Anlass::Aenderung {
         match sync::lokal_offen(root) {
@@ -287,7 +321,7 @@ fn auto_lauf(
                 });
                 return Lauf::NichtsZuTun;
             }
-            Err(e) => return fehlgeschlagen(root, &e.to_string(), melden),
+            Err(e) => return fehlgeschlagen(root, &e.to_string(), sprache, melden),
         }
     }
     melden(&AutoStand::Laeuft);
@@ -315,14 +349,14 @@ fn auto_lauf(
             });
             Lauf::Ende(Ausgang::Fertig)
         }
-        Err(e) => fehlgeschlagen(root, &e.to_string(), melden),
+        Err(e) => fehlgeschlagen(root, &e.to_string(), sprache, melden),
     }
 }
 
 /// `roh`: the error as git and the core word it, which [`sync::hindernis`] sorts.
-fn fehlgeschlagen(root: &Path, roh: &str, melden: &dyn Fn(&AutoStand)) -> Lauf {
+fn fehlgeschlagen(root: &Path, roh: &str, sprache: &str, melden: &dyn Fn(&AutoStand)) -> Lauf {
     let grund = sync::hindernis(roh);
-    let text = sicherung_text(roh);
+    let text = sicherung_text_fuer(sprache, roh);
     let stand = match grund {
         Hindernis::Beschaeftigt | Hindernis::Offline => AutoStand::Wartet { grund, text },
         // e.g. a merge another process left open: the sign shows the files, not git's words
@@ -344,17 +378,18 @@ fn nach_hand(
     root: &Path,
     testinstanz: bool,
     fehler: Option<&str>,
+    sprache: &str,
     melden: &dyn Fn(&AutoStand),
 ) -> Ausgang {
     let Some(roh) = fehler else {
-        melden(&anzeige(root, testinstanz));
+        melden(&anzeige(root, testinstanz, sprache));
         return Ausgang::Fertig;
     };
     if let Ok(Some(grund)) = sync::auto_sperre(root, testinstanz) {
         melden(&AutoStand::Aus { grund });
         return Ausgang::Fertig;
     }
-    match fehlgeschlagen(root, roh, melden) {
+    match fehlgeschlagen(root, roh, sprache, melden) {
         Lauf::Ende(ausgang) => ausgang,
         Lauf::Aus | Lauf::NichtsZuTun => Ausgang::Fertig,
     }
@@ -362,13 +397,13 @@ fn nach_hand(
 
 /// What the sign shows without running a sync, e.g. after "Jetzt abgleichen". `offen` asks git,
 /// since a change may have come in during the sync.
-fn anzeige(root: &Path, testinstanz: bool) -> AutoStand {
+fn anzeige(root: &Path, testinstanz: bool, sprache: &str) -> AutoStand {
     match sync::auto_sperre(root, testinstanz) {
         Ok(Some(grund)) => return AutoStand::Aus { grund },
         Ok(None) => {}
         Err(e) => {
             return AutoStand::Fehler {
-                text: sicherung_err(e),
+                text: sicherung_err_fuer(sprache, e),
             }
         }
     }
@@ -382,11 +417,11 @@ fn anzeige(root: &Path, testinstanz: bool) -> AutoStand {
                 offen,
             },
             Err(e) => AutoStand::Fehler {
-                text: sicherung_err(e),
+                text: sicherung_err_fuer(sprache, e),
             },
         },
         Err(e) => AutoStand::Fehler {
-            text: sicherung_err(e),
+            text: sicherung_err_fuer(sprache, e),
         },
     }
 }
@@ -462,7 +497,9 @@ fn arbeiten(app: &tauri::AppHandle, rx: &mpsc::Receiver<Botschaft>, tx: &Sender<
             Ok(Botschaft::Schalter) => takt = AutoTakt::neu(Instant::now()),
             Ok(Botschaft::NachHand(fehler)) => {
                 if let Some(v) = &vault {
-                    let ausgang = nach_hand(v.root(), testinstanz, fehler.as_deref(), &melden);
+                    let sprache = crate::sprache_von(app);
+                    let ausgang =
+                        nach_hand(v.root(), testinstanz, fehler.as_deref(), sprache, &melden);
                     let jetzt = Instant::now();
                     takt.gelaufen(jetzt, jetzt, ausgang);
                 }
@@ -538,12 +575,13 @@ pub async fn sync_jetzt(
     app: tauri::AppHandle,
     auto: State<'_, AutoSync>,
 ) -> Result<SyncErgebnis, String> {
+    let sprache = crate::sprache_von(&app);
     let ergebnis =
         tauri::async_runtime::spawn_blocking(move || sync_jetzt_roh(&app.state::<AppState>()))
             .await
             .map_err(|e| e.to_string())?;
     auto.senden(Botschaft::NachHand(ergebnis.as_ref().err().cloned()));
-    ergebnis.map_err(|roh| sicherung_text(&roh))
+    ergebnis.map_err(|roh| sicherung_text_fuer(sprache, &roh))
 }
 
 /// What the sign in the sidebar shows; `None` until a vault is open.
@@ -619,11 +657,11 @@ mod tests {
 
     #[test]
     fn missing_git_is_explained_in_german() {
-        let text = sicherung_err(lern_core::Error::Git(sync::GIT_FEHLT.into()));
+        let text = sicherung_err_fuer("de", lern_core::Error::Git(sync::GIT_FEHLT.into()));
         assert_eq!(text, GIT_FEHLT_TEXT);
         assert!(!text.contains("  "), "no run of spaces: {text}");
         assert!(text.ends_with("neu starten)."), "{text}");
-        let andere = sicherung_err(lern_core::Error::Git("etwas anderes".into()));
+        let andere = sicherung_err_fuer("de", lern_core::Error::Git("etwas anderes".into()));
         assert_eq!(andere, "etwas anderes");
     }
 
@@ -771,7 +809,7 @@ mod tests {
         assert_eq!(kopf(&bare, "main"), remote, "nothing pushed");
         assert_eq!(kopf(&root, "HEAD"), lokal, "nothing committed");
         assert_eq!(
-            anzeige(&root, false),
+            anzeige(&root, false, "de"),
             AutoStand::Aus {
                 grund: AutoAus::LiveKopie
             }
@@ -910,7 +948,7 @@ mod tests {
         assert_eq!(gemeldet, vec![konflikt]);
         assert_eq!(kopf(&a, "HEAD"), vorher);
         assert_eq!(
-            anzeige(&a, false),
+            anzeige(&a, false, "de"),
             AutoStand::Konflikt {
                 dateien: vec!["notiz.md".into()]
             }
@@ -918,7 +956,10 @@ mod tests {
 
         // "Jetzt abgleichen" finishes it, then all is well again
         sync_jetzt_von(&state).unwrap();
-        assert!(matches!(anzeige(&a, false), AutoStand::Synchron { .. }));
+        assert!(matches!(
+            anzeige(&a, false, "de"),
+            AutoStand::Synchron { .. }
+        ));
     }
 
     /// "Jetzt abgleichen" as the command runs it, then what the worker makes of it.
@@ -928,9 +969,14 @@ mod tests {
     ) -> (Result<SyncErgebnis, String>, Ausgang, Vec<AutoStand>) {
         let roh = sync_jetzt_roh(state);
         let gemeldet = std::cell::RefCell::new(Vec::new());
-        let ausgang = nach_hand(root, false, roh.as_ref().err().map(String::as_str), &|s| {
-            gemeldet.borrow_mut().push(s.clone())
-        });
+        let sprache = crate::aktuelle_sprache(state);
+        let ausgang = nach_hand(
+            root,
+            false,
+            roh.as_ref().err().map(String::as_str),
+            sprache,
+            &|s| gemeldet.borrow_mut().push(s.clone()),
+        );
         (roh, ausgang, gemeldet.into_inner())
     }
 
@@ -951,7 +997,7 @@ mod tests {
         // a change after the sync is still waiting, the sign says so
         std::fs::write(root.join("danach.md"), "x\n").unwrap();
         assert!(matches!(
-            anzeige(&root, false),
+            anzeige(&root, false, "de"),
             AutoStand::Synchron { offen: true, .. }
         ));
 
@@ -988,10 +1034,51 @@ mod tests {
         assert_eq!(
             gemeldet,
             vec![AutoStand::Fehler {
-                text: sicherung_text(&text)
+                text: sicherung_text_fuer("de", &text)
             }]
         );
-        assert_eq!(sync_jetzt_von(&state).unwrap_err(), sicherung_text(&text));
+        assert_eq!(
+            sync_jetzt_von(&state).unwrap_err(),
+            sicherung_text_fuer("de", &text)
+        );
+
+        // the button and the sign speak the language of the window
+        crate::app_sprache_setzen_auf(&state, "en");
+        git(
+            &root,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://nicht-da.invalid/vault.git",
+            ],
+        );
+        assert_eq!(sync_jetzt_von(&state).unwrap_err(), OFFLINE_TEXT_EN);
+        let (_, _, gemeldet) = von_hand(&state, &root);
+        assert_eq!(
+            gemeldet,
+            vec![AutoStand::Wartet {
+                grund: Hindernis::Offline,
+                text: OFFLINE_TEXT_EN.into()
+            }]
+        );
+        let gemeldet = std::cell::RefCell::new(Vec::new());
+        let vault = aktueller_vault(&state).unwrap();
+        auto_lauf(&state, &vault, Anlass::Takt, false, &|s| {
+            gemeldet.borrow_mut().push(s.clone())
+        });
+        assert_eq!(
+            gemeldet.into_inner().last(),
+            Some(&AutoStand::Wartet {
+                grund: Hindernis::Offline,
+                text: OFFLINE_TEXT_EN.into()
+            })
+        );
+        git(&root, &["remote", "remove", "origin"]);
+        assert_eq!(
+            sync_jetzt_von(&state).unwrap_err(),
+            "No sync destination (remote `origin`) is configured."
+        );
 
         // switched off on this device: the sign says why, the button reports the error
         sync::auto_setzen(&root, false).unwrap();
@@ -1008,11 +1095,11 @@ mod tests {
     #[test]
     fn busy_and_offline_are_explained_in_german() {
         assert_eq!(
-            sicherung_err(lern_core::Error::Git(sync::SYNC_LAEUFT.into())),
+            sicherung_err_fuer("de", lern_core::Error::Git(sync::SYNC_LAEUFT.into())),
             BESCHAEFTIGT_TEXT
         );
         assert_eq!(
-            sicherung_err(lern_core::Error::Git(
+            sicherung_err_fuer("de", lern_core::Error::Git(
                 "git fetch origin: fatal: unable to access 'https://x/': Could not resolve host: x"
                     .into()
             )),

@@ -487,6 +487,15 @@ describe("on screen", () => {
     }
   });
 
+  it("leads to the settings for the English sentence of the shell as well", async () => {
+    const api = attrappe();
+    api.start.mockRejectedValueOnce("The speech model is missing. Download it once in Settings › Tutor & Voice.");
+    const a = neueAufnahme(api);
+    await act(async () => root.render(<Feld aufnahme={a} />));
+    await klick(knopf());
+    expect(ziel.querySelector('[data-testid="sprache-fehler"] a')!.getAttribute("href")).toBe("#einstellungen/tutor");
+  });
+
   const status = () => ziel.querySelector('[data-testid="aufnahme-status"]');
   const erneut = () => [...ziel.querySelectorAll("button")].find((b) => b.textContent === "Erneut versuchen");
 

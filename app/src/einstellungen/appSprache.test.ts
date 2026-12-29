@@ -90,6 +90,18 @@ describe("appSprache", () => {
     expect(document.documentElement.lang).toBe("de");
   });
 
+  it("tells the shell the new language, so its errors come back in it", () => {
+    const invoke = vi.fn(async () => "en");
+    vi.stubGlobal("isTauri", true);
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    try {
+      setzeAppSprache("en");
+      expect(invoke).toHaveBeenCalledWith("app_sprache_setzen", { sprache: "en" }, undefined);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("notifies useAppSprache subscribers live across components", async () => {
     await act(async () => {
       root.render(createElement(SprachProbe));

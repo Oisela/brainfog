@@ -763,9 +763,12 @@ pub async fn ab_varianten_erzeugen(
     tutor: State<'_, TutorState>,
     anfrage: AbAnfrage,
 ) -> Result<AbVariantenAntwort, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
     let daten = daten_ordner(&app)?;
-    ab_varianten_aus(&daten, &vault, &tutor, &anfrage).await
+    ab_varianten_aus(&daten, &vault, &tutor, &anfrage)
+        .await
+        .map_err(|e| crate::uebersetze(sprache, e))
 }
 
 /// Runs the fail-safe Decision-Model Router before the deterministic Live-Assembler (#2636).
@@ -915,8 +918,9 @@ pub async fn decision_router_waehlen(
 /// Loads saved individual A/B preferences directly from the open Vault (`cortex/g3-ab-praeferenzen.json`).
 #[tauri::command]
 pub async fn ab_persoenlich_laden(state: State<'_, AppState>) -> Result<Value, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    ab_persoenlich_laden_aus(vault.root())
+    ab_persoenlich_laden_aus(vault.root()).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 fn ab_persoenlich_laden_aus(root: &Path) -> Result<Value, String> {
@@ -932,8 +936,9 @@ pub async fn ab_persoenlich_speichern(
     state: State<'_, AppState>,
     daten: Value,
 ) -> Result<String, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    ab_persoenlich_speichern_in(vault.root(), &daten)
+    ab_persoenlich_speichern_in(vault.root(), &daten).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 fn ab_persoenlich_speichern_in(root: &Path, daten: &Value) -> Result<String, String> {
@@ -1000,8 +1005,9 @@ fn g2_vorlage_speichern_in(root: &Path, key: &str, html: &str) -> Result<String,
 /// Loads saved Admin G2 calibration data from the open Vault (`cortex/g2-kalibrierung.json`).
 #[tauri::command]
 pub async fn g2_kalibrierung_laden(state: State<'_, AppState>) -> Result<Value, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    g2_kalibrierung_laden_aus(vault.root())
+    g2_kalibrierung_laden_aus(vault.root()).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 /// Atomically persists Admin G2 calibration data into the open Vault (`cortex/g2-kalibrierung.json`).
@@ -1010,8 +1016,9 @@ pub async fn g2_kalibrierung_speichern(
     state: State<'_, AppState>,
     daten: Value,
 ) -> Result<String, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    g2_kalibrierung_speichern_in(vault.root(), &daten)
+    g2_kalibrierung_speichern_in(vault.root(), &daten).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1184,8 +1191,9 @@ async fn physik_benchmark_aus(
 pub async fn physik_benchmark_laden(
     state: State<'_, AppState>,
 ) -> Result<BenchmarkBericht, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    physik_benchmark_laden_aus(vault.root())
+    physik_benchmark_laden_aus(vault.root()).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 /// Runs the built-in physics gold set for one chosen model pair via Brainfog's configured
@@ -1197,9 +1205,12 @@ pub async fn physik_benchmark_laufen(
     tutor: State<'_, TutorState>,
     anfrage: BenchmarkLaufAnfrage,
 ) -> Result<BenchmarkBericht, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
     let daten = daten_ordner(&app)?;
-    physik_benchmark_aus(&daten, &vault, &tutor, &anfrage).await
+    physik_benchmark_aus(&daten, &vault, &tutor, &anfrage)
+        .await
+        .map_err(|e| crate::uebersetze(sprache, e))
 }
 
 /// Loads a saved Admin G2 winning HTML template from `<vault>/cortex/g2-vorlagen/<key>.html`.
@@ -1208,8 +1219,9 @@ pub async fn g2_vorlage_laden(
     state: State<'_, AppState>,
     key: String,
 ) -> Result<Option<String>, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    g2_vorlage_laden_aus(vault.root(), &key)
+    g2_vorlage_laden_aus(vault.root(), &key).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 /// Atomically persists an Admin G2 winning HTML template under `<vault>/cortex/g2-vorlagen/<key>.html`.
@@ -1219,8 +1231,9 @@ pub async fn g2_vorlage_speichern(
     key: String,
     html: String,
 ) -> Result<String, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
-    g2_vorlage_speichern_in(vault.root(), &key, &html)
+    g2_vorlage_speichern_in(vault.root(), &key, &html).map_err(|e| crate::uebersetze(sprache, e))
 }
 
 #[cfg(test)]

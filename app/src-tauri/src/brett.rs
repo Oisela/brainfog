@@ -28,21 +28,24 @@ pub struct BrettState {
 /// evening button shows only for more than none, and names the number.
 #[tauri::command]
 pub async fn vergessen_anzahl(state: State<'_, AppState>) -> Result<usize, String> {
+    let sprache = crate::aktuelle_sprache(&state);
     let vault = aktueller_vault(&state)?;
     let heute = chrono::Local::now().date_naive();
     bretter::vergessen::fach_waehlen(&vault, heute)
         .map(|w| w.map_or(0, |(_, liste)| liste.len()))
-        .map_err(|e| e.to_string())
+        .map_err(|e| crate::kern_fehler(sprache, e))
 }
 
 pub fn liste_von(state: &AppState) -> Result<Vec<BrettKopf>, String> {
-    bretter::liste(&aktueller_vault(state)?).map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(state);
+    bretter::liste(&aktueller_vault(state)?).map_err(|e| crate::kern_fehler(sprache, e))
 }
 
 pub fn lesen_von(state: &AppState, id: &str) -> Result<BrettStand, String> {
+    let sprache = crate::aktuelle_sprache(state);
     let vault = aktueller_vault(state)?;
     lern_core::absturz::setze_breadcrumb(&vault, "whiteboard");
-    bretter::lesen(&vault, id).map_err(|e| e.to_string())
+    bretter::lesen(&vault, id).map_err(|e| crate::kern_fehler(sprache, e))
 }
 
 /// `fach`, `thema` and `lektion` are IDs; without all three it is a free board.
@@ -53,16 +56,19 @@ pub fn anlegen_von(
     thema: Option<&str>,
     lektion: Option<&str>,
 ) -> Result<BrettKopf, String> {
+    let sprache = crate::aktuelle_sprache(state);
     let vault = aktueller_vault(state)?;
     lern_core::absturz::setze_breadcrumb(&vault, "whiteboard");
-    bretter::anlegen(&vault, titel, fach, thema, lektion).map_err(|e| e.to_string())
+    bretter::anlegen(&vault, titel, fach, thema, lektion)
+        .map_err(|e| crate::kern_fehler(sprache, e))
 }
 
 /// Appends one event and gives the state after it, so the app needs not wait for the watch.
 pub fn anhaengen_von(state: &AppState, id: &str, ereignis: Event) -> Result<BrettStand, String> {
+    let sprache = crate::aktuelle_sprache(state);
     let vault = aktueller_vault(state)?;
     bretter::anhaengen_und_lesen(&vault, id, ereignis, chrono::Local::now().fixed_offset())
-        .map_err(|e| e.to_string())
+        .map_err(|e| crate::kern_fehler(sprache, e))
 }
 
 #[tauri::command]
@@ -117,11 +123,15 @@ pub async fn datei_neu_zuordnen(
     von: String,
     datei: String,
 ) -> Result<(), String> {
-    let vault = aktueller_vault(&state)?;
-    let id = datei
-        .parse()
-        .map_err(|_| "Diese Datei gibt es nicht.".to_string())?;
-    lern_core::dateien::neu_zuordnen(&vault, &von, id).map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&state)?;
+        let id = datei
+            .parse()
+            .map_err(|_| "Diese Datei gibt es nicht.".to_string())?;
+        lern_core::dateien::neu_zuordnen(&vault, &von, id).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -428,20 +438,31 @@ where
 }
 
 #[tauri::command]
-pub async fn web_kachel_laden(url: String) -> Result<lern_core::web_kachel::WebInhalt, String> {
-    web_kachel_laden_mit(&url, |u| async move {
-        web_kachel_abrufen(&u, lern_core::web_kachel::MAX_WEB_BYTES, false).await
-    })
-    .await
+pub async fn web_kachel_laden(
+    state: tauri::State<'_, crate::AppState>,
+    url: String,
+) -> Result<lern_core::web_kachel::WebInhalt, String> {
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal(
+        sprache,
+        web_kachel_laden_mit(&url, |u| async move {
+            web_kachel_abrufen(&u, lern_core::web_kachel::MAX_WEB_BYTES, false).await
+        })
+        .await,
+    )
 }
 
 /// A picture of a web tile pulled onto the board (0.9, RW2): fetched SSRF-checked like the page,
 /// stored like a pasted picture (`bretter::bild_ablegen`: PNG, JPG or WebP, 2 MB); returns its path.
 #[tauri::command]
 pub async fn web_bild_ablegen(state: State<'_, AppState>, url: String) -> Result<String, String> {
-    let sauber = lern_core::web_kachel::pruefe_url(&url).map_err(|e| e.to_string())?;
-    let abruf = web_kachel_abrufen(&sauber, 2 * 1024 * 1024, false).await?;
-    bretter::bild_ablegen(&aktueller_vault(&state)?, &abruf.bytes).map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let sauber = lern_core::web_kachel::pruefe_url(&url).map_err(|e| e.to_string())?;
+        let abruf = web_kachel_abrufen(&sauber, 2 * 1024 * 1024, false).await?;
+        bretter::bild_ablegen(&aktueller_vault(&state)?, &abruf.bytes).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// The PDF of an `ausschnitt` card (BRETT-K2); its bytes come through `pdf_lesen` like every PDF.
@@ -480,11 +501,15 @@ pub async fn loesungsblatt_lesen(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<lern_core::loesungsblatt::Loesungsblatt, String> {
-    let vault = aktueller_vault(&state)?;
-    let id = id.parse().map_err(|_| format!("„{id}“ ist keine ID."))?;
-    lern_core::loesungsblatt::kern::stand(&vault, id)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "Dieses Lösungsblatt gibt es auf diesem Gerät nicht.".to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&state)?;
+        let id = id.parse().map_err(|_| format!("„{id}“ ist keine ID."))?;
+        lern_core::loesungsblatt::kern::stand(&vault, id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Dieses Lösungsblatt gibt es auf diesem Gerät nicht.".to_string())
+    })
+    .await
 }
 
 /// „Als PDF speichern“ at a solution sheet (0.8.21, A1b): `seiten` are its A4 pages as JPEG in
@@ -497,23 +522,27 @@ pub async fn loesungsblatt_pdf_speichern(
     seiten: Vec<String>,
     blatt: Option<String>,
 ) -> Result<String, String> {
-    use base64::Engine;
-    let vault = aktueller_vault(&state)?;
-    let id = id.parse().map_err(|_| format!("„{id}“ ist keine ID."))?;
-    let blatt = blatt
-        .map(|b| b.parse().map_err(|_| format!("{b} ist keine Kennung")))
-        .transpose()?;
-    let laenge = seiten.iter().map(String::len).sum();
-    if crate::schutz::base64_zu_gross(laenge, lern_core::pdf::MAX_BYTES as usize) {
-        return Err("Das Lösungsblatt ist zu groß, um es als PDF zu speichern.".into());
-    }
-    let seiten = seiten
-        .iter()
-        .map(|s| base64::engine::general_purpose::STANDARD.decode(s))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("Eine Seite ist kein Base64: {e}"))?;
-    lern_core::loesungsblatt::als_pdf_speichern(&vault, id, &seiten, blatt)
-        .map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        use base64::Engine;
+        let vault = aktueller_vault(&state)?;
+        let id = id.parse().map_err(|_| format!("„{id}“ ist keine ID."))?;
+        let blatt = blatt
+            .map(|b| b.parse().map_err(|_| format!("{b} ist keine Kennung")))
+            .transpose()?;
+        let laenge = seiten.iter().map(String::len).sum();
+        if crate::schutz::base64_zu_gross(laenge, lern_core::pdf::MAX_BYTES as usize) {
+            return Err("Das Lösungsblatt ist zu groß, um es als PDF zu speichern.".into());
+        }
+        let seiten = seiten
+            .iter()
+            .map(|s| base64::engine::general_purpose::STANDARD.decode(s))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("Eine Seite ist kein Base64: {e}"))?;
+        lern_core::loesungsblatt::als_pdf_speichern(&vault, id, &seiten, blatt)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// „Nächste Stufe aufdecken“ on a prepared sheet (LZ1, NO9c): the core uncovers the next stage of
@@ -524,14 +553,18 @@ pub async fn loesungsblatt_aufdecken(
     id: String,
     aufgabe: Option<String>,
 ) -> Result<lern_core::loesungsblatt::Loesungsblatt, String> {
-    let vault = aktueller_vault(&state)?;
-    lern_core::bretter::uebung::aufdecken_aufgabe(
-        &vault,
-        id_von(&id)?,
-        aufgabe.as_deref(),
-        chrono::Local::now().fixed_offset(),
-    )
-    .map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&state)?;
+        lern_core::bretter::uebung::aufdecken_aufgabe(
+            &vault,
+            id_von(&id)?,
+            aufgabe.as_deref(),
+            chrono::Local::now().fixed_offset(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// The lines the next click on „Nächste Stufe aufdecken“ would uncover (LZ1, NO9c): of the task's
@@ -542,10 +575,18 @@ pub async fn loesungsblatt_naechste_stufe(
     id: String,
     aufgabe: Option<String>,
 ) -> Result<Vec<String>, String> {
-    let vault = aktueller_vault(&state)?;
-    lern_core::bretter::uebung::aufdecken_vorschau_aufgabe(&vault, id_von(&id)?, aufgabe.as_deref())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&state)?;
+        lern_core::bretter::uebung::aufdecken_vorschau_aufgabe(
+            &vault,
+            id_von(&id)?,
+            aufgabe.as_deref(),
+        )
         .map(|ids| ids.iter().map(ToString::to_string).collect())
         .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// NO9c: lays (or turns) a script PDF as its own column tile on the exercise whiteboard instead of
@@ -579,15 +620,19 @@ pub async fn loesungsblatt_notiz(
     zeile: String,
     text: String,
 ) -> Result<lern_core::loesungsblatt::Loesungsblatt, String> {
-    use lern_core::loesungsblatt::{kern, Anker};
-    let vault = aktueller_vault(&state)?;
-    let anker = Anker {
-        zeile: id_von(&zeile)?,
-        ausschnitt: None,
-    };
-    kern::notiz(&vault, id_von(&id)?, kern::Wer::Nutzer, anker, &text)
-        .map(|(b, _)| b)
-        .map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        use lern_core::loesungsblatt::{kern, Anker};
+        let vault = aktueller_vault(&state)?;
+        let anker = Anker {
+            zeile: id_von(&zeile)?,
+            ausschnitt: None,
+        };
+        kern::notiz(&vault, id_von(&id)?, kern::Wer::Nutzer, anker, &text)
+            .map(|(b, _)| b)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// Changes his own note, `None` takes it away (0.8.21, A2b); a hint of the tutor's the core refuses.
@@ -598,16 +643,20 @@ pub async fn loesungsblatt_notiz_aendern(
     notiz: String,
     text: Option<String>,
 ) -> Result<lern_core::loesungsblatt::Loesungsblatt, String> {
-    use lern_core::loesungsblatt::kern;
-    let vault = aktueller_vault(&state)?;
-    kern::notiz_aendern(
-        &vault,
-        id_von(&id)?,
-        kern::Wer::Nutzer,
-        id_von(&notiz)?,
-        text.as_deref(),
-    )
-    .map_err(|e| e.to_string())
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        use lern_core::loesungsblatt::kern;
+        let vault = aktueller_vault(&state)?;
+        kern::notiz_aendern(
+            &vault,
+            id_von(&id)?,
+            kern::Wer::Nutzer,
+            id_von(&notiz)?,
+            text.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 fn id_von(id: &str) -> Result<lern_core::Id, String> {

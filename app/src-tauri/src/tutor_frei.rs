@@ -1929,6 +1929,7 @@ pub async fn tutor_frei_stand(
         )
     };
     panel.verlauf = verlauf;
+    panel.grund = crate::tutor::grund_lokal(&state, panel.grund);
     Ok(FreiStand {
         chat_id,
         meldungen,

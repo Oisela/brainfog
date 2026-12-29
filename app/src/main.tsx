@@ -67,6 +67,8 @@ if (nebenFenster) {
   // Before anything else runs, so feedback can carry errors and recent steps from the very start.
   fangeKonsolenfehler();
   starteSpur();
+  // First of all commands, so the shell already words the errors of the start in this language.
+  if (isTauri()) void invoke("app_sprache_setzen", { sprache: startSprache }).catch(() => {});
 
   // The slots of the shell (design/steckplatz.tsx): every piece fills them before the first render.
   const platzModule = import.meta.glob("./**/*.platz.tsx");

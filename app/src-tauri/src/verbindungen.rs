@@ -354,7 +354,8 @@ pub fn vorbereiten_waehlen_in(
 /// The gear of the tutor window: conversation and preparation models, and the effort.
 #[tauri::command]
 pub async fn tutor_frei_wahl(app: tauri::AppHandle) -> Result<FreiWahl, String> {
-    frei_wahl_aus(&daten_ordner(&app)?)
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async { frei_wahl_aus(&daten_ordner(&app)?) }).await
 }
 
 /// Sets the conversation model and effort; the next question runs on it.
@@ -365,7 +366,11 @@ pub async fn tutor_frei_waehlen(
     modell: String,
     aufwand: String,
 ) -> Result<(), String> {
-    frei_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell, &aufwand)
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        frei_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell, &aufwand)
+    })
+    .await
 }
 
 /// Sets the preparation model (0.8, S2) and its effort (0.8.18); the next lesson/exercise
@@ -377,7 +382,11 @@ pub async fn tutor_vorbereiten_waehlen(
     modell: String,
     aufwand: String,
 ) -> Result<(), String> {
-    vorbereiten_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell, &aufwand)
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        vorbereiten_waehlen_in(&daten_ordner(&app)?, &verbindung, &modell, &aufwand)
+    })
+    .await
 }
 
 /// What a tutor says while the file cannot be read; the settings offer the way back.
@@ -924,35 +933,39 @@ pub async fn verbindungen_lesen(
     app: tauri::AppHandle,
     alt: Option<Alt>,
 ) -> Result<VerbindungenStand, String> {
-    let ordner = daten_ordner(&app)?;
-    let daten = match Verbindungen::lade(&ordner) {
-        Ok(Some(d)) => d,
-        Ok(None) => {
-            let d = Verbindungen::aus_alt(&alt.unwrap_or_default(), MIT_ABO);
-            d.speichere(&ordner).map_err(|e| e.to_string())?;
-            d
-        }
-        Err(e @ (lern_core::Error::Json(_) | lern_core::Error::Rejected(_))) => {
-            return Ok(VerbindungenStand {
-                daten: Verbindungen::aus_alt(&Alt::default(), MIT_ABO),
-                arten: arten(),
-                schluessel_da: BTreeMap::new(),
-                kaputt: Some(e.to_string()),
-                abo_angemeldet: false,
-                modelle_abgerufen: live_zuletzt(),
-            })
-        }
-        Err(e) => return Err(e.to_string()),
-    };
-    let schluessel_da = schluessel_da_aus(&daten, known_key);
-    Ok(VerbindungenStand {
-        abo_angemeldet: abo_angemeldet(&daten).await,
-        daten,
-        arten: arten(),
-        schluessel_da,
-        kaputt: None,
-        modelle_abgerufen: live_zuletzt(),
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let ordner = daten_ordner(&app)?;
+        let daten = match Verbindungen::lade(&ordner) {
+            Ok(Some(d)) => d,
+            Ok(None) => {
+                let d = Verbindungen::aus_alt(&alt.unwrap_or_default(), MIT_ABO);
+                d.speichere(&ordner).map_err(|e| e.to_string())?;
+                d
+            }
+            Err(e @ (lern_core::Error::Json(_) | lern_core::Error::Rejected(_))) => {
+                return Ok(VerbindungenStand {
+                    daten: Verbindungen::aus_alt(&Alt::default(), MIT_ABO),
+                    arten: arten(),
+                    schluessel_da: BTreeMap::new(),
+                    kaputt: Some(e.to_string()),
+                    abo_angemeldet: false,
+                    modelle_abgerufen: live_zuletzt(),
+                })
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let schluessel_da = schluessel_da_aus(&daten, known_key);
+        Ok(VerbindungenStand {
+            abo_angemeldet: abo_angemeldet(&daten).await,
+            daten,
+            arten: arten(),
+            schluessel_da,
+            kaputt: None,
+            modelle_abgerufen: live_zuletzt(),
+        })
     })
+    .await
 }
 
 fn live_zuletzt() -> Option<i64> {
@@ -1088,7 +1101,12 @@ pub async fn modelle_aktualisieren(
     app: tauri::AppHandle,
     erzwingen: bool,
 ) -> Result<ModellAbruf, String> {
-    Ok(modelle_aktualisieren_aus(&daten_ordner(&app)?, erzwingen).await)
+    let mut abruf = modelle_aktualisieren_aus(&daten_ordner(&app)?, erzwingen).await;
+    let sprache = crate::sprache_von(&app);
+    for e in &mut abruf.fehler {
+        *e = crate::uebersetze(sprache, std::mem::take(e));
+    }
+    Ok(abruf)
 }
 
 fn fehler_ohne_key(meldung: String, key: &str) -> String {
@@ -1162,18 +1180,24 @@ async fn schluessel_testen(
 /// Tests an unsaved API key directly without storing or logging it.
 #[tauri::command]
 pub async fn verbindung_key_testen(
+    state: tauri::State<'_, crate::AppState>,
     art: String,
     key: String,
     modell_normal: Option<String>,
     modell_schnell: Option<String>,
 ) -> Result<String, String> {
-    schluessel_testen(
-        &art,
-        key,
-        modell_normal.as_deref(),
-        modell_schnell.as_deref(),
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal(
+        sprache,
+        schluessel_testen(
+            &art,
+            key,
+            modell_normal.as_deref(),
+            modell_schnell.as_deref(),
+        )
+        .await,
     )
-    .await
+    .map(|text| crate::uebersetze(sprache, text))
 }
 
 async fn api_verbindung_testen<L, LFut, P, PFut>(
@@ -1207,44 +1231,49 @@ where
 /// the API is asked for its models, the subscription only for the sign-in of `claude`.
 #[tauri::command]
 pub async fn verbindung_testen(app: tauri::AppHandle, id: String) -> Result<String, String> {
-    let ordner = daten_ordner(&app)?;
-    let v = lade_aus(&ordner)?
-        .verbindungen
-        .into_iter()
-        .find(|v| v.id == id)
-        .ok_or("Diese Verbindung gibt es nicht mehr.")?;
-    match v.art.as_str() {
-        ART_API | ART_OPENAI_API | ART_GOOGLE_API | ART_OPENROUTER | ART_ELEVENLABS => {
-            api_verbindung_testen(
-                &v,
-                |v, retry| async move { key(&v, retry).await },
-                |art, k, normal, schnell| async move {
-                    schluessel_testen(&art, k, normal.as_deref(), schnell.as_deref()).await
-                },
-            )
-            .await
-        }
-        ART_OPENAI_ABO => {
-            let token = chatgpt_token(true).await?;
-            let client = OpenAi::neu(
-                &token,
-                OpenAiKonfig {
-                    abo: true,
-                    ..OpenAiKonfig::default()
-                },
-            )
-            .map_err(|e| e.to_string())?;
-            drop(token);
-            match client.pruefen().await {
-                Ok(()) => Ok("Angemeldet, die Verbindung steht.".into()),
-                Err(HttpFehler::Unberechtigt) => Err(NEU_ANMELDEN.into()),
-                Err(e) => Err(e.to_string()),
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let ordner = daten_ordner(&app)?;
+        let v = lade_aus(&ordner)?
+            .verbindungen
+            .into_iter()
+            .find(|v| v.id == id)
+            .ok_or("Diese Verbindung gibt es nicht mehr.")?;
+        match v.art.as_str() {
+            ART_API | ART_OPENAI_API | ART_GOOGLE_API | ART_OPENROUTER | ART_ELEVENLABS => {
+                api_verbindung_testen(
+                    &v,
+                    |v, retry| async move { key(&v, retry).await },
+                    |art, k, normal, schnell| async move {
+                        schluessel_testen(&art, k, normal.as_deref(), schnell.as_deref()).await
+                    },
+                )
+                .await
             }
+            ART_OPENAI_ABO => {
+                let token = chatgpt_token(true).await?;
+                let client = OpenAi::neu(
+                    &token,
+                    OpenAiKonfig {
+                        abo: true,
+                        ..OpenAiKonfig::default()
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+                drop(token);
+                match client.pruefen().await {
+                    Ok(()) => Ok("Angemeldet, die Verbindung steht.".into()),
+                    Err(HttpFehler::Unberechtigt) => Err(NEU_ANMELDEN.into()),
+                    Err(e) => Err(e.to_string()),
+                }
+            }
+            #[cfg(feature = "abo-motor")]
+            ART_ABO => blockierend(move || crate::abo_motor::testen(&ordner)).await,
+            _ => Err("Diese Art von Verbindung gibt es in dieser Fassung der App nicht.".into()),
         }
-        #[cfg(feature = "abo-motor")]
-        ART_ABO => blockierend(move || crate::abo_motor::testen(&ordner)).await,
-        _ => Err("Diese Art von Verbindung gibt es in dieser Fassung der App nicht.".into()),
-    }
+    })
+    .await
+    .map(|text| crate::uebersetze(sprache, text))
 }
 
 /// The way back from a broken file: it goes aside under a dated name, a new one is written from
@@ -1278,14 +1307,18 @@ pub async fn verbindungen_speichern(
     app: tauri::AppHandle,
     daten: Verbindungen,
 ) -> Result<(), String> {
-    pruefe(&daten)?;
-    let ordner = daten_ordner(&app)?;
-    let vorher = lade_aus(&ordner)?;
-    daten.speichere(&ordner).map_err(|e| e.to_string())?;
-    for weg in weg_ohne_standard(&vorher, &daten) {
-        blockierend(move || key_entfernen_aus(&weg)).await?;
-    }
-    Ok(())
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        pruefe(&daten)?;
+        let ordner = daten_ordner(&app)?;
+        let vorher = lade_aus(&ordner)?;
+        daten.speichere(&ordner).map_err(|e| e.to_string())?;
+        for weg in weg_ohne_standard(&vorher, &daten) {
+            blockierend(move || key_entfernen_aus(&weg)).await?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Keychain entries of connections that are gone, except the shared one.
@@ -1319,14 +1352,22 @@ pub async fn verbindung_key_setzen(
     id: String,
     key: String,
 ) -> Result<(), String> {
-    let konto = konto(&app, &id)?;
-    blockierend(move || key_setzen_in(&konto, &key, true)).await
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let konto = konto(&app, &id)?;
+        blockierend(move || key_setzen_in(&konto, &key, true)).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn verbindung_key_entfernen(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    let konto = konto(&app, &id)?;
-    blockierend(move || key_entfernen_aus(&konto)).await
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let konto = konto(&app, &id)?;
+        blockierend(move || key_entfernen_aus(&konto)).await
+    })
+    .await
 }
 
 fn chatgpt_token_lesen(retry: bool) -> Result<Option<ChatGptToken>, String> {
@@ -1403,56 +1444,101 @@ pub async fn chatgpt_stand() -> Result<ChatGptStand, String> {
 }
 
 #[tauri::command]
-pub async fn chatgpt_abmelden() -> Result<(), String> {
-    *ZUGANG.lock().await = None;
-    blockierend(|| key_entfernen_aus(OPENAI_ABO_KONTO)).await
+pub async fn chatgpt_abmelden(state: tauri::State<'_, crate::AppState>) -> Result<(), String> {
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        *ZUGANG.lock().await = None;
+        blockierend(|| key_entfernen_aus(OPENAI_ABO_KONTO)).await
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn chatgpt_anmelden(app: tauri::AppHandle) -> Result<ChatGptStand, String> {
-    let alt_client_id = blockierend(|| chatgpt_token_lesen(true))
-        .await?
-        .map(|t| t.client_id.clone());
-    let (empfaenger, pkce, url, redirect_uri) =
-        anmeldung_vorbereiten(AUTH_BASIS_URL, alt_client_id.as_deref())
-            .map_err(|e| e.to_string())?;
-    app.opener()
-        .open_url(&url, None::<&str>)
-        .map_err(|e| format!("Der Browser ließ sich nicht öffnen: {e}"))?;
-    let state = pkce.state.clone();
-    let cb = blockierend(move || {
-        empfaenger
-            .warte(&state, ANMELDUNG_TIMEOUT)
-            .map_err(|e| e.to_string())
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let alt_client_id = blockierend(|| chatgpt_token_lesen(true))
+            .await?
+            .map(|t| t.client_id.clone());
+        let (empfaenger, pkce, url, redirect_uri) =
+            anmeldung_vorbereiten(AUTH_BASIS_URL, alt_client_id.as_deref())
+                .map_err(|e| e.to_string())?;
+        app.opener()
+            .open_url(&url, None::<&str>)
+            .map_err(|e| format!("Der Browser ließ sich nicht öffnen: {e}"))?;
+        let state = pkce.state.clone();
+        let cb = blockierend(move || {
+            empfaenger
+                .warte(&state, ANMELDUNG_TIMEOUT)
+                .map_err(|e| e.to_string())
+        })
+        .await?;
+        let client_id = cb
+            .client_id
+            .clone()
+            .or(alt_client_id)
+            .unwrap_or_else(|| ERST_CLIENT_ID.to_string());
+        let token = code_tauschen(
+            AUTH_BASIS_URL,
+            &cb.code,
+            &redirect_uri,
+            &pkce.verifier,
+            &client_id,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let json = serde_json::to_string(&token).map_err(|e| e.to_string())?;
+        blockierend(move || key_setzen_in(OPENAI_ABO_KONTO, &json, true)).await?;
+        let stand = ChatGptStand {
+            angemeldet: Some(true),
+            email: token.email.clone(),
+        };
+        *ZUGANG.lock().await = Some((crate::tutor::dienst(), token));
+        Ok(stand)
     })
-    .await?;
-    let client_id = cb
-        .client_id
-        .clone()
-        .or(alt_client_id)
-        .unwrap_or_else(|| ERST_CLIENT_ID.to_string());
-    let token = code_tauschen(
-        AUTH_BASIS_URL,
-        &cb.code,
-        &redirect_uri,
-        &pkce.verifier,
-        &client_id,
-    )
     .await
-    .map_err(|e| e.to_string())?;
-    let json = serde_json::to_string(&token).map_err(|e| e.to_string())?;
-    blockierend(move || key_setzen_in(OPENAI_ABO_KONTO, &json, true)).await?;
-    let stand = ChatGptStand {
-        angemeldet: Some(true),
-        email: token.email.clone(),
-    };
-    *ZUGANG.lock().await = Some((crate::tutor::dienst(), token));
-    Ok(stand)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn errors_about_connections_and_keys_come_in_the_language_of_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let en = |r: Result<(), String>| crate::lokal("en", r).unwrap_err();
+        assert_eq!(
+            en(frei_waehlen_in(
+                dir.path(),
+                "api",
+                "claude-haiku-5-5",
+                "low"
+            )),
+            "The connections have not been set up yet."
+        );
+        Verbindungen::aus_alt(&Alt::default(), MIT_ABO)
+            .speichere(dir.path())
+            .unwrap();
+        assert_eq!(
+            en(vorbereiten_waehlen_in(
+                dir.path(),
+                "weg",
+                "claude-haiku-5-5",
+                "low"
+            )),
+            "This connection does not exist."
+        );
+        assert_eq!(
+            en(fuer_id_aus(dir.path(), "weg").map(|_| ())),
+            "The connection of this session no longer exists."
+        );
+        let ohne_key = tauri::async_runtime::block_on(crate::lokal_async("en", async {
+            schluessel_testen(ART_API, " ".into(), None, None).await
+        }));
+        assert_eq!(ohne_key.unwrap_err(), "Please enter an API key first.");
+        std::fs::write(dir.path().join(lern_core::verbindungen::DATEI), "{").unwrap();
+        assert!(en(lade_aus(dir.path()).map(|_| ())).starts_with("The file with your connections"));
+    }
 
     #[test]
     fn only_a_refused_renewal_asks_for_a_new_sign_in() {

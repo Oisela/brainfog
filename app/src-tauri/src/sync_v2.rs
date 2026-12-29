@@ -619,15 +619,19 @@ fn schluessel_status(konfig: &SyncV2Konfig) -> (bool, bool) {
 /// Reads Sync v2 config and whether credentials / E2E key exist in the OS keychain (never plaintext).
 #[tauri::command]
 pub async fn sync_v2_konfig_lesen(app: tauri::AppHandle) -> Result<SyncV2KonfigAntwort, String> {
-    let ordner = daten_ordner(&app)?;
-    blockierend(move || {
-        let konfig = konfig_laden_aus(&ordner)?;
-        let (hat_geheimnis, hat_e2e_schluessel) = schluessel_status(&konfig);
-        Ok(SyncV2KonfigAntwort {
-            konfig,
-            hat_geheimnis,
-            hat_e2e_schluessel,
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let ordner = daten_ordner(&app)?;
+        blockierend(move || {
+            let konfig = konfig_laden_aus(&ordner)?;
+            let (hat_geheimnis, hat_e2e_schluessel) = schluessel_status(&konfig);
+            Ok(SyncV2KonfigAntwort {
+                konfig,
+                hat_geheimnis,
+                hat_e2e_schluessel,
+            })
         })
+        .await
     })
     .await
 }
@@ -638,33 +642,37 @@ pub async fn sync_v2_konfig_speichern(
     app: tauri::AppHandle,
     eingabe: SyncV2KonfigEingabe,
 ) -> Result<SyncV2KonfigAntwort, String> {
-    let ordner = daten_ordner(&app)?;
-    blockierend(move || {
-        pruefe_konfig(&eingabe.konfig)?;
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let ordner = daten_ordner(&app)?;
+        blockierend(move || {
+            pruefe_konfig(&eingabe.konfig)?;
 
-        if let Some(ref e2e_text) = eingabe.e2e_schluessel {
-            let schluessel = SyncSchluessel::aus_wiederherstellungs_schluessel(e2e_text)
-                .map_err(|_| "Ungültiger Wiederherstellungs-Schlüssel.".to_string())?;
-            let normiert = schluessel.als_wiederherstellungs_schluessel();
-            geheimnis_setzen_in(KONTO_E2E, &normiert, true)?;
-        } else if eingabe.e2e_schluessel_loeschen {
-            key_entfernen_aus(KONTO_E2E)?;
-        }
+            if let Some(ref e2e_text) = eingabe.e2e_schluessel {
+                let schluessel = SyncSchluessel::aus_wiederherstellungs_schluessel(e2e_text)
+                    .map_err(|_| "Ungültiger Wiederherstellungs-Schlüssel.".to_string())?;
+                let normiert = schluessel.als_wiederherstellungs_schluessel();
+                geheimnis_setzen_in(KONTO_E2E, &normiert, true)?;
+            } else if eingabe.e2e_schluessel_loeschen {
+                key_entfernen_aus(KONTO_E2E)?;
+            }
 
-        if let Some(ref geheimnis) = eingabe.geheimnis {
-            geheimnis_setzen_in(KONTO_GEHEIMNIS, geheimnis, true)?;
-        } else if eingabe.geheimnis_loeschen {
-            key_entfernen_aus(KONTO_GEHEIMNIS)?;
-        }
+            if let Some(ref geheimnis) = eingabe.geheimnis {
+                geheimnis_setzen_in(KONTO_GEHEIMNIS, geheimnis, true)?;
+            } else if eingabe.geheimnis_loeschen {
+                key_entfernen_aus(KONTO_GEHEIMNIS)?;
+            }
 
-        konfig_speichern_in(&ordner, &eingabe.konfig)?;
+            konfig_speichern_in(&ordner, &eingabe.konfig)?;
 
-        let (hat_geheimnis, hat_e2e_schluessel) = schluessel_status(&eingabe.konfig);
-        Ok(SyncV2KonfigAntwort {
-            konfig: eingabe.konfig,
-            hat_geheimnis,
-            hat_e2e_schluessel,
+            let (hat_geheimnis, hat_e2e_schluessel) = schluessel_status(&eingabe.konfig);
+            Ok(SyncV2KonfigAntwort {
+                konfig: eingabe.konfig,
+                hat_geheimnis,
+                hat_e2e_schluessel,
+            })
         })
+        .await
     })
     .await
 }
@@ -672,14 +680,19 @@ pub async fn sync_v2_konfig_speichern(
 /// Tests reachability and credentials for the configured Sync v2 backend (S3/R2 or WebDAV).
 #[tauri::command]
 pub async fn sync_v2_verbindung_testen(app: tauri::AppHandle) -> Result<(), String> {
-    let ordner = daten_ordner(&app)?;
-    blockierend(move || {
-        let konfig = konfig_laden_aus(&ordner)?;
-        pruefe_konfig(&konfig)?;
-        let geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, true)?
-            .ok_or_else(|| "Im Schlüsselbund ist kein Sync-Geheimnis gespeichert.".to_string())?;
-        let backend = TransportBackend::bauen(&konfig, Geheimnis::neu(geheimnis))?;
-        backend.verbindung_testen()
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let ordner = daten_ordner(&app)?;
+        blockierend(move || {
+            let konfig = konfig_laden_aus(&ordner)?;
+            pruefe_konfig(&konfig)?;
+            let geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, true)?.ok_or_else(|| {
+                "Im Schlüsselbund ist kein Sync-Geheimnis gespeichert.".to_string()
+            })?;
+            let backend = TransportBackend::bauen(&konfig, Geheimnis::neu(geheimnis))?;
+            backend.verbindung_testen()
+        })
+        .await
     })
     .await
 }
@@ -724,34 +737,38 @@ pub async fn sync_v2_abgleichen(
     state: State<'_, AppState>,
     automatisch: Option<bool>,
 ) -> Result<SyncV2BerichtDto, String> {
-    let ordner = daten_ordner(&app)?;
-    let vault = aktueller_vault(&state)?;
-    let vault_wurzel = vault.root().to_path_buf();
-    let geraet = vault
-        .device()
-        .map_err(|e| e.to_string())?
-        .unwrap_or_else(|| "geraet".to_string());
-    let git_lauf = Arc::clone(&state.git_lauf);
-    let schluesselbund_retry = !automatisch.unwrap_or(false);
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let ordner = daten_ordner(&app)?;
+        let vault = aktueller_vault(&state)?;
+        let vault_wurzel = vault.root().to_path_buf();
+        let geraet = vault
+            .device()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|| "geraet".to_string());
+        let git_lauf = Arc::clone(&state.git_lauf);
+        let schluesselbund_retry = !automatisch.unwrap_or(false);
 
-    blockierend(move || {
-        let (konfig, backend, schluessel) =
-            backend_und_schluessel_laden(&ordner, schluesselbund_retry)?;
-        mit_sync_v2_sperre(&git_lauf, || {
-            let mut optionen = AbgleichOptionen::neu(geraet.clone(), geraet);
-            optionen.selektiv = konfig.selektiv;
-            optionen.schluessel = schluessel;
+        blockierend(move || {
+            let (konfig, backend, schluessel) =
+                backend_und_schluessel_laden(&ordner, schluesselbund_retry)?;
+            mit_sync_v2_sperre(&git_lauf, || {
+                let mut optionen = AbgleichOptionen::neu(geraet.clone(), geraet);
+                optionen.selektiv = konfig.selektiv;
+                optionen.schluessel = schluessel;
 
-            let basis_pfad = basis_manifest_pfad(&vault_wurzel)?;
-            let bericht = abgleichen(
-                &vault_wurzel,
-                &basis_pfad,
-                backend.als_speicher(),
-                &optionen,
-            )
-            .map_err(|e| e.to_string())?;
-            Ok(bericht.into())
+                let basis_pfad = basis_manifest_pfad(&vault_wurzel)?;
+                let bericht = abgleichen(
+                    &vault_wurzel,
+                    &basis_pfad,
+                    backend.als_speicher(),
+                    &optionen,
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(bericht.into())
+            })
         })
+        .await
     })
     .await
 }
@@ -775,14 +792,20 @@ fn schluessel_erstellen_mit(
 /// Generates a new random 256-bit E2E key, stores it in the OS keychain, and returns its recovery key once.
 /// Refuses to overwrite an existing key so a second click cannot render encrypted remotes unreadable.
 #[tauri::command]
-pub async fn sync_v2_schluessel_erstellen() -> Result<String, String> {
-    blockierend(|| {
-        schluessel_erstellen_mit(
-            || key_lesen_aus(KONTO_E2E, true),
-            |wert| geheimnis_setzen_in(KONTO_E2E, wert, true),
-        )
-    })
-    .await
+pub async fn sync_v2_schluessel_erstellen(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<String, String> {
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal(
+        sprache,
+        blockierend(|| {
+            schluessel_erstellen_mit(
+                || key_lesen_aus(KONTO_E2E, true),
+                |wert| geheimnis_setzen_in(KONTO_E2E, wert, true),
+            )
+        })
+        .await,
+    )
 }
 
 /// Resolves a text or binary conflict using the chosen strategy.
@@ -792,33 +815,40 @@ pub async fn sync_v2_konflikt_loesen(
     state: State<'_, AppState>,
     eingabe: SyncV2KonfliktEingabe,
 ) -> Result<SyncV2KonfliktAntwort, String> {
-    let ordner = daten_ordner(&app)?;
-    let vault = aktueller_vault(&state)?;
-    let vault_wurzel = vault.root().to_path_buf();
-    let git_lauf = Arc::clone(&state.git_lauf);
-    blockierend(move || {
-        if eingabe.ist_binaer {
-            if matches!(
-                eingabe.loesung,
-                KonfliktLoesungDto::AbsatzweiseZusammenfuehren { .. }
-            ) {
-                return Err("Binärdateien lassen sich nicht absatzweise zusammenführen.".into());
-            }
-            let (_konfig, backend, schluessel) = backend_und_schluessel_laden(&ordner, true)?;
-            let (pfad_norm, remote_eintrag, remote_bytes) =
-                binaer_konflikt_vorbereiten(&eingabe, backend.als_speicher(), schluessel.as_ref())?;
-            mit_sync_v2_sperre(&git_lauf, || {
-                binaer_konflikt_schreiben(
-                    &vault_wurzel,
+    let sprache = crate::aktuelle_sprache(&state);
+    crate::lokal_async(sprache, async {
+        let ordner = daten_ordner(&app)?;
+        let vault = aktueller_vault(&state)?;
+        let vault_wurzel = vault.root().to_path_buf();
+        let git_lauf = Arc::clone(&state.git_lauf);
+        blockierend(move || {
+            if eingabe.ist_binaer {
+                if matches!(
+                    eingabe.loesung,
+                    KonfliktLoesungDto::AbsatzweiseZusammenfuehren { .. }
+                ) {
+                    return Err("Binärdateien lassen sich nicht absatzweise zusammenführen.".into());
+                }
+                let (_konfig, backend, schluessel) = backend_und_schluessel_laden(&ordner, true)?;
+                let (pfad_norm, remote_eintrag, remote_bytes) = binaer_konflikt_vorbereiten(
                     &eingabe,
-                    pfad_norm,
-                    remote_eintrag,
-                    remote_bytes,
-                )
-            })
-        } else {
-            mit_sync_v2_sperre(&git_lauf, || konflikt_loesen_in(&vault_wurzel, &eingabe))
-        }
+                    backend.als_speicher(),
+                    schluessel.as_ref(),
+                )?;
+                mit_sync_v2_sperre(&git_lauf, || {
+                    binaer_konflikt_schreiben(
+                        &vault_wurzel,
+                        &eingabe,
+                        pfad_norm,
+                        remote_eintrag,
+                        remote_bytes,
+                    )
+                })
+            } else {
+                mit_sync_v2_sperre(&git_lauf, || konflikt_loesen_in(&vault_wurzel, &eingabe))
+            }
+        })
+        .await
     })
     .await
 }

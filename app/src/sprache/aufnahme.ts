@@ -23,9 +23,9 @@ const FEHLER_MS = 6000;
 
 const RUHE: AufnahmeZustand = { phase: "ruhe", besitzer: null, stand: null, teil: null, hinweis: null, fehler: null };
 
-/** How the shell says that the model is missing (`OHNE_MODELL` in src-tauri/src/sprache.rs). */
+/** How the shell says that the model is missing (`OHNE_MODELL` in src-tauri/src/sprache.rs), in both UI languages. */
 export function fehltModell(text: string): boolean {
-  return text.includes("Das Sprachmodell fehlt");
+  return text.includes("Das Sprachmodell fehlt") || text.includes("The speech model is missing");
 }
 
 export interface Aufnahme {

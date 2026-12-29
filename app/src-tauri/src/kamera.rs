@@ -690,8 +690,12 @@ pub async fn kamera_kalibrierung_laden(
     app_state: State<'_, AppState>,
     kamera_id: Option<String>,
 ) -> Result<KameraKalibrierungStand, String> {
-    let vault = aktueller_vault(&app_state)?;
-    blockierend(move || kalibrierung_laden_in(&vault, kamera_id.as_deref())).await
+    let sprache = crate::aktuelle_sprache(&app_state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&app_state)?;
+        blockierend(move || kalibrierung_laden_in(&vault, kamera_id.as_deref())).await
+    })
+    .await
 }
 
 /// Validates and atomically saves one camera's 4-corner calibration under `.lern/kamera/`.
@@ -700,8 +704,12 @@ pub async fn kamera_kalibrierung_speichern(
     app_state: State<'_, AppState>,
     profil: KameraProfil,
 ) -> Result<KameraProfil, String> {
-    let vault = aktueller_vault(&app_state)?;
-    blockierend(move || kalibrierung_speichern_in(&vault, profil)).await
+    let sprache = crate::aktuelle_sprache(&app_state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&app_state)?;
+        blockierend(move || kalibrierung_speichern_in(&vault, profil)).await
+    })
+    .await
 }
 
 /// Rectifies one camera frame via `B0` homography, checks motion/stability and rate limits,
@@ -712,22 +720,26 @@ pub async fn kamera_frame_verarbeiten(
     state: State<'_, KameraState>,
     auftrag: FrameAuftrag,
 ) -> Result<FrameErgebnis, String> {
-    let vault = aktueller_vault(&app_state)?;
-    let sitzung = Arc::clone(&state.sitzung);
-    let jetzt = Local::now().fixed_offset();
-    #[allow(unused_mut)]
-    let mut ergebnis = blockierend(move || {
-        let mut guard = sperre(&sitzung);
-        verarbeite_frame(&vault, &mut guard, auftrag, jetzt)
-    })
-    .await?;
-    #[cfg(feature = "sprache")]
-    if ergebnis.gesendet {
-        if let Some(ref jpeg) = ergebnis.jpeg_base64 {
-            ergebnis.an_live_gesendet = state.versuche_live_bild_senden(jpeg);
+    let sprache = crate::aktuelle_sprache(&app_state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&app_state)?;
+        let sitzung = Arc::clone(&state.sitzung);
+        let jetzt = Local::now().fixed_offset();
+        #[allow(unused_mut)]
+        let mut ergebnis = blockierend(move || {
+            let mut guard = sperre(&sitzung);
+            verarbeite_frame(&vault, &mut guard, auftrag, jetzt)
+        })
+        .await?;
+        #[cfg(feature = "sprache")]
+        if ergebnis.gesendet {
+            if let Some(ref jpeg) = ergebnis.jpeg_base64 {
+                ergebnis.an_live_gesendet = state.versuche_live_bild_senden(jpeg);
+            }
         }
-    }
-    Ok(ergebnis)
+        Ok(ergebnis)
+    })
+    .await
 }
 
 struct FotoAuftrag {
@@ -794,18 +806,22 @@ pub async fn kamera_foto_speichern(
     spiegeln: Option<bool>,
     fach: Option<String>,
 ) -> Result<FotoErgebnis, String> {
-    let vault = aktueller_vault(&app_state)?;
-    let sitzung = Arc::clone(&state.sitzung);
-    let jetzt = Local::now().fixed_offset();
-    let auftrag = FotoAuftrag {
-        bild_base64,
-        ecken,
-        kontrast_an,
-        drehung_grad,
-        spiegeln,
-        fach,
-    };
-    blockierend(move || foto_speichern_in(&vault, &sitzung, auftrag, jetzt)).await
+    let sprache = crate::aktuelle_sprache(&app_state);
+    crate::lokal_async(sprache, async {
+        let vault = aktueller_vault(&app_state)?;
+        let sitzung = Arc::clone(&state.sitzung);
+        let jetzt = Local::now().fixed_offset();
+        let auftrag = FotoAuftrag {
+            bild_base64,
+            ecken,
+            kontrast_an,
+            drehung_grad,
+            spiegeln,
+            fach,
+        };
+        blockierend(move || foto_speichern_in(&vault, &sitzung, auftrag, jetzt)).await
+    })
+    .await
 }
 
 /// Resets the motion/stability baseline (e.g. after switching camera or changing corners).
@@ -815,12 +831,22 @@ pub async fn kamera_filter_zuruecksetzen(state: State<'_, KameraState>) -> Resul
     Ok(())
 }
 
+pub(crate) fn fenster_titel(sprache: &str) -> &'static str {
+    if crate::normalisiere_sprache(sprache) == "en" {
+        "Brainfog — Whiteboard Camera"
+    } else {
+        "Brainfog — Whiteboard-Kamera"
+    }
+}
+
 /// Opens (or focuses) the detached `"kamera"` window loading `index.html#kamera`.
 /// Creating it here ensures Linux WebKitGTK installs the camera permission handler on it too.
 #[tauri::command]
 pub async fn kamera_fenster_oeffnen(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
+    let sprache = crate::aktuelle_sprache(&app.state::<AppState>());
     if let Some(fenster) = app.get_webview_window("kamera") {
+        let _ = fenster.set_title(fenster_titel(sprache));
         let _ = fenster.show();
         let _ = fenster.unminimize();
         let _ = fenster.set_focus();
@@ -831,13 +857,25 @@ pub async fn kamera_fenster_oeffnen(app: tauri::AppHandle) -> Result<(), String>
         "kamera",
         tauri::WebviewUrl::App("index.html#kamera".into()),
     )
-    .title("Brainfog — Whiteboard-Kamera")
+    .title(fenster_titel(sprache))
     .inner_size(520.0, 640.0)
     .min_inner_size(360.0, 420.0)
     .build()
-    .map_err(|e| format!("Kamera-Fenster öffnen: {e}"))?;
+    .map_err(|e| {
+        crate::ipc_fehler(
+            sprache,
+            format!("Kamera-Fenster öffnen: {e}"),
+            format!("Open camera window: {e}"),
+        )
+    })?;
     #[cfg(target_os = "linux")]
-    berechtigung_einrichten(&_fenster).map_err(|e| format!("Kamera-Berechtigung: {e}"))?;
+    berechtigung_einrichten(&_fenster).map_err(|e| {
+        crate::ipc_fehler(
+            sprache,
+            format!("Kamera-Berechtigung: {e}"),
+            format!("Camera permission: {e}"),
+        )
+    })?;
     Ok(())
 }
 
@@ -1254,5 +1292,13 @@ mod tests {
         assert!(base64_bild_dekodieren(&nur_leer)
             .unwrap_err()
             .contains("Größenlimit"));
+    }
+
+    #[test]
+    fn fenster_titel_localizes_de_and_en() {
+        assert_eq!(fenster_titel("de"), "Brainfog — Whiteboard-Kamera");
+        assert_eq!(fenster_titel("en"), "Brainfog — Whiteboard Camera");
+        assert_eq!(fenster_titel("en-US"), "Brainfog — Whiteboard Camera");
+        assert_eq!(fenster_titel(""), "Brainfog — Whiteboard-Kamera");
     }
 }
