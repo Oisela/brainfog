@@ -34,10 +34,76 @@ interface RegionMeta {
   badgeEn: string;
   centroid: [number, number, number];
   pillPos: [number, number, number];
-  rgb: [number, number, number];
-  hex: string;
   camera: { yaw: number; pitch: number };
   cssKey: "g1" | "g2" | "g3" | "g4" | "g5" | "g6";
+}
+
+export interface KortexFarben {
+  x1: string;
+  x2: string;
+  x3: string;
+  x4: string;
+  x5: string;
+  st1: string;
+  ok: string;
+  due: string;
+  accent: string;
+  ink: string;
+  muted: string;
+  startGrund: string;
+  startMitte: string;
+  startWort: string;
+}
+
+const KORTEX_FARBEN_FALLBACK: KortexFarben = {
+  x1: "#9db7d8",
+  x2: "#7fbfb8",
+  x3: "#d9b25f",
+  x4: "#e09f8c",
+  x5: "#b1acd8",
+  st1: "#d9b266",
+  ok: "#9cc7a3",
+  due: "#dc9a70",
+  accent: "#a7c0ab",
+  ink: "#e6e8ea",
+  muted: "#9ea5ae",
+  startGrund: "#0f1113",
+  startMitte: "#1b1e21",
+  startWort: "#e9ebec",
+};
+
+/** Reads Cortex canvas colors from CSS design tokens on `el` with dark-theme token fallbacks. */
+export function leseKortexFarben(el?: Element | null): KortexFarben {
+  const ziel = el ?? (typeof document !== "undefined" ? document.documentElement : null);
+  const cs = ziel && typeof getComputedStyle === "function" ? getComputedStyle(ziel) : null;
+  const lese = (token: string, fallback: string) => cs?.getPropertyValue(token).trim() || fallback;
+  return {
+    x1: lese("--x1", KORTEX_FARBEN_FALLBACK.x1),
+    x2: lese("--x2", KORTEX_FARBEN_FALLBACK.x2),
+    x3: lese("--x3", KORTEX_FARBEN_FALLBACK.x3),
+    x4: lese("--x4", KORTEX_FARBEN_FALLBACK.x4),
+    x5: lese("--x5", KORTEX_FARBEN_FALLBACK.x5),
+    st1: lese("--st1", KORTEX_FARBEN_FALLBACK.st1),
+    ok: lese("--ok", KORTEX_FARBEN_FALLBACK.ok),
+    due: lese("--due", KORTEX_FARBEN_FALLBACK.due),
+    accent: lese("--accent", KORTEX_FARBEN_FALLBACK.accent),
+    ink: lese("--ink", KORTEX_FARBEN_FALLBACK.ink),
+    muted: lese("--muted", KORTEX_FARBEN_FALLBACK.muted),
+    startGrund: lese("--start-grund", KORTEX_FARBEN_FALLBACK.startGrund),
+    startMitte: lese("--start-mitte", KORTEX_FARBEN_FALLBACK.startMitte),
+    startWort: lese("--start-wort", KORTEX_FARBEN_FALLBACK.startWort),
+  };
+}
+
+function regionFarbe(id: RegionId, farben: KortexFarben): string {
+  switch (id) {
+    case "G1": return farben.x3;
+    case "G2": return farben.x5;
+    case "G3": return farben.x2;
+    case "G4": return farben.x1;
+    case "G5": return farben.ok;
+    case "G6": return farben.due;
+  }
 }
 
 interface CortexNode {
@@ -153,8 +219,6 @@ const REGIONS: readonly RegionMeta[] = [
     badgeEn: "G1 · GOLD CORE",
     centroid: [0, 12, 0],
     pillPos: [0, 38, 8],
-    rgb: [250, 204, 21],
-    hex: "#FACC15",
     camera: { yaw: 0.26, pitch: 0.14 },
     cssKey: "g1",
   },
@@ -168,8 +232,6 @@ const REGIONS: readonly RegionMeta[] = [
     badgeEn: "G2 · OCCIPITAL LOBE",
     centroid: [120, 4, -5],
     pillPos: [148, -14, -14],
-    rgb: [167, 139, 250],
-    hex: "#A78BFA",
     camera: { yaw: -0.92, pitch: 0.12 },
     cssKey: "g2",
   },
@@ -183,8 +245,6 @@ const REGIONS: readonly RegionMeta[] = [
     badgeEn: "G3 · FRONTAL LOBE",
     centroid: [-106, -8, 12],
     pillPos: [-144, -26, 8],
-    rgb: [34, 211, 238],
-    hex: "#22D3EE",
     camera: { yaw: 0.88, pitch: 0.1 },
     cssKey: "g3",
   },
@@ -198,8 +258,6 @@ const REGIONS: readonly RegionMeta[] = [
     badgeEn: "G4 · PARIETAL LOBE",
     centroid: [10, -68, 2],
     pillPos: [6, -104, -6],
-    rgb: [96, 165, 250],
-    hex: "#60A5FA",
     camera: { yaw: 0.22, pitch: 0.48 },
     cssKey: "g4",
   },
@@ -213,8 +271,6 @@ const REGIONS: readonly RegionMeta[] = [
     badgeEn: "G5 · TEMPORAL LOBE",
     centroid: [-38, 56, -27],
     pillPos: [-70, 88, -42],
-    rgb: [52, 211, 153],
-    hex: "#34D399",
     camera: { yaw: 0.44, pitch: -0.22 },
     cssKey: "g5",
   },
@@ -228,8 +284,6 @@ const REGIONS: readonly RegionMeta[] = [
     badgeEn: "G6 · CEREBELLUM",
     centroid: [104, 82, 2],
     pillPos: [132, 102, 6],
-    rgb: [251, 146, 60],
-    hex: "#FB923C",
     camera: { yaw: -0.95, pitch: -0.26 },
     cssKey: "g6",
   },
@@ -290,13 +344,16 @@ function isoTag(wert: string | null | undefined): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(tag) ? tag : null;
 }
 
-function knotenFarbe(k: GehirnKnoten): { color: string; isWarn: boolean } {
-  if (k.stand.koennen === "sitzt" || k.beherrschung === "allein") return { color: "#34D399", isWarn: false };
+function knotenFarbe(k: GehirnKnoten, farben: KortexFarben): { color: string; isWarn: boolean } {
+  if (k.stand.koennen === "sitzt" || k.beherrschung === "allein") return { color: farben.ok, isWarn: false };
   if (k.stand.koennen === "wackelig" || k.beherrschung === "mit_hilfe" || k.beherrschung === "gesehen") {
-    return { color: k.stand.staerke < 0.4 && k.stand.belege > 0 ? "#FB923C" : "#FACC15", isWarn: k.stand.staerke < 0.4 && k.stand.belege > 0 };
+    return {
+      color: k.stand.staerke < 0.4 && k.stand.belege > 0 ? farben.due : farben.st1,
+      isWarn: k.stand.staerke < 0.4 && k.stand.belege > 0,
+    };
   }
-  if (k.stand.belege > 0) return { color: "#FB923C", isWarn: true };
-  return { color: "#94A3B8", isWarn: false };
+  if (k.stand.belege > 0) return { color: farben.due, isWarn: true };
+  return { color: farben.muted, isWarn: false };
 }
 
 function baueEchtesGehirn(
@@ -305,6 +362,7 @@ function baueEchtesGehirn(
   chronik: readonly ChronikEintrag[],
   abschluesse: readonly EchterAbschluss[],
   sprache: AppSprache,
+  farben: KortexFarben,
 ): { nodes: CortexNode[]; edges: EdgeDef[]; growthSteps: GrowthPhase[] } {
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const badge = (id: RegionId) => (sprache === "en" ? REGION_BY_ID[id].badgeEn : REGION_BY_ID[id].badgeDe);
@@ -332,7 +390,7 @@ function baueEchtesGehirn(
       r: 10,
       main: true,
       isProtected: true,
-      color: "#FACC15",
+      color: farben.x3,
       label: t(`Haupt-Brain v${hb.begleitung_version}`, `Core brain v${hb.begleitung_version}`),
       sub: t("G1 · Geschützt", "G1 · Protected"),
       badge: badge("G1"),
@@ -359,7 +417,7 @@ function baueEchtesGehirn(
         r: 5.5,
         main: false,
         isProtected: true,
-        color: "#FACC15",
+        color: farben.x3,
         label: kuerze(mod, 22),
         sub: t("G1 · Modul", "G1 · Module"),
         badge: badge("G1"),
@@ -373,7 +431,7 @@ function baueEchtesGehirn(
         impact: t("Unverändert", "Unchanged"),
         dateIso: null,
       });
-      addEdge(g1MainId!, id, "#FACC15", false);
+      addEdge(g1MainId!, id, farben.x3, false);
     });
   }
 
@@ -401,7 +459,7 @@ function baueEchtesGehirn(
       z,
       r: 8.5,
       main: true,
-      color: "#60A5FA",
+      color: farben.x1,
       label: kuerze(f.kurz ?? f.titel, 22),
       sub: t(`${f.themen.length} Themen · ${knAnzahl} Knoten`, `${f.themen.length} topics · ${knAnzahl} nodes`),
       badge: badge("G4"),
@@ -423,7 +481,7 @@ function baueEchtesGehirn(
     fachNodeByKey.set(f.id.toLowerCase(), id);
     fachNodeByKey.set(f.titel.toLowerCase(), id);
     if (f.kurz) fachNodeByKey.set(f.kurz.toLowerCase(), id);
-    if (g1MainId) addEdge(g1MainId, id, "#60A5FA", true);
+    if (g1MainId) addEdge(g1MainId, id, farben.x1, true);
   }
 
   for (const r of cx1Liste) {
@@ -442,7 +500,7 @@ function baueEchtesGehirn(
       z,
       r: 6,
       main: false,
-      color: "#60A5FA",
+      color: farben.x1,
       label: kuerze(r.text, 24),
       sub: `${r.cortex} · ${rTag ? tagKurz(rTag) : r.seit}`,
       badge: badge("G4"),
@@ -457,8 +515,8 @@ function baueEchtesGehirn(
       dateIso: isoTag(r.seit),
       fachId: fachMatch?.id ?? null,
     });
-    if (fachNodeId) addEdge(fachNodeId, id, "#60A5FA", false);
-    else if (g1MainId) addEdge(g1MainId, id, "#60A5FA", false);
+    if (fachNodeId) addEdge(fachNodeId, id, farben.x1, false);
+    else if (g1MainId) addEdge(g1MainId, id, farben.x1, false);
   }
 
   for (const e of cxExpListe) {
@@ -474,7 +532,7 @@ function baueEchtesGehirn(
       z,
       r: 6,
       main: false,
-      color: "#60A5FA",
+      color: farben.x1,
       label: kuerze(e.regel, 24),
       sub: t(`${scope} · Undo möglich`, `${scope} · Undoable`),
       badge: badge("G4"),
@@ -486,8 +544,8 @@ function baueEchtesGehirn(
       dateIso: isoTag(e.seit),
       erfahrungId: e.id,
     });
-    if (fachNodeId) addEdge(fachNodeId, id, "#60A5FA", false);
-    else if (g1MainId) addEdge(g1MainId, id, "#60A5FA", false);
+    if (fachNodeId) addEdge(fachNodeId, id, farben.x1, false);
+    else if (g1MainId) addEdge(g1MainId, id, farben.x1, false);
   }
 
   // G3: Onboarding/learning profile & global personal experiences
@@ -508,7 +566,7 @@ function baueEchtesGehirn(
       r: 8.5,
       main: true,
       isProtected: true,
-      color: "#22D3EE",
+      color: farben.x2,
       label: t("Lernprofil", "Learning profile"),
       sub: t("profil/lernprofil.md", "profil/lernprofil.md"),
       badge: badge("G3"),
@@ -519,7 +577,7 @@ function baueEchtesGehirn(
       impact: t("Onboarding-Profil", "Onboarding profile"),
       dateIso: null,
     });
-    if (g1MainId) addEdge(g1MainId, g3MainId, "#22D3EE", true);
+    if (g1MainId) addEdge(g1MainId, g3MainId, farben.x2, true);
   }
   globExp.forEach((e, i) => {
     const [x, y, z] = punktImLappen(REGION_BY_ID.G3.centroid, [52, 30, 40], g3Idx++, totalG3);
@@ -533,7 +591,7 @@ function baueEchtesGehirn(
       z,
       r: i === 0 && !gMem?.profil_vorhanden ? 8.5 : 6,
       main: i === 0 && !gMem?.profil_vorhanden,
-      color: "#22D3EE",
+      color: farben.x2,
       label: kuerze(e.regel, 24),
       sub: e.erklaerart ? `${e.erklaerart} · ${e.seit}` : e.seit,
       badge: badge("G3"),
@@ -545,8 +603,8 @@ function baueEchtesGehirn(
       dateIso: isoTag(e.seit),
       erfahrungId: e.id,
     });
-    if (g3MainId && id !== g3MainId) addEdge(g3MainId, id, "#22D3EE", false);
-    else if (g1MainId) addEdge(g1MainId, id, "#22D3EE", true);
+    if (g3MainId && id !== g3MainId) addEdge(g3MainId, id, farben.x2, false);
+    else if (g1MainId) addEdge(g1MainId, id, farben.x2, true);
   });
 
   // G2: Explanation kinds that actually worked across topics in this vault
@@ -573,7 +631,7 @@ function baueEchtesGehirn(
       z,
       r: i === 0 ? 8.5 : 6,
       main: i === 0,
-      color: "#A78BFA",
+      color: farben.x5,
       label: kuerze(w.titel, 22),
       sub: t(`${w.allein}/${w.gesamt} allein`, `${w.allein}/${w.gesamt} solo`),
       badge: badge("G2"),
@@ -587,7 +645,7 @@ function baueEchtesGehirn(
       impact: t("Was bei dir wirkt", "What works for you"),
       dateIso: null,
     });
-    if (g1MainId) addEdge(g1MainId, id, "#A78BFA", i === 0);
+    if (g1MainId) addEdge(g1MainId, id, farben.x5, i === 0);
   });
 
   // G5: Real knowledge nodes, topic stars with evidence, and live abschlussBus completions
@@ -616,7 +674,7 @@ function baueEchtesGehirn(
     const [x, y, z] = punktImLappen(REGION_BY_ID.G5.centroid, [72, 34, 54], g5Idx++, totalG5);
     const id = `g5_k_${k.id}`;
     vaultNodeTo3dId.set(k.id, id);
-    const { color, isWarn } = knotenFarbe(k);
+    const { color, isWarn } = knotenFarbe(k, farben);
     const standMeta = KOENNEN[k.stand.koennen];
     const ort = gehirn ? ortVon(k, gehirn) : null;
     nodes.push({
@@ -666,7 +724,7 @@ function baueEchtesGehirn(
     const info = themaFachMap.get(th.thema);
     const belege = th.anfang.gesamt + th.durchgerechnet.gesamt;
     const allein = th.anfang.allein + th.durchgerechnet.allein;
-    const color = allein > 0 && allein >= belege - allein ? "#34D399" : "#FACC15";
+    const color = allein > 0 && allein >= belege - allein ? farben.ok : farben.st1;
     nodes.push({
       id,
       region: "G5",
@@ -708,7 +766,7 @@ function baueEchtesGehirn(
       r: 8,
       main: true,
       isNew: true,
-      color: "#34D399",
+      color: farben.ok,
       label: kuerze(a.titel, 24),
       sub:
         a.status === "bestaetigt"
@@ -727,8 +785,8 @@ function baueEchtesGehirn(
       abschluss: a,
     });
     const fachNodeId = a.cortex ? fachNodeByKey.get(a.cortex.toLowerCase()) : undefined;
-    if (fachNodeId) addEdge(fachNodeId, id, "#34D399", true);
-    else if (g1MainId) addEdge(g1MainId, id, "#34D399", true);
+    if (fachNodeId) addEdge(fachNodeId, id, farben.ok, true);
+    else if (g1MainId) addEdge(g1MainId, id, farben.ok, true);
   }
 
   // Real graph edges from gehirnAnsicht().kanten
@@ -736,7 +794,7 @@ function baueEchtesGehirn(
     const a = vaultNodeTo3dId.get(kante.von);
     const b = vaultNodeTo3dId.get(kante.nach);
     if (!a || !b) continue;
-    addEdge(a, b, kante.art === "verwechselbar" ? "#FB923C" : "#34D399", kante.staerke >= 0.4);
+    addEdge(a, b, kante.art === "verwechselbar" ? farben.due : farben.ok, kante.staerke >= 0.4);
   }
 
   // G6: Newest real chronicle entries
@@ -754,7 +812,7 @@ function baueEchtesGehirn(
       z,
       r: i === 0 ? 8 : 5.5,
       main: i === 0,
-      color: "#FB923C",
+      color: farben.due,
       label: kuerze(c.titel || satz, 22),
       sub: `${cTag ? tagKurz(cTag) : ""} ${uhrzeit(c.t)}`.trim(),
       badge: badge("G6"),
@@ -768,12 +826,12 @@ function baueEchtesGehirn(
     });
     if (c.ziel.art === "knoten") {
       const target = vaultNodeTo3dId.get(c.ziel.id);
-      if (target) addEdge(target, id, "#FB923C", false);
+      if (target) addEdge(target, id, farben.due, false);
     } else if (c.ziel.art === "fach") {
       const target = fachNodeByKey.get(c.ziel.fach.toLowerCase());
-      if (target) addEdge(target, id, "#FB923C", false);
+      if (target) addEdge(target, id, farben.due, false);
     } else if (g1MainId && i === 0) {
-      addEdge(g1MainId, id, "#FB923C", false);
+      addEdge(g1MainId, id, farben.due, false);
     }
   });
 
@@ -789,7 +847,7 @@ function baueEchtesGehirn(
       nodeId: n.id,
       fromId: n.id,
       toId: next.id,
-      color: REGION_BY_ID[n.region].hex,
+      color: regionFarbe(n.region, farben),
     };
   });
 
@@ -860,7 +918,7 @@ interface BrainVolumeLobe {
   ax: number;
   ay: number;
   az: number;
-  rgb: [number, number, number];
+  ton: "x1" | "x2" | "due" | "muted";
   strength: number;
 }
 
@@ -876,20 +934,21 @@ interface ProjectedLobe {
 }
 
 const BRAIN_VOLUME_LOBES: readonly BrainVolumeLobe[] = [
-  { cx: -4, cy: -12, cz: -34, ax: 146, ay: 80, az: 56, rgb: [147, 197, 253], strength: 0.92 },
-  { cx: -4, cy: -12, cz: 34, ax: 146, ay: 80, az: 56, rgb: [147, 197, 253], strength: 0.92 },
-  { cx: -50, cy: -26, cz: -28, ax: 96, ay: 68, az: 46, rgb: [165, 212, 255], strength: 0.7 },
-  { cx: -50, cy: -26, cz: 28, ax: 96, ay: 68, az: 46, rgb: [165, 212, 255], strength: 0.7 },
-  { cx: -22, cy: 36, cz: -48, ax: 82, ay: 42, az: 38, rgb: [147, 197, 253], strength: 0.65 },
-  { cx: -22, cy: 36, cz: 48, ax: 82, ay: 42, az: 38, rgb: [147, 197, 253], strength: 0.65 },
-  { cx: 88, cy: 74, cz: -26, ax: 48, ay: 32, az: 36, rgb: [251, 146, 60], strength: 0.78 },
-  { cx: 88, cy: 74, cz: 26, ax: 48, ay: 32, az: 36, rgb: [251, 146, 60], strength: 0.78 },
-  { cx: 28, cy: 68, cz: 0, ax: 24, ay: 36, az: 22, rgb: [148, 179, 214], strength: 0.7 },
-  { cx: 38, cy: 108, cz: 0, ax: 18, ay: 32, az: 18, rgb: [148, 179, 214], strength: 0.62 },
+  { cx: -4, cy: -12, cz: -34, ax: 146, ay: 80, az: 56, ton: "x1", strength: 0.92 },
+  { cx: -4, cy: -12, cz: 34, ax: 146, ay: 80, az: 56, ton: "x1", strength: 0.92 },
+  { cx: -50, cy: -26, cz: -28, ax: 96, ay: 68, az: 46, ton: "x2", strength: 0.7 },
+  { cx: -50, cy: -26, cz: 28, ax: 96, ay: 68, az: 46, ton: "x2", strength: 0.7 },
+  { cx: -22, cy: 36, cz: -48, ax: 82, ay: 42, az: 38, ton: "x1", strength: 0.65 },
+  { cx: -22, cy: 36, cz: 48, ax: 82, ay: 42, az: 38, ton: "x1", strength: 0.65 },
+  { cx: 88, cy: 74, cz: -26, ax: 48, ay: 32, az: 36, ton: "due", strength: 0.78 },
+  { cx: 88, cy: 74, cz: 26, ax: 48, ay: 32, az: 36, ton: "due", strength: 0.78 },
+  { cx: 28, cy: 68, cz: 0, ax: 24, ay: 36, az: 22, ton: "muted", strength: 0.7 },
+  { cx: 38, cy: 108, cz: 0, ax: 18, ay: 32, az: 18, ton: "muted", strength: 0.62 },
 ];
 
 function projectLobe3D(
   lobe: BrainVolumeLobe,
+  rgb: [number, number, number],
   yaw: number,
   pitch: number,
   zoom: number,
@@ -932,7 +991,7 @@ function projectLobe3D(
     rMajor: Math.sqrt(Math.max(4, (trace + disc) * 0.5)),
     rMinor: Math.sqrt(Math.max(4, (trace - disc) * 0.5)),
     angle: 0.5 * Math.atan2(2 * mxy, diff),
-    rgb: lobe.rgb,
+    rgb,
     strength: lobe.strength,
   };
 }
@@ -941,7 +1000,9 @@ function drawVolumetricGlassShell(
   ctx: CanvasRenderingContext2D,
   lobes: readonly ProjectedLobe[],
   pass: "back" | "front",
+  inkRgb: [number, number, number],
 ) {
+  const [ir, ig, ib] = inkRgb;
   for (const l of lobes) {
     const [r, g, b] = l.rgb;
     ctx.save();
@@ -961,9 +1022,9 @@ function drawVolumetricGlassShell(
       ctx.fill();
     } else {
       const glint = ctx.createRadialGradient(-0.34, -0.36, 0.02, -0.24, -0.26, 0.72);
-      glint.addColorStop(0, `rgba(226, 240, 255, ${(0.085 * l.strength).toFixed(3)})`);
+      glint.addColorStop(0, `rgba(${ir}, ${ig}, ${ib}, ${(0.085 * l.strength).toFixed(3)})`);
       glint.addColorStop(0.5, `rgba(${r}, ${g}, ${b}, ${(0.025 * l.strength).toFixed(3)})`);
-      glint.addColorStop(1, "rgba(147, 197, 253, 0)");
+      glint.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
       ctx.fillStyle = glint;
       ctx.beginPath();
       ctx.arc(0, 0, 1.0, 0, Math.PI * 2);
@@ -1173,24 +1234,27 @@ function makeGlowSprite(rgb: [number, number, number], size = 64): HTMLCanvasEle
   return off;
 }
 
-let glowSpriteCache: { sprites: Map<RegionId, HTMLCanvasElement>; coreSprite: HTMLCanvasElement | null } | null = null;
+let glowSpriteCache: { key: string; sprites: Map<RegionId, HTMLCanvasElement>; coreSprite: HTMLCanvasElement | null } | null = null;
 
-function holeGlowSprites() {
-  if (glowSpriteCache) return glowSpriteCache;
+function holeGlowSprites(farben: KortexFarben) {
+  const key = `${farben.x3}|${farben.x5}|${farben.x2}|${farben.x1}|${farben.ok}|${farben.due}|${farben.st1}`;
+  if (glowSpriteCache?.key === key) return glowSpriteCache;
   const sprites = new Map<RegionId, HTMLCanvasElement>();
+  const tint = hexToRgbTuple(farben.x1);
   for (const reg of REGIONS) {
+    const rgb = hexToRgbTuple(regionFarbe(reg.id, farben));
     const sp = makeGlowSprite(
       [
-        Math.round(reg.rgb[0] * 0.78 + 52 * 0.22),
-        Math.round(reg.rgb[1] * 0.78 + 112 * 0.22),
-        Math.round(reg.rgb[2] * 0.78 + 225 * 0.22),
+        Math.round(rgb[0] * 0.78 + tint[0] * 0.22),
+        Math.round(rgb[1] * 0.78 + tint[1] * 0.22),
+        Math.round(rgb[2] * 0.78 + tint[2] * 0.22),
       ],
       64,
     );
     if (sp) sprites.set(reg.id, sp);
   }
-  const coreSprite = makeGlowSprite([250, 204, 21], 64);
-  if (sprites.size > 0 || coreSprite) glowSpriteCache = { sprites, coreSprite };
+  const coreSprite = makeGlowSprite(hexToRgbTuple(farben.st1), 64);
+  if (sprites.size > 0 || coreSprite) glowSpriteCache = { key, sprites, coreSprite };
   return { sprites, coreSprite };
 }
 
@@ -1209,9 +1273,20 @@ function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   ctx.closePath();
 }
 
-function hexToRgbTuple(hex: string): [number, number, number] {
-  const clean = hex.replace("#", "");
-  const num = Number.parseInt(clean, 16);
+function hexToRgbTuple(farbe: string): [number, number, number] {
+  const s = farbe.trim();
+  const rgbMatch = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(s);
+  if (rgbMatch) return [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])];
+  const clean = s.replace("#", "");
+  if (clean.length === 3) {
+    return [
+      Number.parseInt(clean[0] + clean[0], 16),
+      Number.parseInt(clean[1] + clean[1], 16),
+      Number.parseInt(clean[2] + clean[2], 16),
+    ];
+  }
+  const num = Number.parseInt(clean.slice(0, 6), 16);
+  if (Number.isNaN(num)) return [230, 232, 234];
   return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
 }
 
@@ -1341,9 +1416,11 @@ export function GehirnVisualTab({
 
   const istLeer = istGehirnLeer(gehirn, brain, chronik, echteAbschluesse);
 
+  const [kortexFarben, setKortexFarben] = useState<KortexFarben>(KORTEX_FARBEN_FALLBACK);
+
   const { nodes: alleNodes, edges, growthSteps } = useMemo(
-    () => (istLeer ? { nodes: [], edges: [], growthSteps: [] } : baueEchtesGehirn(gehirn, brain, chronik, echteAbschluesse, sprache)),
-    [istLeer, gehirn, brain, chronik, echteAbschluesse, sprache],
+    () => (istLeer ? { nodes: [], edges: [], growthSteps: [] } : baueEchtesGehirn(gehirn, brain, chronik, echteAbschluesse, sprache, kortexFarben)),
+    [istLeer, gehirn, brain, chronik, echteAbschluesse, sprache, kortexFarben],
   );
   const alleNodeById = useMemo(
     () => Object.fromEntries(alleNodes.map((n) => [n.id, n])) as Record<string, CortexNode>,
@@ -1542,7 +1619,12 @@ export function GehirnVisualTab({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const { sprites, coreSprite } = holeGlowSprites();
+    const farben = leseKortexFarben(canvas);
+    setKortexFarben((prev) => (JSON.stringify(prev) === JSON.stringify(farben) ? prev : farben));
+    const [bgR, bgG, bgB] = hexToRgbTuple(farben.startGrund);
+    const [midR, midG, midB] = hexToRgbTuple(farben.startMitte);
+    const inkRgb = hexToRgbTuple(farben.startWort);
+    const { sprites, coreSprite } = holeGlowSprites(farben);
     const glowCanvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
     const glowCtx = glowCanvas?.getContext("2d") ?? null;
     const maskCanvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
@@ -1597,7 +1679,7 @@ export function GehirnVisualTab({
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = "#050912";
+      ctx.fillStyle = farben.startGrund;
       ctx.fillRect(0, 0, viewW, viewH);
 
       const growthRaw = cam.growthStart > 0 && st.growthSteps.length > 0 ? (now - cam.growthStart) / GROWTH_DURATION_MS : 2;
@@ -1624,10 +1706,10 @@ export function GehirnVisualTab({
       const centerX = isFullscreen ? (viewW - 260) / 2 : viewW / 2;
       const centerY = viewH / 2;
       const projectedLobes: ProjectedLobe[] = BRAIN_VOLUME_LOBES.map((lobe) =>
-        projectLobe3D(lobe, cam.yaw, cam.pitch, cam.zoom, fsBoost, centerX, centerY, cam.panX, cam.panY),
+        projectLobe3D(lobe, hexToRgbTuple(farben[lobe.ton]), cam.yaw, cam.pitch, cam.zoom, fsBoost, centerX, centerY, cam.panX, cam.panY),
       ).sort((a, b) => b.pz - a.pz);
 
-      drawVolumetricGlassShell(ctx, projectedLobes, "back");
+      drawVolumetricGlassShell(ctx, projectedLobes, "back", inkRgb);
 
       const projectedNodes: ProjectedNode[] = st.alleNodes.map((n) => ({ ...n, ...project3D(n.x, n.y, n.z) }));
       cam.projectedNodes = projectedNodes;
@@ -1734,7 +1816,7 @@ export function GehirnVisualTab({
           ctx.moveTo(src.sx, src.sy);
           ctx.lineTo(ix, iy);
           ctx.stroke();
-          ctx.fillStyle = "#FFFFFF";
+          ctx.fillStyle = farben.startWort;
           ctx.beginPath();
           ctx.arc(ix, iy, 4.6, 0, Math.PI * 2);
           ctx.fill();
@@ -1770,7 +1852,7 @@ export function GehirnVisualTab({
         ctx.fillStyle = n.color;
         ctx.fill();
         if (isSelected || isGrowthNode) {
-          ctx.strokeStyle = "#F8FAFC";
+          ctx.strokeStyle = farben.startWort;
           ctx.lineWidth = 1.3;
           ctx.stroke();
         }
@@ -1792,7 +1874,7 @@ export function GehirnVisualTab({
             depthAlpha,
             label: n.label,
             subText: showSub ? n.sub : null,
-            subColor: n.isNew || isGrowthNode ? "#FACC15" : n.color,
+            subColor: n.isNew || isGrowthNode ? farben.st1 : n.color,
             mustShow: isSelected || isGrowthNode,
             main: n.main,
           });
@@ -1800,7 +1882,7 @@ export function GehirnVisualTab({
       }
 
       ctx.globalAlpha = 1;
-      drawVolumetricGlassShell(ctx, projectedLobes.slice(-4), "front");
+      drawVolumetricGlassShell(ctx, projectedLobes.slice(-4), "front", inkRgb);
 
       const pillsToDraw: ProjectedPill[] = REGIONS.map((reg) => {
         const p = project3D(reg.pillPos[0], reg.pillPos[1], reg.pillPos[2], 1);
@@ -1833,7 +1915,7 @@ export function GehirnVisualTab({
         if (Math.hypot(cx - lbl.x, cy - lbl.y) > lbl.dotR + 18) {
           ctx.save();
           ctx.globalAlpha = lbl.depthAlpha * 0.45;
-          ctx.strokeStyle = "#CBD5E1";
+          ctx.strokeStyle = farben.muted;
           ctx.lineWidth = 0.85;
           ctx.beginPath();
           ctx.moveTo(lbl.x, lbl.y);
@@ -1845,11 +1927,11 @@ export function GehirnVisualTab({
         ctx.textAlign = "center";
         ctx.lineJoin = "round";
         ctx.lineWidth = 3;
-        ctx.strokeStyle = "rgba(5, 9, 18, 0.85)";
+        ctx.strokeStyle = `rgba(${bgR}, ${bgG}, ${bgB}, 0.85)`;
         ctx.font = "600 9.5px Inter, system-ui, sans-serif";
         const titleY = lbl.subText ? lbl.box.y0 + 9 : lbl.box.y0 + 10;
         ctx.strokeText(lbl.label, cx, titleY);
-        ctx.fillStyle = "#F3F6FC";
+        ctx.fillStyle = farben.startWort;
         ctx.fillText(lbl.label, cx, titleY);
         if (lbl.subText) {
           ctx.font = "500 8.5px ui-monospace, monospace";
@@ -1866,7 +1948,8 @@ export function GehirnVisualTab({
         const cProj = project3D(reg.centroid[0], reg.centroid[1], reg.centroid[2]);
         const isFocused = st.activeRegion === reg.id;
         const isDimmed = st.activeRegion !== "all" && !isFocused;
-        const [rr, rg, rb] = reg.rgb;
+        const regHex = regionFarbe(reg.id, farben);
+        const [rr, rg, rb] = hexToRgbTuple(regHex);
         ctx.save();
         ctx.globalAlpha = isDimmed ? 0.34 : 0.96;
         ctx.strokeStyle = `rgba(${rr}, ${rg}, ${rb}, ${isFocused ? 0.68 : 0.32})`;
@@ -1880,17 +1963,19 @@ export function GehirnVisualTab({
         const px = pill.sx - pill.w / 2;
         const py = pill.sy - pill.h / 2;
         drawRoundedRect(ctx, px, py, pill.w, pill.h, 10);
-        ctx.fillStyle = isFocused ? "rgba(15, 24, 43, 0.96)" : "rgba(9, 15, 28, 0.82)";
+        ctx.fillStyle = isFocused
+          ? `rgba(${midR}, ${midG}, ${midB}, 0.96)`
+          : `rgba(${bgR}, ${bgG}, ${bgB}, 0.82)`;
         ctx.fill();
-        ctx.strokeStyle = isFocused ? reg.hex : `rgba(${rr}, ${rg}, ${rb}, 0.58)`;
+        ctx.strokeStyle = isFocused ? regHex : `rgba(${rr}, ${rg}, ${rb}, 0.58)`;
         ctx.lineWidth = isFocused ? 1.5 : 1;
         ctx.stroke();
-        ctx.fillStyle = reg.hex;
+        ctx.fillStyle = regHex;
         ctx.beginPath();
         ctx.arc(px + 9, pill.sy, 2.8, 0, Math.PI * 2);
         ctx.fill();
         ctx.font = "600 9.5px ui-monospace, monospace";
-        ctx.fillStyle = "#F3F6FC";
+        ctx.fillStyle = farben.startWort;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         ctx.fillText(`${reg.id} ${spracheRef.current === "en" ? reg.shortNameEn : reg.shortName}`, px + 15, pill.sy + 0.5);
@@ -2294,6 +2379,7 @@ export function GehirnVisualTab({
     <canvas
       ref={canvasRef}
       data-testid="gehirn-3d-canvas"
+      data-theme="dunkel"
       width={CANVAS_W}
       height={CANVAS_H}
       className={isFullscreen ? "cw-c3d-canvas-fs" : "cw-c3d-canvas"}
@@ -2332,8 +2418,8 @@ export function GehirnVisualTab({
           <div className="cw-c3d-abschluss-kopf">
             <span className="cw-c3d-eyebrow">
               {t(
-                `OFFENE ABSCHLÜSSE (${echteSichtbar.length}) · INS GEHIRN ÜBERNEHMEN`,
-                `OPEN COMPLETIONS (${echteSichtbar.length}) · APPLY TO BRAIN`,
+                `Offene Abschlüsse (${echteSichtbar.length}) · Ins Gehirn übernehmen`,
+                `Open completions (${echteSichtbar.length}) · Apply to brain`,
               )}
             </span>
             {onOeffneWerkstatt && (

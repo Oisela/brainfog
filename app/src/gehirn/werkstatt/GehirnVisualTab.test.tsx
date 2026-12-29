@@ -7,7 +7,7 @@ import type { GehirnAnsicht } from "../../../../typen/GehirnAnsicht";
 import { tutorBrainErfahrungZurueck, type TutorBrainUebersicht } from "../../api";
 import { abschlussBus } from "../abschlussBus";
 import { ansicht, FACH1, knoten, stand } from "../testdaten";
-import { GehirnVisualTab } from "./GehirnVisualTab";
+import { GehirnVisualTab, leseKortexFarben } from "./GehirnVisualTab";
 
 vi.mock("../../api", async (original) => ({
   ...(await original<typeof import("../../api")>()),
@@ -435,3 +435,59 @@ describe("GehirnVisualTab echte Vault- & Cortex-Daten (AT2525)", () => {
     expect(titel()).toBe("Beugungsbedingung");
   });
 });
+
+describe("GehirnVisualTab Design-Tokens & Satzschreibung (Karte 3217)", () => {
+  it("liest Kortex-Tokens aus CSS-Variablen und fällt sauber auf Dunkel-Tokens zurück", () => {
+    const leerEl = document.createElement("div");
+    const standard = leseKortexFarben(leerEl);
+    expect(standard.x1).toBe("#9db7d8");
+    expect(standard.x2).toBe("#7fbfb8");
+    expect(standard.x3).toBe("#d9b25f");
+    expect(standard.x4).toBe("#e09f8c");
+    expect(standard.x5).toBe("#b1acd8");
+    expect(standard.st1).toBe("#d9b266");
+    expect(standard.ok).toBe("#9cc7a3");
+    expect(standard.due).toBe("#dc9a70");
+    expect(standard.accent).toBe("#a7c0ab");
+    expect(standard.ink).toBe("#e6e8ea");
+    expect(standard.startGrund).toBe("#0f1113");
+
+    const customEl = document.createElement("div");
+    customEl.style.setProperty("--x3", "#855715");
+    customEl.style.setProperty("--st1", "#7d5a12");
+    customEl.style.setProperty("--ok", "#3b6b49");
+    customEl.style.setProperty("--due", "#984a25");
+    customEl.style.setProperty("--start-grund", "#111214");
+    document.body.appendChild(customEl);
+    try {
+      const gelesen = leseKortexFarben(customEl);
+      expect(gelesen.x3).toBe("#855715");
+      expect(gelesen.st1).toBe("#7d5a12");
+      expect(gelesen.ok).toBe("#3b6b49");
+      expect(gelesen.due).toBe("#984a25");
+      expect(gelesen.startGrund).toBe("#111214");
+    } finally {
+      customEl.remove();
+    }
+  });
+
+  it("zeigt die Überschrift für offene Abschlüsse in Satzschreibung statt Großbuchstaben", async () => {
+    const { gehirn, brain, chronik } = echteVaultDaten();
+    abschlussBus.melde({
+      art: "lektion",
+      titel: "Beugung am Einzelspalt",
+      zusammenfassung: "1 Aufgabe allein gelöst",
+      cortex: "E4",
+    });
+
+    await act(async () => {
+      root.render(<GehirnVisualTab gehirnDaten={gehirn} brainDaten={brain} chronikDaten={chronik} />);
+    });
+
+    const eyebrow = host.querySelector(".cw-c3d-eyebrow")?.textContent ?? "";
+    expect(eyebrow).toBe("Offene Abschlüsse (1) · Ins Gehirn übernehmen");
+    expect(eyebrow).not.toContain("OFFENE ABSCHLÜSSE");
+    expect(host.querySelector('[data-testid="gehirn-3d-canvas"]')?.getAttribute("data-theme")).toBe("dunkel");
+  });
+});
+

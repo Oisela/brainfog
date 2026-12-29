@@ -194,12 +194,12 @@ export function EchteBloch3dBuehne({
     renderer.domElement.className = "cw-3d-canvas";
     host.appendChild(renderer.domElement);
 
-    const accent = leseFarbe(host, "--accent", "#d4a853");
-    const ok = leseFarbe(host, "--ok", "#3f9f6f");
-    const due = leseFarbe(host, "--due", "#e09f3e");
-    const rule = leseFarbe(host, "--rule-stark", "#6b7280");
-    const muted = leseFarbe(host, "--muted", "#8b929e");
-    const x1 = leseFarbe(host, "--x1", "#4b83d8");
+    const accent = leseFarbe(host, "--accent", "#4a5d4e");
+    const ok = leseFarbe(host, "--ok", "#3b6b49");
+    const due = leseFarbe(host, "--due", "#984a25");
+    const rule = leseFarbe(host, "--rule-stark", "#7d848d");
+    const muted = leseFarbe(host, "--muted", "#5c636e");
+    const x1 = leseFarbe(host, "--x1", "#3d5a80");
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(35, w / h, 0.1, 40);
@@ -532,11 +532,11 @@ export function EchteGauss3dBuehne({ radius, laenge }: { radius: number; laenge:
     renderer.domElement.className = "cw-3d-canvas";
     host.appendChild(renderer.domElement);
 
-    const accent = leseFarbe(host, "--accent", "#d4a853");
-    const ok = leseFarbe(host, "--ok", "#3f9f6f");
-    const due = leseFarbe(host, "--due", "#e09f3e");
-    const bad = leseFarbe(host, "--bad", "#d64545");
-    const x1 = leseFarbe(host, "--x1", "#4b83d8");
+    const accent = leseFarbe(host, "--accent", "#4a5d4e");
+    const ok = leseFarbe(host, "--ok", "#3b6b49");
+    const due = leseFarbe(host, "--due", "#984a25");
+    const bad = leseFarbe(host, "--bad", "#a3402f");
+    const x1 = leseFarbe(host, "--x1", "#3d5a80");
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(35, w / h, 0.1, 40);
