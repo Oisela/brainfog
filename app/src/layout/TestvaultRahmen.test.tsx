@@ -58,4 +58,24 @@ describe("TestvaultRahmen", () => {
     act(() => root?.unmount());
     expect(zeige(undefined).innerHTML).toBe("<p>Inhalt</p>");
   });
+
+  it("fängt Render-Fehler auch im echten Vault produktiv ab", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    function Absturz(): never {
+      throw new Error("echter-vault-fehler");
+    }
+    const el = document.createElement("div");
+    root = createRoot(el);
+    act(() =>
+      root!.render(
+        <TestvaultRahmen test={false}>
+          <Absturz />
+        </TestvaultRahmen>,
+      ),
+    );
+    const meldung = el.querySelector('[role="alert"]');
+    expect(meldung).not.toBeNull();
+    expect(meldung?.textContent).toContain("Etwas ist schiefgelaufen");
+    expect(meldung?.textContent).toContain("echter-vault-fehler");
+  });
 });

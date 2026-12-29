@@ -517,3 +517,43 @@ body:has(.testvault-streifen) .live-marke {
 .kopf-mitte:not(:has(> :not(.kopf-marken:empty))) {
   display: none;
 }
+
+/* Productive error boundary and boot fallback (FehlerGrenze.tsx). */
+.fehler-grenze {
+  flex: 1;
+  min-width: 0;
+  padding: var(--s6) var(--seite-rand);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+}
+.fehler-grenze-karte {
+  max-width: var(--zeile-max);
+  min-width: 0;
+  padding: var(--s5);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s3);
+}
+.fehler-grenze-detail {
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--bad);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--bad);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  overflow-wrap: anywhere;
+}
+.fehler-grenze-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}

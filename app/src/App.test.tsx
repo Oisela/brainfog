@@ -15,11 +15,13 @@ const tauri = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => tauri);
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
+const shellTest = vi.hoisted(() => ({ wirf: false }));
 // The shell and its pages have tests of their own; here only what App puts around them counts.
 vi.mock("./layout/Shell", async () => {
   const { useVault } = await import("./vault");
   return {
     Shell: function Shell({ start, erststart }: { start?: string; erststart?: boolean }) {
+      if (shellTest.wirf) throw new Error("shell-absturz");
       const { wechsle } = useVault();
       return (
         <div data-testid="shell" data-start={start} data-erststart={erststart ? "1" : "0"}>
@@ -68,6 +70,8 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  shellTest.wirf = false;
+  location.hash = "";
   localStorage.clear();
   befehle = {
     vault_info: () => vault,
@@ -213,5 +217,33 @@ describe("App", () => {
     befehle.dateien_vaults = () => [{ id: "a", name: "Uni", pfad: "/uni" }];
     await starte();
     expect(finde("shell")?.getAttribute("data-start")).toBe("heute");
+  });
+
+  it("opens Verbindungen from the Claude banner without unmounting Shell or resetting start/erststart (VF-25)", async () => {
+    localStorage.setItem(CLAUDE_OFFEN_KEY, "1");
+    befehle.dateien_vaults = () => [{ id: "a", name: "Uni", pfad: "/uni" }];
+    await starte();
+    const shellVorher = finde("shell");
+    expect(shellVorher).not.toBeNull();
+    expect(shellVorher?.getAttribute("data-start")).toBe("heute");
+    expect(shellVorher?.getAttribute("data-erststart")).toBe("0");
+
+    await klick("Claude verbinden");
+    expect(location.hash).toBe("#einstellungen/verbindungen");
+    expect(finde("shell")).toBe(shellVorher);
+    expect(finde("shell")?.getAttribute("data-start")).toBe("heute");
+    expect(finde("shell")?.getAttribute("data-erststart")).toBe("0");
+  });
+
+  it("catches render errors in a real vault via FehlerGrenze (VF-25)", async () => {
+    const fehlerLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    shellTest.wirf = true;
+    befehle.dateien_vaults = () => [{ id: "a", name: "Uni", pfad: "/uni" }];
+    await starte();
+    const meldung = wurzel.querySelector('[role="alert"]');
+    expect(meldung).not.toBeNull();
+    expect(meldung?.textContent).toContain("Etwas ist schiefgelaufen");
+    expect(meldung?.textContent).toContain("shell-absturz");
+    fehlerLog.mockRestore();
   });
 });

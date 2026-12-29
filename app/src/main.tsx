@@ -8,6 +8,7 @@ import { starteSpur } from "./feedback/ringpuffer";
 import { geraeteAnwenden } from "./sprache/api";
 import { detectPlatform } from "./update/release";
 import { startOk } from "./update/sicherheit";
+import { zeigeStartFehler } from "./layout/FehlerGrenze";
 import "./design/schriften/schriften.css";
 import "./design/tokens.css";
 import "./design/base.css";
@@ -85,5 +86,8 @@ if (nebenFenster) {
         })
         .catch(() => {});
     }
+  }).catch((err) => {
+    console.error("App-Start fehlgeschlagen:", err);
+    zeigeStartFehler(document.getElementById("root"), err);
   });
 }
