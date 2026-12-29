@@ -631,6 +631,9 @@ impl TutorKasten {
             // stays out: a sheet's text may hold its solution.
             let t = if h["typ"] == "pdf" {
                 let mut t = json!({"typ": "pdf", "quelle": h["quelle"], "seite": h["seite"], "titel": h["titel"]});
+                if h["hinweis"].is_string() {
+                    t["hinweis"] = h["hinweis"].clone();
+                }
                 if h["fremdes_fach"].is_string() {
                     t["fremdes_fach"] = h["fremdes_fach"].clone();
                 }
