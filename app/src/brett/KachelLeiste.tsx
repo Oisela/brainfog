@@ -41,16 +41,25 @@ export function dateiname(el: BrettLiegend): string | undefined {
   return el.art === "bild" ? el.pfad.split("/").at(-1) : undefined;
 }
 
-/** Extra screen-pixel lift for tiles with a `.kachel-datei` / title / `.lb-kopf` above them (up to 36 px world height + 8 px gap vs. 8 px base lift, #2436, 3008, 3398). */
+/** Extra screen-pixel lift for tiles with a `.kachel-datei` / title / `.lb-kopf` / `.brett-ausschnitt-quelle` above them (up to 36 px world height + 8 px gap vs. 8 px base lift, #2436, 3008, 3398). */
 export function ueberDemNamen(el: BrettLiegend, k: number): number {
-  return el.art === "notiz" || el.art === "pdf" || el.art === "loesungsblatt" || el.art === "gruppe" || el.art === "ausschnitt" || dateiname(el)
+  return (
+    el.art === "notiz" ||
+    el.art === "pdf" ||
+    el.art === "loesungsblatt" ||
+    el.art === "gruppe" ||
+    el.art === "ausschnitt" ||
+    (el.art === "web" && Boolean(el.auszug || el.bild)) ||
+    dateiname(el)
+  )
     ? Math.max(0, 36 * k)
     : 0;
 }
 
 const LEISTE_H = 30;
-const LEISTE_SEITE_H = 120;
-const LEISTE_HALBE_B = 64;
+// Up to 5 buttons (notiz with ziel: 5×24 + 4×4 + 2×2 + 2×1 = 142 px; half 71 px + 4 px air = 75 px).
+const LEISTE_SEITE_H = 144;
+const LEISTE_HALBE_B = 75;
 export const LEISTE_ABSTAND = 8;
 const LEISTE_LUFT = 4;
 
