@@ -318,8 +318,15 @@ mod pc_ton_plattform {
         }
     }
 
+    /// Builds a host subprocess command without AppImage library overrides.
+    fn host_cmd(programm: &str) -> Command {
+        let mut cmd = Command::new(programm);
+        lern_core::sync::ohne_konsole(&mut cmd);
+        cmd
+    }
+
     fn parec_da() -> bool {
-        Command::new("parec")
+        host_cmd("parec")
             .arg("--version")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -328,14 +335,14 @@ mod pc_ton_plattform {
     }
 
     fn monitor_finden() -> Result<String, PcTonStand> {
-        let quellen = Command::new("pactl")
+        let quellen = host_cmd("pactl")
             .args(["list", "short", "sources"])
             .output()
             .map_err(|_| PcTonStand::nein(FEHLT))?;
         if !quellen.status.success() {
             return Err(PcTonStand::nein(KEIN_MONITOR));
         }
-        let standard_sink = Command::new("pactl")
+        let standard_sink = host_cmd("pactl")
             .arg("get-default-sink")
             .output()
             .ok()
@@ -362,7 +369,7 @@ mod pc_ton_plattform {
         }
         let geraet =
             monitor_finden().map_err(|s| s.grund.unwrap_or_else(|| KEIN_MONITOR.into()))?;
-        let mut cmd = Command::new("parec");
+        let mut cmd = host_cmd("parec");
         cmd.args([
             &format!("--device={geraet}"),
             &format!("--rate={RATE}"),
@@ -554,6 +561,22 @@ mod pc_ton_plattform {
                 grund.contains("daemon weg"),
                 "unerwarteter Abbruchgrund: {grund}"
             );
+        }
+
+        #[test]
+        fn host_cmd_setzt_programm_und_wendet_ohne_konsole_an() {
+            let cmd = host_cmd("parec");
+            let mut erwartet = Command::new("parec");
+            lern_core::sync::ohne_konsole(&mut erwartet);
+
+            assert_eq!(cmd.get_program(), "parec");
+            assert_eq!(cmd.get_args().count(), 0);
+            let envs = |c: &Command| -> Vec<_> {
+                c.get_envs()
+                    .map(|(k, v)| (k.to_os_string(), v.map(std::ffi::OsStr::to_os_string)))
+                    .collect()
+            };
+            assert_eq!(envs(&cmd), envs(&erwartet));
         }
     }
 }
