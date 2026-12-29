@@ -322,7 +322,7 @@ fn theorie_restfrist(fristen: TheorieFristen, verbraucht: Duration) -> TheorieFr
 
 /// What the log shows of the theory of `plan_id`: tiles handed to the probe and finished sections.
 fn theorie_zeilen(vault: &Vault, plan_id: &str) -> usize {
-    lern_core::bretter::protokoll::lesen(vault, None).map_or(0, |log| {
+    lern_core::bretter::protokoll::lesen_ref(vault, None).map_or(0, |log| {
         log.iter()
             .filter(|e| {
                 matches!(
@@ -334,9 +334,17 @@ fn theorie_zeilen(vault: &Vault, plan_id: &str) -> usize {
     })
 }
 
+async fn theorie_zeilen_async(vault: &Vault, plan_id: &str) -> usize {
+    let vault = vault.clone();
+    let plan_id = plan_id.to_string();
+    tokio::task::spawn_blocking(move || theorie_zeilen(&vault, &plan_id))
+        .await
+        .unwrap_or(0)
+}
+
 /// `runde`, or why it was given up: no heartbeat/progress for `fristen.planung` or overall cap
-/// `fristen.lauf_gesamt` before the first theory line (`Err((false, ..))`), or nothing new for
-/// `stille` / `gesamt` since `beginn` (`Err((true, ..))`).
+/// `fristen.lauf_gesamt` before the first theory line (`Err((false, ..))`), or no heartbeat/tile
+/// progress for `stille` / overall `gesamt` since `beginn` (`Err((true, ..))`).
 async fn bis_theorie_haengt<T>(
     vault: &Vault,
     plan_id: Option<&str>,
@@ -351,7 +359,10 @@ async fn bis_theorie_haengt<T>(
         .min(fristen.planung)
         .min(fristen.gesamt)
         .min(fristen.lauf_gesamt);
-    let mut zeilen = plan_id.map_or(0, |id| theorie_zeilen(vault, id));
+    let mut zeilen = match plan_id {
+        Some(id) => theorie_zeilen_async(vault, id).await,
+        None => 0,
+    };
     let mut stand = aktivitaet.map_or(0, |a| a.load(Ordering::Relaxed));
     let planung_start = Instant::now();
     let mut zuletzt = planung_start;
@@ -369,21 +380,24 @@ async fn bis_theorie_haengt<T>(
             () = tokio::time::sleep(schlaf) => {}
         }
         if let Some(id) = plan_id {
-            let neu = theorie_zeilen(vault, id);
+            let neu = tokio::select! {
+                r = &mut runde => return Ok(r),
+                n = theorie_zeilen_async(vault, id) => n,
+            };
             if neu > zeilen {
                 zeilen = neu;
                 zuletzt = Instant::now();
                 beginn.get_or_insert(zuletzt);
             }
         }
-        let Some(beginn) = beginn else {
-            if let Some(a) = aktivitaet {
-                let neu = a.load(Ordering::Relaxed);
-                if neu != stand {
-                    stand = neu;
-                    zuletzt = Instant::now();
-                }
+        if let Some(a) = aktivitaet {
+            let neu = a.load(Ordering::Relaxed);
+            if neu != stand {
+                stand = neu;
+                zuletzt = Instant::now();
             }
+        }
+        let Some(beginn) = beginn else {
             if planung_start.elapsed() >= fristen.lauf_gesamt {
                 return Err((false, planung_timeout_text(fristen.lauf_gesamt)));
             }
@@ -468,6 +482,7 @@ async fn plan_und_theorie<F: Future<Output = Result<FreiErgebnis, String>>>(
         &plan,
         &mut antwort,
         theorie_fristen,
+        aktivitaet,
         on_schreiben,
         abbrechen,
         |a| frage(a, false),
@@ -490,6 +505,7 @@ async fn theorie_nachbauen<F: Future<Output = Result<FreiErgebnis, String>>>(
     plan: &LektionPlan,
     antwort: &mut FreiErgebnis,
     fristen: TheorieFristen,
+    aktivitaet: &AtomicU64,
     mut on_schreiben: impl FnMut(),
     abbrechen: impl Fn(),
     frage: impl Fn(String) -> F,
@@ -536,7 +552,7 @@ async fn theorie_nachbauen<F: Future<Output = Result<FreiErgebnis, String>>>(
             Some(plan_id),
             fristen,
             Some(beginn),
-            None,
+            Some(aktivitaet),
             frage(auftrag),
         )
         .await;
@@ -1053,6 +1069,22 @@ pub async fn tutor_uebung_selbst(
         .map_err(|e| e.to_string())
 }
 
+fn uebung_von_vorn_mit(vault: &Vault, tutor: &TutorState, brett: &str) -> Result<String, String> {
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let plan =
+        uebung::von_vorn(vault, brett, Local::now().fixed_offset()).map_err(|e| e.to_string())?;
+    verlasse(tutor, vault)?;
+    *tutor.frei.lock().unwrap_or_else(|e| e.into_inner()) = FreiChat::leer_zum_brett(brett);
+    // Invalidate any reader that raced after `verlasse` and clear stale pending proposals.
+    tutor.frei_stand.fetch_add(1, Ordering::SeqCst);
+    tutor
+        .wartend
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    Ok(plan)
+}
+
 /// „Von vorn“ (UE7): the exercise starts again at its first part. The core writes the plan once
 /// more under a new ID (the old run stays in the log); the tutor's talk of this board is left
 /// as it is in the log and a new, empty one takes its place. The app clears the board (WB1).
@@ -1064,12 +1096,7 @@ pub async fn tutor_uebung_von_vorn(
     brett: String,
 ) -> Result<String, String> {
     let vault = aktueller_vault(&state)?;
-    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let plan =
-        uebung::von_vorn(&vault, &brett, Local::now().fixed_offset()).map_err(|e| e.to_string())?;
-    verlasse(&tutor, &vault)?;
-    *tutor.frei.lock().unwrap_or_else(|e| e.into_inner()) = FreiChat::leer_zum_brett(&brett);
-    Ok(plan)
+    uebung_von_vorn_mit(&vault, &tutor, &brett)
 }
 
 /// The exercise the tutor started in the chat (0.7, A8), for the window: the last
@@ -1338,6 +1365,7 @@ mod tests {
             &plan,
             &mut antwort,
             THEORIE_FRISTEN,
+            &AtomicU64::new(0),
             || schreiben_aufrufe += 1,
             || {},
             |auftrag| {
@@ -1382,6 +1410,7 @@ mod tests {
             &plan,
             &mut antwort,
             THEORIE_FRISTEN,
+            &AtomicU64::new(0),
             || {},
             || {},
             |auftrag| {
@@ -1430,6 +1459,7 @@ mod tests {
             &plan,
             &mut antwort,
             THEORIE_FRISTEN,
+            &AtomicU64::new(0),
             || {},
             || {},
             |_| {
@@ -1644,6 +1674,7 @@ mod tests {
             &plan,
             &mut antwort,
             fristen,
+            &AtomicU64::new(0),
             || {},
             || {},
             |_| async {
@@ -1683,6 +1714,7 @@ mod tests {
                 &plan,
                 &mut antwort,
                 KURZ,
+                &AtomicU64::new(0),
                 || {},
                 || {},
                 |_| std::future::ready(Err(fehler.to_string())),
@@ -1752,6 +1784,7 @@ mod tests {
             &plan,
             &mut antwort,
             THEORIE_FRISTEN,
+            &AtomicU64::new(0),
             || schreiben_aufrufe += 1,
             || {},
             |_| {
@@ -2451,5 +2484,234 @@ mod tests {
     fn ue_gesamt_frist_stays_well_below_sixteen_minutes() {
         assert!(UEBUNG_PLANUNG_FRIST <= Duration::from_secs(120));
         assert!(UEBUNG_GESAMT_FRIST <= Duration::from_secs(10 * 60));
+    }
+
+    /// VB-08: active theory creation streaming live heartbeats must not be killed at `stille`
+    /// (120 s in production) before the first tile lands in the log.
+    #[tokio::test]
+    async fn theory_followup_with_heartbeats_continues_past_silence_limit() {
+        let (_d, _drive, v, wunsch) = blatt_mit_theorie();
+        let plan_id = lern_core::Id::new().to_string();
+        let fristen = TheorieFristen {
+            stille: Duration::from_millis(120),
+            gesamt: Duration::from_secs(2),
+            planung: Duration::from_secs(2),
+            lauf_gesamt: Duration::from_secs(4),
+        };
+        let aktivitaet = AtomicU64::new(0);
+        let (antwort, plan) = plan_und_theorie(
+            &v,
+            &wunsch,
+            "Blatt lesen".into(),
+            Some(&plan_id),
+            fristen,
+            &aktivitaet,
+            || {},
+            || panic!("active theory creation with heartbeats must not abort"),
+            |_, planen| {
+                let a = &aktivitaet;
+                let v = &v;
+                let plan_id = &plan_id;
+                async move {
+                    if planen {
+                        Ok(text_ergebnis(PLAN_ZWEI))
+                    } else {
+                        for _ in 0..8 {
+                            tokio::time::sleep(Duration::from_millis(30)).await;
+                            a.fetch_add(1, Ordering::Relaxed);
+                        }
+                        lege_theorie_abschnitt(v, plan_id, 0);
+                        lege_theorie_abschnitt(v, plan_id, 1);
+                        Ok(leeres_ergebnis(0.))
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(plan.schritte.len(), 2);
+        assert!(antwort.warnungen.is_empty(), "{:?}", antwort.warnungen);
+        assert!(fehlende_theorie_punkte(&v, &plan_id, 2).is_empty());
+    }
+
+    /// VB-08: even with continuous live heartbeats during theory follow-up, a runaway build is
+    /// still capped by `fristen.gesamt` and keeps the plan with a warning.
+    #[tokio::test]
+    async fn theory_followup_with_endless_heartbeats_stops_at_total_cap() {
+        let (_d, _drive, v, wunsch) = blatt_mit_theorie();
+        let plan_id = lern_core::Id::new().to_string();
+        let fristen = TheorieFristen {
+            stille: Duration::from_millis(120),
+            gesamt: Duration::from_millis(260),
+            planung: Duration::from_secs(2),
+            lauf_gesamt: Duration::from_secs(4),
+        };
+        let aktivitaet = AtomicU64::new(0);
+        let gestoppt = std::cell::Cell::new(0usize);
+        let los = Instant::now();
+        let (antwort, plan) = plan_und_theorie(
+            &v,
+            &wunsch,
+            "Blatt lesen".into(),
+            Some(&plan_id),
+            fristen,
+            &aktivitaet,
+            || {},
+            || gestoppt.set(gestoppt.get() + 1),
+            |_, planen| {
+                let a = &aktivitaet;
+                async move {
+                    if planen {
+                        Ok(text_ergebnis(PLAN_ZWEI))
+                    } else {
+                        for _ in 0..10_000 {
+                            tokio::time::sleep(Duration::from_millis(25)).await;
+                            a.fetch_add(1, Ordering::Relaxed);
+                        }
+                        Ok(leeres_ergebnis(0.))
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            los.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            los.elapsed()
+        );
+        assert_eq!(gestoppt.get(), 1);
+        assert_eq!(plan.schritte.len(), 2);
+        assert!(
+            antwort
+                .warnungen
+                .iter()
+                .any(|w| w.contains("noch nicht fertig") && !w.contains("nichts Neues")),
+            "{:?}",
+            antwort.warnungen
+        );
+    }
+
+    /// VB-08: once `beginn` transitions from `None` to `Some` after an early tile, live
+    /// heartbeats must still keep `stille` from aborting active work.
+    #[tokio::test]
+    async fn early_tile_then_heartbeats_continues_past_silence_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let plan_id = lern_core::Id::new().to_string();
+        let fristen = TheorieFristen {
+            stille: Duration::from_millis(120),
+            gesamt: Duration::from_secs(2),
+            planung: Duration::from_secs(2),
+            lauf_gesamt: Duration::from_secs(4),
+        };
+        let aktivitaet = AtomicU64::new(0);
+        let r = bis_theorie_haengt(
+            &v,
+            Some(&plan_id),
+            fristen,
+            None,
+            Some(&aktivitaet),
+            async {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                lege_theorie_abschnitt(&v, &plan_id, 0);
+                for _ in 0..8 {
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                    aktivitaet.fetch_add(1, Ordering::Relaxed);
+                }
+                "fertig"
+            },
+        )
+        .await;
+        assert_eq!(r, Ok("fertig"));
+    }
+
+    /// VB-08: `theorie_zeilen_async` runs on Tokio's blocking pool via `protokoll::lesen_ref` and
+    /// counts `wb_probe_bitte` and `wb_abschnitt` entries matching only `plan_id`.
+    #[tokio::test]
+    async fn theorie_zeilen_async_counts_matching_entries_via_blocking_pool() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let plan_id = lern_core::Id::new().to_string();
+        let fremd_id = lern_core::Id::new().to_string();
+        assert_eq!(theorie_zeilen_async(&v, &plan_id).await, 0);
+
+        let jetzt = Local::now().fixed_offset();
+        let neu = lern_core::tafeln::neu(
+            &v,
+            "Probe",
+            lern_core::tafeln::Quelle::Geruest(
+                r#"<div data-schritt="1" data-teil="t0">Probe</div>"#,
+            ),
+            None,
+            &[],
+            jetzt,
+        )
+        .unwrap();
+        let tafel = lern_core::tafeln::schreiben(&v, &neu).unwrap().id;
+        lern_core::bretter::protokoll::schreibe(
+            &v,
+            serde_json::json!({
+                "art": "wb_probe_bitte",
+                "plan": plan_id,
+                "tafel": tafel,
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            jetzt,
+        )
+        .unwrap();
+        lege_theorie_abschnitt(&v, &plan_id, 0);
+        lege_theorie_abschnitt(&v, &fremd_id, 0);
+
+        assert_eq!(theorie_zeilen_async(&v, &plan_id).await, 2);
+        assert_eq!(theorie_zeilen_async(&v, &fremd_id).await, 1);
+    }
+
+    /// VB-08: `tutor_uebung_von_vorn` bumps `frei_stand`, clears pending `wartend` proposals, and
+    /// replaces `tutor.frei` with a fresh board chat.
+    #[test]
+    fn von_vorn_invalidates_frei_stand_clears_wartend_and_resets_board_chat() {
+        use lern_core::dialog::{WerkzeugAufruf, Werkzeugkasten};
+
+        let (_d, _drive, v, wunsch) = blatt_mit_theorie();
+        let plan = uebung::plan_aus(PLAN_ZWEI).unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let b = uebung::beginne(&v, &wunsch, &plan, jetzt).unwrap();
+
+        let tutor = TutorState::default();
+        *tutor.frei.lock().unwrap() = FreiChat::leer_zum_brett(&b.kopf.id);
+        let mut kasten = lern_mcp::tutor::TutorKasten::neu(
+            v.clone(),
+            &lern_core::skills::waehle(lern_core::skills::FREI),
+            jetzt,
+        )
+        .unwrap();
+        let aufruf = WerkzeugAufruf {
+            id: "1".into(),
+            name: "eingang_vorschlag".into(),
+            eingabe: serde_json::json!({"titel": "Alt", "text": "Vorschlag aus altem Lauf"}),
+        };
+        assert!(!kasten.ausfuehren(&aufruf).fehler);
+        for vorhaben in kasten.vorhaben() {
+            tutor
+                .wartend
+                .lock()
+                .unwrap()
+                .insert(vorhaben.id.clone(), vorhaben.clone());
+        }
+        assert_eq!(tutor.wartend.lock().unwrap().len(), 1);
+        let stand_vorher = tutor.frei_stand.load(Ordering::SeqCst);
+
+        let neuer_plan = uebung_von_vorn_mit(&v, &tutor, &b.kopf.id).unwrap();
+        assert!(!neuer_plan.is_empty());
+        assert!(tutor.frei_stand.load(Ordering::SeqCst) > stand_vorher);
+        assert!(tutor.wartend.lock().unwrap().is_empty());
+        let chat = tutor.frei.lock().unwrap();
+        assert_eq!(chat.brett(), Some(b.kopf.id.as_str()));
+        assert!(chat.verlauf().is_empty());
     }
 }
