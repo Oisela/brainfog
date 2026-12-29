@@ -190,6 +190,12 @@ pub fn leere_puffer() {
     puffer::leeren();
 }
 
+/// Snapshot of `(file_entries, folder_entries, raw_bytes)` for integration tests.
+#[doc(hidden)]
+pub fn puffer_stand() -> (usize, usize, usize) {
+    puffer::stand()
+}
+
 /// `gelesen` is now; tests pass a later time to make the buffer trust what it holds.
 fn read_at(dir: &Path, gelesen: std::time::SystemTime) -> Result<Arc<LogRead>> {
     let entries = match std::fs::read_dir(dir) {
@@ -392,11 +398,7 @@ mod puffer {
             mut eintrag: Eintrag,
             max_roh_gesamt: usize,
         ) {
-            if let Some(alt) = self.eintraege.remove(&path) {
-                if let Some(r) = &alt.roh {
-                    self.roh_bytes -= r.len();
-                }
-            }
+            self.remove(&path);
             if self.eintraege.len() >= MAX_EINTRAEGE {
                 self.clear();
             }
@@ -433,12 +435,10 @@ mod puffer {
             self.eintraege.insert(path, eintrag);
         }
 
-        #[cfg(test)]
         pub(super) fn len(&self) -> usize {
             self.eintraege.len()
         }
 
-        #[cfg(test)]
         pub(super) fn roh_bytes(&self) -> usize {
             self.roh_bytes
         }
@@ -487,27 +487,13 @@ mod puffer {
         lock(&ORDNER).clear();
     }
 
-    #[cfg(test)]
-    pub(super) fn datei_roh_len(path: &Path) -> Option<usize> {
-        lock(&DATEIEN)
-            .get(path)
-            .map(|e| e.roh.as_ref().map_or(0, Vec::len))
-    }
-
-    #[cfg(test)]
-    pub(super) fn gesamt_roh_bytes() -> (usize, usize) {
-        let p = lock(&DATEIEN);
-        (p.roh_bytes(), p.exakte_roh_summe())
-    }
-
-    #[cfg(test)]
-    pub(super) fn hat_datei(path: &Path) -> bool {
-        lock(&DATEIEN).get(path).is_some()
-    }
-
-    #[cfg(test)]
-    pub(super) fn hat_ordner(dir: &Path) -> bool {
-        lock(&ORDNER).contains_key(dir)
+    pub(super) fn stand() -> (usize, usize, usize) {
+        let (dateien, roh_bytes) = {
+            let d = lock(&DATEIEN);
+            (d.len(), d.roh_bytes())
+        };
+        let ordner = lock(&ORDNER).len();
+        (dateien, ordner, roh_bytes)
     }
 
     /// All files of a folder merged in time order. Kept while every file is the one it was.
@@ -612,6 +598,16 @@ mod puffer {
         stempel: Option<Stempel>,
         gelesen: SystemTime,
     ) -> Result<Gelesen> {
+        lies_gen_in(DATEIEN.get_or_init(Mutex::default), path, stempel, gelesen)
+    }
+
+    pub(super) fn lies_gen_in(
+        puffer: &Mutex<DateiPuffer>,
+        path: &Path,
+        stempel: Option<Stempel>,
+        gelesen: SystemTime,
+    ) -> Result<Gelesen> {
+        let sperre = || puffer.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(s) = stempel else {
             return Ok(Gelesen {
                 datei: Arc::new(parse_file(path)?),
@@ -619,7 +615,7 @@ mod puffer {
                 wuchs: None,
             });
         };
-        if let Some(e) = lock(&DATEIEN).get(path) {
+        if let Some(e) = sperre().get(path) {
             if !e.jung && e.stempel == s {
                 return Ok(Gelesen {
                     datei: Arc::clone(&e.datei),
@@ -629,7 +625,7 @@ mod puffer {
             }
         }
         let bytes = std::fs::read(path).map_err(io(path))?;
-        let alt = lock(&DATEIEN).remove(path);
+        let alt = sperre().remove(path);
         let sicher = s.zuletzt + UNSICHER <= gelesen;
         let aktiv = !gelesen
             .duration_since(s.geaendert)
@@ -666,7 +662,7 @@ mod puffer {
             gen,
             roh_alter: 0,
         };
-        lock(&DATEIEN).einfuegen(path.to_path_buf(), eintrag, MAX_ROH_GESAMT);
+        sperre().einfuegen(path.to_path_buf(), eintrag, MAX_ROH_GESAMT);
         Ok(Gelesen { datei, gen, wuchs })
     }
 }
@@ -880,13 +876,8 @@ mod tests {
             .collect()
     }
 
-    /// Serializes tests that clear or saturate the global caches against tests that assert
-    /// `Arc::ptr_eq` or incremental-read timing on those caches.
-    static PUFFER_TEST_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
-
     #[test]
     fn buffer_keeps_an_unchanged_file_and_sees_growth_and_truncation() {
-        let _g = PUFFER_TEST_LOCK.read().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("pc-2026-11.jsonl");
         std::fs::write(&p, "{\"art\":\"a\"}\n").unwrap();
@@ -906,7 +897,6 @@ mod tests {
 
     #[test]
     fn buffered_folder_sees_new_grown_and_gone_files() {
-        let _g = PUFFER_TEST_LOCK.read().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
         let spaeter = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
@@ -954,7 +944,6 @@ mod tests {
 
     #[test]
     fn read_all_never_gives_an_old_state() {
-        let _g = PUFFER_TEST_LOCK.read().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
         let p = d.join("pc-2026-11.jsonl");
@@ -1038,7 +1027,6 @@ mod tests {
     /// Release is also held to 10 ms.
     #[test]
     fn read_after_append_is_fast() {
-        let _g = PUFFER_TEST_LOCK.read().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
         let evs: Vec<Event> = (0..20_000_usize)
@@ -1167,9 +1155,9 @@ mod tests {
     }
 
     #[test]
-    fn raw_byte_budget_caps_global_cache_at_16_mib() {
-        let _g = PUFFER_TEST_LOCK.write().unwrap();
+    fn raw_byte_budget_caps_cache_at_16_mib_via_lies_gen() {
         let dir = tempfile::tempdir().unwrap();
+        let cache = std::sync::Mutex::new(puffer::DateiPuffer::default());
         let pad = "a".repeat((1 << 20) - 32);
         let zeile = format!("{{\"art\":\"review\",\"p\":\"{pad}\"}}\n");
         let spaeter = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
@@ -1180,32 +1168,41 @@ mod tests {
             let p = dir.path().join(format!("pc-2026-{i:02}.jsonl"));
             std::fs::write(&p, &zeile).unwrap();
             let s = puffer::stempel(&std::fs::metadata(&p).unwrap());
-            let gelesen = puffer::lies_gen(&p, s, spaeter).unwrap();
+            let gelesen = puffer::lies_gen_in(&cache, &p, s, spaeter).unwrap();
             if i == 0 {
                 erste_datei = Some(gelesen.datei);
             }
             pfade.push(p);
-            let (gezaehlt, exakt) = puffer::gesamt_roh_bytes();
-            assert_eq!(gezaehlt, exakt);
-            assert!(gezaehlt <= puffer::MAX_ROH_GESAMT);
+            let guard = cache.lock().unwrap();
+            assert_eq!(guard.roh_bytes(), guard.exakte_roh_summe());
+            assert!(guard.roh_bytes() <= puffer::MAX_ROH_GESAMT);
         }
 
         // Oldest raw buffer was dropped, yet the parsed entry stays cached and is reused.
-        assert_eq!(puffer::datei_roh_len(&pfade[0]), Some(0));
+        assert!(cache.lock().unwrap().get(&pfade[0]).unwrap().roh.is_none());
         let s0 = puffer::stempel(&std::fs::metadata(&pfade[0]).unwrap());
-        let erneut = puffer::lies_gen(&pfade[0], s0, spaeter).unwrap().datei;
+        let erneut = puffer::lies_gen_in(&cache, &pfade[0], s0, spaeter)
+            .unwrap()
+            .datei;
         assert!(Arc::ptr_eq(&erste_datei.unwrap(), &erneut));
         // Newest active file kept its raw bytes.
         assert_eq!(
-            puffer::datei_roh_len(pfade.last().unwrap()),
+            cache
+                .lock()
+                .unwrap()
+                .get(pfade.last().unwrap())
+                .unwrap()
+                .roh
+                .as_ref()
+                .map(Vec::len),
             Some(zeile.len())
         );
     }
 
     #[test]
     fn historical_files_keep_no_raw_bytes() {
-        let _g = PUFFER_TEST_LOCK.read().unwrap();
         let dir = tempfile::tempdir().unwrap();
+        let cache = std::sync::Mutex::new(puffer::DateiPuffer::default());
         let alt = dir.path().join("pc-2025-01.jsonl");
         let aktiv = dir.path().join("pc-2026-11.jsonl");
         let inhalt = "{\"art\":\"review\",\"t\":\"2025-01-10T10:00:00+01:00\"}\n";
@@ -1217,12 +1214,13 @@ mod tests {
         let nach_36_tagen =
             mtime_alt + puffer::AKTIVES_FENSTER + std::time::Duration::from_secs(86_400);
 
-        let erst = puffer::lies_gen(&alt, Some(s_alt), nach_36_tagen)
+        let erst = puffer::lies_gen_in(&cache, &alt, Some(s_alt), nach_36_tagen)
             .unwrap()
             .datei;
-        assert_eq!(puffer::datei_roh_len(&alt), Some(0));
+        assert!(cache.lock().unwrap().get(&alt).unwrap().roh.is_none());
+        assert_eq!(cache.lock().unwrap().roh_bytes(), 0);
         // Parsed entry is still cached and reused on the next read.
-        let zweit = puffer::lies_gen(&alt, Some(s_alt), nach_36_tagen)
+        let zweit = puffer::lies_gen_in(&cache, &alt, Some(s_alt), nach_36_tagen)
             .unwrap()
             .datei;
         assert!(Arc::ptr_eq(&erst, &zweit));
@@ -1231,34 +1229,18 @@ mod tests {
         let s_aktiv = puffer::stempel(&std::fs::metadata(&aktiv).unwrap()).unwrap();
         let mtime_aktiv = std::fs::metadata(&aktiv).unwrap().modified().unwrap();
         let nach_10_tagen = mtime_aktiv + std::time::Duration::from_secs(10 * 86_400);
-        puffer::lies_gen(&aktiv, Some(s_aktiv), nach_10_tagen).unwrap();
-        assert_eq!(puffer::datei_roh_len(&aktiv), Some(inhalt.len()));
-    }
-
-    #[test]
-    fn leere_puffer_empties_file_and_folder_caches() {
-        let _g = PUFFER_TEST_LOCK.write().unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let d = dir.path();
-        let p = append(
-            d,
-            "pc",
-            event(json!({"art": "review", "t": "2026-11-14T10:00:00+01:00"})),
-        )
-        .unwrap();
-        let spaeter = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
-        let vorher = read_at(d, spaeter).unwrap();
-        assert!(puffer::hat_datei(&p));
-        assert!(puffer::hat_ordner(d));
-
-        leere_puffer();
-
-        assert!(!puffer::hat_datei(&p));
-        assert!(!puffer::hat_ordner(d));
-        let (gezaehlt, exakt) = puffer::gesamt_roh_bytes();
-        assert_eq!(gezaehlt, exakt);
-        let nachher = read_at(d, spaeter).unwrap();
-        assert!(!Arc::ptr_eq(&vorher, &nachher));
+        puffer::lies_gen_in(&cache, &aktiv, Some(s_aktiv), nach_10_tagen).unwrap();
+        assert_eq!(
+            cache
+                .lock()
+                .unwrap()
+                .get(&aktiv)
+                .unwrap()
+                .roh
+                .as_ref()
+                .map(Vec::len),
+            Some(inhalt.len())
+        );
     }
 
     #[test]
