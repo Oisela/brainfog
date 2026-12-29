@@ -2,6 +2,8 @@
 // The tafel ways of the release gate (0.7, Z6-T): each test tafel reaches the frame on the stage and as
 // a tile and is read as `bereit`; a frame that never answers is reported, not passed. The real frame
 // in the real webview runs in `scripts/sandbox-selbsttest.sh`.
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROTOKOLL } from "./protokoll";
 import { PROBEN_API, TAFEL_PROBEN, pruefeTafelWege } from "./tafel-proben";
@@ -71,5 +73,52 @@ describe("Tafel-Wege des Release-Gates", () => {
     expect(TAFEL_PROBEN["ohne-skript"].skript).toBeNull();
     expect(TAFEL_PROBEN.vorlage.daten).toMatchObject({ funktionen: [{ ausdruck: "a * sin(k * x)" }] });
     await expect(PROBEN_API.tafel("01X")).rejects.toContain("Keine Tafel");
+  });
+
+  it("uses tokens.css fallbacks in vorlage.js and resolves theme tokens on the frei.js canvas", () => {
+    const vorlage = readFileSync("src/applet/tafel-proben/vorlage.js", "utf8");
+    expect(vorlage).toContain("var(--accent, #4a5d4e)");
+    expect(vorlage).toContain("var(--bad, #a3402f)");
+    expect(vorlage).toContain("var(--muted, #5c636e)");
+    expect(vorlage).not.toMatch(/#2563eb|#dc2626|#6b7280/i);
+
+    const dunkel: Record<string, string> = {
+      "--rule": "#3b4147",
+      "--x1": "#9db7d8",
+      "--muted": "#9ea5ae",
+      "--due": "#dc9a70",
+      "--ok": "#9cc7a3",
+    };
+    const farben = new Set<string>();
+    const ctx = {
+      globalAlpha: 1,
+      lineWidth: 1,
+      font: "",
+      _stroke: "",
+      _fill: "",
+      get strokeStyle() { return this._stroke; },
+      set strokeStyle(v: string) { this._stroke = v; farben.add(v); },
+      get fillStyle() { return this._fill; },
+      set fillStyle(v: string) { this._fill = v; farben.add(v); },
+      setTransform() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+      stroke() {}, fill() {}, setLineDash() {}, fillText() {}, save() {}, restore() {}, translate() {}, rotate() {},
+    };
+    const elems: Record<string, Record<string, unknown>> = {
+      c: { clientWidth: 400, clientHeight: 300, width: 0, height: 0, style: {}, getContext: () => ctx, setPointerCapture() {} },
+      k: { value: "2", oninput: null },
+      kv: { textContent: "" },
+      lv: { textContent: "" },
+    };
+    runInNewContext(readFileSync("src/applet/tafel-proben/frei.js", "utf8"), {
+      document: { documentElement: {}, getElementById: (id: string) => elems[id] },
+      getComputedStyle: () => ({ getPropertyValue: (n: string) => dunkel[n] ?? "" }),
+      addEventListener() {},
+      requestAnimationFrame() {},
+      devicePixelRatio: 1,
+    });
+    for (const hex of Object.values(dunkel)) {
+      expect(farben).toContain(hex);
+    }
+    expect(ctx.globalAlpha).toBe(1);
   });
 });

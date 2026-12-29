@@ -644,6 +644,22 @@ describe("Gehirn", () => {
     expect(sternbildCss).not.toMatch(/font-weight:\s*800/);
   });
 
+  it("bundles night-sky hex tokens on .gehirn-himmel/.sternbild without inline hexes", () => {
+    const ohneKommentare = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "");
+    const gehirnCss = ohneKommentare(readFileSync("src/gehirn/gehirn.css", "utf8"));
+    expect(gehirnCss).toMatch(/\.gehirn-himmel\s*\{[^}]*var\(--sb-himmel-mitte\)[^}]*var\(--sb-grund\)/);
+    expect(gehirnCss).not.toMatch(/#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/);
+
+    const sternbildCss = ohneKommentare(readFileSync("src/gehirn/sternbild.css", "utf8"));
+    expect(sternbildCss).toContain("--sb-grund:");
+    expect(sternbildCss).toContain("--sb-himmel-mitte:");
+    expect(sternbildCss).toContain("--sb-text:");
+    const inlineHex = sternbildCss
+      .split("\n")
+      .filter((line) => !/^\s*--sb-/.test(line) && /#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/.test(line));
+    expect(inlineHex).toEqual([]);
+  });
+
   it("renders cached brain data immediately on remount and refreshes silently in the background (#2408)", async () => {
     await zeige();
     expect(knotenIds().sort()).toEqual(["a", "b", "c", "d"]);
