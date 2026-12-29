@@ -330,7 +330,7 @@ impl Werkzeuge {
                 let seiten = pdftext::lesen_mit(&self.vault, &kopf.quelle, &verdeckt)
                     .ok()??
                     .1;
-                let seite = quelltext::auswahl(&seiten, suche).first().map(|s| s.seite);
+                let seite = quelltext::treffende_seite(&kopf.quelle, &seiten, suche);
                 let mut obj = json!({
                     "typ": "pdf",
                     "quelle": kopf.quelle,
@@ -338,6 +338,11 @@ impl Werkzeuge {
                     "seite": seite,
                     "ausschnitt": h.ausschnitt,
                 });
+                if seite.is_none() {
+                    obj["hinweis"] = json!(
+                        "Nur schwacher Worttreffer — vor dem Zitieren mit `pdf_seiten` prüfen"
+                    );
+                }
                 if let Some(k) = kennungen.get(&kopf.quelle) {
                     obj["kennung"] = json!(k.to_string());
                 }
@@ -1434,5 +1439,56 @@ mod tests {
             index_cache_schliessen(d.path());
         }
         index_cache_schliessen(w_active.vault.root());
+    }
+
+    /// BF-T21 (Karte 3326): weak PDF hits that do not pass `quelltext::treffende_seite` must
+    /// return `seite: null` plus a verification hint instead of an unconfirmed page number.
+    #[test]
+    fn bf_t21_suche_weak_pdf_hit_sets_null_seite_and_hinweis() {
+        let (_d, w) = setup();
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir_all(drive.path().join("Mechanik")).unwrap();
+        fs::write(drive.path().join("Mechanik/Skript.pdf"), "pdf").unwrap();
+        pdf::ordner_hinzufuegen(&w.vault, drive.path()).unwrap();
+        let seiten: Vec<quelltext::SeitenText> = (1..=5)
+            .map(|seite| quelltext::SeitenText {
+                seite,
+                text: if seite == 3 {
+                    "Kinetische Energie und Impulserhaltung in der klassischen Mechanik.".into()
+                } else {
+                    format!("Klassische Mechanik Seite {seite}: Kraft, Masse und Energie.")
+                },
+            })
+            .collect();
+        pdftext::ablegen(&w.vault, "Mechanik/Skript.pdf", &seiten).unwrap();
+
+        // Unknown topic sharing only the generic word "Energie": weak hit -> seite: null + hinweis.
+        let schwach = parse(&w.suche("Loop-Quantengravitation Energie", None).unwrap());
+        let hit = schwach["treffer"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["quelle"] == "Mechanik/Skript.pdf")
+            .unwrap_or_else(|| panic!("expected weak PDF hit in {schwach}"));
+        assert!(
+            hit["seite"].is_null(),
+            "weak hit must have null seite: {hit}"
+        );
+        let hinweis = hit["hinweis"].as_str().unwrap_or_default();
+        assert!(
+            hinweis.contains("schwacher Worttreffer") && hinweis.contains("pdf_seiten"),
+            "expected weak-hit hinweis, got: {hit}"
+        );
+
+        // Strong topic match: confirmed page, no weak-hit hinweis.
+        let stark = parse(&w.suche("Kinetische Energie", None).unwrap());
+        let stark_hit = stark["treffer"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["quelle"] == "Mechanik/Skript.pdf")
+            .unwrap_or_else(|| panic!("expected strong PDF hit in {stark}"));
+        assert_eq!(stark_hit["seite"], 3, "{stark_hit}");
+        assert!(stark_hit.get("hinweis").is_none(), "{stark_hit}");
     }
 }

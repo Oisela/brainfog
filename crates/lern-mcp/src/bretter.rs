@@ -156,6 +156,107 @@ fn normalisiere_ausschnitt(el: &mut Map<String, Value>) -> ToolResult<()> {
     Ok(())
 }
 
+/// Validates a PDF reference (`herkunft`, `block.quelle`, `zeile.skript`) against local PDFs,
+/// held-back exam rules and known page counts (BF-T21, Karte 3326).
+pub(crate) fn pruefe_pdf_quelle(
+    vault: &lern_core::Vault,
+    quelle: &str,
+    seite: Option<u32>,
+    feld: &str,
+) -> ToolResult<()> {
+    let quelle = quelle.trim();
+    if quelle.is_empty() {
+        return Err(format!("Fehler: `{feld}` nennt kein PDF."));
+    }
+    let resolved = if quelle.parse::<Id>().is_ok() {
+        bretter::ausschnitt_pdf(vault, quelle).map_err(fehler)?
+    } else {
+        quelle.to_string()
+    };
+    let verdeckt = lern_core::steuerung::zurueckgehaltene_pdfs(vault).map_err(fehler)?;
+    if lern_core::steuerung::pdf_verdeckt(&verdeckt, &resolved) {
+        return Err(format!(
+            "Fehler: `{feld}` verweist auf ein verdecktes PDF („{resolved}“) einer zurückgehaltenen Prüfung."
+        ));
+    }
+    let fund = pdf::fund(vault, &resolved).map_err(fehler)?.ok_or_else(|| {
+        format!(
+            "Fehler: `{feld}` nennt das PDF „{resolved}“, das im Vault nicht existiert. Nenne nur echte PDFs aus `suche`/`pdf_seiten`."
+        )
+    })?;
+    if lern_core::steuerung::pdf_verdeckt(&verdeckt, &fund.quelle) {
+        return Err(format!(
+            "Fehler: `{feld}` verweist auf ein verdecktes PDF („{}“) einer zurückgehaltenen Prüfung.",
+            fund.quelle
+        ));
+    }
+    if let Some(s) = seite {
+        if s == 0 {
+            return Err(format!("Fehler: `{feld}.seite` zählt ab 1."));
+        }
+        let gesamt = lern_core::pdftext::kopf(vault, &lern_core::pdftext::index_pfad(&fund.quelle))
+            .map(|k| k.seiten)
+            .filter(|&n| n > 0)
+            .or_else(|| pdf::seitenanzahl(&fund.pfad).ok());
+        if let Some(max_seiten) = gesamt {
+            if s > max_seiten {
+                return Err(format!(
+                    "Fehler: `{feld}` nennt Seite {s} in „{}“, aber das PDF hat nur {max_seiten} Seiten.",
+                    fund.quelle
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn pruefe_herkunft_obj(vault: &lern_core::Vault, h: &Value, feld: &str) -> ToolResult<()> {
+    let Some(obj) = h.as_object() else {
+        return Ok(());
+    };
+    let Some(pdf) = obj.get("pdf").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let seite = obj
+        .get("seite")
+        .and_then(Value::as_u64)
+        .map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+    pruefe_pdf_quelle(vault, pdf, seite, feld)
+}
+
+fn pruefe_brett_pdf_quellen(
+    vault: &lern_core::Vault,
+    ereignisse: &[Event],
+    block: Option<&Block>,
+) -> ToolResult<()> {
+    if let Some(q) = block.and_then(|b| b.quelle.as_ref()) {
+        if let Some(pdf) = q.pdf.as_deref() {
+            pruefe_pdf_quelle(vault, pdf, q.seite, "block.quelle")?;
+        }
+    }
+    for ev in ereignisse {
+        let obj = match ev.get("art").and_then(Value::as_str) {
+            Some("brett_lege") => ev.get("element").and_then(Value::as_object),
+            Some("brett_aendere") => ev.get("felder").and_then(Value::as_object),
+            _ => None,
+        };
+        let Some(obj) = obj else {
+            continue;
+        };
+        if let Some(h) = obj.get("herkunft") {
+            pruefe_herkunft_obj(vault, h, "herkunft")?;
+        }
+        if let Some(zeilen) = obj.get("zeilen").and_then(Value::as_array) {
+            for (i, z) in zeilen.iter().enumerate() {
+                if let Some(h) = z.get("herkunft") {
+                    pruefe_herkunft_obj(vault, h, &format!("zeilen[{i}].herkunft"))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Derives missing `b`/`h` for an `ausschnitt` from the PDF page aspect ratio and `bereich`,
 /// matching `app/src/brett/werkzeug.ts` (`AUSSCHNITT_B = 40`, `QUELLZEILE = 4`). Uses `ceil` so
 /// the rendered canvas never overflows its stored height.
@@ -960,6 +1061,7 @@ impl Werkzeuge {
         // K3, also for `brett_lege`; after the block, whose own checks name more.
         bretter::formel::pruefe_ereignisse(&danach, &ereignisse)
             .map_err(|f| format!("Fehler: {f}"))?;
+        pruefe_brett_pdf_quellen(&self.vault, &ereignisse, block.as_ref())?;
         if w.trocken {
             if let Some(v) = vorschau {
                 *v = block.map(|b| (danach, b));
@@ -3387,5 +3489,101 @@ mod tests {
         );
         let stand = bretter::lesen(vault, &board.id).unwrap();
         assert_eq!(stand.elemente.len(), 3);
+    }
+
+    /// BF-T21 (Karte 3326): `brett_block` must reject non-existent PDFs and pages beyond the known
+    /// page count in `herkunft` and `block.quelle`, while accepting valid existing PDFs and pages.
+    #[test]
+    fn bf_t21_brett_block_rejects_missing_or_out_of_range_pdf_sources() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let pdf_pfad = vault
+            .path("quellen")
+            .join("dateien")
+            .join("Optik/Skript.pdf");
+        std::fs::create_dir_all(pdf_pfad.parent().unwrap()).unwrap();
+        std::fs::write(&pdf_pfad, lern_core::testvault::pdf("Skript", 20)).unwrap();
+        let seiten: Vec<lern_core::quelltext::SeitenText> = (1..=20)
+            .map(|seite| lern_core::quelltext::SeitenText {
+                seite,
+                text: format!("Optik Skript Seite {seite}"),
+            })
+            .collect();
+        lern_core::pdftext::ablegen(vault, "Optik/Skript.pdf", &seiten).unwrap();
+
+        let board = bretter::anlegen(vault, "Optik", None, None, None).unwrap();
+        let wunsch = Wunsch::default();
+        let aufruf = |herkunft: Value, quelle: Option<Value>| {
+            let mut b = json!({
+                "brett": board.id,
+                "elemente": [{
+                    "art": "formel",
+                    "formel": "$n_1 \\sin\\theta_1 = n_2 \\sin\\theta_2$",
+                    "herkunft": herkunft
+                }],
+                "block": {
+                    "art": "frei",
+                    "thema": "Brechungsgesetz",
+                    "schritte": [{
+                        "kachel": 1,
+                        "satz": "Das Brechungsgesetz verknüpft die Winkel."
+                    }]
+                }
+            });
+            if let Some(q) = quelle {
+                b["block"]["quelle"] = q;
+            }
+            b
+        };
+
+        // 1. Non-existent PDF in `herkunft` is rejected.
+        let err_missing = w
+            .brett_block(
+                &aufruf(json!({"pdf": "NichtExistent.pdf", "seite": 12}), None),
+                &wunsch,
+            )
+            .unwrap_err();
+        assert!(
+            err_missing.contains("NichtExistent.pdf"),
+            "expected missing PDF error, got: {err_missing}"
+        );
+
+        // 2. Page beyond 20-page PDF in `herkunft` is rejected.
+        let err_page = w
+            .brett_block(
+                &aufruf(json!({"pdf": "Optik/Skript.pdf", "seite": 999}), None),
+                &wunsch,
+            )
+            .unwrap_err();
+        assert!(
+            err_page.contains("999") && err_page.contains("20"),
+            "expected out-of-range page error, got: {err_page}"
+        );
+
+        // 3. Non-existent PDF in `block.quelle` is rejected.
+        let err_quelle = w
+            .brett_block(
+                &aufruf(
+                    json!("hergeleitet"),
+                    Some(json!({"pdf": "NichtExistent.pdf", "seite": 1})),
+                ),
+                &wunsch,
+            )
+            .unwrap_err();
+        assert!(
+            err_quelle.contains("NichtExistent.pdf"),
+            "expected missing block.quelle error, got: {err_quelle}"
+        );
+
+        // 4. Valid existing PDF + valid page in `herkunft` and `block.quelle` succeeds.
+        let ok = w.brett_block(
+            &aufruf(
+                json!({"pdf": "Optik/Skript.pdf", "seite": 12}),
+                Some(json!({"pdf": "Optik/Skript.pdf", "seite": 12})),
+            ),
+            &wunsch,
+        );
+        assert!(ok.is_ok(), "{ok:?}");
     }
 }

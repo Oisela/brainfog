@@ -12,7 +12,7 @@ use lern_core::loesungsblatt::{AbschnittArt, Anker, Fassung, Inhalt, Schicht, Sp
 use lern_core::Id;
 use serde_json::{json, Value};
 
-use crate::bretter::fehler;
+use crate::bretter::{fehler, pruefe_pdf_quelle};
 use crate::schreiben::Wunsch;
 use crate::schrittpruefung::{
     entpacke_einzel_dollar_formel, pruefe_rechenschritt_pflicht, PruefSiegel,
@@ -116,6 +116,14 @@ impl Werkzeuge {
         // The gate before the trail, under the lock: a refused line leaves no line behind.
         let ersetzt = matches!(tat, blatt::Tat::Ersetzen(_));
         uebung::pruefe_zeile(&self.vault, &brett, fassung.herkunft, ersetzt).map_err(fehler)?;
+        if let Some(skript) = &fassung.skript {
+            pruefe_pdf_quelle(
+                &self.vault,
+                &skript.quelle,
+                Some(skript.seite),
+                "zeile.skript",
+            )?;
+        }
         let (vorher, kontext) = loesungsblatt_kontext(&self.vault, &brett, Some(&tat));
         let siegel = pruefe_fassung(&fassung.inhalt, vorher.as_deref(), kontext.as_ref());
         if w.trocken {
@@ -589,5 +597,100 @@ mod tests {
                 && !hinweis.contains("\\frac{1}{2}"),
             "KeinTreffer hint leaked Zwischen/Ergebnis: {hinweis}"
         );
+    }
+
+    /// BF-T21 (Karte 3326): `loesungsblatt_schreiben` must reject non-existent PDFs and pages
+    /// beyond the known page count in `zeile.skript`, while accepting valid PDFs and pages.
+    #[test]
+    fn bf_t21_loesungsblatt_schreiben_rejects_missing_or_out_of_range_skript_pdf() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = lern_core::Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        lern_core::bruecke::schreiben_setzen(&vault, true).unwrap();
+
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::write(drive.path().join("mech.pdf"), "%PDF").unwrap();
+        let vid = lern_core::dateien::einrichten(&vault, drive.path())
+            .unwrap()
+            .id;
+        lern_core::dateien::einlesen(&vault, vid).unwrap();
+        let blatt_id = lern_core::dateien::dateien(&vault, vid).unwrap()[0]
+            .kennung
+            .to_string();
+        let wunsch: lern_core::bretter::uebung::UebungWunsch = serde_json::from_value(json!({
+            "blatt": blatt_id,
+            "theorie_zuerst": false,
+            "selbst": true
+        }))
+        .unwrap();
+        let antwort = "Titel: Mechanik Blatt 1\n\
+            1. Aufgabe 1: Kinetische Energie\n   - a) Berechne die Gesamtenergie\n\n\
+            Aufgabe 1: Freies Teilchen.\n";
+        let p = lern_core::bretter::uebung::plan_fuer(&vault, &wunsch, antwort).unwrap();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let b = lern_core::bretter::uebung::beginne(&vault, &wunsch, &p, jetzt).unwrap();
+        let brett = b.kopf.id.clone();
+        lern_core::bretter::uebung::weiter(&vault, &brett, jetzt).unwrap();
+        lern_core::bretter::uebung::weiter(&vault, &brett, jetzt).unwrap();
+
+        // Add a real 20-page PDF to the vault and cache its page count.
+        let pdf_pfad = vault
+            .path("quellen")
+            .join("dateien")
+            .join("Optik/Skript.pdf");
+        std::fs::create_dir_all(pdf_pfad.parent().unwrap()).unwrap();
+        std::fs::write(&pdf_pfad, lern_core::testvault::pdf("Skript", 20)).unwrap();
+        let seiten: Vec<lern_core::quelltext::SeitenText> = (1..=20)
+            .map(|seite| lern_core::quelltext::SeitenText {
+                seite,
+                text: format!("Optik Skript Seite {seite}"),
+            })
+            .collect();
+        lern_core::pdftext::ablegen(&vault, "Optik/Skript.pdf", &seiten).unwrap();
+
+        let w = Werkzeuge::new(vault);
+        let bruecke = Wunsch {
+            client: Some("test".into()),
+            ..Default::default()
+        };
+        // Unlock `zeitdruck` so `loesungsblatt_schreiben` reaches the skript check.
+        w.uebung_zeitdruck(&json!({"brett": brett}), &bruecke)
+            .unwrap();
+
+        let aufruf = |quelle: &str, seite: u32| {
+            json!({
+                "brett": brett,
+                "sprache": "de",
+                "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Ansatz"},
+                "zeile": {
+                    "art": "formel",
+                    "formel": "$E = \\frac{1}{2} m v^2$",
+                    "herkunft": "zeitdruck",
+                    "skript": {"quelle": quelle, "seite": seite}
+                }
+            })
+        };
+
+        // 1. Non-existent PDF is rejected.
+        let err_missing = w
+            .loesungsblatt_schreiben(&aufruf("Fantasie.pdf", 42), &bruecke)
+            .unwrap_err();
+        assert!(
+            err_missing.contains("Fantasie.pdf"),
+            "expected missing PDF error, got: {err_missing}"
+        );
+
+        // 2. Page > kopf.seiten is rejected.
+        let err_page = w
+            .loesungsblatt_schreiben(&aufruf("Optik/Skript.pdf", 999), &bruecke)
+            .unwrap_err();
+        assert!(
+            err_page.contains("999") && err_page.contains("20"),
+            "expected out-of-range page error, got: {err_page}"
+        );
+
+        // 3. Valid PDF + valid page succeeds.
+        let ok = w.loesungsblatt_schreiben(&aufruf("Optik/Skript.pdf", 12), &bruecke);
+        assert!(ok.is_ok(), "{ok:?}");
     }
 }
