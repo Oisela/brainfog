@@ -7,6 +7,8 @@ import { listen } from "@tauri-apps/api/event";
 import { readFileSync } from "node:fs";
 import {
   abspiel,
+  abspielFrage,
+  halteBrett,
   istBrettGestoppt,
   istVorschlag,
   lektionFenster,
@@ -16,6 +18,7 @@ import {
   planWeiter,
   useLektionImChat,
 } from "./lektion";
+import { FragenImFenster } from "../tutor/frei/fragen.platz";
 import { LektionFenster } from "./LektionFenster";
 import { StartFenster } from "./StartFenster";
 import { PunkteFrei, PunkteUebersicht } from "./PunkteLeiste";
@@ -2563,5 +2566,127 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
       vergissFehler(leseFehler());
       lektionFenster.leere();
     }
+  });
+
+  it("BF-T09: plays section questions after Drehbuch before advancing chapter, handles erklaerung, kleiner and nachhaken", async () => {
+    const brett = "B_T09";
+    tutorBrett.setze({ art: "brett", brett, titel: "Gauß" });
+    befehle.wb_verlauf = () => [];
+    befehle.tutor_lektion_stand = () => planStand();
+    let schrittRufe = 0;
+    befehle.tutor_lektion_abschnitt = () => (schrittRufe++ === 0 ? 0 : 1);
+    const fakeBrett = { id: brett, titel: "Gauß", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+    befehle.brett_lesen = () => fakeBrett;
+    befehle.brett_anhaengen = () => ({});
+
+    const abschnittMitFrage = {
+      punkt: 0,
+      tafel: "T1",
+      drehbuch: [{ satz: "Einstiegssatz.", befehle: [] }],
+      formeln: [],
+      fragen: [
+        {
+          text: "Warum ist der Deckelfluss null?",
+          optionen: [
+            { text: "Feld steht senkrecht", erklaerung: "Genau umgekehrt: das Feld liegt parallel zum Deckel." },
+            { text: "Feld liegt parallel", erklaerung: "Richtig, das Skalarprodukt verschwindet." },
+          ],
+          richtig: [1],
+          nachhaken: "Was wäre, wenn der Zylinder schief stünde?",
+          kleiner: {
+            text: "Welcher Winkel liegt zwischen Feld und Deckelnormale?",
+            optionen: [
+              { text: "0 Grad", erklaerung: "Dann wäre cos(0) = 1." },
+              { text: "90 Grad", erklaerung: "Genau, cos(90°) = 0." },
+            ],
+            richtig: [1],
+            nachhaken: "Und was folgt daraus für das Skalarprodukt?",
+          },
+        },
+      ],
+    };
+    const abschnitt2 = { punkt: 1, tafel: "T2", drehbuch: [{ satz: "Kapitel zwei.", befehle: [] }], formeln: [], fragen: [] };
+
+    abspiel.beginne(brett, [abschnittMitFrage, abschnitt2]);
+    await act(async () => root.render(<FragenImFenster ansicht="tutor" />));
+
+    // Step 1: starts chapter 0 (line 0), no question yet.
+    await act(async () => planWeiter(brett));
+    expect(aufrufe("tutor_lektion_abschnitt")).toHaveLength(1);
+    expect(abspielFrage.stand(brett)).toBeNull();
+    expect(ziel.querySelector('[data-testid="abspiel-frage"]')).toBeNull();
+
+    // Step 2: after last Drehbuch line, Weiter activates fragen[0] instead of advancing to chapter 2.
+    await act(async () => planWeiter(brett));
+    expect(aufrufe("tutor_lektion_abschnitt")).toHaveLength(1);
+    expect(abspielFrage.stand(brett)?.frage).toEqual(abschnittMitFrage.fragen[0]);
+    const karte = () => ziel.querySelector('[data-testid="abspiel-frage"]')!;
+    expect(karte()).not.toBeNull();
+    expect(karte().textContent).toContain("Warum ist der Deckelfluss null?");
+
+    // Wrong option shows erklaerung and marks option wrong.
+    const knopfNachText = (t: string) =>
+      [...karte().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(t))!;
+    await act(async () => knopfNachText("Feld steht senkrecht").click());
+    expect(karte().textContent).toContain("Genau umgekehrt: das Feld liegt parallel zum Deckel.");
+    expect(knopfNachText("Feld steht senkrecht").className).toContain("falsch");
+
+    // „Weiß ich nicht“ activates kleiner.
+    await act(async () => knopfNachText("Weiß ich nicht").click());
+    expect(karte().textContent).toContain("Kleinere Frage");
+    expect(karte().textContent).toContain("Welcher Winkel liegt zwischen Feld und Deckelnormale?");
+
+    // Right answer shows erklaerung + nachhaken and switches action to „Weiter“.
+    await act(async () => knopfNachText("90 Grad").click());
+    expect(karte().textContent).toContain("Genau, cos(90°) = 0.");
+    expect(ziel.querySelector('[data-testid="abspiel-frage-nachhaken"]')?.textContent).toBe(
+      "Und was folgt daraus für das Skalarprodukt?",
+    );
+
+    // Only now does Weiter advance to chapter 2.
+    await act(async () => knopfNachText("Weiter").click());
+    expect(aufrufe("tutor_lektion_abschnitt")).toHaveLength(2);
+    expect(abspielFrage.stand(brett)).toBeNull();
+    expect(abspiel.tafel(brett)).toBe("T2");
+    expect(ziel.querySelector('[data-testid="abspiel-frage"]')).toBeNull();
+  });
+
+  it("BF-T09: direct right answer shows nachhaken and halteBrett clears active abspielFrage", async () => {
+    const brett = "B_T09_HALT";
+    tutorBrett.setze({ art: "brett", brett, titel: "Gauß" });
+    befehle.wb_verlauf = () => [];
+    befehle.tutor_lektion_stand = () => planStand();
+    befehle.tutor_lektion_abschnitt = () => 0;
+    befehle.brett_lesen = () => ({ id: brett, titel: "Gauß", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] });
+    befehle.brett_anhaengen = () => ({});
+
+    abspiel.beginne(brett, [
+      {
+        punkt: 0,
+        tafel: "T1",
+        drehbuch: [{ satz: "Satz.", befehle: [] }],
+        formeln: [],
+        fragen: [
+          {
+            text: "Hauptfrage?",
+            optionen: [{ text: "Richtig", erklaerung: "Passt." }],
+            richtig: [0],
+            nachhaken: "Warum gilt das allgemein?",
+          },
+        ],
+      },
+    ]);
+    await act(async () => root.render(<FragenImFenster ansicht="tutor" />));
+    await act(async () => planWeiter(brett));
+    await act(async () => planWeiter(brett));
+
+    const karte = ziel.querySelector('[data-testid="abspiel-frage"]')!;
+    const richtigKnopf = [...karte.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Richtig"))!;
+    await act(async () => richtigKnopf.click());
+    expect(ziel.querySelector('[data-testid="abspiel-frage-nachhaken"]')?.textContent).toBe("Warum gilt das allgemein?");
+
+    await act(async () => halteBrett(brett));
+    expect(abspielFrage.stand(brett)).toBeNull();
+    expect(ziel.querySelector('[data-testid="abspiel-frage"]')).toBeNull();
   });
 });
