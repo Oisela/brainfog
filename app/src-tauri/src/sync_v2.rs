@@ -29,8 +29,8 @@ use lern_ki_http::sync_transport::{
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::sicherung::daten_ordner;
-use crate::tutor::{blockierend, geheimnis_setzen_in, key_entfernen_aus, key_lesen_aus};
+use crate::sicherung::{daten_ordner, ist_testinstanz};
+use crate::tutor::{blockierend, geheimnis_setzen_in, key_entfernen_aus, key_lesen_aus, known_key};
 use crate::{aktueller_vault, AppState};
 
 const KONFIG_DATEI: &str = "sync-v2.json";
@@ -42,10 +42,20 @@ const MIN_TAKT_S: u64 = 5;
 /// Serializes concurrent Sync v2 runs on the blocking worker pool.
 static SYNC_V2_LAUF: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
-/// Serializes a Sync v2 vault operation against Git/backup/restore (`git_lauf`) and other
-/// Sync v2 runs (`SYNC_V2_LAUF`). Lock order: `git_lauf` before `SYNC_V2_LAUF`.
-fn mit_sync_v2_sperre<T>(git_lauf: &Mutex<()>, f: impl FnOnce() -> T) -> T {
-    let _git = git_lauf.lock().unwrap_or_else(|e| e.into_inner());
+/// True only when Git auto-sync can actually run on `vault_wurzel`. When Git auto-sync is off,
+/// Sync v2 network runs only serialize against each other (`SYNC_V2_LAUF`) instead of blocking
+/// `git_lauf` (backups, archiving, Drive sync) for the entire network round-trip.
+fn git_auto_sync_aktiv(vault_wurzel: &Path, testinstanz: bool) -> bool {
+    matches!(
+        lern_core::sync::auto_sperre(vault_wurzel, testinstanz),
+        Ok(None)
+    )
+}
+
+/// Serializes Sync v2 runs (`SYNC_V2_LAUF`) and, when `git_lauf` is passed (Git auto-sync
+/// active), also against Git/backup/restore. Lock order: `git_lauf` before `SYNC_V2_LAUF`.
+fn mit_sync_v2_sperre<T>(git_lauf: Option<&Mutex<()>>, f: impl FnOnce() -> T) -> T {
+    let _git = git_lauf.map(|m| m.lock().unwrap_or_else(|e| e.into_inner()));
     let _sperre = SYNC_V2_LAUF.lock().unwrap_or_else(|e| e.into_inner());
     f()
 }
@@ -556,17 +566,34 @@ pub(crate) fn binaer_konflikt_loesen_in(
     Ok(antwort)
 }
 
+/// Checks keychain presence without prompting the OS keychain while Sync v2 is disabled (`Aus`).
+fn schluessel_status_mit(
+    konfig: &SyncV2Konfig,
+    bekannt: impl Fn(&str) -> Option<bool>,
+    lesen: impl Fn(&str) -> Result<Option<String>, String>,
+) -> (bool, bool) {
+    if konfig.ziel == SyncV2Ziel::Aus {
+        return (
+            bekannt(KONTO_GEHEIMNIS).unwrap_or(false),
+            bekannt(KONTO_E2E).unwrap_or(false),
+        );
+    }
+    let hat_geheimnis = lesen(KONTO_GEHEIMNIS).ok().flatten().is_some();
+    let hat_e2e_schluessel = lesen(KONTO_E2E).ok().flatten().is_some();
+    (hat_geheimnis, hat_e2e_schluessel)
+}
+
+fn schluessel_status(konfig: &SyncV2Konfig) -> (bool, bool) {
+    schluessel_status_mit(konfig, known_key, |konto| key_lesen_aus(konto, false))
+}
+
 /// Reads Sync v2 config and whether credentials / E2E key exist in the OS keychain (never plaintext).
 #[tauri::command]
 pub async fn sync_v2_konfig_lesen(app: tauri::AppHandle) -> Result<SyncV2KonfigAntwort, String> {
     let ordner = daten_ordner(&app)?;
     blockierend(move || {
         let konfig = konfig_laden_aus(&ordner)?;
-        let hat_geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, false)
-            .ok()
-            .flatten()
-            .is_some();
-        let hat_e2e_schluessel = key_lesen_aus(KONTO_E2E, false).ok().flatten().is_some();
+        let (hat_geheimnis, hat_e2e_schluessel) = schluessel_status(&konfig);
         Ok(SyncV2KonfigAntwort {
             konfig,
             hat_geheimnis,
@@ -603,11 +630,7 @@ pub async fn sync_v2_konfig_speichern(
 
         konfig_speichern_in(&ordner, &eingabe.konfig)?;
 
-        let hat_geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, false)
-            .ok()
-            .flatten()
-            .is_some();
-        let hat_e2e_schluessel = key_lesen_aus(KONTO_E2E, false).ok().flatten().is_some();
+        let (hat_geheimnis, hat_e2e_schluessel) = schluessel_status(&eingabe.konfig);
         Ok(SyncV2KonfigAntwort {
             konfig: eingabe.konfig,
             hat_geheimnis,
@@ -662,6 +685,7 @@ pub async fn sync_v2_abgleichen(
     state: State<'_, AppState>,
 ) -> Result<SyncV2BerichtDto, String> {
     let ordner = daten_ordner(&app)?;
+    let testinstanz = ist_testinstanz(&app);
     let vault = aktueller_vault(&state)?;
     let vault_wurzel = vault.root().to_path_buf();
     let geraet = vault
@@ -671,8 +695,10 @@ pub async fn sync_v2_abgleichen(
     let git_lauf = Arc::clone(&state.git_lauf);
 
     blockierend(move || {
-        mit_sync_v2_sperre(&git_lauf, || {
-            let (konfig, backend, schluessel) = backend_und_schluessel_laden(&ordner)?;
+        let (konfig, backend, schluessel) = backend_und_schluessel_laden(&ordner)?;
+        let sperre_git =
+            git_auto_sync_aktiv(&vault_wurzel, testinstanz).then_some(git_lauf.as_ref());
+        mit_sync_v2_sperre(sperre_git, || {
             let mut optionen = AbgleichOptionen::neu(geraet.clone(), geraet);
             optionen.selektiv = konfig.selektiv;
             optionen.schluessel = schluessel;
@@ -728,29 +754,32 @@ pub async fn sync_v2_konflikt_loesen(
     eingabe: SyncV2KonfliktEingabe,
 ) -> Result<SyncV2KonfliktAntwort, String> {
     let ordner = daten_ordner(&app)?;
+    let testinstanz = ist_testinstanz(&app);
     let vault = aktueller_vault(&state)?;
     let vault_wurzel = vault.root().to_path_buf();
     let git_lauf = Arc::clone(&state.git_lauf);
     blockierend(move || {
-        mit_sync_v2_sperre(&git_lauf, || {
-            if eingabe.ist_binaer {
-                if matches!(
-                    eingabe.loesung,
-                    KonfliktLoesungDto::AbsatzweiseZusammenfuehren { .. }
-                ) {
-                    return Err("Binärdateien lassen sich nicht absatzweise zusammenführen.".into());
-                }
-                let (_konfig, backend, schluessel) = backend_und_schluessel_laden(&ordner)?;
+        let sperre_git =
+            git_auto_sync_aktiv(&vault_wurzel, testinstanz).then_some(git_lauf.as_ref());
+        if eingabe.ist_binaer {
+            if matches!(
+                eingabe.loesung,
+                KonfliktLoesungDto::AbsatzweiseZusammenfuehren { .. }
+            ) {
+                return Err("Binärdateien lassen sich nicht absatzweise zusammenführen.".into());
+            }
+            let (_konfig, backend, schluessel) = backend_und_schluessel_laden(&ordner)?;
+            mit_sync_v2_sperre(sperre_git, || {
                 binaer_konflikt_loesen_in(
                     &vault_wurzel,
                     &eingabe,
                     backend.als_speicher(),
                     schluessel.as_ref(),
                 )
-            } else {
-                konflikt_loesen_in(&vault_wurzel, &eingabe)
-            }
-        })
+            })
+        } else {
+            mit_sync_v2_sperre(sperre_git, || konflikt_loesen_in(&vault_wurzel, &eingabe))
+        }
     })
     .await
 }
@@ -1193,10 +1222,10 @@ mod tests {
             let git = state.git_lauf.lock().unwrap();
             s.spawn(|| {
                 gestartet.store(true, Ordering::SeqCst);
-                mit_sync_v2_sperre(&git_lauf, || {
+                mit_sync_v2_sperre(Some(&git_lauf), || {
                     assert!(
                         state.git_lauf.try_lock().is_err(),
-                        "git_lauf must stay held during Sync v2"
+                        "git_lauf must stay held during Sync v2 when Git auto-sync is active"
                     );
                     assert!(
                         SYNC_V2_LAUF.try_lock().is_err(),
@@ -1226,6 +1255,106 @@ mod tests {
         );
         assert!(state.git_lauf.try_lock().is_ok());
         assert!(SYNC_V2_LAUF.try_lock().is_ok());
+    }
+
+    #[test]
+    fn sync_v2_ohne_git_sync_haelt_git_lauf_nicht_und_serialisiert_ueber_sync_v2_lauf() {
+        let state = AppState::default();
+        let _git = state.git_lauf.lock().unwrap();
+
+        // With Git auto-sync disabled (None), Sync v2 must not block on git_lauf.
+        let mut lief = false;
+        mit_sync_v2_sperre(None, || {
+            assert!(
+                SYNC_V2_LAUF.try_lock().is_err(),
+                "SYNC_V2_LAUF must still serialize Sync v2 runs"
+            );
+            lief = true;
+        });
+        assert!(lief);
+        assert!(SYNC_V2_LAUF.try_lock().is_ok());
+    }
+
+    #[test]
+    fn git_auto_sync_aktiv_erkennt_abgeschalteten_git_sync() {
+        let tmp = TempDir::new().unwrap();
+        // Plain vault without Git repo -> Git auto-sync is off.
+        assert!(!git_auto_sync_aktiv(tmp.path(), false));
+
+        // Git repo with remote origin -> active when auto_an is true and not a test instance.
+        let status = lern_core::sync::git_command()
+            .args(["init", "-q"])
+            .current_dir(tmp.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let remote = lern_core::sync::git_command()
+            .args([
+                "remote",
+                "add",
+                "origin",
+                "https://example.invalid/vault.git",
+            ])
+            .current_dir(tmp.path())
+            .status()
+            .unwrap();
+        assert!(remote.success());
+
+        assert!(git_auto_sync_aktiv(tmp.path(), false));
+        assert!(!git_auto_sync_aktiv(tmp.path(), true));
+
+        // Switching Git auto-sync off disables git_lauf locking.
+        lern_core::sync::auto_setzen(tmp.path(), false).unwrap();
+        assert!(!git_auto_sync_aktiv(tmp.path(), false));
+    }
+
+    #[test]
+    fn schluessel_status_liest_keychain_nicht_bei_aus() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let reads = AtomicUsize::new(0);
+        let aus = SyncV2Konfig::default();
+        let (hat_g, hat_e2e) = schluessel_status_mit(
+            &aus,
+            |konto| match konto {
+                KONTO_E2E => Some(true),
+                _ => None,
+            },
+            |_| {
+                reads.fetch_add(1, Ordering::SeqCst);
+                Ok(Some("darf-nicht-gelesen-werden".into()))
+            },
+        );
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            0,
+            "Aus must never read keychain"
+        );
+        assert!(!hat_g);
+        assert!(hat_e2e);
+
+        let s3 = SyncV2Konfig {
+            ziel: SyncV2Ziel::S3,
+            endpoint: "https://example.com".into(),
+            bucket: "b".into(),
+            zugang: "AKIA".into(),
+            ..SyncV2Konfig::default()
+        };
+        let (hat_g_s3, hat_e2e_s3) = schluessel_status_mit(
+            &s3,
+            |_| None,
+            |konto| {
+                reads.fetch_add(1, Ordering::SeqCst);
+                Ok((konto == KONTO_GEHEIMNIS).then(|| "secret".into()))
+            },
+        );
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            2,
+            "S3 must check keychain entries"
+        );
+        assert!(hat_g_s3);
+        assert!(!hat_e2e_s3);
     }
 
     #[test]

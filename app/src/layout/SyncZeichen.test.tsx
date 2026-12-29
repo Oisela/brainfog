@@ -186,4 +186,69 @@ describe("SyncZeichen: sync-now button in the header (#3119)", () => {
     await act(async () => jetzt()!.click());
     expect(jetzt()!.title).not.toContain("Klicken: jetzt abgleichen");
   });
+
+  it("waits for konfigLaden before opening SyncAssistent so the wizard receives fresh config", async () => {
+    let fertigLaden!: (v: unknown) => void;
+    m.syncV2KonfigLesen
+      .mockResolvedValueOnce({
+        konfig: {
+          ziel: "aus",
+          endpoint: "",
+          bucket: "",
+          region: "auto",
+          prefix: "",
+          zugang: "",
+          webdav_bearer: false,
+          selektiv: { logs: true, notizen_latex: true, pdfs: true, podcasts_audio: true, bilder: true },
+          e2e_aktiv: true,
+          takt_s: 30,
+        },
+        hat_geheimnis: false,
+        hat_e2e_schluessel: false,
+      })
+      .mockImplementationOnce(() => new Promise((res) => { fertigLaden = res; }));
+
+    await zeige();
+
+    // Open popover and click "Sync einrichten".
+    await act(async () => {
+      ziel.querySelector<HTMLButtonElement>('[data-testid="sync-zeichen"]')!.click();
+    });
+    const einrichten = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="sync-popover"] button')].find(
+      (b) => b.textContent?.includes("einrichten"),
+    )!;
+    await act(async () => {
+      einrichten.click();
+    });
+
+    // Wizard must NOT mount while konfigLaden is still pending.
+    expect(document.querySelector("#sync-assistent-titel")).toBeNull();
+
+    await act(async () => {
+      fertigLaden({
+        konfig: {
+          ziel: "webdav",
+          endpoint: "https://dav.example.com/vault",
+          bucket: "",
+          region: "auto",
+          prefix: "",
+          zugang: "alice",
+          webdav_bearer: false,
+          selektiv: { logs: true, notizen_latex: true, pdfs: true, podcasts_audio: true, bilder: true },
+          e2e_aktiv: false,
+          takt_s: 15,
+        },
+        hat_geheimnis: true,
+        hat_e2e_schluessel: false,
+      });
+      await Promise.resolve();
+    });
+
+    // Wizard mounts only after konfigLaden resolved and shows the freshly loaded WebDAV target.
+    expect(document.querySelector("#sync-assistent-titel")).not.toBeNull();
+    const webdavBtn = [...document.querySelectorAll<HTMLButtonElement>(".sync-ziel-knopf")].find((b) =>
+      b.textContent?.includes("WebDAV"),
+    )!;
+    expect(webdavBtn.getAttribute("aria-pressed")).toBe("true");
+  });
 });

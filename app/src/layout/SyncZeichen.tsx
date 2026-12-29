@@ -24,11 +24,14 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   const [gitFehler, setGitFehler] = useState<string | null>(null);
   // Guards a double click within one render tick, before `gitLaeuft` disables the button.
   const gitLaeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+  const assistentLaedtRef = useRef(false);
   const knopfRef = useRef<HTMLButtonElement>(null);
   // Re-renders the "heute 08:12" of the last sync after midnight; once a minute is plenty.
   const [jetzt, setJetzt] = useState(() => new Date());
 
   useEffect(() => {
+    lebtRef.current = true;
     let lebt = true;
     let aufhoeren: (() => void) | null = null;
     // Listen first, then ask: a state that comes in between is not lost.
@@ -62,6 +65,7 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
     const uhr = window.setInterval(() => setJetzt(new Date()), 60_000);
     return () => {
       lebt = false;
+      lebtRef.current = false;
       aufhoeren?.();
       window.clearInterval(uhr);
     };
@@ -154,6 +158,18 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
     knopfRef.current?.focus();
   }
 
+  async function oeffneAssistent() {
+    setPopoverOffen(false);
+    if (assistentLaedtRef.current) return;
+    assistentLaedtRef.current = true;
+    try {
+      await syncV2Store.konfigLaden();
+    } finally {
+      assistentLaedtRef.current = false;
+    }
+    if (lebtRef.current) setAssistentOffen(true);
+  }
+
   return (
     <div className="sync-zeichen-wrap">
       <button
@@ -209,11 +225,7 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
               setPopoverOffen(false);
               setKonflikteOffen(true);
             }}
-            onEinrichten={() => {
-              setPopoverOffen(false);
-              void syncV2Store.konfigLaden();
-              setAssistentOffen(true);
-            }}
+            onEinrichten={() => void oeffneAssistent()}
             onSchliessen={schliessePopover}
           />,
           document.body,
