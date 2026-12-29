@@ -97,6 +97,15 @@ pub struct NotizSeite {
 /// creates a page); the first words of the text replace it.
 pub const OHNE_TITEL: &str = "Ohne Titel";
 
+/// Localized default title for an untitled note (`"Untitled"` for English, otherwise [`OHNE_TITEL`]).
+pub fn ohne_titel(sprache: &str) -> &'static str {
+    if crate::error::ist_englisch(sprache) {
+        "Untitled"
+    } else {
+        OHNE_TITEL
+    }
+}
+
 /// The title of a page from its own text (ST2): the first Markdown heading (`# …`, any level),
 /// else the first line with words, without list and quote marks. `None` for an empty text. Cut at
 /// a word like a thought's title when it is long. Program, not model, and no field of its own:
@@ -2067,5 +2076,15 @@ mod tests {
             );
         }
         assert!(lesen(&w.v, n.id).is_ok());
+    }
+
+    #[test]
+    fn ohne_titel_respects_language() {
+        assert_eq!(OHNE_TITEL, "Ohne Titel");
+        assert_eq!(ohne_titel("de"), "Ohne Titel");
+        assert_eq!(ohne_titel("de-AT"), "Ohne Titel");
+        assert_eq!(ohne_titel(""), "Ohne Titel");
+        assert_eq!(ohne_titel("en"), "Untitled");
+        assert_eq!(ohne_titel("  EN-US "), "Untitled");
     }
 }

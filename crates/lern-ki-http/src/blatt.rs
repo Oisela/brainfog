@@ -40,6 +40,51 @@ pub struct BlattGelesen {
     pub warnungen: Vec<String>,
 }
 
+/// Stable error codes and localized messages for sheet-reading failures.
+// Re-exported from `lern_ki_http` in the follow-up shell wiring.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum BlattFehler {
+    #[error("Die Frage ist leer.")]
+    Leer,
+    #[error("Das Modell hat das Blatt abgelehnt.")]
+    Abgelehnt,
+    #[error("Die Antwort wurde zu lang und brach ab.")]
+    ZuLang,
+    #[error("Der Tutor hat auf dem Blatt nichts erkannt.")]
+    NichtsErkannt,
+    #[error("Spur nicht geschrieben: {0}")]
+    Spur(String),
+}
+
+#[allow(dead_code)]
+impl BlattFehler {
+    pub fn code(&self) -> &'static str {
+        match self {
+            BlattFehler::Leer => "BLATT_LEER",
+            BlattFehler::Abgelehnt => "BLATT_ABGELEHNT",
+            BlattFehler::ZuLang => "BLATT_ZU_LANG",
+            BlattFehler::NichtsErkannt => "BLATT_NICHTS_ERKANNT",
+            BlattFehler::Spur(_) => "BLATT_SPUR",
+        }
+    }
+
+    pub fn meldung(&self, sprache: &str) -> String {
+        if !sprache.trim().to_ascii_lowercase().starts_with("en") {
+            return self.to_string();
+        }
+        match self {
+            BlattFehler::Leer => "The sheet input is empty.".into(),
+            BlattFehler::Abgelehnt => "The model declined the sheet.".into(),
+            BlattFehler::ZuLang => "The response became too long and was cut off.".into(),
+            BlattFehler::NichtsErkannt => {
+                "The tutor did not recognize anything on the sheet.".into()
+            }
+            BlattFehler::Spur(detail) => format!("Could not write trace: {detail}"),
+        }
+    }
+}
+
 /// Subjects and their topics with IDs: the model picks from these, and the code checks the pick.
 fn liste(vault: &Vault, heute: NaiveDate) -> Result<String, TutorFehler> {
     let fehler = |e: lern_core::Error| TutorFehler::Ki(e.into());
@@ -128,13 +173,13 @@ pub async fn blatt_lesen<A: Anbieter>(
     )
     .await
     .map_err(budget_stopp)?;
-    let nichts = |meldung: &str| TutorFehler::ProbeUngueltig {
-        meldung: meldung.to_string(),
+    let nichts = |fehler: BlattFehler| TutorFehler::ProbeUngueltig {
+        meldung: fehler.to_string(),
         kosten_usd,
     };
     match zug.stop {
-        Stop::Ablehnung => return Err(nichts("Das Modell hat das Blatt abgelehnt.")),
-        Stop::Laenge => return Err(nichts("Die Antwort wurde zu lang und brach ab.")),
+        Stop::Ablehnung => return Err(nichts(BlattFehler::Abgelehnt)),
+        Stop::Laenge => return Err(nichts(BlattFehler::ZuLang)),
         _ => {}
     }
     let eingabe = zug
@@ -148,7 +193,7 @@ pub async fn blatt_lesen<A: Anbieter>(
     if leer {
         plan.vorschau
             .hinweise
-            .push("Der Tutor hat auf dem Blatt nichts erkannt.".to_string());
+            .push(BlattFehler::NichtsErkannt.to_string());
     }
     let spur = bruecke::tutor_spur(
         vault,
@@ -157,11 +202,48 @@ pub async fn blatt_lesen<A: Anbieter>(
         quelle.name.as_deref(),
     );
     if let Err(e) = spur {
-        warnungen.push(format!("Spur nicht geschrieben: {e}"));
+        warnungen.push(BlattFehler::Spur(e.to_string()).to_string());
     }
     Ok(BlattGelesen {
         plan,
         kosten_usd,
         warnungen,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn blatt_error_codes_and_localized_messages() {
+        let faelle = [
+            BlattFehler::Leer,
+            BlattFehler::Abgelehnt,
+            BlattFehler::ZuLang,
+            BlattFehler::NichtsErkannt,
+            BlattFehler::Spur("disk full".into()),
+        ];
+        let mut codes = BTreeSet::new();
+        for f in &faelle {
+            let c = f.code();
+            assert!(
+                !c.is_empty()
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+            );
+            assert!(codes.insert(c), "duplicate code: {c}");
+            let de = f.meldung("de");
+            let en = f.meldung("en");
+            assert!(!de.is_empty() && !en.is_empty());
+            assert!(
+                !en.chars()
+                    .any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü' | 'ß')),
+                "umlaut in EN for {c}: {en}"
+            );
+        }
+        assert_eq!(BlattFehler::Abgelehnt.code(), "BLATT_ABGELEHNT");
+    }
 }

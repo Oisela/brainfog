@@ -62,7 +62,61 @@ pub enum AblaufFehler {
 
 pub type Result<T> = std::result::Result<T, AblaufFehler>;
 
+impl AblaufFehler {
+    pub fn code(&self) -> &'static str {
+        match self {
+            AblaufFehler::NichtGestartet => "ABLAUF_NICHT_GESTARTET",
+            AblaufFehler::SchonGestartet => "ABLAUF_SCHON_GESTARTET",
+            AblaufFehler::Beendet => "ABLAUF_BEENDET",
+            AblaufFehler::KeinSchritt => "ABLAUF_KEIN_SCHRITT",
+            AblaufFehler::TorZu => "ABLAUF_TOR_ZU",
+            AblaufFehler::WetteOffen => "ABLAUF_WETTE_OFFEN",
+            AblaufFehler::VergleichOffen => "ABLAUF_VERGLEICH_OFFEN",
+            AblaufFehler::Unpassend(_) => "ABLAUF_UNPASSEND",
+            AblaufFehler::KeinGeraet => "ABLAUF_KEIN_GERAET",
+            AblaufFehler::KeineId => "ABLAUF_KEINE_ID",
+            AblaufFehler::Lektion(_) => "ABLAUF_LEKTION",
+            AblaufFehler::Kern(e) => e.code(),
+        }
+    }
+
+    pub fn meldung(&self, sprache: &str) -> String {
+        if let AblaufFehler::Kern(e) = self {
+            return e.meldung(sprache);
+        }
+        if !crate::error::ist_englisch(sprache) {
+            return self.to_string();
+        }
+        match self {
+            AblaufFehler::NichtGestartet => "The session has not started yet.".into(),
+            AblaufFehler::SchonGestartet => "The session is already running.".into(),
+            AblaufFehler::Beendet => "The session has already ended.".into(),
+            AblaufFehler::KeinSchritt => "There is no active step right now.".into(),
+            AblaufFehler::TorZu => {
+                "Enter your own attempt or choose \"I don't know\" first.".into()
+            }
+            AblaufFehler::WetteOffen => "Finish the bet first.".into(),
+            AblaufFehler::VergleichOffen => {
+                "Compare your own answer with the solution first.".into()
+            }
+            AblaufFehler::Unpassend(text) => text.clone(),
+            AblaufFehler::KeinGeraet => {
+                "No device name set. Set it with `lern geraet <name>`.".into()
+            }
+            AblaufFehler::KeineId => "The lesson has no valid ID.".into(),
+            AblaufFehler::Lektion(befunde) => {
+                format!("The lesson has errors: {}", erste_fehler_mit(befunde, true))
+            }
+            AblaufFehler::Kern(_) => unreachable!(),
+        }
+    }
+}
+
 fn erste_fehler(befunde: &[Befund]) -> String {
+    erste_fehler_mit(befunde, false)
+}
+
+fn erste_fehler_mit(befunde: &[Befund], englisch: bool) -> String {
     let fehler: Vec<String> = befunde
         .iter()
         .filter(|b| b.schwere == lektion::Schwere::Fehler)
@@ -75,7 +129,12 @@ fn erste_fehler(befunde: &[Befund]) -> String {
         .collect::<Vec<_>>()
         .join("; ");
     if fehler.len() > 3 {
-        text.push_str(&format!(" (und {} weitere)", fehler.len() - 3));
+        let rest = fehler.len() - 3;
+        if englisch {
+            text.push_str(&format!(" (and {rest} more)"));
+        } else {
+            text.push_str(&format!(" (und {rest} weitere)"));
+        }
     }
     text
 }
@@ -1750,4 +1809,50 @@ fn pruefe_sicherheit(sicherheit: Option<u8>) -> Result<()> {
 /// failing the lesson.
 fn toleranz_absolut(toleranz: Option<&str>, gemessen: f64) -> f64 {
     pruefen::toleranz_absolut(toleranz, gemessen).unwrap_or(0.01 * gemessen.abs())
+}
+
+#[cfg(test)]
+mod fehler_tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn codes_and_localized_messages_cover_all_variants() {
+        let faelle = vec![
+            AblaufFehler::NichtGestartet,
+            AblaufFehler::SchonGestartet,
+            AblaufFehler::Beendet,
+            AblaufFehler::KeinSchritt,
+            AblaufFehler::TorZu,
+            AblaufFehler::WetteOffen,
+            AblaufFehler::VergleichOffen,
+            AblaufFehler::Unpassend("invalid input".into()),
+            AblaufFehler::KeinGeraet,
+            AblaufFehler::KeineId,
+            AblaufFehler::Lektion(vec![]),
+            AblaufFehler::Kern(crate::Error::NoDevice),
+        ];
+        let mut codes = BTreeSet::new();
+        for f in &faelle {
+            let c = f.code();
+            assert!(
+                !c.is_empty()
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+            );
+            assert!(codes.insert(c), "duplicate code: {c}");
+            let de = f.meldung("de");
+            let en = f.meldung("en");
+            assert!(!de.is_empty() && !en.is_empty());
+            assert!(
+                !en.chars()
+                    .any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü' | 'ß')),
+                "umlaut in EN for {c}: {en}"
+            );
+        }
+        assert_eq!(AblaufFehler::TorZu.code(), "ABLAUF_TOR_ZU");
+        assert!(AblaufFehler::TorZu.meldung("de").contains("Weiß ich nicht"));
+        assert!(AblaufFehler::TorZu.meldung("en").contains("I don't know"));
+    }
 }

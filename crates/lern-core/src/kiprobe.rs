@@ -235,6 +235,38 @@ pub enum KiProbeFehler {
     Kern(#[from] Error),
 }
 
+impl KiProbeFehler {
+    pub fn code(&self) -> &'static str {
+        match self {
+            KiProbeFehler::OhneThemen => "KIPROBE_OHNE_THEMEN",
+            KiProbeFehler::Ungueltig(_) => "KIPROBE_UNGUELTIG",
+            KiProbeFehler::Ki(e) => e.code(),
+            KiProbeFehler::Kern(e) => e.code(),
+        }
+    }
+
+    pub fn meldung(&self, sprache: &str) -> String {
+        match self {
+            KiProbeFehler::Ki(e) => return e.meldung(sprache),
+            KiProbeFehler::Kern(e) => return e.meldung(sprache),
+            _ => {}
+        }
+        if !crate::error::ist_englisch(sprache) {
+            return self.to_string();
+        }
+        match self {
+            KiProbeFehler::OhneThemen => {
+                "This subject has no topics yet, so there is no basis for an exam.".into()
+            }
+            KiProbeFehler::Ungueltig(gruende) => format!(
+                "The response did not match the plan, nothing was saved: {}",
+                gruende.join("; ")
+            ),
+            KiProbeFehler::Ki(_) | KiProbeFehler::Kern(_) => unreachable!(),
+        }
+    }
+}
+
 /// How hard the exam is meant to be, against the real ones.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1429,5 +1461,37 @@ mod tests {
         assert_eq!(quelle_id(&q, " Skriptum "), Some(id));
         assert_eq!(quelle_id(&q, "skript.pdf"), Some(id));
         assert_eq!(quelle_id(&q, "andere"), None);
+    }
+
+    #[test]
+    fn kiprobe_error_codes_and_localized_messages() {
+        let faelle = vec![
+            KiProbeFehler::OhneThemen,
+            KiProbeFehler::Ungueltig(vec!["missing part".into()]),
+            KiProbeFehler::Ki(KiFehler::KeinGeraet),
+            KiProbeFehler::Kern(Error::EmptyFeedback),
+        ];
+        let mut codes = BTreeSet::new();
+        for f in &faelle {
+            let c = f.code();
+            assert!(
+                !c.is_empty()
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+            );
+            assert!(codes.insert(c), "duplicate code: {c}");
+            let de = f.meldung("de");
+            let en = f.meldung("en");
+            assert!(!de.is_empty() && !en.is_empty());
+            assert!(
+                !en.chars()
+                    .any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü' | 'ß')),
+                "umlaut in EN for {c}: {en}"
+            );
+        }
+        assert_eq!(KiProbeFehler::OhneThemen.code(), "KIPROBE_OHNE_THEMEN");
+        assert!(KiProbeFehler::OhneThemen
+            .meldung("en")
+            .contains("no topics"));
     }
 }

@@ -91,6 +91,33 @@ pub enum MuendlichFehler {
     MaxNachbohrenErreicht { max: u8 },
 }
 
+impl MuendlichFehler {
+    pub fn code(&self) -> &'static str {
+        match self {
+            MuendlichFehler::LeeresThema => "MUENDLICH_LEERES_THEMA",
+            MuendlichFehler::LeereBegruendung => "MUENDLICH_LEERE_BEGRUENDUNG",
+            MuendlichFehler::UngueltigerUebergang { .. } => "MUENDLICH_UNGUELTIGER_UEBERGANG",
+            MuendlichFehler::MaxNachbohrenErreicht { .. } => "MUENDLICH_MAX_NACHBOHREN_ERREICHT",
+        }
+    }
+
+    pub fn meldung(&self, sprache: &str) -> String {
+        if !crate::ist_englisch(sprache) {
+            return self.to_string();
+        }
+        match self {
+            MuendlichFehler::LeeresThema => "The topic must not be empty.".into(),
+            MuendlichFehler::LeereBegruendung => "The justification must not be empty.".into(),
+            MuendlichFehler::UngueltigerUebergang { phase, aktion } => {
+                format!("Transition \"{aktion}\" is not allowed in phase \"{phase:?}\".")
+            }
+            MuendlichFehler::MaxNachbohrenErreicht { max } => {
+                format!("Maximum number of follow-up rounds ({max}) has already been reached.")
+            }
+        }
+    }
+}
+
 /// Deterministic examiner state machine for one topic in oral-exam mode.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MuendlichModus {
@@ -517,5 +544,40 @@ mod tests {
         assert!(p_bewertet.contains("Phase: Bewertet"));
         assert!(p_bewertet.contains("knapp in 1 bis 2 Sätzen"));
         assert!(p_bewertet.contains("Stand: sitzt (Leiteroperatoren souverän genutzt.)"));
+    }
+
+    #[test]
+    fn muendlich_error_codes_and_localized_messages() {
+        let faelle = [
+            MuendlichFehler::LeeresThema,
+            MuendlichFehler::LeereBegruendung,
+            MuendlichFehler::UngueltigerUebergang {
+                phase: PruefPhase::Bereit,
+                aktion: "bewerten",
+            },
+            MuendlichFehler::MaxNachbohrenErreicht { max: 2 },
+        ];
+        let mut codes = std::collections::BTreeSet::new();
+        for f in &faelle {
+            let c = f.code();
+            assert!(
+                !c.is_empty()
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+            );
+            assert!(codes.insert(c), "duplicate code: {c}");
+            let de = f.meldung("de");
+            let en = f.meldung("en");
+            assert!(!de.is_empty() && !en.is_empty());
+            assert!(
+                !en.chars()
+                    .any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü' | 'ß')),
+                "umlaut in EN for {c}: {en}"
+            );
+        }
+        assert_eq!(
+            MuendlichFehler::LeeresThema.code(),
+            "MUENDLICH_LEERES_THEMA"
+        );
     }
 }
