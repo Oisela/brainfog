@@ -178,7 +178,7 @@ impl Werkzeuge {
                 let liste = if verdeckt.is_empty() {
                     String::new()
                 } else {
-                    format!("\nVerdeckte Zeilen dieser Teilaufgabe:\n{verdeckt}")
+                    format!("\nNächste verdeckte Schicht dieser Teilaufgabe:\n{verdeckt}")
                 };
                 format!(
                     "Seine Zeile passt nicht wörtlich zu einer verdeckten Zeile dieser \
@@ -515,5 +515,79 @@ fn haenge_warnung_an(out: &mut Value, siegel: &PruefSiegel) {
             "Achtung (deterministische Schrittprüfung): {grund} Bitte prüfe den Rechenschritt \
              sorgfältig und bestätige keinen falschen Schritt als richtig."
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::schreiben::Wunsch;
+    use crate::Werkzeuge;
+
+    /// BF-T07 (Karte 3312): `zeile_angesagt` on `KeinTreffer` before `ansatz_bewerten` must not
+    /// leak `Zwischen` or `Ergebnis` lines into the MCP hint.
+    #[test]
+    fn bf_t07_zeile_angesagt_kein_treffer_leaks_no_zwischen_or_ergebnis() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = lern_core::Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        lern_core::bruecke::schreiben_setzen(&vault, true).unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::write(drive.path().join("mech.pdf"), "%PDF").unwrap();
+        let vid = lern_core::dateien::einrichten(&vault, drive.path())
+            .unwrap()
+            .id;
+        lern_core::dateien::einlesen(&vault, vid).unwrap();
+        let blatt_id = lern_core::dateien::dateien(&vault, vid).unwrap()[0]
+            .kennung
+            .to_string();
+        let wunsch: lern_core::bretter::uebung::UebungWunsch = serde_json::from_value(json!({
+            "blatt": blatt_id,
+            "theorie_zuerst": false,
+            "selbst": true
+        }))
+        .unwrap();
+        let antwort = "Titel: Mechanik Blatt 1\n\
+            1. Aufgabe 1: Kinetische Energie\n   - a) Berechne die Gesamtenergie\n\n\
+            Aufgabe 1: Freies Teilchen (V = 0).\n\
+            ```loesung\n\
+            {\"sprache\": \"de\", \"abschnitte\": [\
+            {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Energie\", \"zeilen\": [\
+              {\"art\": \"formel\", \"formel\": \"$E = T + V$\", \"schicht\": \"ansatz\"},\
+              {\"art\": \"formel\", \"formel\": \"$T = \\\\frac{1}{2} m v^2$\", \"schicht\": \"zwischen\"},\
+              {\"art\": \"ergebnis\", \"formel\": \"$E = \\\\frac{1}{2} m v^2$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+            ]}\n```\n";
+        let p = lern_core::bretter::uebung::plan_fuer(&vault, &wunsch, antwort).unwrap();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let b = lern_core::bretter::uebung::beginne(&vault, &wunsch, &p, jetzt).unwrap();
+        let brett = b.kopf.id.as_str();
+        lern_core::bretter::uebung::weiter(&vault, brett, jetzt).unwrap();
+        lern_core::bretter::uebung::weiter(&vault, brett, jetzt).unwrap();
+
+        let w = Werkzeuge::new(vault);
+        let bruecke = Wunsch {
+            client: Some("test".into()),
+            ..Default::default()
+        };
+        let out = w
+            .zeile_angesagt(
+                &json!({
+                    "brett": brett,
+                    "satz": "E = m v",
+                    "formel": "$E = m v$"
+                }),
+                &bruecke,
+            )
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let hinweis = parsed["hinweis"].as_str().unwrap();
+        assert!(hinweis.contains("E = T + V"), "{hinweis}");
+        assert!(
+            !hinweis.contains("Zwischen")
+                && !hinweis.contains("Ergebnis")
+                && !hinweis.contains("\\frac{1}{2}"),
+            "KeinTreffer hint leaked Zwischen/Ergebnis: {hinweis}"
+        );
     }
 }

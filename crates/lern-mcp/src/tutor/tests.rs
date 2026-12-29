@@ -5135,7 +5135,48 @@ fn zeile_angesagt_mcp_uncovers_mathematically_equivalent_answer_when_confirmed()
         ..Default::default()
     };
 
-    // Unconfirmed non-verbatim match gives actionable hint including covered line IDs.
+    // Unconfirmed non-verbatim match before ansatz_bewerten gives actionable hint with Ansatz only (BF-T07).
+    let ohne_vor_ansatz = w
+        .zeile_angesagt(
+            &json!({
+                "brett": brett,
+                "satz": "<n|E^2|n> = ε_ω^2 (2n+1)",
+                "formel": "$<n|E^2|n> = ε_ω^2 (2n+1)$"
+            }),
+            &bruecke,
+        )
+        .unwrap();
+    let hinweis_vor = parse(&ohne_vor_ansatz)["hinweis"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        hinweis_vor.contains("bestaetigt")
+            && hinweis_vor.contains("Ansatz")
+            && !hinweis_vor.contains("Ergebnis"),
+        "{hinweis_vor}"
+    );
+
+    // Evaluate approach and uncover Ansatz; now the next covered layer is Ergebnis.
+    uebung::ansatz_bewerten(
+        w.vault(),
+        brett,
+        true,
+        "Feldoperator in a und a† entwickeln",
+        jetzt,
+    )
+    .unwrap();
+    w.zeile_angesagt(
+        &json!({
+            "brett": brett,
+            "satz": "E = ε_ω (a f + a† f*)",
+            "formel": "$\\hat{E} = \\varepsilon_\\omega (a f + a^\\dagger f^*)$"
+        }),
+        &bruecke,
+    )
+    .unwrap();
+
+    // Unconfirmed non-verbatim match on Ergebnis now lists the Ergebnis line ID.
     let ohne = w
         .zeile_angesagt(
             &json!({

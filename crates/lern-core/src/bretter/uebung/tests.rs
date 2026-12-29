@@ -4662,6 +4662,21 @@ fn zeile_angesagt_uncovers_equivalent_solution_with_notation_or_tutor_confirmati
     );
     assert!(falsch.is_err());
 
+    // Uncover the Ansatz layer before confirming the final result (#1924, BF-T07).
+    let ansatz_treffer = zeile_angesagt_mit_ziel(
+        &v,
+        brett,
+        "E = ε_ω (a f + a† f*)",
+        Some("$\\hat{E} = \\varepsilon_\\omega (a f + a^\\dagger f^*)$"),
+        AngesagtZiel::default(),
+        um(),
+    )
+    .unwrap();
+    assert!(
+        matches!(ansatz_treffer, Angesagt::Treffer(_)),
+        "{ansatz_treffer:?}"
+    );
+
     // With explicit tutor confirmation, the equivalent student answer uncovers through the result line.
     let r = zeile_angesagt_mit_ziel(
         &v,
@@ -4688,6 +4703,150 @@ fn zeile_angesagt_uncovers_equivalent_solution_with_notation_or_tutor_confirmati
     );
     weiter(&v, brett, um()).unwrap();
     assert!(teilaufgaben(&v, brett).unwrap()[0].fertig);
+}
+
+/// BF-T07 (Karte 3312): no-spoiler guarantees for `verdeckte_zeilen`, `zeile_angesagt_mit_ziel`,
+/// and `treffer_locker`.
+#[test]
+fn bf_t07_no_spoiler_in_verdeckte_zeilen_ansatz_gate_and_treffer_locker() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let antwort = "Titel: Mechanik Blatt 1\n\
+        1. Aufgabe 1: Kinetische Energie\n   - a) Berechne die Gesamtenergie\n\n\
+        Aufgabe 1: Freies Teilchen (V = 0).\n\
+        ```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Energie\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$E = T + V$\", \"schicht\": \"ansatz\"},\
+          {\"art\": \"formel\", \"formel\": \"$T = \\\\frac{1}{2} m v^2$\", \"schicht\": \"zwischen\"},\
+          {\"art\": \"ergebnis\", \"formel\": \"$E = \\\\frac{1}{2} m v^2$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```\n";
+    let p = plan_fuer(&v, &w, antwort).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+    weiter(&v, brett, um()).unwrap();
+    weiter(&v, brett, um()).unwrap();
+
+    let sheet0 = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    let zeilen0 = &sheet0.abschnitte[0].zeilen;
+    let ergebnis_id = zeilen0[2].id;
+
+    // Canary 1: before `ansatz_bewerten`, `KeinTreffer` + `verdeckte_zeilen` only exposes `Ansatz`,
+    // never `Zwischen` or `Ergebnis`.
+    assert_eq!(
+        zeile_angesagt(&v, brett, "E = m v", Some("$E = m v$"), um()).unwrap(),
+        Angesagt::KeinTreffer
+    );
+    let verdeckt_vor_ansatz = verdeckte_zeilen(&v, brett).unwrap();
+    assert!(
+        verdeckt_vor_ansatz.contains("Ansatz") && verdeckt_vor_ansatz.contains("E = T + V"),
+        "{verdeckt_vor_ansatz}"
+    );
+    assert!(
+        !verdeckt_vor_ansatz.contains("Zwischen")
+            && !verdeckt_vor_ansatz.contains("Ergebnis")
+            && !verdeckt_vor_ansatz.contains("\\frac{1}{2}"),
+        "must not leak Zwischen or Ergebnis before ansatz_bewerten: {verdeckt_vor_ansatz}"
+    );
+
+    // Canary 3: while `ansatz_offen == true`, targeting `Ergebnis` or `Zwischen` (explicitly or
+    // via formula match) is deterministically rejected with a hint to `ansatz_bewerten`.
+    let err_schicht = zeile_angesagt_mit_ziel(
+        &v,
+        brett,
+        "E = 1/2 m v^2",
+        Some("$E = \\frac{1}{2} m v^2$"),
+        AngesagtZiel {
+            zeile: None,
+            schicht: Some(crate::loesungsblatt::Schicht::Ergebnis),
+            bestaetigt: true,
+        },
+        um(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err_schicht.contains("ansatz_bewerten"),
+        "expected ansatz_bewerten hint: {err_schicht}"
+    );
+
+    let err_zeile = zeile_angesagt_mit_ziel(
+        &v,
+        brett,
+        "E = 1/2 m v^2",
+        None,
+        AngesagtZiel {
+            zeile: Some(ergebnis_id),
+            schicht: None,
+            bestaetigt: true,
+        },
+        um(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err_zeile.contains("ansatz_bewerten"), "{err_zeile}");
+
+    let err_formel = zeile_angesagt(
+        &v,
+        brett,
+        "E = 1/2 m v^2",
+        Some("$E = \\frac{1}{2} m v^2$"),
+        um(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err_formel.contains("ansatz_bewerten"), "{err_formel}");
+
+    // All three lines are still covered after all rejected attempts.
+    let sheet_nach_ablehnung = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    assert!(
+        sheet_nach_ablehnung.abschnitte[0]
+            .zeilen
+            .iter()
+            .all(|z| z.verdeckt),
+        "rejected calls must not uncover any line"
+    );
+
+    // Now evaluate approach so `ansatz_offen == false` (this also uncovers `Ansatz`).
+    ansatz_bewerten(&v, brett, true, "Energieerhaltung E = T + V", um()).unwrap();
+
+    // `verdeckte_zeilen` now exposes only `Zwischen`, still not `Ergebnis`.
+    let verdeckt_zwischen = verdeckte_zeilen(&v, brett).unwrap();
+    assert!(
+        verdeckt_zwischen.contains("Zwischenschritt"),
+        "{verdeckt_zwischen}"
+    );
+    assert!(
+        !verdeckt_zwischen.contains("Ergebnis"),
+        "{verdeckt_zwischen}"
+    );
+
+    // Canary 2: confirmed wrong equation with same LHS (`$E = m v$`) must NOT uncover
+    // `$E = \frac{1}{2} m v^2$` (`Ergebnis` must stay covered).
+    let r1 = zeile_angesagt_mit_ziel(
+        &v,
+        brett,
+        "E = m v",
+        Some("$E = m v$"),
+        AngesagtZiel {
+            zeile: None,
+            schicht: None,
+            bestaetigt: true,
+        },
+        um(),
+    )
+    .unwrap();
+    assert!(matches!(r1, Angesagt::Treffer(_)), "{r1:?}");
+    let sheet1 = blatt::zum_brett(&v, brett).unwrap().unwrap();
+    assert!(!sheet1.abschnitte[0].zeilen[0].verdeckt, "Ansatz uncovered");
+    assert!(
+        !sheet1.abschnitte[0].zeilen[1].verdeckt,
+        "Zwischen uncovered as next stage"
+    );
+    assert!(
+        sheet1.abschnitte[0].zeilen[2].verdeckt,
+        "Ergebnis `$E = \\frac{{1}}{{2}} m v^2$` must NOT be uncovered by LHS-only match `$E = m v$`"
+    );
 }
 
 /// #1950 & #1952: exercises never ask upfront MC prior-knowledge questions (neither direct nor
