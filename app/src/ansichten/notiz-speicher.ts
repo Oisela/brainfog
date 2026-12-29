@@ -45,6 +45,7 @@ export function notizSpeicher(schreibe: (text: string) => Promise<void>, optione
   let uhr: ReturnType<typeof setTimeout> | null = null;
   let aktiv = false;
   let lauf: Promise<void> = Promise.resolve();
+  let fehlgeschlagen: string | null = null;
 
   function anhalten() {
     if (uhr !== null) clearTimeout(uhr);
@@ -54,6 +55,7 @@ export function notizSpeicher(schreibe: (text: string) => Promise<void>, optione
   function pumpe(): Promise<void> {
     if (aktiv || neu === gespeichert) return lauf;
     aktiv = true;
+    fehlgeschlagen = null;
     lauf = (async () => {
       try {
         // A running pause (typed during the write) waits its turn: the timer starts the next write.
@@ -64,6 +66,7 @@ export function notizSpeicher(schreibe: (text: string) => Promise<void>, optione
             await schreibe(text);
           } catch (e) {
             // Stop here instead of retrying in a loop; the next change or `sofort` tries again.
+            fehlgeschlagen = text;
             onZustand("fehler", String(e));
             return;
           }
@@ -91,9 +94,14 @@ export function notizSpeicher(schreibe: (text: string) => Promise<void>, optione
         void pumpe();
       }, verzoegerung);
     },
-    sofort() {
+    async sofort() {
       anhalten();
-      return pumpe();
+      const warAktiv = aktiv;
+      await pumpe();
+      // If an in-flight write failed while newer text arrived, try the newer text once.
+      if (warAktiv && neu !== gespeichert && uhr === null && neu !== fehlgeschlagen) {
+        await pumpe();
+      }
     },
     offen: () => neu !== gespeichert,
     uebernehmen(text, erzwingen = false) {
