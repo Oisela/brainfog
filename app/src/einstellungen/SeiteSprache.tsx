@@ -68,8 +68,6 @@ const TEXT_WEGE: readonly { id: TextWeg; titel: string }[] = [
 const HOEREN_WEGE: readonly { id: HoerenWeg; titel: string }[] = [
   { id: "lokal", titel: "Lokal (Whisper, Standard)" },
   { id: "elevenlabs", titel: "ElevenLabs (Scribe)" },
-  { id: "gemini_transcribe_batch", titel: "Gemini Transcribe (Batch)" },
-  { id: "gemini_transcribe_live", titel: "Gemini Transcribe Live (Streaming)" },
 ];
 
 const GESPRAECHSWEGE: readonly { id: Gespraechsweg; titel: string }[] = [
@@ -516,9 +514,8 @@ export function SeiteSprache({
           <div className="einstellung-text">
             <span className="einstellung-name">Hören auf diesem Gerät</span>
             <span className="einstellung-beschreibung" data-testid="transkription-kosten-hinweis">
-              Standard ist Lokal (Whisper, kostenlos, bleibt auf dem Gerät). Gemini Transcribe sendet Audio an Google
-              (~0,19 $/h Batch, ~0,38 $/h Live) und nutzt deinen gespeicherten Gemini-Schlüssel. Ohne Netz oder
-              Schlüssel weicht die App immer auf lokales Whisper aus.
+              Standard ist Lokal (Whisper, kostenlos, bleibt auf dem Gerät). ElevenLabs (Scribe) sendet Audio übers
+              Netz und weicht ohne Netz oder Schlüssel auf lokales Whisper aus.
             </span>
           </div>
           <div className="einstellung-wert zeile-knoepfe">
@@ -1225,16 +1222,9 @@ export function SeiteSprache({
       <section id="e-sprache-daten" aria-labelledby="h-sprache-daten">
         <h2 id="h-sprache-daten">Deine Stimme</h2>
         <p className="klein gedaempft">
-          {weg === "elevenlabs" ||
-          weg === "gemini_transcribe_batch" ||
-          weg === "gemini_transcribe_live" ||
-          gespraech === "gemini_live" ||
-          textWeg === "scribe"
+          {weg === "elevenlabs" || gespraech === "gemini_live" || textWeg === "scribe"
             ? `Je nach Wahl geht deine Sprache übers Netz an ${[
                 weg === "elevenlabs" || textWeg === "scribe" ? "ElevenLabs (Scribe)" : null,
-                weg === "gemini_transcribe_batch" || weg === "gemini_transcribe_live"
-                  ? "Google (Gemini Transcribe)"
-                  : null,
                 gespraech === "gemini_live" ? "Google (Gemini Live)" : null,
               ]
                 .filter(Boolean)

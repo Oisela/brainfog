@@ -1294,6 +1294,8 @@ pub async fn live_start(
     fachwoerter: Option<bool>,
     kanal: Channel<Meldung>,
 ) -> Result<(), String> {
+    let gewaehlt = weg.unwrap_or_default();
+    crate::sprache::pruefe_hoeren_weg(gewaehlt)?;
     pruefe_live_nicht_stumm(&app_state)?;
     // Subject words cost extra at Scribe: only with his switch (0.8.14, ST1).
     let mit_woertern = fachwoerter.unwrap_or(false);
@@ -1311,7 +1313,7 @@ pub async fn live_start(
         )
     });
 
-    if weg.unwrap_or_default() == HoerenWeg::ElevenLabs {
+    if gewaehlt == HoerenWeg::ElevenLabs {
         let ende = beginne(&state)?;
         let bereit = match vorbereite_scribe(&app, &app_state).await {
             Ok((client, vault)) => match client
