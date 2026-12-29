@@ -56,8 +56,8 @@ export async function oeffneGespeichertesBrett(
       await ladeAbspiel(brett.id, st.abschnitte, st.schritte.length, st.abspiel_bis).catch(() => false);
       if (tutorBrett.zustand()?.brett !== brett.id) return;
     }
-    // Saved lesson never begun yet: start step 1 so playback and `Lektion 1 von Y` run right away.
-    if (st.ablauf === "lektion" && !st.fertig && !st.schritte.some((s) => s.stand === "aktuell")) {
+    // Saved lesson or exercise never begun yet: start step 1 so playback and progress run right away.
+    if (!st.fertig && !st.schritte.some((s) => s.stand === "aktuell")) {
       void planWeiter(brett.id).catch(() => {});
     }
   }

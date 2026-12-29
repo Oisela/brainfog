@@ -189,7 +189,7 @@ describe("Fach-Ansicht", () => {
     expect(v.wurzel.querySelector('[aria-label="Mehr"] [role="tab"][aria-selected="true"]')?.textContent).toBe("Aufgaben");
     expect(v.wurzel.querySelector('[data-testid="alle-aufgaben"]')?.textContent).toContain("Anschlag");
     await act(async () => v.wurzel.querySelector<HTMLButtonElement>('[data-testid="gemischt-starten"]')!.click());
-    expect(nav.lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Griff", lektion: "L2" });
+    expect(nav.lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Griff", lektion: "L2", uebung: true });
     await v.ende();
   });
 
@@ -203,7 +203,7 @@ describe("Fach-Ansicht", () => {
     const v = await zeige(ansicht([lektion("L1", "Anschlag"), lektion("L2", "Griff")]));
     await act(async () => v.wurzel.querySelector<HTMLButtonElement>('[data-testid="jetzt-knopf"]')!.click());
     await act(async () => v.wurzel.querySelector<HTMLButtonElement>('[data-testid="gemischt-starten"]')!.click());
-    expect(nav.lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Griff", lektion: "L2" });
+    expect(nav.lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Griff", lektion: "L2", uebung: true });
     expect(gemischtQueue.zustand()).toEqual({ aktuell: AUFGABE, rest: [zweite] });
     gemischtQueue.leere();
     await v.ende();
@@ -240,7 +240,7 @@ describe("nach der Probe", () => {
     expect(v.wurzel.querySelector('[data-testid="schwaeche"]')?.textContent).toContain("Akkorde");
     await act(async () => v.knopf("Aufgabe üben").click());
     expect(onEnde).toHaveBeenCalled();
-    expect(nav.lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Griff", lektion: "L2" });
+    expect(nav.lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Griff", lektion: "L2", uebung: true });
     await v.ende();
   });
 

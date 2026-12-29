@@ -162,6 +162,83 @@ describe("notizSpeicher", () => {
     await fertig;
     expect(zustaende.at(-1)).toBe("gespeichert");
   });
+
+  it("retries newer text once when an in-flight write fails during sofort()", async () => {
+    const { schreibe, aufrufe } = schreiber();
+    const s = notizSpeicher(schreibe, { anfang: "", onZustand });
+    s.aendern("v1");
+    vi.advanceTimersByTime(800);
+    s.aendern("v2");
+    const fertig = s.sofort();
+    expect(schreibe).toHaveBeenCalledTimes(1);
+
+    aufrufe[0].scheitere("Netz weg");
+    await ticks();
+    expect(aufrufe.map((a) => a.text)).toEqual(["v1", "v2"]);
+    aufrufe[1].antworte();
+    await fertig;
+    expect(s.offen()).toBe(false);
+    expect(zustaende.at(-1)).toBe("gespeichert");
+  });
+
+  it("does not retry unchanged text when an in-flight write fails during sofort()", async () => {
+    const { schreibe, aufrufe } = schreiber();
+    const s = notizSpeicher(schreibe, { anfang: "", onZustand });
+    s.aendern("v1");
+    vi.advanceTimersByTime(800);
+    const fertig = s.sofort();
+
+    aufrufe[0].scheitere("Platte voll");
+    await fertig;
+    expect(schreibe).toHaveBeenCalledTimes(1);
+    expect(zustaende.at(-1)).toBe("fehler");
+    expect(s.offen()).toBe(true);
+  });
+
+  it("reports error without looping when the fallback write in sofort() also fails", async () => {
+    const { schreibe, aufrufe } = schreiber();
+    const fehler: (string | undefined)[] = [];
+    const s = notizSpeicher(schreibe, {
+      anfang: "",
+      onZustand: (z, f) => {
+        zustaende.push(z);
+        fehler.push(f);
+      },
+    });
+    s.aendern("v1");
+    vi.advanceTimersByTime(800);
+    s.aendern("v2");
+    const fertig = s.sofort();
+
+    aufrufe[0].scheitere("Fehler 1");
+    await ticks();
+    expect(aufrufe.map((a) => a.text)).toEqual(["v1", "v2"]);
+    aufrufe[1].scheitere("Fehler 2");
+    await fertig;
+    expect(schreibe).toHaveBeenCalledTimes(2);
+    expect(zustaende.at(-1)).toBe("fehler");
+    expect(fehler.at(-1)).toContain("Fehler 2");
+    expect(s.offen()).toBe(true);
+  });
+
+  it("coalesces parallel sofort() calls when an in-flight write fails with newer text", async () => {
+    const { schreibe, aufrufe } = schreiber();
+    const s = notizSpeicher(schreibe, { anfang: "", onZustand });
+    s.aendern("v1");
+    vi.advanceTimersByTime(800);
+    s.aendern("v2");
+    const p1 = s.sofort();
+    const p2 = s.sofort();
+
+    aufrufe[0].scheitere("Fehler 1");
+    await ticks();
+    expect(aufrufe.map((a) => a.text)).toEqual(["v1", "v2"]);
+    aufrufe[1].antworte();
+    await Promise.all([p1, p2]);
+    expect(schreibe).toHaveBeenCalledTimes(2);
+    expect(s.offen()).toBe(false);
+    expect(zustaende.at(-1)).toBe("gespeichert");
+  });
 });
 
 describe("texts", () => {

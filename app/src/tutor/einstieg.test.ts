@@ -684,4 +684,53 @@ describe("H5 Einstiegswege & Verlauf-Wechsel (AT1877)", () => {
     await oeffneGespeichertesBrett({ id: "B-F", titel: "Elektrostatik", cortex: "T3" });
     expect(chat.zustand().frage).toEqual(offeneFrage);
   });
+
+  it("starts step 1 via planWeiter when opening a saved exercise board that has not begun yet (VF-09)", async () => {
+    const frisch = vi.spyOn(freiSteuerung, "frisch").mockResolvedValue();
+    const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    try {
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === "whiteboard_oeffnen") {
+          return { id: "B-U-NEU", titel: "Blatt 4", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+        }
+        if (cmd === "tutor_lektion_stand") {
+          return {
+            plan: "P-U-NEU",
+            ablauf: "uebung",
+            fertig: false,
+            selbst: true,
+            schritte: [{ titel: "Aufgabe 1", stand: "kommend", teile: [] }],
+          };
+        }
+        return null;
+      });
+
+      await oeffneGespeichertesBrett({ id: "B-U-NEU", titel: "Blatt 4", cortex: "T3" });
+      await vi.waitFor(() => expect(frage).toHaveBeenCalledTimes(1));
+
+      // Already-started or finished exercise boards must not trigger planWeiter again.
+      frage.mockClear();
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === "whiteboard_oeffnen") {
+          return { id: "B-U-AKT", titel: "Blatt 5", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+        }
+        if (cmd === "tutor_lektion_stand") {
+          return {
+            plan: "P-U-AKT",
+            ablauf: "uebung",
+            fertig: false,
+            selbst: true,
+            schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+          };
+        }
+        return null;
+      });
+      await oeffneGespeichertesBrett({ id: "B-U-AKT", titel: "Blatt 5", cortex: "T3" });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(frage).not.toHaveBeenCalled();
+    } finally {
+      frage.mockRestore();
+      frisch.mockRestore();
+    }
+  });
 });

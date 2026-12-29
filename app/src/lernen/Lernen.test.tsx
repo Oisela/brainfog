@@ -214,7 +214,7 @@ describe("Lernen opened from a topic", () => {
       knopf!.click();
       await new Promise((r) => setTimeout(r, 0));
     });
-    expect(pfad).toHaveBeenCalledWith({ thema: "T-KETTE", titel: "Zweite Aufgabe", lektion: "L-KETTE" });
+    expect(pfad).toHaveBeenCalledWith({ thema: "T-KETTE", titel: "Zweite Aufgabe", lektion: "L-KETTE", uebung: true });
     expect(gemischtQueue.zustand()).toEqual({ aktuell: t2, rest: [] });
   });
 

@@ -428,7 +428,7 @@ describe("Seite Tutor (0.6, A1)", () => {
       /Übung \+ Theorie/.test(b.textContent ?? ""),
     )!;
     await act(async () => uebungBtn.click());
-    expect(lektionFenster.zustand()).toMatchObject({ uebung: true });
+    expect(lektionFenster.zustand()).toMatchObject({ uebung: true, theorie: true });
     lektionFenster.leere();
 
     // Without an open Vault lesson, clicking the primary CTA opens the real Lektion dialog.

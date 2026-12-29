@@ -399,7 +399,8 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     expect(detail15.textContent).toContain("Optik");
     expect(detail15.textContent).toContain("2 von 4 Aufgaben fertig");
     await act(async () => knopfIn(detail15, "Blatt 9").click());
-    expect(geoeffnet).toEqual([{ fach: "F-OP", reiter: "aufgaben", blatt: "B-9" }]);
+    expect(geoeffnet).toEqual([]);
+    expect(lektionFenster.zustand()).toMatchObject({ uebung: true, cortex: "Optik", pruefung: "B-9", was: "Blatt 9" });
 
     // Click 14. 12. in the calendar -> ticks the to-do.
     const tag14 = fristen.querySelector<HTMLButtonElement>('button[aria-label^="14. 12."]')!;

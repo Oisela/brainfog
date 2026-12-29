@@ -1217,3 +1217,39 @@ it("opens the same guided plan wizard from the Cortex header as Home (0.8.56, P1
   expect(knopf(dialog, "Bestehenden Stand updaten")).toBeTruthy();
   await ende();
 });
+
+it("reports the open exercise sheet id via meldeFachOffen (VF-09)", async () => {
+  const { NavigationKontext } = await import("../layout/navigation");
+  const meldeFachOffen = vi.fn();
+  const { ende } = await zeige(
+    <NavigationKontext.Provider
+      value={{
+        lernpfad: () => {},
+        lernZiel: null,
+        alleLektionen: () => {},
+        oeffneFach: () => {},
+        fachZiel: null,
+        meldeFachOffen,
+        oeffneKnoten: () => {},
+        knotenZiel: null,
+        geheZu: () => {},
+        leistenKlick: 0,
+      }}
+    >
+      <FachAnsicht
+        fach={fach}
+        index={0}
+        lektionen={[]}
+        start={{ fach: fach.id, reiter: "aufgaben", blatt: "B3" }}
+        onLernpfad={() => {}}
+        onProbe={() => {}}
+        onZurueck={() => {}}
+        onGeaendert={() => {}}
+        version={0}
+      />
+    </NavigationKontext.Provider>,
+  );
+  await act(async () => {});
+  expect(meldeFachOffen).toHaveBeenCalledWith(expect.objectContaining({ fach: "F-E4", blatt: "B3" }));
+  await ende();
+});

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
+import * as einstieg from "../tutor/einstieg";
 import type { SteuerZiel } from "./api";
 import { gemischtQueue } from "./gemischt";
 import { useZielOeffnen } from "./ziel";
@@ -14,6 +15,7 @@ beforeAll(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   gemischtQueue.leere();
   act(() => root?.unmount());
   root = null;
@@ -27,15 +29,17 @@ function Knopf({ ziel }: { ziel: SteuerZiel }) {
 
 async function klickeAuf(ziel: SteuerZiel) {
   const oeffneFach = vi.fn();
+  const lernpfad = vi.fn();
+  const geheZu = vi.fn();
   const nav: Navigation = {
-    lernpfad: vi.fn(),
+    lernpfad,
     lernZiel: null,
     alleLektionen: () => {},
     oeffneFach,
     fachZiel: null,
     oeffneKnoten: vi.fn(),
     knotenZiel: null,
-    geheZu: vi.fn(),
+    geheZu,
     leistenKlick: 0,
   };
   wurzel = document.createElement("div");
@@ -49,18 +53,27 @@ async function klickeAuf(ziel: SteuerZiel) {
     ),
   );
   await act(async () => wurzel.querySelector("button")!.click());
-  return oeffneFach;
+  return { oeffneFach, lernpfad, geheZu };
 }
 
-describe("a target on a sheet", () => {
-  it("opens the sheet at its part when the target names one", async () => {
-    const fach = await klickeAuf({ art: "blatt", blatt: "B1", titel: "Blatt 1", fach: "F1", nr: "2a" });
-    expect(fach).toHaveBeenCalledWith({ fach: "F1", reiter: "aufgaben", blatt: "B1", nr: "2a" });
+describe("a target on a sheet (VF-09)", () => {
+  it("routes a sheet target with a part through oeffneUebungEinstieg instead of Cortex Aufgaben", async () => {
+    const spy = vi.spyOn(einstieg, "oeffneUebungEinstieg").mockResolvedValue();
+    const { oeffneFach, geheZu } = await klickeAuf({ art: "blatt", blatt: "B1", titel: "Blatt 1", fach: "F1", nr: "2a" });
+    expect(oeffneFach).not.toHaveBeenCalled();
+    expect(spy).toHaveBeenCalledWith({ titel: "Blatt 1", fachId: "F1", pruefung: "B1", nr: "2a", geheZu });
   });
 
-  it("opens just the sheet without a part", async () => {
-    const fach = await klickeAuf({ art: "blatt", blatt: "B1", titel: "Blatt 1", fach: "F1", nr: null });
-    expect(fach).toHaveBeenCalledWith({ fach: "F1", reiter: "aufgaben", blatt: "B1" });
+  it("routes a sheet target without a part through oeffneUebungEinstieg", async () => {
+    const spy = vi.spyOn(einstieg, "oeffneUebungEinstieg").mockResolvedValue();
+    const { oeffneFach, geheZu } = await klickeAuf({ art: "blatt", blatt: "B1", titel: "Blatt 1", fach: "F1", nr: null });
+    expect(oeffneFach).not.toHaveBeenCalled();
+    expect(spy).toHaveBeenCalledWith({ titel: "Blatt 1", fachId: "F1", pruefung: "B1", nr: undefined, geheZu });
+  });
+
+  it("passes uebung: true only for exercise lessons (aufgabe: true)", async () => {
+    const { lernpfad } = await klickeAuf({ art: "lektion", lektion: "L1", titel: "Theorie", thema: "T1", schritt: null, aufgabe: false });
+    expect(lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Theorie", lektion: "L1" });
   });
 });
 
@@ -102,11 +115,11 @@ describe("mixed task queue (#1728)", () => {
     );
 
     await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="g-start"]')!.click());
-    expect(lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Aufgabe 1", lektion: "L1" });
+    expect(lernpfad).toHaveBeenCalledWith({ thema: "T1", titel: "Aufgabe 1", lektion: "L1", uebung: true });
     expect(gemischtQueue.zustand()).toEqual({ aktuell: eins, rest: [zwei] });
 
     await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="g-weiter"]')!.click());
-    expect(lernpfad).toHaveBeenLastCalledWith({ thema: "T2", titel: "Aufgabe 2", lektion: "L2" });
+    expect(lernpfad).toHaveBeenLastCalledWith({ thema: "T2", titel: "Aufgabe 2", lektion: "L2", uebung: true });
     expect(gemischtQueue.zustand()).toEqual({ aktuell: zwei, rest: [] });
 
     // Re-queue then call single open: direct open clears stale mixed queue.
