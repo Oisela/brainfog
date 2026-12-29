@@ -1765,6 +1765,39 @@ describe("PdfFenster annotations", () => {
     expect((blatt(500) as HTMLElement).style.height).toBe("900px");
   });
 
+  it("keeps rendered canvas pixels across re-renders and frees backing store only on unmount (VF-20)", async () => {
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(<PdfFenster datei="bleibt.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} />),
+    );
+    await act(async () => nahe([1, 2].map((n) => ({ target: blatt(n), isIntersecting: true }))));
+
+    const canvas1 = blatt(1).querySelector("canvas")!;
+    const canvas2 = blatt(2).querySelector("canvas")!;
+    // After zeichne + setGezeichnet re-render, drawn canvases must keep their dimensions.
+    expect(canvas1.width).toBe(600);
+    expect(canvas1.height).toBe(900);
+    expect(canvas2.width).toBe(600);
+    expect(canvas2.height).toBe(900);
+
+    // Trigger another PdfFenster re-render (pin mode toggle) and confirm canvases are NOT cleared.
+    await act(async () => (wurzel.querySelector("[aria-label^='Anpinnen:']") as HTMLElement).click());
+    expect(canvas1.width).toBe(600);
+    expect(canvas1.height).toBe(900);
+    expect(canvas2.width).toBe(600);
+    expect(canvas2.height).toBe(900);
+
+    // Moving page 2 out of view (auf -> false) unmounts its canvas and releases its backing store.
+    await act(async () => nahe([{ target: blatt(2), isIntersecting: false }]));
+    expect(blatt(2).querySelector("canvas")).toBeNull();
+    expect(canvas2.width).toBe(0);
+    expect(canvas2.height).toBe(0);
+    expect(canvas1.width).toBe(600);
+    expect(canvas1.height).toBe(900);
+  });
+
   it("captures scan cut-out via zeichneAusschnitt and releases the temporary offscreen canvas in finally (VF-20)", async () => {
     const offscreenCanvases: HTMLCanvasElement[] = [];
     const zeichneAusschnitt = vi.fn(async (_seite: number, canvas: HTMLCanvasElement, breite: number) => {

@@ -266,6 +266,16 @@ function Inhalt({ eintraege, gehe }: { eintraege: Gliederung[]; gehe: (seite: nu
   );
 }
 
+/** Renders a page canvas and releases its backing store only on actual unmount (never on re-renders). */
+function SeitenCanvas() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    return () => freigebenCanvas(canvas);
+  }, []);
+  return <canvas ref={ref} />;
+}
+
 /**
  * A PDF, every page below the other as in a PDF viewer (0.6, T2), as wide as the panel; only the
  * pages near the view are drawn. Comes up at `seite` and never moves by itself: only a new jump
@@ -400,7 +410,6 @@ export function PdfFenster({
   const dokKontextRef = useRef<{ wert: object } | null>(null);
   const pausiertRef = useRef<{ wert: boolean } | null>(null);
   const blaetterRef = useRef<(HTMLElement | null)[]>([]);
-  const canvasRefs = useRef(new Map<number, HTMLCanvasElement>());
   const scrollRafRef = useRef<number | null>(null);
   const messungRef = useRef<{ start: number; oeffnenMs: number; cacheHit: boolean; gemeldet: boolean } | null>(null);
   // Read when the file is written, not when it was opened: the whiteboard beside it can come later.
@@ -1539,20 +1548,7 @@ export function PdfFenster({
               data-seite={n}
               style={{ width: w, height: w * form(n) }}
             >
-              {auf && (
-                <canvas
-                  ref={(el) => {
-                    if (el) canvasRefs.current.set(n, el);
-                    else {
-                      const alt = canvasRefs.current.get(n);
-                      if (alt) {
-                        freigebenCanvas(alt);
-                        canvasRefs.current.delete(n);
-                      }
-                    }
-                  }}
-                />
-              )}
+              {auf && <SeitenCanvas />}
               {auf && (
                 <div className="pdf-auflage">
                   {marke?.seite === n && marke.treffer.map((r, j) => <div key={j} className="pdf-marke" style={lage(r)} aria-hidden />)}
