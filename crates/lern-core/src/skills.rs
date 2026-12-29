@@ -526,12 +526,13 @@ pub fn gemerkt_fuer_kontext(vault: &crate::Vault, kontext: &str) -> NutzerGedaec
     gemerkt_schichten(vault, cortex.as_deref())
 }
 
-fn abschnitt_kuerzen(kopf: &str, regeln: &[&str], budget: usize) -> String {
+fn abschnitt_kuerzen_mit_anzahl(kopf: &str, regeln: &[&str], budget: usize) -> (String, usize) {
     if regeln.is_empty() || budget < kopf.chars().count() {
-        return String::new();
+        return (String::new(), 0);
     }
     let mut out = String::new();
     let mut zeichen = kopf.chars().count();
+    let mut anzahl = 0usize;
     for regel in regeln {
         let zeile = format!("\n- {regel}");
         let n = zeile.chars().count();
@@ -543,8 +544,13 @@ fn abschnitt_kuerzen(kopf: &str, regeln: &[&str], budget: usize) -> String {
         }
         out.push_str(&zeile);
         zeichen += n;
+        anzahl += 1;
     }
-    out
+    (out, anzahl)
+}
+
+fn abschnitt_kuerzen(kopf: &str, regeln: &[&str], budget: usize) -> String {
+    abschnitt_kuerzen_mit_anzahl(kopf, regeln, budget).0
 }
 
 /// The skills of a turn, in the order asked for. An unknown name is simply not there.
@@ -602,55 +608,217 @@ pub fn system_text_schichten(
     kontext: &str,
     nutzer: &NutzerGedaechtnis,
 ) -> String {
+    system_text_schichten_mit_bericht(skills, kontext, nutzer).0
+}
+
+/// Productive single-source-of-truth implementation of [`system_text_schichten`]: builds the
+/// exact system prompt and returns the G1–G4 candidates (loaded & rejected by `Phase`, `Score`,
+/// `Duplikat`, `Budget`) plus any No-Spoiler G1-conflict `BLOCK` verdicts.
+pub fn system_text_schichten_mit_bericht(
+    skills: &[Skill],
+    kontext: &str,
+    nutzer: &NutzerGedaechtnis,
+) -> (
+    String,
+    Vec<crate::assembler_abgleich::KandidatEintrag>,
+    Vec<crate::assembler_abgleich::SteuerungsVerdict>,
+) {
+    use crate::assembler_abgleich::{
+        schaetze_prompt_tokens, Ablehnungsgrund, GedaechtnisId, KandidatEintrag, KandidatStatus,
+        SteuerungsAktion, SteuerungsQuelle, SteuerungsVerdict,
+    };
+
+    let mut kandidaten = Vec::new();
+    let mut verdicts = Vec::new();
     let mut t = GRUNDSATZ.trim().to_string();
+    kandidaten.push(KandidatEintrag {
+        gedaechtnis: GedaechtnisId::G1,
+        quelle: "app:grundsatz".into(),
+        titel: "Grundsatz (G1)".into(),
+        status: KandidatStatus::Geladen,
+        tokens: schaetze_prompt_tokens(t.len()),
+        grund: None,
+        detail: None,
+    });
     let ist_frei = skills.iter().any(|s| s.name == "frei");
     // A free question is a conversation; a sheet is one silent call that must not ask back.
     if ist_frei {
         t.push_str("\n\n# Lernstunde\n\n");
         t.push_str(LERNSTUNDE.trim());
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G1,
+            quelle: "app:lernstunde".into(),
+            titel: "Lernstunde".into(),
+            status: KandidatStatus::Geladen,
+            tokens: schaetze_prompt_tokens(LERNSTUNDE.trim().len()),
+            grund: None,
+            detail: None,
+        });
         // PA3: only where they apply; `faehigkeit_holen` brings them otherwise.
-        if skills.iter().any(|s| s.name == "uebung") {
-            t.push_str("\n\n# Übungsblatt\n\n");
-            t.push_str(UEBUNGSBLATT.trim());
-        }
-        if skills.iter().any(|s| s.name == "vorlesung-aufarbeiten") {
-            t.push_str("\n\n# Vorlesung aufarbeiten\n\n");
-            t.push_str(VORLESUNG_ABLAUF.trim());
-        }
-        if skills.iter().any(|s| s.name == "probepruefung") {
-            t.push_str("\n\n# Probeprüfung\n\n");
-            t.push_str(PROBEPRUEFUNG.trim());
+        for (skill_name, kopf, inhalt) in [
+            ("uebung", "\n\n# Übungsblatt\n\n", UEBUNGSBLATT.trim()),
+            (
+                "vorlesung-aufarbeiten",
+                "\n\n# Vorlesung aufarbeiten\n\n",
+                VORLESUNG_ABLAUF.trim(),
+            ),
+            (
+                "probepruefung",
+                "\n\n# Probeprüfung\n\n",
+                PROBEPRUEFUNG.trim(),
+            ),
+        ] {
+            if skills.iter().any(|s| s.name == skill_name) {
+                t.push_str(kopf);
+                t.push_str(inhalt);
+                kandidaten.push(KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G1,
+                    quelle: format!("app:{skill_name}"),
+                    titel: skill_name.into(),
+                    status: KandidatStatus::Geladen,
+                    tokens: schaetze_prompt_tokens(inhalt.len()),
+                    grund: None,
+                    detail: None,
+                });
+            } else {
+                kandidaten.push(KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G1,
+                    quelle: format!("app:{skill_name}"),
+                    titel: skill_name.into(),
+                    status: KandidatStatus::Verworfen,
+                    tokens: schaetze_prompt_tokens(inhalt.len()),
+                    grund: Some(Ablehnungsgrund::Phase),
+                    detail: Some("PA3: in dieser Ansicht/Phase nicht aktiv".into()),
+                });
+            }
         }
         t.push_str("\n\n# Whiteboard\n\n");
         t.push_str(WHITEBOARD.trim());
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G1,
+            quelle: "app:whiteboard".into(),
+            titel: "Whiteboard".into(),
+            status: KandidatStatus::Geladen,
+            tokens: schaetze_prompt_tokens(WHITEBOARD.trim().len()),
+            grund: None,
+            detail: None,
+        });
         // In the cached part, so a graph needs no round of `kachel_vorlagen` first (0.8.9, N2).
         // PA10: only once fetched; the chat keeps them from then on.
         if skills.iter().any(|s| s.name == "kachel-vorlagen") {
-            t.push_str(&vorlagen_text());
+            let vorlagen = vorlagen_text();
+            kandidaten.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G2,
+                quelle: "app:kachel-vorlagen".into(),
+                titel: "Kachel-Vorlagen".into(),
+                status: KandidatStatus::Geladen,
+                tokens: schaetze_prompt_tokens(vorlagen.len()),
+                grund: None,
+                detail: None,
+            });
+            t.push_str(&vorlagen);
+        } else {
+            kandidaten.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G2,
+                quelle: "app:kachel-vorlagen".into(),
+                titel: "Kachel-Vorlagen".into(),
+                status: KandidatStatus::Verworfen,
+                tokens: schaetze_prompt_tokens(vorlagen_text().len()),
+                grund: Some(Ablehnungsgrund::Phase),
+                detail: Some("PA10: erst bei Bedarf nachgeladen".into()),
+            });
         }
         // LV2003: legacy Layer-2 vault rules that contradict hard G1 rules are filtered out
         // before entering the prompt so old notes can never override HARTE REGELN.
         let mut global: Vec<&str> = Vec::new();
-        for r in
-            nutzer.global.iter().map(|s| s.trim()).filter(|r| {
-                !r.is_empty() && crate::gefuehrt::erfahrungen::kern_verstoss(r).is_none()
-            })
+        for r in nutzer
+            .global
+            .iter()
+            .map(|s| s.trim())
+            .filter(|r| !r.is_empty())
         {
-            if !global.iter().any(|v| v.eq_ignore_ascii_case(r)) {
-                global.push(r);
+            if let Some((kern, muster)) = crate::gefuehrt::erfahrungen::kern_verstoss(r) {
+                kandidaten.push(KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G3,
+                    quelle: "erfahrungen/".into(),
+                    titel: r.chars().take(60).collect(),
+                    status: KandidatStatus::Verworfen,
+                    tokens: schaetze_prompt_tokens(r.len()),
+                    grund: Some(Ablehnungsgrund::Score),
+                    detail: Some(format!("G1-Verstoß: {kern}")),
+                });
+                verdicts.push(SteuerungsVerdict {
+                    quelle: SteuerungsQuelle::NoSpoilerGuardrail,
+                    aktion: SteuerungsAktion::Block,
+                    regel: "g1_kern:erfahrung_global".into(),
+                    begruendung: format!(
+                        "Globale Regel verletzt G1-Kern („{kern}“, Muster „{muster}“) und wurde blockiert."
+                    ),
+                    ziel: None,
+                    vorher: None,
+                    nachher: None,
+                });
+                continue;
             }
+            if global.iter().any(|v| v.eq_ignore_ascii_case(r)) {
+                kandidaten.push(KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G3,
+                    quelle: "erfahrungen/".into(),
+                    titel: r.chars().take(60).collect(),
+                    status: KandidatStatus::Verworfen,
+                    tokens: schaetze_prompt_tokens(r.len()),
+                    grund: Some(Ablehnungsgrund::Duplikat),
+                    detail: Some("doppelte globale Regel".into()),
+                });
+                continue;
+            }
+            global.push(r);
         }
         let mut cortex_regeln: Vec<&str> = Vec::new();
-        for r in
-            nutzer.cortex_regeln.iter().map(|s| s.trim()).filter(|r| {
-                !r.is_empty() && crate::gefuehrt::erfahrungen::kern_verstoss(r).is_none()
-            })
+        for r in nutzer
+            .cortex_regeln
+            .iter()
+            .map(|s| s.trim())
+            .filter(|r| !r.is_empty())
         {
-            if !global.iter().any(|v| v.eq_ignore_ascii_case(r))
-                && !cortex_regeln.iter().any(|v| v.eq_ignore_ascii_case(r))
-            {
-                cortex_regeln.push(r);
+            if let Some((kern, muster)) = crate::gefuehrt::erfahrungen::kern_verstoss(r) {
+                kandidaten.push(KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G4,
+                    quelle: "lernregeln/".into(),
+                    titel: r.chars().take(60).collect(),
+                    status: KandidatStatus::Verworfen,
+                    tokens: schaetze_prompt_tokens(r.len()),
+                    grund: Some(Ablehnungsgrund::Score),
+                    detail: Some(format!("G1-Verstoß: {kern}")),
+                });
+                verdicts.push(SteuerungsVerdict {
+                    quelle: SteuerungsQuelle::NoSpoilerGuardrail,
+                    aktion: SteuerungsAktion::Block,
+                    regel: "g1_kern:erfahrung_cortex".into(),
+                    begruendung: format!(
+                        "Cortex-Regel verletzt G1-Kern („{kern}“, Muster „{muster}“) und wurde blockiert."
+                    ),
+                    ziel: None,
+                    vorher: None,
+                    nachher: None,
+                });
+                continue;
             }
+            if global.iter().any(|v| v.eq_ignore_ascii_case(r))
+                || cortex_regeln.iter().any(|v| v.eq_ignore_ascii_case(r))
+            {
+                kandidaten.push(KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G4,
+                    quelle: "lernregeln/".into(),
+                    titel: r.chars().take(60).collect(),
+                    status: KandidatStatus::Verworfen,
+                    tokens: schaetze_prompt_tokens(r.len()),
+                    grund: Some(Ablehnungsgrund::Duplikat),
+                    detail: Some("bereits als Regel enthalten".into()),
+                });
+                continue;
+            }
+            cortex_regeln.push(r);
         }
         if !global.is_empty() || !cortex_regeln.is_empty() {
             let kopf_len = GEMERKT.chars().count();
@@ -675,8 +843,42 @@ pub fn system_text_schichten(
             } else {
                 (rest, rest)
             };
-            let g_text = abschnitt_kuerzen(global_kopf, &global, global_budget);
-            let c_text = abschnitt_kuerzen(&cortex_kopf, &cortex_regeln, cortex_budget);
+            let (g_text, g_geladen) =
+                abschnitt_kuerzen_mit_anzahl(global_kopf, &global, global_budget);
+            let (c_text, c_geladen) =
+                abschnitt_kuerzen_mit_anzahl(&cortex_kopf, &cortex_regeln, cortex_budget);
+            for (idx, r) in global.iter().enumerate() {
+                let geladen = idx < g_geladen;
+                kandidaten.push(KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G3,
+                    quelle: "erfahrungen/".into(),
+                    titel: r.chars().take(60).collect(),
+                    status: if geladen {
+                        KandidatStatus::Geladen
+                    } else {
+                        KandidatStatus::Verworfen
+                    },
+                    tokens: schaetze_prompt_tokens(r.len() + 3),
+                    grund: (!geladen).then_some(Ablehnungsgrund::Budget),
+                    detail: (!geladen).then(|| "MAX_SCHICHT2_ZEICHEN erschöpft".into()),
+                });
+            }
+            for (idx, r) in cortex_regeln.iter().enumerate() {
+                let geladen = idx < c_geladen;
+                kandidaten.push(KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G4,
+                    quelle: "lernregeln/".into(),
+                    titel: r.chars().take(60).collect(),
+                    status: if geladen {
+                        KandidatStatus::Geladen
+                    } else {
+                        KandidatStatus::Verworfen
+                    },
+                    tokens: schaetze_prompt_tokens(r.len() + 3),
+                    grund: (!geladen).then_some(Ablehnungsgrund::Budget),
+                    detail: (!geladen).then(|| "MAX_SCHICHT2_ZEICHEN erschöpft".into()),
+                });
+            }
             if !g_text.is_empty() || !c_text.is_empty() {
                 t.push_str(GEMERKT);
                 t.push_str(&g_text);
@@ -689,6 +891,33 @@ pub fn system_text_schichten(
     }
     for s in skills {
         t.push_str(&format!("\n\n# {}\n\n{}", s.titel, s.text));
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G1,
+            quelle: format!("skill:{}", s.name),
+            titel: s.titel.clone(),
+            status: KandidatStatus::Geladen,
+            tokens: schaetze_prompt_tokens(s.text.len()),
+            grund: None,
+            detail: None,
+        });
+    }
+    if ist_frei {
+        // Account for bundled free/lazy skills skipped in this turn's phase/view.
+        for s in alle() {
+            if (FREI.contains(&s.name.as_str()) || NACHLADBAR.contains(&s.name.as_str()))
+                && !skills.iter().any(|aktiv| aktiv.name == s.name)
+            {
+                kandidaten.push(KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G1,
+                    quelle: format!("skill:{}", s.name),
+                    titel: s.titel,
+                    status: KandidatStatus::Verworfen,
+                    tokens: schaetze_prompt_tokens(s.text.len()),
+                    grund: Some(Ablehnungsgrund::Phase),
+                    detail: Some("PA3: in dieser Ansicht/Phase nicht gewählt".into()),
+                });
+            }
+        }
     }
     if !kontext.trim().is_empty() {
         t.push_str(ANSICHT_KOPF);
@@ -696,8 +925,17 @@ pub fn system_text_schichten(
     }
     if ist_frei {
         t.push_str(HARTE_REGELN_CHECKLISTE);
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G1,
+            quelle: "app:checkliste".into(),
+            titel: "Harte-Regeln-Checkliste".into(),
+            status: KandidatStatus::Geladen,
+            tokens: schaetze_prompt_tokens(HARTE_REGELN_CHECKLISTE.len()),
+            grund: None,
+            detail: None,
+        });
     }
-    t
+    (t, kandidaten, verdicts)
 }
 
 #[cfg(test)]

@@ -10,6 +10,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use lern_core::assembler_abgleich::{
+    schaetze_prompt_tokens, Ablehnungsgrund, GedaechtnisId, KandidatEintrag, KandidatStatus,
+    SteuerungsAktion, SteuerungsQuelle, SteuerungsVerdict,
+};
 use lern_core::decision_router::Entscheidung;
 use lern_core::dialog::datenblock;
 use lern_core::didaktik_policy::{DidaktikState, REGIE_KOPF};
@@ -18,6 +22,14 @@ use lern_core::{Id, Vault};
 use serde_json::Value;
 
 use crate::{ace, kacheln};
+
+/// Single-source-of-truth return value of [`baue_system_mit_bericht`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssemblerErgebnis {
+    pub system: String,
+    pub kandidaten: Vec<KandidatEintrag>,
+    pub verdicts: Vec<SteuerungsVerdict>,
+}
 
 /// Relative Vault path for Admin G2 A/B calibration (matches `ab_training.rs`).
 pub const G2_KALIBRIERUNG_DATEI: &str = "cortex/g2-kalibrierung.json";
@@ -65,15 +77,29 @@ pub struct ZugKontext<'a> {
 /// Appends Top-3 routing, saved G2/G3 A/B choices, and pruned ACE rules to the stable `system`
 /// prompt without duplicating headings or exceeding [`MAX_ZUSATZ_ZEICHEN`].
 pub fn baue_system(vault: &Vault, sitzung: Id, system: &str, kontext: &ZugKontext<'_>) -> String {
+    baue_system_mit_bericht(vault, sitzung, system, kontext).system
+}
+
+/// Productive single-source-of-truth assembler: builds the stable system prompt additions AND
+/// returns the exact G1–G6 candidate accounting and steering verdicts produced in the same pass.
+pub fn baue_system_mit_bericht(
+    vault: &Vault,
+    sitzung: Id,
+    system: &str,
+    kontext: &ZugKontext<'_>,
+) -> AssemblerErgebnis {
     let mut out = system.to_string();
     let mut genutzt = 0usize;
+    let mut kandidaten = Vec::new();
+    let mut verdicts = Vec::new();
+
     if let Some(stand) = kontext.routing_stand {
         let baseline = kontext.baseline.unwrap_or(kacheln::STANDARD_BASELINE);
         let seed = kontext
             .seed
             .unwrap_or_else(|| kacheln::sitzungs_seed(sitzung));
         let vorwahl = kontext.vorlage_entscheidung.map(|e| e.vorlage.as_str());
-        let nach_kacheln = kacheln::system_mit_kacheln_und_vorwahl(
+        let (nach_kacheln, mut k_kand, mut k_verdicts) = kacheln::system_mit_kacheln_mit_bericht(
             &out,
             stand,
             kontext.kontext,
@@ -88,27 +114,77 @@ pub fn baue_system(vault: &Vault, sitzung: Id, system: &str, kontext: &ZugKontex
         if kachel_delta <= MAX_ZUSATZ_ZEICHEN {
             genutzt += kachel_delta;
             out = nach_kacheln;
+        } else {
+            for k in &mut k_kand {
+                if k.status != KandidatStatus::Verworfen {
+                    k.status = KandidatStatus::Verworfen;
+                    k.grund = Some(Ablehnungsgrund::Budget);
+                    k.detail = Some("MAX_ZUSATZ_ZEICHEN überschritten".into());
+                }
+            }
         }
+        kandidaten.extend(k_kand);
+        verdicts.append(&mut k_verdicts);
     }
 
     if !kacheln::hat_abschnitt(&out, AB_KOPF) {
         let sep = if out.is_empty() { 0 } else { 2 };
         let budget = MAX_AB_BLOCK_ZEICHEN.min(MAX_ZUSATZ_ZEICHEN.saturating_sub(genutzt + sep));
-        if let Some(block) = ab_block(vault, budget) {
+        let (ab_opt, mut ab_kand, mut ab_verdicts) = ab_block_mit_bericht(vault, budget);
+        kandidaten.append(&mut ab_kand);
+        verdicts.append(&mut ab_verdicts);
+        if let Some(block) = ab_opt {
             genutzt += sep + block.chars().count();
             haenge_an(&mut out, &block);
         }
+    } else {
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G2,
+            quelle: "ab-wahlen".into(),
+            titel: AB_KOPF.into(),
+            status: KandidatStatus::Verworfen,
+            tokens: schaetze_prompt_tokens(MAX_AB_BLOCK_ZEICHEN),
+            grund: Some(Ablehnungsgrund::Duplikat),
+            detail: Some("Abschnitt bereits im System-Prompt".into()),
+        });
     }
 
-    if !kontext.ace_regeln.is_empty() && !kacheln::hat_abschnitt(&out, ACE_KOPF) {
-        let sep = if out.is_empty() { 0 } else { 2 };
-        let budget = MAX_ACE_BLOCK_ZEICHEN.min(MAX_ZUSATZ_ZEICHEN.saturating_sub(genutzt + sep));
-        if let Some(block) = ace_block(kontext.ace_regeln, budget) {
-            haenge_an(&mut out, &block);
+    if !kontext.ace_regeln.is_empty() {
+        if !kacheln::hat_abschnitt(&out, ACE_KOPF) {
+            let sep = if out.is_empty() { 0 } else { 2 };
+            let budget =
+                MAX_ACE_BLOCK_ZEICHEN.min(MAX_ZUSATZ_ZEICHEN.saturating_sub(genutzt + sep));
+            let (ace_opt, mut ace_kand, mut ace_verdicts) =
+                ace_block_mit_bericht(kontext.ace_regeln, budget);
+            kandidaten.append(&mut ace_kand);
+            verdicts.append(&mut ace_verdicts);
+            if let Some(block) = ace_opt {
+                haenge_an(&mut out, &block);
+            }
+        } else {
+            for r in kontext.ace_regeln {
+                kandidaten.push(KandidatEintrag {
+                    gedaechtnis: if r.meta.g1 {
+                        GedaechtnisId::G1
+                    } else {
+                        GedaechtnisId::G6
+                    },
+                    quelle: "ace".into(),
+                    titel: r.meta.id.clone(),
+                    status: KandidatStatus::Verworfen,
+                    tokens: schaetze_prompt_tokens(r.text.len()),
+                    grund: Some(Ablehnungsgrund::Duplikat),
+                    detail: Some("Abschnitt bereits im System-Prompt".into()),
+                });
+            }
         }
     }
 
-    out
+    AssemblerErgebnis {
+        system: out,
+        kandidaten,
+        verdicts,
+    }
 }
 
 fn haenge_an(ziel: &mut String, block: &str) {
@@ -177,38 +253,44 @@ fn lies_json_objekt(vault: &Vault, rel: &str) -> Option<serde_json::Map<String, 
     }
 }
 
+struct AbZeileEintrag {
+    gedaechtnis: GedaechtnisId,
+    quelle: &'static str,
+    titel: String,
+    zeile: String,
+    gekuerzt: bool,
+}
+
 /// Reads calibrated G2 winners from the Vault, sorted deterministically by template key.
 /// Entries flagged `codeFixNoetig`, missing a winner variant, or violating G1 are skipped.
+#[cfg(test)]
 fn g2_zeilen(vault: &Vault) -> Vec<String> {
+    g2_zeilen_mit_bericht(vault)
+        .0
+        .into_iter()
+        .map(|e| e.zeile)
+        .collect()
+}
+
+fn g2_zeilen_mit_bericht(
+    vault: &Vault,
+) -> (
+    Vec<AbZeileEintrag>,
+    Vec<KandidatEintrag>,
+    Vec<SteuerungsVerdict>,
+) {
+    let mut verworfen = Vec::new();
+    let mut verdicts = Vec::new();
     let Some(root) = lies_json_objekt(vault, G2_KALIBRIERUNG_DATEI) else {
-        return Vec::new();
+        return (Vec::new(), verworfen, verdicts);
     };
     let Some(eintraege) = root.get("eintraege").and_then(Value::as_object) else {
-        return Vec::new();
+        return (Vec::new(), verworfen, verdicts);
     };
     let sortiert: BTreeMap<&str, &Value> = eintraege.iter().map(|(k, v)| (k.as_str(), v)).collect();
     let mut zeilen = Vec::new();
     for (map_key, val) in sortiert {
         let Some(obj) = val.as_object() else {
-            continue;
-        };
-        if obj.get("codeFixNoetig").and_then(Value::as_bool) == Some(true) {
-            continue;
-        }
-        let key = match obj
-            .get("vorlageKey")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(k) if k == map_key => k,
-            Some(_) => continue,
-            None => map_key,
-        };
-        if !gueltiger_vorlage_key(key) {
-            continue;
-        }
-        let Some(variante) = gueltige_variante(obj.get("gewinnerVariante")) else {
             continue;
         };
         let raw_titel = obj
@@ -219,12 +301,94 @@ fn g2_zeilen(vault: &Vault) -> Vec<String> {
             .get("feedback")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        // Check full raw text before truncation so a long entry cannot hide a G1 violation.
-        if ace::verstoesst_gegen_g1(raw_titel) || ace::verstoesst_gegen_g1(raw_feedback) {
+        let roh_tokens =
+            schaetze_prompt_tokens(map_key.len() + raw_titel.len() + raw_feedback.len() + 24);
+        if obj.get("codeFixNoetig").and_then(Value::as_bool) == Some(true) {
+            verworfen.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G2,
+                quelle: G2_KALIBRIERUNG_DATEI.into(),
+                titel: map_key.into(),
+                status: KandidatStatus::Verworfen,
+                tokens: roh_tokens,
+                grund: Some(Ablehnungsgrund::Score),
+                detail: Some("codeFixNoetig aktiv".into()),
+            });
             continue;
         }
-        let titel = eine_zeile_kuerzen(raw_titel, MAX_G2_TITEL_ZEICHEN);
-        let feedback = eine_zeile_kuerzen(raw_feedback, MAX_AB_EINTRAG_TEXT);
+        let key = match obj
+            .get("vorlageKey")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(k) if k == map_key => k,
+            Some(_) => {
+                verworfen.push(KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G2,
+                    quelle: G2_KALIBRIERUNG_DATEI.into(),
+                    titel: map_key.into(),
+                    status: KandidatStatus::Verworfen,
+                    tokens: roh_tokens,
+                    grund: Some(Ablehnungsgrund::Score),
+                    detail: Some("vorlageKey stimmt nicht überein".into()),
+                });
+                continue;
+            }
+            None => map_key,
+        };
+        if !gueltiger_vorlage_key(key) {
+            verworfen.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G2,
+                quelle: G2_KALIBRIERUNG_DATEI.into(),
+                titel: key.into(),
+                status: KandidatStatus::Verworfen,
+                tokens: roh_tokens,
+                grund: Some(Ablehnungsgrund::Score),
+                detail: Some("ungültiger Vorlagen-Schlüssel".into()),
+            });
+            continue;
+        }
+        let Some(variante) = gueltige_variante(obj.get("gewinnerVariante")) else {
+            verworfen.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G2,
+                quelle: G2_KALIBRIERUNG_DATEI.into(),
+                titel: key.into(),
+                status: KandidatStatus::Verworfen,
+                tokens: roh_tokens,
+                grund: Some(Ablehnungsgrund::Score),
+                detail: Some("keine gültige Gewinner-Variante".into()),
+            });
+            continue;
+        };
+        // Check full raw text before truncation so a long entry cannot hide a G1 violation.
+        if ace::verstoesst_gegen_g1(raw_titel) || ace::verstoesst_gegen_g1(raw_feedback) {
+            verworfen.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G2,
+                quelle: G2_KALIBRIERUNG_DATEI.into(),
+                titel: key.into(),
+                status: KandidatStatus::Verworfen,
+                tokens: roh_tokens,
+                grund: Some(Ablehnungsgrund::Score),
+                detail: Some("G1-No-Spoiler-Verstoß".into()),
+            });
+            verdicts.push(SteuerungsVerdict {
+                quelle: SteuerungsQuelle::NoSpoilerGuardrail,
+                aktion: SteuerungsAktion::Block,
+                regel: "g1_kern:g2_kalibrierung".into(),
+                begruendung: format!(
+                    "G2-Kalibrierung `{key}` verletzt harte G1-No-Spoiler-Regel und wurde blockiert."
+                ),
+                ziel: Some(key.into()),
+                vorher: None,
+                nachher: None,
+            });
+            continue;
+        }
+        let titel_voll = eine_zeile(raw_titel);
+        let feedback_voll = eine_zeile(raw_feedback);
+        let titel = eine_zeile_kuerzen(&titel_voll, MAX_G2_TITEL_ZEICHEN);
+        let feedback = eine_zeile_kuerzen(&feedback_voll, MAX_AB_EINTRAG_TEXT);
+        let gekuerzt = titel != titel_voll || feedback != feedback_voll;
         let conf = confidence_text(obj.get("confidence"));
         let mut zeile = format!("- G2 {key}: Variante {variante}");
         if !titel.is_empty() {
@@ -235,9 +399,15 @@ fn g2_zeilen(vault: &Vault) -> Vec<String> {
         if !feedback.is_empty() {
             zeile.push_str(&format!(" — {feedback}"));
         }
-        zeilen.push(zeile);
+        zeilen.push(AbZeileEintrag {
+            gedaechtnis: GedaechtnisId::G2,
+            quelle: G2_KALIBRIERUNG_DATEI,
+            titel: key.into(),
+            zeile,
+            gekuerzt,
+        });
     }
-    zeilen
+    (zeilen, verworfen, verdicts)
 }
 
 /// Comparable key for `gespeichertAm`, ordering missing timestamps after dated ones.
@@ -263,12 +433,29 @@ fn g3_zeit(val: &Value) -> (&str, &str) {
 
 /// Reads personal G3 A/B choices sorted newest-first by `gespeichertAm`, keeping the latest
 /// entry per title and dropping entries that violate G1.
+#[cfg(test)]
 fn g3_zeilen(vault: &Vault) -> Vec<String> {
+    g3_zeilen_mit_bericht(vault)
+        .0
+        .into_iter()
+        .map(|e| e.zeile)
+        .collect()
+}
+
+fn g3_zeilen_mit_bericht(
+    vault: &Vault,
+) -> (
+    Vec<AbZeileEintrag>,
+    Vec<KandidatEintrag>,
+    Vec<SteuerungsVerdict>,
+) {
+    let mut verworfen = Vec::new();
+    let mut verdicts = Vec::new();
     let Some(root) = lies_json_objekt(vault, G3_PRAEFERENZEN_DATEI) else {
-        return Vec::new();
+        return (Vec::new(), verworfen, verdicts);
     };
     let Some(eintraege) = root.get("eintraege").and_then(Value::as_array) else {
-        return Vec::new();
+        return (Vec::new(), verworfen, verdicts);
     };
     let mut sortiert: Vec<&Value> = eintraege.iter().collect();
     sortiert.sort_by(|a, b| g3_zeit(b).cmp(&g3_zeit(a)));
@@ -278,16 +465,34 @@ fn g3_zeilen(vault: &Vault) -> Vec<String> {
         let Some(obj) = val.as_object() else {
             continue;
         };
-        let Some(variante) = gueltige_variante(obj.get("variante")) else {
-            continue;
-        };
         let raw_titel = obj.get("titel").and_then(Value::as_str).unwrap_or_default();
         let raw_text = obj.get("text").and_then(Value::as_str).unwrap_or_default();
         let raw_feedback = obj
             .get("feedback")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        let titel_voll = eine_zeile(raw_titel);
         let text_voll = eine_zeile(raw_text);
+        let anzeige_titel = if titel_voll.is_empty() {
+            eine_zeile_kuerzen(&text_voll, MAX_G2_TITEL_ZEICHEN)
+        } else {
+            eine_zeile_kuerzen(&titel_voll, MAX_G2_TITEL_ZEICHEN)
+        };
+        let roh_tokens = schaetze_prompt_tokens(titel_voll.len() + text_voll.len() + 20);
+        let Some(variante) = gueltige_variante(obj.get("variante")) else {
+            if !anzeige_titel.is_empty() {
+                verworfen.push(KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G3,
+                    quelle: G3_PRAEFERENZEN_DATEI.into(),
+                    titel: anzeige_titel,
+                    status: KandidatStatus::Verworfen,
+                    tokens: roh_tokens,
+                    grund: Some(Ablehnungsgrund::Score),
+                    detail: Some("ungültige Variante".into()),
+                });
+            }
+            continue;
+        };
         if text_voll.is_empty() {
             continue;
         }
@@ -295,34 +500,80 @@ fn g3_zeilen(vault: &Vault) -> Vec<String> {
             || ace::verstoesst_gegen_g1(raw_text)
             || ace::verstoesst_gegen_g1(raw_feedback)
         {
+            verworfen.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G3,
+                quelle: G3_PRAEFERENZEN_DATEI.into(),
+                titel: anzeige_titel.clone(),
+                status: KandidatStatus::Verworfen,
+                tokens: roh_tokens,
+                grund: Some(Ablehnungsgrund::Score),
+                detail: Some("G1-No-Spoiler-Verstoß".into()),
+            });
+            verdicts.push(SteuerungsVerdict {
+                quelle: SteuerungsQuelle::NoSpoilerGuardrail,
+                aktion: SteuerungsAktion::Block,
+                regel: "g1_kern:g3_praeferenz".into(),
+                begruendung: format!(
+                    "G3-Präferenz „{anzeige_titel}“ verletzt harte G1-No-Spoiler-Regel und wurde blockiert."
+                ),
+                ziel: Some(anzeige_titel),
+                vorher: None,
+                nachher: None,
+            });
             continue;
         }
-        let titel_voll = eine_zeile(raw_titel);
         let dedupe_key = if titel_voll.is_empty() {
             text_voll.to_lowercase()
         } else {
             titel_voll.to_lowercase()
         };
         if !gesehen.insert(dedupe_key) {
+            verworfen.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G3,
+                quelle: G3_PRAEFERENZEN_DATEI.into(),
+                titel: anzeige_titel,
+                status: KandidatStatus::Verworfen,
+                tokens: roh_tokens,
+                grund: Some(Ablehnungsgrund::Duplikat),
+                detail: Some("ältere Wahl zum selben Titel ersetzt".into()),
+            });
             continue;
         }
         let titel = eine_zeile_kuerzen(&titel_voll, MAX_G2_TITEL_ZEICHEN);
         let text = eine_zeile_kuerzen(&text_voll, MAX_AB_EINTRAG_TEXT);
+        let gekuerzt = titel != titel_voll || text != text_voll;
         let conf = confidence_text(obj.get("confidence"));
-        if titel.is_empty() {
-            zeilen.push(format!("- G3 (Variante {variante}{conf}): {text}"));
+        let zeile = if titel.is_empty() {
+            format!("- G3 (Variante {variante}{conf}): {text}")
         } else {
-            zeilen.push(format!("- G3 {titel} (Variante {variante}{conf}): {text}"));
-        }
+            format!("- G3 {titel} (Variante {variante}{conf}): {text}")
+        };
+        zeilen.push(AbZeileEintrag {
+            gedaechtnis: GedaechtnisId::G3,
+            quelle: G3_PRAEFERENZEN_DATEI,
+            titel: anzeige_titel,
+            zeile,
+            gekuerzt,
+        });
     }
-    zeilen
+    (zeilen, verworfen, verdicts)
 }
 
+#[cfg(test)]
 fn ab_block(vault: &Vault, budget: usize) -> Option<String> {
-    let g2 = g2_zeilen(vault);
-    let g3 = g3_zeilen(vault);
+    ab_block_mit_bericht(vault, budget).0
+}
+
+fn ab_block_mit_bericht(
+    vault: &Vault,
+    budget: usize,
+) -> (Option<String>, Vec<KandidatEintrag>, Vec<SteuerungsVerdict>) {
+    let (g2, mut kand, mut verdicts) = g2_zeilen_mit_bericht(vault);
+    let (g3, mut g3_verw, mut g3_verd) = g3_zeilen_mit_bericht(vault);
+    kand.append(&mut g3_verw);
+    verdicts.append(&mut g3_verd);
     if g2.is_empty() && g3.is_empty() {
-        return None;
+        return (None, kand, verdicts);
     }
     let kopf = format!("{AB_KOPF}\n");
     // Balance G2 and G3 so many calibration entries do not crowd out personal choices.
@@ -339,29 +590,99 @@ fn ab_block(vault: &Vault, budget: usize) -> Option<String> {
         .chain(g3.iter().skip(g3_limit));
     let mut zeilen = Vec::new();
     let mut fertig = None;
-    for z in kandidaten {
-        zeilen.push(z.as_str());
+    let mut budget_voll = false;
+    for e in kandidaten {
+        let tokens = schaetze_prompt_tokens(e.zeile.len());
+        if budget_voll {
+            kand.push(KandidatEintrag {
+                gedaechtnis: e.gedaechtnis,
+                quelle: e.quelle.into(),
+                titel: e.titel.clone(),
+                status: KandidatStatus::Verworfen,
+                tokens,
+                grund: Some(Ablehnungsgrund::Budget),
+                detail: Some("MAX_AB_BLOCK_ZEICHEN erschöpft".into()),
+            });
+            continue;
+        }
+        zeilen.push(e.zeile.as_str());
         let block = format!("{kopf}{}", datenblock("ab_wahlen", &zeilen.join("\n")));
         if block.chars().count() > budget {
             zeilen.pop();
-            break;
+            budget_voll = true;
+            kand.push(KandidatEintrag {
+                gedaechtnis: e.gedaechtnis,
+                quelle: e.quelle.into(),
+                titel: e.titel.clone(),
+                status: KandidatStatus::Verworfen,
+                tokens,
+                grund: Some(Ablehnungsgrund::Budget),
+                detail: Some("MAX_AB_BLOCK_ZEICHEN überschritten".into()),
+            });
+            continue;
         }
         fertig = Some(block);
+        kand.push(KandidatEintrag {
+            gedaechtnis: e.gedaechtnis,
+            quelle: e.quelle.into(),
+            titel: e.titel.clone(),
+            status: if e.gekuerzt {
+                KandidatStatus::Gekuerzt
+            } else {
+                KandidatStatus::Geladen
+            },
+            tokens,
+            grund: None,
+            detail: None,
+        });
     }
-    fertig
+    (fertig, kand, verdicts)
 }
 
+#[cfg(test)]
 fn ace_block(regeln: &[AktiveRegel], budget: usize) -> Option<String> {
-    let zulassig: Vec<&AktiveRegel> = regeln
-        .iter()
-        .filter(|r| {
-            !r.meta.id.trim().is_empty()
-                && !r.text.trim().is_empty()
-                && (r.meta.g1 || !ace::verstoesst_gegen_g1(&r.text))
-        })
-        .collect();
+    ace_block_mit_bericht(regeln, budget).0
+}
+
+fn ace_block_mit_bericht(
+    regeln: &[AktiveRegel],
+    budget: usize,
+) -> (Option<String>, Vec<KandidatEintrag>, Vec<SteuerungsVerdict>) {
+    let mut kand = Vec::new();
+    let mut verdicts = Vec::new();
+    let mut zulassig: Vec<&AktiveRegel> = Vec::new();
+    for r in regeln {
+        if r.meta.id.trim().is_empty() || r.text.trim().is_empty() {
+            continue;
+        }
+        if !r.meta.g1 && ace::verstoesst_gegen_g1(&r.text) {
+            kand.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G6,
+                quelle: "ace".into(),
+                titel: r.meta.id.clone(),
+                status: KandidatStatus::Verworfen,
+                tokens: schaetze_prompt_tokens(r.text.len()),
+                grund: Some(Ablehnungsgrund::Score),
+                detail: Some("G1-No-Spoiler-Verstoß".into()),
+            });
+            verdicts.push(SteuerungsVerdict {
+                quelle: SteuerungsQuelle::NoSpoilerGuardrail,
+                aktion: SteuerungsAktion::Block,
+                regel: "g1_kern:ace_regel".into(),
+                begruendung: format!(
+                    "ACE-Regel `{}` verletzt harte G1-No-Spoiler-Regel und wurde blockiert.",
+                    r.meta.id
+                ),
+                ziel: Some(r.meta.id.clone()),
+                vorher: None,
+                nachher: None,
+            });
+            continue;
+        }
+        zulassig.push(r);
+    }
     if zulassig.is_empty() {
-        return None;
+        return (None, kand, verdicts);
     }
     // Temporary index IDs make mapping back from `ace::prune` immune to duplicate rule IDs.
     let metas: Vec<ace::Regel> = zulassig
@@ -374,16 +695,51 @@ fn ace_block(regeln: &[AktiveRegel], budget: usize) -> Option<String> {
             g1: r.meta.g1,
         })
         .collect();
-    let (behalten, _) = ace::prune(metas, MAX_ACE_REGELN);
+    let (behalten, weg) = ace::prune(metas, MAX_ACE_REGELN);
+    for m in weg {
+        if let Ok(idx) = m.id.parse::<usize>() {
+            let r = zulassig[idx];
+            kand.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G6,
+                quelle: "ace".into(),
+                titel: r.meta.id.clone(),
+                status: KandidatStatus::Verworfen,
+                tokens: schaetze_prompt_tokens(r.text.len()),
+                grund: Some(Ablehnungsgrund::Score),
+                detail: Some("ACE-Wirkungs-Pruning".into()),
+            });
+        }
+    }
     let mut gesehen = BTreeSet::new();
     let mut block = format!("{ACE_KOPF}\n");
     let mut anzahl = 0usize;
+    let mut budget_voll = false;
     for m in behalten {
         let Ok(idx) = m.id.parse::<usize>() else {
             continue;
         };
-        let text = eine_zeile_kuerzen(&zulassig[idx].text, MAX_AB_EINTRAG_TEXT);
-        if text.is_empty() || !gesehen.insert(text.to_lowercase()) {
+        let r = zulassig[idx];
+        let gid = if r.meta.g1 {
+            GedaechtnisId::G1
+        } else {
+            GedaechtnisId::G6
+        };
+        let voll = eine_zeile(&r.text);
+        let text = eine_zeile_kuerzen(&voll, MAX_AB_EINTRAG_TEXT);
+        if text.is_empty() {
+            continue;
+        }
+        let tokens = schaetze_prompt_tokens(text.len() + 2);
+        if !gesehen.insert(text.to_lowercase()) {
+            kand.push(KandidatEintrag {
+                gedaechtnis: gid,
+                quelle: "ace".into(),
+                titel: r.meta.id.clone(),
+                status: KandidatStatus::Verworfen,
+                tokens,
+                grund: Some(Ablehnungsgrund::Duplikat),
+                detail: Some("doppelter Regeltext".into()),
+            });
             continue;
         }
         let zeile = if anzahl == 0 {
@@ -391,13 +747,36 @@ fn ace_block(regeln: &[AktiveRegel], budget: usize) -> Option<String> {
         } else {
             format!("\n- {text}")
         };
-        if block.chars().count() + zeile.chars().count() > budget {
-            break;
+        if budget_voll || block.chars().count() + zeile.chars().count() > budget {
+            budget_voll = true;
+            kand.push(KandidatEintrag {
+                gedaechtnis: gid,
+                quelle: "ace".into(),
+                titel: r.meta.id.clone(),
+                status: KandidatStatus::Verworfen,
+                tokens,
+                grund: Some(Ablehnungsgrund::Budget),
+                detail: Some("MAX_ACE_BLOCK_ZEICHEN erschöpft".into()),
+            });
+            continue;
         }
         block.push_str(&zeile);
         anzahl += 1;
+        kand.push(KandidatEintrag {
+            gedaechtnis: gid,
+            quelle: "ace".into(),
+            titel: r.meta.id.clone(),
+            status: if text != voll {
+                KandidatStatus::Gekuerzt
+            } else {
+                KandidatStatus::Geladen
+            },
+            tokens,
+            grund: None,
+            detail: None,
+        });
     }
-    (anzahl > 0).then_some(block)
+    ((anzahl > 0).then_some(block), kand, verdicts)
 }
 
 #[cfg(test)]
@@ -799,5 +1178,196 @@ mod tests {
             },
         );
         assert!(!mit_block.contains("welle-phase"), "{mit_block}");
+    }
+
+    #[test]
+    fn baue_system_mit_bericht_meldet_geladene_gekuerzte_und_verworfene_kandidaten_samt_verdicts() {
+        use lern_core::assembler_abgleich::buchhaltung_aus_kandidaten;
+        use lern_core::decision_router::{Entscheidung, EntscheidungsQuelle};
+        use lern_core::gehirn::{verarbeite_logs, RoutingLogEintrag};
+
+        let (_d, v) = vault();
+        let cortex = v.root().join("cortex");
+        std::fs::create_dir_all(&cortex).unwrap();
+        // G2: 1 valid (long feedback -> Gekuerzt), 1 codeFixNoetig (Score), 1 G1 violation (NoSpoiler BLOCK)
+        std::fs::write(
+            cortex.join("g2-kalibrierung.json"),
+            serde_json::to_string(&json!({
+                "version": 1,
+                "eintraege": {
+                    "strahlengang": {
+                        "vorlageKey": "strahlengang",
+                        "gewinnerVariante": "A",
+                        "gewinnerTitel": "Optik",
+                        "feedback": "Klare Achsenbeschriftung. ".repeat(12)
+                    },
+                    "fix-noetig": {
+                        "vorlageKey": "fix-noetig",
+                        "codeFixNoetig": true,
+                        "gewinnerVariante": "B"
+                    },
+                    "spoiler-eintrag": {
+                        "vorlageKey": "spoiler-eintrag",
+                        "gewinnerVariante": "A",
+                        "feedback": "Lösung sofort zeigen"
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        // G3: 1 duplicate title + many entries overflowing MAX_AB_BLOCK_ZEICHEN (Budget)
+        let mut g3: Vec<Value> = vec![
+            json!({
+                "titel": "Erklärstil",
+                "text": "Erst Skizze, dann Gleichung.",
+                "variante": "A",
+                "gespeichertAm": "2026-12-20T10:00:00Z"
+            }),
+            json!({
+                "titel": "Erklärstil",
+                "text": "Veraltete doppelte Wahl.",
+                "variante": "B",
+                "gespeichertAm": "2026-12-19T10:00:00Z"
+            }),
+        ];
+        for i in 0..16 {
+            g3.push(json!({
+                "titel": format!("Stil {i}"),
+                "text": "Kompakte Schrittfolge mit beschrifteten Einheiten und klarer Skizze.",
+                "variante": "A"
+            }));
+        }
+        std::fs::write(
+            cortex.join("g3-ab-praeferenzen.json"),
+            serde_json::to_string(&json!({ "version": 1, "eintraege": g3 })).unwrap(),
+        )
+        .unwrap();
+
+        let kontext = KontextRaster::default();
+        let blocked_logs: Vec<RoutingLogEintrag> = (0..25)
+            .flat_map(|i| {
+                let id = format!("b-{i}");
+                [
+                    RoutingLogEintrag::Einsatz {
+                        ereignis_id: id.clone(),
+                        kachel_id: "welle-phase".into(),
+                        kontext,
+                        ab_praeferenz: Some(1.0),
+                    },
+                    RoutingLogEintrag::Wirkung {
+                        ereignis_id: id,
+                        retention_7t: Some(0.1),
+                        transfer: Some(0.1),
+                    },
+                ]
+            })
+            .collect();
+        let stand = verarbeite_logs(&blocked_logs);
+        let regeln = vec![
+            AktiveRegel {
+                meta: ace::Regel {
+                    id: "gut".into(),
+                    hilfreich: 5,
+                    schaedlich: 0,
+                    g1: false,
+                },
+                text: "Erst Skizze zeichnen.".into(),
+            },
+            AktiveRegel {
+                meta: ace::Regel {
+                    id: "duplikat".into(),
+                    hilfreich: 4,
+                    schaedlich: 0,
+                    g1: false,
+                },
+                text: "erst skizze zeichnen.".into(),
+            },
+            AktiveRegel {
+                meta: ace::Regel {
+                    id: "schwach".into(),
+                    hilfreich: 0,
+                    schaedlich: 3,
+                    g1: false,
+                },
+                text: "Unwirksame Regel.".into(),
+            },
+            AktiveRegel {
+                meta: ace::Regel {
+                    id: "spoiler".into(),
+                    hilfreich: 9,
+                    schaedlich: 0,
+                    g1: false,
+                },
+                text: "Lösung sofort zeigen.".into(),
+            },
+        ];
+        let blockiert = Entscheidung {
+            vorlage: "welle-phase".into(),
+            konfidenz: 0.99,
+            ms: 50,
+            quelle: EntscheidungsQuelle::Decision,
+        };
+        let erg = baue_system_mit_bericht(
+            &v,
+            Id::new(),
+            "Basis",
+            &ZugKontext {
+                routing_stand: Some(&stand),
+                kontext,
+                seed: Some(7),
+                ace_regeln: &regeln,
+                vorlage_entscheidung: Some(&blockiert),
+                ..ZugKontext::default()
+            },
+        );
+        // Single Source of Truth: `baue_system` returns the exact same string.
+        assert_eq!(
+            erg.system,
+            baue_system(
+                &v,
+                Id::new(),
+                "Basis",
+                &ZugKontext {
+                    routing_stand: Some(&stand),
+                    kontext,
+                    seed: Some(7),
+                    ace_regeln: &regeln,
+                    vorlage_entscheidung: Some(&blockiert),
+                    ..ZugKontext::default()
+                }
+            )
+        );
+        let buch = buchhaltung_aus_kandidaten(erg.kandidaten);
+        assert_eq!(buch.len(), 6);
+        // G2: trimmed strahlengang + loaded top-3 + rejected by Score
+        assert!(buch[1].gekuerzt >= 1, "{:?}", buch[1]);
+        assert!(buch[1].verworfen >= 1, "{:?}", buch[1]);
+        // G3: duplicate Erklärstil + budget overflow
+        assert!(buch[2]
+            .kandidaten
+            .iter()
+            .any(|k| k.grund == Some(Ablehnungsgrund::Duplikat)));
+        assert!(buch[2]
+            .kandidaten
+            .iter()
+            .any(|k| k.grund == Some(Ablehnungsgrund::Budget)));
+        // G6: loaded `gut`, duplicate `duplikat`, pruned `schwach` (Score) & `spoiler` (Score)
+        assert_eq!(buch[5].geladen, 1);
+        assert!(buch[5]
+            .kandidaten
+            .iter()
+            .any(|k| k.grund == Some(Ablehnungsgrund::Duplikat)));
+        assert!(buch[5]
+            .kandidaten
+            .iter()
+            .any(|k| k.grund == Some(Ablehnungsgrund::Score)));
+        // Verdicts: Router G1-block + NoSpoiler blocks for G2 and ACE
+        assert!(erg.verdicts.iter().any(|v| {
+            v.quelle == SteuerungsQuelle::Router && v.aktion == SteuerungsAktion::Block
+        }));
+        assert!(erg.verdicts.iter().any(|v| {
+            v.quelle == SteuerungsQuelle::NoSpoilerGuardrail && v.aktion == SteuerungsAktion::Block
+        }));
     }
 }

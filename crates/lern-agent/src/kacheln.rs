@@ -3,6 +3,10 @@
 //! context `art × können × hakt` (2× exploitation + 1× exploration, G1-blocked tiles out). The
 //! block goes at the end of the system text, so the cached part before it stays the same.
 
+use lern_core::assembler_abgleich::{
+    schaetze_prompt_tokens, Ablehnungsgrund, GedaechtnisId, KandidatEintrag, KandidatStatus,
+    SteuerungsAktion, SteuerungsQuelle, SteuerungsVerdict,
+};
 use lern_core::decision_router::{finde_eintrag, katalog_vorlagen, KATALOG, NEUTRAL_ID};
 use lern_core::gehirn::{
     g1_pruefen, waehle_top3, BetaPosterior, G1Urteil, KachelStatistik, KontextRaster,
@@ -79,11 +83,37 @@ pub fn system_mit_kacheln_und_vorwahl(
     seed: u64,
     vorwahl: Option<&str>,
 ) -> String {
+    system_mit_kacheln_mit_bericht(system, stand, kontext, baseline, seed, vorwahl).0
+}
+
+/// Productive single-source-of-truth implementation of [`system_mit_kacheln_und_vorwahl`]:
+/// returns the updated system prompt together with exact G2 template candidates (loaded and
+/// rejected by `Score`, `Budget`, or `Duplikat`) and any G1 guardrail block verdict.
+pub fn system_mit_kacheln_mit_bericht(
+    system: &str,
+    stand: &RoutingStand,
+    kontext: KontextRaster,
+    baseline: f64,
+    seed: u64,
+    vorwahl: Option<&str>,
+) -> (String, Vec<KandidatEintrag>, Vec<SteuerungsVerdict>) {
+    let mut kandidaten = Vec::new();
+    let mut verdicts = Vec::new();
     if hat_abschnitt(system, KACHEL_KOPF) {
-        return system.to_string();
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G2,
+            quelle: "kachel-routing".into(),
+            titel: KACHEL_KOPF.into(),
+            status: KandidatStatus::Verworfen,
+            tokens: schaetze_prompt_tokens(MAX_KACHEL_BLOCK_ZEICHEN),
+            grund: Some(Ablehnungsgrund::Duplikat),
+            detail: Some("Abschnitt bereits im System-Prompt".into()),
+        });
+        return (system.to_string(), kandidaten, verdicts);
     }
     let mut auswahl = waehle(stand, kontext, baseline, seed);
     let mut router_vorwahl: Option<&str> = None;
+    let mut g1_blockierte_vorwahl: Option<String> = None;
     if let Some(key) = vorwahl
         .map(str::trim)
         .filter(|k| !k.is_empty() && *k != NEUTRAL_ID && finde_eintrag(k).is_some())
@@ -118,10 +148,35 @@ pub fn system_mit_kacheln_und_vorwahl(
                 );
             }
             router_vorwahl = Some(key);
+        } else {
+            g1_blockierte_vorwahl = Some(key.to_string());
+            verdicts.push(SteuerungsVerdict {
+                quelle: SteuerungsQuelle::Router,
+                aktion: SteuerungsAktion::Block,
+                regel: "kachel_routing:g1_guardrail".into(),
+                begruendung: format!(
+                    "Router-Vorwahl `{key}` durch objektives G1-Guardrail (< {:.0} %) blockiert.",
+                    baseline * 100.0
+                ),
+                ziel: Some(key.to_string()),
+                vorher: None,
+                nachher: None,
+            });
         }
     }
     if auswahl.is_empty() {
-        return system.to_string();
+        for e in katalog_vorlagen() {
+            kandidaten.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G2,
+                quelle: "kachel-routing".into(),
+                titel: e.id.into(),
+                status: KandidatStatus::Verworfen,
+                tokens: schaetze_prompt_tokens(e.id.len() + e.titel.len() + e.wann.len() + 32),
+                grund: Some(Ablehnungsgrund::Score),
+                detail: Some("Alle Vorlagen durch G1-Guardrail blockiert".into()),
+            });
+        }
+        return (system.to_string(), kandidaten, verdicts);
     }
     let mut block = format!(
         "{KACHEL_KOPF}\nKontext: {} · {} · hakt {}. Wirkung = {:.0} % Retention (7 Tage) + {:.0} % Transfer ohne Hinweis + höchstens {:.0} % A/B-Klick. Nimm für eine Kachel zuerst eine dieser Vorlagen:\n",
@@ -133,6 +188,7 @@ pub fn system_mit_kacheln_und_vorwahl(
         GEWICHT_AB * 100.0,
     );
     let mut zeilen = 0usize;
+    let mut budget_voll = false;
     for a in &auswahl {
         let (titel, wann) = finde_eintrag(&a.kachel_id)
             .map(|e| (e.titel, e.wann))
@@ -159,20 +215,66 @@ pub fn system_mit_kacheln_und_vorwahl(
             a.kachel_id,
             mittel * 100.0
         );
-        if block.chars().count() + zeile.chars().count() > MAX_KACHEL_BLOCK_ZEICHEN {
-            break;
+        if budget_voll || block.chars().count() + zeile.chars().count() > MAX_KACHEL_BLOCK_ZEICHEN {
+            budget_voll = true;
+            kandidaten.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G2,
+                quelle: "kachel-routing".into(),
+                titel: a.kachel_id.clone(),
+                status: KandidatStatus::Verworfen,
+                tokens: schaetze_prompt_tokens(zeile.len()),
+                grund: Some(Ablehnungsgrund::Budget),
+                detail: Some("MAX_KACHEL_BLOCK_ZEICHEN überschritten".into()),
+            });
+            continue;
         }
         block.push_str(&zeile);
         zeilen += 1;
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G2,
+            quelle: "kachel-routing".into(),
+            titel: a.kachel_id.clone(),
+            status: KandidatStatus::Geladen,
+            tokens: schaetze_prompt_tokens(zeile.len()),
+            grund: None,
+            detail: Some(grund.into()),
+        });
+    }
+    for e in katalog_vorlagen() {
+        if auswahl.iter().any(|a| a.kachel_id == e.id) {
+            continue;
+        }
+        let g1_urteil = g1_pruefen(
+            stand
+                .statistik(kontext, e.id)
+                .and_then(KachelStatistik::g1_mittel),
+            baseline,
+        );
+        let detail =
+            if g1_blockierte_vorwahl.as_deref() == Some(e.id) || g1_urteil == G1Urteil::Blockiert {
+                "G1-Guardrail blockiert"
+            } else {
+                "Nicht in Top-3"
+            };
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G2,
+            quelle: "kachel-routing".into(),
+            titel: e.id.into(),
+            status: KandidatStatus::Verworfen,
+            tokens: schaetze_prompt_tokens(e.id.len() + e.titel.len() + e.wann.len() + 32),
+            grund: Some(Ablehnungsgrund::Score),
+            detail: Some(detail.into()),
+        });
     }
     if zeilen == 0 {
-        return system.to_string();
+        return (system.to_string(), kandidaten, verdicts);
     }
-    if system.is_empty() {
+    let out = if system.is_empty() {
         block
     } else {
         format!("{system}\n\n{block}")
-    }
+    };
+    (out, kandidaten, verdicts)
 }
 
 /// The snake_case name serde gives a context value.

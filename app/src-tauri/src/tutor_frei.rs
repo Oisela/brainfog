@@ -132,6 +132,9 @@ pub struct FreiKontext {
     /// Pre-selected template hint from the fast Decision-Model Router (#2636). Set here, never by the window.
     #[serde(skip)]
     pub vorlage_empfehlung: Option<String>,
+    /// Productive Decision-Model Router result for live Glasbox telemetry (0.8.90, GB-02). Set here, never by the window.
+    #[serde(skip)]
+    pub router_entscheidung: Option<lern_core::decision_router::Entscheidung>,
     /// Whether the temporary Tafel at the top of the Tutor column is currently open or closed.
     pub tafel_offen: Option<bool>,
     /// Whether Vorlesen (voice/live mode) is currently active so the tutor places formulas on the Tafel.
@@ -2544,6 +2547,22 @@ pub(crate) fn assembler_system_zusatz(
     routing_stand: Option<&lern_core::gehirn::RoutingStand>,
     ace_regeln: &[lern_agent::AktiveRegel],
 ) -> String {
+    assembler_system_zusatz_mit_bericht(vault, sitzung, basis, routing_stand, ace_regeln).0
+}
+
+/// Productive single-source-of-truth variant of [`assembler_system_zusatz`] returning the exact
+/// G1–G6 candidates and steering verdicts alongside the assembled system-prompt suffix (0.8.90, GB-02).
+pub(crate) fn assembler_system_zusatz_mit_bericht(
+    vault: &Vault,
+    sitzung: Option<Id>,
+    basis: &str,
+    routing_stand: Option<&lern_core::gehirn::RoutingStand>,
+    ace_regeln: &[lern_agent::AktiveRegel],
+) -> (
+    String,
+    Vec<lern_core::assembler_abgleich::KandidatEintrag>,
+    Vec<lern_core::assembler_abgleich::SteuerungsVerdict>,
+) {
     let (sitzung_id, seed) = match sitzung {
         Some(id) => (id, None),
         // Deterministic fallback seed when no chat session ID exists yet so prompt caches stay warm.
@@ -2555,13 +2574,146 @@ pub(crate) fn assembler_system_zusatz(
         ace_regeln,
         ..lern_agent::ZugKontext::default()
     };
-    let zusammengesetzt =
-        lern_agent::assembler::baue_system(vault, sitzung_id, basis.trim(), &kontext);
-    let bereinigt = zusammengesetzt.trim();
-    if bereinigt.is_empty() {
+    let erg =
+        lern_agent::assembler::baue_system_mit_bericht(vault, sitzung_id, basis.trim(), &kontext);
+    let bereinigt = erg.system.trim();
+    let zusatz = if bereinigt.is_empty() {
         String::new()
     } else {
         format!("\n\n{bereinigt}")
+    };
+    (zusatz, erg.kandidaten, erg.verdicts)
+}
+
+/// Collects the productive pre-turn Glasbox inputs (script/file section, G2/G4/G5 candidates,
+/// and Router verdict) directly from the real turn state (0.8.90, GB-02).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn baue_assembler_vorlauf(
+    vault: &Vault,
+    kontext: &FreiKontext,
+    zweck: Zweck,
+    kontext_text: &str,
+    datei_text: &str,
+    verlauf_gesamt: usize,
+    verlauf_gesendet: usize,
+    didaktik_aktiv: bool,
+    mut kandidaten: Vec<lern_core::assembler_abgleich::KandidatEintrag>,
+    mut verdicts: Vec<lern_core::assembler_abgleich::SteuerungsVerdict>,
+) -> lern_core::assembler_abgleich::AssemblerVorlauf {
+    use lern_core::assembler_abgleich::{
+        schaetze_prompt_tokens, verdict_aus_router, Ablehnungsgrund, AssemblerVorlauf,
+        GedaechtnisId, KandidatEintrag, KandidatStatus,
+    };
+    use lern_core::tutor_eval::Modus;
+
+    if let Some(e) = &kontext.router_entscheidung {
+        verdicts.push(verdict_aus_router(e));
+        if let Some(empf) = &kontext.vorlage_empfehlung {
+            kandidaten.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G2,
+                quelle: "decision_router".into(),
+                titel: e.vorlage.clone(),
+                status: KandidatStatus::Geladen,
+                tokens: schaetze_prompt_tokens(empf.len()),
+                grund: None,
+                detail: Some(format!("Konfidenz {:.0} %", e.konfidenz * 100.0)),
+            });
+        }
+    }
+
+    let mut skript_text = String::new();
+    if let Some(cortex) = skills::cortex_aus_kontext(vault, kontext_text) {
+        if let Ok(Some(skript)) = lern_core::cortex::skript_hinweis_fuer_tutor(vault, &cortex) {
+            kandidaten.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G4,
+                quelle: format!("cortex:{cortex}"),
+                titel: "Skript-Hinweis".into(),
+                status: KandidatStatus::Geladen,
+                tokens: schaetze_prompt_tokens(skript.len()),
+                grund: None,
+                detail: None,
+            });
+            skript_text.push_str(&skript);
+        }
+    }
+    if !datei_text.is_empty() {
+        let gekuerzt = datei_text.contains("gekürzt");
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G4,
+            quelle: "offene-datei".into(),
+            titel: "Offene Datei".into(),
+            status: if gekuerzt {
+                KandidatStatus::Gekuerzt
+            } else {
+                KandidatStatus::Geladen
+            },
+            tokens: schaetze_prompt_tokens(datei_text.len()),
+            grund: None,
+            detail: None,
+        });
+        if !skript_text.is_empty() {
+            skript_text.push('\n');
+        }
+        skript_text.push_str(datei_text);
+    }
+
+    let verlauf_verworfen = verlauf_gesamt.saturating_sub(verlauf_gesendet);
+    if verlauf_verworfen > 0 {
+        let (grund, detail) = if zweck == Zweck::Bauen {
+            (Ablehnungsgrund::Phase, "Hintergrund-Bau ohne Chat-Verlauf")
+        } else {
+            (
+                Ablehnungsgrund::Budget,
+                "Ältere Züge jenseits FREI_MAX_VERLAUF",
+            )
+        };
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G5,
+            quelle: "sitzungen/verlauf".into(),
+            titel: format!("{verlauf_verworfen} ältere Verlauf-Züge"),
+            status: KandidatStatus::Verworfen,
+            tokens: (verlauf_verworfen as u64).saturating_mul(120),
+            grund: Some(grund),
+            detail: Some(detail.into()),
+        });
+    }
+
+    if !didaktik_aktiv {
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G5,
+            quelle: "didaktik_policy".into(),
+            titel: "Didaktik-Regie".into(),
+            status: KandidatStatus::Verworfen,
+            tokens: 180,
+            grund: Some(Ablehnungsgrund::Phase),
+            detail: Some("In diesem Modus/Schnellpfad inaktiv".into()),
+        });
+    }
+
+    let no_spoiler_modus = if kontext.blatt.is_some()
+        || kontext
+            .brett
+            .as_ref()
+            .and_then(|b| bretter::plan::stand(vault, &b.id).ok().flatten())
+            .is_some_and(|p| p.ablauf == "uebung")
+    {
+        Some(Modus::Uebung)
+    } else {
+        Some(Modus::Erklaeren)
+    };
+    let fach = kontext
+        .fach
+        .as_deref()
+        .and_then(|id| objekte::find(vault, id.parse().ok()?).ok().flatten())
+        .map(|o| o.titel().to_string())
+        .unwrap_or_default();
+
+    AssemblerVorlauf {
+        skript_text,
+        kandidaten,
+        verdicts,
+        no_spoiler_modus,
+        fach,
     }
 }
 
@@ -2917,6 +3069,7 @@ pub(crate) async fn frage_runde_mit_bildern(
             .await?;
         router_ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
         kontext.vorlage_empfehlung = lern_core::decision_router::empfehlung_text(&entscheidung);
+        kontext.router_entscheidung = Some(entscheidung);
     }
     let mut ergebnis = loop {
         if abbruch.has_changed().unwrap_or(false) {
@@ -3195,6 +3348,24 @@ async fn runde_frei(
         // callback server, so `denker_fragen` is only advertised on API connections.
         let leitplanken = leitplanken_fuer(&v, &modell, false);
         let didaktik = didaktik_zustand(&vault, &kontext, &verlauf, Some(frage.as_str()), zweck);
+        let verlauf_gesamt = tutor
+            .frei
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .verlauf()
+            .len();
+        let vorlauf = baue_assembler_vorlauf(
+            &vault,
+            &kontext,
+            zweck,
+            &text,
+            &datei_inhalt(&vault, &kontext, zweck).unwrap_or_default(),
+            verlauf_gesamt,
+            verlauf.len(),
+            didaktik.is_some(),
+            Vec::new(),
+            Vec::new(),
+        );
         let mut verlauf = verlauf;
         verlauf.extend(datei_austausch(&vault, &kontext, zweck));
         return Box::pin(crate::abo_motor::frage(
@@ -3212,6 +3383,7 @@ async fn runde_frei(
             text,
             &leitplanken,
             didaktik.as_ref(),
+            vorlauf,
             bilder,
             kanal,
             phasen,
@@ -3554,7 +3726,8 @@ where
     let plan_pflicht = zweck == Zweck::Vorbereiten && auftrag.is_empty();
     // In the lesson the bar responds; the free tutor only gets the recent lesson line.
     let mut text = runden_kontext_mit(vault, kontext, auftrag, jetzt, bild_status);
-    text.push_str(&datei_inhalt(vault, kontext, zweck).unwrap_or_default());
+    let datei_text = datei_inhalt(vault, kontext, zweck).unwrap_or_default();
+    text.push_str(&datei_text);
     if let Some(l) = live {
         l.merke_kontext();
     }
@@ -3562,7 +3735,10 @@ where
     let vorlauf = u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX);
     // VR1821: structured preparation turns (`ist_getippt == false` -> empty `auftrag`) must emit
     // a numbered plan as text; free background questions (`tutor_frei_vorbereiten`) keep `frei_zug`.
-    let sitzung = tutor.frei.lock().unwrap_or_else(|e| e.into_inner()).id();
+    let (sitzung, verlauf_gesamt) = {
+        let f = tutor.frei.lock().unwrap_or_else(|e| e.into_inner());
+        (f.id(), f.verlauf().len())
+    };
     let mut denker = denker_modell
         .zip(denker_bau)
         .map(|(dm, bau)| DenkerBruecke {
@@ -3577,7 +3753,20 @@ where
             _marker: std::marker::PhantomData,
         });
     let didaktik = didaktik_zustand(vault, kontext, verlauf, Some(frage), zweck);
-    let system_zusatz = assembler_system_zusatz(vault, sitzung, leitplanken, None, &[]);
+    let (system_zusatz, asm_kand, asm_verdicts) =
+        assembler_system_zusatz_mit_bericht(vault, sitzung, leitplanken, None, &[]);
+    let assembler_vorlauf = baue_assembler_vorlauf(
+        vault,
+        kontext,
+        zweck,
+        &text,
+        &datei_text,
+        verlauf_gesamt,
+        verlauf.len(),
+        didaktik.is_some(),
+        asm_kand,
+        asm_verdicts,
+    );
     let mut a = bis_abbruch(abbruch, async {
         let optionen = FreiOptionen {
             aufwand: Some(aufwand),
@@ -3586,6 +3775,7 @@ where
                 .as_mut()
                 .map(|d| d as &mut (dyn ZusatzWerkzeug + Send)),
             didaktik: didaktik.as_ref(),
+            assembler_vorlauf: Some(&assembler_vorlauf),
         };
         let r = if plan_pflicht {
             Box::pin(vorbereiten_zug_mit_optionen(
@@ -3619,6 +3809,13 @@ where
         r.map_err(|e| e.to_string())
     })
     .await?;
+    if let Some(bericht) = a.assembler_bericht.take() {
+        crate::inspektor::aufzeichnen_assembler(
+            a.modell.as_deref().unwrap_or(modell),
+            None,
+            bericht,
+        );
+    }
     if let Some(d) = denker {
         a.warnungen.extend(d.warnungen);
     }
@@ -4153,6 +4350,7 @@ mod tests {
             struktur: None,
             didaktik_signal: None,
             vorlage_empfehlung: None,
+            router_entscheidung: None,
             tafel_offen: None,
             vorlesen_an: None,
             karte: None,

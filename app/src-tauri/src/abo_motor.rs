@@ -459,6 +459,7 @@ pub(crate) fn vorbereitet(
 /// `--system-prompt-file` while placing per-turn view context (`kontext`) and `# Didaktik-Regie`
 /// (`didaktik`) into the current user turn on stdin so `--system-prompt-file` stays byte-identical
 /// across turns for prompt caching.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn vorbereitet_mit_zusatz(
     modell: &str,
@@ -474,7 +475,65 @@ pub(crate) fn vorbereitet_mit_zusatz(
     frage: &str,
     bilder: &[Foto],
 ) -> std::io::Result<(Vec<String>, String, CliDateien)> {
-    let mut system = skills::system_text_schichten(wahl, "", nutzer) + redemenge;
+    let (args, eingabe, dateien, _, _, _) = vorbereitet_mit_bericht(
+        modell,
+        aufwand,
+        mcp,
+        wahl,
+        kontext,
+        nutzer,
+        redemenge,
+        system_zusatz,
+        didaktik,
+        verlauf,
+        frage,
+        bilder,
+        "",
+    )?;
+    Ok((args, eingabe, dateien))
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn vorbereitet_mit_bericht(
+    modell: &str,
+    aufwand: &str,
+    mcp: &str,
+    wahl: &[skills::Skill],
+    kontext: &str,
+    nutzer: &skills::NutzerGedaechtnis,
+    redemenge: &str,
+    system_zusatz: &str,
+    didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
+    verlauf: &[Austausch],
+    frage: &str,
+    bilder: &[Foto],
+    skript_text: &str,
+) -> std::io::Result<(
+    Vec<String>,
+    String,
+    CliDateien,
+    Vec<lern_core::assembler_abgleich::KandidatEintrag>,
+    Vec<lern_core::assembler_abgleich::SteuerungsVerdict>,
+    Vec<lern_core::assembler_abgleich::PraefixAbschnitt>,
+)> {
+    use lern_core::assembler_abgleich::{
+        baue_praefix_balken, schaetze_prompt_tokens, GedaechtnisId, KandidatEintrag, KandidatStatus,
+    };
+
+    let (mut system, mut kandidaten, verdicts) =
+        skills::system_text_schichten_mit_bericht(wahl, "", nutzer);
+    if !redemenge.is_empty() {
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G3,
+            quelle: "redemenge".into(),
+            titel: "Redemenge-Stil".into(),
+            status: KandidatStatus::Geladen,
+            tokens: schaetze_prompt_tokens(redemenge.len()),
+            grund: None,
+            detail: None,
+        });
+        system.push_str(redemenge);
+    }
     if !system_zusatz.is_empty() {
         system.push_str(system_zusatz);
     }
@@ -486,15 +545,44 @@ pub(crate) fn vorbereitet_mit_zusatz(
     if let Some(d) = didaktik {
         let regie = d.system_regie();
         if !regie.trim().is_empty() {
+            kandidaten.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G5,
+                quelle: "didaktik_policy".into(),
+                titel: format!("Phase {}/5 ({})", d.phase.nummer(), d.phase.name()),
+                status: KandidatStatus::Geladen,
+                tokens: schaetze_prompt_tokens(regie.len()),
+                grund: None,
+                detail: None,
+            });
             if !frage_voll.is_empty() {
                 frage_voll.push_str("\n\n");
             }
             frage_voll.push_str(&regie);
         }
     }
+    let nachrichten = gespraech(verlauf, &frage_voll);
+    let verlauf_len = nachrichten.len().saturating_sub(1);
+    let verlauf_bytes = lern_core::assembler_abgleich::serialisiere_nachrichten_fuer_praefix(
+        &nachrichten[..verlauf_len],
+    );
+    let aktueller_zug_bytes = nachrichten
+        .get(verlauf_len)
+        .map(|n| {
+            lern_core::assembler_abgleich::serialisiere_nachrichten_fuer_praefix(
+                std::slice::from_ref(n),
+            )
+        })
+        .unwrap_or_default();
+    let praefix_balken = baue_praefix_balken(
+        mcp.as_bytes(),
+        system.as_bytes(),
+        skript_text.as_bytes(),
+        &verlauf_bytes,
+        &aktueller_zug_bytes,
+    );
     let anfrage = anfrage_aus(&Bitte {
         system,
-        nachrichten: gespraech(verlauf, &frage_voll),
+        nachrichten,
         werkzeuge: Vec::new(),
         wahl: Wahl::Auto,
     });
@@ -524,7 +612,14 @@ pub(crate) fn vorbereitet_mit_zusatz(
             })
         )
     };
-    Ok((args, eingabe, CliDateien { system, mcp }))
+    Ok((
+        args,
+        eingabe,
+        CliDateien { system, mcp },
+        kandidaten,
+        verdicts,
+        praefix_balken,
+    ))
 }
 
 /// An answer without a word would look finished with nothing on the screen, as with an API key.
@@ -1475,29 +1570,33 @@ pub fn stand(tutor: &TutorState, vault: Option<&Vault>) -> PanelStand {
 
 /// Applies deterministic D1 output guardrails to a finished subscription reply before saving.
 /// Pseudo-questions are removed (keeping non-empty text); findings go to the app log only, because
-/// the turn's `warnungen` show in the chat.
+/// the turn's `warnungen` show in the chat. Returns the real [`SteuerungsVerdict`] entries.
 pub(crate) fn pruefe_abo_antwort(
     vault: &Vault,
     antwort: &mut Antwort,
     didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
-) {
+) -> Vec<lern_core::assembler_abgleich::SteuerungsVerdict> {
     let Some(d) = didaktik else {
-        return;
+        return Vec::new();
     };
     if antwort.zu_lang
         || (antwort.unterdrueckt && antwort.text.trim().is_empty())
         || antwort.text.trim().is_empty()
         || antwort.text == FREI_OHNE_ANTWORT
     {
-        return;
+        return Vec::new();
     }
-    let bericht = lern_core::didaktik_policy::pruefe_ausgabe(&antwort.text, d);
+    let roh = antwort.text.clone();
+    let bericht = lern_core::didaktik_policy::pruefe_ausgabe(&roh, d);
+    let verdicts =
+        lern_core::assembler_abgleich::verdicts_aus_didaktik_guardrail(&roh, &bericht, d);
     if !bericht.bereinigter_text.trim().is_empty() && bericht.bereinigter_text != antwort.text {
         antwort.text = bericht.bereinigter_text.clone();
     }
     for w in bericht.warnungen() {
         lern_core::applog::schreibe(vault, "Didaktik-Guardrail", &w);
     }
+    verdicts
 }
 
 /// Short per-turn override appended to the user message when `redemenge::witz_erlaubt` triggers,
@@ -1556,6 +1655,7 @@ pub async fn frage(
     kontext: String,
     system_zusatz: &str,
     didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
+    mut vorlauf: lern_core::assembler_abgleich::AssemblerVorlauf,
     bilder: Vec<Foto>,
     kanal: Channel<TutorStueck>,
     phasen: &crate::tutor_frei::Phasen,
@@ -1607,34 +1707,66 @@ pub async fn frage(
         WiederholungRef::default()
     };
     let sitzung = tutor.frei.lock().unwrap_or_else(|e| e.into_inner()).id();
-    let system_zusatz =
-        crate::tutor_frei::assembler_system_zusatz(&vault, sitzung, system_zusatz, None, &[]);
-    let (argumente, eingabe, dateien) = vorbereitet_mit_zusatz(
-        modell,
-        aufwand,
-        &mcp_konfig(
-            Path::new(&lern_mcp),
-            vault.root(),
-            auftrag,
-            Some(seit.timestamp_millis()),
-            ohne_buehne,
-            kein_zeige_pdf,
-            begleit,
-            offene_datei,
-            grenze,
+    let (system_zusatz, mut asm_kand, mut asm_verdicts) =
+        crate::tutor_frei::assembler_system_zusatz_mit_bericht(
+            &vault,
+            sitzung,
+            system_zusatz,
+            None,
+            &[],
+        );
+    asm_kand.append(&mut vorlauf.kandidaten);
+    asm_verdicts.append(&mut vorlauf.verdicts);
+    let mut verlauf_hashes = Vec::new();
+    for (idx, a) in verlauf
+        .iter()
+        .filter(|a| !a.frage.trim().is_empty())
+        .enumerate()
+    {
+        let komb = format!("{}\0{}", a.frage, a.antwort);
+        verlauf_hashes.push(lern_core::assembler_abgleich::sha256_hex(komb.as_bytes()));
+        asm_kand.push(lern_core::assembler_abgleich::KandidatEintrag {
+            gedaechtnis: lern_core::assembler_abgleich::GedaechtnisId::G5,
+            quelle: "sitzungen/verlauf".into(),
+            titel: format!("Verlauf-Zug {}", idx + 1),
+            status: lern_core::assembler_abgleich::KandidatStatus::Geladen,
+            tokens: lern_core::assembler_abgleich::schaetze_prompt_tokens(
+                a.frage.len() + a.antwort.len(),
+            ),
+            grund: None,
+            detail: None,
+        });
+    }
+    let (argumente, eingabe, dateien, mut skill_kand, mut skill_verdicts, praefix_balken) =
+        vorbereitet_mit_bericht(
+            modell,
+            aufwand,
+            &mcp_konfig(
+                Path::new(&lern_mcp),
+                vault.root(),
+                auftrag,
+                Some(seit.timestamp_millis()),
+                ohne_buehne,
+                kein_zeige_pdf,
+                begleit,
+                offene_datei,
+                grenze,
+                wahl,
+            ),
             wahl,
-        ),
-        wahl,
-        &kontext,
-        &skills::gemerkt_fuer_kontext(&vault, &kontext),
-        &redemenge.abschnitt(false),
-        &system_zusatz,
-        didaktik,
-        &verlauf,
-        &frage_fuer_modell,
-        &bilder,
-    )
-    .map_err(|e| e.to_string())?;
+            &kontext,
+            &skills::gemerkt_fuer_kontext(&vault, &kontext),
+            &redemenge.abschnitt(false),
+            &system_zusatz,
+            didaktik,
+            &verlauf,
+            &frage_fuer_modell,
+            &bilder,
+            &vorlauf.skript_text,
+        )
+        .map_err(|e| e.to_string())?;
+    skill_kand.append(&mut asm_kand);
+    skill_verdicts.append(&mut asm_verdicts);
     let kontext_ms = u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX);
     if let Some(live) = app.try_state::<crate::live::LiveState>() {
         live.merke_kontext();
@@ -1725,7 +1857,36 @@ pub async fn frage(
         }
         live.merke_verbrauch(a.cache_treffer, a.thinking_tokens);
     }
-    pruefe_abo_antwort(&vault, &mut a, didaktik);
+    skill_verdicts.extend(pruefe_abo_antwort(&vault, &mut a, didaktik));
+    if !a.text.trim().is_empty() && a.text != FREI_OHNE_ANTWORT {
+        let no_spoiler_ctx = lern_core::tutor_eval::TutorKontext {
+            fach: vorlauf.fach,
+            modus: vorlauf
+                .no_spoiler_modus
+                .unwrap_or(lern_core::tutor_eval::Modus::Erklaeren),
+            sprachmodus: false,
+            letzter_nutzerzug: frage.clone(),
+            werkzeuge: Vec::new(),
+            loesung_freigegeben: false,
+            endergebnis: None,
+            hinweis_stufe: 0,
+        };
+        skill_verdicts.push(lern_core::assembler_abgleich::verdict_aus_no_spoiler(
+            &no_spoiler_ctx,
+            &a.text,
+        ));
+    }
+    crate::inspektor::aufzeichnen_assembler(
+        a.modell.as_deref().unwrap_or(modell),
+        Some("claude-cli"),
+        lern_core::assembler_abgleich::ZugAssemblerBericht {
+            gedaechtnisse: lern_core::assembler_abgleich::buchhaltung_aus_kandidaten(skill_kand),
+            praefix_balken,
+            verlauf_hashes,
+            verdicts: skill_verdicts,
+            cache_diff: None,
+        },
+    );
     let mut warnungen = Vec::new();
     let name = format!("abo:{modell}");
     // No line in `ausgaben/` (it costs nothing): model, effort and prompt stand in the chat.

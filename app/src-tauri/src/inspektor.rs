@@ -15,6 +15,15 @@ use std::time::SystemTime;
 use bytes::Bytes;
 use chrono::{DateTime, SecondsFormat, Utc};
 use lern_core::absturz::redaktiere_mit_vault;
+#[cfg(test)]
+use lern_core::assembler_abgleich::{
+    baue_praefix_balken, buchhaltung_aus_kandidaten, Ablehnungsgrund, CacheDiagnose, GedaechtnisId,
+    KandidatEintrag, KandidatStatus, PraefixAbschnittId, SteuerungsAktion, SteuerungsQuelle,
+    SteuerungsVerdict,
+};
+pub use lern_core::assembler_abgleich::{
+    vergleiche_prompt_cache, ZugAssemblerBericht, PROMPT_CACHE_TTL_MS,
+};
 use lern_core::einblick;
 pub use lern_ki_http::WahrheitsGrenze;
 use serde::{Deserialize, Serialize};
@@ -838,6 +847,9 @@ pub struct GlasboxZug {
     pub cli_usage: Option<CliUsage>,
     #[serde(default)]
     pub ausgabe_gekappt: bool,
+    /// Productive G1–G6 accounting, prefix token bar, steering verdicts, and prompt-cache diff (0.8.90, GB-02).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assembler: Option<ZugAssemblerBericht>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -878,10 +890,20 @@ pub struct CliSubprozessAufnahme {
     pub fehler: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct GlasboxAssemblerAufnahme {
+    pub modell: String,
+    pub anbieter: Option<String>,
+    pub bericht: ZugAssemblerBericht,
+    /// Monotonic timestamp (ms since arbitrary origin) for deterministic TTL diffing.
+    pub zeit_ms: u64,
+}
+
 #[derive(Debug)]
 pub enum GlasboxRohZug {
     Http(lern_ki_http::HttpWireAufnahme),
     Cli(CliSubprozessAufnahme),
+    Assembler(GlasboxAssemblerAufnahme),
 }
 
 /// Computes lowercase hex SHA-256 of arbitrary raw bytes.
@@ -947,6 +969,40 @@ pub fn baue_payload_vorschau(
 struct GlasboxZugIntern {
     zug: GlasboxZug,
     blobs: Vec<(String, Bytes)>,
+    assembler_zeit_ms: Option<u64>,
+}
+
+fn redaktiere_kurz(text: &str, max_bytes: usize, vault_root: Option<&Path>) -> String {
+    let bereinigt = redaktiere_text(text, vault_root);
+    kuerze_utf8_bytes(&bereinigt, max_bytes).to_string()
+}
+
+fn redaktiere_assembler_bericht(bericht: &mut ZugAssemblerBericht, vault_root: Option<&Path>) {
+    for g in &mut bericht.gedaechtnisse {
+        for k in &mut g.kandidaten {
+            k.quelle = redaktiere_kurz(&k.quelle, MAX_EREIGNIS_ZEICHEN, vault_root);
+            k.titel = redaktiere_kurz(&k.titel, MAX_EREIGNIS_ZEICHEN, vault_root);
+            if let Some(d) = k.detail.as_mut() {
+                *d = redaktiere_kurz(d, VORSCHAU_MAX_BYTES, vault_root);
+            }
+        }
+    }
+    for v in &mut bericht.verdicts {
+        v.begruendung = redaktiere_kurz(&v.begruendung, VORSCHAU_MAX_BYTES, vault_root);
+        if let Some(z) = v.ziel.as_mut() {
+            *z = redaktiere_kurz(z, MAX_EREIGNIS_ZEICHEN, vault_root);
+        }
+        if let Some(vorher) = v.vorher.as_mut() {
+            *vorher = redaktiere_kurz(vorher, VORSCHAU_MAX_BYTES, vault_root);
+        }
+        if let Some(nachher) = v.nachher.as_mut() {
+            *nachher = redaktiere_kurz(nachher, VORSCHAU_MAX_BYTES, vault_root);
+        }
+    }
+}
+
+fn modell_passt(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && (a == b || a.starts_with(b) || b.starts_with(a))
 }
 
 /// Bounded in-memory ring buffer holding the last 30 tutor turns and their exact raw `Bytes` blobs.
@@ -978,6 +1034,100 @@ impl GlasboxPuffer {
     }
 
     pub fn aufnehmen(&mut self, roh: GlasboxRohZug, vault_root: Option<&Path>) -> GlasboxZug {
+        if let GlasboxRohZug::Assembler(mut asm) = roh {
+            redaktiere_assembler_bericht(&mut asm.bericht, vault_root);
+            let modell_bereinigt = kuerze(
+                &redaktiere_text(&asm.modell, vault_root),
+                MAX_EREIGNIS_ZEICHEN,
+            );
+            // Resolve target wire entry first so Turn N-1 vs. N compares canonical model IDs.
+            let ziel_idx = self
+                .eintraege
+                .iter()
+                .rposition(|e| {
+                    e.zug.assembler.is_none() && modell_passt(&e.zug.modell, &modell_bereinigt)
+                })
+                .or_else(|| {
+                    self.eintraege
+                        .iter()
+                        .rposition(|e| e.zug.assembler.is_none())
+                });
+            let vergleichs_modell = ziel_idx
+                .map(|i| self.eintraege[i].zug.modell.as_str())
+                .unwrap_or(&modell_bereinigt);
+
+            if let Some(vorher) = self
+                .eintraege
+                .iter()
+                .rev()
+                .find(|e| e.zug.assembler.is_some())
+            {
+                if let Some(vorher_asm) = vorher.zug.assembler.as_ref() {
+                    let abstand_ms = asm
+                        .zeit_ms
+                        .saturating_sub(vorher.assembler_zeit_ms.unwrap_or(asm.zeit_ms));
+                    asm.bericht.cache_diff = Some(vergleiche_prompt_cache(
+                        vorher.zug.seq,
+                        &vorher.zug.modell,
+                        vergleichs_modell,
+                        &vorher_asm.praefix_balken,
+                        &asm.bericht.praefix_balken,
+                        &vorher_asm.verlauf_hashes,
+                        &asm.bericht.verlauf_hashes,
+                        abstand_ms,
+                        PROMPT_CACHE_TTL_MS,
+                    ));
+                }
+            }
+
+            if let Some(idx) = ziel_idx {
+                let eintrag = &mut self.eintraege[idx];
+                eintrag.zug.assembler = Some(asm.bericht);
+                eintrag.assembler_zeit_ms = Some(asm.zeit_ms);
+                return eintrag.zug.clone();
+            }
+
+            let seq = self.naechste_seq;
+            self.naechste_seq = self.naechste_seq.saturating_add(1);
+            self.gesamt = self.gesamt.saturating_add(1);
+            let anbieter = asm.anbieter.unwrap_or_else(|| "assembler".to_string());
+            let grenze = if anbieter == "claude-cli" {
+                WahrheitsGrenze::CliSubprocessStdio
+            } else {
+                WahrheitsGrenze::HttpWireBytes
+            };
+            let zug = GlasboxZug {
+                seq,
+                zeit: jetzt_rfc3339(),
+                wahrheits_grenze: grenze,
+                anbieter,
+                modell: modell_bereinigt,
+                endpunkt: None,
+                dauer_ms: 0,
+                erstes_wort_ms: None,
+                status: TraceStatus::Ok,
+                http_status: None,
+                exit_code: None,
+                fehlercode: None,
+                eingabe: None,
+                ausgabe: None,
+                cli_flags: None,
+                cli_usage: None,
+                ausgabe_gekappt: false,
+                assembler: Some(asm.bericht),
+            };
+            if self.eintraege.len() >= self.kapazitaet {
+                self.eintraege.pop_front();
+                self.verworfen_ring = self.verworfen_ring.saturating_add(1);
+            }
+            self.eintraege.push_back(GlasboxZugIntern {
+                zug: zug.clone(),
+                blobs: Vec::new(),
+                assembler_zeit_ms: Some(asm.zeit_ms),
+            });
+            return zug;
+        }
+
         let seq = self.naechste_seq;
         self.naechste_seq = self.naechste_seq.saturating_add(1);
         self.gesamt = self.gesamt.saturating_add(1);
@@ -1023,6 +1173,7 @@ impl GlasboxPuffer {
                     cli_flags: None,
                     cli_usage: None,
                     ausgabe_gekappt: http.response_gekappt,
+                    assembler: None,
                 }
             }
             GlasboxRohZug::Cli(cli) => {
@@ -1076,8 +1227,10 @@ impl GlasboxPuffer {
                     cli_flags: Some(cli_flags),
                     cli_usage: cli.usage,
                     ausgabe_gekappt: cli.stdout_gekappt,
+                    assembler: None,
                 }
             }
+            GlasboxRohZug::Assembler(_) => unreachable!("handled above"),
         };
 
         if self.eintraege.len() >= self.kapazitaet {
@@ -1088,6 +1241,7 @@ impl GlasboxPuffer {
         self.eintraege.push_back(GlasboxZugIntern {
             zug: zug.clone(),
             blobs,
+            assembler_zeit_ms: None,
         });
         zug
     }
@@ -1255,12 +1409,33 @@ pub fn http_wiretap() -> lern_ki_http::Wiretap {
     })
 }
 
+static GLASBOX_URSPRUNG: OnceLock<std::time::Instant> = OnceLock::new();
+
+/// Monotonic millisecond timestamp for prompt-cache TTL comparisons across turns.
+pub fn glasbox_zeit_ms() -> u64 {
+    let start = GLASBOX_URSPRUNG.get_or_init(std::time::Instant::now);
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 /// Enqueues a CLI subprocess boundary capture (`CliSubprocessStdio`) without ever blocking or failing.
 #[cfg_attr(not(feature = "abo-motor"), allow(dead_code))]
 pub fn aufzeichnen_cli_subprozess(aufnahme: CliSubprozessAufnahme) {
     let _ = glasbox_dienst()
         .kanal
         .try_send(GlasboxRohZug::Cli(aufnahme));
+}
+
+/// Enqueues a productive turn's G1–G6 assembler accounting, prefix token bar, and steering verdicts
+/// without ever blocking or failing (0.8.90, GB-02).
+pub fn aufzeichnen_assembler(modell: &str, anbieter: Option<&str>, bericht: ZugAssemblerBericht) {
+    let _ = glasbox_dienst()
+        .kanal
+        .try_send(GlasboxRohZug::Assembler(GlasboxAssemblerAufnahme {
+            modell: modell.to_string(),
+            anbieter: anbieter.map(str::to_string),
+            bericht,
+            zeit_ms: glasbox_zeit_ms(),
+        }));
 }
 
 /// Converts an optional raw blob into a binary `tauri::ipc::Response` (ArrayBuffer).
@@ -1989,5 +2164,247 @@ mod tests {
             p.aufnehmen(TraceKategorie::Ipc, cmd, None, TraceStatus::Gesendet, None);
         }
         assert_eq!(p.statistik().eintraege, 0);
+    }
+
+    #[test]
+    fn glasbox_gb02_verbindet_g1_g6_buchhaltung_verdicts_und_cache_diff_am_wire_zug() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = GlasboxPuffer::default();
+
+        // Turn 1: HTTP wire capture followed by productive assembler report.
+        p.aufnehmen(
+            beispiel_http_zug(1, Bytes::from_static(b"{\"model\":\"claude-test-1\"}")),
+            Some(dir.path()),
+        );
+        let h0 = sha256_hex(b"erste-nachricht");
+        let zug1_bericht = ZugAssemblerBericht {
+            gedaechtnisse: buchhaltung_aus_kandidaten(vec![
+                KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G1,
+                    quelle: "app:grundsatz".into(),
+                    titel: "Grundsatz (G1)".into(),
+                    status: KandidatStatus::Geladen,
+                    tokens: 210,
+                    grund: None,
+                    detail: None,
+                },
+                KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G2,
+                    quelle: "cortex/g2-kalibrierung.json".into(),
+                    titel: "strahlengang".into(),
+                    status: KandidatStatus::Gekuerzt,
+                    tokens: 45,
+                    grund: None,
+                    detail: None,
+                },
+                KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G3,
+                    quelle: "erfahrungen/".into(),
+                    titel: "doppelte Regel".into(),
+                    status: KandidatStatus::Verworfen,
+                    tokens: 18,
+                    grund: Some(Ablehnungsgrund::Duplikat),
+                    detail: Some("bereits aktiv".into()),
+                },
+                KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G4,
+                    quelle: "cortexe/".into(),
+                    titel: format!("{}/geheim.md", dir.path().display()),
+                    status: KandidatStatus::Verworfen,
+                    tokens: 300,
+                    grund: Some(Ablehnungsgrund::Budget),
+                    detail: Some("Limit erreicht".into()),
+                },
+                KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G5,
+                    quelle: "didaktik_policy".into(),
+                    titel: "Phase 1/5".into(),
+                    status: KandidatStatus::Verworfen,
+                    tokens: 90,
+                    grund: Some(Ablehnungsgrund::Phase),
+                    detail: Some("Schnellpfad".into()),
+                },
+                KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G6,
+                    quelle: "ace".into(),
+                    titel: "schwach".into(),
+                    status: KandidatStatus::Verworfen,
+                    tokens: 20,
+                    grund: Some(Ablehnungsgrund::Score),
+                    detail: Some("ACE-Pruning".into()),
+                },
+            ]),
+            praefix_balken: baue_praefix_balken(
+                b"[{\"name\":\"brett_lege\"}]",
+                b"SYSTEM_STABIL_V1",
+                b"SKRIPT_OPTIK_V1",
+                b"VERLAUF_1",
+                b"FRAGE_1",
+            ),
+            verlauf_hashes: vec![h0.clone()],
+            verdicts: vec![
+                SteuerungsVerdict {
+                    quelle: SteuerungsQuelle::Router,
+                    aktion: SteuerungsAktion::Route,
+                    regel: "decision_router:decision".into(),
+                    begruendung: "Vorlage `strahlengang` gewählt (94 %).".into(),
+                    ziel: Some("strahlengang".into()),
+                    vorher: None,
+                    nachher: None,
+                },
+                SteuerungsVerdict {
+                    quelle: SteuerungsQuelle::DidaktikPhasenGate,
+                    aktion: SteuerungsAktion::Rewrite,
+                    regel: "didaktik:pseudofrage_entfernt".into(),
+                    begruendung: "Pseudofrage entfernt.".into(),
+                    ziel: None,
+                    vorher: Some(
+                        "Erklärung mit sk-ant-api03-SECRET12345678901234567890. Alles klar? Was fällt dir auf?".into(),
+                    ),
+                    nachher: Some("Erklärung ohne Geheimnis. Was fällt dir auf?".into()),
+                },
+                SteuerungsVerdict {
+                    quelle: SteuerungsQuelle::NoSpoilerGuardrail,
+                    aktion: SteuerungsAktion::Allow,
+                    regel: "no_spoiler:ausgabe".into(),
+                    begruendung: "Kein Spoiler.".into(),
+                    ziel: None,
+                    vorher: None,
+                    nachher: None,
+                },
+            ],
+            cache_diff: None,
+        };
+        let z1 = p.aufnehmen(
+            GlasboxRohZug::Assembler(GlasboxAssemblerAufnahme {
+                modell: "claude-test-1".into(),
+                anbieter: None,
+                bericht: zug1_bericht.clone(),
+                zeit_ms: 10_000,
+            }),
+            Some(dir.path()),
+        );
+        // Attached directly to seq 1 without creating a duplicate turn.
+        assert_eq!(z1.seq, 1);
+        assert_eq!(p.snapshot(0, None).zuege.len(), 1);
+        let asm1 = z1.assembler.as_ref().unwrap();
+        assert!(asm1.cache_diff.is_none(), "first turn has no N-1 diff");
+        assert_eq!(asm1.gedaechtnisse.len(), 6);
+        // Vault path and API secret were redacted in candidate titles and rewrite snippets.
+        let json1 = serde_json::to_string(&z1).unwrap();
+        assert!(!json1.contains("sk-ant-api03-SECRET"));
+        assert!(!json1.contains(&dir.path().to_string_lossy().into_owned()));
+        assert_eq!(asm1.verdicts[0].aktion, SteuerungsAktion::Route);
+        assert_eq!(asm1.verdicts[1].aktion, SteuerungsAktion::Rewrite);
+        assert!(asm1.verdicts[1].vorher.is_some() && asm1.verdicts[1].nachher.is_some());
+
+        // Turn 2 (within TTL, identical prefix + monotonic verlauf append) -> Gruen (Cache-Hit).
+        let h1 = sha256_hex(b"zweite-nachricht");
+        p.aufnehmen(
+            GlasboxRohZug::Http(lern_ki_http::HttpWireAufnahme {
+                wahrheits_grenze: WahrheitsGrenze::HttpWireBytes,
+                anbieter: "anthropic",
+                modell: "claude-test-1".into(),
+                endpunkt: "https://api.anthropic.com/v1/messages".into(),
+                request_body: Bytes::from_static(b"{\"turn\":2}"),
+                response_status: Some(200),
+                response_body: Some(Bytes::from_static(b"ok")),
+                response_gekappt: false,
+                dauer_ms: 20,
+                fehler: None,
+            }),
+            Some(dir.path()),
+        );
+        let mut zug2_bericht = zug1_bericht.clone();
+        zug2_bericht.praefix_balken = baue_praefix_balken(
+            b"[{\"name\":\"brett_lege\"}]",
+            b"SYSTEM_STABIL_V1",
+            b"SKRIPT_OPTIK_V1",
+            b"VERLAUF_1+2",
+            b"FRAGE_2",
+        );
+        zug2_bericht.verlauf_hashes = vec![h0.clone(), h1.clone()];
+        let z2 = p.aufnehmen(
+            GlasboxRohZug::Assembler(GlasboxAssemblerAufnahme {
+                modell: "claude-test-1".into(),
+                anbieter: None,
+                bericht: zug2_bericht.clone(),
+                zeit_ms: 40_000,
+            }),
+            Some(dir.path()),
+        );
+        assert_eq!(z2.seq, 2);
+        let diff2 = z2.assembler.as_ref().unwrap().cache_diff.as_ref().unwrap();
+        assert_eq!(diff2.vorher_seq, 1);
+        assert_eq!(diff2.diagnose, CacheDiagnose::Gruen);
+        assert_eq!(diff2.erster_bruch, None);
+
+        // Turn 3 (past 5 min TTL, prefix still identical) -> Gelb (TTL).
+        p.aufnehmen(
+            GlasboxRohZug::Http(lern_ki_http::HttpWireAufnahme {
+                wahrheits_grenze: WahrheitsGrenze::HttpWireBytes,
+                anbieter: "anthropic",
+                modell: "claude-test-1".into(),
+                endpunkt: "https://api.anthropic.com/v1/messages".into(),
+                request_body: Bytes::from_static(b"{\"turn\":3}"),
+                response_status: Some(200),
+                response_body: Some(Bytes::from_static(b"ok")),
+                response_gekappt: false,
+                dauer_ms: 25,
+                fehler: None,
+            }),
+            Some(dir.path()),
+        );
+        let z3 = p.aufnehmen(
+            GlasboxRohZug::Assembler(GlasboxAssemblerAufnahme {
+                modell: "claude-test-1".into(),
+                anbieter: None,
+                bericht: zug2_bericht.clone(),
+                zeit_ms: 40_000 + PROMPT_CACHE_TTL_MS + 15_000,
+            }),
+            Some(dir.path()),
+        );
+        let diff3 = z3.assembler.as_ref().unwrap().cache_diff.as_ref().unwrap();
+        assert_eq!(diff3.vorher_seq, 2);
+        assert_eq!(diff3.diagnose, CacheDiagnose::Gelb);
+        assert_eq!(diff3.erster_bruch, None);
+
+        // Turn 4 (within TTL, but system block silently changed) -> Rot (stiller Präfix-Bruch at System).
+        p.aufnehmen(
+            GlasboxRohZug::Http(lern_ki_http::HttpWireAufnahme {
+                wahrheits_grenze: WahrheitsGrenze::HttpWireBytes,
+                anbieter: "anthropic",
+                modell: "claude-test-1".into(),
+                endpunkt: "https://api.anthropic.com/v1/messages".into(),
+                request_body: Bytes::from_static(b"{\"turn\":4}"),
+                response_status: Some(200),
+                response_body: Some(Bytes::from_static(b"ok")),
+                response_gekappt: false,
+                dauer_ms: 30,
+                fehler: None,
+            }),
+            Some(dir.path()),
+        );
+        let mut zug4_bericht = zug2_bericht;
+        zug4_bericht.praefix_balken = baue_praefix_balken(
+            b"[{\"name\":\"brett_lege\"}]",
+            b"SYSTEM_STILL_GEAENDERT_V2",
+            b"SKRIPT_OPTIK_V1",
+            b"VERLAUF_1+2",
+            b"FRAGE_4",
+        );
+        let z4 = p.aufnehmen(
+            GlasboxRohZug::Assembler(GlasboxAssemblerAufnahme {
+                modell: "claude-test-1".into(),
+                anbieter: None,
+                bericht: zug4_bericht,
+                zeit_ms: 40_000 + PROMPT_CACHE_TTL_MS + 20_000,
+            }),
+            Some(dir.path()),
+        );
+        let diff4 = z4.assembler.as_ref().unwrap().cache_diff.as_ref().unwrap();
+        assert_eq!(diff4.vorher_seq, 3);
+        assert_eq!(diff4.diagnose, CacheDiagnose::Rot);
+        assert_eq!(diff4.erster_bruch, Some(PraefixAbschnittId::System));
     }
 }

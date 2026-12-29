@@ -13,7 +13,7 @@ pub mod denker;
 pub mod kacheln;
 pub mod muendlich_modus;
 
-pub use assembler::{AktiveRegel, ZugKontext, DIDAKTIK_KOPF};
+pub use assembler::{AktiveRegel, AssemblerErgebnis, ZugKontext, DIDAKTIK_KOPF};
 pub use aufwand::{
     ist_fachfrage, klassifiziere_aufwand, klassifiziere_frei, klassifiziere_zug,
     teile_cache_prefix, Aufwand,
