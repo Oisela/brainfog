@@ -295,16 +295,18 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const schreibAutoKey = schreibBlattId ? `${schreibBlattId}:${planSchreibort ?? ""}` : null;
   useEffect(() => {
     if (!schreibBlattId || !schreibAutoKey || schreibManuell.current || schreibAutoGeprueft.current === schreibAutoKey) return;
-    schreibAutoGeprueft.current = schreibAutoKey;
     const ort = planSchreibort ?? (lies("uebung.schreibort") === "papier" ? "papier" : "app");
     if (ort === "app" || hatSchreibblattInhalt(ladeSchreibblatt(schreibBlattId))) {
+      schreibAutoGeprueft.current = schreibAutoKey;
       setSchreibOffen(true);
       return;
     }
     setSchreibOffen(false);
     let abgebrochen = false;
     void ladeSchreibblattAusVault(schreibBlattId).then((daten) => {
-      if (!abgebrochen && !schreibManuell.current && hatSchreibblattInhalt(daten)) {
+      if (abgebrochen) return;
+      schreibAutoGeprueft.current = schreibAutoKey;
+      if (!schreibManuell.current && hatSchreibblattInhalt(daten)) {
         setSchreibOffen(true);
       }
     });

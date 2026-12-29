@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { leereHandballenFuerTest } from "./eingabe";
@@ -8,7 +8,9 @@ import {
   leereSchreibblattCacheFuerTest,
   setzeSchreibblattVaultScope,
   speichereSchreibblatt,
+  speichereSchreibblattImVault,
   erstelleSchreibblatt,
+  fuegeSeiteHinzu,
   fuegeStrichHinzu,
 } from "./seiten";
 import { LIVEBLICK_PAUSE_MS, SchreibLeinwand } from "./SchreibLeinwand";
@@ -1072,5 +1074,186 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
         seiten: ["LOESUNG_SEITE_1", "EXPORT_PAGE"],
       }),
     );
+  });
+
+  it("VF-23: auto-opens LoesungsblattKachel handwriting sheet in papier mode even under React.StrictMode", async () => {
+    setzeTauriModus(true);
+    const blatt: Loesungsblatt = {
+      id: "LB_STRICT_AUTO",
+      titel: "Elektrodynamik",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [],
+    };
+    const gespeichertesBlatt = fuegeStrichHinzu(erstelleSchreibblatt("LB_STRICT_AUTO", "kariert"), {
+      id: "V_STRICT",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 20, y: 20, pressure: 0.5 },
+        { x: 80, y: 30, pressure: 0.5 },
+      ],
+    });
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "loesungsblatt_lesen") return blatt;
+      if (cmd === "schreibblatt_lesen" && (args as { blattId?: string })?.blattId === "LB_STRICT_AUTO") {
+        return gespeichertesBlatt;
+      }
+      return null;
+    });
+
+    localStorage.setItem("uebung.schreibort", "papier");
+    await act(async () =>
+      root.render(
+        <StrictMode>
+          <LoesungsblattKachel
+            el={{ art: "loesungsblatt", id: "L_STRICT", ziel: "LB_STRICT_AUTO", x: 0, y: 0, b: 60, h: 40 }}
+            style={{ width: 600 }}
+          />
+        </StrictMode>,
+      ),
+    );
+    await vi.waitFor(() => expect(host.querySelector(".sb-wurzel")).not.toBeNull());
+  });
+
+  it("VF-23: keeps active page during an in-progress pen stroke when async Vault load resolves with another active page", async () => {
+    setzeTauriModus(true);
+    let loeseLesen!: (wert: unknown) => void;
+    let disk = erstelleSchreibblatt("SW_ACTIVE_STROKE", "liniert");
+    disk = fuegeSeiteHinzu(disk); // aktiveSeite === 1
+    disk = fuegeStrichHinzu(disk, {
+      id: "DISK_P2",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 50, y: 10, pressure: 0.5 },
+      ],
+    });
+    const gespeichert: Array<{
+      aktiveSeite: number;
+      seiten: Array<{ striche: Array<{ id: string }> }>;
+    }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        return new Promise((resolve) => {
+          loeseLesen = resolve;
+        });
+      }
+      if (cmd === "schreibblatt_speichern") {
+        gespeichert.push(
+          (args as { daten: { aktiveSeite: number; seiten: Array<{ striche: Array<{ id: string }> }> } }).daten,
+        );
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_ACTIVE_STROKE" autosaveMs={0} />));
+
+    // User begins drawing on page 0 before async Vault load resolves.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 30, clientY: 40 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 90, clientY: 40 }));
+    });
+
+    // Vault load resolves mid-stroke with aktiveSeite: 1 -> must NOT jump away from page 0!
+    await act(async () => {
+      loeseLesen(disk);
+      await Promise.resolve();
+    });
+    expect(host.querySelector(".sb-seite-anzeige")?.textContent).toBe("Seite 1 / 2");
+
+    // Lifting pen commits the stroke on page 0 while preserving page 1's disk stroke.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 90, clientY: 40 }));
+    });
+    await vi.waitFor(() => expect(gespeichert.length).toBeGreaterThan(0));
+    const zuletzt = gespeichert.at(-1)!;
+    expect(zuletzt.aktiveSeite).toBe(0);
+    expect(zuletzt.seiten[0].striche).toHaveLength(1);
+    expect(zuletzt.seiten[1].striche.map((s) => s.id)).toEqual(["DISK_P2"]);
+  });
+
+  it("VF-23: does not resurrect cleared strokes when a remount Vault load resolves after clearing the page", async () => {
+    setzeTauriModus(true);
+    const disk = fuegeStrichHinzu(erstelleSchreibblatt("SW_NO_RESURRECT", "kariert"), {
+      id: "DISK_OLD",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 70, y: 10, pressure: 0.5 },
+      ],
+    });
+    // Seed cache as after an earlier visit / remount.
+    invokeMock.mockResolvedValue(null);
+    expect(await speichereSchreibblattImVault(disk)).toBe(true);
+
+    let loeseLesen!: (wert: unknown) => void;
+    const gespeichert: Array<{ seiten: Array<{ striche: Array<{ id: string }> }> }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        return new Promise((resolve) => {
+          loeseLesen = resolve;
+        });
+      }
+      if (cmd === "schreibblatt_speichern") {
+        gespeichert.push((args as { daten: { seiten: Array<{ striche: Array<{ id: string }> }> } }).daten);
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_NO_RESURRECT" autosaveMs={0} />));
+    expect(host.querySelector('[data-testid="sb-strich-info"]')?.textContent).toBe("1 Strich");
+
+    // User clears the page before the remount's async Vault read resolves.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="sb-seite-leeren"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="sb-strich-info"]')?.textContent).toBe("0 Striche");
+
+    // Stale read resolves with DISK_OLD -> must NOT resurrect DISK_OLD, and cleared state persists!
+    await act(async () => {
+      loeseLesen(disk);
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(gespeichert.length).toBeGreaterThan(0));
+    expect(host.querySelector('[data-testid="sb-strich-info"]')?.textContent).toBe("0 Striche");
+    expect(gespeichert.at(-1)?.seiten[0].striche).toHaveLength(0);
+  });
+
+  it("VF-23: invalidates stale save status from the departing sheet when blattId switches", async () => {
+    setzeTauriModus(true);
+    let lehneSpeichernAAb!: (err: Error) => void;
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") return Promise.resolve(null);
+      if (cmd === "schreibblatt_speichern" && (args as { blattId?: string })?.blattId === "SW_A") {
+        return new Promise((_resolve, reject) => {
+          lehneSpeichernAAb = reject;
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_A" autosaveMs={400} />));
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 20, clientY: 20 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 80, clientY: 20 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 80, clientY: 20 }));
+    });
+
+    // Switch to SW_B (triggers flush of SW_A, whose IPC is still pending).
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_B" autosaveMs={400} />));
+    expect(host.querySelector(".sb-speicherstand")).toBeNull();
+
+    // Now SW_A's save rejects -> SW_B must NOT show SW_A's failure alert.
+    await act(async () => {
+      lehneSpeichernAAb(new Error("Vault voll"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelector(".sb-speicherstand")).toBeNull();
   });
 });

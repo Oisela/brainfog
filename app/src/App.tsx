@@ -181,6 +181,9 @@ export default function App() {
   useEffect(() => {
     if (!root) return;
     setzeSchreibblattVaultScope(vaultId ?? root);
+  }, [root, vaultId]);
+  useEffect(() => {
+    if (!root) return;
     arbeitsort.setzeVault(root);
     schuetzeArbeitsort();
     setErsterStart(null);

@@ -35,7 +35,9 @@ import {
   flusheSchreibblaetterFuerBlatt,
   fuegeSeiteHinzu,
   fuegeStrichHinzu,
+  fuehreSchreibblaetterZusammen,
   hatSchreibblattInhalt,
+  hatTauriSchreibblatt,
   istGueltigeBlattId,
   ladeSchreibblatt,
   ladeSchreibblattAusVault,
@@ -601,5 +603,82 @@ describe("Vault-Persistenz, Pfad-Schutz, Migration & Vault-gescopeter Fallback (
     expect(nochmal.seiten[0].striche.map((s) => s.id)).toEqual(["OLD_1"]);
     expect(tauriMock.invoke).toHaveBeenCalledTimes(1);
     expect(tauriMock.invoke).toHaveBeenCalledWith("schreibblatt_lesen", { blattId: "LB_MIG::2" });
+  });
+
+  it("never clobbers unsaved cache after a failed Vault write or a concurrent write during schreibblatt_lesen", async () => {
+    setzeTauriModus(true);
+    let v1 = erstelleSchreibblatt("LB_RACE_CACHE", "kariert");
+    v1 = fuegeStrichHinzu(v1, makeStroke("S1"));
+    const v2 = fuegeStrichHinzu(v1, makeStroke("S2"));
+    const v3 = fuegeStrichHinzu(v2, makeStroke("S3"));
+
+    // Scenario A: Vault still has v1; saving v2 fails -> subsequent ladeSchreibblattAusVault keeps v2.
+    let diskStand: unknown = v1;
+    let speichernKaputt = true;
+    tauriMock.invoke.mockImplementation(async (cmd, args) => {
+      if (cmd === "schreibblatt_lesen") return diskStand;
+      if (cmd === "schreibblatt_speichern") {
+        if (speichernKaputt) throw new Error("Disk full");
+        diskStand = (args as { daten: unknown }).daten;
+        return null;
+      }
+      return null;
+    });
+
+    expect(await speichereSchreibblattImVault(v2)).toBe(false);
+    const nachFehlerLesen = await ladeSchreibblattAusVault("LB_RACE_CACHE");
+    expect(nachFehlerLesen.seiten[0].striche.map((s) => s.id)).toEqual(["S1", "S2"]);
+    expect(ladeSchreibblatt("LB_RACE_CACHE").seiten[0].striche.map((s) => s.id)).toEqual(["S1", "S2"]);
+
+    // Once a write succeeds, ungespeichert clears and newer disk reads take effect again.
+    speichernKaputt = false;
+    expect(await speichereSchreibblattImVault(v2)).toBe(true);
+    diskStand = v3;
+    const nachErfolgLesen = await ladeSchreibblattAusVault("LB_RACE_CACHE");
+    expect(nachErfolgLesen.seiten[0].striche.map((s) => s.id)).toEqual(["S1", "S2", "S3"]);
+
+    // Scenario B: concurrent write finishes while an older schreibblatt_lesen (returning v1) is in flight.
+    let loeseLesen!: (wert: unknown) => void;
+    tauriMock.invoke.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        return new Promise((resolve) => {
+          loeseLesen = resolve;
+        });
+      }
+      if (cmd === "schreibblatt_speichern") {
+        diskStand = (args as { daten: unknown }).daten;
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    const pLesen = ladeSchreibblattAusVault("LB_RACE_CACHE");
+    const vNeu = fuegeStrichHinzu(erstelleSchreibblatt("LB_RACE_CACHE", "kariert"), makeStroke("NEU"));
+    expect(await speichereSchreibblattImVault(vNeu)).toBe(true);
+    loeseLesen(v1);
+    const ergebnis = await pLesen;
+    expect(ergebnis.seiten[0].striche.map((s) => s.id)).toEqual(["NEU"]);
+    expect(ladeSchreibblatt("LB_RACE_CACHE").seiten[0].striche.map((s) => s.id)).toEqual(["NEU"]);
+  });
+
+  it("merges unseen disk strokes without resurrecting erased strokes and treats undefined __TAURI_INTERNALS__ as non-Tauri", () => {
+    const s1 = makeStroke("DISK_1");
+    const s2 = makeStroke("SYNC_2");
+    const sLocal = makeStroke("LOCAL_1");
+    const basis = fuegeStrichHinzu(fuegeStrichHinzu(erstelleSchreibblatt("LB_M"), s1), s2);
+    const lokal = fuegeStrichHinzu(erstelleSchreibblatt("LB_M"), sLocal);
+
+    // DISK_1 was in the initial cached state and erased locally; SYNC_2 is new from disk.
+    const vereint = fuehreSchreibblaetterZusammen(basis, lokal, new Set(["DISK_1"]));
+    expect(vereint.seiten[0].striche.map((s) => s.id)).toEqual(["SYNC_2", "LOCAL_1"]);
+
+    // Explicit undefined __TAURI_INTERNALS__ does not falsely enable Tauri mode.
+    const g = globalThis as { __TAURI_INTERNALS__?: unknown };
+    g.__TAURI_INTERNALS__ = undefined;
+    try {
+      expect(hatTauriSchreibblatt()).toBe(false);
+    } finally {
+      delete g.__TAURI_INTERNALS__;
+    }
   });
 });

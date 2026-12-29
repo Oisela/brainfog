@@ -59,16 +59,20 @@ pub fn schreibblatt_speichern_in(root: &Path, blatt_id: &str, daten: &Value) -> 
         return Err("Schreibblatt-Daten müssen ein JSON-Objekt sein.".into());
     }
     let rel = schreibblatt_rel_pfad(blatt_id)?;
+    // Compact single-line JSON with sorted keys (documented exception to Rule 8 in docs/FORMAT.md)
+    // keeps dense multi-page stroke point arrays well within the 16 MB Vault text limit.
     let mut text = serde_json::to_string(daten).map_err(|e| e.to_string())?;
     text.push('\n');
     vault_text_schreiben(root, &rel, &text)
 }
 
+#[cfg(test)]
 pub fn schreibblatt_lesen_von(state: &AppState, blatt_id: &str) -> Result<Option<Value>, String> {
     let vault = aktueller_vault(state)?;
     schreibblatt_lesen_in(vault.root(), blatt_id)
 }
 
+#[cfg(test)]
 pub fn schreibblatt_speichern_von(
     state: &AppState,
     blatt_id: &str,
@@ -83,7 +87,10 @@ pub async fn schreibblatt_lesen(
     state: State<'_, AppState>,
     blatt_id: String,
 ) -> Result<Option<Value>, String> {
-    schreibblatt_lesen_von(&state, &blatt_id)
+    let vault = aktueller_vault(&state)?;
+    tauri::async_runtime::spawn_blocking(move || schreibblatt_lesen_in(vault.root(), &blatt_id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -92,7 +99,12 @@ pub async fn schreibblatt_speichern(
     blatt_id: String,
     daten: Value,
 ) -> Result<(), String> {
-    schreibblatt_speichern_von(&state, &blatt_id, &daten)
+    let vault = aktueller_vault(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        schreibblatt_speichern_in(vault.root(), &blatt_id, &daten)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
