@@ -2753,6 +2753,12 @@ pub(crate) async fn frage_runde(
     .await
 }
 
+fn vault_fuer_runde(state: &AppState) -> Result<Vault, String> {
+    let vault = aktueller_vault(state)?;
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
+    Ok(vault)
+}
+
 /// Like [`frage_runde`], with additional Vision image attachments (e.g. image sources of a lesson
 /// or exercise, #2013).
 #[allow(clippy::too_many_arguments)]
@@ -2769,7 +2775,7 @@ pub(crate) async fn frage_runde_mit_bildern(
 ) -> Result<FreiErgebnis, String> {
     // Everything of the turn counts, the slot, the router, the key and the context too (0.8, S1).
     let beginn = Instant::now();
-    let vault = aktueller_vault(&state)?;
+    let vault = vault_fuer_runde(&state)?;
     // RM1: „rede weniger“ holds from this very answer on; a ki.json that cannot be written costs
     // the setting, not the answer.
     if getippt {
@@ -8241,5 +8247,56 @@ mod tests {
             g_runde <= max_bytes,
             "runde_frei future too large for Windows stack: {g_runde} bytes (limit {max_bytes})"
         );
+    }
+
+    #[test]
+    fn vault_fuer_runde_blocks_during_active_written_exam() {
+        let dir = tempfile::tempdir().unwrap();
+        Vault::init(dir.path()).unwrap();
+        let state = AppState::default();
+        crate::open_vault(&state, dir.path()).unwrap();
+        let vault = aktueller_vault(&state).unwrap();
+        let fach =
+            lern_core::objekte::create(&vault, lern_core::objekte::Typ::Fach, "Physik", None)
+                .unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        let entwurf = lern_core::altpruefung_import::ImportEntwurf {
+            titel: "Mechanik Klausur".into(),
+            fach: fach_id,
+            datum: None,
+            pruefer: None,
+            dauer_min: Some(90),
+            hilfsmittel: Vec::new(),
+            pdf_pfad: None,
+            aufgespart: true,
+            aufgaben: vec![lern_core::altpruefung_import::ImportAufgabe {
+                nr: "1".into(),
+                titel: "Lagrange".into(),
+                punkte: 10.0,
+                thema: None,
+                pdf_seite: None,
+                text: None,
+            }],
+        };
+        let erg = crate::pruefung::import_speichern_von(&state, &entwurf).unwrap();
+        assert!(vault_fuer_runde(&state).is_ok());
+
+        let probe_id = crate::pruefung::probe_starten_optionen_von(
+            &state,
+            &erg.id.to_string(),
+            &lern_core::probepruefung::ProbeStartOptionen {
+                limit_min: None,
+                zeit_aktiv: false,
+                schreib_modus: Some("app".into()),
+                zwischen_korrektur: false,
+                brett_id: None,
+            },
+        )
+        .unwrap();
+        let err = vault_fuer_runde(&state).unwrap_err();
+        assert!(err.contains("stummgeschaltet"), "{err}");
+
+        crate::probe_abgeben_von(&state, &probe_id).unwrap();
+        assert!(vault_fuer_runde(&state).is_ok());
     }
 }

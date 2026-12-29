@@ -1068,6 +1068,14 @@ async fn starte_lokal(
 /// the local model writes his words down; with `HoerenWeg::ElevenLabs` Scribe streams them live
 /// and falls back to the local model on missing key, limit or error.
 #[cfg(feature = "sprache")]
+fn pruefe_live_nicht_stumm(app_state: &AppState) -> Result<(), String> {
+    if let Ok(vault) = crate::aktueller_vault(app_state) {
+        crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "sprache")]
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn live_start(
@@ -1080,6 +1088,7 @@ pub async fn live_start(
     fachwoerter: Option<bool>,
     kanal: Channel<Meldung>,
 ) -> Result<(), String> {
+    pruefe_live_nicht_stumm(&app_state)?;
     // Subject words cost extra at Scribe: only with his switch (0.8.14, ST1).
     let mit_woertern = fachwoerter.unwrap_or(false);
     let basis = crate::sprache::sprache_basis(&app)?;
@@ -1228,11 +1237,13 @@ pub async fn live_start(
 #[tauri::command]
 pub async fn gemini_live_start(
     app: tauri::AppHandle,
+    app_state: State<'_, AppState>,
     state: State<'_, LiveState>,
     regeln: Option<Regeln>,
     kanal: Channel<Meldung>,
     turn: Channel<gemini::LiveTurn>,
 ) -> Result<(), String> {
+    pruefe_live_nicht_stumm(&app_state)?;
     gemini::start(app, state, regeln, kanal, turn).await
 }
 
@@ -3150,5 +3161,59 @@ mod tests {
         sperre(&vorlauf).insert(key_err.clone(), VorlaufEintrag::Laeuft { id: 4, rx: rx4 });
         vorlauf_abschliessen(&vorlauf, &key_err, 4, &Err("tts failed".into()));
         assert!(!sperre(&vorlauf).contains_key(&key_err));
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn pruefe_live_nicht_stumm_blocks_during_active_written_exam() {
+        let dir = tempfile::tempdir().unwrap();
+        Vault::init(dir.path()).unwrap();
+        let state = AppState::default();
+        assert!(pruefe_live_nicht_stumm(&state).is_ok());
+
+        crate::open_vault(&state, dir.path()).unwrap();
+        let vault = crate::aktueller_vault(&state).unwrap();
+        let fach =
+            lern_core::objekte::create(&vault, lern_core::objekte::Typ::Fach, "Physik", None)
+                .unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        let entwurf = lern_core::altpruefung_import::ImportEntwurf {
+            titel: "Quanten Klausur".into(),
+            fach: fach_id,
+            datum: None,
+            pruefer: None,
+            dauer_min: Some(90),
+            hilfsmittel: Vec::new(),
+            pdf_pfad: None,
+            aufgespart: true,
+            aufgaben: vec![lern_core::altpruefung_import::ImportAufgabe {
+                nr: "1".into(),
+                titel: "Tunneln".into(),
+                punkte: 10.0,
+                thema: None,
+                pdf_seite: None,
+                text: None,
+            }],
+        };
+        let erg = crate::pruefung::import_speichern_von(&state, &entwurf).unwrap();
+        assert!(pruefe_live_nicht_stumm(&state).is_ok());
+
+        let probe_id = crate::pruefung::probe_starten_optionen_von(
+            &state,
+            &erg.id.to_string(),
+            &lern_core::probepruefung::ProbeStartOptionen {
+                limit_min: None,
+                zeit_aktiv: false,
+                schreib_modus: Some("app".into()),
+                zwischen_korrektur: false,
+                brett_id: None,
+            },
+        )
+        .unwrap();
+        let err = pruefe_live_nicht_stumm(&state).unwrap_err();
+        assert!(err.contains("stummgeschaltet"), "{err}");
+
+        crate::probe_abgeben_von(&state, &probe_id).unwrap();
+        assert!(pruefe_live_nicht_stumm(&state).is_ok());
     }
 }
