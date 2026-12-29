@@ -195,7 +195,7 @@ struct Stand {
     /// Path to file ID (sorted by path); two entries on one path (two devices scanned at once):
     /// smallest ID wins (`dateien` is a `BTreeMap<Id, _>`).
     pfade: BTreeMap<String, Id>,
-    schalter: HashMap<(String, Schalter), bool>,
+    schalter: HashMap<(String, Schalter), (usize, bool)>,
 }
 
 fn abgelehnt(text: impl Into<String>) -> Error {
@@ -262,7 +262,11 @@ fn stand(events: &[Event], vault: Id) -> Stand {
     let mut s = Stand::default();
     // The log comes through the sync: a path that would leave the folder is dropped.
     let pfad_von = |e, k| text(e, k).filter(|p| pruefe_pfad(p).is_ok());
-    for e in events.iter().filter(|e| kennung(e, "vault") == Some(vault)) {
+    for (idx, e) in events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| kennung(e, "vault") == Some(vault))
+    {
         match text(e, "art") {
             Some("datei_neu") => {
                 let (Some(id), Some(pfad)) = (kennung(e, "datei"), pfad_von(e, "pfad")) else {
@@ -312,7 +316,7 @@ fn stand(events: &[Event], vault: Id) -> Stand {
                 let schalter = text(e, "schalter").and_then(Schalter::aus_name);
                 let an = e.get("an").and_then(Value::as_bool);
                 if let (Some(o), Some(sch), Some(an)) = (text(e, "ordner"), schalter, an) {
-                    s.schalter.insert((o.to_string(), sch), an);
+                    s.schalter.insert((o.to_string(), sch), (idx, an));
                 }
             }
             _ => {}
@@ -358,18 +362,18 @@ impl Stand {
     }
 
     fn schalter_wert(&self, ordner: &str, s: Schalter, ci: bool) -> Option<bool> {
-        if let Some(an) = self.schalter.get(&(ordner.to_string(), s)) {
-            return Some(*an);
-        }
-        if ci {
-            let ziel = ordner.to_lowercase();
+        if !ci {
             return self
                 .schalter
-                .iter()
-                .find(|((k, sc), _)| *sc == s && k.to_lowercase() == ziel)
+                .get(&(ordner.to_string(), s))
                 .map(|(_, an)| *an);
         }
-        None
+        let ziel = ordner.to_lowercase();
+        self.schalter
+            .iter()
+            .filter(|((k, sc), _)| *sc == s && k.to_lowercase() == ziel)
+            .max_by_key(|(_, (idx, _))| *idx)
+            .map(|(_, (_, an))| *an)
     }
 
     fn gilt_mit(&self, ordner: &str, s: Schalter, ci: bool) -> bool {
@@ -1283,12 +1287,32 @@ pub struct Vorschlag {
 
 impl Stand {
     fn cortexe(&self) -> Vec<&str> {
-        let mut out: Vec<&str> = self
-            .schalter
-            .keys()
-            .filter(|(o, s)| *s == Schalter::Cortex && self.gilt(o, *s))
-            .map(|(o, _)| o.as_str())
-            .collect();
+        self.cortexe_mit(cfg!(windows))
+    }
+
+    fn cortexe_mit(&self, ci: bool) -> Vec<&str> {
+        let mut out: Vec<&str> = if ci {
+            let mut aktuell: HashMap<String, (usize, &str, bool)> = HashMap::new();
+            for ((o, s), &(idx, an)) in &self.schalter {
+                if *s != Schalter::Cortex {
+                    continue;
+                }
+                let k = o.to_lowercase();
+                if aktuell.get(&k).is_none_or(|(alt, ..)| idx > *alt) {
+                    aktuell.insert(k, (idx, o.as_str(), an));
+                }
+            }
+            aktuell
+                .into_values()
+                .filter_map(|(_, o, an)| an.then_some(o))
+                .collect()
+        } else {
+            self.schalter
+                .iter()
+                .filter(|((_, s), (_, an))| *s == Schalter::Cortex && *an)
+                .map(|((o, _), _)| o.as_str())
+                .collect()
+        };
         out.sort();
         out
     }
@@ -4662,11 +4686,76 @@ mod tests {
         // Mixed-case folder switch lookup (`Privat` locked, queried as `privat` or `PRIVAT/Sub`).
         let mut s = Stand::default();
         s.schalter
-            .insert(("Privat".to_string(), Schalter::Lesen), false);
+            .insert(("Privat".to_string(), Schalter::Lesen), (0, false));
         assert!(!s.gilt_mit("Privat", Schalter::Lesen, true));
         assert!(!s.gilt_mit("privat", Schalter::Lesen, true));
         assert!(!s.gilt_mit("PRIVAT/Unter", Schalter::Lesen, true));
         assert!(s.gilt_mit("Offen", Schalter::Lesen, true));
+    }
+
+    #[test]
+    fn ci_schalter_last_event_wins_across_case_variants() {
+        let vid = Id::new();
+        let schalter_ev = |ordner: &str, schalter: Schalter, an: bool| {
+            ereignis(json!({
+                "art": "ordner_schalter",
+                "vault": vid.to_string(),
+                "ordner": ordner,
+                "schalter": schalter.name(),
+                "an": an,
+            }))
+        };
+
+        // First `"privat"` readable, later `"Privat"` locked: under `ci = true` the later lock
+        // must win for every casing and subfolder; under `ci = false` both stay distinct.
+        let s_gesperrt = stand(
+            &[
+                schalter_ev("privat", Schalter::Lesen, true),
+                schalter_ev("Privat", Schalter::Lesen, false),
+            ],
+            vid,
+        );
+        assert!(!s_gesperrt.gilt_mit("Privat", Schalter::Lesen, true));
+        assert!(!s_gesperrt.gilt_mit("privat", Schalter::Lesen, true));
+        assert!(!s_gesperrt.gilt_mit("PRIVAT/Unter", Schalter::Lesen, true));
+        assert!(s_gesperrt.gilt_mit("privat", Schalter::Lesen, false));
+        assert!(!s_gesperrt.gilt_mit("Privat", Schalter::Lesen, false));
+        assert!(s_gesperrt.gilt_mit("PRIVAT", Schalter::Lesen, false));
+
+        // Reverse order: first `"Privat"` locked, later `"privat"` readable.
+        let s_offen = stand(
+            &[
+                schalter_ev("Privat", Schalter::Lesen, false),
+                schalter_ev("privat", Schalter::Lesen, true),
+            ],
+            vid,
+        );
+        assert!(s_offen.gilt_mit("Privat", Schalter::Lesen, true));
+        assert!(s_offen.gilt_mit("privat", Schalter::Lesen, true));
+        assert!(s_offen.gilt_mit("PRIVAT/Unter", Schalter::Lesen, true));
+        assert!(!s_offen.gilt_mit("Privat", Schalter::Lesen, false));
+        assert!(s_offen.gilt_mit("privat", Schalter::Lesen, false));
+
+        // Cortex listing under `ci = true` also follows last-event-wins and avoids duplicates.
+        let s_cortex_aus = stand(
+            &[
+                schalter_ev("T3", Schalter::Cortex, true),
+                schalter_ev("t3", Schalter::Cortex, false),
+            ],
+            vid,
+        );
+        assert!(s_cortex_aus.cortexe_mit(true).is_empty());
+        assert_eq!(s_cortex_aus.cortexe_mit(false), vec!["T3"]);
+
+        let s_cortex_an = stand(
+            &[
+                schalter_ev("T3", Schalter::Cortex, true),
+                schalter_ev("t3", Schalter::Cortex, true),
+            ],
+            vid,
+        );
+        assert_eq!(s_cortex_an.cortexe_mit(true), vec!["t3"]);
+        assert_eq!(s_cortex_an.cortexe_mit(false), vec!["T3", "t3"]);
     }
 
     #[cfg(unix)]
