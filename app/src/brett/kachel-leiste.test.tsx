@@ -84,7 +84,13 @@ describe("Leiste über der gewählten Kachel", () => {
   let box: HTMLDivElement;
   let root: Root;
   const aendern = vi.fn(async (_e: Record<string, unknown>) => STAND);
-  const zeige = (stand: BrettStand) => act(async () => root.render(<BrettAbspielen stand={stand} aendern={aendern} />));
+  const zeige = async (stand: BrettStand) => {
+    if (stand.elemente.some((e) => e.art === "notiz")) await import("./kacheln/Notiz");
+    await act(async () => {
+      root.render(<BrettAbspielen stand={stand} aendern={aendern} />);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  };
   beforeEach(async () => {
     aendern.mockClear();
     werkzeug.leere();
@@ -393,13 +399,15 @@ describe("Leiste über der gewählten Kachel", () => {
     window.addEventListener(DATEI_OEFFNEN, beimOeffnen);
     try {
       const stand: BrettStand = { ...STAND, elemente: [GRAPH, NOTIZ, NOTIZ_LEER] };
-      await act(async () =>
+      await import("./kacheln/Notiz");
+      await act(async () => {
         root.render(
           <NavigationKontext.Provider value={nav}>
             <BrettAbspielen stand={stand} aendern={aendern} />
           </NavigationKontext.Provider>,
-        ),
-      );
+        );
+        await new Promise((r) => setTimeout(r, 0));
+      });
 
       // Non-file tile and tile without target have no "Datei öffnen" button.
       await tippe(stueck("GRAPH"));

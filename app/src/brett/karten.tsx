@@ -457,7 +457,7 @@ export const KARTEN: Karten = {
   applet: ({ el }) => {
     const style = lage(el, { width: px(el.b), height: px(el.h) });
     return (
-      <Suspense fallback={<div className="brett-el" data-id={el.id} style={style} />}>
+      <Suspense fallback={<div className="brett-el" data-id={el.id} aria-busy="true" style={style} />}>
         <RahmenKarte el={el} art="applet" style={style} />
       </Suspense>
     );
@@ -467,7 +467,7 @@ export const KARTEN: Karten = {
   loesungsblatt: ({ el }) => {
     const style = lage(el, { width: px(el.b), minHeight: px(el.h) });
     return (
-      <Suspense fallback={<div className="brett-el" data-id={el.id} style={style} />}>
+      <Suspense fallback={<div className="brett-el brett-loesungsblatt" data-id={el.id} aria-busy="true" style={style} />}>
         <LoesungsblattKachel el={el} style={style} />
       </Suspense>
     );
@@ -475,7 +475,7 @@ export const KARTEN: Karten = {
   pruefblatt: ({ el }) => {
     const style = lage(el, { width: px(el.b), minHeight: px(el.h) });
     return (
-      <Suspense fallback={<div className="brett-el" data-id={el.id} style={style} />}>
+      <Suspense fallback={<div className="brett-el" data-id={el.id} aria-busy="true" style={style} />}>
         <PruefblattKachel el={el} style={style} />
       </Suspense>
     );
@@ -491,7 +491,7 @@ export const KARTEN: Karten = {
   pdf: ({ el }) => {
     const style = lage(el, { width: px(el.b), height: px(el.h) });
     return (
-      <Suspense fallback={<div className="brett-el" data-id={el.id} style={style} />}>
+      <Suspense fallback={<div className="brett-el" data-id={el.id} aria-busy="true" style={style} />}>
         <PdfKachel el={el} style={style} />
       </Suspense>
     );
@@ -501,7 +501,7 @@ export const KARTEN: Karten = {
   ausschnitt: ({ el }) => {
     const style = lage(el, { width: px(el.b), height: px(el.h) });
     return (
-      <Suspense fallback={<div className="brett-el" data-id={el.id} style={style} />}>
+      <Suspense fallback={<div className="brett-el" data-id={el.id} aria-busy="true" style={style} />}>
         <AusschnittKarte el={el} style={style} />
       </Suspense>
     );
