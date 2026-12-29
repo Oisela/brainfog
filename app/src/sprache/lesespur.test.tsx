@@ -3,7 +3,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STIMME_TON_EREIGNIS, aktivesWortBei, aktivesWortIndexBei, byteZuUtf16, type WortMarke } from "./lesespur";
+import {
+  LESESPUR_TICK_MS,
+  STIMME_TON_EREIGNIS,
+  aktivesWortBei,
+  aktivesWortIndexBei,
+  byteZuUtf16,
+  useLesespur,
+  type WortMarke,
+} from "./lesespur";
 import { LesespurText, LesespurZeile } from "./LesespurText";
 
 const tauriEvents = vi.hoisted(() => ({
@@ -414,5 +422,169 @@ describe("LesespurZeile", () => {
       await vi.advanceTimersByTimeAsync(100);
     });
     expect(box.querySelector(".lesespur-wort-aktiv")?.textContent).toBe("Erster");
+  });
+});
+
+describe("useLesespur render throttling", () => {
+  let root: Root;
+  let box: HTMLDivElement;
+  const invokeMock = vi.mocked(invoke);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    invokeMock.mockReset();
+    box = document.createElement("div");
+    document.body.append(box);
+    root = createRoot(box);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    box.remove();
+    vi.useRealTimers();
+  });
+
+  it("updates state at most 7 times across 50 ticks for 5 words of 500 ms and stops after dauerMs", async () => {
+    const text = "Eins Zwei Drei Vier Fuenf";
+    const marken: WortMarke[] = [
+      { text: "Eins", byte_start: 0, byte_ende: 4, satz_idx: 0, start_ms: 0, ende_ms: 500, ist_formel: false },
+      { text: "Zwei", byte_start: 5, byte_ende: 9, satz_idx: 0, start_ms: 500, ende_ms: 1000, ist_formel: false },
+      { text: "Drei", byte_start: 10, byte_ende: 14, satz_idx: 0, start_ms: 1000, ende_ms: 1500, ist_formel: false },
+      { text: "Vier", byte_start: 15, byte_ende: 19, satz_idx: 0, start_ms: 1500, ende_ms: 2000, ist_formel: false },
+      { text: "Fuenf", byte_start: 20, byte_ende: 25, satz_idx: 0, start_ms: 2000, ende_ms: 2500, ist_formel: false },
+    ];
+    invokeMock.mockImplementation(async (cmd) => {
+      if (cmd === "geschaetzte_dauer_ms") return 2500;
+      if (cmd === "lesespur_berechnen") return marken;
+      return null;
+    });
+
+    let renders = 0;
+    let latestPos: number | null = null;
+    function Probe({ aktiv, pausiert }: { aktiv: boolean; pausiert: boolean }) {
+      const { posMs } = useLesespur(text, aktiv, pausiert, 1);
+      renders++;
+      latestPos = posMs;
+      return null;
+    }
+
+    await act(async () => {
+      root.render(<Probe aktiv={true} pausiert={false} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    renders = 0;
+    await act(async () => {
+      emitTon();
+    });
+    expect(latestPos).toBe(0);
+    expect(aktivesWortIndexBei(marken, latestPos!)).toBe(0);
+
+    for (let tick = 1; tick <= 50; tick++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LESESPUR_TICK_MS);
+      });
+      const expectedMs = tick * LESESPUR_TICK_MS;
+      expect(latestPos).not.toBeNull();
+      expect(aktivesWortIndexBei(marken, latestPos!)).toBe(aktivesWortIndexBei(marken, expectedMs));
+    }
+    const rendersAtEnd = renders;
+    expect(rendersAtEnd).toBeLessThanOrEqual(7);
+    expect(latestPos).toBe(2500);
+
+    // Further ticks past dauerMs must not trigger any additional state updates.
+    for (let extra = 0; extra < 10; extra++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LESESPUR_TICK_MS);
+      });
+    }
+    expect(renders).toBe(rendersAtEnd);
+  });
+
+  it("tracks gap transitions (-1 <-> word) accurately and resets cleanly on pause/resume and text change", async () => {
+    const textA = "Hallo Welt. Weiter!";
+    const textB = "Neu Text";
+    const markenB: WortMarke[] = [
+      { text: "Neu", byte_start: 0, byte_ende: 3, satz_idx: 0, start_ms: 0, ende_ms: 300, ist_formel: false },
+      { text: "Text", byte_start: 4, byte_ende: 8, satz_idx: 0, start_ms: 300, ende_ms: 600, ist_formel: false },
+    ];
+    invokeMock.mockImplementation(async (cmd, args) => {
+      const t = (args as { text: string }).text;
+      if (cmd === "geschaetzte_dauer_ms") return t === textA ? 1500 : 600;
+      if (cmd === "lesespur_berechnen") return t === textA ? LUECKEN_MARKEN : markenB;
+      return null;
+    });
+
+    let renders = 0;
+    let latestPos: number | null = null;
+    function Probe({ text, aktiv, pausiert }: { text: string; aktiv: boolean; pausiert: boolean }) {
+      const { posMs } = useLesespur(text, aktiv, pausiert, 1);
+      renders++;
+      latestPos = posMs;
+      return null;
+    }
+
+    await act(async () => {
+      root.render(<Probe text={textA} aktiv={true} pausiert={false} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    renders = 0;
+    await act(async () => {
+      emitTon();
+    });
+    expect(aktivesWortIndexBei(LUECKEN_MARKEN, latestPos!)).toBe(-1);
+
+    // Step through 0 -> 550 ms: -1 (0..99) -> 0 (100..399) -> -1 (400..499) -> 1 (500..550)
+    for (let tick = 1; tick <= 11; tick++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LESESPUR_TICK_MS);
+      });
+      const expectedMs = tick * LESESPUR_TICK_MS;
+      expect(aktivesWortIndexBei(LUECKEN_MARKEN, latestPos!)).toBe(aktivesWortIndexBei(LUECKEN_MARKEN, expectedMs));
+    }
+    expect(renders).toBeLessThanOrEqual(5);
+
+    // Pause at 550 ms (word 1), wait, then resume and verify gap at 900 ms and word 2 at 1100 ms.
+    await act(async () => {
+      root.render(<Probe text={textA} aktiv={true} pausiert={true} />);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(aktivesWortIndexBei(LUECKEN_MARKEN, latestPos!)).toBe(1);
+
+    await act(async () => {
+      root.render(<Probe text={textA} aktiv={true} pausiert={false} />);
+    });
+    renders = 0;
+    // Advance 350 ms (550 -> 900 ms: still word 1 until 900 ms gap)
+    for (let tick = 1; tick <= 7; tick++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LESESPUR_TICK_MS);
+      });
+      const expectedMs = 550 + tick * LESESPUR_TICK_MS;
+      expect(aktivesWortIndexBei(LUECKEN_MARKEN, latestPos!)).toBe(aktivesWortIndexBei(LUECKEN_MARKEN, expectedMs));
+    }
+    // Only the transition into the gap at 900 ms should have re-rendered.
+    expect(renders).toBe(1);
+
+    // Switch text -> resets state and starts cleanly at word 0 of textB.
+    await act(async () => {
+      root.render(<Probe text={textB} aktiv={true} pausiert={false} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      emitTon();
+    });
+    expect(latestPos).toBe(0);
+    expect(aktivesWortIndexBei(markenB, latestPos!)).toBe(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(aktivesWortIndexBei(markenB, latestPos!)).toBe(1);
   });
 });
