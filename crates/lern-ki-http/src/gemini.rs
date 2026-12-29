@@ -327,12 +327,27 @@ pub fn bitte_aus(bitte: &Bitte, max_tokens: u32) -> Value {
     body
 }
 
+fn ist_gemini_roh(roh: &Value) -> bool {
+    roh.as_array().is_some_and(|parts| {
+        !parts.is_empty()
+            && parts.iter().all(|p| {
+                p.as_object().is_some_and(|obj| {
+                    !obj.contains_key("type")
+                        && (obj.contains_key("text")
+                            || obj.contains_key("functionCall")
+                            || obj.contains_key("thought")
+                            || obj.contains_key("inlineData"))
+                })
+            })
+    })
+}
+
 /// Finds `(function_name, gemini_gave_id)` for a `Teil::Ergebnis` in the preceding model message.
 fn finde_aufruf(modell: Option<&Nachricht>, id: &str) -> (String, bool) {
     let Some(m) = modell else {
         return (String::new(), false);
     };
-    if let Some(Value::Array(parts)) = &m.roh {
+    if let Some(Value::Array(parts)) = m.roh.as_ref().filter(|r| ist_gemini_roh(r)) {
         let mut fc_nr = 0usize;
         for part in parts {
             let Some(fc) = part.get("functionCall").filter(|v| v.is_object()) else {
@@ -403,7 +418,7 @@ fn nachricht_einreihen(
             }
         }
         Rolle::Modell => {
-            if let Some(roh) = &nachricht.roh {
+            if let Some(roh) = nachricht.roh.as_ref().filter(|r| ist_gemini_roh(r)) {
                 contents.push(json!({
                     "role": "model",
                     "parts": roh,
@@ -864,6 +879,107 @@ mod tests {
                 }
             })
         );
+    }
+
+    #[test]
+    fn foreign_raw_falls_back_to_teile_for_gemini() {
+        let bitte = Bitte {
+            system: "S".into(),
+            nachrichten: vec![
+                // Anthropic raw (has `"type"` field, even on text blocks) must fall back to `teile`.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![
+                        Teil::Text("Ich suche.".into()),
+                        Teil::Aufruf(WerkzeugAufruf {
+                            id: "toolu_1".into(),
+                            name: "suche".into(),
+                            eingabe: json!({"text": "Kraft"}),
+                        }),
+                    ],
+                    roh: Some(json!([
+                        {"type": "text", "text": "Ich suche."},
+                        {"type": "tool_use", "id": "toolu_1", "name": "suche", "input": {"text": "Kraft"}},
+                    ])),
+                },
+                Nachricht {
+                    rolle: Rolle::Nutzer,
+                    teile: vec![Teil::Ergebnis {
+                        id: "toolu_1".into(),
+                        text: "gefunden".into(),
+                        fehler: false,
+                    }],
+                    roh: None,
+                },
+                // OpenAI raw must fall back to `teile`.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("OpenAI-Antwort".into())],
+                    roh: Some(json!([
+                        {"type": "reasoning", "id": "rs_1", "encrypted_content": "enc"},
+                        {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "OpenAI-Antwort"}]},
+                    ])),
+                },
+                // Empty raw array falls back to `teile`.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("Leer".into())],
+                    roh: Some(json!([])),
+                },
+                // Valid Gemini parts (inlineData, thought, text) pass through verbatim.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("ignoriert".into())],
+                    roh: Some(json!([
+                        {"thought": true, "text": "denkt"},
+                        {"inlineData": {"mimeType": "image/png", "data": "AAAA"}},
+                        {"text": "Original"},
+                    ])),
+                },
+            ],
+            werkzeuge: vec![],
+            wahl: Wahl::Auto,
+        };
+        let body = bitte_aus(&bitte, 256);
+        let contents = body["contents"].as_array().unwrap();
+        assert_eq!(
+            contents[0],
+            json!({
+                "role": "model",
+                "parts": [
+                    {"text": "Ich suche."},
+                    {
+                        "functionCall": {"name": "suche", "args": {"text": "Kraft"}},
+                        "thoughtSignature": "skip_thought_signature_validator",
+                    },
+                ],
+            })
+        );
+        assert_eq!(
+            contents[1],
+            json!({
+                "role": "user",
+                "parts": [{
+                    "functionResponse": {
+                        "name": "suche",
+                        "response": {"output": "gefunden"},
+                    }
+                }],
+            })
+        );
+        assert_eq!(
+            contents[2],
+            json!({"role": "model", "parts": [{"text": "OpenAI-Antwort"}]})
+        );
+        assert_eq!(
+            contents[3],
+            json!({"role": "model", "parts": [{"text": "Leer"}]})
+        );
+        assert_eq!(
+            contents[4]["parts"][1]["inlineData"]["mimeType"],
+            "image/png"
+        );
+        assert_eq!(contents[4]["parts"][2]["text"], "Original");
     }
 
     #[test]

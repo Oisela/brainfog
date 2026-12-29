@@ -73,6 +73,18 @@ fn inhalt(n: &Nachricht) -> Vec<Value> {
         .collect()
 }
 
+fn ist_anthropic_roh(roh: &Value) -> bool {
+    roh.as_array().is_some_and(|bloecke| {
+        !bloecke.is_empty()
+            && bloecke.iter().all(|b| {
+                matches!(
+                    b.get("type").and_then(Value::as_str),
+                    Some("text" | "thinking" | "redacted_thinking" | "tool_use")
+                )
+            })
+    })
+}
+
 /// A request for the Messages API. `auto` and `none` are the only choices there are: `claude-opus-5-5`
 /// and `claude-sonnet-5-5` refuse a forced tool with a 400.
 pub fn anfrage_aus(b: &Bitte) -> Anfrage {
@@ -80,8 +92,10 @@ pub fn anfrage_aus(b: &Bitte) -> Anfrage {
         .nachrichten
         .iter()
         .map(|n| match (&n.rolle, &n.roh) {
-            (Rolle::Modell, Some(roh)) => json!({"role": "assistant", "content": roh}),
-            (Rolle::Modell, None) => json!({"role": "assistant", "content": inhalt(n)}),
+            (Rolle::Modell, Some(roh)) if ist_anthropic_roh(roh) => {
+                json!({"role": "assistant", "content": roh})
+            }
+            (Rolle::Modell, _) => json!({"role": "assistant", "content": inhalt(n)}),
             (Rolle::Nutzer, _) => json!({"role": "user", "content": inhalt(n)}),
         })
         .collect();
@@ -466,6 +480,75 @@ mod tests {
         assert_eq!(a.messages[0]["content"], roh);
         assert_eq!(a.messages[1]["content"][0]["is_error"], true);
         assert_eq!(a.messages[1]["content"][0]["tool_use_id"], "t1");
+    }
+
+    #[test]
+    fn foreign_raw_falls_back_to_teile_instead_of_emitting_invalid_blocks() {
+        let aufruf = WerkzeugAufruf {
+            id: "c1".into(),
+            name: "lies".into(),
+            eingabe: json!({"id": "x"}),
+        };
+        let b = Bitte {
+            nachrichten: vec![
+                // OpenAI raw items must not be sent verbatim to Anthropic.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("Antwort".into()), Teil::Aufruf(aufruf.clone())],
+                    roh: Some(json!([
+                        {"type": "reasoning", "id": "rs_1", "encrypted_content": "enc"},
+                        {"type": "function_call", "call_id": "c1", "name": "lies", "arguments": "{\"id\":\"x\"}"},
+                    ])),
+                },
+                // Gemini raw parts (no `type` field) must fall back to `teile`.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("Von Gemini".into())],
+                    roh: Some(json!([
+                        {"text": "Von Gemini"},
+                        {"functionCall": {"name": "lies", "args": {"id": "x"}}},
+                    ])),
+                },
+                // Empty array or non-array raw falls back to `teile`.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("Leer".into())],
+                    roh: Some(json!([])),
+                },
+                // Valid Anthropic blocks (all four schema types) pass through verbatim.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text(" ignoriert ".into())],
+                    roh: Some(json!([
+                        {"type": "thinking", "thinking": "t", "signature": "sig"},
+                        {"type": "redacted_thinking", "data": "enc"},
+                        {"type": "text", "text": "Original"},
+                        {"type": "tool_use", "id": "t1", "name": "lies", "input": {}},
+                    ])),
+                },
+            ],
+            ..bitte(Wahl::Auto)
+        };
+        let a = anfrage_aus(&b);
+        assert_eq!(
+            a.messages[0]["content"],
+            json!([
+                {"type": "text", "text": "Antwort"},
+                {"type": "tool_use", "id": "c1", "name": "lies", "input": {"id": "x"}},
+            ])
+        );
+        assert_eq!(
+            a.messages[1]["content"],
+            json!([{"type": "text", "text": "Von Gemini"}])
+        );
+        assert_eq!(
+            a.messages[2]["content"],
+            json!([{"type": "text", "text": "Leer"}])
+        );
+        assert_eq!(a.messages[3]["content"][0]["type"], "thinking");
+        assert_eq!(a.messages[3]["content"][1]["type"], "redacted_thinking");
+        assert_eq!(a.messages[3]["content"][2]["text"], "Original");
+        assert_eq!(a.messages[3]["content"][3]["type"], "tool_use");
     }
 
     #[test]

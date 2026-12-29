@@ -396,6 +396,20 @@ pub fn bitte_aus(bitte: &Bitte, modell: &str, max_tokens: u32) -> Value {
     body
 }
 
+fn ist_openai_item(v: &Value) -> bool {
+    matches!(
+        v.get("type").and_then(Value::as_str),
+        Some("message" | "reasoning" | "function_call")
+    )
+}
+
+fn ist_openai_roh(roh: &Value) -> bool {
+    match roh {
+        Value::Array(items) => !items.is_empty() && items.iter().all(ist_openai_item),
+        anderes => ist_openai_item(anderes),
+    }
+}
+
 fn nachricht_einreihen(nachricht: &Nachricht, input: &mut Vec<Value>) {
     match nachricht.rolle {
         Rolle::Nutzer => {
@@ -431,7 +445,7 @@ fn nachricht_einreihen(nachricht: &Nachricht, input: &mut Vec<Value>) {
             }
         }
         Rolle::Modell => {
-            if let Some(roh) = &nachricht.roh {
+            if let Some(roh) = nachricht.roh.as_ref().filter(|r| ist_openai_roh(r)) {
                 match roh {
                     Value::Array(items) => input.extend(items.iter().cloned()),
                     anderes => input.push(anderes.clone()),
@@ -464,7 +478,7 @@ pub struct OpenAiSammler {
     modell: String,
     z: Zaehler,
     text: String,
-    aufrufe: Vec<WerkzeugAufruf>,
+    aufrufe: Vec<(String, String, Value)>,
     roh: Vec<Value>,
     stop: Option<Stop>,
     fertig: bool,
@@ -556,7 +570,7 @@ impl OpenAiSammler {
                 if !item.is_null() {
                     self.roh.push(item.clone());
                     if item["type"].as_str() == Some("function_call") {
-                        self.merke_aufruf(item)?;
+                        self.merke_aufruf(item);
                     }
                 }
             }
@@ -626,22 +640,14 @@ impl OpenAiSammler {
         }
     }
 
-    fn merke_aufruf(&mut self, item: &Value) -> Result<(), HttpFehler> {
+    fn merke_aufruf(&mut self, item: &Value) {
         let id = item["call_id"]
             .as_str()
             .or_else(|| item["id"].as_str())
             .unwrap_or("")
             .to_string();
         let name = item["name"].as_str().unwrap_or("").to_string();
-        let eingabe = match item["arguments"].as_str().map(str::trim) {
-            None | Some("") => json!({}),
-            Some(s) => serde_json::from_str(s).map_err(|e| HttpFehler::Stream {
-                meldung: format!("Ungültiges Werkzeug-JSON für `{name}`: {e}"),
-                verbrauch: Some(self.z.verbrauch),
-            })?,
-        };
-        self.aufrufe.push(WerkzeugAufruf { id, name, eingabe });
-        Ok(())
+        self.aufrufe.push((id, name, item["arguments"].clone()));
     }
 
     pub fn abbruch(&self, meldung: &str) -> HttpFehler {
@@ -658,11 +664,35 @@ impl OpenAiSammler {
         } else {
             Stop::Werkzeug
         });
+        let mut aufrufe = Vec::with_capacity(self.aufrufe.len());
+        for (id, name, roh_args) in std::mem::take(&mut self.aufrufe) {
+            let eingabe = match roh_args {
+                Value::Null => json!({}),
+                Value::Object(map) => Value::Object(map),
+                Value::String(s) => match serde_json::from_str::<Value>(&s) {
+                    Ok(v) => v,
+                    _ if s.trim().is_empty() => json!({}),
+                    // Cut off at the limit the call is half written: the answer still counts,
+                    // the caller sees Stop::Laenge and never runs it.
+                    _ if stop == Stop::Laenge => json!({}),
+                    Err(e) => {
+                        return Err(
+                            self.abbruch(&format!("Ungültiges Werkzeug-JSON für `{name}`: {e}"))
+                        );
+                    }
+                },
+                _ if stop == Stop::Laenge => json!({}),
+                _ => {
+                    return Err(self.abbruch(&format!("Ungültiges Werkzeug-JSON für `{name}`")));
+                }
+            };
+            aufrufe.push(WerkzeugAufruf { id, name, eingabe });
+        }
         let roh = (!self.roh.is_empty()).then_some(Value::Array(self.roh));
         Ok(Zug {
             modell: self.modell,
             text: self.text,
-            aufrufe: self.aufrufe,
+            aufrufe,
             stop,
             verbrauch: self.z.verbrauch,
             roh,
@@ -1089,11 +1119,200 @@ mod tests {
     }
 
     #[test]
-    fn invalid_tool_call_json_fails_instead_of_empty_object() {
+    fn foreign_raw_falls_back_to_teile_for_openai() {
+        let bitte = Bitte {
+            system: "S".into(),
+            nachrichten: vec![
+                // Anthropic raw blocks must fall back to `teile`.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![
+                        Teil::Text("Hallo".into()),
+                        Teil::Aufruf(WerkzeugAufruf {
+                            id: "t1".into(),
+                            name: "brett_lege".into(),
+                            eingabe: json!({"a": 1}),
+                        }),
+                    ],
+                    roh: Some(json!([
+                        {"type": "thinking", "thinking": "x", "signature": "sig"},
+                        {"type": "tool_use", "id": "t1", "name": "brett_lege", "input": {"a": 1}},
+                    ])),
+                },
+                // Gemini raw parts must fall back to `teile`.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("Gemini-Text".into())],
+                    roh: Some(json!([
+                        {"text": "Gemini-Text", "thought": false},
+                        {"functionCall": {"name": "suche", "args": {}}},
+                    ])),
+                },
+                // Empty raw array falls back to `teile`.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("Leer".into())],
+                    roh: Some(json!([])),
+                },
+                // Valid single OpenAI item passes through verbatim.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("ignoriert".into())],
+                    roh: Some(json!({
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "Roh-Nachricht"}],
+                    })),
+                },
+            ],
+            werkzeuge: vec![],
+            wahl: Wahl::Auto,
+        };
+        let body = bitte_aus(&bitte, "gpt-6.1-sol", 512);
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input[0], json!({"role": "assistant", "content": "Hallo"}));
+        assert_eq!(
+            input[1],
+            json!({"type": "function_call", "call_id": "t1", "name": "brett_lege", "arguments": "{\"a\":1}"})
+        );
+        assert_eq!(
+            input[2],
+            json!({"role": "assistant", "content": "Gemini-Text"})
+        );
+        assert_eq!(input[3], json!({"role": "assistant", "content": "Leer"}));
+        assert_eq!(input[4]["type"], "message");
+    }
+
+    #[test]
+    fn invalid_tool_call_json_fails_at_ende_with_billed_usage() {
+        // With reported usage in `response.completed`: fails with real reported tokens (not 0).
         let mut s = OpenAiSammler::neu("gpt-6.1-sol", 500);
-        let chunk = b"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"loesche\",\"arguments\":\"{kaputt\"}}\n\n";
-        let err = s.stueck(chunk, &mut |_| {}).unwrap_err();
-        assert!(matches!(err, HttpFehler::Stream { .. }), "{err:?}");
+        s.stueck(
+            &sse_event(
+                "response.output_item.done",
+                json!({"item": {"type": "function_call", "call_id": "c1", "name": "loesche", "arguments": "{kaputt"}}),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
+        s.stueck(
+            &sse_event(
+                "response.completed",
+                json!({"response": {"usage": {"input_tokens": 80, "output_tokens": 35}}}),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
+        match s.ende().unwrap_err() {
+            HttpFehler::Stream { meldung, verbrauch } => {
+                assert!(meldung.contains("loesche"), "{meldung}");
+                let v = verbrauch.expect("usage must be reported");
+                assert_eq!(v.tokens_ein, 80);
+                assert_eq!(v.tokens_aus, 35);
+            }
+            anderes => panic!("unerwarteter Fehler: {anderes:?}"),
+        }
+
+        // Without usage in `response.completed`: falls back to worst-case `max_tokens` (not 0).
+        let mut s = OpenAiSammler::neu("gpt-6.1-sol", 500);
+        s.stueck(
+            &sse_event(
+                "response.output_item.done",
+                json!({"item": {"type": "function_call", "call_id": "c1", "name": "loesche", "arguments": "{kaputt"}}),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
+        s.stueck(
+            &sse_event("response.completed", json!({"response": {}})),
+            &mut |_| {},
+        )
+        .unwrap();
+        match s.ende().unwrap_err() {
+            HttpFehler::Stream { verbrauch, .. } => {
+                assert_eq!(verbrauch.unwrap().tokens_aus, 500);
+            }
+            anderes => panic!("unerwarteter Fehler: {anderes:?}"),
+        }
+
+        // `response.incomplete` with non-length reason still fails on broken JSON.
+        let mut s = OpenAiSammler::neu("gpt-6.1-sol", 500);
+        s.stueck(
+            &sse_event(
+                "response.output_item.done",
+                json!({"item": {"type": "function_call", "call_id": "c1", "name": "loesche", "arguments": "{kaputt"}}),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
+        s.stueck(
+            &sse_event(
+                "response.incomplete",
+                json!({"response": {"incomplete_details": {"reason": "content_filter"}, "usage": {"input_tokens": 40, "output_tokens": 20}}}),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(matches!(s.ende().unwrap_err(), HttpFehler::Stream { .. }));
+    }
+
+    #[test]
+    fn truncated_tool_call_at_max_output_tokens_returns_stop_laenge_and_empty_args() {
+        let mut s = OpenAiSammler::neu("gpt-6.1-sol", 500);
+        s.stueck(
+            &sse_event(
+                "response.output_item.done",
+                json!({"item": {"type": "function_call", "call_id": "c1", "name": "brett_block", "arguments": "{\"block\": {\"art\":"}}),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
+        s.stueck(
+            &sse_event(
+                "response.incomplete",
+                json!({
+                    "response": {
+                        "incomplete_details": {"reason": "max_output_tokens"},
+                        "usage": {"input_tokens": 120, "output_tokens": 500}
+                    }
+                }),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
+        let zug = s.ende().unwrap();
+        assert_eq!(zug.stop, Stop::Laenge);
+        assert_eq!(zug.aufrufe.len(), 1);
+        assert_eq!(zug.aufrufe[0].id, "c1");
+        assert_eq!(zug.aufrufe[0].name, "brett_block");
+        assert_eq!(zug.aufrufe[0].eingabe, json!({}));
+        assert_eq!(zug.verbrauch.tokens_ein, 120);
+        assert_eq!(zug.verbrauch.tokens_aus, 500);
+    }
+
+    #[test]
+    fn tool_call_arguments_as_json_object_are_taken_directly() {
+        let mut s = OpenAiSammler::neu("anthropic/claude-sonnet-4", 500);
+        s.stueck(
+            &sse_event(
+                "response.output_item.done",
+                json!({"item": {"type": "function_call", "call_id": "c1", "name": "brett_lege", "arguments": {"n": 2, "ok": true}}}),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
+        s.stueck(
+            &sse_event(
+                "response.completed",
+                json!({"response": {"usage": {"input_tokens": 10, "output_tokens": 5}}}),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
+        let zug = s.ende().unwrap();
+        assert_eq!(zug.stop, Stop::Werkzeug);
+        assert_eq!(zug.aufrufe.len(), 1);
+        assert_eq!(zug.aufrufe[0].eingabe, json!({"n": 2, "ok": true}));
     }
 
     #[test]
