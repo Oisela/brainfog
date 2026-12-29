@@ -25,12 +25,14 @@ describe("app CSP", () => {
   const csp: string = konfig.app.security.csp;
   const direktive = (n: string) => direktiven(csp).get(n) ?? [];
 
-  it("keeps scripts of the main window strict: no inline, no eval, no blob or data", () => {
+  it("keeps scripts of the main window strict: allows WASM for pdf.js, no inline, no eval, no blob or data", () => {
     // Without its own script-src the scripts fall back to default-src.
     const quellen = direktive("script-src").length ? direktive("script-src") : direktive("default-src");
-    // asset: serves applet.js from the vault (L3). It is no inline, eval, blob or data source,
-    // and its scope (next test) reaches nothing but `applets/*/applet.js` and `tafeln/*/tafel.js`.
-    expect(quellen).toEqual(["'self'", "asset:", "http://asset.localhost"]);
+    // 'wasm-unsafe-eval' lets pdf.js compile its bundled image decoders (/pdfjs-wasm/);
+    // asset: serves applet.js from the vault (L3), whose scope (next test) reaches nothing else.
+    expect(quellen).toEqual(["'self'", "'wasm-unsafe-eval'", "asset:", "http://asset.localhost"]);
+    expect(quellen).not.toContain("'unsafe-eval'");
+    expect(quellen).not.toContain("'unsafe-inline'");
   });
 
   it("limits the asset protocol to the code of applets and tafels in the vault", () => {
@@ -45,10 +47,10 @@ describe("app CSP", () => {
     expect(direktive("frame-src")).toContain("'self'");
   });
 
-  // The only network target is the release API of the update check (S1); applets never inherit it,
-  // their frame page sets its own stricter CSP.
-  it("opens the network only for the release check", () => {
-    expect(direktive("connect-src")).toEqual(["ipc:", "http://ipc.localhost", "https://api.github.com"]);
+  // Main window fetches bundled pdf.js WASM decoders ('self'), IPC and the release API (S1);
+  // applets never inherit connect-src, their frame page sets its own stricter CSP.
+  it("opens the network only for bundled assets, IPC and the release check", () => {
+    expect(direktive("connect-src")).toEqual(["'self'", "ipc:", "http://ipc.localhost", "https://api.github.com"]);
   });
 });
 
@@ -61,6 +63,13 @@ describe("app CSP on Linux (tauri.linux.conf.json)", () => {
 
   it("only adds tauri://localhost for scripts, styles and fonts: WebKitGTK does not match 'self' in the sandboxed frame", () => {
     for (const n of ergaenzt) expect(l.get(n), n).toEqual([...basis.get(n)!, "tauri://localhost"]);
+  });
+
+  it("allows bundled pdf.js WASM decoders without opening JS eval or inline scripts", () => {
+    expect(l.get("script-src")).toContain("'wasm-unsafe-eval'");
+    expect(l.get("script-src")).not.toContain("'unsafe-eval'");
+    expect(l.get("script-src")).not.toContain("'unsafe-inline'");
+    expect(l.get("connect-src")).toContain("'self'");
   });
 
   it("is otherwise the same policy, and nothing else is overridden", () => {
