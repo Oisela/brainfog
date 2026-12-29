@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -17,8 +18,9 @@ use crate::angaben::{self, FachAngaben};
 use crate::error::{io, Result};
 use crate::fachformat::{self, Schreibweise, Zweck};
 use crate::fortschritt::{self, Stand, Stufe, Verteilung};
-use crate::frontmatter::{self, text, Document};
+use crate::frontmatter::{text, Document};
 use crate::log;
+use crate::objekte;
 use crate::plan::fortschritt::PostenStand;
 use crate::vault::Vault;
 use crate::zuruecksetzen::{self, Sicht};
@@ -275,7 +277,7 @@ fn hat_altpruefung(fach_dir: &Path) -> Result<bool> {
     Ok(markdown_files(&fach_dir.join("pruefungen"))?
         .iter()
         .any(|p| {
-            frontmatter::read(p).map_or(true, |d| {
+            objekte::lies_gepuffert(p).map_or(true, |d| {
                 !matches!(d.get_str("art"), Some(KI_PROBE | UEBUNG))
             })
         }))
@@ -324,8 +326,8 @@ impl Katalog {
         });
     }
 
-    fn lies(&mut self, vault: &Vault, path: &Path) -> Option<Document> {
-        match frontmatter::read(path) {
+    fn lies(&mut self, vault: &Vault, path: &Path) -> Option<Arc<Document>> {
+        match objekte::lies_gepuffert(path) {
             Ok(doc) => Some(doc),
             Err(e) => {
                 self.melde(vault, path, e);
@@ -457,12 +459,8 @@ fn mindestabstand(herleitungen: &BTreeSet<String>) -> impl Fn(&str) -> u32 + '_ 
     }
 }
 
-fn events(vault: &Vault) -> Result<Vec<log::Event>> {
-    Ok(
-        zuruecksetzen::lesen(vault, "fortschritt", Sicht::Lernstand)?
-            .events
-            .clone(),
-    )
+fn events(vault: &Vault) -> Result<Arc<log::LogRead>> {
+    zuruecksetzen::lesen(vault, "fortschritt", Sicht::Lernstand)
 }
 
 /// Stage of every object in the vault, with the minimum distance of derivations applied.
@@ -470,8 +468,9 @@ fn events(vault: &Vault) -> Result<Vec<log::Event>> {
 /// distance.
 pub fn stand(vault: &Vault) -> Result<BTreeMap<String, Stand>> {
     let katalog = laden(vault)?;
+    let log = events(vault)?;
     Ok(fortschritt::stand(
-        &events(vault)?,
+        &log.events,
         mindestabstand(&katalog.herleitungen),
     ))
 }
@@ -570,28 +569,38 @@ pub(crate) fn themen_des_fachs(vault: &Vault, fach_id: &str) -> Result<Option<Ve
 /// stage events, which need days between the proofs.
 pub fn faecher_mit_tafel(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Uebersicht> {
     let mut u = faecher(vault, crate::heute::lerntag(jetzt))?;
+    let ohne_ereignis =
+        |t: &ThemaZeile| t.stufe.is_none() && t.verteilung.gesamt() == t.verteilung.offen;
+    let braucht_tafel = u
+        .faecher
+        .iter()
+        .flat_map(|f| f.themen.iter())
+        .any(ohne_ereignis);
+    if !braucht_tafel {
+        return Ok(u);
+    }
     let stand = crate::gehirn::lernstand::lernstand(vault, jetzt)?;
     // The plan's own reckoning: sheets, mock exams, lessons and the board, "alone" fully and
     // "with help" half. The same source as the plan progress, so both agree.
     let belege = crate::plan::fortschritt::Belege::laden(vault)?;
     for t in u.faecher.iter_mut().flat_map(|f| f.themen.iter_mut()) {
-        let ohne_ereignis = t.stufe.is_none() && t.verteilung.gesamt() == t.verteilung.offen;
+        if !ohne_ereignis(t) {
+            continue;
+        }
         let Some(id) = t.id.parse::<Id>().ok() else {
             continue;
         };
-        if ohne_ereignis {
-            let aus_tafel = stand.thema(id).and_then(|s| tafel_stufe(&stand, s));
-            // Exercises count too: with help is "H" (practised), alone at most "A?".
-            let aus_plan = match belege.thema_stand(id) {
-                PostenStand::Offen => None,
-                PostenStand::MitHilfe => Some(Stufe::H),
-                PostenStand::Allein => Some(Stufe::AVorlaeufig),
-            };
-            if let Some(stufe) = aus_tafel.into_iter().chain(aus_plan).max() {
-                // The distribution counts objects with stage events; it stays as it is so the
-                // bars and the subject sum keep adding up.
-                t.stufe = Some(stufe);
-            }
+        let aus_tafel = stand.thema(id).and_then(|s| tafel_stufe(&stand, s));
+        // Exercises count too: with help is "H" (practised), alone at most "A?".
+        let aus_plan = match belege.thema_stand(id) {
+            PostenStand::Offen => None,
+            PostenStand::MitHilfe => Some(Stufe::H),
+            PostenStand::Allein => Some(Stufe::AVorlaeufig),
+        };
+        if let Some(stufe) = aus_tafel.into_iter().chain(aus_plan).max() {
+            // The distribution counts objects with stage events; it stays as it is so the
+            // bars and the subject sum keep adding up.
+            t.stufe = Some(stufe);
         }
     }
     Ok(u)
@@ -621,7 +630,8 @@ fn tafel_stufe(
 
 pub fn faecher(vault: &Vault, heute: NaiveDate) -> Result<Uebersicht> {
     let katalog = laden(vault)?;
-    let stand = fortschritt::stand(&events(vault)?, mindestabstand(&katalog.herleitungen));
+    let log = events(vault)?;
+    let stand = fortschritt::stand(&log.events, mindestabstand(&katalog.herleitungen));
     let pausen = crate::pause::pausen(vault)?;
 
     let mut zeilen: Vec<(&FachInfo, Vec<&ThemaInfo>)> =
@@ -697,8 +707,8 @@ pub fn lernbeginn(vault: &Vault, fach_id: &str) -> Result<Option<NaiveDate>> {
 /// topic ever gets is not a rise: nothing moved up, it merely started.
 pub fn wirkungen(vault: &Vault, seit: DateTime<FixedOffset>) -> Result<Vec<Wirkung>> {
     let katalog = laden(vault)?;
-    let uebergaenge =
-        fortschritt::uebergaenge(&events(vault)?, mindestabstand(&katalog.herleitungen));
+    let log = events(vault)?;
+    let uebergaenge = fortschritt::uebergaenge(&log.events, mindestabstand(&katalog.herleitungen));
 
     let mut themen_von: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, t) in katalog.themen.iter().enumerate() {
@@ -745,7 +755,7 @@ pub fn wirkungen(vault: &Vault, seit: DateTime<FixedOffset>) -> Result<Vec<Wirku
 /// so the id in `fach.md` decides. Broken subjects are skipped; [`faecher`] reports them.
 pub fn fach_verzeichnis(vault: &Vault, fach_id: &str) -> Result<Option<PathBuf>> {
     for dir in sorted_dir(&vault.path("faecher"))? {
-        let Ok(doc) = frontmatter::read(&dir.join("fach.md")) else {
+        let Ok(doc) = objekte::lies_gepuffert(&dir.join("fach.md")) else {
             continue;
         };
         if text(&doc, "id").as_deref() == Some(fach_id) {
@@ -768,7 +778,7 @@ pub struct GefundenePruefung {
 /// decides which subject it belongs to (same rule as for topics).
 pub fn finde_pruefung(vault: &Vault, id: Id) -> Result<Option<GefundenePruefung>> {
     for dir in sorted_dir(&vault.path("faecher"))? {
-        let Ok(doc) = frontmatter::read(&dir.join("fach.md")) else {
+        let Ok(doc) = objekte::lies_gepuffert(&dir.join("fach.md")) else {
             continue;
         };
         let Some(fach) = text(&doc, "id") else {
@@ -1628,5 +1638,207 @@ kapitel_titel: '  '
         assert_eq!(g.fach, "F2");
         assert!(g.datei.ends_with("p.md"));
         assert!(finde_pruefung(&f.vault, Id::new()).unwrap().is_none());
+    }
+
+    #[test]
+    fn laden_und_hat_altpruefung_invalidieren_lesepuffer_bei_aenderung() {
+        use std::fs::{File, FileTimes};
+        use std::time::{Duration, SystemTime};
+
+        let f = fixture();
+        let alt = SystemTime::now() - Duration::from_secs(3600);
+        let set_time = |path: &Path, zeit: SystemTime| {
+            let file = File::options().write(true).open(path).unwrap();
+            file.set_times(FileTimes::new().set_modified(zeit)).unwrap();
+        };
+
+        f.fach("F1", "Alt", "");
+        f.thema("F1", "T1", "Thema Alt", "");
+        f.knoten("K1", "methode", &["T1"], "");
+        let fach_pfad = f.vault.path("faecher/F1-x/fach.md");
+        let thema_pfad = f.vault.path("faecher/F1-x/themen/T1-x.md");
+        let knoten_pfad = f.vault.path("knoten/K1-x.md");
+        let pruefung_pfad = f.vault.path("faecher/F1-x/pruefungen/p.md");
+        write(
+            pruefung_pfad.clone(),
+            "---\nid: P1\ntyp: pruefung\nschema: 1\ntitel: Probe\nart: ki_probe\n---\n",
+        );
+        for p in [&fach_pfad, &thema_pfad, &knoten_pfad, &pruefung_pfad] {
+            set_time(p, alt);
+        }
+
+        let u1 = f.uebersicht("2026-11-01");
+        assert_eq!(u1.faecher[0].titel, "Alt");
+        assert!(u1.faecher[0].gebiet);
+        assert_eq!(u1.faecher[0].themen[0].titel, "Thema Alt");
+
+        // `laden` and `hat_altpruefung` populated `lesepuffer`; subsequent reads reuse the cached
+        // `Arc<Document>`.
+        let fach_arc = objekte::lies_gepuffert(&fach_pfad).unwrap();
+        let pruefung_arc = objekte::lies_gepuffert(&pruefung_pfad).unwrap();
+        let u2 = f.uebersicht("2026-11-01");
+        assert_eq!(u2, u1);
+        assert!(Arc::ptr_eq(
+            &fach_arc,
+            &objekte::lies_gepuffert(&fach_pfad).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &pruefung_arc,
+            &objekte::lies_gepuffert(&pruefung_pfad).unwrap()
+        ));
+
+        // Modify files with a newer timestamp -> cache must invalidate immediately.
+        let spaeter = alt + Duration::from_secs(10);
+        f.fach("F1", "Neu", "");
+        f.thema("F1", "T1", "Thema Neu", "");
+        write(
+            pruefung_pfad.clone(),
+            "---\nid: P1\ntyp: pruefung\nschema: 1\ntitel: Klausur\nart: pruefung\n---\n",
+        );
+        for p in [&fach_pfad, &thema_pfad, &pruefung_pfad] {
+            set_time(p, spaeter);
+        }
+
+        let u3 = f.uebersicht("2026-11-01");
+        assert_eq!(u3.faecher[0].titel, "Neu");
+        assert!(!u3.faecher[0].gebiet);
+        assert_eq!(u3.faecher[0].themen[0].titel, "Thema Neu");
+        assert!(!Arc::ptr_eq(
+            &fach_arc,
+            &objekte::lies_gepuffert(&fach_pfad).unwrap()
+        ));
+        assert!(!Arc::ptr_eq(
+            &pruefung_arc,
+            &objekte::lies_gepuffert(&pruefung_pfad).unwrap()
+        ));
+    }
+
+    #[test]
+    fn faecher_mit_tafel_ueberspringt_lernstand_und_belege_wenn_alle_themen_events_haben() {
+        let f = fixture();
+        let (fach, t1, t2, k1) = (
+            "01M61H2D000000000000000F21",
+            "01M61H2D000000000000000T21",
+            "01M61H2D000000000000000T22",
+            "01M61H2D000000000000000K21",
+        );
+        f.fach(fach, "Mechanik", "");
+        f.thema(fach, t1, "Kinematik", "");
+        f.knoten(k1, "methode", &[t1], "");
+        f.stufe("2026-11-20T10:00:00+01:00", k1, "H");
+        let jetzt = t("2026-11-26T12:00:00+01:00");
+
+        // Replace `sitzungen` dir with a regular file so `lernstand` and `Belege::laden` fail
+        // if called.
+        let sitzungen = f.vault.path("sitzungen");
+        if sitzungen.is_dir() {
+            std::fs::remove_dir_all(&sitzungen).unwrap();
+        }
+        std::fs::write(&sitzungen, "kein-ordner").unwrap();
+        assert!(crate::gehirn::lernstand::lernstand(&f.vault, jetzt).is_err());
+        assert!(crate::plan::fortschritt::Belege::laden(&f.vault).is_err());
+
+        // All topics already have stage events (`braucht_tafel == false`) -> must succeed and
+        // match `faecher`.
+        let mit = faecher_mit_tafel(&f.vault, jetzt).unwrap();
+        let ohne = faecher(&f.vault, crate::heute::lerntag(jetzt)).unwrap();
+        assert_eq!(mit, ohne);
+        assert_eq!(mit.faecher[0].themen[0].stufe, Some(Stufe::H));
+
+        // Add a second topic without stage events (`braucht_tafel == true`) and restore
+        // `sitzungen` with a whiteboard entry.
+        std::fs::remove_file(&sitzungen).unwrap();
+        std::fs::create_dir_all(&sitzungen).unwrap();
+        f.thema(fach, t2, "Dynamik", "");
+        log::append(
+            &sitzungen,
+            "pc",
+            json!({
+                "art": "wb_plan", "brett": "B", "plan": "P1", "ablauf": "lektion",
+                "thema": t2, "schritte": [{"titel": "A"}], "t": "2026-11-21T10:00:00+01:00"
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        )
+        .unwrap();
+        log::append(
+            &sitzungen,
+            "pc",
+            json!({
+                "art": "wb_teilaufgabe", "brett": "B", "plan": "P1", "schritt": 0, "teil": 0,
+                "hilfe": 1, "thema": t2, "t": "2026-11-21T10:10:00+01:00"
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        )
+        .unwrap();
+
+        let mit2 = faecher_mit_tafel(&f.vault, jetzt).unwrap();
+        let stufe_von = |id: &str| {
+            mit2.faecher[0]
+                .themen
+                .iter()
+                .find(|z| z.id == id)
+                .unwrap()
+                .stufe
+        };
+        assert_eq!(stufe_von(t1), Some(Stufe::H));
+        assert_eq!(stufe_von(t2), Some(Stufe::H));
+    }
+
+    #[test]
+    fn warmes_laden_und_faecher_mit_tafel_auf_mehr_faecher_vault() {
+        use std::fs::{File, FileTimes};
+        use std::time::{Duration, Instant, SystemTime};
+
+        let f = fixture();
+        let alt = SystemTime::now() - Duration::from_secs(3600);
+        let set_time = |path: PathBuf| {
+            let file = File::options().write(true).open(&path).unwrap();
+            file.set_times(FileTimes::new().set_modified(alt)).unwrap();
+        };
+
+        for fi in 0..6 {
+            let fid = format!("01M61H2D00000000000000F0{fi:02}");
+            f.fach(&fid, &format!("Fach {fi}"), "datum: 2027-02-01\n");
+            set_time(f.vault.path(&format!("faecher/{fid}-x/fach.md")));
+            for ti in 0..10 {
+                let tid = format!("01M61H2D000000000000T0{fi:02}{ti:02}");
+                f.thema(&fid, &tid, &format!("Thema {fi}-{ti}"), "");
+                set_time(f.vault.path(&format!("faecher/{fid}-x/themen/{tid}-x.md")));
+                for ki in 0..4 {
+                    let kid = format!("01M61H2D0000000000K0{fi:02}{ti:02}{ki:02}");
+                    f.knoten(&kid, "methode", &[&tid], "");
+                    set_time(f.vault.path(&format!("knoten/{kid}-x.md")));
+                    f.stufe("2026-11-20T10:00:00+01:00", &kid, "H");
+                }
+            }
+        }
+
+        let jetzt = t("2026-11-26T12:00:00+01:00");
+        // Warm up caches.
+        let _ = laden(&f.vault).unwrap();
+        let warm = faecher_mit_tafel(&f.vault, jetzt).unwrap();
+        assert_eq!(warm.faecher.len(), 6);
+        assert!(warm
+            .faecher
+            .iter()
+            .flat_map(|x| x.themen.iter())
+            .all(|z| z.stufe == Some(Stufe::H)));
+
+        let start = Instant::now();
+        for _ in 0..10 {
+            let k = laden(&f.vault).unwrap();
+            assert_eq!(k.faecher.len(), 6);
+            let u = faecher_mit_tafel(&f.vault, jetzt).unwrap();
+            assert_eq!(u.faecher.len(), 6);
+        }
+        let dauer = start.elapsed();
+        assert!(
+            dauer < Duration::from_secs(5),
+            "warmes laden + faecher_mit_tafel zu langsam: {dauer:?}"
+        );
     }
 }

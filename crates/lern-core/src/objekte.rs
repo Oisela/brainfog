@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use serde::Serialize;
 
@@ -16,6 +17,21 @@ use crate::{Id, Vault};
 mod lesepuffer;
 
 use lesepuffer::Stempel;
+
+/// Reads a frontmatter file through the shared in-memory buffer (`lesepuffer`), keeping its
+/// exact error and stamp-invalidation semantics.
+pub(crate) fn lies_gepuffert(path: &Path) -> Result<Arc<Document>> {
+    let stempel = std::fs::symlink_metadata(path)
+        .ok()
+        .filter(|m| m.is_file())
+        .and_then(|m| {
+            Some(Stempel {
+                laenge: m.len(),
+                geaendert: m.modified().ok()?,
+            })
+        });
+    lesepuffer::lies(path, stempel)
+}
 
 /// Folders that can hold objects. Logs and applets are not objects.
 const OBJECT_ROOTS: &[&str] = &["faecher", "notizen", "knoten", "quellen"];
