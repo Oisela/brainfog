@@ -41,14 +41,22 @@ export function zoomUm(kam: Kamera, faktor: number, px: number, py: number): Kam
 
 /**
  * The wheel at screen point (px, py) (F13): it pans up and down, with Shift sideways, as a page
- * scrolls; Ctrl and a touchpad pinch (which comes as a wheel with Ctrl) zoom; a two-finger swipe pans.
+ * scrolls; Ctrl/Cmd and a touchpad pinch (which comes as a wheel with Ctrl) zoom; a two-finger swipe pans.
  */
-export function rad(kam: Kamera, e: Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode" | "ctrlKey" | "shiftKey">, px: number, py: number): Kamera {
-  // Lines (Firefox, some mice) instead of pixels.
-  const f = e.deltaMode ? 33 : 1;
+export function rad(
+  kam: Kamera,
+  e: Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode" | "ctrlKey" | "shiftKey"> & { metaKey?: boolean },
+  px: number,
+  py: number,
+): Kamera {
+  // Lines (Firefox, some mice) and pages instead of pixels.
+  const f = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 300 : 1;
   // One mouse notch sends deltaY ~100-120 (e^-1: almost 3x per notch); cap each event at one
   // step of 1.2 so a notch is one step, while small pinch deltas stay smooth.
-  if (e.ctrlKey) return zoomUm(kam, Math.exp(Math.max(-ZOOM_SCHRITT, Math.min(ZOOM_SCHRITT, -e.deltaY * 0.01 * f))), px, py);
+  if (e.ctrlKey || e.metaKey) {
+    if (!e.deltaY) return kam;
+    return zoomUm(kam, Math.exp(Math.max(-ZOOM_SCHRITT, Math.min(ZOOM_SCHRITT, -e.deltaY * 0.01 * f))), px, py);
+  }
   // Shift turns a plain wheel sideways where the system did not do it already.
   const [dx, dy] = e.shiftKey && !e.deltaX ? [e.deltaY, 0] : [e.deltaX, e.deltaY];
   return { ...kam, x: kam.x - dx * f, y: kam.y - dy * f };
