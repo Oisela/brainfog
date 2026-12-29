@@ -527,3 +527,52 @@ fn aus_text_and_cache_readers_strip_control_characters_from_legacy_cache() {
         [seite(1, "Bestimme x und y.\r\nZweite\tZeile")]
     );
 }
+
+#[test]
+fn short_name_and_subfolder_path_share_canonical_cache_and_page_labels() {
+    let (_d, v, uni) = vault_mit_uni();
+    let pdf_pfad = uni.join("Optik/Skript.pdf");
+    std::fs::write(&pdf_pfad, crate::testvault::pdf("Skript", 2)).unwrap();
+
+    // Stored under subfolder path -> hit via short name, keeping /PageLabels and cache hit.
+    let labels = vec!["iv".to_string(), "17".to_string()];
+    ablegen_mit_labels(
+        &v,
+        "Optik/Skript.pdf",
+        &[seite(1, "Vorwort"), seite(2, "Interferenz")],
+        &labels,
+    )
+    .unwrap();
+    let (kopf_kurz, seiten_kurz) = aktuell_mit_kopf(&v, "Skript.pdf").unwrap().unwrap();
+    assert_eq!(kopf_kurz.quelle, "Optik/Skript.pdf");
+    assert_eq!(kopf_kurz.labels, labels);
+    assert_eq!(seiten_kurz, [seite(1, "Vorwort"), seite(2, "Interferenz")]);
+    assert_eq!(lesen(&v, "Skript.pdf").unwrap().unwrap().0.labels, labels);
+    let bereich = bereich_lesen(&v, "Skript.pdf", 1, 2, false)
+        .unwrap()
+        .unwrap();
+    assert!(bereich.aus_cache);
+    assert_eq!(bereich.kopf.quelle, "Optik/Skript.pdf");
+    assert_eq!(bereich.kopf.labels, labels);
+
+    // Stored via short name -> lands under canonical subfolder path and updates the same cache.
+    let neue_labels = vec!["i".to_string(), "1".to_string()];
+    ablegen_mit_labels(
+        &v,
+        "Skript.pdf",
+        &[seite(1, "Neu"), seite(2, "Beugung")],
+        &neue_labels,
+    )
+    .unwrap();
+    assert!(datei(&v, "Optik/Skript.pdf").is_file());
+    assert!(!datei(&v, "Skript.pdf").exists());
+    let (kopf_voll, seiten_voll) = aktuell_mit_kopf(&v, "Optik/Skript.pdf").unwrap().unwrap();
+    assert_eq!(kopf_voll.quelle, "Optik/Skript.pdf");
+    assert_eq!(kopf_voll.labels, neue_labels);
+    assert_eq!(seiten_voll, [seite(1, "Neu"), seite(2, "Beugung")]);
+
+    // Deleted PDF -> no stale cache hit via either path or short name.
+    std::fs::remove_file(&pdf_pfad).unwrap();
+    assert!(aktuell_mit_kopf(&v, "Skript.pdf").unwrap().is_none());
+    assert!(aktuell_mit_kopf(&v, "Optik/Skript.pdf").unwrap().is_none());
+}

@@ -205,12 +205,12 @@ pub fn ablegen_mit_labels(
                 .into(),
         ));
     }
-    let pfad = pdf::finde(vault, quelle)?
+    let fund = pdf::fund(vault, quelle)?
         .ok_or_else(|| Error::InvalidObject(format!("no local PDF named {quelle}")))?;
     let kopf = Kopf {
-        quelle: quelle.to_string(),
-        titel: titel_von(quelle),
-        stempel: stempel(&pfad).unwrap_or_default(),
+        quelle: fund.quelle.clone(),
+        titel: titel_von(&fund.quelle),
+        stempel: stempel(&fund.pfad).unwrap_or_default(),
         seiten: seiten.iter().map(|s| s.seite).max().unwrap_or(0),
         labels: labels.to_vec(),
     };
@@ -229,7 +229,7 @@ pub fn ablegen_mit_labels(
         text.push_str(&serde_json::to_string(&serde_json::to_value(&zeile)?)?);
         text.push('\n');
     }
-    write_atomic(&datei(vault, quelle), text.as_bytes())
+    write_atomic(&datei(vault, &fund.quelle), text.as_bytes())
 }
 
 /// The text of a PDF: `None` if it was not read yet. Exams kept back are refused.
@@ -248,10 +248,19 @@ pub fn lesen_mit(
             "Dieses PDF gehört zu einer zurückgehaltenen Prüfung und bleibt verdeckt.".into(),
         ));
     }
-    match std::fs::read_to_string(datei(vault, quelle)) {
-        Ok(t) => Ok(aus_text(&t)),
-        Err(_) => Ok(None),
+    if let Ok(t) = std::fs::read_to_string(datei(vault, quelle)) {
+        return Ok(aus_text(&t));
     }
+    if !quelle.contains('/') {
+        if let Some(fund) = pdf::fund(vault, quelle)? {
+            if fund.quelle != quelle {
+                if let Ok(t) = std::fs::read_to_string(datei(vault, &fund.quelle)) {
+                    return Ok(aus_text(&t));
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Stack size for `lopdf` parsing/extraction: Windows worker threads default to 1–2 MB,
@@ -428,10 +437,17 @@ pub fn lesezeichen(vault: &Vault, quelle: &str) -> Result<Option<(u32, Vec<Lesez
 /// The header and pages of a PDF's text if it was read as the file is now: `None` if not read
 /// yet, or not since it changed (its pages may have moved). A page without text is missing.
 pub fn aktuell_mit_kopf(vault: &Vault, quelle: &str) -> Result<Option<(Kopf, Vec<SeitenText>)>> {
-    let Some((kopf, seiten)) = lesen(vault, quelle)? else {
+    nicht_verdeckt(vault, quelle)?;
+    let Some(fund) = pdf::fund(vault, quelle)? else {
         return Ok(None);
     };
-    let jetzt = pdf::finde(vault, quelle)?.and_then(|p| stempel(&p));
+    let Some((kopf, seiten)) = std::fs::read_to_string(datei(vault, &fund.quelle))
+        .ok()
+        .and_then(|t| aus_text(&t))
+    else {
+        return Ok(None);
+    };
+    let jetzt = stempel(&fund.pfad);
     Ok((jetzt.as_deref() == Some(kopf.stempel.as_str())).then_some((kopf, seiten)))
 }
 

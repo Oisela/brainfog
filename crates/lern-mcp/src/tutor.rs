@@ -660,7 +660,7 @@ impl TutorKasten {
                 .filter(|t| t["typ"] == "pdf" && t["fremdes_fach"].is_null())
                 .find_map(|t| {
                     let quelle = t["quelle"].as_str()?;
-                    let (_, seiten) = pdftext::lesen(self.w.vault(), quelle).ok()??;
+                    let seiten = pdftext::aktuell(self.w.vault(), quelle).ok()??;
                     // #2770: a hit that only shares a word with the question stays in the list.
                     let seite = quelltext::treffende_seite(quelle, &seiten, text)?;
                     Some((quelle.to_string(), seite))
