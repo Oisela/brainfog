@@ -141,8 +141,14 @@ pub fn ordner_hinzufuegen(vault: &Vault, neu: &Path) -> Result<()> {
 pub fn ordner_entfernen(vault: &Vault, weg: &Path) -> Result<()> {
     let mut liste = zeilen(vault)?;
     let home = home();
+    let ziel = weg.canonicalize().unwrap_or_else(|_| weg.to_path_buf());
     // A line that cannot be read is kept: it is not the folder to forget.
-    liste.retain(|z| ordner_zeile(z, home.as_deref()).ok().flatten().as_deref() != Some(weg));
+    liste.retain(|z| {
+        ordner_zeile(z, home.as_deref())
+            .ok()
+            .flatten()
+            .is_none_or(|p| p.canonicalize().unwrap_or(p) != ziel)
+    });
     zeilen_schreiben(vault, &liste)
 }
 
@@ -1109,5 +1115,29 @@ mod tests {
         assert!((f_rot - (595.0 / 842.0)).abs() < 1e-4, "{f_rot}");
         let f_crop = seitenformat(&pfad, 2).unwrap();
         assert!((f_crop - 0.5).abs() < 1e-4, "{f_crop}");
+    }
+
+    #[test]
+    fn ordner_entfernen_matches_non_canonical_paths() {
+        let (dir, vault) = fixture();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+
+        ordner_hinzufuegen(&vault, &a).unwrap();
+        ordner_hinzufuegen(&vault, &b).unwrap();
+
+        let mit_punkten = b.join("..").join("a");
+        ordner_entfernen(&vault, &mit_punkten).unwrap();
+        assert_eq!(ordner(&vault).unwrap(), std::slice::from_ref(&b));
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link-zu-b");
+            std::os::unix::fs::symlink(&b, &link).unwrap();
+            ordner_entfernen(&vault, &link).unwrap();
+            assert!(ordner(&vault).unwrap().is_empty());
+        }
     }
 }

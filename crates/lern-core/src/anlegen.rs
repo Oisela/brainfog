@@ -149,7 +149,15 @@ pub fn fach_zuruecknehmen(vault: &Vault, fach: &str) -> Result<()> {
     };
     let ablage = vault.path(ABLAGE_FAECHER);
     std::fs::create_dir_all(&ablage).map_err(io(&ablage))?;
-    atomic::rename(&dir, &ablage.join(name))
+    let basis = name.to_string_lossy();
+    let ziel = (1u32..)
+        .map(|n| match n {
+            1 => ablage.join(basis.as_ref()),
+            n => ablage.join(format!("{basis}-{n}")),
+        })
+        .find(|p| p.symlink_metadata().is_err())
+        .expect("a free trash path");
+    atomic::rename(&dir, &ziel)
 }
 
 fn pruefsumme(bytes: &[u8]) -> String {
@@ -819,5 +827,34 @@ mod tests {
             "{:?}",
             b.da
         );
+    }
+
+    #[test]
+    fn repeated_fach_zuruecknehmen_with_same_folder_name_adds_numeric_suffix() {
+        let w = welt();
+        let dir = uebersicht::fach_verzeichnis(&w.v, &w.fach)
+            .unwrap()
+            .unwrap();
+        let name = dir
+            .file_name()
+            .expect("fach folder")
+            .to_string_lossy()
+            .into_owned();
+        let inhalt = std::fs::read(dir.join(FACH_DATEI)).unwrap();
+
+        fach_zuruecknehmen(&w.v, &w.fach).unwrap();
+        assert!(w.v.path(ABLAGE_FAECHER).join(&name).is_dir());
+
+        for suffix in ["-2", "-3"] {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(FACH_DATEI), &inhalt).unwrap();
+            fach_zuruecknehmen(&w.v, &w.fach).unwrap();
+            assert!(
+                w.v.path(ABLAGE_FAECHER)
+                    .join(format!("{name}{suffix}"))
+                    .is_dir(),
+                "expected {name}{suffix} in trash"
+            );
+        }
     }
 }

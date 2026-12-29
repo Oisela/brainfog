@@ -284,7 +284,7 @@ fn backup_with(
                 name_no += 1;
                 tmp = e.path;
             }
-            Err(e) if retry_rename(e.error.kind(), &mut denied) => tmp = e.path,
+            Err(e) if retry_rename(wiederhol_art(&e.error), &mut denied) => tmp = e.path,
             Err(e) => return Err(io(&target)(e.error)),
         }
     }
@@ -1661,5 +1661,28 @@ mod tests {
         let kaputter_link = tmp.path().join("ziel-link");
         std::os::unix::fs::symlink(vault.join("nicht-da"), &kaputter_link).unwrap();
         assert!(backup(&vault, &kaputter_link).is_err());
+    }
+
+    #[test]
+    fn backup_retry_uses_wiederhol_art_for_permission_and_sharing_errors() {
+        let mut denied = 0u32;
+        let perm = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(retry_rename(wiederhol_art(&perm), &mut denied));
+        assert_eq!(denied, 1);
+
+        let not_found = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(!retry_rename(wiederhol_art(&not_found), &mut denied));
+        assert_eq!(denied, 1);
+
+        #[cfg(windows)]
+        {
+            let sharing = std::io::Error::from_raw_os_error(32);
+            assert_eq!(
+                wiederhol_art(&sharing),
+                std::io::ErrorKind::PermissionDenied
+            );
+            assert!(retry_rename(wiederhol_art(&sharing), &mut denied));
+            assert_eq!(denied, 2);
+        }
     }
 }
