@@ -20,8 +20,11 @@ import { explorerApi } from "./explorer/api";
 import { Start } from "./design/Start";
 import { AbsturzHinweis } from "./feedback/AbsturzHinweis";
 import { wenigerBewegung } from "./einstellungen/darstellung";
+import { hashFuer } from "./einstellungen/seiten";
 import { lies, loesche, schreib } from "./einstellungen/speicher";
 import type { AnsichtId } from "./layout/ansichten";
+import { FehlerGrenze } from "./layout/FehlerGrenze";
+import { useNavigation } from "./layout/navigation";
 import { Shell } from "./layout/Shell";
 import { TestvaultRahmen } from "./layout/TestvaultRahmen";
 import { TABS_KEY } from "./notizen/tabs";
@@ -52,12 +55,23 @@ const Spielwiese = /* @__PURE__ */ lazy(() =>
   import("./applet/Spielwiese").then((m) => ({ default: m.Spielwiese })),
 );
 
+function AnsichtGrenze({ id, children }: { id: AnsichtId; children: ReactNode }) {
+  const { geheZu } = useNavigation();
+  return (
+    <FehlerGrenze resetKey={id} onHome={() => geheZu("heute")}>
+      {children}
+    </FehlerGrenze>
+  );
+}
+
 function ansichtInhalt(id: AnsichtId) {
   // A small quiet line in the style of the app while the view's chunk loads from disk.
   return (
-    <Suspense fallback={<p className="gedaempft" role="status">Lädt …</p>}>
-      {ansicht(id)}
-    </Suspense>
+    <AnsichtGrenze id={id}>
+      <Suspense fallback={<p className="gedaempft" role="status">Lädt …</p>}>
+        {ansicht(id)}
+      </Suspense>
+    </AnsichtGrenze>
   );
 }
 
@@ -105,8 +119,8 @@ export default function App() {
   const [vault, setVault] = useState<VaultSummary | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [bereit, setBereit] = useState(false);
-  // null while checking; "start" without a Datei-Vault on this device; "claude" from the hint at the top.
-  const [ersterStart, setErsterStart] = useState<"start" | "claude" | "nein" | null>(null);
+  // null while checking; "start" without a Datei-Vault on this device.
+  const [ersterStart, setErsterStart] = useState<"start" | "nein" | null>(null);
   const [claudeOffen, setClaudeOffen] = useState(() => lies(CLAUDE_OFFEN_KEY) !== null);
   const [einlesen, setEinlesen] = useState<EinleseStand | null>(null);
   // Right after the first start the Explorer opens, not Home (v0.5, Erster Start, step 4).
@@ -222,12 +236,18 @@ export default function App() {
       );
   }
 
+  function oeffneVerbindungen() {
+    const ziel = hashFuer("verbindungen");
+    if (location.hash === ziel) window.dispatchEvent(new Event("hashchange"));
+    else location.hash = ziel;
+  }
+
   // The app loads beneath the start animation; the ring opens once there is something to show.
   const mitStart = (inhalt: ReactNode) => (
-    <>
+    <FehlerGrenze>
       {inhalt}
       {startLaeuft && <Start bereit={inhalt !== null} onFertig={() => setStartLaeuft(false)} />}
-    </>
+    </FehlerGrenze>
   );
 
   // Avoid flashing the picker while the last vault is being reopened.
@@ -239,8 +259,8 @@ export default function App() {
   return mitStart(
     <VaultContext.Provider value={{ vault, wechsle: waehleOrdner, fehler, setVault }}>
       <TestvaultRahmen test={vault.test}>
-        {ersterStart !== "nein" ? (
-          <ErsterStart key={ersterStart} seite={ersterStart === "claude" ? 3 : 1} onFertig={fertig} />
+        {ersterStart === "start" ? (
+          <ErsterStart seite={1} onFertig={fertig} />
         ) : (
           // shortcut: the bands stand above every page until D5 gives the Explorer its own place for them.
           <div className="mit-baendern">
@@ -266,7 +286,7 @@ export default function App() {
             {claudeOffen && (
               <div className="start-band" data-testid="claude-hinweis">
                 Claude ist noch nicht verbunden, der Tutor kann nicht antworten.
-                <button type="button" onClick={() => setErsterStart("claude")}>
+                <button type="button" onClick={oeffneVerbindungen}>
                   Claude verbinden
                 </button>
               </div>
