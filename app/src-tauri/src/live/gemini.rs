@@ -555,8 +555,6 @@ async fn conversation(
     let skills = skills::waehle(skills::FREI);
     let view = lern_core::buehne::zustand_frisch(&vault, since).unwrap_or_default();
     let kontext = live_frei_kontext(&vault, view, chat_brett.as_deref());
-    // The board the voice talks about, as `live_kontext` picks it: there its formulas go (FW1).
-    let live_brett = kontext.brett.as_ref().map(|b| b.id.clone());
     let tools = live_werkzeuge_aus_kontext(&vault, &skills, &kontext, since)
         .map_err(|_| GeminiEnde::Ausweichen)?;
     let (context, didaktik) = live_kontext_aus_frei(&vault, &kontext, &history, since);
@@ -593,7 +591,7 @@ async fn conversation(
         .verbinde_live_bild(bild_tx);
     let vault_neu = vault.clone();
     let skills_neu = skills.clone();
-    let brett_neu = live_brett.clone();
+    let brett_neu = chat_brett.clone();
     gemini_loop_mit_bild(
         mic,
         output,
@@ -626,7 +624,7 @@ async fn conversation(
                 )?;
             }
             let jetzt = Local::now().fixed_offset();
-            let brett = aktuelles_brett(&vault, live_brett.as_deref(), jetzt);
+            let brett = aktuelles_brett(&vault, chat_brett.as_deref(), jetzt);
             // FW1: a larger formula the voice said stands on the board too and is highlighted; a failure only loses the tile.
             if let Some(b) = brett.as_deref().filter(|_| !answer.is_empty()) {
                 if let Ok((n, gezeigt)) =
@@ -664,7 +662,7 @@ fn live_werkzeuge(
     zeit: DateTime<FixedOffset>,
 ) -> Result<TutorKasten, String> {
     let view = lern_core::buehne::zustand_frisch(vault, zeit).unwrap_or_default();
-    let fallback = view.ansicht.is_empty().then_some(fallback_brett).flatten();
+    let fallback = fallback_brett.filter(|_| view.ansicht != "dateien");
     let kontext = live_frei_kontext(vault, view, fallback);
     live_werkzeuge_aus_kontext(vault, skills, &kontext, zeit)
 }
@@ -723,7 +721,7 @@ fn aktuelles_brett(
     jetzt: DateTime<FixedOffset>,
 ) -> Option<String> {
     let view = lern_core::buehne::zustand_frisch(vault, jetzt).unwrap_or_default();
-    let fallback = view.ansicht.is_empty().then_some(fallback).flatten();
+    let fallback = fallback.filter(|_| view.ansicht != "dateien");
     brett_aus_view(&view, fallback).map(|b| b.id)
 }
 
@@ -3071,7 +3069,7 @@ mod tests {
             brett: None,
             ..Default::default()
         };
-        let kontext = live_frei_kontext(&v, tutor_view, Some(&kopf.id));
+        let kontext = live_frei_kontext(&v, tutor_view.clone(), Some(&kopf.id));
         assert_eq!(
             kontext.brett.as_ref().map(|b| b.id.as_str()),
             Some(kopf.id.as_str())
@@ -3085,6 +3083,21 @@ mod tests {
         assert!(
             !kasten.werkzeuge().iter().any(|w| w.name == "zeige_pdf"),
             "zeige_pdf must stay blocked for active chat_brett on tutor-seite"
+        );
+
+        // Turn 1+ refreshes tools and active board from persisted stage state.
+        lern_core::buehne::zustand_schreiben(&v, &tutor_view, jetzt).unwrap();
+        assert_eq!(
+            aktuelles_brett(&v, Some(&kopf.id), jetzt),
+            Some(kopf.id.clone())
+        );
+        let kasten_zug1 = live_werkzeuge(&v, &skills, Some(&kopf.id), jetzt).unwrap();
+        assert!(
+            !kasten_zug1
+                .werkzeuge()
+                .iter()
+                .any(|w| w.name == "zeige_pdf"),
+            "live_werkzeuge must keep chat_brett fallback on tutor-seite"
         );
 
         let heute_view = lern_core::buehne::Zustand {
@@ -3103,7 +3116,7 @@ mod tests {
             brett: None,
             ..Default::default()
         };
-        let explorer_kontext = live_frei_kontext(&v, explorer_view, Some(&kopf.id));
+        let explorer_kontext = live_frei_kontext(&v, explorer_view.clone(), Some(&kopf.id));
         assert!(explorer_kontext.brett.is_none());
         let (explorer_text, explorer_didaktik) =
             live_kontext_aus_frei(&v, &explorer_kontext, &[], jetzt);
@@ -3111,6 +3124,17 @@ mod tests {
         assert!(
             !explorer_text.contains("Laufende Lektion"),
             "{explorer_text}"
+        );
+
+        lern_core::buehne::zustand_schreiben(&v, &explorer_view, jetzt).unwrap();
+        assert_eq!(aktuelles_brett(&v, Some(&kopf.id), jetzt), None);
+        let kasten_dateien = live_werkzeuge(&v, &skills, Some(&kopf.id), jetzt).unwrap();
+        assert!(
+            kasten_dateien
+                .werkzeuge()
+                .iter()
+                .any(|w| w.name == "zeige_pdf"),
+            "live_werkzeuge must drop chat_brett fallback in dateien"
         );
     }
 
