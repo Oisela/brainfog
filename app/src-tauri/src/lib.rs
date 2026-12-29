@@ -2973,6 +2973,8 @@ pub fn run() {
             if let tauri::RunEvent::Exit = ereignis {
                 // Running background tasks and any subscription `claude` + `lern-mcp` must not
                 // write after that sync.
+                #[cfg(feature = "sprache")]
+                geraete::stoppe_ausgabe_waechter();
                 hintergrund_stoppen(app);
                 sicherung::beim_beenden(app);
                 absturz::beim_beenden(app);
@@ -4863,6 +4865,7 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
             ("bauen.rs", "bau_abbrechen"),
             ("tutor_frei.rs", "tutor_frei_abbrechen"),
             ("geraete.rs", "geraete_pegel_stopp"),
+            ("geraete.rs", "geraete_waehlen"),
         ];
         for (datei, name) in pruefliste {
             let inhalt = std::fs::read_to_string(src.join(datei)).unwrap();
