@@ -345,7 +345,8 @@ export function BrettFlaeche({
   const [viewport, setViewport] = useState<ViewportGroesse>({ breite: 0, hoehe: 0 });
   const [fokusKachelId, setFokusKachelId] = useState<string | null>(null);
   const raumRectRef = useRef<DOMRect | null>(null);
-  const leisteGrenzenCacheRef = useRef<{ minOben: number; maxUnten: number } | null>(null);
+  type LeisteGrenzen = { minOben: number; maxUnten: number; minLinks: number; maxRechts: number };
+  const leisteGrenzenCacheRef = useRef<LeisteGrenzen | null>(null);
   const leisteElRef = useRef<HTMLElement | null>(null);
   const letzterZoomTextRef = useRef<string | null>(null);
   const kamRafRef = useRef<number | null>(null);
@@ -387,20 +388,31 @@ export function BrettFlaeche({
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const menueRef = useRef<{ links: number; oben: number; welt: [number, number]; inhalt: Inhalt } | null>(null);
   type LeisteInfo =
-    | { art: "kachel"; el: BrettLiegend; x: number; obenWelt: number; untenWelt: number; kopfWeltH: number }
+    | { art: "kachel"; el: BrettLiegend; x: number; linksWelt: number; rechtsWelt: number; obenWelt: number; untenWelt: number; kopfWeltH: number }
     | { art: "verbindung"; x: number; obenWelt: number };
   const leisteInfoRef = useRef<LeisteInfo | null>(null);
-  const leisteGrenzenRef = useRef<() => { minOben: number; maxUnten: number }>(() => ({ minOben: 0, maxUnten: 600 }));
-  const berechneLeisteStil = (info: LeisteInfo, k: Kamera, grenzen: { minOben: number; maxUnten: number }) => {
+  const leisteGrenzenRef = useRef<() => LeisteGrenzen>(() => ({ minOben: 0, maxUnten: 600, minLinks: 0, maxRechts: 800 }));
+  const berechneLeisteStil = (info: LeisteInfo, k: Kamera, grenzen: LeisteGrenzen) => {
     const links = info.x * k.k + k.x;
     if (info.art === "verbindung") {
       const oben = info.obenWelt * k.k + k.y;
-      return { links, ...leistePlatz({ oben, kachelOben: oben, kachelUnten: oben, ...grenzen }) };
+      return { links, ...leistePlatz({ links, oben, kachelOben: oben, kachelUnten: oben, ...grenzen }) };
     }
+    const kachelLinks = info.linksWelt * k.k + k.x;
+    const kachelRechts = info.rechtsWelt * k.k + k.x;
     const kachelOben = info.obenWelt * k.k + k.y;
     const kachelUnten = info.untenWelt * k.k + k.y;
     const lift = Math.max(ueberDemNamen(info.el, k.k), info.kopfWeltH > 0 ? info.kopfWeltH * k.k : 0);
-    return { links, ...leistePlatz({ oben: kachelOben - lift, kachelOben, kachelUnten, ...grenzen }) };
+    const lage = leistePlatz({
+      links,
+      oben: kachelOben - lift,
+      kachelLinks,
+      kachelRechts,
+      kachelOben,
+      kachelUnten,
+      ...grenzen,
+    });
+    return { ...lage, links: lage.links ?? links };
   };
   const [gleitet, setGleitet] = useState(false);
   const [kisten, setKisten] = useState<Map<string, Kiste>>(new Map());
@@ -457,7 +469,10 @@ export function BrettFlaeche({
       const lage = berechneLeisteStil(info, k, grenzen);
       bar.style.left = `${lage.links}px`;
       bar.style.top = `${lage.oben}px`;
-      bar.classList.toggle("unterhalb", lage.unterhalb);
+      bar.classList.toggle("unterhalb", lage.seite === "unten");
+      bar.classList.toggle("rechts", lage.seite === "rechts");
+      bar.classList.toggle("links", lage.seite === "links");
+      bar.dataset.seite = lage.seite;
     }
   }, []);
 
@@ -604,7 +619,12 @@ export function BrettFlaeche({
     const wz = raum.current?.closest(".tutor-whiteboard")?.querySelector(".wb-kopf .wb-werkzeuge")?.getBoundingClientRect();
     const kopfUnten = Math.max(frei.y, r && wz ? wz.bottom - r.top : 0);
     // Clear `.tutor-whiteboard .brett-raum`'s top fade mask (--s3 = 12 px) with 4 px air.
-    return { minOben: kopfUnten > 0 ? kopfUnten + 16 : 0, maxUnten: frei.y + frei.h };
+    return {
+      minOben: kopfUnten > 0 ? kopfUnten + 16 : 0,
+      maxUnten: frei.y + frei.h,
+      minLinks: frei.x,
+      maxRechts: frei.x + frei.b,
+    };
   };
   leisteGrenzenRef.current = leisteGrenzen;
 
@@ -3423,6 +3443,7 @@ export function BrettFlaeche({
                 links={lage.links}
                 oben={lage.oben}
                 unterhalb={lage.unterhalb}
+                seite={lage.seite}
                 entferne={loescheVerbindung}
                 zoome={() => {
                   folge(false);
@@ -3450,13 +3471,16 @@ export function BrettFlaeche({
           }
           if (kachel && leisteBei) {
             const skizzeBox = skizzeDerWahl ? umSkizze(skizzeDerWahl.kiste) : undefined;
+            const box = skizzeBox ?? leisteBei;
             const kopfWeltH = kachel.art === "loesungsblatt" ? lbKopfHoehe(lbKopfVon(kachel.id), leisteBei) : 0;
             const info: LeisteInfo = {
               art: "kachel",
               el: kachel,
               x: leisteBei.x + leisteBei.b / 2,
-              obenWelt: skizzeBox ? skizzeBox.y : leisteBei.y,
-              untenWelt: skizzeBox ? skizzeBox.y + skizzeBox.h : leisteBei.y + leisteBei.h,
+              linksWelt: box.x,
+              rechtsWelt: box.x + box.b,
+              obenWelt: box.y,
+              untenWelt: box.y + box.h,
               kopfWeltH,
             };
             leisteInfoRef.current = info;
@@ -3471,6 +3495,7 @@ export function BrettFlaeche({
                 links={lage.links}
                 oben={lage.oben}
                 unterhalb={lage.unterhalb}
+                seite={lage.seite}
                 entferne={entferneGewaehlte}
                 zoome={() => {
                   folge(false);

@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL } from "./beispiel";
 import { BrettAbspielen } from "./BrettAbspielen";
-import { dateiname, leistePlatz, ueberDemNamen } from "./KachelLeiste";
+import { dateiname, LEISTE_ABSTAND, leistePlatz, ueberDemNamen, type LeisteLage } from "./KachelLeiste";
 import { DATEI_OEFFNEN } from "../explorer/oeffnen";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { faerbe, textNeu, werkzeug } from "./werkzeug";
@@ -54,29 +54,153 @@ describe("Farbe und Text als Ereignis", () => {
     expect(dateiname(GRAPH)).toBeUndefined();
   });
 
-  it("lifts the floating bar cleanly above the file name of note, pdf and image tiles and the head of a solution sheet at every zoom (#2436)", () => {
+  it("lifts the floating bar cleanly above the file name or title of note, pdf, image, group, excerpt and solution sheet tiles at every zoom (#2436, 3398)", () => {
     const NOTIZ: BrettLiegend = { art: "notiz", id: "N", ziel: "N1", x: 0, y: 0, b: 26, h: 14, wer: "ich" };
     const PDF = { art: "pdf", id: "P", ziel: "P1", x: 0, y: 0, b: 26, h: 14, wer: "ich" } as unknown as BrettLiegend;
     // `.lb-kopf` (style picker + PDF button) sits above the solution sheet like the file name.
     const LB = { art: "loesungsblatt", id: "L", ziel: "LB1", aufgabe: "1", x: 0, y: 0, b: 40, h: 40, wer: "tutor" } as unknown as BrettLiegend;
+    const GRUPPE: BrettLiegend = { art: "gruppe", id: "G", titel: "Optik", x: 0, y: 0, b: 30, h: 20, wer: "ich" };
+    const AUSSCHNITT = { art: "ausschnitt", id: "A", quelle: "Skript.pdf", seite: 1, bereich: { x: 0, y: 0, b: 1, h: 1 }, text: "", x: 0, y: 0, b: 26, h: 14, wer: "ich" } as unknown as BrettLiegend;
+    const FORMEL: BrettLiegend = { art: "formel", id: "F", formel: "$E = mc^2$", x: 0, y: 0, wer: "tutor" };
     for (const k of [0.4, 0.5, 0.8, 1, 1.5, 2]) {
-      // `.kachel-datei` sits up to 36*k screen px above the tile top; `.kachel-leiste` adds 24 px base lift (--s6).
-      for (const el of [NOTIZ, PDF, LB, BILD]) {
-        expect(24 + ueberDemNamen(el, k)).toBeGreaterThanOrEqual(36 * k + 8);
+      // `.kachel-datei` / `.brett-gruppe-titel` sits up to 36*k screen px above the tile top; `.kachel-leiste` adds LEISTE_ABSTAND (8 px).
+      for (const el of [NOTIZ, PDF, LB, BILD, GRUPPE, AUSSCHNITT]) {
+        expect(LEISTE_ABSTAND + ueberDemNamen(el, k)).toBeGreaterThanOrEqual(36 * k + LEISTE_ABSTAND);
       }
       expect(ueberDemNamen(GRAPH, k)).toBe(0);
+      expect(ueberDemNamen(FORMEL, k)).toBe(0);
     }
   });
 
-  it("places .kachel-leiste clear of floating top bars, flipping below short tiles and clamping tall ones (#2520)", () => {
-    expect(leistePlatz({ oben: 100, kachelOben: 100, kachelUnten: 300, minOben: 0, maxUnten: 720 })).toEqual({ oben: 100, unterhalb: false });
-    expect(leistePlatz({ oben: 250, kachelOben: 250, kachelUnten: 450, minOben: 143, maxUnten: 720 })).toEqual({ oben: 250, unterhalb: false });
+  it("always keeps .kachel-leiste strictly outside tile bounds and resize handles, flipping below or sideways near top edge (#2520, 3398)", () => {
+    const barBox = (lage: LeisteLage, mitteX: number, breite = 114, seiteH = 114) => {
+      const x = lage.links ?? mitteX;
+      if (lage.seite === "oben") return { l: x - breite / 2, r: x + breite / 2, t: lage.oben - LEISTE_ABSTAND - 30, b: lage.oben - LEISTE_ABSTAND };
+      if (lage.seite === "unten") return { l: x - breite / 2, r: x + breite / 2, t: lage.oben, b: lage.oben + 30 };
+      if (lage.seite === "rechts") return { l: x, r: x + 30, t: lage.oben, b: lage.oben + seiteH };
+      return { l: x - 30, r: x, t: lage.oben, b: lage.oben + seiteH };
+    };
+    const pruefeAussen = (
+      lage: LeisteLage,
+      kachel: { l: number; r: number; t: number; b: number },
+    ) => {
+      const box = barBox(lage, (kachel.l + kachel.r) / 2);
+      // Strictly outside tile bounds with >= 8 px gap (clears 6 px resize handles on all sides).
+      const getrennt =
+        box.b <= kachel.t - LEISTE_ABSTAND ||
+        box.t >= kachel.b + LEISTE_ABSTAND ||
+        box.r <= kachel.l - LEISTE_ABSTAND ||
+        box.l >= kachel.r + LEISTE_ABSTAND;
+      expect(getrennt).toBe(true);
+    };
+
+    // Normal placement above tile (with and without top header).
+    expect(leistePlatz({ oben: 100, kachelOben: 100, kachelUnten: 300, minOben: 0, maxUnten: 720 })).toEqual({ oben: 100, unterhalb: false, seite: "oben" });
+    expect(leistePlatz({ oben: 250, kachelOben: 250, kachelUnten: 450, minOben: 143, maxUnten: 720 })).toEqual({ oben: 250, unterhalb: false, seite: "oben" });
+
+    // Tile near top viewport edge WITHOUT floating header (minOben = 0) flips cleanly below instead of clipping at top.
+    const nahOhneKopf = leistePlatz({ links: 300, oben: 20, kachelLinks: 150, kachelRechts: 450, kachelOben: 20, kachelUnten: 220, minOben: 0, maxUnten: 720, minLinks: 0, maxRechts: 1000 });
+    expect(nahOhneKopf).toEqual({ links: 300, oben: 228, unterhalb: true, seite: "unten" });
+    pruefeAussen(nahOhneKopf, { l: 150, r: 450, t: 20, b: 220 });
+
     // Short tile right under .wb-werkzeuge flips cleanly below itself.
-    expect(leistePlatz({ oben: 160, kachelOben: 160, kachelUnten: 360, minOben: 143, maxUnten: 720 })).toEqual({ oben: 368, unterhalb: true });
-    // Tall zoomed solution sheet (bottom off-screen) sits just below .lb-kopf (tile top edge).
-    expect(leistePlatz({ oben: 166, kachelOben: 207, kachelUnten: 1565, minOben: 143, maxUnten: 860 })).toEqual({ oben: 211, unterhalb: true });
-    // Scrolled past the top edge keeps the bar below .wb-werkzeuge and the top fade mask.
-    expect(leistePlatz({ oben: 80, kachelOben: 80, kachelUnten: 1400, minOben: 143, maxUnten: 860 })).toEqual({ oben: 143, unterhalb: true });
+    expect(leistePlatz({ oben: 160, kachelOben: 160, kachelUnten: 360, minOben: 143, maxUnten: 720 })).toEqual({ oben: 368, unterhalb: true, seite: "unten" });
+
+    // Tall zoomed tile (no room above or below) moves to the RIGHT outside the tile — never inside over content!
+    const hochRechts = leistePlatz({
+      links: 640,
+      oben: 166,
+      kachelLinks: 160,
+      kachelRechts: 1120,
+      kachelOben: 207,
+      kachelUnten: 1565,
+      minOben: 143,
+      maxUnten: 860,
+      minLinks: 0,
+      maxRechts: 1280,
+    });
+    expect(hochRechts).toEqual({ links: 1128, oben: 207, unterhalb: false, seite: "rechts" });
+    pruefeAussen(hochRechts, { l: 160, r: 1120, t: 207, b: 1565 });
+
+    // Tall tile scrolled past the top edge stays right outside the tile and below minOben.
+    const gescrollt = leistePlatz({
+      links: 640,
+      oben: 80,
+      kachelLinks: 160,
+      kachelRechts: 1120,
+      kachelOben: 80,
+      kachelUnten: 1400,
+      minOben: 143,
+      maxUnten: 860,
+      minLinks: 0,
+      maxRechts: 1280,
+    });
+    expect(gescrollt).toEqual({ links: 1128, oben: 143, unterhalb: false, seite: "rechts" });
+    pruefeAussen(gescrollt, { l: 160, r: 1120, t: 80, b: 1400 });
+
+    // Tall tile flush against right viewport edge moves to the LEFT outside the tile.
+    const hochLinks = leistePlatz({
+      links: 730,
+      oben: 150,
+      kachelLinks: 200,
+      kachelRechts: 1260,
+      kachelOben: 150,
+      kachelUnten: 1200,
+      minOben: 143,
+      maxUnten: 860,
+      minLinks: 0,
+      maxRechts: 1280,
+    });
+    expect(hochLinks).toEqual({ links: 192, oben: 150, unterhalb: false, seite: "links" });
+    pruefeAussen(hochLinks, { l: 200, r: 1260, t: 150, b: 1200 });
+
+    // Narrow 800x720 zoomed solution sheet (24 px side margins) still stays outside tile and clears minOben.
+    const schmal = leistePlatz({
+      links: 400,
+      oben: 151,
+      kachelLinks: 24,
+      kachelRechts: 776,
+      kachelOben: 196,
+      kachelUnten: 1260,
+      minOben: 143,
+      maxUnten: 720,
+      minLinks: 0,
+      maxRechts: 800,
+    });
+    expect(schmal.seite).toBe("rechts");
+    expect(schmal.oben).toBeGreaterThanOrEqual(143);
+    pruefeAussen(schmal, { l: 24, r: 776, t: 196, b: 1260 });
+
+    // Tile partially clipped off the left viewport edge keeps the horizontal bar inside the viewport while staying above the tile.
+    const linksRand = leistePlatz({
+      links: 22,
+      oben: 259,
+      kachelLinks: -87,
+      kachelRechts: 132,
+      kachelOben: 259,
+      kachelUnten: 625,
+      minOben: 164,
+      maxUnten: 720,
+      minLinks: 0,
+      maxRechts: 368,
+    });
+    expect(linksRand).toEqual({ links: 64, oben: 259, unterhalb: false, seite: "oben" });
+    pruefeAussen(linksRand, { l: -87, r: 132, t: 259, b: 625 });
+
+    // Extreme zoom: tile larger than viewport on all 4 sides still never places bar inside the tile.
+    const riesig = leistePlatz({
+      links: 650,
+      oben: -80,
+      kachelLinks: -100,
+      kachelRechts: 1400,
+      kachelOben: -80,
+      kachelUnten: 1200,
+      minOben: 143,
+      maxUnten: 860,
+      minLinks: 0,
+      maxRechts: 1280,
+    });
+    pruefeAussen(riesig, { l: -100, r: 1400, t: -80, b: 1200 });
   });
 });
 
@@ -358,6 +482,95 @@ describe("Leiste über der gewählten Kachel", () => {
       expect(visBottom).toBeLessThanOrEqual(720);
       // Short tile fits cleanly below itself instead of overlapping its top edge.
       expect(visTop).toBeGreaterThanOrEqual(200 * k + y);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+      for (const [k, d] of vorher) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+      if (origW) Object.defineProperty(HTMLElement.prototype, "clientWidth", origW);
+      else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      if (origH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origH);
+      else delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+      await act(async () => wbRoot.unmount());
+      wb.remove();
+    }
+  });
+
+  it("positions the floating bar outside a tall tile near the top edge (sideways) and above a group tile's title (3398)", async () => {
+    const wb = document.createElement("div");
+    wb.className = "tutor-whiteboard";
+    const wbKopf = document.createElement("div");
+    wbKopf.className = "wb-kopf";
+    const wbWerkzeuge = document.createElement("div");
+    wbWerkzeuge.className = "wb-werkzeuge";
+    wbKopf.append(wbWerkzeuge);
+    const host = document.createElement("div");
+    wb.append(wbKopf, host);
+    document.body.append(wb);
+    const wbRoot = createRoot(host);
+
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    const origW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    const origH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    const zahl = (n: HTMLElement, k: "left" | "top" | "width" | "height") => parseFloat(n.style[k]) || 0;
+    const masse = {
+      offsetLeft: (n: HTMLElement) => zahl(n, "left"),
+      offsetTop: (n: HTMLElement) => zahl(n, "top"),
+      offsetWidth: (n: HTMLElement) => zahl(n, "width") || 400,
+      offsetHeight: (n: HTMLElement) => zahl(n, "height") || 700,
+    };
+    const vorher = Object.keys(masse).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(masse)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("brett-raum") ? 1200 : 0; } });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("brett-raum") ? 720 : 0; } });
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+      if (this.classList?.contains("wb-kopf")) return { top: 0, bottom: 127, left: 0, right: 1200, width: 1200, height: 127, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      if (this.classList?.contains("wb-werkzeuge")) return { top: 93, bottom: 127, left: 457, right: 743, width: 286, height: 34, x: 457, y: 93, toJSON: () => ({}) } as DOMRect;
+      if (this.classList?.contains("brett-raum")) return { top: 0, bottom: 720, left: 0, right: 1200, width: 1200, height: 720, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      return origRect.call(this);
+    };
+
+    try {
+      const hoch: BrettLiegend = { ...GRAPH, id: "HOCH", x: 10, y: 0, b: 40, h: 70 };
+      const gruppe: BrettLiegend = { art: "gruppe", id: "GRP", titel: "Mechanik", x: 60, y: 20, b: 30, h: 20, wer: "ich" };
+      const stand: BrettStand = { ...STAND, id: "FB3398-AUSSEN", elemente: [hoch, gruppe] };
+      await act(async () => wbRoot.render(<BrettAbspielen stand={stand} aendern={aendern} />));
+      await tippe(wb.querySelector<HTMLElement>('[data-id="HOCH"]')!);
+
+      // Zoom in onto the tall tile so neither above nor below fits inside the viewport.
+      await klick(wb.querySelector<HTMLButtonElement>('button[aria-label="Auf die Kachel zoomen"]')!);
+      const bar = wb.querySelector<HTMLElement>(".kachel-leiste")!;
+      const [x, y, k] = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([\d.]+)\)/.exec(wb.querySelector<HTMLElement>(".brett-welt")!.style.transform)!.slice(1).map(Number);
+      const tileLeft = 100 * k + x;
+      const tileRight = (100 + 400) * k + x;
+      const tileTop = 0 * k + y;
+      const tileBottom = 700 * k + y;
+      const seite = bar.dataset.seite;
+      const barLeft = parseFloat(bar.style.left);
+      const barTop = parseFloat(bar.style.top);
+      // Must be strictly outside the tile bounds (above, below, right, or left), never inside.
+      if (seite === "rechts") {
+        expect(bar.classList.contains("rechts")).toBe(true);
+        expect(barLeft).toBeGreaterThanOrEqual(tileRight + LEISTE_ABSTAND - 0.5);
+      } else if (seite === "links") {
+        expect(bar.classList.contains("links")).toBe(true);
+        expect(barLeft).toBeLessThanOrEqual(tileLeft - LEISTE_ABSTAND + 0.5);
+      } else if (seite === "unten") {
+        expect(barTop).toBeGreaterThanOrEqual(tileBottom + LEISTE_ABSTAND - 0.5);
+      } else {
+        expect(barTop).toBeLessThanOrEqual(tileTop + 0.5);
+      }
+
+      // Group tile lifts bar above its `.brett-gruppe-titel`.
+      await tippe(wb.querySelector<HTMLElement>('[data-id="GRP"] .brett-gruppe-titel')!);
+      const grpBar = wb.querySelector<HTMLElement>(".kachel-leiste")!;
+      if (grpBar.dataset.seite === "oben") {
+        const [, gy, gk] = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([\d.]+)\)/.exec(wb.querySelector<HTMLElement>(".brett-welt")!.style.transform)!.slice(1).map(Number);
+        expect(parseFloat(grpBar.style.top)).toBeCloseTo(200 * gk + gy - ueberDemNamen(gruppe, gk));
+      }
     } finally {
       HTMLElement.prototype.getBoundingClientRect = origRect;
       for (const [k, d] of vorher) {
