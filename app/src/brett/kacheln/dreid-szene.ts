@@ -29,17 +29,37 @@ export interface SzeneDaten {
 
 const FELD_MAX_ANTEIL = 0.9;
 
-function kompiliereFeld(
-  feld: NonNullable<DreidElement["feld"]>,
-  namen: string[],
-): { ok: true; x: Ausdruck; y: Ausdruck; z: Ausdruck } | { ok: false; fehler: string } {
+type FeldKompiliert = { ok: true; x: Ausdruck; y: Ausdruck; z: Ausdruck } | { ok: false; fehler: string };
+
+const FELD_CACHE_MAX = 64;
+const feldCache = new Map<string, FeldKompiliert>();
+
+function kompiliereFeld(feld: NonNullable<DreidElement["feld"]>, namen: string[]): FeldKompiliert {
+  const key = JSON.stringify([feld.x, feld.y, feld.z, namen]);
+  const gecacht = feldCache.get(key);
+  if (gecacht) return gecacht;
+
+  let ergebnis: FeldKompiliert;
   const rx = parseAusdruck(feld.x, namen);
-  if (typeof rx === "string") return { ok: false, fehler: `Feld (x): ${rx}` };
-  const ry = parseAusdruck(feld.y, namen);
-  if (typeof ry === "string") return { ok: false, fehler: `Feld (y): ${ry}` };
-  const rz = parseAusdruck(feld.z, namen);
-  if (typeof rz === "string") return { ok: false, fehler: `Feld (z): ${rz}` };
-  return { ok: true, x: rx, y: ry, z: rz };
+  if (typeof rx === "string") {
+    ergebnis = { ok: false, fehler: `Feld (x): ${rx}` };
+  } else {
+    const ry = parseAusdruck(feld.y, namen);
+    if (typeof ry === "string") {
+      ergebnis = { ok: false, fehler: `Feld (y): ${ry}` };
+    } else {
+      const rz = parseAusdruck(feld.z, namen);
+      ergebnis =
+        typeof rz === "string" ? { ok: false, fehler: `Feld (z): ${rz}` } : { ok: true, x: rx, y: ry, z: rz };
+    }
+  }
+
+  if (feldCache.size >= FELD_CACHE_MAX) {
+    const aeltester = feldCache.keys().next().value;
+    if (aeltester !== undefined) feldCache.delete(aeltester);
+  }
+  feldCache.set(key, ergebnis);
+  return ergebnis;
 }
 
 /**
@@ -78,14 +98,17 @@ export function baueDreidSzene(el: DreidElement, reglerWerte: Record<string, num
       const schritt = (2 * bereich) / (gitter - 1);
       const punkte: { ort: Punkt3; v: Punkt3 }[] = [];
       let maxMag = 0;
+      const w: Record<string, number> = { ...basisWerte, x: 0, y: 0, z: 0 };
 
       for (let ix = 0; ix < gitter; ix++) {
         const px = -bereich + ix * schritt;
+        w.x = px;
         for (let iy = 0; iy < gitter; iy++) {
           const py = -bereich + iy * schritt;
+          w.y = py;
           for (let iz = 0; iz < gitter; iz++) {
             const pz = -bereich + iz * schritt;
-            const w = { ...basisWerte, x: px, y: py, z: pz };
+            w.z = pz;
             const vx = komp.x(w);
             const vy = komp.y(w);
             const vz = komp.z(w);

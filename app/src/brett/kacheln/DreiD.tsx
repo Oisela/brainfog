@@ -72,13 +72,24 @@ const FARB_FALLBACK: Record<Farbe, string> = {
   lavendel: "#625e96",
 };
 
-function cssToken(el: Element, token: string, fallback: string): string {
-  const wert = typeof getComputedStyle === "function" ? getComputedStyle(el).getPropertyValue(token).trim() : "";
-  return wert || fallback;
+function leseStil(el: Element): CSSStyleDeclaration | null {
+  return typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
 }
 
-function farbeWert(el: Element, farbe: Farbe): string {
-  return cssToken(el, FARB_TOKEN[farbe], FARB_FALLBACK[farbe]);
+function tokenAusStil(stil: CSSStyleDeclaration | null, token: string, fallback: string): string {
+  return stil?.getPropertyValue(token).trim() || fallback;
+}
+
+function macheFarbAufloeser(stil: CSSStyleDeclaration | null): (farbe: Farbe) => string {
+  const cache = new Map<Farbe, string>();
+  return (farbe: Farbe) => {
+    let wert = cache.get(farbe);
+    if (wert === undefined) {
+      wert = tokenAusStil(stil, FARB_TOKEN[farbe], FARB_FALLBACK[farbe]);
+      cache.set(farbe, wert);
+    }
+    return wert;
+  };
 }
 
 function initWerte(regler?: BrettRegler[]): Record<string, number> {
@@ -121,14 +132,143 @@ function bodyGeometrie(form: "kugel" | "quader" | "zylinder"): THREE.BufferGeome
   return new THREE.BoxGeometry(1, 1, 1);
 }
 
+interface FeldPfeilEintrag {
+  gruppe: THREE.Group;
+  schaft: THREE.Line;
+  kopf: THREE.Mesh;
+}
+
+interface FeldPfeilPool {
+  gruppe: THREE.Group;
+  schaftGeo: THREE.BufferGeometry;
+  kopfGeo: THREE.ConeGeometry;
+  materialien: Map<Farbe, { schaft: THREE.LineBasicMaterial; kopf: THREE.MeshBasicMaterial }>;
+  eintraege: FeldPfeilEintrag[];
+}
+
+const SCRATCH_DELTA = new THREE.Vector3();
+const SCRATCH_ACHSE = new THREE.Vector3();
+
+function erstelleFeldPool(): FeldPfeilPool {
+  const schaftGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 1, 0),
+  ]);
+  const kopfGeo = new THREE.ConeGeometry(0.5, 1, 5, 1);
+  // Tip sits at y = 0, base at y = -1 so placing at y = len aligns tip with `nach`.
+  kopfGeo.translate(0, -0.5, 0);
+  return {
+    gruppe: new THREE.Group(),
+    schaftGeo,
+    kopfGeo,
+    materialien: new Map(),
+    eintraege: [],
+  };
+}
+
+function holePoolMaterial(
+  pool: FeldPfeilPool,
+  farbe: Farbe,
+  hex: string,
+): { schaft: THREE.LineBasicMaterial; kopf: THREE.MeshBasicMaterial } {
+  let mats = pool.materialien.get(farbe);
+  if (!mats) {
+    mats = {
+      schaft: new THREE.LineBasicMaterial({ color: hex }),
+      kopf: new THREE.MeshBasicMaterial({ color: hex }),
+    };
+    pool.materialien.set(farbe, mats);
+  } else {
+    mats.schaft.color.set(hex);
+    mats.kopf.color.set(hex);
+  }
+  return mats;
+}
+
+function aktualisiereFeldPool(
+  pool: FeldPfeilPool,
+  pfeile: readonly SzenePfeil[],
+  b: number,
+  holeFarbe: (farbe: Farbe) => string,
+) {
+  const aktualisierteFarben = new Set<Farbe>();
+  let aktiv = 0;
+
+  for (const p of pfeile) {
+    SCRATCH_DELTA.set(p.nach[0] - p.von[0], p.nach[1] - p.von[1], p.nach[2] - p.von[2]);
+    const len = SCRATCH_DELTA.length();
+    if (len <= 0) continue;
+    SCRATCH_DELTA.divideScalar(len);
+
+    let mats = pool.materialien.get(p.farbe);
+    if (!mats || !aktualisierteFarben.has(p.farbe)) {
+      mats = holePoolMaterial(pool, p.farbe, holeFarbe(p.farbe));
+      aktualisierteFarben.add(p.farbe);
+    }
+
+    let eintrag = pool.eintraege[aktiv];
+    if (!eintrag) {
+      const gruppe = new THREE.Group();
+      const schaft = new THREE.Line(pool.schaftGeo, mats.schaft);
+      const kopf = new THREE.Mesh(pool.kopfGeo, mats.kopf);
+      gruppe.add(schaft, kopf);
+      pool.gruppe.add(gruppe);
+      eintrag = { gruppe, schaft, kopf };
+      pool.eintraege.push(eintrag);
+    } else if (eintrag.schaft.material !== mats.schaft) {
+      eintrag.schaft.material = mats.schaft;
+      eintrag.kopf.material = mats.kopf;
+    }
+
+    eintrag.gruppe.visible = true;
+    eintrag.gruppe.position.set(p.von[0], p.von[1], p.von[2]);
+    if (SCRATCH_DELTA.y > 0.99999) {
+      eintrag.gruppe.quaternion.set(0, 0, 0, 1);
+    } else if (SCRATCH_DELTA.y < -0.99999) {
+      eintrag.gruppe.quaternion.set(1, 0, 0, 0);
+    } else {
+      SCRATCH_ACHSE.set(SCRATCH_DELTA.z, 0, -SCRATCH_DELTA.x).normalize();
+      eintrag.gruppe.quaternion.setFromAxisAngle(SCRATCH_ACHSE, Math.acos(SCRATCH_DELTA.y));
+    }
+
+    const kopfLen = Math.min(len * 0.28, b * 0.14 * 0.7);
+    const kopfBreite = kopfLen * 0.45;
+    eintrag.schaft.scale.set(1, Math.max(0.0001, len - kopfLen), 1);
+    eintrag.kopf.position.set(0, len, 0);
+    eintrag.kopf.scale.set(kopfBreite, kopfLen, kopfBreite);
+    aktiv++;
+  }
+
+  for (let i = aktiv; i < pool.eintraege.length; i++) {
+    pool.eintraege[i]!.gruppe.visible = false;
+  }
+}
+
+function disposeFeldPool(pool: FeldPfeilPool) {
+  pool.gruppe.clear();
+  pool.eintraege.length = 0;
+  pool.schaftGeo.dispose();
+  pool.kopfGeo.dispose();
+  for (const mats of pool.materialien.values()) {
+    mats.schaft.dispose();
+    mats.kopf.dispose();
+  }
+  pool.materialien.clear();
+}
+
 interface GlKontext {
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
-  gruppe: THREE.Group;
+  statischGruppe: THREE.Group;
+  elementeGruppe: THREE.Group;
+  feldPool: FeldPfeilPool;
+  rahmenMat: THREE.LineBasicMaterial | null;
+  achsenMat: THREE.LineBasicMaterial | null;
   roots: Root[];
   renderNow: () => void;
   dom: HTMLCanvasElement;
   bereichKey: string;
+  elementeKey: string;
 }
 
 function startKameraPosition(b: number, host: HTMLElement): THREE.Vector3 {
@@ -159,7 +299,18 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
   const lastView = useRef<{ key: string; position: THREE.Vector3 } | null>(null);
   const [inView, setInView] = useState(false);
   const [glFehler, setGlFehler] = useState(false);
+  const [themaTakt, setThemaTakt] = useState(0);
   const webgl = useWebglSlot(inView, true);
+
+  useEffect(() => {
+    if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
+    const observer = new MutationObserver(() => setThemaTakt((n) => n + 1));
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-grund-hell", "data-grund-dunkel", "data-akzent"],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const host = szeneHost.current;
@@ -193,8 +344,10 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
     host.appendChild(labelRenderer.domElement);
 
     const scene = new THREE.Scene();
-    const gruppe = new THREE.Group();
-    scene.add(gruppe);
+    const statischGruppe = new THREE.Group();
+    const elementeGruppe = new THREE.Group();
+    const feldPool = erstelleFeldPool();
+    scene.add(statischGruppe, elementeGruppe, feldPool.gruppe);
     scene.add(new THREE.AmbientLight(0xffffff, 0.8));
     const licht1 = new THREE.DirectionalLight(0xffffff, 0.85);
     licht1.position.set(4, 3, 6);
@@ -234,7 +387,20 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     observer?.observe(host);
 
-    const gl = { camera, controls, gruppe, roots, renderNow, dom: renderer.domElement, bereichKey: "" };
+    const gl: GlKontext = {
+      camera,
+      controls,
+      statischGruppe,
+      elementeGruppe,
+      feldPool,
+      rahmenMat: null,
+      achsenMat: null,
+      roots,
+      renderNow,
+      dom: renderer.domElement,
+      bereichKey: "",
+      elementeKey: "",
+    };
     glRef.current = gl;
     resize();
 
@@ -243,7 +409,9 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
       observer?.disconnect();
       controls.removeEventListener("change", renderNow);
       controls.dispose();
-      disposeGruppe(gruppe, roots);
+      disposeGruppe(statischGruppe, []);
+      disposeGruppe(elementeGruppe, roots);
+      disposeFeldPool(feldPool);
       renderer.forceContextLoss();
       renderer.dispose();
       renderer.domElement.remove();
@@ -266,9 +434,13 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
     const host = szeneHost.current;
     if (!gl || !host) return;
 
-    disposeGruppe(gl.gruppe, gl.roots);
+    const stil = leseStil(host);
+    const holeFarbe = macheFarbAufloeser(stil);
+    const rahmenFarbe = tokenAusStil(stil, "--rule", "#cdd1d5");
+    const achsenFarbe = tokenAusStil(stil, "--muted", "#5c636e");
     const b = szene.bereich;
     const schluessel = `${el.id}:${b}`;
+
     if (gl.bereichKey !== schluessel) {
       gl.bereichKey = schluessel;
       const position = lastView.current?.key === schluessel ? lastView.current.position : startKameraPosition(b, host);
@@ -278,86 +450,96 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
       gl.camera.updateProjectionMatrix();
       gl.controls.target.set(0, 0, 0);
       gl.controls.update();
-    }
 
-    const boxGeo = new THREE.BoxGeometry(2 * b, 2 * b, 2 * b);
-    const kantenGeo = new THREE.EdgesGeometry(boxGeo);
-    boxGeo.dispose();
-    const rahmenMat = new THREE.LineBasicMaterial({
-      color: cssToken(host, "--rule", "#cdd1d5"),
-      transparent: true,
-      opacity: 0.75,
-    });
-    gl.gruppe.add(new THREE.LineSegments(kantenGeo, rahmenMat));
-
-    const achsenMat = new THREE.LineBasicMaterial({
-      color: cssToken(host, "--muted", "#5c636e"),
-      transparent: true,
-      opacity: 0.55,
-    });
-    const achsen: [string, Punkt3, Punkt3, Punkt3][] = [
-      ["x", [-b, 0, 0], [b, 0, 0], [b * 1.08, 0, 0]],
-      ["y", [0, -b, 0], [0, b, 0], [0, b * 1.08, 0]],
-      ["z", [0, 0, -b], [0, 0, b], [0, 0, b * 1.08]],
-    ];
-    for (const [name, von, nach, ort] of achsen) {
-      const geo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(...von),
-        new THREE.Vector3(...nach),
-      ]);
-      gl.gruppe.add(new THREE.Line(geo, achsenMat));
-      const div = document.createElement("div");
-      div.className = "brett-dreid-achse";
-      div.textContent = name;
-      const label = new CSS2DObject(div);
-      label.position.set(...ort);
-      gl.gruppe.add(label);
-    }
-
-    for (const k of szene.koerper) {
-      const mat = new THREE.MeshStandardMaterial({
-        color: farbeWert(host, k.farbe),
-        roughness: 0.85,
-        metalness: 0,
+      disposeGruppe(gl.statischGruppe, []);
+      const boxGeo = new THREE.BoxGeometry(2 * b, 2 * b, 2 * b);
+      const kantenGeo = new THREE.EdgesGeometry(boxGeo);
+      boxGeo.dispose();
+      const rahmenMat = new THREE.LineBasicMaterial({
+        color: rahmenFarbe,
         transparent: true,
-        opacity: 0.38,
-        // Keep enclosed arrows visible regardless of draw order.
-        depthWrite: false,
+        opacity: 0.75,
       });
-      const mesh = new THREE.Mesh(bodyGeometrie(k.form), mat);
-      mesh.position.set(...k.ort);
-      mesh.scale.set(...k.mass);
-      gl.gruppe.add(mesh);
+      gl.rahmenMat = rahmenMat;
+      gl.statischGruppe.add(new THREE.LineSegments(kantenGeo, rahmenMat));
+
+      const achsenMat = new THREE.LineBasicMaterial({
+        color: achsenFarbe,
+        transparent: true,
+        opacity: 0.55,
+      });
+      gl.achsenMat = achsenMat;
+      const achsen: [string, Punkt3, Punkt3, Punkt3][] = [
+        ["x", [-b, 0, 0], [b, 0, 0], [b * 1.08, 0, 0]],
+        ["y", [0, -b, 0], [0, b, 0], [0, b * 1.08, 0]],
+        ["z", [0, 0, -b], [0, 0, b], [0, 0, b * 1.08]],
+      ];
+      for (const [name, von, nach, ort] of achsen) {
+        const geo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(...von),
+          new THREE.Vector3(...nach),
+        ]);
+        gl.statischGruppe.add(new THREE.Line(geo, achsenMat));
+        const div = document.createElement("div");
+        div.className = "brett-dreid-achse";
+        div.textContent = name;
+        const label = new CSS2DObject(div);
+        label.position.set(...ort);
+        gl.statischGruppe.add(label);
+      }
+    } else {
+      gl.rahmenMat?.color.set(rahmenFarbe);
+      gl.achsenMat?.color.set(achsenFarbe);
     }
 
-    const addPfeil = (p: SzenePfeil, kopfFaktor = 1) => {
-      const delta = new THREE.Vector3(p.nach[0] - p.von[0], p.nach[1] - p.von[1], p.nach[2] - p.von[2]);
-      const len = delta.length();
-      if (len <= 0) return;
-      const dir = delta.divideScalar(len);
-      const origin = new THREE.Vector3(...p.von);
-      const kopfLen = Math.min(len * 0.28, b * 0.14 * kopfFaktor);
-      const pfeil = new THREE.ArrowHelper(dir, origin, len, farbeWert(host, p.farbe), kopfLen, kopfLen * 0.45);
-      gl.gruppe.add(pfeil);
+    const elementeKey = JSON.stringify([schluessel, themaTakt, szene.koerper, szene.pfeile]);
+    if (gl.elementeKey !== elementeKey) {
+      gl.elementeKey = elementeKey;
+      disposeGruppe(gl.elementeGruppe, gl.roots);
 
-      if (p.text) {
-        const div = document.createElement("div");
-        div.className = "brett-dreid-text";
-        const root = createRoot(div);
-        root.render(<Text text={p.text} />);
-        gl.roots.push(root);
-        const label = new CSS2DObject(div);
-        // Past the head, not on it (test Z1: "E" and "+q" covered their arrow heads).
-        label.position.copy(new THREE.Vector3(...p.nach).addScaledVector(dir, kopfLen * 1.2));
-        gl.gruppe.add(label);
+      for (const k of szene.koerper) {
+        const mat = new THREE.MeshStandardMaterial({
+          color: holeFarbe(k.farbe),
+          roughness: 0.85,
+          metalness: 0,
+          transparent: true,
+          opacity: 0.38,
+          // Keep enclosed arrows visible regardless of draw order.
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(bodyGeometrie(k.form), mat);
+        mesh.position.set(...k.ort);
+        mesh.scale.set(...k.mass);
+        gl.elementeGruppe.add(mesh);
       }
-    };
 
-    for (const p of szene.pfeile) addPfeil(p, 1);
-    for (const p of szene.feldPfeile) addPfeil(p, 0.7);
+      for (const p of szene.pfeile) {
+        const delta = new THREE.Vector3(p.nach[0] - p.von[0], p.nach[1] - p.von[1], p.nach[2] - p.von[2]);
+        const len = delta.length();
+        if (len <= 0) continue;
+        const dir = delta.divideScalar(len);
+        const origin = new THREE.Vector3(...p.von);
+        const kopfLen = Math.min(len * 0.28, b * 0.14);
+        const pfeil = new THREE.ArrowHelper(dir, origin, len, holeFarbe(p.farbe), kopfLen, kopfLen * 0.45);
+        gl.elementeGruppe.add(pfeil);
 
+        if (p.text) {
+          const div = document.createElement("div");
+          div.className = "brett-dreid-text";
+          const root = createRoot(div);
+          root.render(<Text text={p.text} />);
+          gl.roots.push(root);
+          const label = new CSS2DObject(div);
+          // Past the head, not on it (test Z1: "E" and "+q" covered their arrow heads).
+          label.position.copy(new THREE.Vector3(...p.nach).addScaledVector(dir, kopfLen * 1.2));
+          gl.elementeGruppe.add(label);
+        }
+      }
+    }
+
+    aktualisiereFeldPool(gl.feldPool, szene.feldPfeile, b, holeFarbe);
     gl.renderNow();
-  }, [szene, el.id, webgl]);
+  }, [szene, el.id, webgl, themaTakt]);
 
   return (
     <div className="brett-el brett-dreid" data-id={el.id} style={style}>
