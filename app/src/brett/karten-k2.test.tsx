@@ -101,15 +101,20 @@ describe("Karten ausschnitt und frage", () => {
     box.remove();
   });
 
-  const zeige = (s: BrettStand) => {
+  const zeige = async (s: BrettStand) => {
     stand = s;
-    return act(async () =>
+    if (s.elemente.some((e) => e.art === "ausschnitt")) await import("./AusschnittKarte");
+    await act(async () => {
       root.render(
         <div onKeyDown={(e) => e.key === "Enter" && weiter()}>
           <BrettFlaeche stand={s} />
         </div>,
-      ),
-    );
+      );
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
   };
   const k = (id: string) => box.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
   const knoepfe = () => [...k("f").querySelectorAll("button")];

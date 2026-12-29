@@ -224,7 +224,7 @@ body:has(.testvault-streifen) :is(
 .dev-rekorder-punkt {
   width: 0.5rem;
   height: 0.5rem;
-  border-radius: var(--r-rund);
+  border-radius: 50%;
   border: 1.5px solid currentColor;
   background: transparent;
   flex: none;

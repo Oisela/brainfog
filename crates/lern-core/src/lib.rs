@@ -62,6 +62,7 @@ pub mod heute;
 pub mod id;
 pub mod ideen;
 pub mod index;
+pub mod json_auszug;
 pub mod kalender;
 pub mod kapitel_graph;
 pub mod karten;

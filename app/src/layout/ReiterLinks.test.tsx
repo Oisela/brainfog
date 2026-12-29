@@ -54,7 +54,7 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     ziel.remove();
   });
 
-  const zeige = (aktiv: "heute" | "tutor" | "dateien" | "tafel" | "einstellungen") =>
+  const zeige = (aktiv: "heute" | "tutor" | "gehirn" | "dateien" | "tafel" | "einstellungen") =>
     act(async () => root.render(<ReiterLinks aktiv={aktiv} onWaehle={onWaehle} />));
   const eintraege = () => [...ziel.querySelectorAll(".reiter-verlauf-eintrag")].map((e) => e.textContent);
   const knopf = (name: string) => ziel.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
@@ -374,5 +374,19 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     await zeige("tutor");
     expect(eintraege()).toEqual(["Beugung", "Gitter"]);
     expect(tutorBrett.zustand()?.titel).toBe("Beugung");
+  });
+
+  it("skips whiteboardsListe while collapsed across view switches and loads it when expanded (BF-P20)", async () => {
+    liste.mockClear();
+    for (const ansicht of ["heute", "einstellungen", "gehirn", "dateien"] as const) {
+      await zeige(ansicht);
+      expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
+    }
+    expect(liste).not.toHaveBeenCalled();
+
+    await act(async () => knopf("Tutor-Verlauf ausklappen").click());
+    expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
+    expect(liste).toHaveBeenCalledTimes(1);
+    expect(eintraege()).toEqual(["Fresnel", "Gitter"]);
   });
 });

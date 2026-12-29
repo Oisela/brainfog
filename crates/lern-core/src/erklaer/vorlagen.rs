@@ -1,6 +1,7 @@
 //! The library of Erklärkachel templates (0.8.9, H3): finished pages on the frame `Erklaer`, each
-//! with steps, parts and sliders, that the tutor takes, changes freely or rewrites. They stand in
-//! the context of the preparation, so choosing one costs no round. `docs/format/erklaerkachel.md`.
+//! with steps, parts and sliders, that the tutor takes, changes freely or rewrites. The context of
+//! the preparation carries only a compact index; full HTML is fetched on demand via
+//! `erklaer_vorlagen`. `docs/format/erklaerkachel.md`.
 
 use super::bibliothek;
 
@@ -57,16 +58,21 @@ pub const VORLAGEN: &[Vorlage] = &[
 /// #2206: the y of an SVG runs down, so a minimum drawn by habit came out as a maximum.
 pub const SVG_Y_ACHSE: &str = "**SVG-y-Achse:** y = 0 ist oben, y wächst nach unten. Ein größerer Funktionswert hat ein KLEINERES y (`y = y0 - s * f`). Eine konvexe Parabel mit Minimum (etwa <H>(β) über E_0) öffnet nach oben: ihr Scheitel hat ein GRÖSSERES y als die Enden. Eine Kurve über der unteren Schranke E_0 hat überall ein KLEINERES y als die E_0-Linie. Prüf das vor dem Schicken.";
 
-/// The list for the context of the preparation: each template with key, title, description and
-/// its page, the frame first. After them the guide to the library of finished tiles and its
-/// index; their pages stay with `erklaer_vorlagen`, or the order would grow with every tile.
+/// Compact index for the context of the preparation: `SVG_Y_ACHSE`, each template's key, title and
+/// one-line description (full HTML stays on demand via `erklaer_vorlagen`), followed by the guide
+/// to the library of finished tiles and its index.
 pub fn kontext() -> String {
-    let mut aus = String::from("# Vorlagen der Erklärkachel\n\nNimm eine, ändere frei (auch Teile herausnehmen) oder schreib neu auf dem Grundgerüst. Schicken als `Quelle::Geruest`.\n");
-    aus.push_str(&format!("\n{SVG_Y_ACHSE}\n"));
+    let mut aus = String::from(
+        "# Vorlagen der Erklärkachel\n\n\
+         Hol das volle HTML bei Bedarf mit `erklaer_vorlagen` (`key`). \
+         Nimm eine, ändere frei (auch Teile herausnehmen) oder schreib neu auf dem Grundgerüst. \
+         Schicken als `Quelle::Geruest`.\n",
+    );
+    aus.push_str(&format!("\n{SVG_Y_ACHSE}\n\n"));
     for v in VORLAGEN {
         aus.push_str(&format!(
-            "\n## `{}`: {}\n\n{}\n\n```html\n{}```\n",
-            v.key, v.titel, v.beschreibung, v.html
+            "- `{}`: {} — {}\n",
+            v.key, v.titel, v.beschreibung
         ));
     }
     aus.push('\n');
@@ -166,11 +172,28 @@ mod tests {
     }
 
     #[test]
-    fn the_context_lists_every_template_with_its_page() {
+    fn the_context_is_a_compact_index_without_raw_html() {
         let k = kontext();
+        assert!(k.len() < 8_000, "kontext too large: {} bytes", k.len());
+        assert!(k.contains(SVG_Y_ACHSE));
+        assert!(k.contains("erklaer_vorlagen"));
+        for key in [
+            "geruest",
+            "funktion",
+            "strahlengang",
+            "feldlinien",
+            "vektoren",
+            "3d",
+        ] {
+            assert!(k.contains(&format!("`{key}`")), "missing key {key}");
+        }
         for t in VORLAGEN {
             assert!(k.contains(&format!("`{}`: {}", t.key, t.titel)));
-            assert!(k.contains(t.html));
+            assert!(k.contains(t.beschreibung), "{}", t.key);
+            assert!(!k.contains(t.html), "raw html leaked for {}", t.key);
+        }
+        for verboten in ["```html", "<svg", "<script>"] {
+            assert!(!k.contains(verboten), "kontext must not contain {verboten}");
         }
         assert!(k.find("`geruest`").unwrap() < k.find("`funktion`").unwrap());
     }
@@ -180,10 +203,10 @@ mod tests {
     #[test]
     fn the_context_ends_with_the_guide_to_the_library_and_its_index_without_the_pages() {
         let k = kontext();
-        let ende = format!("```\n\n{}\n{}", bibliothek::LEITFADEN, bibliothek::index());
+        let ende = format!("\n{}\n{}", bibliothek::LEITFADEN, bibliothek::index());
         assert!(k.ends_with(&ende), "{k}");
-        let letzte = VORLAGEN.last().unwrap().html;
-        assert!(k.find(letzte).unwrap() < k.find(bibliothek::LEITFADEN).unwrap());
+        let letzte = format!("`{}`", VORLAGEN.last().unwrap().key);
+        assert!(k.find(&letzte).unwrap() < k.find(bibliothek::LEITFADEN).unwrap());
         for b in bibliothek::BIBLIOTHEK {
             assert!(k.contains(&format!("- `{}`: {}\n", b.key, b.titel)));
             assert!(

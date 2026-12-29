@@ -1,13 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { PdfFenster } from "../ansichten/PdfFenster";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { obersterDialog } from "../design/Dialog";
 import { NavigationKontext, useNavigation, type LernZiel, type Navigation } from "../layout/navigation";
 import { aktionFuer, istAltGr, istTutorTaste, istZeigenTaste, verlaufSchritt, type Taste } from "../layout/tastatur";
 import { AppletFlaeche } from "../lernen/AppletBuehne";
-import { Lernen } from "../lernen/Lernen";
 import { lies, schreib } from "../einstellungen/speicher";
 import { useZiehBreite } from "../layout/ziehbreite";
 import { useZielOeffnen } from "../steuerung/ziel";
+
+const PdfFenster = lazy(() => import("../ansichten/PdfFenster").then((m) => ({ default: m.PdfFenster })));
+const Lernen = lazy(() => import("../lernen/Lernen").then((m) => ({ default: m.Lernen })));
 import { tauriBuehnenApi, type BuehnenApi, type BuehnenBefehl, type BuehnenGesendet, type BuehnenSpalte } from "./api";
 import { useBildAnfragen } from "./bild";
 import { useGeteilt } from "./geteilt";
@@ -119,7 +120,9 @@ function FensterLektion({ g, frisch }: AnzeigeProps<"lektion">) {
           setRunde((r) => r + 1);
         }}
       />
-      <Lernen key={runde} />
+      <Suspense fallback={null}>
+        <Lernen key={runde} />
+      </Suspense>
     </NavigationKontext.Provider>
   );
 }
@@ -155,7 +158,9 @@ function LinkFrage({ g, api, onFehler, onSchliessen }: AnzeigeProps<"link">) {
 /** What each kind of content looks like in the window. A new `art` adds its own. */
 const ANZEIGEN: { [A in Art]: (p: AnzeigeProps<A>) => ReactNode } = {
   pdf: ({ g, seite, onFehler }) => (
-    <PdfFenster datei={g.datei} seite={g.seite} sprung={{ seite: g.seite, nr: g.nr, markiere: g.markiere }} onFehler={onFehler} imFenster={seite === "links" ? "links" : true} />
+    <Suspense fallback={null}>
+      <PdfFenster datei={g.datei} seite={g.seite} sprung={{ seite: g.seite, nr: g.nr, markiere: g.markiere }} onFehler={onFehler} imFenster={seite === "links" ? "links" : true} />
+    </Suspense>
   ),
   applet: ({ g }) => <AppletFlaeche appletKey={g.key} />,
   tafel: ({ g }) => <TafelFlaeche id={g.tafel} />,

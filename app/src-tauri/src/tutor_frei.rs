@@ -3952,28 +3952,24 @@ pub struct BlattGelesenAntwort {
     pub warnungen: Vec<String>,
 }
 
-/// One paid call: the learner handed in the file, that is the click.
-#[tauri::command]
-pub async fn tutor_blatt_lesen(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    tutor: State<'_, TutorState>,
+async fn blatt_lesen_mit<A, F, Fut>(
+    state: &AppState,
+    tutor: &TutorState,
     datei: BlattDatei,
-) -> Result<BlattGelesenAntwort, String> {
-    let vault = aktueller_vault(&state)?;
+    motor_laden: F,
+) -> Result<BlattGelesenAntwort, String>
+where
+    A: Anbieter,
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<A, String>>,
+{
+    let vault = aktueller_vault(state)?;
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
     let quelle = blatt_quelle(datei)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let v = verbindungen::standard_verbindung(&app, Tutor::Vorbereiten)?;
-    let motor = verbindungen::motor_fuer(
-        &app,
-        &tutor,
-        &v,
-        v.modelle.normal.clone(),
-        "low",
-        BLATT_MAX_TOKENS,
-        true,
-    )
-    .await?;
+    let motor = motor_laden().await?;
+    // Re-check after async motor/token load in case a written exam started while waiting.
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
     let heute = Local::now().date_naive();
     let g = blatt_lesen(&motor, &vault, &quelle, heute)
         .await
@@ -3991,6 +3987,30 @@ pub async fn tutor_blatt_lesen(
         kosten_usd: g.kosten_usd,
         warnungen: g.warnungen,
     })
+}
+
+/// One paid call: the learner handed in the file, that is the click.
+#[tauri::command]
+pub async fn tutor_blatt_lesen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    datei: BlattDatei,
+) -> Result<BlattGelesenAntwort, String> {
+    blatt_lesen_mit(&state, &tutor, datei, || async {
+        let v = verbindungen::standard_verbindung(&app, Tutor::Vorbereiten)?;
+        verbindungen::motor_fuer(
+            &app,
+            &tutor,
+            &v,
+            v.modelle.normal.clone(),
+            "low",
+            BLATT_MAX_TOKENS,
+            true,
+        )
+        .await
+    })
+    .await
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -8464,5 +8484,107 @@ mod tests {
         assert_eq!(doppelt.matches(AB_KOPF).count(), 1);
         assert_eq!(doppelt.matches(ACE_KOPF).count(), 1);
         assert_eq!(doppelt.matches("# Modell-Leitplanken").count(), 1);
+    }
+
+    #[test]
+    fn aktive_schriftliche_pruefung_sperrt_tutor_blatt_lesen_ohne_llm() {
+        let (_dir, state, _vault, _probe_id) = crate::pruefung::test_aktive_schriftliche_pruefung();
+        let tutor = TutorState::default();
+        let err = tauri::async_runtime::block_on(blatt_lesen_mit(
+            &state,
+            &tutor,
+            BlattDatei {
+                text: Some("Aufgabe 1: Berechne das Integral.".into()),
+                ..Default::default()
+            },
+            || async {
+                panic!("LLM must not be called while written exam is active");
+                #[allow(unreachable_code)]
+                Err::<lern_ki_http::Client, String>(String::new())
+            },
+        ))
+        .unwrap_err();
+        assert!(err.contains("stummgeschaltet"), "{err}");
+    }
+
+    #[test]
+    fn pruefungsstart_waehrend_motor_laden_sperrt_blatt_lesen_vor_llm() {
+        struct NieAnbieter;
+        impl Anbieter for NieAnbieter {
+            fn modell_name(&self) -> &str {
+                "nie"
+            }
+            fn antwort_grenze(&self) -> u32 {
+                1024
+            }
+            fn schaetze_bitte(&self, _: &lern_core::dialog::Bitte) -> u64 {
+                10
+            }
+            async fn sende_bitte(
+                &self,
+                _: &lern_core::dialog::Bitte,
+                _: &mut (dyn FnMut(&str) + Send),
+            ) -> Result<lern_core::dialog::Zug, lern_ki_http::HttpFehler> {
+                panic!("LLM must not be called if written exam started during motor_laden");
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let fach =
+            lern_core::objekte::create(&vault, lern_core::objekte::Typ::Fach, "Physik", None)
+                .unwrap();
+        let state = AppState::default();
+        crate::open_vault(&state, dir.path()).unwrap();
+        let erg = crate::pruefung::import_speichern_von(
+            &state,
+            &lern_core::altpruefung_import::ImportEntwurf {
+                fach: fach.id().unwrap().to_string(),
+                titel: "Klausur TOCTOU".into(),
+                datum: None,
+                pruefer: None,
+                dauer_min: Some(90),
+                hilfsmittel: Vec::new(),
+                pdf_pfad: None,
+                aufgespart: true,
+                aufgaben: vec![lern_core::altpruefung_import::ImportAufgabe {
+                    nr: "1".into(),
+                    titel: "Aufgabe 1".into(),
+                    punkte: 10.0,
+                    thema: None,
+                    pdf_seite: None,
+                    text: None,
+                }],
+            },
+        )
+        .unwrap();
+        let tutor = TutorState::default();
+        let pruefung_id = erg.id.to_string();
+        let err = tauri::async_runtime::block_on(blatt_lesen_mit(
+            &state,
+            &tutor,
+            BlattDatei {
+                text: Some("Aufgabe 1: Berechne das Integral.".into()),
+                ..Default::default()
+            },
+            || async {
+                crate::pruefung::probe_starten_optionen_von(
+                    &state,
+                    &pruefung_id,
+                    &lern_core::probepruefung::ProbeStartOptionen {
+                        limit_min: None,
+                        zeit_aktiv: false,
+                        schreib_modus: Some("app".into()),
+                        zwischen_korrektur: false,
+                        brett_id: None,
+                    },
+                )
+                .unwrap();
+                Ok(NieAnbieter)
+            },
+        ))
+        .unwrap_err();
+        assert!(err.contains("stummgeschaltet"), "{err}");
     }
 }

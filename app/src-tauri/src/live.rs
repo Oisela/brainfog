@@ -379,6 +379,18 @@ impl LiveState {
     pub(crate) fn ausgabe_offen(&self) -> bool {
         sperre(&self.wach).is_some()
     }
+
+    #[cfg(test)]
+    pub(crate) fn test_starte_sitzung(&self) -> Arc<AtomicBool> {
+        beginne(self).expect("test live session should start")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_ist_aktiv(&self) -> bool {
+        sperre(&self.ende)
+            .as_ref()
+            .is_some_and(|e| !e.load(Ordering::SeqCst))
+    }
 }
 
 #[cfg(feature = "sprache")]

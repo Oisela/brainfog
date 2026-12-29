@@ -417,7 +417,7 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-vollbild);
-  background: var(--bg);
+  background: var(--paper);
   display: flex;
   flex-direction: column;
   overflow: auto;
@@ -429,7 +429,7 @@
   gap: var(--s3);
   min-height: 100%;
   padding: var(--s3);
-  background: var(--bg);
+  background: var(--paper);
   color: var(--ink);
   box-sizing: border-box;
 }
@@ -524,7 +524,7 @@
   padding: 0 var(--s3);
   background: var(--ok);
   border-color: var(--ok);
-  color: var(--bg);
+  color: var(--paper);
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;

@@ -3,7 +3,7 @@ import { AppletRahmen } from "../applet/AppletRahmen";
 import { Dialog } from "../design/Dialog";
 import { tauriLernApi, type LernApi } from "./api";
 import { useFarbschema } from "./farbschema";
-import { ladeApplet } from "./Lernen";
+import { ladeApplet } from "./applet-laden";
 import type { AppletLage } from "./Spieler";
 import "./lernen.css";
 

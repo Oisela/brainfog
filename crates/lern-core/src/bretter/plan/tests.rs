@@ -2755,13 +2755,13 @@ fn preparation_reads_every_selected_page_before_planning() {
     assert_eq!(gelesen, vb.gelesen);
     assert_eq!(
         gelesen,
-        ["Elektrostatik.pdf: gewählte Seiten 7–38, bis Seite 8 gelesen, den Rest liest er in 3 Stücken"]
+        ["Elektrostatik.pdf: gewählte Seiten 7–38, bis Seite 8 gelesen, den Rest liest er in 1 Stück"]
     );
     assert!(vb.auftrag.contains("Fach: T3"));
     assert!(vb.auftrag.contains("Thema: Wellen"));
     assert!(vb.auftrag.contains("PDF-Seiten 7–38"));
-    // Codex review: one call must not grow with the selection. What goes along stays within the
-    // budget; every later page is in a piece of at most 10 pages, `datei_lesen`'s own limit.
+    // One call must not grow with the selection. What goes along stays within the budget;
+    // remaining PDF pages are bundled into chunks up to ESKALATION_BEREICH_SEITEN via `pdf_seiten`.
     for seite in [7, 8] {
         assert!(vb
             .auftrag
@@ -2772,14 +2772,16 @@ fn preparation_reads_every_selected_page_before_planning() {
         .map(|s| seiten[s as usize - 1].text.chars().count())
         .sum();
     assert!(mitgegeben <= MAX_KONTEXT_ZEICHEN, "{mitgegeben}");
-    for (i, (a, e)) in [(9, 18), (19, 28), (29, 38)].iter().enumerate() {
-        assert!(
-            vb.auftrag
-                .contains(&format!("- Stück {}: `seite`: {a} (Seiten {a}–{e})", i + 1)),
-            "Stück {a}–{e} fehlt"
-        );
-    }
-    assert!(vb.auftrag.contains("`datei_lesen`"));
+    assert!(
+        vb.auftrag
+            .contains("- Stück 1: `von`: 9, `bis`: 38, `eskalation: true` (Seiten 9–38)"),
+        "Stück 9–38 fehlt: {}",
+        vb.auftrag
+    );
+    assert!(vb
+        .auftrag
+        .contains("`pdf_seiten` (`quelle`: `T3/Skriptum/Elektrostatik.pdf`)"));
+    assert!(!vb.auftrag.contains("eins nach dem anderen"));
     for seite in [1, 6, 39, 40] {
         assert!(!vb.auftrag.contains(&format!("[Seite {seite}]")));
     }
