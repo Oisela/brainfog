@@ -2,17 +2,19 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BrettFlaeche } from "../BrettFlaeche";
 import { leereWebCache, WebAusschnittKarte, WebKachel } from "./Web";
 import { BrettKontext } from "../karten";
 import { WEB_ABWURF, WEB_STELLE, type WebAbwurf } from "../flaeche";
 import { KACHEL_ZEIGEN } from "../geometrie";
 import { renderFormel } from "../../markdown/render";
+import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../../typen/BrettStand";
 import type { BrettElement } from "../../../../typen/BrettElement";
 import type { WebInhalt } from "../../../../typen/WebInhalt";
 
 const befehl = vi.hoisted(() => vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => null));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: befehl }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: befehl, isTauri: () => false }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -480,6 +482,143 @@ describe("Aus der Web-Kachel aufs Whiteboard ziehen (0.9, RW2)", () => {
     expect(feld.value).toBe(seiteB.url);
     expect(box.querySelector('[data-stelle="1"]')?.textContent).toBe("B1");
     expect(box.querySelector('[data-stelle="1"]')?.classList.contains("brett-web-leuchtet")).toBe(true);
+  });
+
+  it("applies target page and highlight when jumping back to a viewport-culled source tile on BrettFlaeche", async () => {
+    const seiteA: WebInhalt = {
+      url: "https://example.org/a",
+      domain: "example.org",
+      titel: "Seite A",
+      absaetze: [
+        { art: "absatz", text: "A0" },
+        { art: "absatz", text: "A1" },
+      ],
+      lesetext: "",
+    };
+    const seiteB: WebInhalt = {
+      url: "https://example.org/b",
+      domain: "example.org",
+      titel: "Seite B",
+      absaetze: [
+        { art: "absatz", text: "B0" },
+        { art: "absatz", text: "B1" },
+      ],
+      lesetext: "",
+    };
+    befehl.mockImplementation(async (cmd, args) => {
+      if (cmd !== "web_kachel_laden") return null;
+      const url = (args as { url: string }).url;
+      return url === seiteB.url ? seiteB : seiteA;
+    });
+
+    const beobachter: Array<{ ziele: Set<Element>; trigger: (el: Element, w: number, h: number) => void }> = [];
+    const origRO = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      ziele = new Set<Element>();
+      constructor(private cb: ResizeObserverCallback) {
+        beobachter.push(this);
+      }
+      observe(el: Element) {
+        this.ziele.add(el);
+      }
+      unobserve(el: Element) {
+        this.ziele.delete(el);
+      }
+      disconnect() {
+        this.ziele.clear();
+      }
+      trigger(el: Element, width: number, height: number) {
+        if (!this.ziele.has(el)) return;
+        this.cb(
+          [{ target: el, contentRect: { width, height } as DOMRectReadOnly } as ResizeObserverEntry],
+          this as unknown as ResizeObserver,
+        );
+      }
+    } as unknown as typeof ResizeObserver;
+
+    const eig = {
+      offsetLeft: (el: HTMLElement) => parseFloat(el.style.left) || 0,
+      offsetTop: (el: HTMLElement) => parseFloat(el.style.top) || 0,
+      offsetWidth: (el: HTMLElement) => (el.dataset.id ? parseFloat(el.style.width) || 240 : 0),
+      offsetHeight: (el: HTMLElement) => (el.dataset.id ? parseFloat(el.style.height) || 120 : 0),
+    };
+    const altMasse = Object.keys(eig).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(eig)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+
+    try {
+      const quelleEl: BrettLiegend = { art: "web", id: "W1", wer: "ich", url: seiteA.url, x: 0, y: 0, b: 40, h: 30 };
+      const ausschnittEl: BrettLiegend = {
+        art: "web",
+        id: "A1",
+        wer: "ich",
+        url: seiteA.url,
+        titel: "Seite A",
+        auszug: "A1",
+        stelle: 1,
+        von: "W1",
+        x: 500,
+        y: 0,
+        b: 24,
+        h: 10,
+      };
+      const brettStand: BrettStand = {
+        id: "brett-web-culling",
+        titel: "Web Culling",
+        elemente: [quelleEl, ausschnittEl],
+        fremde: [],
+        verbindungen: [],
+        schritte: [],
+        gemeldet: [],
+      };
+
+      await act(async () => root.render(<BrettFlaeche stand={brettStand} />));
+      const raum = box.querySelector<HTMLElement>(".brett-raum")!;
+      Object.defineProperty(raum, "clientWidth", { configurable: true, value: 1000 });
+      Object.defineProperty(raum, "clientHeight", { configurable: true, value: 800 });
+      await act(async () => {
+        for (const ro of beobachter) ro.trigger(raum, 1000, 800);
+      });
+
+      // Show source tile W1 and navigate inside it from page A to page B.
+      await act(async () => void document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: "W1" })));
+      const navFeld = () => box.querySelector<HTMLInputElement>('[data-id="W1"] .brett-web-nav input[aria-label="Adresse oder Suchbegriff"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(navFeld(), seiteB.url);
+        navFeld().dispatchEvent(new Event("input", { bubbles: true }));
+        box.querySelector<HTMLFormElement>('[data-id="W1"] .brett-web-nav')!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      expect(box.querySelector('[data-id="W1"] [data-stelle="1"]')?.textContent).toBe("B1");
+
+      // Jump to the far-away cut-out A1 so source tile W1 gets unmounted by viewport culling.
+      await act(async () => void document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: "A1" })));
+      expect(box.querySelector('[data-id="W1"]')).toBeNull();
+      const ruecksprung = box.querySelector<HTMLButtonElement>('[data-id="A1"] .brett-ausschnitt-quelle button')!;
+      expect(ruecksprung).not.toBeNull();
+
+      // Click the jump-back link: W1 remounts on page A (not B) and highlights paragraph 1.
+      await act(async () => ruecksprung.click());
+      expect(box.querySelector('[data-id="W1"]')).not.toBeNull();
+      expect(navFeld().value).toBe(seiteA.url);
+      const absatz = box.querySelector('[data-id="W1"] [data-stelle="1"]')!;
+      expect(absatz.textContent).toBe("A1");
+      expect(absatz.classList.contains("brett-web-leuchtet")).toBe(true);
+
+      // Pending jump was consumed: panning away and back without clicking jump-back does not re-highlight.
+      await act(async () => void document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: "A1" })));
+      expect(box.querySelector('[data-id="W1"]')).toBeNull();
+      await act(async () => void document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: "W1" })));
+      expect(box.querySelector('[data-id="W1"] [data-stelle="1"]')?.textContent).toBe("A1");
+      expect(box.querySelector('[data-id="W1"] .brett-web-leuchtet')).toBeNull();
+    } finally {
+      if (origRO === undefined) delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+      else globalThis.ResizeObserver = origRO;
+      for (const [k, d] of altMasse) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
   });
 
   it("opens the page and says so when the source tile is gone", async () => {

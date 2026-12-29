@@ -16,16 +16,32 @@ import "./web.css";
 const webCache = new Map<string, Promise<WebInhalt>>();
 type WebVerlauf = { startUrl: string; verlauf: string[]; index: number };
 const webVerlauf = new Map<string, WebVerlauf>();
+type WebSprung = { stelle?: number; url?: string };
+const webSprung = new Map<string, WebSprung>();
 
 export function leereWebCache() {
   webCache.clear();
   webVerlauf.clear();
+  webSprung.clear();
 }
 
 function holeVerlauf(id: string, startUrl: string): WebVerlauf {
   const hit = webVerlauf.get(id);
   if (hit && hit.startUrl === startUrl) return hit;
   const neu: WebVerlauf = { startUrl, verlauf: [startUrl], index: 0 };
+  webVerlauf.set(id, neu);
+  return neu;
+}
+
+function merkeUrl(id: string, startUrl: string, zielUrl: string): WebVerlauf | null {
+  const aktuell = holeVerlauf(id, startUrl);
+  const aktuelleUrl = aktuell.verlauf[aktuell.index] ?? startUrl;
+  if (zielUrl === aktuelleUrl) return null;
+  const neu: WebVerlauf = {
+    startUrl: aktuell.startUrl,
+    verlauf: [...aktuell.verlauf.slice(0, aktuell.index + 1), zielUrl],
+    index: aktuell.index + 1,
+  };
   webVerlauf.set(id, neu);
   return neu;
 }
@@ -131,19 +147,11 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
 
   // Back from a cut-out (WebAusschnittKarte): navigate to its source page if needed, then light up the block.
   useEffect(() => {
-    const hin = (e: Event) => {
-      const d = (e as CustomEvent<{ id: string; stelle?: number; url?: string }>).detail;
-      if (d.id !== el.id) return;
+    const anwenden = (d: WebSprung) => {
+      webSprung.delete(el.id);
       if (d.url) {
-        const aktuell = holeVerlauf(el.id, el.url);
-        const aktuelleUrl = aktuell.verlauf[aktuell.index] ?? el.url;
-        if (d.url !== aktuelleUrl) {
-          const neu: WebVerlauf = {
-            startUrl: aktuell.startUrl,
-            verlauf: [...aktuell.verlauf.slice(0, aktuell.index + 1), d.url],
-            index: aktuell.index + 1,
-          };
-          webVerlauf.set(el.id, neu);
+        const neu = merkeUrl(el.id, el.url, d.url);
+        if (neu) {
           setStand(neu);
           setEingabe(d.url);
           setInhalt(null);
@@ -153,6 +161,13 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
         }
       }
       setLeuchtet({ stelle: d.stelle ?? 0, url: d.url });
+    };
+    const offen = webSprung.get(el.id);
+    if (offen) anwenden(offen);
+    const hin = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string } & WebSprung>).detail;
+      if (d.id !== el.id) return;
+      anwenden(d);
     };
     document.addEventListener(WEB_STELLE, hin);
     return () => document.removeEventListener(WEB_STELLE, hin);
@@ -185,17 +200,9 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     setMeldung(null);
     setAuswahl(null);
     setLeuchtet(null);
-    const aktuell = holeVerlauf(el.id, el.url);
-    const aktuelleUrl = aktuell.verlauf[aktuell.index] ?? el.url;
-    if (zielUrl === aktuelleUrl) {
-      neuLaden();
-      return;
-    }
-    aktualisiereVerlauf({
-      startUrl: aktuell.startUrl,
-      verlauf: [...aktuell.verlauf.slice(0, aktuell.index + 1), zielUrl],
-      index: aktuell.index + 1,
-    });
+    const neu = merkeUrl(el.id, el.url, zielUrl);
+    if (neu) setStand(neu);
+    else neuLaden();
   };
   const absenden = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -442,8 +449,10 @@ export function WebAusschnittKarte({ el, style }: { el: WebEl; style: CSSPropert
   const zurueck = () => {
     if (el.von && brett?.elemente.some((x) => x.id === el.von)) {
       setMeldung(null);
+      const ziel: WebSprung = { stelle: el.stelle, url: el.url };
+      webSprung.set(el.von, ziel);
       document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: el.von }));
-      document.dispatchEvent(new CustomEvent(WEB_STELLE, { detail: { id: el.von, stelle: el.stelle, url: el.url } }));
+      document.dispatchEvent(new CustomEvent(WEB_STELLE, { detail: { id: el.von, ...ziel } }));
       return;
     }
     setMeldung("Die Web-Kachel liegt nicht mehr auf diesem Whiteboard, die Seite öffnet sich im Browser.");
