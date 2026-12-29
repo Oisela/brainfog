@@ -23,7 +23,7 @@ use lern_core::decision_router::{
     STANDARD_FLASH_LITE_MODELL, STANDARD_TIMEOUT_MS,
 };
 use lern_core::ki::{self, Aufruf, Verbrauch};
-use lern_core::Vault;
+use lern_core::{Id, Vault};
 use serde_json::{json, Value};
 
 use crate::gemini::GEMINI_URL;
@@ -391,6 +391,36 @@ fn schaetze_input_tokens(anfrage: &str) -> u64 {
     (classifier_prompt(anfrage).len() as u64).div_ceil(4)
 }
 
+/// Closes a `ki::reserviere` booking on timeout or future cancellation so an aborted decision
+/// call does not leave a worst-case `zustand: "offen"` entry behind (analogous to `anbieter::Offen`).
+struct OffeneReservierung<'a> {
+    vault: &'a Vault,
+    id: Option<Id>,
+    aufruf: Aufruf,
+}
+
+impl OffeneReservierung<'_> {
+    fn schliesse(mut self, modell: Option<String>, verbrauch: Option<Verbrauch>) {
+        if let Some(m) = modell {
+            self.aufruf.modell = m;
+        }
+        if let Some(v) = verbrauch {
+            self.aufruf.verbrauch = v;
+        }
+        if let Some(id) = self.id.take() {
+            let _ = ki::schreibe_ausgabe(self.vault, id, &self.aufruf);
+        }
+    }
+}
+
+impl Drop for OffeneReservierung<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.id.take() {
+            let _ = ki::schreibe_ausgabe(self.vault, id, &self.aufruf);
+        }
+    }
+}
+
 /// Fail-safe Decision-Model Router placed in front of the deterministic Live-Assembler.
 pub struct DecisionRouter<T: DecisionTransport = GeminiDecisionTransport> {
     transport: Option<T>,
@@ -467,27 +497,30 @@ impl<T: DecisionTransport> DecisionRouter<T> {
                             // Budget (total or connection) or missing device: stop remote attempts at once.
                             break;
                         };
-                        Some(id)
+                        Some(OffeneReservierung {
+                            vault: v,
+                            id: Some(id),
+                            aufruf: Aufruf {
+                                zweck: AUSGABEN_ZWECK.into(),
+                                modell: modell.to_string(),
+                                prompt_version: 1,
+                                verbrauch: Verbrauch {
+                                    tokens_ein: geschaetzt_ein,
+                                    tokens_aus: fallback_output_tokens(endpunkt),
+                                    ..Verbrauch::default()
+                                },
+                                sitzung: None,
+                                verbindung: self.konfig.verbindung.clone(),
+                            },
+                        })
                     }
                     None => None,
                 };
                 zuletzt = Some(endpunkt);
                 match transport.entscheide(endpunkt, anfrage).await {
                     Ok(antwort) => {
-                        if let (Some(v), Some(id)) = (vault, reservierung) {
-                            let aufruf = Aufruf {
-                                zweck: AUSGABEN_ZWECK.into(),
-                                modell: antwort.modell.unwrap_or_else(|| modell.to_string()),
-                                prompt_version: 1,
-                                verbrauch: antwort.verbrauch.unwrap_or(Verbrauch {
-                                    tokens_ein: geschaetzt_ein,
-                                    tokens_aus: fallback_output_tokens(endpunkt),
-                                    ..Verbrauch::default()
-                                }),
-                                sitzung: None,
-                                verbindung: self.konfig.verbindung.clone(),
-                            };
-                            let _ = ki::schreibe_ausgabe(v, id, &aufruf);
+                        if let Some(guard) = reservierung {
+                            guard.schliesse(antwort.modell, antwort.verbrauch);
                         }
                         let ms = elapsed_ms(start);
                         if let Some(ent) = normalisiere_decision(antwort.roh, schwelle, ms) {
@@ -500,26 +533,14 @@ impl<T: DecisionTransport> DecisionRouter<T> {
                         {
                             merke_ausfall(&self.konfig.basis_url, &self.konfig.decision_modell);
                         }
-                        if let (Some(v), Some(id)) = (vault, reservierung) {
+                        if let Some(guard) = reservierung {
                             // Unparseable 200 OK still spent tokens; HTTP/network rejection did not.
                             let verbrauch = match err {
-                                DecisionTransportFehler::UngueltigeAntwort(_) => Verbrauch {
-                                    tokens_ein: geschaetzt_ein,
-                                    tokens_aus: fallback_output_tokens(endpunkt),
-                                    ..Verbrauch::default()
-                                },
+                                DecisionTransportFehler::UngueltigeAntwort(_) => None,
                                 DecisionTransportFehler::Http { .. }
-                                | DecisionTransportFehler::Netz(_) => Verbrauch::default(),
+                                | DecisionTransportFehler::Netz(_) => Some(Verbrauch::default()),
                             };
-                            let aufruf = Aufruf {
-                                zweck: AUSGABEN_ZWECK.into(),
-                                modell: modell.to_string(),
-                                prompt_version: 1,
-                                verbrauch,
-                                sitzung: None,
-                                verbindung: self.konfig.verbindung.clone(),
-                            };
-                            let _ = ki::schreibe_ausgabe(v, id, &aufruf);
+                            guard.schliesse(None, verbrauch);
                         }
                     }
                 }
@@ -1219,6 +1240,156 @@ mod tests {
         assert_eq!(ent.quelle, EntscheidungsQuelle::Heuristik);
         assert_eq!(ent.ms, 0);
         assert_eq!(ki::ausgegeben_usd(&v).unwrap(), 0.0);
+    }
+
+    #[tokio::test]
+    async fn timeout_and_external_drop_close_budget_reservation_without_open_leak() {
+        let anfrage = "Sammellinse Brennpunkt";
+        let geschaetzt = schaetze_input_tokens(anfrage);
+
+        // 1) Internal router timeout drops the inner future while transport is pending.
+        let mock = MockTransport::mit_antworten(
+            BTreeMap::new(),
+            BTreeMap::new(),
+            Duration::from_millis(500),
+        );
+        let konfig = DecisionRouterKonfig {
+            timeout: Duration::from_millis(40),
+            verbindung: Some("g-timeout".into()),
+            ..isolierte_konfig("timeout-budget-drop")
+        };
+        let router = DecisionRouter::neu(Some(mock), konfig);
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+
+        let ent = router.waehle_mit_budget(&v, anfrage).await;
+        assert_eq!(ent.quelle, EntscheidungsQuelle::Heuristik);
+        assert_eq!(ent.vorlage, "strahlengang");
+
+        let ausgaben = lern_core::log::read_all(&v.path(ki::ORDNER_AUSGABEN)).unwrap();
+        let offen: Vec<_> = ausgaben
+            .events
+            .iter()
+            .filter(|e| e["zustand"] == "offen")
+            .collect();
+        let fertig: Vec<_> = ausgaben
+            .events
+            .iter()
+            .filter(|e| e["zustand"] == "fertig")
+            .collect();
+        assert_eq!(offen.len(), 1, "expected 1 reservation: {ausgaben:?}");
+        assert_eq!(
+            fertig.len(),
+            1,
+            "timeout must close reservation instead of leaking open entry: {ausgaben:?}"
+        );
+        assert_eq!(offen[0]["aufruf"], fertig[0]["aufruf"]);
+        assert_eq!(fertig[0]["tokens_ein"], geschaetzt);
+        assert_eq!(fertig[0]["tokens_aus"], 0);
+        assert_eq!(fertig[0]["verbindung"], "g-timeout");
+
+        // 2) Caller drops the waehle_mit_budget future externally before the router timeout.
+        let mock2 = MockTransport::mit_antworten(
+            BTreeMap::new(),
+            BTreeMap::new(),
+            Duration::from_millis(500),
+        );
+        let konfig2 = DecisionRouterKonfig {
+            timeout: Duration::from_millis(5_000),
+            verbindung: Some("g-cancel".into()),
+            ..isolierte_konfig("external-drop-budget")
+        };
+        let router2 = DecisionRouter::neu(Some(mock2), konfig2);
+        let d2 = tempfile::tempdir().unwrap();
+        let v2 = Vault::init(d2.path()).unwrap();
+        v2.set_device("pc").unwrap();
+
+        let abgebrochen = tokio::time::timeout(
+            Duration::from_millis(30),
+            router2.waehle_mit_budget(&v2, anfrage),
+        )
+        .await;
+        assert!(abgebrochen.is_err(), "outer timeout must cancel future");
+
+        let ausgaben2 = lern_core::log::read_all(&v2.path(ki::ORDNER_AUSGABEN)).unwrap();
+        let offen2: Vec<_> = ausgaben2
+            .events
+            .iter()
+            .filter(|e| e["zustand"] == "offen")
+            .collect();
+        let fertig2: Vec<_> = ausgaben2
+            .events
+            .iter()
+            .filter(|e| e["zustand"] == "fertig")
+            .collect();
+        assert_eq!(offen2.len(), 1, "expected 1 reservation: {ausgaben2:?}");
+        assert_eq!(
+            fertig2.len(),
+            1,
+            "external drop must close reservation: {ausgaben2:?}"
+        );
+        assert_eq!(offen2[0]["aufruf"], fertig2[0]["aufruf"]);
+        assert_eq!(fertig2[0]["tokens_ein"], geschaetzt);
+        assert_eq!(fertig2[0]["tokens_aus"], 0);
+    }
+
+    #[tokio::test]
+    async fn regular_completion_writes_single_fertig_entry_without_duplicate() {
+        let anfrage = "Spiegelabbildung als orthogonale Matrix";
+        let mut decisions = BTreeMap::new();
+        decisions.insert(
+            anfrage.to_string(),
+            Err(DecisionTransportFehler::Http { status: 404 }),
+        );
+        let mut flash = BTreeMap::new();
+        flash.insert(
+            anfrage.to_string(),
+            Ok(RohEntscheidung {
+                vorlage: "matrix-abbildung".into(),
+                konfidenz: 0.95,
+            }),
+        );
+        let mock = MockTransport::mit_antworten(decisions, flash, Duration::ZERO);
+        let konfig = DecisionRouterKonfig {
+            verbindung: Some("g-ok".into()),
+            ..isolierte_konfig("single-fertig-no-dup")
+        };
+        let router = DecisionRouter::neu(Some(mock), konfig);
+
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+
+        let ent = router.waehle_mit_budget(&v, anfrage).await;
+        assert_eq!(ent.vorlage, "matrix-abbildung");
+        assert_eq!(ent.quelle, EntscheidungsQuelle::Decision);
+
+        let ausgaben = lern_core::log::read_all(&v.path(ki::ORDNER_AUSGABEN)).unwrap();
+        let offen: Vec<_> = ausgaben
+            .events
+            .iter()
+            .filter(|e| e["zustand"] == "offen")
+            .collect();
+        let fertig: Vec<_> = ausgaben
+            .events
+            .iter()
+            .filter(|e| e["zustand"] == "fertig")
+            .collect();
+        assert_eq!(offen.len(), 2, "primary + fallback reservations");
+        assert_eq!(
+            fertig.len(),
+            2,
+            "each reservation must have exactly one fertig entry (no duplicate from Drop)"
+        );
+        for o in &offen {
+            let treffer = fertig.iter().filter(|f| f["aufruf"] == o["aufruf"]).count();
+            assert_eq!(
+                treffer, 1,
+                "expected exactly one fertig entry for aufruf {}",
+                o["aufruf"]
+            );
+        }
     }
 
     /// Optional live benchmark runner for real latency & hit-rate measurement with `GEMINI_API_KEY`.
