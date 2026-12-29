@@ -1,11 +1,10 @@
-import { Component, type ContextType, type ErrorInfo, type ReactNode } from "react";
-import { NavigationKontext } from "./navigation";
+import { Component, type ErrorInfo, type ReactNode } from "react";
 
 interface Props {
   children: ReactNode;
   /** Changing this key (e.g. active view id) clears a caught error automatically. */
   resetKey?: string | number;
-  /** Optional home handler; defaults to NavigationKontext.geheZu("heute"). */
+  /** Shown as primary "Zurück zu Home" action only when navigation is actually available. */
   onHome?: () => void;
 }
 
@@ -19,13 +18,10 @@ function fehlerMeldung(error: unknown): string {
 }
 
 /**
- * Productive React error boundary for real vaults (top-level and per view).
- * Shows a calm German fallback with a way back to Home and a reload button.
+ * Productive React error boundary for real vaults (top-level, secondary windows, and per view).
+ * Shows a calm German fallback with "Zurück zu Home" (when `onHome` is wired) and "Neu laden".
  */
 export class FehlerGrenze extends Component<Props, State> {
-  static contextType = NavigationKontext;
-  declare context: ContextType<typeof NavigationKontext>;
-
   state: State = { fehler: null };
 
   static getDerivedStateFromError(error: unknown): State {
@@ -44,12 +40,12 @@ export class FehlerGrenze extends Component<Props, State> {
 
   private zurueckZuHome = () => {
     this.setState({ fehler: null });
-    if (this.props.onHome) this.props.onHome();
-    else this.context?.geheZu("heute");
+    this.props.onHome?.();
   };
 
   render() {
     if (this.state.fehler === null) return this.props.children;
+    const hatHome = typeof this.props.onHome === "function";
     return (
       <section className="fehler-grenze" role="alert">
         <div className="fehler-grenze-karte">
@@ -57,10 +53,12 @@ export class FehlerGrenze extends Component<Props, State> {
           <p>Diese Ansicht konnte nicht angezeigt werden. Deine gespeicherten Daten bleiben unverändert.</p>
           <p className="fehler-grenze-detail">{this.state.fehler}</p>
           <div className="fehler-grenze-aktionen">
-            <button type="button" className="primaer" onClick={this.zurueckZuHome}>
-              Zurück zu Home
-            </button>
-            <button type="button" onClick={() => location.reload()}>
+            {hatHome && (
+              <button type="button" className="primaer" onClick={this.zurueckZuHome}>
+                Zurück zu Home
+              </button>
+            )}
+            <button type="button" className={hatHome ? undefined : "primaer"} onClick={() => location.reload()}>
               Neu laden
             </button>
           </div>

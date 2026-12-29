@@ -24,6 +24,7 @@ import { hashFuer } from "./einstellungen/seiten";
 import { lies, loesche, schreib } from "./einstellungen/speicher";
 import type { AnsichtId } from "./layout/ansichten";
 import { FehlerGrenze } from "./layout/FehlerGrenze";
+import { useNavigation } from "./layout/navigation";
 import { Shell } from "./layout/Shell";
 import { TestvaultRahmen } from "./layout/TestvaultRahmen";
 import { TABS_KEY } from "./notizen/tabs";
@@ -54,14 +55,23 @@ const Spielwiese = /* @__PURE__ */ lazy(() =>
   import("./applet/Spielwiese").then((m) => ({ default: m.Spielwiese })),
 );
 
+function AnsichtGrenze({ id, children }: { id: AnsichtId; children: ReactNode }) {
+  const { geheZu } = useNavigation();
+  return (
+    <FehlerGrenze resetKey={id} onHome={() => geheZu("heute")}>
+      {children}
+    </FehlerGrenze>
+  );
+}
+
 function ansichtInhalt(id: AnsichtId) {
   // A small quiet line in the style of the app while the view's chunk loads from disk.
   return (
-    <FehlerGrenze resetKey={id}>
+    <AnsichtGrenze id={id}>
       <Suspense fallback={<p className="gedaempft" role="status">Lädt …</p>}>
         {ansicht(id)}
       </Suspense>
-    </FehlerGrenze>
+    </AnsichtGrenze>
   );
 }
 

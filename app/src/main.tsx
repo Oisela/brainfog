@@ -8,7 +8,7 @@ import { starteSpur } from "./feedback/ringpuffer";
 import { geraeteAnwenden } from "./sprache/api";
 import { detectPlatform } from "./update/release";
 import { startOk } from "./update/sicherheit";
-import { zeigeStartFehler } from "./layout/FehlerGrenze";
+import { FehlerGrenze, zeigeStartFehler } from "./layout/FehlerGrenze";
 import "./design/schriften/schriften.css";
 import "./design/tokens.css";
 import "./design/base.css";
@@ -47,9 +47,11 @@ const nebenFenster =
 if (nebenFenster) {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <Suspense fallback={<p className="gedaempft" role="status">Lädt …</p>}>
-        {nebenFenster}
-      </Suspense>
+      <FehlerGrenze>
+        <Suspense fallback={<p className="gedaempft" role="status">Lädt …</p>}>
+          {nebenFenster}
+        </Suspense>
+      </FehlerGrenze>
     </StrictMode>,
   );
 } else {

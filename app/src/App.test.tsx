@@ -244,6 +244,9 @@ describe("App", () => {
     expect(meldung).not.toBeNull();
     expect(meldung?.textContent).toContain("Etwas ist schiefgelaufen");
     expect(meldung?.textContent).toContain("shell-absturz");
+    const knoepfe = [...meldung!.querySelectorAll("button")];
+    expect(knoepfe.map((b) => b.textContent)).toEqual(["Neu laden"]);
+    expect(knoepfe[0].className).toBe("primaer");
     fehlerLog.mockRestore();
   });
 });

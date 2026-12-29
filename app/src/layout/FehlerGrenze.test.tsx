@@ -3,7 +3,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FehlerGrenze, zeigeStartFehler } from "./FehlerGrenze";
-import { NavigationKontext, type Navigation } from "./navigation";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -11,20 +10,6 @@ let root: Root | null = null;
 
 function Absturz({ text = "kaputt" }: { text?: string }): never {
   throw new Error(text);
-}
-
-function basisNavigation(geheZu: Navigation["geheZu"]): Navigation {
-  return {
-    lernpfad: () => {},
-    lernZiel: null,
-    alleLektionen: () => {},
-    oeffneFach: () => {},
-    fachZiel: null,
-    oeffneKnoten: () => {},
-    knotenZiel: null,
-    geheZu,
-    leistenKlick: 0,
-  };
 }
 
 afterEach(() => {
@@ -47,9 +32,30 @@ describe("FehlerGrenze", () => {
     expect(el.innerHTML).toBe("<p>Alles gut</p>");
   });
 
-  it("fängt Render-Fehler ab, erlaubt Zurück zu Home und setzt den Fehlerzustand sauber zurück", () => {
+  it("zeigt ohne onHome (Top-Level) keinen wirkungslosen Home-Knopf, sondern Neu laden als primaer", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
+    const el = document.createElement("div");
+    root = createRoot(el);
+
+    act(() =>
+      root!.render(
+        <FehlerGrenze>
+          <Absturz text="top-level" />
+        </FehlerGrenze>,
+      ),
+    );
+
+    const knoepfe = [...el.querySelectorAll("button")];
+    expect(knoepfe.map((b) => b.textContent)).toEqual(["Neu laden"]);
+    expect(knoepfe[0].className).toBe("primaer");
+    act(() => knoepfe[0].click());
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("fängt Render-Fehler mit onHome ab, erlaubt Zurück zu Home und setzt den Fehlerzustand sauber zurück", () => {
     const fehlerLog = vi.spyOn(console, "error").mockImplementation(() => {});
-    const geheZu = vi.fn();
+    const onHome = vi.fn();
     const el = document.createElement("div");
     root = createRoot(el);
 
@@ -61,11 +67,9 @@ describe("FehlerGrenze", () => {
 
     act(() =>
       root!.render(
-        <NavigationKontext.Provider value={basisNavigation(geheZu)}>
-          <FehlerGrenze resetKey="notizen">
-            <Ansicht />
-          </FehlerGrenze>
-        </NavigationKontext.Provider>,
+        <FehlerGrenze resetKey="notizen" onHome={onHome}>
+          <Ansicht />
+        </FehlerGrenze>,
       ),
     );
 
@@ -75,39 +79,36 @@ describe("FehlerGrenze", () => {
     expect(meldung?.textContent).toContain("Error: Render-Fehler");
     expect(fehlerLog).toHaveBeenCalled();
 
-    sollWerfen = false;
-    const homeKnopf = [...el.querySelectorAll("button")].find((b) => b.textContent === "Zurück zu Home");
-    expect(homeKnopf).toBeDefined();
-    act(() => homeKnopf!.click());
+    const knoepfe = [...el.querySelectorAll("button")];
+    expect(knoepfe.map((b) => b.textContent)).toEqual(["Zurück zu Home", "Neu laden"]);
+    expect(knoepfe[0].className).toBe("primaer");
+    expect(knoepfe[1].className).toBe("");
 
-    expect(geheZu).toHaveBeenCalledWith("heute");
+    sollWerfen = false;
+    act(() => knoepfe[0].click());
+
+    expect(onHome).toHaveBeenCalledTimes(1);
     expect(el.querySelector('[role="alert"]')).toBeNull();
     expect(el.textContent).toBe("Wieder da");
   });
 
-  it("lädt per Neu-laden-Knopf neu und setzt sich bei resetKey-Wechsel zurück", () => {
+  it("setzt sich bei resetKey-Wechsel automatisch zurück", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
     const el = document.createElement("div");
     root = createRoot(el);
 
     act(() =>
       root!.render(
-        <FehlerGrenze resetKey="lernen">
+        <FehlerGrenze resetKey="lernen" onHome={() => {}}>
           <Absturz text="boom" />
         </FehlerGrenze>,
       ),
     );
     expect(el.querySelector('[role="alert"]')).not.toBeNull();
 
-    const reloadKnopf = [...el.querySelectorAll("button")].find((b) => b.textContent === "Neu laden");
-    expect(reloadKnopf).toBeDefined();
-    act(() => reloadKnopf!.click());
-    expect(reload).toHaveBeenCalledTimes(1);
-
     act(() =>
       root!.render(
-        <FehlerGrenze resetKey="heute">
+        <FehlerGrenze resetKey="heute" onHome={() => {}}>
           <p>Neue Ansicht</p>
         </FehlerGrenze>,
       ),
