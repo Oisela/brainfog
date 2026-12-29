@@ -1171,4 +1171,52 @@ describe("FreiPanel Wissensbasis & Start-Info", () => {
     await bg;
     expect(s.zustand().bgFertig).toBe(1);
   });
+
+  it("keeps live null on empty stream chunks without extra notifications and sets live on real text (VX-07)", async () => {
+    let stueckFn!: (t: string) => void;
+    let loese!: (a: Awaited<ReturnType<FreiApi["frage"]>>) => void;
+    let empfangeneMeldungen: unknown;
+    const s = new FreiSteuerung(
+      api({
+        frage: (_f, _k, stueck, _b, meldungen) => {
+          stueckFn = stueck;
+          empfangeneMeldungen = meldungen;
+          return new Promise((r) => (loese = r));
+        },
+      }),
+    );
+    await s.lade();
+
+    const meldungen = { aktion: vi.fn(), lebt: vi.fn() };
+    const lauf = s.frage("Was ist ein Dipol?", KONTEXT, undefined, undefined, meldungen);
+    await tick();
+
+    expect(s.zustand().frage).toBe("Was ist ein Dipol?");
+    expect(s.zustand().live).toBeNull();
+    expect(empfangeneMeldungen).toBe(meldungen);
+
+    const lauscher = vi.fn();
+    const weg = s.abonniere(lauscher);
+    stueckFn("");
+    stueckFn("");
+    expect(s.zustand().live).toBeNull();
+    expect(lauscher).not.toHaveBeenCalled();
+
+    stueckFn("Zwei ");
+    expect(s.zustand().live).toBe("Zwei ");
+    expect(lauscher).toHaveBeenCalledTimes(1);
+
+    stueckFn("");
+    expect(s.zustand().live).toBe("Zwei ");
+    expect(lauscher).toHaveBeenCalledTimes(1);
+
+    stueckFn("Ladungen.");
+    expect(s.zustand().live).toBe("Zwei Ladungen.");
+    expect(lauscher).toHaveBeenCalledTimes(2);
+    weg();
+
+    loese({ text: "Zwei Ladungen.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+    await lauf;
+    expect(s.zustand().live).toBeNull();
+  });
 });

@@ -29,5 +29,5 @@ export const vorschau = {
 /** A message of a turn's stream: its text, or a preview with an empty text. */
 export function stueckOderVorschau(m: { text: string; vorschau?: Vorschau }, stueck: (text: string) => void): void {
   if (m.vorschau) vorschau.setze(m.vorschau);
-  else stueck(m.text);
+  else if (m.text) stueck(m.text);
 }

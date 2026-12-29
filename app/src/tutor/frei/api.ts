@@ -168,10 +168,24 @@ export interface BildAnhang {
   daten: string;
 }
 
+export interface FreiStreamMeldungen {
+  gelesen?: (zeile: string) => void;
+  aktion?: (text: string) => void;
+  modell?: (name: string) => void;
+  lebt?: () => void;
+  verbrauch?: (v: { tokens_ein: number; tokens_aus: number }) => void;
+}
+
 /** The commands of `app/src-tauri/src/tutor_frei.rs`. An interface, so tests need no shell. */
 export interface FreiApi {
   stand(): Promise<FreiStand>;
-  frage(frage: string, kontext: FreiKontext, stueck: (text: string) => void, bilder?: BildAnhang[]): Promise<FreiErgebnis>;
+  frage(
+    frage: string,
+    kontext: FreiKontext,
+    stueck: (text: string) => void,
+    bilder?: BildAnhang[],
+    meldungen?: FreiStreamMeldungen,
+  ): Promise<FreiErgebnis>;
   /** BG2: what the tutor says when the core takes this question to the background, else `null`. */
   hintergrundAnsage(frage: string): Promise<string | null>;
   /** BG2: the question in a run of its own, logged as `id`; the free tutor stays free. */
@@ -192,9 +206,24 @@ export interface FreiApi {
 
 export const tauriFreiApi: FreiApi = {
   stand: () => einrichten().then(() => invoke<FreiStand>("tutor_frei_stand")),
-  frage: (frage, kontext, stueck, bilder) => {
-    const kanal = new Channel<{ text: string; vorschau?: Vorschau }>();
-    kanal.onmessage = (m) => stueckOderVorschau(m, stueck);
+  frage: (frage, kontext, stueck, bilder, meldungen) => {
+    const kanal = new Channel<{
+      text: string;
+      gelesen?: string;
+      vorschau?: Vorschau;
+      aktion?: string;
+      modell?: string;
+      lebt?: boolean;
+      verbrauch?: { tokens_ein: number; tokens_aus: number };
+    }>();
+    kanal.onmessage = (m) => {
+      if (m.gelesen !== undefined) meldungen?.gelesen?.(m.gelesen);
+      else if (m.aktion !== undefined) meldungen?.aktion?.(m.aktion);
+      else if (m.modell !== undefined) meldungen?.modell?.(m.modell);
+      else if (m.verbrauch !== undefined) meldungen?.verbrauch?.(m.verbrauch);
+      else if (m.lebt) meldungen?.lebt?.();
+      else stueckOderVorschau(m, stueck);
+    };
     const args: Record<string, unknown> = { frage, kontext: mitLaufendemKontext(kontext), kanal };
     if (bilder && bilder.length > 0) args.bilder = bilder;
     return invoke<FreiErgebnis>("tutor_frei_frage", args);
