@@ -12,6 +12,7 @@ import { obersterDialog } from "../design/Dialog";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { schreib } from "../einstellungen/speicher";
 import { MARKER_FARBE_KEY, registriereAuswahlAktionen, zuletztMarkerFarbe } from "../feedback/auswahl-aktionen";
+import type { Rahmen } from "../feedback/markierung";
 import { schreibeMessung } from "../layout/messung";
 import { istTextfeld } from "../layout/tastatur";
 import { notizOeffnen, offenesSchreiben } from "./notiz-offen";
@@ -142,6 +143,30 @@ function auswahlImBlatt(flaeche: HTMLElement | null, sel: Selection | null, form
   const y2 = in01((Math.max(...boxen.map((r) => r.bottom)) - br.top) / br.height);
   if (!(x2 > x1 && y2 > y1)) return null;
   return { seite, bereich: { x: x1, y: y1, b: x2 - x1, h: y2 - y1 }, text, format: form(seite) };
+}
+
+/** Fallback when the DOM selection collapsed right before a toolbar tap (e.g. touch). */
+function auswahlAusRahmen(
+  flaeche: HTMLElement | null,
+  rahmen: Rahmen | undefined,
+  ziel: Element | null | undefined,
+  form: (seite: number) => number,
+): PdfAusschnitt | null {
+  if (!flaeche || !rahmen || !ziel || ziel.closest(".pdf-auflage")) return null;
+  const blatt = ziel.closest<HTMLElement>(".pdf-blatt");
+  if (!blatt || !flaeche.contains(blatt)) return null;
+  if (!ziel.closest(".textLayer") && ziel !== blatt) return null;
+  const seite = Number(blatt.dataset.seite);
+  if (!Number.isInteger(seite) || seite <= 0) return null;
+  const br = blatt.getBoundingClientRect();
+  if (!(br.width > 0 && br.height > 0)) return null;
+  const in01 = (n: number) => Math.min(1, Math.max(0, n));
+  const x1 = in01((rahmen.x - br.left) / br.width);
+  const y1 = in01((rahmen.y - br.top) / br.height);
+  const x2 = in01((rahmen.x + rahmen.b - br.left) / br.width);
+  const y2 = in01((rahmen.y + rahmen.h - br.top) / br.height);
+  if (!(x2 > x1 && y2 > y1)) return null;
+  return { seite, bereich: { x: x1, y: y1, b: x2 - x1, h: y2 - y1 }, text: "", format: form(seite) };
 }
 
 const ZOOM_SCHRITT = 25;
@@ -756,10 +781,10 @@ export function PdfFenster({
   };
   const frageZurAuswahlRef = useRef(frageZurAuswahl);
   frageZurAuswahlRef.current = frageZurAuswahl;
-  // Register highlight (color) and note actions for the floating text-selection toolbar.
+  // Register highlight (color), note, whiteboard, pin, and tutor actions for the floating text-selection toolbar.
   useEffect(() => {
-    const el = fensterRef.current;
-    if (!el || (!kannSchreiben && !mitStelle)) return;
+    const el = flaeche.current;
+    if (!el) return;
     const tutor = mitStelle
       ? {
           name: "Frag zu dieser Stelle",
@@ -767,7 +792,8 @@ export function PdfFenster({
           lektion: () => frageZurAuswahlRef.current("lektion"),
         }
       : undefined;
-    if (!kannSchreiben) return registriereAuswahlAktionen(el, { tutor });
+    const anpinnenAktion = (rahmen?: Rahmen, ziel?: Element | null) => pinneAuswahlRef.current(rahmen, ziel);
+    if (!kannSchreiben) return registriereAuswahlAktionen(el, { tutor, anpinnen: anpinnenAktion });
     return registriereAuswahlAktionen(el, {
       tutor,
       farben: PDF_MARKER_FARBEN,
@@ -801,6 +827,7 @@ export function PdfFenster({
         : undefined,
       // Without a drag the text lands in the middle of the board.
       whiteboard: mitBrett ? () => gibTextAbRef.current(null) : undefined,
+      anpinnen: anpinnenAktion,
     });
   }, [dokument, kannSchreiben, mitNotizen, mitBrett, mitStelle]);
 
@@ -819,6 +846,33 @@ export function PdfFenster({
     pinAnfang.current = null;
     pinKlickAuswahlRef.current = null;
   }
+  function pinneStelle(stelle: PdfAusschnitt) {
+    document.getSelection()?.removeAllRanges();
+    if (werkzeugRef.current !== "aus") {
+      setWerkzeug("aus");
+      if (!pausiertRef.current?.wert) {
+        dokument?.werkzeug?.("aus");
+        void sofortSichernRef.current?.();
+      }
+    }
+    setSchneiden(false);
+    setNotieren(false);
+    pinGemaltRef.current = null;
+    setAngepinnt({
+      id: ++pinIdRef.current,
+      seite: stelle.seite,
+      bereich: pinBereichAusAuswahl(stelle.bereich),
+      format: stelle.format,
+    });
+    beendePinModus();
+  }
+  const pinneAuswahlRef = useRef<(rahmen?: Rahmen, ziel?: Element | null) => void>(() => {});
+  pinneAuswahlRef.current = (rahmen, ziel) => {
+    const stelle =
+      auswahlImBlatt(flaeche.current, document.getSelection(), formRef.current) ??
+      auswahlAusRahmen(flaeche.current, rahmen, ziel, formRef.current);
+    if (stelle) pinneStelle(stelle);
+  };
   useEffect(() => {
     setAngepinnt(null);
     beendePinModus();
@@ -1463,18 +1517,7 @@ export function PdfFenster({
               gespeicherteAuswahl ??
               (!anpinnen ? auswahlImBlatt(flaeche.current, document.getSelection(), formRef.current) : null);
             if (auswahlJetzt) {
-              document.getSelection()?.removeAllRanges();
-              if (werkzeug !== "aus") waehleWerkzeug(werkzeug);
-              setSchneiden(false);
-              setNotieren(false);
-              pinGemaltRef.current = null;
-              setAngepinnt({
-                id: ++pinIdRef.current,
-                seite: auswahlJetzt.seite,
-                bereich: pinBereichAusAuswahl(auswahlJetzt.bereich),
-                format: auswahlJetzt.format,
-              });
-              beendePinModus();
+              pinneStelle(auswahlJetzt);
               return;
             }
             if (!anpinnen && werkzeug !== "aus") waehleWerkzeug(werkzeug);

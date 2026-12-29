@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
 import { beobachteFeedback, feedbackLage, fordereFeedbackAn } from "./anfrage";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { schreib } from "../einstellungen/speicher";
 import { auswahlAktionenFuer, MARKER_FARBE_KEY, zuletztMarkerFarbe } from "./auswahl-aktionen";
 import { FEEDBACK_UI, OHNE_AUSWAHL_LEISTE, rahmenAus, zielAusAuswahl, type Rahmen } from "./markierung";
@@ -42,6 +43,7 @@ function kopiereText(text: string) {
 export function FeedbackSymbol() {
   const { bereit, offen } = useSyncExternalStore(beobachteFeedback, feedbackLage);
   const tutorAktiv = useSyncExternalStore(beobachteTutorAnfragen, tutorHoertZu);
+  const [sprache] = useAppSprache();
   const [auswahl, setAuswahl] = useState<ReturnType<typeof auswahlZiel>>(null);
   const [unter, setUnter] = useState<null | "farben" | "tutor">(null);
   const [frage, setFrage] = useState("");
@@ -127,6 +129,7 @@ export function FeedbackSymbol() {
 
   const ui = { [FEEDBACK_UI]: "" };
   const aktionen = auswahlAktionenFuer(auswahl.um);
+  const anpinnenLabel = uebersetze(sprache, "Anpinnen", "Pin");
 
   function sendeStelle(zusatz: string) {
     if (!auswahl) return;
@@ -152,7 +155,7 @@ export function FeedbackSymbol() {
           role="toolbar"
           aria-label="Aktionen für markierten Text"
           style={{
-            left: Math.max(8, Math.min(auswahl.rahmen.x + auswahl.rahmen.b, innerWidth - (aktionen?.tutor ? 460 : 260))),
+            left: Math.max(8, Math.min(auswahl.rahmen.x + auswahl.rahmen.b, innerWidth - (aktionen?.tutor ? 490 : 290))),
             top: Math.max(8, Math.min(auswahl.rahmen.y + auswahl.rahmen.h + 6, innerHeight - 140)),
           }}
           {...ui}
@@ -269,6 +272,20 @@ export function FeedbackSymbol() {
               }}
             >
               <SymbolBild name="notizen" groesse={16} />
+            </button>
+          )}
+          {aktionen?.anpinnen && (
+            <button
+              type="button"
+              className="feedback-auswahl-symbol"
+              aria-label={anpinnenLabel}
+              title={anpinnenLabel}
+              onClick={() => {
+                aktionen.anpinnen?.(auswahl.rahmen, auswahl.um);
+                schliesseAuswahl();
+              }}
+            >
+              <SymbolBild name="pin" groesse={16} />
             </button>
           )}
           {aktionen?.kommentieren && (

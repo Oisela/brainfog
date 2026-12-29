@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hoereFeedbackAnfragen, setzeAnfragenZurueck, setzeFeedbackOffen, type FeedbackAnfrage } from "./anfrage";
 import { registriereAuswahlAktionen } from "./auswahl-aktionen";
 import { FeedbackSymbol } from "./FeedbackSymbol";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import { hoereTutorAnfragen, sendeAnTutor, setzeTutorAnfragenZurueck, type TutorAnfrage } from "../tutor/anfrage";
 import { HansLeiste } from "../tutor/frei/HansLeiste";
 import { useTutorBelegen } from "../tutor/frei/belegt";
@@ -246,6 +247,50 @@ describe("FeedbackSymbol text selection popup", () => {
       expect(notiz).toHaveBeenCalledOnce();
       expect(box.querySelector(".feedback-auswahl")).toBeNull();
     } finally {
+      ab();
+    }
+  });
+
+  it("shows Anpinnen button in DE/EN when registered, triggers action with selection rect, and closes menu (FB3387)", async () => {
+    const anpinnen = vi.fn();
+    const pdfBox = document.createElement("div");
+    box.appendChild(pdfBox);
+    const ab = registriereAuswahlAktionen(pdfBox, { anpinnen });
+    try {
+      await act(async () => root.render(<FeedbackSymbol />));
+
+      // Outside the registered PDF root, no Anpinnen button appears.
+      await act(async () => {
+        waehleText("Text außerhalb des PDF");
+      });
+      expect(box.querySelector('button[aria-label="Anpinnen"]')).toBeNull();
+
+      // Inside the PDF root (DE): button appears with tooltip and icon, calls anpinnen and closes.
+      await act(async () => {
+        waehleText("E = mc^2", pdfBox);
+      });
+      const pinDe = box.querySelector<HTMLButtonElement>('button[aria-label="Anpinnen"]')!;
+      expect(pinDe).not.toBeNull();
+      expect(pinDe.getAttribute("title")).toBe("Anpinnen");
+      expect(pinDe.querySelector("svg")).not.toBeNull();
+      await act(async () => pinDe.click());
+      expect(anpinnen).toHaveBeenCalledTimes(1);
+      expect(anpinnen.mock.calls[0][0]).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
+      expect(box.querySelector(".feedback-auswahl")).toBeNull();
+
+      // In EN mode: label and tooltip switch to "Pin".
+      await act(async () => setzeAppSprache("en"));
+      await act(async () => {
+        waehleText("F = ma", pdfBox);
+      });
+      const pinEn = box.querySelector<HTMLButtonElement>('button[aria-label="Pin"]')!;
+      expect(pinEn).not.toBeNull();
+      expect(pinEn.getAttribute("title")).toBe("Pin");
+      await act(async () => pinEn.click());
+      expect(anpinnen).toHaveBeenCalledTimes(2);
+      expect(box.querySelector(".feedback-auswahl")).toBeNull();
+    } finally {
+      setzeAppSprache("de");
       ab();
     }
   });

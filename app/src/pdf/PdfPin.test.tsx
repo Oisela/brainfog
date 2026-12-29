@@ -7,6 +7,8 @@ import type { Bereich } from "../../../typen/PdfBereich";
 import type { Gliederung, PdfLink } from "../ansichten/pdf-laden";
 import { PdfFenster } from "../ansichten/PdfFenster";
 import { Dialog } from "../design/Dialog";
+import { hoereFeedbackAnfragen, setzeAnfragenZurueck } from "../feedback/anfrage";
+import { FeedbackSymbol } from "../feedback/FeedbackSymbol";
 import { berechnePinBereich, pinBereichAusAuswahl, pinStreifenGroesse } from "./PdfPin";
 
 const dokument = vi.hoisted(() => ({
@@ -569,5 +571,138 @@ describe("PdfFenster: Anpinnen (0.8.89, FB3122-PDF-ANPINNEN)", () => {
     expect(css).not.toMatch(/\brgba?\(/);
     expect(css).not.toContain("position: fixed");
     expect(tsx).not.toContain("title=");
+  });
+
+  describe("Anpinnen im Text-Auswahl-Menü (0.8.90, FB3387-PDF-ANPINNEN)", () => {
+    beforeEach(() => {
+      setzeAnfragenZurueck();
+      hoereFeedbackAnfragen(() => {});
+    });
+
+    async function oeffneMitAuswahlMenue(opts?: { schreiben?: () => Promise<void>; gliederung?: Gliederung[] }) {
+      if (opts?.gliederung) dokument.gliederung.mockResolvedValueOnce(opts.gliederung);
+      wurzel = document.createElement("div");
+      document.body.append(wurzel);
+      root = createRoot(wurzel);
+      await act(async () =>
+        root.render(
+          <>
+            <PdfFenster
+              datei="skript.pdf"
+              seite={1}
+              lesen={async () => new ArrayBuffer(1)}
+              schreiben={opts?.schreiben}
+              onFehler={() => {}}
+            />
+            <FeedbackSymbol />
+          </>,
+        ),
+      );
+      await act(async () => nahe([1, 2].map((n) => ({ target: blatt(n), isIntersecting: true }))));
+    }
+
+    function markiereImBlatt(seite: number, text: string) {
+      const textLayer = document.createElement("div");
+      textLayer.className = "textLayer";
+      const span = document.createElement("span");
+      span.textContent = text;
+      textLayer.append(span);
+      blatt(seite).append(textLayer);
+
+      const range = {
+        startContainer: span.firstChild!,
+        commonAncestorContainer: span,
+        intersectsNode: () => false,
+        getClientRects: () => [{ left: 120, top: 270, right: 360, bottom: 297, width: 240, height: 27 }],
+        getBoundingClientRect: () => ({ left: 120, top: 270, right: 360, bottom: 297, width: 240, height: 27 }),
+      };
+      const removeAllRanges = vi.fn();
+      const sel = {
+        isCollapsed: false,
+        rangeCount: 1,
+        toString: () => text,
+        getRangeAt: () => range,
+        removeAllRanges,
+      } as unknown as Selection;
+      return { span, sel, removeAllRanges };
+    }
+
+    it("pins selected text directly from the floating selection toolbar (both read-only and writable PDFs) and closes the menu", async () => {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 600, height: 900 } as DOMRect);
+      await oeffneMitAuswahlMenue();
+
+      const { sel, removeAllRanges } = markiereImBlatt(2, "E = mc^2");
+      vi.spyOn(document, "getSelection").mockReturnValue(sel);
+      await act(async () => void document.dispatchEvent(new Event("selectionchange")));
+
+      const menue = wurzel.querySelector<HTMLElement>(".feedback-auswahl");
+      expect(menue).not.toBeNull();
+      const pinButton = menue!.querySelector<HTMLButtonElement>('button[aria-label="Anpinnen"]')!;
+      expect(pinButton).not.toBeNull();
+
+      dokument.zeichne.mockClear();
+      await act(async () => pinButton.click());
+
+      expect(wurzel.querySelector(".feedback-auswahl")).toBeNull();
+      expect(removeAllRanges).toHaveBeenCalled();
+      const streifen = wurzel.querySelector<HTMLElement>(".pdf-pin-streifen")!;
+      expect(streifen).not.toBeNull();
+      expect(streifen.nextElementSibling).toBe(flaeche());
+      expect(streifen.querySelector(".pdf-pin-seite")?.textContent).toBe("S. 2");
+      expect(dokument.zeichne).toHaveBeenCalledWith(2, streifen.querySelector(".pdf-pin-canvas"), 600, expect.any(Object), 1);
+    });
+
+    it("turns off active pen tool and pins even if the DOM selection cleared right before click", async () => {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 600, height: 900 } as DOMRect);
+      await oeffneMitAuswahlMenue({ schreiben: async () => {} });
+
+      const stiftKnopf = wurzel.querySelector<HTMLButtonElement>('button[aria-label="Stift"]')!;
+      await act(async () => stiftKnopf.click());
+      expect(stiftKnopf.getAttribute("aria-pressed")).toBe("true");
+
+      const { sel } = markiereImBlatt(2, "p = mv");
+      let aktuelleSel: Selection | null = sel;
+      vi.spyOn(document, "getSelection").mockImplementation(() => aktuelleSel);
+      await act(async () => void document.dispatchEvent(new Event("selectionchange")));
+
+      const pinButton = wurzel.querySelector<HTMLButtonElement>('.feedback-auswahl button[aria-label="Anpinnen"]')!;
+      expect(pinButton).not.toBeNull();
+
+      // Simulate touch browser clearing selection before click fires
+      aktuelleSel = null;
+      dokument.werkzeug.mockClear();
+      await act(async () => pinButton.click());
+
+      expect(wurzel.querySelector(".feedback-auswahl")).toBeNull();
+      expect(wurzel.querySelector(".pdf-pin-seite")?.textContent).toBe("S. 2");
+      expect(stiftKnopf.getAttribute("aria-pressed")).toBe("false");
+      expect(dokument.werkzeug).toHaveBeenCalledWith("aus");
+    });
+
+    it("does not show Anpinnen when selecting text outside PDF pages (e.g. table of contents)", async () => {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 600, height: 900 } as DOMRect);
+      await oeffneMitAuswahlMenue({ gliederung: [{ titel: "Kapitel 1: Mechanik", seite: 1, unter: [] }] });
+
+      await act(async () => wurzel.querySelector<HTMLButtonElement>('button[aria-label="Inhaltsverzeichnis"]')!.click());
+      const eintrag = wurzel.querySelector<HTMLElement>(".pdf-inhalt button")!;
+      const range = {
+        startContainer: eintrag.firstChild!,
+        commonAncestorContainer: eintrag,
+        intersectsNode: () => false,
+        getClientRects: () => [{ left: 20, top: 40, right: 160, bottom: 60, width: 140, height: 20 }],
+        getBoundingClientRect: () => ({ left: 20, top: 40, right: 160, bottom: 60, width: 140, height: 20 }),
+      };
+      vi.spyOn(document, "getSelection").mockReturnValue({
+        isCollapsed: false,
+        rangeCount: 1,
+        toString: () => "Kapitel 1: Mechanik",
+        getRangeAt: () => range,
+        removeAllRanges: vi.fn(),
+      } as unknown as Selection);
+      await act(async () => void document.dispatchEvent(new Event("selectionchange")));
+
+      expect(wurzel.querySelector(".feedback-auswahl")).not.toBeNull();
+      expect(wurzel.querySelector('.feedback-auswahl button[aria-label="Anpinnen"]')).toBeNull();
+    });
   });
 });
