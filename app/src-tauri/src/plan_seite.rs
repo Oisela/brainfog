@@ -3,11 +3,12 @@
 //! plan changes only by the learner's click on "Übernehmen".
 
 use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock};
 
-use chrono::NaiveDate;
+use chrono::{DateTime, FixedOffset, Local, NaiveDate};
 use lern_core::dialog::{Bitte, Nachricht, Stop, Wahl};
 use lern_core::{aufgaben_cache, heute, plan, Id, Vault};
-use lern_ki_http::{bezahlt, Anbieter};
+use lern_ki_http::{bezahlt, Anbieter, NEU_ANMELDEN, OHNE_KEY};
 use serde::Serialize;
 use tauri::State;
 
@@ -325,6 +326,232 @@ pub async fn plan_hinweis_snooze(
     snooze_am(&state, lerntag(), tage)
 }
 
+// shortcut: own Sperren lock while tutor_frei::sperren is private; share when tutor_frei exposes it.
+fn wizard_sperren() -> &'static Mutex<lern_core::limit::Sperren> {
+    static S: OnceLock<Mutex<lern_core::limit::Sperren>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+#[derive(Debug, Clone)]
+struct WizardErsatz {
+    verbindung: lern_core::verbindungen::Verbindung,
+    grund: lern_core::limit::AusweichGrund,
+    vorher: String,
+}
+
+impl WizardErsatz {
+    fn fehlschlag(&self, fehler: &str) -> String {
+        format!(
+            "{} Ausweichen auf {} ebenfalls fehlgeschlagen: {}",
+            self.vorher,
+            self.verbindung.name,
+            wizard_grund_satz(fehler)
+        )
+    }
+}
+
+fn wizard_grund_satz(fehler: &str) -> String {
+    let fehler = lern_core::absturz::redaktiere(fehler);
+    format!("{}.", fehler.trim().trim_end_matches('.'))
+}
+
+fn wizard_unkonfiguriert_fehler(fehler: &str) -> bool {
+    fehler == OHNE_KEY
+        || fehler == NEU_ANMELDEN
+        || fehler.contains("Der API-Schlüssel wurde abgelehnt.")
+        || fehler.contains("ist nicht angemeldet")
+        || fehler.contains("ist auf diesem Rechner nicht zu finden")
+}
+
+fn wizard_fallback_kosten_aus(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+) -> lern_core::limit::FallbackKosten {
+    use chrono::Datelike;
+    let heute = jetzt.date_naive();
+    let monatsanfang =
+        chrono::NaiveDate::from_ymd_opt(heute.year(), heute.month(), 1).unwrap_or(heute);
+    // Fail-closed: if the spending log cannot be read, treat limits as reached so paid API
+    // fallback never slips past a configured cap.
+    lern_core::limit::FallbackKosten {
+        heute_usd: lern_core::ki::ausgegeben_seit_usd(vault, heute).unwrap_or(f64::INFINITY),
+        monat_usd: lern_core::ki::ausgegeben_seit_usd(vault, monatsanfang).unwrap_or(f64::INFINITY),
+    }
+}
+
+fn wizard_vorab_ausweichen_in(
+    ordner: &std::path::Path,
+    s: &lern_core::limit::Sperren,
+    jetzt: DateTime<FixedOffset>,
+    kosten: lern_core::limit::FallbackKosten,
+    versucht: &mut Vec<String>,
+) -> Option<WizardErsatz> {
+    if !crate::verbindungen::fallback_aktiv_aus(ordner) {
+        return None;
+    }
+    let (v, _, _) =
+        crate::tutor_frei::lauf_aus(ordner, crate::tutor_frei::Zweck::Gespraech, None).ok()?;
+    let grund = s.grund(&v.id, jetzt)?;
+    if !versucht.contains(&v.id) {
+        versucht.push(v.id.clone());
+    }
+    let n = crate::verbindungen::ausweichen_mit_kostenschutz_aus(
+        ordner,
+        &[v.id.as_str()],
+        s,
+        jetzt,
+        kosten,
+    )
+    .verbindung?;
+    let warum = match grund {
+        lern_core::limit::AusweichGrund::Limit => "Ihr Limit war vor Kurzem erreicht",
+        lern_core::limit::AusweichGrund::Ausfall => "Sie ist vor Kurzem ausgefallen",
+    };
+    Some(WizardErsatz {
+        vorher: format!(
+            "Gewählte Verbindung ({}) nicht verfügbar: {warum}, sie wird noch übersprungen.",
+            v.name
+        ),
+        verbindung: n,
+        grund,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wizard_bei_limit_in(
+    ordner: &std::path::Path,
+    ersatz: Option<&WizardErsatz>,
+    fehler: &str,
+    s: &mut lern_core::limit::Sperren,
+    jetzt: DateTime<FixedOffset>,
+    kosten: lern_core::limit::FallbackKosten,
+    versucht: &mut Vec<String>,
+) -> (
+    Option<WizardErsatz>,
+    Option<lern_core::limit::KostenschutzSperre>,
+) {
+    if !crate::verbindungen::fallback_aktiv_aus(ordner) {
+        return (None, None);
+    }
+    let (grund, sperren_grund) = match lern_core::limit::ausweich_grund(fehler) {
+        Some(g) => (g, Some(g)),
+        None if wizard_unkonfiguriert_fehler(fehler) => (
+            ersatz
+                .map(|e| e.grund)
+                .unwrap_or(lern_core::limit::AusweichGrund::Ausfall),
+            None,
+        ),
+        None => return (None, None),
+    };
+    let (aktuell, vorher) = match ersatz {
+        Some(e) => (e.verbindung.id.clone(), e.fehlschlag(fehler)),
+        None => {
+            match crate::tutor_frei::lauf_aus(ordner, crate::tutor_frei::Zweck::Gespraech, None) {
+                Ok((v, _, _)) => (
+                    v.id,
+                    format!(
+                        "Gewählte Verbindung ({}) fehlgeschlagen: {}",
+                        v.name,
+                        wizard_grund_satz(fehler)
+                    ),
+                ),
+                Err(_) => return (None, None),
+            }
+        }
+    };
+    if let Some(g) = sperren_grund {
+        s.sperre_mit(&aktuell, lern_core::limit::sperre_bis(g, fehler, jetzt), g);
+    }
+    if !versucht.contains(&aktuell) {
+        versucht.push(aktuell);
+    }
+    let nicht: Vec<&str> = versucht.iter().map(String::as_str).collect();
+    let erg =
+        crate::verbindungen::ausweichen_mit_kostenschutz_aus(ordner, &nicht, s, jetzt, kosten);
+    let weiter = erg.verbindung.map(|n| WizardErsatz {
+        verbindung: n,
+        grund,
+        vorher,
+    });
+    (weiter, erg.kostenschutz)
+}
+
+async fn wizard_tutor_mit_fallback<F, Fut>(
+    ordner: &std::path::Path,
+    vault: &Vault,
+    sperren: &Mutex<lern_core::limit::Sperren>,
+    jetzt: impl Fn() -> DateTime<FixedOffset>,
+    mut ausfuehren: F,
+) -> Result<String, String>
+where
+    F: FnMut(lern_core::verbindungen::Verbindung, String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+{
+    let mut versucht: Vec<String> = Vec::new();
+    let mut kosten_cache: Option<lern_core::limit::FallbackKosten> = None;
+    let mut ersatz = {
+        let t = jetzt();
+        let s = sperren.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let prim_gesperrt =
+            crate::tutor_frei::lauf_aus(ordner, crate::tutor_frei::Zweck::Gespraech, None)
+                .ok()
+                .and_then(|(v, _, _)| s.grund(&v.id, t))
+                .is_some();
+        if prim_gesperrt {
+            let kosten = *kosten_cache.get_or_insert_with(|| wizard_fallback_kosten_aus(vault, t));
+            wizard_vorab_ausweichen_in(ordner, &s, t, kosten, &mut versucht)
+        } else {
+            None
+        }
+    };
+    loop {
+        let (v, modell) = match &ersatz {
+            Some(e) => (e.verbindung.clone(), e.verbindung.modelle.schnell.clone()),
+            None => {
+                let (v, m, _) =
+                    crate::tutor_frei::lauf_aus(ordner, crate::tutor_frei::Zweck::Gespraech, None)?;
+                (v, m)
+            }
+        };
+        match ausfuehren(v, modell).await {
+            Ok(text) => return Ok(text),
+            Err(fehler) => {
+                let t = jetzt();
+                let kosten =
+                    *kosten_cache.get_or_insert_with(|| wizard_fallback_kosten_aus(vault, t));
+                let naechster = {
+                    let mut s = sperren.lock().unwrap_or_else(|e| e.into_inner());
+                    wizard_bei_limit_in(
+                        ordner,
+                        ersatz.as_ref(),
+                        &fehler,
+                        &mut s,
+                        t,
+                        kosten,
+                        &mut versucht,
+                    )
+                };
+                match naechster {
+                    (Some(weiter), _) => ersatz = Some(weiter),
+                    (None, sperre) => {
+                        let mut meldung = match &ersatz {
+                            Some(e) => e.fehlschlag(&fehler),
+                            None => fehler,
+                        };
+                        if let Some(sperre) = sperre {
+                            meldung = format!("{meldung} {}", sperre.meldung());
+                        }
+                        if ersatz.is_some() {
+                            lern_core::applog::schreibe(vault, "Tutor-Ausweichen", &meldung);
+                        }
+                        return Err(meldung);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn plan_wizard_tutor_fragen(
     app: tauri::AppHandle,
@@ -334,21 +561,37 @@ pub async fn plan_wizard_tutor_fragen(
 ) -> Result<String, String> {
     let vault = aktueller_vault(&state)?;
     crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
+    if frage.trim().is_empty() {
+        return Err("Bitte gib eine kurze Nachricht ein.".into());
+    }
     let daten = crate::sicherung::daten_ordner(&app)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let (v, modell, _) =
-        crate::tutor_frei::lauf_aus(&daten, crate::tutor_frei::Zweck::Gespraech, None)?;
-    let motor = crate::verbindungen::motor_fuer_daten(
+    wizard_tutor_mit_fallback(
         &daten,
-        &tutor,
-        &v,
-        modell,
-        "low",
-        WIZARD_TUTOR_MAX_TOKENS,
-        true,
+        &vault,
+        wizard_sperren(),
+        || Local::now().fixed_offset(),
+        |v, modell| {
+            let daten = daten.clone();
+            let vault = vault.clone();
+            let frage = frage.clone();
+            let tutor = &tutor;
+            async move {
+                let motor = crate::verbindungen::motor_fuer_daten(
+                    &daten,
+                    tutor,
+                    &v,
+                    modell,
+                    "low",
+                    WIZARD_TUTOR_MAX_TOKENS,
+                    true,
+                )
+                .await?;
+                wizard_tutor_fragen_mit(&motor, &vault, &frage).await
+            }
+        },
     )
-    .await?;
-    wizard_tutor_fragen_mit(&motor, &vault, &frage).await
+    .await
 }
 
 #[tauri::command]
@@ -966,5 +1209,131 @@ mod tests {
                 .unwrap(),
             "Wieder erlaubt"
         );
+    }
+
+    #[test]
+    fn wizard_tutor_fallback_bei_limit_ausfall_und_schalter() {
+        use lern_core::verbindungen::{Alt, Verbindungen};
+
+        let (_d, _state, vault, _plan, _montag) = aufbau();
+        let daten = tempfile::tempdir().unwrap();
+        let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+        let erste = alle.verbindungen[0].id.clone();
+        let mut zweite = alle.verbindungen[0].clone();
+        zweite.id = "zweite".into();
+        zweite.name = "Zweite".into();
+        zweite.schluessel = Some("anthropic-api-key-zweite".into());
+        alle.verbindungen.push(zweite);
+        alle.tutoren.frei = Some(erste.clone());
+        alle.fallback.aktiv = true;
+        alle.fallback.kostenpflichtig_erlauben = true;
+        alle.speichere(daten.path()).unwrap();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let t0 = DateTime::parse_from_rfc3339("2026-05-01T10:00:00+02:00").unwrap();
+        let sperren = Mutex::new(lern_core::limit::Sperren::default());
+
+        // 1. Rate-limit on primary falls back to secondary and locks primary.
+        let mut aufrufe: Vec<String> = Vec::new();
+        let antwort = rt
+            .block_on(wizard_tutor_mit_fallback(
+                daten.path(),
+                &vault,
+                &sperren,
+                || t0,
+                |v, _m| {
+                    aufrufe.push(v.id.clone());
+                    let id = v.id;
+                    async move {
+                        if id == "zweite" {
+                            Ok("Antwort vom Fallback".into())
+                        } else {
+                            Err("HTTP 429 Too Many Requests".into())
+                        }
+                    }
+                },
+            ))
+            .unwrap();
+        assert_eq!(antwort, "Antwort vom Fallback");
+        assert_eq!(aufrufe, vec![erste.clone(), "zweite".to_string()]);
+        assert!(sperren.lock().unwrap().grund(&erste, t0).is_some());
+
+        // 2. Subsequent turn skips the still-locked primary via vorab_ausweichen.
+        aufrufe.clear();
+        let antwort2 = rt
+            .block_on(wizard_tutor_mit_fallback(
+                daten.path(),
+                &vault,
+                &sperren,
+                || t0,
+                |v, _m| {
+                    aufrufe.push(v.id.clone());
+                    async move { Ok("Direkt Fallback".into()) }
+                },
+            ))
+            .unwrap();
+        assert_eq!(antwort2, "Direkt Fallback");
+        assert_eq!(aufrufe, vec!["zweite".to_string()]);
+
+        // 3. When fallback also fails, both primary and fallback reasons stay in the error.
+        let err = rt
+            .block_on(wizard_tutor_mit_fallback(
+                daten.path(),
+                &vault,
+                &sperren,
+                || t0,
+                |_v, _m| async move { Err("HTTP 503 Service Unavailable".into()) },
+            ))
+            .unwrap_err();
+        assert!(err.contains("nicht verfügbar"), "{err}");
+        assert!(err.contains("Zweite"), "{err}");
+        assert!(err.contains("503"), "{err}");
+
+        // 4. Unconfigured primary falls back without locking primary.
+        let frische_sperren = Mutex::new(lern_core::limit::Sperren::default());
+        aufrufe.clear();
+        let antwort3 = rt
+            .block_on(wizard_tutor_mit_fallback(
+                daten.path(),
+                &vault,
+                &frische_sperren,
+                || t0,
+                |v, _m| {
+                    aufrufe.push(v.id.clone());
+                    let id = v.id;
+                    async move {
+                        if id == "zweite" {
+                            Ok("OK nach OHNE_KEY".into())
+                        } else {
+                            Err(OHNE_KEY.into())
+                        }
+                    }
+                },
+            ))
+            .unwrap();
+        assert_eq!(antwort3, "OK nach OHNE_KEY");
+        assert_eq!(aufrufe, vec![erste.clone(), "zweite".to_string()]);
+        assert!(frische_sperren.lock().unwrap().grund(&erste, t0).is_none());
+
+        // 5. Fallback switch OFF: never falls back on 429 and never skips locked primary.
+        alle.fallback.aktiv = false;
+        alle.speichere(daten.path()).unwrap();
+        aufrufe.clear();
+        let err_aus = rt
+            .block_on(wizard_tutor_mit_fallback(
+                daten.path(),
+                &vault,
+                &sperren,
+                || t0,
+                |v, _m| {
+                    aufrufe.push(v.id.clone());
+                    async move { Err("HTTP 429 Too Many Requests".into()) }
+                },
+            ))
+            .unwrap_err();
+        assert_eq!(aufrufe, vec![erste]);
+        assert!(err_aus.contains("429"), "{err_aus}");
     }
 }
