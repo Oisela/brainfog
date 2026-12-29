@@ -8,6 +8,7 @@ use serde::Serialize;
 #[cfg(feature = "sprache")]
 mod echt {
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
@@ -23,9 +24,54 @@ mod echt {
     /// without moving to a newly appeared device (FB3064).
     pub const AUSGABE_GETRENNT_EREIGNIS: &str = "ausgabe-getrennt";
     const AUSGABE_TAKT: Duration = Duration::from_millis(500);
-    /// How many 500 ms polls a newly appeared output stays eligible for a delayed default switch
+    /// Slower poll interval when only the keepalive stream is open and nothing plays.
+    const AUSGABE_LEERLAUF_TAKT: Duration = Duration::from_secs(5);
+    /// How long a newly appeared output stays eligible for a delayed default switch
     /// (for example USB/Bluetooth devices that show up before the sound server switches default).
-    const NEUES_GERAET_SCHRITTE: u8 = 10;
+    const NEUES_GERAET_FRIST: Duration = Duration::from_secs(5);
+
+    static WAECHTER_STOPP: AtomicBool = AtomicBool::new(false);
+
+    /// Signals the background output watcher thread to exit cleanly on app shutdown.
+    pub fn stoppe_ausgabe_waechter() {
+        WAECHTER_STOPP.store(true, Ordering::SeqCst);
+    }
+
+    /// Returns the poll interval for the output watcher: fast during active live/TTS playback,
+    /// throttled when only the keepalive stream is open, and `None` when completely idle.
+    pub(crate) fn waechter_takt(aktiv: bool, ausgabe_offen: bool) -> Option<Duration> {
+        if aktiv {
+            Some(AUSGABE_TAKT)
+        } else if ausgabe_offen {
+            Some(AUSGABE_LEERLAUF_TAKT)
+        } else {
+            None
+        }
+    }
+
+    /// Waits for one poll interval while the watcher is active, returning `false` on shutdown or
+    /// once audio is completely idle so the next activation starts from a fresh baseline.
+    pub(crate) fn warte_naechster_takt(
+        stopp: &AtomicBool,
+        mut takt: impl FnMut() -> Option<Duration>,
+        mut schlafe: impl FnMut(Duration),
+    ) -> bool {
+        let mut gewartet = Duration::ZERO;
+        loop {
+            if stopp.load(Ordering::SeqCst) {
+                return false;
+            }
+            let Some(ziel) = takt() else {
+                return false;
+            };
+            if gewartet >= ziel {
+                return true;
+            }
+            let schritt = (ziel - gewartet).min(AUSGABE_TAKT);
+            schlafe(schritt);
+            gewartet += schritt;
+        }
+    }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct AusgabeZustand {
@@ -37,7 +83,7 @@ mod echt {
     fn ausgabe_getrennt_mit(
         vorher: &AusgabeZustand,
         nachher: &AusgabeZustand,
-        kuerzlich_neu: &HashMap<String, u8>,
+        kuerzlich_neu: &HashMap<String, Instant>,
     ) -> bool {
         if vorher.gewaehlt != nachher.gewaehlt {
             return false;
@@ -76,12 +122,21 @@ mod echt {
     }
 
     pub(crate) fn beobachte_ausgabe_mit(
+        lese: impl FnMut() -> AusgabeZustand,
+        bei_trennung: impl FnMut(),
+        weiter: impl FnMut() -> bool,
+    ) {
+        beobachte_ausgabe_mit_uhr(lese, bei_trennung, weiter, Instant::now);
+    }
+
+    pub(crate) fn beobachte_ausgabe_mit_uhr(
         mut lese: impl FnMut() -> AusgabeZustand,
         mut bei_trennung: impl FnMut(),
         mut weiter: impl FnMut() -> bool,
+        mut uhr: impl FnMut() -> Instant,
     ) {
         let mut vorher = lese();
-        let mut kuerzlich_neu: HashMap<String, u8> = HashMap::new();
+        let mut kuerzlich_neu: HashMap<String, Instant> = HashMap::new();
         while weiter() {
             let nachher = lese();
             if vorher.gewaehlt != nachher.gewaehlt {
@@ -89,20 +144,18 @@ mod echt {
                 vorher = nachher;
                 continue;
             }
-            kuerzlich_neu.retain(|name, rest| {
-                if *rest <= 1 || !nachher.ausgaenge.iter().any(|a| a == name) {
-                    return false;
-                }
-                *rest -= 1;
-                true
-            });
-            for geraet in &nachher.ausgaenge {
-                if !vorher.ausgaenge.iter().any(|a| a == geraet) {
-                    kuerzlich_neu.insert(geraet.clone(), NEUES_GERAET_SCHRITTE);
-                }
-            }
+            // Check disconnect before pruning deadlines so a newly appeared output stays
+            // protected for at least the next poll even at the 5 s idle interval.
             if ausgabe_getrennt_mit(&vorher, &nachher, &kuerzlich_neu) {
                 bei_trennung();
+            }
+            let jetzt = uhr();
+            kuerzlich_neu
+                .retain(|name, bis| *bis > jetzt && nachher.ausgaenge.iter().any(|a| a == name));
+            for geraet in &nachher.ausgaenge {
+                if !vorher.ausgaenge.iter().any(|a| a == geraet) {
+                    kuerzlich_neu.insert(geraet.clone(), jetzt + NEUES_GERAET_FRIST);
+                }
             }
             vorher = nachher;
         }
@@ -112,6 +165,17 @@ mod echt {
     pub struct Wahl {
         eingang: Option<String>,
         ausgang: Option<String>,
+    }
+
+    impl Wahl {
+        /// Updates the device choice and returns `true` when the output device changed.
+        pub(crate) fn setze(&mut self, eingang: Option<String>, ausgang: Option<String>) -> bool {
+            let ausgang_geaendert = self.ausgang.as_deref().filter(|g| !g.is_empty())
+                != ausgang.as_deref().filter(|g| !g.is_empty());
+            self.eingang = eingang;
+            self.ausgang = ausgang;
+            ausgang_geaendert
+        }
     }
 
     static WAHL: Mutex<Wahl> = Mutex::new(Wahl {
@@ -125,8 +189,8 @@ mod echt {
         m.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn setze(eingang: Option<String>, ausgang: Option<String>) {
-        *sperre(&WAHL) = Wahl { eingang, ausgang };
+    pub fn setze(eingang: Option<String>, ausgang: Option<String>) -> bool {
+        sperre(&WAHL).setze(eingang, ausgang)
     }
 
     fn name_von(geraet: &cpal::Device) -> String {
@@ -248,38 +312,51 @@ mod echt {
     }
 
     /// Watches the active native output device on a background thread so disconnect handling does
-    /// not depend on webview media permissions.
+    /// not depend on webview media permissions. Throttles polling while idle to avoid continuous
+    /// Linux `pactl` subprocess churn and exits cleanly when [`stoppe_ausgabe_waechter`] is set.
     pub fn starte_ausgabe_waechter(app: tauri::AppHandle) {
+        WAECHTER_STOPP.store(false, Ordering::SeqCst);
         let _ = std::thread::Builder::new()
             .name("ausgabe-waechter".into())
             .spawn(move || {
                 #[cfg(target_os = "linux")]
                 let mut letzter_pactl = None;
-                let lese = || {
-                    #[cfg(target_os = "linux")]
-                    {
-                        let gewaehlt = sperre(&WAHL).ausgang.clone();
-                        linux_ausgabe_zustand_mit(
-                            gewaehlt,
-                            &mut letzter_pactl,
-                            linux_ausgabe,
-                            || (ausgaenge(), standard_ausgang()),
-                        )
-                    }
-                    #[cfg(not(target_os = "linux"))]
-                    ausgabe_zustand()
+                let takt = || {
+                    let live = app.state::<crate::live::LiveState>();
+                    waechter_takt(live.wiedergabe_aktiv(), live.ausgabe_offen())
                 };
-                beobachte_ausgabe_mit(
-                    lese,
-                    || {
-                        crate::live::ausgabe_stumm(&app.state::<crate::live::LiveState>());
-                        let _ = app.emit(AUSGABE_GETRENNT_EREIGNIS, ());
-                    },
-                    || {
+                while !WAECHTER_STOPP.load(Ordering::SeqCst) {
+                    if takt().is_none() {
+                        #[cfg(target_os = "linux")]
+                        {
+                            letzter_pactl = None;
+                        }
                         std::thread::sleep(AUSGABE_TAKT);
-                        true
-                    },
-                );
+                        continue;
+                    }
+                    let lese = || {
+                        #[cfg(target_os = "linux")]
+                        {
+                            let gewaehlt = sperre(&WAHL).ausgang.clone();
+                            linux_ausgabe_zustand_mit(
+                                gewaehlt,
+                                &mut letzter_pactl,
+                                linux_ausgabe,
+                                || (ausgaenge(), standard_ausgang()),
+                            )
+                        }
+                        #[cfg(not(target_os = "linux"))]
+                        ausgabe_zustand()
+                    };
+                    beobachte_ausgabe_mit(
+                        lese,
+                        || {
+                            crate::live::ausgabe_stumm(&app.state::<crate::live::LiveState>());
+                            let _ = app.emit(AUSGABE_GETRENNT_EREIGNIS, ());
+                        },
+                        || warte_naechster_takt(&WAECHTER_STOPP, &takt, std::thread::sleep),
+                    );
+                }
             });
     }
 
@@ -359,7 +436,7 @@ mod echt {
 }
 
 #[cfg(feature = "sprache")]
-pub use echt::{ausgang, eingang, starte_ausgabe_waechter};
+pub use echt::{ausgang, eingang, starte_ausgabe_waechter, stoppe_ausgabe_waechter};
 
 /// What the settings page lists: the names the system reports and its defaults.
 #[derive(Debug, Serialize)]
@@ -387,8 +464,20 @@ pub async fn geraete_liste() -> Result<Geraete, String> {
 /// `None` is the system default. Applies to the next recording or playback, not to a running one.
 #[cfg(feature = "sprache")]
 #[tauri::command]
-pub fn geraete_waehlen(eingang: Option<String>, ausgang: Option<String>) {
-    echt::setze(eingang, ausgang);
+pub async fn geraete_waehlen(
+    app: tauri::AppHandle,
+    eingang: Option<String>,
+    ausgang: Option<String>,
+) -> Result<(), String> {
+    use tauri::Manager;
+    // Dropping the cached output stream joins the cpal teardown thread, so keep it off the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        if echt::setze(eingang, ausgang) {
+            crate::live::ausgabe_zuruecksetzen(&app.state::<crate::live::LiveState>());
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(feature = "sprache")]
@@ -439,7 +528,12 @@ mod ohne {
         Err(NICHT_EINGEBAUT.to_string())
     }
     #[tauri::command]
-    pub fn geraete_waehlen(_eingang: Option<String>, _ausgang: Option<String>) {}
+    pub async fn geraete_waehlen(
+        _eingang: Option<String>,
+        _ausgang: Option<String>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     #[tauri::command]
     pub async fn geraete_testton() -> Result<(), String> {
         Err(NICHT_EINGEBAUT.to_string())
@@ -607,6 +701,73 @@ mod tests {
     }
 
     #[test]
+    fn watcher_loop_protects_delayed_switch_across_idle_interval_then_expires() {
+        use std::time::{Duration, Instant};
+
+        let leerlauf = super::echt::waechter_takt(false, true).unwrap();
+        let start = Instant::now();
+        let zeiten = [
+            start,
+            start + leerlauf + Duration::from_millis(50),
+            start + leerlauf * 2 + Duration::from_millis(100),
+        ];
+
+        // Delayed switch to a newly appeared headset arrives on the next 5 s idle poll: must not
+        // false-alarm; switching back to the existing speakers afterwards must trigger disconnect.
+        let schnitte = [
+            zustand(&["Lautsprecher"], Some("Lautsprecher"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Lautsprecher"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Kopfhörer"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Lautsprecher"), None),
+        ];
+        let i = Cell::new(0usize);
+        let t = Cell::new(0usize);
+        let mut meldungen = Vec::new();
+        super::echt::beobachte_ausgabe_mit_uhr(
+            || {
+                let k = i.get();
+                i.set(k + 1);
+                schnitte[k].clone()
+            },
+            || meldungen.push(i.get()),
+            || i.get() < schnitte.len(),
+            || {
+                let k = t.get();
+                t.set(k + 1);
+                zeiten[k]
+            },
+        );
+        assert_eq!(meldungen, vec![4]);
+
+        // If the default does not switch on the next idle poll, the deadline expires and a later
+        // switch to that device is treated as an ordinary switch (triggers disconnect).
+        let spaet = [
+            zustand(&["Lautsprecher"], Some("Lautsprecher"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Lautsprecher"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Lautsprecher"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Kopfhörer"), None),
+        ];
+        let i = Cell::new(0usize);
+        let t = Cell::new(0usize);
+        let mut spaet_meldungen = Vec::new();
+        super::echt::beobachte_ausgabe_mit_uhr(
+            || {
+                let k = i.get();
+                i.set(k + 1);
+                spaet[k].clone()
+            },
+            || spaet_meldungen.push(i.get()),
+            || i.get() < spaet.len(),
+            || {
+                let k = t.get();
+                t.set(k + 1);
+                zeiten[k]
+            },
+        );
+        assert_eq!(spaet_meldungen, vec![4]);
+    }
+
+    #[test]
     fn watcher_loop_still_reports_switch_to_existing_output_when_unrelated_device_appears() {
         let schnitte = [
             zustand(&["Lautsprecher", "Kopfhörer"], Some("Kopfhörer"), None),
@@ -743,5 +904,100 @@ ungueltige-zeile
         );
         assert_eq!(meldungen, vec![3]);
         assert!(letzter_pactl.is_none());
+    }
+
+    #[test]
+    fn wahl_setze_reports_only_output_changes_and_treats_empty_as_default() {
+        let mut wahl = super::echt::Wahl::default();
+        assert!(!wahl.setze(Some("Mic A".into()), None));
+        assert!(!wahl.setze(Some("Mic B".into()), Some(String::new())));
+        assert!(wahl.setze(Some("Mic B".into()), Some("Kopfhörer".into())));
+        assert!(!wahl.setze(Some("Mic C".into()), Some("Kopfhörer".into())));
+        assert!(wahl.setze(Some("Mic C".into()), Some("Lautsprecher".into())));
+        assert!(wahl.setze(Some("Mic C".into()), None));
+        assert!(!wahl.setze(Some("Mic C".into()), None));
+    }
+
+    #[test]
+    fn waechter_takt_throttles_idle_and_parks_without_open_output() {
+        let aktiv = super::echt::waechter_takt(true, false).expect("active session must poll");
+        let aktiv_offen =
+            super::echt::waechter_takt(true, true).expect("active playback must poll");
+        assert_eq!(aktiv, aktiv_offen);
+
+        let leerlauf = super::echt::waechter_takt(false, true)
+            .expect("open keepalive stream must still poll slowly");
+        assert!(
+            leerlauf > aktiv,
+            "idle poll ({leerlauf:?}) must be slower than active poll ({aktiv:?})"
+        );
+
+        assert_eq!(
+            super::echt::waechter_takt(false, false),
+            None,
+            "completely idle app must not poll pactl/devices"
+        );
+    }
+
+    #[test]
+    fn warte_naechster_takt_throttles_idle_wakes_on_activity_and_honors_shutdown() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        let aktiv_takt = super::echt::waechter_takt(true, true).unwrap();
+        let leerlauf_takt = super::echt::waechter_takt(false, true).unwrap();
+        let stopp = AtomicBool::new(false);
+
+        // Full idle wait accumulates steps up to the slower idle interval.
+        let mut geschlafen = Duration::ZERO;
+        let mut schritte = 0usize;
+        assert!(super::echt::warte_naechster_takt(
+            &stopp,
+            || Some(leerlauf_takt),
+            |d| {
+                geschlafen += d;
+                schritte += 1;
+            },
+        ));
+        assert_eq!(geschlafen, leerlauf_takt);
+        assert!(schritte > 1, "idle wait should wake in short steps");
+
+        // Resuming playback mid-idle-wait cuts the sleep short on the next step.
+        let mut aufrufe = 0usize;
+        let mut aktiv_geschlafen = Duration::ZERO;
+        assert!(super::echt::warte_naechster_takt(
+            &stopp,
+            || {
+                aufrufe += 1;
+                if aufrufe == 1 {
+                    Some(leerlauf_takt)
+                } else {
+                    Some(aktiv_takt)
+                }
+            },
+            |d| aktiv_geschlafen += d,
+        ));
+        assert_eq!(aktiv_geschlafen, aktiv_takt);
+
+        // Dropping back to completely idle returns false so the outer loop parks cleanly.
+        assert!(!super::echt::warte_naechster_takt(
+            &stopp,
+            || None,
+            |_| panic!("must not sleep when already idle")
+        ));
+
+        // Setting shutdown flag mid-wait stops immediately.
+        let mut ticks = 0usize;
+        assert!(!super::echt::warte_naechster_takt(
+            &stopp,
+            || Some(leerlauf_takt),
+            |_| {
+                ticks += 1;
+                if ticks == 2 {
+                    stopp.store(true, Ordering::SeqCst);
+                }
+            },
+        ));
+        assert_eq!(ticks, 2);
     }
 }

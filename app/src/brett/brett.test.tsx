@@ -1052,6 +1052,157 @@ describe("BrettFlaeche", () => {
     expect(welt.classList.contains("ueberblick")).toBe(true);
   });
 
+  it("draws live pen strokes without re-rendering BrettFlaeche on pointermove (VF-21)", async () => {
+    let renders = 0;
+    const dazu = () => {
+      renders += 1;
+      return null;
+    };
+    const aendern = vi.fn(async (_ev: unknown) => BEISPIEL);
+    await act(async () => root.render(<BrettFlaeche stand={BEISPIEL} aendern={aendern} dazu={dazu} />));
+    await act(async () => werkzeug.setze("stift"));
+    const raum = box.querySelector<HTMLElement>(".brett-raum")!;
+
+    renders = 0;
+    await act(async () => {
+      raum.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 7, button: 0, buttons: 1, clientX: 100, clientY: 100, bubbles: true }));
+      raum.dispatchEvent(new PointerEvent("pointermove", { pointerId: 7, button: 0, buttons: 1, clientX: 140, clientY: 120, bubbles: true }));
+      raum.dispatchEvent(new PointerEvent("pointermove", { pointerId: 7, button: 0, buttons: 1, clientX: 180, clientY: 160, bubbles: true }));
+    });
+    expect(renders).toBe(0);
+    const livePath = box.querySelector<SVGPathElement>(".brett-spur.stift path");
+    expect(livePath).not.toBeNull();
+    expect(livePath!.getAttribute("d")).toContain("M");
+
+    // Cancel clears the live overlay without persisting or re-rendering the root.
+    await act(async () => {
+      raum.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 7, button: 0, buttons: 0, clientX: 180, clientY: 160, bubbles: true }));
+    });
+    expect(renders).toBe(0);
+    expect(box.querySelector(".brett-spur.stift")).toBeNull();
+    expect(aendern).not.toHaveBeenCalled();
+
+    // Full stroke commits once on pointerup.
+    await act(async () => {
+      raum.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 8, button: 0, buttons: 1, clientX: 100, clientY: 100, bubbles: true }));
+      raum.dispatchEvent(new PointerEvent("pointermove", { pointerId: 8, button: 0, buttons: 1, clientX: 150, clientY: 100, bubbles: true }));
+    });
+    expect(renders).toBe(0);
+    await act(async () => {
+      raum.dispatchEvent(new PointerEvent("pointerup", { pointerId: 8, button: 0, buttons: 0, clientX: 160, clientY: 100, bubbles: true }));
+    });
+    expect(aendern).toHaveBeenCalledTimes(1);
+    expect((aendern.mock.calls[0][0] as { art: string }).art).toBe("brett_lege");
+    await act(async () => werkzeug.setze("schieben"));
+  });
+
+  it("drags tiles via DOM transform without root re-renders or IntersectionObserver churn until pointerup (VF-21)", async () => {
+    let ioConstructions = 0;
+    const OrigIO = globalThis.IntersectionObserver;
+    class CountingIO {
+      constructor() {
+        ioConstructions += 1;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.IntersectionObserver = CountingIO as unknown as typeof IntersectionObserver;
+    try {
+      let renders = 0;
+      const dazu = () => {
+        renders += 1;
+        return null;
+      };
+      const stand: BrettStand = {
+        ...BEISPIEL,
+        elemente: [{ art: "text", id: "DRAG1", text: "Bewegbar", x: 10, y: 10, wer: "ich" }],
+        verbindungen: [],
+      };
+      const aendern = vi.fn(async (_ev: unknown) => stand);
+      await act(async () => root.render(<BrettFlaeche stand={stand} aendern={aendern} dazu={dazu} />));
+      await act(async () => werkzeug.setze("schieben"));
+      const kachel = box.querySelector<HTMLElement>('[data-id="DRAG1"]')!;
+      const raum = box.querySelector<HTMLElement>(".brett-raum")!;
+      const welt = box.querySelector<HTMLElement>(".brett-welt")!;
+      const k = Number(/scale\(([\d.]+)\)/.exec(welt.style.transform)![1]);
+
+      renders = 0;
+      ioConstructions = 0;
+      await act(async () => {
+        kachel.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 3, button: 0, buttons: 1, clientX: 100, clientY: 100, bubbles: true }));
+        raum.dispatchEvent(new PointerEvent("pointermove", { pointerId: 3, button: 0, buttons: 1, clientX: 100 + 30 * k, clientY: 100 + 20 * k, bubbles: true }));
+        raum.dispatchEvent(new PointerEvent("pointermove", { pointerId: 3, button: 0, buttons: 1, clientX: 100 + 60 * k, clientY: 100 + 40 * k, bubbles: true }));
+      });
+      expect(renders).toBe(0);
+      expect(ioConstructions).toBe(0);
+      expect(kachel.style.transform).toContain("translate(");
+      expect(aendern).not.toHaveBeenCalled();
+
+      // Cancel resets transform cleanly without writing or re-rendering.
+      await act(async () => {
+        raum.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 3, button: 0, buttons: 0, clientX: 100 + 60 * k, clientY: 100 + 40 * k, bubbles: true }));
+      });
+      expect(kachel.style.transform).toBe("");
+      expect(renders).toBe(0);
+      expect(aendern).not.toHaveBeenCalled();
+
+      // Commit on pointerup clears transform and persists once.
+      await act(async () => {
+        kachel.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 4, button: 0, buttons: 1, clientX: 100, clientY: 100, bubbles: true }));
+        raum.dispatchEvent(new PointerEvent("pointermove", { pointerId: 4, button: 0, buttons: 1, clientX: 100 + 50 * k, clientY: 100 + 30 * k, bubbles: true }));
+      });
+      expect(renders).toBe(0);
+      expect(ioConstructions).toBe(0);
+      await act(async () => {
+        raum.dispatchEvent(new PointerEvent("pointerup", { pointerId: 4, button: 0, buttons: 0, clientX: 100 + 50 * k, clientY: 100 + 30 * k, bubbles: true }));
+      });
+      expect(kachel.style.transform).toBe("");
+      expect(aendern).toHaveBeenCalledTimes(1);
+      expect(aendern.mock.calls[0][0]).toEqual({ art: "brett_aendere", wer: "ich", id: "DRAG1", felder: { x: 15, y: 13 } });
+    } finally {
+      globalThis.IntersectionObserver = OrigIO;
+    }
+  });
+
+  it("calls elementFromPoint with distinct coalesced sample coordinates while erasing (VF-21)", async () => {
+    const aendern = vi.fn(async () => BEISPIEL);
+    await act(async () => root.render(<BrettFlaeche stand={BEISPIEL} aendern={aendern} />));
+    await act(async () => werkzeug.setze("radierer"));
+    const raum = box.querySelector<HTMLElement>(".brett-raum")!;
+    const calls: [number, number][] = [];
+    const orig = document.elementFromPoint;
+    document.elementFromPoint = ((x: number, y: number) => {
+      calls.push([x, y]);
+      return raum;
+    }) as typeof document.elementFromPoint;
+    try {
+      await act(async () => {
+        raum.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 5, button: 0, buttons: 1, clientX: 5, clientY: 5, bubbles: true }));
+      });
+      calls.length = 0;
+      const move = new PointerEvent("pointermove", { pointerId: 5, button: 0, buttons: 1, clientX: 40, clientY: 40, bubbles: true });
+      Object.defineProperty(move, "getCoalescedEvents", {
+        value: () => [
+          { clientX: 10, clientY: 12 },
+          { clientX: 10, clientY: 12 },
+          { clientX: 25, clientY: 30 },
+        ],
+      });
+      await act(async () => void raum.dispatchEvent(move));
+      expect(calls).toEqual([
+        [10, 12],
+        [25, 30],
+      ]);
+      await act(async () => {
+        raum.dispatchEvent(new PointerEvent("pointerup", { pointerId: 5, button: 0, buttons: 0, clientX: 40, clientY: 40, bubbles: true }));
+      });
+    } finally {
+      document.elementFromPoint = orig;
+      await act(async () => werkzeug.setze("schieben"));
+    }
+  });
+
   it("measures once per state and again with the current elements when fonts arrive (audit 0.6, finding 15)", async () => {
     const schriften = Object.assign(new EventTarget(), { ready: Promise.resolve() });
     Object.defineProperty(document, "fonts", { value: schriften, configurable: true });

@@ -296,8 +296,9 @@ fn a_solution_stays_closed_before_the_attempt_also_in_a_search() {
 #[test]
 fn the_state_is_read_only_when_reading_needs_it_and_a_read_error_stays_closed() {
     let (d, w) = beispiel();
-    // A file where the session logs belong: the state cannot be read.
-    schreibe(d.path(), "sitzungen", "kaputt");
+    // A file where the review logs belong: the reading state cannot be loaded, while the
+    // mock-exam check on `sitzungen/` still passes so lazy `Lage` loading stays testable.
+    schreibe(d.path(), "reviews", "kaputt");
     let mut k = kasten(&w, FREI);
     let e = rufe(&mut k, "tutor_anleitung", json!({}));
     assert!(!e.fehler, "{}", e.text);
@@ -5767,4 +5768,115 @@ fn suche_fundstelle_skips_stale_or_deleted_pdf_and_uses_fresh_text() {
         t.get("fundstelle").is_none(),
         "deleted PDF must not produce fundstelle: {t}"
     );
+}
+
+#[test]
+fn active_written_mock_exam_mutes_tutor_tools_fail_closed_until_hand_in() {
+    let (d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    pruefungen_anlegen(d.path());
+
+    // Prepare a real PDF (for `pdf_seiten`) and a real Datei-Vault file (for `datei_lesen`).
+    let pdf_ordner = tempfile::tempdir().unwrap();
+    let pdf_pfad = pdf_ordner.path().join("Optik/Skript.pdf");
+    std::fs::create_dir_all(pdf_pfad.parent().unwrap()).unwrap();
+    std::fs::write(&pdf_pfad, "%PDF-1.4 test").unwrap();
+    lern_core::pdf::ordner_hinzufuegen(w.vault(), pdf_ordner.path()).unwrap();
+    lern_core::pdftext::ablegen(
+        w.vault(),
+        "Optik/Skript.pdf",
+        &[lern_core::quelltext::SeitenText {
+            seite: 1,
+            text: "Federpendel und harmonischer Oszillator".into(),
+        }],
+    )
+    .unwrap();
+
+    let drive = tempfile::tempdir().unwrap();
+    schreibe(drive.path(), "T3/Notiz.md", "Mechanik-Notiz");
+    let dv = lern_core::dateien::einrichten(w.vault(), drive.path())
+        .unwrap()
+        .id;
+    lern_core::dateien::einlesen(w.vault(), dv).unwrap();
+    let kennung = lern_core::dateien::dateien(w.vault(), dv).unwrap()[0]
+        .kennung
+        .to_string();
+
+    let pruefung = uebersicht::finde_pruefung(w.vault(), OFFEN.parse().unwrap())
+        .unwrap()
+        .unwrap()
+        .pruefung;
+    let probe = lern_core::probepruefung::starte(w.vault(), &pruefung, Some(90)).unwrap();
+
+    let mut k = kasten(&w, FREI);
+    let aufrufe = [
+        ("suche", json!({"text": "Federpendel"})),
+        (
+            "pdf_seiten",
+            json!({"quelle": "Optik/Skript.pdf", "von": 1, "bis": 1}),
+        ),
+        ("datei_lesen", json!({"datei": kennung})),
+        (
+            "zeige_tafel",
+            json!({"titel": "Tafel", "inhalt": "Herleitung"}),
+        ),
+        (
+            "brett_block",
+            block("$\\frac{Q}{\\varepsilon_0}$", "Wir starten bei Gauß."),
+        ),
+    ];
+
+    for (name, eingabe) in &aufrufe {
+        let e = rufe(&mut k, name, eingabe.clone());
+        assert!(e.fehler, "{name} must be muted during active mock exam");
+        assert!(
+            e.text.contains("Prüfungsmodus"),
+            "{name} returned unexpected error: {}",
+            e.text
+        );
+    }
+
+    // Still muted while paused.
+    lern_core::probepruefung::pausiere(w.vault(), probe).unwrap();
+    let pausiert = rufe(&mut k, "suche", json!({"text": "Federpendel"}));
+    assert!(pausiert.fehler && pausiert.text.contains("Prüfungsmodus"));
+
+    // Hand-in lifts the lock and all tools work again.
+    lern_core::probepruefung::gib_ab(w.vault(), probe).unwrap();
+    for (name, eingabe) in &aufrufe {
+        let e = rufe(&mut k, name, eingabe.clone());
+        assert!(!e.fehler, "{name} should work after hand-in: {}", e.text);
+    }
+}
+
+#[test]
+fn corrupt_sitzungen_blocks_tutor_kasten_fail_closed() {
+    let (d, w) = beispiel();
+    schreibe(d.path(), "sitzungen", "kaputt");
+    let mut k = kasten(&w, FREI);
+    for (name, eingabe) in [
+        ("tutor_anleitung", json!({})),
+        ("suche", json!({"text": "Federpendel"})),
+        (
+            "pdf_seiten",
+            json!({"quelle": "Optik/Skript.pdf", "von": 1, "bis": 1}),
+        ),
+        ("datei_lesen", json!({"datei": "x"})),
+        (
+            "zeige_tafel",
+            json!({"titel": "Tafel", "inhalt": "Herleitung"}),
+        ),
+        (
+            "brett_block",
+            json!({"schritt": 1, "satz": "S1", "elemente": []}),
+        ),
+    ] {
+        let e = rufe(&mut k, name, eingabe);
+        assert!(e.fehler, "{name} must fail closed on corrupt sitzungen");
+        assert!(
+            e.text.contains("Prüfungsstatus"),
+            "{name} returned unexpected error: {}",
+            e.text
+        );
+    }
 }

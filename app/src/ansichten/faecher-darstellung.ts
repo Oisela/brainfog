@@ -1,11 +1,25 @@
 import type { Stufe, Verteilung } from "../api";
+import {
+  formatiereDatum,
+  leseAppSprache,
+  uebersetze,
+  type AppSprache,
+} from "../einstellungen/appSprache";
 
 // Presentation helpers only: they turn numbers that `lern-core` already computed into
 // widths and wording. No rule about stages or dates belongs here.
 
 /** The sentence for a topic that moved up. Never "gelernt". */
-export function wirkungSatz(titel: string, nach: Stufe): string {
-  return `Thema ${titel} rückt auf ${nach}`;
+export function wirkungSatz(
+  titel: string,
+  nach: Stufe,
+  sprache: AppSprache = leseAppSprache(),
+): string {
+  return uebersetze(
+    sprache,
+    `Thema ${titel} rückt auf ${nach}`,
+    `Topic ${titel} moves up to ${nach}`,
+  );
 }
 
 /** Index after pressing arrow up (-1) or down (+1); stays at the ends instead of wrapping. */
@@ -47,8 +61,20 @@ const STUFEN_WORTE: Record<StufenKlasse, string> = {
   a: "A: allein gelöst",
 };
 
-export function stufenWort(stufe: Stufe | null): string {
-  return STUFEN_WORTE[stufenKlasse(stufe)];
+const STUFEN_WORTE_EN: Record<StufenKlasse, string> = {
+  offen: "still open",
+  c: "C: went through once with explanation",
+  h: "H: solved with help",
+  av: "A?: solved solo, stress test pending",
+  a: "A: solved solo",
+};
+
+export function stufenWort(
+  stufe: Stufe | null,
+  sprache: AppSprache = leseAppSprache(),
+): string {
+  const klasse = stufenKlasse(stufe);
+  return sprache === "en" ? STUFEN_WORTE_EN[klasse] : STUFEN_WORTE[klasse];
 }
 
 /** Minimal shape of a topic for these helpers, so tests need no full row. */
@@ -90,7 +116,10 @@ export interface Kapitel<T extends Pick<ThemaKern, "kapitel" | "kapitel_titel">>
  * Topics grouped by chapter, in the order the core sorted them. The title comes from the first
  * topic that names one. Topics without a chapter number go last, as "Weitere Themen".
  */
-export function kapitelVon<T extends Pick<ThemaKern, "kapitel" | "kapitel_titel">>(themen: readonly T[]): Kapitel<T>[] {
+export function kapitelVon<T extends Pick<ThemaKern, "kapitel" | "kapitel_titel">>(
+  themen: readonly T[],
+  sprache: AppSprache = leseAppSprache(),
+): Kapitel<T>[] {
   const nachNr = new Map<number, Kapitel<T>>();
   const ohne: T[] = [];
   for (const t of themen) {
@@ -107,9 +136,19 @@ export function kapitelVon<T extends Pick<ThemaKern, "kapitel" | "kapitel_titel"
     k.themen.push(t);
   }
   const liste = [...nachNr.values()].sort((a, b) => (a.nr ?? 0) - (b.nr ?? 0));
-  for (const k of liste) if (!k.titel) k.titel = `Kapitel ${k.nr}`;
+  for (const k of liste) {
+    if (!k.titel) k.titel = uebersetze(sprache, `Kapitel ${k.nr}`, `Chapter ${k.nr}`);
+  }
   if (ohne.length > 0) {
-    liste.push({ schluessel: "ohne", nr: null, titel: liste.length > 0 ? "Weitere Themen" : "Themen", themen: ohne });
+    liste.push({
+      schluessel: "ohne",
+      nr: null,
+      titel:
+        liste.length > 0
+          ? uebersetze(sprache, "Weitere Themen", "More topics")
+          : uebersetze(sprache, "Themen", "Topics"),
+      themen: ohne,
+    });
   }
   return liste;
 }
@@ -140,11 +179,18 @@ export function naechstesThema<T extends ThemaKern>(themen: readonly T[]): T | n
 
 const WOCHENTAGE = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 
-/** "Fr 13. 11. 2026" from an ISO date; the input as is when it is no date. */
-export function datumText(iso: string): string {
+/** "Fr 13. 11. 2026" (DE) or "Fri, Nov 13, 2026" (EN) from an ISO date; input as is when no date. */
+export function datumText(iso: string, sprache: AppSprache = leseAppSprache()): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   if (!m) return iso;
   const [, j, mo, t] = m;
+  if (sprache === "en") {
+    return formatiereDatum(
+      `${j}-${mo}-${t}`,
+      { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" },
+      "en",
+    );
+  }
   const tag = new Date(Date.UTC(Number(j), Number(mo) - 1, Number(t))).getUTCDay();
   return `${WOCHENTAGE[tag]} ${Number(t)}. ${Number(mo)}. ${j}`;
 }

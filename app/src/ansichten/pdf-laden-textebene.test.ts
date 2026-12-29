@@ -5,7 +5,16 @@ import { ladePdf, pdfRenderDichte } from "./pdf-laden";
 // pdf.js itself stays out: only what drawing a page with its layers asks of it.
 const { page, textQuellen, strom, beimAufbau, renderAufrufe, config } = vi.hoisted(() => {
   const strom = { strom: true };
-  const config = { rotation: 0, userUnit: 1 };
+  const config = {
+    rotation: 0,
+    userUnit: 1,
+    customRender: null as
+      | ((opts: { canvas: HTMLCanvasElement; viewport: unknown; transform?: number[] }) => {
+          promise: Promise<void>;
+          cancel: () => void;
+        })
+      | null,
+  };
   const sicht = (scale: number) => {
     const unit = config.userUnit;
     const pageWidth = 100;
@@ -31,8 +40,9 @@ const { page, textQuellen, strom, beimAufbau, renderAufrufe, config } = vi.hoist
     beimAufbau: [] as (Element | null)[],
     page: {
       getViewport: ({ scale }: { scale: number }) => sicht(scale),
-      render: (opts: { viewport: ReturnType<typeof sicht>; transform?: number[] }) => {
+      render: (opts: { canvas: HTMLCanvasElement; viewport: ReturnType<typeof sicht>; transform?: number[] }) => {
         renderAufrufe.push(opts);
+        if (config.customRender) return config.customRender(opts);
         return { promise: Promise.resolve(), cancel() {} };
       },
       streamTextContent: vi.fn(() => strom),
@@ -45,7 +55,7 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   AnnotationEditorType: { NONE: 0, HIGHLIGHT: 9, INK: 15 },
   PixelsPerInch: { PDF_TO_CSS_UNITS: 96 / 72 },
   getDocument: () => ({
-    promise: Promise.resolve({ numPages: 1, annotationStorage: {}, getPage: async () => page }),
+    promise: Promise.resolve({ numPages: 10, annotationStorage: {}, getPage: async () => page }),
     destroy: async () => {},
   }),
   TextLayer: class {
@@ -261,5 +271,136 @@ it("skips moving endOfContent during selectionchange on Chromium >= 148 (#2409)"
     expect(aelter.verschoben).toBe(true);
   } finally {
     if (altUa) Object.defineProperty(Navigator.prototype, "userAgent", altUa);
+  }
+});
+
+it("shares one global text-selection coordinator across pages and documents and cleans up when empty (VF-20)", async () => {
+  const docAdd = vi.spyOn(document, "addEventListener");
+  const winAdd = vi.spyOn(window, "addEventListener");
+  const blaetter: HTMLDivElement[] = [];
+  const d1 = await ladePdf(new ArrayBuffer(1));
+  const d2 = await ladePdf(new ArrayBuffer(1));
+
+  try {
+    // Render 5 pages across two PDF instances -> only 4 document + 1 window global listeners total.
+    for (let p = 1; p <= 4; p++) {
+      const b = document.createElement("div");
+      b.className = "pdf-blatt";
+      document.body.append(b);
+      blaetter.push(b);
+      const c = b.appendChild(document.createElement("canvas"));
+      await d1.zeichne(p, c, 200);
+    }
+    const b2 = document.createElement("div");
+    b2.className = "pdf-blatt";
+    document.body.append(b2);
+    blaetter.push(b2);
+    await d2.zeichne(1, b2.appendChild(document.createElement("canvas")), 200);
+
+    const docEvents = docAdd.mock.calls.map((c) => c[0]).filter((e) => ["pointerdown", "pointerup", "keyup", "selectionchange"].includes(e));
+    const winEvents = winAdd.mock.calls.map((c) => c[0]).filter((e) => e === "blur");
+    expect(docEvents).toHaveLength(4);
+    expect(winEvents).toHaveLength(1);
+
+    // Selection on page 2 activates only page 2 and never mutates idle page 1.
+    const tl1 = blaetter[0].querySelector<HTMLElement>(".textLayer")!;
+    const tl2 = blaetter[1].querySelector<HTMLElement>(".textLayer")!;
+    const appendSpy = vi.spyOn(tl1, "append");
+    const span = document.createElement("span");
+    span.textContent = "hallo";
+    tl2.insertBefore(span, tl2.firstChild);
+    const range = document.createRange();
+    range.setStart(span.firstChild!, 0);
+    range.setEnd(span.firstChild!, 5);
+    const sel = document.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(tl2.classList.contains("selecting")).toBe(true);
+    expect(tl1.classList.contains("selecting")).toBe(false);
+    expect(appendSpy).not.toHaveBeenCalled();
+
+    // Closing d1 keeps d2's selection handling intact.
+    sel.removeAllRanges();
+    d1.schliesse();
+    const tlD2 = b2.querySelector<HTMLElement>(".textLayer")!;
+    tlD2.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(tlD2.classList.contains("selecting")).toBe(true);
+    document.dispatchEvent(new Event("pointerup"));
+    expect(tlD2.classList.contains("selecting")).toBe(false);
+
+    // Closing d2 tears down the global coordinator so the next document re-registers cleanly.
+    d2.schliesse();
+    docAdd.mockClear();
+    winAdd.mockClear();
+    const d3 = await ladePdf(new ArrayBuffer(1));
+    const b3 = document.createElement("div");
+    b3.className = "pdf-blatt";
+    document.body.append(b3);
+    blaetter.push(b3);
+    await d3.zeichne(1, b3.appendChild(document.createElement("canvas")), 200);
+    expect(docAdd.mock.calls.map((c) => c[0]).filter((e) => e === "selectionchange")).toHaveLength(1);
+    expect(winAdd.mock.calls.map((c) => c[0]).filter((e) => e === "blur")).toHaveLength(1);
+    d3.schliesse();
+  } finally {
+    d1.schliesse();
+    d2.schliesse();
+    for (const b of blaetter) b.remove();
+    docAdd.mockRestore();
+    winAdd.mockRestore();
+  }
+});
+
+it("renders cut-outs via zeichneAusschnitt without cancelling or being cancelled by page rendering (VF-20)", async () => {
+  const pageCancel = vi.fn();
+  const cutCancel = vi.fn();
+  let finishPage!: () => void;
+  let finishCut!: () => void;
+  const pageCanvas = document.createElement("canvas");
+  const cutCanvas = document.createElement("canvas");
+
+  config.customRender = ({ canvas }) => {
+    if (canvas === pageCanvas) {
+      return { promise: new Promise<void>((r) => (finishPage = r)), cancel: pageCancel };
+    }
+    return { promise: new Promise<void>((r) => (finishCut = r)), cancel: cutCancel };
+  };
+
+  const d = await ladePdf(new ArrayBuffer(1));
+  try {
+    const pagePromise = d.zeichne(1, pageCanvas, 600);
+    // Let page render start.
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const cutPromise = d.zeichneAusschnitt!(1, cutCanvas, 1200, { x: 0.1, y: 0.2, b: 0.5, h: 0.25 }, 1);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Starting zeichneAusschnitt must NOT cancel the visible page render.
+    expect(pageCancel).not.toHaveBeenCalled();
+
+    // Calling abbrechen() cancels the page render, NOT the dedicated cut-out capture.
+    d.abbrechen?.();
+    expect(pageCancel).toHaveBeenCalledTimes(1);
+    expect(cutCancel).not.toHaveBeenCalled();
+
+    finishPage();
+    finishCut();
+    await Promise.all([pagePromise, cutPromise]);
+    expect(cutCanvas.width).toBeGreaterThan(0);
+    expect(cutCanvas.height).toBeGreaterThan(0);
+
+    // Closing the document cancels an in-flight zeichneAusschnitt.
+    const cutCancel2 = vi.fn();
+    config.customRender = () => ({ promise: new Promise<void>(() => {}), cancel: cutCancel2 });
+    void d.zeichneAusschnitt!(1, cutCanvas, 1200, { x: 0, y: 0, b: 0.5, h: 0.5 }, 1);
+    await Promise.resolve();
+    await Promise.resolve();
+    d.schliesse();
+    expect(cutCancel2).toHaveBeenCalledTimes(1);
+  } finally {
+    config.customRender = null;
+    d.schliesse();
   }
 });

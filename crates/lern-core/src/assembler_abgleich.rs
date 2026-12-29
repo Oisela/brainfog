@@ -385,4 +385,50 @@ mod tests {
         }
         assert_eq!((zahl(1), zahl(2)), (g2 + 2, g3 + 1));
     }
+
+    #[test]
+    fn rechenrahmen_subboxes_pass_assembler_abgleich() {
+        let (_d, v) = vault();
+        let b = bretter::anlegen(&v, "Rechenrahmen", None, None, None).unwrap();
+        let mut calc = json!({
+            "art": "rechnung",
+            "id": Id::new().to_string(),
+            "raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 2,
+            "rechenrahmen": "r",
+            "titel": "Kraft",
+            "zeilen": [{"links": "$F$", "rechts": "$m \\cdot a$"}]
+        });
+        let mut f1 = json!({
+            "art": "formel",
+            "id": Id::new().to_string(),
+            "raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 2,
+            "rechenrahmen": "r",
+            "formel": "$a = \\Delta v / \\Delta t$",
+            "herkunft": "hergeleitet"
+        });
+        let mut f2 = json!({
+            "art": "formel",
+            "id": Id::new().to_string(),
+            "raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 2,
+            "rechenrahmen": "r",
+            "formel": "$v = s / t$",
+            "herkunft": "hergeleitet"
+        });
+        bretter::platz::lege(
+            Vec::new(),
+            vec![
+                calc.as_object_mut().unwrap(),
+                f1.as_object_mut().unwrap(),
+                f2.as_object_mut().unwrap(),
+            ],
+        )
+        .unwrap();
+        lege(&v, &b.id, calc);
+        lege(&v, &b.id, f1);
+        lege(&v, &b.id, f2);
+        let st = bretter::lesen(&v, &b.id).unwrap();
+        let a = aus_stand(&st, gedaechtnisse(&v, &st).unwrap());
+        assert!(a.ok, "{:?}", a.befunde);
+        assert!(a.befunde.is_empty(), "{:?}", a.befunde);
+    }
 }

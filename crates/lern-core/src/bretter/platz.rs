@@ -46,6 +46,10 @@ pub type Kiste = [f64; 4];
 const ABSTAND: f64 = 4.0;
 /// Room between two lines of one calculation: they stand close by design (rule 5), as on the surface.
 const ZEILE_ABSTAND: f64 = 2.0;
+/// Room between sub-boxes sharing one `rechenrahmen` Matrix cell.
+const RAHMEN_ABSTAND: f64 = 2.0;
+/// Share of cell width given to the main `rechnung` in a 2-wide `rechenrahmen`.
+const RAHMEN_RECHNUNG_ANTEIL: f64 = 0.62;
 const BLOCK: f64 = 4.0;
 /// A row of a block is at most this wide (about what he sees at 100 %), then the next begins.
 const BREITE: f64 = 100.0;
@@ -436,6 +440,130 @@ fn passe_ausschnitt(el: &Map<String, Value>, max_b: f64, max_h: f64) -> (f64, f6
     }
 }
 
+/// Stacks `n` sub-boxes vertically inside `box_` with [`RAHMEN_ABSTAND`], clamped to `box_`.
+fn stapel_vertikal(box_: Kiste, n: usize) -> Vec<Kiste> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let [x, y, b, h] = box_;
+    let (b, h) = (b.max(1.0), h.max(1.0));
+    if n == 1 {
+        return vec![[x, y, b, h]];
+    }
+    let netto = (h - (n - 1) as f64 * RAHMEN_ABSTAND).max(1.0);
+    let slot_h = (netto / n as f64).floor().max(1.0);
+    (0..n)
+        .map(|i| {
+            let sy = (y + i as f64 * (slot_h + RAHMEN_ABSTAND)).min(y + h - 1.0);
+            let sh = if i + 1 == n {
+                (y + h - sy).max(1.0)
+            } else {
+                slot_h.min((y + h - sy).max(1.0))
+            };
+            [x, sy, b, sh]
+        })
+        .collect()
+}
+
+/// Splits a 2-wide cell box into left (~62% for `rechnung`) and right (for side formulas).
+fn rahmen_spalten(kiste: Kiste) -> (Kiste, Kiste) {
+    let [kx, ky, kb, kh] = kiste;
+    let kh = kh.max(1.0);
+    let max_links = (kb - RAHMEN_ABSTAND - 1.0).max(1.0);
+    let links_b = ((kb - RAHMEN_ABSTAND) * RAHMEN_RECHNUNG_ANTEIL)
+        .floor()
+        .clamp(1.0, max_links);
+    let rechts_x = (kx + links_b + RAHMEN_ABSTAND).min(kx + kb - 1.0);
+    let rechts_b = (kx + kb - rechts_x).max(1.0);
+    ([kx, ky, links_b, kh], [rechts_x, ky, rechts_b, kh])
+}
+
+/// Computes non-overlapping sub-boxes inside `zell_kiste` for new tiles of one `rechenrahmen`.
+fn rahmen_sub_kisten(
+    z: &matrix::Zelle,
+    zell_kiste: Kiste,
+    vorher: &[&Liegt],
+    arten: &[&str],
+) -> Vec<Kiste> {
+    let stapel_nach = |ziel: Kiste, alt: &[&Liegt], anzahl: usize| -> Vec<Kiste> {
+        if alt.is_empty() {
+            return stapel_vertikal(ziel, anzahl);
+        }
+        let start_y = alt
+            .iter()
+            .map(|l| l.kiste[1] + l.kiste[3])
+            .fold(ziel[1], f64::max)
+            + RAHMEN_ABSTAND;
+        if start_y < ziel[1] + ziel[3] - 1.0 {
+            let rest = [
+                ziel[0],
+                start_y,
+                ziel[2],
+                (ziel[1] + ziel[3] - start_y).max(1.0),
+            ];
+            stapel_vertikal(rest, anzahl)
+        } else {
+            let alle = stapel_vertikal(ziel, alt.len() + anzahl);
+            alle[alt.len()..].to_vec()
+        }
+    };
+
+    let hat_rechnung = vorher.iter().any(|l| l.art == "rechnung") || arten.contains(&"rechnung");
+    // Side `formel` tiles laid before their `rechnung` in a 2-wide frame take the right column
+    // so a later `rechnung` fits cleanly on the left without overlapping.
+    let zwei_spalten = z.b >= 2
+        && (hat_rechnung
+            || (vorher.iter().all(|l| l.art == "formel") && arten.iter().all(|&a| a == "formel")));
+    if !zwei_spalten {
+        return stapel_nach(zell_kiste, vorher, arten.len());
+    }
+
+    let (links, rechts) = rahmen_spalten(zell_kiste);
+    let mut ergebnis = vec![rechts; arten.len()];
+    let mut haupt_alt = vorher.iter().position(|l| l.art == "rechnung");
+    let mut rechts_pos = Vec::new();
+    for (idx, &a) in arten.iter().enumerate() {
+        if haupt_alt.is_none() && a == "rechnung" {
+            ergebnis[idx] = links;
+            haupt_alt = Some(usize::MAX);
+        } else {
+            rechts_pos.push(idx);
+        }
+    }
+    if !rechts_pos.is_empty() {
+        let alt_rechts: Vec<&Liegt> = vorher
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != haupt_alt)
+            .map(|(_, l)| *l)
+            .collect();
+        let slots = stapel_nach(rechts, &alt_rechts, rechts_pos.len());
+        for (pos, slot) in rechts_pos.into_iter().zip(slots) {
+            ergebnis[pos] = slot;
+        }
+    }
+    ergebnis
+}
+
+fn setze_matrix_kiste(el: &mut Map<String, Value>, kiste: Kiste) {
+    let (ziel_b, ziel_h) = if art(el) == "ausschnitt" {
+        passe_ausschnitt(el, kiste[2], kiste[3])
+    } else {
+        (kiste[2], kiste[3])
+    };
+    let felder = super::felder_der_art(art(el)).unwrap_or_default();
+    for (k, v) in [
+        ("x", kiste[0]),
+        ("y", kiste[1]),
+        ("b", ziel_b),
+        ("h", ziel_h),
+    ] {
+        if felder.contains(&k) {
+            el.insert(k.into(), json!(v as i64));
+        }
+    }
+}
+
 /// Sets the place of each new element of one call, in order, and takes the tutor's words for it
 /// (`neben`, `unter`, `an`, `zeile`, `punkt`) off again, so the log keeps the format it has.
 ///
@@ -501,7 +629,8 @@ fn lege_ab(
     auto_buchstaben: Option<std::collections::BTreeSet<(String, String)>>,
     plan_auto_matrix: Option<bool>,
 ) -> Result<(), String> {
-    let neu = skizze_dann_dreid(neu);
+    let vorher_len = liegt.len();
+    let mut neu = skizze_dann_dreid(neu);
     let auto_active = anker.is_none()
         && auto_buchstaben.is_some()
         && plan_auto_matrix.unwrap_or_else(|| soll_auto_matrix(&liegt));
@@ -582,18 +711,53 @@ fn lege_ab(
     let mut skizze: Option<Kiste> = None;
     let (mut reihe, mut unten) = (start[1], start[1] - ABSTAND);
     let matrix_ursprung = |liegt: &[Liegt], raster: &str, unten: f64| {
-        liegt
+        if let Some(l) = liegt.iter().find(|l| {
+            l.zelle
+                .as_ref()
+                .is_some_and(|lz| lz.raster == raster && lz.rahmen.is_none())
+        }) {
+            return matrix::ursprung(l.zelle.as_ref().unwrap(), l.kiste);
+        }
+        if let Some(l) = liegt[vorher_len..]
             .iter()
-            .find_map(|l| {
-                let lz = l.zelle.as_ref().filter(|lz| lz.raster == raster)?;
-                Some(matrix::ursprung(lz, l.kiste))
-            })
-            .unwrap_or(match anker {
-                Some([x, y, _]) => [x, y],
-                None => [start[0], unten + ABSTAND],
-            })
+            .find(|l| l.zelle.as_ref().is_some_and(|lz| lz.raster == raster))
+        {
+            return matrix::ursprung(l.zelle.as_ref().unwrap(), l.kiste);
+        }
+        if let Some(anker_l) = liegt[..vorher_len]
+            .iter()
+            .find(|l| l.zelle.as_ref().is_some_and(|lz| lz.raster == raster))
+        {
+            let lz = anker_l.zelle.as_ref().unwrap();
+            let zell_kacheln: Vec<&Liegt> = liegt[..vorher_len]
+                .iter()
+                .filter(|l| l.zelle.as_ref() == Some(lz))
+                .collect();
+            let min_x = zell_kacheln
+                .iter()
+                .map(|l| l.kiste[0])
+                .fold(f64::INFINITY, f64::min);
+            let min_y = zell_kacheln
+                .iter()
+                .map(|l| l.kiste[1])
+                .fold(f64::INFINITY, f64::min);
+            let mut k = [min_x, min_y, 0.0, 0.0];
+            if lz.rahmen.is_some() && lz.b >= 2 && zell_kacheln.iter().all(|l| l.art == "formel") {
+                let voll = matrix::kiste([0.0, 0.0], lz);
+                let (_, rechts) = rahmen_spalten(voll);
+                k[0] -= rechts[0] - voll[0];
+            }
+            return matrix::ursprung(lz, k);
+        }
+        match anker {
+            Some([x, y, _]) => [x, y],
+            None => [start[0], unten + ABSTAND],
+        }
     };
-    for (i, el) in neu {
+    let mut rahmen_kacheln: Vec<(usize, matrix::Zelle, Kiste)> = Vec::new();
+    for (pos, (i, el)) in neu.iter_mut().enumerate() {
+        let i = *i;
+        let el: &mut Map<String, Value> = el;
         let feld = format!("elemente[{i}]");
         let [neben, unter, an, zeile, punkt] = ["neben", "unter", "an", "zeile", "punkt"]
             .map(|k| el.remove(k).filter(|v| !v.is_null()));
@@ -606,6 +770,11 @@ fn lege_ab(
             return Err(format!(
                 "`{feld}`: nur eines von `neben`, `unter` und `an`."
             ));
+        }
+        // Validate explicit Matrix-Raster fields before `auto_active` sees `zelle(el) == None`
+        // and silently overwrites invalid values like `spanB: 3` with `auto_span`.
+        if matrix::traegt(art(el)) {
+            matrix::aus(el).map_err(|f| format!("`{feld}`: {f}"))?;
         }
         // #3083: on new or matrix boards, a `brett_block` element without coordinates gets a free
         // 2D Matrix-Raster cell instead of falling back to the legacy vertical stack.
@@ -697,21 +866,10 @@ fn lege_ab(
                 el.insert("spanH".into(), json!(2));
             }
             let kiste = matrix::kiste(ursprung, &z);
-            let (ziel_b, ziel_h) = if art(el) == "ausschnitt" {
-                passe_ausschnitt(el, kiste[2], kiste[3])
+            if z.rahmen.is_some() {
+                rahmen_kacheln.push((pos, z.clone(), kiste));
             } else {
-                (kiste[2], kiste[3])
-            };
-            let felder = super::felder_der_art(art(el)).unwrap_or_default();
-            for (k, v) in [
-                ("x", kiste[0]),
-                ("y", kiste[1]),
-                ("b", ziel_b),
-                ("h", ziel_h),
-            ] {
-                if felder.contains(&k) {
-                    el.insert(k.into(), json!(v as i64));
-                }
+                setze_matrix_kiste(el, kiste);
             }
             let neu = Liegt {
                 id: el.get("id").and_then(Value::as_str).unwrap_or("").into(),
@@ -941,6 +1099,27 @@ fn lege_ab(
         unten = unten.max(p[1] + p[3]);
         liegt.push(neu);
     }
+    if !rahmen_kacheln.is_empty() {
+        let mut gruppen: Vec<(matrix::Zelle, Kiste, Vec<usize>)> = Vec::new();
+        for (pos, z, kiste) in rahmen_kacheln {
+            if let Some((_, _, pos_liste)) = gruppen.iter_mut().find(|(gz, _, _)| *gz == z) {
+                pos_liste.push(pos);
+            } else {
+                gruppen.push((z, kiste, vec![pos]));
+            }
+        }
+        for (z, zell_kiste, positionen) in gruppen {
+            let vorher: Vec<&Liegt> = liegt[..vorher_len]
+                .iter()
+                .filter(|l| l.zelle.as_ref() == Some(&z))
+                .collect();
+            let arten: Vec<&str> = positionen.iter().map(|&p| art(neu[p].1)).collect();
+            let sub_kisten = rahmen_sub_kisten(&z, zell_kiste, &vorher, &arten);
+            for (pos, sub) in positionen.into_iter().zip(sub_kisten) {
+                setze_matrix_kiste(neu[pos].1, sub);
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1045,11 +1224,212 @@ mod tests {
 
     #[test]
     fn a_calculation_and_its_side_formula_share_one_cell() {
+        let z = matrix::Zelle {
+            raster: "1".into(),
+            col: 0,
+            row: 0,
+            b: 2,
+            h: 2,
+            rahmen: Some("r".into()),
+        };
+        let zell_kiste = matrix::kiste([2.0, 2.0], &z);
         let r =
             json!({"raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 2, "rechenrahmen": "r"});
         let mut neu = vec![tafel("a", r.clone()), tafel("b", r)];
         let k = lege_alle(Vec::new(), &mut neu).unwrap();
-        assert_eq!(k[0], k[1]);
+        assert!(!auf(&k[0], &k[1]), "{k:?}");
+        for box_ in &k {
+            assert!(
+                box_[0] >= zell_kiste[0]
+                    && box_[1] >= zell_kiste[1]
+                    && box_[0] + box_[2] <= zell_kiste[0] + zell_kiste[2]
+                    && box_[1] + box_[3] <= zell_kiste[1] + zell_kiste[3],
+                "{box_:?} outside {zell_kiste:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rechenrahmen_places_calculation_and_side_formulas_without_overlap() {
+        let in_zelle = |k: Kiste, zell: Kiste| {
+            k[0] >= zell[0]
+                && k[1] >= zell[1]
+                && k[2] >= 1.0
+                && k[3] >= 1.0
+                && k[0] + k[2] <= zell[0] + zell[2]
+                && k[1] + k[3] <= zell[1] + zell[3]
+        };
+        let paarweise_frei = |ks: &[Kiste]| {
+            for (i, a) in ks.iter().enumerate() {
+                for (j, b) in ks.iter().enumerate().skip(i + 1) {
+                    assert!(!auf(a, b), "box {i} {a:?} overlaps box {j} {b:?}");
+                }
+            }
+        };
+        let rechnung_el = |id: &str, extra: Value| {
+            let mut e = el(json!({
+                "art": "rechnung",
+                "id": id,
+                "titel": "Rechnung",
+                "zeilen": [{"links": "$F$", "rechts": "$m \\cdot a$"}]
+            }));
+            e.extend(extra.as_object().unwrap().clone());
+            e
+        };
+        let formel_el = |id: &str, extra: Value| {
+            let mut e = el(json!({
+                "art": "formel",
+                "id": id,
+                "formel": "$a = \\Delta v / \\Delta t$",
+                "herkunft": "hergeleitet"
+            }));
+            e.extend(extra.as_object().unwrap().clone());
+            e
+        };
+
+        // 1. Canary: 2×2 calculation + 1 side formula.
+        let z22 = matrix::Zelle {
+            raster: "1".into(),
+            col: 0,
+            row: 0,
+            b: 2,
+            h: 2,
+            rahmen: Some("r".into()),
+        };
+        let k22 = matrix::kiste([2.0, 2.0], &z22);
+        let r22 =
+            json!({"raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 2, "rechenrahmen": "r"});
+        let mut neu = vec![
+            rechnung_el("calc", r22.clone()),
+            formel_el("side", r22.clone()),
+        ];
+        let k = lege_alle(Vec::new(), &mut neu).unwrap();
+        paarweise_frei(&k);
+        assert!(k.iter().all(|&b| in_zelle(b, k22)), "{k:?} vs {k22:?}");
+        assert!(
+            k[0][0] < k[1][0],
+            "calculation sits left of side formula: {k:?}"
+        );
+
+        // 2. 2×2 calculation + 3 side formulas stacked on the right.
+        let mut neu = vec![
+            rechnung_el("calc", r22.clone()),
+            formel_el("f1", r22.clone()),
+            formel_el("f2", r22.clone()),
+            formel_el("f3", r22.clone()),
+        ];
+        let k = lege_alle(Vec::new(), &mut neu).unwrap();
+        paarweise_frei(&k);
+        assert!(k.iter().all(|&b| in_zelle(b, k22)), "{k:?} vs {k22:?}");
+        assert!(k[1][1] < k[2][1] && k[2][1] < k[3][1], "{k:?}");
+
+        // 3. spanB == 1 (1×2): vertical stacking inside the cell.
+        let z12 = matrix::Zelle {
+            b: 1,
+            h: 2,
+            ..z22.clone()
+        };
+        let k12 = matrix::kiste([2.0, 2.0], &z12);
+        let r12 =
+            json!({"raster": "1", "col": 0, "row": 0, "spanB": 1, "spanH": 2, "rechenrahmen": "r"});
+        let mut neu = vec![
+            rechnung_el("calc", r12.clone()),
+            formel_el("f1", r12.clone()),
+            formel_el("f2", r12),
+        ];
+        let k = lege_alle(Vec::new(), &mut neu).unwrap();
+        paarweise_frei(&k);
+        assert!(k.iter().all(|&b| in_zelle(b, k12)), "{k:?} vs {k12:?}");
+        assert!(k[0][1] < k[1][1] && k[1][1] < k[2][1], "{k:?}");
+
+        // 4. Reversed order (side formula before calculation) in one call.
+        let mut neu = vec![
+            formel_el("side", r22.clone()),
+            rechnung_el("calc", r22.clone()),
+        ];
+        let k = lege_alle(Vec::new(), &mut neu).unwrap();
+        paarweise_frei(&k);
+        assert!(k.iter().all(|&b| in_zelle(b, k22)), "{k:?} vs {k22:?}");
+        assert!(
+            k[1][0] < k[0][0],
+            "calculation still left of side formula: {k:?}"
+        );
+
+        // 5. Reversed order across two separate calls (side formula already laid, then calculation).
+        let mut f = vec![formel_el("side", r22.clone())];
+        let kf = lege_alle(Vec::new(), &mut f).unwrap();
+        let mut f_liegt = alt("side", kf[0]);
+        f_liegt.art = "formel".into();
+        f_liegt.zelle = Some(z22.clone());
+        let mut c = vec![rechnung_el("calc", r22.clone())];
+        let kc = lege_alle(vec![f_liegt], &mut c).unwrap();
+        assert!(!auf(&kf[0], &kc[0]), "{kf:?} vs {kc:?}");
+        assert!(
+            in_zelle(kf[0], k22) && in_zelle(kc[0], k22),
+            "{kf:?} {kc:?} vs {k22:?}"
+        );
+        assert!(kc[0][0] < kf[0][0], "{kc:?} vs {kf:?}");
+
+        // 6. spanB == 1: formel before rechnung, then a second call in the same raster keeps origin [2, 2].
+        let r12 =
+            json!({"raster": "1", "col": 0, "row": 0, "spanB": 1, "spanH": 2, "rechenrahmen": "r"});
+        let mut neu = vec![formel_el("f1", r12.clone()), rechnung_el("calc", r12)];
+        let k_s1 = lege_alle(Vec::new(), &mut neu).unwrap();
+        paarweise_frei(&k_s1);
+        assert!(
+            k_s1.iter().all(|&b| in_zelle(b, k12)),
+            "{k_s1:?} vs {k12:?}"
+        );
+        let mut l_f = alt("f1", k_s1[0]);
+        l_f.art = "formel".into();
+        l_f.zelle = Some(z12.clone());
+        let mut l_r = alt("calc", k_s1[1]);
+        l_r.art = "rechnung".into();
+        l_r.zelle = Some(z12);
+        let mut next = vec![tafel("next", json!({"raster": "1", "col": 1, "row": 0}))];
+        let k_next = lege_alle(vec![l_f, l_r], &mut next).unwrap();
+        assert_eq!(
+            k_next[0],
+            matrix::kiste([2.0, 2.0], &zelle(1, 0)),
+            "raster origin must stay [2, 2] after spanB=1 formel+rechnung"
+        );
+
+        // 7. spanB == 2: three separate calls formel -> formel -> rechnung, no overlap, stable origin.
+        let mut call1 = vec![formel_el("f1", r22.clone())];
+        let k1 = lege_alle(Vec::new(), &mut call1).unwrap();
+        let mut l1 = alt("f1", k1[0]);
+        l1.art = "formel".into();
+        l1.zelle = Some(z22.clone());
+        let mut call2 = vec![formel_el("f2", r22.clone())];
+        let k2 = lege_alle(vec![l1.clone()], &mut call2).unwrap();
+        let mut l2 = alt("f2", k2[0]);
+        l2.art = "formel".into();
+        l2.zelle = Some(z22.clone());
+        let mut call3 = vec![rechnung_el("calc", r22.clone())];
+        let k3 = lege_alle(vec![l1, l2], &mut call3).unwrap();
+        let alle3 = [k1[0], k2[0], k3[0]];
+        paarweise_frei(&alle3);
+        assert!(
+            alle3.iter().all(|&b| in_zelle(b, k22)),
+            "{alle3:?} vs {k22:?}"
+        );
+        assert!(k3[0][0] < k1[0][0] && k3[0][0] < k2[0][0], "{alle3:?}");
+        assert!(k1[0][1] < k2[0][1], "f2 stacks below f1: {alle3:?}");
+
+        // 8. spanB == 2: separate calls rechnung -> formel.
+        let mut cr = vec![rechnung_el("calc", r22.clone())];
+        let kr = lege_alle(Vec::new(), &mut cr).unwrap();
+        let mut lr = alt("calc", kr[0]);
+        lr.art = "rechnung".into();
+        lr.zelle = Some(z22);
+        let mut cf = vec![formel_el("side", r22)];
+        let kf = lege_alle(vec![lr], &mut cf).unwrap();
+        assert!(!auf(&kr[0], &kf[0]), "{kr:?} vs {kf:?}");
+        assert!(
+            in_zelle(kr[0], k22) && in_zelle(kf[0], k22),
+            "{kr:?} {kf:?} vs {k22:?}"
+        );
+        assert!(kr[0][0] < kf[0][0], "{kr:?} vs {kf:?}");
     }
 
     #[test]

@@ -1355,3 +1355,153 @@ fn lernzeit_check_handles_midnight_crossing() {
         chrono::Duration::minutes(3)
     );
 }
+
+/// Canary (b2) for PC1 & exam isolation over real JSON-RPC stdio (`--rolle tutor`):
+/// `tools/list` exposes `pdf_seiten`, `pdf_seiten(4..=4)` returns only page 4, and every
+/// tutor-facing read/search/stage path against an `unberuehrt: true` exam and its linked PDF
+/// refuses or returns nothing without leaking any sentinel string.
+#[test]
+fn canary_b2_tutor_role_stdio_loads_pdf_seiten_and_blocks_unberuehrt_exam_pdf() {
+    const SEITE_4: &str = "FAKT_AUS_SEITE_4_FERMAT_42";
+    const GEHEIM_PDF: &str = "KLAUSURGEHEIMPDF99";
+    const GEHEIM_EXAM: &str = "KLAUSURGEHEIMAUFGABE77";
+
+    let dir = beispiel_vault();
+    let vault = lern_core::Vault::open(dir.path()).unwrap();
+    vault.set_device("pc").unwrap();
+
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(drive.path().join("T3")).unwrap();
+    std::fs::write(
+        drive.path().join("T3/Skript.pdf"),
+        lern_core::testvault::pdf("Skript", 6),
+    )
+    .unwrap();
+    std::fs::write(
+        drive.path().join("T3/geheim-klausur.pdf"),
+        lern_core::testvault::pdf("Klausur", 2),
+    )
+    .unwrap();
+
+    let vid = lern_core::dateien::einrichten(&vault, drive.path())
+        .unwrap()
+        .id;
+    lern_core::dateien::einlesen(&vault, vid).unwrap();
+    lern_core::pdf::ordner_hinzufuegen(&vault, drive.path()).unwrap();
+
+    let geheim_kennung = lern_core::dateien::dateien(&vault, vid)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad == "T3/geheim-klausur.pdf")
+        .unwrap()
+        .kennung
+        .to_string();
+
+    let skript_seiten: Vec<lern_core::quelltext::SeitenText> = (1..=6)
+        .map(|p| lern_core::quelltext::SeitenText {
+            seite: p,
+            text: if p == 4 {
+                SEITE_4.into()
+            } else {
+                format!("TEXT_SEITE_{p}")
+            },
+        })
+        .collect();
+    lern_core::pdftext::ablegen(&vault, "T3/Skript.pdf", &skript_seiten).unwrap();
+    lern_core::pdftext::ablegen(
+        &vault,
+        "T3/geheim-klausur.pdf",
+        &[lern_core::quelltext::SeitenText {
+            seite: 1,
+            text: GEHEIM_PDF.into(),
+        }],
+    )
+    .unwrap();
+
+    let fach = "faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik";
+    let verdeckt = "01M61H2E0000000000000000P2";
+    std::fs::create_dir_all(dir.path().join(format!("{fach}/pruefungen"))).unwrap();
+    std::fs::write(
+        dir.path()
+            .join(format!("{fach}/pruefungen/{verdeckt}-wise.md")),
+        format!(
+            "---\nid: {verdeckt}\ntyp: pruefung\nschema: 1\ntitel: WiSe\n\
+             fach: 01M61H2CE45YKR6N0PCTWSMM3C\nart: pruefung\nunberuehrt: true\n\
+             link: 'geheim-klausur.pdf'\nteilaufgaben:\n- nr: '1'\n  punkte: 10\n  \
+             lektionen: ['{LEKTION}']\n---\n{GEHEIM_EXAM}\n"
+        ),
+    )
+    .unwrap();
+
+    let mut server = bereit(dir.path(), &["--rolle", "tutor"]);
+
+    let namen = werkzeug_namen(&mut server);
+    assert!(
+        namen.iter().any(|n| n == "pdf_seiten"),
+        "pdf_seiten missing from tutor tools/list: {namen:?}"
+    );
+
+    let (err, text) = server.call(
+        10,
+        "pdf_seiten",
+        json!({"quelle": "T3/Skript.pdf", "von": 4, "bis": 4}),
+    );
+    assert!(!err, "{text}");
+    assert!(text.contains(SEITE_4), "{text}");
+    for andere in [1, 2, 3, 5, 6] {
+        assert!(!text.contains(&format!("TEXT_SEITE_{andere}")), "{text}");
+    }
+
+    let call_raw = |server: &mut Server, id: u64, tool: &str, arguments: Value| -> (bool, String) {
+        server.schicke(id, tool, arguments);
+        loop {
+            let line = server.lines.recv_timeout(TIMEOUT).expect("no answer");
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            if msg["id"] == json!(id) {
+                let refused = msg.get("error").is_some() || msg["result"]["isError"] == json!(true);
+                return (refused, line);
+            }
+        }
+    };
+
+    for (id, tool, args) in [
+        (
+            20,
+            "pdf_seiten",
+            json!({"quelle": "T3/geheim-klausur.pdf", "von": 1, "bis": 1}),
+        ),
+        (21, "datei_lesen", json!({"datei": geheim_kennung})),
+        (22, "pruefung_lesen", json!({"id": verdeckt})),
+        (23, "zeige_lektion", json!({"id": LEKTION})),
+    ] {
+        let (refused, raw) = call_raw(&mut server, id, tool, args);
+        assert!(refused, "{tool} must refuse unberuehrt exam/PDF: {raw}");
+        assert!(
+            !raw.contains(GEHEIM_PDF),
+            "{tool} leaked PDF sentinel: {raw}"
+        );
+        assert!(
+            !raw.contains(GEHEIM_EXAM),
+            "{tool} leaked exam sentinel: {raw}"
+        );
+    }
+
+    for (id, query) in [(24, GEHEIM_PDF), (25, GEHEIM_EXAM)] {
+        let (refused, raw) = call_raw(&mut server, id, "suche", json!({"text": query}));
+        assert!(
+            !raw.contains(GEHEIM_PDF),
+            "suche leaked PDF sentinel: {raw}"
+        );
+        assert!(
+            !raw.contains(GEHEIM_EXAM),
+            "suche leaked exam sentinel: {raw}"
+        );
+        if !refused {
+            let msg: Value = serde_json::from_str(&raw).unwrap();
+            let body: Value =
+                serde_json::from_str(msg["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(body["treffer"], json!([]), "{raw}");
+        }
+    }
+}

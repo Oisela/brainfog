@@ -1,7 +1,7 @@
 import { StrictMode, lazy, Suspense } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { createRoot } from "react-dom/client";
-import { wendeAppSpracheAn } from "./einstellungen/appSprache";
+import { leseAppSprache, t, uebersetze, wendeAppSpracheAn } from "./einstellungen/appSprache";
 import { folgeSystemThema, ladeDarstellung, wendeDarstellungAn } from "./einstellungen/darstellung";
 import { fangeKonsolenfehler } from "./feedback/konsole";
 import { starteSpur } from "./feedback/ringpuffer";
@@ -29,11 +29,20 @@ const SchreibblattDetached = lazy(() =>
 // Apply the platform marker, look and UI language before the first render so nothing flashes.
 document.documentElement.dataset.platform = detectPlatform(navigator.userAgent);
 wendeDarstellungAn(ladeDarstellung());
-wendeAppSpracheAn();
+const startSprache = leseAppSprache();
+wendeAppSpracheAn(startSprache);
 folgeSystemThema();
 
 // The live mode (tauri dev) gets its own window title, so it is never mistaken for the installed app.
-if (import.meta.env.DEV) document.title = "LIVE · Brainfog";
+if (import.meta.env.DEV) {
+  document.title = "LIVE · Brainfog";
+} else if (location.hash === "#kamera") {
+  document.title = uebersetze(startSprache, "Kamera · Brainfog", "Camera · Brainfog");
+} else if (location.hash === "#liveblick") {
+  document.title = uebersetze(startSprache, "Live-Blick · Brainfog", "Live View · Brainfog");
+} else if (location.hash === "#schreibblatt") {
+  document.title = uebersetze(startSprache, "Schreibblatt · Brainfog", "Scratchpad · Brainfog");
+}
 
 const nebenFenster =
   location.hash === "#kamera" ? (
@@ -48,7 +57,7 @@ if (nebenFenster) {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <FehlerGrenze>
-        <Suspense fallback={<p className="gedaempft" role="status">Lädt …</p>}>
+        <Suspense fallback={<p className="gedaempft" role="status">{t("laedt", undefined, startSprache)}</p>}>
           {nebenFenster}
         </Suspense>
       </FehlerGrenze>

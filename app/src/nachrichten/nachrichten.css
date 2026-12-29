@@ -1,10 +1,6 @@
-/* The news line on the glass of "Heute". --leise, --linie and --licht come from that view; the
-   fallbacks follow the text color, so the line also reads on any other ground. */
+/* News strip and settings; reads the shared design tokens directly. */
 .nachrichten,
 .nachrichten-angebot {
-  --n-leise: var(--leise, color-mix(in srgb, currentColor 66%, transparent));
-  --n-linie: var(--linie, color-mix(in srgb, currentColor 22%, transparent));
-  --n-licht: var(--licht, currentColor);
   font-family: var(--sans);
 }
 
@@ -22,7 +18,7 @@
 }
 .nachrichten-kopf h2 {
   margin: 0;
-  font-family: var(--schrift-titel, inherit);
+  font-family: var(--titelfont);
   font-size: var(--t-m);
   font-weight: 600;
 }
@@ -32,10 +28,10 @@ button.nachrichten-einstellen {
   border: 0;
   background: none;
   font-size: var(--t-xs);
-  color: var(--n-leise);
+  color: var(--muted);
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: var(--n-linie);
+  text-decoration-color: var(--rule);
 }
 button.nachrichten-einstellen:hover {
   background: none;
@@ -43,8 +39,6 @@ button.nachrichten-einstellen:hover {
 }
 
 .nachrichten-themen {
-  --n-leise: var(--leise, color-mix(in srgb, currentColor 66%, transparent));
-  --n-linie: var(--linie, color-mix(in srgb, currentColor 22%, transparent));
   display: flex;
   flex-wrap: wrap;
   gap: var(--s2);
@@ -52,16 +46,16 @@ button.nachrichten-einstellen:hover {
 button.nachrichten-chip {
   min-height: 0;
   padding: var(--s1) var(--s3);
-  border: 1px solid var(--n-linie);
+  border: 1px solid var(--rule);
   border-radius: var(--r-sm);
   background: none;
-  color: var(--n-leise);
+  color: var(--muted);
   font-size: var(--t-xs);
   font-weight: 500;
 }
 button.nachrichten-chip:hover {
   background: none;
-  border-color: var(--n-leise);
+  border-color: var(--muted);
 }
 button.nachrichten-chip[aria-pressed="true"] {
   background: color-mix(in srgb, currentColor 12%, transparent);
@@ -70,7 +64,7 @@ button.nachrichten-chip[aria-pressed="true"] {
 }
 
 .nachrichten > .filter-leer {
-  color: var(--n-leise);
+  color: var(--muted);
   font-size: var(--t-xs);
 }
 
@@ -81,7 +75,7 @@ button.nachrichten-chip[aria-pressed="true"] {
 .nachrichten-liste button {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--s-fein);
   width: 100%;
   min-width: 0;
   min-height: 0;
@@ -95,7 +89,7 @@ button.nachrichten-chip[aria-pressed="true"] {
 }
 .nachrichten-liste button[data-gelesen="true"] {
   border-left-color: transparent;
-  color: var(--n-leise);
+  color: var(--muted);
 }
 .nachrichten-liste button:hover {
   background: none;
@@ -109,19 +103,19 @@ button.nachrichten-chip[aria-pressed="true"] {
   transition: color 0.15s ease-out;
 }
 .nachrichten-liste button:hover > span {
-  color: var(--n-licht);
+  color: var(--ink);
 }
 .nachrichten-liste small {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--n-leise);
+  color: var(--muted);
   font-size: var(--t-xs);
 }
 .nachrichten-leer {
   margin: 0;
-  color: var(--n-leise);
+  color: var(--muted);
   font-size: var(--t-xs);
 }
 
@@ -129,7 +123,7 @@ button.nachrichten-chip[aria-pressed="true"] {
   display: flex;
   flex-direction: column;
   gap: var(--s2);
-  color: var(--n-leise);
+  color: var(--muted);
   font-size: var(--t-xs);
 }
 .nachrichten-angebot p {
@@ -148,11 +142,11 @@ button.nachrichten-chip[aria-pressed="true"] {
   font-size: var(--t-xs);
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: var(--n-linie);
+  text-decoration-color: var(--rule);
 }
 .nachrichten-angebot-knoepfe button:hover {
   background: none;
-  color: var(--n-licht);
+  color: var(--ink);
 }
 
 /* Settings page. */

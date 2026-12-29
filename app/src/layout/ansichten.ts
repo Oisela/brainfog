@@ -1,4 +1,5 @@
 import type { SymbolName } from "../design/SymbolBild";
+import { leseAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import daten from "./ansichten.json";
 
 export type AnsichtId =
@@ -25,6 +26,7 @@ export type OrtId = "heute" | "tutor" | "gehirn" | "faecher" | "dateien" | "tafe
 export interface Ort {
   id: OrtId;
   titel: string;
+  titelEn?: string;
   /** Only the workshop places show one, as in the design; the word carries the meaning. */
   symbol?: SymbolName;
   /** Shown next to the place; the real binding lives in `tastatur.ts`. */
@@ -37,15 +39,15 @@ export interface Ort {
 export const ORTE: readonly Ort[] = daten.orte as Ort[];
 
 /** Views still built but out of the header and the row; reachable from views or by link. */
-const VERSTECKT: readonly { id: AnsichtId; titel: string; ort: OrtId }[] =
-  daten.versteckt as { id: AnsichtId; titel: string; ort: OrtId }[];
+const VERSTECKT: readonly { id: AnsichtId; titel: string; titelEn?: string; ort: OrtId }[] =
+  daten.versteckt as { id: AnsichtId; titel: string; titelEn?: string; ort: OrtId }[];
 
 /** Every view with its name (feedback lists, links in "Was ist neu"). */
-export const ANSICHTEN: readonly { id: AnsichtId; titel: string }[] = [
-  ...ORTE.map((o) => ({ id: o.ansicht, titel: o.titel })),
+export const ANSICHTEN: readonly { id: AnsichtId; titel: string; titelEn?: string }[] = [
+  ...ORTE.map((o) => ({ id: o.ansicht, titel: o.titel, titelEn: o.titelEn })),
   // A place of its own since 8. 12. (NO1): a sign at the top right, no longer a row under Cortex.
-  ...(daten.extra as { id: AnsichtId; titel: string }[]),
-  ...VERSTECKT.map(({ id, titel }) => ({ id, titel })),
+  ...(daten.extra as { id: AnsichtId; titel: string; titelEn?: string }[]),
+  ...VERSTECKT.map(({ id, titel, titelEn }) => ({ id, titel, titelEn })),
 ];
 
 export function istAnsicht(wert: string | null): wert is AnsichtId {
@@ -60,6 +62,8 @@ export function ortVon(ansicht: AnsichtId): OrtId {
 }
 
 /** The name of a view, for the label of the main area. */
-export function titelVon(ansicht: AnsichtId): string {
-  return ANSICHTEN.find((a) => a.id === ansicht)?.titel ?? "";
+export function titelVon(ansicht: AnsichtId, sprache: AppSprache = leseAppSprache()): string {
+  const eintrag = ANSICHTEN.find((a) => a.id === ansicht);
+  if (!eintrag) return "";
+  return sprache === "en" ? eintrag.titelEn ?? eintrag.titel : eintrag.titel;
 }

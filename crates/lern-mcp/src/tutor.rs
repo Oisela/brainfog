@@ -1614,6 +1614,23 @@ fn ziel_von(e: &Value) -> Option<String> {
     .map(str::to_string)
 }
 
+/// Fail-closed hard mute during an active written mock exam: blocks both active exams and
+/// unreadable session logs so a broken `sitzungen/` directory cannot bypass the lock.
+pub(crate) fn pruefe_nicht_stumm(vault: &Vault) -> ToolResult<()> {
+    match lern_core::probepruefung::aktive_schriftliche_pruefung(vault) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(
+            "Prüfungsmodus aktiv: Der Tutor ist während einer laufenden schriftlichen Probeprüfung \
+             stummgeschaltet. Gib die Prüfung ab, um wieder Hilfe zu erhalten."
+                .into(),
+        ),
+        Err(e) => Err(format!(
+            "Fehler: Prüfungsstatus konnte nicht gelesen werden ({e}). \
+             Werkzeuge bleiben sicherheitshalber gesperrt."
+        )),
+    }
+}
+
 impl Werkzeugkasten for TutorKasten {
     fn werkzeuge(&self) -> Vec<WerkzeugDef> {
         self.werkzeuge.iter().map(|w| w.def()).collect()
@@ -1623,7 +1640,7 @@ impl Werkzeugkasten for TutorKasten {
         let gegeben = self.werkzeuge.iter().find(|w| w.name == a.name).copied();
         let vorher = self.vorhaben.len();
         let mut kacheln = 0;
-        let ergebnis = match gegeben {
+        let ergebnis = pruefe_nicht_stumm(self.w.vault()).and_then(|()| match gegeben {
             Some(w) => fremde_felder(&a.name, &w.def().schema, &a.eingabe)
                 .and_then(|()| self.art_des_auftrags(&a.name, &a.eingabe))
                 .and_then(|()| self.begleitet(a))
@@ -1637,7 +1654,7 @@ impl Werkzeugkasten for TutorKasten {
                     .into(),
             ),
             None => Err(ZU.to_string()),
-        };
+        });
         let trocken = a.eingabe["trocken"].as_bool() == Some(true);
         let neu = a.eingabe["elemente"]
             .as_array()

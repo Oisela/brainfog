@@ -23,7 +23,7 @@ import { emit } from "@tauri-apps/api/event";
 import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
 import { updateSichern } from "./sicherung";
 import { NEUSTART_FRIST_MS, neustartErwarten, resetNeustart } from "./neustart";
-import UpdateHinweis, { UpdateKnopf, fehlerUebersetzen } from "./UpdateHinweis";
+import UpdateHinweis, { UpdateKnopf, fehlerUebersetzen, resetUpdateLauf } from "./UpdateHinweis";
 
 const install = vi.fn(async (_melde?: (e: DownloadEvent) => void) => undefined);
 
@@ -47,6 +47,7 @@ afterEach(() => {
   aufraeumen?.();
   aufraeumen = null;
   resetNeustart();
+  resetUpdateLauf();
   vi.useRealTimers();
 });
 
@@ -236,6 +237,135 @@ describe("UpdateHinweis", () => {
     });
     expect(check).not.toHaveBeenCalled();
     expect(install).not.toHaveBeenCalled();
+  });
+
+  it("shares lock and progress across parallel UpdateKnopf instances and prevents duplicate installs", async () => {
+    let sichernFertig!: () => void;
+    vi.mocked(updateSichern).mockImplementationOnce(
+      () => new Promise((r) => { sichernFertig = () => r({} as never); }),
+    );
+    let melde!: (e: DownloadEvent) => void;
+    let installFertig!: () => void;
+    install.mockImplementationOnce((m) => {
+      melde = m!;
+      return new Promise((r) => { installFertig = () => r(undefined); });
+    });
+
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    const root = createRoot(wurzel);
+    await act(async () => root.render(<><UpdateHinweis /><UpdateKnopf /><UpdateKnopf /></>));
+    aufraeumen = () => {
+      act(() => root.unmount());
+      wurzel.remove();
+    };
+    const [b1, b2] = Array.from(wurzel.querySelectorAll<HTMLButtonElement>(".update-hinweis"));
+
+    await act(async () => {
+      b1.click();
+      b2.click();
+    });
+    expect(updateSichern).toHaveBeenCalledTimes(1);
+    expect(b1.disabled).toBe(true);
+    expect(b2.disabled).toBe(true);
+    expect(b1.textContent).toBe("Sichere den Vault …");
+    expect(b2.textContent).toBe("Sichere den Vault …");
+
+    await act(async () => {
+      sichernFertig();
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(b1.textContent).toBe("Lade …");
+    expect(b2.textContent).toBe("Lade …");
+
+    act(() => melde({ event: "Started", data: { contentLength: 100 } }));
+    act(() => melde({ event: "Progress", data: { chunkLength: 50 } }));
+    const prozentTexte = Array.from(wurzel.querySelectorAll(".update-prozent")).map((el) => el.textContent);
+    expect(prozentTexte).toEqual(["50 %", "50 %"]);
+
+    await act(async () => {
+      b2.click();
+    });
+    expect(install).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      installFertig();
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+    expect(updateSichern).toHaveBeenCalledTimes(1);
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledExactlyOnceWith("update-neustart");
+  });
+
+  it("keeps an active update running for a sibling instance when the initiating instance unmounts", async () => {
+    let sichernFertig!: () => void;
+    vi.mocked(updateSichern).mockImplementationOnce(
+      () => new Promise((r) => { sichernFertig = () => r({} as never); }),
+    );
+    let installFertig!: () => void;
+    install.mockImplementationOnce(() => new Promise((r) => { installFertig = () => r(undefined); }));
+
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    const root = createRoot(wurzel);
+    await act(async () => root.render(<><UpdateHinweis /><UpdateKnopf key="a" /><UpdateKnopf key="b" /></>));
+    aufraeumen = () => {
+      act(() => root.unmount());
+      wurzel.remove();
+    };
+    const [b1] = Array.from(wurzel.querySelectorAll<HTMLButtonElement>(".update-hinweis"));
+
+    await act(async () => {
+      b1.click();
+    });
+    // Unmount instance 1 while backup is running; instance 2 stays mounted.
+    await act(async () => root.render(<><UpdateHinweis /><UpdateKnopf key="b" /></>));
+    const b2 = wurzel.querySelector<HTMLButtonElement>(".update-hinweis")!;
+    expect(b2.disabled).toBe(true);
+    expect(b2.textContent).toBe("Sichere den Vault …");
+
+    await act(async () => {
+      sichernFertig();
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(b2.textContent).toBe("Lade …");
+
+    await act(async () => {
+      installFertig();
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+    expect(emit).toHaveBeenCalledExactlyOnceWith("update-neustart");
+  });
+
+  it("releases the shared lock on failure so a sibling instance can retry", async () => {
+    vi.mocked(updateSichern).mockRejectedValueOnce("kein Platz");
+
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    const root = createRoot(wurzel);
+    await act(async () => root.render(<><UpdateHinweis /><UpdateKnopf /><UpdateKnopf /></>));
+    aufraeumen = () => {
+      act(() => root.unmount());
+      wurzel.remove();
+    };
+    const [b1, b2] = Array.from(wurzel.querySelectorAll<HTMLButtonElement>(".update-hinweis"));
+
+    await klick(b1);
+    expect(install).not.toHaveBeenCalled();
+    expect(b1.disabled).toBe(false);
+    expect(b2.disabled).toBe(false);
+    expect(b1.textContent).toContain("Sicherung unvollständig");
+    expect(b2.textContent).toContain("Sicherung unvollständig");
+
+    await klick(b2);
+    expect(updateSichern).toHaveBeenCalledTimes(1);
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledExactlyOnceWith("update-neustart");
   });
 });
 

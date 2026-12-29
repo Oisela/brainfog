@@ -20,6 +20,7 @@ import { abgleichen } from "./explorer/abgleich";
 import { explorerApi } from "./explorer/api";
 import { Start } from "./design/Start";
 import { AbsturzHinweis } from "./feedback/AbsturzHinweis";
+import { pl, t, uebersetze, useAppSprache } from "./einstellungen/appSprache";
 import { wenigerBewegung } from "./einstellungen/darstellung";
 import { hashFuer } from "./einstellungen/seiten";
 import { lies, loesche, schreib } from "./einstellungen/speicher";
@@ -66,11 +67,20 @@ function AnsichtGrenze({ id, children }: { id: AnsichtId; children: ReactNode })
   );
 }
 
+function LadeHinweis() {
+  const [sprache] = useAppSprache();
+  return (
+    <p className="gedaempft" role="status">
+      {t("laedt", undefined, sprache)}
+    </p>
+  );
+}
+
 function ansichtInhalt(id: AnsichtId) {
   // A small quiet line in the style of the app while the view's chunk loads from disk.
   return (
     <AnsichtGrenze id={id}>
-      <Suspense fallback={<p className="gedaempft" role="status">Lädt …</p>}>
+      <Suspense fallback={<LadeHinweis />}>
         {ansicht(id)}
       </Suspense>
     </AnsichtGrenze>
@@ -118,6 +128,7 @@ function ansicht(id: AnsichtId) {
 }
 
 export default function App() {
+  const [sprache] = useAppSprache();
   const [vault, setVault] = useState<VaultSummary | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [bereit, setBereit] = useState(false);
@@ -151,13 +162,16 @@ export default function App() {
       setVault(neu);
       setFehler(null);
     } catch (e) {
-      setFehler(fehlerText(e));
+      setFehler(fehlerText(e, sprache));
     }
   }
 
   async function waehleOrdner() {
     gewaehlt.current = true;
-    const path = await open({ directory: true, title: "Vault-Ordner wählen" });
+    const path = await open({
+      directory: true,
+      title: uebersetze(sprache, "Vault-Ordner wählen", "Choose vault folder"),
+    });
     if (typeof path === "string") await oeffne(path);
   }
 
@@ -283,23 +297,31 @@ export default function App() {
                 <progress
                   max={einlesen.gesamt || undefined}
                   value={einlesen.gesamt ? einlesen.fertig : undefined}
-                  aria-label="Fortschritt des Einlesens"
+                  aria-label={uebersetze(sprache, "Fortschritt des Einlesens", "Import progress")}
                 />
                 {einlesen.gesamt
-                  ? `Dateien werden eingelesen: ${einlesen.fertig} von ${einlesen.gesamt} Dateien`
-                  : "Dateien werden eingelesen …"}
+                  ? uebersetze(
+                      sprache,
+                      `Dateien werden eingelesen: ${einlesen.fertig} von ${einlesen.gesamt} Dateien`,
+                      `Importing files: ${einlesen.fertig} of ${einlesen.gesamt} ${pl(sprache, einlesen.gesamt, "Datei", "Dateien", "file", "files")}`,
+                    )
+                  : uebersetze(sprache, "Dateien werden eingelesen …", "Importing files …")}
               </div>
             )}
             {einlesen && !einlesen.laeuft && einlesen.fehler.length > 0 && (
               <div className="start-band fehler" role="alert">
-                Einlesen fehlgeschlagen: {einlesen.fehler.join("; ")}
+                {uebersetze(sprache, "Einlesen fehlgeschlagen", "Import failed")}: {einlesen.fehler.join("; ")}
               </div>
             )}
             {claudeOffen && (
               <div className="start-band" data-testid="claude-hinweis">
-                Claude ist noch nicht verbunden, der Tutor kann nicht antworten.
+                {uebersetze(
+                  sprache,
+                  "Claude ist noch nicht verbunden, der Tutor kann nicht antworten.",
+                  "Claude is not connected yet, so the tutor cannot reply.",
+                )}
                 <button type="button" onClick={oeffneVerbindungen}>
-                  Claude verbinden
+                  {uebersetze(sprache, "Claude verbinden", "Connect Claude")}
                 </button>
               </div>
             )}

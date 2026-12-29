@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { check } from "@tauri-apps/plugin-updater";
 import { absturzGeplanterNeustart } from "../api";
@@ -127,6 +127,49 @@ export function fehlerUebersetzen(e: unknown): string {
 /** The version put away with „Später“; for this session only, so the next start reminds again. */
 const SPAETER_KEY = "update-spaeter";
 
+type UpdateLaufStand = {
+  schritt: "sichern" | "laden" | null;
+  prozent: number | null;
+  fehler: string | null;
+  ladeFehler: string | null;
+  linkFehler: string | null;
+};
+
+const RUHEND: UpdateLaufStand = {
+  schritt: null,
+  prozent: null,
+  fehler: null,
+  ladeFehler: null,
+  linkFehler: null,
+};
+
+// Module level: every mounted UpdateKnopf shares one lock and progress/error state.
+let laufStand: UpdateLaufStand = RUHEND;
+let laufAktiv = false;
+const laufHoerer = new Set<() => void>();
+
+function setzeLauf(teil: Partial<UpdateLaufStand>) {
+  laufStand = { ...laufStand, ...teil };
+  for (const h of laufHoerer) h();
+}
+
+function useUpdateLauf(): UpdateLaufStand {
+  return useSyncExternalStore(
+    (h) => {
+      laufHoerer.add(h);
+      return () => laufHoerer.delete(h);
+    },
+    () => laufStand,
+  );
+}
+
+/** Test helper. */
+export function resetUpdateLauf() {
+  laufAktiv = false;
+  laufStand = RUHEND;
+  for (const h of laufHoerer) h();
+}
+
 /**
  * `beschriftung` replaces the text of the button while nothing runs (Bau › Neuerungen, which names
  * the versions itself). „Später“ shows and works only in the header (update.css): Einstellungen
@@ -137,61 +180,48 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
   const neustart = useNeustart();
   const aktuell = useAppVersion();
   const [spaeter, setSpaeter] = useState(() => sessionStorage.getItem(SPAETER_KEY));
-  const [prozent, setProzent] = useState<number | null>(null);
-  const [schritt, setSchritt] = useState<"sichern" | "laden" | null>(null);
-  const [fehler, setFehler] = useState<string | null>(null);
-  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
-  const [linkFehler, setLinkFehler] = useState<string | null>(null);
-  const laeuftRef = useRef(false);
-  const lebtRef = useRef(true);
-  useEffect(() => {
-    lebtRef.current = true;
-    return () => {
-      lebtRef.current = false;
-    };
-  }, []);
+  const { schritt, prozent, fehler, ladeFehler, linkFehler } = useUpdateLauf();
   if (!update) return null;
 
   const signaturFehler = ladeFehler !== null && istSignaturFehler(ladeFehler);
   const oeffnen = () => {
-    setLinkFehler(null);
+    setzeLauf({ linkFehler: null });
     linkOeffnen(update.url).catch((e: Error) => {
-      if (lebtRef.current) setLinkFehler(e.message);
+      if (laufHoerer.size > 0) setzeLauf({ linkFehler: e.message });
     });
   };
   const klick = async () => {
-    if (laeuftRef.current || signaturFehler) return;
+    if (laufAktiv || (laufStand.ladeFehler !== null && istSignaturFehler(laufStand.ladeFehler))) return;
     if (neustart !== null) {
       // Installed already: only the restart is missing.
       if (neustart === "haengt") void neuStarten();
       return;
     }
-    if (ladeFehler !== null) {
+    if (laufStand.ladeFehler !== null) {
       oeffnen();
       return;
     }
-    laeuftRef.current = true;
+    laufAktiv = true;
     try {
-      if (fehler === null) {
-        setSchritt("sichern");
+      if (laufStand.fehler === null) {
+        setzeLauf({ schritt: "sichern" });
         try {
           await updateSichern(update.version);
         } catch (e) {
-          if (lebtRef.current) setFehler(String(e));
+          if (laufHoerer.size > 0) setzeLauf({ fehler: String(e) });
           return;
         }
       }
-      if (!lebtRef.current) return;
-      setProzent(null);
-      setSchritt("laden");
+      if (laufHoerer.size === 0) return;
+      setzeLauf({ prozent: null, schritt: "laden" });
       try {
-        if (!(await installieren(setProzent)) && lebtRef.current) oeffnen();
+        if (!(await installieren((p) => setzeLauf({ prozent: p }))) && laufHoerer.size > 0) oeffnen();
       } catch (e) {
-        if (lebtRef.current) setLadeFehler(fehlerUebersetzen(e));
+        if (laufHoerer.size > 0) setzeLauf({ ladeFehler: fehlerUebersetzen(e) });
       }
     } finally {
-      laeuftRef.current = false;
-      if (lebtRef.current) setSchritt(null);
+      laufAktiv = false;
+      setzeLauf({ schritt: null });
     }
   };
 

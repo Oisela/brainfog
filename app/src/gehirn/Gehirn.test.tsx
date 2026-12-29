@@ -197,6 +197,60 @@ describe("Gehirn", () => {
     expect(oeffneNotiz).toHaveBeenCalledWith("NZ");
   });
 
+  it("consumes knotenZiel once so a background refresh does not jump back or reopen closed details", async () => {
+    ansichtCache.speichere("gehirn:v:C:/vault", graph());
+    let fertig!: (a: GehirnAnsicht) => void;
+    vi.mocked(gehirnAnsicht).mockImplementationOnce(() => new Promise<GehirnAnsicht>((ok) => { fertig = ok; }));
+
+    nav = { ...nav, knotenZiel: "a" };
+    await zeige();
+    expect(details()?.textContent).toContain("Gitter");
+
+    // User closes the details panel before the background refresh finishes.
+    await taste("Escape", {}, details()!);
+    expect(details()).toBeNull();
+
+    // Background refresh delivers updated data while knotenZiel is still "a".
+    const aktualisiert = { ...graph(), knoten: [...graph().knoten, knoten("e", { titel: "Phonon" })] };
+    await act(async () => {
+      fertig(aktualisiert);
+    });
+    await warte();
+    expect(knotenIds()).toContain("e");
+    expect(details()).toBeNull();
+
+    // Changing knotenZiel to a different node navigates again.
+    nav = { ...nav, knotenZiel: "b" };
+    await zeige();
+    expect(details()?.textContent).toContain("Basis");
+
+    // Resetting knotenZiel to null allows navigating to the same node again later.
+    await taste("Escape", {}, details()!);
+    expect(details()).toBeNull();
+    nav = { ...nav, knotenZiel: null };
+    await zeige();
+    nav = { ...nav, knotenZiel: "b" };
+    await zeige();
+    expect(details()?.textContent).toContain("Basis");
+  });
+
+  it("resolves knotenZiel once fresh data arrives when the cached graph does not contain it yet", async () => {
+    ansichtCache.speichere("gehirn:v:C:/vault", graph());
+    let fertig!: (a: GehirnAnsicht) => void;
+    vi.mocked(gehirnAnsicht).mockImplementationOnce(() => new Promise<GehirnAnsicht>((ok) => { fertig = ok; }));
+
+    nav = { ...nav, knotenZiel: "e" };
+    await zeige();
+    expect(details()).toBeNull();
+
+    const aktualisiert = { ...graph(), knoten: [...graph().knoten, knoten("e", { titel: "Phonon" })] };
+    await act(async () => {
+      fertig(aktualisiert);
+    });
+    await warte();
+    expect(details()?.textContent).toContain("Phonon");
+  });
+
   const qs = <T extends Element>(s: string) => ziel.querySelector<T>(s);
   const knotenIds = () => [...ziel.querySelectorAll("[data-knoten]")].map((k) => k.getAttribute("data-knoten"));
   const details = () => qs<HTMLElement>('[data-testid="gehirn-details"]');

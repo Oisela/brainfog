@@ -41,7 +41,8 @@
   align-items: baseline;
   gap: var(--s1) var(--s2);
   font-family: var(--sans);
-  font-size: var(--t-b);
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
 }
 .was-dran-knoten button + button {
   margin-left: var(--s2);

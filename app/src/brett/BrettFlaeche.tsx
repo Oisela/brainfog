@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
@@ -98,6 +98,67 @@ const NUR_EIGENES = "Das hat der Tutor gelegt. Radieren kannst du, was du selbst
 /** What he draws right now, in world pixels: a pen stroke, the circle of "Zeigen", the line of "Verbinden". */
 // `vonSeite`: the point of the start tile the arrow was drawn from (VA2), kept in the log as `von_seite`.
 type Spur = { art: "stift" | "zeigen" | "verbinden"; zeiger: number; punkte: [number, number][]; stiftPunkte?: StiftPunkt[]; zeigerArt?: string; von?: string; vonSeite?: Seite; ziel?: string; rand?: boolean; fertig?: boolean; ton?: StrichTon };
+type LiveStiftHandle = { aktualisiere: (s: Spur | null) => void };
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** Imperative live pen overlay: updates its own `<svg>` paths without re-rendering `BrettFlaeche` on pointermove. */
+const LiveStiftSpur = memo(function LiveStiftSpur({
+  handleRef,
+  spurRef,
+}: {
+  handleRef: { current: LiveStiftHandle | null };
+  spurRef: { current: Spur | null };
+}) {
+  const [aktiv, setAktiv] = useState(false);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+
+  const zeichne = useCallback((s: Spur | null) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    if (!s || s.art !== "stift") {
+      svg.replaceChildren();
+      return;
+    }
+    const segmente =
+      s.stiftPunkte && hasVariablePressure(s.stiftPunkte, s.zeigerArt)
+        ? smoothPressureSegments(s.stiftPunkte, s.zeigerArt, 2)
+        : [{ d: smoothSvgPath(s.punkte), width: 2 }];
+    while (svg.childElementCount > segmente.length) {
+      svg.lastElementChild?.remove();
+    }
+    for (let i = 0; i < segmente.length; i++) {
+      let path = svg.children[i] as SVGPathElement | undefined;
+      if (!path) {
+        path = document.createElementNS(SVG_NS, "path");
+        svg.appendChild(path);
+      }
+      path.setAttribute("d", segmente[i].d);
+      path.setAttribute("stroke-width", String(segmente[i].width));
+    }
+  }, []);
+
+  handleRef.current = {
+    aktualisiere(s) {
+      if (s?.art !== "stift") {
+        zeichne(null);
+        setAktiv(false);
+        return;
+      }
+      if (svgRef.current) {
+        zeichne(s);
+      } else {
+        setAktiv(true);
+      }
+    },
+  };
+
+  useLayoutEffect(() => {
+    if (aktiv) zeichne(spurRef.current);
+  }, [aktiv, zeichne, spurRef]);
+
+  if (!aktiv) return null;
+  return <svg ref={svgRef} className="brett-spur stift" aria-hidden="true" />;
+});
 const echterSpieler: SpielerBauer = (url) => new Audio(url);
 /** Tap tolerance around a time-linked stroke in world pixels (matches `.brett-strich-griff`). */
 const TON_TAP_RADIUS_PX = 14;
@@ -1076,6 +1137,100 @@ export function BrettFlaeche({
   const [versatz, setVersatz] = useState<{ id: string; dx: number; dy: number; groesse?: boolean; seite?: string; box?: Box; mit?: string[] } | null>(null);
   const imZug = useRef(versatz);
   imZug.current = versatz;
+  const kachelIdRef = useRef<string | null>(null);
+  const dragDomRef = useRef<{
+    transformiert: HTMLElement[];
+    verschoben: { el: HTMLElement; left: string; top: string; basisLeft: number; basisTop: number; skala: number }[];
+    verbindungen: {
+      v: (typeof verbindungen)[number];
+      pfade: { el: SVGPathElement; altD: string }[];
+      spitzen: { el: SVGPolygonElement; altPoints: string }[];
+    }[];
+  } | null>(null);
+  const wendeDragZurueck = useCallback(() => {
+    const aktiv = dragDomRef.current;
+    if (!aktiv) return;
+    for (const n of aktiv.transformiert) n.style.transform = "";
+    for (const p of aktiv.verschoben) {
+      p.el.style.left = p.left;
+      p.el.style.top = p.top;
+    }
+    for (const c of aktiv.verbindungen) {
+      for (const p of c.pfade) p.el.setAttribute("d", p.altD);
+      for (const s of c.spitzen) s.el.setAttribute("points", s.altPoints);
+    }
+    dragDomRef.current = null;
+  }, []);
+  const wendeDragAn = (ids: Set<string>, dx: number, dy: number) => {
+    const w = welt.current;
+    if (!w) return;
+    let aktiv = dragDomRef.current;
+    if (!aktiv) {
+      const transformiert: HTMLElement[] = [];
+      const verschoben: { el: HTMLElement; left: string; top: string; basisLeft: number; basisTop: number; skala: number }[] = [];
+      for (const n of w.children as Iterable<HTMLElement>) {
+        if (n.dataset.id && ids.has(n.dataset.id)) transformiert.push(n);
+      }
+      const ebeneEl = w.querySelector<HTMLElement>(":scope > .brett-ebene");
+      if (ebeneEl) {
+        for (const n of ebeneEl.children as Iterable<HTMLElement>) {
+          const fuer = n.dataset.fuer;
+          if (fuer && ids.has(fuer)) {
+            if (n.classList.contains("brett-kachel-platz")) {
+              verschoben.push({ el: n, left: n.style.left, top: n.style.top, basisLeft: parseFloat(n.style.left) || 0, basisTop: parseFloat(n.style.top) || 0, skala: 1 });
+            } else {
+              transformiert.push(n);
+            }
+          } else if (n.classList.contains("kachel-griff") && kachelIdRef.current && ids.has(kachelIdRef.current)) {
+            transformiert.push(n);
+          }
+        }
+      }
+      const leiste = kachelIdRef.current && ids.has(kachelIdRef.current) ? raum.current?.querySelector<HTMLElement>(":scope > .kachel-leiste") : null;
+      if (leiste) {
+        verschoben.push({ el: leiste, left: leiste.style.left, top: leiste.style.top, basisLeft: parseFloat(leiste.style.left) || 0, basisTop: parseFloat(leiste.style.top) || 0, skala: kamRef.current.k });
+      }
+      const betroffeneVerbindungen: NonNullable<typeof dragDomRef.current>["verbindungen"] = [];
+      for (const v of verbindungen) {
+        if (!ids.has(v.von) && !ids.has(v.nach)) continue;
+        const g = w.querySelector<SVGGElement>(`[data-verbindung="${v.id}"]`);
+        if (!g) continue;
+        const pfade = [...g.querySelectorAll<SVGPathElement>("path")].map((el) => ({ el, altD: el.getAttribute("d") ?? "" }));
+        const spitzen = [...g.querySelectorAll<SVGPolygonElement>("polygon")].map((el) => ({ el, altPoints: el.getAttribute("points") ?? "" }));
+        if (pfade.length || spitzen.length) betroffeneVerbindungen.push({ v, pfade, spitzen });
+      }
+      aktiv = { transformiert, verschoben, verbindungen: betroffeneVerbindungen };
+      dragDomRef.current = aktiv;
+    }
+    const t = `translate(${dx}px, ${dy}px)`;
+    for (const n of aktiv.transformiert) n.style.transform = t;
+    for (const p of aktiv.verschoben) {
+      p.el.style.left = `${p.basisLeft + dx * p.skala}px`;
+      p.el.style.top = `${p.basisTop + dy * p.skala}px`;
+    }
+    if (aktiv.verbindungen.length) {
+      const boxFuer = (id: string) => {
+        const k = kisten.get(id);
+        return k && ids.has(id) ? { ...k, x: k.x + dx, y: k.y + dy } : k;
+      };
+      const alleBoxen = elemente.flatMap((e) => {
+        if (!VERBINDUNGS_KACHELN.has(e.art)) return [];
+        const b = boxFuer(e.id);
+        return b ? [b] : [];
+      });
+      for (const c of aktiv.verbindungen) {
+        const a = boxFuer(c.v.von), b = boxFuer(c.v.nach);
+        if (!a || !b) continue;
+        const weg = umweg(a, b, alleBoxen.filter((k) => k !== a && k !== b), EINHEIT, c.v.seite, c.v.von_seite);
+        const kurve = c.v.wer === "ich" ? verbindungsPfad(weg, a, b) : null;
+        const d = kurve?.d ?? `M${weg.join("L")}`;
+        for (const p of c.pfade) p.el.setAttribute("d", d);
+        const anlauf = kurve?.anlauf ?? weg[weg.length - 2];
+        if (c.v.richtung !== "ohne" && c.spitzen[0]) c.spitzen[0].el.setAttribute("points", spitze(anlauf, weg[weg.length - 1]));
+        if (c.v.richtung === "beide" && c.spitzen[1]) c.spitzen[1].el.setAttribute("points", spitze(kurve?.auslauf ?? weg[1], weg[0]));
+      }
+    }
+  };
   // How far a drag shows tile `el` off its place in the log, in world pixels (x, y, b, h): moved, or sized at a side.
   const zugDelta = (v: NonNullable<typeof versatz>, el: BrettLiegend | undefined): [number, number, number, number] => {
     if (!el || v.groesse || (v.id !== el.id && !v.mit?.includes(el.id))) return [0, 0, 0, 0];
@@ -1241,12 +1396,19 @@ export function BrettFlaeche({
     setWahl(id);
     setVerbindungsEntwurf({ id, text: v.text ?? "" });
   };
-  // A ref for the pointer handlers, a state to draw it.
+  // A ref for the pointer handlers, a state to draw it (pen strokes stay in `LiveStiftSpur`).
   const spurJetzt = useRef<Spur | null>(null);
+  const liveStiftRef = useRef<LiveStiftHandle | null>(null);
   const [spur, setSpur] = useState<Spur | null>(null);
   const male = (s: Spur | null) => {
     spurJetzt.current = s;
-    setSpur(s);
+    if (s?.art === "stift") {
+      liveStiftRef.current?.aktualisiere(s);
+      setSpur((alt) => (alt ? null : alt));
+      return;
+    }
+    liveStiftRef.current?.aktualisiere(null);
+    setSpur((alt) => (s === null && alt === null ? alt : s));
   };
   // His finished strokes, until each comes back as an element: the next stroke must not wipe the one before (audit finding 5).
   const [fertige, setFertige] = useState<{ id: string; punkte: [number, number][]; stiftPunkte?: StiftPunkt[]; zeigerArt?: string }[]>([]);
@@ -1259,6 +1421,7 @@ export function BrettFlaeche({
   const tempRadiererBis = useRef(0);
   const radierZug = useRef<{ zeiger: number; letzterPunkt: [number, number] } | null>(null);
   useEffect(() => {
+    wendeDragZurueck();
     setVersatz(null);
     for (const id of radiert.current) {
       if (!stand.elemente.some((e) => e.id === id) && !stand.verbindungen.some((v) => v.id === id)) {
@@ -1293,7 +1456,10 @@ export function BrettFlaeche({
   // What it reported goes with it, so the tutor never places by a board no longer shown.
   useEffect(() => () => meldeKisten(stand.id, null), [stand.id]);
   const schreibe = (ev: BrettEreignis | null, abgelehnt?: () => void, danach?: () => void) => {
-    if (!ev || !aendern) return setVersatz(null);
+    if (!ev || !aendern) {
+      if (imZug.current) setVersatz(null);
+      return;
+    }
     setFehler(null);
     setHinweis(null);
     const brettId = stand.id;
@@ -1427,14 +1593,21 @@ export function BrettFlaeche({
     return () => document.removeEventListener("paste", beimEinfuegen);
   }, [schreibbar]);
   // What lies under the pointer: a captured or touch pointer keeps the target it went down on.
-  const unter = (e: PointerEvent) => document.elementFromPoint
-    ? document.elementFromPoint(e.clientX, e.clientY)
-    : e.target as Element;
+  const unter = (e: PointerEvent, clientX = e.clientX, clientY = e.clientY) =>
+    document.elementFromPoint ? document.elementFromPoint(clientX, clientY) : (e.target as Element);
 
   // The eraser takes what he laid himself; what the tutor laid stays his (and would come back as his own).
   // Own strokes are additionally hit-tested geometrically along the swept eraser path so fast sweeps erase whole strokes cleanly.
-  const radiere = (e: PointerEvent, sagen = false, vonWelt?: [number, number], bisWelt?: [number, number]) => {
-    const t = unter(e);
+  const radiere = (
+    e: PointerEvent,
+    sagen = false,
+    vonWelt?: [number, number],
+    bisWelt?: [number, number],
+    clientX = e.clientX,
+    clientY = e.clientY,
+    pruefeDom = true,
+  ) => {
+    const t = pruefeDom ? unter(e, clientX, clientY) : null;
     const id = t?.closest("[data-verbindung]")?.getAttribute("data-verbindung") ?? t?.closest("[data-id]")?.getAttribute("data-id");
     const ding = verbindungen.find((v) => v.id === id) ?? elemente.find((x) => x.id === id);
     let geloescht = false;
@@ -1691,9 +1864,16 @@ export function BrettFlaeche({
         return;
       }
       let prev = tr.letzterPunkt;
+      let letzteX = NaN;
+      let letzteY = NaN;
       for (const sample of coalescedEvents(e.nativeEvent ?? e)) {
         const next = inWelt(sample.clientX, sample.clientY);
-        radiere(e, false, prev, next);
+        const neu = sample.clientX !== letzteX || sample.clientY !== letzteY;
+        radiere(e, false, prev, next, sample.clientX, sample.clientY, neu);
+        if (neu) {
+          letzteX = sample.clientX;
+          letzteY = sample.clientY;
+        }
         prev = next;
       }
       tr.letzterPunkt = prev;
@@ -1722,7 +1902,7 @@ export function BrettFlaeche({
           s.stiftPunkte?.push(pt);
           geaendert = true;
         }
-        if (geaendert) return male({ ...s });
+        if (geaendert) liveStiftRef.current?.aktualisiere(s);
         return;
       }
       const p = inWelt(e.clientX, e.clientY);
@@ -1737,9 +1917,16 @@ export function BrettFlaeche({
       if (e.buttons & 1) {
         const rz = radierZug.current;
         let prev = rz?.zeiger === e.pointerId ? rz.letzterPunkt : inWelt(e.clientX, e.clientY);
+        let letzteX = NaN;
+        let letzteY = NaN;
         for (const sample of coalescedEvents(e.nativeEvent ?? e)) {
           const next = inWelt(sample.clientX, sample.clientY);
-          radiere(e, false, prev, next);
+          const neu = sample.clientX !== letzteX || sample.clientY !== letzteY;
+          radiere(e, false, prev, next, sample.clientX, sample.clientY, neu);
+          if (neu) {
+            letzteX = sample.clientX;
+            letzteY = sample.clientY;
+          }
           prev = next;
         }
         radierZug.current = { zeiger: e.pointerId, letzterPunkt: prev };
@@ -1759,10 +1946,16 @@ export function BrettFlaeche({
     if (z?.zeiger === e.pointerId) {
       if (!(e.buttons & 1)) {
         zug.current = null;
-        return setVersatz(null);
+        wendeDragZurueck();
+        if (imZug.current) setVersatz(null);
+        return;
       }
       const [dx, dy] = zugWeg(z, e);
-      setVersatz({ id: z.el.id, dx, dy, groesse: z.groesse, seite: z.seite, box: z.box, mit: z.mit.map((m) => m.id) });
+      if (z.groesse || z.seite) {
+        setVersatz({ id: z.el.id, dx, dy, groesse: z.groesse, seite: z.seite, box: z.box, mit: z.mit.map((m) => m.id) });
+      } else {
+        wendeDragAn(new Set([z.el.id, ...z.mit.map((m) => m.id)]), dx, dy);
+      }
       return;
     }
     const alt = zeiger.current.get(e.pointerId);
@@ -1893,6 +2086,7 @@ export function BrettFlaeche({
     const z = zug.current;
     if (z?.zeiger === e.pointerId) {
       zug.current = null;
+      wendeDragZurueck();
       let [dx, dy] = zugWeg(z, e);
       // Nothing overlaps unless he allows it: on release a tile, or a group with its tiles, gives way to the
       // nearest free spot and glides there (while dragging it may pass over).
@@ -1911,7 +2105,19 @@ export function BrettFlaeche({
         : z.seite && z.box ? groesseNeu(z.el, z.box, z.seite, dx, dy)
         : z.groesse && z.el.art === "ausschnitt" ? ausschnittGroesse(z.el, dx) : verschoben(z.el, dx, dy);
       // Snapped to whole units, as written, until the new state comes.
-      if (ev && !z.groesse) setVersatz((v) => v && { ...v, dx: Math.round(dx / EINHEIT) * EINHEIT, dy: Math.round(dy / EINHEIT) * EINHEIT });
+      if (ev && !z.groesse) {
+        setVersatz({
+          id: z.el.id,
+          dx: Math.round(dx / EINHEIT) * EINHEIT,
+          dy: Math.round(dy / EINHEIT) * EINHEIT,
+          groesse: z.groesse,
+          seite: z.seite,
+          box: z.box,
+          mit: z.mit.map((m) => m.id),
+        });
+      } else if (imZug.current) {
+        setVersatz(null);
+      }
       // A group takes the tiles in it along (point 38).
       if (ev && z.mit.length) return schreibeAlle([ev, ...z.mit.flatMap((m) => verschoben(m, dx, dy) ?? [])] as BrettEreignis[]);
       return schreibe(ev);
@@ -2009,6 +2215,7 @@ export function BrettFlaeche({
 
   // The chosen tile and its bar (0.8.9, A1). A stroke has no box of its own to stand above.
   const kachel = wz === "schieben" ? elemente.find((x) => x.id === wahl && x.art !== "strich") : undefined;
+  kachelIdRef.current = kachel?.id ?? null;
   // The chosen tiles lie in front of the others (feedback 5. 12.). A mark, not a new order:
   // moving their nodes would reload an applet's frame. `.brett-ebene` stays above them.
   const vorn = kachel ? gewaehlte.join(" ") : "";
@@ -2373,6 +2580,35 @@ export function BrettFlaeche({
   const rahmen = useMemo(() => new Map<string, string>(JSON.parse(rahmenSchluessel)), [rahmenSchluessel]);
   // Not on every frame of a pan: only when the tiles or their boxes change.
   const skizzenRahmen = useMemo(() => skizzen(elemente, kisten), [elemente, kisten]);
+  const { rasterRahmen, rechenRahmen } = useMemo(() => {
+    const rasterMap = new Map<string, Kiste[]>();
+    const rechenMap = new Map<string, Kiste[]>();
+    for (const el of elemente) {
+      const k = kistenJetzt.get(el.id);
+      if (!k) continue;
+      const r = (el as { raster?: string }).raster;
+      if (r) {
+        const liste = rasterMap.get(r);
+        if (liste) liste.push(k);
+        else rasterMap.set(r, [k]);
+      }
+      const rr = (el as { rechenrahmen?: string }).rechenrahmen;
+      if (rr) {
+        const liste = rechenMap.get(rr);
+        if (liste) liste.push(k);
+        else rechenMap.set(rr, [k]);
+      }
+    }
+    const zuHuellen = (m: Map<string, Kiste[]>) => {
+      const out: { name: string; h: Kiste }[] = [];
+      for (const [name, ks] of m) {
+        const h = huelle(ks);
+        if (h) out.push({ name, h });
+      }
+      return out;
+    };
+    return { rasterRahmen: zuHuellen(rasterMap), rechenRahmen: zuHuellen(rechenMap) };
+  }, [elemente, kistenJetzt]);
   // A label or part of a sketch: its bar stands above the sketch's frame, not over the drawing (test 29. 11., R3).
   const anSkizze = useMemo(() => skizzeVon(elemente), [elemente]);
   const skizzeDerWahl = kachel && skizzenRahmen.find(({ id }) => id === kachel.id || id === anSkizze.get(kachel.id));
@@ -2710,47 +2946,23 @@ export function BrettFlaeche({
             return <div key={id} className="brett-skizze" data-titel="Skizze" aria-hidden="true" style={{ left: k.x, top: k.y, width: k.b, height: k.h }} />;
           })}
           {/* Matrix-Raster frames (title outside above) and unified calculation frames (0.9, WBB1). */}
-          {[
-            ...elemente.reduce((acc, el) => {
-              const r = (el as { raster?: string }).raster;
-              const k = kistenJetzt.get(el.id);
-              if (!r || !k) return acc;
-              const liste = acc.get(r);
-              if (liste) liste.push(k);
-              else acc.set(r, [k]);
-              return acc;
-            }, new Map<string, Kiste[]>()),
-          ].map(([rasterName, ks]) => {
-            const h = huelle(ks);
-            if (!h) return null;
+          {rasterRahmen.map(({ name, h }) => {
             const rand = 3 * EINHEIT;
             return (
               <div
-                key={`raster-${rasterName}`}
+                key={`raster-${name}`}
                 className="brett-raster-rahmen"
-                data-raster-titel={rasterName === "Lektion" ? undefined : rasterName}
+                data-raster-titel={name === "Lektion" ? undefined : name}
                 aria-hidden="true"
                 style={{ left: h.x - rand, top: h.y - rand, width: h.b + 2 * rand, height: h.h + 2 * rand }}
               />
             );
           })}
-          {[
-            ...elemente.reduce((acc, el) => {
-              const rr = (el as { rechenrahmen?: string }).rechenrahmen;
-              const k = kistenJetzt.get(el.id);
-              if (!rr || !k) return acc;
-              const liste = acc.get(rr);
-              if (liste) liste.push(k);
-              else acc.set(rr, [k]);
-              return acc;
-            }, new Map<string, Kiste[]>()),
-          ].map(([rrName, ks]) => {
-            const h = huelle(ks);
-            if (!h) return null;
+          {rechenRahmen.map(({ name, h }) => {
             const pad = EINHEIT;
             return (
               <div
-                key={`rr-${rrName}`}
+                key={`rr-${name}`}
                 className="brett-rechenrahmen-box"
                 data-rechenrahmen-titel="Rechnung"
                 aria-hidden="true"
@@ -2922,17 +3134,12 @@ export function BrettFlaeche({
                 : <path d={smoothSvgPath(f.punkte)} strokeWidth={2} />}
             </svg>
           ))}
-          {spur && (
+          <LiveStiftSpur handleRef={liveStiftRef} spurRef={spurJetzt} />
+          {spur && spur.art !== "stift" && (
             <svg className={`brett-spur ${spur.art}${spur.fertig && spur.art === "zeigen" ? " verblasst" : ""}`} aria-hidden="true">
               {spur.art === "verbinden"
                 ? <path d={verbindungsPfad(spur.punkte).d} stroke="currentColor" strokeWidth={2} fill="none" />
-                : spur.art === "stift"
-                  ? spur.stiftPunkte && hasVariablePressure(spur.stiftPunkte, spur.zeigerArt)
-                    ? smoothPressureSegments(spur.stiftPunkte, spur.zeigerArt, 2).map((seg, i) => (
-                        <path key={i} d={seg.d} strokeWidth={seg.width} />
-                      ))
-                    : <path d={smoothSvgPath(spur.punkte)} strokeWidth={2} />
-                  : <polyline points={spur.punkte.map((p) => p.join(",")).join(" ")} />}
+                : <polyline points={spur.punkte.map((p) => p.join(",")).join(" ")} />}
             </svg>
           )}
           {spur?.art === "verbinden" && spur.ziel && kistenJetzt.get(spur.ziel) && (
