@@ -111,6 +111,7 @@ export class GefuehrtSteuerung {
   private zugNr = 0;
   private ladeNr = 0;
   private oeffneNr = 0;
+  private aktionLaeuft = false;
 
   constructor(private readonly api: GefuehrtApi) {}
 
@@ -138,24 +139,31 @@ export class GefuehrtSteuerung {
 
   /** Looks through the vault first: a finished learning path is offered before any money is spent. */
   async pruefe(wunsch: Wunsch): Promise<void> {
-    if (!wunsch.thema.trim() || !this.z.stand?.bereit || this.laeuft() || this.z.liest) return;
+    if (!wunsch.thema.trim() || !this.z.stand?.bereit || this.laeuft() || this.z.liest || this.aktionLaeuft) return;
     this.setze({ zeile: null, stopp: false, angebot: null });
+    let treffer: TutorTreffer[];
     try {
       if (wunsch.modus === "quelle") {
         await this.frageZurQuelle(wunsch);
         return;
       }
-      const treffer = await this.api.suche(wunsch.thema);
-      // Practice has nothing to choose: found tasks simply are there to pick from.
-      if (wunsch.modus === "ueben" || wunsch.modus === "begleiten" || lernpfade(treffer).length === 0) {
-        await this.starte(wunsch, treffer);
-        return;
+      this.aktionLaeuft = true;
+      try {
+        treffer = await this.api.suche(wunsch.thema);
+      } finally {
+        this.aktionLaeuft = false;
       }
-      this.setze({ angebot: { wunsch, treffer } });
     } catch (e) {
       meldeAppFehler("tutor", e);
       this.setze({ zeile: fehlerText(e) });
+      return;
     }
+    // Practice has nothing to choose: found tasks simply are there to pick from.
+    if (wunsch.modus === "ueben" || wunsch.modus === "begleiten" || lernpfade(treffer).length === 0) {
+      await this.starte(wunsch, treffer);
+      return;
+    }
+    this.setze({ angebot: { wunsch, treffer } });
   }
 
   /** A source is read once, on the first question; the question itself is the first input. */
@@ -166,10 +174,12 @@ export class GefuehrtSteuerung {
       return;
     }
     if (!quelle.mit_text) {
+      this.aktionLaeuft = true;
       this.setze({ liest: true });
       try {
         quelle = await this.api.quelleLesen(quelle.datei);
       } finally {
+        this.aktionLaeuft = false;
         this.setze({ liest: false });
       }
     }
@@ -187,7 +197,8 @@ export class GefuehrtSteuerung {
   }
 
   private async oeffneNeue(wunsch: Wunsch, inhalte: readonly TutorTreffer[]): Promise<boolean> {
-    if (!this.z.stand?.bereit || this.laeuft()) return false;
+    if (!this.z.stand?.bereit || this.laeuft() || this.aktionLaeuft) return false;
+    this.aktionLaeuft = true;
     try {
       const ansicht = await this.api.start(wunsch, inhalte.map((t) => t.lektion));
       this.oeffneNr++;
@@ -197,6 +208,8 @@ export class GefuehrtSteuerung {
       meldeAppFehler("tutor", e);
       this.setze({ zeile: fehlerText(e) });
       return false;
+    } finally {
+      this.aktionLaeuft = false;
     }
   }
 
@@ -265,8 +278,9 @@ export class GefuehrtSteuerung {
   /** Writes one event without the model: hint, solution, task from the vault, the end. */
   async aktion(aktion: TutorAktion): Promise<boolean> {
     const id = this.z.ansicht?.id;
-    if (!id || this.laeuft()) return false;
+    if (!id || this.laeuft() || this.aktionLaeuft) return false;
     if ("text" in aktion && aktion.text) merkeNutzerEingabe(aktion.text);
+    this.aktionLaeuft = true;
     try {
       this.setze({ ansicht: await this.api.aktion(id, aktion), zeile: null });
       return true;
@@ -274,6 +288,8 @@ export class GefuehrtSteuerung {
       meldeAppFehler("tutor", e);
       this.setze({ zeile: fehlerText(e) });
       return false;
+    } finally {
+      this.aktionLaeuft = false;
     }
   }
 
@@ -289,7 +305,7 @@ export class GefuehrtSteuerung {
 
   private async zug(art: Zugart): Promise<void> {
     const id = this.z.ansicht?.id;
-    if (!id || this.laeuft()) return;
+    if (!id || this.laeuft() || this.aktionLaeuft) return;
     // The learner may close the session or open another while the tutor writes: the answer then
     // stays in the log of its own session and must not take over the view.
     const nr = ++this.zugNr;
