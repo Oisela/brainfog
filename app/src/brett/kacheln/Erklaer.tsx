@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { AppletRahmen, type AppletHandle } from "../../applet/AppletRahmen";
 import { probe } from "../../applet/probe";
 import { tafelQuelle, tauriTafelApi, type TafelApi, type TafelDaten } from "../../buehne/TafelBuehne";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { useFarbschema } from "../../lernen/farbschema";
 import { protokolliere, tauriBrettApi, type BrettApi } from "../api";
 import { abspiel, lektionApi, type ProbeBitte } from "../lektion";
@@ -65,6 +66,7 @@ function ErklaerKachel({
   tafelApi: TafelApi;
   autoHoehe: boolean;
 }) {
+  const [sprache] = useAppSprache();
   const farbschema = useFarbschema();
   const rahmen = useRef<AppletHandle>(null);
   const quelle = useMemo(() => erklaerQuelle(daten, tafelApi), [daten, tafelApi]);
@@ -83,7 +85,15 @@ function ErklaerKachel({
   useEffect(() => () => abspiel.kachel(tafel, null), [tafel]);
   const kachelStyle = autoHoehe && inhaltHoehe !== null ? { ...style, height: `${inhaltHoehe}px` } : style;
   return (
-    <div className="brett-el brett-karte brett-erklaer" data-id={el.id} data-lebt="1" aria-busy={!bereit || undefined} style={kachelStyle} role="group" aria-label={`Tafel-Kachel: Erklärung ${daten.tafel.titel}`}>
+    <div
+      className="brett-el brett-karte brett-erklaer"
+      data-id={el.id}
+      data-lebt="1"
+      aria-busy={!bereit || undefined}
+      style={kachelStyle}
+      role="group"
+      aria-label={uebersetze(sprache, `Tafel-Kachel: Erklärung ${daten.tafel.titel}`, `Board tile: Explanation ${daten.tafel.titel}`)}
+    >
       {/* An explanation tile is always alive: its sliders must take the pointer (AP1). The card rule
             `.brett-karte:not(.aktiv) .brett-karte-rahmen` is for tafel cards that wait for a click. */}
       <div className="brett-karte-rahmen" style={{ pointerEvents: "auto" }}>
@@ -108,9 +118,9 @@ function ErklaerKachel({
         />
         {haengt && !bereit && (
           <div className="brett-karte-fehler">
-            <span>Kachel lädt noch …</span>
+            <span>{uebersetze(sprache, "Kachel lädt noch …", "Tile is still loading …")}</span>
             <button type="button" onClick={() => setVersuch((v) => v + 1)}>
-              Neu laden
+              {uebersetze(sprache, "Neu laden", "Reload")}
             </button>
           </div>
         )}

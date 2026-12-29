@@ -31,21 +31,21 @@ pub(super) const GROESSEN: &[&str] = &["klein", "normal", "gross"];
 
 fn schema_brett_lege() -> Value {
     let elemente = [
-            "2D-Matrix (`raster`, `col`/`row`, `spanB`×`spanH` 1×1|2×1|1×2|2×2|2×3, `buchstabe`, `aufdecken`, `rechenrahmen`); ohne `col`/`row`: `brett_block` auf neuem/Matrix-Brett auto-Zelle, ohne Raster `neben` (`zeile`)/`unter`. `an` (pfad/kasten/bild; `punkt` [x,y] 0–100) je ID/Nr. (1 = erstes). `feld` A–D. `b`,`h` Einh. Arten: text {text,groesse?,b?} (Merksatz ≤80 Z. ohne Formeln), formel {formel (ein $…$),herkunft,marke?} oder {zeilen:[{formel,text?,herkunft,marke?}] 2–8}, zeile {rechnung (a-z,0-9,-),formel,warum?,herkunft,marke?}, kasten {b,h,titel?}, pfeil {an,von:[x,y],nach:[x,y],text?}, pfad {b,h,d (SVG 0–100; Kreis b=h: M 50 2 A 48 48 0 1 1 49.9 2 Z),gestrichelt?,fuellen?}, tafel, applet, lektion {b,h,ziel (ID)}, notiz, pdf {b,h,ziel (Kennung)}, brett {b,h,ziel (ID)}, loesungsblatt {b,h,ziel (ID)}, web {b,h,url,titel?}, gruppe {b,h,titel?}, ausschnitt {quelle,seite,bereich? ([x,y,b,h]|{x,y,b,h}),text?,b?,h?}, bild {b,h,pfad (anhang/: png/jpg/webp/svg),text?}, frage {b,h,text,optionen:[{text,erklaerung?}] 2–5,richtig:[ab 0]}, rechnung {zeilen:[{links,rechts,zeichen? (",
+            "Matrix (`raster`,`col`/`row`,`spanB`×`spanH` 1×1|2×1|1×2|2×2|2×3,`buchstabe`,`aufdecken`,`rechenrahmen`); ohne `col`/`row`: auto-Zelle bzw. `neben`(`zeile`)/`unter`. `an`(pfad/kasten/bild;`punkt`[x,y] 0–100) ID/Nr.(1=erstes). `feld` A–D. Arten: text {text,groesse?,b?} (Merksatz ≤80 Z. ohne Formeln), formel {formel(1 $…$),herkunft,marke?}|{zeilen:[{formel,text?,herkunft,marke?}] 2–8}, zeile {rechnung(a-z,0-9,-),formel,warum?,herkunft,marke?}, kasten {b,h,titel?}, pfeil {an,von:[x,y],nach:[x,y],text?}, pfad {b,h,d (SVG 0–100; Kreis b=h: M 50 2 A 48 48 0 1 1 49.9 2 Z),gestrichelt?,fuellen?}, tafel, applet, lektion {b,h,ziel}, notiz, pdf {b,h,ziel(Kennung)}, brett {b,h,ziel}, loesungsblatt {b,h,ziel}, web {b,h,url,titel?}, gruppe {b,h,titel?}, ausschnitt {quelle,seite,bereich?([x,y,b,h]|{x,y,b,h}),text?,b?,h?}, bild {b,h,pfad(anhang/:png/jpg/webp/svg),text?}, frage {b,h,text,optionen:[{text,erklaerung?}] 2–5,richtig:[ab 0]}, rechnung {zeilen:[{links,rechts,zeichen? ( ",
             &ZEICHEN.join(" "),
-            "; ohne: =),warum?,ausfuehrlich?,einsetzen? (ID/Nr.),herkunft,marke?}] (je ein $…$),titel?,b?}, ", "graph {b,h,funktionen:[{ausdruck (`variable`, `regler`, Zahlen, + - * / ^ ( ) und nur ",
+            ";ohne:=),warum?,ausfuehrlich?,einsetzen?(ID/Nr.),herkunft,marke?}](je 1 $…$),titel?,b?}, graph {b,h,funktionen:[{ausdruck(`variable`,`regler`,Zahlen,+-*/^(),nur ",
             &FEST.join(" "),
-            "; kein min, max, LaTeX),name?,farbe?}],x_achse:{von,bis,name?,einheit?},y_achse:{von,bis,name?,einheit?},variable?,regler?:[{name,von,bis,wert,schritt?}],titel?,groesse?}, tabelle {b,h,spalten:[{name,einheit?}],zeilen:[[]],graph? (ID/Nr.),titel?}, dreid {b,h,koerper?:[{form: kugel|quader|zylinder,ort:[x,y,z],mass:[x,y,z],farbe?}],pfeile?:[{von:[x,y,z],nach:[x,y,z],farbe?,text?}],feld?:{x,y,z,gitter?},bereich?,regler?,titel?}, strich {an,punkte:[[x,y],…],breite?}, abfrage {abfrage (inkl. feynman 2×2),titel?,daten?}, anwendung {text,titel?}, kopie {popup (einstieg|abschluss),titel?}; farbe/groesse wie Schema",
-            ". Ohne b/h: Raster-Standard (56×44; dreid 36×36); feynman ohne spanB/spanH: 2×2. herkunft: {datei|pdf,seite?,abschnitt?,bereich?:{x,y,b,h}} oder \"hergeleitet\"; marke: auswendig|formelblatt|hergeleitet",
+            ";kein min/max/LaTeX),name?,farbe?}],x_achse/y_achse:{von,bis,name?,einheit?},variable?,regler?:[{name,von,bis,wert,schritt?}],titel?,groesse?}, tabelle {b,h,spalten:[{name,einheit?}],zeilen:[[]],graph?(ID/Nr.),titel?}, dreid {b,h,koerper?:[{form:kugel|quader|zylinder,ort/mass:[x,y,z],farbe?}],pfeile?:[{von/nach:[x,y,z],farbe?,text?}],feld?:{x,y,z,gitter?},bereich?,regler?,titel?}, strich {an,punkte:[[x,y],…],breite?}, abfrage {abfrage,titel?,daten}: luecke|erinnern{vor,nach?,loesungen[]}, zuordnen{paare[[l,r]]}, beschriften{marken[[m,r]]}, reihenfolge{schritte[]}, einsortieren{gruppen[],dinge[[t,i]]}, fehler{zeilen[],falsch,richtig}, vorhersage{frage,optionen[],richtig,ergebnis} (+warum); mc{frage,antworten[{text,warum}],richtig}; feynman{thema,kernpunkte[],fragen?}; kurzcheck{fragen[{art,…}]}, anwendung {text,titel?}, kopie {popup(einstieg|abschluss),titel?}",
+            ". Ohne b/h: Standard(56×44;dreid 36×36); feynman:2×2. herkunft:{datei|pdf,seite?,abschnitt?,bereich?:{x,y,b,h}}|\"hergeleitet\"; marke:auswendig|formelblatt|hergeleitet",
         ].concat();
     json!({
         "type": "object",
         "properties": {
-            "brett": {"type": "string", "description": "ID; ohne: wie in der Beschreibung, mit `lektion` deren Brett"},
-            "lektion": {"type": "string", "description": "ID; ohne: die in der App offene"},
-            "thema": {"type": "string", "description": "ID, für ein neues Whiteboard ohne Lektion"},
-            "schritt": {"type": "integer", "minimum": 1, "description": "für alle `elemente`: die nächste nach `schritte`"},
-            "satz": {"type": "string", "maxLength": MAX_SATZ, "description": "Untertitel, nur mit `schritt`: sprechbar, ohne LaTeX und $ \\ ^ _ { }"},
+            "brett": {"type": "string", "description": "ID; ohne: offenes/Lektions-Brett"},
+            "lektion": {"type": "string", "description": "ID; ohne: offene"},
+            "thema": {"type": "string", "description": "ID für neues Brett ohne Lektion"},
+            "schritt": {"type": "integer", "minimum": 1, "description": "für alle `elemente`: nächste nach `schritte`"},
+            "satz": {"type": "string", "maxLength": MAX_SATZ, "description": "Untertitel, nur mit `schritt`: sprechbar, ohne LaTeX/$ \\ ^ _ { }"},
             "elemente": {
                 "type": "array",
                 "description": elemente,
@@ -62,7 +62,7 @@ fn schema_brett_lege() -> Value {
             },
             "verbinde": {
                 "type": "array",
-                "description": "`von`, `nach`: ID oder Nummer (1 = erstes)",
+                "description": "`von`,`nach`: ID/Nr. (1=erstes)",
                 "items": {
                     "type": "object",
                     "properties": {
@@ -77,7 +77,7 @@ fn schema_brett_lege() -> Value {
                 "type": "array",
                 "items": {
                     "type": "object",
-                    "properties": {"id": {"type": "string"}, "felder": {"type": "object", "description": "ersetzt diese Felder, null entfernt; nie `x` oder `y`"}},
+                    "properties": {"id": {"type": "string"}, "felder": {"type": "object", "description": "ersetzt Felder, null entfernt; nie `x`/`y`"}},
                     "required": ["id", "felder"],
                 },
             },

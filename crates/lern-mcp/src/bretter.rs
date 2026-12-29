@@ -2431,6 +2431,16 @@ mod tests {
                             "art": "abfrage",
                             "abfrage": "kurzcheck",
                             "titel": "Kurzcheck",
+                            "daten": {
+                                "fragen": [
+                                    {
+                                        "art": "luecke",
+                                        "vor": "$E =$",
+                                        "loesungen": ["F/q"],
+                                        "warum": "Definition der Feldstärke"
+                                    }
+                                ]
+                            },
                             "raster": "1",
                             "col": 0,
                             "row": 1,

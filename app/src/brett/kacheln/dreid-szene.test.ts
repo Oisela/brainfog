@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BrettElement } from "../../../../typen/BrettElement";
+import * as ausdruck from "./ausdruck";
 import { baueDreidSzene } from "./dreid-szene";
 
 type Dreid = Extract<BrettElement, { art: "dreid" }>;
@@ -96,5 +97,37 @@ describe("dreid-szene", () => {
     expect(s.pfeile).toHaveLength(1);
     expect(s.pfeile[0].farbe).toBe("rot");
     expect(s.pfeile[0].text).toBe("z");
+  });
+
+  it("memoizes field expression parsing across 20 slider ticks for gitter=7 (3 calls total)", () => {
+    const parseSpy = vi.spyOn(ausdruck, "parseAusdruck");
+    try {
+      const el = basis({
+        bereich: 3,
+        feld: { x: "a*x + 0.1", y: "a*y - 0.2", z: "a*z + 0.3", gitter: 7 },
+        regler: [{ name: "a", von: -2, bis: 2, wert: 1 }],
+      });
+
+      let ersterDx = 0;
+      let letzterDx = 0;
+      for (let i = 0; i < 20; i++) {
+        const a = -2 + (i + 1) * 0.2;
+        const s = baueDreidSzene(el, { a });
+        expect(s.fehler).toBeUndefined();
+        expect(s.feldPfeile).toHaveLength(343);
+        const dx = s.feldPfeile[0].nach[0] - s.feldPfeile[0].von[0];
+        if (i === 0) ersterDx = dx;
+        if (i === 19) letzterDx = dx;
+      }
+
+      expect(parseSpy).toHaveBeenCalledTimes(3);
+      expect(ersterDx).not.toBeCloseTo(letzterDx, 6);
+
+      // Changing the expression invalidates the cache and reparses.
+      baueDreidSzene({ ...el, feld: { ...el.feld!, x: "a*x + 0.5" } }, { a: 1 });
+      expect(parseSpy).toHaveBeenCalledTimes(6);
+    } finally {
+      parseSpy.mockRestore();
+    }
   });
 });

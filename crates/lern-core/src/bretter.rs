@@ -2842,6 +2842,17 @@ fn pruefe_eines(
                 if let Some(g) = ziel_fehler(vault, brett, el)? {
                     return Err(nein(&g));
                 }
+                if art == "abfrage" {
+                    if let Some(a) = el.get("abfrage").and_then(Value::as_str) {
+                        if ABFRAGEN.contains(&a) {
+                            kacheln::pruefe_abfrage_daten(
+                                a,
+                                el.get("daten").and_then(Value::as_object),
+                            )
+                            .map_err(|g| nein(&g))?;
+                        }
+                    }
+                }
             }
         }
         "brett_verbinde" => {
@@ -2878,6 +2889,30 @@ fn pruefe_eines(
                 if f.contains_key("ziel") || f.contains_key("quelle") {
                     if let Some(g) = ziel_fehler(vault, brett, &neu)? {
                         return Err(nein(&g));
+                    }
+                }
+                if el.element.get("art").and_then(Value::as_str) == Some("abfrage")
+                    && (f.contains_key("abfrage") || f.contains_key("daten"))
+                {
+                    let mut geprueft = el.element.clone();
+                    for (k, v) in f {
+                        match v {
+                            Value::Null => {
+                                geprueft.remove(k);
+                            }
+                            v => {
+                                geprueft.insert(k.clone(), v.clone());
+                            }
+                        }
+                    }
+                    if let Some(a) = geprueft.get("abfrage").and_then(Value::as_str) {
+                        if ABFRAGEN.contains(&a) {
+                            kacheln::pruefe_abfrage_daten(
+                                a,
+                                geprueft.get("daten").and_then(Value::as_object),
+                            )
+                            .map_err(|g| nein(&g))?;
+                        }
                     }
                 }
             }

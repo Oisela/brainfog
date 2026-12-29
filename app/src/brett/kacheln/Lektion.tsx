@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import type { BrettElement } from "../../../../typen/BrettElement";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { Markdown } from "../../markdown/Markdown";
 import { brettLektion, type BrettLektion } from "../api";
 import "../rahmenkarte.css";
@@ -9,7 +10,7 @@ type LektionEl = Extract<BrettElement, { art: "lektion" }>;
 type Lage =
   | { art: "laedt" }
   | { art: "da"; lektion: BrettLektion }
-  | { art: "fehlt"; titel: string; grund: string };
+  | { art: "fehlt"; zurueckgehalten: boolean; grund: string };
 
 /**
  * Tile `lektion` (0.6, I3): read-only view of a lesson (title above, scrollable Markdown body
@@ -17,6 +18,7 @@ type Lage =
  * placeholder with the reason, like `RahmenKarte`.
  */
 export function LektionKachel({ el, style }: { el: LektionEl; style: CSSProperties }) {
+  const [sprache] = useAppSprache();
   const [lage, setLage] = useState<Lage>({ art: "laedt" });
 
   useEffect(() => {
@@ -29,7 +31,7 @@ export function LektionKachel({ el, style }: { el: LektionEl; style: CSSProperti
         const grund = String(e);
         setLage({
           art: "fehlt",
-          titel: grund.includes("zurückgehalten") ? "Lektion zurückgehalten" : "Lektion fehlt",
+          zurueckgehalten: grund.includes("zurückgehalten"),
           grund: grund || el.ziel,
         });
       },
@@ -39,17 +41,25 @@ export function LektionKachel({ el, style }: { el: LektionEl; style: CSSProperti
     };
   }, [el.ziel]);
 
+  const lektionWort = uebersetze(sprache, "Lektion", "Lesson");
+
   if (lage.art !== "da") {
+    const titel =
+      lage.art === "fehlt"
+        ? lage.zurueckgehalten
+          ? uebersetze(sprache, "Lektion zurückgehalten", "Lesson held back")
+          : uebersetze(sprache, "Lektion fehlt", "Lesson missing")
+        : lektionWort;
     return (
       <div
         className="brett-el brett-karte brett-platzhalter brett-kachel-lektion"
         data-id={el.id}
         style={style}
         role="group"
-        aria-label={`Lektion: ${lage.art === "fehlt" ? lage.titel : el.ziel}`}
+        aria-label={`${lektionWort}: ${lage.art === "fehlt" ? titel : el.ziel}`}
       >
-        <span className="etikett">Lektion</span>
-        <span className="brett-platzhalter-titel">{lage.art === "fehlt" ? lage.titel : "Lektion"}</span>
+        <span className="etikett">{lektionWort}</span>
+        <span className="brett-platzhalter-titel">{titel}</span>
         <span className="mono gedaempft brett-karte-grund">{lage.art === "fehlt" ? lage.grund : el.ziel}</span>
       </div>
     );
@@ -69,7 +79,7 @@ export function LektionKachel({ el, style }: { el: LektionEl; style: CSSProperti
         fontSize: "var(--brett-schrift-klein)",
       }}
       role="region"
-      aria-label={`Lektion: ${lage.lektion.titel}`}
+      aria-label={`${lektionWort}: ${lage.lektion.titel}`}
     >
       <div
         className="brett-lektion-kopf"

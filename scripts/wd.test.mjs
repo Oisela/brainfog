@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  AUDIT_MODI,
   basisUrl,
   FEHLERFANG_SCRIPT,
   FPS_MESS_SCRIPT,
+  fuehreAuditAus,
   parseArgs,
   tasteZuZeichen,
   werteFpsAus,
@@ -76,4 +78,80 @@ test("FEHLERFANG_SCRIPT: zyklische Objekte in console.error crashen nicht", () =
   assert.match(mockWin.__lernTestFehler[0].nachricht, /kaputt .*\[object Object\] boom null/);
   assert.equal(origCalls.length, 1);
 });
+
+test("ZUSTAND_SCRIPT: liefert grundHell, grundDunkel, akzent, dichte, lang und viewport", () => {
+  const mockDoc = {
+    title: "Brainfog",
+    documentElement: {
+      lang: "de",
+      dataset: { theme: "dunkel", grundHell: "warm", grundDunkel: "nacht", dichte: "kompakt" },
+    },
+    querySelector: (sel) => (sel === ".shell" ? { getAttribute: () => "fach" } : null),
+    querySelectorAll: () => [{ getAttribute: () => "Einstellungen", dataset: {}, className: "", tagName: "DIV" }],
+  };
+  const mockLoc = { href: "http://localhost/#fach", hash: "#fach" };
+  const mockWin = { innerWidth: 1280, innerHeight: 720 };
+  const mockStyle = () => ({ getPropertyValue: (p) => (p === "--accent" ? " #2563eb " : "") });
+
+  const fn = new Function("document", "location", "window", "getComputedStyle", ZUSTAND_SCRIPT);
+  const z = fn(mockDoc, mockLoc, mockWin, mockStyle);
+
+  assert.deepEqual(z, {
+    url: "http://localhost/#fach",
+    hash: "#fach",
+    ansicht: "fach",
+    thema: "dunkel",
+    grundHell: "warm",
+    grundDunkel: "nacht",
+    akzent: "#2563eb",
+    dichte: "kompakt",
+    lang: "de",
+    viewport: { w: 1280, h: 720 },
+    dialoge: ["Einstellungen"],
+    titel: "Brainfog",
+  });
+});
+
+test("fuehreAuditAus: unterstützt alle, geometrie, kontrast, gelb, sprache, fehlende Module und lehnt ungültige Modi ab", async () => {
+  assert.deepEqual(AUDIT_MODI, ["alle", "geometrie", "kontrast", "gelb", "sprache"]);
+
+  const ausgefuehrt = [];
+  const fakeExec = async (script) => {
+    ausgefuehrt.push(script);
+    return [{ ok: true, len: script.length }];
+  };
+  const fakeLoader = async (pfad) => {
+    if (pfad.endsWith("kontrast.mjs")) return { pruefeKontrast: () => ["k"] };
+    if (pfad.endsWith("tokens-gelb.mjs")) return { pruefeTokensUndGelb: () => ["g"] };
+    if (pfad.endsWith("sprache-leck.mjs")) return { pruefeSpracheLecks: () => ["s"] };
+    throw new Error("unerwartet: " + pfad);
+  };
+
+  for (const modus of ["geometrie", "kontrast", "gelb", "sprache"]) {
+    const erg = await fuehreAuditAus(modus, fakeExec, fakeLoader);
+    assert.equal(erg.modus, modus);
+    assert.ok(Array.isArray(erg.ergebnis));
+  }
+
+  const alle = await fuehreAuditAus("alle", fakeExec, fakeLoader);
+  assert.equal(alle.modus, "alle");
+  assert.deepEqual(Object.keys(alle.ergebnisse), ["geometrie", "kontrast", "gelb", "sprache"]);
+  assert.equal(ausgefuehrt.length, 8);
+
+  // Fehlende Module aus AT-03 brechen `audit alle` nicht ab, sondern melden verfuegbar: false.
+  const fehlendLoader = async (pfad) => {
+    const err = new Error(`Cannot find module '${pfad}'`);
+    err.code = "ERR_MODULE_NOT_FOUND";
+    throw err;
+  };
+  const teil = await fuehreAuditAus("alle", fakeExec, fehlendLoader);
+  assert.ok(Array.isArray(teil.ergebnisse.geometrie));
+  assert.equal(teil.ergebnisse.kontrast.verfuegbar, false);
+  assert.match(teil.ergebnisse.kontrast.fehler, /nicht verfügbar/);
+  assert.equal(teil.ergebnisse.gelb.verfuegbar, false);
+  assert.equal(teil.ergebnisse.sprache.verfuegbar, false);
+
+  await assert.rejects(() => fuehreAuditAus("ungueltig", fakeExec, fakeLoader), /Unbekannter Audit-Modus/);
+});
+
 
