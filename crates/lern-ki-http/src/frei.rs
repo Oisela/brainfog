@@ -292,8 +292,8 @@ pub struct FreiOptionen<'a> {
     pub system_zusatz: &'a str,
     /// Optional guarded async tool exposed alongside `kasten`.
     pub zusatz_werkzeug: Option<&'a mut (dyn ZusatzWerkzeug + Send)>,
-    /// Optional deterministic didactic policy state (D1/D1b): appends `# Didaktik-Regie` last and
-    /// enforces output guardrails with at most one corrective retry.
+    /// Optional deterministic didactic policy state (D1/D1b): appends `# Didaktik-Regie` last,
+    /// logs output guardrail findings, and emits cleaned text on buffered turns.
     pub didaktik: Option<&'a DidaktikState>,
 }
 
@@ -604,8 +604,13 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         {
             if let Some(didaktik) = optionen.didaktik.filter(|_| didaktik_aktiv) {
                 // Internal diagnostics: `warnungen` of the turn would show in the chat.
-                for w in didaktik_policy::pruefe_ausgabe(&zug.text, didaktik).warnungen() {
+                let bericht = didaktik_policy::pruefe_ausgabe(&zug.text, didaktik);
+                for w in bericht.warnungen() {
                     lern_core::applog::schreibe(vault, "Didaktik-Guardrail", &w);
+                }
+                if ausgabe_text.is_some() && bericht.bereinigter_text != zug.text {
+                    ausgabe_text = (!bericht.bereinigter_text.trim().is_empty())
+                        .then_some(bericht.bereinigter_text);
                 }
             }
         }
@@ -916,5 +921,139 @@ mod tests {
             .expect("WITZ_JEDE misses within 200 rolls");
         assert_eq!(witz_hinweis(mit), Some(WITZ_HINWEIS));
         assert_eq!(witz_hinweis(ohne), None);
+    }
+
+    #[tokio::test]
+    async fn frei_zug_mit_optionen_emits_cleaned_didaktik_text_on_buffered_turn() {
+        use lern_core::dialog::WEITER_BLOCK_AUFTRAG;
+        use lern_core::didaktik_policy::{FormelGate, LernProfil, ZugEreignis};
+        use lern_core::ki::Verbrauch;
+        use std::sync::{Arc, Mutex};
+
+        struct DummyKasten;
+        impl Werkzeugkasten for DummyKasten {
+            fn werkzeuge(&self) -> Vec<WerkzeugDef> {
+                Vec::new()
+            }
+            fn ausfuehren(&mut self, _: &WerkzeugAufruf) -> Ergebnis {
+                Ergebnis::gut("ok")
+            }
+        }
+
+        struct ChunkSpion {
+            chunks: Vec<String>,
+        }
+
+        impl Anbieter for ChunkSpion {
+            fn modell_name(&self) -> &str {
+                "test-didaktik"
+            }
+            fn antwort_grenze(&self) -> u32 {
+                1024
+            }
+            fn schaetze_bitte(&self, _: &Bitte) -> u64 {
+                100
+            }
+            fn sende_bitte(
+                &self,
+                _: &Bitte,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> impl Future<Output = Result<Zug, crate::HttpFehler>> + Send {
+                let mut voll = String::new();
+                for teil in &self.chunks {
+                    text(teil);
+                    voll.push_str(teil);
+                }
+                async move {
+                    Ok(Zug {
+                        modell: "test-didaktik".into(),
+                        text: voll,
+                        aufrufe: Vec::new(),
+                        stop: Stop::Ende,
+                        verbrauch: Verbrauch::default(),
+                        roh: None,
+                    })
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let wahl = skills::waehle(&["frei"]);
+        let mut kasten = DummyKasten;
+        let verlauf = vec![Austausch {
+            frage: "Starte mit Impuls.".into(),
+            antwort: "Ein bewegter Körper trägt Impuls mit sich.".into(),
+        }];
+
+        let mut state = DidaktikState::neu(
+            "Impuls",
+            &LernProfil {
+                vortest_quote: Some(0.2),
+                cortex_beherrschung: Some(0.2),
+                ..LernProfil::default()
+            },
+        );
+        state.schritt(&ZugEreignis::default()); // Phase 1, Locked
+        assert_eq!(state.formel_gate, FormelGate::Locked);
+
+        // Buffered turn via `WEITER_BLOCK_AUFTRAG`: cleaned text must reach caller & return value.
+        let empfangen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let empfangen_cb = Arc::clone(&empfangen);
+        let spion = ChunkSpion {
+            chunks: vec!["Es gilt $$F = m a$$. ".into(), "Alles klar?".into()],
+        };
+        let r = frei_zug_mit_optionen(
+            &spion,
+            &v,
+            &mut kasten,
+            &wahl,
+            "",
+            &verlauf,
+            WEITER_BLOCK_AUFTRAG,
+            &[],
+            FreiOptionen {
+                didaktik: Some(&state),
+                ..FreiOptionen::default()
+            },
+            &mut move |d| empfangen_cb.lock().unwrap().push(d.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(r.text, "Es gilt $$F = m a$$.");
+        assert_eq!(*empfangen.lock().unwrap(), vec!["Es gilt $$F = m a$$."]);
+        let log = std::fs::read_to_string(lern_core::applog::pfad(&v)).unwrap();
+        assert!(log.contains("Formel trotz gesperrtem Gate"), "{log}");
+        assert!(log.contains("Pseudofrage entfernt"), "{log}");
+
+        // Edge case: when cleaning removes the entire buffered draft, never emit the raw text.
+        let empfangen_leer = Arc::new(Mutex::new(Vec::<String>::new()));
+        let empfangen_leer_cb = Arc::clone(&empfangen_leer);
+        let spion_leer = ChunkSpion {
+            chunks: vec!["Alles klar?".into()],
+        };
+        let r_leer = frei_zug_mit_optionen(
+            &spion_leer,
+            &v,
+            &mut kasten,
+            &wahl,
+            "",
+            &verlauf,
+            WEITER_BLOCK_AUFTRAG,
+            &[],
+            FreiOptionen {
+                didaktik: Some(&state),
+                ..FreiOptionen::default()
+            },
+            &mut move |d| empfangen_leer_cb.lock().unwrap().push(d.to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert!(!r_leer.text.contains("Alles klar?"), "{}", r_leer.text);
+        assert_eq!(r_leer.text, FREI_OHNE_ANTWORT);
+        assert_eq!(*empfangen_leer.lock().unwrap(), vec![FREI_OHNE_ANTWORT]);
     }
 }
