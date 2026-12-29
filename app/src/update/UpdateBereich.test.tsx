@@ -16,7 +16,7 @@ import UpdateBereich from "./UpdateBereich";
 import { istAelter, resetStartBericht, vorigeUrl, type StartBericht, type Wiederherstellbar } from "./sicherheit";
 import type { ReleaseInfo } from "./release";
 
-const base = "https://github.com/Oisela/lernplattform-releases/releases";
+const base = "https://github.com/Oisela/brainfog/releases";
 
 const bericht = (extra: Partial<StartBericht> = {}): StartBericht => ({
   version: "0.5.0",
