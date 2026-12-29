@@ -402,32 +402,46 @@ type Ort = { x: number; y: number; b: number; h: number };
 const ortVon = (el: BrettLiegend): { x: number; y: number } | null =>
   el.art === "pfeil" ? { x: Math.min(el.von[0], el.nach[0]), y: Math.min(el.von[1], el.nach[1]) } : "x" in el ? el : null;
 
+const liegtAn = (o: { x: number; y: number }, d: BrettLiegend): boolean => {
+  const z = d as unknown as Ort;
+  return o.x >= z.x && o.x <= z.x + z.b + 1.5 && o.y >= z.y - 0.5 && o.y <= z.y + z.h;
+};
+
 /**
  * The drawing `el` was laid at, if any: nothing to frame then, it is part of that drawing (test Z1).
  * `vorher`: only drawings laid before it, as the tutor lays a label after its drawing.
  */
 export function zeichnungVon(el: BrettLiegend, elemente: readonly BrettLiegend[] | undefined, vorher = false): BrettLiegend | undefined {
   const o = ortVon(el);
-  const i = vorher ? (elemente?.findIndex((d) => d.id === el.id) ?? -1) : -1;
-  return o
-    ? (i < 0 ? elemente : elemente!.slice(0, i))?.find((d) => {
-        if (d.id === el.id || !ZEICHNUNGEN.has(d.art)) return false;
-        const z = d as unknown as Ort;
-        return o.x >= z.x && o.x <= z.x + z.b + 1.5 && o.y >= z.y - 0.5 && o.y <= z.y + z.h;
-      })
-    : undefined;
+  if (!o || !elemente?.length) return undefined;
+  for (const d of elemente) {
+    if (d.id === el.id) {
+      if (vorher) return undefined;
+      continue;
+    }
+    if (ZEICHNUNGEN.has(d.art) && liegtAn(o, d)) return d;
+  }
+  return undefined;
 }
 
 /** For what was laid at a drawing (also at a part of it), the ID of the drawing it all hangs on; the frame and `entzerre` take them together. */
 export function skizzeVon(elemente: readonly BrettLiegend[]): Map<string, string> {
-  const wurzel = (el: BrettLiegend): BrettLiegend => {
-    const d = zeichnungVon(el, elemente, true);
-    return d ? wurzel(d) : el;
-  };
   const von = new Map<string, string>();
+  const zeichnungen: BrettLiegend[] = [];
   for (const el of elemente) {
-    const w = wurzel(el);
-    if (w !== el) von.set(el.id, w.id);
+    if (zeichnungen.length) {
+      const o = ortVon(el);
+      if (o) {
+        for (const d of zeichnungen) {
+          if (d.id === el.id) break;
+          if (liegtAn(o, d)) {
+            von.set(el.id, von.get(d.id) ?? d.id);
+            break;
+          }
+        }
+      }
+    }
+    if (ZEICHNUNGEN.has(el.art)) zeichnungen.push(el);
   }
   return von;
 }
