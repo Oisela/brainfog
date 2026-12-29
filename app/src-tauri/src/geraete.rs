@@ -26,9 +26,9 @@ mod echt {
     const AUSGABE_TAKT: Duration = Duration::from_millis(500);
     /// Slower poll interval when only the keepalive stream is open and nothing plays.
     const AUSGABE_LEERLAUF_TAKT: Duration = Duration::from_secs(5);
-    /// How many 500 ms polls a newly appeared output stays eligible for a delayed default switch
+    /// How long a newly appeared output stays eligible for a delayed default switch
     /// (for example USB/Bluetooth devices that show up before the sound server switches default).
-    const NEUES_GERAET_SCHRITTE: u8 = 10;
+    const NEUES_GERAET_FRIST: Duration = Duration::from_secs(5);
 
     static WAECHTER_STOPP: AtomicBool = AtomicBool::new(false);
 
@@ -83,7 +83,7 @@ mod echt {
     fn ausgabe_getrennt_mit(
         vorher: &AusgabeZustand,
         nachher: &AusgabeZustand,
-        kuerzlich_neu: &HashMap<String, u8>,
+        kuerzlich_neu: &HashMap<String, Instant>,
     ) -> bool {
         if vorher.gewaehlt != nachher.gewaehlt {
             return false;
@@ -127,7 +127,7 @@ mod echt {
         mut weiter: impl FnMut() -> bool,
     ) {
         let mut vorher = lese();
-        let mut kuerzlich_neu: HashMap<String, u8> = HashMap::new();
+        let mut kuerzlich_neu: HashMap<String, Instant> = HashMap::new();
         while weiter() {
             let nachher = lese();
             if vorher.gewaehlt != nachher.gewaehlt {
@@ -135,16 +135,12 @@ mod echt {
                 vorher = nachher;
                 continue;
             }
-            kuerzlich_neu.retain(|name, rest| {
-                if *rest <= 1 || !nachher.ausgaenge.iter().any(|a| a == name) {
-                    return false;
-                }
-                *rest -= 1;
-                true
-            });
+            let jetzt = Instant::now();
+            kuerzlich_neu
+                .retain(|name, bis| *bis > jetzt && nachher.ausgaenge.iter().any(|a| a == name));
             for geraet in &nachher.ausgaenge {
                 if !vorher.ausgaenge.iter().any(|a| a == geraet) {
-                    kuerzlich_neu.insert(geraet.clone(), NEUES_GERAET_SCHRITTE);
+                    kuerzlich_neu.insert(geraet.clone(), jetzt + NEUES_GERAET_FRIST);
                 }
             }
             if ausgabe_getrennt_mit(&vorher, &nachher, &kuerzlich_neu) {
@@ -457,14 +453,20 @@ pub async fn geraete_liste() -> Result<Geraete, String> {
 /// `None` is the system default. Applies to the next recording or playback, not to a running one.
 #[cfg(feature = "sprache")]
 #[tauri::command]
-pub fn geraete_waehlen(
-    live: tauri::State<'_, crate::live::LiveState>,
+pub async fn geraete_waehlen(
+    app: tauri::AppHandle,
     eingang: Option<String>,
     ausgang: Option<String>,
-) {
-    if echt::setze(eingang, ausgang) {
-        crate::live::ausgabe_zuruecksetzen(&live);
-    }
+) -> Result<(), String> {
+    use tauri::Manager;
+    // Dropping the cached output stream joins the cpal teardown thread, so keep it off the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        if echt::setze(eingang, ausgang) {
+            crate::live::ausgabe_zuruecksetzen(&app.state::<crate::live::LiveState>());
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(feature = "sprache")]
@@ -515,7 +517,12 @@ mod ohne {
         Err(NICHT_EINGEBAUT.to_string())
     }
     #[tauri::command]
-    pub fn geraete_waehlen(_eingang: Option<String>, _ausgang: Option<String>) {}
+    pub async fn geraete_waehlen(
+        _eingang: Option<String>,
+        _ausgang: Option<String>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     #[tauri::command]
     pub async fn geraete_testton() -> Result<(), String> {
         Err(NICHT_EINGEBAUT.to_string())

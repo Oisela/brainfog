@@ -160,13 +160,10 @@ static VORLAUF_ID: AtomicU64 = AtomicU64::new(1);
 #[cfg(feature = "sprache")]
 const LIVE_AUDIO_KAPAZITAET: usize = 64;
 
-/// Sends one captured audio chunk or error onto the bounded live queue. Returns `false` once the
+/// Sends one captured audio chunk onto the bounded live queue. Returns `false` once the
 /// receiver is closed so the capture thread can exit immediately.
 #[cfg(feature = "sprache")]
-fn sende_live_audio(
-    tx: &tokio::sync::mpsc::Sender<Result<Vec<f32>, ()>>,
-    wert: Result<Vec<f32>, ()>,
-) -> bool {
+fn sende_live_audio(tx: &tokio::sync::mpsc::Sender<Vec<f32>>, wert: Vec<f32>) -> bool {
     !matches!(
         tx.try_send(wert),
         Err(tokio::sync::mpsc::error::TrySendError::Closed(_))
@@ -208,12 +205,19 @@ struct SatzSlotGuard<'a> {
 impl Drop for SatzSlotGuard<'_> {
     fn drop(&mut self) {
         let mut guard = sperre(self.slot);
-        if guard
+        let stumm = if guard
             .as_ref()
             .is_some_and(|a| Arc::ptr_eq(a, &self.abbruch))
         {
             *guard = None;
-            drop(guard);
+            true
+        } else {
+            // If `verstumme` cleared the slot (not replaced by a newer sentence), silence any
+            // `auslauf` tail that kept playing when `warte_vorlauf` took over the slot.
+            guard.is_none() && self.abbruch.gesetzt()
+        };
+        drop(guard);
+        if stumm {
             if let Some(a) = &self.ausgabe {
                 a.still();
             }
@@ -276,16 +280,7 @@ async fn warte_vorlauf<'a>(
         }
     };
     match ergebnis {
-        None => {
-            // If aborted via `verstumme` (not replaced by a newer sentence), silence any tail that
-            // kept playing when we took over an `auslauf` slot.
-            if sperre(slot).is_none() {
-                if let Some(a) = &ausgabe {
-                    a.still();
-                }
-            }
-            VorlaufWarten::Abgebrochen
-        }
+        None => VorlaufWarten::Abgebrochen,
         Some(Some(pcm)) => VorlaufWarten::Fertig { pcm, guard },
         Some(None) => VorlaufWarten::Fehlgeschlagen { guard },
     }
@@ -421,8 +416,8 @@ impl LiveState {
 /// suspends the speakers between two answers: waking a suspended HDMI sink (the user's monitor)
 /// mutes the first word while the screen locks onto the audio again. Adds no delay; a device that
 /// does not open is tried again next time.
-// shortcut: stays on the output that was default when it opened; reopen it on a change of the
-// default output if the first word goes missing after switching speakers.
+// shortcut: in-app output selection resets `wach` immediately, while external system default
+// switches rely on `ausgabe-waechter`; reopen proactively if the first word goes missing.
 #[cfg(feature = "sprache")]
 fn halte_wach<T>(wach: &Mutex<Option<T>>, oeffne: impl FnOnce() -> Result<T, String>) {
     let mut w = sperre(wach);
@@ -763,8 +758,9 @@ async fn hoere_scribe_mit<F, L>(
     F: FnMut() -> ScribeFuture<'static, Result<ScribePaar, HttpFehler>> + Send,
     L: FnOnce() -> Result<Box<dyn Erkenner + Send>, String> + Send + 'static,
 {
-    let (audio_tx, mut audio_rx) =
-        tokio::sync::mpsc::channel::<Result<Vec<f32>, ()>>(LIVE_AUDIO_KAPAZITAET);
+    let (audio_tx, mut audio_rx) = tokio::sync::mpsc::channel::<Vec<f32>>(LIVE_AUDIO_KAPAZITAET);
+    let mikro_weg = Arc::new(AtomicBool::new(false));
+    let mikro_weg_faden = Arc::clone(&mikro_weg);
     let ende_mikro = Arc::clone(&ende);
     if let Err(e) = std::thread::Builder::new()
         .name("live-scribe-mikro".into())
@@ -778,7 +774,7 @@ async fn hoere_scribe_mit<F, L>(
                         .elapsed()
                         >= STUMM_NACH
                     {
-                        let _ = audio_tx.try_send(Err(()));
+                        mikro_weg_faden.store(true, Ordering::SeqCst);
                         ende_mikro.store(true, Ordering::SeqCst);
                         break;
                     }
@@ -786,7 +782,7 @@ async fn hoere_scribe_mit<F, L>(
                     continue;
                 }
                 stumm_seit = None;
-                if !sende_live_audio(&audio_tx, Ok(audio::auf_16k(&a.mono, a.rate))) {
+                if !sende_live_audio(&audio_tx, audio::auf_16k(&a.mono, a.rate)) {
                     break;
                 }
             }
@@ -888,14 +884,13 @@ async fn hoere_scribe_mit<F, L>(
         let Some(chunk_opt) = eingang else {
             continue;
         };
-        let Some(chunk_res) = chunk_opt else {
-            break;
-        };
-        let Ok(pcm) = chunk_res else {
-            melde(Meldung::Fehler {
-                text: MIKROFON_WEG.into(),
-            });
-            ende.store(true, Ordering::SeqCst);
+        let Some(pcm) = chunk_opt else {
+            if mikro_weg.load(Ordering::SeqCst) {
+                melde(Meldung::Fehler {
+                    text: MIKROFON_WEG.into(),
+                });
+                ende.store(true, Ordering::SeqCst);
+            }
             break;
         };
 
@@ -2022,6 +2017,9 @@ async fn sprich_mit_ton_erwartet<F>(
 where
     F: std::future::Future<Output = Result<(), String>> + Send + 'static,
 {
+    if erwartet.is_some_and(|e| e.gesetzt()) {
+        return Ok(());
+    }
     // Only an open device makes him "speaking": otherwise the ear would wait for louder speech
     // and never count silence again.
     let ausgabe = oeffne()?;
@@ -3623,7 +3621,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::channel(LIVE_AUDIO_KAPAZITAET);
         for i in 0..(LIVE_AUDIO_KAPAZITAET + 20) {
             assert!(
-                sende_live_audio(&tx, Ok(vec![i as f32])),
+                sende_live_audio(&tx, vec![i as f32]),
                 "overflow must drop chunk instead of failing or blocking"
             );
         }
@@ -3635,9 +3633,144 @@ mod tests {
 
         drop(rx);
         assert!(
-            !sende_live_audio(&tx, Ok(vec![0.0])),
+            !sende_live_audio(&tx, vec![0.0]),
             "closed receiver must signal capture thread to stop"
         );
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn scribe_reports_mikrofon_weg_even_when_audio_queue_is_full() {
+        let (_dir, vault) = live_vault();
+        let ende = Arc::new(AtomicBool::new(false));
+        let mut stuecke = VecDeque::with_capacity(LIVE_AUDIO_KAPAZITAET + 21);
+        stuecke.push_back(laut(600));
+        for _ in 0..(LIVE_AUDIO_KAPAZITAET + 20) {
+            stuecke.push_back(vec![0.0; 16]);
+        }
+        // Separate `ende` flag on Stuecke so exhausting the chunks keeps yielding empty buffers
+        // until STUMM_NACH fires instead of mimicking a manual stop.
+        let aufnahme = Box::new(Stuecke {
+            stuecke,
+            ende: Arc::new(AtomicBool::new(false)),
+        });
+        let meldungen: Arc<Mutex<Vec<Meldung>>> = Arc::default();
+        let m_klon = Arc::clone(&meldungen);
+        let ende_wartet = Arc::clone(&ende);
+        let erkennung: Erkennung = Box::new(|r: &[f32]| r.iter().any(|s| s.abs() > 0.1));
+        warte_auf(hoere_scribe(
+            aufnahme,
+            Regeln::default(),
+            erkennung,
+            Arc::clone(&ende),
+            Satz::default(),
+            vault,
+            None,
+            move || {
+                let ende_wartet = Arc::clone(&ende_wartet);
+                Box::pin(async move {
+                    // Stall Scribe opening until the bounded queue overflows and STUMM_NACH ends
+                    // the capture thread.
+                    let frist = std::time::Instant::now() + Duration::from_secs(2);
+                    while !ende_wartet.load(Ordering::SeqCst) && std::time::Instant::now() < frist {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                    Ok((
+                        Box::new(LiveMockSchreiber {
+                            samples: 0,
+                            gebucht: 0,
+                            fehler_beim_senden: false,
+                            tx,
+                            teil: None,
+                            fertig: String::new(),
+                        }) as Box<dyn ScribeSchreiber>,
+                        Box::new(LiveMockLeser { rx }) as Box<dyn ScribeLeser>,
+                    ))
+                })
+            },
+            || Ok(Box::new(Text("lokal"))),
+            Box::new(move |m| sperre(&m_klon).push(m)),
+        ));
+        assert!(ende.load(Ordering::SeqCst));
+        let m = sperre(&meldungen);
+        assert!(
+            m.iter()
+                .any(|x| matches!(x, Meldung::Fehler { text } if text == MIKROFON_WEG)),
+            "expected MIKROFON_WEG despite full audio_tx queue, got {m:?}"
+        );
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn vorlauf_fehlgeschlagen_barge_in_silences_tail_and_skips_device_open() {
+        // 1. Barge-in after VorlaufWarten::Fehlgeschlagen: sprich_mit_ton_erwartet must not call
+        // oeffne(), and dropping the guard must silence the previous sentence's auslauf tail.
+        let slot: Satz = Arc::default();
+        let alt = Arc::new(Abbruch::mit_text("Erster Satz.".into()));
+        alt.auslauf.store(true, Ordering::SeqCst);
+        *sperre(&slot) = Some(alt);
+
+        let band = Band::neu();
+        band.gib(&[1.0; 1_000]);
+        let (tx, rx) = tokio::sync::watch::channel::<Option<Result<Pcm16, String>>>(None);
+        tx.send(Some(Err("vorlauf fehlgeschlagen".into()))).unwrap();
+
+        let geoeffnet = Arc::new(AtomicBool::new(false));
+        let geoeffnet_klon = Arc::clone(&geoeffnet);
+        warte_auf(async {
+            let ergebnis =
+                warte_vorlauf(&slot, Some(Arc::clone(&band) as Arc<dyn Ausgabe>), rx).await;
+            let VorlaufWarten::Fehlgeschlagen { guard } = ergebnis else {
+                panic!("expected Fehlgeschlagen");
+            };
+            verstumme(&slot);
+            let erwartet = Arc::clone(&guard.abbruch);
+            let res = sprich_mit_ton_erwartet(
+                &slot,
+                "Ersatzsatz.".into(),
+                move || {
+                    geoeffnet_klon.store(true, Ordering::SeqCst);
+                    Err("darf nach Abbruch nicht geoeffnet werden".into())
+                },
+                |_, _| async move { Ok(()) },
+                |_| {},
+                Some(&erwartet),
+            )
+            .await;
+            assert_eq!(res, Ok(()));
+            drop(guard);
+        });
+        assert!(
+            !geoeffnet.load(Ordering::SeqCst),
+            "aborted sentence must not open a new output device"
+        );
+        assert!(
+            band.gestillt.load(Ordering::SeqCst),
+            "dropping SatzSlotGuard after verstumme must silence the auslauf tail"
+        );
+
+        // 2. Early error return after Fehlgeschlagen + verstumme (without reaching
+        // sprich_mit_ton_erwartet) also silences the auslauf tail on guard drop.
+        let slot2: Satz = Arc::default();
+        let alt2 = Arc::new(Abbruch::mit_text("Satz eins.".into()));
+        alt2.auslauf.store(true, Ordering::SeqCst);
+        *sperre(&slot2) = Some(alt2);
+        let band2 = Band::neu();
+        band2.gib(&[1.0; 1_000]);
+        let (tx2, rx2) = tokio::sync::watch::channel::<Option<Result<Pcm16, String>>>(None);
+        tx2.send(Some(Err("vorlauf fehlgeschlagen".into())))
+            .unwrap();
+        warte_auf(async {
+            let VorlaufWarten::Fehlgeschlagen { guard } =
+                warte_vorlauf(&slot2, Some(Arc::clone(&band2) as Arc<dyn Ausgabe>), rx2).await
+            else {
+                panic!("expected Fehlgeschlagen");
+            };
+            verstumme(&slot2);
+            drop(guard);
+        });
+        assert!(band2.gestillt.load(Ordering::SeqCst));
     }
 
     #[cfg(feature = "sprache")]

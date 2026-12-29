@@ -4865,6 +4865,7 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
             ("bauen.rs", "bau_abbrechen"),
             ("tutor_frei.rs", "tutor_frei_abbrechen"),
             ("geraete.rs", "geraete_pegel_stopp"),
+            ("geraete.rs", "geraete_waehlen"),
         ];
         for (datei, name) in pruefliste {
             let inhalt = std::fs::read_to_string(src.join(datei)).unwrap();
