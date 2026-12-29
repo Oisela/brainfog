@@ -45,6 +45,8 @@ export function sendeDateiEditEreignis(ev: DateiEditEreignis): void {
   window.dispatchEvent(new CustomEvent<DateiEditEreignis>(DATEI_EDIT_EREIGNIS, { detail: ev }));
 }
 
+const normPfad = (p: string) => p.replace(/\\/g, "/");
+
 /** Checks whether a file-edit event targets the currently open file in the editor. */
 export function passtZuDatei(
   ev: Pick<DateiEditEreignis, "pfad" | "datei_vault" | "kennung">,
@@ -54,7 +56,7 @@ export function passtZuDatei(
   if (ev.kennung && datei.kennung && ev.kennung === datei.kennung) return true;
   if (!ev.pfad || !datei.pfad) return false;
   if ((ev.datei_vault ?? null) !== (vault || null)) return false;
-  return ev.pfad === datei.pfad;
+  return normPfad(ev.pfad) === normPfad(datei.pfad);
 }
 
 const ERLEDIGT_EREIGNIS = "datei-edit-erledigt";

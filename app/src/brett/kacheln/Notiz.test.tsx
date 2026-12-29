@@ -9,6 +9,7 @@ import "../../notizen/SeitenEditor";
 import { BrettAbspielen } from "../BrettAbspielen";
 import { leereDateienCache } from "../flaeche";
 import { DATEIEN_GEAENDERT } from "../../explorer/api";
+import { dateiEditApi, sendeDateiEditEreignis } from "../../explorer/dateiEdit";
 import { DATEI_OEFFNEN } from "../../explorer/oeffnen";
 import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import { werkzeug } from "../werkzeug";
@@ -657,4 +658,119 @@ it("öffnet das Schreib-Coach-Einstellungsmenü auf dem Whiteboard, schaltet Coa
     localStorage.removeItem("lern.schreiben.qualitaet");
     localStorage.removeItem("lern.schreiben.stufe");
   }
+});
+
+it("lädt die Whiteboard-Notiz-Kachel nach Tutor-Edit (auch mit Windows-Pfad, CRLF und Rückgängig) sofort neu (FB3397)", async () => {
+  expect(karte().querySelector(".cm-h1")?.textContent).toBe("Optik");
+
+  // 1. Tutor edits the file (matched by kennung) -> tile reloads immediately without showing an inline undo bar.
+  text = "# Optik neu\n\nAbsatz vom Tutor.";
+  await act(async () => {
+    sendeDateiEditEreignis({
+      art: "bearbeitet",
+      neu_angelegt: false,
+      token: "TOK-WB-1",
+      pfad: NOTIZ.pfad,
+      datei_vault: "vault",
+      kennung: NOTIZ.kennung,
+      zusammenfassung: "Absatz ergänzt",
+      zeit: "2026-12-29T14:00:00+01:00",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(karte().querySelector(".cm-h1")?.textContent).toBe("Optik neu");
+  expect(editor().state.doc.toString()).toBe(text);
+  expect(editor().state.readOnly).toBe(true);
+  expect(karte().querySelector('[data-testid="tutor-edit-leiste"]')).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith("brett_notiz_schreiben", expect.anything());
+
+  // Keeping the edit via "Behalten" keeps the updated content intact.
+  await act(async () => {
+    await dateiEditApi.verwerfen("TOK-WB-1");
+  });
+  expect(editor().state.doc.toString()).toBe(text);
+
+  // 2. Windows backslash path without kennung + CRLF line endings must reload cleanly without triggering a spurious save.
+  vi.useFakeTimers();
+  try {
+    text = "# Windows-Pfad\r\n\r\nZweite Zeile.";
+    await act(async () => {
+      sendeDateiEditEreignis({
+        art: "bearbeitet",
+        neu_angelegt: false,
+        token: "TOK-WB-2",
+        pfad: "Optik\\Notiz.md",
+        datei_vault: "vault",
+        kennung: null,
+        zusammenfassung: "CRLF-Text",
+        zeit: "2026-12-29T14:01:00+01:00",
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(karte().querySelector(".cm-h1")?.textContent).toBe("Windows-Pfad");
+    expect(invoke).not.toHaveBeenCalledWith("brett_notiz_schreiben", expect.anything());
+  } finally {
+    vi.useRealTimers();
+  }
+
+  // 3. Undo event (`zurueckgesetzt`) immediately restores the previous text and updates the save baseline.
+  text = TEXT;
+  await act(async () => {
+    sendeDateiEditEreignis({
+      art: "zurueckgesetzt",
+      geloescht: false,
+      token: "TOK-WB-2",
+      pfad: "Optik\\Notiz.md",
+      datei_vault: "vault",
+      kennung: null,
+      zeit: "2026-12-29T14:02:00+01:00",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(karte().querySelector(".cm-h1")?.textContent).toBe("Optik");
+  expect(editor().state.doc.toString()).toBe(TEXT);
+
+  // Subsequent user edit saves against the updated baseline without conflict.
+  await act(async () => karte().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  await act(async () => editor().dispatch({ changes: { from: TEXT.length, insert: "\nDanach selbst ergänzt." } }));
+  await act(async () => raum().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 3 })));
+  expect(invoke).toHaveBeenCalledWith("brett_notiz_schreiben", {
+    brett: STAND.id,
+    kachel: KARTE.id,
+    vorher: TEXT,
+    text: TEXT + "\nDanach selbst ergänzt.",
+  });
+});
+
+it("überschreibt ungespeicherte eigene Änderungen in einer Whiteboard-Notiz-Kachel bei Tutor-Edit nicht still (FB3397)", async () => {
+  await act(async () => karte().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  expect(editor().state.readOnly).toBe(false);
+  await act(async () => editor().dispatch({ changes: { from: TEXT.length, insert: "\nEigene ungespeicherte Zeile." } }));
+
+  text = "# Optik vom Tutor\n\nNeue Fassung.";
+  await act(async () => {
+    sendeDateiEditEreignis({
+      art: "bearbeitet",
+      neu_angelegt: false,
+      token: "TOK-WB-KONFLIKT",
+      pfad: NOTIZ.pfad,
+      datei_vault: "vault",
+      kennung: NOTIZ.kennung,
+      zusammenfassung: "Neu formuliert",
+      zeit: "2026-12-29T14:05:00+01:00",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  expect(karte().querySelector('[data-testid="md-konflikt"]')).not.toBeNull();
+  expect(editor().state.doc.toString()).toContain("Eigene ungespeicherte Zeile.");
+  expect(editor().state.doc.toString()).not.toContain("Optik vom Tutor");
+
+  const laden = [...karte().querySelectorAll("button")].find((b) => b.textContent === "Andere Fassung laden")!;
+  await act(async () => laden.click());
+  expect(karte().querySelector('[data-testid="md-konflikt"]')).toBeNull();
+  expect(editor().state.doc.toString()).toBe(text);
 });
