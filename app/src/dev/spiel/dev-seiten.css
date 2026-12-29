@@ -156,7 +156,7 @@
   height: calc(10 * var(--s1));
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
-  background: var(--bg);
+  background: var(--paper);
 }
 .ds-vorschau i {
   position: absolute;

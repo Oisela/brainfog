@@ -291,7 +291,7 @@
   border: 0;
   border-right: 1px solid var(--rule);
   border-radius: 0;
-  background: var(--flaeche);
+  background: var(--sheet);
   cursor: zoom-out;
 }
 
