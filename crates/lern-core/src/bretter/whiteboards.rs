@@ -51,6 +51,16 @@ fn pruefe_titel(titel: &str) -> Result<&str> {
     Ok(titel)
 }
 
+fn ist_windows_geraet(name: &str) -> bool {
+    let basis = name.split('.').next().unwrap_or(name).trim_end();
+    let gross = basis.to_ascii_uppercase();
+    matches!(gross.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(
+            gross.as_bytes(),
+            [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']
+        )
+}
+
 /// A file name from a title: what no file system takes becomes a space.
 pub(crate) fn dateiname(titel: &str) -> String {
     let name: String = titel
@@ -66,6 +76,12 @@ pub(crate) fn dateiname(titel: &str) -> String {
     let name = name.trim_start_matches('.').trim();
     if name.is_empty() {
         "Whiteboard".into()
+    } else if ist_windows_geraet(name) {
+        // Windows reserves DOS device names even before an extension (e.g. CON.whiteboard).
+        match name.split_once('.') {
+            Some((vor, nach)) => format!("{vor}_.{nach}"),
+            None => format!("{name}_"),
+        }
     } else {
         name.into()
     }
@@ -184,7 +200,17 @@ pub fn loeschen(vault: &Vault, id: &str) -> Result<()> {
         let _sperre = sperre(vault, ordner_id(&ordner).expect("found by its ID"))?;
         let korb = vault.path(PAPIERKORB);
         std::fs::create_dir_all(&korb).map_err(io(&korb))?;
-        let ziel = korb.join(ordner.file_name().expect("a board folder"));
+        let basis = ordner
+            .file_name()
+            .expect("a board folder")
+            .to_string_lossy();
+        let ziel = (1u32..)
+            .map(|n| match n {
+                1 => korb.join(basis.as_ref()),
+                n => korb.join(format!("{basis}-{n}")),
+            })
+            .find(|p| p.symlink_metadata().is_err())
+            .expect("a free trash path");
         let alt_kanon = ordner.canonicalize().ok();
         crate::atomic::rename(&ordner, &ziel)?;
         crate::datei_cache::ungueltig_unter(&ordner);
@@ -1044,5 +1070,51 @@ mod tests {
 
         assert!(!datei.exists());
         assert!(!crate::datei_cache::global_enthaelt(&datei));
+    }
+
+    #[test]
+    fn dateiname_defuses_windows_reserved_device_names() {
+        for (eingabe, erwartet) in [
+            ("CON", "CON_"),
+            ("nul", "nul_"),
+            ("PRN", "PRN_"),
+            ("aux", "aux_"),
+            ("Com1", "Com1_"),
+            ("lpt9", "lpt9_"),
+            ("CON.bak", "CON_.bak"),
+        ] {
+            assert_eq!(dateiname(eingabe), erwartet, "{eingabe}");
+        }
+        for normal in ["konzept", "COM0", "COM10", "LPT0", "LPT10", "console"] {
+            assert_eq!(dateiname(normal), normal, "{normal}");
+        }
+    }
+
+    #[test]
+    fn repeated_loeschen_with_same_folder_name_adds_numeric_suffix() {
+        let (_d, v) = vault();
+        let t = um("2026-12-15T10:00:00+01:00");
+        let kopf = anlegen(&v, "", t).unwrap();
+        let (ordner, _) = finde(&v, &kopf.id).unwrap();
+        let name = ordner
+            .file_name()
+            .expect("a board folder")
+            .to_string_lossy()
+            .into_owned();
+        let inhalt = std::fs::read(ordner.join("brett.md")).unwrap();
+
+        loeschen(&v, &kopf.id).unwrap();
+        assert!(v.path(PAPIERKORB).join(&name).is_dir());
+
+        // Restore an identically named board folder twice and delete each time.
+        for suffix in ["-2", "-3"] {
+            std::fs::create_dir_all(&ordner).unwrap();
+            std::fs::write(ordner.join("brett.md"), &inhalt).unwrap();
+            loeschen(&v, &kopf.id).unwrap();
+            assert!(
+                v.path(PAPIERKORB).join(format!("{name}{suffix}")).is_dir(),
+                "expected {name}{suffix} in trash"
+            );
+        }
     }
 }
