@@ -22,13 +22,17 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   const [gitLaeuft, setGitLaeuft] = useState(false);
   // Error shown locally when auto-sync is off (the backend sends only `aus`, no error event).
   const [gitFehler, setGitFehler] = useState<string | null>(null);
+  const [konfigFehler, setKonfigFehler] = useState<string | null>(null);
   // Guards a double click within one render tick, before `gitLaeuft` disables the button.
   const gitLaeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+  const assistentLaedtRef = useRef(false);
   const knopfRef = useRef<HTMLButtonElement>(null);
   // Re-renders the "heute 08:12" of the last sync after midnight; once a minute is plenty.
   const [jetzt, setJetzt] = useState(() => new Date());
 
   useEffect(() => {
+    lebtRef.current = true;
     let lebt = true;
     let aufhoeren: (() => void) | null = null;
     // Listen first, then ask: a state that comes in between is not lost.
@@ -58,10 +62,13 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
       (s) => lebt && s && setStand((alt) => alt ?? s),
       () => {},
     );
-    void syncV2Store.konfigLaden();
+    if (!syncV2Store.zustand().konfigAntwort) {
+      void syncV2Store.konfigLaden();
+    }
     const uhr = window.setInterval(() => setJetzt(new Date()), 60_000);
     return () => {
       lebt = false;
+      lebtRef.current = false;
       aufhoeren?.();
       window.clearInterval(uhr);
     };
@@ -138,7 +145,10 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   }
 
   useEffect(() => {
-    if (!popoverOffen) return;
+    if (!popoverOffen) {
+      setKonfigFehler(null);
+      return;
+    }
     const platziere = () => {
       const r = knopfRef.current?.getBoundingClientRect();
       if (!r) return;
@@ -152,6 +162,25 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   function schliessePopover() {
     setPopoverOffen(false);
     knopfRef.current?.focus();
+  }
+
+  async function oeffneAssistent() {
+    if (assistentLaedtRef.current) return;
+    assistentLaedtRef.current = true;
+    setKonfigFehler(null);
+    let geladen = null;
+    try {
+      geladen = await syncV2Store.konfigLaden();
+    } finally {
+      assistentLaedtRef.current = false;
+    }
+    if (!lebtRef.current) return;
+    if (!geladen && !syncV2Store.zustand().konfigAntwort) {
+      setKonfigFehler("Sync-Konfiguration ließ sich nicht laden. Bitte erneut versuchen.");
+      return;
+    }
+    setPopoverOffen(false);
+    setAssistentOffen(true);
   }
 
   return (
@@ -202,18 +231,14 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
             letzteDateien={v2.letzteDateien}
             konflikte={v2.konflikte}
             zuletzt={v2.zuletzt}
-            fehler={v2.fehler}
+            fehler={v2Aktiv ? v2.fehler : konfigFehler}
             onJetztAbgleichen={() => void syncV2Store.jetztAbgleichen()}
             onPauseToggle={() => syncV2Store.togglePause()}
             onKonfliktLoesen={() => {
               setPopoverOffen(false);
               setKonflikteOffen(true);
             }}
-            onEinrichten={() => {
-              setPopoverOffen(false);
-              void syncV2Store.konfigLaden();
-              setAssistentOffen(true);
-            }}
+            onEinrichten={() => void oeffneAssistent()}
             onSchliessen={schliessePopover}
           />,
           document.body,
@@ -223,7 +248,7 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
         <SyncAssistent
           portal
           initial={v2.konfigAntwort}
-          onGespeichert={(antwort) => syncV2Store.setzeKonfigAntwort(antwort)}
+          onGespeichert={(antwort) => syncV2Store.setzeKonfigAntwort(antwort, true)}
           onSchliessen={() => setAssistentOffen(false)}
         />
       )}

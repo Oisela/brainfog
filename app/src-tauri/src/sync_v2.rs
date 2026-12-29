@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::sicherung::daten_ordner;
-use crate::tutor::{blockierend, geheimnis_setzen_in, key_entfernen_aus, key_lesen_aus};
+use crate::tutor::{blockierend, geheimnis_setzen_in, key_entfernen_aus, key_lesen_aus, known_key};
 use crate::{aktueller_vault, AppState};
 
 const KONFIG_DATEI: &str = "sync-v2.json";
@@ -42,8 +42,9 @@ const MIN_TAKT_S: u64 = 5;
 /// Serializes concurrent Sync v2 runs on the blocking worker pool.
 static SYNC_V2_LAUF: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
-/// Serializes a Sync v2 vault operation against Git/backup/restore (`git_lauf`) and other
-/// Sync v2 runs (`SYNC_V2_LAUF`). Lock order: `git_lauf` before `SYNC_V2_LAUF`.
+/// Serializes Sync v2 vault mutations against Git sync (including manual runs), backups,
+/// restore (`update::wiederherstellen`), archiving (`git_lauf`) and other Sync v2 runs
+/// (`SYNC_V2_LAUF`). Lock order: `git_lauf` before `SYNC_V2_LAUF`.
 fn mit_sync_v2_sperre<T>(git_lauf: &Mutex<()>, f: impl FnOnce() -> T) -> T {
     let _git = git_lauf.lock().unwrap_or_else(|e| e.into_inner());
     let _sperre = SYNC_V2_LAUF.lock().unwrap_or_else(|e| e.into_inner());
@@ -479,16 +480,14 @@ pub(crate) fn konflikt_loesen_in(
     Ok(antwort)
 }
 
-pub(crate) fn binaer_konflikt_loesen_in(
-    vault_wurzel: &Path,
+/// Network phase of binary conflict resolution: validates path/strategy and downloads the
+/// remote revision into memory without holding `git_lauf`.
+fn binaer_konflikt_vorbereiten(
     eingabe: &SyncV2KonfliktEingabe,
     speicher: &dyn SyncSpeicher,
     schluessel: Option<&SyncSchluessel>,
-) -> Result<SyncV2KonfliktAntwort, String> {
+) -> Result<(String, ManifestEintrag, Option<Vec<u8>>), String> {
     let pfad_norm = pfad_pruefen(&eingabe.pfad).map_err(|e| e.to_string())?;
-    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad_norm).map_err(|e| e.to_string())?;
-    let basis_pfad = basis_manifest_pfad(vault_wurzel)?;
-
     if matches!(
         eingabe.loesung,
         KonfliktLoesungDto::AbsatzweiseZusammenfuehren { .. }
@@ -504,7 +503,31 @@ pub(crate) fn binaer_konflikt_loesen_in(
         .filter(|e| !e.geloescht)
         .ok_or_else(|| {
             format!("Die Datei „{pfad_norm}“ ist auf dem Sync-Ziel nicht mehr vorhanden.")
-        })?;
+        })?
+        .clone();
+
+    let remote_bytes = match eingabe.loesung {
+        KonfliktLoesungDto::LokalBehalten => None,
+        KonfliktLoesungDto::RemoteUebernehmen | KonfliktLoesungDto::BeideBehalten => Some(
+            eintrag_herunterladen(speicher, &remote_eintrag, schluessel)
+                .map_err(|e| e.to_string())?,
+        ),
+        KonfliktLoesungDto::AbsatzweiseZusammenfuehren { .. } => unreachable!(),
+    };
+
+    Ok((pfad_norm, remote_eintrag, remote_bytes))
+}
+
+/// Local write phase of binary conflict resolution; call under `mit_sync_v2_sperre`.
+fn binaer_konflikt_schreiben(
+    vault_wurzel: &Path,
+    eingabe: &SyncV2KonfliktEingabe,
+    pfad_norm: String,
+    remote_eintrag: ManifestEintrag,
+    remote_bytes: Option<Vec<u8>>,
+) -> Result<SyncV2KonfliktAntwort, String> {
+    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad_norm).map_err(|e| e.to_string())?;
+    let basis_pfad = basis_manifest_pfad(vault_wurzel)?;
 
     let antwort = match eingabe.loesung {
         KonfliktLoesungDto::LokalBehalten => {
@@ -519,8 +542,7 @@ pub(crate) fn binaer_konflikt_loesen_in(
             }
         }
         KonfliktLoesungDto::RemoteUebernehmen => {
-            let remote_bytes = eintrag_herunterladen(speicher, remote_eintrag, schluessel)
-                .map_err(|e| e.to_string())?;
+            let remote_bytes = remote_bytes.expect("remote bytes loaded");
             write_atomic(&vollpfad, &remote_bytes).map_err(|e| e.to_string())?;
             SyncV2KonfliktAntwort {
                 haupt_pfad: pfad_norm.clone(),
@@ -530,8 +552,7 @@ pub(crate) fn binaer_konflikt_loesen_in(
         KonfliktLoesungDto::BeideBehalten => {
             let lokal_bytes = std::fs::read(&vollpfad)
                 .map_err(|e| format!("Lokale Datei „{pfad_norm}“ ließ sich nicht lesen: {e}"))?;
-            let remote_bytes = eintrag_herunterladen(speicher, remote_eintrag, schluessel)
-                .map_err(|e| e.to_string())?;
+            let remote_bytes = remote_bytes.expect("remote bytes loaded");
             let ts = Utc::now().format("%Y%m%d-%H%M%S").to_string();
             let kopie_rel = kopie_relativpfad(&pfad_norm, &ts);
             let kopie_voll =
@@ -549,11 +570,50 @@ pub(crate) fn binaer_konflikt_loesen_in(
 
     let mut basis = SyncManifest::laden(&basis_pfad).map_err(|e| e.to_string())?;
     let mut basis_eintrag = remote_eintrag.clone();
-    basis_eintrag.basis_hash = Some(remote_eintrag.sha256.clone());
+    basis_eintrag.basis_hash = Some(remote_eintrag.sha256);
     basis.eintraege.insert(pfad_norm, basis_eintrag);
     basis.speichern(&basis_pfad).map_err(|e| e.to_string())?;
 
     Ok(antwort)
+}
+
+#[cfg(test)]
+pub(crate) fn binaer_konflikt_loesen_in(
+    vault_wurzel: &Path,
+    eingabe: &SyncV2KonfliktEingabe,
+    speicher: &dyn SyncSpeicher,
+    schluessel: Option<&SyncSchluessel>,
+) -> Result<SyncV2KonfliktAntwort, String> {
+    let (pfad_norm, remote_eintrag, remote_bytes) =
+        binaer_konflikt_vorbereiten(eingabe, speicher, schluessel)?;
+    binaer_konflikt_schreiben(
+        vault_wurzel,
+        eingabe,
+        pfad_norm,
+        remote_eintrag,
+        remote_bytes,
+    )
+}
+
+/// Checks keychain presence without prompting the OS keychain while Sync v2 is disabled (`Aus`).
+fn schluessel_status_mit(
+    konfig: &SyncV2Konfig,
+    bekannt: impl Fn(&str) -> Option<bool>,
+    lesen: impl Fn(&str) -> Result<Option<String>, String>,
+) -> (bool, bool) {
+    if konfig.ziel == SyncV2Ziel::Aus {
+        return (
+            bekannt(KONTO_GEHEIMNIS).unwrap_or(false),
+            bekannt(KONTO_E2E).unwrap_or(false),
+        );
+    }
+    let hat_geheimnis = lesen(KONTO_GEHEIMNIS).ok().flatten().is_some();
+    let hat_e2e_schluessel = lesen(KONTO_E2E).ok().flatten().is_some();
+    (hat_geheimnis, hat_e2e_schluessel)
+}
+
+fn schluessel_status(konfig: &SyncV2Konfig) -> (bool, bool) {
+    schluessel_status_mit(konfig, known_key, |konto| key_lesen_aus(konto, false))
 }
 
 /// Reads Sync v2 config and whether credentials / E2E key exist in the OS keychain (never plaintext).
@@ -562,11 +622,7 @@ pub async fn sync_v2_konfig_lesen(app: tauri::AppHandle) -> Result<SyncV2KonfigA
     let ordner = daten_ordner(&app)?;
     blockierend(move || {
         let konfig = konfig_laden_aus(&ordner)?;
-        let hat_geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, false)
-            .ok()
-            .flatten()
-            .is_some();
-        let hat_e2e_schluessel = key_lesen_aus(KONTO_E2E, false).ok().flatten().is_some();
+        let (hat_geheimnis, hat_e2e_schluessel) = schluessel_status(&konfig);
         Ok(SyncV2KonfigAntwort {
             konfig,
             hat_geheimnis,
@@ -603,11 +659,7 @@ pub async fn sync_v2_konfig_speichern(
 
         konfig_speichern_in(&ordner, &eingabe.konfig)?;
 
-        let hat_geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, false)
-            .ok()
-            .flatten()
-            .is_some();
-        let hat_e2e_schluessel = key_lesen_aus(KONTO_E2E, false).ok().flatten().is_some();
+        let (hat_geheimnis, hat_e2e_schluessel) = schluessel_status(&eingabe.konfig);
         Ok(SyncV2KonfigAntwort {
             konfig: eingabe.konfig,
             hat_geheimnis,
@@ -632,15 +684,17 @@ pub async fn sync_v2_verbindung_testen(app: tauri::AppHandle) -> Result<(), Stri
     .await
 }
 
-fn backend_und_schluessel_laden(
+fn backend_und_schluessel_laden_mit(
     ordner: &Path,
+    schluesselbund_retry: bool,
+    lesen: impl Fn(&str, bool) -> Result<Option<String>, String>,
 ) -> Result<(SyncV2Konfig, TransportBackend, Option<SyncSchluessel>), String> {
     let konfig = konfig_laden_aus(ordner)?;
     pruefe_konfig(&konfig)?;
-    let geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, true)?
+    let geheimnis = lesen(KONTO_GEHEIMNIS, schluesselbund_retry)?
         .ok_or_else(|| "Im Schlüsselbund ist kein Sync-Geheimnis gespeichert.".to_string())?;
     let schluessel = if konfig.e2e_aktiv {
-        let text = key_lesen_aus(KONTO_E2E, true)?.ok_or_else(|| {
+        let text = lesen(KONTO_E2E, schluesselbund_retry)?.ok_or_else(|| {
             "E2E-Verschlüsselung ist aktiv, aber kein Wiederherstellungs-Schlüssel im Schlüsselbund."
                 .to_string()
         })?;
@@ -655,11 +709,20 @@ fn backend_und_schluessel_laden(
     Ok((konfig, backend, schluessel))
 }
 
+fn backend_und_schluessel_laden(
+    ordner: &Path,
+    schluesselbund_retry: bool,
+) -> Result<(SyncV2Konfig, TransportBackend, Option<SyncSchluessel>), String> {
+    backend_und_schluessel_laden_mit(ordner, schluesselbund_retry, key_lesen_aus)
+}
+
 /// Runs a full Sync v2 synchronization between the currently open vault and the configured remote.
+/// Automatic runs pass `automatisch = Some(true)` so a blocked OS keychain is never re-prompted.
 #[tauri::command]
 pub async fn sync_v2_abgleichen(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
+    automatisch: Option<bool>,
 ) -> Result<SyncV2BerichtDto, String> {
     let ordner = daten_ordner(&app)?;
     let vault = aktueller_vault(&state)?;
@@ -669,10 +732,12 @@ pub async fn sync_v2_abgleichen(
         .map_err(|e| e.to_string())?
         .unwrap_or_else(|| "geraet".to_string());
     let git_lauf = Arc::clone(&state.git_lauf);
+    let schluesselbund_retry = !automatisch.unwrap_or(false);
 
     blockierend(move || {
+        let (konfig, backend, schluessel) =
+            backend_und_schluessel_laden(&ordner, schluesselbund_retry)?;
         mit_sync_v2_sperre(&git_lauf, || {
-            let (konfig, backend, schluessel) = backend_und_schluessel_laden(&ordner)?;
             let mut optionen = AbgleichOptionen::neu(geraet.clone(), geraet);
             optionen.selektiv = konfig.selektiv;
             optionen.schluessel = schluessel;
@@ -732,25 +797,28 @@ pub async fn sync_v2_konflikt_loesen(
     let vault_wurzel = vault.root().to_path_buf();
     let git_lauf = Arc::clone(&state.git_lauf);
     blockierend(move || {
-        mit_sync_v2_sperre(&git_lauf, || {
-            if eingabe.ist_binaer {
-                if matches!(
-                    eingabe.loesung,
-                    KonfliktLoesungDto::AbsatzweiseZusammenfuehren { .. }
-                ) {
-                    return Err("Binärdateien lassen sich nicht absatzweise zusammenführen.".into());
-                }
-                let (_konfig, backend, schluessel) = backend_und_schluessel_laden(&ordner)?;
-                binaer_konflikt_loesen_in(
+        if eingabe.ist_binaer {
+            if matches!(
+                eingabe.loesung,
+                KonfliktLoesungDto::AbsatzweiseZusammenfuehren { .. }
+            ) {
+                return Err("Binärdateien lassen sich nicht absatzweise zusammenführen.".into());
+            }
+            let (_konfig, backend, schluessel) = backend_und_schluessel_laden(&ordner, true)?;
+            let (pfad_norm, remote_eintrag, remote_bytes) =
+                binaer_konflikt_vorbereiten(&eingabe, backend.als_speicher(), schluessel.as_ref())?;
+            mit_sync_v2_sperre(&git_lauf, || {
+                binaer_konflikt_schreiben(
                     &vault_wurzel,
                     &eingabe,
-                    backend.als_speicher(),
-                    schluessel.as_ref(),
+                    pfad_norm,
+                    remote_eintrag,
+                    remote_bytes,
                 )
-            } else {
-                konflikt_loesen_in(&vault_wurzel, &eingabe)
-            }
-        })
+            })
+        } else {
+            mit_sync_v2_sperre(&git_lauf, || konflikt_loesen_in(&vault_wurzel, &eingabe))
+        }
     })
     .await
 }
@@ -1170,11 +1238,26 @@ mod tests {
     }
 
     #[test]
-    fn sync_v2_wartet_auf_git_lauf_und_sperrt_beide() {
+    fn sync_v2_wartet_auf_git_lauf_auch_bei_auto_false() {
+        use lern_core::sync_v2::speicher::SpeicherAttrappe;
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::time::Duration;
 
         let tmp = TempDir::new().unwrap();
+        // Even with Git auto-sync explicitly switched off (`auto: false`), Sync v2 must still
+        // serialize against `git_lauf` so `update::wiederherstellen`, backups and manual Git sync
+        // cannot race with vault files or `.sync-v2/basis-manifest.json`.
+        let status = lern_core::sync::git_command()
+            .args(["init", "-q"])
+            .current_dir(tmp.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        lern_core::sync::auto_setzen(tmp.path(), false).unwrap();
+        assert!(lern_core::sync::auto_sperre(tmp.path(), false)
+            .unwrap()
+            .is_some());
+
         let state = AppState::default();
         let eingabe = SyncV2KonfliktEingabe {
             pfad: "notizen/sperre.md".into(),
@@ -1186,7 +1269,6 @@ mod tests {
         };
         let gestartet = AtomicBool::new(false);
         let fertig = AtomicBool::new(false);
-
         let git_lauf = Arc::clone(&state.git_lauf);
 
         std::thread::scope(|s| {
@@ -1196,7 +1278,7 @@ mod tests {
                 mit_sync_v2_sperre(&git_lauf, || {
                     assert!(
                         state.git_lauf.try_lock().is_err(),
-                        "git_lauf must stay held during Sync v2"
+                        "git_lauf must stay held during Sync v2 even when Git auto-sync is off"
                     );
                     assert!(
                         SYNC_V2_LAUF.try_lock().is_err(),
@@ -1213,7 +1295,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(150));
             assert!(
                 !fertig.load(Ordering::SeqCst),
-                "Sync v2 ran past a held git_lauf"
+                "Sync v2 ran past a held git_lauf while auto: false"
             );
             assert!(!tmp.path().join("notizen/sperre.md").exists());
             drop(git);
@@ -1226,6 +1308,146 @@ mod tests {
         );
         assert!(state.git_lauf.try_lock().is_ok());
         assert!(SYNC_V2_LAUF.try_lock().is_ok());
+
+        // Binary conflict download phase runs without needing `git_lauf`, while the local commit
+        // phase stays behind `mit_sync_v2_sperre(&git_lauf, ...)`.
+        let speicher = SpeicherAttrappe::neu();
+        let basis_pfad = basis_manifest_pfad(tmp.path()).unwrap();
+        let opts = AbgleichOptionen::neu("geraet-b", "PC B");
+        let quelle = TempDir::new().unwrap();
+        let remote_bytes = b"\x89PNG\r\n\x1a\nremote";
+        write_atomic(&quelle.path().join("anhang/bild.png"), remote_bytes).unwrap();
+        abgleichen(
+            quelle.path(),
+            &basis_manifest_pfad(quelle.path()).unwrap(),
+            &speicher,
+            &opts,
+        )
+        .unwrap();
+
+        let bin_eingabe = SyncV2KonfliktEingabe {
+            pfad: "anhang/bild.png".into(),
+            lokal: String::new(),
+            remote: String::new(),
+            markiert: String::new(),
+            loesung: KonfliktLoesungDto::RemoteUebernehmen,
+            ist_binaer: true,
+        };
+        let git_gehalten = state.git_lauf.lock().unwrap();
+        let (pfad_norm, eintrag, daten) =
+            binaer_konflikt_vorbereiten(&bin_eingabe, &speicher, None).unwrap();
+        drop(git_gehalten);
+        mit_sync_v2_sperre(&git_lauf, || {
+            binaer_konflikt_schreiben(tmp.path(), &bin_eingabe, pfad_norm, eintrag, daten).unwrap();
+        });
+        assert_eq!(
+            std::fs::read(tmp.path().join("anhang/bild.png")).unwrap(),
+            remote_bytes
+        );
+        assert!(basis_pfad.is_file());
+    }
+
+    #[test]
+    fn backend_und_schluessel_laden_reicht_retry_flag_durch() {
+        let tmp = TempDir::new().unwrap();
+        let konfig = SyncV2Konfig {
+            ziel: SyncV2Ziel::S3,
+            endpoint: "https://acct.r2.cloudflarestorage.com".into(),
+            bucket: "vault".into(),
+            zugang: "AKIA".into(),
+            e2e_aktiv: true,
+            ..SyncV2Konfig::default()
+        };
+        konfig_speichern_in(tmp.path(), &konfig).unwrap();
+        let e2e = SyncSchluessel::neu_zufaellig().als_wiederherstellungs_schluessel();
+
+        // Automatic run passes retry = false and surfaces KEY_UNREADABLE without prompting.
+        let mut gesehene_retries = std::cell::RefCell::new(Vec::new());
+        let err = backend_und_schluessel_laden_mit(tmp.path(), false, |konto, retry| {
+            gesehene_retries
+                .borrow_mut()
+                .push((konto.to_string(), retry));
+            Err("Der API-Schlüssel ist gerade nicht lesbar.".into())
+        })
+        .err()
+        .expect("expected keychain error");
+        assert!(err.contains("nicht lesbar"));
+        assert_eq!(
+            gesehene_retries.get_mut().as_slice(),
+            &[(KONTO_GEHEIMNIS.to_string(), false)]
+        );
+
+        // Manual run passes retry = true for both secret and E2E key.
+        let mut manuell_retries = std::cell::RefCell::new(Vec::new());
+        let (_k, _b, schluessel) =
+            backend_und_schluessel_laden_mit(tmp.path(), true, |konto, retry| {
+                manuell_retries
+                    .borrow_mut()
+                    .push((konto.to_string(), retry));
+                match konto {
+                    KONTO_GEHEIMNIS => Ok(Some("secret".into())),
+                    KONTO_E2E => Ok(Some(e2e.clone())),
+                    _ => Ok(None),
+                }
+            })
+            .unwrap();
+        assert!(schluessel.is_some());
+        assert_eq!(
+            manuell_retries.get_mut().as_slice(),
+            &[
+                (KONTO_GEHEIMNIS.to_string(), true),
+                (KONTO_E2E.to_string(), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn schluessel_status_liest_keychain_nicht_bei_aus() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let reads = AtomicUsize::new(0);
+        let aus = SyncV2Konfig::default();
+        let (hat_g, hat_e2e) = schluessel_status_mit(
+            &aus,
+            |konto| match konto {
+                KONTO_E2E => Some(true),
+                _ => None,
+            },
+            |_| {
+                reads.fetch_add(1, Ordering::SeqCst);
+                Ok(Some("darf-nicht-gelesen-werden".into()))
+            },
+        );
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            0,
+            "Aus must never read keychain"
+        );
+        assert!(!hat_g);
+        assert!(hat_e2e);
+
+        let s3 = SyncV2Konfig {
+            ziel: SyncV2Ziel::S3,
+            endpoint: "https://example.com".into(),
+            bucket: "b".into(),
+            zugang: "AKIA".into(),
+            ..SyncV2Konfig::default()
+        };
+        let (hat_g_s3, hat_e2e_s3) = schluessel_status_mit(
+            &s3,
+            |_| None,
+            |konto| {
+                reads.fetch_add(1, Ordering::SeqCst);
+                Ok((konto == KONTO_GEHEIMNIS).then(|| "secret".into()))
+            },
+        );
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            2,
+            "S3 must check keychain entries"
+        );
+        assert!(hat_g_s3);
+        assert!(!hat_e2e_s3);
     }
 
     #[test]

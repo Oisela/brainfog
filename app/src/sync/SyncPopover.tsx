@@ -219,6 +219,11 @@ export function SyncPopover({
               optional Ende-zu-Ende verschlüsselt abzugleichen.
             </p>
           )}
+          {fehler && (
+            <p className="klein fehler" role="alert">
+              {fehler}
+            </p>
+          )}
           <div className="sync-aktionen">
             <button type="button" className="primaer" onClick={onEinrichten}>
               {gitStatus ? "Sync v2 einrichten" : "Sync einrichten"}
