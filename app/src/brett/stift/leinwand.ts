@@ -1,3 +1,4 @@
+import { freigebenCanvas } from "../../bild/speicher";
 import { AUSWAHL_PADDING, auswahlBounds, type StrichBox } from "./auswahl";
 import { pressureWidth } from "./eingabe";
 import { hasVariablePressure } from "./glaettung";
@@ -330,26 +331,31 @@ export function exportiereSeiteAlsCanvas(
   const hoehe = optionen?.hoehe ?? SEITE_HOEHE;
   const skala = Math.max(1, optionen?.skala ?? EXPORT_SKALA);
   const canvas = document.createElement("canvas");
-  const sx = Math.round(breite * skala) / SEITE_BREITE;
-  const sy = Math.round(hoehe * skala) / SEITE_HOEHE;
-  const rand = optionen?.zuschnittRand;
-  const box = inhaltsBox(rand === undefined ? [] : seite.striche, rand ?? 0);
-  canvas.width = Math.round((box.maxX - box.minX) * sx);
-  canvas.height = Math.round((box.maxY - box.minY) * sy);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    throw new Error("Export fehlgeschlagen: Canvas-Kontext nicht verfügbar.");
+  try {
+    const sx = Math.round(breite * skala) / SEITE_BREITE;
+    const sy = Math.round(hoehe * skala) / SEITE_HOEHE;
+    const rand = optionen?.zuschnittRand;
+    const box = inhaltsBox(rand === undefined ? [] : seite.striche, rand ?? 0);
+    canvas.width = Math.round((box.maxX - box.minX) * sx);
+    canvas.height = Math.round((box.maxY - box.minY) * sy);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Export fehlgeschlagen: Canvas-Kontext nicht verfügbar.");
+    }
+    ctx.setTransform(sx, 0, 0, sy, 0 - box.minX * sx, 0 - box.minY * sy);
+    zeichneSeitenRaster(ctx, SEITE_BREITE, SEITE_HOEHE, raster, {
+      hintergrund: optionen?.hintergrund ?? "#ffffff",
+      linie: optionen?.rasterFarbe ?? "#d4d4d8",
+      punkt: optionen?.punktFarbe ?? "#a1a1aa",
+      abstand: RASTER_ABSTAND_PX,
+      dpr: sx,
+    });
+    for (const s of seite.striche) zeichneStrichAufCanvas(ctx, s, EXPORT_TINTE);
+    return canvas;
+  } catch (err) {
+    freigebenCanvas(canvas);
+    throw err;
   }
-  ctx.setTransform(sx, 0, 0, sy, 0 - box.minX * sx, 0 - box.minY * sy);
-  zeichneSeitenRaster(ctx, SEITE_BREITE, SEITE_HOEHE, raster, {
-    hintergrund: optionen?.hintergrund ?? "#ffffff",
-    linie: optionen?.rasterFarbe ?? "#d4d4d8",
-    punkt: optionen?.punktFarbe ?? "#a1a1aa",
-    abstand: RASTER_ABSTAND_PX,
-    dpr: sx,
-  });
-  for (const s of seite.striche) zeichneStrichAufCanvas(ctx, s, EXPORT_TINTE);
-  return canvas;
 }
 
 /** Exports one writing page as a HiDPI PNG or JPEG data URL (or raw base64 when `ohnePrefix` is set). */
@@ -361,11 +367,15 @@ export function exportiereSeiteAlsDataUrl(
   const format = optionen?.format ?? "png";
   const mime = format === "jpeg" ? "image/jpeg" : "image/png";
   const canvas = exportiereSeiteAlsCanvas(seite, raster, optionen);
-  const url =
-    format === "jpeg"
-      ? canvas.toDataURL(mime, optionen?.qualitaet ?? EXPORT_JPEG_QUALITAET)
-      : canvas.toDataURL(mime);
-  return optionen?.ohnePrefix ? url.replace(/^data:image\/(?:png|jpeg);base64,/, "") : url;
+  try {
+    const url =
+      format === "jpeg"
+        ? canvas.toDataURL(mime, optionen?.qualitaet ?? EXPORT_JPEG_QUALITAET)
+        : canvas.toDataURL(mime);
+    return optionen?.ohnePrefix ? url.replace(/^data:image\/(?:png|jpeg);base64,/, "") : url;
+  } finally {
+    freigebenCanvas(canvas);
+  }
 }
 
 /** Exports all pages (or only non-empty pages when `nurMitStrichen` is set) as HiDPI PNG/JPEG images. */
