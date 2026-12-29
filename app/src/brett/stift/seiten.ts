@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { lies, loesche } from "../../einstellungen/speicher";
 import type { StiftPunkt } from "./eingabe";
 import { istSeitenRaster, leseSeitenRaster, schreibeSeitenRaster, type SeitenRaster } from "./raster";
@@ -6,6 +7,11 @@ export const SCHREIBBLATT_KEY_PREFIX = "brainfog.brett.schreibblatt.";
 export const AUTOSAVE_DEBOUNCE_MS = 400;
 /** Semantic ink color resolved to theme `--ink` on screen and dark ink on white export paper. */
 export const STANDARD_TINTE = "ink";
+
+const LAST_VAULT_KEY = "lern.letzterVault";
+const MAX_BLATT_ID_LEN = 128;
+const MAX_DATEI_STAMM_LEN = 200;
+const BLATT_TEIL_MUSTER = /^[A-Za-z0-9._-]+$/;
 
 /** One committed pen/mouse stroke in canonical logical A4 page coordinates. */
 export interface SchreibStrich {
@@ -34,6 +40,14 @@ export interface SchreibblattDaten {
 }
 
 let seitenZaehler = 0;
+let aktiverVaultScope: string | null = null;
+let vaultScopeGen = 0;
+const speicherCache = new Map<string, SchreibblattDaten>();
+const schreibKetten = new Map<string, Promise<void>>();
+const kettenAbhaengigkeiten = new WeakMap<Promise<void>, Set<Promise<unknown>>>();
+const schreibGen = new Map<string, number>();
+const cacheGen = new Map<string, number>();
+const ungespeichert = new Set<string>();
 
 function neueSeitenId(): string {
   seitenZaehler += 1;
@@ -53,6 +67,78 @@ export function erstelleSchreibblatt(blattId: string, raster?: SeitenRaster): Sc
     seiten: [erstelleLeereSeite("s-1")],
     aktualisiertMs: Date.now(),
   };
+}
+
+/** True inside the Tauri desktop shell (checks globals directly so partial `@tauri-apps/api/core` test mocks keep working). */
+export function hatTauriSchreibblatt(): boolean {
+  if (typeof globalThis === "undefined") return false;
+  const g = globalThis as { isTauri?: unknown; __TAURI_INTERNALS__?: unknown };
+  return g.isTauri === true || g.__TAURI_INTERNALS__ !== undefined;
+}
+
+/** Matches Rust `schreibblatt::schreibblatt_rel_pfad` so invalid/traversal IDs are rejected early. */
+export function istGueltigeBlattId(blattId: string): boolean {
+  if (!blattId || blattId.length > MAX_BLATT_ID_LEN) return false;
+  const teile = blattId.split("::");
+  const kodiert: string[] = [];
+  for (const teil of teile) {
+    if (
+      !teil ||
+      teil.startsWith(".") ||
+      teil.endsWith(".") ||
+      teil.includes("..") ||
+      !BLATT_TEIL_MUSTER.test(teil)
+    ) {
+      return false;
+    }
+    kodiert.push(teil.replace(/_/g, "_u"));
+  }
+  return `sb-${kodiert.join("_s")}`.length <= MAX_DATEI_STAMM_LEN;
+}
+
+/** Sets the active vault scope for browser/test localStorage fallback and clears cached sheets on vault switch. */
+export function setzeSchreibblattVaultScope(vaultScope: string | null): void {
+  const neu = vaultScope?.trim() || null;
+  if (neu !== aktiverVaultScope) {
+    aktiverVaultScope = neu;
+    vaultScopeGen += 1;
+    speicherCache.clear();
+    schreibGen.clear();
+    cacheGen.clear();
+    ungespeichert.clear();
+  }
+}
+
+/** Test-only helper to clear the in-memory Vault sheet cache between cases. */
+export function leereSchreibblattCacheFuerTest(): void {
+  vaultScopeGen += 1;
+  speicherCache.clear();
+  schreibKetten.clear();
+  schreibGen.clear();
+  cacheGen.clear();
+  ungespeichert.clear();
+}
+
+function aktuellerVaultScope(): string | null {
+  if (aktiverVaultScope) return aktiverVaultScope;
+  const gespeichert = lies(LAST_VAULT_KEY)?.trim();
+  return gespeichert || null;
+}
+
+/** Vault-scoped localStorage key for browser/test fallback, falling back to legacy prefix when unscoped. */
+export function schreibblattSpeicherSchluessel(
+  blattId: string,
+  vaultScope: string | null = aktuellerVaultScope(),
+): string {
+  if (!vaultScope) return `${SCHREIBBLATT_KEY_PREFIX}${blattId}`;
+  return `${SCHREIBBLATT_KEY_PREFIX}${encodeURIComponent(vaultScope)}::${blattId}`;
+}
+
+function entferneLegacyLocalStorage(blattId: string): void {
+  const alt = `${SCHREIBBLATT_KEY_PREFIX}${blattId}`;
+  const aktuell = schreibblattSpeicherSchluessel(blattId);
+  loesche(alt);
+  if (aktuell !== alt) loesche(aktuell);
 }
 
 function bereinigeStrich(roh: unknown): SchreibStrich | null {
@@ -85,50 +171,291 @@ function bereinigeStrich(roh: unknown): SchreibStrich | null {
   };
 }
 
-/** Loads persisted multi-page sheet state for `blattId`, falling back safely on missing or corrupt data. */
+function bereinigeSchreibblatt(blattId: string, roh: unknown): SchreibblattDaten | null {
+  let obj: unknown = roh;
+  if (typeof roh === "string") {
+    try {
+      obj = JSON.parse(roh);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+  const parsed = obj as Record<string, unknown>;
+  const seiten: SchreibSeite[] = Array.isArray(parsed.seiten)
+    ? parsed.seiten
+        .filter((s: unknown): s is Partial<SchreibSeite> => !!s && typeof s === "object")
+        .map((s, idx) => ({
+          id: typeof s.id === "string" && s.id ? s.id : `s-${idx + 1}`,
+          striche: Array.isArray(s.striche)
+            ? s.striche.map(bereinigeStrich).filter((x): x is SchreibStrich => x !== null)
+            : [],
+        }))
+    : [];
+  if (seiten.length === 0) seiten.push(erstelleLeereSeite("s-1"));
+  const raster = istSeitenRaster(parsed.raster) ? parsed.raster : leseSeitenRaster(blattId);
+  const rohIndex = typeof parsed.aktiveSeite === "number" && Number.isInteger(parsed.aktiveSeite) ? parsed.aktiveSeite : 0;
+  const aktiveSeite = Math.min(seiten.length - 1, Math.max(0, rohIndex));
+  return {
+    fassung: 1,
+    blattId,
+    raster,
+    aktiveSeite,
+    seiten,
+    aktualisiertMs: typeof parsed.aktualisiertMs === "number" ? parsed.aktualisiertMs : Date.now(),
+  };
+}
+
+function leseAusLocalStorage(blattId: string): SchreibblattDaten | null {
+  const schluessel = schreibblattSpeicherSchluessel(blattId);
+  const alt = `${SCHREIBBLATT_KEY_PREFIX}${blattId}`;
+  const roh = lies(schluessel) ?? (schluessel !== alt ? lies(alt) : null);
+  if (!roh) return null;
+  return bereinigeSchreibblatt(blattId, roh);
+}
+
+/** Loads persisted multi-page sheet state synchronously from cache (Tauri) or vault-scoped localStorage (browser/test). */
 export function ladeSchreibblatt(blattId: string): SchreibblattDaten {
   const standard = erstelleSchreibblatt(blattId);
   if (!blattId) return standard;
-  const roh = lies(`${SCHREIBBLATT_KEY_PREFIX}${blattId}`);
-  if (!roh) return standard;
-  try {
-    const parsed = JSON.parse(roh) as Record<string, unknown>;
-    const seiten: SchreibSeite[] = Array.isArray(parsed.seiten)
-      ? parsed.seiten
-          .filter((s: unknown): s is Partial<SchreibSeite> => !!s && typeof s === "object")
-          .map((s, idx) => ({
-            id: typeof s.id === "string" && s.id ? s.id : `s-${idx + 1}`,
-            striche: Array.isArray(s.striche)
-              ? s.striche.map(bereinigeStrich).filter((x): x is SchreibStrich => x !== null)
-              : [],
-          }))
-      : [];
-    if (seiten.length === 0) seiten.push(erstelleLeereSeite("s-1"));
-    const raster = istSeitenRaster(parsed.raster) ? parsed.raster : leseSeitenRaster(blattId);
-    const rohIndex = typeof parsed.aktiveSeite === "number" && Number.isInteger(parsed.aktiveSeite) ? parsed.aktiveSeite : 0;
-    const aktiveSeite = Math.min(seiten.length - 1, Math.max(0, rohIndex));
-    return {
-      fassung: 1,
-      blattId,
-      raster,
-      aktiveSeite,
-      seiten,
-      aktualisiertMs: typeof parsed.aktualisiertMs === "number" ? parsed.aktualisiertMs : Date.now(),
-    };
-  } catch {
-    return standard;
+  if (hatTauriSchreibblatt()) {
+    const imCache = speicherCache.get(blattId);
+    if (imCache) return imCache;
   }
+  return leseAusLocalStorage(blattId) ?? standard;
+}
+
+/**
+ * Loads a sheet from the Vault via Tauri IPC and performs one-time migration of legacy
+ * `localStorage` entries (removing the legacy entry only after the Vault write succeeds).
+ */
+export function ladeSchreibblattAusVault(blattId: string): Promise<SchreibblattDaten> {
+  let selbst!: Promise<SchreibblattDaten>;
+  selbst = ladeSchreibblattAusVaultIntern(blattId, () => selbst);
+  return selbst;
+}
+
+async function ladeSchreibblattAusVaultIntern(
+  blattId: string,
+  eigenesPromise: () => Promise<SchreibblattDaten>,
+): Promise<SchreibblattDaten> {
+  const standard = erstelleSchreibblatt(blattId);
+  if (!blattId) return standard;
+  if (!hatTauriSchreibblatt()) return ladeSchreibblatt(blattId);
+  if (!istGueltigeBlattId(blattId)) return standard;
+
+  const scopeVorLesen = vaultScopeGen;
+
+  // Drain all writes queued before reading (including W2 behind W1), but never wait on a merge depending on this load.
+  let abhaengigerLauf = false;
+  let offen = schreibKetten.get(blattId);
+  while (offen) {
+    await offen.catch(() => {});
+    const naechster = schreibKetten.get(blattId);
+    if (naechster === offen) break;
+    if (naechster && kettenAbhaengigkeiten.get(naechster)?.has(eigenesPromise())) {
+      abhaengigerLauf = true;
+      break;
+    }
+    offen = naechster;
+  }
+  if (vaultScopeGen !== scopeVorLesen) {
+    return speicherCache.get(blattId) ?? standard;
+  }
+
+  // Keep unpersisted in-memory strokes instead of overwriting them with older disk state.
+  if (ungespeichert.has(blattId)) {
+    const imCache = speicherCache.get(blattId);
+    if (imCache) return imCache;
+  }
+
+  const cacheGenVorLesen = cacheGen.get(blattId) ?? 0;
+
+  try {
+    const roh = await invoke<unknown>("schreibblatt_lesen", { blattId });
+    const laufender = schreibKetten.get(blattId);
+    const hatAbhaengigenMerge =
+      abhaengigerLauf ||
+      Boolean(laufender && kettenAbhaengigkeiten.get(laufender)?.has(eigenesPromise()));
+    if (vaultScopeGen !== scopeVorLesen || (cacheGen.get(blattId) ?? 0) !== cacheGenVorLesen) {
+      return speicherCache.get(blattId) ?? standard;
+    }
+    if (ungespeichert.has(blattId)) {
+      const imCache = speicherCache.get(blattId);
+      if (imCache) return imCache;
+    }
+    if (roh !== null && roh !== undefined) {
+      const geladen = bereinigeSchreibblatt(blattId, roh);
+      if (geladen) {
+        if (!hatAbhaengigenMerge) {
+          speicherCache.set(blattId, geladen);
+          entferneLegacyLocalStorage(blattId);
+        }
+        return geladen;
+      }
+    } else {
+      const imCache = speicherCache.get(blattId);
+      if (imCache) return imCache;
+      const lokal = leseAusLocalStorage(blattId);
+      if (lokal) {
+        if (!hatAbhaengigenMerge) {
+          speicherCache.set(blattId, lokal);
+          // One-time migration: legacy localStorage is removed only inside speichereSchreibblattImVault on success.
+          await speichereSchreibblattImVault(lokal);
+        }
+        return lokal;
+      }
+      return standard;
+    }
+  } catch {
+    // Fall back to in-memory cache or unmigrated localStorage when no vault is open yet.
+  }
+  return speicherCache.get(blattId) ?? leseAusLocalStorage(blattId) ?? standard;
+}
+
+async function schreibeSchreibblattInVaultDirekt(
+  blattId: string,
+  daten: SchreibblattDaten,
+  scopeVorSchreiben: number,
+  meineGen: number,
+): Promise<boolean> {
+  if (vaultScopeGen !== scopeVorSchreiben) return false;
+  try {
+    await invoke<void>("schreibblatt_speichern", { blattId, daten });
+    if (vaultScopeGen === scopeVorSchreiben) {
+      entferneLegacyLocalStorage(blattId);
+      if (schreibGen.get(blattId) === meineGen) {
+        ungespeichert.delete(blattId);
+      }
+    }
+    return true;
+  } catch {
+    if (vaultScopeGen === scopeVorSchreiben && schreibGen.get(blattId) === meineGen) {
+      ungespeichert.add(blattId);
+    }
+    return false;
+  }
+}
+
+/**
+ * Atomically persists sheet data into the Vault (Tauri) with per-sheet write serialization,
+ * or into vault-scoped `localStorage` in browser/test mode. Never writes strokes to `localStorage` in Tauri.
+ */
+export async function speichereSchreibblattImVault(daten: SchreibblattDaten): Promise<boolean> {
+  if (!daten.blattId) return false;
+  if (!hatTauriSchreibblatt()) return speichereSchreibblatt(daten);
+  if (!istGueltigeBlattId(daten.blattId)) return false;
+
+  schreibeSeitenRaster(daten.blattId, daten.raster);
+  const blattId = daten.blattId;
+  const scopeVorSchreiben = vaultScopeGen;
+  const meineGen = (schreibGen.get(blattId) ?? 0) + 1;
+  schreibGen.set(blattId, meineGen);
+  cacheGen.set(blattId, (cacheGen.get(blattId) ?? 0) + 1);
+  speicherCache.set(blattId, daten);
+
+  const vorgaenger = schreibKetten.get(blattId);
+  let ok = false;
+  const lauf = (vorgaenger ?? Promise.resolve())
+    .catch(() => {})
+    .then(async () => {
+      ok = await schreibeSchreibblattInVaultDirekt(blattId, daten, scopeVorSchreiben, meineGen);
+    });
+  const vorgaengerAbh = vorgaenger ? kettenAbhaengigkeiten.get(vorgaenger) : undefined;
+  if (vorgaengerAbh) kettenAbhaengigkeiten.set(lauf, vorgaengerAbh);
+  schreibKetten.set(blattId, lauf);
+  await lauf;
+  if (schreibKetten.get(blattId) === lauf) schreibKetten.delete(blattId);
+  return ok;
+}
+
+/** Merges pending local edits onto an in-flight initial Vault load before writing so flushes never clobber disk strokes. */
+export function planeMergeSpeichernNachLaden(
+  blattId: string,
+  ladenPromise: Promise<SchreibblattDaten>,
+  lokal: SchreibblattDaten,
+  ausgangsStrichIds: ReadonlySet<string>,
+): Promise<boolean> {
+  if (!blattId || !hatTauriSchreibblatt() || !istGueltigeBlattId(blattId)) {
+    return Promise.resolve(false);
+  }
+  const scopeVorMerge = vaultScopeGen;
+  const meineGen = (schreibGen.get(blattId) ?? 0) + 1;
+  schreibGen.set(blattId, meineGen);
+
+  const vorgaenger = schreibKetten.get(blattId);
+  const geladenSicher = ladenPromise.catch(() => null);
+  let ok = false;
+  const lauf = Promise.all([(vorgaenger ?? Promise.resolve()).catch(() => {}), geladenSicher]).then(
+    async ([, geladen]) => {
+      if (vaultScopeGen !== scopeVorMerge) return;
+      const ziel = geladen
+        ? fuehreSchreibblaetterZusammen(geladen, lokal, ausgangsStrichIds)
+        : lokal;
+      if (schreibGen.get(blattId) === meineGen) {
+        schreibeSeitenRaster(blattId, ziel.raster);
+        cacheGen.set(blattId, (cacheGen.get(blattId) ?? 0) + 1);
+        speicherCache.set(blattId, ziel);
+      }
+      ok = await schreibeSchreibblattInVaultDirekt(blattId, ziel, scopeVorMerge, meineGen);
+    },
+  );
+  const abh = new Set<Promise<unknown>>(vorgaenger ? kettenAbhaengigkeiten.get(vorgaenger) : undefined);
+  abh.add(ladenPromise);
+  kettenAbhaengigkeiten.set(lauf, abh);
+  schreibKetten.set(blattId, lauf);
+  return lauf.then(() => {
+    if (schreibKetten.get(blattId) === lauf) schreibKetten.delete(blattId);
+    return ok;
+  });
 }
 
 export function speichereSchreibblatt(daten: SchreibblattDaten): boolean {
   if (!daten.blattId) return false;
+  if (hatTauriSchreibblatt()) {
+    if (!istGueltigeBlattId(daten.blattId)) return false;
+    void speichereSchreibblattImVault(daten);
+    return true;
+  }
   schreibeSeitenRaster(daten.blattId, daten.raster);
+  const schluessel = schreibblattSpeicherSchluessel(daten.blattId);
+  const alt = `${SCHREIBBLATT_KEY_PREFIX}${daten.blattId}`;
   try {
-    localStorage.setItem(`${SCHREIBBLATT_KEY_PREFIX}${daten.blattId}`, JSON.stringify(daten));
+    localStorage.setItem(schluessel, JSON.stringify(daten));
+    if (schluessel !== alt) loesche(alt);
     return true;
   } catch {
     return false;
   }
+}
+
+/** Merges Vault strokes underneath concurrent local edits without resurrecting strokes deleted since `bekannteBasisIds`. */
+export function fuehreSchreibblaetterZusammen(
+  basis: SchreibblattDaten,
+  lokal: SchreibblattDaten,
+  bekannteBasisIds?: ReadonlySet<string>,
+): SchreibblattDaten {
+  const anzahl = Math.max(basis.seiten.length, lokal.seiten.length);
+  const seiten: SchreibSeite[] = [];
+  for (let i = 0; i < anzahl; i++) {
+    const b = basis.seiten[i];
+    const l = lokal.seiten[i];
+    if (b && l) {
+      const lokalIds = new Set(l.striche.map((s) => s.id));
+      const fehlendeBasis = b.striche.filter((s) => !lokalIds.has(s.id) && !bekannteBasisIds?.has(s.id));
+      seiten.push({ id: l.id || b.id, striche: [...fehlendeBasis, ...l.striche] });
+    } else if (l) {
+      seiten.push(l);
+    } else if (b) {
+      const striche = bekannteBasisIds ? b.striche.filter((s) => !bekannteBasisIds.has(s.id)) : b.striche;
+      seiten.push({ id: b.id, striche });
+    }
+  }
+  return {
+    ...lokal,
+    seiten: seiten.length > 0 ? seiten : [erstelleLeereSeite("s-1")],
+    aktiveSeite: Math.min(Math.max(0, seiten.length - 1), Math.max(0, lokal.aktiveSeite)),
+  };
 }
 
 const aktiveFlusher = new Map<string, Set<() => void>>();
@@ -161,7 +488,11 @@ export function flusheSchreibblaetterFuerBlatt(basisBlattId: string): void {
 
 export function loescheSchreibblatt(blattId: string): void {
   if (!blattId) return;
-  loesche(`${SCHREIBBLATT_KEY_PREFIX}${blattId}`);
+  speicherCache.delete(blattId);
+  ungespeichert.delete(blattId);
+  schreibGen.set(blattId, (schreibGen.get(blattId) ?? 0) + 1);
+  cacheGen.set(blattId, (cacheGen.get(blattId) ?? 0) + 1);
+  entferneLegacyLocalStorage(blattId);
 }
 
 export function hatSchreibblattInhalt(daten: SchreibblattDaten): boolean {

@@ -1,9 +1,20 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { leereHandballenFuerTest } from "./eingabe";
-import { ladeSchreibblatt, speichereSchreibblatt, erstelleSchreibblatt, fuegeStrichHinzu } from "./seiten";
+import {
+  flusheSchreibblaetterFuerBlatt,
+  ladeSchreibblatt,
+  ladeSchreibblattAusVault,
+  leereSchreibblattCacheFuerTest,
+  setzeSchreibblattVaultScope,
+  speichereSchreibblatt,
+  speichereSchreibblattImVault,
+  erstelleSchreibblatt,
+  fuegeSeiteHinzu,
+  fuegeStrichHinzu,
+} from "./seiten";
 import { LIVEBLICK_PAUSE_MS, SchreibLeinwand } from "./SchreibLeinwand";
 import { LoesungsblattKachel, type Loesungsblatt } from "../kacheln/Loesungsblatt";
 import type { LiveStand, Quelle, QuelleInfo } from "../../liveblick/api";
@@ -20,6 +31,12 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => `asset://${p}`,
   isTauri: () => false,
 }));
+
+function setzeTauriModus(an: boolean): void {
+  const g = globalThis as { isTauri?: boolean };
+  if (an) g.isTauri = true;
+  else delete g.isTauri;
+}
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
 }));
@@ -78,6 +95,9 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
 
   beforeEach(() => {
     rectZoom = 1;
+    setzeTauriModus(false);
+    setzeSchreibblattVaultScope(null);
+    leereSchreibblattCacheFuerTest();
     localStorage.clear();
     leereHandballenFuerTest();
     uebungLiveBlick.leere();
@@ -129,6 +149,9 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
     delete document.documentElement.dataset.grundHell;
     delete document.documentElement.dataset.grundDunkel;
     localStorage.clear();
+    setzeTauriModus(false);
+    setzeSchreibblattVaultScope(null);
+    leereSchreibblattCacheFuerTest();
     leereHandballenFuerTest();
   });
 
@@ -897,5 +920,623 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
       await vi.advanceTimersByTimeAsync(LIVEBLICK_PAUSE_MS + 500);
     });
     expect(api.frame).toHaveBeenCalledTimes(4);
+  });
+
+  it("VF-23: loads and saves strokes via Vault IPC in Tauri mode, survives QuotaExceededError, and reports Vault errors", async () => {
+    setzeTauriModus(true);
+    const vaultStore = new Map<string, unknown>();
+    let pre = erstelleSchreibblatt("SW_VAULT::1", "liniert");
+    pre = fuegeStrichHinzu(pre, {
+      id: "DISK_1",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 50, y: 20, pressure: 0.5 },
+      ],
+    });
+    vaultStore.set("SW_VAULT::1", pre);
+
+    let speichernFehlschlag = false;
+    invokeMock.mockImplementation(async (cmd, args) => {
+      const a = args as { blattId: string; daten?: unknown };
+      if (cmd === "schreibblatt_lesen") return vaultStore.get(a.blattId) ?? null;
+      if (cmd === "schreibblatt_speichern") {
+        if (speichernFehlschlag) throw new Error("Vault schreibgeschützt");
+        vaultStore.set(a.blattId, a.daten);
+        return null;
+      }
+      return null;
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_VAULT::1" autosaveMs={0} />));
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="sb-strich-info"]')?.textContent).toBe("1 Strich"));
+
+    // Drawing a stroke saves to Vault even when localStorage throws QuotaExceededError.
+    const setSpy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    try {
+      await act(async () => {
+        liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 80 }));
+        liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 120, clientY: 80 }));
+        liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 120, clientY: 80 }));
+      });
+      await vi.waitFor(() => expect(host.querySelector(".sb-speicherstand")?.textContent).toBe("Gespeichert"));
+      const gespeichert = vaultStore.get("SW_VAULT::1") as { seiten: Array<{ striche: unknown[] }> };
+      expect(gespeichert.seiten[0].striche).toHaveLength(2);
+    } finally {
+      setSpy.mockRestore();
+    }
+
+    // When Vault save fails, status shows a visible alert.
+    speichernFehlschlag = true;
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 120 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 120, clientY: 120 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 120, clientY: 120 }));
+    });
+    await vi.waitFor(() => expect(host.querySelector(".sb-speicherstand")?.getAttribute("role")).toBe("alert"));
+    expect(host.querySelector(".sb-speicherstand")?.textContent).toMatch(/fehlgeschlagen/i);
+  });
+
+  it("VF-23: preserves both disk strokes and locally drawn strokes when user draws before async Vault load resolves", async () => {
+    setzeTauriModus(true);
+    let loeseLesen!: (wert: unknown) => void;
+    const diskBlatt = fuegeStrichHinzu(erstelleSchreibblatt("SW_RACE", "kariert"), {
+      id: "DISK_RACE",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 60, y: 10, pressure: 0.5 },
+      ],
+    });
+    const gespeichert: Array<{ seiten: Array<{ striche: Array<{ id: string }> }> }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        return new Promise((resolve) => {
+          loeseLesen = resolve;
+        });
+      }
+      if (cmd === "schreibblatt_speichern") {
+        gespeichert.push((args as { daten: { seiten: Array<{ striche: Array<{ id: string }> }> } }).daten);
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_RACE" autosaveMs={0} />));
+
+    // User draws before schreibblatt_lesen resolves.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 80 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 120, clientY: 80 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 120, clientY: 80 }));
+    });
+    expect(host.querySelector('[data-testid="sb-strich-info"]')?.textContent).toBe("1 Strich");
+
+    // Now the async Vault load resolves with the existing disk stroke -> merged cleanly to 2 strokes!
+    await act(async () => {
+      loeseLesen(diskBlatt);
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="sb-strich-info"]')?.textContent).toBe("2 Striche"));
+    await vi.waitFor(() =>
+      expect(gespeichert.at(-1)?.seiten[0].striche.map((s) => s.id)).toContain("DISK_RACE"),
+    );
+    expect(gespeichert.at(-1)?.seiten[0].striche).toHaveLength(2);
+  });
+
+  it("VF-23: exports Vault-persisted handwriting pages from LoesungsblattKachel even when localStorage is empty", async () => {
+    setzeTauriModus(true);
+    const blatt: Loesungsblatt = {
+      id: "LB_VAULT_PDF",
+      titel: "Mechanik",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [],
+    };
+    let gespeichertesBlatt = erstelleSchreibblatt("LB_VAULT_PDF", "kariert");
+    gespeichertesBlatt = fuegeStrichHinzu(gespeichertesBlatt, {
+      id: "V1",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 20, y: 20, pressure: 0.5 },
+        { x: 100, y: 40, pressure: 0.5 },
+      ],
+    });
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "loesungsblatt_lesen") return blatt;
+      if (cmd === "schreibblatt_lesen" && (args as { blattId?: string })?.blattId === "LB_VAULT_PDF") {
+        return gespeichertesBlatt;
+      }
+      if (cmd === "loesungsblatt_pdf_speichern") return "M/Loesung.pdf";
+      return null;
+    });
+
+    localStorage.setItem("uebung.schreibort", "papier");
+    await act(async () =>
+      root.render(
+        <LoesungsblattKachel
+          el={{ art: "loesungsblatt", id: "L_VP", ziel: "LB_VAULT_PDF", x: 0, y: 0, b: 60, h: 40 }}
+          style={{ width: 600 }}
+        />,
+      ),
+    );
+    await vi.waitFor(() => expect(host.querySelector(".sb-wurzel")).not.toBeNull());
+
+    await act(async () => host.querySelector<HTMLButtonElement>(".lb-pdf")!.click());
+    await vi.waitFor(() => expect(host.querySelector(".lb-gespeichert")).not.toBeNull());
+    expect(invokeMock).toHaveBeenCalledWith(
+      "loesungsblatt_pdf_speichern",
+      expect.objectContaining({
+        id: "LB_VAULT_PDF",
+        seiten: ["LOESUNG_SEITE_1", "EXPORT_PAGE"],
+      }),
+    );
+  });
+
+  it("VF-23: auto-opens LoesungsblattKachel handwriting sheet in papier mode even under React.StrictMode", async () => {
+    setzeTauriModus(true);
+    const blatt: Loesungsblatt = {
+      id: "LB_STRICT_AUTO",
+      titel: "Elektrodynamik",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [],
+    };
+    const gespeichertesBlatt = fuegeStrichHinzu(erstelleSchreibblatt("LB_STRICT_AUTO", "kariert"), {
+      id: "V_STRICT",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 20, y: 20, pressure: 0.5 },
+        { x: 80, y: 30, pressure: 0.5 },
+      ],
+    });
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "loesungsblatt_lesen") return blatt;
+      if (cmd === "schreibblatt_lesen" && (args as { blattId?: string })?.blattId === "LB_STRICT_AUTO") {
+        return gespeichertesBlatt;
+      }
+      return null;
+    });
+
+    localStorage.setItem("uebung.schreibort", "papier");
+    await act(async () =>
+      root.render(
+        <StrictMode>
+          <LoesungsblattKachel
+            el={{ art: "loesungsblatt", id: "L_STRICT", ziel: "LB_STRICT_AUTO", x: 0, y: 0, b: 60, h: 40 }}
+            style={{ width: 600 }}
+          />
+        </StrictMode>,
+      ),
+    );
+    await vi.waitFor(() => expect(host.querySelector(".sb-wurzel")).not.toBeNull());
+  });
+
+  it("VF-23: keeps active page during an in-progress pen stroke when async Vault load resolves with another active page", async () => {
+    setzeTauriModus(true);
+    let loeseLesen!: (wert: unknown) => void;
+    let disk = erstelleSchreibblatt("SW_ACTIVE_STROKE", "liniert");
+    disk = fuegeSeiteHinzu(disk); // aktiveSeite === 1
+    disk = fuegeStrichHinzu(disk, {
+      id: "DISK_P2",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 50, y: 10, pressure: 0.5 },
+      ],
+    });
+    const gespeichert: Array<{
+      aktiveSeite: number;
+      seiten: Array<{ striche: Array<{ id: string }> }>;
+    }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        return new Promise((resolve) => {
+          loeseLesen = resolve;
+        });
+      }
+      if (cmd === "schreibblatt_speichern") {
+        gespeichert.push(
+          (args as { daten: { aktiveSeite: number; seiten: Array<{ striche: Array<{ id: string }> }> } }).daten,
+        );
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_ACTIVE_STROKE" autosaveMs={0} />));
+
+    // User begins drawing on page 0 before async Vault load resolves.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 30, clientY: 40 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 90, clientY: 40 }));
+    });
+
+    // Vault load resolves mid-stroke with aktiveSeite: 1 -> must NOT jump away from page 0!
+    await act(async () => {
+      loeseLesen(disk);
+      await Promise.resolve();
+    });
+    expect(host.querySelector(".sb-seite-anzeige")?.textContent).toBe("Seite 1 / 2");
+
+    // Lifting pen commits the stroke on page 0 while preserving page 1's disk stroke.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 90, clientY: 40 }));
+    });
+    await vi.waitFor(() => expect(gespeichert.length).toBeGreaterThan(0));
+    const zuletzt = gespeichert.at(-1)!;
+    expect(zuletzt.aktiveSeite).toBe(0);
+    expect(zuletzt.seiten[0].striche).toHaveLength(1);
+    expect(zuletzt.seiten[1].striche.map((s) => s.id)).toEqual(["DISK_P2"]);
+  });
+
+  it("VF-23: does not resurrect cleared strokes when a remount Vault load resolves after clearing the page", async () => {
+    setzeTauriModus(true);
+    const disk = fuegeStrichHinzu(erstelleSchreibblatt("SW_NO_RESURRECT", "kariert"), {
+      id: "DISK_OLD",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 70, y: 10, pressure: 0.5 },
+      ],
+    });
+    // Seed cache as after an earlier visit / remount.
+    invokeMock.mockResolvedValue(null);
+    expect(await speichereSchreibblattImVault(disk)).toBe(true);
+
+    let loeseLesen!: (wert: unknown) => void;
+    const gespeichert: Array<{ seiten: Array<{ striche: Array<{ id: string }> }> }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        return new Promise((resolve) => {
+          loeseLesen = resolve;
+        });
+      }
+      if (cmd === "schreibblatt_speichern") {
+        gespeichert.push((args as { daten: { seiten: Array<{ striche: Array<{ id: string }> }> } }).daten);
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_NO_RESURRECT" autosaveMs={0} />));
+    expect(host.querySelector('[data-testid="sb-strich-info"]')?.textContent).toBe("1 Strich");
+
+    // User clears the page before the remount's async Vault read resolves.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="sb-seite-leeren"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="sb-strich-info"]')?.textContent).toBe("0 Striche");
+
+    // Stale read resolves with DISK_OLD -> must NOT resurrect DISK_OLD, and cleared state persists!
+    await act(async () => {
+      loeseLesen(disk);
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(gespeichert.length).toBeGreaterThan(0));
+    expect(host.querySelector('[data-testid="sb-strich-info"]')?.textContent).toBe("0 Striche");
+    expect(gespeichert.at(-1)?.seiten[0].striche).toHaveLength(0);
+  });
+
+  it("VF-23: invalidates stale save status from the departing sheet when blattId switches", async () => {
+    setzeTauriModus(true);
+    let lehneSpeichernAAb!: (err: Error) => void;
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") return Promise.resolve(null);
+      if (cmd === "schreibblatt_speichern" && (args as { blattId?: string })?.blattId === "SW_A") {
+        return new Promise((_resolve, reject) => {
+          lehneSpeichernAAb = reject;
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_A" autosaveMs={400} />));
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 20, clientY: 20 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 80, clientY: 20 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 80, clientY: 20 }));
+    });
+
+    // Switch to SW_B (triggers flush of SW_A, whose IPC is still pending).
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_B" autosaveMs={400} />));
+    expect(host.querySelector(".sb-speicherstand")).toBeNull();
+
+    // Now SW_A's save rejects -> SW_B must NOT show SW_A's failure alert.
+    await act(async () => {
+      lehneSpeichernAAb(new Error("Vault voll"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelector(".sb-speicherstand")).toBeNull();
+  });
+
+  it("VF-23: holds immediate saves (+ Neue Seite / grid switch) until initial Vault load merges disk strokes", async () => {
+    setzeTauriModus(true);
+    let disk = fuegeStrichHinzu(erstelleSchreibblatt("SW_HOLD_IMMEDIATE", "kariert"), {
+      id: "DISK_1",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 60, y: 10, pressure: 0.5 },
+      ],
+    });
+    disk = fuegeStrichHinzu(disk, {
+      id: "DISK_2",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 30, pressure: 0.5 },
+        { x: 60, y: 30, pressure: 0.5 },
+      ],
+    });
+
+    let loeseLesen!: (wert: unknown) => void;
+    const gespeichert: Array<{ raster: string; seiten: Array<{ striche: Array<{ id: string }> }> }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        return new Promise((resolve) => {
+          loeseLesen = resolve;
+        });
+      }
+      if (cmd === "schreibblatt_speichern") {
+        gespeichert.push(
+          (args as { daten: { raster: string; seiten: Array<{ striche: Array<{ id: string }> }> } }).daten,
+        );
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_HOLD_IMMEDIATE" autosaveMs={400} />));
+
+    // User clicks + Neue Seite and switches grid to liniert while schreibblatt_lesen is still in flight.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".sb-neue-seite")!.click();
+      const liniertBtn = [...host.querySelectorAll<HTMLButtonElement>(".sb-rasterwahl button")].find((b) =>
+        b.textContent?.includes("Liniert"),
+      )!;
+      liniertBtn.click();
+    });
+
+    // Must NOT have overwritten the Vault prematurely while load is pending.
+    expect(gespeichert).toHaveLength(0);
+
+    // Once initial Vault read resolves, disk strokes are merged and immediately persisted with new page + grid.
+    await act(async () => {
+      loeseLesen(disk);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(gespeichert).toHaveLength(1));
+    expect(gespeichert[0].raster).toBe("liniert");
+    expect(gespeichert[0].seiten).toHaveLength(2);
+    expect(gespeichert[0].seiten[0].striche.map((s) => s.id)).toEqual(["DISK_1", "DISK_2"]);
+  });
+
+  it("VF-23: defers flush during initial Vault load until merged so PDF export / unmount never clobber disk strokes", async () => {
+    setzeTauriModus(true);
+    let disk = fuegeStrichHinzu(erstelleSchreibblatt("SW_FLUSH_LOAD", "kariert"), {
+      id: "DISK_1",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 60, y: 10, pressure: 0.5 },
+      ],
+    });
+    disk = fuegeStrichHinzu(disk, {
+      id: "DISK_2",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 30, pressure: 0.5 },
+        { x: 60, y: 30, pressure: 0.5 },
+      ],
+    });
+
+    let vaultStand: unknown = disk;
+    let ersterLesen = true;
+    let loeseErstesLesen!: (wert: unknown) => void;
+    const gespeichert: Array<{ seiten: Array<{ striche: Array<{ id: string }> }> }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        if (ersterLesen) {
+          ersterLesen = false;
+          return new Promise((resolve) => {
+            loeseErstesLesen = resolve;
+          });
+        }
+        return Promise.resolve(vaultStand);
+      }
+      if (cmd === "schreibblatt_speichern") {
+        const daten = (args as { daten: { seiten: Array<{ striche: Array<{ id: string }> }> } }).daten;
+        vaultStand = daten;
+        gespeichert.push(daten);
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_FLUSH_LOAD" autosaveMs={400} />));
+
+    // User draws a local stroke while initial Vault read is still pending.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 25, clientY: 50 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 85, clientY: 50 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 85, clientY: 50 }));
+    });
+
+    // External flush (like ↓ PDF or Korrigieren) followed immediately by ladeSchreibblattAusVault.
+    flusheSchreibblaetterFuerBlatt("SW_FLUSH_LOAD");
+    const exportPromise = ladeSchreibblattAusVault("SW_FLUSH_LOAD");
+
+    // Still no premature overwrite before initial read completes.
+    expect(gespeichert).toHaveLength(0);
+
+    // Resolve initial Vault read -> merge-save writes all 3 strokes and export sees all 3 strokes.
+    await act(async () => {
+      loeseErstesLesen(disk);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const exportDaten = await exportPromise;
+    expect(gespeichert).toHaveLength(1);
+    expect(gespeichert[0].seiten[0].striche).toHaveLength(3);
+    expect(gespeichert[0].seiten[0].striche.slice(0, 2).map((s) => s.id)).toEqual(["DISK_1", "DISK_2"]);
+    expect(exportDaten.seiten[0].striche).toHaveLength(3);
+    expect(exportDaten.seiten[0].striche.slice(0, 2).map((s) => s.id)).toEqual(["DISK_1", "DISK_2"]);
+  });
+
+  it("VF-23: merges pending local stroke with in-flight initial Vault load on unmount instead of losing or clobbering strokes", async () => {
+    setzeTauriModus(true);
+    const disk = fuegeStrichHinzu(erstelleSchreibblatt("SW_UNMOUNT_LOAD", "kariert"), {
+      id: "DISK_KEEP",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 15, y: 15, pressure: 0.5 },
+        { x: 75, y: 15, pressure: 0.5 },
+      ],
+    });
+
+    let loeseLesen!: (wert: unknown) => void;
+    const gespeichert: Array<{ seiten: Array<{ striche: Array<{ id: string }> }> }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        return new Promise((resolve) => {
+          loeseLesen = resolve;
+        });
+      }
+      if (cmd === "schreibblatt_speichern") {
+        gespeichert.push((args as { daten: { seiten: Array<{ striche: Array<{ id: string }> }> } }).daten);
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_UNMOUNT_LOAD" autosaveMs={400} />));
+
+    // Draw stroke and unmount while schreibblatt_lesen is still in flight.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 25, clientY: 60 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 85, clientY: 60 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 85, clientY: 60 }));
+    });
+    await act(async () => {
+      root.unmount();
+    });
+    // Recreate root for afterEach cleanup.
+    root = createRoot(host);
+
+    // Must not overwrite disk before load finishes.
+    expect(gespeichert).toHaveLength(0);
+
+    // When in-flight load finishes after unmount, merged strokes (DISK_KEEP + local) are persisted.
+    loeseLesen(disk);
+    await vi.waitFor(() => expect(gespeichert).toHaveLength(1));
+    expect(gespeichert[0].seiten[0].striche).toHaveLength(2);
+    expect(gespeichert[0].seiten[0].striche[0].id).toBe("DISK_KEEP");
+  });
+
+  it("VF-23: flush followed by + Neue Seite / grid switch during open schreibblatt_lesen never lets older merge overwrite Vault or speicherCache", async () => {
+    setzeTauriModus(true);
+    let disk = fuegeStrichHinzu(erstelleSchreibblatt("SW_FLUSH_THEN_NEW", "kariert"), {
+      id: "DISK_1",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 60, y: 10, pressure: 0.5 },
+      ],
+    });
+    disk = fuegeStrichHinzu(disk, {
+      id: "DISK_2",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 30, pressure: 0.5 },
+        { x: 60, y: 30, pressure: 0.5 },
+      ],
+    });
+
+    let vaultStand: unknown = disk;
+    let ersterLesen = true;
+    let loeseErstesLesen!: (wert: unknown) => void;
+    const gespeichert: Array<{ raster: string; seiten: Array<{ striche: Array<{ id: string }> }> }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        if (ersterLesen) {
+          ersterLesen = false;
+          return new Promise((resolve) => {
+            loeseErstesLesen = resolve;
+          });
+        }
+        return Promise.resolve(vaultStand);
+      }
+      if (cmd === "schreibblatt_speichern") {
+        const daten = (args as { daten: { raster: string; seiten: Array<{ striche: Array<{ id: string }> }> } }).daten;
+        vaultStand = daten;
+        gespeichert.push(daten);
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_FLUSH_THEN_NEW" autosaveMs={400} />));
+
+    // Draw stroke, then trigger external flush (schedules merge M1 while initial read is still open).
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 25, clientY: 50 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 85, clientY: 50 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 85, clientY: 50 }));
+    });
+    flusheSchreibblaetterFuerBlatt("SW_FLUSH_THEN_NEW");
+
+    // Before schreibblatt_lesen resolves, add a page and switch grid (triggers immediate save W_NEW on load resolve).
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".sb-neue-seite")!.click();
+      const liniertBtn = [...host.querySelectorAll<HTMLButtonElement>(".sb-rasterwahl button")].find((b) =>
+        b.textContent?.includes("Liniert"),
+      )!;
+      liniertBtn.click();
+    });
+    expect(gespeichert).toHaveLength(0);
+
+    // Resolve initial Vault read -> M1 must run before W_NEW so Vault & speicherCache keep the newer state.
+    await act(async () => {
+      loeseErstesLesen(disk);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(gespeichert).toHaveLength(2));
+
+    expect(gespeichert[0].raster).toBe("kariert");
+    expect(gespeichert[0].seiten).toHaveLength(1);
+    expect(gespeichert[1].raster).toBe("liniert");
+    expect(gespeichert[1].seiten).toHaveLength(2);
+    expect(gespeichert[1].seiten[0].striche).toHaveLength(3);
+    expect(gespeichert[1].seiten[0].striche.slice(0, 2).map((s) => s.id)).toEqual(["DISK_1", "DISK_2"]);
+
+    // In-memory speicherCache and subsequent Vault read both reflect W_NEW (never overwritten by M1).
+    const imCache = ladeSchreibblatt("SW_FLUSH_THEN_NEW");
+    expect(imCache.raster).toBe("liniert");
+    expect(imCache.seiten).toHaveLength(2);
+    expect(imCache.seiten[0].striche).toHaveLength(3);
+    expect(imCache.seiten[0].striche.slice(0, 2).map((s) => s.id)).toEqual(["DISK_1", "DISK_2"]);
+
+    const nachLesen = await ladeSchreibblattAusVault("SW_FLUSH_THEN_NEW");
+    expect(nachLesen.raster).toBe("liniert");
+    expect(nachLesen.seiten).toHaveLength(2);
+    expect(nachLesen.seiten[0].striche).toHaveLength(3);
   });
 });

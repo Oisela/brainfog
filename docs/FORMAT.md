@@ -43,6 +43,7 @@ cortex/modell-benchmark.json       Messläufe des Modell-Paar-Benchmarks (option
 dateien/                           Gedächtnis der Datei-Vaults (eigene Ordner in Google Drive): Dateien, feste Kennung, Art, Schalter je Ordner (Logs), siehe docs/format/dateien.md
 bretter/<id>-<slug>/               brett.md (Kopf) + Logs je Gerät und Monat: Flächen, auf die Tutor und Lernender Elemente legen, Stand nur gerechnet, siehe docs/format/bretter.md
 loesungsblaetter/<id>-<slug>.json  Lösungsblätter der Übung (Abschnitte, Zeilen mit Herkunft, Notizen, Hinweise), liegen als Kachel `loesungsblatt` auf dem Whiteboard, siehe docs/format/loesungsblatt.md
+schreibblaetter/sb-<id>.json       Handschrift-Schreibblätter der `SchreibLeinwand` (`fassung: 1`, `blattId`, `raster`, `aktiveSeite`, `seiten`, `aktualisiertMs`; additiv, atomar geschrieben, höchstens 16 MB; Ausnahme zu Regel 8: kompaktes Einzeilen-JSON mit sortierten Schlüsseln wegen großer Punktreihen; `::` als `_s`, `_` als `_u` kodiert)
 plaene/<id>-<slug>.md              Pläne bis zu den Prüfungen (Wochen, Lerntage, Kontingente, Posten), von der Nutzer mit Tutor oder Claude geschrieben, Erledigtes nur aus den Logs, siehe docs/format/plan.md
 papierkorb/notizen/                gelöschte Notizen, siehe docs/format/notizen.md
 papierkorb/faecher/, papierkorb/quellen/  zurückgenommene Fächer und Dateibeschreibungen, siehe docs/format/gebiete.md

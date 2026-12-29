@@ -92,6 +92,7 @@ export {
   fuegeStrichHinzu,
   hatSchreibblattInhalt,
   ladeSchreibblatt,
+  ladeSchreibblattAusVault,
   loescheSchreibblatt,
   registriereSchreibblattFlush,
   setzeAktiveSeitenStriche,

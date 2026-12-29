@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "rea
 import { open } from "@tauri-apps/plugin-dialog";
 import { vaultInfo, vaultOpen, type VaultSummary } from "./api";
 import { arbeitsort, schuetzeArbeitsort } from "./arbeitsort/arbeitsort";
+import { setzeSchreibblattVaultScope } from "./brett/stift/seiten";
 import { Heute } from "./ansichten/Heute";
 import { VaultWahl } from "./ansichten/VaultWahl";
 import { ErsterStart } from "./ansichten/ErsterStart";
@@ -177,6 +178,11 @@ export default function App() {
   }, []);
 
   const root = vault?.root;
+  const vaultId = vault?.id;
+  useEffect(() => {
+    if (!root) return;
+    setzeSchreibblattVaultScope(vaultId ?? root);
+  }, [root, vaultId]);
   useEffect(() => {
     if (!root) return;
     arbeitsort.setzeVault(root);
