@@ -884,7 +884,8 @@ pub(super) fn treffer(abschnitte: &[&Abschnitt], seine: &str) -> Vec<Id> {
 
 /// Relaxed match used ONLY when the tutor explicitly confirms that the student's formula is
 /// mathematically equivalent to a covered line (e.g. `|f|^2 = 1` omitted, different algebraic form):
-/// matches the last covered line sharing the same normalized LHS (or non-trivial RHS).
+/// matches the first covered line sharing a non-trivial RHS, or—only within the next open layer—
+/// the same normalized LHS (never skipping ahead to `Schicht::Ergebnis`).
 pub(super) fn treffer_locker(abschnitte: &[&Abschnitt], seine: &str) -> Vec<Id> {
     let direkt = treffer(abschnitte, seine);
     if !direkt.is_empty() {
@@ -895,21 +896,40 @@ pub(super) fn treffer_locker(abschnitte: &[&Abschnitt], seine: &str) -> Vec<Id> 
         return Vec::new();
     }
     let seiten = norm.split_once('=');
-    let passt_locker = |(_, z): &(Id, &Zeile)| {
+    let zeilen = flach(abschnitte);
+    let passt_rhs = |(_, z): &(Id, &Zeile)| {
         z.verdeckt
             && z.fassung.inhalt.formeln().iter().any(|f| {
                 let fn_ = normal(f);
                 match (seiten, fn_.split_once('=')) {
-                    (Some((sl, sr)), Some((zl, zr))) => {
-                        (!sl.is_empty() && sl == zl) || (sr.len() >= 3 && sr == zr)
-                    }
+                    (Some((_, sr)), Some((_, zr))) => sr.len() >= 3 && sr == zr,
                     (None, Some((_, zr))) => norm.len() >= 3 && norm == zr,
                     _ => false,
                 }
             })
     };
-    let zeilen = flach(abschnitte);
-    let Some(i) = zeilen.iter().rposition(passt_locker) else {
+    if let Some(i) = zeilen.iter().position(passt_rhs) {
+        return bis_index(&zeilen, i);
+    }
+    let Some(naechste) = zeilen
+        .iter()
+        .find(|(_, z)| z.verdeckt)
+        .map(|(a, z)| (*a, z.schicht))
+    else {
+        return Vec::new();
+    };
+    let passt_lhs = |(a, z): &(Id, &Zeile)| {
+        z.verdeckt
+            && (*a, z.schicht) == naechste
+            && z.fassung.inhalt.formeln().iter().any(|f| {
+                let fn_ = normal(f);
+                matches!(
+                    (seiten, fn_.split_once('=')),
+                    (Some((sl, _)), Some((zl, _))) if !sl.is_empty() && sl == zl
+                )
+            })
+    };
+    let Some(i) = zeilen.iter().position(passt_lhs) else {
         return Vec::new();
     };
     bis_index(&zeilen, i)

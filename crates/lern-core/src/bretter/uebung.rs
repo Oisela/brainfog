@@ -17,7 +17,7 @@ use super::{abgelehnt, MAX_TITEL};
 use crate::gefuehrt::inhalte::{anteil, woerter, MAX_KONTEXT_ZEICHEN, MIN_ANTEIL};
 use crate::learnharness::dateiname as name_von;
 use crate::loesungsblatt::kern::{self, Wie};
-use crate::loesungsblatt::Herkunft;
+use crate::loesungsblatt::{Abschnitt, AbschnittArt, Herkunft, Schicht, Zeile};
 use crate::log::Event;
 use crate::{dateien, fachformat, pdftext, Result, Vault};
 
@@ -3805,6 +3805,30 @@ pub fn zeile_angesagt(
     zeile_angesagt_mit_ziel(vault, brett, satz, formel, AngesagtZiel::default(), jetzt)
 }
 
+const ANSATZ_VOR_AUFDECKEN: &str = "Vor dem bewerteten Ansatz dürfen nur Gegeben, Gesucht oder \
+    Ansatz aufgedeckt werden. Bewerte zuerst seinen Ansatz mit `ansatz_bewerten`.";
+
+/// Layer order of a prepared line for no-spoiler gating: Given -> Wanted -> Ansatz -> Intermediate -> Result.
+fn zeilen_rang(a: &Abschnitt, z: &Zeile) -> u8 {
+    match a.art {
+        AbschnittArt::Gegeben => 0,
+        AbschnittArt::Gesucht => 1,
+        AbschnittArt::Schritt => match z.schicht {
+            None | Some(Schicht::Ansatz) => 2,
+            Some(Schicht::Zwischen) => 3,
+            Some(Schicht::Ergebnis) => 4,
+        },
+    }
+}
+
+fn hat_gesperrte_zeile_vor_ansatz(abschnitte: &[&Abschnitt], ids: &[crate::Id]) -> bool {
+    abschnitte.iter().any(|a| {
+        a.zeilen
+            .iter()
+            .any(|z| ids.contains(&z.id) && zeilen_rang(a, z) > 2)
+    })
+}
+
 /// Like [`zeile_angesagt`], additionally honoring an explicit tutor confirmation (`bestaetigt`),
 /// target line ID (`zeile`), or target layer (`schicht`) so mathematically equivalent answers
 /// (e.g. normalized factors or alternative notation) uncover cleanly instead of failing verbatim
@@ -3817,7 +3841,7 @@ pub fn zeile_angesagt_mit_ziel(
     ziel: AngesagtZiel,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Angesagt> {
-    let (l, _) = laufende(vault, brett)?;
+    let (l, seit) = laufende(vault, brett)?;
     begonnen(&l)?;
     let satz = ansatz_text(satz)?;
     if !ziel.bestaetigt && (ziel.zeile.is_some() || ziel.schicht.is_some()) {
@@ -3825,12 +3849,16 @@ pub fn zeile_angesagt_mit_ziel(
             "`zeile` und `schicht` decken nur zusammen mit `bestaetigt: true` auf.",
         ));
     }
+    let offen = ansatz_offen(&l, &seit);
+    if offen && matches!(ziel.schicht, Some(Schicht::Zwischen | Schicht::Ergebnis)) {
+        return Err(abgelehnt(ANSATZ_VOR_AUFDECKEN));
+    }
     // Validate the target line before logging `angesagt`, so a rejected call writes nothing.
     let vorab_blatt = vorab(vault, brett)?;
     let aufdecken_ids = match (&vorab_blatt, l.bei) {
         (Some(b), Some((s, t))) => {
             let abschnitte = loesung::teil_abschnitte(b, &l, s, t, false);
-            if ziel.bestaetigt {
+            let ids = if ziel.bestaetigt {
                 let ids = if let Some(zid) = ziel.zeile {
                     loesung::treffer_zeile(&abschnitte, zid).ok_or_else(|| {
                         abgelehnt(
@@ -3860,7 +3888,15 @@ pub fn zeile_angesagt_mit_ziel(
                 Some(ids)
             } else {
                 formel.map(|f| loesung::treffer(&abschnitte, f))
+            };
+            if offen
+                && ids
+                    .as_deref()
+                    .is_some_and(|xs| hat_gesperrte_zeile_vor_ansatz(&abschnitte, xs))
+            {
+                return Err(abgelehnt(ANSATZ_VOR_AUFDECKEN));
             }
+            ids
         }
         _ => None,
     };
@@ -3887,17 +3923,34 @@ pub fn zeile_angesagt_mit_ziel(
     Ok(Angesagt::Treffer(loesung::beschreibe(&b, &offen)))
 }
 
-/// Lists the still-covered lines of the current part on a prepared sheet, for the tutor's
-/// confirmation hint after `Angesagt::KeinTreffer` (#1924).
+/// Lists the next still-covered layer of the current part on a prepared sheet, for the tutor's
+/// confirmation hint after `Angesagt::KeinTreffer` (#1924). Never exposes later layers
+/// (`Zwischen`/`Ergebnis` while `ansatz_offen` or earlier layers are covered; `Ergebnis` while
+/// `Zwischen` is covered).
 pub fn verdeckte_zeilen(vault: &Vault, brett: &str) -> Result<String> {
-    let (l, _) = laufende(vault, brett)?;
+    let (l, seit) = laufende(vault, brett)?;
     let (Some(b), Some((s, t))) = (vorab(vault, brett)?, l.bei) else {
         return Ok(String::new());
     };
-    let ids: Vec<crate::Id> = loesung::teil_zeilen(&b, &l, s, t, false)
+    let max_rang = if ansatz_offen(&l, &seit) { 2 } else { 4 };
+    let abschnitte = loesung::teil_abschnitte(&b, &l, s, t, false);
+    let verdeckt: Vec<(u8, crate::Id)> = abschnitte
+        .iter()
+        .flat_map(|a| {
+            a.zeilen
+                .iter()
+                .filter(|z| z.verdeckt)
+                .map(move |z| (zeilen_rang(a, z), z.id))
+        })
+        .filter(|(rang, _)| *rang <= max_rang)
+        .collect();
+    let Some(naechster_rang) = verdeckt.iter().map(|(rang, _)| *rang).min() else {
+        return Ok(String::new());
+    };
+    let ids: Vec<crate::Id> = verdeckt
         .into_iter()
-        .filter(|z| z.verdeckt)
-        .map(|z| z.id)
+        .filter(|(rang, _)| *rang == naechster_rang)
+        .map(|(_, id)| id)
         .collect();
     Ok(loesung::beschreibe(&b, &ids))
 }
