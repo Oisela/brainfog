@@ -421,7 +421,7 @@ impl Index {
         let run = |conn: &mut Connection| -> rusqlite::Result<()> {
             let tx = write_tx(conn)?;
             let (z1, _) = meta_status_exact(&tx, &rel)?;
-            let (z2, _) = meta_status_below(&tx, &rel)?;
+            let z2 = zuordnung_below(&tx, &rel)?;
             delete_exact(&tx, &rel)?;
             delete_below(&tx, &rel)?;
             if z1 || z2 {
@@ -2027,10 +2027,12 @@ impl Zuordnung {
     }
 }
 
-/// Lazily loads held-back exam/Cortex PDF names once per index operation when cache files are touched.
+/// Lazily loads held-back exam/Cortex PDF names once per index operation when cache files are
+/// touched. Caches load failures explicitly (`Some(None)`) so callers fail closed instead of
+/// indexing or keeping held-back exam data.
 struct VerdecktePdfs<'a> {
     root: &'a Path,
-    cache: Option<std::collections::BTreeSet<String>>,
+    cache: Option<Option<std::collections::BTreeSet<String>>>,
 }
 
 impl<'a> VerdecktePdfs<'a> {
@@ -2038,14 +2040,20 @@ impl<'a> VerdecktePdfs<'a> {
         Self { root, cache: None }
     }
 
-    fn ist_verdeckt(&mut self, quelle: &str) -> bool {
-        let set = self.cache.get_or_insert_with(|| {
-            Vault::open(self.root)
-                .ok()
-                .and_then(|v| crate::steuerung::zurueckgehaltene_pdfs(&v).ok())
-                .unwrap_or_default()
-        });
-        crate::steuerung::pdf_verdeckt(set, quelle)
+    /// Returns `None` when the blocklist could not be loaded (fail-closed).
+    fn laden(&mut self) -> Option<&std::collections::BTreeSet<String>> {
+        self.cache
+            .get_or_insert_with(|| {
+                Vault::open(self.root)
+                    .ok()
+                    .and_then(|v| crate::steuerung::zurueckgehaltene_pdfs(&v).ok())
+            })
+            .as_ref()
+    }
+
+    /// Returns `None` when the blocklist could not be loaded (fail-closed).
+    fn ist_verdeckt(&mut self, quelle: &str) -> Option<bool> {
+        Some(crate::steuerung::pdf_verdeckt(self.laden()?, quelle))
     }
 }
 
@@ -2066,29 +2074,21 @@ fn meta_status_exact(tx: &rusqlite::Transaction<'_>, pfad: &str) -> rusqlite::Re
     Ok((is_fach, is_pruefung))
 }
 
-/// Returns `(touches_zuordnung, touches_verdeckt_sources)` for all indexed paths below `dir/`.
-fn meta_status_below(tx: &rusqlite::Transaction<'_>, dir: &str) -> rusqlite::Result<(bool, bool)> {
+/// Returns `true` if any indexed subject or Cortex entry exists below `dir/`.
+fn zuordnung_below(tx: &rusqlite::Transaction<'_>, dir: &str) -> rusqlite::Result<bool> {
     let has_cortex = tx
         .prepare_cached(
             "SELECT 1 FROM cortex_cache WHERE pfad > ?1 || '/' AND pfad < ?1 || '0' LIMIT 1",
         )?
         .exists([dir])?;
     if has_cortex {
-        return Ok((true, true));
+        return Ok(true);
     }
-    let has_fach = tx
-        .prepare_cached(
-            "SELECT 1 FROM docs
-             WHERE pfad > ?1 || '/' AND pfad < ?1 || '0' AND typ = 'fach' LIMIT 1",
-        )?
-        .exists([dir])?;
-    let has_pruefung = tx
-        .prepare_cached(
-            "SELECT 1 FROM docs
-             WHERE pfad > ?1 || '/' AND pfad < ?1 || '0' AND typ = 'pruefung' LIMIT 1",
-        )?
-        .exists([dir])?;
-    Ok((has_fach, has_pruefung))
+    tx.prepare_cached(
+        "SELECT 1 FROM docs
+         WHERE pfad > ?1 || '/' AND pfad < ?1 || '0' AND typ = 'fach' LIMIT 1",
+    )?
+    .exists([dir])
 }
 
 /// Re-applies `fach` and `cortex` metadata to indexed PDF/TOC/formula rows inside the current
@@ -2117,6 +2117,9 @@ fn sync_cache_zuordnung(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> 
 
 /// Removes already-indexed PDF/TOC/formula cache rows whose source is now held back by an
 /// untouched exam or Cortex `aufgespart` rule (clearing `datei_stand` so unblocking re-indexes).
+/// Fails closed if the blocklist cannot be loaded: drops all cached PDF/TOC/formula rows (and
+/// their `datei_stand` entries) so held-back exams cannot stay indexed; the next `refresh()`
+/// re-indexes allowed caches once the error is resolved.
 fn purge_verdeckte_cache_rows(
     tx: &rusqlite::Transaction<'_>,
     verdeckt: &mut VerdecktePdfs<'_>,
@@ -2129,9 +2132,21 @@ fn purge_verdeckte_cache_rows(
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    for (pfad, quelle) in entries {
-        if verdeckt.ist_verdeckt(&quelle) {
-            delete_exact(tx, &pfad)?;
+    if entries.is_empty() {
+        return Ok(());
+    }
+    match verdeckt.laden() {
+        Some(set) => {
+            for (pfad, quelle) in entries {
+                if crate::steuerung::pdf_verdeckt(set, &quelle) {
+                    delete_exact(tx, &pfad)?;
+                }
+            }
+        }
+        None => {
+            for (pfad, _) in entries {
+                delete_exact(tx, &pfad)?;
+            }
         }
     }
     Ok(())
@@ -2546,13 +2561,13 @@ fn prepare_file(
 ) -> Option<PreparedFile> {
     if ist_pdf_textdatei(rel) {
         let (kopf, reader) = open_pdf_jsonl(&root.join(rel))?;
-        if verdeckt.ist_verdeckt(&kopf.quelle) {
+        if verdeckt.ist_verdeckt(&kopf.quelle) != Some(false) {
             return None;
         }
         Some(PreparedFile::PdfJsonl(Box::new((kopf, reader))))
     } else if ist_skript_cache_datei(rel) {
         let cache = read_skript_cache(&root.join(rel), st.size)?;
-        if verdeckt.ist_verdeckt(&cache.quelle) {
+        if verdeckt.ist_verdeckt(&cache.quelle) != Some(false) {
             return None;
         }
         Some(PreparedFile::SkriptCache(cache))
@@ -6035,5 +6050,170 @@ umwandeln.";
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn v7_verdeckte_pdfs_fails_closed_on_blocklist_error_and_recovers() {
+        let (_d, v) = vault();
+        let fach_id = "01M61H2CE45YKR6N0PCTWSMM3C";
+        put(
+            &v,
+            &format!("faecher/{fach_id}-optik/fach.md"),
+            &format!("---\nid: {fach_id}\ntyp: fach\nschema: 1\ntitel: Optik\n---\n"),
+        );
+        put(
+            &v,
+            "notizen/normal.md",
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S99\ntyp: notiz\nschema: 1\ntitel: Normale Notiz\n---\nBrechungsindex bleibt sichtbar.\n",
+        );
+
+        let pruefung_rel = format!("faecher/{fach_id}-optik/pruefungen/klausur-2025.md");
+        let pruefung_md = format!(
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1A\ntyp: pruefung\nschema: 1\ntitel: Klausur 2025\nfach: {fach_id}\nart: pruefung\nunberuehrt: true\nlink: Klausur2025.pdf\n---\n"
+        );
+        put(&v, &pruefung_rel, &pruefung_md);
+
+        let exam_pdf_rel = ".lern/pdf-text/11111111111111111111111111111111.jsonl";
+        let allowed_pdf_rel = ".lern/pdf-text/22222222222222222222222222222222.jsonl";
+        let exam_cache_rel = ".lern/skript-cache/11111111111111111111111111111111.json";
+
+        let write_pdf = |rel: &str, quelle: &str, text: &str| {
+            let p = v.root().join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            let kopf = crate::pdftext::Kopf {
+                quelle: quelle.into(),
+                titel: quelle.into(),
+                stempel: "100-200".into(),
+                seiten: 1,
+                labels: Vec::new(),
+            };
+            let seite = crate::quelltext::SeitenText {
+                seite: 1,
+                text: text.into(),
+            };
+            fs::write(
+                &p,
+                format!(
+                    "{}\n{}\n",
+                    serde_json::to_string(&kopf).unwrap(),
+                    serde_json::to_string(&seite).unwrap()
+                ),
+            )
+            .unwrap();
+        };
+        write_pdf(
+            exam_pdf_rel,
+            "Optik/Klausur2025.pdf",
+            "StrengGeheimPdfOmega",
+        );
+        write_pdf(
+            allowed_pdf_rel,
+            "Optik/Skript.pdf",
+            "ErlaubtesSkriptKapitelDelta",
+        );
+        let exam_cache = serde_json::json!({
+            "schema": crate::skript_cache::SCHEMA,
+            "quelle": "Optik/Klausur2025.pdf",
+            "stempel": "100-200",
+            "seiten": 1,
+            "toc": [{"titel": "VerborgenKapitelSigma", "ebene": 1, "von": 1, "bis": 1}],
+            "toc_herkunft": "lesezeichen",
+            "formeln": []
+        });
+        crate::atomic::write_json(&v.root().join(exam_cache_rel), &exam_cache).unwrap();
+
+        // Corrupt a review log entry (directory at a .jsonl path fails cross-platform on read)
+        // so `steuerung::zurueckgehaltene_pdfs` returns Err.
+        let broken_log = v.root().join("reviews/kaputt-2026-01.jsonl");
+        fs::create_dir_all(&broken_log).unwrap();
+        assert!(crate::steuerung::zurueckgehaltene_pdfs(&v).is_err());
+
+        // 1. Indexing path fails closed: exam data is NOT indexed and `datei_stand` is NOT set,
+        // while regular Markdown notes stay searchable.
+        let mut idx = built(&v);
+        assert_eq!(idx.search_fast("Brechungsindex", 5).unwrap().len(), 1);
+        assert!(idx.search("StrengGeheimPdfOmega", 5).unwrap().is_empty());
+        assert!(idx
+            .search_fast("StrengGeheimPdfOmega", 5)
+            .unwrap()
+            .is_empty());
+        assert!(idx
+            .search_weighted("VerborgenKapitelSigma", 5, &SearchOptions::default())
+            .unwrap()
+            .is_empty());
+        assert!(idx
+            .search_fast("ErlaubtesSkriptKapitelDelta", 5)
+            .unwrap()
+            .is_empty());
+        let stand_count: i64 = idx
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM datei_stand WHERE pfad IN (?1, ?2, ?3)",
+                params![exam_pdf_rel, allowed_pdf_rel, exam_cache_rel],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stand_count, 0);
+
+        // Unchanged refresh while still broken opens 0 write transactions and never leaks.
+        let before = WRITE_TX_COUNT.get();
+        idx.refresh().unwrap();
+        assert_eq!(WRITE_TX_COUNT.get() - before, 0);
+
+        // Fixing the log error lets refresh() index the allowed PDF while keeping the exam blocked.
+        fs::remove_dir(&broken_log).unwrap();
+        assert!(crate::steuerung::zurueckgehaltene_pdfs(&v).is_ok());
+        idx.refresh().unwrap();
+        assert_eq!(
+            idx.search_fast("ErlaubtesSkriptKapitelDelta", 5)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(idx.search("StrengGeheimPdfOmega", 5).unwrap().is_empty());
+        assert!(idx
+            .search_fast("VerborgenKapitelSigma", 5)
+            .unwrap()
+            .is_empty());
+
+        // 2. Purge path fails closed: if an exam PDF was already indexed before being marked
+        // untouched and the blocklist fails during update_path, cached PDF/TOC rows are purged
+        // immediately (clearing datei_stand) and allowed PDFs recover on the next healthy refresh.
+        fs::remove_file(v.root().join(&pruefung_rel)).unwrap();
+        idx.refresh().unwrap();
+        assert_eq!(idx.search_fast("StrengGeheimPdfOmega", 5).unwrap().len(), 1);
+        assert_eq!(
+            idx.search_fast("VerborgenKapitelSigma", 5).unwrap().len(),
+            1
+        );
+
+        fs::create_dir_all(&broken_log).unwrap();
+        put(&v, &pruefung_rel, &pruefung_md);
+        idx.update_path(Path::new(&pruefung_rel)).unwrap();
+        assert!(idx
+            .search_fast("StrengGeheimPdfOmega", 5)
+            .unwrap()
+            .is_empty());
+        assert!(idx
+            .search_fast("VerborgenKapitelSigma", 5)
+            .unwrap()
+            .is_empty());
+
+        fs::remove_dir(&broken_log).unwrap();
+        idx.refresh().unwrap();
+        assert_eq!(
+            idx.search_fast("ErlaubtesSkriptKapitelDelta", 5)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(idx
+            .search_fast("StrengGeheimPdfOmega", 5)
+            .unwrap()
+            .is_empty());
+        assert!(idx
+            .search_fast("VerborgenKapitelSigma", 5)
+            .unwrap()
+            .is_empty());
     }
 }
