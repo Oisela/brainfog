@@ -1240,6 +1240,36 @@ describe("Ansatz-Schritt: Frage, verdeckte Lösung, Hilfe 1 und 2 (0.8, A2, test
     expect(namen.lastIndexOf("tutor_frei_stand")).toBeGreaterThan(namen.indexOf("brett_anhaengen"));
   });
 
+  it("VF-13: „Von vorn“ clears stale karten, vorhaben, zeile and chat.satz via freiSteuerung.frisch()", async () => {
+    befehle.tutor_uebung_von_vorn = () => "P2";
+    befehle.brett_lesen = () => ({ id: "B1", elemente: [{ id: "K1", art: "text", text: "x" }], verbindungen: [] });
+    await zeige([schritt()]);
+    // Populate stale cards, proposals, status line, and spoken sentence from the previous run.
+    act(() => {
+      freiSteuerung.liveAntwort(
+        [{ ziel: { art: "karten" }, warum: null, stufe: null }],
+        [{ id: "v1", art: "aufgabe", titel: "Altes Vorhaben", vorschau: "" }],
+      );
+      chat.setze({ satz: "Alter Satz." });
+    });
+    befehle.tutor_vorhaben_ausfuehren = () => {
+      throw new Error("Alte Fehlermeldung");
+    };
+    await act(async () => freiSteuerung.vorhabenAusfuehren("v1"));
+    expect(freiSteuerung.zustand().karten).toHaveLength(1);
+    expect(freiSteuerung.zustand().vorhaben).toHaveLength(1);
+    expect(freiSteuerung.zustand().zeile).toBe("Alte Fehlermeldung");
+    expect(chat.zustand().satz).toBe("Alter Satz.");
+
+    await klick("Von vorn");
+    await klick("Wirklich von vorn?");
+
+    expect(freiSteuerung.zustand().karten).toEqual([]);
+    expect(freiSteuerung.zustand().vorhaben).toEqual([]);
+    expect(freiSteuerung.zustand().zeile).toBeNull();
+    expect(chat.zustand().satz).toBeNull();
+  });
+
   it("UK1: without a place on the board the buttons stay in the tutor window; with one they go there", async () => {
     // The Fenster helper mounts the places; here none: no tile, no cover.
     befehle.tutor_lektion_stand = () => uebungStand(true);

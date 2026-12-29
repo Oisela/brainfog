@@ -223,7 +223,7 @@ export function UebungVonVorn({ ansicht }: Plaetze["rechts"]) {
     try {
       await uebungApi.vonVorn(brett);
       await leereBrett(tauriBrettApi, brett);
-      await freiSteuerung.lade();
+      await freiSteuerung.frisch();
       await plan.lies(brett);
     } catch (e) {
       setFehler(String(e));

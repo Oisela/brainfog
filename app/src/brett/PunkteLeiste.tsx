@@ -1,9 +1,12 @@
+import { invoke } from "@tauri-apps/api/core";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { protokolliere } from "./api";
 import { KACHEL_ZEIGEN } from "./geometrie";
-import { abKachel, brettWunsch, lektionFenster, plan, planWeiter, schrittKacheln, zeigeKapitel } from "./lektion";
+import { brettWunsch, halteBrett, lektionFenster, nachWegBefehl, plan, planWeiter, schrittKacheln, zeigeKapitel } from "./lektion";
 import { Hilfe } from "../design/Hilfe";
 import { Steckplatz } from "../design/steckplatz";
+import { meldeAppFehler } from "../feedback/konsole";
+import { freiSteuerung } from "../tutor/frei/steuerung";
 import { tutorWartet } from "./wartet";
 import type { PlanStand } from "../../../typen/PlanStand";
 import "./lektion.css";
@@ -73,24 +76,37 @@ export function PunkteUebersicht({
   const springe = async (nummer: number, abschnitt?: number) => {
     if (!brett) return;
     setMenueOffen(false);
+    const ziel = abschnitt == null ? {} : { abschnitt };
+    let abPunktOk = false;
     try {
-      await abKachel(brett, nummer, true, undefined, abschnitt);
+      await invoke("wb_ab_punkt", { brett, nummer, nochmal: true, ...ziel });
+      abPunktOk = true;
     } catch {
       const ereignis: Record<string, unknown> = { art: "wb_schritt", brett, plan: stand.plan, schritt: nummer - 1 };
       if (abschnitt != null) ereignis.teil = abschnitt - 1;
-      await protokolliere(ereignis).catch(() => {});
-      await plan.lies(brett);
-      zeigeKapitel({ brett, nummer, abschnitt });
-      void planWeiter(brett).catch(() => {});
+      await protokolliere(ereignis).catch((e) => meldeAppFehler("lektion", e));
+    }
+    try {
+      if (abPunktOk) {
+        await nachWegBefehl(brett, { nummer, nochmal: true, abschnitt: abschnitt ?? null });
+      } else {
+        await plan.lies(brett);
+        zeigeKapitel({ brett, nummer, abschnitt });
+        await planWeiter(brett);
+      }
+    } catch (e) {
+      meldeAppFehler("lektion", e);
     }
   };
 
   const abbrechen = () => {
     if (!brett) return;
     setMenueOffen(false);
+    halteBrett(brett);
+    freiSteuerung.abbrechen();
     tutorWartet.leere();
     void Promise.resolve(protokolliere({ art: "wb_plan_ende", brett, plan: stand.plan }))
-      .catch(() => {})
+      .catch((e) => meldeAppFehler("lektion", e))
       .finally(() => void plan.lies(brett));
   };
 
