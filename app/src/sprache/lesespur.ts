@@ -115,6 +115,7 @@ export function useLesespur(
   const startedRef = useRef(false);
   const pauseStartRef = useRef<number | null>(null);
   const verzoegertRef = useRef(0);
+  const letzterIdxRef = useRef<number | null>(null);
   const aktivRef = useRef(aktiv);
   aktivRef.current = aktiv;
   // shortcut: estimated clock after stimme-ton (tempo applies per sentence); switch to live audio posMs when streamed.
@@ -147,6 +148,7 @@ export function useLesespur(
       startedRef.current = false;
       pauseStartRef.current = null;
       verzoegertRef.current = 0;
+      letzterIdxRef.current = null;
       setTonStart(null);
       setSpur(LEERE_SPUR);
       setPosMs(null);
@@ -176,6 +178,7 @@ export function useLesespur(
       startedRef.current = false;
       pauseStartRef.current = null;
       verzoegertRef.current = 0;
+      letzterIdxRef.current = null;
       setTonStart(null);
     };
   }, [text, aktiv]);
@@ -201,6 +204,7 @@ export function useLesespur(
       if (!startedRef.current) {
         startedRef.current = true;
         elapsedRef.current = Math.min(spur.dauerMs, Math.max(0, Date.now() - effStart));
+        letzterIdxRef.current = aktivesWortIndexBei(spur.marken, elapsedRef.current);
         setPosMs(elapsedRef.current);
       }
       if (pausiert) {
@@ -208,10 +212,12 @@ export function useLesespur(
           elapsedRef.current = Math.min(spur.dauerMs, elapsedRef.current + Math.max(0, Date.now() - runStartRef.current));
           runStartRef.current = null;
         }
+        letzterIdxRef.current = aktivesWortIndexBei(spur.marken, elapsedRef.current);
         setPosMs(elapsedRef.current);
         return;
       }
       if (spur.dauerMs <= 0 || elapsedRef.current >= spur.dauerMs) {
+        letzterIdxRef.current = aktivesWortIndexBei(spur.marken, spur.dauerMs);
         setPosMs(spur.dauerMs);
         return;
       }
@@ -220,7 +226,12 @@ export function useLesespur(
       id = window.setInterval(() => {
         if (runStartRef.current === null) return;
         const next = Math.min(spur.dauerMs, elapsedRef.current + Math.max(0, Date.now() - runStartRef.current));
-        setPosMs(next);
+        const idx = aktivesWortIndexBei(spur.marken, next);
+        // Only trigger a React state update when the highlighted word (or gap) actually changes, or at the end.
+        if (idx !== letzterIdxRef.current || next >= spur.dauerMs) {
+          letzterIdxRef.current = idx;
+          setPosMs(next);
+        }
         if (next >= spur.dauerMs) {
           elapsedRef.current = spur.dauerMs;
           runStartRef.current = null;
