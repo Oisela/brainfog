@@ -397,10 +397,14 @@ pub fn bitte_aus(bitte: &Bitte, modell: &str, max_tokens: u32) -> Value {
 }
 
 fn ist_openai_item(v: &Value) -> bool {
-    matches!(
-        v.get("type").and_then(Value::as_str),
-        Some("message" | "reasoning" | "function_call")
-    )
+    match v.get("type").and_then(Value::as_str) {
+        Some("message" | "reasoning") => true,
+        Some("function_call") => v
+            .get("arguments")
+            .and_then(Value::as_str)
+            .is_some_and(|s| serde_json::from_str::<Value>(s).is_ok()),
+        _ => false,
+    }
 }
 
 fn ist_openai_roh(roh: &Value) -> bool {
@@ -478,7 +482,7 @@ pub struct OpenAiSammler {
     modell: String,
     z: Zaehler,
     text: String,
-    aufrufe: Vec<(String, String, Value)>,
+    aufrufe: Vec<(usize, String, String, Value)>,
     roh: Vec<Value>,
     stop: Option<Stop>,
     fertig: bool,
@@ -568,9 +572,10 @@ impl OpenAiSammler {
                 self.z.gestartet = true;
                 let item = &v["item"];
                 if !item.is_null() {
+                    let roh_idx = self.roh.len();
                     self.roh.push(item.clone());
                     if item["type"].as_str() == Some("function_call") {
-                        self.merke_aufruf(item);
+                        self.merke_aufruf(roh_idx, item);
                     }
                 }
             }
@@ -640,14 +645,15 @@ impl OpenAiSammler {
         }
     }
 
-    fn merke_aufruf(&mut self, item: &Value) {
+    fn merke_aufruf(&mut self, roh_idx: usize, item: &Value) {
         let id = item["call_id"]
             .as_str()
             .or_else(|| item["id"].as_str())
             .unwrap_or("")
             .to_string();
         let name = item["name"].as_str().unwrap_or("").to_string();
-        self.aufrufe.push((id, name, item["arguments"].clone()));
+        self.aufrufe
+            .push((roh_idx, id, name, item["arguments"].clone()));
     }
 
     pub fn abbruch(&self, meldung: &str) -> HttpFehler {
@@ -665,27 +671,32 @@ impl OpenAiSammler {
             Stop::Werkzeug
         });
         let mut aufrufe = Vec::with_capacity(self.aufrufe.len());
-        for (id, name, roh_args) in std::mem::take(&mut self.aufrufe) {
-            let eingabe = match roh_args {
-                Value::Null => json!({}),
-                Value::Object(map) => Value::Object(map),
+        for (roh_idx, id, name, roh_args) in std::mem::take(&mut self.aufrufe) {
+            let (eingabe, roh_gueltig) = match roh_args {
+                Value::Null => (json!({}), false),
+                Value::Object(map) => (Value::Object(map), false),
                 Value::String(s) => match serde_json::from_str::<Value>(&s) {
-                    Ok(v) => v,
-                    _ if s.trim().is_empty() => json!({}),
+                    Ok(v) => (v, true),
+                    _ if s.trim().is_empty() => (json!({}), false),
                     // Cut off at the limit the call is half written: the answer still counts,
                     // the caller sees Stop::Laenge and never runs it.
-                    _ if stop == Stop::Laenge => json!({}),
+                    _ if stop == Stop::Laenge => (json!({}), false),
                     Err(e) => {
                         return Err(
                             self.abbruch(&format!("Ungültiges Werkzeug-JSON für `{name}`: {e}"))
                         );
                     }
                 },
-                _ if stop == Stop::Laenge => json!({}),
+                _ if stop == Stop::Laenge => (json!({}), false),
                 _ => {
                     return Err(self.abbruch(&format!("Ungültiges Werkzeug-JSON für `{name}`")));
                 }
             };
+            if !roh_gueltig {
+                if let Some(obj) = self.roh.get_mut(roh_idx).and_then(Value::as_object_mut) {
+                    obj.insert("arguments".into(), Value::String(eingabe.to_string()));
+                }
+            }
             aufrufe.push(WerkzeugAufruf { id, name, eingabe });
         }
         let roh = (!self.roh.is_empty()).then_some(Value::Array(self.roh));
@@ -900,7 +911,9 @@ mod tests {
         assert_eq!(zug.verbrauch.tokens_cache_lesen, Some(300));
         assert_eq!(zug.verbrauch.tokens_aus, 42);
         assert_eq!(zug.verbrauch.tokens_denken, Some(12));
-        assert_eq!(zug.roh.as_ref().unwrap().as_array().unwrap().len(), 3);
+        let roh_items = zug.roh.as_ref().unwrap().as_array().unwrap();
+        assert_eq!(roh_items.len(), 3);
+        assert_eq!(roh_items[2]["arguments"], json!("{}"));
 
         // Incomplete due to token limit.
         let mut s = OpenAiSammler::neu("gpt-6.1-sol", 100);
@@ -1154,6 +1167,31 @@ mod tests {
                     teile: vec![Teil::Text("Leer".into())],
                     roh: Some(json!([])),
                 },
+                // Persisted broken OpenAI function_call items (truncated JSON, object or empty
+                // arguments) must also fall back to `teile` instead of causing HTTP 400 on replay.
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Aufruf(WerkzeugAufruf {
+                        id: "c_trunc".into(),
+                        name: "brett_block".into(),
+                        eingabe: json!({}),
+                    })],
+                    roh: Some(json!([
+                        {"type": "reasoning", "id": "rs_old", "encrypted_content": "enc"},
+                        {"type": "function_call", "call_id": "c_trunc", "name": "brett_block", "arguments": "{\"block\": {\"art\":"},
+                    ])),
+                },
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Aufruf(WerkzeugAufruf {
+                        id: "c_obj".into(),
+                        name: "brett_lege".into(),
+                        eingabe: json!({"n": 2}),
+                    })],
+                    roh: Some(json!([
+                        {"type": "function_call", "call_id": "c_obj", "name": "brett_lege", "arguments": {"n": 2}},
+                    ])),
+                },
                 // Valid single OpenAI item passes through verbatim.
                 Nachricht {
                     rolle: Rolle::Modell,
@@ -1180,7 +1218,15 @@ mod tests {
             json!({"role": "assistant", "content": "Gemini-Text"})
         );
         assert_eq!(input[3], json!({"role": "assistant", "content": "Leer"}));
-        assert_eq!(input[4]["type"], "message");
+        assert_eq!(
+            input[4],
+            json!({"type": "function_call", "call_id": "c_trunc", "name": "brett_block", "arguments": "{}"})
+        );
+        assert_eq!(
+            input[5],
+            json!({"type": "function_call", "call_id": "c_obj", "name": "brett_lege", "arguments": "{\"n\":2}"})
+        );
+        assert_eq!(input[6]["type"], "message");
     }
 
     #[test]
@@ -1262,6 +1308,14 @@ mod tests {
         s.stueck(
             &sse_event(
                 "response.output_item.done",
+                json!({"item": {"type": "reasoning", "id": "rs_1", "encrypted_content": "enc_1"}}),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
+        s.stueck(
+            &sse_event(
+                "response.output_item.done",
                 json!({"item": {"type": "function_call", "call_id": "c1", "name": "brett_block", "arguments": "{\"block\": {\"art\":"}}),
             ),
             &mut |_| {},
@@ -1288,11 +1342,46 @@ mod tests {
         assert_eq!(zug.aufrufe[0].eingabe, json!({}));
         assert_eq!(zug.verbrauch.tokens_ein, 120);
         assert_eq!(zug.verbrauch.tokens_aus, 500);
+
+        // `roh` keeps sibling reasoning items and replaces truncated arguments with valid JSON.
+        let roh = zug.roh.as_ref().unwrap();
+        let items = roh.as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["type"], "reasoning");
+        assert_eq!(items[1]["arguments"], json!("{}"));
+
+        // Replaying the persisted turn emits both reasoning and valid JSON-string arguments.
+        let replay = bitte_aus(
+            &Bitte {
+                system: "S".into(),
+                nachrichten: vec![Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Aufruf(zug.aufrufe[0].clone())],
+                    roh: zug.roh.clone(),
+                }],
+                werkzeuge: vec![],
+                wahl: Wahl::Auto,
+            },
+            "gpt-6.1-sol",
+            500,
+        );
+        let input = replay["input"].as_array().unwrap();
+        assert_eq!(input.len(), 2);
+        assert_eq!(input[0]["type"], "reasoning");
+        assert_eq!(input[1]["arguments"], json!("{}"));
     }
 
     #[test]
     fn tool_call_arguments_as_json_object_are_taken_directly() {
         let mut s = OpenAiSammler::neu("anthropic/claude-sonnet-4", 500);
+        s.stueck(
+            &sse_event(
+                "response.output_item.done",
+                json!({"item": {"type": "reasoning", "id": "rs_2", "encrypted_content": "enc_2"}}),
+            ),
+            &mut |_| {},
+        )
+        .unwrap();
         s.stueck(
             &sse_event(
                 "response.output_item.done",
@@ -1313,6 +1402,43 @@ mod tests {
         assert_eq!(zug.stop, Stop::Werkzeug);
         assert_eq!(zug.aufrufe.len(), 1);
         assert_eq!(zug.aufrufe[0].eingabe, json!({"n": 2, "ok": true}));
+
+        // `roh` normalizes object arguments to a valid JSON string so replay passes schema checks.
+        let roh = zug.roh.as_ref().unwrap();
+        let items = roh.as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let args_str = items[1]["arguments"]
+            .as_str()
+            .expect("raw function_call arguments must be a JSON string");
+        assert_eq!(
+            serde_json::from_str::<Value>(args_str).unwrap(),
+            json!({"n": 2, "ok": true})
+        );
+
+        let replay = bitte_aus(
+            &Bitte {
+                system: "S".into(),
+                nachrichten: vec![Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Aufruf(zug.aufrufe[0].clone())],
+                    roh: zug.roh.clone(),
+                }],
+                werkzeuge: vec![],
+                wahl: Wahl::Auto,
+            },
+            "gpt-6.1-sol",
+            500,
+        );
+        let input = replay["input"].as_array().unwrap();
+        assert_eq!(input.len(), 2);
+        assert_eq!(input[0]["type"], "reasoning");
+        let replay_args = input[1]["arguments"]
+            .as_str()
+            .expect("replayed function_call arguments must be a JSON string");
+        assert_eq!(
+            serde_json::from_str::<Value>(replay_args).unwrap(),
+            json!({"n": 2, "ok": true})
+        );
     }
 
     #[test]

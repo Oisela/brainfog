@@ -515,6 +515,11 @@ mod tests {
                     teile: vec![Teil::Text("Leer".into())],
                     roh: Some(json!([])),
                 },
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("Kein Array".into())],
+                    roh: Some(json!({"type": "text", "text": "Objekt"})),
+                },
                 // Valid Anthropic blocks (all four schema types) pass through verbatim.
                 Nachricht {
                     rolle: Rolle::Modell,
@@ -545,10 +550,14 @@ mod tests {
             a.messages[2]["content"],
             json!([{"type": "text", "text": "Leer"}])
         );
-        assert_eq!(a.messages[3]["content"][0]["type"], "thinking");
-        assert_eq!(a.messages[3]["content"][1]["type"], "redacted_thinking");
-        assert_eq!(a.messages[3]["content"][2]["text"], "Original");
-        assert_eq!(a.messages[3]["content"][3]["type"], "tool_use");
+        assert_eq!(
+            a.messages[3]["content"],
+            json!([{"type": "text", "text": "Kein Array"}])
+        );
+        assert_eq!(a.messages[4]["content"][0]["type"], "thinking");
+        assert_eq!(a.messages[4]["content"][1]["type"], "redacted_thinking");
+        assert_eq!(a.messages[4]["content"][2]["text"], "Original");
+        assert_eq!(a.messages[4]["content"][3]["type"], "tool_use");
     }
 
     #[test]
