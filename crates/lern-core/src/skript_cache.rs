@@ -286,21 +286,31 @@ fn filtere_notations_delta(wert: &Value) -> Vec<String> {
     out
 }
 
-fn pruefe_quelle<'a>(vault: &Vault, quelle: &'a str) -> Result<&'a str> {
+/// Validates `quelle`, refuses held-back exams, and resolves a short PDF name (`Skript.pdf`)
+/// to its canonical vault source (`Optik/Skript.pdf`) via [`pdf::fund`], falling back to the
+/// trimmed input when the PDF is absent.
+pub(crate) fn kanonische_quelle(vault: &Vault, quelle: &str) -> Result<(String, Option<PathBuf>)> {
     let quelle = quelle.trim();
     if !pdf::gueltige_quelle(quelle) {
         return Err(abgelehnt(format!("Ungültige PDF-Quelle: `{quelle}`")));
     }
     pdftext::nicht_verdeckt(vault, quelle)?;
-    Ok(quelle)
+    match pdf::fund(vault, quelle)? {
+        Some(fund) => {
+            if fund.quelle != quelle {
+                pdftext::nicht_verdeckt(vault, &fund.quelle)?;
+            }
+            Ok((fund.quelle, Some(fund.pfad)))
+        }
+        None => Ok((quelle.to_string(), None)),
+    }
 }
 
 /// Checks freshness of the local preprocessing cache using `pdftext`'s `size-mtime` stamp.
 pub fn status(vault: &Vault, quelle: &str) -> Result<SkriptVorverarbeitungStatus> {
-    let quelle = pruefe_quelle(vault, quelle)?;
-    let pfad = pdf::finde(vault, quelle)?;
+    let (quelle, pfad) = kanonische_quelle(vault, quelle)?;
     let stempel_aktuell = pfad.as_deref().and_then(pdftext::stempel);
-    let cache = lese_roh(vault, quelle)?;
+    let cache = lese_roh(vault, &quelle)?;
     let (status, stempel_cache, hat_notations_delta, hat_toc, toc_eintraege, formeln_anzahl) =
         match cache {
             None => (CacheStatus::Fehlt, None, false, false, 0, 0),
@@ -321,7 +331,7 @@ pub fn status(vault: &Vault, quelle: &str) -> Result<SkriptVorverarbeitungStatus
             }
         };
     Ok(SkriptVorverarbeitungStatus {
-        quelle: quelle.to_string(),
+        quelle,
         status,
         stempel_aktuell,
         stempel_cache,
@@ -334,11 +344,11 @@ pub fn status(vault: &Vault, quelle: &str) -> Result<SkriptVorverarbeitungStatus
 
 /// Returns the cached preprocessing artifact only when it matches the PDF's current `size-mtime` stamp.
 pub fn lesen_aktuell(vault: &Vault, quelle: &str) -> Result<Option<SkriptCache>> {
-    let quelle = pruefe_quelle(vault, quelle)?;
-    let Some(c) = lese_roh(vault, quelle)? else {
+    let (quelle, pfad) = kanonische_quelle(vault, quelle)?;
+    let Some(c) = lese_roh(vault, &quelle)? else {
         return Ok(None);
     };
-    let jetzt = pdf::finde(vault, quelle)?.and_then(|p| pdftext::stempel(&p));
+    let jetzt = pfad.as_deref().and_then(pdftext::stempel);
     Ok((jetzt.as_deref() == Some(c.stempel.as_str())).then_some(c))
 }
 
@@ -349,20 +359,19 @@ pub fn notations_delta_setzen(
     quelle: &str,
     zeilen: &[String],
 ) -> Result<Vec<String>> {
-    let quelle = pruefe_quelle(vault, quelle)?;
+    let (quelle, pfad) = kanonische_quelle(vault, quelle)?;
     let sauber = bereinige_notations_delta(zeilen)?;
-    let pfad = pdf::finde(vault, quelle)?
-        .ok_or_else(|| abgelehnt(format!("Kein lokales PDF namens {quelle}.")))?;
+    let pfad = pfad.ok_or_else(|| abgelehnt(format!("Kein lokales PDF namens {quelle}.")))?;
     let stempel = pdftext::stempel(&pfad)
         .ok_or_else(|| abgelehnt(format!("Zeitstempel für {quelle} nicht lesbar.")))?;
-    let cache = match lese_roh(vault, quelle)?.filter(|c| c.stempel == stempel) {
+    let cache = match lese_roh(vault, &quelle)?.filter(|c| c.stempel == stempel) {
         Some(mut c) => {
             c.notations_delta = sauber.clone();
             c
         }
         None => SkriptCache {
             schema: SCHEMA,
-            quelle: quelle.to_string(),
+            quelle,
             stempel,
             seiten: 0,
             notations_delta: sauber.clone(),
@@ -585,18 +594,17 @@ pub fn formeln_aus_text(seiten: &[SeitenText]) -> Vec<FormelEintrag> {
 /// Builds the bounded input for one cheap script-preprocessing model call.
 /// Bookmarks and readable tables of contents are resolved deterministically first.
 pub fn auftrag(vault: &Vault, quelle: &str) -> ki::Result<Auftrag> {
-    let quelle = pruefe_quelle(vault, quelle)?;
-    let pfad = pdf::finde(vault, quelle)?
-        .ok_or_else(|| abgelehnt(format!("Kein lokales PDF namens {quelle}.")))?;
+    let (quelle, pfad) = kanonische_quelle(vault, quelle)?;
+    let pfad = pfad.ok_or_else(|| abgelehnt(format!("Kein lokales PDF namens {quelle}.")))?;
     let stempel = pdftext::stempel(&pfad)
         .ok_or_else(|| abgelehnt(format!("Zeitstempel für {quelle} nicht lesbar.")))?;
-    let Some((gesamt, marken)) = pdftext::lesezeichen(vault, quelle)? else {
+    let Some((gesamt, marken)) = pdftext::lesezeichen(vault, &quelle)? else {
         return Err(abgelehnt("Das PDF lässt sich nicht lesen.").into());
     };
-    let (alle_seiten, labels) = match pdftext::aktuell_mit_kopf(vault, quelle)? {
+    let (alle_seiten, labels) = match pdftext::aktuell_mit_kopf(vault, &quelle)? {
         Some((kopf, s)) => (s, kopf.labels),
         None => (
-            pdftext::seiten_jetzt(vault, quelle, &[(1, gesamt.min(VORLAUF_SEITEN))])?
+            pdftext::seiten_jetzt(vault, &quelle, &[(1, gesamt.min(VORLAUF_SEITEN))])?
                 .unwrap_or_default(),
             Vec::new(),
         ),
@@ -649,7 +657,7 @@ pub fn auftrag(vault: &Vault, quelle: &str) -> ki::Result<Auftrag> {
     }
 
     Ok(Auftrag {
-        quelle: quelle.to_string(),
+        quelle,
         stempel,
         seiten: gesamt,
         toc_vorhanden,
@@ -793,7 +801,7 @@ fn filtere_formeln(wert: &Value, seiten: u32) -> Vec<FormelEintrag> {
 /// deterministic formula candidates while appending new valid model entries, and writes the
 /// local cache atomically.
 pub fn annehmen(vault: &Vault, auftrag: &Auftrag, eingabe: &Value) -> Result<SkriptCache> {
-    let quelle = pruefe_quelle(vault, &auftrag.quelle)?;
+    let (quelle, _) = kanonische_quelle(vault, &auftrag.quelle)?;
     if !gueltiger_stempel(&auftrag.stempel) {
         return Err(abgelehnt(format!(
             "Ungültiger Zeitstempel: `{}`",
@@ -826,7 +834,7 @@ pub fn annehmen(vault: &Vault, auftrag: &Auftrag, eingabe: &Value) -> Result<Skr
     }
     let cache = SkriptCache {
         schema: SCHEMA,
-        quelle: quelle.to_string(),
+        quelle,
         stempel: auftrag.stempel.clone(),
         seiten: auftrag.seiten,
         notations_delta,
