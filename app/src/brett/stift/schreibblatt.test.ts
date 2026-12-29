@@ -431,6 +431,57 @@ describe("2-Layer Canvas Engine & HiDPI Export", () => {
     HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
     expect(() => exportiereSeiteAlsCanvas(daten.seiten[0], "kariert")).toThrow(/Canvas-Kontext/i);
   });
+
+  it("releases offscreen export canvas backing store on success, toDataURL error, and unavailable 2D context (VF-22)", () => {
+    const created: HTMLCanvasElement[] = [];
+    const origCreateElement = document.createElement.bind(document);
+    const createSpy = vi.spyOn(document, "createElement").mockImplementation(((tagName: string, options?: ElementCreationOptions) => {
+      const el = origCreateElement(tagName, options);
+      if (tagName.toLowerCase() === "canvas") created.push(el as HTMLCanvasElement);
+      return el;
+    }) as typeof document.createElement);
+
+    try {
+      let daten = erstelleSchreibblatt("VF22", "kariert");
+      daten = fuegeStrichHinzu(daten, makeStroke("VF22_S1", false));
+
+      HTMLCanvasElement.prototype.getContext = vi.fn(() =>
+        makeMockCtx() as unknown as CanvasRenderingContext2D,
+      ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+
+      // Success path: dimensions are populated during toDataURL and cleared immediately afterward.
+      let sizeDuringExport: [number, number] | null = null;
+      HTMLCanvasElement.prototype.toDataURL = vi.fn(function (this: HTMLCanvasElement, mime?: string) {
+        sizeDuringExport = [this.width, this.height];
+        return `data:${mime ?? "image/png"};base64,OK`;
+      });
+      expect(exportiereSeiteAlsDataUrl(daten.seiten[0], "kariert", { format: "png", skala: 2 })).toBe(
+        "data:image/png;base64,OK",
+      );
+      expect(sizeDuringExport).toEqual([SEITE_BREITE * 2, SEITE_HOEHE * 2]);
+      expect(created).toHaveLength(1);
+      expect(created[0].width).toBe(0);
+      expect(created[0].height).toBe(0);
+
+      // Error path 1: toDataURL throws -> backing store is still released.
+      HTMLCanvasElement.prototype.toDataURL = vi.fn(() => {
+        throw new Error("tainted canvas");
+      });
+      expect(() => exportiereSeiteAlsDataUrl(daten.seiten[0], "kariert")).toThrow(/tainted canvas/);
+      expect(created).toHaveLength(2);
+      expect(created[1].width).toBe(0);
+      expect(created[1].height).toBe(0);
+
+      // Error path 2: getContext returns null -> backing store is still released.
+      HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+      expect(() => exportiereSeiteAlsDataUrl(daten.seiten[0], "kariert")).toThrow(/Canvas-Kontext/i);
+      expect(created).toHaveLength(3);
+      expect(created[2].width).toBe(0);
+      expect(created[2].height).toBe(0);
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
 });
 
 describe("Vault-Persistenz, Pfad-Schutz, Migration & Vault-gescopeter Fallback (VF-23)", () => {
