@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { autoSyncStand, beiAutoSync, type AutoStand } from "../api";
 import { syncJetzt } from "../einstellungen/befehle";
-import { zeitpunktText } from "../einstellungen/meldungen";
+import { fehlerText, zeitpunktText } from "../einstellungen/meldungen";
 import { meldeAppFehler } from "../feedback/konsole";
 import { KonfliktDialog } from "../sync/KonfliktDialog";
 import { syncV2Store } from "../sync/store";
@@ -20,6 +20,8 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   const [konflikteOffen, setKonflikteOffen] = useState(false);
   // Manual git sync in flight: its outcome arrives as an auto-sync event (`Botschaft::NachHand`).
   const [gitLaeuft, setGitLaeuft] = useState(false);
+  // Guards a double click within one render tick, before `gitLaeuft` disables the button.
+  const gitLaeuftRef = useRef(false);
   const knopfRef = useRef<HTMLButtonElement>(null);
   // Re-renders the "heute 08:12" of the last sync after midnight; once a minute is plenty.
   const [jetzt, setJetzt] = useState(() => new Date());
@@ -95,18 +97,34 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   if (gitLaeuft && !v2Aktiv) z = { ...z, text: "Gleicht ab …", art: "laeuft" };
   const kannJetzt = v2Aktiv || gitZeichen !== null;
   const zuletzt = v2Aktiv && v2.zuletzt ? ` Zuletzt abgeglichen ${zeitpunktText(v2.zuletzt, jetzt)}.` : "";
+  // A paused Sync v2 does not sync (like "Jetzt abgleichen" in the popover); a conflict opens its dialog.
+  const v2Konflikt = v2Aktiv && !v2.pausiert && v2.stand === "konflikt";
+  const jetztGesperrt = z.art === "laeuft" || (v2Aktiv && v2.pausiert);
+  const klickHinweis = jetztGesperrt || v2Konflikt ? "" : " Klicken: jetzt abgleichen.";
 
   /** #3119: one click syncs at once, through the same paths as the popover and the settings. */
   function jetztAbgleichen() {
+    if (v2Konflikt) {
+      setKonflikteOffen(true);
+      return;
+    }
     if (v2Aktiv) {
       void syncV2Store.jetztAbgleichen();
       return;
     }
+    if (gitLaeuftRef.current) return;
+    gitLaeuftRef.current = true;
     setGitLaeuft(true);
-    // A failure is shown by the auto-sync event that follows, so it is not reported twice here.
     syncJetzt()
-      .catch(() => {})
-      .finally(() => setGitLaeuft(false));
+      .catch((e) => {
+        // Usually the auto-sync event that follows shows the failure. With auto-sync switched off
+        // the backend only sends `aus` (sicherung.rs, `nach_hand`), so the button reports it.
+        if (stand?.art === "aus") meldeAppFehler("sync", fehlerText(e));
+      })
+      .finally(() => {
+        gitLaeuftRef.current = false;
+        setGitLaeuft(false);
+      });
   }
 
   useEffect(() => {
@@ -149,9 +167,9 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
           type="button"
           className={`sync-jetzt ${z.art}`}
           aria-label="Jetzt abgleichen"
-          title={`${z.text}. ${z.titel}${zuletzt} Klicken: jetzt abgleichen.`}
+          title={`${z.text}. ${z.titel}${zuletzt}${klickHinweis}`}
           data-testid="sync-jetzt"
-          disabled={z.art === "laeuft"}
+          disabled={jetztGesperrt}
           onClick={jetztAbgleichen}
         >
           {/* A cloud, not circling arrows: those already mean "Karten wiederholen" in the header. */}

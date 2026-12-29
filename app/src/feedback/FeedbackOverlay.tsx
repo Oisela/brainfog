@@ -258,8 +258,10 @@ export function FeedbackOverlay({
         onGesendetRef.current = null;
         zustand.current.mitLog = false;
         zustand.current.mitBild = true;
+        zustand.current.rueckmeldung = false;
         setMitLog(false);
         setMitBild(true);
+        setRueckmeldung(false);
       }
       return;
     }
@@ -367,8 +369,10 @@ export function FeedbackOverlay({
           onGesendetRef.current = null;
           zustand.current.mitLog = false;
           zustand.current.mitBild = true;
+          zustand.current.rueckmeldung = false;
           setMitLog(false);
           setMitBild(true);
+          setRueckmeldung(false);
         }
         setAnsicht("neu");
         if (a.neuerung) neuerung.current = a.neuerung;

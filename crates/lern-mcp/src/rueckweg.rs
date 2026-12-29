@@ -471,6 +471,31 @@ mod tests {
     }
 
     #[test]
+    fn wished_reply_is_marked_in_list() {
+        let (d, w) = beispiel();
+        let wunsch_id = "01JD0000000000000000000003";
+        schreibe(
+            d.path(),
+            &format!("eingang/feedback/{ID}-ohne.md"),
+            &feedback_text(ID),
+        );
+        schreibe(
+            d.path(),
+            &format!("eingang/feedback/{wunsch_id}-wunsch.md"),
+            &feedback_text(wunsch_id).replace(
+                "art: aussehen\n",
+                "art: aussehen\nrueckmeldung_gewuenscht: true\n",
+            ),
+        );
+        let liste = json(&w.feedback_liste(false, None).unwrap());
+        let eintraege = liste["feedback"].as_array().unwrap();
+        let ohne = eintraege.iter().find(|e| e["id"] == ID).unwrap();
+        let wunsch = eintraege.iter().find(|e| e["id"] == wunsch_id).unwrap();
+        assert!(ohne.get("rueckmeldung_gewuenscht").is_none());
+        assert_eq!(wunsch["rueckmeldung_gewuenscht"], true);
+    }
+
+    #[test]
     fn only_feedback_files_are_answered() {
         let (d, w) = beispiel();
         // A note elsewhere with the same id stays untouched, there is no feedback with it.

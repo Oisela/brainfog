@@ -11,10 +11,12 @@ const m = vi.hoisted(() => ({
   syncJetzt: vi.fn(),
   syncV2Abgleichen: vi.fn(),
   syncV2KonfigLesen: vi.fn(),
+  meldeAppFehler: vi.fn(),
 }));
 
 vi.mock("../api", () => ({ autoSyncStand: async () => m.stand, beiAutoSync: async () => () => {} }));
 vi.mock("../einstellungen/befehle", () => ({ syncJetzt: m.syncJetzt }));
+vi.mock("../feedback/konsole", () => ({ meldeAppFehler: m.meldeAppFehler }));
 vi.mock("../sync/befehle", async (orig) => ({
   ...(await orig<typeof import("../sync/befehle")>()),
   syncV2Abgleichen: m.syncV2Abgleichen,
@@ -33,6 +35,7 @@ describe("SyncZeichen: sync-now button in the header (#3119)", () => {
     m.stand = null;
     m.syncJetzt.mockReset();
     m.syncV2Abgleichen.mockReset();
+    m.meldeAppFehler.mockReset();
     m.syncV2KonfigLesen.mockReset().mockRejectedValue(new Error("kein vault"));
     ziel = document.createElement("div");
     document.body.appendChild(ziel);
@@ -94,5 +97,74 @@ describe("SyncZeichen: sync-now button in the header (#3119)", () => {
     await zeige();
     expect(jetzt()!.className).toContain("fehler");
     expect(jetzt()!.title).toContain("Sync-Fehler");
+  });
+
+  it("reports a failed click itself while auto-sync is off (no error event follows)", async () => {
+    m.stand = { art: "aus", grund: "schalter" } as AutoStand;
+    m.syncJetzt.mockRejectedValue(new Error("Keine Verbindung zum Remote."));
+    await zeige();
+    await act(async () => jetzt()!.click());
+    expect(m.meldeAppFehler).toHaveBeenCalledWith("sync", "Keine Verbindung zum Remote.");
+  });
+
+  it("leaves a failed click to the auto-sync event while auto-sync is on", async () => {
+    m.stand = { art: "synchron", offen: false, zuletzt: null } as AutoStand;
+    m.syncJetzt.mockRejectedValue(new Error("Netz weg."));
+    await zeige();
+    await act(async () => jetzt()!.click());
+    expect(m.meldeAppFehler).not.toHaveBeenCalled();
+  });
+
+  it("starts only one git sync on a double click", async () => {
+    m.stand = { art: "synchron", offen: true, zuletzt: null } as AutoStand;
+    m.syncJetzt.mockImplementation(() => new Promise<void>(() => {}));
+    await zeige();
+    const k = jetzt()!;
+    await act(async () => {
+      k.click();
+      k.click();
+    });
+    expect(m.syncJetzt).toHaveBeenCalledTimes(1);
+  });
+
+  it("is disabled and promises no click while Sync v2 is paused", async () => {
+    m.syncV2KonfigLesen.mockResolvedValue({ konfig: { ziel: "s3" }, hat_geheimnis: true, hat_e2e_schluessel: false });
+    syncV2Store.setzePausiert(true);
+    await zeige();
+    const k = jetzt()!;
+    expect(k.disabled).toBe(true);
+    expect(k.title).toContain("Sync pausiert");
+    expect(k.title).not.toContain("Klicken: jetzt abgleichen");
+  });
+
+  it("opens the conflict dialog instead of syncing again on a Sync v2 conflict", async () => {
+    m.syncV2KonfigLesen.mockResolvedValue({ konfig: { ziel: "s3" }, hat_geheimnis: true, hat_e2e_schluessel: false });
+    m.syncV2Abgleichen.mockResolvedValue({
+      konflikte: [{ pfad: "notizen/a.md", lokal: "a\n", remote: "b\n", markiert: "", bloecke: [], ist_binaer: false }],
+      hochgeladen: [],
+      heruntergeladen: [],
+      zusammengefuehrt: [],
+      lokal_geloescht: [],
+      remote_geloescht: [],
+    });
+    await zeige();
+    await act(async () => jetzt()!.click());
+    const k = jetzt()!;
+    expect(k.className).toContain("warnung");
+    expect(k.title).toContain("Sync-Konflikte zu lösen");
+    expect(k.title).not.toContain("Klicken: jetzt abgleichen");
+    expect(document.querySelector('[aria-labelledby="konflikt-dialog-titel"]')).toBeNull();
+
+    await act(async () => k.click());
+    expect(m.syncV2Abgleichen).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[aria-labelledby="konflikt-dialog-titel"]')).not.toBeNull();
+  });
+
+  it("promises no click while a sync runs", async () => {
+    m.stand = { art: "synchron", offen: true, zuletzt: null } as AutoStand;
+    m.syncJetzt.mockImplementation(() => new Promise<void>(() => {}));
+    await zeige();
+    await act(async () => jetzt()!.click());
+    expect(jetzt()!.title).not.toContain("Klicken: jetzt abgleichen");
   });
 });

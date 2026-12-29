@@ -3003,7 +3003,7 @@ impl LernServer {
     }
     #[tool(
         name = "feedback_liste",
-        description = "Feedback aus der App (`eingang/feedback/`), das neueste zuerst: je Eintrag id, titel, art, status (neu|geplant|in-arbeit|erledigt|verworfen), erstellt, ansicht, antwort, antwort_am, bei Kommentaren zu Bau › Features auch feature, unterpunkt und text (Ids der früheren Seite Bau › Features), bei Feedback zu einer Neuerung aus Bau › Neuerungen auch neuerung (deren id), und `extern: true` (vom Nutzer zum öffentlichen Teilen freigegeben, noch nicht veröffentlicht; fehlt = privat). Filter: offen, status. Den ganzen Text liefert `lies` mit der id.",
+        description = "Feedback aus der App (`eingang/feedback/`), das neueste zuerst: je Eintrag id, titel, art, status (neu|geplant|in-arbeit|erledigt|verworfen), erstellt, ansicht, antwort, antwort_am, bei Kommentaren zu Bau › Features auch feature, unterpunkt und text (Ids der früheren Seite Bau › Features), bei Feedback zu einer Neuerung aus Bau › Neuerungen auch neuerung (deren id), und `extern: true` (vom Nutzer zum öffentlichen Teilen freigegeben, noch nicht veröffentlicht; fehlt = privat) und `rueckmeldung_gewuenscht: true` (der Nutzer wünscht eine Antwort oder eine A/B/C-Vorschau von der Leitung; fehlt = kein Wunsch, die Leitung entscheidet selbst). Filter: offen, status. Den ganzen Text liefert `lies` mit der id.",
         annotations(
             title = "Feedback",
             read_only_hint = true,
