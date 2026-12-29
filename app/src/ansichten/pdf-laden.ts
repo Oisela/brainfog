@@ -295,6 +295,7 @@ export function istAbbruchFehler(e: unknown): boolean {
 
 interface LaufendeLadung {
   stempel: string;
+  wartende: number;
   promise: Promise<CacheEintrag>;
 }
 
@@ -426,11 +427,12 @@ export async function oeffnePdfGecacht(opts: {
 
   const laufend = laufendeLadungen.get(opts.schluessel);
   if (laufend && laufend.stempel === stempel) {
+    laufend.wartende++;
     const eintrag = await laufend.promise;
     if (!eintrag.veraltet && dokCache.get(opts.schluessel) === eintrag) {
-      return nimmTreffer(eintrag);
+      dokCache.delete(eintrag.schluessel);
+      dokCache.set(eintrag.schluessel, eintrag);
     }
-    eintrag.aktiv++;
     return {
       dokument: baueDokumentHandle(eintrag, () => gebeFrei(eintrag)),
       stand: eintrag.stand,
@@ -438,7 +440,7 @@ export async function oeffnePdfGecacht(opts: {
     };
   }
 
-  const lauf: LaufendeLadung = { stempel, promise: null! };
+  const lauf: LaufendeLadung = { stempel, wartende: 1, promise: null! };
   laufendeLadungen.set(opts.schluessel, lauf);
   lauf.promise = (async () => {
     try {
@@ -450,11 +452,13 @@ export async function oeffnePdfGecacht(opts: {
       try {
         const [dokument, stand] = await Promise.all([aufgabe.promise, standPromise]);
         const eintrag = erstelleCacheEintrag(opts.schluessel, stempel, pdfjs, aufgabe, dokument, stand);
-        eintrag.aktiv = 0;
+        // Reserve all waiting callers synchronously before inserting into dokCache so same-tick invalidation cannot destroy it.
+        eintrag.aktiv = lauf.wartende;
         if (laufendeLadungen.get(opts.schluessel) === lauf) {
           const alt = dokCache.get(opts.schluessel);
           if (alt) verwerfeEintrag(alt);
           dokCache.set(opts.schluessel, eintrag);
+          verdraengeUeberschuss(opts.maxEintraege ?? MAX_CACHE_DOKUMENTE);
         } else {
           eintrag.veraltet = true;
         }
@@ -471,8 +475,6 @@ export async function oeffnePdfGecacht(opts: {
   })();
 
   const eintrag = await lauf.promise;
-  eintrag.aktiv++;
-  if (!eintrag.veraltet) verdraengeUeberschuss(opts.maxEintraege ?? MAX_CACHE_DOKUMENTE);
 
   return {
     dokument: baueDokumentHandle(eintrag, () => gebeFrei(eintrag)),

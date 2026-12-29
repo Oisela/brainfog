@@ -348,6 +348,39 @@ describe("LRU-PDF-Dokument-Cache (#2579)", () => {
     r.dokument.schliesse();
     expect(mockState.created[0].destroy).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps active count > 0 before inserting into cache so same-tick invalidation does not destroy in-use doc (VF-19)", async () => {
+    let resolveVersion!: (v: string) => void;
+    let versionPromise!: Promise<string>;
+    const lesen = vi.fn(async () => new ArrayBuffer(16));
+    const meta = async () => ({ mtimeMs: 42, groesse: 16 });
+    const version = vi.fn(() => {
+      versionPromise = new Promise<string>((resolve) => {
+        resolveVersion = resolve;
+      });
+      return versionPromise;
+    });
+
+    const p1 = oeffnePdfGecacht({ schluessel: "pdf:race.pdf", meta, lesen, version });
+    const p2 = oeffnePdfGecacht({ schluessel: "pdf:race.pdf", meta, lesen, version });
+
+    // Wait until version() has been called and Promise.all is subscribed.
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    // Fire pdfCacheUngueltig in the microtask right after dokCache.set, before p1/p2 resume from await.
+    void versionPromise.then(() => Promise.resolve().then(() => pdfCacheUngueltig("pdf:race.pdf")));
+    resolveVersion("sha-race");
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    // Neither caller may receive an already-destroyed document.
+    expect(mockState.created[0].destroy).not.toHaveBeenCalled();
+    expect(pdfSofort("pdf:race.pdf", meta)).toBeNull();
+
+    r1.dokument.schliesse();
+    expect(mockState.created[0].destroy).not.toHaveBeenCalled();
+    r2.dokument.schliesse();
+    expect(mockState.created[0].destroy).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("Seiten-Vorrendern, Bitmap-Cache & Render-Abbruch (#2579)", () => {
