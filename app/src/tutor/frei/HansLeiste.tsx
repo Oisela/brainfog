@@ -354,7 +354,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const [liveblickAbgeloest, setLiveblickAbgeloest] = useState(false);
   const [liveblickAntwort, setLiveblickAntwort] = useState<string | null>(null);
   const liveblickAktionenRef = useRef<LiveBlickAktionen | null>(null);
-  const liveblickWartetAntwortRef = useRef(false);
+  const liveblickWartetAntwortRef = useRef<{
+    vorherLaenge: number;
+    vorherLetzter: { frage: string; antwort: string } | undefined;
+    chatId: string | null;
+  } | null>(null);
   const wartenderLiveBlickRef = useRef<LiveBlickBlick | null>(null);
   const letztesLiveKuerzelRef = useRef<{ art: string; zeit: number } | null>(null);
   const liveblickKanalRef = useRef<BroadcastChannel | null>(null);
@@ -883,6 +887,28 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     };
     return () => kanal.close();
   }, [belegt]);
+  function sendeLiveBlickAnTutor(text: string, anhaenge?: AngehaengtesBild[]) {
+    const aktStand = freiSteuerung.zustand().stand;
+    const sichtbarVorher = aktStand?.verlauf.filter((e) => !istVerdeckteRunde(e.frage)) ?? [];
+    const wartet = {
+      vorherLaenge: sichtbarVorher.length,
+      vorherLetzter: sichtbarVorher.at(-1),
+      chatId: aktStand?.chat_id ?? null,
+    };
+    liveblickWartetAntwortRef.current = wartet;
+    void sendeFrei(text, undefined, anhaenge).then(
+      (ok) => {
+        if (!ok && liveblickWartetAntwortRef.current === wartet) {
+          liveblickWartetAntwortRef.current = null;
+        }
+      },
+      () => {
+        if (liveblickWartetAntwortRef.current === wartet) {
+          liveblickWartetAntwortRef.current = null;
+        }
+      },
+    );
+  }
   function sendeLiveBlick(blick: LiveBlickBlick) {
     if (!blick.erzwungen && (freiSteuerung.laeuft() || ref.current.beschaeftigt)) {
       wartenderLiveBlickRef.current = blick;
@@ -898,8 +924,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           `Ich habe weiter geschrieben (${blick.quelleTitel}: ${blick.zeile}). Schau kurz drauf.`,
           `I wrote something new (${blick.quelleTitel}: ${blick.zeile}). Take a quick look.`,
         );
-    liveblickWartetAntwortRef.current = true;
-    void sendeFrei(text, undefined, [
+    sendeLiveBlickAnTutor(text, [
       {
         schluessel: ++naechstesBild,
         name: blick.quelleTitel,
@@ -909,7 +934,6 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     ]);
   }
   function sendeLiveBlickFrage(text: string, pngBase64: string | null, quelleTitel: string) {
-    liveblickWartetAntwortRef.current = true;
     const anhaenge = pngBase64
       ? [
           {
@@ -920,7 +944,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           },
         ]
       : undefined;
-    void sendeFrei(text, undefined, anhaenge);
+    sendeLiveBlickAnTutor(text, anhaenge);
   }
   async function uebernehmeLiveBlickAufWhiteboard(pngBase64: string) {
     try {
@@ -965,6 +989,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       } else if (msg.art === "mikro") {
         void leiste.schalteLive();
       } else if (msg.art === "beenden") {
+        liveblickWartetAntwortRef.current = null;
         wartenderLiveBlickRef.current = null;
         liveblickAktionenRef.current?.beendetVonAussen();
       }
@@ -976,13 +1001,25 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   }, [belegt]);
   useEffect(() => {
     if (beschaeftigt) return;
-    if (liveblickWartetAntwortRef.current) {
+    const wartet = liveblickWartetAntwortRef.current;
+    if (wartet) {
+      liveblickWartetAntwortRef.current = null;
+      const gleicherChat = wartet.chatId === null || (stand?.chat_id ?? null) === wartet.chatId;
       const sichtbar = stand?.verlauf.filter((e) => !istVerdeckteRunde(e.frage)) ?? [];
-      const antwortText = trenneWerkzeuge(sichtbar.at(-1)?.antwort ?? "").text;
-      if (antwortText) {
-        liveblickWartetAntwortRef.current = false;
-        setLiveblickAntwort(antwortText);
-        liveblickKanalRef.current?.postMessage({ art: "antwort", text: antwortText } satisfies LiveBlickNachricht);
+      const letzter = sichtbar.at(-1);
+      const hatNeueAntwort =
+        gleicherChat &&
+        letzter !== undefined &&
+        (sichtbar.length > wartet.vorherLaenge ||
+          (sichtbar.length === wartet.vorherLaenge &&
+            wartet.vorherLetzter !== undefined &&
+            (letzter.frage !== wartet.vorherLetzter.frage || letzter.antwort !== wartet.vorherLetzter.antwort)));
+      if (hatNeueAntwort) {
+        const antwortText = trenneWerkzeuge(letzter.antwort).text.trim();
+        if (antwortText) {
+          setLiveblickAntwort(antwortText);
+          liveblickKanalRef.current?.postMessage({ art: "antwort", text: antwortText } satisfies LiveBlickNachricht);
+        }
       }
     }
     if (wartenderLiveBlickRef.current) {
@@ -990,7 +1027,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       wartenderLiveBlickRef.current = null;
       liveblickHandlersRef.current.sendeLiveBlick(naechster);
     }
-  }, [beschaeftigt, stand?.verlauf]);
+  }, [beschaeftigt, stand?.verlauf, stand?.chat_id]);
   const verarbeiteLiveKuerzel = useCallback((art: "start" | "schauen" | "mikro") => {
     const jetzt = Date.now();
     if (letztesLiveKuerzelRef.current?.art === art && jetzt - letztesLiveKuerzelRef.current.zeit < 150) {
@@ -999,6 +1036,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     letztesLiveKuerzelRef.current = { art, zeit: jetzt };
     if (art === "start") {
       if (ref.current.liveblickQuelle !== null) {
+        liveblickWartetAntwortRef.current = null;
         wartenderLiveBlickRef.current = null;
         void liveblickAktionenRef.current?.stoppen();
         liveblickKanalRef.current?.postMessage({ art: "beenden" } satisfies LiveBlickNachricht);
@@ -1034,6 +1072,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     };
   }, [belegt, verarbeiteLiveKuerzel]);
   function neuerChat() {
+    liveblickWartetAntwortRef.current = null;
     setEingabe("");
     setBilder([]);
     setHinweis(null);
@@ -1213,6 +1252,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         wurzel.current?.querySelector<HTMLInputElement>('[data-testid="blatt-datei"]')?.click();
         return;
       case "neu":
+        liveblickWartetAntwortRef.current = null;
         void freiSteuerung.leeren();
         return;
       case "sitzung":
@@ -1581,6 +1621,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 setLiveblickOffen(true);
               }
             } else {
+              liveblickWartetAntwortRef.current = null;
               wartenderLiveBlickRef.current = null;
               setLiveblickAbgeloest(false);
               setLiveblickOffen(false);
@@ -1600,6 +1641,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             void liveblickFensterOeffnen("schreibblatt").catch((e) => setHinweis(String(e)));
           }}
           onBeendet={() => {
+            liveblickWartetAntwortRef.current = null;
             wartenderLiveBlickRef.current = null;
             setLiveblickAbgeloest(false);
             setLiveblickOffen(false);
