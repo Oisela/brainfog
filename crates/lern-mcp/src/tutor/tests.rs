@@ -6029,3 +6029,239 @@ fn bf_t21_tutor_suche_forwards_weak_pdf_hit_hinweis() {
         "expected forwarded weak-hit hinweis, got: {hit}"
     );
 }
+
+/// IDX-02 (Karte 3347): warm-path `TutorKasten::suche` runs `< 5 ms` with 0 `pdf::bestand()` walks
+/// and 0 `.jsonl` full parses, returns compact `ausschnitt` (<= 300 chars) + `seite` for scripts
+/// and lecture PDFs, keeps exam/exercise/solution PDFs strictly snippet-free, and 100% blocks
+/// `unberuehrt`, `aufgespart`, and `lesen: false`.
+#[test]
+fn idx_02_warm_path_tutor_suche_fast_script_snippets_and_strict_blocks() {
+    use lern_core::bretter::{fachgrenze::Fachgrenze, whiteboards};
+    use lern_core::dateien::{self, Schalter};
+    use lern_core::index::Index;
+    use std::time::Instant;
+
+    let (d, w_base) = beispiel();
+    let v = w_base.vault();
+    v.set_device("pc").unwrap();
+
+    let drive = tempfile::tempdir().unwrap();
+    for dir in ["19-Optik", "Privat"] {
+        std::fs::create_dir_all(drive.path().join(dir)).unwrap();
+    }
+    for q in [
+        "19-Optik/Skript.pdf",
+        "19-Optik/Vorlesung_03.pdf",
+        "19-Optik/Uebungsblatt_02.pdf",
+        "19-Optik/Klausur_Offen.pdf",
+        "19-Optik/Loesung_02.pdf",
+        "19-Optik/Klausur_Geheim.pdf",
+        "19-Optik/Aufgespart_Probe.pdf",
+        "Privat/Geheim_Skript.pdf",
+    ] {
+        std::fs::write(drive.path().join(q), "%PDF-1.4").unwrap();
+    }
+    let dv = dateien::einrichten(v, drive.path()).unwrap().id;
+    dateien::schalter_setzen(v, dv, "19-Optik", Schalter::Cortex, true).unwrap();
+    dateien::einlesen(v, dv).unwrap();
+
+    let lang = format!(
+        "Fresnelsche Zonenplatte fokussiert monochromatisches Licht durch konstruktive Interferenz. {}",
+        "Wellenoptik Herleitung der Brennweite mit Zonenradien. ".repeat(10)
+    );
+    assert!(lang.chars().count() > 350);
+
+    let seite = |nr, text: String| lern_core::quelltext::SeitenText { seite: nr, text };
+    lern_core::pdftext::ablegen(
+        v,
+        "19-Optik/Skript.pdf",
+        &[seite(1, "Inhalt".into()), seite(7, lang)],
+    )
+    .unwrap();
+    for (q, nr, text) in [
+        (
+            "19-Optik/Vorlesung_03.pdf",
+            3,
+            "Vorlesung ueber Zonenplatte und Beugungsgitter",
+        ),
+        (
+            "19-Optik/Uebungsblatt_02.pdf",
+            1,
+            "Aufgabe 1 Zonenplatte Musterloesung geheim",
+        ),
+        (
+            "19-Optik/Klausur_Offen.pdf",
+            1,
+            "Altklausur Aufgabe Zonenplatte Mustertext",
+        ),
+        (
+            "19-Optik/Loesung_02.pdf",
+            1,
+            "Offizielle Loesung Zonenplatte Schritt eins",
+        ),
+        (
+            "19-Optik/Klausur_Geheim.pdf",
+            1,
+            "Unberuehrte Pruefung Zonenplatte geheim",
+        ),
+        (
+            "19-Optik/Aufgespart_Probe.pdf",
+            1,
+            "Aufgesparte Pruefung Zonenplatte geheim",
+        ),
+        (
+            "Privat/Geheim_Skript.pdf",
+            1,
+            "Privates Skript Zonenplatte vertraulich",
+        ),
+    ] {
+        lern_core::pdftext::ablegen(v, q, &[seite(nr, text.into())]).unwrap();
+    }
+
+    // Build v7 index before activating blocks so tests verify live filtering in warm-path.
+    let mut idx = Index::open(v).unwrap();
+    idx.refresh().unwrap();
+
+    let alle = dateien::dateien(v, dv).unwrap();
+    let id_von = |p: &str| alle.iter().find(|f| f.pfad == p).unwrap().kennung;
+    lern_core::cortex::einrichten(
+        v,
+        dv,
+        "19-Optik",
+        lern_core::cortex::Angaben {
+            aufgespart: vec![id_von("19-Optik/Aufgespart_Probe.pdf")],
+            loesung_zu: BTreeMap::from([(
+                id_von("19-Optik/Loesung_02.pdf"),
+                id_von("19-Optik/Uebungsblatt_02.pdf"),
+            )]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Refresh cortex_cache once so `loesung_zu` is visible in SQLite cache.
+    idx.refresh().unwrap();
+
+    // Mark `Klausur_Geheim.pdf` untouched and `Privat` `lesen: false` AFTER index refresh.
+    schreibe(
+        d.path(),
+        &format!("{FACH_ORDNER}/pruefungen/01M61H2E0000000000000000P7-geheim.md"),
+        &format!(
+            "---\nid: 01M61H2E0000000000000000P7\ntyp: pruefung\nschema: 1\ntitel: Geheim\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nlink: Klausur_Geheim.pdf\nteilaufgaben: []\n---\n"
+        ),
+    );
+    dateien::schalter_setzen(v, dv, "Privat", Schalter::Lesen, false).unwrap();
+
+    // Corrupt lines 2..end of `19-Optik/Skript.pdf`'s `.jsonl` (keep header line 1 intact)
+    // and add 200 extra PDFs on disk to catch any `.jsonl` full-parse or `pdf::bestand()` walk.
+    let skript_jsonl = v
+        .root()
+        .join(lern_core::pdftext::index_pfad("19-Optik/Skript.pdf"));
+    let kopf = std::fs::read_to_string(&skript_jsonl)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .to_string();
+    let muell = "{nicht-json}\n".repeat(4000);
+    std::fs::write(&skript_jsonl, format!("{kopf}\n{muell}")).unwrap();
+    let viel = drive.path().join("19-Optik/Alt");
+    std::fs::create_dir_all(&viel).unwrap();
+    for i in 0..200 {
+        std::fs::write(viel.join(format!("extra-{i:03}.pdf")), "%PDF").unwrap();
+    }
+
+    let brett = whiteboards::anlegen(v, "19-Optik", jetzt()).unwrap();
+    let shared_idx = std::sync::Arc::new(std::sync::Mutex::new(idx));
+    let w_warm = Werkzeuge::new(v.clone()).mit_geteiltem_index(std::sync::Arc::clone(&shared_idx));
+    let mut k = TutorKasten::mit_werkzeugen(w_warm, &skills::waehle(FREI), jetzt())
+        .unwrap()
+        .mit_grenze(Fachgrenze::neu(v, Some(&brett.id), None))
+        .mit_auftrag("Erklaer mir die Zonenplatte");
+
+    // Warm up lazy `Lage` once, then measure warm-path `TutorKasten::suche`.
+    let e = rufe(&mut k, "suche", json!({"text": "Zonenplatte"}));
+    assert!(!e.fehler, "{}", e.text);
+    let t = parse(&e.text);
+    let treffer = t["treffer"].as_array().unwrap();
+
+    let finde = |quelle: &str| {
+        treffer
+            .iter()
+            .find(|h| h["quelle"] == quelle)
+            .unwrap_or_else(|| panic!("expected hit {quelle} in {t}"))
+    };
+
+    // Scripts & lecture PDFs carry `seite` and a compact `ausschnitt` (<= 300 chars).
+    for (q, soll_seite) in [("19-Optik/Skript.pdf", 7), ("19-Optik/Vorlesung_03.pdf", 3)] {
+        let hit = finde(q);
+        assert_eq!(hit["seite"], soll_seite, "{hit}");
+        let ausschnitt = hit["ausschnitt"]
+            .as_str()
+            .unwrap_or_else(|| panic!("expected ausschnitt for {q}: {hit}"));
+        assert!(!ausschnitt.trim().is_empty(), "{hit}");
+        assert!(
+            ausschnitt.chars().count() <= 300,
+            "ausschnitt exceeded 300 chars ({}): {ausschnitt}",
+            ausschnitt.chars().count()
+        );
+        assert!(ausschnitt.to_lowercase().contains("zonenplatte"), "{hit}");
+    }
+
+    // Exercise sheets, open exams, and solution PDFs stay strictly snippet-free.
+    for q in [
+        "19-Optik/Uebungsblatt_02.pdf",
+        "19-Optik/Klausur_Offen.pdf",
+        "19-Optik/Loesung_02.pdf",
+    ] {
+        let hit = finde(q);
+        assert!(
+            hit.get("ausschnitt").is_none(),
+            "exam/sheet/solution {q} must stay snippet-free: {hit}"
+        );
+    }
+
+    // Withheld (`unberuehrt`), Cortex `aufgespart`, and `lesen: false` stay 100% blocked.
+    for blockiert in [
+        "Klausur_Geheim.pdf",
+        "Aufgespart_Probe.pdf",
+        "Geheim_Skript.pdf",
+    ] {
+        assert!(
+            !e.text.contains(blockiert),
+            "blocked PDF {blockiert} leaked: {}",
+            e.text
+        );
+    }
+
+    // `fundstelle` uses the v7 page and header stamp without full `.jsonl` parse.
+    assert_eq!(t["fundstelle"]["quelle"], "19-Optik/Skript.pdf", "{t}");
+    assert_eq!(t["fundstelle"]["seite"], 7, "{t}");
+
+    // Warm-path `TutorKasten::suche` latency (pure search without stage/trail fsync) must stay < 5 ms.
+    let k_still = TutorKasten::mit_werkzeugen(
+        Werkzeuge::new(v.clone()).mit_geteiltem_index(std::sync::Arc::clone(&shared_idx)),
+        &skills::waehle(FREI),
+        jetzt(),
+    )
+    .unwrap()
+    .ohne_buehne()
+    .mit_grenze(Fachgrenze::neu(v, Some(&brett.id), None))
+    .mit_auftrag("Erklaer mir die Zonenplatte");
+    // Warm up lazy `Lage` once, then measure warm-path `TutorKasten::suche`.
+    let _ = k_still.suche(&json!({"text": "Zonenplatte"})).unwrap();
+    // Latency target: `< 5 ms` in Release (`< 100 ms` in unoptimized Debug builds under parallel CI load).
+    let budget = std::time::Duration::from_millis(if cfg!(debug_assertions) { 100 } else { 5 });
+    let elapsed = (0..5)
+        .map(|_| {
+            let start = Instant::now();
+            let res = k_still.suche(&json!({"text": "Zonenplatte"})).unwrap();
+            assert!(res.contains("19-Optik/Skript.pdf"), "{res}");
+            start.elapsed()
+        })
+        .min()
+        .unwrap();
+    assert!(
+        elapsed < budget,
+        "warm-path TutorKasten::suche took {elapsed:?}, expected < {budget:?}"
+    );
+}
