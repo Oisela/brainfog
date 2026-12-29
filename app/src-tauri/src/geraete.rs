@@ -122,9 +122,18 @@ mod echt {
     }
 
     pub(crate) fn beobachte_ausgabe_mit(
+        lese: impl FnMut() -> AusgabeZustand,
+        bei_trennung: impl FnMut(),
+        weiter: impl FnMut() -> bool,
+    ) {
+        beobachte_ausgabe_mit_uhr(lese, bei_trennung, weiter, Instant::now);
+    }
+
+    pub(crate) fn beobachte_ausgabe_mit_uhr(
         mut lese: impl FnMut() -> AusgabeZustand,
         mut bei_trennung: impl FnMut(),
         mut weiter: impl FnMut() -> bool,
+        mut uhr: impl FnMut() -> Instant,
     ) {
         let mut vorher = lese();
         let mut kuerzlich_neu: HashMap<String, Instant> = HashMap::new();
@@ -135,16 +144,18 @@ mod echt {
                 vorher = nachher;
                 continue;
             }
-            let jetzt = Instant::now();
+            // Check disconnect before pruning deadlines so a newly appeared output stays
+            // protected for at least the next poll even at the 5 s idle interval.
+            if ausgabe_getrennt_mit(&vorher, &nachher, &kuerzlich_neu) {
+                bei_trennung();
+            }
+            let jetzt = uhr();
             kuerzlich_neu
                 .retain(|name, bis| *bis > jetzt && nachher.ausgaenge.iter().any(|a| a == name));
             for geraet in &nachher.ausgaenge {
                 if !vorher.ausgaenge.iter().any(|a| a == geraet) {
                     kuerzlich_neu.insert(geraet.clone(), jetzt + NEUES_GERAET_FRIST);
                 }
-            }
-            if ausgabe_getrennt_mit(&vorher, &nachher, &kuerzlich_neu) {
-                bei_trennung();
             }
             vorher = nachher;
         }
@@ -687,6 +698,73 @@ mod tests {
         // Step 3 (index 2) is a delayed switch to the new headphones; step 4 (index 3) falls back
         // to the existing speakers and must trigger disconnect.
         assert_eq!(meldungen, vec![4]);
+    }
+
+    #[test]
+    fn watcher_loop_protects_delayed_switch_across_idle_interval_then_expires() {
+        use std::time::{Duration, Instant};
+
+        let leerlauf = super::echt::waechter_takt(false, true).unwrap();
+        let start = Instant::now();
+        let zeiten = [
+            start,
+            start + leerlauf + Duration::from_millis(50),
+            start + leerlauf * 2 + Duration::from_millis(100),
+        ];
+
+        // Delayed switch to a newly appeared headset arrives on the next 5 s idle poll: must not
+        // false-alarm; switching back to the existing speakers afterwards must trigger disconnect.
+        let schnitte = [
+            zustand(&["Lautsprecher"], Some("Lautsprecher"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Lautsprecher"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Kopfhörer"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Lautsprecher"), None),
+        ];
+        let i = Cell::new(0usize);
+        let t = Cell::new(0usize);
+        let mut meldungen = Vec::new();
+        super::echt::beobachte_ausgabe_mit_uhr(
+            || {
+                let k = i.get();
+                i.set(k + 1);
+                schnitte[k].clone()
+            },
+            || meldungen.push(i.get()),
+            || i.get() < schnitte.len(),
+            || {
+                let k = t.get();
+                t.set(k + 1);
+                zeiten[k]
+            },
+        );
+        assert_eq!(meldungen, vec![4]);
+
+        // If the default does not switch on the next idle poll, the deadline expires and a later
+        // switch to that device is treated as an ordinary switch (triggers disconnect).
+        let spaet = [
+            zustand(&["Lautsprecher"], Some("Lautsprecher"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Lautsprecher"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Lautsprecher"), None),
+            zustand(&["Lautsprecher", "Kopfhörer"], Some("Kopfhörer"), None),
+        ];
+        let i = Cell::new(0usize);
+        let t = Cell::new(0usize);
+        let mut spaet_meldungen = Vec::new();
+        super::echt::beobachte_ausgabe_mit_uhr(
+            || {
+                let k = i.get();
+                i.set(k + 1);
+                spaet[k].clone()
+            },
+            || spaet_meldungen.push(i.get()),
+            || i.get() < spaet.len(),
+            || {
+                let k = t.get();
+                t.set(k + 1);
+                zeiten[k]
+            },
+        );
+        assert_eq!(spaet_meldungen, vec![4]);
     }
 
     #[test]
