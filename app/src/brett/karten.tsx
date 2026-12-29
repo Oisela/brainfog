@@ -13,19 +13,17 @@ import { wegStationen, ZUSAMMENFASSUNG } from "./abschluss";
 import { EINHEIT, huelle, skizzeVon, spitze, umSkizze, zeichnungVon, type Kiste } from "./geometrie";
 export { skizzeVon, zeichnungVon };
 import { AbfrageKachel } from "./kacheln/Abfrage";
-import { AusschnittKarte } from "./AusschnittKarte";
 import { BildKachel } from "./kacheln/Bild";
 import { TafelKarte } from "./kacheln/Erklaer";
 import { AnwendungKachel, KopieKachel } from "./kacheln/KachelRahmen";
 import { FrageKarte } from "./FrageKarte";
-import { RahmenKarte } from "./RahmenKarte";
 import { Platzhalter } from "./kacheln/Platzhalter";
 import { GraphKachel } from "./kacheln/Graph";
 import { LektionKachel } from "./kacheln/Lektion";
-import { LoesungsblattKachel, type LoesungsblattEl } from "./kacheln/Loesungsblatt";
+import type { LoesungsblattEl } from "./kacheln/Loesungsblatt";
 import { PruefbilanzKachel, type PruefbilanzEl } from "../pruefung/PruefbilanzKachel";
-import { PruefblattKachel, type PruefblattEl } from "../pruefung/PruefblattKachel";
-import { PdfKachel, type PdfEl } from "./kacheln/Pdf";
+import type { PruefblattEl } from "../pruefung/PruefblattKachel";
+import type { PdfEl } from "./kacheln/Pdf";
 import type { WhiteboardEl } from "./kacheln/Whiteboard";
 import { GRUPPE, type GruppeEl } from "./flaeche";
 import { RechnungKachel } from "./kacheln/Rechnung";
@@ -51,8 +49,13 @@ export const FeldKontext = createContext<FeldSteuerung | null>(null);
 // The card table: one row per element art. A new art is one row here plus one component; an art
 // missing here (from a newer version) comes in `fremde` and is only counted on the board.
 
-// three.js is large and most boards have no 3D tile: it loads with the first one (audit 0.6, finding 10).
+// Heavy tiles stay off the startup bundle (TE7): many eager modules import `Text` from this file.
 const DreidKachel = lazy(() => import("./kacheln/DreiD").then((m) => ({ default: m.DreidKachel })));
+const LoesungsblattKachel = lazy(() => import("./kacheln/Loesungsblatt").then((m) => ({ default: m.LoesungsblattKachel })));
+const PdfKachel = lazy(() => import("./kacheln/Pdf").then((m) => ({ default: m.PdfKachel })));
+const AusschnittKarte = lazy(() => import("./AusschnittKarte").then((m) => ({ default: m.AusschnittKarte })));
+const RahmenKarte = lazy(() => import("./RahmenKarte").then((m) => ({ default: m.RahmenKarte })));
+const PruefblattKachel = lazy(() => import("../pruefung/PruefblattKachel").then((m) => ({ default: m.PruefblattKachel })));
 
 type ElementArt = BrettElement | PdfEl | WhiteboardEl | GruppeEl | LoesungsblattEl | PruefblattEl | PruefbilanzEl;
 type Von<A extends ElementArt["art"]> = Extract<ElementArt, { art: A }>;
@@ -451,11 +454,32 @@ export const KARTEN: Karten = {
     </div>
   ),
   tafel: ({ el }) => <TafelKarte el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
-  applet: ({ el }) => <RahmenKarte el={el} art="applet" style={lage(el, { width: px(el.b), height: px(el.h) })} />,
+  applet: ({ el }) => {
+    const style = lage(el, { width: px(el.b), height: px(el.h) });
+    return (
+      <Suspense fallback={<div className="brett-el" data-id={el.id} style={style} />}>
+        <RahmenKarte el={el} art="applet" style={style} />
+      </Suspense>
+    );
+  },
   lektion: ({ el }) => <LektionKachel el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
   // Grows at the bottom with its lines (0.8.21, A1): `h` is only its least height.
-  loesungsblatt: ({ el }) => <LoesungsblattKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
-  pruefblatt: ({ el }) => <PruefblattKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
+  loesungsblatt: ({ el }) => {
+    const style = lage(el, { width: px(el.b), minHeight: px(el.h) });
+    return (
+      <Suspense fallback={<div className="brett-el" data-id={el.id} style={style} />}>
+        <LoesungsblattKachel el={el} style={style} />
+      </Suspense>
+    );
+  },
+  pruefblatt: ({ el }) => {
+    const style = lage(el, { width: px(el.b), minHeight: px(el.h) });
+    return (
+      <Suspense fallback={<div className="brett-el" data-id={el.id} style={style} />}>
+        <PruefblattKachel el={el} style={style} />
+      </Suspense>
+    );
+  },
   pruefbilanz: ({ el }) => <PruefbilanzKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
   notiz: lazy(() => import("./kacheln/Notiz")),
   brett: lazy(() => import("./kacheln/Whiteboard")),
@@ -464,10 +488,24 @@ export const KARTEN: Karten = {
       <span className="brett-gruppe-titel">{el.titel ?? GRUPPE}</span>
     </div>
   ),
-  pdf: ({ el }) => <PdfKachel el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
+  pdf: ({ el }) => {
+    const style = lage(el, { width: px(el.b), height: px(el.h) });
+    return (
+      <Suspense fallback={<div className="brett-el" data-id={el.id} style={style} />}>
+        <PdfKachel el={el} style={style} />
+      </Suspense>
+    );
+  },
   web: ({ el }) =>
     el.auszug || el.bild ? <WebAusschnittKarte el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} /> : <WebKachel el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
-  ausschnitt: ({ el }) => <AusschnittKarte el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
+  ausschnitt: ({ el }) => {
+    const style = lage(el, { width: px(el.b), height: px(el.h) });
+    return (
+      <Suspense fallback={<div className="brett-el" data-id={el.id} style={style} />}>
+        <AusschnittKarte el={el} style={style} />
+      </Suspense>
+    );
+  },
   bild: ({ el }) => <BildKachel el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
   frage: ({ el }) => <FrageKarte el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
   // The tiles of 0.6: placeholders until their pieces draw them (I1, I2, A4); `rechnung` is drawn (A3).

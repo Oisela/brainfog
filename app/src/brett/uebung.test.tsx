@@ -1829,8 +1829,11 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
       },
     };
     try {
+      await import("./kacheln/Loesungsblatt");
       await act(async () => root.render(<BrettFenster id="B1" api={api} />));
-      await act(async () => {});
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
       expect(blattZeigen).not.toHaveBeenCalled();
 
       // Now uncover line z2 via tutor event: log gets wb_blatt_aufgedeckt after wb_block.

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { protokolliere, type BrettEreignis } from "./api";
-import { imBlock, lesezeit, mausStelle, zeichenBleiben } from "./block";
+import { gespielteBloecke, imBlock, lesezeit, mausStelle, zeichenBleiben } from "./block";
 import { BrettFlaeche } from "./BrettFlaeche";
 import { KACHEL_FAHREN, type Kiste } from "./geometrie";
 import { FORMEL_DAUER, FormelSpiel, RechnungWaechst, rechnungDauer, ZeileAntippen } from "./formel/Rechenzeile";
@@ -27,12 +27,7 @@ import { istVerdeckteRunde } from "../tutor/frei/verdeckt";
 import type { Block } from "../../../typen/Block";
 import type { BrettStand } from "../../../typen/BrettStand";
 
-/**
- * How far each block played in this run of the app (N3): opened again, a block played to its end
- * stays played and does not start over, so a question then is not one in between. Only while the
- * app runs, like the view; a confirmed block (`wb_weiter`) stays done from the log anyway.
- */
-export const gespielteBloecke = new Map<string, { n: number; ruht: boolean; runde?: number }>();
+export { gespielteBloecke };
 const bisher = (b: Block | null) => ({ id: b?.id, ...weiterBeiMehr((b && gespielteBloecke.get(b.id)) ?? { n: 1, ruht: false }, b) });
 /** A block that has more steps than where it rested goes on with the next (0.8, S5: a growing preview, the real block after it). */
 function weiterBeiMehr<T extends { n: number; ruht: boolean }>(g: T, b: Block | null): T {

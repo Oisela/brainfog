@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation, type LernZiel } from "../layout/navigation";
-import { parseMeta } from "../applet/protokoll";
-import { testFeder } from "../applet/test-applet";
 import { mitFeedbackKontext } from "../feedback/spielerKontext";
 import { tauriLernApi, type LernApi } from "./api";
+import { ladeApplet } from "./applet-laden";
 import { laufendeLektion, lektionenZumThema, lernpfadSchritt } from "./lernpfad";
 import { faecherUebersicht, titelSetzen, type FachZeile } from "../api";
 import { steuerungLage, type SteuerLage, type SteuerZiel } from "../steuerung/api";
@@ -18,6 +17,8 @@ import type { Voraussetzung } from "../../../typen/Voraussetzung";
 import type { LektionKurz, Stufe, Tiefe, TiefeVorschlag } from "./typen";
 import "./lernen.css";
 
+export { ladeApplet };
+
 /** "E4, Thema 1.2 in Kristallstruktur": where a lesson sits, for the choice before the start. */
 export function ortVon(l: LektionKurz, faecher: readonly FachZeile[] | null): string | null {
   for (const f of faecher ?? []) {
@@ -30,20 +31,6 @@ export function ortVon(l: LektionKurz, faecher: readonly FachZeile[] | null): st
     return [f.kurz ?? f.titel, wo].filter(Boolean).join(", ");
   }
   return null;
-}
-
-/**
- * Applet of the vault (`applets/<key>/`). Without `applet.js` there the built-in synthetic
- * test applet stands in for its own key, so the example lesson works out of the box.
- */
-export async function ladeApplet(api: LernApi, key: string): Promise<AppletLage> {
-  try {
-    const daten = await api.applet(key);
-    if (daten) return { art: "da", quelle: { meta: parseMeta(daten.meta), codeUrl: api.codeUrl(daten.code) } };
-  } catch {
-    // A broken meta.json is reported by `lern pruefe`; the lesson runs without the applet.
-  }
-  return key === testFeder.meta.key ? { art: "da", quelle: testFeder } : { art: "fehlt" };
 }
 
 interface Props {

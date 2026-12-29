@@ -4,7 +4,7 @@ import type { AppletQuelle } from "../applet/rahmen";
 import { tafelQuelle, tauriTafelApi, type TafelApi } from "../buehne/TafelBuehne";
 import { tauriLernApi } from "../lernen/api";
 import { useFarbschema } from "../lernen/farbschema";
-import { ladeApplet } from "../lernen/Lernen";
+import { ladeApplet } from "../lernen/applet-laden";
 import "./rahmenkarte.css";
 
 // Cards `tafel` and `applet` (B5): the tafel or applet in its sandboxed frame. Frames are expensive,
