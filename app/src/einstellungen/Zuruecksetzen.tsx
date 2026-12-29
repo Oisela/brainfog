@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { faecherUebersicht, type FachZeile } from "../api";
 import { Dialog } from "../design/Dialog";
 import {
+  formatiereDatum,
+  leseAppSprache,
+  uebersetze,
+  useAppSprache,
+  type AppSprache,
+} from "./appSprache";
+import {
   zuruecksetzenAufheben,
   zuruecksetzenAusfuehren,
   zuruecksetzenListe,
@@ -16,7 +23,13 @@ import {
 import { fehlerText } from "./meldungen";
 import "./zuruecksetzen.css";
 
-const BLEIBT = "Material, Lektionen, Tafeln, Themen, Plan und Fristen";
+function bleibtText(sprache: AppSprache): string {
+  return uebersetze(
+    sprache,
+    "Material, Lektionen, Tafeln, Themen, Plan und Fristen",
+    "Materials, lessons, boards, topics, study plan, and deadlines",
+  );
+}
 
 /** Today as `YYYY-MM-DD` in local time: the latest day the date field offers. */
 function heuteIso(): string {
@@ -24,37 +37,77 @@ function heuteIso(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** „1. 12. 2026“ from the date part of an ISO string, in the offset it was written in. */
-export function tagText(iso: string): string {
-  const [j, m, t] = iso.slice(0, 10).split("-").map(Number);
+/** „1. 12. 2026“ (DE) or „Dec 1, 2026“ (EN) from the date part of an ISO string, in the offset it was written in. */
+export function tagText(iso: string, sprache: AppSprache = leseAppSprache()): string {
+  const tag = iso.slice(0, 10);
+  if (sprache === "en") {
+    return formatiereDatum(tag, { year: "numeric", month: "short", day: "numeric" }, "en");
+  }
+  const [j, m, t] = tag.split("-").map(Number);
   return `${t}. ${m}. ${j}`;
 }
 
-/** „Optik, alles vor dem 1. 12. 2026“: what a reset forgets, for the window and the list. */
-export function bereichText(fach: string | null, vor: string | null): string {
-  return `${fach ?? "Alle Fächer"}, alles ${vor ? `vor dem ${tagText(vor)}` : "bis heute"}`;
+/** „Optik, alles vor dem 1. 12. 2026“ / „Optics, everything before Dec 1, 2026“: what a reset forgets. */
+export function bereichText(
+  fach: string | null,
+  vor: string | null,
+  sprache: AppSprache = leseAppSprache(),
+): string {
+  const fachName = fach ?? uebersetze(sprache, "Alle Fächer", "All subjects");
+  if (sprache === "en") {
+    return `${fachName}, everything ${vor ? `before ${tagText(vor, "en")}` : "up to today"}`;
+  }
+  return `${fachName}, alles ${vor ? `vor dem ${tagText(vor, "de")}` : "bis heute"}`;
 }
 
 /** The lines of the confirmation window, from the numbers the core computed. */
-export function vorschauZeilen(v: ZuruecksetzenVorschau, verlauf: boolean): string[] {
+export function vorschauZeilen(
+  v: ZuruecksetzenVorschau,
+  verlauf: boolean,
+  sprache: AppSprache = leseAppSprache(),
+): string[] {
   const z = [
-    `${v.karten} ${v.karten === 1 ? "Karte wandert" : "Karten wandern"} in den Papierkorb`,
-    `${v.wiederholungen} ${v.wiederholungen === 1 ? "Wiederholung zählt" : "Wiederholungen zählen"} nicht mehr (die Wiederholung beginnt neu)`,
-    `Stufen und Belege im Gehirn zählen nicht mehr${v.belege > 0 ? ` (${v.belege})` : ""}`,
+    uebersetze(
+      sprache,
+      `${v.karten} ${v.karten === 1 ? "Karte wandert" : "Karten wandern"} in den Papierkorb`,
+      `${v.karten} ${v.karten === 1 ? "card moves" : "cards move"} to trash`,
+    ),
+    uebersetze(
+      sprache,
+      `${v.wiederholungen} ${v.wiederholungen === 1 ? "Wiederholung zählt" : "Wiederholungen zählen"} nicht mehr (die Wiederholung beginnt neu)`,
+      `${v.wiederholungen} ${v.wiederholungen === 1 ? "review no longer counts" : "reviews no longer count"} (review starts over)`,
+    ),
+    uebersetze(
+      sprache,
+      `Stufen und Belege im Gehirn zählen nicht mehr${v.belege > 0 ? ` (${v.belege})` : ""}`,
+      `Levels and evidence in Brain no longer count${v.belege > 0 ? ` (${v.belege})` : ""}`,
+    ),
   ];
-  if (verlauf) z.push("Verlauf und Lernzeit davor werden ausgeblendet");
+  if (verlauf) {
+    z.push(
+      uebersetze(
+        sprache,
+        "Verlauf und Lernzeit davor werden ausgeblendet",
+        "History and study time before that will be hidden",
+      ),
+    );
+  }
   return z;
 }
 
-function zeileText(z: Zurueckgesetzt): string {
+function zeileText(z: Zurueckgesetzt, sprache: AppSprache): string {
   // `bis` at the moment of the reset is „bis heute“, otherwise 00:00 of the chosen day.
   const vor = z.bis === z.t ? null : z.bis;
-  const fach = z.fach ? (z.fach_titel ?? "ein gelöschtes Fach") : null;
-  return `${tagText(z.t)} · ${bereichText(fach, vor)}${z.verlauf ? " · mit Verlauf" : ""}`;
+  const fach = z.fach ? (z.fach_titel ?? uebersetze(sprache, "ein gelöschtes Fach", "a deleted subject")) : null;
+  const verlaufHinweis = z.verlauf ? uebersetze(sprache, " · mit Verlauf", " · with history") : "";
+  return `${tagText(z.t, sprache)} · ${bereichText(fach, vor, sprache)}${verlaufHinweis}`;
 }
 
 /** Settings › Lernen: forget the learning state, with the numbers first and undo at any time. */
 export function LernstandZuruecksetzen() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const bleibt = bleibtText(sprache);
   const [faecher, setFaecher] = useState<FachZeile[]>([]);
   const [fach, setFach] = useState("");
   const [mitDatum, setMitDatum] = useState(false);
@@ -82,7 +135,7 @@ export function LernstandZuruecksetzen() {
         if (lebtRef.current && seq === ladeSeqRef.current) setListe(l);
       },
       (e) => {
-        if (lebtRef.current && seq === ladeSeqRef.current) setMeldung({ text: fehlerText(e), fehler: true });
+        if (lebtRef.current && seq === ladeSeqRef.current) setMeldung({ text: fehlerText(e, sprache), fehler: true });
       },
     );
     zuruecksetzenVorschlaege().then(
@@ -117,7 +170,7 @@ export function LernstandZuruecksetzen() {
   async function ansehen(a = auswahl, titel = fachTitel, vorschlag: string | null = null) {
     if (laeuftRef.current) return;
     if (mitDatum && !datum && !vorschlag) {
-      setMeldung({ text: "Bitte ein Datum wählen.", fehler: true });
+      setMeldung({ text: t("Bitte ein Datum wählen.", "Please choose a date."), fehler: true });
       return;
     }
     laeuftRef.current = true;
@@ -127,7 +180,7 @@ export function LernstandZuruecksetzen() {
       const zahlen = await zuruecksetzenVorschau(a);
       if (lebtRef.current) setFenster({ zahlen, auswahl: a, titel, vorschlag });
     } catch (e) {
-      if (lebtRef.current) setMeldung({ text: fehlerText(e), fehler: true });
+      if (lebtRef.current) setMeldung({ text: fehlerText(e, sprache), fehler: true });
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) setLaeuft(false);
@@ -141,7 +194,7 @@ export function LernstandZuruecksetzen() {
     setMitDatum(!!v.vor);
     setDatum(v.vor ?? "");
     setVerlauf(v.verlauf);
-    const titel = v.fach ? (v.fach_titel ?? "ein gelöschtes Fach") : null;
+    const titel = v.fach ? (v.fach_titel ?? t("ein gelöschtes Fach", "a deleted subject")) : null;
     void ansehen({ fach: v.fach ?? null, vor: v.vor ?? null, verlauf: v.verlauf }, titel, v.vorschlag);
   }
 
@@ -153,7 +206,7 @@ export function LernstandZuruecksetzen() {
       await zuruecksetzenVorschlagLassen(id);
       if (lebtRef.current) neuLaden();
     } catch (e) {
-      if (lebtRef.current) setMeldung({ text: fehlerText(e), fehler: true });
+      if (lebtRef.current) setMeldung({ text: fehlerText(e, sprache), fehler: true });
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) setLaeuft(false);
@@ -168,10 +221,16 @@ export function LernstandZuruecksetzen() {
       await zuruecksetzenAusfuehren(fenster.auswahl, fenster.vorschlag);
       if (!lebtRef.current) return;
       setFenster(null);
-      setMeldung({ text: "Zurückgesetzt. Rückgängig geht jederzeit hier unten.", fehler: false });
+      setMeldung({
+        text: t(
+          "Zurückgesetzt. Rückgängig geht jederzeit hier unten.",
+          "Reset complete. You can undo it anytime below.",
+        ),
+        fehler: false,
+      });
       neuLaden();
     } catch (e) {
-      if (lebtRef.current) setMeldung({ text: fehlerText(e), fehler: true });
+      if (lebtRef.current) setMeldung({ text: fehlerText(e, sprache), fehler: true });
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) setLaeuft(false);
@@ -185,10 +244,10 @@ export function LernstandZuruecksetzen() {
     try {
       await zuruecksetzenAufheben(id);
       if (!lebtRef.current) return;
-      setMeldung({ text: "Rückgängig gemacht.", fehler: false });
+      setMeldung({ text: t("Rückgängig gemacht.", "Undone."), fehler: false });
       neuLaden();
     } catch (e) {
-      if (lebtRef.current) setMeldung({ text: fehlerText(e), fehler: true });
+      if (lebtRef.current) setMeldung({ text: fehlerText(e, sprache), fehler: true });
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) setLaeuft(false);
@@ -200,18 +259,25 @@ export function LernstandZuruecksetzen() {
       {vorschlaege.map((v) => (
         <div className="einstellung zuruecksetzen-vorschlag" key={v.vorschlag}>
           <div className="einstellung-text">
-            <span className="einstellung-name">Vom Tutor</span>
+            <span className="einstellung-name">{t("Vom Tutor", "From Tutor")}</span>
             <span>
-              Vorschlag: {bereichText(v.fach ? (v.fach_titel ?? "ein gelöschtes Fach") : null, v.vor ?? null)}
+              {t("Vorschlag", "Suggestion")}:{" "}
+              {bereichText(
+                v.fach ? (v.fach_titel ?? t("ein gelöschtes Fach", "a deleted subject")) : null,
+                v.vor ?? null,
+                sprache,
+              )}
             </span>
-            <span className="einstellung-beschreibung">„{v.grund}“</span>
+            <span className="einstellung-beschreibung">
+              {t(`„${v.grund}“`, `“${v.grund}”`)}
+            </span>
           </div>
           <div className="einstellung-wert">
             <button type="button" disabled={laeuft} onClick={() => vorschlagAnsehen(v)}>
-              Ansehen …
+              {t("Ansehen …", "Review …")}
             </button>
             <button type="button" disabled={laeuft} onClick={() => void lassen(v.vorschlag)}>
-              Lassen
+              {t("Lassen", "Dismiss")}
             </button>
           </div>
         </div>
@@ -219,12 +285,12 @@ export function LernstandZuruecksetzen() {
       <div className="einstellung">
         <div className="einstellung-text">
           <label className="einstellung-name" htmlFor="zs-bereich">
-            Bereich
+            {t("Bereich", "Scope")}
           </label>
         </div>
         <div className="einstellung-wert">
           <select id="zs-bereich" value={fach} onChange={(e) => setFach(e.target.value)}>
-            <option value="">Alle Fächer</option>
+            <option value="">{t("Alle Fächer", "All subjects")}</option>
             {faecher.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.titel}
@@ -236,19 +302,21 @@ export function LernstandZuruecksetzen() {
       <div className="einstellung">
         <div className="einstellung-text">
           <span className="einstellung-name" id="zs-vergessen">
-            Vergessen
+            {t("Vergessen", "Forget")}
           </span>
         </div>
         <div className="einstellung-wert" role="radiogroup" aria-labelledby="zs-vergessen">
           <label>
-            <input type="radio" name="zs-bis" checked={!mitDatum} onChange={() => setMitDatum(false)} /> alles bis heute
+            <input type="radio" name="zs-bis" checked={!mitDatum} onChange={() => setMitDatum(false)} />{" "}
+            {t("alles bis heute", "everything up to today")}
           </label>
           <label>
-            <input type="radio" name="zs-bis" checked={mitDatum} onChange={() => setMitDatum(true)} /> alles vor dem
+            <input type="radio" name="zs-bis" checked={mitDatum} onChange={() => setMitDatum(true)} />{" "}
+            {t("alles vor dem", "everything before")}
           </label>
           <input
             type="date"
-            aria-label="Datum"
+            aria-label={t("Datum", "Date")}
             max={heuteIso()}
             value={datum}
             disabled={!mitDatum}
@@ -259,7 +327,7 @@ export function LernstandZuruecksetzen() {
       <div className="einstellung">
         <div className="einstellung-text">
           <label className="einstellung-name" htmlFor="zs-verlauf">
-            Auch Verlauf und Lernzeit vergessen
+            {t("Auch Verlauf und Lernzeit vergessen", "Also forget history and study time")}
           </label>
         </div>
         <div className="einstellung-wert">
@@ -268,27 +336,29 @@ export function LernstandZuruecksetzen() {
       </div>
       <p>
         <button type="button" className="gefahr" disabled={laeuft} onClick={() => void ansehen()}>
-          Zurücksetzen …
+          {t("Zurücksetzen …", "Reset …")}
         </button>
       </p>
-      <p className="klein gedaempft">Bleibt immer: {BLEIBT}.</p>
+      <p className="klein gedaempft">
+        {t("Bleibt immer", "Always kept")}: {bleibt}.
+      </p>
       {meldung && (
         <p className={meldung.fehler ? "fehler klein" : "klein gedaempft"} role={meldung.fehler ? "alert" : "status"}>
           {meldung.text}
         </p>
       )}
-      <h3 className="einstellung-name">Bisher zurückgesetzt</h3>
+      <h3 className="einstellung-name">{t("Bisher zurückgesetzt", "Past resets")}</h3>
       <ul className="zuruecksetzen-liste" data-testid="zuruecksetzen-liste">
-        {liste?.length === 0 && <li className="gedaempft">noch nie</li>}
+        {liste?.length === 0 && <li className="gedaempft">{t("noch nie", "none yet")}</li>}
         {liste?.map((z) => (
           <li key={z.id}>
             <span>
-              {zeileText(z)}
-              {z.aufgehoben && <i> · rückgängig gemacht</i>}
+              {zeileText(z, sprache)}
+              {z.aufgehoben && <i>{t(" · rückgängig gemacht", " · undone")}</i>}
             </span>
             {!z.aufgehoben && (
               <button type="button" disabled={laeuft} onClick={() => void rueckgaengig(z.id)}>
-                Rückgängig
+                {t("Rückgängig", "Undo")}
               </button>
             )}
           </li>
@@ -296,20 +366,22 @@ export function LernstandZuruecksetzen() {
       </ul>
       {fenster && (
         <Dialog aria-labelledby="zs-fenster-titel" onSchliessen={() => setFenster(null)} portal>
-          <h2 id="zs-fenster-titel">Lernstand zurücksetzen?</h2>
-          <p>{bereichText(fenster.titel, fenster.auswahl.vor)}:</p>
+          <h2 id="zs-fenster-titel">{t("Lernstand zurücksetzen?", "Reset learning progress?")}</h2>
+          <p>{bereichText(fenster.titel, fenster.auswahl.vor, sprache)}:</p>
           <ul>
-            {vorschauZeilen(fenster.zahlen, fenster.auswahl.verlauf).map((z) => (
+            {vorschauZeilen(fenster.zahlen, fenster.auswahl.verlauf, sprache).map((z) => (
               <li key={z}>{z}</li>
             ))}
           </ul>
-          <p className="klein gedaempft">Bleibt: {BLEIBT}. Rückgängig geht jederzeit.</p>
+          <p className="klein gedaempft">
+            {t(`Bleibt: ${bleibt}. Rückgängig geht jederzeit.`, `Kept: ${bleibt}. You can undo this anytime.`)}
+          </p>
           <p className="zuruecksetzen-knoepfe">
             <button type="button" onClick={() => setFenster(null)}>
-              Abbrechen
+              {t("Abbrechen", "Cancel")}
             </button>
             <button type="button" className="primaer" disabled={laeuft} onClick={() => void bestaetigen()}>
-              Zurücksetzen
+              {t("Zurücksetzen", "Reset")}
             </button>
           </p>
         </Dialog>

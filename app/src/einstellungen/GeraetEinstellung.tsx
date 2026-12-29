@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { geraetSetzen, type VaultSummary } from "../api";
 import { Hilfe } from "../design/Hilfe";
 import { useVault } from "../vault";
+import { uebersetze, useAppSprache } from "./appSprache";
 
 export interface GeraetApi {
   geraetSetzen: (name: string) => Promise<VaultSummary>;
@@ -12,6 +13,8 @@ const standardApi: GeraetApi = {
 };
 
 export function GeraetEinstellung({ api = standardApi }: { api?: GeraetApi }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const { vault, setVault } = useVault();
   const [eingabe, setEingabe] = useState(vault.device ?? "");
   const [meldung, setMeldung] = useState<{ text: string; art: "fehler" | "erfolg" } | null>(null);
@@ -35,7 +38,10 @@ export function GeraetEinstellung({ api = standardApi }: { api?: GeraetApi }) {
   const geaendert = getrimmt !== "" && getrimmt !== aktuell;
   const warnung =
     geaendert && vault.devices.includes(getrimmt)
-      ? "Name kommt schon in Logs vor; nur übernehmen, wenn das dieses Gerät war"
+      ? t(
+          "Name kommt schon in Logs vor; nur übernehmen, wenn das dieses Gerät war",
+          "Name already appears in logs; only use it if that was this device",
+        )
       : null;
 
   async function speichere(e: FormEvent) {
@@ -48,11 +54,14 @@ export function GeraetEinstellung({ api = standardApi }: { api?: GeraetApi }) {
       const neu = await api.geraetSetzen(getrimmt);
       if (!lebtRef.current) return;
       setVault?.(neu);
-      setMeldung({ text: "Gerätename gespeichert.", art: "erfolg" });
+      setMeldung({ text: t("Gerätename gespeichert.", "Device name saved."), art: "erfolg" });
     } catch (err) {
       if (lebtRef.current) {
         setMeldung({
-          text: typeof err === "string" ? err : "Fehler beim Speichern des Gerätenamens.",
+          text:
+            typeof err === "string"
+              ? err
+              : t("Fehler beim Speichern des Gerätenamens.", "Failed to save device name."),
           art: "fehler",
         });
       }
@@ -69,11 +78,14 @@ export function GeraetEinstellung({ api = standardApi }: { api?: GeraetApi }) {
       <form className="einstellung" onSubmit={(e) => void speichere(e)}>
         <div className="einstellung-text">
           <Hilfe
-            name="Gerät"
-            text="Name dieses Rechners in den Logs. Wird in Dateinamen verwendet (z. B. sitzungen/pc-2026-11.jsonl)."
+            name={t("Gerät", "Device")}
+            text={t(
+              "Name dieses Rechners in den Logs. Wird in Dateinamen verwendet (z. B. sitzungen/pc-2026-11.jsonl).",
+              "Name of this computer in logs. Used in file names (e.g. sitzungen/pc-2026-11.jsonl).",
+            )}
           >
             <label className="einstellung-name" htmlFor="geraetename-feld">
-              Gerät
+              {t("Gerät", "Device")}
             </label>
           </Hilfe>
         </div>
@@ -83,7 +95,7 @@ export function GeraetEinstellung({ api = standardApi }: { api?: GeraetApi }) {
             type="text"
             className="geraet-feld"
             value={eingabe}
-            placeholder="z. B. pc, laptop"
+            placeholder={t("z. B. pc, laptop", "e.g. pc, laptop")}
             autoComplete="off"
             spellCheck={false}
             disabled={laeuft}
@@ -95,7 +107,7 @@ export function GeraetEinstellung({ api = standardApi }: { api?: GeraetApi }) {
             }}
           />
           <button type="submit" disabled={!geaendert || laeuft}>
-            Speichern
+            {t("Speichern", "Save")}
           </button>
         </div>
       </form>
