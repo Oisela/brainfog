@@ -15,7 +15,7 @@
 .sprung-zeile {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--s2);
 }
 .sprung-zeile .sprung-ziel {
   flex: 1 1 auto;
@@ -23,41 +23,41 @@
 }
 .sprung-kapitel-toggle {
   flex: 0 0 auto;
-  padding: 0.3rem 0.55rem;
-  font-size: 0.8rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-muted);
+  padding: var(--s1) var(--s2);
+  font-size: var(--t-xs);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--muted);
   cursor: pointer;
 }
 .sprung-kapitel-toggle:hover:not(:disabled),
 .sprung-kapitel-toggle:focus-visible {
   background: var(--accent-soft);
-  color: var(--text);
+  color: var(--ink);
 }
 .sprung-kapitel-liste {
   list-style: none;
-  margin: 0.25rem 0 0.5rem 0.75rem;
-  padding: 0.25rem 0 0.25rem 0.6rem;
-  border-left: 2px solid var(--border);
+  margin: var(--s1) 0 var(--s2) var(--s3);
+  padding: var(--s1) 0 var(--s1) var(--s2);
+  border-left: 2px solid var(--rule);
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
+  gap: var(--s1);
 }
 .sprung-kapitel-btn {
   width: 100%;
   text-align: left;
-  padding: 0.3rem 0.5rem;
-  font-size: 0.85rem;
+  padding: var(--s1) var(--s2);
+  font-size: var(--t-s);
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: none;
-  color: var(--text);
+  color: var(--ink);
   cursor: pointer;
 }
 .sprung-kapitel-btn.besucht {
-  color: var(--text-muted);
+  color: var(--muted);
 }
 .sprung-kapitel-btn.aktuell {
   font-weight: 600;
