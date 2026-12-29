@@ -340,5 +340,13 @@ describe("TutorEditLeiste & Live-Datei-Edit (#2738)", () => {
         { kennung: "K2", pfad: "notizen/a.md" },
       ),
     ).toBe(false);
+    // Windows backslash path matches POSIX vault-relative path
+    expect(
+      passtZuDatei(
+        { pfad: "notizen\\a.md", datei_vault: "v1", kennung: null },
+        "v1",
+        { kennung: "K2", pfad: "notizen/a.md" },
+      ),
+    ).toBe(true);
   });
 });

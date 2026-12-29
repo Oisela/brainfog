@@ -313,16 +313,37 @@ export function MdDatei({
   const [undoFehler, setUndoFehler] = useState<string | null>(null);
 
   useEffect(() => {
-    if (kachelRef.current) return;
     let lebt = true;
-    setTutorUndo(null);
-    setUndoFehler(null);
-    void editApi
-      .offenerUndo({ dateiVault: vault, kennung: datei.kennung, pfad: datei.pfad })
-      .then((info) => {
-        if (lebt) setTutorUndo(info);
-      })
-      .catch(() => {});
+    let leseStand = 0;
+    if (!istKachel) {
+      setTutorUndo(null);
+      setUndoFehler(null);
+      void editApi
+        .offenerUndo({ dateiVault: vault, kennung: datei.kennung, pfad: datei.pfad })
+        .then((info) => {
+          if (lebt) setTutorUndo(info);
+        })
+        .catch(() => {});
+    }
+
+    const ladeVonPlatte = () => {
+      const nr = ++leseStand;
+      void api
+        .textLesen(vault, datei.kennung)
+        .then((neu) => {
+          if (!lebt || nr !== leseStand || !speicher.current) return;
+          if (!speicher.current.uebernehmen(neu)) {
+            setKonflikt(neu);
+            return;
+          }
+          bekannt.current = neu;
+          setInhalt(neu);
+          setText(neu);
+          griff.current?.neuLaden(neu);
+          setKonflikt(null);
+        })
+        .catch(() => {});
+    };
 
     let stopp: (() => void) | null = null;
     void editApi.bei((ev) => {
@@ -330,49 +351,25 @@ export function MdDatei({
       if (ev.art === "oeffnen") return;
       if (!passtZuDatei(ev, vault, { kennung: datei.kennung, pfad: pfad.current })) return;
       if (ev.art === "bearbeitet") {
-        setTutorUndo({
-          token: ev.token,
-          pfad: ev.pfad,
-          datei_vault: ev.datei_vault,
-          kennung: ev.kennung,
-          zusammenfassung: ev.zusammenfassung,
-          erstellt_am: ev.zeit,
-          neu_angelegt: ev.neu_angelegt,
-        });
-        setUndoFehler(null);
-        void api
-          .textLesen(vault, datei.kennung)
-          .then((neu) => {
-            if (!lebt || !speicher.current) return;
-            if (!speicher.current.uebernehmen(neu)) {
-              setKonflikt(neu);
-              return;
-            }
-            bekannt.current = neu;
-            setInhalt(neu);
-            griff.current?.setzeText(neu);
-            setKonflikt(null);
-          })
-          .catch(() => {});
-      } else if (ev.art === "zurueckgesetzt") {
-        setTutorUndo(null);
-        setUndoFehler(null);
-        if (!ev.geloescht) {
-          void api
-            .textLesen(vault, datei.kennung)
-            .then((neu) => {
-              if (!lebt || !speicher.current) return;
-              if (!speicher.current.uebernehmen(neu)) {
-                setKonflikt(neu);
-                return;
-              }
-              bekannt.current = neu;
-              setInhalt(neu);
-              griff.current?.setzeText(neu);
-              setKonflikt(null);
-            })
-            .catch(() => {});
+        if (!istKachel) {
+          setTutorUndo({
+            token: ev.token,
+            pfad: ev.pfad,
+            datei_vault: ev.datei_vault,
+            kennung: ev.kennung,
+            zusammenfassung: ev.zusammenfassung,
+            erstellt_am: ev.zeit,
+            neu_angelegt: ev.neu_angelegt,
+          });
+          setUndoFehler(null);
         }
+        ladeVonPlatte();
+      } else if (ev.art === "zurueckgesetzt") {
+        if (!istKachel) {
+          setTutorUndo(null);
+          setUndoFehler(null);
+        }
+        if (!ev.geloescht) ladeVonPlatte();
       }
     }).then((unlisten) => {
       if (lebt) stopp = unlisten;
@@ -381,9 +378,10 @@ export function MdDatei({
 
     return () => {
       lebt = false;
+      leseStand++;
       stopp?.();
     };
-  }, [api, editApi, vault, datei.kennung]);
+  }, [api, editApi, vault, datei.kennung, istKachel]);
 
   async function tutorEditRueckgaengig() {
     if (!tutorUndo || undoLaeuft) return;
@@ -395,7 +393,8 @@ export function MdDatei({
         bekannt.current = erg.inhalt;
         speicher.current?.uebernehmen(erg.inhalt, true);
         setInhalt(erg.inhalt);
-        griff.current?.setzeText(erg.inhalt);
+        setText(erg.inhalt);
+        griff.current?.neuLaden(erg.inhalt);
         setKonflikt(null);
       }
       setTutorUndo(null);
