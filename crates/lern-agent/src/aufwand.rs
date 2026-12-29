@@ -1,10 +1,11 @@
 //! Deterministic per-turn reasoning effort classifier (0 ms, no LLM) and cache-prefix split.
 //!
-//! Maps each learner input directly to `minimal`, `low`, `medium`, or `high` for the transport
-//! hooks (`thinkingConfig.thinkingLevel`, `reasoning.effort`, `output_config.effort`), decides
-//! fastpath vs. full path (`klassifiziere_pfad`), and separates any dynamic view tail
-//! (`skills::ANSICHT_KOPF`) from the system prompt so Gemini Implicit Caching and Anthropic
-//! Ephemeral Caching keep a byte-identical prefix across turns.
+//! Maps each learner input directly to `low`, `medium`, or `high` for the transport hooks
+//! (`thinkingConfig.thinkingLevel`, `reasoning.effort`, `output_config.effort`) — plus `minimal`
+//! for Gemini `thinkingConfig.thinkingLevel` — decides fastpath vs. full path
+//! (`klassifiziere_pfad`), and separates any dynamic view tail (`skills::ANSICHT_KOPF`) from the
+//! system prompt so Gemini Implicit Caching and Anthropic Ephemeral Caching keep a byte-identical
+//! prefix across turns.
 
 use std::borrow::Cow;
 
@@ -85,8 +86,9 @@ pub fn klassifiziere_pfad(
         || ist_schwer(text, &woerter, formel, fragen);
     let mehrschritt = hat_mehrschritt_marker(&norm, &woerter);
     let visual = hat_visual_auftrag(&woerter);
+    let werkzeug = hat_werkzeug_auftrag(&woerter);
 
-    if hat_explizites_bild || schwer || mehrschritt || visual {
+    if hat_explizites_bild || schwer || mehrschritt || visual || werkzeug {
         return PfadEntscheidung::voll_pfad(if schwer {
             Aufwand::High
         } else {
@@ -693,6 +695,16 @@ fn hat_rechenpruefung_marker(norm: &str) -> bool {
     const PHRASEN: &[&str] = &[
         " meine rechnung ",
         " mein ergebnis ",
+        " mein ansatz ",
+        " meine lösung ",
+        " meine loesung ",
+        " meine ableitung ",
+        " mein integral ",
+        " stimmt die lösung ",
+        " stimmt die loesung ",
+        " stimmt das ergebnis ",
+        " stimmt die ableitung ",
+        " stimmt das integral ",
         " richtig gerechnet ",
         " falsch gerechnet ",
         " rechenprüfung ",
@@ -750,6 +762,13 @@ fn hat_visual_auftrag(woerter: &[&str]) -> bool {
         .any(|w| EXAKT.contains(w) || PRAEFIXE.iter().any(|p| w.starts_with(p)))
 }
 
+fn hat_werkzeug_auftrag(woerter: &[&str]) -> bool {
+    const PRAEFIXE: &[&str] = &["öffne", "oeffne", "such", "skript", "datei", "notiz", "pdf"];
+    woerter
+        .iter()
+        .any(|w| PRAEFIXE.iter().any(|p| w.starts_with(p)))
+}
+
 fn ist_hinweis_wunsch(woerter: &[&str]) -> bool {
     const EXAKT: &[&str] = &[
         "tipp",
@@ -783,6 +802,18 @@ fn ist_kurz_lookup(norm: &str, woerter: &[&str]) -> bool {
         "rechn",
         "löse",
         "loese",
+        "lösung",
+        "loesung",
+        "ableit",
+        "integr",
+        "grenzwert",
+        "eigenwert",
+        "stammfunktion",
+        "nullstelle",
+        "derivative",
+        "solution",
+        "limit",
+        "eigenvalue",
         "bestimm",
         "aufgabe",
         "lektion",
@@ -797,14 +828,7 @@ fn ist_kurz_lookup(norm: &str, woerter: &[&str]) -> bool {
         "erstell",
         "generier",
         "schreib",
-        "öffne",
-        "oeffne",
-        "such",
         "zeig",
-        "skript",
-        "datei",
-        "notiz",
-        "pdf",
     ];
     if woerter
         .iter()
@@ -1508,6 +1532,81 @@ mod tests {
             assert!(p.brauche_router, "{eingabe:?}");
             assert!(!p.mini_kontext, "{eingabe:?}");
             assert!(p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_short_calculus_and_algebra_questions_stay_on_full_path() {
+        for eingabe in [
+            "Was ist die Ableitung von sin(x^2)?",
+            "Was ist das Integral von x*e^x?",
+            "Was ist die Lösung von x^2 - 4 = 0?",
+            "Was ist die Loesung von x^2 - 4 = 0?",
+            "Was ist der Grenzwert von sin(x)/x?",
+            "Was sind die Eigenwerte dieser Matrix?",
+            "Was ist die Stammfunktion von 1/x?",
+            "Was sind die Nullstellen von x^2 - 1?",
+            "What is the derivative of sin(x^2)?",
+            "What is the integral of x*e^x?",
+            "What is the solution of x^2 - 4 = 0?",
+            "What is the limit of sin(x)/x?",
+            "What is the eigenvalue of A?",
+        ] {
+            let p = klassifiziere_pfad(eingabe, false, false, false);
+            assert!(!p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::Medium, "{eingabe:?}");
+            assert!(p.brauche_router, "{eingabe:?}");
+            assert!(!p.mini_kontext, "{eingabe:?}");
+            assert!(p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_tool_and_file_orders_keep_router_even_in_hinweis_or_zwischenfrage() {
+        for (eingabe, zw, hw) in [
+            ("Öffne das Skriptum und gib mir einen Tipp", false, false),
+            ("Welchen Tipp gibt das Skriptum auf Seite 5?", false, false),
+            ("Oeffne die Datei für einen Hinweis", false, true),
+            ("Öffne das Skriptum", true, false),
+            ("Such mir in der Datei die Konstante", true, false),
+            ("Schau kurz in meine Notiz", true, false),
+            ("Lies das im PDF nach", true, false),
+        ] {
+            let p = klassifiziere_pfad(eingabe, false, zw, hw);
+            assert!(!p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::Medium, "{eingabe:?}");
+            assert!(p.brauche_router, "{eingabe:?}");
+            assert!(!p.mini_kontext, "{eingabe:?}");
+            assert!(p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_check_questions_for_approach_solution_derivative_integral_use_high() {
+        for eingabe in [
+            "Ist mein Ansatz richtig?",
+            "Ist meine Lösung richtig?",
+            "Ist meine Loesung richtig?",
+            "Ist meine Ableitung richtig?",
+            "Ist mein Integral richtig?",
+            "Stimmt die Lösung?",
+            "Stimmt die Loesung?",
+            "Stimmt das Ergebnis?",
+            "Stimmt die Ableitung?",
+            "Stimmt das Integral?",
+        ] {
+            for ist_zwischenfrage in [false, true] {
+                let p = klassifiziere_pfad(eingabe, false, ist_zwischenfrage, false);
+                assert!(!p.schnell, "{eingabe:?} (zw={ist_zwischenfrage})");
+                assert_eq!(
+                    p.aufwand,
+                    Aufwand::High,
+                    "{eingabe:?} (zw={ist_zwischenfrage})"
+                );
+                assert!(p.brauche_router, "{eingabe:?} (zw={ist_zwischenfrage})");
+                assert!(!p.mini_kontext, "{eingabe:?} (zw={ist_zwischenfrage})");
+                assert!(p.brauche_denker, "{eingabe:?} (zw={ist_zwischenfrage})");
+            }
         }
     }
 }
