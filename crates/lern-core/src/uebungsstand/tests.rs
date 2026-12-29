@@ -112,3 +112,70 @@ fn the_sheet_id_in_the_plan_wins_over_the_file_name() {
     let v = verlauf(&[p, teil(0, 0, 0)], &[&b]);
     assert_eq!(v[&(id, "1a".to_string())].stand, UebungStand::Gerechnet);
 }
+
+/// A shown solution only downgrades attempts in the same plan-part; a later independent attempt
+/// keeps `Note::Gut` and updates `stand` to `Gerechnet`, while a later `gezeigt` sets `Gezeigt`
+/// again.
+#[test]
+fn gezeigt_applies_only_to_its_own_plan_part_and_latest_event_sets_stand() {
+    let id = Id::new();
+    let b = blatt(id, "blatt8.pdf", &["1a"]);
+    let plan_mit = |pid: &str, t: &str| {
+        ev(json!({
+            "art": "wb_plan", "brett": "b", "plan": pid, "ablauf": "uebung",
+            "pruefung": id.to_string(), "selbst": true, "t": t,
+            "schritte": [{"titel": "Aufgabe 1: Linse", "teile": ["a) Bildweite"]}]
+        }))
+    };
+    let teil_mit = |pid: &str, t: &str| {
+        ev(json!({
+            "art": "wb_teilaufgabe", "brett": "b", "plan": pid,
+            "schritt": 0, "teil": 0, "hilfe": 0, "t": t
+        }))
+    };
+    let gezeigt_mit = |pid: &str, t: &str| {
+        ev(json!({
+            "art": "wb_ansatz", "brett": "b", "plan": pid,
+            "schritt": 0, "teil": 0, "urteil": "gezeigt", "hilfe": 0,
+            "grund": "zeitdruck", "t": t
+        }))
+    };
+
+    // Day 1: shown solution + completion in the same plan -> Nochmal, stand Gezeigt.
+    let mut sitzungen = vec![
+        plan_mit("P1", "2026-12-01T09:00:00+01:00"),
+        gezeigt_mit("P1", "2026-12-01T09:50:00+01:00"),
+        teil_mit("P1", "2026-12-01T10:00:00+01:00"),
+    ];
+    let v1 = verlauf(&sitzungen, &[&b]);
+    let t1 = &v1[&(id, "1a".to_string())];
+    assert_eq!(t1.stand, UebungStand::Gezeigt);
+    assert_eq!(t1.versuche.len(), 1);
+    assert_eq!(t1.versuche[0].note, Note::Nochmal);
+
+    // Day 5: independent solve in a new plan -> Day 1 stays Nochmal, Day 5 is Gut, stand Gerechnet.
+    sitzungen.extend([
+        plan_mit("P2", "2026-12-05T09:00:00+01:00"),
+        teil_mit("P2", "2026-12-05T10:00:00+01:00"),
+    ]);
+    let v2 = verlauf(&sitzungen, &[&b]);
+    let t2 = &v2[&(id, "1a".to_string())];
+    assert_eq!(t2.stand, UebungStand::Gerechnet);
+    assert_eq!(t2.versuche.len(), 2);
+    assert_eq!(t2.versuche[0].note, Note::Nochmal);
+    assert_eq!(t2.versuche[1].note, Note::Gut);
+
+    // Day 10: shown again in a third plan -> Day 5 stays Gut, Day 10 is Nochmal, stand Gezeigt.
+    sitzungen.extend([
+        plan_mit("P3", "2026-12-10T09:00:00+01:00"),
+        gezeigt_mit("P3", "2026-12-10T09:50:00+01:00"),
+        teil_mit("P3", "2026-12-10T10:00:00+01:00"),
+    ]);
+    let v3 = verlauf(&sitzungen, &[&b]);
+    let t3 = &v3[&(id, "1a".to_string())];
+    assert_eq!(t3.stand, UebungStand::Gezeigt);
+    assert_eq!(t3.versuche.len(), 3);
+    assert_eq!(t3.versuche[0].note, Note::Nochmal);
+    assert_eq!(t3.versuche[1].note, Note::Gut);
+    assert_eq!(t3.versuche[2].note, Note::Nochmal);
+}
