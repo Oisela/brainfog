@@ -246,6 +246,7 @@ export function neuerLive(
   laeuft: () => boolean = () => freiSteuerung.laeuft(),
   abonniereZug: (f: () => void) => () => void = freiSteuerung.abonniere,
   hintergrund: () => string | null = () => freiSteuerung.zustand().hintergrund ?? null,
+  abbrechen: () => void = () => freiSteuerung.abbrechen(),
 ) {
   let z = AUS;
   let chain = true;
@@ -465,7 +466,10 @@ export function neuerLive(
           }
           if (istAbbruchWort(m.text)) {
             wartendeFrage = null;
-            sendeTurn(m.text);
+            brichQuittungAb();
+            void api.still().catch(() => {});
+            loslassen();
+            abbrechen();
             break;
           }
           // Lock while the previous turn is still finishing: queue (bounded) and flush once it settles.

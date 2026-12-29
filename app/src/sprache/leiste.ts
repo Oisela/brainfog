@@ -37,6 +37,8 @@ export interface Gespraech {
     frage: string | null;
     live?: string | null;
     hintergrund?: string | null;
+    zugId?: number;
+    bgFertig?: number;
     stand: { verlauf: { antwort: string }[] } | null;
   };
   abonniere: (f: () => void) => () => void;
@@ -145,6 +147,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
   // how many sentences of the answer were handed to the voice, and the one still being said.
   type Runde = {
     frage: string;
+    zugId: number | undefined;
     laenge: number;
     block: string | null;
     neu: boolean;
@@ -261,6 +264,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
   /** Every turn of the board waits, not only the first: nothing is said while he is away. */
   const abseits = (r: Runde) => r.amBrett && !ansichtStand.beiTutor();
   let steuerung = start;
+  let bekanntBgFertig = start.zustand().bgFertig ?? 0;
   const aktualisiereVerarbeitet = (s: Gespraech) => {
     const verarbeitet = s.zustand().frage !== null;
     if (z.verarbeitet !== verarbeitet) setze({ verarbeitet });
@@ -268,11 +272,15 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
   const beobachte = () => {
     const s = steuerung.zustand();
     const verlauf = s.stand?.verlauf ?? [];
-    if (s.frage !== null && (!runde || runde.frage !== s.frage)) {
+    const neueRunde =
+      s.frage !== null &&
+      (!runde || (s.zugId !== undefined ? runde.zugId !== s.zugId : runde.frage !== s.frage));
+    if (neueRunde) {
       brichLesenAb();
       const block = chat.zustand().spielt?.block ?? null;
       runde = {
-        frage: s.frage,
+        frage: s.frage!,
+        zugId: s.zugId,
         laenge: verlauf.length,
         block,
         neu: false,
@@ -302,6 +310,33 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
         }
       }
     }
+    const bgFertig = s.bgFertig ?? 0;
+    if (bgFertig > bekanntBgFertig) {
+      bekanntBgFertig = bgFertig;
+      const text = !runde && verlauf.length > 0 ? sprechbar(verlauf.at(-1)!.antwort) : "";
+      if (text && vorlesen()) {
+        const { fertig, rest } = saetze(text);
+        const liste = [...fertig, ...(rest ? [rest] : [])];
+        const ziel: Runde =
+          laufendeRunde && !laufendeRunde.neu && !laufendeRunde.abgebrochen
+            ? laufendeRunde
+            : {
+                frage: "",
+                zugId: undefined,
+                laenge: verlauf.length,
+                block: chat.zustand().spielt?.block ?? null,
+                neu: false,
+                abgebrochen: false,
+                gesagt: 0,
+                lesen: null,
+                kette: null,
+                vorgeladen: new Set(),
+                offen: [],
+                amBrett: ansichtStand.beiTutor(),
+              };
+        sage(ziel, liste);
+      }
+    }
     aktualisiereVerarbeitet(steuerung);
     meldeBereitschaft();
   };
@@ -311,6 +346,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     brichLesenAb();
     runde = null;
     steuerung = s;
+    bekanntBgFertig = s.zustand().bgFertig ?? 0;
     ab = s.abonniere(beobachte);
     aktualisiereVerarbeitet(s);
     meldeBereitschaft();

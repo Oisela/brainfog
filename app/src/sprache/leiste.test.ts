@@ -892,3 +892,124 @@ describe("headphone disconnect safety (FB3064)", () => {
     }
   });
 });
+
+describe("identical follow-up questions and BG2 completion TTS", () => {
+  it("recognizes an identical follow-up question via zugId and resets spoken/aborted state", async () => {
+    const api = stimme();
+    let zug = 0;
+    const loeser: ((v: Awaited<ReturnType<FreiApi["frage"]>>) => void)[] = [];
+    const stuecke: ((t: string) => void)[] = [];
+    const frei = new FreiSteuerung({
+      stand: async () => ({ bereit: true, grund: null, budget: null, verlauf: [], laeuft: false }),
+      frage: (_f, _k, stueck) => {
+        zug++;
+        stuecke.push(stueck);
+        return new Promise((r) => loeser.push(r));
+      },
+      hintergrundAnsage: async () => null,
+      vorbereiten: async () => ({ text: "", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] }),
+      leeren: async () => {},
+      oeffnen: async () => {},
+      loeschen: async () => {},
+      vorhabenAusfuehren: async () => {},
+      vorhabenVerwerfen: async () => {},
+      blattLesen: async () => {
+        throw new Error("nicht erwartet");
+      },
+      blattEintragen: async () => ({ blatt: "B", fach: "F" }),
+      abbrechen: async () => {},
+    });
+    await frei.lade();
+    const live = neuerLive(api, () => true);
+    const leiste = neueLeiste({ api, live, aufnahme: neueAufnahme(mikrofon()), steuerung: frei });
+    try {
+      leiste.schalteVorlesen();
+
+      // First turn with "Weiter." streams a sentence and gets interrupted via schweige().
+      const p1 = frei.frage("Weiter.", { ansicht: "heute", fach: null, blatt: null });
+      await new Promise((r) => setTimeout(r, 0));
+      stuecke[0]("Erster Satz der ersten Runde. Zweiter");
+      await Promise.resolve();
+      expect(api.gesprochen).toEqual(["Erster Satz der ersten Runde."]);
+      leiste.schweige();
+      await Promise.resolve();
+
+      // Identical follow-up "Weiter." starts while first turn is still running -> must get fresh TTS round.
+      const p2 = frei.frage("Weiter.", { ansicht: "heute", fach: null, blatt: null });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(zug).toBe(2);
+      stuecke[1]("Erster Satz der zweiten Runde. Weiter");
+      await Promise.resolve();
+      expect(api.gesprochen).toEqual(["Erster Satz der ersten Runde.", "Erster Satz der zweiten Runde."]);
+
+      loeser[0]({ text: "Alt.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+      loeser[1]({ text: "Erster Satz der zweiten Runde. Schluss.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+      await Promise.all([p1, p2]);
+    } finally {
+      leiste.zerstoere();
+    }
+  });
+
+  it("reads finished BG2 answers aloud once vorbereiten resolves (after announcement finished)", async () => {
+    const api = stimme();
+    let beendeBg!: (v: Awaited<ReturnType<FreiApi["vorbereiten"]>>) => void;
+    const verlauf: { frage: string; antwort: string }[] = [];
+    const frei = new FreiSteuerung({
+      stand: async () => ({ bereit: true, grund: null, budget: null, verlauf: [...verlauf], laeuft: false }),
+      frage: async () => ({ text: "", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] }),
+      hintergrundAnsage: async () => "Ich bereite das vor, einen Moment.",
+      vorbereiten: () => new Promise((r) => (beendeBg = r)),
+      leeren: async () => {},
+      oeffnen: async () => {},
+      loeschen: async () => {},
+      vorhabenAusfuehren: async () => {},
+      vorhabenVerwerfen: async () => {},
+      blattLesen: async () => {
+        throw new Error("nicht erwartet");
+      },
+      blattEintragen: async () => ({ blatt: "B", fach: "F" }),
+      abbrechen: async () => {},
+    });
+    await frei.lade();
+    const live = neuerLive(api, (text) => {
+      void frei.frage(text, { ansicht: "heute", fach: null, blatt: null });
+      return true;
+    });
+    const leiste = neueLeiste({ api, live, aufnahme: neueAufnahme(mikrofon()), steuerung: frei });
+    try {
+      await live.ein();
+
+      api.hoert({ art: "gehoert", text: "Erkläre den Satz von Gauß ausführlich." });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(api.gesprochen).toEqual(["Ich bereite das vor, einen Moment."]);
+
+      // Announcement finishes playing before BG2 completes.
+      api.fertig();
+      await new Promise((r) => setTimeout(r, 0));
+
+      // BG2 finishes -> finished answer must be read aloud.
+      verlauf.push(
+        { frage: "Erkläre den Satz von Gauß ausführlich.", antwort: "Ich bereite das vor, einen Moment." },
+        { frage: "Fertig: Erkläre den Satz von Gauß ausführlich.", antwort: "Der Fluss entspricht der eingeschlossenen Ladung." },
+      );
+      beendeBg({
+        text: "Der Fluss entspricht der eingeschlossenen Ladung.",
+        abgelehnt: false,
+        kosten_usd: 0,
+        warnungen: [],
+        karten: [],
+        vorhaben: [],
+      });
+      await vi.waitFor(() =>
+        expect(api.gesprochen).toEqual([
+          "Ich bereite das vor, einen Moment.",
+          "Der Fluss entspricht der eingeschlossenen Ladung.",
+        ]),
+      );
+      api.fertig();
+    } finally {
+      leiste.zerstoere();
+      await live.aus();
+    }
+  });
+});
