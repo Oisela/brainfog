@@ -1693,8 +1693,14 @@ describe("Hans' bar", () => {
     }
   });
 
-  it("shows header helps (info, hint, step calculation) on open whiteboard even while chat is empty (#1725)", async () => {
-    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" });
+  it("shows header helps (info, hint, step calculation) on open lesson whiteboard even while chat is empty (#1725)", async () => {
+    const alt = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "tutor_lektion_stand") return { plan: "P1", ablauf: "lektion", fertig: false, schritte: [{ titel: "S1", stand: "aktuell", teile: [] }] };
+      return alt ? alt(cmd, args as never) : null;
+    });
+    await plan.lies("B1");
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" }, { ablauf: "lektion" });
     try {
       zustand = { ...LEER, stand: STAND };
       chat.setze({ satz: null, spielt: null });
@@ -1704,6 +1710,8 @@ describe("Hans' bar", () => {
       const hilfen = [...karte.querySelectorAll('.hans-hilfen button')].map((b) => b.getAttribute("aria-label"));
       expect(hilfen).toEqual(["Verstehe ich nicht", "Hinweis", "Schritt vorrechnen"]);
     } finally {
+      if (alt) vi.mocked(invoke).mockImplementation(alt);
+      plan.leere();
       tutorBrett.setze(null);
     }
   });
@@ -3223,7 +3231,13 @@ describe("Hans' bar", () => {
 
   it("renders the tutor header entries as calm text without help icons while keeping the collapse symbol (0.8.54, FB2532)", async () => {
     const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
-    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" });
+    const alt = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "tutor_lektion_stand") return { plan: "P1", ablauf: "lektion", fertig: false, schritte: [{ titel: "S1", stand: "aktuell", teile: [] }] };
+      return alt ? alt(cmd, args as never) : null;
+    });
+    await plan.lies("B1");
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" }, { ablauf: "lektion" });
     try {
       zustand = { ...LEER, stand: STAND };
       chat.setze({ satz: null, spielt: null });
@@ -3251,6 +3265,8 @@ describe("Hans' bar", () => {
       expect(klapp.querySelector("svg.symbol")).not.toBeNull();
       expect(klapp.getAttribute("aria-expanded")).toBe("true");
     } finally {
+      if (alt) vi.mocked(invoke).mockImplementation(alt);
+      plan.leere();
       tutorBrett.setze(null);
       frageSpy.mockRestore();
     }
@@ -3613,6 +3629,131 @@ describe("Hans' bar", () => {
         await Promise.resolve();
       });
       expect(verweisOptionen().map((li) => li.querySelector("b")?.textContent)).toEqual(["Notiz"]);
+    });
+  });
+
+  describe("Schnell-Chips nur bei aktiver Lektion/Übung (FB3392)", () => {
+    const MIT_ANTWORT = {
+      ...STAND,
+      chat_id: "01JCHAT339200000000000001",
+      verlauf: [{ frage: "Erklär das kurz.", antwort: "Hier ist die Antwort." }],
+    };
+
+    it("hides 'Hakt etwas?', 'Unklar', 'Hinweis' and 'Schritt' in free tutor mode (no board, free board, or finished lesson)", async () => {
+      const alt = vi.mocked(invoke).getMockImplementation();
+      vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+        if (cmd === "tutor_lektion_stand") {
+          const b = (args as { brett?: string } | undefined)?.brett;
+          if (b === "B-FREI") return { plan: "PF", ablauf: "frei", fertig: false, schritte: [{ titel: "S1", stand: "aktuell", teile: [] }] };
+          if (b === "B-FERTIG") return { plan: "PE", ablauf: "lektion", fertig: true, schritte: [{ titel: "S1", stand: "erledigt", teile: [] }] };
+        }
+        return alt ? alt(cmd, args as never) : null;
+      });
+      try {
+        // 1) Pure free chat without any board
+        zustand = { ...LEER, stand: MIT_ANTWORT };
+        await zeige(null, "tutor");
+        expect(box.querySelector(".hans-hilfen")).toBeNull();
+        expect(box.querySelector('[data-testid="diagnose-oeffnen"]')).toBeNull();
+
+        // 2) Free whiteboard (ablauf === "frei")
+        await act(async () => {
+          await plan.lies("B-FREI");
+          tutorBrett.setze({ art: "brett", brett: "B-FREI", titel: "Freies Brett" }, { ablauf: "frei" });
+        });
+        expect(box.querySelector(".hans-hilfen")).toBeNull();
+        expect(box.querySelector('[data-testid="diagnose-oeffnen"]')).toBeNull();
+
+        // 3) Finished lesson (fertig === true)
+        await act(async () => {
+          await plan.lies("B-FERTIG");
+          tutorBrett.setze({ art: "brett", brett: "B-FERTIG", titel: "Fertige Lektion" }, { ablauf: "lektion" });
+        });
+        expect(box.querySelector(".hans-hilfen")).toBeNull();
+        expect(box.querySelector('[data-testid="diagnose-oeffnen"]')).toBeNull();
+      } finally {
+        if (alt) vi.mocked(invoke).mockImplementation(alt);
+        await act(async () => {
+          plan.leere();
+          tutorBrett.setze(null);
+        });
+      }
+    });
+
+    it("shows 'Hakt etwas?', 'Unklar', 'Hinweis' and 'Schritt' during active Lektion and Übung (DE and EN) and hides them on mock exams or other views", async () => {
+      const { setzeAppSprache } = await import("../../einstellungen/appSprache");
+      const { leereAktiveProbe, setzeAktiveProbe } = await import("../../pruefung/api");
+      const alt = vi.mocked(invoke).getMockImplementation();
+      vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+        if (cmd === "tutor_lektion_stand") {
+          const b = (args as { brett?: string } | undefined)?.brett;
+          if (b === "B-LEK") return { plan: "PL", ablauf: "lektion", fertig: false, schritte: [{ titel: "S1", stand: "aktuell", teile: [] }] };
+          if (b === "B-UEB") return { plan: "PU", ablauf: "uebung", fertig: false, schritte: [{ titel: "A1", stand: "aktuell", teile: [] }] };
+        }
+        return alt ? alt(cmd, args as never) : null;
+      });
+      try {
+        zustand = { ...LEER, stand: MIT_ANTWORT };
+        await plan.lies("B-LEK");
+        tutorBrett.setze({ art: "brett", brett: "B-LEK", titel: "Gauß" }, { ablauf: "lektion" });
+        await zeige(null, "tutor");
+
+        // Active Lektion (DE)
+        expect([...box.querySelectorAll(".hans-hilfen button")].map((b) => b.textContent?.trim())).toEqual([
+          "Unklar",
+          "Hinweis",
+          "Schritt",
+        ]);
+        expect(box.querySelector('[data-testid="diagnose-oeffnen"]')?.textContent).toContain("Hakt etwas?");
+
+        // Active Übung (EN)
+        await act(async () => {
+          await plan.lies("B-UEB");
+          setzeAppSprache("en");
+          tutorBrett.setze({ art: "brett", brett: "B-UEB", titel: "Blatt 5" }, { ablauf: "uebung" });
+        });
+        expect([...box.querySelectorAll(".hans-hilfen button")].map((b) => b.textContent?.trim())).toEqual([
+          "Unclear",
+          "Hint",
+          "Step",
+        ]);
+        expect(box.querySelector('[data-testid="diagnose-oeffnen"]')).not.toBeNull();
+
+        // Other view (dateien) hides header quick helps
+        await zeige(null, "dateien");
+        expect(box.querySelector(".hans-hilfen")).toBeNull();
+
+        // Active mock exam hides all quick chips even on Tutor view
+        await act(async () => {
+          setzeAppSprache("de");
+          setzeAktiveProbe({
+            probe_id: "01PROBE339200000000000001",
+            pruefung_id: "01PRUEF339200000000000001",
+            titel: "Klausur",
+            fach_id: "01FACH3392000000000000001",
+            fach_name: "Mechanik",
+            hilfsmittel: [],
+            aufgespart: false,
+            pausiert: false,
+            zeit_aktiv: true,
+            dauer_min: 60,
+            schreib_modus: "app",
+            zwischen_korrektur: false,
+            teile: [],
+          });
+        });
+        await zeige(null, "tutor");
+        expect(box.querySelector(".hans-hilfen")).toBeNull();
+        expect(box.querySelector('[data-testid="diagnose-oeffnen"]')).toBeNull();
+      } finally {
+        if (alt) vi.mocked(invoke).mockImplementation(alt);
+        await act(async () => {
+          leereAktiveProbe();
+          setzeAppSprache("de");
+          plan.leere();
+          tutorBrett.setze(null);
+        });
+      }
     });
   });
 });

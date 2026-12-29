@@ -17,6 +17,8 @@ import {
   type DiagnoseEintrag,
 } from "./didaktikFeedback";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
+import { plan } from "../brett/lektion";
+import { tutorBrett } from "../brett/seite";
 import { HansLeiste } from "./frei/HansLeiste";
 import { freiSteuerung, FreiSteuerung, type FreiZustand } from "./frei/steuerung";
 import type { FreiApi } from "./frei/api";
@@ -602,6 +604,14 @@ describe("Einbindung in Tutor-Ansichten", () => {
       return () => lauscher.delete(fn);
     });
     const spyLade = vi.spyOn(freiSteuerung, "lade").mockResolvedValue();
+    mockInvoke.mockResolvedValueOnce({
+      plan: "P-OPTIK",
+      ablauf: "lektion",
+      fertig: false,
+      schritte: [{ titel: "S1", stand: "aktuell", teile: [] }],
+    });
+    await plan.lies("B-OPTIK");
+    tutorBrett.setze({ art: "brett", brett: "B-OPTIK", titel: "Optik" }, { ablauf: "lektion", cortex: "optik" });
     try {
       const nav = { geheZu: vi.fn() } as unknown as Navigation;
       const { host, unmount } = mount(
@@ -644,6 +654,8 @@ describe("Einbindung in Tutor-Ansichten", () => {
       });
       unmount();
     } finally {
+      plan.leere();
+      tutorBrett.setze(null);
       spyZustand.mockRestore();
       spyAbo.mockRestore();
       spyLade.mockRestore();

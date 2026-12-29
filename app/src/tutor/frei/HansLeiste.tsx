@@ -326,6 +326,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const belegt = useTutorBelegt();
   const aktiveProbe = useAktiveProbe();
   const pruefungGesperrt = aktiveProbe !== null;
+  // Quick help and diagnostic chips only belong to an active lesson or exercise, not free mode or mock exams.
+  const lernOrt = pruefungGesperrt ? null : unterwegs;
   const [probeAbgabeLaeuft, setProbeAbgabeLaeuft] = useState(false);
   const [probeAbgabeFehler, setProbeAbgabeFehler] = useState<string | null>(null);
   const startOffen = useTutorStartOffen() && ansicht === "tutor";
@@ -1456,8 +1458,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 {t("Tafel", "Board")}
               </button>
             )}
-            {/* Concept 8. 12. / FB2532: the helps stand beside the title as calm text actions while a board is open. */}
-            {spalte && brettDa && (
+            {/* Concept 8. 12. / FB2532 / FB3392: calm help actions beside the title only during an active lesson or exercise. */}
+            {spalte && ansicht === "tutor" && lernOrt && (
               <span className="hans-hilfen" role="group" aria-label={t("Hilfen", "Help")}>
                 {(
                   [
@@ -1529,15 +1531,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                       {/* "Weiter" sends the app's order; it is no question of his (test Z1b). */}
                       {e.frage !== WEITER_BLOCK && chatFrage(e.frage) && <p className="tutor-frage">{chatFrage(e.frage)}</p>}
                       <TutorAntwort text={e.antwort} />
-                      {nachrichtId && (
+                      {nachrichtId && lernOrt && (
                         <DiagnoseFeedback
                           key={nachrichtId}
                           nachrichtId={nachrichtId}
                           nachrichtText={e.antwort}
-                          phase={unterwegs?.modus ?? "chat"}
+                          phase={lernOrt.modus}
                           modus="frei"
-                          brettId={brettDa}
-                          cortex={unterwegs?.cortex ?? null}
+                          brettId={lernOrt.brettId}
+                          cortex={lernOrt.cortex}
                         />
                       )}
                     </li>
@@ -1575,15 +1577,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   <li>
                     {chatFrage(letzte.frage) && <p className="tutor-frage">{chatFrage(letzte.frage)}</p>}
                     <TutorAntwort text={letzte.antwort} />
-                    {nachrichtId && (
+                    {nachrichtId && lernOrt && (
                       <DiagnoseFeedback
                         key={nachrichtId}
                         nachrichtId={nachrichtId}
                         nachrichtText={letzte.antwort}
-                        phase={unterwegs?.modus ?? "chat"}
+                        phase={lernOrt.modus}
                         modus="frei"
-                        brettId={brettDa}
-                        cortex={unterwegs?.cortex ?? null}
+                        brettId={lernOrt.brettId}
+                        cortex={lernOrt.cortex}
                       />
                     )}
                   </li>
