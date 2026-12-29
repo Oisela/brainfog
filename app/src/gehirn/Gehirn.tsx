@@ -117,6 +117,7 @@ export function Gehirn() {
   const reiterLeiste = useRef<HTMLDivElement>(null);
   const reiterPerTaste = useRef(false);
   const letzterKey = useRef(cacheKey);
+  const verbrauchtRef = useRef<string | null>(null);
 
   const ladeBrain = useCallback(() => {
     void tutorBrainUebersicht()
@@ -206,9 +207,18 @@ export function Gehirn() {
   }, [cacheKey, brainCacheKey, chronikCacheKey]);
 
   // Opened for one node (a link in a note): no filter may hide it, and exercises live in the list.
+  // Consume each knotenZiel once so background refreshes of `daten` do not jump back or reopen details.
   useEffect(() => {
-    const k = knotenZiel && daten?.knoten.find((k) => k.id.toUpperCase() === knotenZiel.toUpperCase());
-    if (k) zeigeKnoten(k, true);
+    if (!knotenZiel) {
+      verbrauchtRef.current = null;
+      return;
+    }
+    if (verbrauchtRef.current === knotenZiel) return;
+    verbrauchtRef.current = null;
+    const k = daten?.knoten.find((k) => k.id.toUpperCase() === knotenZiel.toUpperCase());
+    if (!k) return;
+    verbrauchtRef.current = knotenZiel;
+    zeigeKnoten(k, true);
   }, [daten, knotenZiel]);
 
   function zeigeKnoten(k: GehirnKnoten, zeigeDetails = false) {
