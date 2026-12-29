@@ -315,8 +315,9 @@ describe("ApiVerbrauchBadge", () => {
     const knopf = ziel.querySelector<HTMLButtonElement>('[data-testid="api-verbrauch-badge"]')!;
     await act(async () => knopf.click());
     const text = document.body.querySelector('[data-testid="api-verbrauch-popover"]')?.textContent ?? "";
-    expect(text).toContain("Left: 7,65 $ of 10 $ this month. Renews ");
+    expect(text).toContain("Left: $7.65 of $10 this month. Renews ");
     expect(text).toContain("By connection this month");
+    expect(text).not.toContain("7,65 $");
     expect(text).not.toContain(" von ");
     expect(text).not.toContain("diesen Monat");
     expect(text).not.toContain("Erneuert am");

@@ -3,6 +3,11 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ApiVerbrauch } from "../../../typen/ApiVerbrauch";
 import {
+  formatiereUsd as formatiereAppUsd,
+  leseAppSprache,
+  type AppSprache,
+} from "../einstellungen/appSprache";
+import {
   istKostenpflichtig,
   tauriVerbindungenApi,
   VERBINDUNGEN_GEAENDERT,
@@ -13,15 +18,12 @@ import { VaultContext } from "../vault";
 /** Shell event emitted when `ausgaben/` or budget settings change API usage totals. */
 export const API_VERBRAUCH_EREIGNIS = "api-verbrauch";
 
-export function formatiereUsd(usd: number): string {
-  const wert = Number.isFinite(usd) ? usd : 0;
-  return `${wert.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+export function formatiereUsd(usd: number, sprache: AppSprache = leseAppSprache()): string {
+  return formatiereAppUsd(usd, sprache, false);
 }
 
-export function formatiereKurzUsd(usd: number): string {
-  const wert = Number.isFinite(usd) ? usd : 0;
-  const stellen = Number.isInteger(wert) ? 0 : 2;
-  return `${wert.toLocaleString("de-DE", { minimumFractionDigits: stellen, maximumFractionDigits: stellen })} $`;
+export function formatiereKurzUsd(usd: number, sprache: AppSprache = leseAppSprache()): string {
+  return formatiereAppUsd(usd, sprache, true);
 }
 
 export function apiVerbrauchStand(): Promise<ApiVerbrauch> {
