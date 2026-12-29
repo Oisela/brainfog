@@ -456,17 +456,27 @@ pub async fn dateien_verschieben(
     with_vault(&state, |v| dateien::verschieben(v, vault, datei, &nach))
 }
 
+pub(crate) fn hineinlegen_erlaubt(
+    state: &AppState,
+    abwurf: &crate::AbwurfPfade,
+    vault: Id,
+    quelle: &Path,
+    ordner: &str,
+) -> Result<Id, String> {
+    let echt = crate::erlaubter_abwurf_pfad(state, abwurf, quelle)?;
+    with_vault(state, |v| dateien::hineinlegen(v, vault, &echt, ordner))
+}
+
 /// A file dropped in from outside the app: copied into `ordner`, the original stays.
 #[tauri::command]
 pub async fn dateien_hineinlegen(
     state: State<'_, AppState>,
+    abwurf: State<'_, crate::AbwurfPfade>,
     vault: Id,
     quelle: String,
     ordner: String,
 ) -> Result<Id, String> {
-    with_vault(&state, |v| {
-        dateien::hineinlegen(v, vault, Path::new(&quelle), &ordner)
-    })
+    hineinlegen_erlaubt(&state, &abwurf, vault, Path::new(&quelle), &ordner)
 }
 
 #[tauri::command]
@@ -1232,6 +1242,65 @@ mod tests {
         assert_eq!(
             rang_nach.quellen,
             ["09-Optik/Klausur.pdf", "09-Optik/Skript.pdf"]
+        );
+    }
+
+    #[test]
+    fn hineinlegen_erlaubt_blocks_arbitrary_host_paths_and_allows_drop_or_vault() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gedaechtnis = tmp.path().join("vault");
+        let v = Vault::init(&gedaechtnis).unwrap();
+        v.set_device("pc").unwrap();
+
+        let ordner = tmp.path().join("uni");
+        std::fs::create_dir_all(ordner.join("00_Inbox")).unwrap();
+        let state = AppState::default();
+        open_vault(&state, &gedaechtnis).unwrap();
+        let vault = with_vault(&state, |v| dateien::einrichten(v, &ordner))
+            .unwrap()
+            .id;
+
+        let draussen = tempfile::tempdir().unwrap();
+        let fremd = draussen.path().join("geheim.txt");
+        std::fs::write(&fremd, b"geheim").unwrap();
+        let abwurf = crate::AbwurfPfade::default();
+
+        // Arbitrary host path outside vault and not dropped: refused, nothing copied.
+        assert!(hineinlegen_erlaubt(&state, &abwurf, vault, &fremd, "00_Inbox").is_err());
+        assert!(!ordner.join("00_Inbox/geheim.txt").exists());
+
+        // Non-existent path: refused.
+        assert!(hineinlegen_erlaubt(
+            &state,
+            &abwurf,
+            vault,
+            &draussen.path().join("fehlt.txt"),
+            "00_Inbox"
+        )
+        .is_err());
+
+        // Symlink inside Datei-Vault pointing outside vault: refused via canonicalize.
+        #[cfg(unix)]
+        {
+            let link = ordner.join("link-raus.txt");
+            std::os::unix::fs::symlink(&fremd, &link).unwrap();
+            assert!(hineinlegen_erlaubt(&state, &abwurf, vault, &link, "00_Inbox").is_err());
+            assert!(!ordner.join("00_Inbox/geheim.txt").exists());
+            assert!(!ordner.join("00_Inbox/link-raus.txt").exists());
+        }
+
+        // File inside vault: allowed without drop.
+        let im_vault = gedaechtnis.join("notiz.md");
+        std::fs::write(&im_vault, b"# Notiz").unwrap();
+        assert!(hineinlegen_erlaubt(&state, &abwurf, vault, &im_vault, "00_Inbox").is_ok());
+        assert!(ordner.join("00_Inbox/notiz.md").is_file());
+
+        // File outside vault after native OS drag-drop: allowed.
+        abwurf.merken(std::slice::from_ref(&fremd));
+        assert!(hineinlegen_erlaubt(&state, &abwurf, vault, &fremd, "00_Inbox").is_ok());
+        assert_eq!(
+            std::fs::read(ordner.join("00_Inbox/geheim.txt")).unwrap(),
+            b"geheim"
         );
     }
 }

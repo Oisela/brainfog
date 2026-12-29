@@ -1,4 +1,3 @@
-import { save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { podcastExportieren, podcastLesezeichenHinzufuegen, podcastLesezeichenLoeschen } from "./api";
@@ -122,16 +121,9 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
   const exportieren = async () => {
     setFehler(null);
     setMeldung(null);
-    const ext = folge.audio_datei?.toLowerCase().endsWith(".mp3") ? "mp3" : "wav";
     try {
-      const ziel = await save({
-        title: "Podcast exportieren",
-        defaultPath: `${folge.slug}.${ext}`,
-        filters: [{ name: ext === "mp3" ? "MP3-Audio" : "WAV-Audio", extensions: [ext] }],
-      });
-      if (!aktivRef.current || !ziel) return;
-      const erg = await podcastExportieren(fachId, folge.slug, ziel);
-      if (!aktivRef.current) return;
+      const erg = await podcastExportieren(fachId, folge.slug);
+      if (!aktivRef.current || !erg) return;
       setMeldung(`Exportiert als ${erg.format.toUpperCase()} (${erg.pfad}).`);
     } catch (e) {
       if (aktivRef.current) setFehler(e instanceof Error ? e.message : String(e));

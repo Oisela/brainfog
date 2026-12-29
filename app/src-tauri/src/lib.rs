@@ -1604,15 +1604,16 @@ fn bild_pruefen(b64: &str) -> Result<(), String> {
     feedback::pruefe_anhang(&bytes).map(|_| ())
 }
 
-/// Canonical paths recently dropped onto the native window, so `feedback_bild_lesen` only reads
-/// files the user explicitly dropped (or files inside the open vault / Datei-Vaults).
+/// Canonical paths recently dropped onto the native window, so `feedback_bild_lesen` and
+/// `dateien_hineinlegen` only read files the user explicitly dropped (or files inside the open
+/// vault / Datei-Vaults).
 #[derive(Default)]
-struct AbwurfPfade(Mutex<std::collections::VecDeque<std::path::PathBuf>>);
+pub(crate) struct AbwurfPfade(Mutex<std::collections::VecDeque<std::path::PathBuf>>);
 
 impl AbwurfPfade {
     const MAX: usize = 32;
 
-    fn merken(&self, pfade: &[std::path::PathBuf]) {
+    pub(crate) fn merken(&self, pfade: &[std::path::PathBuf]) {
         let mut liste = self.0.lock().unwrap_or_else(|e| e.into_inner());
         for p in pfade {
             if let Ok(echt) = std::fs::canonicalize(p) {
@@ -1626,7 +1627,7 @@ impl AbwurfPfade {
         }
     }
 
-    fn enthaelt(&self, echt: &Path) -> bool {
+    pub(crate) fn enthaelt(&self, echt: &Path) -> bool {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1635,7 +1636,7 @@ impl AbwurfPfade {
     }
 }
 
-fn pfad_im_vault(state: &AppState, echt: &Path) -> bool {
+pub(crate) fn pfad_im_vault(state: &AppState, echt: &Path) -> bool {
     let Ok(guard) = state.vault.lock() else {
         return false;
     };
@@ -1653,6 +1654,21 @@ fn pfad_im_vault(state: &AppState, echt: &Path) -> bool {
                 .is_some_and(|w| echt.starts_with(&w))
         })
     })
+}
+
+pub(crate) fn erlaubter_abwurf_pfad(
+    state: &AppState,
+    abwurf: &AbwurfPfade,
+    pfad: &Path,
+) -> Result<std::path::PathBuf, String> {
+    let echt = std::fs::canonicalize(pfad).map_err(|_| "Datei nicht lesbar.".to_string())?;
+    if !abwurf.enthaelt(&echt) && !pfad_im_vault(state, &echt) {
+        return Err(
+            "Diese Datei liegt außerhalb der erlaubten Ordner (nur im Vault oder direkt ins Fenster gezogen)."
+                .to_string(),
+        );
+    }
+    Ok(echt)
 }
 
 fn feedback_bild_lesen_erlaubt(

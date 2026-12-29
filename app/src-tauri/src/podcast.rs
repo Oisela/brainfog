@@ -28,8 +28,10 @@ use lern_ki_http::podcast_tts::{
 use lern_ki_http::{bezahlt, ElevenLabs, ElevenLabsKonfig};
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::sicherung::daten_ordner;
+use crate::tutor::blockierend;
 use crate::{aktueller_vault, verbindungen, AppState};
 
 const LERN_ORDNER: &str = ".lern";
@@ -483,16 +485,7 @@ pub fn loesche_folge_und_audio(basis: &Path, slug: &str) -> Result<(), String> {
     loesche_folge(basis, slug).map_err(|e| e.to_string())
 }
 
-/// Copies the validated episode audio file atomically to `ziel_pfad`, never spoofing WAV as MP3.
-pub fn exportiere_audio(
-    basis: &Path,
-    slug: &str,
-    ziel_pfad: &Path,
-) -> Result<ExportErgebnis, String> {
-    if ziel_pfad.as_os_str().is_empty() || ziel_pfad.to_string_lossy().contains('\0') {
-        return Err("Ungültiger Export-Pfad.".into());
-    }
-    pruefe_kein_symlink(ziel_pfad)?;
+fn pruefe_exportierbares_audio(basis: &Path, slug: &str) -> Result<(PathBuf, String), String> {
     let folge = lade_folge(basis, slug).map_err(|e| e.to_string())?;
     let audio_name = folge
         .audio_datei
@@ -502,21 +495,55 @@ pub fn exportiere_audio(
     if !quelle.is_file() {
         return Err("Die Audio-Datei dieser Folge fehlt im Cache.".into());
     }
-    let daten =
-        std::fs::read(&quelle).map_err(|e| format!("Audio konnte nicht exportiert werden: {e}"))?;
-    let bytes = daten.len() as u64;
-    lern_core::atomic::write_atomic(ziel_pfad, &daten)
-        .map_err(|e| format!("Export-Datei konnte nicht gespeichert werden: {e}"))?;
     let format = Path::new(audio_name)
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("wav")
         .to_ascii_lowercase();
+    Ok((quelle, format))
+}
+
+/// Copies the validated episode audio file atomically to a `.wav` `ziel_pfad`, never spoofing WAV as MP3.
+pub fn exportiere_audio(
+    basis: &Path,
+    slug: &str,
+    ziel_pfad: &Path,
+) -> Result<ExportErgebnis, String> {
+    if ziel_pfad.as_os_str().is_empty() || ziel_pfad.to_string_lossy().contains('\0') {
+        return Err("Ungültiger Export-Pfad.".into());
+    }
+    if !ziel_pfad
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+    {
+        return Err("Zielpfad für den Audio-Export muss auf `.wav` enden.".into());
+    }
+    pruefe_kein_symlink(ziel_pfad)?;
+    let (quelle, format) = pruefe_exportierbares_audio(basis, slug)?;
+    let daten =
+        std::fs::read(&quelle).map_err(|e| format!("Audio konnte nicht exportiert werden: {e}"))?;
+    let bytes = daten.len() as u64;
+    lern_core::atomic::write_atomic(ziel_pfad, &daten)
+        .map_err(|e| format!("Export-Datei konnte nicht gespeichert werden: {e}"))?;
     Ok(ExportErgebnis {
         pfad: ziel_pfad.display().to_string(),
         format,
         bytes,
     })
+}
+
+async fn exportiere_audio_fuer_auswahl(
+    basis: PathBuf,
+    slug: String,
+    auswahl: Option<PathBuf>,
+) -> Result<Option<ExportErgebnis>, String> {
+    let Some(ziel) = auswahl else {
+        return Ok(None);
+    };
+    blockierend(move || exportiere_audio(&basis, &slug, &ziel))
+        .await
+        .map(Some)
 }
 
 /// Abstracted single-turn TTS synthesis so the job runner is unit-testable without API keys.
@@ -1226,14 +1253,43 @@ pub async fn podcast_audio_pfad(
 
 #[tauri::command]
 pub async fn podcast_exportieren(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     fach: String,
     slug: String,
-    ziel_pfad: String,
-) -> Result<ExportErgebnis, String> {
+) -> Result<Option<ExportErgebnis>, String> {
     let vault = aktueller_vault(&state)?;
     let basis = podcast_basis_ordner(vault.root(), &fach)?;
-    exportiere_audio(&basis, &slug, Path::new(&ziel_pfad))
+    pruefe_slug(&slug).map_err(|e| e.to_string())?;
+    let basis_pruef = basis.clone();
+    let slug_pruef = slug.clone();
+    blockierend(move || pruefe_exportierbares_audio(&basis_pruef, &slug_pruef)).await?;
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Podcast exportieren")
+        .set_file_name(format!("{slug}.wav"))
+        .add_filter("WAV-Audio", &["wav"]);
+    #[cfg(desktop)]
+    if let Some(fenster) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&fenster);
+    }
+    dialog.save_file(move |auswahl| {
+        let _ = tx.send(auswahl);
+    });
+    let auswahl = rx
+        .await
+        .map_err(|_| "Export-Dialog wurde unerwartet geschlossen.".to_string())?;
+    let ziel = match auswahl {
+        Some(pfad) => Some(
+            pfad.into_path()
+                .map_err(|_| "Ungültiger Export-Pfad.".to_string())?,
+        ),
+        None => None,
+    };
+    exportiere_audio_fuer_auswahl(basis, slug, ziel).await
 }
 
 #[tauri::command]
@@ -1839,5 +1895,95 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("Abweichende Audio-Abtastrate"));
+    }
+
+    #[test]
+    fn exportiere_audio_requires_wav_extension_and_exports_case_insensitive_wav() {
+        let dir = tempfile::tempdir().unwrap();
+        let basis = podcast_basis_ordner(dir.path(), "optik").unwrap();
+        let mut folge = entwurf_lokal(
+            &auftrag(PodcastFormat::Briefing),
+            &[QuellInhalt {
+                titel: "Endung".into(),
+                text: "Text".into(),
+            }],
+        );
+        let audio_name = format!("{}.wav", folge.slug);
+        let audio_pfad = basis.join(ORDNER).join(&audio_name);
+        std::fs::create_dir_all(audio_pfad.parent().unwrap()).unwrap();
+        std::fs::write(&audio_pfad, b"RIFFdemoWAVE").unwrap();
+        folge.audio_datei = Some(audio_name);
+        speichere_folge(&basis, &folge).unwrap();
+
+        let export_dir = dir.path().join("export");
+        std::fs::create_dir_all(&export_dir).unwrap();
+        for ungueltig in ["out.mp3", "out.sh", "ohne_endung", ".wav", "out.wav.txt"] {
+            let ziel = export_dir.join(ungueltig);
+            let err = exportiere_audio(&basis, &folge.slug, &ziel).unwrap_err();
+            assert!(
+                err.contains(".wav"),
+                "expected .wav error for {ungueltig}: {err}"
+            );
+            assert!(!ziel.exists(), "{ungueltig} must not be written");
+        }
+
+        let ziel_upper = export_dir.join("FOLGE.WAV");
+        let erg = exportiere_audio(&basis, &folge.slug, &ziel_upper).unwrap();
+        assert_eq!(erg.format, "wav");
+        assert_eq!(erg.bytes, 12);
+        assert_eq!(std::fs::read(&ziel_upper).unwrap(), b"RIFFdemoWAVE");
+    }
+
+    #[tokio::test]
+    async fn exportiere_audio_fuer_auswahl_handles_cancel_invalid_and_blocking_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let basis = podcast_basis_ordner(dir.path(), "optik").unwrap();
+        let mut folge = entwurf_lokal(
+            &auftrag(PodcastFormat::Briefing),
+            &[QuellInhalt {
+                titel: "Dialog".into(),
+                text: "Text".into(),
+            }],
+        );
+        speichere_folge(&basis, &folge).unwrap();
+
+        // Missing audio fails pre-dialog check.
+        assert!(pruefe_exportierbares_audio(&basis, &folge.slug).is_err());
+
+        let audio_name = format!("{}.wav", folge.slug);
+        let audio_pfad = basis.join(ORDNER).join(&audio_name);
+        std::fs::write(&audio_pfad, b"RIFFblocking").unwrap();
+        folge.audio_datei = Some(audio_name);
+        speichere_folge(&basis, &folge).unwrap();
+        assert!(pruefe_exportierbares_audio(&basis, &folge.slug).is_ok());
+
+        // Cancelled save dialog returns Ok(None).
+        assert_eq!(
+            exportiere_audio_fuer_auswahl(basis.clone(), folge.slug.clone(), None)
+                .await
+                .unwrap(),
+            None
+        );
+
+        // Non-.wav choice returns Err.
+        let bad = dir.path().join("nicht-wav.mp3");
+        assert!(exportiere_audio_fuer_auswahl(
+            basis.clone(),
+            folge.slug.clone(),
+            Some(bad.clone())
+        )
+        .await
+        .is_err());
+        assert!(!bad.exists());
+
+        // Valid .wav choice writes asynchronously via spawn_blocking.
+        let ok_ziel = dir.path().join("fertig.wav");
+        let erg = exportiere_audio_fuer_auswahl(basis, folge.slug, Some(ok_ziel.clone()))
+            .await
+            .unwrap()
+            .expect("export result");
+        assert_eq!(erg.bytes, 12);
+        assert_eq!(erg.format, "wav");
+        assert_eq!(std::fs::read(&ok_ziel).unwrap(), b"RIFFblocking");
     }
 }

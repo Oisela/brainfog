@@ -89,9 +89,8 @@ export function podcastAudioPfad(fach: string, slug: string): Promise<string | n
 export function podcastExportieren(
   fach: string,
   slug: string,
-  zielPfad: string,
-): Promise<ExportErgebnis> {
-  return invoke<ExportErgebnis>("podcast_exportieren", { fach, slug, zielPfad });
+): Promise<ExportErgebnis | null> {
+  return invoke<ExportErgebnis | null>("podcast_exportieren", { fach, slug });
 }
 
 export function podcastLoeschen(fach: string, slug: string): Promise<void> {
