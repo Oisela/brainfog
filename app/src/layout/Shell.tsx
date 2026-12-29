@@ -311,7 +311,11 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
           not in the workshop (UI-G-2). Keep the real learning view so Tutor mode stays intact beside a stage tafel. */}
       {(lernort || tafelOffen) && !z.fokus && (
         <NavigationKontext.Provider value={navigation}>
-          <HansLeiste ansicht={lernort ? z.ansicht : "tafel"} fach={fachOffen?.fach ?? null} blatt={fachOffen?.blatt ?? fachZiel?.blatt ?? null} />
+          <HansLeiste
+            ansicht={lernort ? z.ansicht : "tafel"}
+            fach={fachOffen?.fach ?? null}
+            blatt={fachOffen ? (fachOffen.blatt ?? null) : (fachZiel?.blatt ?? null)}
+          />
         </NavigationKontext.Provider>
       )}
       <NavigationKontext.Provider value={navigation}>

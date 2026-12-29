@@ -601,6 +601,16 @@ describe("address #einstellungen/<seite>", () => {
             data-testid="vf09-lektion"
             onClick={() => nav.lernpfad({ thema: "T1", titel: "Theorie 1", lektion: "L2" })}
           />
+          <button
+            type="button"
+            data-testid="vf09-fach-ziel"
+            onClick={() => nav.oeffneFach({ fach: "F-T3", reiter: "aufgaben", blatt: "B-42" })}
+          />
+          <button
+            type="button"
+            data-testid="vf09-blatt-zu"
+            onClick={() => nav.meldeFachOffen?.({ fach: "F-T3", reiter: ["themen", "aufgaben"], aktuell: "aufgaben", blatt: null })}
+          />
         </div>
       );
     }
@@ -624,17 +634,27 @@ describe("address #einstellungen/<seite>", () => {
       expect(lektionSpy).toHaveBeenCalledWith(expect.objectContaining({ titel: "Theorie 1", thema: "T1", lektion: "L2" }));
 
       // Send a message through HansLeiste and confirm fachOffen.blatt reaches freiSteuerung.frage context.
-      const feld = ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')!;
-      expect(feld).not.toBeNull();
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, "Hilf mir bei 1a");
-        feld.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-      await act(async () => {
-        feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-      });
+      const sende = async (text: string) => {
+        const feld = ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')!;
+        expect(feld).not.toBeNull();
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, text);
+          feld.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => {
+          feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        });
+        await warte();
+      };
+      await sende("Hilf mir bei 1a");
+      expect(frageSpy).toHaveBeenLastCalledWith("Hilf mir bei 1a", expect.objectContaining({ fach: "F-T3", blatt: "B-42" }));
+
+      // Opening via fachZiel and then closing the sheet in Faecher (blatt: null) must not fall back to stale fachZiel.blatt.
+      await act(async () => ziel.querySelector<HTMLButtonElement>('[data-testid="vf09-fach-ziel"]')!.click());
+      await act(async () => ziel.querySelector<HTMLButtonElement>('[data-testid="vf09-blatt-zu"]')!.click());
       await warte();
-      expect(frageSpy).toHaveBeenCalledWith("Hilf mir bei 1a", expect.objectContaining({ fach: "F-T3", blatt: "B-42" }));
+      await sende("Ohne Blatt weiter");
+      expect(frageSpy).toHaveBeenLastCalledWith("Ohne Blatt weiter", expect.objectContaining({ fach: "F-T3", blatt: null }));
     } finally {
       uebungSpy.mockRestore();
       lektionSpy.mockRestore();
