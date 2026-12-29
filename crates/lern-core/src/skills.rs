@@ -1301,7 +1301,10 @@ mod tests {
         assert!(t.contains("Ist alles gezeigt, nur ein Satz, dass es das war, kein neuer Block."));
         // Z1b: Abo, Flash and Flash-Lite asked back first („dazu steht nichts in deinem Vault“),
         // as „Er denkt zuerst“ of the hour told them; a new topic stayed on the open whiteboard.
-        assert!(t.contains("und „Er denkt zuerst“:") && LERNSTUNDE.contains("Er denkt zuerst:"));
+        assert!(
+            t.contains("„Er denkt zuerst“ und Formel-Gate bleiben Standard")
+                && LERNSTUNDE.contains("Er denkt zuerst:")
+        );
         assert!(t.contains("kommt gleich der Block, auch wenn der Vault nichts dazu hat"));
         // LA1: big blocks that go on by themselves; only a real question stops them.
         assert!(t.contains("sechs bis zwölf Schritte: lieber zu groß als zu klein"));
@@ -1457,7 +1460,8 @@ mod tests {
         assert!(GRUNDSATZ.contains("elektrische Feldlinien"));
         assert!(GRUNDSATZ.contains("Beginne jede Antwort mit einem kurzen Satz Text"));
         assert!(GRUNDSATZ.contains("im selben Zug gemeinsam auf"));
-        assert!(WHITEBOARD.contains("Das ist mein Plan, passt das?"));
+        assert!(WHITEBOARD.contains("Hier ist mein Plan"));
+        assert!(!WHITEBOARD.to_lowercase().contains("passt das?"));
         assert!(WHITEBOARD.contains("was der Block wirklich gezeigt hat"));
         assert!(WHITEBOARD.contains("zeigt die Skizze Y"));
         // 0.8.9, R2 (the user's test of 29. 11.): every picture an HTML tile, a Merksatz only when
@@ -1742,7 +1746,8 @@ mod tests {
     /// #2754 (0.9, WBD) added Matrix-Raster fields & `abfrage`/`anwendung`/`kopie` to `brett_lege`/`brett_block`, `schreibort` to `uebung_starten`, and whiteboard.md/uebungsblatt.md alignment (+314 net: 19 531).
     /// #3077/#3052 (0.8.85, PRIO1-TUTOR-ENTLASTUNG) trimmed whiteboard.md, moved defaults to code/schema, and added didactics + gold examples to erklaerung.md/frei.md (-755 net: 18 776).
     /// #3045 (0.8.86, PRIO1-APPLET-REGIE) added Applet-Regie separation (user prompt without `regler` vs. Ich-Form demo with command) to frei.md, whiteboard.md, lernstunde.md, and brett_block (+52 net: 18 828).
-    const GRENZE_BRETT: usize = 18_840;
+    /// Karte 3313 (BF-T08) resolved prompt contradictions in whiteboard.md and locked-gate symbol guidance in grundsatz.md (+23 net: 18 851).
+    const GRENZE_BRETT: usize = 18_860;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.

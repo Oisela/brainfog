@@ -492,6 +492,10 @@ pub struct DidaktikState {
     /// The current turn explicitly asks for a formula (see [`Self::pruefe_formelwunsch`]).
     #[serde(default)]
     pub formel_erfragt: bool,
+    /// The constructive question for this turn lives in a whiteboard question tile
+    /// (`brett_block` + `frage_stellen`), so a 1-sentence chat pointer does not trigger `FrageFehlt`.
+    #[serde(default)]
+    pub frage_auf_brett: bool,
     pub abgeschlossen: bool,
 }
 
@@ -519,6 +523,7 @@ impl DidaktikState {
             anti_sykophantie_aktiv: false,
             blockade_aktiv: false,
             formel_erfragt: false,
+            frage_auf_brett: false,
             abgeschlossen: false,
         }
     }
@@ -592,6 +597,7 @@ impl DidaktikState {
         self.anti_sykophantie_aktiv = ereignis.falscher_widerspruch;
         self.blockade_aktiv = ereignis.blockade_signal;
         self.formel_erfragt = false;
+        self.frage_auf_brett = false;
 
         match self.phase {
             Phase::Steckbrief => {
@@ -1094,7 +1100,7 @@ pub fn pruefe_ausgabe(text: &str, state: &DidaktikState) -> GuardrailBericht {
     }
     if fragen > 1 {
         befunde.push(GuardrailBefund::MehrereFragen { anzahl: fragen });
-    } else if fragen == 0 && !state.abgeschlossen {
+    } else if fragen == 0 && !state.abgeschlossen && !state.frage_auf_brett {
         befunde.push(GuardrailBefund::FrageFehlt);
     }
     if !gefundene_formeln.is_empty() {
@@ -1233,6 +1239,19 @@ fn ist_pseudofrage(satz: &str) -> bool {
         "any questions",
         "is that clear",
         "clear so far",
+        "passt das",
+        "passt das so",
+        "passt das fuer dich",
+        "sollen wir weitermachen",
+        "wollen wir weitermachen",
+        "wollen wir weitergehen",
+        "bereit fuer den naechsten schritt",
+        "weiter",
+        "klingt das gut",
+        "kann ich dir noch helfen",
+        "shall we continue",
+        "ready to move on",
+        "sounds good",
     ];
     const VORSILBEN: &[&str] = &["okay ", "ok ", "also ", "gut ", "so ", "na ", "und "];
     const ENDUNGEN: &[&str] = &[" oder", " ne", " ja", " hm", " soweit", " jetzt", " hier"];
@@ -2647,5 +2666,104 @@ mod tests {
             "Okay, dann ist die potentielle Energie am höchsten Punkt maximal.",
         ]);
         assert!(!s.fortschritt_vor_dogma_aktiv());
+    }
+
+    #[test]
+    fn bf_t08_meta_closing_pseudofragen_are_stripped_and_flagged() {
+        let mut state = DidaktikState::neu("Energie", &novice_profil());
+        state.schritt(&ZugEreignis::default());
+
+        for pseudo in [
+            "Sollen wir weitermachen?",
+            "Passt das so?",
+            "Passt das?",
+            "Passt das für dich?",
+            "Bereit für den nächsten Schritt?",
+            "Wollen wir weitergehen?",
+            "Wollen wir weitermachen?",
+            "Weiter?",
+            "Klingt das gut?",
+            "Kann ich dir noch helfen?",
+            "Shall we continue?",
+            "Ready to move on?",
+            "Sounds good?",
+        ] {
+            let eingabe = format!("Energie bleibt erhalten. {pseudo}");
+            let bericht = pruefe_ausgabe(&eingabe, &state);
+            assert_eq!(
+                bericht.bereinigter_text, "Energie bleibt erhalten.",
+                "{pseudo}"
+            );
+            assert_eq!(bericht.entfernte_pseudofragen, vec![pseudo], "{pseudo}");
+            assert!(
+                bericht
+                    .befunde
+                    .iter()
+                    .any(|b| matches!(b, GuardrailBefund::PseudofrageGefunden { .. })),
+                "PseudofrageGefunden fehlt für {pseudo}: {:?}",
+                bericht.befunde
+            );
+            assert!(
+                bericht.befunde.contains(&GuardrailBefund::FrageFehlt),
+                "FrageFehlt fehlt für {pseudo}: {:?}",
+                bericht.befunde
+            );
+        }
+    }
+
+    #[test]
+    fn bf_t08_genuine_question_containing_weiter_stays_untouched() {
+        let mut state = DidaktikState::neu("Optik", &novice_profil());
+        state.schritt(&ZugEreignis::default());
+
+        for echt in [
+            "Wie geht die Welle weiter, wenn der Spalt enger wird?",
+            "Passt das Bild zur Formel?",
+        ] {
+            let bericht = pruefe_ausgabe(echt, &state);
+            assert!(bericht.ist_sauber(), "{echt}: {:?}", bericht.befunde);
+            assert_eq!(bericht.bereinigter_text, echt);
+            assert!(bericht.entfernte_pseudofragen.is_empty());
+        }
+    }
+
+    #[test]
+    fn bf_t08_frage_auf_brett_prevents_false_frage_fehlt() {
+        let mut state = DidaktikState::neu("Mechanik", &novice_profil());
+        state.schritt(&ZugEreignis::default());
+        state.frage_auf_brett = true;
+
+        let verweis = "Schau auf Feld B und die Frage-Kachel rechts.";
+        let bericht = pruefe_ausgabe(verweis, &state);
+        assert!(bericht.ist_sauber(), "{:?}", bericht.befunde);
+
+        state.schritt(&ZugEreignis::default());
+        assert!(!state.frage_auf_brett);
+        let ohne_kachel = pruefe_ausgabe(verweis, &state);
+        assert!(ohne_kachel.befunde.contains(&GuardrailBefund::FrageFehlt));
+    }
+
+    #[test]
+    fn bf_t08_prompts_resolve_contradictions_and_drop_locked_formula_example() {
+        let wb = crate::skills::WHITEBOARD;
+        assert!(
+            !wb.contains("Dort gelten andere Regeln als"),
+            "whiteboard.md darf 1-Frage-Regel und Er-denkt-zuerst nicht pauschal aufheben"
+        );
+        assert!(wb.contains("„Er denkt zuerst“ und Formel-Gate bleiben Standard"));
+        assert!(wb.contains("Mit Frage-Kachel"));
+        assert!(wb.contains("sonst 1 kurze Fachfrage im Chat"));
+        assert!(
+            !wb.to_lowercase().contains("passt das?"),
+            "whiteboard.md darf nicht mehr zu 'Passt das?' ermuntern"
+        );
+
+        let gs = crate::skills::GRUNDSATZ;
+        assert!(
+            !gs.contains("$e^{ikr}$"),
+            "grundsatz.md darf kein gegen FormelGate::Locked verstossendes Beispiel enthalten"
+        );
+        assert!(gs.contains("bei gesperrtem Formel-Gate nur einzelne Symbole"));
+        assert!(finde_formelbloecke("Einzelne Symbole wie $E$ oder $m$ sind erlaubt.").is_empty());
     }
 }
