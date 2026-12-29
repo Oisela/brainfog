@@ -129,16 +129,26 @@ async fn zug<A: Anbieter>(
             }
         })
         .collect();
-    if let Some(letzte) = nachrichten.last_mut().filter(|m| m.rolle == Rolle::Nutzer) {
-        if !plan.kontext.trim().is_empty() {
-            letzte.teile.push(Teil::Text(format!(
-                "# Was der Lernende gerade sieht\n\n{}",
-                plan.kontext.trim_end()
-            )));
-        }
-        let wurf = chrono::Utc::now().timestamp_millis().unsigned_abs();
-        if let Some(witz) = crate::frei::witz_hinweis(wurf) {
-            letzte.teile.push(Teil::Text(witz.to_string()));
+    let mut fluchtig = Vec::new();
+    if !plan.kontext.trim().is_empty() {
+        fluchtig.push(Teil::Text(format!(
+            "# Was der Lernende gerade sieht\n\n{}",
+            plan.kontext.trim_end()
+        )));
+    }
+    let wurf = chrono::Utc::now().timestamp_millis().unsigned_abs();
+    if let Some(witz) = crate::frei::witz_hinweis(wurf) {
+        fluchtig.push(Teil::Text(witz.to_string()));
+    }
+    if !fluchtig.is_empty() {
+        if let Some(letzte) = nachrichten.last_mut().filter(|m| m.rolle == Rolle::Nutzer) {
+            letzte.teile.extend(fluchtig);
+        } else {
+            nachrichten.push(Nachricht {
+                rolle: Rolle::Nutzer,
+                teile: fluchtig,
+                roh: None,
+            });
         }
     }
     let ablage = plan.ablage;

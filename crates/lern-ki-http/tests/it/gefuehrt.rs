@@ -275,6 +275,14 @@ async fn a_finished_step_leads_to_the_next_prediction_in_the_same_turn() {
     zug(&f, &mut s, Zugart::Weiter).await.0.unwrap();
     s.aktion(TutorAktion::PlanOk).unwrap();
     zug(&f, &mut s, Zugart::Weiter).await.0.unwrap();
+    let nach_plan_ok = f.anfrage(1);
+    let letzte = nach_plan_ok.messages.last().unwrap();
+    assert_eq!(letzte["role"], "user");
+    assert!(
+        letzte.to_string().contains("Was der Lernende gerade sieht")
+            && letzte.to_string().contains("Kraft"),
+        "plan.kontext must reach the last user message after PlanOk: {letzte}"
+    );
     s.aktion(eingabe("Langsamer")).unwrap();
     zug(&f, &mut s, Zugart::Weiter).await.0.unwrap();
     s.aktion(eingabe("Die Periode wächst")).unwrap();
