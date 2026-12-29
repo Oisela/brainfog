@@ -1157,22 +1157,99 @@ export function BrettFlaeche({
   useEffect(() => {
     const r = raum.current;
     if (!r) return;
+    type GesteEvent = Event & { scale?: number; clientX?: number; clientY?: number };
+    let gesteSkala: number | null = null;
+    const zielElement = (t: EventTarget | null) => (t instanceof Element ? t : (t as Node | null)?.parentElement ?? null);
+    const kannScrollen = (ziel: Element | null, dx: number, dy: number): boolean => {
+      if (!ziel || ziel === r || ziel.closest(".brett-pdf:not(.aktiv)")) return false;
+      const achse = (delta: number, pos: number, client: number, scroll: number, overflow: string) =>
+        Boolean(delta) &&
+        scroll > client + 1 &&
+        (overflow === "auto" || overflow === "scroll" || overflow === "overlay") &&
+        (delta > 0 ? pos + client < scroll - 1 : pos > 0);
+      for (let el: Element | null = ziel; el && el !== r; el = el.parentElement) {
+        if (!(el instanceof HTMLElement)) continue;
+        const hatY = dy !== 0 && el.scrollHeight > el.clientHeight + 1;
+        const hatX = dx !== 0 && el.scrollWidth > el.clientWidth + 1;
+        if (!hatY && !hatX) continue;
+        const stil = getComputedStyle(el);
+        if (
+          (hatY && achse(dy, el.scrollTop, el.clientHeight, el.scrollHeight, stil.overflowY)) ||
+          (hatX && achse(dx, el.scrollLeft, el.clientWidth, el.scrollWidth, stil.overflowX))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
     const beimRad = (e: WheelEvent) => {
-      if (!e.ctrlKey && (e.target as Element).closest(".brett-notiz-scroll[data-gewaehlt]")) return;
+      const istZoom = e.ctrlKey || e.metaKey;
+      const zielEl = zielElement(e.target);
+      if (istZoom) {
+        e.preventDefault();
+        // WebKit/macOS may dispatch ctrlKey wheel alongside gesturechange; avoid double-zooming.
+        if (gesteSkala !== null || !e.deltaY) return;
+        folge(false);
+        const box = raumRectRef.current ?? (raumRectRef.current = r.getBoundingClientRect());
+        bewegeKam((k) => rad(k, e, e.clientX - box.left, e.clientY - box.top), true);
+        return;
+      }
+      if (zielEl?.closest(".brett-notiz-scroll[data-gewaehlt]")) return;
       // A formula of a solution sheet too wide even at half its size scrolls sideways (0.8.21, A1).
-      const zeile = e.ctrlKey ? null : (e.target as Element).closest<HTMLElement>(".lb-zu-breit");
+      const zeile = zielEl?.closest<HTMLElement>(".lb-zu-breit");
       if (zeile) {
         e.preventDefault();
         zeile.scrollLeft += e.deltaX || e.deltaY;
         return;
       }
+      const [dx, dy] = e.shiftKey && !e.deltaX ? [e.deltaY, 0] : [e.deltaX, e.deltaY];
+      if (kannScrollen(zielEl, dx, dy)) return;
       e.preventDefault();
       folge(false);
+      bewegeKam((k) => rad(k, e, 0, 0), true);
+    };
+    // WebKit/macOS trackpad pinch emits gesturestart/gesturechange/gestureend instead of (or with) ctrlKey wheel.
+    const gesteStart = (ev: Event) => {
+      const e = ev as GesteEvent;
+      e.preventDefault();
+      if (zielElement(e.target)?.closest(".brett-pdf.aktiv")) return;
+      folge(false);
+      gesteSkala = typeof e.scale === "number" && Number.isFinite(e.scale) && e.scale > 0 ? e.scale : 1;
+    };
+    const gesteAendern = (ev: Event) => {
+      const e = ev as GesteEvent;
+      e.preventDefault();
+      if (gesteSkala === null && zielElement(e.target)?.closest(".brett-pdf.aktiv")) return;
+      const skala = typeof e.scale === "number" && Number.isFinite(e.scale) && e.scale > 0 ? e.scale : 1;
+      const alt = gesteSkala ?? 1;
+      gesteSkala = skala;
+      const faktor = skala / alt;
+      if (!Number.isFinite(faktor) || faktor <= 0 || faktor === 1) return;
+      folge(false);
       const box = raumRectRef.current ?? (raumRectRef.current = r.getBoundingClientRect());
-      bewegeKam((k) => rad(k, e, e.clientX - box.left, e.clientY - box.top), true);
+      const px = typeof e.clientX === "number" && Number.isFinite(e.clientX) ? e.clientX - box.left : box.width / 2;
+      const py = typeof e.clientY === "number" && Number.isFinite(e.clientY) ? e.clientY - box.top : box.height / 2;
+      bewegeKam((k) => zoomUm(k, faktor, px, py), true);
+    };
+    const gesteEnde = (ev: Event) => {
+      ev.preventDefault();
+      gesteSkala = null;
+    };
+    const gesteAbbruch = () => {
+      gesteSkala = null;
     };
     r.addEventListener("wheel", beimRad, { passive: false });
-    return () => r.removeEventListener("wheel", beimRad);
+    r.addEventListener("gesturestart", gesteStart, { passive: false });
+    r.addEventListener("gesturechange", gesteAendern, { passive: false });
+    r.addEventListener("gestureend", gesteEnde, { passive: false });
+    window.addEventListener("blur", gesteAbbruch);
+    return () => {
+      r.removeEventListener("wheel", beimRad);
+      r.removeEventListener("gesturestart", gesteStart);
+      r.removeEventListener("gesturechange", gesteAendern);
+      r.removeEventListener("gestureend", gesteEnde);
+      window.removeEventListener("blur", gesteAbbruch);
+    };
   }, [bewegeKam]);
 
   // Moving an element (B7): where the drag started, and how far it went in world pixels. The offset
