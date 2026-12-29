@@ -3,16 +3,22 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { arbeitsort } from "../arbeitsort/arbeitsort";
+import { istBrettGestoppt, starteBrett } from "../brett/lektion";
+import { tutorBrett } from "../brett/seite";
 import { tafelReiter } from "../buehne/tafelReiter";
+import { freiSteuerung } from "../tutor/frei/steuerung";
 import { gruppiereVerlauf, ReiterLinks } from "./ReiterLinks";
 
 const liste = vi.fn();
 const oeffnen = vi.fn();
+const loeschen = vi.fn();
+const umbenennen = vi.fn();
 vi.mock("../brett/api", () => ({
   whiteboardsListe: () => liste(),
   whiteboardOeffnen: (id: string) => oeffnen(id),
-  whiteboardLoeschen: async () => {},
-  whiteboardUmbenennen: async () => {},
+  whiteboardLoeschen: (id: string) => loeschen(id),
+  whiteboardUmbenennen: (id: string, titel: string) => umbenennen(id, titel),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,9 +34,13 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     // happy-dom's window is 1024 px wide; the rail starts open from 1280 px on.
     vi.spyOn(window, "matchMedia").mockImplementation((q: string) => ({ matches: false, media: q }) as MediaQueryList);
     tafelReiter.leere();
+    tutorBrett.setze(null);
+    arbeitsort.loesche();
     localStorage.clear();
     onWaehle.mockClear();
     oeffnen.mockReset().mockImplementation(async (id: string) => ({ id, titel: id, elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] }));
+    loeschen.mockReset().mockResolvedValue(undefined);
+    umbenennen.mockReset().mockImplementation(async (id: string, titel: string) => ({ id, titel, cortex: "", ordner: `bretter/${id}` }));
     liste.mockResolvedValue([tafel("a", "Gitter", "2026-12-07"), tafel("b", "Fresnel", "2026-12-08")]);
     ziel = document.createElement("div");
     document.body.appendChild(ziel);
@@ -38,6 +48,8 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    tutorBrett.setze(null);
+    arbeitsort.loesche();
     act(() => root.unmount());
     ziel.remove();
   });
@@ -244,5 +256,123 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     } finally {
       document.body.removeEventListener("keydown", elternEsc);
     }
+  });
+
+  it("clears active board state on delete and prevents resurrection across view switches (#3160)", async () => {
+    let bestand = [tafel("a", "Gitter", "2026-12-07"), tafel("b", "Fresnel", "2026-12-08")];
+    liste.mockImplementation(async () => bestand);
+    loeschen.mockImplementation(async (id: string) => {
+      bestand = bestand.filter((w) => w.id !== id);
+    });
+    const frischSpy = vi.spyOn(freiSteuerung, "frisch").mockResolvedValue();
+    arbeitsort.aktualisiere({
+      ansicht: "tutor",
+      whiteboard: { id: "b", x: 10, y: 20, k: 1.5 },
+      lektion: { id: "b", schritt: 2, modus: "lektion", titel: "Fresnel" },
+    });
+    arbeitsort.sofortSpeichern();
+    expect(arbeitsort.lese()?.lektion?.id).toBe("b");
+    starteBrett("b");
+    tutorBrett.setze({ art: "brett", brett: "b", titel: "Fresnel" }, { ablauf: "lektion", cortex: "Optik" });
+
+    await zeige("tutor");
+    expect(eintraege()).toEqual(["Fresnel", "Gitter"]);
+
+    const eintrag = [...ziel.querySelectorAll<HTMLButtonElement>(".reiter-verlauf-eintrag")].find((e) => e.textContent === "Fresnel")!;
+    await act(async () => {
+      eintrag.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
+    });
+    const loeschKnopf = () => ziel.querySelector<HTMLButtonElement>(".explorer-kontext-weg")!;
+    await act(async () => loeschKnopf().click());
+    await act(async () => loeschKnopf().click());
+
+    expect(loeschen).toHaveBeenCalledWith("b");
+    expect(istBrettGestoppt("b")).toBe(true);
+    expect(tutorBrett.zustand()).toBeNull();
+    expect(arbeitsort.lese()?.whiteboard).toBeNull();
+    expect(arbeitsort.lese()?.lektion).toBeNull();
+    expect(frischSpy).toHaveBeenCalledTimes(1);
+    expect(eintraege()).toEqual(["Gitter"]);
+
+    // Switching views reloads whiteboardsListe; the deleted board must not resurrect at the top.
+    await zeige("dateien");
+    await zeige("tutor");
+    expect(eintraege()).toEqual(["Gitter"]);
+    expect(tutorBrett.zustand()).toBeNull();
+  });
+
+  it("keeps the currently open board intact when deleting a different board (#3160)", async () => {
+    let bestand = [tafel("a", "Gitter", "2026-12-07"), tafel("b", "Fresnel", "2026-12-08")];
+    liste.mockImplementation(async () => bestand);
+    loeschen.mockImplementation(async (id: string) => {
+      bestand = bestand.filter((w) => w.id !== id);
+    });
+    const frischSpy = vi.spyOn(freiSteuerung, "frisch").mockResolvedValue();
+    arbeitsort.aktualisiere({
+      ansicht: "tutor",
+      whiteboard: { id: "b", x: 5, y: 5, k: 1 },
+      lektion: { id: "b", schritt: 1, modus: "lektion", titel: "Fresnel" },
+    });
+    arbeitsort.sofortSpeichern();
+    expect(arbeitsort.lese()?.lektion?.id).toBe("b");
+    starteBrett("a");
+    starteBrett("b");
+    tutorBrett.setze({ art: "brett", brett: "b", titel: "Fresnel" }, { ablauf: "lektion", cortex: "Optik" });
+
+    await zeige("tutor");
+    const eintrag = [...ziel.querySelectorAll<HTMLButtonElement>(".reiter-verlauf-eintrag")].find((e) => e.textContent === "Gitter")!;
+    await act(async () => {
+      eintrag.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
+    });
+    const loeschKnopf = () => ziel.querySelector<HTMLButtonElement>(".explorer-kontext-weg")!;
+    await act(async () => loeschKnopf().click());
+    await act(async () => loeschKnopf().click());
+
+    expect(loeschen).toHaveBeenCalledWith("a");
+    expect(istBrettGestoppt("a")).toBe(true);
+    expect(istBrettGestoppt("b")).toBe(false);
+    expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "b", titel: "Fresnel" });
+    expect(tutorBrett.meta()).toEqual({ ablauf: "lektion", cortex: "Optik" });
+    expect(arbeitsort.lese()?.whiteboard?.id).toBe("b");
+    expect(arbeitsort.lese()?.lektion?.id).toBe("b");
+    expect(frischSpy).not.toHaveBeenCalled();
+    expect(eintraege()).toEqual(["Fresnel"]);
+  });
+
+  it("syncs tutorBrett with preserved meta when renaming the open board (#3160)", async () => {
+    let bestand = [tafel("a", "Gitter", "2026-12-07"), tafel("b", "Fresnel", "2026-12-08")];
+    liste.mockImplementation(async () => bestand);
+    umbenennen.mockImplementation(async (id: string, titel: string) => {
+      bestand = bestand.map((w) => (w.id === id ? { ...w, titel } : w));
+      return { id, titel, cortex: "Optik", ordner: `bretter/${id}` };
+    });
+    tutorBrett.setze({ art: "brett", brett: "b", titel: "Fresnel" }, { ablauf: "lektion", cortex: "Optik" });
+
+    await zeige("tutor");
+    const eintrag = [...ziel.querySelectorAll<HTMLButtonElement>(".reiter-verlauf-eintrag")].find((e) => e.textContent === "Fresnel")!;
+    await act(async () => {
+      eintrag.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
+    });
+    const umbenennenKnopf = [...ziel.querySelectorAll<HTMLButtonElement>('.explorer-kontext [role="menuitem"]')].find((b) => b.textContent?.includes("Umbenennen"))!;
+    await act(async () => umbenennenKnopf.click());
+    const feld = ziel.querySelector<HTMLInputElement>('.explorer-kontext input[aria-label="Neuer Name"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "Beugung");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    expect(umbenennen).toHaveBeenCalledWith("b", "Beugung");
+    expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "b", titel: "Beugung" });
+    expect(tutorBrett.meta()).toEqual({ ablauf: "lektion", cortex: "Optik" });
+    expect(eintraege()).toEqual(["Beugung", "Gitter"]);
+
+    // Subsequent view switch must keep the new title instead of reverting to "Fresnel".
+    await zeige("dateien");
+    await zeige("tutor");
+    expect(eintraege()).toEqual(["Beugung", "Gitter"]);
+    expect(tutorBrett.zustand()?.titel).toBe("Beugung");
   });
 });

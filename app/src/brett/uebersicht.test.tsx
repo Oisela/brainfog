@@ -5,8 +5,10 @@ import { resolve } from "node:path";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { arbeitsort } from "../arbeitsort/arbeitsort";
 import { type BrettApi } from "./api";
 import { chat } from "./chat";
+import { istBrettGestoppt, starteBrett } from "./lektion";
 import { tutorBrett } from "./seite";
 import { letztesFach, ordne, vorschau, WhiteboardKopf, zuletzt } from "./Uebersicht";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -1099,5 +1101,71 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     } finally {
       window.removeEventListener("keydown", windowEsc);
     }
+  });
+
+  it("halts playback and clears arbeitsort when deleting the open board in Uebersicht, and keeps active board when deleting another (#3160)", async () => {
+    arbeitsort.loesche();
+    arbeitsort.aktualisiere({
+      ansicht: "tutor",
+      whiteboard: { id: "B1", x: 12, y: 24, k: 1.2 },
+      lektion: { id: "B1", schritt: 3, modus: "lektion", titel: "Gauß Gesetz" },
+    });
+    arbeitsort.sofortSpeichern();
+    expect(arbeitsort.lese()?.lektion?.id).toBe("B1");
+    starteBrett("B1");
+    starteBrett("B3");
+    await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß Gesetz" }, { ablauf: "lektion", cortex: "T3" }));
+
+    await oeffneUebersicht();
+    await ladeUebersicht(null, 2);
+
+    // Deleting a non-open board (B3) halts B3, leaves B1 open and arbeitsort/freiSteuerung untouched.
+    await act(async () => knopf("Whiteboard „Maxwell“ löschen").click());
+    await act(async () => [...dialog()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Löschen")!.click());
+    await act(() => vi.waitFor(() => expect(dialog()!.textContent).not.toContain("Maxwell")));
+    expect(istBrettGestoppt("B3")).toBe(true);
+    expect(istBrettGestoppt("B1")).toBe(false);
+    expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "B1", titel: "Gauß Gesetz" });
+    expect(tutorBrett.meta()).toEqual({ ablauf: "lektion", cortex: "T3" });
+    expect(arbeitsort.lese()?.whiteboard?.id).toBe("B1");
+    expect(arbeitsort.lese()?.lektion?.id).toBe("B1");
+    expect(frischSpy).not.toHaveBeenCalled();
+
+    // Deleting the open board (B1) halts B1 and clears tutorBrett, arbeitsort, and freiSteuerung.
+    await act(async () => knopf("Whiteboard „Gauß Gesetz“ löschen").click());
+    await act(async () => [...dialog()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Löschen")!.click());
+    await act(() => vi.waitFor(() => expect(dialog()!.textContent).not.toContain("Gauß Gesetz")));
+    expect(istBrettGestoppt("B1")).toBe(true);
+    expect(tutorBrett.zustand()).toBeNull();
+    expect(arbeitsort.lese()?.whiteboard).toBeNull();
+    expect(arbeitsort.lese()?.lektion).toBeNull();
+    expect(frischSpy).toHaveBeenCalledTimes(1);
+    arbeitsort.loesche();
+  });
+
+  it("preserves tutorBrett meta when renaming the open board in WhiteboardKopf and on api.bei updates (#3160)", async () => {
+    await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß Gesetz" }, { ablauf: "lektion", cortex: "T3" }));
+    const kopf = ziel.querySelector(".wb-kopf")!;
+    const nameKnopf = () => kopf.querySelector<HTMLButtonElement>(".wb-kopf-name")!;
+
+    await act(async () => nameKnopf().click());
+    const feld = kopf.querySelector<HTMLInputElement>("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "Elektrostatik");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "B1", titel: "Elektrostatik" });
+    expect(tutorBrett.meta()).toEqual({ ablauf: "lektion", cortex: "T3" });
+
+    // Live title update via api.bei must also preserve meta.
+    liste = liste.map((w) => (w.id === "B1" ? { ...w, titel: "Gauß Neu" } : w));
+    await act(async () => {
+      for (const l of beiLauscher) l(leerStand("B1", "Gauß Neu"));
+    });
+    expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "B1", titel: "Gauß Neu" });
+    expect(tutorBrett.meta()).toEqual({ ablauf: "lektion", cortex: "T3" });
   });
 });
