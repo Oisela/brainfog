@@ -498,8 +498,11 @@ fn pruefe_exportierbares_audio(basis: &Path, slug: &str) -> Result<(PathBuf, Str
     let format = Path::new(audio_name)
         .extension()
         .and_then(|s| s.to_str())
-        .unwrap_or("wav")
+        .unwrap_or("")
         .to_ascii_lowercase();
+    if format != "wav" {
+        return Err("Nur WAV-Audio-Dateien können exportiert werden.".into());
+    }
     Ok((quelle, format))
 }
 
@@ -508,6 +511,15 @@ pub fn exportiere_audio(
     basis: &Path,
     slug: &str,
     ziel_pfad: &Path,
+) -> Result<ExportErgebnis, String> {
+    exportiere_audio_mit(basis, slug, ziel_pfad, true)
+}
+
+fn exportiere_audio_mit(
+    basis: &Path,
+    slug: &str,
+    ziel_pfad: &Path,
+    ueberschreiben_erlaubt: bool,
 ) -> Result<ExportErgebnis, String> {
     if ziel_pfad.as_os_str().is_empty() || ziel_pfad.to_string_lossy().contains('\0') {
         return Err("Ungültiger Export-Pfad.".into());
@@ -524,8 +536,19 @@ pub fn exportiere_audio(
     let daten =
         std::fs::read(&quelle).map_err(|e| format!("Audio konnte nicht exportiert werden: {e}"))?;
     let bytes = daten.len() as u64;
-    lern_core::atomic::write_atomic(ziel_pfad, &daten)
-        .map_err(|e| format!("Export-Datei konnte nicht gespeichert werden: {e}"))?;
+    if ueberschreiben_erlaubt {
+        lern_core::atomic::write_atomic(ziel_pfad, &daten)
+            .map_err(|e| format!("Export-Datei konnte nicht gespeichert werden: {e}"))?;
+    } else {
+        lern_core::atomic::write_atomic_new(ziel_pfad, &daten).map_err(|e| match e {
+            lern_core::Error::Io { ref source, .. }
+                if source.kind() == std::io::ErrorKind::AlreadyExists =>
+            {
+                "Die Zieldatei existiert bereits. Bitte den Dateinamen mit `.wav` auswählen, um das Überschreiben zu bestätigen.".to_string()
+            }
+            other => format!("Export-Datei konnte nicht gespeichert werden: {other}"),
+        })?;
+    }
     Ok(ExportErgebnis {
         pfad: ziel_pfad.display().to_string(),
         format,
@@ -538,12 +561,21 @@ async fn exportiere_audio_fuer_auswahl(
     slug: String,
     auswahl: Option<PathBuf>,
 ) -> Result<Option<ExportErgebnis>, String> {
-    let Some(ziel) = auswahl else {
+    let Some(roh) = auswahl else {
         return Ok(None);
     };
-    blockierend(move || exportiere_audio(&basis, &slug, &ziel))
-        .await
-        .map(Some)
+    blockierend(move || {
+        let ziel = ergaenze_wav_endung(roh.clone());
+        if ziel == roh {
+            exportiere_audio(&basis, &slug, &ziel)
+        } else {
+            // `.wav` was appended after the OS save dialog closed, so the dialog never asked
+            // about overwriting `<name>.wav`; refuse to clobber an existing file.
+            exportiere_audio_mit(&basis, &slug, &ziel, false)
+        }
+    })
+    .await
+    .map(Some)
 }
 
 /// Abstracted single-turn TTS synthesis so the job runner is unit-testable without API keys.
@@ -1299,10 +1331,10 @@ pub async fn podcast_exportieren(
         .await
         .map_err(|_| "Export-Dialog wurde unerwartet geschlossen.".to_string())?;
     let ziel = match auswahl {
-        Some(pfad) => Some(ergaenze_wav_endung(
+        Some(pfad) => Some(
             pfad.into_path()
                 .map_err(|_| "Ungültiger Export-Pfad.".to_string())?,
-        )),
+        ),
         None => None,
     };
     exportiere_audio_fuer_auswahl(basis, slug, ziel).await
@@ -1948,6 +1980,17 @@ mod tests {
         assert_eq!(erg.format, "wav");
         assert_eq!(erg.bytes, 12);
         assert_eq!(std::fs::read(&ziel_upper).unwrap(), b"RIFFdemoWAVE");
+
+        // Legacy .mp3 metadata must not be copied verbatim into a .wav export file.
+        let mp3_name = format!("{}.mp3", folge.slug);
+        std::fs::write(basis.join(ORDNER).join(&mp3_name), b"ID3legacy").unwrap();
+        folge.audio_datei = Some(mp3_name);
+        speichere_folge(&basis, &folge).unwrap();
+        let mp3_err = pruefe_exportierbares_audio(&basis, &folge.slug).unwrap_err();
+        assert!(mp3_err.contains("WAV"), "{mp3_err}");
+        let mp3_ziel = export_dir.join("legacy-out.wav");
+        assert!(exportiere_audio(&basis, &folge.slug, &mp3_ziel).is_err());
+        assert!(!mp3_ziel.exists());
     }
 
     #[tokio::test]
@@ -1994,13 +2037,46 @@ mod tests {
 
         // Valid .wav choice writes asynchronously via spawn_blocking.
         let ok_ziel = dir.path().join("fertig.wav");
-        let erg = exportiere_audio_fuer_auswahl(basis, folge.slug, Some(ok_ziel.clone()))
-            .await
-            .unwrap()
-            .expect("export result");
+        let erg =
+            exportiere_audio_fuer_auswahl(basis.clone(), folge.slug.clone(), Some(ok_ziel.clone()))
+                .await
+                .unwrap()
+                .expect("export result");
         assert_eq!(erg.bytes, 12);
         assert_eq!(erg.format, "wav");
         assert_eq!(std::fs::read(&ok_ziel).unwrap(), b"RIFFblocking");
+
+        // Bare filename appends `.wav` when target does not exist yet.
+        let bare_neu = dir.path().join("neu-ohne-endung");
+        let bare_neu_wav = dir.path().join("neu-ohne-endung.wav");
+        let erg_neu =
+            exportiere_audio_fuer_auswahl(basis.clone(), folge.slug.clone(), Some(bare_neu))
+                .await
+                .unwrap()
+                .expect("bare filename export");
+        assert_eq!(erg_neu.pfad, bare_neu_wav.display().to_string());
+        assert_eq!(std::fs::read(&bare_neu_wav).unwrap(), b"RIFFblocking");
+
+        // Bare filename must never silently overwrite an existing `.wav` file because the OS dialog
+        // only checked the bare name without `.wav`.
+        let bestehend_bare = dir.path().join("bestehend");
+        let bestehend_wav = dir.path().join("bestehend.wav");
+        std::fs::write(&bestehend_wav, b"ALT-INHALT").unwrap();
+        let err =
+            exportiere_audio_fuer_auswahl(basis.clone(), folge.slug.clone(), Some(bestehend_bare))
+                .await
+                .unwrap_err();
+        assert!(err.contains(".wav"), "{err}");
+        assert_eq!(std::fs::read(&bestehend_wav).unwrap(), b"ALT-INHALT");
+
+        // Explicit `.wav` choice (where the OS dialog already confirmed overwrite) replaces the file.
+        let erg_overwrite =
+            exportiere_audio_fuer_auswahl(basis, folge.slug, Some(bestehend_wav.clone()))
+                .await
+                .unwrap()
+                .expect("explicit overwrite");
+        assert_eq!(erg_overwrite.bytes, 12);
+        assert_eq!(std::fs::read(&bestehend_wav).unwrap(), b"RIFFblocking");
     }
 
     #[test]

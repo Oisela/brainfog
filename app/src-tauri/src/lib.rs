@@ -1619,12 +1619,13 @@ impl AbwurfPfade {
         let limit = Self::MAX.max(pfade.len());
         for p in pfade {
             if let Ok(echt) = std::fs::canonicalize(p) {
-                if !liste.iter().any(|x| x == &echt) {
-                    while liste.len() >= limit {
-                        liste.pop_front();
-                    }
-                    liste.push_back(echt);
+                if let Some(pos) = liste.iter().position(|x| x == &echt) {
+                    liste.remove(pos);
                 }
+                while liste.len() >= limit {
+                    liste.pop_front();
+                }
+                liste.push_back(echt);
             }
         }
     }
@@ -4450,6 +4451,33 @@ mod tests {
                 p
             );
         }
+    }
+
+    #[test]
+    fn abwurf_pfade_refreshes_known_file_in_bulk_drop_at_max() {
+        let dir = tempfile::tempdir().unwrap();
+        let alt_behalten = dir.path().join("bekannt.pdf");
+        let alt_verdrangt = dir.path().join("alt.pdf");
+        std::fs::write(&alt_behalten, b"%PDF").unwrap();
+        std::fs::write(&alt_verdrangt, b"%PDF").unwrap();
+
+        let mut zweiter_drop = Vec::with_capacity(AbwurfPfade::MAX);
+        zweiter_drop.push(alt_behalten.clone());
+        for i in 1..AbwurfPfade::MAX {
+            let p = dir.path().join(format!("f-{i:04}.pdf"));
+            std::fs::write(&p, b"%PDF").unwrap();
+            zweiter_drop.push(p);
+        }
+
+        let state = AppState::default();
+        let abwurf = AbwurfPfade::default();
+        abwurf.merken(&[alt_behalten.clone(), alt_verdrangt.clone()]);
+        abwurf.merken(&zweiter_drop);
+
+        // The previously dropped file included again in a MAX-sized bulk drop must stay allowlisted.
+        assert!(erlaubter_abwurf_pfad(&state, &abwurf, &alt_behalten).is_ok());
+        assert!(erlaubter_abwurf_pfad(&state, &abwurf, zweiter_drop.last().unwrap()).is_ok());
+        assert!(erlaubter_abwurf_pfad(&state, &abwurf, &alt_verdrangt).is_err());
     }
 
     #[test]
