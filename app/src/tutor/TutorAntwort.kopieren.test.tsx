@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as renderMod from "../markdown/render";
 import { TutorAntwort } from "./TutorAntwort";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -103,3 +104,71 @@ describe("TutorAntwort Kopier-Knopf", () => {
     expect(knopf?.dataset.kopiert).toBeUndefined();
   });
 });
+
+describe("TutorAntwort Memoisierung und Streaming", () => {
+  let box: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    box = document.createElement("div");
+    document.body.appendChild(box);
+    root = createRoot(box);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await act(async () => {
+      root.unmount();
+    });
+    box.remove();
+  });
+
+  it("does not re-run trenneWerkzeuge or renderMarkdown for 20 unchanged historical TutorAntwort items", async () => {
+    const historie = Array.from({ length: 20 }, (_, i) => `Antwort ${i}\n\nMit $x_${i}$.`);
+
+    function Verlauf({ live, streaming, tick }: { live: string; streaming: boolean; tick: number }) {
+      return (
+        <div data-tick={tick}>
+          {historie.map((text, i) => (
+            <TutorAntwort key={i} text={text} />
+          ))}
+          <TutorAntwort text={live} streaming={streaming} />
+        </div>
+      );
+    }
+
+    await act(async () => {
+      root.render(<Verlauf live="Start" streaming tick={0} />);
+    });
+
+    const renderSpy = vi.spyOn(renderMod, "renderMarkdown");
+    const splitSpy = vi.spyOn(String.prototype, "split");
+    const zeilenSplits = () => splitSpy.mock.calls.filter(([sep]) => (sep as unknown) === "\n").length;
+
+    // Parent re-renders with identical props on all 20 historical items and identical live text.
+    await act(async () => {
+      root.render(<Verlauf live="Start" streaming tick={1} />);
+    });
+    expect(renderSpy).toHaveBeenCalledTimes(0);
+    expect(zeilenSplits()).toBe(0);
+
+    // Only the streaming item changes: 1 renderMarkdown (with streaming: true), 0 for historical items.
+    await act(async () => {
+      root.render(<Verlauf live="Start weiter" streaming tick={2} />);
+    });
+    expect(renderSpy).toHaveBeenCalledTimes(1);
+    expect(renderSpy.mock.calls[0][1]?.streaming).toBe(true);
+    expect(zeilenSplits()).toBe(1);
+
+    // Finishing the stream keeps text memoized (0 trenneWerkzeuge splits) while caching the final block.
+    renderSpy.mockClear();
+    splitSpy.mockClear();
+    await act(async () => {
+      root.render(<Verlauf live="Start weiter" streaming={false} tick={3} />);
+    });
+    expect(renderSpy).toHaveBeenCalledTimes(1);
+    expect(renderSpy.mock.calls[0][1]?.streaming).toBe(false);
+    expect(zeilenSplits()).toBe(0);
+  });
+});
+
