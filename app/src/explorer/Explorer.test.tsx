@@ -10,7 +10,8 @@ import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
 import type { Vorschlag } from "../../../typen/Vorschlag";
 import type { Baum, ExplorerApi } from "./api";
 import type { Sortierplan } from "./sortieren/api";
-import { Explorer, EXPLORER_SUCH_DEBOUNCE_MS, endung } from "./Explorer";
+import { Explorer, EXPLORER_SUCH_DEBOUNCE_MS, endung, gruppiereVorschlaege } from "./Explorer";
+import * as artZeichenMod from "./ArtZeichen";
 import { sendeDateiEditEreignis } from "./dateiEdit";
 import { offeneDatei } from "../tutor/frei/api";
 import { lektionFenster } from "../brett/lektion";
@@ -3166,6 +3167,143 @@ describe("Explorer", () => {
       a.baum.mockResolvedValue({ dateien: [], ordner: ["00_Inbox"], cortex: [], verschieben: [] });
       await render(a);
       expect(wurzel.querySelector('[data-testid="explorer-typ-filter"]')).toBeNull();
+    });
+  });
+
+  describe("Große Vaults und Virtualisierung (BF-P06)", () => {
+    it("virtualizes a 2,000-file vault under active PDF filter to <= 80 <li> nodes and updates window on scroll", async () => {
+      const dateien: Datei[] = [];
+      const ordner: string[] = [];
+      for (let f = 0; f < 20; f++) {
+        const o = `Fach_${String(f).padStart(2, "0")}`;
+        ordner.push(o);
+        for (let i = 0; i < 100; i++) {
+          const nr = f * 100 + i;
+          dateien.push(datei(`${o}/Skript_${String(nr).padStart(4, "0")}.pdf`));
+        }
+      }
+      dateien.push(datei("Fach_00/Notiz.md"));
+      const a = api();
+      a.baum.mockResolvedValue({ dateien, ordner, cortex: [], verschieben: [] });
+
+      await render(a);
+      await klick(wurzel.querySelector<HTMLButtonElement>('[data-testid="explorer-typ-pdf"]')!);
+
+      const knotenAnfang = wurzel.querySelectorAll(".explorer-vault li");
+      expect(knotenAnfang.length).toBeGreaterThan(0);
+      expect(knotenAnfang.length).toBeLessThanOrEqual(80);
+      expect(wurzel.textContent).toContain("Skript_0000.pdf");
+      expect(wurzel.textContent).not.toContain("Skript_1999.pdf");
+
+      const nav = wurzel.querySelector<HTMLElement>('[data-testid="explorer-baum"]')!;
+      Object.defineProperty(nav, "scrollTop", { value: 30000, writable: true, configurable: true });
+      await act(async () => {
+        nav.dispatchEvent(new Event("scroll"));
+      });
+
+      const knotenUnten = wurzel.querySelectorAll(".explorer-vault li");
+      expect(knotenUnten.length).toBeGreaterThan(0);
+      expect(knotenUnten.length).toBeLessThanOrEqual(80);
+      expect(wurzel.textContent).not.toContain("Skript_0000.pdf");
+    });
+
+    it("triggers 0 tree re-renders on keystrokes in explorer-suche before debounce finishes", async () => {
+      vi.useFakeTimers();
+      try {
+        const a = api();
+        a.baum.mockResolvedValue({
+          dateien: [
+            { ...datei("T3/Blatt 5.pdf"), art: "uebungsblatt" },
+            { ...datei("T3/Skript.pdf"), art: "skript" },
+          ],
+          ordner: ["T3"],
+          cortex: ["T3"],
+          verschieben: ["T3"],
+        });
+
+        await render(a);
+        await klick(knopf("T3"));
+
+        const artSpy = vi.spyOn(artZeichenMod, "ArtZeichen");
+        artSpy.mockClear();
+
+        const suche = wurzel.querySelector<HTMLInputElement>(".explorer-suche")!;
+        const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+
+        for (const text of ["b", "bl", "bla"]) {
+          await act(async () => {
+            setze.call(suche, text);
+            suche.dispatchEvent(new Event("input", { bubbles: true }));
+          });
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(30);
+          });
+        }
+
+        // Before the 120 ms debounce expires, the memoized tree must not re-render at all.
+        expect(artSpy).toHaveBeenCalledTimes(0);
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(EXPLORER_SUCH_DEBOUNCE_MS);
+        });
+        expect(artSpy.mock.calls.length).toBeGreaterThan(0);
+        artSpy.mockRestore();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("groups 2,000 proposals in O(N) and paginates the Neu dialog with a Mehr anzeigen button", async () => {
+      const viele: Vorschlag[] = Array.from({ length: 2000 }, (_, i) => ({
+        vault: "a",
+        kennung: `p-${i}`,
+        pfad: `00_Inbox/Datei_${String(i).padStart(4, "0")}.pdf`,
+        art: "skript",
+        cortex: "T3",
+      }));
+
+      const gr = gruppiereVorschlaege(viele);
+      expect(gr).toHaveLength(1);
+      expect(gr[0][1]).toHaveLength(2000);
+      expect(gr[0][1][0].kennung).toBe("p-0");
+      expect(gr[0][1][1999].kennung).toBe("p-1999");
+
+      const a = api();
+      a.vorschlaege.mockResolvedValue(viele);
+      await render(a);
+
+      await klick(wurzel.querySelector<HTMLButtonElement>(".explorer-neu-knopf")!);
+      const dialog = wurzel.querySelector(".explorer-neu")!;
+      expect(dialog).not.toBeNull();
+      expect(dialog.querySelector(".explorer-neu-ordner")?.textContent).toContain("(2000)");
+
+      const initialZeilen = dialog.querySelectorAll(".explorer-vorschlag").length;
+      expect(initialZeilen).toBe(60);
+
+      const mehrKnopf = dialog.querySelector<HTMLButtonElement>('[data-testid="explorer-neu-mehr"]')!;
+      expect(mehrKnopf).not.toBeNull();
+      await klick(mehrKnopf);
+      expect(dialog.querySelectorAll(".explorer-vorschlag").length).toBe(120);
+    });
+
+    it("reconciles vault trees without calling JSON.stringify on Baum objects", async () => {
+      const a = api();
+      const stringifySpy = vi.spyOn(JSON, "stringify");
+      try {
+        await render(a);
+        // Trigger a silent background refresh via DATEIEN_GEAENDERT
+        await act(async () => {
+          window.dispatchEvent(new Event("lern:dateien-geaendert"));
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        const baumCalls = stringifySpy.mock.calls.filter(
+          ([arg]) => arg !== null && typeof arg === "object" && "dateien" in (arg as Record<string, unknown>),
+        );
+        expect(baumCalls).toHaveLength(0);
+      } finally {
+        stringifySpy.mockRestore();
+      }
     });
   });
 });

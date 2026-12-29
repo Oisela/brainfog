@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { DATEI_OEFFNEN, EXPLORER_GEMERKT, ohnePfad } from "./oeffnen";
 import { arbeitsort } from "../arbeitsort/arbeitsort";
 import type { AbgleichFehler } from "../../../typen/AbgleichFehler";
@@ -16,7 +16,7 @@ import { useNavigation } from "../layout/navigation";
 import { useZiehBreite } from "../layout/ziehbreite";
 import { NameFeld } from "../notizen/NotizBaum";
 import { Zeichen } from "../notizen/Zeichen";
-import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { hashFuer } from "../einstellungen/seiten";
 import { detectPlatform } from "../update/release";
 import { abgleichen, abgleichStand, abgleichText, ARTEN, beiAbgleich, einstellungenZiel } from "./abgleich";
@@ -162,14 +162,35 @@ function ablageVon(el: Element | null): Ort | null {
   return z ? { vault: z.getAttribute("data-ablage-vault")!, pfad: z.getAttribute("data-ablage-pfad")! } : null;
 }
 
+/** Fixed row height for tree virtualization (matches `.baum-zeile > button` min-height + row spacing). */
+const BAUM_ZEILEN_HOEHE = 30;
+const BAUM_OVERSCAN = 15;
+/** Render small trees directly so tests with `clientHeight === 0` see every row of typical vaults. */
+const BAUM_VIRTUAL_SCHWELLE = 60;
+const BAUM_FALLBACK_HOEHE = 600;
+/** Proposals shown per page in the "Neu" dialog (analogous to `KartenListe` `STUECK`). */
+const NEU_STUECK = 60;
+
+/** Groups proposals by vault and folder in input order in O(N). */
+export function gruppiereVorschlaege(vorschlaege: readonly Vorschlag[]): [string, Vorschlag[]][] {
+  const out = new Map<string, Vorschlag[]>();
+  for (const p of vorschlaege) {
+    const k = schluessel({ vault: p.vault, pfad: ordnerVon(p.pfad) });
+    let arr = out.get(k);
+    if (!arr) {
+      arr = [];
+      out.set(k, arr);
+    }
+    arr.push(p);
+  }
+  return [...out.entries()];
+}
+
 /** Keeps loaded trees across view switches so returning to Dateien renders without a loading flash (#2406). */
 interface ExplorerCache {
   vaults: DateiVault[];
-  vaultsJson: string;
   baeume: Record<string, Baum>;
-  baeumeJson: Record<string, string>;
   vorschlaege: Vorschlag[];
-  vorschlaegeJson: string;
 }
 let baumCache = new WeakMap<ExplorerApi, ExplorerCache>();
 let eigenesAenderungsEvent = false;
@@ -190,29 +211,91 @@ function meldeDateienGeaendert() {
 /** How far down the tree he was; it comes back there with the cached tree (3051). */
 const baumScroll = new WeakMap<ExplorerApi, number>();
 
-const gleichJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const gleicheStrings = (a: readonly string[], b: readonly string[]) =>
+  a === b || (a.length === b.length && a.every((v, i) => v === b[i]));
+
+const gleicheDateiDaten = (a: Datei, b: Datei) =>
+  a === b ||
+  (a.kennung === b.kennung &&
+    a.pfad === b.pfad &&
+    a.art === b.art &&
+    a.cortex === b.cortex &&
+    a.herkunft === b.herkunft &&
+    a.da === b.da);
+
+const gleicherQuellenRang = (a: QuellenRang | undefined, b: QuellenRang | undefined) =>
+  a === b ||
+  (Boolean(a) &&
+    Boolean(b) &&
+    a!.fach === b!.fach &&
+    a!.hauptskriptum === b!.hauptskriptum &&
+    a!.hat_leseplan === b!.hat_leseplan &&
+    gleicheStrings(a!.quellen, b!.quellen));
+
+function gleicherQuellenRangRecord(a?: Record<string, QuellenRang>, b?: Record<string, QuellenRang>): boolean {
+  if (a === b) return true;
+  const ak = a ? Object.keys(a) : [];
+  const bk = b ? Object.keys(b) : [];
+  if (ak.length !== bk.length) return false;
+  return ak.every((k) => Object.prototype.hasOwnProperty.call(b, k) && gleicherQuellenRang(a![k], b![k]));
+}
+
+function gleicherBaum(a: Baum | undefined, b: Baum | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.dateien.length !== b.dateien.length) return false;
+  if (!gleicheStrings(a.ordner, b.ordner)) return false;
+  if (!gleicheStrings(a.cortex, b.cortex)) return false;
+  if (!gleicheStrings(a.verschieben, b.verschieben)) return false;
+  if (!gleicherQuellenRangRecord(a.quellen_rang, b.quellen_rang)) return false;
+  for (let i = 0; i < a.dateien.length; i++) {
+    if (!gleicheDateiDaten(a.dateien[i], b.dateien[i])) return false;
+  }
+  return true;
+}
+
+/** Shallow-snapshots the tree arrays so callers/mocks mutating their source arrays cannot corrupt cached comparisons. */
+function kopiereBaum(b: Baum): Baum {
+  return {
+    ...b,
+    dateien: b.dateien.slice(),
+    ordner: b.ordner.slice(),
+    cortex: b.cortex.slice(),
+    verschieben: b.verschieben.slice(),
+  };
+}
+
+const gleicheVaults = (a: readonly DateiVault[] | null, b: readonly DateiVault[]) =>
+  Boolean(a) &&
+  a!.length === b.length &&
+  a!.every((v, i) => v.id === b[i].id && v.name === b[i].name && v.pfad === b[i].pfad);
+
+const gleicheVorschlaege = (a: readonly Vorschlag[], b: readonly Vorschlag[]) =>
+  a === b ||
+  (a.length === b.length &&
+    a.every(
+      (p, i) =>
+        p.vault === b[i].vault &&
+        p.kennung === b[i].kennung &&
+        p.pfad === b[i].pfad &&
+        p.art === b[i].art &&
+        p.cortex === b[i].cortex,
+    ));
 
 /** Reuses unchanged vault trees by reference so silent background refreshes do not re-render or reset UI (#2406). */
-function mischeBaeume(
-  alt: Record<string, Baum>,
-  altJson: Record<string, string>,
-  neu: Record<string, Baum>,
-): { baeume: Record<string, Baum>; json: Record<string, string> } {
+function mischeBaeume(alt: Record<string, Baum>, neu: Record<string, Baum>): Record<string, Baum> {
   const neuKeys = Object.keys(neu);
   let geaendert = Object.keys(alt).length !== neuKeys.length;
   const gemischt: Record<string, Baum> = {};
-  const neuJson: Record<string, string> = {};
   for (const id of neuKeys) {
-    const s = JSON.stringify(neu[id]);
-    neuJson[id] = s;
-    if (alt[id] && altJson[id] === s) {
+    if (alt[id] && gleicherBaum(alt[id], neu[id])) {
       gemischt[id] = alt[id];
     } else {
-      gemischt[id] = { ...neu[id] };
+      gemischt[id] = kopiereBaum(neu[id]);
       geaendert = true;
     }
   }
-  return { baeume: geaendert ? gemischt : alt, json: neuJson };
+  return geaendert ? gemischt : alt;
 }
 
 /**
@@ -222,12 +305,6 @@ function mischeBaeume(
 export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
-  const rangText = (index: number, istHaupt: boolean) =>
-    istHaupt && index === 0 ? t("Prio 1 · Haupt", "Prio 1 · Main") : `Prio ${index + 1}`;
-  const rangLabel = (index: number, istHaupt: boolean) =>
-    istHaupt
-      ? t(`Priorität ${index + 1} · Hauptskriptum`, `Priority ${index + 1} · Main script`)
-      : t(`Priorität ${index + 1}`, `Priority ${index + 1}`);
   /** "Mit Tutor durchgehen" (WBB3): the file beside its one companion board. */
   const begleite = (vault: string, d: Datei) => {
     setAnzeigeFehler(null);
@@ -239,11 +316,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [vaults, setVaults] = useState<DateiVault[] | null>(() => gecacht?.vaults ?? null);
   const vaultsRef = useRef(vaults);
   vaultsRef.current = vaults;
-  const vaultsJsonRef = useRef(gecacht?.vaultsJson ?? "");
   const [baeume, setBaeume] = useState<Record<string, Baum>>(() => gecacht?.baeume ?? {});
   const baeumeRef = useRef(baeume);
   baeumeRef.current = baeume;
-  const baeumeJsonRef = useRef<Record<string, string>>(gecacht?.baeumeJson ?? {});
   const [fehler, setFehler] = useState<string | null>(null);
   const [langsam, setLangsam] = useState(false);
   const [start] = useState(gemerkt);
@@ -326,9 +401,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   vorschlaegeRef.current = alleVorschlaege;
   // Proposals being filed right now: hidden from the click on, the core can take seconds on a big folder (FB2737).
   const [unterwegs, setUnterwegs] = useState<ReadonlySet<string>>(() => new Set());
-  const vorschlaege = alleVorschlaege.filter((p) => !unterwegs.has(p.kennung));
-  const vorschlaegeJsonRef = useRef(gecacht?.vorschlaegeJson ?? "[]");
+  const vorschlaege = useMemo(() => alleVorschlaege.filter((p) => !unterwegs.has(p.kennung)), [alleVorschlaege, unterwegs]);
   const [zeigeNeu, setZeigeNeu] = useState(false);
+  const [neuGrenze, setNeuGrenze] = useState(NEU_STUECK);
   // Filters the tree by file name and file type; while active every folder with a hit stands open.
   const [suche, setSuche] = useState("");
   const [gefilterteSuche, setGefilterteSuche] = useState("");
@@ -583,11 +658,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     if (!vaultsRef.current) return;
     baumCache.set(api, {
       vaults: vaultsRef.current,
-      vaultsJson: vaultsJsonRef.current,
       baeume: baeumeRef.current,
-      baeumeJson: baeumeJsonRef.current,
       vorschlaege: vorschlaegeRef.current,
-      vorschlaegeJson: vorschlaegeJsonRef.current,
     });
   }, [api]);
 
@@ -610,7 +682,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         ausArbeitsortRef.current = false;
         startRestoreRef.current = false;
       }
-      return gleichJson(frisch, o.datei) ? o : { vault: o.vault, datei: frisch };
+      return gleicheDateiDaten(frisch, o.datei) ? o : { vault: o.vault, datei: frisch };
     });
   }, [aendereOffene]);
 
@@ -627,18 +699,13 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         ]);
         if (!lebt.current || nr !== ladeNr.current) return null;
         const rohBaeume = Object.fromEntries(v.map((d, i) => [d.id, b[i]]));
-        const { baeume: neuBaeume, json: neuBaeumeJson } = mischeBaeume(baeumeRef.current, baeumeJsonRef.current, rohBaeume);
-        const vJson = JSON.stringify(v);
-        const neuVaults = vaultsRef.current && vaultsJsonRef.current === vJson ? vaultsRef.current : v;
+        const neuBaeume = mischeBaeume(baeumeRef.current, rohBaeume);
+        const neuVaults = vaultsRef.current && gleicheVaults(vaultsRef.current, v) ? vaultsRef.current : v;
         const flach = p.flat();
-        const pJson = JSON.stringify(flach);
-        const neuVorschlaege = vorschlaegeJsonRef.current === pJson ? vorschlaegeRef.current : flach;
+        const neuVorschlaege = gleicheVorschlaege(vorschlaegeRef.current, flach) ? vorschlaegeRef.current : flach;
         vaultsRef.current = neuVaults;
-        vaultsJsonRef.current = vJson;
         baeumeRef.current = neuBaeume;
-        baeumeJsonRef.current = neuBaeumeJson;
         vorschlaegeRef.current = neuVorschlaege;
-        vorschlaegeJsonRef.current = pJson;
         merkeCache();
         setFehler((alt) => (alt === null ? alt : null));
         setBaeume((alt) => (alt === neuBaeume ? alt : neuBaeume));
@@ -663,11 +730,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       try {
         const b = await api.baum(vault);
         if (!lebt.current || nr !== ladeNr.current) return;
-        const s = JSON.stringify(b);
-        if (baeumeRef.current[vault] && baeumeJsonRef.current[vault] === s) return;
-        const neuBaeume = { ...baeumeRef.current, [vault]: { ...b } };
+        if (gleicherBaum(baeumeRef.current[vault], b)) return;
+        const neuBaeume = { ...baeumeRef.current, [vault]: kopiereBaum(b) };
         baeumeRef.current = neuBaeume;
-        baeumeJsonRef.current = { ...baeumeJsonRef.current, [vault]: s };
         merkeCache();
         setBaeume(neuBaeume);
         gleicheOffeneDatei(neuBaeume, vault);
@@ -687,7 +752,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     if (neuBaum === alt) return;
     const neuBaeume = { ...baeumeRef.current, [vault]: neuBaum };
     baeumeRef.current = neuBaeume;
-    baeumeJsonRef.current = { ...baeumeJsonRef.current, [vault]: JSON.stringify(neuBaum) };
     merkeCache();
     setBaeume(neuBaeume);
   }
@@ -730,6 +794,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   );
 
   const neuOffen = zeigeNeu && vorschlaege.length > 0;
+  useEffect(() => {
+    if (!neuOffen) setNeuGrenze(NEU_STUECK);
+  }, [neuOffen]);
   // The pop-up of new files closes on a click outside it and its symbol, and on Esc.
   useEffect(() => {
     if (!neuOffen) return;
@@ -977,7 +1044,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       }
       const rest = vorschlaegeRef.current.filter((p) => !dabei.has(p.kennung));
       vorschlaegeRef.current = rest;
-      vorschlaegeJsonRef.current = JSON.stringify(rest);
       merkeCache();
       setVorschlaege(rest);
       setAenderung((a) => (a && dabei.has(a.kennung) ? null : a));
@@ -1202,109 +1268,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     if (ziel) beginne({ ...ziel, art });
   }
 
-  function nameFeld(n: Neu) {
-    return (
-      <li>
-        <NameFeld
-          bezeichnung={n.art === "notiz" ? "Name der Notiz" : "Name des Ordners"}
-          onAbbruch={() => setNeu(null)}
-          onFertig={(name) => void lege(n, name)}
-        />
-      </li>
-    );
-  }
-
-  function zeilen(vault: string, knoten: readonly Knoten[], ordner: string, cortex: ReadonlySet<string>) {
-    const hierNeu = neu && neu.vault === vault && neu.pfad === ordner ? neu : null;
-    return (
-      <ul className="baum-liste">
-        {hierNeu && nameFeld(hierNeu)}
-        {knoten.map((k) => (k.kinder ? ordnerZeile(vault, k, cortex) : dateiZeile(vault, k.datei!)))}
-      </ul>
-    );
-  }
-
-  function ordnerZeile(vault: string, k: Knoten, cortex: ReadonlySet<string>) {
-    const o = { vault, pfad: k.pfad };
-    const id = schluessel(o);
-    const istAuf = auf.has(id) || gefilterteSuche !== "" || typFilter !== "alle";
-    // The folders the app made and fills in a Cortex are no ordinary folders: they show their kind.
-    const appArt = cortex.has(ordnerVon(k.pfad)) ? appOrdnerArt(k.name) : undefined;
-    const istCortex = cortex.has(k.pfad);
-    const menueZu = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setPlus(null);
-    };
-    return (
-      <li key={k.pfad}>
-        <div
-          className="baum-zeile explorer-ordner"
-          data-app-ordner={appArt}
-          data-ablage-vault={vault}
-          data-ablage-pfad={k.pfad}
-          data-ablage-ziel={ueber === id ? "" : undefined}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            setKontext({ vault, k, x: e.clientX, y: e.clientY });
-            // The Cortex entries wait for the core's answer; until then the menu has the rest.
-            void api.cortexLage(vault, k.pfad).then(
-              (lage) => setKontext((alt) => (alt && "k" in alt && alt.k === k ? { ...alt, lage } : alt)),
-              () => {},
-            );
-          }}
-        >
-          <button
-            className="baum-ordner"
-            aria-expanded={istAuf}
-            title={istCortex ? `${k.name} · Cortex` : appArt ? `${k.name} · von der App verwaltet` : k.name}
-            onClick={() => klappe(o)}
-          >
-            <span className="baum-pfeil" aria-hidden="true">
-              <Zeichen name="pfeil" />
-            </span>
-            {appArt && (
-              <span className="explorer-app-zeichen" aria-hidden="true">
-                <ArtZeichen art={appArt} />
-              </span>
-            )}
-            <span className="baum-titel">{k.name}</span>
-            {istCortex && <span className="gedaempft">Cortex</span>}
-            {appArt && <span className="gedaempft">App</span>}
-          </button>
-          <button
-            className="baum-knopf explorer-plus"
-            aria-label={`Neu in ${k.name}`}
-            title={`Neu in ${k.name}`}
-            aria-haspopup="menu"
-            aria-expanded={plus === id}
-            onClick={() => setPlus(plus === id ? null : id)}
-          >
-            <Zeichen name="plus" groesse={14} />
-          </button>
-          {plus === id && (
-            <div className="explorer-menue" role="menu" aria-label={`Neu in ${k.name}`} onKeyDown={menueZu}>
-              <button role="menuitem" autoFocus onClick={() => beginne({ ...o, art: "notiz" })}>
-                <Zeichen name="notiz" groesse={14} />
-                Notiz
-              </button>
-              <button role="menuitem" onClick={() => beginne({ ...o, art: "ordner" })}>
-                <Zeichen name="ordner" groesse={14} />
-                Ordner
-              </button>
-              <button role="menuitem" onClick={() => (setPlus(null), setLatexNeu(o))}>
-                <SymbolBild name="text" />
-                {t("Neues LaTeX-Projekt", "New LaTeX project")}
-              </button>
-            </div>
-          )}
-        </div>
-        {istAuf && zeilen(vault, k.kinder!, k.pfad, cortex)}
-      </li>
-    );
-  }
-
   function artAuswahl(name: string, value: string, onChange: (art: string) => void) {
     return (
       <select aria-label={`Art von ${name}`} value={value} onChange={(e) => onChange(e.target.value)}>
@@ -1317,133 +1280,20 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     );
   }
 
-  function dateiZeile(vault: string, d: Datei) {
-    const name = nameVon(d.pfad);
-    const gewaehlt = gleicheDatei(offen, vault, d.kennung);
-    if (umbenannt === d.kennung) {
-      return (
-        <li key={d.kennung}>
-          <NameFeld
-            bezeichnung={`Neuer Name für ${name}`}
-            anfang={name}
-            onAbbruch={() => setUmbenannt(null)}
-            onFertig={(n) => {
-              setUmbenannt(null);
-              if (!n) return;
-              const pruefung = pruefeDateiname(n);
-              if (!pruefung.ok) {
-                setAnzeigeFehler(pruefung.fehler);
-                return;
-              }
-              verschiebe(vault, d, verbinde(ordnerVon(d.pfad), pruefung.name));
-            }}
-          />
-        </li>
-      );
-    }
-    return (
-      <li key={d.kennung}>
-        <div
-          className="baum-zeile explorer-datei"
-          data-gewaehlt={gewaehlt ? "" : undefined}
-          data-ablage-vault={vault}
-          data-ablage-pfad={ordnerVon(d.pfad)}
-          onContextMenu={(e) => {
-            if (!d.da) return;
-            e.preventDefault();
-            setKontext({ vault, d, x: e.clientX, y: e.clientY });
-          }}
-        >
-          {/* Known, but Drive has not brought it yet: grey; Google Docs can be fetched as PDF directly. */}
-          {(() => {
-            const gdoc = !d.da && istGoogleDokument(d.pfad);
-            const typ = dokumentTypLabel(endung(d.pfad));
-            const rangInfo = rangFuerPdf(d, baeume[vault]);
-            const hatRang = rangInfo !== null && rangInfo.index >= 0;
-            const fehltText = gdoc
-              ? t("Google-Dokument · Jetzt laden als PDF", "Google Doc · Download as PDF")
-              : t("kommt noch", "pending");
-            return (
-              <>
-                <button
-                  className="baum-notiz"
-                  title={[
-                    name,
-                    d.da ? d.art && artWort(d.art) : gdoc ? fehltText : "kommt noch",
-                    hatRang && rangLabel(rangInfo.index, rangInfo.istHaupt),
-                    d.da && d.herkunft,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  aria-current={gewaehlt ? "page" : undefined}
-                  data-kommt-noch={d.da ? undefined : ""}
-                  draggable={!!d.da}
-                  onDragStart={(e) => {
-                    gezogen.current = { vault, datei: d };
-                    // WebKit starts no drag without data.
-                    e.dataTransfer?.setData("text/plain", name);
-                    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-                  }}
-                  onDragEnd={zugEnde}
-                  onClick={() => {
-                    oeffne(vault, d);
-                    if (gdoc) void herunterladen(vault, d);
-                  }}
-                  onDoubleClick={() =>
-                    d.da &&
-                    (d.art === "whiteboard" || d.pfad.toLowerCase().endsWith(".whiteboard")) &&
-                    void brettOeffnen(vault, d)
-                  }
-                >
-                  <span className="explorer-art">{d.da && d.art && <ArtZeichen art={d.art} />}</span>
-                  {name}
-                  {!d.da && <span className="gedaempft"> {fehltText}</span>}
-                  {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
-                </button>
-                {hatRang && (
-                  <span
-                    className="explorer-prio-badge"
-                    data-rang={rangInfo.index + 1}
-                    data-haupt={rangInfo.istHaupt ? "" : undefined}
-                    data-prio-kurz={`P${rangInfo.index + 1}`}
-                    aria-label={rangLabel(rangInfo.index, rangInfo.istHaupt)}
-                    title={rangLabel(rangInfo.index, rangInfo.istHaupt)}
-                  >
-                    {rangText(rangInfo.index, rangInfo.istHaupt)}
-                  </span>
-                )}
-                {typ && (
-                  <span
-                    className="explorer-typ-badge"
-                    data-typ={typ}
-                    aria-hidden="true"
-                    onClick={() => {
-                      oeffne(vault, d);
-                      if (gdoc) void herunterladen(vault, d);
-                    }}
-                  >
-                    {typ}
-                  </span>
-                )}
-              </>
-            );
-          })()}
-        </div>
-      </li>
-    );
-  }
-
   const woVon = (p: Vorschlag) => ordnerVon(p.pfad) || (vaults?.find((v) => v.id === p.vault)?.name ?? "");
 
-  /** Proposals by vault and folder, in the order they come (sorted by path). */
-  function gruppen() {
-    const out = new Map<string, Vorschlag[]>();
-    for (const p of vorschlaege) {
-      const k = schluessel({ vault: p.vault, pfad: ordnerVon(p.pfad) });
-      out.set(k, [...(out.get(k) ?? []), p]);
+  const neuGruppen = useMemo(() => (neuOffen ? gruppiereVorschlaege(vorschlaege) : []), [neuOffen, vorschlaege]);
+  const sichtbareNeuGruppen = useMemo(() => {
+    let rest = neuGrenze;
+    const out: { key: string; alleAnzahl: number; ps: Vorschlag[] }[] = [];
+    for (const [k, ps] of neuGruppen) {
+      if (rest <= 0) break;
+      const teil = ps.length <= rest ? ps : ps.slice(0, rest);
+      out.push({ key: k, alleAnzahl: ps.length, ps: teil });
+      rest -= teil.length;
     }
-    return [...out.entries()];
-  }
+    return out;
+  }, [neuGruppen, neuGrenze]);
 
   function vorschlagZeile(p: Vorschlag) {
     const name = nameVon(p.pfad);
@@ -2047,6 +1897,35 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       : t(`Keine Treffer für „${sucheTrim}“ in ${typLabel(typFilter)}.`, `No matches for "${sucheTrim}" in ${typLabel(typFilter)}.`)
     : t(`Keine Treffer für „${typLabel(typFilter)}“.`, `No matches for "${typLabel(typFilter)}".`);
 
+  const baumAktionenRef = useRef<BaumAktionen>(null!);
+  baumAktionenRef.current = {
+    klappe,
+    beginne,
+    lege,
+    oeffne,
+    herunterladen,
+    brettOeffnen,
+    verschiebe,
+    zugStart: (vault, datei) => {
+      gezogen.current = { vault, datei };
+    },
+    zugEnde,
+    setPlus,
+    setNeu,
+    setUmbenannt,
+    setLatexNeu,
+    setAnzeigeFehler,
+    dateiKontext: (vault, d, x, y) => setKontext({ vault, d, x, y }),
+    ordnerKontext: (vault, k, x, y) => {
+      setKontext({ vault, k, x, y });
+      // The Cortex entries wait for the core's answer; until then the menu has the rest.
+      void api.cortexLage(vault, k.pfad).then(
+        (lage) => setKontext((alt) => (alt && "k" in alt && alt.k === k ? { ...alt, lage } : alt)),
+        () => {},
+      );
+    },
+  };
+
   let baum;
   if (fehler) {
     baum = (
@@ -2076,24 +1955,24 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       </div>
     );
   } else {
-    baum = vaults.map((v) => {
-      const knoten = sichtbareBaeume[v.id];
-      const cortex = cortexSets[v.id];
-      if (!knoten || !cortex) return null;
-      return (
-        <section
-          key={v.id}
-          className="explorer-vault"
-          aria-label={v.name}
-          data-ablage-vault={v.id}
-          data-ablage-pfad=""
-          data-ablage-ziel={ueber === schluessel({ vault: v.id, pfad: "" }) ? "" : undefined}
-        >
-          <h2 className="explorer-vault-name">{v.name}</h2>
-          {zeilen(v.id, knoten, "", cortex)}
-        </section>
-      );
-    });
+    baum = (
+      <ExplorerBaum
+        vaults={vaults}
+        baeume={baeume}
+        sichtbareBaeume={sichtbareBaeume}
+        cortexSets={cortexSets}
+        auf={auf}
+        filterAktiv={filterAktiv}
+        offen={offen}
+        neu={neu}
+        umbenannt={umbenannt}
+        plus={plus}
+        ueber={ueber}
+        sprache={sprache}
+        baumRef={baumRef}
+        aktionenRef={baumAktionenRef}
+      />
+    );
   }
 
   // The cleanup view takes the whole side; the two files come back after it.
@@ -2374,15 +2253,14 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
               <span>{t("Typ", "Type")}</span>
               <span>{t("Aktion", "Action")}</span>
             </div>
-            {/* shortcut: every proposal is rendered, thousands after the first read; "Alle zustimmen" per folder empties it fast. Upgrade to folded groups if it gets slow. */}
             <ul className="explorer-neu-liste">
-              {gruppen().map(([k, ps]) => (
+              {sichtbareNeuGruppen.map(({ key: k, alleAnzahl, ps }) => (
                 <Fragment key={k}>
                   <li className="explorer-neu-ordner">
                     <span className="explorer-neu-ordner-name">
                       <Zeichen name="ordner" groesse={14} />
                       <span>
-                        {woVon(ps[0])} ({ps.length})
+                        {woVon(ps[0])} ({alleAnzahl})
                       </span>
                     </span>
                     <button
@@ -2398,6 +2276,20 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                 </Fragment>
               ))}
             </ul>
+            {vorschlaege.length > neuGrenze && (
+              <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "center", padding: "var(--s2) var(--s4) var(--s3)" }}>
+                <button
+                  type="button"
+                  data-testid="explorer-neu-mehr"
+                  onClick={() => setNeuGrenze((g) => g + NEU_STUECK)}
+                >
+                  {t(
+                    `Mehr anzeigen (${vorschlaege.length - neuGrenze} weitere)`,
+                    `Show more (${vorschlaege.length - neuGrenze} more)`,
+                  )}
+                </button>
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -2420,6 +2312,367 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     </div>
   );
 }
+
+/** Event handlers passed to the memoized tree via a stable ref so typing in search triggers 0 tree re-renders. */
+interface BaumAktionen {
+  klappe: (o: Ort) => void;
+  beginne: (n: Neu) => void;
+  lege: (n: Neu, name: string) => Promise<void>;
+  oeffne: (vault: string, datei: Datei) => void;
+  herunterladen: (vault: string, datei: Datei) => Promise<void>;
+  brettOeffnen: (vault: string, datei: Datei) => Promise<void>;
+  verschiebe: (vault: string, d: Datei, nach: string) => void;
+  zugStart: (vault: string, datei: Datei) => void;
+  zugEnde: () => void;
+  setPlus: (id: string | null) => void;
+  setNeu: (n: Neu | null) => void;
+  setUmbenannt: (id: string | null) => void;
+  setLatexNeu: (o: Ort | null) => void;
+  setAnzeigeFehler: (f: string | null) => void;
+  dateiKontext: (vault: string, d: Datei, x: number, y: number) => void;
+  ordnerKontext: (vault: string, k: Knoten, x: number, y: number) => void;
+}
+
+type FlacheZeile =
+  | { art: "neu"; key: string; neu: Neu; tiefe: number }
+  | { art: "ordner"; key: string; knoten: Knoten; istAuf: boolean; tiefe: number }
+  | { art: "datei"; key: string; datei: Datei; tiefe: number };
+
+function flachlegen(
+  vault: string,
+  knoten: readonly Knoten[],
+  ordner: string,
+  tiefe: number,
+  auf: ReadonlySet<string>,
+  filterAktiv: boolean,
+  neu: Neu | null,
+  out: FlacheZeile[],
+) {
+  if (neu && neu.vault === vault && neu.pfad === ordner) {
+    out.push({ art: "neu", key: `neu:${ordner}`, neu, tiefe });
+  }
+  for (const k of knoten) {
+    if (k.kinder) {
+      const istAuf = auf.has(schluessel({ vault, pfad: k.pfad })) || filterAktiv;
+      out.push({ art: "ordner", key: `o:${k.pfad}`, knoten: k, istAuf, tiefe });
+      if (istAuf) {
+        flachlegen(vault, k.kinder, k.pfad, tiefe + 1, auf, filterAktiv, neu, out);
+      }
+    } else if (k.datei) {
+      out.push({ art: "datei", key: `d:${k.datei.kennung}`, datei: k.datei, tiefe });
+    }
+  }
+}
+
+interface ExplorerBaumProps {
+  vaults: readonly DateiVault[];
+  baeume: Record<string, Baum>;
+  sichtbareBaeume: Record<string, Knoten[]>;
+  cortexSets: Record<string, ReadonlySet<string>>;
+  auf: ReadonlySet<string>;
+  filterAktiv: boolean;
+  offen: Offen | null;
+  neu: Neu | null;
+  umbenannt: string | null;
+  plus: string | null;
+  ueber: string | null;
+  sprache: AppSprache;
+  baumRef: RefObject<HTMLElement | null>;
+  aktionenRef: RefObject<BaumAktionen>;
+}
+
+/** Memoized, windowed file tree: depends only on debounced filter state and renders <= 80 rows for large vaults. */
+const ExplorerBaum = memo(function ExplorerBaum({
+  vaults,
+  baeume,
+  sichtbareBaeume,
+  cortexSets,
+  auf,
+  filterAktiv,
+  offen,
+  neu,
+  umbenannt,
+  plus,
+  ueber,
+  sprache,
+  baumRef,
+  aktionenRef,
+}: ExplorerBaumProps) {
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const rangText = (index: number, istHaupt: boolean) =>
+    istHaupt && index === 0 ? t("Prio 1 · Haupt", "Prio 1 · Main") : `Prio ${index + 1}`;
+  const rangLabel = (index: number, istHaupt: boolean) =>
+    istHaupt
+      ? t(`Priorität ${index + 1} · Hauptskriptum`, `Priority ${index + 1} · Main script`)
+      : t(`Priorität ${index + 1}`, `Priority ${index + 1}`);
+
+  const flacheVaults = useMemo(() => {
+    let gesamt = 0;
+    const liste: { vault: DateiVault; cortex: ReadonlySet<string>; zeilen: FlacheZeile[]; offset: number }[] = [];
+    for (const v of vaults) {
+      const knoten = sichtbareBaeume[v.id];
+      const cortex = cortexSets[v.id];
+      if (!knoten || !cortex) continue;
+      const zeilen: FlacheZeile[] = [];
+      flachlegen(v.id, knoten, "", 0, auf, filterAktiv, neu, zeilen);
+      liste.push({ vault: v, cortex, zeilen, offset: gesamt });
+      gesamt += zeilen.length + 1;
+    }
+    return { liste, gesamt };
+  }, [vaults, sichtbareBaeume, cortexSets, auf, filterAktiv, neu]);
+
+  const [fenster, setFenster] = useState({
+    start: 0,
+    anzahl: Math.ceil(BAUM_FALLBACK_HOEHE / BAUM_ZEILEN_HOEHE),
+  });
+
+  useEffect(() => {
+    const el = baumRef.current;
+    if (!el) return;
+    const aktualisiere = () => {
+      const start = Math.floor(el.scrollTop / BAUM_ZEILEN_HOEHE);
+      const hoehe = el.clientHeight || BAUM_FALLBACK_HOEHE;
+      const anzahl = Math.ceil(hoehe / BAUM_ZEILEN_HOEHE);
+      setFenster((alt) => (alt.start === start && alt.anzahl === anzahl ? alt : { start, anzahl }));
+    };
+    aktualisiere();
+    el.addEventListener("scroll", aktualisiere, { passive: true });
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(aktualisiere) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", aktualisiere);
+      ro?.disconnect();
+    };
+  }, [baumRef]);
+
+  const virtualisiert = flacheVaults.gesamt > BAUM_VIRTUAL_SCHWELLE;
+  const erster = virtualisiert ? Math.max(0, fenster.start - BAUM_OVERSCAN) : 0;
+  const letzter = virtualisiert ? fenster.start + fenster.anzahl + BAUM_OVERSCAN : Number.POSITIVE_INFINITY;
+
+  const menueZu = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    aktionenRef.current.setPlus(null);
+  };
+
+  function zeileRendern(vault: string, cortex: ReadonlySet<string>, z: FlacheZeile) {
+    const einrueckung = z.tiefe > 0 ? { paddingLeft: `calc(${z.tiefe} * (var(--s1) * 2 + 9px))` } : undefined;
+    if (z.art === "neu") {
+      return (
+        <li key={z.key} style={einrueckung}>
+          <NameFeld
+            bezeichnung={z.neu.art === "notiz" ? "Name der Notiz" : "Name des Ordners"}
+            onAbbruch={() => aktionenRef.current.setNeu(null)}
+            onFertig={(name) => void aktionenRef.current.lege(z.neu, name)}
+          />
+        </li>
+      );
+    }
+    if (z.art === "ordner") {
+      const k = z.knoten;
+      const o = { vault, pfad: k.pfad };
+      const id = schluessel(o);
+      // The folders the app made and fills in a Cortex are no ordinary folders: they show their kind.
+      const appArt = cortex.has(ordnerVon(k.pfad)) ? appOrdnerArt(k.name) : undefined;
+      const istCortex = cortex.has(k.pfad);
+      return (
+        <li key={z.key} style={einrueckung}>
+          <div
+            className="baum-zeile explorer-ordner"
+            data-app-ordner={appArt}
+            data-ablage-vault={vault}
+            data-ablage-pfad={k.pfad}
+            data-ablage-ziel={ueber === id ? "" : undefined}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              aktionenRef.current.ordnerKontext(vault, k, e.clientX, e.clientY);
+            }}
+          >
+            <button
+              className="baum-ordner"
+              aria-expanded={z.istAuf}
+              title={istCortex ? `${k.name} · Cortex` : appArt ? `${k.name} · von der App verwaltet` : k.name}
+              onClick={() => aktionenRef.current.klappe(o)}
+            >
+              <span className="baum-pfeil" aria-hidden="true">
+                <Zeichen name="pfeil" />
+              </span>
+              {appArt && (
+                <span className="explorer-app-zeichen" aria-hidden="true">
+                  <ArtZeichen art={appArt} />
+                </span>
+              )}
+              <span className="baum-titel">{k.name}</span>
+              {istCortex && <span className="gedaempft">Cortex</span>}
+              {appArt && <span className="gedaempft">App</span>}
+            </button>
+            <button
+              className="baum-knopf explorer-plus"
+              aria-label={`Neu in ${k.name}`}
+              title={`Neu in ${k.name}`}
+              aria-haspopup="menu"
+              aria-expanded={plus === id}
+              onClick={() => aktionenRef.current.setPlus(plus === id ? null : id)}
+            >
+              <Zeichen name="plus" groesse={14} />
+            </button>
+            {plus === id && (
+              <div className="explorer-menue" role="menu" aria-label={`Neu in ${k.name}`} onKeyDown={menueZu}>
+                <button role="menuitem" autoFocus onClick={() => aktionenRef.current.beginne({ ...o, art: "notiz" })}>
+                  <Zeichen name="notiz" groesse={14} />
+                  Notiz
+                </button>
+                <button role="menuitem" onClick={() => aktionenRef.current.beginne({ ...o, art: "ordner" })}>
+                  <Zeichen name="ordner" groesse={14} />
+                  Ordner
+                </button>
+                <button role="menuitem" onClick={() => (aktionenRef.current.setPlus(null), aktionenRef.current.setLatexNeu(o))}>
+                  <SymbolBild name="text" />
+                  {t("Neues LaTeX-Projekt", "New LaTeX project")}
+                </button>
+              </div>
+            )}
+          </div>
+        </li>
+      );
+    }
+    const d = z.datei;
+    const name = nameVon(d.pfad);
+    const gewaehlt = gleicheDatei(offen, vault, d.kennung);
+    if (umbenannt === d.kennung) {
+      return (
+        <li key={z.key} style={einrueckung}>
+          <NameFeld
+            bezeichnung={`Neuer Name für ${name}`}
+            anfang={name}
+            onAbbruch={() => aktionenRef.current.setUmbenannt(null)}
+            onFertig={(n) => {
+              aktionenRef.current.setUmbenannt(null);
+              if (!n) return;
+              const pruefung = pruefeDateiname(n);
+              if (!pruefung.ok) {
+                aktionenRef.current.setAnzeigeFehler(pruefung.fehler);
+                return;
+              }
+              aktionenRef.current.verschiebe(vault, d, verbinde(ordnerVon(d.pfad), pruefung.name));
+            }}
+          />
+        </li>
+      );
+    }
+    const gdoc = !d.da && istGoogleDokument(d.pfad);
+    const typ = dokumentTypLabel(endung(d.pfad));
+    const rangInfo = rangFuerPdf(d, baeume[vault]);
+    const hatRang = rangInfo !== null && rangInfo.index >= 0;
+    const fehltText = gdoc
+      ? t("Google-Dokument · Jetzt laden als PDF", "Google Doc · Download as PDF")
+      : t("kommt noch", "pending");
+    return (
+      <li key={z.key} style={einrueckung}>
+        <div
+          className="baum-zeile explorer-datei"
+          data-gewaehlt={gewaehlt ? "" : undefined}
+          data-ablage-vault={vault}
+          data-ablage-pfad={ordnerVon(d.pfad)}
+          onContextMenu={(e) => {
+            if (!d.da) return;
+            e.preventDefault();
+            aktionenRef.current.dateiKontext(vault, d, e.clientX, e.clientY);
+          }}
+        >
+          {/* Known, but Drive has not brought it yet: grey; Google Docs can be fetched as PDF directly. */}
+          <button
+            className="baum-notiz"
+            title={[
+              name,
+              d.da ? d.art && artWort(d.art) : gdoc ? fehltText : "kommt noch",
+              hatRang && rangLabel(rangInfo.index, rangInfo.istHaupt),
+              d.da && d.herkunft,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            aria-current={gewaehlt ? "page" : undefined}
+            data-kommt-noch={d.da ? undefined : ""}
+            draggable={!!d.da}
+            onDragStart={(e) => {
+              aktionenRef.current.zugStart(vault, d);
+              // WebKit starts no drag without data.
+              e.dataTransfer?.setData("text/plain", name);
+              if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+            }}
+            onDragEnd={() => aktionenRef.current.zugEnde()}
+            onClick={() => {
+              aktionenRef.current.oeffne(vault, d);
+              if (gdoc) void aktionenRef.current.herunterladen(vault, d);
+            }}
+            onDoubleClick={() =>
+              d.da &&
+              (d.art === "whiteboard" || d.pfad.toLowerCase().endsWith(".whiteboard")) &&
+              void aktionenRef.current.brettOeffnen(vault, d)
+            }
+          >
+            <span className="explorer-art">{d.da && d.art && <ArtZeichen art={d.art} />}</span>
+            {name}
+            {!d.da && <span className="gedaempft"> {fehltText}</span>}
+            {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
+          </button>
+          {hatRang && (
+            <span
+              className="explorer-prio-badge"
+              data-rang={rangInfo.index + 1}
+              data-haupt={rangInfo.istHaupt ? "" : undefined}
+              data-prio-kurz={`P${rangInfo.index + 1}`}
+              aria-label={rangLabel(rangInfo.index, rangInfo.istHaupt)}
+              title={rangLabel(rangInfo.index, rangInfo.istHaupt)}
+            >
+              {rangText(rangInfo.index, rangInfo.istHaupt)}
+            </span>
+          )}
+          {typ && (
+            <span
+              className="explorer-typ-badge"
+              data-typ={typ}
+              aria-hidden="true"
+              onClick={() => {
+                aktionenRef.current.oeffne(vault, d);
+                if (gdoc) void aktionenRef.current.herunterladen(vault, d);
+              }}
+            >
+              {typ}
+            </span>
+          )}
+        </div>
+      </li>
+    );
+  }
+
+  return (
+    <>
+      {flacheVaults.liste.map(({ vault: v, cortex, zeilen, offset }) => {
+        const vStart = virtualisiert ? Math.max(0, Math.min(zeilen.length, erster - offset)) : 0;
+        const vEnde = virtualisiert ? Math.max(vStart, Math.min(zeilen.length, letzter - offset)) : zeilen.length;
+        const oben = vStart * BAUM_ZEILEN_HOEHE;
+        const unten = (zeilen.length - vEnde) * BAUM_ZEILEN_HOEHE;
+        return (
+          <section
+            key={v.id}
+            className="explorer-vault"
+            aria-label={v.name}
+            data-ablage-vault={v.id}
+            data-ablage-pfad=""
+            data-ablage-ziel={ueber === schluessel({ vault: v.id, pfad: "" }) ? "" : undefined}
+          >
+            <h2 className="explorer-vault-name">{v.name}</h2>
+            <ul className="baum-liste" style={oben || unten ? { paddingTop: oben, paddingBottom: unten } : undefined}>
+              {zeilen.slice(vStart, vEnde).map((z) => zeileRendern(v.id, cortex, z))}
+            </ul>
+          </section>
+        );
+      })}
+    </>
+  );
+});
 
 /** Two columns side by side, drawn like `Zeichen`. */
 function SplitZeichen({ groesse }: { groesse: number }) {
