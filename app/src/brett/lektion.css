@@ -35,7 +35,7 @@
   font-size: var(--t-m);
 }
 /* The cross needs no frame. */
-.lektion-kopf > button[aria-label="Schließen"] {
+.lektion-kopf > button.mit-symbol {
   min-width: var(--knopf-h-klein);
   padding: 0;
   border-color: transparent;
@@ -43,7 +43,7 @@
   font-size: var(--t-l);
   line-height: 1;
 }
-.lektion-kopf > button[aria-label="Schließen"]:hover {
+.lektion-kopf > button.mit-symbol:hover {
   color: var(--ink);
 }
 .lektion-erklaert {
@@ -927,7 +927,7 @@ button.plan-schritt:hover {
 .lektion-balken-zeile {
   display: grid;
   /* The number column is fixed, so both bars end at the same line. */
-  grid-template-columns: minmax(0, 13rem) 1fr 3rem;
+  grid-template-columns: minmax(0, 16rem) 1fr 3rem;
   align-items: center;
   gap: var(--s2);
   margin-top: var(--s1);

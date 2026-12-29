@@ -137,6 +137,9 @@
   line-height: var(--lh-xs);
   white-space: nowrap;
 }
+:root[lang="en"] .brett-el[data-bruchstelle="ja"]:not(.brett-pfeil, .brett-pfad)::before {
+  content: "× Breakpoint";
+}
 .brett-kasten[data-bruchstelle="ja"]::before {
   left: auto;
   right: var(--s3);
@@ -198,4 +201,7 @@
   color: var(--muted);
   font-size: var(--t-xs);
   line-height: var(--lh-xs);
+}
+:root[lang="en"] .brett-el[data-verdeckt="ja"]:not(.brett-pfeil)::after {
+  content: "Hidden";
 }

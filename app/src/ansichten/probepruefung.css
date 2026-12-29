@@ -735,7 +735,7 @@
 .korrektur-zeile {
   display: grid;
   /* Fixed middle column, so points and error types line up from one part to the next. */
-  grid-template-columns: minmax(200px, 1fr) 9.5em minmax(0, 2.2fr);
+  grid-template-columns: minmax(200px, 1fr) minmax(9.5em, 12em) minmax(0, 2.2fr);
   grid-template-areas:
     "nr punkte fehler"
     "nr status notiz"
@@ -820,7 +820,6 @@
   font-family: var(--sans);
   font-size: var(--t-xs);
   line-height: var(--lh-xs);
-  white-space: nowrap;
 }
 .korrektur-angabe {
   grid-area: angabe;

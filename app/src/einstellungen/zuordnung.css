@@ -83,7 +83,7 @@ section[data-testid="zuordnung"] .modellwahl > span:not(.modellwahl-kopf) {
     text-align: left;
   }
   section[data-testid="zuordnung"] .modellwahl {
-    grid-template-columns: minmax(5.5rem, auto) minmax(0, 1fr) minmax(5.5rem, 8rem);
+    grid-template-columns: minmax(5.5rem, auto) minmax(0, 1fr) minmax(7rem, 8rem);
     gap: var(--s2);
   }
 }

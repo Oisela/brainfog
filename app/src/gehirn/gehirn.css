@@ -118,7 +118,7 @@
   width: 5px;
 }
 .gehirn-filter-marke {
-  max-width: 110px;
+  max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -618,7 +618,7 @@
 }
 .chronik-zeile {
   display: grid;
-  grid-template-columns: 3.5em 1fr;
+  grid-template-columns: minmax(4.8em, auto) 1fr;
   gap: 0 var(--s2);
   width: 100%;
   min-height: 0;

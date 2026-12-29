@@ -1,7 +1,7 @@
 /* Settings: an index on the left, sections with label/control rows on the right. */
 .einstellungen-raster {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: minmax(220px, 248px) minmax(0, 1fr);
   gap: var(--s6);
   align-items: start;
 }
@@ -239,7 +239,7 @@
 .einstellungen-spalten > section > h2 + :not(.einstellung) {
   margin-top: var(--s3);
 }
-/* Labels here are short: a button keeps its one line, the text beside it wraps instead. */
+/* A button keeps its one line, the text beside it wraps instead. */
 .einstellungen-inhalt button:not(.verweis) {
   flex-shrink: 0;
   white-space: nowrap;
@@ -634,6 +634,11 @@
   .einstellungen-index [role="tab"] {
     width: auto;
     white-space: nowrap;
+  }
+  /* Only a label wider than its card wraps. */
+  .einstellungen-inhalt button:not(.verweis) {
+    max-width: 100%;
+    white-space: normal;
   }
 }
 

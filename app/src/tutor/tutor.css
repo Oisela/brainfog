@@ -213,7 +213,8 @@
   padding: 0 var(--s3);
   border-radius: var(--r-md);
 }
-.tutor-eingabe > [aria-label="Blatt geben"] {
+/* The sheet button, right after its hidden file input (BlattBereich.tsx). */
+.tutor-eingabe > input[type="file"] + .tutor-symbol {
   margin-right: auto;
 }
 .tutor-applet .tutor-zu {

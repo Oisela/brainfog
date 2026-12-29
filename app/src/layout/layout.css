@@ -144,6 +144,19 @@
   font-size: var(--t-s);
   white-space: nowrap;
 }
+/* No room: the words end in an ellipsis, the cross beside them stays whole. */
+.kopf-lauf:not(.kopf-aufnahme),
+.kopf-lauf > .kopf-knopf:has(> [role="status"]) {
+  min-width: 0;
+}
+.kopf-lauf > .kopf-knopf:not(:has(> [role="status"])) {
+  flex: none;
+}
+.kopf-lauf:not(.kopf-aufnahme) :is([role="status"], [role="alert"]) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .kopf-lauf[data-art="bereit"] {
   border-color: var(--ok);
   background: var(--ok);

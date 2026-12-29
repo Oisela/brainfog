@@ -129,9 +129,7 @@
   gap: var(--s2);
   align-items: center;
 }
-.blatt-neu input[aria-label="Name des Blatts"],
-.blatt-neu input[aria-label="Teilaufgaben"],
-.blatt-neu input[aria-label="PDF des Blatts"] {
+.blatt-neu input:not([type="date"]) {
   flex: 1 1 12em;
 }
 .blatt-neu p {
