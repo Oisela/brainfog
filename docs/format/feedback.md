@@ -34,6 +34,7 @@ Die Bilder werden zuerst geschrieben, die Markdown-Datei zuletzt, alle atomar (`
 | `neuerung` | Feedback zu einer Neuerung aus Bau › Neuerungen („Feedback dazu“): deren `id` in `app/src/neu/neuigkeiten.ts`. Seit 12. 11. |
 | `quelle` | `sprache` für ein Sprach-Feedback, siehe „Sprach-Feedback“. Fehlt bei geschriebenem Feedback. Seit 0.8.18. |
 | `extern` | `true`, wenn das Feedback per Opt-in als öffentlich (GitHub) markiert wurde. Fehlt bei privatem/lokalem Feedback (gilt als `false`). Seit 1.0. |
+| `rueckmeldung_gewuenscht` | `true`, wenn der Lernende per Häkchen im Feedback-Dialog ausdrücklich eine Antwort oder A/B/C-Vorschau von Main wünscht. Fehlt sonst (gilt als `false`: Main entscheidet selbst). Seit 0.8.89, additiv, `schema` bleibt 1. |
 
 ### Eigene Bilder
 Bis zu 4 je Feedback (`lern_core::feedback::ANHAENGE_MAX`), weitere verwirft der Kern. Sie liegen neben dem Screenshot, kommen also auch nicht ins Vault-Git und bleiben auf dem Gerät; der Kern stellt die `.gitignore` auch dann sicher, wenn es keinen Screenshot gibt. `<n>` ist die Stelle im Dialog, 1 bis 4, und bleibt es, wenn ein Bild davor abgelehnt wurde. Der Screenshot selbst ändert sich dadurch nicht.

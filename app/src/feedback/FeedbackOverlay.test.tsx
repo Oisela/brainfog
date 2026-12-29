@@ -841,6 +841,51 @@ describe("dialog and round button", () => {
     localStorage.clear();
   });
 
+  it("sendet rueckmeldung_gewuenscht nur mit Häkchen und setzt es nach dem Senden zurück (#3118)", async () => {
+    const schreibe = async (t: string) => {
+      const feld = document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, t);
+        feld.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const box = () => document.querySelector<HTMLInputElement>('[data-testid="feedback-rueckmeldung"] input')!;
+
+    await act(async () => void fordereFeedbackAn());
+    expect(box().checked).toBe(false);
+    expect(document.querySelector('[data-testid="feedback-rueckmeldung"]')?.textContent).toContain(
+      "Antwort / A/B/C-Vorschau von Main gewünscht",
+    );
+    await schreibe("Main entscheidet");
+    await act(async () => knopf("Senden").click());
+    await bisAufruf(1);
+    expect(vi.mocked(feedbackSenden).mock.calls[0][3]?.rueckmeldung_gewuenscht).toBeUndefined();
+
+    await act(async () => void fordereFeedbackAn());
+    await act(async () => box().click());
+    expect(box().checked).toBe(true);
+    await schreibe("Bitte Varianten");
+    await act(async () => knopf("Senden").click());
+    await bisAufruf(2);
+    expect(vi.mocked(feedbackSenden).mock.calls[1][3]?.rueckmeldung_gewuenscht).toBe(true);
+
+    await act(async () => void fordereFeedbackAn());
+    expect(box().checked).toBe(false);
+  });
+
+  it("setzt das Rückmeldung-Häkchen zurück, wenn ein leerer Entwurf mit Esc geschlossen wird (#3118)", async () => {
+    const box = () => document.querySelector<HTMLInputElement>('[data-testid="feedback-rueckmeldung"] input')!;
+    await act(async () => void fordereFeedbackAn());
+    await act(async () => box().click());
+    expect(box().checked).toBe(true);
+    await act(
+      async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })),
+    );
+    expect(document.querySelector(".feedback")).toBeNull();
+    await act(async () => void fordereFeedbackAn());
+    expect(box().checked).toBe(false);
+  });
+
   it("hält das Häkchen für technische Log-Zeilen standardmäßig aus und sendet mit_log nur bei Aktivierung (CR2632)", async () => {
     await act(async () => void fordereFeedbackAn());
     const logBox = document.querySelector<HTMLInputElement>('[data-testid="feedback-mit-log"] input')!;

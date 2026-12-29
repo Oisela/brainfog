@@ -826,6 +826,8 @@ pub struct FeedbackAnhang {
     pub ist_extern: bool,
     /// Opt-in flag (CR2632): appends strictly redacted technical log lines (no study data).
     pub mit_log: bool,
+    /// Opt-in flag (#3118): an answer or A/B/C preview from the lead is wanted.
+    pub rueckmeldung_gewuenscht: bool,
 }
 
 /// Base64 from the UI to bytes; a broken string only costs the picture, with a reason.
@@ -920,6 +922,7 @@ pub fn sende_feedback(
             .collect(),
         sprache: anhang.sprache,
         ist_extern: anhang.ist_extern,
+        rueckmeldung_gewuenscht: anhang.rueckmeldung_gewuenscht,
     };
     match feedback::speichere(vault, &fb) {
         Ok(path) => Ok(path.display().to_string()),

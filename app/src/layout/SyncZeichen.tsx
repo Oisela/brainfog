@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { autoSyncStand, beiAutoSync, type AutoStand } from "../api";
+import { syncJetzt } from "../einstellungen/befehle";
+import { fehlerText, zeitpunktText } from "../einstellungen/meldungen";
 import { meldeAppFehler } from "../feedback/konsole";
 import { KonfliktDialog } from "../sync/KonfliktDialog";
 import { syncV2Store } from "../sync/store";
@@ -16,6 +18,12 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   const [popoverOrt, setPopoverOrt] = useState({ top: 48, right: 12 });
   const [assistentOffen, setAssistentOffen] = useState(false);
   const [konflikteOffen, setKonflikteOffen] = useState(false);
+  // Manual git sync in flight: its outcome arrives as an auto-sync event (`Botschaft::NachHand`).
+  const [gitLaeuft, setGitLaeuft] = useState(false);
+  // Error shown locally when auto-sync is off (the backend sends only `aus`, no error event).
+  const [gitFehler, setGitFehler] = useState<string | null>(null);
+  // Guards a double click within one render tick, before `gitLaeuft` disables the button.
+  const gitLaeuftRef = useRef(false);
   const knopfRef = useRef<HTMLButtonElement>(null);
   // Re-renders the "heute 08:12" of the last sync after midnight; once a minute is plenty.
   const [jetzt, setJetzt] = useState(() => new Date());
@@ -39,6 +47,7 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
       } else if (s.art !== "fehler") {
         letzterSyncFehler = null;
       }
+      if (s.art !== "aus") setGitFehler(null);
       setStand(s);
     };
     beiAutoSync(uebernehme).then(
@@ -59,6 +68,9 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   }, []);
 
   const v2Aktiv = v2.konfigAntwort !== null && v2.konfigAntwort.konfig.ziel !== "aus";
+  useEffect(() => {
+    if (v2Aktiv) setGitFehler(null);
+  }, [v2Aktiv]);
   const gitZeichen = zeichenFuer(stand, jetzt);
 
   let z: Zeichen;
@@ -85,8 +97,44 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
     } else {
       z = gitZeichen ?? { text: "Synchron", titel: "Sync v2 ist aktiv.", art: "ruhig" };
     }
+  } else if (gitFehler) {
+    z = { text: "Sync-Fehler", titel: gitFehler, art: "fehler" };
   } else {
     z = gitZeichen ?? { text: "Sync einrichten", titel: "Sync v2 einrichten.", art: "ruhig" };
+  }
+  if (gitLaeuft && !v2Aktiv) z = { ...z, text: "Gleicht ab …", art: "laeuft" };
+  const kannJetzt = v2Aktiv || gitZeichen !== null;
+  const zuletzt = v2Aktiv && v2.zuletzt ? ` Zuletzt abgeglichen ${zeitpunktText(v2.zuletzt, jetzt)}.` : "";
+  // A paused Sync v2 does not sync (like "Jetzt abgleichen" in the popover); a conflict opens its dialog.
+  const v2Konflikt = v2Aktiv && !v2.pausiert && v2.stand === "konflikt";
+  const jetztGesperrt = z.art === "laeuft" || (v2Aktiv && v2.pausiert);
+  const klickHinweis = jetztGesperrt || v2Konflikt ? "" : " Klicken: jetzt abgleichen.";
+
+  /** #3119: one click syncs at once, through the same paths as the popover and the settings. */
+  function jetztAbgleichen() {
+    if (v2Konflikt) {
+      setKonflikteOffen(true);
+      return;
+    }
+    if (v2Aktiv) {
+      void syncV2Store.jetztAbgleichen();
+      return;
+    }
+    if (gitLaeuftRef.current) return;
+    gitLaeuftRef.current = true;
+    setGitFehler(null);
+    setGitLaeuft(true);
+    syncJetzt()
+      .catch((e) => {
+        // Usually the auto-sync event that follows shows the failure. With auto-sync switched off
+        // the backend only sends `aus` (sicherung.rs, `nach_hand`), so show it here instead of
+        // calling meldeAppFehler (tauriCore.ts already logs the rejected invoke).
+        if (stand?.art === "aus") setGitFehler(fehlerText(e));
+      })
+      .finally(() => {
+        gitLaeuftRef.current = false;
+        setGitLaeuft(false);
+      });
   }
 
   useEffect(() => {
@@ -124,6 +172,23 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
         </svg>
         {!schmal && <span className="sync-text">{z.text}</span>}
       </button>
+      {kannJetzt && (
+        <button
+          type="button"
+          className={`sync-jetzt ${z.art}`}
+          aria-label={v2Konflikt ? "Sync-Konflikte lösen" : "Jetzt abgleichen"}
+          title={`${z.text}. ${z.titel}${zuletzt}${klickHinweis}`}
+          data-testid="sync-jetzt"
+          disabled={jetztGesperrt}
+          onClick={jetztAbgleichen}
+        >
+          {/* A cloud, not circling arrows: those already mean "Karten wiederholen" in the header. */}
+          <svg viewBox="0 0 24 24" width={17} height={17} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M7 19a4.5 4.5 0 0 1-.7-8.95A6 6 0 0 1 17.7 9.1 4.5 4.5 0 0 1 17 19H7Z" />
+            <path d="M12 16.5v-5M9.8 13.7 12 11.5l2.2 2.2" />
+          </svg>
+        </button>
+      )}
 
       {popoverOffen &&
         createPortal(

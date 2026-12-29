@@ -163,6 +163,7 @@ export function FeedbackOverlay({
   const [istExtern, setIstExtern] = useState(false);
   const [mitBild, setMitBild] = useState(true);
   const [mitLog, setMitLog] = useState(false);
+  const [rueckmeldung, setRueckmeldung] = useState(false);
   const [markierungen, setMarkierungen] = useState<Markierung[]>([]);
   const [markieren, setMarkieren] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -195,8 +196,8 @@ export function FeedbackOverlay({
   const absturzDiagnose = useRef<string | null>(null);
   const onGesendetRef = useRef<(() => void) | null>(null);
   const debug = useRef<DebugInfo | null>(null);
-  const zustand = useRef({ text, art, sperrt, istExtern, mitBild, mitLog, markierungen, offen, anhaenge, nimmtBilder: true });
-  zustand.current = { text, art, sperrt, istExtern, mitBild, mitLog, markierungen, offen, anhaenge, nimmtBilder: !markieren };
+  const zustand = useRef({ text, art, sperrt, istExtern, mitBild, mitLog, rueckmeldung, markierungen, offen, anhaenge, nimmtBilder: true });
+  zustand.current = { text, art, sperrt, istExtern, mitBild, mitLog, rueckmeldung, markierungen, offen, anhaenge, nimmtBilder: !markieren };
   const oeffne = useRef(onOeffne);
   oeffne.current = onOeffne;
   const nimm = useRef(aufnahme ?? nimmBildschirm);
@@ -257,8 +258,10 @@ export function FeedbackOverlay({
         onGesendetRef.current = null;
         zustand.current.mitLog = false;
         zustand.current.mitBild = true;
+        zustand.current.rueckmeldung = false;
         setMitLog(false);
         setMitBild(true);
+        setRueckmeldung(false);
       }
       return;
     }
@@ -366,8 +369,10 @@ export function FeedbackOverlay({
           onGesendetRef.current = null;
           zustand.current.mitLog = false;
           zustand.current.mitBild = true;
+          zustand.current.rueckmeldung = false;
           setMitLog(false);
           setMitBild(true);
+          setRueckmeldung(false);
         }
         setAnsicht("neu");
         if (a.neuerung) neuerung.current = a.neuerung;
@@ -456,6 +461,7 @@ export function FeedbackOverlay({
       istExtern: istOeffentlich,
       mitBild: aktuell.mitBild,
       mitLog: istOeffentlich ? false : aktuell.mitLog,
+      rueckmeldung: aktuell.rueckmeldung,
       absturzDiagnose: istOeffentlich ? null : absturzDiagnose.current,
       onGesendet: onGesendetRef.current,
       markierungen: aktuell.markierungen,
@@ -503,6 +509,7 @@ export function FeedbackOverlay({
       istExtern: false,
       mitBild: true,
       mitLog: false,
+      rueckmeldung: false,
       markierungen: [],
     };
     setFehler(null);
@@ -512,6 +519,7 @@ export function FeedbackOverlay({
     setIstExtern(false);
     setMitBild(true);
     setMitLog(false);
+    setRueckmeldung(false);
     setMarkierungen([]);
     setzeAnhaenge([]);
     setBildFehler(null);
@@ -525,6 +533,7 @@ export function FeedbackOverlay({
           anhang.extern = true;
           anhang.markierungen = anhang.markierungen.map(({ zitat: _zitat, beschriftung: _beschriftung, ...m }) => m);
         }
+        if (entwurf.rueckmeldung) anhang.rueckmeldung_gewuenscht = true;
         if (entwurf.anhaenge.length > 0) anhang.anhaenge = entwurf.anhaenge.map((a) => ohnePrefix(a.dataUrl));
         const mitBilddaten = !!anhang.screenshot || !!anhang.anhaenge?.some(Boolean);
         if (!kannFeedbackSenden(entwurf.text, entwurf.markierungen, false, mitBilddaten)) {
@@ -557,6 +566,7 @@ export function FeedbackOverlay({
       istExtern: boolean;
       mitBild: boolean;
       mitLog: boolean;
+      rueckmeldung: boolean;
       markierungen: Markierung[];
       anhaenge: Anhang[];
     },
@@ -586,6 +596,7 @@ export function FeedbackOverlay({
       istExtern: externBleibt,
       mitBild: bildBleibt,
       mitLog: logBleibt,
+      rueckmeldung: jetzt.rueckmeldung || entwurf.rueckmeldung,
       markierungen: neueMarkierungen,
     };
     setText(neuerText);
@@ -594,6 +605,7 @@ export function FeedbackOverlay({
     setIstExtern(externBleibt);
     setMitBild(bildBleibt);
     setMitLog(logBleibt);
+    setRueckmeldung((r) => r || entwurf.rueckmeldung);
     setMarkierungen(neueMarkierungen);
     setzeAnhaenge([...entwurf.anhaenge, ...jetzt.anhaenge].slice(0, ANHAENGE_MAX));
     kontext.current ??= vor.kontext;
@@ -907,6 +919,11 @@ export function FeedbackOverlay({
             onChange={(e) => setMitLog(e.target.checked)}
           />
           <span>Technische Log-Zeilen anhängen (ohne Lerndaten)</span>
+        </label>
+        {/* #3118: without the tick the lead decides whether to answer or show variants. */}
+        <label className="feedback-bild" data-testid="feedback-rueckmeldung">
+          <input type="checkbox" checked={rueckmeldung} onChange={(e) => setRueckmeldung(e.target.checked)} />
+          <span>Antwort / A/B/C-Vorschau von Main gewünscht</span>
         </label>
         <div className="feedback-sperrt">
           <Schalter an={sperrt} onWechsel={setSperrt}>
