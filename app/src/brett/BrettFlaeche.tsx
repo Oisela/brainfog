@@ -1106,13 +1106,15 @@ export function BrettFlaeche({
           zeige([id], false, m, kameraFuerBlatt((el ?? {}) as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, wBlatt));
         }
       } else if (wBlatt) {
-        // The loaded sheet can have the same size as its placeholder, or arrive after a failed first read.
+        // The loaded sheet can have the same size as its placeholder, arrive after a failed first read,
+        // or replace its Suspense fallback node in `welt.current` when the lazy chunk finishes loading.
         blattLaedt?.disconnect();
         blattLaedt = new MutationObserver(() => {
           blattLaedt?.disconnect();
           messen();
         });
         blattLaedt.observe(wBlatt, { childList: true });
+        if (welt.current) blattLaedt.observe(welt.current, { childList: true });
       }
       // The tutor's next step: the view goes to his block, unless he looks elsewhere himself. A new
       // block frames afresh (up to 130 %, pushing older tiles out); within one block zoom stays put.

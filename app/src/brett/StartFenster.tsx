@@ -1,8 +1,9 @@
-import { useSyncExternalStore } from "react";
+import { lazy, Suspense, useSyncExternalStore } from "react";
 import { lektionFenster } from "./lektion";
-import { LektionFenster } from "./LektionFenster";
 import { tutorBrett } from "./seite";
-import { UebungFenster } from "./UebungFenster";
+
+const LektionFenster = lazy(() => import("./LektionFenster").then((m) => ({ default: m.LektionFenster })));
+const UebungFenster = lazy(() => import("./UebungFenster").then((m) => ({ default: m.UebungFenster })));
 
 const brettId = () => tutorBrett.zustand()?.brett ?? null;
 
@@ -16,7 +17,7 @@ export function StartFenster() {
   const fenster = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.fenster);
   const brett = useSyncExternalStore(tutorBrett.abonniere, brettId);
   return (
-    <>
+    <Suspense fallback={null}>
       {fenster.map(({ key, wo }) =>
         wo.uebung ? (
           <UebungFenster key={key} wo={wo} brett={brett} schluessel={key} />
@@ -24,6 +25,6 @@ export function StartFenster() {
           <LektionFenster key={key} wo={wo} schluessel={key} />
         ),
       )}
-    </>
+    </Suspense>
   );
 }

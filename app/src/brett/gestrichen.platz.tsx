@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { tauriBrettApi, type BrettEreignis } from "./api";
-import { gespielteBloecke } from "./BrettAbspielen";
+import { gespielteBloecke } from "./block";
 import { Gestrichen, striche } from "./Zeichen";
 import { fuelle, type Plaetze } from "../design/steckplatz";
 

@@ -21,6 +21,13 @@ export type OffeneFrage = {
 };
 
 /**
+ * How far each block played in this run of the app (N3): opened again, a block played to its end
+ * stays played and does not start over, so a question then is not one in between. Only while the
+ * app runs, like the view; a confirmed block (`wb_weiter`) stays done from the log anyway.
+ */
+export const gespielteBloecke = new Map<string, { n: number; ruht: boolean; runde?: number }>();
+
+/**
  * The block the tutor showed last (docs/format/whiteboard.md) and whether "weiter" confirmed it,
  * from the `wb_…` events of one whiteboard in log order. Computed, never stored. A confirmed block
  * stays the shown one until the next comes, so its bar can wait for the tutor.

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Datei } from "../../../../typen/Datei";
 import type { Farbe } from "../../../../typen/Farbe";
@@ -10,11 +10,14 @@ import { explorerApi } from "../../explorer/api";
 import { oeffneInDateien } from "../../explorer/oeffnen";
 import { useNavigation } from "../../layout/navigation";
 import { latexApi } from "../../schreiben/latex/api";
-import { LatexArbeitsflaeche } from "../../schreiben/latex/LatexArbeitsflaeche";
 import { AufklappKontext, KamSkalaKontext } from "../stand";
 import "../karten-k2.css";
 import "../../schreiben/latex/latex.css";
 import "./pdf.css";
+
+const LatexArbeitsflaeche = lazy(() =>
+  import("../../schreiben/latex/LatexArbeitsflaeche").then((m) => ({ default: m.LatexArbeitsflaeche })),
+);
 
 /** Board element `pdf` (0.8.9, G1): a whole PDF of a Datei-Vault, referenced by its fixed file ID. */
 export interface PdfEl {
@@ -443,31 +446,33 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                   zIndex: "var(--z-vollbild)",
                 }}
               >
-                <LatexArbeitsflaeche
-                  key={texQuelle.datei.kennung}
-                  pfad={`${texQuelle.vaultPfad}/${texQuelle.datei.pfad}`}
-                  speichern={(vorher, text) => explorerApi.textSchreiben(texQuelle.vault, texQuelle.datei.kennung, vorher, text)}
-                  text={{ id: texQuelle.datei.kennung, dateiVault: texQuelle.vault, titel: basename(texQuelle.datei.pfad) }}
-                  onDateienNeu={exportiert}
-                  onPdfNeu={vorschauAktualisieren}
-                  kopfAktionen={
-                    <>
-                      <button
-                        type="button"
-                        aria-pressed={ran}
-                        onClick={() => {
-                          setRan((r) => !r);
-                          setWeg({ x: 0, y: 0 });
-                        }}
-                      >
-                        {ran ? uebersetze(sprache, "Kleiner", "Smaller") : uebersetze(sprache, "Zoom ran", "Zoom in")}
-                      </button>
-                      <button type="button" onClick={schliesseLatex}>
-                        {uebersetze(sprache, "Aufs Board", "To board")}
-                      </button>
-                    </>
-                  }
-                />
+                <Suspense fallback={null}>
+                  <LatexArbeitsflaeche
+                    key={texQuelle.datei.kennung}
+                    pfad={`${texQuelle.vaultPfad}/${texQuelle.datei.pfad}`}
+                    speichern={(vorher, text) => explorerApi.textSchreiben(texQuelle.vault, texQuelle.datei.kennung, vorher, text)}
+                    text={{ id: texQuelle.datei.kennung, dateiVault: texQuelle.vault, titel: basename(texQuelle.datei.pfad) }}
+                    onDateienNeu={exportiert}
+                    onPdfNeu={vorschauAktualisieren}
+                    kopfAktionen={
+                      <>
+                        <button
+                          type="button"
+                          aria-pressed={ran}
+                          onClick={() => {
+                            setRan((r) => !r);
+                            setWeg({ x: 0, y: 0 });
+                          }}
+                        >
+                          {ran ? uebersetze(sprache, "Kleiner", "Smaller") : uebersetze(sprache, "Zoom ran", "Zoom in")}
+                        </button>
+                        <button type="button" onClick={schliesseLatex}>
+                          {uebersetze(sprache, "Aufs Board", "To board")}
+                        </button>
+                      </>
+                    }
+                  />
+                </Suspense>
               </div>,
               document.querySelector<HTMLElement>(".hauptbereich") ?? document.body,
             )
@@ -488,20 +493,22 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                     height: Number(style.height) || wurzel.current.offsetHeight || 0,
                   }}
                 >
-                  <LatexArbeitsflaeche
-                    key={texQuelle.datei.kennung}
-                    pfad={`${texQuelle.vaultPfad}/${texQuelle.datei.pfad}`}
-                    speichern={(vorher, text) => explorerApi.textSchreiben(texQuelle.vault, texQuelle.datei.kennung, vorher, text)}
-                    text={{ id: texQuelle.datei.kennung, dateiVault: texQuelle.vault, titel: basename(texQuelle.datei.pfad) }}
-                    onDateienNeu={exportiert}
-                    onPdfNeu={vorschauAktualisieren}
-                    startAnsicht="editor"
-                    kopfAktionen={
-                      <button type="button" onClick={schliesseLatex}>
-                        {uebersetze(sprache, "LaTeX zu", "Close LaTeX")}
-                      </button>
-                    }
-                  />
+                  <Suspense fallback={null}>
+                    <LatexArbeitsflaeche
+                      key={texQuelle.datei.kennung}
+                      pfad={`${texQuelle.vaultPfad}/${texQuelle.datei.pfad}`}
+                      speichern={(vorher, text) => explorerApi.textSchreiben(texQuelle.vault, texQuelle.datei.kennung, vorher, text)}
+                      text={{ id: texQuelle.datei.kennung, dateiVault: texQuelle.vault, titel: basename(texQuelle.datei.pfad) }}
+                      onDateienNeu={exportiert}
+                      onPdfNeu={vorschauAktualisieren}
+                      startAnsicht="editor"
+                      kopfAktionen={
+                        <button type="button" onClick={schliesseLatex}>
+                          {uebersetze(sprache, "LaTeX zu", "Close LaTeX")}
+                        </button>
+                      }
+                    />
+                  </Suspense>
                 </div>,
                 wurzel.current.parentElement,
               )
