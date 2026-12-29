@@ -165,6 +165,38 @@ describe("WF6 steckbrief pure logic", () => {
       }),
     );
   });
+
+  it("cortexAuffrischenSicher uses native api.cortexAuffrischen and skips fallback write", async () => {
+    const vorher = beispielDurchsicht();
+    const neueDatei = { kennung: "id-neu", pfad: "Elektrostatik/blatt-02.pdf", art: "uebungsblatt" };
+    const nachher: CortexDurchsicht = {
+      ...vorher,
+      dateien: [...vorher.dateien, neueDatei],
+    };
+    const cortexAuffrischen = vi.fn(async () => ({
+      cortex: {
+        id: "c1",
+        datei_vault: "v1",
+        ordner: "Elektrostatik",
+        angaben: vorher.angaben,
+      },
+      neue_dateien: [neueDatei],
+    }));
+    const cortexDurchsehen = vi.fn(async () => nachher);
+    const cortexEinrichten = vi.fn(async () => ({}));
+
+    const res = await cortexAuffrischenSicher(
+      { cortexAuffrischen, cortexDurchsehen, cortexEinrichten },
+      "v1",
+      "Elektrostatik",
+      vorher,
+    );
+    expect(cortexAuffrischen).toHaveBeenCalledWith("v1", "Elektrostatik");
+    expect(cortexDurchsehen).toHaveBeenCalledWith("v1", "Elektrostatik");
+    expect(cortexEinrichten).not.toHaveBeenCalled();
+    expect(res.neueDateien).toEqual([neueDatei]);
+    expect(res.durchsicht).toEqual(nachher);
+  });
 });
 
 describe("WF6 NotationsTabelle, SteckbriefAssistent & CortexDetailAnsicht", () => {
