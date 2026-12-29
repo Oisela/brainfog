@@ -2,15 +2,18 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { NotizSeite } from "../../../typen/NotizSeite";
 import { loesche, lies, schreib } from "../einstellungen/speicher";
 
-export type HoerenWeg = "lokal" | "elevenlabs" | "gemini_transcribe_batch" | "gemini_transcribe_live";
+export type HoerenWeg = "lokal" | "elevenlabs";
 
 export const HOEREN_WEG_KEY = "lern.hoerenWeg";
 
-/** Where speech recognition runs on this device: local Whisper (default), ElevenLabs Scribe, or Gemini Transcribe. */
+/** Where speech recognition runs on this device: local Whisper (default) or ElevenLabs Scribe. */
 export function gemerkterHoerenWeg(): HoerenWeg {
   const wert = lies(HOEREN_WEG_KEY);
-  if (wert === "elevenlabs" || wert === "gemini_transcribe_batch" || wert === "gemini_transcribe_live") {
+  if (wert === "elevenlabs") {
     return wert;
+  }
+  if (wert === "gemini_transcribe_batch" || wert === "gemini_transcribe_live") {
+    schreib(HOEREN_WEG_KEY, "lokal");
   }
   return "lokal";
 }

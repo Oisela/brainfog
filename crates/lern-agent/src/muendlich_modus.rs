@@ -233,10 +233,7 @@ impl MuendlichModus {
         if bereinigt.is_empty() {
             return Err(MuendlichFehler::LeereBegruendung);
         }
-        let thema = self
-            .thema
-            .clone()
-            .expect("thema is always set in Frage and Nachbohren phases");
+        let thema = self.thema.clone().ok_or(MuendlichFehler::LeeresThema)?;
         let ergebnis = ThemenErgebnis {
             thema,
             urteil,
@@ -246,6 +243,26 @@ impl MuendlichModus {
         self.phase = PruefPhase::Bewertet;
         self.ergebnis = Some(ergebnis.clone());
         Ok(ergebnis)
+    }
+
+    /// Reconstructs the deterministic examiner phase from completed user turns in a topic.
+    ///
+    /// `0` -> `Frage`, `1..=MAX_NACHBOHR_RUNDEN` -> `Nachbohren { runde }`,
+    /// `> MAX_NACHBOHR_RUNDEN` -> `Bewertet` (forces rating without another follow-up).
+    pub fn aus_verlauf(thema: &str, nutzer_runden: usize) -> Self {
+        let mut modus = Self::neu();
+        if modus.frage_stellen(thema).is_err() {
+            // Keep phase progression deterministic even if no topic title was supplied.
+            modus.phase = PruefPhase::Frage;
+        }
+        let schritte = nutzer_runden.min(usize::from(MAX_NACHBOHR_RUNDEN));
+        for _ in 0..schritte {
+            let _ = modus.nachbohren();
+        }
+        if nutzer_runden > usize::from(MAX_NACHBOHR_RUNDEN) {
+            modus.phase = PruefPhase::Bewertet;
+        }
+        modus
     }
 
     /// Resets the state machine back to [`PruefPhase::Bereit`] for the next topic.
@@ -301,7 +318,11 @@ impl MuendlichModus {
                     .ergebnis
                     .as_ref()
                     .map(|e| format!(" Stand: {} ({}).", e.urteil.label(), e.begruendung))
-                    .unwrap_or_default();
+                    .unwrap_or_else(|| {
+                        " Stelle keine weitere Nachfrage mehr, sondern bewerte jetzt verbindlich \
+                         (sitzt/unsicher) mit kurzer Begründung."
+                            .to_string()
+                    });
                 format!(
                     "Phase: Bewertet. Fasse das Ergebnis knapp in 1 bis 2 Sätzen zusammen und \
                      schließe das Thema ab, bevor das nächste Thema startet.{stand}"
@@ -579,5 +600,57 @@ mod tests {
             MuendlichFehler::LeeresThema.code(),
             "MUENDLICH_LEERES_THEMA"
         );
+    }
+
+    #[test]
+    fn aus_verlauf_maps_user_rounds_to_deterministic_phases() {
+        let m0 = MuendlichModus::aus_verlauf("  Entropie  ", 0);
+        assert_eq!(m0.phase(), PruefPhase::Frage);
+        assert_eq!(m0.thema(), Some("Entropie"));
+        assert_eq!(m0.nachbohr_runden(), 0);
+        assert!(m0.keine_hilfe());
+        let p0 = m0.system_prompt_baustein();
+        assert!(p0.starts_with(MUENDLICH_KOPF));
+        assert!(p0.contains("keine_hilfe=true"));
+        assert!(p0.contains("Phase: Frage."));
+
+        let m1 = MuendlichModus::aus_verlauf("Entropie", 1);
+        assert_eq!(m1.phase(), PruefPhase::Nachbohren { runde: 1 });
+        assert_eq!(m1.nachbohr_runden(), 1);
+        assert!(m1.keine_hilfe());
+        let p1 = m1.system_prompt_baustein();
+        assert!(p1.contains("Phase: Nachbohren (Runde 1 von 2)"));
+        assert!(!p1.contains("letzte Nachbohr-Runde"));
+
+        let m2 = MuendlichModus::aus_verlauf("Entropie", 2);
+        assert_eq!(m2.phase(), PruefPhase::Nachbohren { runde: 2 });
+        assert_eq!(m2.nachbohr_runden(), 2);
+        assert!(m2.keine_hilfe());
+        let p2 = m2.system_prompt_baustein();
+        assert!(p2.contains("Phase: Nachbohren (Runde 2 von 2)"));
+        assert!(p2.contains("letzte Nachbohr-Runde"));
+
+        for runden in [3, 6] {
+            let m = MuendlichModus::aus_verlauf("Entropie", runden);
+            assert_eq!(m.phase(), PruefPhase::Bewertet);
+            assert_eq!(m.nachbohr_runden(), MAX_NACHBOHR_RUNDEN);
+            assert!(m.keine_hilfe());
+            let p = m.system_prompt_baustein();
+            assert!(p.starts_with(MUENDLICH_KOPF));
+            assert!(p.contains("keine_hilfe=true"));
+            assert!(p.contains("Phase: Bewertet."));
+            assert!(p.contains("Stelle keine weitere Nachfrage mehr"));
+            assert!(p.contains("bewerte jetzt verbindlich"));
+        }
+
+        let mut leer = MuendlichModus::aus_verlauf("   ", 0);
+        assert_eq!(leer.phase(), PruefPhase::Frage);
+        assert_eq!(leer.thema(), None);
+        assert!(leer.keine_hilfe());
+        assert_eq!(
+            leer.bewerten(PruefUrteil::Sitzt, "Gute Antwort."),
+            Err(MuendlichFehler::LeeresThema)
+        );
+        assert_eq!(leer.phase(), PruefPhase::Frage);
     }
 }

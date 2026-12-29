@@ -1,6 +1,7 @@
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
 import type { Verbindungen } from "../tutor/verbindungen";
+import { uebersetze, useAppSprache } from "./appSprache";
 import { GespeichertMarke } from "./gespeichert";
 import { Zeile } from "./Zeile";
 
@@ -43,16 +44,30 @@ export function DecisionRouterEinstellung({
   schluesselDa: Partial<Record<string, boolean>>;
   onSpeichere: (neu: Verbindungen, wo: string) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const keyStatus = geminiKeyStatus(daten, schluesselDa);
   const erlaubt = daten.decision_router !== false;
 
   const statusText = !erlaubt
-    ? "Ausgeschaltet — es läuft immer die lokale Heuristik (0 ms Overhead)."
+    ? t(
+        "Ausgeschaltet — es läuft immer die lokale Heuristik (0 ms Overhead).",
+        "Disabled — the local heuristic always runs (0 ms overhead).",
+      )
     : keyStatus === "da"
-      ? "Aktiv (Gemini-API-Schlüssel vorhanden; 800-ms-Limit mit automatischem Heuristik-Fallback)."
+      ? t(
+          "Aktiv (Gemini-API-Schlüssel vorhanden; 800-ms-Limit mit automatischem Heuristik-Fallback).",
+          "Active (Gemini API key present; 800 ms limit with automatic heuristic fallback).",
+        )
       : keyStatus === "ungeprueft"
-        ? "Eingeschaltet (Gemini-Schlüssel noch ungeprüft — wird beim ersten Aufruf geprüft; ohne Schlüssel greift sofort die lokale Heuristik)."
-        : "Bereit, aktuell lokal auf Heuristik — hinterlege einen Gemini-API-Schlüssel, um den Decision-Router zu nutzen.";
+        ? t(
+            "Eingeschaltet (Gemini-Schlüssel noch ungeprüft — wird beim ersten Aufruf geprüft; ohne Schlüssel greift sofort die lokale Heuristik).",
+            "Enabled (Gemini key not checked yet — checked on first call; without a key, the local heuristic runs immediately).",
+          )
+        : t(
+            "Bereit, aktuell lokal auf Heuristik — hinterlege einen Gemini-API-Schlüssel, um den Decision-Router zu nutzen.",
+            "Ready, currently using local heuristic — add a Gemini API key to use the Decision Router.",
+          );
 
   return (
     <section
@@ -62,15 +77,21 @@ export function DecisionRouterEinstellung({
     >
       <h2 id="h-decision-router">
         <Hilfe
-          name="Schnelle Vorlagen-Auswahl (Decision-Router)"
-          text="Wählt bei hinterlegtem Gemini-API-Schlüssel in unter 800 ms die passende Live-Assembler-Vorlage (oder ‚neutral‘). Ohne Schlüssel, bei Timeout, erschöpftem KI-Budget oder Fehler greift sofort und lautlos die deterministische Heuristik."
+          name={t("Schnelle Vorlagen-Auswahl (Decision-Router)", "Fast template selection (Decision Router)")}
+          text={t(
+            "Wählt bei hinterlegtem Gemini-API-Schlüssel in unter 800 ms die passende Live-Assembler-Vorlage (oder ‚neutral‘). Ohne Schlüssel, bei Timeout, erschöpftem KI-Budget oder Fehler greift sofort und lautlos die deterministische Heuristik.",
+            "With a Gemini API key configured, selects the matching Live Assembler template (or 'neutral') in under 800 ms. Without a key, or on timeout, exhausted AI budget, or error, falls back silently to the deterministic heuristic.",
+          )}
         >
-          Vorlagen-Routing
+          {t("Vorlagen-Routing", "Template routing")}
         </Hilfe>
       </h2>
       <Zeile
-        name="Gemini Decision-Router vor dem Live-Assembler"
-        hilfe="Standardmäßig an, sobald ein Gemini-API-Schlüssel hinterlegt ist. Abschalten erzwingt immer die lokale Heuristik ohne Netzanfrage."
+        name={t("Gemini Decision-Router vor dem Live-Assembler", "Gemini Decision Router before Live Assembler")}
+        hilfe={t(
+          "Standardmäßig an, sobald ein Gemini-API-Schlüssel hinterlegt ist. Abschalten erzwingt immer die lokale Heuristik ohne Netzanfrage.",
+          "On by default whenever a Gemini API key is configured. Turning it off always enforces the local heuristic with no network request.",
+        )}
       >
         <span className="zeile-knoepfe">
           <GespeichertMarke zeile="decision-router" />
@@ -78,7 +99,7 @@ export function DecisionRouterEinstellung({
             an={erlaubt}
             onWechsel={(an) => onSpeichere({ ...daten, decision_router: an }, "decision-router")}
           >
-            Gemini Decision-Router
+            {t("Gemini Decision-Router", "Gemini Decision Router")}
           </Schalter>
         </span>
       </Zeile>

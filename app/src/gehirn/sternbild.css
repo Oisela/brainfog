@@ -1,10 +1,15 @@
 /* The constellation hangs in a sky: no ground of its own, and always the night colors, because
    that sky has only the one look. Whatever it lies on decides what is behind it. */
+.gehirn-himmel,
 .sternbild {
+  --sb-grund: #0b0f1a;
+  --sb-himmel-mitte: #16203a;
   --sb-text: #f4f5f8;
+}
+.sternbild {
   --sb-leise: #cdd2df;
-  --sb-linie: #ffffff2b;
-  --sb-glas: #0c1120d9;
+  --sb-linie: color-mix(in srgb, var(--sb-text) 17%, transparent);
+  --sb-glas: color-mix(in srgb, var(--sb-grund) 85%, transparent);
   --sb-kaum: #a5abba;
   --sb-wackelig: #f2c76c;
   --sb-sitzt: #7be9bb;
@@ -69,7 +74,7 @@
   /* Headings take the ink of the page otherwise; the constellation is always night. */
   color: var(--sb-text);
   font-weight: 600;
-  text-shadow: 0 1px 12px #000a;
+  text-shadow: 0 1px 12px color-mix(in srgb, var(--sb-grund) 67%, transparent);
 }
 .sternbild-modi {
   display: flex;
@@ -83,20 +88,20 @@
   padding: var(--s1) var(--s3);
   border: 1px solid var(--sb-linie);
   border-radius: var(--r-xs);
-  background: #0c111ca6;
+  background: color-mix(in srgb, var(--sb-grund) 65%, transparent);
   color: var(--sb-text);
   font-size: var(--t-xs);
   font-weight: 500;
 }
 .sternbild-chip:hover {
-  background: #0c111ca6;
+  background: color-mix(in srgb, var(--sb-grund) 65%, transparent);
   border-color: var(--sb-leise);
 }
 .sternbild-chip[aria-pressed="true"],
 .sternbild-chip[aria-pressed="true"]:hover {
   background: var(--sb-text);
   border-color: var(--sb-text);
-  color: #0b0f1a;
+  color: var(--sb-grund);
 }
 .sternbild-chip i {
   display: inline-block;
@@ -204,7 +209,7 @@
   padding: 0;
   list-style: none;
   font-size: var(--t-xs);
-  text-shadow: 0 1px 6px #000c;
+  text-shadow: 0 1px 6px color-mix(in srgb, var(--sb-grund) 80%, transparent);
 }
 .sternbild-legende li {
   display: inline-flex;
@@ -230,7 +235,7 @@
   margin: 0;
   font-size: var(--t-xs);
   color: var(--sb-neu);
-  text-shadow: 0 1px 6px #000c;
+  text-shadow: 0 1px 6px color-mix(in srgb, var(--sb-grund) 80%, transparent);
 }
 
 .sternbild-zoom {
@@ -246,11 +251,11 @@
   padding: 0 var(--s2);
   border: 1px solid var(--sb-linie);
   border-radius: var(--r-sm);
-  background: #0c111ca6;
+  background: color-mix(in srgb, var(--sb-grund) 65%, transparent);
   color: var(--sb-text);
 }
 .sternbild-zoom button:hover {
-  background: #ffffff14;
+  background: color-mix(in srgb, var(--sb-text) 8%, transparent);
 }
 
 .sternbild-tafel {
@@ -265,7 +270,7 @@
   overflow: auto;
   scrollbar-gutter: stable;
   padding: var(--s3);
-  border: 1px solid #ffffff24;
+  border: 1px solid color-mix(in srgb, var(--sb-text) 14%, transparent);
   border-radius: var(--r-md);
   background: var(--sb-glas);
 }
@@ -305,7 +310,7 @@
   line-height: 1;
 }
 .sternbild-zu:hover {
-  background: #ffffff14;
+  background: color-mix(in srgb, var(--sb-text) 8%, transparent);
   color: var(--sb-text);
 }
 .sternbild-stand {
@@ -351,7 +356,7 @@
   text-align: left;
 }
 .sternbild-reihe:hover {
-  background: #ffffff14;
+  background: color-mix(in srgb, var(--sb-text) 8%, transparent);
 }
 .sternbild-reihe.zwei-zeilen {
   flex-direction: column;
@@ -384,13 +389,13 @@
   text-align: left;
 }
 .sternbild-knopf:hover {
-  background: #ffffff14;
+  background: color-mix(in srgb, var(--sb-text) 8%, transparent);
 }
 .sternbild-knopf.haupt,
 .sternbild-knopf.haupt:hover {
   background: var(--sb-text);
   border-color: var(--sb-text);
-  color: #0b0f1a;
+  color: var(--sb-grund);
   font-weight: 600;
 }
 

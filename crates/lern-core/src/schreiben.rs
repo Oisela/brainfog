@@ -255,9 +255,11 @@ pub fn sentences_to_ask(
     idle: bool,
     liste: bool,
 ) -> Vec<Sentence> {
-    let woerter = words(text);
+    let u = Units::new(text);
+    let masked = text::mask(text);
+    let woerter = text::words_masked(text, &masked);
     let mut out: Vec<Sentence> = Vec::new();
-    for s in sentences(text, cursor, idle) {
+    for s in text::sentences_masked(text, &masked, cursor.map(|c| u.byte(c)), idle) {
         if !s.done
             || findings.contains_key(&s.text)
             || out.iter().any(|o| o.text == s.text)
@@ -271,7 +273,13 @@ pub fn sentences_to_ask(
                 .filter(|w| w.start >= s.start && w.end <= s.end)
                 .all(|w| verdicts.get(&w.word).is_some_and(|r| *r == w.word));
         if ok {
-            out.push(s);
+            out.push(Sentence {
+                start: u.u16(s.start),
+                end: u.u16(s.end),
+                text: s.text,
+                done: s.done,
+                prev: s.prev,
+            });
         }
     }
     out
@@ -291,7 +299,7 @@ pub fn all_marks(
     let masked = text::mask(text);
     // With each mark the byte offset a word should move behind, if it should.
     let mut out: Vec<(text::F, Option<usize>)> = Vec::new();
-    for w in text::words(text) {
+    for w in text::words_masked(text, &masked) {
         match verdicts.get(&w.word) {
             Some(right) if *right != w.word && !at_cursor(&w, pos) => out.push((
                 text::F {
@@ -307,17 +315,21 @@ pub fn all_marks(
             _ => {}
         }
     }
-    for s in text::sentences(text, pos, idle) {
+    for s in text::sentences_masked(text, &masked, pos, idle) {
         let rules = text::rule_findings(text, &masked, &s);
         let su = Units::new(&s.text);
         let claude = findings.get(&s.text).into_iter().flatten().filter_map(|f| {
             let a = s.start + su.byte(f.at);
             // `at` and `len` come from an AI answer: anything is possible, nothing may panic.
             let e = s.start + su.byte(f.at.saturating_add(f.len));
-            if a >= e {
+            if a >= e || text::touches_markdown(text, &masked, a, e, &f.right) {
                 return None;
             }
-            let nach = f.nach.map(|n| s.start + su.byte(n));
+            let nach = f.nach.map(|n| s.start + su.byte(n)).filter(|&n| {
+                n <= text.len()
+                    && (n == text.len() || masked.as_bytes()[n] == text.as_bytes()[n])
+                    && (n == 0 || masked.as_bytes()[n - 1] == text.as_bytes()[n - 1])
+            });
             let c = text::F {
                 start: a,
                 end: e,
@@ -484,7 +496,10 @@ pub fn connectors_at(text: &str, stellen: &[u32]) -> Vec<Anschluss> {
         else {
             continue;
         };
-        let lead = s.text.len() - s.text.trim_start().len();
+        let lead_ws = s.text.len() - s.text.trim_start().len();
+        let lead_md =
+            s.text[lead_ws..].len() - s.text[lead_ws..].trim_start_matches(text::MD_INLINE).len();
+        let lead = lead_ws + lead_md;
         let erstes: String = s.text[lead..]
             .chars()
             .take_while(|c| c.is_alphabetic())

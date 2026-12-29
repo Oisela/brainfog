@@ -900,6 +900,19 @@ async fn abo_angemeldet(daten: &Verbindungen) -> bool {
     false
 }
 
+fn schluessel_da_aus(
+    daten: &Verbindungen,
+    bekannt: impl Fn(&str) -> Option<bool>,
+) -> BTreeMap<String, bool> {
+    let mut schluessel_da = BTreeMap::new();
+    for v in &daten.verbindungen {
+        if let Some(known) = v.schluessel.as_deref().and_then(&bekannt) {
+            schluessel_da.insert(v.id.clone(), known);
+        }
+    }
+    schluessel_da
+}
+
 /// Reads the settings; the first time it writes them, from what the window kept until now.
 #[tauri::command]
 pub async fn verbindungen_lesen(
@@ -926,12 +939,7 @@ pub async fn verbindungen_lesen(
         }
         Err(e) => return Err(e.to_string()),
     };
-    let mut schluessel_da = BTreeMap::new();
-    for v in &daten.verbindungen {
-        if let Some(known) = v.schluessel.as_deref().and_then(known_key) {
-            schluessel_da.insert(v.id.clone(), known);
-        }
-    }
+    let schluessel_da = schluessel_da_aus(&daten, known_key);
     Ok(VerbindungenStand {
         abo_angemeldet: abo_angemeldet(&daten).await,
         daten,
@@ -1163,6 +1171,33 @@ pub async fn verbindung_key_testen(
     .await
 }
 
+async fn api_verbindung_testen<L, LFut, P, PFut>(
+    v: &Verbindung,
+    lese_key: L,
+    pruefe_key: P,
+) -> Result<String, String>
+where
+    L: FnOnce(Verbindung, bool) -> LFut,
+    LFut: std::future::Future<Output = Result<Option<String>, String>>,
+    P: FnOnce(String, String, Option<String>, Option<String>) -> PFut,
+    PFut: std::future::Future<Output = Result<String, String>>,
+{
+    if v.art == ART_OPENROUTER {
+        openrouter_modelle_pruefen(Some(&v.modelle.normal), Some(&v.modelle.schnell))?;
+    }
+    // Explicit user click: retry even if an earlier automatic keychain read was dismissed.
+    let k = lese_key(v.clone(), true)
+        .await?
+        .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
+    pruefe_key(
+        v.art.clone(),
+        k,
+        Some(v.modelle.normal.clone()),
+        Some(v.modelle.schnell.clone()),
+    )
+    .await
+}
+
 /// "Verbindung testen": whether this connection would answer now, in one sentence. Costs nothing:
 /// the API is asked for its models, the subscription only for the sign-in of `claude`.
 #[tauri::command]
@@ -1175,16 +1210,17 @@ pub async fn verbindung_testen(app: tauri::AppHandle, id: String) -> Result<Stri
         .ok_or("Diese Verbindung gibt es nicht mehr.")?;
     match v.art.as_str() {
         ART_API | ART_OPENAI_API | ART_GOOGLE_API | ART_OPENROUTER | ART_ELEVENLABS => {
-            if v.art == ART_OPENROUTER {
-                openrouter_modelle_pruefen(Some(&v.modelle.normal), Some(&v.modelle.schnell))?;
-            }
-            let k = key(&v, false)
-                .await?
-                .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
-            schluessel_testen(&v.art, k, Some(&v.modelle.normal), Some(&v.modelle.schnell)).await
+            api_verbindung_testen(
+                &v,
+                |v, retry| async move { key(&v, retry).await },
+                |art, k, normal, schnell| async move {
+                    schluessel_testen(&art, k, normal.as_deref(), schnell.as_deref()).await
+                },
+            )
+            .await
         }
         ART_OPENAI_ABO => {
-            let token = chatgpt_token(false).await?;
+            let token = chatgpt_token(true).await?;
             let client = OpenAi::neu(
                 &token,
                 OpenAiKonfig {
@@ -2064,6 +2100,103 @@ mod tests {
                     .await
                     .unwrap_err();
             assert_eq!(fehlendes_modell, HttpFehler::ModellUnbekannt.to_string());
+        });
+    }
+
+    #[test]
+    fn elevenlabs_verbindung_testen_retries_keychain_and_updates_known_status() {
+        let mut daten = Verbindungen::aus_alt(&Alt::default(), false);
+        let el = Verbindung {
+            id: "v4".into(),
+            name: "ElevenLabs".into(),
+            art: ART_ELEVENLABS.into(),
+            modelle: lern_core::verbindungen::Modelle {
+                normal: String::new(),
+                schnell: String::new(),
+                ..Default::default()
+            },
+            schluessel: Some(elevenlabs_konto_fuer("v4")),
+            rest: BTreeMap::new(),
+        };
+        daten.verbindungen.push(el.clone());
+
+        let mut known = BTreeMap::<String, bool>::new();
+        assert_eq!(
+            schluessel_da_aus(&daten, |k| known.get(k).copied()),
+            BTreeMap::new()
+        );
+
+        tauri::async_runtime::block_on(async {
+            // 1) Key exists: explicit test passes `retry = true`, populates known=true, checks ElevenLabs.
+            let mut saw_retry = false;
+            let mut saw_art = String::new();
+            let ok = api_verbindung_testen(
+                &el,
+                |v, retry| {
+                    saw_retry = retry;
+                    known.insert(v.schluessel.unwrap(), true);
+                    std::future::ready(Ok(Some("el-test-key".into())))
+                },
+                |art, key, _, _| {
+                    saw_art = art;
+                    assert_eq!(key, "el-test-key");
+                    std::future::ready(Ok("Der Schlüssel funktioniert.".into()))
+                },
+            )
+            .await
+            .unwrap();
+            assert!(saw_retry);
+            assert_eq!(saw_art, ART_ELEVENLABS);
+            assert_eq!(ok, "Der Schlüssel funktioniert.");
+            assert_eq!(
+                schluessel_da_aus(&daten, |k| known.get(k).copied()).get("v4"),
+                Some(&true)
+            );
+
+            // 2) Key missing: records known=false and skips remote check.
+            known.clear();
+            let mut pruefe_called = false;
+            let missing = api_verbindung_testen(
+                &el,
+                |v, retry| {
+                    assert!(retry);
+                    known.insert(v.schluessel.unwrap(), false);
+                    std::future::ready(Ok(None))
+                },
+                |_, _, _, _| {
+                    pruefe_called = true;
+                    std::future::ready(Ok(String::new()))
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(!pruefe_called);
+            assert_eq!(
+                missing,
+                "Für diese Verbindung liegt kein Schlüssel im Schlüsselbund."
+            );
+            assert_eq!(
+                schluessel_da_aus(&daten, |k| known.get(k).copied()).get("v4"),
+                Some(&false)
+            );
+
+            // 3) Provider error is returned verbatim while key presence stays known=true.
+            known.clear();
+            let rejected = api_verbindung_testen(
+                &el,
+                |v, _| {
+                    known.insert(v.schluessel.unwrap(), true);
+                    std::future::ready(Ok(Some("el-bad-key".into())))
+                },
+                |_, _, _, _| std::future::ready(Err("Der API-Schlüssel wurde abgelehnt.".into())),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(rejected, "Der API-Schlüssel wurde abgelehnt.");
+            assert_eq!(
+                schluessel_da_aus(&daten, |k| known.get(k).copied()).get("v4"),
+                Some(&true)
+            );
         });
     }
 

@@ -54,7 +54,7 @@
   });
 
   var standardFarben = [
-    "var(--accent, #2563eb)",
+    "var(--accent, #4a5d4e)",
     "var(--x2, #2e6b61)",
     "var(--x3, #8a5f17)",
     "var(--x4, #8a4a3a)",
@@ -62,13 +62,13 @@
   ];
 
   var FARBEN = {
-    accent: "var(--accent, #2563eb)",
+    accent: "var(--accent, #4a5d4e)",
     gruen: "var(--x2, #2e6b61)",
     orange: "var(--x3, #8a5f17)",
     pink: "var(--x4, #8a4a3a)",
-    rot: "var(--bad, #dc2626)",
+    rot: "var(--bad, #a3402f)",
     ink: "var(--ink, #111)",
-    muted: "var(--muted, #6b7280)"
+    muted: "var(--muted, #5c636e)"
   };
 
   function getFarbe(f, idx) {
@@ -469,7 +469,7 @@
       textX.setAttribute("x", String(sx));
       textX.setAttribute("y", String(padT + plotH + 18));
       textX.setAttribute("font-size", "11");
-      textX.setAttribute("fill", "var(--muted, #6b7280)");
+      textX.setAttribute("fill", "var(--muted, #5c636e)");
       textX.setAttribute("text-anchor", "middle");
       textX.setAttribute("font-family", "var(--mono, monospace)");
       textX.textContent = String(+vx.toFixed(2));
@@ -495,7 +495,7 @@
       textY.setAttribute("x", String(padL - 6));
       textY.setAttribute("y", String(sy + 4));
       textY.setAttribute("font-size", "11");
-      textY.setAttribute("fill", "var(--muted, #6b7280)");
+      textY.setAttribute("fill", "var(--muted, #5c636e)");
       textY.setAttribute("text-anchor", "end");
       textY.setAttribute("font-family", "var(--mono, monospace)");
       textY.textContent = String(+vy.toFixed(2));

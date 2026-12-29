@@ -421,39 +421,32 @@ describe("SeiteSprache", () => {
     expect(daten()).toContain("es geht keine Sprache ins Netz");
   });
 
-  it("offers Gemini Transcribe Batch and Live with Local Whisper as strict default and visible cost/privacy notice (0.8.39, GT1UI)", async () => {
+  it("hides unconnected Gemini Transcribe options and resets stored legacy values to lokal (Karte 3150)", async () => {
     const api = modellApi(VOXTRAL_DA);
     const stimme = stimmeAttrappe();
+
+    for (const alt of ["gemini_transcribe_batch", "gemini_transcribe_live"]) {
+      localStorage.setItem(HOEREN_WEG_KEY, alt);
+      expect(gemerkterHoerenWeg()).toBe("lokal");
+      expect(localStorage.getItem(HOEREN_WEG_KEY)).toBe("lokal");
+    }
+
+    localStorage.setItem(HOEREN_WEG_KEY, "gemini_transcribe_batch");
     await act(async () => root.render(<SeiteSprache api={api} stimme={stimme} />));
 
     const lokal = ziel.querySelector<HTMLButtonElement>('[data-testid="sprache-weg-lokal"]')!;
-    const batch = ziel.querySelector<HTMLButtonElement>('[data-testid="sprache-weg-gemini_transcribe_batch"]')!;
-    const live = ziel.querySelector<HTMLButtonElement>('[data-testid="sprache-weg-gemini_transcribe_live"]')!;
+    const eleven = ziel.querySelector<HTMLButtonElement>('[data-testid="sprache-weg-elevenlabs"]')!;
+    expect(ziel.querySelector('[data-testid="sprache-weg-gemini_transcribe_batch"]')).toBeNull();
+    expect(ziel.querySelector('[data-testid="sprache-weg-gemini_transcribe_live"]')).toBeNull();
 
     expect(lokal.textContent).toContain("Lokal (Whisper");
     expect(lokal.getAttribute("aria-pressed")).toBe("true");
-    expect(batch.getAttribute("aria-pressed")).toBe("false");
-    expect(live.getAttribute("aria-pressed")).toBe("false");
+    expect(eleven.getAttribute("aria-pressed")).toBe("false");
+    expect(localStorage.getItem(HOEREN_WEG_KEY)).toBe("lokal");
     expect(gemerkterHoerenWeg()).toBe("lokal");
-
-    const modellAbschnitt = ziel.querySelector("#e-sprache-modell")!.textContent!;
-    expect(modellAbschnitt).toContain("0,19 $/h");
-    expect(modellAbschnitt).toContain("0,38 $/h");
 
     const daten = () => ziel.querySelector("#e-sprache-daten")!.textContent!;
     expect(daten()).toContain("es geht keine Sprache ins Netz");
-
-    await klick(batch);
-    expect(batch.getAttribute("aria-pressed")).toBe("true");
-    expect(localStorage.getItem(HOEREN_WEG_KEY)).toBe("gemini_transcribe_batch");
-    expect(gemerkterHoerenWeg()).toBe("gemini_transcribe_batch");
-    expect(daten()).toContain("Google (Gemini Transcribe)");
-
-    await klick(live);
-    expect(live.getAttribute("aria-pressed")).toBe("true");
-    expect(localStorage.getItem(HOEREN_WEG_KEY)).toBe("gemini_transcribe_live");
-    expect(gemerkterHoerenWeg()).toBe("gemini_transcribe_live");
-    expect(daten()).toContain("Google (Gemini Transcribe)");
 
     // Unknown stored value falls back strictly to local.
     localStorage.setItem(HOEREN_WEG_KEY, "irgendwas");

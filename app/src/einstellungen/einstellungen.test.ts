@@ -2,13 +2,16 @@ import { describe, expect, it } from "vitest";
 import type { BackupStatus, FeedbackEintrag, SyncStand } from "./befehle";
 import {
   ansichtText,
+  artName,
   backupMeldungen,
   backupNeuText,
+  fehlerText,
   grenzeAusEingabe,
   groesseText,
   lernzeitAnteil,
   lernzeitText,
   ohneVerbatim,
+  statusEintrag,
   syncErgebnisText,
   syncMeldung,
   teileFeedbacks,
@@ -225,5 +228,62 @@ describe("ohneVerbatim", () => {
     expect(ohneVerbatim("\\\\server\\share")).toBe("\\\\server\\share");
     expect(ohneVerbatim("/home/user/vault")).toBe("/home/user/vault");
     expect(ohneVerbatim("")).toBe("");
+  });
+});
+
+describe("EN-03 localization (meldungen & seiten)", () => {
+  it("matches key English search terms via seiten.ts stichworte", () => {
+    const finde = (wort: string) =>
+      SEITEN.filter((s) => s.stichworte?.some((k) => k.toLowerCase().includes(wort.toLowerCase()))).map((s) => s.id);
+
+    expect(finde("backup")).toContain("dateien");
+    expect(finde("voice")).toContain("tutor");
+    expect(finde("reset")).toEqual(expect.arrayContaining(["lernen", "dateien"]));
+    expect(finde("folder")).toContain("dateien");
+    expect(finde("deadline")).toContain("lernen");
+    expect(finde("microphone")).toContain("tutor");
+    expect(finde("latex")).toContain("lernen");
+    expect(finde("inspector")).toContain("dateien");
+    expect(finde("developer")).toContain("dateien");
+  });
+
+  it("formats sizes, timestamps, learning time, backup, sync, and feedback labels in EN", () => {
+    expect(groesseText(1.2 * 1024 * 1024, "en")).toBe("1.2 MB");
+    expect(groesseText(1.2 * 1024 * 1024, "de")).toBe("1,2 MB");
+    expect(zeitpunktText("2026-10-30T08:12:00+01:00", JETZT, "en")).toBe("today 08:12");
+    expect(zeitpunktText("2026-10-29T21:03:59+01:00", JETZT, "en")).toBe("yesterday 21:03");
+    expect(zeitpunktText("2026-10-27", JETZT, "en")).toBe("Oct 27, 2026");
+
+    expect(lernzeitText({ minuten: 35, grenze_min: 60, erreicht: false }, "en")).toBe("today 35 of 60 min");
+    expect(lernzeitText({ minuten: 12, grenze_min: null, erreicht: false }, "en")).toBe("today 12 min");
+    expect(grenzeAusEingabe("abc", "en")).toEqual({ fehler: "Please enter whole minutes, for example 60." });
+    expect(grenzeAusEingabe("9999", "en")).toEqual({
+      fehler: "Between 1 and 1440 minutes, leave empty for no limit.",
+    });
+
+    expect(backupMeldungen(BACKUP, JETZT, "en")).toEqual([
+      { text: "Last backup: today 08:12 (2.0 MB), 4 backups total.", warnung: false },
+    ]);
+    expect(
+      backupNeuText(
+        { eintrag: BACKUP.letztes!, uncommitted: 1, aufgeraeumt: 2, aufraeumen_fehler: null, ohne_stand: null },
+        "en",
+      ),
+    ).toBe("Backup created (2.0 MB). Includes 1 uncommitted change. Cleaned up 2 old backups.");
+
+    expect(syncMeldung(SYNC, "en")).toEqual({
+      text: "Everything synced (as of the last sync).",
+      warnung: false,
+      kannSyncen: true,
+    });
+    expect(
+      syncErgebnisText({ committet: true, geholt: { art: "merged" }, hochgeladen: true }, "en").text,
+    ).toBe("Synced: pulled updates from server, committed local changes, pushed.");
+
+    expect(fehlerText("", "en")).toBe("Unknown error.");
+    expect(statusEintrag("in-arbeit", "en").name).toBe("In progress");
+    expect(statusEintrag("in-arbeit", "de").name).toBe("In Arbeit");
+    expect(artName("fehler", "en")).toBe("Bug");
+    expect(artName("fehler", "de")).toBe("Fehler");
   });
 });

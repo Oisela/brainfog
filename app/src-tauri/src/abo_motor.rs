@@ -292,6 +292,7 @@ pub fn mcp_konfig(
     begleit: Option<&Begleit>,
     offene_datei: Option<&str>,
     grenze: &Fachgrenze,
+    wahl: &[skills::Skill],
 ) -> String {
     let mut args: Vec<String> = vec![
         "--vault".into(),
@@ -334,6 +335,9 @@ pub fn mcp_konfig(
                 .iter()
                 .map(|e| format!("--cortex-erlaubt={e}")),
         );
+    }
+    for s in wahl {
+        args.extend(["--skill".into(), s.name.to_string()]);
     }
     json!({"mcpServers": {SERVER: {
         "command": lern_mcp.to_string_lossy(),
@@ -451,8 +455,10 @@ pub(crate) fn vorbereitet(
     )
 }
 
-/// Like [`vorbereitet`], appending deterministic guardrails (`system_zusatz`) and an optional
-/// `# Didaktik-Regie` block to the file passed via `--system-prompt-file`.
+/// Like [`vorbereitet`], appending deterministic guardrails (`system_zusatz`) to the cached
+/// `--system-prompt-file` while placing per-turn view context (`kontext`) and `# Didaktik-Regie`
+/// (`didaktik`) into the current user turn on stdin so `--system-prompt-file` stays byte-identical
+/// across turns for prompt caching.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn vorbereitet_mit_zusatz(
     modell: &str,
@@ -468,14 +474,27 @@ pub(crate) fn vorbereitet_mit_zusatz(
     frage: &str,
     bilder: &[Foto],
 ) -> std::io::Result<(Vec<String>, String, CliDateien)> {
-    let mut system = skills::system_text_schichten(wahl, kontext, nutzer) + redemenge;
+    let mut system = skills::system_text_schichten(wahl, "", nutzer) + redemenge;
     if !system_zusatz.is_empty() {
         system.push_str(system_zusatz);
     }
-    lern_core::didaktik_policy::regie_anhaengen(&mut system, didaktik);
+    let mut frage_voll = frage.trim().to_string();
+    if !kontext.trim().is_empty() {
+        frage_voll.push_str(skills::ANSICHT_KOPF);
+        frage_voll.push_str(&lern_core::dialog::datenblock("ansicht", kontext.trim()));
+    }
+    if let Some(d) = didaktik {
+        let regie = d.system_regie();
+        if !regie.trim().is_empty() {
+            if !frage_voll.is_empty() {
+                frage_voll.push_str("\n\n");
+            }
+            frage_voll.push_str(&regie);
+        }
+    }
     let anfrage = anfrage_aus(&Bitte {
         system,
-        nachrichten: gespraech(verlauf, frage),
+        nachrichten: gespraech(verlauf, &frage_voll),
         werkzeuge: Vec::new(),
         wahl: Wahl::Auto,
     });
@@ -555,6 +574,8 @@ pub struct Antwort {
     pub tokens_ein: u64,
     /// Output tokens reported in CLI `result` usage (#3103).
     pub tokens_aus: u64,
+    /// Skills fetched via `faehigkeit_holen` in this run (PA3/PA6), to persist for follow-up turns.
+    pub geholt: Vec<String>,
 }
 
 /// One tool call of a run as it came (0.8, N3).
@@ -628,6 +649,12 @@ struct Strom {
     eingabe_puffer: Option<(u64, String, String)>,
     /// Captured JSON input per `tool_use_id` for write calls in this turn.
     schreib_eingaben: Vec<(String, String)>,
+    /// Active `faehigkeit_holen` JSON buffer `(stream_index, tool_use_id, json)` (PA3/PA6).
+    holen_puffer: Option<(u64, String, String)>,
+    /// Captured JSON input per `tool_use_id` for `faehigkeit_holen` calls in this turn.
+    holen_eingaben: Vec<(String, String)>,
+    /// Skill names successfully fetched via `faehigkeit_holen` in this turn.
+    geholt: Vec<String>,
     /// True when a follow-up text block was intentionally suppressed as a duplicate/wrap-up.
     wiederholung_unterdrueckt: bool,
 }
@@ -793,15 +820,22 @@ impl Strom {
                             abgelehnt: false,
                         };
                         let index = e["index"].as_u64().unwrap_or(0);
-                        if lern_core::dialog::ist_brett_schreibwerkzeug(&n) {
-                            let anfang = e["content_block"]["input"]
+                        let anfang = || {
+                            e["content_block"]["input"]
                                 .as_object()
                                 .filter(|o| !o.is_empty())
                                 .map(|_| e["content_block"]["input"].to_string())
-                                .unwrap_or_default();
-                            self.eingabe_puffer = Some((index, id.clone(), anfang));
+                                .unwrap_or_default()
+                        };
+                        if lern_core::dialog::ist_brett_schreibwerkzeug(&n) {
+                            self.eingabe_puffer = Some((index, id.clone(), anfang()));
                         } else {
                             self.eingabe_puffer = None;
+                        }
+                        if n == "faehigkeit_holen" {
+                            self.holen_puffer = Some((index, id.clone(), anfang()));
+                        } else {
+                            self.holen_puffer = None;
                         }
                         self.aufrufe.push((id, index, aufruf));
                         // Only shown: kept in the chat, the model would copy it as text next time
@@ -825,6 +859,11 @@ impl Strom {
                         let index = e["index"].as_u64().unwrap_or(0);
                         if let Some((_, _, buf)) =
                             self.eingabe_puffer.as_mut().filter(|(i, _, _)| *i == index)
+                        {
+                            buf.push_str(teil);
+                        }
+                        if let Some((_, _, buf)) =
+                            self.holen_puffer.as_mut().filter(|(i, _, _)| *i == index)
                         {
                             buf.push_str(teil);
                         }
@@ -862,6 +901,17 @@ impl Strom {
                                 }
                             }
                         }
+                        if self
+                            .holen_puffer
+                            .as_ref()
+                            .is_some_and(|(i, _, _)| Some(*i) == e["index"].as_u64())
+                        {
+                            if let Some((_, id, json)) = self.holen_puffer.take() {
+                                if !json.trim().is_empty() {
+                                    self.holen_eingaben.push((id, json));
+                                }
+                            }
+                        }
                         if let Some((_, i, a)) = self.aufrufe.last_mut() {
                             if Some(*i) == e["index"].as_u64() && a.fertig.is_none() {
                                 a.fertig = Some(Instant::now());
@@ -869,6 +919,21 @@ impl Strom {
                         }
                     }
                     _ => {}
+                }
+            }
+            Some("assistant") if v["parent_tool_use_id"].is_null() => {
+                let inhalt = v["message"]["content"].as_array().into_iter().flatten();
+                for b in inhalt.filter(|b| b["type"] == "tool_use") {
+                    let n = b["name"].as_str().unwrap_or("");
+                    let n = n.strip_prefix("mcp__lern__").unwrap_or(n);
+                    if n == "faehigkeit_holen" {
+                        if let Some(id) = b["id"].as_str().filter(|s| !s.is_empty()) {
+                            if !self.holen_eingaben.iter().any(|(i, _)| i == id) {
+                                self.holen_eingaben
+                                    .push((id.to_string(), b["input"].to_string()));
+                            }
+                        }
+                    }
                 }
             }
             Some("user") if v["parent_tool_use_id"].is_null() => {
@@ -884,10 +949,30 @@ impl Strom {
                         {
                             a.abgelehnt = true;
                         }
+                        if let Some(id) = id {
+                            if let Some(pos) = self.holen_eingaben.iter().position(|(i, _)| i == id)
+                            {
+                                self.holen_eingaben.remove(pos);
+                            }
+                        }
                     } else if let Some(id) = id {
                         if let Some(pos) = self.schreib_eingaben.iter().position(|(i, _)| i == id) {
                             let (_, json_text) = self.schreib_eingaben.remove(pos);
                             self.merke_formel_referenz(&json_text);
+                        }
+                        if let Some(pos) = self.holen_eingaben.iter().position(|(i, _)| i == id) {
+                            let (_, json_text) = self.holen_eingaben.remove(pos);
+                            if let Ok(val) = serde_json::from_str::<Value>(&json_text) {
+                                if let Some(name) = val["name"]
+                                    .as_str()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                {
+                                    if !self.geholt.iter().any(|g| g == name) {
+                                        self.geholt.push(name.to_string());
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1228,6 +1313,7 @@ fn lauf_innen(
                 thinking_tokens: strom.thinking_tokens,
                 tokens_ein: strom.tokens_ein,
                 tokens_aus: strom.tokens_aus,
+                geholt: strom.geholt,
             })
         }
         _ if ist_abgebrochen() => Err(ABGEBROCHEN.into()),
@@ -1332,6 +1418,20 @@ fn frage_mit_witz_hinweis(frage: &str, wurf: u64) -> String {
     }
 }
 
+fn merke_geholt_im_chat(tutor: &TutorState, bauen: bool, stand: u64, geholt: &[String]) {
+    if !geholt.is_empty()
+        && !bauen
+        && stand != crate::tutor_frei::KEIN_CHAT
+        && tutor.frei_stand.load(Ordering::SeqCst) == stand
+    {
+        tutor
+            .frei
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .merke_geholt(geholt);
+    }
+}
+
 /// One question on the subscription. Lands in the same chat as one on the API key, and `verlauf` is
 /// that chat: what was said over another connection goes along.
 #[allow(clippy::too_many_arguments)]
@@ -1416,6 +1516,7 @@ pub async fn frage(
             begleit,
             offene_datei,
             grenze,
+            wahl,
         ),
         wahl,
         &kontext,
@@ -1499,6 +1600,7 @@ pub async fn frage(
     })
     .await
     .map_err(|e| e.to_string())??;
+    merke_geholt_im_chat(tutor, bauen, stand, &a.geholt);
     if a.tokens_ein > 0 || a.tokens_aus > 0 {
         let _ = kanal_verbrauch.send(TutorStueck {
             verbrauch: Some(crate::tutor::LiveVerbrauch {
@@ -2276,6 +2378,7 @@ mod tests {
             None,
             None,
             &Fachgrenze::default(),
+            &[],
         );
         let v: Value = serde_json::from_str(&mcp).unwrap();
         assert_eq!(v["mcpServers"]["lern"]["command"], "/opt/lern-mcp");
@@ -2295,6 +2398,7 @@ mod tests {
             None,
             None,
             &Fachgrenze::default(),
+            &[],
         );
         let vb: Value = serde_json::from_str(&brett_mcp).unwrap();
         assert_eq!(
@@ -2317,6 +2421,7 @@ mod tests {
             Some(&begleit),
             None,
             &Fachgrenze::default(),
+            &[],
         );
         let vb: Value = serde_json::from_str(&mcp_begleit).unwrap();
         let args = vb["mcpServers"]["lern"]["args"].as_array().unwrap();
@@ -2339,6 +2444,7 @@ mod tests {
                 aktiv: Some("19-Optik".into()),
                 erlaubt: vec!["05-Ex III".into()],
             },
+            &[],
         );
         let v: Value = serde_json::from_str(&mit).unwrap();
         assert_eq!(
@@ -2476,19 +2582,21 @@ mod tests {
             &[],
         )
         .unwrap();
-        // What he asked to remember (Layer 2: global + Cortex) goes along, as on the API key.
+        // What he asked to remember (Layer 2: global + Cortex) goes along, as on the API key,
+        // while per-turn view context moves to stdin so `--system-prompt-file` stays cache-stable.
         let system_pfad = &a[a.iter().position(|x| x == "--system-prompt-file").unwrap() + 1];
         let system = std::fs::read_to_string(system_pfad).unwrap();
-        assert_eq!(
-            system,
-            skills::system_text_schichten(&wahl, "Ansicht: faecher", &nutzer)
-        );
+        assert_eq!(system, skills::system_text_schichten(&wahl, "", &nutzer));
         assert!(system.contains("Erst ein Strahlendiagramm skizzieren."));
         assert_eq!(
             eingabe,
-            "### Lernender\nWas ist ein Gitter?\n\n### Tutor\nViele Spalte.\n\n\
-             ### Lernender\nOhne Antwort\n\n### Tutor\n(Keine Antwort.)\n\n\
-             ### Lernender\nUnd der Abstand?\n\nSchreib jetzt die nächste Antwort des Tutors."
+            format!(
+                "### Lernender\nWas ist ein Gitter?\n\n### Tutor\nViele Spalte.\n\n\
+                 ### Lernender\nOhne Antwort\n\n### Tutor\n(Keine Antwort.)\n\n\
+                 ### Lernender\nUnd der Abstand?{}{}\n\nSchreib jetzt die nächste Antwort des Tutors.",
+                skills::ANSICHT_KOPF,
+                lern_core::dialog::datenblock("ansicht", "Ansicht: faecher"),
+            )
         );
         assert!(!a.contains(&"--input-format".into()));
         // A first question has no history, and nothing of it reads as a switch.
@@ -2638,6 +2746,7 @@ mod tests {
             thinking_tokens: None,
             tokens_ein: 0,
             tokens_aus: 0,
+            geholt: Vec::new(),
         };
         pruefe_abo_antwort(&v, &mut a, Some(&d));
         assert!(!a.text.contains("Alles klar?"), "{}", a.text);
@@ -3056,10 +3165,10 @@ mod tests {
             "medium",
             "{\"mcpServers\":{}}",
             &wahl,
-            &riesig,
+            "",
             &leer,
             "",
-            "",
+            &riesig,
             None,
             &[],
             "Frage",
@@ -3107,6 +3216,7 @@ mod tests {
         let erlaubt: Vec<String> = (0..400)
             .map(|i| format!("Fach-{i:03}-Lange-Bezeichnung"))
             .collect();
+        let wahl = skills::waehle(skills::FREI);
         let riesiges_mcp = mcp_konfig(
             Path::new("C:\\Users\\example\\AppData\\Local\\brainfog\\lern-mcp.exe"),
             Path::new("C:\\Users\\example\\Documents\\Vault"),
@@ -3120,9 +3230,9 @@ mod tests {
                 aktiv: Some("19-Optik".into()),
                 erlaubt,
             },
+            &wahl,
         );
         assert!(riesiges_mcp.len() > 10_000);
-        let wahl = skills::waehle(skills::FREI);
         let leer = skills::NutzerGedaechtnis::default();
 
         let (args, eingabe, dateien) = vorbereitet_mit_zusatz(
@@ -3133,7 +3243,7 @@ mod tests {
             &langer_kontext,
             &leer,
             "",
-            "",
+            &langer_kontext,
             None,
             &[],
             &lange_frage,
@@ -3144,6 +3254,10 @@ mod tests {
         assert!(
             eingabe.contains(&lange_frage),
             "user prompt must go via stdin"
+        );
+        assert!(
+            eingabe.contains(&langer_kontext),
+            "view context must go via stdin"
         );
         assert!(!args.iter().any(|a| a.contains(&lange_frage)));
         assert!(!args.iter().any(|a| a.contains(&langer_kontext)));
@@ -3240,6 +3354,7 @@ mod tests {
             thinking_tokens: None,
             tokens_ein: 0,
             tokens_aus: 0,
+            geholt: Vec::new(),
         });
         // What the CLI named goes on to the answer, none stays none (MA1).
         assert_eq!(ohne.modell, "claude-opus-5-5");
@@ -4250,5 +4365,184 @@ mod tests {
         assert!(!sys1.contains(WITZ_HINWEIS));
         assert!(ein1.contains(WITZ_HINWEIS));
         assert!(!ein2.contains(WITZ_HINWEIS));
+    }
+
+    /// Karte 3307 (BF-T02): two turns with different view context (`kontext`) and different
+    /// `DidaktikState` phases (`Phase::Epitome` vs. `Phase::Intuition`) produce 100% byte-identical
+    /// `--system-prompt-file` contents while `eingabe` carries `<daten art="ansicht">` and
+    /// `# Didaktik-Regie`.
+    #[test]
+    fn canary_bf_t02_system_prompt_file_stays_byte_identical_across_kontext_and_didaktik_phases() {
+        use lern_core::didaktik_policy::{DidaktikState, LernProfil, Phase, REGIE_KOPF};
+
+        let wahl = skills::waehle(&skills::fuer_lage(skills::Lage {
+            ansicht: "tutor",
+            uebung: false,
+        }));
+        let leer = skills::NutzerGedaechtnis::default();
+
+        let mut d_epitome = DidaktikState::neu("Optik", &LernProfil::default());
+        d_epitome.phase = Phase::Epitome;
+        let mut d_intuition = DidaktikState::neu("Optik", &LernProfil::default());
+        d_intuition.phase = Phase::Intuition;
+
+        let (_, ein1, d1) = vorbereitet_mit_zusatz(
+            "claude-sonnet-4-5",
+            "medium",
+            "{}",
+            &wahl,
+            "Ansicht: tutor\nBrett: Lichtbrechung",
+            &leer,
+            "",
+            "",
+            Some(&d_epitome),
+            &[],
+            "Erkläre Brechung.",
+            &[],
+        )
+        .unwrap();
+        let (_, ein2, d2) = vorbereitet_mit_zusatz(
+            "claude-sonnet-4-5",
+            "medium",
+            "{}",
+            &wahl,
+            "Ansicht: tutor\nBrett: Interferenz\nPDF: Seite 12",
+            &leer,
+            "",
+            "",
+            Some(&d_intuition),
+            &[],
+            "Und jetzt Doppelspalt?",
+            &[],
+        )
+        .unwrap();
+
+        let sys1 = std::fs::read_to_string(d1.system.pfad()).unwrap();
+        let sys2 = std::fs::read_to_string(d2.system.pfad()).unwrap();
+        assert_eq!(
+            sys1, sys2,
+            "--system-prompt-file must be 100% byte-identical across turns"
+        );
+        assert!(!sys1.contains(skills::ANSICHT_KOPF));
+        assert!(!sys1.contains(REGIE_KOPF));
+
+        for (ein, k_marker, phase_marker) in [
+            (&ein1, "Brett: Lichtbrechung", "Phase 1/5"),
+            (&ein2, "PDF: Seite 12", "Phase 2/5"),
+        ] {
+            assert!(ein.contains("<daten art=\"ansicht\">"), "{ein}");
+            assert!(ein.contains(k_marker), "{ein}");
+            assert!(ein.contains(REGIE_KOPF), "{ein}");
+            assert!(ein.contains(phase_marker), "{ein}");
+        }
+    }
+
+    /// Karte 3307 (BF-T02): `mcp_konfig` forwards PA3 `--skill` flags from `wahl`, `Strom`
+    /// captures successful `mcp__lern__faehigkeit_holen` calls (ignoring errored ones), and
+    /// `merke_geholt_im_chat` persists them on `TutorState::frei` for follow-up turns.
+    #[test]
+    fn canary_bf_t02_pa3_skills_in_mcp_konfig_and_faehigkeit_holen_persists_via_merke_geholt() {
+        let wahl = skills::waehle(&skills::fuer_lage(skills::Lage {
+            ansicht: "tutor",
+            uebung: false,
+        }));
+        let mcp = mcp_konfig(
+            Path::new("/opt/lern-mcp"),
+            Path::new("/v"),
+            "Erkläre Brechung.",
+            None,
+            false,
+            false,
+            None,
+            None,
+            &Fachgrenze::default(),
+            &wahl,
+        );
+        let v: Value = serde_json::from_str(&mcp).unwrap();
+        let args: Vec<&str> = v["mcpServers"]["lern"]["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap())
+            .collect();
+        let passed_skills: Vec<&str> = args
+            .windows(2)
+            .filter_map(|w| (w[0] == "--skill").then_some(w[1]))
+            .collect();
+        let expected: Vec<&str> = wahl.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(passed_skills, expected);
+        assert!(!passed_skills.contains(&"uebung"));
+
+        let mut strom = Strom::default();
+        let mut out = String::new();
+        let mut stueck = |t: &str| out.push_str(t);
+        for line in [
+            json!({
+                "type": "stream_event",
+                "parent_tool_use_id": null,
+                "event": {
+                    "type": "content_block_start",
+                    "index": 0,
+                    "content_block": {
+                        "type": "tool_use",
+                        "id": "toolu_ok",
+                        "name": "mcp__lern__faehigkeit_holen",
+                        "input": {}
+                    }
+                }
+            }),
+            json!({
+                "type": "stream_event",
+                "parent_tool_use_id": null,
+                "event": {
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "input_json_delta", "partial_json": "{\"name\":\"uebung\"}"}
+                }
+            }),
+            json!({
+                "type": "stream_event",
+                "parent_tool_use_id": null,
+                "event": {"type": "content_block_stop", "index": 0}
+            }),
+            json!({
+                "type": "user",
+                "parent_tool_use_id": null,
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": "toolu_ok", "is_error": false, "content": "ok"}]
+                }
+            }),
+            // Errored call must NOT be persisted.
+            json!({
+                "type": "assistant",
+                "parent_tool_use_id": null,
+                "message": {
+                    "role": "assistant",
+                    "content": [{
+                        "type": "tool_use",
+                        "id": "toolu_err",
+                        "name": "mcp__lern__faehigkeit_holen",
+                        "input": {"name": "gibts-nicht"}
+                    }]
+                }
+            }),
+            json!({
+                "type": "user",
+                "parent_tool_use_id": null,
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": "toolu_err", "is_error": true, "content": "Fehler"}]
+                }
+            }),
+        ] {
+            strom.zeile(&line.to_string(), &mut stueck).unwrap();
+        }
+        assert_eq!(strom.geholt, vec!["uebung"]);
+
+        let tutor = TutorState::default();
+        let stand = tutor.frei_stand.load(Ordering::SeqCst);
+        merke_geholt_im_chat(&tutor, false, stand, &strom.geholt);
+        assert_eq!(tutor.frei.lock().unwrap().geholt(), &["uebung".to_string()]);
     }
 }
