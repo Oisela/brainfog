@@ -3186,6 +3186,7 @@ async fn runde_frei(
             zweck,
             kein_zeige_pdf,
             kontext.begleit.as_deref(),
+            kontext.datei.as_deref(),
             &grenze,
             abbruch,
         ))
