@@ -4,6 +4,7 @@ import { act } from "react";
 import { EditorView } from "@codemirror/view";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { allesSpeichern } from "../../ansichten/notiz-offen";
 import type { KompilierErgebnis, LatexApi, LatexProjekt } from "./api";
 import { AUTO_MS, LatexArbeitsflaeche } from "./LatexArbeitsflaeche";
 
@@ -919,5 +920,116 @@ describe("LatexArbeitsflaeche", () => {
       globalThis.ResizeObserver = altRO;
       window.matchMedia = altMM;
     }
+  });
+
+  it("flushes pending debounced edits on window close and waits for pending save before reloading", async () => {
+    let finishSave!: () => void;
+    const speichernA = vi.fn(() => new Promise<void>((r) => (finishSave = r)));
+    const api = latex();
+    await zeige(api, speichernA);
+
+    act(() => view().dispatch({ changes: { from: TEX.indexOf("Die"), insert: "Wichtig. " } }));
+    expect(speichernA).not.toHaveBeenCalled();
+
+    // Window close (`allesSpeichern` / `onCloseRequested` / `pagehide`) must flush the debounced edit.
+    let flushPromise!: Promise<void>;
+    await act(async () => {
+      flushPromise = allesSpeichern();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(speichernA).toHaveBeenCalledTimes(1);
+    expect(speichernA).toHaveBeenCalledWith(TEX, expect.stringContaining("Wichtig. Die Stopuhr"));
+    await act(async () => {
+      finishSave();
+      await flushPromise;
+    });
+
+    // Switching away while a save is in flight and switching back waits for the pending save before loading.
+    let finishSwitchSave!: () => void;
+    speichernA.mockImplementationOnce(() => new Promise<void>((r) => (finishSwitchSave = r)));
+    act(() => view().dispatch({ changes: { from: 0, insert: "% vor wechsel\n" } }));
+
+    const pfadB = "/uni/Labor/Pendel/anhang.tex";
+    const projektB: LatexProjekt = { ...PROJEKT, aktive_datei: "anhang.tex", inhalt: "% B\n" };
+    vi.mocked(api.laden).mockClear();
+    vi.mocked(api.laden).mockImplementation(async (p) => (p === pfadB ? projektB : PROJEKT));
+
+    await act(async () => root.render(<LatexArbeitsflaeche pfad={pfadB} speichern={vi.fn(async () => {})} latex={api} />));
+    await warte(0);
+    expect(speichernA).toHaveBeenCalledTimes(2);
+
+    // Switch back to main.tex while its close-flush is still unresolved.
+    await act(async () => root.render(<LatexArbeitsflaeche pfad="/uni/Labor/Pendel/main.tex" speichern={speichernA} latex={api} />));
+    await warte(0);
+    expect(vi.mocked(api.laden).mock.calls.filter(([p]) => p === "/uni/Labor/Pendel/main.tex")).toHaveLength(0);
+
+    await act(async () => {
+      finishSwitchSave();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(vi.mocked(api.laden).mock.calls.filter(([p]) => p === "/uni/Labor/Pendel/main.tex")).toHaveLength(1);
+  });
+
+  it("ignores a late latex.laden response from a previous file after switching pfad", async () => {
+    const pfadA = "/uni/Labor/Pendel/main.tex";
+    const pfadB = "/uni/Labor/Pendel/anhang.tex";
+    const projektB: LatexProjekt = { ...PROJEKT, aktive_datei: "anhang.tex", inhalt: "\\section{Anhang}\nText B.\n" };
+    let resolveA!: (p: LatexProjekt) => void;
+    const api = latex({
+      laden: vi.fn((p: string) => (p === pfadA ? new Promise<LatexProjekt>((r) => (resolveA = r)) : Promise.resolve(projektB))),
+    });
+    const speichernA = vi.fn(async () => {});
+    const speichernB = vi.fn(async () => {});
+
+    await act(async () => root.render(<LatexArbeitsflaeche pfad={pfadA} speichern={speichernA} latex={api} />));
+    await act(async () => root.render(<LatexArbeitsflaeche pfad={pfadB} speichern={speichernB} latex={api} />));
+    await warte(0);
+    expect(view().state.doc.toString()).toBe(projektB.inhalt);
+
+    // Late resolve for A.tex must not overwrite B.tex's project, textRef, or speicher.
+    await act(async () => {
+      resolveA(PROJEKT);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(el.querySelector(".latex-kopf-titel")?.textContent).toBe("anhang.tex");
+    expect(view().state.doc.toString()).toBe(projektB.inhalt);
+
+    act(() => view().dispatch({ changes: { from: 0, insert: "% edit B\n" } }));
+    await taste("Enter");
+    await warte(0);
+    expect(speichernA).not.toHaveBeenCalled();
+    expect(speichernB).toHaveBeenCalledWith(projektB.inhalt, `% edit B\n${projektB.inhalt}`);
+  });
+
+  it("ignores a late latex.kompilieren response from a previous file after switching pfad", async () => {
+    const pfadA = "/uni/Labor/Pendel/main.tex";
+    const pfadB = "/uni/Labor/Pendel/anhang.tex";
+    const projektB: LatexProjekt = { ...PROJEKT, aktive_datei: "anhang.tex", inhalt: "\\section{Anhang}\nText B.\n" };
+    let resolveCompileA!: (e: KompilierErgebnis) => void;
+    const onPdfNeu = vi.fn();
+    const api = latex({
+      laden: vi.fn(async (p: string) => (p === pfadB ? projektB : PROJEKT)),
+      kompilieren: vi.fn(() => new Promise<KompilierErgebnis>((r) => (resolveCompileA = r))),
+    });
+
+    await act(async () => root.render(<LatexArbeitsflaeche pfad={pfadA} speichern={vi.fn(async () => {})} onPdfNeu={onPdfNeu} latex={api} />));
+    await warte(0);
+    await taste("Enter");
+    expect(badge().textContent).toBe("Kompiliert …");
+
+    // Switch to B.tex while A.tex is still compiling.
+    vi.mocked(api.laden).mockClear();
+    await act(async () => root.render(<LatexArbeitsflaeche pfad={pfadB} speichern={vi.fn(async () => {})} onPdfNeu={onPdfNeu} latex={api} />));
+    await warte(0);
+
+    // Late compile response for A.tex must not touch B.tex's state, PDF, or trigger a reload of A.tex.
+    await act(async () => {
+      resolveCompileA(ergebnis({ status: "fehler", ok: false, fehler_anzahl: 2, pdf_pfad: "/x/a.pdf", pdf_veraltet: false }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(el.querySelector(".latex-kopf-titel")?.textContent).toBe("anhang.tex");
+    expect(badge().textContent).toBe("Bereit");
+    expect(onPdfNeu).not.toHaveBeenCalled();
+    expect(vi.mocked(api.laden).mock.calls.filter(([p]) => p === pfadA)).toHaveLength(0);
   });
 });
