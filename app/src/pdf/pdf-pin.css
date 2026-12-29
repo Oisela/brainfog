@@ -41,6 +41,8 @@
   flex: none;
   display: flex;
   flex-direction: column;
+  max-height: min(28vh, 38%);
+  min-height: 0;
   background: var(--bg);
   border-bottom: 2px solid var(--accent);
   border-left: 3px solid var(--accent);
@@ -49,6 +51,7 @@
 }
 
 .pdf-pin-kopf {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -97,7 +100,8 @@
 }
 
 .pdf-pin-inhalt {
-  max-height: 28vh;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable both-edges;
   padding: var(--s1) var(--s3);

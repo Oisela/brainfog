@@ -132,11 +132,31 @@ describe("PdfPin geometry helpers", () => {
 });
 
 describe("PdfFenster: Anpinnen (0.8.89, FB3122-PDF-ANPINNEN)", () => {
-  async function oeffne(datei = "skript.pdf") {
+  async function oeffne(
+    datei = "skript.pdf",
+    opts?: {
+      neuladen?: number;
+      onFehler?: (m: string) => void;
+      schreiben?: () => Promise<void>;
+      onAusschnitt?: () => void;
+    },
+  ) {
     wurzel = document.createElement("div");
     document.body.append(wurzel);
     root = createRoot(wurzel);
-    await act(async () => root.render(<PdfFenster datei={datei} seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} />));
+    await act(async () =>
+      root.render(
+        <PdfFenster
+          datei={datei}
+          seite={1}
+          neuladen={opts?.neuladen}
+          lesen={async () => new ArrayBuffer(1)}
+          schreiben={opts?.schreiben}
+          onAusschnitt={opts?.onAusschnitt}
+          onFehler={opts?.onFehler ?? (() => {})}
+        />,
+      ),
+    );
     await act(async () => nahe([1, 2].map((n) => ({ target: blatt(n), isIntersecting: true }))));
   }
 
@@ -221,14 +241,152 @@ describe("PdfFenster: Anpinnen (0.8.89, FB3122-PDF-ANPINNEN)", () => {
     await zeiger(ebene, "pointerup", 540, 270);
     expect(wurzel.querySelector(".pdf-pin-streifen")).not.toBeNull();
 
-    // Enter pin mode again, then cancel via Escape
+    // Enter pin mode again, then cancel via Escape (stopping propagation so parent capture listeners stay open)
     await act(async () => pinKnopf().click());
     expect(pinKnopf().getAttribute("aria-pressed")).toBe("true");
-    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    const danach = vi.fn();
+    window.addEventListener("keydown", danach);
+    const ev = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => void window.dispatchEvent(ev));
+    window.removeEventListener("keydown", danach);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(danach).not.toHaveBeenCalled();
     expect(pinKnopf().getAttribute("aria-pressed")).toBe("false");
     expect(wurzel.querySelector(".pdf-pin-hinweis")).toBeNull();
     // Existing pin stays intact
     expect(wurzel.querySelector(".pdf-pin-streifen")).not.toBeNull();
+  });
+
+  it("ignores stale selection after aborted pointer press or file switch and turns off active tools on direct pin", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 600, height: 900 } as DOMRect);
+    await oeffne("a.pdf", { schreiben: async () => {}, onAusschnitt: () => {} });
+    await act(async () => nahe([1, 2, 12].map((n) => ({ target: blatt(n), isIntersecting: true }))));
+
+    const textLayer = document.createElement("div");
+    textLayer.className = "textLayer";
+    const span = document.createElement("span");
+    span.textContent = "F = ma";
+    textLayer.append(span);
+    blatt(12).append(textLayer);
+
+    const range = {
+      startContainer: span.firstChild!,
+      commonAncestorContainer: span,
+      getClientRects: () => [{ left: 120, top: 270, right: 360, bottom: 297, width: 240, height: 27 }],
+      getBoundingClientRect: () => ({ left: 120, top: 270, right: 360, bottom: 297, width: 240, height: 27 }),
+    };
+    let aktiveAuswahl: Selection | null = {
+      isCollapsed: false,
+      rangeCount: 1,
+      toString: () => "F = ma",
+      getRangeAt: () => range,
+      removeAllRanges: vi.fn(),
+    } as unknown as Selection;
+    vi.spyOn(document, "getSelection").mockImplementation(() => aktiveAuswahl);
+
+    // 1. Aborted pointer press (pointerdown without click), then selection cleared, then keyboard activation (detail === 0)
+    await act(async () => {
+      pinKnopf().dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    });
+    aktiveAuswahl = null;
+    await act(async () => {
+      pinKnopf().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    });
+    expect(wurzel.querySelector(".pdf-pin-streifen")).toBeNull();
+    expect(pinKnopf().getAttribute("aria-pressed")).toBe("true");
+    // Exit pin mode again
+    await act(async () => pinKnopf().click());
+
+    // 2. Aborted pointer press on page 12 of a.pdf, then switch to 3-page b.pdf -> stale ref must be cleared
+    aktiveAuswahl = {
+      isCollapsed: false,
+      rangeCount: 1,
+      toString: () => "F = ma",
+      getRangeAt: () => range,
+      removeAllRanges: vi.fn(),
+    } as unknown as Selection;
+    await act(async () => {
+      pinKnopf().dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    });
+    aktiveAuswahl = null;
+    dokument.seiten = 3;
+    dokument.zeichne.mockClear();
+    await act(async () =>
+      root.render(
+        <PdfFenster
+          datei="b.pdf"
+          seite={1}
+          lesen={async () => new ArrayBuffer(1)}
+          schreiben={async () => {}}
+          onAusschnitt={() => {}}
+          onFehler={() => {}}
+        />,
+      ),
+    );
+    await act(async () => {
+      pinKnopf().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    expect(wurzel.querySelector(".pdf-pin-streifen")).toBeNull();
+    expect(dokument.zeichne.mock.calls.some((c) => c[0] === 12)).toBe(false);
+
+    // 3. Direct pin from text selection turns off active Stift / Ausschnitt tools
+    await act(async () => pinKnopf().click()); // exit pin mode from previous step
+    const stiftKnopf = wurzel.querySelector<HTMLButtonElement>("button[aria-label='Stift']")!;
+    await act(async () => stiftKnopf.click());
+    expect(stiftKnopf.getAttribute("aria-pressed")).toBe("true");
+
+    const textLayerB = document.createElement("div");
+    textLayerB.className = "textLayer";
+    const spanB = document.createElement("span");
+    spanB.textContent = "p = mv";
+    textLayerB.append(spanB);
+    blatt(2).append(textLayerB);
+    const rangeB = {
+      startContainer: spanB.firstChild!,
+      commonAncestorContainer: spanB,
+      getClientRects: () => [{ left: 100, top: 200, right: 300, bottom: 230, width: 200, height: 30 }],
+      getBoundingClientRect: () => ({ left: 100, top: 200, right: 300, bottom: 230, width: 200, height: 30 }),
+    };
+    aktiveAuswahl = {
+      isCollapsed: false,
+      rangeCount: 1,
+      toString: () => "p = mv",
+      getRangeAt: () => rangeB,
+      removeAllRanges: vi.fn(),
+    } as unknown as Selection;
+    dokument.werkzeug.mockClear();
+    await act(async () => {
+      pinKnopf().dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+      pinKnopf().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    expect(wurzel.querySelector(".pdf-pin-seite")?.textContent).toBe("S. 2");
+    expect(stiftKnopf.getAttribute("aria-pressed")).toBe("false");
+    expect(dokument.werkzeug).toHaveBeenCalledWith("aus");
+  });
+
+  it("drops the pinned strip cleanly without errors when reloading a shorter PDF", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 600, height: 900 } as DOMRect);
+    const onFehler = vi.fn();
+    await oeffne("latex.pdf", { neuladen: 0, onFehler });
+    await act(async () => nahe([1, 5].map((n) => ({ target: blatt(n), isIntersecting: true }))));
+
+    await act(async () => pinKnopf().click());
+    const ebene = blatt(5).querySelector(".pdf-pin-ebene")!;
+    await zeiger(ebene, "pointerdown", 60, 180);
+    await zeiger(ebene, "pointerup", 540, 270);
+    expect(wurzel.querySelector(".pdf-pin-seite")?.textContent).toBe("S. 5");
+
+    // Recompile produces a shorter 3-page PDF
+    dokument.seiten = 3;
+    dokument.zeichne.mockClear();
+    await act(async () =>
+      root.render(<PdfFenster datei="latex.pdf" seite={1} neuladen={1} lesen={async () => new ArrayBuffer(1)} onFehler={onFehler} />),
+    );
+    await act(async () => nahe([1, 2].map((n) => ({ target: blatt(n), isIntersecting: true }))));
+
+    expect(wurzel.querySelector(".pdf-pin-streifen")).toBeNull();
+    expect(onFehler).not.toHaveBeenCalled();
+    expect(dokument.zeichne.mock.calls.some((c) => c[0] === 5)).toBe(false);
   });
 
   it("pins an active PDF text selection directly when clicking the pin button", async () => {
@@ -281,16 +439,17 @@ describe("PdfFenster: Anpinnen (0.8.89, FB3122-PDF-ANPINNEN)", () => {
     expect(wurzel.querySelector(".pdf-pin-streifen")).toBeNull();
   });
 
-  it("re-renders the pinned strip sharply when zooming after debounce", async () => {
+  it("re-renders a narrow pinned formula sharply when zooming after debounce, without over-rendering full-width strips", async () => {
     vi.useFakeTimers();
     try {
       vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 600, height: 900 } as DOMRect);
       await oeffne();
 
+      // Narrow formula (~50 % of page width) grows visually on zoom and re-renders sharply
       await act(async () => pinKnopf().click());
       const ebene = blatt(1).querySelector(".pdf-pin-ebene")!;
-      await zeiger(ebene, "pointerdown", 60, 180);
-      await zeiger(ebene, "pointerup", 540, 270);
+      await zeiger(ebene, "pointerdown", 120, 180);
+      await zeiger(ebene, "pointerup", 420, 270);
       expect(wurzel.querySelector(".pdf-pin-streifen")).not.toBeNull();
 
       dokument.zeichne.mockClear();
@@ -301,18 +460,31 @@ describe("PdfFenster: Anpinnen (0.8.89, FB3122-PDF-ANPINNEN)", () => {
       const pinCalls = dokument.zeichne.mock.calls.filter((c) => c[3] !== undefined);
       expect(pinCalls).toHaveLength(1);
       expect(pinCalls[0][2]).toBe(750);
+
+      // Full-width strip (vertical drag -> b = 1) is fitted to container width (600 px) and skips unnecessary over-rendering on further zoom
+      await act(async () => pinKnopf().click());
+      const ebene2 = blatt(1).querySelector(".pdf-pin-ebene")!;
+      await zeiger(ebene2, "pointerdown", 120, 180);
+      await zeiger(ebene2, "pointerup", 130, 270);
+      dokument.zeichne.mockClear();
+      await act(async () => wurzel.querySelector<HTMLElement>("[aria-label='Größer']")!.click());
+      await act(async () => void vi.advanceTimersByTime(160));
+      expect(dokument.zeichne.mock.calls.filter((c) => c[3] !== undefined)).toHaveLength(0);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("uses design tokens (--bg, --rule, --accent) in light and dark themes", () => {
+  it("uses design tokens, bounds height relative to the PDF container, and avoids title= tooltips in PdfPin", () => {
     const css = readFileSync("src/pdf/pdf-pin.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const tsx = readFileSync("src/pdf/PdfPin.tsx", "utf8");
     expect(css).toContain("var(--bg)");
     expect(css).toContain("var(--rule)");
     expect(css).toContain("var(--accent)");
+    expect(css).toContain("max-height: min(28vh, 38%)");
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     expect(css).not.toMatch(/\brgba?\(/);
     expect(css).not.toContain("position: fixed");
+    expect(tsx).not.toContain("title=");
   });
 });

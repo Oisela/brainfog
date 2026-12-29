@@ -339,6 +339,27 @@ describe("PDF-Seitenleiste der Seite Tutor (0.6, A8)", () => {
     expect(pdfLeiste.zustand().offen).toBe(false);
   });
 
+  it("does not close the PDF sidebar on Escape while pin selection mode (.pdf-pin-hinweis) is active (0.8.89, #3122)", async () => {
+    await act(async () => pdfLeiste.zeige(SKRIPT, 2, "ich"));
+    const blatt = ziel.querySelector(".wb-pdf-blatt")!;
+    const hinweis = document.createElement("div");
+    hinweis.className = "pdf-pin-hinweis";
+    blatt.append(hinweis);
+
+    // First Escape yields to the PDF viewer's pin selection mode instead of closing the sidebar.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(pdfLeiste.zustand().offen).toBe(true);
+
+    // Once pin mode ends, Escape closes the sidebar normally.
+    hinweis.remove();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(pdfLeiste.zustand().offen).toBe(false);
+  });
+
   it("frames the exact rectangle of a formula, also over a coarser mark (WBB3)", async () => {
     await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" }));
     await act(async () => pdfLeiste.zeige(SKRIPT, 24, "tutor", { text: "Zeile" }, { kennung: "K:T3/Skriptum.pdf" }));

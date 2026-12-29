@@ -82,7 +82,7 @@ export function PdfPinHinweis({ onAbbrechen }: { onAbbrechen: () => void }) {
     <div className="pdf-pin-hinweis" role="status">
       <SymbolBild name="pin" groesse={14} />
       <span className="pdf-pin-hinweis-text">Zeile oder Formel-Ausschnitt auf der Seite aufziehen</span>
-      <button type="button" className="pdf-pin-abbrechen" aria-label="Anpinnen abbrechen" title="Abbrechen (Esc)" onClick={onAbbrechen}>
+      <button type="button" className="pdf-pin-abbrechen" aria-label="Anpinnen abbrechen" onClick={onAbbrechen}>
         Abbrechen
       </button>
     </div>
@@ -114,7 +114,6 @@ export function PdfPinStreifen({
           type="button"
           className="pdf-pin-seite"
           aria-label={`Zur angepinnten Stelle auf Seite ${pin.seite} springen`}
-          title={`Zur Originalstelle auf Seite ${pin.seite} springen`}
           onClick={onSpringe}
         >
           <SymbolBild name="pin" groesse={14} />
@@ -124,7 +123,6 @@ export function PdfPinStreifen({
           type="button"
           className="pdf-pin-loesen"
           aria-label="Angepinnten Ausschnitt lösen"
-          title="Lösen"
           onClick={onLoesen}
         >
           <SymbolBild name="schliessen" groesse={14} />

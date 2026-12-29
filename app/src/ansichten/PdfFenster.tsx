@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import type { Bereich } from "../../../typen/PdfBereich";
 import type { Markierung } from "../../../typen/PdfMarkierung";
 import type { Notiz as PdfNotiz } from "../../../typen/PdfNotiz";
@@ -206,16 +206,29 @@ function Schalter({
   symbol,
   an,
   onPointerDown,
+  onPointerCancel,
+  onBlur,
   onClick,
 }: {
   name: string;
   symbol: SymbolName;
   an?: boolean;
-  onPointerDown?: () => void;
-  onClick: () => void;
+  onPointerDown?: (e: PointerEvent<HTMLButtonElement>) => void;
+  onPointerCancel?: () => void;
+  onBlur?: () => void;
+  onClick: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
-    <button type="button" aria-label={name} title={name} aria-pressed={an} onPointerDown={onPointerDown} onClick={onClick}>
+    <button
+      type="button"
+      aria-label={name}
+      title={name}
+      aria-pressed={an}
+      onPointerDown={onPointerDown}
+      onPointerCancel={onPointerCancel}
+      onBlur={onBlur}
+      onClick={onClick}
+    >
       <SymbolBild name={symbol} />
     </button>
   );
@@ -616,6 +629,7 @@ export function PdfFenster({
         setSeite((s) => innerhalb(s, d.seiten));
         // Fewer pages than before: his place is gone, the last page is nearest.
         if (anker.current.seite > d.seiten) anker.current = { seite: d.seiten, anteil: 0 };
+        setAngepinnt((p) => (p && p.seite > d.seiten ? null : p));
         // Without an outline the PDF just has no list; that is no error.
         d.gliederung?.().then((g) => aktuell && setGliederung(g), () => {});
       })
@@ -644,14 +658,11 @@ export function PdfFenster({
     };
   }, [datei, ladung, neuladen]);
 
-  // Esc puts the pen, marker or pin selection mode down, like the whiteboard's tools (F30), unless a field takes the key.
+  // Esc puts the pen or marker down, like the whiteboard's tools (F30), unless a field takes the key.
   useEffect(() => {
     const taste = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || istTextfeld(e.target)) return;
       setWerkzeug("aus");
-      setAnpinnen(false);
-      setPinEntwurf(null);
-      pinAnfang.current = null;
       dokument?.werkzeug?.("aus");
       void sofortSichernRef.current?.();
     };
@@ -670,9 +681,7 @@ export function PdfFenster({
     if (neu !== "aus") {
       setSchneiden(false);
       setNotieren(false);
-      setAnpinnen(false);
-      setPinEntwurf(null);
-      pinAnfang.current = null;
+      beendePinModus();
     }
   }
 
@@ -757,9 +766,7 @@ export function PdfFenster({
             }
             setSchneiden(false);
             setNotieren(false);
-            setAnpinnen(false);
-            setPinEntwurf(null);
-            pinAnfang.current = null;
+            beendePinModus();
             setEntwurfSeite(s);
             setNotizStart({ seite: s, x, y, nr: ++notizNr.current });
           }
@@ -778,13 +785,31 @@ export function PdfFenster({
   const pinCanvasRef = useRef<HTMLCanvasElement>(null);
   const pinGemaltRef = useRef<string | null>(null);
   const pinKlickAuswahlRef = useRef<PdfAusschnitt | null>(null);
-  useEffect(() => {
-    setAngepinnt(null);
+  function beendePinModus() {
     setAnpinnen(false);
     setPinEntwurf(null);
     pinAnfang.current = null;
+    pinKlickAuswahlRef.current = null;
+  }
+  useEffect(() => {
+    setAngepinnt(null);
+    beendePinModus();
     pinGemaltRef.current = null;
   }, [datei]);
+  // While pin selection mode is active, Esc cancels only pin mode before parent capture listeners (e.g. PdfLeiste) act.
+  useEffect(() => {
+    if (!anpinnen) return;
+    const taste = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || istTextfeld(e.target)) return;
+      if (fensterRef.current?.closest("[hidden]")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      beendePinModus();
+    };
+    window.addEventListener("keydown", taste, true);
+    return () => window.removeEventListener("keydown", taste, true);
+  }, [anpinnen]);
 
   // "Ausschnitt" (A8): the frame he draws on the page, in shares of it, and the frame in his hand.
   const [schneiden, setSchneiden] = useState(false);
@@ -1115,7 +1140,10 @@ export function PdfFenster({
       if (basis > 0) b.style.setProperty("--scale-factor", String(w / basis));
     }
     let aktuell = true;
-    const pinSchluessel = angepinnt ? `${angepinnt.id}@${renderSchluessel}` : null;
+    // Strip fits inside `min(100%, groesse.breite)`, so skip over-rendering wider than the container width.
+    const pinBreite =
+      angepinnt && breite > 0 ? Math.min(w, Math.round(breite / Math.max(0.01, angepinnt.bereich.b))) : w;
+    const pinSchluessel = angepinnt ? `${angepinnt.id}@${pinBreite}@${renderSkala}` : null;
     const pinZoomt =
       angepinnt !== null &&
       pinGemaltRef.current !== null &&
@@ -1126,10 +1154,10 @@ export function PdfFenster({
     const male = () => {
       // One after the other: a document draws one page at a time (`zeichne` cancels the running one).
       (async () => {
-        if (angepinnt && pinSchluessel && pinGemaltRef.current !== pinSchluessel) {
+        if (angepinnt && angepinnt.seite <= dokument.seiten && pinSchluessel && pinGemaltRef.current !== pinSchluessel) {
           const pinCanvas = pinCanvasRef.current;
           if (pinCanvas) {
-            await dokument.zeichne(angepinnt.seite, pinCanvas, w, angepinnt.bereich, renderSkala);
+            await dokument.zeichne(angepinnt.seite, pinCanvas, pinBreite, angepinnt.bereich, renderSkala);
             if (!aktuell) return;
             pinGemaltRef.current = pinSchluessel;
           }
@@ -1183,7 +1211,7 @@ export function PdfFenster({
       if (uhr !== undefined) window.clearTimeout(uhr);
       dokument.abbrechen?.();
     };
-  }, [dokument, nahe, w, renderSkala, renderSchluessel, angepinnt]);
+  }, [dokument, nahe, w, breite, renderSkala, renderSchluessel, angepinnt]);
 
   /**
    * The page being read is the one most of which is in view, as in pdf.js's viewer; of pages in view
@@ -1325,9 +1353,7 @@ export function PdfFenster({
               if (werkzeug !== "aus") waehleWerkzeug(werkzeug);
               setSchneiden(false);
               setNotieren(false);
-              setAnpinnen(false);
-              setPinEntwurf(null);
-              pinAnfang.current = null;
+              beendePinModus();
             }}
           />
         )}
@@ -1348,9 +1374,7 @@ export function PdfFenster({
               setAuswahl(null);
               setSchneiden(!schneiden);
               setNotieren(false);
-              setAnpinnen(false);
-              setPinEntwurf(null);
-              pinAnfang.current = null;
+              beendePinModus();
             }}
           />
         )}
@@ -1364,9 +1388,7 @@ export function PdfFenster({
               if (!notieren && werkzeug !== "aus") waehleWerkzeug(werkzeug);
               setSchneiden(false);
               setNotieren(!notieren);
-              setAnpinnen(false);
-              setPinEntwurf(null);
-              pinAnfang.current = null;
+              beendePinModus();
             }}
           />
         )}
@@ -1374,18 +1396,27 @@ export function PdfFenster({
           name="Anpinnen: Zeile oder Formel oben fixieren"
           symbol="pin"
           an={anpinnen}
-          onPointerDown={() => {
-            pinKlickAuswahlRef.current = anpinnen
-              ? null
-              : auswahlImBlatt(flaeche.current, document.getSelection(), formRef.current);
+          onPointerDown={(e) => {
+            pinKlickAuswahlRef.current =
+              !anpinnen && e.button === 0 ? auswahlImBlatt(flaeche.current, document.getSelection(), formRef.current) : null;
           }}
-          onClick={() => {
-            const auswahlJetzt =
-              pinKlickAuswahlRef.current ??
-              (!anpinnen ? auswahlImBlatt(flaeche.current, document.getSelection(), formRef.current) : null);
+          onPointerCancel={() => {
             pinKlickAuswahlRef.current = null;
+          }}
+          onBlur={() => {
+            pinKlickAuswahlRef.current = null;
+          }}
+          onClick={(e) => {
+            const gespeicherteAuswahl = e.detail > 0 ? pinKlickAuswahlRef.current : null;
+            pinKlickAuswahlRef.current = null;
+            const auswahlJetzt =
+              gespeicherteAuswahl ??
+              (!anpinnen ? auswahlImBlatt(flaeche.current, document.getSelection(), formRef.current) : null);
             if (auswahlJetzt) {
               document.getSelection()?.removeAllRanges();
+              if (werkzeug !== "aus") waehleWerkzeug(werkzeug);
+              setSchneiden(false);
+              setNotieren(false);
               pinGemaltRef.current = null;
               setAngepinnt({
                 id: ++pinIdRef.current,
@@ -1393,9 +1424,7 @@ export function PdfFenster({
                 bereich: pinBereichAusAuswahl(auswahlJetzt.bereich),
                 format: auswahlJetzt.format,
               });
-              setAnpinnen(false);
-              setPinEntwurf(null);
-              pinAnfang.current = null;
+              beendePinModus();
               return;
             }
             if (!anpinnen && werkzeug !== "aus") waehleWerkzeug(werkzeug);
@@ -1425,15 +1454,7 @@ export function PdfFenster({
           <Inhalt eintraege={gliederung} gehe={gehe} />
         </nav>
       )}
-      {anpinnen && (
-        <PdfPinHinweis
-          onAbbrechen={() => {
-            setAnpinnen(false);
-            setPinEntwurf(null);
-            pinAnfang.current = null;
-          }}
-        />
-      )}
+      {anpinnen && <PdfPinHinweis onAbbrechen={beendePinModus} />}
       {angepinnt && (
         <PdfPinStreifen
           pin={angepinnt}
