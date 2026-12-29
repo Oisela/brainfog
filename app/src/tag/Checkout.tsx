@@ -37,6 +37,7 @@ export function Checkout({
   const [speichert, setSpeichert] = useState(false);
   const [erledigend, setErledigend] = useState<string[]>([]);
   const [fehler, setFehler] = useState<string | null>(null);
+  const [versuch, setVersuch] = useState(0);
   const feld = useRef<HTMLInputElement>(null);
   const aktivRef = useRef(true);
   const wocheSeqRef = useRef(0);
@@ -50,6 +51,7 @@ export function Checkout({
 
   useEffect(() => {
     let aktuell = true;
+    setFehler(null);
     const wocheSeq = ++wocheSeqRef.current;
     api.checkoutVorschau().then(
       (v) => {
@@ -67,7 +69,7 @@ export function Checkout({
     return () => {
       aktuell = false;
     };
-  }, [api, datum]);
+  }, [api, datum, versuch]);
 
   const geschafft = useMemo(() => {
     if (!vorschau) return [];
@@ -139,9 +141,19 @@ export function Checkout({
     </p>
   );
   if (!vorschau) {
+    const fehlerAktionen = fehler ? (
+      <>
+        <button type="button" onClick={onAbbrechen}>
+          Zurück
+        </button>
+        <button type="button" className="primaer" onClick={() => setVersuch((n) => n + 1)}>
+          Erneut versuchen
+        </button>
+      </>
+    ) : undefined;
     return (
       <div className="tag-seite" data-testid="checkout">
-        <Blatt schritt={0} von={4} schritte={SCHRITTE}>
+        <Blatt schritt={0} von={4} schritte={SCHRITTE} aktionen={fehlerAktionen}>
           {fehlerZeile ?? <p className="gedaempft">Dein Tag wird zusammengezählt …</p>}
         </Blatt>
       </div>

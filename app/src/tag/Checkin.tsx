@@ -18,11 +18,13 @@ export function Checkin({
   datum,
   faecher,
   onFertig,
+  onUeberspringen,
   api = tauriTagApi,
 }: {
   datum: string;
   faecher: readonly FachZeile[];
   onFertig: () => void;
+  onUeberspringen?: () => void;
   api?: TagApi;
 }) {
   const [vorschau, setVorschau] = useState<CheckinVorschau | null>(null);
@@ -31,6 +33,7 @@ export function Checkin({
   const [schritt, setSchritt] = useState(0);
   const [speichert, setSpeichert] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
+  const [versuch, setVersuch] = useState(0);
   const aktivRef = useRef(true);
 
   useEffect(() => {
@@ -42,6 +45,7 @@ export function Checkin({
 
   useEffect(() => {
     let aktuell = true;
+    setFehler(null);
     api.checkinVorschau().then(
       (v) => {
         if (!aktuell) return;
@@ -59,7 +63,7 @@ export function Checkin({
     return () => {
       aktuell = false;
     };
-  }, [api, datum]);
+  }, [api, datum, versuch]);
 
   // Sort today's chosen points by Cortex so Step 2 matches Step 1's calm grouping.
   const tag = useMemo(() => {
@@ -98,9 +102,21 @@ export function Checkin({
     </p>
   );
   if (!vorschau) {
+    const fehlerAktionen = fehler ? (
+      <>
+        {onUeberspringen && (
+          <button type="button" onClick={onUeberspringen}>
+            Überspringen
+          </button>
+        )}
+        <button type="button" className="primaer" onClick={() => setVersuch((n) => n + 1)}>
+          Erneut versuchen
+        </button>
+      </>
+    ) : undefined;
     return (
       <div className="tag-seite" data-testid="checkin">
-        <Blatt schritt={0} von={3} schritte={SCHRITTE}>
+        <Blatt schritt={0} von={3} schritte={SCHRITTE} aktionen={fehlerAktionen}>
           {fehlerZeile ?? <p className="gedaempft">Dein Tag wird vorbereitet …</p>}
         </Blatt>
       </div>

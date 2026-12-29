@@ -1176,10 +1176,35 @@ describe("Welle 9A: fachFarbe WCAG-AA, Themen-Überblick & Aufgabensprung (#1759
       await act(async () => {});
       expect(wurzel.textContent).toContain("Vault B unlesbar");
       expect(wurzel.textContent).not.toContain("Fächer werden gelesen");
+      const retry = knopf(wurzel, "Erneut versuchen");
+      expect(retry).toBeTruthy();
+      await act(async () => retry.click());
+      await act(async () => {});
+      expect(wurzel.textContent).toContain("E4");
+      expect(wurzel.querySelector(".fehler")).toBeNull();
     } finally {
       vaultDaten.root = "test";
       await act(async () => root.unmount());
       wurzel.remove();
+    }
+  });
+
+  it("still renders Cortex overview when wirkungen or folder-Cortex lookup fails (VF-29)", async () => {
+    ansichtCache.leere();
+    const apiMod = await import("../api");
+    const explorerMod = await import("../explorer/api");
+    const wirkungenSpy = vi.mocked(apiMod.wirkungen).mockRejectedValueOnce("Wirkung kaputt");
+    const vaultsSpy = vi.spyOn(explorerMod.explorerApi, "vaults").mockRejectedValueOnce("Vault-Liste kaputt");
+    try {
+      const { wurzel, ende } = await zeige(<Faecher />);
+      await act(async () => {});
+      expect(wurzel.textContent).toContain("E4");
+      expect(wurzel.querySelector(".fehler")).toBeNull();
+      await ende();
+    } finally {
+      wirkungenSpy.mockReset();
+      wirkungenSpy.mockImplementation(async () => []);
+      vaultsSpy.mockRestore();
     }
   });
 });
