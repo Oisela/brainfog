@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Bereit, FachZeile, Heute as HeuteDaten, Todo, VaultSummary } from "../api";
 import type { VorlesungHeute as VorlesungHeuteDaten } from "../../../typen/VorlesungHeute";
 import type { AnsichtId } from "../layout/ansichten";
+import { ansichtCache } from "../layout/ansichtCache";
 import { NavigationKontext, type FachZiel, type LernZiel, type Navigation } from "../layout/navigation";
 import type { Frist, TagesPunkt, VorschlagPunkt, WocheStand } from "../tag/api";
 import type { PlanSeiteDaten } from "../tag/planApi";
@@ -276,6 +277,7 @@ afterEach(async () => {
   lernpfade = [];
   ansichten = [];
   lektionFenster.leere();
+  ansichtCache.leere();
 });
 
 async function zeige() {
@@ -1065,6 +1067,90 @@ describe("Plan-Assistent von Home (0.8.56, P1)", () => {
     } finally {
       homeSpy.mockRestore();
       vi.useRealTimers();
+    }
+  });
+
+  it("renders cached HomeHeute and Stage-2 plan on Frame 1 after remount without loading flash, and isolates vaults (BF-P19)", async () => {
+    const apiMod = await import("../api");
+    const planMod = await import("../tag/planApi");
+    const tagMod = await import("../tag/api");
+    basisZustand();
+    mitPlan();
+    await zeige();
+    expect(wurzel.querySelector('[data-testid="home-tag"]')).not.toBeNull();
+    expect(licht("Blatt 3 · 3.1")).toBeTruthy();
+
+    // Unmount Heute (simulating Heute -> Faecher) and hold all Stage-1 & Stage-2 IPCs pending on remount.
+    await act(async () => root!.unmount());
+    wurzel.remove();
+
+    let loeseUebersicht!: (v: { faecher: FachZeile[]; kaputt: never[] }) => void;
+    let loeseHeute!: (v: HeuteDaten) => void;
+    let loeseSeite!: (v: PlanSeiteDaten) => void;
+    let loeseZiel!: (v: VorschlagPunkt | null) => void;
+
+    const uebersichtSpy = vi.spyOn(apiMod, "faecherUebersicht").mockImplementation(
+      () => new Promise((res) => { loeseUebersicht = res; }),
+    );
+    const heuteSpy = vi.spyOn(apiMod, "heuteLaden").mockImplementation(
+      () => new Promise((res) => { loeseHeute = res; }),
+    );
+    const seiteSpy = vi.spyOn(planMod.tauriPlanApi, "seite").mockImplementation(
+      () => new Promise((res) => { loeseSeite = res; }),
+    );
+    const zielSpy = vi.spyOn(tagMod.tauriTagApi, "ziel").mockImplementation(
+      () => new Promise((res) => { loeseZiel = res; }),
+    );
+
+    try {
+      wurzel = document.createElement("div");
+      document.body.appendChild(wurzel);
+      root = createRoot(wurzel);
+      const nav: Navigation = {
+        lernpfad: (z) => lernpfade.push(z),
+        lernZiel: null,
+        alleLektionen: () => {},
+        oeffneFach: (z) => geoeffnet.push(z),
+        fachZiel: null,
+        oeffneKnoten: () => {},
+        knotenZiel: null,
+        geheZu: (a) => ansichten.push(a),
+        leistenKlick: 0,
+      };
+      const renderMitVault = (vaultRoot: string) => (
+        <VaultContext.Provider value={{ vault: { root: vaultRoot } as VaultSummary, wechsle: () => {}, fehler: null }}>
+          <NavigationKontext.Provider value={nav}>
+            <Heute />
+          </NavigationKontext.Provider>
+        </VaultContext.Provider>
+      );
+
+      // Frame 1 on remount: cached Stage-1 and Stage-2 data render immediately, 0 loading flash.
+      act(() => root!.render(renderMitVault("/vault")));
+      expect(wurzel.textContent).not.toContain("Dein Stand wird gelesen …");
+      expect(wurzel.querySelector('[data-testid="home-tag"]')).not.toBeNull();
+      expect(licht("Blatt 3 · 3.1")).toBeTruthy();
+
+      // Background refresh resolves cleanly and updates the view in place.
+      const aktualisiertesHeute = structuredClone(zustand.heute!);
+      aktualisiertesHeute.dein_tag.push(punkt("P-9", "Frisch geladen", null));
+      await act(async () => {
+        loeseUebersicht({ faecher: zustand.faecher, kaputt: [] });
+        loeseHeute(aktualisiertesHeute);
+        loeseSeite(zustand.seite!);
+        loeseZiel(zustand.ziele.weiter ?? null);
+      });
+      expect(licht("Frisch geladen")).toBeTruthy();
+
+      // Switching to another vault never shows the previous vault's cached data.
+      act(() => root!.render(renderMitVault("/vault-b")));
+      expect(wurzel.querySelector('[data-testid="home-tag"]')).toBeNull();
+      expect(wurzel.textContent).toContain("Dein Stand wird gelesen …");
+    } finally {
+      uebersichtSpy.mockRestore();
+      heuteSpy.mockRestore();
+      seiteSpy.mockRestore();
+      zielSpy.mockRestore();
     }
   });
 });
