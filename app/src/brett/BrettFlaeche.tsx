@@ -344,16 +344,29 @@ export function BrettFlaeche({
   // Viewport size of `.brett-raum` for culling (#2674): starts at 0x0 so first render and jsdom tests fail open.
   const [viewport, setViewport] = useState<ViewportGroesse>({ breite: 0, hoehe: 0 });
   const [fokusKachelId, setFokusKachelId] = useState<string | null>(null);
+  const raumRectRef = useRef<DOMRect | null>(null);
+  const leisteGrenzenCacheRef = useRef<{ minOben: number; maxUnten: number } | null>(null);
+  const leisteElRef = useRef<HTMLElement | null>(null);
+  const letzterZoomTextRef = useRef<string | null>(null);
+  const kamRafRef = useRef<number | null>(null);
   useLayoutEffect(() => {
     const r = raum.current;
     if (!r) return;
     const aktualisiere = (breite: number, hoehe: number) => {
       setViewport((alt) => (alt.breite === breite && alt.hoehe === hoehe ? alt : { breite, hoehe }));
     };
+    const aktualisiereGeometrie = () => {
+      raumRectRef.current = r.getBoundingClientRect();
+      leisteGrenzenCacheRef.current = leisteGrenzenRef.current();
+    };
     aktualisiere(r.clientWidth, r.clientHeight);
+    aktualisiereGeometrie();
+    const beiResize = () => {
+      aktualisiere(r.clientWidth, r.clientHeight);
+      aktualisiereGeometrie();
+    };
+    window.addEventListener("resize", beiResize);
     if (typeof ResizeObserver === "undefined") {
-      const beiResize = () => aktualisiere(r.clientWidth, r.clientHeight);
-      window.addEventListener("resize", beiResize);
       return () => window.removeEventListener("resize", beiResize);
     }
     const beobachter = new ResizeObserver((eintraege) => {
@@ -361,9 +374,13 @@ export function BrettFlaeche({
       const breite = r.clientWidth || eintrag?.contentRect.width || 0;
       const hoehe = r.clientHeight || eintrag?.contentRect.height || 0;
       aktualisiere(breite, hoehe);
+      aktualisiereGeometrie();
     });
     beobachter.observe(r);
-    return () => beobachter.disconnect();
+    return () => {
+      window.removeEventListener("resize", beiResize);
+      beobachter.disconnect();
+    };
   }, []);
   const [kam, setKam] = useState<Kamera>({ x: 0, y: 0, k: 1 });
   const kamRef = useRef<Kamera>(kam);
@@ -425,27 +442,47 @@ export function BrettFlaeche({
       r.style.transform = `translate(${x}px, ${y}px)`;
     }
     const z = zoomTextRef.current;
-    if (z) z.textContent = `${Math.round(k.k * 100)} %`;
-    // Keep the floating tile bar glued to its tile during ref-only pan/zoom frames (#2601).
+    if (z) {
+      const text = `${Math.round(k.k * 100)} %`;
+      if (letzterZoomTextRef.current !== text) {
+        letzterZoomTextRef.current = text;
+        if (z.textContent !== text) z.textContent = text;
+      }
+    }
+    // Keep the floating tile bar glued to its tile during ref-only pan/zoom frames (#2601) without DOM/layout reads.
     const info = leisteInfoRef.current;
-    const bar = info ? raum.current?.querySelector<HTMLElement>(":scope > .kachel-leiste") : null;
+    const bar = info ? leisteElRef.current : null;
     if (info && bar) {
-      const lage = berechneLeisteStil(info, k, leisteGrenzenRef.current());
+      const grenzen = leisteGrenzenCacheRef.current ?? (leisteGrenzenCacheRef.current = leisteGrenzenRef.current());
+      const lage = berechneLeisteStil(info, k, grenzen);
       bar.style.left = `${lage.links}px`;
       bar.style.top = `${lage.oben}px`;
       bar.classList.toggle("unterhalb", lage.unterhalb);
     }
   }, []);
 
+  const planeKamAn = useCallback(() => {
+    if (kamRafRef.current !== null) return;
+    kamRafRef.current = requestAnimationFrame(() => {
+      kamRafRef.current = null;
+      wendeKamAn(kamRef.current);
+    });
+  }, [wendeKamAn]);
+
   const syncKam = useCallback(() => {
     if (syncTimer.current !== null) {
       clearTimeout(syncTimer.current);
       syncTimer.current = null;
     }
+    if (kamRafRef.current !== null) {
+      cancelAnimationFrame(kamRafRef.current);
+      kamRafRef.current = null;
+      wendeKamAn(kamRef.current);
+    }
     const k = kamRef.current;
     setGleitet(false);
     setKam((alt) => (alt.x === k.x && alt.y === k.y && alt.k === k.k ? alt : k));
-  }, []);
+  }, [wendeKamAn]);
 
   const bewegeKam = useCallback(
     (neu: Kamera | ((k: Kamera) => Kamera), verzoegert = false) => {
@@ -456,15 +493,19 @@ export function BrettFlaeche({
       if (menueRef.current) setMenue(null);
       const naechste = typeof neu === "function" ? neu(kamRef.current) : neu;
       kamRef.current = naechste;
-      wendeKamAn(naechste);
+      planeKamAn();
       if (verzoegert) syncTimer.current = setTimeout(syncKam, KAM_SYNC_MS);
     },
-    [wendeKamAn, syncKam],
+    [planeKamAn, syncKam],
   );
 
   useEffect(
     () => () => {
       if (syncTimer.current !== null) clearTimeout(syncTimer.current);
+      if (kamRafRef.current !== null) {
+        cancelAnimationFrame(kamRafRef.current);
+        kamRafRef.current = null;
+      }
     },
     [],
   );
@@ -476,6 +517,10 @@ export function BrettFlaeche({
       if (syncTimer.current !== null) {
         clearTimeout(syncTimer.current);
         syncTimer.current = null;
+      }
+      if (kamRafRef.current !== null) {
+        cancelAnimationFrame(kamRafRef.current);
+        kamRafRef.current = null;
       }
       const naechste = typeof neu === "function" ? neu(kamRef.current) : neu;
       kamRef.current = naechste;
@@ -1121,7 +1166,7 @@ export function BrettFlaeche({
       }
       e.preventDefault();
       folge(false);
-      const box = r.getBoundingClientRect();
+      const box = raumRectRef.current ?? (raumRectRef.current = r.getBoundingClientRect());
       bewegeKam((k) => rad(k, e, e.clientX - box.left, e.clientY - box.top), true);
     };
     r.addEventListener("wheel", beimRad, { passive: false });
@@ -1966,7 +2011,7 @@ export function BrettFlaeche({
       // Two fingers: zoom around their middle.
       const [a, b] = [...zeiger.current.values()];
       const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-      const box = raum.current!.getBoundingClientRect();
+      const box = raumRectRef.current ?? (raumRectRef.current = raum.current!.getBoundingClientRect());
       if (abstand.current) bewegeKam((k) => zoomUm(k, d / abstand.current, (a[0] + b[0]) / 2 - box.left, (a[1] + b[1]) / 2 - box.top));
       abstand.current = d;
     } else bewegeKam((k) => ({ ...k, x: k.x + e.clientX - alt[0], y: k.y + e.clientY - alt[1] }));
@@ -2746,6 +2791,14 @@ export function BrettFlaeche({
     });
   }, [verbindungen, kistenJetzt, elemente]);
   const verbindungsLeisteBei = verbindung && strecken.find(({ v }) => v.id === verbindung.id)?.zentrum;
+  const leisteSchluessel = verbindung && verbindungsLeisteBei ? `v:${verbindung.id}` : kachel && leisteBei ? `k:${kachel.id}` : null;
+  useLayoutEffect(() => {
+    leisteElRef.current = leisteSchluessel ? raum.current?.querySelector<HTMLElement>(":scope > .kachel-leiste") ?? null : null;
+    if (leisteSchluessel) {
+      leisteGrenzenCacheRef.current = leisteGrenzenRef.current();
+      if (raum.current) raumRectRef.current = raum.current.getBoundingClientRect();
+    }
+  }, [leisteSchluessel]);
 
   // Exercise data and hint stay pinned in view when their tile leaves the viewport (0.7, Z3-A, test point 31).
   const [angabenZu, setAngabenZu] = useState(false);
@@ -3245,7 +3298,9 @@ export function BrettFlaeche({
           if (verbindung && verbindungsLeisteBei) {
             const info: LeisteInfo = { art: "verbindung", x: verbindungsLeisteBei.x, obenWelt: verbindungsLeisteBei.y };
             leisteInfoRef.current = info;
-            const lage = berechneLeisteStil(info, kam, leisteGrenzen());
+            const grenzen = leisteGrenzen();
+            leisteGrenzenCacheRef.current = grenzen;
+            const lage = berechneLeisteStil(info, kam, grenzen);
             return (
               <KachelLeiste
                 key={verbindung.id}
@@ -3293,7 +3348,9 @@ export function BrettFlaeche({
             };
             leisteInfoRef.current = info;
             // The file name / `.lb-kopf` above the tile grows with the zoom, the bar does not: it steps above them.
-            const lage = berechneLeisteStil(info, kam, leisteGrenzen());
+            const grenzen = leisteGrenzen();
+            leisteGrenzenCacheRef.current = grenzen;
+            const lage = berechneLeisteStil(info, kam, grenzen);
             return (
               <KachelLeiste
                 key={kachel.id}

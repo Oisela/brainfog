@@ -112,6 +112,7 @@ describe("Kachel loesungsblatt", () => {
         act(() => {
           box.querySelector(".brett-loesungsblatt")!.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 40 }));
         });
+        await act(async () => new Promise<void>((r) => requestAnimationFrame(() => r())));
       }
       const beforeLoad = cameraY();
       await act(async () => {});
@@ -147,6 +148,7 @@ describe("Kachel loesungsblatt", () => {
         act(() => {
           box.querySelector(".brett-loesungsblatt")!.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 40 }));
         });
+        await act(async () => new Promise<void>((r) => requestAnimationFrame(() => r())));
       }
       const beforeReload = cameraY();
       blatt = bereit;
