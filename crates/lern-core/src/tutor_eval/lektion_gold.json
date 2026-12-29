@@ -103,37 +103,50 @@
     "referenz": [
       {
         "tutor": "Das große Bild zuerst: Eine Gerade hat überall dieselbe Steigung, eine Kurve nicht. Die Ableitung beantwortet die Frage, wie steil die Kurve genau an einer Stelle ist. Die Regeln sind nur Abkürzungen für diese eine Idee. Ich zeichne eine Parabel und markiere einen Punkt.",
+        "dauer_ms": 1200,
+        "erste_kachel_ms": 720,
         "whiteboard": [
-          { "op": "skizze", "inhalt": "Parabel mit markiertem Punkt P" }
+          { "op": "skizze", "inhalt": "Parabel mit markiertem Punkt P", "element": { "art": "bild", "raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A" } }
         ]
       },
       {
         "tutor": "Stell dir vor, du fährst Auto und schaust auf den Tacho. Er zeigt die Geschwindigkeit genau jetzt, nicht den Schnitt der ganzen Fahrt. So zeigt die Ableitung die Steigung genau an einer Stelle. Die Bruchstelle: Der Tacho misst direkt, wir dagegen müssen den Augenblick über immer kürzere Abschnitte annähern. Wie würdest du die Steigung zwischen zwei Punkten bestimmen?",
-        "whiteboard": [{ "op": "text", "inhalt": "Tacho: jetzt. Durchschnitt: ganze Fahrt." }]
+        "dauer_ms": 1300,
+        "erste_kachel_ms": 780,
+        "whiteboard": [{ "op": "text", "inhalt": "Tacho: jetzt. Durchschnitt: ganze Fahrt.", "element": { "art": "kasten", "raster": "1", "col": 2, "row": 0, "buchstabe": "B" } }]
       },
       {
         "tutor": "Genau, das ist die Sekante. Ich zeichne sie ein. Ihre Steigung ist $\\frac{f(x+h) - f(x)}{h}$, Höhenunterschied durch Abstand. Je näher der zweite Punkt rückt, desto mehr schmiegt sich die Sekante an die Kurve.",
+        "dauer_ms": 1250,
+        "erste_kachel_ms": 740,
         "whiteboard": [
-          { "op": "linie", "inhalt": "Sekante durch P und Q" },
-          { "op": "formel", "inhalt": "(f(x+h) - f(x)) / h" }
+          { "op": "linie", "inhalt": "Sekante durch P und Q", "element": { "art": "bild", "raster": "1", "col": 0, "row": 1, "spanB": 2, "spanH": 1, "buchstabe": "C" } },
+          { "op": "formel", "inhalt": "(f(x+h) - f(x)) / h", "element": { "art": "tafel", "raster": "1", "col": 2, "row": 1, "buchstabe": "D" } }
         ]
       },
       {
         "tutor": "Das h ist nur der Abstand zwischen den beiden Punkten. Lassen wir es schrumpfen, rückt Q auf P zu, und die Sekante wird zur Tangente. Bei h gleich null selbst könnten wir nicht teilen, deshalb der Grenzwert. Was passiert mit der Sekante, wenn h sehr klein wird?",
+        "dauer_ms": 1150,
+        "erste_kachel_ms": 690,
         "whiteboard": [
-          { "op": "linie", "inhalt": "Sekanten mit kleinerem h, nähern sich der Tangente" }
+          { "op": "linie", "inhalt": "Sekanten mit kleinerem h, nähern sich der Tangente", "element": { "art": "bild", "raster": "1", "col": 0, "row": 2, "spanB": 2, "spanH": 1, "buchstabe": "E" } }
         ]
       },
       {
         "tutor": "Weil die Regeln aus genau diesem Grenzwert hergeleitet sind. Wer die Idee kennt, kann eine Regel selbst prüfen und erkennt, wann sie nicht gilt, etwa an einem Knick. Dort gibt es keine eindeutige Tangente.",
-        "whiteboard": [{ "op": "skizze", "inhalt": "Betragsfunktion mit Knick bei 0" }]
+        "dauer_ms": 1100,
+        "erste_kachel_ms": 660,
+        "whiteboard": [{ "op": "skizze", "inhalt": "Betragsfunktion mit Knick bei 0", "element": { "art": "graph", "raster": "1", "col": 2, "row": 2, "buchstabe": "F" } }]
       },
       {
         "tutor": "Richtig, die Ableitung von x² ist 2x, an der Stelle 3 also 6. Ein Grenzfall zum Prüfen: Welche Steigung hat die Parabel ganz unten, an der Stelle null?",
-        "whiteboard": [{ "op": "formel", "inhalt": "f'(3) = 2 * 3 = 6" }]
+        "dauer_ms": 1050,
+        "erste_kachel_ms": 640,
+        "whiteboard": [{ "op": "formel", "inhalt": "f'(3) = 2 * 3 = 6", "element": { "art": "tafel", "raster": "1", "col": 0, "row": 3, "spanB": 2, "spanH": 1, "buchstabe": "G" } }]
       },
       {
         "tutor": "Ja, das ist die Kernidee. Ein Transfer zum Schluss: Wenn f den Ort eines Autos über der Zeit beschreibt, wofür steht dann die Ableitung?",
+        "dauer_ms": 950,
         "whiteboard": []
       }
     ]
@@ -151,6 +164,7 @@
       ]
     },
     "formel_ab_zug": 4,
+    "pflicht_notation": ["n_1", "n_2", "\\sin\\alpha"],
     "schueler": [
       { "art": "einstieg", "text": "Warum sieht ein Strohhalm im Wasserglas geknickt aus?" },
       { "art": "analogie", "text": "Gib mir eine Analogie, warum Licht abknickt." },
