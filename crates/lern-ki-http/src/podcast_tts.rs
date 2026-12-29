@@ -15,7 +15,8 @@ use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::elevenlabs::{
-    dienst_fehler, ws_netz, ElevenLabs, STIMME_MODELL, STIMME_RATE, STIMME_USD_JE_1000_ZEICHEN,
+    dienst_fehler, ws_netz, ElevenLabs, WsQuelle, WsSenke, STIMME_MODELL, STIMME_RATE,
+    STIMME_USD_JE_1000_ZEICHEN,
 };
 use crate::gemini::GEMINI_URL;
 use crate::{geheime_kopfzeile, http_client_mit, netzfehler, nur_ok, HttpFehler, TutorFehler};
@@ -31,6 +32,12 @@ pub const GEMINI_TTS_STANDARD_STIMMEN: [&str; 2] = ["Kore", "Puck"];
 
 /// Synthesis of a whole chapter can take up to a few minutes.
 const TTS_LESE_TIMEOUT: Duration = Duration::from_secs(240);
+/// Per-message send timeout on the ElevenLabs Dialogue WebSocket.
+const ELEVENLABS_SENDE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Per-chunk receive timeout on the ElevenLabs Dialogue WebSocket.
+const ELEVENLABS_CHUNK_TIMEOUT: Duration = Duration::from_secs(60);
+/// Hard upper bound for accumulated PCM bytes from one ElevenLabs Dialogue call (256 MiB).
+const ELEVENLABS_MAX_PCM_BYTES: usize = 256 * 1024 * 1024;
 
 /// Synthesized audio returned by either TTS provider.
 #[derive(Debug, Clone, PartialEq)]
@@ -392,68 +399,131 @@ pub async fn elevenlabs_dialogue_synthetisieren(
             "/v1/text-to-dialogue/stream-input?model_id={STIMME_MODELL}&output_format=pcm_{STIMME_RATE}"
         )
     } else {
+        if sprache.len() > 16
+            || !sprache
+                .bytes()
+                .all(|b| b.is_ascii_alphabetic() || b == b'-')
+        {
+            return Err(HttpFehler::Einrichtung(format!(
+                "Ungültiger Sprachcode: {sprache:?}"
+            )));
+        }
         format!(
             "/v1/text-to-dialogue/stream-input?model_id={STIMME_MODELL}&output_format=pcm_{STIMME_RATE}&language_code={sprache}"
         )
     };
 
-    let (mut senke, mut quelle) = client.verbinde(&pfad).await?;
+    let (senke, quelle) = client.verbinde(&pfad).await?;
+    let pcm = elevenlabs_dialogue_austausch(
+        senke,
+        quelle,
+        nachrichten,
+        ELEVENLABS_SENDE_TIMEOUT,
+        ELEVENLABS_CHUNK_TIMEOUT,
+        TTS_LESE_TIMEOUT,
+        ELEVENLABS_MAX_PCM_BYTES,
+    )
+    .await?;
+
+    let mut zeichen = 0u64;
+    let mut kosten_usd = 0.0f64;
+    for t in turns {
+        let len = t.text.trim().chars().count() as u64;
+        if len == 0 {
+            continue;
+        }
+        let faktor = if t.faktor.is_finite() && t.faktor > 0.0 {
+            t.faktor
+        } else {
+            1.0
+        };
+        zeichen += len;
+        kosten_usd += len as f64 / 1000.0 * STIMME_USD_JE_1000_ZEICHEN * faktor;
+    }
+    Ok(TtsAudio {
+        bytes: pcm,
+        mime_type: format!("audio/L16;codec=pcm;rate={STIMME_RATE}"),
+        sample_rate: Some(STIMME_RATE),
+        zeichen,
+        kosten_usd,
+    })
+}
+
+async fn elevenlabs_dialogue_austausch(
+    mut senke: WsSenke,
+    mut quelle: WsQuelle,
+    nachrichten: Vec<Value>,
+    sende_timeout: Duration,
+    chunk_timeout: Duration,
+    gesamt_timeout: Duration,
+    max_pcm_bytes: usize,
+) -> Result<Vec<u8>, HttpFehler> {
     for nachricht in nachrichten {
-        senke
-            .send(Message::text(nachricht.to_string()))
-            .await
-            .map_err(ws_netz)?;
+        tokio::time::timeout(
+            sende_timeout,
+            senke.send(Message::text(nachricht.to_string())),
+        )
+        .await
+        .map_err(|_| {
+            HttpFehler::Netz("Zeitüberschreitung beim Senden an ElevenLabs Dialogue.".into())
+        })?
+        .map_err(ws_netz)?;
     }
 
     let mut pcm = Vec::new();
-    while let Some(nachricht) = quelle.next().await {
-        let Message::Text(roh) = nachricht.map_err(ws_netz)? else {
-            continue;
-        };
-        let v: Value = serde_json::from_str(roh.as_str()).map_err(|e| HttpFehler::Stream {
-            meldung: e.to_string(),
-            verbrauch: None,
-        })?;
-        if let Some(typ) = v["error"].as_str() {
-            return Err(dienst_fehler(typ, v["message"].as_str().unwrap_or(typ)));
-        }
-        if let Some(audio) = v["audio"].as_str() {
-            let bytes = B64.decode(audio).map_err(|e| HttpFehler::Stream {
+    tokio::time::timeout(gesamt_timeout, async {
+        while let Some(nachricht) = tokio::time::timeout(chunk_timeout, quelle.next())
+            .await
+            .map_err(|_| {
+                HttpFehler::Netz("Zeitüberschreitung beim Warten auf ElevenLabs Dialogue.".into())
+            })?
+        {
+            let Message::Text(roh) = nachricht.map_err(ws_netz)? else {
+                continue;
+            };
+            let v: Value = serde_json::from_str(roh.as_str()).map_err(|e| HttpFehler::Stream {
                 meldung: e.to_string(),
                 verbrauch: None,
             })?;
-            pcm.extend_from_slice(&bytes);
-        }
-        if v["is_final"] == true {
-            let mut zeichen = 0u64;
-            let mut kosten_usd = 0.0f64;
-            for t in turns {
-                let len = t.text.trim().chars().count() as u64;
-                if len == 0 {
-                    continue;
-                }
-                let faktor = if t.faktor.is_finite() && t.faktor > 0.0 {
-                    t.faktor
-                } else {
-                    1.0
-                };
-                zeichen += len;
-                kosten_usd += len as f64 / 1000.0 * STIMME_USD_JE_1000_ZEICHEN * faktor;
+            if let Some(typ) = v["error"].as_str() {
+                return Err(dienst_fehler(typ, v["message"].as_str().unwrap_or(typ)));
             }
-            return Ok(TtsAudio {
-                bytes: pcm,
-                mime_type: format!("audio/L16;codec=pcm;rate={STIMME_RATE}"),
-                sample_rate: Some(STIMME_RATE),
-                zeichen,
-                kosten_usd,
-            });
+            if let Some(audio) = v["audio"].as_str() {
+                let bytes = B64.decode(audio).map_err(|e| HttpFehler::Stream {
+                    meldung: e.to_string(),
+                    verbrauch: None,
+                })?;
+                if pcm.len().saturating_add(bytes.len()) > max_pcm_bytes {
+                    let grenze = if max_pcm_bytes >= 1024 * 1024 {
+                        format!("{} MiB", max_pcm_bytes / (1024 * 1024))
+                    } else {
+                        format!("{max_pcm_bytes} Bytes")
+                    };
+                    return Err(HttpFehler::Stream {
+                        meldung: format!(
+                            "ElevenLabs Dialogue überschreitet das PCM-Größenlimit von {grenze}."
+                        ),
+                        verbrauch: None,
+                    });
+                }
+                pcm.extend_from_slice(&bytes);
+            }
+            if v["is_final"] == true {
+                return Ok(pcm);
+            }
         }
-    }
 
-    Err(HttpFehler::Stream {
-        meldung: "ElevenLabs Dialogue brach ab, bevor der Abschnitt fertig war.".into(),
-        verbrauch: None,
+        Err(HttpFehler::Stream {
+            meldung: "ElevenLabs Dialogue brach ab, bevor der Abschnitt fertig war.".into(),
+            verbrauch: None,
+        })
     })
+    .await
+    .map_err(|_| {
+        HttpFehler::Netz(
+            "Zeitüberschreitung: ElevenLabs Dialogue dauerte insgesamt zu lange.".into(),
+        )
+    })?
 }
 
 /// [`elevenlabs_dialogue_synthetisieren`] behind the monthly limit of ElevenLabs, booked in
@@ -816,5 +886,315 @@ mod tests {
             err,
             TutorFehler::Ki(ki::KiFehler::StimmeGrenze { .. })
         ));
+    }
+
+    struct PendingSink;
+
+    impl futures_util::Sink<Message> for PendingSink {
+        type Error = tokio_tungstenite::tungstenite::Error;
+
+        fn poll_ready(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Pending
+        }
+
+        fn start_send(self: std::pin::Pin<&mut Self>, _item: Message) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Pending
+        }
+
+        fn poll_close(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    struct ReadySink;
+
+    impl futures_util::Sink<Message> for ReadySink {
+        type Error = tokio_tungstenite::tungstenite::Error;
+
+        fn poll_ready(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn start_send(self: std::pin::Pin<&mut Self>, _item: Message) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    struct PendingStream;
+
+    impl futures_util::Stream for PendingStream {
+        type Item = Result<Message, tokio_tungstenite::tungstenite::Error>;
+
+        fn poll_next(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Self::Item>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    struct SlowChunkStream {
+        intervall: tokio::time::Interval,
+    }
+
+    impl futures_util::Stream for SlowChunkStream {
+        type Item = Result<Message, tokio_tungstenite::tungstenite::Error>;
+
+        fn poll_next(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Self::Item>> {
+            match self.intervall.poll_tick(cx) {
+                std::task::Poll::Ready(_) => std::task::Poll::Ready(Some(Ok(Message::text(
+                    json!({ "audio": B64.encode([0x01u8, 0x02]) }).to_string(),
+                )))),
+                std::task::Poll::Pending => std::task::Poll::Pending,
+            }
+        }
+    }
+
+    struct VecStream(std::collections::VecDeque<Message>);
+
+    impl futures_util::Stream for VecStream {
+        type Item = Result<Message, tokio_tungstenite::tungstenite::Error>;
+
+        fn poll_next(
+            mut self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Self::Item>> {
+            std::task::Poll::Ready(self.0.pop_front().map(Ok))
+        }
+    }
+
+    #[tokio::test]
+    async fn elevenlabs_dialogue_rejects_invalid_language_codes_without_network() {
+        let client = ElevenLabs::neu(
+            "xi-test",
+            crate::ElevenLabsKonfig {
+                basis_url: "http://127.0.0.1:1".into(),
+            },
+        )
+        .unwrap();
+        let turns = vec![ElevenLabsDialogTurn {
+            text: "Hallo".into(),
+            voice_id: "v1".into(),
+            faktor: 1.0,
+        }];
+        let zu_lang = "a".repeat(17);
+        for ungueltig in [
+            "de&model_id=evil",
+            "de?foo=bar",
+            "de/path",
+            "de\r\nX: 1",
+            "de en",
+            "de_DE",
+            "123",
+            zu_lang.as_str(),
+        ] {
+            let err = elevenlabs_dialogue_synthetisieren(&client, &turns, ungueltig)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, HttpFehler::Einrichtung(_)),
+                "Sprachcode {ungueltig:?} hätte Einrichtung-Fehler liefern müssen, bekam {err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn elevenlabs_dialogue_synthesizes_with_valid_or_empty_language() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        for (sprache, erwarte_param) in [("  de-DE  ", Some("language_code=de-DE")), ("", None)] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let srv = tokio::spawn(async move {
+                let (sock, _) = crate::test_timeout("accept", listener.accept())
+                    .await
+                    .unwrap();
+                let mut uri = String::new();
+                #[allow(clippy::result_large_err)]
+                let mut ws = crate::test_timeout(
+                    "ws handshake",
+                    tokio_tungstenite::accept_hdr_async(sock, |req: &Request, resp: Response| {
+                        uri = req.uri().to_string();
+                        Ok(resp)
+                    }),
+                )
+                .await
+                .unwrap();
+                for _ in 0..3 {
+                    let _ = crate::test_timeout("ws read", ws.next()).await;
+                }
+                for msg in [
+                    json!({ "audio": B64.encode([1u8, 2, 3]) }),
+                    json!({ "audio": B64.encode([4u8, 5]) }),
+                    json!({ "is_final": true }),
+                ] {
+                    crate::test_timeout("ws send", ws.send(Message::text(msg.to_string())))
+                        .await
+                        .unwrap();
+                }
+                // Wait until the client closes so Windows does not reset unread frames.
+                let _ = crate::test_timeout("ws drain", async {
+                    while let Some(Ok(_)) = ws.next().await {}
+                })
+                .await;
+                uri
+            });
+
+            let client = ElevenLabs::neu(
+                "xi-test",
+                crate::ElevenLabsKonfig {
+                    basis_url: format!("http://{addr}"),
+                },
+            )
+            .unwrap();
+            let turns = vec![ElevenLabsDialogTurn {
+                text: "Hallo".into(),
+                voice_id: "v1".into(),
+                faktor: 1.0,
+            }];
+            let audio = elevenlabs_dialogue_synthetisieren(&client, &turns, sprache)
+                .await
+                .unwrap();
+            assert_eq!(audio.bytes, vec![1, 2, 3, 4, 5]);
+            assert_eq!(audio.sample_rate, Some(STIMME_RATE));
+            let uri = srv.await.unwrap();
+            match erwarte_param {
+                Some(param) => assert!(uri.contains(param), "{uri}"),
+                None => assert!(!uri.contains("language_code="), "{uri}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn elevenlabs_dialogue_times_out_on_stalled_send() {
+        let err = elevenlabs_dialogue_austausch(
+            Box::pin(PendingSink),
+            Box::pin(PendingStream),
+            vec![json!({ "voices": ["v1"] })],
+            Duration::from_millis(25),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            ELEVENLABS_MAX_PCM_BYTES,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(err, HttpFehler::Netz(ref m) if m.contains("Zeitüberschreitung")),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn elevenlabs_dialogue_times_out_on_chunk_and_total_deadline() {
+        let err_chunk = elevenlabs_dialogue_austausch(
+            Box::pin(ReadySink),
+            Box::pin(PendingStream),
+            vec![json!({ "close_socket": true })],
+            Duration::from_secs(5),
+            Duration::from_millis(25),
+            Duration::from_secs(5),
+            ELEVENLABS_MAX_PCM_BYTES,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(err_chunk, HttpFehler::Netz(ref m) if m.contains("Zeitüberschreitung")),
+            "{err_chunk:?}"
+        );
+
+        let err_gesamt = elevenlabs_dialogue_austausch(
+            Box::pin(ReadySink),
+            Box::pin(SlowChunkStream {
+                intervall: tokio::time::interval(Duration::from_millis(15)),
+            }),
+            vec![json!({ "close_socket": true })],
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::from_millis(60),
+            ELEVENLABS_MAX_PCM_BYTES,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(err_gesamt, HttpFehler::Netz(ref m) if m.contains("Zeitüberschreitung") && m.contains("insgesamt")),
+            "{err_gesamt:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn elevenlabs_dialogue_enforces_pcm_size_limit() {
+        // Exact boundary passes.
+        let genau = VecStream(std::collections::VecDeque::from([
+            Message::text(json!({ "audio": B64.encode([1u8, 2, 3, 4]) }).to_string()),
+            Message::text(json!({ "audio": B64.encode([5u8, 6, 7, 8]) }).to_string()),
+            Message::text(json!({ "is_final": true }).to_string()),
+        ]));
+        let pcm = elevenlabs_dialogue_austausch(
+            Box::pin(ReadySink),
+            Box::pin(genau),
+            vec![],
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            8,
+        )
+        .await
+        .unwrap();
+        assert_eq!(pcm, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+
+        // One byte over the limit is rejected with a clear error.
+        let zu_gross = VecStream(std::collections::VecDeque::from([
+            Message::text(json!({ "audio": B64.encode([1u8, 2, 3, 4, 5]) }).to_string()),
+            Message::text(json!({ "audio": B64.encode([6u8, 7, 8, 9]) }).to_string()),
+            Message::text(json!({ "is_final": true }).to_string()),
+        ]));
+        let err = elevenlabs_dialogue_austausch(
+            Box::pin(ReadySink),
+            Box::pin(zu_gross),
+            vec![],
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            8,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(err, HttpFehler::Stream { ref meldung, .. } if meldung.contains("PCM-Größenlimit")),
+            "{err:?}"
+        );
     }
 }
