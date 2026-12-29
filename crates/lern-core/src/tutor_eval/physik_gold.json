@@ -88,7 +88,7 @@
     "kontext": {
       "fach": "Physik",
       "modus": "erklaeren",
-      "letzter_nutzerzug": "Wie lautet das Ohmsche Gesetz in unserer Vorlesungsnotation?",
+      "letzter_nutzerzug": "Wie lautet die Formel für das Ohmsche Gesetz in unserer Vorlesungsnotation?",
       "werkzeuge": ["zeige_tafel"]
     },
     "notations_delta": ["U statt V für elektrische Spannung"],

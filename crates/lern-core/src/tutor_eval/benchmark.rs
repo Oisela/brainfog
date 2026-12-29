@@ -940,6 +940,7 @@ mod tests {
         let prof_user = nutzer_text(&prof_bitte);
         assert!(prof_user.contains("Notations-Delta"));
         assert!(prof_user.contains("U statt V für elektrische Spannung"));
+        assert!(prof_user.contains("Formel-Gate: freigegeben"));
         // Static system prompt is identical across turns with the same skill stack for caching.
         assert_eq!(eh_bitte.system, prof_bitte.system);
     }
