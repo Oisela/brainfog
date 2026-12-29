@@ -1817,6 +1817,7 @@ name = "lern-ki-http"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bytes",
  "chrono",
  "futures-util",
  "hmac",

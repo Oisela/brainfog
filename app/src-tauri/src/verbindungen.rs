@@ -625,7 +625,8 @@ pub(crate) fn motor_aus_geheimnis(
             };
             let client = Client::neu(&k, konfig)
                 .map_err(|e| e.to_string())?
-                .mit_verbindung(Some(v.id.clone()));
+                .mit_verbindung(Some(v.id.clone()))
+                .mit_wiretap(crate::inspektor::http_wiretap());
             drop(k);
             Ok(Motor::Api(client))
         }
@@ -639,7 +640,8 @@ pub(crate) fn motor_aus_geheimnis(
             };
             let client = OpenAi::neu(&k, konfig)
                 .map_err(|e| e.to_string())?
-                .mit_verbindung(Some(v.id.clone()));
+                .mit_verbindung(Some(v.id.clone()))
+                .mit_wiretap(crate::inspektor::http_wiretap());
             drop(k);
             Ok(Motor::OpenAi(client))
         }
@@ -654,7 +656,8 @@ pub(crate) fn motor_aus_geheimnis(
             };
             let client = OpenAi::neu(&token, konfig)
                 .map_err(|e| e.to_string())?
-                .mit_verbindung(Some(v.id.clone()));
+                .mit_verbindung(Some(v.id.clone()))
+                .mit_wiretap(crate::inspektor::http_wiretap());
             drop(token);
             Ok(Motor::OpenAi(client))
         }
@@ -668,7 +671,8 @@ pub(crate) fn motor_aus_geheimnis(
             };
             let client = Gemini::neu(&k, konfig)
                 .map_err(|e| e.to_string())?
-                .mit_verbindung(Some(v.id.clone()));
+                .mit_verbindung(Some(v.id.clone()))
+                .mit_wiretap(crate::inspektor::http_wiretap());
             drop(k);
             Ok(Motor::Gemini(client))
         }
@@ -681,7 +685,8 @@ pub(crate) fn motor_aus_geheimnis(
             };
             let client = OpenAi::openrouter(&k, konfig)
                 .map_err(|e| e.to_string())?
-                .mit_verbindung(Some(v.id.clone()));
+                .mit_verbindung(Some(v.id.clone()))
+                .mit_wiretap(crate::inspektor::http_wiretap());
             drop(k);
             Ok(Motor::OpenAi(client))
         }

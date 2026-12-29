@@ -270,6 +270,7 @@ pub fn open_vault(state: &AppState, path: &Path) -> lern_core::Result<VaultSumma
         lade_vault(path)
     })?;
     let neu_root = vault.root().to_path_buf();
+    inspektor::setze_vault_root(Some(neu_root.clone()));
     let alter_vault = state
         .vault
         .lock()
@@ -2261,6 +2262,7 @@ pub fn run() {
         })
         .setup(|app| {
             // Before the window: a start that crashes from here on counts (#1316).
+            inspektor::verbinde_app(app.handle().clone());
             update::sicherer_start(app.handle());
             vorlesung_aufnahme::beim_start(app.handle());
             // The window is created here, not by tauri.conf.json ("create": false), because only
@@ -2485,6 +2487,9 @@ pub fn run() {
             inspektor::inspektor_trace_leeren,
             inspektor::inspektor_db_speicher,
             inspektor::inspektor_feedback_paket,
+            inspektor::inspektor_glasbox_lesen,
+            inspektor::inspektor_glasbox_blob,
+            inspektor::inspektor_glasbox_leeren,
             lektionen,
             lektion_start,
             tiefe_vorschlag,

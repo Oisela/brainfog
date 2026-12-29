@@ -121,6 +121,7 @@ pub struct OpenAi {
     verbindung: Option<String>,
     vorab: Option<Vorab>,
     lebenszeichen: Option<crate::sse::Lebenszeichen>,
+    wiretap: Option<crate::wiretap::Wiretap>,
 }
 
 /// Never prints the key.
@@ -146,6 +147,7 @@ impl OpenAi {
             verbindung: None,
             vorab: None,
             lebenszeichen: None,
+            wiretap: None,
         })
     }
 
@@ -192,6 +194,12 @@ impl OpenAi {
     /// Stream heartbeat callback invoked on incoming SSE events (LV1982).
     pub fn mit_lebenszeichen(mut self, lebenszeichen: crate::sse::Lebenszeichen) -> Self {
         self.lebenszeichen = Some(lebenszeichen);
+        self
+    }
+
+    /// Zero-copy HTTP wiretap receiving the exact serialized `Bytes` request body and response stream.
+    pub fn mit_wiretap(mut self, wiretap: crate::wiretap::Wiretap) -> Self {
+        self.wiretap = Some(wiretap);
         self
     }
 
@@ -272,32 +280,96 @@ impl OpenAi {
     ) -> Result<Zug, HttpFehler> {
         let url = self.endpunkt("responses");
         let body = self.body_mit_aufwand(bitte, aufwand);
+        let request_bytes = crate::wiretap::serialisiere_einmal(&body);
+        let anbieter = if self.openrouter {
+            "openrouter"
+        } else {
+            "openai"
+        };
+        let start = std::time::Instant::now();
         let req = self
             .http
-            .post(url)
+            .post(&url)
             .header("authorization", self.auth_header()?)
             .header("content-type", "application/json")
-            .body(body.to_string());
-        let antwort = self
+            .body(request_bytes.clone());
+        let antwort = match self
             .mit_anbieter_headern(req)
             .send()
             .await
-            .map_err(netzfehler)?;
+            .map_err(netzfehler)
+        {
+            Ok(a) => a,
+            Err(e) => {
+                crate::wiretap::melde_http_wire(
+                    self.wiretap.as_ref(),
+                    anbieter,
+                    &self.konfig.modell,
+                    &url,
+                    request_bytes,
+                    None,
+                    None,
+                    start,
+                    Some(e.to_string()),
+                );
+                return Err(e);
+            }
+        };
 
-        let mut antwort = nur_ok(antwort).await?;
+        let status = antwort.status().as_u16();
+        let mut antwort = match nur_ok(antwort).await {
+            Ok(a) => a,
+            Err(e) => {
+                crate::wiretap::melde_http_wire(
+                    self.wiretap.as_ref(),
+                    anbieter,
+                    &self.konfig.modell,
+                    &url,
+                    request_bytes,
+                    Some(status),
+                    None,
+                    start,
+                    Some(e.to_string()),
+                );
+                return Err(e);
+            }
+        };
         if let Some(l) = &self.lebenszeichen {
             l();
         }
         let mut sammler = OpenAiSammler::neu(&self.konfig.modell, self.konfig.max_tokens)
             .mit_vorab(self.vorab.clone())
             .mit_lebenszeichen(self.lebenszeichen.clone());
-        loop {
+        let mut wire_antwort = self
+            .wiretap
+            .as_ref()
+            .map(|_| crate::wiretap::AntwortSammler::neu());
+        let ergebnis = loop {
             match antwort.chunk().await {
-                Ok(Some(stueck)) => sammler.stueck(&stueck, text)?,
-                Ok(None) => return sammler.ende(),
-                Err(e) => return Err(sammler.abbruch(&e.without_url().to_string())),
+                Ok(Some(stueck)) => {
+                    if let Some(buf) = wire_antwort.as_mut() {
+                        buf.push(&stueck);
+                    }
+                    if let Err(e) = sammler.stueck(&stueck, text) {
+                        break Err(e);
+                    }
+                }
+                Ok(None) => break sammler.ende(),
+                Err(e) => break Err(sammler.abbruch(&e.without_url().to_string())),
             }
-        }
+        };
+        crate::wiretap::melde_http_wire(
+            self.wiretap.as_ref(),
+            anbieter,
+            &self.konfig.modell,
+            &url,
+            request_bytes,
+            Some(status),
+            wire_antwort,
+            start,
+            ergebnis.as_ref().err().map(ToString::to_string),
+        );
+        ergebnis
     }
 }
 

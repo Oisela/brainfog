@@ -3242,7 +3242,8 @@ async fn runde_frei(
         let client = OpenAi::neu(&token, konfig)
             .map_err(|e| e.to_string())?
             .mit_verbindung(Some(v.id.clone()))
-            .mit_lebenszeichen(phasen.puls(&kanal));
+            .mit_lebenszeichen(phasen.puls(&kanal))
+            .mit_wiretap(crate::inspektor::http_wiretap());
         let (denker_modell, denker_bau) = denker_vorbereiten(
             &v,
             &modell,
@@ -3311,7 +3312,8 @@ async fn runde_frei(
         }
         .map_err(|e| e.to_string())?
         .mit_verbindung(Some(v.id.clone()))
-        .mit_lebenszeichen(phasen.puls(&kanal));
+        .mit_lebenszeichen(phasen.puls(&kanal))
+        .mit_wiretap(crate::inspektor::http_wiretap());
         drop(key);
         return Box::pin(api_frage(
             &client,
@@ -3348,7 +3350,8 @@ async fn runde_frei(
         let client = Gemini::neu(&key, konfig)
             .map_err(|e| e.to_string())?
             .mit_verbindung(Some(v.id.clone()))
-            .mit_lebenszeichen(phasen.puls(&kanal));
+            .mit_lebenszeichen(phasen.puls(&kanal))
+            .mit_wiretap(crate::inspektor::http_wiretap());
         drop(key);
         return Box::pin(api_frage(
             &client,
@@ -3389,7 +3392,8 @@ async fn runde_frei(
             &kanal,
             std::sync::Arc::clone(&erste_kachel),
         ))
-        .mit_lebenszeichen(phasen.puls(&kanal));
+        .mit_lebenszeichen(phasen.puls(&kanal))
+        .mit_wiretap(crate::inspektor::http_wiretap());
     drop(key);
     Box::pin(api_frage(
         &client,

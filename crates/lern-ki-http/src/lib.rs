@@ -43,6 +43,7 @@ mod skript;
 mod sse;
 pub mod sync_transport;
 mod vorlesung;
+mod wiretap;
 
 pub use abruf::{hole, hole_api, lade_datei, AbrufFehler};
 pub use anbieter::{anfrage_aus, bezahlt, bezahlt_mit_aufwand, zug_aus, Anbieter};
@@ -123,6 +124,10 @@ pub use sync_transport::{
     WebDavAuth, WebDavKonfig, WebDavSpeicher, STANDARD_S3_REGION,
 };
 pub use vorlesung::{abschnitte_anfrage, abschnitte_erstellen, Gegliedert, ABSCHNITTE_MAX_TOKENS};
+pub use wiretap::{
+    bereinige_endpunkt, serialisiere_einmal, HttpWireAufnahme, WahrheitsGrenze, Wiretap,
+    MAX_WIRETAP_ANTWORT_BYTES,
+};
 
 pub const API_URL: &str = "https://api.anthropic.com";
 pub const API_VERSION: &str = "2026-10-21";
@@ -300,6 +305,7 @@ pub struct Client {
     verbindung: Option<String>,
     vorab: Option<sse::Vorab>,
     lebenszeichen: Option<sse::Lebenszeichen>,
+    wiretap: Option<wiretap::Wiretap>,
 }
 
 /// Never prints the key.
@@ -324,6 +330,7 @@ impl Client {
             verbindung: None,
             vorab: None,
             lebenszeichen: None,
+            wiretap: None,
         })
     }
 
@@ -344,6 +351,12 @@ impl Client {
     /// events (LV1982).
     pub fn mit_lebenszeichen(mut self, lebenszeichen: sse::Lebenszeichen) -> Self {
         self.lebenszeichen = Some(lebenszeichen);
+        self
+    }
+
+    /// Zero-copy HTTP wiretap receiving the exact serialized `Bytes` request body and response stream.
+    pub fn mit_wiretap(mut self, wiretap: wiretap::Wiretap) -> Self {
+        self.wiretap = Some(wiretap);
         self
     }
 
@@ -432,32 +445,92 @@ impl Client {
             "{}/v1/messages",
             self.konfig.basis_url.trim_end_matches('/')
         );
-        let antwort = self
+        let body = self.body_mit_aufwand(anfrage, aufwand);
+        let request_bytes = wiretap::serialisiere_einmal(&body);
+        let start = std::time::Instant::now();
+        let antwort = match self
             .http
-            .post(url)
+            .post(&url)
             .header("x-api-key", self.key_header()?)
             .header("anthropic-version", API_VERSION)
             .header("content-type", "application/json")
-            .body(self.body_mit_aufwand(anfrage, aufwand).to_string())
+            .body(request_bytes.clone())
             .send()
             .await
-            .map_err(netzfehler)?;
+            .map_err(netzfehler)
+        {
+            Ok(a) => a,
+            Err(e) => {
+                wiretap::melde_http_wire(
+                    self.wiretap.as_ref(),
+                    "anthropic",
+                    &self.konfig.modell,
+                    &url,
+                    request_bytes,
+                    None,
+                    None,
+                    start,
+                    Some(e.to_string()),
+                );
+                return Err(e);
+            }
+        };
 
-        let antwort = nur_ok(antwort).await?;
+        let status = antwort.status().as_u16();
+        let antwort = match nur_ok(antwort).await {
+            Ok(a) => a,
+            Err(e) => {
+                wiretap::melde_http_wire(
+                    self.wiretap.as_ref(),
+                    "anthropic",
+                    &self.konfig.modell,
+                    &url,
+                    request_bytes,
+                    Some(status),
+                    None,
+                    start,
+                    Some(e.to_string()),
+                );
+                return Err(e);
+            }
+        };
         if let Some(l) = &self.lebenszeichen {
             l();
         }
         let mut sammler = Sammler::neu(&self.konfig.modell, self.konfig.max_tokens)
             .mit_vorab(self.vorab.clone())
             .mit_lebenszeichen(self.lebenszeichen.clone());
+        let mut wire_antwort = self
+            .wiretap
+            .as_ref()
+            .map(|_| wiretap::AntwortSammler::neu());
         let mut antwort = antwort;
-        loop {
+        let ergebnis = loop {
             match antwort.chunk().await {
-                Ok(Some(stueck)) => sammler.stueck(&stueck, text)?,
-                Ok(None) => return sammler.ende(),
-                Err(e) => return Err(sammler.abbruch(&e.without_url().to_string())),
+                Ok(Some(stueck)) => {
+                    if let Some(buf) = wire_antwort.as_mut() {
+                        buf.push(&stueck);
+                    }
+                    if let Err(e) = sammler.stueck(&stueck, text) {
+                        break Err(e);
+                    }
+                }
+                Ok(None) => break sammler.ende(),
+                Err(e) => break Err(sammler.abbruch(&e.without_url().to_string())),
             }
-        }
+        };
+        wiretap::melde_http_wire(
+            self.wiretap.as_ref(),
+            "anthropic",
+            &self.konfig.modell,
+            &url,
+            request_bytes,
+            Some(status),
+            wire_antwort,
+            start,
+            ergebnis.as_ref().err().map(ToString::to_string),
+        );
+        ergebnis
     }
 }
 

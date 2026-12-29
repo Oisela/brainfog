@@ -3183,6 +3183,7 @@ name = "lern-app"
 version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
+ "bytes",
  "chrono",
  "cpal",
  "image",
@@ -3197,6 +3198,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
@@ -3245,6 +3247,7 @@ name = "lern-ki-http"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bytes",
  "chrono",
  "futures-util",
  "hmac",
