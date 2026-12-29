@@ -38,14 +38,40 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function basisCss(dunkel: boolean): string {
-  const bg = dunkel ? "#1e2123" : "#fbfcfc";
-  const fg = dunkel ? "#e6e8ea" : "#1a1d23";
-  const muted = dunkel ? "#9ea5ae" : "#5c636e";
-  const rule = dunkel ? "#3b4147" : "#cdd1d5";
-  const accent = dunkel ? "#a7c0ab" : "#4a5d4e";
+interface SandboxFarben {
+  bg: string;
+  fg: string;
+  muted: string;
+  rule: string;
+  accent: string;
+}
+
+function leseRootToken(
+  stil: CSSStyleDeclaration | null,
+  name: string,
+  fallback: string,
+): string {
+  const wert = stil?.getPropertyValue(name).trim() ?? "";
+  return wert || fallback;
+}
+
+function leseSandboxFarben(dunkel: boolean): SandboxFarben {
+  const stil =
+    typeof document !== "undefined" && typeof getComputedStyle === "function"
+      ? getComputedStyle(document.documentElement)
+      : null;
+  return {
+    bg: leseRootToken(stil, "--sheet", dunkel ? "#1e2123" : "#fbfcfc"),
+    fg: leseRootToken(stil, "--ink", dunkel ? "#e6e8ea" : "#1a1d23"),
+    muted: leseRootToken(stil, "--muted", dunkel ? "#9ea5ae" : "#5c636e"),
+    rule: leseRootToken(stil, "--rule", dunkel ? "#3b4147" : "#cdd1d5"),
+    accent: leseRootToken(stil, "--accent", dunkel ? "#a7c0ab" : "#4a5d4e"),
+  };
+}
+
+function basisCss(dunkel: boolean, farben: SandboxFarben = leseSandboxFarben(dunkel)): string {
   return [
-    `:root{color-scheme:${dunkel ? "dark" : "light"};--bg:${bg};--fg:${fg};--muted:${muted};--rule:${rule};--accent:${accent};}`,
+    `:root{color-scheme:${dunkel ? "dark" : "light"};--bg:${farben.bg};--fg:${farben.fg};--muted:${farben.muted};--rule:${farben.rule};--accent:${farben.accent};}`,
     `*{box-sizing:border-box;}`,
     `html,body{margin:0;padding:12px;background:var(--bg);color:var(--fg);font:13px/1.45 system-ui,-apple-system,sans-serif;overflow-wrap:anywhere;}`,
     `svg{max-width:100%;height:auto;display:block;}`,
@@ -60,6 +86,7 @@ function basisCss(dunkel: boolean): string {
 export function baueSandboxDokument(
   variante: FeedbackVorschauVariante,
   dunkel: boolean,
+  farben?: SandboxFarben,
 ): SandboxDokumentErgebnis {
   const html = variante.html?.trim() ?? "";
   const svg = variante.svg?.trim() ?? "";
@@ -94,7 +121,7 @@ export function baueSandboxDokument(
     '<meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${VORSCHAU_SANDBOX_CSP}">`,
     `<title>${titel}</title>`,
-    `<style>${basisCss(dunkel)}${css ? `\n${css}` : ""}</style>`,
+    `<style>${basisCss(dunkel, farben)}${css ? `\n${css}` : ""}</style>`,
     "</head>",
     `<body>${koerper}</body>`,
     "</html>",
@@ -120,12 +147,16 @@ export function VorschauSandbox({ variante }: Props) {
   const [iframeFehler, setIframeFehler] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const dunkel = istDunkelAktiv();
+  const { bg, fg, muted, rule, accent } = leseSandboxFarben(dunkel);
 
   useEffect(() => {
     setIframeFehler(false);
   }, [variante.id, variante.html, variante.svg, variante.css]);
 
-  const ergebnis = useMemo(() => baueSandboxDokument(variante, dunkel), [variante, dunkel]);
+  const ergebnis = useMemo(
+    () => baueSandboxDokument(variante, dunkel, { bg, fg, muted, rule, accent }),
+    [variante, dunkel, bg, fg, muted, rule, accent],
+  );
 
   useEffect(() => {
     const el = iframeRef.current;
