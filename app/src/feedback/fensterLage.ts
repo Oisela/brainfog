@@ -22,6 +22,15 @@ export interface FeedbackFensterLage {
   height?: number;
 }
 
+export interface ViewportGrenzen {
+  randX: number;
+  randY: number;
+  maxBreite: number;
+  maxHoehe: number;
+  minBreite: number;
+  minHoehe: number;
+}
+
 const STANDARD_LAGE: FeedbackFensterLage = { seite: "rechts" };
 
 const klemme = (wert: number, min: number, max: number) => Math.min(Math.max(wert, min), max);
@@ -34,6 +43,40 @@ const positiveZahl = (v: unknown): number | undefined => {
   return n !== undefined && n > 0 ? n : undefined;
 };
 
+/** Normalizes any untrusted or partial placement record into rounded, valid fields. */
+function normalisiereLage(p: Record<string, unknown>): FeedbackFensterLage {
+  const ergebnis: FeedbackFensterLage = {
+    seite: p.seite === "links" ? "links" : "rechts",
+  };
+  const x = endlicheZahl(p.x);
+  const y = endlicheZahl(p.y);
+  if (x !== undefined && y !== undefined) {
+    ergebnis.x = Math.round(x);
+    ergebnis.y = Math.round(y);
+  }
+  const width = positiveZahl(p.width);
+  const height = positiveZahl(p.height);
+  if (width !== undefined) ergebnis.width = Math.round(width);
+  if (height !== undefined) ergebnis.height = Math.round(height);
+  return ergebnis;
+}
+
+/** Shared viewport margins and min/max size bounds for clamping and interactive resizing. */
+export function viewportGrenzen(viewport: Viewport): ViewportGrenzen {
+  const randX = viewport.breite > FEEDBACK_VIEWPORT_RAND * 2 ? FEEDBACK_VIEWPORT_RAND : 0;
+  const randY = viewport.hoehe > FEEDBACK_VIEWPORT_RAND * 2 ? FEEDBACK_VIEWPORT_RAND : 0;
+  const maxBreite = Math.max(1, Math.floor(viewport.breite - randX * 2));
+  const maxHoehe = Math.max(1, Math.floor(viewport.hoehe - randY * 2));
+  return {
+    randX,
+    randY,
+    maxBreite,
+    maxHoehe,
+    minBreite: Math.min(FEEDBACK_MIN_BREITE, maxBreite),
+    minHoehe: Math.min(FEEDBACK_MIN_HOEHE, maxHoehe),
+  };
+}
+
 /** Reads the persisted feedback window placement and size; falls back cleanly on corrupt or missing data. */
 export function liesFeedbackLage(): FeedbackFensterLage {
   const raw = lies(FEEDBACK_LAGE_KEY);
@@ -41,21 +84,7 @@ export function liesFeedbackLage(): FeedbackFensterLage {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ...STANDARD_LAGE };
-    const p = parsed as Record<string, unknown>;
-    const ergebnis: FeedbackFensterLage = {
-      seite: p.seite === "links" ? "links" : "rechts",
-    };
-    const x = endlicheZahl(p.x);
-    const y = endlicheZahl(p.y);
-    if (x !== undefined && y !== undefined) {
-      ergebnis.x = Math.round(x);
-      ergebnis.y = Math.round(y);
-    }
-    const width = positiveZahl(p.width);
-    const height = positiveZahl(p.height);
-    if (width !== undefined) ergebnis.width = Math.round(width);
-    if (height !== undefined) ergebnis.height = Math.round(height);
-    return ergebnis;
+    return normalisiereLage(parsed as Record<string, unknown>);
   } catch {
     return { ...STANDARD_LAGE };
   }
@@ -63,20 +92,7 @@ export function liesFeedbackLage(): FeedbackFensterLage {
 
 /** Persists the current feedback window placement and size to localStorage. */
 export function schreibFeedbackLage(lage: FeedbackFensterLage): void {
-  const daten: FeedbackFensterLage = {
-    seite: lage.seite === "links" ? "links" : "rechts",
-  };
-  const x = endlicheZahl(lage.x);
-  const y = endlicheZahl(lage.y);
-  if (x !== undefined && y !== undefined) {
-    daten.x = Math.round(x);
-    daten.y = Math.round(y);
-  }
-  const width = positiveZahl(lage.width);
-  const height = positiveZahl(lage.height);
-  if (width !== undefined) daten.width = Math.round(width);
-  if (height !== undefined) daten.height = Math.round(height);
-  schreib(FEEDBACK_LAGE_KEY, JSON.stringify(daten));
+  schreib(FEEDBACK_LAGE_KEY, JSON.stringify(normalisiereLage(lage as unknown as Record<string, unknown>)));
 }
 
 /**
@@ -98,12 +114,7 @@ export function klemmeFeedbackLage(
     return { ...lage, seite };
   }
 
-  const randX = viewport.breite > FEEDBACK_VIEWPORT_RAND * 2 ? FEEDBACK_VIEWPORT_RAND : 0;
-  const randY = viewport.hoehe > FEEDBACK_VIEWPORT_RAND * 2 ? FEEDBACK_VIEWPORT_RAND : 0;
-  const maxBreite = Math.max(1, Math.floor(viewport.breite - randX * 2));
-  const maxHoehe = Math.max(1, Math.floor(viewport.hoehe - randY * 2));
-  const minBreite = Math.min(FEEDBACK_MIN_BREITE, maxBreite);
-  const minHoehe = Math.min(FEEDBACK_MIN_HOEHE, maxHoehe);
+  const { randX, randY, maxBreite, maxHoehe, minBreite, minHoehe } = viewportGrenzen(viewport);
 
   const widthRaw = positiveZahl(lage.width);
   const heightRaw = positiveZahl(lage.height);

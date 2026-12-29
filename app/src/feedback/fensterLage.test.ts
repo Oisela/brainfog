@@ -8,6 +8,7 @@ import {
   klemmeFeedbackLage,
   liesFeedbackLage,
   schreibFeedbackLage,
+  viewportGrenzen,
 } from "./fensterLage";
 
 describe("fensterLage", () => {
@@ -113,5 +114,24 @@ describe("fensterLage", () => {
     expect(geklemmt.height).toBeUndefined();
     expect(geklemmt.x).toBe(800 - 420 - FEEDBACK_VIEWPORT_RAND);
     expect(geklemmt.y).toBe(600 - 480 - FEEDBACK_VIEWPORT_RAND);
+  });
+
+  it("computes consistent viewport margins and min/max bounds for normal and tiny viewports", () => {
+    expect(viewportGrenzen({ breite: 1280, hoehe: 720 })).toEqual({
+      randX: FEEDBACK_VIEWPORT_RAND,
+      randY: FEEDBACK_VIEWPORT_RAND,
+      maxBreite: 1280 - FEEDBACK_VIEWPORT_RAND * 2,
+      maxHoehe: 720 - FEEDBACK_VIEWPORT_RAND * 2,
+      minBreite: FEEDBACK_MIN_BREITE,
+      minHoehe: FEEDBACK_MIN_HOEHE,
+    });
+    expect(viewportGrenzen({ breite: 20, hoehe: 20 })).toEqual({
+      randX: 0,
+      randY: 0,
+      maxBreite: 20,
+      maxHoehe: 20,
+      minBreite: 20,
+      minHoehe: 20,
+    });
   });
 });

@@ -1219,6 +1219,189 @@ describe("dialog and round button", () => {
       expect(dialog.style.left).toBe("");
       expect(localStorage.getItem(FEEDBACK_LAGE_KEY)).toBeNull();
     });
+
+    it("resizes from top-left (nw) keeping bottom-right anchored and sets dedicated root classes", async () => {
+      await act(async () => void fordereFeedbackAn());
+      const dialog = document.querySelector<HTMLDivElement>(".feedback")!;
+      vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+        left: 800,
+        top: 200,
+        right: 1220,
+        bottom: 660,
+        width: 420,
+        height: 460,
+        x: 800,
+        y: 200,
+        toJSON: () => ({}),
+      });
+
+      const griffNw = dialog.querySelector<HTMLElement>('[data-testid="feedback-groesse-griff-nw"]')!;
+      expect(griffNw).not.toBeNull();
+
+      await act(async () => {
+        griffNw.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 800, clientY: 200, pointerId: 4 }));
+        expect(document.documentElement.classList.contains("feedback-groesse-zieht")).toBe(true);
+        expect(document.documentElement.classList.contains("zieht")).toBe(false);
+        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 700, clientY: 140, pointerId: 4 }));
+      });
+      // Bottom-right corner (1220, 660) stays anchored while top-left tracks pointer to (700, 140).
+      expect(dialog.style.left).toBe("700px");
+      expect(dialog.style.top).toBe("140px");
+      expect(dialog.style.width).toBe("520px");
+      expect(dialog.style.height).toBe("520px");
+
+      await act(async () => {
+        window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 700, clientY: 140, pointerId: 4 }));
+      });
+      expect(document.documentElement.classList.contains("feedback-groesse-zieht")).toBe(false);
+      expect(JSON.parse(localStorage.getItem(FEEDBACK_LAGE_KEY)!)).toMatchObject({
+        x: 700,
+        y: 140,
+        width: 520,
+        height: 520,
+      });
+    });
+
+    it("anchors top-left when resizing bottom-right (se) directly from docked default state", async () => {
+      await act(async () => void fordereFeedbackAn());
+      const dialog = document.querySelector<HTMLDivElement>(".feedback")!;
+      vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+        left: 740,
+        top: 180,
+        right: 1160,
+        bottom: 640,
+        width: 420,
+        height: 460,
+        x: 740,
+        y: 180,
+        toJSON: () => ({}),
+      });
+      const griffSe = dialog.querySelector<HTMLElement>('[data-testid="feedback-groesse-griff"]')!;
+      await act(async () => {
+        griffSe.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 1160, clientY: 640, pointerId: 5 }));
+        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 1240, clientY: 690, pointerId: 5 }));
+        window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 1240, clientY: 690, pointerId: 5 }));
+      });
+      // Top-left stays at (740, 180) so bottom-right tracks the pointer (+80, +50) cleanly.
+      expect(dialog.style.left).toBe("740px");
+      expect(dialog.style.top).toBe("180px");
+      expect(dialog.style.right).toBe("auto");
+      expect(dialog.style.bottom).toBe("auto");
+      expect(dialog.style.width).toBe("500px");
+      expect(dialog.style.height).toBe("510px");
+    });
+
+    it("reverts state, clears root class and skips storage on pointercancel or unmount mid-drag", async () => {
+      localStorage.setItem(FEEDBACK_LAGE_KEY, JSON.stringify({ seite: "rechts", x: 300, y: 120, width: 420, height: 400 }));
+      await act(async () => root.unmount());
+      root = createRoot(box);
+      await act(async () => root.render(<Huelle />));
+      await act(async () => void fordereFeedbackAn());
+
+      const dialog = document.querySelector<HTMLDivElement>(".feedback")!;
+      const kopf = dialog.querySelector<HTMLDivElement>(".feedback-kopf")!;
+      vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+        left: 300,
+        top: 120,
+        right: 720,
+        bottom: 520,
+        width: 420,
+        height: 400,
+        x: 300,
+        y: 120,
+        toJSON: () => ({}),
+      });
+
+      await act(async () => {
+        kopf.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 340, clientY: 135, pointerId: 6 }));
+        expect(document.documentElement.classList.contains("feedback-zieht")).toBe(true);
+        expect(document.documentElement.classList.contains("zieht")).toBe(false);
+        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 500, clientY: 220, pointerId: 6 }));
+      });
+      expect(dialog.style.left).toBe("460px");
+
+      // OS/touch pointercancel reverts both DOM state and ref to the pre-drag placement.
+      await act(async () => {
+        window.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: 6 }));
+      });
+      expect(document.documentElement.classList.contains("feedback-zieht")).toBe(false);
+      expect(dialog.style.left).toBe("300px");
+      expect(dialog.style.top).toBe("120px");
+      expect(JSON.parse(localStorage.getItem(FEEDBACK_LAGE_KEY)!)).toMatchObject({ x: 300, y: 120 });
+
+      // Unmounting mid-drag cleans up root class and pointer listeners without saving.
+      await act(async () => {
+        kopf.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 340, clientY: 135, pointerId: 7 }));
+        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 520, clientY: 240, pointerId: 7 }));
+      });
+      expect(document.documentElement.classList.contains("feedback-zieht")).toBe(true);
+      await act(async () => root.unmount());
+      expect(document.documentElement.classList.contains("feedback-zieht")).toBe(false);
+      expect(JSON.parse(localStorage.getItem(FEEDBACK_LAGE_KEY)!)).toMatchObject({ x: 300, y: 120 });
+
+      // Remount cleanly for afterEach.
+      root = createRoot(box);
+      await act(async () => root.render(<Huelle />));
+    });
+
+    it("keeps header, footer and corner grips outside the scrollable body at minimum height and caps dragged growth", async () => {
+      localStorage.setItem(FEEDBACK_LAGE_KEY, JSON.stringify({ seite: "rechts", x: 100, y: 248, width: 420, height: 220 }));
+      await act(async () => root.unmount());
+      root = createRoot(box);
+      await act(async () => root.render(<Huelle />));
+      await act(async () => void fordereFeedbackAn());
+
+      const dialog = document.querySelector<HTMLDivElement>(".feedback")!;
+      const inhalt = dialog.querySelector<HTMLDivElement>('[data-testid="feedback-inhalt"]')!;
+      const kopf = dialog.querySelector<HTMLDivElement>(".feedback-kopf")!;
+      const fuss = dialog.querySelector<HTMLDivElement>(".feedback-fuss")!;
+      const griffSe = dialog.querySelector<HTMLElement>('[data-testid="feedback-groesse-griff"]')!;
+      const griffNw = dialog.querySelector<HTMLElement>('[data-testid="feedback-groesse-griff-nw"]')!;
+
+      // Header, footer and both resize grips stay fixed outside the scrolling form body.
+      expect(inhalt).not.toBeNull();
+      expect(inhalt.contains(kopf)).toBe(false);
+      expect(inhalt.contains(fuss)).toBe(false);
+      expect(inhalt.contains(griffSe)).toBe(false);
+      expect(inhalt.contains(griffNw)).toBe(false);
+      expect(inhalt.contains(dialog.querySelector("textarea")!)).toBe(true);
+      expect(dialog.style.height).toBe("220px");
+      expect(dialog.style.maxHeight).toBe("calc(100vh - 260px)");
+
+      // Dragged without custom height: maxHeight still bounds growing content from top = y so footer stays in viewport.
+      localStorage.setItem(FEEDBACK_LAGE_KEY, JSON.stringify({ seite: "rechts", x: 200, y: 248 }));
+      await act(async () => knopf("Schließen").click());
+      await act(async () => void fordereFeedbackAn());
+      const nachDrag = document.querySelector<HTMLDivElement>(".feedback")!;
+      expect(nachDrag.style.top).toBe("248px");
+      expect(nachDrag.style.height).toBe("");
+      expect(nachDrag.style.maxHeight).toBe("calc(100vh - 260px)");
+
+      // Clearing storage externally resets placement on next open.
+      localStorage.removeItem(FEEDBACK_LAGE_KEY);
+      await act(async () => knopf("Schließen").click());
+      await act(async () => void fordereFeedbackAn());
+      const zurueck = document.querySelector<HTMLDivElement>(".feedback")!;
+      expect(zurueck.style.left).toBe("");
+      expect(zurueck.style.top).toBe("");
+      expect(zurueck.style.maxHeight).toBe("");
+    });
+
+    it("uses --feedback-max-breite instead of inline width when docked with a saved width", async () => {
+      localStorage.setItem(FEEDBACK_LAGE_KEY, JSON.stringify({ seite: "rechts", x: 200, y: 120, width: 520, height: 420 }));
+      await act(async () => root.unmount());
+      root = createRoot(box);
+      await act(async () => root.render(<Huelle />));
+      await act(async () => void fordereFeedbackAn());
+
+      // Switching side docks the dialog while preserving saved width via CSS custom property so tutor-clamp stays active.
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="feedback-seite-wechseln"]')!.click());
+      const dialog = document.querySelector<HTMLDivElement>(".feedback")!;
+      expect(dialog.style.left).toBe("");
+      expect(dialog.style.width).toBe("");
+      expect(dialog.style.getPropertyValue("--feedback-max-breite")).toBe("520px");
+      expect(dialog.style.height).toBe("420px");
+    });
   });
 });
 
@@ -1250,6 +1433,7 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     hansSpalte?: number;
     devWeit?: boolean;
     seite?: "links" | "rechts";
+    maxBreite?: number;
   }) {
     const win = new Window({ innerWidth: opts.vw, innerHeight: opts.vh ?? 720 });
     const doc = win.document;
@@ -1267,7 +1451,8 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     doc.head.appendChild(style);
     const fbKlasse = opts.devWeit ? "feedback feedback-dev-weit" : "feedback";
     const seiteAttr = opts.seite ? ` data-seite="${opts.seite}"` : "";
-    doc.body.innerHTML = `${opts.html}<div class="${fbKlasse}"${seiteAttr} role="dialog"></div>`;
+    const stilAttr = opts.maxBreite !== undefined ? ` style="--feedback-max-breite: ${opts.maxBreite}px"` : "";
+    doc.body.innerHTML = `${opts.html}<div class="${fbKlasse}"${seiteAttr}${stilAttr} role="dialog"></div>`;
     const fb = doc.querySelector(".feedback")!;
     const cs = win.getComputedStyle(fb);
     const width = berechnePx(cs.width, opts.vw);
@@ -1414,6 +1599,30 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     expect(dev800.rightRaw).toBe("auto");
     expect(dev800.width).toBe(776);
     expect(dev800.rechteKante).toBeLessThanOrEqual(800 - 12);
+  });
+
+  it("clamps a docked custom width (--feedback-max-breite) beside an open right-docked tutor without left clipping", () => {
+    const offenMitReiter =
+      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
+
+    // 800x720 with 520px saved docked width and open right tutor (280px, right=296px): clamps to 488px, left=16px.
+    const r800 = messeFeedback({ vw: 800, vh: 720, html: offenMitReiter, hansSpalte: 410, maxBreite: 520 });
+    expect(r800.left).toBeGreaterThanOrEqual(16);
+    expect(r800.rechteKante).toBeLessThanOrEqual(800 - 280 - 16);
+    expect(r800.width).toBeLessThanOrEqual(520);
+
+    // 1024x720 with wide dragged tutor (614px, right=630px) and 520px saved docked width: clamps cleanly, never clips left.
+    const r1024 = messeFeedback({ vw: 1024, vh: 720, html: offenMitReiter, hansSpalte: 614, maxBreite: 520 });
+    expect(r1024.left).toBeGreaterThanOrEqual(16);
+    expect(r1024.rechteKante).toBeLessThanOrEqual(1024 - 614 - 16);
+    expect(r1024.width).toBeGreaterThanOrEqual(280);
+  });
+
+  it("never makes .feedback itself vertically scrollable so header, footer and corner grips stay fixed", () => {
+    const ohneKommentare = feedbackCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(ohneKommentare).toMatch(/\.feedback\s*\{[^}]*overflow:\s*hidden;/);
+    expect(ohneKommentare).toMatch(/\.feedback-inhalt\s*\{[^}]*overflow-y:\s*auto;/);
+    expect(ohneKommentare).not.toMatch(/\.feedback\[data-groesse\]\s*\{[^}]*overflow-y:\s*auto/);
   });
 
   it("never uses nested :has() selectors in feedback.css (CSS Selectors Level 4)", () => {

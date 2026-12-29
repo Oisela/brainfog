@@ -7,9 +7,10 @@
   bottom: var(--s4);
   z-index: var(--z-feedback);
   box-sizing: border-box;
-  width: calc(min(420px, calc(100vw - var(--ecke-rechts) - var(--s4))));
+  width: calc(min(var(--feedback-max-breite, 420px), calc(100vw - var(--ecke-rechts) - var(--s4))));
   max-width: calc(100vw - var(--s3) * 2);
   max-height: calc(100vh - var(--s3) * 2);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: var(--s2);
@@ -21,19 +22,32 @@
   font-family: var(--sans);
   animation: feedback-ein 110ms ease-out;
 }
-/* Floating dialog only scrolls when shrunk below its natural content height; avoid a permanent right gutter strip (D8). */
-.feedback[data-groesse] {
+/* Scrollable form body between fixed header and footer; only scrolls when shrunk or overflowing,
+   so keep right edges aligned with header/footer instead of reserving a permanent gutter strip (D8). */
+.feedback-inhalt {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s-fein);
+  margin: calc(var(--s-fein) * -1);
+}
+.feedback-inhalt > * {
+  flex-shrink: 0;
 }
 .feedback[data-groesse] .feedback-feld-box {
-  flex: 1 1 auto;
+  flex: 1 0 auto;
+  min-height: 88px;
   display: flex;
   flex-direction: column;
 }
 .feedback[data-groesse] .feedback-feld-box textarea {
   flex: 1 1 auto;
   max-height: none;
+  resize: none;
 }
 .feedback[data-groesse] .feedback-dev-ansicht,
 .feedback[data-groesse] .feedback-dev-layout {
@@ -52,25 +66,51 @@
   width: 16px;
   height: 16px;
 }
-.feedback-groesse-griff::after {
+.feedback-groesse-griff-oben {
+  left: 0;
+  top: 0;
+  width: 14px;
+  height: 14px;
+}
+.feedback-groesse-griff::after,
+.feedback-groesse-griff-oben::after {
   content: "";
   position: absolute;
-  right: var(--s1);
-  bottom: var(--s1);
   width: 7px;
   height: 7px;
+}
+.feedback-groesse-griff::after {
+  right: var(--s1);
+  bottom: var(--s1);
   border-right: 2px solid var(--rule-stark);
   border-bottom: 2px solid var(--rule-stark);
   border-bottom-right-radius: var(--r-xs);
 }
-.feedback-groesse-griff:hover::after {
+.feedback-groesse-griff-oben::after {
+  left: var(--s1);
+  top: var(--s1);
+  border-left: 2px solid var(--rule-stark);
+  border-top: 2px solid var(--rule-stark);
+  border-top-left-radius: var(--r-xs);
+}
+.feedback-groesse-griff:hover::after,
+.feedback-groesse-griff-oben:hover::after {
   border-color: var(--muted);
 }
-.feedback-groesse-griff-oben {
-  left: 0;
-  top: 0;
-  width: 12px;
-  height: 12px;
+/* Dedicated root classes while dragging or resizing the feedback dialog so unrelated splitters stay untouched. */
+:root.feedback-zieht,
+:root.feedback-groesse-zieht {
+  user-select: none;
+}
+:root.feedback-zieht {
+  cursor: grabbing;
+}
+:root.feedback-groesse-zieht {
+  cursor: nwse-resize;
+}
+:root.feedback-zieht iframe,
+:root.feedback-groesse-zieht iframe {
+  pointer-events: none;
 }
 /* User-chosen left placement so the dialog clears content on the right or under the capture area (3042). */
 .feedback[data-seite="links"] {
@@ -909,7 +949,7 @@
 
 .feedback.feedback-dev-weit {
   --feedback-max-breite: 760px;
-  width: calc(min(760px, calc(100vw - var(--s4) * 2)));
+  width: calc(min(var(--feedback-max-breite, 760px), calc(100vw - var(--s4) * 2)));
   max-height: calc(100vh - var(--s4) * 2);
 }
 
@@ -970,6 +1010,7 @@
 }
 
 .feedback-dev-ansicht {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: var(--s2);

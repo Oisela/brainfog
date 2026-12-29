@@ -28,19 +28,16 @@ import { lageSchluessel, markiertesBild, nimmBildschirm, ohnePrefix, type Bildsc
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { MeldungsPlatz } from "../sprache/meldung";
 import { istEntwicklerModusAn, useEntwicklerModus } from "../einstellungen/entwickler";
-import { lies } from "../einstellungen/speicher";
 import { aktionFuer } from "../layout/tastatur";
 import { FeedbackThreadAnsicht } from "./FeedbackThreadAnsicht";
 import {
-  FEEDBACK_LAGE_KEY,
-  FEEDBACK_MIN_BREITE,
-  FEEDBACK_MIN_HOEHE,
   FEEDBACK_STANDARD_BREITE,
   FEEDBACK_STANDARD_HOEHE,
   FEEDBACK_VIEWPORT_RAND,
   klemmeFeedbackLage,
   liesFeedbackLage,
   schreibFeedbackLage,
+  viewportGrenzen,
   type FeedbackFensterLage,
   type Viewport,
 } from "./fensterLage";
@@ -295,11 +292,9 @@ export function FeedbackOverlay({
       return;
     }
     setViewport(leseViewport());
-    if (lies(FEEDBACK_LAGE_KEY) !== null) {
-      const geladen = liesFeedbackLage();
-      fensterLageRef.current = geladen;
-      setFensterLage(geladen);
-    }
+    const geladen = liesFeedbackLage();
+    fensterLageRef.current = geladen;
+    setFensterLage(geladen);
     if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
       void ladeFeedbackAntworten();
       if (istEntwicklerModusAn()) void ladeDevBadge();
@@ -442,7 +437,7 @@ export function FeedbackOverlay({
     if (b > 0 && h > 0) {
       setGemessen((alt) => (alt && alt.breite === b && alt.hoehe === h ? alt : { breite: b, hoehe: h }));
     }
-  }, [offen, markieren, ansicht, ungelesen.length]);
+  }, [offen, markieren, ansicht, ungelesen.length, markierungen.length, anhaenge.length, istExtern, fehler, bildFehler]);
 
   useEffect(
     () => () => {
@@ -721,44 +716,44 @@ export function FeedbackOverlay({
     schreibFeedbackLage(neu);
   }
 
-  function starteVerschieben(e: ReactPointerEvent<HTMLDivElement>) {
-    if (e.button !== 0) return;
-    if (e.target instanceof Element && e.target.closest("button, [role='tab'], input, a")) return;
-    const el = dialogRef.current;
-    if (!el) return;
-    e.preventDefault();
-    ziehAbbruchRef.current?.();
+  function aktuelleStartBox(el: HTMLDivElement, basis: FeedbackFensterLage, vp: Viewport) {
     const rect = el.getBoundingClientRect();
-    const vp = leseViewport();
-    const startB = rect.width || geklemmt.width || FEEDBACK_STANDARD_BREITE;
-    const startH = rect.height || geklemmt.height || FEEDBACK_STANDARD_HOEHE;
-    const startLeft =
+    const breite = rect.width || basis.width || FEEDBACK_STANDARD_BREITE;
+    const hoehe = rect.height || basis.height || FEEDBACK_STANDARD_HOEHE;
+    const left =
       rect.width > 0
         ? rect.left
-        : (geklemmt.x ?? Math.max(FEEDBACK_VIEWPORT_RAND, vp.breite - startB - FEEDBACK_VIEWPORT_RAND));
-    const startTop =
+        : (basis.x ??
+          (basis.seite === "links"
+            ? FEEDBACK_VIEWPORT_RAND
+            : Math.max(FEEDBACK_VIEWPORT_RAND, vp.breite - breite - FEEDBACK_VIEWPORT_RAND)));
+    const top =
       rect.height > 0
         ? rect.top
-        : (geklemmt.y ?? Math.max(FEEDBACK_VIEWPORT_RAND, vp.hoehe - startH - FEEDBACK_VIEWPORT_RAND));
-    const startX = e.clientX;
-    const startY = e.clientY;
-    let verschoben = false;
-    let letzteLage = fensterLageRef.current;
+        : (basis.y ?? Math.max(FEEDBACK_VIEWPORT_RAND, vp.hoehe - hoehe - FEEDBACK_VIEWPORT_RAND));
+    return { left, top, breite, hoehe };
+  }
 
-    document.documentElement.classList.add("zieht");
+  function starteZiehen(
+    rootKlasse: "feedback-zieht" | "feedback-groesse-zieht",
+    startX: number,
+    startY: number,
+    berechne: (dx: number, dy: number, vp: Viewport) => FeedbackFensterLage,
+  ) {
+    ziehAbbruchRef.current?.();
+    const ausgangsLage = fensterLageRef.current;
+    let geaendert = false;
+    let letzteLage = ausgangsLage;
+
+    document.documentElement.classList.add(rootKlasse);
     setBewegt(true);
 
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
-      if (!verschoben && Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-      verschoben = true;
-      const aktuellVp = leseViewport();
-      const naechste = klemmeFeedbackLage(
-        { ...fensterLageRef.current, x: startLeft + dx, y: startTop + dy },
-        aktuellVp,
-        { breite: startB, hoehe: startH },
-      );
+      if (!geaendert && Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      geaendert = true;
+      const naechste = berechne(dx, dy, leseViewport());
       letzteLage = naechste;
       fensterLageRef.current = naechste;
       setFensterLage(naechste);
@@ -768,10 +763,15 @@ export function FeedbackOverlay({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
-      document.documentElement.classList.remove("zieht");
+      document.documentElement.classList.remove(rootKlasse);
       setBewegt(false);
       ziehAbbruchRef.current = null;
-      if (speichern && verschoben) schreibFeedbackLage(letzteLage);
+      if (speichern && geaendert) {
+        schreibFeedbackLage(letzteLage);
+      } else if (!speichern && geaendert) {
+        fensterLageRef.current = ausgangsLage;
+        setFensterLage(ausgangsLage);
+      }
     };
     const onUp = () => beende(true);
     const onCancel = () => beende(false);
@@ -780,6 +780,21 @@ export function FeedbackOverlay({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
+  }
+
+  function starteVerschieben(e: ReactPointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    if (e.target instanceof Element && e.target.closest("button, [role='tab'], input, a")) return;
+    const el = dialogRef.current;
+    if (!el) return;
+    e.preventDefault();
+    const { left: startLeft, top: startTop, breite: startB, hoehe: startH } = aktuelleStartBox(el, geklemmt, leseViewport());
+    starteZiehen("feedback-zieht", e.clientX, e.clientY, (dx, dy, aktuellVp) =>
+      klemmeFeedbackLage({ ...fensterLageRef.current, x: startLeft + dx, y: startTop + dy }, aktuellVp, {
+        breite: startB,
+        hoehe: startH,
+      }),
+    );
   }
 
   function starteGroesse(e: ReactPointerEvent<HTMLDivElement>, ecke: "se" | "nw") {
@@ -788,97 +803,58 @@ export function FeedbackOverlay({
     if (!el) return;
     e.preventDefault();
     e.stopPropagation();
-    ziehAbbruchRef.current?.();
-    const rect = el.getBoundingClientRect();
     const vp = leseViewport();
+    const rect = el.getBoundingClientRect();
     const basis = klemmeFeedbackLage(fensterLageRef.current, vp, {
       breite: rect.width || undefined,
       hoehe: rect.height || undefined,
     });
-    const startW = rect.width || basis.width || FEEDBACK_STANDARD_BREITE;
-    const startH = rect.height || basis.height || FEEDBACK_STANDARD_HOEHE;
-    const hatFreiePos = basis.x !== undefined && basis.y !== undefined;
-    const startLeft = basis.x ?? rect.left;
-    const startTop = basis.y ?? rect.top;
+    const { left: startLeft, top: startTop, breite: startW, hoehe: startH } = aktuelleStartBox(el, basis, vp);
     const startRight = startLeft + startW;
     const startBottom = startTop + startH;
-    const startX = e.clientX;
-    const startY = e.clientY;
-    let geaendert = false;
-    let letzteLage = fensterLageRef.current;
 
-    document.documentElement.classList.add("zieht");
-    setBewegt(true);
-
-    const onMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
-      if (!geaendert && Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-      geaendert = true;
-      const aktuellVp = leseViewport();
-      const randX = aktuellVp.breite > FEEDBACK_VIEWPORT_RAND * 2 ? FEEDBACK_VIEWPORT_RAND : 0;
-      const randY = aktuellVp.hoehe > FEEDBACK_VIEWPORT_RAND * 2 ? FEEDBACK_VIEWPORT_RAND : 0;
-      const maxB = Math.max(1, Math.floor(aktuellVp.breite - randX * 2));
-      const maxH = Math.max(1, Math.floor(aktuellVp.hoehe - randY * 2));
-      const minB = Math.min(FEEDBACK_MIN_BREITE, maxB);
-      const minH = Math.min(FEEDBACK_MIN_HOEHE, maxH);
-
-      let kandidat: FeedbackFensterLage;
+    starteZiehen("feedback-groesse-zieht", e.clientX, e.clientY, (dx, dy, aktuellVp) => {
+      const { randX, randY, maxBreite, maxHoehe, minBreite, minHoehe } = viewportGrenzen(aktuellVp);
       if (ecke === "se") {
-        const grenzeB = hatFreiePos
-          ? Math.max(minB, Math.min(maxB, Math.floor(aktuellVp.breite - randX - startLeft)))
-          : maxB;
-        const grenzeH = hatFreiePos
-          ? Math.max(minH, Math.min(maxH, Math.floor(aktuellVp.hoehe - randY - startTop)))
-          : maxH;
-        const w = Math.round(Math.min(Math.max(startW + dx, minB), grenzeB));
-        const h = Math.round(Math.min(Math.max(startH + dy, minH), grenzeH));
-        kandidat = hatFreiePos
-          ? { seite: basis.seite, x: startLeft, y: startTop, width: w, height: h }
-          : { seite: basis.seite, width: w, height: h };
-      } else {
-        const grenzeB = hatFreiePos ? Math.max(minB, Math.min(maxB, Math.floor(startRight - randX))) : maxB;
-        const grenzeH = hatFreiePos ? Math.max(minH, Math.min(maxH, Math.floor(startBottom - randY))) : maxH;
-        const w = Math.round(Math.min(Math.max(startW - dx, minB), grenzeB));
-        const h = Math.round(Math.min(Math.max(startH - dy, minH), grenzeH));
-        kandidat = hatFreiePos
-          ? { seite: basis.seite, x: startRight - w, y: startBottom - h, width: w, height: h }
-          : { seite: basis.seite, width: w, height: h };
+        const grenzeB = Math.max(minBreite, Math.min(maxBreite, Math.floor(aktuellVp.breite - randX - startLeft)));
+        const grenzeH = Math.max(minHoehe, Math.min(maxHoehe, Math.floor(aktuellVp.hoehe - randY - startTop)));
+        const w = Math.round(Math.min(Math.max(startW + dx, minBreite), grenzeB));
+        const h = Math.round(Math.min(Math.max(startH + dy, minHoehe), grenzeH));
+        return klemmeFeedbackLage({ seite: basis.seite, x: startLeft, y: startTop, width: w, height: h }, aktuellVp);
       }
-      const naechste = klemmeFeedbackLage(kandidat, aktuellVp);
-      letzteLage = naechste;
-      fensterLageRef.current = naechste;
-      setFensterLage(naechste);
-    };
-
-    const beende = (speichern: boolean) => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      document.documentElement.classList.remove("zieht");
-      setBewegt(false);
-      ziehAbbruchRef.current = null;
-      if (speichern && geaendert) schreibFeedbackLage(letzteLage);
-    };
-    const onUp = () => beende(true);
-    const onCancel = () => beende(false);
-
-    ziehAbbruchRef.current = () => beende(false);
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
+      const grenzeB = Math.max(minBreite, Math.min(maxBreite, Math.floor(startRight - randX)));
+      const grenzeH = Math.max(minHoehe, Math.min(maxHoehe, Math.floor(startBottom - randY)));
+      const w = Math.round(Math.min(Math.max(startW - dx, minBreite), grenzeB));
+      const h = Math.round(Math.min(Math.max(startH - dy, minHoehe), grenzeH));
+      return klemmeFeedbackLage(
+        { seite: basis.seite, x: startRight - w, y: startBottom - h, width: w, height: h },
+        aktuellVp,
+      );
+    });
   }
 
   const voll = anhaenge.length >= ANHAENGE_MAX;
   const zeigeThreads = entwicklerAn && ansicht === "threads";
   const zeigeDevBadge = entwicklerAn && badgeZeigtHinweis(devBadge);
-  const fensterStil: CSSProperties | undefined =
-    geklemmt.x !== undefined || geklemmt.width !== undefined || geklemmt.height !== undefined
+  const hatFreiePos = geklemmt.x !== undefined && geklemmt.y !== undefined;
+  const randY = viewportGrenzen(viewport).randY;
+  const fensterStil: (CSSProperties & { "--feedback-max-breite"?: string }) | undefined =
+    hatFreiePos || geklemmt.width !== undefined || geklemmt.height !== undefined
       ? {
-          ...(geklemmt.x !== undefined && geklemmt.y !== undefined
-            ? { left: `${geklemmt.x}px`, top: `${geklemmt.y}px`, right: "auto", bottom: "auto" }
+          ...(hatFreiePos
+            ? {
+                left: `${geklemmt.x}px`,
+                top: `${geklemmt.y}px`,
+                right: "auto",
+                bottom: "auto",
+                maxHeight: `calc(100vh - ${geklemmt.y! + randY}px)`,
+              }
             : {}),
-          ...(geklemmt.width !== undefined ? { width: `${geklemmt.width}px` } : {}),
+          ...(geklemmt.width !== undefined
+            ? hatFreiePos
+              ? { width: `${geklemmt.width}px` }
+              : { "--feedback-max-breite": `${geklemmt.width}px` }
+            : {}),
           ...(geklemmt.height !== undefined ? { height: `${geklemmt.height}px` } : {}),
         }
       : undefined;
@@ -968,7 +944,7 @@ export function FeedbackOverlay({
         <FeedbackThreadAnsicht api={threadApi} />
       ) : (
         <>
-
+          <div className="feedback-inhalt" data-testid="feedback-inhalt">
       {ungelesen.length > 0 && (
         <section className="feedback-antworten" data-testid="feedback-antworten" aria-label="Neue Antworten">
           <div className="feedback-antworten-zeile">
@@ -1185,6 +1161,7 @@ export function FeedbackOverlay({
           </p>
         )}
       </div>
+          </div>
 
       <div className="feedback-fuss">
         <p className="feedback-status gedaempft" data-testid="feedback-status" role="status">

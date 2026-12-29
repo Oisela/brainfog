@@ -75,7 +75,7 @@ describe("lokaleEinstellungenZuruecksetzen", () => {
   });
 
   // The folded state is kept per page (ReiterLinks, HansLeiste), the split by the explorer.
-  it.each(["lern.reiter.zu.tutor", "lern.reiter.zu.start", "lern.dateienTutorZu.gehirn", "lern.explorerSplit"])(
+  it.each(["lern.reiter.zu.tutor", "lern.reiter.zu.start", "lern.dateienTutorZu.gehirn", "lern.explorerSplit", "lern.feedback.fenster"])(
     "also resets %s",
     async (key) => {
       localStorage.setItem(key, "1");
