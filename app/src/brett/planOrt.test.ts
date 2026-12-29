@@ -24,11 +24,21 @@ describe("planOrt (0.9, WBB1)", () => {
     expect(planOrt.stand()?.schritt).toBe(2);
   });
 
-  it("is null in free mode and without a board", () => {
+  it("is null in free mode, once finished, and without a board", () => {
     expect(planOrt.stand()).toBeNull();
-    staende.set("B1", { ablauf: "frei", schritte: schritte(2, 0) });
+    staende.set("B1", { ablauf: "frei", fertig: false, schritte: schritte(2, 0) });
     tutorBrett.setze({ art: "brett", brett: "B1", titel: "Frei" });
     expect(planOrt.stand()).toBeNull();
     expect(planKontextText(null)).toBeNull();
+
+    const erledigt = Array.from({ length: 3 }, (_, i) => ({ titel: `P${i}`, stand: "erledigt" }));
+    staende.set("B2", { ablauf: "lektion", fertig: true, schritte: erledigt });
+    tutorBrett.setze({ art: "brett", brett: "B2", titel: "Gauß" }, { ablauf: "lektion", cortex: "T3" });
+    expect(planOrt.stand()).toBeNull();
+    expect(planKontextText(planOrt.stand())).toBeNull();
+
+    staende.set("B3", { ablauf: "uebung", fertig: true, schritte: erledigt });
+    tutorBrett.setze({ art: "brett", brett: "B3", titel: "Blatt 1" }, { ablauf: "uebung", cortex: "T3" });
+    expect(planOrt.stand()).toBeNull();
   });
 });

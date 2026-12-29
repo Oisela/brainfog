@@ -1537,6 +1537,54 @@ describe("Bühne", () => {
       }
     });
 
+    it("unblocks new tutor whiteboards and stage PDFs once a lesson or exercise is finished", async () => {
+      pdfLeiste.leere();
+      const alt = vi.mocked(invoke).getMockImplementation();
+      vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+        if (cmd === "tutor_lektion_stand") {
+          const brett = (args as { brett?: string } | undefined)?.brett;
+          if (brett === "B-LEK-FERTIG") {
+            return { plan: "P-LEK-F", ablauf: "lektion", fertig: true, schritte: [{ titel: "S1", stand: "erledigt" }] };
+          }
+          if (brett === "B-UEB-FERTIG") {
+            return { plan: "P-UEB-F", ablauf: "uebung", fertig: true, schritte: [{ titel: "A1", stand: "erledigt" }] };
+          }
+          return null;
+        }
+        return alt ? alt(cmd, args as never) : null;
+      });
+      try {
+        await plan.lies("B-LEK-FERTIG");
+        await plan.lies("B-UEB-FERTIG");
+
+        // Finished lesson with stale tutorBrett meta: stage PDF must open normally (not blocked by istLektionAktiv).
+        tutorBrett.setze({ art: "brett", brett: "B-LEK-FERTIG", titel: "Optik" }, { ablauf: "lektion" });
+        await befehl({ art: "pdf", datei: "Optik/Skript.pdf", seite: 7 });
+        expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
+        expect(ziel.querySelector("[data-testid=pdf]")?.textContent).toBe("Optik/Skript.pdf S. 7");
+
+        // Finished lesson with mounted PdfLeiste: PDF opens in sidebar instead of being silently suppressed.
+        pdfLeiste.melde(true);
+        await befehl({ art: "pdf", datei: "Optik/Skript.pdf", seite: 8 });
+        expect(pdfLeiste.zustand()).toMatchObject({ offen: true, pdf: { datei: "Optik/Skript.pdf", seite: 8 } });
+        pdfLeiste.leere();
+
+        // Finished lesson: a new tutor whiteboard must open instead of being hijacked/blocked.
+        await befehl({ art: "brett", brett: "B-NEU-1", titel: "Neue Skizze" });
+        expect(tutorBrett.zustand()?.brett).toBe("B-NEU-1");
+
+        // Finished exercise: a new tutor whiteboard must also open.
+        tutorBrett.setze({ art: "brett", brett: "B-UEB-FERTIG", titel: "Blatt 2" }, { ablauf: "uebung" });
+        await befehl({ art: "brett", brett: "B-NEU-2", titel: "Nächste Aufgabe" });
+        expect(tutorBrett.zustand()?.brett).toBe("B-NEU-2");
+      } finally {
+        if (alt) vi.mocked(invoke).mockImplementation(alt);
+        plan.leere();
+        pdfLeiste.leere();
+        tutorBrett.setze(null);
+      }
+    });
+
     it("keeps position refs in sync when a live command arrives right after heute()", async () => {
       act(() => root.unmount());
       let gibHeute!: (h: BuehnenGesendet[]) => void;
