@@ -1054,15 +1054,17 @@ pub fn vorbereiten(
             }
             text.push_str(&format!("\n## {pfad} (quelle `{pfad}`)\n"));
             let letzte = letzte.max(seiten.iter().map(|s| s.seite).max().unwrap_or(0));
-            let g = seiten::lesestuecke(&wahl.seiten, &auswahl, letzte, budget, id, &mut text);
+            let g = seiten::lesestuecke(&wahl.seiten, &auswahl, letzte, budget, &pfad, &mut text);
             let mut meldung = wahl.meldung;
             if let Some(bis) = g.vorab_bis {
+                let stuecke = if g.stuecke == 1 {
+                    "1 Stück".to_string()
+                } else {
+                    format!("{} Stücken", g.stuecke)
+                };
                 meldung = meldung.replacen(
                     " gelesen",
-                    &format!(
-                        ", bis Seite {bis} gelesen, den Rest liest er in {} Stücken",
-                        g.stuecke
-                    ),
+                    &format!(", bis Seite {bis} gelesen, den Rest liest er in {stuecke}"),
                     1,
                 );
             }
@@ -1137,7 +1139,7 @@ pub fn vorbereiten(
          `kachel_bauen`).\n\
          {fachtext}Thema: {was}\n{auswahl}Stil: {stil}\n\
          Nutze das vorgegebene Fach. Suche kein Fach nach Namen.\n\
-         Steht bei einer Quelle „Weiter gewählt“, lies jedes Stück mit `datei_lesen`, bevor du den Plan schreibst.\n\
+         Steht bei einer Quelle „Weiter gewählt“, lies den Rest mit dem dort genannten Werkzeug (`pdf_seiten` bzw. `datei_lesen`), bevor du den Plan schreibst.\n\
          {cortex_hinweis}{vorwissen}{lernprofil}\
          Zuerst die Lehrskizze (LK1), sieben Zeilen, jede höchstens {MAX_SKIZZE_ZEILE} Zeichen, \
          vor dem Plan: überleg, wie man das jemandem beibringt.\n\

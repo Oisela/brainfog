@@ -242,7 +242,7 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
             ),
         )
     };
-    let (theorie_plan, theorie_block, vorlagen_block) = if w.theorie_zuerst {
+    let (theorie_plan, theorie_block) = if w.theorie_zuerst {
         let plan_id = crate::Id::new().to_string();
         let block = format!(
             "\nEr hat „Erst kurz die Theorie dazu“ gewählt. Bau in dieser Runde noch keine \
@@ -254,8 +254,8 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
              `punkt` 0, zweite `punkt` 1 …). Die Theorie erklärt Begriffe, Zusammenhänge und \
              Formeln aus dem Skriptum für die Aufgabe, löst aber nichts von ihr (kein Anfang, \
              keine Zeile, kein Wert):\n\
-             - `erklaer_bauen`: die Erklärkachel für die Theorie dieser Aufgabe, aus einer \
-             Vorlage unten oder frei auf dem Grundgerüst. Befunde aus der Probe berichtigst du \
+             - `erklaer_bauen`: die Erklärkachel für die Theorie dieser Aufgabe, über \
+             `erklaer_vorlagen` oder frei auf dem Grundgerüst. Befunde aus der Probe berichtigst du \
              höchstens einmal mit demselben `titel`.\n\
              - `drehbuch_schreiben`: je Schritt der Kachel der Satz, den du sagst, und die \
              Befehle an die Kachel (nur Schritte, Teile und Regler aus der Probe), dazu ein, zwei \
@@ -263,13 +263,9 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
              Schick je Zug höchstens eine Kachel (`erklaer_bauen`), nie mehrere auf einmal, und \
              halt jede Kachel klein und schlank.\n"
         );
-        (
-            Some(plan_id),
-            block,
-            format!("\n\n{}", crate::erklaer::vorlagen::kontext()),
-        )
+        (Some(plan_id), block)
     } else {
-        (None, String::new(), String::new())
+        (None, String::new())
     };
     // #1950 / SOLL-VERHALTEN §2: exercises never ask upfront MC prior-knowledge questions
     // (MC/Feynman measurement is strictly for lessons).
@@ -317,7 +313,7 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          die er sagen muss, wenn er die Aufgabe erklärt, getrennt durch |>. Keine weiteren \
          Aufzählungszeichen darunter.\n\
          {loesung}{theorie_block}{vorwissen_block}\n\
-         {notation}{lernprofil}{thema_liste}{quelle_label}:\n{blatt_daten}{vorlagen_block}",
+         {notation}{lernprofil}{thema_liste}{quelle_label}:\n{blatt_daten}",
         loesung = loesung::AUFTRAG,
         lernprofil = crate::lehrhinweise::block(vault),
         blatt_daten = crate::dialog::datenblock("blatt", &blatt),
