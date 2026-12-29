@@ -375,6 +375,9 @@ fn relative(roots: &[PathBuf], path: &Path) -> Option<String> {
 /// a known note extension, because a deleted folder looks exactly like that (even `2024`);
 /// `Index::update_path` decides with the file system in hand.
 fn is_relevant(rel: &str) -> bool {
+    if crate::index::ist_lern_cache_datei(rel) {
+        return true;
+    }
     // Hidden anywhere on the way: `.lern/` (our own database), `.git/`, `.swp`, `.#lock` files.
     if rel.split('/').any(|part| part.starts_with('.')) {
         return false;
@@ -998,6 +1001,175 @@ mod tests {
             "a change behind the link must not produce an update"
         );
         assert_eq!(f.found("gnu"), Vec::<String>::new());
+        f.assert_no_errors();
+    }
+
+    #[test]
+    fn lern_pdf_text_and_skript_cache_are_relevant_while_other_lern_files_stay_ignored() {
+        let relevant = collect(vec![
+            ev(
+                EventKind::Create(CreateKind::File),
+                &["/v/.lern/pdf-text/0123456789abcdef.jsonl"],
+            ),
+            ev(
+                EventKind::Modify(ModifyKind::Any),
+                &["/v/.lern/skript-cache/fedcba9876543210.json"],
+            ),
+        ]);
+        assert_eq!(
+            relevant.paths,
+            set(&[
+                ".lern/pdf-text/0123456789abcdef.jsonl",
+                ".lern/skript-cache/fedcba9876543210.json",
+            ])
+        );
+        assert!(!relevant.rescan);
+
+        let ignored = collect(vec![
+            ev(
+                EventKind::Modify(ModifyKind::Any),
+                &["/v/.lern/index.sqlite"],
+            ),
+            ev(
+                EventKind::Modify(ModifyKind::Any),
+                &["/v/.lern/index.sqlite-wal"],
+            ),
+            ev(
+                EventKind::Modify(ModifyKind::Any),
+                &["/v/.lern/index.sqlite-shm"],
+            ),
+            ev(EventKind::Modify(ModifyKind::Any), &["/v/.lern/index.lock"]),
+            ev(
+                EventKind::Create(CreateKind::File),
+                &["/v/.lern/pdf-text/.tmpAb12"],
+            ),
+            ev(
+                EventKind::Create(CreateKind::File),
+                &["/v/.lern/pdf-text/.versteckt.jsonl"],
+            ),
+            ev(
+                EventKind::Create(CreateKind::File),
+                &["/v/.lern/pdf-text/sub/a.jsonl"],
+            ),
+            ev(
+                EventKind::Create(CreateKind::File),
+                &["/v/.lern/pdf-text/notiz.txt"],
+            ),
+            ev(
+                EventKind::Create(CreateKind::File),
+                &["/v/.lern/skript-cache/.tmpAb12"],
+            ),
+            ev(
+                EventKind::Create(CreateKind::File),
+                &["/v/.lern/skript-cache/.versteckt.json"],
+            ),
+            ev(
+                EventKind::Create(CreateKind::File),
+                &["/v/.lern/skript-cache/sub/a.json"],
+            ),
+            ev(
+                EventKind::Create(CreateKind::File),
+                &["/v/.lern/skript-cache/a.jsonl"],
+            ),
+            ev(EventKind::Modify(ModifyKind::Any), &["/v/.lern/geraet"]),
+        ]);
+        assert!(ignored.is_empty(), "{ignored:?}");
+    }
+
+    #[test]
+    fn watcher_indexes_new_pdf_text_and_skript_cache_live() {
+        let f = start();
+
+        let pdf_rel = ".lern/pdf-text/0123456789abcdef0123456789abcdef.jsonl";
+        let pdf_jsonl = concat!(
+            "{\"quelle\":\"Optik/Skript.pdf\",\"titel\":\"Skript\",\"stempel\":\"10-20\",\"seiten\":2,\"labels\":[\"iv\",\"7\"]}\n",
+            "{\"seite\":1,\"text\":\"Vorwort zur Wellenoptik\"}\n",
+            "{\"seite\":2,\"text\":\"Brewsterwinkel an der Glasplatte\"}\n"
+        );
+        crate::atomic::write_atomic(&f.path(pdf_rel), pdf_jsonl.as_bytes()).unwrap();
+
+        let start_t = Instant::now();
+        loop {
+            let hits = f.reader.search_fast("Brewsterwinkel", 5).unwrap();
+            if hits.len() == 1
+                && hits[0].typ.as_deref() == Some("pdf_seite")
+                && hits[0].quelle.as_deref() == Some("Optik/Skript.pdf")
+                && hits[0].seite == Some(2)
+                && hits[0].label.as_deref() == Some("7")
+            {
+                break;
+            }
+            assert!(
+                start_t.elapsed() < TIMEOUT,
+                "expected pdf_seite hit, got {hits:?}; errors: {:?}",
+                f.errors.try_iter().collect::<Vec<_>>()
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+
+        let cache_rel = ".lern/skript-cache/0123456789abcdef0123456789abcdef.json";
+        let cache_json = serde_json::json!({
+            "schema": crate::skript_cache::SCHEMA,
+            "quelle": "Optik/Skript.pdf",
+            "stempel": "10-20",
+            "seiten": 40,
+            "toc": [
+                {"titel": "Fresnelbeugung", "ebene": 1, "von": 12, "bis": 25}
+            ],
+            "toc_herkunft": "lesezeichen",
+            "formeln": [
+                {
+                    "art": "satz",
+                    "nummer": "3.1",
+                    "titel": "Snelliussches Brechungsgesetz",
+                    "seite": 14,
+                    "kurz": "n1 sin(a) = n2 sin(b)"
+                }
+            ]
+        });
+        crate::atomic::write_json(&f.path(cache_rel), &cache_json).unwrap();
+
+        let start_t = Instant::now();
+        loop {
+            let toc_hits = f.reader.search_fast("Fresnelbeugung", 5).unwrap();
+            let formel_hits = f.reader.search_fast("Snelliussches", 5).unwrap();
+            if toc_hits
+                .iter()
+                .any(|h| h.typ.as_deref() == Some("toc") && h.seite == Some(12))
+                && formel_hits
+                    .iter()
+                    .any(|h| h.typ.as_deref() == Some("formel") && h.seite == Some(14))
+            {
+                break;
+            }
+            assert!(
+                start_t.elapsed() < TIMEOUT,
+                "expected toc & formel hits, got toc={toc_hits:?} formel={formel_hits:?}"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+
+        fs::remove_file(f.path(pdf_rel)).unwrap();
+        fs::remove_file(f.path(cache_rel)).unwrap();
+        let start_t = Instant::now();
+        loop {
+            if f.reader
+                .search_fast("Brewsterwinkel", 5)
+                .unwrap()
+                .is_empty()
+                && f.reader
+                    .search_fast("Fresnelbeugung", 5)
+                    .unwrap()
+                    .is_empty()
+            {
+                break;
+            }
+            assert!(
+                start_t.elapsed() < TIMEOUT,
+                "deleted cache files stayed indexed"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
         f.assert_no_errors();
     }
 
