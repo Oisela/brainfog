@@ -10,7 +10,7 @@ use lern_core::bruecke::{self, SpurNeu};
 use lern_core::dateien;
 use lern_core::log::Event;
 use lern_core::tafeln::{self, Quelle};
-use lern_core::{buehne, pdf, pdf_notizen, Id};
+use lern_core::{assembler_abgleich, buehne, pdf, pdf_notizen, Id};
 use serde_json::{json, Map, Value};
 
 use crate::schreiben::Wunsch;
@@ -236,7 +236,10 @@ fn ereignisse(e: &Value) -> ToolResult<(Vec<Event>, Vec<String>, Vec<String>)> {
     let tutor = json!("tutor");
     let mut aus = Vec::new();
     for a in liste(e, "aendere")? {
-        if let Some(k) = ["x", "y"].iter().find(|k| a["felder"].get(**k).is_some()) {
+        if let Some(k) = ["x", "y", "col", "row", "spanB", "spanH", "raster"]
+            .iter()
+            .find(|k| a["felder"].get(**k).is_some())
+        {
             return Err(format!(
                 "Fehler: `aendere` mit `{k}`: Den Platz bestimmt das Programm; verschieben kannst du nichts."
             ));
@@ -922,6 +925,19 @@ impl Werkzeuge {
         }
         // Checked before anything is made: a refused step leaves no empty board behind.
         let danach = bretter::pruefen(&self.vault, wahl.id(), &ereignisse).map_err(fehler)?;
+        // Enforce Matrix-Raster invariants (BF-T12) as a delta against `vorher` so legacy boards remain editable.
+        let vorher_befunde = vorher
+            .as_ref()
+            .map(|st| assembler_abgleich::aus_stand(st, Vec::new()).befunde)
+            .unwrap_or_default();
+        let neu_befunde: Vec<String> = assembler_abgleich::aus_stand(&danach, Vec::new())
+            .befunde
+            .into_iter()
+            .filter(|b| !vorher_befunde.contains(b))
+            .collect();
+        if !neu_befunde.is_empty() {
+            return Err(format!("Fehler: Matrix-Raster: {}", neu_befunde.join(" ")));
+        }
         if let Some(b) = &mut block {
             // `aendere` may name a connection (audit 0.6, finding 21); the block's tiles are elements.
             b.kacheln
@@ -3121,5 +3137,245 @@ mod tests {
         assert_eq!(eb["b"], 56, "{eb:?}");
         let ebh = eb["h"].as_f64().unwrap();
         assert!(ebh <= 92.0 && ebh - 4.0 >= 56.0 * format, "{eb:?}");
+    }
+
+    #[test]
+    fn brett_block_rejects_duplicate_matrix_buchstabe_without_persisting() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let board = bretter::anlegen(vault, "MatrixBuchstabe", None, None, None).unwrap();
+        let wunsch = Wunsch::default();
+
+        let err = w
+            .brett_block(
+                &json!({
+                    "brett": board.id,
+                    "elemente": [
+                        {
+                            "art": "text",
+                            "text": "Erste Kachel",
+                            "raster": "R1",
+                            "col": 0,
+                            "row": 0,
+                            "buchstabe": "A"
+                        },
+                        {
+                            "art": "text",
+                            "text": "Zweite Kachel",
+                            "raster": "R1",
+                            "col": 1,
+                            "row": 0,
+                            "buchstabe": "A"
+                        }
+                    ],
+                    "block": {
+                        "thema": "Buchstaben",
+                        "art": "frei",
+                        "schritte": [
+                            { "satz": "Hier liegt Kachel eins.", "kachel": 1 },
+                            { "satz": "Und hier liegt Kachel zwei.", "kachel": 2 }
+                        ]
+                    }
+                }),
+                &wunsch,
+            )
+            .unwrap_err();
+        assert!(err.contains("Matrix-Raster"), "{err}");
+        assert!(err.contains("Buchstabe A"), "{err}");
+        let stand = bretter::lesen(vault, &board.id).unwrap();
+        assert!(
+            stand.elemente.is_empty(),
+            "nichts darf persistiert sein: {stand:?}"
+        );
+    }
+
+    #[test]
+    fn brett_lege_rejects_split_rechenrahmen_without_persisting() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let board = bretter::anlegen(vault, "MatrixRahmen", None, None, None).unwrap();
+        let wunsch = Wunsch::default();
+
+        let err = w
+            .brett_lege(
+                &json!({
+                    "brett": board.id,
+                    "elemente": [
+                        {
+                            "art": "text",
+                            "text": "Teil eins",
+                            "raster": "R1",
+                            "col": 0,
+                            "row": 0,
+                            "rechenrahmen": "r1"
+                        },
+                        {
+                            "art": "text",
+                            "text": "Teil zwei",
+                            "raster": "R1",
+                            "col": 1,
+                            "row": 0,
+                            "rechenrahmen": "r1"
+                        }
+                    ]
+                }),
+                &wunsch,
+            )
+            .unwrap_err();
+        assert!(err.contains("Matrix-Raster"), "{err}");
+        assert!(err.contains("Rechenrahmen „r1“"), "{err}");
+        let stand = bretter::lesen(vault, &board.id).unwrap();
+        assert!(
+            stand.elemente.is_empty(),
+            "nichts darf persistiert sein: {stand:?}"
+        );
+    }
+
+    #[test]
+    fn brett_lege_aendere_blocks_matrix_placement_keys_but_allows_aufdecken_null() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let board = bretter::anlegen(vault, "AendereGuard", None, None, None).unwrap();
+        let wunsch = Wunsch::default();
+
+        let gelegt = crate::testhilfe::json(
+            &w.brett_lege(
+                &json!({
+                    "brett": board.id,
+                    "elemente": [{
+                        "art": "text",
+                        "text": "Merksatz",
+                        "raster": "R1",
+                        "col": 0,
+                        "row": 0,
+                        "aufdecken": true
+                    }]
+                }),
+                &wunsch,
+            )
+            .unwrap(),
+        );
+        let tile_id = gelegt["elemente"][0].as_str().unwrap().to_string();
+
+        for (key, val) in [
+            ("col", json!(2)),
+            ("row", json!(1)),
+            ("spanB", json!(2)),
+            ("spanH", json!(2)),
+            ("raster", json!("R2")),
+            ("x", json!(10)),
+            ("y", json!(10)),
+        ] {
+            let mut felder = Map::new();
+            felder.insert(key.into(), val);
+            let err = w
+                .brett_lege(
+                    &json!({
+                        "brett": board.id,
+                        "aendere": [{ "id": tile_id, "felder": Value::Object(felder) }]
+                    }),
+                    &wunsch,
+                )
+                .unwrap_err();
+            assert!(
+                err.contains("Den Platz bestimmt") && err.contains(&format!("`{key}`")),
+                "unerwarteter Fehler für `{key}`: {err}"
+            );
+        }
+
+        let ok = w.brett_lege(
+            &json!({
+                "brett": board.id,
+                "aendere": [{ "id": tile_id, "felder": { "aufdecken": null } }]
+            }),
+            &wunsch,
+        );
+        assert!(ok.is_ok(), "{ok:?}");
+        let stand = bretter::lesen(vault, &board.id).unwrap();
+        assert!(
+            stand.elemente[0].element.get("aufdecken").is_none(),
+            "{:?}",
+            stand.elemente[0].element
+        );
+    }
+
+    #[test]
+    fn brett_lege_allows_unrelated_valid_change_on_legacy_board_with_existing_finding() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let board = bretter::anlegen(vault, "LegacyMatrix", None, None, None).unwrap();
+        let jetzt = DateTime::parse_from_rfc3339("2026-12-22T10:00:00+01:00").unwrap();
+        let wunsch = Wunsch::default();
+
+        // Seed a legacy board directly in the log with a pre-existing duplicate `buchstabe: "A"`.
+        for (col, x, text) in [(0, 0, "Alt eins"), (1, 60, "Alt zwei")] {
+            let ev = json!({
+                "art": "brett_lege",
+                "wer": "tutor",
+                "element": {
+                    "art": "text",
+                    "id": Id::new().to_string(),
+                    "x": x,
+                    "y": 0,
+                    "b": 20,
+                    "h": 10,
+                    "text": text,
+                    "raster": "R1",
+                    "col": col,
+                    "row": 0,
+                    "buchstabe": "A"
+                }
+            });
+            bretter::anhaengen(vault, &board.id, ev.as_object().unwrap().clone(), jetzt).unwrap();
+        }
+        let vor_abgleich = assembler_abgleich::abgleich(vault, &board.id).unwrap();
+        assert_eq!(vor_abgleich.befunde.len(), 1, "{vor_abgleich:?}");
+
+        // An unrelated valid tile must not be blocked by the pre-existing legacy finding.
+        let ok = w.brett_lege(
+            &json!({
+                "brett": board.id,
+                "elemente": [{
+                    "art": "text",
+                    "text": "Neu gültig",
+                    "raster": "R1",
+                    "col": 2,
+                    "row": 0,
+                    "buchstabe": "B"
+                }]
+            }),
+            &wunsch,
+        );
+        assert!(ok.is_ok(), "{ok:?}");
+        let stand = bretter::lesen(vault, &board.id).unwrap();
+        assert_eq!(stand.elemente.len(), 3);
+
+        // Introducing a NEW violation on the same legacy board is still rejected.
+        let err = w
+            .brett_lege(
+                &json!({
+                    "brett": board.id,
+                    "elemente": [{
+                        "art": "text",
+                        "text": "Doppeltes B",
+                        "raster": "R1",
+                        "col": 3,
+                        "row": 0,
+                        "buchstabe": "B"
+                    }]
+                }),
+                &wunsch,
+            )
+            .unwrap_err();
+        assert!(
+            err.contains("Matrix-Raster") && err.contains("Buchstabe B"),
+            "{err}"
+        );
+        let stand = bretter::lesen(vault, &board.id).unwrap();
+        assert_eq!(stand.elemente.len(), 3);
     }
 }
