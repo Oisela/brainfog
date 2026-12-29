@@ -7,6 +7,7 @@ describe("a PDF page clips pdf.js's layers, not the notes (Prüfer, Runde 2)", (
   afterEach(() => {
     document.head.innerHTML = "";
     document.body.innerHTML = "";
+    document.documentElement.style.removeProperty("--accent-soft");
   });
 
   it("lets a note low on a page hang over its edge, while text and editor layer stay inside", () => {
@@ -64,6 +65,10 @@ describe("a PDF page clips pdf.js's layers, not the notes (Prüfer, Runde 2)", (
       </div></div>`;
 
     const root = getComputedStyle(document.documentElement);
+    expect(root.getPropertyValue("--accent-soft").trim()).not.toBe("");
+    // happy-dom cannot evaluate color-mix() in computed backgroundColor; probe with a concrete hex
+    // to verify the active button still resolves var(--accent-soft) across the full stylesheet cascade.
+    document.documentElement.style.setProperty("--accent-soft", "#e3e9e4");
     const leiste = getComputedStyle(document.querySelector(".pdf-leiste")!);
     const knopf = getComputedStyle(document.querySelector('.pdf-leiste button[aria-label="Vorherige Seite"]')!);
     const aktiv = getComputedStyle(document.querySelector('.pdf-leiste button[aria-pressed="true"]')!);
@@ -72,7 +77,8 @@ describe("a PDF page clips pdf.js's layers, not the notes (Prüfer, Runde 2)", (
 
     expect(leiste.backgroundColor).toBe(root.getPropertyValue("--faint").trim());
     expect(knopf.borderColor).toBe("transparent");
-    expect(aktiv.backgroundColor).toBe(root.getPropertyValue("--accent-soft").trim());
+    expect(aktiv.backgroundColor).toBe("#e3e9e4");
+    document.documentElement.style.removeProperty("--accent-soft");
     expect(aktiv.boxShadow).toBe("none");
     expect(zoom.order).toBe("1");
     expect(fenster.minHeight).toMatch(/^0(px)?$/);
