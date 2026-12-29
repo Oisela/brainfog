@@ -44,12 +44,35 @@ pub(crate) fn ort_umgebung() -> Result<&'static ort::environment::Environment, F
 /// Wording is German because the app shows these messages as they are.
 #[derive(Debug, thiserror::Error)]
 pub enum Fehler {
-    #[error("Das Sprachmodell ist unvollständig oder beschädigt ({0}). Lade es unter Einstellungen › Sprache neu.")]
+    #[error("Das Sprachmodell ist unvollständig oder beschädigt ({0}). Lade es unter Einstellungen › Tutor & Stimme neu.")]
     Modell(String),
     #[error("Die Spracherkennung ist fehlgeschlagen: {0}")]
     Erkennung(String),
     #[error("Die Modelldatei ließ sich nicht schreiben: {0}")]
     Datei(#[from] std::io::Error),
+}
+
+impl Fehler {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Fehler::Modell(_) => "SPRACHE_MODELL_DEFEKT",
+            Fehler::Erkennung(_) => "SPRACHE_ERKENNUNG",
+            Fehler::Datei(_) => "SPRACHE_DATEI",
+        }
+    }
+
+    pub fn meldung(&self, sprache: &str) -> String {
+        if !sprache.trim().to_ascii_lowercase().starts_with("en") {
+            return self.to_string();
+        }
+        match self {
+            Fehler::Modell(detail) => format!(
+                "The speech model is incomplete or damaged ({detail}). Reload it in Settings › Tutor & Voice."
+            ),
+            Fehler::Erkennung(detail) => format!("Speech recognition failed: {detail}"),
+            Fehler::Datei(e) => format!("Could not write the model file: {e}"),
+        }
+    }
 }
 
 /// Turns one piece of speech into text. `pcm` is mono at [`audio::RATE`] and at most
@@ -194,5 +217,44 @@ mod tests {
             }
         }
         assert!(aufschreiben(&mut Kaputt, &ton(1), &mut |_, _| {}).is_err());
+    }
+
+    #[test]
+    fn sprache_error_codes_and_localized_messages() {
+        let faelle = [
+            Fehler::Modell("missing weights".into()),
+            Fehler::Erkennung("decode failed".into()),
+            Fehler::Datei(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "denied",
+            )),
+        ];
+        let mut codes = std::collections::BTreeSet::new();
+        for f in &faelle {
+            let c = f.code();
+            assert!(
+                !c.is_empty()
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+            );
+            assert!(codes.insert(c), "duplicate code: {c}");
+            let de = f.meldung("de");
+            let en = f.meldung("en");
+            assert!(!de.is_empty() && !en.is_empty());
+            assert!(
+                !en.chars()
+                    .any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü' | 'ß')),
+                "umlaut in EN for {c}: {en}"
+            );
+        }
+        let modell = Fehler::Modell("checksum".into());
+        assert_eq!(modell.code(), "SPRACHE_MODELL_DEFEKT");
+        assert!(modell
+            .to_string()
+            .contains("Einstellungen › Tutor & Stimme"));
+        assert!(modell
+            .meldung("de")
+            .contains("Einstellungen › Tutor & Stimme"));
+        assert!(modell.meldung("en").contains("Settings › Tutor & Voice"));
     }
 }

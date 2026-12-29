@@ -71,6 +71,140 @@ pub enum AgentFehler {
 
 pub type Result<T> = std::result::Result<T, AgentFehler>;
 
+pub(crate) fn ist_englisch(sprache: &str) -> bool {
+    sprache.trim().to_ascii_lowercase().starts_with("en")
+}
+
+fn http_code(e: &HttpFehler) -> &'static str {
+    match e {
+        HttpFehler::Unberechtigt => "HTTP_UNBERECHTIGT",
+        HttpFehler::Guthaben => "HTTP_GUTHABEN",
+        HttpFehler::ModellUnbekannt => "HTTP_MODELL_UNBEKANNT",
+        HttpFehler::ZuViele { .. } => "HTTP_ZU_VIELE",
+        HttpFehler::Server { .. } => "HTTP_SERVER",
+        HttpFehler::Anfrage { .. } => "HTTP_ANFRAGE",
+        HttpFehler::KeineVerbindung(_) => "HTTP_KEINE_VERBINDUNG",
+        HttpFehler::Netz(_) => "HTTP_NETZ",
+        HttpFehler::Stream { .. } => "HTTP_STREAM",
+        HttpFehler::Api { .. } => "HTTP_API",
+        HttpFehler::Einrichtung(_) => "HTTP_EINRICHTUNG",
+        HttpFehler::Motor(_) => "HTTP_MOTOR",
+    }
+}
+
+fn http_meldung(e: &HttpFehler, sprache: &str) -> String {
+    if !ist_englisch(sprache) {
+        return e.to_string();
+    }
+    match e {
+        HttpFehler::Unberechtigt => "The API key was rejected.".into(),
+        HttpFehler::Guthaben => {
+            "Credits or quota for this provider are exhausted. Please check your account.".into()
+        }
+        HttpFehler::ModellUnbekannt => {
+            "The configured model ID was not recognized by the provider. Please check the model ID or choose a preset.".into()
+        }
+        HttpFehler::ZuViele { .. } => "Too many requests. Please try again later.".into(),
+        HttpFehler::Server { status } => {
+            format!("The AI service is currently having a problem ({status}).")
+        }
+        HttpFehler::Anfrage { status, meldung } => {
+            format!("The request was rejected ({status}): {meldung}")
+        }
+        HttpFehler::KeineVerbindung(m) => format!("No connection to the AI service: {m}"),
+        HttpFehler::Netz(m) => format!("Network error reaching the AI service: {m}"),
+        HttpFehler::Stream { meldung, .. } => format!("The response was interrupted: {meldung}"),
+        HttpFehler::Api { typ, meldung, .. } => {
+            format!("The AI service reported {typ}: {meldung}")
+        }
+        HttpFehler::Einrichtung(m) => format!("Could not set up the HTTP client: {m}"),
+        HttpFehler::Motor(m) => m.clone(),
+    }
+}
+
+fn tutor_code(e: &TutorFehler) -> &'static str {
+    match e {
+        TutorFehler::LeereFrage => "TUTOR_LEERE_FRAGE",
+        TutorFehler::Beschaeftigt => "TUTOR_BESCHAEFTIGT",
+        TutorFehler::BudgetStopp { .. } => "TUTOR_BUDGET_STOPP",
+        TutorFehler::ProbeUngueltig { .. } => "TUTOR_PROBE_UNGUELTIG",
+        TutorFehler::Gefuehrt(_) => "TUTOR_GEFUEHRT",
+        TutorFehler::Ki(k) => k.code(),
+        TutorFehler::Http(h) => http_code(h),
+    }
+}
+
+fn tutor_meldung(e: &TutorFehler, sprache: &str) -> String {
+    match e {
+        TutorFehler::Ki(k) => return k.meldung(sprache),
+        TutorFehler::Http(h) => return http_meldung(h, sprache),
+        _ => {}
+    }
+    if !ist_englisch(sprache) {
+        return e.to_string();
+    }
+    match e {
+        TutorFehler::LeereFrage => "The question is empty.".into(),
+        TutorFehler::Beschaeftigt => "The tutor is still replying. One moment.".into(),
+        TutorFehler::BudgetStopp { ausgegeben, budget } => format!(
+            "Budget stop: ${ausgegeben:.2} of ${budget:.2} spent, the next call no longer fits. \
+             The session stays saved and can resume once the budget is raised (Settings › Learning)."
+        ),
+        TutorFehler::ProbeUngueltig {
+            meldung,
+            kosten_usd,
+        } => format!("{meldung} The call cost ${kosten_usd:.2}."),
+        TutorFehler::Gefuehrt(_) => "Guided session error.".into(),
+        TutorFehler::Ki(_) | TutorFehler::Http(_) => unreachable!(),
+    }
+}
+
+impl AgentFehler {
+    pub fn code(&self) -> &'static str {
+        match self {
+            AgentFehler::NichtEingerichtet(_) => "AGENT_NICHT_EINGERICHTET",
+            AgentFehler::LeereEingabe => "AGENT_LEERE_EINGABE",
+            AgentFehler::LaeuftSchon => "AGENT_LAEUFT_SCHON",
+            AgentFehler::Unbekannt => "AGENT_UNBEKANNT",
+            AgentFehler::Ki(e) => e.code(),
+            AgentFehler::Kern(e) => e.code(),
+            AgentFehler::Tutor(e) => tutor_code(e),
+            AgentFehler::Http(e) => http_code(e),
+        }
+    }
+
+    pub fn meldung(&self, sprache: &str) -> String {
+        match self {
+            AgentFehler::Ki(e) => return e.meldung(sprache),
+            AgentFehler::Kern(e) => return e.meldung(sprache),
+            AgentFehler::Tutor(e) => return tutor_meldung(e, sprache),
+            AgentFehler::Http(e) => return http_meldung(e, sprache),
+            _ => {}
+        }
+        if !ist_englisch(sprache) {
+            return self.to_string();
+        }
+        match self {
+            AgentFehler::NichtEingerichtet(platz) => {
+                let slot = match *platz {
+                    "stark" => "strong",
+                    "günstig" => "fast",
+                    "Vision" => "vision",
+                    andere => andere,
+                };
+                format!("Models not configured: no model selected for slot \"{slot}\".")
+            }
+            AgentFehler::LeereEingabe => "The input is empty.".into(),
+            AgentFehler::LaeuftSchon => "A turn is already running in this session.".into(),
+            AgentFehler::Unbekannt => "This session does not exist.".into(),
+            AgentFehler::Ki(_)
+            | AgentFehler::Kern(_)
+            | AgentFehler::Tutor(_)
+            | AgentFehler::Http(_) => unreachable!(),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Model slots and tools
 
@@ -2119,5 +2253,41 @@ mod tests {
         );
         assert_eq!(ausgabe, None);
         assert!(nur_pseudo.teile.is_empty());
+    }
+
+    #[test]
+    fn agent_error_codes_and_localized_messages() {
+        let faelle = vec![
+            AgentFehler::NichtEingerichtet("günstig"),
+            AgentFehler::LeereEingabe,
+            AgentFehler::LaeuftSchon,
+            AgentFehler::Unbekannt,
+            AgentFehler::Ki(ki::KiFehler::KeinGeraet),
+            AgentFehler::Kern(lern_core::Error::EmptyFeedback),
+            AgentFehler::Tutor(TutorFehler::Beschaeftigt),
+            AgentFehler::Http(HttpFehler::Unberechtigt),
+        ];
+        let mut codes = BTreeSet::new();
+        for f in &faelle {
+            let c = f.code();
+            assert!(
+                !c.is_empty()
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+            );
+            assert!(codes.insert(c), "duplicate code: {c}");
+            let de = f.meldung("de");
+            let en = f.meldung("en");
+            assert!(!de.is_empty() && !en.is_empty());
+            assert!(
+                !en.chars()
+                    .any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü' | 'ß')),
+                "umlaut in EN for {c}: {en}"
+            );
+        }
+        assert_eq!(
+            AgentFehler::NichtEingerichtet("günstig").meldung("en"),
+            "Models not configured: no model selected for slot \"fast\"."
+        );
     }
 }

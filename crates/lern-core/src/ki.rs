@@ -84,6 +84,74 @@ pub enum KiFehler {
 
 pub type Result<T> = std::result::Result<T, KiFehler>;
 
+impl KiFehler {
+    pub fn code(&self) -> &'static str {
+        match self {
+            KiFehler::Budget { .. } => "KI_BUDGET",
+            KiFehler::BudgetVerbindung { .. } => "KI_BUDGET_VERBINDUNG",
+            KiFehler::StimmeGrenze { .. } => "KI_STIMME_GRENZE",
+            KiFehler::PromptName(_) => "KI_PROMPT_NAME",
+            KiFehler::Prompt { .. } => "KI_PROMPT",
+            KiFehler::Einstellungen(_) => "KI_EINSTELLUNGEN",
+            KiFehler::Hinweis(_) => "KI_HINWEIS",
+            KiFehler::KeinGeraet => "KI_KEIN_GERAET",
+            KiFehler::Ablauf(e) => e.code(),
+            KiFehler::Kern(e) => e.code(),
+        }
+    }
+
+    pub fn meldung(&self, sprache: &str) -> String {
+        match self {
+            KiFehler::Ablauf(e) => return e.meldung(sprache),
+            KiFehler::Kern(e) => return e.meldung(sprache),
+            _ => {}
+        }
+        if !crate::error::ist_englisch(sprache) {
+            return match self {
+                KiFehler::StimmeGrenze {
+                    anbieter,
+                    ausgegeben,
+                    grenze,
+                } => format!(
+                    "Die Monatsgrenze für {anbieter} ist erreicht: {ausgegeben:.2} $ von {grenze:.2} $ sind \
+                     ausgegeben. Du kannst sie unter Einstellungen › Tutor & Stimme erhöhen."
+                ),
+                _ => self.to_string(),
+            };
+        }
+        match self {
+            KiFehler::Budget {
+                ausgegeben, budget, ..
+            } => format!(
+                "AI budget exceeded: ${ausgegeben:.2} of ${budget:.2} spent. \
+                 The lesson continues without the tutor."
+            ),
+            KiFehler::BudgetVerbindung {
+                ausgegeben, budget, ..
+            } => format!(
+                "Connection limit reached: ${ausgegeben:.2} of ${budget:.2} spent. \
+                 You can raise it in Settings › Connections."
+            ),
+            KiFehler::StimmeGrenze {
+                anbieter,
+                ausgegeben,
+                grenze,
+            } => format!(
+                "Monthly limit for {anbieter} reached: ${ausgegeben:.2} of ${grenze:.2} spent. \
+                 You can raise it in Settings › Tutor & Voice."
+            ),
+            KiFehler::PromptName(name) => {
+                format!("Invalid prompt name {name:?}: only a-z, 0-9, and - are allowed.")
+            }
+            KiFehler::Prompt { datei, meldung } => format!("Prompt {datei}: {meldung}"),
+            KiFehler::Einstellungen(m) => format!("ki.json: {m}"),
+            KiFehler::Hinweis(m) => m.clone(),
+            KiFehler::KeinGeraet => "No device name set. Set it with `lern geraet <name>`.".into(),
+            KiFehler::Ablauf(_) | KiFehler::Kern(_) => unreachable!(),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Prompts
 
@@ -1350,3 +1418,73 @@ impl TutorKern for OhneLektion {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod fehler_tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn codes_and_localized_messages_cover_all_variants() {
+        let faelle = vec![
+            KiFehler::Budget {
+                ausgegeben: 5.0,
+                budget: 5.0,
+                noetig: 0.2,
+            },
+            KiFehler::BudgetVerbindung {
+                ausgegeben: 2.0,
+                budget: 2.0,
+                noetig: 0.1,
+            },
+            KiFehler::StimmeGrenze {
+                anbieter: "ElevenLabs".into(),
+                ausgegeben: 3.0,
+                grenze: 3.0,
+            },
+            KiFehler::PromptName("BAD".into()),
+            KiFehler::Prompt {
+                datei: "tutor.md".into(),
+                meldung: "missing title".into(),
+            },
+            KiFehler::Einstellungen("bad value".into()),
+            KiFehler::Hinweis("hint".into()),
+            KiFehler::KeinGeraet,
+            KiFehler::Ablauf(AblaufFehler::Beendet),
+            KiFehler::Kern(crate::Error::EmptyFeedback),
+        ];
+        let mut codes = BTreeSet::new();
+        for f in &faelle {
+            let c = f.code();
+            assert!(
+                !c.is_empty()
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+            );
+            assert!(codes.insert(c), "duplicate code: {c}");
+            let de = f.meldung("de");
+            let en = f.meldung("en-GB");
+            assert!(!de.is_empty() && !en.is_empty());
+            assert!(
+                !en.chars()
+                    .any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü' | 'ß')),
+                "umlaut in EN for {c}: {en}"
+            );
+        }
+        assert!(KiFehler::StimmeGrenze {
+            anbieter: "ElevenLabs".into(),
+            ausgegeben: 1.0,
+            grenze: 1.0,
+        }
+        .meldung("de")
+        .contains("Einstellungen › Tutor & Stimme"));
+        assert!(KiFehler::StimmeGrenze {
+            anbieter: "ElevenLabs".into(),
+            ausgegeben: 1.0,
+            grenze: 1.0,
+        }
+        .meldung("en")
+        .contains("Settings › Tutor & Voice"));
+    }
+}

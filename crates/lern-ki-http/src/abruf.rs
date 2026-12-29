@@ -34,6 +34,31 @@ pub enum AbrufFehler {
     Abgebrochen,
 }
 
+impl AbrufFehler {
+    pub fn code(&self) -> &'static str {
+        match self {
+            AbrufFehler::Netz => "ABRUF_NETZ",
+            AbrufFehler::Status(_) => "ABRUF_STATUS",
+            AbrufFehler::ZuGross => "ABRUF_ZU_GROSS",
+            AbrufFehler::Datei => "ABRUF_DATEI",
+            AbrufFehler::Abgebrochen => "ABRUF_ABGEBROCHEN",
+        }
+    }
+
+    pub fn meldung(&self, sprache: &str) -> String {
+        if !sprache.trim().to_ascii_lowercase().starts_with("en") {
+            return self.to_string();
+        }
+        match self {
+            AbrufFehler::Netz => "No response.".into(),
+            AbrufFehler::Status(code) => format!("The service responded with status {code}."),
+            AbrufFehler::ZuGross => "The response is too large.".into(),
+            AbrufFehler::Datei => "Could not write the file.".into(),
+            AbrufFehler::Abgebrochen => "Cancelled.".into(),
+        }
+    }
+}
+
 /// Redirects are followed to public https hosts only, a few at most.
 fn auf_https(versuch: reqwest::redirect::Attempt) -> reqwest::redirect::Action {
     let sicher = versuch.url().scheme() == "https"
@@ -349,5 +374,36 @@ mod tests {
         ] {
             assert_eq!(pruefe_url(verboten), Err(AbrufFehler::Netz), "{verboten}");
         }
+    }
+
+    #[test]
+    fn abruf_error_codes_and_localized_messages() {
+        let faelle = [
+            AbrufFehler::Netz,
+            AbrufFehler::Status(503),
+            AbrufFehler::ZuGross,
+            AbrufFehler::Datei,
+            AbrufFehler::Abgebrochen,
+        ];
+        let mut codes = std::collections::BTreeSet::new();
+        for f in faelle {
+            let c = f.code();
+            assert!(
+                !c.is_empty()
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+            );
+            assert!(codes.insert(c), "duplicate code: {c}");
+            let de = f.meldung("de");
+            let en = f.meldung("en");
+            assert!(!de.is_empty() && !en.is_empty());
+            assert!(
+                !en.chars()
+                    .any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü' | 'ß')),
+                "umlaut in EN for {c}: {en}"
+            );
+        }
+        assert_eq!(AbrufFehler::Status(404).code(), "ABRUF_STATUS");
+        assert!(AbrufFehler::Status(404).meldung("en").contains("404"));
     }
 }

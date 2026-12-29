@@ -41,6 +41,58 @@ pub const DENKER_LEERE_FRAGE: &str =
     "Die Problemstellung für denker_fragen muss ein nicht-leerer Text sein.";
 const DENKER_LEERE_ANTWORT: &str = "Das Denker-Modell hat keine Rückmeldung geliefert.";
 
+/// Stable error codes and localized messages for second-opinion thinker failures.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DenkerFehler {
+    #[error("{DENKER_KEIN_MODELL}")]
+    KeinModell,
+    #[error("{DENKER_LIMIT_ERREICHT}")]
+    LimitErreicht,
+    #[error("{DENKER_REKURSION_BLOCKIERT}")]
+    RekursionBlockiert,
+    #[error("{DENKER_LEERE_FRAGE}")]
+    LeereFrage,
+    #[error("{DENKER_LEERE_ANTWORT}")]
+    LeereAntwort,
+    #[error("Denker-Modell nicht erreichbar: {0}")]
+    NichtErreichbar(String),
+}
+
+impl DenkerFehler {
+    pub fn code(&self) -> &'static str {
+        match self {
+            DenkerFehler::KeinModell => "DENKER_KEIN_MODELL",
+            DenkerFehler::LimitErreicht => "DENKER_LIMIT_ERREICHT",
+            DenkerFehler::RekursionBlockiert => "DENKER_REKURSION_BLOCKIERT",
+            DenkerFehler::LeereFrage => "DENKER_LEERE_FRAGE",
+            DenkerFehler::LeereAntwort => "DENKER_LEERE_ANTWORT",
+            DenkerFehler::NichtErreichbar(_) => "DENKER_NICHT_ERREICHBAR",
+        }
+    }
+
+    pub fn meldung(&self, sprache: &str) -> String {
+        if !crate::ist_englisch(sprache) {
+            return self.to_string();
+        }
+        match self {
+            DenkerFehler::KeinModell => {
+                "No separate thinker model configured. Solve the question directly with the current model and note any uncertainty openly.".into()
+            }
+            DenkerFehler::LimitErreicht => {
+                "The thinker model was already consulted once in this turn (limit: 1 call per turn).".into()
+            }
+            DenkerFehler::RekursionBlockiert => {
+                "Nested call to denker_fragen blocked: the thinker model must not call tools.".into()
+            }
+            DenkerFehler::LeereFrage => {
+                "The problem statement for denker_fragen must be a non-empty text.".into()
+            }
+            DenkerFehler::LeereAntwort => "The thinker model returned no response.".into(),
+            DenkerFehler::NichtErreichbar(detail) => format!("Thinker model unreachable: {detail}"),
+        }
+    }
+}
+
 /// Tool definition advertised only when a distinct stronger model is available.
 pub fn denker_werkzeug_def() -> WerkzeugDef {
     WerkzeugDef {
@@ -552,5 +604,36 @@ mod tests {
         )
         .await;
         assert!(res_err.fehler && res_err.text.contains("Denker-Modell nicht erreichbar"));
+    }
+
+    #[test]
+    fn denker_error_codes_and_localized_messages() {
+        let faelle = [
+            DenkerFehler::KeinModell,
+            DenkerFehler::LimitErreicht,
+            DenkerFehler::RekursionBlockiert,
+            DenkerFehler::LeereFrage,
+            DenkerFehler::LeereAntwort,
+            DenkerFehler::NichtErreichbar("timeout".into()),
+        ];
+        let mut codes = std::collections::BTreeSet::new();
+        for f in &faelle {
+            let c = f.code();
+            assert!(
+                !c.is_empty()
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+            );
+            assert!(codes.insert(c), "duplicate code: {c}");
+            let de = f.meldung("de");
+            let en = f.meldung("en");
+            assert!(!de.is_empty() && !en.is_empty());
+            assert!(
+                !en.chars()
+                    .any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü' | 'ß')),
+                "umlaut in EN for {c}: {en}"
+            );
+        }
+        assert_eq!(DenkerFehler::LimitErreicht.code(), "DENKER_LIMIT_ERREICHT");
     }
 }

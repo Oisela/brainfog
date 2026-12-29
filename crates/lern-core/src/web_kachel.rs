@@ -28,6 +28,33 @@ pub enum WebKachelFehler {
     AufloesungFehlgeschlagen,
 }
 
+impl WebKachelFehler {
+    pub fn code(&self) -> &'static str {
+        match self {
+            WebKachelFehler::UngueltigeUrl => "WEB_KACHEL_UNGUELTIGE_URL",
+            WebKachelFehler::Blockiert => "WEB_KACHEL_BLOCKIERT",
+            WebKachelFehler::AufloesungFehlgeschlagen => "WEB_KACHEL_AUFLOESUNG_FEHLGESCHLAGEN",
+        }
+    }
+
+    pub fn meldung(&self, sprache: &str) -> String {
+        if !crate::error::ist_englisch(sprache) {
+            return self.to_string();
+        }
+        match self {
+            WebKachelFehler::UngueltigeUrl => {
+                "The URL is invalid. Only public http and https addresses are allowed.".into()
+            }
+            WebKachelFehler::Blockiert => {
+                "The URL points to a private or local address and is blocked.".into()
+            }
+            WebKachelFehler::AufloesungFehlgeschlagen => {
+                "The address could not be resolved.".into()
+            }
+        }
+    }
+}
+
 /// Kind of a reader-mode text block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1600,5 +1627,33 @@ mod tests {
             pruefe_und_loese_url("http://127.0.0.1/admin"),
             Err(WebKachelFehler::Blockiert)
         );
+    }
+
+    #[test]
+    fn web_kachel_error_codes_and_localized_messages() {
+        let faelle = [
+            WebKachelFehler::UngueltigeUrl,
+            WebKachelFehler::Blockiert,
+            WebKachelFehler::AufloesungFehlgeschlagen,
+        ];
+        let mut codes = std::collections::BTreeSet::new();
+        for f in faelle {
+            let c = f.code();
+            assert!(
+                !c.is_empty()
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+            );
+            assert!(codes.insert(c), "duplicate code: {c}");
+            let de = f.meldung("de");
+            let en = f.meldung("en");
+            assert!(!de.is_empty() && !en.is_empty());
+            assert!(
+                !en.chars()
+                    .any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü' | 'ß')),
+                "umlaut in EN for {c}: {en}"
+            );
+        }
+        assert_eq!(WebKachelFehler::Blockiert.code(), "WEB_KACHEL_BLOCKIERT");
     }
 }
