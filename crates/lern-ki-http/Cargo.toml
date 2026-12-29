@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 base64 = "0.23"
+# Already in Cargo.lock via reqwest: zero-copy request body handles shared with the inspector (0.8.90, GB-01).
+bytes = "1"
 chrono.workspace = true
 # Reads and writes the WebSocket stream below (`StreamExt`, `SinkExt`); already in the tree.
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }

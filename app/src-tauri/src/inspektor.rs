@@ -7,20 +7,34 @@
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
+use bytes::Bytes;
 use chrono::{DateTime, SecondsFormat, Utc};
 use lern_core::absturz::redaktiere_mit_vault;
 use lern_core::einblick;
+pub use lern_ki_http::WahrheitsGrenze;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use sha2::{Digest, Sha256};
+use tauri::{Emitter, State};
 
 use crate::{aktueller_vault, AppState};
 
 /// Fixed ring-buffer capacity so tracing memory stays strictly bounded (no OOM).
 pub const MAX_TRACE_EINTRAEGE: usize = 500;
+/// Fixed RAM ring-buffer capacity for live Glasbox tutor turns (0.8.90, GB-01).
+pub const MAX_GLASBOX_ZUEGE: usize = 30;
+/// Maximum UTF-8 byte length of inline live previews before truncation metadata kicks in.
+pub const VORSCHAU_MAX_BYTES: usize = 512;
+/// Bounded non-blocking ingress queue capacity for live Glasbox captures.
+const GLASBOX_KANAL_KAPAZITAET: usize = 64;
+/// Extra slice margin read before redaction so secrets straddling byte 512 are still redacted.
+const VORSCHAU_REDAKTION_FENSTER: usize = 4096;
+/// Tauri event emitted for every ingested live Glasbox turn.
+pub const GLASBOX_EVENT_NAME: &str = "inspektor:glasbox";
 /// Default number of trace entries returned in a feedback package.
 const PAKET_TRACE_STANDARD: usize = 100;
 /// Hard cap for trace entries embedded in a feedback package.
@@ -772,6 +786,526 @@ pub async fn inspektor_feedback_paket(
     Ok(feedback_paket_aus_snapshot(snap, &state, &version))
 }
 
+// ---------------------------------------------------------------------------
+// Live Glasbox Core: 30-turn RAM ring buffer, non-blocking ingress,
+// truncation transparency (> 512 B + SHA-256), and on-demand ArrayBuffer blobs (0.8.90, GB-01).
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PayloadVorschau {
+    pub blob_id: String,
+    pub raw_bytes: usize,
+    pub sha256_hex: String,
+    pub gekuerzt: bool,
+    pub vorschau_utf8: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliUsage {
+    pub tokens_ein: u64,
+    pub tokens_aus: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_treffer: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlasboxZug {
+    pub seq: u64,
+    pub zeit: String,
+    pub wahrheits_grenze: WahrheitsGrenze,
+    pub anbieter: String,
+    pub modell: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpunkt: Option<String>,
+    pub dauer_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erstes_wort_ms: Option<u64>,
+    pub status: TraceStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fehlercode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eingabe: Option<PayloadVorschau>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ausgabe: Option<PayloadVorschau>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_flags: Option<PayloadVorschau>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_usage: Option<CliUsage>,
+    #[serde(default)]
+    pub ausgabe_gekappt: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlasboxStatistik {
+    pub kapazitaet: usize,
+    pub eintraege: usize,
+    pub gesamt: u64,
+    pub dropped_total: u64,
+    pub verworfen_ring: u64,
+    pub fehler: usize,
+    pub blobs_bytes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlasboxSnapshot {
+    pub statistik: GlasboxStatistik,
+    pub zuege: Vec<GlasboxZug>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlasboxLiveEreignis {
+    pub zug: GlasboxZug,
+    pub dropped_total: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct CliSubprozessAufnahme {
+    pub programm: String,
+    pub flags: Vec<String>,
+    pub modell: String,
+    pub stdin: Bytes,
+    pub stdout_jsonl: Bytes,
+    pub stdout_gekappt: bool,
+    pub usage: Option<CliUsage>,
+    pub dauer_ms: u64,
+    pub erstes_wort_ms: Option<u64>,
+    pub exit_code: Option<i32>,
+    pub fehler: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum GlasboxRohZug {
+    Http(lern_ki_http::HttpWireAufnahme),
+    Cli(CliSubprozessAufnahme),
+}
+
+/// Computes lowercase hex SHA-256 of arbitrary raw bytes.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+/// Truncates a UTF-8 string cleanly at or below `max_bytes` without ever splitting a codepoint.
+pub fn kuerze_utf8_bytes(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut ende = max_bytes;
+    while ende > 0 && !text.is_char_boundary(ende) {
+        ende -= 1;
+    }
+    &text[..ende]
+}
+
+fn decodiere_vorschau_fenster(raw: &[u8]) -> String {
+    let slice = if raw.len() <= VORSCHAU_REDAKTION_FENSTER {
+        raw
+    } else {
+        let cut = &raw[..VORSCHAU_REDAKTION_FENSTER];
+        match std::str::from_utf8(cut) {
+            Ok(s) => return s.to_string(),
+            Err(e) if e.error_len().is_none() => &cut[..e.valid_up_to()],
+            Err(_) => cut,
+        }
+    };
+    String::from_utf8_lossy(slice).into_owned()
+}
+
+/// Builds transparent preview metadata for any payload: exact `raw_bytes`, `sha256_hex`,
+/// `gekuerzt` (`true` when > 512 B), and redacted UTF-8-safe preview (`<= 512 B`).
+pub fn baue_payload_vorschau(
+    blob_id: impl Into<String>,
+    raw: &[u8],
+    vault_root: Option<&Path>,
+) -> PayloadVorschau {
+    let raw_bytes = raw.len();
+    let hash = sha256_hex(raw);
+    let fenster = decodiere_vorschau_fenster(raw);
+    let redaktiert = redaktiere_text(&fenster, vault_root);
+    let gekuerzt = raw_bytes > VORSCHAU_MAX_BYTES || redaktiert.len() > VORSCHAU_MAX_BYTES;
+    let vorschau_utf8 = kuerze_utf8_bytes(&redaktiert, VORSCHAU_MAX_BYTES).to_string();
+    PayloadVorschau {
+        blob_id: blob_id.into(),
+        raw_bytes,
+        sha256_hex: hash,
+        gekuerzt,
+        vorschau_utf8,
+    }
+}
+
+#[derive(Debug)]
+struct GlasboxZugIntern {
+    zug: GlasboxZug,
+    blobs: Vec<(String, Bytes)>,
+}
+
+/// Bounded in-memory ring buffer holding the last 30 tutor turns and their exact raw `Bytes` blobs.
+#[derive(Debug)]
+pub struct GlasboxPuffer {
+    kapazitaet: usize,
+    naechste_seq: u64,
+    gesamt: u64,
+    verworfen_ring: u64,
+    eintraege: VecDeque<GlasboxZugIntern>,
+}
+
+impl Default for GlasboxPuffer {
+    fn default() -> Self {
+        Self::neu(MAX_GLASBOX_ZUEGE)
+    }
+}
+
+impl GlasboxPuffer {
+    pub fn neu(kapazitaet: usize) -> Self {
+        let cap = kapazitaet.max(1);
+        Self {
+            kapazitaet: cap,
+            naechste_seq: 1,
+            gesamt: 0,
+            verworfen_ring: 0,
+            eintraege: VecDeque::with_capacity(cap.min(MAX_GLASBOX_ZUEGE)),
+        }
+    }
+
+    pub fn aufnehmen(&mut self, roh: GlasboxRohZug, vault_root: Option<&Path>) -> GlasboxZug {
+        let seq = self.naechste_seq;
+        self.naechste_seq = self.naechste_seq.saturating_add(1);
+        self.gesamt = self.gesamt.saturating_add(1);
+
+        let mut blobs: Vec<(String, Bytes)> = Vec::with_capacity(3);
+        let zug = match roh {
+            GlasboxRohZug::Http(http) => {
+                let req_id = format!("zug-{seq}-req");
+                let eingabe = baue_payload_vorschau(&req_id, &http.request_body, vault_root);
+                blobs.push((req_id, http.request_body));
+
+                let ausgabe = http.response_body.map(|res_bytes| {
+                    let res_id = format!("zug-{seq}-res");
+                    let v = baue_payload_vorschau(&res_id, &res_bytes, vault_root);
+                    blobs.push((res_id, res_bytes));
+                    v
+                });
+                let fehlercode = http.fehler.as_deref().map(kurz_fehlercode);
+                let status =
+                    if fehlercode.is_some() || http.response_status.is_some_and(|s| s != 200) {
+                        TraceStatus::Fehler
+                    } else {
+                        TraceStatus::Ok
+                    };
+                GlasboxZug {
+                    seq,
+                    zeit: jetzt_rfc3339(),
+                    wahrheits_grenze: http.wahrheits_grenze,
+                    anbieter: http.anbieter.to_string(),
+                    modell: kuerze(
+                        &redaktiere_text(&http.modell, vault_root),
+                        MAX_EREIGNIS_ZEICHEN,
+                    ),
+                    endpunkt: Some(http.endpunkt),
+                    dauer_ms: http.dauer_ms,
+                    erstes_wort_ms: None,
+                    status,
+                    http_status: http.response_status,
+                    exit_code: None,
+                    fehlercode,
+                    eingabe: Some(eingabe),
+                    ausgabe,
+                    cli_flags: None,
+                    cli_usage: None,
+                    ausgabe_gekappt: http.response_gekappt,
+                }
+            }
+            GlasboxRohZug::Cli(cli) => {
+                let stdin_id = format!("zug-{seq}-stdin");
+                let eingabe = baue_payload_vorschau(&stdin_id, &cli.stdin, vault_root);
+                blobs.push((stdin_id, cli.stdin));
+
+                let ausgabe = if cli.stdout_jsonl.is_empty() {
+                    None
+                } else {
+                    let out_id = format!("zug-{seq}-stdout");
+                    let v = baue_payload_vorschau(&out_id, &cli.stdout_jsonl, vault_root);
+                    blobs.push((out_id, cli.stdout_jsonl));
+                    Some(v)
+                };
+
+                let flags_json = serde_json::json!({
+                    "programm": cli.programm,
+                    "flags": cli.flags,
+                });
+                let flags_bytes = lern_ki_http::serialisiere_einmal(&flags_json);
+                let flags_id = format!("zug-{seq}-flags");
+                let cli_flags = baue_payload_vorschau(&flags_id, &flags_bytes, vault_root);
+                blobs.push((flags_id, flags_bytes));
+
+                let fehlercode = cli.fehler.as_deref().map(kurz_fehlercode);
+                let status = if fehlercode.is_some() || cli.exit_code.is_some_and(|code| code != 0)
+                {
+                    TraceStatus::Fehler
+                } else {
+                    TraceStatus::Ok
+                };
+                GlasboxZug {
+                    seq,
+                    zeit: jetzt_rfc3339(),
+                    wahrheits_grenze: WahrheitsGrenze::CliSubprocessStdio,
+                    anbieter: "claude-cli".to_string(),
+                    modell: kuerze(
+                        &redaktiere_text(&cli.modell, vault_root),
+                        MAX_EREIGNIS_ZEICHEN,
+                    ),
+                    endpunkt: None,
+                    dauer_ms: cli.dauer_ms,
+                    erstes_wort_ms: cli.erstes_wort_ms,
+                    status,
+                    http_status: None,
+                    exit_code: cli.exit_code,
+                    fehlercode,
+                    eingabe: Some(eingabe),
+                    ausgabe,
+                    cli_flags: Some(cli_flags),
+                    cli_usage: cli.usage,
+                    ausgabe_gekappt: cli.stdout_gekappt,
+                }
+            }
+        };
+
+        if self.eintraege.len() >= self.kapazitaet {
+            // Dropping the evicted turn automatically frees its raw `Bytes` blobs.
+            self.eintraege.pop_front();
+            self.verworfen_ring = self.verworfen_ring.saturating_add(1);
+        }
+        self.eintraege.push_back(GlasboxZugIntern {
+            zug: zug.clone(),
+            blobs,
+        });
+        zug
+    }
+
+    pub fn leeren(&mut self) {
+        self.eintraege.clear();
+        self.gesamt = 0;
+        self.verworfen_ring = 0;
+    }
+
+    pub fn blob(&self, blob_id: &str) -> Option<Bytes> {
+        self.eintraege
+            .iter()
+            .rev()
+            .flat_map(|e| e.blobs.iter())
+            .find(|(id, _)| id == blob_id)
+            .map(|(_, bytes)| bytes.clone())
+    }
+
+    pub fn statistik(&self, dropped_total: u64) -> GlasboxStatistik {
+        let fehler = self
+            .eintraege
+            .iter()
+            .filter(|e| e.zug.status == TraceStatus::Fehler)
+            .count();
+        let blobs_bytes = self
+            .eintraege
+            .iter()
+            .flat_map(|e| e.blobs.iter())
+            .map(|(_, b)| b.len())
+            .sum();
+        GlasboxStatistik {
+            kapazitaet: self.kapazitaet,
+            eintraege: self.eintraege.len(),
+            gesamt: self.gesamt,
+            dropped_total,
+            verworfen_ring: self.verworfen_ring,
+            fehler,
+            blobs_bytes,
+        }
+    }
+
+    pub fn snapshot(&self, dropped_total: u64, limit: Option<usize>) -> GlasboxSnapshot {
+        let mut zuege: Vec<GlasboxZug> = self.eintraege.iter().map(|e| e.zug.clone()).collect();
+        if let Some(max) = limit {
+            let max = max.min(self.kapazitaet);
+            if zuege.len() > max {
+                zuege.drain(..zuege.len() - max);
+            }
+        }
+        GlasboxSnapshot {
+            statistik: self.statistik(dropped_total),
+            zuege,
+        }
+    }
+}
+
+/// Strictly non-blocking lock-free ingress handle (`tokio::sync::mpsc::Sender::try_send`)
+/// with a visible atomic `dropped_total` counter.
+#[derive(Clone, Debug)]
+pub struct GlasboxKanal {
+    tx: tokio::sync::mpsc::Sender<GlasboxRohZug>,
+    dropped_total: Arc<AtomicU64>,
+}
+
+impl GlasboxKanal {
+    pub fn neu(kapazitaet: usize) -> (Self, tokio::sync::mpsc::Receiver<GlasboxRohZug>) {
+        let (tx, rx) = tokio::sync::mpsc::channel(kapazitaet.max(1));
+        (
+            Self {
+                tx,
+                dropped_total: Arc::new(AtomicU64::new(0)),
+            },
+            rx,
+        )
+    }
+
+    /// Enqueues without ever blocking or returning an error to the learning path.
+    /// Increments `dropped_total` immediately on backpressure or disconnection.
+    pub fn try_send(&self, zug: GlasboxRohZug) -> bool {
+        if self.tx.try_send(zug).is_err() {
+            self.dropped_total.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
+        true
+    }
+
+    pub fn dropped_total(&self) -> u64 {
+        self.dropped_total.load(Ordering::Relaxed)
+    }
+
+    pub fn reset_dropped(&self) {
+        self.dropped_total.store(0, Ordering::Relaxed);
+    }
+}
+
+struct GlasboxDienst {
+    kanal: GlasboxKanal,
+    puffer: Arc<Mutex<GlasboxPuffer>>,
+    vault_root: Arc<Mutex<Option<PathBuf>>>,
+    app_handle: Arc<Mutex<Option<tauri::AppHandle>>>,
+}
+
+static GLASBOX: OnceLock<GlasboxDienst> = OnceLock::new();
+
+fn glasbox_dienst() -> &'static GlasboxDienst {
+    GLASBOX.get_or_init(|| {
+        let (kanal, mut rx) = GlasboxKanal::neu(GLASBOX_KANAL_KAPAZITAET);
+        let puffer = Arc::new(Mutex::new(GlasboxPuffer::default()));
+        let vault_root: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+        let app_handle: Arc<Mutex<Option<tauri::AppHandle>>> = Arc::new(Mutex::new(None));
+
+        let p_bg = Arc::clone(&puffer);
+        let v_bg = Arc::clone(&vault_root);
+        let a_bg = Arc::clone(&app_handle);
+        let d_bg = Arc::clone(&kanal.dropped_total);
+
+        let _ = std::thread::Builder::new()
+            .name("inspektor-glasbox".into())
+            .spawn(move || {
+                while let Some(roh) = rx.blocking_recv() {
+                    let root = v_bg.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let zug = {
+                        let mut guard = p_bg.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.aufnehmen(roh, root.as_deref())
+                    };
+                    let handle = a_bg.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    if let Some(app) = handle {
+                        let ereignis = GlasboxLiveEreignis {
+                            zug,
+                            dropped_total: d_bg.load(Ordering::Relaxed),
+                        };
+                        let _ = app.emit_to("main", GLASBOX_EVENT_NAME, &ereignis);
+                    }
+                }
+            });
+
+        GlasboxDienst {
+            kanal,
+            puffer,
+            vault_root,
+            app_handle,
+        }
+    })
+}
+
+/// Attaches the Tauri app handle so ingested turns are also emitted as live events.
+pub fn verbinde_app(handle: tauri::AppHandle) {
+    let dienst = glasbox_dienst();
+    *dienst.app_handle.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+}
+
+/// Updates the active vault root used by `redaktiere_mit_vault` for live preview redaction.
+pub fn setze_vault_root(root: Option<PathBuf>) {
+    let dienst = glasbox_dienst();
+    *dienst.vault_root.lock().unwrap_or_else(|e| e.into_inner()) = root;
+}
+
+/// Returns a non-blocking, zero-copy `lern_ki_http::Wiretap` sink feeding the RAM ring buffer.
+pub fn http_wiretap() -> lern_ki_http::Wiretap {
+    Arc::new(|aufnahme| {
+        let _ = glasbox_dienst()
+            .kanal
+            .try_send(GlasboxRohZug::Http(aufnahme));
+    })
+}
+
+/// Enqueues a CLI subprocess boundary capture (`CliSubprocessStdio`) without ever blocking or failing.
+#[cfg_attr(not(feature = "abo-motor"), allow(dead_code))]
+pub fn aufzeichnen_cli_subprozess(aufnahme: CliSubprozessAufnahme) {
+    let _ = glasbox_dienst()
+        .kanal
+        .try_send(GlasboxRohZug::Cli(aufnahme));
+}
+
+/// Converts an optional raw blob into a binary `tauri::ipc::Response` (ArrayBuffer).
+pub fn glasbox_blob_antwort(
+    bytes: Option<Bytes>,
+    blob_id: &str,
+) -> Result<tauri::ipc::Response, String> {
+    let Some(bytes) = bytes else {
+        return Err(format!(
+            "Blob '{blob_id}' nicht im RAM-Puffer vorhanden (evtl. verdrängt oder geleert)."
+        ));
+    };
+    Ok(tauri::ipc::Response::new(bytes.to_vec()))
+}
+
+/// Returns the bounded 30-turn Live Glasbox RAM ring buffer snapshot.
+#[tauri::command]
+pub fn inspektor_glasbox_lesen(limit: Option<usize>) -> Result<GlasboxSnapshot, String> {
+    let dienst = glasbox_dienst();
+    let guard = dienst.puffer.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(guard.snapshot(dienst.kanal.dropped_total(), limit))
+}
+
+/// Returns the exact full raw payload blob from the 30-turn RAM buffer as an IPC ArrayBuffer.
+#[tauri::command]
+pub fn inspektor_glasbox_blob(blob_id: String) -> Result<tauri::ipc::Response, String> {
+    let dienst = glasbox_dienst();
+    // Clone only the O(1) `Bytes` handle under the lock; copy to `Vec<u8>` outside.
+    let bytes = {
+        let guard = dienst.puffer.lock().unwrap_or_else(|e| e.into_inner());
+        guard.blob(&blob_id)
+    };
+    glasbox_blob_antwort(bytes, &blob_id)
+}
+
+/// Clears the 30-turn Live Glasbox RAM ring buffer and resets `dropped_total`.
+#[tauri::command]
+pub fn inspektor_glasbox_leeren() -> Result<(), String> {
+    let dienst = glasbox_dienst();
+    let mut guard = dienst.puffer.lock().unwrap_or_else(|e| e.into_inner());
+    guard.leeren();
+    dienst.kanal.reset_dropped();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1230,5 +1764,230 @@ mod tests {
         ] {
             assert_eq!(kurz_fehlercode(code), code);
         }
+    }
+
+    fn beispiel_http_zug(nr: usize, body: Bytes) -> GlasboxRohZug {
+        GlasboxRohZug::Http(lern_ki_http::HttpWireAufnahme {
+            wahrheits_grenze: WahrheitsGrenze::HttpWireBytes,
+            anbieter: "anthropic",
+            modell: format!("claude-test-{nr}"),
+            endpunkt: "https://api.anthropic.com/v1/messages".into(),
+            request_body: body,
+            response_status: Some(200),
+            response_body: Some(Bytes::from(format!("event: ok-{nr}\n"))),
+            response_gekappt: false,
+            dauer_ms: (nr as u64) + 10,
+            fehler: None,
+        })
+    }
+
+    #[test]
+    fn glasbox_ringbuffer_haelt_letzte_30_zuege_und_verwirft_alte_blobs() {
+        let mut p = GlasboxPuffer::default();
+        for i in 1..=45 {
+            p.aufnehmen(
+                beispiel_http_zug(i, Bytes::from(format!("req-payload-{i}"))),
+                None,
+            );
+        }
+
+        let snap = p.snapshot(0, None);
+        assert_eq!(snap.statistik.kapazitaet, MAX_GLASBOX_ZUEGE);
+        assert_eq!(snap.statistik.eintraege, 30);
+        assert_eq!(snap.statistik.gesamt, 45);
+        assert_eq!(snap.statistik.verworfen_ring, 15);
+        assert_eq!(snap.statistik.dropped_total, 0);
+        assert_eq!(snap.zuege.len(), 30);
+        assert_eq!(snap.zuege.first().unwrap().seq, 16);
+        assert_eq!(snap.zuege.last().unwrap().seq, 45);
+
+        // Blobs of evicted turns (1..=15) are freed; retained turns (16..=45) stay available.
+        assert!(p.blob("zug-1-req").is_none());
+        assert!(p.blob("zug-15-req").is_none());
+        assert_eq!(
+            p.blob("zug-16-req").as_deref(),
+            Some(&b"req-payload-16"[..])
+        );
+        assert_eq!(
+            p.blob("zug-45-req").as_deref(),
+            Some(&b"req-payload-45"[..])
+        );
+    }
+
+    #[test]
+    fn glasbox_kanal_ist_strikt_non_blocking_und_zaehlt_dropped_total() {
+        let (kanal, mut rx) = GlasboxKanal::neu(3);
+        let mut angenommen = 0usize;
+        for i in 1..=8 {
+            if kanal.try_send(beispiel_http_zug(i, Bytes::from_static(b"ok"))) {
+                angenommen += 1;
+            }
+        }
+        assert_eq!(angenommen, 3);
+        assert_eq!(kanal.dropped_total(), 5);
+
+        // Drain the 3 queued events into the ringbuffer and verify visible dropped_total.
+        let mut p = GlasboxPuffer::default();
+        while let Ok(roh) = rx.try_recv() {
+            p.aufnehmen(roh, None);
+        }
+        let snap = p.snapshot(kanal.dropped_total(), None);
+        assert_eq!(snap.statistik.eintraege, 3);
+        assert_eq!(snap.statistik.dropped_total, 5);
+
+        // Dropping the receiver never panics or errors in the hot path; it counts as dropped.
+        drop(rx);
+        assert!(!kanal.try_send(beispiel_http_zug(9, Bytes::from_static(b"after-close"))));
+        assert_eq!(kanal.dropped_total(), 6);
+    }
+
+    #[test]
+    fn kuerzungs_transparenz_ueber_512_bytes_sha256_und_utf8_grenzen() {
+        // Exact 512 B boundary is NOT truncated.
+        let genau_512 = vec![b'a'; VORSCHAU_MAX_BYTES];
+        let v_512 = baue_payload_vorschau("b-512", &genau_512, None);
+        assert_eq!(v_512.raw_bytes, 512);
+        assert!(!v_512.gekuerzt);
+        assert_eq!(v_512.vorschau_utf8.len(), 512);
+        assert_eq!(v_512.sha256_hex.len(), 64);
+        assert_eq!(v_512.sha256_hex, sha256_hex(&genau_512));
+
+        // 513 B triggers mandatory truncation metadata.
+        let ueber_512 = vec![b'x'; VORSCHAU_MAX_BYTES + 1];
+        let v_513 = baue_payload_vorschau("b-513", &ueber_512, None);
+        assert_eq!(v_513.raw_bytes, 513);
+        assert!(v_513.gekuerzt);
+        assert_eq!(v_513.vorschau_utf8.len(), 512);
+        assert_eq!(v_513.sha256_hex, sha256_hex(&ueber_512));
+
+        // 4-byte emoji straddling byte 512 (bytes 510..514) cuts cleanly at byte 510.
+        let mut straddle = "a".repeat(510);
+        straddle.push('🧪');
+        straddle.push_str("rest");
+        assert!(straddle.len() > 512);
+        let v_utf8 = baue_payload_vorschau("b-utf8", straddle.as_bytes(), None);
+        assert!(v_utf8.gekuerzt);
+        assert_eq!(v_utf8.raw_bytes, straddle.len());
+        assert_eq!(v_utf8.vorschau_utf8.len(), 510);
+        assert_eq!(v_utf8.sha256_hex, sha256_hex(straddle.as_bytes()));
+
+        // 2-byte umlaut straddling byte 512 (bytes 511..513) cuts cleanly at byte 511.
+        let mut umlaut = "b".repeat(511);
+        umlaut.push('ä');
+        let v_umlaut = baue_payload_vorschau("b-umlaut", umlaut.as_bytes(), None);
+        assert!(v_umlaut.gekuerzt);
+        assert_eq!(v_umlaut.vorschau_utf8.len(), 511);
+        assert_eq!(v_umlaut.sha256_hex, sha256_hex(umlaut.as_bytes()));
+
+        // Redaction reuses `redaktiere_mit_vault` on the preview while preserving exact raw hash.
+        let dir = tempfile::tempdir().unwrap();
+        let raw_geheim = format!(
+            "prompt={} key=sk-ant-api03-SECRET12345678901234567890 {}",
+            dir.path().display(),
+            "z".repeat(600)
+        );
+        let v_red = baue_payload_vorschau("b-red", raw_geheim.as_bytes(), Some(dir.path()));
+        assert!(v_red.gekuerzt);
+        assert_eq!(v_red.raw_bytes, raw_geheim.len());
+        assert_eq!(v_red.sha256_hex, sha256_hex(raw_geheim.as_bytes()));
+        assert!(!v_red.vorschau_utf8.contains("sk-ant-api03"));
+        assert!(!v_red
+            .vorschau_utf8
+            .contains(&dir.path().to_string_lossy().into_owned()));
+        assert!(v_red.vorschau_utf8.len() <= VORSCHAU_MAX_BYTES);
+    }
+
+    #[test]
+    fn wahrheits_grenze_unterscheidet_http_wire_bytes_und_cli_subprocess_stdio() {
+        let mut p = GlasboxPuffer::default();
+        let http_zug = p.aufnehmen(
+            beispiel_http_zug(1, Bytes::from_static(b"{\"model\":\"claude\"}")),
+            None,
+        );
+        assert_eq!(http_zug.wahrheits_grenze, WahrheitsGrenze::HttpWireBytes);
+        assert_eq!(http_zug.anbieter, "anthropic");
+        assert!(http_zug.cli_flags.is_none());
+        assert!(http_zug.cli_usage.is_none());
+
+        let cli_zug = p.aufnehmen(
+            GlasboxRohZug::Cli(CliSubprozessAufnahme {
+                programm: "claude".into(),
+                flags: vec!["-p".into(), "--output-format".into(), "stream-json".into()],
+                modell: "claude-sonnet-5-5".into(),
+                stdin: Bytes::from_static(b"Erklaere den harmonischen Oszillator."),
+                stdout_jsonl: Bytes::from_static(
+                    b"{\"type\":\"result\",\"is_error\":false,\"result\":\"Fertig\"}\n",
+                ),
+                stdout_gekappt: false,
+                usage: Some(CliUsage {
+                    tokens_ein: 120,
+                    tokens_aus: 45,
+                    cache_treffer: Some(80),
+                    thinking_tokens: Some(15),
+                }),
+                dauer_ms: 420,
+                erstes_wort_ms: Some(110),
+                exit_code: Some(0),
+                fehler: None,
+            }),
+            None,
+        );
+        assert_eq!(
+            cli_zug.wahrheits_grenze,
+            WahrheitsGrenze::CliSubprocessStdio
+        );
+        assert_eq!(cli_zug.anbieter, "claude-cli");
+        assert_eq!(cli_zug.dauer_ms, 420);
+        assert_eq!(cli_zug.erstes_wort_ms, Some(110));
+        assert_eq!(cli_zug.exit_code, Some(0));
+        assert_eq!(cli_zug.status, TraceStatus::Ok);
+        assert!(cli_zug.eingabe.is_some());
+        assert!(cli_zug.ausgabe.is_some());
+        assert!(cli_zug.cli_flags.is_some());
+        assert_eq!(cli_zug.cli_usage.as_ref().unwrap().tokens_ein, 120);
+        assert_eq!(cli_zug.cli_usage.as_ref().unwrap().cache_treffer, Some(80));
+    }
+
+    #[test]
+    fn on_demand_blob_abruf_liefert_exakten_voll_blob_als_arraybuffer() {
+        let mut p = GlasboxPuffer::default();
+        let gross = Bytes::from(format!("{{\"payload\":\"{}\"}}", "Ω".repeat(400)));
+        assert!(gross.len() > VORSCHAU_MAX_BYTES);
+
+        let zug = p.aufnehmen(beispiel_http_zug(1, gross.clone()), None);
+        let meta = zug.eingabe.as_ref().unwrap();
+        assert!(meta.gekuerzt);
+        assert_eq!(meta.raw_bytes, gross.len());
+        assert_eq!(meta.sha256_hex, sha256_hex(&gross));
+
+        // On-demand IPC response returns raw binary bytes (ArrayBuffer), bit-identical to input.
+        use tauri::ipc::IpcResponse;
+        let resp = glasbox_blob_antwort(p.blob(&meta.blob_id), &meta.blob_id).unwrap();
+        match resp.body().unwrap() {
+            tauri::ipc::InvokeResponseBody::Raw(bytes) => {
+                assert_eq!(bytes.as_slice(), gross.as_ref());
+                assert_eq!(bytes.len(), meta.raw_bytes);
+                assert_eq!(sha256_hex(&bytes), meta.sha256_hex);
+            }
+            tauri::ipc::InvokeResponseBody::Json(_) => {
+                panic!("expected raw binary ArrayBuffer response, got JSON")
+            }
+        }
+
+        // Unknown / evicted blob IDs return a clear error.
+        assert!(glasbox_blob_antwort(p.blob("zug-999-req"), "zug-999-req").is_err());
+    }
+
+    #[test]
+    fn glasbox_inspektor_befehle_triggern_kein_self_tracing() {
+        let mut p = TracePuffer::neu(10);
+        for cmd in [
+            "inspektor_glasbox_lesen",
+            "inspektor_glasbox_blob",
+            "inspektor_glasbox_leeren",
+        ] {
+            p.aufnehmen(TraceKategorie::Ipc, cmd, None, TraceStatus::Gesendet, None);
+        }
+        assert_eq!(p.statistik().eintraege, 0);
     }
 }

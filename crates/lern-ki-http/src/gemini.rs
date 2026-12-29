@@ -83,6 +83,7 @@ pub struct Gemini {
     api_key: String,
     verbindung: Option<String>,
     lebenszeichen: Option<crate::sse::Lebenszeichen>,
+    wiretap: Option<crate::wiretap::Wiretap>,
     stille: std::time::Duration,
 }
 
@@ -106,6 +107,7 @@ impl Gemini {
             api_key: api_key.to_string(),
             verbindung: None,
             lebenszeichen: None,
+            wiretap: None,
             stille: GEMINI_STILLE,
         })
     }
@@ -126,6 +128,12 @@ impl Gemini {
     /// Stream heartbeat callback invoked on incoming SSE events (LV1982).
     pub fn mit_lebenszeichen(mut self, lebenszeichen: crate::sse::Lebenszeichen) -> Self {
         self.lebenszeichen = Some(lebenszeichen);
+        self
+    }
+
+    /// Zero-copy HTTP wiretap receiving the exact serialized `Bytes` request body and response stream.
+    pub fn mit_wiretap(mut self, wiretap: crate::wiretap::Wiretap) -> Self {
+        self.wiretap = Some(wiretap);
         self
     }
 
@@ -185,13 +193,20 @@ impl Gemini {
             self.konfig.modell
         );
         let body = self.body_mit_aufwand(bitte, aufwand);
-        let warte_kopf = std::time::Instant::now();
-        let antwort = self
+        let request_bytes = crate::wiretap::serialisiere_einmal(&body);
+        let lauf = crate::wiretap::WiretapLauf::start(
+            self.wiretap.as_ref(),
+            "gemini",
+            &self.konfig.modell,
+            &url,
+            request_bytes.clone(),
+        );
+        let antwort = match self
             .http
-            .post(url)
+            .post(&url)
             .header("x-goog-api-key", self.key_header()?)
             .header("content-type", "application/json")
-            .body(body.to_string())
+            .body(request_bytes)
             .send()
             .await
             .map_err(|e| {
@@ -199,36 +214,56 @@ impl Gemini {
                     HttpFehler::Netz(format!(
                         "Zeitüberschreitung: {} antwortet seit {:.1} s nicht (Stall-Timeout {} s, timed out)",
                         self.konfig.modell,
-                        warte_kopf.elapsed().as_secs_f64(),
+                        lauf.elapsed().as_secs_f64(),
                         self.stille.as_secs()
                     ))
                 } else {
                     netzfehler(e)
                 }
-            })?;
+            }) {
+            Ok(a) => a,
+            Err(e) => {
+                lauf.abschliessen(None, None, Some(e.to_string()));
+                return Err(e);
+            }
+        };
 
-        let mut antwort = nur_ok(antwort).await?;
+        let (mut antwort, status, lauf) = lauf.pruefe_antwort(antwort).await?;
         if let Some(l) = &self.lebenszeichen {
             l();
         }
         let mut sammler = GeminiSammler::neu(&self.konfig.modell, self.konfig.max_tokens)
             .mit_lebenszeichen(self.lebenszeichen.clone());
-        loop {
+        let mut wire_antwort = lauf.antwort_sammler();
+        let ergebnis = loop {
             let warte_chunk = std::time::Instant::now();
             match antwort.chunk().await {
-                Ok(Some(stueck)) => sammler.stueck(&stueck, text)?,
-                Ok(None) => return sammler.ende(),
+                Ok(Some(stueck)) => {
+                    if let Some(buf) = wire_antwort.as_mut() {
+                        buf.push(&stueck);
+                    }
+                    if let Err(e) = sammler.stueck(&stueck, text) {
+                        break Err(e);
+                    }
+                }
+                Ok(None) => break sammler.ende(),
                 Err(e) if e.is_timeout() => {
-                    return Err(sammler.abbruch(&format!(
+                    break Err(sammler.abbruch(&format!(
                         "Zeitüberschreitung im Datenstrom: {} sendet seit {:.1} s keinen Chunk (Stall-Timeout {} s, timed out)",
                         self.konfig.modell,
                         warte_chunk.elapsed().as_secs_f64(),
                         self.stille.as_secs()
                     )));
                 }
-                Err(e) => return Err(sammler.abbruch(&e.without_url().to_string())),
+                Err(e) => break Err(sammler.abbruch(&e.without_url().to_string())),
             }
-        }
+        };
+        lauf.abschliessen(
+            Some(status),
+            wire_antwort,
+            ergebnis.as_ref().err().map(ToString::to_string),
+        );
+        ergebnis
     }
 }
 
@@ -1681,6 +1716,7 @@ mod tests {
             api_key: "AIza-test".into(),
             verbindung: None,
             lebenszeichen: None,
+            wiretap: None,
             stille: GEMINI_STILLE,
         };
 

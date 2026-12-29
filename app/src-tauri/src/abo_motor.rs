@@ -1146,6 +1146,13 @@ fn lauf_innen(
     vorab: &mut dyn FnMut(String, Value) -> bool,
     lebenszeichen: &mut dyn FnMut(),
 ) -> Result<Antwort, String> {
+    let start = Instant::now();
+    let programm = befehl.get_program().to_string_lossy().into_owned();
+    let flags: Vec<String> = befehl
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let stdin_bytes = bytes::Bytes::copy_from_slice(eingabe.as_bytes());
     let ist_abgebrochen = || {
         lokal_abbruch.is_some_and(|f| f.load(Ordering::SeqCst))
             || zustand.abgebrochen_seit(basis_gen)
@@ -1155,15 +1162,34 @@ fn lauf_innen(
     }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut befehl, 0);
-    let mut kind = befehl
+    let mut kind = match befehl
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => NICHT_GEFUNDEN.to_string(),
-            _ => format!("Claude Code ließ sich nicht starten ({e})."),
-        })?;
+    {
+        Ok(k) => k,
+        Err(e) => {
+            let msg = match e.kind() {
+                std::io::ErrorKind::NotFound => NICHT_GEFUNDEN.to_string(),
+                _ => format!("Claude Code ließ sich nicht starten ({e})."),
+            };
+            crate::inspektor::aufzeichnen_cli_subprozess(crate::inspektor::CliSubprozessAufnahme {
+                modell: modell_aus_flags(&flags),
+                programm,
+                flags,
+                stdin: stdin_bytes,
+                stdout_jsonl: bytes::Bytes::new(),
+                stdout_gekappt: false,
+                usage: None,
+                dauer_ms: u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
+                erstes_wort_ms: None,
+                exit_code: None,
+                fehler: Some(msg.clone()),
+            });
+            return Err(msg);
+        }
+    };
     let ein = kind.stdin.take();
     let aus = kind.stdout.take();
     let err = kind.stderr.take();
@@ -1175,6 +1201,19 @@ fn lauf_innen(
     // A click on "Abbrechen" before the child was stored found nothing to end.
     // `_guard` removes, terminates and reaps only this run's child on early return.
     if ist_abgebrochen() {
+        crate::inspektor::aufzeichnen_cli_subprozess(crate::inspektor::CliSubprozessAufnahme {
+            modell: modell_aus_flags(&flags),
+            programm,
+            flags,
+            stdin: stdin_bytes,
+            stdout_jsonl: bytes::Bytes::new(),
+            stdout_gekappt: false,
+            usage: None,
+            dauer_ms: u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
+            erstes_wort_ms: None,
+            exit_code: None,
+            fehler: Some(ABGEBROCHEN.into()),
+        });
         return Err(ABGEBROCHEN.into());
     }
     // A full stderr pipe would stop the child, so it is drained on the side.
@@ -1198,7 +1237,7 @@ fn lauf_innen(
         });
     }
     let schreiber = ein.map(|mut ein| {
-        let daten = eingabe.as_bytes().to_vec();
+        let daten = stdin_bytes.clone();
         std::thread::spawn(move || {
             // A child that is already gone says why on stdout or stderr.
             let _ = ein.write_all(&daten);
@@ -1210,29 +1249,34 @@ fn lauf_innen(
         formel_referenz: wiederholung.formel_referenz,
         ..Strom::default()
     };
+    let mut stdout_buf: Vec<u8> = Vec::new();
+    let mut stdout_gekappt = false;
     let mut kaputt = None;
     loop {
         let fehler = match zeilen.recv_timeout(stille) {
-            Ok(z) => match strom.zeile(&z, stueck) {
-                Ok(ereignis) => {
-                    if ereignis {
-                        lebenszeichen();
-                    }
-                    if let Some((id, v)) = strom.vorab.take() {
-                        let n = v["block"]["schritte"].as_array().map_or(0, Vec::len);
-                        if vorab(id, v) {
-                            strom.vorab_gezeigt(n);
+            Ok(z) => {
+                sammle_stdout_zeile(&mut stdout_buf, &mut stdout_gekappt, &z);
+                match strom.zeile(&z, stueck) {
+                    Ok(ereignis) => {
+                        if ereignis {
+                            lebenszeichen();
                         }
+                        if let Some((id, v)) = strom.vorab.take() {
+                            let n = v["block"]["schritte"].as_array().map_or(0, Vec::len);
+                            if vorab(id, v) {
+                                strom.vorab_gezeigt(n);
+                            }
+                        }
+                        // The `result` line is the last: whatever `claude` left running may still
+                        // hold the pipe open, so the end of stdout can be far off (L9, #1109).
+                        if strom.ende.is_some() {
+                            break;
+                        }
+                        continue;
                     }
-                    // The `result` line is the last: whatever `claude` left running may still
-                    // hold the pipe open, so the end of stdout can be far off (L9, #1109).
-                    if strom.ende.is_some() {
-                        break;
-                    }
-                    continue;
+                    Err(e) => e,
                 }
-                Err(e) => e,
-            },
+            }
             Err(RecvTimeoutError::Timeout) => format!(
                 "Claude Code hat {} Minuten nichts gesagt und wurde beendet.",
                 stille.as_secs().div_ceil(60)
@@ -1271,54 +1315,116 @@ fn lauf_innen(
         strom.text.push_str(&rest);
         stueck(&rest);
     }
-    if let Some(e) = kaputt {
-        return Err(e);
-    }
-    // A finished answer stays, even when "Abbrechen" came just after it.
-    match strom.ende {
-        // Cut off: `r` is the CLI's own English error line, never an answer.
-        Some((fehler, r)) if !fehler || strom.zu_lang => {
-            let mut unterdrueckt = strom.wiederholung_unterdrueckt;
-            let text = if strom.text.trim().is_empty() && !strom.zu_lang && !unterdrueckt {
-                if strom.aufrufe.is_empty() {
-                    if !strom.vorher_antwort.trim().is_empty()
-                        && lern_core::dialog::ist_wiederholung_mit_referenz(
-                            &strom.vorher_antwort,
-                            &strom.formel_referenz,
-                            &r,
-                        )
-                    {
-                        unterdrueckt = true;
-                        String::new()
+    let dauer_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let erstes_wort_ms = strom
+        .erstes_wort
+        .map(|t| u64::try_from(t.saturating_duration_since(start).as_millis()).unwrap_or(u64::MAX));
+    let usage = (strom.tokens_ein > 0
+        || strom.tokens_aus > 0
+        || strom.cache_treffer.is_some()
+        || strom.thinking_tokens.is_some())
+    .then_some(crate::inspektor::CliUsage {
+        tokens_ein: strom.tokens_ein,
+        tokens_aus: strom.tokens_aus,
+        cache_treffer: strom.cache_treffer,
+        thinking_tokens: strom.thinking_tokens,
+    });
+    let gemeldetes_modell = strom
+        .modell
+        .clone()
+        .unwrap_or_else(|| modell_aus_flags(&flags));
+    let exit_code = status.and_then(|s| s.code());
+
+    let ergebnis = if let Some(e) = kaputt {
+        Err(e)
+    } else {
+        // A finished answer stays, even when "Abbrechen" came just after it.
+        match strom.ende {
+            // Cut off: `r` is the CLI's own English error line, never an answer.
+            Some((fehler, r)) if !fehler || strom.zu_lang => {
+                let mut unterdrueckt = strom.wiederholung_unterdrueckt;
+                let text = if strom.text.trim().is_empty() && !strom.zu_lang && !unterdrueckt {
+                    if strom.aufrufe.is_empty() {
+                        if !strom.vorher_antwort.trim().is_empty()
+                            && lern_core::dialog::ist_wiederholung_mit_referenz(
+                                &strom.vorher_antwort,
+                                &strom.formel_referenz,
+                                &r,
+                            )
+                        {
+                            unterdrueckt = true;
+                            String::new()
+                        } else {
+                            r
+                        }
                     } else {
-                        r
+                        lern_core::dialog::ohne_werkzeug_interna(&r)
                     }
                 } else {
-                    lern_core::dialog::ohne_werkzeug_interna(&r)
-                }
-            } else {
-                strom.text
-            };
-            Ok(Antwort {
-                text,
-                strukturiert: strom.strukturiert,
-                geschrieben: strom.geschrieben,
-                unterdrueckt,
-                zu_lang: strom.zu_lang,
-                erstes_wort: strom.erstes_wort,
-                werkzeug_runden: strom.werkzeug_runden,
-                aufrufe: strom.aufrufe.into_iter().map(|(_, _, a)| a).collect(),
-                modell: strom.modell,
-                cache_treffer: strom.cache_treffer,
-                thinking_tokens: strom.thinking_tokens,
-                tokens_ein: strom.tokens_ein,
-                tokens_aus: strom.tokens_aus,
-                geholt: strom.geholt,
-            })
+                    strom.text
+                };
+                Ok(Antwort {
+                    text,
+                    strukturiert: strom.strukturiert,
+                    geschrieben: strom.geschrieben,
+                    unterdrueckt,
+                    zu_lang: strom.zu_lang,
+                    erstes_wort: strom.erstes_wort,
+                    werkzeug_runden: strom.werkzeug_runden,
+                    aufrufe: strom.aufrufe.into_iter().map(|(_, _, a)| a).collect(),
+                    modell: strom.modell,
+                    cache_treffer: strom.cache_treffer,
+                    thinking_tokens: strom.thinking_tokens,
+                    tokens_ein: strom.tokens_ein,
+                    tokens_aus: strom.tokens_aus,
+                    geholt: strom.geholt,
+                })
+            }
+            _ if ist_abgebrochen() => Err(ABGEBROCHEN.into()),
+            Some((_, r)) => Err(einordnen(&r)),
+            None => Err(ohne_ergebnis(status, fehlerzeile)),
         }
-        _ if ist_abgebrochen() => Err(ABGEBROCHEN.into()),
-        Some((_, r)) => Err(einordnen(&r)),
-        None => Err(ohne_ergebnis(status, fehlerzeile)),
+    };
+
+    // Report the honest CLI subprocess boundary (`CliSubprocessStdio`) non-blocking; never fails the turn.
+    crate::inspektor::aufzeichnen_cli_subprozess(crate::inspektor::CliSubprozessAufnahme {
+        programm,
+        flags,
+        modell: gemeldetes_modell,
+        stdin: stdin_bytes,
+        stdout_jsonl: bytes::Bytes::from(stdout_buf),
+        stdout_gekappt,
+        usage,
+        dauer_ms,
+        erstes_wort_ms,
+        exit_code,
+        fehler: ergebnis.as_ref().err().cloned(),
+    });
+    ergebnis
+}
+
+fn modell_aus_flags(flags: &[String]) -> String {
+    flags
+        .windows(2)
+        .find(|w| w[0] == "--model")
+        .map(|w| w[1].clone())
+        .unwrap_or_default()
+}
+
+fn sammle_stdout_zeile(buf: &mut Vec<u8>, gekappt: &mut bool, zeile: &str) {
+    if *gekappt {
+        return;
+    }
+    let max = lern_ki_http::MAX_WIRETAP_ANTWORT_BYTES;
+    let bytes = zeile.as_bytes();
+    let rest = max.saturating_sub(buf.len());
+    if bytes.len() < rest {
+        buf.extend_from_slice(bytes);
+        buf.push(b'\n');
+    } else {
+        let nehmen = rest.min(bytes.len());
+        buf.extend_from_slice(&bytes[..nehmen]);
+        *gekappt = true;
     }
 }
 
@@ -4544,5 +4650,81 @@ mod tests {
         let stand = tutor.frei_stand.load(Ordering::SeqCst);
         merke_geholt_im_chat(&tutor, false, stand, &strom.geholt);
         assert_eq!(tutor.frei.lock().unwrap().geholt(), &["uebung".to_string()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lauf_meldet_cli_subprocess_stdio_grenze_mit_stdin_flags_stdout_und_usage() {
+        let marker = "glasbox-cli-stdin-marker-3406";
+        let result_line = json!({
+            "type": "result",
+            "is_error": false,
+            "result": "Antwort aus Subprozess",
+            "usage": {
+                "input_tokens": 11,
+                "cache_read_input_tokens": 22,
+                "output_tokens": 33,
+                "thinking_tokens": 4
+            }
+        })
+        .to_string();
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            &format!("cat >/dev/null; printf '%s\\n' '{result_line}'"),
+        ]);
+        let abo = AboState::default();
+        let antwort = lauf_mit(
+            cmd,
+            marker,
+            &abo,
+            Duration::from_secs(5),
+            None,
+            &mut |_| {},
+            &mut |_, _| false,
+        )
+        .unwrap();
+        assert_eq!(antwort.text, "Antwort aus Subprozess");
+        assert_eq!(antwort.tokens_ein, 33);
+        assert_eq!(antwort.tokens_aus, 33);
+
+        // Background consumer ingests the non-blocking try_send entry asynchronously.
+        let mut gefunden = None;
+        for _ in 0..50 {
+            let snap = crate::inspektor::inspektor_glasbox_lesen(None).unwrap();
+            if let Some(z) = snap.zuege.into_iter().rev().find(|z| {
+                z.eingabe
+                    .as_ref()
+                    .is_some_and(|e| e.vorschau_utf8.contains(marker))
+            }) {
+                gefunden = Some(z);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let zug = gefunden.expect("CliSubprocessStdio turn must reach Glasbox RAM buffer");
+        assert_eq!(
+            zug.wahrheits_grenze,
+            crate::inspektor::WahrheitsGrenze::CliSubprocessStdio
+        );
+        assert_eq!(zug.exit_code, Some(0));
+        assert!(zug.cli_flags.is_some());
+        assert!(zug.ausgabe.is_some());
+        let usage = zug.cli_usage.as_ref().expect("CLI usage must be captured");
+        assert_eq!(usage.tokens_ein, 33);
+        assert_eq!(usage.tokens_aus, 33);
+        assert_eq!(usage.cache_treffer, Some(22));
+        assert_eq!(usage.thinking_tokens, Some(4));
+
+        // Exact raw stdin blob is retrievable on demand via the ArrayBuffer command.
+        use tauri::ipc::IpcResponse;
+        let stdin_id = zug.eingabe.unwrap().blob_id;
+        let resp = crate::inspektor::inspektor_glasbox_blob(stdin_id).unwrap();
+        match resp.body().unwrap() {
+            tauri::ipc::InvokeResponseBody::Raw(bytes) => {
+                assert_eq!(bytes.as_slice(), marker.as_bytes());
+            }
+            tauri::ipc::InvokeResponseBody::Json(_) => panic!("expected Raw ArrayBuffer"),
+        }
     }
 }
