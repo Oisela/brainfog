@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
 // The prepared lesson in the app (0.8.9, H5): the probe of each tile the tutor builds, the honest
 // bar and its start button, and playing the Drehbuch with no model (test points 2, 3, 5, 6).
-import { act, forwardRef, useEffect, useImperativeHandle } from "react";
+import { act, forwardRef, useEffect, useImperativeHandle, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { Bruecke } from "../../applet/bruecke";
-import type { AppletHandle } from "../../applet/AppletRahmen";
+import { AppletRahmen, type AppletHandle } from "../../applet/AppletRahmen";
+import type { AppletQuelle } from "../../applet/rahmen";
+import { sichtbaresApplet } from "../../buehne/live";
 import { abKachel, abspiel, befehleFuer, ladeAbspiel, lektionFenster, nachspielen, plan, planWeiter } from "../lektion";
 import { tutorBrett } from "../seite";
 import { chat } from "../chat";
@@ -30,8 +32,10 @@ vi.mock("@tauri-apps/api/core", () => ({
 // The frame runs no scripts in happy-dom: a stand-in tile answers the probe as erklaer.js does.
 const gesendet: Record<string, unknown>[] = [];
 let letzteNachricht: ((n: unknown) => void) | undefined;
-vi.mock("../../applet/AppletRahmen", () => ({
-  AppletRahmen: forwardRef<AppletHandle, { applet: { geruest?: boolean }; onBereit?: () => void; onNachricht?: (n: unknown) => void }>(function Rahmen({ applet, onBereit, onNachricht }, ref) {
+let echterRahmen = false;
+vi.mock("../../applet/AppletRahmen", async (importOriginal) => {
+  const echt = await importOriginal<typeof import("../../applet/AppletRahmen")>();
+  const MockRahmen = forwardRef<AppletHandle, { applet: { geruest?: boolean }; onBereit?: () => void; onNachricht?: (n: unknown) => void }>(function Rahmen({ applet, onBereit, onNachricht }, ref) {
     letzteNachricht = onNachricht;
     const ziel = {
       postMessage: (n: Record<string, unknown>) => {
@@ -47,8 +51,18 @@ vi.mock("../../applet/AppletRahmen", () => ({
     useImperativeHandle(ref, () => ({ bruecke: () => b }), [b]);
     useEffect(() => onBereit?.(), []);
     return <div className="rahmen" />;
-  }),
-}));
+  });
+  return {
+    ...echt,
+    AppletRahmen: forwardRef<AppletHandle, ComponentProps<typeof echt.AppletRahmen>>(function AppletRahmenSchalter(props, ref) {
+      return echterRahmen ? (
+        <echt.AppletRahmen {...props} ref={ref} />
+      ) : (
+        <MockRahmen applet={props.applet} onBereit={props.onBereit} onNachricht={props.onNachricht as ((n: unknown) => void) | undefined} ref={ref} />
+      );
+    }),
+  };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -63,6 +77,7 @@ const tafelDaten = (id: string) => ({ tafel: { id, titel: "Gauß", geruest: 1 },
 let ziel: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  echterRahmen = false;
   ruf.mockReset();
   gesendet.length = 0;
   befehle = { tafel_quelle: (a) => tafelDaten(a.id as string), tutor_frei_stand: () => ({ bereit: true, grund: null, budget: null, laeuft: false, verlauf: [] }) };
@@ -284,6 +299,73 @@ describe("die Probe im verborgenen Rahmen (Testpunkt 2)", () => {
     });
     await warte();
     expect(probeAnfragen).toBe(2);
+  });
+
+  it("BF-T15: hidden ProbeRahmen never hijacks sichtbaresApplet or steals focus from an input (Karte 3320)", async () => {
+    const fensterJeIframe = new WeakMap<HTMLIFrameElement, { fenster: Window; gesendet: unknown[] }>();
+    const echtContentWindow = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentWindow");
+    Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
+      configurable: true,
+      get(this: HTMLIFrameElement) {
+        let eintrag = fensterJeIframe.get(this);
+        if (!eintrag) {
+          const nachrichten: unknown[] = [];
+          eintrag = { fenster: { postMessage: (n: unknown) => nachrichten.push(n) } as unknown as Window, gesendet: nachrichten };
+          fensterJeIframe.set(this, eintrag);
+        }
+        return eintrag.fenster;
+      },
+    });
+    echterRahmen = true;
+    try {
+      const appletA: AppletQuelle = {
+        meta: { key: "A", titel: "Applet A", version: 1, protokoll: 1, parameter: {}, presets: {}, messgroessen: {} },
+        codeUrl: "/a.js",
+      };
+      const tafelP = "P";
+      befehle.erklaer_proben_offen = () => [{ plan: PLAN, tafel: tafelP, t: "bf-t15" }];
+      const probeApi = { beiVerlauf: async () => () => {} } as never;
+
+      await act(async () =>
+        root.render(
+          <>
+            <input aria-label="Notiz" />
+            <AppletRahmen applet={appletA} farbschema="hell" />
+            <ProbeLaeufer api={probeApi} />
+          </>,
+        ),
+      );
+      await warte();
+
+      const input = ziel.querySelector<HTMLInputElement>("input")!;
+      input.focus();
+      expect(document.activeElement).toBe(input);
+
+      const iframes = [...ziel.querySelectorAll("iframe")];
+      expect(iframes).toHaveLength(2);
+      const probeIframe = iframes.find((f) => f.closest('[aria-hidden="true"]'))!;
+      expect(probeIframe).toBeDefined();
+      const probeFenster = fensterJeIframe.get(probeIframe)!;
+
+      // Hidden probe frame becomes ready: must neither overwrite sichtbaresApplet nor steal focus from input.
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "null",
+            source: probeFenster.fenster as MessageEventSource,
+            data: { protokoll: 1, typ: "bereit", key: tafelP, version: 1, parameter: [], presets: [], messgroessen: [] },
+          }),
+        );
+      });
+
+      expect(probeFenster.gesendet.some((n) => (n as { typ?: string }).typ === "probe")).toBe(true);
+      expect(sichtbaresApplet(false)?.meta.key).toBe("A");
+      expect(document.activeElement).toBe(input);
+    } finally {
+      echterRahmen = false;
+      if (echtContentWindow) Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", echtContentWindow);
+      else delete (HTMLIFrameElement.prototype as { contentWindow?: unknown }).contentWindow;
+    }
   });
 });
 

@@ -39,6 +39,8 @@ interface Props {
   onBereit?: () => void;
   /** A tile that cannot scroll: a tafel page is drawn smaller until it shows whole (AR1). */
   einpassen?: boolean;
+  /** Off-screen frame (e.g. probe): skips live-stage registration and focus on ready. */
+  verborgen?: boolean;
   /** No `bereit` within `BEREIT_FRIST_MS`. */
   onKeinApplet?: () => void;
   onNachricht?: (nachricht: AppletNachricht) => void;
@@ -66,6 +68,7 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
     ausblenden = [],
     szene,
     einpassen = false,
+    verborgen = false,
     onBereit,
     onKeinApplet,
     onNachricht,
@@ -112,8 +115,8 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   zustandRef.current = aktiverZustand;
 
   // Callbacks and init data change without restarting the applet: keep the latest in a ref.
-  const neuestes = useRef({ stufe, farbschema, onBereit, onKeinApplet, onNachricht });
-  neuestes.current = { stufe, farbschema, onBereit, onKeinApplet, onNachricht };
+  const neuestes = useRef({ stufe, farbschema, verborgen, onBereit, onKeinApplet, onNachricht });
+  neuestes.current = { stufe, farbschema, verborgen, onBereit, onKeinApplet, onNachricht };
 
   useImperativeHandle(ref, () => ({ bruecke: () => brueckeRef.current }), []);
 
@@ -138,7 +141,6 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
     };
     window.addEventListener("message", beiNachricht);
     const el = rahmenRef.current;
-    const abmelden = el ? anmelden(el, applet.meta, bruecke, () => verdeckt.current, applet.html !== undefined) : () => {};
     const abbestellen = bruecke.abonniere((n) => {
       if (n.typ === "puls" || letzterPuls.current !== null) letzterPuls.current = performance.now();
       if (n.typ === "bereit") {
@@ -153,7 +155,7 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
         if (erstes) neuestes.current.onBereit?.();
         // A tafel takes the focus once when shown, so its keys work at once; it passes Esc and
         // Alt+T on (`taste`). Not on a repeated `bereit` (theme switch): the focus may be elsewhere.
-        if (erstes && applet.html !== undefined) el?.querySelector("iframe")?.focus();
+        if (erstes && !neuestes.current.verborgen && applet.html !== undefined) el?.querySelector("iframe")?.focus();
       }
       if (n.typ === "taste") {
         // As if pressed in the app: the window's Esc and the tutor bar's Alt+T listen on window.
@@ -165,10 +167,17 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
     return () => {
       window.removeEventListener("message", beiNachricht);
       abbestellen();
-      abmelden();
       brueckeRef.current = null;
     };
   }, [src, lauf, webgl]);
+
+  // Separate from the bridge effect so toggling `verborgen` updates live registration without dropping the bridge.
+  useLayoutEffect(() => {
+    const el = rahmenRef.current;
+    const bruecke = brueckeRef.current;
+    if (verborgen || !el || !bruecke) return;
+    return anmelden(el, applet.meta, bruecke, () => verdeckt.current, applet.html !== undefined);
+  }, [verborgen, src, lauf, webgl]);
 
   function beiLoad() {
     const bruecke = brueckeRef.current;
