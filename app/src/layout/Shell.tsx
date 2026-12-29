@@ -28,7 +28,6 @@ import {
   NotizNavigationKontext,
   type FachOffen,
   type FachZiel,
-  type LernZiel,
   type Navigation,
   type NotizNavigation,
 } from "./navigation";
@@ -37,7 +36,7 @@ import { notizWechsler, Schnellwechsler } from "../notizen/Schnellwechsler";
 import { notizTabs } from "../notizen/tabs";
 import { GedankeLeiste } from "../sprache/GedankeLeiste";
 import { PodcastMiniLeiste } from "../podcast/PodcastMiniLeiste";
-import { oeffneLektionEinstieg } from "../tutor/einstieg";
+import { oeffneLektionEinstieg, oeffneUebungEinstieg } from "../tutor/einstieg";
 import { HansLeiste } from "../tutor/frei/HansLeiste";
 import { NeuPopup } from "../neu/NeuPopup";
 import UpdateHinweis from "../update/UpdateHinweis";
@@ -81,8 +80,6 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
   const hauptRef = useRef<HTMLElement>(null);
   const fokusKnopfRef = useRef<HTMLButtonElement>(null);
   const warFokus = useRef(false);
-  // A topic clicked in "Fächer"; it only applies to the "Lernen" view it opened.
-  const [lernZiel, setLernZiel] = useState<LernZiel | null>(null);
   const [fachZiel, setFachZiel] = useState<FachZiel | null>(null);
   const [notizZiel, setNotizZiel] = useState<string | null>(null);
   const [knotenZiel, setKnotenZiel] = useState<string | null>(null);
@@ -103,16 +100,24 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
   );
   const navigation: Navigation = useMemo(
     () => ({
-      lernZiel,
+      lernZiel: null,
       lernpfad: (ziel) => {
+        const geheZu = (ansicht: AnsichtId) => setZ((s) => ({ ...s, ansicht }));
+        if (ziel.uebung) {
+          void oeffneUebungEinstieg({
+            titel: ziel.titel,
+            geheZu,
+          });
+          return;
+        }
         void oeffneLektionEinstieg({
           titel: ziel.titel,
           thema: ziel.thema,
           lektion: ziel.lektion,
-          geheZu: (ansicht) => setZ((s) => ({ ...s, ansicht })),
+          geheZu,
         });
       },
-      alleLektionen: () => setLernZiel(null),
+      alleLektionen: () => {},
       fachZiel,
       oeffneFach: (ziel) => {
         setFachZiel(ziel);
@@ -128,7 +133,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
       leisteNurSymbole: true,
       leistenKlick,
     }),
-    [lernZiel, fachZiel, knotenZiel, leistenKlick],
+    [fachZiel, knotenZiel, leistenKlick],
   );
 
   // Started in the chat from any view (0.7, A9; #2242): open the lesson/exercise window on the Tutor page.
@@ -177,7 +182,6 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
   }, [vaultRoot]);
 
   useEffect(() => {
-    if (z.ansicht !== "lernen") setLernZiel(null);
     if (z.ansicht !== "faecher") setFachZiel(null);
     if (z.ansicht !== "notizen") setNotizZiel(null);
     if (z.ansicht !== "gehirn") setKnotenZiel(null);
@@ -307,7 +311,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
           not in the workshop (UI-G-2). Keep the real learning view so Tutor mode stays intact beside a stage tafel. */}
       {(lernort || tafelOffen) && !z.fokus && (
         <NavigationKontext.Provider value={navigation}>
-          <HansLeiste ansicht={lernort ? z.ansicht : "tafel"} fach={fachOffen?.fach ?? null} blatt={fachZiel?.blatt ?? null} />
+          <HansLeiste ansicht={lernort ? z.ansicht : "tafel"} fach={fachOffen?.fach ?? null} blatt={fachOffen?.blatt ?? fachZiel?.blatt ?? null} />
         </NavigationKontext.Provider>
       )}
       <NavigationKontext.Provider value={navigation}>

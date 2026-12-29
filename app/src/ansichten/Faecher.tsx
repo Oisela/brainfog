@@ -487,9 +487,9 @@ export function FachAnsicht({
 
   // The sidebar shows the tabs of the open subject.
   useEffect(() => {
-    meldeFachOffen?.({ fach: fach.id, reiter: sichtbarSchluessel.split(" ") as FachReiter[], aktuell: zeigeReiter });
+    meldeFachOffen?.({ fach: fach.id, reiter: sichtbarSchluessel.split(" ") as FachReiter[], aktuell: zeigeReiter, blatt: blattOffen });
     return () => meldeFachOffen?.(null);
-  }, [fach.id, sichtbarSchluessel, zeigeReiter, meldeFachOffen]);
+  }, [fach.id, sichtbarSchluessel, zeigeReiter, blattOffen, meldeFachOffen]);
 
   // The digits go to the tabs. A hidden tab keeps its digit, so the same key always means the same.
   useEffect(() => {

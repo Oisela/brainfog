@@ -257,4 +257,66 @@ describe("HomeHeute & HomeGruss race-guard and cleanup (#2689)", () => {
       window.removeEventListener("keydown", windowEsc);
     }
   });
+
+  it("routes a sheet deadline click through oeffneUebungEinstieg instead of Cortex Aufgaben (VF-09)", async () => {
+    const einstieg = await import("../tutor/einstieg");
+    const spy = vi.spyOn(einstieg, "oeffneUebungEinstieg").mockResolvedValue();
+    const plan: PlanApi = { seite: async () => planDaten("2026-12-15", "Fourier"), entscheiden: async () => {}, restVorschlagen: async () => "V1" };
+    const heute: Heute = {
+      ...heuteDaten("2026-12-15"),
+      fristen: [
+        {
+          id: "B-7",
+          art: "blatt",
+          titel: "Blatt 7",
+          tag: "2026-12-16",
+          ab: null,
+          bis: null,
+          tage: 1,
+          fach: FAECHER[0].id,
+          fach_titel: FAECHER[0].titel,
+          abhakbar: false,
+          fertig: 1,
+          gesamt: 4,
+        },
+      ],
+    };
+    box = document.createElement("div");
+    document.body.appendChild(box);
+    root = createRoot(box);
+    await act(async () =>
+      root!.render(
+        <HomeHeute
+          heute={heute}
+          faecher={FAECHER}
+          bereit={{}}
+          karten={0}
+          vorschlaege={0}
+          onGeaendert={async () => {}}
+          onPlan={() => {}}
+          api={fakeApi().api}
+          plan={plan}
+        />,
+      ),
+    );
+
+    // Select the deadline day via "Nächste:" button, then click the sheet deadline in the detail list.
+    const naechste = box.querySelector<HTMLButtonElement>(".home-frist-naechste")!;
+    expect(naechste).not.toBeNull();
+    await act(async () => naechste.click());
+
+    const blattBtn = box.querySelector<HTMLButtonElement>('[data-testid="frist-detail"] .home-liste button.verweis')!;
+    expect(blattBtn).not.toBeNull();
+    await act(async () => blattBtn.click());
+
+    expect(navMock.oeffneFach).not.toHaveBeenCalled();
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        titel: "Blatt 7",
+        fachId: FAECHER[0].id,
+        pruefung: "B-7",
+        geheZu: navMock.geheZu,
+      }),
+    );
+  });
 });

@@ -11,6 +11,8 @@ export interface LernZiel {
   lektion?: string;
   /** The level from the progress log: a single lesson then starts at once, without the choice. */
   stufe?: Stufe;
+  /** True when the target is an exercise lesson (routes to `oeffneUebungEinstieg`). */
+  uebung?: boolean;
 }
 
 /** Tabs of a subject: the four on top and the parts behind "Mehr" (0.8.20, S4). */
@@ -63,6 +65,8 @@ export interface FachOffen {
   /** Tabs with something in them. */
   reiter: readonly FachReiter[];
   aktuell: FachReiter;
+  /** Currently open exercise sheet in this subject, if any. */
+  blatt?: string | null;
 }
 
 export interface Navigation {
