@@ -28,6 +28,8 @@ export interface AuswahlAktionen {
   kommentieren?: () => void;
   /** Puts the selected text onto the open whiteboard; only offered while one is open. */
   whiteboard?: () => void;
+  /** Pins the selected PDF line or formula above the scrollable pages (0.8.90, FB3387). */
+  anpinnen?: (rahmen?: Rahmen, ziel?: Element | null) => void;
   /** Beside the whiteboard (WBB3): ask about exactly this place, or make a lesson of it. */
   tutor?: { name: string; frage: (zusatz?: string) => void; lektion: () => void };
 }
