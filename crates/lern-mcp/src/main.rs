@@ -67,6 +67,9 @@ struct Cli {
     /// Die neben dem Brett offene Datei als JSON (`datei`, `seite`, `bereich` …), für den Begleit-Modus (nur mit `--rolle`)
     #[arg(long, value_parser = begleit, requires = "rolle", value_name = "JSON")]
     begleit: Option<Begleit>,
+    /// Kennung der im Explorer offenen Datei für `datei_bearbeiten` / `datei_oeffnen` (nur mit `--rolle`)
+    #[arg(long, value_parser = offene_datei, requires = "rolle", value_name = "ID")]
+    offene_datei: Option<String>,
     /// Cortex des aktiven Fachs: PDFs anderer Fächer werden nicht geöffnet (nur mit `--rolle`)
     #[arg(long, requires = "rolle")]
     cortex: Option<String>,
@@ -81,6 +84,14 @@ fn begleit(s: &str) -> Result<Begleit, String> {
         .map_err(|e| e.to_string())?
         .sauber()
         .ok_or_else(|| "`datei` fehlt".into())
+}
+
+fn offene_datei(s: &str) -> Result<String, String> {
+    let sauber = s.trim();
+    if sauber.is_empty() {
+        return Err("`offene-datei` darf nicht leer sein".into());
+    }
+    Ok(sauber.to_string())
 }
 
 fn main() -> ExitCode {
@@ -114,6 +125,7 @@ fn main() -> ExitCode {
                     aktiv: cli.cortex,
                     erlaubt: cli.cortex_erlaubt,
                 },
+                offene_datei: cli.offene_datei,
                 ..Runde::default()
             },
         ),
@@ -187,4 +199,77 @@ fn stdio(werkzeuge: Werkzeuge, rolle: Option<&'static Profil>, runde: Runde) -> 
         service.waiting().await.map_err(|e| e.to_string())?;
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lern_mcp::tutor::TutorKasten;
+
+    #[test]
+    fn cli_parses_offene_datei_with_tutor_role() {
+        let cli = Cli::try_parse_from([
+            "lern-mcp",
+            "--vault",
+            "/tmp/v",
+            "--rolle",
+            "tutor",
+            "--offene-datei",
+            "01JTESTID00000000000000000",
+        ])
+        .unwrap();
+        assert_eq!(
+            cli.offene_datei.as_deref(),
+            Some("01JTESTID00000000000000000")
+        );
+
+        // Without `--rolle`, `--offene-datei` is rejected.
+        assert!(Cli::try_parse_from([
+            "lern-mcp",
+            "--vault",
+            "/tmp/v",
+            "--offene-datei",
+            "01JTESTID00000000000000000",
+        ])
+        .is_err());
+
+        // Blank `--offene-datei` is rejected.
+        assert!(Cli::try_parse_from([
+            "lern-mcp",
+            "--vault",
+            "/tmp/v",
+            "--rolle",
+            "tutor",
+            "--offene-datei",
+            "   ",
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn tutor_kasten_keeps_offene_datei_from_builder_and_runde() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = lern_core::Vault::init(dir.path()).unwrap();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let wahl = lern_core::skills::waehle(lern_core::skills::FREI);
+
+        let k1 = TutorKasten::neu(vault.clone(), &wahl, jetzt)
+            .unwrap()
+            .mit_offener_datei(Some("01JBUILDER0000000000000000".into()));
+        assert_eq!(
+            k1.runde().offene_datei.as_deref(),
+            Some("01JBUILDER0000000000000000")
+        );
+
+        let k2 = TutorKasten::neu(vault, &wahl, jetzt)
+            .unwrap()
+            .mit_runde(Runde {
+                offene_datei: Some("01JRUNDE000000000000000000".into()),
+                ..Runde::default()
+            });
+        assert_eq!(
+            k2.runde().offene_datei.as_deref(),
+            Some("01JRUNDE000000000000000000")
+        );
+    }
 }

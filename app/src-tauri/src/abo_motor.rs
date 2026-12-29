@@ -5,10 +5,11 @@
 //! comes from the log of the chat, not from a session of the CLI, so a chat goes on over whichever
 //! connection is set. A published build leaves the feature out and this file with it.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -74,26 +75,76 @@ const FREMDE_ABRECHNUNG: &[&str] = &[
     "ANTHROPIC_GOOGLE_CLOUD_BASE_URL",
 ];
 
+fn claude_namen(windows: bool) -> &'static [&'static str] {
+    if windows {
+        &["claude.exe", "claude.cmd", "claude"]
+    } else {
+        &["claude"]
+    }
+}
+
+fn claude_kandidaten(home: Option<&Path>, appdata: Option<&Path>, windows: bool) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let namen = claude_namen(windows);
+    if let Some(h) = home {
+        for ordner in [".local/bin", ".claude/local"] {
+            for name in namen {
+                out.push(h.join(ordner).join(name));
+            }
+        }
+    }
+    if windows {
+        if let Some(a) = appdata {
+            for name in ["claude.cmd", "claude.exe"] {
+                out.push(a.join("npm").join(name));
+            }
+        }
+    }
+    out
+}
+
 /// `claude` from `PATH`, else from where its installer puts it: started from the desktop menu the
-/// app gets the session's `PATH`, which lacks `~/.local/bin` (0.6.1).
-fn claude_programm(path: Option<&std::ffi::OsStr>, home: Option<&Path>) -> PathBuf {
-    let im_path =
-        path.is_some_and(|p| std::env::split_paths(p).any(|d| d.join("claude").is_file()));
-    let daneben = home.filter(|_| !im_path).and_then(|h| {
-        [".local/bin/claude", ".claude/local/claude"]
-            .map(|r| h.join(r))
-            .into_iter()
-            .find(|p| p.is_file())
+/// app gets the session's `PATH`, which lacks `~/.local/bin` (0.6.1), and on Windows `npm` puts
+/// `claude.cmd` under `%APPDATA%\npm`.
+fn claude_programm_fuer(
+    path: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
+    appdata: Option<&Path>,
+    windows: bool,
+) -> PathBuf {
+    let namen = claude_namen(windows);
+    let im_path = path.and_then(|p| {
+        std::env::split_paths(p)
+            .find_map(|d| namen.iter().map(|n| d.join(n)).find(|pfad| pfad.is_file()))
     });
-    daneben.unwrap_or_else(|| "claude".into())
+    if let Some(treffer) = im_path {
+        // On Windows `.cmd` shims need the resolved path so `CreateProcessW` finds them.
+        return if windows { treffer } else { "claude".into() };
+    }
+    claude_kandidaten(home, appdata, windows)
+        .into_iter()
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| "claude".into())
+}
+
+#[cfg(test)]
+fn claude_programm(path: Option<&std::ffi::OsStr>, home: Option<&Path>) -> PathBuf {
+    claude_programm_fuer(path, home, None, cfg!(windows))
 }
 
 /// `claude` with the app's environment minus [`FREMDE_ABRECHNUNG`], without a console window.
 fn claude() -> Command {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let mut c = Command::new(claude_programm(
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    let appdata = cfg!(windows)
+        .then(|| std::env::var_os("APPDATA").map(PathBuf::from))
+        .flatten();
+    let mut c = Command::new(claude_programm_fuer(
         std::env::var_os("PATH").as_deref(),
         home.as_deref(),
+        appdata.as_deref(),
+        cfg!(windows),
     ));
     for v in FREMDE_ABRECHNUNG {
         c.env_remove(v);
@@ -119,21 +170,84 @@ const SERVER: &str = "lern";
 
 #[derive(Debug, Default)]
 pub struct AboState {
-    /// Running child and whether `beenden` has already been invoked on it.
-    kind: Mutex<Option<(Child, bool)>>,
-    abgebrochen: AtomicBool,
+    /// Running children keyed by monotonic run ID, with a flag whether `beenden` was already called.
+    kinder: Mutex<HashMap<u64, (Child, bool)>>,
+    naechste_id: AtomicU64,
+    /// Monotonic counter incremented by `abbrechen()`. Runs snapshot this on start so earlier
+    /// cancels do not abort new runs while `abbrechen()` stops every currently running child.
+    abbruch_gen: AtomicU64,
 }
 
 impl AboState {
-    /// Ends the running `claude` for real, with everything it started.
+    /// Ends all running `claude` processes for real, with everything they started.
     /// Repeated clicks are idempotent so `taskkill` on Windows is never serialized behind earlier clicks.
     pub fn abbrechen(&self) {
-        self.abgebrochen.store(true, Ordering::SeqCst);
-        if let Some((k, beendet)) = self.kind.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        self.abbruch_gen.fetch_add(1, Ordering::SeqCst);
+        for (k, beendet) in self
+            .kinder
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values_mut()
+        {
             if !*beendet {
                 *beendet = true;
                 beenden(k);
             }
+        }
+    }
+
+    fn abbruch_stand(&self) -> u64 {
+        self.abbruch_gen.load(Ordering::SeqCst)
+    }
+
+    fn abgebrochen_seit(&self, basis: u64) -> bool {
+        self.abbruch_gen.load(Ordering::SeqCst) != basis
+    }
+
+    fn registriere(&self, kind: Child) -> u64 {
+        let id = self.naechste_id.fetch_add(1, Ordering::SeqCst) + 1;
+        self.kinder
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, (kind, false));
+        id
+    }
+
+    fn entferne(&self, id: u64) -> Option<(Child, bool)> {
+        self.kinder
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id)
+    }
+
+    fn beende_lauf(&self, id: u64) {
+        if let Some((k, beendet)) = self
+            .kinder
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&id)
+        {
+            if !*beendet {
+                *beendet = true;
+                beenden(k);
+            }
+        }
+    }
+}
+
+/// Ensures a registered child is always removed, terminated and reaped even on early return or panic.
+struct LaufGuard<'a> {
+    zustand: &'a AboState,
+    id: u64,
+}
+
+impl Drop for LaufGuard<'_> {
+    fn drop(&mut self) {
+        if let Some((mut k, beendet)) = self.zustand.entferne(self.id) {
+            if !beendet {
+                beenden(&mut k);
+            }
+            let _ = k.wait();
         }
     }
 }
@@ -176,6 +290,7 @@ pub fn mcp_konfig(
     ohne_buehne: bool,
     kein_zeige_pdf: bool,
     begleit: Option<&Begleit>,
+    offene_datei: Option<&str>,
     grenze: &Fachgrenze,
 ) -> String {
     let mut args: Vec<String> = vec![
@@ -207,6 +322,9 @@ pub fn mcp_konfig(
             "--begleit".into(),
             serde_json::to_string(b).unwrap_or_default(),
         ]);
+    }
+    if let Some(d) = offene_datei.map(str::trim).filter(|s| !s.is_empty()) {
+        args.extend(["--offene-datei".into(), d.into()]);
     }
     if let Some(c) = &grenze.aktiv {
         args.push(format!("--cortex={c}"));
@@ -877,6 +995,7 @@ pub fn angemeldet() -> bool {
 /// Runs one prepared `claude` call to its end: the question on stdin, the answer streamed into
 /// `stueck`. Ends it after `stille` without a line. The test boundary: tests hand in a script, never
 /// the real CLI.
+#[cfg(test)]
 pub fn lauf(
     befehl: Command,
     eingabe: &str,
@@ -903,6 +1022,7 @@ struct WiederholungRef {
 
 /// [`lauf`], and `vorab` gets what of a block being written can play already (0.8, S5); it says
 /// whether the app got it.
+#[cfg(test)]
 pub fn lauf_mit(
     befehl: Command,
     eingabe: &str,
@@ -916,6 +1036,8 @@ pub fn lauf_mit(
         befehl,
         eingabe,
         zustand,
+        0,
+        None,
         stille,
         ansage,
         WiederholungRef::default(),
@@ -930,6 +1052,8 @@ fn lauf_innen(
     mut befehl: Command,
     eingabe: &str,
     zustand: &AboState,
+    basis_gen: u64,
+    lokal_abbruch: Option<&AtomicBool>,
     stille: Duration,
     ansage: Option<lern_core::ki::Zuschnitt>,
     wiederholung: WiederholungRef,
@@ -937,7 +1061,11 @@ fn lauf_innen(
     vorab: &mut dyn FnMut(String, Value) -> bool,
     lebenszeichen: &mut dyn FnMut(),
 ) -> Result<Antwort, String> {
-    if zustand.abgebrochen.load(Ordering::SeqCst) {
+    let ist_abgebrochen = || {
+        lokal_abbruch.is_some_and(|f| f.load(Ordering::SeqCst))
+            || zustand.abgebrochen_seit(basis_gen)
+    };
+    if ist_abgebrochen() {
         return Err(ABGEBROCHEN.into());
     }
     #[cfg(unix)]
@@ -954,21 +1082,14 @@ fn lauf_innen(
     let ein = kind.stdin.take();
     let aus = kind.stdout.take();
     let err = kind.stderr.take();
-    *zustand.kind.lock().unwrap_or_else(|e| e.into_inner()) = Some((kind, false));
+    let lauf_id = zustand.registriere(kind);
+    let _guard = LaufGuard {
+        zustand,
+        id: lauf_id,
+    };
     // A click on "Abbrechen" before the child was stored found nothing to end.
-    if zustand.abgebrochen.load(Ordering::SeqCst) {
-        zustand.abbrechen();
-        if let Some((mut k, beendet)) = zustand
-            .kind
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
-            if !beendet {
-                beenden(&mut k);
-            }
-            let _ = k.wait();
-        }
+    // `_guard` removes, terminates and reaps only this run's child on early return.
+    if ist_abgebrochen() {
         return Err(ABGEBROCHEN.into());
     }
     // A full stderr pipe would stop the child, so it is drained on the side.
@@ -1034,16 +1155,16 @@ fn lauf_innen(
             Err(RecvTimeoutError::Disconnected) => break,
         };
         kaputt = Some(fehler);
-        zustand.abbrechen();
+        if let Some(f) = lokal_abbruch {
+            f.store(true, Ordering::SeqCst);
+        }
+        // Only terminate this run's child; sibling runs sharing `AboState` stay untouched.
+        zustand.beende_lauf(lauf_id);
         break;
     }
-    let kind = zustand
-        .kind
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take();
+    let kind = zustand.entferne(lauf_id);
     let status = kind.and_then(|(mut k, beendet)| {
-        if kaputt.is_none() && !zustand.abgebrochen.load(Ordering::SeqCst) {
+        if kaputt.is_none() && !ist_abgebrochen() {
             abwarten(&mut k, ENDE);
         }
         if !beendet {
@@ -1109,7 +1230,7 @@ fn lauf_innen(
                 tokens_aus: strom.tokens_aus,
             })
         }
-        _ if zustand.abgebrochen.load(Ordering::SeqCst) => Err(ABGEBROCHEN.into()),
+        _ if ist_abgebrochen() => Err(ABGEBROCHEN.into()),
         Some((_, r)) => Err(einordnen(&r)),
         None => Err(ohne_ergebnis(status, fehlerzeile)),
     }
@@ -1187,6 +1308,30 @@ pub(crate) fn pruefe_abo_antwort(
     }
 }
 
+/// Short per-turn override appended to the user message when `redemenge::witz_erlaubt` triggers,
+/// keeping `--system-prompt-file` byte-identical across turns for prompt caching (matches `frei.rs`).
+const WITZ_HINWEIS: &str =
+    "Abweichend von „diesmal keine Witze“ oben: beim Nachschauen darfst du diesmal eine kurze \
+     lockere Bemerkung oder einen kleinen Witz zum Stoff machen, höchstens einen.";
+
+fn ansage_fuer_zweck(
+    zweck: crate::tutor_frei::Zweck,
+    redemenge: lern_core::redemenge::Redemenge,
+    frage: &str,
+) -> Option<lern_core::ki::Zuschnitt> {
+    (zweck != crate::tutor_frei::Zweck::Vorbereiten)
+        .then(|| lern_core::redemenge::ansage_zuschnitt(redemenge, frage))
+        .flatten()
+}
+
+fn frage_mit_witz_hinweis(frage: &str, wurf: u64) -> String {
+    if lern_core::redemenge::witz_erlaubt(wurf) {
+        format!("{frage}\n\n{WITZ_HINWEIS}")
+    } else {
+        frage.to_string()
+    }
+}
+
 /// One question on the subscription. Lands in the same chat as one on the API key, and `verlauf` is
 /// that chat: what was said over another connection goes along.
 #[allow(clippy::too_many_arguments)]
@@ -1211,15 +1356,16 @@ pub async fn frage(
     zweck: crate::tutor_frei::Zweck,
     kein_zeige_pdf: bool,
     begleit: Option<&Begleit>,
+    offene_datei: Option<&str>,
     grenze: &Fachgrenze,
     abbruch: &tokio::sync::watch::Receiver<()>,
 ) -> Result<FreiErgebnis, String> {
     let beginn = phasen.beginn;
     let bauen = zweck == crate::tutor_frei::Zweck::Bauen;
     let ohne_buehne = zweck != crate::tutor_frei::Zweck::Gespraech;
-    // Reset before checking `abbruch`: any cancel before this point already marked `abbruch`,
-    // and any cancel after this point sets `abo.abgebrochen = true`.
-    abo.abgebrochen.store(false, Ordering::SeqCst);
+    // Snapshot generation before checking `abbruch`: prior cancels do not abort this run,
+    // while any cancel after this point increments `abbruch_gen` and stops this run.
+    let basis_gen = abo.abbruch_stand();
     if abbruch.has_changed().unwrap_or(false) {
         return Err(ABGEBROCHEN.into());
     }
@@ -1239,7 +1385,10 @@ pub async fn frage(
         tutor.frei_stand.load(Ordering::SeqCst)
     };
     let seit = chrono::Local::now().fixed_offset();
-    let ansage = lern_core::redemenge::ansage_zuschnitt(lern_core::redemenge::lies(&vault), &frage);
+    let redemenge = lern_core::redemenge::lies(&vault);
+    let ansage = ansage_fuer_zweck(zweck, redemenge, &frage);
+    let wurf = chrono::Utc::now().timestamp_millis().unsigned_abs();
+    let frage_fuer_modell = frage_mit_witz_hinweis(&frage, wurf);
     let wiederholung = if lern_core::dialog::ist_weiter_block_auftrag(&frage) {
         WiederholungRef {
             vorher_antwort: verlauf
@@ -1262,16 +1411,17 @@ pub async fn frage(
             ohne_buehne,
             kein_zeige_pdf,
             begleit,
+            offene_datei,
             grenze,
         ),
         wahl,
         &kontext,
         &skills::gemerkt_fuer_kontext(&vault, &kontext),
-        &lern_core::redemenge::abschnitt_jetzt(&vault),
+        &redemenge.abschnitt(false),
         system_zusatz,
         didaktik,
         &verlauf,
-        &frage,
+        &frage_fuer_modell,
         &bilder,
     )
     .map_err(|e| e.to_string())?;
@@ -1333,6 +1483,8 @@ pub async fn frage(
             befehl,
             &eingabe,
             &zustand,
+            basis_gen,
+            None,
             STILLE,
             ansage,
             wiederholung,
@@ -1431,19 +1583,26 @@ pub struct AboTransport {
     pub zustand: Arc<AboState>,
     /// The program to start; tests hand in a stand-in.
     pub befehl: Box<dyn Fn() -> Command + Send + Sync>,
+    /// Cancel generation at creation so earlier cancels do not abort this turn, while a later
+    /// `zustand.abbrechen()` stops every round of this turn.
+    abbruch_gen: u64,
+    /// Instance-local cancel flag set when a round fails or times out, without affecting siblings.
+    abgebrochen: Arc<AtomicBool>,
 }
 
 impl AboTransport {
     /// One per guided turn. A turn may take two rounds; a click on "Abbrechen" between them must
-    /// still count, so the mark is cleared here and not in each round.
+    /// still count, so the cancel generation is snapshotted here and not in each round.
     pub fn neu(modell: &str, aufwand: &str, daten: &Path, zustand: Arc<AboState>) -> Self {
-        zustand.abgebrochen.store(false, Ordering::SeqCst);
+        let abbruch_gen = zustand.abbruch_stand();
         Self {
             modell: modell.into(),
             aufwand: aufwand.into(),
             ordner: daten.join("abo-tutor"),
             zustand,
             befehl: Box::new(claude),
+            abbruch_gen,
+            abgebrochen: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -1706,6 +1865,8 @@ impl Transport for AboTransport {
         let mut befehl = (self.befehl)();
         befehl.args(args).current_dir(&self.ordner);
         let zustand = Arc::clone(&self.zustand);
+        let basis_gen = self.abbruch_gen;
+        let lokal_abbruch = Arc::clone(&self.abgebrochen);
         let ordner = self.ordner.clone();
         async move {
             let system_datei = system_datei.map_err(|e| HttpFehler::Motor(e.to_string()))?;
@@ -1714,7 +1875,19 @@ impl Transport for AboTransport {
             // cross into the blocking thread); stream it through a channel if waiting shows.
             let a = tauri::async_runtime::spawn_blocking(move || {
                 let _system_datei = system_datei;
-                lauf(befehl, &eingabe, &zustand, STILLE, &mut |_| {})
+                lauf_innen(
+                    befehl,
+                    &eingabe,
+                    &zustand,
+                    basis_gen,
+                    Some(&lokal_abbruch),
+                    STILLE,
+                    None,
+                    WiederholungRef::default(),
+                    &mut |_| {},
+                    &mut |_, _| false,
+                    &mut || {},
+                )
             })
             .await
             .map_err(|e| HttpFehler::Motor(e.to_string()))?
@@ -2098,6 +2271,7 @@ mod tests {
             false,
             false,
             None,
+            None,
             &Fachgrenze::default(),
         );
         let v: Value = serde_json::from_str(&mcp).unwrap();
@@ -2115,6 +2289,7 @@ mod tests {
             None,
             false,
             true,
+            None,
             None,
             &Fachgrenze::default(),
         );
@@ -2137,6 +2312,7 @@ mod tests {
             false,
             false,
             Some(&begleit),
+            None,
             &Fachgrenze::default(),
         );
         let vb: Value = serde_json::from_str(&mcp_begleit).unwrap();
@@ -2155,6 +2331,7 @@ mod tests {
             true,
             true,
             None,
+            Some("01JOPENFILE000000000000000"),
             &Fachgrenze {
                 aktiv: Some("19-Optik".into()),
                 erlaubt: vec!["05-Ex III".into()],
@@ -2175,6 +2352,8 @@ mod tests {
                 "--seit",
                 "1700000000000",
                 "--ohne-buehne",
+                "--offene-datei",
+                "01JOPENFILE000000000000000",
                 "--cortex=19-Optik",
                 "--cortex-erlaubt=05-Ex III"
             ])
@@ -2630,7 +2809,7 @@ mod tests {
         t.join().unwrap();
         assert_eq!(r.unwrap_err(), ABGEBROCHEN);
         assert!(los.elapsed() < Duration::from_secs(10));
-        assert!(zustand.kind.lock().unwrap().is_none());
+        assert!(zustand.kinder.lock().unwrap().is_empty());
     }
 
     /// Ends `claude` and whatever it started (as the CLI starts `lern-mcp`), which may hold the pipes.
@@ -2668,7 +2847,7 @@ mod tests {
             "{:?}",
             los.elapsed()
         );
-        assert!(zustand.kind.lock().unwrap().is_none());
+        assert!(zustand.kinder.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -2691,7 +2870,7 @@ mod tests {
             "{:?}",
             los.elapsed()
         );
-        assert!(zustand.kind.lock().unwrap().is_none());
+        assert!(zustand.kinder.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -2717,7 +2896,7 @@ mod tests {
         );
         assert!(r.unwrap_err().starts_with("Claude Code hat "));
         assert!(los.elapsed() < Duration::from_secs(10));
-        assert!(zustand.kind.lock().unwrap().is_none());
+        assert!(zustand.kinder.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -2933,6 +3112,7 @@ mod tests {
             false,
             false,
             None,
+            None,
             &Fachgrenze {
                 aktiv: Some("19-Optik".into()),
                 erlaubt,
@@ -3011,10 +3191,7 @@ mod tests {
         fertig["structured_output"] = json!({"text": "Hier ist sie.", "werkzeug": "aufgabe_stellen", "eingabe": {"frage": "F"}});
         let s = Schein::neu(&zeilen(&[init("connected"), fertig]), "");
         let t = AboTransport {
-            modell: "claude-sonnet-5-5".into(),
-            aufwand: "low".into(),
             ordner: s.dir.path().join("ordner"),
-            zustand: Arc::new(AboState::default()),
             befehl: {
                 let skript = s.dir.path().join("claude.sh");
                 Box::new(move || {
@@ -3023,6 +3200,12 @@ mod tests {
                     c
                 })
             },
+            ..AboTransport::neu(
+                "claude-sonnet-5-5",
+                "low",
+                s.dir.path(),
+                Arc::new(AboState::default()),
+            )
         };
         assert!(!t.kostet());
         assert!(!t.streamt_text());
@@ -3169,6 +3352,8 @@ mod tests {
             s.befehl(&[]),
             "frage",
             &AboState::default(),
+            0,
+            None,
             Duration::from_secs(5),
             None,
             WiederholungRef::default(),
@@ -3684,6 +3869,8 @@ mod tests {
             s.befehl(&[]),
             "weiter",
             &AboState::default(),
+            0,
+            None,
             Duration::from_secs(5),
             None,
             WiederholungRef {
@@ -3722,6 +3909,8 @@ mod tests {
             s.befehl(&[]),
             "weiter",
             &AboState::default(),
+            0,
+            None,
             Duration::from_secs(5),
             None,
             WiederholungRef {
@@ -3849,5 +4038,214 @@ mod tests {
                 st.text
             );
         }
+    }
+
+    #[test]
+    fn parallel_runs_on_shared_abo_state_do_not_cross_kill_and_abbrechen_stops_all() {
+        let zustand = Arc::new(AboState::default());
+
+        // Run A hits a short timeout while Run B is still running on the same AboState.
+        // Run A must only kill its own child and leave Run B alive to finish normally.
+        let langsam = Schein::neu(
+            &zeilen(&[start(), delta("Zweiter."), ergebnis(false, "Zweiter.")]),
+            "",
+        );
+        let langsam_skript = langsam.dir.path().join("slow.sh");
+        std::fs::write(
+            &langsam_skript,
+            format!("sleep 0.4\ncat '{}/strom'\n", langsam.dir.path().display()),
+        )
+        .unwrap();
+        let timeout_schein = Schein::neu(&zeilen(&[init("connected")]), "exec sleep 30");
+
+        let z_b = Arc::clone(&zustand);
+        let pfad_b = langsam_skript.clone();
+        let t_b = std::thread::spawn(move || {
+            let mut c = Command::new("sh");
+            c.arg(&pfad_b);
+            lauf(c, "", &z_b, LANG, &mut |_| {})
+        });
+        std::thread::sleep(Duration::from_millis(80));
+        let r_a = lauf(
+            timeout_schein.befehl(&[]),
+            "",
+            &zustand,
+            Duration::from_millis(120),
+            &mut |_| {},
+        );
+        assert!(r_a.unwrap_err().starts_with("Claude Code hat "));
+        let r_b = t_b.join().unwrap().unwrap();
+        assert_eq!(r_b.text, "Zweiter.");
+        assert!(zustand.kinder.lock().unwrap().is_empty());
+
+        // `abbrechen()` must terminate all currently registered children at once.
+        let hang1 = Schein::neu(&zeilen(&[init("connected")]), "exec sleep 30");
+        let hang2 = Schein::neu(&zeilen(&[init("connected")]), "exec sleep 30");
+        let z1 = Arc::clone(&zustand);
+        let z2 = Arc::clone(&zustand);
+        let c1 = hang1.befehl(&[]);
+        let c2 = hang2.befehl(&[]);
+        let basis = zustand.abbruch_stand();
+        let h1 = std::thread::spawn(move || {
+            lauf_innen(
+                c1,
+                "",
+                &z1,
+                basis,
+                None,
+                LANG,
+                None,
+                WiederholungRef::default(),
+                &mut |_| {},
+                &mut |_, _| false,
+                &mut || {},
+            )
+        });
+        let h2 = std::thread::spawn(move || {
+            lauf_innen(
+                c2,
+                "",
+                &z2,
+                basis,
+                None,
+                LANG,
+                None,
+                WiederholungRef::default(),
+                &mut |_| {},
+                &mut |_, _| false,
+                &mut || {},
+            )
+        });
+        let start_warten = Instant::now();
+        while zustand.kinder.lock().unwrap().len() < 2
+            && start_warten.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(zustand.kinder.lock().unwrap().len(), 2);
+        let ab = Instant::now();
+        zustand.abbrechen();
+        assert_eq!(h1.join().unwrap().unwrap_err(), ABGEBROCHEN);
+        assert_eq!(h2.join().unwrap().unwrap_err(), ABGEBROCHEN);
+        assert!(ab.elapsed() < Duration::from_secs(10));
+        assert!(zustand.kinder.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn windows_cli_lookup_checks_exe_cmd_userprofile_and_appdata() {
+        let leer_path = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let appdata = tempfile::tempdir().unwrap();
+        let path = std::env::join_paths([leer_path.path()]).unwrap();
+
+        // 1) `%APPDATA%\npm\claude.cmd` is found on Windows when PATH and home have nothing.
+        let npm_dir = appdata.path().join("npm");
+        std::fs::create_dir_all(&npm_dir).unwrap();
+        let npm_cmd = npm_dir.join("claude.cmd");
+        std::fs::write(&npm_cmd, "").unwrap();
+        assert_eq!(
+            claude_programm_fuer(Some(&path), Some(home.path()), Some(appdata.path()), true),
+            npm_cmd
+        );
+        // Unix ignores Windows-only `.cmd` and APPDATA.
+        assert_eq!(
+            claude_programm_fuer(Some(&path), Some(home.path()), Some(appdata.path()), false),
+            Path::new("claude")
+        );
+
+        // 2) `%USERPROFILE%\.local\bin\claude.exe` takes precedence over `%APPDATA%\npm`.
+        let local_bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&local_bin).unwrap();
+        let home_exe = local_bin.join("claude.exe");
+        std::fs::write(&home_exe, "").unwrap();
+        assert_eq!(
+            claude_programm_fuer(Some(&path), Some(home.path()), Some(appdata.path()), true),
+            home_exe
+        );
+
+        // 3) `claude.cmd` in PATH takes precedence over home and returns the resolved path on Windows.
+        let path_cmd = leer_path.path().join("claude.cmd");
+        std::fs::write(&path_cmd, "").unwrap();
+        assert_eq!(
+            claude_programm_fuer(Some(&path), Some(home.path()), Some(appdata.path()), true),
+            path_cmd
+        );
+    }
+
+    #[test]
+    fn vorbereiten_disables_ansage_zuschnitt_and_system_prompt_stays_deterministic() {
+        let r = lern_core::redemenge::Redemenge::default();
+        assert!(
+            ansage_fuer_zweck(crate::tutor_frei::Zweck::Gespraech, r, "Öffne das Skriptum")
+                .is_some()
+        );
+        assert!(ansage_fuer_zweck(
+            crate::tutor_frei::Zweck::Vorbereiten,
+            r,
+            "Öffne das Skriptum"
+        )
+        .is_none());
+
+        let witz_wurf = (0u64..1000)
+            .find(|&w| lern_core::redemenge::witz_erlaubt(w))
+            .unwrap();
+        let ohne_wurf = (0u64..1000)
+            .find(|&w| !lern_core::redemenge::witz_erlaubt(w))
+            .unwrap();
+        let mit_witz = frage_mit_witz_hinweis("Was ist Spin?", witz_wurf);
+        let ohne_witz = frage_mit_witz_hinweis("Was ist Spin?", ohne_wurf);
+        assert!(mit_witz.contains(WITZ_HINWEIS));
+        assert_eq!(ohne_witz, "Was ist Spin?");
+
+        // System prompt stays byte-identical regardless of the joke roll; only stdin changes.
+        let wahl = skills::waehle(skills::FREI);
+        let leer = skills::NutzerGedaechtnis::default();
+        let redemenge_fest = r.abschnitt(false);
+        let (args1, ein1, _d1) = vorbereitet(
+            "opus",
+            "medium",
+            "MCP",
+            &wahl,
+            "K",
+            &leer,
+            &redemenge_fest,
+            &[],
+            &mit_witz,
+            &[],
+        )
+        .unwrap();
+        let (args2, ein2, _d2) = vorbereitet(
+            "opus",
+            "medium",
+            "MCP",
+            &wahl,
+            "K",
+            &leer,
+            &redemenge_fest,
+            &[],
+            &ohne_witz,
+            &[],
+        )
+        .unwrap();
+        let sys1 = std::fs::read_to_string(
+            &args1[args1
+                .iter()
+                .position(|x| x == "--system-prompt-file")
+                .unwrap()
+                + 1],
+        )
+        .unwrap();
+        let sys2 = std::fs::read_to_string(
+            &args2[args2
+                .iter()
+                .position(|x| x == "--system-prompt-file")
+                .unwrap()
+                + 1],
+        )
+        .unwrap();
+        assert_eq!(sys1, sys2);
+        assert!(!sys1.contains(WITZ_HINWEIS));
+        assert!(ein1.contains(WITZ_HINWEIS));
+        assert!(!ein2.contains(WITZ_HINWEIS));
     }
 }
