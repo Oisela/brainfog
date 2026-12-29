@@ -76,6 +76,9 @@ struct Cli {
     /// Weiteres Fach, dessen PDFs erlaubt sind, mehrfach möglich (nur mit `--cortex`)
     #[arg(long, requires = "cortex")]
     cortex_erlaubt: Vec<String>,
+    /// Aktiver Skill des Tutors, mehrfach möglich; weggelassen = voller Satz `FREI` (nur mit `--rolle`)
+    #[arg(long = "skill", requires = "rolle", value_name = "NAME")]
+    skills: Vec<String>,
 }
 
 /// The open file from the app: without a name it is a mistake of the caller, not „no file“.
@@ -128,6 +131,7 @@ fn main() -> ExitCode {
                 offene_datei: cli.offene_datei,
                 ..Runde::default()
             },
+            cli.skills,
         ),
         Some(adresse) => {
             let e = HttpEinstellungen {
@@ -185,18 +189,30 @@ fn genauigkeit(key: &str) -> Result<Genauigkeit, String> {
         .map_err(|_| "unbekannt, möglich: kurz, normal, streng".into())
 }
 
-fn stdio(werkzeuge: Werkzeuge, rolle: Option<&'static Profil>, runde: Runde) -> Result<(), String> {
+fn stdio(
+    werkzeuge: Werkzeuge,
+    rolle: Option<&'static Profil>,
+    runde: Runde,
+    skills: Vec<String>,
+) -> Result<(), String> {
     laufzeit(false)?.block_on(async {
-        let server = match rolle {
-            Some(p) => LernServer::tutor(werkzeuge, p, runde),
-            None => LernServer::new(werkzeuge),
-        };
-        let service = server
-            // With `stdio()` rmcp can cancel its own "Invalid request" answer mid-write and lose it.
-            .serve(rmcp::transport::stdio_pipes())
-            .await
-            .map_err(|e| e.to_string())?;
-        service.waiting().await.map_err(|e| e.to_string())?;
+        match rolle {
+            Some(p) => {
+                let service = LernServer::tutor_mit_skills(werkzeuge, p, runde, skills)
+                    // With `stdio()` rmcp can cancel its own "Invalid request" answer mid-write and lose it.
+                    .serve(rmcp::transport::stdio_pipes())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                service.waiting().await.map_err(|e| e.to_string())?;
+            }
+            None => {
+                let service = LernServer::new(werkzeuge)
+                    .serve(rmcp::transport::stdio_pipes())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                service.waiting().await.map_err(|e| e.to_string())?;
+            }
+        }
         Ok(())
     })
 }
@@ -271,5 +287,30 @@ mod tests {
             k2.runde().offene_datei.as_deref(),
             Some("01JRUNDE000000000000000000")
         );
+    }
+
+    #[test]
+    fn cli_parses_repeatable_skill_flag_with_tutor_role() {
+        let cli = Cli::try_parse_from([
+            "lern-mcp",
+            "--vault",
+            "/tmp/v",
+            "--rolle",
+            "tutor",
+            "--skill",
+            "frei",
+            "--skill",
+            "whiteboard",
+        ])
+        .unwrap();
+        assert_eq!(cli.skills, vec!["frei", "whiteboard"]);
+
+        // Omitting `--skill` keeps the list empty (fallback to `skills::FREI`).
+        let leer =
+            Cli::try_parse_from(["lern-mcp", "--vault", "/tmp/v", "--rolle", "tutor"]).unwrap();
+        assert!(leer.skills.is_empty());
+
+        // Without `--rolle`, `--skill` is rejected.
+        assert!(Cli::try_parse_from(["lern-mcp", "--vault", "/tmp/v", "--skill", "frei"]).is_err());
     }
 }
