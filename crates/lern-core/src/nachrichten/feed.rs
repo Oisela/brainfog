@@ -218,7 +218,7 @@ pub fn oeffentlicher_host(host_port: &str) -> bool {
     true
 }
 
-fn oeffentliche_ip(ip: std::net::IpAddr) -> bool {
+pub fn oeffentliche_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => {
             let octets = v4.octets();
@@ -738,5 +738,30 @@ Abstract: Something long.</description>
             Some("2026-11-02T12:00:00+00:00")
         );
         assert_eq!(zeitpunkt("gestern"), None);
+    }
+
+    #[test]
+    fn oeffentliche_ip_blocks_non_public_and_accepts_public_ips() {
+        for gut in ["93.184.216.34", "1.1.1.1", "2606:4700:4700::1111"] {
+            let ip: std::net::IpAddr = gut.parse().unwrap();
+            assert!(oeffentliche_ip(ip), "expected public IP: {gut}");
+        }
+        for blockiert in [
+            "127.0.0.1",
+            "169.254.169.254",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "fe80::1",
+            "fc00::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+        ] {
+            let ip: std::net::IpAddr = blockiert.parse().unwrap();
+            assert!(!oeffentliche_ip(ip), "expected blocked IP: {blockiert}");
+        }
     }
 }

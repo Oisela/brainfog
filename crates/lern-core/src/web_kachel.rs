@@ -5,6 +5,8 @@
 //! hands them back to [`extrahiere_webseite`]. Host/IP protection reuses the SSRF rules of
 //! [`crate::nachrichten::feed::oeffentlicher_host`].
 
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+
 use serde::{Deserialize, Serialize};
 
 /// Upper bound for fetched web pages (2 MiB).
@@ -22,6 +24,8 @@ pub enum WebKachelFehler {
     UngueltigeUrl,
     #[error("Die URL zeigt auf eine private oder lokale Adresse und wird blockiert.")]
     Blockiert,
+    #[error("Die Adresse konnte nicht aufgelöst werden.")]
+    AufloesungFehlgeschlagen,
 }
 
 /// Kind of a reader-mode text block.
@@ -117,6 +121,112 @@ pub fn pruefe_url(roh: &str) -> Result<String, WebKachelFehler> {
         return Err(WebKachelFehler::Blockiert);
     }
     Ok(format!("{schema}{rest}"))
+}
+
+/// Validated public URL together with its DNS-pinned target socket addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AufgeloesteUrl {
+    pub url: String,
+    /// Lowercase host without IPv6 brackets, suitable for DNS lookup and
+    /// `reqwest::ClientBuilder::resolve_to_addrs`.
+    pub host: String,
+    pub port: u16,
+    pub adressen: Vec<SocketAddr>,
+}
+
+/// Checks every resolved socket address against [`crate::nachrichten::feed::oeffentliche_ip`].
+/// Fails closed on empty lists or mixed lists containing any non-public IP.
+pub fn pruefe_aufgeloeste_adressen(
+    adressen: impl IntoIterator<Item = SocketAddr>,
+) -> Result<Vec<SocketAddr>, WebKachelFehler> {
+    let mut geprueft = Vec::new();
+    for addr in adressen {
+        if !crate::nachrichten::feed::oeffentliche_ip(addr.ip()) {
+            return Err(WebKachelFehler::Blockiert);
+        }
+        geprueft.push(addr);
+    }
+    if geprueft.is_empty() {
+        return Err(WebKachelFehler::Blockiert);
+    }
+    Ok(geprueft)
+}
+
+fn parse_port(text: &str) -> Result<u16, WebKachelFehler> {
+    text.parse::<u16>()
+        .ok()
+        .filter(|&p| p > 0)
+        .ok_or(WebKachelFehler::UngueltigeUrl)
+}
+
+/// Extracts `(host_without_brackets, port)` from a URL normalized by [`pruefe_url`].
+fn host_und_port_aus_url(url: &str) -> Result<(String, u16), WebKachelFehler> {
+    let (default_port, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (443, r)
+    } else if let Some(r) = url.strip_prefix("http://") {
+        (80, r)
+    } else {
+        return Err(WebKachelFehler::UngueltigeUrl);
+    };
+    let host_port = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let (roh_host, port) = if let Some(ohne_auf) = host_port.strip_prefix('[') {
+        let (ip, nach) = ohne_auf
+            .split_once(']')
+            .ok_or(WebKachelFehler::UngueltigeUrl)?;
+        let port = if nach.is_empty() {
+            default_port
+        } else if let Some(p) = nach.strip_prefix(':') {
+            parse_port(p)?
+        } else {
+            return Err(WebKachelFehler::UngueltigeUrl);
+        };
+        (ip, port)
+    } else if let Some((h, p)) = host_port.split_once(':') {
+        (h, parse_port(p)?)
+    } else {
+        (host_port, default_port)
+    };
+    let host = roh_host.to_ascii_lowercase();
+    if host.is_empty() {
+        return Err(WebKachelFehler::UngueltigeUrl);
+    }
+    Ok((host, port))
+}
+
+/// Validates a URL, resolves its host via `aufloeser`, and verifies that every resolved IP is
+/// public. Deterministic and offline-testable.
+pub fn pruefe_und_loese_url_mit<F, I>(
+    roh: &str,
+    aufloeser: F,
+) -> Result<AufgeloesteUrl, WebKachelFehler>
+where
+    F: FnOnce(&str, u16) -> std::io::Result<I>,
+    I: IntoIterator<Item = SocketAddr>,
+{
+    let url = pruefe_url(roh)?;
+    let (mut host, port) = host_und_port_aus_url(&url)?;
+    let roh_adressen: Vec<SocketAddr> = if let Ok(ip) = host.parse::<IpAddr>() {
+        host = ip.to_string();
+        vec![SocketAddr::new(ip, port)]
+    } else {
+        aufloeser(&host, port)
+            .map_err(|_| WebKachelFehler::AufloesungFehlgeschlagen)?
+            .into_iter()
+            .collect()
+    };
+    let adressen = pruefe_aufgeloeste_adressen(roh_adressen)?;
+    Ok(AufgeloesteUrl {
+        url,
+        host,
+        port,
+        adressen,
+    })
+}
+
+/// Validates a URL and resolves its host through the system resolver, failing closed on lookup
+/// errors, empty results, or any non-public IP address.
+pub fn pruefe_und_loese_url(roh: &str) -> Result<AufgeloesteUrl, WebKachelFehler> {
+    pruefe_und_loese_url_mit(roh, |host, port| (host, port).to_socket_addrs())
 }
 
 /// Lowercase host without port from a validated `http(s)` URL.
@@ -1344,5 +1454,151 @@ mod tests {
         );
         assert_eq!(bild_url(seite, "data:image/png;base64,AA"), None);
         assert_eq!(bild_url(seite, "http://10.0.0.1/c.png"), None);
+    }
+
+    #[test]
+    fn pruefe_aufgeloeste_adressen_blocks_non_public_mixed_and_empty_lists() {
+        let sa = |s: &str| s.parse::<SocketAddr>().unwrap();
+
+        for verboten in [
+            "127.0.0.1:443",
+            "169.254.169.254:80",
+            "10.0.0.1:443",
+            "[::1]:443",
+            "[::ffff:127.0.0.1]:443",
+        ] {
+            assert_eq!(
+                pruefe_aufgeloeste_adressen([sa(verboten)]),
+                Err(WebKachelFehler::Blockiert),
+                "expected block for resolved address {verboten}"
+            );
+        }
+
+        // Mixed list (public + loopback) must be rejected completely.
+        assert_eq!(
+            pruefe_aufgeloeste_adressen([sa("93.184.216.34:443"), sa("127.0.0.1:443")]),
+            Err(WebKachelFehler::Blockiert)
+        );
+
+        // Empty list must fail closed.
+        assert_eq!(
+            pruefe_aufgeloeste_adressen(std::iter::empty()),
+            Err(WebKachelFehler::Blockiert)
+        );
+
+        // Purely public list is accepted and preserves the checked addresses.
+        let oeffentlich = vec![
+            sa("93.184.216.34:443"),
+            sa("[2606:2800:220:1:248:1893:25c8:1946]:443"),
+        ];
+        assert_eq!(
+            pruefe_aufgeloeste_adressen(oeffentlich.clone()),
+            Ok(oeffentlich)
+        );
+    }
+
+    #[test]
+    fn dns_rebinding_and_nip_io_domains_are_blocked_while_public_resolutions_pin_host_and_port() {
+        let sa = |s: &str| s.parse::<SocketAddr>().unwrap();
+
+        // Domain string looks public, but DNS resolves to loopback/metadata/private/mapped IPv6.
+        for ip in [
+            "127.0.0.1",
+            "169.254.169.254",
+            "10.0.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+        ] {
+            let parsed_ip: IpAddr = ip.parse().unwrap();
+            let res = pruefe_und_loese_url_mit("https://127.0.0.1.nip.io/secret", |host, port| {
+                assert_eq!(host, "127.0.0.1.nip.io");
+                assert_eq!(port, 443);
+                Ok(vec![SocketAddr::new(parsed_ip, port)])
+            });
+            assert_eq!(
+                res,
+                Err(WebKachelFehler::Blockiert),
+                "expected block for DNS answer {ip}"
+            );
+        }
+
+        // Mixed DNS answer is rejected.
+        let mixed = pruefe_und_loese_url_mit("https://rebind.example/x", |_, port| {
+            Ok(vec![
+                SocketAddr::new("93.184.216.34".parse().unwrap(), port),
+                SocketAddr::new("127.0.0.1".parse().unwrap(), port),
+            ])
+        });
+        assert_eq!(mixed, Err(WebKachelFehler::Blockiert));
+
+        // Empty DNS answer is rejected.
+        let empty = pruefe_und_loese_url_mit("https://empty.example/x", |_, _| {
+            Ok(Vec::<SocketAddr>::new())
+        });
+        assert_eq!(empty, Err(WebKachelFehler::Blockiert));
+
+        // DNS lookup error fails closed.
+        let dns_err = pruefe_und_loese_url_mit("https://nxdomain.example/x", |_, _| {
+            Err::<Vec<SocketAddr>, _>(std::io::Error::other("nxdomain"))
+        });
+        assert_eq!(dns_err, Err(WebKachelFehler::AufloesungFehlgeschlagen));
+
+        // Pure public DNS answer succeeds with pinned host, default/explicit port, and addrs.
+        let ok_https = pruefe_und_loese_url_mit("HTTPS://Example.ORG/path", |host, port| {
+            assert_eq!(host, "example.org");
+            assert_eq!(port, 443);
+            Ok(vec![sa("93.184.216.34:443")])
+        })
+        .unwrap();
+        assert_eq!(ok_https.url, "https://Example.ORG/path");
+        assert_eq!(ok_https.host, "example.org");
+        assert_eq!(ok_https.port, 443);
+        assert_eq!(ok_https.adressen, vec![sa("93.184.216.34:443")]);
+
+        let ok_http_port = pruefe_und_loese_url_mit("http://example.org:8080/doc", |host, port| {
+            assert_eq!(host, "example.org");
+            assert_eq!(port, 8080);
+            Ok(vec![sa("93.184.216.34:8080")])
+        })
+        .unwrap();
+        assert_eq!(ok_http_port.port, 8080);
+
+        // Public IPv6 literal in brackets strips brackets in `host` and does not invoke DNS.
+        let ok_v6 = pruefe_und_loese_url_mit(
+            "https://[2606:4700:4700::1111]:8443/feed",
+            |_, _| -> std::io::Result<Vec<SocketAddr>> {
+                panic!("IP literal should not invoke DNS resolver")
+            },
+        )
+        .unwrap();
+        assert_eq!(ok_v6.host, "2606:4700:4700::1111");
+        assert_eq!(ok_v6.port, 8443);
+        assert_eq!(ok_v6.adressen, vec![sa("[2606:4700:4700::1111]:8443")]);
+
+        // Invalid ports are rejected.
+        for bad_port in [
+            "https://example.org:0/",
+            "https://example.org:abc/",
+            "https://example.org:/",
+            "https://[2606:4700:4700::1111]extra/",
+            "https://[2606:4700:4700::1111]:0/",
+        ] {
+            let err = pruefe_und_loese_url_mit(bad_port, |_, _| Ok(vec![sa("93.184.216.34:443")]));
+            assert_eq!(
+                err,
+                Err(WebKachelFehler::UngueltigeUrl),
+                "expected invalid port error for {bad_port}"
+            );
+        }
+
+        // Real system resolver path fails closed for localhost and 127.0.0.1.
+        assert_eq!(
+            pruefe_und_loese_url("http://localhost/admin"),
+            Err(WebKachelFehler::Blockiert)
+        );
+        assert_eq!(
+            pruefe_und_loese_url("http://127.0.0.1/admin"),
+            Err(WebKachelFehler::Blockiert)
+        );
     }
 }
