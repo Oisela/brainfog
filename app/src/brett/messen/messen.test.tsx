@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lektionFenster } from "../lektion";
 import { Kopfzeile } from "../../layout/Kopfzeile";
+import { MessenFenster } from "./MessenFenster";
 import {
   messen,
   messenApi,
@@ -39,7 +40,14 @@ describe("Messen (NO7)", () => {
     ziel = document.createElement("div");
     document.body.appendChild(ziel);
     root = createRoot(ziel);
-    await act(async () => root.render(<Kopfzeile aktiv="heute" onWaehle={() => {}} onFokus={() => {}} fokusKnopf={null} />));
+    await act(async () =>
+      root.render(
+        <>
+          <Kopfzeile aktiv="heute" onWaehle={() => {}} onFokus={() => {}} fokusKnopf={null} />
+          <MessenFenster />
+        </>,
+      ),
+    );
   });
   afterEach(() => {
     act(() => lektionFenster.leere());
