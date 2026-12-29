@@ -8,6 +8,7 @@ mod gefuehrt;
 mod gemini;
 mod gliederung;
 mod korrektur;
+mod matrix_canary;
 mod openai;
 mod panel;
 mod probe;
