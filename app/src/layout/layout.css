@@ -429,6 +429,9 @@ body:has(.testvault-streifen) .live-marke {
 .sync-jetzt:disabled {
   cursor: default;
 }
+.sync-jetzt.laeuft:disabled {
+  opacity: 1;
+}
 .sync-jetzt.laeuft {
   color: var(--status-laeuft);
 }

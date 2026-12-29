@@ -20,6 +20,8 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   const [konflikteOffen, setKonflikteOffen] = useState(false);
   // Manual git sync in flight: its outcome arrives as an auto-sync event (`Botschaft::NachHand`).
   const [gitLaeuft, setGitLaeuft] = useState(false);
+  // Error shown locally when auto-sync is off (the backend sends only `aus`, no error event).
+  const [gitFehler, setGitFehler] = useState<string | null>(null);
   // Guards a double click within one render tick, before `gitLaeuft` disables the button.
   const gitLaeuftRef = useRef(false);
   const knopfRef = useRef<HTMLButtonElement>(null);
@@ -45,6 +47,7 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
       } else if (s.art !== "fehler") {
         letzterSyncFehler = null;
       }
+      if (s.art !== "aus") setGitFehler(null);
       setStand(s);
     };
     beiAutoSync(uebernehme).then(
@@ -65,6 +68,9 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   }, []);
 
   const v2Aktiv = v2.konfigAntwort !== null && v2.konfigAntwort.konfig.ziel !== "aus";
+  useEffect(() => {
+    if (v2Aktiv) setGitFehler(null);
+  }, [v2Aktiv]);
   const gitZeichen = zeichenFuer(stand, jetzt);
 
   let z: Zeichen;
@@ -91,6 +97,8 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
     } else {
       z = gitZeichen ?? { text: "Synchron", titel: "Sync v2 ist aktiv.", art: "ruhig" };
     }
+  } else if (gitFehler) {
+    z = { text: "Sync-Fehler", titel: gitFehler, art: "fehler" };
   } else {
     z = gitZeichen ?? { text: "Sync einrichten", titel: "Sync v2 einrichten.", art: "ruhig" };
   }
@@ -114,12 +122,14 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
     }
     if (gitLaeuftRef.current) return;
     gitLaeuftRef.current = true;
+    setGitFehler(null);
     setGitLaeuft(true);
     syncJetzt()
       .catch((e) => {
         // Usually the auto-sync event that follows shows the failure. With auto-sync switched off
-        // the backend only sends `aus` (sicherung.rs, `nach_hand`), so the button reports it.
-        if (stand?.art === "aus") meldeAppFehler("sync", fehlerText(e));
+        // the backend only sends `aus` (sicherung.rs, `nach_hand`), so show it here instead of
+        // calling meldeAppFehler (tauriCore.ts already logs the rejected invoke).
+        if (stand?.art === "aus") setGitFehler(fehlerText(e));
       })
       .finally(() => {
         gitLaeuftRef.current = false;
@@ -166,7 +176,7 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
         <button
           type="button"
           className={`sync-jetzt ${z.art}`}
-          aria-label="Jetzt abgleichen"
+          aria-label={v2Konflikt ? "Sync-Konflikte lösen" : "Jetzt abgleichen"}
           title={`${z.text}. ${z.titel}${zuletzt}${klickHinweis}`}
           data-testid="sync-jetzt"
           disabled={jetztGesperrt}

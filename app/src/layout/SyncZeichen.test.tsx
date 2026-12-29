@@ -8,13 +8,20 @@ import { SyncZeichen } from "./SyncZeichen";
 
 const m = vi.hoisted(() => ({
   stand: null as AutoStand | null,
+  autoSyncCb: null as ((s: AutoStand) => void) | null,
   syncJetzt: vi.fn(),
   syncV2Abgleichen: vi.fn(),
   syncV2KonfigLesen: vi.fn(),
   meldeAppFehler: vi.fn(),
 }));
 
-vi.mock("../api", () => ({ autoSyncStand: async () => m.stand, beiAutoSync: async () => () => {} }));
+vi.mock("../api", () => ({
+  autoSyncStand: async () => m.stand,
+  beiAutoSync: async (cb: (s: AutoStand) => void) => {
+    m.autoSyncCb = cb;
+    return () => {};
+  },
+}));
 vi.mock("../einstellungen/befehle", () => ({ syncJetzt: m.syncJetzt }));
 vi.mock("../feedback/konsole", () => ({ meldeAppFehler: m.meldeAppFehler }));
 vi.mock("../sync/befehle", async (orig) => ({
@@ -33,6 +40,7 @@ describe("SyncZeichen: sync-now button in the header (#3119)", () => {
     localStorage.clear();
     syncV2Store.resetFuerTest();
     m.stand = null;
+    m.autoSyncCb = null;
     m.syncJetzt.mockReset();
     m.syncV2Abgleichen.mockReset();
     m.meldeAppFehler.mockReset();
@@ -99,12 +107,20 @@ describe("SyncZeichen: sync-now button in the header (#3119)", () => {
     expect(jetzt()!.title).toContain("Sync-Fehler");
   });
 
-  it("reports a failed click itself while auto-sync is off (no error event follows)", async () => {
+  it("shows a failed click visibly without double-logging while auto-sync is off", async () => {
     m.stand = { art: "aus", grund: "schalter" } as AutoStand;
     m.syncJetzt.mockRejectedValue(new Error("Keine Verbindung zum Remote."));
     await zeige();
     await act(async () => jetzt()!.click());
-    expect(m.meldeAppFehler).toHaveBeenCalledWith("sync", "Keine Verbindung zum Remote.");
+    expect(jetzt()!.className).toContain("fehler");
+    expect(jetzt()!.title).toContain("Sync-Fehler");
+    expect(jetzt()!.title).toContain("Keine Verbindung zum Remote.");
+    expect(ziel.querySelector('[data-testid="sync-zeichen"]')!.className).toContain("fehler");
+    expect(m.meldeAppFehler).not.toHaveBeenCalled();
+
+    // An auto-sync event with art !== "aus" clears the local error.
+    await act(async () => m.autoSyncCb?.({ art: "synchron", offen: false, zuletzt: null } as AutoStand));
+    expect(jetzt()!.className).not.toContain("fehler");
   });
 
   it("leaves a failed click to the auto-sync event while auto-sync is on", async () => {
@@ -112,6 +128,8 @@ describe("SyncZeichen: sync-now button in the header (#3119)", () => {
     m.syncJetzt.mockRejectedValue(new Error("Netz weg."));
     await zeige();
     await act(async () => jetzt()!.click());
+    expect(jetzt()!.className).not.toContain("fehler");
+    expect(jetzt()!.title).not.toContain("Netz weg.");
     expect(m.meldeAppFehler).not.toHaveBeenCalled();
   });
 
@@ -151,6 +169,7 @@ describe("SyncZeichen: sync-now button in the header (#3119)", () => {
     await act(async () => jetzt()!.click());
     const k = jetzt()!;
     expect(k.className).toContain("warnung");
+    expect(k.getAttribute("aria-label")).toBe("Sync-Konflikte lösen");
     expect(k.title).toContain("Sync-Konflikte zu lösen");
     expect(k.title).not.toContain("Klicken: jetzt abgleichen");
     expect(document.querySelector('[aria-labelledby="konflikt-dialog-titel"]')).toBeNull();
