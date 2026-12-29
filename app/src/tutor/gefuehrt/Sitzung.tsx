@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TutorAngebot } from "../../../../typen/TutorAngebot";
 import type { TutorAufgabe } from "../../../../typen/TutorAufgabe";
 import type { TutorKnotenZeile } from "../../../../typen/TutorKnotenZeile";
@@ -19,6 +19,7 @@ import { BudgetLink } from "./BudgetLink";
 import { kosten, naechsterSchritt, type GefuehrtSteuerung, type GefuehrtZustand } from "./steuerung";
 
 const STAND_TEXT = { besucht: "erledigt", aktuell: "jetzt", kommend: "kommt noch" } as const;
+const LEERE_ANGEBOTE: TutorAngebot[] = [];
 
 /** Label of the thinking field in the part of the session. */
 export function feldTitel(a: SitzungsAnsicht): string {
@@ -60,11 +61,26 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
   const [sprung, setSprung] = useState<PdfSprung | null>(null);
   const zeigeEnde = beendbar && (beenden || a.phase === "rueckblick");
   const unten = useRef<HTMLDivElement>(null);
-  const zeigeSeite = (seite: number) => setSprung((s) => ({ seite, nr: (s?.nr ?? 0) + 1 }));
+  const zeigeSeite = useCallback((seite: number) => setSprung((s) => ({ seite, nr: (s?.nr ?? 0) + 1 })), []);
+  const angeboteNach = useMemo(() => {
+    const map = new Map<number, TutorAngebot[]>();
+    for (const x of a.angebote) {
+      const liste = map.get(x.nach);
+      if (liste) liste.push(x);
+      else map.set(x.nach, [x]);
+    }
+    return map;
+  }, [a.angebote]);
 
-  // Like any chat: what just arrived is in view.
+  // Like any chat: what just arrived is in view, throttled to one scroll per frame during streaming.
   useEffect(() => {
-    unten.current?.scrollIntoView?.({ block: "nearest" });
+    const scrolle = () => unten.current?.scrollIntoView?.({ block: "nearest" });
+    if (typeof requestAnimationFrame !== "function") {
+      scrolle();
+      return;
+    }
+    const rahmen = requestAnimationFrame(scrolle);
+    return () => cancelAnimationFrame(rahmen);
   }, [a.nachrichten.length, z.live, a.aufgabe?.hinweise.length, a.aufgabe?.loesung]);
 
   return (
@@ -120,13 +136,13 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
             phase={a.phase}
             modus={a.modus}
             brettId={a.id}
-            angebote={a.angebote.filter((x) => x.nach === i + 1)}
+            angebote={angeboteNach.get(i + 1) ?? LEERE_ANGEBOTE}
             onSeite={zeigeSeite}
           />
         ))}
         {laeuft && (
           <li data-rolle="tutor" aria-live="polite" aria-busy="true">
-            {z.live ? <Markdown text={z.live} latexKlammern /> : <p className="gedaempft">…</p>}
+            {z.live ? <Markdown text={z.live} latexKlammern streaming /> : <p className="gedaempft">…</p>}
           </li>
         )}
         {!laeuft && <ModellZeile meldung={z.meldung} />}
@@ -192,7 +208,7 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
   );
 }
 
-function Nachricht({
+const Nachricht = memo(function Nachricht({
   n,
   nachrichtId,
   phase,
@@ -247,7 +263,7 @@ function Nachricht({
       )}
     </li>
   );
-}
+});
 
 /** Applet or image the tutor offered: from the vault, and opened only by the learner. */
 function AngebotKnopf({ angebot: x }: { angebot: TutorAngebot }) {

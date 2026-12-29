@@ -96,6 +96,8 @@ export class FreiSteuerung {
   private leseUhr: ReturnType<typeof setTimeout> | undefined;
   /** True while we paused playback ourselves for an in-between question (survives back-to-back questions). */
   private selbstAngehalten = false;
+  private livePuffer = "";
+  private liveRaf: number | null = null;
 
   constructor(private readonly api: FreiApi) {}
 
@@ -172,6 +174,7 @@ export class FreiSteuerung {
     let fehler: string | null = null;
     // The answer to a question in between, so it stands its reading time before the board goes on.
     let antwort = "";
+    this.flush();
     this.setze({ frage, live: null, karten: [], zeile: null, meldung: null, zugId: lauf });
     // BG2: the core decides by the words whether this is bigger than one tile; the app only reads it.
     const ansage = eigenerRuf || hatBilder ? null : await Promise.resolve(this.api.hintergrundAnsage(frage)).catch(() => null);
@@ -191,7 +194,7 @@ export class FreiSteuerung {
     halten.beginne(lauf, kontext.brett?.id ?? null, () => void this.frage(eingabe, kontext, eigenerRuf, bilder, meldungen), !!ansage);
     try {
       const stueckCb = (t: string) => {
-        if (this.lauf === lauf && t) this.setze({ live: (this.z.live ?? "") + t });
+        if (this.lauf === lauf && t) this.pufferLive(t);
       };
       const a = await (meldungen
         ? ruf(frage, kontext, stueckCb, hatBilder ? bilder : undefined, meldungen)
@@ -204,6 +207,7 @@ export class FreiSteuerung {
         this.setze({ vorhaben: [...this.z.vorhaben, ...a.vorhaben] });
         return true;
       }
+      this.flush();
       antwort = a.text;
       const modell = a.meldung?.gemeldet ?? a.meldung?.gewaehlt ?? null;
       merkeTutorNachricht(a.text);
@@ -230,6 +234,7 @@ export class FreiSteuerung {
       // Aborted by the user or cut off by a newer question: leave the current UI state untouched.
       if (this.abgebrocheneLaeufe.has(lauf)) return false;
       if (this.lauf !== lauf) return true;
+      this.flush();
       meldeAppFehler("tutor", e);
       fehler = text(e);
       this.setze({ frage: null, live: null, zeile: fehler });
@@ -241,7 +246,10 @@ export class FreiSteuerung {
       // Whatever ended the turn (answer, error, cut off, an exception in between): the sign must not
       // stay on „schreibt“ (SH1). A turn that a newer one replaced leaves the state and timer to that one.
       if (this.lauf === lauf) {
-        if (this.z.frage !== null) this.setze({ frage: null, live: null });
+        if (this.z.frage !== null) {
+          this.flush();
+          this.setze({ frage: null, live: null });
+        }
         // Not at once (N4): the next step would take the bar before the answer could be read.
         const weiter = () => {
           if (this.lauf !== lauf) return;
@@ -272,6 +280,7 @@ export class FreiSteuerung {
       this.z.stand && { ...this.z.stand, verlauf: [...this.z.stand.verlauf, { frage: f, antwort }] };
     this.hintergrundLaeufe.add(id);
     this.ladeNr++;
+    this.flush();
     this.setze({ frage: null, live: null, hintergrund: id, stand: dazu(frage, ansage), zeile: null, meldung: null });
     halten.hintergrund(id);
     try {
@@ -345,6 +354,7 @@ export class FreiSteuerung {
       this.lauf++;
       clearTimeout(this.leseUhr);
       halten.ende(lauf, "Abgebrochen.");
+      this.flush();
       this.setze({ frage: null, live: null, zeile: "Abgebrochen." });
       if (this.selbstAngehalten) {
         const darfWeiter = this.gestoppt === null;
@@ -356,6 +366,15 @@ export class FreiSteuerung {
     }
     const hintergrundId = this.z.hintergrund;
     if (hintergrundId) beendeHintergrund(hintergrundId);
+  }
+
+  /** Flushes any buffered stream chunks synchronously and cancels a pending animation frame. */
+  flush(): void {
+    this.stoppeLiveRaf();
+    if (!this.livePuffer) return;
+    const text = this.livePuffer;
+    this.livePuffer = "";
+    this.setze({ live: (this.z.live ?? "") + text });
   }
 
   async leeren(): Promise<void> {
@@ -403,6 +422,7 @@ export class FreiSteuerung {
     this.selbstAngehalten = false;
     this.lauf++;
     this.chatNr++;
+    this.flush();
     this.setze({
       stand: this.z.stand ? { ...this.z.stand, chat_id: null, verlauf: [] } : null,
       frage: null,
@@ -470,7 +490,41 @@ export class FreiSteuerung {
     this.setze({ blatt: null });
   }
 
+  private stoppeLiveRaf(): void {
+    if (this.liveRaf !== null) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(this.liveRaf);
+      this.liveRaf = null;
+    }
+  }
+
+  private pufferLive(t: string): void {
+    if (typeof requestAnimationFrame !== "function") {
+      this.setze({ live: (this.z.live ?? "") + t });
+      return;
+    }
+    if (this.liveRaf === null) {
+      this.setze({ live: (this.z.live ?? "") + t });
+      this.liveRaf = requestAnimationFrame(() => {
+        this.liveRaf = null;
+        this.flush();
+      });
+      return;
+    }
+    this.livePuffer += t;
+  }
+
   private setze(teil: Partial<FreiZustand>): void {
+    if (!("live" in teil)) {
+      if (this.liveRaf !== null) this.stoppeLiveRaf();
+      if (this.livePuffer) {
+        const text = this.livePuffer;
+        this.livePuffer = "";
+        teil = { ...teil, live: (this.z.live ?? "") + text };
+      }
+    } else if (this.liveRaf !== null) {
+      this.stoppeLiveRaf();
+      this.livePuffer = "";
+    }
     // A new line is a failure unless its setter says otherwise.
     this.z = { ...this.z, ...("zeile" in teil ? { hinweis: false } : {}), ...teil };
     for (const l of this.lauscher) l();

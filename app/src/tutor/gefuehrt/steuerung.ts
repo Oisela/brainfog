@@ -112,6 +112,8 @@ export class GefuehrtSteuerung {
   private ladeNr = 0;
   private oeffneNr = 0;
   private aktionLaeuft = false;
+  private livePuffer = "";
+  private liveRaf: number | null = null;
 
   constructor(private readonly api: GefuehrtApi) {}
 
@@ -232,6 +234,7 @@ export class GefuehrtSteuerung {
       if (this.oeffneNr !== nr) return false;
       // Only now: if the loading fails, the running turn keeps the view and still ends its „schreibt“.
       this.zugNr++;
+      this.flush();
       this.setze({ ansicht, angebot: null, live: null, zeile: null, stopp: false, meldung: null, verbindung: null });
       await this.lade(standWahl(ansicht));
       return this.oeffneNr === nr;
@@ -253,6 +256,7 @@ export class GefuehrtSteuerung {
   async schliesse(): Promise<void> {
     this.oeffneNr++;
     this.zugNr++;
+    this.flush();
     this.setze({ ansicht: null, angebot: null, live: null, zeile: null, stopp: false, meldung: null, verbindung: null });
     await this.lade();
   }
@@ -295,7 +299,19 @@ export class GefuehrtSteuerung {
 
   /** "Abbrechen" while a turn runs on the subscription: ends the process, the slot is free again. */
   abbrechen(): void {
-    if (this.laeuft() && this.z.stand?.abbrechbar) void this.api.abbrechen().catch(() => {});
+    if (this.laeuft() && this.z.stand?.abbrechbar) {
+      this.flush();
+      void this.api.abbrechen().catch(() => {});
+    }
+  }
+
+  /** Flushes any buffered stream chunks synchronously and cancels a pending animation frame. */
+  flush(): void {
+    this.stoppeLiveRaf();
+    if (!this.livePuffer) return;
+    const text = this.livePuffer;
+    this.livePuffer = "";
+    this.setze({ live: (this.z.live ?? "") + text });
   }
 
   /** The tutor's due answer, a task, a hint, the proposals or the page: always the learner's click. */
@@ -310,12 +326,14 @@ export class GefuehrtSteuerung {
     // stays in the log of its own session and must not take over the view.
     const nr = ++this.zugNr;
     const dabei = () => this.zugNr === nr && this.z.ansicht?.id === id;
+    this.flush();
     this.setze({ live: "", zeile: null, stopp: false, meldung: null });
     try {
       const { antwort, ansicht, verbindung, meldung } = await this.api.zug(id, art, (t) => {
-        if (this.z.live !== null && dabei()) this.setze({ live: this.z.live + t });
+        if (this.z.live !== null && dabei() && t) this.pufferLive(t);
       });
       if (!dabei()) return;
+      this.flush();
       merkeTutorNachricht(antwort.text);
       merkeTutorAufruf({
         name: `gefuehrt:${art}`,
@@ -328,6 +346,7 @@ export class GefuehrtSteuerung {
       this.setze({ ansicht, live: null, zeile, verbindung: verbindung ?? null, meldung: meldung ?? null });
     } catch (e) {
       if (!dabei()) return;
+      this.flush();
       meldeAppFehler("tutor", e);
       const zeile = fehlerText(e);
       this.setze({ live: null, zeile, stopp: zeile.startsWith(BUDGET_STOPP) });
@@ -350,7 +369,41 @@ export class GefuehrtSteuerung {
     await this.lade(standWahl(ziel));
   }
 
+  private stoppeLiveRaf(): void {
+    if (this.liveRaf !== null) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(this.liveRaf);
+      this.liveRaf = null;
+    }
+  }
+
+  private pufferLive(t: string): void {
+    if (typeof requestAnimationFrame !== "function") {
+      this.setze({ live: (this.z.live ?? "") + t });
+      return;
+    }
+    if (this.liveRaf === null) {
+      this.setze({ live: (this.z.live ?? "") + t });
+      this.liveRaf = requestAnimationFrame(() => {
+        this.liveRaf = null;
+        this.flush();
+      });
+      return;
+    }
+    this.livePuffer += t;
+  }
+
   private setze(teil: Partial<GefuehrtZustand>): void {
+    if (!("live" in teil)) {
+      if (this.liveRaf !== null) this.stoppeLiveRaf();
+      if (this.livePuffer) {
+        const text = this.livePuffer;
+        this.livePuffer = "";
+        teil = { ...teil, live: (this.z.live ?? "") + text };
+      }
+    } else if (this.liveRaf !== null) {
+      this.stoppeLiveRaf();
+      this.livePuffer = "";
+    }
     this.z = { ...this.z, ...teil };
     for (const l of this.lauscher) l();
   }

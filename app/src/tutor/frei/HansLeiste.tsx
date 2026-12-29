@@ -1,7 +1,7 @@
 import { schreibtZeile } from "../woerter";
 import { HansBild, type HansPose } from "../../design/HansPose";
 import { useZiehBreite } from "../../layout/ziehbreite";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { brettBildAblegen, neueId, tauriBrettApi } from "../../brett/api";
 import { useKartenPlatz } from "../../brett/kontrollkarte";
@@ -502,6 +502,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const senden = useRef<HTMLButtonElement>(null);
   const wurzel = useRef<HTMLDivElement>(null);
   const verlaufListe = useRef<HTMLOListElement>(null);
+  const statusTextRef = useRef<HTMLSpanElement>(null);
   const antwortTimer = useRef<number | undefined>(undefined);
   const weiterTimer = useRef<number | undefined>(undefined);
   const impulsTimer = useRef<number | undefined>(undefined);
@@ -543,16 +544,20 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const verweisListe = verweisOffen && verweisZieleListe ? vorschlaege(verweisZieleListe, verweisOffen.suche, "") : [];
   const verweisGewaehlt = verweisListe.length ? Math.min(verweisWahl, verweisListe.length - 1) : -1;
   const aktiveWahl = gewaehlt >= 0 ? gewaehlt : verweisGewaehlt;
-  const verlauf = (stand?.verlauf ?? [])
-    .map((e, origIdx) => ({ ...e, origIdx, meldung: stand?.meldungen?.[origIdx] ?? null }))
-    .filter((e) => !istVerdeckteRunde(e.frage))
-    .filter(
-      (e, i, arr) =>
-        i === 0 ||
-        !e.frage.startsWith("Fertig:") ||
-        arr[i - 1].frage !== e.frage ||
-        arr[i - 1].antwort !== e.antwort,
-    );
+  const verlauf = useMemo(
+    () =>
+      (stand?.verlauf ?? [])
+        .map((e, origIdx) => ({ ...e, origIdx, meldung: stand?.meldungen?.[origIdx] ?? null }))
+        .filter((e) => !istVerdeckteRunde(e.frage))
+        .filter(
+          (e, i, arr) =>
+            i === 0 ||
+            !e.frage.startsWith("Fertig:") ||
+            arr[i - 1].frage !== e.frage ||
+            arr[i - 1].antwort !== e.antwort,
+        ),
+    [stand?.verlauf, stand?.meldungen],
+  );
   const letzte = verlauf.at(-1) ?? null;
   // „Wie fängst du an?“ is open on the board in sight: the field takes his start (F1, finding 3).
   const brettDa = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand()?.brett ?? null);
@@ -732,7 +737,22 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     if (!voll || !el || !amEnde.current) return;
     el.scrollTop = el.scrollHeight;
     letzteHoehe.current = el.clientHeight;
-  }, [voll, zeigeKarte, stand?.verlauf.length, z.frage, z.live, c.satz, c.frage?.frage]);
+  }, [voll, zeigeKarte, stand?.verlauf.length, z.frage, c.satz, c.frage?.frage]);
+  useEffect(() => {
+    const el = verlaufListe.current;
+    if (!voll || !el || !amEnde.current || z.live === null) return;
+    const scrolle = () => {
+      if (!amEnde.current) return;
+      el.scrollTop = el.scrollHeight;
+      letzteHoehe.current = el.clientHeight;
+    };
+    if (typeof requestAnimationFrame !== "function") {
+      scrolle();
+      return;
+    }
+    const rahmen = requestAnimationFrame(scrolle);
+    return () => cancelAnimationFrame(rahmen);
+  }, [voll, zeigeKarte, z.live]);
   useEffect(() => {
     const el = verlaufListe.current;
     if (!voll || !zeigeKarte || !el || typeof ResizeObserver === "undefined") return;
@@ -743,6 +763,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     ro.observe(el);
     return () => ro.disconnect();
   }, [voll, zeigeKarte]);
+
+  const zeile = hinweis ?? statusZeile(z, c.satz, sprache);
+  const schild = schildVon(z, c);
+  const zeigeStatusText =
+    !pruefungGesperrt && ((!imVerlauf && !(zeigeKarte && schild === "denkt")) || !hatKarte || !!hinweis || !!z.zeile || !bereit);
+  useEffect(() => {
+    if (!belegt && zeigeStatusText) mehrDa(statusTextRef.current);
+  }, [zeile, zeigeStatusText, belegt]);
 
   const platz = platzhalter(ansicht, bereit, !!ansatzBrett, sprache);
   const komponiert = useRef(false);
@@ -1323,9 +1351,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     );
   }
 
-  const zeile = hinweis ?? statusZeile(z, c.satz, sprache);
   const weiter = startOffen ? stunde?.weiter : null;
-  const schild = schildVon(z, c);
   const weiterDran = gewaehlt < 0 && !eingabe.trim() && !neueStriche && bilder.length === 0 ? c.weiter : null;
   // A plain answer read aloud has no sentence of a board (Dateien, 0.8.13, L11): the voice counts too.
   // A block whose subtitle was cleared by a newer round still plays (`c.spielt`, AT2517).
@@ -1520,7 +1546,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 {laeuft && (
                   <li>
                     {z.frage !== WEITER_BLOCK && z.frage && chatFrage(z.frage) && <p className="tutor-frage">{chatFrage(z.frage)}</p>}
-                    {z.live ? <TutorAntwort text={z.live} /> : <p className="gedaempft">…</p>}
+                    {z.live ? <TutorAntwort text={z.live} streaming /> : <p className="gedaempft">…</p>}
                   </li>
                 )}
                 {!laeuft && imVerlauf && c.satz && (
@@ -1540,7 +1566,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             ) : laeuft ? (
               <li>
                 {z.frage && chatFrage(z.frage) && <p className="tutor-frage">{chatFrage(z.frage)}</p>}
-                {z.live ? <TutorAntwort text={z.live} /> : <p className="gedaempft">…</p>}
+                {z.live ? <TutorAntwort text={z.live} streaming /> : <p className="gedaempft">…</p>}
               </li>
             ) : (
               letzte && (() => {
@@ -1712,9 +1738,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           )}
           <div className="hans-status">
             {/* Unfolded, what he says stands in the talk above (and thinking is shown once in `.hans-karte-kopf`, #2006); only a notice stays here. */}
-            {!pruefungGesperrt && ((!imVerlauf && !(zeigeKarte && schild === "denkt")) || !hatKarte || !!hinweis || !!z.zeile || !bereit) && (
-              // A new arrow each render on purpose: the check runs again with every new line.
-              <span className="hans-status-text" role="status" title={zeile} ref={(n) => mehrDa(n)} onScroll={(e) => mehrDa(e.currentTarget)}>
+            {zeigeStatusText && (
+              <span className="hans-status-text" role="status" title={zeile} ref={statusTextRef} onScroll={(e) => mehrDa(e.currentTarget)}>
                 <Zeile text={kurzeZeile(zeile)} />
               </span>
             )}

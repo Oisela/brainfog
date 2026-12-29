@@ -36,6 +36,8 @@ export class TutorSteuerung {
   private lauscher = new Set<() => void>();
   private nr = 0;
   private lauf = 0;
+  private livePuffer = "";
+  private liveRaf: number | null = null;
 
   constructor(private readonly api: TutorApi) {}
 
@@ -61,8 +63,18 @@ export class TutorSteuerung {
   /** A new lesson: offers and an open applet belonged to the old one. */
   neueLektion(): Promise<void> {
     this.lauf++;
+    this.flush();
     this.setze({ frage: null, live: null, angebot: null, applet: null, zeile: null });
     return this.lade();
+  }
+
+  /** Flushes any buffered stream chunks synchronously and cancels a pending animation frame. */
+  flush(): void {
+    this.stoppeLiveRaf();
+    if (!this.livePuffer) return;
+    const text = this.livePuffer;
+    this.livePuffer = "";
+    this.setze({ live: (this.z.live ?? "") + text });
   }
 
   laeuft(): boolean {
@@ -75,12 +87,14 @@ export class TutorSteuerung {
     if (!frage || this.laeuft() || !this.z.stand?.bereit) return false;
     merkeNutzerEingabe(frage);
     const lauf = ++this.lauf;
+    this.flush();
     this.setze({ frage, live: "", angebot: null, applet: null, zeile: null, meldung: null });
     try {
       const a = await this.api.frage(frage, (t) => {
-        if (this.lauf === lauf && this.z.frage === frage) this.setze({ live: (this.z.live ?? "") + t });
+        if (this.lauf === lauf && this.z.frage === frage && t) this.pufferLive(t);
       });
       if (this.lauf !== lauf) return false;
+      this.flush();
       merkeTutorNachricht(a.text);
       merkeTutorAufruf({
         name: "tutor_frage",
@@ -101,6 +115,7 @@ export class TutorSteuerung {
       return true;
     } catch (e) {
       if (this.lauf !== lauf) return false;
+      this.flush();
       meldeAppFehler("tutor", e);
       this.setze({ frage: null, live: null, zeile: text(e) });
       // Budget or key may be gone now; the state then turns the panel grey.
@@ -108,7 +123,10 @@ export class TutorSteuerung {
       return false;
     } finally {
       // Whatever ended the turn: the sign must not stay on „schreibt“ (SH1).
-      if (this.lauf === lauf && this.z.frage === frage) this.setze({ frage: null, live: null });
+      if (this.lauf === lauf && this.z.frage === frage) {
+        this.flush();
+        this.setze({ frage: null, live: null });
+      }
     }
   }
 
@@ -137,7 +155,41 @@ export class TutorSteuerung {
     this.setze({ applet: null });
   }
 
+  private stoppeLiveRaf(): void {
+    if (this.liveRaf !== null) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(this.liveRaf);
+      this.liveRaf = null;
+    }
+  }
+
+  private pufferLive(t: string): void {
+    if (typeof requestAnimationFrame !== "function") {
+      this.setze({ live: (this.z.live ?? "") + t });
+      return;
+    }
+    if (this.liveRaf === null) {
+      this.setze({ live: (this.z.live ?? "") + t });
+      this.liveRaf = requestAnimationFrame(() => {
+        this.liveRaf = null;
+        this.flush();
+      });
+      return;
+    }
+    this.livePuffer += t;
+  }
+
   private setze(teil: Partial<TutorZustand>): void {
+    if (!("live" in teil)) {
+      if (this.liveRaf !== null) this.stoppeLiveRaf();
+      if (this.livePuffer) {
+        const text = this.livePuffer;
+        this.livePuffer = "";
+        teil = { ...teil, live: (this.z.live ?? "") + text };
+      }
+    } else if (this.liveRaf !== null) {
+      this.stoppeLiveRaf();
+      this.livePuffer = "";
+    }
     this.z = { ...this.z, ...teil };
     for (const l of this.lauscher) l();
   }
