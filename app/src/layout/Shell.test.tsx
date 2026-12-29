@@ -662,4 +662,16 @@ describe("address #einstellungen/<seite>", () => {
       vi.mocked(invoke).mockImplementation(vorher);
     }
   });
+
+  it("does not trigger faecher_uebersicht or whiteboards_liste across collapsed view switches (BF-P20)", async () => {
+    vi.mocked(invoke).mockClear();
+    await zeige();
+    for (const zielOrt of ["Einstellungen", "Gehirn", "Dateien"]) {
+      await klick(zielOrt);
+      await warte();
+    }
+    const befehle = vi.mocked(invoke).mock.calls.map(([befehl]) => befehl);
+    expect(befehle).not.toContain("faecher_uebersicht");
+    expect(befehle).not.toContain("whiteboards_liste");
+  });
 });
