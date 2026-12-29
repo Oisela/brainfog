@@ -83,6 +83,7 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
         e.shiftKey ||
         document.fullscreenElement ||
         obersterDialog() ||
+        document.querySelector(".wb-pdf-blatt:not([hidden]) .pdf-pin-hinweis") ||
         (istTextfeld(e.target) && !inPdfSucheOderKopf)
       ) {
         return;
