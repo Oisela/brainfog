@@ -2,8 +2,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Teilaufgabe } from "../api";
+import type { Altpruefungen, Teilaufgabe } from "../api";
 import { lektionFenster } from "../brett/lektion";
+import { obersterDialog } from "../design/Dialog";
+import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { PROBE_START_EVENT, ProbeStartDialog } from "./ProbeStartDialog";
 import { PruefbilanzKachel } from "./PruefbilanzKachel";
 import { PruefKopfLeiste } from "./PruefKopfLeiste";
@@ -23,8 +25,10 @@ const mockState = vi.hoisted(() => ({
   probeAbgeben: vi.fn(async (): Promise<void> => {}),
   probeStartenOptionen: vi.fn(async () => "probe_backend_99"),
   probeAufgaben: vi.fn(async (): Promise<Teilaufgabe[]> => []),
-  faecherUebersicht: vi.fn(async () => ({ faecher: [] as { id: string; titel: string }[] })),
+  faecherUebersicht: vi.fn(async () => ({ faecher: [] as { id: string; titel: string; kurz?: string | null; themen?: { titel: string }[] }[] })),
+  altpruefungen: vi.fn(async (_fachId: string): Promise<Partial<Altpruefungen>> => ({ pruefungen: [] })),
   muendlichStandLaden: vi.fn(async () => []),
+  muendlichProtokolle: vi.fn(async () => []),
 }));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
@@ -42,6 +46,7 @@ vi.mock("../api", async (importOriginal) => {
     probeAbgeben: (...args: unknown[]) => mockState.probeAbgeben(...(args as [])),
     probeAufgaben: (...args: unknown[]) => mockState.probeAufgaben(...(args as [])),
     faecherUebersicht: (...args: unknown[]) => mockState.faecherUebersicht(...(args as [])),
+    altpruefungen: (...args: unknown[]) => mockState.altpruefungen(...(args as [string])),
   };
 });
 
@@ -54,6 +59,7 @@ vi.mock("./api", async (importOriginal) => {
     probeAktiveSchriftliche: vi.fn(async () => null),
     probeStartenOptionen: (...args: unknown[]) => mockState.probeStartenOptionen(...(args as [])),
     muendlichStandLaden: (...args: unknown[]) => mockState.muendlichStandLaden(...(args as [])),
+    muendlichProtokolle: (...args: unknown[]) => mockState.muendlichProtokolle(...(args as [])),
   };
 });
 
@@ -76,8 +82,12 @@ beforeEach(() => {
   mockState.probeAufgaben.mockResolvedValue([]);
   mockState.faecherUebersicht.mockReset();
   mockState.faecherUebersicht.mockResolvedValue({ faecher: [] });
+  mockState.altpruefungen.mockReset();
+  mockState.altpruefungen.mockResolvedValue({ pruefungen: [] });
   mockState.muendlichStandLaden.mockReset();
   mockState.muendlichStandLaden.mockResolvedValue([]);
+  mockState.muendlichProtokolle.mockReset();
+  mockState.muendlichProtokolle.mockResolvedValue([]);
   leereAktiveProbe();
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -232,7 +242,7 @@ describe("WF3 Prüfungs-Whiteboard, Timer & ProbeStartDialog", () => {
     expect(gesamt?.textContent).not.toContain("NaN");
   });
 
-  it("forwards prueferStil, muendlichDauer, and themenText from ProbeStartDialog into MuendlichPruefung", async () => {
+  it("opens productive MuendlichDialog (not ephemeral MuendlichPruefung) with forwarded style, duration, and topics", async () => {
     await act(async () => {
       root.render(
         <ProbeStartDialog
@@ -264,11 +274,17 @@ describe("WF3 Prüfungs-Whiteboard, Timer & ProbeStartDialog", () => {
       losBtn.click();
     });
 
-    const rahmen = document.querySelector('[data-testid="mp-rahmen"]');
-    expect(rahmen?.textContent).toContain("streng");
-    expect(rahmen?.textContent).toContain("25 min");
-    expect(document.body.textContent).toContain("Brewster-Winkel");
-    expect(document.body.textContent).toContain("Beugung");
+    // Productive MuendlichDialog is open, NOT the old ephemeral MuendlichPruefung.
+    expect(document.querySelector('[data-testid="mp-rahmen"]')).toBeNull();
+    expect(document.querySelector('[data-testid="muendlich-start-btn"]')).not.toBeNull();
+    const muendlichDialog = document.querySelector(".pruefung-dialog")!;
+    expect(muendlichDialog).not.toBeNull();
+    expect((muendlichDialog.querySelector("select") as HTMLSelectElement).value).toBe("streng");
+    expect((muendlichDialog.querySelector('input[inputmode="numeric"]') as HTMLInputElement).value).toBe("25");
+    const checkedThemen = Array.from(muendlichDialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+      .filter((c) => c.checked)
+      .map((c) => c.nextElementSibling?.textContent);
+    expect(checkedThemen).toEqual(["Brewster-Winkel", "Beugung"]);
   });
 
   it("shows zwischenHinweis and tracks answered count in App mode of PruefblattKachel", async () => {
@@ -483,5 +499,132 @@ describe("WF3 Prüfungs-Whiteboard, Timer & ProbeStartDialog", () => {
     });
     expect(mockState.probeAbgeben).toHaveBeenCalledWith("01ACTIVEPROBE0000000000001");
     expect(aktuelleAktiveProbe()).toBeNull();
+  });
+
+  it("loads selectable past exams without preset pruefungId, auto-matches datei/pfad, and starts written exam", async () => {
+    mockState.isTauri = true;
+    mockState.faecherUebersicht.mockResolvedValue({
+      faecher: [{ id: "01FACH00000000000000000001", titel: "Elektrostatik", kurz: "E2", themen: [] }],
+    });
+    mockState.altpruefungen.mockResolvedValue({
+      pruefungen: [
+        {
+          id: "01PRUEFUNG000000000000000A",
+          titel: "Klausur SS24",
+          datum: "2024-06-20",
+          art: "pruefung",
+          dauer_min: 90,
+          max: 30,
+          unberuehrt: false,
+          teilaufgaben: null,
+          link: "alt/klausur-ss24.pdf",
+        },
+        {
+          id: "01PRUEFUNG000000000000000B",
+          titel: "Klausur WS25",
+          datum: "2025-01-30",
+          art: "pruefung",
+          dauer_min: 120,
+          max: 40,
+          unberuehrt: false,
+          teilaufgaben: null,
+          link: "alt/klausur-ws25.pdf#page=1",
+        },
+      ],
+    });
+    mockState.probeAufgaben.mockResolvedValue(AUFGABEN);
+
+    await act(async () => {
+      root.render(<ProbeStartDialog />);
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(PROBE_START_EVENT, {
+          detail: {
+            cortex: "Elektrostatik",
+            datei: "klausur-ws25.pdf",
+            pfad: "alt/klausur-ws25.pdf",
+          },
+        }),
+      );
+    });
+
+    const auswahl = document.querySelector('[data-testid="probe-altpruefung-auswahl"]') as HTMLSelectElement;
+    expect(auswahl).not.toBeNull();
+    // Auto-matched via detail.pfad / detail.datei.
+    expect(auswahl.value).toBe("01PRUEFUNG000000000000000B");
+
+    const losBtn = document.querySelector('[data-testid="probe-start-los"]') as HTMLButtonElement;
+    expect(losBtn.disabled).toBe(false);
+
+    await act(async () => {
+      losBtn.click();
+    });
+
+    expect(mockState.probeStartenOptionen).toHaveBeenCalledWith("01PRUEFUNG000000000000000B", {
+      limit_min: 120,
+      zeit_aktiv: true,
+      schreib_modus: "app",
+      zwischen_korrektur: false,
+      brett_id: null,
+    });
+    expect(mockState.probeAufgaben).toHaveBeenCalledWith("probe_backend_99");
+    expect(document.querySelector('[data-testid="pruef-whiteboard"]')).not.toBeNull();
+  });
+
+  it("registers PruefWhiteboard overlay in Dialog stack and wires onAufgabeZerlegen to close, open lektionFenster, and navigate to tutor", async () => {
+    const geheZu = vi.fn();
+    const nav = { geheZu } as unknown as Navigation;
+
+    await act(async () => {
+      root.render(
+        <NavigationKontext.Provider value={nav}>
+          <ProbeStartDialog
+            initialOffen={true}
+            initialDetail={{ cortex: "Elektrostatik", aufgaben: AUFGABEN }}
+          />
+        </NavigationKontext.Provider>,
+      );
+    });
+
+    const losBtn = document.querySelector('[data-testid="probe-start-los"]') as HTMLButtonElement;
+    await act(async () => {
+      losBtn.click();
+    });
+
+    // Overlay is registered as topmost modal Dialog -> blocks global Shell shortcuts.
+    const overlay = document.querySelector(".pruef-wb-overlay");
+    expect(overlay).not.toBeNull();
+    expect(obersterDialog()).toBe(overlay);
+
+    // Hand in empty exam -> confirm -> click "Aufgabe 2 zerlegen".
+    const abgebenBtn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Abgeben")!;
+    await act(async () => {
+      abgebenBtn.click();
+    });
+    const trotzdemBtn = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === "Trotzdem abgeben",
+    )!;
+    await act(async () => {
+      trotzdemBtn.click();
+    });
+
+    const zerlegenBtn = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === "Aufgabe 2 zerlegen",
+    )!;
+    await act(async () => {
+      zerlegenBtn.click();
+    });
+
+    // Overlay closed, lektionFenster opened with task 2, navigated to "tutor".
+    expect(document.querySelector('[data-testid="pruef-whiteboard"]')).toBeNull();
+    expect(obersterDialog()).toBeNull();
+    expect(lektionFenster.zustand()).toMatchObject({
+      uebung: true,
+      cortex: "Elektrostatik",
+      aufgabe: "2",
+    });
+    expect(geheZu).toHaveBeenCalledWith("tutor");
   });
 });
