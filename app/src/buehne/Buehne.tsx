@@ -21,6 +21,7 @@ import { tutorBrett } from "../brett/seite";
 import { sitzungswahl } from "../tutor/sitzungswahl";
 import { planOrt } from "../brett/planOrt";
 import { useTutorFensterZeigen } from "../tutor/frei/belegt";
+import { nutztInlineTafel } from "../tutor/frei/HansKachelBuehne";
 import { verlaufZeilen } from "./verlauf";
 import { nimmLokal } from "./lokal";
 import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
@@ -353,9 +354,9 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     const strukturAktiv = ansichtRef.current === "tutor" && planOrt.stand() !== null;
     if (g.art === "tafel") {
       tafelReiter.nimm(alsTafel(g));
-      // Beside a lesson or exercise a tafel shows in the right-top inline Tafel (HansLeiste),
-      // never as a full-screen stage overlay that hides the lesson/exercise or duplicates an open PDF (#1894).
-      if (strukturAktiv) {
+      // Beside a file or an open whiteboard (free, lesson, or exercise) a tafel shows in the inline Tafel (HansLeiste),
+      // never as a duplicate floating stage overlay or banner.
+      if (nutztInlineTafel(ansichtRef.current)) {
         setBefehle((n) => n + 1);
         return;
       }

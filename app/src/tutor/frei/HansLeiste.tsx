@@ -58,7 +58,7 @@ import { BlattBereich, BlattKnopf, useFreiStand } from "./BlattBereich";
 import { ChatFrage } from "./ChatFrage";
 import { useTutorBelegt, useTutorFensterOffen, useTutorStartOffen } from "./belegt";
 import { Angebote } from "./FreiPanel";
-import { HansKachelBuehne } from "./HansKachelBuehne";
+import { HansKachelBuehne, nutztInlineTafel } from "./HansKachelBuehne";
 import { hansKachelBus } from "./hansKachelBus";
 import { RedemengeSchalter } from "../RedemengeEinstellung";
 import { planKontextText, planOrt } from "../../brett/planOrt";
@@ -554,9 +554,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         arr[i - 1].antwort !== e.antwort,
     );
   const letzte = verlauf.at(-1) ?? null;
+  // „Wie fängst du an?“ is open on the board in sight: the field takes his start (F1, finding 3).
+  const brettDa = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand()?.brett ?? null);
   // Auto-open/close the temporary Tafel when the tutor refers to it or signals closing it (KT1830).
   const letzteTafelAntwort = useRef<string | null>(null);
-  const erlaubtTafel = (ansicht === "tutor" && unterwegs !== null) || ansicht === "dateien";
+  const erlaubtTafel = nutztInlineTafel(ansicht, brettDa !== null);
   useEffect(() => {
     if (laeuft || !letzte) return;
     const key = `${verlauf.length}:${letzte.antwort}`;
@@ -569,7 +571,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       hansKachelBus.schliesse(ansicht);
     }
   }, [laeuft, verlauf.length, letzte, spalte, lektionVorlesen, erlaubtTafel, ansicht]);
-  // Auto-open the temporary Tafel when the tutor sends a live tafel via `zeige_tafel` (`tafelReiter`) beside a lesson, an exercise or a file.
+  // Auto-open the temporary Tafel when the tutor sends a live tafel via `zeige_tafel` (`tafelReiter`) beside a whiteboard or a file.
   const letzteReiterTafel = useRef(tafelReiter.stand().tafeln.at(-1) ?? null);
   useEffect(() => {
     if (!erlaubtTafel) return;
@@ -584,8 +586,13 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       }
       if (neu === letzteReiterTafel.current || neu === inArbeit) return;
       inArbeit = neu;
-      // Open the Tafel stage right away so inline/side Tafel becomes visible even before `tafel_quelle` finishes (#2205).
-      hansKachelBus.oeffne(undefined, { kontext: ansicht });
+      // Open the Tafel stage right away with a clean loading entry (never stale demo tiles) before `tafel_quelle` finishes (#2205).
+      const bisherVorher = hansKachelBus.standFuer(ansicht).kacheln.filter((k) => k.art === "html" && k.id !== neu.tafel);
+      hansKachelBus.setzeKacheln(
+        [...bisherVorher, { id: neu.tafel, kurz: neu.titel, titel: neu.titel, art: "html" }],
+        bisherVorher.length,
+        ansicht,
+      );
       void tauriTafelApi
         .tafel(neu.tafel)
         .then((d) => {
@@ -606,7 +613,6 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         .catch(() => {
           if (!aktiv || neu !== inArbeit) return;
           letzteReiterTafel.current = neu;
-          hansKachelBus.oeffne(undefined, { kontext: ansicht });
         });
     };
     verarbeite();
@@ -616,8 +622,6 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       weg();
     };
   }, [erlaubtTafel, ansicht]);
-  // „Wie fängst du an?“ is open on the board in sight: the field takes his start (F1, finding 3).
-  const brettDa = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand()?.brett ?? null);
   const ansatz = useAnsatz(ansicht === "tutor" ? brettDa : null);
   const ansatzBrett = ansatz?.offen && !ansatz.lesen ? brettDa : null;
   const hatKarte = laeuft || !!letzte || z.karten.length + z.vorhaben.length > 0 || !!z.blatt || !!c.satz;
