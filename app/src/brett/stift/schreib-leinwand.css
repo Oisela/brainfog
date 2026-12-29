@@ -175,6 +175,8 @@
 .sb-radierer-vorschau {
   display: none;
   position: absolute;
+  left: 0;
+  top: 0;
   aspect-ratio: 1;
   box-sizing: border-box;
   border: 1px solid var(--muted);

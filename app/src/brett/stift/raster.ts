@@ -58,7 +58,7 @@ export function berechneCanvasDpr(dpr?: number, zoom = 1): number {
     dpr ?? (typeof window !== "undefined" && Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1);
   const rohZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
   if (!Number.isFinite(rohDpr) || rohDpr <= 0) return MIN_CANVAS_DPR;
-  return Math.min(MAX_CANVAS_DPR, Math.max(MIN_CANVAS_DPR, Math.round(rohDpr * rohZoom * 100) / 100));
+  return Math.min(MAX_CANVAS_DPR, Math.max(MIN_CANVAS_DPR, Math.round(rohDpr * rohZoom * 4) / 4));
 }
 
 /**
