@@ -987,7 +987,7 @@ pub(crate) fn sperre_zeige_pdf(kontext: &FreiKontext, ist_getippt: bool, auftrag
 /// Learning beside a file (0.9, WBB3): his own question on the page "Tutor", with no lesson,
 /// exercise or open question on the board. Then its rules hold in place of
 /// [`sperre_zeige_pdf`], and what he asks for himself lifts them.
-fn begleit_lage(
+pub(crate) fn begleit_lage(
     vault: &Vault,
     k: &FreiKontext,
     frage: &str,
@@ -3686,7 +3686,11 @@ where
     })
 }
 
-fn merke_vorhaben(tutor: &TutorState, stand: u64, vorhaben: Vec<Vorhaben>) -> Vec<Vorhaben> {
+pub(crate) fn merke_vorhaben(
+    tutor: &TutorState,
+    stand: u64,
+    vorhaben: Vec<Vorhaben>,
+) -> Vec<Vorhaben> {
     let mut wartend = tutor.wartend.lock().unwrap_or_else(|e| e.into_inner());
     if tutor.frei_stand.load(Ordering::SeqCst) != stand {
         return Vec::new();

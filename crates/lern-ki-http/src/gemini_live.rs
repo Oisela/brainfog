@@ -631,6 +631,17 @@ pub fn live_aus(roh: &str) -> Result<Vec<Live>, HttpFehler> {
     if inhalt["interrupted"] == true {
         aus.push(Live::Unterbrochen);
     }
+    if let Some(ids) = v["toolCallCancellation"]["ids"].as_array() {
+        let ids: Vec<String> = ids
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !ids.is_empty() {
+            aus.push(Live::WerkzeugeAbgebrochen(ids));
+        }
+    }
     if let Some(aufrufe) = v["toolCall"]["functionCalls"]
         .as_array()
         .filter(|a| !a.is_empty())
@@ -649,17 +660,6 @@ pub fn live_aus(roh: &str) -> Result<Vec<Live>, HttpFehler> {
                 })
                 .collect(),
         ));
-    }
-    if let Some(ids) = v["toolCallCancellation"]["ids"].as_array() {
-        let ids: Vec<String> = ids
-            .iter()
-            .filter_map(Value::as_str)
-            .filter(|id| !id.is_empty())
-            .map(str::to_string)
-            .collect();
-        if !ids.is_empty() {
-            aus.push(Live::WerkzeugeAbgebrochen(ids));
-        }
     }
     if v["usageMetadata"].is_object() {
         aus.push(Live::Kosten(live_kosten_usd(&v["usageMetadata"])));
@@ -1656,6 +1656,20 @@ mod tests {
         assert_eq!(
             live_aus(&abbruch.to_string()).unwrap(),
             [Live::WerkzeugeAbgebrochen(vec!["c1".into(), "c2".into()])]
+        );
+        // Combined frame: cancellation must arrive before toolCall so the loop drops it before
+        // running or recording the call.
+        let kombiniert = json!({
+            "toolCall": {"functionCalls": [{"id": "c1", "name": "wo_bin_ich", "args": {}}]},
+            "toolCallCancellation": {"ids": ["c1"]},
+        });
+        let teile = live_aus(&kombiniert.to_string()).unwrap();
+        assert!(
+            matches!(
+                teile.as_slice(),
+                [Live::WerkzeugeAbgebrochen(ids), Live::Werkzeuge(_)] if ids == &["c1"]
+            ),
+            "{teile:?}"
         );
         let leer = json!({"toolCallCancellation": {"ids": ["", 42]}});
         assert!(live_aus(&leer.to_string()).unwrap().is_empty());

@@ -27,7 +27,10 @@ use super::{
 use crate::lautsprecher::{PcmUmrechner, Wiedergabe};
 use crate::sprache::{Aufnahme, SpracheState};
 use crate::tutor::TutorState;
-use crate::tutor_frei::{didaktik_zustand, frage_kontext, fuer_modell, merke, FreiKontext, Zweck};
+use crate::tutor_frei::{
+    begleit_lage, didaktik_zustand, frage_kontext, fuer_modell, merke, merke_vorhaben,
+    sperre_zeige_pdf, FreiKontext, Zweck,
+};
 use crate::AppState;
 use lern_core::gefuehrt::{LiveZug, Messung};
 
@@ -274,8 +277,9 @@ where
                 if !chunk.mono.is_empty() {
                     last_input = Instant::now();
                     let rest = output.uebrig();
-                    if rest > 0 {
-                        let laenge = rest as f64 / f64::from(output.rate().max(1));
+                    let rate = output.rate();
+                    if rest > 0 && rate > 0 {
+                        let laenge = rest as f64 / f64::from(rate);
                         stimme_bis =
                             Instant::now() + Duration::from_secs_f64(laenge) + ECHO_NACHLAUF;
                     }
@@ -551,14 +555,10 @@ async fn conversation(
     let skills = skills::waehle(skills::FREI);
     let view = lern_core::buehne::zustand_frisch(&vault, since).unwrap_or_default();
     // The board the voice talks about, as `live_kontext` picks it: there its formulas go (FW1).
-    let live_brett = view
-        .brett
-        .as_ref()
-        .or_else(|| view.links.as_ref().and_then(|l| l.brett.as_ref()))
-        .map(|b| b.id.clone())
-        .or_else(|| chat_brett.clone());
-    let tools = live_werkzeuge(&vault, &skills, live_brett.as_deref(), since)
-        .map_err(|_| GeminiEnde::Ausweichen)?;
+    let live_brett = brett_aus_view(&view, chat_brett.as_deref()).map(|b| b.id);
+    let tools =
+        live_werkzeuge_aus_view(&vault, &skills, view.clone(), live_brett.as_deref(), since)
+            .map_err(|_| GeminiEnde::Ausweichen)?;
     let (context, didaktik) =
         live_kontext_mit_didaktik(&vault, view, chat_brett.as_deref(), &history, since);
     let system_zusatz = crate::tutor_frei::assembler_system_zusatz(&vault, sitzung, "", None, &[]);
@@ -644,7 +644,7 @@ async fn conversation(
             if let Some(b) = brett.as_deref() {
                 crate::bauen::anstossen(app, &vault, b);
             }
-            let vorhaben = merke_live_vorhaben(&tutor, stand, tools.vorhaben());
+            let vorhaben = merke_vorhaben(&tutor, stand, tools.vorhaben().to_vec());
             if stand == tutor.frei_stand.load(Ordering::SeqCst) {
                 let _ = turn.send(LiveTurn {
                     karten: tools.karten().to_vec(),
@@ -658,37 +658,56 @@ async fn conversation(
     .await
 }
 
-fn merke_live_vorhaben(
-    tutor: &TutorState,
-    stand: u64,
-    vorhaben: &[lern_mcp::tutor::Vorhaben],
-) -> Vec<lern_mcp::tutor::Vorhaben> {
-    let mut wartend = sperre(&tutor.wartend);
-    if stand != tutor.frei_stand.load(Ordering::SeqCst) {
-        return Vec::new();
-    }
-    wartend.extend(vorhaben.iter().map(|v| (v.id.clone(), v.clone())));
-    vorhaben.to_vec()
-}
-
 fn live_werkzeuge(
     vault: &lern_core::Vault,
     skills: &[skills::Skill],
     fallback_brett: Option<&str>,
     zeit: DateTime<FixedOffset>,
 ) -> Result<TutorKasten, String> {
-    let brett = aktuelles_brett(vault, fallback_brett, zeit);
-    let fach = brett
-        .as_deref()
-        .and_then(|b| lern_core::bretter::fuer_tutor(vault, b).ok())
-        .and_then(|k| k.fach);
-    let grenze = Fachgrenze::neu(vault, brett.as_deref(), fach.as_deref());
-    let kasten = TutorKasten::neu(vault.clone(), skills, zeit)?.mit_grenze(grenze);
-    Ok(if brett.is_some() {
+    let view = lern_core::buehne::zustand_frisch(vault, zeit).unwrap_or_default();
+    live_werkzeuge_aus_view(vault, skills, view, fallback_brett, zeit)
+}
+
+fn live_werkzeuge_aus_view(
+    vault: &lern_core::Vault,
+    skills: &[skills::Skill],
+    view: lern_core::buehne::Zustand,
+    fallback_brett: Option<&str>,
+    zeit: DateTime<FixedOffset>,
+) -> Result<TutorKasten, String> {
+    let kontext = live_frei_kontext(vault, view, fallback_brett);
+    let brett = kontext.brett.as_ref().map(|b| b.id.as_str());
+    let grenze = Fachgrenze::neu(vault, brett, kontext.fach.as_deref());
+    let kasten = TutorKasten::neu(vault.clone(), skills, zeit)?
+        .mit_grenze(grenze)
+        .mit_begleit(kontext.begleit.as_deref().cloned())
+        .mit_offener_datei(kontext.datei.clone());
+    Ok(if sperre_zeige_pdf(&kontext, true, "") {
         kasten.ohne_pdf_buehne()
     } else {
         kasten
     })
+}
+
+fn brett_aus_view(
+    view: &lern_core::buehne::Zustand,
+    fallback: Option<&str>,
+) -> Option<lern_core::buehne::BrettSicht> {
+    view.brett
+        .clone()
+        .or_else(|| view.links.as_ref().and_then(|l| l.brett.clone()))
+        .or_else(|| {
+            view.ansicht
+                .is_empty()
+                .then_some(fallback)
+                .flatten()
+                .map(|id| lern_core::buehne::BrettSicht {
+                    id: id.to_string(),
+                    schritt: None,
+                    schritte: 0,
+                    kisten: Default::default(),
+                })
+        })
 }
 
 fn aktuelles_brett(
@@ -697,11 +716,7 @@ fn aktuelles_brett(
     jetzt: DateTime<FixedOffset>,
 ) -> Option<String> {
     let view = lern_core::buehne::zustand_frisch(vault, jetzt).unwrap_or_default();
-    view.brett
-        .as_ref()
-        .or_else(|| view.links.as_ref().and_then(|l| l.brett.as_ref()))
-        .map(|b| b.id.clone())
-        .or_else(|| fallback.map(str::to_string))
+    brett_aus_view(&view, fallback).map(|b| b.id)
 }
 
 fn pdf_aus_befehl(
@@ -753,26 +768,29 @@ fn datei_id_fuer_pfad(vault: &lern_core::Vault, pfad: &str) -> Option<String> {
         .map(|f| f.datei.kennung.to_string())
 }
 
+fn norm_pfad(pfad: &str) -> String {
+    pfad.trim()
+        .replace('\\', "/")
+        .trim_start_matches('/')
+        .to_string()
+}
+
 fn blatt_aus_view(
     vault: &lern_core::Vault,
     pdf_pfade: &[String],
     lektion_id: Option<&str>,
+    fach_hint: Option<&str>,
 ) -> Option<String> {
     if pdf_pfade.is_empty() && lektion_id.is_none() {
         return None;
     }
     let (pruefungen, _) =
         lern_core::objekte::list(vault, lern_core::objekte::Typ::Pruefung).ok()?;
-    let passt_pdf = |link: &str| {
-        let datei = link.trim().split('#').next().unwrap_or_default().trim();
-        if datei.is_empty() || datei.contains("://") {
-            return false;
-        }
-        let link_name = lern_core::pdf::name_von(datei);
-        pdf_pfade
-            .iter()
-            .any(|p| p == datei || lern_core::pdf::name_von(p).eq_ignore_ascii_case(link_name))
-    };
+    let norm_pdf: Vec<String> = pdf_pfade.iter().map(|p| norm_pfad(p)).collect();
+    let mut exakt = Vec::new();
+    let mut name_treffer = Vec::new();
+    let mut lektion_treffer = None;
+
     for o in pruefungen {
         if lern_core::altpruefung::verdeckt(&o.doc) {
             continue;
@@ -780,34 +798,64 @@ fn blatt_aus_view(
         let Some(id) = o.id() else {
             continue;
         };
-        if o.doc.get_str("link").is_some_and(passt_pdf) {
-            return Some(id.to_string());
+        let fach_passt = fach_hint.is_none_or(|f| o.doc.get_str("fach") == Some(f));
+        if let Some(link) = o.doc.get_str("link") {
+            let datei = link.trim().split('#').next().unwrap_or_default().trim();
+            if !datei.is_empty() && !datei.contains("://") {
+                let norm_link = norm_pfad(datei);
+                let link_name = lern_core::pdf::name_von(&norm_link);
+                let exakt_pfad =
+                    norm_link.contains('/') && norm_pdf.iter().any(|p| p == &norm_link);
+                let name_passt = norm_pdf.iter().any(|p| {
+                    if norm_link.contains('/') && p.contains('/') {
+                        p == &norm_link
+                    } else {
+                        lern_core::pdf::name_von(p).eq_ignore_ascii_case(link_name)
+                    }
+                });
+                if exakt_pfad {
+                    if fach_passt {
+                        exakt.push(id.to_string());
+                    }
+                } else if fach_passt && name_passt {
+                    name_treffer.push(id.to_string());
+                }
+            }
         }
-        if let Some(lek) = lektion_id {
-            if let Ok(p) = lern_core::altpruefung::Pruefung::from_document(&o.doc) {
-                if p.teilaufgaben
-                    .iter()
-                    .any(|t| t.lektionen.iter().any(|l| l == lek))
-                {
-                    return Some(id.to_string());
+        if lektion_treffer.is_none() {
+            if let Some(lek) = lektion_id {
+                if let Ok(p) = lern_core::altpruefung::Pruefung::from_document(&o.doc) {
+                    if p.teilaufgaben
+                        .iter()
+                        .any(|t| t.lektionen.iter().any(|l| l == lek))
+                    {
+                        lektion_treffer = Some(id.to_string());
+                    }
                 }
             }
         }
     }
-    None
+    if let [einzige] = exakt.as_slice() {
+        return Some(einzige.clone());
+    }
+    if let [einzige] = name_treffer.as_slice() {
+        return Some(einzige.clone());
+    }
+    lektion_treffer
 }
 
-/// What Gemini Live starts with, like a typed question of the chain (LW3): the view and the board
-/// on screen, else the board of the open chat (a lesson runs there even when the window has not
-/// reported it), and where the lesson on that board stands. The chat itself is the history.
-fn live_kontext_mit_didaktik(
+fn live_frei_kontext(
     vault: &lern_core::Vault,
     view: lern_core::buehne::Zustand,
     chat_brett: Option<&str>,
-    verlauf: &[lern_ki_http::Austausch],
-    jetzt: DateTime<FixedOffset>,
-) -> (String, Option<lern_core::didaktik_policy::DidaktikState>) {
-    let verdeckt = lern_core::steuerung::zurueckgehaltene_pdfs(vault).unwrap_or_default();
+) -> FreiKontext {
+    // Fail-closed: if the held-back PDF list cannot be read, treat every PDF as hidden.
+    let verdeckt = lern_core::steuerung::zurueckgehaltene_pdfs(vault).ok();
+    let ist_verdeckt = |pfad: &str| {
+        verdeckt
+            .as_ref()
+            .is_none_or(|v| lern_core::steuerung::pdf_verdeckt(v, pfad))
+    };
     let pdf = view
         .pdf
         .clone()
@@ -818,23 +866,13 @@ fn live_kontext_mit_didaktik(
                 .as_ref()
                 .and_then(|left| pdf_aus_befehl(left.buehne.as_ref()))
         })
-        .filter(|p| !lern_core::steuerung::pdf_verdeckt(&verdeckt, &p.datei));
+        .filter(|p| !ist_verdeckt(&p.datei));
     let lektion_id = view.lektion.as_ref().and_then(|l| {
         let id: lern_core::Id = l.id.parse().ok()?;
         let verborgen = lern_core::steuerung::ist_zurueckgehalten(vault, id).unwrap_or(true);
         (!verborgen).then_some(l.id.clone())
     });
-    let brett = view
-        .brett
-        .or_else(|| view.links.and_then(|left| left.brett))
-        .or_else(|| {
-            chat_brett.map(|id| lern_core::buehne::BrettSicht {
-                id: id.to_string(),
-                schritt: None,
-                schritte: 0,
-                kisten: Default::default(),
-            })
-        });
+    let brett = brett_aus_view(&view, chat_brett);
     let kopf = brett
         .as_ref()
         .and_then(|b| lern_core::bretter::fuer_tutor(vault, &b.id).ok());
@@ -845,31 +883,39 @@ fn live_kontext_mit_didaktik(
         .and_then(|b| lern_core::bretter::begleit::quelle_ort(vault, b).ok())
         .filter(|ort| {
             !ort.pfad.is_empty()
-                && !lern_core::steuerung::pdf_verdeckt(&verdeckt, &ort.pfad)
+                && !ist_verdeckt(&ort.pfad)
                 && ort
                     .datei
                     .as_ref()
                     .is_none_or(|d| lern_core::dateien::tutor::finde(vault, d.kennung).is_ok())
         });
 
+    let pdf_datei_id = pdf
+        .as_ref()
+        .and_then(|p| datei_id_fuer_pfad(vault, &p.datei));
+
+    let zum_brett_datei = kopf
+        .as_ref()
+        .and_then(|k| lern_core::bretter::uebung::blatt::zum_brett(vault, &k.id).ok()?)
+        .and_then(|b| b.datei)
+        .and_then(|id| lern_core::dateien::tutor::finde(vault, id).ok())
+        .filter(|f| !ist_verdeckt(&f.datei.pfad));
+
     let datei = begleit_ort
         .as_ref()
         .and_then(|ort| ort.datei.as_ref())
         .map(|d| d.kennung.to_string())
+        .or_else(|| pdf_datei_id.clone())
         .or_else(|| {
-            pdf.as_ref()
-                .and_then(|p| datei_id_fuer_pfad(vault, &p.datei))
-        })
-        .or_else(|| {
-            brett
+            if pdf.is_some() {
+                return None;
+            }
+            zum_brett_datei
                 .as_ref()
-                .and_then(|b| lern_core::bretter::uebung::blatt::zum_brett(vault, &b.id).ok()?)
-                .and_then(|b| b.datei)
-                .and_then(|id| lern_core::dateien::tutor::finde(vault, id).ok())
                 .map(|f| f.datei.kennung.to_string())
         });
 
-    let begleit = if let Some(ort) = begleit_ort {
+    let begleit_kandidat = if let Some(ort) = begleit_ort {
         let mut b = Begleit {
             datei: ort.pfad,
             kennung: ort.datei.map(|d| d.kennung.to_string()),
@@ -881,11 +927,11 @@ fn live_kontext_mit_didaktik(
             b.bereich = p.markierung.as_ref().and_then(|m| m.bereich);
         }
         b.sauber().map(Box::new)
-    } else if brett.is_some() {
+    } else if kopf.is_some() {
         pdf.as_ref().and_then(|p| {
             Begleit {
                 datei: p.datei.clone(),
-                kennung: datei.clone(),
+                kennung: pdf_datei_id.clone(),
                 seite: Some(p.seite),
                 text: p.markierung.as_ref().and_then(|m| m.text.clone()),
                 bereich: p.markierung.as_ref().and_then(|m| m.bereich),
@@ -898,48 +944,11 @@ fn live_kontext_mit_didaktik(
         None
     };
 
-    let mut pdf_pfade = Vec::new();
-    if let Some(p) = &pdf {
-        pdf_pfade.push(p.datei.clone());
-    }
-    if let Some(pfad) = datei
-        .as_deref()
-        .and_then(|d| d.parse().ok())
-        .and_then(|id| lern_core::dateien::tutor::finde(vault, id).ok())
-        .map(|f| f.datei.pfad)
-    {
-        if !pdf_pfade.contains(&pfad) {
-            pdf_pfade.push(pfad);
-        }
-    }
-    if let Some(b) = &brett {
-        if let Ok(Some(offen)) = lern_core::bretter::uebung::blatt::offene(vault) {
-            if offen.brett == b.id {
-                if let Some(name) = offen.blatt {
-                    if !lern_core::steuerung::pdf_verdeckt(&verdeckt, &name)
-                        && !pdf_pfade.contains(&name)
-                    {
-                        pdf_pfade.push(name);
-                    }
-                }
-            }
-        }
-    }
-    let blatt = blatt_aus_view(vault, &pdf_pfade, lektion_id.as_deref());
-
-    let fach = kopf
+    let fach_vorab = kopf
         .as_ref()
         .and_then(|k| k.fach.clone())
         .or_else(|| {
             let id: lern_core::Id = lektion_id.as_deref()?.parse().ok()?;
-            lern_core::objekte::find(vault, id)
-                .ok()??
-                .doc
-                .get_str("fach")
-                .map(str::to_string)
-        })
-        .or_else(|| {
-            let id: lern_core::Id = blatt.as_deref()?.parse().ok()?;
             lern_core::objekte::find(vault, id)
                 .ok()??
                 .doc
@@ -953,23 +962,85 @@ fn live_kontext_mit_didaktik(
                 .map(|id| id.to_string())
         });
 
-    let ansicht = if view.ansicht == "tutor-seite" || (view.ansicht.is_empty() && begleit.is_some())
+    let mut pdf_pfade = Vec::new();
+    if let Some(p) = &pdf {
+        pdf_pfade.push(p.datei.clone());
+    }
+    if let Some(pfad) = datei
+        .as_deref()
+        .and_then(|d| d.parse().ok())
+        .and_then(|id| lern_core::dateien::tutor::finde(vault, id).ok())
+        .map(|f| f.datei.pfad)
+    {
+        if !ist_verdeckt(&pfad) && !pdf_pfade.contains(&pfad) {
+            pdf_pfade.push(pfad);
+        }
+    }
+    if let Some(f) = &zum_brett_datei {
+        if !pdf_pfade.contains(&f.datei.pfad) {
+            pdf_pfade.push(f.datei.pfad.clone());
+        }
+    }
+    if let Some(k) = &kopf {
+        if let Ok(Some(offen)) = lern_core::bretter::uebung::blatt::offene(vault) {
+            if offen.brett == k.id {
+                if let Some(name) = offen.blatt {
+                    if !ist_verdeckt(&name) && !pdf_pfade.contains(&name) {
+                        pdf_pfade.push(name);
+                    }
+                }
+            }
+        }
+    }
+    let blatt = blatt_aus_view(
+        vault,
+        &pdf_pfade,
+        lektion_id.as_deref(),
+        fach_vorab.as_deref(),
+    );
+
+    let fach = fach_vorab.or_else(|| {
+        let id: lern_core::Id = blatt.as_deref()?.parse().ok()?;
+        lern_core::objekte::find(vault, id)
+            .ok()??
+            .doc
+            .get_str("fach")
+            .map(str::to_string)
+    });
+
+    let ansicht = if view.ansicht == "tutor-seite"
+        || (view.ansicht.is_empty() && begleit_kandidat.is_some())
     {
         "tutor".to_string()
     } else {
         view.ansicht
     };
 
-    let kontext = FreiKontext {
+    let mut kontext = FreiKontext {
         ansicht,
         fach,
         blatt,
         brett,
         datei,
-        begleit,
+        begleit: begleit_kandidat,
         vorlesen_an: Some(true),
         ..Default::default()
     };
+    kontext.begleit = begleit_lage(vault, &kontext, "", true, Zweck::Gespraech);
+    kontext
+}
+
+/// What Gemini Live starts with, like a typed question of the chain (LW3): the view and the board
+/// on screen, else the board of the open chat (a lesson runs there even when the window has not
+/// reported it), and where the lesson on that board stands. The chat itself is the history.
+fn live_kontext_mit_didaktik(
+    vault: &lern_core::Vault,
+    view: lern_core::buehne::Zustand,
+    chat_brett: Option<&str>,
+    verlauf: &[lern_ki_http::Austausch],
+    jetzt: DateTime<FixedOffset>,
+) -> (String, Option<lern_core::didaktik_policy::DidaktikState>) {
+    let kontext = live_frei_kontext(vault, view, chat_brett);
     let mut text = frage_kontext(vault, &kontext, jetzt);
     text.push_str(&crate::tutor_frei::vorbereitungen_zeilen(vault, jetzt));
     let didaktik = didaktik_zustand(vault, &kontext, verlauf, None, Zweck::Gespraech);
@@ -2343,7 +2414,8 @@ mod tests {
     }
 
     #[test]
-    fn live_context_derives_datei_fach_blatt_and_begleit_from_view() {
+    fn live_context_and_tools_for_active_exercise_sheet_skip_begleit_and_block_pdf_stage() {
+        use lern_core::dialog::Werkzeugkasten;
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         v.set_device("pc").unwrap();
@@ -2415,15 +2487,19 @@ mod tests {
             }),
             ..Default::default()
         };
-        let (text, _) = live_kontext_mit_didaktik(&v, view, None, &[], jetzt);
+        let (text, _) = live_kontext_mit_didaktik(&v, view.clone(), None, &[], jetzt);
         assert!(text.contains("Offenes Fach: Optik"), "{text}");
         assert!(text.contains("Offenes Blatt: Übungsblatt 1"), "{text}");
         assert!(text.contains("Offene Datei: Optik/Blatt1.pdf"), "{text}");
         assert!(
-            text.contains("Begleit-Modus: neben dem Brett liegt Optik/Blatt1.pdf")
-                && text.contains("Seite 2")
-                && text.contains("Snelliussches Gesetz"),
-            "{text}"
+            !text.contains("Begleit-Modus:"),
+            "exercise sheet must not enter Begleit-Modus: {text}"
+        );
+        let skills = skills::waehle(skills::FREI);
+        let kasten = live_werkzeuge_aus_view(&v, &skills, view, None, jetzt).unwrap();
+        assert!(
+            !kasten.werkzeuge().iter().any(|w| w.name == "zeige_pdf"),
+            "zeige_pdf must stay blocked on active exercise board"
         );
 
         // Held-back exam PDF must never leak into blatt, datei, or begleit.
@@ -2445,6 +2521,292 @@ mod tests {
         let (text_geheim, _) = live_kontext_mit_didaktik(&v, view_geheim, None, &[], jetzt);
         assert!(!text_geheim.contains("Geheimklausur"), "{text_geheim}");
         assert!(!text_geheim.contains("Geheim.pdf"), "{text_geheim}");
+    }
+
+    #[test]
+    fn live_context_and_tools_for_free_begleit_board_enable_begleit_and_allow_open_pdf() {
+        use lern_core::dialog::Werkzeugkasten;
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = Local::now().fixed_offset();
+
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("Optik")).unwrap();
+        std::fs::write(drive.path().join("Optik/Skript.pdf"), b"%PDF-1.4\n").unwrap();
+        std::fs::write(drive.path().join("Optik/Anderes.pdf"), b"%PDF-1.4\n").unwrap();
+        let vid = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
+        lern_core::dateien::schalter_setzen(
+            &v,
+            vid,
+            "Optik",
+            lern_core::dateien::Schalter::Cortex,
+            true,
+        )
+        .unwrap();
+        lern_core::dateien::einlesen(&v, vid).unwrap();
+        let skript_id = lern_core::dateien::dateien(&v, vid)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == "Optik/Skript.pdf")
+            .unwrap()
+            .kennung
+            .to_string();
+
+        let brett =
+            lern_core::bretter::begleit::begleit_brett_fuer_datei(&v, &skript_id, jetzt).unwrap();
+        let view = lern_core::buehne::Zustand {
+            ansicht: "tutor-seite".into(),
+            brett: Some(lern_core::buehne::BrettSicht {
+                id: brett.id.clone(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            pdf: Some(lern_core::buehne::PdfStelle {
+                datei: "Optik/Skript.pdf".into(),
+                seite: 2,
+                markierung: Some(lern_core::buehne::Markierung {
+                    text: Some("Snelliussches Gesetz".into()),
+                    bereich: None,
+                    gefunden: Some(true),
+                }),
+            }),
+            ..Default::default()
+        };
+        let (text, _) = live_kontext_mit_didaktik(&v, view.clone(), None, &[], jetzt);
+        assert!(text.contains("Offene Datei: Optik/Skript.pdf"), "{text}");
+        assert!(
+            text.contains("Begleit-Modus: neben dem Brett liegt Optik/Skript.pdf")
+                && text.contains("Seite 2")
+                && text.contains("Snelliussches Gesetz"),
+            "{text}"
+        );
+
+        let skills = skills::waehle(skills::FREI);
+        let mut kasten = live_werkzeuge_aus_view(&v, &skills, view, None, jetzt).unwrap();
+        assert!(
+            kasten.werkzeuge().iter().any(|w| w.name == "zeige_pdf"),
+            "zeige_pdf must stay available on a free Begleit-Board"
+        );
+        let ok_res = kasten.ausfuehren(&WerkzeugAufruf {
+            id: "b1".into(),
+            name: "zeige_pdf".into(),
+            eingabe: serde_json::json!({"quelle": "Optik/Skript.pdf", "seite": 2}),
+        });
+        assert!(
+            !ok_res.fehler,
+            "zeige_pdf for the open Begleit file must succeed: {}",
+            ok_res.text
+        );
+        let anderes_res = kasten.ausfuehren(&WerkzeugAufruf {
+            id: "b2".into(),
+            name: "zeige_pdf".into(),
+            eingabe: serde_json::json!({"quelle": "Optik/Anderes.pdf", "seite": 1}),
+        });
+        assert!(
+            anderes_res.fehler,
+            "Begleit::pruefe must block switching to a different PDF"
+        );
+        let lektion_res = kasten.ausfuehren(&WerkzeugAufruf {
+            id: "b3".into(),
+            name: "lektion_starten".into(),
+            eingabe: serde_json::json!({"thema": "Optik"}),
+        });
+        assert!(
+            lektion_res.fehler,
+            "Begleit::pruefe must block lektion_starten beside an open file"
+        );
+
+        // In Explorer view ("dateien"), a split Begleit-Board must not activate Begleit-Modus.
+        let dateien_view = lern_core::buehne::Zustand {
+            ansicht: "dateien".into(),
+            links: Some(lern_core::buehne::Links {
+                brett: Some(lern_core::buehne::BrettSicht {
+                    id: brett.id,
+                    schritt: None,
+                    schritte: 0,
+                    kisten: Default::default(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (dateien_text, _) = live_kontext_mit_didaktik(&v, dateien_view, None, &[], jetzt);
+        assert!(
+            !dateien_text.contains("Begleit-Modus:"),
+            "dateien view must not emit Begleit-Modus: {dateien_text}"
+        );
+    }
+
+    #[test]
+    fn live_context_does_not_leak_zum_brett_kennung_into_unindexed_pdf_begleit() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = Local::now().fixed_offset();
+
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("Optik")).unwrap();
+        std::fs::write(drive.path().join("Optik/Blatt1.pdf"), b"%PDF-1.4\n").unwrap();
+        let vid = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
+        lern_core::dateien::schalter_setzen(
+            &v,
+            vid,
+            "Optik",
+            lern_core::dateien::Schalter::Cortex,
+            true,
+        )
+        .unwrap();
+        lern_core::dateien::einlesen(&v, vid).unwrap();
+        let blatt1_id = lern_core::dateien::dateien(&v, vid)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == "Optik/Blatt1.pdf")
+            .unwrap()
+            .kennung;
+
+        let quellen_dir = v.path("quellen").join("dateien");
+        std::fs::create_dir_all(&quellen_dir).unwrap();
+        std::fs::write(quellen_dir.join("Skript.pdf"), b"%PDF-1.4\n").unwrap();
+
+        let brett = lern_core::bretter::anlegen(&v, "Übung", None, None, None).unwrap();
+        let mut lb = lern_core::loesungsblatt::Loesungsblatt::neu(
+            "Übung 1",
+            brett.id.parse().unwrap(),
+            lern_core::loesungsblatt::Sprache::De,
+        );
+        lb.datei = Some(blatt1_id);
+        lern_core::loesungsblatt::schreiben(&v, lb, None).unwrap();
+
+        let view = lern_core::buehne::Zustand {
+            ansicht: "tutor-seite".into(),
+            brett: Some(lern_core::buehne::BrettSicht {
+                id: brett.id,
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            pdf: Some(lern_core::buehne::PdfStelle {
+                datei: "Skript.pdf".into(),
+                seite: 3,
+                markierung: None,
+            }),
+            ..Default::default()
+        };
+        let kontext = live_frei_kontext(&v, view.clone(), None);
+        assert_eq!(kontext.datei, None);
+        let b = kontext.begleit.expect("unindexed PDF beside board");
+        assert_eq!(b.datei, "Skript.pdf");
+        assert_eq!(
+            b.kennung, None,
+            "must never attach Blatt1.pdf's kennung to Skript.pdf"
+        );
+        let (text, _) = live_kontext_mit_didaktik(&v, view, None, &[], jetzt);
+        assert!(!text.contains(&blatt1_id.to_string()), "{text}");
+    }
+
+    #[test]
+    fn live_context_fails_closed_when_zurueckgehaltene_pdfs_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = Local::now().fixed_offset();
+
+        let quellen_dir = v.path("quellen").join("dateien");
+        std::fs::create_dir_all(&quellen_dir).unwrap();
+        std::fs::write(quellen_dir.join("Geheim.pdf"), b"%PDF-1.4\n").unwrap();
+        let brett =
+            lern_core::bretter::begleit::begleit_brett_fuer_datei(&v, "Geheim.pdf", jetzt).unwrap();
+
+        // Replace `faecher/` with a regular file so `zurueckgehaltene_pdfs` returns Err.
+        let faecher = v.path("faecher");
+        if faecher.is_dir() {
+            std::fs::remove_dir_all(&faecher).unwrap();
+        }
+        std::fs::write(&faecher, "kaputt").unwrap();
+        assert!(lern_core::steuerung::zurueckgehaltene_pdfs(&v).is_err());
+
+        let view = lern_core::buehne::Zustand {
+            ansicht: "tutor-seite".into(),
+            brett: Some(lern_core::buehne::BrettSicht {
+                id: brett.id,
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            pdf: Some(lern_core::buehne::PdfStelle {
+                datei: "Geheim.pdf".into(),
+                seite: 1,
+                markierung: Some(lern_core::buehne::Markierung {
+                    text: Some("Aufgabe 1".into()),
+                    bereich: None,
+                    gefunden: Some(true),
+                }),
+            }),
+            ..Default::default()
+        };
+        let kontext = live_frei_kontext(&v, view.clone(), None);
+        assert!(kontext.begleit.is_none());
+        assert!(kontext.datei.is_none());
+        let (text, _) = live_kontext_mit_didaktik(&v, view, None, &[], jetzt);
+        assert!(!text.contains("Geheim.pdf"), "{text}");
+        assert!(!text.contains("Aufgabe 1"), "{text}");
+    }
+
+    #[test]
+    fn blatt_aus_view_disambiguates_same_basename_by_exact_path_and_fach() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+
+        let mech = lern_core::objekte::create(&v, lern_core::objekte::Typ::Fach, "Mechanik", None)
+            .unwrap();
+        let mech_id = mech.id().unwrap();
+        let optik =
+            lern_core::objekte::create(&v, lern_core::objekte::Typ::Fach, "Optik", None).unwrap();
+        let optik_id = optik.id().unwrap();
+
+        let p_mech = lern_core::objekte::create(
+            &v,
+            lern_core::objekte::Typ::Pruefung,
+            "Mechanik Blatt 1",
+            Some(mech_id),
+        )
+        .unwrap();
+        let mut dm = lern_core::frontmatter::read(&p_mech.path).unwrap();
+        dm.set("art", "uebung");
+        dm.set("link", "Blatt1.pdf");
+        lern_core::frontmatter::write(&p_mech.path, &dm).unwrap();
+
+        let p_optik = lern_core::objekte::create(
+            &v,
+            lern_core::objekte::Typ::Pruefung,
+            "Optik Blatt 1",
+            Some(optik_id),
+        )
+        .unwrap();
+        let mut do_doc = lern_core::frontmatter::read(&p_optik.path).unwrap();
+        do_doc.set("art", "uebung");
+        do_doc.set("link", "Blatt1.pdf");
+        lern_core::frontmatter::write(&p_optik.path, &do_doc).unwrap();
+
+        // Ambiguous basename across two subjects without fach hint must return None.
+        let pfade = vec!["Optik/Blatt1.pdf".to_string()];
+        assert_eq!(blatt_aus_view(&v, &pfade, None, None), None);
+        // With Optik fach hint, returns Optik's sheet instead of Mechanik's.
+        assert_eq!(
+            blatt_aus_view(&v, &pfade, None, Some(&optik_id.to_string())),
+            Some(p_optik.id().unwrap().to_string())
+        );
+
+        // Exact path match wins even without a fach hint.
+        do_doc.set("link", "Optik/Blatt1.pdf");
+        lern_core::frontmatter::write(&p_optik.path, &do_doc).unwrap();
+        assert_eq!(
+            blatt_aus_view(&v, &pfade, None, None),
+            Some(p_optik.id().unwrap().to_string())
+        );
     }
 
     #[test]
@@ -2530,10 +2892,23 @@ mod tests {
             None,
         );
         assert_eq!(grenze.aktiv.as_deref(), Some("Mechanik"));
+
+        // Closing the board and switching to Explorer drops the session-start board fallback.
+        let z_dateien = lern_core::buehne::Zustand {
+            ansicht: "dateien".into(),
+            ..Default::default()
+        };
+        lern_core::buehne::zustand_schreiben(&v, &z_dateien, jetzt).unwrap();
+        assert_eq!(aktuelles_brett(&v, Some(&brett_optik.id), jetzt), None);
+        let k3 = live_werkzeuge(&v, &skills, Some(&brett_optik.id), jetzt).unwrap();
+        assert!(
+            k3.werkzeuge().iter().any(|w| w.name == "zeige_pdf"),
+            "zeige_pdf must be re-enabled after leaving the board for dateien"
+        );
     }
 
     #[test]
-    fn merke_live_vorhaben_drops_stale_proposals_when_frei_stand_changed() {
+    fn merke_vorhaben_drops_stale_proposals_when_frei_stand_changed() {
         use lern_core::dialog::Werkzeugkasten;
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::init(dir.path()).unwrap();
@@ -2555,25 +2930,25 @@ mod tests {
 
         let tutor = TutorState::default();
         let stand = tutor.frei_stand.load(Ordering::SeqCst);
-        let behalten = merke_live_vorhaben(&tutor, stand, vorhaben);
+        let behalten = merke_vorhaben(&tutor, stand, vorhaben.to_vec());
         assert_eq!(behalten.len(), 1);
         assert!(sperre(&tutor.wartend).contains_key(&vorhaben[0].id));
 
         // Leaving the chat increments frei_stand and clears wartend.
         tutor.vergiss_frei();
-        let veraltet = merke_live_vorhaben(&tutor, stand, vorhaben);
+        let veraltet = merke_vorhaben(&tutor, stand, vorhaben.to_vec());
         assert!(veraltet.is_empty());
         assert!(sperre(&tutor.wartend).is_empty());
     }
 
     #[test]
-    fn zero_output_rate_does_not_panic_in_echo_window_calculation() {
+    fn zero_output_rate_does_not_panic_or_lock_echo_window() {
         struct NullRateAusgabe;
         impl Ausgabe for NullRateAusgabe {
             fn gib(&self, _: &[f32]) {}
             fn freigeben(&self) {}
             fn uebrig(&self) -> usize {
-                120
+                24_000
             }
             fn rate(&self) -> u32 {
                 0
@@ -2592,8 +2967,9 @@ mod tests {
             fertig: Some(Arc::clone(&ende)),
             nach_stimme: None,
         });
+        let ton_samples = Arc::new(Mutex::new(0));
         let mut sender = FakeSchreiber {
-            ton_samples: Arc::default(),
+            ton_samples: Arc::clone(&ton_samples),
             ton_spitze: Arc::default(),
             ausgefuehrt: Arc::default(),
             beantwortet: std::collections::HashSet::new(),
@@ -2601,6 +2977,10 @@ mod tests {
         let mut receiver = EinmalLeser(VecDeque::new());
         let vault_neu = vault;
         let skills_neu = skills;
+        let regeln = Regeln {
+            unterbrechen_erlaubt: false,
+            ..Regeln::default()
+        };
         let res = warte_auf(gemini_loop(
             mic,
             Arc::new(NullRateAusgabe),
@@ -2609,11 +2989,15 @@ mod tests {
             tools,
             move |zeit| TutorKasten::neu(vault_neu.clone(), &skills_neu, zeit),
             &ende,
-            &Regeln::default(),
+            &regeln,
             || true,
             |_| {},
             |_, _, _, _, _| Ok(()),
         ));
         assert_eq!(res, Ok(()));
+        assert!(
+            *sperre(&ton_samples) > 0,
+            "rate == 0 must not trigger a multi-hour echo lock that drops user audio"
+        );
     }
 }
