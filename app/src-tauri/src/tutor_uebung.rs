@@ -24,8 +24,9 @@ use crate::tutor_frei::{
     Zweck,
 };
 use crate::tutor_lektion::{
-    bis_frist, lauf_tutor, nimm_vorbereitung_mit, uebernimm_chat, vorbereiten_worker,
-    vorbereitungs_chat, Lauf, LektionVorbereitet,
+    bis_frist, bis_lauf_abbruch as bis_uebung_abbruch, lauf_tutor, nimm_vorbereitung_mit,
+    uebernimm_chat, vorbereiten_worker, vorbereitungs_chat, Lauf, LaufEintragGuard,
+    LektionVorbereitet,
 };
 use crate::{aktueller_vault, AppState};
 
@@ -42,27 +43,6 @@ const THEORIE_PUFFER: Duration = Duration::from_secs(5);
 pub async fn tutor_uebung_abbrechen(vorbereitung: Option<String>) -> Result<(), String> {
     crate::tutor_lektion::lauf_abbrechen(vorbereitung.as_deref());
     Ok(())
-}
-
-async fn bis_uebung_abbruch<T>(
-    tutor_abbruch: &mut tokio::sync::watch::Receiver<()>,
-    intern_abbruch: &AtomicBool,
-    fut: impl Future<Output = Result<T, String>>,
-) -> Result<T, String> {
-    let mut fut = std::pin::pin!(fut);
-    loop {
-        tokio::select! {
-            r = &mut fut => return r,
-            res = tutor_abbruch.changed() => {
-                if res.is_err() {
-                    return fut.await;
-                }
-                if !intern_abbruch.swap(false, Ordering::SeqCst) {
-                    return Err(crate::tutor_frei::ABGEBROCHEN.into());
-                }
-            }
-        }
-    }
 }
 
 fn dauer_text(frist: Duration) -> String {
@@ -137,6 +117,7 @@ pub async fn tutor_uebung_vorbereiten(
     );
     // VH2: a chat of its own, so it runs beside other preparations.
     let tutor = lauf_tutor(vorbereitung.as_deref());
+    let mut lauf_guard = LaufEintragGuard::neu(vorbereitung.as_deref());
     // Subscribe before PDF work or Decision-Router so cancels arriving before `antreten()` are not lost.
     let mut tutor_abbruch = tutor.frei_abbruch.subscribe();
     // VH1: logged like a lesson's, so the list and the way back come from the core.
@@ -159,6 +140,9 @@ pub async fn tutor_uebung_vorbereiten(
         &mut tutor_abbruch,
     ))
     .await;
+    if r.is_ok() {
+        lauf_guard.behalten();
+    }
     lauf.ende(&vault, &r);
     r
 }
@@ -774,10 +758,12 @@ pub async fn tutor_uebung_go(
     vorbereitung: Option<String>,
 ) -> Result<Begonnen, String> {
     let vault = aktueller_vault(&state)?;
+    let belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let seit = Local::now().fixed_offset();
     let b = uebung::beginne(&vault, &wunsch, &plan, seit).map_err(|e| e.to_string())?;
     uebernimm_chat(&tutor, &vault, vorbereitung.as_deref(), chat.as_deref())?;
     if !nimm_vorbereitung_mit(&tutor, &vault, &b.kopf.id, chat.as_deref(), seit)? {
+        drop(belegt);
         whiteboard_oeffnen(state, tutor, b.kopf.id.clone()).await?;
     }
     crate::tutor_lektion::lauf_weg(&vault, vorbereitung.as_deref());

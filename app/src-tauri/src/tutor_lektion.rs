@@ -20,7 +20,9 @@ use lern_ki_http::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::{Emitter, State};
 
@@ -176,11 +178,26 @@ pub async fn tutor_lektion_vorbereiten(
     let vault = aktueller_vault(&state)?;
     lern_core::absturz::setze_breadcrumb(&vault, "lektion_vorbereiten");
     let tutor = lauf_tutor(vorbereitung.as_deref());
+    let mut lauf_guard = LaufEintragGuard::neu(vorbereitung.as_deref());
+    // Subscribe before PDF work so cancels arriving before the model turn are not lost.
+    let mut tutor_abbruch = tutor.frei_abbruch.subscribe();
     let lauf = Lauf::beginnt(&vault, vorbereitung, Was::Lektion, &wunsch)?;
     let r = Box::pin(lektion_vorbereiten(
-        app, state, tutor, &vault, wunsch, kontext, kanal, rueckfrage, &lauf,
+        app,
+        state,
+        tutor,
+        &vault,
+        wunsch,
+        kontext,
+        kanal,
+        rueckfrage,
+        &lauf,
+        &mut tutor_abbruch,
     ))
     .await;
+    if r.is_ok() {
+        lauf_guard.behalten();
+    }
     lauf.ende(&vault, &r);
     r
 }
@@ -306,6 +323,9 @@ async fn lektion_abschnitte_nachbauen<
                 }
             }
             Err(e) => {
+                if e == crate::tutor_frei::ABGEBROCHEN {
+                    return Err(e);
+                }
                 fehlend = fehlende_lektion_punkte(vault, plan_id, anzahl);
                 if fehlend.is_empty() {
                     return Ok(());
@@ -476,11 +496,12 @@ fn melde_neue_abschnitte(
     melder: &Mutex<AbschnittLiveMelder>,
     lauf: &Lauf,
     kanal: &Channel<TutorStueck>,
-) {
+) -> bool {
     let (gestartet, aktionen) = melder
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .neue_aktionen(vault, plan_id);
+    let neu = !aktionen.is_empty();
     if gestartet {
         lauf.schreiben(vault);
     }
@@ -489,6 +510,73 @@ fn melde_neue_abschnitte(
             aktion: Some(aktion),
             ..TutorStueck::default()
         });
+    }
+    neu
+}
+
+/// Inactivity limit per lesson preparation turn when no stream event, tool call, or section
+/// progress arrives.
+const LEKTION_STILLE_FRIST: Duration = Duration::from_secs(120);
+
+/// Returns `true` only on the first call so PDF vision images are uploaded in round 1 and not
+/// re-sent on retries or section follow-up rounds.
+fn nimm_bilder_einmal(noch_senden: &AtomicBool) -> bool {
+    noch_senden.swap(false, Ordering::SeqCst)
+}
+
+/// Runs `fut` until it completes or an external cancel arrives on `tutor_abbruch` (ignoring
+/// internal timeout cancels marked via `intern_abbruch`).
+pub(crate) async fn bis_lauf_abbruch<T>(
+    tutor_abbruch: &mut tokio::sync::watch::Receiver<()>,
+    intern_abbruch: &AtomicBool,
+    fut: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let mut fut = std::pin::pin!(fut);
+    loop {
+        tokio::select! {
+            r = &mut fut => return r,
+            res = tutor_abbruch.changed() => {
+                if res.is_err() {
+                    return fut.await;
+                }
+                if !intern_abbruch.swap(false, Ordering::SeqCst) {
+                    return Err(crate::tutor_frei::ABGEBROCHEN.into());
+                }
+            }
+        }
+    }
+}
+
+/// Runs `runde` until it completes or `aktivitaet` stays unchanged for `stille`.
+/// Calls `abbrechen` on stall so an active stream is never aborted while true hangs fail cleanly.
+async fn bis_stille<T>(
+    stille: Duration,
+    aktivitaet: &AtomicU64,
+    runde: impl std::future::Future<Output = Result<T, String>>,
+    abbrechen: impl FnOnce(),
+) -> Result<T, String> {
+    let mut runde = std::pin::pin!(runde);
+    let takt = Duration::from_secs(1).min(stille);
+    let mut stand = aktivitaet.load(Ordering::Relaxed);
+    let mut zuletzt = Instant::now();
+    loop {
+        let schlaf = takt.min(stille.saturating_sub(zuletzt.elapsed()));
+        tokio::select! {
+            r = &mut runde => return r,
+            () = tokio::time::sleep(schlaf) => {}
+        }
+        let neu = aktivitaet.load(Ordering::Relaxed);
+        if neu != stand {
+            stand = neu;
+            zuletzt = Instant::now();
+        }
+        if zuletzt.elapsed() >= stille {
+            abbrechen();
+            return Err(format!(
+                "Zeitüberschreitung: seit {} Sekunden kam nichts Neues (timed out).",
+                stille.as_secs()
+            ));
+        }
     }
 }
 
@@ -503,7 +591,9 @@ async fn lektion_vorbereiten(
     kanal: Channel<TutorStueck>,
     rueckfrage: Option<Rueckfrage>,
     lauf: &Lauf,
+    tutor_abbruch: &mut tokio::sync::watch::Receiver<()>,
 ) -> Result<LektionVorbereitet, String> {
+    let intern_abbruch = AtomicBool::new(false);
     let vault = vault.clone();
     let _ = kanal.send(TutorStueck {
         aktion: Some("Quelle lesen".into()),
@@ -513,17 +603,21 @@ async fn lektion_vorbereiten(
     let wunsch_w = wunsch.clone();
     let lauf_w = lauf.clone();
     let kanal_w = kanal.clone();
-    let v = vorbereiten_worker("lektion-vorbereiten", move || {
-        plan::vorbereiten(&vault_w, &wunsch_w, Local::now().fixed_offset(), |z| {
-            lauf_w.gelesen(&vault_w, z);
-            // A closed window only loses the live line; the answer still carries all of them.
-            let _ = kanal_w.send(TutorStueck {
-                gelesen: Some(z.to_string()),
-                ..TutorStueck::default()
-            });
-        })
-        .map_err(|e| e.to_string())
-    })
+    let v = Box::pin(bis_lauf_abbruch(
+        tutor_abbruch,
+        &intern_abbruch,
+        vorbereiten_worker("lektion-vorbereiten", move || {
+            plan::vorbereiten(&vault_w, &wunsch_w, Local::now().fixed_offset(), |z| {
+                lauf_w.gelesen(&vault_w, z);
+                // A closed window only loses the live line; the answer still carries all of them.
+                let _ = kanal_w.send(TutorStueck {
+                    gelesen: Some(z.to_string()),
+                    ..TutorStueck::default()
+                });
+            })
+            .map_err(|e| e.to_string())
+        }),
+    ))
     .await?;
     // LZ1, 9: his answer to the question the last round ended with goes into this round's order.
     let auftrag = match &rueckfrage {
@@ -553,24 +647,37 @@ async fn lektion_vorbereiten(
     let lauf_wache = lauf.clone();
     let kanal_wache = kanal.clone();
     let melder_wache = Arc::clone(&melder);
+    let tutor_wache = Arc::clone(&tutor);
     let _wache = std::fs::create_dir_all(&ordner).ok().and_then(|()| {
         lern_core::sync::AenderungsWache::start(&ordner, move || {
             if let Some(plan_id) = plan_wache.as_deref() {
-                melde_neue_abschnitte(
+                if melde_neue_abschnitte(
                     &vault_wache,
                     plan_id,
                     &melder_wache,
                     &lauf_wache,
                     &kanal_wache,
-                );
+                ) {
+                    tutor_wache.melde_aktivitaet();
+                }
             }
             let _ = handle.emit(crate::brett::VERLAUF_EREIGNIS, ());
         })
         .ok()
     });
+    let abbrechen_intern = || {
+        intern_abbruch.store(true, Ordering::SeqCst);
+        tutor.frei_abbrechen();
+    };
     let bilder = v.bilder;
+    let bilder_senden = AtomicBool::new(true);
     let frage = |auftrag: String| {
-        Box::pin(frage_runde_mit_bildern(
+        let mit_bildern = if nimm_bilder_einmal(&bilder_senden) {
+            bilder.clone()
+        } else {
+            Vec::new()
+        };
+        let fut = frage_runde_mit_bildern(
             app.clone(),
             state.clone(),
             &tutor,
@@ -579,7 +686,13 @@ async fn lektion_vorbereiten(
             kanal.clone(),
             false,
             Zweck::Vorbereiten,
-            bilder.clone(),
+            mit_bildern,
+        );
+        Box::pin(bis_stille(
+            LEKTION_STILLE_FRIST,
+            &tutor.aktivitaet,
+            fut,
+            abbrechen_intern,
         ))
     };
     let runde = async {
@@ -623,10 +736,16 @@ async fn lektion_vorbereiten(
         }
         Ok((antwort, plan, hinweis))
     };
-    let (antwort, plan, hinweis) = bis_frist(VORBEREITEN_FRIST, Box::pin(runde), || {
-        tutor.frei_abbrechen()
-    })
-    .await?;
+    let ergebnis = Box::pin(bis_lauf_abbruch(
+        tutor_abbruch,
+        &intern_abbruch,
+        bis_frist(VORBEREITEN_FRIST, Box::pin(runde), abbrechen_intern),
+    ))
+    .await;
+    if matches!(&ergebnis, Err(e) if e == crate::tutor_frei::ABGEBROCHEN) {
+        tutor.frei_abbrechen();
+    }
+    let (antwort, plan, hinweis) = ergebnis?;
     if let Some(h) = hinweis {
         // In the app log: a release build has no console to show it.
         lern_core::applog::schreibe(&vault, "Lektion vorbereiten", &h);
@@ -712,8 +831,34 @@ pub(crate) fn lauf_beenden(id: &str) {
     }
 }
 
+/// Removes a preparation's `LAEUFE` entry on error, cancel, or drop; disarmed on `Ok` so Go
+/// (`uebernimm_chat`) can still take over the finished chat.
+pub(crate) struct LaufEintragGuard(Option<String>);
+
+impl LaufEintragGuard {
+    pub(crate) fn neu(id: Option<&str>) -> Self {
+        Self(id.map(str::to_string))
+    }
+
+    pub(crate) fn behalten(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for LaufEintragGuard {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            let eigener = LAEUFE.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            if let Some(t) = eigener {
+                t.frei_abbrechen();
+            }
+        }
+    }
+}
+
 /// Go takes the preparation's chat over as the chat he has open (the one he had is saved first),
-/// so the pages read there reach the lesson. Nothing to take: nothing changes.
+/// so the pages read there reach the lesson. Falls back to `FreiChat::oeffne` from the vault log
+/// after a reload/restart when `LAEUFE` is empty. Nothing to take: nothing changes.
 pub(crate) fn uebernimm_chat(
     tutor: &TutorState,
     vault: &Vault,
@@ -722,15 +867,27 @@ pub(crate) fn uebernimm_chat(
 ) -> Result<(), String> {
     let eigener =
         vorbereitung.and_then(|id| LAEUFE.lock().unwrap_or_else(|e| e.into_inner()).remove(id));
-    let (Some(eigener), Some(chat)) = (eigener, chat) else {
+    let Some(chat_str) = chat else {
         return Ok(());
     };
-    let mut eigen = eigener.frei.lock().unwrap_or_else(|e| e.into_inner());
-    if eigen.id().map(|i| i.to_string()).as_deref() != Some(chat) {
+    let uebernommen = if let Some(eigener) = eigener {
+        let mut eigen = eigener.frei.lock().unwrap_or_else(|e| e.into_inner());
+        if eigen.id().map(|i| i.to_string()).as_deref() == Some(chat_str) {
+            Some(std::mem::take(&mut *eigen))
+        } else {
+            return Ok(());
+        }
+    } else {
+        chat_str
+            .parse::<lern_core::Id>()
+            .ok()
+            .and_then(|id| FreiChat::oeffne(vault, id).ok())
+    };
+    let Some(neu) = uebernommen else {
         return Ok(());
-    }
+    };
     verlasse(tutor, vault)?;
-    *tutor.frei.lock().unwrap_or_else(|e| e.into_inner()) = std::mem::take(&mut *eigen);
+    *tutor.frei.lock().unwrap_or_else(|e| e.into_inner()) = neu;
     Ok(())
 }
 
@@ -854,36 +1011,184 @@ pub async fn tutor_vorbereitung_stand(
     vorbereitung::stand(&vault, &id, prozess()).map_err(|e| e.to_string())
 }
 
-/// Bounded in-memory cache of AI-generated domain MC questions so `tutor_messen_abgeben` and
-/// `tutor_messen_feynman_abgeben` grade them authoritatively in the core.
+/// Bounded in-memory + vault-backed cache of AI-generated domain MC questions so
+/// `tutor_messen_abgeben` and `tutor_messen_feynman_abgeben` grade them authoritatively even
+/// after a restart.
 static FACH_FRAGEN: LazyLock<Mutex<Vec<lern_core::einstufung::EinstufungsFrage>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
 const MAX_FACH_SPEICHER: usize = 64;
+const MESSEN_CACHE_PFAD: &str = ".lern/messen-cache.json";
+const MAX_MESSEN_CACHE_BYTES: u64 = 512 * 1024;
 
-fn merke_fach_fragen(fragen: &[lern_core::einstufung::EinstufungsFrage]) {
-    let mut s = FACH_FRAGEN.lock().unwrap_or_else(|e| e.into_inner());
-    for f in fragen {
-        s.retain(|alt| alt.id != f.id);
-        s.push(f.clone());
-    }
-    if s.len() > MAX_FACH_SPEICHER {
-        let weg = s.len() - MAX_FACH_SPEICHER;
-        s.drain(0..weg);
+#[derive(Serialize, Deserialize)]
+struct GespeicherteOption {
+    index: usize,
+    text: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct GespeicherteFachFrage {
+    id: String,
+    knoten: Vec<lern_core::Id>,
+    frage: String,
+    optionen: Vec<GespeicherteOption>,
+    richtig: Vec<usize>,
+    eingabe: bool,
+    antwort: String,
+}
+
+fn leere_fach_frage() -> lern_core::einstufung::EinstufungsFrage {
+    static VORLAGE: LazyLock<lern_core::einstufung::EinstufungsFrage> = LazyLock::new(|| {
+        let kontext = vorbereitung::messen::MessKontext {
+            was: Was::Lektion,
+            thema: lern_core::abdeckung::AbdeckungVerweis {
+                id: String::new(),
+                titel: "Vorlage".into(),
+            },
+            titel: "Vorlage".into(),
+            cortex: None,
+            aufgaben_hinweis: None,
+            quellen_text: "Vorlage".into(),
+            knoten: Vec::new(),
+        };
+        let eingabe = serde_json::json!({
+            "fragen": [{
+                "frage": "Was gilt für die Energieerhaltung im abgeschlossenen System?",
+                "optionen": ["Sie bleibt konstant", "Sie wächst quadratisch"],
+                "richtig": 0,
+                "begruendung": "Energie ist erhalten."
+            }]
+        });
+        vorbereitung::messen::fragen_annehmen(&kontext, &eingabe)
+            .expect("valid template question")
+            .fragen
+            .into_iter()
+            .next()
+            .expect("template question")
+    });
+    VORLAGE.clone()
+}
+
+fn fach_frage_zu_speicher(f: &lern_core::einstufung::EinstufungsFrage) -> GespeicherteFachFrage {
+    GespeicherteFachFrage {
+        id: f.id.clone(),
+        knoten: f.knoten.clone(),
+        frage: f.frage.clone(),
+        optionen: f
+            .optionen
+            .iter()
+            .map(|o| GespeicherteOption {
+                index: o.index,
+                text: o.text.clone(),
+            })
+            .collect(),
+        richtig: f.richtig.clone(),
+        eingabe: f.eingabe,
+        antwort: f.antwort.clone(),
     }
 }
 
-fn hole_fach_fragen(ids: &[&str]) -> Vec<lern_core::einstufung::EinstufungsFrage> {
-    let s = FACH_FRAGEN.lock().unwrap_or_else(|e| e.into_inner());
+fn fach_frage_aus_speicher(g: GespeicherteFachFrage) -> lern_core::einstufung::EinstufungsFrage {
+    let mut f = leere_fach_frage();
+    f.id = g.id;
+    f.knoten = g.knoten;
+    f.frage = g.frage;
+    f.optionen = g
+        .optionen
+        .into_iter()
+        .map(|o| lern_core::karten::KartenOption {
+            index: o.index,
+            text: o.text,
+        })
+        .collect();
+    f.richtig = g.richtig;
+    f.eingabe = g.eingabe;
+    f.antwort = g.antwort;
+    f
+}
+
+fn lade_messen_cache(vault: &Vault) -> Vec<lern_core::einstufung::EinstufungsFrage> {
+    let pfad = vault.path(MESSEN_CACHE_PFAD);
+    let Ok(meta) = std::fs::metadata(&pfad) else {
+        return Vec::new();
+    };
+    if meta.len() > MAX_MESSEN_CACHE_BYTES {
+        return Vec::new();
+    }
+    let Ok(roh) = std::fs::read(&pfad) else {
+        return Vec::new();
+    };
+    let Ok(mut eintraege) = serde_json::from_slice::<Vec<GespeicherteFachFrage>>(&roh) else {
+        return Vec::new();
+    };
+    if eintraege.len() > MAX_FACH_SPEICHER {
+        let weg = eintraege.len() - MAX_FACH_SPEICHER;
+        eintraege.drain(0..weg);
+    }
+    eintraege.into_iter().map(fach_frage_aus_speicher).collect()
+}
+
+fn speichere_messen_cache(vault: &Vault, fragen: &[lern_core::einstufung::EinstufungsFrage]) {
+    let daten: Vec<GespeicherteFachFrage> = fragen.iter().map(fach_frage_zu_speicher).collect();
+    let Ok(bytes) = serde_json::to_vec(&daten) else {
+        return;
+    };
+    if bytes.len() as u64 > MAX_MESSEN_CACHE_BYTES {
+        return;
+    }
+    let _ = lern_core::atomic::write_atomic(&vault.path(MESSEN_CACHE_PFAD), &bytes);
+}
+
+fn merke_fach_fragen(vault: &Vault, fragen: &[lern_core::einstufung::EinstufungsFrage]) {
+    let snapshot = {
+        let mut s = FACH_FRAGEN.lock().unwrap_or_else(|e| e.into_inner());
+        if s.is_empty() {
+            *s = lade_messen_cache(vault);
+        }
+        for f in fragen {
+            s.retain(|alt| alt.id != f.id);
+            s.push(f.clone());
+        }
+        if s.len() > MAX_FACH_SPEICHER {
+            let weg = s.len() - MAX_FACH_SPEICHER;
+            s.drain(0..weg);
+        }
+        s.clone()
+    };
+    speichere_messen_cache(vault, &snapshot);
+}
+
+fn hole_fach_fragen(vault: &Vault, ids: &[&str]) -> Vec<lern_core::einstufung::EinstufungsFrage> {
+    let mut s = FACH_FRAGEN.lock().unwrap_or_else(|e| e.into_inner());
+    let fehlt = ids.iter().any(|id| !s.iter().any(|f| f.id.as_str() == *id));
+    if fehlt {
+        for f in lade_messen_cache(vault) {
+            if !s.iter().any(|alt| alt.id == f.id) {
+                s.push(f);
+            }
+        }
+        if s.len() > MAX_FACH_SPEICHER {
+            let weg = s.len() - MAX_FACH_SPEICHER;
+            s.drain(0..weg);
+        }
+    }
     s.iter()
         .filter(|f| ids.contains(&f.id.as_str()))
         .cloned()
         .collect()
 }
 
+/// Dedicated concurrency slot for quick background model calls (domain check / Feynman) so they
+/// are never blocked by an active main chat turn on `tutor.panel`.
+static SCHNELL_SLOT: LazyLock<tokio::sync::Semaphore> =
+    LazyLock::new(|| tokio::sync::Semaphore::new(1));
+
 macro_rules! mit_schnell_anbieter {
     ($daten:expr, $tutor:expr, $max_tokens:expr, |$a:ident| $body:expr) => {{
         let daten: &std::path::Path = $daten;
-        let _belegt = $tutor.panel.belege().map_err(|e| e.to_string())?;
+        let _belegt = SCHNELL_SLOT
+            .try_acquire()
+            .map_err(|_| lern_ki_http::TutorFehler::Beschaeftigt.to_string())?;
         let v = verbindungen::fuer_aus(daten, Tutor::Frei)
             .or_else(|_| verbindungen::fuer_aus(daten, Tutor::Gefuehrt))?;
         let modell = if v.modelle.schnell.trim().is_empty() {
@@ -958,7 +1263,7 @@ where
     crate::pruefung::pruefe_tutor_nicht_stumm(&vault_pruef)?;
     match ergebnis {
         Ok(m) => {
-            merke_fach_fragen(&m.fragen);
+            merke_fach_fragen(&vault_pruef, &m.fragen);
             Ok(Some(m))
         }
         Err(_) => Ok(None),
@@ -998,7 +1303,7 @@ pub async fn tutor_messen_abgeben(
             .all(|a| a.frage.starts_with(vorbereitung::messen::FACH_PRAEFIX))
     {
         let ids: Vec<&str> = antworten.iter().map(|a| a.frage.as_str()).collect();
-        let vorlagen = hole_fach_fragen(&ids);
+        let vorlagen = hole_fach_fragen(&vault, &ids);
         return vorbereitung::messen::abgeben_fragen(
             &vault, &id, &thema, &vorlagen, &antworten, jetzt,
         )
@@ -1032,7 +1337,7 @@ where
             .iter()
             .all(|i| i.starts_with(vorbereitung::messen::FACH_PRAEFIX))
     {
-        hole_fach_fragen(&ids)
+        hole_fach_fragen(&vault, &ids)
     } else {
         lern_core::einstufung::fragen(&vault, thema, jetzt)
             .map(|e| {
@@ -1116,7 +1421,7 @@ pub async fn tutor_messen_feynman_abgeben(
             .iter()
             .all(|i| i.starts_with(vorbereitung::messen::FACH_PRAEFIX))
     {
-        hole_fach_fragen(&ids)
+        hole_fach_fragen(&vault, &ids)
     } else {
         lern_core::einstufung::fragen(&vault, &thema, jetzt)
             .map_err(|e| e.to_string())?
@@ -1528,10 +1833,12 @@ pub async fn tutor_lektion_go(
     vorbereitung: Option<String>,
 ) -> Result<Begonnen, String> {
     let vault = aktueller_vault(&state)?;
+    let belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let seit = Local::now().fixed_offset();
     let b = plan::beginne(&vault, &wunsch, &plan, seit).map_err(|e| e.to_string())?;
     uebernimm_chat(&tutor, &vault, vorbereitung.as_deref(), chat.as_deref())?;
     if !nimm_vorbereitung_mit(&tutor, &vault, &b.kopf.id, chat.as_deref(), seit)? {
+        drop(belegt);
         whiteboard_oeffnen(state, tutor, b.kopf.id.clone()).await?;
     }
     lauf_weg(&vault, vorbereitung.as_deref());
@@ -2330,7 +2637,7 @@ mod tests {
     }
 
     #[test]
-    fn mit_schnell_anbieter_lehnt_ab_wenn_slot_belegt() {
+    fn mit_schnell_anbieter_nutzt_eigenen_neben_slot() {
         async fn versuch(daten: &std::path::Path, tutor: &TutorState) -> Result<(), String> {
             mit_schnell_anbieter!(daten, tutor, MESSEN_MAX_TOKENS, |_a| async {
                 Ok::<(), String>(())
@@ -2339,7 +2646,18 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let daten = tempfile::tempdir().unwrap();
             let tutor = TutorState::default();
-            let _sperre = tutor.panel.belege().unwrap();
+            // Busy main chat (`tutor.panel`) must NOT block the quick side slot.
+            let _panel_sperre = tutor.panel.belege().unwrap();
+            let err_trotz_panel = versuch(daten.path(), &tutor).await.unwrap_err();
+            assert_ne!(
+                err_trotz_panel,
+                lern_ki_http::TutorFehler::Beschaeftigt.to_string(),
+                "main panel must not block SCHNELL_SLOT"
+            );
+            drop(_panel_sperre);
+
+            // Busy `SCHNELL_SLOT` itself rejects a concurrent quick call with `Beschaeftigt`.
+            let _schnell_sperre = SCHNELL_SLOT.try_acquire().unwrap();
             let err = versuch(daten.path(), &tutor).await.unwrap_err();
             assert_eq!(err, lern_ki_http::TutorFehler::Beschaeftigt.to_string());
         });
@@ -2962,6 +3280,208 @@ mod tests {
             melder.neue_aktionen(&vault, &plan_id),
             (false, vec!["Kachel bauen".to_string()])
         );
+    }
+
+    /// TB-P1-1: after a reload/restart `LAEUFE` is empty; `uebernimm_chat` must restore the
+    /// preparation chat from the vault log (`FreiChat::oeffne`) so Go attaches it to the board.
+    #[test]
+    fn uebernimm_chat_restores_preparation_chat_from_vault_log_after_reload() {
+        let _laeufe_guard = LAEUFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let jetzt = Local::now().fixed_offset();
+
+        // Simulate a preparation that ran before a restart and persisted its chat to the vault log.
+        let alt = TutorState::default();
+        let stand = alt.frei_stand.load(Ordering::SeqCst);
+        merke(
+            &alt,
+            &v,
+            stand,
+            jetzt,
+            "Bereite vor … [Seite 7] Thermodynamik",
+            "Titel: Thermodynamik\n1. Erster Hauptsatz",
+            "m",
+            "a",
+            None,
+        )
+        .unwrap();
+        let chat_id = vorbereitungs_chat(&alt).expect("chat persisted with id");
+
+        // After restart: `LAEUFE` does NOT contain `reload-run`, only `chat_id` is passed to Go.
+        let offen = TutorState::default();
+        uebernimm_chat(&offen, &v, Some("reload-run"), Some(&chat_id)).unwrap();
+        assert_eq!(
+            vorbereitungs_chat(&offen).as_deref(),
+            Some(chat_id.as_str())
+        );
+
+        let wunsch: LektionWunsch = serde_json::from_value(serde_json::json!({
+            "was": "Thermodynamik",
+            "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}
+        }))
+        .unwrap();
+        let plan = plan::plan_aus("Titel: Thermodynamik\n1. Erster Hauptsatz").unwrap();
+        let b = plan::beginne(&v, &wunsch, &plan, jetzt).unwrap();
+        assert!(nimm_vorbereitung_mit(&offen, &v, &b.kopf.id, Some(&chat_id), jetzt).unwrap());
+        let gebunden = FreiChat::zum_brett(&v, &b.kopf.id).unwrap();
+        assert_eq!(gebunden.verlauf().len(), 1);
+        assert!(gebunden.verlauf()[0].frage.contains("[Seite 7]"));
+    }
+
+    /// TB-P1-2 / SI-16: `LaufEintragGuard` removes the `LAEUFE` entry and signals cancel when
+    /// dropped on error/abort, and keeps it intact when disarmed via `behalten()`.
+    #[test]
+    fn lauf_eintrag_guard_cleans_up_on_drop_and_keeps_when_disarmed() {
+        let _laeufe_guard = LAEUFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let err_id = format!("guard-err-{}", lern_core::Id::new());
+        let err_tutor = lauf_tutor(Some(&err_id));
+        let err_rx = err_tutor.frei_abbruch.subscribe();
+        {
+            let _guard = LaufEintragGuard::neu(Some(&err_id));
+        }
+        assert!(err_rx.has_changed().unwrap());
+        assert!(!Arc::ptr_eq(&err_tutor, &lauf_tutor(Some(&err_id))));
+        lauf_beenden(&err_id);
+
+        let ok_id = format!("guard-ok-{}", lern_core::Id::new());
+        let ok_tutor = lauf_tutor(Some(&ok_id));
+        let ok_rx = ok_tutor.frei_abbruch.subscribe();
+        {
+            let mut guard = LaufEintragGuard::neu(Some(&ok_id));
+            guard.behalten();
+        }
+        assert!(!ok_rx.has_changed().unwrap());
+        assert!(Arc::ptr_eq(&ok_tutor, &lauf_tutor(Some(&ok_id))));
+        lauf_beenden(&ok_id);
+    }
+
+    /// TB-P1-2: cancelling during follow-up rounds must return `Err(ABGEBROCHEN)` even when >= 1
+    /// chapter was already built, never `Ok(())`.
+    #[tokio::test]
+    async fn lektion_abschnitte_nachbauen_propagates_abgebrochen_even_with_partial_chapters() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let plan = lektion_plan_test();
+        let plan_id = lern_core::Id::new().to_string();
+        lege_lektion_abschnitt(&vault, &plan_id, 0);
+        let mut antwort = leeres_frei_ergebnis(0.05);
+
+        let err = lektion_abschnitte_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || {},
+            |_| std::future::ready(Err(crate::tutor_frei::ABGEBROCHEN.into())),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(err, crate::tutor_frei::ABGEBROCHEN);
+    }
+
+    static FACH_TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+    /// SI-22: generated domain check questions survive a restart via `.lern/messen-cache.json`
+    /// and corrupt cache files are ignored gracefully.
+    #[test]
+    fn messen_cache_persists_to_vault_and_reloads_after_ram_clear() {
+        let _fach_guard = FACH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+
+        let mut frage = leere_fach_frage();
+        frage.id = format!("{}test-persist-1", vorbereitung::messen::FACH_PRAEFIX);
+        frage.frage = "Wie lautet die Kontinuitätsgleichung?".into();
+        frage.antwort = "d_t rho + div j = 0".into();
+
+        FACH_FRAGEN.lock().unwrap().clear();
+        merke_fach_fragen(&vault, std::slice::from_ref(&frage));
+        assert!(vault.path(MESSEN_CACHE_PFAD).is_file());
+
+        // Simulate app restart by clearing the in-memory cache.
+        FACH_FRAGEN.lock().unwrap().clear();
+        let geladen = hole_fach_fragen(&vault, &[frage.id.as_str()]);
+        assert_eq!(geladen.len(), 1);
+        assert_eq!(geladen[0].id, frage.id);
+        assert_eq!(geladen[0].frage, frage.frage);
+        assert_eq!(geladen[0].antwort, frage.antwort);
+        assert_eq!(geladen[0].richtig, frage.richtig);
+        assert_eq!(geladen[0].optionen.len(), frage.optionen.len());
+
+        // Corrupt JSON on disk must not panic or error.
+        FACH_FRAGEN.lock().unwrap().clear();
+        std::fs::write(vault.path(MESSEN_CACHE_PFAD), b"{kaputt").unwrap();
+        assert!(hole_fach_fragen(&vault, &[frage.id.as_str()]).is_empty());
+    }
+
+    /// TB-P1-2: PDF vision images are only attached on the first model turn.
+    #[test]
+    fn nimm_bilder_einmal_returns_true_only_once() {
+        let flag = AtomicBool::new(true);
+        assert!(nimm_bilder_einmal(&flag));
+        assert!(!nimm_bilder_einmal(&flag));
+        assert!(!nimm_bilder_einmal(&flag));
+    }
+
+    /// TB-P1-2: `bis_lauf_abbruch` cancels a pending preparation worker on user abort.
+    #[tokio::test]
+    async fn bis_lauf_abbruch_cancels_pending_worker() {
+        let tutor = TutorState::default();
+        let mut rx = tutor.frei_abbruch.subscribe();
+        let intern = AtomicBool::new(false);
+        let fut = bis_lauf_abbruch(
+            &mut rx,
+            &intern,
+            std::future::pending::<Result<(), String>>(),
+        );
+        tokio::pin!(fut);
+        tutor.frei_abbrechen();
+        let err = (&mut fut).await.unwrap_err();
+        assert_eq!(err, crate::tutor_frei::ABGEBROCHEN);
+    }
+
+    /// TB-P1-2: `bis_stille` aborts a silent hang with a stall-compatible error and keeps an
+    /// active stream alive while `aktivitaet` advances.
+    #[tokio::test]
+    async fn bis_stille_aborts_silent_hang_and_keeps_active_stream_alive() {
+        let aktivitaet = Arc::new(AtomicU64::new(0));
+        let gestoppt = AtomicBool::new(false);
+        let err = bis_stille(
+            Duration::from_millis(30),
+            &aktivitaet,
+            std::future::pending::<Result<(), String>>(),
+            || gestoppt.store(true, Ordering::SeqCst),
+        )
+        .await
+        .unwrap_err();
+        assert!(gestoppt.load(Ordering::SeqCst));
+        assert!(lern_ki_http::ist_stall_fehler(&err), "{err}");
+
+        // Active heartbeat keeps the round alive past a single silence interval.
+        let akt_task = Arc::clone(&aktivitaet);
+        let gestoppt_aktiv = AtomicBool::new(false);
+        let ok = bis_stille(
+            Duration::from_millis(60),
+            &aktivitaet,
+            async move {
+                for _ in 0..4 {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                    akt_task.fetch_add(1, Ordering::Relaxed);
+                }
+                Ok::<u32, String>(42)
+            },
+            || gestoppt_aktiv.store(true, Ordering::SeqCst),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok, 42);
+        assert!(!gestoppt_aktiv.load(Ordering::SeqCst));
     }
 
     #[test]
