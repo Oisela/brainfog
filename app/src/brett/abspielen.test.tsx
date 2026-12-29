@@ -410,9 +410,10 @@ describe("BrettAbspielen", () => {
       const k = zoom();
       await zeiger(el, "pointerdown", 10);
       await zeiger(el, "pointermove", 10 + 300 * k);
-      expect(el.style.left).not.toBe(vorher);
+      expect(el.style.transform).toContain("translate(");
       await zeiger(el, "pointerup", 10 + 300 * k);
       expect(aendern).toHaveBeenCalledTimes(1);
+      expect(el.style.transform).toBe("");
       expect(el.style.left).toBe(vorher);
       expect(box.querySelector('[role="alert"]')?.textContent).toContain("abgelehnt");
     });
@@ -424,8 +425,9 @@ describe("BrettAbspielen", () => {
       const k = zoom();
       await zeiger(el, "pointerdown", 10);
       await zeiger(el, "pointermove", 10 + 200 * k);
-      expect(el.style.left).not.toBe(vorher);
+      expect(el.style.transform).toContain("translate(");
       await act(async () => void el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: -1, buttons: 0, pointerId: 1, clientX: 10 + 300 * k, clientY: 0 })));
+      expect(el.style.transform).toBe("");
       expect(el.style.left).toBe(vorher);
       await zeiger(el, "pointerup", 10 + 300 * k);
       expect(aendern).not.toHaveBeenCalled();
