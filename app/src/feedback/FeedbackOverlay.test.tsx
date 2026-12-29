@@ -14,6 +14,7 @@ import { leseFehler, merkeFehler, setzeFehlerZurueck } from "./konsole";
 import { setzeKontext, setzeKontextZurueck } from "./kontext";
 import { merkeNutzerEingabe, merkeSpur, merkeTutorNachricht, setzeRingpufferZurueck } from "./ringpuffer";
 import { FeedbackOverlay, baueAnhang, bildText, feedbackText, kannFeedbackSenden } from "./FeedbackOverlay";
+import { FEEDBACK_LAGE_KEY } from "./fensterLage";
 import type { Markierung } from "./markierung";
 import { nimmMit, type Bildschirm } from "./screenshot";
 
@@ -1056,6 +1057,168 @@ describe("dialog and round button", () => {
     await act(async () => wechsel().click());
     expect(dialog().getAttribute("data-seite")).toBe("rechts");
     expect(wechsel().getAttribute("aria-label")).toBe("Nach links versetzen");
+  });
+
+  describe("persistent position and size with viewport clamp (3389)", () => {
+    const origW = window.innerWidth;
+    const origH = window.innerHeight;
+
+    function setzeViewport(w: number, h: number) {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: w });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: h });
+    }
+
+    beforeEach(() => {
+      localStorage.removeItem(FEEDBACK_LAGE_KEY);
+      setzeViewport(1280, 720);
+    });
+
+    afterEach(() => {
+      localStorage.removeItem(FEEDBACK_LAGE_KEY);
+      setzeViewport(origW, origH);
+    });
+
+    it("persists dragged position and resized dimensions in localStorage and restores them after remount", async () => {
+      await act(async () => void fordereFeedbackAn());
+      const dialog = document.querySelector<HTMLDivElement>(".feedback")!;
+      const kopf = dialog.querySelector<HTMLDivElement>(".feedback-kopf")!;
+      vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+        left: 800,
+        top: 200,
+        right: 1220,
+        bottom: 660,
+        width: 420,
+        height: 460,
+        x: 800,
+        y: 200,
+        toJSON: () => ({}),
+      });
+
+      // Drag via title bar.
+      await act(async () => {
+        kopf.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 850, clientY: 220, pointerId: 1 }));
+        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 450, clientY: 120, pointerId: 1 }));
+        window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 450, clientY: 120, pointerId: 1 }));
+      });
+
+      expect(dialog.style.left).toBe("400px");
+      expect(dialog.style.top).toBe("100px");
+      expect(dialog.style.right).toBe("auto");
+      expect(dialog.style.bottom).toBe("auto");
+
+      // Resize via bottom-right corner grip.
+      vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+        left: 400,
+        top: 100,
+        right: 820,
+        bottom: 560,
+        width: 420,
+        height: 460,
+        x: 400,
+        y: 100,
+        toJSON: () => ({}),
+      });
+      const griff = dialog.querySelector<HTMLElement>('[data-testid="feedback-groesse-griff"]')!;
+      expect(griff).not.toBeNull();
+      await act(async () => {
+        griff.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 820, clientY: 560, pointerId: 2 }));
+        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 920, clientY: 610, pointerId: 2 }));
+        window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 920, clientY: 610, pointerId: 2 }));
+      });
+
+      expect(dialog.style.width).toBe("520px");
+      expect(dialog.style.height).toBe("510px");
+      const gespeichert = JSON.parse(localStorage.getItem(FEEDBACK_LAGE_KEY)!);
+      expect(gespeichert).toMatchObject({ x: 400, y: 100, width: 520, height: 510 });
+
+      // Simulate app restart (unmount and fresh mount).
+      await act(async () => root.unmount());
+      root = createRoot(box);
+      await act(async () => root.render(<Huelle />));
+      await act(async () => void fordereFeedbackAn());
+
+      const neu = document.querySelector<HTMLDivElement>(".feedback")!;
+      expect(neu.style.left).toBe("400px");
+      expect(neu.style.top).toBe("100px");
+      expect(neu.style.width).toBe("520px");
+      expect(neu.style.height).toBe("510px");
+    });
+
+    it("clamps restored position and size on open and when the viewport shrinks", async () => {
+      localStorage.setItem(
+        FEEDBACK_LAGE_KEY,
+        JSON.stringify({ seite: "rechts", x: 1600, y: 900, width: 500, height: 500 }),
+      );
+      setzeViewport(800, 600);
+
+      await act(async () => root.unmount());
+      root = createRoot(box);
+      await act(async () => root.render(<Huelle />));
+      await act(async () => void fordereFeedbackAn());
+
+      const dialog = document.querySelector<HTMLDivElement>(".feedback")!;
+      expect(parseInt(dialog.style.width, 10)).toBe(500);
+      expect(parseInt(dialog.style.height, 10)).toBe(500);
+      expect(parseInt(dialog.style.left, 10)).toBe(800 - 500 - 12);
+      expect(parseInt(dialog.style.top, 10)).toBe(600 - 500 - 12);
+
+      // Viewport shrinks further to a very small window -> stays completely inside with title/close reachable.
+      await act(async () => {
+        setzeViewport(360, 300);
+        window.dispatchEvent(new Event("resize"));
+      });
+      const w = parseInt(dialog.style.width, 10);
+      const h = parseInt(dialog.style.height, 10);
+      const x = parseInt(dialog.style.left, 10);
+      const y = parseInt(dialog.style.top, 10);
+      expect(w).toBeLessThanOrEqual(360 - 24);
+      expect(h).toBeLessThanOrEqual(300 - 24);
+      expect(x).toBeGreaterThanOrEqual(12);
+      expect(y).toBeGreaterThanOrEqual(12);
+      expect(x + w).toBeLessThanOrEqual(360 - 12);
+      expect(y + h).toBeLessThanOrEqual(300 - 12);
+    });
+
+    it("falls back to default placement on corrupt localStorage and snaps back on side toggle", async () => {
+      localStorage.setItem(FEEDBACK_LAGE_KEY, "{kaputt");
+      await act(async () => root.unmount());
+      root = createRoot(box);
+      await act(async () => root.render(<Huelle />));
+      await act(async () => void fordereFeedbackAn());
+
+      const dialog = document.querySelector<HTMLDivElement>(".feedback")!;
+      expect(dialog.getAttribute("data-seite")).toBe("rechts");
+      expect(dialog.style.left).toBe("");
+      expect(dialog.style.top).toBe("");
+      expect(dialog.style.width).toBe("");
+
+      // Clicking the side toggle persists the chosen side and clears free coordinates.
+      localStorage.setItem(FEEDBACK_LAGE_KEY, JSON.stringify({ seite: "rechts", x: 100, y: 100 }));
+      await act(async () => root.unmount());
+      root = createRoot(box);
+      await act(async () => root.render(<Huelle />));
+      await act(async () => void fordereFeedbackAn());
+      expect(document.querySelector<HTMLDivElement>(".feedback")!.style.left).toBe("100px");
+
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="feedback-seite-wechseln"]')!.click());
+      const nachWechsel = document.querySelector<HTMLDivElement>(".feedback")!;
+      expect(nachWechsel.getAttribute("data-seite")).toBe("links");
+      expect(nachWechsel.style.left).toBe("");
+      expect(JSON.parse(localStorage.getItem(FEEDBACK_LAGE_KEY)!)).toEqual({ seite: "links" });
+    });
+
+    it("does not start dragging when clicking buttons inside the header", async () => {
+      await act(async () => void fordereFeedbackAn());
+      const zu = document.querySelector<HTMLButtonElement>(".feedback-kopf-zu")!;
+      await act(async () => {
+        zu.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 500, clientY: 100, pointerId: 3 }));
+        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 200, clientY: 50, pointerId: 3 }));
+        window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 200, clientY: 50, pointerId: 3 }));
+      });
+      const dialog = document.querySelector<HTMLDivElement>(".feedback")!;
+      expect(dialog.style.left).toBe("");
+      expect(localStorage.getItem(FEEDBACK_LAGE_KEY)).toBeNull();
+    });
   });
 });
 
