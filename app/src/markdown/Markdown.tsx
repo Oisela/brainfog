@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import "katex/dist/katex.min.css";
 import "./markdown.css";
 import { alsDataUrl, dateiname, lade, tinte } from "../bild/bild";
@@ -24,14 +24,22 @@ interface Props extends RenderOptionen {
 }
 
 /** Vault Markdown as reading text. All links are handled here, the webview never navigates. */
-export function Markdown({ text, onLink, onExtern, titelVon, titelStand, latexKlammern }: Props) {
+export const Markdown = memo(function Markdown({
+  text,
+  onLink,
+  onExtern,
+  titelVon,
+  titelStand,
+  latexKlammern,
+  streaming,
+}: Props) {
   // Read through a ref so an inline `titelVon` does not re-render the whole text each time.
   const titel = useRef(titelVon);
   titel.current = titelVon;
   const html = useMemo(
-    () => renderMarkdown(text, { titelVon: (id) => titel.current?.(id), latexKlammern }),
+    () => renderMarkdown(text, { titelVon: (id) => titel.current?.(id), latexKlammern, streaming }),
     // titelStand is not read inside, it only invalidates the cached HTML.
-    [text, titelStand, latexKlammern],
+    [text, titelStand, latexKlammern, streaming],
   );
   const wurzel = useRef<HTMLDivElement>(null);
   const kopierTimer = useRef<Map<HTMLButtonElement, ReturnType<typeof setTimeout>>>(new Map());
@@ -143,4 +151,4 @@ export function Markdown({ text, onLink, onExtern, titelVon, titelStand, latexKl
       {gross && <BildDialog {...gross} onSchliessen={() => setGross(null)} />}
     </>
   );
-}
+});

@@ -668,3 +668,71 @@ describe("Sicherheit im Block-Cache", () => {
     }
   });
 });
+
+describe("Streaming und Wiederverwendung von Marked", () => {
+  beforeEach(() => blockCache.clear());
+
+  it("writes 0 blockCache entries for 200 streaming prefixes of the trailing block and preserves prior blocks", () => {
+    for (let i = 0; i < BLOCK_CACHE_MAX - 2; i++) {
+      renderMarkdown(`vorher-${i}`);
+    }
+    expect(blockCache.size).toBe(BLOCK_CACHE_MAX - 2);
+
+    const kopf = "# Titel\n\nAbgeschlossener Absatz.\n\n";
+    let letztesHtml = "";
+    for (let n = 1; n <= 200; n++) {
+      letztesHtml = renderMarkdown(kopf + "w".repeat(n), { streaming: true });
+    }
+    expect(letztesHtml).toContain("<h1>Titel</h1>");
+    expect(letztesHtml).toContain("<p>Abgeschlossener Absatz.</p>");
+    expect(letztesHtml).toContain(`<p>${"w".repeat(200)}</p>`);
+    // Only the two finished blocks before the trailing paragraph were added.
+    expect(blockCache.size).toBe(BLOCK_CACHE_MAX);
+
+    const set = vi.spyOn(blockCache, "set");
+    // 100% cache preservation: none of the prior blocks were evicted.
+    for (let i = 0; i < BLOCK_CACHE_MAX - 2; i++) {
+      renderMarkdown(`vorher-${i}`);
+    }
+    // Single-block streaming also writes 0 entries and evicts nothing.
+    for (let n = 1; n <= 200; n++) {
+      renderMarkdown("s".repeat(n), { streaming: true });
+    }
+    expect(set).not.toHaveBeenCalled();
+    set.mockRestore();
+  });
+
+  it("resets aktuellesTitelVon and tiefe cleanly after an exception in titelVon", () => {
+    const html = renderMarkdown("> > [[01ABC]]", {
+      titelVon: () => {
+        throw new Error("boom");
+      },
+    });
+    expect(html).toContain('class="fehler"');
+    // Subsequent call must not see the throwing titelVon and must keep normal nesting depth.
+    expect(renderMarkdown("[[01ABC]]")).toContain(">01ABC</a>");
+    expect(renderMarkdown("> ".repeat(5) + "x").match(/<blockquote/g)).toHaveLength(5);
+  });
+
+  it("keeps aktuellesTitelVon and tiefe re-entrant on nested renderMarkdown calls", () => {
+    let innerHtml = "";
+    const outerHtml = renderMarkdown("> > [[a]] und [[b]]", {
+      titelVon: (id) => {
+        if (id === "a") {
+          innerHtml = renderMarkdown("> > > [[innen]]", { titelVon: () => "Innen" });
+          return "AussenA";
+        }
+        return id === "b" ? "AussenB" : undefined;
+      },
+    });
+    expect(innerHtml).toContain(">Innen</a>");
+    expect(innerHtml.match(/<blockquote/g)).toHaveLength(3);
+    expect(outerHtml).toContain(">AussenA</a>");
+    expect(outerHtml).toContain(">AussenB</a>");
+    expect(outerHtml.match(/<blockquote/g)).toHaveLength(2);
+    // Outer titelVon and depth are restored after returning.
+    expect(renderMarkdown("[[a]]")).toContain(">a</a>");
+    expect(renderMarkdown("> ".repeat(5) + "x").match(/<blockquote/g)).toHaveLength(5);
+  });
+});
+

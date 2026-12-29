@@ -10,6 +10,8 @@ export interface RenderOptionen {
   titelVon?: (id: string) => string | undefined;
   /** Also read `\(...\)` and `\[...\]` as math (only for tutor answers; in notes `\[` is an escaped bracket). */
   latexKlammern?: boolean;
+  /** Do not write the trailing block into `blockCache` while tokens are still streaming in. */
+  streaming?: boolean;
 }
 
 /** Vault text is data, not code: HTML is never passed through, only escaped. */
@@ -343,8 +345,14 @@ function verweis(titelVon: RenderOptionen["titelVon"]): TokenizerAndRendererExte
   };
 }
 
-export function erstelleMarked(optionen: RenderOptionen = {}): Marked {
-  const latex = optionen.latexKlammern;
+let aktuellesTitelVon: RenderOptionen["titelVon"];
+const renderTiefe = { wert: 0 };
+
+function baueMarked(
+  latex: boolean | undefined,
+  titelVon: RenderOptionen["titelVon"],
+  tiefeRef: { wert: number },
+): Marked {
   let maskCache: { roh: string; ab: number; wert: string } | null = null;
   const maskiert = (src: string, maskedSrc: string): string => {
     const ab = maskedSrc.length - src.length;
@@ -353,19 +361,18 @@ export function erstelleMarked(optionen: RenderOptionen = {}): Marked {
     maskCache = { roh: maskedSrc, ab, wert };
     return wert;
   };
-  let tiefe = 0;
   const begrenzt = <T>(lies: () => T): T | undefined => {
-    if (tiefe >= TIEFE_MAX) return undefined;
-    tiefe++;
+    if (tiefeRef.wert >= TIEFE_MAX) return undefined;
+    tiefeRef.wert++;
     try {
       return lies();
     } finally {
-      tiefe--;
+      tiefeRef.wert--;
     }
   };
   return new Marked({
     gfm: true,
-    extensions: [matheBlock, matheInline(latex), neuerBegriff, verweis(optionen.titelVon)],
+    extensions: [matheBlock, matheInline(latex), neuerBegriff, verweis(titelVon)],
     renderer: {
       html: ({ text: roh }) => esc(roh),
       code({ text: quelltext, lang }: Tokens.Code) {
@@ -425,6 +432,21 @@ export function erstelleMarked(optionen: RenderOptionen = {}): Marked {
   });
 }
 
+export function erstelleMarked(optionen: RenderOptionen = {}): Marked {
+  return baueMarked(optionen.latexKlammern, optionen.titelVon, { wert: 0 });
+}
+
+// Two reused Marked instances (latexKlammern false/true) avoid rebuilding extensions on every streaming chunk.
+const gecachteMarked: [Marked | null, Marked | null] = [null, null];
+function markedFuer(latexKlammern?: boolean): Marked {
+  const idx = latexKlammern ? 1 : 0;
+  return (gecachteMarked[idx] ??= baueMarked(
+    Boolean(latexKlammern),
+    (id) => aktuellesTitelVon?.(id),
+    renderTiefe,
+  ));
+}
+
 export const BLOCK_CACHE_MAX = 500;
 export const blockCache = new LruCache<string>(BLOCK_CACHE_MAX);
 // Key plus HTML; formulas grow about 30-fold, huge blocks would let 500 entries fill the memory.
@@ -472,20 +494,31 @@ export function renderMarkdown(text: string, optionen: RenderOptionen = {}): str
     if (/[\uD800-\uDBFF]/.test(quelle[ende - 1])) ende--;
   }
   const rest = quelle.slice(ende);
-  const md = erstelleMarked(optionen);
+  const md = markedFuer(optionen.latexKlammern);
+  const vorherTitelVon = aktuellesTitelVon;
+  const vorherTiefe = renderTiefe.wert;
+  aktuellesTitelVon = optionen.titelVon;
+  renderTiefe.wert = 0;
   try {
     const lexer = new Lexer(md.defaults);
     const bloecke = lexer.blockTokens(quelle.slice(0, ende), lexer.tokens);
     const { links } = lexer.tokens;
     const kontext = `${optionen.latexKlammern ? 1 : 0}\0${linksId(links)}\0`;
+    const aktiv = bloecke.filter(({ type }) => type !== "space" && type !== "def");
+    const letzter = optionen.streaming ? aktiv.length - 1 : -1;
     let html = "";
-    for (const { type, raw } of bloecke) {
-      if (type === "space" || type === "def") continue;
+    for (let i = 0; i < aktiv.length; i++) {
+      const { raw } = aktiv[i];
       const schluessel = kontext + raw;
       const bekannt = blockCache.get(schluessel);
       const neu = bekannt ?? renderBlock(md, raw, links);
-      // `[[id]]` takes its title from outside the text, so it is never cached.
-      if (bekannt === undefined && schluessel.length + neu.length <= BLOCK_EINTRAG_MAX && !raw.includes("[[")) {
+      // `[[id]]` takes its title from outside the text; the trailing streaming block changes every token.
+      if (
+        bekannt === undefined &&
+        i !== letzter &&
+        schluessel.length + neu.length <= BLOCK_EINTRAG_MAX &&
+        !raw.includes("[[")
+      ) {
         blockCache.set(schluessel, neu);
       }
       html += neu;
@@ -494,5 +527,8 @@ export function renderMarkdown(text: string, optionen: RenderOptionen = {}): str
     return html;
   } catch {
     return `<pre class="fehler">${esc(text)}</pre>`;
+  } finally {
+    aktuellesTitelVon = vorherTitelVon;
+    renderTiefe.wert = vorherTiefe;
   }
 }
