@@ -6,6 +6,7 @@ import { Dialog } from "../design/Dialog";
 import { startStand } from "../design/Start";
 import { Balken } from "../design/Tinte";
 import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
+import { ansichtCache } from "../layout/ansichtCache";
 import { useNavigation, type Navigation } from "../layout/navigation";
 import { oeffneLektionEinstieg, oeffneUebungEinstieg } from "../tutor/einstieg";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
@@ -563,6 +564,11 @@ function kwLichter(wochen: readonly Woche[], seite: PlanSeiteDaten, sprache: App
   });
 }
 
+interface HomePlanCacheEintrag {
+  seite: PlanSeiteDaten | null;
+  weiter: VorschlagPunkt | null;
+}
+
 export function HomeHeute({
   heute,
   faecher,
@@ -575,6 +581,8 @@ export function HomeHeute({
   api = tauriTagApi,
   plan = tauriPlanApi,
   ansicht = "woche",
+  vaultRoot,
+  revision = 0,
 }: {
   heute: Heute;
   faecher: readonly FachZeile[];
@@ -591,19 +599,25 @@ export function HomeHeute({
   ansicht?: "woche" | "monat";
   api?: TagApi;
   plan?: PlanApi;
+  vaultRoot?: string;
+  revision?: number;
 }) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const nav = useNavigation();
-  const [seite, setSeite] = useState<PlanSeiteDaten | null>(null);
+  const cacheKey = vaultRoot ? `home-plan:${vaultRoot}` : null;
+  const startCache = cacheKey ? ansichtCache.lies<HomePlanCacheEintrag>(cacheKey) : undefined;
+  const [seite, setSeite] = useState<PlanSeiteDaten | null>(() => startCache?.seite ?? null);
   const [planFehler, setPlanFehler] = useState<string | null>(null);
   const [todo, setTodo] = useState<VorschlagPunkt | null>(null);
-  const [weiter, setWeiter] = useState<VorschlagPunkt | null>(null);
+  const [weiter, setWeiter] = useState<VorschlagPunkt | null>(() => startCache?.weiter ?? null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [fristTag, setFristTag] = useState<string | null>(null);
+  const [lokalStand, setLokalStand] = useState(0);
   const fristUntenRef = useRef<HTMLDivElement>(null);
   const aktivRef = useRef(true);
   const oeffneSeqRef = useRef(0);
+  const letzterCacheKey = useRef(cacheKey);
   // The week he stepped into from the line of all weeks (7. 12.); null shows that line.
   const [kw, setKw] = useState<string | null>(null);
   const [kwPlatz, setKwPlatz] = useState<HTMLElement | null>(null);
@@ -621,24 +635,42 @@ export function HomeHeute({
     if (fristTag) fristUntenRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [fristTag]);
 
+  const lerntag = heute.lerntag;
   useEffect(() => {
     let aktuell = true;
-    plan.seite().then(
-      (s) => {
-        if (!aktuell) return;
-        setSeite(s);
+    const gecacht = cacheKey ? ansichtCache.lies<HomePlanCacheEintrag>(cacheKey) : undefined;
+    if (letzterCacheKey.current !== cacheKey) {
+      letzterCacheKey.current = cacheKey;
+      setSeite(gecacht?.seite ?? null);
+      setWeiter(gecacht?.weiter ?? null);
+      setPlanFehler(null);
+    }
+    const hatStartDaten = gecacht?.seite != null;
+    Promise.allSettled([plan.seite(), api.ziel(null)]).then(([seiteRes, zielRes]) => {
+      if (!aktuell) return;
+      const naechsteSeite = seiteRes.status === "fulfilled" ? seiteRes.value : (gecacht?.seite ?? null);
+      if (seiteRes.status === "fulfilled") {
         setPlanFehler(null);
-      },
-      (e) => aktuell && setPlanFehler(String(e)),
-    );
-    api.ziel(null).then(
-      (z) => aktuell && setWeiter(z),
-      () => aktuell && setWeiter(null),
-    );
+      } else if (!hatStartDaten) {
+        setPlanFehler(String(seiteRes.reason));
+      }
+      const naechstesWeiter = zielRes.status === "fulfilled" ? zielRes.value : null;
+      if (cacheKey) {
+        const { wert } = ansichtCache.speichere<HomePlanCacheEintrag>(cacheKey, {
+          seite: naechsteSeite,
+          weiter: naechstesWeiter,
+        });
+        setSeite((alt) => (alt === wert.seite ? alt : wert.seite));
+        setWeiter((alt) => (alt === wert.weiter ? alt : wert.weiter));
+      } else {
+        setSeite(naechsteSeite);
+        setWeiter(naechstesWeiter);
+      }
+    });
     return () => {
       aktuell = false;
     };
-  }, [api, plan, heute]);
+  }, [api, plan, lerntag, cacheKey, revision, lokalStand]);
 
   async function abhaken(id: string) {
     setFehler(null);
@@ -646,6 +678,7 @@ export function HomeHeute({
       await api.punktAbhaken(id);
       await onGeaendert();
       if (!aktivRef.current) return;
+      setLokalStand((n) => n + 1);
       setTodo(null);
     } catch (e) {
       if (!aktivRef.current) return;
@@ -923,6 +956,8 @@ export function HomeHeute({
                 lerntag={heute.lerntag}
                 onAngelegt={async (bis) => {
                   await onGeaendert();
+                  if (!aktivRef.current) return;
+                  setLokalStand((n) => n + 1);
                   if (bis) setFristTag(bis);
                 }}
               />

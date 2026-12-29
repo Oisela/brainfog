@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Heute } from "../api";
+import { ansichtCache } from "../layout/ansichtCache";
 import type { TagApi, VorschlagPunkt } from "./api";
 import { HomeGruss, HomeHeute, resetHomeGrussFuerTest } from "./Home";
 import type { PlanApi, PlanSeiteDaten } from "./planApi";
@@ -28,6 +29,7 @@ afterEach(() => {
   root = null;
   box?.remove();
   box = null;
+  ansichtCache.leere();
   resetHomeGrussFuerTest();
   navMock.oeffneFach.mockClear();
   navMock.lernpfad.mockClear();
@@ -318,5 +320,114 @@ describe("HomeHeute & HomeGruss race-guard and cleanup (#2689)", () => {
         geheZu: navMock.geheZu,
       }),
     );
+  });
+
+  it("does not re-fetch Stage 2 when heute gets a new object reference with the same lerntag (BF-P19)", async () => {
+    const seiteSpy = vi.fn(async () => planDaten("2026-12-15", "Fourier"));
+    const zielSpy = vi.fn(async () => null as VorschlagPunkt | null);
+    const plan: PlanApi = { seite: seiteSpy, entscheiden: async () => {}, restVorschlagen: async () => "V1" };
+    const api: TagApi = { ...fakeApi().api, ziel: zielSpy };
+
+    box = document.body.appendChild(document.createElement("div"));
+    root = createRoot(box);
+    const renderMit = (heute: Heute) => (
+      <HomeHeute
+        heute={heute}
+        faecher={FAECHER}
+        bereit={{}}
+        karten={0}
+        vorschlaege={0}
+        vaultRoot="/vault"
+        onGeaendert={async () => {}}
+        onPlan={() => {}}
+        api={api}
+        plan={plan}
+      />
+    );
+
+    await act(async () => root!.render(renderMit(heuteDaten("2026-12-15"))));
+    expect(seiteSpy).toHaveBeenCalledTimes(1);
+    expect(zielSpy).toHaveBeenCalledTimes(1);
+
+    // New object reference, identical lerntag -> no redundant Stage-2 IPC.
+    await act(async () => root!.render(renderMit(heuteDaten("2026-12-15"))));
+    expect(seiteSpy).toHaveBeenCalledTimes(1);
+    expect(zielSpy).toHaveBeenCalledTimes(1);
+
+    // Different lerntag -> Stage-2 refreshes.
+    await act(async () => root!.render(renderMit(heuteDaten("2026-12-16"))));
+    expect(seiteSpy).toHaveBeenCalledTimes(2);
+    expect(zielSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("serves cached seite/weiter on Frame 1 across remount and clears on vault switch (BF-P19)", async () => {
+    const weiterPunkt: VorschlagPunkt = {
+      punkt_id: "p1",
+      grund: "woche_posten",
+      titel: "Fourier",
+      fach: "F-T3",
+      erklaerung: "Grundlage zuerst",
+      ziel: { art: "posten", plan: "P", posten: "p1" },
+    };
+    const planInitial: PlanApi = {
+      seite: async () => planDaten("2026-12-15", "Fourier"),
+      entscheiden: async () => {},
+      restVorschlagen: async () => "V1",
+    };
+    const apiInitial: TagApi = { ...fakeApi().api, ziel: async () => weiterPunkt };
+
+    box = document.body.appendChild(document.createElement("div"));
+    root = createRoot(box);
+    await act(async () =>
+      root!.render(
+        <HomeHeute
+          heute={heuteDaten("2026-12-15")}
+          faecher={FAECHER}
+          bereit={{}}
+          karten={0}
+          vorschlaege={0}
+          vaultRoot="/vault"
+          onGeaendert={async () => {}}
+          onPlan={() => {}}
+          api={apiInitial}
+          plan={planInitial}
+        />,
+      ),
+    );
+    expect(box.querySelector('.lk-licht[aria-label*="Fourier"]')).not.toBeNull();
+
+    // Remount with pending Stage-2 promises: cached plan renders immediately on Frame 1.
+    act(() => root!.unmount());
+    root = createRoot(box);
+    const pendingSeite = deferred<PlanSeiteDaten>();
+    const pendingZiel = deferred<VorschlagPunkt | null>();
+    const planPending: PlanApi = {
+      seite: () => pendingSeite.promise,
+      entscheiden: async () => {},
+      restVorschlagen: async () => "V1",
+    };
+    const apiPending: TagApi = { ...fakeApi().api, ziel: () => pendingZiel.promise };
+
+    const renderPending = (vaultRoot: string) => (
+      <HomeHeute
+        heute={heuteDaten("2026-12-15")}
+        faecher={FAECHER}
+        bereit={{}}
+        karten={0}
+        vorschlaege={0}
+        vaultRoot={vaultRoot}
+        onGeaendert={async () => {}}
+        onPlan={() => {}}
+        api={apiPending}
+        plan={planPending}
+      />
+    );
+
+    act(() => root!.render(renderPending("/vault")));
+    expect(box.querySelector('.lk-licht[aria-label*="Fourier"]')).not.toBeNull();
+
+    // Switching vault drops the previous vault's cached Stage-2 state.
+    act(() => root!.render(renderPending("/vault-b")));
+    expect(box.querySelector('.lk-licht[aria-label*="Fourier"]')).toBeNull();
   });
 });

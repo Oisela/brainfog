@@ -13,6 +13,7 @@ import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/app
 import { useUhr } from "../heute-himmel/bewegung";
 import { grussText, stundeVon } from "../heute-himmel/szene";
 import { TESTVAULT_TAG_EVENT, TESTVAULT_TAG_KEY } from "../layout/TestvaultRahmen";
+import { ansichtCache } from "../layout/ansichtCache";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { useVault } from "../vault";
 import { tauriWiederholenApi } from "../wiederholen/api";
@@ -121,6 +122,14 @@ function AbendVorlesung() {
   return stundeVon(useUhr()) >= ABEND_AB ? <VorlesungHeute /> : null;
 }
 
+interface HeuteCacheEintrag {
+  daten: Uebersicht;
+  heute: HeuteDaten;
+  bereit: Record<string, Bereit>;
+  karten: number;
+  vorschlaege: number;
+}
+
 /**
  * Home, tab "Heute" (0.8.20, S2): check-in while due, then Dein Tag, deadlines, this week and all
  * exams on one page; "Schluss für heute" leads to the check-out and the rest until tomorrow.
@@ -129,15 +138,17 @@ export function Heute() {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const { vault } = useVault();
-  const [daten, setDaten] = useState<Uebersicht | null>(null);
+  const cacheKey = `heute:${vault.root}`;
+  const startCache = ansichtCache.lies<HeuteCacheEintrag>(cacheKey);
+  const [daten, setDaten] = useState<Uebersicht | null>(() => startCache?.daten ?? null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [ladeVersuch, setLadeVersuch] = useState(0);
   const [checkinUebersprungen, setCheckinUebersprungen] = useState(false);
-  const [heute, setHeute] = useState<HeuteDaten | null>(null);
-  const [bereit, setBereit] = useState<Record<string, Bereit>>({});
+  const [heute, setHeute] = useState<HeuteDaten | null>(() => startCache?.heute ?? null);
+  const [bereit, setBereit] = useState<Record<string, Bereit>>(() => startCache?.bereit ?? {});
   const [planStand, setPlanStand] = useState(0);
-  const [karten, setKarten] = useState(0);
-  const [vorschlaege, setVorschlaege] = useState(0);
+  const [karten, setKarten] = useState(() => startCache?.karten ?? 0);
+  const [vorschlaege, setVorschlaege] = useState(() => startCache?.vorschlaege ?? 0);
   const [abendOffen, setAbendOffen] = useState(false);
   // The moon in the header asks for the evening from anywhere (NO1, 8. 12.).
   useEffect(() => {
@@ -182,47 +193,72 @@ export function Heute() {
 
   useEffect(() => {
     let aktuell = true;
-    setFehler(null);
+    const gecacht = ansichtCache.lies<HeuteCacheEintrag>(cacheKey);
     if (vorigesVault.current !== vault.root) {
       vorigesVault.current = vault.root;
+      setDaten(gecacht?.daten ?? null);
+      setHeute(gecacht?.heute ?? null);
+      setBereit(gecacht?.bereit ?? {});
+      setKarten(gecacht?.karten ?? 0);
+      setVorschlaege(gecacht?.vorschlaege ?? 0);
       setAbendOffen(false);
       setInRuhe(false);
       setCheckinUebersprungen(false);
     }
-    faecherUebersicht().then(
-      (u) => aktuell && setDaten(u),
-      (e) => aktuell && setFehler(String(e)),
-    );
-    heuteLaden().then(
-      (h) => aktuell && setHeute(h),
-      (e) => aktuell && setFehler(String(e)),
-    );
-    faecherBereit().then(
-      (b) => aktuell && setBereit(b),
-      () => {},
-    );
-    tauriWiederholenApi.heute().then(
-      (r) => aktuell && setKarten(r.karten.length),
-      () => {},
-    );
-    tauriEingangApi.stand().then(
-      (s) => aktuell && setVorschlaege(s.vorschlaege.length),
-      () => {},
+    setFehler(null);
+    const hatStartDaten = gecacht !== undefined;
+    Promise.all([
+      faecherUebersicht(),
+      heuteLaden(),
+      faecherBereit().catch(() => gecacht?.bereit ?? {}),
+      tauriWiederholenApi.heute().then(
+        (r) => r.karten.length,
+        () => gecacht?.karten ?? 0,
+      ),
+      tauriEingangApi.stand().then(
+        (s) => s.vorschlaege.length,
+        () => gecacht?.vorschlaege ?? 0,
+      ),
+    ]).then(
+      ([u, h, b, k, v]) => {
+        if (!aktuell) return;
+        const { wert } = ansichtCache.speichere<HeuteCacheEintrag>(cacheKey, {
+          daten: u,
+          heute: h,
+          bereit: b,
+          karten: k,
+          vorschlaege: v,
+        });
+        setDaten((alt) => (alt === wert.daten ? alt : wert.daten));
+        setHeute((alt) => (alt === wert.heute ? alt : wert.heute));
+        setBereit((alt) => (alt === wert.bereit ? alt : wert.bereit));
+        setKarten((alt) => (alt === wert.karten ? alt : wert.karten));
+        setVorschlaege((alt) => (alt === wert.vorschlaege ? alt : wert.vorschlaege));
+      },
+      (e) => {
+        if (aktuell && !hatStartDaten) setFehler(String(e));
+      },
     );
     return () => {
       aktuell = false;
     };
-  }, [vault.root, ladeVersuch]);
+  }, [vault.root, cacheKey, ladeVersuch]);
 
   // The ring, the due cards and the plan follow what is learned beside Home, not only the next
   // visit (PF1). Reads again without touching the evening state of the effect above.
-  const neuLesen = () => {
-    faecherUebersicht().then(setDaten, () => {});
-    heuteLaden().then(setHeute, () => {});
-    faecherBereit().then(setBereit, () => {});
-    tauriWiederholenApi.heute().then((r) => setKarten(r.karten.length), () => {});
-  };
+  const neuLesen = () => setLadeVersuch((n) => n + 1);
   useNachVerlauf(neuLesen);
+
+  const ladeHeuteNeu = async () => {
+    const h = await heuteLaden();
+    const alt = ansichtCache.lies<HeuteCacheEintrag>(cacheKey);
+    if (alt) {
+      const { wert } = ansichtCache.speichere<HeuteCacheEintrag>(cacheKey, { ...alt, heute: h });
+      setHeute((prev) => (prev === wert.heute ? prev : wert.heute));
+    } else {
+      setHeute(h);
+    }
+  };
 
   const zeigeSchlussKnopf = Boolean(daten) && !fehler && !inRuhe && !abendOffen;
 
@@ -303,7 +339,7 @@ export function Heute() {
         onFertig={() => {
           schliesseTestTag();
           setInRuhe(false);
-          void heuteLaden().then(setHeute, () => {});
+          void ladeHeuteNeu().catch(() => {});
         }}
       />
     );
@@ -316,12 +352,12 @@ export function Heute() {
         faecher={daten.faecher}
         onAbbrechen={() => {
           schliesseTestTag();
-          void heuteLaden().then(setHeute, () => {});
+          void ladeHeuteNeu().catch(() => {});
         }}
         onFertig={() => {
           schliesseTestTag();
           setInRuhe(true);
-          void heuteLaden().then(setHeute, () => {});
+          void ladeHeuteNeu().catch(() => {});
         }}
       />
     );
@@ -335,12 +371,12 @@ export function Heute() {
         faecher={daten.faecher}
         onAbbrechen={() => {
           setAbendOffen(false);
-          void heuteLaden().then(setHeute, () => {});
+          void ladeHeuteNeu().catch(() => {});
         }}
         onFertig={() => {
           setAbendOffen(false);
           setInRuhe(true);
-          void heuteLaden().then(setHeute, () => {});
+          void ladeHeuteNeu().catch(() => {});
         }}
       />
     );
@@ -352,7 +388,7 @@ export function Heute() {
         faecher={daten.faecher}
         onUeberspringen={() => setCheckinUebersprungen(true)}
         // Read anew: the core now holds the chosen day.
-        onFertig={() => void heuteLaden().then(setHeute, () => {})}
+        onFertig={() => void ladeHeuteNeu().catch(() => {})}
       />
     );
   }
@@ -369,9 +405,11 @@ export function Heute() {
       karten={karten}
       vorschlaege={vorschlaege}
       vorlesung={vorlesung}
+      vaultRoot={vault.root}
+      revision={ladeVersuch}
       onPlan={() => setReiter("plan")}
       ansicht={reiter === "monat" ? "monat" : "woche"}
-      onGeaendert={async () => setHeute(await heuteLaden())}
+      onGeaendert={ladeHeuteNeu}
     />,
   );
 }
