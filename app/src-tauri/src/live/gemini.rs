@@ -1,3 +1,4 @@
+use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -5,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, FixedOffset, Local};
+use lern_core::bretter::begleit::Begleit;
 use lern_core::bretter::fachgrenze::Fachgrenze;
 use lern_core::ki::{ausweichen, Gespraechsweg, KEIN_WEG};
 use lern_core::skills;
@@ -50,6 +52,7 @@ trait GeminiSchreiber: Send {
     fn sende_bild<'a>(&'a mut self, _jpeg: &'a [u8]) -> LiveFuture<'a, Result<(), HttpFehler>> {
         Box::pin(async { Ok(()) })
     }
+    fn verwerfe(&mut self, _ids: &[String]) {}
     fn antworte<'a>(
         &'a mut self,
         kasten: TutorKasten,
@@ -69,6 +72,10 @@ impl GeminiSchreiber for LiveSender {
 
     fn sende_bild<'a>(&'a mut self, jpeg: &'a [u8]) -> LiveFuture<'a, Result<(), HttpFehler>> {
         Box::pin(LiveSender::sende_bild(self, jpeg))
+    }
+
+    fn verwerfe(&mut self, ids: &[String]) {
+        LiveSender::verwerfe(self, ids);
     }
 
     fn antworte<'a>(
@@ -210,6 +217,9 @@ where
     let mut spricht_gerade = false;
     let mut warte_auf_ausgabe = false;
     let mut tools = Some(tools);
+    let mut abgebrochen = HashSet::new();
+    let mut wartend: VecDeque<Result<Option<Live>, TutorFehler>> = VecDeque::new();
+    let mut leser_ende = false;
 
     let mut abschluss = |question: &mut String,
                          answer: &mut String,
@@ -265,7 +275,7 @@ where
                     last_input = Instant::now();
                     let rest = output.uebrig();
                     if rest > 0 {
-                        let laenge = rest as f64 / f64::from(output.rate());
+                        let laenge = rest as f64 / f64::from(output.rate().max(1));
                         stimme_bis =
                             Instant::now() + Duration::from_secs_f64(laenge) + ECHO_NACHLAUF;
                     }
@@ -298,7 +308,12 @@ where
                     }
                 }
             }
-            event = receiver.naechstes() => {
+            event = async {
+                match wartend.pop_front() {
+                    Some(ev) => ev,
+                    None => receiver.naechstes().await,
+                }
+            } => {
                 let item = match event {
                     Ok(Some(item)) => item,
                     _ => break Err(GeminiEnde::Ausweichen),
@@ -365,8 +380,20 @@ where
                         spricht_gerade = true;
                         melde(Meldung::Spricht { text: Some(answer.clone()) });
                     }
+                    Live::WerkzeugeAbgebrochen(ids) => {
+                        activity = Instant::now();
+                        abgebrochen.extend(ids.iter().filter(|id| !id.is_empty()).cloned());
+                        sender.verwerfe(&ids);
+                    }
                     Live::Werkzeuge(calls) => {
                         activity = Instant::now();
+                        let calls: Vec<_> = calls
+                            .into_iter()
+                            .filter(|c| c.id.is_empty() || !abgebrochen.contains(&c.id))
+                            .collect();
+                        if calls.is_empty() {
+                            continue;
+                        }
                         let Some(mut kasten) = tools.take() else {
                             break Err(GeminiEnde::Ausweichen);
                         };
@@ -375,17 +402,52 @@ where
                             first_call = false;
                         }
                         let von = ms_seit(zug_beginn);
-                        match tokio::time::timeout(
-                            WERKZEUG_TIMEOUT,
-                            sender.antworte(kasten, &calls),
-                        )
-                        .await
-                        {
-                            Ok(Ok(zurueck)) => tools = Some(zurueck),
-                            _ => break Err(GeminiEnde::Ausweichen),
+                        let mut neu_abgebrochen = Vec::new();
+                        let ergebnis = {
+                            let antwort = sender.antworte(kasten, &calls);
+                            tokio::pin!(antwort);
+                            let frist = tokio::time::sleep(WERKZEUG_TIMEOUT);
+                            tokio::pin!(frist);
+                            loop {
+                                tokio::select! {
+                                    res = &mut antwort => break res.map_err(|_| GeminiEnde::Ausweichen),
+                                    _ = &mut frist => break Err(GeminiEnde::Ausweichen),
+                                    ev = receiver.naechstes(), if !leser_ende => {
+                                        match ev {
+                                            Ok(Some(Live::WerkzeugeAbgebrochen(ids))) => {
+                                                for id in ids {
+                                                    if !id.is_empty() {
+                                                        abgebrochen.insert(id.clone());
+                                                        neu_abgebrochen.push(id);
+                                                    }
+                                                }
+                                            }
+                                            andere => {
+                                                if !matches!(andere, Ok(Some(_))) {
+                                                    leser_ende = true;
+                                                }
+                                                wartend.push_back(andere);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        if !neu_abgebrochen.is_empty() {
+                            sender.verwerfe(&neu_abgebrochen);
                         }
-                        let namen: Vec<String> = calls.iter().map(|c| c.name.clone()).collect();
-                        zug.werkzeuge(&namen, von, ms_seit(zug_beginn), &[]);
+                        match ergebnis {
+                            Ok(zurueck) => tools = Some(zurueck),
+                            Err(e) => break Err(e),
+                        }
+                        let namen: Vec<String> = calls
+                            .iter()
+                            .filter(|c| c.id.is_empty() || !abgebrochen.contains(&c.id))
+                            .map(|c| c.name.clone())
+                            .collect();
+                        if !namen.is_empty() {
+                            zug.werkzeuge(&namen, von, ms_seit(zug_beginn), &[]);
+                        }
                     }
                     Live::Verbrauch {
                         kontext_tokens,
@@ -487,8 +549,6 @@ async fn conversation(
     };
     let since = Local::now().fixed_offset();
     let skills = skills::waehle(skills::FREI);
-    let tools =
-        TutorKasten::neu(vault.clone(), &skills, since).map_err(|_| GeminiEnde::Ausweichen)?;
     let view = lern_core::buehne::zustand_frisch(&vault, since).unwrap_or_default();
     // The board the voice talks about, as `live_kontext` picks it: there its formulas go (FW1).
     let live_brett = view
@@ -497,8 +557,8 @@ async fn conversation(
         .or_else(|| view.links.as_ref().and_then(|l| l.brett.as_ref()))
         .map(|b| b.id.clone())
         .or_else(|| chat_brett.clone());
-    let grenze = Fachgrenze::neu(&vault, live_brett.as_deref(), None);
-    let tools = tools.mit_grenze(grenze.clone());
+    let tools = live_werkzeuge(&vault, &skills, live_brett.as_deref(), since)
+        .map_err(|_| GeminiEnde::Ausweichen)?;
     let (context, didaktik) =
         live_kontext_mit_didaktik(&vault, view, chat_brett.as_deref(), &history, since);
     let system_zusatz = crate::tutor_frei::assembler_system_zusatz(&vault, sitzung, "", None, &[]);
@@ -534,16 +594,14 @@ async fn conversation(
         .verbinde_live_bild(bild_tx);
     let vault_neu = vault.clone();
     let skills_neu = skills.clone();
+    let brett_neu = live_brett.clone();
     gemini_loop_mit_bild(
         mic,
         output,
         &mut sender,
         &mut receiver,
         tools,
-        move |zeit| {
-            TutorKasten::neu(vault_neu.clone(), &skills_neu, zeit)
-                .map(|k| k.mit_grenze(grenze.clone()))
-        },
+        move |zeit| live_werkzeuge(&vault_neu, &skills_neu, brett_neu.as_deref(), zeit),
         ende,
         regeln,
         || stand == tutor.frei_stand.load(Ordering::SeqCst),
@@ -586,17 +644,51 @@ async fn conversation(
             if let Some(b) = brett.as_deref() {
                 crate::bauen::anstossen(app, &vault, b);
             }
-            sperre(&tutor.wartend)
-                .extend(tools.vorhaben().iter().map(|v| (v.id.clone(), v.clone())));
-            let _ = turn.send(LiveTurn {
-                karten: tools.karten().to_vec(),
-                vorhaben: tools.vorhaben().to_vec(),
-            });
+            let vorhaben = merke_live_vorhaben(&tutor, stand, tools.vorhaben());
+            if stand == tutor.frei_stand.load(Ordering::SeqCst) {
+                let _ = turn.send(LiveTurn {
+                    karten: tools.karten().to_vec(),
+                    vorhaben,
+                });
+            }
             Ok(())
         },
         Some(bild_rx),
     )
     .await
+}
+
+fn merke_live_vorhaben(
+    tutor: &TutorState,
+    stand: u64,
+    vorhaben: &[lern_mcp::tutor::Vorhaben],
+) -> Vec<lern_mcp::tutor::Vorhaben> {
+    let mut wartend = sperre(&tutor.wartend);
+    if stand != tutor.frei_stand.load(Ordering::SeqCst) {
+        return Vec::new();
+    }
+    wartend.extend(vorhaben.iter().map(|v| (v.id.clone(), v.clone())));
+    vorhaben.to_vec()
+}
+
+fn live_werkzeuge(
+    vault: &lern_core::Vault,
+    skills: &[skills::Skill],
+    fallback_brett: Option<&str>,
+    zeit: DateTime<FixedOffset>,
+) -> Result<TutorKasten, String> {
+    let brett = aktuelles_brett(vault, fallback_brett, zeit);
+    let fach = brett
+        .as_deref()
+        .and_then(|b| lern_core::bretter::fuer_tutor(vault, b).ok())
+        .and_then(|k| k.fach);
+    let grenze = Fachgrenze::neu(vault, brett.as_deref(), fach.as_deref());
+    let kasten = TutorKasten::neu(vault.clone(), skills, zeit)?.mit_grenze(grenze);
+    Ok(if brett.is_some() {
+        kasten.ohne_pdf_buehne()
+    } else {
+        kasten
+    })
 }
 
 fn aktuelles_brett(
@@ -612,6 +704,99 @@ fn aktuelles_brett(
         .or_else(|| fallback.map(str::to_string))
 }
 
+fn pdf_aus_befehl(
+    befehl: Option<&lern_core::buehne::Befehl>,
+) -> Option<lern_core::buehne::PdfStelle> {
+    match befehl {
+        Some(lern_core::buehne::Befehl::Pdf {
+            datei,
+            seite,
+            markiere,
+        }) => Some(lern_core::buehne::PdfStelle {
+            datei: datei.clone(),
+            seite: *seite,
+            markierung: markiere.clone(),
+        }),
+        _ => None,
+    }
+}
+
+fn datei_id_fuer_pfad(vault: &lern_core::Vault, pfad: &str) -> Option<String> {
+    let ziel = pfad.trim().replace('\\', "/");
+    let ziel = ziel.trim_start_matches('/');
+    if ziel.is_empty() {
+        return None;
+    }
+    let ziel_name = lern_core::pdf::name_von(ziel);
+    let mut name_treffer = Vec::new();
+    for dv in lern_core::dateien::vaults(vault)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| d.pfad.is_some())
+    {
+        for d in lern_core::dateien::dateien(vault, dv.id).unwrap_or_default() {
+            if d.pfad == ziel {
+                return lern_core::dateien::tutor::finde(vault, d.kennung)
+                    .ok()
+                    .map(|f| f.datei.kennung.to_string());
+            }
+            if lern_core::pdf::name_von(&d.pfad).eq_ignore_ascii_case(ziel_name) {
+                name_treffer.push(d.kennung);
+            }
+        }
+    }
+    let [einzige] = name_treffer.as_slice() else {
+        return None;
+    };
+    lern_core::dateien::tutor::finde(vault, *einzige)
+        .ok()
+        .map(|f| f.datei.kennung.to_string())
+}
+
+fn blatt_aus_view(
+    vault: &lern_core::Vault,
+    pdf_pfade: &[String],
+    lektion_id: Option<&str>,
+) -> Option<String> {
+    if pdf_pfade.is_empty() && lektion_id.is_none() {
+        return None;
+    }
+    let (pruefungen, _) =
+        lern_core::objekte::list(vault, lern_core::objekte::Typ::Pruefung).ok()?;
+    let passt_pdf = |link: &str| {
+        let datei = link.trim().split('#').next().unwrap_or_default().trim();
+        if datei.is_empty() || datei.contains("://") {
+            return false;
+        }
+        let link_name = lern_core::pdf::name_von(datei);
+        pdf_pfade
+            .iter()
+            .any(|p| p == datei || lern_core::pdf::name_von(p).eq_ignore_ascii_case(link_name))
+    };
+    for o in pruefungen {
+        if lern_core::altpruefung::verdeckt(&o.doc) {
+            continue;
+        }
+        let Some(id) = o.id() else {
+            continue;
+        };
+        if o.doc.get_str("link").is_some_and(passt_pdf) {
+            return Some(id.to_string());
+        }
+        if let Some(lek) = lektion_id {
+            if let Ok(p) = lern_core::altpruefung::Pruefung::from_document(&o.doc) {
+                if p.teilaufgaben
+                    .iter()
+                    .any(|t| t.lektionen.iter().any(|l| l == lek))
+                {
+                    return Some(id.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 /// What Gemini Live starts with, like a typed question of the chain (LW3): the view and the board
 /// on screen, else the board of the open chat (a lesson runs there even when the window has not
 /// reported it), and where the lesson on that board stands. The chat itself is the history.
@@ -622,6 +807,23 @@ fn live_kontext_mit_didaktik(
     verlauf: &[lern_ki_http::Austausch],
     jetzt: DateTime<FixedOffset>,
 ) -> (String, Option<lern_core::didaktik_policy::DidaktikState>) {
+    let verdeckt = lern_core::steuerung::zurueckgehaltene_pdfs(vault).unwrap_or_default();
+    let pdf = view
+        .pdf
+        .clone()
+        .or_else(|| view.links.as_ref().and_then(|left| left.pdf.clone()))
+        .or_else(|| pdf_aus_befehl(view.buehne.as_ref()))
+        .or_else(|| {
+            view.links
+                .as_ref()
+                .and_then(|left| pdf_aus_befehl(left.buehne.as_ref()))
+        })
+        .filter(|p| !lern_core::steuerung::pdf_verdeckt(&verdeckt, &p.datei));
+    let lektion_id = view.lektion.as_ref().and_then(|l| {
+        let id: lern_core::Id = l.id.parse().ok()?;
+        let verborgen = lern_core::steuerung::ist_zurueckgehalten(vault, id).unwrap_or(true);
+        (!verborgen).then_some(l.id.clone())
+    });
     let brett = view
         .brett
         .or_else(|| view.links.and_then(|left| left.brett))
@@ -633,9 +835,138 @@ fn live_kontext_mit_didaktik(
                 kisten: Default::default(),
             })
         });
+    let kopf = brett
+        .as_ref()
+        .and_then(|b| lern_core::bretter::fuer_tutor(vault, &b.id).ok());
+
+    let begleit_ort = kopf
+        .as_ref()
+        .and_then(|k| k.begleit.as_deref())
+        .and_then(|b| lern_core::bretter::begleit::quelle_ort(vault, b).ok())
+        .filter(|ort| {
+            !ort.pfad.is_empty()
+                && !lern_core::steuerung::pdf_verdeckt(&verdeckt, &ort.pfad)
+                && ort
+                    .datei
+                    .as_ref()
+                    .is_none_or(|d| lern_core::dateien::tutor::finde(vault, d.kennung).is_ok())
+        });
+
+    let datei = begleit_ort
+        .as_ref()
+        .and_then(|ort| ort.datei.as_ref())
+        .map(|d| d.kennung.to_string())
+        .or_else(|| {
+            pdf.as_ref()
+                .and_then(|p| datei_id_fuer_pfad(vault, &p.datei))
+        })
+        .or_else(|| {
+            brett
+                .as_ref()
+                .and_then(|b| lern_core::bretter::uebung::blatt::zum_brett(vault, &b.id).ok()?)
+                .and_then(|b| b.datei)
+                .and_then(|id| lern_core::dateien::tutor::finde(vault, id).ok())
+                .map(|f| f.datei.kennung.to_string())
+        });
+
+    let begleit = if let Some(ort) = begleit_ort {
+        let mut b = Begleit {
+            datei: ort.pfad,
+            kennung: ort.datei.map(|d| d.kennung.to_string()),
+            ..Default::default()
+        };
+        if let Some(p) = pdf.as_ref().filter(|p| b.ist_offen(&p.datei)) {
+            b.seite = Some(p.seite);
+            b.text = p.markierung.as_ref().and_then(|m| m.text.clone());
+            b.bereich = p.markierung.as_ref().and_then(|m| m.bereich);
+        }
+        b.sauber().map(Box::new)
+    } else if brett.is_some() {
+        pdf.as_ref().and_then(|p| {
+            Begleit {
+                datei: p.datei.clone(),
+                kennung: datei.clone(),
+                seite: Some(p.seite),
+                text: p.markierung.as_ref().and_then(|m| m.text.clone()),
+                bereich: p.markierung.as_ref().and_then(|m| m.bereich),
+                ..Default::default()
+            }
+            .sauber()
+            .map(Box::new)
+        })
+    } else {
+        None
+    };
+
+    let mut pdf_pfade = Vec::new();
+    if let Some(p) = &pdf {
+        pdf_pfade.push(p.datei.clone());
+    }
+    if let Some(pfad) = datei
+        .as_deref()
+        .and_then(|d| d.parse().ok())
+        .and_then(|id| lern_core::dateien::tutor::finde(vault, id).ok())
+        .map(|f| f.datei.pfad)
+    {
+        if !pdf_pfade.contains(&pfad) {
+            pdf_pfade.push(pfad);
+        }
+    }
+    if let Some(b) = &brett {
+        if let Ok(Some(offen)) = lern_core::bretter::uebung::blatt::offene(vault) {
+            if offen.brett == b.id {
+                if let Some(name) = offen.blatt {
+                    if !lern_core::steuerung::pdf_verdeckt(&verdeckt, &name)
+                        && !pdf_pfade.contains(&name)
+                    {
+                        pdf_pfade.push(name);
+                    }
+                }
+            }
+        }
+    }
+    let blatt = blatt_aus_view(vault, &pdf_pfade, lektion_id.as_deref());
+
+    let fach = kopf
+        .as_ref()
+        .and_then(|k| k.fach.clone())
+        .or_else(|| {
+            let id: lern_core::Id = lektion_id.as_deref()?.parse().ok()?;
+            lern_core::objekte::find(vault, id)
+                .ok()??
+                .doc
+                .get_str("fach")
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            let id: lern_core::Id = blatt.as_deref()?.parse().ok()?;
+            lern_core::objekte::find(vault, id)
+                .ok()??
+                .doc
+                .get_str("fach")
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            let cortex = kopf.as_ref()?.cortex.as_deref()?;
+            lern_core::bretter::protokoll::fach_des_cortex(vault, cortex)
+                .ok()?
+                .map(|id| id.to_string())
+        });
+
+    let ansicht = if view.ansicht == "tutor-seite" || (view.ansicht.is_empty() && begleit.is_some())
+    {
+        "tutor".to_string()
+    } else {
+        view.ansicht
+    };
+
     let kontext = FreiKontext {
-        ansicht: view.ansicht,
+        ansicht,
+        fach,
+        blatt,
         brett,
+        datei,
+        begleit,
         vorlesen_an: Some(true),
         ..Default::default()
     };
@@ -1859,5 +2190,430 @@ mod tests {
             Some(bild_rx),
         ));
         assert_eq!(*sperre(&bilder), vec![erhofftes]);
+    }
+
+    #[test]
+    fn tool_call_cancellation_drops_cancelled_calls_and_preserves_other_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let skills = skills::waehle(skills::FREI);
+        let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
+
+        let pre_drop = WerkzeugAufruf {
+            id: "c-pre".into(),
+            name: "wo_bin_ich".into(),
+            eingabe: serde_json::json!({}),
+        };
+        let keep = WerkzeugAufruf {
+            id: "c-keep".into(),
+            name: "wo_bin_ich".into(),
+            eingabe: serde_json::json!({}),
+        };
+        let mid_drop = WerkzeugAufruf {
+            id: "c-mid".into(),
+            name: "wo_bin_ich".into(),
+            eingabe: serde_json::json!({}),
+        };
+
+        let gestartet = Arc::new(tokio::sync::Notify::new());
+        let abgebrochen_signal = Arc::new(tokio::sync::Notify::new());
+        let geteilt_abgebrochen = Arc::new(Mutex::new(std::collections::HashSet::<String>::new()));
+
+        struct AbbruchSchreiber {
+            gesendet: Arc<Mutex<Vec<String>>>,
+            gestartet: Arc<tokio::sync::Notify>,
+            abgebrochen_signal: Arc<tokio::sync::Notify>,
+            abgebrochen: Arc<Mutex<std::collections::HashSet<String>>>,
+        }
+        impl GeminiSchreiber for AbbruchSchreiber {
+            fn sende_ton<'a>(&'a mut self, _: &'a [f32]) -> LiveFuture<'a, Result<(), HttpFehler>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn verwerfe(&mut self, ids: &[String]) {
+                sperre(&self.abgebrochen).extend(ids.iter().cloned());
+            }
+            fn antworte<'a>(
+                &'a mut self,
+                kasten: TutorKasten,
+                aufrufe: &'a [WerkzeugAufruf],
+            ) -> LiveFuture<'a, Result<TutorKasten, HttpFehler>> {
+                let ids: Vec<String> = aufrufe.iter().map(|a| a.id.clone()).collect();
+                let gesendet = Arc::clone(&self.gesendet);
+                let gestartet = Arc::clone(&self.gestartet);
+                let signal = Arc::clone(&self.abgebrochen_signal);
+                let abgebrochen = Arc::clone(&self.abgebrochen);
+                Box::pin(async move {
+                    if ids.iter().any(|id| id == "c-mid") {
+                        gestartet.notify_one();
+                        signal.notified().await;
+                    }
+                    let verworfen = sperre(&abgebrochen).clone();
+                    let offen: Vec<String> = ids
+                        .into_iter()
+                        .filter(|id| !verworfen.contains(id))
+                        .collect();
+                    sperre(&gesendet).extend(offen);
+                    Ok(kasten)
+                })
+            }
+        }
+
+        struct BargeInLeser {
+            events: VecDeque<Result<Option<Live>, TutorFehler>>,
+            warte_vor_mid: Option<Arc<tokio::sync::Notify>>,
+            abgebrochen: Arc<Mutex<std::collections::HashSet<String>>>,
+            abgebrochen_signal: Arc<tokio::sync::Notify>,
+        }
+        impl GeminiLeser for BargeInLeser {
+            fn naechstes(&mut self) -> LiveFuture<'_, Result<Option<Live>, TutorFehler>> {
+                Box::pin(async move {
+                    if matches!(
+                        self.events.front(),
+                        Some(Ok(Some(Live::WerkzeugeAbgebrochen(ids)))) if ids.iter().any(|id| id == "c-mid")
+                    ) {
+                        if let Some(warte) = self.warte_vor_mid.take() {
+                            warte.notified().await;
+                        }
+                        sperre(&self.abgebrochen).insert("c-mid".into());
+                        self.abgebrochen_signal.notify_one();
+                    }
+                    self.events.pop_front().unwrap_or(Ok(None))
+                })
+            }
+        }
+
+        let gesendet = Arc::new(Mutex::new(Vec::new()));
+        let mut sender = AbbruchSchreiber {
+            gesendet: Arc::clone(&gesendet),
+            gestartet: Arc::clone(&gestartet),
+            abgebrochen_signal: Arc::clone(&abgebrochen_signal),
+            abgebrochen: Arc::clone(&geteilt_abgebrochen),
+        };
+        let mut receiver = BargeInLeser {
+            events: VecDeque::from([
+                Ok(Some(Live::WerkzeugeAbgebrochen(vec!["c-pre".into()]))),
+                // Fully cancelled batch must not invoke antworte.
+                Ok(Some(Live::Werkzeuge(vec![pre_drop.clone()]))),
+                // Partially cancelled batch runs only c-keep.
+                Ok(Some(Live::Werkzeuge(vec![pre_drop, keep]))),
+                // In-flight barge-in cancels c-mid while antworte awaits and preserves Gesagt.
+                Ok(Some(Live::Werkzeuge(vec![mid_drop]))),
+                Ok(Some(Live::WerkzeugeAbgebrochen(vec!["c-mid".into()]))),
+                Ok(Some(Live::Gesagt("Neu nach Barge-In.".into()))),
+                Ok(Some(Live::Fertig)),
+                Ok(None),
+            ]),
+            warte_vor_mid: Some(gestartet),
+            abgebrochen: geteilt_abgebrochen,
+            abgebrochen_signal,
+        };
+        let output = Arc::new(FakeAusgabe::default());
+        let mic = Box::new(FakeMic {
+            chunks: VecDeque::new(),
+            fertig: None,
+            nach_stimme: None,
+        });
+        let ende = Arc::new(AtomicBool::new(false));
+        let mut antworten = Vec::new();
+        let vault_neu = vault;
+        let skills_neu = skills;
+        let res = warte_auf(gemini_loop(
+            mic,
+            output,
+            &mut sender,
+            &mut receiver,
+            tools,
+            move |zeit| TutorKasten::neu(vault_neu.clone(), &skills_neu, zeit),
+            &ende,
+            &Regeln::default(),
+            || true,
+            |_| {},
+            |_, a, _, _, _| {
+                antworten.push(a.to_string());
+                Ok(())
+            },
+        ));
+        assert_eq!(res, Err(GeminiEnde::Ausweichen));
+        assert_eq!(*sperre(&gesendet), vec!["c-keep"]);
+        assert!(
+            antworten.iter().any(|a| a == "Neu nach Barge-In."),
+            "{antworten:?}"
+        );
+    }
+
+    #[test]
+    fn live_context_derives_datei_fach_blatt_and_begleit_from_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = Local::now().fixed_offset();
+
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("Optik")).unwrap();
+        std::fs::write(drive.path().join("Optik/Blatt1.pdf"), b"%PDF-1.4\n").unwrap();
+        std::fs::write(drive.path().join("Optik/Geheim.pdf"), b"%PDF-1.4\n").unwrap();
+        let vid = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
+        lern_core::dateien::schalter_setzen(
+            &v,
+            vid,
+            "Optik",
+            lern_core::dateien::Schalter::Cortex,
+            true,
+        )
+        .unwrap();
+        lern_core::dateien::einlesen(&v, vid).unwrap();
+
+        let fach =
+            lern_core::objekte::create(&v, lern_core::objekte::Typ::Fach, "Optik", None).unwrap();
+        let fach_id = fach.id().unwrap();
+        let pruefung = lern_core::objekte::create(
+            &v,
+            lern_core::objekte::Typ::Pruefung,
+            "Übungsblatt 1",
+            Some(fach_id),
+        )
+        .unwrap();
+        let mut p_doc = lern_core::frontmatter::read(&pruefung.path).unwrap();
+        p_doc.set("art", "uebung");
+        p_doc.set("link", "Blatt1.pdf");
+        lern_core::frontmatter::write(&pruefung.path, &p_doc).unwrap();
+
+        let geheim = lern_core::objekte::create(
+            &v,
+            lern_core::objekte::Typ::Pruefung,
+            "Geheimklausur",
+            Some(fach_id),
+        )
+        .unwrap();
+        let mut g_doc = lern_core::frontmatter::read(&geheim.path).unwrap();
+        g_doc.set("art", "pruefung");
+        g_doc.set("unberuehrt", true);
+        g_doc.set("link", "Geheim.pdf");
+        lern_core::frontmatter::write(&geheim.path, &g_doc).unwrap();
+
+        let brett =
+            lern_core::bretter::anlegen(&v, "Optik Brett", Some(&fach_id.to_string()), None, None)
+                .unwrap();
+
+        let view = lern_core::buehne::Zustand {
+            ansicht: "tutor-seite".into(),
+            brett: Some(lern_core::buehne::BrettSicht {
+                id: brett.id.clone(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            pdf: Some(lern_core::buehne::PdfStelle {
+                datei: "Optik/Blatt1.pdf".into(),
+                seite: 2,
+                markierung: Some(lern_core::buehne::Markierung {
+                    text: Some("Snelliussches Gesetz".into()),
+                    bereich: None,
+                    gefunden: Some(true),
+                }),
+            }),
+            ..Default::default()
+        };
+        let (text, _) = live_kontext_mit_didaktik(&v, view, None, &[], jetzt);
+        assert!(text.contains("Offenes Fach: Optik"), "{text}");
+        assert!(text.contains("Offenes Blatt: Übungsblatt 1"), "{text}");
+        assert!(text.contains("Offene Datei: Optik/Blatt1.pdf"), "{text}");
+        assert!(
+            text.contains("Begleit-Modus: neben dem Brett liegt Optik/Blatt1.pdf")
+                && text.contains("Seite 2")
+                && text.contains("Snelliussches Gesetz"),
+            "{text}"
+        );
+
+        // Held-back exam PDF must never leak into blatt, datei, or begleit.
+        let view_geheim = lern_core::buehne::Zustand {
+            ansicht: "tutor-seite".into(),
+            brett: Some(lern_core::buehne::BrettSicht {
+                id: brett.id,
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            pdf: Some(lern_core::buehne::PdfStelle {
+                datei: "Optik/Geheim.pdf".into(),
+                seite: 1,
+                markierung: None,
+            }),
+            ..Default::default()
+        };
+        let (text_geheim, _) = live_kontext_mit_didaktik(&v, view_geheim, None, &[], jetzt);
+        assert!(!text_geheim.contains("Geheimklausur"), "{text_geheim}");
+        assert!(!text_geheim.contains("Geheim.pdf"), "{text_geheim}");
+    }
+
+    #[test]
+    fn live_werkzeuge_refreshes_fachgrenze_per_turn_and_blocks_pdf_stage_on_active_board() {
+        use lern_core::dialog::Werkzeugkasten;
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = Local::now().fixed_offset();
+
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("Optik")).unwrap();
+        std::fs::create_dir(drive.path().join("Mechanik")).unwrap();
+        std::fs::write(drive.path().join("Optik/Optik.pdf"), b"%PDF-1.4\n").unwrap();
+        std::fs::write(drive.path().join("Mechanik/Mechanik.pdf"), b"%PDF-1.4\n").unwrap();
+        let vid = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
+        for c in ["Optik", "Mechanik"] {
+            lern_core::dateien::schalter_setzen(
+                &v,
+                vid,
+                c,
+                lern_core::dateien::Schalter::Cortex,
+                true,
+            )
+            .unwrap();
+        }
+        let brett_optik = lern_core::bretter::whiteboards::anlegen(&v, "Optik", jetzt).unwrap();
+        let brett_mech = lern_core::bretter::whiteboards::anlegen(&v, "Mechanik", jetzt).unwrap();
+        let skills = skills::waehle(skills::FREI);
+
+        // Without an active board, zeige_pdf stays available.
+        let ohne = live_werkzeuge(&v, &skills, None, jetzt).unwrap();
+        assert!(
+            ohne.werkzeuge().iter().any(|w| w.name == "zeige_pdf"),
+            "zeige_pdf should be offered without an active board"
+        );
+
+        // With Optik board active on stage: zeige_pdf is blocked and Fachgrenze is Optik.
+        let z_optik = lern_core::buehne::Zustand {
+            ansicht: "tutor-seite".into(),
+            brett: Some(lern_core::buehne::BrettSicht {
+                id: brett_optik.id.clone(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..Default::default()
+        };
+        lern_core::buehne::zustand_schreiben(&v, &z_optik, jetzt).unwrap();
+        let mut k1 = live_werkzeuge(&v, &skills, Some(&brett_optik.id), jetzt).unwrap();
+        assert!(
+            !k1.werkzeuge().iter().any(|w| w.name == "zeige_pdf"),
+            "zeige_pdf must be removed while a board is active"
+        );
+        let res1 = k1.ausfuehren(&WerkzeugAufruf {
+            id: "t1".into(),
+            name: "zeige_pdf".into(),
+            eingabe: serde_json::json!({"quelle": "Mechanik/Mechanik.pdf", "seite": 1}),
+        });
+        assert!(res1.fehler, "zeige_pdf must fail while board is active");
+
+        // Switch active board on stage to Mechanik: next turn gets a fresh Fachgrenze for Mechanik.
+        let z_mech = lern_core::buehne::Zustand {
+            ansicht: "tutor-seite".into(),
+            brett: Some(lern_core::buehne::BrettSicht {
+                id: brett_mech.id.clone(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..Default::default()
+        };
+        lern_core::buehne::zustand_schreiben(&v, &z_mech, jetzt).unwrap();
+        let k2 = live_werkzeuge(&v, &skills, Some(&brett_optik.id), jetzt).unwrap();
+        assert!(
+            !k2.werkzeuge().iter().any(|w| w.name == "zeige_pdf"),
+            "zeige_pdf must stay removed on new active board"
+        );
+        // Verify fresh Fachgrenze via aktuelles_brett -> Mechanik.
+        let grenze = Fachgrenze::neu(
+            &v,
+            aktuelles_brett(&v, Some(&brett_optik.id), jetzt).as_deref(),
+            None,
+        );
+        assert_eq!(grenze.aktiv.as_deref(), Some("Mechanik"));
+    }
+
+    #[test]
+    fn merke_live_vorhaben_drops_stale_proposals_when_frei_stand_changed() {
+        use lern_core::dialog::Werkzeugkasten;
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let mut kasten = TutorKasten::neu(
+            vault,
+            &skills::waehle(skills::FREI),
+            Local::now().fixed_offset(),
+        )
+        .unwrap();
+        let res = kasten.ausfuehren(&WerkzeugAufruf {
+            id: "1".into(),
+            name: "eingang_vorschlag".into(),
+            eingabe: serde_json::json!({"titel": "Alt", "text": "Vorschlag"}),
+        });
+        assert!(!res.fehler, "{}", res.text);
+        let vorhaben = kasten.vorhaben();
+        assert_eq!(vorhaben.len(), 1);
+
+        let tutor = TutorState::default();
+        let stand = tutor.frei_stand.load(Ordering::SeqCst);
+        let behalten = merke_live_vorhaben(&tutor, stand, vorhaben);
+        assert_eq!(behalten.len(), 1);
+        assert!(sperre(&tutor.wartend).contains_key(&vorhaben[0].id));
+
+        // Leaving the chat increments frei_stand and clears wartend.
+        tutor.vergiss_frei();
+        let veraltet = merke_live_vorhaben(&tutor, stand, vorhaben);
+        assert!(veraltet.is_empty());
+        assert!(sperre(&tutor.wartend).is_empty());
+    }
+
+    #[test]
+    fn zero_output_rate_does_not_panic_in_echo_window_calculation() {
+        struct NullRateAusgabe;
+        impl Ausgabe for NullRateAusgabe {
+            fn gib(&self, _: &[f32]) {}
+            fn freigeben(&self) {}
+            fn uebrig(&self) -> usize {
+                120
+            }
+            fn rate(&self) -> u32 {
+                0
+            }
+            fn still(&self) {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let skills = skills::waehle(skills::FREI);
+        let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
+        let ende = Arc::new(AtomicBool::new(false));
+        let mic = Box::new(FakeMic {
+            chunks: VecDeque::from([vec![0.1; 160]]),
+            fertig: Some(Arc::clone(&ende)),
+            nach_stimme: None,
+        });
+        let mut sender = FakeSchreiber {
+            ton_samples: Arc::default(),
+            ton_spitze: Arc::default(),
+            ausgefuehrt: Arc::default(),
+            beantwortet: std::collections::HashSet::new(),
+        };
+        let mut receiver = EinmalLeser(VecDeque::new());
+        let vault_neu = vault;
+        let skills_neu = skills;
+        let res = warte_auf(gemini_loop(
+            mic,
+            Arc::new(NullRateAusgabe),
+            &mut sender,
+            &mut receiver,
+            tools,
+            move |zeit| TutorKasten::neu(vault_neu.clone(), &skills_neu, zeit),
+            &ende,
+            &Regeln::default(),
+            || true,
+            |_| {},
+            |_, _, _, _, _| Ok(()),
+        ));
+        assert_eq!(res, Ok(()));
     }
 }

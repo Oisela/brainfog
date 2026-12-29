@@ -5,7 +5,8 @@
 //! What it costs is booked as it is reported, apart from the brain's budget
 //! (`ki::buche_stimme`). No audio is stored anywhere.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as B64;
@@ -156,6 +157,8 @@ pub enum Live {
     Gesagt(String),
     /// Tools it wants; answer with [`LiveSender::antworte`].
     Werkzeuge(Vec<WerkzeugAufruf>),
+    /// Tool calls cancelled by the server (e.g. user barge-in); never send `toolResponse` for them.
+    WerkzeugeAbgebrochen(Vec<String>),
     /// the user spoke into its answer: stop playing what is left.
     Unterbrochen,
     /// Its turn is over.
@@ -349,10 +352,12 @@ impl GeminiLive {
             let verlauf = json!({"clientContent": {"turns": inhalte, "turnComplete": false}});
             ws_sende(&mut senke, Message::text(verlauf.to_string()), sende_frist).await?;
         }
+        let abgebrochen = Arc::new(Mutex::new(HashSet::new()));
         Ok((
             LiveSender {
                 senke,
                 answered: HashMap::new(),
+                abgebrochen: Arc::clone(&abgebrochen),
                 sende_frist,
             },
             LiveEmpfaenger {
@@ -360,6 +365,7 @@ impl GeminiLive {
                 vault: vault.clone(),
                 modell: self.konfig.modell.clone(),
                 wartend: VecDeque::new(),
+                abgebrochen,
             },
         ))
     }
@@ -368,6 +374,7 @@ impl GeminiLive {
 /// The sending half of a Gemini Live conversation.
 pub struct LiveSender {
     answered: HashMap<String, Value>,
+    abgebrochen: Arc<Mutex<HashSet<String>>>,
     senke: WsSenke,
     sende_frist: Duration,
 }
@@ -400,6 +407,26 @@ impl LiveSender {
         self.sende(bild_nachricht(jpeg_bytes)).await
     }
 
+    /// Marks tool call IDs cancelled by `toolCallCancellation` so no `toolResponse` is sent for them.
+    pub fn verwerfe(&mut self, ids: &[String]) {
+        let mut g = self.abgebrochen.lock().unwrap_or_else(|e| e.into_inner());
+        for id in ids {
+            if !id.is_empty() {
+                g.insert(id.clone());
+                self.answered.remove(id);
+            }
+        }
+    }
+
+    fn ist_abgebrochen(&self, id: &str) -> bool {
+        !id.is_empty()
+            && self
+                .abgebrochen
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(id)
+    }
+
     /// Runs the tools through `kasten`, the same tools and limits as on every other way, and
     /// hands the results back.
     pub async fn antworte<K: Werkzeugkasten>(
@@ -407,24 +434,29 @@ impl LiveSender {
         kasten: &mut K,
         aufrufe: &[WerkzeugAufruf],
     ) -> Result<(), HttpFehler> {
-        let antworten: Vec<Value> = aufrufe
-            .iter()
-            .map(|a| {
-                if let Some(response) = self.answered.get(&a.id) {
-                    return response.clone();
-                }
-                let teil = ergebnisse(kasten, std::slice::from_ref(a)).pop().unwrap();
-                let Teil::Ergebnis { text, fehler, .. } = teil else {
-                    unreachable!("ergebnisse gives only results");
-                };
-                let schluessel = if fehler { "error" } else { "output" };
-                let response = json!({"id": a.id, "name": a.name, "response": {schluessel: text}});
-                if !a.id.is_empty() {
-                    self.answered.insert(a.id.clone(), response.clone());
-                }
-                response
-            })
-            .collect();
+        let mut antworten = Vec::new();
+        for a in aufrufe {
+            if self.ist_abgebrochen(&a.id) {
+                continue;
+            }
+            if let Some(response) = self.answered.get(&a.id) {
+                antworten.push(response.clone());
+                continue;
+            }
+            let teil = ergebnisse(kasten, std::slice::from_ref(a)).pop().unwrap();
+            let Teil::Ergebnis { text, fehler, .. } = teil else {
+                unreachable!("ergebnisse gives only results");
+            };
+            let schluessel = if fehler { "error" } else { "output" };
+            let response = json!({"id": a.id, "name": a.name, "response": {schluessel: text}});
+            if !a.id.is_empty() {
+                self.answered.insert(a.id.clone(), response.clone());
+            }
+            antworten.push(response);
+        }
+        if antworten.is_empty() {
+            return Ok(());
+        }
         self.sende(json!({"toolResponse": {"functionResponses": antworten}}))
             .await
     }
@@ -436,21 +468,29 @@ impl LiveSender {
         mut kasten: K,
         aufrufe: &[WerkzeugAufruf],
     ) -> Result<K, HttpFehler> {
+        let aktiv: Vec<&WerkzeugAufruf> = aufrufe
+            .iter()
+            .filter(|a| !self.ist_abgebrochen(&a.id))
+            .collect();
+        if aktiv.is_empty() {
+            return Ok(kasten);
+        }
         let mut offen = Vec::new();
-        let mut geplant = std::collections::HashSet::new();
-        for a in aufrufe {
+        let mut geplant = HashSet::new();
+        for a in &aktiv {
             if self.answered.contains_key(&a.id) {
                 continue;
             }
             if !a.id.is_empty() && !geplant.insert(a.id.clone()) {
                 continue;
             }
-            offen.push(a.clone());
+            offen.push((*a).clone());
         }
         let mut neu = VecDeque::new();
         if !offen.is_empty() {
+            let auftraege = offen.clone();
             let (zurueck, teile) = tokio::task::spawn_blocking(move || {
-                let teile = ergebnisse(&mut kasten, &offen);
+                let teile = ergebnisse(&mut kasten, &auftraege);
                 (kasten, teile)
             })
             .await
@@ -458,25 +498,33 @@ impl LiveSender {
             kasten = zurueck;
             neu.extend(teile);
         }
-        let antworten: Vec<Value> = aufrufe
+        let mut ohne_id = VecDeque::new();
+        for (a, teil) in offen.into_iter().zip(neu) {
+            let Teil::Ergebnis { text, fehler, .. } = teil else {
+                unreachable!("ergebnisse gives only results");
+            };
+            let schluessel = if fehler { "error" } else { "output" };
+            let response = json!({"id": a.id, "name": a.name, "response": {schluessel: text}});
+            if a.id.is_empty() {
+                ohne_id.push_back(response);
+            } else if !self.ist_abgebrochen(&a.id) {
+                self.answered.insert(a.id, response);
+            }
+        }
+        let antworten: Vec<Value> = aktiv
             .iter()
-            .map(|a| {
-                if let Some(response) = self.answered.get(&a.id) {
-                    return response.clone();
+            .filter(|a| !self.ist_abgebrochen(&a.id))
+            .filter_map(|a| {
+                if a.id.is_empty() {
+                    ohne_id.pop_front()
+                } else {
+                    self.answered.get(&a.id).cloned()
                 }
-                let Teil::Ergebnis { text, fehler, .. } =
-                    neu.pop_front().expect("one result per uncached call")
-                else {
-                    unreachable!("ergebnisse gives only results");
-                };
-                let schluessel = if fehler { "error" } else { "output" };
-                let response = json!({"id": a.id, "name": a.name, "response": {schluessel: text}});
-                if !a.id.is_empty() {
-                    self.answered.insert(a.id.clone(), response.clone());
-                }
-                response
             })
             .collect();
+        if antworten.is_empty() {
+            return Ok(kasten);
+        }
         self.sende(json!({"toolResponse": {"functionResponses": antworten}}))
             .await?;
         Ok(kasten)
@@ -510,6 +558,7 @@ pub struct LiveEmpfaenger {
     vault: Vault,
     modell: String,
     wartend: VecDeque<Live>,
+    abgebrochen: Arc<Mutex<HashSet<String>>>,
 }
 
 impl LiveEmpfaenger {
@@ -532,8 +581,14 @@ impl LiveEmpfaenger {
             }
             match self.quelle.next().await {
                 Some(Ok(m @ (Message::Text(_) | Message::Binary(_)))) => {
-                    self.wartend
-                        .extend(live_aus(m.to_text().map_err(ws_netz)?)?);
+                    let teile = live_aus(m.to_text().map_err(ws_netz)?)?;
+                    for teil in &teile {
+                        if let Live::WerkzeugeAbgebrochen(ids) = teil {
+                            let mut g = self.abgebrochen.lock().unwrap_or_else(|e| e.into_inner());
+                            g.extend(ids.iter().filter(|id| !id.is_empty()).cloned());
+                        }
+                    }
+                    self.wartend.extend(teile);
                 }
                 Some(Ok(Message::Close(Some(r)))) if r.code != CloseCode::Normal => {
                     return Err(geschlossen(Some(&r)).into())
@@ -594,6 +649,17 @@ pub fn live_aus(roh: &str) -> Result<Vec<Live>, HttpFehler> {
                 })
                 .collect(),
         ));
+    }
+    if let Some(ids) = v["toolCallCancellation"]["ids"].as_array() {
+        let ids: Vec<String> = ids
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !ids.is_empty() {
+            aus.push(Live::WerkzeugeAbgebrochen(ids));
+        }
     }
     if v["usageMetadata"].is_object() {
         aus.push(Live::Kosten(live_kosten_usd(&v["usageMetadata"])));
@@ -1570,6 +1636,7 @@ mod tests {
     async fn live_sender_sende_timeout_bricht_haenger_ab() {
         let mut sender = LiveSender {
             answered: HashMap::new(),
+            abgebrochen: Arc::default(),
             senke: Box::pin(HaengendeSenke),
             sende_frist: Duration::from_millis(60),
         };
@@ -1581,5 +1648,165 @@ mod tests {
             matches!(err, HttpFehler::Netz(ref m) if m.contains("Zeitüberschreitung")),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn live_aus_parses_tool_call_cancellation_ids() {
+        let abbruch = json!({"toolCallCancellation": {"ids": ["c1", "c2"]}});
+        assert_eq!(
+            live_aus(&abbruch.to_string()).unwrap(),
+            [Live::WerkzeugeAbgebrochen(vec!["c1".into(), "c2".into()])]
+        );
+        let leer = json!({"toolCallCancellation": {"ids": ["", 42]}});
+        assert!(live_aus(&leer.to_string()).unwrap().is_empty());
+        assert!(live_aus(r#"{"toolCallCancellation":{}}"#)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn live_sender_drops_cancelled_tool_calls_without_sending_tool_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let wahl = skills::waehle(FREI);
+        let setup_kasten = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+
+        let (gestartet_tx, gestartet_rx) = tokio::sync::oneshot::channel::<()>();
+        let (weiter_tx, weiter_rx) = std::sync::mpsc::channel::<()>();
+
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let dienst = tokio::spawn(async move {
+            let (leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
+            let mut ws =
+                crate::test_timeout("ws handshake", tokio_tungstenite::accept_async(leitung))
+                    .await
+                    .unwrap();
+            let _setup = json_von(&mut ws).await;
+            ws.send(Message::text(r#"{"setupComplete":{}}"#))
+                .await
+                .unwrap();
+
+            // 1) Pre-cancelled tool call: client must not send any toolResponse.
+            let pre = json!({"toolCall": {"functionCalls": [
+                {"id": "c-pre", "name": "wo_bin_ich", "args": {}}
+            ]}});
+            ws.send(Message::text(pre.to_string())).await.unwrap();
+
+            // 2) In-flight partial cancellation: c-mid is cancelled while tool runs; only c-keep gets a response.
+            let mid = json!({"toolCall": {"functionCalls": [
+                {"id": "c-mid", "name": "wo_bin_ich", "args": {}},
+                {"id": "c-keep", "name": "wo_bin_ich", "args": {}}
+            ]}});
+            ws.send(Message::text(mid.to_string())).await.unwrap();
+            crate::test_timeout("tool started", gestartet_rx)
+                .await
+                .unwrap();
+            ws.send(Message::text(
+                json!({"toolCallCancellation": {"ids": ["c-mid"]}}).to_string(),
+            ))
+            .await
+            .unwrap();
+
+            // Server must receive ONLY c-keep in toolResponse (no c-pre, no c-mid).
+            let antwort = json_von(&mut ws).await;
+            let text_marker = json_von(&mut ws).await;
+            ws.close(None).await.unwrap();
+            (antwort, text_marker)
+        });
+
+        let live = GeminiLive::neu(
+            "g-test",
+            GeminiLiveKonfig {
+                basis_url: format!("http://{adresse}"),
+                modell: "live-test".into(),
+                ..Default::default()
+            },
+        );
+        let (mut sender, mut empfaenger) = live
+            .verbinde(&v, &setup_kasten, &wahl, "", &[])
+            .await
+            .unwrap();
+
+        // 1) Pre-cancelled call: must not execute or send toolResponse.
+        let Some(Live::Werkzeuge(pre_calls)) = empfaenger.naechstes().await.unwrap() else {
+            panic!("expected pre tool call");
+        };
+        sender.verwerfe(&["c-pre".into()]);
+        struct NieAusfuehren;
+        impl Werkzeugkasten for NieAusfuehren {
+            fn werkzeuge(&self) -> Vec<lern_core::dialog::WerkzeugDef> {
+                Vec::new()
+            }
+            fn ausfuehren(&mut self, _: &WerkzeugAufruf) -> lern_core::dialog::Ergebnis {
+                panic!("cancelled tool must not execute");
+            }
+        }
+        sender
+            .antworte(&mut NieAusfuehren, &pre_calls)
+            .await
+            .unwrap();
+
+        // 2) Mid-execution cancellation: c-mid cancelled while spawn_blocking runs.
+        let Some(Live::Werkzeuge(mid_calls)) = empfaenger.naechstes().await.unwrap() else {
+            panic!("expected mid tool calls");
+        };
+        struct LangsamKasten {
+            gestartet: Option<tokio::sync::oneshot::Sender<()>>,
+            weiter: std::sync::mpsc::Receiver<()>,
+        }
+        impl Werkzeugkasten for LangsamKasten {
+            fn werkzeuge(&self) -> Vec<lern_core::dialog::WerkzeugDef> {
+                Vec::new()
+            }
+            fn ausfuehren(&mut self, a: &WerkzeugAufruf) -> lern_core::dialog::Ergebnis {
+                if let Some(tx) = self.gestartet.take() {
+                    let _ = tx.send(());
+                    let _ = self.weiter.recv_timeout(Duration::from_secs(5));
+                }
+                lern_core::dialog::Ergebnis::gut(format!("ok:{}", a.id))
+            }
+        }
+        let kasten = LangsamKasten {
+            gestartet: Some(gestartet_tx),
+            weiter: weiter_rx,
+        };
+        let mut gesehen_abbruch = None;
+        {
+            let mut antwort_fut = Box::pin(sender.antworte_blockierend(kasten, &mid_calls));
+            loop {
+                tokio::select! {
+                    res = &mut antwort_fut => {
+                        res.unwrap();
+                        break;
+                    }
+                    ev = empfaenger.naechstes(), if gesehen_abbruch.is_none() => {
+                        gesehen_abbruch = ev.unwrap();
+                        let _ = weiter_tx.send(());
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            gesehen_abbruch,
+            Some(Live::WerkzeugeAbgebrochen(vec!["c-mid".into()]))
+        );
+        // If a pre-cancelled or fully-cancelled call had leaked a toolResponse, text_marker would mismatch.
+        sender.sende_text("danach").await.unwrap();
+
+        let (antwort, text_marker) = dienst.await.unwrap();
+        let responses = antwort["toolResponse"]["functionResponses"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            responses.len(),
+            1,
+            "cancelled id must be omitted: {antwort}"
+        );
+        assert_eq!(responses[0]["id"], "c-keep");
+        assert_eq!(text_marker["realtimeInput"]["text"], "danach");
     }
 }
