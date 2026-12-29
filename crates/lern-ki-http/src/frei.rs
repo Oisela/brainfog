@@ -375,7 +375,7 @@ pub async fn vorbereiten_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     bilder: &[Foto],
     text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<FreiAntwort, TutorFehler> {
-    frei_zug_innen(
+    vorbereiten_zug_mit_optionen(
         anbieter,
         vault,
         kasten,
@@ -386,7 +386,27 @@ pub async fn vorbereiten_zug<A: Anbieter, K: Werkzeugkasten + Send>(
         bilder,
         FreiOptionen::default(),
         text,
-        true,
+    )
+    .await
+}
+
+/// Like [`vorbereiten_zug`], forwarding per-turn effort, system guardrails, extra tools, and
+/// didactic state into the preparation loop.
+#[allow(clippy::too_many_arguments)]
+pub async fn vorbereiten_zug_mit_optionen<A: Anbieter, K: Werkzeugkasten + Send>(
+    anbieter: &A,
+    vault: &Vault,
+    kasten: &mut K,
+    wahl: &[Skill],
+    kontext: &str,
+    verlauf: &[Austausch],
+    frage: &str,
+    bilder: &[Foto],
+    optionen: FreiOptionen<'_>,
+    text: &mut (dyn FnMut(&str) + Send),
+) -> Result<FreiAntwort, TutorFehler> {
+    frei_zug_innen(
+        anbieter, vault, kasten, wahl, kontext, verlauf, frage, bilder, optionen, text, true,
     )
     .await
 }
@@ -1055,5 +1075,193 @@ mod tests {
         assert!(!r_leer.text.contains("Alles klar?"), "{}", r_leer.text);
         assert_eq!(r_leer.text, FREI_OHNE_ANTWORT);
         assert_eq!(*empfangen_leer.lock().unwrap(), vec![FREI_OHNE_ANTWORT]);
+    }
+
+    #[tokio::test]
+    async fn vorbereiten_zug_mit_optionen_forwards_aufwand_system_denker_and_didaktik() {
+        use lern_core::didaktik_policy::{LernProfil, ZugEreignis, REGIE_KOPF};
+        use lern_core::ki::Verbrauch;
+        use serde_json::json;
+        use std::sync::{Arc, Mutex};
+
+        struct DummyKasten;
+        impl Werkzeugkasten for DummyKasten {
+            fn werkzeuge(&self) -> Vec<WerkzeugDef> {
+                Vec::new()
+            }
+            fn ausfuehren(&mut self, _: &WerkzeugAufruf) -> Ergebnis {
+                Ergebnis::gut("ok")
+            }
+        }
+
+        struct DenkerSpion {
+            aufrufe: Arc<Mutex<Vec<String>>>,
+        }
+        impl ZusatzWerkzeug for DenkerSpion {
+            fn def(&self) -> WerkzeugDef {
+                WerkzeugDef {
+                    name: "denker_fragen".into(),
+                    beschreibung: "Denker fragen".into(),
+                    schema: json!({"type": "object"}),
+                }
+            }
+            fn ausfuehren<'a>(
+                &'a mut self,
+                eingabe: &'a serde_json::Value,
+            ) -> Pin<Box<dyn Future<Output = (Ergebnis, f64)> + Send + 'a>> {
+                let aufrufe = Arc::clone(&self.aufrufe);
+                let text = eingabe.to_string();
+                Box::pin(async move {
+                    aufrufe.lock().unwrap().push(text);
+                    (Ergebnis::gut("Denker-Hinweis"), 0.02)
+                })
+            }
+        }
+
+        #[derive(Default)]
+        struct Gesehen {
+            aufwaende: Vec<Option<String>>,
+            systeme: Vec<String>,
+            werkzeuge: Vec<Vec<String>>,
+        }
+
+        struct VorbereitenSpion {
+            gesehen: Arc<Mutex<Gesehen>>,
+        }
+        impl Anbieter for VorbereitenSpion {
+            fn modell_name(&self) -> &str {
+                "test-vorbereiten"
+            }
+            fn antwort_grenze(&self) -> u32 {
+                1024
+            }
+            fn schaetze_bitte(&self, _: &Bitte) -> u64 {
+                100
+            }
+            fn sende_bitte(
+                &self,
+                bitte: &Bitte,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> impl Future<Output = Result<Zug, crate::HttpFehler>> + Send {
+                self.sende_bitte_mit_aufwand(bitte, None, text)
+            }
+            fn sende_bitte_mit_aufwand(
+                &self,
+                bitte: &Bitte,
+                aufwand: Option<&str>,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> impl Future<Output = Result<Zug, crate::HttpFehler>> + Send {
+                let runde = {
+                    let mut g = self.gesehen.lock().unwrap();
+                    g.aufwaende.push(aufwand.map(str::to_string));
+                    g.systeme.push(bitte.system.clone());
+                    g.werkzeuge
+                        .push(bitte.werkzeuge.iter().map(|w| w.name.clone()).collect());
+                    g.aufwaende.len()
+                };
+                let zug = match runde {
+                    // Round 1: call `denker_fragen` without text.
+                    1 => Zug {
+                        modell: "test-vorbereiten".into(),
+                        text: String::new(),
+                        aufrufe: vec![WerkzeugAufruf {
+                            id: "call_denker".into(),
+                            name: "denker_fragen".into(),
+                            eingabe: json!({"frage": "Herleitung pruefen"}),
+                        }],
+                        stop: Stop::Werkzeug,
+                        verbrauch: Verbrauch::default(),
+                        roh: None,
+                    },
+                    // Round 2: end without text so the mandatory final text-only plan round runs.
+                    2 => Zug {
+                        modell: "test-vorbereiten".into(),
+                        text: String::new(),
+                        aufrufe: Vec::new(),
+                        stop: Stop::Ende,
+                        verbrauch: Verbrauch::default(),
+                        roh: None,
+                    },
+                    // Round 3: final text-only plan round.
+                    _ => {
+                        let plan = "1. Einstieg\n2. Herleitung";
+                        text(plan);
+                        Zug {
+                            modell: "test-vorbereiten".into(),
+                            text: plan.into(),
+                            aufrufe: Vec::new(),
+                            stop: Stop::Ende,
+                            verbrauch: Verbrauch::default(),
+                            roh: None,
+                        }
+                    }
+                };
+                async move { Ok(zug) }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let wahl = skills::waehle(&["frei"]);
+        let mut kasten = DummyKasten;
+        let denker_aufrufe = Arc::new(Mutex::new(Vec::new()));
+        let mut denker = DenkerSpion {
+            aufrufe: Arc::clone(&denker_aufrufe),
+        };
+        let gesehen = Arc::new(Mutex::new(Gesehen::default()));
+        let spion = VorbereitenSpion {
+            gesehen: Arc::clone(&gesehen),
+        };
+        let mut didaktik = DidaktikState::neu("Optik", &LernProfil::default());
+        didaktik.schritt(&ZugEreignis::default());
+
+        let antwort = vorbereiten_zug_mit_optionen(
+            &spion,
+            &v,
+            &mut kasten,
+            &wahl,
+            "",
+            &[],
+            "Bereite eine Lektion zu Optik vor.",
+            &[],
+            FreiOptionen {
+                aufwand: Some("high"),
+                system_zusatz:
+                    "\n\n# A/B-Wahlen\n<daten art=\"ab_wahlen\">\n- G2 optik: Variante A\n</daten>",
+                zusatz_werkzeug: Some(&mut denker),
+                didaktik: Some(&didaktik),
+            },
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(antwort.text, "1. Einstieg\n2. Herleitung");
+        assert_eq!(denker_aufrufe.lock().unwrap().len(), 1);
+        assert!(antwort.kosten_usd >= 0.02);
+
+        let g = gesehen.lock().unwrap();
+        assert_eq!(
+            g.aufwaende.len(),
+            3,
+            "tool round + empty round + final plan round"
+        );
+        assert!(
+            g.aufwaende.iter().all(|a| a.as_deref() == Some("high")),
+            "aufwand must reach every round including final plan round: {:?}",
+            g.aufwaende
+        );
+        for sys in &g.systeme {
+            assert!(sys.contains("# A/B-Wahlen"), "system_zusatz missing: {sys}");
+            assert!(sys.contains(REGIE_KOPF), "didaktik missing: {sys}");
+        }
+        assert!(
+            g.werkzeuge
+                .iter()
+                .all(|ws| ws.iter().any(|w| w == "denker_fragen")),
+            "denker_fragen must be exposed: {:?}",
+            g.werkzeuge
+        );
     }
 }

@@ -1400,6 +1400,9 @@ pub async fn frage(
     } else {
         WiederholungRef::default()
     };
+    let sitzung = tutor.frei.lock().unwrap_or_else(|e| e.into_inner()).id();
+    let system_zusatz =
+        crate::tutor_frei::assembler_system_zusatz(&vault, sitzung, system_zusatz, None, &[]);
     let (argumente, eingabe, dateien) = vorbereitet_mit_zusatz(
         modell,
         aufwand,
@@ -1418,7 +1421,7 @@ pub async fn frage(
         &kontext,
         &skills::gemerkt_fuer_kontext(&vault, &kontext),
         &redemenge.abschnitt(false),
-        system_zusatz,
+        &system_zusatz,
         didaktik,
         &verlauf,
         &frage_fuer_modell,

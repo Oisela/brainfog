@@ -247,12 +247,31 @@ impl GeminiLive {
         verlauf: &[Austausch],
         didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
     ) -> Result<(LiveSender, LiveEmpfaenger), TutorFehler> {
+        self.verbinde_mit_zusatz(vault, kasten, wahl, kontext, verlauf, "", didaktik)
+            .await
+    }
+
+    /// Like [`Self::verbinde_mit_didaktik`], appending `system_zusatz` (e.g. G2/G3/ACE/routing
+    /// blocks from `lern-agent::assembler`) outside `<daten art="ansicht">` and before
+    /// `# Didaktik-Regie`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn verbinde_mit_zusatz<K: Werkzeugkasten>(
+        &self,
+        vault: &Vault,
+        kasten: &K,
+        wahl: &[Skill],
+        kontext: &str,
+        verlauf: &[Austausch],
+        system_zusatz: &str,
+        didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
+    ) -> Result<(LiveSender, LiveEmpfaenger), TutorFehler> {
         self.verbinde_mit_fristen(
             vault,
             kasten,
             wahl,
             kontext,
             verlauf,
+            system_zusatz,
             didaktik,
             LIVE_SETUP_TIMEOUT,
             LIVE_SENDE_TIMEOUT,
@@ -268,6 +287,7 @@ impl GeminiLive {
         wahl: &[Skill],
         kontext: &str,
         verlauf: &[Austausch],
+        system_zusatz: &str,
         didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
         setup_frist: Duration,
         sende_frist: Duration,
@@ -280,6 +300,9 @@ impl GeminiLive {
         let nutzer = skills::gemerkt_fuer_kontext(vault, kontext);
         let mut system = skills::system_text_schichten(wahl, kontext, &nutzer)
             + &lern_core::redemenge::abschnitt_jetzt(vault);
+        if !system_zusatz.is_empty() {
+            system.push_str(system_zusatz);
+        }
         lern_core::didaktik_policy::regie_anhaengen(&mut system, didaktik);
         let body = bitte_aus(
             &Bitte {
@@ -860,22 +883,33 @@ mod tests {
             },
         );
         let (_sender, _empfaenger) = live
-            .verbinde_mit_didaktik(&v, &kasten, &wahl, "Offenes Brett: Optik", &[], Some(&d))
+            .verbinde_mit_zusatz(
+                &v,
+                &kasten,
+                &wahl,
+                "Offenes Brett: Optik",
+                &[],
+                "\n\n# A/B-Wahlen\n<daten art=\"ab_wahlen\">\n- G2 optik: Variante A\n</daten>",
+                Some(&d),
+            )
             .await
             .unwrap();
         let setup = dienst.await.unwrap();
         let sys = setup["setup"]["systemInstruction"]["parts"][0]["text"]
             .as_str()
             .unwrap();
+        let ab_pos = sys
+            .find("# A/B-Wahlen")
+            .expect("# A/B-Wahlen missing in Gemini Live systemInstruction");
         let regie_pos = sys
             .find(lern_core::didaktik_policy::REGIE_KOPF)
             .expect("REGIE_KOPF missing in Gemini Live systemInstruction");
-        let daten_ende = sys
-            .rfind("</daten>")
+        let ansicht_ende = sys
+            .find("</daten>")
             .expect("</daten> missing for ansicht block");
         assert!(
-            regie_pos > daten_ende,
-            "REGIE_KOPF must appear outside <daten art=\"ansicht\">: {sys}"
+            ab_pos > ansicht_ende && regie_pos > ab_pos,
+            "system_zusatz must sit after ansicht and before REGIE_KOPF: {sys}"
         );
         assert_eq!(
             sys.matches(lern_core::didaktik_policy::REGIE_KOPF).count(),
@@ -1485,6 +1519,7 @@ mod tests {
                 &wahl,
                 "",
                 &[],
+                "",
                 None,
                 Duration::from_millis(60),
                 Duration::from_secs(2),
