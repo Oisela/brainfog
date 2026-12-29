@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bereich } from "../../../typen/PdfBereich";
 import type { Gliederung, PdfLink } from "../ansichten/pdf-laden";
 import { PdfFenster } from "../ansichten/PdfFenster";
+import { Dialog } from "../design/Dialog";
 import { berechnePinBereich, pinBereichAusAuswahl, pinStreifenGroesse } from "./PdfPin";
 
 const dokument = vi.hoisted(() => ({
@@ -255,6 +256,88 @@ describe("PdfFenster: Anpinnen (0.8.89, FB3122-PDF-ANPINNEN)", () => {
     expect(wurzel.querySelector(".pdf-pin-hinweis")).toBeNull();
     // Existing pin stays intact
     expect(wurzel.querySelector(".pdf-pin-streifen")).not.toBeNull();
+  });
+
+  it("lets Escape close an overlying Dialog and ignores modified or fullscreen Escape while pin mode is active", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 600, height: 900 } as DOMRect);
+    const onDialogSchliessen = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+
+    const renderMitDialog = (dialogOffen: boolean) =>
+      root.render(
+        <>
+          <PdfFenster datei="skript.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} />
+          {dialogOffen && (
+            <Dialog label="Feedback" onSchliessen={onDialogSchliessen}>
+              <button type="button">OK</button>
+            </Dialog>
+          )}
+        </>,
+      );
+
+    await act(async () => renderMitDialog(false));
+    await act(async () => nahe([{ target: blatt(1), isIntersecting: true }]));
+
+    // Activate pin selection mode first (registers PdfFenster capture listener before Dialog mounts)
+    await act(async () => pinKnopf().click());
+    expect(pinKnopf().getAttribute("aria-pressed")).toBe("true");
+
+    // Open a Dialog on top -> Escape must close the Dialog and keep pin mode untouched
+    await act(async () => renderMitDialog(true));
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(onDialogSchliessen).toHaveBeenCalledTimes(1);
+    expect(pinKnopf().getAttribute("aria-pressed")).toBe("true");
+    expect(wurzel.querySelector(".pdf-pin-hinweis")).not.toBeNull();
+
+    // Unmount dialog again
+    await act(async () => renderMitDialog(false));
+
+    // Modified Escape (Alt/Ctrl/Meta/Shift) must not cancel pin mode
+    for (const mod of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+      await act(async () =>
+        void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...mod })),
+      );
+      expect(pinKnopf().getAttribute("aria-pressed")).toBe("true");
+    }
+
+    // Fullscreen Escape must not cancel pin mode
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, value: wurzel });
+    try {
+      await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      expect(pinKnopf().getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      delete (document as unknown as Record<string, unknown>).fullscreenElement;
+    }
+
+    // Plain Escape without dialog/fullscreen/modifiers cancels pin mode
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(pinKnopf().getAttribute("aria-pressed")).toBe("false");
+    expect(wurzel.querySelector(".pdf-pin-hinweis")).toBeNull();
+  });
+
+  it("exits active pin mode when behalten enables task framing", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 600, height: 900 } as DOMRect);
+    await oeffne();
+
+    await act(async () => pinKnopf().click());
+    expect(pinKnopf().getAttribute("aria-pressed")).toBe("true");
+    expect(wurzel.querySelector(".pdf-pin-hinweis")).not.toBeNull();
+
+    await act(async () =>
+      root.render(
+        <PdfFenster
+          datei="skript.pdf"
+          seite={1}
+          lesen={async () => new ArrayBuffer(1)}
+          behalten={{ name: "Aufgabe 1a", onRahmen: () => {} }}
+          onFehler={() => {}}
+        />,
+      ),
+    );
+    expect(pinKnopf().getAttribute("aria-pressed")).toBe("false");
+    expect(wurzel.querySelector(".pdf-pin-hinweis")).toBeNull();
   });
 
   it("ignores stale selection after aborted pointer press or file switch and turns off active tools on direct pin", async () => {

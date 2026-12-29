@@ -7,6 +7,7 @@ import { pdfLesen, pdfNotizBearbeiten, pdfNotizLoeschen, pdfNotizSetzen, pdfSchr
 import { arbeitsort } from "../arbeitsort/arbeitsort";
 import { protokolliere } from "../brett/api";
 import { meldePdf } from "../buehne/zustand";
+import { obersterDialog } from "../design/Dialog";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { schreib } from "../einstellungen/speicher";
 import { MARKER_FARBE_KEY, registriereAuswahlAktionen, zuletztMarkerFarbe } from "../feedback/auswahl-aktionen";
@@ -800,8 +801,22 @@ export function PdfFenster({
   useEffect(() => {
     if (!anpinnen) return;
     const taste = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || istTextfeld(e.target)) return;
-      if (fensterRef.current?.closest("[hidden]")) return;
+      if (
+        e.key !== "Escape" ||
+        e.defaultPrevented ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        document.fullscreenElement ||
+        istTextfeld(e.target)
+      ) {
+        return;
+      }
+      const fenster = fensterRef.current;
+      if (!fenster || fenster.closest("[hidden]")) return;
+      const oben = obersterDialog();
+      if (oben && !oben.contains(fenster)) return;
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
@@ -825,6 +840,7 @@ export function PdfFenster({
   useEffect(() => {
     setSchneiden(behaltenName !== undefined);
     setAuswahl(null);
+    if (behaltenName !== undefined) beendePinModus();
   }, [behaltenName]);
   // In shares of the page the plane lies on, which is the page under the pointer.
   const anteil = (e: PointerEvent): [number, number] => {
