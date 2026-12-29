@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { tauriBrettApi, whiteboardAnlegen, whiteboardLoeschen, whiteboardOeffnen, whiteboardUmbenennen, whiteboardsListe, type BrettApi } from "./api";
+import { tauriBrettApi, whiteboardAnlegen, whiteboardOeffnen, whiteboardsListe, type BrettApi } from "./api";
 import { Einsortieren } from "./Einsortieren";
 import "./brett.css";
 import { huelle, type Kiste } from "./geometrie";
@@ -12,6 +12,7 @@ import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
 import { explorerApi } from "../explorer/api";
 import { enthaelt, normalisiere } from "../lernen/liste";
+import { benenneGespeichertesBrettUm, benenneOffenesBrettUm, loescheGespeichertesBrett } from "../tutor/einstieg";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { BrettKopf } from "../../../typen/BrettKopf";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -274,11 +275,7 @@ function UebersichtDialog({
     setWartet(true);
     setFehler(null);
     try {
-      await whiteboardLoeschen(w.id);
-      if (w.id === offenesId) {
-        tutorBrett.setze(null);
-        await freiSteuerung.frisch();
-      }
+      await loescheGespeichertesBrett(w.id);
       setVersion((v) => v + 1);
     } catch (e) {
       setFehler(String(e));
@@ -464,12 +461,6 @@ function UebersichtDialog({
   );
 }
 
-/** The open board's name as it is now, kept where the page finds it again after another view. */
-function nenne(id: string, titel: string) {
-  const b = tutorBrett.zustand();
-  if (b?.brett === id && b.titel !== titel) tutorBrett.setze({ ...b, titel });
-}
-
 /**
  * Floating head top left of the "Tutor" page (0.6, A6): overview pop-up, new whiteboard, and the
  * active Cortex / title (click to rename). Reads the board's title live from `api.bei` without
@@ -577,7 +568,7 @@ export function WhiteboardKopf({
         if (eintrag?.cortex) setCortex({ id: brett.brett, wert: eintrag.cortex });
         // Whoever handed the board over may have known an older name (the stage's command from
         // before the topic named it, test finding 14): `brett.md` has the name that counts.
-        if (eintrag) nenne(brett.brett, eintrag.titel);
+        if (eintrag) benenneOffenesBrettUm(brett.brett, eintrag.titel);
       })
       .catch(() => {});
     return () => {
@@ -591,7 +582,7 @@ export function WhiteboardKopf({
     let weg: (() => void) | undefined;
     api
       .bei((s) => {
-        if (!aus && s.id === brett.brett && s.titel) nenne(s.id, s.titel);
+        if (!aus && s.id === brett.brett && s.titel) benenneOffenesBrettUm(s.id, s.titel);
       })
       .then(
         (w) => (aus ? w() : (weg = w)),
@@ -679,9 +670,8 @@ export function WhiteboardKopf({
     if (!brett || !neu || neu === titel) return;
     setFehler(null);
     try {
-      const kopf = await whiteboardUmbenennen(brett.brett, neu);
-      setTitel(kopf.titel);
-      tutorBrett.setze({ art: "brett", brett: kopf.id, titel: kopf.titel });
+      const neuTitel = await benenneGespeichertesBrettUm(brett.brett, neu);
+      setTitel(neuTitel);
     } catch (e) {
       setFehler(String(e));
     }

@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { whiteboardLoeschen, whiteboardUmbenennen, whiteboardsListe } from "../brett/api";
+import { whiteboardsListe } from "../brett/api";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { tutorBrett } from "../brett/seite";
-import { oeffneGespeichertesBrett } from "../tutor/einstieg";
+import { benenneGespeichertesBrettUm, loescheGespeichertesBrett, oeffneGespeichertesBrett } from "../tutor/einstieg";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { SymbolBild } from "../design/SymbolBild";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
@@ -339,8 +339,8 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
                 if (e.key !== "Enter" || !titel) return;
                 const id = menue.w.id;
                 setMenue(null);
-                void whiteboardUmbenennen(id, titel)
-                  .then(() => setVerlauf((l) => l.map((w) => (w.id === id ? { ...w, titel } : w))))
+                void benenneGespeichertesBrettUm(id, titel)
+                  .then((neuTitel) => setVerlauf((l) => l.map((w) => (w.id === id ? { ...w, titel: neuTitel } : w))))
                   .catch(() => {});
               }}
             />
@@ -365,7 +365,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
               if (!menue.sicher) return setMenue({ ...menue, sicher: true });
               const id = menue.w.id;
               setMenue(null);
-              void whiteboardLoeschen(id)
+              void loescheGespeichertesBrett(id)
                 .then(() => setVerlauf((l) => l.filter((w) => w.id !== id)))
                 .catch(() => {});
             }}

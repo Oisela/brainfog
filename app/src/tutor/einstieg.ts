@@ -1,7 +1,8 @@
 import type { Datei } from "../../../typen/Datei";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { altpruefungen, blaetter, pdfStand } from "../api";
-import { whiteboardOeffnen, whiteboardsListe } from "../brett/api";
+import { arbeitsort } from "../arbeitsort/arbeitsort";
+import { whiteboardLoeschen, whiteboardOeffnen, whiteboardsListe, whiteboardUmbenennen } from "../brett/api";
 import { chat } from "../brett/chat";
 import { halteBrett, ladeAbspiel, lektionApi, lektionFenster, plan, planWeiter, starteBrett } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
@@ -60,6 +61,38 @@ export async function oeffneGespeichertesBrett(
       void planWeiter(brett.id).catch(() => {});
     }
   }
+}
+
+/** Deletes a whiteboard and clears playback, open-board state, workspace restore, and chat if it was active. */
+export async function loescheGespeichertesBrett(id: string): Promise<void> {
+  await whiteboardLoeschen(id);
+  halteBrett(id);
+  if (tutorBrett.zustand()?.brett === id) {
+    tutorBrett.setze(null);
+    arbeitsort.verwerfeWhiteboard();
+    arbeitsort.verwerfeLektion();
+    await freiSteuerung.frisch();
+    return;
+  }
+  const gemerkt = arbeitsort.lese();
+  if (gemerkt?.whiteboard?.id === id) arbeitsort.verwerfeWhiteboard();
+  if (gemerkt?.lektion?.id === id) arbeitsort.verwerfeLektion();
+}
+
+/** Updates the open board's title while preserving its lesson/exercise metadata. */
+export function benenneOffenesBrettUm(id: string, titel: string): void {
+  const b = tutorBrett.zustand();
+  if (b?.brett === id && b.titel !== titel) {
+    tutorBrett.setze({ ...b, titel }, tutorBrett.meta() ?? undefined);
+  }
+}
+
+/** Renames a whiteboard in the backend and syncs the open board title if it is active. */
+export async function benenneGespeichertesBrettUm(id: string, titel: string): Promise<string> {
+  const kopf = await whiteboardUmbenennen(id, titel);
+  const neu = kopf?.titel || titel;
+  benenneOffenesBrettUm(id, neu);
+  return neu;
 }
 
 const ROEMISCH_ZU_NR: Record<string, string> = {
