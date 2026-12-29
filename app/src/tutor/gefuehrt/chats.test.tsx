@@ -222,6 +222,63 @@ describe("Start der Seite Tutor", () => {
     expect(ort.querySelector(".tutor-whiteboard")).not.toBeNull();
     act(() => lektionFenster.schliesse());
   });
+
+  it("lässt /sitzung und geführte Sitzungen bei minimierter Hintergrund-Vorbereitung (klein: true) offen und schließt erst beim Sichtbarwerden", async () => {
+    const key = lektionFenster.oeffne({ datei: "D1" });
+    lektionFenster.setzeKlein(true, key);
+    try {
+      expect(lektionFenster.zustand()).not.toBeNull();
+      expect(lektionFenster.gezeigt()).toBeNull();
+
+      // 1) /sitzung (wahl) bleibt trotz minimierter Hintergrund-Vorbereitung offen.
+      const f = api();
+      f.laden = vi.fn<GefuehrtApi["laden"]>(async () => ({
+        id: "S1",
+        thema: "Federpendel",
+        modus: "lehren",
+        verbindung: null,
+        modell: "m",
+        aufwand: "a",
+        phase: "probe",
+        teil: null,
+        plan: [],
+        nachrichten: [],
+        aufgabe: null,
+        vault_aufgaben: 0,
+        zug_offen: false,
+        eingabe_moeglich: true,
+        kernaussage: null,
+        vorschlaege: [],
+        vorschlaege_moeglich: false,
+        quellen: [],
+        kosten_usd: 0,
+        angebote: [],
+        seite: null,
+        seite_moeglich: false,
+        last_moeglich_min: 0,
+        last_vorschlaege_min: 0,
+        pdf: null,
+      }));
+      hinten.liste = [GEFUEHRT];
+      await zeige(f);
+      expect(sitzungswahl.zustand()).toBe("alle");
+      expect(ort.textContent).toContain("Frühere Sitzungen");
+      expect(ort.querySelector(".tutor-whiteboard")).toBeNull();
+
+      // 2) Eine geöffnete geführte Sitzung (offen) bleibt ebenfalls offen.
+      await klick("Bragg");
+      expect(f.laden).toHaveBeenCalledWith("S1");
+      expect(ort.textContent).toContain("Federpendel");
+      expect(ort.querySelector(".tutor-whiteboard")).toBeNull();
+
+      // 3) Wieder-Aufklappen macht das Fenster sichtbar -> zurück aufs Whiteboard.
+      await act(async () => lektionFenster.setzeKlein(false, key));
+      expect(sitzungswahl.zustand()).toBeNull();
+      expect(ort.querySelector(".tutor-whiteboard")).not.toBeNull();
+    } finally {
+      act(() => lektionFenster.leere());
+    }
+  });
 });
 
 describe("frühere Chats auf der Seite Tutor", () => {
