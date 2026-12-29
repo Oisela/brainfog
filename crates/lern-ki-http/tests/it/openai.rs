@@ -1,14 +1,19 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, FixedOffset};
 use lern_core::bretter;
+use lern_core::dialog::{Bitte, Nachricht, Rolle, Teil, Wahl, WerkzeugAufruf, WerkzeugDef};
 use lern_core::ki::{self, KiFehler};
+use lern_core::korrektur::FOTO_TOKENS;
 use lern_core::log;
 use lern_core::skills::{self, FREI};
 use lern_core::Vault;
-use lern_ki_http::{frei_zug, OpenAi, OpenAiKonfig, TutorFehler, FREI_MAX_TOKENS};
+use lern_ki_http::{
+    bitte_aus, frei_zug, Anbieter, OpenAi, OpenAiKonfig, OpenAiSammler, TutorFehler, Vorab,
+    FREI_MAX_TOKENS,
+};
 use lern_mcp::tutor::TutorKasten;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -443,4 +448,304 @@ async fn connection_budget_blocks_openai_before_any_http_request() {
         TutorFehler::Ki(KiFehler::BudgetVerbindung { .. })
     ));
     assert_eq!(anfragen.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn prompt_cache_key_is_stable_across_turns_and_omitted_for_single_turn_without_tools() {
+    let einzelzug = Bitte {
+        system: "Du bist ein Tutor für Mechanik.".into(),
+        nachrichten: vec![Nachricht::nutzer("Was ist ein Impuls?")],
+        werkzeuge: vec![],
+        wahl: Wahl::Auto,
+    };
+    let body_einzel = bitte_aus(&einzelzug, "gpt-6.1-sol", 512);
+    assert!(body_einzel.get("prompt_cache_key").is_none());
+
+    let mit_werkzeug = Bitte {
+        werkzeuge: vec![WerkzeugDef {
+            name: "brett_block".into(),
+            beschreibung: "Schreibt einen Block.".into(),
+            schema: json!({"type": "object"}),
+        }],
+        ..einzelzug.clone()
+    };
+    let key_werkzeug = bitte_aus(&mit_werkzeug, "gpt-6.1-sol", 512)["prompt_cache_key"]
+        .as_str()
+        .expect("prompt_cache_key expected when tools are present")
+        .to_string();
+    assert!(key_werkzeug.starts_with("bf-"));
+    assert_eq!(key_werkzeug.len(), 3 + 16);
+
+    let mehrzug = Bitte {
+        nachrichten: vec![
+            Nachricht::nutzer("Was ist ein Impuls?"),
+            Nachricht::modell("Impuls ist Masse mal Geschwindigkeit."),
+            Nachricht::nutzer("Und die Einheit?"),
+        ],
+        ..einzelzug.clone()
+    };
+    let key_mehrzug = bitte_aus(&mehrzug, "gpt-6.1-sol", 512)["prompt_cache_key"]
+        .as_str()
+        .expect("prompt_cache_key expected for multi-turn conversation")
+        .to_string();
+    assert_eq!(key_mehrzug, key_werkzeug);
+
+    let anderes_system = Bitte {
+        system: "Du bist ein Tutor für Optik.".into(),
+        ..mehrzug
+    };
+    let key_anders = bitte_aus(&anderes_system, "gpt-6.1-sol", 512)["prompt_cache_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(key_anders, key_mehrzug);
+}
+
+#[tokio::test]
+async fn vorab_streams_brett_block_deltas_before_output_item_done_and_ignores_other_tools() {
+    fn sse_zeile(typ: &str, data: Value) -> Vec<u8> {
+        format!("event: {typ}\ndata: {data}\n\n").into_bytes()
+    }
+
+    let gesehen = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let g = Arc::clone(&gesehen);
+    let hook: Vorab = Arc::new(move |id: &str, json: &str| {
+        g.lock().unwrap().push((id.to_string(), json.to_string()));
+    });
+
+    let mut sammler = OpenAiSammler::neu("gpt-6.1-sol", 1024).mit_vorab(Some(Arc::clone(&hook)));
+    let mut nichts = |_: &str| {};
+
+    // Non-brett_block tool call: deltas must not reach `vorab`.
+    sammler
+        .stueck(
+            &sse_zeile(
+                "response.output_item.added",
+                json!({"item": {"type": "function_call", "id": "fc_other", "call_id": "call_other", "name": "brett_lege", "arguments": ""}}),
+            ),
+            &mut nichts,
+        )
+        .unwrap();
+    sammler
+        .stueck(
+            &sse_zeile(
+                "response.function_call_arguments.delta",
+                json!({"item_id": "fc_other", "delta": "{\"a\":1}"}),
+            ),
+            &mut nichts,
+        )
+        .unwrap();
+
+    // Missing or unknown item_id must be ignored safely.
+    sammler
+        .stueck(
+            &sse_zeile(
+                "response.function_call_arguments.delta",
+                json!({"delta": "{\"ignored\":true}"}),
+            ),
+            &mut nichts,
+        )
+        .unwrap();
+    sammler
+        .stueck(
+            &sse_zeile(
+                "response.function_call_arguments.delta",
+                json!({"item_id": "fc_unbekannt", "delta": "{\"ignored\":true}"}),
+            ),
+            &mut nichts,
+        )
+        .unwrap();
+    assert!(gesehen.lock().unwrap().is_empty());
+
+    // `brett_block` tool call: empty delta is ignored, non-empty deltas feed `vorab` before `output_item.done`.
+    sammler
+        .stueck(
+            &sse_zeile(
+                "response.output_item.added",
+                json!({"item": {"type": "function_call", "id": "fc_bb", "call_id": "call_bb", "name": "brett_block", "arguments": ""}}),
+            ),
+            &mut nichts,
+        )
+        .unwrap();
+    sammler
+        .stueck(
+            &sse_zeile(
+                "response.function_call_arguments.delta",
+                json!({"item_id": "fc_bb", "delta": ""}),
+            ),
+            &mut nichts,
+        )
+        .unwrap();
+    assert!(gesehen.lock().unwrap().is_empty());
+
+    sammler
+        .stueck(
+            &sse_zeile(
+                "response.function_call_arguments.delta",
+                json!({"item_id": "fc_bb", "delta": "{\"block\":"}),
+            ),
+            &mut nichts,
+        )
+        .unwrap();
+    sammler
+        .stueck(
+            &sse_zeile(
+                "response.function_call_arguments.delta",
+                json!({"item_id": "fc_bb", "delta": "{\"art\":\"frei\"}}"}),
+            ),
+            &mut nichts,
+        )
+        .unwrap();
+
+    // Must already have fired before `response.output_item.done`.
+    assert_eq!(
+        *gesehen.lock().unwrap(),
+        vec![
+            ("call_bb".to_string(), "{\"block\":".to_string()),
+            (
+                "call_bb".to_string(),
+                "{\"block\":{\"art\":\"frei\"}}".to_string()
+            ),
+        ]
+    );
+
+    sammler
+        .stueck(
+            &sse_zeile(
+                "response.output_item.done",
+                json!({"item": {"type": "function_call", "id": "fc_bb", "call_id": "call_bb", "name": "brett_block", "arguments": "{\"block\":{\"art\":\"frei\"}}"}}),
+            ),
+            &mut nichts,
+        )
+        .unwrap();
+    sammler
+        .stueck(
+            &sse_zeile(
+                "response.completed",
+                json!({"response": {"model": "gpt-6.1-sol", "usage": {"input_tokens": 10, "output_tokens": 5}}}),
+            ),
+            &mut nichts,
+        )
+        .unwrap();
+    let zug = sammler.ende().unwrap();
+    assert_eq!(zug.aufrufe.len(), 1);
+    assert_eq!(zug.aufrufe[0].name, "brett_block");
+    assert_eq!(zug.aufrufe[0].eingabe, json!({"block": {"art": "frei"}}));
+
+    // Also verify `OpenAi::mit_vorab` wires the hook end-to-end through `sende_bitte`.
+    let sse = sse_antwort(vec![
+        (
+            "response.created",
+            json!({"response": {"model": "gpt-6.1-sol"}}),
+        ),
+        (
+            "response.output_item.added",
+            json!({"item": {"type": "function_call", "id": "fc_live", "call_id": "call_live", "name": "brett_block", "arguments": ""}}),
+        ),
+        (
+            "response.function_call_arguments.delta",
+            json!({"item_id": "fc_live", "delta": "{\"a\":"}),
+        ),
+        (
+            "response.function_call_arguments.delta",
+            json!({"item_id": "fc_live", "delta": "1}"}),
+        ),
+        (
+            "response.output_item.done",
+            json!({"item": {"type": "function_call", "id": "fc_live", "call_id": "call_live", "name": "brett_block", "arguments": "{\"a\":1}"}}),
+        ),
+        (
+            "response.completed",
+            json!({"response": {"model": "gpt-6.1-sol", "usage": {"input_tokens": 10, "output_tokens": 5}}}),
+        ),
+    ]);
+    let (url, srv) = server(vec![sse]).await;
+    gesehen.lock().unwrap().clear();
+    let client = OpenAi::neu(
+        SCHLUESSEL,
+        OpenAiKonfig {
+            basis_url: url,
+            ..OpenAiKonfig::default()
+        },
+    )
+    .unwrap()
+    .mit_vorab(hook);
+    let bitte = Bitte {
+        system: "Tutor".into(),
+        nachrichten: vec![Nachricht::nutzer("Zeichne einen Block")],
+        werkzeuge: vec![],
+        wahl: Wahl::Auto,
+    };
+    let zug = client.sende_bitte(&bitte, &mut nichts).await.unwrap();
+    let _ = srv.await.unwrap();
+    assert_eq!(zug.aufrufe.len(), 1);
+    assert_eq!(
+        *gesehen.lock().unwrap(),
+        vec![
+            ("call_live".to_string(), "{\"a\":".to_string()),
+            ("call_live".to_string(), "{\"a\":1}".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn schaetze_bitte_counts_text_tools_and_images_without_base64_inflation() {
+    let client = OpenAi::neu(SCHLUESSEL, OpenAiKonfig::default()).unwrap();
+
+    let basis = Bitte {
+        system: "Du bist ein Tutor für Physik.".into(),
+        nachrichten: vec![Nachricht::nutzer("Erkläre das zweite Newtonsche Gesetz.")],
+        werkzeuge: vec![],
+        wahl: Wahl::Auto,
+    };
+    let basis_tokens = client.schaetze_bitte(&basis);
+    assert!(basis_tokens > 0);
+
+    let mit_werkzeug = Bitte {
+        werkzeuge: vec![WerkzeugDef {
+            name: "brett_block".into(),
+            beschreibung: "Schreibt einen neuen Rechenblock auf das Brett.".into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "brett": {"type": "string"},
+                    "block": {"type": "object"}
+                }
+            }),
+        }],
+        ..basis.clone()
+    };
+    assert!(client.schaetze_bitte(&mit_werkzeug) > basis_tokens);
+
+    let mut mit_bild = basis.clone();
+    mit_bild.nachrichten.push(Nachricht {
+        rolle: Rolle::Nutzer,
+        teile: vec![Teil::Bild {
+            medientyp: "image/png".into(),
+            daten: "A".repeat(120_000),
+        }],
+        roh: None,
+    });
+    assert_eq!(client.schaetze_bitte(&mit_bild), basis_tokens + FOTO_TOKENS);
+
+    let mut mit_verlauf = basis.clone();
+    mit_verlauf.nachrichten.push(Nachricht {
+        rolle: Rolle::Modell,
+        teile: vec![Teil::Aufruf(WerkzeugAufruf {
+            id: "call_1".into(),
+            name: "brett_block".into(),
+            eingabe: json!({"thema": "Mechanik", "schritte": [1, 2, 3]}),
+        })],
+        roh: None,
+    });
+    mit_verlauf.nachrichten.push(Nachricht {
+        rolle: Rolle::Nutzer,
+        teile: vec![Teil::Ergebnis {
+            id: "call_1".into(),
+            text: "ok: Block wurde angelegt".into(),
+            fehler: false,
+        }],
+        roh: None,
+    });
+    assert!(client.schaetze_bitte(&mit_verlauf) > basis_tokens);
 }

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::future::Future;
 
 use lern_core::dialog::{Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, Zug};
@@ -6,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::anbieter::Anbieter;
 use crate::gefuehrt::Modellwahl;
-use crate::sse::{SseLeser, Zaehler};
+use crate::sse::{SseLeser, Vorab, Zaehler, VORAB_WERKZEUG};
 use crate::{geheime_kopfzeile, http_client, netzfehler, nur_ok, HttpFehler, STANDARD_MAX_TOKENS};
 
 pub const OPENAI_URL: &str = "https://api.openai.com";
@@ -118,6 +119,7 @@ pub struct OpenAi {
     api_key: String,
     openrouter: bool,
     verbindung: Option<String>,
+    vorab: Option<Vorab>,
     lebenszeichen: Option<crate::sse::Lebenszeichen>,
 }
 
@@ -142,6 +144,7 @@ impl OpenAi {
             api_key: api_key.to_string(),
             openrouter: false,
             verbindung: None,
+            vorab: None,
             lebenszeichen: None,
         })
     }
@@ -177,6 +180,12 @@ impl OpenAi {
     /// The connection this key belongs to (`verbindungen.json`).
     pub fn mit_verbindung(mut self, verbindung: Option<String>) -> Self {
         self.verbindung = verbindung;
+        self
+    }
+
+    /// Hands each streamed piece of a `brett_block` tool call to `vorab` for live preview.
+    pub fn mit_vorab(mut self, vorab: Vorab) -> Self {
+        self.vorab = Some(vorab);
         self
     }
 
@@ -280,6 +289,7 @@ impl OpenAi {
             l();
         }
         let mut sammler = OpenAiSammler::neu(&self.konfig.modell, self.konfig.max_tokens)
+            .mit_vorab(self.vorab.clone())
             .mit_lebenszeichen(self.lebenszeichen.clone());
         loop {
             match antwort.chunk().await {
@@ -301,10 +311,44 @@ impl Anbieter for OpenAi {
     }
 
     fn schaetze_bitte(&self, bitte: &Bitte) -> u64 {
-        let mut body = self.body(bitte);
-        let fotos = zaehle_und_entferne_bilder(&mut body["input"]);
-        let zeichen = body.to_string().len() as u64;
-        (zeichen / 4).saturating_add(fotos * FOTO_TOKENS)
+        let mut zeichen = bitte.system.len() as u64;
+        for w in &bitte.werkzeuge {
+            zeichen = zeichen
+                .saturating_add(w.name.len() as u64)
+                .saturating_add(w.beschreibung.len() as u64)
+                .saturating_add(json_bytes(&w.schema));
+        }
+        let mut fotos = 0u64;
+        for n in &bitte.nachrichten {
+            if n.rolle == Rolle::Modell {
+                if let Some(roh) = n
+                    .roh
+                    .as_ref()
+                    .filter(|r| !matches!(r, Value::Array(a) if a.is_empty()))
+                {
+                    zeichen = zeichen.saturating_add(json_bytes(roh));
+                    continue;
+                }
+            }
+            for teil in &n.teile {
+                match teil {
+                    Teil::Text(t) => zeichen = zeichen.saturating_add(t.len() as u64),
+                    Teil::Bild { .. } => fotos = fotos.saturating_add(1),
+                    Teil::Aufruf(a) => {
+                        zeichen = zeichen
+                            .saturating_add(a.id.len() as u64)
+                            .saturating_add(a.name.len() as u64)
+                            .saturating_add(json_bytes(&a.eingabe));
+                    }
+                    Teil::Ergebnis { id, text, .. } => {
+                        zeichen = zeichen
+                            .saturating_add(id.len() as u64)
+                            .saturating_add(text.len() as u64);
+                    }
+                }
+            }
+        }
+        (zeichen / 4).saturating_add(fotos.saturating_mul(FOTO_TOKENS))
     }
 
     fn verbindung(&self) -> Option<&str> {
@@ -333,20 +377,32 @@ impl Anbieter for OpenAi {
     }
 }
 
-/// Counts and removes `input_image` entries so base64 payloads don't inflate token estimates.
-fn zaehle_und_entferne_bilder(input: &mut Value) -> u64 {
-    let Some(items) = input.as_array_mut() else {
-        return 0;
-    };
-    let mut fotos = 0u64;
-    for item in items {
-        if let Some(content) = item.get_mut("content").and_then(Value::as_array_mut) {
-            let vorher = content.len();
-            content.retain(|c| c["type"].as_str() != Some("input_image"));
-            fotos += (vorher - content.len()) as u64;
-        }
+/// Estimates serialized JSON byte length of a `Value` without allocating a `String`.
+fn json_bytes(v: &Value) -> u64 {
+    match v {
+        Value::Null => 4,
+        Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(_) => 8,
+        Value::String(s) => (s.len() as u64).saturating_add(2),
+        Value::Array(items) => items.iter().fold(2u64, |acc, item| {
+            acc.saturating_add(json_bytes(item)).saturating_add(1)
+        }),
+        Value::Object(map) => map.iter().fold(2u64, |acc, (k, val)| {
+            acc.saturating_add(k.len() as u64)
+                .saturating_add(4)
+                .saturating_add(json_bytes(val))
+        }),
     }
-    fotos
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }
 
 /// Translates a provider-agnostic `Bitte` into an OpenAI Responses API JSON body.
@@ -366,6 +422,12 @@ pub fn bitte_aus(bitte: &Bitte, modell: &str, max_tokens: u32) -> Value {
         "store": false,
         "include": ["reasoning.encrypted_content"],
     });
+
+    if !bitte.werkzeuge.is_empty() || bitte.nachrichten.len() > 1 {
+        // Stable routing key so stateless (`store: false`) multi-turn/tool calls hit warm prompt caches.
+        body["prompt_cache_key"] =
+            Value::String(format!("bf-{:016x}", fnv1a64(bitte.system.as_bytes())));
+    }
 
     if !bitte.werkzeuge.is_empty() {
         let tools: Vec<Value> = bitte
@@ -483,9 +545,12 @@ pub struct OpenAiSammler {
     z: Zaehler,
     text: String,
     aufrufe: Vec<(usize, String, String, Value)>,
+    /// Active function calls (`item_id -> (call_id, name, partial_json)`) for incremental `vorab`.
+    laufende_aufrufe: HashMap<String, (String, String, String)>,
     roh: Vec<Value>,
     stop: Option<Stop>,
     fertig: bool,
+    vorab: Option<Vorab>,
     lebenszeichen: Option<crate::sse::Lebenszeichen>,
 }
 
@@ -499,11 +564,19 @@ impl OpenAiSammler {
             z: Zaehler::neu(max_tokens),
             text: String::new(),
             aufrufe: Vec::new(),
+            laufende_aufrufe: HashMap::new(),
             roh: Vec::new(),
             stop: None,
             fertig: false,
+            vorab: None,
             lebenszeichen: None,
         }
+    }
+
+    /// Hands each streamed piece of a `brett_block` argument payload to `vorab`.
+    pub fn mit_vorab(mut self, vorab: Option<Vorab>) -> Self {
+        self.vorab = vorab;
+        self
     }
 
     /// Notifies `lebenszeichen` on each processed SSE event (LV1982).
@@ -568,6 +641,43 @@ impl OpenAiSammler {
                     }
                 }
             }
+            "response.output_item.added" => {
+                self.z.gestartet = true;
+                let item = &v["item"];
+                if item["type"].as_str() == Some("function_call") {
+                    let item_id = item["id"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| item["call_id"].as_str().filter(|s| !s.is_empty()));
+                    if let Some(item_id) = item_id {
+                        let call_id = item["call_id"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(item_id)
+                            .to_string();
+                        let name = item["name"].as_str().unwrap_or("").to_string();
+                        let args = item["arguments"].as_str().unwrap_or("").to_string();
+                        self.laufende_aufrufe
+                            .insert(item_id.to_string(), (call_id, name, args));
+                    }
+                }
+            }
+            "response.function_call_arguments.delta" => {
+                self.z.gestartet = true;
+                if let Some(delta) = v["delta"].as_str().filter(|d| !d.is_empty()) {
+                    if let Some(item_id) = v["item_id"].as_str().filter(|s| !s.is_empty()) {
+                        if let Some((call_id, name, json)) = self.laufende_aufrufe.get_mut(item_id)
+                        {
+                            if let Some(vorab) =
+                                self.vorab.as_ref().filter(|_| name == VORAB_WERKZEUG)
+                            {
+                                json.push_str(delta);
+                                vorab(call_id, json);
+                            }
+                        }
+                    }
+                }
+            }
             "response.output_item.done" => {
                 self.z.gestartet = true;
                 let item = &v["item"];
@@ -575,6 +685,13 @@ impl OpenAiSammler {
                     let roh_idx = self.roh.len();
                     self.roh.push(item.clone());
                     if item["type"].as_str() == Some("function_call") {
+                        if let Some(item_id) = item["id"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| item["call_id"].as_str().filter(|s| !s.is_empty()))
+                        {
+                            self.laufende_aufrufe.remove(item_id);
+                        }
                         self.merke_aufruf(roh_idx, item);
                     }
                 }
