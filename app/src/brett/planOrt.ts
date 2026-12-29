@@ -15,7 +15,7 @@ export interface PlanOrt {
 
 let zuletzt: { brett: unknown; stand: PlanStand | null; ort: PlanOrt | null } | null = null;
 
-/** Read from the open whiteboard and its plan, nothing stored; `null` in free mode. */
+/** Read from the open whiteboard and its plan, nothing stored; `null` in free mode or once finished. */
 export const planOrt = {
   stand(): PlanOrt | null {
     const brett = tutorBrett.zustand();
@@ -24,7 +24,7 @@ export const planOrt = {
     if (zuletzt && zuletzt.brett === brett && zuletzt.stand === s) return zuletzt.ort;
     const schritte = s?.schritte ?? [];
     const ort: PlanOrt | null =
-      brett && s && s.ablauf !== "frei"
+      brett && s && s.ablauf !== "frei" && !s.fertig
         ? {
             modus: s.ablauf === "uebung" ? "uebung" : "lektion",
             brettId: brett.brett,

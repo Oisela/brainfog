@@ -276,9 +276,10 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
 
   /** True while a structured lesson is active or starting (even before TutorSeite/PdfLeiste mounts, #2204). */
   function istLektionAktiv(): boolean {
-    if (planOrt.stand()?.modus === "lektion" || tutorBrett.meta()?.ablauf === "lektion") return true;
     const brett = tutorBrett.zustand()?.brett ?? null;
-    return Boolean(brett && plan.stand(brett)?.ablauf === "lektion");
+    const stand = brett ? plan.stand(brett) : null;
+    if (stand?.fertig) return false;
+    return planOrt.stand()?.modus === "lektion" || tutorBrett.meta()?.ablauf === "lektion" || stand?.ablauf === "lektion";
   }
 
   /** Closes any legacy stage PDF panel (Nebeneinander or single), optionally remembering it in PdfLeiste (#2204). */
@@ -610,7 +611,8 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     if (g.art === "pdf" && pdfLeiste.da() && seite !== "links") {
       // NO9c: in an exercise the script PDF opens as its own column on the whiteboard, not in the right sidebar.
       const brett = tutorBrett.zustand()?.brett ?? null;
-      const ablauf = brett ? plan.stand(brett)?.ablauf : null;
+      const stand = brett ? plan.stand(brett) : null;
+      const ablauf = stand && !stand.fertig ? stand.ablauf : null;
       if (brett && ablauf === "uebung") {
         void uebungSkriptumSpalte(brett, g.datei, g.seite, g.markiere?.text).then(
           (gelegt) => {
