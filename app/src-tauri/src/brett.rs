@@ -255,16 +255,139 @@ pub struct WebAbruf {
     pub bytes: Vec<u8>,
 }
 
-/// Validates every redirect hop with `lern_core::web_kachel::pruefe_url` so a public URL cannot
-/// redirect into loopback or private networks (SSRF protection).
-fn web_kachel_weiterleitung(versuch: reqwest::redirect::Attempt) -> reqwest::redirect::Action {
-    if versuch.previous().len() >= MAX_WEB_WEITERLEITUNGEN {
-        return versuch.error(std::io::Error::other("Zu viele Weiterleitungen."));
+/// Fetches a web page with SSRF DNS-pinning on the initial URL and every redirect hop:
+/// resolves and validates each hop via `aufloesen`, pins `reqwest` with `resolve_to_addrs` and
+/// `Policy::none()`, and follows at most `MAX_WEB_WEITERLEITUNGEN` redirects.
+async fn web_kachel_abrufen_mit<F>(
+    url: &str,
+    max_bytes: usize,
+    no_proxy: bool,
+    aufloesen: F,
+) -> Result<WebAbruf, String>
+where
+    F: Fn(
+            String,
+        )
+            -> Result<lern_core::web_kachel::AufgeloesteUrl, lern_core::web_kachel::WebKachelFehler>
+        + Send
+        + Sync
+        + Clone
+        + 'static,
+{
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut aktuell = url.to_string();
+
+    for hop in 0..=MAX_WEB_WEITERLEITUNGEN {
+        let resolver = aufloesen.clone();
+        let ziel = aktuell.clone();
+        let aufgeloest = tokio::task::spawn_blocking(move || resolver(ziel))
+            .await
+            .map_err(|_| "Keine Antwort.".to_string())?
+            .map_err(|e| {
+                if hop > 0 {
+                    "Weiterleitung auf eine ungültige oder private Adresse wurde blockiert."
+                        .to_string()
+                } else {
+                    e.to_string()
+                }
+            })?;
+
+        let parsed_url = reqwest::Url::parse(&aufgeloest.url).map_err(|_| {
+            if hop > 0 {
+                "Weiterleitung auf eine ungültige oder private Adresse wurde blockiert.".to_string()
+            } else {
+                lern_core::web_kachel::WebKachelFehler::UngueltigeUrl.to_string()
+            }
+        })?;
+        // Guard against any host/port parser differential between core validation and reqwest::Url.
+        let parsed_host = parsed_url
+            .host_str()
+            .map(|h| h.trim_start_matches('[').trim_end_matches(']'));
+        if !parsed_host.is_some_and(|h| h.eq_ignore_ascii_case(&aufgeloest.host))
+            || parsed_url.port_or_known_default() != Some(aufgeloest.port)
+        {
+            return Err(if hop > 0 {
+                "Weiterleitung auf eine ungültige oder private Adresse wurde blockiert.".to_string()
+            } else {
+                lern_core::web_kachel::WebKachelFehler::Blockiert.to_string()
+            });
+        }
+
+        let mut builder = reqwest::Client::builder()
+            .connect_timeout(WEB_VERBINDEN)
+            .timeout(WEB_GESAMT)
+            .referer(false)
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve_to_addrs(&aufgeloest.host, &aufgeloest.adressen)
+            .user_agent("lernplattform");
+        if no_proxy {
+            builder = builder.no_proxy();
+        }
+        let http = builder.build().map_err(|_| "Keine Antwort.".to_string())?;
+        let mut antwort = http
+            .get(parsed_url.clone())
+            .send()
+            .await
+            .map_err(|_| "Keine Antwort.".to_string())?;
+
+        if matches!(antwort.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            if hop >= MAX_WEB_WEITERLEITUNGEN {
+                return Err("Zu viele Weiterleitungen.".to_string());
+            }
+            let Some(loc) = antwort
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+            else {
+                return Err(format!(
+                    "Der Dienst antwortet mit Status {}.",
+                    antwort.status().as_u16()
+                ));
+            };
+            let naechste = parsed_url.join(loc).map_err(|_| {
+                "Weiterleitung auf eine ungültige oder private Adresse wurde blockiert.".to_string()
+            })?;
+            aktuell = naechste.to_string();
+            continue;
+        }
+
+        if !antwort.status().is_success() {
+            return Err(format!(
+                "Der Dienst antwortet mit Status {}.",
+                antwort.status().as_u16()
+            ));
+        }
+        if antwort
+            .content_length()
+            .is_some_and(|n| n > max_bytes as u64)
+        {
+            return Err("Die Antwort ist zu groß.".to_string());
+        }
+        let end_url = antwort.url().as_str().to_string();
+        let content_type = antwort
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let mut bytes = Vec::new();
+        while let Some(stueck) = antwort
+            .chunk()
+            .await
+            .map_err(|_| "Keine Antwort.".to_string())?
+        {
+            if bytes.len().saturating_add(stueck.len()) > max_bytes {
+                return Err("Die Antwort ist zu groß.".to_string());
+            }
+            bytes.extend_from_slice(&stueck);
+        }
+        return Ok(WebAbruf {
+            url: end_url,
+            content_type,
+            bytes,
+        });
     }
-    match lern_core::web_kachel::pruefe_url(versuch.url().as_str()) {
-        Ok(_) => versuch.follow(),
-        Err(e) => versuch.error(e),
-    }
+
+    Err("Zu viele Weiterleitungen.".to_string())
 }
 
 async fn web_kachel_abrufen(
@@ -272,58 +395,10 @@ async fn web_kachel_abrufen(
     max_bytes: usize,
     no_proxy: bool,
 ) -> Result<WebAbruf, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(WEB_VERBINDEN)
-        .timeout(WEB_GESAMT)
-        .referer(false)
-        .redirect(reqwest::redirect::Policy::custom(web_kachel_weiterleitung))
-        .user_agent("lernplattform");
-    if no_proxy {
-        builder = builder.no_proxy();
-    }
-    let http = builder.build().map_err(|_| "Keine Antwort.".to_string())?;
-    let mut antwort = http.get(url).send().await.map_err(|e| {
-        if e.is_redirect() {
-            "Weiterleitung auf eine ungültige oder private Adresse wurde blockiert.".to_string()
-        } else {
-            "Keine Antwort.".to_string()
-        }
-    })?;
-    if !antwort.status().is_success() {
-        return Err(format!(
-            "Der Dienst antwortet mit Status {}.",
-            antwort.status().as_u16()
-        ));
-    }
-    if antwort
-        .content_length()
-        .is_some_and(|n| n > max_bytes as u64)
-    {
-        return Err("Die Antwort ist zu groß.".to_string());
-    }
-    let end_url = antwort.url().as_str().to_string();
-    let content_type = antwort
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string);
-    let mut bytes = Vec::new();
-    while let Some(stueck) = antwort
-        .chunk()
-        .await
-        .map_err(|_| "Keine Antwort.".to_string())?
-    {
-        if bytes.len().saturating_add(stueck.len()) > max_bytes {
-            return Err("Die Antwort ist zu groß.".to_string());
-        }
-        bytes.extend_from_slice(&stueck);
-    }
-    Ok(WebAbruf {
-        url: end_url,
-        content_type,
-        bytes,
+    web_kachel_abrufen_mit(url, max_bytes, no_proxy, |u| {
+        lern_core::web_kachel::pruefe_und_loese_url(&u)
     })
+    .await
 }
 
 /// Loads a web page for a whiteboard `web` tile (0.9, RW1): validates the URL and every redirect
@@ -926,9 +1001,9 @@ mod tests {
     #[tokio::test]
     async fn web_kachel_abrufen_blocks_redirect_to_loopback_and_private_ips() {
         use std::io::{Read, Write};
-        use std::net::TcpListener;
+        use std::net::{SocketAddr, TcpListener};
 
-        fn starte_redirect_server(ziel: String) -> String {
+        fn starte_redirect_server(ziel: String) -> (String, SocketAddr) {
             let hoerer = TcpListener::bind("127.0.0.1:0").unwrap();
             let adresse = hoerer.local_addr().unwrap();
             std::thread::spawn(move || {
@@ -941,30 +1016,82 @@ mod tests {
                     let _ = leitung.write_all(antwort.as_bytes());
                 }
             });
-            format!("http://{adresse}/redirect")
+            (format!("http://{adresse}/redirect"), adresse)
         }
 
-        // Loopback target must never be contacted via redirect.
+        fn erlaube_start(
+            start_url: String,
+            addr: SocketAddr,
+        ) -> impl Fn(
+            String,
+        ) -> Result<
+            lern_core::web_kachel::AufgeloesteUrl,
+            lern_core::web_kachel::WebKachelFehler,
+        > + Send
+               + Sync
+               + Clone
+               + 'static {
+            move |u: String| {
+                if u == start_url {
+                    Ok(lern_core::web_kachel::AufgeloesteUrl {
+                        url: u,
+                        host: "127.0.0.1".into(),
+                        port: addr.port(),
+                        adressen: vec![addr],
+                    })
+                } else {
+                    lern_core::web_kachel::pruefe_und_loese_url(&u)
+                }
+            }
+        }
+
+        // Direct loopback target must be blocked before connecting.
         let intern_ziel = TcpListener::bind("127.0.0.1:0").unwrap();
         intern_ziel.set_nonblocking(true).unwrap();
         let intern_addr = intern_ziel.local_addr().unwrap();
-        let url_loopback = starte_redirect_server(format!("http://{intern_addr}/geheim"));
-        let err = web_kachel_abrufen(&url_loopback, lern_core::web_kachel::MAX_WEB_BYTES, true)
-            .await
-            .err()
-            .expect("redirect to loopback must be blocked");
+        let err = web_kachel_abrufen(
+            &format!("http://{intern_addr}/geheim"),
+            lern_core::web_kachel::MAX_WEB_BYTES,
+            true,
+        )
+        .await
+        .err()
+        .expect("direct loopback must be blocked");
+        assert!(err.contains("blockiert"), "{err}");
+        assert!(
+            matches!(intern_ziel.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "internal loopback target must not receive any direct request"
+        );
+
+        // Loopback target must never be contacted via redirect.
+        let (url_loopback, addr_loopback) =
+            starte_redirect_server(format!("http://{intern_addr}/geheim"));
+        let err = web_kachel_abrufen_mit(
+            &url_loopback,
+            lern_core::web_kachel::MAX_WEB_BYTES,
+            true,
+            erlaube_start(url_loopback.clone(), addr_loopback),
+        )
+        .await
+        .err()
+        .expect("redirect to loopback must be blocked");
         assert!(err.contains("blockiert"), "{err}");
         assert!(
             matches!(intern_ziel.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
             "internal loopback target must not receive any request"
         );
 
-        // Private RFC1918 HTTPS target must also be blocked.
-        let url_privat = starte_redirect_server("https://192.168.1.1/router".into());
-        let err = web_kachel_abrufen(&url_privat, lern_core::web_kachel::MAX_WEB_BYTES, true)
-            .await
-            .err()
-            .expect("redirect to private IP must be blocked");
+        // Private RFC1918 HTTPS target must also be blocked on redirect.
+        let (url_privat, addr_privat) = starte_redirect_server("https://192.168.1.1/router".into());
+        let err = web_kachel_abrufen_mit(
+            &url_privat,
+            lern_core::web_kachel::MAX_WEB_BYTES,
+            true,
+            erlaube_start(url_privat.clone(), addr_privat),
+        )
+        .await
+        .err()
+        .expect("redirect to private IP must be blocked");
         assert!(err.contains("blockiert"), "{err}");
     }
 
@@ -1032,9 +1159,9 @@ mod tests {
     #[tokio::test]
     async fn web_kachel_abrufen_enforces_http_status_and_max_bytes() {
         use std::io::{Read, Write};
-        use std::net::TcpListener;
+        use std::net::{SocketAddr, TcpListener};
 
-        fn starte_server(antwort: String) -> String {
+        fn starte_server(antwort: String) -> (String, SocketAddr) {
             let hoerer = TcpListener::bind("127.0.0.1:0").unwrap();
             let adresse = hoerer.local_addr().unwrap();
             std::thread::spawn(move || {
@@ -1044,32 +1171,56 @@ mod tests {
                     let _ = leitung.write_all(antwort.as_bytes());
                 }
             });
-            format!("http://{adresse}/")
+            (format!("http://{adresse}/"), adresse)
+        }
+
+        fn lokal(
+            addr: SocketAddr,
+        ) -> impl Fn(
+            String,
+        ) -> Result<
+            lern_core::web_kachel::AufgeloesteUrl,
+            lern_core::web_kachel::WebKachelFehler,
+        > + Send
+               + Sync
+               + Clone
+               + 'static {
+            move |u: String| {
+                Ok(lern_core::web_kachel::AufgeloesteUrl {
+                    url: u,
+                    host: "127.0.0.1".into(),
+                    port: addr.port(),
+                    adressen: vec![addr],
+                })
+            }
         }
 
         // Non-2xx status code fails with status number.
-        let url_404 = starte_server(
+        let (url_404, addr_404) = starte_server(
             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
         );
-        let err = web_kachel_abrufen(&url_404, 1024, true)
+        let err = web_kachel_abrufen_mit(&url_404, 1024, true, lokal(addr_404))
             .await
             .err()
             .unwrap();
         assert!(err.contains("Status 404"), "{err}");
 
         // Declared Content-Length above max_bytes is rejected immediately.
-        let url_cl = starte_server(
+        let (url_cl, addr_cl) = starte_server(
             "HTTP/1.1 200 OK\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n".into(),
         );
-        let err = web_kachel_abrufen(&url_cl, 100, true).await.err().unwrap();
+        let err = web_kachel_abrufen_mit(&url_cl, 100, true, lokal(addr_cl))
+            .await
+            .err()
+            .unwrap();
         assert!(err.contains("zu groß"), "{err}");
 
         // Streamed body without Content-Length above max_bytes is also rejected.
         let body = "x".repeat(200);
-        let url_stream = starte_server(format!(
+        let (url_stream, addr_stream) = starte_server(format!(
             "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}"
         ));
-        let err = web_kachel_abrufen(&url_stream, 100, true)
+        let err = web_kachel_abrufen_mit(&url_stream, 100, true, lokal(addr_stream))
             .await
             .err()
             .unwrap();
