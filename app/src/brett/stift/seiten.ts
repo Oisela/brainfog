@@ -44,6 +44,7 @@ let aktiverVaultScope: string | null = null;
 let vaultScopeGen = 0;
 const speicherCache = new Map<string, SchreibblattDaten>();
 const schreibKetten = new Map<string, Promise<void>>();
+const ausstehendeMerges = new Map<string, Promise<void>>();
 const schreibGen = new Map<string, number>();
 const ungespeichert = new Set<string>();
 
@@ -111,6 +112,7 @@ export function leereSchreibblattCacheFuerTest(): void {
   vaultScopeGen += 1;
   speicherCache.clear();
   schreibKetten.clear();
+  ausstehendeMerges.clear();
   schreibGen.clear();
   ungespeichert.clear();
 }
@@ -231,8 +233,22 @@ export async function ladeSchreibblattAusVault(blattId: string): Promise<Schreib
   if (!hatTauriSchreibblatt()) return ladeSchreibblatt(blattId);
   if (!istGueltigeBlattId(blattId)) return standard;
 
-  const offen = schreibKetten.get(blattId);
-  if (offen) await offen.catch(() => {});
+  const scopeVorLesen = vaultScopeGen;
+  // Wait only for merges already scheduled before this load started (never newer ones depending on this load).
+  const laufenderMerge = ausstehendeMerges.get(blattId);
+  if (laufenderMerge) await laufenderMerge.catch(() => {});
+
+  // Drain all writes queued before reading (including a W2 queued while waiting for W1).
+  let offen = schreibKetten.get(blattId);
+  while (offen) {
+    await offen.catch(() => {});
+    const naechster = schreibKetten.get(blattId);
+    if (naechster === offen) break;
+    offen = naechster;
+  }
+  if (vaultScopeGen !== scopeVorLesen) {
+    return speicherCache.get(blattId) ?? standard;
+  }
 
   // Keep unpersisted in-memory strokes instead of overwriting them with older disk state.
   if (ungespeichert.has(blattId)) {
@@ -240,15 +256,14 @@ export async function ladeSchreibblattAusVault(blattId: string): Promise<Schreib
     if (imCache) return imCache;
   }
 
-  const scopeVorLesen = vaultScopeGen;
   const genVorLesen = schreibGen.get(blattId) ?? 0;
 
   try {
     const roh = await invoke<unknown>("schreibblatt_lesen", { blattId });
-    if (vaultScopeGen !== scopeVorLesen) {
+    if (vaultScopeGen !== scopeVorLesen || (schreibGen.get(blattId) ?? 0) !== genVorLesen) {
       return speicherCache.get(blattId) ?? standard;
     }
-    if ((schreibGen.get(blattId) ?? 0) !== genVorLesen || ungespeichert.has(blattId)) {
+    if (ungespeichert.has(blattId)) {
       const imCache = speicherCache.get(blattId);
       if (imCache) return imCache;
     }
@@ -298,11 +313,14 @@ export async function speichereSchreibblattImVault(daten: SchreibblattDaten): Pr
   const lauf = vorgaenger
     .catch(() => {})
     .then(async () => {
+      if (vaultScopeGen !== scopeVorSchreiben) return;
       try {
         await invoke<void>("schreibblatt_speichern", { blattId, daten });
-        entferneLegacyLocalStorage(blattId);
-        if (vaultScopeGen === scopeVorSchreiben && schreibGen.get(blattId) === meineGen) {
-          ungespeichert.delete(blattId);
+        if (vaultScopeGen === scopeVorSchreiben) {
+          entferneLegacyLocalStorage(blattId);
+          if (schreibGen.get(blattId) === meineGen) {
+            ungespeichert.delete(blattId);
+          }
         }
         ok = true;
       } catch {
@@ -316,6 +334,36 @@ export async function speichereSchreibblattImVault(daten: SchreibblattDaten): Pr
   await lauf;
   if (schreibKetten.get(blattId) === lauf) schreibKetten.delete(blattId);
   return ok;
+}
+
+/** Merges pending local edits onto an in-flight initial Vault load before writing so flushes never clobber disk strokes. */
+export function planeMergeSpeichernNachLaden(
+  blattId: string,
+  ladenPromise: Promise<SchreibblattDaten>,
+  lokal: SchreibblattDaten,
+  ausgangsStrichIds: ReadonlySet<string>,
+): Promise<boolean> {
+  if (!blattId || !hatTauriSchreibblatt() || !istGueltigeBlattId(blattId)) {
+    return Promise.resolve(false);
+  }
+  const scopeVorMerge = vaultScopeGen;
+  const vorgaenger = ausstehendeMerges.get(blattId) ?? Promise.resolve();
+  let ok = false;
+  const lauf = ladenPromise
+    .catch(() => null)
+    .then(async (geladen) => {
+      await vorgaenger.catch(() => {});
+      if (vaultScopeGen !== scopeVorMerge) return;
+      const ziel = geladen
+        ? fuehreSchreibblaetterZusammen(geladen, lokal, ausgangsStrichIds)
+        : lokal;
+      ok = await speichereSchreibblattImVault(ziel);
+    });
+  ausstehendeMerges.set(blattId, lauf);
+  return lauf.then(() => {
+    if (ausstehendeMerges.get(blattId) === lauf) ausstehendeMerges.delete(blattId);
+    return ok;
+  });
 }
 
 export function speichereSchreibblatt(daten: SchreibblattDaten): boolean {

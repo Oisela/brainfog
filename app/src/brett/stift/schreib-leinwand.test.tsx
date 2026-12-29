@@ -4,7 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { leereHandballenFuerTest } from "./eingabe";
 import {
+  flusheSchreibblaetterFuerBlatt,
   ladeSchreibblatt,
+  ladeSchreibblattAusVault,
   leereSchreibblattCacheFuerTest,
   setzeSchreibblattVaultScope,
   speichereSchreibblatt,
@@ -1255,5 +1257,194 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
       await Promise.resolve();
     });
     expect(host.querySelector(".sb-speicherstand")).toBeNull();
+  });
+
+  it("VF-23: holds immediate saves (+ Neue Seite / grid switch) until initial Vault load merges disk strokes", async () => {
+    setzeTauriModus(true);
+    let disk = fuegeStrichHinzu(erstelleSchreibblatt("SW_HOLD_IMMEDIATE", "kariert"), {
+      id: "DISK_1",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 60, y: 10, pressure: 0.5 },
+      ],
+    });
+    disk = fuegeStrichHinzu(disk, {
+      id: "DISK_2",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 30, pressure: 0.5 },
+        { x: 60, y: 30, pressure: 0.5 },
+      ],
+    });
+
+    let loeseLesen!: (wert: unknown) => void;
+    const gespeichert: Array<{ raster: string; seiten: Array<{ striche: Array<{ id: string }> }> }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        return new Promise((resolve) => {
+          loeseLesen = resolve;
+        });
+      }
+      if (cmd === "schreibblatt_speichern") {
+        gespeichert.push(
+          (args as { daten: { raster: string; seiten: Array<{ striche: Array<{ id: string }> }> } }).daten,
+        );
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_HOLD_IMMEDIATE" autosaveMs={400} />));
+
+    // User clicks + Neue Seite and switches grid to liniert while schreibblatt_lesen is still in flight.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".sb-neue-seite")!.click();
+      const liniertBtn = [...host.querySelectorAll<HTMLButtonElement>(".sb-rasterwahl button")].find((b) =>
+        b.textContent?.includes("Liniert"),
+      )!;
+      liniertBtn.click();
+    });
+
+    // Must NOT have overwritten the Vault prematurely while load is pending.
+    expect(gespeichert).toHaveLength(0);
+
+    // Once initial Vault read resolves, disk strokes are merged and immediately persisted with new page + grid.
+    await act(async () => {
+      loeseLesen(disk);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(gespeichert).toHaveLength(1));
+    expect(gespeichert[0].raster).toBe("liniert");
+    expect(gespeichert[0].seiten).toHaveLength(2);
+    expect(gespeichert[0].seiten[0].striche.map((s) => s.id)).toEqual(["DISK_1", "DISK_2"]);
+  });
+
+  it("VF-23: defers flush during initial Vault load until merged so PDF export / unmount never clobber disk strokes", async () => {
+    setzeTauriModus(true);
+    let disk = fuegeStrichHinzu(erstelleSchreibblatt("SW_FLUSH_LOAD", "kariert"), {
+      id: "DISK_1",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 60, y: 10, pressure: 0.5 },
+      ],
+    });
+    disk = fuegeStrichHinzu(disk, {
+      id: "DISK_2",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 30, pressure: 0.5 },
+        { x: 60, y: 30, pressure: 0.5 },
+      ],
+    });
+
+    let vaultStand: unknown = disk;
+    let ersterLesen = true;
+    let loeseErstesLesen!: (wert: unknown) => void;
+    const gespeichert: Array<{ seiten: Array<{ striche: Array<{ id: string }> }> }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        if (ersterLesen) {
+          ersterLesen = false;
+          return new Promise((resolve) => {
+            loeseErstesLesen = resolve;
+          });
+        }
+        return Promise.resolve(vaultStand);
+      }
+      if (cmd === "schreibblatt_speichern") {
+        const daten = (args as { daten: { seiten: Array<{ striche: Array<{ id: string }> }> } }).daten;
+        vaultStand = daten;
+        gespeichert.push(daten);
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_FLUSH_LOAD" autosaveMs={400} />));
+
+    // User draws a local stroke while initial Vault read is still pending.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 25, clientY: 50 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 85, clientY: 50 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 85, clientY: 50 }));
+    });
+
+    // External flush (like ↓ PDF or Korrigieren) followed immediately by ladeSchreibblattAusVault.
+    flusheSchreibblaetterFuerBlatt("SW_FLUSH_LOAD");
+    const exportPromise = ladeSchreibblattAusVault("SW_FLUSH_LOAD");
+
+    // Still no premature overwrite before initial read completes.
+    expect(gespeichert).toHaveLength(0);
+
+    // Resolve initial Vault read -> merge-save writes all 3 strokes and export sees all 3 strokes.
+    await act(async () => {
+      loeseErstesLesen(disk);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const exportDaten = await exportPromise;
+    expect(gespeichert).toHaveLength(1);
+    expect(gespeichert[0].seiten[0].striche).toHaveLength(3);
+    expect(gespeichert[0].seiten[0].striche.slice(0, 2).map((s) => s.id)).toEqual(["DISK_1", "DISK_2"]);
+    expect(exportDaten.seiten[0].striche).toHaveLength(3);
+    expect(exportDaten.seiten[0].striche.slice(0, 2).map((s) => s.id)).toEqual(["DISK_1", "DISK_2"]);
+  });
+
+  it("VF-23: merges pending local stroke with in-flight initial Vault load on unmount instead of losing or clobbering strokes", async () => {
+    setzeTauriModus(true);
+    const disk = fuegeStrichHinzu(erstelleSchreibblatt("SW_UNMOUNT_LOAD", "kariert"), {
+      id: "DISK_KEEP",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 15, y: 15, pressure: 0.5 },
+        { x: 75, y: 15, pressure: 0.5 },
+      ],
+    });
+
+    let loeseLesen!: (wert: unknown) => void;
+    const gespeichert: Array<{ seiten: Array<{ striche: Array<{ id: string }> }> }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        return new Promise((resolve) => {
+          loeseLesen = resolve;
+        });
+      }
+      if (cmd === "schreibblatt_speichern") {
+        gespeichert.push((args as { daten: { seiten: Array<{ striche: Array<{ id: string }> }> } }).daten);
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_UNMOUNT_LOAD" autosaveMs={400} />));
+
+    // Draw stroke and unmount while schreibblatt_lesen is still in flight.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 25, clientY: 60 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 85, clientY: 60 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 85, clientY: 60 }));
+    });
+    await act(async () => {
+      root.unmount();
+    });
+    // Recreate root for afterEach cleanup.
+    root = createRoot(host);
+
+    // Must not overwrite disk before load finishes.
+    expect(gespeichert).toHaveLength(0);
+
+    // When in-flight load finishes after unmount, merged strokes (DISK_KEEP + local) are persisted.
+    loeseLesen(disk);
+    await vi.waitFor(() => expect(gespeichert).toHaveLength(1));
+    expect(gespeichert[0].seiten[0].striche).toHaveLength(2);
+    expect(gespeichert[0].seiten[0].striche[0].id).toBe("DISK_KEEP");
   });
 });

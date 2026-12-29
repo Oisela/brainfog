@@ -66,6 +66,7 @@ import {
   hatTauriSchreibblatt,
   ladeSchreibblatt,
   ladeSchreibblattAusVault,
+  planeMergeSpeichernNachLaden,
   registriereSchreibblattFlush,
   setzeAktiveSeitenStriche,
   setzeBlattRaster,
@@ -381,8 +382,13 @@ export function SchreibLeinwand({
   // Lossless debounced autosave buffer with synchronous flush on page switch, blattId change, and unmount.
   const montiertRef = useRef(true);
   const lokalGeaendertRef = useRef(false);
-  const vaultLaedtRef = useRef(false);
-  const ausstehendWaehrendLadenRef = useRef<SchreibblattDaten | null>(null);
+  const vaultLadenRef = useRef<{
+    blattId: string;
+    promise: Promise<SchreibblattDaten>;
+    ausgangsStrichIds: ReadonlySet<string>;
+  } | null>(null);
+  const ausstehendWaehrendLadenRef = useRef<{ daten: SchreibblattDaten; sofort: boolean } | null>(null);
+  const geflushtWaehrendLadenRef = useRef<SchreibblattDaten | null>(null);
   const speicherGenRef = useRef(0);
   const speichereMitStatus = (wert: SchreibblattDaten) => {
     if (!hatTauriSchreibblatt()) {
@@ -412,19 +418,39 @@ export function SchreibLeinwand({
   }, [autosaveMs]);
 
   const flusheAlles = useCallback(() => {
+    const laden = vaultLadenRef.current;
+    if (laden) {
+      const wartend = ausstehendWaehrendLadenRef.current;
+      if (!wartend) return;
+      ausstehendWaehrendLadenRef.current = null;
+      geflushtWaehrendLadenRef.current = wartend.daten;
+      const gen = ++speicherGenRef.current;
+      void planeMergeSpeichernNachLaden(
+        laden.blattId,
+        laden.promise,
+        wartend.daten,
+        laden.ausgangsStrichIds,
+      ).then((ok) => {
+        if (montiertRef.current && speicherGenRef.current === gen) {
+          setSpeicherStand(ok ? "gespeichert" : "fehler");
+        }
+      });
+      return;
+    }
     const wartend = ausstehendWaehrendLadenRef.current;
     if (wartend) {
       ausstehendWaehrendLadenRef.current = null;
-      autosaveRef.current?.plane(wartend);
+      autosaveRef.current?.plane(wartend.daten);
     }
     autosaveRef.current?.flush();
   }, []);
 
   const planeSpeichern = useCallback((neu: SchreibblattDaten, sofort = false) => {
     lokalGeaendertRef.current = true;
-    if (!sofort && vaultLaedtRef.current) {
-      // Hold debounced Vault writes until initial load merges disk strokes, avoiding premature overwrite.
-      ausstehendWaehrendLadenRef.current = neu;
+    if (vaultLadenRef.current) {
+      // Hold both debounced and immediate Vault writes until initial load merges disk strokes.
+      const vorherSofort = ausstehendWaehrendLadenRef.current?.sofort ?? false;
+      ausstehendWaehrendLadenRef.current = { daten: neu, sofort: vorherSofort || sofort };
       setSpeicherStand("offen");
       return;
     }
@@ -494,8 +520,9 @@ export function SchreibLeinwand({
   useEffect(() => {
     if (vorherBlattIdRef.current === blattId) return;
     flusheAlles();
-    vaultLaedtRef.current = false;
+    vaultLadenRef.current = null;
     ausstehendWaehrendLadenRef.current = null;
+    geflushtWaehrendLadenRef.current = null;
     beendeCanvasStiftKontakt();
     setzeTempRadierer(false);
     vorherBlattIdRef.current = blattId;
@@ -523,16 +550,22 @@ export function SchreibLeinwand({
   useEffect(() => {
     if (!hatTauriSchreibblatt() || !blattId) return;
     let abgebrochen = false;
-    vaultLaedtRef.current = true;
     const ausgangsStrichIds = new Set<string>();
     for (const seite of datenRef.current.seiten) {
       for (const strich of seite.striche) ausgangsStrichIds.add(strich.id);
     }
-    void ladeSchreibblattAusVault(blattId).then((geladen) => {
+    const ladenPromise = ladeSchreibblattAusVault(blattId);
+    vaultLadenRef.current = { blattId, promise: ladenPromise, ausgangsStrichIds };
+    geflushtWaehrendLadenRef.current = null;
+    void ladenPromise.then((geladen) => {
       if (abgebrochen) return;
-      vaultLaedtRef.current = false;
+      if (vaultLadenRef.current?.promise === ladenPromise) {
+        vaultLadenRef.current = null;
+      }
       const wartend = ausstehendWaehrendLadenRef.current;
       ausstehendWaehrendLadenRef.current = null;
+      const bereitsGeflusht = geflushtWaehrendLadenRef.current;
+      geflushtWaehrendLadenRef.current = null;
       const interaktionAktiv = Boolean(
         aktivStrichRef.current || radierZugRef.current || auswahlZugRef.current,
       );
@@ -557,15 +590,20 @@ export function SchreibLeinwand({
         datenRef.current = ziel;
         setDaten(ziel);
       }
-      if (lokalGeaendertRef.current && (neuSeiten || neuStriche || wartend !== null)) {
-        planeSpeichern(datenRef.current);
+      const schonGesichert = wartend === null && bereitsGeflusht === aktuell;
+      if (lokalGeaendertRef.current && !schonGesichert && (neuSeiten || neuStriche || wartend !== null)) {
+        planeSpeichern(datenRef.current, wartend?.sofort ?? false);
       }
     });
     return () => {
       abgebrochen = true;
-      vaultLaedtRef.current = false;
+      if (vaultLadenRef.current?.promise === ladenPromise) {
+        // Flush pending edits via merge-after-load before clearing vaultLadenRef (e.g. on blattId switch).
+        flusheAlles();
+        vaultLadenRef.current = null;
+      }
     };
-  }, [blattId, planeSpeichern, syncVerlauf]);
+  }, [blattId, flusheAlles, planeSpeichern, syncVerlauf]);
 
   // Track untransformed CSS layout dimensions so ancestor `transform: scale(kam.k)` never double-scales HiDPI backing stores.
   useLayoutEffect(() => {

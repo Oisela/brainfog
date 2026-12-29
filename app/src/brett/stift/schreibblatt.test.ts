@@ -681,4 +681,95 @@ describe("Vault-Persistenz, Pfad-Schutz, Migration & Vault-gescopeter Fallback (
       delete g.__TAURI_INTERNALS__;
     }
   });
+
+  it("drains a second queued write (W2 behind W1) before schreibblatt_lesen so cache is never clobbered with v1", async () => {
+    setzeTauriModus(true);
+    let v1 = erstelleSchreibblatt("LB_W1_W2", "kariert");
+    v1 = fuegeStrichHinzu(v1, makeStroke("S1"));
+    const v2 = fuegeStrichHinzu(v1, makeStroke("S2"));
+
+    let diskStand: unknown = null;
+    let loeseW1: (() => void) | undefined;
+    let loeseW2: (() => void) | undefined;
+    let schreibAufrufe = 0;
+    let leseAufrufe = 0;
+    tauriMock.invoke.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_speichern") {
+        schreibAufrufe += 1;
+        const daten = (args as { daten: unknown }).daten;
+        const nummer = schreibAufrufe;
+        return new Promise<null>((resolve) => {
+          const beende = () => {
+            diskStand = daten;
+            resolve(null);
+          };
+          if (nummer === 1) loeseW1 = beende;
+          else loeseW2 = beende;
+        });
+      }
+      if (cmd === "schreibblatt_lesen") {
+        leseAufrufe += 1;
+        return Promise.resolve(diskStand);
+      }
+      return Promise.resolve(null);
+    });
+
+    // W1 starts, then ladeSchreibblattAusVault starts waiting on W1, then W2 queues behind W1.
+    const pW1 = speichereSchreibblattImVault(v1);
+    const pLesen = ladeSchreibblattAusVault("LB_W1_W2");
+    const pW2 = speichereSchreibblattImVault(v2);
+
+    await vi.waitFor(() => expect(loeseW1).toBeDefined());
+
+    // W1 completes (disk holds v1 while W2 is still in flight): read MUST still wait for W2.
+    loeseW1!();
+    await pW1;
+    await vi.waitFor(() => expect(loeseW2).toBeDefined());
+    expect(leseAufrufe).toBe(0);
+
+    // Once W2 completes (disk holds v2), read finishes with v2 and keeps v2 in cache.
+    loeseW2!();
+    expect(await pW2).toBe(true);
+    const geladen = await pLesen;
+    expect(geladen.seiten[0].striche.map((s) => s.id)).toEqual(["S1", "S2"]);
+    expect(ladeSchreibblatt("LB_W1_W2").seiten[0].striche.map((s) => s.id)).toEqual(["S1", "S2"]);
+  });
+
+  it("does not delete the new vault's legacy localStorage when an in-flight write from the old vault completes after a vault switch", async () => {
+    setzeTauriModus(true);
+    setzeSchreibblattVaultScope("vault-A");
+    const vA1 = fuegeStrichHinzu(erstelleSchreibblatt("LB_SWITCH"), makeStroke("A1"));
+    const vA2 = fuegeStrichHinzu(vA1, makeStroke("A2"));
+    const vB = fuegeStrichHinzu(erstelleSchreibblatt("LB_SWITCH"), makeStroke("B_LEGACY"));
+
+    // Seed unmigrated localStorage entry for vault-B under its scoped key.
+    const keyB = schreibblattSpeicherSchluessel("LB_SWITCH", "vault-B");
+    localStorage.setItem(keyB, JSON.stringify(vB));
+
+    let loeseA1: (() => void) | undefined;
+    let speichernZaehler = 0;
+    tauriMock.invoke.mockImplementation((cmd) => {
+      if (cmd === "schreibblatt_speichern") {
+        speichernZaehler += 1;
+        return new Promise<null>((resolve) => {
+          loeseA1 = () => resolve(null);
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    const pA1 = speichereSchreibblattImVault(vA1);
+    const pA2 = speichereSchreibblattImVault(vA2);
+    await vi.waitFor(() => expect(loeseA1).toBeDefined());
+
+    // User switches to vault-B while A1 is still in flight and A2 is queued behind it.
+    setzeSchreibblattVaultScope("vault-B");
+    loeseA1!();
+    await Promise.all([pA1, pA2]);
+
+    // Vault-B's legacy localStorage must stay intact and queued A2 must not write into vault-B.
+    expect(localStorage.getItem(keyB)).not.toBeNull();
+    expect(speichernZaehler).toBe(1);
+    expect(ladeSchreibblatt("LB_SWITCH").seiten[0].striche.map((s) => s.id)).toEqual(["B_LEGACY"]);
+  });
 });
