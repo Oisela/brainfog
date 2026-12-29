@@ -46,6 +46,10 @@ export interface FreiZustand {
   hinweis?: boolean;
   /** Board ID active when the latest non-hidden reply arrived (`null` if no board was open). */
   letzteAntwortBrett?: string | null;
+  /** Monotonic turn ID incremented on each frage() so identical follow-up prompts start a fresh TTS round. */
+  zugId?: number;
+  /** Monotonic counter incremented whenever a BG2 background preparation completes in the active chat. */
+  bgFertig?: number;
 }
 
 const LEER: FreiZustand = { stand: null, frage: null, live: null, karten: [], vorhaben: [], blatt: null, zeile: null };
@@ -158,7 +162,7 @@ export class FreiSteuerung {
     let fehler: string | null = null;
     // The answer to a question in between, so it stands its reading time before the board goes on.
     let antwort = "";
-    this.setze({ frage, live: "", karten: [], zeile: null, meldung: null });
+    this.setze({ frage, live: "", karten: [], zeile: null, meldung: null, zugId: lauf });
     // BG2: the core decides by the words whether this is bigger than one tile; the app only reads it.
     const ansage = eigenerRuf || hatBilder ? null : await Promise.resolve(this.api.hintergrundAnsage(frage)).catch(() => null);
     // Cut off by user stop or a newer question while asking.
@@ -272,22 +276,31 @@ export class FreiSteuerung {
       this.setze({
         hintergrund: this.naechsterHintergrund(),
         ...(gleicherChat
-          ? { stand: schonDa ? this.z.stand : dazu(fertigFrage, a.text), karten: a.karten, letzteAntwortBrett: null }
+          ? {
+              stand: schonDa ? this.z.stand : dazu(fertigFrage, a.text),
+              karten: a.karten,
+              vorhaben: [...this.z.vorhaben, ...a.vorhaben],
+              zeile: a.abgelehnt ? "Der Tutor möchte darauf nicht antworten." : (a.warnungen[0] ?? null),
+              hinweis: !a.abgelehnt,
+              letzteAntwortBrett: null,
+              bgFertig: (this.z.bgFertig ?? 0) + 1,
+            }
           : {}),
-        vorhaben: [...this.z.vorhaben, ...a.vorhaben],
-        zeile: a.abgelehnt ? "Der Tutor möchte darauf nicht antworten." : (a.warnungen[0] ?? null),
-        hinweis: !a.abgelehnt,
       });
       // The shell wrote announcement and answer into the open chat: it is the one the next turn loads.
-      await this.lade();
+      if (gleicherChat) await this.lade();
       return true;
     } catch (e) {
       if (this.abgebrocheneHintergruende.has(id)) return false;
       meldeAppFehler("tutor", e);
       this.hintergrundLaeufe.delete(id);
       halten.hintergrundEnde(id);
-      this.setze({ hintergrund: this.naechsterHintergrund(), zeile: text(e) });
-      await this.lade();
+      const gleicherChat = this.chatNr === meinChat;
+      this.setze({
+        hintergrund: this.naechsterHintergrund(),
+        ...(gleicherChat ? { zeile: text(e) } : {}),
+      });
+      if (gleicherChat) await this.lade();
       return false;
     } finally {
       this.abgebrocheneHintergruende.delete(id);
@@ -375,6 +388,7 @@ export class FreiSteuerung {
     clearTimeout(this.leseUhr);
     this.selbstAngehalten = false;
     this.lauf++;
+    this.chatNr++;
     this.setze({
       stand: this.z.stand ? { ...this.z.stand, chat_id: null, verlauf: [] } : null,
       frage: null,
@@ -413,15 +427,18 @@ export class FreiSteuerung {
   /** The file is in; reading it may take a moment, and the call only starts with text or pictures. */
   async blattGeben(name: string | null, lesen: () => Promise<BlattDatei>): Promise<void> {
     if (this.laeuft()) return;
+    const meinChat = this.chatNr;
     this.setze({ blatt: { art: "liest", name }, zeile: null });
     try {
       const gelesen = await this.api.blattLesen(await lesen());
+      if (this.chatNr !== meinChat) return;
       this.setze({ blatt: { art: "vorschau", gelesen }, zeile: gelesen.warnungen[0] ?? null, hinweis: true });
     } catch (e) {
       meldeAppFehler("tutor", e);
+      if (this.chatNr !== meinChat) return;
       this.setze({ blatt: null, zeile: text(e) });
     }
-    await this.lade();
+    if (this.chatNr === meinChat) await this.lade();
   }
 
   async blattEintragen(wahl: BlattWahl): Promise<void> {

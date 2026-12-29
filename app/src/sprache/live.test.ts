@@ -732,4 +732,53 @@ describe("the acknowledgement while the tutor thinks (LF1)", () => {
     expect(live.zustand().fehler).toBe("Kein Guthaben mehr.");
     await live.aus();
   });
+
+  it("aborts the running turn on spoken Stopp instead of sending an LLM turn", async () => {
+    vi.useFakeTimers();
+    const api = attrappe();
+    let denkt = false;
+    const hoerer = new Set<() => void>();
+    const gesendet: string[] = [];
+    const abbrechen = vi.fn(() => {
+      denkt = false;
+      for (const f of hoerer) f();
+    });
+    const live = neuerLive(
+      api,
+      (t) => {
+        gesendet.push(t);
+        denkt = true;
+        return true;
+      },
+      () => denkt,
+      (f) => {
+        hoerer.add(f);
+        return () => hoerer.delete(f);
+      },
+      () => null,
+      abbrechen,
+    );
+    await live.ein();
+
+    chat.setze({ spielt: { brett: "b", block: "k", kachel: "1" }, angehalten: false });
+    api.hoert({ art: "gehoert", text: "Erkläre mir die Maxwell-Gleichungen." });
+    expect(gesendet).toEqual(["Erkläre mir die Maxwell-Gleichungen."]);
+
+    // Queue a substantive follow-up, then interrupt with "Stopp." while the turn is still running.
+    api.hoert({ art: "gehoert", text: "Und zeig noch ein Beispiel." });
+    api.hoert({ art: "beginnt" });
+    expect(chat.zustand().angehalten).toBe(true);
+    api.hoert({ art: "gehoert", text: "Stopp." });
+
+    expect(abbrechen).toHaveBeenCalledTimes(1);
+    expect(gesendet).toEqual(["Erkläre mir die Maxwell-Gleichungen."]);
+    expect(api.still).toHaveBeenCalled();
+    expect(chat.zustand().angehalten).toBe(false);
+
+    // No delayed acknowledgement and no flushed queued follow-up after spoken Stopp.
+    vi.advanceTimersByTime(QUITTUNG_NACH_MS + 1000);
+    expect(api.gesprochen).toEqual([]);
+    expect(gesendet).toEqual(["Erkläre mir die Maxwell-Gleichungen."]);
+    await live.aus();
+  });
 });

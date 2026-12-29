@@ -1064,4 +1064,111 @@ describe("FreiPanel Wissensbasis & Start-Info", () => {
       chat.setze({ frage: null, satz: null, angehalten: false, halt: false });
     }
   });
+
+  it("blocks cross-chat leaks from hintergrund() (success and error) and blattGeben()", async () => {
+    // 1) hintergrund() resolves after chat switch: vorhaben, zeile, hinweis, stand, bgFertig and lade() must not leak.
+    let loeseBg1!: (a: Awaited<ReturnType<FreiApi["vorbereiten"]>>) => void;
+    const stand1 = vi.fn(async () => ({ ...STAND, verlauf: [] }));
+    const s1 = new FreiSteuerung(
+      api({
+        hintergrundAnsage: async () => "Ich bereite vor …",
+        stand: stand1,
+        vorbereiten: () => new Promise((r) => (loeseBg1 = r)),
+      }),
+    );
+    await s1.lade();
+    const bg1 = s1.frage("Große Aufgabe", KONTEXT);
+    await tick();
+    await s1.leeren();
+    const standNachLeeren = stand1.mock.calls.length;
+
+    loeseBg1({
+      text: "Alte Lösung",
+      abgelehnt: false,
+      kosten_usd: 0,
+      warnungen: ["Alte Warnung"],
+      karten: [{ ziel: { art: "karten" }, warum: null, stufe: null }],
+      vorhaben: [{ id: "V-ALT", art: "eingang", titel: "Alt", vorschau: "" }],
+    });
+    await bg1;
+    expect(s1.zustand().hintergrund).toBeNull();
+    expect(s1.zustand().vorhaben).toEqual([]);
+    expect(s1.zustand().zeile).toBeNull();
+    expect(s1.zustand().karten).toEqual([]);
+    expect(s1.zustand().stand?.verlauf).toEqual([]);
+    expect(s1.zustand().bgFertig ?? 0).toBe(0);
+    expect(stand1).toHaveBeenCalledTimes(standNachLeeren);
+
+    // 2) hintergrund() rejects after chat switch: error zeile and lade() must not leak.
+    let lehneBg2!: (e: unknown) => void;
+    const stand2 = vi.fn(async () => ({ ...STAND, verlauf: [] }));
+    const s2 = new FreiSteuerung(
+      api({
+        hintergrundAnsage: async () => "Ich bereite vor …",
+        stand: stand2,
+        vorbereiten: () => new Promise((_r, reject) => (lehneBg2 = reject)),
+      }),
+    );
+    await s2.lade();
+    const bg2 = s2.frage("Noch eine Aufgabe", KONTEXT);
+    await tick();
+    await s2.oeffnen("C-NEU");
+    const standNachOeffnen = stand2.mock.calls.length;
+
+    lehneBg2(new Error("Alter Hintergrund-Fehler"));
+    await bg2;
+    expect(s2.zustand().hintergrund).toBeNull();
+    expect(s2.zustand().zeile).toBeNull();
+    expect(stand2).toHaveBeenCalledTimes(standNachOeffnen);
+
+    // 3) blattGeben() settles after chat switch: blatt, zeile and lade() must not leak.
+    let loeseBlatt!: (g: BlattGelesen) => void;
+    const stand3 = vi.fn(async () => ({ ...STAND, verlauf: [] }));
+    const s3 = new FreiSteuerung(
+      api({
+        stand: stand3,
+        blattLesen: () => new Promise((r) => (loeseBlatt = r)),
+      }),
+    );
+    await s3.lade();
+    const blattLauf = s3.blattGeben("blatt.pdf", async () => ({ name: "blatt.pdf", text: "Blatt", fotos: [] }));
+    await tick();
+    // User closes sheet preview and switches chat while blattLesen is still in flight.
+    s3.blattZu();
+    await s3.leeren();
+    const standNachBlattWechsel = stand3.mock.calls.length;
+
+    loeseBlatt({ ...VORSCHAU, warnungen: ["Alte Blatt-Warnung"] });
+    await blattLauf;
+    expect(s3.zustand().blatt).toBeNull();
+    expect(s3.zustand().zeile).toBeNull();
+    expect(stand3).toHaveBeenCalledTimes(standNachBlattWechsel);
+  });
+
+  it("increments monotonic zugId on every frage() and bgFertig on same-chat BG2 completion", async () => {
+    let loeseBg!: (a: Awaited<ReturnType<FreiApi["vorbereiten"]>>) => void;
+    let alsBg = false;
+    const s = new FreiSteuerung(
+      api({
+        hintergrundAnsage: async () => (alsBg ? "Moment bitte." : null),
+        vorbereiten: () => new Promise((r) => (loeseBg = r)),
+      }),
+    );
+    await s.lade();
+
+    await s.frage("Weiter.", KONTEXT);
+    const id1 = s.zustand().zugId;
+    await s.frage("Weiter.", KONTEXT);
+    const id2 = s.zustand().zugId;
+    expect(typeof id1).toBe("number");
+    expect(id2).toBeGreaterThan(id1!);
+
+    alsBg = true;
+    const bg = s.frage("Erkläre ausführlich.", KONTEXT);
+    await tick();
+    expect(s.zustand().bgFertig ?? 0).toBe(0);
+    loeseBg({ text: "Fertige Erklärung.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+    await bg;
+    expect(s.zustand().bgFertig).toBe(1);
+  });
 });
