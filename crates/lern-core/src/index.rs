@@ -18,7 +18,7 @@ use crate::vault::LOCAL_DIR;
 use crate::Vault;
 
 /// Bump when tables, pragmas or the tokenizer change. A different value triggers a rebuild.
-const INDEX_VERSION: i64 = 5;
+const INDEX_VERSION: i64 = 6;
 /// The texts of the PDFs, see `pdftext`.
 const PDF_TEXTE: &str = ".lern/pdf-text";
 const DB_FILE: &str = "index.sqlite";
@@ -302,77 +302,133 @@ impl Index {
         let needle_plain = fold_plain(query.trim());
         let needles = excerpt_needles(query);
         let words = word_trigrams(query);
+
+        // Phase 1: pick the top `candidates` from FTS5 without reading content columns during
+        // sorting, then check exact title/text match in SQLite via `instr` (no full-text copy
+        // into Rust and no double-fetch of `anzeige` + `text`).
         let mut stmt = self.conn.prepare(
-            // Title weighs ten times as much as text. The full text comes along so that the
-            // excerpt and the exact-match check need no second query per candidate.
-            // `suche.titel` and `suche.text` hold the folded text; `anzeige` the original.
-            // Empty-body boards sort behind real content so they cannot fill the candidate limit.
-            "SELECT d.pfad, d.id, d.typ, d.titel, suche.anzeige, suche.titel, suche.text,
-                    bm25(suche, 10.0, 1.0, 0.0)
-             FROM suche JOIN docs d ON d.rowid = suche.rowid
-             WHERE suche MATCH ?1 AND (?3 IS NULL OR d.pfad = ?3)
-             ORDER BY (COALESCE(d.typ, '') = 'brett'), bm25(suche, 10.0, 1.0, 0.0)
-             LIMIT ?2",
+            "WITH top AS MATERIALIZED (
+                 SELECT d.rowid AS rid, d.pfad, d.id, d.typ, d.titel,
+                        bm25(suche, 10.0, 1.0, 0.0) AS rang
+                 FROM suche JOIN docs d ON d.rowid = suche.rowid
+                 WHERE suche MATCH ?1 AND (?3 IS NULL OR d.pfad = ?3)
+                 ORDER BY (COALESCE(d.typ, '') = 'brett'), rang
+                 LIMIT ?2
+             )
+             SELECT top.rid, top.pfad, top.id, top.typ, top.titel,
+                    instr(s.titel, ?4) > 0,
+                    instr(s.text, ?4),
+                    top.rang
+             FROM top CROSS JOIN suche s ON s.rowid = top.rid",
         )?;
-        let rows = stmt.query_map(params![fts, candidates as i64, path], |r| {
-            let pfad: String = r.get(0)?;
-            let id: Option<String> = r.get(1)?;
-            let typ: Option<String> = r.get(2)?;
-            let titel: String = r.get(3)?;
-            let text: String = r.get(4)?;
-            let folded_titel: String = r.get(5)?;
-            let folded_text: String = r.get(6)?;
-            let rang: f64 = r.get(7)?;
-            // bm25 alone can rank a long note with the exact phrase below a short one with
-            // most of its trigrams. An exact title hit, then an exact text hit, goes first.
-            // Checked in both foldings (`ä` as `ae` and `ä` as `a`) so a query without umlauts
-            // ("Lange") ranks "Länge" in class 0/1 too; `fold_plain` runs only when needed.
-            let class: u8 = if folded_titel.contains(&needle)
-                || fold_plain(&titel).contains(&needle_plain)
-            {
-                0
-            } else if folded_text.contains(&needle) || fold_plain(&text).contains(&needle_plain) {
-                1
-            } else {
-                2
-            };
-            // Per query word against the best single word of the document: in "Drehimpuls
-            // starrer Körper" a note that only has "Drehimpuls" is a real hit, while trigrams
-            // scattered across a long text are still noise. Checked against both foldings
-            // (`ä` as `ae` and `ä` as `a`) so that missing umlauts in short words ("Warme" for
-            // "Wärme") still reach full share.
-            let share = if class < 2 {
-                1.0
-            } else {
-                let doc_ae = pad_words(&titel, &text, true);
-                let doc_plain = pad_words(&titel, &text, false);
-                words
-                    .iter()
-                    .map(|(ae_grams, plain_grams)| {
-                        let ae_share = trigram_share(ae_grams, &doc_ae);
-                        let plain_share = trigram_share(plain_grams, &doc_plain);
-                        ae_share.max(plain_share)
-                    })
-                    .fold(0.0, f64::max)
-            };
-            Ok((class, share, pfad, id, typ, titel, text, rang))
+        let rows = stmt.query_map(params![fts, candidates as i64, path, &needle], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, bool>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, f64>(7)?,
+            ))
         })?;
-        let mut keyed = rows.collect::<std::result::Result<Vec<_>, _>>()?;
-        keyed.retain(|(_, share, ..)| *share >= MIN_TRIGRAM_SHARE);
-        // Stable sort: non-boards first, then match class; bm25 order is kept within each group.
-        keyed.sort_by_key(|(class, _, _, _, typ, ..)| (typ.as_deref() == Some("brett"), *class));
+        let raw_candidates = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let mut anzeige_stmt = self
+            .conn
+            .prepare("SELECT anzeige FROM suche WHERE rowid = ?1")?;
+        let mut keyed = Vec::with_capacity(raw_candidates.len());
+        let mut unresolved = Vec::new();
+        let mut non_brett_class0 = 0usize;
+        let mut non_brett_class01 = 0usize;
+        let mut non_brett_class2 = 0usize;
+        let plain_can_upgrade = needle != needle_plain || needle_plain.contains(['a', 'o', 'u']);
+
+        // Exact title hits (class 0) and exact folded text hits (class 1) need no `anzeige` fetch.
+        for (idx, (rowid, pfad, id, typ, titel, title_exact, text_pos, rang)) in
+            raw_candidates.into_iter().enumerate()
+        {
+            let is_brett = typ.as_deref() == Some("brett");
+            if title_exact || fold_plain(&titel).contains(&needle_plain) {
+                if !is_brett {
+                    non_brett_class0 += 1;
+                    non_brett_class01 += 1;
+                }
+                keyed.push((idx, 0u8, rowid, pfad, id, typ, titel, text_pos, rang));
+            } else if text_pos > 0 {
+                if !is_brett {
+                    non_brett_class01 += 1;
+                }
+                keyed.push((idx, 1u8, rowid, pfad, id, typ, titel, text_pos, rang));
+            } else {
+                unresolved.push((idx, rowid, pfad, id, typ, titel, rang));
+            }
+        }
+
+        // Only inspect `anzeige` (one candidate at a time) for unresolved candidates that can
+        // still make the top `limit`: plain-umlaut exact matches (class 1) or fuzzy hits (class 2).
+        if non_brett_class0 < limit {
+            for (idx, rowid, pfad, id, typ, titel, rang) in unresolved {
+                let is_brett = typ.as_deref() == Some("brett");
+                if is_brett && non_brett_class01 + non_brett_class2 >= limit {
+                    continue;
+                }
+                let need_class2 = non_brett_class01 + non_brett_class2 < limit;
+                let need_plain = non_brett_class01 < limit && plain_can_upgrade;
+                if !need_class2 && !need_plain {
+                    break;
+                }
+                let anzeige: String = anzeige_stmt
+                    .query_row([rowid], |r| r.get(0))
+                    .optional()?
+                    .unwrap_or_default();
+                let plain_exact = need_plain
+                    && (needle != needle_plain || !anzeige.is_ascii())
+                    && fold_plain(&anzeige).contains(&needle_plain);
+                if plain_exact {
+                    if !is_brett {
+                        non_brett_class01 += 1;
+                    }
+                    keyed.push((idx, 1u8, rowid, pfad, id, typ, titel, 0, rang));
+                } else if need_class2 && has_trigram_share(&titel, &anzeige, &words) {
+                    if !is_brett {
+                        non_brett_class2 += 1;
+                    }
+                    keyed.push((idx, 2u8, rowid, pfad, id, typ, titel, 0, rang));
+                }
+            }
+        }
+
+        // Stable sort: non-boards first, then match class; bm25 order (`idx`) kept within each group.
+        keyed.sort_by_key(|(idx, class, _, _, _, typ, ..)| {
+            (typ.as_deref() == Some("brett"), *class, *idx)
+        });
         keyed.truncate(limit);
-        Ok(keyed
-            .into_iter()
-            .map(|(_, _, pfad, id, typ, titel, text, rang)| Hit {
+
+        // Phase 2: fetch `anzeige` only for the `<= limit` surviving hits, one at a time.
+        let mut out = Vec::with_capacity(keyed.len());
+        for (_, _, rowid, pfad, id, typ, titel, text_pos, rang) in keyed {
+            let anzeige: String = anzeige_stmt
+                .query_row([rowid], |r| r.get(0))
+                .optional()?
+                .unwrap_or_default();
+            let ausschnitt = if text_pos > 0 {
+                let byte_pos = folded_char_to_byte(&anzeige, (text_pos - 1) as usize, true);
+                excerpt_window(&anzeige, byte_pos)
+            } else {
+                excerpt(&anzeige, &needles)
+            };
+            out.push(Hit {
                 pfad,
                 id,
                 typ,
                 titel,
-                ausschnitt: excerpt(&text, &needles),
+                ausschnitt,
                 rang,
-            })
-            .collect())
+            });
+        }
+        Ok(out)
     }
 
     /// Vault-relative paths of all files carrying this ID, the authoritative one first.
@@ -407,26 +463,29 @@ impl Index {
         if needle.is_empty() {
             return Ok(Vec::new());
         }
-        let mut stmt = self.conn.prepare(
-            "SELECT d.pfad, d.id, d.typ, d.titel, substr(suche.anzeige, 1, ?1 + 1)
-             FROM docs d JOIN suche ON suche.rowid = d.rowid
-             WHERE ?2 IS NULL OR d.pfad = ?2
-             ORDER BY d.titel",
-        )?;
-        let rows = stmt.query_map(params![SNIPPET_CHARS as i64, path], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-            ))
-        })?;
+        // Query only `docs` (using `idx_docs_titel` or the unique `pfad` index), filter/cap
+        // to `limit` in Rust, and load `substr(anzeige, 1, 161)` only for those `<= limit` hits.
+        let mut stmt = if path.is_some() {
+            self.conn
+                .prepare("SELECT rowid, pfad, id, typ, titel FROM docs WHERE pfad = ?1")?
+        } else {
+            self.conn
+                .prepare("SELECT rowid, pfad, id, typ, titel FROM docs ORDER BY titel")?
+        };
+        let mut rows = if let Some(p) = path {
+            stmt.query([p])?
+        } else {
+            stmt.query([])?
+        };
         // Done in Rust because SQLite's LIKE only ignores case for ASCII, not for "Ä".
         let mut hits = Vec::new();
         let mut best_count = 0usize;
-        for row in rows {
-            let (pfad, id, typ, titel, preview) = row?;
+        while let Some(r) = rows.next()? {
+            let rowid: i64 = r.get(0)?;
+            let pfad: String = r.get(1)?;
+            let id: Option<String> = r.get(2)?;
+            let typ: Option<String> = r.get(3)?;
+            let titel: String = r.get(4)?;
             let folded_titel = fold(&titel);
             if !folded_titel.contains(&needle) {
                 continue;
@@ -436,8 +495,8 @@ impl Index {
             if !is_brett && starts {
                 best_count += 1;
             }
-            hits.push((is_brett, !starts, pfad, id, typ, titel, preview));
-            // Rows arrive ordered by `d.titel`, so once `limit` non-board prefix hits are
+            hits.push((is_brett, !starts, rowid, pfad, id, typ, titel));
+            // Rows arrive ordered by `titel`, so once `limit` non-board prefix hits are
             // collected, no later row can outrank them.
             if best_count >= limit {
                 break;
@@ -445,17 +504,26 @@ impl Index {
         }
         hits.sort_by_key(|(is_brett, not_starts, ..)| (*is_brett, *not_starts));
         hits.truncate(limit);
-        Ok(hits
-            .into_iter()
-            .map(|(_, _, pfad, id, typ, titel, preview)| Hit {
+        let mut preview_stmt = self
+            .conn
+            .prepare("SELECT substr(anzeige, 1, ?2) FROM suche WHERE rowid = ?1")?;
+        let preview_len = (SNIPPET_CHARS + 1) as i64;
+        let mut out = Vec::with_capacity(hits.len());
+        for (_, _, rowid, pfad, id, typ, titel) in hits {
+            let preview: String = preview_stmt
+                .query_row(params![rowid, preview_len], |r| r.get(0))
+                .optional()?
+                .unwrap_or_default();
+            out.push(Hit {
                 pfad,
                 id,
                 typ,
                 titel,
                 ausschnitt: excerpt(&preview, &[]),
                 rang: 0.0,
-            })
-            .collect())
+            });
+        }
+        Ok(out)
     }
 
     /// Syncs the index with the files below `prefix` (`""` = whole vault).
@@ -472,10 +540,10 @@ impl Index {
             on_disk.extend(scan(&self.root, &self.root.join(PDF_TEXTE))?);
         }
 
-        let tx = write_tx(&mut self.conn)?;
+        // Compare read-only first; open `BEGIN IMMEDIATE` only when at least one row changes.
         let mut known: HashMap<String, (i64, i64)> = HashMap::new();
         {
-            let mut stmt = tx.prepare(if prefix.is_empty() {
+            let mut stmt = self.conn.prepare(if prefix.is_empty() {
                 "SELECT pfad, mtime, groesse FROM docs WHERE ?1 = ''"
             } else {
                 // The folder itself or anything below it, see `delete_below`.
@@ -489,16 +557,51 @@ impl Index {
             }
         }
 
-        let present: HashSet<&String> = on_disk.iter().map(|(rel, _)| rel).collect();
-        for pfad in known.keys().filter(|p| !present.contains(p)) {
+        let present: HashSet<&str> = on_disk.iter().map(|(rel, _)| rel.as_str()).collect();
+        let deleted: Vec<&String> = known
+            .keys()
+            .filter(|p| !present.contains(p.as_str()))
+            .collect();
+        let mut changed = on_disk
+            .iter()
+            .filter(|(rel, st)| known.get(rel) != Some(&(st.mtime, st.size)));
+
+        // Avoid opening `BEGIN IMMEDIATE` when nothing changed (or when the only new files
+        // are skipped by `read_doc`, such as disguised binary `.md` files).
+        let first_write = if deleted.is_empty() {
+            let mut found = None;
+            for (rel, st) in changed.by_ref() {
+                let doc = read_doc(&self.root, rel, st);
+                if known.contains_key(rel) || doc.is_some() {
+                    found = Some((rel, doc));
+                    break;
+                }
+            }
+            match found {
+                Some(item) => Some(item),
+                None => return Ok(()),
+            }
+        } else {
+            None
+        };
+
+        let tx = write_tx(&mut self.conn)?;
+        for pfad in deleted {
             delete_exact(&tx, pfad)?;
         }
-        for (rel, st) in &on_disk {
-            if known.get(rel) == Some(&(st.mtime, st.size)) {
+        if let Some((rel, doc)) = first_write {
+            delete_exact(&tx, rel)?;
+            if let Some(doc) = doc {
+                insert(&tx, &doc)?;
+            }
+        }
+        for (rel, st) in changed {
+            let doc = read_doc(&self.root, rel, st);
+            if !known.contains_key(rel) && doc.is_none() {
                 continue;
             }
             delete_exact(&tx, rel)?;
-            if let Some(doc) = read_doc(&self.root, rel, st) {
+            if let Some(doc) = doc {
                 insert(&tx, &doc)?;
             }
         }
@@ -674,11 +777,19 @@ fn cortex_cache_aus_zeile(row: &rusqlite::Row<'_>) -> rusqlite::Result<CortexCac
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Number of `BEGIN IMMEDIATE` write transactions opened on this thread.
+    static WRITE_TX_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Write transaction that takes the write lock up front. A deferred one that reads first
 /// and writes later fails with SQLITE_BUSY at once when another process wrote in between,
 /// without waiting for the busy timeout. (A free function so callers can keep borrowing
 /// other fields of the index while the transaction is open.)
 fn write_tx(conn: &mut Connection) -> Result<rusqlite::Transaction<'_>> {
+    #[cfg(test)]
+    WRITE_TX_COUNT.set(WRITE_TX_COUNT.get() + 1);
     Ok(conn.transaction_with_behavior(TransactionBehavior::Immediate)?)
 }
 
@@ -717,16 +828,14 @@ fn open_db(db: &Path) -> std::result::Result<Connection, DbError> {
             "index version {version} is not {INDEX_VERSION}"
         )));
     }
-    let check: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
-    if check != "ok" {
-        return Err(DbError::Stale(format!("index is damaged: {check}")));
-    }
-    // Probe all tables so a database with the right version but missing tables is caught here.
-    conn.query_row("SELECT count(*) FROM docs", [], |r| r.get::<_, i64>(0))?;
-    conn.query_row("SELECT count(*) FROM suche", [], |r| r.get::<_, i64>(0))?;
-    conn.query_row("SELECT count(*) FROM cortex_cache", [], |r| {
-        r.get::<_, i64>(0)
-    })?;
+    // O(1) table probes catch missing or corrupt tables without `PRAGMA quick_check` or full scans.
+    // Selecting a non-indexed column (`mtime`) forces reading the `docs` table B-tree itself.
+    conn.query_row("SELECT mtime FROM docs LIMIT 1", [], |_| Ok(()))
+        .optional()?;
+    conn.query_row("SELECT rowid FROM suche LIMIT 1", [], |_| Ok(()))
+        .optional()?;
+    conn.query_row("SELECT id FROM cortex_cache LIMIT 1", [], |_| Ok(()))
+        .optional()?;
     Ok(conn)
 }
 
@@ -751,6 +860,8 @@ fn create_schema(conn: &Connection) -> std::result::Result<(), DbError> {
                  mtime   INTEGER NOT NULL,
                  groesse INTEGER NOT NULL
              );
+             CREATE INDEX idx_docs_titel ON docs(titel);
+             CREATE INDEX idx_docs_id ON docs(id);
              -- rowid equals docs.rowid. Trigrams make every 3-letter fragment a token, so a typo
              -- only ruins the few trigrams around it. `titel` and `text` hold the text already run
              -- through fold() (ö becomes oe), exactly like the query, so no tokenizer folding is
@@ -1200,8 +1311,18 @@ impl FoldSink for String {
 }
 
 fn fold_str_into(s: &str, umlaut_e: bool, out: &mut String) {
-    for c in s.chars() {
-        fold_char(c, umlaut_e, out);
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < 0x80 {
+            out.push(b.to_ascii_lowercase() as char);
+            i += 1;
+        } else {
+            let c = s[i..].chars().next().unwrap();
+            fold_char(c, umlaut_e, out);
+            i += c.len_utf8();
+        }
     }
 }
 
@@ -1209,6 +1330,10 @@ fn fold_str_into(s: &str, umlaut_e: bool, out: &mut String) {
 /// With `umlaut_e`, `ä`/`ö`/`ü` (and NFD `a`/`o`/`u` + U+0308) become `ae`/`oe`/`ue`;
 /// without it they become `a`/`o`/`u` so queries without umlauts match short words too.
 fn fold_char(c: char, umlaut_e: bool, out: &mut impl FoldSink) {
+    if c.is_ascii() {
+        out.push_char(c.to_ascii_lowercase());
+        return;
+    }
     for c in c.to_lowercase() {
         match c {
             'ä' => {
@@ -1251,17 +1376,49 @@ fn fold_char(c: char, umlaut_e: bool, out: &mut impl FoldSink) {
     }
 }
 
-/// The folded characters plus, for each of them, the index of the original character it came
-/// from. Folding changes lengths (`ö` becomes `oe`), so a position found in the folded text
-/// is mapped back through this list.
-fn fold_mapped(s: &str, umlaut_e: bool) -> (Vec<char>, Vec<usize>) {
-    let mut folded = Vec::with_capacity(s.len());
-    let mut origin = Vec::with_capacity(s.len());
-    for (i, c) in s.chars().enumerate() {
-        fold_char(c, umlaut_e, &mut folded);
-        origin.resize(folded.len(), i);
+struct FoldCounter {
+    count: usize,
+    last_is_aou: bool,
+}
+
+impl FoldSink for FoldCounter {
+    fn push_char(&mut self, c: char) {
+        self.count += 1;
+        self.last_is_aou = matches!(c, 'a' | 'o' | 'u');
     }
-    (folded, origin)
+    fn last_is_aou(&self) -> bool {
+        self.last_is_aou
+    }
+}
+
+/// Maps a 0-based character offset in `fold(text)` / `fold_plain(text)` back to the starting
+/// UTF-8 byte offset in `text` without allocating a character array over the whole document.
+fn folded_char_to_byte(text: &str, target: usize, umlaut_e: bool) -> usize {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    let mut counter = FoldCounter {
+        count: 0,
+        last_is_aou: false,
+    };
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < 0x80 {
+            counter.count += 1;
+            counter.last_is_aou = matches!(b, b'a' | b'A' | b'o' | b'O' | b'u' | b'U');
+            if counter.count > target {
+                return i;
+            }
+            i += 1;
+        } else {
+            let c = text[i..].chars().next().unwrap();
+            fold_char(c, umlaut_e, &mut counter);
+            if counter.count > target {
+                return i;
+            }
+            i += c.len_utf8();
+        }
+    }
+    0
 }
 
 fn fold_chars(s: &str) -> Vec<char> {
@@ -1306,30 +1463,54 @@ fn query_words(query: &str) -> Vec<(Vec<char>, Vec<char>)> {
     }
 }
 
-/// Every distinct word of `titel` and `text`, folded and padded with two leading spaces and
-/// one trailing space (`pg_trgm` convention) so trigrams at word boundaries count alongside
-/// interior ones.
-fn pad_words(titel: &str, text: &str, umlaut_e: bool) -> Vec<String> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
+/// True if at least one query word reaches `MIN_TRIGRAM_SHARE` in a single word of `titel`
+/// or `text` (in either `ae` or `plain` folding). Streams words with one reused buffer and
+/// stops on the first match instead of allocating word lists over the whole document.
+fn has_trigram_share(titel: &str, text: &str, words: &[(Vec<String>, Vec<String>)]) -> bool {
+    if words.is_empty() {
+        return false;
+    }
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut padded = String::new();
+    let matches = |padded: &str, grams: &[String]| -> bool {
+        !grams.is_empty()
+            && grams.iter().filter(|g| padded.contains(g.as_str())).count() as f64
+                / grams.len() as f64
+                >= MIN_TRIGRAM_SHARE
+    };
     for word in titel
         .split(|c: char| !is_word_char(c))
         .chain(text.split(|c: char| !is_word_char(c)))
     {
-        if word.is_empty() {
+        if word.is_empty() || !seen.insert(word) {
             continue;
         }
-        let mut padded = String::with_capacity(word.len() + 3);
+        padded.clear();
         padded.push_str("  ");
-        fold_str_into(word, umlaut_e, &mut padded);
+        fold_str_into(word, true, &mut padded);
         if padded.len() > 2 {
             padded.push(' ');
-            if seen.insert(padded.clone()) {
-                out.push(padded);
+            if words.iter().any(|(ae, _)| matches(&padded, ae)) {
+                return true;
+            }
+            if word.is_ascii() {
+                if words.iter().any(|(_, plain)| matches(&padded, plain)) {
+                    return true;
+                }
+                continue;
+            }
+        }
+        padded.clear();
+        padded.push_str("  ");
+        fold_str_into(word, false, &mut padded);
+        if padded.len() > 2 {
+            padded.push(' ');
+            if words.iter().any(|(_, plain)| matches(&padded, plain)) {
+                return true;
             }
         }
     }
-    out
+    false
 }
 
 /// Unique 3-character windows of `chars` padded as `"  <word> "` (`pg_trgm`).
@@ -1349,88 +1530,97 @@ fn padded_trigrams(chars: &[char]) -> Vec<String> {
         .collect()
 }
 
-/// Share of `grams` found in the single best-matching word of `doc_words`.
-fn trigram_share(grams: &[String], doc_words: &[String]) -> f64 {
-    if grams.is_empty() {
-        return 0.0;
-    }
-    let best = doc_words
-        .iter()
-        .map(|w| grams.iter().filter(|g| w.contains(g.as_str())).count())
-        .max()
-        .unwrap_or(0);
-    best as f64 / grams.len() as f64
-}
-
 /// What to look for in a text to center the excerpt, most telling first: the whole query,
 /// then its words, then single trigrams (a typo in every word still leaves some).
-fn excerpt_needles(query: &str) -> Vec<Vec<char>> {
-    let mut needles = vec![fold_chars(query.trim()), fold_plain_chars(query.trim())];
+fn excerpt_needles(query: &str) -> Vec<String> {
+    let mut needles = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push = |s: String| {
+        if !s.is_empty() && seen.insert(s.clone()) {
+            needles.push(s);
+        }
+    };
+    let trimmed = query.trim();
+    push(fold(trimmed));
+    push(fold_plain(trimmed));
     let words = query_words(query);
     for (ae, plain) in &words {
-        needles.push(ae.clone());
-        needles.push(plain.clone());
+        push(ae.iter().collect());
+        push(plain.iter().collect());
     }
-    let mut seen = HashSet::new();
+    let mut gram_count = 0usize;
     for (ae, plain) in &words {
         for chars in [ae, plain] {
             for gram in chars.windows(3) {
-                if seen.insert(gram.to_vec()) && seen.len() <= MAX_TRIGRAMS {
-                    needles.push(gram.to_vec());
+                if gram_count < MAX_TRIGRAMS {
+                    let s: String = gram.iter().collect();
+                    if seen.insert(s.clone()) {
+                        gram_count += 1;
+                        needles.push(s);
+                    }
                 }
             }
         }
     }
-    needles.retain(|n| !n.is_empty());
     needles
 }
 
-fn find_chars(hay: &[char], needle: &[char]) -> Option<usize> {
-    if needle.is_empty() || needle.len() > hay.len() {
-        return None;
+/// Slices a bounded UTF-8 window of `SNIPPET_CHARS` characters around `match_byte` (with up to
+/// `SNIPPET_LEAD` leading characters), without collecting the whole document into `Vec<char>`.
+fn excerpt_window(text: &str, match_byte: usize) -> String {
+    let match_byte = match_byte.min(text.len());
+    let start_byte = if match_byte == 0 || SNIPPET_LEAD == 0 {
+        match_byte
+    } else {
+        text[..match_byte]
+            .char_indices()
+            .rev()
+            .nth(SNIPPET_LEAD - 1)
+            .map_or(0, |(i, _)| i)
+    };
+    let rest = &text[start_byte..];
+    let (window, has_more) = match rest.char_indices().nth(SNIPPET_CHARS) {
+        Some((end_rel, _)) => (&rest[..end_rel], true),
+        None => (rest, false),
+    };
+    let mut out = tidy(window);
+    if start_byte > 0 {
+        out.insert(0, '…');
     }
-    hay.windows(needle.len()).position(|w| w == needle)
+    if has_more {
+        out.push('…');
+    }
+    out
 }
 
 /// A window of about `SNIPPET_CHARS` characters around the first place where one of the
 /// needles occurs, or from the start of the text. Cuts only at character boundaries,
 /// newlines become spaces. (FTS5's own `snippet()` counts trigram tokens, which gives
 /// excerpts of a few letters.)
-fn excerpt(text: &str, needles: &[Vec<char>]) -> String {
+fn excerpt(text: &str, needles: &[String]) -> String {
     if needles.is_empty() {
-        let chars: Vec<char> = text.chars().take(SNIPPET_CHARS + 1).collect();
-        let end = SNIPPET_CHARS.min(chars.len());
-        let window: String = chars[..end].iter().collect();
-        let mut out = tidy(&window);
-        if end < chars.len() {
-            out.push('…');
-        }
-        return out;
+        return excerpt_window(text, 0);
     }
-    let chars: Vec<char> = text.chars().collect();
-    let (folded, origin) = fold_mapped(text, true);
-    let mut plain_cache: Option<(Vec<char>, Vec<usize>)> = None;
-    let at = needles
+    let folded = fold(text);
+    let mut plain_cache: Option<String> = None;
+    let match_byte = needles
         .iter()
         .find_map(|n| {
-            find_chars(&folded, n).map(|p| origin[p]).or_else(|| {
-                let (plain, plain_origin) =
-                    plain_cache.get_or_insert_with(|| fold_mapped(text, false));
-                find_chars(plain, n).map(|p| plain_origin[p])
-            })
+            if let Some(pos) = folded.find(n.as_str()) {
+                let char_pos = folded[..pos].chars().count();
+                return Some(folded_char_to_byte(text, char_pos, true));
+            }
+            if !text.is_ascii() && n.contains(['a', 'o', 'u']) {
+                let plain = plain_cache.get_or_insert_with(|| fold_plain(text));
+                if let Some(pos) = plain.find(n.as_str()) {
+                    let char_pos = plain[..pos].chars().count();
+                    return Some(folded_char_to_byte(text, char_pos, false));
+                }
+            }
+            None
         })
         .unwrap_or(0);
-    let start = at.saturating_sub(SNIPPET_LEAD);
-    let end = (start + SNIPPET_CHARS).min(chars.len());
-    let window: String = chars[start..end].iter().collect();
-    let mut out = tidy(&window);
-    if start > 0 {
-        out.insert(0, '…');
-    }
-    if end < chars.len() {
-        out.push('…');
-    }
-    out
+    excerpt_window(text, match_byte)
 }
 
 /// The distinct trigrams of the folded query words (at most `MAX_TRIGRAMS`); empty if no
@@ -2949,5 +3139,241 @@ umwandeln.";
 
         // Calling again when none of the files exist is a no-op.
         remove_db_files(&db);
+    }
+
+    #[test]
+    fn v6_schema_has_titel_and_id_indexes_and_rebuilds_from_v5_and_corrupt_db() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        let idx = built(&v);
+        let version: i64 = idx
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 6);
+        let has_index = |conn: &Connection, name: &str| -> bool {
+            conn.query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                [name],
+                |_| Ok(()),
+            )
+            .optional()
+            .unwrap()
+            .is_some()
+        };
+        assert!(has_index(&idx.conn, "idx_docs_titel"));
+        assert!(has_index(&idx.conn, "idx_docs_id"));
+        drop(idx);
+
+        // Downgrading user_version to 5 must trigger a clean rebuild to v6.
+        {
+            let conn = Connection::open(db_path(&v)).unwrap();
+            conn.pragma_update(None, "user_version", 5).unwrap();
+        }
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(count(&idx), 0);
+        let version: i64 = idx
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 6);
+        assert!(has_index(&idx.conn, "idx_docs_titel"));
+        assert!(has_index(&idx.conn, "idx_docs_id"));
+        idx.refresh().unwrap();
+        assert_eq!(count(&idx), 1);
+
+        // Flush into main DB file, then corrupt a B-tree page (SQLITE_CORRUPT, valid header).
+        idx.conn
+            .query_row("PRAGMA journal_mode = DELETE", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap();
+        let page_size: usize = idx
+            .conn
+            .query_row("PRAGMA page_size", [], |r| r.get::<_, i64>(0))
+            .unwrap() as usize;
+        drop(idx);
+
+        let mut bytes = fs::read(db_path(&v)).unwrap();
+        assert!(bytes.len() >= page_size * 3);
+        for b in &mut bytes[page_size..page_size * 3] {
+            *b = 0xFF;
+        }
+        fs::write(db_path(&v), &bytes).unwrap();
+
+        let mut rebuilt = Index::open(&v).unwrap();
+        rebuilt.refresh().unwrap();
+        assert_eq!(
+            paths(&rebuilt.search("Alpha", 5).unwrap()),
+            ["notizen/a.md"]
+        );
+    }
+
+    #[test]
+    fn refresh_unchanged_opens_zero_write_transactions() {
+        let (_d, v) = vault();
+        for i in 0..5 {
+            put(
+                &v,
+                &format!("notizen/n{i}.md"),
+                &note(&format!("Notiz {i}"), "Inhalt"),
+            );
+        }
+        // Disguised binary `.md` file that `read_doc` skips must not force a write tx either.
+        fs::write(v.root().join("notizen/bin.md"), b"# Bin\n\x00\x01payload").unwrap();
+        let mut idx = built(&v);
+
+        // Hold an active BEGIN IMMEDIATE write lock on a second connection.
+        // If `refresh()` tried to open BEGIN IMMEDIATE, it would block and fail with SQLITE_BUSY.
+        let blocker = Connection::open(db_path(&v)).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        let before = WRITE_TX_COUNT.get();
+        idx.refresh().unwrap();
+        assert_eq!(
+            WRITE_TX_COUNT.get() - before,
+            0,
+            "unchanged refresh must open zero BEGIN IMMEDIATE transactions"
+        );
+
+        blocker.execute_batch("ROLLBACK").unwrap();
+        drop(blocker);
+
+        // Modifying, adding, and deleting files must open exactly one write tx and update search.
+        put(&v, "notizen/neu.md", &note("Neuzugang", "Supraleitung"));
+        put(&v, "notizen/n0.md", &note("Notiz 0", "Geaendert Fermigas"));
+        fs::remove_file(v.root().join("notizen/n1.md")).unwrap();
+
+        let before = WRITE_TX_COUNT.get();
+        idx.refresh().unwrap();
+        assert_eq!(WRITE_TX_COUNT.get() - before, 1);
+        assert_eq!(
+            paths(&idx.search("Supraleitung", 5).unwrap()),
+            ["notizen/neu.md"]
+        );
+        assert_eq!(
+            paths(&idx.search("Fermigas", 5).unwrap()),
+            ["notizen/n0.md"]
+        );
+        assert!(
+            !paths(&idx.search("Notiz", 10).unwrap()).contains(&"notizen/n1.md"),
+            "deleted file must no longer appear in search results"
+        );
+    }
+
+    #[test]
+    fn open_and_search_meet_latency_targets_on_large_vault() {
+        use std::time::Instant;
+
+        let (_d, v) = vault();
+        let filler =
+            "Klassische Physik, Thermodynamik, Wärme, Länge und Übung mit ∫∂ℏψ. ".repeat(80);
+        for i in 0..60 {
+            let body = if i < 55 {
+                format!("{filler}\nKapitel {i}: Quantenchromodynamik im Detail.\n{filler}")
+            } else {
+                format!("{filler}\nKapitel {i}: Allgemeine Notiz ohne Zielwort.")
+            };
+            let title = if i < 5 {
+                format!("Quantenchromodynamik Band {i:02}")
+            } else {
+                format!("Skriptum Kapitel {i:02}")
+            };
+            put(&v, &format!("notizen/doc-{i:02}.md"), &note(&title, &body));
+        }
+        // Keep one reader open (like the app watcher) so WAL/SHM stay warm and we measure
+        // `Index::open` itself rather than cold WAL teardown/recreation.
+        let _warm = built(&v);
+
+        // Strict targets (< 5 ms open, < 50 ms search) in release; generous headroom in debug
+        // builds for slow CI runners and parallel test contention (still catches O(N) regressions).
+        let open_budget = Duration::from_millis(if cfg!(debug_assertions) { 50 } else { 5 });
+        let search_budget = Duration::from_millis(if cfg!(debug_assertions) { 150 } else { 50 });
+        let window_budget = Duration::from_millis(if cfg!(debug_assertions) { 25 } else { 5 });
+
+        // Open warm DB: O(1) probes (no PRAGMA quick_check / count(*)).
+        let open_ms = (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                let _idx = Index::open(&v).unwrap();
+                t.elapsed()
+            })
+            .min()
+            .unwrap();
+        assert!(
+            open_ms < open_budget,
+            "Index::open took {open_ms:?}, expected < {open_budget:?}"
+        );
+        let idx = Index::open(&v).unwrap();
+
+        // Exact FTS search across 55 large candidates (best of 3 avoids scheduler jitter).
+        let (hits, exact_ms) = (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                let res = idx.search("Quantenchromodynamik", 10).unwrap();
+                (res, t.elapsed())
+            })
+            .min_by_key(|(_, d)| *d)
+            .unwrap();
+        assert_eq!(hits.len(), 10);
+        assert!(hits[0].titel.starts_with("Quantenchromodynamik"));
+        assert!(hits[5].ausschnitt.contains("Quantenchromodynamik"));
+        assert!(hits[5].ausschnitt.chars().count() <= SNIPPET_CHARS + 2);
+        assert!(
+            exact_ms < search_budget,
+            "exact search took {exact_ms:?}, expected < {search_budget:?}"
+        );
+
+        // Short title fallback ("Qu"): queries `docs` first.
+        let (short_hits, short_ms) = (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                let res = idx.search("Qu", 10).unwrap();
+                (res, t.elapsed())
+            })
+            .min_by_key(|(_, d)| *d)
+            .unwrap();
+        assert_eq!(short_hits.len(), 5);
+        assert!(short_hits[0].ausschnitt.chars().count() <= SNIPPET_CHARS + 2);
+        assert!(
+            short_ms < search_budget,
+            "short title fallback took {short_ms:?}, expected < {search_budget:?}"
+        );
+
+        // Typo/fuzzy search.
+        let (fuzzy_hits, fuzzy_ms) = (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                let res = idx.search("Quantenchromodynmik", 10).unwrap();
+                (res, t.elapsed())
+            })
+            .min_by_key(|(_, d)| *d)
+            .unwrap();
+        assert_eq!(fuzzy_hits.len(), 10);
+        assert!(
+            fuzzy_ms < search_budget,
+            "fuzzy search took {fuzzy_ms:?}, expected < {search_budget:?}"
+        );
+
+        // Bounded UTF-8 window excerpt on a ~1 MiB multi-byte document (no full chars().collect()).
+        let mut big = "äöüß ∫∂ℏ ".repeat(40_000);
+        let target_byte = big.len();
+        big.push_str("Quantenfeldtheorie ");
+        big.push_str(&"ÄÖÜ ψ∇ ".repeat(40_000));
+        let (win, win_ms) = (0..3)
+            .map(|_| {
+                let t = Instant::now();
+                let res = excerpt_window(&big, target_byte);
+                (res, t.elapsed())
+            })
+            .min_by_key(|(_, d)| *d)
+            .unwrap();
+        assert!(win.contains("Quantenfeldtheorie"), "{win}");
+        assert!(win.starts_with('…') && win.ends_with('…'), "{win}");
+        assert!(win.chars().count() <= SNIPPET_CHARS + 2);
+        assert!(
+            win_ms < window_budget,
+            "excerpt_window on ~1 MiB doc took {win_ms:?}, expected < {window_budget:?}"
+        );
     }
 }

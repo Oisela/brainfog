@@ -7,8 +7,9 @@
 //! which picks the path itself). The search index under `.lern/` is always written: it is a
 //! local cache that can be deleted at any time and no part of the vault's content or of Git.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::index::Index;
@@ -37,12 +38,36 @@ pub(crate) const ZURUECK: &str =
 /// Tool failure as shown to the client: one German sentence plus the core's reason.
 pub type ToolResult<T = String> = Result<T, String>;
 
+type IndexSlot = Arc<Mutex<Option<Index>>>;
+
+/// Process-wide cache of opened search index connections per normalized vault root, so fresh
+/// `Werkzeuge::new(vault)` instances (e.g. one per tutor turn) reuse the open SQLite connection.
+fn cached_index(root: &Path) -> IndexSlot {
+    static INDEX_CACHE: OnceLock<Mutex<HashMap<PathBuf, IndexSlot>>> = OnceLock::new();
+    let key = root
+        .canonicalize()
+        .or_else(|_| std::path::absolute(root))
+        .unwrap_or_else(|_| root.to_path_buf());
+    let mut map = INDEX_CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(slot) = map.get(&key) {
+        return Arc::clone(slot);
+    }
+    // Prune entries of removed vaults (e.g. finished tempdirs in tests) so open FDs stay bounded.
+    map.retain(|path, slot| Arc::strong_count(slot) > 1 || path.exists());
+    let slot = Arc::new(Mutex::new(None));
+    map.insert(key, Arc::clone(&slot));
+    slot
+}
+
 #[derive(Clone)]
 pub struct Werkzeuge {
     pub(crate) vault: Vault,
-    /// Opened on first use and kept, because opening checks the whole database.
+    /// Shared per vault path across `Werkzeuge` instances; opened on first use and kept.
     /// Reset after an error, so a damaged cache is reopened (and rebuilt) next time.
-    index: Arc<Mutex<Option<Index>>>,
+    index: IndexSlot,
     /// Started with `--nur-lesen`: no release in the app can open this server.
     pub(crate) nur_lesen: bool,
     /// Started with `--satz lernen` (TE2): the bridge offers only [`crate::server::LERNEN`].
@@ -58,9 +83,10 @@ pub struct Werkzeuge {
 
 impl Werkzeuge {
     pub fn new(vault: Vault) -> Self {
+        let index = cached_index(vault.root());
         Self {
             vault,
-            index: Arc::new(Mutex::new(None)),
+            index,
 
             nur_lesen: false,
             nur_lernen: false,
@@ -94,6 +120,8 @@ impl Werkzeuge {
         // A panic in another call must not lock search forever; the cache is rebuilt anyway.
         let mut guard = self.index.lock().unwrap_or_else(|e| e.into_inner());
         if guard.is_none() {
+            #[cfg(test)]
+            INDEX_OPENS.set(INDEX_OPENS.get() + 1);
             *guard = Some(Index::open(&self.vault).map_err(fehler("Index öffnen"))?);
         }
         let idx = guard.as_mut().expect("index was just opened");
@@ -566,6 +594,8 @@ pub(crate) fn fehler(was: &'static str) -> impl Fn(lern_core::Error) -> String {
 thread_local! {
     /// Walks of the PDF folders in this thread, for the test that a search does one.
     static BESTAND: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Number of `Index::open` calls performed on this thread via `Werkzeuge::with_index`.
+    static INDEX_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn pdf_bestand(vault: &Vault) -> lern_core::Result<Vec<pdf::Fund>> {
@@ -1245,5 +1275,73 @@ mod tests {
             .pdf_seiten("Optik/Skript.pdf", 1, 2, None, true)
             .unwrap_err()
             .contains("bleibt verdeckt"));
+    }
+
+    #[test]
+    fn werkzeuge_reuses_index_across_instances_for_same_vault() {
+        let (_d1, w1) = setup();
+        let (_d2, w2_other) = setup();
+        let before = INDEX_OPENS.get();
+
+        // First search opens the index once.
+        let r1 = parse(&w1.suche("Bloch", None).unwrap());
+        assert_eq!(r1["treffer"].as_array().unwrap().len(), 1);
+        assert_eq!(INDEX_OPENS.get() - before, 1);
+
+        // Fresh `Werkzeuge::new` for the same vault (e.g. next tutor turn) reuses the open Index.
+        let w1_next = Werkzeuge::new(w1.vault.clone());
+        assert!(Arc::ptr_eq(&w1.index, &w1_next.index));
+        let r2 = parse(&w1_next.suche("Bloch", None).unwrap());
+        assert_eq!(r2["treffer"].as_array().unwrap().len(), 1);
+        assert_eq!(INDEX_OPENS.get() - before, 1);
+
+        // A different vault gets its own cached Index connection.
+        assert!(!Arc::ptr_eq(&w1.index, &w2_other.index));
+        let _ = parse(&w2_other.suche("Bloch", None).unwrap());
+        assert_eq!(INDEX_OPENS.get() - before, 2);
+    }
+
+    #[test]
+    fn reused_index_sees_writes_and_lesen_false_immediately() {
+        use lern_core::dateien::{self, Schalter};
+
+        let (d, w1) = setup();
+        w1.vault.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir(drive.path().join("Privat")).unwrap();
+        fs::write(drive.path().join("Privat/Geheim.pdf"), "pdf").unwrap();
+        let dv = dateien::einrichten(&w1.vault, drive.path()).unwrap().id;
+        dateien::einlesen(&w1.vault, dv).unwrap();
+        pdftext::ablegen(
+            &w1.vault,
+            "Privat/Geheim.pdf",
+            &[quelltext::SeitenText {
+                seite: 1,
+                text: "Interferenz im privaten PDF".into(),
+            }],
+        )
+        .unwrap();
+
+        // Warm up the shared Index connection.
+        let initial = parse(&w1.suche("Interferenz", None).unwrap());
+        assert_eq!(initial["treffer"].as_array().unwrap().len(), 1);
+
+        // Write a new note and disable `lesen` on the PDF folder, then search via a fresh instance.
+        fs::write(
+            d.path().join("notizen/neu.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1B\ntyp: notiz\nschema: 1\ntitel: Supraleitung\n---\nMeissner-Effekt.\n",
+        )
+        .unwrap();
+        dateien::schalter_setzen(&w1.vault, dv, "Privat", Schalter::Lesen, false).unwrap();
+
+        let w2 = Werkzeuge::new(w1.vault.clone());
+        let neu = parse(&w2.suche("Supraleitung", None).unwrap());
+        assert_eq!(neu["treffer"][0]["titel"], "Supraleitung");
+
+        let verdeckt = parse(&w2.suche("Interferenz", None).unwrap());
+        assert!(
+            verdeckt["treffer"].as_array().unwrap().is_empty(),
+            "locked PDF leaked on reused index: {verdeckt}"
+        );
     }
 }
