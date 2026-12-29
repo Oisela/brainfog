@@ -43,6 +43,7 @@ import {
   ladeSchreibblattAusVault,
   leereSchreibblattCacheFuerTest,
   loescheSchreibblatt,
+  planeMergeSpeichernNachLaden,
   registriereSchreibblattFlush,
   schreibblattSpeicherSchluessel,
   setzeBlattRaster,
@@ -771,5 +772,43 @@ describe("Vault-Persistenz, Pfad-Schutz, Migration & Vault-gescopeter Fallback (
     expect(localStorage.getItem(keyB)).not.toBeNull();
     expect(speichernZaehler).toBe(1);
     expect(ladeSchreibblatt("LB_SWITCH").seiten[0].striche.map((s) => s.id)).toEqual(["B_LEGACY"]);
+  });
+
+  it("serializes planeMergeSpeichernNachLaden ahead of a newer immediate save without clobbering Vault, cache, or grid", async () => {
+    setzeTauriModus(true);
+    const disk = fuegeStrichHinzu(erstelleSchreibblatt("LB_MERGE_ORDER", "kariert"), makeStroke("DISK_1"));
+    const lokalM1 = fuegeStrichHinzu(erstelleSchreibblatt("LB_MERGE_ORDER", "kariert"), makeStroke("L1"));
+    const neuerStand = setzeBlattRaster(fuegeSeiteHinzu(fuegeStrichHinzu(disk, makeStroke("L1"))), "liniert");
+
+    let loeseLesen!: (wert: unknown) => void;
+    const gespeichert: Array<{ raster: string; seiten: number }> = [];
+    tauriMock.invoke.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        return new Promise((resolve) => {
+          loeseLesen = resolve;
+        });
+      }
+      if (cmd === "schreibblatt_speichern") {
+        const d = (args as { daten: { raster: string; seiten: unknown[] } }).daten;
+        gespeichert.push({ raster: d.raster, seiten: d.seiten.length });
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    const pLesen = ladeSchreibblattAusVault("LB_MERGE_ORDER");
+    const pMerge = planeMergeSpeichernNachLaden("LB_MERGE_ORDER", pLesen, lokalM1, new Set());
+    const pNeu = speichereSchreibblattImVault(neuerStand);
+
+    loeseLesen(disk);
+    expect(await Promise.all([pMerge, pNeu])).toEqual([true, true]);
+
+    expect(gespeichert).toEqual([
+      { raster: "kariert", seiten: 2 },
+      { raster: "liniert", seiten: 2 },
+    ]);
+    expect(ladeSchreibblatt("LB_MERGE_ORDER").raster).toBe("liniert");
+    expect(ladeSchreibblatt("LB_MERGE_ORDER").seiten).toHaveLength(2);
+    expect(leseSeitenRaster("LB_MERGE_ORDER")).toBe("liniert");
   });
 });

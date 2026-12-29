@@ -1447,4 +1447,96 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
     expect(gespeichert[0].seiten[0].striche).toHaveLength(2);
     expect(gespeichert[0].seiten[0].striche[0].id).toBe("DISK_KEEP");
   });
+
+  it("VF-23: flush followed by + Neue Seite / grid switch during open schreibblatt_lesen never lets older merge overwrite Vault or speicherCache", async () => {
+    setzeTauriModus(true);
+    let disk = fuegeStrichHinzu(erstelleSchreibblatt("SW_FLUSH_THEN_NEW", "kariert"), {
+      id: "DISK_1",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 60, y: 10, pressure: 0.5 },
+      ],
+    });
+    disk = fuegeStrichHinzu(disk, {
+      id: "DISK_2",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 30, pressure: 0.5 },
+        { x: 60, y: 30, pressure: 0.5 },
+      ],
+    });
+
+    let vaultStand: unknown = disk;
+    let ersterLesen = true;
+    let loeseErstesLesen!: (wert: unknown) => void;
+    const gespeichert: Array<{ raster: string; seiten: Array<{ striche: Array<{ id: string }> }> }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        if (ersterLesen) {
+          ersterLesen = false;
+          return new Promise((resolve) => {
+            loeseErstesLesen = resolve;
+          });
+        }
+        return Promise.resolve(vaultStand);
+      }
+      if (cmd === "schreibblatt_speichern") {
+        const daten = (args as { daten: { raster: string; seiten: Array<{ striche: Array<{ id: string }> }> } }).daten;
+        vaultStand = daten;
+        gespeichert.push(daten);
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_FLUSH_THEN_NEW" autosaveMs={400} />));
+
+    // Draw stroke, then trigger external flush (schedules merge M1 while initial read is still open).
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 25, clientY: 50 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 85, clientY: 50 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 85, clientY: 50 }));
+    });
+    flusheSchreibblaetterFuerBlatt("SW_FLUSH_THEN_NEW");
+
+    // Before schreibblatt_lesen resolves, add a page and switch grid (triggers immediate save W_NEW on load resolve).
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".sb-neue-seite")!.click();
+      const liniertBtn = [...host.querySelectorAll<HTMLButtonElement>(".sb-rasterwahl button")].find((b) =>
+        b.textContent?.includes("Liniert"),
+      )!;
+      liniertBtn.click();
+    });
+    expect(gespeichert).toHaveLength(0);
+
+    // Resolve initial Vault read -> M1 must run before W_NEW so Vault & speicherCache keep the newer state.
+    await act(async () => {
+      loeseErstesLesen(disk);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(gespeichert).toHaveLength(2));
+
+    expect(gespeichert[0].raster).toBe("kariert");
+    expect(gespeichert[0].seiten).toHaveLength(1);
+    expect(gespeichert[1].raster).toBe("liniert");
+    expect(gespeichert[1].seiten).toHaveLength(2);
+    expect(gespeichert[1].seiten[0].striche).toHaveLength(3);
+    expect(gespeichert[1].seiten[0].striche.slice(0, 2).map((s) => s.id)).toEqual(["DISK_1", "DISK_2"]);
+
+    // In-memory speicherCache and subsequent Vault read both reflect W_NEW (never overwritten by M1).
+    const imCache = ladeSchreibblatt("SW_FLUSH_THEN_NEW");
+    expect(imCache.raster).toBe("liniert");
+    expect(imCache.seiten).toHaveLength(2);
+    expect(imCache.seiten[0].striche).toHaveLength(3);
+    expect(imCache.seiten[0].striche.slice(0, 2).map((s) => s.id)).toEqual(["DISK_1", "DISK_2"]);
+
+    const nachLesen = await ladeSchreibblattAusVault("SW_FLUSH_THEN_NEW");
+    expect(nachLesen.raster).toBe("liniert");
+    expect(nachLesen.seiten).toHaveLength(2);
+    expect(nachLesen.seiten[0].striche).toHaveLength(3);
+  });
 });
