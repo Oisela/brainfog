@@ -78,6 +78,30 @@ pub async fn tutor_lektion_gliederung(
     .await
 }
 
+async fn gliederung_erkennen_mit<A, F, Fut>(
+    state: &AppState,
+    tutor: &TutorState,
+    datei: &str,
+    motor_laden: F,
+) -> Result<LektionGliederung, String>
+where
+    A: lern_ki_http::Anbieter,
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<A, String>>,
+{
+    let vault = aktueller_vault(state)?;
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let auftrag = gliederung_modell::auftrag(&vault, datei).map_err(|e| e.to_string())?;
+    let motor = motor_laden().await?;
+    // Re-check after async motor/token load in case a written exam started while waiting.
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
+    gliederung_erkennen(&motor, &vault, &auftrag)
+        .await
+        .map(|e| e.gliederung)
+        .map_err(|e| e.to_string())
+}
+
 /// „Gliederung erkennen lassen“ (QE2): the last way for a PDF with neither bookmarks nor a
 /// contents the code can read. One call on a click, on the connection of the guided tutor with
 /// its fast model; it shares the tutor's slot, so two never run at once. The core keeps the
@@ -89,29 +113,25 @@ pub async fn tutor_lektion_gliederung_erkennen(
     tutor: State<'_, TutorState>,
     datei: String,
 ) -> Result<LektionGliederung, String> {
-    let vault = aktueller_vault(&state)?;
-    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let auftrag = gliederung_modell::auftrag(&vault, &datei).map_err(|e| e.to_string())?;
-    let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
-    let modell = if v.modelle.schnell.trim().is_empty() {
-        v.modelle.normal.clone()
-    } else {
-        v.modelle.schnell.clone()
-    };
-    let motor = verbindungen::motor_fuer(
-        &app,
-        &tutor,
-        &v,
-        modell,
-        "low",
-        GLIEDERUNG_MAX_TOKENS,
-        false,
-    )
-    .await?;
-    gliederung_erkennen(&motor, &vault, &auftrag)
+    gliederung_erkennen_mit(&state, &tutor, &datei, || async {
+        let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
+        let modell = if v.modelle.schnell.trim().is_empty() {
+            v.modelle.normal.clone()
+        } else {
+            v.modelle.schnell.clone()
+        };
+        verbindungen::motor_fuer(
+            &app,
+            &tutor,
+            &v,
+            modell,
+            "low",
+            GLIEDERUNG_MAX_TOKENS,
+            false,
+        )
         .await
-        .map(|e| e.gliederung)
-        .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// What preparing gave: the plan for Go, one line per source read, the tutor's turn, and the
@@ -885,8 +905,11 @@ async fn messen_fragen_mit_ki(
     kontext: &vorbereitung::messen::MessKontext,
 ) -> Result<vorbereitung::messen::Messung, String> {
     let daten = crate::sicherung::daten_ordner(app)?;
-    mit_schnell_anbieter!(&daten, tutor, MESSEN_MAX_TOKENS, |a| {
+    mit_schnell_anbieter!(&daten, tutor, MESSEN_MAX_TOKENS, |a| async {
+        crate::pruefung::pruefe_tutor_nicht_stumm(vault)?;
         messen_fragen_erzeugen(&a, vault, kontext)
+            .await
+            .map_err(|e| e.to_string())
     })
 }
 
@@ -899,9 +922,47 @@ async fn messen_feynman_mit_ki(
     erklaerung: &str,
 ) -> Result<vorbereitung::messen::FeynmanPruefung, String> {
     let daten = crate::sicherung::daten_ordner(app)?;
-    mit_schnell_anbieter!(&daten, tutor, MESSEN_MAX_TOKENS, |a| {
+    mit_schnell_anbieter!(&daten, tutor, MESSEN_MAX_TOKENS, |a| async {
+        crate::pruefung::pruefe_tutor_nicht_stumm(vault)?;
         messen_feynman_pruefen(&a, vault, thema, punkte, erklaerung)
+            .await
+            .map_err(|e| e.to_string())
     })
+}
+
+async fn messen_fragen_von<F, Fut>(
+    state: &AppState,
+    was: vorbereitung::Was,
+    wunsch: &serde_json::Value,
+    ki_fragen: F,
+) -> Result<Option<vorbereitung::messen::Messung>, String>
+where
+    F: FnOnce(Vault, vorbereitung::messen::MessKontext) -> Fut,
+    Fut: std::future::Future<Output = Result<vorbereitung::messen::Messung, String>>,
+{
+    let vault = aktueller_vault(state)?;
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
+    let jetzt = Local::now().fixed_offset();
+    if let Some(m) =
+        vorbereitung::messen::fuer(&vault, was, wunsch, jetzt).map_err(|e| e.to_string())?
+    {
+        return Ok(Some(m));
+    }
+    let Some(kontext) =
+        vorbereitung::messen::kontext_fuer(&vault, was, wunsch).map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    let vault_pruef = vault.clone();
+    let ergebnis = ki_fragen(vault, kontext).await;
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault_pruef)?;
+    match ergebnis {
+        Ok(m) => {
+            merke_fach_fragen(&m.fragen);
+            Ok(Some(m))
+        }
+        Err(_) => Ok(None),
+    }
 }
 
 /// NO7 / MS1803: the domain check questions of a run of `was` with his wish.
@@ -915,25 +976,10 @@ pub async fn tutor_messen_fragen(
     was: vorbereitung::Was,
     wunsch: serde_json::Value,
 ) -> Result<Option<vorbereitung::messen::Messung>, String> {
-    let vault = aktueller_vault(&state)?;
-    let jetzt = Local::now().fixed_offset();
-    if let Some(m) =
-        vorbereitung::messen::fuer(&vault, was, &wunsch, jetzt).map_err(|e| e.to_string())?
-    {
-        return Ok(Some(m));
-    }
-    let Some(kontext) =
-        vorbereitung::messen::kontext_fuer(&vault, was, &wunsch).map_err(|e| e.to_string())?
-    else {
-        return Ok(None);
-    };
-    match messen_fragen_mit_ki(&app, &tutor, &vault, &kontext).await {
-        Ok(m) => {
-            merke_fach_fragen(&m.fragen);
-            Ok(Some(m))
-        }
-        Err(_) => Ok(None),
-    }
+    messen_fragen_von(&state, was, &wunsch, |vault, kontext| async move {
+        messen_fragen_mit_ki(&app, &tutor, &vault, &kontext).await
+    })
+    .await
 }
 
 /// NO7, „Abgeben“: the core checks the MC/input answers and appends them to run `id`.
@@ -961,6 +1007,65 @@ pub async fn tutor_messen_abgeben(
     vorbereitung::messen::abgeben(&vault, &id, &thema, &antworten, jetzt).map_err(|e| e.to_string())
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn messen_feynman_pruefen_von<F, Fut>(
+    state: &AppState,
+    thema: &str,
+    thema_titel: &str,
+    punkte: Vec<vorbereitung::messen::FeynmanPunkt>,
+    erklaerung: &str,
+    skizze: Option<&str>,
+    ki_pruefen: F,
+) -> Result<vorbereitung::messen::FeynmanPruefung, String>
+where
+    F: FnOnce(Vault, String, Vec<vorbereitung::messen::FeynmanPunkt>, String) -> Fut,
+    Fut: std::future::Future<Output = Result<vorbereitung::messen::FeynmanPruefung, String>>,
+{
+    let vault = aktueller_vault(state)?;
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
+    let jetzt = Local::now().fixed_offset();
+    let kombiniert =
+        vorbereitung::explain_draw::kombiniere_erklaerung_und_skizze(erklaerung, skizze);
+    let ids: Vec<&str> = punkte.iter().map(|p| p.id.as_str()).collect();
+    let autoritativ = if !ids.is_empty()
+        && ids
+            .iter()
+            .all(|i| i.starts_with(vorbereitung::messen::FACH_PRAEFIX))
+    {
+        hole_fach_fragen(&ids)
+    } else {
+        lern_core::einstufung::fragen(&vault, thema, jetzt)
+            .map(|e| {
+                e.fragen
+                    .into_iter()
+                    .filter(|f| ids.contains(&f.id.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let gepruefte_punkte = if !autoritativ.is_empty() {
+        vorbereitung::messen::feynman_punkte(&autoritativ)
+    } else {
+        punkte
+    };
+    let vault_pruef = vault.clone();
+    let ergebnis = ki_pruefen(
+        vault,
+        thema_titel.to_string(),
+        gepruefte_punkte.clone(),
+        kombiniert.clone(),
+    )
+    .await;
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault_pruef)?;
+    match ergebnis {
+        Ok(r) => Ok(r),
+        Err(_) => Ok(vorbereitung::messen::feynman_pruefen_lokal(
+            &gepruefte_punkte,
+            &kombiniert,
+        )),
+    }
+}
+
 /// MS1803: evaluates a Feynman explanation on factual content against the concrete checkpoints
 /// via the fast model, falling back to local domain-concept checking when offline/unconfigured.
 #[tauri::command]
@@ -975,50 +1080,18 @@ pub async fn tutor_messen_feynman_pruefen(
     erklaerung: String,
     skizze: Option<String>,
 ) -> Result<vorbereitung::messen::FeynmanPruefung, String> {
-    let vault = aktueller_vault(&state)?;
-    let jetzt = Local::now().fixed_offset();
-    let kombiniert = vorbereitung::explain_draw::kombiniere_erklaerung_und_skizze(
+    messen_feynman_pruefen_von(
+        &state,
+        &thema,
+        &thema_titel,
+        punkte,
         &erklaerung,
         skizze.as_deref(),
-    );
-    let ids: Vec<&str> = punkte.iter().map(|p| p.id.as_str()).collect();
-    let autoritativ = if !ids.is_empty()
-        && ids
-            .iter()
-            .all(|i| i.starts_with(vorbereitung::messen::FACH_PRAEFIX))
-    {
-        hole_fach_fragen(&ids)
-    } else {
-        lern_core::einstufung::fragen(&vault, &thema, jetzt)
-            .map(|e| {
-                e.fragen
-                    .into_iter()
-                    .filter(|f| ids.contains(&f.id.as_str()))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let gepruefte_punkte = if !autoritativ.is_empty() {
-        vorbereitung::messen::feynman_punkte(&autoritativ)
-    } else {
-        punkte
-    };
-    match messen_feynman_mit_ki(
-        &app,
-        &tutor,
-        &vault,
-        &thema_titel,
-        &gepruefte_punkte,
-        &kombiniert,
+        |vault, titel, geprueft, kombiniert| async move {
+            messen_feynman_mit_ki(&app, &tutor, &vault, &titel, &geprueft, &kombiniert).await
+        },
     )
     .await
-    {
-        Ok(r) => Ok(r),
-        Err(_) => Ok(vorbereitung::messen::feynman_pruefen_lokal(
-            &gepruefte_punkte,
-            &kombiniert,
-        )),
-    }
 }
 
 /// MS1803: logs a content-evaluated Feynman check as `vb_messung` lines for run `id`.
@@ -2889,5 +2962,176 @@ mod tests {
             melder.neue_aktionen(&vault, &plan_id),
             (false, vec!["Kachel bauen".to_string()])
         );
+    }
+
+    #[test]
+    fn aktive_schriftliche_pruefung_sperrt_gliederung_und_messen_ohne_llm() {
+        let (_dir, state, _vault, _probe_id) = crate::pruefung::test_aktive_schriftliche_pruefung();
+        let tutor = TutorState::default();
+
+        let err_g = tauri::async_runtime::block_on(gliederung_erkennen_mit(
+            &state,
+            &tutor,
+            "skript.pdf",
+            || async {
+                panic!("LLM must not be called while written exam is active");
+                #[allow(unreachable_code)]
+                Err::<lern_ki_http::Client, String>(String::new())
+            },
+        ))
+        .unwrap_err();
+        assert!(err_g.contains("stummgeschaltet"), "{err_g}");
+
+        let err_m = tauri::async_runtime::block_on(messen_fragen_von(
+            &state,
+            vorbereitung::Was::Lektion,
+            &serde_json::json!({}),
+            |_, _| async {
+                panic!("LLM must not be called while written exam is active");
+                #[allow(unreachable_code)]
+                Err(String::new())
+            },
+        ))
+        .unwrap_err();
+        assert!(err_m.contains("stummgeschaltet"), "{err_m}");
+
+        let err_f = tauri::async_runtime::block_on(messen_feynman_pruefen_von(
+            &state,
+            "thema-1",
+            "Mechanik",
+            Vec::new(),
+            "Impuls bleibt erhalten.",
+            None,
+            |_, _, _, _| async {
+                panic!("LLM must not be called while written exam is active");
+                #[allow(unreachable_code)]
+                Err(String::new())
+            },
+        ))
+        .unwrap_err();
+        assert!(err_f.contains("stummgeschaltet"), "{err_f}");
+    }
+
+    #[test]
+    fn pruefungsstart_waehrend_messen_ki_propagiert_stummfehler() {
+        let vorbereiten = || {
+            let dir = tempfile::tempdir().unwrap();
+            let vault = Vault::init(dir.path()).unwrap();
+            vault.set_device("pc").unwrap();
+            let fach =
+                lern_core::objekte::create(&vault, lern_core::objekte::Typ::Fach, "Physik", None)
+                    .unwrap();
+            let state = AppState::default();
+            crate::open_vault(&state, dir.path()).unwrap();
+            let erg = crate::pruefung::import_speichern_von(
+                &state,
+                &lern_core::altpruefung_import::ImportEntwurf {
+                    fach: fach.id().unwrap().to_string(),
+                    titel: "Klausur TOCTOU Messen".into(),
+                    datum: None,
+                    pruefer: None,
+                    dauer_min: Some(90),
+                    hilfsmittel: Vec::new(),
+                    pdf_pfad: None,
+                    aufgespart: true,
+                    aufgaben: vec![lern_core::altpruefung_import::ImportAufgabe {
+                        nr: "1".into(),
+                        titel: "Aufgabe 1".into(),
+                        punkte: 10.0,
+                        thema: None,
+                        pdf_seite: None,
+                        text: None,
+                    }],
+                },
+            )
+            .unwrap();
+            (dir, state, erg.id.to_string())
+        };
+        let start_optionen = || lern_core::probepruefung::ProbeStartOptionen {
+            limit_min: None,
+            zeit_aktiv: false,
+            schreib_modus: Some("app".into()),
+            zwischen_korrektur: false,
+            brett_id: None,
+        };
+        let wunsch = serde_json::json!({
+            "was": "Gauß",
+            "stil": { "sprache": "normal", "naehe": "genau", "genauigkeit": "normal" }
+        });
+
+        let (_dir_m, state_m, pruefung_m) = vorbereiten();
+        // Offline failure without an active exam keeps returning Ok(None).
+        let offline_m = tauri::async_runtime::block_on(messen_fragen_von(
+            &state_m,
+            vorbereitung::Was::Lektion,
+            &wunsch,
+            |_, _| async { Err("offline".into()) },
+        ))
+        .unwrap();
+        assert!(offline_m.is_none());
+
+        // Exam starting during `ki_fragen` must propagate the mute error instead of Ok(None).
+        let ki_fragen_lief = std::cell::Cell::new(false);
+        let err_m = tauri::async_runtime::block_on(messen_fragen_von(
+            &state_m,
+            vorbereitung::Was::Lektion,
+            &wunsch,
+            |_, _| async {
+                ki_fragen_lief.set(true);
+                crate::pruefung::probe_starten_optionen_von(
+                    &state_m,
+                    &pruefung_m,
+                    &start_optionen(),
+                )
+                .unwrap();
+                Err("abgebrochen".into())
+            },
+        ))
+        .unwrap_err();
+        assert!(ki_fragen_lief.get());
+        assert!(err_m.contains("stummgeschaltet"), "{err_m}");
+
+        let (_dir_f, state_f, pruefung_f) = vorbereiten();
+        let punkte = vec![vorbereitung::messen::FeynmanPunkt {
+            id: "p1".into(),
+            frage: "Was ist Impuls?".into(),
+            erwartet: "Masse mal Geschwindigkeit".into(),
+        }];
+        // Offline failure without an active exam keeps falling back to local evaluation.
+        let offline_f = tauri::async_runtime::block_on(messen_feynman_pruefen_von(
+            &state_f,
+            "thema-1",
+            "Mechanik",
+            punkte.clone(),
+            "Impuls ist Masse mal Geschwindigkeit.",
+            None,
+            |_, _, _, _| async { Err("offline".into()) },
+        ))
+        .unwrap();
+        assert!(!offline_f.mit_ki);
+
+        // Exam starting during `ki_pruefen` must propagate the mute error instead of local fallback.
+        let ki_feynman_lief = std::cell::Cell::new(false);
+        let err_f = tauri::async_runtime::block_on(messen_feynman_pruefen_von(
+            &state_f,
+            "thema-1",
+            "Mechanik",
+            punkte,
+            "Impuls ist Masse mal Geschwindigkeit.",
+            None,
+            |_, _, _, _| async {
+                ki_feynman_lief.set(true);
+                crate::pruefung::probe_starten_optionen_von(
+                    &state_f,
+                    &pruefung_f,
+                    &start_optionen(),
+                )
+                .unwrap();
+                Err("abgebrochen".into())
+            },
+        ))
+        .unwrap_err();
+        assert!(ki_feynman_lief.get());
+        assert!(err_f.contains("stummgeschaltet"), "{err_f}");
     }
 }

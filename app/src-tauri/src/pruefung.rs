@@ -151,12 +151,28 @@ fn aktive_schriftliche_probe_in(vault: &Vault) -> Result<Option<AktiveSchriftlic
     }))
 }
 
-/// Hard runtime gate: refuses tutor calls while a written mock exam is active (not handed in).
+/// Hard runtime gate: refuses tutor calls while a written mock exam is active (not handed in),
+/// and fails closed if the exam state cannot be read.
 pub fn pruefe_tutor_nicht_stumm(vault: &Vault) -> Result<(), String> {
     match probepruefung::aktive_schriftliche_pruefung(vault) {
         Ok(Some(_)) => Err(TUTOR_STUMM_MELDUNG.to_string()),
-        Ok(None) | Err(_) => Ok(()),
+        Ok(None) => Ok(()),
+        Err(e) => Err(format!(
+            "Prüfungsstatus konnte nicht geprüft werden ({e}); Tutor bleibt vorsorglich stumm."
+        )),
     }
+}
+
+/// Stops any running Live/Gemini voice session and in-flight tutor requests deterministically
+/// once a written mock exam has started.
+pub(crate) fn stoppe_tutor_und_live(
+    tutor: &TutorState,
+    #[cfg_attr(not(feature = "sprache"), allow(unused_variables))] live: &crate::live::LiveState,
+) {
+    #[cfg(feature = "sprache")]
+    crate::live::stop_session(live);
+    tutor.frei_abbrechen();
+    crate::tutor_lektion::alle_beenden();
 }
 
 #[cfg(test)]
@@ -556,15 +572,16 @@ pub async fn probe_entwurf_loeschen(
     .await
 }
 
-#[tauri::command]
-pub async fn probe_starten_optionen(
-    state: State<'_, AppState>,
-    pruefung_id: String,
+async fn probe_starten_optionen_mit(
+    state: &AppState,
+    tutor: &TutorState,
+    live: &crate::live::LiveState,
+    pruefung_id: &str,
     optionen: ProbeStartOptionen,
 ) -> Result<String, String> {
-    let id = parse_id(&pruefung_id)?;
-    let vault = aktueller_vault(&state)?;
-    blockierend(move || {
+    let id = parse_id(pruefung_id)?;
+    let vault = aktueller_vault(state)?;
+    let probe = blockierend(move || {
         let g = uebersicht::finde_pruefung(&vault, id)
             .map_err(core_err)?
             .ok_or("Diese Prüfung gibt es nicht.")?;
@@ -572,7 +589,20 @@ pub async fn probe_starten_optionen(
             .map(|probe| probe.to_string())
             .map_err(core_err)
     })
-    .await
+    .await?;
+    stoppe_tutor_und_live(tutor, live);
+    Ok(probe)
+}
+
+#[tauri::command]
+pub async fn probe_starten_optionen(
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    live: State<'_, crate::live::LiveState>,
+    pruefung_id: String,
+    optionen: ProbeStartOptionen,
+) -> Result<String, String> {
+    probe_starten_optionen_mit(&state, &tutor, &live, &pruefung_id, optionen).await
 }
 
 #[tauri::command]
@@ -592,6 +622,49 @@ pub async fn probe_aktive_schriftliche(
 ) -> Result<Option<AktiveSchriftlicheProbe>, String> {
     let vault = aktueller_vault(&state)?;
     blockierend(move || aktive_schriftliche_probe_in(&vault)).await
+}
+
+#[cfg(test)]
+pub(crate) fn test_aktive_schriftliche_pruefung() -> (tempfile::TempDir, AppState, Vault, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::init(dir.path()).unwrap();
+    vault.set_device("pc").unwrap();
+    let fach =
+        lern_core::objekte::create(&vault, lern_core::objekte::Typ::Fach, "Physik", None).unwrap();
+    let state = AppState::default();
+    crate::open_vault(&state, dir.path()).unwrap();
+    let entwurf = ImportEntwurf {
+        fach: fach.id().unwrap().to_string(),
+        titel: "Klausur Test".into(),
+        datum: None,
+        pruefer: None,
+        dauer_min: Some(90),
+        hilfsmittel: Vec::new(),
+        pdf_pfad: None,
+        aufgespart: true,
+        aufgaben: vec![lern_core::altpruefung_import::ImportAufgabe {
+            nr: "1".into(),
+            titel: "Aufgabe 1".into(),
+            punkte: 10.0,
+            thema: None,
+            pdf_seite: None,
+            text: None,
+        }],
+    };
+    let erg = import_speichern_von(&state, &entwurf).unwrap();
+    let probe_id = probe_starten_optionen_von(
+        &state,
+        &erg.id.to_string(),
+        &ProbeStartOptionen {
+            limit_min: None,
+            zeit_aktiv: false,
+            schreib_modus: Some("app".into()),
+            zwischen_korrektur: false,
+            brett_id: None,
+        },
+    )
+    .unwrap();
+    (dir, state, vault, probe_id)
 }
 
 #[cfg(test)]
@@ -913,5 +986,105 @@ mod tests {
         assert_eq!(nachrichten[2].rolle, Rolle::Nutzer);
         assert_eq!(nachrichten[2].teile, vec![Teil::Text("Abschluss".into())]);
         assert!(baue_nachrichten(&[]).is_empty());
+    }
+
+    #[test]
+    fn pruefe_tutor_nicht_stumm_schliesst_sicher_bei_unlesbarem_sitzungen_ordner() {
+        let (_dir, state, _fach_id) = test_state();
+        let vault = aktueller_vault(&state).unwrap();
+        let sitzungen = vault.path("sitzungen");
+        if sitzungen.is_dir() {
+            std::fs::remove_dir_all(&sitzungen).unwrap();
+        }
+        // Replacing the directory with a regular file forces an I/O read error on all platforms.
+        std::fs::write(&sitzungen, b"kein ordner").unwrap();
+
+        let err = pruefe_tutor_nicht_stumm(&vault).unwrap_err();
+        assert!(
+            err.contains("Prüfungsstatus konnte nicht geprüft werden"),
+            "{err}"
+        );
+        assert!(err.contains("stumm"), "{err}");
+    }
+
+    #[test]
+    fn probe_starten_optionen_stoppt_aktive_live_und_tutor_sitzung() {
+        let (_dir, state, fach_id) = test_state();
+        let entwurf = ImportEntwurf {
+            fach: fach_id,
+            titel: "Mechanik WS26".into(),
+            datum: None,
+            pruefer: None,
+            dauer_min: Some(90),
+            hilfsmittel: Vec::new(),
+            pdf_pfad: None,
+            aufgespart: true,
+            aufgaben: vec![ImportAufgabe {
+                nr: "1".into(),
+                titel: "Pendel".into(),
+                punkte: 10.0,
+                thema: None,
+                pdf_seite: None,
+                text: None,
+            }],
+        };
+        let erg = import_speichern_von(&state, &entwurf).unwrap();
+        let tutor = TutorState::default();
+        let abbruch_rx = tutor.frei_abbruch.subscribe();
+        let live = crate::live::LiveState::default();
+        #[cfg(feature = "sprache")]
+        let ende = live.test_starte_sitzung();
+        #[cfg(feature = "sprache")]
+        assert!(live.test_ist_aktiv());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let unbekannt = lern_core::Id::new().to_string();
+        assert!(rt
+            .block_on(probe_starten_optionen_mit(
+                &state,
+                &tutor,
+                &live,
+                &unbekannt,
+                ProbeStartOptionen {
+                    limit_min: None,
+                    zeit_aktiv: false,
+                    schreib_modus: Some("app".into()),
+                    zwischen_korrektur: false,
+                    brett_id: None,
+                },
+            ))
+            .is_err());
+        #[cfg(feature = "sprache")]
+        assert!(
+            live.test_ist_aktiv(),
+            "failed exam start must not stop active live session"
+        );
+        assert!(!abbruch_rx.has_changed().unwrap());
+
+        let probe_id = rt
+            .block_on(probe_starten_optionen_mit(
+                &state,
+                &tutor,
+                &live,
+                &erg.id.to_string(),
+                ProbeStartOptionen {
+                    limit_min: None,
+                    zeit_aktiv: false,
+                    schreib_modus: Some("app".into()),
+                    zwischen_korrektur: false,
+                    brett_id: None,
+                },
+            ))
+            .unwrap();
+        assert!(!probe_id.is_empty());
+        #[cfg(feature = "sprache")]
+        {
+            assert!(ende.load(std::sync::atomic::Ordering::SeqCst));
+            assert!(!live.test_ist_aktiv());
+        }
+        assert!(abbruch_rx.has_changed().unwrap());
     }
 }
