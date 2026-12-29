@@ -204,7 +204,7 @@
 .dv-chip-pille {
   min-height: 28px;
   padding: 0 var(--s3);
-  border-radius: var(--r-rund);
+  border-radius: var(--r-sm);
   font-size: var(--t-xs);
 }
 .dv-chip-pille.aktiv {
@@ -268,7 +268,7 @@
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
   padding: var(--s1);
-  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 14%, transparent);
+  box-shadow: var(--schatten-menue);
   display: flex;
   flex-direction: column;
   gap: var(--s-fein);
@@ -314,7 +314,7 @@
   border: 1px solid var(--rule);
   border-radius: var(--r-md);
   padding: var(--s2);
-  box-shadow: 0 10px 28px color-mix(in srgb, var(--ink) 18%, transparent);
+  box-shadow: var(--schatten-menue);
   display: flex;
   flex-direction: column;
   gap: var(--s1);
@@ -410,9 +410,9 @@
 .dv-karte-b {
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   padding: var(--s3);
-  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 10%, transparent);
+  box-shadow: var(--schatten-menue);
   display: flex;
   flex-direction: column;
   gap: var(--s1);
@@ -535,7 +535,7 @@
   background: var(--sheet);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: var(--schatten-menue);
 }
 
 /* #10 Chips & Suche */
@@ -561,7 +561,7 @@
   padding: 0 var(--s2);
   min-height: 22px;
   border: 1px solid var(--rule);
-  border-radius: var(--r-rund);
+  border-radius: var(--r-xs);
   background: var(--paper);
   font-size: var(--t-xs);
   color: var(--muted);
@@ -580,7 +580,7 @@
 }
 .dv-suche-pille {
   min-height: var(--knopf-h-klein);
-  border-radius: var(--r-rund);
+  border-radius: var(--r-sm);
   padding: 0 var(--s3);
   font-size: var(--t-s);
   width: 100%;

@@ -117,30 +117,6 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const offen = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
   const [verlauf, setVerlauf] = useState<Whiteboard[]>([]);
-  useEffect(() => {
-    let aus = false;
-    // Show a newly started board at the top right away, before the async reload finishes.
-    if (offen) {
-      setVerlauf((alt) => {
-        const rest = alt.filter((w) => w.id !== offen.brett);
-        const schon = alt.find((w) => w.id === offen.brett);
-        return [{ id: offen.brett, titel: offen.titel, zuletzt: new Date().toISOString(), cortex: schon?.cortex ?? "" }, ...rest];
-      });
-    }
-    whiteboardsListe()
-      .then((l) => {
-        if (aus) return;
-        const sortiert = [...l].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt));
-        if (offen && !sortiert.some((w) => w.id === offen.brett)) {
-          sortiert.unshift({ id: offen.brett, titel: offen.titel, zuletzt: new Date().toISOString(), cortex: "" });
-        }
-        setVerlauf(sortiert);
-      })
-      .catch(() => {});
-    return () => {
-      aus = true;
-    };
-  }, [aktiv, offen?.brett, offen?.titel]);
   // Pins and the sorting are his arrangement of the rail: settings, not vault content.
   const [, neu] = useState(0);
   const merke = useCallback((key: string, wert: string) => {
@@ -180,6 +156,32 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
     (basisOrt !== "tutor" && basisOrt !== "tafel") ||
     (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches);
   const zu = zuWert ? zuWert === "1" : standardZu;
+  const imTutor = !zu && aktiv === "tutor";
+  useEffect(() => {
+    if (zu) return;
+    let aus = false;
+    // Show a newly started board at the top right away, before the async reload finishes.
+    if (offen) {
+      setVerlauf((alt) => {
+        const rest = alt.filter((w) => w.id !== offen.brett);
+        const schon = alt.find((w) => w.id === offen.brett);
+        return [{ id: offen.brett, titel: offen.titel, zuletzt: new Date().toISOString(), cortex: schon?.cortex ?? "" }, ...rest];
+      });
+    }
+    whiteboardsListe()
+      .then((l) => {
+        if (aus) return;
+        const sortiert = [...l].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt));
+        if (offen && !sortiert.some((w) => w.id === offen.brett)) {
+          sortiert.unshift({ id: offen.brett, titel: offen.titel, zuletzt: new Date().toISOString(), cortex: "" });
+        }
+        setVerlauf(sortiert);
+      })
+      .catch(() => {});
+    return () => {
+      aus = true;
+    };
+  }, [zu, imTutor, offen?.brett, offen?.titel]);
   const pinne = useCallback(
     (id: string) => merke(PIN_KEY, JSON.stringify(pinSet.has(id) ? pins.filter((p) => p !== id) : [...pins, id])),
     [merke, pins, pinSet],

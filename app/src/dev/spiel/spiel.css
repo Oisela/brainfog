@@ -327,14 +327,22 @@
   background: var(--rule);
 }
 
-/* Exam answer sheet (sketch 16. 12.): always white lined A4 paper, his ink blue, like the printed sheet beside it. */
+/* Exam answer sheet (sketch 16. 12.): always light lined A4 paper; pin tokens.css light palette via color(srgb) so dark mode keeps >= 4.5:1 contrast without raw hex literals. */
 .spiel-kachel.pb-blatt {
+  color-scheme: light;
+  --sheet: color(srgb 0.9843 0.9882 0.9882);
+  --ink: color(srgb 0.102 0.1137 0.1373);
+  --muted: color(srgb 0.3608 0.3882 0.4314);
+  --rule: color(srgb 0.8039 0.8196 0.8353);
+  --ok: color(srgb 0.2314 0.4196 0.2863);
+  --bad: color(srgb 0.6392 0.251 0.1843);
+  --accent: color(srgb 0.2902 0.3647 0.3059);
   gap: 0;
   padding: var(--s6) var(--s6);
-  background-color: white;
-  background-image: linear-gradient(color-mix(in srgb, steelblue 22%, white) 1px, transparent 1px);
+  background-color: var(--sheet);
+  background-image: linear-gradient(color-mix(in srgb, var(--rule) 55%, var(--sheet)) 1px, transparent 1px);
   background-size: 100% var(--brett-zeile, 34px);
-  color: navy;
+  color: var(--ink);
   overflow: visible;
 }
 /* Each task gets a third of the page at least: room to write. */
@@ -347,8 +355,8 @@
   align-items: center;
   gap: var(--s2);
   padding-bottom: var(--s1);
-  border-bottom: 1px solid color-mix(in srgb, slategray 45%, white);
-  color: black;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink);
   font-family: var(--sans);
   font-weight: 700;
 }
@@ -356,9 +364,9 @@
   flex: 1;
 }
 .pb-kopf button {
-  color: black;
-  background: color-mix(in srgb, slategray 12%, white);
-  border-color: color-mix(in srgb, slategray 45%, white);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--muted) 12%, var(--sheet));
+  border-color: var(--rule);
 }
 .pb-punkte {
   color: var(--ok);
@@ -390,17 +398,17 @@
   margin: var(--s1) 0 var(--s2);
   padding: var(--s2) var(--s3);
   border-radius: var(--r-sm);
-  border: 1px solid color-mix(in srgb, var(--bad) 45%, white);
+  border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--sheet));
   border-left: 3px solid var(--bad);
-  background: color-mix(in srgb, var(--bad) 7%, white);
-  color: black;
+  background: color-mix(in srgb, var(--bad) 7%, var(--sheet));
+  color: var(--ink);
   font-family: var(--sans);
   font-size: var(--t-s);
 }
 .pb-inline-notiz[data-art="hinweis"] {
-  border-color: color-mix(in srgb, var(--accent) 50%, white);
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--sheet));
   border-left-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 9%, white);
+  background: color-mix(in srgb, var(--accent) 9%, var(--sheet));
 }
 .pb-inline-aktionen {
   display: flex;
@@ -408,9 +416,9 @@
   gap: var(--s1);
 }
 .pb-inline-aktionen button {
-  color: black;
-  background: white;
-  border-color: color-mix(in srgb, slategray 45%, white);
+  color: var(--ink);
+  background: var(--sheet);
+  border-color: var(--rule);
 }
 /* From the wrong line out to the note in the margin, across the gap between the rasters. */
 .pb-linie {

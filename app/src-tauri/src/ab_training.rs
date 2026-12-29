@@ -411,16 +411,29 @@ fn objekt_aus_text(
     let xml_versuch = || {
         parameter_xml_zu_objekt(getrimmt).or_else(|| xml_tags_zu_objekt(getrimmt, tags, pflicht))
     };
-    let json_versuch = || match json_aus_text(getrimmt) {
+    let parse_json = |slice: &str| match serde_json::from_str::<Value>(slice).ok() {
         Some(Value::Object(map)) => Some(map),
         _ => None,
     };
     let xml_pos = finde_xml_start(getrimmt, tags);
-    let json_pos = getrimmt.find('{');
+    if xml_pos.is_some_and(|x| getrimmt.find('{').is_none_or(|j| x < j)) {
+        return xml_versuch()
+            .or_else(|| lern_core::json_auszug::objekt_slice(getrimmt).and_then(parse_json));
+    }
+    let Some(slice) = lern_core::json_auszug::objekt_slice(getrimmt) else {
+        return xml_versuch();
+    };
+    let json_pos = (slice.as_ptr() as usize).checked_sub(getrimmt.as_ptr() as usize);
     if xml_pos.is_some_and(|x| json_pos.is_none_or(|j| x < j)) {
-        xml_versuch().or_else(json_versuch)
+        xml_versuch().or_else(|| parse_json(slice))
+    } else if let Some(map) = parse_json(slice) {
+        if xml_pos.is_some() && !pflicht.iter().any(|k| map.contains_key(*k)) {
+            xml_versuch().or(Some(map))
+        } else {
+            Some(map)
+        }
     } else {
-        json_versuch().or_else(xml_versuch)
+        xml_versuch()
     }
 }
 
@@ -486,19 +499,6 @@ fn extrahiere_varianten_aus_text(text: &str) -> Result<Option<(AbVariante, AbVar
         return Ok(None);
     };
     extrahiere_varianten(&Value::Object(map)).map(Some)
-}
-
-fn json_aus_text(text: &str) -> Option<Value> {
-    let getrimmt = text.trim();
-    if let Ok(v) = serde_json::from_str::<Value>(getrimmt) {
-        return Some(v);
-    }
-    let start = getrimmt.find('{')?;
-    let ende = getrimmt.rfind('}')?;
-    if ende <= start {
-        return None;
-    }
-    serde_json::from_str::<Value>(&getrimmt[start..=ende]).ok()
 }
 
 async fn fuehre_aus<A: Anbieter>(
@@ -1248,8 +1248,7 @@ mod tests {
         assert_eq!(b.html, "<div>B</div>");
 
         let mit_text = format!("Hier sind die Varianten:\n```json\n{}\n```", eingabe);
-        let geparst = json_aus_text(&mit_text).unwrap();
-        let (a2, _) = extrahiere_varianten(&geparst).unwrap();
+        let (a2, _) = extrahiere_varianten_aus_text(&mit_text).unwrap().unwrap();
         assert_eq!(a2.titel, "Kompakt A");
     }
 
@@ -1377,6 +1376,50 @@ mod tests {
         assert_eq!(a2.titel, "Tag Gesamt A");
         assert!(a2.html.contains(r#"const punkt={"x":1}"#));
         assert_eq!(b2.titel, "Tag Gesamt B");
+    }
+
+    #[test]
+    fn xml_mit_geschweiften_klammern_in_praeambel_und_json_im_skript_behaelt_xml() {
+        let latex_praeambel = "Hier zwei Varianten für $\\frac{a}{b}$:\n\
+            <parameter name=\"variante_a\">\n\
+              <parameter name=\"titel\">LaTeX A</parameter>\n\
+              <parameter name=\"html\"><script>const cfg={\"scale\":2};</script><div>A</div></parameter>\n\
+            </parameter>\n\
+            <parameter name=\"variante_b\">\n\
+              <parameter name=\"titel\">LaTeX B</parameter>\n\
+              <parameter name=\"html\"><div>B</div></parameter>\n\
+            </parameter>";
+        let (a, b) = extrahiere_varianten_aus_text(latex_praeambel)
+            .unwrap()
+            .expect("XML trotz {a}{b} in Präambel und JSON im <script> muss erkannt werden");
+        assert_eq!(a.titel, "LaTeX A");
+        assert!(a.html.contains(r#"const cfg={"scale":2};"#));
+        assert_eq!(b.titel, "LaTeX B");
+
+        // Even a valid unrelated JSON object in the preamble must not shadow the XML variants.
+        let json_praeambel = "Hinweis: {\"meta\": 1}\n\
+            <parameter name=\"variante_a\">\n\
+              <parameter name=\"titel\">Meta A</parameter>\n\
+              <parameter name=\"html\"><div>A</div></parameter>\n\
+            </parameter>\n\
+            <parameter name=\"variante_b\">\n\
+              <parameter name=\"titel\">Meta B</parameter>\n\
+              <parameter name=\"html\"><div>B</div></parameter>\n\
+            </parameter>";
+        let (a2, b2) = extrahiere_varianten_aus_text(json_praeambel)
+            .unwrap()
+            .expect("XML-Varianten müssen vor fremdem Präambel-JSON Vorrang haben");
+        assert_eq!(a2.titel, "Meta A");
+        assert_eq!(b2.titel, "Meta B");
+
+        // Bare JSON with preamble and triple backticks inside an HTML string value.
+        let nackt_mit_backticks = "Hier die Antwort:\n{\"variante_a\":{\"titel\":\"A\",\"html\":\"<pre>```py\\nx=1\\n```</pre>\"},\"variante_b\":{\"titel\":\"B\",\"html\":\"<div>B</div>\"}}";
+        let (a3, b3) = extrahiere_varianten_aus_text(nackt_mit_backticks)
+            .unwrap()
+            .expect("Nacktes JSON mit Präambel und Backticks im HTML muss erkannt werden");
+        assert_eq!(a3.titel, "A");
+        assert!(a3.html.contains("```py"));
+        assert_eq!(b3.titel, "B");
     }
 
     #[test]

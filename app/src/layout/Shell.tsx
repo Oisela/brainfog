@@ -31,7 +31,6 @@ import {
   type Navigation,
   type NotizNavigation,
 } from "./navigation";
-import { notizBestand } from "../notizen/bestand";
 import { notizWechsler, Schnellwechsler } from "../notizen/Schnellwechsler";
 import { notizTabs } from "../notizen/tabs";
 import { GedankeLeiste } from "../sprache/GedankeLeiste";
@@ -162,12 +161,6 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
   useEffect(() => void vorbereitungZurueck(), []);
   // BG1: a frame on a board that still waits for „Start“ comes back too.
   useEffect(() => void halten.zurueck(), []);
-
-  // The tree of notes shows every subject as a folder. The order comes from the core; read again
-  // when the view changes, because a priority may have moved it.
-  useEffect(() => {
-    void notizBestand.ladeFaecher();
-  }, [z.ansicht, fachOffen?.fach]);
 
   // The text of the PDF folders for the search, in the background; again now and then, since new
   // sheets come into the drive folder while the app is open.

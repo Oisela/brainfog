@@ -135,17 +135,12 @@ pub fn kontrast_paket(sitzungen: &[Sitzungsbilanz]) -> Option<String> {
     Some(t)
 }
 
-/// The deltas of a reviewer's answer: the JSON array in it, inside the first code fence if
-/// there is one (brackets in the text around it do not count).
+/// The deltas of a reviewer's answer: the JSON array in it, preferring a `json` code fence
+/// over other fences and falling back to bare JSON (brackets in surrounding text do not count).
 pub fn deltas_lesen(antwort: &str) -> Result<Vec<RegelDelta>, String> {
-    let antwort = antwort.split("```").nth(1).unwrap_or(antwort);
-    let (Some(a), Some(e)) = (antwort.find('['), antwort.rfind(']')) else {
-        return Err("kein JSON-Array in der Antwort".into());
-    };
-    if e < a {
-        return Err("kein JSON-Array in der Antwort".into());
-    }
-    serde_json::from_str(&antwort[a..=e]).map_err(|e| format!("Regel-Deltas ungültig: {e}"))
+    let auszug = lern_core::json_auszug::array_slice(antwort)
+        .ok_or_else(|| "kein JSON-Array in der Antwort".to_string())?;
+    serde_json::from_str(auszug).map_err(|e| format!("Regel-Deltas ungültig: {e}"))
 }
 
 /// Checks each delta against the package it came from and against G1; `baseline` is the G1
@@ -368,6 +363,11 @@ mod tests {
         // Brackets in the text around a fence do not break it.
         let mit_text = format!("Vergleich [s5 vs s4]:\n{antwort}");
         assert_eq!(deltas_lesen(&mit_text).unwrap(), d);
+        // Bare JSON array with preamble and triple backticks inside a rule string.
+        let mit_backticks = "Hier die Deltas:\n[{\"id\":\"r3\",\"geltungsbereich\":\"optik\",\"regel\":\"Code ```py\\nx=1\\n``` kurz halten.\",\"hilfreich\":1,\"schaedlich\":0,\"beleg_sitzungen\":[\"s1\"],\"aktion\":\"neu\"}]";
+        let d_bt = deltas_lesen(mit_backticks).unwrap();
+        assert_eq!(d_bt.len(), 1);
+        assert_eq!(d_bt[0].id, "r3");
         // An unknown action or field is refused, not guessed.
         assert!(deltas_lesen("[{\"id\":\"r\",\"geltungsbereich\":\"o\",\"regel\":\"x\",\"hilfreich\":0,\"schaedlich\":0,\"beleg_sitzungen\":[],\"aktion\":\"loeschen\"}]").is_err());
         assert!(deltas_lesen("[{\"id\":\"r\",\"geltungsbereich\":\"o\",\"regel\":\"x\",\"hilfreich\":0,\"schaedlich\":0,\"beleg_sitzungen\":[],\"aktion\":\"neu\",\"prio\":1}]").is_err());

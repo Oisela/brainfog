@@ -561,7 +561,7 @@ describe("PdfFenster: Anpinnen (0.8.89, FB3122-PDF-ANPINNEN)", () => {
   it("uses design tokens, bounds height relative to the PDF container, and avoids title= tooltips in PdfPin", () => {
     const css = readFileSync("src/pdf/pdf-pin.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const tsx = readFileSync("src/pdf/PdfPin.tsx", "utf8");
-    expect(css).toContain("var(--bg)");
+    expect(css).toContain("var(--paper)");
     expect(css).toContain("var(--rule)");
     expect(css).toContain("var(--accent)");
     expect(css).toContain("max-height: min(28vh, 38%)");
