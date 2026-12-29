@@ -102,13 +102,14 @@ impl SyncTransportFehler {
 }
 
 /// Builds an HTTP client configured for sync: no redirects (prevents auth header leaks),
-/// no idle pooling across temporary runtimes, and ring TLS provider installed.
+/// bounded keep-alive pool on the shared sync runtime, and ring TLS provider installed.
 fn http_client_bauen(basis_url: &str) -> Result<reqwest::Client, SyncTransportFehler> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
-        .pool_max_idle_per_host(0)
+        .pool_max_idle_per_host(4)
+        .pool_idle_timeout(Duration::from_secs(30))
         .referer(false)
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("brainfog-sync/2");
@@ -134,42 +135,52 @@ fn klassifiziere_netz_fehler(e: &reqwest::Error) -> SyncTransportFehler {
     SyncTransportFehler::Offline(grund.into())
 }
 
-fn sync_runtime() -> Result<&'static tokio::runtime::Runtime, SyncTransportFehler> {
-    static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
-    RUNTIME
+/// Process-wide single-thread tokio runtime for sync I/O so keep-alive/HTTP2 drivers stay alive
+/// and callers (including `tokio::task::spawn_blocking`) never spawn per-request OS threads.
+fn sync_runtime() -> Result<&'static tokio::runtime::Handle, SyncTransportFehler> {
+    static HANDLE: OnceLock<Result<tokio::runtime::Handle, String>> = OnceLock::new();
+    HANDLE
         .get_or_init(|| {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| e.to_string())
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            std::thread::Builder::new()
+                .name("brainfog-sync-rt".into())
+                .spawn(move || {
+                    match tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        Ok(rt) => {
+                            let handle = rt.handle().clone();
+                            if tx.send(Ok(handle)).is_ok() {
+                                rt.block_on(std::future::pending::<()>());
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx.send(Err(e.to_string()));
+                        }
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+            rx.recv().map_err(|e| e.to_string())?
         })
         .as_ref()
         .map_err(|_| SyncTransportFehler::Offline("Async-Laufzeit nicht verfügbar".into()))
 }
 
-/// Runs an async future synchronously on the shared runtime without panicking when called inside
-/// an existing tokio runtime.
+/// Runs an owned async future synchronously on the shared sync runtime thread without panicking
+/// or spawning OS threads when called inside an existing tokio runtime.
 fn block_on<T, F>(future: F) -> Result<T, SyncTransportFehler>
 where
-    F: Future<Output = Result<T, SyncTransportFehler>> + Send,
-    T: Send,
+    F: Future<Output = Result<T, SyncTransportFehler>> + Send + 'static,
+    T: Send + 'static,
 {
-    let rt = sync_runtime()?;
-    if tokio::runtime::Handle::try_current().is_ok() {
-        std::thread::scope(|scope| {
-            let handle = std::thread::Builder::new()
-                .name("brainfog-sync-rt".into())
-                .spawn_scoped(scope, || rt.block_on(future))
-                .map_err(|_| {
-                    SyncTransportFehler::Offline("Sync-Hilfsthread nicht verfügbar".into())
-                })?;
-            handle
-                .join()
-                .map_err(|_| SyncTransportFehler::Offline("Sync-Ausführung abgebrochen".into()))?
-        })
-    } else {
-        rt.block_on(future)
-    }
+    let handle = sync_runtime()?;
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    handle.spawn(async move {
+        let _ = tx.send(future.await);
+    });
+    rx.recv()
+        .map_err(|_| SyncTransportFehler::Offline("Sync-Ausführung abgebrochen".into()))?
 }
 
 fn sha256_hex(daten: &[u8]) -> String {
@@ -1628,8 +1639,8 @@ mod tests {
 
     #[test]
     fn block_on_reuses_runtime_outside_and_inside_tokio() {
-        let rt1 = sync_runtime().unwrap() as *const tokio::runtime::Runtime;
-        let rt2 = sync_runtime().unwrap() as *const tokio::runtime::Runtime;
+        let rt1 = sync_runtime().unwrap() as *const tokio::runtime::Handle;
+        let rt2 = sync_runtime().unwrap() as *const tokio::runtime::Handle;
         assert_eq!(rt1, rt2);
 
         let wert = block_on(async { Ok::<_, SyncTransportFehler>(42usize) }).unwrap();
@@ -1876,5 +1887,183 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    fn lese_http_anfrage_optional(stream: &mut std::net::TcpStream) -> Option<MockAnfrage> {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let header_ende = loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => {
+                    assert!(
+                        buf.is_empty(),
+                        "unexpected EOF mid-header reading HTTP request"
+                    );
+                    return None;
+                }
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                }
+                Err(e)
+                    if buf.is_empty()
+                        && matches!(
+                            e.kind(),
+                            std::io::ErrorKind::ConnectionReset
+                                | std::io::ErrorKind::BrokenPipe
+                                | std::io::ErrorKind::UnexpectedEof
+                        ) =>
+                {
+                    return None;
+                }
+                Err(e) => panic!("read header: {e}"),
+            }
+        };
+        let header_text = String::from_utf8_lossy(&buf[..header_ende]).to_string();
+        let mut zeilen = header_text.lines();
+        let erste = zeilen.next().expect("request line");
+        let mut teile = erste.split_whitespace();
+        let methode = teile.next().expect("method").to_string();
+        let pfad = teile.next().expect("path").to_string();
+        let mut header = BTreeMap::new();
+        for zeile in zeilen {
+            if let Some((k, v)) = zeile.split_once(':') {
+                header.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            }
+        }
+        let content_len: usize = header
+            .get("content-length")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        let mut body = buf[header_ende..].to_vec();
+        while body.len() < content_len {
+            let n = stream.read(&mut chunk).expect("read body");
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..n]);
+        }
+        body.truncate(content_len);
+        Some(MockAnfrage {
+            methode,
+            pfad,
+            header,
+            body,
+        })
+    }
+
+    #[test]
+    fn s3_keepalive_reuses_tcp_connection_and_worker_thread_in_spawn_blocking() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind keepalive server");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking listener");
+        let addr = listener.local_addr().expect("local addr");
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let accepts_srv = Arc::clone(&accepts);
+
+        let srv = thread::spawn(move || {
+            let mut db: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+            let mut erledigt = 0usize;
+            while erledigt < 20 {
+                let mut stream =
+                    accept_mit_timeout(&listener, crate::TEST_SERVER_TIMEOUT).expect("accept");
+                accepts_srv.fetch_add(1, Ordering::SeqCst);
+                while erledigt < 20 {
+                    let Some(req) = lese_http_anfrage_optional(&mut stream) else {
+                        break;
+                    };
+                    let (status, grund) = match req.methode.as_str() {
+                        "HEAD" => {
+                            if db.contains_key(&req.pfad) {
+                                (200, "OK")
+                            } else {
+                                (404, "Not Found")
+                            }
+                        }
+                        "PUT" => {
+                            db.insert(req.pfad, req.body);
+                            (200, "OK")
+                        }
+                        _ => (405, "Method Not Allowed"),
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status} {grund}\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n"
+                    );
+                    stream.write_all(head.as_bytes()).expect("write head");
+                    stream.flush().expect("flush");
+                    erledigt += 1;
+                }
+            }
+        });
+
+        let s3 = Arc::new(
+            S3Speicher::neu(S3Konfig {
+                endpoint: format!("http://{addr}"),
+                bucket: "mein-bucket".into(),
+                region: "auto".into(),
+                prefix: "vault".into(),
+                access_key_id: "AKIA_TEST".into(),
+                secret_access_key: Geheimnis::neu("GEHEIM"),
+            })
+            .expect("create S3Speicher"),
+        );
+
+        // 5 sequential HEAD + PUT pairs outside tokio (10 requests).
+        for i in 0..5 {
+            let key = format!("blobs/chunk-{i:02}");
+            assert!(!s3.blob_vorhanden(&key).expect("head before put"));
+            s3.blob_speichern(&key, format!("daten-{i}").as_bytes())
+                .expect("put blob");
+        }
+
+        // 5 sequential HEAD + PUT pairs inside tokio::task::spawn_blocking (10 requests),
+        // also verifying that block_on reuses a single persistent worker thread (0 per-request spawns).
+        let aussen = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("outer runtime");
+        let s3_bg = Arc::clone(&s3);
+        let worker_ids = aussen.block_on(async move {
+            tokio::task::spawn_blocking(move || {
+                let mut ids = Vec::new();
+                for i in 5..10 {
+                    let (tid, name) = block_on(async {
+                        Ok::<_, SyncTransportFehler>((
+                            thread::current().id(),
+                            thread::current().name().map(str::to_string),
+                        ))
+                    })
+                    .expect("worker thread probe");
+                    assert_eq!(name.as_deref(), Some("brainfog-sync-rt"));
+                    ids.push(tid);
+
+                    let key = format!("blobs/chunk-{i:02}");
+                    assert!(!s3_bg.blob_vorhanden(&key).expect("head before put"));
+                    s3_bg
+                        .blob_speichern(&key, format!("daten-{i}").as_bytes())
+                        .expect("put blob");
+                }
+                ids
+            })
+            .await
+            .expect("spawn_blocking join")
+        });
+
+        srv.join().expect("keepalive server thread");
+
+        let tcp_accepts = accepts.load(Ordering::SeqCst);
+        assert!(
+            tcp_accepts <= 2,
+            "expected <= 2 TCP accepts for 20 sequential HTTP requests with keep-alive, got {tcp_accepts}"
+        );
+        assert!(
+            worker_ids.windows(2).all(|w| w[0] == w[1]),
+            "expected block_on inside spawn_blocking to reuse one persistent worker thread, got {worker_ids:?}"
+        );
     }
 }
