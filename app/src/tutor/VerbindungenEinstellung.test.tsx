@@ -1042,6 +1042,105 @@ describe("Verbindung testen", () => {
     expect(abo.className).toContain("fehler");
   });
 
+  it("updates ElevenLabs status from 'Schlüssel ungeprüft' right after testing (0.8.90, FB3386-ELEVENLABS-STATUS)", async () => {
+    const EL_ART = { art: "elevenlabs", name: "ElevenLabs (Stimme)", modelle: [] };
+    const mitElevenLabs: Verbindungen = {
+      ...DATEN,
+      verbindungen: [
+        ...DATEN.verbindungen,
+        {
+          id: "v4",
+          name: "ElevenLabs",
+          art: "elevenlabs",
+          modelle: { normal: "", schnell: "" },
+          schluessel: "elevenlabs-api-key-v4",
+        },
+      ],
+    };
+
+    // 1) Key present in keychain and valid: status flips immediately from "Schlüssel ungeprüft" to "bereit".
+    let schluesselDa: Partial<Record<string, boolean>> = { api: true };
+    const { api } = fake([API_ART, ABO_ART, EL_ART]);
+    api.lesen = vi.fn(async () => ({
+      daten: mitElevenLabs,
+      arten: [API_ART, ABO_ART, EL_ART],
+      schluessel_da: { ...schluesselDa },
+      abo_angemeldet: false,
+    }));
+    api.testen = vi.fn(async (id: string) => {
+      if (id === "v4") {
+        schluesselDa = { ...schluesselDa, v4: true };
+        return "Der Schlüssel funktioniert.";
+      }
+      return "Der Schlüssel funktioniert.";
+    });
+
+    let events = 0;
+    const zaehle = () => {
+      events++;
+    };
+    window.addEventListener(VERBINDUNGEN_GEAENDERT, zaehle);
+    try {
+      const div = await zeige(api);
+      const zeile = () => div.querySelector('[data-testid="verbindung-v4"]')!;
+      expect(zeile().querySelector(".vzeile .status")!.textContent).toBe("Schlüssel ungeprüft");
+
+      await oeffne(div, "v4");
+      expect(zeile().querySelector<HTMLInputElement>("#v-v4-key")!.placeholder).toBe("API-Schlüssel");
+      expect(knopf(zeile() as HTMLElement, "Hinterlegen")).toBeDefined();
+
+      await act(async () => knopf(zeile() as HTMLElement, "Verbindung testen").click());
+      expect(api.testen).toHaveBeenCalledWith("v4");
+      expect(zeile().querySelector('[role="status"]')!.textContent).toBe("Geht: Der Schlüssel funktioniert.");
+      expect(zeile().querySelector(".vzeile .status")!.textContent).toBe("bereit");
+      expect(zeile().querySelector<HTMLInputElement>("#v-v4-key")!.placeholder).toBe(
+        "liegt im Schlüsselbund, wird nie angezeigt",
+      );
+      expect(knopf(zeile() as HTMLElement, "Ersetzen")).toBeDefined();
+      expect(events).toBeGreaterThanOrEqual(1);
+
+      // 2) Key missing in keychain: status flips from "Schlüssel ungeprüft" to "Schlüssel fehlt" with real error.
+      document.body.innerHTML = "";
+      schluesselDa = { api: true };
+      api.testen = vi.fn(async (id: string) => {
+        if (id === "v4") {
+          schluesselDa = { ...schluesselDa, v4: false };
+        }
+        throw "Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.";
+      });
+      const divFehlt = await zeige(api);
+      const zeileFehlt = () => divFehlt.querySelector('[data-testid="verbindung-v4"]')!;
+      expect(zeileFehlt().querySelector(".vzeile .status")!.textContent).toBe("Schlüssel ungeprüft");
+      await oeffne(divFehlt, "v4");
+      await act(async () => knopf(zeileFehlt() as HTMLElement, "Verbindung testen").click());
+      expect(zeileFehlt().querySelector('[role="status"]')!.textContent).toBe(
+        "Geht nicht: Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.",
+      );
+      expect(zeileFehlt().querySelector(".vzeile .status")!.textContent).toBe("Schlüssel fehlt");
+
+      // 3) Key present in keychain, API rejects key: real error shown and key presence updated.
+      document.body.innerHTML = "";
+      schluesselDa = { api: true };
+      api.testen = vi.fn(async (id: string) => {
+        if (id === "v4") {
+          schluesselDa = { ...schluesselDa, v4: true };
+        }
+        throw "Der API-Schlüssel wurde abgelehnt.";
+      });
+      const divFehler = await zeige(api);
+      const zeileFehler = () => divFehler.querySelector('[data-testid="verbindung-v4"]')!;
+      await oeffne(divFehler, "v4");
+      await act(async () => knopf(zeileFehler() as HTMLElement, "Verbindung testen").click());
+      expect(zeileFehler().querySelector('[role="status"]')!.textContent).toBe(
+        "Geht nicht: Der API-Schlüssel wurde abgelehnt.",
+      );
+      expect(zeileFehler().querySelector(".vzeile .status")!.textContent).toBe("bereit");
+      expect(knopf(zeileFehler() as HTMLElement, "Ersetzen")).toBeDefined();
+    } finally {
+      window.removeEventListener(VERBINDUNGEN_GEAENDERT, zaehle);
+    }
+  });
+
   it("tests an unsaved OpenRouter key in NeueVerbindung without saving or keeping stale results (0.8.87, FB3036-KEY-TEST)", async () => {
     const OPENROUTER_ART = {
       art: "openrouter",

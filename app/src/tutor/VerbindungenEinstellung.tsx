@@ -98,6 +98,14 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
   const [offen, setOffen] = useState<string | null>(null);
   const [budget, setBudget] = useState<Budgetstand | null>(null);
   const { melde } = useGespeichert();
+  const aktivRef = useRef(true);
+
+  useEffect(() => {
+    aktivRef.current = true;
+    return () => {
+      aktivRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let aktiv = true;
@@ -203,6 +211,30 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
     }
   }
 
+  // `verbindung_testen` reads the OS keychain and updates `known_key` (and CLI sign-in); reload
+  // the status slice immediately so rows like ElevenLabs never stay on "Schlüssel ungeprüft".
+  function nachTest(v: Verbindung, gut: boolean) {
+    if (gut && v.schluessel) {
+      setStand((s) => s && { ...s, schluessel_da: { ...s.schluessel_da, [v.id]: true } });
+    }
+    api.lesen().then(
+      (s) => {
+        if (!aktivRef.current) return;
+        setStand((alt) => {
+          const schluessel_da =
+            gut && v.schluessel && s.schluessel_da[v.id] === undefined
+              ? { ...s.schluessel_da, [v.id]: true }
+              : s.schluessel_da;
+          return alt ? { ...alt, schluessel_da, abo_angemeldet: s.abo_angemeldet } : { ...s, schluessel_da };
+        });
+        geaendert();
+      },
+      () => {
+        if (aktivRef.current && gut && v.schluessel) geaendert();
+      },
+    );
+  }
+
   const tutor = (welcher: "frei" | "gefuehrt", wert: string) =>
     void speichere({ ...daten, tutoren: { ...daten.tutoren, [welcher]: wert || undefined } }, `z-${welcher}`);
 
@@ -265,6 +297,7 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
                   void speichere(ohne(daten, v.id), "v-liste");
                 }}
                 onSchluessel={(k) => schluessel(v.id, k)}
+                onGetestet={(gut) => nachTest(v, gut)}
                 budget={budget}
                 onGrenze={(usd) => void grenze(v.id, usd)}
               />
@@ -674,6 +707,7 @@ function VerbindungZeile({
   onAendere,
   onLoesche,
   onSchluessel,
+  onGetestet,
   budget,
   onGrenze,
 }: {
@@ -689,6 +723,7 @@ function VerbindungZeile({
   onAendere: (v: Verbindung) => void;
   onLoesche: () => void;
   onSchluessel: (key: string | null) => Promise<string | null>;
+  onGetestet: (gut: boolean) => void;
   budget: Budgetstand | null;
   onGrenze: (usd: number | null) => void;
 }) {
@@ -875,7 +910,7 @@ function VerbindungZeile({
           {art && (
             <>
               <span className="vdetail-etikett">Test</span>
-              <VerbindungTesten api={api} id={v.id} />
+              <VerbindungTesten api={api} id={v.id} onGeprueft={onGetestet} />
             </>
           )}
           <p className="voll vdetail-fuss">

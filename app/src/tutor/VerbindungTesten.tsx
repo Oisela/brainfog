@@ -7,6 +7,7 @@ type Props = (
 ) & {
   disabled?: boolean;
   resetKey?: string;
+  onGeprueft?: (gut: boolean) => void;
 };
 
 /** "Verbindung testen" for one connection (saved or unsaved key), with what came back beside it. */
@@ -31,13 +32,18 @@ export function VerbindungTesten(props: Props) {
     const lauf = ++laufRef.current;
     setLaeuft(true);
     setErgebnis(null);
+    let gut = false;
     try {
       const antwort = "testen" in props ? await props.testen() : await props.api.testen(props.id);
+      gut = true;
       if (lauf === laufRef.current) setErgebnis({ text: `Geht: ${antwort}`, gut: true });
     } catch (e) {
       if (lauf === laufRef.current) setErgebnis({ text: `Geht nicht: ${String(e)}`, gut: false });
     } finally {
-      if (lauf === laufRef.current) setLaeuft(false);
+      if (lauf === laufRef.current) {
+        setLaeuft(false);
+        props.onGeprueft?.(gut);
+      }
     }
   }
 
