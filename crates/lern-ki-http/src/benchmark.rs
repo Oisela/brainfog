@@ -87,12 +87,18 @@ mod tests {
     use super::*;
     use crate::HttpFehler;
 
+    struct GesendeteBitte {
+        system: String,
+        nutzer: String,
+        werkzeuge: Vec<lern_core::dialog::WerkzeugDef>,
+    }
+
     struct FakeAnbieter {
         modell: &'static str,
         kostet: bool,
         streamt: bool,
         sende_text_chunk: bool,
-        aufrufe: Arc<Mutex<Vec<String>>>,
+        aufrufe: Arc<Mutex<Vec<GesendeteBitte>>>,
     }
 
     fn passende_antwort(zug_frage: &str) -> (String, Vec<WerkzeugAufruf>) {
@@ -115,6 +121,12 @@ mod tests {
         } else if zug_frage.contains("Carnot") {
             (
                 "Der Wirkungsgrad hängt von den Temperaturen in Kelvin ab.".into(),
+                vec![],
+            )
+        } else if zug_frage.contains("Ohmsche Gesetz") {
+            (
+                "In unserer Vorlesungsnotation gilt $U = R \\cdot I$ für die elektrische Spannung."
+                    .into(),
                 vec![],
             )
         } else if zug_frage.contains("Euler-Lagrange") {
@@ -220,7 +232,11 @@ mod tests {
                 lern_core::dialog::Teil::Text(t) => t.clone(),
                 _ => String::new(),
             };
-            self.aufrufe.lock().unwrap().push(frage.clone());
+            self.aufrufe.lock().unwrap().push(GesendeteBitte {
+                system: bitte.system.clone(),
+                nutzer: frage.clone(),
+                werkzeuge: bitte.werkzeuge.clone(),
+            });
             let (antwort, aufrufe) = passende_antwort(&frage);
             let modell = self.modell.to_string();
             let kostet = self.kostet;
@@ -261,6 +277,8 @@ mod tests {
 
     #[tokio::test]
     async fn misst_ttft_routing_und_speichert_kompletten_lauf_ohne_api_kosten() {
+        const BENCHMARK_PROMPT_TOKEN_DECKEL: usize = 9_000;
+
         let (dir, vault) = temp_vault();
         let gold = physik_gold_faelle();
         let schnell_log = Arc::new(Mutex::new(Vec::new()));
@@ -302,11 +320,45 @@ mod tests {
             .iter()
             .filter(|z| z.aufwand == BenchmarkAufwand::High)
             .count();
-        assert_eq!(denker_log.lock().unwrap().len(), expected_high);
-        assert_eq!(
-            schnell_log.lock().unwrap().len(),
-            gold.len() - expected_high
-        );
+        let denker_aufrufe = denker_log.lock().unwrap();
+        let schnell_aufrufe = schnell_log.lock().unwrap();
+        assert_eq!(denker_aufrufe.len(), expected_high);
+        assert_eq!(schnell_aufrufe.len(), gold.len() - expected_high);
+        for req in denker_aufrufe.iter().chain(schnell_aufrufe.iter()) {
+            assert!(
+                req.system.contains("HARTE REGELN"),
+                "System-Prompt muss Produktions-Regeln aus grundsatz.md tragen"
+            );
+            assert!(
+                req.system.contains("Nie vorrechnen oder spoilern"),
+                "System-Prompt muss No-Spoiler-Regel aus grundsatz.md tragen"
+            );
+            assert!(
+                req.nutzer.contains(lern_core::didaktik_policy::REGIE_KOPF),
+                "User-Nachricht muss # Didaktik-Regie tragen"
+            );
+            assert!(
+                req.nutzer.contains("<daten art=\"kontext\">"),
+                "User-Nachricht muss <daten>-Kontext tragen"
+            );
+            for w in &req.werkzeuge {
+                let echt = lern_core::skills::werkzeug(&w.name)
+                    .expect("bekanntes Produktions-Werkzeug")
+                    .def();
+                assert_eq!(w.beschreibung, echt.beschreibung);
+                assert_eq!(w.schema, echt.schema);
+            }
+            let werkzeug_bytes: usize = req
+                .werkzeuge
+                .iter()
+                .map(|w| w.name.len() + w.beschreibung.len() + w.schema.to_string().len())
+                .sum();
+            let gesamt_tokens = (req.system.len() + req.nutzer.len() + werkzeug_bytes) / 4;
+            assert!(
+                gesamt_tokens <= BENCHMARK_PROMPT_TOKEN_DECKEL,
+                "Benchmark-Prompt zu groß: {gesamt_tokens} > {BENCHMARK_PROMPT_TOKEN_DECKEL} Tokens"
+            );
+        }
         assert_eq!(messungen.len(), gold.len());
         assert!(messungen
             .iter()
