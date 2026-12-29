@@ -45,7 +45,7 @@ mod server;
 mod testhilfe;
 
 pub use schrittpruefung::{pruefe_rechenschritt_pflicht, PruefSiegel};
-pub use werkzeuge::Werkzeuge;
+pub use werkzeuge::{index_cache_schliessen, Werkzeuge};
 
 /// A nested parameter as the schema says, or the same as JSON text: claude.ai sometimes sends the
 /// object of `markiere` as a string (2. 12.). The schema still shows the object. Here, not in

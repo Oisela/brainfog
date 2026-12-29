@@ -7,8 +7,9 @@
 //! which picks the path itself). The search index under `.lern/` is always written: it is a
 //! local cache that can be deleted at any time and no part of the vault's content or of Git.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::index::Index;
@@ -37,12 +38,85 @@ pub(crate) const ZURUECK: &str =
 /// Tool failure as shown to the client: one German sentence plus the core's reason.
 pub type ToolResult<T = String> = Result<T, String>;
 
+type IndexSlot = Arc<Mutex<Option<Index>>>;
+
+/// Cap idle (unreferenced) cached index connections so closed or deleted vaults (e.g. test
+/// tempdirs on Windows, where open WAL/SHM handles block deletion) do not linger until exit.
+const MAX_IDLE_INDEX_SLOTS: usize = 4;
+
+struct IndexCache {
+    slots: HashMap<PathBuf, (IndexSlot, u64)>,
+    tick: u64,
+}
+
+fn index_cache() -> &'static Mutex<IndexCache> {
+    static INDEX_CACHE: OnceLock<Mutex<IndexCache>> = OnceLock::new();
+    INDEX_CACHE.get_or_init(|| {
+        Mutex::new(IndexCache {
+            slots: HashMap::new(),
+            tick: 0,
+        })
+    })
+}
+
+fn cache_key(root: &Path) -> PathBuf {
+    root.canonicalize()
+        .or_else(|_| std::path::absolute(root))
+        .unwrap_or_else(|_| root.to_path_buf())
+}
+
+/// Process-wide cache of opened search index connections per normalized vault root, so fresh
+/// `Werkzeuge::new(vault)` instances (e.g. one per tutor turn) reuse the open SQLite connection.
+fn cached_index(root: &Path) -> IndexSlot {
+    let key = cache_key(root);
+    let mut cache = index_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.tick = cache.tick.wrapping_add(1);
+    let now = cache.tick;
+    if let Some((slot, last_used)) = cache.slots.get_mut(&key) {
+        *last_used = now;
+        return Arc::clone(slot);
+    }
+    // Drop entries of removed vaults first, then evict the oldest idle slots beyond the cap.
+    cache
+        .slots
+        .retain(|path, (slot, _)| Arc::strong_count(slot) > 1 || path.exists());
+    let mut idle: Vec<(u64, PathBuf)> = cache
+        .slots
+        .iter()
+        .filter(|(_, (slot, _))| Arc::strong_count(slot) == 1)
+        .map(|(path, (_, last_used))| (*last_used, path.clone()))
+        .collect();
+    if idle.len() > MAX_IDLE_INDEX_SLOTS {
+        idle.sort_by_key(|(last_used, _)| *last_used);
+        let evict = idle.len() - MAX_IDLE_INDEX_SLOTS;
+        for (_, path) in idle.into_iter().take(evict) {
+            cache.slots.remove(&path);
+        }
+    }
+    let slot = Arc::new(Mutex::new(None));
+    cache.slots.insert(key, (Arc::clone(&slot), now));
+    slot
+}
+
+/// Closes and evicts any cached search index connection for `root`, releasing SQLite/WAL
+/// handles immediately (needed on Windows before deleting or renaming a closed vault).
+pub fn index_cache_schliessen(root: &Path) {
+    let key = cache_key(root);
+    let removed = {
+        let mut cache = index_cache().lock().unwrap_or_else(|e| e.into_inner());
+        cache.slots.remove(&key).map(|(slot, _)| slot)
+    };
+    if let Some(slot) = removed {
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 #[derive(Clone)]
 pub struct Werkzeuge {
     pub(crate) vault: Vault,
-    /// Opened on first use and kept, because opening checks the whole database.
+    /// Shared per vault path across `Werkzeuge` instances; opened on first use and kept.
     /// Reset after an error, so a damaged cache is reopened (and rebuilt) next time.
-    index: Arc<Mutex<Option<Index>>>,
+    index: IndexSlot,
     /// Started with `--nur-lesen`: no release in the app can open this server.
     pub(crate) nur_lesen: bool,
     /// Started with `--satz lernen` (TE2): the bridge offers only [`crate::server::LERNEN`].
@@ -58,9 +132,10 @@ pub struct Werkzeuge {
 
 impl Werkzeuge {
     pub fn new(vault: Vault) -> Self {
+        let index = cached_index(vault.root());
         Self {
             vault,
-            index: Arc::new(Mutex::new(None)),
+            index,
 
             nur_lesen: false,
             nur_lernen: false,
@@ -94,6 +169,8 @@ impl Werkzeuge {
         // A panic in another call must not lock search forever; the cache is rebuilt anyway.
         let mut guard = self.index.lock().unwrap_or_else(|e| e.into_inner());
         if guard.is_none() {
+            #[cfg(test)]
+            INDEX_OPENS.set(INDEX_OPENS.get() + 1);
             *guard = Some(Index::open(&self.vault).map_err(fehler("Index öffnen"))?);
         }
         let idx = guard.as_mut().expect("index was just opened");
@@ -566,6 +643,8 @@ pub(crate) fn fehler(was: &'static str) -> impl Fn(lern_core::Error) -> String {
 thread_local! {
     /// Walks of the PDF folders in this thread, for the test that a search does one.
     static BESTAND: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Number of `Index::open` calls performed on this thread via `Werkzeuge::with_index`.
+    static INDEX_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn pdf_bestand(vault: &Vault) -> lern_core::Result<Vec<pdf::Fund>> {
@@ -1245,5 +1324,115 @@ mod tests {
             .pdf_seiten("Optik/Skript.pdf", 1, 2, None, true)
             .unwrap_err()
             .contains("bleibt verdeckt"));
+    }
+
+    #[test]
+    fn werkzeuge_reuses_index_across_instances_for_same_vault() {
+        let (_d1, w1) = setup();
+        let (_d2, w2_other) = setup();
+        let before = INDEX_OPENS.get();
+
+        // First search opens the index once.
+        let r1 = parse(&w1.suche("Bloch", None).unwrap());
+        assert_eq!(r1["treffer"].as_array().unwrap().len(), 1);
+        assert_eq!(INDEX_OPENS.get() - before, 1);
+
+        // Fresh `Werkzeuge::new` for the same vault (e.g. next tutor turn) reuses the open Index.
+        let w1_next = Werkzeuge::new(w1.vault.clone());
+        assert!(Arc::ptr_eq(&w1.index, &w1_next.index));
+        let r2 = parse(&w1_next.suche("Bloch", None).unwrap());
+        assert_eq!(r2["treffer"].as_array().unwrap().len(), 1);
+        assert_eq!(INDEX_OPENS.get() - before, 1);
+
+        // A different vault gets its own cached Index connection.
+        assert!(!Arc::ptr_eq(&w1.index, &w2_other.index));
+        let _ = parse(&w2_other.suche("Bloch", None).unwrap());
+        assert_eq!(INDEX_OPENS.get() - before, 2);
+    }
+
+    #[test]
+    fn reused_index_sees_writes_and_lesen_false_immediately() {
+        use lern_core::dateien::{self, Schalter};
+
+        let (d, w1) = setup();
+        w1.vault.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir(drive.path().join("Privat")).unwrap();
+        fs::write(drive.path().join("Privat/Geheim.pdf"), "pdf").unwrap();
+        let dv = dateien::einrichten(&w1.vault, drive.path()).unwrap().id;
+        dateien::einlesen(&w1.vault, dv).unwrap();
+        pdftext::ablegen(
+            &w1.vault,
+            "Privat/Geheim.pdf",
+            &[quelltext::SeitenText {
+                seite: 1,
+                text: "Interferenz im privaten PDF".into(),
+            }],
+        )
+        .unwrap();
+
+        // Warm up the shared Index connection.
+        let initial = parse(&w1.suche("Interferenz", None).unwrap());
+        assert_eq!(initial["treffer"].as_array().unwrap().len(), 1);
+
+        // Write a new note and disable `lesen` on the PDF folder, then search via a fresh instance.
+        fs::write(
+            d.path().join("notizen/neu.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1B\ntyp: notiz\nschema: 1\ntitel: Supraleitung\n---\nMeissner-Effekt.\n",
+        )
+        .unwrap();
+        dateien::schalter_setzen(&w1.vault, dv, "Privat", Schalter::Lesen, false).unwrap();
+
+        let w2 = Werkzeuge::new(w1.vault.clone());
+        let neu = parse(&w2.suche("Supraleitung", None).unwrap());
+        assert_eq!(neu["treffer"][0]["titel"], "Supraleitung");
+
+        let verdeckt = parse(&w2.suche("Interferenz", None).unwrap());
+        assert!(
+            verdeckt["treffer"].as_array().unwrap().is_empty(),
+            "locked PDF leaked on reused index: {verdeckt}"
+        );
+    }
+
+    #[test]
+    fn index_cache_bounds_idle_slots_and_closes_explicitly() {
+        let (_d_active, w_active) = setup();
+        let active_slot = Arc::clone(&w_active.index);
+        let _ = parse(&w_active.suche("Bloch", None).unwrap());
+
+        // Explicit close evicts the vault and drops its SQLite connection immediately.
+        let (d_closed, w_closed) = setup();
+        let _ = parse(&w_closed.suche("Bloch", None).unwrap());
+        drop(w_closed);
+        let before = INDEX_OPENS.get();
+        index_cache_schliessen(d_closed.path());
+        let w_reopened = Werkzeuge::new(Vault::open(d_closed.path()).unwrap());
+        let _ = parse(&w_reopened.suche("Bloch", None).unwrap());
+        assert_eq!(INDEX_OPENS.get() - before, 1);
+        drop(w_reopened);
+        index_cache_schliessen(d_closed.path());
+
+        // Creating more idle vaults than `MAX_IDLE_INDEX_SLOTS` evicts the oldest idle slot
+        // while keeping active slots (`strong_count > 1`) untouched.
+        let mut dirs = Vec::new();
+        for _ in 0..=MAX_IDLE_INDEX_SLOTS + 1 {
+            let (d, w) = setup();
+            let _ = parse(&w.suche("Bloch", None).unwrap());
+            drop(w);
+            dirs.push(d);
+        }
+        // Active vault still shares its original slot.
+        let w_active_again = Werkzeuge::new(w_active.vault.clone());
+        assert!(Arc::ptr_eq(&active_slot, &w_active_again.index));
+        // Oldest idle vault was evicted and therefore triggers a fresh open.
+        let before_evicted = INDEX_OPENS.get();
+        let w_oldest = Werkzeuge::new(Vault::open(dirs[0].path()).unwrap());
+        let _ = parse(&w_oldest.suche("Bloch", None).unwrap());
+        assert_eq!(INDEX_OPENS.get() - before_evicted, 1);
+
+        for d in &dirs {
+            index_cache_schliessen(d.path());
+        }
+        index_cache_schliessen(w_active.vault.root());
     }
 }

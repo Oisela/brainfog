@@ -269,7 +269,17 @@ pub fn open_vault(state: &AppState, path: &Path) -> lern_core::Result<VaultSumma
     let (vault, summary) = inspektor::messe(inspektor::TraceKategorie::Db, "open_vault", || {
         lade_vault(path)
     })?;
-    *state.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some(vault);
+    let neu_root = vault.root().to_path_buf();
+    let alter_vault = state
+        .vault
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .replace(vault);
+    if let Some(alt) = alter_vault.as_ref() {
+        if alt.root() != neu_root {
+            lern_mcp::index_cache_schliessen(alt.root());
+        }
+    }
     let alt = state
         .lernen
         .lock()
