@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { readFileSync } from "node:fs";
 import {
   abspiel,
+  istBrettGestoppt,
   istVorschlag,
   lektionFenster,
   lektionImChat,
@@ -1740,6 +1741,121 @@ describe("die Punkte (0.7, A5; 0.8, A1)", () => {
     expect(
       [...ziel.querySelector(".plan-frei")!.children].map((k) => k.tagName),
     ).toEqual(["SPAN", "I", "SPAN", "I", "SPAN"]);
+  });
+
+  it("VF-13: abbrechen stops running playback and tutor turn before logging wb_plan_ende", async () => {
+    let abbrechReject!: (err: Error) => void;
+    befehle.tutor_frei_stand = () => ({ bereit: true, grund: null, budget: null, chat_id: "C1", verlauf: [], laeuft: false });
+    befehle.tutor_frei_hintergrund_ansage = () => null;
+    befehle.tutor_frei_frage = () =>
+      new Promise((_, reject) => {
+        abbrechReject = reject;
+      });
+    befehle.tutor_frei_abbrechen = () => {
+      abbrechReject(new Error("abgebrochen"));
+      return null;
+    };
+    befehle.wb_protokoll = () => null;
+    befehle.tutor_lektion_stand = () => planStand();
+
+    await act(async () => freiSteuerung.lade());
+    abspiel.beginne("B1", [{ punkt: 0, tafel: "T1", fragen: [], formeln: [], drehbuch: [{ satz: "Eins.", befehle: [] }] }]);
+    expect(istBrettGestoppt("B1")).toBe(false);
+
+    // Start an in-flight tutor turn.
+    let laufendeFrage: Promise<boolean>;
+    act(() => {
+      laufendeFrage = freiSteuerung.frage("Frage?", {
+        ansicht: "tutor",
+        fach: null,
+        blatt: null,
+        brett: { id: "B1", schritt: null, schritte: 0 },
+      });
+    });
+    expect(freiSteuerung.laeuft()).toBe(true);
+
+    try {
+      await act(async () =>
+        root.render(<PunkteUebersicht stand={planStand()} titel="Blatt 5" cortex="Optik" brett="B1" />),
+      );
+      await act(async () => ziel.querySelector<HTMLButtonElement>("button.plan-schritt")!.click());
+      await act(async () => ziel.querySelector<HTMLButtonElement>(".plan-menue-ab")!.click());
+      await act(async () => {
+        await laufendeFrage!;
+      });
+
+      expect(istBrettGestoppt("B1")).toBe(true);
+      expect(freiSteuerung.laeuft()).toBe(false);
+      expect(aufrufe("tutor_frei_abbrechen")).toHaveLength(1);
+      expect(aufrufe("wb_protokoll")).toContainEqual({
+        ereignis: { art: "wb_plan_ende", brett: "B1", plan: "P1" },
+      });
+    } finally {
+      abspiel.leere();
+      await act(async () => freiSteuerung.frisch());
+    }
+  });
+
+  it("VF-13: springe reports planWeiter errors without writing duplicate wb_schritt or retrying planWeiter", async () => {
+    vergissFehler(leseFehler());
+    befehle.wb_ab_punkt = () => null;
+    befehle.tutor_lektion_stand = () => planStand();
+    befehle.tutor_frei_stand = () => ({ bereit: false, grund: "Kein Schlüssel hinterlegt.", budget: null, chat_id: null, verlauf: [], laeuft: false });
+    await act(async () => freiSteuerung.lade());
+
+    try {
+      await act(async () =>
+        root.render(<PunkteUebersicht stand={planStand()} titel="Blatt 5" cortex="Optik" brett="B1" />),
+      );
+      await act(async () => ziel.querySelector<HTMLButtonElement>("button.plan-schritt")!.click());
+      const schritt3 = [...ziel.querySelectorAll<HTMLButtonElement>(".plan-menue-zeile")].find((b) =>
+        b.textContent?.includes("Anwendung"),
+      )!;
+      expect(schritt3).toBeTruthy();
+
+      await act(async () => schritt3.click());
+
+      expect(aufrufe("wb_ab_punkt")).toEqual([{ brett: "B1", nummer: 3, nochmal: true }]);
+      const schrittEvents = aufrufe("wb_protokoll").filter(
+        (a) => (a as { ereignis?: { art?: string } }).ereignis?.art === "wb_schritt",
+      );
+      expect(schrittEvents).toHaveLength(0);
+      // plan.lies ran once in nachWegBefehl and once inside planWeiter, never a third time from the fallback.
+      expect(aufrufe("tutor_lektion_stand")).toHaveLength(2);
+      expect(leseFehler().some((z) => z.includes("[lektion]") && z.includes("Kein Schlüssel hinterlegt."))).toBe(true);
+    } finally {
+      vergissFehler(leseFehler());
+    }
+  });
+
+  it("VF-13: springe falls back to wb_schritt only when wb_ab_punkt fails, and still reports planWeiter errors", async () => {
+    vergissFehler(leseFehler());
+    befehle.wb_ab_punkt = () => {
+      throw new Error("wb_ab_punkt nicht unterstützt");
+    };
+    befehle.wb_protokoll = () => null;
+    befehle.tutor_lektion_stand = () => planStand();
+    befehle.tutor_frei_stand = () => ({ bereit: false, grund: "Fallback-Tutor-Fehler.", budget: null, chat_id: null, verlauf: [], laeuft: false });
+    await act(async () => freiSteuerung.lade());
+
+    try {
+      await act(async () =>
+        root.render(<PunkteUebersicht stand={planStand()} titel="Blatt 5" cortex="Optik" brett="B1" />),
+      );
+      await act(async () => ziel.querySelector<HTMLButtonElement>("button.plan-schritt")!.click());
+      const schritt3 = [...ziel.querySelectorAll<HTMLButtonElement>(".plan-menue-zeile")].find((b) =>
+        b.textContent?.includes("Anwendung"),
+      )!;
+
+      await act(async () => schritt3.click());
+
+      expect(aufrufe("wb_protokoll")).toContainEqual({
+        ereignis: { art: "wb_schritt", brett: "B1", plan: "P1", schritt: 2 },
+      });
+      expect(leseFehler().some((z) => z.includes("[lektion]") && z.includes("Fallback-Tutor-Fehler."))).toBe(true);
+    } finally {
+      vergissFehler(leseFehler());
+    }
   });
 });
 
