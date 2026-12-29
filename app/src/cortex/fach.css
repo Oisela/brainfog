@@ -377,7 +377,7 @@
 .cortex-karte {
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: var(--r-m);
+  border-radius: var(--r-md);
   padding: var(--s4);
   display: grid;
   gap: var(--s3);
@@ -396,7 +396,7 @@
 .cortex-klapp {
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: var(--r-m);
+  border-radius: var(--r-md);
   padding: var(--s3) var(--s4);
 }
 .cortex-klapp summary {
@@ -430,7 +430,7 @@
   background: var(--faint);
   border: 1px solid var(--rule);
   border-left: 3px solid var(--due);
-  border-radius: var(--r-s);
+  border-radius: var(--r-sm);
   padding: var(--s3) var(--s4);
   display: grid;
   gap: var(--s2);
@@ -576,7 +576,7 @@
   gap: var(--s2);
   padding: var(--s1) var(--s3);
   border: 1px solid var(--rule);
-  border-radius: var(--r-s);
+  border-radius: var(--r-sm);
   background: var(--sheet);
   color: var(--ink);
   font-size: var(--t-xs);
@@ -607,7 +607,7 @@
   padding: var(--s2) var(--s3);
   background: var(--accent-soft);
   border: 1px solid var(--rule);
-  border-radius: var(--r-s);
+  border-radius: var(--r-sm);
 }
 .steckbrief-info-knopf {
   font-weight: 700;
@@ -617,14 +617,14 @@
   margin: 0;
   padding: var(--s2) var(--s3);
   background: var(--faint);
-  border-radius: var(--r-s);
+  border-radius: var(--r-sm);
 }
 .steckbrief-teil {
   display: grid;
   gap: var(--s3);
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: var(--r-m);
+  border-radius: var(--r-md);
   padding: var(--s4);
 }
 .steckbrief-teil h3 {
@@ -662,14 +662,14 @@
 .cortex-aufgespart-btn {
   padding: var(--s1) var(--s3);
   border: 1px solid var(--rule-stark);
-  border-radius: var(--r-s);
+  border-radius: var(--r-sm);
   background: var(--sheet);
   color: var(--ink);
   font-size: var(--t-xs);
 }
 .cortex-aufgespart-btn.aktiv {
   border-color: var(--ok);
-  background: var(--accent-soft);
+  background: var(--farbe-allein-soft);
   color: var(--ok);
   font-weight: 600;
 }
