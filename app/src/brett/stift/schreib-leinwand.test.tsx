@@ -3,7 +3,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { leereHandballenFuerTest } from "./eingabe";
-import { ladeSchreibblatt, speichereSchreibblatt, erstelleSchreibblatt, fuegeStrichHinzu } from "./seiten";
+import {
+  ladeSchreibblatt,
+  leereSchreibblattCacheFuerTest,
+  setzeSchreibblattVaultScope,
+  speichereSchreibblatt,
+  erstelleSchreibblatt,
+  fuegeStrichHinzu,
+} from "./seiten";
 import { LIVEBLICK_PAUSE_MS, SchreibLeinwand } from "./SchreibLeinwand";
 import { LoesungsblattKachel, type Loesungsblatt } from "../kacheln/Loesungsblatt";
 import type { LiveStand, Quelle, QuelleInfo } from "../../liveblick/api";
@@ -20,6 +27,12 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => `asset://${p}`,
   isTauri: () => false,
 }));
+
+function setzeTauriModus(an: boolean): void {
+  const g = globalThis as { isTauri?: boolean };
+  if (an) g.isTauri = true;
+  else delete g.isTauri;
+}
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
 }));
@@ -78,6 +91,9 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
 
   beforeEach(() => {
     rectZoom = 1;
+    setzeTauriModus(false);
+    setzeSchreibblattVaultScope(null);
+    leereSchreibblattCacheFuerTest();
     localStorage.clear();
     leereHandballenFuerTest();
     uebungLiveBlick.leere();
@@ -129,6 +145,9 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
     delete document.documentElement.dataset.grundHell;
     delete document.documentElement.dataset.grundDunkel;
     localStorage.clear();
+    setzeTauriModus(false);
+    setzeSchreibblattVaultScope(null);
+    leereSchreibblattCacheFuerTest();
     leereHandballenFuerTest();
   });
 
@@ -897,5 +916,161 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
       await vi.advanceTimersByTimeAsync(LIVEBLICK_PAUSE_MS + 500);
     });
     expect(api.frame).toHaveBeenCalledTimes(4);
+  });
+
+  it("VF-23: loads and saves strokes via Vault IPC in Tauri mode, survives QuotaExceededError, and reports Vault errors", async () => {
+    setzeTauriModus(true);
+    const vaultStore = new Map<string, unknown>();
+    let pre = erstelleSchreibblatt("SW_VAULT::1", "liniert");
+    pre = fuegeStrichHinzu(pre, {
+      id: "DISK_1",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 50, y: 20, pressure: 0.5 },
+      ],
+    });
+    vaultStore.set("SW_VAULT::1", pre);
+
+    let speichernFehlschlag = false;
+    invokeMock.mockImplementation(async (cmd, args) => {
+      const a = args as { blattId: string; daten?: unknown };
+      if (cmd === "schreibblatt_lesen") return vaultStore.get(a.blattId) ?? null;
+      if (cmd === "schreibblatt_speichern") {
+        if (speichernFehlschlag) throw new Error("Vault schreibgeschützt");
+        vaultStore.set(a.blattId, a.daten);
+        return null;
+      }
+      return null;
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_VAULT::1" autosaveMs={0} />));
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="sb-strich-info"]')?.textContent).toBe("1 Strich"));
+
+    // Drawing a stroke saves to Vault even when localStorage throws QuotaExceededError.
+    const setSpy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    try {
+      await act(async () => {
+        liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 80 }));
+        liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 120, clientY: 80 }));
+        liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 120, clientY: 80 }));
+      });
+      await vi.waitFor(() => expect(host.querySelector(".sb-speicherstand")?.textContent).toBe("Gespeichert"));
+      const gespeichert = vaultStore.get("SW_VAULT::1") as { seiten: Array<{ striche: unknown[] }> };
+      expect(gespeichert.seiten[0].striche).toHaveLength(2);
+    } finally {
+      setSpy.mockRestore();
+    }
+
+    // When Vault save fails, status shows a visible alert.
+    speichernFehlschlag = true;
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 120 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 120, clientY: 120 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 120, clientY: 120 }));
+    });
+    await vi.waitFor(() => expect(host.querySelector(".sb-speicherstand")?.getAttribute("role")).toBe("alert"));
+    expect(host.querySelector(".sb-speicherstand")?.textContent).toMatch(/fehlgeschlagen/i);
+  });
+
+  it("VF-23: preserves both disk strokes and locally drawn strokes when user draws before async Vault load resolves", async () => {
+    setzeTauriModus(true);
+    let loeseLesen!: (wert: unknown) => void;
+    const diskBlatt = fuegeStrichHinzu(erstelleSchreibblatt("SW_RACE", "kariert"), {
+      id: "DISK_RACE",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 10, y: 10, pressure: 0.5 },
+        { x: 60, y: 10, pressure: 0.5 },
+      ],
+    });
+    const gespeichert: Array<{ seiten: Array<{ striche: Array<{ id: string }> }> }> = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd === "schreibblatt_lesen") {
+        return new Promise((resolve) => {
+          loeseLesen = resolve;
+        });
+      }
+      if (cmd === "schreibblatt_speichern") {
+        gespeichert.push((args as { daten: { seiten: Array<{ striche: Array<{ id: string }> }> } }).daten);
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW_RACE" autosaveMs={0} />));
+
+    // User draws before schreibblatt_lesen resolves.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 80 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 120, clientY: 80 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 120, clientY: 80 }));
+    });
+    expect(host.querySelector('[data-testid="sb-strich-info"]')?.textContent).toBe("1 Strich");
+
+    // Now the async Vault load resolves with the existing disk stroke -> merged cleanly to 2 strokes!
+    await act(async () => {
+      loeseLesen(diskBlatt);
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="sb-strich-info"]')?.textContent).toBe("2 Striche"));
+    await vi.waitFor(() =>
+      expect(gespeichert.at(-1)?.seiten[0].striche.map((s) => s.id)).toContain("DISK_RACE"),
+    );
+    expect(gespeichert.at(-1)?.seiten[0].striche).toHaveLength(2);
+  });
+
+  it("VF-23: exports Vault-persisted handwriting pages from LoesungsblattKachel even when localStorage is empty", async () => {
+    setzeTauriModus(true);
+    const blatt: Loesungsblatt = {
+      id: "LB_VAULT_PDF",
+      titel: "Mechanik",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [],
+    };
+    let gespeichertesBlatt = erstelleSchreibblatt("LB_VAULT_PDF", "kariert");
+    gespeichertesBlatt = fuegeStrichHinzu(gespeichertesBlatt, {
+      id: "V1",
+      farbe: "ink",
+      basisBreite: 2,
+      punkte: [
+        { x: 20, y: 20, pressure: 0.5 },
+        { x: 100, y: 40, pressure: 0.5 },
+      ],
+    });
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "loesungsblatt_lesen") return blatt;
+      if (cmd === "schreibblatt_lesen" && (args as { blattId?: string })?.blattId === "LB_VAULT_PDF") {
+        return gespeichertesBlatt;
+      }
+      if (cmd === "loesungsblatt_pdf_speichern") return "M/Loesung.pdf";
+      return null;
+    });
+
+    localStorage.setItem("uebung.schreibort", "papier");
+    await act(async () =>
+      root.render(
+        <LoesungsblattKachel
+          el={{ art: "loesungsblatt", id: "L_VP", ziel: "LB_VAULT_PDF", x: 0, y: 0, b: 60, h: 40 }}
+          style={{ width: 600 }}
+        />,
+      ),
+    );
+    await vi.waitFor(() => expect(host.querySelector(".sb-wurzel")).not.toBeNull());
+
+    await act(async () => host.querySelector<HTMLButtonElement>(".lb-pdf")!.click());
+    await vi.waitFor(() => expect(host.querySelector(".lb-gespeichert")).not.toBeNull());
+    expect(invokeMock).toHaveBeenCalledWith(
+      "loesungsblatt_pdf_speichern",
+      expect.objectContaining({
+        id: "LB_VAULT_PDF",
+        seiten: ["LOESUNG_SEITE_1", "EXPORT_PAGE"],
+      }),
+    );
   });
 });

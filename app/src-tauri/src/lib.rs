@@ -65,6 +65,7 @@ mod notiz;
 mod notizen;
 // Suggestions and comments on a note over the bridge (notizen-vorschlaege).
 mod notiz_vorschlaege;
+mod schreibblatt;
 mod schreiben;
 mod schreiben_auftrag;
 
@@ -2335,6 +2336,8 @@ pub fn run() {
             brett::brett_lektion,
             brett::loesungsblatt_lesen,
             brett::loesungsblatt_pdf_speichern,
+            schreibblatt::schreibblatt_lesen,
+            schreibblatt::schreibblatt_speichern,
             brett::loesungsblatt_aufdecken,
             brett::loesungsblatt_naechste_stufe,
             brett::uebung_skriptum_spalte,

@@ -27,6 +27,7 @@ import {
   hatSchreibblattInhalt,
   istImHandballenCooldown,
   ladeSchreibblatt,
+  ladeSchreibblattAusVault,
   meldeStiftEnde,
   meldeStiftKontakt,
   nurStiftTooltip,
@@ -296,7 +297,20 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     if (!schreibBlattId || !schreibAutoKey || schreibManuell.current || schreibAutoGeprueft.current === schreibAutoKey) return;
     schreibAutoGeprueft.current = schreibAutoKey;
     const ort = planSchreibort ?? (lies("uebung.schreibort") === "papier" ? "papier" : "app");
-    setSchreibOffen(hatSchreibblattInhalt(ladeSchreibblatt(schreibBlattId)) || ort === "app");
+    if (ort === "app" || hatSchreibblattInhalt(ladeSchreibblatt(schreibBlattId))) {
+      setSchreibOffen(true);
+      return;
+    }
+    setSchreibOffen(false);
+    let abgebrochen = false;
+    void ladeSchreibblattAusVault(schreibBlattId).then((daten) => {
+      if (!abgebrochen && !schreibManuell.current && hatSchreibblattInhalt(daten)) {
+        setSchreibOffen(true);
+      }
+    });
+    return () => {
+      abgebrochen = true;
+    };
   }, [schreibBlattId, schreibAutoKey, planSchreibort]);
   useEffect(() => {
     schreibManuell.current = false;
@@ -422,8 +436,11 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       flusheSchreibblaetterFuerBlatt(blatt.id);
       const { seitenAlsJpeg } = await import("./loesungsblatt-pdf");
       const loesungSeiten = await seitenAlsJpeg(blatt, stil);
-      const schreibSeiten = schreibBlattIdsFuerExport(blatt, schreibBlattId).flatMap((id) =>
-        exportiereSeitenAlsBilder(ladeSchreibblatt(id), {
+      const schreibDaten = await Promise.all(
+        schreibBlattIdsFuerExport(blatt, schreibBlattId).map((id) => ladeSchreibblattAusVault(id)),
+      );
+      const schreibSeiten = schreibDaten.flatMap((daten) =>
+        exportiereSeitenAlsBilder(daten, {
           format: "jpeg",
           ohnePrefix: true,
           nurMitStrichen: true,
@@ -621,7 +638,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
               schreibFlushRef.current?.();
               flusheSchreibblaetterFuerBlatt(blatt.id);
               const startePruefung = async () => {
-                const daten = ladeSchreibblatt(schreibBlattId);
+                const daten = await ladeSchreibblattAusVault(schreibBlattId);
                 const hatStriche = daten.seiten.some((s) => s.striche.length > 0);
                 const zeilenIds = new Set(anzeige.abschnitte.flatMap((a) => a.zeilen).filter((z) => !z.verdeckt).map((z) => z.id));
                 const hatNotiz = (anzeige.notizen ?? []).some((n) => zeilenIds.has(n.anker.zeile) && n.text.trim().length > 0);

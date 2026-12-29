@@ -1,5 +1,18 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const tauriMock = vi.hoisted(() => ({
+  invoke: vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => null),
+}));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: tauriMock.invoke,
+}));
+
+function setzeTauriModus(an: boolean): void {
+  const g = globalThis as { isTauri?: boolean };
+  if (an) g.isTauri = true;
+  else delete g.isTauri;
+}
 import {
   RASTER_ABSTAND_PX,
   RASTER_KEY_PREFIX,
@@ -23,11 +36,17 @@ import {
   fuegeSeiteHinzu,
   fuegeStrichHinzu,
   hatSchreibblattInhalt,
+  istGueltigeBlattId,
   ladeSchreibblatt,
+  ladeSchreibblattAusVault,
+  leereSchreibblattCacheFuerTest,
   loescheSchreibblatt,
   registriereSchreibblattFlush,
+  schreibblattSpeicherSchluessel,
   setzeBlattRaster,
+  setzeSchreibblattVaultScope,
   speichereSchreibblatt,
+  speichereSchreibblattImVault,
   wechsleSeite,
   type SchreibStrich,
 } from "./seiten";
@@ -408,5 +427,179 @@ describe("2-Layer Canvas Engine & HiDPI Export", () => {
     // Unavailable 2D context fails with a readable error.
     HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
     expect(() => exportiereSeiteAlsCanvas(daten.seiten[0], "kariert")).toThrow(/Canvas-Kontext/i);
+  });
+});
+
+describe("Vault-Persistenz, Pfad-Schutz, Migration & Vault-gescopeter Fallback (VF-23)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    setzeTauriModus(false);
+    tauriMock.invoke.mockReset().mockResolvedValue(null);
+    setzeSchreibblattVaultScope(null);
+    leereSchreibblattCacheFuerTest();
+  });
+
+  afterEach(() => {
+    setzeTauriModus(false);
+    setzeSchreibblattVaultScope(null);
+    leereSchreibblattCacheFuerTest();
+    localStorage.clear();
+  });
+
+  it("validates blattId strictly against traversal and invalid characters while accepting sheet and task IDs", () => {
+    for (const ok of [
+      "01M75B3838V37E3S3E28JT97KB",
+      "01M75B3838V37E3S3E28JT97KB::1",
+      "01M75B3838V37E3S3E28JT97KB::5.1a",
+      "LB_MULTI::2",
+      "sw3-1",
+    ]) {
+      expect(istGueltigeBlattId(ok), ok).toBe(true);
+    }
+
+    for (const schlecht of [
+      "",
+      ".",
+      "..",
+      "../secret",
+      "..\\secret",
+      "a/../b",
+      "a/b",
+      "a\\b",
+      "a\0b",
+      ".hidden",
+      "foo.",
+      "foo..bar",
+      "C:foo",
+      "::1",
+      "a::",
+      "a:::b",
+      "a:b",
+      "a b",
+      "a".repeat(129),
+      "_".repeat(100),
+    ]) {
+      expect(istGueltigeBlattId(schlecht), schlecht).toBe(false);
+    }
+  });
+
+  it("scopes browser/test localStorage fallback per vault so two vaults never overwrite each other", () => {
+    setzeSchreibblattVaultScope("vault-A");
+    let a = erstelleSchreibblatt("LB_SHARED");
+    a = fuegeStrichHinzu(a, makeStroke("SA"));
+    expect(speichereSchreibblatt(a)).toBe(true);
+    expect(schreibblattSpeicherSchluessel("LB_SHARED")).toBe(`${SCHREIBBLATT_KEY_PREFIX}vault-A::LB_SHARED`);
+
+    setzeSchreibblattVaultScope("vault-B");
+    expect(ladeSchreibblatt("LB_SHARED").seiten[0].striche).toHaveLength(0);
+    let b = erstelleSchreibblatt("LB_SHARED");
+    b = fuegeStrichHinzu(b, makeStroke("SB"));
+    expect(speichereSchreibblatt(b)).toBe(true);
+
+    expect(ladeSchreibblatt("LB_SHARED").seiten[0].striche.map((s) => s.id)).toEqual(["SB"]);
+    setzeSchreibblattVaultScope("vault-A");
+    expect(ladeSchreibblatt("LB_SHARED").seiten[0].striche.map((s) => s.id)).toEqual(["SA"]);
+
+    loescheSchreibblatt("LB_SHARED");
+    expect(ladeSchreibblatt("LB_SHARED").seiten[0].striche).toHaveLength(0);
+    setzeSchreibblattVaultScope("vault-B");
+    expect(ladeSchreibblatt("LB_SHARED").seiten[0].striche.map((s) => s.id)).toEqual(["SB"]);
+  });
+
+  it("persists to Vault via Tauri IPC without touching localStorage (survives QuotaExceededError) and preserves write order", async () => {
+    setzeTauriModus(true);
+    const gesichert: Array<{ blattId: string; anzahl: number }> = [];
+    let loeseErsten!: () => void;
+    const ersterBlocker = new Promise<void>((r) => {
+      loeseErsten = r;
+    });
+    let aufrufe = 0;
+    tauriMock.invoke.mockImplementation(async (cmd, args) => {
+      if (cmd === "schreibblatt_speichern") {
+        aufrufe += 1;
+        const { blattId, daten } = args as { blattId: string; daten: { seiten: Array<{ striche: unknown[] }> } };
+        if (aufrufe === 1) await ersterBlocker;
+        gesichert.push({ blattId, anzahl: daten.seiten[0].striche.length });
+        return null;
+      }
+      return null;
+    });
+
+    const setSpy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    try {
+      let v1 = erstelleSchreibblatt("LB_VAULT::1", "kariert");
+      v1 = fuegeStrichHinzu(v1, makeStroke("S1"));
+      const v2 = fuegeStrichHinzu(v1, makeStroke("S2"));
+
+      const p1 = speichereSchreibblattImVault(v1);
+      const p2 = speichereSchreibblattImVault(v2);
+      loeseErsten();
+      expect(await Promise.all([p1, p2])).toEqual([true, true]);
+      expect(gesichert).toEqual([
+        { blattId: "LB_VAULT::1", anzahl: 1 },
+        { blattId: "LB_VAULT::1", anzahl: 2 },
+      ]);
+      // No stroke payload was written to localStorage.
+      expect(
+        setSpy.mock.calls.filter(([k]) => String(k).startsWith(SCHREIBBLATT_KEY_PREFIX)),
+      ).toHaveLength(0);
+      // Synchronous cache immediately reflects the latest saved sheet.
+      expect(ladeSchreibblatt("LB_VAULT::1").seiten[0].striche.map((s) => s.id)).toEqual(["S1", "S2"]);
+    } finally {
+      setSpy.mockRestore();
+    }
+
+    // Traversal IDs are rejected before IPC is even invoked.
+    tauriMock.invoke.mockClear();
+    expect(await speichereSchreibblattImVault(erstelleSchreibblatt("../evil"))).toBe(false);
+    expect(tauriMock.invoke).not.toHaveBeenCalled();
+  });
+
+  it("migrates legacy localStorage entries once into the Vault and removes localStorage only after successful save", async () => {
+    // Seed legacy localStorage entry as written before VF-23.
+    let alt = erstelleSchreibblatt("LB_MIG::2", "punktiert");
+    alt = fuegeStrichHinzu(alt, makeStroke("OLD_1"));
+    localStorage.setItem(`${SCHREIBBLATT_KEY_PREFIX}LB_MIG::2`, JSON.stringify(alt));
+
+    setzeTauriModus(true);
+
+    // 1) If Vault save fails during migration, legacy localStorage entry MUST stay intact (zero data loss).
+    tauriMock.invoke.mockImplementation(async (cmd) => {
+      if (cmd === "schreibblatt_lesen") return null;
+      if (cmd === "schreibblatt_speichern") throw new Error("Disk full");
+      return null;
+    });
+    const beiFehler = await ladeSchreibblattAusVault("LB_MIG::2");
+    expect(beiFehler.seiten[0].striche.map((s) => s.id)).toEqual(["OLD_1"]);
+    expect(localStorage.getItem(`${SCHREIBBLATT_KEY_PREFIX}LB_MIG::2`)).not.toBeNull();
+
+    // 2) On retry with working Vault, data is migrated once and legacy localStorage key is removed.
+    leereSchreibblattCacheFuerTest();
+    const vaultStore = new Map<string, unknown>();
+    tauriMock.invoke.mockImplementation(async (cmd, args) => {
+      const a = args as { blattId: string; daten?: unknown };
+      if (cmd === "schreibblatt_lesen") return vaultStore.get(a.blattId) ?? null;
+      if (cmd === "schreibblatt_speichern") {
+        vaultStore.set(a.blattId, a.daten);
+        return null;
+      }
+      return null;
+    });
+
+    const migriert = await ladeSchreibblattAusVault("LB_MIG::2");
+    expect(migriert.raster).toBe("punktiert");
+    expect(migriert.seiten[0].striche.map((s) => s.id)).toEqual(["OLD_1"]);
+    expect(vaultStore.has("LB_MIG::2")).toBe(true);
+    expect(localStorage.getItem(`${SCHREIBBLATT_KEY_PREFIX}LB_MIG::2`)).toBeNull();
+
+    // 3) Second load reads from Vault directly without re-saving.
+    leereSchreibblattCacheFuerTest();
+    tauriMock.invoke.mockClear();
+    const nochmal = await ladeSchreibblattAusVault("LB_MIG::2");
+    expect(nochmal.seiten[0].striche.map((s) => s.id)).toEqual(["OLD_1"]);
+    expect(tauriMock.invoke).toHaveBeenCalledTimes(1);
+    expect(tauriMock.invoke).toHaveBeenCalledWith("schreibblatt_lesen", { blattId: "LB_MIG::2" });
   });
 });

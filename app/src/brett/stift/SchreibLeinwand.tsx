@@ -62,11 +62,16 @@ import {
   erstelleAutosave,
   fuegeSeiteHinzu,
   fuegeStrichHinzu,
+  fuehreSchreibblaetterZusammen,
+  hatSchreibblattInhalt,
+  hatTauriSchreibblatt,
   ladeSchreibblatt,
+  ladeSchreibblattAusVault,
   registriereSchreibblattFlush,
   setzeAktiveSeitenStriche,
   setzeBlattRaster,
   speichereSchreibblatt,
+  speichereSchreibblattImVault,
   wechsleSeite,
   type AutosavePuffer,
   type SchreibStrich,
@@ -376,9 +381,20 @@ export function SchreibLeinwand({
 
   // Lossless debounced autosave buffer with synchronous flush on page switch, blattId change, and unmount.
   const montiertRef = useRef(true);
+  const lokalGeaendertRef = useRef(false);
+  const speicherGenRef = useRef(0);
   const speichereMitStatus = (wert: SchreibblattDaten) => {
-    const ok = speichereSchreibblatt(wert);
-    if (montiertRef.current) setSpeicherStand(ok ? "gespeichert" : "fehler");
+    if (!hatTauriSchreibblatt()) {
+      const ok = speichereSchreibblatt(wert);
+      if (montiertRef.current) setSpeicherStand(ok ? "gespeichert" : "fehler");
+      return;
+    }
+    const gen = ++speicherGenRef.current;
+    void speichereSchreibblattImVault(wert).then((ok) => {
+      if (montiertRef.current && speicherGenRef.current === gen) {
+        setSpeicherStand(ok ? "gespeichert" : "fehler");
+      }
+    });
   };
   const autosaveRef = useRef<AutosavePuffer<SchreibblattDaten> | null>(null);
   if (!autosaveRef.current) {
@@ -395,6 +411,7 @@ export function SchreibLeinwand({
   }, [autosaveMs]);
 
   const planeSpeichern = useCallback((neu: SchreibblattDaten, sofort = false) => {
+    lokalGeaendertRef.current = true;
     const puffer = autosaveRef.current;
     if (!puffer) return;
     puffer.plane(neu);
@@ -477,11 +494,38 @@ export function SchreibLeinwand({
     }
     undoMapRef.current.clear();
     redoMapRef.current.clear();
+    lokalGeaendertRef.current = false;
     const geladen = ladeSchreibblatt(blattId);
+    datenRef.current = geladen;
     setDaten(geladen);
     setSpeicherStand("bereit");
     syncVerlauf(geladen.seiten[geladen.aktiveSeite].id);
   }, [blattId, beendeCanvasStiftKontakt, setzeTempRadierer, syncVerlauf]);
+
+  // Load persisted sheet data from the Vault (with one-time legacy localStorage migration) in Tauri mode.
+  useEffect(() => {
+    if (!hatTauriSchreibblatt() || !blattId) return;
+    let abgebrochen = false;
+    void ladeSchreibblattAusVault(blattId).then((geladen) => {
+      if (abgebrochen) return;
+      if (!lokalGeaendertRef.current) {
+        datenRef.current = geladen;
+        setDaten(geladen);
+        syncVerlauf(geladen.seiten[geladen.aktiveSeite]?.id ?? geladen.seiten[0].id);
+        return;
+      }
+      if (!hatSchreibblattInhalt(geladen)) return;
+      const aktuell = datenRef.current;
+      if (aktuell.blattId !== blattId) return;
+      const vereint = fuehreSchreibblaetterZusammen(geladen, aktuell);
+      datenRef.current = vereint;
+      setDaten(vereint);
+      planeSpeichern(vereint);
+    });
+    return () => {
+      abgebrochen = true;
+    };
+  }, [blattId, planeSpeichern, syncVerlauf]);
 
   // Track untransformed CSS layout dimensions so ancestor `transform: scale(kam.k)` never double-scales HiDPI backing stores.
   useLayoutEffect(() => {
@@ -1820,7 +1864,9 @@ export function SchreibLeinwand({
             {speicherStand === "offen"
               ? "Speichert …"
               : speicherStand === "fehler"
-                ? "Speichern fehlgeschlagen (Speicher voll)"
+                ? hatTauriSchreibblatt()
+                  ? "Speichern im Vault fehlgeschlagen"
+                  : "Speichern fehlgeschlagen (Speicher voll)"
                 : "Gespeichert"}
           </span>
         )}
