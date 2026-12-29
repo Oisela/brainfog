@@ -233,6 +233,18 @@ impl LiveState {
     fn unterlaeufe_nehmen(&self) -> (u64, u64) {
         unterlaeufe_aus(&self.wach)
     }
+
+    #[cfg(test)]
+    pub(crate) fn test_starte_sitzung(&self) -> Arc<AtomicBool> {
+        beginne(self).expect("test live session should start")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_ist_aktiv(&self) -> bool {
+        sperre(&self.ende)
+            .as_ref()
+            .is_some_and(|e| !e.load(Ordering::SeqCst))
+    }
 }
 
 #[cfg(feature = "sprache")]

@@ -360,6 +360,12 @@ async fn arbeit<A: Anbieter>(
     schnell: bool,
     qualitaet: CoachQualitaet,
 ) -> KiStand {
+    if let Err(m) = crate::pruefung::pruefe_tutor_nicht_stumm(vault) {
+        return KiStand {
+            fehler: Some(m),
+            ..KiStand::default()
+        };
+    }
     st.waehle_qualitaet(qualitaet);
     let mut stand = KiStand::default();
     if woerter {
@@ -512,6 +518,12 @@ async fn weg_waehlen(
     verbindungen::motor_fuer(app, tutor, &v, modell, aufwand, max_tokens, false).await
 }
 
+fn schreiben_vault_pruefen(app_state: &AppState) -> Result<lern_core::Vault, String> {
+    let vault = aktueller_vault(app_state).map_err(|_| "Es ist kein Vault offen.".to_string())?;
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
+    Ok(vault)
+}
+
 /// The AI work of the coach, one round, on the connection of the guided tutor. Defaults to
 /// `sanft` (fast model, low effort) when `qualitaet` is absent or unknown. It shares the tutor's
 /// slot: while the tutor talks, this waits and says so. Never an `Err`: a missing connection or
@@ -539,8 +551,9 @@ pub async fn schreiben_ki(
         fehler: Some(m),
         ..KiStand::default()
     };
-    let Ok(vault) = aktueller_vault(&app_state) else {
-        return Ok(fehler("Es ist kein Vault offen.".into()));
+    let vault = match schreiben_vault_pruefen(&app_state) {
+        Ok(v) => v,
+        Err(m) => return Ok(fehler(m)),
     };
     let Ok(_belegt) = tutor.panel.belege() else {
         return Ok(fehler("Der Tutor ist gerade beschäftigt.".into()));
@@ -593,8 +606,9 @@ pub async fn schreiben_ueberdenken(
         fehler: Some(m),
         ..UeberdenkenStand::default()
     };
-    let Ok(vault) = aktueller_vault(&app_state) else {
-        return Ok(fehler("Es ist kein Vault offen.".into()));
+    let vault = match schreiben_vault_pruefen(&app_state) {
+        Ok(v) => v,
+        Err(m) => return Ok(fehler(m)),
     };
     let notiz: lern_core::Id = id
         .parse()
@@ -620,6 +634,9 @@ async fn ueberdenken_lauf<A: Anbieter>(
         fehler: Some(m),
         ..UeberdenkenStand::default()
     };
+    if let Err(m) = crate::pruefung::pruefe_tutor_nicht_stumm(vault) {
+        return fehler(m);
+    }
     let auftrag = match schreiben::auftrag::lesen(vault, notiz) {
         Ok(a) => a,
         Err(e) => return fehler(e.to_string()),
@@ -1384,5 +1401,63 @@ mod tests {
             modell_und_aufwand(CoachQualitaet::Gruendlich, "normal-m", "fast-m"),
             ("normal-m".into(), "high")
         );
+    }
+
+    #[test]
+    fn aktive_schriftliche_pruefung_sperrt_schreiben_ki_und_ueberdenken_ohne_llm() {
+        let (_dir, state, vault, probe_id) = crate::pruefung::test_aktive_schriftliche_pruefung();
+        assert!(schreiben_vault_pruefen(&state)
+            .unwrap_err()
+            .contains("stummgeschaltet"));
+        let st = SchreibState::default();
+        let text = "Ich glaube das ist gut.";
+        {
+            let mut u = st.urteile.lock().unwrap();
+            u.0 = Some(Schreibung::Eszett);
+            for w in schreiben::words(text) {
+                u.1.insert(w.word.clone(), w.word.clone());
+            }
+        }
+        // Empty queue panics if any LLM call is attempted.
+        let nie = Fake(Mutex::new(Vec::new()));
+
+        let ki = tauri::async_runtime::block_on(arbeit(
+            &nie,
+            &vault,
+            &st,
+            text,
+            None,
+            true,
+            true,
+            true,
+            true,
+            false,
+            CoachQualitaet::Sanft,
+        ));
+        assert_eq!(ki.gefragt, 0);
+        assert!(
+            ki.fehler
+                .as_deref()
+                .is_some_and(|m| m.contains("stummgeschaltet")),
+            "{ki:?}"
+        );
+
+        let ueber = tauri::async_runtime::block_on(ueberdenken_lauf(
+            &nie,
+            &vault,
+            lern_core::Id::new(),
+            text,
+        ));
+        assert!(ueber.ergebnis.is_none());
+        assert!(
+            ueber
+                .fehler
+                .as_deref()
+                .is_some_and(|m| m.contains("stummgeschaltet")),
+            "{ueber:?}"
+        );
+
+        crate::probe_abgeben_von(&state, &probe_id).unwrap();
+        assert!(crate::pruefung::pruefe_tutor_nicht_stumm(&vault).is_ok());
     }
 }

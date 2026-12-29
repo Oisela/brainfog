@@ -1406,21 +1406,35 @@ async fn titel_setzen(
     titel_setzen_von(&state, &art, &id, &titel)
 }
 
-#[tauri::command]
-async fn probe_starten(
-    state: State<'_, AppState>,
-    pruefung_id: String,
+async fn probe_starten_mit(
+    state: &AppState,
+    tutor: &tutor::TutorState,
+    live: &live::LiveState,
+    pruefung_id: &str,
     limit_min: Option<u32>,
 ) -> Result<Id, String> {
-    let id = parse_id(&pruefung_id)?;
-    let vault = aktueller_vault(&state)?;
-    tutor::blockierend(move || {
+    let id = parse_id(pruefung_id)?;
+    let vault = aktueller_vault(state)?;
+    let probe = tutor::blockierend(move || {
         let g = uebersicht::finde_pruefung(&vault, id)
             .map_err(core_err)?
             .ok_or("Diese Prüfung gibt es nicht.")?;
         probepruefung::starte(&vault, &g.pruefung, limit_min).map_err(core_err)
     })
-    .await
+    .await?;
+    pruefung::stoppe_tutor_und_live(tutor, live);
+    Ok(probe)
+}
+
+#[tauri::command]
+async fn probe_starten(
+    state: State<'_, AppState>,
+    tutor: State<'_, tutor::TutorState>,
+    live: State<'_, live::LiveState>,
+    pruefung_id: String,
+    limit_min: Option<u32>,
+) -> Result<Id, String> {
+    probe_starten_mit(&state, &tutor, &live, &pruefung_id, limit_min).await
 }
 
 #[tauri::command]
@@ -4115,6 +4129,37 @@ mod tests {
         assert!(probe_korrigieren_von(&state, &fremd, "1", 1.0, None, None).is_err());
         // The limit comes from `dauer`; 0 minutes is refused by the core.
         assert!(probe_starten_von(&state, &ids[0].to_string(), Some(0)).is_err());
+    }
+
+    #[test]
+    fn probe_starten_stoppt_aktive_live_und_tutor_sitzung() {
+        let (_dir, state, ids) = vault_with_exams();
+        let tutor = tutor::TutorState::default();
+        let abbruch_rx = tutor.frei_abbruch.subscribe();
+        let live = live::LiveState::default();
+        #[cfg(feature = "sprache")]
+        let ende = live.test_starte_sitzung();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let probe = rt
+            .block_on(probe_starten_mit(
+                &state,
+                &tutor,
+                &live,
+                &ids[3].to_string(),
+                None,
+            ))
+            .unwrap();
+        assert!(!probe.to_string().is_empty());
+        #[cfg(feature = "sprache")]
+        {
+            assert!(ende.load(std::sync::atomic::Ordering::SeqCst));
+            assert!(!live.test_ist_aktiv());
+        }
+        assert!(abbruch_rx.has_changed().unwrap());
     }
 
     #[test]

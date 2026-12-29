@@ -201,6 +201,37 @@ async fn vorschlag<A: Anbieter>(t: &A, vault: &Vault, aufgabe: &str) -> PunkteAn
     }
 }
 
+async fn punkte_vorschlagen_mit<A, F, Fut>(
+    app_state: &AppState,
+    tutor: &TutorState,
+    aufgabe: &str,
+    motor_laden: F,
+) -> PunkteAntwort
+where
+    A: Anbieter,
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<A, String>>,
+{
+    let nein = |m: String| PunkteAntwort {
+        fehler: Some(m),
+        ..PunkteAntwort::default()
+    };
+    let Ok(vault) = aktueller_vault(app_state) else {
+        return nein("Es ist kein Vault offen.".into());
+    };
+    if let Err(m) = crate::pruefung::pruefe_tutor_nicht_stumm(&vault) {
+        return nein(m);
+    }
+    let Ok(_belegt) = tutor.panel.belege() else {
+        return nein("Der Tutor ist gerade beschäftigt.".into());
+    };
+    let motor = match motor_laden().await {
+        Ok(m) => m,
+        Err(e) => return nein(e),
+    };
+    vorschlag(&motor, &vault, aufgabe).await
+}
+
 /// „Punkte vorschlagen“ from the text of the task, on the connection of the guided tutor with its
 /// fast model (subscription or API), like the other AI work of the coach. Nothing is saved: he
 /// changes the points before they count.
@@ -211,40 +242,27 @@ pub async fn schreiben_punkte_vorschlagen(
     tutor: State<'_, TutorState>,
     aufgabe: String,
 ) -> Result<PunkteAntwort, String> {
-    let nein = |m: String| PunkteAntwort {
-        fehler: Some(m),
-        ..PunkteAntwort::default()
-    };
-    let Ok(vault) = aktueller_vault(&app_state) else {
-        return Ok(nein("Es ist kein Vault offen.".into()));
-    };
-    let Ok(_belegt) = tutor.panel.belege() else {
-        return Ok(nein("Der Tutor ist gerade beschäftigt.".into()));
-    };
-    let v = match verbindungen::fuer(&app, Tutor::Gefuehrt) {
-        Ok(v) => v,
-        Err(e) => return Ok(nein(e)),
-    };
-    let modell = if v.modelle.schnell.trim().is_empty() {
-        v.modelle.normal.clone()
-    } else {
-        v.modelle.schnell.clone()
-    };
-    let motor = match verbindungen::motor_fuer(
-        &app,
-        &tutor,
-        &v,
-        modell,
-        "low",
-        SCHREIBEN_PUNKTE_MAX_TOKENS,
-        false,
+    Ok(
+        punkte_vorschlagen_mit(&app_state, &tutor, &aufgabe, || async {
+            let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
+            let modell = if v.modelle.schnell.trim().is_empty() {
+                v.modelle.normal.clone()
+            } else {
+                v.modelle.schnell.clone()
+            };
+            verbindungen::motor_fuer(
+                &app,
+                &tutor,
+                &v,
+                modell,
+                "low",
+                SCHREIBEN_PUNKTE_MAX_TOKENS,
+                false,
+            )
+            .await
+        })
+        .await,
     )
-    .await
-    {
-        Ok(m) => m,
-        Err(e) => return Ok(nein(e)),
-    };
-    Ok(vorschlag(&motor, &vault, &aufgabe).await)
 }
 
 #[cfg(test)]
@@ -256,5 +274,29 @@ mod tests {
         assert!(id_von("kein-id").unwrap_err().contains("Ungültige ID"));
         let id = Id::new();
         assert_eq!(id_von(&format!(" {id} ")).unwrap(), id);
+    }
+
+    #[test]
+    fn aktive_schriftliche_pruefung_sperrt_schreiben_punkte_vorschlagen_ohne_llm() {
+        let (_dir, state, _vault, _probe_id) = crate::pruefung::test_aktive_schriftliche_pruefung();
+        let tutor = TutorState::default();
+        let antwort = tauri::async_runtime::block_on(punkte_vorschlagen_mit(
+            &state,
+            &tutor,
+            "Schreiben Sie 500 Wörter über Mechanik.",
+            || async {
+                panic!("LLM must not be called while written exam is active");
+                #[allow(unreachable_code)]
+                Err::<lern_ki_http::Client, String>(String::new())
+            },
+        ));
+        assert!(antwort.punkte.is_empty());
+        assert!(
+            antwort
+                .fehler
+                .as_deref()
+                .is_some_and(|m| m.contains("stummgeschaltet")),
+            "{antwort:?}"
+        );
     }
 }

@@ -3952,28 +3952,22 @@ pub struct BlattGelesenAntwort {
     pub warnungen: Vec<String>,
 }
 
-/// One paid call: the learner handed in the file, that is the click.
-#[tauri::command]
-pub async fn tutor_blatt_lesen(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    tutor: State<'_, TutorState>,
+async fn blatt_lesen_mit<A, F, Fut>(
+    state: &AppState,
+    tutor: &TutorState,
     datei: BlattDatei,
-) -> Result<BlattGelesenAntwort, String> {
-    let vault = aktueller_vault(&state)?;
+    motor_laden: F,
+) -> Result<BlattGelesenAntwort, String>
+where
+    A: Anbieter,
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<A, String>>,
+{
+    let vault = aktueller_vault(state)?;
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
     let quelle = blatt_quelle(datei)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let v = verbindungen::standard_verbindung(&app, Tutor::Vorbereiten)?;
-    let motor = verbindungen::motor_fuer(
-        &app,
-        &tutor,
-        &v,
-        v.modelle.normal.clone(),
-        "low",
-        BLATT_MAX_TOKENS,
-        true,
-    )
-    .await?;
+    let motor = motor_laden().await?;
     let heute = Local::now().date_naive();
     let g = blatt_lesen(&motor, &vault, &quelle, heute)
         .await
@@ -3991,6 +3985,30 @@ pub async fn tutor_blatt_lesen(
         kosten_usd: g.kosten_usd,
         warnungen: g.warnungen,
     })
+}
+
+/// One paid call: the learner handed in the file, that is the click.
+#[tauri::command]
+pub async fn tutor_blatt_lesen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    datei: BlattDatei,
+) -> Result<BlattGelesenAntwort, String> {
+    blatt_lesen_mit(&state, &tutor, datei, || async {
+        let v = verbindungen::standard_verbindung(&app, Tutor::Vorbereiten)?;
+        verbindungen::motor_fuer(
+            &app,
+            &tutor,
+            &v,
+            v.modelle.normal.clone(),
+            "low",
+            BLATT_MAX_TOKENS,
+            true,
+        )
+        .await
+    })
+    .await
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -8464,5 +8482,26 @@ mod tests {
         assert_eq!(doppelt.matches(AB_KOPF).count(), 1);
         assert_eq!(doppelt.matches(ACE_KOPF).count(), 1);
         assert_eq!(doppelt.matches("# Modell-Leitplanken").count(), 1);
+    }
+
+    #[test]
+    fn aktive_schriftliche_pruefung_sperrt_tutor_blatt_lesen_ohne_llm() {
+        let (_dir, state, _vault, _probe_id) = crate::pruefung::test_aktive_schriftliche_pruefung();
+        let tutor = TutorState::default();
+        let err = tauri::async_runtime::block_on(blatt_lesen_mit(
+            &state,
+            &tutor,
+            BlattDatei {
+                text: Some("Aufgabe 1: Berechne das Integral.".into()),
+                ..Default::default()
+            },
+            || async {
+                panic!("LLM must not be called while written exam is active");
+                #[allow(unreachable_code)]
+                Err::<lern_ki_http::Client, String>(String::new())
+            },
+        ))
+        .unwrap_err();
+        assert!(err.contains("stummgeschaltet"), "{err}");
     }
 }
