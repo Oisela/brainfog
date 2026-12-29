@@ -1,9 +1,10 @@
 //! Deterministic per-turn reasoning effort classifier (0 ms, no LLM) and cache-prefix split.
 //!
-//! Maps each learner input directly to `low`, `medium`, or `high` for the transport hooks
-//! (`thinkingConfig.thinkingLevel`, `reasoning.effort`, `output_config.effort`). Also separates
-//! any dynamic view tail (`skills::ANSICHT_KOPF`) from the system prompt so Gemini Implicit
-//! Caching and Anthropic Ephemeral Caching keep a byte-identical prefix across turns.
+//! Maps each learner input directly to `minimal`, `low`, `medium`, or `high` for the transport
+//! hooks (`thinkingConfig.thinkingLevel`, `reasoning.effort`, `output_config.effort`), decides
+//! fastpath vs. full path (`klassifiziere_pfad`), and separates any dynamic view tail
+//! (`skills::ANSICHT_KOPF`) from the system prompt so Gemini Implicit Caching and Anthropic
+//! Ephemeral Caching keep a byte-identical prefix across turns.
 
 use std::borrow::Cow;
 
@@ -14,20 +15,110 @@ use lern_core::skills::ANSICHT_KOPF;
 /// Reasoning effort level for a single turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aufwand {
+    Minimal,
     Low,
     Medium,
     High,
 }
 
 impl Aufwand {
-    /// Wire value expected by `lern_ki_http` (`AUFWAENDE`).
+    /// Wire value expected by `lern_ki_http` (`AUFWAENDE`, plus Gemini `"minimal"`).
     pub const fn as_str(self) -> &'static str {
         match self {
+            Aufwand::Minimal => "minimal",
             Aufwand::Low => "low",
             Aufwand::Medium => "medium",
             Aufwand::High => "high",
         }
     }
+}
+
+/// Deterministic 0-ms fastpath/full-path routing decision for a tutor turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PfadEntscheidung {
+    pub schnell: bool,
+    pub aufwand: Aufwand,
+    pub brauche_router: bool,
+    pub mini_kontext: bool,
+    pub brauche_denker: bool,
+}
+
+impl PfadEntscheidung {
+    const fn schnell_pfad(aufwand: Aufwand) -> Self {
+        PfadEntscheidung {
+            schnell: true,
+            aufwand,
+            brauche_router: false,
+            mini_kontext: true,
+            brauche_denker: false,
+        }
+    }
+
+    const fn voll_pfad(aufwand: Aufwand) -> Self {
+        PfadEntscheidung {
+            schnell: false,
+            aufwand,
+            brauche_router: true,
+            mini_kontext: false,
+            brauche_denker: true,
+        }
+    }
+}
+
+/// Classifies a learner turn in 0 ms into fastpath (no router, mini context, no thinker,
+/// `Minimal`/`Low`) or full path (`Medium`/`High`, router + thinker).
+pub fn klassifiziere_pfad(
+    eingabe: &str,
+    hat_explizites_bild: bool,
+    ist_zwischenfrage: bool,
+    ist_hinweis: bool,
+) -> PfadEntscheidung {
+    let text = eingabe.trim();
+    let norm = normalisiere(text);
+    let woerter: Vec<&str> = norm.split_whitespace().collect();
+    let formel = hat_formel(text);
+    let fragen = text.matches('?').count();
+
+    let schwer = hat_mehrteilige_aufgabe(text, &norm)
+        || hat_pruef_anfrage(&norm, &woerter)
+        || hat_rechenpruefung_marker(&norm)
+        || ist_schwer(text, &woerter, formel, fragen);
+    let mehrschritt = hat_mehrschritt_marker(&norm, &woerter);
+    let visual = hat_visual_auftrag(&woerter);
+
+    if hat_explizites_bild || schwer || mehrschritt || visual {
+        return PfadEntscheidung::voll_pfad(if schwer {
+            Aufwand::High
+        } else {
+            Aufwand::Medium
+        });
+    }
+
+    if ist_hinweis || (woerter.len() <= HINWEIS_MAX_WOERTER && ist_hinweis_wunsch(&woerter)) {
+        return PfadEntscheidung::schnell_pfad(Aufwand::Low);
+    }
+
+    if text.is_empty() || ist_einfache_bestaetigung(text, &norm, &woerter) {
+        return PfadEntscheidung::schnell_pfad(Aufwand::Minimal);
+    }
+
+    if ist_zwischenfrage
+        && woerter.len() <= ZWISCHENFRAGE_MAX_WOERTER
+        && text.chars().count() <= ZWISCHENFRAGE_MAX_ZEICHEN
+    {
+        let aufwand = if woerter.len() <= KURZ_LOOKUP_MAX_WOERTER {
+            Aufwand::Minimal
+        } else {
+            Aufwand::Low
+        };
+        return PfadEntscheidung::schnell_pfad(aufwand);
+    }
+
+    if woerter.len() <= KURZ_LOOKUP_MAX_WOERTER && ist_kurz_lookup(&norm, &woerter) {
+        return PfadEntscheidung::schnell_pfad(Aufwand::Minimal);
+    }
+
+    PfadEntscheidung::voll_pfad(Aufwand::Medium)
 }
 
 /// Classifies a learner message without calling a model.
@@ -133,6 +224,10 @@ pub fn ist_fachfrage(eingabe: &str) -> bool {
 
 const LANG_WOERTER: usize = 45;
 const LANG_ZEICHEN: usize = 300;
+const KURZ_LOOKUP_MAX_WOERTER: usize = 12;
+const ZWISCHENFRAGE_MAX_WOERTER: usize = 20;
+const ZWISCHENFRAGE_MAX_ZEICHEN: usize = 160;
+const HINWEIS_MAX_WOERTER: usize = 25;
 /// A longer „warum …“ that names the note or the tutor asks about what is written there.
 const BEDIENUNG_WOERTER: usize = 7;
 /// Words before the real start of a question („Und warum darfst du …“).
@@ -594,6 +689,191 @@ fn ist_einfache_bestaetigung(text: &str, norm: &str, woerter: &[&str]) -> bool {
     woerter.len() <= 4 && woerter.iter().all(|w| FUELLER.contains(w))
 }
 
+fn hat_rechenpruefung_marker(norm: &str) -> bool {
+    const PHRASEN: &[&str] = &[
+        " meine rechnung ",
+        " mein ergebnis ",
+        " richtig gerechnet ",
+        " falsch gerechnet ",
+        " rechenprüfung ",
+        " rechenpruefung ",
+        " check my ",
+    ];
+    let gepaddet = format!(" {norm} ");
+    PHRASEN.iter().any(|p| gepaddet.contains(p))
+}
+
+fn hat_mehrschritt_marker(norm: &str, woerter: &[&str]) -> bool {
+    const PHRASEN: &[&str] = &[
+        " schritt für schritt ",
+        " schritt fuer schritt ",
+        " step by step ",
+        " mehrere schritte ",
+        " mehreren schritten ",
+        " alle schritte ",
+        " jeden schritt ",
+    ];
+    const PRAEFIXE: &[&str] = &["mehrschritt", "rechenschritt", "zwischenschritte"];
+    let gepaddet = format!(" {norm} ");
+    PHRASEN.iter().any(|p| gepaddet.contains(p))
+        || (gepaddet.contains(" erstens ") && gepaddet.contains(" zweitens "))
+        || woerter
+            .iter()
+            .any(|w| PRAEFIXE.iter().any(|p| w.starts_with(p)))
+}
+
+fn hat_visual_auftrag(woerter: &[&str]) -> bool {
+    const PRAEFIXE: &[&str] = &[
+        "whiteboard",
+        "tafel",
+        "brett",
+        "applet",
+        "skizz",
+        "zeichn",
+        "diagramm",
+        "veranschaulich",
+        "visualis",
+        "simulier",
+        "animier",
+    ];
+    const EXAKT: &[&str] = &[
+        "graph",
+        "graphen",
+        "funktionsgraph",
+        "plot",
+        "plotte",
+        "plotten",
+        "schaubild",
+    ];
+    woerter
+        .iter()
+        .any(|w| EXAKT.contains(w) || PRAEFIXE.iter().any(|p| w.starts_with(p)))
+}
+
+fn ist_hinweis_wunsch(woerter: &[&str]) -> bool {
+    const EXAKT: &[&str] = &[
+        "tipp",
+        "tipps",
+        "hinweis",
+        "hinweise",
+        "anstoss",
+        "anstoß",
+        "denkanstoss",
+        "denkanstoß",
+        "hint",
+        "hints",
+        "nudge",
+    ];
+    woerter.iter().any(|w| EXAKT.contains(w))
+}
+
+fn ist_kurz_lookup(norm: &str, woerter: &[&str]) -> bool {
+    if woerter.is_empty() {
+        return false;
+    }
+    const VOLLPFAD_PRAEFIXE: &[&str] = &[
+        "erklär",
+        "erklaer",
+        "erläuter",
+        "erlaeuter",
+        "explain",
+        "ausführlich",
+        "ausfuehrlich",
+        "berechn",
+        "rechn",
+        "löse",
+        "loese",
+        "bestimm",
+        "aufgabe",
+        "lektion",
+        "vorlesung",
+        "abfrag",
+        "übungs",
+        "uebungs",
+        "vergleich",
+        "unterschied",
+        "versteh",
+        "beispiel",
+        "erstell",
+        "generier",
+        "schreib",
+        "öffne",
+        "oeffne",
+        "such",
+        "zeig",
+        "skript",
+        "datei",
+        "notiz",
+        "pdf",
+    ];
+    if woerter
+        .iter()
+        .any(|w| VOLLPFAD_PRAEFIXE.iter().any(|p| w.starts_with(p)))
+    {
+        return false;
+    }
+    const LOOKUP_AUFTAKT: &[&str] = &["kurz", "schnell", "mal", "und", "warte", "hey", "ok"];
+    let ohne_auftakt = woerter
+        .iter()
+        .position(|w| !LOOKUP_AUFTAKT.contains(w))
+        .map_or(String::new(), |i| format!("{} ", woerter[i..].join(" ")));
+    const ANFAENGE: &[&str] = &[
+        "was heißt ",
+        "was heisst ",
+        "was bedeutet ",
+        "was bedeuten ",
+        "wofür steht ",
+        "wofuer steht ",
+        "für was steht ",
+        "fuer was steht ",
+        "welche einheit ",
+        "was ist die einheit ",
+        "welche dimension ",
+        "welches symbol ",
+        "welches zeichen ",
+        "welches vorzeichen ",
+        "wie lautet ",
+        "wie heißt ",
+        "wie heisst ",
+        "wie groß ist ",
+        "wie gross ist ",
+        "welchen wert ",
+        "definiere ",
+        "definition ",
+        "was ist ",
+        "was sind ",
+        "was war ",
+        "what is ",
+        "what are ",
+        "what does ",
+        "what unit ",
+        "define ",
+    ];
+    if ANFAENGE.iter().any(|p| ohne_auftakt.starts_with(p)) {
+        return true;
+    }
+    const PHRASEN: &[&str] = &[
+        " einheit von ",
+        " einheit für ",
+        " einheit fuer ",
+        " si einheit ",
+        " symbol für ",
+        " symbol fuer ",
+        " zeichen für ",
+        " zeichen fuer ",
+        " formel für ",
+        " formel fuer ",
+        " wert von ",
+        " dimension von ",
+        " definition von ",
+        " unit of ",
+        " symbol for ",
+        " meaning of ",
+    ];
+    let gepaddet = format!(" {norm} ");
+    PHRASEN.iter().any(|p| gepaddet.contains(p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -861,6 +1141,373 @@ mod tests {
             if enthaelt_daten_ende(roh_text) {
                 assert!(dyn_roh.contains("&lt;"), "{dyn_roh}");
             }
+        }
+    }
+
+    #[test]
+    fn aufwand_minimal_wire_string_is_minimal() {
+        assert_eq!(Aufwand::Minimal.as_str(), "minimal");
+        assert_eq!(Aufwand::Low.as_str(), "low");
+        assert_eq!(Aufwand::Medium.as_str(), "medium");
+        assert_eq!(Aufwand::High.as_str(), "high");
+    }
+
+    #[test]
+    fn pfad_kurz_lookup_symbol_alpha_is_fastpath_minimal() {
+        let p = klassifiziere_pfad("Was heißt α?", false, false, false);
+        assert_eq!(
+            p,
+            PfadEntscheidung {
+                schnell: true,
+                aufwand: Aufwand::Minimal,
+                brauche_router: false,
+                mini_kontext: true,
+                brauche_denker: false,
+            }
+        );
+    }
+
+    #[test]
+    fn pfad_kurz_lookup_unit_magnetic_field_is_fastpath_minimal() {
+        let p = klassifiziere_pfad("Welche Einheit hat B?", false, false, false);
+        assert!(p.schnell);
+        assert_eq!(p.aufwand, Aufwand::Minimal);
+        assert!(!p.brauche_router);
+        assert!(p.mini_kontext);
+        assert!(!p.brauche_denker);
+    }
+
+    #[test]
+    fn pfad_kurz_lookup_meaning_hbar_is_fastpath_minimal() {
+        for eingabe in ["Wofür steht ℏ?", "Wofuer steht ε₀?", "Wofür steht ∞?"] {
+            let p = klassifiziere_pfad(eingabe, false, false, false);
+            assert!(p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::Minimal, "{eingabe:?}");
+            assert!(!p.brauche_router, "{eingabe:?}");
+            assert!(p.mini_kontext, "{eingabe:?}");
+            assert!(!p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_kurz_lookup_ket_notation_is_fastpath_minimal() {
+        let p = klassifiziere_pfad("Was bedeutet |ψ⟩?", false, false, false);
+        assert!(p.schnell);
+        assert_eq!(p.aufwand, Aufwand::Minimal);
+        assert!(!p.brauche_router);
+        assert!(p.mini_kontext);
+        assert!(!p.brauche_denker);
+    }
+
+    #[test]
+    fn pfad_kurz_lookup_constant_value_is_fastpath_minimal() {
+        for eingabe in [
+            "Was ist der Wert von c?",
+            "Wie groß ist g?",
+            "SI-Einheit von Kraft?",
+        ] {
+            let p = klassifiziere_pfad(eingabe, false, false, false);
+            assert!(p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::Minimal, "{eingabe:?}");
+            assert!(!p.brauche_router, "{eingabe:?}");
+            assert!(p.mini_kontext, "{eingabe:?}");
+            assert!(!p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_kurz_lookup_formula_is_fastpath_minimal() {
+        let p = klassifiziere_pfad(
+            "Wie lautet die Formel für kinetische Energie?",
+            false,
+            false,
+            false,
+        );
+        assert!(p.schnell);
+        assert_eq!(p.aufwand, Aufwand::Minimal);
+        assert!(!p.brauche_router);
+        assert!(p.mini_kontext);
+        assert!(!p.brauche_denker);
+    }
+
+    #[test]
+    fn pfad_kurz_lookup_english_unit_is_fastpath_minimal() {
+        for eingabe in ["What is the unit of magnetic flux?", "What does λ mean?"] {
+            let p = klassifiziere_pfad(eingabe, false, false, false);
+            assert!(p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::Minimal, "{eingabe:?}");
+            assert!(!p.brauche_router, "{eingabe:?}");
+            assert!(p.mini_kontext, "{eingabe:?}");
+            assert!(!p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_kurz_lookup_over_twelve_words_uses_full_path() {
+        let lang = "Was ist eigentlich genau die physikalische Einheit von der magnetischen Flussdichte im internationalen Einheitensystem?";
+        let p = klassifiziere_pfad(lang, false, false, false);
+        assert!(!p.schnell);
+        assert_eq!(p.aufwand, Aufwand::Medium);
+        assert!(p.brauche_router);
+        assert!(!p.mini_kontext);
+        assert!(p.brauche_denker);
+    }
+
+    #[test]
+    fn pfad_kurz_lookup_with_proof_marker_uses_full_path_high() {
+        let p = klassifiziere_pfad("Was heißt α und leite es her?", false, false, false);
+        assert!(!p.schnell);
+        assert_eq!(p.aufwand, Aufwand::High);
+        assert!(p.brauche_router);
+        assert!(!p.mini_kontext);
+        assert!(p.brauche_denker);
+    }
+
+    #[test]
+    fn pfad_kurz_lookup_with_whiteboard_marker_uses_full_path() {
+        let p = klassifiziere_pfad(
+            "Welche Einheit hat B, zeichne es aufs Whiteboard?",
+            false,
+            false,
+            false,
+        );
+        assert!(!p.schnell);
+        assert_eq!(p.aufwand, Aufwand::Medium);
+        assert!(p.brauche_router);
+        assert!(!p.mini_kontext);
+        assert!(p.brauche_denker);
+    }
+
+    #[test]
+    fn pfad_kurz_lookup_with_applet_marker_uses_full_path() {
+        let p = klassifiziere_pfad("Was ist Beugung, zeig mir ein Applet?", false, false, false);
+        assert!(!p.schnell);
+        assert_eq!(p.aufwand, Aufwand::Medium);
+        assert!(p.brauche_router);
+        assert!(!p.mini_kontext);
+        assert!(p.brauche_denker);
+    }
+
+    #[test]
+    fn pfad_short_confirmation_and_empty_is_fastpath_minimal() {
+        for eingabe in ["", "   ", "ok", "ja", "danke, weiter", "verstanden"] {
+            let p = klassifiziere_pfad(eingabe, false, false, false);
+            assert!(p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::Minimal, "{eingabe:?}");
+            assert!(!p.brauche_router, "{eingabe:?}");
+            assert!(p.mini_kontext, "{eingabe:?}");
+            assert!(!p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_hinweis_flag_is_fastpath_low() {
+        for eingabe in ["", "Ich hänge fest", "Wie fange ich hier an?"] {
+            let p = klassifiziere_pfad(eingabe, false, false, true);
+            assert!(p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::Low, "{eingabe:?}");
+            assert!(!p.brauche_router, "{eingabe:?}");
+            assert!(p.mini_kontext, "{eingabe:?}");
+            assert!(!p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_hinweis_keyword_tipp_is_fastpath_low() {
+        let p = klassifiziere_pfad("Gib mir einen Tipp", false, false, false);
+        assert!(p.schnell);
+        assert_eq!(p.aufwand, Aufwand::Low);
+        assert!(!p.brauche_router);
+        assert!(p.mini_kontext);
+        assert!(!p.brauche_denker);
+    }
+
+    #[test]
+    fn pfad_hinweis_keyword_hinweis_is_fastpath_low() {
+        let p = klassifiziere_pfad("Kurzer Hinweis zur Aufgabe bitte", false, false, false);
+        assert!(p.schnell);
+        assert_eq!(p.aufwand, Aufwand::Low);
+        assert!(!p.brauche_router);
+        assert!(p.mini_kontext);
+        assert!(!p.brauche_denker);
+    }
+
+    #[test]
+    fn pfad_hinweis_keyword_anstoss_both_spellings_is_fastpath_low() {
+        for eingabe in [
+            "Hast du einen Anstoß?",
+            "Kleiner Anstoss bitte",
+            "Gib mir einen Denkanstoß",
+        ] {
+            let p = klassifiziere_pfad(eingabe, false, false, false);
+            assert!(p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::Low, "{eingabe:?}");
+            assert!(!p.brauche_router, "{eingabe:?}");
+            assert!(p.mini_kontext, "{eingabe:?}");
+            assert!(!p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_short_zwischenfrage_is_fastpath_minimal() {
+        for eingabe in [
+            "Warte, warum fällt m weg?",
+            "Gilt das auch für Photonen?",
+            "Welches Vorzeichen hat der Term?",
+        ] {
+            let p = klassifiziere_pfad(eingabe, false, true, false);
+            assert!(p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::Minimal, "{eingabe:?}");
+            assert!(!p.brauche_router, "{eingabe:?}");
+            assert!(p.mini_kontext, "{eingabe:?}");
+            assert!(!p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_medium_length_zwischenfrage_is_fastpath_low() {
+        let eingabe =
+            "Warte kurz, gilt diese Näherung eigentlich auch dann noch, wenn die Temperatur sehr klein ist?";
+        let p = klassifiziere_pfad(eingabe, false, true, false);
+        assert!(p.schnell);
+        assert_eq!(p.aufwand, Aufwand::Low);
+        assert!(!p.brauche_router);
+        assert!(p.mini_kontext);
+        assert!(!p.brauche_denker);
+    }
+
+    #[test]
+    fn pfad_long_zwischenfrage_falls_back_to_full_path() {
+        let lang = "Warte mal kurz, ich frage mich gerade noch, ob diese ganze Näherung für das elektrische Feld eigentlich auch noch gilt, wenn wir die Randbedingungen am Leiter komplett ändern und zusätzlich ein zeitabhängiges Magnetfeld anlegen?";
+        let p = klassifiziere_pfad(lang, false, true, false);
+        assert!(!p.schnell);
+        assert_eq!(p.aufwand, Aufwand::Medium);
+        assert!(p.brauche_router);
+        assert!(!p.mini_kontext);
+        assert!(p.brauche_denker);
+    }
+
+    #[test]
+    fn pfad_zwischenfrage_with_derivation_or_proof_uses_full_path_high() {
+        for eingabe in [
+            "Beweise das kurz",
+            "Leite diesen Schritt her",
+            "Herleitung dazu?",
+        ] {
+            let p = klassifiziere_pfad(eingabe, false, true, false);
+            assert!(!p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::High, "{eingabe:?}");
+            assert!(p.brauche_router, "{eingabe:?}");
+            assert!(!p.mini_kontext, "{eingabe:?}");
+            assert!(p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_zwischenfrage_with_multistep_marker_uses_full_path() {
+        for eingabe in [
+            "Mach das bitte Schritt für Schritt",
+            "Zeig alle Rechenschritte",
+            "Step by step bitte",
+        ] {
+            let p = klassifiziere_pfad(eingabe, false, true, false);
+            assert!(!p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::Medium, "{eingabe:?}");
+            assert!(p.brauche_router, "{eingabe:?}");
+            assert!(!p.mini_kontext, "{eingabe:?}");
+            assert!(p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_explicit_image_always_disables_fastpath() {
+        for (eingabe, zw, hw, erwartet) in [
+            ("Was heißt α?", false, false, Aufwand::Medium),
+            ("Gib mir einen Tipp", false, true, Aufwand::Medium),
+            ("Warum fällt m weg?", true, false, Aufwand::Medium),
+            ("", false, false, Aufwand::Medium),
+            ("Prüfe meine Rechnung", false, false, Aufwand::High),
+        ] {
+            let p = klassifiziere_pfad(eingabe, true, zw, hw);
+            assert!(!p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, erwartet, "{eingabe:?}");
+            assert!(p.brauche_router, "{eingabe:?}");
+            assert!(!p.mini_kontext, "{eingabe:?}");
+            assert!(p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_proof_and_derivation_use_full_path_high() {
+        for eingabe in [
+            "Beweise den Satz von Gauß.",
+            "Leite die Schrödinger-Gleichung her.",
+            "Herleitung der Wellenlänge",
+            "Vollständige Induktion über n.",
+            "Derive the wave equation",
+        ] {
+            let p = klassifiziere_pfad(eingabe, false, false, false);
+            assert!(!p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::High, "{eingabe:?}");
+            assert!(p.brauche_router, "{eingabe:?}");
+            assert!(!p.mini_kontext, "{eingabe:?}");
+            assert!(p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_calculation_check_and_multipart_use_full_path_high() {
+        for eingabe in [
+            "Prüfe meine Rechnung",
+            "Stimmt mein Rechenweg?",
+            "Ist meine Rechnung richtig?",
+            "Habe ich richtig gerechnet?",
+            "Wo liegt mein Fehler in a+b=c?",
+            "a) Berechne E. b) Berechne B.",
+            "1. Bestimme A.\n2. Bestimme B.",
+        ] {
+            let p = klassifiziere_pfad(eingabe, false, false, false);
+            assert!(!p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::High, "{eingabe:?}");
+            assert!(p.brauche_router, "{eingabe:?}");
+            assert!(!p.mini_kontext, "{eingabe:?}");
+            assert!(p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_whiteboard_and_applet_orders_use_full_path_medium() {
+        for eingabe in [
+            "Zeichne das Feld auf das Whiteboard",
+            "Skizziere den Verlauf von sin(x)",
+            "Öffne ein Applet zur Interferenz",
+            "Zeig mir die Tafel",
+            "Visualisiere das Magnetfeld",
+        ] {
+            let p = klassifiziere_pfad(eingabe, false, false, false);
+            assert!(!p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::Medium, "{eingabe:?}");
+            assert!(p.brauche_router, "{eingabe:?}");
+            assert!(!p.mini_kontext, "{eingabe:?}");
+            assert!(p.brauche_denker, "{eingabe:?}");
+        }
+    }
+
+    #[test]
+    fn pfad_deep_teaching_and_tool_requests_stay_on_full_path() {
+        for eingabe in [
+            "Erklär mir die Maxwell-Gleichungen.",
+            "Berechne das Integral von x^2 von 0 bis 1.",
+            "Gib mir eine Übungsaufgabe zur Optik.",
+            "Was ist der Unterschied zwischen Impuls und Energie?",
+            "Öffne das Skriptum.",
+        ] {
+            let p = klassifiziere_pfad(eingabe, false, false, false);
+            assert!(!p.schnell, "{eingabe:?}");
+            assert_eq!(p.aufwand, Aufwand::Medium, "{eingabe:?}");
+            assert!(p.brauche_router, "{eingabe:?}");
+            assert!(!p.mini_kontext, "{eingabe:?}");
+            assert!(p.brauche_denker, "{eingabe:?}");
         }
     }
 }

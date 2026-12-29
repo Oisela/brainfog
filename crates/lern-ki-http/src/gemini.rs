@@ -60,8 +60,8 @@ pub struct GeminiKonfig {
     pub basis_url: String,
     pub modell: String,
     pub max_tokens: u32,
-    /// `thinkingConfig.thinkingLevel` (`low`, `medium`, `high`); `None` leaves it to the model
-    /// (0.7, K8).
+    /// `thinkingConfig.thinkingLevel` (`minimal`, `low`, `medium`, `high`); `None` leaves it to
+    /// the model (0.7, K8). `"minimal"` falls back to `"low"` on non-Flash/Helium models.
     pub aufwand: Option<String>,
 }
 
@@ -138,13 +138,15 @@ impl Gemini {
     }
 
     /// Like [`body`], overriding `thinkingConfig.thinkingLevel` when `aufwand` is valid.
+    /// `"minimal"` is kept for Flash/Helium models and mapped down to `"low"` otherwise.
     pub fn body_mit_aufwand(&self, bitte: &Bitte, aufwand: Option<&str>) -> Value {
         let mut body = bitte_aus(bitte, self.konfig.max_tokens);
         let aufwand = aufwand
-            .filter(|a| crate::AUFWAENDE.contains(a))
+            .filter(|a| ist_gueltiger_gemini_aufwand(a))
             .or(self.konfig.aufwand.as_deref());
         if let Some(a) = aufwand {
-            body["generationConfig"]["thinkingConfig"] = json!({ "thinkingLevel": a });
+            let level = gemini_thinking_level(&self.konfig.modell, a);
+            body["generationConfig"]["thinkingConfig"] = json!({ "thinkingLevel": level });
         }
         body
     }
@@ -240,10 +242,46 @@ impl Anbieter for Gemini {
     }
 
     fn schaetze_bitte(&self, bitte: &Bitte) -> u64 {
-        let mut body = self.body(bitte);
-        let fotos = zaehle_und_entferne_bilder(&mut body["contents"]);
-        let zeichen = body.to_string().len() as u64;
-        (zeichen / 4).saturating_add(fotos * FOTO_TOKENS)
+        let mut zeichen = bitte.system.len() as u64;
+        for w in &bitte.werkzeuge {
+            zeichen = zeichen
+                .saturating_add(w.name.len() as u64)
+                .saturating_add(w.beschreibung.len() as u64)
+                .saturating_add(json_bytes(&w.schema));
+        }
+        let mut fotos = 0u64;
+        for n in &bitte.nachrichten {
+            if n.rolle == Rolle::Modell {
+                if let Some(Value::Array(parts)) = n.roh.as_ref().filter(|r| ist_gemini_roh(r)) {
+                    for part in parts {
+                        if part.get("inlineData").is_some() {
+                            fotos = fotos.saturating_add(1);
+                        } else {
+                            zeichen = zeichen.saturating_add(json_bytes(part));
+                        }
+                    }
+                    continue;
+                }
+            }
+            for teil in &n.teile {
+                match teil {
+                    Teil::Text(t) => zeichen = zeichen.saturating_add(t.len() as u64),
+                    Teil::Bild { .. } => fotos = fotos.saturating_add(1),
+                    Teil::Aufruf(a) => {
+                        zeichen = zeichen
+                            .saturating_add(a.id.len() as u64)
+                            .saturating_add(a.name.len() as u64)
+                            .saturating_add(json_bytes(&a.eingabe));
+                    }
+                    Teil::Ergebnis { id, text, .. } => {
+                        zeichen = zeichen
+                            .saturating_add(id.len() as u64)
+                            .saturating_add(text.len() as u64);
+                    }
+                }
+            }
+        }
+        (zeichen / 4).saturating_add(fotos.saturating_mul(FOTO_TOKENS))
     }
 
     fn verbindung(&self) -> Option<&str> {
@@ -268,20 +306,40 @@ impl Anbieter for Gemini {
     }
 }
 
-/// Counts and removes `inlineData` image parts so base64 payloads don't inflate token estimates.
-fn zaehle_und_entferne_bilder(contents: &mut Value) -> u64 {
-    let Some(items) = contents.as_array_mut() else {
-        return 0;
-    };
-    let mut fotos = 0u64;
-    for item in items {
-        if let Some(parts) = item.get_mut("parts").and_then(Value::as_array_mut) {
-            let vorher = parts.len();
-            parts.retain(|p| p.get("inlineData").is_none());
-            fotos += (vorher - parts.len()) as u64;
+fn ist_gueltiger_gemini_aufwand(a: &str) -> bool {
+    a == "minimal" || crate::AUFWAENDE.contains(&a)
+}
+
+fn gemini_thinking_level<'a>(modell: &str, aufwand: &'a str) -> &'a str {
+    if aufwand == "minimal" {
+        let m = modell.to_ascii_lowercase();
+        if m.contains("flash") || m.contains("helium") {
+            "minimal"
+        } else {
+            "low"
         }
+    } else {
+        aufwand
     }
-    fotos
+}
+
+/// Estimates serialized JSON byte length of a `Value` without allocating a `String`.
+fn json_bytes(v: &Value) -> u64 {
+    match v {
+        Value::Null => 4,
+        Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(_) => 8,
+        Value::String(s) => (s.len() as u64).saturating_add(2),
+        Value::Array(items) => items.iter().fold(2u64, |acc, item| {
+            acc.saturating_add(json_bytes(item)).saturating_add(1)
+        }),
+        Value::Object(map) => map.iter().fold(2u64, |acc, (k, val)| {
+            acc.saturating_add(k.len() as u64)
+                .saturating_add(4)
+                .saturating_add(json_bytes(val))
+        }),
+    }
 }
 
 /// Translates a provider-agnostic `Bitte` into a Gemini `generateContent` JSON body.
@@ -1264,6 +1322,146 @@ mod tests {
             client.schaetze_bitte(&mit_bild),
             client.schaetze_bitte(&ohne_bild) + FOTO_TOKENS
         );
+    }
+
+    #[test]
+    fn thinking_level_minimal_is_kept_for_flash_and_helium_models() {
+        let bitte = test_bitte();
+        for modell in [
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-helium",
+            "Gemini-2.5-Flash",
+        ] {
+            let g_override = Gemini::neu(
+                "AIza-test",
+                GeminiKonfig {
+                    modell: modell.into(),
+                    aufwand: Some("high".into()),
+                    ..GeminiKonfig::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                g_override.body_mit_aufwand(&bitte, Some("minimal"))["generationConfig"]
+                    ["thinkingConfig"],
+                json!({"thinkingLevel": "minimal"}),
+                "per-request minimal for {modell}"
+            );
+
+            let g_konfig = Gemini::neu(
+                "AIza-test",
+                GeminiKonfig {
+                    modell: modell.into(),
+                    aufwand: Some("minimal".into()),
+                    ..GeminiKonfig::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                g_konfig.body(&bitte)["generationConfig"]["thinkingConfig"],
+                json!({"thinkingLevel": "minimal"}),
+                "configured minimal for {modell}"
+            );
+        }
+    }
+
+    #[test]
+    fn thinking_level_minimal_falls_back_to_low_for_pro_argon_and_neon_models() {
+        let bitte = test_bitte();
+        for modell in [
+            "gemini-4-argon",
+            "gemini-4-neon",
+            "gemini-4-carbon",
+            "gemini-2.5-pro",
+        ] {
+            let g_override = Gemini::neu(
+                "AIza-test",
+                GeminiKonfig {
+                    modell: modell.into(),
+                    aufwand: Some("high".into()),
+                    ..GeminiKonfig::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                g_override.body_mit_aufwand(&bitte, Some("minimal"))["generationConfig"]
+                    ["thinkingConfig"],
+                json!({"thinkingLevel": "low"}),
+                "per-request minimal fallback for {modell}"
+            );
+
+            let g_konfig = Gemini::neu(
+                "AIza-test",
+                GeminiKonfig {
+                    modell: modell.into(),
+                    aufwand: Some("minimal".into()),
+                    ..GeminiKonfig::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                g_konfig.body(&bitte)["generationConfig"]["thinkingConfig"],
+                json!({"thinkingLevel": "low"}),
+                "configured minimal fallback for {modell}"
+            );
+        }
+    }
+
+    #[test]
+    fn schaetze_bitte_sums_bytes_directly_without_body_serialization() {
+        let client = Gemini::neu("AIza-test", GeminiKonfig::default()).unwrap();
+        let basis = Bitte {
+            system: "S".repeat(40),
+            nachrichten: vec![Nachricht::nutzer("A".repeat(40))],
+            werkzeuge: vec![],
+            wahl: Wahl::Auto,
+        };
+        // Direct summation: (40 + 40) / 4 = 20 tokens (no JSON wrapper overhead).
+        assert_eq!(client.schaetze_bitte(&basis), 20);
+
+        // Tools add name, description, and schema byte lengths.
+        let mut mit_werkzeug = basis.clone();
+        mit_werkzeug.werkzeuge.push(WerkzeugDef {
+            name: "brett_block".into(),
+            beschreibung: "Schreibt einen Block.".into(),
+            schema: json!({"type": "object", "properties": {"x": {"type": "number"}}}),
+        });
+        assert!(client.schaetze_bitte(&mit_werkzeug) > client.schaetze_bitte(&basis));
+
+        // Raw Gemini model turns count inlineData as FOTO_TOKENS instead of base64 bytes.
+        let mit_roh_bild = Bitte {
+            system: basis.system.clone(),
+            nachrichten: vec![
+                Nachricht::nutzer("A".repeat(40)),
+                Nachricht {
+                    rolle: Rolle::Modell,
+                    teile: vec![Teil::Text("ignoriert".into())],
+                    roh: Some(json!([
+                        {"inlineData": {"mimeType": "image/png", "data": "B".repeat(50_000)}},
+                    ])),
+                },
+            ],
+            werkzeuge: vec![],
+            wahl: Wahl::Auto,
+        };
+        assert_eq!(
+            client.schaetze_bitte(&mit_roh_bild),
+            client.schaetze_bitte(&basis) + FOTO_TOKENS
+        );
+
+        // Foreign raw (Anthropic `type` field) falls back to `teile` byte lengths.
+        let mit_fremd_roh = Bitte {
+            system: String::new(),
+            nachrichten: vec![Nachricht {
+                rolle: Rolle::Modell,
+                teile: vec![Teil::Text("X".repeat(20))],
+                roh: Some(json!([{"type": "text", "text": "Z".repeat(2_000)}])),
+            }],
+            werkzeuge: vec![],
+            wahl: Wahl::Auto,
+        };
+        assert_eq!(client.schaetze_bitte(&mit_fremd_roh), 5);
     }
 
     /// LV1982: thought-only SSE chunks fire the heartbeat hook without emitting visible text.
