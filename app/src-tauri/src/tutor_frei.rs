@@ -21,10 +21,10 @@ use lern_core::steuerung::KlickKarte;
 use lern_core::wobinich;
 use lern_core::{Id, Vault};
 use lern_ki_http::{
-    blatt_lesen, frei_zug_mit_optionen, vorbereiten_zug, Anbieter, Austausch, BlattQuelle, Client,
-    FreiOptionen, Gemini, GeminiKonfig, Konfig, OpenAi, OpenAiKonfig, PanelStand, ZusatzWerkzeug,
-    BLATT_MAX_TOKENS, FREI_MAX_TOKENS, FREI_MAX_VERLAUF, LEHR_AUFWAND, LEHR_MODELL,
-    MAX_BLATT_FOTOS, NEU_ANMELDEN, OHNE_BUDGET, OHNE_KEY, VORBEREITEN_MAX_TOKENS,
+    blatt_lesen, frei_zug_mit_optionen, vorbereiten_zug_mit_optionen, Anbieter, Austausch,
+    BlattQuelle, Client, FreiOptionen, Gemini, GeminiKonfig, Konfig, OpenAi, OpenAiKonfig,
+    PanelStand, ZusatzWerkzeug, BLATT_MAX_TOKENS, FREI_MAX_TOKENS, FREI_MAX_VERLAUF, LEHR_AUFWAND,
+    LEHR_MODELL, MAX_BLATT_FOTOS, NEU_ANMELDEN, OHNE_BUDGET, OHNE_KEY, VORBEREITEN_MAX_TOKENS,
 };
 use lern_mcp::tutor::{blatt_eintragen, TutorKasten, Vorhaben};
 use serde::{Deserialize, Serialize};
@@ -2533,6 +2533,38 @@ pub(crate) fn leitplanken_fuer(v: &Verbindung, modell: &str, mit_denker: bool) -
     }
 }
 
+/// Appends stable `lern-agent` assembler sections (Top-3 tile routing when `routing_stand` is
+/// supplied, Vault G2/G3 A/B choices, and pruned ACE rules) to `basis` (e.g. model guardrails).
+/// Leaves `# Didaktik-Regie` out so callers append it last without breaking the prompt cache, and
+/// returns `""` when neither `basis` nor Vault/routing/ACE data contribute anything.
+pub(crate) fn assembler_system_zusatz(
+    vault: &Vault,
+    sitzung: Option<Id>,
+    basis: &str,
+    routing_stand: Option<&lern_core::gehirn::RoutingStand>,
+    ace_regeln: &[lern_agent::AktiveRegel],
+) -> String {
+    let (sitzung_id, seed) = match sitzung {
+        Some(id) => (id, None),
+        // Deterministic fallback seed when no chat session ID exists yet so prompt caches stay warm.
+        None => (Id::new(), Some(0)),
+    };
+    let kontext = lern_agent::ZugKontext {
+        routing_stand,
+        seed,
+        ace_regeln,
+        ..lern_agent::ZugKontext::default()
+    };
+    let zusammengesetzt =
+        lern_agent::assembler::baue_system(vault, sitzung_id, basis.trim(), &kontext);
+    let bereinigt = zusammengesetzt.trim();
+    if bereinigt.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{bereinigt}")
+    }
+}
+
 type DenkerBau =
     Box<dyn FnOnce(&str) -> Result<verbindungen::Motor, lern_ki_http::HttpFehler> + Send>;
 
@@ -3541,9 +3573,18 @@ where
             _marker: std::marker::PhantomData,
         });
     let didaktik = didaktik_zustand(vault, kontext, verlauf, Some(frage), zweck);
+    let system_zusatz = assembler_system_zusatz(vault, sitzung, leitplanken, None, &[]);
     let mut a = bis_abbruch(abbruch, async {
+        let optionen = FreiOptionen {
+            aufwand: Some(aufwand),
+            system_zusatz: &system_zusatz,
+            zusatz_werkzeug: denker
+                .as_mut()
+                .map(|d| d as &mut (dyn ZusatzWerkzeug + Send)),
+            didaktik: didaktik.as_ref(),
+        };
         let r = if plan_pflicht {
-            Box::pin(vorbereiten_zug(
+            Box::pin(vorbereiten_zug_mit_optionen(
                 anbieter,
                 vault,
                 &mut kasten,
@@ -3552,6 +3593,7 @@ where
                 verlauf,
                 frage,
                 bilder,
+                optionen,
                 &mut senden,
             ))
             .await
@@ -3565,14 +3607,7 @@ where
                 verlauf,
                 frage,
                 bilder,
-                FreiOptionen {
-                    aufwand: Some(aufwand),
-                    system_zusatz: leitplanken,
-                    zusatz_werkzeug: denker
-                        .as_mut()
-                        .map(|d| d as &mut (dyn ZusatzWerkzeug + Send)),
-                    didaktik: didaktik.as_ref(),
-                },
+                optionen,
                 &mut senden,
             ))
             .await
@@ -8299,5 +8334,131 @@ mod tests {
 
         crate::probe_abgeben_von(&state, &probe_id).unwrap();
         assert!(vault_fuer_runde(&state).is_ok());
+    }
+
+    #[test]
+    fn assembler_system_zusatz_returns_empty_for_untrained_vault_and_preserves_basis() {
+        let (_d, v) = vault();
+        let sitzung = Some(Id::new());
+
+        assert_eq!(assembler_system_zusatz(&v, sitzung, "", None, &[]), "");
+        assert_eq!(
+            assembler_system_zusatz(&v, None, "   \n\n  ", None, &[]),
+            ""
+        );
+
+        let leitplanken =
+            "\n\n# Modell-Leitplanken\n- Keine doppelte Zusammenfassung nach Werkzeugaufrufen.";
+        assert_eq!(
+            assembler_system_zusatz(&v, sitzung, leitplanken, None, &[]),
+            leitplanken
+        );
+    }
+
+    #[test]
+    fn assembler_system_zusatz_integrates_g2_g3_ace_and_routing_without_duplicates() {
+        use lern_agent::assembler::{AB_KOPF, ACE_KOPF, DIDAKTIK_KOPF};
+        use lern_agent::kacheln::KACHEL_KOPF;
+        use lern_agent::{ace, AktiveRegel};
+        use lern_core::gehirn::{verarbeite_logs, KontextRaster, RoutingLogEintrag};
+        use serde_json::json;
+
+        let (_d, v) = vault();
+        let cortex = v.root().join("cortex");
+        std::fs::create_dir_all(&cortex).unwrap();
+        std::fs::write(
+            cortex.join("g2-kalibrierung.json"),
+            serde_json::to_string(&json!({
+                "version": 1,
+                "eintraege": {
+                    "optik-linse": {
+                        "vorlageKey": "optik-linse",
+                        "gewinnerVariante": "B",
+                        "gewinnerTitel": "Strahlengang",
+                        "confidence": 85.0,
+                        "feedback": "Brennweite klar beschriften"
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            cortex.join("g3-ab-praeferenzen.json"),
+            serde_json::to_string(&json!({
+                "version": 1,
+                "eintraege": [
+                    {
+                        "titel": "Erklaerstil",
+                        "text": "Erst kompakte Skizze, dann Formel.",
+                        "variante": "A",
+                        "confidence": 80.0,
+                        "gespeichertAm": "2026-12-20T10:00:00Z"
+                    }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let ace_regeln = vec![AktiveRegel {
+            meta: ace::Regel {
+                id: "r1".into(),
+                hilfreich: 5,
+                schaedlich: 0,
+                g1: false,
+            },
+            text: "Einheiten immer explizit mitschreiben.".into(),
+        }];
+        let stand = verarbeite_logs(&[
+            RoutingLogEintrag::Einsatz {
+                ereignis_id: "e1".into(),
+                kachel_id: "matrix-abbildung".into(),
+                kontext: KontextRaster::default(),
+                ab_praeferenz: Some(1.0),
+            },
+            RoutingLogEintrag::Wirkung {
+                ereignis_id: "e1".into(),
+                retention_7t: Some(0.9),
+                transfer: Some(0.8),
+            },
+        ]);
+        let sitzung = Some(Id::new());
+        let leitplanken =
+            "\n\n# Modell-Leitplanken\n- Keine doppelte Zusammenfassung nach Werkzeugaufrufen.";
+
+        let zusatz = assembler_system_zusatz(&v, sitzung, leitplanken, Some(&stand), &ace_regeln);
+        assert!(zusatz.starts_with("\n\n# Modell-Leitplanken\n"), "{zusatz}");
+        assert!(zusatz.contains(KACHEL_KOPF), "{zusatz}");
+        assert!(zusatz.contains(AB_KOPF), "{zusatz}");
+        assert!(zusatz.contains("G2 optik-linse: Variante B"), "{zusatz}");
+        assert!(
+            zusatz.contains("Erst kompakte Skizze, dann Formel."),
+            "{zusatz}"
+        );
+        assert!(zusatz.contains(ACE_KOPF), "{zusatz}");
+        assert!(
+            zusatz.contains("Einheiten immer explizit mitschreiben."),
+            "{zusatz}"
+        );
+        assert!(
+            !zusatz.contains(DIDAKTIK_KOPF),
+            "Didaktik-Regie belongs after cached system_zusatz: {zusatz}"
+        );
+
+        // Prompt-cache stability: same session (and None fallback) produce byte-identical output.
+        let erneut = assembler_system_zusatz(&v, sitzung, leitplanken, Some(&stand), &ace_regeln);
+        assert_eq!(zusatz, erneut);
+        assert_eq!(
+            assembler_system_zusatz(&v, None, leitplanken, Some(&stand), &ace_regeln),
+            assembler_system_zusatz(&v, None, leitplanken, Some(&stand), &ace_regeln)
+        );
+
+        // Idempotence: feeding assembled output back as basis must never duplicate headers.
+        let doppelt = assembler_system_zusatz(&v, sitzung, &zusatz, Some(&stand), &ace_regeln);
+        assert_eq!(doppelt.matches(KACHEL_KOPF).count(), 1);
+        assert_eq!(doppelt.matches(AB_KOPF).count(), 1);
+        assert_eq!(doppelt.matches(ACE_KOPF).count(), 1);
+        assert_eq!(doppelt.matches("# Modell-Leitplanken").count(), 1);
     }
 }
