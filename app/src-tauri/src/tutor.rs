@@ -409,6 +409,17 @@ fn melde_api_verbrauch(app: &tauri::AppHandle) {
     let _ = tauri::Emitter::emit(app, API_VERBRAUCH_EREIGNIS, ());
 }
 
+fn tutor_stand_mit(
+    panel: &TutorPanel,
+    vault: Option<&lern_core::Vault>,
+    sitzung: Option<Id>,
+    (key_da, modell, kostet): (bool, &str, bool),
+) -> PanelStand {
+    let mut stand = panel.stand_fuer(vault, key_da, kostet, sitzung, modell, STANDARD_MAX_TOKENS);
+    stand.grund = standard_grund(stand.grund);
+    stand
+}
+
 /// Ready or grey (with one calm sentence), budget and history of the lesson.
 #[tauri::command]
 pub async fn tutor_stand(
@@ -423,16 +434,13 @@ pub async fn tutor_stand(
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .map(|l| l.sitzung().id());
-    let (key_da, modell) = verbindungen::standard_verbindung_bereit(&app, Tutor::Frei);
-    let mut stand = tutor.panel.stand(
+    let (key_da, modell, kostet) = verbindungen::standard_verbindung_bereit(&app, Tutor::Frei);
+    Ok(tutor_stand_mit(
+        &tutor.panel,
         vault.as_ref(),
-        key_da,
         sitzung,
-        &modell,
-        STANDARD_MAX_TOKENS,
-    );
-    stand.grund = standard_grund(stand.grund);
-    Ok(stand)
+        (key_da, &modell, kostet),
+    ))
 }
 
 /// One turn of the panel; the text arrives piece by piece through `kanal`.
@@ -1053,38 +1061,43 @@ pub async fn korrektur_key_da(app: tauri::AppHandle) -> Result<bool, String> {
     Ok(verbindungen::standard_verbindung_bereit(&app, Tutor::Vorbereiten).0)
 }
 
-/// Reads only. `foto` says that a photo would go along; its cost is known without its bytes.
-#[tauri::command]
-pub async fn korrektur_stand(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    tutor: State<'_, TutorState>,
-    probe: String,
-    nr: String,
-    text: String,
+#[allow(clippy::too_many_arguments)]
+fn korrektur_stand_mit(
+    panel: &TutorPanel,
+    vault: &lern_core::Vault,
+    probe: Id,
+    pruefung: &lern_core::altpruefung::Pruefung,
+    nr: &str,
+    text: &str,
     foto: bool,
+    (key_da, modell, kostet): (bool, &str, bool),
 ) -> Result<KorrekturStand, String> {
-    let vault = aktueller_vault(&state)?;
-    let probe: Id = crate::parse_id(&probe)?;
-    let pruefung = crate::pruefung_zur_probe(&vault, probe)?;
-    let (key_da, modell) = verbindungen::standard_verbindung_bereit(&app, Tutor::Vorbereiten);
-    let lage = korrektur::lage(&vault, probe, &pruefung, &nr).map_err(|e| e.to_string())?;
-    let panel = tutor
-        .panel
-        .stand(Some(&vault), key_da, None, &modell, KORREKTUR_MAX_TOKENS);
+    let lage = korrektur::lage(vault, probe, pruefung, nr).map_err(|e| e.to_string())?;
+    let panel = panel.stand_fuer(
+        Some(vault),
+        key_da,
+        kostet,
+        None,
+        modell,
+        KORREKTUR_MAX_TOKENS,
+    );
     let leer = text.trim().is_empty();
     // The cost of an empty field is what a short answer would cost: the view needs a number
     // before the first letter is typed.
-    let probetext = if leer && !foto { "…" } else { text.as_str() };
+    let probetext = if leer && !foto { "…" } else { text };
     let probefoto = foto.then(|| korrektur::Foto {
         medientyp: "image/jpeg".into(),
         daten: String::new(),
     });
     let (kosten, grund) =
-        match korrektur::auftrag(&vault, probe, &pruefung, &nr, Some(probetext), probefoto) {
+        match korrektur::auftrag(vault, probe, pruefung, nr, Some(probetext), probefoto) {
             Ok(a) => {
-                let kosten = korrektur_hoechstkosten(&a, &modell);
-                let reicht = panel.budget.as_ref().is_some_and(|b| kosten <= b.rest_usd);
+                let (kosten, reicht) = if kostet {
+                    let k = korrektur_hoechstkosten(&a, modell);
+                    (k, panel.budget.as_ref().is_some_and(|b| k <= b.rest_usd))
+                } else {
+                    (0.0, true)
+                };
                 let zu_wenig = "Das KI-Budget reicht dafür nicht.".to_string();
                 (
                     Some(kosten),
@@ -1103,6 +1116,34 @@ pub async fn korrektur_stand(
         prof: lage.prof,
         antwort: lage.antwort,
     })
+}
+
+/// Reads only. `foto` says that a photo would go along; its cost is known without its bytes.
+#[tauri::command]
+pub async fn korrektur_stand(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    probe: String,
+    nr: String,
+    text: String,
+    foto: bool,
+) -> Result<KorrekturStand, String> {
+    let vault = aktueller_vault(&state)?;
+    let probe: Id = crate::parse_id(&probe)?;
+    let pruefung = crate::pruefung_zur_probe(&vault, probe)?;
+    let (key_da, modell, kostet) =
+        verbindungen::standard_verbindung_bereit(&app, Tutor::Vorbereiten);
+    korrektur_stand_mit(
+        &tutor.panel,
+        &vault,
+        probe,
+        &pruefung,
+        &nr,
+        &text,
+        foto,
+        (key_da, &modell, kostet),
+    )
 }
 
 /// One paid call, only ever on a click. Writes a proposal, never a correction: those come from
@@ -1172,6 +1213,48 @@ pub struct KiProbeStand {
     pub plan: Option<ProbePlan>,
 }
 
+fn ki_probe_stand_mit(
+    panel: &TutorPanel,
+    vault: &lern_core::Vault,
+    fach_id: &str,
+    heute: chrono::NaiveDate,
+    dauer_min: Option<u32>,
+    optionen: &kiprobe::Optionen,
+    (key_da, modell, kostet): (bool, &str, bool),
+) -> KiProbeStand {
+    let panel = panel.stand_fuer(Some(vault), key_da, kostet, None, modell, PROBE_MAX_TOKENS);
+    let auftrag = match kiprobe::auftrag_mit(vault, fach_id, heute, dauer_min, optionen) {
+        Ok(a) => a,
+        Err(e) => {
+            return KiProbeStand {
+                bereit: false,
+                key_da,
+                grund: Some(e.to_string()),
+                kosten_usd: None,
+                plan: None,
+            }
+        }
+    };
+    let (kosten, reicht) = if kostet {
+        let k = probe_hoechstkosten(&auftrag, modell);
+        (k, panel.budget.as_ref().is_some_and(|b| k <= b.rest_usd))
+    } else {
+        (0.0, true)
+    };
+    let grund = match standard_grund(panel.grund) {
+        Some(g) => Some(g),
+        None if !reicht => Some("Das KI-Budget reicht für diese Prüfung nicht.".to_string()),
+        None => None,
+    };
+    KiProbeStand {
+        bereit: panel.bereit && reicht,
+        key_da,
+        grund,
+        kosten_usd: Some(kosten),
+        plan: Some(auftrag.plan),
+    }
+}
+
 /// Ready, with a key and enough budget for the worst case of this very call.
 #[tauri::command]
 pub async fn ki_probe_stand(
@@ -1183,38 +1266,19 @@ pub async fn ki_probe_stand(
     optionen: Option<kiprobe::Optionen>,
 ) -> Result<KiProbeStand, String> {
     let vault = aktueller_vault(&state)?;
-    let (key_da, modell) = verbindungen::standard_verbindung_bereit(&app, Tutor::Vorbereiten);
-    let panel = tutor
-        .panel
-        .stand(Some(&vault), key_da, None, &modell, PROBE_MAX_TOKENS);
+    let (key_da, modell, kostet) =
+        verbindungen::standard_verbindung_bereit(&app, Tutor::Vorbereiten);
     let heute = chrono::Local::now().date_naive();
     let optionen = optionen.unwrap_or_default();
-    let auftrag = match kiprobe::auftrag_mit(&vault, &fach_id, heute, dauer_min, &optionen) {
-        Ok(a) => a,
-        Err(e) => {
-            return Ok(KiProbeStand {
-                bereit: false,
-                key_da,
-                grund: Some(e.to_string()),
-                kosten_usd: None,
-                plan: None,
-            })
-        }
-    };
-    let kosten = probe_hoechstkosten(&auftrag, &modell);
-    let reicht = panel.budget.as_ref().is_some_and(|b| kosten <= b.rest_usd);
-    let grund = match standard_grund(panel.grund) {
-        Some(g) => Some(g),
-        None if !reicht => Some("Das KI-Budget reicht für diese Prüfung nicht.".to_string()),
-        None => None,
-    };
-    Ok(KiProbeStand {
-        bereit: panel.bereit && reicht,
-        key_da,
-        grund,
-        kosten_usd: Some(kosten),
-        plan: Some(auftrag.plan),
-    })
+    Ok(ki_probe_stand_mit(
+        &tutor.panel,
+        &vault,
+        &fach_id,
+        heute,
+        dauer_min,
+        &optionen,
+        (key_da, &modell, kostet),
+    ))
 }
 
 /// One paid call, only ever on a click of the learner. Shares the slot of the panel: the budget
@@ -1807,5 +1871,270 @@ mod tests {
         std::fs::write(ausgaben.join("test.jsonl"), "{}\n").unwrap();
         rx.recv_timeout(std::time::Duration::from_secs(5))
             .expect("writing to ausgaben/ should emit api-verbrauch");
+    }
+
+    fn speichere_verbindung(ordner: &std::path::Path, art: &str, normal: &str, schnell: &str) {
+        let daten = lern_core::verbindungen::Verbindungen {
+            schema: lern_core::verbindungen::SCHEMA.into(),
+            verbindungen: vec![Verbindung {
+                id: "aktiv".into(),
+                name: "Test".into(),
+                art: art.into(),
+                modelle: lern_core::verbindungen::Modelle {
+                    normal: normal.into(),
+                    schnell: schnell.into(),
+                    ..Default::default()
+                },
+                schluessel: None,
+                rest: std::collections::BTreeMap::new(),
+            }],
+            tutoren: lern_core::verbindungen::Tutoren {
+                frei: Some("aktiv".into()),
+                vorbereiten: Some("aktiv".into()),
+                gefuehrt: Some("aktiv".into()),
+                ..Default::default()
+            },
+            fallback: Default::default(),
+            decision_router: None,
+            rest: std::collections::BTreeMap::new(),
+        };
+        daten.speichere(ordner).unwrap();
+    }
+
+    #[test]
+    fn tutor_stand_ignores_zero_api_budget_for_subscriptions_only() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let vault = lern_core::Vault::init(vault_dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        ki::setze_budget(&vault, 0.0).unwrap();
+        let panel = TutorPanel::neu();
+
+        let abo_arten: Vec<(&str, &str, &str)> = if cfg!(feature = "abo-motor") {
+            vec![
+                (ART_OPENAI_ABO, "gpt-6.1-sol", "gpt-6-luna"),
+                (ART_ABO, "claude-opus-5-5", "claude-haiku-5-5"),
+            ]
+        } else {
+            vec![(ART_OPENAI_ABO, "gpt-6.1-sol", "gpt-6-luna")]
+        };
+        for (art, normal, schnell) in abo_arten {
+            let daten = tempfile::tempdir().unwrap();
+            speichere_verbindung(daten.path(), art, normal, schnell);
+            let (key_da, modell, kostet) =
+                verbindungen::standard_verbindung_bereit_aus(daten.path(), Tutor::Frei);
+            assert!(key_da, "{art}");
+            assert!(!kostet, "{art}");
+            let stand = tutor_stand_mit(&panel, Some(&vault), None, (key_da, &modell, kostet));
+            assert!(stand.bereit, "{art}: {stand:?}");
+            assert_eq!(stand.grund, None);
+            assert_eq!(stand.budget, None);
+        }
+
+        // Subscription without credentials still stays blocked.
+        let ohne_login = tutor_stand_mit(&panel, Some(&vault), None, (false, "gpt-6-luna", false));
+        assert!(!ohne_login.bereit);
+        assert_eq!(ohne_login.grund.as_deref(), Some(OHNE_STANDARD_KEY));
+
+        // Paid API connection stays blocked at $0 API budget.
+        let api_dir = tempfile::tempdir().unwrap();
+        speichere_verbindung(
+            api_dir.path(),
+            lern_core::verbindungen::ART_API,
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+        );
+        let (key_da, modell, kostet) =
+            verbindungen::standard_verbindung_bereit_aus(api_dir.path(), Tutor::Frei);
+        assert!(key_da);
+        assert!(kostet);
+        let stand = tutor_stand_mit(&panel, Some(&vault), None, (key_da, &modell, kostet));
+        assert!(!stand.bereit);
+        assert_eq!(stand.grund.as_deref(), Some(lern_ki_http::OHNE_BUDGET));
+    }
+
+    #[test]
+    fn korrektur_stand_ignores_zero_api_budget_for_subscriptions_only() {
+        use lern_core::altpruefung::{Altaufgabe, Art, Pruefung, Teilaufgabe};
+
+        let vault_dir = tempfile::tempdir().unwrap();
+        let vault = lern_core::Vault::init(vault_dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        ki::setze_budget(&vault, 0.0).unwrap();
+        let panel = TutorPanel::neu();
+        let pruefung = Pruefung {
+            id: Id::new(),
+            titel: "Klausur".into(),
+            fach: None,
+            datum: None,
+            art: Art::Pruefung,
+            dauer_min: Some(60),
+            max: None,
+            unberuehrt: false,
+            teilaufgaben: vec![Teilaufgabe {
+                nr: "1".into(),
+                punkte: 6.0,
+                typ: None,
+                familie: None,
+                hauptknoten: None,
+                themen: vec![],
+                titel: None,
+                quelle: None,
+                link: None,
+                ausschnitt: None,
+                kapitel: vec![],
+                lektionen: vec![],
+                altaufgaben: vec![Altaufgabe {
+                    lektion: "L".into(),
+                    titel: "Teil 1".into(),
+                    aufgabe: "Berechne $x$.".into(),
+                    loesung: Some("$x = 1$".into()),
+                    bilder: vec![],
+                }],
+            }],
+            prof: Some("Prof. Muster".into()),
+            quelle: None,
+            link: None,
+            notenschluessel: None,
+            hilfsmittel: None,
+            ki: None,
+            ki_bestaetigt: None,
+        };
+        let probe = lern_core::probepruefung::starte(&vault, &pruefung, None).unwrap();
+        lern_core::probepruefung::gib_ab(&vault, probe).unwrap();
+
+        let abo_arten: Vec<(&str, &str, &str)> = if cfg!(feature = "abo-motor") {
+            vec![
+                (ART_OPENAI_ABO, "gpt-6.1-sol", "gpt-6-luna"),
+                (ART_ABO, "claude-opus-5-5", "claude-haiku-5-5"),
+            ]
+        } else {
+            vec![(ART_OPENAI_ABO, "gpt-6.1-sol", "gpt-6-luna")]
+        };
+        for (art, normal, schnell) in abo_arten {
+            let daten = tempfile::tempdir().unwrap();
+            speichere_verbindung(daten.path(), art, normal, schnell);
+            let (key_da, modell, kostet) =
+                verbindungen::standard_verbindung_bereit_aus(daten.path(), Tutor::Vorbereiten);
+            assert!(key_da, "{art}");
+            assert!(!kostet, "{art}");
+            let stand = korrektur_stand_mit(
+                &panel,
+                &vault,
+                probe,
+                &pruefung,
+                "1",
+                "Meine Antwort",
+                false,
+                (key_da, &modell, kostet),
+            )
+            .unwrap();
+            assert!(stand.bereit, "{art}: {stand:?}");
+            assert_eq!(stand.grund, None);
+            assert_eq!(stand.kosten_usd, Some(0.0));
+        }
+
+        // Paid API connection stays blocked at $0 API budget with positive cost estimate.
+        let api_dir = tempfile::tempdir().unwrap();
+        speichere_verbindung(
+            api_dir.path(),
+            lern_core::verbindungen::ART_API,
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+        );
+        let (key_da, modell, kostet) =
+            verbindungen::standard_verbindung_bereit_aus(api_dir.path(), Tutor::Vorbereiten);
+        assert!(key_da);
+        assert!(kostet);
+        let stand = korrektur_stand_mit(
+            &panel,
+            &vault,
+            probe,
+            &pruefung,
+            "1",
+            "Meine Antwort",
+            false,
+            (key_da, &modell, kostet),
+        )
+        .unwrap();
+        assert!(!stand.bereit);
+        assert!(stand.grund.is_some());
+        assert!(stand.kosten_usd.is_some_and(|k| k > 0.0));
+    }
+
+    #[test]
+    fn ki_probe_stand_ignores_zero_api_budget_for_subscriptions_only() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let vault = lern_core::Vault::init(vault_dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        ki::setze_budget(&vault, 0.0).unwrap();
+        let fach =
+            lern_core::objekte::create(&vault, lern_core::objekte::Typ::Fach, "Physik", None)
+                .unwrap();
+        let _thema = lern_core::objekte::create(
+            &vault,
+            lern_core::objekte::Typ::Thema,
+            "Mechanik",
+            fach.id(),
+        )
+        .unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        let heute: chrono::NaiveDate = "2026-10-31".parse().unwrap();
+        let optionen = kiprobe::Optionen::default();
+        let panel = TutorPanel::neu();
+
+        let abo_arten: Vec<(&str, &str, &str)> = if cfg!(feature = "abo-motor") {
+            vec![
+                (ART_OPENAI_ABO, "gpt-6.1-sol", "gpt-6-luna"),
+                (ART_ABO, "claude-opus-5-5", "claude-haiku-5-5"),
+            ]
+        } else {
+            vec![(ART_OPENAI_ABO, "gpt-6.1-sol", "gpt-6-luna")]
+        };
+        for (art, normal, schnell) in abo_arten {
+            let daten = tempfile::tempdir().unwrap();
+            speichere_verbindung(daten.path(), art, normal, schnell);
+            let (key_da, modell, kostet) =
+                verbindungen::standard_verbindung_bereit_aus(daten.path(), Tutor::Vorbereiten);
+            assert!(key_da, "{art}");
+            assert!(!kostet, "{art}");
+            let stand = ki_probe_stand_mit(
+                &panel,
+                &vault,
+                &fach_id,
+                heute,
+                Some(60),
+                &optionen,
+                (key_da, &modell, kostet),
+            );
+            assert!(stand.bereit, "{art}: {stand:?}");
+            assert_eq!(stand.grund, None);
+            assert_eq!(stand.kosten_usd, Some(0.0));
+            assert!(stand.plan.is_some());
+        }
+
+        // Paid API connection stays blocked at $0 API budget with positive cost estimate.
+        let api_dir = tempfile::tempdir().unwrap();
+        speichere_verbindung(
+            api_dir.path(),
+            lern_core::verbindungen::ART_API,
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+        );
+        let (key_da, modell, kostet) =
+            verbindungen::standard_verbindung_bereit_aus(api_dir.path(), Tutor::Vorbereiten);
+        assert!(key_da);
+        assert!(kostet);
+        let stand = ki_probe_stand_mit(
+            &panel,
+            &vault,
+            &fach_id,
+            heute,
+            Some(60),
+            &optionen,
+            (key_da, &modell, kostet),
+        );
+        assert!(!stand.bereit);
+        assert!(stand.grund.is_some());
+        assert!(stand.kosten_usd.is_some_and(|k| k > 0.0));
     }
 }
