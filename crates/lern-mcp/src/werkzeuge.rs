@@ -40,26 +40,75 @@ pub type ToolResult<T = String> = Result<T, String>;
 
 type IndexSlot = Arc<Mutex<Option<Index>>>;
 
+/// Cap idle (unreferenced) cached index connections so closed or deleted vaults (e.g. test
+/// tempdirs on Windows, where open WAL/SHM handles block deletion) do not linger until exit.
+const MAX_IDLE_INDEX_SLOTS: usize = 4;
+
+struct IndexCache {
+    slots: HashMap<PathBuf, (IndexSlot, u64)>,
+    tick: u64,
+}
+
+fn index_cache() -> &'static Mutex<IndexCache> {
+    static INDEX_CACHE: OnceLock<Mutex<IndexCache>> = OnceLock::new();
+    INDEX_CACHE.get_or_init(|| {
+        Mutex::new(IndexCache {
+            slots: HashMap::new(),
+            tick: 0,
+        })
+    })
+}
+
+fn cache_key(root: &Path) -> PathBuf {
+    root.canonicalize()
+        .or_else(|_| std::path::absolute(root))
+        .unwrap_or_else(|_| root.to_path_buf())
+}
+
 /// Process-wide cache of opened search index connections per normalized vault root, so fresh
 /// `Werkzeuge::new(vault)` instances (e.g. one per tutor turn) reuse the open SQLite connection.
 fn cached_index(root: &Path) -> IndexSlot {
-    static INDEX_CACHE: OnceLock<Mutex<HashMap<PathBuf, IndexSlot>>> = OnceLock::new();
-    let key = root
-        .canonicalize()
-        .or_else(|_| std::path::absolute(root))
-        .unwrap_or_else(|_| root.to_path_buf());
-    let mut map = INDEX_CACHE
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if let Some(slot) = map.get(&key) {
+    let key = cache_key(root);
+    let mut cache = index_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.tick = cache.tick.wrapping_add(1);
+    let now = cache.tick;
+    if let Some((slot, last_used)) = cache.slots.get_mut(&key) {
+        *last_used = now;
         return Arc::clone(slot);
     }
-    // Prune entries of removed vaults (e.g. finished tempdirs in tests) so open FDs stay bounded.
-    map.retain(|path, slot| Arc::strong_count(slot) > 1 || path.exists());
+    // Drop entries of removed vaults first, then evict the oldest idle slots beyond the cap.
+    cache
+        .slots
+        .retain(|path, (slot, _)| Arc::strong_count(slot) > 1 || path.exists());
+    let mut idle: Vec<(u64, PathBuf)> = cache
+        .slots
+        .iter()
+        .filter(|(_, (slot, _))| Arc::strong_count(slot) == 1)
+        .map(|(path, (_, last_used))| (*last_used, path.clone()))
+        .collect();
+    if idle.len() > MAX_IDLE_INDEX_SLOTS {
+        idle.sort_by_key(|(last_used, _)| *last_used);
+        let evict = idle.len() - MAX_IDLE_INDEX_SLOTS;
+        for (_, path) in idle.into_iter().take(evict) {
+            cache.slots.remove(&path);
+        }
+    }
     let slot = Arc::new(Mutex::new(None));
-    map.insert(key, Arc::clone(&slot));
+    cache.slots.insert(key, (Arc::clone(&slot), now));
     slot
+}
+
+/// Closes and evicts any cached search index connection for `root`, releasing SQLite/WAL
+/// handles immediately (needed on Windows before deleting or renaming a closed vault).
+pub fn index_cache_schliessen(root: &Path) {
+    let key = cache_key(root);
+    let removed = {
+        let mut cache = index_cache().lock().unwrap_or_else(|e| e.into_inner());
+        cache.slots.remove(&key).map(|(slot, _)| slot)
+    };
+    if let Some(slot) = removed {
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 #[derive(Clone)]
@@ -1343,5 +1392,47 @@ mod tests {
             verdeckt["treffer"].as_array().unwrap().is_empty(),
             "locked PDF leaked on reused index: {verdeckt}"
         );
+    }
+
+    #[test]
+    fn index_cache_bounds_idle_slots_and_closes_explicitly() {
+        let (_d_active, w_active) = setup();
+        let active_slot = Arc::clone(&w_active.index);
+        let _ = parse(&w_active.suche("Bloch", None).unwrap());
+
+        // Explicit close evicts the vault and drops its SQLite connection immediately.
+        let (d_closed, w_closed) = setup();
+        let _ = parse(&w_closed.suche("Bloch", None).unwrap());
+        drop(w_closed);
+        let before = INDEX_OPENS.get();
+        index_cache_schliessen(d_closed.path());
+        let w_reopened = Werkzeuge::new(Vault::open(d_closed.path()).unwrap());
+        let _ = parse(&w_reopened.suche("Bloch", None).unwrap());
+        assert_eq!(INDEX_OPENS.get() - before, 1);
+        drop(w_reopened);
+        index_cache_schliessen(d_closed.path());
+
+        // Creating more idle vaults than `MAX_IDLE_INDEX_SLOTS` evicts the oldest idle slot
+        // while keeping active slots (`strong_count > 1`) untouched.
+        let mut dirs = Vec::new();
+        for _ in 0..=MAX_IDLE_INDEX_SLOTS + 1 {
+            let (d, w) = setup();
+            let _ = parse(&w.suche("Bloch", None).unwrap());
+            drop(w);
+            dirs.push(d);
+        }
+        // Active vault still shares its original slot.
+        let w_active_again = Werkzeuge::new(w_active.vault.clone());
+        assert!(Arc::ptr_eq(&active_slot, &w_active_again.index));
+        // Oldest idle vault was evicted and therefore triggers a fresh open.
+        let before_evicted = INDEX_OPENS.get();
+        let w_oldest = Werkzeuge::new(Vault::open(dirs[0].path()).unwrap());
+        let _ = parse(&w_oldest.suche("Bloch", None).unwrap());
+        assert_eq!(INDEX_OPENS.get() - before_evicted, 1);
+
+        for d in &dirs {
+            index_cache_schliessen(d.path());
+        }
+        index_cache_schliessen(w_active.vault.root());
     }
 }

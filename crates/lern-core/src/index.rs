@@ -5,6 +5,7 @@
 //! simply replaced; a database that is merely busy (another process, e.g. app and MCP
 //! server at once) is never deleted.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -75,7 +76,9 @@ pub struct Hit {
 }
 
 pub struct Index {
-    conn: Connection,
+    /// Wrapped in `RefCell<Option<_>>` so read methods (`&self`) can drop the handle and
+    /// replace a corrupt DB file transparently (dropping before unlink is required on Windows).
+    conn: RefCell<Option<Connection>>,
     root: PathBuf,
 }
 
@@ -111,22 +114,34 @@ impl From<rusqlite::Error> for DbError {
     }
 }
 
+/// Corruption or non-database errors that warrant deleting and rebuilding the cache file.
+/// Never matches `SQLITE_BUSY` or `SQLITE_LOCKED`.
+fn is_corrupt(e: &rusqlite::Error) -> bool {
+    let err = match e {
+        rusqlite::Error::SqliteFailure(err, _) => err,
+        rusqlite::Error::SqlInputError { error, .. } => error,
+        _ => return false,
+    };
+    matches!(
+        err.code,
+        ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase
+    )
+}
+
 /// Damaged file, not a database at all, or a database that lacks/duplicates our tables.
 fn is_stale(e: &rusqlite::Error) -> bool {
+    if is_corrupt(e) {
+        return true;
+    }
     // Multi-statement scripts report schema errors as `SqlInputError`.
     let (err, msg) = match e {
         rusqlite::Error::SqliteFailure(err, msg) => (err, msg.as_deref()),
         rusqlite::Error::SqlInputError { error, msg, .. } => (error, Some(msg.as_str())),
         _ => return false,
     };
-    match err.code {
-        ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase => true,
-        // Plain SQLITE_ERROR: only the schema problems we know, not every syntax slip.
-        ErrorCode::Unknown => {
-            msg.is_some_and(|m| m.contains("no such table") || m.contains("already exists"))
-        }
-        _ => false,
-    }
+    // Plain SQLITE_ERROR: only the schema problems we know, not every syntax slip.
+    err.code == ErrorCode::Unknown
+        && msg.is_some_and(|m| m.contains("no such table") || m.contains("already exists"))
 }
 
 fn is_busy(e: &rusqlite::Error) -> bool {
@@ -156,51 +171,104 @@ impl Index {
         let _lock =
             crate::bruecke::sperre_an(&dir.join("index.lock"), crate::bruecke::SPERRE_WARTEN)?;
 
-        let mut replaced = false;
-        let mut attempt = 0;
-        let conn = loop {
-            match open_db(&db) {
-                Ok(conn) => break conn,
-                Err(DbError::Fatal(e)) => return Err(e),
-                Err(DbError::Busy(e)) => {
-                    attempt += 1;
-                    if attempt >= OPEN_ATTEMPTS {
-                        return Err(e);
-                    }
-                    std::thread::sleep(Duration::from_millis(50 * u64::from(attempt)));
-                }
-                Err(DbError::Stale(m)) => {
-                    if replaced {
-                        return Err(Error::Index(m));
-                    }
-                    // Wrong version or damaged file: the cache is worthless, start over.
-                    // `open_db` has dropped its connection by now, which Windows requires
-                    // before the file can be deleted.
-                    replaced = true;
-                    remove_db_files(&db);
-                }
-            }
+        let conn = open_db_with_retry(&db)?;
+        Ok(Index {
+            conn: RefCell::new(Some(conn)),
+            root,
+        })
+    }
+
+    #[cfg(test)]
+    fn conn(&self) -> std::cell::Ref<'_, Connection> {
+        std::cell::Ref::map(self.conn.borrow(), |opt| {
+            opt.as_ref().expect("index connection open")
+        })
+    }
+
+    fn ensure_conn(&self) -> Result<()> {
+        if self.conn.borrow().is_some() {
+            return Ok(());
+        }
+        let dir = self.root.join(LOCAL_DIR);
+        std::fs::create_dir_all(&dir).map_err(io(&dir))?;
+        let _lock =
+            crate::bruecke::sperre_an(&dir.join("index.lock"), crate::bruecke::SPERRE_WARTEN)?;
+        let conn = open_db_with_retry(&dir.join(DB_FILE))?;
+        *self.conn.borrow_mut() = Some(conn);
+        Ok(())
+    }
+
+    /// Drops the current SQLite handle, deletes the corrupted cache files under `index.lock`,
+    /// and opens a fresh empty database. Never called for `SQLITE_BUSY`/`SQLITE_LOCKED`.
+    fn replace_db_file(&self) -> Result<()> {
+        *self.conn.borrow_mut() = None;
+        let dir = self.root.join(LOCAL_DIR);
+        std::fs::create_dir_all(&dir).map_err(io(&dir))?;
+        let db = dir.join(DB_FILE);
+        let _lock =
+            crate::bruecke::sperre_an(&dir.join("index.lock"), crate::bruecke::SPERRE_WARTEN)?;
+        remove_db_files(&db);
+        let conn = open_db_with_retry(&db)?;
+        *self.conn.borrow_mut() = Some(conn);
+        Ok(())
+    }
+
+    /// Replaces a corrupted database file and repopulates it from the vault on disk.
+    fn repair_and_rebuild(&self) -> Result<usize> {
+        self.replace_db_file()?;
+        let mut files = scan(&self.root, &self.root)?;
+        files.extend(scan(&self.root, &self.root.join(PDF_TEXTE))?);
+        let mut guard = self.conn.borrow_mut();
+        let conn = guard
+            .as_mut()
+            .ok_or_else(|| Error::Index("index connection unavailable".into()))?;
+        Ok(populate_fresh(conn, &self.root, &files)?)
+    }
+
+    /// Runs a read-only SQLite operation, rebuilding the DB once if SQLite reports corruption.
+    fn with_read<T>(&self, f: impl Fn(&Connection) -> rusqlite::Result<T>) -> Result<T> {
+        self.ensure_conn()?;
+        let res = {
+            let guard = self.conn.borrow();
+            f(guard.as_ref().expect("connection ensured"))
         };
-        Ok(Index { conn, root })
+        match res {
+            Ok(v) => Ok(v),
+            Err(e) if is_corrupt(&e) => {
+                self.repair_and_rebuild()?;
+                let guard = self.conn.borrow();
+                Ok(f(guard.as_ref().expect("connection rebuilt"))?)
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Drops everything and reads all files again. Returns the number of indexed files.
     pub fn rebuild(&mut self) -> Result<usize> {
         let mut files = scan(&self.root, &self.root)?;
         files.extend(scan(&self.root, &self.root.join(PDF_TEXTE))?);
-        let tx = write_tx(&mut self.conn)?;
-        tx.execute("DELETE FROM suche", [])?;
-        tx.execute("DELETE FROM docs", [])?;
-        tx.execute("DELETE FROM cortex_cache", [])?;
-        let mut count = 0;
-        for (rel, stat) in &files {
-            if let Some(doc) = read_doc(&self.root, rel, stat) {
-                insert(&tx, &doc)?;
-                count += 1;
+        self.ensure_conn()?;
+        let res = {
+            let mut guard = self.conn.borrow_mut();
+            populate_fresh(
+                guard.as_mut().expect("connection ensured"),
+                &self.root,
+                &files,
+            )
+        };
+        match res {
+            Ok(count) => Ok(count),
+            Err(e) if is_corrupt(&e) => {
+                self.replace_db_file()?;
+                let mut guard = self.conn.borrow_mut();
+                Ok(populate_fresh(
+                    guard.as_mut().expect("connection rebuilt"),
+                    &self.root,
+                    &files,
+                )?)
             }
+            Err(e) => Err(e.into()),
         }
-        tx.commit()?;
-        Ok(count)
     }
 
     /// Brings the index up to date: new and changed files (by mtime and size) are read,
@@ -246,38 +314,71 @@ impl Index {
             let settled = meta
                 .modified()
                 .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > FRESH_MTIME));
-            if settled && self.is_current(&rel, &st)? {
-                return Ok(());
+            if settled {
+                self.ensure_conn()?;
+                let current = {
+                    let guard = self.conn.borrow();
+                    is_current_conn(guard.as_ref().expect("connection ensured"), &rel, &st)
+                };
+                match current {
+                    Ok(true) => return Ok(()),
+                    Ok(false) => {}
+                    Err(e) if is_corrupt(&e) => {
+                        self.repair_and_rebuild()?;
+                        return Ok(());
+                    }
+                    Err(e) => return Err(e.into()),
+                }
             }
             match read_doc(&self.root, &rel, &st) {
                 Some(doc) => {
-                    let tx = write_tx(&mut self.conn)?;
-                    delete_exact(&tx, &rel)?;
-                    insert(&tx, &doc)?;
-                    tx.commit()?;
-                    Ok(())
+                    self.ensure_conn()?;
+                    let res = {
+                        let mut guard = self.conn.borrow_mut();
+                        (|| -> rusqlite::Result<()> {
+                            let tx = write_tx(guard.as_mut().expect("connection ensured"))?;
+                            delete_exact(&tx, &rel)?;
+                            insert(&tx, &doc)?;
+                            tx.commit()
+                        })()
+                    };
+                    match res {
+                        Ok(()) => Ok(()),
+                        Err(e) if is_corrupt(&e) => {
+                            self.repair_and_rebuild()?;
+                            Ok(())
+                        }
+                        Err(e) => Err(e.into()),
+                    }
                 }
                 None => self.remove_path(path),
             }
         }
     }
 
-    /// Is `rel` indexed with exactly this mtime and size?
-    fn is_current(&self, rel: &str, st: &FileStat) -> Result<bool> {
-        Ok(self
-            .conn
-            .prepare_cached("SELECT 1 FROM docs WHERE pfad = ?1 AND mtime = ?2 AND groesse = ?3")?
-            .exists(params![rel, st.mtime, st.size])?)
-    }
-
     /// Removes a file, or everything below a folder, from the index.
     pub fn remove_path(&mut self, path: &Path) -> Result<()> {
         let rel = self.relative(path)?;
-        let tx = write_tx(&mut self.conn)?;
-        delete_exact(&tx, &rel)?;
-        delete_below(&tx, &rel)?;
-        tx.commit()?;
-        Ok(())
+        self.ensure_conn()?;
+        let run = |conn: &mut Connection| -> rusqlite::Result<()> {
+            let tx = write_tx(conn)?;
+            delete_exact(&tx, &rel)?;
+            delete_below(&tx, &rel)?;
+            tx.commit()
+        };
+        let res = {
+            let mut guard = self.conn.borrow_mut();
+            run(guard.as_mut().expect("connection ensured"))
+        };
+        match res {
+            Ok(()) => Ok(()),
+            Err(e) if is_corrupt(&e) => {
+                self.repair_and_rebuild()?;
+                let mut guard = self.conn.borrow_mut();
+                Ok(run(guard.as_mut().expect("connection rebuilt"))?)
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Typo-tolerant search over title and text, best hits first.
@@ -306,129 +407,167 @@ impl Index {
         // Phase 1: pick the top `candidates` from FTS5 without reading content columns during
         // sorting, then check exact title/text match in SQLite via `instr` (no full-text copy
         // into Rust and no double-fetch of `anzeige` + `text`).
-        let mut stmt = self.conn.prepare(
-            "WITH top AS MATERIALIZED (
-                 SELECT d.rowid AS rid, d.pfad, d.id, d.typ, d.titel,
-                        bm25(suche, 10.0, 1.0, 0.0) AS rang
-                 FROM suche JOIN docs d ON d.rowid = suche.rowid
-                 WHERE suche MATCH ?1 AND (?3 IS NULL OR d.pfad = ?3)
-                 ORDER BY (COALESCE(d.typ, '') = 'brett'), rang
-                 LIMIT ?2
-             )
-             SELECT top.rid, top.pfad, top.id, top.typ, top.titel,
-                    instr(s.titel, ?4) > 0,
-                    instr(s.text, ?4),
-                    top.rang
-             FROM top CROSS JOIN suche s ON s.rowid = top.rid",
-        )?;
-        let rows = stmt.query_map(params![fts, candidates as i64, path, &needle], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, bool>(5)?,
-                r.get::<_, i64>(6)?,
-                r.get::<_, f64>(7)?,
-            ))
-        })?;
-        let raw_candidates = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        self.with_read(|conn| {
+            let mut stmt = conn.prepare(
+                "WITH top AS MATERIALIZED (
+                     SELECT d.rowid AS rid, d.pfad, d.id, d.typ, d.titel,
+                            bm25(suche, 10.0, 1.0, 0.0) AS rang
+                     FROM suche JOIN docs d ON d.rowid = suche.rowid
+                     WHERE suche MATCH ?1 AND (?3 IS NULL OR d.pfad = ?3)
+                     ORDER BY (COALESCE(d.typ, '') = 'brett'), rang
+                     LIMIT ?2
+                 )
+                 SELECT top.rid, top.pfad, top.id, top.typ, top.titel,
+                        instr(s.titel, ?4) > 0,
+                        instr(s.text, ?4),
+                        top.rang
+                 FROM top CROSS JOIN suche s ON s.rowid = top.rid",
+            )?;
+            let rows = stmt.query_map(params![&fts, candidates as i64, path, &needle], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, bool>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, f64>(7)?,
+                ))
+            })?;
+            let raw_candidates = rows.collect::<std::result::Result<Vec<_>, _>>()?;
 
-        let mut anzeige_stmt = self
-            .conn
-            .prepare("SELECT anzeige FROM suche WHERE rowid = ?1")?;
-        let mut keyed = Vec::with_capacity(raw_candidates.len());
-        let mut unresolved = Vec::new();
-        let mut non_brett_class0 = 0usize;
-        let mut non_brett_class01 = 0usize;
-        let mut non_brett_class2 = 0usize;
-        let plain_can_upgrade = needle != needle_plain || needle_plain.contains(['a', 'o', 'u']);
+            let mut anzeige_stmt = conn.prepare("SELECT anzeige FROM suche WHERE rowid = ?1")?;
+            let mut keyed = Vec::with_capacity(raw_candidates.len());
+            let mut unresolved = Vec::new();
+            let mut non_brett_class0 = 0usize;
+            let mut non_brett_c1_idxs = Vec::new();
+            let mut non_brett_class01 = 0usize;
+            let mut non_brett_class2 = 0usize;
+            let plain_can_upgrade =
+                needle != needle_plain || needle_plain.contains(['a', 'o', 'u']);
 
-        // Exact title hits (class 0) and exact folded text hits (class 1) need no `anzeige` fetch.
-        for (idx, (rowid, pfad, id, typ, titel, title_exact, text_pos, rang)) in
-            raw_candidates.into_iter().enumerate()
-        {
-            let is_brett = typ.as_deref() == Some("brett");
-            if title_exact || fold_plain(&titel).contains(&needle_plain) {
-                if !is_brett {
-                    non_brett_class0 += 1;
-                    non_brett_class01 += 1;
-                }
-                keyed.push((idx, 0u8, rowid, pfad, id, typ, titel, text_pos, rang));
-            } else if text_pos > 0 {
-                if !is_brett {
-                    non_brett_class01 += 1;
-                }
-                keyed.push((idx, 1u8, rowid, pfad, id, typ, titel, text_pos, rang));
-            } else {
-                unresolved.push((idx, rowid, pfad, id, typ, titel, rang));
-            }
-        }
-
-        // Only inspect `anzeige` (one candidate at a time) for unresolved candidates that can
-        // still make the top `limit`: plain-umlaut exact matches (class 1) or fuzzy hits (class 2).
-        if non_brett_class0 < limit {
-            for (idx, rowid, pfad, id, typ, titel, rang) in unresolved {
+            // Exact title hits (class 0) and exact folded text hits (class 1) need no `anzeige` fetch.
+            for (idx, (rowid, pfad, id, typ, titel, title_exact, text_pos, rang)) in
+                raw_candidates.into_iter().enumerate()
+            {
                 let is_brett = typ.as_deref() == Some("brett");
-                if is_brett && non_brett_class01 + non_brett_class2 >= limit {
-                    continue;
-                }
-                let need_class2 = non_brett_class01 + non_brett_class2 < limit;
-                let need_plain = non_brett_class01 < limit && plain_can_upgrade;
-                if !need_class2 && !need_plain {
-                    break;
-                }
-                let anzeige: String = anzeige_stmt
-                    .query_row([rowid], |r| r.get(0))
-                    .optional()?
-                    .unwrap_or_default();
-                let plain_exact = need_plain
-                    && (needle != needle_plain || !anzeige.is_ascii())
-                    && fold_plain(&anzeige).contains(&needle_plain);
-                if plain_exact {
+                if title_exact || fold_plain(&titel).contains(&needle_plain) {
                     if !is_brett {
+                        non_brett_class0 += 1;
                         non_brett_class01 += 1;
                     }
-                    keyed.push((idx, 1u8, rowid, pfad, id, typ, titel, 0, rang));
-                } else if need_class2 && has_trigram_share(&titel, &anzeige, &words) {
+                    keyed.push((idx, 0u8, rowid, pfad, id, typ, titel, text_pos, rang, None));
+                } else if text_pos > 0 {
                     if !is_brett {
-                        non_brett_class2 += 1;
+                        non_brett_c1_idxs.push(idx);
+                        non_brett_class01 += 1;
                     }
-                    keyed.push((idx, 2u8, rowid, pfad, id, typ, titel, 0, rang));
+                    keyed.push((idx, 1u8, rowid, pfad, id, typ, titel, text_pos, rang, None));
+                } else {
+                    unresolved.push((idx, rowid, pfad, id, typ, titel, rang));
                 }
             }
-        }
 
-        // Stable sort: non-boards first, then match class; bm25 order (`idx`) kept within each group.
-        keyed.sort_by_key(|(idx, class, _, _, _, typ, ..)| {
-            (typ.as_deref() == Some("brett"), *class, *idx)
-        });
-        keyed.truncate(limit);
+            // Only inspect `anzeige` (one candidate at a time) for unresolved candidates that can
+            // still make the top `limit`: plain-umlaut exact matches (class 1) or fuzzy hits (class 2).
+            if non_brett_class0 < limit {
+                let rem_after_c0 = limit - non_brett_class0;
+                let mut promoted_non_brett_c1 = 0usize;
+                for (idx, rowid, pfad, id, typ, titel, rang) in unresolved {
+                    let is_brett = typ.as_deref() == Some("brett");
+                    if is_brett && non_brett_class01 + non_brett_class2 >= limit {
+                        break;
+                    }
+                    let need_class2 = non_brett_class01 + non_brett_class2 < limit;
+                    // A plain-exact match (class 1) at `idx` can still enter top `limit` iff fewer
+                    // than `rem_after_c0` non-brett class-1 hits exist with a better BM25 rank (< idx).
+                    let c1_slots = rem_after_c0.saturating_sub(promoted_non_brett_c1);
+                    let need_plain = plain_can_upgrade
+                        && c1_slots > 0
+                        && non_brett_c1_idxs
+                            .get(c1_slots - 1)
+                            .is_none_or(|&cutoff| idx < cutoff);
+                    if !need_class2 && !need_plain {
+                        break;
+                    }
+                    let anzeige: String = anzeige_stmt
+                        .query_row([rowid], |r| r.get(0))
+                        .optional()?
+                        .unwrap_or_default();
+                    let plain_exact = need_plain
+                        && (needle != needle_plain || !anzeige.is_ascii())
+                        && fold_plain(&anzeige).contains(&needle_plain);
+                    if plain_exact {
+                        if !is_brett {
+                            non_brett_class01 += 1;
+                            promoted_non_brett_c1 += 1;
+                        }
+                        keyed.push((
+                            idx,
+                            1u8,
+                            rowid,
+                            pfad,
+                            id,
+                            typ,
+                            titel,
+                            0,
+                            rang,
+                            Some(anzeige),
+                        ));
+                    } else if need_class2 && has_trigram_share(&titel, &anzeige, &words) {
+                        if !is_brett {
+                            non_brett_class2 += 1;
+                        }
+                        keyed.push((
+                            idx,
+                            2u8,
+                            rowid,
+                            pfad,
+                            id,
+                            typ,
+                            titel,
+                            0,
+                            rang,
+                            Some(anzeige),
+                        ));
+                    }
+                }
+            }
 
-        // Phase 2: fetch `anzeige` only for the `<= limit` surviving hits, one at a time.
-        let mut out = Vec::with_capacity(keyed.len());
-        for (_, _, rowid, pfad, id, typ, titel, text_pos, rang) in keyed {
-            let anzeige: String = anzeige_stmt
-                .query_row([rowid], |r| r.get(0))
-                .optional()?
-                .unwrap_or_default();
-            let ausschnitt = if text_pos > 0 {
-                let byte_pos = folded_char_to_byte(&anzeige, (text_pos - 1) as usize, true);
-                excerpt_window(&anzeige, byte_pos)
-            } else {
-                excerpt(&anzeige, &needles)
-            };
-            out.push(Hit {
-                pfad,
-                id,
-                typ,
-                titel,
-                ausschnitt,
-                rang,
+            // Stable sort: non-boards first, then match class; bm25 order (`idx`) kept within each group.
+            keyed.sort_by_key(|(idx, class, _, _, _, typ, ..)| {
+                (typ.as_deref() == Some("brett"), *class, *idx)
             });
-        }
-        Ok(out)
+            keyed.truncate(limit);
+
+            // Phase 2: fetch `anzeige` only for the `<= limit` surviving hits not already loaded.
+            let mut out = Vec::with_capacity(keyed.len());
+            for (_, _, rowid, pfad, id, typ, titel, text_pos, rang, cached_anzeige) in keyed {
+                let anzeige = match cached_anzeige {
+                    Some(text) => text,
+                    None => anzeige_stmt
+                        .query_row([rowid], |r| r.get(0))
+                        .optional()?
+                        .unwrap_or_default(),
+                };
+                let ausschnitt = if text_pos > 0 {
+                    let byte_pos = folded_char_to_byte(&anzeige, (text_pos - 1) as usize, true);
+                    excerpt_window(&anzeige, byte_pos)
+                } else {
+                    excerpt(&anzeige, &needles)
+                };
+                out.push(Hit {
+                    pfad,
+                    id,
+                    typ,
+                    titel,
+                    ausschnitt,
+                    rang,
+                });
+            }
+            Ok(out)
+        })
     }
 
     /// Vault-relative paths of all files carrying this ID, the authoritative one first.
@@ -436,19 +575,20 @@ impl Index {
     /// a proposal with a borrowed ID into `eingang/`. Files in `eingang/` are untrusted and
     /// therefore always sort last, so they can never shadow a confirmed object.
     pub fn paths_of(&self, id: &str) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT pfad FROM docs WHERE id = ?1
-             ORDER BY (substr(pfad, 1, 8) = 'eingang/'), pfad",
-        )?;
-        let rows = stmt.query_map([id], |r| r.get(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<String>, _>>()?)
+        self.with_read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT pfad FROM docs WHERE id = ?1
+                 ORDER BY (substr(pfad, 1, 8) = 'eingang/'), pfad",
+            )?;
+            let rows = stmt.query_map([id], |r| r.get(0))?;
+            rows.collect::<std::result::Result<Vec<String>, _>>()
+        })
     }
 
     /// Number of indexed files.
     pub fn count(&self) -> Result<usize> {
-        let n: i64 = self
-            .conn
-            .query_row("SELECT count(*) FROM docs", [], |r| r.get(0))?;
+        let n: i64 =
+            self.with_read(|conn| conn.query_row("SELECT count(*) FROM docs", [], |r| r.get(0)))?;
         Ok(usize::try_from(n).unwrap_or(0))
     }
 
@@ -465,65 +605,64 @@ impl Index {
         }
         // Query only `docs` (using `idx_docs_titel` or the unique `pfad` index), filter/cap
         // to `limit` in Rust, and load `substr(anzeige, 1, 161)` only for those `<= limit` hits.
-        let mut stmt = if path.is_some() {
-            self.conn
-                .prepare("SELECT rowid, pfad, id, typ, titel FROM docs WHERE pfad = ?1")?
-        } else {
-            self.conn
-                .prepare("SELECT rowid, pfad, id, typ, titel FROM docs ORDER BY titel")?
-        };
-        let mut rows = if let Some(p) = path {
-            stmt.query([p])?
-        } else {
-            stmt.query([])?
-        };
-        // Done in Rust because SQLite's LIKE only ignores case for ASCII, not for "Ä".
-        let mut hits = Vec::new();
-        let mut best_count = 0usize;
-        while let Some(r) = rows.next()? {
-            let rowid: i64 = r.get(0)?;
-            let pfad: String = r.get(1)?;
-            let id: Option<String> = r.get(2)?;
-            let typ: Option<String> = r.get(3)?;
-            let titel: String = r.get(4)?;
-            let folded_titel = fold(&titel);
-            if !folded_titel.contains(&needle) {
-                continue;
+        self.with_read(|conn| {
+            let mut stmt = if path.is_some() {
+                conn.prepare("SELECT rowid, pfad, id, typ, titel FROM docs WHERE pfad = ?1")?
+            } else {
+                conn.prepare("SELECT rowid, pfad, id, typ, titel FROM docs ORDER BY titel")?
+            };
+            let mut rows = if let Some(p) = path {
+                stmt.query([p])?
+            } else {
+                stmt.query([])?
+            };
+            // Done in Rust because SQLite's LIKE only ignores case for ASCII, not for "Ä".
+            let mut hits = Vec::new();
+            let mut best_count = 0usize;
+            while let Some(r) = rows.next()? {
+                let rowid: i64 = r.get(0)?;
+                let pfad: String = r.get(1)?;
+                let id: Option<String> = r.get(2)?;
+                let typ: Option<String> = r.get(3)?;
+                let titel: String = r.get(4)?;
+                let folded_titel = fold(&titel);
+                if !folded_titel.contains(&needle) {
+                    continue;
+                }
+                let is_brett = typ.as_deref() == Some("brett");
+                let starts = folded_titel.starts_with(&needle);
+                if !is_brett && starts {
+                    best_count += 1;
+                }
+                hits.push((is_brett, !starts, rowid, pfad, id, typ, titel));
+                // Rows arrive ordered by `titel`, so once `limit` non-board prefix hits are
+                // collected, no later row can outrank them.
+                if best_count >= limit {
+                    break;
+                }
             }
-            let is_brett = typ.as_deref() == Some("brett");
-            let starts = folded_titel.starts_with(&needle);
-            if !is_brett && starts {
-                best_count += 1;
+            hits.sort_by_key(|(is_brett, not_starts, ..)| (*is_brett, *not_starts));
+            hits.truncate(limit);
+            let mut preview_stmt =
+                conn.prepare("SELECT substr(anzeige, 1, ?2) FROM suche WHERE rowid = ?1")?;
+            let preview_len = (SNIPPET_CHARS + 1) as i64;
+            let mut out = Vec::with_capacity(hits.len());
+            for (_, _, rowid, pfad, id, typ, titel) in hits {
+                let preview: String = preview_stmt
+                    .query_row(params![rowid, preview_len], |r| r.get(0))
+                    .optional()?
+                    .unwrap_or_default();
+                out.push(Hit {
+                    pfad,
+                    id,
+                    typ,
+                    titel,
+                    ausschnitt: excerpt(&preview, &[]),
+                    rang: 0.0,
+                });
             }
-            hits.push((is_brett, !starts, rowid, pfad, id, typ, titel));
-            // Rows arrive ordered by `titel`, so once `limit` non-board prefix hits are
-            // collected, no later row can outrank them.
-            if best_count >= limit {
-                break;
-            }
-        }
-        hits.sort_by_key(|(is_brett, not_starts, ..)| (*is_brett, *not_starts));
-        hits.truncate(limit);
-        let mut preview_stmt = self
-            .conn
-            .prepare("SELECT substr(anzeige, 1, ?2) FROM suche WHERE rowid = ?1")?;
-        let preview_len = (SNIPPET_CHARS + 1) as i64;
-        let mut out = Vec::with_capacity(hits.len());
-        for (_, _, rowid, pfad, id, typ, titel) in hits {
-            let preview: String = preview_stmt
-                .query_row(params![rowid, preview_len], |r| r.get(0))
-                .optional()?
-                .unwrap_or_default();
-            out.push(Hit {
-                pfad,
-                id,
-                typ,
-                titel,
-                ausschnitt: excerpt(&preview, &[]),
-                rang: 0.0,
-            });
-        }
-        Ok(out)
+            Ok(out)
+        })
     }
 
     /// Syncs the index with the files below `prefix` (`""` = whole vault).
@@ -539,74 +678,24 @@ impl Index {
         if prefix.is_empty() {
             on_disk.extend(scan(&self.root, &self.root.join(PDF_TEXTE))?);
         }
-
-        // Compare read-only first; open `BEGIN IMMEDIATE` only when at least one row changes.
-        let mut known: HashMap<String, (i64, i64)> = HashMap::new();
-        {
-            let mut stmt = self.conn.prepare(if prefix.is_empty() {
-                "SELECT pfad, mtime, groesse FROM docs WHERE ?1 = ''"
-            } else {
-                // The folder itself or anything below it, see `delete_below`.
-                "SELECT pfad, mtime, groesse FROM docs
-                 WHERE pfad = ?1 OR (pfad > ?1 || '/' AND pfad < ?1 || '0')"
-            })?;
-            let rows = stmt.query_map([prefix], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
-            for row in rows {
-                let (pfad, v): (String, (i64, i64)) = row?;
-                known.insert(pfad, v);
-            }
-        }
-
-        let present: HashSet<&str> = on_disk.iter().map(|(rel, _)| rel.as_str()).collect();
-        let deleted: Vec<&String> = known
-            .keys()
-            .filter(|p| !present.contains(p.as_str()))
-            .collect();
-        let mut changed = on_disk
-            .iter()
-            .filter(|(rel, st)| known.get(rel) != Some(&(st.mtime, st.size)));
-
-        // Avoid opening `BEGIN IMMEDIATE` when nothing changed (or when the only new files
-        // are skipped by `read_doc`, such as disguised binary `.md` files).
-        let first_write = if deleted.is_empty() {
-            let mut found = None;
-            for (rel, st) in changed.by_ref() {
-                let doc = read_doc(&self.root, rel, st);
-                if known.contains_key(rel) || doc.is_some() {
-                    found = Some((rel, doc));
-                    break;
-                }
-            }
-            match found {
-                Some(item) => Some(item),
-                None => return Ok(()),
-            }
-        } else {
-            None
+        self.ensure_conn()?;
+        let res = {
+            let mut guard = self.conn.borrow_mut();
+            refresh_prefix_conn(
+                guard.as_mut().expect("connection ensured"),
+                &self.root,
+                prefix,
+                &on_disk,
+            )
         };
-
-        let tx = write_tx(&mut self.conn)?;
-        for pfad in deleted {
-            delete_exact(&tx, pfad)?;
-        }
-        if let Some((rel, doc)) = first_write {
-            delete_exact(&tx, rel)?;
-            if let Some(doc) = doc {
-                insert(&tx, &doc)?;
+        match res {
+            Ok(()) => Ok(()),
+            Err(e) if is_corrupt(&e) => {
+                self.repair_and_rebuild()?;
+                Ok(())
             }
+            Err(e) => Err(e.into()),
         }
-        for (rel, st) in changed {
-            let doc = read_doc(&self.root, rel, st);
-            if !known.contains_key(rel) && doc.is_none() {
-                continue;
-            }
-            delete_exact(&tx, rel)?;
-            if let Some(doc) = doc {
-                insert(&tx, &doc)?;
-            }
-        }
-        tx.commit()?;
-        Ok(())
     }
 
     /// Vault-relative path with `/`, from a relative or absolute input.
@@ -689,36 +778,139 @@ impl Index {
 
     /// Reads the derived Cortex cache row for `ordner` (`cortexe/*.md` remains the single source of truth).
     pub fn cortex_cache_fuer_ordner(&self, ordner: &str) -> Result<Option<CortexCacheEintrag>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT pfad, id, datei_vault, ordner, art, hauptskriptum, form, dauer_min, termin,
-                    hilfsmittel_json, notenschluessel_json, notation_json, zweitskript_json,
-                    loesung_zu_json, ignorieren_json, aufgespart_json, entwurf
-             FROM cortex_cache
-             WHERE ordner = ?1
-             ORDER BY pfad
-             LIMIT 1",
-        )?;
-        Ok(stmt
-            .query_row([ordner], cortex_cache_aus_zeile)
-            .optional()?)
+        self.with_read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT pfad, id, datei_vault, ordner, art, hauptskriptum, form, dauer_min, termin,
+                        hilfsmittel_json, notenschluessel_json, notation_json, zweitskript_json,
+                        loesung_zu_json, ignorieren_json, aufgespart_json, entwurf
+                 FROM cortex_cache
+                 WHERE ordner = ?1
+                 ORDER BY pfad
+                 LIMIT 1",
+            )?;
+            stmt.query_row([ordner], cortex_cache_aus_zeile).optional()
+        })
     }
 
     /// Lists all derived Cortex cache rows, sorted by folder name.
     pub fn cortex_cache_alle(&self) -> Result<Vec<CortexCacheEintrag>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT pfad, id, datei_vault, ordner, art, hauptskriptum, form, dauer_min, termin,
-                    hilfsmittel_json, notenschluessel_json, notation_json, zweitskript_json,
-                    loesung_zu_json, ignorieren_json, aufgespart_json, entwurf
-             FROM cortex_cache
-             ORDER BY ordner, pfad",
-        )?;
-        let rows = stmt.query_map([], cortex_cache_aus_zeile)?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row?);
-        }
-        Ok(out)
+        self.with_read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT pfad, id, datei_vault, ordner, art, hauptskriptum, form, dauer_min, termin,
+                        hilfsmittel_json, notenschluessel_json, notation_json, zweitskript_json,
+                        loesung_zu_json, ignorieren_json, aufgespart_json, entwurf
+                 FROM cortex_cache
+                 ORDER BY ordner, pfad",
+            )?;
+            let rows = stmt.query_map([], cortex_cache_aus_zeile)?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
     }
+}
+
+/// Is `rel` indexed with exactly this mtime and size?
+fn is_current_conn(conn: &Connection, rel: &str, st: &FileStat) -> rusqlite::Result<bool> {
+    conn.prepare_cached("SELECT 1 FROM docs WHERE pfad = ?1 AND mtime = ?2 AND groesse = ?3")?
+        .exists(params![rel, st.mtime, st.size])
+}
+
+/// Clears all index tables and inserts all scanned files in one write transaction.
+fn populate_fresh(
+    conn: &mut Connection,
+    root: &Path,
+    files: &[(String, FileStat)],
+) -> rusqlite::Result<usize> {
+    let tx = write_tx(conn)?;
+    tx.execute("DELETE FROM suche", [])?;
+    tx.execute("DELETE FROM docs", [])?;
+    tx.execute("DELETE FROM cortex_cache", [])?;
+    let mut count = 0;
+    for (rel, stat) in files {
+        if let Some(doc) = read_doc(root, rel, stat) {
+            insert(&tx, &doc)?;
+            count += 1;
+        }
+    }
+    tx.commit()?;
+    Ok(count)
+}
+
+/// Compares `on_disk` against `docs` read-only and opens `BEGIN IMMEDIATE` only if rows change.
+fn refresh_prefix_conn(
+    conn: &mut Connection,
+    root: &Path,
+    prefix: &str,
+    on_disk: &[(String, FileStat)],
+) -> rusqlite::Result<()> {
+    let mut known: HashMap<String, (i64, i64)> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(if prefix.is_empty() {
+            "SELECT pfad, mtime, groesse FROM docs WHERE ?1 = ''"
+        } else {
+            // The folder itself or anything below it, see `delete_below`.
+            "SELECT pfad, mtime, groesse FROM docs
+             WHERE pfad = ?1 OR (pfad > ?1 || '/' AND pfad < ?1 || '0')"
+        })?;
+        let rows = stmt.query_map([prefix], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+        for row in rows {
+            let (pfad, v): (String, (i64, i64)) = row?;
+            known.insert(pfad, v);
+        }
+    }
+
+    let present: HashSet<&str> = on_disk.iter().map(|(rel, _)| rel.as_str()).collect();
+    let deleted: Vec<&String> = known
+        .keys()
+        .filter(|p| !present.contains(p.as_str()))
+        .collect();
+    let mut changed = on_disk
+        .iter()
+        .filter(|(rel, st)| known.get(rel) != Some(&(st.mtime, st.size)));
+
+    // Avoid opening `BEGIN IMMEDIATE` when nothing changed (or when the only new files
+    // are skipped by `read_doc`, such as disguised binary `.md` files).
+    let first_write = if deleted.is_empty() {
+        let mut found = None;
+        for (rel, st) in changed.by_ref() {
+            let doc = read_doc(root, rel, st);
+            if known.contains_key(rel) || doc.is_some() {
+                found = Some((rel, doc));
+                break;
+            }
+        }
+        match found {
+            Some(item) => Some(item),
+            None => return Ok(()),
+        }
+    } else {
+        None
+    };
+
+    let tx = write_tx(conn)?;
+    for pfad in deleted {
+        delete_exact(&tx, pfad)?;
+    }
+    if let Some((rel, doc)) = first_write {
+        delete_exact(&tx, rel)?;
+        if let Some(doc) = doc {
+            insert(&tx, &doc)?;
+        }
+    }
+    for (rel, st) in changed {
+        let doc = read_doc(root, rel, st);
+        if !known.contains_key(rel) && doc.is_none() {
+            continue;
+        }
+        delete_exact(&tx, rel)?;
+        if let Some(doc) = doc {
+            insert(&tx, &doc)?;
+        }
+    }
+    tx.commit()
 }
 
 /// Derived SQLite cache entry for a `cortexe/*.md` file (WF6, #2725).
@@ -787,10 +979,10 @@ thread_local! {
 /// and writes later fails with SQLITE_BUSY at once when another process wrote in between,
 /// without waiting for the busy timeout. (A free function so callers can keep borrowing
 /// other fields of the index while the transaction is open.)
-fn write_tx(conn: &mut Connection) -> Result<rusqlite::Transaction<'_>> {
+fn write_tx(conn: &mut Connection) -> rusqlite::Result<rusqlite::Transaction<'_>> {
     #[cfg(test)]
     WRITE_TX_COUNT.set(WRITE_TX_COUNT.get() + 1);
-    Ok(conn.transaction_with_behavior(TransactionBehavior::Immediate)?)
+    conn.transaction_with_behavior(TransactionBehavior::Immediate)
 }
 
 /// `\\?\C:\x` becomes `C:\x`, `\\?\UNC\srv\share` becomes `\\srv\share`; other paths are unchanged.
@@ -802,6 +994,35 @@ pub(crate) fn strip_verbatim(path: &Path) -> PathBuf {
         PathBuf::from(rest)
     } else {
         path.to_path_buf()
+    }
+}
+
+/// Opens `db` under `index.lock`, retrying on `SQLITE_BUSY` and replacing once on stale/corrupt.
+fn open_db_with_retry(db: &Path) -> Result<Connection> {
+    let mut replaced = false;
+    let mut attempt = 0;
+    loop {
+        match open_db(db) {
+            Ok(conn) => return Ok(conn),
+            Err(DbError::Fatal(e)) => return Err(e),
+            Err(DbError::Busy(e)) => {
+                attempt += 1;
+                if attempt >= OPEN_ATTEMPTS {
+                    return Err(e);
+                }
+                std::thread::sleep(Duration::from_millis(50 * u64::from(attempt)));
+            }
+            Err(DbError::Stale(m)) => {
+                if replaced {
+                    return Err(Error::Index(m));
+                }
+                // Wrong version or damaged file: the cache is worthless, start over.
+                // `open_db` has dropped its connection by now, which Windows requires
+                // before the file can be deleted.
+                replaced = true;
+                remove_db_files(db);
+            }
+        }
     }
 }
 
@@ -828,7 +1049,9 @@ fn open_db(db: &Path) -> std::result::Result<Connection, DbError> {
             "index version {version} is not {INDEX_VERSION}"
         )));
     }
-    // O(1) table probes catch missing or corrupt tables without `PRAGMA quick_check` or full scans.
+    // O(1) table probes catch missing tables and root/first-page corruption on open without
+    // `PRAGMA quick_check` or full scans. Deeper page corruption encountered later during
+    // queries or updates triggers `repair_and_rebuild` (never on `SQLITE_BUSY`).
     // Selecting a non-indexed column (`mtime`) forces reading the `docs` table B-tree itself.
     conn.query_row("SELECT mtime FROM docs LIMIT 1", [], |_| Ok(()))
         .optional()?;
@@ -922,7 +1145,7 @@ struct Doc {
     cortex: Option<CortexCacheEintrag>,
 }
 
-fn insert(tx: &rusqlite::Transaction<'_>, doc: &Doc) -> Result<()> {
+fn insert(tx: &rusqlite::Transaction<'_>, doc: &Doc) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO docs (pfad, id, typ, titel, mtime, groesse) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![doc.pfad, doc.id, doc.typ, doc.titel, doc.mtime, doc.size],
@@ -975,7 +1198,7 @@ fn insert(tx: &rusqlite::Transaction<'_>, doc: &Doc) -> Result<()> {
     Ok(())
 }
 
-fn delete_exact(tx: &rusqlite::Transaction<'_>, pfad: &str) -> Result<()> {
+fn delete_exact(tx: &rusqlite::Transaction<'_>, pfad: &str) -> rusqlite::Result<()> {
     let rowid: Option<i64> = tx
         .query_row("SELECT rowid FROM docs WHERE pfad = ?1", [pfad], |r| {
             r.get(0)
@@ -989,7 +1212,7 @@ fn delete_exact(tx: &rusqlite::Transaction<'_>, pfad: &str) -> Result<()> {
     Ok(())
 }
 
-fn delete_below(tx: &rusqlite::Transaction<'_>, dir: &str) -> Result<()> {
+fn delete_below(tx: &rusqlite::Transaction<'_>, dir: &str) -> rusqlite::Result<()> {
     // A range uses the index on `pfad`, and '%' or '_' in folder names mean nothing special.
     // '0' is the character right after '/', so the range holds exactly what starts with `dir/`.
     tx.execute(
@@ -2156,7 +2379,7 @@ umwandeln.";
     }
 
     fn count(idx: &Index) -> i64 {
-        idx.conn
+        idx.conn()
             .query_row("SELECT count(*) FROM docs", [], |r| r.get(0))
             .unwrap()
     }
@@ -2173,12 +2396,12 @@ umwandeln.";
         put(&v, "notizen/a.md", &note("Alpha", "Text"));
         let mut idx = built(&v);
         // Plant a marker in the stored row: a re-read would overwrite it.
-        idx.conn
+        idx.conn()
             .execute("UPDATE docs SET typ = 'marker'", [])
             .unwrap();
         idx.refresh().unwrap();
         let typ: String = idx
-            .conn
+            .conn()
             .query_row("SELECT typ FROM docs", [], |r| r.get(0))
             .unwrap();
         assert_eq!(typ, "marker");
@@ -2415,17 +2638,17 @@ umwandeln.";
         let (_d, v) = vault();
         let idx = Index::open(&v).unwrap();
         let mode: String = idx
-            .conn
+            .conn()
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
             .unwrap();
         assert_eq!(mode, "wal");
         let sync: i64 = idx
-            .conn
+            .conn()
             .query_row("PRAGMA synchronous", [], |r| r.get(0))
             .unwrap();
         assert_eq!(sync, 1, "NORMAL");
         let pk: i64 = idx
-            .conn
+            .conn()
             .query_row(
                 "SELECT pk FROM pragma_table_info('docs') WHERE name = 'rowid'",
                 [],
@@ -2921,12 +3144,12 @@ umwandeln.";
             f.set_modified(zeit).unwrap();
         };
         let marker = |idx: &Index| {
-            idx.conn
+            idx.conn()
                 .execute("UPDATE docs SET typ = 'marker'", [])
                 .unwrap();
         };
         let typ = |idx: &Index| -> String {
-            idx.conn
+            idx.conn()
                 .query_row("SELECT typ FROM docs", [], |r| r.get(0))
                 .unwrap()
         };
@@ -3147,7 +3370,7 @@ umwandeln.";
         put(&v, "notizen/a.md", &note("Alpha", "Text"));
         let idx = built(&v);
         let version: i64 = idx
-            .conn
+            .conn()
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
         assert_eq!(version, 6);
@@ -3161,8 +3384,8 @@ umwandeln.";
             .unwrap()
             .is_some()
         };
-        assert!(has_index(&idx.conn, "idx_docs_titel"));
-        assert!(has_index(&idx.conn, "idx_docs_id"));
+        assert!(has_index(&idx.conn(), "idx_docs_titel"));
+        assert!(has_index(&idx.conn(), "idx_docs_id"));
         drop(idx);
 
         // Downgrading user_version to 5 must trigger a clean rebuild to v6.
@@ -3173,23 +3396,23 @@ umwandeln.";
         let mut idx = Index::open(&v).unwrap();
         assert_eq!(count(&idx), 0);
         let version: i64 = idx
-            .conn
+            .conn()
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
         assert_eq!(version, 6);
-        assert!(has_index(&idx.conn, "idx_docs_titel"));
-        assert!(has_index(&idx.conn, "idx_docs_id"));
+        assert!(has_index(&idx.conn(), "idx_docs_titel"));
+        assert!(has_index(&idx.conn(), "idx_docs_id"));
         idx.refresh().unwrap();
         assert_eq!(count(&idx), 1);
 
         // Flush into main DB file, then corrupt a B-tree page (SQLITE_CORRUPT, valid header).
-        idx.conn
+        idx.conn()
             .query_row("PRAGMA journal_mode = DELETE", [], |r| {
                 r.get::<_, String>(0)
             })
             .unwrap();
         let page_size: usize = idx
-            .conn
+            .conn()
             .query_row("PRAGMA page_size", [], |r| r.get::<_, i64>(0))
             .unwrap() as usize;
         drop(idx);
@@ -3374,6 +3597,234 @@ umwandeln.";
         assert!(
             win_ms < window_budget,
             "excerpt_window on ~1 MiB doc took {win_ms:?}, expected < {window_budget:?}"
+        );
+    }
+
+    #[test]
+    fn plain_exact_with_better_bm25_beats_later_folded_exact_hit() {
+        let (_d, v) = vault();
+        // `laenge.md` has folded text `"laenge"` (`instr(s.text, "lange") == 0`), so it lands in
+        // `unresolved`, while repeating `"Länge"` gives it a better FTS5 BM25 rank (`idx = 0`)
+        // than `solange.md` (`idx = 1`, `instr(s.text, "lange") > 0`).
+        put(
+            &v,
+            "notizen/laenge.md",
+            &note(
+                "Kette",
+                "Länge der Kette, Länge der Feder, Länge des Pendels.",
+            ),
+        );
+        put(
+            &v,
+            "notizen/solange.md",
+            &note(
+                "Pause",
+                "Solange wir warten, lesen wir noch viele andere Absätze über Mechanik, Optik und Akustik im Lehrbuch.",
+            ),
+        );
+        let idx = built(&v);
+
+        let top1 = idx.search("Lange", 1).unwrap();
+        assert_eq!(paths(&top1), ["notizen/laenge.md"]);
+        assert!(
+            top1[0].ausschnitt.contains("Länge"),
+            "excerpt should highlight plain-umlaut match: {}",
+            top1[0].ausschnitt
+        );
+
+        let top2 = idx.search("Lange", 2).unwrap();
+        assert_eq!(paths(&top2), ["notizen/laenge.md", "notizen/solange.md"]);
+    }
+
+    #[test]
+    fn deep_page_corruption_self_heals_on_read_and_write_paths() {
+        let (_d, v) = vault();
+        let target_id = "01JC8Z5Q6V3T9X0M2K4N7R8119";
+        let filler = "Thermodynamik, Elektrodynamik und Quantenmechanik im Detail. ".repeat(10);
+        // 120 notes with 26-char IDs and ~60-char titles ensure `docs`, `idx_docs_id`, and
+        // `suche` each span multiple B-tree leaf pages (> 4 KiB each).
+        for i in 0..120 {
+            let id = format!("01JC8Z5Q6V3T9X0M2K4N7R8{i:03}");
+            let title =
+                format!("Ausfuehrliches Physik-Skriptum Kapitel {i:03} Grundlagen und Herleitung");
+            let extra = if i == 119 {
+                "Zielwort: Magnetohydrodynamik."
+            } else {
+                "Regulaerer Abschnitt mit Inhalt."
+            };
+            let content = format!(
+                "---\nid: {id}\ntyp: notiz\nschema: 1\ntitel: {title}\n---\n{filler}\n{extra}\n"
+            );
+            put(&v, &format!("notizen/doc-{i:03}.md"), &content);
+        }
+
+        // Build and checkpoint the multi-page DB once, then reuse `clean` for each corruption case.
+        let mut init = Index::open(&v).unwrap();
+        assert_eq!(init.rebuild().unwrap(), 120);
+        init.conn()
+            .query_row("PRAGMA journal_mode = DELETE", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap();
+        let page_size: usize = init
+            .conn()
+            .query_row("PRAGMA page_size", [], |r| r.get::<_, i64>(0))
+            .unwrap() as usize;
+        let page_count: usize = init
+            .conn()
+            .query_row("PRAGMA page_count", [], |r| r.get::<_, i64>(0))
+            .unwrap() as usize;
+        drop(init);
+        assert!(page_count >= 20, "need multi-page DB, got {page_count}");
+        let clean = fs::read(db_path(&v)).unwrap();
+
+        // Finds a single non-root page whose corruption passes the O(1) `open_db` probes but
+        // triggers `SQLITE_CORRUPT` on `probe` (proving runtime self-healing, not open-time).
+        let corrupt_page_for =
+            |label: &str, probe: &dyn Fn(&Connection) -> rusqlite::Result<()>| {
+                let mut corrupt_bytes = None;
+                for page in (1..page_count).rev() {
+                    let mut bytes = clean.clone();
+                    for b in &mut bytes[page * page_size..(page + 1) * page_size] {
+                        *b = 0xFF;
+                    }
+                    remove_db_files(&db_path(&v));
+                    fs::write(db_path(&v), &bytes).unwrap();
+                    let Ok(raw) = Connection::open(db_path(&v)) else {
+                        continue;
+                    };
+                    let o1_ok = raw
+                        .query_row("SELECT mtime FROM docs LIMIT 1", [], |_| Ok(()))
+                        .optional()
+                        .is_ok()
+                        && raw
+                            .query_row("SELECT rowid FROM suche LIMIT 1", [], |_| Ok(()))
+                            .optional()
+                            .is_ok()
+                        && raw
+                            .query_row("SELECT id FROM cortex_cache LIMIT 1", [], |_| Ok(()))
+                            .optional()
+                            .is_ok();
+                    if !o1_ok {
+                        continue;
+                    }
+                    let probe_res = probe(&raw);
+                    drop(raw);
+                    if let Err(ref e) = probe_res {
+                        if is_corrupt(e) {
+                            corrupt_bytes = Some(bytes);
+                            break;
+                        }
+                    }
+                }
+                let bytes = corrupt_bytes.unwrap_or_else(|| {
+                    panic!("failed to find a deep page that passes open_db but corrupts `{label}`")
+                });
+                remove_db_files(&db_path(&v));
+                fs::write(db_path(&v), &bytes).unwrap();
+                // Confirm `open_db` itself accepts the corrupted file (O(1) probes pass).
+                assert!(open_db(&db_path(&v)).is_ok());
+                remove_db_files(&db_path(&v));
+                fs::write(db_path(&v), &bytes).unwrap();
+            };
+
+        let drain = |c: &Connection, sql: &str| -> rusqlite::Result<()> {
+            let mut stmt = c.prepare(sql)?;
+            let mut rows = stmt.query([])?;
+            while rows.next()?.is_some() {}
+            Ok(())
+        };
+
+        // 1. Self-heal on `search` (read path) after O(1) `Index::open`.
+        corrupt_page_for("search", &|c| {
+            drain(
+                c,
+                "SELECT rowid FROM suche WHERE suche MATCH '\"mag\" OR \"agn\"'",
+            )
+        });
+        let idx = Index::open(&v).unwrap();
+        let hits = idx.search("Magnetohydrodynamik", 5).unwrap();
+        assert_eq!(paths(&hits), ["notizen/doc-119.md"]);
+        assert_eq!(
+            idx.conn()
+                .query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "ok"
+        );
+        drop(idx);
+
+        // 2. Self-heal on `refresh` (read-only scan of `docs`).
+        corrupt_page_for("refresh", &|c| {
+            drain(c, "SELECT pfad, mtime, groesse FROM docs")
+        });
+        let mut idx = Index::open(&v).unwrap();
+        idx.refresh().unwrap();
+        assert_eq!(
+            paths(&idx.search("Magnetohydrodynamik", 5).unwrap()),
+            ["notizen/doc-119.md"]
+        );
+        assert_eq!(
+            idx.conn()
+                .query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "ok"
+        );
+        drop(idx);
+
+        // 3. Self-heal on `rebuild`.
+        corrupt_page_for("rebuild", &|c| {
+            c.execute_batch("BEGIN")?;
+            let res = c.execute("DELETE FROM suche", []);
+            let _ = c.execute_batch("ROLLBACK");
+            res.map(|_| ())
+        });
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(idx.rebuild().unwrap(), 120);
+        assert_eq!(
+            paths(&idx.search("Magnetohydrodynamik", 5).unwrap()),
+            ["notizen/doc-119.md"]
+        );
+        assert_eq!(
+            idx.conn()
+                .query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "ok"
+        );
+        drop(idx);
+
+        // 4. Self-heal on `paths_of`.
+        corrupt_page_for("paths_of", &|c| {
+            let mut stmt = c.prepare("SELECT pfad FROM docs WHERE id = ?1")?;
+            let mut rows = stmt.query([target_id])?;
+            while rows.next()?.is_some() {}
+            Ok(())
+        });
+        let idx = Index::open(&v).unwrap();
+        assert_eq!(idx.paths_of(target_id).unwrap(), ["notizen/doc-119.md"]);
+        assert_eq!(
+            idx.conn()
+                .query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "ok"
+        );
+        drop(idx);
+
+        // 5. SQLITE_BUSY must still report an error and never delete/replace the database.
+        let mut idx = Index::open(&v).unwrap();
+        let blocker = Connection::open(db_path(&v)).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        put(&v, "notizen/extra.md", &note("Extra", "Neu"));
+        let busy_err = idx.refresh().unwrap_err();
+        assert!(
+            matches!(busy_err, Error::Index(_)),
+            "expected Index busy error, got {busy_err:?}"
+        );
+        blocker.execute_batch("ROLLBACK").unwrap();
+        drop(blocker);
+        assert_eq!(
+            idx.count().unwrap(),
+            120,
+            "busy error must not have wiped the existing database"
         );
     }
 }
