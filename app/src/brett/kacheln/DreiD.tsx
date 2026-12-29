@@ -51,13 +51,13 @@ const FARB_TOKEN: Record<Farbe, string> = {
 };
 
 const FARB_FALLBACK: Record<Farbe, string> = {
-  accent: "#2b55a3",
-  gruen: "#2e6b61",
-  orange: "#8a5f17",
+  accent: "#4a5d4e",
+  gruen: "#2a6661",
+  orange: "#855715",
   pink: "#8a4a3a",
-  rot: "#b02f25",
-  ink: "#1d2024",
-  muted: "#5d636b",
+  rot: "#a3402f",
+  ink: "#1a1d23",
+  muted: "#5c636e",
   gelb: "#766117",
   blau: "#44668f",
   himmelblau: "#366a86",
@@ -282,14 +282,14 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
     const kantenGeo = new THREE.EdgesGeometry(boxGeo);
     boxGeo.dispose();
     const rahmenMat = new THREE.LineBasicMaterial({
-      color: cssToken(host, "--rule", "#d3d6d0"),
+      color: cssToken(host, "--rule", "#cdd1d5"),
       transparent: true,
       opacity: 0.75,
     });
     gl.gruppe.add(new THREE.LineSegments(kantenGeo, rahmenMat));
 
     const achsenMat = new THREE.LineBasicMaterial({
-      color: cssToken(host, "--muted", "#5d636b"),
+      color: cssToken(host, "--muted", "#5c636e"),
       transparent: true,
       opacity: 0.55,
     });

@@ -231,11 +231,6 @@
     background-position: 0 0;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .lektion-balken {
-    animation: none;
-  }
-}
 /* What he does while preparing, line by line: each comes in from above, runs, gets its tick and
    stays (4. 12.). */
 .lektion-schritte {

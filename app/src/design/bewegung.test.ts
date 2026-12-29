@@ -4,10 +4,7 @@ import { describe, expect, it } from "vitest";
 // Decided 30. 11.: his desktop has animations off, so every browser reports prefers-reduced-motion and
 // the app stood still. Movement follows the app's own switch "Weniger Bewegung" (data-anim on <html>).
 describe("movement follows the app's own setting", () => {
-  const css = readdirSync("src", { recursive: true, encoding: "utf8" })
-    .filter((d) => d.endsWith(".css"))
-    // shortcut: brett/ belongs to pieces built at the same time (0.8.9 H2, H5); its one query moves over after them.
-    .filter((d) => !d.startsWith("brett/"));
+  const css = readdirSync("src", { recursive: true, encoding: "utf8" }).filter((d) => d.endsWith(".css"));
 
   it("asks the system nowhere in the styles", () => {
     expect(css.length).toBeGreaterThan(20);

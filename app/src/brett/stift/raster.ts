@@ -27,9 +27,9 @@ export interface RasterStil {
 }
 
 const STANDARD_RASTER_STIL: RasterStil = {
-  hintergrund: "#ffffff",
-  linie: "#d4d4d8",
-  punkt: "#a1a1aa",
+  hintergrund: "#fbfcfc",
+  linie: "#cdd1d5",
+  punkt: "#5c636e",
   abstand: RASTER_ABSTAND_PX,
   dpr: 1,
 };
