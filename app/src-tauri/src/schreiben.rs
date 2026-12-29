@@ -564,6 +564,9 @@ pub async fn schreiben_ki(
         Ok(w) => w,
         Err(e) => return Ok(fehler(e)),
     };
+    if let Err(m) = crate::pruefung::pruefe_tutor_nicht_stumm(&vault) {
+        return Ok(fehler(m));
+    }
     if state.waehle_qualitaet(qualitaet) && woerter {
         if let Some(l) = liste_arc.as_deref() {
             let eigene = eigene_von(&app_state);

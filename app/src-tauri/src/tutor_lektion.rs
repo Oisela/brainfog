@@ -953,7 +953,10 @@ where
     else {
         return Ok(None);
     };
-    match ki_fragen(vault, kontext).await {
+    let vault_pruef = vault.clone();
+    let ergebnis = ki_fragen(vault, kontext).await;
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault_pruef)?;
+    match ergebnis {
         Ok(m) => {
             merke_fach_fragen(&m.fragen);
             Ok(Some(m))
@@ -1045,14 +1048,16 @@ where
     } else {
         punkte
     };
-    match ki_pruefen(
+    let vault_pruef = vault.clone();
+    let ergebnis = ki_pruefen(
         vault,
         thema_titel.to_string(),
         gepruefte_punkte.clone(),
         kombiniert.clone(),
     )
-    .await
-    {
+    .await;
+    crate::pruefung::pruefe_tutor_nicht_stumm(&vault_pruef)?;
+    match ergebnis {
         Ok(r) => Ok(r),
         Err(_) => Ok(vorbereitung::messen::feynman_pruefen_lokal(
             &gepruefte_punkte,
@@ -3004,6 +3009,129 @@ mod tests {
             },
         ))
         .unwrap_err();
+        assert!(err_f.contains("stummgeschaltet"), "{err_f}");
+    }
+
+    #[test]
+    fn pruefungsstart_waehrend_messen_ki_propagiert_stummfehler() {
+        let vorbereiten = || {
+            let dir = tempfile::tempdir().unwrap();
+            let vault = Vault::init(dir.path()).unwrap();
+            vault.set_device("pc").unwrap();
+            let fach =
+                lern_core::objekte::create(&vault, lern_core::objekte::Typ::Fach, "Physik", None)
+                    .unwrap();
+            let state = AppState::default();
+            crate::open_vault(&state, dir.path()).unwrap();
+            let erg = crate::pruefung::import_speichern_von(
+                &state,
+                &lern_core::altpruefung_import::ImportEntwurf {
+                    fach: fach.id().unwrap().to_string(),
+                    titel: "Klausur TOCTOU Messen".into(),
+                    datum: None,
+                    pruefer: None,
+                    dauer_min: Some(90),
+                    hilfsmittel: Vec::new(),
+                    pdf_pfad: None,
+                    aufgespart: true,
+                    aufgaben: vec![lern_core::altpruefung_import::ImportAufgabe {
+                        nr: "1".into(),
+                        titel: "Aufgabe 1".into(),
+                        punkte: 10.0,
+                        thema: None,
+                        pdf_seite: None,
+                        text: None,
+                    }],
+                },
+            )
+            .unwrap();
+            (dir, state, erg.id.to_string())
+        };
+        let start_optionen = || lern_core::probepruefung::ProbeStartOptionen {
+            limit_min: None,
+            zeit_aktiv: false,
+            schreib_modus: Some("app".into()),
+            zwischen_korrektur: false,
+            brett_id: None,
+        };
+        let wunsch = serde_json::json!({
+            "was": "Gauß",
+            "stil": { "sprache": "normal", "naehe": "genau", "genauigkeit": "normal" }
+        });
+
+        let (_dir_m, state_m, pruefung_m) = vorbereiten();
+        // Offline failure without an active exam keeps returning Ok(None).
+        let offline_m = tauri::async_runtime::block_on(messen_fragen_von(
+            &state_m,
+            vorbereitung::Was::Lektion,
+            &wunsch,
+            |_, _| async { Err("offline".into()) },
+        ))
+        .unwrap();
+        assert!(offline_m.is_none());
+
+        // Exam starting during `ki_fragen` must propagate the mute error instead of Ok(None).
+        let ki_fragen_lief = std::cell::Cell::new(false);
+        let err_m = tauri::async_runtime::block_on(messen_fragen_von(
+            &state_m,
+            vorbereitung::Was::Lektion,
+            &wunsch,
+            |_, _| async {
+                ki_fragen_lief.set(true);
+                crate::pruefung::probe_starten_optionen_von(
+                    &state_m,
+                    &pruefung_m,
+                    &start_optionen(),
+                )
+                .unwrap();
+                Err("abgebrochen".into())
+            },
+        ))
+        .unwrap_err();
+        assert!(ki_fragen_lief.get());
+        assert!(err_m.contains("stummgeschaltet"), "{err_m}");
+
+        let (_dir_f, state_f, pruefung_f) = vorbereiten();
+        let punkte = vec![vorbereitung::messen::FeynmanPunkt {
+            id: "p1".into(),
+            frage: "Was ist Impuls?".into(),
+            erwartet: "Masse mal Geschwindigkeit".into(),
+        }];
+        // Offline failure without an active exam keeps falling back to local evaluation.
+        let offline_f = tauri::async_runtime::block_on(messen_feynman_pruefen_von(
+            &state_f,
+            "thema-1",
+            "Mechanik",
+            punkte.clone(),
+            "Impuls ist Masse mal Geschwindigkeit.",
+            None,
+            |_, _, _, _| async { Err("offline".into()) },
+        ))
+        .unwrap();
+        assert!(!offline_f.mit_ki);
+
+        // Exam starting during `ki_pruefen` must propagate the mute error instead of local fallback.
+        let ki_feynman_lief = std::cell::Cell::new(false);
+        let err_f = tauri::async_runtime::block_on(messen_feynman_pruefen_von(
+            &state_f,
+            "thema-1",
+            "Mechanik",
+            punkte,
+            "Impuls ist Masse mal Geschwindigkeit.",
+            None,
+            |_, _, _, _| async {
+                ki_feynman_lief.set(true);
+                crate::pruefung::probe_starten_optionen_von(
+                    &state_f,
+                    &pruefung_f,
+                    &start_optionen(),
+                )
+                .unwrap();
+                Err("abgebrochen".into())
+            },
+        ))
+        .unwrap_err();
+        assert!(ki_feynman_lief.get());
         assert!(err_f.contains("stummgeschaltet"), "{err_f}");
     }
 }
