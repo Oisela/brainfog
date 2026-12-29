@@ -154,6 +154,6 @@
 .version-marke.live,
 .version-marke.live:hover,
 .version-marke.live:focus-visible {
-  color: #b3261e;
+  color: var(--bad);
   font-weight: 700;
 }
