@@ -69,6 +69,22 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
   });
 
   it("steps forward/back with ‹/› and keeps PDF and Lektion Tafel strictly isolated by context", async () => {
+    hansKachelBus.setzeKacheln(
+      [
+        { id: "T-D-1", kurz: "Kachel 1", titel: "Skizze 1", art: "html", html: "<p>Eins</p>" },
+        {
+          id: "T-D-2",
+          kurz: "Kachel 2",
+          titel: "Skizze 2",
+          art: "html",
+          html: "<p>Zwei</p>",
+          zeiger: [{ ziel: "kachel", x: 50, y: 50, text: "Punkt 1" }],
+        },
+        { id: "T-D-3", kurz: "Kachel 3", titel: "Skizze 3", art: "html", html: "<p>Drei</p>" },
+      ],
+      1,
+      "dateien",
+    );
     hansKachelBus.oeffne(1, { zeiger: true, kontext: "dateien" });
     expect(hansKachelBus.standFuer("dateien").offen).toBe(true);
     expect(hansKachelBus.standFuer("tutor").offen).toBe(false);
@@ -103,7 +119,11 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
   });
 
   it("hides Lektion badge and '↓ In Lektion' on plain Tutor without active Lektion/Übung and puts title on full-width row (#1690)", async () => {
-    hansKachelBus.oeffne(1, { kontext: "tutor" });
+    hansKachelBus.setzeKacheln(
+      [{ id: "T-1690", kurz: "Hamilton", titel: "Hamilton-Operator", art: "html", html: "<p>H</p>" }],
+      0,
+      "tutor",
+    );
     await act(async () => {
       root.render(<HansKachelBuehne stand={hansKachelBus.standFuer("tutor")} kontext="tutor" />);
     });
@@ -113,12 +133,35 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
     expect(box.textContent).not.toContain("↓ In Lektion");
     // Title sits outside .hans-kachel-kopf-oben so controls never crush it to "G…".
     const titel = box.querySelector(".hans-kachel-titel")!;
-    expect(titel.textContent).toBe("Grenzfläche & Brewster-Winkel");
+    expect(titel.textContent).toBe("Hamilton-Operator");
     expect(titel.closest(".hans-kachel-kopf-oben")).toBeNull();
 
     const css = readFileSync(resolve(__dirname, "./hans-leiste.css"), "utf8");
     expect(css).toMatch(/\.hans-kachel-kopf\s*\{[^}]*flex-direction:\s*column;/s);
     expect(css).toMatch(/\.hans-kachel-titel\s*\{[^}]*display:\s*block;/s);
+  });
+
+  it("never leaks Brewster/Snellius demo tiles in real dateien or free-whiteboard tutor sessions (BF-T22)", async () => {
+    for (const kontext of ["dateien", "tutor"] as const) {
+      hansKachelBus.zuruecksetzen();
+      hansKachelBus.oeffne(1, { kontext });
+      await act(async () => {
+        root.render(<HansKachelBuehne stand={hansKachelBus.standFuer(kontext)} kontext={kontext} />);
+      });
+      expect(box.querySelector('[data-testid="hans-kachel-leer"]')).not.toBeNull();
+      expect(box.textContent).not.toContain("Brewster");
+      expect(box.textContent).not.toContain("Snellius");
+    }
+
+    // Loading html placeholder (before tafel_quelle resolves) also shows clean loading state, never Brewster.
+    hansKachelBus.setzeKacheln([{ id: "T-QM", kurz: "Hamilton", titel: "Hamilton", art: "html" }], 0, "dateien");
+    await act(async () => {
+      root.render(<HansKachelBuehne stand={hansKachelBus.standFuer("dateien")} kontext="dateien" />);
+    });
+    expect(box.querySelector(".hans-kachel-titel")?.textContent).toBe("Hamilton");
+    expect(box.querySelector('[data-testid="hans-kachel-leer"]')).not.toBeNull();
+    expect(box.textContent).not.toContain("Brewster");
+    expect(box.textContent).not.toContain("Snellius");
   });
 
   it("shows a clean empty Tafel at ~1/3 height when no tafel sketch is loaded yet", async () => {

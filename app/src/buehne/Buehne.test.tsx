@@ -20,6 +20,8 @@ import { useTutorFensterOffen } from "../tutor/frei/belegt";
 import { tutorBrett } from "../brett/seite";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { plan } from "../brett/lektion";
+import { planOrt } from "../brett/planOrt";
+import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 
 let sende: ((b: BuehnenGesendet) => void) | null = null;
 let mounts = 0;
@@ -1748,6 +1750,101 @@ describe("Bühne", () => {
         expect(hinweis()).toContain("„Tafel über Lektion“");
         expect(lernen()).not.toBeUndefined();
       });
+    });
+
+    it("routes zeige_tafel in dateien exclusively to inline HansKachelBuehne without stage overlay/banner or Brewster demo leak (BF-T22)", async () => {
+      hansKachelBus.zuruecksetzen();
+      tafelReiter.leere();
+      let resolveTafel!: (v: unknown) => void;
+      const alt = vi.mocked(invoke).getMockImplementation();
+      vi.mocked(invoke).mockImplementation(async (cmd: string, rawArgs?: unknown) => {
+        const args = rawArgs as { id?: string } | undefined;
+        if (cmd === "tafel_quelle" && args?.id === "T-QM") {
+          return new Promise((r) => {
+            resolveTafel = r;
+          });
+        }
+        return alt ? alt(cmd, rawArgs as never) : null;
+      });
+      try {
+        await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "5", ctrlKey: true, bubbles: true })));
+        expect(ziel.querySelector(".shell")?.getAttribute("data-ansicht")).toBe("dateien");
+
+        await befehl({ art: "tafel", tafel: "T-QM", titel: "Hamilton" });
+
+        // No duplicate floating stage overlay or Zeigen banner in dateien.
+        expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+        expect(hinweis()).toBeNull();
+        // While tafel_quelle is still pending: inline Tafel is open with "Hamilton", never Brewster/Snellius.
+        const kachel = ziel.querySelector('[data-testid="hans-kachel-buehne"]');
+        expect(kachel).not.toBeNull();
+        expect(kachel?.querySelector(".hans-kachel-titel")?.textContent).toBe("Hamilton");
+        expect(kachel?.textContent).not.toContain("Brewster");
+        expect(kachel?.textContent).not.toContain("Snellius");
+
+        await act(async () => {
+          resolveTafel({
+            tafel: { id: "T-QM", titel: "Hamilton", geruest: 1 },
+            html: "<p>H psi = E psi</p>",
+            skript: null,
+            daten: null,
+          });
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+        expect(hinweis()).toBeNull();
+        expect(ziel.querySelector('[data-testid="hans-kachel-buehne"] .hans-kachel-titel')?.textContent).toBe("Hamilton");
+        expect(ziel.querySelector('[data-testid="hans-kachel-buehne"]')?.textContent).not.toContain("Brewster");
+        expect(ziel.querySelector('[data-testid="hans-kachel-buehne"]')?.textContent).not.toContain("Snellius");
+      } finally {
+        if (alt) vi.mocked(invoke).mockImplementation(alt);
+        hansKachelBus.zuruecksetzen();
+        tafelReiter.leere();
+      }
+    });
+
+    it("opens inline HansKachelBuehne on a free whiteboard (planOrt === null) without a second stage overlay (BF-T22)", async () => {
+      hansKachelBus.zuruecksetzen();
+      tafelReiter.leere();
+      plan.leere();
+      const alt = vi.mocked(invoke).getMockImplementation();
+      vi.mocked(invoke).mockImplementation(async (cmd: string, rawArgs?: unknown) => {
+        const args = rawArgs as { id?: string } | undefined;
+        if (cmd === "tafel_quelle" && args?.id === "T-QM") {
+          return {
+            tafel: { id: "T-QM", titel: "Hamilton", geruest: 1 },
+            html: "<p>H psi = E psi</p>",
+            skript: null,
+            daten: null,
+          };
+        }
+        return alt ? alt(cmd, rawArgs as never) : null;
+      });
+      try {
+        await act(async () => {
+          tutorBrett.setze({ art: "brett", brett: "B-FREI-QM", titel: "Freies Whiteboard" });
+        });
+        expect(ansicht()).toBe("tutor");
+        expect(planOrt.stand()).toBeNull();
+
+        await befehl({ art: "tafel", tafel: "T-QM", titel: "Hamilton" });
+
+        expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+        expect(hinweis()).toBeNull();
+        const kachel = ziel.querySelector('[data-testid="hans-kachel-buehne"]');
+        expect(kachel).not.toBeNull();
+        expect(kachel?.querySelector(".hans-kachel-titel")?.textContent).toBe("Hamilton");
+        expect(kachel?.textContent).not.toContain("Brewster");
+        expect(kachel?.textContent).not.toContain("Snellius");
+        expect(hansKachelBus.standFuer("tutor").kacheln.some((k) => k.id === "T-QM")).toBe(true);
+      } finally {
+        if (alt) vi.mocked(invoke).mockImplementation(alt);
+        tutorBrett.setze(null);
+        hansKachelBus.zuruecksetzen();
+        tafelReiter.leere();
+      }
     });
   });
 });

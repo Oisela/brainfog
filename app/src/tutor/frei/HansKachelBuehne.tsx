@@ -180,6 +180,13 @@ function TafelKachelInhalt({
       />
     );
   }
+  if (kachel.art === "html") {
+    return (
+      <p className="hans-kachel-leer" data-testid="hans-kachel-leer">
+        Tafel wird geladen…
+      </p>
+    );
+  }
   if (kachel.art === "funktion" || kachel.art === "brewster") {
     return <EchteKachelVorschau typ={kachel.art} kompakt />;
   }
@@ -268,6 +275,11 @@ function EchteTutorMaus({
   );
 }
 
+/** True when `zeige_tafel` routes to the inline Tafel in `HansLeiste` instead of a floating `Buehne` overlay. */
+export function nutztInlineTafel(ansicht: string, hatBrett = tutorBrett.zustand() !== null): boolean {
+  return ansicht === "dateien" || (ansicht === "tutor" && hatBrett);
+}
+
 /**
  * Resizable unified HTML tile stage embedded directly in the top half of the real Tutor side column
  * (`HansLeiste.tsx`), directly above the real Tutor chat, with:
@@ -283,8 +295,7 @@ export function HansKachelBuehne({
   kontext?: string;
 }) {
   const ort = useSyncExternalStore(planOrt.abonniere, planOrt.stand, planOrt.stand);
-  const aktBrett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand, tutorBrett.zustand);
-  const istEchtesBrett = kontext === "tutor" && Boolean(aktBrett?.brett);
+  const istEchteSitzung = kontext === "dateien" || kontext === "tutor";
   const kontextLabel =
     stand.kontextLabel ?? (kontext === "tutor" && ort ? (ort.modus === "lektion" ? "Lektion" : "Übung") : undefined);
 
@@ -297,8 +308,8 @@ export function HansKachelBuehne({
   const ziehCleanupRef = useRef<(() => void) | null>(null);
   const uebernommenTimerRef = useRef<number | undefined>(undefined);
 
-  // #1894: in a real Vault lesson/exercise, never fall back to hardcoded Optik demo tiles.
-  const sichtbareKacheln = istEchtesBrett ? stand.kacheln.filter((k) => k.art === "html") : stand.kacheln;
+  // Never fall back to hardcoded Optik/Brewster demo tiles in real dateien/tutor sessions.
+  const sichtbareKacheln = istEchteSitzung ? stand.kacheln.filter((k) => k.art === "html") : stand.kacheln;
   const gesamt = sichtbareKacheln.length;
   const sicherIndex = gesamt > 0 ? Math.max(0, Math.min(gesamt - 1, stand.index)) : 0;
   const akt = gesamt > 0 ? (sichtbareKacheln[sicherIndex] ?? sichtbareKacheln[0]) : null;
@@ -363,7 +374,7 @@ export function HansKachelBuehne({
     };
   }, []);
 
-  if (!akt && !istEchtesBrett) return null;
+  if (!akt && !istEchteSitzung) return null;
 
   return (
     <section
