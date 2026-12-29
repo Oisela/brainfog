@@ -206,6 +206,44 @@ describe("KonfliktDialog", () => {
     expect(ziel.textContent).toContain("1 von 2");
   });
 
+  it("passes ist_binaer for binary conflicts and does not offer paragraph merge", async () => {
+    const binaerKonflikt: DateikonfliktDto = {
+      pfad: "anhang/skript.pdf",
+      lokal: "",
+      remote: "",
+      markiert: "",
+      bloecke: [],
+      ist_binaer: true,
+    };
+    const onGeloest = vi.fn();
+    await act(async () => {
+      root.render(
+        <KonfliktDialog
+          konflikte={[binaerKonflikt]}
+          onGeloest={onGeloest}
+          onSchliessen={vi.fn()}
+        />,
+      );
+    });
+    expect(ziel.textContent).toContain("anhang/skript.pdf");
+    expect(ziel.textContent).toContain("Diese Datei ist binär");
+    expect(ziel.textContent).not.toContain("Absatzweise zusammenführen");
+
+    await act(async () => {
+      klickKnopf(ziel, "Lokal behalten");
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(letzteEingabe).toEqual({
+      pfad: "anhang/skript.pdf",
+      lokal: "",
+      remote: "",
+      markiert: "",
+      loesung: { strategie: "lokal_behalten" },
+      ist_binaer: true,
+    });
+    expect(onGeloest).toHaveBeenCalledTimes(1);
+  });
+
   it("closes on Escape key", async () => {
     const onSchliessen = vi.fn();
     await act(async () => {

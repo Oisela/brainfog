@@ -610,7 +610,8 @@ fn zusammenfuehren_ausfuehren(
     Ok(())
 }
 
-fn remote_manifest_laden(
+/// Loads and verifies the remote Sync v2 manifest, decrypting it when E2E is enabled.
+pub fn remote_manifest_laden(
     speicher: &dyn SyncSpeicher,
     schluessel: Option<&SyncSchluessel>,
 ) -> Result<(SyncManifest, Option<String>)> {
@@ -702,7 +703,8 @@ fn datei_hochladen(
     })
 }
 
-fn eintrag_herunterladen(
+/// Downloads, decrypts, reassembles, and integrity-checks all chunks of a manifest entry.
+pub fn eintrag_herunterladen(
     speicher: &dyn SyncSpeicher,
     eintrag: &ManifestEintrag,
     schluessel: Option<&SyncSchluessel>,

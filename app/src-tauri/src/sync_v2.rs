@@ -10,7 +10,10 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use chrono::Utc;
 use lern_core::atomic::write_atomic;
-use lern_core::sync_v2::abgleich::{abgleichen, AbgleichBericht, AbgleichOptionen, Dateikonflikt};
+use lern_core::sync_v2::abgleich::{
+    abgleichen, eintrag_herunterladen, remote_manifest_laden, AbgleichBericht, AbgleichOptionen,
+    Dateikonflikt,
+};
 use lern_core::sync_v2::blob::sha256_hex;
 use lern_core::sync_v2::krypto::SyncSchluessel;
 use lern_core::sync_v2::manifest::{
@@ -266,6 +269,8 @@ pub struct SyncV2KonfliktEingabe {
     pub remote: String,
     pub markiert: String,
     pub loesung: KonfliktLoesungDto,
+    #[serde(default)]
+    pub ist_binaer: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -407,6 +412,9 @@ pub(crate) fn konflikt_loesen_in(
     vault_wurzel: &Path,
     eingabe: &SyncV2KonfliktEingabe,
 ) -> Result<SyncV2KonfliktAntwort, String> {
+    if eingabe.ist_binaer {
+        return Err("Binärkonflikte können nicht als Textkonflikt gelöst werden.".into());
+    }
     let pfad_norm = pfad_pruefen(&eingabe.pfad).map_err(|e| e.to_string())?;
     let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad_norm).map_err(|e| e.to_string())?;
     let basis_pfad = basis_manifest_pfad(vault_wurzel)?;
@@ -466,6 +474,83 @@ pub(crate) fn konflikt_loesen_in(
             );
         }
     }
+    basis.speichern(&basis_pfad).map_err(|e| e.to_string())?;
+
+    Ok(antwort)
+}
+
+pub(crate) fn binaer_konflikt_loesen_in(
+    vault_wurzel: &Path,
+    eingabe: &SyncV2KonfliktEingabe,
+    speicher: &dyn SyncSpeicher,
+    schluessel: Option<&SyncSchluessel>,
+) -> Result<SyncV2KonfliktAntwort, String> {
+    let pfad_norm = pfad_pruefen(&eingabe.pfad).map_err(|e| e.to_string())?;
+    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad_norm).map_err(|e| e.to_string())?;
+    let basis_pfad = basis_manifest_pfad(vault_wurzel)?;
+
+    if matches!(
+        eingabe.loesung,
+        KonfliktLoesungDto::AbsatzweiseZusammenfuehren { .. }
+    ) {
+        return Err("Binärdateien lassen sich nicht absatzweise zusammenführen.".into());
+    }
+
+    let (remote_manifest, _) =
+        remote_manifest_laden(speicher, schluessel).map_err(|e| e.to_string())?;
+    let remote_eintrag = remote_manifest
+        .eintraege
+        .get(&pfad_norm)
+        .filter(|e| !e.geloescht)
+        .ok_or_else(|| {
+            format!("Die Datei „{pfad_norm}“ ist auf dem Sync-Ziel nicht mehr vorhanden.")
+        })?;
+
+    let antwort = match eingabe.loesung {
+        KonfliktLoesungDto::LokalBehalten => {
+            if !vollpfad.is_file() {
+                return Err(format!(
+                    "Die lokale Datei „{pfad_norm}“ wurde nicht gefunden."
+                ));
+            }
+            SyncV2KonfliktAntwort {
+                haupt_pfad: pfad_norm.clone(),
+                kopie_pfad: None,
+            }
+        }
+        KonfliktLoesungDto::RemoteUebernehmen => {
+            let remote_bytes = eintrag_herunterladen(speicher, remote_eintrag, schluessel)
+                .map_err(|e| e.to_string())?;
+            write_atomic(&vollpfad, &remote_bytes).map_err(|e| e.to_string())?;
+            SyncV2KonfliktAntwort {
+                haupt_pfad: pfad_norm.clone(),
+                kopie_pfad: None,
+            }
+        }
+        KonfliktLoesungDto::BeideBehalten => {
+            let lokal_bytes = std::fs::read(&vollpfad)
+                .map_err(|e| format!("Lokale Datei „{pfad_norm}“ ließ sich nicht lesen: {e}"))?;
+            let remote_bytes = eintrag_herunterladen(speicher, remote_eintrag, schluessel)
+                .map_err(|e| e.to_string())?;
+            let ts = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+            let kopie_rel = kopie_relativpfad(&pfad_norm, &ts);
+            let kopie_voll =
+                lokalen_pfad_pruefen(vault_wurzel, &kopie_rel).map_err(|e| e.to_string())?;
+            // Persist the local copy before overwriting the main file so no local bytes are lost on crash.
+            write_atomic(&kopie_voll, &lokal_bytes).map_err(|e| e.to_string())?;
+            write_atomic(&vollpfad, &remote_bytes).map_err(|e| e.to_string())?;
+            SyncV2KonfliktAntwort {
+                haupt_pfad: pfad_norm.clone(),
+                kopie_pfad: Some(kopie_rel),
+            }
+        }
+        KonfliktLoesungDto::AbsatzweiseZusammenfuehren { .. } => unreachable!(),
+    };
+
+    let mut basis = SyncManifest::laden(&basis_pfad).map_err(|e| e.to_string())?;
+    let mut basis_eintrag = remote_eintrag.clone();
+    basis_eintrag.basis_hash = Some(remote_eintrag.sha256.clone());
+    basis.eintraege.insert(pfad_norm, basis_eintrag);
     basis.speichern(&basis_pfad).map_err(|e| e.to_string())?;
 
     Ok(antwort)
@@ -547,6 +632,29 @@ pub async fn sync_v2_verbindung_testen(app: tauri::AppHandle) -> Result<(), Stri
     .await
 }
 
+fn backend_und_schluessel_laden(
+    ordner: &Path,
+) -> Result<(SyncV2Konfig, TransportBackend, Option<SyncSchluessel>), String> {
+    let konfig = konfig_laden_aus(ordner)?;
+    pruefe_konfig(&konfig)?;
+    let geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, true)?
+        .ok_or_else(|| "Im Schlüsselbund ist kein Sync-Geheimnis gespeichert.".to_string())?;
+    let schluessel = if konfig.e2e_aktiv {
+        let text = key_lesen_aus(KONTO_E2E, true)?.ok_or_else(|| {
+            "E2E-Verschlüsselung ist aktiv, aber kein Wiederherstellungs-Schlüssel im Schlüsselbund."
+                .to_string()
+        })?;
+        Some(
+            SyncSchluessel::aus_wiederherstellungs_schluessel(&text)
+                .map_err(|_| "Gespeicherter E2E-Schlüssel ist ungültig.".to_string())?,
+        )
+    } else {
+        None
+    };
+    let backend = TransportBackend::bauen(&konfig, Geheimnis::neu(geheimnis))?;
+    Ok((konfig, backend, schluessel))
+}
+
 /// Runs a full Sync v2 synchronization between the currently open vault and the configured remote.
 #[tauri::command]
 pub async fn sync_v2_abgleichen(
@@ -564,31 +672,19 @@ pub async fn sync_v2_abgleichen(
 
     blockierend(move || {
         mit_sync_v2_sperre(&git_lauf, || {
-            let konfig = konfig_laden_aus(&ordner)?;
-            pruefe_konfig(&konfig)?;
-            let geheimnis = key_lesen_aus(KONTO_GEHEIMNIS, true)?
-                .ok_or_else(|| "Im Schlüsselbund ist kein Sync-Geheimnis gespeichert.".to_string())?;
-            let schluessel = if konfig.e2e_aktiv {
-                let text = key_lesen_aus(KONTO_E2E, true)?.ok_or_else(|| {
-                    "E2E-Verschlüsselung ist aktiv, aber kein Wiederherstellungs-Schlüssel im Schlüsselbund."
-                        .to_string()
-                })?;
-                Some(
-                    SyncSchluessel::aus_wiederherstellungs_schluessel(&text)
-                        .map_err(|_| "Gespeicherter E2E-Schlüssel ist ungültig.".to_string())?,
-                )
-            } else {
-                None
-            };
-
-            let backend = TransportBackend::bauen(&konfig, Geheimnis::neu(geheimnis))?;
+            let (konfig, backend, schluessel) = backend_und_schluessel_laden(&ordner)?;
             let mut optionen = AbgleichOptionen::neu(geraet.clone(), geraet);
             optionen.selektiv = konfig.selektiv;
             optionen.schluessel = schluessel;
 
             let basis_pfad = basis_manifest_pfad(&vault_wurzel)?;
-            let bericht = abgleichen(&vault_wurzel, &basis_pfad, backend.als_speicher(), &optionen)
-                .map_err(|e| e.to_string())?;
+            let bericht = abgleichen(
+                &vault_wurzel,
+                &basis_pfad,
+                backend.als_speicher(),
+                &optionen,
+            )
+            .map_err(|e| e.to_string())?;
             Ok(bericht.into())
         })
     })
@@ -624,17 +720,37 @@ pub async fn sync_v2_schluessel_erstellen() -> Result<String, String> {
     .await
 }
 
-/// Resolves a text conflict using one of the 4 strategies from `lern_core::sync_v2::merge::konflikt_loesen`.
+/// Resolves a text or binary conflict using the chosen strategy.
 #[tauri::command]
 pub async fn sync_v2_konflikt_loesen(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     eingabe: SyncV2KonfliktEingabe,
 ) -> Result<SyncV2KonfliktAntwort, String> {
+    let ordner = daten_ordner(&app)?;
     let vault = aktueller_vault(&state)?;
     let vault_wurzel = vault.root().to_path_buf();
     let git_lauf = Arc::clone(&state.git_lauf);
     blockierend(move || {
-        mit_sync_v2_sperre(&git_lauf, || konflikt_loesen_in(&vault_wurzel, &eingabe))
+        mit_sync_v2_sperre(&git_lauf, || {
+            if eingabe.ist_binaer {
+                if matches!(
+                    eingabe.loesung,
+                    KonfliktLoesungDto::AbsatzweiseZusammenfuehren { .. }
+                ) {
+                    return Err("Binärdateien lassen sich nicht absatzweise zusammenführen.".into());
+                }
+                let (_konfig, backend, schluessel) = backend_und_schluessel_laden(&ordner)?;
+                binaer_konflikt_loesen_in(
+                    &vault_wurzel,
+                    &eingabe,
+                    backend.als_speicher(),
+                    schluessel.as_ref(),
+                )
+            } else {
+                konflikt_loesen_in(&vault_wurzel, &eingabe)
+            }
+        })
     })
     .await
 }
@@ -742,6 +858,7 @@ mod tests {
             loesung: KonfliktLoesungDto::AbsatzweiseZusammenfuehren {
                 wahlen: vec![BlockWahlDto::Beide],
             },
+            ist_binaer: false,
         };
         let antwort = konflikt_loesen_in(tmp.path(), &eingabe).unwrap();
         assert_eq!(antwort.haupt_pfad, "notizen/quanten.md");
@@ -843,6 +960,7 @@ mod tests {
                     remote: k.remote.clone(),
                     markiert: k.markiert.clone(),
                     loesung,
+                    ist_binaer: k.ist_binaer,
                 },
             )
             .unwrap();
@@ -868,6 +986,190 @@ mod tests {
     }
 
     #[test]
+    fn binaer_konflikt_loesen_alle_strategien_und_e2e_roundtrip() {
+        use lern_core::sync_v2::speicher::SpeicherAttrappe;
+
+        // Real non-UTF-8 binary payloads (PNG header + invalid UTF-8 bytes and PDF header).
+        let basis_bytes: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff\xfe\x01basis";
+        let lokal_bytes: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff\xfe\x02lokal-bild";
+        let remote_bytes: &[u8] = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\nremote-pdf\n%%EOF\n";
+
+        let strategien = [
+            KonfliktLoesungDto::LokalBehalten,
+            KonfliktLoesungDto::RemoteUebernehmen,
+            KonfliktLoesungDto::BeideBehalten,
+            KonfliktLoesungDto::AbsatzweiseZusammenfuehren {
+                wahlen: vec![BlockWahlDto::Lokal],
+            },
+        ];
+
+        for mit_e2e in [false, true] {
+            let schluessel = mit_e2e.then(SyncSchluessel::neu_zufaellig);
+
+            for loesung in &strategien {
+                let speicher = SpeicherAttrappe::neu();
+                let vault_a = TempDir::new().unwrap();
+                let vault_b = TempDir::new().unwrap();
+                let basis_a = basis_manifest_pfad(vault_a.path()).unwrap();
+                let basis_b = basis_manifest_pfad(vault_b.path()).unwrap();
+                let mut opts_a = AbgleichOptionen::neu("geraet-a", "PC A");
+                let mut opts_b = AbgleichOptionen::neu("geraet-b", "PC B");
+                opts_a.schluessel = schluessel.clone();
+                opts_b.schluessel = schluessel.clone();
+
+                let datei = "anhang/skizze.png";
+
+                // Sync common binary base to both devices.
+                write_atomic(&vault_a.path().join(datei), basis_bytes).unwrap();
+                assert!(abgleichen(vault_a.path(), &basis_a, &speicher, &opts_a)
+                    .unwrap()
+                    .konflikte
+                    .is_empty());
+                assert!(abgleichen(vault_b.path(), &basis_b, &speicher, &opts_b)
+                    .unwrap()
+                    .konflikte
+                    .is_empty());
+
+                // Both devices modify the binary file offline; device B syncs first.
+                write_atomic(&vault_a.path().join(datei), lokal_bytes).unwrap();
+                write_atomic(&vault_b.path().join(datei), remote_bytes).unwrap();
+                assert!(abgleichen(vault_b.path(), &basis_b, &speicher, &opts_b)
+                    .unwrap()
+                    .konflikte
+                    .is_empty());
+
+                // Device A sees 1 binary conflict with empty text fields.
+                let b1_a = abgleichen(vault_a.path(), &basis_a, &speicher, &opts_a).unwrap();
+                assert_eq!(b1_a.konflikte.len(), 1);
+                let k = &b1_a.konflikte[0];
+                assert!(k.ist_binaer);
+                assert!(k.lokal.is_empty());
+                assert!(k.remote.is_empty());
+
+                let eingabe = SyncV2KonfliktEingabe {
+                    pfad: k.pfad.clone(),
+                    lokal: k.lokal.clone(),
+                    remote: k.remote.clone(),
+                    markiert: k.markiert.clone(),
+                    loesung: loesung.clone(),
+                    ist_binaer: true,
+                };
+
+                // Text resolver must refuse binary conflicts instead of writing 0 bytes.
+                assert!(konflikt_loesen_in(vault_a.path(), &eingabe).is_err());
+                assert_eq!(
+                    std::fs::read(vault_a.path().join(datei)).unwrap(),
+                    lokal_bytes
+                );
+
+                match loesung {
+                    KonfliktLoesungDto::AbsatzweiseZusammenfuehren { .. } => {
+                        let err = binaer_konflikt_loesen_in(
+                            vault_a.path(),
+                            &eingabe,
+                            &speicher,
+                            schluessel.as_ref(),
+                        )
+                        .unwrap_err();
+                        assert!(err.contains("absatzweise"), "unexpected error: {err}");
+                        assert_eq!(
+                            std::fs::read(vault_a.path().join(datei)).unwrap(),
+                            lokal_bytes
+                        );
+                    }
+                    KonfliktLoesungDto::LokalBehalten => {
+                        let antwort = binaer_konflikt_loesen_in(
+                            vault_a.path(),
+                            &eingabe,
+                            &speicher,
+                            schluessel.as_ref(),
+                        )
+                        .unwrap();
+                        assert!(antwort.kopie_pfad.is_none());
+                        assert_eq!(
+                            std::fs::read(vault_a.path().join(datei)).unwrap(),
+                            lokal_bytes
+                        );
+
+                        // Next sync uploads local bytes without conflict; device B receives them.
+                        let b2_a =
+                            abgleichen(vault_a.path(), &basis_a, &speicher, &opts_a).unwrap();
+                        assert!(b2_a.konflikte.is_empty());
+                        assert!(b2_a.hochgeladen.contains(&datei.to_string()));
+                        let b2_b =
+                            abgleichen(vault_b.path(), &basis_b, &speicher, &opts_b).unwrap();
+                        assert!(b2_b.konflikte.is_empty());
+                        assert_eq!(
+                            std::fs::read(vault_b.path().join(datei)).unwrap(),
+                            lokal_bytes
+                        );
+                    }
+                    KonfliktLoesungDto::RemoteUebernehmen => {
+                        let antwort = binaer_konflikt_loesen_in(
+                            vault_a.path(),
+                            &eingabe,
+                            &speicher,
+                            schluessel.as_ref(),
+                        )
+                        .unwrap();
+                        assert!(antwort.kopie_pfad.is_none());
+                        assert_eq!(
+                            std::fs::read(vault_a.path().join(datei)).unwrap(),
+                            remote_bytes
+                        );
+
+                        // Next sync sees clean convergence with 0 conflicts.
+                        let b2_a =
+                            abgleichen(vault_a.path(), &basis_a, &speicher, &opts_a).unwrap();
+                        assert!(b2_a.konflikte.is_empty());
+                        assert_eq!(
+                            std::fs::read(vault_a.path().join(datei)).unwrap(),
+                            remote_bytes
+                        );
+                    }
+                    KonfliktLoesungDto::BeideBehalten => {
+                        let antwort = binaer_konflikt_loesen_in(
+                            vault_a.path(),
+                            &eingabe,
+                            &speicher,
+                            schluessel.as_ref(),
+                        )
+                        .unwrap();
+                        let kopie = antwort.kopie_pfad.expect("kopie pfad");
+                        assert!(kopie.starts_with("anhang/skizze.konflikt-"));
+                        assert!(kopie.ends_with(".png"));
+                        assert_eq!(
+                            std::fs::read(vault_a.path().join(&kopie)).unwrap(),
+                            lokal_bytes
+                        );
+                        assert_eq!(
+                            std::fs::read(vault_a.path().join(datei)).unwrap(),
+                            remote_bytes
+                        );
+
+                        // Next sync uploads the preserved local copy with 0 conflicts.
+                        let b2_a =
+                            abgleichen(vault_a.path(), &basis_a, &speicher, &opts_a).unwrap();
+                        assert!(b2_a.konflikte.is_empty());
+                        assert!(b2_a.hochgeladen.contains(&kopie));
+                        let b2_b =
+                            abgleichen(vault_b.path(), &basis_b, &speicher, &opts_b).unwrap();
+                        assert!(b2_b.konflikte.is_empty());
+                        assert_eq!(
+                            std::fs::read(vault_b.path().join(&kopie)).unwrap(),
+                            lokal_bytes
+                        );
+                        assert_eq!(
+                            std::fs::read(vault_b.path().join(datei)).unwrap(),
+                            remote_bytes
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn sync_v2_wartet_auf_git_lauf_und_sperrt_beide() {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::time::Duration;
@@ -880,6 +1182,7 @@ mod tests {
             remote: "Remote\n".into(),
             markiert: String::new(),
             loesung: KonfliktLoesungDto::LokalBehalten,
+            ist_binaer: false,
         };
         let gestartet = AtomicBool::new(false);
         let fertig = AtomicBool::new(false);
@@ -980,6 +1283,7 @@ mod tests {
             remote: "b".into(),
             markiert: "a".into(),
             loesung: KonfliktLoesungDto::LokalBehalten,
+            ist_binaer: false,
         };
         assert!(konflikt_loesen_in(vault.path(), &eingabe).is_err());
         // Refused before anything was written, in the vault or outside.

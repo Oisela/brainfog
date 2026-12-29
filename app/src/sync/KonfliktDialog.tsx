@@ -59,6 +59,7 @@ export function KonfliktDialog({
         remote: konflikt.remote,
         markiert: konflikt.markiert,
         loesung,
+        ist_binaer: konflikt.ist_binaer,
       });
       setWahlen([]);
       setAbsatzModus(false);
@@ -221,7 +222,7 @@ export function KonfliktDialog({
               </button>
             </div>
             <div className="sync-aktionen">
-              {absatzModus && konflikt.bloecke.length > 0 ? (
+              {!konflikt.ist_binaer && absatzModus && konflikt.bloecke.length > 0 ? (
                 <button
                   type="button"
                   className="primaer"
