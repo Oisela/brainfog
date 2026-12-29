@@ -771,6 +771,11 @@ fn lege_ab(
                 "`{feld}`: nur eines von `neben`, `unter` und `an`."
             ));
         }
+        // Validate explicit Matrix-Raster fields before `auto_active` sees `zelle(el) == None`
+        // and silently overwrites invalid values like `spanB: 3` with `auto_span`.
+        if matrix::traegt(art(el)) {
+            matrix::aus(el).map_err(|f| format!("`{feld}`: {f}"))?;
+        }
         // #3083: on new or matrix boards, a `brett_block` element without coordinates gets a free
         // 2D Matrix-Raster cell instead of falling back to the legacy vertical stack.
         // Calculation lines (`zeile`) stay stacked under their `rechnung` (rule 5); drawings
