@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { chatgptStand } from "../api";
 import { Dialog } from "../design/Dialog";
 import { tauriVerbindungenApi, type VerbindungenStand } from "../tutor/verbindungen";
-import type { MuendlichKonfig, MuendlichProtokoll } from "./api";
+import type { MuendlichKonfig, MuendlichProtokoll, PrueferStil } from "./api";
 import { MuendlichProtokollAnsicht } from "./MuendlichProtokoll";
 import { MuendlichSitzung, type MuendlichAbschluss } from "./MuendlichSitzung";
 import { MuendlichStart } from "./MuendlichStart";
@@ -47,11 +47,17 @@ export function MuendlichDialog({
   fachId,
   fachTitel,
   themen,
+  initialStil,
+  initialDauerMin,
+  initialThemen,
   onSchliessen,
 }: {
   fachId: string;
   fachTitel: string;
   themen: string[];
+  initialStil?: PrueferStil;
+  initialDauerMin?: number | null;
+  initialThemen?: string[];
   onSchliessen: () => void;
 }) {
   const titelId = useId();
@@ -98,6 +104,9 @@ export function MuendlichDialog({
           fachId={fachId}
           fachTitel={fachTitel}
           themen={themen}
+          initialStil={initialStil}
+          initialDauerMin={initialDauerMin}
+          initialThemen={initialThemen}
           kiBereit={kiBereit}
           onGestartet={({ sitzungId, konfig }) =>
             setSchritt({ art: "sitzung", sitzungId, konfig })
