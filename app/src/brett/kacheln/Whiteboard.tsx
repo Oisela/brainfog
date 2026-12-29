@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../../typen/BrettStand";
 import type { Farbe } from "../../../../typen/Farbe";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { freiSteuerung } from "../../tutor/frei/steuerung";
 import { tauriBrettApi, whiteboardOeffnen } from "../api";
 import { EINHEIT, huelle } from "../geometrie";
@@ -30,10 +31,11 @@ function beschriftung(el: BrettLiegend): string | undefined {
 }
 
 export function Miniatur({ stand }: { stand: BrettStand }) {
+  const [sprache] = useAppSprache();
   const elemente = stand.elemente.filter((el) => el.art !== "strich" || el.punkte.length > 0);
   const kisten = vorschau({ ...stand, elemente });
   const box = huelle(kisten);
-  if (!box) return <span className="gedaempft">Dieses Whiteboard ist leer.</span>;
+  if (!box) return <span className="gedaempft">{uebersetze(sprache, "Dieses Whiteboard ist leer.", "This whiteboard is empty.")}</span>;
 
   const rand = Math.max(box.b, box.h) * 0.08 + 2;
   return (
@@ -67,6 +69,7 @@ export function Miniatur({ stand }: { stand: BrettStand }) {
 }
 
 export default function WhiteboardKachel({ el }: { el: WhiteboardEl }) {
+  const [sprache] = useAppSprache();
   const [gelesen, setGelesen] = useState<{ ziel: string; stand?: BrettStand; fehler?: string }>();
   const [oeffnungsfehler, setOeffnungsfehler] = useState<{ ziel: string; text: string }>();
   const oeffnet = useRef(false);
@@ -105,9 +108,13 @@ export default function WhiteboardKachel({ el }: { el: WhiteboardEl }) {
       data-id={el.id}
       role="button"
       tabIndex={0}
-      aria-label={stand ? `Whiteboard öffnen: ${stand.titel}` : "Whiteboard-Kachel"}
+      aria-label={
+        stand
+          ? uebersetze(sprache, `Whiteboard öffnen: ${stand.titel}`, `Open whiteboard: ${stand.titel}`)
+          : uebersetze(sprache, "Whiteboard-Kachel", "Whiteboard tile")
+      }
       aria-disabled={!stand}
-      title="Whiteboard per Doppelklick öffnen"
+      title={uebersetze(sprache, "Whiteboard per Doppelklick öffnen", "Double-click to open whiteboard")}
       style={{ left: el.x * EINHEIT, top: el.y * EINHEIT, width: el.b * EINHEIT, height: el.h * EINHEIT, borderColor: farbe(el.farbe) }}
       onDoubleClick={(e) => {
         if (werkzeug.wahl() !== "schieben") return;
@@ -123,8 +130,13 @@ export default function WhiteboardKachel({ el }: { el: WhiteboardEl }) {
     >
       {stand && <span className="brett-whiteboard-titel">{stand.titel}</span>}
       <div className="brett-whiteboard-vorschau">
-        {fehler ? <span className="fehler" role="status">{fehler}</span>
-          : stand ? <Miniatur stand={stand} /> : <span className="gedaempft">Whiteboard wird geladen …</span>}
+        {fehler ? (
+          <span className="fehler" role="status">{fehler}</span>
+        ) : stand ? (
+          <Miniatur stand={stand} />
+        ) : (
+          <span className="gedaempft">{uebersetze(sprache, "Whiteboard wird geladen …", "Loading whiteboard …")}</span>
+        )}
       </div>
     </div>
   );

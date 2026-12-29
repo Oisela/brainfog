@@ -1,4 +1,5 @@
 import { useContext, useEffect, useId, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { appLocale, uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { reglerZug } from "../fuehrung";
 import type { BrettAchse } from "../../../../typen/BrettAchse";
 import type { BrettElement } from "../../../../typen/BrettElement";
@@ -177,13 +178,15 @@ function kurvenPfad(
 
 /** Graph tile (0.6, I1): fixed-scale axes, curves, sliders with dashed reference curve and linked table points. */
 export function GraphKachel({ el, style }: { el: GraphEl; style: CSSProperties }) {
+  const [sprache] = useAppSprache();
+  const locale = appLocale(sprache);
   const brett = useContext(BrettKontext);
   const auswahl = useSyncExternalStore(abonniereAuswahl, leseAuswahl);
   const clipId = useId();
 
   const varName = el.variable ?? "x";
   const namen = useMemo(() => [varName, ...(el.regler ?? []).map((r) => r.name)], [varName, el.regler]);
-  const geparst = useMemo(() => el.funktionen.map((f) => parseAusdruck(f.ausdruck, namen)), [el.funktionen, namen]);
+  const geparst = useMemo(() => el.funktionen.map((f) => parseAusdruck(f.ausdruck, namen, sprache)), [el.funktionen, namen, sprache]);
 
   const reglerKey = (el.regler ?? [])
     .map((r) => `${r.name}:${r.von}:${r.bis}:${r.wert}:${r.schritt ?? ""}`)
@@ -267,7 +270,7 @@ export function GraphKachel({ el, style }: { el: GraphEl; style: CSSProperties }
   return (
     <div className={`brett-el brett-kachel brett-graph${groesseKlasse}`} data-id={el.id} style={style}>
       <div className="brett-kasten-titel">
-        <Text text={el.titel ?? "Graph"} />
+        <Text text={el.titel ?? uebersetze(sprache, "Graph", "Graph")} />
       </div>
       {el.funktionen.length > 1 && (
         <div className="brett-graph-legende">
@@ -302,7 +305,7 @@ export function GraphKachel({ el, style }: { el: GraphEl; style: CSSProperties }
           <g key={v} transform={`translate(${sx(v)}, ${padT + plotH})`}>
             <line className="brett-graph-achse" y1={0} y2={4} />
             <text className="brett-graph-tick" y={15} textAnchor="middle">
-              {v.toLocaleString("de-DE")}
+              {v.toLocaleString(locale)}
             </text>
           </g>
         ))}
@@ -310,7 +313,7 @@ export function GraphKachel({ el, style }: { el: GraphEl; style: CSSProperties }
           <g key={v} transform={`translate(${padL}, ${sy(v)})`}>
             <line className="brett-graph-achse" x1={-4} x2={0} />
             <text className="brett-graph-tick" x={-7} textAnchor="end" dominantBaseline="central">
-              {v.toLocaleString("de-DE")}
+              {v.toLocaleString(locale)}
             </text>
           </g>
         ))}
@@ -356,7 +359,7 @@ export function GraphKachel({ el, style }: { el: GraphEl; style: CSSProperties }
                     setReglerStand((s) => ({ key: reglerKey, werte: { ...s.werte, [r.name]: neu } }));
                   }}
                 />
-                <span className="brett-graph-regler-wert">{wert.toLocaleString("de-DE")}</span>
+                <span className="brett-graph-regler-wert">{wert.toLocaleString(locale)}</span>
               </label>
             );
           })}

@@ -1,6 +1,7 @@
 import { toCanvas } from "html-to-image";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { leseAppSprache, uebersetze, type AppSprache } from "../../einstellungen/appSprache";
 import { BlattInhalt, leseLoesungStil, passeFormelnAn, type Loesungsblatt, type LoesungStil } from "./Loesungsblatt";
 import { SCHRIFTEN } from "./loesungsblatt-schriften";
 
@@ -44,7 +45,7 @@ export function seitenUmbrueche(bloecke: { oben: number; unten: number }[], gesa
  * Renders one A4 page to a canvas, retrying once at `pixelRatio: 1` when WebKit/html-to-image
  * rejects the high-DPI SVG data URL (which rejects with a raw DOM `Event`).
  */
-async function rendereSeite(el: HTMLElement): Promise<HTMLCanvasElement> {
+async function rendereSeite(el: HTMLElement, sprache: AppSprache = leseAppSprache()): Promise<HTMLCanvasElement> {
   const basis = { fontEmbedCSS: SCHRIFTEN, backgroundColor: "#ffffff", width: A4_BREITE, height: A4_HOEHE };
   try {
     return await toCanvas(el, { ...basis, pixelRatio: DICHTE });
@@ -54,8 +55,8 @@ async function rendereSeite(el: HTMLElement): Promise<HTMLCanvasElement> {
     } catch (e) {
       throw new Error(
         e instanceof Error && e.message
-          ? `PDF-Seite konnte nicht gerendert werden: ${e.message}`
-          : "PDF-Seite konnte nicht gerendert werden.",
+          ? uebersetze(sprache, `PDF-Seite konnte nicht gerendert werden: ${e.message}`, `Could not render PDF page: ${e.message}`)
+          : uebersetze(sprache, "PDF-Seite konnte nicht gerendert werden.", "Could not render PDF page."),
       );
     }
   }
@@ -106,7 +107,7 @@ function baueSeitenBox(
   return box;
 }
 
-function canvasAlsJpeg(bild: HTMLCanvasElement): string {
+function canvasAlsJpeg(bild: HTMLCanvasElement, sprache: AppSprache = leseAppSprache()): string {
   const zielB = A4_BREITE * DICHTE;
   const zielH = A4_HOEHE * DICHTE;
   if (bild.width === zielB && bild.height === zielH) {
@@ -117,7 +118,13 @@ function canvasAlsJpeg(bild: HTMLCanvasElement): string {
   leinwand.height = zielH;
   const ctx = leinwand.getContext("2d");
   if (!ctx) {
-    throw new Error("PDF-Seite konnte nicht gerendert werden: Canvas-Kontext nicht verfügbar.");
+    throw new Error(
+      uebersetze(
+        sprache,
+        "PDF-Seite konnte nicht gerendert werden: Canvas-Kontext nicht verfügbar.",
+        "Could not render PDF page: canvas context unavailable.",
+      ),
+    );
   }
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, zielB, zielH);
@@ -126,7 +133,11 @@ function canvasAlsJpeg(bild: HTMLCanvasElement): string {
 }
 
 /** The sheet's A4 pages as JPEG, base64 without the `data:` prefix. */
-export async function seitenAlsJpeg(blatt: Loesungsblatt, stil: LoesungStil = leseLoesungStil()): Promise<string[]> {
+export async function seitenAlsJpeg(
+  blatt: Loesungsblatt,
+  stil: LoesungStil = leseLoesungStil(),
+  sprache: AppSprache = leseAppSprache(),
+): Promise<string[]> {
   const huelle = document.createElement("div");
   // Laid out but not seen: outside the window, not hidden (a hidden page has no layout).
   huelle.style.cssText = `position:fixed;left:-${A4_BREITE * 3}px;top:0;width:${A4_BREITE}px`;
@@ -155,8 +166,8 @@ export async function seitenAlsJpeg(blatt: Loesungsblatt, stil: LoesungStil = le
     const rand = parseFloat(getComputedStyle(seite).paddingTop) || 0;
     const enden = seitenUmbrueche(bloecke, gesamt, A4_HOEHE, rand);
     if (enden.length <= 1) {
-      const bild = await rendereSeite(seite);
-      return [canvasAlsJpeg(bild)];
+      const bild = await rendereSeite(seite, sprache);
+      return [canvasAlsJpeg(bild, sprache)];
     }
     const seiten: string[] = [];
     let start = 0;
@@ -164,8 +175,8 @@ export async function seitenAlsJpeg(blatt: Loesungsblatt, stil: LoesungStil = le
       const box = baueSeitenBox(seite, start, ende, masse);
       huelle.append(box);
       try {
-        const bild = await rendereSeite(box);
-        seiten.push(canvasAlsJpeg(bild));
+        const bild = await rendereSeite(box, sprache);
+        seiten.push(canvasAlsJpeg(bild, sprache));
       } finally {
         box.remove();
       }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../../design/Dialog";
+import { formatiereDatum, leseAppSprache, pl, uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import { Markdown } from "../../markdown/Markdown";
 import { AbfrageInhalt, type AbfrageDaten, type KurzCheckAntwort } from "./Abfrage";
 import { confirmClosing, latestProposal, letzterAbschluss, mindmap, raeumeAuf, readClosingProposal, readFeynmanOffen } from "../abschluss";
@@ -130,23 +131,37 @@ export function einstiegAusVerlauf(verlauf: BrettEreignis[]): EinstiegStand | nu
 }
 
 /** Human-readable summary of the Einstieg state for the Kopie tile and status banner. */
-export function einstiegZusammenfassung(stand: EinstiegStand): string {
+export function einstiegZusammenfassung(stand: EinstiegStand, sprache: AppSprache = leseAppSprache()): string {
   if (stand.uebersprungen) {
-    return "Einstieg für diese Lektion übersprungen.";
+    return uebersetze(sprache, "Einstieg für diese Lektion übersprungen.", "Warm-up skipped for this lesson.");
   }
   if (stand.fragen.length === 0) {
-    return stand.vorwissenSatz ? `Vorwissen festgehalten: „${stand.vorwissenSatz}“` : "Einstieg über Vorwissen-Zettel festgehalten.";
+    return stand.vorwissenSatz
+      ? uebersetze(sprache, `Vorwissen festgehalten: „${stand.vorwissenSatz}“`, `Prior knowledge noted: "${stand.vorwissenSatz}"`)
+      : uebersetze(sprache, "Einstieg über Vorwissen-Zettel festgehalten.", "Warm-up recorded via prior-knowledge note.");
   }
   const gesamt = stand.fragen.length;
   if (stand.abgeschlossen) {
     const richtig = stand.fragen.filter((f) => f.antwort?.art === "antwort" && f.antwort.richtig).length;
-    return `Kurz-Check abgeschlossen: ${richtig} von ${gesamt} richtig.`;
+    return uebersetze(
+      sprache,
+      `Kurz-Check abgeschlossen: ${richtig} von ${gesamt} richtig.`,
+      `Quick check completed: ${richtig} of ${gesamt} correct.`,
+    );
   }
   const beantwortet = stand.fragen.filter((f) => f.antwort !== null).length;
   if (beantwortet > 0) {
-    return `${beantwortet} von ${gesamt} beantwortet — klick auf „Kurz-Check öffnen“.`;
+    return uebersetze(
+      sprache,
+      `${beantwortet} von ${gesamt} beantwortet — klick auf „Kurz-Check öffnen“.`,
+      `${beantwortet} of ${gesamt} answered — click "Open quick check".`,
+    );
   }
-  return `${gesamt} ${gesamt === 1 ? "Frage" : "Fragen"} offen — klick auf „Kurz-Check öffnen“.`;
+  return uebersetze(
+    sprache,
+    `${gesamt} ${pl("de", gesamt, "Frage", "Fragen", "question", "questions")} offen — klick auf „Kurz-Check öffnen“.`,
+    `${gesamt} ${pl("en", gesamt, "Frage", "Fragen", "question", "questions")} open — click "Open quick check".`,
+  );
 }
 
 export const leseEinstiegStand = async (brett: string): Promise<EinstiegStand | null> =>
@@ -192,6 +207,7 @@ export function KachelPopup({ brett }: { brett: string | null }) {
 
 /** Einstieg short-check pop-up: loads real `wb_frage` (form: einstieg) from board history and persists answers + `wb_einstieg`. */
 function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkterKurzCheck: AbfrageDaten | null }) {
+  const [sprache] = useAppSprache();
   // undefined: still loading; null: this board has no Einstieg short-check.
   const [stand, setStand] = useState<EinstiegStand | null | undefined>(direkterKurzCheck ? null : undefined);
   const [antworten, setAntworten] = useState<Record<string, LokaleAntwort>>({});
@@ -229,18 +245,19 @@ function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkter
   const kurzcheckDaten = useMemo<AbfrageDaten | null>(() => {
     if (direkterKurzCheck) return direkterKurzCheck;
     if (!stand || stand.fragen.length === 0) return null;
+    const einstiegTitel = uebersetze(sprache, "Einstieg", "Warm-up");
     return {
       art: "kurzcheck",
-      titel: "Einstieg",
+      titel: einstiegTitel,
       fragen: stand.fragen.map((f) => ({
         art: "mc" as const,
-        titel: "Einstieg",
+        titel: einstiegTitel,
         frage: f.text,
         antworten: f.optionen.map((o) => ({ text: o.text, warum: o.erklaerung })),
         richtig: f.richtig,
       })),
     };
-  }, [direkterKurzCheck, stand]);
+  }, [direkterKurzCheck, stand, sprache]);
 
   const offen = Boolean(brett && stand && stand.fragen.length > 0 && !stand.abgeschlossen && !ergebnis);
   const schliesse = () => {
@@ -284,7 +301,10 @@ function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkter
       verlaufAktualisieren(brett, frisch);
       const neuerStand = einstiegAusVerlauf(frisch);
       setStand(neuerStand);
-      setErgebnis(neuerStand ? einstiegZusammenfassung(neuerStand) : "Einstieg gespeichert.");
+      const aktSprache = leseAppSprache();
+      setErgebnis(
+        neuerStand ? einstiegZusammenfassung(neuerStand, aktSprache) : uebersetze(aktSprache, "Einstieg gespeichert.", "Warm-up saved."),
+      );
     } catch (e) {
       setFehler(String(e));
     } finally {
@@ -321,33 +341,47 @@ function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkter
     );
   };
 
+  const einstiegLabel = uebersetze(sprache, "Einstieg · Kurz-Check", "Warm-up · Quick check");
+  const schliessenLabel = uebersetze(sprache, "Schließen", "Close");
+  const abbrechenLabel = uebersetze(sprache, "Abbrechen", "Cancel");
+
   return (
-    <Dialog className="kachel-popup" label="Einstieg · Kurz-Check" aria-busy={speichert} onSchliessen={schliesse}>
+    <Dialog className="kachel-popup" label={einstiegLabel} aria-busy={speichert} onSchliessen={schliesse}>
       <div className="kachel-popup-kopf">
         <div>
-          <h2>Einstieg · Kurz-Check</h2>
+          <h2>{einstiegLabel}</h2>
           {offen && (
             <p className="gedaempft klein">
-              Beantworte die kurzen Fragen — danach wird das Ergebnis für diese Lektion gespeichert.
+              {uebersetze(
+                sprache,
+                "Beantworte die kurzen Fragen — danach wird das Ergebnis für diese Lektion gespeichert.",
+                "Answer the short questions — then the result will be saved for this lesson.",
+              )}
             </p>
           )}
         </div>
-        <button type="button" title="Schließen" aria-label="Schließen" disabled={speichert} onClick={schliesse}>
+        <button type="button" title={schliessenLabel} aria-label={schliessenLabel} disabled={speichert} onClick={schliesse}>
           ✕
         </button>
       </div>
-      {stand === undefined && !direkterKurzCheck && !fehler && <p className="gedaempft klein">Kurz-Check wird geladen …</p>}
+      {stand === undefined && !direkterKurzCheck && !fehler && (
+        <p className="gedaempft klein">{uebersetze(sprache, "Kurz-Check wird geladen …", "Loading quick check …")}</p>
+      )}
       {!direkterKurzCheck && stand === null && !fehler && (
         <p className="gedaempft klein">
-          Zu diesem Whiteboard gibt es keinen Einstieg-Kurz-Check. Der Tutor legt ihn am Anfang einer vorbereiteten Lektion an.
+          {uebersetze(
+            sprache,
+            "Zu diesem Whiteboard gibt es keinen Einstieg-Kurz-Check. Der Tutor legt ihn am Anfang einer vorbereiteten Lektion an.",
+            "There is no warm-up quick check for this whiteboard. The tutor creates one at the start of a prepared lesson.",
+          )}
         </p>
       )}
       {stand && stand.fragen.length === 0 && (
-        <p className="gedaempft klein">{einstiegZusammenfassung(stand)}</p>
+        <p className="gedaempft klein">{einstiegZusammenfassung(stand, sprache)}</p>
       )}
       {stand?.abgeschlossen && stand.fragen.length > 0 && !ergebnis && (
         <p className="gedaempft klein" role="status">
-          {einstiegZusammenfassung(stand)}
+          {einstiegZusammenfassung(stand, sprache)}
         </p>
       )}
       {kurzcheckDaten && (
@@ -358,30 +392,34 @@ function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkter
       {ergebnis && <p role="status">{ergebnis}</p>}
       {fehler && (
         <p className="fehler klein" role="alert">
-          {stand ? "Nicht gespeichert: " : "Kurz-Check nicht geladen: "}
+          {stand
+            ? uebersetze(sprache, "Nicht gespeichert: ", "Not saved: ")
+            : uebersetze(sprache, "Kurz-Check nicht geladen: ", "Could not load quick check: ")}
           {fehler}
         </p>
       )}
       <footer className="kachel-popup-fuss">
         <button
           type="button"
-          title={offen ? "Abbrechen" : "Schließen"}
-          aria-label={offen ? "Abbrechen" : "Schließen"}
+          title={offen ? abbrechenLabel : schliessenLabel}
+          aria-label={offen ? abbrechenLabel : schliessenLabel}
           disabled={speichert}
           onClick={schliesse}
         >
-          {offen ? "Abbrechen" : "Schließen"}
+          {offen ? abbrechenLabel : schliessenLabel}
         </button>
         {offen && (
           <button
             type="button"
             className="primaer"
-            title="Einstieg-Ergebnis speichern"
-            aria-label="Einstieg speichern"
+            title={uebersetze(sprache, "Einstieg-Ergebnis speichern", "Save warm-up result")}
+            aria-label={uebersetze(sprache, "Einstieg speichern", "Save warm-up")}
             disabled={speichert || !hatAntwort}
             onClick={() => void speichere()}
           >
-            {speichert ? "Wird gespeichert …" : "Einstieg speichern"}
+            {speichert
+              ? uebersetze(sprache, "Wird gespeichert …", "Saving …")
+              : uebersetze(sprache, "Einstieg speichern", "Save warm-up")}
           </button>
         )}
       </footer>
@@ -389,11 +427,7 @@ function Einstieg({ brett, direkterKurzCheck }: { brett: string | null; direkter
   );
 }
 
-const WEG = ["weg", "Weglassen"] as const;
-
-const anzahl = (n: number, eins: string, viele: string) => `${n} ${n === 1 ? eins : viele}`;
-
-const formatDatum = (iso: string): string => {
+const formatDatum = (iso: string, sprache: AppSprache): string => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!m) return iso;
   const heute = new Date();
@@ -401,6 +435,10 @@ const formatDatum = (iso: string): string => {
     heute.getFullYear() === Number(m[1]) &&
     heute.getMonth() + 1 === Number(m[2]) &&
     heute.getDate() === Number(m[3]);
+  if (sprache === "en") {
+    const en = formatiereDatum(iso, undefined, "en");
+    return istHeute ? `Today (${en})` : en;
+  }
   const deutsch = `${m[3]}.${m[2]}.${m[1]}`;
   return istHeute ? `Heute (${deutsch})` : deutsch;
 };
@@ -410,13 +448,14 @@ const kannWeglassen = (herkunft: Vorschlag["formeln"][number]["herkunft"], marke
   herkunft === "hergeleitet" || marke === "formelblatt";
 
 const RUECKBLICK_LISTEN = [
-  ["allein", "Allein gewusst"],
-  ["mit_hilfe", "Mit Hilfe"],
-  ["offen", "Noch offen"],
+  ["allein", "Allein gewusst", "Knew on your own"],
+  ["mit_hilfe", "Mit Hilfe", "With help"],
+  ["offen", "Noch offen", "Still open"],
 ] as const;
 
 /** Unified closing pop-up („Abschluss · Was willst du lernen?“) for lessons, exercises and free whiteboards. */
 function Abschluss({ brett }: { brett: string | null }) {
+  const [sprache] = useAppSprache();
   // undefined: still loading; null: this board has no proposal.
   const [vorschlag, setVorschlag] = useState<Vorschlag | null | undefined>(undefined);
   const [merkenTexte, setMerkenTexte] = useState<string[]>([]);
@@ -513,8 +552,12 @@ function Abschluss({ brett }: { brett: string | null }) {
   const nichtsGewaehlt = offen ? Object.values(wahl).every((w) => w === "weg") : true;
 
   const teile = rueckblick
-    ? RUECKBLICK_LISTEN.flatMap(([feld, was]) =>
-        ((rueckblick[feld] as string[] | undefined) ?? []).map((text) => ({ text, was, gut: feld === "allein" })),
+    ? RUECKBLICK_LISTEN.flatMap(([feld, deLabel, enLabel]) =>
+        ((rueckblick[feld] as string[] | undefined) ?? []).map((text) => ({
+          text,
+          was: sprache === "en" ? enLabel : deLabel,
+          gut: feld === "allein",
+        })),
       )
     : [];
   const sitzen = teile.filter((t) => t.gut).length;
@@ -523,10 +566,10 @@ function Abschluss({ brett }: { brett: string | null }) {
   const wiederholungText =
     offen
       ? gewaehlteKarten > 0
-        ? "Heute (neue Karten sind sofort fällig)"
+        ? uebersetze(sprache, "Heute (neue Karten sind sofort fällig)", "Today (new cards are due immediately)")
         : null
       : vorschlag?.naechste_wiederholung
-        ? formatDatum(vorschlag.naechste_wiederholung)
+        ? formatDatum(vorschlag.naechste_wiederholung, sprache)
         : null;
 
   async function uebernimm() {
@@ -543,8 +586,13 @@ function Abschluss({ brett }: { brett: string | null }) {
     };
     try {
       const karten = await confirmClosing(brett, offen.plan, entscheidung);
+      const aktSprache = leseAppSprache();
       setErgebnis(
-        `Gespeichert: ${anzahl(karten.length, "Karte", "Karten")} angelegt, ${anzahl(entscheidung.merken.length, "Merkpunkt", "Merkpunkte")} behalten, ${anzahl(entscheidung.formeln.length, "Formel", "Formeln")} eingestuft.`,
+        uebersetze(
+          aktSprache,
+          `Gespeichert: ${karten.length} ${pl("de", karten.length, "Karte", "Karten", "card", "cards")} angelegt, ${entscheidung.merken.length} ${pl("de", entscheidung.merken.length, "Merkpunkt", "Merkpunkte", "key point", "key points")} behalten, ${entscheidung.formeln.length} ${pl("de", entscheidung.formeln.length, "Formel", "Formeln", "formula", "formulas")} eingestuft.`,
+          `Saved: ${karten.length} ${pl("en", karten.length, "Karte", "Karten", "card", "cards")} created, ${entscheidung.merken.length} ${pl("en", entscheidung.merken.length, "Merkpunkt", "Merkpunkte", "key point", "key points")} kept, ${entscheidung.formeln.length} ${pl("en", entscheidung.formeln.length, "Formel", "Formeln", "formula", "formulas")} classified.`,
+        ),
       );
       Promise.resolve(readClosingProposal(brett)).then(
         (frisch) => {
@@ -574,18 +622,31 @@ function Abschluss({ brett }: { brett: string | null }) {
   // Hide while the mind map is open on this board so unsaved edits survive toggling back.
   if (karte) return null;
 
+  const wegOption = ["weg", uebersetze(sprache, "Weglassen", "Skip")] as const;
+  const abschlussTitel = uebersetze(sprache, "Abschluss · Was willst du lernen?", "Wrap-up · What do you want to learn?");
+
   return (
-    <Dialog className="kachel-popup" label="Abschluss · Was willst du lernen?" aria-busy={speichert} onSchliessen={schliesse}>
+    <Dialog className="kachel-popup" label={abschlussTitel} aria-busy={speichert} onSchliessen={schliesse}>
       <div className="kachel-popup-kopf">
         <div>
-          <h2>Abschluss · Was willst du lernen?</h2>
+          <h2>{abschlussTitel}</h2>
           {offen && (
             <p className="gedaempft klein">
-              Entscheide pro Lernpunkt. Gespeichert wird erst mit „Ins Gehirn übernehmen“.
+              {uebersetze(
+                sprache,
+                "Entscheide pro Lernpunkt. Gespeichert wird erst mit „Ins Gehirn übernehmen“.",
+                'Decide for each item. Nothing is saved until you click "Add to Brain".',
+              )}
             </p>
           )}
         </div>
-        <button type="button" className="kachel-popup-zu" aria-label="Schließen" disabled={speichert} onClick={schliesse}>
+        <button
+          type="button"
+          className="kachel-popup-zu"
+          aria-label={uebersetze(sprache, "Schließen", "Close")}
+          disabled={speichert}
+          onClick={schliesse}
+        >
           ✕
         </button>
       </div>
@@ -594,26 +655,29 @@ function Abschluss({ brett }: { brett: string | null }) {
           {teile.length > 0 && (
             <div className="kachel-popup-rueckblick" data-testid="ende-rueckblick">
               <strong>
-                {sitzen}/{teile.length} sitzen
+                {sitzen}/{teile.length} {uebersetze(sprache, "sitzen", "solid")}
               </strong>
-              {RUECKBLICK_LISTEN.map(([feld, label]) => {
+              {RUECKBLICK_LISTEN.map(([feld, deLabel, enLabel]) => {
                 const count = ((rueckblick?.[feld] as string[] | undefined) ?? []).length;
                 return count > 0 ? (
                   <span key={feld} className="gedaempft klein">
-                    {label}: {count}
+                    {sprache === "en" ? enLabel : deLabel}: {count}
                   </span>
                 ) : null;
               })}
               {typeof rueckblick?.gedankenbild === "string" && (
                 <span className="kachel-popup-gedankenbild gedaempft klein">
-                  Gedankenbild: <Markdown text={rueckblick.gedankenbild} />
+                  {uebersetze(sprache, "Gedankenbild: ", "Mental model: ")}
+                  <Markdown text={rueckblick.gedankenbild} />
                 </span>
               )}
             </div>
           )}
           {feynman.length > 0 && (
             <div className="kachel-popup-feynman" data-testid="ende-feynman">
-              <span className="gedaempft klein">Beim Erklären nicht genannt</span>
+              <span className="gedaempft klein">
+                {uebersetze(sprache, "Beim Erklären nicht genannt", "Not mentioned while explaining")}
+              </span>
               <ul>
                 {feynman.flatMap((f) =>
                   f.punkte.map((p) => (
@@ -638,22 +702,22 @@ function Abschluss({ brett }: { brett: string | null }) {
                 <li key={id} className="kachel-popup-zeile">
                   <div className="kachel-popup-punkt">
                     <div className="kachel-popup-artzeile">
-                      <span className="gedaempft klein">Merkpunkt</span>
+                      <span className="gedaempft klein">{uebersetze(sprache, "Merkpunkt", "Key point")}</span>
                       <button
                         type="button"
                         className="verweis kachel-popup-mini"
-                        aria-label={`Merkpunkt ${i + 1} bearbeiten`}
+                        aria-label={uebersetze(sprache, `Merkpunkt ${i + 1} bearbeiten`, `Edit key point ${i + 1}`)}
                         aria-expanded={edit}
                         disabled={speichert}
                         onClick={() => setMerkenOffen((alt) => ({ ...alt, [i]: !edit }))}
                       >
-                        {edit ? "Fertig" : "Bearbeiten"}
+                        {edit ? uebersetze(sprache, "Fertig", "Done") : uebersetze(sprache, "Bearbeiten", "Edit")}
                       </button>
                     </div>
                     {edit ? (
                       <textarea
                         className="kachel-popup-feld"
-                        aria-label={`Merkpunkt ${i + 1}`}
+                        aria-label={uebersetze(sprache, `Merkpunkt ${i + 1}`, `Key point ${i + 1}`)}
                         rows={2}
                         disabled={speichert || wahl[id] === "weg"}
                         value={text}
@@ -663,11 +727,11 @@ function Abschluss({ brett }: { brett: string | null }) {
                       <Markdown text={text} />
                     )}
                   </div>
-                  <span className="auswahl" role="group" aria-label={`Lernziel für ${text}`}>
+                  <span className="auswahl" role="group" aria-label={uebersetze(sprache, `Lernziel für ${text}`, `Learning goal for ${text}`)}>
                     {(
                       [
-                        ["verstehen", "Nur verstehen"],
-                        WEG,
+                        ["verstehen", uebersetze(sprache, "Nur verstehen", "Understand only")],
+                        wegOption,
                       ] as const
                     ).map(([wert, label]) => (
                       <button
@@ -687,7 +751,11 @@ function Abschluss({ brett }: { brett: string | null }) {
             {kartenListe.length > 1 && (
               <li className="kachel-popup-kartenkopf">
                 <span className="gedaempft klein">
-                  {kartenListe.length} Karten vorgeschlagen · {gewaehlteKarten} gewählt
+                  {uebersetze(
+                    sprache,
+                    `${kartenListe.length} Karten vorgeschlagen · ${gewaehlteKarten} gewählt`,
+                    `${kartenListe.length} cards suggested · ${gewaehlteKarten} selected`,
+                  )}
                 </span>
                 <button
                   type="button"
@@ -699,7 +767,9 @@ function Abschluss({ brett }: { brett: string | null }) {
                     }))
                   }
                 >
-                  {alleKarten ? "Keine auswählen" : "Alle auswählen"}
+                  {alleKarten
+                    ? uebersetze(sprache, "Keine auswählen", "Deselect all")
+                    : uebersetze(sprache, "Alle auswählen", "Select all")}
                 </button>
               </li>
             )}
@@ -709,7 +779,7 @@ function Abschluss({ brett }: { brett: string | null }) {
               return (
                 <li key={id} className="kachel-popup-zeile">
                   <div className="kachel-popup-punkt">
-                    <span className="gedaempft klein">Karte</span>
+                    <span className="gedaempft klein">{uebersetze(sprache, "Karte", "Card")}</span>
                     <button
                       type="button"
                       className="kachel-popup-karte-titel"
@@ -727,10 +797,10 @@ function Abschluss({ brett }: { brett: string | null }) {
                     {istOffen && (
                       <div className="kachel-popup-edit">
                         <label className="gedaempft klein">
-                          Frage
+                          {uebersetze(sprache, "Frage", "Question")}
                           <textarea
                             className="kachel-popup-feld"
-                            aria-label={`Frage der Karte ${i + 1}`}
+                            aria-label={uebersetze(sprache, `Frage der Karte ${i + 1}`, `Question for card ${i + 1}`)}
                             rows={k.art === "mc" ? 4 : 2}
                             disabled={speichert}
                             value={k.frage}
@@ -740,10 +810,10 @@ function Abschluss({ brett }: { brett: string | null }) {
                           />
                         </label>
                         <label className="gedaempft klein">
-                          Lösung
+                          {uebersetze(sprache, "Lösung", "Answer")}
                           <textarea
                             className="kachel-popup-feld"
-                            aria-label={`Lösung der Karte ${i + 1}`}
+                            aria-label={uebersetze(sprache, `Lösung der Karte ${i + 1}`, `Answer for card ${i + 1}`)}
                             rows={2}
                             disabled={speichert}
                             value={k.loesung}
@@ -760,11 +830,11 @@ function Abschluss({ brett }: { brett: string | null }) {
                       </div>
                     )}
                   </div>
-                  <span className="auswahl" role="group" aria-label={`Lernziel für ${k.frage}`}>
+                  <span className="auswahl" role="group" aria-label={uebersetze(sprache, `Lernziel für ${k.frage}`, `Learning goal for ${k.frage}`)}>
                     {(
                       [
-                        ["auswendig", "Auswendig"],
-                        WEG,
+                        ["auswendig", uebersetze(sprache, "Auswendig", "Memorize")],
+                        wegOption,
                       ] as const
                     ).map(([wert, label]) => (
                       <button
@@ -784,15 +854,15 @@ function Abschluss({ brett }: { brett: string | null }) {
             {offen.formeln.map((f, i) => {
               const id = `f${i}`;
               const optionen: readonly (readonly [string, string])[] = [
-                ["auswendig", "Auswendig"],
-                ...(f.marke === "formelblatt" ? ([["formelblatt", "Formelblatt"]] as const) : []),
-                ["hergeleitet", "Nur verstehen"],
-                ...(kannWeglassen(f.herkunft, f.marke) ? ([WEG] as const) : []),
+                ["auswendig", uebersetze(sprache, "Auswendig", "Memorize")],
+                ...(f.marke === "formelblatt" ? ([["formelblatt", uebersetze(sprache, "Formelblatt", "Formula sheet")]] as const) : []),
+                ["hergeleitet", uebersetze(sprache, "Nur verstehen", "Understand only")],
+                ...(kannWeglassen(f.herkunft, f.marke) ? ([wegOption] as const) : []),
               ];
               return (
                 <li key={id} className="kachel-popup-zeile">
                   <div className="kachel-popup-punkt">
-                    <span className="gedaempft klein">Formel</span>
+                    <span className="gedaempft klein">{uebersetze(sprache, "Formel", "Formula")}</span>
                     <Markdown text={f.formel} />
                     {f.warum && (
                       <div className="gedaempft klein">
@@ -800,7 +870,7 @@ function Abschluss({ brett }: { brett: string | null }) {
                       </div>
                     )}
                   </div>
-                  <span className="auswahl" role="group" aria-label={`Lernziel für ${f.formel}`}>
+                  <span className="auswahl" role="group" aria-label={uebersetze(sprache, `Lernziel für ${f.formel}`, `Learning goal for ${f.formel}`)}>
                     {optionen.map(([wert, label]) => (
                       <button
                         key={wert}
@@ -819,27 +889,35 @@ function Abschluss({ brett }: { brett: string | null }) {
           </ul>
         </div>
       )}
-      {vorschlag === undefined && !fehler && <p className="gedaempft klein">Vorschlag wird geladen …</p>}
+      {vorschlag === undefined && !fehler && (
+        <p className="gedaempft klein">{uebersetze(sprache, "Vorschlag wird geladen …", "Loading proposal …")}</p>
+      )}
       {vorschlag === null && (
         <p className="gedaempft klein">
-          Zu diesem Whiteboard gibt es noch keinen Abschluss-Vorschlag. Der Tutor erstellt ihn am Ende einer Lektion, einer Übung oder auf einem freien Whiteboard.
+          {uebersetze(
+            sprache,
+            "Zu diesem Whiteboard gibt es noch keinen Abschluss-Vorschlag. Der Tutor erstellt ihn am Ende einer Lektion, einer Übung oder auf einem freien Whiteboard.",
+            "There is no wrap-up proposal for this whiteboard yet. The tutor creates one at the end of a lesson, an exercise, or on a free whiteboard.",
+          )}
         </p>
       )}
       {vorschlag?.entschieden && !ergebnis && (
-        <p className="gedaempft klein">Dieser Abschluss ist schon ins Gehirn übernommen.</p>
+        <p className="gedaempft klein">
+          {uebersetze(sprache, "Dieser Abschluss ist schon ins Gehirn übernommen.", "This wrap-up has already been added to your Brain.")}
+        </p>
       )}
       {ergebnis && <p role="status">{ergebnis}</p>}
       {(verknuepft.length > 0 || wiederholungText) && (
         <dl className="kachel-popup-meta" data-testid="abschluss-meta">
           {verknuepft.length > 0 && (
             <div>
-              <dt className="gedaempft klein">Neu verknüpft</dt>
+              <dt className="gedaempft klein">{uebersetze(sprache, "Neu verknüpft", "Newly linked")}</dt>
               <dd>{verknuepft.join(" · ")}</dd>
             </div>
           )}
           {wiederholungText && (
             <div>
-              <dt className="gedaempft klein">Nächste Wiederholung</dt>
+              <dt className="gedaempft klein">{uebersetze(sprache, "Nächste Wiederholung", "Next review")}</dt>
               <dd>{wiederholungText}</dd>
             </div>
           )}
@@ -847,21 +925,23 @@ function Abschluss({ brett }: { brett: string | null }) {
       )}
       {fehler && (
         <p className="fehler klein" role="alert">
-          {offen ? "Nicht gespeichert: " : "Vorschlag nicht geladen: "}
+          {offen
+            ? uebersetze(sprache, "Nicht gespeichert: ", "Not saved: ")
+            : uebersetze(sprache, "Vorschlag nicht geladen: ", "Could not load proposal: ")}
           {fehler}
         </p>
       )}
       <footer className="kachel-popup-fuss">
         {brett ? (
           <button type="button" disabled={speichert} onClick={() => void zurUebersicht()}>
-            Zur Übersicht
+            {uebersetze(sprache, "Zur Übersicht", "Back to overview")}
           </button>
         ) : (
           <span />
         )}
         <div className="kachel-popup-aktionen">
           <button type="button" disabled={speichert} onClick={schliesse}>
-            {offen ? "Abbrechen" : "Schließen"}
+            {offen ? uebersetze(sprache, "Abbrechen", "Cancel") : uebersetze(sprache, "Schließen", "Close")}
           </button>
           {offen && (
             <button
@@ -870,7 +950,9 @@ function Abschluss({ brett }: { brett: string | null }) {
               disabled={speichert || nichtsGewaehlt}
               onClick={() => void uebernimm()}
             >
-              {speichert ? "Wird gespeichert …" : "Ins Gehirn übernehmen"}
+              {speichert
+                ? uebersetze(sprache, "Wird gespeichert …", "Saving …")
+                : uebersetze(sprache, "Ins Gehirn übernehmen", "Add to Brain")}
             </button>
           )}
         </div>

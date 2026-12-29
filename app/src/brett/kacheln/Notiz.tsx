@@ -5,6 +5,7 @@ import type { Datei } from "../../../../typen/Datei";
 import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
 import { SymbolBild } from "../../design/SymbolBild";
+import { leseAppSprache, uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { DATEIEN_GEAENDERT, explorerApi } from "../../explorer/api";
 import { MdDatei } from "../../explorer/MdDatei";
 import { oeffneInDateien } from "../../explorer/oeffnen";
@@ -19,6 +20,7 @@ const gleicheDatei = (a: Datei, b: Datei) =>
   a.kennung === b.kennung && a.pfad === b.pfad && a.da === b.da && a.art === b.art && a.cortex === b.cortex;
 
 export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "notiz" }> }) {
+  const [sprache] = useAppSprache();
   const { brett, wahl, bearbeitet, coach, bearbeite, fertig } = useContext(NotizKachelKontext);
   const { geheZu } = useNavigation();
   const schreibt = bearbeitet === el.id;
@@ -57,7 +59,13 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
       try {
         const gefunden = await kachelDatei(el.ziel);
         if (nr !== stand) return;
-        if (!gefunden?.[1].da) throw "Diese Notiz ist auf diesem Gerät nicht verfügbar.";
+        if (!gefunden?.[1].da) {
+          throw uebersetze(
+            leseAppSprache(),
+            "Diese Notiz ist auf diesem Gerät nicht verfügbar.",
+            "This note is not available on this device.",
+          );
+        }
         const [vault, datei] = gefunden;
         // Show the note immediately; wikilink targets and attachment paths load in the background.
         const sofortDateien = vaultDateienBekannt(vault);
@@ -108,7 +116,13 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
       ? inhalt.dateien
       : await vaultDateien(inhalt.vault).catch(() => inhalt.dateien);
     const datei = dateien.find((d) => d.kennung === id);
-    if (!datei?.da) throw "Diese Datei ist auf diesem Gerät nicht verfügbar.";
+    if (!datei?.da) {
+      throw uebersetze(
+        leseAppSprache(),
+        "Diese Datei ist auf diesem Gerät nicht verfügbar.",
+        "This file is not available on this device.",
+      );
+    }
     // Beside the board, where "Dateien" opens them; the dialog stays for a board without the sidebar.
     if (pdfLeiste.da()) {
       if (/\.pdf$/i.test(datei.pfad)) {
@@ -123,7 +137,11 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
       }
     }
     if (!/\.pdf$/i.test(datei.pfad)) {
-      throw "Öffne diesen Verweis in „Dateien“. Hier lassen sich PDF-Dateien öffnen.";
+      throw uebersetze(
+        leseAppSprache(),
+        "Öffne diesen Verweis in „Dateien“. Hier lassen sich PDF-Dateien öffnen.",
+        'Open this link in "Files". Only PDF files can be opened here.',
+      );
     }
     setPdfFehler(null);
     setPdf(datei);
@@ -131,6 +149,7 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
   }
 
   const name = inhalt?.datei.pfad.split("/").at(-1);
+  const dateiOeffnenLabel = name ? uebersetze(sprache, `Datei öffnen: ${name}`, `Open file: ${name}`) : "";
 
   function startUmbenennen() {
     if (!inhalt || !name) return;
@@ -203,7 +222,7 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
         <input
           ref={nameRef}
           className="kachel-datei brett-notiz-name brett-notiz-name-feld"
-          aria-label="Name der Notiz"
+          aria-label={uebersetze(sprache, "Name der Notiz", "Note name")}
           value={nameEntwurf}
           onChange={(e) => setNameEntwurf(e.target.value)}
           onPointerDown={(e) => e.stopPropagation()}
@@ -232,7 +251,7 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
           >
             <span
               className="brett-notiz-name"
-              title={`${name}: Doppelklick zum Umbenennen`}
+              title={uebersetze(sprache, `${name}: Doppelklick zum Umbenennen`, `${name}: double-click to rename`)}
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 startUmbenennen();
@@ -244,8 +263,8 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
               <button
                 type="button"
                 className="kachel-datei-oeffnen"
-                aria-label={`Datei öffnen: ${name}`}
-                title={`Datei öffnen: ${name}`}
+                aria-label={dateiOeffnenLabel}
+                title={dateiOeffnenLabel}
                 onPointerDown={(e) => e.stopPropagation()}
                 onDoubleClick={(e) => e.stopPropagation()}
                 onClick={(e) => {
@@ -283,10 +302,10 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
               speichern: (vorher, text) =>
                 brett
                   ? invoke("brett_notiz_schreiben", { brett, kachel: el.id, vorher, text })
-                  : Promise.reject("Kein Whiteboard geöffnet."),
+                  : Promise.reject(uebersetze(leseAppSprache(), "Kein Whiteboard geöffnet.", "No whiteboard is open.")),
             }}
           />
-        ) : <p className="gedaempft">Notiz wird gelesen …</p>}
+        ) : <p className="gedaempft">{uebersetze(sprache, "Notiz wird gelesen …", "Loading note …")}</p>}
       </div>
       {pdf && inhalt && (
         <Dialog className="brett-ausschnitt-pdf"
@@ -296,7 +315,7 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
           onDoubleClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => e.stopPropagation()}
           portal>
-          <button type="button" onClick={() => setPdf(null)}>Schließen</button>
+          <button type="button" onClick={() => setPdf(null)}>{uebersetze(sprache, "Schließen", "Close")}</button>
           <PdfFenster
             datei={pdf.pfad}
             seite={1}

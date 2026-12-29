@@ -5,6 +5,7 @@ import type { Datei } from "../../../../typen/Datei";
 import type { Farbe } from "../../../../typen/Farbe";
 import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
 import { pdfCacheUngueltig } from "../../ansichten/pdf-laden";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { explorerApi } from "../../explorer/api";
 import { oeffneInDateien } from "../../explorer/oeffnen";
 import { useNavigation } from "../../layout/navigation";
@@ -31,10 +32,12 @@ export interface PdfEl {
   farbe?: Farbe;
 }
 
+type FehltArt = "datei" | "kommtNoch" | "gesperrt" | "pdf";
+
 type Lage =
   | { art: "laedt" }
   | { art: "da"; vault: string; datei: Datei }
-  | { art: "fehlt"; titel: string; grund: string; name?: string };
+  | { art: "fehlt"; fehltArt: FehltArt; grund?: string; name?: string };
 
 const stopp = (e: SyntheticEvent) => e.stopPropagation();
 const basename = (pfad: string) => pfad.split("/").at(-1) ?? pfad;
@@ -51,6 +54,7 @@ export function findeTexZuPdf(dateien: Datei[], pdfPfad: string): Datei | null {
  * clicking into the tile activates it so the wheel scrolls the PDF until a click outside or Esc.
  */
 export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
+  const [sprache] = useAppSprache();
   const { geheZu } = useNavigation();
   const kamSkala = useContext(KamSkalaKontext);
   const klappe = useContext(AufklappKontext);
@@ -80,12 +84,12 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
       const gefunden = await invoke<[string, Datei] | null>("brett_kachel_datei", { ziel: el.ziel });
       if (!aktuell) return;
       if (!gefunden) {
-        setLage({ art: "fehlt", titel: "Datei fehlt", grund: el.ziel });
+        setLage({ art: "fehlt", fehltArt: "datei", grund: el.ziel });
         return;
       }
       const [vault, d] = gefunden;
       if (!d.da) {
-        setLage({ art: "fehlt", titel: "Kommt noch", grund: "Drive hat diese Datei auf diesem Gerät noch nicht gebracht.", name: basename(d.pfad) });
+        setLage({ art: "fehlt", fehltArt: "kommtNoch", name: basename(d.pfad) });
       } else {
         setLage({ art: "da", vault, datei: d });
         explorerApi
@@ -108,7 +112,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
     })().catch((e) => {
       if (!aktuell) return;
       const grund = String(e);
-      setLage({ art: "fehlt", titel: grund.includes("zurückgehalten") ? "PDF gesperrt" : "PDF fehlt", grund });
+      setLage({ art: "fehlt", fehltArt: grund.includes("zurückgehalten") ? "gesperrt" : "pdf", grund });
     });
     return () => {
       aktuell = false;
@@ -243,12 +247,32 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
     (grund: string) =>
       setLage({
         art: "fehlt",
-        titel: grund.includes("zurückgehalten") ? "PDF gesperrt" : "PDF fehlt",
+        fehltArt: grund.includes("zurückgehalten") ? "gesperrt" : "pdf",
         grund,
         name,
       }),
     [name],
   );
+  const dateiOeffnenLabel = name ? uebersetze(sprache, `Datei öffnen: ${name}`, `Open file: ${name}`) : "";
+  const fehltTitel =
+    lage.art === "fehlt"
+      ? {
+          datei: uebersetze(sprache, "Datei fehlt", "File missing"),
+          kommtNoch: uebersetze(sprache, "Kommt noch", "Coming soon"),
+          gesperrt: uebersetze(sprache, "PDF gesperrt", "PDF locked"),
+          pdf: uebersetze(sprache, "PDF fehlt", "PDF missing"),
+        }[lage.fehltArt]
+      : "";
+  const fehltGrund =
+    lage.art === "fehlt"
+      ? lage.fehltArt === "kommtNoch"
+        ? uebersetze(
+            sprache,
+            "Drive hat diese Datei auf diesem Gerät noch nicht gebracht.",
+            "Drive has not synced this file to this device yet.",
+          )
+        : (lage.grund ?? "")
+      : "";
 
   return (
     <>
@@ -261,8 +285,8 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
             className="kachel-datei kachel-datei-knopf"
             data-fuer={el.id}
             style={{ left: style.left, top: style.top }}
-            aria-label={`Datei öffnen: ${name}`}
-            title={`Datei öffnen: ${name}`}
+            aria-label={dateiOeffnenLabel}
+            title={dateiOeffnenLabel}
             onPointerDown={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
             onClick={(e) => {
@@ -285,7 +309,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
         aria-busy={lage.art === "laedt" || undefined}
         style={style}
         role="region"
-        aria-label={name ? `PDF: ${name}` : "PDF-Kachel"}
+        aria-label={name ? `PDF: ${name}` : uebersetze(sprache, "PDF-Kachel", "PDF tile")}
         onPointerDown={(e) => {
           if (aktiv && !e.shiftKey) {
             e.stopPropagation();
@@ -314,7 +338,11 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
           >
             <button
               type="button"
-              aria-label={`LaTeX öffnen: ${basename(texQuelle.datei.pfad)}`}
+              aria-label={uebersetze(
+                sprache,
+                `LaTeX öffnen: ${basename(texQuelle.datei.pfad)}`,
+                `Open LaTeX: ${basename(texQuelle.datei.pfad)}`,
+              )}
               onClick={(e) => {
                 e.stopPropagation();
                 if (texQuelle.vaultPfad) {
@@ -326,9 +354,17 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                 }
               }}
             >
-              LaTeX öffnen
+              {uebersetze(sprache, "LaTeX öffnen", "Open LaTeX")}
             </button>
-            <span className="auswahl" role="group" aria-label="Weg: 1 über dem Board, 2 neben der Kachel">
+            <span
+              className="auswahl"
+              role="group"
+              aria-label={uebersetze(
+                sprache,
+                "Weg: 1 über dem Board, 2 neben der Kachel",
+                "Mode: 1 over the board, 2 beside the tile",
+              )}
+            >
               {([1, 2] as const).map((n) => (
                 <button
                   key={n}
@@ -347,7 +383,8 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
         )}
         {exportFehler && (
           <p className="fehler brett-pdf-hinweis" role="alert">
-            PDF nicht aktualisiert: {exportFehler}
+            {uebersetze(sprache, "PDF nicht aktualisiert: ", "PDF not updated: ")}
+            {exportFehler}
           </p>
         )}
         <div className="brett-pdf-inhalt">
@@ -372,11 +409,13 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
               onFehler={onFehler}
             />
           )}
-          {lage.art === "laedt" && <p className="gedaempft brett-pdf-hinweis">PDF wird geladen …</p>}
+          {lage.art === "laedt" && (
+            <p className="gedaempft brett-pdf-hinweis">{uebersetze(sprache, "PDF wird geladen …", "Loading PDF …")}</p>
+          )}
           {lage.art === "fehlt" && (
             <div className="brett-ausschnitt-ersatz">
-              <span className="etikett">{lage.titel}</span>
-              <span className="mono gedaempft">{lage.grund}</span>
+              <span className="etikett">{fehltTitel}</span>
+              <span className="mono gedaempft">{fehltGrund}</span>
             </div>
           )}
         </div>
@@ -388,7 +427,11 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
               <div
                 className="latex-huelle"
                 role="region"
-                aria-label={`LaTeX über dem Board: ${basename(texQuelle.datei.pfad)}`}
+                aria-label={uebersetze(
+                  sprache,
+                  `LaTeX über dem Board: ${basename(texQuelle.datei.pfad)}`,
+                  `LaTeX over the board: ${basename(texQuelle.datei.pfad)}`,
+                )}
                 onPointerDown={schiebe}
                 {...vomBrettFern}
                 style={{
@@ -417,10 +460,10 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                           setWeg({ x: 0, y: 0 });
                         }}
                       >
-                        {ran ? "Kleiner" : "Zoom ran"}
+                        {ran ? uebersetze(sprache, "Kleiner", "Smaller") : uebersetze(sprache, "Zoom ran", "Zoom in")}
                       </button>
                       <button type="button" onClick={schliesseLatex}>
-                        Aufs Board
+                        {uebersetze(sprache, "Aufs Board", "To board")}
                       </button>
                     </>
                   }
@@ -434,7 +477,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                   ref={aufgeklappt}
                   className="latex-platz latex-aufgeklappt"
                   role="region"
-                  aria-label="LaTeX neben der PDF-Kachel"
+                  aria-label={uebersetze(sprache, "LaTeX neben der PDF-Kachel", "LaTeX beside the PDF tile")}
                   onPointerDown={stopp}
                   {...vomBrettFern}
                   style={{
@@ -455,7 +498,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                     startAnsicht="editor"
                     kopfAktionen={
                       <button type="button" onClick={schliesseLatex}>
-                        LaTeX zu
+                        {uebersetze(sprache, "LaTeX zu", "Close LaTeX")}
                       </button>
                     }
                   />

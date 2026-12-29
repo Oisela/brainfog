@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { SymbolBild } from "../../design/SymbolBild";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { KontextMenue } from "../../explorer/KontextMenue";
 import { Markdown } from "../../markdown/Markdown";
 import { useVerlauf } from "../api";
@@ -40,6 +41,7 @@ export function KachelRahmen({
   onLoeschen?: () => void;
   testId?: string;
 }) {
+  const [sprache] = useAppSprache();
   const [menue, setMenue] = useState<{ x: number; y: number } | null>(null);
   const hatMenue = Boolean(onFrag || onLoeschen);
   useEffect(() => {
@@ -48,6 +50,10 @@ export function KachelRahmen({
     document.addEventListener("pointerdown", zu);
     return () => document.removeEventListener("pointerdown", zu);
   }, [menue]);
+
+  const neuLabel = uebersetze(sprache, "Neu laden", "Reload");
+  const grossLabel = uebersetze(sprache, "Groß", "Expand");
+  const mehrLabel = uebersetze(sprache, "Mehr", "More");
 
   return (
     <div
@@ -70,24 +76,24 @@ export function KachelRahmen({
         </span>
         {zurueck && (
           <button type="button" className="kachel-std-anfang" onClick={zurueck}>
-            Zurück auf Anfang
+            {uebersetze(sprache, "Zurück auf Anfang", "Reset")}
           </button>
         )}
         {onNeu && (
-          <button type="button" title="Neu laden" aria-label="Neu laden" onClick={onNeu}>
+          <button type="button" title={neuLabel} aria-label={neuLabel} onClick={onNeu}>
             <SymbolBild name="wiederholen" />
           </button>
         )}
         {onGross && (
-          <button type="button" title="Groß" aria-label="Groß" onClick={onGross}>
+          <button type="button" title={grossLabel} aria-label={grossLabel} onClick={onGross}>
             <SymbolBild name="vergroessern" />
           </button>
         )}
         {hatMenue && (
           <button
             type="button"
-            title="Mehr"
-            aria-label="Mehr"
+            title={mehrLabel}
+            aria-label={mehrLabel}
             aria-haspopup="menu"
             onClick={(e) => setMenue({ x: e.clientX, y: e.clientY })}
           >
@@ -97,12 +103,12 @@ export function KachelRahmen({
       </div>
       <div className="kachel-std-inhalt">{children}</div>
       {fuss && <div className="kachel-std-fuss">{fuss}</div>}
-      {laedt && <div className="kachel-std-schleier">Wird geladen …</div>}
+      {laedt && <div className="kachel-std-schleier">{uebersetze(sprache, "Wird geladen …", "Loading …")}</div>}
       {menue && hatMenue && (
         <KontextMenue
           x={menue.x}
           y={menue.y}
-          ariaLabel={`Menü für ${titel}`}
+          ariaLabel={uebersetze(sprache, `Menü für ${titel}`, `Menu for ${titel}`)}
           onPointerDown={(e) => e.stopPropagation()}
         >
           {onFrag && (
@@ -114,7 +120,7 @@ export function KachelRahmen({
                 onFrag();
               }}
             >
-              <SymbolBild name="tutor" /> Frag den Tutor hierzu
+              <SymbolBild name="tutor" /> {uebersetze(sprache, "Frag den Tutor hierzu", "Ask the tutor about this")}
             </button>
           )}
           {onFrag && onLoeschen && <hr />}
@@ -127,7 +133,7 @@ export function KachelRahmen({
                 onLoeschen();
               }}
             >
-              <SymbolBild name="papierkorb" /> Löschen
+              <SymbolBild name="papierkorb" /> {uebersetze(sprache, "Löschen", "Delete")}
             </button>
           )}
         </KontextMenue>
@@ -144,8 +150,15 @@ export function AnwendungKachel({
   el: { id: string; titel?: string; text: string };
   style: CSSProperties;
 }) {
+  const [sprache] = useAppSprache();
   return (
-    <KachelRahmen id={el.id} art="Anwendung" titel={el.titel ?? "Praxisbezug"} style={style} testId="kachel-anwendung">
+    <KachelRahmen
+      id={el.id}
+      art={uebersetze(sprache, "Anwendung", "Application")}
+      titel={el.titel ?? uebersetze(sprache, "Praxisbezug", "Real-world example")}
+      style={style}
+      testId="kachel-anwendung"
+    >
       <Markdown text={el.text} />
     </KachelRahmen>
   );
@@ -161,21 +174,28 @@ export function KopieKachel({
   brett?: string | null;
   style: CSSProperties;
 }) {
+  const [sprache] = useAppSprache();
   const istEinstieg = el.popup === "einstieg";
-  const titel = el.titel ?? (istEinstieg ? "Einstieg · Kurz-Check" : "Abschluss · Gehirn-Update");
+  const titel =
+    el.titel ??
+    (istEinstieg
+      ? uebersetze(sprache, "Einstieg · Kurz-Check", "Warm-up · Quick check")
+      : uebersetze(sprache, "Abschluss · Gehirn-Update", "Wrap-up · Brain update"));
   const verlauf = useVerlauf(istEinstieg ? brett : null);
   const einstiegStand = istEinstieg && brett ? einstiegAusVerlauf(verlauf) : null;
   const einstiegText = !brett
-    ? "Klick auf „Kurz-Check öffnen“, um den Einstieg zu öffnen."
+    ? uebersetze(sprache, "Klick auf „Kurz-Check öffnen“, um den Einstieg zu öffnen.", 'Click "Open quick check" to open the warm-up.')
     : einstiegStand
-      ? einstiegZusammenfassung(einstiegStand)
-      : "Kein Einstieg-Kurz-Check für dieses Whiteboard.";
+      ? einstiegZusammenfassung(einstiegStand, sprache)
+      : uebersetze(sprache, "Kein Einstieg-Kurz-Check für dieses Whiteboard.", "No warm-up quick check for this whiteboard.");
 
-  const knopfText = istEinstieg ? "Kurz-Check öffnen" : "Auswahl öffnen";
+  const knopfText = istEinstieg
+    ? uebersetze(sprache, "Kurz-Check öffnen", "Open quick check")
+    : uebersetze(sprache, "Auswahl öffnen", "Open selection");
   return (
     <KachelRahmen
       id={el.id}
-      art="Kopie"
+      art={uebersetze(sprache, "Kopie", "Copy")}
       titel={titel}
       style={style}
       testId={`kachel-kopie-${el.popup}`}
@@ -192,7 +212,13 @@ export function KopieKachel({
       }
     >
       <p className="gedaempft klein">
-        {istEinstieg ? einstiegText : "Entscheide, was du auswendig lernst, nur verstehst oder weglässt."}
+        {istEinstieg
+          ? einstiegText
+          : uebersetze(
+              sprache,
+              "Entscheide, was du auswendig lernst, nur verstehst oder weglässt.",
+              "Choose what to memorize, only understand, or skip.",
+            )}
       </p>
     </KachelRahmen>
   );

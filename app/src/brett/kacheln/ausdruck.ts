@@ -1,3 +1,5 @@
+import { leseAppSprache, uebersetze, type AppSprache } from "../../einstellungen/appSprache";
+
 export type Ausdruck = (werte: Record<string, number>) => number;
 
 const KONSTANTEN = new Map<string, number>([
@@ -28,7 +30,11 @@ type Token =
   | { art: "op"; wert: string };
 
 // `istName` keeps a declared name like `e3` from being read as an exponent, as `is_symbol` does in the core.
-function zerlege(quelle: string, istName: (name: string) => boolean = () => false): Token[] {
+function zerlege(
+  quelle: string,
+  istName: (name: string) => boolean = () => false,
+  sprache: AppSprache = leseAppSprache(),
+): Token[] {
   const tokens: Token[] = [];
   let i = 0;
   while (i < quelle.length) {
@@ -37,18 +43,18 @@ function zerlege(quelle: string, istName: (name: string) => boolean = () => fals
       i++;
       continue;
     }
-    if (ch === ",") throw "Dezimalpunkt statt Komma.";
+    if (ch === ",") throw uebersetze(sprache, "Dezimalpunkt statt Komma.", "Use a decimal point instead of a comma.");
     if ((ch >= "0" && ch <= "9") || ch === ".") {
       const start = i;
       while (i < quelle.length && quelle[i]! >= "0" && quelle[i]! <= "9") i++;
       if (quelle[i] === ".") {
         i++;
         if (i >= quelle.length || quelle[i]! < "0" || quelle[i]! > "9") {
-          throw "Nachkommastellen nach dem Punkt erwartet.";
+          throw uebersetze(sprache, "Nachkommastellen nach dem Punkt erwartet.", "Expected digits after the decimal point.");
         }
         while (i < quelle.length && quelle[i]! >= "0" && quelle[i]! <= "9") i++;
       }
-      if (quelle[i] === ".") throw "Zwei Punkte in einer Zahl.";
+      if (quelle[i] === ".") throw uebersetze(sprache, "Zwei Punkte in einer Zahl.", "Two decimal points in one number.");
       // Exponent notation as in the core (`pruefen::ausdruck`): `1e-3` is 0.001, not 1·e − 3.
       const e = quelle[i];
       if (e === "e" || e === "E") {
@@ -60,7 +66,7 @@ function zerlege(quelle: string, istName: (name: string) => boolean = () => fals
         }
       }
       const wert = Number(quelle.slice(start, i));
-      if (!Number.isFinite(wert)) throw "Ungültige Zahl.";
+      if (!Number.isFinite(wert)) throw uebersetze(sprache, "Ungültige Zahl.", "Invalid number.");
       tokens.push({ art: "zahl", wert });
       continue;
     }
@@ -75,7 +81,7 @@ function zerlege(quelle: string, istName: (name: string) => boolean = () => fals
       i++;
       continue;
     }
-    throw `Unerwartetes Zeichen „${ch}“.`;
+    throw uebersetze(sprache, `Unerwartetes Zeichen „${ch}“.`, `Unexpected character "${ch}".`);
   }
   return tokens;
 }
@@ -152,17 +158,21 @@ export function alsTex(quelle: string, namen: Iterable<string> = []): string | n
 }
 
 /**
- * Parses a plain arithmetic expression once into an evaluator, or returns a German error message.
+ * Parses a plain arithmetic expression once into an evaluator, or returns a localized error message.
  * Never uses `eval`; names are only resolved via `Map` / `Set` and `Object.hasOwn`.
  */
-export function parseAusdruck(quelle: string, namen: Iterable<string> = ["x"]): Ausdruck | string {
-  if (!quelle.trim()) return "Ausdruck ist leer.";
+export function parseAusdruck(
+  quelle: string,
+  namen: Iterable<string> = ["x"],
+  sprache: AppSprache = leseAppSprache(),
+): Ausdruck | string {
+  if (!quelle.trim()) return uebersetze(sprache, "Ausdruck ist leer.", "Expression is empty.");
   const erlaubt = new Set(namen);
   let tokens: Token[];
   try {
-    tokens = zerlege(quelle, (n) => erlaubt.has(n));
+    tokens = zerlege(quelle, (n) => erlaubt.has(n), sprache);
   } catch (e) {
-    return typeof e === "string" ? e : "Ungültiger Ausdruck.";
+    return typeof e === "string" ? e : uebersetze(sprache, "Ungültiger Ausdruck.", "Invalid expression.");
   }
 
   let pos = 0;
@@ -230,7 +240,7 @@ export function parseAusdruck(quelle: string, namen: Iterable<string> = ["x"]): 
 
   function primaer(): [Ausdruck, boolean] {
     const t = blick();
-    if (!t) throw "Ausdruck unvollständig.";
+    if (!t) throw uebersetze(sprache, "Ausdruck unvollständig.", "Incomplete expression.");
     if (t.art === "zahl") {
       pos++;
       const v = t.wert;
@@ -239,7 +249,7 @@ export function parseAusdruck(quelle: string, namen: Iterable<string> = ["x"]): 
     if (istOp("(")) {
       pos++;
       const innen = ausdruck();
-      if (!istOp(")")) throw "Schließende Klammer „)“ fehlt.";
+      if (!istOp(")")) throw uebersetze(sprache, "Schließende Klammer „)“ fehlt.", 'Missing closing parenthesis ")".');
       pos++;
       return [innen, false];
     }
@@ -248,37 +258,37 @@ export function parseAusdruck(quelle: string, namen: Iterable<string> = ["x"]): 
       const name = t.wert;
       const fn = FUNKTIONEN.get(name);
       if (fn) {
-        if (!istOp("(")) throw `Nach „${name}“ fehlt „(“.`;
+        if (!istOp("(")) throw uebersetze(sprache, `Nach „${name}“ fehlt „(“.`, `Expected "(" after "${name}".`);
         pos++;
         const arg = ausdruck();
-        if (!istOp(")")) throw "Schließende Klammer „)“ fehlt.";
+        if (!istOp(")")) throw uebersetze(sprache, "Schließende Klammer „)“ fehlt.", 'Missing closing parenthesis ")".');
         pos++;
         return [(w) => fn(arg(w)), false];
       }
       if (istOp("(")) {
         throw erlaubt.has(name) || KONSTANTEN.has(name)
-          ? `„${name}“ ist keine Funktion.`
-          : `Unbekannter Name „${name}“.`;
+          ? uebersetze(sprache, `„${name}“ ist keine Funktion.`, `"${name}" is not a function.`)
+          : uebersetze(sprache, `Unbekannter Name „${name}“.`, `Unknown name "${name}".`);
       }
       if (erlaubt.has(name)) {
         return [(w) => (Object.hasOwn(w, name) ? w[name]! : Number.NaN), false];
       }
       const konst = KONSTANTEN.get(name);
       if (konst !== undefined) return [() => konst, false];
-      throw `Unbekannter Name „${name}“.`;
+      throw uebersetze(sprache, `Unbekannter Name „${name}“.`, `Unknown name "${name}".`);
     }
-    if (istOp(")")) throw "Unerwartete schließende Klammer „)“.";
-    throw `Unerwartetes Zeichen „${t.wert}“.`;
+    if (istOp(")")) throw uebersetze(sprache, "Unerwartete schließende Klammer „)“.", 'Unexpected closing parenthesis ")".');
+    throw uebersetze(sprache, `Unerwartetes Zeichen „${t.wert}“.`, `Unexpected character "${t.wert}".`);
   }
 
   try {
     const ergebnis = ausdruck();
     const rest = blick();
     if (rest) {
-      return `Unerwartetes „${rest.wert}“.`;
+      return uebersetze(sprache, `Unerwartetes „${rest.wert}“.`, `Unexpected "${rest.wert}".`);
     }
     return ergebnis;
   } catch (e) {
-    return typeof e === "string" ? e : "Ungültiger Ausdruck.";
+    return typeof e === "string" ? e : uebersetze(sprache, "Ungültiger Ausdruck.", "Invalid expression.");
   }
 }
