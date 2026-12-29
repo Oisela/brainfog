@@ -500,6 +500,178 @@ pub(super) fn pruefe(form: &Form) -> Result<(), String> {
     Ok(())
 }
 
+/// Checks `daten` of an `abfrage` tile on write so the app never renders a dead error tile
+/// (mirrors `app/src/brett/kacheln/Abfrage.tsx:istAbfrageDaten` for all 11 `ABFRAGEN` kinds).
+/// Called from `pruefe_eines` on write only, not from `rechnen`, so existing logs stay readable.
+pub(super) fn pruefe_abfrage_daten(
+    abfrage: &str,
+    daten: Option<&Map<String, Value>>,
+) -> Result<(), String> {
+    let hint = || {
+        match abfrage {
+        "luecke" | "erinnern" => format!(
+            "`abfrage: \"{abfrage}\"` braucht `daten: {{vor, loesungen: [...], warum, nach?}}`."
+        ),
+        "zuordnen" => "`abfrage: \"zuordnen\"` braucht `daten: {paare: [[links, rechts], ...], warum}`.".into(),
+        "beschriften" => "`abfrage: \"beschriften\"` braucht `daten: {marken: [[marke, richtig], ...], warum}`.".into(),
+        "reihenfolge" => "`abfrage: \"reihenfolge\"` braucht `daten: {schritte: [...], warum}`.".into(),
+        "einsortieren" => "`abfrage: \"einsortieren\"` braucht `daten: {gruppen: [...], dinge: [[text, gruppe], ...], warum}`.".into(),
+        "fehler" => "`abfrage: \"fehler\"` braucht `daten: {zeilen: [...], falsch (0..zeilen), richtig, warum}`.".into(),
+        "vorhersage" => "`abfrage: \"vorhersage\"` braucht `daten: {frage, optionen: [...], richtig (0..optionen), ergebnis, warum}`.".into(),
+        "mc" => "`abfrage: \"mc\"` braucht `daten: {frage, antworten: [{text, warum}, ...], richtig (0..antworten)}`.".into(),
+        "feynman" => "`abfrage: \"feynman\"` braucht `daten: {thema, kernpunkte: [...], fragen?: [...]}`.".into(),
+        "kurzcheck" => "`abfrage: \"kurzcheck\"` braucht `daten: {fragen: [{art, ...}, ...]}` (ohne verschachtelten `kurzcheck`).".into(),
+        _ => format!("`abfrage` „{abfrage}“ gibt es nicht."),
+    }
+    };
+    let Some(d) = daten else {
+        return Err(hint());
+    };
+    let ist_text = |v: &Value| v.is_string();
+    let text_feld = |k: &str| d.get(k).is_some_and(ist_text);
+    let text_liste = |k: &str, nicht_leer: bool| {
+        d.get(k)
+            .and_then(Value::as_array)
+            .is_some_and(|a| (!nicht_leer || !a.is_empty()) && a.iter().all(ist_text))
+    };
+    let ist_paar = |v: &Value| {
+        v.as_array()
+            .is_some_and(|a| a.len() == 2 && a[0].is_string() && a[1].is_string())
+    };
+    let ist_text_zahl = |v: &Value| {
+        v.as_array().is_some_and(|a| {
+            a.len() == 2
+                && a[0].is_string()
+                && (a[1].as_i64().is_some()
+                    || a[1].as_u64().is_some()
+                    || a[1]
+                        .as_f64()
+                        .is_some_and(|n| n.is_finite() && n.fract() == 0.0))
+        })
+    };
+    let ist_index = |k: &str, len: usize| {
+        d.get(k).is_some_and(|v| {
+            v.as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .or_else(|| {
+                    v.as_f64()
+                        .filter(|n| {
+                            n.is_finite() && n.fract() == 0.0 && *n >= 0.0 && *n < len as f64
+                        })
+                        .map(|n| n as usize)
+                })
+                .is_some_and(|i| i < len)
+        })
+    };
+
+    let ok = match abfrage {
+        "luecke" | "erinnern" => {
+            text_feld("vor")
+                && d.get("nach").is_none_or(ist_text)
+                && text_liste("loesungen", true)
+                && text_feld("warum")
+        }
+        "zuordnen" => {
+            d.get("paare")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty() && a.iter().all(ist_paar))
+                && text_feld("warum")
+        }
+        "beschriften" => {
+            d.get("marken")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty() && a.iter().all(ist_paar))
+                && text_feld("warum")
+        }
+        "reihenfolge" => text_liste("schritte", true) && text_feld("warum"),
+        "einsortieren" => {
+            text_liste("gruppen", true)
+                && d.get("dinge")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty() && a.iter().all(ist_text_zahl))
+                && text_feld("warum")
+        }
+        "fehler" => {
+            let len = d
+                .get("zeilen")
+                .and_then(Value::as_array)
+                .filter(|a| !a.is_empty() && a.iter().all(ist_text))
+                .map_or(0, Vec::len);
+            len > 0 && ist_index("falsch", len) && text_feld("richtig") && text_feld("warum")
+        }
+        "vorhersage" => {
+            let len = d
+                .get("optionen")
+                .and_then(Value::as_array)
+                .filter(|a| !a.is_empty() && a.iter().all(ist_text))
+                .map_or(0, Vec::len);
+            text_feld("frage")
+                && len > 0
+                && ist_index("richtig", len)
+                && text_feld("ergebnis")
+                && text_feld("warum")
+        }
+        "mc" => {
+            let len = d
+                .get("antworten")
+                .and_then(Value::as_array)
+                .filter(|a| {
+                    !a.is_empty()
+                        && a.iter().all(|x| {
+                            x.as_object().is_some_and(|o| {
+                                o.get("text").is_some_and(ist_text)
+                                    && o.get("warum").is_some_and(ist_text)
+                            })
+                        })
+                })
+                .map_or(0, Vec::len);
+            text_feld("frage") && len > 0 && ist_index("richtig", len)
+        }
+        "feynman" => {
+            text_feld("thema")
+                && text_liste("kernpunkte", false)
+                && d.get("fragen")
+                    .is_none_or(|v| v.as_array().is_some_and(|a| a.iter().all(ist_text)))
+        }
+        "kurzcheck" => {
+            let Some(fragen) = d
+                .get("fragen")
+                .and_then(Value::as_array)
+                .filter(|a| !a.is_empty())
+            else {
+                return Err(hint());
+            };
+            for (i, f) in fragen.iter().enumerate() {
+                let Some(o) = f.as_object() else {
+                    return Err(format!(
+                        "`abfrage: \"kurzcheck\"` in `daten.fragen[{i}]`: {}",
+                        hint()
+                    ));
+                };
+                let Some(art) = o.get("art").and_then(Value::as_str) else {
+                    return Err(format!(
+                        "`abfrage: \"kurzcheck\"` in `daten.fragen[{i}]`: `art` fehlt."
+                    ));
+                };
+                if art == "kurzcheck" || !super::ABFRAGEN.contains(&art) {
+                    return Err(format!(
+                        "`abfrage: \"kurzcheck\"` in `daten.fragen[{i}]`: `art` „{art}“ ist nicht erlaubt."
+                    ));
+                }
+                pruefe_abfrage_daten(art, Some(o))
+                    .map_err(|g| format!("`abfrage: \"kurzcheck\"` in `daten.fragen[{i}]`: {g}"))?;
+            }
+            true
+        }
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(hint())
+    }
+}
+
 /// What the app's parser knows by itself (`app/src/brett/kacheln/ausdruck.ts`).
 pub const FEST: &[&str] = &[
     "pi", "e", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "ln",
@@ -883,4 +1055,170 @@ pub fn notiz_schreiben(
     dateien::text_schreiben(vault, vid, d.kennung, vorher, text)?;
     let e = json!({"art": "wb_notiz_geaendert", "brett": st.id, "kachel": kachel, "datei": ziel});
     super::protokoll::schreibe(vault, als_ereignis(e), jetzt).map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bretter::{BrettKopf, LogZeile, ABFRAGEN};
+
+    #[test]
+    fn pruefe_abfrage_daten_mirrors_all_eleven_kinds() {
+        let faelle: Vec<(&str, Value, Value)> = vec![
+            (
+                "luecke",
+                json!({"vor": "$F =$", "nach": "$\\cdot a$", "loesungen": ["m"], "warum": "2. Newton"}),
+                json!({"vor": "$F =$", "loesungen": ["m"]}), // missing warum
+            ),
+            (
+                "erinnern",
+                json!({"vor": "$E =$", "loesungen": ["mc^2"], "warum": "Äquivalenz"}),
+                json!({"vor": "$E =$", "loesungen": [], "warum": "leer"}), // empty loesungen
+            ),
+            (
+                "zuordnen",
+                json!({"paare": [["$E$", "Feld"], ["$V$", "Potential"]], "warum": "Zuordnung"}),
+                json!({"paare": [["$E$"]], "warum": "kein Paar"}),
+            ),
+            (
+                "beschriften",
+                json!({"marken": [["A", "Kern"], ["B", "Hülle"]], "warum": "Aufbau"}),
+                json!({"marken": [], "warum": "leer"}),
+            ),
+            (
+                "reihenfolge",
+                json!({"schritte": ["Ansatz", "Lösen"], "warum": "Ablauf"}),
+                json!({"schritte": [1, 2], "warum": "keine Texte"}),
+            ),
+            (
+                "einsortieren",
+                json!({"gruppen": ["Vektor", "Skalar"], "dinge": [["Kraft", 0], ["Energie", 1]], "warum": "Typ"}),
+                json!({"gruppen": ["Vektor"], "dinge": [["Kraft", 0.5]], "warum": "nicht ganz"}),
+            ),
+            (
+                "fehler",
+                json!({"zeilen": ["$a=b$", "$b=c$"], "falsch": 1, "richtig": "$b=a$", "warum": "Vorzeichen"}),
+                json!({"zeilen": ["$a=b$"], "falsch": 1, "richtig": "$b=a$", "warum": "out of bounds"}),
+            ),
+            (
+                "vorhersage",
+                json!({"frage": "Was passiert?", "optionen": ["steigt", "fällt"], "richtig": 0, "ergebnis": "steigt", "warum": "Impuls"}),
+                json!({"frage": "Was passiert?", "optionen": ["steigt"], "richtig": 2, "ergebnis": "steigt", "warum": "oob"}),
+            ),
+            (
+                "mc",
+                json!({"frage": "Welche Einheit?", "antworten": [{"text": "N", "warum": "richtig"}, {"text": "J", "warum": "Energie"}], "richtig": 0}),
+                json!({"frage": "Welche Einheit?", "antworten": [{"text": "N"}], "richtig": 0}), // missing antwort.warum
+            ),
+            (
+                "feynman",
+                json!({"thema": "Gauß-Gesetz", "kernpunkte": ["Fluss", "Ladung"], "fragen": ["Warum geschlossen?"]}),
+                json!({"thema": "Gauß-Gesetz", "kernpunkte": [42]}),
+            ),
+            (
+                "kurzcheck",
+                json!({"fragen": [{"art": "luecke", "vor": "$p=$", "loesungen": ["mv"], "warum": "Def."}]}),
+                json!({"fragen": [{"art": "kurzcheck", "fragen": []}]}), // nested kurzcheck forbidden
+            ),
+        ];
+
+        assert_eq!(faelle.len(), ABFRAGEN.len());
+        for (art, gut, schlecht) in faelle {
+            assert!(ABFRAGEN.contains(&art), "unbekannte Art {art}");
+            assert_eq!(
+                pruefe_abfrage_daten(art, gut.as_object()),
+                Ok(()),
+                "{art}: gültig abgelehnt"
+            );
+            assert!(
+                pruefe_abfrage_daten(art, schlecht.as_object()).is_err(),
+                "{art}: ungültig akzeptiert"
+            );
+            assert!(
+                pruefe_abfrage_daten(art, None).is_err(),
+                "{art}: ohne daten akzeptiert"
+            );
+        }
+
+        // Feynman without `daten` or with wrong keys mentions `thema` and `kernpunkte`.
+        let ohne = pruefe_abfrage_daten("feynman", None).unwrap_err();
+        assert!(
+            ohne.contains("thema") && ohne.contains("kernpunkte"),
+            "{ohne}"
+        );
+        let falsch =
+            pruefe_abfrage_daten("feynman", json!({"frage": "X"}).as_object()).unwrap_err();
+        assert!(
+            falsch.contains("thema") && falsch.contains("kernpunkte"),
+            "{falsch}"
+        );
+    }
+
+    #[test]
+    fn pruefen_rejects_feynman_without_daten_while_legacy_log_stays_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let id = Id::new().to_string();
+        let lege = json!({
+            "art": "brett_lege",
+            "wer": "tutor",
+            "element": {
+                "art": "abfrage", "id": id, "x": 0, "y": 0, "b": 56, "h": 44,
+                "abfrage": "feynman", "titel": "Erklär es"
+            }
+        });
+        let err = super::super::pruefen(&v, None, &[als_ereignis(lege)]).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("thema") && msg.contains("kernpunkte"), "{msg}");
+
+        // Removing `daten` via `brett_aendere` is also rejected on write.
+        let id2 = Id::new().to_string();
+        let lege_ok = json!({
+            "art": "brett_lege",
+            "wer": "tutor",
+            "element": {
+                "art": "abfrage", "id": id2, "x": 0, "y": 0, "b": 56, "h": 44,
+                "abfrage": "feynman", "titel": "Erklär es",
+                "daten": {"thema": "Gauß", "kernpunkte": ["Fluss"]}
+            }
+        });
+        let aendere_weg = json!({
+            "art": "brett_aendere",
+            "wer": "tutor",
+            "id": id2,
+            "felder": {"daten": null}
+        });
+        let err2 = super::super::pruefen(
+            &v,
+            None,
+            &[als_ereignis(lege_ok), als_ereignis(aendere_weg)],
+        )
+        .unwrap_err();
+        let msg2 = err2.to_string();
+        assert!(
+            msg2.contains("thema") && msg2.contains("kernpunkte"),
+            "{msg2}"
+        );
+
+        // Existing saved log line without `daten` must still load cleanly via `stand` (`rechnen`).
+        let alt = json!({
+            "t": "2026-01-01T10:00:00Z",
+            "art": "brett_lege",
+            "wer": "tutor",
+            "element": {
+                "art": "abfrage", "id": Id::new().to_string(), "x": 0, "y": 0, "b": 56, "h": 44,
+                "abfrage": "feynman", "titel": "Alt"
+            }
+        });
+        let stand = super::super::stand(
+            &BrettKopf::default(),
+            &[LogZeile {
+                datei: "pc.jsonl".into(),
+                zeile: 1,
+                text: alt.to_string(),
+            }],
+        );
+        assert!(stand.gemeldet.is_empty(), "{:?}", stand.gemeldet);
+        assert_eq!(stand.elemente.len(), 1);
+    }
 }
