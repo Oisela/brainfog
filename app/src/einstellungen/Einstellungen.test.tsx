@@ -458,19 +458,23 @@ describe("Einstellungen als Seiten", () => {
     };
 
     try {
-      // Hell: helles Gelb braucht dunkle Schrift, dunkles Blau braucht weiße Schrift
+      // Hell: zu helles Gelb wird für Lesbarkeit abgedunkelt (→ weiße Schrift + Hinweis), dunkles Blau bleibt (#ffffff)
       await waehleBearbeiteModus("Hell");
       await setzeFarbe("#ffee00");
-      expect(vorschauKnopf().style.color).toBe("#16181a");
+      expect(vorschauKnopf().style.color).toBe("#ffffff");
+      expect(ziel.querySelector(".farben-vorschau")?.textContent).toContain("für Lesbarkeit angepasst");
       await setzeFarbe("#102a5c");
       expect(vorschauKnopf().style.color).toBe("#ffffff");
+      expect(ziel.querySelector(".farben-vorschau")?.textContent).not.toContain("für Lesbarkeit angepasst");
 
-      // Dunkel: dunkles Blau braucht weiße Schrift (nicht hartkodiertes #16181a!), Gelb dunkle Schrift
+      // Dunkel: zu dunkles Blau wird für Lesbarkeit aufgehellt (→ dunkle Schrift + Hinweis), Gelb bleibt (#16181a)
       await waehleBearbeiteModus("Dunkel");
       await setzeFarbe("#102a5c");
-      expect(vorschauKnopf().style.color).toBe("#ffffff");
+      expect(vorschauKnopf().style.color).toBe("#16181a");
+      expect(ziel.querySelector(".farben-vorschau")?.textContent).toContain("für Lesbarkeit angepasst");
       await setzeFarbe("#ffee00");
       expect(vorschauKnopf().style.color).toBe("#16181a");
+      expect(ziel.querySelector(".farben-vorschau")?.textContent).not.toContain("für Lesbarkeit angepasst");
     } finally {
       // Zustand zurücksetzen, damit Folgetests Standard-Darstellung behalten
       await waehleBearbeiteModus("Hell");

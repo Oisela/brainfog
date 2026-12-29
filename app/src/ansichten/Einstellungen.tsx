@@ -23,6 +23,7 @@ import {
   aufgeloestesThema,
   GRUND_DUNKEL,
   GRUND_HELL,
+  kontrastFarbe,
   LESEABSTAND_MAX,
   LESEABSTAND_MIN,
   LESETEXT_MAX,
@@ -230,11 +231,15 @@ function SeiteDarstellung() {
     melde("darstellung");
   };
   const akzentWert = bearbeiteModus === "dunkel" ? d.akzentDunkel : d.akzentHell;
-  const akzentFarbe = akzentHex(akzentWert, bearbeiteModus);
+  const akzentRoh = akzentHex(akzentWert, bearbeiteModus);
   const istEigenAkzent = !AKZENTE.some((a) => a.id === akzentWert);
   const grundListe = bearbeiteModus === "dunkel" ? GRUND_DUNKEL : GRUND_HELL;
   const grundWert = bearbeiteModus === "dunkel" ? d.grundDunkel : d.grundHell;
   const grundAktiv = grundListe.find((g) => g.id === grundWert) ?? grundListe[0];
+  const akzentFarbe = istEigenAkzent ? kontrastFarbe(akzentRoh, grundAktiv.farbe, 4.5) : akzentRoh;
+  const akzentAngepasst = istEigenAkzent && akzentFarbe !== akzentRoh;
+  const standardGrund = GRUND_HELL.find((g) => g.id === STANDARD.grundHell) ?? GRUND_HELL[0];
+  const optikGrund = GRUND_DUNKEL.find((g) => g.id === "optik") ?? GRUND_DUNKEL[0];
   const modusLabel = bearbeiteModus === "dunkel" ? t("Dunkel", "Dark") : t("Hell", "Light");
 
   return (
@@ -277,11 +282,38 @@ function SeiteDarstellung() {
         <Zeile
           name={t("Farbthema", "Color theme")}
           hilfe={t(
-            "Übernimmt die Farben der Optik-Seite: dunkles Blatt und Grün. Danach lässt sich alles einzeln weiter ändern.",
-            "Takes the colors of the optics page: dark sheet and green. Everything can still be changed one by one afterwards.",
+            "Standard ist helles Papier mit Salbei, Optik das dunkle Blatt mit Grün der Optik-Seite. Danach lässt sich alles einzeln weiter ändern.",
+            "Default is light paper with Sage, Optics is the dark sheet and green of the optics page. Everything can still be changed one by one afterwards.",
           )}
         >
           <div className="farbwahl-reihe" role="group" aria-label={t("Farbthema", "Color theme")}>
+            <button
+              type="button"
+              className="grund-knopf"
+              aria-pressed={
+                d.thema === STANDARD.thema &&
+                d.grundHell === STANDARD.grundHell &&
+                d.grundDunkel === STANDARD.grundDunkel &&
+                d.akzentHell === STANDARD.akzentHell &&
+                d.akzentDunkel === STANDARD.akzentDunkel
+              }
+              title={t("Farbthema Standard übernehmen", "Apply Default color theme")}
+              onClick={() => {
+                aendere({
+                  thema: STANDARD.thema,
+                  grundHell: STANDARD.grundHell,
+                  grundDunkel: STANDARD.grundDunkel,
+                  akzentHell: STANDARD.akzentHell,
+                  akzentDunkel: STANDARD.akzentDunkel,
+                });
+                setBearbeiteModus(aufgeloestesThema(STANDARD.thema));
+              }}
+            >
+              <span className="grund-muster" style={{ background: standardGrund.farbe }} aria-hidden="true">
+                <i style={{ background: akzentHex(STANDARD.akzentHell, "hell") }} />
+              </span>
+              {t("Standard", "Default")}
+            </button>
             <button
               type="button"
               className="grund-knopf"
@@ -292,8 +324,8 @@ function SeiteDarstellung() {
                 setBearbeiteModus("dunkel");
               }}
             >
-              <span className="grund-muster" style={{ background: "#141618" }} aria-hidden="true">
-                <i style={{ background: "#9fd0ad" }} />
+              <span className="grund-muster" style={{ background: optikGrund.farbe }} aria-hidden="true">
+                <i style={{ background: akzentHex("optik", "dunkel") }} />
               </span>
               {t("Optik", "Optics")}
             </button>
@@ -362,7 +394,7 @@ function SeiteDarstellung() {
               <input
                 type="color"
                 aria-label={t("Eigene Akzentfarbe", "Custom accent color")}
-                value={akzentFarbe}
+                value={akzentRoh}
                 onChange={(e) =>
                   aendere(bearbeiteModus === "dunkel" ? { akzentDunkel: e.target.value } : { akzentHell: e.target.value })
                 }
@@ -377,18 +409,21 @@ function SeiteDarstellung() {
           className="farben-vorschau"
           style={{
             background: grundAktiv.farbe,
-            color: bearbeiteModus === "dunkel" ? "#e6e8ea" : "#1a1d23",
-            borderColor: bearbeiteModus === "dunkel" ? "#3b4147" : "#cdd1d5",
+            color: grundAktiv.ink,
+            borderColor: grundAktiv.rule,
           }}
         >
           <span
             className="farben-vorschau-karte"
             style={{
               background: grundAktiv.flaeche,
-              borderColor: bearbeiteModus === "dunkel" ? "#2d3238" : "#dce0e3",
+              borderColor: grundAktiv.rule,
             }}
           >
-            <span>{t("Vorschau", "Preview")} ({modusLabel})</span>
+            <span>
+              {t("Vorschau", "Preview")} ({modusLabel})
+              {akzentAngepasst ? ` · ${t("für Lesbarkeit angepasst", "adjusted for readability")}` : ""}
+            </span>
             <span className="farben-vorschau-knopf" style={{ background: akzentFarbe, color: aufAkzent(akzentFarbe) }}>
               {t("Akzent", "Accent")}
             </span>

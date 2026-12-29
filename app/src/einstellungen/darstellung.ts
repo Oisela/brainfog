@@ -27,25 +27,25 @@ export const AKZENTE = [
   { id: "blau", titel: "Blau", titelEn: "Blue", hell: "#2f5d8a", dunkel: "#8eb8e5" },
   { id: "petrol", titel: "Petrol", titelEn: "Teal", hell: "#246661", dunkel: "#7ec4be" },
   { id: "violett", titel: "Violett", titelEn: "Violet", hell: "#5b538a", dunkel: "#b5aee0" },
-  { id: "bernstein", titel: "Bernstein", titelEn: "Amber", hell: "#8c5a18", dunkel: "#e0b56c" },
+  { id: "bernstein", titel: "Bernstein", titelEn: "Amber", hell: "#815113", dunkel: "#e0b56c" },
   { id: "rost", titel: "Rost", titelEn: "Rust", hell: "#944734", dunkel: "#e29a88" },
   { id: "schiefer", titel: "Schiefer", titelEn: "Slate", hell: "#3f4652", dunkel: "#b8c0cc" },
   // The green of the public optics page (assets/site.css), so the app can wear the same look.
   { id: "optik", titel: "Optik", titelEn: "Optics", hell: "#3f6a4c", dunkel: "#9fd0ad" },
 ] as const;
 
-export const GRUND_HELL: readonly { id: GrundHell; titel: string; titelEn: string; farbe: string; flaeche: string }[] = [
-  { id: "papier", titel: "Papier", titelEn: "Paper", farbe: "#f2f3f3", flaeche: "#fbfcfc" },
-  { id: "weiss", titel: "Reinweiß", titelEn: "Pure white", farbe: "#ffffff", flaeche: "#f5f6f7" },
-  { id: "warm", titel: "Warm", titelEn: "Warm", farbe: "#f6f2ea", flaeche: "#fcfaf5" },
+export const GRUND_HELL: readonly { id: GrundHell; titel: string; titelEn: string; farbe: string; flaeche: string; ink: string; rule: string }[] = [
+  { id: "papier", titel: "Papier", titelEn: "Paper", farbe: "#f2f3f3", flaeche: "#fbfcfc", ink: "#1a1d23", rule: "#cdd1d5" },
+  { id: "weiss", titel: "Reinweiß", titelEn: "Pure white", farbe: "#ffffff", flaeche: "#f5f6f7", ink: "#1a1d23", rule: "#cdd1d5" },
+  { id: "warm", titel: "Warm", titelEn: "Warm", farbe: "#f6f2ea", flaeche: "#fcfaf5", ink: "#1a1d23", rule: "#d5cdbe" },
 ];
 
-export const GRUND_DUNKEL: readonly { id: GrundDunkel; titel: string; titelEn: string; farbe: string; flaeche: string }[] = [
-  { id: "graphit", titel: "Graphit", titelEn: "Graphite", farbe: "#16181a", flaeche: "#1e2123" },
-  { id: "schwarz", titel: "Tiefschwarz", titelEn: "Pure black", farbe: "#000000", flaeche: "#0c0d0f" },
-  { id: "nacht", titel: "Nachtblau", titelEn: "Night blue", farbe: "#0c111a", flaeche: "#141b28" },
-  { id: "warm", titel: "Warmes Schwarz", titelEn: "Warm black", farbe: "#121110", flaeche: "#1b1917" },
-  { id: "optik", titel: "Optik", titelEn: "Optics", farbe: "#141618", flaeche: "#1c1f21" },
+export const GRUND_DUNKEL: readonly { id: GrundDunkel; titel: string; titelEn: string; farbe: string; flaeche: string; ink: string; rule: string }[] = [
+  { id: "graphit", titel: "Graphit", titelEn: "Graphite", farbe: "#16181a", flaeche: "#1e2123", ink: "#e6e8ea", rule: "#3b4147" },
+  { id: "schwarz", titel: "Tiefschwarz", titelEn: "Pure black", farbe: "#000000", flaeche: "#0c0d0f", ink: "#e6e8ea", rule: "#262a30" },
+  { id: "nacht", titel: "Nachtblau", titelEn: "Night blue", farbe: "#0c111a", flaeche: "#141b28", ink: "#e6e8ea", rule: "#2b374d" },
+  { id: "warm", titel: "Warmes Schwarz", titelEn: "Warm black", farbe: "#121110", flaeche: "#1b1917", ink: "#e6e8ea", rule: "#3a3530" },
+  { id: "optik", titel: "Optik", titelEn: "Optics", farbe: "#141618", flaeche: "#1c1f21", ink: "#e8eaec", rule: "#3a4046" },
 ];
 
 const HEX_RE = /^#[0-9a-f]{6}$/i;
@@ -140,8 +140,8 @@ export function akzentHex(wert: string, modus: "hell" | "dunkel"): string {
 /** High-contrast foreground (white or dark ink) for any `#rrggbb` accent background. */
 export function aufAkzent(hex: string): string {
   const rgb = hexZuRgb(hex);
-  const lum = rgb ? relativeLuminanz(rgb) : 0;
-  return lum > 0.34 ? "#16181a" : "#ffffff";
+  if (!rgb) return "#ffffff";
+  return kontrastVerhaeltnis(rgb, [22, 24, 26]) >= kontrastVerhaeltnis(rgb, [255, 255, 255]) ? "#16181a" : "#ffffff";
 }
 
 function parseAkzent(wert: unknown, standard: string): string {
@@ -316,7 +316,8 @@ export function wendeDarstellungAn(d: Darstellung, wurzel: HTMLElement = documen
     wurzel.style.removeProperty("--accent-soft");
     wurzel.style.removeProperty("--on-accent");
   } else {
-    const hex = akzentHex(akzentWahl, modus);
+    const roh = akzentHex(akzentWahl, modus);
+    const hex = AKZENTE.some((a) => a.id === akzentWahl) ? roh : kontrastFarbe(roh, aktiverPapierHex(modus), 4.5);
     wurzel.style.setProperty("--accent", hex);
     wurzel.style.setProperty("--accent-soft", `color-mix(in srgb, ${hex} ${modus === "dunkel" ? "20%" : "14%"}, var(--paper))`);
     wurzel.style.setProperty("--on-accent", aufAkzent(hex));
