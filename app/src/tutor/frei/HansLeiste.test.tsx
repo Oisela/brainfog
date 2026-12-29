@@ -2879,6 +2879,160 @@ describe("Hans' bar", () => {
     }
   });
 
+  it("does not resend a stale previous reply on Live-Blick early failure or rejection and resets the waiting flag", async () => {
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValueOnce(false).mockRejectedValueOnce(new Error("boom"));
+    const sender = new BroadcastChannel("brainfog-liveblick");
+    const antworten: string[] = [];
+    sender.onmessage = (ev: MessageEvent) => {
+      if (ev.data?.art === "antwort") antworten.push(ev.data.text);
+    };
+
+    try {
+      const alt = [{ frage: "Vorherige Frage", antwort: "Veraltete Vorantwort." }];
+      zustand = { ...LEER, stand: { ...STAND, bereit: false, verlauf: alt } };
+      await zeige();
+
+      await act(async () => {
+        sender.postMessage({
+          art: "blick",
+          pngBase64: "QUJD",
+          zeile: "Mitte",
+          erzwungen: true,
+          quelleTitel: "Boox-Ordner",
+        });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      // Reloaded state with fresh array reference but unchanged history must not re-send the old reply.
+      zustand = { ...LEER, stand: { ...STAND, bereit: false, verlauf: [...alt] } };
+      await zeige();
+      expect(antworten).toEqual([]);
+
+      // Same for sendeLiveBlickFrage when sendeFrei rejects.
+      await act(async () => {
+        sender.postMessage({
+          art: "frage",
+          text: "Kurze Frage",
+          pngBase64: null,
+          quelleTitel: "Boox-Ordner",
+        });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      // A later unrelated normal turn must not leak to Live-Blick either.
+      zustand = { ...LEER, stand: { ...STAND, bereit: true, verlauf: [...alt, { frage: "Normal", antwort: "Normale Antwort." }] } };
+      await zeige();
+      expect(antworten).toEqual([]);
+      expect(frageSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      sender.close();
+      frageSpy.mockRestore();
+    }
+  });
+
+  it("does not resend stale reply after abort, empty reply, or chat switch, and still delivers a subsequent Live-Blick reply", async () => {
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    const sender = new BroadcastChannel("brainfog-liveblick");
+    const antworten: string[] = [];
+    sender.onmessage = (ev: MessageEvent) => {
+      if (ev.data?.art === "antwort") antworten.push(ev.data.text);
+    };
+
+    try {
+      const startVerlauf = [{ frage: "Vorher", antwort: "Alte Antwort." }];
+      zustand = { ...LEER, stand: { ...STAND, chat_id: "chat-a", verlauf: startVerlauf } };
+      await zeige();
+
+      // 1) User aborts while Live-Blick turn is running: beschaeftigt flips true -> false without new entry.
+      await act(async () => {
+        sender.postMessage({
+          art: "blick",
+          pngBase64: "QUJD",
+          zeile: "oben",
+          erzwungen: true,
+          quelleTitel: "Boox-Ordner",
+        });
+      });
+      zustand = { ...LEER, stand: { ...STAND, chat_id: "chat-a", verlauf: startVerlauf }, frage: "Schau", live: "" };
+      await zeige();
+      zustand = { ...LEER, stand: { ...STAND, chat_id: "chat-a", verlauf: startVerlauf }, frage: null, live: null, zeile: "Abgebrochen." };
+      await zeige();
+      expect(antworten).toEqual([]);
+
+      // 2) Empty reply clears waiting state without sending anything.
+      await act(async () => {
+        sender.postMessage({ art: "frage", text: "Leer?", pngBase64: null, quelleTitel: "Boox-Ordner" });
+      });
+      zustand = { ...LEER, stand: { ...STAND, chat_id: "chat-a", verlauf: startVerlauf }, frage: "Leer?", live: "" };
+      await zeige();
+      const nachLeer = [...startVerlauf, { frage: "Leer?", antwort: "   " }];
+      zustand = { ...LEER, stand: { ...STAND, chat_id: "chat-a", verlauf: nachLeer }, frage: null, live: null };
+      await zeige();
+      expect(antworten).toEqual([]);
+
+      // 3) Chat switch while waiting does not send another chat's history.
+      await act(async () => {
+        sender.postMessage({ art: "frage", text: "Wechsel?", pngBase64: null, quelleTitel: "Boox-Ordner" });
+      });
+      zustand = { ...LEER, stand: { ...STAND, chat_id: "chat-a", verlauf: nachLeer }, frage: "Wechsel?", live: "" };
+      await zeige();
+      zustand = {
+        ...LEER,
+        stand: {
+          ...STAND,
+          chat_id: "chat-b",
+          verlauf: [
+            { frage: "B1", antwort: "Fremde Antwort 1." },
+            { frage: "B2", antwort: "Fremde Antwort 2." },
+            { frage: "B3", antwort: "Fremde Antwort 3." },
+          ],
+        },
+        frage: null,
+        live: null,
+      };
+      await zeige();
+      expect(antworten).toEqual([]);
+
+      // 4) Successful Live-Blick delivers its reply, a following failed one does not repeat it, and the next succeeds.
+      const basisB = zustand.stand!.verlauf;
+      await act(async () => {
+        sender.postMessage({ art: "frage", text: "Erster Live-Blick", pngBase64: null, quelleTitel: "Boox-Ordner" });
+      });
+      const nachErstem = [...basisB, { frage: "Erster Live-Blick", antwort: "Antwort eins." }];
+      zustand = { ...LEER, stand: { ...STAND, chat_id: "chat-b", verlauf: nachErstem }, frage: null, live: null };
+      await zeige();
+      await vi.waitFor(() => {
+        expect(antworten).toEqual(["Antwort eins."]);
+      });
+
+      frageSpy.mockResolvedValueOnce(false);
+      await act(async () => {
+        sender.postMessage({ art: "frage", text: "Scheitert", pngBase64: null, quelleTitel: "Boox-Ordner" });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      zustand = { ...LEER, stand: { ...STAND, chat_id: "chat-b", verlauf: [...nachErstem] }, frage: null, live: null };
+      await zeige();
+      expect(antworten).toEqual(["Antwort eins."]);
+
+      await act(async () => {
+        sender.postMessage({ art: "frage", text: "Zweiter Live-Blick", pngBase64: null, quelleTitel: "Boox-Ordner" });
+      });
+      const nachZweitem = [...nachErstem, { frage: "Zweiter Live-Blick", antwort: "Antwort zwei." }];
+      zustand = { ...LEER, stand: { ...STAND, chat_id: "chat-b", verlauf: nachZweitem }, frage: null, live: null };
+      await zeige();
+      await vi.waitFor(() => {
+        expect(antworten).toEqual(["Antwort eins.", "Antwort zwei."]);
+      });
+    } finally {
+      sender.close();
+      frageSpy.mockRestore();
+    }
+  });
+
   it("highlights the active word and sentence in li.hans-verlauf-satz only while speaking (FL3B)", async () => {
     const text = "Erster Satz. Zweiter Satz.";
     const marken = [
