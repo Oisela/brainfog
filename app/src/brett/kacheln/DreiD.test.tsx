@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invokeM
 const webglMock = vi.hoisted(() => ({
   enabled: false,
   lastScene: null as unknown,
+  lastCamera: null as unknown,
 }));
 
 vi.mock("three", async (importOriginal) => {
@@ -24,8 +25,9 @@ vi.mock("three", async (importOriginal) => {
     }
     setPixelRatio() {}
     setSize() {}
-    render(scene: unknown) {
+    render(scene: unknown, camera: unknown) {
       webglMock.lastScene = scene;
+      webglMock.lastCamera = camera;
     }
     forceContextLoss() {}
     dispose() {}
@@ -260,6 +262,157 @@ describe("DreidKachel WebGL performance", () => {
       (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = origIO;
       webglMock.enabled = false;
       webglMock.lastScene = null;
+      webglMock.lastCamera = null;
+    }
+  });
+
+  it("updates static, element, and field colors on theme change without resetting camera", async () => {
+    webglMock.enabled = true;
+    webglMock.lastScene = null;
+    webglMock.lastCamera = null;
+    const origIO = globalThis.IntersectionObserver;
+    (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
+
+    let palette: Record<string, string> = {
+      "--rule": "#111111",
+      "--muted": "#222222",
+      "--sk-blau": "#333333",
+      "--accent": "#444444",
+    };
+    const styleSpy = vi.spyOn(globalThis, "getComputedStyle").mockImplementation(
+      () =>
+        ({
+          getPropertyValue: (prop: string) => palette[prop] ?? "",
+        }) as unknown as CSSStyleDeclaration,
+    );
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const prevTheme = document.documentElement.getAttribute("data-theme");
+
+    try {
+      const el: Dreid = {
+        art: "dreid",
+        id: "d-theme",
+        x: 0,
+        y: 0,
+        b: 40,
+        h: 40,
+        bereich: 3,
+        koerper: [{ form: "kugel", ort: [0, 0, 0], mass: [1, 1, 1], farbe: "blau" }],
+        feld: { x: "1", y: "0", z: "0", gitter: 2 },
+      };
+
+      document.documentElement.setAttribute("data-theme", "light");
+      act(() => root.render(<DreidKachel el={el} style={{ width: 400, height: 400 }} />));
+
+      const scene = webglMock.lastScene as THREE.Scene;
+      const camera = webglMock.lastCamera as THREE.PerspectiveCamera;
+      camera.position.set(1.5, 2.5, 3.5);
+
+      const statisch = scene.children[0] as THREE.Group;
+      const elemente = scene.children[1] as THREE.Group;
+      const feld = scene.children[2] as THREE.Group;
+      const rahmenMat = (statisch.children[0] as THREE.LineSegments).material as THREE.LineBasicMaterial;
+      const achsenMat = (statisch.children[1] as THREE.Line).material as THREE.LineBasicMaterial;
+      expect(rahmenMat.color.getHexString()).toBe("111111");
+      expect(achsenMat.color.getHexString()).toBe("222222");
+
+      palette = {
+        "--rule": "#aaaaaa",
+        "--muted": "#bbbbbb",
+        "--sk-blau": "#cccccc",
+        "--accent": "#dddddd",
+      };
+      await act(async () => {
+        document.documentElement.setAttribute("data-theme", "dark");
+        await Promise.resolve();
+      });
+
+      // Static and dynamic materials reflect new theme colors while camera stays untouched.
+      expect(rahmenMat.color.getHexString()).toBe("aaaaaa");
+      expect(achsenMat.color.getHexString()).toBe("bbbbbb");
+      const koerperMat = (elemente.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      expect(koerperMat.color.getHexString()).toBe("cccccc");
+      const feldMat = ((feld.children[0] as THREE.Group).children[0] as THREE.Line).material as THREE.LineBasicMaterial;
+      expect(feldMat.color.getHexString()).toBe("dddddd");
+      expect(camera.position.toArray()).toEqual([1.5, 2.5, 3.5]);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      styleSpy.mockRestore();
+      if (prevTheme === null) document.documentElement.removeAttribute("data-theme");
+      else document.documentElement.setAttribute("data-theme", prevTheme);
+      (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = origIO;
+      webglMock.enabled = false;
+      webglMock.lastScene = null;
+      webglMock.lastCamera = null;
+    }
+  });
+
+  it("hides excess pooled arrows on shrinking counts and handles antiparallel (0, -1, 0) vectors without NaN", () => {
+    webglMock.enabled = true;
+    webglMock.lastScene = null;
+    const origIO = globalThis.IntersectionObserver;
+    (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    try {
+      const el: Dreid = {
+        art: "dreid",
+        id: "d-edge",
+        x: 0,
+        y: 0,
+        b: 40,
+        h: 40,
+        bereich: 2,
+        feld: { x: "0", y: "-m", z: "0", gitter: 2 },
+        regler: [{ name: "m", von: 0, bis: 2, wert: 1, schritt: 1 }],
+      };
+
+      act(() => root.render(<DreidKachel el={el} style={{ width: 400, height: 400 }} />));
+      const scene = webglMock.lastScene as THREE.Scene;
+      const feldGruppe = scene.children[2] as THREE.Group;
+      expect(feldGruppe.children.length).toBe(8);
+
+      // All 8 arrows point strictly along (0, -1, 0): quaternion must be finite and map +Y to -Y.
+      for (const child of feldGruppe.children) {
+        expect(child.visible).toBe(true);
+        const q = child.quaternion;
+        expect([q.x, q.y, q.z, q.w].every(Number.isFinite)).toBe(true);
+        const rotated = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+        expect(rotated.x).toBeCloseTo(0, 5);
+        expect(rotated.y).toBeCloseTo(-1, 5);
+        expect(rotated.z).toBeCloseTo(0, 5);
+      }
+
+      // Set m = 0 -> zero-length field -> all 8 pooled entries stay allocated but hidden.
+      const range = host.querySelector<HTMLInputElement>('input[type="range"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      act(() => {
+        setter.call(range, "0");
+        range.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(feldGruppe.children.length).toBe(8);
+      expect(feldGruppe.children.every((c) => !c.visible)).toBe(true);
+
+      // Restore m = 2 -> pooled entries become visible again.
+      act(() => {
+        setter.call(range, "2");
+        range.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(feldGruppe.children.every((c) => c.visible)).toBe(true);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = origIO;
+      webglMock.enabled = false;
+      webglMock.lastScene = null;
+      webglMock.lastCamera = null;
     }
   });
 });

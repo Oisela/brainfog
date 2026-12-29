@@ -261,6 +261,8 @@ interface GlKontext {
   statischGruppe: THREE.Group;
   elementeGruppe: THREE.Group;
   feldPool: FeldPfeilPool;
+  rahmenMat: THREE.LineBasicMaterial | null;
+  achsenMat: THREE.LineBasicMaterial | null;
   roots: Root[];
   renderNow: () => void;
   dom: HTMLCanvasElement;
@@ -295,7 +297,18 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
   const lastView = useRef<{ key: string; position: THREE.Vector3 } | null>(null);
   const [inView, setInView] = useState(false);
   const [glFehler, setGlFehler] = useState(false);
+  const [themaTakt, setThemaTakt] = useState(0);
   const webgl = useWebglSlot(inView, true);
+
+  useEffect(() => {
+    if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
+    const observer = new MutationObserver(() => setThemaTakt((n) => n + 1));
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-grund-hell", "data-grund-dunkel", "data-akzent"],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const host = szeneHost.current;
@@ -378,6 +391,8 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
       statischGruppe,
       elementeGruppe,
       feldPool,
+      rahmenMat: null,
+      achsenMat: null,
       roots,
       renderNow,
       dom: renderer.domElement,
@@ -419,6 +434,8 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
 
     const stil = leseStil(host);
     const holeFarbe = macheFarbAufloeser(stil);
+    const rahmenFarbe = tokenAusStil(stil, "--rule", "#cdd1d5");
+    const achsenFarbe = tokenAusStil(stil, "--muted", "#5c636e");
     const b = szene.bereich;
     const schluessel = `${el.id}:${b}`;
 
@@ -437,17 +454,19 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
       const kantenGeo = new THREE.EdgesGeometry(boxGeo);
       boxGeo.dispose();
       const rahmenMat = new THREE.LineBasicMaterial({
-        color: tokenAusStil(stil, "--rule", "#cdd1d5"),
+        color: rahmenFarbe,
         transparent: true,
         opacity: 0.75,
       });
+      gl.rahmenMat = rahmenMat;
       gl.statischGruppe.add(new THREE.LineSegments(kantenGeo, rahmenMat));
 
       const achsenMat = new THREE.LineBasicMaterial({
-        color: tokenAusStil(stil, "--muted", "#5c636e"),
+        color: achsenFarbe,
         transparent: true,
         opacity: 0.55,
       });
+      gl.achsenMat = achsenMat;
       const achsen: [string, Punkt3, Punkt3, Punkt3][] = [
         ["x", [-b, 0, 0], [b, 0, 0], [b * 1.08, 0, 0]],
         ["y", [0, -b, 0], [0, b, 0], [0, b * 1.08, 0]],
@@ -466,9 +485,12 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
         label.position.set(...ort);
         gl.statischGruppe.add(label);
       }
+    } else {
+      gl.rahmenMat?.color.set(rahmenFarbe);
+      gl.achsenMat?.color.set(achsenFarbe);
     }
 
-    const elementeKey = JSON.stringify([schluessel, szene.koerper, szene.pfeile]);
+    const elementeKey = JSON.stringify([schluessel, themaTakt, szene.koerper, szene.pfeile]);
     if (gl.elementeKey !== elementeKey) {
       gl.elementeKey = elementeKey;
       disposeGruppe(gl.elementeGruppe, gl.roots);
@@ -515,7 +537,7 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
 
     aktualisiereFeldPool(gl.feldPool, szene.feldPfeile, b, holeFarbe);
     gl.renderNow();
-  }, [szene, el.id, webgl]);
+  }, [szene, el.id, webgl, themaTakt]);
 
   return (
     <div className="brett-el brett-dreid" data-id={el.id} style={style}>
