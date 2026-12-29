@@ -174,9 +174,21 @@ const kurzQuelle = (pfad: string) => pfad.split("/").at(-1)?.trim().toLowerCase(
 const dateiname = (pfad: string) => pfad.split("/").at(-1) ?? pfad;
 
 /** Status, preprocessing trigger, and compact notation-delta editor for the Prio-1 main script. */
-function SkriptCacheStand({ quelle, autoStartRef }: { quelle: string; autoStartRef: MutableRefObject<string | null> }) {
+function SkriptCacheStand({
+  quelle,
+  dateiVault,
+  cortexOrdner,
+  autoStartRef,
+}: {
+  quelle: string;
+  dateiVault?: string;
+  cortexOrdner?: string;
+  autoStartRef: MutableRefObject<string | null>;
+}) {
   const deltaId = useId();
   const aktivRef = useRef(true);
+  const ordnerRef = useRef({ dateiVault, cortexOrdner });
+  ordnerRef.current = { dateiVault, cortexOrdner };
   const [status, setStatus] = useState<SkriptVorverarbeitungStatus | null>(null);
   const [graphKanten, setGraphKanten] = useState(0);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
@@ -198,7 +210,8 @@ function SkriptCacheStand({ quelle, autoStartRef }: { quelle: string; autoStartR
     setMeldung(null);
     setLadeFehler(null);
     try {
-      const cache = await skriptVorverarbeiten(ziel);
+      const { dateiVault: vault, cortexOrdner: ordner } = ordnerRef.current;
+      const cache = await skriptVorverarbeiten(ziel, vault, ordner);
       if (!istAktiv()) return;
       setZeilenText((cache.notations_delta ?? []).join("\n"));
       const neu = await skriptCacheStatus(ziel);
@@ -257,7 +270,7 @@ function SkriptCacheStand({ quelle, autoStartRef }: { quelle: string; autoStartR
     setSpeichert(true);
     setMeldung(null);
     try {
-      const sauber = await skriptNotationsDeltaSetzen(quelle, zeilen);
+      const sauber = await skriptNotationsDeltaSetzen(quelle, zeilen, dateiVault, cortexOrdner);
       if (!aktivRef.current) return;
       setZeilenText(sauber.join("\n"));
       const neu = await skriptCacheStatus(quelle);
@@ -344,7 +357,17 @@ function SkriptCacheStand({ quelle, autoStartRef }: { quelle: string; autoStartR
 }
 
 /** Orders the PDF sources of one subject (`rangfolge:` in `leseplan.md` and `hauptskriptum` in `fach.md`). */
-export function QuellenPriorisierung({ fachId, onGeaendert }: { fachId: string; onGeaendert?: () => void }) {
+export function QuellenPriorisierung({
+  fachId,
+  dateiVault,
+  cortexOrdner,
+  onGeaendert,
+}: {
+  fachId: string;
+  dateiVault?: string;
+  cortexOrdner?: string;
+  onGeaendert?: () => void;
+}) {
   const [daten, setDaten] = useState<QuellenRang | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [meldung, setMeldung] = useState<Meldung>(null);
@@ -473,7 +496,14 @@ export function QuellenPriorisierung({ fachId, onGeaendert }: { fachId: string; 
           })}
         </ol>
       )}
-      {daten?.hauptskriptum && <SkriptCacheStand quelle={daten.hauptskriptum} autoStartRef={autoStartRef} />}
+      {daten?.hauptskriptum && (
+        <SkriptCacheStand
+          quelle={daten.hauptskriptum}
+          dateiVault={dateiVault}
+          cortexOrdner={cortexOrdner}
+          autoStartRef={autoStartRef}
+        />
+      )}
       {meldung && (
         <p className={meldung.fehler ? "klein fehler" : "klein gedaempft"} role={meldung.fehler ? "alert" : undefined} aria-live={meldung.fehler ? undefined : "polite"}>
           {meldung.text}

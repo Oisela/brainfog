@@ -258,7 +258,7 @@ describe("QuellenPriorisierung", () => {
     const zeile = wurzel.querySelector<HTMLLIElement>('li.cortex-quelle[data-quelle="Uebung.pdf"]')!;
     const setzen = [...zeile.querySelectorAll("button")].find((b) => b.textContent === "Als Hauptskriptum (Prio 1) setzen")!;
     await act(async () => setzen.click());
-    expect(skriptVorverarbeiten).toHaveBeenCalledWith("Uebung.pdf");
+    expect(skriptVorverarbeiten).toHaveBeenCalledWith("Uebung.pdf", undefined, undefined);
     expect(wurzel.querySelector('[data-testid="skript-cache-status"]')?.textContent).toContain(
       "Skript-Cache aktuell (1 Kap., 1 Formeln, 1 Voraussetzungen)",
     );
@@ -294,7 +294,7 @@ describe("QuellenPriorisierung", () => {
     expect(wurzel.querySelector("textarea")).not.toBeNull();
 
     await act(async () => knopf("Notation speichern").click());
-    expect(skriptNotationsDeltaSetzen).toHaveBeenLastCalledWith("Optik/Kurs.pdf", ["U statt V", "Gauß-Einheiten"]);
+    expect(skriptNotationsDeltaSetzen).toHaveBeenLastCalledWith("Optik/Kurs.pdf", ["U statt V", "Gauß-Einheiten"], undefined, undefined);
     expect(wurzel.querySelector("textarea")).toBeNull();
     expect(wurzel.textContent).toContain("Notations-Delta gespeichert.");
     await weg();
@@ -315,10 +315,39 @@ describe("QuellenPriorisierung", () => {
     expect(skriptVorverarbeiten).not.toHaveBeenCalled();
     const vorb = [...veraltet.wurzel.querySelectorAll("button")].find((b) => b.textContent === "Vorbereiten")!;
     await act(async () => vorb.click());
-    expect(skriptVorverarbeiten).toHaveBeenCalledWith("Optik/Kurs.pdf");
+    expect(skriptVorverarbeiten).toHaveBeenCalledWith("Optik/Kurs.pdf", undefined, undefined);
     expect(veraltet.wurzel.querySelector('[data-testid="skript-cache-status"]')?.textContent).toContain(
       "Skript-Cache aktuell (1 Kap., 1 Formeln, 1 Voraussetzungen)",
     );
     await veraltet.weg();
+  });
+
+  it("forwards dateiVault and cortexOrdner to skriptVorverarbeiten and skriptNotationsDeltaSetzen", async () => {
+    const { wurzel, weg } = await zeige(
+      <QuellenPriorisierung fachId="optik" dateiVault="vault-1" cortexOrdner="Optik" />,
+    );
+    const knopf = (text: string) => [...wurzel.querySelectorAll("button")].find((b) => b.textContent === text)!;
+
+    // Auto-triggered preprocessing on promoting a new Hauptskriptum forwards vault and folder.
+    const zeile = wurzel.querySelector<HTMLLIElement>('li.cortex-quelle[data-quelle="Uebung.pdf"]')!;
+    const setzen = [...zeile.querySelectorAll("button")].find((b) => b.textContent === "Als Hauptskriptum (Prio 1) setzen")!;
+    await act(async () => setzen.click());
+    expect(skriptVorverarbeiten).toHaveBeenCalledWith("Uebung.pdf", "vault-1", "Optik");
+
+    // Manual re-analysis forwards vault and folder as well.
+    vi.mocked(skriptVorverarbeiten).mockClear();
+    await act(async () => knopf("Neu analysieren").click());
+    expect(skriptVorverarbeiten).toHaveBeenCalledWith("Uebung.pdf", "vault-1", "Optik");
+
+    // Saving a manual notation correction forwards vault and folder so mathe_kontext.notations_delta updates.
+    await act(async () => knopf("Notation korrigieren").click());
+    const feld = wurzel.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, "Phi statt U");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => knopf("Notation speichern").click());
+    expect(skriptNotationsDeltaSetzen).toHaveBeenLastCalledWith("Uebung.pdf", ["Phi statt U"], "vault-1", "Optik");
+    await weg();
   });
 });

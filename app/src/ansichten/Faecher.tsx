@@ -159,6 +159,8 @@ interface AnsichtProps {
   /** A view lies over this one and owns the keyboard. */
   ruht?: boolean;
   cortexWahl?: (reiter: FachReiter) => ReactNode;
+  dateiVault?: string;
+  cortexOrdner?: string;
 }
 
 const AUFGABEN_ROLLEN = new Set(["uebung", "altaufgabe"]);
@@ -181,6 +183,8 @@ export function FachAnsicht({
   lektionen = [],
   ruht = false,
   cortexWahl,
+  dateiVault,
+  cortexOrdner,
 }: AnsichtProps) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
@@ -607,7 +611,7 @@ export function FachAnsicht({
           </button>
           <PrioWahl fach={fach} onGeaendert={onGeaendert} />
           <Pruefungsangaben fach={fach} onGeaendert={onGeaendert} />
-          <QuellenPriorisierung fachId={fach.id} onGeaendert={onGeaendert} />
+          <QuellenPriorisierung fachId={fach.id} dateiVault={dateiVault} cortexOrdner={cortexOrdner} onGeaendert={onGeaendert} />
           <p>
             <button
               data-testid="fach-pause"
@@ -1355,38 +1359,38 @@ export function Faecher() {
       />
     );
   }
-  if (offen && index >= 0 && offen.steckbriefSchritt) {
+  if (offen && index >= 0) {
     const zielFach = daten.faecher[index];
     const passenderOrdner = ordnerCortexe.find(
       (c) =>
         c.ordner.trim().toLowerCase() === zielFach.titel.trim().toLowerCase() ||
         (zielFach.kurz ? c.ordner.trim().toLowerCase() === zielFach.kurz.trim().toLowerCase() : false),
     );
-    return (
-      <section className="ansicht faecher cortex-seite">
-        <SteckbriefAssistent
-          api={explorerApi}
-          vault={passenderOrdner?.vaultId}
-          ordner={passenderOrdner?.ordner}
-          fachId={zielFach.id}
-          startName={zielFach.titel}
-          startArt={zielFach.gebiet ? "projekt" : "fach"}
-          startSchritt={offen.steckbriefSchritt}
-          onSchliessen={() => setOffen({ fach: zielFach.id })}
-          onFertig={() => {
-            setOffen({ fach: zielFach.id });
-            setStand((n) => n + 1);
-          }}
-        />
-      </section>
-    );
-  }
-  if (offen && index >= 0) {
+    if (offen.steckbriefSchritt) {
+      return (
+        <section className="ansicht faecher cortex-seite">
+          <SteckbriefAssistent
+            api={explorerApi}
+            vault={passenderOrdner?.vaultId}
+            ordner={passenderOrdner?.ordner}
+            fachId={zielFach.id}
+            startName={zielFach.titel}
+            startArt={zielFach.gebiet ? "projekt" : "fach"}
+            startSchritt={offen.steckbriefSchritt}
+            onSchliessen={() => setOffen({ fach: zielFach.id })}
+            onFertig={() => {
+              setOffen({ fach: zielFach.id });
+              setStand((n) => n + 1);
+            }}
+          />
+        </section>
+      );
+    }
     return (
       <>
         <FachAnsicht
           key={`${offen.fach}-${offen.kapitel ?? ""}-${offen.thema ?? ""}-${offen.reiter ?? ""}`}
-          fach={daten.faecher[index]}
+          fach={zielFach}
           index={index}
           start={offen}
           onZurueck={() => {
@@ -1396,7 +1400,7 @@ export function Faecher() {
           onLernpfad={(ziel) =>
             void oeffneLektionEinstieg({
               titel: ziel.titel,
-              cortex: daten.faecher[index].titel,
+              cortex: zielFach.titel,
               thema: ziel.thema,
               lektion: ziel.lektion,
               geheZu,
@@ -1408,6 +1412,8 @@ export function Faecher() {
           lektionen={lektionen}
           ruht={probeZiel !== null}
           cortexWahl={cortexWahl}
+          dateiVault={passenderOrdner?.vaultId}
+          cortexOrdner={passenderOrdner?.ordner}
         />
         {probe}
       </>
