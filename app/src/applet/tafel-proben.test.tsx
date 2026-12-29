@@ -109,16 +109,49 @@ describe("Tafel-Wege des Release-Gates", () => {
       kv: { textContent: "" },
       lv: { textContent: "" },
     };
+    const getComputedStyleMock = vi.fn(() => ({ getPropertyValue: (n: string) => dunkel[n] ?? "" }));
     runInNewContext(readFileSync("src/applet/tafel-proben/frei.js", "utf8"), {
       document: { documentElement: {}, getElementById: (id: string) => elems[id] },
-      getComputedStyle: () => ({ getPropertyValue: (n: string) => dunkel[n] ?? "" }),
+      getComputedStyle: getComputedStyleMock,
       addEventListener() {},
       requestAnimationFrame() {},
       devicePixelRatio: 1,
     });
+    expect(getComputedStyleMock).toHaveBeenCalledTimes(1);
     for (const hex of Object.values(dunkel)) {
       expect(farben).toContain(hex);
     }
     expect(ctx.globalAlpha).toBe(1);
+  });
+
+  it("keeps frei.html canvas#c transparent in dark mode despite tafel-rahmen.css canvas ground", () => {
+    const rahmenCss = readFileSync("src/applet/tafel-rahmen.css", "utf8");
+    const freiHtml = readFileSync("src/applet/tafel-proben/frei.html", "utf8");
+    const freiStyle = freiHtml.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? "";
+    expect(freiStyle).toContain("canvas#c{background:transparent}");
+
+    document.documentElement.dataset.theme = "dunkel";
+    const sRahmen = document.createElement("style");
+    sRahmen.textContent = `:root { --ink: #e6e8ea; }\n${rahmenCss}`;
+    const sFrei = document.createElement("style");
+    sFrei.textContent = freiStyle;
+    document.head.append(sRahmen, sFrei);
+
+    const freiCanvas = document.createElement("canvas");
+    freiCanvas.id = "c";
+    const fremdCanvas = document.createElement("canvas");
+    document.body.append(freiCanvas, fremdCanvas);
+    try {
+      const freiBg = getComputedStyle(freiCanvas).backgroundColor;
+      const fremdBg = getComputedStyle(fremdCanvas).backgroundColor;
+      expect(freiBg).toMatch(/^(transparent|rgba\(0,\s*0,\s*0,\s*0\))$/);
+      expect(fremdBg).not.toBe(freiBg);
+    } finally {
+      sRahmen.remove();
+      sFrei.remove();
+      freiCanvas.remove();
+      fremdCanvas.remove();
+      delete document.documentElement.dataset.theme;
+    }
   });
 });

@@ -13,11 +13,12 @@ const cp=Math.cos(pitch),sp=Math.sin(pitch);const sc=Math.min(W,H)/8.5;
 return[W/2+a*sc,H/2+(b*sp-z*cp)*sc*1.0+10,b]}
 function line(a,b,col,w,dash){const p=P(...a),q=P(...b);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.strokeStyle=col;ctx.lineWidth=w;ctx.setLineDash(dash||[]);ctx.stroke();ctx.setLineDash([])}
 function txt(s,p,col,sz){const q=P(...p);ctx.fillStyle=col;ctx.font=(sz||14)+'px system-ui';ctx.fillText(s,q[0],q[1])}
-function tok(name,fb){const v=getComputedStyle(document.documentElement).getPropertyValue(name).trim();return v||fb}
+function tok(cs,name,fb){const v=cs.getPropertyValue(name).trim();return v||fb}
 function f(x,y){return Math.cos(k*x-2*t)}
 function frame(){t+=0.016;ctx.clearRect(0,0,W,H);
 const X=3.2,Y=2.2;
-const cRule=tok('--rule','#cdd1d5'),cWelle=tok('--x1','#3d5a80'),cMuted=tok('--muted','#5c636e'),cDue=tok('--due','#984a25'),cOk=tok('--ok','#3b6b49');
+const cs=getComputedStyle(document.documentElement);
+const cRule=tok(cs,'--rule','#cdd1d5'),cWelle=tok(cs,'--x1','#3d5a80'),cMuted=tok(cs,'--muted','#5c636e'),cDue=tok(cs,'--due','#984a25'),cOk=tok(cs,'--ok','#3b6b49');
 // Boden
 for(let i=-2;i<=2;i++){line([-X,i,-1.4],[X,i,-1.4],cRule,1);}
 for(let i=-3;i<=3;i++){line([i,-Y,-1.4],[i,Y,-1.4],cRule,1);}
