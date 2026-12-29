@@ -10,7 +10,7 @@ import { type BrettApi } from "./api";
 import { chat } from "./chat";
 import { istBrettGestoppt, starteBrett } from "./lektion";
 import { tutorBrett } from "./seite";
-import { letztesFach, ordne, vorschau, WhiteboardKopf, zuletzt } from "./Uebersicht";
+import { letztesFach, ordne, vorschau, vorschauDaten, WhiteboardKopf, zuletzt } from "./Uebersicht";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { BrettKopf } from "../../../typen/BrettKopf";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -93,6 +93,23 @@ describe("vorschau (0.6, A6)", () => {
       { x: 10, y: 20, b: 8, h: 10 },
       { x: 12, y: 10, b: 18, h: 12 },
     ]);
+  });
+
+  it("handles a 100,000-point stroke without RangeError and produces compact { box, kisten } preview data", () => {
+    const punkte: [number, number][] = Array.from({ length: 100_000 }, (_, i) => [i * 0.1, (i % 500) - 250]);
+    const stand = leerStand("GROSS", "Riesiger Strich", [{ art: "strich", id: "s1", punkte, wer: "ich" }]);
+    const kisten = vorschau(stand);
+    expect(kisten).toHaveLength(1);
+    expect(kisten[0].x).toBe(0);
+    expect(kisten[0].y).toBe(-250);
+    expect(kisten[0].b).toBeCloseTo(9999.9, 5);
+    expect(kisten[0].h).toBe(499);
+
+    const kompakt = vorschauDaten(stand);
+    expect(Object.keys(kompakt).sort()).toEqual(["box", "kisten"]);
+    expect(kompakt.kisten).toEqual(kisten);
+    expect(kompakt.box).toEqual(kisten[0]);
+    expect(vorschauDaten(leerStand("LEER"))).toEqual({ box: null, kisten: [] });
   });
 });
 
@@ -1167,5 +1184,87 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     });
     expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "B1", titel: "Gauß Neu" });
     expect(tutorBrett.meta()).toEqual({ ablauf: "lektion", cortex: "T3" });
+  });
+
+  it("throttles preview reads to max 4 concurrent calls with 150 ms search debounce and fast input (< 50 ms) for 30 whiteboards", async () => {
+    liste = Array.from({ length: 30 }, (_, i) => ({
+      id: `W${i + 1}`,
+      titel: `Vektor ${i + 1}`,
+      cortex: "T3",
+      zuletzt: "",
+    }));
+    staende = Object.fromEntries(
+      liste.map((w, i) => [
+        w.id,
+        leerStand(w.id, w.titel, [{ art: "kasten", id: `k${i}`, x: 0, y: 0, b: 20, h: 10, wer: "tutor" }]),
+      ]),
+    );
+
+    let aktiv = 0;
+    let maxAktiv = 0;
+    const wartend: Array<() => void> = [];
+    lesenSpy.mockImplementation(
+      (id: string) =>
+        new Promise<BrettStand>((resolve) => {
+          aktiv += 1;
+          if (aktiv > maxAktiv) maxAktiv = aktiv;
+          wartend.push(() => {
+            aktiv -= 1;
+            resolve(staende[id]);
+          });
+        }),
+    );
+
+    await oeffneUebersicht();
+    await act(() => vi.waitFor(() => expect(dialog()?.querySelector('[data-testid="whiteboards-suche"]')).not.toBeNull()));
+    // No open board means T3 starts collapsed, so no preview reads have started yet.
+    expect(lesenSpy).not.toHaveBeenCalled();
+
+    const suche = dialog()!.querySelector<HTMLInputElement>('[data-testid="whiteboards-suche"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      for (const eingabe of ["v", "ve", "vek", "vektor"]) {
+        const start = performance.now();
+        await act(async () => {
+          setter.call(suche, eingabe);
+          suche.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        expect(performance.now() - start).toBeLessThan(50);
+        // Typing faster than 150 ms must not fire preview reads yet.
+        await act(async () => {
+          vi.advanceTimersByTime(40);
+        });
+        expect(lesenSpy).not.toHaveBeenCalled();
+      }
+
+      // All 30 tiles are already filtered and shown immediately while typing.
+      expect(dialog()!.querySelectorAll(".wb-kachel")).toHaveLength(30);
+
+      // After the remaining 110 ms (total 150 ms since last keystroke), at most 4 reads start.
+      await act(async () => {
+        vi.advanceTimersByTime(110);
+      });
+      expect(aktiv).toBe(4);
+      expect(maxAktiv).toBe(4);
+      expect(lesenSpy).toHaveBeenCalledTimes(4);
+
+      // Drain all 30 reads wave by wave and verify concurrency never exceeds 4.
+      while (wartend.length > 0) {
+        const welle = wartend.splice(0, wartend.length);
+        await act(async () => {
+          for (const fertig of welle) fertig();
+          await Promise.resolve();
+        });
+        expect(maxAktiv).toBeLessThanOrEqual(4);
+      }
+
+      expect(maxAktiv).toBe(4);
+      expect(lesenSpy).toHaveBeenCalledTimes(30);
+      expect(dialog()!.querySelectorAll(".wb-kachel svg.wb-vorschau rect")).toHaveLength(30);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
