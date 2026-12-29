@@ -826,11 +826,11 @@ button.startwahl-option:hover {
   background: var(--faint);
 }
 button.startwahl-option.primaer {
-  background: var(--primaer-bg);
-  border-color: var(--primaer-bg);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 button.startwahl-option.primaer:hover {
-  background: color-mix(in srgb, var(--primaer-bg) 86%, var(--ink));
+  background: color-mix(in srgb, var(--accent) 86%, var(--ink));
 }
 .startwahl-text {
   display: flex;
