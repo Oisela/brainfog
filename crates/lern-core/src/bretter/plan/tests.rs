@@ -1480,13 +1480,13 @@ fn an_open_question_slip_lifts_nur_zeigen_so_answer_tiles_can_be_laid_in_a_lesso
     protokoll::unterbrochen(&v, &b.kopf, None, um()).unwrap();
     assert!(nur_zeigen(&v, &brett).unwrap());
 
-    // „hä?“ opens the question slip: answer tiles may now be laid on the whiteboard.
+    // DID-02: an empty question slip does not block side-branch questions yet.
     super::super::zettel::zeigen(&v, &brett, true, Some(protokoll::ZettelArt::Frage), um())
         .unwrap();
-    assert!(!zwischenfrage_moeglich(&v, &brett).unwrap());
-    assert!(!nur_zeigen(&v, &brett).unwrap());
+    assert!(zwischenfrage_moeglich(&v, &brett).unwrap());
+    assert!(nur_zeigen(&v, &brett).unwrap());
 
-    // Once all questions are ticked off, the slip closes and the lesson resumes as before.
+    // Once a real open question is on the slip, answer tiles may be laid on the whiteboard.
     let (id, _) = super::super::zettel::anlegen(
         &v,
         &brett,
@@ -1494,6 +1494,10 @@ fn an_open_question_slip_lifts_nur_zeigen_so_answer_tiles_can_be_laid_in_a_lesso
         um(),
     )
     .unwrap();
+    assert!(!zwischenfrage_moeglich(&v, &brett).unwrap());
+    assert!(!nur_zeigen(&v, &brett).unwrap());
+
+    // Once all questions are ticked off, the slip closes and the lesson resumes as before.
     super::super::zettel::abhaken(&v, &brett, &json!({"eintrag": id}), um()).unwrap();
     assert!(zwischenfrage_moeglich(&v, &brett).unwrap());
 }
@@ -6727,4 +6731,130 @@ fn canary_a2_main_script_delta_and_toc_reach_lektion_prompt_without_full_pdf_tex
         "{}",
         vb.auftrag
     );
+}
+
+/// DID-02: a prepared `Erklaer` lesson (`wb_abschnitt` or `brett_lege` without `wb_block`)
+/// counts as active for `punkt_hat_block`/`nur_zeigen` and produces a concrete `SeitenastKontext`
+/// return anchor and prompt line.
+#[test]
+fn prepared_erklaer_lesson_activates_seitenast_anchor_without_wb_block() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: Vec::new(),
+        was: "Gauß".into(),
+        stil: stil(),
+    };
+    let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
+    let brett = b.kopf.id.clone();
+    let spaeter = |min: i64| um() + chrono::Duration::minutes(min);
+
+    // Before the first step there is no return anchor.
+    assert_eq!(seitenast_anker(&v, &brett, None, None).unwrap(), None);
+
+    weiter(&v, &brett, um()).unwrap();
+    assert!(!punkt_hat_block(&v, &brett).unwrap());
+
+    // Case A: prepared `wb_abschnitt` linked via `wb_abspiel` (no `wb_block`).
+    let vorbereitung = Id::new().to_string();
+    let n = crate::tafeln::neu(
+        &v,
+        "Fluss",
+        crate::tafeln::Quelle::Geruest(r#"<div data-schritt="1" data-teil="a">A</div>"#),
+        None,
+        &[],
+        um(),
+    )
+    .unwrap();
+    let tafel = crate::tafeln::schreiben(&v, &n).unwrap().id;
+    protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_abschnitt",
+            "plan": vorbereitung,
+            "punkt": 0,
+            "tafel": tafel,
+            "drehbuch": [{"satz": "Fluss durch eine Fläche.", "befehle": [{"schritt": 1}]}]
+        })
+        .as_object()
+        .cloned()
+        .unwrap(),
+        um(),
+    )
+    .unwrap();
+    protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_abspiel",
+            "brett": brett,
+            "plan": b.plan,
+            "abschnitte": vorbereitung
+        })
+        .as_object()
+        .cloned()
+        .unwrap(),
+        um(),
+    )
+    .unwrap();
+
+    assert!(punkt_hat_block(&v, &brett).unwrap());
+    assert!(!nur_zeigen(&v, &brett).unwrap());
+    protokoll::unterbrochen(&v, &b.kopf, Some("Warum dA?"), spaeter(1)).unwrap();
+    assert!(nur_zeigen(&v, &brett).unwrap());
+
+    let anker = seitenast_anker(&v, &brett, None, Some(2))
+        .unwrap()
+        .expect("anchor for prepared step 0");
+    assert_eq!(
+        anker,
+        SeitenastKontext {
+            plan_id: b.plan.clone(),
+            titel: "Fluss durch eine Fläche".into(),
+            schritt_nr: 1,
+            gesamt: 3,
+            abschnitt_punkt: Some(0),
+            drehbuch_zeile: Some(2),
+            prof_notation_behalten: true,
+        }
+    );
+    let hinweis = zwischenfrage_mit_anker(&anker);
+    assert!(hinweis.starts_with(ZWISCHENFRAGE), "{hinweis}");
+    assert!(
+        hinweis.contains(
+            "Danach springen wir zurück zu Schritt 1/3 (Fluss durch eine Fläche). \
+             Keine Kontrollfrage, kein Vorwegnehmen von Schritt 2."
+        ),
+        "{hinweis}"
+    );
+
+    // Case B: step 1 has no `wb_abschnitt` and no `wb_block`, only a standalone `brett_lege`.
+    weiter(&v, &brett, spaeter(2)).unwrap();
+    assert!(!punkt_hat_block(&v, &brett).unwrap());
+    assert!(!nur_zeigen(&v, &brett).unwrap());
+    let lege = json!({
+        "art": "brett_lege",
+        "wer": "tutor",
+        "element": {
+            "art": "tafel",
+            "id": Id::new().to_string(),
+            "ziel": tafel,
+            "x": 0,
+            "y": 0,
+            "b": 96,
+            "h": 54
+        }
+    });
+    crate::bretter::anhaengen(&v, &brett, lege.as_object().cloned().unwrap(), spaeter(3)).unwrap();
+    assert!(punkt_hat_block(&v, &brett).unwrap());
+    protokoll::unterbrochen(&v, &b.kopf, Some("Was ist Q?"), spaeter(4)).unwrap();
+    assert!(nur_zeigen(&v, &brett).unwrap());
+
+    let anker2 = seitenast_anker(&v, &brett, None, None)
+        .unwrap()
+        .expect("anchor for step 1");
+    assert_eq!(anker2.schritt_nr, 2);
+    assert_eq!(anker2.gesamt, 3);
+    assert_eq!(anker2.titel, "Das Gesetz");
+    assert_eq!(anker2.abschnitt_punkt, None);
 }

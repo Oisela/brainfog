@@ -2,6 +2,7 @@
 //! tile on show (step, parts, sliders), his commands to it as `wb_befehl`, and how the tile goes
 //! back to where the script stood when the lesson goes on. See `docs/format/erklaerkachel.md`.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{abschnitte, befehl_fehler, liste, probe_von, Abschnitt, Befehl, Probe, MAX_BEFEHLE};
@@ -207,15 +208,9 @@ pub fn pruefe(vault: &Vault, e: &Event) -> Result<std::result::Result<(), String
     })
 }
 
-/// What brings the tile back to where the script stood at this line, once the lesson goes on
-/// after a question: empty if the tutor sent nothing here, else all marks away, the step of the
-/// script and the sliders it set.
-// shortcut: a slider the tutor moved that the script never set keeps his value, and a `streichen`
-// of the script before this line goes with `weg`; the probe would need each slider's start value.
-pub fn zurueck(vault: &Vault, plan: &str, punkt: usize, zeile: usize) -> Result<Vec<Befehl>> {
-    let o = ort(vault, plan, punkt, zeile)?;
+fn zurueck_aus(o: &Ort, zeile: usize) -> Vec<Befehl> {
     if o.befehle.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let mut aus = vec![Befehl::Weg(true), Befehl::Schritt(o.schritt)];
     for b in o.abschnitt.drehbuch[..=zeile]
@@ -227,7 +222,58 @@ pub fn zurueck(vault: &Vault, plan: &str, punkt: usize, zeile: usize) -> Result<
             aus.push(b.clone());
         }
     }
-    Ok(aus)
+    aus
+}
+
+/// What brings the tile back to where the script stood at this line, once the lesson goes on
+/// after a question: empty if the tutor sent nothing here, else all marks away, the step of the
+/// script and the sliders it set.
+// shortcut: a slider the tutor moved that the script never set keeps his value, and a `streichen`
+// of the script before this line goes with `weg`; the probe would need each slider's start value.
+pub fn zurueck(vault: &Vault, plan: &str, punkt: usize, zeile: usize) -> Result<Vec<Befehl>> {
+    let o = ort(vault, plan, punkt, zeile)?;
+    Ok(zurueck_aus(&o, zeile))
+}
+
+/// IPC-/JSON-ready return payload for a side-branch question in a prepared lesson (DID-02):
+/// identifies the tile, script position, optional board anchor, and the exact commands that
+/// restore step, marks, and sliders in one click.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ruecksprung {
+    pub plan: String,
+    pub punkt: usize,
+    pub zeile: usize,
+    pub tafel: String,
+    pub schritt: u32,
+    pub befehle: Vec<Befehl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anker: Option<crate::bretter::plan::SeitenastKontext>,
+}
+
+/// Builds the deterministic JSON-/IPC-ready return payload for `(plan, punkt, zeile)`, optionally
+/// attaching the running board's [`crate::bretter::plan::SeitenastKontext`].
+pub fn ruecksprung(
+    vault: &Vault,
+    plan: &str,
+    punkt: usize,
+    zeile: usize,
+    brett: Option<&str>,
+) -> Result<Ruecksprung> {
+    let o = ort(vault, plan, punkt, zeile)?;
+    let befehle = zurueck_aus(&o, zeile);
+    let anker = match brett {
+        Some(b) => crate::bretter::plan::seitenast_anker(vault, b, Some(punkt), Some(zeile))?,
+        None => None,
+    };
+    Ok(Ruecksprung {
+        plan: plan.to_string(),
+        punkt,
+        zeile,
+        tafel: o.abschnitt.tafel,
+        schritt: o.schritt,
+        befehle,
+        anker,
+    })
 }
 
 #[cfg(test)]
@@ -396,5 +442,66 @@ mod tests {
                 })
             ]
         );
+    }
+
+    /// DID-02: IPC-/JSON-ready return payload carries anchor + exact step and slider reset.
+    #[test]
+    fn ruecksprung_serializes_anchor_and_restores_step_and_sliders() {
+        let (_d, v, tafel) = lektion();
+        let brett = crate::bretter::anlegen(&v, "Gauß", None, None, None)
+            .unwrap()
+            .id;
+        schreibe(
+            &v,
+            json!({
+                "art": "wb_plan",
+                "brett": brett,
+                "plan": PLAN,
+                "ablauf": "lektion",
+                "schritte": [{"titel": "Linienladung"}, {"titel": "Kugel"}]
+            }),
+        )
+        .unwrap();
+        schreibe(
+            &v,
+            json!({"art": "wb_schritt", "brett": brett, "plan": PLAN, "schritt": 0}),
+        )
+        .unwrap();
+
+        let leer = ruecksprung(&v, PLAN, 0, 2, Some(&brett)).unwrap();
+        assert_eq!(leer.plan, PLAN);
+        assert_eq!(leer.punkt, 0);
+        assert_eq!(leer.zeile, 2);
+        assert_eq!(leer.tafel, tafel);
+        assert_eq!(leer.schritt, 3);
+        assert!(leer.befehle.is_empty());
+        let anker = leer.anker.as_ref().expect("running lesson anchor");
+        assert_eq!(anker.schritt_nr, 1);
+        assert_eq!(anker.gesamt, 2);
+        assert_eq!(anker.titel, "Linienladung");
+        assert_eq!(anker.abschnitt_punkt, Some(0));
+        assert_eq!(anker.drehbuch_zeile, Some(2));
+
+        befehl(
+            &v,
+            2,
+            json!([{"schritt": 1}, {"regler": {"name": "lambda", "wert": -1}}]),
+        )
+        .unwrap();
+        let danach = ruecksprung(&v, PLAN, 0, 2, Some(&brett)).unwrap();
+        assert_eq!(
+            danach.befehle,
+            [
+                Befehl::Weg(true),
+                Befehl::Schritt(3),
+                Befehl::Regler(ReglerWert {
+                    name: "lambda".into(),
+                    wert: 2.0,
+                }),
+            ]
+        );
+        let wert = serde_json::to_value(&danach).unwrap();
+        let rundreise: Ruecksprung = serde_json::from_value(wert).unwrap();
+        assert_eq!(rundreise, danach);
     }
 }
