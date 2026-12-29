@@ -138,6 +138,78 @@ pub(crate) fn melde_http_wire(
     });
 }
 
+/// Tracks one HTTP call for an optional `Wiretap` so all providers share identical
+/// status, error, and non-200 response-body reporting.
+pub(crate) struct WiretapLauf<'a> {
+    wiretap: Option<&'a Wiretap>,
+    anbieter: &'static str,
+    modell: &'a str,
+    url: &'a str,
+    request_body: Bytes,
+    start: Instant,
+}
+
+impl<'a> WiretapLauf<'a> {
+    pub(crate) fn start(
+        wiretap: Option<&'a Wiretap>,
+        anbieter: &'static str,
+        modell: &'a str,
+        url: &'a str,
+        request_body: Bytes,
+    ) -> Self {
+        Self {
+            wiretap,
+            anbieter,
+            modell,
+            url,
+            request_body,
+            start: Instant::now(),
+        }
+    }
+
+    pub(crate) fn elapsed(&self) -> std::time::Duration {
+        self.start.elapsed()
+    }
+
+    pub(crate) fn antwort_sammler(&self) -> Option<AntwortSammler> {
+        self.wiretap.map(|_| AntwortSammler::neu())
+    }
+
+    pub(crate) async fn pruefe_antwort(
+        self,
+        antwort: reqwest::Response,
+    ) -> Result<(reqwest::Response, u16, Self), crate::HttpFehler> {
+        let status = antwort.status().as_u16();
+        match crate::nur_ok_mit_wire(antwort, self.wiretap.is_some()).await {
+            Ok(a) => Ok((a, status, self)),
+            Err(fehler) => {
+                let (e, wire_body) = *fehler;
+                self.abschliessen(Some(status), wire_body, Some(e.to_string()));
+                Err(e)
+            }
+        }
+    }
+
+    pub(crate) fn abschliessen(
+        self,
+        response_status: Option<u16>,
+        antwort: Option<AntwortSammler>,
+        fehler: Option<String>,
+    ) {
+        melde_http_wire(
+            self.wiretap,
+            self.anbieter,
+            self.modell,
+            self.url,
+            self.request_body,
+            response_status,
+            antwort,
+            self.start,
+            fehler,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,6 +418,8 @@ mod tests {
             assert_eq!(aufnahmen[0].response_status, Some(500));
             assert!(aufnahmen[0].fehler.is_some());
             assert_eq!(aufnahmen[0].request_body.as_ref(), server_bytes.as_slice());
+            assert_eq!(aufnahmen[0].response_body.as_deref(), Some(&b"boom!"[..]));
+            assert!(!aufnahmen[0].response_gekappt);
         }
 
         // Gemini 200 SSE reports exact wire request bytes and cleaned endpoint (without ?alt=sse query).
@@ -388,5 +462,155 @@ mod tests {
         assert_eq!(g_list[0].response_status, Some(200));
         assert_eq!(g_list[0].request_body.as_ref(), g_server_bytes.as_slice());
         assert!(!g_list[0].endpunkt.contains('?'));
+    }
+
+    #[tokio::test]
+    async fn nicht_200_wiretap_erhaelt_fehler_body_aber_filtert_auth_fehler() {
+        async fn einmal_antwort(
+            status_line: &'static str,
+            body: &'static str,
+        ) -> std::net::SocketAddr {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let _ = lese_http_body(&mut sock).await;
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            });
+            addr
+        }
+
+        // 1. Anthropic 400 preserves exact wire error JSON body.
+        let body_400 = r#"{"error":{"type":"invalid_request_error","message":"bad schema"}}"#;
+        let addr_400 = einmal_antwort("400 Bad Request", body_400).await;
+        let gesehen_ant: Arc<Mutex<Vec<HttpWireAufnahme>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&gesehen_ant);
+        let client = Client::neu(
+            "sk-ant-test",
+            Konfig {
+                basis_url: format!("http://{addr_400}"),
+                modell: "claude-test".into(),
+                max_tokens: 64,
+                aufwand: "low".into(),
+            },
+        )
+        .unwrap()
+        .mit_wiretap(Arc::new(move |a| sink.lock().unwrap().push(a)));
+        let anfrage = Anfrage {
+            system: "Sys".into(),
+            messages: vec![json!({"role": "user", "content": "Hi"})],
+            tools: None,
+            tool_choice: None,
+        };
+        let err = client.sende(&anfrage, &mut |_| {}).await.unwrap_err();
+        assert!(matches!(
+            err,
+            crate::HttpFehler::Anfrage { status: 400, .. }
+        ));
+        {
+            let list = gesehen_ant.lock().unwrap();
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].response_status, Some(400));
+            assert_eq!(list[0].response_body.as_deref(), Some(body_400.as_bytes()));
+            assert!(!list[0].response_gekappt);
+        }
+
+        // 2. OpenAI 401 intentionally omits raw response body (may echo a key fragment).
+        let body_401 = r#"{"error":{"message":"Incorrect API key provided: sk-proj-SECRET"}}"#;
+        let addr_401 = einmal_antwort("401 Unauthorized", body_401).await;
+        let gesehen_oai: Arc<Mutex<Vec<HttpWireAufnahme>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&gesehen_oai);
+        let openai = OpenAi::neu(
+            "sk-proj-SECRET",
+            OpenAiKonfig {
+                basis_url: format!("http://{addr_401}"),
+                modell: "gpt-test".into(),
+                max_tokens: 64,
+                abo: false,
+                aufwand: None,
+            },
+        )
+        .unwrap()
+        .mit_wiretap(Arc::new(move |a| sink.lock().unwrap().push(a)));
+        let bitte = Bitte {
+            system: "Sys".into(),
+            nachrichten: vec![Nachricht::nutzer("Hi")],
+            werkzeuge: Vec::new(),
+            wahl: Wahl::Auto,
+        };
+        let err = openai.sende_bitte(&bitte, &mut |_| {}).await.unwrap_err();
+        assert_eq!(err, crate::HttpFehler::Unberechtigt);
+        {
+            let list = gesehen_oai.lock().unwrap();
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].response_status, Some(401));
+            assert_eq!(list[0].response_body, None);
+        }
+
+        // 3. Gemini 400 with API_KEY_INVALID also maps to Unberechtigt and omits raw body.
+        let body_key = r#"{"error":{"code":400,"message":"API key not valid","details":[{"reason":"API_KEY_INVALID"}]}}"#;
+        let addr_key = einmal_antwort("400 Bad Request", body_key).await;
+        let gesehen_gem_key: Arc<Mutex<Vec<HttpWireAufnahme>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&gesehen_gem_key);
+        let gemini_key = Gemini::neu(
+            "AIzaBadKey",
+            GeminiKonfig {
+                basis_url: format!("http://{addr_key}"),
+                modell: "gemini-test".into(),
+                max_tokens: 64,
+                aufwand: None,
+            },
+        )
+        .unwrap()
+        .mit_wiretap(Arc::new(move |a| sink.lock().unwrap().push(a)));
+        let err = gemini_key
+            .sende_bitte(&bitte, &mut |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(err, crate::HttpFehler::Unberechtigt);
+        {
+            let list = gesehen_gem_key.lock().unwrap();
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].response_status, Some(400));
+            assert_eq!(list[0].response_body, None);
+        }
+
+        // 4. Gemini 400 non-auth error preserves exact wire response body.
+        let body_gem_400 = r#"{"error":{"code":400,"message":"Invalid argument"}}"#;
+        let addr_gem_400 = einmal_antwort("400 Bad Request", body_gem_400).await;
+        let gesehen_gem_400: Arc<Mutex<Vec<HttpWireAufnahme>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&gesehen_gem_400);
+        let gemini_400 = Gemini::neu(
+            "AIzaTestKey",
+            GeminiKonfig {
+                basis_url: format!("http://{addr_gem_400}"),
+                modell: "gemini-test".into(),
+                max_tokens: 64,
+                aufwand: None,
+            },
+        )
+        .unwrap()
+        .mit_wiretap(Arc::new(move |a| sink.lock().unwrap().push(a)));
+        let err = gemini_400
+            .sende_bitte(&bitte, &mut |_| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::HttpFehler::Anfrage { status: 400, .. }
+        ));
+        {
+            let list = gesehen_gem_400.lock().unwrap();
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].response_status, Some(400));
+            assert_eq!(
+                list[0].response_body.as_deref(),
+                Some(body_gem_400.as_bytes())
+            );
+        }
     }
 }

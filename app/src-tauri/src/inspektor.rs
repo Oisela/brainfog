@@ -1220,7 +1220,7 @@ fn glasbox_dienst() -> &'static GlasboxDienst {
                             zug,
                             dropped_total: d_bg.load(Ordering::Relaxed),
                         };
-                        let _ = app.emit(GLASBOX_EVENT_NAME, &ereignis);
+                        let _ = app.emit_to("main", GLASBOX_EVENT_NAME, &ereignis);
                     }
                 }
             });
@@ -1263,12 +1263,12 @@ pub fn aufzeichnen_cli_subprozess(aufnahme: CliSubprozessAufnahme) {
         .try_send(GlasboxRohZug::Cli(aufnahme));
 }
 
-/// Fetches an exact raw full blob from a ring buffer as binary `tauri::ipc::Response` (ArrayBuffer).
+/// Converts an optional raw blob into a binary `tauri::ipc::Response` (ArrayBuffer).
 pub fn glasbox_blob_antwort(
-    puffer: &GlasboxPuffer,
+    bytes: Option<Bytes>,
     blob_id: &str,
 ) -> Result<tauri::ipc::Response, String> {
-    let Some(bytes) = puffer.blob(blob_id) else {
+    let Some(bytes) = bytes else {
         return Err(format!(
             "Blob '{blob_id}' nicht im RAM-Puffer vorhanden (evtl. verdrängt oder geleert)."
         ));
@@ -1288,8 +1288,12 @@ pub fn inspektor_glasbox_lesen(limit: Option<usize>) -> Result<GlasboxSnapshot, 
 #[tauri::command]
 pub fn inspektor_glasbox_blob(blob_id: String) -> Result<tauri::ipc::Response, String> {
     let dienst = glasbox_dienst();
-    let guard = dienst.puffer.lock().unwrap_or_else(|e| e.into_inner());
-    glasbox_blob_antwort(&guard, &blob_id)
+    // Clone only the O(1) `Bytes` handle under the lock; copy to `Vec<u8>` outside.
+    let bytes = {
+        let guard = dienst.puffer.lock().unwrap_or_else(|e| e.into_inner());
+        guard.blob(&blob_id)
+    };
+    glasbox_blob_antwort(bytes, &blob_id)
 }
 
 /// Clears the 30-turn Live Glasbox RAM ring buffer and resets `dropped_total`.
@@ -1958,7 +1962,7 @@ mod tests {
 
         // On-demand IPC response returns raw binary bytes (ArrayBuffer), bit-identical to input.
         use tauri::ipc::IpcResponse;
-        let resp = glasbox_blob_antwort(&p, &meta.blob_id).unwrap();
+        let resp = glasbox_blob_antwort(p.blob(&meta.blob_id), &meta.blob_id).unwrap();
         match resp.body().unwrap() {
             tauri::ipc::InvokeResponseBody::Raw(bytes) => {
                 assert_eq!(bytes.as_slice(), gross.as_ref());
@@ -1971,7 +1975,7 @@ mod tests {
         }
 
         // Unknown / evicted blob IDs return a clear error.
-        assert!(glasbox_blob_antwort(&p, "zug-999-req").is_err());
+        assert!(glasbox_blob_antwort(p.blob("zug-999-req"), "zug-999-req").is_err());
     }
 
     #[test]

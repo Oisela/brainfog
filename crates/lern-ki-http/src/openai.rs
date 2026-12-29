@@ -286,13 +286,19 @@ impl OpenAi {
         } else {
             "openai"
         };
-        let start = std::time::Instant::now();
+        let lauf = crate::wiretap::WiretapLauf::start(
+            self.wiretap.as_ref(),
+            anbieter,
+            &self.konfig.modell,
+            &url,
+            request_bytes.clone(),
+        );
         let req = self
             .http
             .post(&url)
             .header("authorization", self.auth_header()?)
             .header("content-type", "application/json")
-            .body(request_bytes.clone());
+            .body(request_bytes);
         let antwort = match self
             .mit_anbieter_headern(req)
             .send()
@@ -301,49 +307,19 @@ impl OpenAi {
         {
             Ok(a) => a,
             Err(e) => {
-                crate::wiretap::melde_http_wire(
-                    self.wiretap.as_ref(),
-                    anbieter,
-                    &self.konfig.modell,
-                    &url,
-                    request_bytes,
-                    None,
-                    None,
-                    start,
-                    Some(e.to_string()),
-                );
+                lauf.abschliessen(None, None, Some(e.to_string()));
                 return Err(e);
             }
         };
 
-        let status = antwort.status().as_u16();
-        let mut antwort = match nur_ok(antwort).await {
-            Ok(a) => a,
-            Err(e) => {
-                crate::wiretap::melde_http_wire(
-                    self.wiretap.as_ref(),
-                    anbieter,
-                    &self.konfig.modell,
-                    &url,
-                    request_bytes,
-                    Some(status),
-                    None,
-                    start,
-                    Some(e.to_string()),
-                );
-                return Err(e);
-            }
-        };
+        let (mut antwort, status, lauf) = lauf.pruefe_antwort(antwort).await?;
         if let Some(l) = &self.lebenszeichen {
             l();
         }
         let mut sammler = OpenAiSammler::neu(&self.konfig.modell, self.konfig.max_tokens)
             .mit_vorab(self.vorab.clone())
             .mit_lebenszeichen(self.lebenszeichen.clone());
-        let mut wire_antwort = self
-            .wiretap
-            .as_ref()
-            .map(|_| crate::wiretap::AntwortSammler::neu());
+        let mut wire_antwort = lauf.antwort_sammler();
         let ergebnis = loop {
             match antwort.chunk().await {
                 Ok(Some(stueck)) => {
@@ -358,15 +334,9 @@ impl OpenAi {
                 Err(e) => break Err(sammler.abbruch(&e.without_url().to_string())),
             }
         };
-        crate::wiretap::melde_http_wire(
-            self.wiretap.as_ref(),
-            anbieter,
-            &self.konfig.modell,
-            &url,
-            request_bytes,
+        lauf.abschliessen(
             Some(status),
             wire_antwort,
-            start,
             ergebnis.as_ref().err().map(ToString::to_string),
         );
         ergebnis

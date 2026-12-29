@@ -447,64 +447,39 @@ impl Client {
         );
         let body = self.body_mit_aufwand(anfrage, aufwand);
         let request_bytes = wiretap::serialisiere_einmal(&body);
-        let start = std::time::Instant::now();
+        let lauf = wiretap::WiretapLauf::start(
+            self.wiretap.as_ref(),
+            "anthropic",
+            &self.konfig.modell,
+            &url,
+            request_bytes.clone(),
+        );
         let antwort = match self
             .http
             .post(&url)
             .header("x-api-key", self.key_header()?)
             .header("anthropic-version", API_VERSION)
             .header("content-type", "application/json")
-            .body(request_bytes.clone())
+            .body(request_bytes)
             .send()
             .await
             .map_err(netzfehler)
         {
             Ok(a) => a,
             Err(e) => {
-                wiretap::melde_http_wire(
-                    self.wiretap.as_ref(),
-                    "anthropic",
-                    &self.konfig.modell,
-                    &url,
-                    request_bytes,
-                    None,
-                    None,
-                    start,
-                    Some(e.to_string()),
-                );
+                lauf.abschliessen(None, None, Some(e.to_string()));
                 return Err(e);
             }
         };
 
-        let status = antwort.status().as_u16();
-        let antwort = match nur_ok(antwort).await {
-            Ok(a) => a,
-            Err(e) => {
-                wiretap::melde_http_wire(
-                    self.wiretap.as_ref(),
-                    "anthropic",
-                    &self.konfig.modell,
-                    &url,
-                    request_bytes,
-                    Some(status),
-                    None,
-                    start,
-                    Some(e.to_string()),
-                );
-                return Err(e);
-            }
-        };
+        let (mut antwort, status, lauf) = lauf.pruefe_antwort(antwort).await?;
         if let Some(l) = &self.lebenszeichen {
             l();
         }
         let mut sammler = Sammler::neu(&self.konfig.modell, self.konfig.max_tokens)
             .mit_vorab(self.vorab.clone())
             .mit_lebenszeichen(self.lebenszeichen.clone());
-        let mut wire_antwort = self
-            .wiretap
-            .as_ref()
-            .map(|_| wiretap::AntwortSammler::neu());
-        let mut antwort = antwort;
+        let mut wire_antwort = lauf.antwort_sammler();
         let ergebnis = loop {
             match antwort.chunk().await {
                 Ok(Some(stueck)) => {
@@ -519,15 +494,9 @@ impl Client {
                 Err(e) => break Err(sammler.abbruch(&e.without_url().to_string())),
             }
         };
-        wiretap::melde_http_wire(
-            self.wiretap.as_ref(),
-            "anthropic",
-            &self.konfig.modell,
-            &url,
-            request_bytes,
+        lauf.abschliessen(
             Some(status),
             wire_antwort,
-            start,
             ergebnis.as_ref().err().map(ToString::to_string),
         );
         ergebnis
@@ -638,6 +607,15 @@ pub(crate) fn netzfehler(e: reqwest::Error) -> HttpFehler {
 
 /// The answer if its status is 200, else what the status means.
 pub(crate) async fn nur_ok(antwort: reqwest::Response) -> Result<reqwest::Response, HttpFehler> {
+    nur_ok_mit_wire(antwort, false).await.map_err(|e| e.0)
+}
+
+/// Like [`nur_ok`], additionally returning the bounded raw error response body for an active
+/// wiretap (intentionally omitted for auth failures so echoed key fragments never reach raw blobs).
+pub(crate) async fn nur_ok_mit_wire(
+    antwort: reqwest::Response,
+    mit_wiretap: bool,
+) -> Result<reqwest::Response, Box<(HttpFehler, Option<wiretap::AntwortSammler>)>> {
     let status = antwort.status().as_u16();
     if status == 200 {
         return Ok(antwort);
@@ -648,7 +626,8 @@ pub(crate) async fn nur_ok(antwort: reqwest::Response) -> Result<reqwest::Respon
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map(Duration::from_secs);
-    let text = antwort.text().await.unwrap_or_default();
+    let raw_bytes = antwort.bytes().await.unwrap_or_default();
+    let text = String::from_utf8_lossy(&raw_bytes);
     let v = serde_json::from_str::<Value>(&text).ok();
     let roh_meldung = v
         .as_ref()
@@ -685,7 +664,7 @@ pub(crate) async fn nur_ok(antwort: reqwest::Response) -> Result<reqwest::Respon
             t.to_string()
         }
     };
-    Err(match status {
+    let fehler = match status {
         401 | 403 => HttpFehler::Unberechtigt,
         402 => HttpFehler::Guthaben,
         _ if ungueltiger_schluessel => HttpFehler::Unberechtigt,
@@ -696,7 +675,18 @@ pub(crate) async fn nur_ok(antwort: reqwest::Response) -> Result<reqwest::Respon
             status,
             meldung: roh_meldung.map(sauber).unwrap_or_else(|| sauber(&text)),
         },
-    })
+    };
+    let wire_body = if mit_wiretap
+        && !matches!(status, 401 | 403)
+        && !matches!(fehler, HttpFehler::Unberechtigt)
+    {
+        let mut s = wiretap::AntwortSammler::neu();
+        s.push(&raw_bytes);
+        Some(s)
+    } else {
+        None
+    };
+    Err(Box::new((fehler, wire_body)))
 }
 
 impl Client {

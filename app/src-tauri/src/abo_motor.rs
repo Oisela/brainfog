@@ -1201,6 +1201,19 @@ fn lauf_innen(
     // A click on "Abbrechen" before the child was stored found nothing to end.
     // `_guard` removes, terminates and reaps only this run's child on early return.
     if ist_abgebrochen() {
+        crate::inspektor::aufzeichnen_cli_subprozess(crate::inspektor::CliSubprozessAufnahme {
+            modell: modell_aus_flags(&flags),
+            programm,
+            flags,
+            stdin: stdin_bytes,
+            stdout_jsonl: bytes::Bytes::new(),
+            stdout_gekappt: false,
+            usage: None,
+            dauer_ms: u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
+            erstes_wort_ms: None,
+            exit_code: None,
+            fehler: Some(ABGEBROCHEN.into()),
+        });
         return Err(ABGEBROCHEN.into());
     }
     // A full stderr pipe would stop the child, so it is drained on the side.

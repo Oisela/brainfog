@@ -194,13 +194,19 @@ impl Gemini {
         );
         let body = self.body_mit_aufwand(bitte, aufwand);
         let request_bytes = crate::wiretap::serialisiere_einmal(&body);
-        let warte_kopf = std::time::Instant::now();
+        let lauf = crate::wiretap::WiretapLauf::start(
+            self.wiretap.as_ref(),
+            "gemini",
+            &self.konfig.modell,
+            &url,
+            request_bytes.clone(),
+        );
         let antwort = match self
             .http
             .post(&url)
             .header("x-goog-api-key", self.key_header()?)
             .header("content-type", "application/json")
-            .body(request_bytes.clone())
+            .body(request_bytes)
             .send()
             .await
             .map_err(|e| {
@@ -208,7 +214,7 @@ impl Gemini {
                     HttpFehler::Netz(format!(
                         "Zeitüberschreitung: {} antwortet seit {:.1} s nicht (Stall-Timeout {} s, timed out)",
                         self.konfig.modell,
-                        warte_kopf.elapsed().as_secs_f64(),
+                        lauf.elapsed().as_secs_f64(),
                         self.stille.as_secs()
                     ))
                 } else {
@@ -217,48 +223,18 @@ impl Gemini {
             }) {
             Ok(a) => a,
             Err(e) => {
-                crate::wiretap::melde_http_wire(
-                    self.wiretap.as_ref(),
-                    "gemini",
-                    &self.konfig.modell,
-                    &url,
-                    request_bytes,
-                    None,
-                    None,
-                    warte_kopf,
-                    Some(e.to_string()),
-                );
+                lauf.abschliessen(None, None, Some(e.to_string()));
                 return Err(e);
             }
         };
 
-        let status = antwort.status().as_u16();
-        let mut antwort = match nur_ok(antwort).await {
-            Ok(a) => a,
-            Err(e) => {
-                crate::wiretap::melde_http_wire(
-                    self.wiretap.as_ref(),
-                    "gemini",
-                    &self.konfig.modell,
-                    &url,
-                    request_bytes,
-                    Some(status),
-                    None,
-                    warte_kopf,
-                    Some(e.to_string()),
-                );
-                return Err(e);
-            }
-        };
+        let (mut antwort, status, lauf) = lauf.pruefe_antwort(antwort).await?;
         if let Some(l) = &self.lebenszeichen {
             l();
         }
         let mut sammler = GeminiSammler::neu(&self.konfig.modell, self.konfig.max_tokens)
             .mit_lebenszeichen(self.lebenszeichen.clone());
-        let mut wire_antwort = self
-            .wiretap
-            .as_ref()
-            .map(|_| crate::wiretap::AntwortSammler::neu());
+        let mut wire_antwort = lauf.antwort_sammler();
         let ergebnis = loop {
             let warte_chunk = std::time::Instant::now();
             match antwort.chunk().await {
@@ -282,15 +258,9 @@ impl Gemini {
                 Err(e) => break Err(sammler.abbruch(&e.without_url().to_string())),
             }
         };
-        crate::wiretap::melde_http_wire(
-            self.wiretap.as_ref(),
-            "gemini",
-            &self.konfig.modell,
-            &url,
-            request_bytes,
+        lauf.abschliessen(
             Some(status),
             wire_antwort,
-            warte_kopf,
             ergebnis.as_ref().err().map(ToString::to_string),
         );
         ergebnis
