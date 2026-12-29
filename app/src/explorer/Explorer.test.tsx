@@ -3207,6 +3207,41 @@ describe("Explorer", () => {
       expect(wurzel.textContent).not.toContain("Skript_0000.pdf");
     });
 
+    it("clamps scrollTop and window start when filtering shrinks a scrolled 2,000-file tree to ~100 rows", async () => {
+      const dateien: Datei[] = [];
+      const ordner: string[] = [];
+      for (let f = 0; f < 20; f++) {
+        const o = `Fach_${String(f).padStart(2, "0")}`;
+        ordner.push(o);
+        for (let i = 0; i < 100; i++) {
+          const nr = f * 100 + i;
+          dateien.push(datei(`${o}/Skript_${String(nr).padStart(4, "0")}.pdf`));
+        }
+      }
+      for (let i = 0; i < 100; i++) {
+        dateien.push(datei(`Fach_00/Notiz_${String(i).padStart(3, "0")}.md`));
+      }
+      const a = api();
+      a.baum.mockResolvedValue({ dateien, ordner, cortex: [], verschieben: [] });
+
+      await render(a);
+      await klick(wurzel.querySelector<HTMLButtonElement>('[data-testid="explorer-typ-pdf"]')!);
+
+      const nav = wurzel.querySelector<HTMLElement>('[data-testid="explorer-baum"]')!;
+      Object.defineProperty(nav, "scrollTop", { value: 30000, writable: true, configurable: true });
+      await act(async () => {
+        nav.dispatchEvent(new Event("scroll"));
+      });
+      expect(wurzel.querySelectorAll(".explorer-vault li").length).toBeGreaterThan(0);
+
+      // Switch to Notizen (~100 rows): must immediately render > 0 <li> nodes and clamp scrollTop.
+      await klick(wurzel.querySelector<HTMLButtonElement>('[data-testid="explorer-typ-notiz"]')!);
+      const nachFilter = wurzel.querySelectorAll(".explorer-vault li");
+      expect(nachFilter.length).toBeGreaterThan(0);
+      expect(nachFilter.length).toBeLessThanOrEqual(80);
+      expect(nav.scrollTop).toBeLessThan(30000);
+    });
+
     it("triggers 0 tree re-renders on keystrokes in explorer-suche before debounce finishes", async () => {
       vi.useFakeTimers();
       try {

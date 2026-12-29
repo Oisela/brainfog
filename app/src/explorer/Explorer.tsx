@@ -2446,8 +2446,21 @@ const ExplorerBaum = memo(function ExplorerBaum({
   }, [baumRef]);
 
   const virtualisiert = flacheVaults.gesamt > BAUM_VIRTUAL_SCHWELLE;
-  const erster = virtualisiert ? Math.max(0, fenster.start - BAUM_OVERSCAN) : 0;
-  const letzter = virtualisiert ? fenster.start + fenster.anzahl + BAUM_OVERSCAN : Number.POSITIVE_INFINITY;
+  const maxStart = Math.max(0, flacheVaults.gesamt - fenster.anzahl);
+  const aktStart = Math.min(fenster.start, maxStart);
+  const erster = virtualisiert ? Math.max(0, aktStart - BAUM_OVERSCAN) : 0;
+  const letzter = virtualisiert ? aktStart + fenster.anzahl + BAUM_OVERSCAN : Number.POSITIVE_INFINITY;
+
+  useEffect(() => {
+    const el = baumRef.current;
+    if (virtualisiert && el) {
+      const maxScrollTop = maxStart * BAUM_ZEILEN_HOEHE;
+      if (el.scrollTop > maxScrollTop) {
+        el.scrollTop = maxScrollTop;
+      }
+    }
+    setFenster((alt) => (alt.start > maxStart ? { ...alt, start: maxStart } : alt));
+  }, [baumRef, flacheVaults.gesamt, maxStart, virtualisiert]);
 
   const menueZu = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
