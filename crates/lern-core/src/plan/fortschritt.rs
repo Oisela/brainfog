@@ -28,6 +28,7 @@ use crate::pause::{self, Pause};
 use crate::probepruefung::{self, Fehlertyp as ProbeFehlertyp, Phase};
 use crate::steuerung::{PROBE_SCHWACH, PROBE_SCHWACH_VERSTAENDNIS};
 use crate::uebungsstand::{self, TeilVerlauf, UebungStand};
+use crate::zuruecksetzen::{self, Sicht};
 use crate::{heute, Id, Vault};
 
 /// How far one posten or task is ("allein voll, mit Hilfe halb"). Reused by F1 for subject blocks.
@@ -307,9 +308,10 @@ impl Belege {
     pub(crate) fn laden(vault: &Vault) -> Result<Self> {
         let journal_log = log::read_shared(&vault.path("journal"))?;
         let journal = &journal_log.events;
-        let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+        let leser = zuruecksetzen::Leser::neu(vault, Sicht::Lernstand)?;
+        let sitzungen_log = leser.lesen(vault, "sitzungen")?;
         let sitzungen = &sitzungen_log.events;
-        let fort_events_log = log::read_shared(&vault.path("fortschritt"))?;
+        let fort_events_log = leser.lesen(vault, "fortschritt")?;
         let fort_events = &fort_events_log.events;
 
         let abgehakt = super::abgehakte_posten(journal);
@@ -1448,3 +1450,252 @@ fn baue_streichen(
 #[cfg(test)]
 #[path = "fortschritt_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod reset_tests {
+    use chrono::{DateTime, FixedOffset, NaiveDate};
+    use serde_json::json;
+
+    use super::*;
+    use crate::atomic::write_atomic;
+    use crate::blatt::{self, TeilStand};
+    use crate::frontmatter::{self, Document};
+    use crate::plan::{FachWoche, Hintergrund, Plan, Posten, Tagesart, Weitere, Woche};
+    use crate::{log, slug, zuruecksetzen};
+
+    fn zeit(s: &str) -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339(s).unwrap()
+    }
+
+    fn tag(s: &str) -> NaiveDate {
+        s.parse().unwrap()
+    }
+
+    fn fach(v: &Vault, name: &str) -> Id {
+        let id = Id::new();
+        let d = v.path("faecher").join(format!("{id}-{}", slug::slug(name)));
+        std::fs::create_dir_all(&d).unwrap();
+        frontmatter::write(&d.join("fach.md"), &Document::new(id, "fach", name)).unwrap();
+        id
+    }
+
+    fn fach_ordner(v: &Vault, fach_id: Id) -> std::path::PathBuf {
+        let prefix = fach_id.to_string();
+        std::fs::read_dir(v.path("faecher"))
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .find(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with(&prefix))
+            })
+            .unwrap()
+    }
+
+    fn lektion(v: &Vault, fach_id: Id, name: &str) -> Id {
+        let id = Id::new();
+        let d = fach_ordner(v, fach_id).join("lektionen");
+        std::fs::create_dir_all(&d).unwrap();
+        let mut doc = Document::new(id, "lektion", name);
+        doc.set("fach", fach_id.to_string());
+        frontmatter::write(&d.join(slug::file_name(&id, name)), &doc).unwrap();
+        id
+    }
+
+    fn blatt_anlegen(v: &Vault, fach_id: Id, titel: &str) -> Id {
+        let id = Id::new();
+        let d = fach_ordner(v, fach_id).join("pruefungen");
+        std::fs::create_dir_all(&d).unwrap();
+        let yaml = format!(
+            "---\nid: {id}\ntyp: pruefung\nschema: 1\ntitel: {titel}\nfach: {fach_id}\n\
+             art: uebung\nteilaufgaben:\n- nr: '1.1'\n  punkte: 1\n---\n"
+        );
+        write_atomic(&d.join(slug::file_name(&id, titel)), yaml.as_bytes()).unwrap();
+        id
+    }
+
+    fn altpruefung(v: &Vault, fach_id: Id, titel: &str) -> Id {
+        let id = Id::new();
+        let d = fach_ordner(v, fach_id).join("pruefungen");
+        std::fs::create_dir_all(&d).unwrap();
+        let yaml = format!(
+            "---\nid: {id}\ntyp: pruefung\nschema: 1\ntitel: {titel}\nfach: {fach_id}\n\
+             art: pruefung\ndauer: 90\nmax: 10\nunberuehrt: false\n\
+             teilaufgaben:\n- nr: '1'\n  punkte: 10\n---\n"
+        );
+        write_atomic(&d.join(slug::file_name(&id, titel)), yaml.as_bytes()).unwrap();
+        id
+    }
+
+    fn log_event(v: &Vault, ordner: &str, mut val: serde_json::Value) {
+        let obj = val.as_object_mut().unwrap().clone();
+        log::append(&v.path(ordner), "pc", obj).unwrap();
+    }
+
+    fn posten_leer() -> Posten {
+        Posten {
+            id: Id::new(),
+            thema: None,
+            lektion: None,
+            pruefung: None,
+            nr: None,
+            datei: None,
+            seite: None,
+            text: None,
+            tag: None,
+            farbe: None,
+            zeichen: None,
+            weitere: Weitere::new(),
+        }
+    }
+
+    #[test]
+    fn plan_fortschritt_beruecksichtigt_zuruecksetzen_und_zaehlt_danach_neu() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+
+        let f_reset = fach(&v, "Mechanik");
+        let f_bleibt = fach(&v, "Optik");
+
+        let lek = lektion(&v, f_reset, "Lagrange");
+        let uebung = blatt_anlegen(&v, f_reset, "Blatt 1");
+        let exam = altpruefung(&v, f_reset, "Klausur 2024");
+        let lek_bleibt = lektion(&v, f_bleibt, "Wellen");
+
+        let p_lek = Posten {
+            lektion: Some(lek),
+            ..posten_leer()
+        };
+        let p_ueb = Posten {
+            pruefung: Some(uebung),
+            nr: Some("1.1".into()),
+            ..posten_leer()
+        };
+        let p_exam = Posten {
+            pruefung: Some(exam),
+            ..posten_leer()
+        };
+        let p_bleibt = Posten {
+            lektion: Some(lek_bleibt),
+            ..posten_leer()
+        };
+
+        let plan = Plan {
+            id: Id::new(),
+            titel: "Semesterplan".into(),
+            wochen: vec![Woche {
+                ab: tag("2026-12-07"),
+                titel: None,
+                tage: [(tag("2026-12-07"), Tagesart::Ganz)].into_iter().collect(),
+                faecher: vec![
+                    FachWoche {
+                        fach: f_reset,
+                        lerntage: 3.0,
+                        posten: vec![p_lek.clone(), p_ueb.clone(), p_exam.clone()],
+                        weitere: Weitere::new(),
+                    },
+                    FachWoche {
+                        fach: f_bleibt,
+                        lerntage: 1.0,
+                        posten: vec![p_bleibt.clone()],
+                        weitere: Weitere::new(),
+                    },
+                ],
+                weitere: Weitere::new(),
+            }],
+            meilensteine: Vec::new(),
+            streichen: Vec::new(),
+            hintergrund: Hintergrund::default(),
+            text: String::new(),
+        };
+
+        // Completions before reset.
+        log_event(
+            &v,
+            "fortschritt",
+            json!({"art": "stufe", "objekt": lek.to_string(), "stufe": "A", "grund": "test", "t": "2026-12-07T09:00:00+01:00"}),
+        );
+        log_event(
+            &v,
+            "fortschritt",
+            json!({"art": "stufe", "objekt": lek_bleibt.to_string(), "stufe": "A", "grund": "test", "t": "2026-12-07T09:05:00+01:00"}),
+        );
+        blatt::stand_setzen(
+            &v,
+            &uebung.to_string(),
+            "1.1",
+            TeilStand::Allein,
+            zeit("2026-12-07T10:00:00+01:00"),
+        )
+        .unwrap();
+        let probe1 = Id::new();
+        log_event(
+            &v,
+            "sitzungen",
+            json!({"art": "probe_start", "probe": probe1.to_string(), "pruefung": exam.to_string(), "limit_min": 90, "t": "2026-12-07T11:00:00+01:00"}),
+        );
+        log_event(
+            &v,
+            "sitzungen",
+            json!({"art": "probe_abgabe", "probe": probe1.to_string(), "t": "2026-12-07T12:00:00+01:00"}),
+        );
+
+        let vor = fortschritt(&v, &plan, tag("2026-12-07")).unwrap();
+        assert_eq!(vor.je_fach[0].posten_allein, 3);
+        assert_eq!(vor.je_fach[1].posten_allein, 1);
+
+        // Reset learning state for `f_reset`.
+        zuruecksetzen::zuruecksetzen(
+            &v,
+            &zuruecksetzen::Auswahl {
+                fach: Some(f_reset),
+                vor: None,
+                verlauf: false,
+            },
+            zeit("2026-12-08T10:00:00+01:00"),
+        )
+        .unwrap();
+
+        let nach_reset = fortschritt(&v, &plan, tag("2026-12-08")).unwrap();
+        assert_eq!(nach_reset.je_fach[0].posten_allein, 0);
+        assert_eq!(nach_reset.je_fach[0].posten_offen, 3);
+        assert_eq!(posten_stand(&v, &p_lek).unwrap(), PostenStand::Offen);
+        assert_eq!(posten_stand(&v, &p_ueb).unwrap(), PostenStand::Offen);
+        assert_eq!(posten_stand(&v, &p_exam).unwrap(), PostenStand::Offen);
+        // Other subject remains untouched.
+        assert_eq!(nach_reset.je_fach[1].posten_allein, 1);
+        assert_eq!(posten_stand(&v, &p_bleibt).unwrap(), PostenStand::Allein);
+
+        // New completions after the reset count again.
+        log_event(
+            &v,
+            "fortschritt",
+            json!({"art": "stufe", "objekt": lek.to_string(), "stufe": "A", "grund": "test", "t": "2026-12-09T09:00:00+01:00"}),
+        );
+        blatt::stand_setzen(
+            &v,
+            &uebung.to_string(),
+            "1.1",
+            TeilStand::Allein,
+            zeit("2026-12-09T10:00:00+01:00"),
+        )
+        .unwrap();
+        let probe2 = Id::new();
+        log_event(
+            &v,
+            "sitzungen",
+            json!({"art": "probe_start", "probe": probe2.to_string(), "pruefung": exam.to_string(), "limit_min": 90, "t": "2026-12-09T11:00:00+01:00"}),
+        );
+        log_event(
+            &v,
+            "sitzungen",
+            json!({"art": "probe_abgabe", "probe": probe2.to_string(), "t": "2026-12-09T12:00:00+01:00"}),
+        );
+
+        let nach_neu = fortschritt(&v, &plan, tag("2026-12-09")).unwrap();
+        assert_eq!(nach_neu.je_fach[0].posten_allein, 3);
+        assert_eq!(posten_stand(&v, &p_lek).unwrap(), PostenStand::Allein);
+        assert_eq!(posten_stand(&v, &p_ueb).unwrap(), PostenStand::Allein);
+        assert_eq!(posten_stand(&v, &p_exam).unwrap(), PostenStand::Allein);
+    }
+}
