@@ -33,23 +33,24 @@ try {
 }
 
 /**
- * In `tauri dev` on Linux (WebKitGTK), sandboxed iframes (`tafel.html`, `frame.html`) have opaque
- * origin `null`, so `'self'` does not match `http://localhost:1420` (same WebKitGTK rule as
- * `tauri://localhost` in production). Allow the dev server origin only while serving in dev mode;
- * the static files and production builds stay untouched.
+ * In `tauri dev` on Linux (WebKitGTK), sandboxed iframes (`tafel.html`, `frame.html`, `kachel.html`)
+ * have opaque origin `null`, so `'self'` does not match `http://localhost:1420` (same WebKitGTK
+ * rule as `tauri://localhost` in production). Allow the dev server origin only while serving in
+ * dev mode; the static files and production builds stay untouched.
  */
-function devFrameCsp() {
+export function devFrameCsp() {
   const DEV_ORIGIN = "http://localhost:1420";
   return {
     name: "dev-frame-csp",
     configureServer(server: { middlewares: { use(fn: (req: { url?: string }, res: { setHeader(k: string, v: string): void; end(body: string): void }, next: () => void) => void): void } }) {
       server.middlewares.use((req, res, next) => {
         const pfad = req.url?.split(/[?#]/)[0];
-        if (pfad !== "/applet/tafel.html" && pfad !== "/applet/frame.html") return next();
+        if (pfad !== "/applet/tafel.html" && pfad !== "/applet/frame.html" && pfad !== "/applet/kachel.html") return next();
         const datei = fileURLToPath(new URL(`public${pfad}`, import.meta.url));
         const html = readFileSync(datei, "utf8").replace(
-          /(script-src|style-src|font-src)([^;"]*)/g,
-          `$1$2 ${DEV_ORIGIN}`,
+          /(http-equiv="Content-Security-Policy"\s+content=")([^"]+)(")/,
+          (_, vor: string, csp: string, nach: string) =>
+            `${vor}${csp.replace(/(script-src|style-src|font-src)([^;]*)/g, `$1$2 ${DEV_ORIGIN}`)}${nach}`,
         );
         res.setHeader("Content-Type", "text/html; charset=utf-8");
         res.end(html);
