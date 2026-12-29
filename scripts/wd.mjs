@@ -14,8 +14,9 @@
 //   bild <datei.png>     Save PNG screenshot to file
 //   fehler               Read injected error log (console.error/onerror/unhandledrejection/invoke)
 //   geometrie            Run scripts/ui-geometrie.mjs in the live page
+//   audit [modus]        Run UI audits: alle (default), geometrie, kontrast, gelb, sprache
 //   fps [ms]             Measure requestAnimationFrame p95 & jank (> 100 ms) over ms (default 1500)
-//   zustand              Print { url, hash, ansicht, thema, dialoge, titel }
+//   zustand              Print { url, hash, ansicht, thema, grundHell, grundDunkel, akzent, dichte, lang, viewport, dialoge, titel }
 
 import fs from "node:fs";
 import path from "node:path";
@@ -166,19 +167,78 @@ function schritt(jetzt) {
 requestAnimationFrame(schritt);
 `;
 
-/** In-page script: reads current app view, theme, URL and open dialogs. */
+/** In-page script: reads current app view, theme tokens, language, viewport, URL and open dialogs. */
 export const ZUSTAND_SCRIPT = `
+const root = document.documentElement;
+const akzent = typeof getComputedStyle === "function"
+  ? getComputedStyle(root).getPropertyValue("--accent").trim()
+  : "";
 return {
   url: location.href,
   hash: location.hash,
   ansicht: document.querySelector(".shell")?.getAttribute("data-ansicht") ?? null,
-  thema: document.documentElement.dataset.theme ?? null,
+  thema: root.dataset.theme ?? null,
+  grundHell: root.dataset.grundHell ?? null,
+  grundDunkel: root.dataset.grundDunkel ?? null,
+  akzent: akzent || null,
+  dichte: root.dataset.dichte ?? null,
+  lang: root.lang || null,
+  viewport: { w: window.innerWidth, h: window.innerHeight },
   dialoge: [...document.querySelectorAll('[role="dialog"], dialog[open]')].map(
     (d) => d.getAttribute("aria-label") || d.dataset.testid || d.className || d.tagName.toLowerCase(),
   ),
   titel: document.title,
 };
 `;
+
+export const AUDIT_MODI = ["alle", "geometrie", "kontrast", "gelb", "sprache"];
+
+const AUDIT_MODULE = {
+  kontrast: { pfad: "./ui-audits/kontrast.mjs", exportName: "pruefeKontrast" },
+  gelb: { pfad: "./ui-audits/tokens-gelb.mjs", exportName: "pruefeTokensUndGelb" },
+  sprache: { pfad: "./ui-audits/sprache-leck.mjs", exportName: "pruefeSpracheLecks" },
+};
+
+async function ladeAuditFunktion(name, loader) {
+  if (name === "geometrie") return { verfuegbar: true, fn: geometrie };
+  const def = AUDIT_MODULE[name];
+  if (!def) throw new Error(`Unbekannter Audit-Modus: ${name}`);
+  try {
+    const mod = await loader(def.pfad);
+    const fn = mod?.[def.exportName];
+    if (typeof fn !== "function") {
+      return { verfuegbar: false, fehler: `Export ${def.exportName} fehlt in ${def.pfad}` };
+    }
+    return { verfuegbar: true, fn };
+  } catch (err) {
+    return {
+      verfuegbar: false,
+      fehler: `Audit-Modul nicht verfügbar (${def.pfad}): ${err?.message || err}`,
+    };
+  }
+}
+
+/**
+ * Executes one or all UI audits in the live page via `exec(script)`.
+ * Dynamically imports modules from `scripts/ui-audits/` and degrades cleanly if not yet present.
+ */
+export async function fuehreAuditAus(modus = "alle", exec, loader = (pfad) => import(pfad)) {
+  const ziel = modus || "alle";
+  if (!AUDIT_MODI.includes(ziel)) {
+    throw new Error(`Unbekannter Audit-Modus: ${ziel} (erlaubt: ${AUDIT_MODI.join(", ")})`);
+  }
+  const liste = ziel === "alle" ? ["geometrie", "kontrast", "gelb", "sprache"] : [ziel];
+  const ergebnisse = {};
+  for (const name of liste) {
+    const geladen = await ladeAuditFunktion(name, loader);
+    if (!geladen.verfuegbar) {
+      ergebnisse[name] = { verfuegbar: false, fehler: geladen.fehler };
+      continue;
+    }
+    ergebnisse[name] = await exec(`return (${geladen.fn.toString()})();`);
+  }
+  return ziel === "alle" ? { modus: "alle", ergebnisse } : { modus: ziel, ergebnis: ergebnisse[ziel] };
+}
 
 /** Plain HTTP JSON request against W3C WebDriver. */
 export async function wdAnfrage(basis, methode, pfad, body) {
@@ -215,7 +275,7 @@ async function findeElement(basis, sid, css) {
 
 async function fuehreAus({ port, session, befehl, args }) {
   if (!befehl || befehl === "--help" || befehl === "-h") {
-    console.log("Aufruf: node scripts/wd.mjs [--port 4444] [--session <id>] <klick|tippen|taste|js|groesse|bild|fehler|geometrie|fps|zustand> [...]");
+    console.log("Aufruf: node scripts/wd.mjs [--port 4444] [--session <id>] <klick|tippen|taste|js|groesse|bild|fehler|geometrie|audit|fps|zustand> [...]");
     return;
   }
   const basis = basisUrl(port);
@@ -295,6 +355,11 @@ async function fuehreAus({ port, session, befehl, args }) {
     case "geometrie": {
       const funde = await exec(`return (${geometrie.toString()})();`);
       console.log(JSON.stringify(funde, null, 2));
+      break;
+    }
+    case "audit": {
+      const erg = await fuehreAuditAus(args[0] || "alle", exec);
+      console.log(JSON.stringify(erg, null, 2));
       break;
     }
     case "fps": {
