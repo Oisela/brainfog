@@ -209,7 +209,8 @@ describe("Whiteboard-Paket FB2449 (#2449, #2450, #2451, #2459)", () => {
     const querBild = bild("anhang/wb/a.png", 1600, 900, 0, 0, "i1").element as { b: number; h: number };
     const hochBild = bild("anhang/wb/b.png", 600, 1200, 0, 0, "i2").element as { b: number; h: number };
 
-    expect(notiz).toMatchObject({ b: 40, h: 28 });
+    expect(notiz).toMatchObject({ b: 60, h: 85 });
+    expect(Math.abs(notiz.h / notiz.b - 297 / 210)).toBeLessThan(0.01);
     expect(pdf).toMatchObject({ b: 56, h: 76 });
     expect(brett).toMatchObject({ b: 40, h: 28 });
     expect(web).toMatchObject({ b: 40, h: 30 });
