@@ -78,21 +78,21 @@ function baueEintrag(a: WizardAenderung): WizardVorschlagEintrag | null {
   switch (a.art) {
     case "datum":
       if (a.vorher === a.nachher) return null;
-      return { id: schluesselVon(a), schritt: 3, label: `${a.fachName} · Prüfungstermin`, vorherText: a.vorher ?? "nicht gesetzt", nachherText: a.nachher, aenderung: a };
+      return { id: schluesselVon(a), schritt: 2, label: `${a.fachName} · Prüfungstermin`, vorherText: a.vorher ?? "nicht gesetzt", nachherText: a.nachher, aenderung: a };
     case "prio":
       if (a.vorher === a.nachher) return null;
-      return { id: schluesselVon(a), schritt: 1, label: `${a.fachName} · Priorität`, vorherText: a.vorher ?? "nach Datum", nachherText: a.nachher, aenderung: a };
+      return { id: schluesselVon(a), schritt: 2, label: `${a.fachName} · Priorität`, vorherText: a.vorher ?? "nach Datum", nachherText: a.nachher, aenderung: a };
     case "pause":
       if (a.vorher === a.nachher) return null;
-      return { id: schluesselVon(a), schritt: 1, label: `${a.fachName} · Status`, vorherText: a.vorher ? "pausiert" : "aktiv", nachherText: a.nachher ? "pausiert" : "aktiv", aenderung: a };
+      return { id: schluesselVon(a), schritt: 2, label: `${a.fachName} · Status`, vorherText: a.vorher ? "pausiert" : "aktiv", nachherText: a.nachher ? "pausiert" : "aktiv", aenderung: a };
     case "budget":
       if (a.vorher === a.nachher) return null;
-      return { id: schluesselVon(a), schritt: 1, label: `${a.fachName} · Wochen-Budget`, vorherText: a.vorher ? `${a.vorher} Lerntage` : "leer", nachherText: `${a.nachher} Lerntage`, aenderung: a };
+      return { id: schluesselVon(a), schritt: 2, label: `${a.fachName} · Wochen-Budget`, vorherText: a.vorher ? `${a.vorher} Lerntage` : "leer", nachherText: `${a.nachher} Lerntage`, aenderung: a };
     case "quelle":
       if (a.vorher === a.nachher) return null;
       return {
         id: schluesselVon(a),
-        schritt: 2,
+        schritt: 1,
         label: `${a.fachName} · ${a.titel}`,
         vorherText: a.vorher ? ENTSCHEIDUNG_TEXT[a.vorher] : "noch offen",
         nachherText: ENTSCHEIDUNG_TEXT[a.nachher],
@@ -100,9 +100,9 @@ function baueEintrag(a: WizardAenderung): WizardVorschlagEintrag | null {
       };
     case "lernmodus":
       if (a.vorher === a.nachher) return null;
-      return { id: schluesselVon(a), schritt: 3, label: `${a.fachName} · Lernmodus`, vorherText: a.vorher ?? "nicht gesetzt", nachherText: a.nachher, aenderung: a };
+      return { id: schluesselVon(a), schritt: 2, label: `${a.fachName} · Lernmodus`, vorherText: a.vorher ?? "nicht gesetzt", nachherText: a.nachher, aenderung: a };
     case "schwerpunkt":
-      return { id: schluesselVon(a), schritt: 3, label: `${a.fachName} · Prüfer-Schwerpunkt`, vorherText: "neu", nachherText: a.text, aenderung: a };
+      return { id: schluesselVon(a), schritt: 2, label: `${a.fachName} · Prüfer-Schwerpunkt`, vorherText: "neu", nachherText: a.text, aenderung: a };
     case "regel":
       return { id: schluesselVon(a), schritt: 0, label: `${a.cortex} · Lernregel`, vorherText: "neu", nachherText: a.text, aenderung: a };
   }

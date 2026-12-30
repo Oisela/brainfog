@@ -6,28 +6,46 @@
   display: flex;
   flex-direction: column;
   gap: var(--s3);
-  scrollbar-gutter: stable;
+  overflow: hidden;
 }
 .dialog.plan-wizard.mit-tutor {
   width: min(1060px, calc(100vw - 2 * (var(--s4) + var(--knopf-h) + var(--s2))));
   max-width: min(1060px, calc(100vw - 2 * (var(--s4) + var(--knopf-h) + var(--s2))));
 }
+.plan-wizard-koerper {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
 .plan-wizard-raster {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
   gap: var(--s4);
-  align-items: start;
-}
-@media (max-width: 760px) {
-  .plan-wizard-raster {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
 }
 .plan-wizard-haupt {
   display: flex;
   flex-direction: column;
-  gap: var(--s3);
+  flex: 1;
   min-width: 0;
+  min-height: 0;
+}
+.plan-wizard-inhalt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: var(--s1) var(--s2) var(--s1) var(--s1);
+}
+.plan-wizard-fehler {
+  flex: none;
+  margin: 0;
 }
 .plan-wizard-kopf,
 .plan-wizard-tutor-kopf {
@@ -125,9 +143,11 @@
   min-width: 0;
 }
 .plan-wizard-fuss {
+  flex: none;
   justify-content: flex-end;
   border-top: 1px solid var(--rule);
-  padding-top: var(--s3);
+  padding: var(--s3) 0 var(--s1);
+  background: var(--sheet);
 }
 .plan-wizard-abschnitte {
   display: flex;
@@ -183,16 +203,116 @@
   align-items: flex-start;
 }
 
+/* Step 1 planning chat & Step 2 subject-by-subject document view (PA2-01). */
+.plan-wizard-kontext {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+  color: var(--ink);
+}
+.plan-wizard-chat-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--rule);
+}
+.plan-wizard-chat-kopf {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.plan-wizard-chat-kopf p {
+  margin: 0;
+  min-width: 0;
+}
+.plan-wizard-skip-chat {
+  flex: none;
+  white-space: nowrap;
+}
+.plan-wizard-impulse {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.plan-wizard-impulse .chip {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+}
+.plan-wizard-fach-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--faint);
+}
+.plan-wizard-fach-nav-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.plan-wizard-fach-knoepfe,
+.plan-wizard-fach-chips,
+.plan-wizard-dok-info,
+.plan-wizard-dok-steuerung {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.plan-wizard-fach-chips .chip {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+}
+.plan-wizard-fach-chips .chip.aktiv {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.plan-wizard-dok-zeile {
+  justify-content: space-between;
+}
+.plan-wizard-dok-info {
+  flex: 1 1 14rem;
+}
+.plan-wizard-getrennt {
+  padding-top: var(--s3);
+  border-top: 1px solid var(--rule);
+}
+
 /* Optional narrow tutor sidebar inside the wizard (P2). */
 .plan-wizard-tutor {
   display: flex;
   flex-direction: column;
   gap: var(--s2);
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
   border-left: 1px solid var(--rule);
   padding-left: var(--s4);
 }
 @media (max-width: 760px) {
+  .plan-wizard-raster {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
+  .plan-wizard-raster > .plan-wizard-haupt,
+  .plan-wizard-raster > .plan-wizard-haupt > .plan-wizard-inhalt,
+  .plan-wizard-raster > .plan-wizard-tutor {
+    flex: none;
+    overflow-y: visible;
+  }
   .plan-wizard-tutor {
     border-left: 0;
     border-top: 1px solid var(--rule);

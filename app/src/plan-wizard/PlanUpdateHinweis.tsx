@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
 import { tauriPlanWizardApi, type PlanWizardApi } from "./api";
+import { zuWizardSchritt } from "./logik";
 import { PlanWizard } from "./PlanWizard";
 import "./plan-wizard.css";
 
@@ -113,8 +114,8 @@ export function PlanUpdateHinweis({
         <PlanWizard
           api={api}
           startModus="update"
-          startSchritt={stand.schritte[0] ?? 0}
-          geaenderteSchritte={stand.schritte}
+          startSchritt={stand.schritte.length ? zuWizardSchritt(stand.schritte[0]) : 0}
+          geaenderteSchritte={[...new Set(stand.schritte.map(zuWizardSchritt))]}
           onSchliessen={() => {
             setOffen(false);
             void laden();
