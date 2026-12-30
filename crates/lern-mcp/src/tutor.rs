@@ -46,6 +46,30 @@ use crate::vorschlaege::VorschlagEingabe;
 use crate::werkzeuge::{pretty, ToolResult, Werkzeuge};
 use lern_core::notiz_vorschlaege::Anker;
 
+/// Tools omitted from `lern-mcp --rolle <profil>`: no callback path into the app yet.
+pub const MCP_OHNE_WEG: &[&str] = &["karte_zeigen"];
+
+/// Filters and sorts the tool definitions actually exposed by `lern-mcp --rolle <profil>`
+/// (shared between `server::rolle` and the subscription motor prefix hash).
+pub fn mcp_rolle_werkzeuge(
+    profil: &lern_core::profil::Profil,
+    wahl: &[Skill],
+    ohne_buehne: bool,
+    kein_zeige_pdf: bool,
+) -> Vec<&'static Werkzeug> {
+    let mut tools: Vec<&'static Werkzeug> = profil
+        .werkzeuge(wahl)
+        .into_iter()
+        .filter(|w| {
+            !MCP_OHNE_WEG.contains(&w.name)
+                && !(ohne_buehne && w.klasse == Klasse::Zeigen)
+                && !(kein_zeige_pdf && w.name == "zeige_pdf")
+        })
+        .collect();
+    tools.sort_by(|a, b| a.name.cmp(b.name));
+    tools
+}
+
 /// The input of `aufgabe_stellen` (schema in `lern_core::skills`), for the tutor and the bridge.
 pub(crate) fn stellen(e: &Value) -> Stellen {
     let s = |k: &str| e[k].as_str().map(str::to_string);

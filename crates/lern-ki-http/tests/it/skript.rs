@@ -319,6 +319,7 @@ async fn canary_b_scripted_model_reads_toc_and_loads_exact_page_via_pdf_seiten()
             system_zusatz: &system_zusatz,
             zusatz_werkzeug: None,
             didaktik: None,
+            ..FreiOptionen::default()
         },
         &mut |_| {},
     )
