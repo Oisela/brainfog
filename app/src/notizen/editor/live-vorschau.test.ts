@@ -120,6 +120,24 @@ describe("live preview", () => {
     expect(zeilenKlassen(s)).toEqual(["1:cm-quelle", "1:cm-h cm-h1"]);
   });
 
+  it("styles every text line of a multi-line setext heading consistently", () => {
+    const h2 = zustand("|x\n\nDer Titel\nund der Rest vom Satz\n---");
+    expect(zeilenKlassen(h2)).toEqual(["1:cm-quelle", "3:cm-h cm-h2", "4:cm-h cm-h2 cm-h-fort"]);
+    expect(ersetzt(h2)).toEqual(['weg = "---"']);
+
+    const h1 = zustand("|x\n\nHaupttitel\nFortsetzung\n===");
+    expect(zeilenKlassen(h1)).toEqual(["1:cm-quelle", "3:cm-h cm-h1", "4:cm-h cm-h1 cm-h-fort"]);
+    expect(ersetzt(h1)).toEqual(['weg = "==="']);
+  });
+
+  it("does not jump the preceding paragraph to heading size while typing - or = below it", () => {
+    expect(zeilenKlassen(zustand("Ein Satz\n-|"))).toEqual(["2:cm-quelle"]);
+    expect(zeilenKlassen(zustand("Ein Satz\n--|"))).toEqual(["2:cm-quelle"]);
+    expect(zeilenKlassen(zustand("Ein Satz\n=|"))).toEqual(["2:cm-quelle"]);
+    expect(zeilenKlassen(zustand("Ein Satz\n==|"))).toEqual(["2:cm-quelle"]);
+    expect(zeilenKlassen(zustand("Ein Satz\n- |"))).toEqual(["2:cm-quelle"]);
+  });
+
   it("shows every line of a selection as source", () => {
     const s = zustand("$a$\n$b$\n$c$").update({ selection: { anchor: 0, head: 5 } }).state;
     expect(ersetzt(s)).toEqual(['Formel c = "$c$"']);

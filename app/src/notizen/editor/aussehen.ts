@@ -41,9 +41,12 @@ const thema = EditorView.theme({
 
   // Live preview.
   ".cm-h": { fontWeight: "600", lineHeight: "1.3" },
-  ".cm-h1": { fontSize: "var(--t-titel)", paddingTop: "var(--s4) !important" },
-  ".cm-h2": { fontSize: "var(--t-xl)", paddingTop: "var(--s3) !important" },
-  ".cm-h3": { fontSize: "var(--t-l)", paddingTop: "var(--s2) !important" },
+  ".cm-h1": { fontSize: "var(--t-titel)" },
+  ".cm-h2": { fontSize: "var(--t-xl)" },
+  ".cm-h3": { fontSize: "var(--t-l)" },
+  ".cm-h1:not(.cm-h-fort)": { paddingTop: "var(--s4) !important" },
+  ".cm-h2:not(.cm-h-fort)": { paddingTop: "var(--s3) !important" },
+  ".cm-h3:not(.cm-h-fort)": { paddingTop: "var(--s2) !important" },
   ".cm-h4, .cm-h5, .cm-h6": { fontFamily: "var(--sans)" },
   // The hidden `## ` leaves CodeMirror's buffer images in the line; on the baseline they make it one
   // pixel taller than with the source shown, and the heading would jump when the cursor enters it.

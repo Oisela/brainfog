@@ -51,4 +51,23 @@ describe("live preview in a real editor view", () => {
     expect(onLink).toHaveBeenCalledWith(ID);
     expect(v.state.selection.main.head).toBe(0);
   });
+
+  it("applies heading classes to all text lines of a setext heading and ignores single-dash typing", () => {
+    const v = ansicht("Der Titel\nund der Rest vom Satz\n---");
+    const zeilen = [...v.dom.querySelectorAll(".cm-line")];
+    expect(zeilen[0].classList.contains("cm-h2")).toBe(true);
+    expect(zeilen[0].classList.contains("cm-h-fort")).toBe(false);
+    expect(zeilen[1].classList.contains("cm-h2")).toBe(true);
+    expect(zeilen[1].classList.contains("cm-h-fort")).toBe(true);
+    expect(zeilen[2].classList.contains("cm-h2")).toBe(false);
+
+    // Typing a single '-' below a sentence (starting a bullet list) must not enlarge the line above.
+    v.dispatch({
+      changes: { from: 0, to: v.state.doc.length, insert: "Ein Satz\n-" },
+      selection: { anchor: "Ein Satz\n-".length },
+    });
+    const nachher = [...v.dom.querySelectorAll(".cm-line")];
+    expect(nachher[0].classList.contains("cm-h2")).toBe(false);
+    expect(nachher[0].classList.contains("cm-h")).toBe(false);
+  });
 });
