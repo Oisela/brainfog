@@ -1304,6 +1304,17 @@
   font-family: var(--sans);
   font-size: var(--t-xs);
 }
+.feedback-dev-notiz-hinweis {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+}
+.feedback-dev-notiz-hinweis[data-aktiv] {
+  color: var(--ink);
+  font-weight: 500;
+}
 
 @media (max-width: 860px) {
   .feedback.feedback-dev-weit {
