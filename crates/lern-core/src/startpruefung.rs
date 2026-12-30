@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::atomic::write_json;
 use crate::error::{io, Result};
 use crate::lektion::{self, Befund, Schwere};
-use crate::{frontmatter, gehirn, tafeln, vorlesung, Id, Vault};
+use crate::{gehirn, objekte, tafeln, vorlesung, Id, Vault};
 
 /// What the app remembers between starts. Unknown or broken content counts as empty, so a
 /// damaged file can never block the start.
@@ -206,6 +206,37 @@ pub fn nach_start_mit_schema(
     (stand, bericht)
 }
 
+/// Returns the cached [`StartBericht`] without reading the vault when `version` already ran
+/// without an open finding. In that case [`nach_start`] can never produce a finding — it only
+/// refreshes the baseline, which the caller can defer to a background task.
+pub fn schneller_bericht(stand: &UpdateStand, version: &str) -> Option<StartBericht> {
+    schneller_bericht_mit_schema(stand, version, crate::SCHEMA_VERSION)
+}
+
+/// Like [`schneller_bericht`], with the current schema version passed in (for tests).
+pub fn schneller_bericht_mit_schema(
+    stand: &UpdateStand,
+    version: &str,
+    schema: u32,
+) -> Option<StartBericht> {
+    if stand.version.as_deref() != Some(version) || stand.befund.is_some() {
+        return None;
+    }
+    let schema_sprung = stand
+        .vorige
+        .as_ref()
+        .and_then(|v| v.schema)
+        .is_some_and(|s| s != schema);
+    Some(StartBericht {
+        version: version.to_string(),
+        schema,
+        neue_version: false,
+        vorige: stand.vorige.clone(),
+        befund: None,
+        schema_sprung,
+    })
+}
+
 /// Starts of one version that may end without "Start ok" before the app goes back by itself.
 pub const VERSUCHE_BIS_RUECKFALL: u32 = 2;
 
@@ -333,9 +364,9 @@ pub fn fehler_im_vault(vault: &Vault) -> Result<BTreeSet<String>> {
     let mut ids: BTreeMap<Id, PathBuf> = BTreeMap::new();
     for datei in lektionsdateien(root)? {
         let mut befunde = lektion::pruefe_lektion(Some(vault), &datei);
-        let id = std::fs::read_to_string(&datei)
+        let id = objekte::lies_gepuffert(&datei)
             .ok()
-            .and_then(|t| frontmatter::parse(&t).ok()?.id());
+            .and_then(|doc| doc.id());
         if let Some(id) = id {
             match ids.get(&id) {
                 Some(erste) => {
@@ -416,9 +447,8 @@ fn lektionen_in(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
             continue;
         }
         let ist_lektion = im_lektionen_ordner
-            || std::fs::read_to_string(&path)
+            || objekte::lies_gepuffert(&path)
                 .ok()
-                .and_then(|text| frontmatter::parse(&text).ok())
                 .is_some_and(|doc| doc.get_str("typ") == Some("lektion"));
         if ist_lektion {
             out.push(path);
@@ -816,5 +846,82 @@ mod tests {
                 .any(|f| f.starts_with("faecher/optik/vorlesungen/vo-01.md: ")),
             "expected vorlesung error, got: {fehler:?}"
         );
+    }
+
+    #[test]
+    fn schneller_bericht_matches_nach_start_only_for_same_version_without_finding() {
+        // First start without recorded version must run the full check.
+        assert_eq!(schneller_bericht(&UpdateStand::default(), "0.5.0"), None);
+
+        let (stand, _) = nach_start_mit_schema(
+            UpdateStand::default(),
+            "0.4.0",
+            1,
+            fehler(&["a: alt"]),
+            zeit(1),
+        );
+        // Update from 0.4.0 (schema 1) to 0.5.0 (schema 2): version change must run full check.
+        assert_eq!(schneller_bericht_mit_schema(&stand, "0.5.0", 2), None);
+
+        let (stand, _) = nach_start_mit_schema(stand, "0.5.0", 2, fehler(&["a: alt"]), zeit(2));
+        // Same version without finding: fast report matches full `nach_start` report.
+        let (_, voll) =
+            nach_start_mit_schema(stand.clone(), "0.5.0", 2, fehler(&["a: alt"]), zeit(3));
+        assert_eq!(schneller_bericht_mit_schema(&stand, "0.5.0", 2), Some(voll));
+
+        // Open finding: must not take fast path even for the same version.
+        let (mit_befund, _) = nach_start_mit_schema(
+            UpdateStand {
+                version: Some("0.4.0".into()),
+                basis: Some(BTreeSet::new()),
+                ..Default::default()
+            },
+            "0.5.0",
+            2,
+            fehler(&["b: neu"]),
+            zeit(2),
+        );
+        assert!(mit_befund.befund.is_some());
+        assert_eq!(schneller_bericht_mit_schema(&mit_befund, "0.5.0", 2), None);
+    }
+
+    #[test]
+    fn fehler_im_vault_finds_external_lessons_and_duplicate_ids_via_lesepuffer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+
+        let alt = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let zeiten = fs::FileTimes::new().set_modified(alt);
+        let schreibe = |pfad: &Path, inhalt: &str| {
+            if let Some(eltern) = pfad.parent() {
+                fs::create_dir_all(eltern).unwrap();
+            }
+            fs::write(pfad, inhalt).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(pfad)
+                .unwrap()
+                .set_times(zeiten)
+                .unwrap();
+        };
+
+        let id = Id::new();
+        let inhalt = format!("---\nid: {id}\ntyp: lektion\ntitel: Test\n---\nInhalt\n");
+        let eins = tmp.path().join("lektionen").join(format!("{id}-eins.md"));
+        let zwei = tmp.path().join("notizen").join(format!("{id}-zwei.md"));
+        schreibe(&eins, &inhalt);
+        schreibe(&zwei, &inhalt);
+
+        // Second pass exercises cached entries in `objekte::lesepuffer`.
+        let erwartet = format!("Lektions-ID {id} gibt es schon in lektionen/{id}-eins.md");
+        for _ in 0..2 {
+            let dateien = lektionsdateien(tmp.path()).unwrap();
+            assert_eq!(dateien, vec![eins.clone(), zwei.clone()]);
+            let fehler = fehler_im_vault(&vault).unwrap();
+            assert!(
+                fehler.iter().any(|f| f.contains(&erwartet)),
+                "expected duplicate ID finding, got: {fehler:?}"
+            );
+        }
     }
 }
