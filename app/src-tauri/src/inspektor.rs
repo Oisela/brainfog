@@ -1355,21 +1355,20 @@ impl GlasboxKanal {
     }
 }
 
-struct GlasboxDienst {
+/// Generic over the runtime so the CI proof drives this very worker with Tauri's mock runtime (GB-04).
+struct GlasboxDienst<R: tauri::Runtime = tauri::Wry> {
     kanal: GlasboxKanal,
     puffer: Arc<Mutex<GlasboxPuffer>>,
     vault_root: Arc<Mutex<Option<PathBuf>>>,
-    app_handle: Arc<Mutex<Option<tauri::AppHandle>>>,
+    app_handle: Arc<Mutex<Option<tauri::AppHandle<R>>>>,
 }
 
-static GLASBOX: OnceLock<GlasboxDienst> = OnceLock::new();
-
-fn glasbox_dienst() -> &'static GlasboxDienst {
-    GLASBOX.get_or_init(|| {
-        let (kanal, mut rx) = GlasboxKanal::neu(GLASBOX_KANAL_KAPAZITAET);
+impl<R: tauri::Runtime> GlasboxDienst<R> {
+    fn starten(kapazitaet: usize) -> Self {
+        let (kanal, mut rx) = GlasboxKanal::neu(kapazitaet);
         let puffer = Arc::new(Mutex::new(GlasboxPuffer::default()));
         let vault_root: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
-        let app_handle: Arc<Mutex<Option<tauri::AppHandle>>> = Arc::new(Mutex::new(None));
+        let app_handle: Arc<Mutex<Option<tauri::AppHandle<R>>>> = Arc::new(Mutex::new(None));
 
         let p_bg = Arc::clone(&puffer);
         let v_bg = Arc::clone(&vault_root);
@@ -1396,13 +1395,28 @@ fn glasbox_dienst() -> &'static GlasboxDienst {
                 }
             });
 
-        GlasboxDienst {
+        Self {
             kanal,
             puffer,
             vault_root,
             app_handle,
         }
-    })
+    }
+
+    fn blob_antwort(&self, blob_id: &str) -> Result<tauri::ipc::Response, String> {
+        // Clone only the O(1) `Bytes` handle under the lock; copy to `Vec<u8>` outside.
+        let bytes = {
+            let guard = self.puffer.lock().unwrap_or_else(|e| e.into_inner());
+            guard.blob(blob_id)
+        };
+        glasbox_blob_antwort(bytes, blob_id)
+    }
+}
+
+static GLASBOX: OnceLock<GlasboxDienst> = OnceLock::new();
+
+fn glasbox_dienst() -> &'static GlasboxDienst {
+    GLASBOX.get_or_init(|| GlasboxDienst::starten(GLASBOX_KANAL_KAPAZITAET))
 }
 
 /// Attaches the Tauri app handle so ingested turns are also emitted as live events.
@@ -1419,10 +1433,12 @@ pub fn setze_vault_root(root: Option<PathBuf>) {
 
 /// Returns a non-blocking, zero-copy `lern_ki_http::Wiretap` sink feeding the RAM ring buffer.
 pub fn http_wiretap() -> lern_ki_http::Wiretap {
-    Arc::new(|aufnahme| {
-        let _ = glasbox_dienst()
-            .kanal
-            .try_send(GlasboxRohZug::Http(aufnahme));
+    kanal_wiretap(glasbox_dienst().kanal.clone())
+}
+
+fn kanal_wiretap(kanal: GlasboxKanal) -> lern_ki_http::Wiretap {
+    Arc::new(move |aufnahme| {
+        let _ = kanal.try_send(GlasboxRohZug::Http(aufnahme));
     })
 }
 
@@ -1479,13 +1495,7 @@ pub fn inspektor_glasbox_lesen(limit: Option<usize>) -> Result<GlasboxSnapshot, 
 /// Returns the exact full raw payload blob from the 30-turn RAM buffer as an IPC ArrayBuffer.
 #[tauri::command]
 pub fn inspektor_glasbox_blob(blob_id: String) -> Result<tauri::ipc::Response, String> {
-    let dienst = glasbox_dienst();
-    // Clone only the O(1) `Bytes` handle under the lock; copy to `Vec<u8>` outside.
-    let bytes = {
-        let guard = dienst.puffer.lock().unwrap_or_else(|e| e.into_inner());
-        guard.blob(&blob_id)
-    };
-    glasbox_blob_antwort(bytes, &blob_id)
+    glasbox_dienst().blob_antwort(&blob_id)
 }
 
 /// Clears the 30-turn Live Glasbox RAM ring buffer and resets `dropped_total`.
@@ -1497,6 +1507,9 @@ pub fn inspektor_glasbox_leeren() -> Result<(), String> {
     dienst.kanal.reset_dropped();
     Ok(())
 }
+
+#[cfg(test)]
+mod beweis_tests;
 
 #[cfg(test)]
 mod tests {
