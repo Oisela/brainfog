@@ -14,6 +14,10 @@ describe("cortexVon", () => {
     expect(cortexVon(T3, [])).toBe("T3");
     expect(cortexVon(OPTIK, [])).toBe("Optik");
   });
+  it("matches numbered Cortex names by stripping leading sorting digits", () => {
+    expect(cortexVon(OPTIK, ["09-Optik", "T3"])).toBe("09-Optik");
+    expect(cortexVon({ ...OPTIK, kurz: "OP" }, ["09_Optik"])).toBe("09_Optik");
+  });
 });
 
 describe("lernmodusVon", () => {
@@ -192,5 +196,63 @@ describe("dokumenteFuerFach", () => {
       entscheidung: "nicht",
       vaultId: null,
     });
+  });
+
+  it("matches numbered Cortex folders and uses folder only as fallback when d.cortex is unset", () => {
+    const dateien = [
+      {
+        vaultId: "v1",
+        kennung: "op-skript",
+        pfad: "09-Optik/Skript.pdf",
+        art: "skript",
+        cortex: "09-Optik",
+        herkunft: null,
+        da: true,
+      },
+      {
+        vaultId: "v1",
+        kennung: "op-ordner",
+        pfad: "09 - Optik/Blatt.pdf",
+        art: "uebungsblatt",
+        cortex: null,
+        herkunft: null,
+        da: true,
+      },
+      {
+        vaultId: "v1",
+        kennung: "op-umgeordnet",
+        pfad: "Optik/Fremd.pdf",
+        art: "skript",
+        cortex: "T3",
+        herkunft: null,
+        da: true,
+      },
+      {
+        vaultId: "v1",
+        kennung: "op-nur-nummer",
+        pfad: "09-/Leer.pdf",
+        art: "notiz",
+        cortex: "09-",
+        herkunft: null,
+        da: true,
+      },
+    ];
+    const optikFach: FachZeile = { ...OPTIK, kurz: "OP" };
+    const optikDocs = dokumenteFuerFach(
+      optikFach,
+      [],
+      dateien,
+      [{ datei: "op-skript", titel: "Optik-Skript", art: "datei", entscheidung: "durcharbeiten", text: null }],
+    );
+    expect(optikDocs.map((d) => d.datei)).toEqual(["op-skript", "op-ordner"]);
+    expect(optikDocs[0]).toMatchObject({
+      vaultId: "v1",
+      dateiArt: "skript",
+      entscheidung: "durcharbeiten",
+      quelle: "beides",
+    });
+
+    const t3Docs = dokumenteFuerFach(T3, [], dateien, []);
+    expect(t3Docs.map((d) => d.datei)).toEqual(["op-umgeordnet"]);
   });
 });

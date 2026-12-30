@@ -15,11 +15,12 @@ export const SCHWERPUNKT_PRAEFIX = "Prüfer-Schwerpunkt: ";
 export const QUELLE = "Plan-Assistent";
 
 const klein = (s: string) => s.trim().toLowerCase();
+const ohneNummer = (s: string) => klein(s).replace(/^[0-9]+[-_ ]*/, "");
 
-/** The Cortex folder a subject's rules belong to: matched like the Cortex view does (title, short name, id). */
+/** The Cortex folder a subject's rules belong to: matched like the Cortex view does (title, short name, id; ignoring leading sort digits like `09-`). */
 export function cortexVon(fach: FachZeile, bekannte: readonly string[]): string {
-  const namen = [fach.titel, fach.kurz ?? "", fach.id].map(klein).filter(Boolean);
-  return bekannte.find((b) => namen.includes(klein(b))) ?? fach.kurz ?? fach.titel;
+  const namen = new Set([fach.titel, fach.kurz ?? "", fach.id].map(klein).filter(Boolean));
+  return bekannte.find((b) => namen.has(klein(b)) || (ohneNummer(b) !== "" && namen.has(ohneNummer(b)))) ?? fach.kurz ?? fach.titel;
 }
 
 /** The newest rule naming the learning mode, `null` without one; `seit` is only a date, so the ULID decides within a day. */
@@ -97,14 +98,21 @@ export function dokumenteFuerFach(
   lernmittel: readonly LernmittelZeile[],
 ): CortexDokument[] {
   const ziel = new Set([cortexVon(fach, bekannte), fach.kurz ?? "", fach.titel, fach.id].map(klein).filter(Boolean));
+  const zielOhneNummer = new Set([...ziel].map(ohneNummer).filter(Boolean));
+  const trifft = (wert: string) => {
+    const k = klein(wert);
+    if (!k) return false;
+    const o = ohneNummer(k);
+    return ziel.has(k) || (o !== "" && zielOhneNummer.has(o));
+  };
   const lernMap = new Map(lernmittel.map((l) => [l.datei, l]));
   const aus: CortexDokument[] = [];
   const gesehen = new Set<string>();
 
   for (const d of dateien) {
     const ordner = d.pfad.includes("/") ? d.pfad.slice(0, d.pfad.indexOf("/")) : "";
-    const passt = (d.cortex != null && ziel.has(klein(d.cortex))) || (ordner !== "" && ziel.has(klein(ordner)));
-    if (!passt) continue;
+    const zuordnung = d.cortex?.trim() ? d.cortex : ordner;
+    if (!trifft(zuordnung)) continue;
     const lm = lernMap.get(d.kennung);
     gesehen.add(d.kennung);
     aus.push({

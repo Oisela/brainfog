@@ -315,9 +315,10 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     expect(document.body.textContent).toContain("Blatt 1"); // decided ("nicht") must still be visible!
     expect(document.body.textContent).not.toContain("Klausur2024.pdf");
 
-    // Status badges show explicit text labels.
+    // Dedicated heading separates the document list from Quellen-Priorisierung; undecided items avoid a redundant "Offen" badge next to "noch offen".
+    expect(document.body.textContent).toContain("Alle Dokumente im Cortex");
     expect(document.querySelector("[data-testid='dok-status-blatt1.pdf']")?.textContent).toContain("Ignoriert");
-    expect(document.querySelector("[data-testid='dok-status-skript.pdf']")?.textContent).toContain("Offen");
+    expect(document.querySelector("[data-testid='dok-status-skript.pdf']")).toBeNull();
     expect(document.querySelector("[data-testid='dok-da-notiz.md']")?.textContent).toContain("kommt noch");
 
     // Change document type via dropdown -> persists via dateiArtSetzen.

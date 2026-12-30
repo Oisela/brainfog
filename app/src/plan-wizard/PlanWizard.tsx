@@ -133,8 +133,8 @@ function aktuelleBudgets(seite: PlanSeiteDaten): Record<string, string> {
   return Object.fromEntries((woche?.faecher ?? []).map((f) => [f.fach, String(f.lerntage)]));
 }
 
-/** Quiet status badge for a Cortex document (zero yellow, always text alongside color). */
-function dokumentStatus(entscheidung: Entscheidung | null): { text: string; klasse: string } {
+/** Quiet status badge for a decided Cortex document (zero yellow, always text alongside color). */
+function dokumentStatus(entscheidung: Entscheidung): { text: string; klasse: string } {
   switch (entscheidung) {
     case "durcharbeiten":
       return { text: "Prio 1", klasse: "status status-geloest" };
@@ -142,8 +142,6 @@ function dokumentStatus(entscheidung: Entscheidung | null): { text: string; klas
       return { text: "Prio 2", klasse: "status status-laeuft" };
     case "nicht":
       return { text: "Ignoriert", klasse: "status status-offen" };
-    default:
-      return { text: "Offen", klasse: "status status-offen" };
   }
 }
 
@@ -832,8 +830,13 @@ export function PlanWizard({
           )}
         </div>
 
-        <section aria-label={`Dokumente in ${name(f)}`}>
-          {!suche && <QuellenPriorisierung fachId={f.id} />}
+        {!suche && (
+          <section aria-label="Quellen-Priorisierung">
+            <QuellenPriorisierung fachId={f.id} />
+          </section>
+        )}
+        <section className={!suche ? "plan-wizard-getrennt" : undefined} aria-label={`Dokumente in ${name(f)}`}>
+          <h3>Alle Dokumente im Cortex</h3>
           {laedtQuellen && alleDoks.length === 0 ? (
             <p className="gedaempft">Dokumente werden gelesen …</p>
           ) : alleDoks.length === 0 ? (
@@ -843,7 +846,7 @@ export function PlanWizard({
           ) : (
             <ul className="plan-wizard-liste" data-testid={`fach-dokumente-${f.id}`}>
               {sichtbar.map((d) => {
-                const status = dokumentStatus(d.entscheidung);
+                const status = d.entscheidung !== null ? dokumentStatus(d.entscheidung) : null;
                 const artWert = d.dateiArt && d.dateiArt in ARTEN ? d.dateiArt : "";
                 const lernmittelLabel = d.lernmittelArt
                   ? { blatt: "Übungsblatt", altpruefung: "Altprüfung", datei: "Skript/PDF" }[d.lernmittelArt]
@@ -852,9 +855,11 @@ export function PlanWizard({
                   <li key={d.datei} className="plan-wizard-dok-zeile" data-testid={`dok-zeile-${d.datei}`}>
                     <span className="plan-wizard-dok-info">
                       <span className="plan-wizard-text">{d.titel}</span>
-                      <span className={status.klasse} data-testid={`dok-status-${d.datei}`}>
-                        {status.text}
-                      </span>
+                      {status && (
+                        <span className={status.klasse} data-testid={`dok-status-${d.datei}`}>
+                          {status.text}
+                        </span>
+                      )}
                       {!d.da && (
                         <span className="status status-offen" data-testid={`dok-da-${d.datei}`}>
                           kommt noch
@@ -1386,41 +1391,41 @@ export function PlanWizard({
         }}
         groesseMerken="plan-wizard"
       >
-        <div className={tutorOffen && modus ? "plan-wizard-raster" : undefined}>
+        <div className={tutorOffen && modus ? "plan-wizard-raster" : "plan-wizard-koerper"}>
           <div className="plan-wizard-haupt">
-            {inhalt}
-            {fehler && daten && (
-              <p className="klein fehler" role="alert">
-                {fehler}
-              </p>
-            )}
-            {modus && (
-              <div className="plan-wizard-fuss">
-                <button
-                  type="button"
-                  className="plan-wizard-minimieren"
-                  data-testid="plan-wizard-minimieren"
-                  onClick={() => setMinimiert(true)}
-                >
-                  Minimieren
-                </button>
-                <button type="button" disabled={laeuft} onClick={schrittZurueck}>
-                  Zurück
-                </button>
-                {schritt < SCHRITTE.length - 1 ? (
-                  <button type="button" className="primaer" disabled={laeuft} onClick={schrittWeiter}>
-                    Weiter
-                  </button>
-                ) : (
-                  <button type="button" className="primaer" disabled={!vorschlag || laeuft} onClick={() => void uebernehmen()}>
-                    Plan übernehmen
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="plan-wizard-inhalt">{inhalt}</div>
           </div>
           {tutorOffen && modus && daten && tutorSeitenleiste()}
         </div>
+        {fehler && daten && (
+          <p className="klein fehler plan-wizard-fehler" role="alert">
+            {fehler}
+          </p>
+        )}
+        {modus && (
+          <div className="plan-wizard-fuss">
+            <button
+              type="button"
+              className="plan-wizard-minimieren"
+              data-testid="plan-wizard-minimieren"
+              onClick={() => setMinimiert(true)}
+            >
+              Minimieren
+            </button>
+            <button type="button" disabled={laeuft} onClick={schrittZurueck}>
+              Zurück
+            </button>
+            {schritt < SCHRITTE.length - 1 ? (
+              <button type="button" className="primaer" disabled={laeuft} onClick={schrittWeiter}>
+                Weiter
+              </button>
+            ) : (
+              <button type="button" className="primaer" disabled={!vorschlag || laeuft} onClick={() => void uebernehmen()}>
+                Plan übernehmen
+              </button>
+            )}
+          </div>
+        )}
       </Dialog>
       {minimiert &&
         createPortal(
