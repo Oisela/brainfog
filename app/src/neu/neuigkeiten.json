@@ -1,4 +1,118 @@
 {
+  "0.8.90": [
+    {
+      "id": "instant-index-pre-retrieval-0890",
+      "titel": "Instant-Index v7 & Pre-Retrieval",
+      "kurz": "Seitenweises PDF-FTS5 und schneller Kontext vor dem Zug.",
+      "satz": "Der Suchindex durchsucht PDFs jetzt seitenweise samt Inhaltsverzeichnis und Formeln, lädt per Pre-Retrieval passende Stellen schon vor dem ersten Modellaufruf und startet deutlich schneller.",
+      "ziel": "dateien",
+      "probier": "Öffne ein Fach mit PDF-Skripten und stelle dem Tutor eine konkrete Frage zu einem Kapitel oder Begriff.",
+      "art": "feature",
+      "grafik": "dokument"
+    },
+    {
+      "id": "whiteboard-touchpad-menue-0890",
+      "titel": "Touchpad-Gesten & Kachel-Menü außerhalb",
+      "kurz": "Pinch-Zoom, Panning und freie Sicht auf Kacheln.",
+      "satz": "Auf dem Whiteboard kannst du jetzt per Touchpad zoomen und verschieben, und die Kachel-Aktionsleiste liegt immer sauber außerhalb der Kachel, ohne Inhalte zu verdecken.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Whiteboard, zoome mit zwei Fingern auf dem Touchpad und fahre über eine Kachel.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "pdf-anpinnen-auswahlmenue-0890",
+      "titel": "Anpinnen direkt im PDF-Auswahlmenü",
+      "kurz": "Markierte Stelle mit einem Klick oben fixieren.",
+      "satz": "Wenn du Text in einem PDF markierst, findest du die Aktion „Anpinnen“ jetzt direkt im Auswahlmenü neben den übrigen Werkzeugen.",
+      "ziel": "dateien",
+      "probier": "Öffne ein PDF unter Dateien, markiere einen Satz oder eine Formel und klicke im Menü auf „Anpinnen“.",
+      "art": "feature",
+      "grafik": "dokument"
+    },
+    {
+      "id": "live-glasbox-fastpath-0890",
+      "titel": "Live-Glasbox-Kern & Fastpath-Klassifikator",
+      "kurz": "Kürzungs-Transparenz und schnellere Antworten.",
+      "satz": "Im Hintergrund protokolliert ein neuer RAM-Ringbuffer mit Zero-Copy-Wiretap jede Kürzung transparent, während der Fastpath-Klassifikator einfache Schritte spürbar beschleunigt.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Öffne den Tutor und teste kurze Rückfragen — Antworten und Live-Ablauf laufen direkter an.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "englische-oberflaeche-0890",
+      "titel": "Englische Lokalisierung deutlich erweitert",
+      "kurz": "Einstellungen, Kacheln, Fehlermeldungen & Fenstertitel.",
+      "satz": "Zwölf Einstellungsmodule samt Suche, alle 14 Whiteboard-Kacheltypen, Tauri-IPC-Fehlermeldungen und OS-Fenstertitel sind jetzt auf Englisch verfügbar, und das CSS arbeitet sprachunabhängig.",
+      "ziel": "einstellungen/darstellung",
+      "probier": "Stelle unter Einstellungen › Darstellung die Sprache auf Englisch und schaue dir Einstellungen und Whiteboard an.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "zwischenfragen-muendlich-0890",
+      "titel": "Zwischenfragen-Seitenast & mündliche Phasenregie",
+      "kurz": "Nach Rückfragen sicher zur Hauptstelle zurück.",
+      "satz": "Zwischenfragen öffnen jetzt einen eigenen Seitenast mit Rücksprung-Anker, Lektionen spielen vorbereitete Fragen aus und die mündliche Prüfung führt klar durch ihre Phasen.",
+      "ziel": "faecher",
+      "probier": "Stelle mitten in einer Lektion eine Zwischenfrage oder starte eine mündliche Probeprüfung.",
+      "art": "feature",
+      "grafik": "wiederholen"
+    },
+    {
+      "id": "performance-schub-0890",
+      "titel": "Spürbarer Tempo-Schub in der ganzen App",
+      "kurz": "Barge-In unter 100 ms, Lazy-Loading, virtualisierter Baum.",
+      "satz": "Sprach-Stopp reagiert unter 100 ms, schwere Kacheln und Ansichten laden bei Bedarf, große Dateibäume sind virtualisiert, Heute/Home zeigen Sofort-Cache und Prompt-Caching spart Zeit und Tokens.",
+      "ziel": "heute",
+      "probier": "Wechsle zwischen Heute, Dateien und einem größeren Whiteboard oder unterbrich den Tutor im Live-Modus.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "feedback-abc-chips-schreibcoach-0890",
+      "titel": "Behoben: Feedback-Notiz, Schnell-Chips, Schreib-Coach & ElevenLabs",
+      "satz": "A/B/C-Option und Kurznotiz werden immer gemeinsam gesendet, Schnell-Chips erscheinen nur bei Lektion und Übung, der Schreib-Coach ignoriert Markdown-Syntax und der ElevenLabs-Test speichert den Geprüft-Status.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "design-wcag-kontrast-0890",
+      "titel": "Behoben: Design-Tokens, Dunkelmodus & WCAG-Kontrast",
+      "satz": "Zahlreiche fehlende CSS-Variablen, Alt-Token-Aliase, Nachthimmel-Tokens und Gelb-Reste sind bereinigt; alle 64 Themen-Kombinationen werden automatisch auf WCAG-AA-Kontrast geprüft.",
+      "ziel": "einstellungen/darstellung",
+      "art": "bug"
+    },
+    {
+      "id": "pruefung-fail-closed-0890",
+      "titel": "Behoben: Fail-Closed-Stummschaltung & gehärtete Probeprüfung",
+      "satz": "Während einer Probeprüfung werden alle KI-Wege und laufende Live-Sitzungen zuverlässig stummgeschaltet, das Prüfungs-Whiteboard ist gehärtet und mündliche Antworten bleiben bei KI-Fehlern erhalten.",
+      "ziel": "faecher",
+      "art": "bug"
+    },
+    {
+      "id": "audio-live-windows-0890",
+      "titel": "Behoben: Audio-Gerätewechsel, Gemini Live & Konsolenfenster",
+      "satz": "Gerätewechsel greifen sofort, Gemini Live verarbeitet Abbrüche und Fachgrenzen sauber, und unter Linux/Windows tauchen bei Mikrofon- und Audio-Hilfsaufrufen keine störenden Konsolenfenster auf.",
+      "ziel": "einstellungen/sprache",
+      "art": "bug"
+    },
+    {
+      "id": "brett-mcp-notizen-0890",
+      "titel": "Behoben: Matrix-Raster, Notiz-Sync, No-Spoiler & Grounding",
+      "satz": "Notiz-Kacheln aktualisieren sich nach Tutor-Bearbeitungen sofort, Matrix-Invarianten und No-Spoiler-Schutz greifen durchgehend, PDF-Quellen werden validiert und der Demo-Kachel-Leak bei Tafel-Links ist entfernt.",
+      "ziel": "notizen",
+      "art": "bug"
+    },
+    {
+      "id": "ssrf-windows-latex-stabilitaet-0890",
+      "titel": "Behoben: SSRF-Schutz, Windows-Pfade, LaTeX & Whisper-Stack",
+      "satz": "Web-Kachel- und Feed-Prüfungen schützen per IP-Pinning vor DNS-Rebinding, Windows-Pfade und LaTeX-Verbatim-Präfixe funktionieren sauber, Rollbacks zeigen auf Oisela/brainfog und Whisper läuft mit 16-MB-Stack.",
+      "ziel": "einstellungen/ueber",
+      "art": "bug"
+    }
+  ],
   "0.8.89": [
     {
       "id": "modellliste-auto-cache-0889",
