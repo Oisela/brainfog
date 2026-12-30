@@ -433,6 +433,8 @@ fn wiederherstellen_mit(
         state,
         vault: state.vault.lock().unwrap_or_else(|e| e.into_inner()).take(),
     };
+    // Drop any index handle or watcher that slipped in before `state.vault` became `None`.
+    crate::index_zuruecksetzen(state);
     let mut lernen = state.lernen.lock().unwrap_or_else(|e| e.into_inner());
 
     let sprache = crate::aktuelle_sprache(state);
@@ -464,6 +466,8 @@ fn wiederherstellen_mit(
         }
     };
     let w = schritt(&root, &sicherung).map_err(|e| wiederherstellen_err(sprache, e))?;
+    // The files on disk are already replaced; do not restore the stale handle if opening fails.
+    guard.vault = None;
     let (neu, _) = lade_vault(&root).map_err(|e| {
         crate::ipc_fehler(
             sprache,
@@ -477,7 +481,6 @@ fn wiederherstellen_mit(
             ),
         )
     })?;
-    guard.vault = None;
     *state.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some(neu);
     if let Some(alt) = lernen.take() {
         beende_lektion(alt);
@@ -544,17 +547,14 @@ pub async fn backups_liste(
     backups_in(&state, &stand_datei(&app)?, &backup_basis(&app)?)
 }
 
-#[tauri::command]
-pub async fn backup_wiederherstellen(
-    app: tauri::AppHandle,
-    tutor: State<'_, TutorState>,
+async fn wiederherstellen_und_wachen<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    datei: PathBuf,
+    basis: PathBuf,
     pfad: String,
 ) -> Result<Wiederhergestellt, String> {
-    crate::hintergrund_stoppen(&app);
-    let datei = stand_datei(&app)?;
-    let basis = backup_basis(&app)?;
     let app_clone = app.clone();
-    let w = tauri::async_runtime::spawn_blocking(move || {
+    let ergebnis = tauri::async_runtime::spawn_blocking(move || {
         wiederherstellen_in(
             &tauri::Manager::state::<AppState>(&app_clone),
             &datei,
@@ -563,7 +563,26 @@ pub async fn backup_wiederherstellen(
         )
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    // Restart the watcher (including initial `refresh()`) whenever an intact vault is active —
+    // both after a successful restore and after a rollback to the previous vault.
+    if let Ok(v) = aktueller_vault(&tauri::Manager::state::<AppState>(app)) {
+        crate::index_wache_starten(app, v);
+    }
+    ergebnis
+}
+
+#[tauri::command]
+pub async fn backup_wiederherstellen(
+    app: tauri::AppHandle,
+    tutor: State<'_, TutorState>,
+    pfad: String,
+) -> Result<Wiederhergestellt, String> {
+    let datei = stand_datei(&app)?;
+    let basis = backup_basis(&app)?;
+    crate::hintergrund_stoppen(&app);
+    let w = wiederherstellen_und_wachen(&app, datei, basis, pfad).await?;
     // The exchanges belong to a lesson of the state before.
     tutor.vergiss();
     crate::brett::wache_beenden(&app);
@@ -1193,5 +1212,136 @@ mod tests {
         );
         assert!(fehler.is_err());
         assert_eq!(crate::aktueller_vault(&state).unwrap().root(), alter_root);
+    }
+
+    #[test]
+    fn backup_wiederherstellen_startet_index_wache_neu_und_entfernt_geloeschte_datei() {
+        use tauri::Manager;
+
+        let u = umgebung();
+        fs::create_dir_all(u.root.join("notizen")).unwrap();
+        fs::write(
+            u.root.join("notizen/alt.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S2A\ntyp: notiz\nschema: 1\ntitel: Alt\n---\nAltStandTokenAlpha\n",
+        )
+        .unwrap();
+        git(&u.root, &["init", "-q", "-b", "main"]);
+        git(&u.root, &["add", "-A"]);
+        git(&u.root, &["commit", "-q", "-m", "eins"]);
+
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        app.manage(crate::buehne::BuehneState::default());
+        app.manage(crate::brett::BrettState::default());
+        app.manage(crate::tutor::AusgabenWacheState::default());
+        let app = app.handle();
+        let state = app.state::<AppState>();
+
+        crate::oeffnen_und_wachen(app, &u.root).unwrap();
+        let warte_wache = |state: &AppState| {
+            let start = std::time::Instant::now();
+            while state.index_wache.lock().unwrap().is_none() {
+                assert!(
+                    start.elapsed() < std::time::Duration::from_secs(5),
+                    "index_wache wurde nicht gestartet"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let warte_treffer =
+            |state: &AppState, query: &str, ok: fn(&[lern_core::index::Hit]) -> bool| {
+                let start = std::time::Instant::now();
+                loop {
+                    let treffer = state
+                        .such_index
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .and_then(|idx| idx.search_fast(query, 10).ok());
+                    if let Some(ref t) = treffer {
+                        if ok(t) {
+                            return treffer.unwrap();
+                        }
+                    }
+                    assert!(
+                        start.elapsed() < std::time::Duration::from_secs(5),
+                        "Bedingung fuer '{query}' nicht erfuellt: {treffer:?}"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            };
+
+        warte_wache(&state);
+        warte_treffer(&state, "AltStandTokenAlpha", |t| !t.is_empty());
+
+        let backup = crate::sicherung::backup_jetzt_in(&state, &u.basis).unwrap();
+
+        // Add a note after the backup and ensure it reaches the index before restore.
+        fs::write(
+            u.root.join("notizen/spaeter.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S2B\ntyp: notiz\nschema: 1\ntitel: Spaeter\n---\nNurNachBackupTokenBeta\n",
+        )
+        .unwrap();
+        warte_treffer(&state, "NurNachBackupTokenBeta", |t| {
+            t.iter().any(|h| h.pfad == "notizen/spaeter.md")
+        });
+
+        // Rejected restore (error rollback) must restart the watcher on the intact vault.
+        crate::index_zuruecksetzen(&state);
+        assert!(state.index_wache.lock().unwrap().is_none());
+        let err = tauri::async_runtime::block_on(wiederherstellen_und_wachen(
+            app,
+            u.datei.clone(),
+            u.basis.clone(),
+            "nicht-in-liste.bundle".into(),
+        ));
+        assert!(err.is_err());
+        warte_wache(&state);
+
+        // Successful restore removes `notizen/spaeter.md`, restarts watcher and refreshes index.
+        crate::index_zuruecksetzen(&state);
+        tauri::async_runtime::block_on(wiederherstellen_und_wachen(
+            app,
+            u.datei.clone(),
+            u.basis.clone(),
+            backup.eintrag.pfad.clone(),
+        ))
+        .unwrap();
+        assert!(!u.root.join("notizen/spaeter.md").exists());
+        warte_wache(&state);
+        warte_treffer(&state, "NurNachBackupTokenBeta", |t| t.is_empty());
+        warte_treffer(&state, "AltStandTokenAlpha", |t| {
+            t.iter().any(|h| h.pfad == "notizen/alt.md")
+        });
+
+        // Live watcher is active again after restore.
+        fs::write(
+            u.root.join("notizen/danach.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S2C\ntyp: notiz\nschema: 1\ntitel: Danach\n---\nLiveNachRestoreTokenGamma\n",
+        )
+        .unwrap();
+        warte_treffer(&state, "LiveNachRestoreTokenGamma", |t| {
+            t.iter().any(|h| h.pfad == "notizen/danach.md")
+        });
+
+        // A restore whose files fail to open leaves `state.vault` empty (no stale handle).
+        let kaputt_err = wiederherstellen_mit(
+            &state,
+            &u.datei,
+            &u.basis,
+            &backup.eintrag.pfad,
+            |root, _sicherung| {
+                fs::write(root.join("vault.json"), "{kaputt").unwrap();
+                Ok(Wiederhergestellt {
+                    sicherung: "sicherung.bundle".into(),
+                    tag: "vor-wiederherstellen".into(),
+                    commit: None,
+                    hinweis: None,
+                })
+            },
+        );
+        assert!(kaputt_err.is_err());
+        assert!(aktueller_vault(&state).is_err());
+        crate::index_zuruecksetzen(&state);
     }
 }

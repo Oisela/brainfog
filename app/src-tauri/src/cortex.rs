@@ -888,7 +888,11 @@ mod tests {
             lern_core::testvault::pdf("Skript", 8),
         )
         .unwrap();
+        let dv = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
+        lern_core::dateien::einlesen(&v, dv).unwrap();
         lern_core::pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+        lern_core::cortex::einrichten(&v, dv, "Optik", lern_core::cortex::Angaben::default())
+            .unwrap();
         lern_core::pdftext::ablegen(
             &v,
             "Optik/Skript.pdf",
@@ -900,6 +904,15 @@ mod tests {
         .unwrap();
         open_vault(&state, dir.path()).unwrap();
         *state.such_index.lock().unwrap() = Some(lern_core::index::Index::open(&v).unwrap());
+        assert!(state
+            .such_index
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .cortex_cache_fuer_ordner("Optik")
+            .unwrap()
+            .is_none());
 
         // Simulate TOC + formula save as performed by `skript_vorverarbeiten`.
         let auf = lern_core::skript_cache::auftrag(&v, "Optik/Skript.pdf").unwrap();
@@ -923,32 +936,33 @@ mod tests {
             &state,
             "Skript.pdf",
             &["k = 2 pi / lambda".into()],
-            None,
-            None,
+            Some(&dv.to_string()),
+            Some("Optik"),
         )
         .unwrap();
 
         let budget = std::time::Duration::from_millis(250);
-        let toc_treffer = loop {
-            let hits = state
-                .such_index
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .search_fast("InterferometrieAlpha", 10)
-                .unwrap();
+        let (toc_treffer, cortex_eintrag) = loop {
+            let guard = state.such_index.lock().unwrap();
+            let idx = guard.as_ref().unwrap();
+            let hits = idx.search_fast("InterferometrieAlpha", 10).unwrap();
+            let cortex_row = idx.cortex_cache_fuer_ordner("Optik").unwrap();
+            drop(guard);
             if !hits.is_empty() {
-                break hits;
+                if let Some(row) = cortex_row {
+                    break (hits, row);
+                }
             }
             assert!(
                 start.elapsed() < budget,
-                "TOC-Eintrag nach skript_notations_delta_setzen nicht innerhalb {budget:?} im such_index"
+                "TOC- oder Cortex-Eintrag nach skript_notations_delta_setzen nicht innerhalb {budget:?} im such_index"
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         assert_eq!(toc_treffer[0].typ.as_deref(), Some("toc"));
         assert_eq!(toc_treffer[0].seite, Some(7));
+        assert_eq!(cortex_eintrag.ordner, "Optik");
+        assert_eq!(cortex_eintrag.datei_vault, dv.to_string());
 
         let formel_treffer = state
             .such_index

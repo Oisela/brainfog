@@ -349,14 +349,15 @@ pub fn open_vault(state: &AppState, path: &Path) -> lern_core::Result<VaultSumma
     })?;
     let neu_root = vault.root().to_path_buf();
     inspektor::setze_vault_root(Some(neu_root.clone()));
-    // Drop the old vault's watcher and SQLite handle before publishing the new vault, and
-    // once more afterwards to invalidate any hook that slipped in before the swap.
+    // Drop the old vault's watcher and SQLite handle before publishing the new vault, bump
+    // `index_gen` under `state.vault`'s lock with the swap, and reset once more afterwards.
     index_zuruecksetzen(state);
-    let alter_vault = state
-        .vault
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .replace(vault);
+    let alter_vault = {
+        let mut guard = state.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let alt = guard.replace(vault);
+        state.index_gen.fetch_add(1, Ordering::AcqRel);
+        alt
+    };
     index_zuruecksetzen(state);
     if let Some(alt) = alter_vault.as_ref() {
         if alt.root() != neu_root {
@@ -401,10 +402,22 @@ pub(crate) fn index_zuruecksetzen(state: &AppState) {
     drop(alt_index);
 }
 
+/// Reads `index_gen` under `state.vault`'s lock only if `vault` is still the active vault,
+/// preventing a TOCTOU race where a stale task picks up a newly switched vault's generation.
+fn aktuelle_index_gen(state: &AppState, vault: &Vault) -> Option<u64> {
+    let guard = state.vault.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .as_ref()
+        .is_some_and(|v| v.root() == vault.root())
+        .then(|| state.index_gen.load(Ordering::Acquire))
+}
+
 /// Starts the shared WAL search index and background file watcher off the UI thread.
-fn index_wache_starten<R: tauri::Runtime>(app: &tauri::AppHandle<R>, vault: Vault) {
+pub(crate) fn index_wache_starten<R: tauri::Runtime>(app: &tauri::AppHandle<R>, vault: Vault) {
     let state = app.state::<AppState>();
-    let gen = state.index_gen.load(Ordering::Acquire);
+    let Some(gen) = aktuelle_index_gen(&state, &vault) else {
+        return;
+    };
     let app_bg = app.clone();
     spawn_index_arbeit(move || {
         let state = app_bg.state::<AppState>();
@@ -486,15 +499,9 @@ fn pfad_fuer_index(vault: &Vault, pfad: &Path) -> Option<PathBuf> {
 /// Schedules targeted incremental `update_path` calls on `AppState.such_index` off the caller's
 /// thread. Paths outside the Gedächtnis-Vault and updates for a replaced vault are ignored.
 pub(crate) fn index_pfade_aktualisieren(state: &AppState, vault: Vault, pfade: Vec<PathBuf>) {
-    let aktuell = state
-        .vault
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .is_some_and(|v| v.root() == vault.root());
-    if !aktuell {
+    let Some(gen) = aktuelle_index_gen(state, &vault) else {
         return;
-    }
+    };
     let ziele: Vec<PathBuf> = pfade
         .into_iter()
         .filter_map(|p| pfad_fuer_index(&vault, &p))
@@ -504,7 +511,6 @@ pub(crate) fn index_pfade_aktualisieren(state: &AppState, vault: Vault, pfade: V
     }
     let such_index = state.such_index.clone();
     let index_gen = state.index_gen.clone();
-    let gen = index_gen.load(Ordering::Acquire);
     spawn_index_arbeit(move || {
         let mut guard = such_index.lock().unwrap_or_else(|e| e.into_inner());
         if index_gen.load(Ordering::Acquire) != gen {
@@ -512,7 +518,14 @@ pub(crate) fn index_pfade_aktualisieren(state: &AppState, vault: Vault, pfade: V
         }
         if guard.is_none() {
             match lern_core::index::Index::open(&vault) {
-                Ok(idx) => *guard = Some(idx),
+                Ok(idx) => {
+                    if index_gen.load(Ordering::Acquire) != gen {
+                        drop(guard);
+                        drop(idx);
+                        return;
+                    }
+                    *guard = Some(idx);
+                }
                 Err(e) => {
                     eprintln!("Suchindex nicht geöffnet: {e}");
                     return;
@@ -5487,26 +5500,59 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
 
     #[test]
     fn index_zuruecksetzen_verwirft_veralteten_pfad_update() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let app = app.handle();
+        let state = app.state::<AppState>();
+
         let dir_a = tempfile::tempdir().unwrap();
         let vault_a = Vault::init(dir_a.path()).unwrap();
-        let dir_b = tempfile::tempdir().unwrap();
-        Vault::init(dir_b.path()).unwrap();
-
-        let state = AppState::default();
-        open_vault(&state, dir_a.path()).unwrap();
-        open_vault(&state, dir_b.path()).unwrap();
-
         std::fs::write(
             dir_a.path().join("fremd.md"),
             "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1D\ntyp: notiz\nschema: 1\ntitel: Fremd\n---\nAltVaultText\n",
         )
         .unwrap();
-        // Stale update carrying Vault A after switching to Vault B must be ignored.
-        index_pfad_aktualisieren(&state, vault_a, std::path::PathBuf::from("fremd.md"));
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        let dir_b = tempfile::tempdir().unwrap();
+        Vault::init(dir_b.path()).unwrap();
+
+        open_vault(&state, dir_a.path()).unwrap();
+        let gen_vorher = state.index_gen.load(Ordering::Acquire);
+
+        // Hold `such_index` while Vault A is still active so `index_pfad_aktualisieren` passes
+        // `aktuelle_index_gen` and spawns its blocking task, then switch to Vault B mid-flight.
+        let such_guard = state.such_index.lock().unwrap();
+        index_pfad_aktualisieren(
+            &state,
+            vault_a.clone(),
+            std::path::PathBuf::from("fremd.md"),
+        );
+
+        let app_bg = app.clone();
+        let pfad_b = dir_b.path().to_path_buf();
+        let wechsel = std::thread::spawn(move || {
+            open_vault(&app_bg.state::<AppState>(), &pfad_b).unwrap();
+        });
+        let warte_start = std::time::Instant::now();
+        while state.index_gen.load(Ordering::Acquire) == gen_vorher {
+            assert!(
+                warte_start.elapsed() < std::time::Duration::from_secs(5),
+                "open_vault hat index_gen nicht erhoeht"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        drop(such_guard);
+        wechsel.join().unwrap();
+
+        // Also test a delayed `index_wache_starten` carrying Vault A after Vault B is open.
+        index_wache_starten(app, vault_a);
+        std::thread::sleep(std::time::Duration::from_millis(80));
         assert!(
             state.such_index.lock().unwrap().is_none(),
-            "veraltetes Update darf keinen Handle für alten Vault öffnen"
+            "veraltetes Update oder verspaeteter Start darf keinen Handle fuer alten Vault oeffnen"
+        );
+        assert!(
+            state.index_wache.lock().unwrap().is_none(),
+            "verspaetetes index_wache_starten darf keinen Watcher fuer alten Vault starten"
         );
     }
 }

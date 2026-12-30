@@ -1531,6 +1531,7 @@ mod tests {
         .id;
         let ext_id = notiz_anlegen_von(&state, ext_dv, "extern.md").unwrap();
         text_schreiben_von(&state, ext_dv, ext_id, "", "# Extern\nDraussenNur\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(state
             .such_index
             .lock()
@@ -1591,15 +1592,7 @@ pub async fn cortex_entfernen(
     vault: Id,
     ordner: String,
 ) -> Result<(), String> {
-    with_vault(&state, |v| lern_core::cortex::entfernen(v, vault, &ordner))?;
-    if let Ok(v) = aktueller_vault(&state) {
-        crate::index_pfad_aktualisieren(
-            &state,
-            v,
-            std::path::PathBuf::from(lern_core::cortex::ORDNER),
-        );
-    }
-    Ok(())
+    with_vault(&state, |v| lern_core::cortex::entfernen(v, vault, &ordner))
 }
 
 /// WF6: scans the Cortex folder on disk for newly added files and merges them without
