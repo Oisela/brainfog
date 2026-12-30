@@ -765,6 +765,7 @@ describe("Seite Tutor (0.6, A1)", () => {
       return vorher(befehl, args);
     });
     try {
+      await import("../brett/kacheln/Loesungsblatt");
       await act(async () =>
         tutorBrett.setze(
           { art: "brett", brett: "B-FADE-1", titel: "Übung Fading" },
