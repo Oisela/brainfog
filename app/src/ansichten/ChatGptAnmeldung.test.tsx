@@ -73,4 +73,25 @@ describe("ChatGptAnmeldung", () => {
 
     await unmount();
   });
+
+  it("renders English heading, buttons, and status when app language is EN (EN-06)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      const { wurzel, unmount } = await zeige();
+      expect(wurzel.textContent).toContain("ChatGPT Subscription");
+      const signIn = knopf(wurzel, "Sign in with ChatGPT");
+      expect(signIn).toBeDefined();
+
+      await act(async () => {
+        signIn!.click();
+      });
+      await act(async () => vi.waitFor(() => expect(wurzel.textContent).toContain("Signed in as a@b.org")));
+      expect(knopf(wurzel, "Sign out")).toBeDefined();
+
+      await unmount();
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
 });

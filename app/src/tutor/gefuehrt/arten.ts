@@ -1,3 +1,4 @@
+import { leseAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import type { TutorModus } from "./api";
 
 export interface Sitzungsart {
@@ -42,6 +43,37 @@ export const SITZUNGSARTEN: readonly Sitzungsart[] = [
   },
 ];
 
+const SITZUNGSARTEN_EN: readonly Sitzungsart[] = [
+  {
+    modus: "lehren",
+    name: "Learn",
+    info: "For new or shaky material. The tutor briefly checks what you already know, proposes a plan, and walks through it step by step: you predict what happens, it explains, you answer a check question.",
+    frage: "What do you want to learn?",
+    platzhalter: "e.g. Why the period of a spring pendulum does not depend on amplitude",
+  },
+  {
+    modus: "ueben",
+    name: "Practice",
+    info: "For material you have already learned. You get tasks from the vault or the tutor and solve them yourself. Hints and solutions appear only after your attempt, one step per click.",
+    frage: "What do you want to practice?",
+    platzhalter: "e.g. Bragg reflection",
+  },
+  {
+    modus: "begleiten",
+    name: "Work on a task",
+    info: "You bring a task, e.g. from a problem sheet. The tutor does not solve it for you: it looks at your attempt and gives the smallest nudge. Hints and solutions appear only after your attempt.",
+    frage: "What is it about?",
+    platzhalter: "e.g. Sheet 3, Problem 2",
+  },
+  {
+    modus: "quelle",
+    name: "Ask a source",
+    info: "You ask about a PDF. The app finds the relevant pages, and the tutor answers only from them and cites the page. If it's not in there, it says so.",
+    frage: "What do you want to know?",
+    platzhalter: "e.g. How do the lecture notes justify Bloch's theorem?",
+  },
+];
+
 /** A session held outside the app (Claude.ai over MCP) and entered afterwards; never started here. */
 const EXTERN: Sitzungsart = {
   modus: "extern",
@@ -51,7 +83,20 @@ const EXTERN: Sitzungsart = {
   platzhalter: "",
 };
 
-export function artVon(modus: TutorModus): Sitzungsart {
-  if (modus === "extern") return EXTERN;
-  return SITZUNGSARTEN.find((a) => a.modus === modus) ?? SITZUNGSARTEN[0];
+const EXTERN_EN: Sitzungsart = {
+  modus: "extern",
+  name: "Outside the app",
+  info: "A session with Claude outside the app, recorded later via the MCP bridge.",
+  frage: "",
+  platzhalter: "",
+};
+
+export function sitzungsarten(sprache: AppSprache = leseAppSprache()): readonly Sitzungsart[] {
+  return sprache === "en" ? SITZUNGSARTEN_EN : SITZUNGSARTEN;
+}
+
+export function artVon(modus: TutorModus, sprache: AppSprache = leseAppSprache()): Sitzungsart {
+  if (modus === "extern") return sprache === "en" ? EXTERN_EN : EXTERN;
+  const liste = sitzungsarten(sprache);
+  return liste.find((a) => a.modus === modus) ?? liste[0];
 }

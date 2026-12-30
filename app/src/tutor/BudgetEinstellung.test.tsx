@@ -132,4 +132,30 @@ describe("Beginn des Budget-Zeitraums", () => {
     });
     expect(zr.value).toBe("monat");
   });
+
+  it("renders English budget labels, period options, and US date format when app language is EN (EN-06)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      const div = await zeige();
+      expect(div.textContent).toContain("Tutor budget");
+      expect(div.textContent).toContain("$4.00 left this week, $1.00 spent.");
+      expect(div.textContent).toContain("Renews on ");
+      const zr = div.querySelector<HTMLSelectElement>("[aria-label='Budget period']")!;
+      expect([...zr.options].map((o) => o.text)).toEqual(["per week", "per month", "total"]);
+      const start = div.querySelector<HTMLSelectElement>("[aria-label='Period start']")!;
+      expect([...start.options].map((o) => o.text)).toEqual([
+        "from Monday",
+        "from Tuesday",
+        "from Wednesday",
+        "from Thursday",
+        "from Friday",
+        "from Saturday",
+        "from Sunday",
+      ]);
+      expect(erneuertText("2026-12-07", "en")).toMatch(/^ Renews on .*12\/7$/);
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
 });

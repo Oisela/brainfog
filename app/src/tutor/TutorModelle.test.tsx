@@ -259,4 +259,22 @@ describe("TutorModelle (0.8.22, VB1)", () => {
       auswahl: ["anthropic/claude-sonnet-4", "deepseek/deepseek-r1:free"],
     });
   });
+
+  it("renders English heading, labels, and effort options when app language is EN (EN-06)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      const { api } = fake();
+      const div = await zeige(api);
+      expect(div.textContent).toContain("Default model & effort");
+      expect(div.textContent).toContain("Conversation");
+      expect(div.textContent).toContain("Lesson");
+      const convEffort = div.querySelector<HTMLSelectElement>('[aria-label="Default effort for conversation"]')!;
+      expect([...convEffort.options].map((o) => o.text)).toEqual(["Automatic", "Low", "Medium", "High"]);
+      const lessonEffort = div.querySelector<HTMLSelectElement>('[aria-label="Default effort for lessons"]')!;
+      expect([...lessonEffort.options].map((o) => o.text)).toEqual(["Low", "Medium", "High"]);
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
 });

@@ -459,4 +459,50 @@ describe("frühere Chats auf der Seite Tutor", () => {
     });
     expect(elternEsc).toHaveBeenCalledTimes(2);
   });
+
+  it("renders English session kinds, budget wording, and earlier sessions when EN is active (EN-06)", async () => {
+    const { setzeAppSprache } = await import("../../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      hinten.liste = [
+        {
+          id: "1",
+          thema: "Sheet 3",
+          modus: "begleiten",
+          zuletzt: "2026-10-30T10:00:00+01:00",
+          beendet: false,
+          kernaussage: null,
+          kosten_usd: 0.25,
+        },
+      ];
+      const base = api();
+      const customApi: GefuehrtApi = {
+        ...base,
+        stand: async () => ({
+          ...(await base.stand()),
+          budget: {
+            budget_usd: 10,
+            ausgegeben_usd: 1.5,
+            rest_usd: 8.5,
+            zeitraum: "monat",
+            zeitraum_start: 1,
+            erneuert_am: null,
+            budget_je_verbindung: {},
+            ausgegeben_je_verbindung: {},
+          },
+        }),
+      };
+      await zeige(customApi);
+      expect(ort.textContent).toContain("Learn");
+      expect(ort.textContent).toContain("Practice");
+      expect(ort.textContent).toContain("Work on a task");
+      expect(ort.textContent).toContain("Ask a source");
+      expect(ort.textContent).toContain("$1.50 of $10.00 budget this month spent");
+      expect(ort.textContent).toContain("Set budget");
+      expect(ort.textContent).toContain("Earlier sessions");
+      expect(ort.textContent).toContain("continue");
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
 });

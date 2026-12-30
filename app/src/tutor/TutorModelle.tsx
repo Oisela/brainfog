@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { GespeichertMarke, useGespeichert } from "../einstellungen/gespeichert";
 import { Zeile } from "../einstellungen/Zeile";
 import { gemerkterGespraechsweg } from "../sprache/live";
 import { freiSteuerung } from "./frei/steuerung";
-import { AUFWAENDE, AUFWAND_AUTO, AUFWAND_TEXT, FREI_AUFWAENDE, STANDARD_AUFWAND } from "./gefuehrt/aufwand";
+import { AUFWAENDE, AUFWAND_AUTO, aufwandText, FREI_AUFWAENDE, STANDARD_AUFWAND } from "./gefuehrt/aufwand";
 import { ModellAuswahl, modelleAusVerbindungen, modellSchluessel } from "./ModellAuswahl";
 import {
   openrouterAuswahl,
@@ -27,6 +28,8 @@ export function TutorModelle({
   onVerbindungen?: () => void;
   onLiveModus?: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [stand, setStand] = useState<VerbindungenStand | null>(null);
   // Gemini Live replaces only the spoken conversation; without this the model below looks unused (#1329).
   const [geminiLive] = useState(() => gemerkterGespraechsweg() === "gemini_live");
@@ -44,11 +47,17 @@ export function TutorModelle({
     };
   }, [api]);
 
+  const titel = t("Standard-Modell und Aufwand", "Default model & effort");
+
   if (!stand) {
     return (
       <section id="e-tutor-modelle" aria-labelledby="h-tutor-modelle" data-testid="tutor-modelle">
-        <h2 id="h-tutor-modelle">Standard-Modell und Aufwand</h2>
-        {fehler ? <p className="fehler klein">{fehler}</p> : <p className="gedaempft klein">Modelle werden gelesen …</p>}
+        <h2 id="h-tutor-modelle">{titel}</h2>
+        {fehler ? (
+          <p className="fehler klein">{fehler}</p>
+        ) : (
+          <p className="gedaempft klein">{t("Modelle werden gelesen …", "Loading models …")}</p>
+        )}
       </section>
     );
   }
@@ -56,12 +65,15 @@ export function TutorModelle({
   if (stand.kaputt) {
     return (
       <section id="e-tutor-modelle" aria-labelledby="h-tutor-modelle" data-testid="tutor-modelle">
-        <h2 id="h-tutor-modelle">Standard-Modell und Aufwand</h2>
+        <h2 id="h-tutor-modelle">{titel}</h2>
         <p className="gedaempft klein">
-          Die Datei mit deinen Verbindungen lässt sich nicht lesen.{" "}
+          {t(
+            "Die Datei mit deinen Verbindungen lässt sich nicht lesen.",
+            "The file with your connections cannot be read.",
+          )}{" "}
           {onVerbindungen && (
             <button type="button" className="verweis" onClick={onVerbindungen}>
-              Unter Verbindungen beheben
+              {t("Unter Verbindungen beheben", "Fix under Connections")}
             </button>
           )}
         </p>
@@ -76,12 +88,12 @@ export function TutorModelle({
   if (gehirnModelle.length === 0) {
     return (
       <section id="e-tutor-modelle" aria-labelledby="h-tutor-modelle" data-testid="tutor-modelle">
-        <h2 id="h-tutor-modelle">Standard-Modell und Aufwand</h2>
+        <h2 id="h-tutor-modelle">{titel}</h2>
         <p className="gedaempft klein">
-          Noch keine Verbindung mit Modell angelegt.{" "}
+          {t("Noch keine Verbindung mit Modell angelegt.", "No connection with a model set up yet.")}{" "}
           {onVerbindungen && (
             <button type="button" className="verweis" onClick={onVerbindungen}>
-              Unter Verbindungen anlegen
+              {t("Unter Verbindungen anlegen", "Set up under Connections")}
             </button>
           )}
         </p>
@@ -149,30 +161,33 @@ export function TutorModelle({
 
   return (
     <section id="e-tutor-modelle" aria-labelledby="h-tutor-modelle" data-testid="tutor-modelle">
-      <h2 id="h-tutor-modelle">Standard-Modell und Aufwand</h2>
+      <h2 id="h-tutor-modelle">{titel}</h2>
       <Zeile
-        name="Gespräch"
-        hilfe="Freier Tutor neben dem Stoff. Standard-Modell und Aufwand („Automatisch“ wählt je Zug), im Tutor jederzeit änderbar."
+        name={t("Gespräch", "Conversation")}
+        hilfe={t(
+          "Freier Tutor neben dem Stoff. Standard-Modell und Aufwand („Automatisch“ wählt je Zug), im Tutor jederzeit änderbar.",
+          'Free tutor alongside your material. Default model and effort ("Automatic" picks per turn), changeable anytime in the tutor.',
+        )}
       >
         <span className="zeile-knoepfe">
           <GespeichertMarke zeile="t-frei" />
           <ModellAuswahl
-            ariaLabel="Standard-Modell für Gespräch"
+            ariaLabel={t("Standard-Modell für Gespräch", "Default model for conversation")}
             modelle={gehirnModelle}
             wert={freiWert}
-            leerText="Keine"
+            leerText={t("Keine", "None")}
             leerDisabled={false}
             onWahl={(m) => m && waehleGespraech(modellSchluessel(m))}
           />
           <select
-            aria-label="Standard-Aufwand für Gespräch"
+            aria-label={t("Standard-Aufwand für Gespräch", "Default effort for conversation")}
             value={freiAufwandWert(daten.tutoren.frei_aufwand)}
             disabled={!freiWert}
             onChange={(e) => setzeAufwand("frei_aufwand", e.target.value, "t-frei")}
           >
             {FREI_AUFWAENDE.map((a) => (
               <option key={a} value={a}>
-                {AUFWAND_TEXT[a] ?? a}
+                {aufwandText(a, sprache)}
               </option>
             ))}
           </select>
@@ -180,37 +195,43 @@ export function TutorModelle({
       </Zeile>
       {geminiLive && (
         <p className="klein gedaempft" data-testid="tutor-gemini-live-hinweis">
-          Live (gesprochen) läuft über Gemini Live; getippt nimmt der Tutor dieses Modell.{" "}
+          {t(
+            "Live (gesprochen) läuft über Gemini Live; getippt nimmt der Tutor dieses Modell.",
+            "Live (spoken) uses Gemini Live; typed messages use this model.",
+          )}{" "}
           {onLiveModus && (
             <button type="button" className="verweis" onClick={onLiveModus}>
-              Live-Modus
+              {t("Live-Modus", "Live mode")}
             </button>
           )}
         </p>
       )}
       <Zeile
-        name="Lektion"
-        hilfe="Vorbereiten von Lektionen und Übungen. Vorgabe für neue Lektionen; der Aufwand gilt auch für Korrektur und KI-Probeprüfung."
+        name={t("Lektion", "Lesson")}
+        hilfe={t(
+          "Vorbereiten von Lektionen und Übungen. Vorgabe für neue Lektionen; der Aufwand gilt auch für Korrektur und KI-Probeprüfung.",
+          "Preparing lessons and exercises. Default for new lessons; effort also applies to grading and AI mock exams.",
+        )}
       >
         <span className="zeile-knoepfe">
           <GespeichertMarke zeile="t-vorbereiten" />
           <ModellAuswahl
-            ariaLabel="Standard-Modell für Lektion"
+            ariaLabel={t("Standard-Modell für Lektion", "Default model for lessons")}
             modelle={gehirnModelle}
             wert={vorbereitenWert}
-            leerText="Keine"
+            leerText={t("Keine", "None")}
             leerDisabled={false}
             onWahl={(m) => m && waehleVorbereiten(modellSchluessel(m))}
           />
           <select
-            aria-label="Standard-Aufwand für Lektion"
+            aria-label={t("Standard-Aufwand für Lektion", "Default effort for lessons")}
             value={aufwandWert(daten.tutoren.vorbereiten_aufwand)}
             disabled={!vorbereitenWert}
             onChange={(e) => setzeAufwand("vorbereiten_aufwand", e.target.value, "t-vorbereiten")}
           >
             {AUFWAENDE.map((a) => (
               <option key={a} value={a}>
-                {AUFWAND_TEXT[a] ?? a}
+                {aufwandText(a, sprache)}
               </option>
             ))}
           </select>

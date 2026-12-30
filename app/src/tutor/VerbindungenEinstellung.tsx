@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { linkOeffnen } from "../link/oeffnen";
+import { appLocale, leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { GespeichertMarke, useGespeichert } from "../einstellungen/gespeichert";
 import { DecisionRouterEinstellung } from "../einstellungen/DecisionRouterEinstellung";
 import { FallbackEinstellung } from "../einstellungen/FallbackEinstellung";
@@ -39,8 +40,11 @@ import {
   type VerbindungenStand,
 } from "./verbindungen";
 
-const STANDARD_HILFE =
+const STANDARD_HILFE_DE =
   "Korrektur, KI-Probeprüfung, Blatt-Lesen und das Tutor-Panel in der Lektion nutzen diese Verbindung (z. B. deinen OpenRouter-Schlüssel oder die Standard-API-Verbindung).";
+const STANDARD_HILFE_EN =
+  "Grading, AI mock exams, sheet reading, and the tutor panel in lessons use this connection (e.g. your OpenRouter key or the default API connection).";
+const standardHilfe = (sprache: AppSprache) => uebersetze(sprache, STANDARD_HILFE_DE, STANDARD_HILFE_EN);
 
 /** "Opus 5.5" for "claude-opus-5-5"; an id this build does not know stays as it is. */
 function modellName(art: ArtWahl | null, id: string): string {
@@ -48,9 +52,9 @@ function modellName(art: ArtWahl | null, id: string): string {
   return m?.name.replace(/^Claude /, "") ?? id;
 }
 
-/** "28.12., 16:40" for the time a model list was fetched. */
-const abrufZeit = (s: number) =>
-  new Date(s * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+/** "28.12., 16:40" (DE) or "12/28, 04:40 PM" (EN) for the time a model list was fetched. */
+const abrufZeit = (s: number, sprache: AppSprache = leseAppSprache()) =>
+  new Date(s * 1000).toLocaleString(appLocale(sprache), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 const ART_NAMEN: Record<string, string> = {
   "anthropic-api": "Anthropic-API",
@@ -61,7 +65,17 @@ const ART_NAMEN: Record<string, string> = {
   "claude-abo": "Claude-Abo",
   elevenlabs: "ElevenLabs",
 };
-const artName = (art: string) => ART_NAMEN[art] ?? art;
+const ART_NAMEN_EN: Record<string, string> = {
+  "anthropic-api": "Anthropic API",
+  "openai-api": "ChatGPT API",
+  "openai-abo": "ChatGPT Subscription",
+  "google-api": "Gemini API",
+  openrouter: "OpenRouter",
+  "claude-abo": "Claude Subscription",
+  elevenlabs: "ElevenLabs",
+};
+const artName = (art: string, sprache: AppSprache = leseAppSprache()) =>
+  (sprache === "en" ? ART_NAMEN_EN[art] : ART_NAMEN[art]) ?? art;
 
 /** Where each kind that needs a key hands one out, so nobody has to search for it (#1327). */
 export const SCHLUESSEL_SEITEN: Record<string, string> = {
@@ -71,14 +85,14 @@ export const SCHLUESSEL_SEITEN: Record<string, string> = {
   openrouter: "https://openrouter.ai/keys",
   elevenlabs: "https://elevenlabs.io/app/settings/api-keys",
 };
-const keyPlatzhalter = (art: string) =>
+const keyPlatzhalter = (art: string, sprache: AppSprache = leseAppSprache()) =>
   art === "anthropic-api"
     ? "sk-ant-…"
     : art === "openai-api"
       ? "sk-…"
       : art === "openrouter"
         ? "sk-or-v1-…"
-        : "API-Schlüssel";
+        : uebersetze(sprache, "API-Schlüssel", "API key");
 
 /**
  * Settings › Verbindungen: the ways to a model on this device as a list, and which tutor takes
@@ -92,6 +106,8 @@ function geaendert() {
 }
 
 export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: VerbindungenApi }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [stand, setStand] = useState<VerbindungenStand | null>(null);
   const [zeile, setZeile] = useState<{ text: string; fehler: boolean } | null>(null);
   const [neuFehler, setNeuFehler] = useState<string | null>(null);
@@ -146,7 +162,11 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
   }, [api]);
 
   if (!stand) {
-    return zeile ? <p className="fehler klein">{zeile.text}</p> : <p className="gedaempft klein">Verbindungen werden gelesen …</p>;
+    return zeile ? (
+      <p className="fehler klein">{zeile.text}</p>
+    ) : (
+      <p className="gedaempft klein">{t("Verbindungen werden gelesen …", "Loading connections …")}</p>
+    );
   }
   if (stand.kaputt) {
     return (
@@ -156,7 +176,13 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
           const name = await api.neuAnlegen();
           setStand(await api.lesen());
           melde("v-liste");
-          setZeile({ text: `Neu angelegt. Die alte Datei liegt daneben als ${name}.`, fehler: false });
+          setZeile({
+            text: t(
+              `Neu angelegt. Die alte Datei liegt daneben als ${name}.`,
+              `Created anew. The old file stays alongside as ${name}.`,
+            ),
+            fehler: false,
+          });
           geaendert();
         }}
       />
@@ -252,7 +278,7 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
   );
   const optionen = (
     <>
-      {aboOptionen.length > 0 && <optgroup label="Abo">{aboOptionen.map(verbindungsOption)}</optgroup>}
+      {aboOptionen.length > 0 && <optgroup label={t("Abo", "Subscription")}>{aboOptionen.map(verbindungsOption)}</optgroup>}
       {apiOptionen.length > 0 && <optgroup label="API">{apiOptionen.map(verbindungsOption)}</optgroup>}
     </>
   );
@@ -271,12 +297,23 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
     <>
       <section className="breit" aria-labelledby="h-verbindungen" data-testid="verbindungen">
         <h2 id="h-verbindungen">
-          <Hilfe name="Deine Verbindungen" text="Je Zeile ein Weg zu einem Modell, etwa ein API-Schlüssel oder ein Abo. Ein Klick öffnet Name, Modelle und Schlüssel. Gilt nur auf diesem Gerät.">
-            Deine Verbindungen
+          <Hilfe
+            name={t("Deine Verbindungen", "Your connections")}
+            text={t(
+              "Je Zeile ein Weg zu einem Modell, etwa ein API-Schlüssel oder ein Abo. Ein Klick öffnet Name, Modelle und Schlüssel. Gilt nur auf diesem Gerät.",
+              "Each row is a way to reach a model, such as an API key or a subscription. Click to edit name, models, and key. Applies to this device only.",
+            )}
+          >
+            {t("Deine Verbindungen", "Your connections")}
           </Hilfe>
         </h2>
         {daten.verbindungen.length === 0 ? (
-          <p className="gedaempft">Noch keine Verbindung. Leg eine an, dann kann der Tutor antworten.</p>
+          <p className="gedaempft">
+            {t(
+              "Noch keine Verbindung. Leg eine an, dann kann der Tutor antworten.",
+              "No connection yet. Add one so the tutor can reply.",
+            )}
+          </p>
         ) : (
           <ul className="vliste">
             {daten.verbindungen.map((v) => (
@@ -354,28 +391,48 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
       />
 
       <section aria-labelledby="h-zuordnung" data-testid="zuordnung">
-        <h2 id="h-zuordnung">Wer nutzt welche Verbindung</h2>
-        <Zeile name="Freier Tutor" hilfe="Das Gespräch neben dem Stoff.">
+        <h2 id="h-zuordnung">{t("Wer nutzt welche Verbindung", "Who uses which connection")}</h2>
+        <Zeile
+          name={t("Freier Tutor", "Free tutor")}
+          hilfe={t("Das Gespräch neben dem Stoff.", "Conversation alongside your material.")}
+        >
           <span className="zeile-knoepfe">
             <GespeichertMarke zeile="z-frei" />
-            <select aria-label="Verbindung des freien Tutors" value={daten.tutoren.frei ?? ""} onChange={(e) => tutor("frei", e.target.value)}>
-              {!daten.tutoren.frei && <option value="">Keine</option>}
-              {optionen}
-            </select>
-          </span>
-        </Zeile>
-        <Zeile name="Geführter Tutor" hilfe="Sitzungen mit Plan. In einer neuen Sitzung kannst du jedes Modell jeder Verbindung wählen.">
-          <span className="zeile-knoepfe">
-            <GespeichertMarke zeile="z-gefuehrt" />
-            <select aria-label="Verbindung des geführten Tutors" value={daten.tutoren.gefuehrt ?? ""} onChange={(e) => tutor("gefuehrt", e.target.value)}>
-              <option value="">Wie der freie Tutor</option>
+            <select
+              aria-label={t("Verbindung des freien Tutors", "Free tutor connection")}
+              value={daten.tutoren.frei ?? ""}
+              onChange={(e) => tutor("frei", e.target.value)}
+            >
+              {!daten.tutoren.frei && <option value="">{t("Keine", "None")}</option>}
               {optionen}
             </select>
           </span>
         </Zeile>
         <Zeile
-          name="Modell und Denkstufe"
-          hilfe="Für das Gespräch und für die Vorbereitung von Lektionen und Übungen, auf jeder Verbindung. Stärker ist gründlicher und langsamer. Den geführten Tutor wählst du je Sitzung."
+          name={t("Geführter Tutor", "Guided tutor")}
+          hilfe={t(
+            "Sitzungen mit Plan. In einer neuen Sitzung kannst du jedes Modell jeder Verbindung wählen.",
+            "Structured sessions. For a new session you can pick any model from any connection.",
+          )}
+        >
+          <span className="zeile-knoepfe">
+            <GespeichertMarke zeile="z-gefuehrt" />
+            <select
+              aria-label={t("Verbindung des geführten Tutors", "Guided tutor connection")}
+              value={daten.tutoren.gefuehrt ?? ""}
+              onChange={(e) => tutor("gefuehrt", e.target.value)}
+            >
+              <option value="">{t("Wie der freie Tutor", "Same as free tutor")}</option>
+              {optionen}
+            </select>
+          </span>
+        </Zeile>
+        <Zeile
+          name={t("Modell und Denkstufe", "Model and reasoning effort")}
+          hilfe={t(
+            "Für das Gespräch und für die Vorbereitung von Lektionen und Übungen, auf jeder Verbindung. Stärker ist gründlicher und langsamer. Den geführten Tutor wählst du je Sitzung.",
+            "For conversation and preparing lessons and exercises, on any connection. Higher is more thorough and slower. Guided tutor models are picked per session.",
+          )}
         >
           {/* Read again when a connection changed above; the choice itself saves at once. */}
           <Modellwahl
@@ -388,9 +445,9 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
           />
           <GespeichertMarke zeile="z-modell" />
         </Zeile>
-        <Zeile name="Korrektur, Probeprüfung, Blatt, Lektion" hilfe={STANDARD_HILFE}>
+        <Zeile name={t("Korrektur, Probeprüfung, Blatt, Lektion", "Grading, mock exam, sheet, lesson")} hilfe={standardHilfe(sprache)}>
           <span className={standard ? undefined : "gedaempft"} data-testid="standard-verbindung">
-            {standard ? standard.name : "Keine Standard-API-Verbindung"}
+            {standard ? standard.name : t("Keine Standard-API-Verbindung", "No default API connection")}
           </span>
         </Zeile>
       </section>
@@ -415,6 +472,8 @@ function ModelleAktualisieren({
   abgerufen?: number | null;
   onStand: (s: VerbindungenStand) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [laeuft, setLaeuft] = useState(false);
   const [meldung, setMeldung] = useState<{ text: string; fehler: boolean } | null>(null);
   if (!api.modelleAktualisieren) return null;
@@ -431,21 +490,23 @@ function ModelleAktualisieren({
       }
       if (r.fehler.length > 0) {
         const text = r.fehler.map((f) => f.trim()).filter(Boolean).join(" · ");
-        const mitPunkt = !text
-          ? "Die letzte Liste bleibt."
-          : `${/[.!?]$/.test(text) ? text : `${text}.`} Die letzte Liste bleibt.`;
+        const bleibt = t("Die letzte Liste bleibt.", "Keeping the previous list.");
+        const mitPunkt = !text ? bleibt : `${/[.!?]$/.test(text) ? text : `${text}.`} ${bleibt}`;
         setMeldung({ text: mitPunkt, fehler: true });
       } else if (!r.geaendert) {
         const hatAbo = aktuell.daten.verbindungen.some((v) => !istKostenpflichtig(v));
         setMeldung({
           text:
             hatAbo && r.abgerufen === null
-              ? "Für Abo-Verbindungen gilt die eingebaute Modellliste."
-              : "Keine API-Verbindung zum Aktualisieren.",
+              ? t(
+                  "Für Abo-Verbindungen gilt die eingebaute Modellliste.",
+                  "Subscription connections use the built-in model list.",
+                )
+              : t("Keine API-Verbindung zum Aktualisieren.", "No API connection to refresh."),
           fehler: false,
         });
       } else {
-        setMeldung({ text: "Modelllisten aktualisiert.", fehler: false });
+        setMeldung({ text: t("Modelllisten aktualisiert.", "Model lists updated."), fehler: false });
       }
     } catch (e) {
       setMeldung({ text: String(e), fehler: true });
@@ -457,10 +518,12 @@ function ModelleAktualisieren({
   return (
     <div className="zeile-knoepfe modelle-aktualisieren" data-testid="modelle-aktualisieren">
       <span className="gedaempft klein">
-        {abgerufen ? `Modelllisten: Stand ${abrufZeit(abgerufen)}` : "Modelllisten: eingebaute Liste"}
+        {abgerufen
+          ? t(`Modelllisten: Stand ${abrufZeit(abgerufen, sprache)}`, `Model lists: updated ${abrufZeit(abgerufen, sprache)}`)
+          : t("Modelllisten: eingebaute Liste", "Model lists: built-in list")}
       </span>
       <button type="button" onClick={() => void jetzt()} disabled={laeuft}>
-        {laeuft ? "Aktualisiere …" : "Modelle aktualisieren"}
+        {laeuft ? t("Aktualisiere …", "Refreshing …") : t("Modelle aktualisieren", "Refresh models")}
       </button>
       {meldung && (
         <span className={meldung.fehler ? "fehler klein" : "gedaempft klein"} role="status">
@@ -473,21 +536,31 @@ function ModelleAktualisieren({
 
 /** The one way back from a file this version cannot read. */
 function Kaputt({ grund, onNeu }: { grund: string; onNeu: () => Promise<void> }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [fehler, setFehler] = useState<string | null>(null);
   return (
     <section className="breit" aria-labelledby="h-verbindungen" data-testid="verbindungen-kaputt">
-      <h2 id="h-verbindungen">Deine Verbindungen</h2>
+      <h2 id="h-verbindungen">{t("Deine Verbindungen", "Your connections")}</h2>
       <p>
-        <Hilfe name="Was genau" text={grund}>
-          Die Datei mit deinen Verbindungen lässt sich nicht lesen. Bis sie neu angelegt ist, bleiben die Tutoren still.
+        <Hilfe name={t("Was genau", "Details")} text={grund}>
+          {t(
+            "Die Datei mit deinen Verbindungen lässt sich nicht lesen. Bis sie neu angelegt ist, bleiben die Tutoren still.",
+            "The file with your connections cannot be read. Until it is recreated, the tutors stay silent.",
+          )}
         </Hilfe>
       </p>
       <p className="zeile-knoepfe">
         <button type="button" className="primaer" onClick={() => onNeu().catch((e) => setFehler(String(e)))}>
-          Verbindungen neu anlegen
+          {t("Verbindungen neu anlegen", "Recreate connections")}
         </button>
       </p>
-      <p className="gedaempft klein">Die alte Datei bleibt als verbindungen.kaputt-‹Datum›.json daneben liegen, deine Schlüssel bleiben im Schlüsselbund.</p>
+      <p className="gedaempft klein">
+        {t(
+          "Die alte Datei bleibt als verbindungen.kaputt-‹Datum›.json daneben liegen, deine Schlüssel bleiben im Schlüsselbund.",
+          "The old file stays alongside as verbindungen.kaputt-<date>.json; your keys remain in the keychain.",
+        )}
+      </p>
       {fehler && (
         <p className="fehler klein" role="alert">
           {fehler}
@@ -512,6 +585,8 @@ function OpenRouterModelle({
   modelle: Verbindung["modelle"];
   onAendere: (neu: Verbindung["modelle"]) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [eingabe, setEingabe] = useState("");
   const [fehler, setFehler] = useState<string | null>(null);
   const liste = openrouterAuswahl({ modelle });
@@ -525,11 +600,16 @@ function OpenRouterModelle({
   const hinzufuegen = () => {
     const id = eingabe.trim();
     if (!openrouterModellGueltig(id)) {
-      setFehler("Ungültige OpenRouter-Modell-ID. Bitte im Format provider/model angeben (z. B. anthropic/claude-sonnet-4).");
+      setFehler(
+        t(
+          "Ungültige OpenRouter-Modell-ID. Bitte im Format provider/model angeben (z. B. anthropic/claude-sonnet-4).",
+          "Invalid OpenRouter model ID. Please use the format provider/model (e.g. anthropic/claude-sonnet-4).",
+        ),
+      );
       return;
     }
     if (liste.includes(id)) {
-      setFehler("Dieses Modell steht schon in der Liste.");
+      setFehler(t("Dieses Modell steht schon in der Liste.", "This model is already in the list."));
       return;
     }
     setFehler(null);
@@ -560,7 +640,9 @@ function OpenRouterModelle({
 
   return (
     <>
-      <label htmlFor={`${idPrefix}-add`} className="or-etikett">Eigene Modelle</label>
+      <label htmlFor={`${idPrefix}-add`} className="or-etikett">
+        {t("Eigene Modelle", "Custom models")}
+      </label>
       <div className="or-verwaltung">
         <div className="or-zeile">
           <input
@@ -569,8 +651,8 @@ function OpenRouterModelle({
             className="mono"
             autoComplete="off"
             spellCheck={false}
-            placeholder="z. B. anthropic/claude-sonnet-4"
-            aria-label="OpenRouter-Modell-ID hinzufügen"
+            placeholder={t("z. B. anthropic/claude-sonnet-4", "e.g. anthropic/claude-sonnet-4")}
+            aria-label={t("OpenRouter-Modell-ID hinzufügen", "Add OpenRouter model ID")}
             list={katalog.length > 0 ? `${idPrefix}-katalog` : undefined}
             value={eingabe}
             onChange={(e) => {
@@ -585,7 +667,7 @@ function OpenRouterModelle({
             }}
           />
           <button type="button" onClick={hinzufuegen}>
-            Hinzufügen
+            {t("Hinzufügen", "Add")}
           </button>
           {katalog.length > 0 && (
             <datalist id={`${idPrefix}-katalog`} data-testid="or-katalog">
@@ -602,15 +684,15 @@ function OpenRouterModelle({
             {fehler}
           </p>
         )}
-        <ul className="or-liste" aria-label="Eingetragene OpenRouter-Modelle">
+        <ul className="or-liste" aria-label={t("Eingetragene OpenRouter-Modelle", "Configured OpenRouter models")}>
           {liste.map((id) => (
             <li key={id} className="or-chip">
               <span className="or-chip-id mono">{id}</span>
               <button
                 type="button"
                 className="or-chip-x"
-                aria-label={`${id} entfernen`}
-                title={`${id} entfernen`}
+                aria-label={t(`${id} entfernen`, `Remove ${id}`)}
+                title={t(`${id} entfernen`, `Remove ${id}`)}
                 disabled={liste.length <= 1}
                 onClick={() => entfernen(id)}
               >
@@ -621,8 +703,8 @@ function OpenRouterModelle({
         </ul>
         {art.modelle.length > 0 && (
           <div className="or-empfohlen">
-            <span className="gedaempft klein">Empfohlen</span>
-            <div className="or-presets" role="group" aria-label="Empfohlene OpenRouter-Modelle">
+            <span className="gedaempft klein">{t("Empfohlen", "Recommended")}</span>
+            <div className="or-presets" role="group" aria-label={t("Empfohlene OpenRouter-Modelle", "Recommended OpenRouter models")}>
               {art.modelle.map((m) => (
                 <button
                   key={m.id}
@@ -638,9 +720,11 @@ function OpenRouterModelle({
             </div>
           </div>
         )}
-        <p className="gedaempft klein">Nur deine eingetragenen Modelle erscheinen in der Auswahl.</p>
+        <p className="gedaempft klein">
+          {t("Nur deine eingetragenen Modelle erscheinen in der Auswahl.", "Only your configured models appear in the selector.")}
+        </p>
       </div>
-      <label htmlFor={`${idPrefix}-normal`}>Modell normal</label>
+      <label htmlFor={`${idPrefix}-normal`}>{t("Modell normal", "Standard model")}</label>
       <select
         id={`${idPrefix}-normal`}
         className="or-modell-select"
@@ -653,7 +737,7 @@ function OpenRouterModelle({
           </option>
         ))}
       </select>
-      <label htmlFor={`${idPrefix}-schnell`}>Modell schnell</label>
+      <label htmlFor={`${idPrefix}-schnell`}>{t("Modell schnell", "Fast model")}</label>
       <select
         id={`${idPrefix}-schnell`}
         className="or-modell-select"
@@ -681,6 +765,7 @@ function ModellWahl({
   wert: string;
   onWahl: (m: string) => void;
 }) {
+  const [sprache] = useAppSprache();
   return (
     <select id={id} value={wert} onChange={(e) => onWahl(e.target.value)}>
       {![...art.modelle, ...(art.live ?? [])].some((m) => m.id === wert) && <option value={wert}>{wert}</option>}
@@ -688,7 +773,9 @@ function ModellWahl({
         <option key={m.id} value={m.id}>{`${m.name} (${m.hinweis})`}</option>
       ))}
       {art.live?.map((m) => (
-        <option key={m.id} value={m.id}>{`${m.name} (vom Anbieter)`}</option>
+        <option key={m.id} value={m.id}>
+          {`${m.name} (${uebersetze(sprache, "vom Anbieter", "from provider")})`}
+        </option>
       ))}
     </select>
   );
@@ -727,6 +814,8 @@ function VerbindungZeile({
   budget: Budgetstand | null;
   onGrenze: (usd: number | null) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [name, setName] = useState(v.name);
   const [key, setKey] = useState("");
   const [keyFehler, setKeyFehler] = useState<string | null>(null);
@@ -766,20 +855,29 @@ function VerbindungZeile({
   const eigene = budget?.budget_je_verbindung[v.id];
   // Costs per call: an LLM connection with a key. Subscriptions and ElevenLabs (voice budget under Sprache) have no LLM budget here.
   const mitKiBudget = Boolean(v.schluessel) && v.art !== "elevenlabs";
+  const ausgegeben = (budget?.ausgegeben_je_verbindung[v.id] ?? 0).toFixed(2);
   const verbrauch = !v.schluessel
-    ? art && "kein Budget nötig"
+    ? art && t("kein Budget nötig", "no budget needed")
     : !mitKiBudget
       ? undefined
       : budget &&
-        `${(budget.ausgegeben_je_verbindung[v.id] ?? 0).toFixed(2)} $${eigene === undefined ? "" : ` von ${eigene.toFixed(2)} $`}${zeitraumText(budget.zeitraum)}`;
+        (sprache === "en"
+          ? `$${ausgegeben}${eigene === undefined ? "" : ` of $${eigene.toFixed(2)}`}${zeitraumText(budget.zeitraum, sprache)}`
+          : `${ausgegeben} $${eigene === undefined ? "" : ` von ${eigene.toFixed(2)} $`}${zeitraumText(budget.zeitraum, sprache)}`);
 
   const zustand = !art
-    ? { klasse: "status-fehler", wort: "nicht in diesem Build" }
+    ? { klasse: "status-fehler", wort: t("nicht in diesem Build", "not in this build") }
     : v.schluessel && schluesselDa !== true
-      ? { klasse: "status-offen", wort: schluesselDa === undefined ? "Schlüssel ungeprüft" : "Schlüssel fehlt" }
+      ? {
+          klasse: "status-offen",
+          wort:
+            schluesselDa === undefined
+              ? t("Schlüssel ungeprüft", "key not checked")
+              : t("Schlüssel fehlt", "key missing"),
+        }
       : art.art === "claude-abo" && !aboAngemeldet
-        ? { klasse: "status-offen", wort: "nicht angemeldet" }
-        : { klasse: "status-geloest", wort: "bereit" };
+        ? { klasse: "status-offen", wort: t("nicht angemeldet", "not signed in") }
+        : { klasse: "status-geloest", wort: t("bereit", "ready") };
 
   const hatModelle = art ? art.modelle.length > 0 : Boolean(v.modelle.normal || v.modelle.schnell);
   const empfohlen = art ? profilFuerArt(art) : undefined;
@@ -789,18 +887,22 @@ function VerbindungZeile({
     <li data-testid={`verbindung-${v.id}`}>
       <button type="button" className="vzeile" aria-expanded={offen} aria-controls={`${p}-detail`} onClick={onOffen}>
         <b>{v.name}</b>
-        <span className="gedaempft">{artName(v.art)}</span>
-        {hatModelle && <span className="gedaempft">{`${modellName(art, v.modelle.normal)} · schnell ${modellName(art, v.modelle.schnell)}`}</span>}
+        <span className="gedaempft">{artName(v.art, sprache)}</span>
+        {hatModelle && (
+          <span className="gedaempft">
+            {`${modellName(art, v.modelle.normal)} · ${t("schnell", "fast")} ${modellName(art, v.modelle.schnell)}`}
+          </span>
+        )}
         <span className="gedaempft">{nutzung}</span>
         {verbrauch && <span className="gedaempft">{verbrauch}</span>}
         <span className="vzeile-marken">
-          {istStandard && <span className="vmarke">Standard</span>}
+          {istStandard && <span className="vmarke">{t("Standard", "Default")}</span>}
           <span className={`status ${zustand.klasse}`}>{zustand.wort}</span>
         </span>
       </button>
       {offen && (
         <div className="vdetail" id={`${p}-detail`}>
-          <label htmlFor={`${p}-name`}>Name</label>
+          <label htmlFor={`${p}-name`}>{t("Name", "Name")}</label>
           <span className="vdetail-wert">
             <input
               id={`${p}-name`}
@@ -811,7 +913,14 @@ function VerbindungZeile({
             />
             <GespeichertMarke zeile={p} />
           </span>
-          {!art && <p className="voll gedaempft klein">Diese Fassung der App kann diese Art nicht nutzen: nicht eingebaut oder neuer als die App. Die Verbindung bleibt stehen, ist aber nicht wählbar.</p>}
+          {!art && (
+            <p className="voll gedaempft klein">
+              {t(
+                "Diese Fassung der App kann diese Art nicht nutzen: nicht eingebaut oder neuer als die App. Die Verbindung bleibt stehen, ist aber nicht wählbar.",
+                "This build of the app cannot use this kind: not included or newer than the app. The connection stays in place but cannot be selected.",
+              )}
+            </p>
+          )}
           {art && art.art === "openrouter" ? (
             <OpenRouterModelle
               idPrefix={p}
@@ -821,23 +930,23 @@ function VerbindungZeile({
             />
           ) : art && art.modelle.length > 0 ? (
             <>
-              <label htmlFor={`${p}-normal`}>Modell normal</label>
+              <label htmlFor={`${p}-normal`}>{t("Modell normal", "Standard model")}</label>
               <ModellWahl id={`${p}-normal`} art={art} wert={v.modelle.normal} onWahl={(m) => onAendere({ ...v, modelle: { ...v.modelle, normal: m } })} />
-              <label htmlFor={`${p}-schnell`}>Modell schnell</label>
+              <label htmlFor={`${p}-schnell`}>{t("Modell schnell", "Fast model")}</label>
               <ModellWahl id={`${p}-schnell`} art={art} wert={v.modelle.schnell} onWahl={(m) => onAendere({ ...v, modelle: { ...v.modelle, schnell: m } })} />
               {empfohlen && (
                 <>
-                  <span className="vdetail-etikett">Profil</span>
+                  <span className="vdetail-etikett">{t("Profil", "Profile")}</span>
                   <div className="vdetail-wert">
                     {istEmpfohlen ? (
                       <span className="chip" data-testid={`empfohlen-${v.id}`}>
-                        {EMPFOHLEN_ABZEICHEN}
+                        {t(EMPFOHLEN_ABZEICHEN, "Recommended · optimized for Brainfog")}
                       </span>
                     ) : (
                       <>
                         <span className="gedaempft klein">{profilTextFuerArt(empfohlen, v.art).name}</span>
                         <button type="button" onClick={() => onAendere(profilAnwenden(v, empfohlen))}>
-                          Profil übernehmen
+                          {t("Profil übernehmen", "Apply profile")}
                         </button>
                       </>
                     )}
@@ -848,7 +957,7 @@ function VerbindungZeile({
           ) : null}
           {v.schluessel && (
             <>
-              <label htmlFor={`${p}-key`}>Schlüssel</label>
+              <label htmlFor={`${p}-key`}>{t("Schlüssel", "Key")}</label>
               <form
                 className="vdetail-wert"
                 onSubmit={(e) => {
@@ -864,16 +973,20 @@ function VerbindungZeile({
                   type="password"
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder={schluesselDa ? "liegt im Schlüsselbund, wird nie angezeigt" : keyPlatzhalter(v.art)}
+                  placeholder={
+                    schluesselDa
+                      ? t("liegt im Schlüsselbund, wird nie angezeigt", "stored in keychain, never shown")
+                      : keyPlatzhalter(v.art, sprache)
+                  }
                   value={key}
                   onChange={(e) => setKey(e.target.value)}
                 />
                 <button type="submit" disabled={keyLaeuft || !key.trim()}>
-                  {schluesselDa ? "Ersetzen" : "Hinterlegen"}
+                  {schluesselDa ? t("Ersetzen", "Replace") : t("Hinterlegen", "Save key")}
                 </button>
                 {schluesselDa !== false && (
                   <button type="button" disabled={keyLaeuft} onClick={() => void keyAktion(null)}>
-                    Entfernen
+                    {t("Entfernen", "Remove")}
                   </button>
                 )}
               </form>
@@ -884,11 +997,18 @@ function VerbindungZeile({
               )}
               {SCHLUESSEL_SEITEN[v.art] && (
                 <p className="voll klein">
-                  <button type="button" className="verweis" onClick={() => {
+                  <button
+                    type="button"
+                    className="verweis"
+                    onClick={() => {
                       setKeyFehler(null);
                       linkOeffnen(SCHLUESSEL_SEITEN[v.art]).catch((e: Error) => setKeyFehler(e.message));
-                    }}>
-                    {`Schlüssel holen bei ${artName(v.art).replace(/-API$/, "")} ↗`}
+                    }}
+                  >
+                    {t(
+                      `Schlüssel holen bei ${artName(v.art, "de").replace(/-API$/, "")} ↗`,
+                      `Get key from ${artName(v.art, "en").replace(/ API$/, "")} ↗`,
+                    )}
                   </button>
                 </p>
               )}
@@ -897,32 +1017,52 @@ function VerbindungZeile({
           {mitKiBudget && budget && <GrenzeFeld id={`${p}-grenze`} wert={eigene} onGrenze={onGrenze} />}
           {art?.art === "claude-abo" && (
             <>
-              <span className="vdetail-etikett">Anmeldung</span>
-              <span className="gedaempft klein">Über Claude Code auf diesem Rechner, ohne Schlüssel und ohne Kosten je Aufruf.</span>
+              <span className="vdetail-etikett">{t("Anmeldung", "Sign-in")}</span>
+              <span className="gedaempft klein">
+                {t(
+                  "Über Claude Code auf diesem Rechner, ohne Schlüssel und ohne Kosten je Aufruf.",
+                  "Via Claude Code on this computer, without a key and with no per-call cost.",
+                )}
+              </span>
             </>
           )}
           {art?.art === "openai-abo" && (
             <>
-              <span className="vdetail-etikett">Anmeldung</span>
-              <span className="gedaempft klein">Über Codex auf diesem Rechner, ohne Schlüssel und ohne Kosten je Aufruf.</span>
+              <span className="vdetail-etikett">{t("Anmeldung", "Sign-in")}</span>
+              <span className="gedaempft klein">
+                {t(
+                  "Über Codex auf diesem Rechner, ohne Schlüssel und ohne Kosten je Aufruf.",
+                  "Via Codex on this computer, without a key and with no per-call cost.",
+                )}
+              </span>
             </>
           )}
           {art && (
             <>
-              <span className="vdetail-etikett">Test</span>
+              <span className="vdetail-etikett">{t("Test", "Test")}</span>
               <VerbindungTesten api={api} id={v.id} onGeprueft={onGetestet} />
             </>
           )}
           <p className="voll vdetail-fuss">
             {istStandard ? (
-              <Hilfe name="Standard-API-Verbindung" text={`${STANDARD_HILFE} Deshalb lässt sie sich nicht löschen.`}>
-                <span className="gedaempft klein">Standard-API-Verbindung</span>
+              <Hilfe
+                name={t("Standard-API-Verbindung", "Default API connection")}
+                text={t(
+                  `${STANDARD_HILFE_DE} Deshalb lässt sie sich nicht löschen.`,
+                  `${STANDARD_HILFE_EN} That is why it cannot be deleted.`,
+                )}
+              >
+                <span className="gedaempft klein">{t("Standard-API-Verbindung", "Default API connection")}</span>
               </Hilfe>
             ) : frage ? (
-              <span className="zeile-knoepfe" role="group" aria-label={`„${v.name}“ löschen?`}>
-                <span className="klein">{v.schluessel && v.schluessel !== STANDARD_KONTO ? "Mit ihrem Schlüssel löschen?" : "Wirklich löschen?"}</span>
+              <span className="zeile-knoepfe" role="group" aria-label={t(`„${v.name}“ löschen?`, `Delete "${v.name}"?`)}>
+                <span className="klein">
+                  {v.schluessel && v.schluessel !== STANDARD_KONTO
+                    ? t("Mit ihrem Schlüssel löschen?", "Delete along with its key?")
+                    : t("Wirklich löschen?", "Really delete?")}
+                </span>
                 <button type="button" onClick={onLoesche}>
-                  Löschen
+                  {t("Löschen", "Delete")}
                 </button>
                 <button
                   type="button"
@@ -936,12 +1076,19 @@ function VerbindungZeile({
                     }, 0);
                   }}
                 >
-                  Behalten
+                  {t("Behalten", "Keep")}
                 </button>
               </span>
             ) : (
-              <button ref={loeschen} type="button" className="verweis klein" aria-label={`Verbindung „${v.name}“ löschen`} title={`Verbindung „${v.name}“ löschen`} onClick={() => setFrage(true)}>
-                Löschen …
+              <button
+                ref={loeschen}
+                type="button"
+                className="verweis klein"
+                aria-label={t(`Verbindung „${v.name}“ löschen`, `Delete connection "${v.name}"`)}
+                title={t(`Verbindung „${v.name}“ löschen`, `Delete connection "${v.name}"`)}
+                onClick={() => setFrage(true)}
+              >
+                {t("Löschen …", "Delete …")}
               </button>
             )}
           </p>
@@ -963,6 +1110,8 @@ function EmpfohleneProfile({
   onUebernehmen: (v: Verbindung, profil: EmpfohlenProfil) => void;
   onNeu: (art: ArtWahl, profil: EmpfohlenProfil) => Promise<void>;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const eintraege = EMPFOHLENE_PROFILE.flatMap((profil) => {
     const ziel = profilZiel(profil, arten, daten.verbindungen, daten.tutoren.frei);
     return ziel ? [{ profil, ziel }] : [];
@@ -970,13 +1119,19 @@ function EmpfohleneProfile({
   if (eintraege.length === 0) return null;
   const alleAbo = eintraege.every(({ ziel }) => (ziel.kind === "neu" ? ziel.art.art : ziel.verbindung.art) === "claude-abo");
   const hilfeText = alleAbo
-    ? "Kombiniert ein schnelles Arbeitsmodell für Gespräch und Werkzeuge mit einem starken Modell für die Vorbereitung."
-    : "Kombiniert ein schnelles Arbeitsmodell für Gespräch und Werkzeuge mit einem starken Modell für die Vorbereitung; auf API-Verbindungen zusätzlich als Denker auf Abruf (denker_fragen, höchstens einmal pro Zug).";
+    ? t(
+        "Kombiniert ein schnelles Arbeitsmodell für Gespräch und Werkzeuge mit einem starken Modell für die Vorbereitung.",
+        "Combines a fast working model for conversation and tools with a strong model for lesson preparation.",
+      )
+    : t(
+        "Kombiniert ein schnelles Arbeitsmodell für Gespräch und Werkzeuge mit einem starken Modell für die Vorbereitung; auf API-Verbindungen zusätzlich als Denker auf Abruf (denker_fragen, höchstens einmal pro Zug).",
+        "Combines a fast working model for conversation and tools with a strong model for lesson preparation; on API connections also available as an on-demand thinker (denker_fragen, at most once per turn).",
+      );
   return (
     <section className="breit" aria-labelledby="h-empfohlene-profile" data-testid="empfohlene-profile">
       <h2 id="h-empfohlene-profile">
-        <Hilfe name="Empfohlene Modell-Paare" text={hilfeText}>
-          Empfohlene Modell-Paare
+        <Hilfe name={t("Empfohlene Modell-Paare", "Recommended model pairs")} text={hilfeText}>
+          {t("Empfohlene Modell-Paare", "Recommended model pairs")}
         </Hilfe>
       </h2>
       <ul className="vliste">
@@ -987,21 +1142,21 @@ function EmpfohleneProfile({
               <div className="stapel">
                 <div className="zeile">
                   <b>{text.name}</b>
-                  <span className="chip">{EMPFOHLEN_ABZEICHEN}</span>
+                  <span className="chip">{t(EMPFOHLEN_ABZEICHEN, "Recommended · optimized for Brainfog")}</span>
                 </div>
                 <p className="gedaempft klein">{text.hinweis}</p>
                 <p className="gedaempft klein">{text.leitplanken.join(" ")}</p>
               </div>
               <div className="vzeile-marken">
                 {ziel.kind === "aktiv" ? (
-                  <span className="status status-geloest">{`aktiv · ${ziel.verbindung.name}`}</span>
+                  <span className="status status-geloest">{`${t("aktiv", "active")} · ${ziel.verbindung.name}`}</span>
                 ) : ziel.kind === "uebernehmen" ? (
                   <button type="button" onClick={() => onUebernehmen(ziel.verbindung, profil)}>
-                    Profil übernehmen
+                    {t("Profil übernehmen", "Apply profile")}
                   </button>
                 ) : (
                   <button type="button" onClick={() => void onNeu(ziel.art, profil)}>
-                    Mit Profil anlegen
+                    {t("Mit Profil anlegen", "Create with profile")}
                   </button>
                 )}
               </div>
@@ -1015,6 +1170,8 @@ function EmpfohleneProfile({
 
 /** The limit of one connection; empty means none of its own. Stored when the field is left. */
 function GrenzeFeld({ id, wert, onGrenze }: { id: string; wert: number | undefined; onGrenze: (usd: number | null) => void }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [eingabe, setEingabe] = useState(wert === undefined ? "" : wert.toFixed(2));
   const [falsch, setFalsch] = useState(false);
   function speichere() {
@@ -1025,13 +1182,13 @@ function GrenzeFeld({ id, wert, onGrenze }: { id: string; wert: number | undefin
   }
   return (
     <>
-      <label htmlFor={id}>Obergrenze</label>
+      <label htmlFor={id}>{t("Obergrenze", "Limit")}</label>
       <span className="minuten-feld">
         <input
           id={id}
           inputMode="decimal"
           autoComplete="off"
-          placeholder="keine"
+          placeholder={t("keine", "none")}
           value={eingabe}
           onChange={(e) => setEingabe(e.target.value)}
           onBlur={speichere}
@@ -1041,8 +1198,14 @@ function GrenzeFeld({ id, wert, onGrenze }: { id: string; wert: number | undefin
       </span>
       <p className={falsch ? "voll fehler klein" : "voll gedaempft klein"}>
         {falsch
-          ? "Bitte einen Betrag in Dollar eintragen, z. B. 5 oder 2,50, oder leer lassen."
-          : "Kostet je Aufruf. Diese Grenze gilt zusätzlich zum Budget unten, im selben Zeitraum, auf allen Geräten. Leer: nur das Budget unten."}
+          ? t(
+              "Bitte einen Betrag in Dollar eintragen, z. B. 5 oder 2,50, oder leer lassen.",
+              "Please enter an amount in dollars, e.g. 5 or 2.50, or leave empty.",
+            )
+          : t(
+              "Kostet je Aufruf. Diese Grenze gilt zusätzlich zum Budget unten, im selben Zeitraum, auf allen Geräten. Leer: nur das Budget unten.",
+              "Billed per call. This limit applies in addition to the budget below, for the same period, across all devices. Empty: only the budget below.",
+            )}
       </p>
     </>
   );
@@ -1064,6 +1227,8 @@ function NeueVerbindung({
   onFehlerWeg?: () => void;
   onAnlegen: (v: Verbindung, key?: string) => Promise<boolean>;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [art, setArt] = useState<ArtWahl | null>(null);
   const [entwurf, setEntwurf] = useState<Verbindung | null>(null);
   const [key, setKey] = useState("");
@@ -1085,7 +1250,7 @@ function NeueVerbindung({
     return (
       <p className="zeile-knoepfe vneu-knopf">
         <button ref={knopf} type="button" onClick={() => beginne(arten[0])} disabled={arten.length === 0}>
-          Verbindung anlegen
+          {t("Verbindung anlegen", "Add connection")}
         </button>
         <GespeichertMarke zeile="v-liste" />
       </p>
@@ -1125,17 +1290,17 @@ function NeueVerbindung({
       onKeyDown={(e) => e.key === "Escape" && schliesse()}
     >
       <h3 className="voll" id="h-vneu">
-        Neue Verbindung
+        {t("Neue Verbindung", "New connection")}
       </h3>
-      <span className="vdetail-etikett">Art</span>
-      <span className="auswahl" role="group" aria-label="Art">
+      <span className="vdetail-etikett">{t("Art", "Kind")}</span>
+      <span className="auswahl" role="group" aria-label={t("Art", "Kind")}>
         {arten.map((a) => (
           <button key={a.art} type="button" aria-pressed={a.art === art.art} onClick={() => beginne(a)}>
-            {artName(a.art)}
+            {artName(a.art, sprache)}
           </button>
         ))}
       </span>
-      <label htmlFor="vneu-name">Name</label>
+      <label htmlFor="vneu-name">{t("Name", "Name")}</label>
       <input id="vneu-name" autoFocus value={entwurf.name} onChange={(e) => setEntwurf({ ...entwurf, name: e.target.value })} />
       {istOpenRouter ? (
         <OpenRouterModelle
@@ -1146,14 +1311,14 @@ function NeueVerbindung({
         />
       ) : art.modelle.length > 0 ? (
         <>
-          <label htmlFor="vneu-normal">Modell normal</label>
+          <label htmlFor="vneu-normal">{t("Modell normal", "Standard model")}</label>
           <ModellWahl
             id="vneu-normal"
             art={art}
             wert={entwurf.modelle.normal}
             onWahl={(m) => setEntwurf({ ...entwurf, modelle: { ...entwurf.modelle, normal: m } })}
           />
-          <label htmlFor="vneu-schnell">Modell schnell</label>
+          <label htmlFor="vneu-schnell">{t("Modell schnell", "Fast model")}</label>
           <ModellWahl
             id="vneu-schnell"
             art={art}
@@ -1164,7 +1329,7 @@ function NeueVerbindung({
       ) : null}
       {istOpenRouter && (
         <>
-          <label htmlFor="vneu-key">Schlüssel</label>
+          <label htmlFor="vneu-key">{t("Schlüssel", "Key")}</label>
           <div className="vdetail-wert">
             <input
               id="vneu-key"
@@ -1172,7 +1337,7 @@ function NeueVerbindung({
               type="password"
               autoComplete="off"
               spellCheck={false}
-              placeholder={keyPlatzhalter(art.art)}
+              placeholder={keyPlatzhalter(art.art, sprache)}
               value={key}
               onChange={(e) => setKey(e.target.value)}
             />
@@ -1189,7 +1354,14 @@ function NeueVerbindung({
           </div>
         </>
       )}
-      {entwurf.schluessel && !istOpenRouter && <p className="voll gedaempft klein">Den Schlüssel hinterlegst du danach in der Zeile der Verbindung.</p>}
+      {entwurf.schluessel && !istOpenRouter && (
+        <p className="voll gedaempft klein">
+          {t(
+            "Den Schlüssel hinterlegst du danach in der Zeile der Verbindung.",
+            "You can enter the key in the connection row afterwards.",
+          )}
+        </p>
+      )}
       {fehler && (
         <p className="voll fehler klein" role="alert">
           {fehler}
@@ -1197,10 +1369,10 @@ function NeueVerbindung({
       )}
       <p className="voll zeile-knoepfe">
         <button type="submit" className="primaer" disabled={!entwurf.name.trim() || !modelleGueltig}>
-          Anlegen
+          {t("Anlegen", "Create")}
         </button>
         <button type="button" onClick={schliesse}>
-          Abbrechen
+          {t("Abbrechen", "Cancel")}
         </button>
       </p>
     </form>

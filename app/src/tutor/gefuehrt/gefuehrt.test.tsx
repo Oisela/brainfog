@@ -901,4 +901,30 @@ describe("the result of a session", () => {
     await z2;
     expect(s.zustand().live).toBeNull();
   });
+
+  it("returns English guided tutor helper strings when EN is passed (EN-06)", async () => {
+    const { zeitraumText } = await import("./BudgetLink");
+    const { aufwandText } = await import("./aufwand");
+    const { artVon, sitzungsarten } = await import("./arten");
+    const { kosten } = await import("./steuerung");
+
+    expect(zeitraumText("woche", "en")).toBe(" this week");
+    expect(zeitraumText("monat", "en")).toBe(" this month");
+    expect(zeitraumText(null, "en")).toBe("");
+    expect(aufwandText("auto", "en")).toBe("Automatic");
+    expect(aufwandText("low", "en")).toBe("Low");
+    expect(aufwandText("medium", "en")).toBe("Medium");
+    expect(aufwandText("high", "en")).toBe("High");
+    expect(sitzungsarten("en").map((a) => a.name)).toEqual(["Learn", "Practice", "Work on a task", "Ask a source"]);
+    expect(artVon("extern", "en").name).toBe("Outside the app");
+    expect(kosten(1.5, "en")).toBe("$1.50");
+    expect(feldTitel(ansicht({ phase: "plan" }), "en")).toBe("Change request or follow-up question");
+    expect(feldTitel(ansicht({ phase: "schritt", teil: "vorhersagen" }), "en")).toBe("Your prediction");
+    expect(zugKnopf(ansicht({ nachrichten: [] }), false, "en")).toBe("Get first question");
+    expect(zugKnopf(ansicht({ nachrichten: [] }), true, "en")).toBe("Try again");
+    expect(naechsterSchritt(ansicht({ phase: "plan" }), { live: null, stopp: false }, "en")).toContain("Read the plan");
+    expect(naechsterSchritt(ansicht({ phase: "ende", seite_moeglich: true }), { live: null, stopp: false }, "en")).toContain(
+      "The session is finished.",
+    );
+  });
 });
