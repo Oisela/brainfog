@@ -324,10 +324,24 @@ export function liveStand(state: EditorState): LiveStand {
   baum.iterate({
     enter: (n) => {
       if (CODE.has(n.name) || formelVonKnoten(state, n.name, n.from, n.to)) return false;
-      const ueberschrift = /^ATXHeading([1-6])$/.exec(n.name) ?? /^SetextHeading([12])$/.exec(n.name);
-      if (ueberschrift) {
-        zeile(n.from, `cm-h cm-h${ueberschrift[1]}`);
+      const atx = /^ATXHeading([1-6])$/.exec(n.name);
+      if (atx) {
+        zeile(n.from, `cm-h cm-h${atx[1]}`);
         if (frei(n.from, n.to)) for (const m of n.node.getChildren("HeaderMark")) marke(m, true);
+        return;
+      }
+      const setext = /^SetextHeading([12])$/.exec(n.name);
+      if (setext) {
+        const marken = n.node.getChildren("HeaderMark");
+        const unter = marken[marken.length - 1];
+        // Short `-`/`--`/`=`/`==` underlines are almost always a bullet list or equation being typed.
+        if (!unter || unter.to - unter.from < 3) return;
+        const start = doc.lineAt(n.from).number;
+        const ende = doc.lineAt(unter.from).number - 1;
+        for (let nr = start; nr <= ende; nr++) {
+          zeile(doc.line(nr).from, nr === start ? `cm-h cm-h${setext[1]}` : `cm-h cm-h${setext[1]} cm-h-fort`);
+        }
+        if (frei(n.from, n.to)) for (const m of marken) marke(m, true);
         return;
       }
       switch (n.name) {
