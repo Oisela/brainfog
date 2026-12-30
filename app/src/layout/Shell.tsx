@@ -17,6 +17,7 @@ import { bauSeiteAusHash } from "../bau/seiten";
 import { seiteAusHash } from "../einstellungen/seiten";
 import { dateiEditApi, merkeOeffnen } from "../explorer/dateiEdit";
 import { FeedbackOverlay } from "../feedback/FeedbackOverlay";
+import { useGlassboxFeedback } from "../glassbox/GlassboxPille";
 import { loescheLektionKontext, setzeKontext } from "../feedback/kontext";
 import { textAbgleich } from "../pdfquellen/abgleich";
 import { PausenUhr } from "../pomodoro/PausenUhr";
@@ -256,6 +257,8 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
       window.removeEventListener(ARBEITSORT_RUECKFALL_EVENT, zumTag);
     };
   }, []);
+
+  useGlassboxFeedback();
 
   // Wiederholen left Cortex for a place of its own (NO1); the tutor stays beside it.
   const lernort = z.ansicht === "wiederholen" || ORTE.find((o) => o.id === ortVon(z.ansicht))?.bereich === "lernen";

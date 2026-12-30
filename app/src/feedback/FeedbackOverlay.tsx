@@ -1206,7 +1206,11 @@ export function FeedbackOverlay({
             disabled={istExtern}
             onChange={(e) => setMitLog(e.target.checked)}
           />
-          <span>Technische Log-Zeilen anhängen (ohne Lerndaten)</span>
+          <span>
+            {absturzDiagnose.current?.startsWith("## Glasbox")
+              ? "Glasbox-Ausschnitt anhängen (bereinigt, kann Text aus dem Zug enthalten)"
+              : "Technische Log-Zeilen anhängen (ohne Lerndaten)"}
+          </span>
         </label>
         {/* #3118: without the tick the lead decides whether to answer or show variants. */}
         <label className="feedback-bild" data-testid="feedback-rueckmeldung">

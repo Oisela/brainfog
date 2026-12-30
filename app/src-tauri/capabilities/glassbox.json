@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "glassbox",
+  "description": "Detached Glasbox window: deliberately no core or plugin permission at all. It only reads through the three app commands that darf_befehl in lib.rs allows it.",
+  "windows": ["glassbox"],
+  "permissions": []
+}

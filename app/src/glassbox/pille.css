@@ -1,0 +1,35 @@
+/* Light of the Glasbox in the header (GB-03); a sign beside the color, no pill shape (D4). */
+.glassbox-pille {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border-color: var(--rule);
+  border-radius: var(--r-xs);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  white-space: nowrap;
+}
+.glassbox-zeichen {
+  flex: none;
+  min-width: var(--s3);
+  text-align: center;
+  font-weight: 700;
+}
+[data-stufe="gut"] > .glassbox-zeichen {
+  color: var(--ok);
+}
+[data-stufe="achtung"] > .glassbox-zeichen {
+  color: var(--due);
+}
+[data-stufe="fehler"] > .glassbox-zeichen {
+  color: var(--bad);
+}
+@media (max-width: 1024px) {
+  .glassbox-pille-wort {
+    display: none;
+  }
+}

@@ -1,16 +1,13 @@
 import { useState } from "react";
 import { Schalter } from "../design/Schalter";
+import { glassboxOeffnen } from "../glassbox/api";
+import { setzeInspektorAktiv, useInspektorAktiv } from "../inspektor/aktiv";
 import { InspektorPanel } from "../inspektor/InspektorPanel";
 import { uebersetze, useAppSprache } from "./appSprache";
-import { lies, schreib } from "./speicher";
+import { fehlerText } from "./meldungen";
 import { Zeile } from "./Zeile";
 
-export const ENTWICKLER_INSPEKTOR_KEY = "lern.entwicklerInspektor";
-
-/** Reads whether the developer inspector is enabled (strictly off by default). */
-export function leseInspektorAktiv(): boolean {
-  return lies(ENTWICKLER_INSPEKTOR_KEY) === "1";
-}
+export { ENTWICKLER_INSPEKTOR_KEY, leseInspektorAktiv } from "../inspektor/aktiv";
 
 /**
  * Opt-in settings switch for the developer inspector (default: OFF).
@@ -19,13 +16,9 @@ export function leseInspektorAktiv(): boolean {
 export function InspektorEinstellung() {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
-  const [aktiv, setAktiv] = useState<boolean>(leseInspektorAktiv);
+  const aktiv = useInspektorAktiv();
+  const [fehler, setFehler] = useState<string | null>(null);
   const titel = t("Entwickler-Inspektor", "Developer inspector");
-
-  function wechseln(an: boolean) {
-    setAktiv(an);
-    schreib(ENTWICKLER_INSPEKTOR_KEY, an ? "1" : "0");
-  }
 
   return (
     <section id="e-inspektor" aria-labelledby="h-inspektor">
@@ -37,10 +30,34 @@ export function InspektorEinstellung() {
           "Off by default. When enabled, opens a read-only diagnostics panel with live trace (ring buffer max 500 entries), DB/storage metrics, and anonymized 1-click export.",
         )}
       >
-        <Schalter an={aktiv} onWechsel={wechseln}>
+        <Schalter an={aktiv} onWechsel={setzeInspektorAktiv}>
           {titel}
         </Schalter>
       </Zeile>
+      {aktiv && (
+        <Zeile
+          name={t("Glasbox", "Glass box")}
+          hilfe={t(
+            "Eigenes Fenster, nur lesend: was bei jedem aufgezeichneten KI-Aufruf wirklich gesendet wurde. Auch über das Zeichen in der Kopfzeile.",
+            "A separate read-only window: what was really sent with each recorded AI call. Also from the sign in the header.",
+          )}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setFehler(null);
+              glassboxOeffnen().catch((e) => setFehler(fehlerText(e, sprache)));
+            }}
+          >
+            {t("Glasbox öffnen", "Open glass box")}
+          </button>
+        </Zeile>
+      )}
+      {fehler && (
+        <p className="fehler" role="alert">
+          {fehler}
+        </p>
+      )}
       {aktiv && <InspektorPanel />}
     </section>
   );

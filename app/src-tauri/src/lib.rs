@@ -2441,7 +2441,7 @@ fn recover_web_process(window: &tauri::WebviewWindow) -> tauri::Result<()> {
 }
 
 /// The app's commands answer the main and camera windows; detached live-view windows may only
-/// touch the live-view session commands (WS2). Tauri checks app commands against the capabilities
+/// touch the live-view session commands (WS2), the Glasbox window only its three (GB-03). Tauri checks app commands against the capabilities
 /// only when the app ships its own ACL manifest, which this one does not, so any other local
 /// webview (applets in a webview of their own) is rejected here.
 fn nur_hauptfenster<R: tauri::Runtime>(
@@ -2474,6 +2474,13 @@ fn darf_befehl(label: &str, befehl: &str) -> bool {
                 | "liveblick_pause"
                 | "liveblick_frame"
                 | "liveblick_schauen"
+        ),
+        // Read-only (GB-03): the live stream, the raw bytes of a turn, and "open the feedback dialog".
+        inspektor::glassbox::LABEL => matches!(
+            befehl,
+            "inspektor_glassbox_abonnieren"
+                | "inspektor_glasbox_blob"
+                | "inspektor_glassbox_feedback"
         ),
         _ => false,
     }
@@ -2571,6 +2578,9 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 window.state::<AbwurfPfade>().merken(paths);
+            }
+            if let tauri::WindowEvent::Destroyed = event {
+                inspektor::glassbox::fenster_zerstoert(window.app_handle(), window.label());
             }
         })
         .setup(|app| {
@@ -2804,6 +2814,9 @@ pub fn run() {
             inspektor::inspektor_glasbox_lesen,
             inspektor::inspektor_glasbox_blob,
             inspektor::inspektor_glasbox_leeren,
+            inspektor::glassbox::inspektor_glassbox_oeffnen,
+            inspektor::glassbox::inspektor_glassbox_abonnieren,
+            inspektor::glassbox::inspektor_glassbox_feedback,
             lektionen,
             lektion_start,
             tiefe_vorschlag,
@@ -3344,6 +3357,21 @@ mod tests {
         assert!(!darf_befehl("Main", "vault_oeffnen"));
         assert!(!darf_befehl("Kamera", "kamera_frame_verarbeiten"));
         assert!(!darf_befehl("applet", "liveblick_status"));
+        let glassbox = inspektor::glassbox::LABEL;
+        assert!(darf_befehl(glassbox, "inspektor_glassbox_abonnieren"));
+        assert!(darf_befehl(glassbox, "inspektor_glasbox_blob"));
+        assert!(darf_befehl(glassbox, "inspektor_glassbox_feedback"));
+        for verboten in [
+            "vault_open",
+            "key_lesen",
+            "feedback_senden",
+            "inspektor_glassbox_oeffnen",
+            "inspektor_glasbox_leeren",
+            "inspektor_db_speicher",
+            "liveblick_status",
+        ] {
+            assert!(!darf_befehl(glassbox, verboten), "{verboten}");
+        }
     }
 
     #[test]

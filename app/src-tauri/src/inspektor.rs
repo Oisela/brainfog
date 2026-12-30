@@ -1361,6 +1361,8 @@ struct GlasboxDienst<R: tauri::Runtime = tauri::Wry> {
     puffer: Arc<Mutex<GlasboxPuffer>>,
     vault_root: Arc<Mutex<Option<PathBuf>>>,
     app_handle: Arc<Mutex<Option<tauri::AppHandle<R>>>>,
+    /// Filled only while the `glassbox` window is open (GB-03).
+    abo: glassbox::AboPlatz,
 }
 
 impl<R: tauri::Runtime> GlasboxDienst<R> {
@@ -1370,10 +1372,14 @@ impl<R: tauri::Runtime> GlasboxDienst<R> {
         let vault_root: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
         let app_handle: Arc<Mutex<Option<tauri::AppHandle<R>>>> = Arc::new(Mutex::new(None));
 
-        let p_bg = Arc::clone(&puffer);
         let v_bg = Arc::clone(&vault_root);
         let a_bg = Arc::clone(&app_handle);
-        let d_bg = Arc::clone(&kanal.dropped_total);
+        let abo = glassbox::AboPlatz::default();
+        let quelle = glassbox::Quelle {
+            abo: Arc::clone(&abo),
+            puffer: Arc::clone(&puffer),
+            dropped_total: Arc::clone(&kanal.dropped_total),
+        };
 
         let _ = std::thread::Builder::new()
             .name("inspektor-glasbox".into())
@@ -1381,14 +1387,15 @@ impl<R: tauri::Runtime> GlasboxDienst<R> {
                 while let Some(roh) = rx.blocking_recv() {
                     let root = v_bg.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     let zug = {
-                        let mut guard = p_bg.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut guard = quelle.puffer.lock().unwrap_or_else(|e| e.into_inner());
                         guard.aufnehmen(roh, root.as_deref())
                     };
+                    quelle.melde(&zug);
                     let handle = a_bg.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     if let Some(app) = handle {
                         let ereignis = GlasboxLiveEreignis {
                             zug,
-                            dropped_total: d_bg.load(Ordering::Relaxed),
+                            dropped_total: quelle.dropped_total.load(Ordering::Relaxed),
                         };
                         let _ = app.emit_to("main", GLASBOX_EVENT_NAME, &ereignis);
                     }
@@ -1400,6 +1407,15 @@ impl<R: tauri::Runtime> GlasboxDienst<R> {
             puffer,
             vault_root,
             app_handle,
+            abo,
+        }
+    }
+
+    fn quelle(&self) -> glassbox::Quelle {
+        glassbox::Quelle {
+            abo: Arc::clone(&self.abo),
+            puffer: Arc::clone(&self.puffer),
+            dropped_total: Arc::clone(&self.kanal.dropped_total),
         }
     }
 
@@ -1507,6 +1523,8 @@ pub fn inspektor_glasbox_leeren() -> Result<(), String> {
     dienst.kanal.reset_dropped();
     Ok(())
 }
+
+pub mod glassbox;
 
 #[cfg(test)]
 mod beweis_tests;

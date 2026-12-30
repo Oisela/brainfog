@@ -963,6 +963,19 @@ describe("dialog and round button", () => {
     expect(logBoxDanach.checked).toBe(false);
   });
 
+  it("nennt den Glasbox-Ausschnitt beim Namen, statt „ohne Lerndaten“ zu versprechen, und hängt ihn an (GB-03)", async () => {
+    const haken = () => document.querySelector('[data-testid="feedback-mit-log"]')!;
+    await act(async () => void fordereFeedbackAn({ mitLog: true, absturzDiagnose: "## Glasbox-Ausschnitt (automatisch bereinigt)\n" }));
+    expect(haken().textContent).toBe("Glasbox-Ausschnitt anhängen (bereinigt, kann Text aus dem Zug enthalten)");
+    expect(haken().querySelector("input")!.checked).toBe(true);
+    await act(async () => void fordereFeedbackAn({ text: "Warum fehlt das Skript?" }));
+    await act(async () => knopf("Senden").click());
+    await bisAufruf(1);
+    expect(vi.mocked(feedbackSenden).mock.calls[0][0]).toContain("## Glasbox-Ausschnitt");
+    await act(async () => void fordereFeedbackAn());
+    expect(haken().textContent).toContain("ohne Lerndaten");
+  });
+
   it("sperrt Log-Zeilen und Absturz-Diagnose bei öffentlichem GitHub-Feedback (extern: true) (CR2632)", async () => {
     localStorage.setItem("lern.feedbackTeilen", "1");
     const onGesendet = vi.fn();

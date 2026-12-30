@@ -22,6 +22,9 @@ const KameraFenster = lazy(() =>
 const LiveBlickFenster = lazy(() =>
   import("./liveblick/LiveBlickFenster").then((m) => ({ default: m.LiveBlickFenster })),
 );
+const GlassboxFenster = lazy(() =>
+  import("./glassbox/GlassboxFenster").then((m) => ({ default: m.GlassboxFenster })),
+);
 const SchreibblattDetached = lazy(() =>
   import("./liveblick/LiveBlickFenster").then((m) => ({ default: m.SchreibblattDetached })),
 );
@@ -42,6 +45,8 @@ if (import.meta.env.DEV) {
   document.title = uebersetze(startSprache, "Live-Blick · Brainfog", "Live View · Brainfog");
 } else if (location.hash === "#schreibblatt") {
   document.title = uebersetze(startSprache, "Schreibblatt · Brainfog", "Scratchpad · Brainfog");
+} else if (location.hash === "#glassbox") {
+  document.title = uebersetze(startSprache, "Glasbox · Brainfog", "Glass Box · Brainfog");
 }
 
 const nebenFenster =
@@ -51,6 +56,8 @@ const nebenFenster =
     <LiveBlickFenster />
   ) : location.hash === "#schreibblatt" ? (
     <SchreibblattDetached />
+  ) : location.hash === "#glassbox" ? (
+    <GlassboxFenster />
   ) : null;
 
 if (nebenFenster) {
