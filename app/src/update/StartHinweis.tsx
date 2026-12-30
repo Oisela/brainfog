@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import UpdateBereich from "./UpdateBereich";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { befundQuittieren, useStartBericht } from "./sicherheit";
 import "./UpdateBereich.css";
+
+const UpdateBereich = lazy(() => import("./UpdateBereich"));
 
 const GEZEIGT = 5;
 
@@ -64,7 +65,9 @@ export default function StartHinweis() {
         </>
       )}
       <p>Du kannst zur vorigen Version zurück oder den Vault-Stand von vor dem Update zurückholen. Beides fragt vorher nach.</p>
-      <UpdateBereich />
+      <Suspense fallback={null}>
+        <UpdateBereich />
+      </Suspense>
       {fehler && <p className="fehler">{fehler}</p>}
       <div className="ub-knoepfe">
         <button type="button" disabled={laeuft} onClick={() => setSpaeter(true)}>
