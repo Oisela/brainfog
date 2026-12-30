@@ -49,9 +49,9 @@ pub(crate) use fallback::{aufwand_aus, denker_modell_aus, modell_aus, zug_aufwan
 pub use kontext::kontext_text;
 #[allow(unused_imports)]
 pub(crate) use kontext::{
-    assembler_system_zusatz, assembler_system_zusatz_mit_bericht, baue_assembler_vorlauf,
-    begleit_lage, didaktik_zustand, frage_kontext, getippt, leitplanken_fuer, sperre_zeige_pdf,
-    vorbereitungen_zeilen,
+    aktive_grenze, assembler_system_zusatz, assembler_system_zusatz_mit_bericht,
+    baue_assembler_vorlauf, begleit_lage, didaktik_zustand, frage_kontext, getippt,
+    leitplanken_fuer, sperre_zeige_pdf, vorbereitungen_zeilen,
 };
 #[allow(unused_imports)]
 pub use kontext::{FreiKontext, OffeneKarte, StiftBild, UebungLiveBlickKontext};
@@ -1652,12 +1652,11 @@ fn skill_namen(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Vec<&'static str
 
 /// The active subject of a turn, whose PDFs alone are opened unless his words name another (#2712).
 fn fachgrenze(vault: &Vault, k: &FreiKontext, auftrag: &str) -> Fachgrenze {
-    Fachgrenze::neu(
-        vault,
-        k.brett.as_ref().map(|b| b.id.as_str()),
-        k.fach.as_deref(),
-    )
-    .mit_frage(vault, auftrag)
+    match &k.grenze {
+        // Preparing has weighed his own words already; an order of the core must not open more.
+        Some(g) => (**g).clone(),
+        None => aktive_grenze(vault, k, Local::now().fixed_offset()).mit_frage(vault, auftrag),
+    }
 }
 
 /// Builds the tool box for a turn: preparation and background builds run without the stage (T6a);

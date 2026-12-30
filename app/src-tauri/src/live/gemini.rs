@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, FixedOffset, Local};
 use lern_core::bretter::begleit::Begleit;
-use lern_core::bretter::fachgrenze::Fachgrenze;
 use lern_core::ki::{ausweichen, Gespraechsweg, KEIN_WEG};
 use lern_core::skills;
 use lern_core::verbindungen::ART_GOOGLE_API;
@@ -29,8 +28,8 @@ use crate::lautsprecher::PcmUmrechner;
 use crate::sprache::{Aufnahme, SpracheState};
 use crate::tutor::TutorState;
 use crate::tutor_frei::{
-    begleit_lage, didaktik_zustand, frage_kontext, fuer_modell, merke, merke_vorhaben,
-    sperre_zeige_pdf, FreiKontext, Zweck,
+    aktive_grenze, begleit_lage, didaktik_zustand, frage_kontext, fuer_modell, merke,
+    merke_vorhaben, sperre_zeige_pdf, FreiKontext, Zweck,
 };
 use crate::AppState;
 use lern_core::gefuehrt::{LiveZug, Messung};
@@ -686,8 +685,7 @@ fn live_werkzeuge_aus_kontext(
     kontext: &FreiKontext,
     zeit: DateTime<FixedOffset>,
 ) -> Result<TutorKasten, String> {
-    let brett = kontext.brett.as_ref().map(|b| b.id.as_str());
-    let grenze = Fachgrenze::neu(vault, brett, kontext.fach.as_deref());
+    let grenze = aktive_grenze(vault, kontext, zeit);
     let kasten = TutorKasten::neu(vault.clone(), skills, zeit)?
         .mit_grenze(grenze)
         .mit_begleit(kontext.begleit.as_deref().cloned())
@@ -3003,7 +3001,7 @@ mod tests {
             "zeige_pdf must stay removed on new active board"
         );
         // Verify fresh Fachgrenze via aktuelles_brett -> Mechanik.
-        let grenze = Fachgrenze::neu(
+        let grenze = lern_core::bretter::fachgrenze::Fachgrenze::neu(
             &v,
             aktuelles_brett(&v, Some(&brett_optik.id), jetzt).as_deref(),
             None,

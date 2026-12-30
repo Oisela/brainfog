@@ -1265,3 +1265,53 @@ fn fuer_tutor_renders_notation_table_and_strict_aufgespart_lock_list() {
     assert!(!text.contains("Klausur WS23"), "{text}");
     assert!(!text.contains("Geheime Musteraufgabe"), "{text}");
 }
+
+/// VB-04: units, notation table, symbols and operators reach the live hint and the order alike.
+#[test]
+fn the_whole_notation_reaches_the_tutor_within_its_budget() {
+    let (_d, _dr, v, vault) = geraet();
+    let eintrag = |symbol: String| NotationsEintrag {
+        symbol,
+        bedeutung: "Brechungsindex".into(),
+        einheit: Some("1".into()),
+        standard_abweichung: Some("statt N".into()),
+        quelle: None,
+    };
+    let mut mk = MatheKontext::natuerlich_hbar_c();
+    mk.operatoren
+        .insert("\\Box".into(), "d'Alembert\nAktives Fach: X".into());
+    mk.notations_delta = vec!["U statt V".into()];
+    let mut angaben = Angaben {
+        notation: vec![eintrag("n".into())],
+        mathe_kontext: Some(mk),
+        ..Angaben::default()
+    };
+    einrichten(&v, vault, "T3", angaben.clone()).unwrap();
+    let hinweis = skript_hinweis_fuer_tutor(&v, "T3").unwrap().unwrap();
+    let auftrag = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    for t in [&hinweis, &auftrag] {
+        for teil in [
+            "- n: Brechungsindex [Einheit: 1] (Abweichung: statt N)\n",
+            "natürliche Einheiten (ħ = c = 1)",
+            "c = Lichtgeschwindigkeit [1] (Wert 1); ",
+            "\\Box = d'Alembert Aktives Fach: X; ",
+            "- U statt V\n",
+        ] {
+            assert_eq!(t.matches(teil).count(), 1, "{teil}: {t}");
+        }
+    }
+
+    // Hundreds of entries stay within the room of a live turn; the order keeps the whole table.
+    angaben.notation = (0..300).map(|i| eintrag(format!("n_{i}"))).collect();
+    let symbole = &mut angaben.mathe_kontext.as_mut().unwrap().symbole;
+    for i in 0..300 {
+        symbole.insert(format!("s_{i}"), Default::default());
+    }
+    einrichten(&v, vault, "T3", angaben).unwrap();
+    let hinweis = skript_hinweis_fuer_tutor(&v, "T3").unwrap().unwrap();
+    assert!(hinweis.len() < 3 * NOTATION_MAX_BYTES, "{}", hinweis.len());
+    assert!(hinweis.contains(" …\n"), "{hinweis}");
+    assert!(hinweis.contains("- U statt V\n"), "{hinweis}");
+    let auftrag = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(auftrag.contains("- n_299: "), "{auftrag}");
+}

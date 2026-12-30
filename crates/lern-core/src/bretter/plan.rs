@@ -455,11 +455,7 @@ fn dateien_mit_cortex(
         };
         let cortexe = dateien::cortexe(vault, dv.id)?;
         for d in dateien::dateien(vault, dv.id)? {
-            let c = cortexe
-                .iter()
-                .find(|c| d.pfad.starts_with(&format!("{c}/")))
-                .or_else(|| d.cortex.as_ref().filter(|c| cortexe.contains(c)))
-                .cloned();
+            let c = dateien::cortex_von(&cortexe, &d);
             let ort = std::path::Path::new(&wurzel).join(&d.pfad);
             alle.push((d, c, ort));
         }

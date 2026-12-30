@@ -16,6 +16,8 @@ pub struct Fachgrenze {
     /// Without an active subject nothing is held back.
     pub aktiv: Option<String>,
     pub erlaubt: Vec<String>,
+    /// Files of other subjects are not even read, not only not opened: preparing and Dateien.
+    pub streng: bool,
 }
 
 impl Fachgrenze {
@@ -34,27 +36,52 @@ impl Fachgrenze {
             return Self::default();
         };
         let lauf = brett.and_then(|b| plan::lauf(vault, b).ok().flatten());
-        let erlaubte_orte: Vec<PathBuf> = lauf
+        let quellen = lauf
             .iter()
             .flat_map(|l| &l.quellen)
-            .filter_map(plan::quelle_ort)
-            .filter_map(|q| plan::datei_von(vault, q).ok().flatten())
-            .map(|(_, ort)| ort)
-            .collect();
-        let erlaubt = if erlaubte_orte.is_empty() {
-            Vec::new()
-        } else {
-            let basis = BasisOrdner::laden(vault, &aktiv).unwrap_or_default();
-            let wurzeln = pdf_wurzeln(vault);
-            erlaubte_orte
+            .filter_map(plan::quelle_ort);
+        Fachgrenze {
+            erlaubt: faecher_der_quellen(vault, &aktiv, quellen),
+            aktiv: Some(aktiv),
+            streng: false,
+        }
+    }
+
+    /// Preparing a lesson or an exercise has no board yet: the subject is the `cortex` of the wish,
+    /// with the subjects of the sources he chose and those his own words `worte` name. A name that
+    /// is no active Cortex on this device counts as none, then the open Fach decides as before.
+    pub fn fuer_vorbereitung(
+        vault: &Vault,
+        cortex: Option<&str>,
+        fach: Option<&str>,
+        quellen: &[String],
+        worte: &str,
+    ) -> Self {
+        let aktiv = cortex.filter(|c| {
+            dateien::vaults(vault)
+                .unwrap_or_default()
                 .iter()
-                .filter_map(|ort| basis.fach_fuer_pfad(ort, &wurzeln))
-                .collect()
+                .filter(|d| d.pfad.is_some())
+                .filter_map(|d| dateien::cortexe(vault, d.id).ok())
+                .any(|alle| alle.iter().any(|a| a == c))
+        });
+        let Some(aktiv) = aktiv else {
+            return Self::neu(vault, None, fach);
         };
         Fachgrenze {
-            aktiv: Some(aktiv),
-            erlaubt,
+            erlaubt: faecher_der_quellen(vault, aktiv, quellen.iter().map(String::as_str)),
+            aktiv: Some(aktiv.to_string()),
+            streng: true,
         }
+        .mit_frage(vault, worte)
+    }
+
+    /// The other subject the file `datei` (fixed ID or PDF) lies in, if this turn may not read it.
+    pub fn liest_fremd(&self, vault: &Vault, datei: &str) -> Option<String> {
+        let aktiv = self.aktiv.as_deref().filter(|_| self.streng)?;
+        faecher_der_quellen(vault, aktiv, [datei].into_iter())
+            .into_iter()
+            .find(|f| f != aktiv && !self.erlaubt.contains(f))
     }
 
     /// Also allows the subjects his own words `frage` name, by folder, title or short name.
@@ -133,6 +160,26 @@ impl Fachgrenze {
         }
         Ok(fremd)
     }
+}
+
+/// The subjects the files `quellen` (fixed IDs or PDFs) lie in; a file in none is left out.
+fn faecher_der_quellen<'a>(
+    vault: &Vault,
+    aktiv: &str,
+    quellen: impl Iterator<Item = &'a str>,
+) -> Vec<String> {
+    let orte: Vec<PathBuf> = quellen
+        .filter_map(|q| plan::datei_von(vault, q).ok().flatten())
+        .map(|(_, ort)| ort)
+        .collect();
+    if orte.is_empty() {
+        return Vec::new();
+    }
+    let basis = BasisOrdner::laden(vault, aktiv).unwrap_or_default();
+    let wurzeln = pdf_wurzeln(vault);
+    orte.iter()
+        .filter_map(|ort| basis.fach_fuer_pfad(ort, &wurzeln))
+        .collect()
 }
 
 /// Of a nested Cortex the last folder.
@@ -676,6 +723,7 @@ mod tests {
         let g = Fachgrenze {
             aktiv: Some(qm.into()),
             erlaubt: vec![],
+            ..Default::default()
         };
         let alle: Vec<&str> = fremde.iter().map(|(p, _)| *p).chain(freie).collect();
         let soll: BTreeMap<String, String> = fremde
@@ -700,6 +748,7 @@ mod tests {
         let g = Fachgrenze {
             aktiv: Some("Optik".into()),
             erlaubt: vec![],
+            ..Default::default()
         };
         let kapitel = ["Semester1/05-Ex3/d.pdf"];
         assert!(g.fremde(&v, &kapitel).unwrap().is_empty());
@@ -774,6 +823,7 @@ mod tests {
         let g = Fachgrenze {
             aktiv: Some("19-Optik".into()),
             erlaubt: vec![],
+            ..Default::default()
         };
         // Bare filename in a plain `.lern/pdf-ordner` subfolder must not fail open.
         assert_eq!(
@@ -831,8 +881,63 @@ mod tests {
         let g = Fachgrenze {
             aktiv: Some(optik.into()),
             erlaubt: vec![],
+            ..Default::default()
         };
         assert!(g.fremde(&v, &["Escape.pdf"]).unwrap().is_empty());
+    }
+
+    /// VB-04: preparing keeps to the subject of the wish; chosen sources, named subjects and files
+    /// in no subject stay readable, and an unknown or removed Cortex holds nothing back.
+    #[test]
+    fn preparing_reads_no_file_of_another_subject() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        for p in [
+            "Optik/a.md",
+            "Mechanik/b.md",
+            "Mechanik/c.pdf",
+            "Archiv/d.md",
+        ] {
+            let ort = drive.path().join(p);
+            std::fs::create_dir_all(ort.parent().unwrap()).unwrap();
+            std::fs::write(ort, "%PDF").unwrap();
+        }
+        let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+        dateien::einlesen(&v, vid).unwrap();
+        for c in ["Optik", "Mechanik"] {
+            dateien::schalter_setzen(&v, vid, c, Schalter::Cortex, true).unwrap();
+        }
+        let id = |pfad: &str| {
+            let alle = dateien::dateien(&v, vid).unwrap();
+            let d = alle.into_iter().find(|d| d.pfad == pfad).unwrap();
+            d.kennung.to_string()
+        };
+        let fremd = id("Mechanik/b.md");
+        let fuer = |c: Option<&str>, q: &[String], w: &str| {
+            Fachgrenze::fuer_vorbereitung(&v, c, None, q, w)
+        };
+        let g = fuer(Some("Optik"), &[id("Optik/a.md")], "Brechung");
+        assert_eq!(g.liest_fremd(&v, &fremd).as_deref(), Some("Mechanik"));
+        assert_eq!(
+            g.liest_fremd(&v, "Mechanik/c.pdf").as_deref(),
+            Some("Mechanik")
+        );
+        for frei in [id("Optik/a.md"), id("Archiv/d.md"), "Fehlt.pdf".into()] {
+            assert_eq!(g.liest_fremd(&v, &frei), None, "{frei}");
+        }
+        for g in [
+            fuer(Some("Optik"), std::slice::from_ref(&fremd), "Brechung"),
+            fuer(Some("Optik"), &[], "Pendel aus Mechanik und Optik"),
+            fuer(None, &[], ""),
+            fuer(Some("Gelöscht"), &[], ""),
+            Fachgrenze { streng: false, ..g },
+        ] {
+            assert_eq!(g.liest_fremd(&v, &fremd), None, "{g:?}");
+        }
+        dateien::schalter_setzen(&v, vid, "Optik", Schalter::Cortex, false).unwrap();
+        assert_eq!(fuer(Some("Optik"), &[], ""), Fachgrenze::default());
     }
 
     fn jetzt() -> chrono::DateTime<chrono::FixedOffset> {

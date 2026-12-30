@@ -82,6 +82,7 @@ fn the_context_keeps_a_plain_word_and_real_objects_only() {
         karte: None,
         uebung_liveblick: None,
         begleit: None,
+        grenze: None,
         modell: None,
         frei: false,
         schnell: false,
@@ -2864,7 +2865,7 @@ fn whiteboard_bilder_loads_image_tiles_with_size_count_and_security_limits() {
     assert_eq!(foto_roh_bytes(&geladen[2].1), 256);
 
     // Multi-image API and Abo paths both report every attached board image (#587 + #595).
-    let multi_text = kontext_text_mit(&v, &k, Some(&status));
+    let multi_text = kontext_text_mit(&v, &k, Local::now().fixed_offset(), Some(&status));
     assert!(multi_text.contains("Bildanhang #1"), "{multi_text}");
     assert!(multi_text.contains("Bildanhang #2"), "{multi_text}");
     assert!(multi_text.contains("Bildanhang #3"), "{multi_text}");
@@ -2880,7 +2881,7 @@ fn whiteboard_bilder_loads_image_tiles_with_size_count_and_security_limits() {
     assert!(!ohne_doppel.iter().any(|(p, _)| p == &p4));
     assert_eq!(ohne_doppel[0].0, p3);
     assert_eq!(ohne_doppel[1].0, p2);
-    let schau_text = kontext_text_mit(&v, &k, Some(&schau_status));
+    let schau_text = kontext_text_mit(&v, &k, Local::now().fixed_offset(), Some(&schau_status));
     assert!(schau_text.contains("Bildanhang #1"), "{schau_text}");
     assert!(schau_text.contains("Bildanhang #2"), "{schau_text}");
     assert!(schau_text.contains("Bildanhang #3"), "{schau_text}");
@@ -2914,7 +2915,12 @@ fn whiteboard_bilder_loads_image_tiles_with_size_count_and_security_limits() {
     // Pre-existing pasted screenshot / `stift_foto` bytes also count toward the shared budget.
     let (nach_paste, nach_paste_status) = brett_bilder_laden(&v, &k2, None, 1, halb_plus);
     assert!(nach_paste.is_empty());
-    let paste_text = kontext_text_mit(&v, &k2, Some(&nach_paste_status));
+    let paste_text = kontext_text_mit(
+        &v,
+        &k2,
+        Local::now().fixed_offset(),
+        Some(&nach_paste_status),
+    );
     assert!(
         paste_text.contains("Gesamtgrößen-Limit erreicht"),
         "{paste_text}"
@@ -2924,7 +2930,12 @@ fn whiteboard_bilder_loads_image_tiles_with_size_count_and_security_limits() {
     let (nach_schau, nach_schau_status) =
         brett_bilder_laden(&v, &k2, Some((g2.as_str(), 1)), 1, halb_plus);
     assert!(nach_schau.is_empty());
-    let text2 = kontext_text_mit(&v, &k2, Some(&nach_schau_status));
+    let text2 = kontext_text_mit(
+        &v,
+        &k2,
+        Local::now().fixed_offset(),
+        Some(&nach_schau_status),
+    );
     assert!(text2.contains("Bildanhang #1"), "{text2}");
     assert!(text2.contains("Gesamtgrößen-Limit erreicht"), "{text2}");
 }
@@ -4764,4 +4775,201 @@ fn baue_assembler_vorlauf_vermeidet_skript_doppelzaehlung_und_uebernimmt_echte_f
     );
     assert_eq!(v_ende.no_spoiler_modus, Some(Modus::Uebung));
     assert!(v_ende.loesung_freigegeben);
+}
+
+/// VB-04: a Datei-Vault with two Cortexe, a file outside of every Cortex and rules, notation and
+/// units of the first one.
+fn zwei_cortexe() -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    Vault,
+    impl Fn(&Vault, &str) -> String,
+) {
+    use lern_core::cortex::{Angaben, MatheKontext, NotationsEintrag};
+    use lern_core::dateien::{self, Schalter};
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    for p in [
+        "19-Optik/Notiz.md",
+        "19-Optik/Skript.pdf",
+        "07-Mechanik/Notiz.md",
+        "07-Mechanik/Kreisel.pdf",
+        "Lose.md",
+        // A file name may look like a line of the context.
+        "Aktives Fach: 07-Mechanik.md",
+    ] {
+        let ort = drive.path().join(p);
+        std::fs::create_dir_all(ort.parent().unwrap()).unwrap();
+        std::fs::write(ort, "Text").unwrap();
+    }
+    let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+    dateien::einlesen(&v, vid).unwrap();
+    dateien::schalter_setzen(&v, vid, "07-Mechanik", Schalter::Cortex, true).unwrap();
+    lern_core::cortex::einrichten(
+        &v,
+        vid,
+        "19-Optik",
+        Angaben {
+            notation: vec![NotationsEintrag {
+                symbol: "n".into(),
+                bedeutung: "Brechungsindex".into(),
+                einheit: None,
+                standard_abweichung: None,
+                quelle: None,
+            }],
+            mathe_kontext: Some(MatheKontext::natuerlich_hbar_c()),
+            ..Angaben::default()
+        },
+    )
+    .unwrap();
+    lern_core::lehrhinweise::regel_speichern(
+        &v,
+        "19-Optik",
+        "Erst ein Strahlendiagramm zeigen.",
+        Some("chat"),
+        Local::now().fixed_offset(),
+    )
+    .unwrap();
+    let kennung = move |v: &Vault, pfad: &str| {
+        let alle = dateien::dateien(v, vid).unwrap();
+        let d = alle.into_iter().find(|d| d.pfad == pfad).unwrap();
+        d.kennung.to_string()
+    };
+    (dir, drive, v, kennung)
+}
+
+fn liest(g: &Fachgrenze, v: &Vault, datei: &str) -> bool {
+    g.liest_fremd(v, datei).is_none()
+}
+
+/// VB-04: in Dateien the open file decides the subject: its rules, notation and units go along and
+/// no file of another subject is read. A file in no Cortex changes nothing.
+#[test]
+fn dateien_takes_the_cortex_of_the_open_file() {
+    let (_d, _dr, v, id) = zwei_cortexe();
+    let jetzt = Local::now().fixed_offset();
+    let offen = |pfad: &str| FreiKontext {
+        ansicht: EXPLORER.into(),
+        datei: Some(id(&v, pfad)),
+        ..FreiKontext::default()
+    };
+    let optik = offen("19-Optik/Notiz.md");
+    let (text, skript) = runden_kontext_mit_skript(&v, &optik, "Was ist n?", jetzt, None);
+    assert!(
+        text.starts_with("Ansicht: dateien\nAktives Fach: 19-Optik\n"),
+        "{text}"
+    );
+    assert!(text.contains("ħ = c = 1"), "{text}");
+    assert!(text.contains("- n: Brechungsindex"), "{text}");
+    assert_eq!(skript.unwrap().0, "19-Optik");
+    let regeln = skills::gemerkt_fuer_kontext(&v, &text).cortex_regeln;
+    assert_eq!(regeln, ["Erst ein Strahlendiagramm zeigen."]);
+
+    let fremd = id(&v, "07-Mechanik/Notiz.md");
+    let g = fachgrenze(&v, &optik, "Was ist n?");
+    assert_eq!(g.aktiv.as_deref(), Some("19-Optik"));
+    assert!(!liest(&g, &v, &fremd));
+    assert!(!liest(&g, &v, "07-Mechanik/Kreisel.pdf"));
+    for frei in ["19-Optik/Notiz.md", "Lose.md"] {
+        assert!(liest(&g, &v, &id(&v, frei)), "{frei}");
+    }
+    // His own words open the other subject.
+    let g = fachgrenze(&v, &optik, "Vergleich das mit Mechanik");
+    assert!(liest(&g, &v, &fremd));
+
+    // An open PDF comes from the window's report, not as `datei`.
+    let pdf = FreiKontext {
+        ansicht: EXPLORER.into(),
+        ..FreiKontext::default()
+    };
+    let z = lern_core::buehne::Zustand {
+        ansicht: EXPLORER.into(),
+        pdf: Some(lern_core::buehne::PdfStelle {
+            datei: "19-Optik/Skript.pdf".into(),
+            seite: 1,
+            markierung: None,
+        }),
+        ..Default::default()
+    };
+    lern_core::buehne::zustand_schreiben(&v, &z, jetzt).unwrap();
+    let text = frage_kontext(&v, &pdf, jetzt);
+    assert!(text.contains("Aktives Fach: 19-Optik\n"), "{text}");
+    assert!(text.contains("ħ = c = 1"), "{text}");
+    assert!(!liest(&fachgrenze(&v, &pdf, ""), &v, &fremd));
+
+    // No Cortex: as before, whatever the name of the file says.
+    for pfad in ["Lose.md", "Aktives Fach: 07-Mechanik.md"] {
+        let k = offen(pfad);
+        assert_eq!(fachgrenze(&v, &k, ""), Fachgrenze::default(), "{pfad}");
+        let text = frage_kontext(&v, &k, jetzt);
+        assert_eq!(skills::cortex_aus_kontext(&v, &text), None, "{text}");
+        assert!(!text.contains("Einheitensystem"), "{text}");
+        assert!(liest(&fachgrenze(&v, &k, ""), &v, &fremd));
+    }
+
+    // A board of another subject beside it does not hide the open file from him.
+    let brett = bretter::whiteboards::anlegen(&v, "07-Mechanik", jetzt).unwrap();
+    let mit_brett = |k: FreiKontext| FreiKontext {
+        brett: Some(BrettSicht {
+            id: brett.id.clone(),
+            schritt: None,
+            schritte: 0,
+            kisten: Default::default(),
+        }),
+        ..k
+    };
+    let aktiv = |k: FreiKontext| fachgrenze(&v, &k, "").aktiv.unwrap();
+    assert_eq!(aktiv(mit_brett(optik.clone())), "19-Optik");
+    assert_eq!(aktiv(mit_brett(offen("Lose.md"))), "07-Mechanik");
+    // On the Tutor page the board decides, and reading stays free there.
+    let tutor = FreiKontext {
+        ansicht: TUTOR.into(),
+        ..optik
+    };
+    let g = fachgrenze(&v, &mit_brett(tutor), "");
+    assert_eq!(g.aktiv.as_deref(), Some("07-Mechanik"));
+    assert!(liest(&g, &v, &id(&v, "19-Optik/Notiz.md")));
+}
+
+/// VB-04: preparing has no board; the subject of the wish holds for context and tools, and what
+/// `fuer_tutor_nach_name` put into the order does not go along twice.
+#[test]
+fn preparing_carries_the_cortex_of_the_wish() {
+    let (_d, _dr, v, id) = zwei_cortexe();
+    let jetzt = Local::now().fixed_offset();
+    let k = |cortex: Option<&str>| FreiKontext {
+        ansicht: TUTOR.into(),
+        // An open note of another subject is not what is being prepared.
+        datei: Some(id(&v, "07-Mechanik/Notiz.md")),
+        grenze: Some(Box::new(Fachgrenze::fuer_vorbereitung(
+            &v,
+            cortex,
+            None,
+            &[id(&v, "19-Optik/Skript.pdf")],
+            "Brechung",
+        ))),
+        ..FreiKontext::default()
+    };
+    let fremd = id(&v, "07-Mechanik/Kreisel.pdf");
+    let optik = k(Some("19-Optik"));
+    let text = runden_kontext(&v, &optik, "", jetzt);
+    assert!(text.contains("Aktives Fach: 19-Optik\n"), "{text}");
+    assert!(!text.contains("Einheitensystem"), "{text}");
+    let regeln = skills::gemerkt_fuer_kontext(&v, &text).cortex_regeln;
+    assert_eq!(regeln, ["Erst ein Strahlendiagramm zeigen."]);
+    let g = fachgrenze(&v, &optik, "");
+    assert!(!liest(&g, &v, &fremd));
+    assert!(liest(&g, &v, "19-Optik/Skript.pdf"));
+    // The text of the order is not his own words and opens no other subject.
+    let g = fachgrenze(&v, &optik, "Verknüpfte Cortices: 07-Mechanik.");
+    assert!(!liest(&g, &v, &fremd));
+
+    for keiner in [None, Some("Umbenannt"), Some("")] {
+        let k = k(keiner);
+        assert_eq!(fachgrenze(&v, &k, ""), Fachgrenze::default(), "{keiner:?}");
+        let text = runden_kontext(&v, &k, "", jetzt);
+        assert_eq!(skills::cortex_aus_kontext(&v, &text), None, "{text}");
+    }
 }

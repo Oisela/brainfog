@@ -174,6 +174,7 @@ fn open_file_before_main_script_before_subject_before_others() {
     let grenze = Fachgrenze {
         aktiv: Some("Optik".into()),
         erlaubt: Vec::new(),
+        ..Default::default()
     };
     let lage = Lage::default();
     let a = Anfrage {
@@ -706,6 +707,7 @@ fn a_thousand_pages_stay_fast() {
     let grenze = Fachgrenze {
         aktiv: Some("Optik".into()),
         erlaubt: Vec::new(),
+        ..Default::default()
     };
     for frage in [
         "Kannst du mir die Energie der Welle am Spalt erklären?",

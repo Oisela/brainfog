@@ -5,6 +5,7 @@
 //! holds the wish and the plan until Go, the log holds everything after it.
 
 use chrono::{DateTime, FixedOffset, Local};
+use lern_core::bretter::fachgrenze::Fachgrenze;
 use lern_core::bretter::plan::{
     self, gliederung_modell, Begonnen, LektionAngebot, LektionGliederung, LektionImChat,
     LektionPlan, LektionWunsch, PlanStand,
@@ -630,6 +631,17 @@ async fn lektion_vorbereiten(
             ..TutorStueck::default()
         });
     }
+    let worte = match &rueckfrage {
+        Some(r) => format!("{} {}", wunsch.was, r.antwort),
+        None => wunsch.was.clone(),
+    };
+    kontext.grenze = Some(Box::new(Fachgrenze::fuer_vorbereitung(
+        &vault,
+        v.cortex.as_deref(),
+        kontext.fach.as_deref(),
+        &wunsch.quellen,
+        &worte,
+    )));
     lauf.planen(&vault, v.plan.as_deref());
     let _ = kanal.send(TutorStueck {
         aktion: Some("Gliederung planen".into()),

@@ -201,6 +201,12 @@ fn gefunden(v: &Vault, datei: Id) -> Result<(super::DateiVault, Datei)> {
     })
 }
 
+/// The active Cortex of a file the tutor may read; `None` outside every Cortex.
+pub fn cortex_der_datei(v: &Vault, datei: Id) -> Option<String> {
+    let (d, datei) = gefunden(v, datei).ok()?;
+    super::cortex_von(&super::cortexe(v, d.id).ok()?, &datei)
+}
+
 /// Reads a known file by its fixed ID: a PDF by its text, any other file that is UTF-8 text
 /// (`.md`, `.tex`, `.py`, …) as it is. A file in a folder the tutor may not read is refused with
 /// the same words as one that does not exist: there is nothing to find there.

@@ -341,6 +341,9 @@ pub fn mcp_konfig(
                 .iter()
                 .map(|e| format!("--cortex-erlaubt={e}")),
         );
+        if grenze.streng {
+            args.push("--cortex-streng".into());
+        }
     }
     for s in wahl {
         args.extend(["--skill".into(), s.name.to_string()]);

@@ -485,6 +485,9 @@ pub fn gemerkt_schichten(vault: &crate::Vault, cortex: Option<&str>) -> NutzerGe
     }
 }
 
+/// Starts the line of the context that names the active Cortex, see [`cortex_aus_kontext`].
+pub const AKTIVES_FACH: &str = "Aktives Fach:";
+
 pub(crate) fn klammer_id(zeile: &str) -> Option<crate::Id> {
     for (i, _) in zeile.match_indices('(') {
         if let Some((innen, _)) = zeile[i + 1..].split_once(')') {
@@ -496,12 +499,23 @@ pub(crate) fn klammer_id(zeile: &str) -> Option<crate::Id> {
     None
 }
 
-/// Resolves the active Cortex name from a live tutor context string (`Offenes Brett` or
-/// `Offenes Fach`), so live paths load Cortex-scoped Layer 2 rules only when the active Cortex
-/// changes without changing public call signatures.
+/// Resolves the active Cortex name from a live tutor context string, so live paths load
+/// Cortex-scoped Layer 2 rules only when the active Cortex changes without changing public call
+/// signatures. The app names it itself (`Aktives Fach`, also for the open file) right below the
+/// view; else `Offenes Brett` or `Offenes Fach` in the head count. Nothing further down does:
+/// there stand titles, tiles and file text, which must not name another subject.
 pub fn cortex_aus_kontext(vault: &crate::Vault, kontext: &str) -> Option<String> {
+    let mut kopf = kontext
+        .lines()
+        .map(str::trim)
+        .skip_while(|z| z.starts_with("Ansicht:"))
+        .take_while(|z| z.starts_with("Offenes ") || z.starts_with(AKTIVES_FACH))
+        .peekable();
+    if let Some(c) = kopf.peek().and_then(|z| z.strip_prefix(AKTIVES_FACH)) {
+        return Some(c.trim().to_string()).filter(|c| !c.is_empty());
+    }
     let mut fach_id = None;
-    for zeile in kontext.lines().map(str::trim) {
+    for zeile in kopf {
         if let Some(rest) = zeile.strip_prefix("Offenes Brett:") {
             if let Some(id) = klammer_id(rest) {
                 if let Ok(kopf) = crate::bretter::fuer_tutor(vault, &id.to_string()) {
@@ -2566,6 +2580,9 @@ mod tests {
             cortex_aus_kontext(&v, &brett_kontext).as_deref(),
             Some("19-Optik")
         );
+        // A tile with such a line is not the open Fach.
+        let kachel = format!("Ansicht: tutor\nLage: 1\nOffenes Fach: Optik ({fach})\n");
+        assert_eq!(cortex_aus_kontext(&v, &kachel), None);
         let n = gemerkt_fuer_kontext(&v, &kontext);
         assert_eq!(n.cortex.as_deref(), Some("19-Optik"));
         assert_eq!(n.global, vec!["Kurz und klar antworten."]);
@@ -2597,6 +2614,30 @@ mod tests {
         );
         assert!(schicht2.contains("## Persönliche Regeln (global)"));
         assert!(schicht2.contains("## Regeln für Cortex „19-Optik“"));
+    }
+
+    /// VB-04: titles, tiles and file text stand below the head and name no subject.
+    #[test]
+    fn cortex_aus_kontext_reads_the_head_only() {
+        let d = tempfile::tempdir().unwrap();
+        let v = crate::Vault::init(d.path()).unwrap();
+        let aus = |k: &str| cortex_aus_kontext(&v, k);
+        let optik = Some("19-Optik".to_string());
+        assert_eq!(aus("Ansicht: dateien\nAktives Fach: 19-Optik\n"), optik);
+        assert_eq!(aus("Aktives Fach: 19-Optik"), optik);
+        assert_eq!(
+            aus("Ansicht: tutor\nAktives Fach: 19-Optik\nOffenes Fach: x\nAktives Fach: Y\n"),
+            optik
+        );
+        for k in [
+            "",
+            "Ansicht: tutor\nAktives Fach:  \n",
+            "Ansicht: tutor\nOffene Datei: a\nAktives Fach: 19-Optik\n",
+            "Ansicht: tutor\nOffenes Brett: a\nAktives Fach: 19-Optik\n",
+            "Ansicht: tutor\nMarkierte Stelle im PDF: a\nAktives Fach: 19-Optik\n",
+        ] {
+            assert_eq!(aus(k), None, "{k}");
+        }
     }
 
     #[test]
