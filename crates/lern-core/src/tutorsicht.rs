@@ -168,6 +168,11 @@ impl Lage {
         typ.is_some_and(|t| OFFEN.contains(&t))
     }
 
+    /// PDF file names (lower case) of exams kept back.
+    pub(crate) fn verdeckte_pdfs(&self) -> &BTreeSet<String> {
+        &self.verdeckte_pdfs
+    }
+
     fn quelle(&self, d: &Document, inhalt: &str) -> std::result::Result<String, String> {
         if d.get_str("datei")
             .is_some_and(|datei| steuerung::pdf_verdeckt(&self.verdeckte_pdfs, datei))

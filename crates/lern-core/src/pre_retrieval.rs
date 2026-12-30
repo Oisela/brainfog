@@ -78,17 +78,17 @@ fn versuche(vault: &Vault, index: &Index, a: &Anfrage) -> Result<Ergebnis> {
     if frage.is_empty() {
         return Ok(Ergebnis::default());
     }
-    let cortexe = index.cortex_cache_alle()?;
-    let cortex = a
-        .cortex_ordner
-        .or(a.grenze.aktiv.as_deref())
-        .and_then(|o| cortexe.iter().find(|c| c.ordner == o));
+    let cortex_ordner = a.cortex_ordner.or(a.grenze.aktiv.as_deref());
+    let cortex = match cortex_ordner {
+        Some(o) => index.cortex_cache_fuer_ordner(o)?,
+        None => None,
+    };
     let schutz = Schutz::laden(vault, a)?;
     let haupt = a.hauptskriptum_quelle.or_else(|| {
         schutz
             .pfade
-            .get(cortex?.hauptskriptum.as_deref()?)
-            .map(String::as_str)
+            .get(cortex.as_ref()?.hauptskriptum.as_deref()?)
+            .map(|(_, p)| p.as_str())
     });
 
     let mut treffer: Vec<(f64, Hit)> = kandidaten(index, &frage, a, haupt)?
@@ -120,6 +120,7 @@ fn versuche(vault: &Vault, index: &Index, a: &Anfrage) -> Result<Ergebnis> {
         }
     }
     let notation = cortex
+        .as_ref()
         .filter(|_| a.mit_notation)
         .and_then(|c| schutz.notation(c));
     Ok(formatiere(erlaubt, notation))
@@ -137,7 +138,10 @@ fn kandidaten(
     let vorn = a.offene_datei_pfad.filter(|p| ist_pdf(p)).or(haupt);
     let opts = SearchOptions {
         fach: a.fach_id.map(str::to_string),
-        cortex: a.cortex_ordner.map(str::to_string),
+        cortex: a
+            .cortex_ordner
+            .or(a.grenze.aktiv.as_deref())
+            .map(str::to_string),
         hauptskriptum: vorn.map(str::to_string),
         // A guess at a typo is not worth showing unasked, and `suche` still makes it.
         nur_woerter: true,
@@ -210,16 +214,16 @@ fn gleiche_datei(gesucht: &str, ort: &str) -> bool {
 struct Schutz<'a> {
     vault: &'a Vault,
     lage: &'a Lage,
-    /// File names (lower case) a Cortex saves for a mock exam or names as solutions, and those he
-    /// filed as solutions. Read now; [`Lage`] knows the saved ones too, as of the start of the turn.
+    /// File names (lower case) a Cortex saves for a mock exam or names as solutions. Read now;
+    /// [`Lage`] knows the saved ones too, as of the start of the turn.
     zu: BTreeSet<String>,
     /// [`dateien::tutor_darf`].
     darf: Box<dyn Fn(&Path) -> bool + 'a>,
     orte: Vec<PathBuf>,
-    /// Kind of the known files by path.
+    /// Kind of the known files by path (strictest wins on collision across Datei-Vaults).
     arten: HashMap<String, String>,
-    /// Path of the known files by ID.
-    pfade: HashMap<String, String>,
+    /// Datei-Vault ID and path of the known files by file ID.
+    pfade: HashMap<String, (Id, String)>,
     /// Main and secondary scripts of the Cortexe by path.
     skripte: HashSet<String>,
     /// The main script the turn names.
@@ -238,16 +242,20 @@ impl<'a> Schutz<'a> {
         let mut zu = BTreeSet::new();
         for dv in dateien::vaults(vault)? {
             for d in dateien::bekannte_dateien(vault, dv.id)? {
-                if d.art.as_deref() == Some("loesung") {
-                    zu.insert(pdf::name_von(&d.pfad).to_lowercase());
-                }
                 if let Some(art) = d.art {
-                    arten.insert(d.pfad.clone(), art);
+                    arten
+                        .entry(d.pfad.clone())
+                        .and_modify(|alt: &mut String| {
+                            if art_rang(&art) > art_rang(alt) {
+                                *alt = art.clone();
+                            }
+                        })
+                        .or_insert(art);
                 }
-                pfade.insert(d.kennung.to_string(), d.pfad);
+                pfade.insert(d.kennung.to_string(), (dv.id, d.pfad));
             }
         }
-        let pfad = |id: &Id| pfade.get(&id.to_string());
+        let pfad = |id: &Id| pfade.get(&id.to_string()).map(|(_, p)| p);
         for id in cortexe
             .iter()
             .flat_map(|c| c.loesung_zu.keys().chain(&c.aufgespart))
@@ -325,14 +333,15 @@ impl<'a> Schutz<'a> {
 
     /// Kept back, a solution or a past exam, by name and kind.
     fn name_gesperrt(&self, quelle: &str) -> bool {
-        if steuerung::pdf_verdeckt(&self.zu, quelle) || self.lage_verdeckt(quelle) {
+        if steuerung::pdf_verdeckt(&self.zu, quelle)
+            || self.lage_verdeckt(quelle)
+            || self.arten.get(quelle).map(String::as_str) == Some("altpruefung")
+        {
             return true;
         }
         // A main script may be called „Lösungsmethoden.pdf“, he chose it himself.
         !self.gewaehltes_skript(quelle)
-            && (self.art(quelle) == "altpruefung"
-                || vorgeschlagen(quelle) == "altpruefung"
-                || nennt_loesung(quelle))
+            && (vorgeschlagen(quelle) == "altpruefung" || nennt_loesung(quelle))
     }
 
     /// Asks [`Lage`] as for a source of the vault with this PDF. `steuerung::zurueckgehaltene_pdfs`
@@ -350,7 +359,7 @@ impl<'a> Schutz<'a> {
     }
 
     fn gewaehltes_skript(&self, quelle: &str) -> bool {
-        self.skripte.contains(quelle) || self.haupt.is_some_and(|h| gleiche_datei(h, quelle))
+        self.skripte.contains(quelle) || self.haupt == Some(quelle)
     }
 
     fn ist_skript(&self, quelle: &str) -> bool {
@@ -370,10 +379,16 @@ impl<'a> Schutz<'a> {
         let feld = |k: &str| doc.as_ref().and_then(|d| d.get_str(k));
         // A source names its PDF, by the file name alone.
         if feld("datei").is_some_and(|q| {
-            let gleich = |p: &&String| pdf::name_von(p) == pdf::name_von(q);
+            let q_name = pdf::name_von(q).to_lowercase();
+            let gleich = |(_, p): &&(Id, String)| pdf::name_von(p).to_lowercase() == q_name;
             self.name_gesperrt(q)
                 || self.lesbar(q) == Some(false)
-                || (self.pfade.values().filter(gleich)).any(|p| self.lesbar(p) == Some(false))
+                || self.pfade.values().filter(gleich).any(|(dv, p)| {
+                    self.name_gesperrt(p)
+                        || self.lesbar(p) == Some(false)
+                        || !dateien::lesen_erlaubt(self.vault, *dv)
+                            .is_ok_and(|f| f(p.rsplit_once('/').map_or("", |(o, _)| o)))
+                })
         }) {
             return None;
         }
@@ -401,7 +416,6 @@ impl<'a> Schutz<'a> {
         if !(s.cortex && s.lesen) || c.notation.is_empty() {
             return None;
         }
-        let darf = dateien::lesen_erlaubt(self.vault, dv).ok()?;
         let texte: Vec<(String, String)> = c
             .notation
             .iter()
@@ -415,16 +429,30 @@ impl<'a> Schutz<'a> {
         // First the names that stand there at all: he may know thousands of files.
         let alles: Vec<&str> = texte.iter().flat_map(|(t, q)| [&**t, &**q]).collect();
         let alles = alles.join("\n");
-        let gesperrt: Vec<String> = self
+        let mut darf_je_vault = HashMap::new();
+        let mut ordner_frei = |dv_id: Id, pfad: &str| {
+            let ordner = pfad.rsplit_once('/').map_or("", |(o, _)| o);
+            darf_je_vault
+                .entry(dv_id)
+                .or_insert_with(|| dateien::lesen_erlaubt(self.vault, dv_id).ok())
+                .as_ref()
+                .is_some_and(|f| f(ordner))
+        };
+        let mut gesperrt: Vec<String> = self
             .pfade
             .values()
-            .map(|p| (p, pdf::name_von(p).to_lowercase()))
-            .filter(|(_, name)| nennt_datei(&alles, name))
-            .filter(|(p, _)| {
-                self.name_gesperrt(p) || !darf(p.rsplit_once('/').map_or("", |(o, _)| o))
-            })
-            .map(|(_, name)| name)
+            .map(|(dv_id, p)| (*dv_id, p, pdf::name_von(p).to_lowercase()))
+            .filter(|(_, _, name)| nennt_datei(&alles, name))
+            .filter(|(dv_id, p, _)| self.name_gesperrt(p) || !ordner_frei(*dv_id, p))
+            .map(|(_, _, name)| name)
             .collect();
+        gesperrt.extend(
+            self.lage
+                .verdeckte_pdfs()
+                .iter()
+                .filter(|name| nennt_datei(&alles, name))
+                .cloned(),
+        );
         let mut zeile = String::new();
         for (e, (text, quelle)) in c.notation.iter().zip(&texte) {
             // Of a source that is no script by its name nobody knows what it is.
@@ -435,7 +463,7 @@ impl<'a> Schutz<'a> {
             if unklar
                 || gesperrt
                     .iter()
-                    .any(|n| nennt_datei(quelle, n) || text.contains(n.as_str()))
+                    .any(|n| nennt_datei(quelle, n) || nennt_datei(text, n))
             {
                 continue;
             }
@@ -456,6 +484,15 @@ impl<'a> Schutz<'a> {
             zeile.push_str(&teil);
         }
         (!zeile.is_empty()).then_some(zeile)
+    }
+}
+
+/// Strictness order for collisions of the same relative path across Datei-Vaults.
+fn art_rang(art: &str) -> u8 {
+    match art {
+        "altpruefung" => 2,
+        "skript" | "buch" => 0,
+        _ => 1,
     }
 }
 

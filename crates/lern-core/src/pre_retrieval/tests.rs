@@ -426,6 +426,163 @@ fn notation_names_no_closed_file() {
 }
 
 #[test]
+fn quellen_block_altpruefung_solutions_and_case_mismatched_locked_pdfs() {
+    let w = W::neu(&[
+        ("Optik/Aufgaben.pdf", "x"),
+        ("Optik/Lösungen/Skript 9.pdf", "x"),
+        ("Privat/zettel.pdf", "x"),
+    ]);
+    let aufgaben = w.kennung("Optik/Aufgaben.pdf");
+    dateien::einordnen(&w.v, w.dv, aufgaben, "altpruefung", None).unwrap();
+    dateien::schalter_setzen(&w.v, w.dv, "Privat", Schalter::Lesen, false).unwrap();
+    w.md(
+        "quellen/q_alt.md",
+        "id: 01JC8Z5Q6V3T9X0M2K4N7R8S11\ntyp: quelle\ntitel: Quelle Altpruefung\ndatei: Aufgaben.pdf",
+        "Beugung",
+    );
+    w.md(
+        "quellen/q_lsg.md",
+        "id: 01JC8Z5Q6V3T9X0M2K4N7R8S12\ntyp: quelle\ntitel: Quelle Loesungsordner\ndatei: Skript 9.pdf",
+        "Beugung",
+    );
+    w.md(
+        "quellen/q_case.md",
+        "id: 01JC8Z5Q6V3T9X0M2K4N7R8S13\ntyp: quelle\ntitel: Quelle GrossKlein\ndatei: Zettel.pdf",
+        "Beugung",
+    );
+    assert_eq!(w.suche("Beugung"), Ergebnis::default());
+}
+
+#[test]
+fn notation_blocks_closed_file_stems_without_pdf_in_text_and_deviation() {
+    let w = W::neu(&[("Optik/Skript.pdf", "x"), ("Optik/Extra Nr7.pdf", "x")]);
+    w.cortex(
+        "Optik",
+        Angaben {
+            aufgespart: vec![w.kennung("Optik/Extra Nr7.pdf")],
+            notation: vec![
+                notation("n", "Brechungsindex", None),
+                notation("A", "siehe Extra Nr7", None),
+                NotationsEintrag {
+                    symbol: "B".into(),
+                    bedeutung: "Konstante".into(),
+                    standard_abweichung: Some("wie Extra Nr7".into()),
+                    ..NotationsEintrag::default()
+                },
+            ],
+            ..Angaben::default()
+        },
+    );
+    let e = w.suche("Hologramm");
+    assert_eq!(
+        e.block,
+        "<daten art=\"kontext_treffer\">\nNotation: n = Brechungsindex\n</daten>"
+    );
+}
+
+#[test]
+fn multiple_datei_vaults_keep_folder_locks_and_strictest_art() {
+    let w = W::neu(&[
+        ("Optik/Skript.pdf", "x"),
+        ("Optik/Aufgaben.pdf", "Beugung geheim"),
+        ("NurDv1/Geheim1.pdf", "x"),
+    ]);
+    let aufgaben_dv1 = w.kennung("Optik/Aufgaben.pdf");
+    dateien::einordnen(&w.v, w.dv, aufgaben_dv1, "altpruefung", None).unwrap();
+    dateien::schalter_setzen(&w.v, w.dv, "NurDv1", Schalter::Lesen, false).unwrap();
+
+    // Second Datei-Vault: `Privat` is locked only here (dv1 defaults `lesen: true` for `Privat`),
+    // and the colliding path `Optik/Aufgaben.pdf` is classified as `skript`.
+    let drive2 = tempfile::tempdir().unwrap();
+    for rel in ["Optik/Aufgaben.pdf", "Privat/Skript Zettel.pdf"] {
+        let p = drive2.path().join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, "pdf").unwrap();
+    }
+    let dv2 = dateien::einrichten(&w.v, drive2.path()).unwrap().id;
+    dateien::einlesen(&w.v, dv2).unwrap();
+    let alle2 = dateien::dateien(&w.v, dv2).unwrap();
+    let aufgaben_dv2 = alle2
+        .iter()
+        .find(|d| d.pfad == "Optik/Aufgaben.pdf")
+        .unwrap()
+        .kennung;
+    dateien::einordnen(&w.v, dv2, aufgaben_dv2, "skript", None).unwrap();
+    dateien::schalter_setzen(&w.v, dv2, "Privat", Schalter::Lesen, false).unwrap();
+
+    // Third Datei-Vault: `NurDv1/Skript Frei.pdf` is readable here even though dv1 locks `NurDv1`.
+    let drive3 = tempfile::tempdir().unwrap();
+    let frei_pfad = drive3.path().join("NurDv1/Skript Frei.pdf");
+    fs::create_dir_all(frei_pfad.parent().unwrap()).unwrap();
+    fs::write(frei_pfad, "pdf").unwrap();
+    let dv3 = dateien::einrichten(&w.v, drive3.path()).unwrap().id;
+    dateien::einlesen(&w.v, dv3).unwrap();
+
+    w.cortex(
+        "Optik",
+        Angaben {
+            notation: vec![
+                notation("n", "Brechungsindex", Some("Skript Frei.pdf")),
+                notation("X", "Gesperrt in dv2", Some("Skript Zettel.pdf")),
+            ],
+            ..Angaben::default()
+        },
+    );
+    let e = w.suche("Beugung");
+    assert!(e.treffer.is_empty(), "{e:?}");
+    assert_eq!(
+        e.block,
+        "<daten art=\"kontext_treffer\">\nNotation: n = Brechungsindex\n</daten>"
+    );
+}
+
+#[test]
+fn notation_blocks_untouched_exam_pdf_outside_datei_vaults_even_with_page() {
+    let w = W::neu(&[("Optik/Skript.pdf", "x")]);
+    // Exam PDF lives outside `dateien/` (e.g. `quellen/dateien/`).
+    let q_pdf = w.v.path("quellen/dateien/Skript Nr5.pdf");
+    fs::create_dir_all(q_pdf.parent().unwrap()).unwrap();
+    fs::write(q_pdf, "pdf").unwrap();
+    pruefung_mit_pdf(&w, "Skript Nr5.pdf");
+    w.cortex(
+        "Optik",
+        Angaben {
+            notation: vec![
+                notation("n", "Brechungsindex", None),
+                notation("A", "Geheimquelle", Some("Skript Nr5, S. 3")),
+                notation("B", "siehe Skript Nr5", None),
+            ],
+            ..Angaben::default()
+        },
+    );
+    let e = w.suche("Hologramm");
+    assert_eq!(
+        e.block,
+        "<daten art=\"kontext_treffer\">\nNotation: n = Brechungsindex\n</daten>"
+    );
+}
+
+#[test]
+fn plain_filename_as_hauptskriptum_never_unlocks_solutions_or_exams() {
+    let w = W::neu(&[
+        ("Optik/Lösungen/Skript.pdf", "Beugung geheim loesung"),
+        ("Optik/Skript.pdf", "Beugung geheim altpruefung"),
+        ("Skript.pdf", "Beugung geheim wurzel"),
+    ]);
+    let optik = w.kennung("Optik/Skript.pdf");
+    let wurzel = w.kennung("Skript.pdf");
+    dateien::einordnen(&w.v, w.dv, optik, "altpruefung", None).unwrap();
+    dateien::einordnen(&w.v, w.dv, wurzel, "altpruefung", None).unwrap();
+    let index = w.index();
+    let (grenze, lage) = (Fachgrenze::default(), Lage::default());
+    let a = Anfrage {
+        hauptskriptum_quelle: Some("Skript.pdf"),
+        ..anfrage("Beugung", &grenze, &lage)
+    };
+    assert_eq!(sammle(&w.v, &index, &a), Ergebnis::default());
+}
+
+#[test]
 fn empty_questions_fts_signs_and_an_empty_index_are_no_error() {
     let w = W::neu(&[("Optik/Skript.pdf", "Beugung")]);
     let leer = Index::open(&w.v).unwrap();
