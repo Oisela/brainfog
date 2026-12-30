@@ -377,6 +377,7 @@ pub async fn dateien_abgleichen(
     // Like "Jetzt abgleichen": the sign shows the memory step's outcome instead of an old error.
     let fehler = a.fehler.iter().find(|f| f.schritt == "gedaechtnis");
     auto.senden(Botschaft::NachHand(fehler.map(|f| f.text.clone())));
+    crate::index_wache_neu_scannen(&app.state::<AppState>());
     Ok(a)
 }
 
@@ -390,8 +391,15 @@ pub async fn dateien_herunterladen(
 ) -> Result<Id, AbgleichFehler> {
     let h = app.clone();
     crate::tutor::blockierend(move || {
-        let v = aktueller_vault(&h.state::<AppState>())?;
-        Ok(dateien::datei_herunterladen(&v, vault, datei))
+        let state = h.state::<AppState>();
+        let v = aktueller_vault(&state)?;
+        let res = dateien::datei_herunterladen(&v, vault, datei);
+        if let Ok(id) = res {
+            if let Ok(pfad) = dateien::datei_pfad(&v, vault, id) {
+                crate::index_pfad_aktualisieren(&state, v, pfad);
+            }
+        }
+        Ok(res)
     })
     .await
     .map_err(|e| dateien::fehler_einordnen("drive", &e))?
@@ -450,6 +458,19 @@ pub async fn dateien_alle_zustimmen(
     })
 }
 
+pub fn verschieben_von(state: &AppState, vault: Id, datei: Id, nach: &str) -> Result<(), String> {
+    let alt_pfad = aktueller_vault(state)
+        .ok()
+        .and_then(|v| dateien::datei_pfad(&v, vault, datei).ok());
+    with_vault(state, |v| dateien::verschieben(v, vault, datei, nach))?;
+    if let Ok(v) = aktueller_vault(state) {
+        let neu_pfad = dateien::datei_pfad(&v, vault, datei).ok();
+        let pfade: Vec<_> = [alt_pfad, neu_pfad].into_iter().flatten().collect();
+        crate::index_pfade_aktualisieren(state, v, pfade);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn dateien_verschieben(
     state: State<'_, AppState>,
@@ -457,7 +478,7 @@ pub async fn dateien_verschieben(
     datei: Id,
     nach: String,
 ) -> Result<(), String> {
-    with_vault(&state, |v| dateien::verschieben(v, vault, datei, &nach))
+    verschieben_von(&state, vault, datei, &nach)
 }
 
 pub(crate) fn hineinlegen_erlaubt(
@@ -468,7 +489,13 @@ pub(crate) fn hineinlegen_erlaubt(
     ordner: &str,
 ) -> Result<Id, String> {
     let echt = crate::erlaubter_abwurf_pfad(state, abwurf, quelle)?;
-    with_vault(state, |v| dateien::hineinlegen(v, vault, &echt, ordner))
+    let id = with_vault(state, |v| dateien::hineinlegen(v, vault, &echt, ordner))?;
+    if let Ok(v) = aktueller_vault(state) {
+        if let Ok(pfad) = dateien::datei_pfad(&v, vault, id) {
+            crate::index_pfad_aktualisieren(state, v, pfad);
+        }
+    }
+    Ok(id)
 }
 
 /// A file dropped in from outside the app: copied into `ordner`, the original stays.
@@ -594,6 +621,25 @@ pub async fn dateien_lektion(
     with_vault(&state, |v| lern_core::lektion::lesen_datei(v, vault, datei))
 }
 
+pub fn text_schreiben_von(
+    state: &AppState,
+    vault: Id,
+    datei: Id,
+    vorher: &str,
+    text: &str,
+) -> Result<(), String> {
+    crate::schutz::pruefe_text(text)?;
+    with_vault(state, |v| {
+        dateien::text_schreiben(v, vault, datei, vorher, text)
+    })?;
+    if let Ok(v) = aktueller_vault(state) {
+        if let Ok(pfad) = dateien::datei_pfad(&v, vault, datei) {
+            crate::index_pfad_aktualisieren(state, v, pfad);
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn dateien_text_schreiben(
     state: State<'_, AppState>,
@@ -602,10 +648,17 @@ pub async fn dateien_text_schreiben(
     vorher: String,
     text: String,
 ) -> Result<(), String> {
-    crate::schutz::pruefe_text(&text)?;
-    with_vault(&state, |v| {
-        dateien::text_schreiben(v, vault, datei, &vorher, &text)
-    })
+    text_schreiben_von(&state, vault, datei, &vorher, &text)
+}
+
+pub fn notiz_anlegen_von(state: &AppState, vault: Id, pfad: &str) -> Result<Id, String> {
+    let id = with_vault(state, |v| dateien::notiz_anlegen(v, vault, pfad))?;
+    if let Ok(v) = aktueller_vault(state) {
+        if let Ok(ziel) = dateien::datei_pfad(&v, vault, id) {
+            crate::index_pfad_aktualisieren(state, v, ziel);
+        }
+    }
+    Ok(id)
 }
 
 #[tauri::command]
@@ -614,7 +667,7 @@ pub async fn dateien_notiz_anlegen(
     vault: Id,
     pfad: String,
 ) -> Result<Id, String> {
-    with_vault(&state, |v| dateien::notiz_anlegen(v, vault, &pfad))
+    notiz_anlegen_von(&state, vault, &pfad)
 }
 
 #[tauri::command]
@@ -1369,6 +1422,126 @@ mod tests {
             b"geheim"
         );
     }
+
+    #[test]
+    fn dateien_notiz_speichern_verschieben_und_import_aktualisieren_such_index_sofort() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gedaechtnis = tmp.path().join("vault");
+        let v = Vault::init(&gedaechtnis).unwrap();
+        v.set_device("pc").unwrap();
+        std::fs::create_dir_all(gedaechtnis.join("notizen")).unwrap();
+        std::fs::create_dir_all(gedaechtnis.join("archiv")).unwrap();
+
+        let state = AppState::default();
+        open_vault(&state, &gedaechtnis).unwrap();
+        *state.such_index.lock().unwrap() = Some(lern_core::index::Index::open(&v).unwrap());
+
+        // Datei-Vault rooted at the Gedächtnis-Vault so created/saved/moved/imported notes are indexed.
+        let dv = with_vault(&state, |vault| dateien::einrichten(vault, &gedaechtnis))
+            .unwrap()
+            .id;
+
+        let note_id = notiz_anlegen_von(&state, dv, "notizen/idx03.md").unwrap();
+        let start = std::time::Instant::now();
+        text_schreiben_von(
+            &state,
+            dv,
+            note_id,
+            "",
+            "# Wellenpaket\nWellenpaket_IDX03 Dispersion\n",
+        )
+        .unwrap();
+
+        let budget = std::time::Duration::from_millis(250);
+        let treffer = loop {
+            let hits = state
+                .such_index
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .search_fast("Wellenpaket_IDX03", 10)
+                .unwrap();
+            if hits.iter().any(|h| h.pfad == "notizen/idx03.md") {
+                break hits;
+            }
+            assert!(
+                start.elapsed() < budget,
+                "Notiz-Text nach text_schreiben nicht innerhalb {budget:?} im such_index"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(treffer[0].pfad, "notizen/idx03.md");
+
+        // Moving removes the old path and indexes the new path immediately.
+        let start_move = std::time::Instant::now();
+        verschieben_von(&state, dv, note_id, "archiv/idx03.md").unwrap();
+        loop {
+            let hits = state
+                .such_index
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .search_fast("Wellenpaket_IDX03", 10)
+                .unwrap();
+            if hits.len() == 1 && hits[0].pfad == "archiv/idx03.md" {
+                break;
+            }
+            assert!(
+                start_move.elapsed() < budget,
+                "Verschobene Notiz nicht innerhalb {budget:?} im such_index aktualisiert: {hits:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        // Importing a dropped `.md` file into the vault indexes it immediately.
+        let draussen = tempfile::tempdir().unwrap();
+        let import_src = draussen.path().join("import_idx03.md");
+        std::fs::write(&import_src, "# Import\nHamiltonian_IDX03\n").unwrap();
+        let abwurf = crate::AbwurfPfade::default();
+        abwurf.merken(std::slice::from_ref(&import_src));
+        let start_imp = std::time::Instant::now();
+        hineinlegen_erlaubt(&state, &abwurf, dv, &import_src, "notizen").unwrap();
+        loop {
+            let hits = state
+                .such_index
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .search_fast("Hamiltonian_IDX03", 10)
+                .unwrap();
+            if hits.iter().any(|h| h.pfad == "notizen/import_idx03.md") {
+                break;
+            }
+            assert!(
+                start_imp.elapsed() < budget,
+                "Importierte Notiz nicht innerhalb {budget:?} im such_index"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        // Saving a note in an external Datei-Vault outside the Gedächtnis-Vault stays harmless.
+        let extern_dir = tempfile::tempdir().unwrap();
+        let ext_dv = with_vault(&state, |vault| {
+            dateien::einrichten(vault, extern_dir.path())
+        })
+        .unwrap()
+        .id;
+        let ext_id = notiz_anlegen_von(&state, ext_dv, "extern.md").unwrap();
+        text_schreiben_von(&state, ext_dv, ext_id, "", "# Extern\nDraussenNur\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(state
+            .such_index
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .search_fast("DraussenNur", 10)
+            .unwrap()
+            .is_empty());
+    }
 }
 
 /// NO6: where a folder stands (Cortex, inside one, can become one), for its right-click menu.
@@ -1399,9 +1572,17 @@ pub async fn cortex_einrichten(
     ordner: String,
     angaben: lern_core::cortex::Angaben,
 ) -> Result<lern_core::cortex::Cortex, String> {
-    with_vault(&state, |v| {
+    let res = with_vault(&state, |v| {
         lern_core::cortex::einrichten(v, vault, &ordner, angaben)
-    })
+    })?;
+    if let Ok(v) = aktueller_vault(&state) {
+        crate::index_pfad_aktualisieren(
+            &state,
+            v,
+            std::path::PathBuf::from(lern_core::cortex::ORDNER),
+        );
+    }
+    Ok(res)
 }
 
 /// NO6: takes the Cortex away; files, answers and learning state stay.
@@ -1432,11 +1613,18 @@ async fn cortex_auffrischen_von(
     ordner: String,
 ) -> Result<lern_core::cortex::AuffrischenErgebnis, String> {
     let v = aktueller_vault(state)?;
+    let v_idx = v.clone();
     // Disk scan (`einlesen_im_ordner`) runs off the async worker threads.
-    crate::tutor::blockierend(move || {
+    let res = crate::tutor::blockierend(move || {
         lern_core::cortex::cortex_auffrischen(&v, vault, &ordner).map_err(crate::core_err)
     })
-    .await
+    .await?;
+    crate::index_pfad_aktualisieren(
+        state,
+        v_idx,
+        std::path::PathBuf::from(lern_core::cortex::ORDNER),
+    );
+    Ok(res)
 }
 
 /// CX1: lists persistent learning rules for a Cortex.

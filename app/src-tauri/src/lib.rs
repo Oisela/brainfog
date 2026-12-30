@@ -7,8 +7,9 @@ mod sync_v2;
 pub mod update;
 
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, FixedOffset, Local, NaiveDate};
 use lern_core::ablauf::{AblaufFehler, Phase};
@@ -130,6 +131,12 @@ pub struct AppState {
     git_lauf: std::sync::Arc<Mutex<()>>,
     /// Active UI language (`"de"` or `"en"`). Empty defaults to `"de"`.
     sprache: Mutex<String>,
+    /// Background file watcher keeping `<vault>/.lern/index.sqlite` in sync with disk edits.
+    pub(crate) index_wache: Mutex<Option<lern_core::watch::Watcher>>,
+    /// Shared WAL search index handle for instant reads and targeted incremental `update_path`.
+    pub(crate) such_index: Arc<Mutex<Option<lern_core::index::Index>>>,
+    /// Bumped on vault switch, backup restore, and exit so late async tasks drop stale handles.
+    index_gen: Arc<AtomicU64>,
 }
 
 pub(crate) use ipc_text::{lokal, lokal_async, uebersetze};
@@ -342,11 +349,16 @@ pub fn open_vault(state: &AppState, path: &Path) -> lern_core::Result<VaultSumma
     })?;
     let neu_root = vault.root().to_path_buf();
     inspektor::setze_vault_root(Some(neu_root.clone()));
-    let alter_vault = state
-        .vault
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .replace(vault);
+    // Drop the old vault's watcher and SQLite handle before publishing the new vault, bump
+    // `index_gen` under `state.vault`'s lock with the swap, and reset once more afterwards.
+    index_zuruecksetzen(state);
+    let alter_vault = {
+        let mut guard = state.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let alt = guard.replace(vault);
+        state.index_gen.fetch_add(1, Ordering::AcqRel);
+        alt
+    };
+    index_zuruecksetzen(state);
     if let Some(alt) = alter_vault.as_ref() {
         if alt.root() != neu_root {
             lern_mcp::index_cache_schliessen(alt.root());
@@ -361,6 +373,205 @@ pub fn open_vault(state: &AppState, path: &Path) -> lern_core::Result<VaultSumma
         beende_lektion(alt);
     }
     Ok(summary)
+}
+
+fn spawn_index_arbeit(f: impl FnOnce() + Send + 'static) {
+    if let Ok(rt) = tokio::runtime::Handle::try_current() {
+        rt.spawn_blocking(f);
+    } else {
+        tauri::async_runtime::spawn_blocking(f);
+    }
+}
+
+/// Drops the running index watcher and shared SQLite handle, and invalidates any in-flight
+/// async startup or incremental update for the previous vault.
+pub(crate) fn index_zuruecksetzen(state: &AppState) {
+    state.index_gen.fetch_add(1, Ordering::AcqRel);
+    // Drop the watcher first so its worker stops touching SQLite before the shared handle closes.
+    let alt_wache = state
+        .index_wache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    drop(alt_wache);
+    let alt_index = state
+        .such_index
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    drop(alt_index);
+}
+
+/// Reads `index_gen` under `state.vault`'s lock only if `vault` is still the active vault,
+/// preventing a TOCTOU race where a stale task picks up a newly switched vault's generation.
+fn aktuelle_index_gen(state: &AppState, vault: &Vault) -> Option<u64> {
+    let guard = state.vault.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .as_ref()
+        .is_some_and(|v| v.root() == vault.root())
+        .then(|| state.index_gen.load(Ordering::Acquire))
+}
+
+/// Starts the shared WAL search index and background file watcher off the UI thread.
+pub(crate) fn index_wache_starten<R: tauri::Runtime>(app: &tauri::AppHandle<R>, vault: Vault) {
+    let state = app.state::<AppState>();
+    let Some(gen) = aktuelle_index_gen(&state, &vault) else {
+        return;
+    };
+    let app_bg = app.clone();
+    spawn_index_arbeit(move || {
+        let state = app_bg.state::<AppState>();
+        if state.index_gen.load(Ordering::Acquire) != gen
+            || !vault.root().join("vault.json").is_file()
+        {
+            return;
+        }
+        match lern_core::index::Index::open(&vault) {
+            Ok(idx) => {
+                let mut guard = state.such_index.lock().unwrap_or_else(|e| e.into_inner());
+                let ueberz = if state.index_gen.load(Ordering::Acquire) == gen && guard.is_none() {
+                    *guard = Some(idx);
+                    None
+                } else {
+                    Some(idx)
+                };
+                drop(guard);
+                drop(ueberz);
+            }
+            Err(e) => eprintln!("Suchindex nicht geöffnet: {e}"),
+        }
+        if state.index_gen.load(Ordering::Acquire) != gen {
+            return;
+        }
+        // `Watcher::start` registers the OS watch and runs the initial incremental `refresh()`.
+        match lern_core::watch::Watcher::start(
+            &vault,
+            lern_core::watch::WatchOptions::default(),
+            |_| {},
+            |e| eprintln!("Suchindex-Wache: {e}"),
+        ) {
+            Ok(wache) => {
+                let mut guard = state.index_wache.lock().unwrap_or_else(|e| e.into_inner());
+                let abwerfen = if state.index_gen.load(Ordering::Acquire) == gen {
+                    guard.replace(wache)
+                } else {
+                    Some(wache)
+                };
+                drop(guard);
+                drop(abwerfen);
+            }
+            Err(e) => {
+                eprintln!("Suchindex ohne Dateiwache: {e}");
+                let mut guard = state.such_index.lock().unwrap_or_else(|e| e.into_inner());
+                if state.index_gen.load(Ordering::Acquire) == gen {
+                    if let Some(idx) = guard.as_mut() {
+                        if let Err(re) = idx.refresh() {
+                            eprintln!("Initialer Suchindex-Abgleich fehlgeschlagen: {re}");
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn pfad_fuer_index(vault: &Vault, pfad: &Path) -> Option<PathBuf> {
+    let rel = if !pfad.is_absolute() {
+        pfad.to_path_buf()
+    } else if let Ok(rel) = pfad.strip_prefix(vault.root()) {
+        rel.to_path_buf()
+    } else if let Some(rel) = std::path::absolute(vault.root())
+        .ok()
+        .and_then(|r| pfad.strip_prefix(&r).ok().map(Path::to_path_buf))
+    {
+        rel
+    } else {
+        let root_canon = vault.root().canonicalize().ok()?;
+        let pfad_canon = pfad.canonicalize().ok().or_else(|| {
+            let parent = pfad.parent()?.canonicalize().ok()?;
+            Some(parent.join(pfad.file_name()?))
+        })?;
+        pfad_canon.strip_prefix(&root_canon).ok()?.to_path_buf()
+    };
+    (!rel.as_os_str().is_empty()).then_some(rel)
+}
+
+/// Schedules targeted incremental `update_path` calls on `AppState.such_index` off the caller's
+/// thread. Paths outside the Gedächtnis-Vault and updates for a replaced vault are ignored.
+pub(crate) fn index_pfade_aktualisieren(state: &AppState, vault: Vault, pfade: Vec<PathBuf>) {
+    let Some(gen) = aktuelle_index_gen(state, &vault) else {
+        return;
+    };
+    let ziele: Vec<PathBuf> = pfade
+        .into_iter()
+        .filter_map(|p| pfad_fuer_index(&vault, &p))
+        .collect();
+    if ziele.is_empty() {
+        return;
+    }
+    let such_index = state.such_index.clone();
+    let index_gen = state.index_gen.clone();
+    spawn_index_arbeit(move || {
+        let mut guard = such_index.lock().unwrap_or_else(|e| e.into_inner());
+        if index_gen.load(Ordering::Acquire) != gen {
+            return;
+        }
+        if guard.is_none() {
+            match lern_core::index::Index::open(&vault) {
+                Ok(idx) => {
+                    if index_gen.load(Ordering::Acquire) != gen {
+                        drop(guard);
+                        drop(idx);
+                        return;
+                    }
+                    *guard = Some(idx);
+                }
+                Err(e) => {
+                    eprintln!("Suchindex nicht geöffnet: {e}");
+                    return;
+                }
+            }
+        }
+        if let Some(idx) = guard.as_mut() {
+            for pfad in ziele {
+                if index_gen.load(Ordering::Acquire) != gen {
+                    return;
+                }
+                if let Err(e) = idx.update_path(&pfad) {
+                    eprintln!(
+                        "Suchindex-Aktualisierung für {} fehlgeschlagen: {e}",
+                        pfad.display()
+                    );
+                }
+            }
+        }
+    });
+}
+
+pub(crate) fn index_pfad_aktualisieren(state: &AppState, vault: Vault, pfad: PathBuf) {
+    index_pfade_aktualisieren(state, vault, vec![pfad]);
+}
+
+/// Asks the running file watcher for a full comparison (e.g. after a git sync pull).
+pub(crate) fn index_wache_neu_scannen(state: &AppState) {
+    let guard = state.index_wache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(wache) = guard.as_ref() {
+        wache.rescan();
+    }
+}
+
+/// Derives `.lern/skript-cache/<hash>.json` from `pdftext::index_pfad` so both use the exact
+/// same source hash without duplicating hashing logic.
+pub(crate) fn skript_cache_index_pfad(quelle: &str) -> PathBuf {
+    let pdf_pfad = lern_core::pdftext::index_pfad(quelle);
+    if let Some(hash) = pdf_pfad
+        .strip_prefix(".lern/pdf-text/")
+        .and_then(|s| s.strip_suffix(".jsonl"))
+    {
+        PathBuf::from(format!(".lern/skript-cache/{hash}.json"))
+    } else {
+        PathBuf::from(".lern/skript-cache")
+    }
 }
 
 /// Opens the vault from `LERN_VAULT` at start, but only a test vault: other scripts use the same
@@ -403,6 +614,7 @@ fn oeffnen_und_wachen<R: tauri::Runtime>(
     buehne::starten(app, vault.clone());
     datei_edit::starten(app, vault.clone());
     tutor::ausgaben_wache_starten(app, &vault);
+    index_wache_starten(app, vault.clone());
     Ok((summary, vault))
 }
 
@@ -1024,15 +1236,25 @@ pub fn sende_feedback(
     }
 }
 
-/// Stops all running background tasks and clears vault-dependent caches on vault switch, backup
-/// restore, or exit so nothing writes into a closed or replaced vault.
-pub(crate) fn hintergrund_stoppen(app: &tauri::AppHandle) {
+fn hintergrund_tasks_stoppen(app: &tauri::AppHandle) {
     app.state::<tutor::TutorState>().frei_abbrechen();
     app.state::<bauen::BauState>().alle_abbrechen();
     tutor_lektion::alle_beenden();
     #[cfg(feature = "sprache")]
     live::stop_session(&app.state::<live::LiveState>());
     app.state::<schreiben::SchreibState>().leeren();
+}
+
+/// Stops all running background tasks and clears vault-dependent caches (including index watcher
+/// and SQLite handle) on backup restore or exit so nothing writes into a closed or replaced vault.
+pub(crate) fn hintergrund_stoppen(app: &tauri::AppHandle) {
+    hintergrund_tasks_stoppen(app);
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(v) = aktueller_vault(&state) {
+            lern_mcp::index_cache_schliessen(v.root());
+        }
+        index_zuruecksetzen(&state);
+    }
 }
 
 // Errors cross the IPC boundary as the core's plain text; the UI adds the German context.
@@ -1045,7 +1267,8 @@ async fn vault_open(
     path: String,
 ) -> Result<VaultSummary, String> {
     let (summary, vault) = oeffnen_und_wachen(&app, Path::new(&path))?;
-    hintergrund_stoppen(&app);
+    // `oeffnen_und_wachen` already reset the old index/watcher and started the new one.
+    hintergrund_tasks_stoppen(&app);
     // The exchanges belong to a lesson of the old vault.
     tutor.vergiss();
     // F-BAK2: the daily backup happens on the first open of the day, in the background.
@@ -5014,7 +5237,7 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
             ("buehne.rs", "buehne_link_oeffnen"),
             ("neu.rs", "neu_abhaken"),
             ("bauen.rs", "bau_abbrechen"),
-            ("tutor_frei.rs", "tutor_frei_abbrechen"),
+            ("tutor_frei/mod.rs", "tutor_frei_abbrechen"),
             ("geraete.rs", "geraete_pegel_stopp"),
             ("geraete.rs", "geraete_waehlen"),
         ];
@@ -5160,6 +5383,176 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
         assert_eq!(
             lektion_starten_mit(&state, &id, Some("unbekannt"), None, 0.0).unwrap_err(),
             "Unbekannte Stufe \"unbekannt\"."
+        );
+    }
+
+    fn warte_auf_treffer(
+        state: &AppState,
+        suche: &str,
+        timeout: std::time::Duration,
+        bedingung: impl Fn(&[lern_core::index::Hit]) -> bool,
+    ) -> Vec<lern_core::index::Hit> {
+        let start = std::time::Instant::now();
+        loop {
+            let treffer = state
+                .such_index
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .and_then(|idx| idx.search_fast(suche, 10).ok())
+                .unwrap_or_default();
+            if bedingung(&treffer) {
+                return treffer;
+            }
+            assert!(
+                start.elapsed() < timeout,
+                "Index-Suche nach {suche:?} erfüllte Bedingung nicht innerhalb {timeout:?}; letzter Stand: {treffer:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn oeffnen_und_wachen_startet_index_wache_asynchron_und_wechselt_sauber() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        app.manage(buehne::BuehneState::default());
+        app.manage(brett::BrettState::default());
+        app.manage(tutor::AusgabenWacheState::default());
+        let app = app.handle();
+        let state = app.state::<AppState>();
+
+        let dir_a = tempfile::tempdir().unwrap();
+        Vault::init(dir_a.path()).unwrap();
+        std::fs::create_dir_all(dir_a.path().join("notizen")).unwrap();
+        std::fs::write(
+            dir_a.path().join("notizen/a.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1A\ntyp: notiz\nschema: 1\ntitel: A\n---\nQuantenmechanik_Alpha\n",
+        )
+        .unwrap();
+
+        let dir_b = tempfile::tempdir().unwrap();
+        Vault::init(dir_b.path()).unwrap();
+        std::fs::create_dir_all(dir_b.path().join("notizen")).unwrap();
+        std::fs::write(
+            dir_b.path().join("notizen/b.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1B\ntyp: notiz\nschema: 1\ntitel: B\n---\nThermodynamik_Beta\n",
+        )
+        .unwrap();
+
+        oeffnen_und_wachen(app, dir_a.path()).unwrap();
+        let treffer_a = warte_auf_treffer(
+            &state,
+            "Quantenmechanik_Alpha",
+            std::time::Duration::from_secs(5),
+            |t| t.iter().any(|h| h.pfad == "notizen/a.md"),
+        );
+        assert_eq!(treffer_a[0].pfad, "notizen/a.md");
+
+        // Wait until background watcher is attached, then verify live FS edit reaches shared WAL index.
+        let wache_start = std::time::Instant::now();
+        while state.index_wache.lock().unwrap().is_none() {
+            assert!(
+                wache_start.elapsed() < std::time::Duration::from_secs(5),
+                "index_wache wurde nicht gestartet"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        std::fs::write(
+            dir_a.path().join("notizen/live.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1C\ntyp: notiz\nschema: 1\ntitel: Live\n---\nSuperposition_LiveWatch\n",
+        )
+        .unwrap();
+        warte_auf_treffer(
+            &state,
+            "Superposition_LiveWatch",
+            std::time::Duration::from_secs(5),
+            |t| t.iter().any(|h| h.pfad == "notizen/live.md"),
+        );
+
+        // Switching to Vault B cleanly replaces both watcher and shared SQLite handle.
+        oeffnen_und_wachen(app, dir_b.path()).unwrap();
+        warte_auf_treffer(
+            &state,
+            "Thermodynamik_Beta",
+            std::time::Duration::from_secs(5),
+            |t| t.iter().any(|h| h.pfad == "notizen/b.md"),
+        );
+        let alt_treffer = state
+            .such_index
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .search_fast("Quantenmechanik_Alpha", 10)
+            .unwrap();
+        assert!(
+            alt_treffer.is_empty(),
+            "alter Vault darf im neuen Index nicht auftauchen: {alt_treffer:?}"
+        );
+
+        // Reset (used on Backup-Restore and App-Exit) drops watcher and SQLite handle cleanly.
+        index_zuruecksetzen(&state);
+        assert!(state.index_wache.lock().unwrap().is_none());
+        assert!(state.such_index.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn index_zuruecksetzen_verwirft_veralteten_pfad_update() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        let app = app.handle();
+        let state = app.state::<AppState>();
+
+        let dir_a = tempfile::tempdir().unwrap();
+        let vault_a = Vault::init(dir_a.path()).unwrap();
+        std::fs::write(
+            dir_a.path().join("fremd.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1D\ntyp: notiz\nschema: 1\ntitel: Fremd\n---\nAltVaultText\n",
+        )
+        .unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        Vault::init(dir_b.path()).unwrap();
+
+        open_vault(&state, dir_a.path()).unwrap();
+        let gen_vorher = state.index_gen.load(Ordering::Acquire);
+
+        // Hold `such_index` while Vault A is still active so `index_pfad_aktualisieren` passes
+        // `aktuelle_index_gen` and spawns its blocking task, then switch to Vault B mid-flight.
+        let such_guard = state.such_index.lock().unwrap();
+        index_pfad_aktualisieren(
+            &state,
+            vault_a.clone(),
+            std::path::PathBuf::from("fremd.md"),
+        );
+
+        let app_bg = app.clone();
+        let pfad_b = dir_b.path().to_path_buf();
+        let wechsel = std::thread::spawn(move || {
+            open_vault(&app_bg.state::<AppState>(), &pfad_b).unwrap();
+        });
+        let warte_start = std::time::Instant::now();
+        while state.index_gen.load(Ordering::Acquire) == gen_vorher {
+            assert!(
+                warte_start.elapsed() < std::time::Duration::from_secs(5),
+                "open_vault hat index_gen nicht erhoeht"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        drop(such_guard);
+        wechsel.join().unwrap();
+
+        // Also test a delayed `index_wache_starten` carrying Vault A after Vault B is open.
+        index_wache_starten(app, vault_a);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(
+            state.such_index.lock().unwrap().is_none(),
+            "veraltetes Update oder verspaeteter Start darf keinen Handle fuer alten Vault oeffnen"
+        );
+        assert!(
+            state.index_wache.lock().unwrap().is_none(),
+            "verspaetetes index_wache_starten darf keinen Watcher fuer alten Vault starten"
         );
     }
 }
