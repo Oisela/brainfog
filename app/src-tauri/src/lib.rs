@@ -5014,7 +5014,7 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
             ("buehne.rs", "buehne_link_oeffnen"),
             ("neu.rs", "neu_abhaken"),
             ("bauen.rs", "bau_abbrechen"),
-            ("tutor_frei.rs", "tutor_frei_abbrechen"),
+            ("tutor_frei/mod.rs", "tutor_frei_abbrechen"),
             ("geraete.rs", "geraete_pegel_stopp"),
             ("geraete.rs", "geraete_waehlen"),
         ];

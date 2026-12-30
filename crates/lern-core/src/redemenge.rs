@@ -19,6 +19,11 @@ pub const ANSAGE_ZEICHEN: usize = 160;
 /// About one turn in this many may bring a small joke while waiting (feedback 5. 12.: „nur
 /// wenig, ein Mal zufällig“). The die is cast in code, not by the model.
 pub const WITZ_JEDE: u64 = 8;
+/// Short per-turn override appended behind the cached system prompt when [`witz_erlaubt`] triggers,
+/// keeping the system prompt byte-identical across turns for prompt caching.
+pub const WITZ_HINWEIS: &str =
+    "Abweichend von „diesmal keine Witze“ oben: beim Nachschauen darfst du diesmal eine kurze \
+     lockere Bemerkung oder einen kleinen Witz zum Stoff machen, höchstens einen.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -147,6 +152,11 @@ pub fn abschnitt_jetzt(vault: &Vault) -> String {
 /// About one turn in [`WITZ_JEDE`]. Spread with a multiplier, so turns a few ms apart differ.
 pub fn witz_erlaubt(wurf: u64) -> bool {
     wurf.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32 < (1u64 << 32) / WITZ_JEDE
+}
+
+/// Returns [`WITZ_HINWEIS`] when [`witz_erlaubt`] triggers for `wurf`.
+pub fn witz_hinweis(wurf: u64) -> Option<&'static str> {
+    witz_erlaubt(wurf).then_some(WITZ_HINWEIS)
 }
 
 fn normal(text: &str) -> String {
@@ -419,5 +429,14 @@ mod tests {
         assert!(!ist_aktion("Tippfehler auf Seite 3"));
         assert!(!ist_aktion("Die Aufgabe auf dem Blatt"));
         assert!(ist_aktion("Mach das PDF auf"));
+    }
+
+    #[test]
+    fn witz_hinweis_follows_witz_erlaubt() {
+        let mit = (0..1000u64).find(|&w| witz_erlaubt(w)).unwrap();
+        let ohne = (0..1000u64).find(|&w| !witz_erlaubt(w)).unwrap();
+        assert_eq!(witz_hinweis(mit), Some(WITZ_HINWEIS));
+        assert_eq!(witz_hinweis(ohne), None);
+        assert!(WITZ_HINWEIS.contains("diesmal keine Witze"));
     }
 }
