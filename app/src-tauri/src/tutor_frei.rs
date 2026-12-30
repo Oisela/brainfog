@@ -1348,7 +1348,17 @@ fn frage_kontext_mit(
     jetzt: DateTime<FixedOffset>,
     bild_status: Option<&BrettBildStatus>,
 ) -> String {
+    frage_kontext_mit_skript(vault, k, jetzt, bild_status).0
+}
+
+fn frage_kontext_mit_skript(
+    vault: &Vault,
+    k: &FreiKontext,
+    jetzt: DateTime<FixedOffset>,
+    bild_status: Option<&BrettBildStatus>,
+) -> (String, Option<(String, String)>) {
     let mut text = kontext_text_mit(vault, k, bild_status);
+    let mut skript_hinweis: Option<(String, String)> = None;
     if matches!(k.ansicht.as_str(), EXPLORER | TUTOR) {
         let pdf = wobinich::wo_bin_ich(vault, jetzt).ok().and_then(|w| {
             let app = w.app?;
@@ -1369,6 +1379,7 @@ fn frage_kontext_mit(
             if let Ok(Some(skript)) = lern_core::cortex::skript_hinweis_fuer_tutor(vault, cortex) {
                 text.push('\n');
                 text.push_str(&skript);
+                skript_hinweis = Some((cortex.to_string(), skript));
             }
             if let Some(brief) =
                 lern_core::sitzung_steckbrief::klartext_fuer_tutor(vault, Some(cortex))
@@ -1410,7 +1421,7 @@ fn frage_kontext_mit(
         text.push('\n');
         text.push_str(&z);
     }
-    text
+    (text, skript_hinweis)
 }
 
 /// What the core reads a kind from: only a question he typed, never an order of the core for a
@@ -1440,17 +1451,17 @@ fn runden_kontext(
     frage: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> String {
-    runden_kontext_mit(vault, k, frage, jetzt, None)
+    runden_kontext_mit_skript(vault, k, frage, jetzt, None).0
 }
 
-fn runden_kontext_mit(
+fn runden_kontext_mit_skript(
     vault: &Vault,
     k: &FreiKontext,
     frage: &str,
     jetzt: DateTime<FixedOffset>,
     bild_status: Option<&BrettBildStatus>,
-) -> String {
-    let mut text = frage_kontext_mit(vault, k, jetzt, bild_status);
+) -> (String, Option<(String, String)>) {
+    let (mut text, skript_hinweis) = frage_kontext_mit_skript(vault, k, jetzt, bild_status);
     // Not for an order of the core: the round that prepares must not read that it already runs.
     if !frage.is_empty() {
         text.push_str(&vorbereitungen_zeilen(vault, jetzt));
@@ -1458,13 +1469,14 @@ fn runden_kontext_mit(
     if k.ansicht == TUTOR && !k.schnell {
         text.push_str(&bretter::arten::auftrag_hinweis(frage));
     }
-    text
+    (text, skript_hinweis)
 }
 
-/// The text of the open `.md`/`.tex` file, so the tutor answers without `datei_lesen` first.
+/// The text of the open `.md`/`.tex` file plus whether it was truncated (`gekuerzt`), so the tutor
+/// answers without `datei_lesen` first and Glasbox reports the real truncation status.
 /// In Dateien it always goes along, also with a lesson left open on the board beside it.
 /// `None` without one, in a lesson, for another kind of file and where the tutor may not read.
-fn datei_inhalt(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Option<String> {
+fn datei_inhalt(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Option<(String, bool)> {
     if zweck != Zweck::Gespraech || !(k.frei || k.ansicht == EXPLORER) {
         return None;
     }
@@ -1484,17 +1496,21 @@ fn datei_inhalt(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Option<String> 
     } else {
         "vollständig, `datei_lesen` ist dafür nicht nötig"
     };
-    Some(format!("\nInhalt von {pfad} ({umfang}):\n{text}\n"))
+    Some((
+        format!("\nInhalt von {pfad} ({umfang}):\n{text}\n"),
+        gekuerzt,
+    ))
 }
 
-/// The open file as an exchange before the question. The CLI takes the context as an argument, and
-/// Windows allows 32 767 characters for all of them; the conversation goes through stdin.
+/// Wraps an already loaded file context as a synthetic exchange before the question. The CLI takes
+/// the context as an argument, and Windows allows 32 767 characters for all of them; the
+/// conversation goes through stdin.
 #[cfg(feature = "abo-motor")]
-fn datei_austausch(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Option<Austausch> {
-    datei_inhalt(vault, k, zweck).map(|inhalt| Austausch {
+fn datei_austausch_aus(inhalt: &str) -> Austausch {
+    Austausch {
         frage: lern_core::dialog::datenblock("datei", inhalt.trim()),
         antwort: "Gelesen.".into(),
-    })
+    }
 }
 
 /// Whether a typed question stands in the free chat or beside the file editor, not inside a
@@ -2592,10 +2608,10 @@ pub(crate) fn baue_assembler_vorlauf(
     vault: &Vault,
     kontext: &FreiKontext,
     zweck: Zweck,
-    kontext_text: &str,
-    datei_text: &str,
-    verlauf_gesamt: usize,
-    verlauf_gesendet: usize,
+    skript_hinweis: Option<(&str, &str)>,
+    datei: Option<(&str, bool)>,
+    verlauf_verworfen: usize,
+    verlauf_verworfen_bytes: usize,
     didaktik_aktiv: bool,
     mut kandidaten: Vec<lern_core::assembler_abgleich::KandidatEintrag>,
     mut verdicts: Vec<lern_core::assembler_abgleich::SteuerungsVerdict>,
@@ -2621,43 +2637,35 @@ pub(crate) fn baue_assembler_vorlauf(
         }
     }
 
-    let mut skript_text = String::new();
-    if let Some(cortex) = skills::cortex_aus_kontext(vault, kontext_text) {
-        if let Ok(Some(skript)) = lern_core::cortex::skript_hinweis_fuer_tutor(vault, &cortex) {
-            kandidaten.push(KandidatEintrag {
-                gedaechtnis: GedaechtnisId::G4,
-                quelle: format!("cortex:{cortex}"),
-                titel: "Skript-Hinweis".into(),
-                status: KandidatStatus::Geladen,
-                tokens: schaetze_prompt_tokens(skript.len()),
-                grund: None,
-                detail: None,
-            });
-            skript_text.push_str(&skript);
-        }
-    }
-    if !datei_text.is_empty() {
-        let gekuerzt = datei_text.contains("gekürzt");
+    if let Some((cortex, skript)) = skript_hinweis {
         kandidaten.push(KandidatEintrag {
             gedaechtnis: GedaechtnisId::G4,
-            quelle: "offene-datei".into(),
-            titel: "Offene Datei".into(),
-            status: if gekuerzt {
-                KandidatStatus::Gekuerzt
-            } else {
-                KandidatStatus::Geladen
-            },
-            tokens: schaetze_prompt_tokens(datei_text.len()),
+            quelle: format!("cortex:{cortex}"),
+            titel: "Skript-Hinweis".into(),
+            status: KandidatStatus::Geladen,
+            tokens: schaetze_prompt_tokens(skript.len()),
             grund: None,
             detail: None,
         });
-        if !skript_text.is_empty() {
-            skript_text.push('\n');
+    }
+    if let Some((datei_text, gekuerzt)) = datei {
+        if !datei_text.is_empty() {
+            kandidaten.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G4,
+                quelle: "offene-datei".into(),
+                titel: "Offene Datei".into(),
+                status: if gekuerzt {
+                    KandidatStatus::Gekuerzt
+                } else {
+                    KandidatStatus::Geladen
+                },
+                tokens: schaetze_prompt_tokens(datei_text.len()),
+                grund: None,
+                detail: None,
+            });
         }
-        skript_text.push_str(datei_text);
     }
 
-    let verlauf_verworfen = verlauf_gesamt.saturating_sub(verlauf_gesendet);
     if verlauf_verworfen > 0 {
         let (grund, detail) = if zweck == Zweck::Bauen {
             (Ablehnungsgrund::Phase, "Hintergrund-Bau ohne Chat-Verlauf")
@@ -2672,31 +2680,64 @@ pub(crate) fn baue_assembler_vorlauf(
             quelle: "sitzungen/verlauf".into(),
             titel: format!("{verlauf_verworfen} ältere Verlauf-Züge"),
             status: KandidatStatus::Verworfen,
-            tokens: (verlauf_verworfen as u64).saturating_mul(120),
+            tokens: schaetze_prompt_tokens(verlauf_verworfen_bytes),
             grund: Some(grund),
             detail: Some(detail.into()),
         });
     }
 
     if !didaktik_aktiv {
+        let regie_bytes = lern_core::didaktik_policy::DidaktikState::neu(
+            "",
+            &lern_core::didaktik_policy::LernProfil::default(),
+        )
+        .system_regie()
+        .len();
         kandidaten.push(KandidatEintrag {
             gedaechtnis: GedaechtnisId::G5,
             quelle: "didaktik_policy".into(),
             titel: "Didaktik-Regie".into(),
             status: KandidatStatus::Verworfen,
-            tokens: 180,
+            tokens: schaetze_prompt_tokens(regie_bytes),
             grund: Some(Ablehnungsgrund::Phase),
             detail: Some("In diesem Modus/Schnellpfad inaktiv".into()),
         });
     }
 
-    let no_spoiler_modus = if kontext.blatt.is_some()
-        || kontext
-            .brett
-            .as_ref()
-            .and_then(|b| bretter::plan::stand(vault, &b.id).ok().flatten())
+    let mut loesung_freigegeben = false;
+    let mut hinweis_stufe = 0u64;
+    let no_spoiler_modus = if let Some(blatt_id) = kontext.blatt.as_deref() {
+        let ist_pruefung = blatt_id
+            .parse()
+            .ok()
+            .and_then(|id| objekte::find(vault, id).ok().flatten())
+            .is_some_and(|o| {
+                o.doc.get_str("typ") == Some("pruefung") && o.doc.get_str("art") != Some("uebung")
+            });
+        Some(if ist_pruefung {
+            Modus::Pruefung
+        } else {
+            Modus::Uebung
+        })
+    } else if let Some(brett) = kontext.brett.as_ref().filter(|b| {
+        bretter::plan::stand(vault, &b.id)
+            .ok()
+            .flatten()
             .is_some_and(|p| p.ablauf == "uebung")
-    {
+    }) {
+        if let Ok(teile) = bretter::uebung::teilaufgaben(vault, &brett.id) {
+            if !teile.is_empty() {
+                if let Some(aktuell) = teile.iter().find(|t| t.jetzt) {
+                    loesung_freigegeben = aktuell.zeitdruck
+                        || aktuell.fertig
+                        || matches!(aktuell.ansatz.as_deref(), Some("gezeigt" | "uebersprungen"));
+                    hinweis_stufe = aktuell.hilfe;
+                } else {
+                    loesung_freigegeben = true;
+                    hinweis_stufe = teile.last().map_or(0, |t| t.hilfe);
+                }
+            }
+        }
         Some(Modus::Uebung)
     } else {
         Some(Modus::Erklaeren)
@@ -2708,12 +2749,19 @@ pub(crate) fn baue_assembler_vorlauf(
         .map(|o| o.titel().to_string())
         .unwrap_or_default();
 
+    // `skript_hinweis` and `datei` are transmitted inside `aktueller_zug` (API) or
+    // `aktueller_zug`/`verlauf` (Abo), never as a separate prefix block between `system` and
+    // `verlauf`, so `skript_text` stays empty to avoid double-counting and false prefix breaks.
     AssemblerVorlauf {
-        skript_text,
+        skript_text: String::new(),
         kandidaten,
         verdicts,
         no_spoiler_modus,
         fach,
+        sprachmodus: kontext.vorlesen_an.unwrap_or(false),
+        loesung_freigegeben,
+        endergebnis: None,
+        hinweis_stufe,
     }
 }
 
@@ -3335,7 +3383,7 @@ async fn runde_frei(
             &skill_namen(&vault, &kontext, zweck),
             &geholt,
         ));
-        let text = runden_kontext_mit(
+        let (text, skript_hinweis) = runden_kontext_mit_skript(
             &vault,
             &kontext,
             &auftrag,
@@ -3348,26 +3396,32 @@ async fn runde_frei(
         // callback server, so `denker_fragen` is only advertised on API connections.
         let leitplanken = leitplanken_fuer(&v, &modell, false);
         let didaktik = didaktik_zustand(&vault, &kontext, &verlauf, Some(frage.as_str()), zweck);
-        let verlauf_gesamt = tutor
-            .frei
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .verlauf()
-            .len();
+        let (verlauf_verworfen, verlauf_verworfen_bytes) = {
+            let f = tutor.frei.lock().unwrap_or_else(|e| e.into_inner());
+            let alle = f.verlauf();
+            let verworfen = alle.len().saturating_sub(verlauf.len());
+            let bytes = alle[..verworfen]
+                .iter()
+                .map(|a| a.frage.len() + a.antwort.len())
+                .sum();
+            (verworfen, bytes)
+        };
+        let datei = datei_inhalt(&vault, &kontext, zweck);
         let vorlauf = baue_assembler_vorlauf(
             &vault,
             &kontext,
             zweck,
-            &text,
-            &datei_inhalt(&vault, &kontext, zweck).unwrap_or_default(),
-            verlauf_gesamt,
-            verlauf.len(),
+            skript_hinweis
+                .as_ref()
+                .map(|(c, s)| (c.as_str(), s.as_str())),
+            datei.as_ref().map(|(t, g)| (t.as_str(), *g)),
+            verlauf_verworfen,
+            verlauf_verworfen_bytes,
             didaktik.is_some(),
             Vec::new(),
             Vec::new(),
         );
-        let mut verlauf = verlauf;
-        verlauf.extend(datei_austausch(&vault, &kontext, zweck));
+        let datei_zug = datei.as_ref().map(|(t, _)| datei_austausch_aus(t));
         return Box::pin(crate::abo_motor::frage(
             app,
             tutor,
@@ -3378,6 +3432,7 @@ async fn runde_frei(
             &aufwand,
             &wahl,
             verlauf,
+            datei_zug,
             frage,
             &auftrag,
             text,
@@ -3725,9 +3780,12 @@ where
     };
     let plan_pflicht = zweck == Zweck::Vorbereiten && auftrag.is_empty();
     // In the lesson the bar responds; the free tutor only gets the recent lesson line.
-    let mut text = runden_kontext_mit(vault, kontext, auftrag, jetzt, bild_status);
-    let datei_text = datei_inhalt(vault, kontext, zweck).unwrap_or_default();
-    text.push_str(&datei_text);
+    let (mut text, skript_hinweis) =
+        runden_kontext_mit_skript(vault, kontext, auftrag, jetzt, bild_status);
+    let datei = datei_inhalt(vault, kontext, zweck);
+    if let Some((datei_text, _)) = &datei {
+        text.push_str(datei_text);
+    }
     if let Some(l) = live {
         l.merke_kontext();
     }
@@ -3735,9 +3793,15 @@ where
     let vorlauf = u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX);
     // VR1821: structured preparation turns (`ist_getippt == false` -> empty `auftrag`) must emit
     // a numbered plan as text; free background questions (`tutor_frei_vorbereiten`) keep `frei_zug`.
-    let (sitzung, verlauf_gesamt) = {
+    let (sitzung, verlauf_verworfen, verlauf_verworfen_bytes) = {
         let f = tutor.frei.lock().unwrap_or_else(|e| e.into_inner());
-        (f.id(), f.verlauf().len())
+        let alle = f.verlauf();
+        let verworfen = alle.len().saturating_sub(verlauf.len());
+        let bytes = alle[..verworfen]
+            .iter()
+            .map(|a| a.frage.len() + a.antwort.len())
+            .sum();
+        (f.id(), verworfen, bytes)
     };
     let mut denker = denker_modell
         .zip(denker_bau)
@@ -3759,10 +3823,12 @@ where
         vault,
         kontext,
         zweck,
-        &text,
-        &datei_text,
-        verlauf_gesamt,
-        verlauf.len(),
+        skript_hinweis
+            .as_ref()
+            .map(|(c, s)| (c.as_str(), s.as_str())),
+        datei.as_ref().map(|(t, g)| (t.as_str(), *g)),
+        verlauf_verworfen,
+        verlauf_verworfen_bytes,
         didaktik.is_some(),
         asm_kand,
         asm_verdicts,
@@ -4514,10 +4580,16 @@ mod tests {
         let text = |pfad: &str, frei: bool| datei_inhalt(&v, &offen(TUTOR, pfad, frei), g);
         assert_eq!(
             text("T3/Protokoll.tex", true).unwrap(),
-            "\nInhalt von T3/Protokoll.tex (vollständig, `datei_lesen` ist dafür nicht nötig):\n\\section{Messung}\n"
+            (
+                "\nInhalt von T3/Protokoll.tex (vollständig, `datei_lesen` ist dafür nicht nötig):\n\\section{Messung}\n".to_string(),
+                false
+            )
         );
-        assert!(text("T3/Notiz.md", true).unwrap().contains("# Gitter"));
-        let gekuerzt = text("T3/lang.md", true).unwrap();
+        let (notiz_text, notiz_gekuerzt) = text("T3/Notiz.md", true).unwrap();
+        assert!(notiz_text.contains("# Gitter"));
+        assert!(!notiz_gekuerzt);
+        let (gekuerzt, war_gekuerzt) = text("T3/lang.md", true).unwrap();
+        assert!(war_gekuerzt);
         assert!(gekuerzt.contains("den Rest gibt `datei_lesen`"));
         assert!(gekuerzt.matches('ä').count() <= MAX_DATEI_KONTEXT_ZEICHEN);
         // In a lesson, for another kind of file and in a locked folder nothing goes along.
@@ -4541,7 +4613,9 @@ mod tests {
             ..offen(EXPLORER, "T3/Notiz.md", false)
         };
         assert!(!freie_lage(&v, &k, "Darfst du das ändern?", true, g));
-        assert!(datei_inhalt(&v, &k, g).unwrap().contains("# Gitter"));
+        let (datei_text, datei_gekuerzt) = datei_inhalt(&v, &k, g).unwrap();
+        assert!(datei_text.contains("# Gitter"));
+        assert!(!datei_gekuerzt);
         assert_eq!(datei_inhalt(&v, &k, Zweck::Vorbereiten), None);
         assert_eq!(datei_inhalt(&v, &k, Zweck::Bauen), None);
 
@@ -4558,7 +4632,7 @@ mod tests {
                 "",
                 "",
                 None,
-                &[datei_austausch(&v, &k, g).unwrap()],
+                &[datei_austausch_aus(&datei_text)],
                 "Was steht da?",
                 &[],
             )
@@ -8790,5 +8864,181 @@ mod tests {
         ))
         .unwrap_err();
         assert!(err.contains("stummgeschaltet"), "{err}");
+    }
+
+    #[test]
+    fn baue_assembler_vorlauf_vermeidet_skript_doppelzaehlung_und_uebernimmt_echte_flags() {
+        use lern_core::assembler_abgleich::{GedaechtnisId, KandidatStatus};
+        use lern_core::tutor_eval::Modus;
+
+        let (_d, v) = vault();
+        let k = FreiKontext {
+            vorlesen_an: Some(true),
+            ..FreiKontext::default()
+        };
+
+        // Short file whose body contains the word "gekürzt" must still be marked `Geladen`,
+        // and `skript_text` must stay empty so bytes in `aktueller_zug` are never double-counted.
+        let v_kurz = baue_assembler_vorlauf(
+            &v,
+            &k,
+            Zweck::Gespraech,
+            Some(("optik", "Skript Kap. 1")),
+            Some(("Inhalt: dieser Absatz wurde nicht gekürzt.", false)),
+            2,
+            400,
+            false,
+            Vec::new(),
+            Vec::new(),
+        );
+        assert!(
+            v_kurz.skript_text.is_empty(),
+            "skript_text must stay empty when content rides in aktueller_zug"
+        );
+        assert!(v_kurz.sprachmodus);
+        assert_eq!(v_kurz.no_spoiler_modus, Some(Modus::Erklaeren));
+        let datei_kurz = v_kurz
+            .kandidaten
+            .iter()
+            .find(|c| c.quelle == "offene-datei")
+            .unwrap();
+        assert_eq!(datei_kurz.gedaechtnis, GedaechtnisId::G4);
+        assert_eq!(datei_kurz.status, KandidatStatus::Geladen);
+        let verlauf_verworfen = v_kurz
+            .kandidaten
+            .iter()
+            .find(|c| c.quelle == "sitzungen/verlauf")
+            .unwrap();
+        assert_eq!(verlauf_verworfen.tokens, 100);
+
+        // Truncated file (`gekuerzt == true`) without the word "gekürzt" must be marked `Gekuerzt`.
+        let v_lang = baue_assembler_vorlauf(
+            &v,
+            &k,
+            Zweck::Gespraech,
+            None,
+            Some((
+                "Inhalt (nur der Anfang; den Rest gibt `datei_lesen`): ...",
+                true,
+            )),
+            0,
+            0,
+            true,
+            Vec::new(),
+            Vec::new(),
+        );
+        let datei_lang = v_lang
+            .kandidaten
+            .iter()
+            .find(|c| c.quelle == "offene-datei")
+            .unwrap();
+        assert_eq!(datei_lang.status, KandidatStatus::Gekuerzt);
+
+        // Exam sheet (`typ: pruefung, art: pruefung`) yields `Modus::Pruefung`,
+        // while `art: uebung` yields `Modus::Uebung`.
+        let fach = objekte::create(&v, objekte::Typ::Fach, "Optik", None).unwrap();
+        let pruefung = objekte::create(
+            &v,
+            objekte::Typ::Pruefung,
+            "Klausur 2025",
+            Some(fach.id().unwrap()),
+        )
+        .unwrap();
+        let mut p_doc = pruefung.doc.clone();
+        p_doc.set("art", "pruefung");
+        std::fs::write(&pruefung.path, p_doc.render()).unwrap();
+        let k_pruef = FreiKontext {
+            blatt: Some(pruefung.id().unwrap().to_string()),
+            ..FreiKontext::default()
+        };
+        let v_pruef = baue_assembler_vorlauf(
+            &v,
+            &k_pruef,
+            Zweck::Gespraech,
+            None,
+            None,
+            0,
+            0,
+            true,
+            Vec::new(),
+            Vec::new(),
+        );
+        assert_eq!(v_pruef.no_spoiler_modus, Some(Modus::Pruefung));
+        assert!(!v_pruef.loesung_freigegeben);
+
+        p_doc.set("art", "uebung");
+        std::fs::write(&pruefung.path, p_doc.render()).unwrap();
+        let v_blatt = baue_assembler_vorlauf(
+            &v,
+            &k_pruef,
+            Zweck::Gespraech,
+            None,
+            None,
+            0,
+            0,
+            true,
+            Vec::new(),
+            Vec::new(),
+        );
+        assert_eq!(v_blatt.no_spoiler_modus, Some(Modus::Uebung));
+
+        // Exercise board after `zeitdruck` marks `loesung_freigegeben = true`.
+        let brett = bretter::anlegen(&v, "Übung Optik", None, None, None)
+            .unwrap()
+            .id;
+        let plan_id = Id::new().to_string();
+        bretter::protokoll::schreibe(
+            &v,
+            serde_json::json!({
+                "art": "wb_plan",
+                "brett": brett,
+                "ablauf": "uebung",
+                "plan": plan_id,
+                "schritte": [{"titel": "Aufgabe 1"}]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            jetzt(),
+        )
+        .unwrap();
+        bretter::protokoll::schreibe(
+            &v,
+            serde_json::json!({
+                "art": "wb_uebung",
+                "brett": brett,
+                "plan": plan_id,
+                "schritt": 0,
+                "tat": "zeitdruck"
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            jetzt(),
+        )
+        .unwrap();
+        let k_uebung = FreiKontext {
+            brett: Some(BrettSicht {
+                id: brett,
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..FreiKontext::default()
+        };
+        let v_uebung = baue_assembler_vorlauf(
+            &v,
+            &k_uebung,
+            Zweck::Gespraech,
+            None,
+            None,
+            0,
+            0,
+            true,
+            Vec::new(),
+            Vec::new(),
+        );
+        assert_eq!(v_uebung.no_spoiler_modus, Some(Modus::Uebung));
+        assert!(v_uebung.loesung_freigegeben);
     }
 }

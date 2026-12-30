@@ -7,10 +7,10 @@ use std::pin::Pin;
 use std::time::Instant;
 
 use lern_core::assembler_abgleich::{
-    baue_praefix_balken, buchhaltung_aus_kandidaten, schaetze_prompt_tokens,
-    serialisiere_nachrichten_fuer_praefix, serialisiere_werkzeuge_fuer_praefix, sha256_hex,
-    verdict_aus_no_spoiler, verdicts_aus_didaktik_guardrail, AssemblerVorlauf, GedaechtnisId,
-    KandidatEintrag, KandidatStatus, ZugAssemblerBericht,
+    baue_praefix_balken, baue_verlauf_buchhaltung, buchhaltung_aus_kandidaten,
+    schaetze_prompt_tokens, serialisiere_nachrichten_fuer_praefix,
+    serialisiere_werkzeuge_fuer_praefix, verdict_aus_no_spoiler, verdicts_aus_didaktik_guardrail,
+    AssemblerVorlauf, GedaechtnisId, KandidatEintrag, KandidatStatus, ZugAssemblerBericht,
 };
 use lern_core::dialog::{
     datenblock, Bitte, Ergebnis, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, WerkzeugDef,
@@ -510,24 +510,12 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         asm_kandidaten.extend(vorlauf.kandidaten.iter().cloned());
         asm_verdicts.extend(vorlauf.verdicts.iter().cloned());
     }
-    let mut verlauf_hashes = Vec::new();
-    for (idx, a) in verlauf
-        .iter()
-        .filter(|a| !a.frage.trim().is_empty())
-        .enumerate()
-    {
-        let komb = format!("{}\0{}", a.frage, a.antwort);
-        verlauf_hashes.push(sha256_hex(komb.as_bytes()));
-        asm_kandidaten.push(KandidatEintrag {
-            gedaechtnis: GedaechtnisId::G5,
-            quelle: "sitzungen/verlauf".into(),
-            titel: format!("Verlauf-Zug {}", idx + 1),
-            status: KandidatStatus::Geladen,
-            tokens: schaetze_prompt_tokens(a.frage.len() + a.antwort.len()),
-            grund: None,
-            detail: None,
-        });
-    }
+    let (verlauf_hashes, verlauf_kand) = baue_verlauf_buchhaltung(
+        verlauf
+            .iter()
+            .map(|a| (a.frage.as_str(), a.antwort.as_str())),
+    );
+    asm_kandidaten.extend(verlauf_kand);
     if let Some(didaktik) = optionen.didaktik {
         let regie = didaktik.system_regie();
         asm_kandidaten.push(KandidatEintrag {
@@ -718,13 +706,17 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             if let Some(didaktik) = optionen.didaktik.filter(|_| didaktik_aktiv) {
                 // Internal diagnostics: `warnungen` of the turn would show in the chat.
                 let bericht = didaktik_policy::pruefe_ausgabe(&zug.text, didaktik);
+                let umgeschrieben = ausgabe_text.is_some() && bericht.bereinigter_text != zug.text;
                 asm_verdicts.extend(verdicts_aus_didaktik_guardrail(
-                    &zug.text, &bericht, didaktik,
+                    &zug.text,
+                    &bericht,
+                    didaktik,
+                    umgeschrieben,
                 ));
                 for w in bericht.warnungen() {
                     lern_core::applog::schreibe(vault, "Didaktik-Guardrail", &w);
                 }
-                if ausgabe_text.is_some() && bericht.bereinigter_text != zug.text {
+                if umgeschrieben {
                     ausgabe_text = (!bericht.bereinigter_text.trim().is_empty())
                         .then_some(bericht.bereinigter_text);
                 }
@@ -1012,21 +1004,18 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         None
     };
     if !vorbereiten && !gesamt.trim().is_empty() {
+        let vorlauf = optionen.assembler_vorlauf;
         let no_spoiler_ctx = TutorKontext {
-            fach: optionen
-                .assembler_vorlauf
-                .map(|v| v.fach.clone())
-                .unwrap_or_default(),
-            modus: optionen
-                .assembler_vorlauf
+            fach: vorlauf.map(|v| v.fach.clone()).unwrap_or_default(),
+            modus: vorlauf
                 .and_then(|v| v.no_spoiler_modus)
                 .unwrap_or(Modus::Erklaeren),
-            sprachmodus: false,
+            sprachmodus: vorlauf.is_some_and(|v| v.sprachmodus),
             letzter_nutzerzug: frage_text.to_string(),
             werkzeuge: bitte.werkzeuge.iter().map(|w| w.name.clone()).collect(),
-            loesung_freigegeben: false,
-            endergebnis: None,
-            hinweis_stufe: 0,
+            loesung_freigegeben: vorlauf.is_some_and(|v| v.loesung_freigegeben),
+            endergebnis: vorlauf.and_then(|v| v.endergebnis.clone()),
+            hinweis_stufe: vorlauf.map_or(0, |v| v.hinweis_stufe),
         };
         asm_verdicts.push(verdict_aus_no_spoiler(&no_spoiler_ctx, &gesamt));
     }
@@ -1226,6 +1215,40 @@ mod tests {
         assert!(!r_leer.text.contains("Alles klar?"), "{}", r_leer.text);
         assert_eq!(r_leer.text, FREI_OHNE_ANTWORT);
         assert_eq!(*empfangen_leer.lock().unwrap(), vec![FREI_OHNE_ANTWORT]);
+
+        // Unbuffered streaming turn: raw text already streamed -> never claim REWRITE.
+        let empfangen_stream = Arc::new(Mutex::new(Vec::<String>::new()));
+        let empfangen_stream_cb = Arc::clone(&empfangen_stream);
+        let spion_stream = ChunkSpion {
+            chunks: vec!["Ein Körper trägt Impuls. ".into(), "Alles klar?".into()],
+        };
+        let r_stream = frei_zug_mit_optionen(
+            &spion_stream,
+            &v,
+            &mut kasten,
+            &wahl,
+            "",
+            &verlauf,
+            "Erkläre mir Impuls kurz.",
+            &[],
+            FreiOptionen {
+                didaktik: Some(&state),
+                ..FreiOptionen::default()
+            },
+            &mut move |d| empfangen_stream_cb.lock().unwrap().push(d.to_string()),
+        )
+        .await
+        .unwrap();
+        assert!(r_stream.text.contains("Alles klar?"), "{}", r_stream.text);
+        let asm_stream = r_stream.assembler_bericht.as_ref().unwrap();
+        assert!(asm_stream
+            .verdicts
+            .iter()
+            .all(|v| v.aktion != lern_core::assembler_abgleich::SteuerungsAktion::Rewrite));
+        assert!(asm_stream
+            .verdicts
+            .iter()
+            .any(|v| v.regel == "didaktik:pseudofrage_beobachtet"));
     }
 
     #[tokio::test]

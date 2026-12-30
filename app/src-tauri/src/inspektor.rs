@@ -22,12 +22,12 @@ use lern_core::assembler_abgleich::{
     SteuerungsVerdict,
 };
 pub use lern_core::assembler_abgleich::{
-    vergleiche_prompt_cache, ZugAssemblerBericht, PROMPT_CACHE_TTL_MS,
+    kuerze_utf8_bytes, sha256_hex, vergleiche_prompt_cache, ZugAssemblerBericht,
+    PROMPT_CACHE_TTL_MS,
 };
 use lern_core::einblick;
 pub use lern_ki_http::WahrheitsGrenze;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tauri::{Emitter, State};
 
 use crate::{aktueller_vault, AppState};
@@ -906,29 +906,6 @@ pub enum GlasboxRohZug {
     Assembler(GlasboxAssemblerAufnahme),
 }
 
-/// Computes lowercase hex SHA-256 of arbitrary raw bytes.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for b in digest {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
-}
-
-/// Truncates a UTF-8 string cleanly at or below `max_bytes` without ever splitting a codepoint.
-pub fn kuerze_utf8_bytes(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
-    }
-    let mut ende = max_bytes;
-    while ende > 0 && !text.is_char_boundary(ende) {
-        ende -= 1;
-    }
-    &text[..ende]
-}
-
 fn decodiere_vorschau_fenster(raw: &[u8]) -> String {
     let slice = if raw.len() <= VORSCHAU_REDAKTION_FENSTER {
         raw
@@ -1001,8 +978,48 @@ fn redaktiere_assembler_bericht(bericht: &mut ZugAssemblerBericht, vault_root: O
     }
 }
 
+fn ist_snapshot_suffix(rest: &str) -> bool {
+    let Some(suffix) = rest.strip_prefix('-').or_else(|| rest.strip_prefix('@')) else {
+        return false;
+    };
+    let bytes = suffix.as_bytes();
+    // Dated snapshots: `YYYYMMDD` (Anthropic/Google) or `YYYY-MM-DD` (OpenAI).
+    if bytes.len() == 8 && bytes.iter().all(u8::is_ascii_digit) {
+        return true;
+    }
+    if bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[..4].iter().all(u8::is_ascii_digit)
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return true;
+    }
+    if suffix == "latest" || suffix == "preview" || suffix == "exp" {
+        return true;
+    }
+    if let Some(tail) = suffix
+        .strip_prefix("preview-")
+        .or_else(|| suffix.strip_prefix("exp-"))
+    {
+        return !tail.is_empty()
+            && tail
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b'-' || b == b'.');
+    }
+    false
+}
+
 fn modell_passt(a: &str, b: &str) -> bool {
-    !a.is_empty() && !b.is_empty() && (a == b || a.starts_with(b) || b.starts_with(a))
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    a.strip_prefix(b).is_some_and(ist_snapshot_suffix)
+        || b.strip_prefix(a).is_some_and(ist_snapshot_suffix)
 }
 
 /// Bounded in-memory ring buffer holding the last 30 tutor turns and their exact raw `Bytes` blobs.
@@ -1040,18 +1057,18 @@ impl GlasboxPuffer {
                 &redaktiere_text(&asm.modell, vault_root),
                 MAX_EREIGNIS_ZEICHEN,
             );
-            // Resolve target wire entry first so Turn N-1 vs. N compares canonical model IDs.
-            let ziel_idx = self
-                .eintraege
-                .iter()
-                .rposition(|e| {
-                    e.zug.assembler.is_none() && modell_passt(&e.zug.modell, &modell_bereinigt)
-                })
-                .or_else(|| {
-                    self.eintraege
-                        .iter()
-                        .rposition(|e| e.zug.assembler.is_none())
-                });
+            let erwartete_grenze = if asm.anbieter.as_deref() == Some("claude-cli") {
+                WahrheitsGrenze::CliSubprocessStdio
+            } else {
+                WahrheitsGrenze::HttpWireBytes
+            };
+            // Attach only to a wire entry with matching boundary and model ID/snapshot;
+            // never attach blindly to unrelated router/background calls.
+            let ziel_idx = self.eintraege.iter().rposition(|e| {
+                e.zug.assembler.is_none()
+                    && e.zug.wahrheits_grenze == erwartete_grenze
+                    && modell_passt(&e.zug.modell, &modell_bereinigt)
+            });
             let vergleichs_modell = ziel_idx
                 .map(|i| self.eintraege[i].zug.modell.as_str())
                 .unwrap_or(&modell_bereinigt);
@@ -2406,5 +2423,94 @@ mod tests {
         assert_eq!(diff4.vorher_seq, 3);
         assert_eq!(diff4.diagnose, CacheDiagnose::Rot);
         assert_eq!(diff4.erster_bruch, Some(PraefixAbschnittId::System));
+    }
+
+    #[test]
+    fn glasbox_assembler_haengt_nicht_blind_an_fremde_wire_eintraege_und_prueft_snapshot_suffixe() {
+        // Snapshot matching: dated/preview/latest snapshots match, distinct tiers do not.
+        assert!(modell_passt("gpt-5", "gpt-5"));
+        assert!(modell_passt("gpt-5", "gpt-5-2025-08-07"));
+        assert!(modell_passt(
+            "claude-sonnet-4-5",
+            "claude-sonnet-4-5-20250929"
+        ));
+        assert!(modell_passt(
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-preview-05-20"
+        ));
+        assert!(modell_passt(
+            "claude-3-5-sonnet",
+            "claude-3-5-sonnet-latest"
+        ));
+        assert!(!modell_passt("gpt-5", "gpt-5-mini"));
+        assert!(!modell_passt("gpt-5", "gpt-5-nano"));
+        assert!(!modell_passt("claude-sonnet-4", "claude-sonnet-4-5"));
+        assert!(!modell_passt("gemini-2.5-flash", "gemini-2.5-flash-lite"));
+
+        // Unrelated HTTP router call must never absorb a subscription CLI assembler report.
+        let mut p = GlasboxPuffer::neu(10);
+        p.aufnehmen(
+            GlasboxRohZug::Http(lern_ki_http::HttpWireAufnahme {
+                wahrheits_grenze: WahrheitsGrenze::HttpWireBytes,
+                anbieter: "gemini",
+                modell: "gemini-2.5-flash".into(),
+                endpunkt: "https://generativelanguage.googleapis.com".into(),
+                request_body: Bytes::from_static(b"{\"router\":true}"),
+                response_status: Some(200),
+                response_body: Some(Bytes::from_static(b"ok")),
+                response_gekappt: false,
+                dauer_ms: 12,
+                fehler: None,
+            }),
+            None,
+        );
+        // Also add an HTTP call with a different tier (`gpt-5-mini`) that must not absorb `gpt-5`.
+        p.aufnehmen(
+            GlasboxRohZug::Http(lern_ki_http::HttpWireAufnahme {
+                wahrheits_grenze: WahrheitsGrenze::HttpWireBytes,
+                anbieter: "openai",
+                modell: "gpt-5-mini".into(),
+                endpunkt: "https://api.openai.com/v1/responses".into(),
+                request_body: Bytes::from_static(b"{\"denker\":true}"),
+                response_status: Some(200),
+                response_body: Some(Bytes::from_static(b"ok")),
+                response_gekappt: false,
+                dauer_ms: 20,
+                fehler: None,
+            }),
+            None,
+        );
+
+        let abo_zug = p.aufnehmen(
+            GlasboxRohZug::Assembler(GlasboxAssemblerAufnahme {
+                modell: "claude-sonnet-4-5".into(),
+                anbieter: Some("claude-cli".into()),
+                bericht: ZugAssemblerBericht::default(),
+                zeit_ms: 1_000,
+            }),
+            None,
+        );
+        assert_eq!(abo_zug.seq, 3);
+        assert_eq!(abo_zug.modell, "claude-sonnet-4-5");
+        assert_eq!(
+            abo_zug.wahrheits_grenze,
+            WahrheitsGrenze::CliSubprocessStdio
+        );
+
+        let api_zug = p.aufnehmen(
+            GlasboxRohZug::Assembler(GlasboxAssemblerAufnahme {
+                modell: "gpt-5".into(),
+                anbieter: None,
+                bericht: ZugAssemblerBericht::default(),
+                zeit_ms: 2_000,
+            }),
+            None,
+        );
+        assert_eq!(api_zug.seq, 4);
+        assert_eq!(api_zug.modell, "gpt-5");
+        let snap = p.snapshot(0, None);
+        assert_eq!(snap.zuege.len(), 4);
+        assert!(snap.zuege[0].assembler.is_none());
+        assert!(snap.zuege[1].assembler.is_none());
     }
 }

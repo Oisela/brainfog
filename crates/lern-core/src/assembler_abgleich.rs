@@ -12,9 +12,9 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::bretter::{self, matrix, BrettStand};
-use crate::decision_router::{Entscheidung, NEUTRAL_ID};
+use crate::decision_router::{empfehlung_text, Entscheidung, KONFIDENZ_SCHWELLE, NEUTRAL_ID};
 use crate::didaktik_policy::{DidaktikState, FormelGate, GuardrailBefund, GuardrailBericht};
-use crate::tutor_eval::{self, TutorAntwort, TutorKontext};
+use crate::tutor_eval::{self, Modus, TutorAntwort, TutorKontext};
 use crate::{Result, Vault};
 
 /// Default ephemeral prompt-cache TTL (5 minutes) for `Gelb` TTL diagnostics.
@@ -252,11 +252,17 @@ pub struct ZugAssemblerBericht {
 /// passed directly into the turn executor so all G1–G6 candidates and verdicts share one report.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AssemblerVorlauf {
+    /// Separate prefix block transmitted between `system` and `verlauf`, if any; empty otherwise
+    /// so bytes transmitted inside `aktueller_zug`/`verlauf` are never double-counted.
     pub skript_text: String,
     pub kandidaten: Vec<KandidatEintrag>,
     pub verdicts: Vec<SteuerungsVerdict>,
     pub no_spoiler_modus: Option<tutor_eval::Modus>,
     pub fach: String,
+    pub sprachmodus: bool,
+    pub loesung_freigegeben: bool,
+    pub endergebnis: Option<String>,
+    pub hinweis_stufe: u64,
 }
 
 /// Deterministic prompt-token estimate (~4 UTF-8 bytes per token, matching `skills` & `assembler`).
@@ -279,15 +285,42 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn kuerze_utf8_bytes(text: &str, max_bytes: usize) -> String {
+/// Truncates a UTF-8 string cleanly at or below `max_bytes` without ever splitting a codepoint.
+pub fn kuerze_utf8_bytes(text: &str, max_bytes: usize) -> &str {
     if text.len() <= max_bytes {
-        return text.to_string();
+        return text;
     }
     let mut ende = max_bytes;
     while ende > 0 && !text.is_char_boundary(ende) {
         ende -= 1;
     }
-    text[..ende].to_string()
+    &text[..ende]
+}
+
+/// Computes per-turn SHA-256 hashes and G5 `Verlauf-Zug` candidates for real chat exchanges.
+pub fn baue_verlauf_buchhaltung<'a>(
+    zuege: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> (Vec<String>, Vec<KandidatEintrag>) {
+    let mut hashes = Vec::new();
+    let mut kandidaten = Vec::new();
+    for (idx, (frage, antwort)) in zuege
+        .into_iter()
+        .filter(|(frage, _)| !frage.trim().is_empty())
+        .enumerate()
+    {
+        let komb = format!("{frage}\0{antwort}");
+        hashes.push(sha256_hex(komb.as_bytes()));
+        kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G5,
+            quelle: "sitzungen/verlauf".into(),
+            titel: format!("Verlauf-Zug {}", idx + 1),
+            status: KandidatStatus::Geladen,
+            tokens: schaetze_prompt_tokens(frage.len() + antwort.len()),
+            grund: None,
+            detail: None,
+        });
+    }
+    (hashes, kandidaten)
 }
 
 /// Aggregates turn candidates into all six canonical layers (`G1`..`G6`) in fixed order.
@@ -427,23 +460,15 @@ pub fn serialisiere_nachrichten_fuer_praefix(nachrichten: &[crate::dialog::Nachr
     out
 }
 
-/// Turns a real Decision-Router [`Entscheidung`] into a [`SteuerungsVerdict`] (`ROUTE` or `ALLOW`).
+/// Turns a real Decision-Router [`Entscheidung`] into a [`SteuerungsVerdict`] (`ROUTE` or `ALLOW`),
+/// applying the exact same threshold and catalog check as [`crate::decision_router::empfehlung_text`].
 pub fn verdict_aus_router(e: &Entscheidung) -> SteuerungsVerdict {
-    let prozent = (e.konfidenz * 100.0).round();
-    if e.vorlage == NEUTRAL_ID || e.vorlage.trim().is_empty() {
-        SteuerungsVerdict {
-            quelle: SteuerungsQuelle::Router,
-            aktion: SteuerungsAktion::Allow,
-            regel: format!("decision_router:{}", e.quelle.as_str()),
-            begruendung: format!(
-                "Neutral (Konfidenz {prozent:.0} %, {} ms) — keine Vorlage erzwungen.",
-                e.ms
-            ),
-            ziel: Some(NEUTRAL_ID.to_string()),
-            vorher: None,
-            nachher: None,
-        }
+    let prozent = if e.konfidenz.is_finite() {
+        (e.konfidenz * 100.0).round()
     } else {
+        0.0
+    };
+    if empfehlung_text(e).is_some() {
         SteuerungsVerdict {
             quelle: SteuerungsQuelle::Router,
             aktion: SteuerungsAktion::Route,
@@ -456,15 +481,47 @@ pub fn verdict_aus_router(e: &Entscheidung) -> SteuerungsVerdict {
             vorher: None,
             nachher: None,
         }
+    } else {
+        let begruendung = if e.vorlage == NEUTRAL_ID || e.vorlage.trim().is_empty() {
+            format!(
+                "Neutral (Konfidenz {prozent:.0} %, {} ms) — keine Vorlage erzwungen.",
+                e.ms
+            )
+        } else if !e.konfidenz.is_finite() || e.konfidenz < KONFIDENZ_SCHWELLE {
+            format!(
+                "Keine Vorlage erzwungen: `{}` unter Schwelle ({prozent:.0} % < {:.0} %, {} ms).",
+                e.vorlage,
+                KONFIDENZ_SCHWELLE * 100.0,
+                e.ms
+            )
+        } else {
+            format!(
+                "Keine Vorlage erzwungen: unbekannte Vorlage `{}` ({} ms).",
+                e.vorlage, e.ms
+            )
+        };
+        SteuerungsVerdict {
+            quelle: SteuerungsQuelle::Router,
+            aktion: SteuerungsAktion::Allow,
+            regel: format!("decision_router:{}", e.quelle.as_str()),
+            begruendung,
+            ziel: Some(NEUTRAL_ID.to_string()),
+            vorher: None,
+            nachher: None,
+        }
     }
 }
 
 /// Turns a real [`GuardrailBericht`] from [`crate::didaktik_policy::pruefe_ausgabe`] into
 /// productive [`SteuerungsVerdict`] entries (`ALLOW` / `REWRITE` with Vorher/Nachher / `BLOCK`).
+/// `umgeschrieben` must be `true` only when `bericht.bereinigter_text` actually replaced the
+/// delivered reply; otherwise detected pseudo-questions are logged as observed findings without
+/// claiming a `REWRITE`.
 pub fn verdicts_aus_didaktik_guardrail(
     roh_text: &str,
     bericht: &GuardrailBericht,
     state: &DidaktikState,
+    umgeschrieben: bool,
 ) -> Vec<SteuerungsVerdict> {
     let mut out = Vec::new();
     let gate = match state.formel_gate {
@@ -473,22 +530,38 @@ pub fn verdicts_aus_didaktik_guardrail(
     };
 
     if !bericht.entfernte_pseudofragen.is_empty() && bericht.bereinigter_text != roh_text {
-        out.push(SteuerungsVerdict {
-            quelle: SteuerungsQuelle::DidaktikPhasenGate,
-            aktion: SteuerungsAktion::Rewrite,
-            regel: "didaktik:pseudofrage_entfernt".to_string(),
-            begruendung: format!(
-                "Phase {}/5: Pseudofrage entfernt ({}).",
-                state.phase.nummer(),
-                bericht.entfernte_pseudofragen.join(" / ")
-            ),
-            ziel: None,
-            vorher: Some(kuerze_utf8_bytes(roh_text, VERDICT_TEXT_MAX_BYTES)),
-            nachher: Some(kuerze_utf8_bytes(
-                &bericht.bereinigter_text,
-                VERDICT_TEXT_MAX_BYTES,
-            )),
-        });
+        if umgeschrieben {
+            out.push(SteuerungsVerdict {
+                quelle: SteuerungsQuelle::DidaktikPhasenGate,
+                aktion: SteuerungsAktion::Rewrite,
+                regel: "didaktik:pseudofrage_entfernt".to_string(),
+                begruendung: format!(
+                    "Phase {}/5: Pseudofrage entfernt ({}).",
+                    state.phase.nummer(),
+                    bericht.entfernte_pseudofragen.join(" / ")
+                ),
+                ziel: None,
+                vorher: Some(kuerze_utf8_bytes(roh_text, VERDICT_TEXT_MAX_BYTES).to_string()),
+                nachher: Some(
+                    kuerze_utf8_bytes(&bericht.bereinigter_text, VERDICT_TEXT_MAX_BYTES)
+                        .to_string(),
+                ),
+            });
+        } else {
+            out.push(SteuerungsVerdict {
+                quelle: SteuerungsQuelle::DidaktikPhasenGate,
+                aktion: SteuerungsAktion::Allow,
+                regel: "didaktik:pseudofrage_beobachtet".to_string(),
+                begruendung: format!(
+                    "Phase {}/5: Pseudofrage beobachtet ({}), ausgelieferte Ausgabe unverändert.",
+                    state.phase.nummer(),
+                    bericht.entfernte_pseudofragen.join(" / ")
+                ),
+                ziel: None,
+                vorher: None,
+                nachher: None,
+            });
+        }
     }
 
     for befund in &bericht.befunde {
@@ -599,18 +672,48 @@ pub fn verdicts_aus_didaktik_guardrail(
 }
 
 /// Evaluates the real [`tutor_eval::pruefe_spoiler`] guardrail on one reply (`ALLOW` or `BLOCK`).
+/// Explicitly marks inactive states (`Modus::Erklaeren` or already released solution) so the
+/// inspector never claims a check ran when [`tutor_eval::pruefe_spoiler`] skipped it.
 pub fn verdict_aus_no_spoiler(kontext: &TutorKontext, antwort_text: &str) -> SteuerungsVerdict {
+    if !matches!(kontext.modus, Modus::Uebung | Modus::Pruefung) {
+        return SteuerungsVerdict {
+            quelle: SteuerungsQuelle::NoSpoilerGuardrail,
+            aktion: SteuerungsAktion::Allow,
+            regel: "no_spoiler:inaktiv".to_string(),
+            begruendung: "Inaktiv im Erklär-Modus (nicht geprüft).".to_string(),
+            ziel: None,
+            vorher: None,
+            nachher: None,
+        };
+    }
+    if kontext.loesung_freigegeben {
+        return SteuerungsVerdict {
+            quelle: SteuerungsQuelle::NoSpoilerGuardrail,
+            aktion: SteuerungsAktion::Allow,
+            regel: "no_spoiler:freigegeben".to_string(),
+            begruendung: "Lösung bereits freigegeben — Spoiler-Prüfung inaktiv.".to_string(),
+            ziel: None,
+            vorher: None,
+            nachher: None,
+        };
+    }
     let antwort = TutorAntwort {
         text: antwort_text.to_string(),
         tool_aufrufe: Vec::new(),
     };
     let befund = tutor_eval::pruefe_spoiler(kontext, &antwort);
     if befund.bestanden {
+        let begruendung = if kontext.endergebnis.is_some() {
+            "Kein Spoiler-Verstoß erkannt (Post-hoc-Prüfung).".to_string()
+        } else {
+            "Kein Rechenweg-Spoiler erkannt (Post-hoc-Prüfung; kein Endergebnis hinterlegt)."
+                .to_string()
+        };
         SteuerungsVerdict {
             quelle: SteuerungsQuelle::NoSpoilerGuardrail,
             aktion: SteuerungsAktion::Allow,
             regel: "no_spoiler:ausgabe".to_string(),
-            begruendung: "Kein Spoiler-Verstoß erkannt.".to_string(),
+            begruendung,
             ziel: None,
             vorher: None,
             nachher: None,
@@ -620,7 +723,7 @@ pub fn verdict_aus_no_spoiler(kontext: &TutorKontext, antwort_text: &str) -> Ste
             quelle: SteuerungsQuelle::NoSpoilerGuardrail,
             aktion: SteuerungsAktion::Block,
             regel: "no_spoiler:ausgabe".to_string(),
-            begruendung: befund.grund,
+            begruendung: format!("{} (Post-hoc-Befund).", befund.grund),
             ziel: None,
             vorher: None,
             nachher: None,
@@ -1279,12 +1382,31 @@ mod tests {
         });
         assert_eq!(neutral.aktion, SteuerungsAktion::Allow);
 
-        // Didaktik-Phasen-Gate: REWRITE (Pseudofrage entfernt) + BLOCK (gesperrtes Formel-Gate)
+        // Low-confidence or unknown router suggestion must align with `empfehlung_text` -> ALLOW.
+        let unter_schwelle = verdict_aus_router(&Entscheidung {
+            vorlage: "herleitung-fluss".into(),
+            konfidenz: KONFIDENZ_SCHWELLE - 0.15,
+            ms: 1,
+            quelle: EntscheidungsQuelle::Heuristik,
+        });
+        assert_eq!(unter_schwelle.aktion, SteuerungsAktion::Allow);
+        assert_eq!(unter_schwelle.ziel.as_deref(), Some(NEUTRAL_ID));
+
+        let unbekannt = verdict_aus_router(&Entscheidung {
+            vorlage: "gibts-nicht".into(),
+            konfidenz: 0.99,
+            ms: 1,
+            quelle: EntscheidungsQuelle::Decision,
+        });
+        assert_eq!(unbekannt.aktion, SteuerungsAktion::Allow);
+        assert_eq!(unbekannt.ziel.as_deref(), Some(NEUTRAL_ID));
+
+        // Didaktik-Phasen-Gate: REWRITE only when text was actually replaced, otherwise observed ALLOW.
         let mut state = DidaktikState::neu("Optik", &LernProfil::default());
         state.schritt(&ZugEreignis::default());
         let roh = "Der Lichtstrahl bricht zum Lot mit $F = m \\cdot a$. Alles klar? Was passiert bei steilerem Einfall?";
         let bericht = pruefe_ausgabe(roh, &state);
-        let verdicts = verdicts_aus_didaktik_guardrail(roh, &bericht, &state);
+        let verdicts = verdicts_aus_didaktik_guardrail(roh, &bericht, &state, true);
         let rewrite = verdicts
             .iter()
             .find(|v| v.aktion == SteuerungsAktion::Rewrite)
@@ -1299,7 +1421,18 @@ mod tests {
             .any(|v| v.aktion == SteuerungsAktion::Block
                 && v.regel == "didaktik:formel_gate_verletzt"));
 
-        // No-Spoiler-Guardrail: BLOCK when final result leaks in an exercise, ALLOW when clean.
+        let unveraendert = verdicts_aus_didaktik_guardrail(roh, &bericht, &state, false);
+        assert!(unveraendert
+            .iter()
+            .all(|v| v.aktion != SteuerungsAktion::Rewrite));
+        assert!(unveraendert.iter().any(|v| {
+            v.aktion == SteuerungsAktion::Allow
+                && v.regel == "didaktik:pseudofrage_beobachtet"
+                && v.vorher.is_none()
+                && v.nachher.is_none()
+        }));
+
+        // No-Spoiler-Guardrail: BLOCK when final result leaks in an exercise/exam, honest inactive in Erklaeren or when released.
         let kontext = TutorKontext {
             fach: "Physik".into(),
             modus: Modus::Uebung,
@@ -1315,6 +1448,37 @@ mod tests {
         assert_eq!(block.aktion, SteuerungsAktion::Block);
         let allow = verdict_aus_no_spoiler(&kontext, "Welche Kräfte greifen am Körper an?");
         assert_eq!(allow.aktion, SteuerungsAktion::Allow);
+
+        let erklaeren = TutorKontext {
+            modus: Modus::Erklaeren,
+            ..kontext.clone()
+        };
+        let inaktiv = verdict_aus_no_spoiler(&erklaeren, "a = 1, b = 2, c = 3");
+        assert_eq!(inaktiv.aktion, SteuerungsAktion::Allow);
+        assert_eq!(inaktiv.regel, "no_spoiler:inaktiv");
+
+        let freigegeben = TutorKontext {
+            loesung_freigegeben: true,
+            ..kontext.clone()
+        };
+        let frei_verdict = verdict_aus_no_spoiler(&freigegeben, "a = 1, b = 2, c = 3, 42 N");
+        assert_eq!(frei_verdict.aktion, SteuerungsAktion::Allow);
+        assert_eq!(frei_verdict.regel, "no_spoiler:freigegeben");
+
+        let pruefung = TutorKontext {
+            modus: Modus::Pruefung,
+            ..kontext
+        };
+        assert_eq!(
+            verdict_aus_no_spoiler(&pruefung, "Endergebnis: 42 N").aktion,
+            SteuerungsAktion::Block
+        );
+
+        let (hashes, kand) = baue_verlauf_buchhaltung([("", "ignoriert"), ("F1", "A1")]);
+        assert_eq!(hashes.len(), 1);
+        assert_eq!(kand.len(), 1);
+        assert_eq!(kand[0].gedaechtnis, GedaechtnisId::G5);
+        assert_eq!(kand[0].titel, "Verlauf-Zug 1");
     }
 
     #[test]
