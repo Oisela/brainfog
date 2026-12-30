@@ -1652,7 +1652,11 @@ fn skill_namen(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Vec<&'static str
 
 /// The active subject of a turn, whose PDFs alone are opened unless his words name another (#2712).
 fn fachgrenze(vault: &Vault, k: &FreiKontext, auftrag: &str) -> Fachgrenze {
-    aktive_grenze(vault, k, Local::now().fixed_offset()).mit_frage(vault, auftrag)
+    match &k.grenze {
+        // Preparing has weighed his own words already; an order of the core must not open more.
+        Some(g) => (**g).clone(),
+        None => aktive_grenze(vault, k, Local::now().fixed_offset()).mit_frage(vault, auftrag),
+    }
 }
 
 /// Builds the tool box for a turn: preparation and background builds run without the stage (T6a);

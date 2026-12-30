@@ -4962,6 +4962,9 @@ fn preparing_carries_the_cortex_of_the_wish() {
     let g = fachgrenze(&v, &optik, "");
     assert!(!liest(&g, &v, &fremd));
     assert!(liest(&g, &v, "19-Optik/Skript.pdf"));
+    // The text of the order is not his own words and opens no other subject.
+    let g = fachgrenze(&v, &optik, "Verknüpfte Cortices: 07-Mechanik.");
+    assert!(!liest(&g, &v, &fremd));
 
     for keiner in [None, Some("Umbenannt"), Some("")] {
         let k = k(keiner);
