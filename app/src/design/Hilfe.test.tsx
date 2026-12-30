@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import { Hilfe, hilfeLage } from "./Hilfe";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -96,5 +97,14 @@ describe("Hilfe", () => {
     await act(async () => zeichen().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect(dahinter).toHaveBeenCalledTimes(1);
     window.removeEventListener("keydown", dahinter);
+  });
+
+  it("localizes default aria-label in EN mode", async () => {
+    try {
+      await act(async () => setzeAppSprache("en"));
+      expect(zeichen().getAttribute("aria-label")).toBe("Explanation for “Backup”");
+    } finally {
+      await act(async () => setzeAppSprache("de"));
+    }
   });
 });

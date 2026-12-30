@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Dialog } from "../design/Dialog";
 import kuerzelDaten from "../layout/kuerzel.json";
 import { findeKuerzelKonflikte, type KuerzelEintrag } from "./kuerzelSchutz";
-import { istHilfeTaste, TASTATUR_GRUPPEN, TastaturHilfe } from "./TastaturHilfe";
+import { setzeAppSprache } from "../einstellungen/appSprache";
+import { istHilfeTaste, lokalisiereTaste, TASTATUR_GRUPPEN, tastaturGruppen, TastaturHilfe } from "./TastaturHilfe";
 
 const tastaturCss = readFileSync("src/tastatur/TastaturHilfe.css", "utf8");
 const tokensCss = readFileSync("src/design/tokens.css", "utf8");
@@ -287,6 +288,48 @@ describe("TastaturHilfe", () => {
           expect(breite, `${dichte} @ ${vw}px sollte volle Breite behalten`).toBe(760);
         }
       }
+    }
+  });
+
+  it("localizes dialog labels, groups, descriptions and key names in EN mode", async () => {
+    expect(lokalisiereTaste("Strg+Umschalt+Eingabe", "en")).toBe("Ctrl+Shift+Enter");
+    expect(lokalisiereTaste("Leertaste / Pfeiltasten / Entf", "en")).toBe("Space / Arrow keys / Del");
+    const enGruppen = tastaturGruppen("en");
+    expect(enGruppen.map((g) => g.titel)).toEqual([
+      "General & Stage",
+      "Navigation",
+      "Tutor",
+      "Whiteboard",
+      "Notes",
+      "Lesson",
+      "Review",
+    ]);
+    // Every shortcut in EN mode must have no German modifier names left.
+    for (const g of enGruppen) {
+      for (const e of g.eintraege) {
+        expect(e.taste).not.toMatch(/\b(Strg|Umschalt|Eingabe|Leertaste|Pfeiltasten|Entf)\b/);
+      }
+    }
+
+    setzeAppSprache("en");
+    try {
+      await zeige(<TastaturHilfe initialOffen />);
+      const dialog = findeDialog()!;
+      expect(dialog.querySelector(".tastatur-hilfe-titel")?.textContent).toBe("Keyboard shortcuts");
+      expect(dialog.querySelector(".tastatur-hilfe-hinweis")?.textContent).toBe("Close with ? or Esc");
+      const zu = dialog.querySelector<HTMLButtonElement>(".tastatur-hilfe-zu")!;
+      expect(zu.textContent).toBe("Close");
+      expect(zu.getAttribute("aria-label")).toBe("Close keyboard shortcuts");
+      const tasten = [...dialog.querySelectorAll(".tastatur-hilfe-taste kbd")].map((k) => k.textContent);
+      expect(tasten).toContain("Ctrl+Shift+F");
+      expect(tasten).toContain("Space / Enter");
+      expect(tasten).toContain("Arrow keys");
+      expect(tasten).toContain("Ctrl+D / Del");
+      const texte = [...dialog.querySelectorAll(".tastatur-hilfe-text")].map((t) => t.textContent);
+      expect(texte).toContain("Toggle focus mode");
+      expect(texte).toContain("Open Settings");
+    } finally {
+      setzeAppSprache("de");
     }
   });
 });

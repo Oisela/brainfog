@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { autoSyncStand, beiAutoSync, type AutoStand } from "../api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { syncJetzt } from "../einstellungen/befehle";
 import { fehlerText, zeitpunktText } from "../einstellungen/meldungen";
 import { meldeAppFehler } from "../feedback/konsole";
@@ -12,6 +13,8 @@ import { zeichenFuer, type Zeichen } from "./syncZeichenText";
 
 /** Quiet button in the header: shows Git auto-sync / Sync v2 status and opens SyncPopover. */
 export function SyncZeichen({ schmal }: { schmal: boolean }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [stand, setStand] = useState<AutoStand | null>(null);
   const v2 = useSyncExternalStore(syncV2Store.abonniere, syncV2Store.zustand);
   const [popoverOffen, setPopoverOffen] = useState(false);
@@ -78,44 +81,46 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   useEffect(() => {
     if (v2Aktiv) setGitFehler(null);
   }, [v2Aktiv]);
-  const gitZeichen = zeichenFuer(stand, jetzt);
+  const gitZeichen = zeichenFuer(stand, jetzt, sprache);
 
   let z: Zeichen;
   if (v2Aktiv) {
     if (v2.pausiert) {
-      z = { text: "Sync pausiert", titel: "Sync v2 ist pausiert.", art: "ruhig" };
+      z = { text: t("Sync pausiert", "Sync paused"), titel: t("Sync v2 ist pausiert.", "Sync v2 is paused."), art: "ruhig" };
     } else if (v2.stand === "konflikt") {
       const n = v2.konflikte.length;
       z = {
-        text: n === 1 ? "Konflikt in 1 Datei" : `Konflikt in ${n} Dateien`,
-        titel: "Klicken, um Sync-Konflikte zu lösen.",
+        text: n === 1 ? t("Konflikt in 1 Datei", "Conflict in 1 file") : t(`Konflikt in ${n} Dateien`, `Conflict in ${n} files`),
+        titel: t("Klicken, um Sync-Konflikte zu lösen.", "Click to resolve sync conflicts."),
         art: "warnung",
       };
     } else if (v2.stand === "fehler") {
-      z = { text: "Sync-Fehler", titel: v2.fehler ?? "Sync v2 fehlgeschlagen.", art: "fehler" };
+      z = { text: t("Sync-Fehler", "Sync error"), titel: v2.fehler ?? t("Sync v2 fehlgeschlagen.", "Sync v2 failed."), art: "fehler" };
     } else if (v2.stand === "laeuft") {
-      z = { text: "Gleicht ab …", titel: "Sync v2 gleicht ab.", art: "laeuft" };
+      z = { text: t("Gleicht ab …", "Syncing …"), titel: t("Sync v2 gleicht ab.", "Sync v2 is syncing."), art: "laeuft" };
     } else if (v2.stand === "offline") {
       z = {
-        text: "Offline · gleicht später ab",
-        titel: v2.fehler ?? "Keine Verbindung zum Sync-Ziel.",
+        text: t("Offline · gleicht später ab", "Offline · will sync later"),
+        titel: v2.fehler ?? t("Keine Verbindung zum Sync-Ziel.", "No connection to the sync target."),
         art: "ruhig",
       };
     } else {
-      z = gitZeichen ?? { text: "Synchron", titel: "Sync v2 ist aktiv.", art: "ruhig" };
+      z = gitZeichen ?? { text: t("Synchron", "Synced"), titel: t("Sync v2 ist aktiv.", "Sync v2 is active."), art: "ruhig" };
     }
   } else if (gitFehler) {
-    z = { text: "Sync-Fehler", titel: gitFehler, art: "fehler" };
+    z = { text: t("Sync-Fehler", "Sync error"), titel: gitFehler, art: "fehler" };
   } else {
-    z = gitZeichen ?? { text: "Sync einrichten", titel: "Sync v2 einrichten.", art: "ruhig" };
+    z = gitZeichen ?? { text: t("Sync einrichten", "Set up sync"), titel: t("Sync v2 einrichten.", "Set up Sync v2."), art: "ruhig" };
   }
-  if (gitLaeuft && !v2Aktiv) z = { ...z, text: "Gleicht ab …", art: "laeuft" };
+  if (gitLaeuft && !v2Aktiv) z = { ...z, text: t("Gleicht ab …", "Syncing …"), art: "laeuft" };
   const kannJetzt = v2Aktiv || gitZeichen !== null;
-  const zuletzt = v2Aktiv && v2.zuletzt ? ` Zuletzt abgeglichen ${zeitpunktText(v2.zuletzt, jetzt)}.` : "";
+  const zuletzt = v2Aktiv && v2.zuletzt
+    ? t(` Zuletzt abgeglichen ${zeitpunktText(v2.zuletzt, jetzt, sprache)}.`, ` Last synced ${zeitpunktText(v2.zuletzt, jetzt, sprache)}.`)
+    : "";
   // A paused Sync v2 does not sync (like "Jetzt abgleichen" in the popover); a conflict opens its dialog.
   const v2Konflikt = v2Aktiv && !v2.pausiert && v2.stand === "konflikt";
   const jetztGesperrt = z.art === "laeuft" || (v2Aktiv && v2.pausiert);
-  const klickHinweis = jetztGesperrt || v2Konflikt ? "" : " Klicken: jetzt abgleichen.";
+  const klickHinweis = jetztGesperrt || v2Konflikt ? "" : t(" Klicken: jetzt abgleichen.", " Click to sync now.");
 
   /** #3119: one click syncs at once, through the same paths as the popover and the settings. */
   function jetztAbgleichen() {
@@ -176,7 +181,7 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
     }
     if (!lebtRef.current) return;
     if (!geladen && !syncV2Store.zustand().konfigAntwort) {
-      setKonfigFehler("Sync-Konfiguration ließ sich nicht laden. Bitte erneut versuchen.");
+      setKonfigFehler(t("Sync-Konfiguration ließ sich nicht laden. Bitte erneut versuchen.", "Could not load sync configuration. Please try again."));
       return;
     }
     setPopoverOffen(false);
@@ -205,7 +210,7 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
         <button
           type="button"
           className={`sync-jetzt ${z.art}`}
-          aria-label={v2Konflikt ? "Sync-Konflikte lösen" : "Jetzt abgleichen"}
+          aria-label={v2Konflikt ? t("Sync-Konflikte lösen", "Resolve sync conflicts") : t("Jetzt abgleichen", "Sync now")}
           title={`${z.text}. ${z.titel}${zuletzt}${klickHinweis}`}
           data-testid="sync-jetzt"
           disabled={jetztGesperrt}

@@ -23,6 +23,7 @@ import { PausenUhr } from "../pomodoro/PausenUhr";
 import { ProbeStartDialog } from "../pruefung/ProbeStartDialog";
 import { VaultContext } from "../vault";
 import { ORTE, ortVon, titelVon, type AnsichtId } from "./ansichten";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import {
   NavigationKontext,
   NotizNavigationKontext,
@@ -73,6 +74,8 @@ function startZustand(start: AnsichtId): ShellZustand {
 }
 
 export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [z, setZ] = useState<ShellZustand>(() => startZustand(start));
   const zRef = useRef(z);
   zRef.current = z;
@@ -280,7 +283,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
       {!z.fokus && <ReiterLinks aktiv={z.ansicht} onWaehle={waehle} />}
       <main
         className="hauptbereich"
-        aria-label={titelVon(z.ansicht)}
+        aria-label={titelVon(z.ansicht, sprache)}
         ref={hauptRef}
         tabIndex={-1}
       >
@@ -294,7 +297,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
           <button
             className="fokus-ende"
             onClick={() => setZ((s) => ({ ...s, fokus: false }))}
-            title="Fokus beenden (Esc)"
+            title={t("Fokus beenden (Esc)", "Exit focus mode (Esc)")}
           >
             Esc
           </button>

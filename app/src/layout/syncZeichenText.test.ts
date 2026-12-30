@@ -45,4 +45,30 @@ describe("zeichenFuer", () => {
     expect(fehler).toMatchObject({ text: "Sync-Fehler", art: "fehler" });
     expect(fehler?.titel).toContain("Kein Zugang.");
   });
+
+  it("localizes all states and settings references in EN mode", () => {
+    const schalter = zeichenFuer({ art: "aus", grund: "schalter" }, jetzt, "en");
+    expect(schalter?.text).toBe("Auto-sync off");
+    expect(schalter?.titel).toContain("Settings › Files & Data");
+    expect(zeichenFuer({ art: "aus", grund: "testinstanz" }, jetzt, "en")?.text).toBe("No auto-sync · Test");
+    expect(zeichenFuer({ art: "aus", grund: "live_kopie" }, jetzt, "en")?.text).toBe("No auto-sync · Copy");
+    expect(zeichenFuer({ art: "synchron", zuletzt: "2026-11-03T13:20:00+01:00", offen: false }, jetzt, "en")?.text).toBe(
+      "Synced today 13:20",
+    );
+    expect(zeichenFuer({ art: "synchron", zuletzt: null, offen: false }, jetzt, "en")?.text).toBe("Synced");
+    expect(zeichenFuer({ art: "synchron", zuletzt: null, offen: true }, jetzt, "en")?.text).toBe("Changes waiting");
+    expect(zeichenFuer({ art: "laeuft" }, jetzt, "en")).toMatchObject({ text: "Syncing …", art: "laeuft" });
+    expect(zeichenFuer({ art: "wartet", grund: "offline", text: "Offline." }, jetzt, "en")?.text).toBe(
+      "Offline · will sync later",
+    );
+    expect(zeichenFuer({ art: "wartet", grund: "beschaeftigt", text: "x" }, jetzt, "en")?.text).toBe("Waiting briefly");
+    const eins = zeichenFuer({ art: "konflikt", dateien: ["note.md"] }, jetzt, "en");
+    expect(eins).toMatchObject({ text: "Conflict in 1 file", art: "warnung" });
+    expect(eins?.titel).toContain("Settings › Files & Data");
+    expect(zeichenFuer({ art: "konflikt", dateien: ["a.md", "b.md"] }, jetzt, "en")?.text).toBe("Conflict in 2 files");
+    expect(zeichenFuer({ art: "fehler", text: "No access." }, jetzt, "en")).toMatchObject({
+      text: "Sync error",
+      art: "fehler",
+    });
+  });
 });

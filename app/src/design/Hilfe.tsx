@@ -10,6 +10,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { SymbolBild } from "./SymbolBild";
 
 /** A pointer only passing over must not make the page flicker. */
@@ -57,6 +58,7 @@ interface Props {
  * Warnings, errors, status and next steps do not belong in here, they stay on the page.
  */
 export function Hilfe({ name, frage, text, children }: Props) {
+  const [sprache] = useAppSprache();
   const [ueber, setUeber] = useState(false);
   const [fokus, setFokus] = useState(false);
   const [fest, setFest] = useState(false);
@@ -131,7 +133,7 @@ export function Hilfe({ name, frage, text, children }: Props) {
         type="button"
         className="hilfe-zeichen"
         ref={zeichen}
-        aria-label={frage ?? `Erklärung zu „${name}“`}
+        aria-label={frage ?? uebersetze(sprache, `Erklärung zu „${name}“`, `Explanation for “${name}”`)}
         aria-describedby={id}
         aria-expanded={offen}
         onClick={() => setFest((f) => !f)}

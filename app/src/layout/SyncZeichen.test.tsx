@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AutoStand } from "../api";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import { syncV2Store } from "../sync/store";
 import { SyncZeichen } from "./SyncZeichen";
 
@@ -269,5 +270,22 @@ describe("SyncZeichen: sync-now button in the header (#3119)", () => {
     expect(document.querySelector("#sync-assistent-titel")).toBeNull();
     const alert = document.querySelector('[data-testid="sync-popover"] [role="alert"]');
     expect(alert?.textContent).toContain("ließ sich nicht laden");
+  });
+
+  it("localizes status text and sync-now button labels in EN mode", async () => {
+    setzeAppSprache("en");
+    try {
+      await zeige();
+      expect(ziel.querySelector('[data-testid="sync-zeichen"]')?.getAttribute("aria-label")).toBe("Set up sync");
+
+      m.stand = { art: "synchron", zuletzt: null, offen: false };
+      await act(async () => {
+        m.autoSyncCb?.(m.stand!);
+      });
+      expect(ziel.querySelector('[data-testid="sync-zeichen"]')?.getAttribute("aria-label")).toBe("Synced");
+      expect(ziel.querySelector('[data-testid="sync-jetzt"]')?.getAttribute("aria-label")).toBe("Sync now");
+    } finally {
+      setzeAppSprache("de");
+    }
   });
 });
