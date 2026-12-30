@@ -6413,3 +6413,130 @@ fn idx_02_tutor_suche_loesung_zu_live_fail_closed_and_far_multi_word_fundstelle(
         }
     }
 }
+
+/// Regression test for Muss 2 (PR #1296): copies of innocuously named `loesung_zu` and
+/// `altpruefungen` PDFs lying in `quellen/dateien/` (where `h["kennung"]` is absent) must still
+/// stay strictly snippet-free via lowercased filename blocking in `PdfAusschnittRegel`.
+#[test]
+fn idx_02_tutor_suche_blocks_loesung_zu_and_altpruefung_copy_without_kennung() {
+    use lern_core::bretter::{fachgrenze::Fachgrenze, whiteboards};
+    use lern_core::dateien::{self, Schalter};
+    use lern_core::index::Index;
+
+    let (_d, w_base) = beispiel();
+    let v = w_base.vault();
+    v.set_device("pc").unwrap();
+
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(drive.path().join("19-Optik")).unwrap();
+    for q in [
+        "19-Optik/Skript.pdf",
+        "19-Optik/Vorlesung_02_TeilB.pdf",
+        "19-Optik/Vorlesung_04_Zusatz.pdf",
+        "19-Optik/Uebung_02.pdf",
+    ] {
+        std::fs::write(drive.path().join(q), "%PDF-1.4").unwrap();
+    }
+    let dv = dateien::einrichten(v, drive.path()).unwrap().id;
+    dateien::schalter_setzen(v, dv, "19-Optik", Schalter::Cortex, true).unwrap();
+    dateien::einlesen(v, dv).unwrap();
+
+    let alle = dateien::dateien(v, dv).unwrap();
+    let id_von = |p: &str| alle.iter().find(|f| f.pfad == p).unwrap().kennung;
+    lern_core::cortex::einrichten(
+        v,
+        dv,
+        "19-Optik",
+        lern_core::cortex::Angaben {
+            loesung_zu: BTreeMap::from([(
+                id_von("19-Optik/Vorlesung_02_TeilB.pdf"),
+                id_von("19-Optik/Uebung_02.pdf"),
+            )]),
+            altpruefungen: vec![lern_core::cortex::Altpruefung {
+                datei: id_von("19-Optik/Vorlesung_04_Zusatz.pdf"),
+                jahr: Some(2025),
+                von: "unbekannt".into(),
+                pruefer: None,
+                aufgaben: Vec::new(),
+                anmerkung: None,
+            }],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Place copies under `quellen/dateien/` (preferred by `pdf::orte` without Datei-Vault `kennung`).
+    let eigen = v.path("quellen/dateien");
+    std::fs::create_dir_all(&eigen).unwrap();
+    std::fs::write(eigen.join("Vorlesung_02_TeilB.pdf"), "%PDF-1.4").unwrap();
+    std::fs::write(eigen.join("Vorlesung_04_Zusatz.pdf"), "%PDF-1.4").unwrap();
+
+    let seite = |nr, text: &str| lern_core::quelltext::SeitenText {
+        seite: nr,
+        text: text.into(),
+    };
+    lern_core::pdftext::ablegen(
+        v,
+        "19-Optik/Skript.pdf",
+        &[seite(5, "Skript ueber Interferenzstreifen am Michelson")],
+    )
+    .unwrap();
+    lern_core::pdftext::ablegen(
+        v,
+        "Vorlesung_02_TeilB.pdf",
+        &[seite(
+            1,
+            "Geheime Musterloesung Interferenzstreifen Schritt 1",
+        )],
+    )
+    .unwrap();
+    lern_core::pdftext::ablegen(
+        v,
+        "Vorlesung_04_Zusatz.pdf",
+        &[seite(
+            1,
+            "Geheime Altpruefung Interferenzstreifen Aufgabe 3",
+        )],
+    )
+    .unwrap();
+
+    let mut idx = Index::open(v).unwrap();
+    idx.refresh().unwrap();
+
+    let brett = whiteboards::anlegen(v, "19-Optik", jetzt()).unwrap();
+    let shared_idx = std::sync::Arc::new(std::sync::Mutex::new(idx));
+    let mut k = TutorKasten::mit_werkzeugen(
+        Werkzeuge::new(v.clone()).mit_geteiltem_index(shared_idx),
+        &skills::waehle(FREI),
+        jetzt(),
+    )
+    .unwrap()
+    .ohne_buehne()
+    .mit_grenze(Fachgrenze::neu(v, Some(&brett.id), None))
+    .mit_auftrag("Erklaer mir Interferenzstreifen");
+
+    let e = rufe(&mut k, "suche", json!({"text": "Interferenzstreifen"}));
+    assert!(!e.fehler, "{}", e.text);
+    let t = parse(&e.text);
+    let treffer = t["treffer"].as_array().unwrap();
+
+    for kopie in ["Vorlesung_02_TeilB.pdf", "Vorlesung_04_Zusatz.pdf"] {
+        let hit = treffer
+            .iter()
+            .find(|h| h["quelle"] == kopie)
+            .unwrap_or_else(|| panic!("expected hit for copy {kopie} in {t}"));
+        assert!(
+            hit.get("ausschnitt").is_none(),
+            "copy without kennung leaked snippet for {kopie}: {hit}"
+        );
+    }
+
+    let skript = treffer
+        .iter()
+        .find(|h| h["quelle"] == "19-Optik/Skript.pdf")
+        .unwrap_or_else(|| panic!("expected Skript.pdf hit in {t}"));
+    assert!(
+        skript["ausschnitt"].is_string(),
+        "allowed script must still keep its snippet: {skript}"
+    );
+}

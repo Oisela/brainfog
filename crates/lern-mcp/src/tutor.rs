@@ -228,6 +228,7 @@ impl PdfAusschnittRegel {
                 ladefehler = true;
             }
         }
+        let mut gesperrte_ids = BTreeSet::new();
         let mut gesperrte_kennungen = BTreeSet::new();
         let mut skript_kennungen = BTreeSet::new();
         match std::fs::read_dir(vault.path(lern_core::cortex::ORDNER)) {
@@ -235,14 +236,14 @@ impl PdfAusschnittRegel {
                 Ok(cortexe) => {
                     for c in cortexe {
                         for (loesung, blatt) in c.angaben.loesung_zu {
-                            gesperrte_kennungen.insert(loesung.to_string());
-                            gesperrte_kennungen.insert(blatt.to_string());
+                            gesperrte_ids.insert(loesung);
+                            gesperrte_ids.insert(blatt);
                         }
                         for auf in c.angaben.aufgespart {
-                            gesperrte_kennungen.insert(auf.to_string());
+                            gesperrte_ids.insert(auf);
                         }
                         for alt in c.angaben.altpruefungen {
-                            gesperrte_kennungen.insert(alt.datei.to_string());
+                            gesperrte_ids.insert(alt.datei);
                         }
                         if let Some(h) = c.angaben.hauptskriptum {
                             skript_kennungen.insert(h.to_string());
@@ -259,6 +260,20 @@ impl PdfAusschnittRegel {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => {
                 ladefehler = true;
+            }
+        }
+        for id in gesperrte_ids {
+            gesperrte_kennungen.insert(id.to_string());
+            // Also block by lowercased file name so a copy without `kennung` (e.g. in
+            // `quellen/dateien/` or a plain `.lern/pdf-ordner`) can never leak a snippet.
+            match dateien::datei_nach_kennung(vault, id) {
+                Ok(Some((_, d))) => {
+                    pruefungs_pdfs.insert(pdf::name_von(&d.pfad).to_lowercase());
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    ladefehler = true;
+                }
             }
         }
         let hauptskript_quelle =
