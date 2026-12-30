@@ -72,16 +72,16 @@ const SCHRITTE = [
 ] as const;
 
 const CHAT_IMPULSE = [
-  "Prüfung rückt näher",
-  "Weniger Zeit diese Woche",
-  "Mehr Altklausuren rechnen",
-  "Erst Grundlagen festigen",
-];
+  ["Prüfung rückt näher", "Exam is getting closer"],
+  ["Weniger Zeit diese Woche", "Less time this week"],
+  ["Mehr Altklausuren rechnen", "Practice more past exams"],
+  ["Erst Grundlagen festigen", "Solidify the basics first"],
+] as const;
 
-const ENTSCHEIDUNG: [Entscheidung, string][] = [
-  ["durcharbeiten", "Prio 1"],
-  ["nachschlagen", "Prio 2"],
-  ["nicht", "Ignorieren"],
+const ENTSCHEIDUNG: [Entscheidung, string, string][] = [
+  ["durcharbeiten", "Prio 1", "Prio 1"],
+  ["nachschlagen", "Prio 2", "Prio 2"],
+  ["nicht", "Ignorieren", "Ignore"],
 ];
 
 interface Daten {
@@ -97,7 +97,6 @@ interface TutorNachricht {
 }
 
 const name = (f: FachZeile) => f.kurz ?? f.titel;
-const anzahl = (n: number, eins: string, mehr: string) => `${n} ${n === 1 ? eins : mehr}`;
 
 /** Prevents Enter from submitting a form while an IME composition is active. */
 function ignoriereImeEnter(e: ReactKeyboardEvent) {
@@ -143,14 +142,14 @@ function aktuelleBudgets(seite: PlanSeiteDaten): Record<string, string> {
 }
 
 /** Quiet status badge for a decided Cortex document (zero yellow, always text alongside color). */
-function dokumentStatus(entscheidung: Entscheidung): { text: string; klasse: string } {
+function dokumentStatus(entscheidung: Entscheidung, t: (de: string, en: string) => string): { text: string; klasse: string } {
   switch (entscheidung) {
     case "durcharbeiten":
       return { text: "Prio 1", klasse: "status status-geloest" };
     case "nachschlagen":
       return { text: "Prio 2", klasse: "status status-laeuft" };
     case "nicht":
-      return { text: "Ignoriert", klasse: "status status-offen" };
+      return { text: t("Ignoriert", "Ignored"), klasse: "status status-offen" };
   }
 }
 
@@ -448,7 +447,10 @@ export function PlanWizard({
           ...alt,
           {
             von: "tutor",
-            text: "Ich habe deine Änderung lokal als Vorschlag vorbereitet — bitte prüfe sie vor dem Übernehmen.",
+            text: t(
+              "Ich habe deine Änderung lokal als Vorschlag vorbereitet — bitte prüfe sie vor dem Übernehmen.",
+              "I prepared your change locally as a proposal — please review it before applying.",
+            ),
           },
         ]);
       } else if (fehlerText) {
@@ -588,24 +590,24 @@ export function PlanWizard({
       <div className="plan-wizard-diffs">
         <div className="plan-wizard-tutor-kopf">
           <span className="klein">
-            <b>Vorgeschlagene Änderungen</b>
+            <b>{t("Vorgeschlagene Änderungen", "Proposed changes")}</b>
           </span>
           {tutorVorschlaege.length > 1 && (
             <button type="button" className="verweis" disabled={laeuft} onClick={() => void alleVorschlaegeUebernehmen()}>
-              Alle übernehmen
+              {t("Alle übernehmen", "Apply all")}
             </button>
           )}
         </div>
         {tutorVorschlaege.map((e) => (
           <div key={e.id} className="plan-wizard-diff" data-testid="plan-wizard-diff">
-            <span className="klein gedaempft">Schritt {e.schritt + 1}</span>
+            <span className="klein gedaempft">{t(`Schritt ${e.schritt + 1}`, `Step ${e.schritt + 1}`)}</span>
             <b>{e.label}</b>
             <span className="klein plan-wizard-diff-werte">
               <del>{e.vorherText}</del> → <ins>{e.nachherText}</ins>
             </span>
             <div className="plan-wizard-diff-knoepfe">
               <button type="button" className="diff-uebernehmen" disabled={laeuft} onClick={() => void vorschlagUebernehmen(e)}>
-                Übernehmen
+                {t("Übernehmen", "Apply")}
               </button>
               <button
                 type="button"
@@ -613,7 +615,7 @@ export function PlanWizard({
                 disabled={laeuft}
                 onClick={() => setTutorVorschlaege((alt) => alt.filter((x) => x.id !== e.id))}
               >
-                Verwerfen
+                {t("Verwerfen", "Discard")}
               </button>
             </div>
           </div>
@@ -627,7 +629,10 @@ export function PlanWizard({
       <div className="plan-wizard-tutor-verlauf" role="log" aria-live="polite">
         {tutorVerlauf.length === 0 && (
           <p className="klein gedaempft">
-            Optional: Beschreibe Probleme, Prüfungsdruck oder Änderungswünsche — z. B. „Prüfung verschoben“ oder „mehr Altklausuren rechnen“.
+            {t(
+              "Optional: Beschreibe Probleme, Prüfungsdruck oder Änderungswünsche — z. B. „Prüfung verschoben“ oder „mehr Altklausuren rechnen“.",
+              'Optional: Describe issues, exam pressure, or changes — e.g. "Exam moved" or "practice more past exams".',
+            )}
           </p>
         )}
         {tutorVerlauf.map((n, i) =>
@@ -653,7 +658,8 @@ export function PlanWizard({
     const offenAnzahl = daten!.seite.vorschlaege.length;
     const aend = daten!.aenderungen;
     const regeln = regelnAlle.filter((x) => passt(x.cortex, x.text));
-    const gemerkt = erinnerungen.filter((x) => passt(x.cortex ?? "Allgemein", x.regel, x.grund));
+    const allgemeinLabel = t("Allgemein", "General");
+    const gemerkt = erinnerungen.filter((x) => passt(x.cortex ?? allgemeinLabel, x.regel, x.grund));
 
     function merken(e: FormEvent) {
       e.preventDefault();
@@ -671,27 +677,36 @@ export function PlanWizard({
           <p className="randnotiz" data-testid="plan-wizard-neu">
             {zuletzt
               ? [
-                  neueRegeln && anzahl(neueRegeln, "neue Lernregel", "neue Lernregeln"),
-                  neueErinnerungen && anzahl(neueErinnerungen, "neue Erinnerung", "neue Erinnerungen"),
-                  offenAnzahl && anzahl(offenAnzahl, "offener Plan-Vorschlag", "offene Plan-Vorschläge"),
+                  neueRegeln &&
+                    `${neueRegeln} ${pl(sprache, neueRegeln, "neue Lernregel", "neue Lernregeln", "new learning rule", "new learning rules")}`,
+                  neueErinnerungen &&
+                    `${neueErinnerungen} ${pl(sprache, neueErinnerungen, "neue Erinnerung", "neue Erinnerungen", "new memory", "new memories")}`,
+                  offenAnzahl &&
+                    `${offenAnzahl} ${pl(sprache, offenAnzahl, "offener Plan-Vorschlag", "offene Plan-Vorschläge", "open plan proposal", "open plan proposals")}`,
                 ]
                   .filter(Boolean)
-                  .join(" · ") || "Seit dem letzten Abgleich ist nichts dazugekommen."
-              : "Erster Abgleich: es gibt noch keinen Vergleichsstand."}
+                  .join(" · ") ||
+                t("Seit dem letzten Abgleich ist nichts dazugekommen.", "Nothing new since the last sync.")
+              : t("Erster Abgleich: es gibt noch keinen Vergleichsstand.", "First sync: no previous baseline yet.")}
           </p>
         )}
         {aend?.gesnoozt && aend.snooze_bis && (
           <div className="plan-wizard-zeile" data-testid="plan-wizard-snooze">
-            <span className="klein gedaempft">Plan-Hinweis bis {aend.snooze_bis} zurückgestellt.</span>
+            <span className="klein gedaempft">
+              {t(`Plan-Hinweis bis ${aend.snooze_bis} zurückgestellt.`, `Plan hint snoozed until ${aend.snooze_bis}.`)}
+            </span>
             <button type="button" className="verweis" disabled={laeuft} onClick={() => void tue(() => api.snoozeSetzen(null))}>
-              Wieder anzeigen
+              {t("Wieder anzeigen", "Show again")}
             </button>
           </div>
         )}
-        <section className="plan-wizard-chat-box" aria-label="Planungs-Chat">
+        <section className="plan-wizard-chat-box" aria-label={t("Planungs-Chat", "Planning chat")}>
           <div className="plan-wizard-chat-kopf">
             <p className="klein gedaempft">
-              Besprich kurz, was gerade drückt oder sich geändert hat. Deine Hinweise gehen direkt als Planungs-Kontext mit.
+              {t(
+                "Besprich kurz, was gerade drückt oder sich geändert hat. Deine Hinweise gehen direkt als Planungs-Kontext mit.",
+                "Briefly discuss what feels tight or has changed. Your notes go straight into the planning context.",
+              )}
             </p>
             <button
               type="button"
@@ -700,24 +715,32 @@ export function PlanWizard({
               disabled={laeuft}
               onClick={schrittWeiter}
             >
-              Überspringen
+              {t("Überspringen", "Skip")}
             </button>
           </div>
-          <div className="plan-wizard-impulse" role="group" aria-label="Schnell-Impulse">
-            {CHAT_IMPULSE.map((impuls) => (
-              <button
-                key={impuls}
-                type="button"
-                className="chip"
-                disabled={tutorLaeuft}
-                onClick={() => setChatEingabe(impuls)}
-              >
-                {impuls}
-              </button>
-            ))}
+          <div className="plan-wizard-impulse" role="group" aria-label={t("Schnell-Impulse", "Quick prompts")}>
+            {CHAT_IMPULSE.map(([de, en]) => {
+              const impuls = t(de, en);
+              return (
+                <button
+                  key={de}
+                  type="button"
+                  className="chip"
+                  disabled={tutorLaeuft}
+                  onClick={() => setChatEingabe(impuls)}
+                >
+                  {impuls}
+                </button>
+              );
+            })}
           </div>
           {tutorOffen ? (
-            <p className="klein gedaempft">Der Dialog und alle Änderungsvorschläge laufen rechts in der Tutor-Begleitung.</p>
+            <p className="klein gedaempft">
+              {t(
+                "Der Dialog und alle Änderungsvorschläge laufen rechts in der Tutor-Begleitung.",
+                "The conversation and all proposed changes run on the right in the tutor companion.",
+              )}
+            </p>
           ) : (
             <>
               {verlaufAnzeige()}
@@ -734,38 +757,55 @@ export function PlanWizard({
           >
             <input
               ref={chatFeldRef}
-              aria-label="Planungs-Chat Nachricht"
-              placeholder="z. B. Diese Woche weniger Zeit, erst Grundlagen in T3"
+              aria-label={t("Planungs-Chat Nachricht", "Planning chat message")}
+              placeholder={t(
+                "z. B. Diese Woche weniger Zeit, erst Grundlagen in T3",
+                "e.g. Less time this week, focus on basics in T3 first",
+              )}
               value={chatEingabe}
               onChange={(e) => setChatEingabe(e.target.value)}
               disabled={tutorLaeuft}
             />
             <FeldDiktat feld={chatFeldRef} wert={chatEingabe} onWert={setChatEingabe} deaktiviert={tutorLaeuft} />
             <button type="submit" data-testid="plan-wizard-chat-senden" disabled={tutorLaeuft || !chatEingabe.trim()}>
-              Senden
+              {t("Senden", "Send")}
             </button>
           </form>
         </section>
 
         <Gruppe
-          titel="Was Brainfog über dich weiß (Profil, Regeln, Erinnerungen)"
+          titel={t(
+            "Was Brainfog über dich weiß (Profil, Regeln, Erinnerungen)",
+            "What Brainfog knows about you (profile, rules, memories)",
+          )}
           zahl={regelnAlle.length + erinnerungen.length}
           offen={Boolean(suche)}
         >
           {!suche && (
-            <p className="plan-wizard-profil">{g?.profil_vorschau?.trim() || "Noch kein Lernprofil hinterlegt."}</p>
+            <p className="plan-wizard-profil">
+              {g?.profil_vorschau?.trim() || t("Noch kein Lernprofil hinterlegt.", "No learning profile saved yet.")}
+            </p>
           )}
           <section>
-            <h3>Aktive Cortex-Lernregeln</h3>
-            {regelnAlle.length === 0 ? <p className="gedaempft">Noch keine Lernregeln.</p> : regeln.length === 0 && nichtsGefunden}
+            <h3>{t("Aktive Cortex-Lernregeln", "Active Cortex learning rules")}</h3>
+            {regelnAlle.length === 0 ? (
+              <p className="gedaempft">{t("Noch keine Lernregeln.", "No learning rules yet.")}</p>
+            ) : (
+              regeln.length === 0 && nichtsGefunden
+            )}
             {gruppiere(regeln, (x) => x.cortex).map(([titel, liste], i) => (
               <Gruppe key={`${titel}${suche && "*"}`} titel={titel} zahl={liste.length} offen={i === 0 || !!suche}>
                 <ul className="plan-wizard-liste">
                   {liste.map((r) => (
                     <li key={r.id}>
                       <span className="plan-wizard-text">{r.text}</span>
-                      <button type="button" aria-label={`Lernregel „${r.text}“ löschen`} disabled={laeuft} onClick={() => void tue(() => api.regelEntfernen(r.id))}>
-                        Löschen
+                      <button
+                        type="button"
+                        aria-label={t(`Lernregel „${r.text}“ löschen`, `Delete learning rule "${r.text}"`)}
+                        disabled={laeuft}
+                        onClick={() => void tue(() => api.regelEntfernen(r.id))}
+                      >
+                        {t("Löschen", "Delete")}
                       </button>
                     </li>
                   ))}
@@ -773,23 +813,32 @@ export function PlanWizard({
               </Gruppe>
             ))}
             <form className="plan-wizard-zeile" onSubmit={merken} onKeyDown={ignoriereImeEnter}>
-              <select aria-label="Cortex der Regel" value={cortex} onChange={(e) => setRegelCortex(e.target.value)}>
+              <select aria-label={t("Cortex der Regel", "Rule Cortex")} value={cortex} onChange={(e) => setRegelCortex(e.target.value)}>
                 {cortices.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
                 ))}
               </select>
-              <input aria-label={`Neue Lernregel für ${cortex}`} placeholder="z. B. Erst Skizze, dann Formel" value={neueRegel} onChange={(e) => setNeueRegel(e.target.value)} />
+              <input
+                aria-label={t(`Neue Lernregel für ${cortex}`, `New learning rule for ${cortex}`)}
+                placeholder={t("z. B. Erst Skizze, dann Formel", "e.g. Sketch first, then formula")}
+                value={neueRegel}
+                onChange={(e) => setNeueRegel(e.target.value)}
+              />
               <button type="submit" disabled={laeuft || !neueRegel.trim() || !cortex}>
-                Regel merken
+                {t("Regel merken", "Save rule")}
               </button>
             </form>
           </section>
           <section>
-            <h3>Gemerkte Vorlieben &amp; Lücken</h3>
-            {erinnerungen.length === 0 ? <p className="gedaempft">Der Tutor hat sich noch nichts gemerkt.</p> : gemerkt.length === 0 && nichtsGefunden}
-            {gruppiere(gemerkt, (x) => x.cortex ?? "Allgemein").map(([titel, liste], i) => (
+            <h3>{t("Gemerkte Vorlieben & Lücken", "Saved preferences & gaps")}</h3>
+            {erinnerungen.length === 0 ? (
+              <p className="gedaempft">{t("Der Tutor hat sich noch nichts gemerkt.", "The tutor has not saved anything yet.")}</p>
+            ) : (
+              gemerkt.length === 0 && nichtsGefunden
+            )}
+            {gruppiere(gemerkt, (x) => x.cortex ?? allgemeinLabel).map(([titel, liste], i) => (
               <Gruppe key={`${titel}${suche && "*"}`} titel={titel} zahl={liste.length} offen={i === 0 || !!suche}>
                 <ul className="plan-wizard-liste">
                   {liste.map((e) => (
@@ -797,8 +846,13 @@ export function PlanWizard({
                       <span className="plan-wizard-text">
                         {e.regel} <span className="klein gedaempft">({e.grund})</span>
                       </span>
-                      <button type="button" aria-label={`Erinnerung „${e.regel}“ löschen`} disabled={laeuft} onClick={() => void tue(() => api.erfahrungZurueck(e.id))}>
-                        Löschen
+                      <button
+                        type="button"
+                        aria-label={t(`Erinnerung „${e.regel}“ löschen`, `Delete memory "${e.regel}"`)}
+                        disabled={laeuft}
+                        onClick={() => void tue(() => api.erfahrungZurueck(e.id))}
+                      >
+                        {t("Löschen", "Delete")}
                       </button>
                     </li>
                   ))}
@@ -812,7 +866,7 @@ export function PlanWizard({
   }
 
   function schrittStoff() {
-    if (aktive.length === 0) return <p className="gedaempft">Kein aktives Fach.</p>;
+    if (aktive.length === 0) return <p className="gedaempft">{t("Kein aktives Fach.", "No active subject.")}</p>;
     const sicherIndex = Math.max(0, Math.min(aktive.length - 1, fachIndex));
     const f = aktive[sicherIndex];
     const quellenVonFach = quellen[f.id];
@@ -825,11 +879,11 @@ export function PlanWizard({
     return (
       <div className="plan-wizard-abschnitte">
         {kontextHinweis()}
-        <div className="plan-wizard-fach-nav" aria-label="Fach-Navigation">
+        <div className="plan-wizard-fach-nav" aria-label={t("Fach-Navigation", "Subject navigation")}>
           <div className="plan-wizard-fach-nav-kopf">
             <span className="klein" data-testid="fach-fortschritt">
               <b>
-                Fach {sicherIndex + 1} von {aktive.length}
+                {t(`Fach ${sicherIndex + 1} von ${aktive.length}`, `Subject ${sicherIndex + 1} of ${aktive.length}`)}
               </b>{" "}
               · {name(f)}
             </span>
@@ -840,7 +894,7 @@ export function PlanWizard({
                 disabled={sicherIndex === 0}
                 onClick={() => setFachIndex((i) => Math.max(0, i - 1))}
               >
-                Vorheriges Fach
+                {t("Vorheriges Fach", "Previous subject")}
               </button>
               <button
                 type="button"
@@ -848,12 +902,12 @@ export function PlanWizard({
                 disabled={sicherIndex >= aktive.length - 1}
                 onClick={() => setFachIndex((i) => Math.min(aktive.length - 1, i + 1))}
               >
-                Nächstes Fach
+                {t("Nächstes Fach", "Next subject")}
               </button>
             </div>
           </div>
           {aktive.length > 1 && (
-            <div className="plan-wizard-fach-chips" role="tablist" aria-label="Fächer">
+            <div className="plan-wizard-fach-chips" role="tablist" aria-label={t("Fächer", "Subjects")}>
               {aktive.map((fach, i) => {
                 const aktiv = i === sicherIndex;
                 return (
@@ -874,25 +928,29 @@ export function PlanWizard({
         </div>
 
         {!suche && (
-          <section aria-label="Quellen-Priorisierung">
+          <section aria-label={t("Quellen-Priorisierung", "Source prioritization")}>
             <QuellenPriorisierung fachId={f.id} />
           </section>
         )}
-        <section className={!suche ? "plan-wizard-getrennt" : undefined} aria-label={`Dokumente in ${name(f)}`}>
-          <h3>Alle Dokumente im Cortex</h3>
+        <section className={!suche ? "plan-wizard-getrennt" : undefined} aria-label={t(`Dokumente in ${name(f)}`, `Documents in ${name(f)}`)}>
+          <h3>{t("Alle Dokumente im Cortex", "All documents in Cortex")}</h3>
           {laedtQuellen && alleDoks.length === 0 ? (
-            <p className="gedaempft">Dokumente werden gelesen …</p>
+            <p className="gedaempft">{t("Dokumente werden gelesen …", "Reading documents …")}</p>
           ) : alleDoks.length === 0 ? (
-            <p className="gedaempft">Keine Cortex-Dokumente in diesem Fach gefunden.</p>
+            <p className="gedaempft">{t("Keine Cortex-Dokumente in diesem Fach gefunden.", "No Cortex documents found in this subject.")}</p>
           ) : sichtbar.length === 0 ? (
             nichtsGefunden
           ) : (
             <ul className="plan-wizard-liste" data-testid={`fach-dokumente-${f.id}`}>
               {sichtbar.map((d) => {
-                const status = d.entscheidung !== null ? dokumentStatus(d.entscheidung) : null;
+                const status = d.entscheidung !== null ? dokumentStatus(d.entscheidung, t) : null;
                 const artWert = d.dateiArt && d.dateiArt in ARTEN ? d.dateiArt : "";
                 const lernmittelLabel = d.lernmittelArt
-                  ? { blatt: "Übungsblatt", altpruefung: "Altprüfung", datei: "Skript/PDF" }[d.lernmittelArt]
+                  ? {
+                      blatt: t("Übungsblatt", "Exercise sheet"),
+                      altpruefung: t("Altprüfung", "Past exam"),
+                      datei: t("Skript/PDF", "Notes/PDF"),
+                    }[d.lernmittelArt]
                   : null;
                 return (
                   <li key={d.datei} className="plan-wizard-dok-zeile" data-testid={`dok-zeile-${d.datei}`}>
@@ -905,14 +963,14 @@ export function PlanWizard({
                       )}
                       {!d.da && (
                         <span className="status status-offen" data-testid={`dok-da-${d.datei}`}>
-                          kommt noch
+                          {t("kommt noch", "coming soon")}
                         </span>
                       )}
                     </span>
                     <span className="plan-wizard-dok-steuerung">
                       {d.vaultId && api.dateiArtSetzen ? (
                         <select
-                          aria-label={`Dokumenttyp ${d.titel}`}
+                          aria-label={t(`Dokumenttyp ${d.titel}`, `Document type ${d.titel}`)}
                           data-testid={`dok-typ-${d.datei}`}
                           value={artWert}
                           disabled={laeuft}
@@ -923,7 +981,7 @@ export function PlanWizard({
                         >
                           {!artWert && (
                             <option value="" disabled>
-                              Typ wählen …
+                              {t("Typ wählen …", "Choose type …")}
                             </option>
                           )}
                           {Object.entries(ARTEN).map(([wert, label]) => (
@@ -945,11 +1003,11 @@ export function PlanWizard({
                         }}
                       >
                         <option value="" disabled>
-                          noch offen
+                          {t("noch offen", "still open")}
                         </option>
-                        {ENTSCHEIDUNG.map(([wert, text]) => (
+                        {ENTSCHEIDUNG.map(([wert, de, en]) => (
                           <option key={wert} value={wert}>
-                            {text}
+                            {t(de, en)}
                           </option>
                         ))}
                       </select>
@@ -1270,7 +1328,7 @@ export function PlanWizard({
                               <b>{t("Aufgabe", "Exercise")} {tr.aufgabe.nr}</b>
                               {tr.aufgabe.titel ? ` — ${tr.aufgabe.titel}` : ""}{" "}
                               <span className="klein gedaempft">
-                                ({tr.quelle}, S. {tr.aufgabe.seite}
+                                ({tr.quelle}, {t("S.", "p.")} {tr.aufgabe.seite}
                                 {tr.aufgabe.themen?.length ? ` · ${tr.aufgabe.themen.join(", ")}` : ""})
                               </span>
                             </span>
@@ -1430,7 +1488,7 @@ export function PlanWizard({
               const liste = jeWoche.get(woche) ?? [];
               const w = wochenStand.get(woche);
               return (
-                <Gruppe key={`${woche}${suche && "*"}`} titel={`${t("Woche", "Week")} ${wochenText(woche)}`} zahl={liste.length} offen>
+                <Gruppe key={`${woche}${suche && "*"}`} titel={`${t("Woche", "Week")} ${wochenText(woche, sprache)}`} zahl={liste.length} offen>
                   {w && (
                     <p className="klein gedaempft">
                       {w.nachher
@@ -1812,11 +1870,12 @@ export function PlanWizard({
 /** The one way in, used by Home and Cortex alike (Einstiegsweg-Invarianz). Steps 1-3 save at once,
  *  so the caller reads anew on every close, not only after "Plan übernehmen". */
 export function PlanWizardKnopf({ onGeschlossen }: { onGeschlossen?: () => void }) {
+  const [sprache] = useAppSprache();
   const [offen, setOffen] = useState(false);
   return (
     <>
       <button type="button" data-testid="plan-wizard-oeffnen" onClick={() => setOffen(true)}>
-        Plan anpassen
+        {uebersetze(sprache, "Plan anpassen", "Adjust plan")}
       </button>
       {offen && (
         <PlanWizard

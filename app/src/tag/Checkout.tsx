@@ -2,12 +2,10 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import type { FachZeile } from "../api";
 import { dazugekommenEintraege } from "../ansichten/heute-karten";
 import { Haken, Skizze } from "../design/Tinte";
+import { pl, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { tauriTagApi, type CheckoutVorschau, type TagApi, type WocheStand } from "./api";
 import { Blatt, PunktText, umschalten, Wahl, WocheBalken } from "./teile";
-
-const SCHRITTE = ["Geschafft", "Kopf leeren", "Morgen", "Ruhe"] as const;
-const IMPULSE = ["Morgen zuerst: ", "Noch unklar: ", "Frage für den Tutor: "] as const;
 
 /**
  * Evening check-out "Schluss für heute" (0.8.20, S1): mental offloading / shutdown ritual.
@@ -29,6 +27,19 @@ export function Checkout({
   onAbbrechen: () => void;
   api?: TagApi;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const schritte = [
+    t("Geschafft", "Done"),
+    t("Kopf leeren", "Clear head"),
+    t("Morgen", "Tomorrow"),
+    t("Ruhe", "Rest"),
+  ] as const;
+  const impulse = [
+    t("Morgen zuerst: ", "First tomorrow: "),
+    t("Noch unklar: ", "Still unclear: "),
+    t("Frage für den Tutor: ", "Question for tutor: "),
+  ] as const;
   const [vorschau, setVorschau] = useState<CheckoutVorschau | null>(null);
   const [woche, setWoche] = useState<WocheStand | null>(null);
   const [gewaehlt, setGewaehlt] = useState<string[]>([]);
@@ -144,17 +155,17 @@ export function Checkout({
     const fehlerAktionen = fehler ? (
       <>
         <button type="button" onClick={onAbbrechen}>
-          Zurück
+          {t("Zurück", "Back")}
         </button>
         <button type="button" className="primaer" onClick={() => setVersuch((n) => n + 1)}>
-          Erneut versuchen
+          {t("Erneut versuchen", "Try again")}
         </button>
       </>
     ) : undefined;
     return (
       <div className="tag-seite" data-testid="checkout">
-        <Blatt schritt={0} von={4} schritte={SCHRITTE} aktionen={fehlerAktionen}>
-          {fehlerZeile ?? <p className="gedaempft">Dein Tag wird zusammengezählt …</p>}
+        <Blatt schritt={0} von={4} schritte={schritte} aktionen={fehlerAktionen}>
+          {fehlerZeile ?? <p className="gedaempft">{t("Dein Tag wird zusammengezählt …", "Wrapping up your day …")}</p>}
         </Blatt>
       </div>
     );
@@ -164,28 +175,28 @@ export function Checkout({
     schritt === 0 ? (
       <>
         <button type="button" onClick={onAbbrechen}>
-          Zurück
+          {t("Zurück", "Back")}
         </button>
         <button type="button" className="primaer" onClick={() => setSchritt(1)}>
-          Weiter
+          {t("Weiter", "Next")}
         </button>
       </>
     ) : schritt === 1 ? (
       <>
         <button type="button" onClick={() => setSchritt(0)}>
-          Zurück
+          {t("Zurück", "Back")}
         </button>
         <button type="button" className="primaer" onClick={() => setSchritt(2)}>
-          Weiter
+          {t("Weiter", "Next")}
         </button>
       </>
     ) : (
       <>
         <button type="button" disabled={speichert || erledigend.length > 0} onClick={() => setSchritt(1)}>
-          Zurück
+          {t("Zurück", "Back")}
         </button>
         <button type="button" disabled={speichert || erledigend.length > 0} onClick={() => void fertig()}>
-          Tag abschließen
+          {t("Tag abschließen", "Finish day")}
         </button>
       </>
     );
@@ -195,7 +206,7 @@ export function Checkout({
       <Blatt
         schritt={schritt}
         von={4}
-        schritte={SCHRITTE}
+        schritte={schritte}
         aktionen={aktionen}
         onSchritt={(i) => !speichert && erledigend.length === 0 && setSchritt(i)}
       >
@@ -204,9 +215,18 @@ export function Checkout({
             <div className="tag-spalte">
               <div className="tag-kopf">
                 <div>
-                  <p className="klein gedaempft">{datum}, abends</p>
+                  <p className="klein gedaempft">{t(`${datum}, abends`, `${datum}, evening`)}</p>
                   <h1>
-                    Schau, was du <em className="titelwort">geschafft</em> hast<span className="titelpunkt">.</span>
+                    {sprache === "en" ? (
+                      <>
+                        Look what you <em className="titelwort">accomplished</em>
+                        <span className="titelpunkt">.</span>
+                      </>
+                    ) : (
+                      <>
+                        Schau, was du <em className="titelwort">geschafft</em> hast<span className="titelpunkt">.</span>
+                      </>
+                    )}
                   </h1>
                 </div>
                 <Skizze name="mond" />
@@ -216,9 +236,12 @@ export function Checkout({
                   <div className="tag-ruhe-banner">
                     <Haken zieht />
                     <div>
-                      <strong>Gut gemacht.</strong>
+                      <strong>{t("Gut gemacht.", "Well done.")}</strong>
                       <p className="klein gedaempft">
-                        {geschafft.length} {geschafft.length === 1 ? "Punkt" : "Punkte"} heute geschafft – der Rest darf liegen bleiben.
+                        {t(
+                          `${geschafft.length} ${pl("de", geschafft.length, "Punkt", "Punkte", "", "")} heute geschafft – der Rest darf liegen bleiben.`,
+                          `${geschafft.length} ${pl("en", geschafft.length, "", "", "item", "items")} done today — the rest can wait.`,
+                        )}
                       </p>
                     </div>
                   </div>
@@ -233,15 +256,20 @@ export function Checkout({
                 </>
               ) : (
                 <div className="tag-leer-karte">
-                  <strong>Heute war ruhig.</strong>
-                  <p className="klein gedaempft">Morgen geht es in Ruhe weiter – auch Pausen gehören dazu.</p>
+                  <strong>{t("Heute war ruhig.", "Today was quiet.")}</strong>
+                  <p className="klein gedaempft">
+                    {t(
+                      "Morgen geht es in Ruhe weiter – auch Pausen gehören dazu.",
+                      "Tomorrow continues calmly — breaks are part of it too.",
+                    )}
+                  </p>
                 </div>
               )}
             </div>
             {woche && woche.faecher.length > 0 && (
               <div className="tag-spalte">
                 <div className="tag-karte">
-                  <h2>Diese Woche</h2>
+                  <h2>{t("Diese Woche", "This week")}</h2>
                   <WocheBalken woche={woche} faecher={faecher} />
                 </div>
               </div>
@@ -252,12 +280,25 @@ export function Checkout({
         {schritt === 1 && (
           <div className="tag-fluss tag-offload">
             <div className="tag-kopf-kompakt">
-              <p className="klein gedaempft">Kopf leeren · raus aus dem Arbeitsgedächtnis</p>
+              <p className="klein gedaempft">
+                {t("Kopf leeren · raus aus dem Arbeitsgedächtnis", "Clear your head · out of working memory")}
+              </p>
               <h1>
-                Willst du dir etwas <em className="titelwort">vormerken</em>?
+                {sprache === "en" ? (
+                  <>
+                    Want to <em className="titelwort">jot</em> something down?
+                  </>
+                ) : (
+                  <>
+                    Willst du dir etwas <em className="titelwort">vormerken</em>?
+                  </>
+                )}
               </h1>
               <p className="klein gedaempft">
-                Parke hier alles, was noch im Kopf kreist – morgen früh wartet es im Check-in. Du kannst es auch leer lassen.
+                {t(
+                  "Parke hier alles, was noch im Kopf kreist – morgen früh wartet es im Check-in. Du kannst es auch leer lassen.",
+                  "Park anything still circling in your head here — it will wait in tomorrow morning's check-in. You can also leave it empty.",
+                )}
               </p>
             </div>
             <div className="tag-eingabe">
@@ -265,22 +306,27 @@ export function Checkout({
                 ref={feld}
                 type="text"
                 data-testid="checkout-notiz"
-                aria-label="Für morgen vormerken"
-                placeholder="Tippen oder diktieren …"
+                aria-label={t("Für morgen vormerken", "Note for tomorrow")}
+                placeholder={t("Tippen oder diktieren …", "Type or dictate …")}
                 value={notiz}
                 onChange={(e) => setNotiz(e.target.value)}
               />
               <FeldDiktat feld={feld} wert={notiz} onWert={setNotiz} />
             </div>
-            <div className="tag-impulse" role="group" aria-label="Gedanken-Starter">
-              {IMPULSE.map((imp) => (
+            <div className="tag-impulse" role="group" aria-label={t("Gedanken-Starter", "Thought starters")}>
+              {impulse.map((imp) => (
                 <button key={imp} type="button" className="tag-impuls" onClick={() => impulsEinfuegen(imp)}>
                   + {imp.trim()}
                 </button>
               ))}
             </div>
             {notiz.trim() && (
-              <p className="klein gedaempft">Wird morgen früh direkt im Check-in gezeigt – raus aus dem Kopf.</p>
+              <p className="klein gedaempft">
+                {t(
+                  "Wird morgen früh direkt im Check-in gezeigt – raus aus dem Kopf.",
+                  "Will show right in tomorrow morning's check-in — out of your head.",
+                )}
+              </p>
             )}
           </div>
         )}
@@ -288,9 +334,14 @@ export function Checkout({
         {schritt === 2 && (
           <div className="tag-fluss">
             <div className="tag-kopf-kompakt">
-              <p className="klein gedaempft">Morgen ist versorgt – danach ist wirklich Feierabend</p>
+              <p className="klein gedaempft">
+                {t(
+                  "Morgen ist versorgt – danach ist wirklich Feierabend",
+                  "Tomorrow is taken care of — after this you're truly done",
+                )}
+              </p>
               <h1>
-                <em className="titelwort">Morgen</em>
+                <em className="titelwort">{t("Morgen", "Tomorrow")}</em>
                 <span className="titelpunkt">.</span>
               </h1>
             </div>
@@ -302,11 +353,11 @@ export function Checkout({
                 onWechsel={(id) => setGewaehlt((g) => umschalten(g, id))}
                 onAbhaken={(id) => void abhaken(id)}
                 abhakenGesperrt={speichert ? vorschau.morgen_auswahl.map((p) => p.id) : erledigend}
-                gewaehltTitel="Für morgen geplant"
-                poolTitel="Weitere Punkte dieser Woche"
+                gewaehltTitel={t("Für morgen geplant", "Planned for tomorrow")}
+                poolTitel={t("Weitere Punkte dieser Woche", "More items this week")}
               />
             ) : (
-              <p className="gedaempft">Für morgen ist nichts offen.</p>
+              <p className="gedaempft">{t("Für morgen ist nichts offen.", "Nothing open for tomorrow.")}</p>
             )}
             <div className="tag-start-anker">
               <button
@@ -315,9 +366,14 @@ export function Checkout({
                 disabled={speichert || erledigend.length > 0}
                 onClick={() => void fertig()}
               >
-                Tag abschließen
+                {t("Tag abschließen", "Finish day")}
               </button>
-              <span className="klein gedaempft">Morgen steht – danach zeigt die App bis morgen Ruhe.</span>
+              <span className="klein gedaempft">
+                {t(
+                  "Morgen steht – danach zeigt die App bis morgen Ruhe.",
+                  "Tomorrow is set — the app will stay quiet until tomorrow.",
+                )}
+              </span>
             </div>
           </div>
         )}
@@ -329,20 +385,36 @@ export function Checkout({
 
 /** After the check-out: the page goes dark and still, with a quiet way back in if needed. */
 export function BisMorgen({ onWeiter }: { onWeiter?: () => void }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <div className="tag-seite" data-testid="bis-morgen">
       <Blatt schritt={3} von={4} nacht>
         <div className="tag-ruhe">
           <Skizze name="mond" />
           <h1>
-            Bis <em className="titelwort">morgen</em>
-            <span className="titelpunkt">.</span>
+            {sprache === "en" ? (
+              <>
+                See you <em className="titelwort">tomorrow</em>
+                <span className="titelpunkt">.</span>
+              </>
+            ) : (
+              <>
+                Bis <em className="titelwort">morgen</em>
+                <span className="titelpunkt">.</span>
+              </>
+            )}
           </h1>
-          <p className="randnotiz">morgen ist geplant</p>
-          <p className="klein gedaempft">Kopf aus. Bis dahin zeigt die App nichts Fälliges mehr.</p>
+          <p className="randnotiz">{t("morgen ist geplant", "tomorrow is planned")}</p>
+          <p className="klein gedaempft">
+            {t(
+              "Kopf aus. Bis dahin zeigt die App nichts Fälliges mehr.",
+              "Switch off. Until then, the app won't show anything due.",
+            )}
+          </p>
           {onWeiter && (
             <button type="button" className="verweis tag-ruhe-weiter" onClick={onWeiter}>
-              Doch noch kurz rein
+              {t("Doch noch kurz rein", "Pop back in briefly")}
             </button>
           )}
         </div>

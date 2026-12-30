@@ -222,4 +222,28 @@ describe("Check-in (0.8.20, S1)", () => {
     expect(wurzel.textContent).toContain("Nach Retry da");
     expect(wurzel.querySelector('[role="alert"]')).toBeNull();
   });
+
+  it("renders English steps and copy when app language is EN (EN-07)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      const { api } = fakeApi();
+      wurzel = document.createElement("div");
+      document.body.appendChild(wurzel);
+      root = createRoot(wurzel);
+      await act(async () =>
+        root!.render(<Checkin datum="Friday, Dec 11" faecher={FAECHER} onFertig={() => {}} api={api} />),
+      );
+      expect(wurzel.textContent).toContain("Good morning.");
+      expect(wurzel.textContent).toContain("This week");
+      await act(async () => knopf("Next").click());
+      expect(wurzel.textContent).toContain("What are you tackling today?");
+      expect(wurzel.textContent).toContain("Nothing open this week.");
+      await act(async () => knopf("Looks good").click());
+      expect(wurzel.textContent).toContain("Your day.");
+      expect(wurzel.textContent).toContain("Start day");
+    } finally {
+      await act(async () => setzeAppSprache("de"));
+    }
+  });
 });

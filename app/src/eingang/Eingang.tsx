@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { Denkfeld } from "../lernen/Denkfeld";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { Markdown } from "../markdown/Markdown";
@@ -18,14 +19,14 @@ interface Schritt {
   zurueck: () => Promise<void>;
 }
 
-const ARTEN: Record<string, string> = {
-  aussage: "Aussage",
-  formel: "Formel",
-  begriff: "Begriff",
-  methode: "Methode",
-  aufgabe: "Aufgabe",
-  groessenordnung: "Größenordnung",
-  skizze: "Skizze",
+const ARTEN: Record<string, { de: string; en: string }> = {
+  aussage: { de: "Aussage", en: "Statement" },
+  formel: { de: "Formel", en: "Formula" },
+  begriff: { de: "Begriff", en: "Concept" },
+  methode: { de: "Methode", en: "Method" },
+  aufgabe: { de: "Aufgabe", en: "Problem" },
+  groessenordnung: { de: "Größenordnung", en: "Order of magnitude" },
+  skizze: { de: "Skizze", en: "Sketch" },
 };
 
 const ART_REIHENFOLGE = Object.keys(ARTEN);
@@ -35,13 +36,15 @@ function artSchluessel(k: KnotenVorschlag): string {
   return k.art && k.art in ARTEN ? k.art : ART_SONSTIGE;
 }
 
-function artLabel(schluessel: string): string {
-  if (schluessel === "alle") return "Alle";
-  return ARTEN[schluessel] ?? "Sonstige";
+function artLabel(schluessel: string, sprache: AppSprache = "de"): string {
+  if (schluessel === "alle") return uebersetze(sprache, "Alle", "All");
+  const eintrag = ARTEN[schluessel];
+  return eintrag ? (sprache === "en" ? eintrag.en : eintrag.de) : uebersetze(sprache, "Sonstige", "Other");
 }
 
 /** `q` is already normalised, see `normalisiere`. */
-function passtZurSuche(k: KnotenVorschlag, q: string): boolean {
+function passtZurSuche(k: KnotenVorschlag, q: string, sprache: AppSprache): boolean {
+  const artKey = artSchluessel(k);
   return [
     k.titel,
     k.aussage,
@@ -49,7 +52,8 @@ function passtZurSuche(k: KnotenVorschlag, q: string): boolean {
     k.quelle,
     k.hinweis,
     k.art,
-    artLabel(artSchluessel(k)),
+    artLabel(artKey, sprache),
+    artLabel(artKey, "de"),
     ...k.themen.map((t) => t.titel),
     ...k.aliase,
   ].some((feld) => enthaelt(normalisiere(feld ?? ""), q));
@@ -77,11 +81,18 @@ function Vorschlag({
   onBestaetigen: (aussage: string, text: string, ohneOffene: boolean) => void;
   onAblehnen: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [aussage, setAussage] = useState(k.aussage);
   const [text, setText] = useState(k.text);
   const offen = k.offen.length > 0;
   const kannBestaetigen = !offen && !beschaeftigt && aussage.trim().length > 0;
-  const kopf = [k.art ? ARTEN[k.art] ?? k.art : null, ...k.themen.map((t) => t.titel), k.quelle && `von ${k.quelle}`];
+  const artText = k.art ? (ARTEN[k.art] ? (sprache === "en" ? ARTEN[k.art].en : ARTEN[k.art].de) : k.art) : null;
+  const kopf = [
+    artText,
+    ...k.themen.map((th) => th.titel),
+    k.quelle && t(`von ${k.quelle}`, `from ${k.quelle}`),
+  ];
 
   return (
     <div className="eingang-vorschlag" data-testid="vorschlag">
@@ -92,14 +103,14 @@ function Vorschlag({
         </div>
       )}
       <Denkfeld
-        titel="Kernaussage, in deinen Worten"
+        titel={t("Kernaussage, in deinen Worten", "Core statement, in your own words")}
         wert={aussage}
         onWert={setAussage}
         onAbschicken={() => kannBestaetigen && onBestaetigen(aussage, text, false)}
         deaktiviert={beschaeftigt}
       />
       <Denkfeld
-        titel="Formel und Text, darf leer sein"
+        titel={t("Formel und Text, darf leer sein", "Formula and text, may be empty")}
         wert={text}
         onWert={setText}
         onAbschicken={() => kannBestaetigen && onBestaetigen(aussage, text, false)}
@@ -107,32 +118,34 @@ function Vorschlag({
       />
       {k.gueltig_wenn && (
         <div className="eingang-zusatz">
-          <span className="etikett">Gilt, wenn</span>
+          <span className="etikett">{t("Gilt, wenn", "Valid when")}</span>
           <Markdown text={k.gueltig_wenn} />
         </div>
       )}
-      <Zusatz titel="Auch genannt" eintraege={k.aliase} />
-      <Zusatz titel="Grenzfälle" eintraege={k.grenzfaelle} />
-      <Zusatz titel="Fallen" eintraege={k.fallen} />
+      <Zusatz titel={t("Auch genannt", "Also called")} eintraege={k.aliase} />
+      <Zusatz titel={t("Grenzfälle", "Limiting cases")} eintraege={k.grenzfaelle} />
+      <Zusatz titel={t("Fallen", "Pitfalls")} eintraege={k.fallen} />
       {offen && (
         <p className="klein" data-testid="offene-verweise">
-          Baut auf etwas, das noch kein Knoten ist: {k.offen.map((o) => o.titel).join(", ")}. Bestätige das zuerst, oder
-          übernimm diesen Vorschlag ohne diese Verweise.
+          {t(
+            `Baut auf etwas, das noch kein Knoten ist: ${k.offen.map((o) => o.titel).join(", ")}. Bestätige das zuerst, oder übernimm diesen Vorschlag ohne diese Verweise.`,
+            `Builds on something that is not a node yet: ${k.offen.map((o) => o.titel).join(", ")}. Confirm that first, or accept this proposal without those links.`,
+          )}
         </p>
       )}
       <div className="wiederholen-knoepfe">
         {!offen && (
           <button className="primaer" disabled={!kannBestaetigen} onClick={() => onBestaetigen(aussage, text, false)}>
-            Bestätigen <kbd>Strg+Enter</kbd>
+            {t("Bestätigen", "Confirm")} <kbd>{t("Strg+Enter", "Ctrl+Enter")}</kbd>
           </button>
         )}
         {offen && (
           <button disabled={beschaeftigt || !aussage.trim()} onClick={() => onBestaetigen(aussage, text, true)}>
-            Ohne diese Verweise bestätigen
+            {t("Ohne diese Verweise bestätigen", "Confirm without these links")}
           </button>
         )}
         <button disabled={beschaeftigt} onClick={onAblehnen}>
-          Ablehnen
+          {t("Ablehnen", "Reject")}
         </button>
       </div>
     </div>
@@ -145,6 +158,8 @@ function Vorschlag({
  * `lern_core::eingang::knoten`.
  */
 export function Eingang({ api = tauriEingangApi }: Props) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const { vault } = useVault();
   const [stand, setStand] = useState<EingangStand | null>(null);
   const [offenId, setOffenId] = useState<string | null>(null);
@@ -227,27 +242,33 @@ export function Eingang({ api = tauriEingangApi }: Props) {
   function bestaetige(k: KnotenVorschlag, aussage: string, text: string, ohneOffene: boolean) {
     void tu(async () => {
       const u = await api.bestaetigen(k.id, k.stand, aussage, text, ohneOffene);
-      return { satz: `„${u.titel}“ ist jetzt ein Knoten.`, zurueck: () => api.zuruecknehmen(u.id, u.stand) };
+      return {
+        satz: t(`„${u.titel}“ ist jetzt ein Knoten.`, `"${u.titel}" is now a node.`),
+        zurueck: () => api.zuruecknehmen(u.id, u.stand),
+      };
     });
   }
 
   function lehneAb(k: KnotenVorschlag) {
     void tu(async () => {
       await api.ablehnen(k.id, k.stand);
-      return { satz: `„${k.titel}“ ist abgelehnt.`, zurueck: () => api.zurueckholen(k.id) };
+      return {
+        satz: t(`„${k.titel}“ ist abgelehnt.`, `"${k.titel}" was rejected.`),
+        zurueck: () => api.zurueckholen(k.id),
+      };
     });
   }
 
   if (!stand) {
     return (
       <section className="ansicht">
-        <h1>Eingang</h1>
+        <h1>{t("Eingang", "Inbox")}</h1>
         {fehler ? (
           <p className="fehler" role="alert">
             {fehler}
           </p>
         ) : (
-          <p className="gedaempft">Der Eingang wird gelesen …</p>
+          <p className="gedaempft">{t("Der Eingang wird gelesen …", "Reading inbox …")}</p>
         )}
       </section>
     );
@@ -255,7 +276,7 @@ export function Eingang({ api = tauriEingangApi }: Props) {
 
   const vorschlaege = stand.vorschlaege;
   const q = normalisiere(suche.trim());
-  const suchTreffer = q ? vorschlaege.filter((k) => passtZurSuche(k, q)) : vorschlaege;
+  const suchTreffer = q ? vorschlaege.filter((k) => passtZurSuche(k, q, sprache)) : vorschlaege;
   const vorhandeneArten = new Set(vorschlaege.map(artSchluessel));
   const filterOptionen = [
     "alle",
@@ -271,7 +292,7 @@ export function Eingang({ api = tauriEingangApi }: Props) {
 
   return (
     <section className="ansicht eingang">
-      <h1>Eingang</h1>
+      <h1>{t("Eingang", "Inbox")}</h1>
       {schritt && (
         <p className="eingang-schritt klein" role="status" data-testid="eingang-schritt">
           <span>{schritt.satz}</span>
@@ -280,7 +301,7 @@ export function Eingang({ api = tauriEingangApi }: Props) {
             disabled={beschaeftigt}
             onClick={() => void tu(async () => (await schritt.zurueck(), null))}
           >
-            Rückgängig
+            {t("Rückgängig", "Undo")}
           </button>
         </p>
       )}
@@ -291,28 +312,32 @@ export function Eingang({ api = tauriEingangApi }: Props) {
       )}
 
       {vorschlaege.length === 0 ? (
-        <p className="gedaempft">Noch nichts im Eingang.</p>
+        <p className="gedaempft">{t("Noch nichts im Eingang.", "Nothing in the inbox yet.")}</p>
       ) : (
         <>
           <FilterLeiste
             name="eingang"
-            optionen={filterOptionen.map((wert) => ({ wert, label: artLabel(wert), anzahl: zaehler[wert] ?? 0 }))}
+            optionen={filterOptionen.map((wert) => ({
+              wert,
+              label: artLabel(wert, sprache),
+              anzahl: zaehler[wert] ?? 0,
+            }))}
             wahl={artFilter}
             onWahl={setArtFilter}
-            wahlLabel="Vorschläge nach Art filtern"
+            wahlLabel={t("Vorschläge nach Art filtern", "Filter proposals by type")}
             suche={suche}
             onSuche={setSuche}
-            sucheLabel="Eingang durchsuchen"
-            platzhalter="Suchen …"
+            sucheLabel={t("Eingang durchsuchen", "Search inbox")}
+            platzhalter={t("Suchen …", "Search …")}
             sucheRef={sucheRef}
           />
 
           {gefiltert.length === 0 ? (
             <FilterLeerZustand
               name="eingang"
-              was="Einträge"
+              was={t("Einträge", "entries")}
               suche={suche}
-              filter={artFilter === "alle" ? undefined : artLabel(artFilter)}
+              filter={artFilter === "alle" ? undefined : artLabel(artFilter, sprache)}
               onZuruecksetzen={() => {
                 setArtFilter("alle");
                 setSuche("");
@@ -321,7 +346,7 @@ export function Eingang({ api = tauriEingangApi }: Props) {
               }}
             />
           ) : (
-            <ul className="eingang-liste" aria-label="Knoten-Vorschläge">
+            <ul className="eingang-liste" aria-label={t("Knoten-Vorschläge", "Node proposals")}>
               {gefiltert.map((k) => {
                 const auf = k.id === offenId;
                 return (
@@ -345,7 +370,7 @@ export function Eingang({ api = tauriEingangApi }: Props) {
                         key={k.stand}
                         k={k}
                         beschaeftigt={beschaeftigt}
-                        onBestaetigen={(a, t, o) => bestaetige(k, a, t, o)}
+                        onBestaetigen={(a, tx, o) => bestaetige(k, a, tx, o)}
                         onAblehnen={() => lehneAb(k)}
                       />
                     )}
@@ -359,13 +384,15 @@ export function Eingang({ api = tauriEingangApi }: Props) {
 
       {stand.weitere > 0 && (
         <p className="gedaempft klein" data-testid="eingang-weitere">
-          Dazu liegen hier {stand.weitere === 1 ? "ein weiterer Entwurf" : `${stand.weitere} weitere Entwürfe`}: Lektionen,
-          Prüfungen oder Applets. Die übernimmt die App noch nicht.
+          {t(
+            `Dazu liegen hier ${stand.weitere === 1 ? "ein weiterer Entwurf" : `${stand.weitere} weitere Entwürfe`}: Lektionen, Prüfungen oder Applets. Die übernimmt die App noch nicht.`,
+            `There ${stand.weitere === 1 ? "is 1 more draft" : `are ${stand.weitere} more drafts`} here: lessons, exams, or applets. The app does not import those yet.`,
+          )}
         </p>
       )}
       {stand.kaputt.length > 0 && (
         <div className="eingang-zusatz">
-          <span className="etikett">Nicht lesbar</span>
+          <span className="etikett">{t("Nicht lesbar", "Unreadable")}</span>
           <ul className="klein gedaempft">
             {stand.kaputt.map((k) => (
               <li key={k} className="mono">
@@ -378,7 +405,9 @@ export function Eingang({ api = tauriEingangApi }: Props) {
 
       {stand.abgelehnt.length > 0 && (
         <details className="eingang-abgelehnt">
-          <summary className="etikett">Abgelehnt ({stand.abgelehnt.length})</summary>
+          <summary className="etikett">
+            {t(`Abgelehnt (${stand.abgelehnt.length})`, `Rejected (${stand.abgelehnt.length})`)}
+          </summary>
           <ul className="eingang-liste">
             {stand.abgelehnt.map((k) => (
               <li key={k.id} className="eingang-abgelehnt-zeile">
@@ -390,7 +419,7 @@ export function Eingang({ api = tauriEingangApi }: Props) {
                   disabled={beschaeftigt}
                   onClick={() => void tu(async () => (await api.zurueckholen(k.id), null))}
                 >
-                  Zurückholen
+                  {t("Zurückholen", "Restore")}
                 </button>
               </li>
             ))}

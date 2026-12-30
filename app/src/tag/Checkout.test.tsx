@@ -383,4 +383,32 @@ describe("Check-out (0.8.20, S1)", () => {
     expect(wurzel.textContent).toContain("Heute war ruhig.");
     expect(wurzel.querySelector('[role="alert"]')).toBeNull();
   });
+
+  it("renders English checkout and BisMorgen copy when app language is EN (EN-07)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      const { api } = fakeApi();
+      wurzel = document.createElement("div");
+      document.body.appendChild(wurzel);
+      root = createRoot(wurzel);
+      await act(async () =>
+        root!.render(
+          <Checkout datum="Friday, Dec 11" faecher={FAECHER} onFertig={() => {}} onAbbrechen={() => {}} api={api} />,
+        ),
+      );
+      expect(wurzel.textContent).toContain("Look what you accomplished.");
+      expect(wurzel.textContent).toContain("Today was quiet.");
+      await act(async () => knopf("Next").click());
+      expect(wurzel.textContent).toContain("Want to jot something down?");
+      await act(async () => knopf("Next").click());
+      expect(wurzel.textContent).toContain("Finish day");
+
+      await act(async () => root!.render(<BisMorgen onWeiter={() => {}} />));
+      expect(wurzel.textContent).toContain("See you tomorrow.");
+      expect(wurzel.textContent).toContain("Pop back in briefly");
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
 });

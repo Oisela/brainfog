@@ -529,4 +529,20 @@ describe("Eingang", () => {
     expect(teil("eingang-filter-alle")!.getAttribute("aria-pressed")).toBe("true");
     expect(teil<HTMLInputElement>("eingang-suche")!.value).toBe("");
   });
+
+  it("renders English heading, labels, and actions when app language is EN (EN-07)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      await zeige(api({ ...LEER, vorschlaege: [HOOKE] }));
+      expect(wurzel.querySelector("h1")!.textContent).toBe("Inbox");
+      expect(wurzel.textContent).toContain("Core statement, in your own words");
+      expect(wurzel.textContent).toContain("Confirm");
+      expect(wurzel.textContent).toContain("Reject");
+      expect(teil("eingang-filter-alle")!.textContent).toContain("All");
+      expect(teil("eingang-filter-formel")!.textContent).toContain("Formula");
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
 });

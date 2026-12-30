@@ -139,4 +139,11 @@ describe("lokaleVorschlaege", () => {
     expect(lokaleVorschlaege("Für T3 habe ich noch 3 Tage", KONTEXT)).toEqual([]);
     expect(lokaleVorschlaege("Für T3 habe ich noch 3 Lerntage", KONTEXT)).toEqual([]);
   });
+
+  it("formats proposal labels in English when app language is EN (EN-07)", () => {
+    const v = lokaleVorschlaege("T3 Priorität hoch", KONTEXT, "en")[0];
+    expect(v.label).toBe("T3 · Priority");
+    expect(v.vorherText).toBe("medium");
+    expect(v.nachherText).toBe("high");
+  });
 });

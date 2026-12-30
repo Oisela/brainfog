@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Schalter } from "../design/Schalter";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { fehlerText } from "../einstellungen/meldungen";
 import {
   nachrichtenAnSetzen,
@@ -14,6 +15,8 @@ import "./nachrichten.css";
 
 /** On and off, topics and sources. The sources show while off too: the yes says what it opens. */
 export function NachrichtenEinstellung() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [stand, setStand] = useState<NachrichtenStand | null>(null);
   const [name, setName] = useState("");
   const [adresse, setAdresse] = useState("");
@@ -60,17 +63,17 @@ export function NachrichtenEinstellung() {
             disabled={!stand}
             onWechsel={(an) => void aendere(nachrichtenAnSetzen(an))}
           >
-            Nachrichten auf „Heute“
+            {t("Nachrichten auf „Heute“", 'News on "Home"')}
           </Schalter>
         </div>
       </div>
       {stand && stand.themen.length > 0 && (
         <ThemenChips
           themen={stand.themen}
-          onWechsel={(t, an) => void aendere(nachrichtenThemaSetzen(t, an))}
+          onWechsel={(th, an) => void aendere(nachrichtenThemaSetzen(th, an))}
         />
       )}
-      <ul className="nachrichten-quellen" aria-label="Quellen">
+      <ul className="nachrichten-quellen" aria-label={t("Quellen", "Sources")}>
         {stand?.quellen.map((q) => (
           <li key={q.adresse}>
             <span className="nachrichten-quelle-text">
@@ -78,24 +81,28 @@ export function NachrichtenEinstellung() {
               <span className="klein gedaempft">
                 {q.thema} · {q.adresse}
               </span>
-              {stand.an && q.hakt && <span className="klein gedaempft">Zuletzt kam von hier kein Feed an.</span>}
+              {stand.an && q.hakt && (
+                <span className="klein gedaempft">
+                  {t("Zuletzt kam von hier kein Feed an.", "No feed arrived from here recently.")}
+                </span>
+              )}
             </span>
             <button type="button" onClick={() => void aendere(nachrichtenQuelleEntfernen(q.adresse))}>
-              Entfernen
+              {t("Entfernen", "Remove")}
             </button>
           </li>
         ))}
       </ul>
       <form className="nachrichten-neu" onSubmit={(e) => void fuegeHinzu(e)} data-testid="nachrichten-neu">
         <input
-          aria-label="Name der Quelle"
+          aria-label={t("Name der Quelle", "Source name")}
           autoComplete="off"
-          placeholder="Name"
+          placeholder={t("Name", "Name")}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
         <input
-          aria-label="Adresse des Feeds"
+          aria-label={t("Adresse des Feeds", "Feed URL")}
           autoComplete="off"
           spellCheck={false}
           placeholder="https://…"
@@ -103,18 +110,18 @@ export function NachrichtenEinstellung() {
           onChange={(e) => setAdresse(e.target.value)}
         />
         <input
-          aria-label="Thema"
+          aria-label={t("Thema", "Topic")}
           autoComplete="off"
-          placeholder="Thema"
+          placeholder={t("Thema", "Topic")}
           list="nachrichten-themenliste"
           value={thema}
           onChange={(e) => setThema(e.target.value)}
         />
         <datalist id="nachrichten-themenliste">
-          {stand?.themen.map((t) => <option key={t.name} value={t.name} />)}
+          {stand?.themen.map((th) => <option key={th.name} value={th.name} />)}
         </datalist>
         <button type="submit" disabled={!stand || !name.trim() || !adresse.trim() || !thema.trim()}>
-          Hinzufügen
+          {t("Hinzufügen", "Add")}
         </button>
       </form>
       <p className="klein gedaempft" aria-live="polite">

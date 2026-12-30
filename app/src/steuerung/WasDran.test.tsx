@@ -176,4 +176,33 @@ describe("UebenZeile", () => {
     await zeige(<UebenZeile />);
     expect(wurzel.textContent).toBe("");
   });
+
+  it("renders English headings, buttons, and UebenZeile when app language is EN (EN-07)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      expect(zielKnopf(AUFGABE)).toBe("Practice problem");
+      expect(zielKnopf({ art: "karten" })).toBe("Review cards");
+      await zeige(
+        <WasDran
+          lage={lage({
+            naechstes: [{ ziel: { art: "karten" }, warum: "Due now." }],
+            ohne_thema: ["Part 3"],
+          })}
+          ruhig=""
+        />,
+      );
+      expect(wurzel.textContent).toContain("First up");
+      expect(wurzel.textContent).toContain("Review cards");
+      expect(wurzel.textContent).toContain("no topic assigned");
+
+      act(() => root!.unmount());
+      root = null;
+      zugriff.lage = lage({ naechstes: [{ ziel: AUFGABE, warum: "Needs review." }] });
+      await zeige(<UebenZeile />);
+      expect(wurzel.textContent).toContain("Practice · Griff");
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
 });

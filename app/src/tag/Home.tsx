@@ -5,7 +5,7 @@ import { countdowns, parseTodoEingabe, todoBisText, vorschlaegeText } from "../a
 import { Dialog } from "../design/Dialog";
 import { startStand } from "../design/Start";
 import { Balken } from "../design/Tinte";
-import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
+import { appLocale, leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { ansichtCache } from "../layout/ansichtCache";
 import { useNavigation, type Navigation } from "../layout/navigation";
 import { oeffneLektionEinstieg, oeffneUebungEinstieg } from "../tutor/einstieg";
@@ -291,7 +291,7 @@ function FachZelle({
           {name}
         </b>
         <span className="klein gedaempft">
-          {zahl(soll)} {soll === 1 ? t("Lerntag", "study day") : t("Lerntage", "study days")}
+          {zahl(soll, sprache)} {soll === 1 ? t("Lerntag", "study day") : t("Lerntage", "study days")}
         </span>
         {posten.length > 0 && (
           <span className="home-fach-zahl klein gedaempft">
@@ -400,7 +400,7 @@ function WocheBlock({
           };
         });
       }),
-      ...fest.map((f): Licht => ({ id: `fest:${f.tag}${f.text}`, titel: f.text, fach: fachVon(faecher, f.fach)?.name ?? f.ersatz ?? undefined, fertig: false, gewicht: 0, fest: datum(f.tag).toLocaleDateString(sprache === "en" ? "en-US" : "de-AT", { day: "numeric", month: "short" }) })),
+      ...fest.map((f): Licht => ({ id: `fest:${f.tag}${f.text}`, titel: f.text, fach: fachVon(faecher, f.fach)?.name ?? f.ersatz ?? undefined, fertig: false, gewicht: 0, fest: datum(f.tag).toLocaleDateString(appLocale(sprache), { day: "numeric", month: "short" }) })),
       // What he added for today outside the plan stands in the same line (7. 12.), not in a row of its own.
       ...dazu.map((p): Licht => ({ id: p.id, titel: p.titel, fach: fachVon(faecher, p.fach)?.name ?? p.fach_titel ?? undefined, farbe: fachVon(faecher, p.fach)?.farbe, fertig: p.erledigt, gewicht: 0, stand: p.erledigt ? u("geschafft", "done") : u("noch offen", "still open"), heute: true })),
     ];
@@ -421,13 +421,13 @@ function WocheBlock({
         {nurKette ? (
           // The numbers of the week as small labels, not one grey sentence (8. 12.).
           <span className="home-schilder">
-            {[wochenText(w.ab), `${zahl(lerntage)} ${lerntage === 1 ? t("Lerntag", "study day") : t("Lerntage", "study days")}`, ...(besonders ? besonders.split(" · ") : [])].map((lbl) => (
+            {[wochenText(w.ab, sprache), `${zahl(lerntage, sprache)} ${lerntage === 1 ? t("Lerntag", "study day") : t("Lerntage", "study days")}`, ...(besonders ? besonders.split(" · ") : [])].map((lbl) => (
               <span key={lbl}>{lbl}</span>
             ))}
           </span>
         ) : (
           <span className="klein gedaempft">
-            {wochenText(w.ab)} · {zahl(lerntage)} {lerntage === 1 ? t("Lerntag", "study day") : t("Lerntage", "study days")}
+            {wochenText(w.ab, sprache)} · {zahl(lerntage, sprache)} {lerntage === 1 ? t("Lerntag", "study day") : t("Lerntage", "study days")}
             {besonders ? ` · ${besonders}` : ""}
           </span>
         )}
@@ -547,14 +547,13 @@ export function kwNr(tag: string): number {
 function kwLichter(wochen: readonly Woche[], seite: PlanSeiteDaten, sprache: AppSprache = "de"): Licht[] {
   const tage = (w: Woche) => w.faecher.reduce((s, f) => s + f.lerntage, 0);
   const summe = wochen.reduce((s, w) => s + tage(w), 0) || 1;
-  const kurz = (d: Date) => `${d.getDate()}. ${d.getMonth() + 1}.`;
   const kwLabel = sprache === "en" ? "W" : "KW ";
   return wochen.map((w) => {
     const posten = seite.fortschritt?.wochen.find((x) => x.ab === w.ab)?.faecher.flatMap((f) => f.posten) ?? [];
     const fertig = posten.filter((p) => p.stand === "allein" || p.abgehakt).length;
     return {
       id: w.ab,
-      titel: `${kwLabel}${kwNr(w.ab)} · ${kurz(datum(w.ab))} – ${kurz(plus(datum(w.ab), 6))}`,
+      titel: `${kwLabel}${kwNr(w.ab)} · ${wochenText(w.ab, sprache)}`,
       marke: `${kwLabel}${kwNr(w.ab)}`,
       farbe: "var(--ok)",
       fertig: posten.length > 0 && fertig === posten.length,
@@ -705,7 +704,7 @@ export function HomeHeute({
         nav.oeffneFach({ fach });
         return;
       }
-      setFehler("Diese Aufgabe hat kein Ziel zum Öffnen.");
+      setFehler(t("Diese Aufgabe hat kein Ziel zum Öffnen.", "This task has no target to open."));
     } catch (e) {
       if (!aktivRef.current || seq !== oeffneSeqRef.current) return;
       setFehler(String(e));
@@ -718,21 +717,22 @@ export function HomeHeute({
       const p = await api.ziel(id);
       if (!p) return null;
       const z = p.ziel;
+      const u = (de: string, en: string) => uebersetze(sprache, de, en);
       const was =
         z.art === "todo"
-          ? "Erledigen und abhaken."
+          ? u("Erledigen und abhaken.", "Complete and check off.")
           : z.pruefung
-            ? `Das Blatt rechnen${z.nr ? `, Aufgabe ${z.nr}` : ""}.`
+            ? u(`Das Blatt rechnen${z.nr ? `, Aufgabe ${z.nr}` : ""}.`, `Work through the sheet${z.nr ? `, problem ${z.nr}` : ""}.`)
             : z.art === "posten" && z.lektion
-              ? "Die Lektion durcharbeiten, bis du es allein kannst."
+              ? u("Die Lektion durcharbeiten, bis du es allein kannst.", "Work through the lesson until you can do it solo.")
               : z.art === "posten" && z.thema
-                ? "Das Thema lernen, bis du es allein kannst."
+                ? u("Das Thema lernen, bis du es allein kannst.", "Study the topic until you can do it solo.")
                 : z.art === "posten" && z.seite
-                  ? `Im Skriptum lesen, ab Seite ${z.seite}.`
-                  : "Durcharbeiten und abhaken.";
+                  ? u(`Im Skriptum lesen, ab Seite ${z.seite}.`, `Read the lecture notes, from page ${z.seite}.`)
+                  : u("Durcharbeiten und abhaken.", "Work through and check off.");
       return { was, warum: p.erklaerung || undefined };
     },
-    [api],
+    [api, sprache],
   );
 
   const wochen = seite?.plan?.wochen ?? LEERE_WOCHEN;
@@ -800,13 +800,17 @@ export function HomeHeute({
   return (
     <div className="home-aufbau">
       {todo?.ziel.art === "todo" && (
-        <Dialog portal label="Aufgabe" onSchliessen={() => setTodo(null)}>
+        <Dialog portal label={t("Aufgabe", "Task")} onSchliessen={() => setTodo(null)}>
           <h2>{todo.titel}</h2>
           <FachMarke faecher={faecher} id={todo.fach ?? null} />
-          {todo.ziel.bis && <p>Fällig am {todoBisText(todo.ziel.bis)}</p>}
+          {todo.ziel.bis && <p>{t(`Fällig am ${todoBisText(todo.ziel.bis)}`, `Due ${todoBisText(todo.ziel.bis)}`)}</p>}
           {fehler && <p role="alert">{fehler}</p>}
-          <button type="button" className="primaer" onClick={() => void abhaken(todo.punkt_id)}>Abhaken</button>
-          <button type="button" onClick={() => setTodo(null)}>Schließen</button>
+          <button type="button" className="primaer" onClick={() => void abhaken(todo.punkt_id)}>
+            {t("Abhaken", "Check off")}
+          </button>
+          <button type="button" onClick={() => setTodo(null)}>
+            {t("Schließen", "Close")}
+          </button>
         </Dialog>
       )}
       {vorlesung}
@@ -1041,7 +1045,7 @@ export function HomeHeute({
             {ansicht === "monat" && <option value="">{t("Alle Wochen", "All weeks")}</option>}
             {wochen.map((w) => (
               <option key={w.ab} value={w.ab}>
-                {t("KW ", "W")}{kwNr(w.ab)} · {wochenText(w.ab)}
+                {t("KW ", "W")}{kwNr(w.ab)} · {wochenText(w.ab, sprache)}
               </option>
             ))}
           </select>,

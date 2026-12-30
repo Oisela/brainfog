@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { Formeltext } from "../markdown/Formeltext";
 import {
@@ -54,8 +55,14 @@ export function ThemenChips({
   onWechsel: (thema: string, an: boolean) => void;
   id?: string;
 }) {
+  const [sprache] = useAppSprache();
   return (
-    <div className="nachrichten-themen" id={id} role="group" aria-label="Themen der Nachrichten">
+    <div
+      className="nachrichten-themen"
+      id={id}
+      role="group"
+      aria-label={uebersetze(sprache, "Themen der Nachrichten", "News topics")}
+    >
       {themen.map((t) => (
         <button
           key={t.name}
@@ -76,6 +83,8 @@ export function ThemenChips({
  * formulas in a title only through KaTeX, which escapes the rest. A network failure shows nothing, the line keeps the last state.
  */
 export function Nachrichten() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [stand, setStand] = useState<NachrichtenStand | null>(null);
   const [offen, setOffen] = useState(false);
   const [filter, setFilter] = useState<NachrichtenFilter>("alle");
@@ -118,8 +127,13 @@ export function Nachrichten() {
   if (!stand.an) {
     if (stand.angebot_weg) return null;
     return (
-      <aside className="nachrichten-angebot" aria-label="Nachrichten einschalten">
-        <p>Nachrichten aus Physik, Weltall und KI hier anzeigen? Erst dann ruft die App fremde Seiten ab.</p>
+      <aside className="nachrichten-angebot" aria-label={t("Nachrichten einschalten", "Enable news")}>
+        <p>
+          {t(
+            "Nachrichten aus Physik, Weltall und KI hier anzeigen? Erst dann ruft die App fremde Seiten ab.",
+            "Show news from physics, space, and AI here? Only then will the app fetch external pages.",
+          )}
+        </p>
         <div className="nachrichten-angebot-knoepfe">
           <button
             type="button"
@@ -130,10 +144,10 @@ export function Nachrichten() {
               }, () => undefined);
             }}
           >
-            Einschalten
+            {t("Einschalten", "Enable")}
           </button>
           <button type="button" onClick={() => void nachrichtenAngebotWeg().then(setStand, () => undefined)}>
-            Nein danke
+            {t("Nein danke", "No thanks")}
           </button>
         </div>
       </aside>
@@ -141,16 +155,16 @@ export function Nachrichten() {
   }
 
   const meldungen = stand.meldungen.filter((m) => m.link.startsWith("https://"));
-  const alleAus = stand.themen.length > 0 && stand.themen.every((t) => !t.an);
+  const alleAus = stand.themen.length > 0 && stand.themen.every((th) => !th.an);
   const q = normalisiere(suche.trim());
   const suchTreffer = q ? meldungen.filter((m) => passtZurSuche(m, q)) : meldungen;
   const ungelesenAnzahl = suchTreffer.filter((m) => !gelesen.has(m.link)).length;
   const gefiltert = filter === "ungelesen" ? suchTreffer.filter((m) => !gelesen.has(m.link)) : suchTreffer;
 
   return (
-    <section className="nachrichten" aria-label="Nachrichten">
+    <section className="nachrichten" aria-label={t("Nachrichten", "News")}>
       <div className="nachrichten-kopf">
-        <h2>Nachrichten</h2>
+        <h2>{t("Nachrichten", "News")}</h2>
         <button
           type="button"
           className="nachrichten-einstellen"
@@ -158,7 +172,7 @@ export function Nachrichten() {
           aria-controls="nachrichten-themen"
           onClick={() => setOffen(!offen)}
         >
-          Einstellen
+          {t("Einstellen", "Configure")}
         </button>
       </div>
       {offen && (
@@ -178,16 +192,16 @@ export function Nachrichten() {
           <FilterLeiste
             name="nachrichten"
             optionen={[
-              { wert: "alle", label: "Alle", anzahl: suchTreffer.length },
-              { wert: "ungelesen", label: "Ungelesen", anzahl: ungelesenAnzahl },
+              { wert: "alle", label: t("Alle", "All"), anzahl: suchTreffer.length },
+              { wert: "ungelesen", label: t("Ungelesen", "Unread"), anzahl: ungelesenAnzahl },
             ]}
             wahl={filter}
             onWahl={setFilter}
-            wahlLabel="Nachrichten filtern"
+            wahlLabel={t("Nachrichten filtern", "Filter news")}
             suche={suche}
             onSuche={setSuche}
-            sucheLabel="Nachrichten durchsuchen"
-            platzhalter="Suchen …"
+            sucheLabel={t("Nachrichten durchsuchen", "Search news")}
+            platzhalter={t("Suchen …", "Search …")}
             sucheRef={sucheRef}
           />
           {gefiltert.length > 0 ? (
@@ -209,9 +223,9 @@ export function Nachrichten() {
           ) : (
             <FilterLeerZustand
               name="nachrichten"
-              was="Nachrichten"
+              was={t("Nachrichten", "news items")}
               suche={suche}
-              filter={filter === "ungelesen" ? "Ungelesen" : undefined}
+              filter={filter === "ungelesen" ? t("Ungelesen", "Unread") : undefined}
               onZuruecksetzen={() => {
                 setFilter("alle");
                 setSuche("");
@@ -222,7 +236,9 @@ export function Nachrichten() {
           )}
         </>
       ) : (
-        <p className="nachrichten-leer">{alleAus ? "Alle Themen sind aus." : "Noch keine Meldungen."}</p>
+        <p className="nachrichten-leer">
+          {alleAus ? t("Alle Themen sind aus.", "All topics are turned off.") : t("Noch keine Meldungen.", "No items yet.")}
+        </p>
       )}
     </section>
   );

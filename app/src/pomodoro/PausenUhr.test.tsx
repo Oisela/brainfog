@@ -531,4 +531,28 @@ describe("PausenUhr in the shell", () => {
 
     await act(async () => feld.querySelector<HTMLButtonElement>('[aria-label="Zurücksetzen"]')!.click());
   });
+
+  it("renders English break dialog copy when app language is EN (EN-07)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      await act(async () =>
+        root.render(
+          <>
+            <Lernort />
+            <PausenUhr gesperrt={false} />
+          </>,
+        ),
+      );
+      await vergeht(25 * MIN + 2000);
+      const box = flaeche();
+      expect(box).not.toBeNull();
+      expect(box!.getAttribute("aria-label")).toBe("Break");
+      expect(box!.textContent).toContain("Break ·");
+      expect(box!.textContent).toContain("3 solo today");
+      expect(box!.textContent).toContain("End break");
+    } finally {
+      await act(async () => setzeAppSprache("de"));
+    }
+  });
 });

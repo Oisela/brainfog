@@ -2,11 +2,10 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import type { FachZeile } from "../api";
 import { todoBisText } from "../ansichten/heute-karten";
 import { Haken, Skizze } from "../design/Tinte";
+import { pl, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { tauriTagApi, type CheckinVorschau, type TagApi, type WocheStand } from "./api";
 import { zahl } from "./PlanTutor";
 import { Blatt, PunktText, restText, umschalten, Wahl, WocheBalken, fachVon } from "./teile";
-
-const SCHRITTE = ["Überblick", "Heute wählen", "Dein Tag"] as const;
 
 /**
  * Morning check-in (0.8.20, S1): full-page calm start to lower mental load.
@@ -27,6 +26,13 @@ export function Checkin({
   onUeberspringen?: () => void;
   api?: TagApi;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const schritte = [
+    t("Überblick", "Overview"),
+    t("Heute wählen", "Pick today"),
+    t("Dein Tag", "Your day"),
+  ] as const;
   const [vorschau, setVorschau] = useState<CheckinVorschau | null>(null);
   const [woche, setWoche] = useState<WocheStand | null>(null);
   const [gewaehlt, setGewaehlt] = useState<string[]>([]);
@@ -106,18 +112,18 @@ export function Checkin({
       <>
         {onUeberspringen && (
           <button type="button" onClick={onUeberspringen}>
-            Überspringen
+            {t("Überspringen", "Skip")}
           </button>
         )}
         <button type="button" className="primaer" onClick={() => setVersuch((n) => n + 1)}>
-          Erneut versuchen
+          {t("Erneut versuchen", "Try again")}
         </button>
       </>
     ) : undefined;
     return (
       <div className="tag-seite" data-testid="checkin">
-        <Blatt schritt={0} von={3} schritte={SCHRITTE} aktionen={fehlerAktionen}>
-          {fehlerZeile ?? <p className="gedaempft">Dein Tag wird vorbereitet …</p>}
+        <Blatt schritt={0} von={3} schritte={schritte} aktionen={fehlerAktionen}>
+          {fehlerZeile ?? <p className="gedaempft">{t("Dein Tag wird vorbereitet …", "Preparing your day …")}</p>}
         </Blatt>
       </div>
     );
@@ -129,24 +135,24 @@ export function Checkin({
   const aktionen =
     schritt === 0 ? (
       <button type="button" className="primaer" onClick={() => setSchritt(1)}>
-        Weiter
+        {t("Weiter", "Next")}
       </button>
     ) : schritt === 1 ? (
       <>
         <button type="button" onClick={() => setSchritt(0)}>
-          Zurück
+          {t("Zurück", "Back")}
         </button>
         <button type="button" className="primaer" onClick={() => setSchritt(2)}>
-          Passt so
+          {t("Passt so", "Looks good")}
         </button>
       </>
     ) : (
       <>
         <button type="button" disabled={speichert} onClick={() => setSchritt(1)}>
-          Zurück
+          {t("Zurück", "Back")}
         </button>
         <button type="button" disabled={speichert} onClick={() => void los()}>
-          Tag starten
+          {t("Tag starten", "Start day")}
         </button>
       </>
     );
@@ -156,7 +162,7 @@ export function Checkin({
       <Blatt
         schritt={schritt}
         von={3}
-        schritte={SCHRITTE}
+        schritte={schritte}
         aktionen={aktionen}
         onSchritt={(i) => !speichert && setSchritt(i)}
       >
@@ -167,8 +173,17 @@ export function Checkin({
                 <div>
                   <p className="klein gedaempft">{datum}</p>
                   <h1>
-                    Guten <em className="titelwort">Morgen</em>
-                    <span className="titelpunkt">.</span>
+                    {sprache === "en" ? (
+                      <>
+                        Good <em className="titelwort">morning</em>
+                        <span className="titelpunkt">.</span>
+                      </>
+                    ) : (
+                      <>
+                        Guten <em className="titelwort">Morgen</em>
+                        <span className="titelpunkt">.</span>
+                      </>
+                    )}
                   </h1>
                 </div>
                 <Skizze name="sonne" />
@@ -179,10 +194,13 @@ export function Checkin({
                 <div className="tag-plancheck">
                   <div className="tag-plancheck-kopf">
                     <span className="tag-status-punkt" aria-hidden="true" />
-                    <strong>Noch offen diese Woche</strong>
+                    <strong>{t("Noch offen diese Woche", "Still open this week")}</strong>
                   </div>
                   <p className="klein gedaempft">
-                    Diese Fächer haben diese Woche noch offene Lerntage – im nächsten Schritt wählst du aus, was heute dran ist.
+                    {t(
+                      "Diese Fächer haben diese Woche noch offene Lerntage – im nächsten Schritt wählst du aus, was heute dran ist.",
+                      "These subjects still have open study days this week — in the next step you pick what to focus on today.",
+                    )}
                   </p>
                   <ul className="tag-schieben-liste">
                     {offeneFaecher.map((f) => {
@@ -190,11 +208,11 @@ export function Checkin({
                       return (
                         <li key={f.fach}>
                           <b className="tag-fach" style={info ? ({ color: info.farbe } as CSSProperties) : undefined}>
-                            {info?.name ?? "Fach"}
+                            {info?.name ?? t("Fach", "Subject")}
                           </b>
                           <span className="klein gedaempft">{restText(f.offen_lerntage)}</span>
                           <span className="tag-pfeil" aria-hidden="true">→</span>
-                          <span className="klein">diese Woche eingeplant</span>
+                          <span className="klein">{t("diese Woche eingeplant", "planned this week")}</span>
                         </li>
                       );
                     })}
@@ -204,16 +222,21 @@ export function Checkin({
                 <div className="tag-ruhe-banner">
                   <Haken zieht />
                   <div>
-                    <strong>Alles im Plan.</strong>
-                    <p className="klein gedaempft">Für heute ist vorgesorgt – du musst nichts im Kopf behalten.</p>
+                    <strong>{t("Alles im Plan.", "Everything on track.")}</strong>
+                    <p className="klein gedaempft">
+                      {t(
+                        "Für heute ist vorgesorgt – du musst nichts im Kopf behalten.",
+                        "Today is set up — you don't have to keep anything in your head.",
+                      )}
+                    </p>
                   </div>
                 </div>
               )}
 
               {vorschau.notiz && (
                 <div className="tag-notiz tag-notiz-karte" data-testid="checkin-notiz">
-                  <span className="klein gedaempft">Gestern vorgemerkt</span>
-                  <p>„{vorschau.notiz}“</p>
+                  <span className="klein gedaempft">{t("Gestern vorgemerkt", "Noted yesterday")}</span>
+                  <p>{t(`„${vorschau.notiz}“`, `"${vorschau.notiz}"`)}</p>
                 </div>
               )}
             </div>
@@ -221,19 +244,26 @@ export function Checkin({
             <div className="tag-spalte">
               <div className="tag-karte">
                 <div className="tag-karte-kopf">
-                  <h2>Diese Woche</h2>
-                  {woche && <span className="klein gedaempft">{zahl(woche.verfuegbar_lerntage)} {woche.verfuegbar_lerntage === 1 ? "Lerntag" : "Lerntage"}</span>}
+                  <h2>{t("Diese Woche", "This week")}</h2>
+                  {woche && (
+                    <span className="klein gedaempft">
+                      {zahl(woche.verfuegbar_lerntage, sprache)}{" "}
+                      {pl(sprache, woche.verfuegbar_lerntage, "Lerntag", "Lerntage", "study day", "study days")}
+                    </span>
+                  )}
                 </div>
                 {woche && woche.faecher.length > 0 ? (
                   <WocheBalken woche={woche} faecher={faecher} />
                 ) : (
-                  <p className="klein gedaempft">Für diese Woche ist noch nichts geplant.</p>
+                  <p className="klein gedaempft">
+                    {t("Für diese Woche ist noch nichts geplant.", "Nothing planned for this week yet.")}
+                  </p>
                 )}
               </div>
 
               {fristen.length > 0 && (
                 <div className="tag-karte tag-notiz">
-                  <h2>Fristen im Blick</h2>
+                  <h2>{t("Fristen im Blick", "Upcoming deadlines")}</h2>
                   <ul className="tag-fristen-liste">
                     {fristen.map((f, i) => {
                       const fach = fachVon(faecher, f.fach);
@@ -247,7 +277,12 @@ export function Checkin({
                               </b>
                             )}
                             {f.titel}
-                            {f.gesamt ? ` · ${f.fertig ?? 0} von ${f.gesamt} Aufgaben fertig` : ""}
+                            {f.gesamt
+                              ? t(
+                                  ` · ${f.fertig ?? 0} von ${f.gesamt} Aufgaben fertig`,
+                                  ` · ${f.fertig ?? 0} of ${f.gesamt} tasks done`,
+                                )
+                              : ""}
                           </span>
                         </li>
                       );
@@ -263,12 +298,26 @@ export function Checkin({
           <div className="tag-fluss">
             <div className="tag-kopf-kompakt">
               <h1>
-                Was gehst du <em className="titelwort">heute</em> an?
+                {sprache === "en" ? (
+                  <>
+                    What are you tackling <em className="titelwort">today</em>?
+                  </>
+                ) : (
+                  <>
+                    Was gehst du <em className="titelwort">heute</em> an?
+                  </>
+                )}
               </h1>
               <p className="klein gedaempft">
                 {vorschau.vorgewaehlt.length > 0
-                  ? "Das hast du gestern geplant. Passt das, oder willst du tauschen?"
-                  : "Wähl aus dieser Woche, was du heute angehst."}
+                  ? t(
+                      "Das hast du gestern geplant. Passt das, oder willst du tauschen?",
+                      "You planned this yesterday. Does it fit, or would you like to swap?",
+                    )
+                  : t(
+                      "Wähl aus dieser Woche, was du heute angehst.",
+                      "Pick from this week what you want to work on today.",
+                    )}
               </p>
             </div>
             {vorschau.auswahl.length > 0 ? (
@@ -279,7 +328,7 @@ export function Checkin({
                 onWechsel={(id) => setGewaehlt((g) => umschalten(g, id))}
               />
             ) : (
-              <p className="gedaempft">Diese Woche ist nichts offen.</p>
+              <p className="gedaempft">{t("Diese Woche ist nichts offen.", "Nothing open this week.")}</p>
             )}
           </div>
         )}
@@ -289,10 +338,24 @@ export function Checkin({
             <div className="tag-spalte">
               <div className="tag-kopf">
                 <div>
-                  <p className="klein gedaempft">Alles im Plan · Alles andere wartet bis morgen</p>
+                  <p className="klein gedaempft">
+                    {t(
+                      "Alles im Plan · Alles andere wartet bis morgen",
+                      "All on track · Everything else waits until tomorrow",
+                    )}
+                  </p>
                   <h1>
-                    Dein <em className="titelwort">Tag</em>
-                    <span className="titelpunkt">.</span>
+                    {sprache === "en" ? (
+                      <>
+                        Your <em className="titelwort">day</em>
+                        <span className="titelpunkt">.</span>
+                      </>
+                    ) : (
+                      <>
+                        Dein <em className="titelwort">Tag</em>
+                        <span className="titelpunkt">.</span>
+                      </>
+                    )}
                   </h1>
                 </div>
                 <Skizze name="heft" />
@@ -303,23 +366,29 @@ export function Checkin({
                   className="tag-fokus-karte"
                   style={ersterFach ? ({ "--cortex": ersterFach.farbe } as CSSProperties) : undefined}
                 >
-                  <span className="tag-fokus-marke">Vorschlag für den Start</span>
+                  <span className="tag-fokus-marke">{t("Vorschlag für den Start", "Suggested first step")}</span>
                   <div className="tag-fokus-titel">
                     <PunktText punkt={erster} faecher={faecher} />
                   </div>
                   <p className="klein gedaempft">
-                    Du kannst hier starten – oder einfach bei einem anderen Punkt.
+                    {t(
+                      "Du kannst hier starten – oder einfach bei einem anderen Punkt.",
+                      "You can start here — or simply with another item.",
+                    )}
                   </p>
                 </div>
               ) : (
                 <div className="tag-leer-karte">
-                  <strong>Kein fester Plan für heute.</strong>
+                  <strong>{t("Kein fester Plan für heute.", "No fixed plan for today.")}</strong>
                   <p className="klein gedaempft">
-                    Du kannst einfach frei starten – oder kurz 1–2 Punkte aus dieser Woche wählen, damit der Kopf frei bleibt.
+                    {t(
+                      "Du kannst einfach frei starten – oder kurz 1–2 Punkte aus dieser Woche wählen, damit der Kopf frei bleibt.",
+                      "You can just start freely — or quickly pick 1–2 items from this week to keep your head clear.",
+                    )}
                   </p>
                   {vorschau.auswahl.length > 0 && (
                     <button type="button" onClick={() => setSchritt(1)}>
-                      Punkte für heute wählen
+                      {t("Punkte für heute wählen", "Pick items for today")}
                     </button>
                   )}
                 </div>
@@ -327,9 +396,11 @@ export function Checkin({
 
               <div className="tag-start-anker">
                 <button type="button" className="primaer tag-los-knopf" disabled={speichert} onClick={() => void los()}>
-                  Tag starten
+                  {t("Tag starten", "Start day")}
                 </button>
-                <span className="klein gedaempft">Du kannst den Plan jederzeit anpassen.</span>
+                <span className="klein gedaempft">
+                  {t("Du kannst den Plan jederzeit anpassen.", "You can adjust the plan at any time.")}
+                </span>
               </div>
             </div>
 
@@ -337,9 +408,9 @@ export function Checkin({
               <div className="tag-spalte">
                 <div className="tag-karte">
                   <div className="tag-karte-kopf">
-                    <h2>Vorschlag für heute</h2>
+                    <h2>{t("Vorschlag für heute", "Suggested for today")}</h2>
                     <span className="klein gedaempft">
-                      {tag.length} {tag.length === 1 ? "Punkt" : "Punkte"}
+                      {tag.length} {pl(sprache, tag.length, "Punkt", "Punkte", "item", "items")}
                     </span>
                   </div>
                   <ol className="tag-liste tag-reihum" data-testid="checkin-tag">

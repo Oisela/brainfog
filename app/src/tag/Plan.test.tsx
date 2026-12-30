@@ -445,4 +445,41 @@ describe("Seite Plan (0.8.20, S3)", () => {
       expect.any(Function),
     );
   });
+
+  it("renders English copy and EN number formatting in PlanSeite and PlanTutor when app language is EN (EN-07)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      const { api } = fakePlanApi([daten()]);
+      wurzel = document.createElement("div");
+      document.body.appendChild(wurzel);
+      root = createRoot(wurzel);
+      await act(async () =>
+        root!.render(<PlanSeite faecher={FAECHER} fristen={[]} api={api} />),
+      );
+      expect(wurzel.textContent).toContain("What it's based on");
+      expect(wurzel.textContent).toContain("Your rules");
+      expect(wurzel.textContent).toContain("Intentionally left out");
+      expect(wurzel.textContent).toContain("In plan");
+
+      await act(async () =>
+        root!.render(
+          <PlanTutor
+            seite={daten()}
+            faecher={FAECHER}
+            api={api}
+            frei={{ frage: vi.fn() } as unknown as FreiApi}
+            onNeu={async () => {}}
+            onZurueck={vi.fn()}
+          />,
+        ),
+      );
+      expect(wurzel.textContent).toContain("← Back to plan");
+      expect(wurzel.textContent).toContain("Plan with tutor");
+      expect(wurzel.textContent).toContain("Keep as is");
+      expect(wurzel.textContent).toContain("Apply");
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
 });
