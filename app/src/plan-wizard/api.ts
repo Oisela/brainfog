@@ -10,12 +10,19 @@ import {
   type TutorBrainUebersicht,
 } from "../api";
 import { fachPauseSetzen, lernmittelListe, lernmittelSetzen, type Entscheidung, type LernmittelZeile } from "../cortex/fachApi";
+import { explorerApi } from "../explorer/api";
 import { tauriPlanApi, type PlanSeiteDaten } from "../tag/planApi";
 import { tauriFreiApi } from "../tutor/frei/api";
 import type { QuellenArt as AufgabenQuellenArt } from "../../../typen/AufgabenQuellenArt";
 import type { AufgabenTreffer } from "../../../typen/AufgabenTreffer";
 import type { CortexLernregel } from "../../../typen/CortexLernregel";
+import type { Datei } from "../../../typen/Datei";
 import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
+
+/** A file-vault document paired with the vault ID needed to persist type changes via `dateien_einordnen`. */
+export interface PlanWizardDatei extends Datei {
+  vaultId: string;
+}
 
 // Only existing shell commands plus the 0.8.56 P2 detector commands; tests pass their own.
 export interface PlanWizardApi {
@@ -30,7 +37,11 @@ export interface PlanWizardApi {
   pruefungsdatumSetzen(fach: string, datum: string): Promise<void>;
   lernmittel(fach: string): Promise<LernmittelZeile[]>;
   lernmittelSetzen(fach: string, datei: string, entscheidung: Entscheidung): Promise<void>;
-  /** Asks the tutor; it may leave a plan proposal (Step 5). */
+  /** All file-vault documents known locally, so Step 2 lists every Cortex document (not only open ones). */
+  cortexDateien?(): Promise<PlanWizardDatei[]>;
+  /** Persists a document's kind via the existing `dateien_einordnen` command. */
+  dateiArtSetzen?(vaultId: string, datei: string, art: string, cortex: string | null): Promise<void>;
+  /** Asks the tutor; it may leave a plan proposal (Step 4). */
   tutorFragen(text: string): Promise<string>;
   /** Tool-less, history-free sidebar call that only proposes diffs (`KEIN_CHAT`). */
   tutorBeraten(text: string): Promise<string>;
@@ -58,6 +69,21 @@ export const tauriPlanWizardApi: PlanWizardApi = {
   pruefungsdatumSetzen: (fach, datum) => pruefungsdatumSetzen(fach, datum),
   lernmittel: (fach) => lernmittelListe(fach),
   lernmittelSetzen: (fach, datei, e) => lernmittelSetzen(fach, datei, e, null),
+  cortexDateien: async () => {
+    const vaults = await explorerApi.vaults();
+    const listen = await Promise.all(
+      vaults.map(async (v) => {
+        try {
+          const baum = await explorerApi.baum(v.id);
+          return baum.dateien.map((d) => ({ ...d, vaultId: v.id }));
+        } catch {
+          return [];
+        }
+      }),
+    );
+    return listen.flat();
+  },
+  dateiArtSetzen: (vaultId, datei, art, cortex) => explorerApi.einordnen(vaultId, datei, art, cortex),
   tutorFragen: async (text) => (await tauriFreiApi.frage(text, { ansicht: "plan", fach: null, blatt: null }, () => {})).text,
   tutorBeraten: (text) => invoke<string>("plan_wizard_tutor_fragen", { frage: text }),
   restVorschlagen: () => tauriPlanApi.restVorschlagen("verschieben"),

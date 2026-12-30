@@ -127,7 +127,7 @@
 .plan-wizard-fuss {
   justify-content: flex-end;
   border-top: 1px solid var(--rule);
-  padding-top: var(--s3);
+  padding: var(--s3) 0 var(--s2);
 }
 .plan-wizard-abschnitte {
   display: flex;
@@ -181,6 +181,88 @@
 .plan-wizard-liste > .plan-wizard-block {
   flex-direction: column;
   align-items: flex-start;
+}
+
+/* Step 1 planning chat & Step 2 subject-by-subject document view (PA2-01). */
+.plan-wizard-kontext {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+  color: var(--ink);
+}
+.plan-wizard-chat-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--rule);
+}
+.plan-wizard-chat-kopf {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.plan-wizard-chat-kopf p {
+  margin: 0;
+  min-width: 0;
+}
+.plan-wizard-skip-chat {
+  flex: none;
+  white-space: nowrap;
+}
+.plan-wizard-impulse {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.plan-wizard-impulse .chip {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+}
+.plan-wizard-fach-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--faint);
+}
+.plan-wizard-fach-nav-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.plan-wizard-fach-knoepfe,
+.plan-wizard-fach-chips,
+.plan-wizard-dok-info,
+.plan-wizard-dok-steuerung {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.plan-wizard-fach-chips .chip {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+}
+.plan-wizard-fach-chips .chip.aktiv {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.plan-wizard-dok-zeile {
+  justify-content: space-between;
+}
+.plan-wizard-dok-info {
+  flex: 1 1 14rem;
 }
 
 /* Optional narrow tutor sidebar inside the wizard (P2). */

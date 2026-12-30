@@ -86,9 +86,9 @@ describe("PlanUpdateHinweis", () => {
     expect(text).toContain("Anscheinend hat sich etwas geändert");
     expect(text).toContain("2 neue Quellen in T3");
     await act(async () => knopf("Plan updaten")!.click());
-    await act(() => vi.waitFor(() => expect(document.querySelector("[data-testid='plan-wizard'] h2")?.textContent).toContain("Quellen & Prio 1")));
+    await act(() => vi.waitFor(() => expect(document.querySelector("[data-testid='plan-wizard'] h2")?.textContent).toContain("Stoff Fach für Fach")));
     expect(document.body.textContent).toContain("Bestehenden Stand updaten");
-    expect(document.body.textContent).toContain("Schritt 3 von 5");
+    expect(document.body.textContent).toContain("Schritt 2 von 4");
   });
 
   it("persists snooze via Später and hides the banner without reloading Home", async () => {

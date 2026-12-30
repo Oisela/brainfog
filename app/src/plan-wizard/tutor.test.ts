@@ -49,13 +49,13 @@ describe("parseTutorAntwort", () => {
     const { text, vorschlaege } = parseTutorAntwort(raw, KONTEXT);
     expect(text).toBe("Ich habe dir zwei Anpassungen vorgeschlagen.");
     expect(vorschlaege).toHaveLength(8);
-    expect(vorschlaege[0]).toMatchObject({ schritt: 3, label: "T3 · Prüfungstermin", vorherText: "2027-01-27", nachherText: "2027-02-15" });
-    expect(vorschlaege[1]).toMatchObject({ schritt: 2, label: "T3 · Skript Kap. 4", vorherText: "Prio 2", nachherText: "Prio 1" });
-    expect(vorschlaege[2]).toMatchObject({ schritt: 3, label: "T3 · Lernmodus", vorherText: "Mix", nachherText: "Altklausuren" });
-    expect(vorschlaege[3]).toMatchObject({ schritt: 1, label: "T3 · Priorität", vorherText: "mittel", nachherText: "hoch" });
-    expect(vorschlaege[4]).toMatchObject({ schritt: 1, label: "OP · Status", vorherText: "aktiv", nachherText: "pausiert" });
-    expect(vorschlaege[5]).toMatchObject({ schritt: 1, label: "T3 · Wochen-Budget", vorherText: "2 Lerntage", nachherText: "3 Lerntage" });
-    expect(vorschlaege[6]).toMatchObject({ schritt: 3, label: "T3 · Prüfer-Schwerpunkt", nachherText: "Fourier-Optik" });
+    expect(vorschlaege[0]).toMatchObject({ schritt: 2, label: "T3 · Prüfungstermin", vorherText: "2027-01-27", nachherText: "2027-02-15" });
+    expect(vorschlaege[1]).toMatchObject({ schritt: 1, label: "T3 · Skript Kap. 4", vorherText: "Prio 2", nachherText: "Prio 1" });
+    expect(vorschlaege[2]).toMatchObject({ schritt: 2, label: "T3 · Lernmodus", vorherText: "Mix", nachherText: "Altklausuren" });
+    expect(vorschlaege[3]).toMatchObject({ schritt: 2, label: "T3 · Priorität", vorherText: "mittel", nachherText: "hoch" });
+    expect(vorschlaege[4]).toMatchObject({ schritt: 2, label: "OP · Status", vorherText: "aktiv", nachherText: "pausiert" });
+    expect(vorschlaege[5]).toMatchObject({ schritt: 2, label: "T3 · Wochen-Budget", vorherText: "2 Lerntage", nachherText: "3 Lerntage" });
+    expect(vorschlaege[6]).toMatchObject({ schritt: 2, label: "T3 · Prüfer-Schwerpunkt", nachherText: "Fourier-Optik" });
     expect(vorschlaege[7]).toMatchObject({ schritt: 0, label: "T3 · Lernregel", nachherText: "Immer Skizze zuerst" });
   });
 
@@ -102,15 +102,15 @@ describe("lokaleVorschlaege", () => {
   it("recognizes moved exam dates, Prio 1 source requests and Altklausuren mode", () => {
     const datum = lokaleVorschlaege("Prüfung T3 verschoben auf 15.02.2027", KONTEXT);
     expect(datum).toHaveLength(1);
-    expect(datum[0]).toMatchObject({ schritt: 3, vorherText: "2027-01-27", nachherText: "2027-02-15" });
+    expect(datum[0]).toMatchObject({ schritt: 2, vorherText: "2027-01-27", nachherText: "2027-02-15" });
 
     const quelle = lokaleVorschlaege("Skript Kap. 4 ist jetzt Prio 1", KONTEXT);
     expect(quelle).toHaveLength(1);
-    expect(quelle[0]).toMatchObject({ schritt: 2, label: "T3 · Skript Kap. 4", vorherText: "Prio 2", nachherText: "Prio 1" });
+    expect(quelle[0]).toMatchObject({ schritt: 1, label: "T3 · Skript Kap. 4", vorherText: "Prio 2", nachherText: "Prio 1" });
 
     const modus = lokaleVorschlaege("In T3 mehr Altklausuren rechnen", KONTEXT);
     expect(modus).toHaveLength(1);
-    expect(modus[0]).toMatchObject({ schritt: 3, label: "T3 · Lernmodus", vorherText: "Mix", nachherText: "Altklausuren" });
+    expect(modus[0]).toMatchObject({ schritt: 2, label: "T3 · Lernmodus", vorherText: "Mix", nachherText: "Altklausuren" });
   });
 
   it("handles German DD.MM. dates without year by rolling into the next year when past", () => {
@@ -125,10 +125,10 @@ describe("lokaleVorschlaege", () => {
   });
 
   it("recognizes priority, pause and budget updates", () => {
-    expect(lokaleVorschlaege("T3 Priorität hoch", KONTEXT)[0]).toMatchObject({ schritt: 1, nachherText: "hoch" });
-    expect(lokaleVorschlaege("OP pausieren", KONTEXT)[0]).toMatchObject({ schritt: 1, nachherText: "pausiert" });
-    expect(lokaleVorschlaege("T3 3,5 Lerntage", KONTEXT)[0]).toMatchObject({ schritt: 1, nachherText: "3.5 Lerntage" });
-    expect(lokaleVorschlaege("T3 2,5 Tage/Woche", KONTEXT)[0]).toMatchObject({ schritt: 1, nachherText: "2.5 Lerntage" });
+    expect(lokaleVorschlaege("T3 Priorität hoch", KONTEXT)[0]).toMatchObject({ schritt: 2, nachherText: "hoch" });
+    expect(lokaleVorschlaege("OP pausieren", KONTEXT)[0]).toMatchObject({ schritt: 2, nachherText: "pausiert" });
+    expect(lokaleVorschlaege("T3 3,5 Lerntage", KONTEXT)[0]).toMatchObject({ schritt: 2, nachherText: "3.5 Lerntage" });
+    expect(lokaleVorschlaege("T3 2,5 Tage/Woche", KONTEXT)[0]).toMatchObject({ schritt: 2, nachherText: "2.5 Lerntage" });
   });
 
   it("ignores questions, negations and countdown phrasing", () => {

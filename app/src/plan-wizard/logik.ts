@@ -1,5 +1,6 @@
 import type { FachZeile } from "../api";
-import type { LernmittelZeile } from "../cortex/fachApi";
+import type { Entscheidung, LernmittelZeile } from "../cortex/fachApi";
+import type { PlanWizardDatei } from "./api";
 
 // Pure helpers of the plan wizard; the wizard itself only shows and calls existing commands.
 
@@ -52,6 +53,91 @@ export function wiesoText(fach: FachZeile, modus: string | null): string {
   return teile.join(" · ");
 }
 
+/** Maps legacy 5-step backend indices (`PlanAenderungen.schritte`) into the 4-step wizard. */
+export function zuWizardSchritt(alt: number): number {
+  switch (alt) {
+    case 0:
+      return 0;
+    case 2:
+      return 1;
+    case 1:
+    case 3:
+      return 2;
+    case 4:
+      return 3;
+    default:
+      return Math.max(0, Math.min(3, alt));
+  }
+}
+
+/** One document row shown in Step 2 ("Stoff Fach für Fach"), merging file-vault files and `lernmittel`. */
+export interface CortexDokument {
+  datei: string;
+  titel: string;
+  /** Backing file-vault ID when present; `null` for core-only sheets/past exams. */
+  vaultId: string | null;
+  cortex: string | null;
+  dateiArt: string | null;
+  lernmittelArt: LernmittelZeile["art"] | null;
+  entscheidung: Entscheidung | null;
+  da: boolean;
+  quelle: "datei" | "lernmittel" | "beides";
+}
+
+function dateiBasisname(pfad: string): string {
+  const i = pfad.lastIndexOf("/");
+  return i >= 0 ? pfad.slice(i + 1) : pfad;
+}
+
+/** Matches all file-vault documents of a subject's Cortex and merges them with `lernmittel` (no duplicates). */
+export function dokumenteFuerFach(
+  fach: FachZeile,
+  bekannte: readonly string[],
+  dateien: readonly PlanWizardDatei[],
+  lernmittel: readonly LernmittelZeile[],
+): CortexDokument[] {
+  const ziel = new Set([cortexVon(fach, bekannte), fach.kurz ?? "", fach.titel, fach.id].map(klein).filter(Boolean));
+  const lernMap = new Map(lernmittel.map((l) => [l.datei, l]));
+  const aus: CortexDokument[] = [];
+  const gesehen = new Set<string>();
+
+  for (const d of dateien) {
+    const ordner = d.pfad.includes("/") ? d.pfad.slice(0, d.pfad.indexOf("/")) : "";
+    const passt = (d.cortex != null && ziel.has(klein(d.cortex))) || (ordner !== "" && ziel.has(klein(ordner)));
+    if (!passt) continue;
+    const lm = lernMap.get(d.kennung);
+    gesehen.add(d.kennung);
+    aus.push({
+      datei: d.kennung,
+      titel: lm?.titel ?? dateiBasisname(d.pfad),
+      vaultId: d.vaultId,
+      cortex: d.cortex,
+      dateiArt: d.art,
+      lernmittelArt: lm?.art ?? null,
+      entscheidung: lm?.entscheidung ?? null,
+      da: d.da,
+      quelle: lm ? "beides" : "datei",
+    });
+  }
+
+  for (const lm of lernmittel) {
+    if (gesehen.has(lm.datei)) continue;
+    aus.push({
+      datei: lm.datei,
+      titel: lm.titel,
+      vaultId: null,
+      cortex: null,
+      dateiArt: null,
+      lernmittelArt: lm.art,
+      entscheidung: lm.entscheidung,
+      da: true,
+      quelle: "lernmittel",
+    });
+  }
+
+  return aus;
+}
+
 /** What the tutor cannot read itself from the plan view: per subject its Cortex rules and its sources, keyed by subject ID. */
 export interface FachKontext {
   regeln: readonly { text: string }[];
@@ -59,8 +145,15 @@ export interface FachKontext {
 }
 
 /** The request the tutor gets; it answers with a proposal via `plan_vorschlagen`, nothing is written before "Plan übernehmen".
- *  The settings of steps 1-4 go along as text: in the plan view the tutor sees no Cortex rules or sources. */
-export function planAuftrag(modus: Modus, faecher: readonly FachZeile[], budget: Record<string, string>, kontext: Record<string, FachKontext> = {}, profil?: string | null): string {
+ *  The settings of steps 1-3 and planning chat notes go along as text: in the plan view the tutor sees no Cortex rules or sources. */
+export function planAuftrag(
+  modus: Modus,
+  faecher: readonly FachZeile[],
+  budget: Record<string, string>,
+  kontext: Record<string, FachKontext> = {},
+  profil?: string | null,
+  chatKontext: readonly string[] = [],
+): string {
   const name = (f: FachZeile) => f.kurz ?? f.titel;
   const zeilen = [
     modus === "neu"
@@ -69,6 +162,11 @@ export function planAuftrag(modus: Modus, faecher: readonly FachZeile[], budget:
     "Halte dich an mein Lernprofil, die Cortex-Lernregeln (auch Lernmodus und Prüfer-Schwerpunkte), die Quellen-Prioritäten (Prio 1 zuerst, Ignoriertes weglassen) und die Prüfungsangaben.",
   ];
   if (profil?.trim()) zeilen.push(`Lernprofil: ${profil.trim()}`);
+  const hinweise = chatKontext.map((s) => s.trim()).filter(Boolean);
+  if (hinweise.length > 0) {
+    zeilen.push("Planungs-Chat-Kontext:");
+    for (const h of hinweise) zeilen.push(`- ${h}`);
+  }
   for (const f of faecher.filter((f) => !f.pausiert)) {
     const k = kontext[f.id];
     const titel = (e: LernmittelZeile["entscheidung"]) => (k?.quellen ?? []).filter((q) => q.entscheidung === e).map((q) => q.titel);

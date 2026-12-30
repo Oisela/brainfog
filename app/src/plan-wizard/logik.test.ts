@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FachZeile } from "../api";
-import { bekannteIds, cortexVon, lernmodusVon, neuSeit, planAuftrag, wiesoText } from "./logik";
+import { bekannteIds, cortexVon, dokumenteFuerFach, lernmodusVon, neuSeit, planAuftrag, wiesoText, zuWizardSchritt } from "./logik";
 
 const T3: FachZeile = { id: "F-T3", titel: "Theoretische Physik 3", kurz: "T3", datum: null, tage_bis: 12, themen: [], prio: "hoch" };
 const OPTIK: FachZeile = { id: "F-OP", titel: "Optik", kurz: null, datum: null, tage_bis: null, themen: [] };
@@ -91,5 +91,106 @@ describe("planAuftrag", () => {
     const text = planAuftrag("update", [T3], {});
     expect(text).toContain("bestehenden Plan");
     expect(text).not.toContain("Wochen-Budget");
+  });
+  it("includes structured planning chat context when provided", () => {
+    const text = planAuftrag("neu", [T3], {}, {}, "Lernt mit Skizzen.", [
+      "Prüfungstermin bereitet mir Druck",
+      "Lieber erst Grundlagen festigen",
+    ]);
+    expect(text).toContain("Planungs-Chat-Kontext:");
+    expect(text).toContain("- Prüfungstermin bereitet mir Druck");
+    expect(text).toContain("- Lieber erst Grundlagen festigen");
+  });
+});
+
+describe("zuWizardSchritt", () => {
+  it("maps legacy 5-step backend indices into the 4-step wizard", () => {
+    expect(zuWizardSchritt(0)).toBe(0);
+    expect(zuWizardSchritt(1)).toBe(2);
+    expect(zuWizardSchritt(2)).toBe(1);
+    expect(zuWizardSchritt(3)).toBe(2);
+    expect(zuWizardSchritt(4)).toBe(3);
+  });
+});
+
+describe("dokumenteFuerFach", () => {
+  it("shows all Cortex files of the subject alongside lernmittel, including decided and pending ones", () => {
+    const docs = dokumenteFuerFach(
+      T3,
+      ["T3"],
+      [
+        {
+          vaultId: "v1",
+          kennung: "d-skript",
+          pfad: "T3/Vorlesungsskript.pdf",
+          art: "skript",
+          cortex: "T3",
+          herkunft: null,
+          da: true,
+        },
+        {
+          vaultId: "v1",
+          kennung: "d-notiz",
+          pfad: "T3/Zusammenfassung.md",
+          art: "notiz",
+          cortex: "T3",
+          herkunft: null,
+          da: false,
+        },
+        {
+          vaultId: "v1",
+          kennung: "d-fremd",
+          pfad: "Optik/Fremd.pdf",
+          art: "skript",
+          cortex: "Optik",
+          herkunft: null,
+          da: true,
+        },
+        {
+          vaultId: "v1",
+          kennung: "d-ordner",
+          pfad: "T3/Blatt 2.pdf",
+          art: "uebungsblatt",
+          cortex: null,
+          herkunft: null,
+          da: true,
+        },
+      ],
+      [
+        { datei: "d-skript", titel: "Vorlesungsskript", art: "datei", entscheidung: "durcharbeiten", text: null },
+        { datei: "b-nur-kern", titel: "Blatt 1", art: "blatt", entscheidung: "nicht", text: null },
+      ],
+    );
+
+    expect(docs.map((d) => d.datei)).toEqual(["d-skript", "d-notiz", "d-ordner", "b-nur-kern"]);
+    expect(docs[0]).toMatchObject({
+      datei: "d-skript",
+      titel: "Vorlesungsskript",
+      vaultId: "v1",
+      dateiArt: "skript",
+      entscheidung: "durcharbeiten",
+      da: true,
+      quelle: "beides",
+    });
+    expect(docs[1]).toMatchObject({
+      datei: "d-notiz",
+      titel: "Zusammenfassung.md",
+      vaultId: "v1",
+      dateiArt: "notiz",
+      entscheidung: null,
+      da: false,
+    });
+    expect(docs[2]).toMatchObject({
+      datei: "d-ordner",
+      dateiArt: "uebungsblatt",
+      cortex: null,
+    });
+    expect(docs[3]).toMatchObject({
+      datei: "b-nur-kern",
+      titel: "Blatt 1",
+      lernmittelArt: "blatt",
+      entscheidung: "nicht",
+      vaultId: null,
+    });
   });
 });
