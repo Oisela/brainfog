@@ -314,6 +314,14 @@ pub fn skript_cache_lesen_von(
     skript_cache::lesen_aktuell(&vault, quelle).map_err(|e| e.to_string())
 }
 
+fn skript_cache_nach_speichern(state: &AppState, vault: Vault, quelle: &str, mit_cortex: bool) {
+    let mut pfade = vec![crate::skript_cache_index_pfad(quelle)];
+    if mit_cortex {
+        pfade.push(std::path::PathBuf::from(cortex::ORDNER));
+    }
+    crate::index_pfade_aktualisieren(state, vault, pfade);
+}
+
 pub fn skript_notations_delta_setzen_von(
     state: &AppState,
     quelle: &str,
@@ -339,6 +347,12 @@ pub fn skript_notations_delta_setzen_von(
         cortex::sync_notations_delta_fuer_hauptskriptum(&vault, quelle, &sauber)
             .map_err(|e| e.to_string())?;
     }
+    let kanonisch = lern_core::pdf::fund(&vault, quelle)
+        .ok()
+        .flatten()
+        .map(|f| f.quelle)
+        .unwrap_or_else(|| quelle.trim().to_string());
+    skript_cache_nach_speichern(state, vault, &kanonisch, true);
     Ok(sauber)
 }
 
@@ -541,6 +555,7 @@ pub async fn skript_vorverarbeiten(
     let res = ki_skript_vorverarbeiten(&motor, &vault, &auftrag)
         .await
         .map_err(|e| e.to_string())?;
+    skript_cache_nach_speichern(&state, vault.clone(), &res.cache.quelle, false);
     let _ = kapitel_graph::aus_skript_cache(&vault, &quelle);
     if let Ok(g_auf) = kapitel_graph::auftrag(&vault, &quelle) {
         if let Err(e) = ki_kapitel_graph_verfeinern(&motor, &vault, &g_auf).await {
@@ -563,6 +578,11 @@ pub async fn skript_vorverarbeiten(
                 .map_err(|_| format!("Ungültige Datei-Vault-ID: {dv}"))?;
             cortex::notations_delta_setzen(&vault, dv_id, ordner, &res.cache.notations_delta)
                 .map_err(|e| e.to_string())?;
+            crate::index_pfad_aktualisieren(
+                &state,
+                vault,
+                std::path::PathBuf::from(cortex::ORDNER),
+            );
         }
     }
     Ok(res.cache)
@@ -853,5 +873,93 @@ mod tests {
         assert!(sitzung_steckbrief_lesen_von(&state, Some("Optik"))
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn skript_cache_und_notations_delta_aktualisieren_such_index_sofort() {
+        let state = AppState::default();
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("Optik")).unwrap();
+        std::fs::write(
+            drive.path().join("Optik/Skript.pdf"),
+            lern_core::testvault::pdf("Skript", 8),
+        )
+        .unwrap();
+        lern_core::pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+        lern_core::pdftext::ablegen(
+            &v,
+            "Optik/Skript.pdf",
+            &[lern_core::quelltext::SeitenText {
+                seite: 1,
+                text: "Optik Grundlagen".into(),
+            }],
+        )
+        .unwrap();
+        open_vault(&state, dir.path()).unwrap();
+        *state.such_index.lock().unwrap() = Some(lern_core::index::Index::open(&v).unwrap());
+
+        // Simulate TOC + formula save as performed by `skript_vorverarbeiten`.
+        let auf = lern_core::skript_cache::auftrag(&v, "Optik/Skript.pdf").unwrap();
+        lern_core::skript_cache::annehmen(
+            &v,
+            &auf,
+            &serde_json::json!({
+                "notations_delta": [],
+                "toc": [
+                    {"titel": "4 InterferometrieAlpha", "ebene": 1, "seite": 7}
+                ],
+                "formeln": [
+                    {"art": "formel", "nummer": "4.2", "titel": "BraggBedingungBeta", "seite": 8, "kurz": "2 d sin(theta) = n lambda"}
+                ],
+            }),
+        )
+        .unwrap();
+
+        let start = std::time::Instant::now();
+        skript_notations_delta_setzen_von(
+            &state,
+            "Skript.pdf",
+            &["k = 2 pi / lambda".into()],
+            None,
+            None,
+        )
+        .unwrap();
+
+        let budget = std::time::Duration::from_millis(250);
+        let toc_treffer = loop {
+            let hits = state
+                .such_index
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .search_fast("InterferometrieAlpha", 10)
+                .unwrap();
+            if !hits.is_empty() {
+                break hits;
+            }
+            assert!(
+                start.elapsed() < budget,
+                "TOC-Eintrag nach skript_notations_delta_setzen nicht innerhalb {budget:?} im such_index"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(toc_treffer[0].typ.as_deref(), Some("toc"));
+        assert_eq!(toc_treffer[0].seite, Some(7));
+
+        let formel_treffer = state
+            .such_index
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .search_fast("BraggBedingungBeta", 10)
+            .unwrap();
+        assert_eq!(formel_treffer.len(), 1);
+        assert_eq!(formel_treffer[0].typ.as_deref(), Some("formel"));
+        assert_eq!(formel_treffer[0].seite, Some(8));
     }
 }
