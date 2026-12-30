@@ -13,8 +13,10 @@ import { setzeAntwortenFuerTest, setzeAntwortenZurueck, ungeleseneAntwortenStand
 import { leseFehler, merkeFehler, setzeFehlerZurueck } from "./konsole";
 import { setzeKontext, setzeKontextZurueck } from "./kontext";
 import { merkeNutzerEingabe, merkeSpur, merkeTutorNachricht, setzeRingpufferZurueck } from "./ringpuffer";
+import { setzeEntwicklerModus } from "../einstellungen/entwickler";
 import { FeedbackOverlay, baueAnhang, bildText, feedbackText, kannFeedbackSenden } from "./FeedbackOverlay";
 import { FEEDBACK_LAGE_KEY } from "./fensterLage";
+import { standardThreadApi } from "./threadBefehle";
 import type { Markierung } from "./markierung";
 import { nimmMit, type Bildschirm } from "./screenshot";
 
@@ -1402,6 +1404,150 @@ describe("dialog and round button", () => {
       expect(dialog.style.getPropertyValue("--feedback-max-breite")).toBe("520px");
       expect(dialog.style.height).toBe("420px");
     });
+
+    it("keeps Neu and Threads sizes separate so resizing Neu never squashes the two-column Threads tab", async () => {
+      setzeEntwicklerModus(true);
+      try {
+        await act(async () => root.unmount());
+        root = createRoot(box);
+        const leereThreadApi = {
+          ...standardThreadApi,
+          threadsLaden: vi.fn(async () => []),
+          queueStand: vi.fn(async () => []),
+          badgeStand: vi.fn(async () => ({
+            gesamt: 0,
+            offene_rueckfragen: 0,
+            offene_vorschauen: 0,
+            hat_hinweis: false,
+            ausstehende_antworten: 0,
+          })),
+        };
+        await act(async () => root.render(<Huelle />));
+        await act(async () => void fordereFeedbackAn());
+
+        // Remount with mocked threadApi so switching to Threads does not touch Tauri.
+        await act(async () => root.unmount());
+        root = createRoot(box);
+        await act(async () =>
+          root.render(<FeedbackOverlay offen onSchliesse={() => {}} threadApi={leereThreadApi} />),
+        );
+
+        const dialog = document.querySelector<HTMLDivElement>(".feedback")!;
+        vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+          left: 840,
+          top: 200,
+          right: 1260,
+          bottom: 660,
+          width: 420,
+          height: 460,
+          x: 840,
+          y: 200,
+          toJSON: () => ({}),
+        });
+
+        // Shrink Neu to 300x220 via bottom-right grip.
+        const griffSe = dialog.querySelector<HTMLElement>('[data-testid="feedback-groesse-griff"]')!;
+        await act(async () => {
+          griffSe.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 1260, clientY: 660, pointerId: 20 }));
+          window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 1140, clientY: 420, pointerId: 20 }));
+          window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 1140, clientY: 420, pointerId: 20 }));
+        });
+        expect(dialog.style.width).toBe("300px");
+        expect(dialog.style.height).toBe("220px");
+        expect(dialog.hasAttribute("data-groesse")).toBe(true);
+
+        // Switch to Threads: Neu's 300x220 size is NOT applied; x clamps so 760px Threads stays in viewport.
+        await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="feedback-tab-threads"]')!.click());
+        expect(dialog.classList.contains("feedback-dev-weit")).toBe(true);
+        expect(dialog.style.width).toBe("");
+        expect(dialog.style.height).toBe("");
+        expect(dialog.style.getPropertyValue("--feedback-max-breite")).toBe("");
+        expect(dialog.hasAttribute("data-groesse")).toBe(false);
+        expect(parseInt(dialog.style.left, 10)).toBe(1280 - 760 - 12);
+
+        // Resize Threads independently to 640x500; Neu's saved 300x220 stays untouched.
+        vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+          left: 508,
+          top: 120,
+          right: 1268,
+          bottom: 580,
+          width: 760,
+          height: 460,
+          x: 508,
+          y: 120,
+          toJSON: () => ({}),
+        });
+        await act(async () => {
+          griffSe.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 1268, clientY: 580, pointerId: 21 }));
+          window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 1148, clientY: 620, pointerId: 21 }));
+          window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 1148, clientY: 620, pointerId: 21 }));
+        });
+        expect(dialog.style.width).toBe("640px");
+        expect(dialog.style.height).toBe("500px");
+        expect(JSON.parse(localStorage.getItem(FEEDBACK_LAGE_KEY)!)).toMatchObject({
+          width: 300,
+          height: 220,
+          threadsWidth: 640,
+          threadsHeight: 500,
+        });
+
+        // Switch back to Neu: Neu restores its own 300x220 size.
+        await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="feedback-tab-neu"]')!.click());
+        expect(dialog.style.width).toBe("300px");
+        expect(dialog.style.height).toBe("220px");
+      } finally {
+        setzeEntwicklerModus(false);
+        await act(async () => root.unmount());
+        root = createRoot(box);
+        await act(async () => root.render(<Huelle />));
+      }
+    });
+
+    it("ignores foreign pointerIds during drag and aborts cleanly on window blur", async () => {
+      localStorage.setItem(FEEDBACK_LAGE_KEY, JSON.stringify({ seite: "rechts", x: 300, y: 120 }));
+      await act(async () => root.unmount());
+      root = createRoot(box);
+      await act(async () => root.render(<Huelle />));
+      await act(async () => void fordereFeedbackAn());
+
+      const dialog = document.querySelector<HTMLDivElement>(".feedback")!;
+      const kopf = dialog.querySelector<HTMLDivElement>(".feedback-kopf")!;
+      vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+        left: 300,
+        top: 120,
+        right: 720,
+        bottom: 580,
+        width: 420,
+        height: 460,
+        x: 300,
+        y: 120,
+        toJSON: () => ({}),
+      });
+
+      await act(async () => {
+        kopf.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 340, clientY: 135, pointerId: 10 }));
+        // Foreign pointer events (e.g. second touch finger) must neither move nor finish/cancel the active drag.
+        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 700, clientY: 400, pointerId: 99 }));
+        window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 700, clientY: 400, pointerId: 99 }));
+        window.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: 99 }));
+      });
+      expect(document.documentElement.classList.contains("feedback-zieht")).toBe(true);
+      expect(dialog.style.left).toBe("300px");
+
+      // Active pointer moves dialog, then window blur (Alt+Tab / leaving window) aborts and reverts cleanly.
+      await act(async () => {
+        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 460, clientY: 205, pointerId: 10 }));
+      });
+      expect(dialog.style.left).toBe("420px");
+
+      await act(async () => {
+        window.dispatchEvent(new Event("blur"));
+      });
+      expect(document.documentElement.classList.contains("feedback-zieht")).toBe(false);
+      expect(dialog.style.left).toBe("300px");
+      expect(dialog.style.top).toBe("120px");
+      expect(JSON.parse(localStorage.getItem(FEEDBACK_LAGE_KEY)!)).toMatchObject({ x: 300, y: 120 });
+    });
   });
 });
 
@@ -1623,6 +1769,11 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     expect(ohneKommentare).toMatch(/\.feedback\s*\{[^}]*overflow:\s*hidden;/);
     expect(ohneKommentare).toMatch(/\.feedback-inhalt\s*\{[^}]*overflow-y:\s*auto;/);
     expect(ohneKommentare).not.toMatch(/\.feedback\[data-groesse\]\s*\{[^}]*overflow-y:\s*auto/);
+    // Corner grips stay within the dialog padding (--s3) so they never overlap title or Senden button in kompakt density.
+    expect(ohneKommentare).toMatch(/\.feedback-groesse-griff,\s*\.feedback-groesse-griff-oben\s*\{[^}]*width:\s*var\(--s3\);[^}]*height:\s*var\(--s3\);/);
+    // Threads view uses a container query to stack cleanly when resized narrow and scrolls when shrunk short.
+    expect(ohneKommentare).toMatch(/\.feedback-dev-ansicht\s*\{[^}]*container-type:\s*inline-size;/);
+    expect(ohneKommentare).toMatch(/@container\s*\(max-width:\s*580px\)/);
   });
 
   it("never uses nested :has() selectors in feedback.css (CSS Selectors Level 4)", () => {

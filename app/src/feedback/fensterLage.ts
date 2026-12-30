@@ -4,10 +4,12 @@ export const FEEDBACK_LAGE_KEY = "lern.feedback.fenster";
 export const FEEDBACK_MIN_BREITE = 280;
 export const FEEDBACK_MIN_HOEHE = 220;
 export const FEEDBACK_STANDARD_BREITE = 420;
+export const FEEDBACK_THREADS_STANDARD_BREITE = 760;
 export const FEEDBACK_STANDARD_HOEHE = 460;
 export const FEEDBACK_VIEWPORT_RAND = 12;
 
 export type FeedbackSeite = "rechts" | "links";
+export type FeedbackAnsicht = "neu" | "threads";
 
 export interface Viewport {
   breite: number;
@@ -20,6 +22,8 @@ export interface FeedbackFensterLage {
   y?: number;
   width?: number;
   height?: number;
+  threadsWidth?: number;
+  threadsHeight?: number;
 }
 
 export interface ViewportGrenzen {
@@ -56,8 +60,12 @@ function normalisiereLage(p: Record<string, unknown>): FeedbackFensterLage {
   }
   const width = positiveZahl(p.width);
   const height = positiveZahl(p.height);
+  const threadsWidth = positiveZahl(p.threadsWidth);
+  const threadsHeight = positiveZahl(p.threadsHeight);
   if (width !== undefined) ergebnis.width = Math.round(width);
   if (height !== undefined) ergebnis.height = Math.round(height);
+  if (threadsWidth !== undefined) ergebnis.threadsWidth = Math.round(threadsWidth);
+  if (threadsHeight !== undefined) ergebnis.threadsHeight = Math.round(threadsHeight);
   return ergebnis;
 }
 
@@ -103,6 +111,7 @@ export function klemmeFeedbackLage(
   lage: FeedbackFensterLage,
   viewport: Viewport,
   gemessen?: { breite?: number; hoehe?: number },
+  ansicht: FeedbackAnsicht = "neu",
 ): FeedbackFensterLage {
   const seite: FeedbackSeite = lage.seite === "links" ? "links" : "rechts";
   if (
@@ -118,20 +127,39 @@ export function klemmeFeedbackLage(
 
   const widthRaw = positiveZahl(lage.width);
   const heightRaw = positiveZahl(lage.height);
-  const width = widthRaw !== undefined ? Math.round(klemme(widthRaw, minBreite, maxBreite)) : undefined;
-  const height = heightRaw !== undefined ? Math.round(klemme(heightRaw, minHoehe, maxHoehe)) : undefined;
+  const threadsWidthRaw = positiveZahl(lage.threadsWidth);
+  const threadsHeightRaw = positiveZahl(lage.threadsHeight);
+  const width =
+    widthRaw !== undefined
+      ? Math.round(ansicht === "neu" ? klemme(widthRaw, minBreite, maxBreite) : widthRaw)
+      : undefined;
+  const height =
+    heightRaw !== undefined
+      ? Math.round(ansicht === "neu" ? klemme(heightRaw, minHoehe, maxHoehe) : heightRaw)
+      : undefined;
+  const threadsWidth =
+    threadsWidthRaw !== undefined
+      ? Math.round(ansicht === "threads" ? klemme(threadsWidthRaw, minBreite, maxBreite) : threadsWidthRaw)
+      : undefined;
+  const threadsHeight =
+    threadsHeightRaw !== undefined
+      ? Math.round(ansicht === "threads" ? klemme(threadsHeightRaw, minHoehe, maxHoehe) : threadsHeightRaw)
+      : undefined;
 
   const ergebnis: FeedbackFensterLage = { seite };
   const xRaw = endlicheZahl(lage.x);
   const yRaw = endlicheZahl(lage.y);
   if (xRaw !== undefined && yRaw !== undefined) {
+    const aktivBreite = ansicht === "threads" ? threadsWidth : width;
+    const aktivHoehe = ansicht === "threads" ? threadsHeight : height;
+    const standardBreite = ansicht === "threads" ? FEEDBACK_THREADS_STANDARD_BREITE : FEEDBACK_STANDARD_BREITE;
     const aktBreite =
-      width ??
+      aktivBreite ??
       (gemessen?.breite && gemessen.breite > 0
         ? Math.min(gemessen.breite, maxBreite)
-        : Math.min(FEEDBACK_STANDARD_BREITE, maxBreite));
+        : Math.min(standardBreite, maxBreite));
     const aktHoehe =
-      height ??
+      aktivHoehe ??
       (gemessen?.hoehe && gemessen.hoehe > 0
         ? Math.min(gemessen.hoehe, maxHoehe)
         : Math.min(FEEDBACK_STANDARD_HOEHE, maxHoehe));
@@ -142,5 +170,7 @@ export function klemmeFeedbackLage(
   }
   if (width !== undefined) ergebnis.width = width;
   if (height !== undefined) ergebnis.height = height;
+  if (threadsWidth !== undefined) ergebnis.threadsWidth = threadsWidth;
+  if (threadsHeight !== undefined) ergebnis.threadsHeight = threadsHeight;
   return ergebnis;
 }

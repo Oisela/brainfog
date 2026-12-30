@@ -4,6 +4,7 @@ import {
   FEEDBACK_LAGE_KEY,
   FEEDBACK_MIN_BREITE,
   FEEDBACK_MIN_HOEHE,
+  FEEDBACK_THREADS_STANDARD_BREITE,
   FEEDBACK_VIEWPORT_RAND,
   klemmeFeedbackLage,
   liesFeedbackLage,
@@ -114,6 +115,52 @@ describe("fensterLage", () => {
     expect(geklemmt.height).toBeUndefined();
     expect(geklemmt.x).toBe(800 - 420 - FEEDBACK_VIEWPORT_RAND);
     expect(geklemmt.y).toBe(600 - 480 - FEEDBACK_VIEWPORT_RAND);
+  });
+
+  it("persists and restores Neu and Threads sizes independently and clamps x against the active view width", () => {
+    schreibFeedbackLage({
+      seite: "rechts",
+      x: 900,
+      y: 120,
+      width: 340,
+      height: 260,
+      threadsWidth: 700,
+      threadsHeight: 520,
+    });
+    expect(liesFeedbackLage()).toEqual({
+      seite: "rechts",
+      x: 900,
+      y: 120,
+      width: 340,
+      height: 260,
+      threadsWidth: 700,
+      threadsHeight: 520,
+    });
+
+    // Without custom threadsWidth, switching to Threads clamps x for the wide 760px layout without touching Neu size.
+    const fuerThreads = klemmeFeedbackLage(
+      { seite: "rechts", x: 900, y: 120, width: 340, height: 260 },
+      { breite: 1280, hoehe: 720 },
+      undefined,
+      "threads",
+    );
+    expect(fuerThreads.width).toBe(340);
+    expect(fuerThreads.height).toBe(260);
+    expect(fuerThreads.threadsWidth).toBeUndefined();
+    expect(fuerThreads.threadsHeight).toBeUndefined();
+    expect(fuerThreads.x).toBe(1280 - FEEDBACK_THREADS_STANDARD_BREITE - FEEDBACK_VIEWPORT_RAND);
+
+    // Clamping Threads on a narrow viewport does not overwrite Neu's stored dimensions.
+    const engThreads = klemmeFeedbackLage(
+      { seite: "rechts", x: 500, y: 50, width: 420, height: 500, threadsWidth: 800, threadsHeight: 600 },
+      { breite: 360, hoehe: 300 },
+      undefined,
+      "threads",
+    );
+    expect(engThreads.threadsWidth).toBe(360 - FEEDBACK_VIEWPORT_RAND * 2);
+    expect(engThreads.threadsHeight).toBe(300 - FEEDBACK_VIEWPORT_RAND * 2);
+    expect(engThreads.width).toBe(420);
+    expect(engThreads.height).toBe(500);
   });
 
   it("computes consistent viewport margins and min/max bounds for normal and tiny viewports", () => {

@@ -33,11 +33,13 @@ import { FeedbackThreadAnsicht } from "./FeedbackThreadAnsicht";
 import {
   FEEDBACK_STANDARD_BREITE,
   FEEDBACK_STANDARD_HOEHE,
+  FEEDBACK_THREADS_STANDARD_BREITE,
   FEEDBACK_VIEWPORT_RAND,
   klemmeFeedbackLage,
   liesFeedbackLage,
   schreibFeedbackLage,
   viewportGrenzen,
+  type FeedbackAnsicht,
   type FeedbackFensterLage,
   type Viewport,
 } from "./fensterLage";
@@ -190,16 +192,25 @@ export function FeedbackOverlay({
   const [meldungsPlatz, setMeldungsPlatz] = useState<HTMLDivElement | null>(null);
   const [entwicklerAn] = useEntwicklerModus();
   const devBadge = useSyncExternalStore(beobachteDevBadge, devBadgeStand);
-  const [ansicht, setAnsicht] = useState<"neu" | "threads">(startAnsicht);
+  const [ansicht, setAnsicht] = useState<FeedbackAnsicht>(startAnsicht);
   const [fensterLage, setFensterLage] = useState<FeedbackFensterLage>(liesFeedbackLage);
   const [viewport, setViewport] = useState<Viewport>(leseViewport);
-  const [gemessen, setGemessen] = useState<{ breite: number; hoehe: number } | undefined>(undefined);
+  const [gemessen, setGemessen] = useState<{ breite: number; hoehe: number; ansicht: FeedbackAnsicht } | undefined>(
+    undefined,
+  );
   const [bewegt, setBewegt] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const fensterLageRef = useRef(fensterLage);
   fensterLageRef.current = fensterLage;
   const ziehAbbruchRef = useRef<(() => void) | null>(null);
-  const geklemmt = klemmeFeedbackLage(fensterLage, viewport, gemessen);
+  const zeigeThreads = entwicklerAn && ansicht === "threads";
+  const aktiveAnsicht: FeedbackAnsicht = zeigeThreads ? "threads" : "neu";
+  const geklemmt = klemmeFeedbackLage(
+    fensterLage,
+    viewport,
+    gemessen?.ansicht === aktiveAnsicht ? gemessen : undefined,
+    aktiveAnsicht,
+  );
   const seite = geklemmt.seite;
   const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
   // Questions to the learner first; routine notes below (FB2497).
@@ -435,9 +446,24 @@ export function FeedbackOverlay({
     const b = el.offsetWidth;
     const h = el.offsetHeight;
     if (b > 0 && h > 0) {
-      setGemessen((alt) => (alt && alt.breite === b && alt.hoehe === h ? alt : { breite: b, hoehe: h }));
+      setGemessen((alt) =>
+        alt && alt.breite === b && alt.hoehe === h && alt.ansicht === aktiveAnsicht
+          ? alt
+          : { breite: b, hoehe: h, ansicht: aktiveAnsicht },
+      );
     }
-  }, [offen, markieren, ansicht, ungelesen.length, markierungen.length, anhaenge.length, istExtern, fehler, bildFehler]);
+  }, [
+    offen,
+    markieren,
+    aktiveAnsicht,
+    geklemmt.y,
+    ungelesen.length,
+    markierungen.length,
+    anhaenge.length,
+    istExtern,
+    fehler,
+    bildFehler,
+  ]);
 
   useEffect(
     () => () => {
@@ -711,6 +737,8 @@ export function FeedbackOverlay({
     };
     if (fensterLageRef.current.width !== undefined) neu.width = fensterLageRef.current.width;
     if (fensterLageRef.current.height !== undefined) neu.height = fensterLageRef.current.height;
+    if (fensterLageRef.current.threadsWidth !== undefined) neu.threadsWidth = fensterLageRef.current.threadsWidth;
+    if (fensterLageRef.current.threadsHeight !== undefined) neu.threadsHeight = fensterLageRef.current.threadsHeight;
     fensterLageRef.current = neu;
     setFensterLage(neu);
     schreibFeedbackLage(neu);
@@ -718,8 +746,11 @@ export function FeedbackOverlay({
 
   function aktuelleStartBox(el: HTMLDivElement, basis: FeedbackFensterLage, vp: Viewport) {
     const rect = el.getBoundingClientRect();
-    const breite = rect.width || basis.width || FEEDBACK_STANDARD_BREITE;
-    const hoehe = rect.height || basis.height || FEEDBACK_STANDARD_HOEHE;
+    const basisBreite = zeigeThreads ? basis.threadsWidth : basis.width;
+    const basisHoehe = zeigeThreads ? basis.threadsHeight : basis.height;
+    const standardBreite = zeigeThreads ? FEEDBACK_THREADS_STANDARD_BREITE : FEEDBACK_STANDARD_BREITE;
+    const breite = rect.width || basisBreite || standardBreite;
+    const hoehe = rect.height || basisHoehe || FEEDBACK_STANDARD_HOEHE;
     const left =
       rect.width > 0
         ? rect.left
@@ -736,6 +767,7 @@ export function FeedbackOverlay({
 
   function starteZiehen(
     rootKlasse: "feedback-zieht" | "feedback-groesse-zieht",
+    pointerId: number,
     startX: number,
     startY: number,
     berechne: (dx: number, dy: number, vp: Viewport) => FeedbackFensterLage,
@@ -749,6 +781,7 @@ export function FeedbackOverlay({
     setBewegt(true);
 
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       if (!geaendert && Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
@@ -763,6 +796,7 @@ export function FeedbackOverlay({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("blur", onBlur);
       document.documentElement.classList.remove(rootKlasse);
       setBewegt(false);
       ziehAbbruchRef.current = null;
@@ -773,13 +807,21 @@ export function FeedbackOverlay({
         setFensterLage(ausgangsLage);
       }
     };
-    const onUp = () => beende(true);
-    const onCancel = () => beende(false);
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      beende(true);
+    };
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      beende(false);
+    };
+    const onBlur = () => beende(false);
 
     ziehAbbruchRef.current = () => beende(false);
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("blur", onBlur);
   }
 
   function starteVerschieben(e: ReactPointerEvent<HTMLDivElement>) {
@@ -789,11 +831,13 @@ export function FeedbackOverlay({
     if (!el) return;
     e.preventDefault();
     const { left: startLeft, top: startTop, breite: startB, hoehe: startH } = aktuelleStartBox(el, geklemmt, leseViewport());
-    starteZiehen("feedback-zieht", e.clientX, e.clientY, (dx, dy, aktuellVp) =>
-      klemmeFeedbackLage({ ...fensterLageRef.current, x: startLeft + dx, y: startTop + dy }, aktuellVp, {
-        breite: startB,
-        hoehe: startH,
-      }),
+    starteZiehen("feedback-zieht", e.pointerId, e.clientX, e.clientY, (dx, dy, aktuellVp) =>
+      klemmeFeedbackLage(
+        { ...fensterLageRef.current, x: startLeft + dx, y: startTop + dy },
+        aktuellVp,
+        { breite: startB, hoehe: startH },
+        aktiveAnsicht,
+      ),
     );
   }
 
@@ -805,41 +849,54 @@ export function FeedbackOverlay({
     e.stopPropagation();
     const vp = leseViewport();
     const rect = el.getBoundingClientRect();
-    const basis = klemmeFeedbackLage(fensterLageRef.current, vp, {
-      breite: rect.width || undefined,
-      hoehe: rect.height || undefined,
-    });
+    const ausgang = fensterLageRef.current;
+    const basis = klemmeFeedbackLage(
+      ausgang,
+      vp,
+      { breite: rect.width || undefined, hoehe: rect.height || undefined },
+      aktiveAnsicht,
+    );
     const { left: startLeft, top: startTop, breite: startW, hoehe: startH } = aktuelleStartBox(el, basis, vp);
     const startRight = startLeft + startW;
     const startBottom = startTop + startH;
 
-    starteZiehen("feedback-groesse-zieht", e.clientX, e.clientY, (dx, dy, aktuellVp) => {
+    starteZiehen("feedback-groesse-zieht", e.pointerId, e.clientX, e.clientY, (dx, dy, aktuellVp) => {
       const { randX, randY, maxBreite, maxHoehe, minBreite, minHoehe } = viewportGrenzen(aktuellVp);
       if (ecke === "se") {
         const grenzeB = Math.max(minBreite, Math.min(maxBreite, Math.floor(aktuellVp.breite - randX - startLeft)));
         const grenzeH = Math.max(minHoehe, Math.min(maxHoehe, Math.floor(aktuellVp.hoehe - randY - startTop)));
         const w = Math.round(Math.min(Math.max(startW + dx, minBreite), grenzeB));
         const h = Math.round(Math.min(Math.max(startH + dy, minHoehe), grenzeH));
-        return klemmeFeedbackLage({ seite: basis.seite, x: startLeft, y: startTop, width: w, height: h }, aktuellVp);
+        const groesse = zeigeThreads ? { threadsWidth: w, threadsHeight: h } : { width: w, height: h };
+        return klemmeFeedbackLage(
+          { ...ausgang, seite: basis.seite, x: startLeft, y: startTop, ...groesse },
+          aktuellVp,
+          undefined,
+          aktiveAnsicht,
+        );
       }
       const grenzeB = Math.max(minBreite, Math.min(maxBreite, Math.floor(startRight - randX)));
       const grenzeH = Math.max(minHoehe, Math.min(maxHoehe, Math.floor(startBottom - randY)));
       const w = Math.round(Math.min(Math.max(startW - dx, minBreite), grenzeB));
       const h = Math.round(Math.min(Math.max(startH - dy, minHoehe), grenzeH));
+      const groesse = zeigeThreads ? { threadsWidth: w, threadsHeight: h } : { width: w, height: h };
       return klemmeFeedbackLage(
-        { seite: basis.seite, x: startRight - w, y: startBottom - h, width: w, height: h },
+        { ...ausgang, seite: basis.seite, x: startRight - w, y: startBottom - h, ...groesse },
         aktuellVp,
+        undefined,
+        aktiveAnsicht,
       );
     });
   }
 
   const voll = anhaenge.length >= ANHAENGE_MAX;
-  const zeigeThreads = entwicklerAn && ansicht === "threads";
   const zeigeDevBadge = entwicklerAn && badgeZeigtHinweis(devBadge);
+  const aktiveBreite = zeigeThreads ? geklemmt.threadsWidth : geklemmt.width;
+  const aktiveHoehe = zeigeThreads ? geklemmt.threadsHeight : geklemmt.height;
   const hatFreiePos = geklemmt.x !== undefined && geklemmt.y !== undefined;
   const randY = viewportGrenzen(viewport).randY;
   const fensterStil: (CSSProperties & { "--feedback-max-breite"?: string }) | undefined =
-    hatFreiePos || geklemmt.width !== undefined || geklemmt.height !== undefined
+    hatFreiePos || aktiveBreite !== undefined || aktiveHoehe !== undefined
       ? {
           ...(hatFreiePos
             ? {
@@ -850,12 +907,12 @@ export function FeedbackOverlay({
                 maxHeight: `calc(100vh - ${geklemmt.y! + randY}px)`,
               }
             : {}),
-          ...(geklemmt.width !== undefined
+          ...(aktiveBreite !== undefined
             ? hatFreiePos
-              ? { width: `${geklemmt.width}px` }
-              : { "--feedback-max-breite": `${geklemmt.width}px` }
+              ? { width: `${aktiveBreite}px` }
+              : { "--feedback-max-breite": `${aktiveBreite}px` }
             : {}),
-          ...(geklemmt.height !== undefined ? { height: `${geklemmt.height}px` } : {}),
+          ...(aktiveHoehe !== undefined ? { height: `${aktiveHoehe}px` } : {}),
         }
       : undefined;
 
@@ -874,7 +931,7 @@ export function FeedbackOverlay({
       fallbackFokus={fallbackFokus}
       data-zieht={zieht ? "" : undefined}
       data-bewegt={bewegt ? "" : undefined}
-      data-groesse={geklemmt.height !== undefined ? "" : undefined}
+      data-groesse={aktiveHoehe !== undefined ? "" : undefined}
       data-seite={seite}
       onKeyDown={onKeyDown}
       {...{ [FEEDBACK_UI]: "" }}

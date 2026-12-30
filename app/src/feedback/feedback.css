@@ -57,38 +57,37 @@
 .feedback-groesse-griff,
 .feedback-groesse-griff-oben {
   position: absolute;
+  width: var(--s3);
+  height: var(--s3);
   touch-action: none;
   cursor: nwse-resize;
 }
 .feedback-groesse-griff {
   right: 0;
   bottom: 0;
-  width: 16px;
-  height: 16px;
 }
 .feedback-groesse-griff-oben {
   left: 0;
   top: 0;
-  width: 14px;
-  height: 14px;
 }
 .feedback-groesse-griff::after,
 .feedback-groesse-griff-oben::after {
   content: "";
   position: absolute;
-  width: 7px;
-  height: 7px;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
 }
 .feedback-groesse-griff::after {
-  right: var(--s1);
-  bottom: var(--s1);
+  right: var(--s-fein);
+  bottom: var(--s-fein);
   border-right: 2px solid var(--rule-stark);
   border-bottom: 2px solid var(--rule-stark);
   border-bottom-right-radius: var(--r-xs);
 }
 .feedback-groesse-griff-oben::after {
-  left: var(--s1);
-  top: var(--s1);
+  left: var(--s-fein);
+  top: var(--s-fein);
   border-left: 2px solid var(--rule-stark);
   border-top: 2px solid var(--rule-stark);
   border-top-left-radius: var(--r-xs);
@@ -489,7 +488,7 @@
 .feedback-anhaenge {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: var(--s1) var(--s1) 0 0;
   display: flex;
   flex-wrap: wrap;
   gap: var(--s2);
@@ -1015,7 +1014,12 @@
   flex-direction: column;
   gap: var(--s2);
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: auto;
+  container-type: inline-size;
+}
+.feedback-dev-ansicht > * {
+  flex-shrink: 0;
 }
 .feedback-dev-leiste {
   display: flex;
@@ -1067,12 +1071,13 @@
 }
 
 .feedback-dev-layout {
+  flex: 1 1 auto;
   display: grid;
   grid-template-columns: minmax(170px, 220px) minmax(0, 1fr);
   gap: var(--s2);
   /* Bounds the row, so list and detail scroll inside their own frame. */
   grid-template-rows: minmax(0, 1fr);
-  min-height: 0;
+  min-height: 160px;
   max-height: min(64vh, 560px);
   overflow: hidden;
 }
@@ -1409,6 +1414,31 @@
   color: var(--ink);
   font-family: var(--sans);
   font-size: var(--t-xs);
+}
+
+@container (max-width: 580px) {
+  .feedback-dev-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 200px;
+    max-height: min(68vh, 560px);
+  }
+  .feedback-dev-liste {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: var(--s-fein);
+  }
+  .feedback-dev-liste li {
+    flex: 0 0 auto;
+  }
+  .feedback-dev-thread-knopf {
+    min-width: 180px;
+  }
+  .feedback-vorschau-iframe {
+    min-height: 100px;
+    height: 120px;
+  }
 }
 
 @media (max-width: 860px) {
