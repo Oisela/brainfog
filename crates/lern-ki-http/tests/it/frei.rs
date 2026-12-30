@@ -1918,3 +1918,579 @@ async fn canary_bf_t01_frei_prompt_cache_stays_byte_identical_across_turns() {
     assert!(u1.contains(REGIE_KOPF) && u1.contains("Phase 1/5"), "{u1}");
     assert!(u2.contains(REGIE_KOPF) && u2.contains("Phase 2/5"), "{u2}");
 }
+
+#[tokio::test]
+async fn system_skript_kontext_sits_in_cached_system_prefix_across_turns() {
+    use lern_core::dialog::{Stop, Zug};
+    use lern_core::didaktik_policy::{DidaktikState, LernProfil, Phase, ZugEreignis, REGIE_KOPF};
+    use lern_ki_http::{
+        frei_zug_mit_optionen, Anbieter, Client, FreiOptionen, Gemini, GeminiKonfig, HttpFehler,
+        Konfig, OpenAi, OpenAiKonfig,
+    };
+    use std::future::Future;
+    use std::sync::Mutex;
+
+    struct Spion {
+        aufrufe: Mutex<Vec<Bitte>>,
+    }
+
+    impl Anbieter for Spion {
+        fn modell_name(&self) -> &str {
+            "test-skript-cache"
+        }
+        fn antwort_grenze(&self) -> u32 {
+            1024
+        }
+        fn schaetze_bitte(&self, _: &Bitte) -> u64 {
+            100
+        }
+        fn sende_bitte(
+            &self,
+            bitte: &Bitte,
+            text: &mut (dyn FnMut(&str) + Send),
+        ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+            self.aufrufe.lock().unwrap().push(bitte.clone());
+            text("Antwort.");
+            async move {
+                Ok(Zug {
+                    modell: "test-skript-cache".into(),
+                    text: "Antwort.".into(),
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch: verbrauch(),
+                    roh: None,
+                })
+            }
+        }
+    }
+
+    let (_d, v) = beispiel();
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let spion = Spion {
+        aufrufe: Mutex::new(Vec::new()),
+    };
+    let skript_toc = "Notations-Delta:\n- U statt V\nSkript-TOC:\n1. Mechanik (S. 1-20)";
+
+    let mut d1 = DidaktikState::neu("Impuls", &LernProfil::default());
+    d1.schritt(&ZugEreignis::default());
+    d1.phase = Phase::Epitome;
+
+    // Include REGIE_KOPF in system_zusatz on purpose to verify system_skript_kontext sits strictly
+    // BEFORE the Anthropic cache split boundary (`ANSICHT_KOPF` / `REGIE_KOPF`).
+    let zusatz_mit_grenze = format!("\n\n{}", d1.system_regie());
+    let r1 = frei_zug_mit_optionen(
+        &spion,
+        &v,
+        &mut k,
+        &wahl,
+        "Offenes Brett: Impuls, Schritt 1",
+        &[],
+        "Erkläre Impuls.",
+        &[],
+        FreiOptionen {
+            system_skript_kontext: skript_toc,
+            system_zusatz: &zusatz_mit_grenze,
+            ..FreiOptionen::default()
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+
+    let verlauf = [Austausch {
+        frage: "Erkläre Impuls.".into(),
+        antwort: r1.text,
+    }];
+    let mut d2 = d1.clone();
+    d2.phase = Phase::Intuition;
+    frei_zug_mit_optionen(
+        &spion,
+        &v,
+        &mut k,
+        &wahl,
+        "Offenes Brett: Impuls, Schritt 2",
+        &verlauf,
+        "Und wie geht es weiter?",
+        &[],
+        FreiOptionen {
+            system_skript_kontext: skript_toc,
+            didaktik: Some(&d2),
+            ..FreiOptionen::default()
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    frei_zug_mit_optionen(
+        &spion,
+        &v,
+        &mut k,
+        &wahl,
+        "Offenes Brett: Impuls, Schritt 3",
+        &verlauf,
+        "Noch ein Beispiel?",
+        &[],
+        FreiOptionen {
+            system_skript_kontext: skript_toc,
+            didaktik: Some(&d1),
+            ..FreiOptionen::default()
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+
+    let aufrufe = spion.aufrufe.lock().unwrap();
+    assert_eq!(aufrufe.len(), 3);
+
+    // Turn 1: skript_toc sits strictly before REGIE_KOPF inside Anthropic's cached system block.
+    let client = Client::neu("sk-test", Konfig::default()).unwrap();
+    let body1 = client.body(&anfrage_aus(&aufrufe[0]));
+    let blocks = body1["system"].as_array().unwrap();
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[0]["cache_control"], json!({"type": "ephemeral"}));
+    let gecacht = blocks[0]["text"].as_str().unwrap();
+    assert!(gecacht.contains(skript_toc), "{gecacht}");
+    assert!(!gecacht.contains(REGIE_KOPF), "{gecacht}");
+    assert!(blocks[1]["text"].as_str().unwrap().contains(REGIE_KOPF));
+
+    // Turn 2 vs Turn 3 (normal production path without REGIE_KOPF in system):
+    // byte-identical cached prefix across Anthropic, Gemini, and OpenAI.
+    assert_eq!(aufrufe[1].system, aufrufe[2].system);
+    assert!(aufrufe[1].system.contains(skript_toc));
+    let anthropic2 = client.body(&anfrage_aus(&aufrufe[1]));
+    let anthropic3 = client.body(&anfrage_aus(&aufrufe[2]));
+    assert_eq!(anthropic2["system"], anthropic3["system"]);
+    assert_eq!(
+        anthropic2["system"][0]["cache_control"],
+        json!({"type": "ephemeral"})
+    );
+    assert!(anthropic2["system"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains(skript_toc));
+
+    let gemini = Gemini::neu("gk-test", GeminiKonfig::default()).unwrap();
+    let g2 = gemini.body(&aufrufe[1]);
+    let g3 = gemini.body(&aufrufe[2]);
+    assert_eq!(g2["systemInstruction"], g3["systemInstruction"]);
+    assert!(g2["systemInstruction"]["parts"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains(skript_toc));
+
+    let openai = OpenAi::neu("ok-test", OpenAiKonfig::default()).unwrap();
+    let o2 = openai.body(&aufrufe[1]);
+    let o3 = openai.body(&aufrufe[2]);
+    assert_eq!(o2["instructions"], o3["instructions"]);
+    assert!(o2["instructions"].as_str().unwrap().contains(skript_toc));
+}
+
+#[tokio::test]
+async fn weiter_block_flushes_first_sentence_and_160_chars_before_tool_json_but_still_suppresses_repeats(
+) {
+    use lern_core::dialog::{Stop, WerkzeugAufruf, Zug, WEITER_BLOCK_AUFTRAG};
+    use lern_ki_http::{frei_zug_mit_optionen, Anbieter, FreiOptionen, HttpFehler};
+    use std::future::Future;
+    use std::sync::{Arc, Mutex};
+
+    struct StreamRunde {
+        chunks: Vec<String>,
+        aufrufe: Vec<WerkzeugAufruf>,
+        stop: Stop,
+    }
+
+    struct StreamSpion {
+        runden: Mutex<Vec<StreamRunde>>,
+        empfangen: Arc<Mutex<Vec<String>>>,
+        vor_tool_json: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Anbieter for StreamSpion {
+        fn modell_name(&self) -> &str {
+            "test-weiter-stream"
+        }
+        fn antwort_grenze(&self) -> u32 {
+            1024
+        }
+        fn schaetze_bitte(&self, _: &Bitte) -> u64 {
+            100
+        }
+        fn sende_bitte(
+            &self,
+            _: &Bitte,
+            text: &mut (dyn FnMut(&str) + Send),
+        ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+            let runde = self.runden.lock().unwrap().remove(0);
+            let mut voll = String::new();
+            for chunk in &runde.chunks {
+                text(chunk);
+                voll.push_str(chunk);
+            }
+            // Snapshot what the UI already received BEFORE any tool JSON finishes streaming.
+            *self.vor_tool_json.lock().unwrap() = self.empfangen.lock().unwrap().clone();
+            async move {
+                Ok(Zug {
+                    modell: "test-weiter-stream".into(),
+                    text: voll,
+                    aufrufe: runde.aufrufe,
+                    stop: runde.stop,
+                    verbrauch: verbrauch(),
+                    roh: None,
+                })
+            }
+        }
+    }
+
+    let (_d, v) = beispiel();
+    let wahl = skills::waehle(FREI);
+    let verlauf = [Austausch {
+        frage: "Erklär mir die Leiteroperatoren.".into(),
+        antwort: "Der Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ ab: $a|n\\rangle = \\sqrt{n}|n-1\\rangle$. Wie wirkt $a$ auf $|0\\rangle$?".into(),
+    }];
+
+    // 1. First completed non-repeating sentence flushes immediately BEFORE a `brett_block` tool call.
+    let satz1 = "Als Nächstes berechnen wir die Energieeigenwerte des harmonischen Oszillators.";
+    let satz2 = " Dazu setzen wir die Leiteroperatoren in den Hamiltonoperator ein.";
+    let empfangen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let vor_tool = Arc::new(Mutex::new(Vec::<String>::new()));
+    let spion = StreamSpion {
+        runden: Mutex::new(vec![
+            StreamRunde {
+                chunks: vec![
+                    "Als Nächstes berechnen wir die Energieeigenwerte ".into(),
+                    "des harmonischen Oszillators.".into(),
+                    satz2.into(),
+                ],
+                aufrufe: vec![WerkzeugAufruf {
+                    id: "t_block".into(),
+                    name: "brett_block".into(),
+                    eingabe: json!({
+                        "lektion": LEKTION,
+                        "elemente": [{"art": "formel", "herkunft": "hergeleitet", "formel": "$E_n = \\hbar\\omega(n + 1/2)$", "x": 0, "y": 0}],
+                        "block": {"art": "frei", "schritte": [{"kachel": 1, "satz": "Energieeigenwerte."}]}
+                    }),
+                }],
+                stop: Stop::Werkzeug,
+            },
+            StreamRunde {
+                chunks: Vec::new(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+            },
+        ]),
+        empfangen: Arc::clone(&empfangen),
+        vor_tool_json: Arc::clone(&vor_tool),
+    };
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let cb = Arc::clone(&empfangen);
+    let r = frei_zug_mit_optionen(
+        &spion,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &verlauf,
+        WEITER_BLOCK_AUFTRAG,
+        &[],
+        FreiOptionen::default(),
+        &mut move |d| cb.lock().unwrap().push(d.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.werkzeug_runden, 1);
+    assert_eq!(r.text, format!("{satz1}{satz2}"));
+    // Both the flushed first sentence and the live second chunk arrived BEFORE tool JSON completed.
+    assert_eq!(*empfangen.lock().unwrap(), vec![satz1, satz2]);
+    assert_eq!(*vor_tool.lock().unwrap(), vec![satz1, satz2]);
+
+    // 2. >= 160 chars without a sentence boundary also flushes live before round end / tool JSON.
+    let lang_a = "Wir betrachten jetzt ausführlich die Herleitung der Energieeigenwerte des harmonischen Oszillators und drücken dazu Ort und Impuls durch die Leiteroperatoren ";
+    let lang_b = "aus, wodurch sich der Hamiltonoperator direkt faktorisieren lässt";
+    let lang_c = " und wir die Grundzustandsenergie sofort ablesen können";
+    assert!(lang_a.chars().count() < 160);
+    assert!((lang_a.chars().count() + lang_b.chars().count()) >= 160);
+    let empfangen2 = Arc::new(Mutex::new(Vec::<String>::new()));
+    let vor_tool2 = Arc::new(Mutex::new(Vec::<String>::new()));
+    let spion2 = StreamSpion {
+        runden: Mutex::new(vec![StreamRunde {
+            chunks: vec![lang_a.into(), lang_b.into(), lang_c.into()],
+            aufrufe: Vec::new(),
+            stop: Stop::Ende,
+        }]),
+        empfangen: Arc::clone(&empfangen2),
+        vor_tool_json: Arc::clone(&vor_tool2),
+    };
+    let mut k2 = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let cb2 = Arc::clone(&empfangen2);
+    let r2 = frei_zug_mit_optionen(
+        &spion2,
+        &v,
+        &mut k2,
+        &wahl,
+        "",
+        &verlauf,
+        WEITER_BLOCK_AUFTRAG,
+        &[],
+        FreiOptionen::default(),
+        &mut move |d| cb2.lock().unwrap().push(d.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r2.text, format!("{lang_a}{lang_b}{lang_c}"));
+    assert_eq!(
+        *vor_tool2.lock().unwrap(),
+        vec![format!("{lang_a}{lang_b}"), lang_c.to_string()]
+    );
+
+    // 3. A repetition / meta wrap-up (even split across chunks) is NEVER flushed early and stays suppressed.
+    let empfangen3 = Arc::new(Mutex::new(Vec::<String>::new()));
+    let vor_tool3 = Arc::new(Mutex::new(Vec::<String>::new()));
+    let spion3 = StreamSpion {
+        runden: Mutex::new(vec![StreamRunde {
+            chunks: vec![
+                "Der Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ ab: $a|n\\rangle = \\sqrt{n}|n-1\\rangle$. ".into(),
+                "Wie wirkt $a$ auf $|0\\rangle$?".into(),
+            ],
+            aufrufe: Vec::new(),
+            stop: Stop::Ende,
+        }]),
+        empfangen: Arc::clone(&empfangen3),
+        vor_tool_json: Arc::clone(&vor_tool3),
+    };
+    let mut k3 = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let cb3 = Arc::clone(&empfangen3);
+    let r3 = frei_zug_mit_optionen(
+        &spion3,
+        &v,
+        &mut k3,
+        &wahl,
+        "",
+        &verlauf,
+        WEITER_BLOCK_AUFTRAG,
+        &[],
+        FreiOptionen::default(),
+        &mut move |d| cb3.lock().unwrap().push(d.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r3.text, "");
+    assert!(empfangen3.lock().unwrap().is_empty());
+    assert!(vor_tool3.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn max_such_runden_appends_one_shot_stop_hint_and_keeps_tools_and_parallel_choice_cache_stable(
+) {
+    use lern_core::dialog::{Stop, Wahl, WerkzeugAufruf, Zug};
+    use lern_ki_http::{frei_zug_mit_optionen, Anbieter, Client, FreiOptionen, HttpFehler, Konfig};
+    use std::future::Future;
+    use std::sync::Mutex;
+
+    struct Spion {
+        aufrufe: Mutex<Vec<Bitte>>,
+        antworten: Mutex<Vec<Zug>>,
+    }
+
+    impl Anbieter for Spion {
+        fn modell_name(&self) -> &str {
+            "test-such-budget"
+        }
+        fn antwort_grenze(&self) -> u32 {
+            1024
+        }
+        fn schaetze_bitte(&self, _: &Bitte) -> u64 {
+            100
+        }
+        fn sende_bitte(
+            &self,
+            bitte: &Bitte,
+            text: &mut (dyn FnMut(&str) + Send),
+        ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+            self.aufrufe.lock().unwrap().push(bitte.clone());
+            let z = self.antworten.lock().unwrap().remove(0);
+            let out = z.text.clone();
+            text(&out);
+            async move { Ok(z) }
+        }
+    }
+
+    let lese_zug = |id: &str, name: &str| Zug {
+        modell: "test-such-budget".into(),
+        text: String::new(),
+        aufrufe: vec![WerkzeugAufruf {
+            id: id.into(),
+            name: name.into(),
+            eingabe: json!({}),
+        }],
+        stop: Stop::Werkzeug,
+        verbrauch: verbrauch(),
+        roh: None,
+    };
+
+    let (_d, v) = beispiel();
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    // Budget = 2 search rounds; write round in between must not count; ignoring the hint on a 3rd
+    // search round must NOT duplicate the stop hint.
+    let spion = Spion {
+        aufrufe: Mutex::new(Vec::new()),
+        antworten: Mutex::new(vec![
+            lese_zug("r1", "faecher"),
+            Zug {
+                modell: "test-such-budget".into(),
+                text: String::new(),
+                aufrufe: vec![WerkzeugAufruf {
+                    id: "w1".into(),
+                    name: "brett_lege".into(),
+                    eingabe: json!({"elemente": [{"art": "text", "text": "Notiz"}]}),
+                }],
+                stop: Stop::Werkzeug,
+                verbrauch: verbrauch(),
+                roh: None,
+            },
+            lese_zug("r2", "faecher"),
+            lese_zug("r3", "faecher"),
+            Zug {
+                modell: "test-such-budget".into(),
+                text: "Hier ist die Antwort.".into(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: verbrauch(),
+                roh: None,
+            },
+        ]),
+    };
+
+    let r = frei_zug_mit_optionen(
+        &spion,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Such nach Mechanik.",
+        &[],
+        FreiOptionen {
+            max_such_runden: Some(2),
+            ..FreiOptionen::default()
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.text, "Hier ist die Antwort.");
+
+    let aufrufe = spion.aufrufe.lock().unwrap();
+    assert_eq!(aufrufe.len(), 5);
+
+    let letzte_nutzer_texte = |b: &Bitte| -> Vec<String> {
+        b.nachrichten
+            .last()
+            .unwrap()
+            .teile
+            .iter()
+            .filter_map(|t| match t {
+                Teil::Text(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Round 2 (after 1st search) and Round 3 (after write round): no stop hint yet.
+    assert!(letzte_nutzer_texte(&aufrufe[1]).is_empty());
+    assert!(letzte_nutzer_texte(&aufrufe[2]).is_empty());
+
+    // Round 4 (after 2nd search round hit max_such_runden=2): compact stop hint appended once,
+    // while tools, system, and Wahl::Parallel stay 100% cache-identical.
+    let r4_texte = letzte_nutzer_texte(&aufrufe[3]);
+    assert_eq!(r4_texte.len(), 1, "{r4_texte:?}");
+    assert!(r4_texte[0].contains("Suchbudget"), "{r4_texte:?}");
+    assert_eq!(aufrufe[3].werkzeuge, aufrufe[0].werkzeuge);
+    assert_eq!(aufrufe[3].system, aufrufe[0].system);
+    assert_eq!(aufrufe[3].wahl, Wahl::Parallel);
+
+    let client = Client::neu("sk-test", Konfig::default()).unwrap();
+    let b1 = client.body(&anfrage_aus(&aufrufe[0]));
+    let b4 = client.body(&anfrage_aus(&aufrufe[3]));
+    assert_eq!(b1["tools"], b4["tools"]);
+    assert_eq!(b1["system"], b4["system"]);
+    assert_eq!(b4["tool_choice"], json!({"type": "auto"}));
+
+    // Round 5 is the final no-tools round (`FREI_MAX_RUNDEN`); verify `SUCH_STOPP_HINWEIS` appeared
+    // only ONCE across the entire conversation history (in Round 4's user message, never duplicated).
+    let alle_texte: Vec<&str> = aufrufe[4]
+        .nachrichten
+        .iter()
+        .flat_map(|n| n.teile.iter())
+        .filter_map(|t| match t {
+            Teil::Text(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        alle_texte
+            .iter()
+            .filter(|s| s.contains("Suchbudget"))
+            .count(),
+        1,
+        "{alle_texte:?}"
+    );
+}
+
+#[test]
+fn schaetze_anfrage_via_transport_counts_images_as_foto_tokens_and_tracks_payload_bytes() {
+    use lern_core::dialog::{Nachricht, Rolle, Wahl, WerkzeugDef};
+    use lern_core::korrektur::FOTO_TOKENS;
+    use lern_ki_http::Anbieter;
+
+    let transport = Attrappe::neu(Vec::new());
+    let basis = Bitte {
+        system: "Du bist ein Tutor für Physik.".into(),
+        nachrichten: vec![Nachricht::nutzer("Was ist der Impuls eines Teilchens?")],
+        werkzeuge: vec![WerkzeugDef {
+            name: "suche".into(),
+            beschreibung: "Durchsucht den Vault.".into(),
+            schema: json!({
+                "type": "object",
+                "properties": {"frage": {"type": "string"}},
+                "required": ["frage"]
+            }),
+        }],
+        wahl: Wahl::Parallel,
+    };
+    let basis_tokens = transport.schaetze_bitte(&basis);
+    assert!(basis_tokens > 0);
+
+    // A 200 KB base64 photo must add exactly `FOTO_TOKENS`, never 100k+ text tokens.
+    let mut mit_bild = basis.clone();
+    mit_bild.nachrichten[0].teile.push(Teil::Bild {
+        medientyp: "image/png".into(),
+        daten: "A".repeat(200_000),
+    });
+    assert_eq!(
+        transport.schaetze_bitte(&mit_bild),
+        basis_tokens + FOTO_TOKENS
+    );
+
+    // Two photos add exactly 2 * FOTO_TOKENS.
+    mit_bild.nachrichten[0].teile.push(Teil::Bild {
+        medientyp: "image/jpeg".into(),
+        daten: "B".repeat(200_000),
+    });
+    assert_eq!(
+        transport.schaetze_bitte(&mit_bild),
+        basis_tokens + 2 * FOTO_TOKENS
+    );
+
+    // Growing message text increases token estimate proportionally (~bytes/2) without cloning.
+    let mut groesser = basis;
+    groesser.nachrichten.push(Nachricht {
+        rolle: Rolle::Modell,
+        teile: vec![Teil::Text("x".repeat(2_000))],
+        roh: None,
+    });
+    let diff = transport.schaetze_bitte(&groesser) - basis_tokens;
+    assert!((980..=1100).contains(&diff), "unexpected delta: {diff}");
+}

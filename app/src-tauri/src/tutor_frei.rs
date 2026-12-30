@@ -3845,6 +3845,7 @@ where
                 .map(|d| d as &mut (dyn ZusatzWerkzeug + Send)),
             didaktik: didaktik.as_ref(),
             assembler_vorlauf: Some(&assembler_vorlauf),
+            ..FreiOptionen::default()
         };
         let r = if plan_pflicht {
             Box::pin(vorbereiten_zug_mit_optionen(

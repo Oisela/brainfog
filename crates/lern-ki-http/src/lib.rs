@@ -72,10 +72,10 @@ pub use elevenlabs::{
     STIMME_ENGLISCH, STIMME_MODELL, STIMME_RATE, STIMME_USD_JE_1000_ZEICHEN,
 };
 pub use frei::{
-    frei_zug, frei_zug_mit_bildern, frei_zug_mit_optionen, gesagt, gespraech, vorbereiten_zug,
-    vorbereiten_zug_mit_optionen, FreiAntwort, FreiOptionen, ZusatzWerkzeug, FREI_BLOCK_ZU_LANG,
-    FREI_MAX_ABSCHNITT_RUNDEN, FREI_MAX_NACHBESSERN, FREI_MAX_RUNDEN, FREI_MAX_TOKENS,
-    FREI_MAX_VERLAUF, FREI_OHNE_ANTWORT, FREI_ZU_LANG, VORBEREITEN_MAX_TOKENS,
+    frei_zug, frei_zug_mit_optionen, gesagt, gespraech, vorbereiten_zug_mit_optionen, FreiAntwort,
+    FreiOptionen, ZusatzWerkzeug, FREI_BLOCK_ZU_LANG, FREI_MAX_ABSCHNITT_RUNDEN,
+    FREI_MAX_NACHBESSERN, FREI_MAX_RUNDEN, FREI_MAX_TOKENS, FREI_MAX_VERLAUF, FREI_OHNE_ANTWORT,
+    FREI_ZU_LANG, VORBEREITEN_MAX_TOKENS,
 };
 pub use gefuehrt::{
     budget_stopp, gefuehrter_zug, wahl_gueltig, GefuehrtAntwort, Modellwahl, AUFWAENDE,
@@ -1081,27 +1081,95 @@ impl Ausgabe<'_> {
     }
 }
 
+fn json_bytes(v: &Value) -> u64 {
+    match v {
+        Value::Null => 4,
+        Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                if u == 0 {
+                    1
+                } else {
+                    u64::from(u.ilog10()) + 1
+                }
+            } else if let Some(i) = n.as_i64() {
+                u64::from(i.unsigned_abs().ilog10()) + 2
+            } else {
+                8
+            }
+        }
+        Value::String(s) => (s.len() as u64).saturating_add(2),
+        Value::Array(items) => {
+            let inhalt = items
+                .iter()
+                .fold(0u64, |acc, item| acc.saturating_add(json_bytes(item)));
+            2u64.saturating_add(inhalt)
+                .saturating_add(items.len().saturating_sub(1) as u64)
+        }
+        Value::Object(map) => {
+            let inhalt = map.iter().fold(0u64, |acc, (k, val)| {
+                acc.saturating_add(k.len() as u64)
+                    .saturating_add(3)
+                    .saturating_add(json_bytes(val))
+            });
+            2u64.saturating_add(inhalt)
+                .saturating_add(map.len().saturating_sub(1) as u64)
+        }
+    }
+}
+
+fn nachricht_bytes(m: &Value, fotos: &mut u64) -> u64 {
+    let Some(map) = m.as_object() else {
+        return json_bytes(m);
+    };
+    let inhalt = map.iter().fold(0u64, |acc, (k, val)| {
+        let wert_bytes = if k == "content" {
+            if let Some(items) = val.as_array() {
+                let mut behalten = 0u64;
+                let mut sum = 0u64;
+                for item in items {
+                    if item.get("type").and_then(Value::as_str) == Some("image") {
+                        *fotos = fotos.saturating_add(1);
+                    } else {
+                        behalten = behalten.saturating_add(1);
+                        sum = sum.saturating_add(json_bytes(item));
+                    }
+                }
+                2u64.saturating_add(sum)
+                    .saturating_add(behalten.saturating_sub(1))
+            } else {
+                json_bytes(val)
+            }
+        } else {
+            json_bytes(val)
+        };
+        acc.saturating_add(k.len() as u64)
+            .saturating_add(3)
+            .saturating_add(wert_bytes)
+    });
+    2u64.saturating_add(inhalt)
+        .saturating_add(map.len().saturating_sub(1) as u64)
+}
+
 /// Input tokens of a request. A photo counts by what it costs, not by the length of its
 /// base64: that would look like hundreds of thousands of tokens and stop a call that fits.
 pub(crate) fn schaetze_anfrage(anfrage: &Anfrage) -> u64 {
-    let mut fotos = 0;
-    let mut nachrichten = anfrage.messages.clone();
-    for m in &mut nachrichten {
-        if let Some(inhalt) = m["content"].as_array_mut() {
-            inhalt.retain(|b| {
-                let foto = b["type"] == "image";
-                fotos += u64::from(foto);
-                !foto
-            });
-        }
-    }
+    let mut fotos = 0u64;
+    let nachrichten_bytes = if anfrage.messages.is_empty() {
+        2u64
+    } else {
+        let inhalt = anfrage.messages.iter().fold(0u64, |acc, m| {
+            acc.saturating_add(nachricht_bytes(m, &mut fotos))
+        });
+        2u64.saturating_add(inhalt)
+            .saturating_add(anfrage.messages.len().saturating_sub(1) as u64)
+    };
+    let tools_bytes = anfrage.tools.as_ref().map_or(0, json_bytes);
     ki::schaetze_tokens(&anfrage.system)
-        + ki::schaetze_tokens(&Value::from(nachrichten).to_string())
-        + anfrage
-            .tools
-            .as_ref()
-            .map_or(0, |t| ki::schaetze_tokens(&t.to_string()))
-        + fotos * lern_core::korrektur::FOTO_TOKENS
+        .saturating_add(nachrichten_bytes.div_ceil(2))
+        .saturating_add(tools_bytes.div_ceil(2))
+        .saturating_add(fotos.saturating_mul(lern_core::korrektur::FOTO_TOKENS))
 }
 
 /// Closes a reservation with what the call really used, for every kind of call and provider.
@@ -1332,5 +1400,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn schaetze_anfrage_sums_bytes_directly_and_counts_images_as_foto_tokens() {
+        use lern_core::korrektur::FOTO_TOKENS;
+        use serde_json::json;
+
+        let basis = super::Anfrage {
+            system: "Feste Regeln für den Physik-Tutor.".into(),
+            messages: vec![
+                json!({"role": "user", "content": [{"type": "text", "text": "Erkläre Impuls."}]}),
+                json!({"role": "assistant", "content": "Der Impuls ist p = m v."}),
+            ],
+            tools: Some(json!([
+                {"name": "suche", "description": "Sucht im Vault", "input_schema": {"type": "object", "required": ["q"], "additionalProperties": false}}
+            ])),
+            tool_choice: Some(json!({"type": "auto"})),
+        };
+        let ohne_bild = super::schaetze_anfrage(&basis);
+        let erwartet = lern_core::ki::schaetze_tokens(&basis.system)
+            + lern_core::ki::schaetze_tokens(
+                &serde_json::Value::from(basis.messages.clone()).to_string(),
+            )
+            + lern_core::ki::schaetze_tokens(&basis.tools.as_ref().unwrap().to_string());
+        // Direct byte summation matches exact JSON length for unescaped strings.
+        assert_eq!(ohne_bild, erwartet);
+
+        let mut mit_bild = basis.clone();
+        mit_bild.messages[0]["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": "image/png", "data": "A".repeat(120_000)}
+            }));
+        assert_eq!(super::schaetze_anfrage(&mit_bild), ohne_bild + FOTO_TOKENS);
     }
 }
