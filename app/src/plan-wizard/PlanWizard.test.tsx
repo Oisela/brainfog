@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { FachZeile, TutorBrainUebersicht } from "../api";
 import type { Entscheidung } from "../cortex/fachApi";
 import type { PlanSeiteDaten, PlanVorschlag } from "../tag/planApi";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import type { PlanWizardApi, PlanWizardDatei } from "./api";
 import { ABGLEICH_KEY, PlanWizard } from "./PlanWizard";
 
@@ -27,6 +28,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   localStorage.clear();
+  setzeAppSprache("de");
   invokes.length = 0;
 });
 afterEach(() => {
@@ -144,6 +146,8 @@ function fake(
       vorschlaege = [VORSCHLAG];
       return "Ich habe einen Vorschlag hinterlegt.";
     },
+    tutorAbbrechen: async () => void log.push("abbrechen"),
+    lernzeit: async () => ({ jeTag: [120, null, null, null, null, 0, null], grenze: 60 }),
     tutorBeraten: async (text) => {
       log.push(`beraten ${text}`);
       if (start.tutorBeratenFehler) throw new Error(start.tutorBeratenFehler);
@@ -867,5 +871,221 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     expect(tutorBlase.querySelector("code")?.textContent).toBe("skript.pdf");
     expect(tutorBlase.querySelector("script")).toBeNull();
     expect(tutorBlase.querySelector("img")).toBeNull();
+  });
+});
+
+describe("PlanWizard Schritt 3 und 4 (PA2-02)", () => {
+  const V2: PlanVorschlag = {
+    ...VORSCHLAG,
+    id: "V2",
+    grund: "Freitag bleibt frei",
+    vergleich: { ...VORSCHLAG.vergleich, posten: [{ art: "hinzugefuegt", woche: "2026-12-21", fach: "F-T3", posten: { id: "p2", text: "Kapitel 4" } }] },
+  };
+  const in4 = async (api: PlanWizardApi, modus = "Alles neu planen") => {
+    await oeffne(api);
+    await klick(modus);
+    for (let i = 0; i < 3; i++) await klick("Weiter");
+  };
+  const bereich = (id: string) => document.querySelector(`[data-testid='${id}']`);
+  const feld = (label: string) => document.querySelector<HTMLInputElement>(`[aria-label='${label}']`)!;
+  /** Every tutor answer leaves the next proposal; dismissed ones leave the list, as in the core. */
+  function mitFolge(folge: PlanVorschlag[]) {
+    const { api, log } = fake();
+    let offen: PlanVorschlag[] = [];
+    api.plan = async () => seite(offen);
+    api.tutorFragen = async (text) => {
+      log.push(`tutor ${text}`);
+      const naechster = folge.shift();
+      if (naechster) offen = [...offen, naechster];
+      return "Fertig.";
+    };
+    api.entscheiden = async (id, ja) => {
+      log.push(`entscheiden ${id} ${ja}`);
+      offen = offen.filter((v) => v.id !== id);
+    };
+    return { api, log };
+  }
+
+  it("step 3 shows the scope of step 2 before any time is handed out", async () => {
+    const { api } = fake({ faecher: [T3, MATHE, OPTIK] });
+    await oeffne(api);
+    await klick("Alles neu planen");
+    await klick("Weiter");
+    await waehle(feld("Skript") as unknown as HTMLSelectElement, "durcharbeiten");
+    // The read on the next step answers like the core would: with the saved choice.
+    const vorher = api.lernmittel;
+    api.lernmittel = async (f) => (await vorher(f)).map((l) => (l.datei === "skript.pdf" ? { ...l, entscheidung: "durcharbeiten" as const } : l));
+    await klick("Weiter");
+    const umfang = bereich("plan-wizard-umfang")!;
+    expect(umfang.textContent).toContain("2 Fächer · 3 Dokumente · 0 Schwerpunkte");
+    expect(umfang.textContent).toContain("3 Dokumente · 1 Prio 1 · 1 ignoriert · 1 noch offen");
+    expect(umfang.textContent).not.toContain("Optik");
+    const zeit = feld("Wochen-Budget T3");
+    expect(umfang.compareDocumentPosition(zeit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await klick("Stoff ändern");
+    expect(titel()).toBe("Stoff Fach für Fach");
+  });
+
+  it("step 3 adds the budgets up to hours per week and until the exam, live while typing", async () => {
+    const { api } = fake({ faecher: [T3, MATHE] });
+    await oeffne(api);
+    await klick("Alles neu planen");
+    await klick("Weiter");
+    await klick("Weiter");
+    const zeit = () => bereich("plan-wizard-zeit")!.textContent!;
+    expect(zeit()).toContain("Ohne Angabe teilt der Tutor selbst auf");
+    await waehle(feld("Wochen-Budget T3"), "3,5");
+    await waehle(feld("Wochen-Budget MA2"), "1");
+    // 120 + 5 x 60 min on six days: 7 h, 70 min a day.
+    expect(zeit()).toContain("Pro Woche: 4,5 Lerntage ≈ 5,3 h");
+    expect(zeit()).toContain("von 7 h Lernzeit");
+    expect(zeit()).toContain("bis zur Prüfung: 6 Lerntage ≈ 7 h"); // 3.5 x 12/7
+    await waehle(feld("Lernzeit am Montag in Minuten"), "420");
+    expect(zeit()).toContain("von 12 h Lernzeit");
+    await waehle(feld("Wochen-Budget MA2"), "4");
+    expect(zeit()).toContain("1,5 Lerntage mehr verplant, als deine Woche hat (6 Lerntage)");
+    await waehle(feld("Wochen-Budget MA2"), "viel");
+    expect(feld("Wochen-Budget MA2").getAttribute("aria-invalid")).toBe("true");
+    expect(document.body.textContent).toContain("Bitte eine Zahl von 0 bis 7");
+    expect(zeit()).toContain("Pro Woche: 3,5 Lerntage");
+  });
+
+  it("step 4 asks with chat, material and time, and applies the proposal once on a double click", async () => {
+    const { api, log } = mitFolge([VORSCHLAG]);
+    const zu = vi.fn();
+    await oeffne(api, zu);
+    await klick("Alles neu planen");
+    await waehle(feld("Planungs-Chat Nachricht"), "Erst Grundlagen");
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-chat-senden']")!.click());
+    await klick("Weiter");
+    await klick("Weiter");
+    await waehle(feld("Wochen-Budget T3"), "3");
+    await klick("Weiter");
+    await klick("Vorschlag holen");
+    const auftrag = log.find((l) => l.startsWith("tutor "))!;
+    for (const teil of ["- Erst Grundlagen", "Ignorieren: Blatt 1", "Mo 120 min, Di 60 min", "Sa frei", "Wochen-Budget: T3: 3 Lerntage"]) expect(auftrag).toContain(teil);
+    expect(bereich("plan-wizard-veraltet")).toBeNull();
+    const knopfUe = knopf("Plan übernehmen")!;
+    await act(async () => {
+      knopfUe.click();
+      knopfUe.click();
+    });
+    expect(log.filter((l) => l.startsWith("entscheiden"))).toEqual(["entscheiden V1 true"]);
+    expect(zu).toHaveBeenCalledTimes(1);
+  });
+
+  it("step 4 refines the proposal with a wish and replaces the old one", async () => {
+    const { api, log } = mitFolge([VORSCHLAG, V2]);
+    await in4(api);
+    expect(document.querySelector("[aria-label='Feinschliff-Wunsch an den Tutor']")).toBeNull();
+    await klick("Vorschlag holen");
+    await waehle(feld("Feinschliff-Wunsch an den Tutor"), "Freitag frei");
+    await klick("Vorschlag anpassen");
+    const auftrag = log.filter((l) => l.startsWith("tutor ")).at(-1)!;
+    expect(auftrag).toContain("Überarbeite den letzten Vorschlag");
+    expect(auftrag).toContain("- Woche 2026-12-21, T3: Blatt 3 (neu)");
+    expect(auftrag).toContain("Wunsch: Freitag frei");
+    expect(log.at(-1)).toBe("entscheiden V1 false");
+    expect(document.body.textContent).toContain("Kapitel 4");
+    expect(document.body.textContent).not.toContain("Blatt 3 neu");
+    expect(bereich("plan-wizard-veraltet")).toBeNull();
+    expect(feld("Feinschliff-Wunsch an den Tutor").value).toBe("");
+    await klick("Plan übernehmen");
+    expect(log.at(-1)).toBe("entscheiden V2 true");
+  });
+
+  it("step 4 jumps back without losing anything and says when the proposal is out of date", async () => {
+    const { api } = mitFolge([VORSCHLAG, V2]);
+    await in4(api);
+    await klick("Vorschlag holen");
+    await waehle(feld("Feinschliff-Wunsch an den Tutor"), "Entwurf");
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>("button.verweis")].find((b) => b.textContent === "Zeit & Lerntage")!.click());
+    await waehle(feld("Wochen-Budget T3"), "3");
+    await klick("Weiter");
+    expect(document.body.textContent).toContain("Blatt 3");
+    expect(feld("Feinschliff-Wunsch an den Tutor").value).toBe("Entwurf");
+    expect(bereich("plan-wizard-veraltet")!.textContent).toContain("etwas geändert");
+    await klick("Neuen Vorschlag holen");
+    expect(bereich("plan-wizard-veraltet")).toBeNull();
+    // All the way back to the first choice and the same way again.
+    for (let i = 0; i < 4; i++) await klick("Zurück");
+    await klick("Alles neu planen");
+    await klick("Weiter");
+    await klick("Weiter");
+    expect(feld("Wochen-Budget T3").value).toBe("3");
+  });
+
+  it("step 4 marks a proposal that was already there", async () => {
+    const { api } = fake({ vorschlaege: [VORSCHLAG] });
+    await in4(api);
+    expect(bereich("plan-wizard-veraltet")!.textContent).toContain("lag schon vor");
+  });
+
+  it("step 4 says so when the tutor leaves no proposal and when a proposal is empty", async () => {
+    const { api, log } = mitFolge([]);
+    await in4(api);
+    await klick("Vorschlag holen");
+    expect(document.body.textContent).toContain("keinen neuen Vorschlag hinterlegt");
+    expect(knopf("Plan übernehmen")!.disabled).toBe(true);
+    expect(log.some((l) => l.startsWith("entscheiden"))).toBe(false);
+    act(() => root!.unmount());
+    wurzel.remove();
+    const leer = mitFolge([{ ...VORSCHLAG, vergleich: { neu: false, wochen: [], posten: [] } }]);
+    await in4(leer.api);
+    await klick("Vorschlag holen");
+    expect(document.body.textContent).toContain("ändert keine Woche und keine Aufgabe");
+  });
+
+  it("step 4 cancels a running answer and keeps proposal and wish; a real error stays an error", async () => {
+    const { api, log } = mitFolge([VORSCHLAG]);
+    await in4(api);
+    await klick("Vorschlag holen");
+    let nein!: (e: unknown) => void;
+    api.tutorFragen = () => new Promise((_, r) => (nein = r));
+    api.tutorAbbrechen = async () => nein("Abgebrochen.");
+    await waehle(feld("Feinschliff-Wunsch an den Tutor"), "Freitag frei");
+    await klick("Vorschlag anpassen");
+    expect(knopf("Plan übernehmen")!.disabled).toBe(true);
+    await klick("Abbrechen");
+    expect(document.body.textContent).toContain("Abgebrochen. Deine Angaben sind alle noch da.");
+    expect(document.querySelector("[role='alert']")).toBeNull();
+    expect(feld("Feinschliff-Wunsch an den Tutor").value).toBe("Freitag frei");
+    expect(document.body.textContent).toContain("Blatt 3");
+    expect(knopf("Plan übernehmen")!.disabled).toBe(false);
+
+    await klick("Vorschlag anpassen");
+    await act(async () => nein("Kein Netz"));
+    expect(document.querySelector("[role='alert']")!.textContent).toContain("Kein Netz");
+    expect(feld("Feinschliff-Wunsch an den Tutor").value).toBe("Freitag frei");
+    expect(log.some((l) => l.startsWith("entscheiden"))).toBe(false);
+  });
+
+  it("drops a proposal the core no longer accepts", async () => {
+    const { api } = mitFolge([VORSCHLAG]);
+    await in4(api);
+    await klick("Vorschlag holen");
+    api.entscheiden = async () => {
+      throw "Der Plan wurde seit diesem Vorschlag geändert.";
+    };
+    api.plan = async () => seite([]);
+    await klick("Plan übernehmen");
+    expect(document.querySelector("[role='alert']")!.textContent).toContain("seit diesem Vorschlag geändert");
+    expect(knopf("Plan übernehmen")!.disabled).toBe(true);
+  });
+
+  it("speaks English in steps 3 and 4", async () => {
+    setzeAppSprache("en");
+    const { api } = mitFolge([VORSCHLAG]);
+    await oeffne(api);
+    await klick("Plan everything anew");
+    await klick("Next");
+    await klick("Next");
+    await waehle(feld("Weekly budget T3"), "1.5");
+    expect(bereich("plan-wizard-umfang")!.textContent).toContain("1 subject · 3 documents");
+    expect(bereich("plan-wizard-zeit")!.textContent).toContain("Per week: 1.5 study days ≈ 1.8 h");
+    await klick("Next");
+    await klick("Get proposal");
+    expect(document.body.textContent).toContain("Why: Exam in 12 days · Priority high · Learning mode Past exams");
+    expect(knopf("Apply plan")!.disabled).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FachZeile } from "../api";
-import { bekannteIds, cortexVon, dokumenteFuerFach, lernmodusVon, neuSeit, planAuftrag, wiesoText, zuWizardSchritt } from "./logik";
+import { bekannteIds, cortexVon, dokumenteFuerFach, lernmodusVon, lerntageVon, neuSeit, planAuftrag, wiesoText, zeitVorschau, zuWizardSchritt } from "./logik";
 
 const T3: FachZeile = { id: "F-T3", titel: "Theoretische Physik 3", kurz: "T3", datum: null, tage_bis: 12, themen: [], prio: "hoch" };
 const OPTIK: FachZeile = { id: "F-OP", titel: "Optik", kurz: null, datum: null, tage_bis: null, themen: [] };
@@ -254,5 +254,45 @@ describe("dokumenteFuerFach", () => {
 
     const t3Docs = dokumenteFuerFach(T3, [], dateien, []);
     expect(t3Docs.map((d) => d.datei)).toEqual(["op-umgeordnet"]);
+  });
+});
+
+describe("zeitVorschau (PA2-02)", () => {
+  it("adds up budgets, falls back to the daily limit and leaves out paused subjects and nonsense", () => {
+    const faecher: FachZeile[] = [
+      { ...T3, id: "A", tage_bis: 14 },
+      { ...T3, id: "B", tage_bis: -1 },
+      { ...T3, id: "C", pausiert: true },
+      { ...T3, id: "D" },
+    ];
+    const v = zeitVorschau({ jeTag: [120, null, 0], grenze: 60 }, faecher, { A: "1,5", B: "1", C: "2", D: "x" });
+    expect(v).toEqual({
+      wochenMinuten: 420,
+      tageFrei: 6,
+      ohneVorgabe: 0,
+      jeLerntag: 70,
+      verplant: 2.5,
+      faecher: [
+        { id: "A", lerntage: 1.5, bisPruefung: 3 },
+        { id: "B", lerntage: 1, bisPruefung: null },
+      ],
+    });
+  });
+
+  it("knows no hours without any learning time", () => {
+    expect(zeitVorschau({ jeTag: [], grenze: null }, [], {})).toMatchObject({ jeLerntag: null, ohneVorgabe: 7, tageFrei: 7 });
+    expect(zeitVorschau({ jeTag: [0, 0, 0, 0, 0, 0, 0], grenze: 60 }, [], {})).toMatchObject({ jeLerntag: null, tageFrei: 0 });
+  });
+
+  it("reads learning days with comma or point, 0 to 7", () => {
+    expect([lerntageVon(undefined), lerntageVon(" "), lerntageVon("0"), lerntageVon("2,5"), lerntageVon("7")]).toEqual([null, null, 0, 2.5, 7]);
+    for (const falsch of ["8", "-1", "x", "1e1", "0x2"]) expect(lerntageVon(falsch)).toBeNaN();
+  });
+
+  it("puts only usable budgets and set times into the request", () => {
+    const text = planAuftrag("update", [T3], { [T3.id]: "viel" }, {}, null, [], { jeTag: [90, 0], grenze: null });
+    expect(text).toContain("Mo 90 min, Di frei, Mi ohne Vorgabe");
+    expect(text).not.toContain("Wochen-Budget");
+    expect(planAuftrag("update", [T3], {}, {}, null, [], { jeTag: [], grenze: null })).not.toContain("Lernzeit je Wochentag");
   });
 });
