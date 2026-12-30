@@ -751,4 +751,92 @@ describe("Status-Filter und Live-Suche der Threads", () => {
     await esc();
     expect(onSchliesse).toHaveBeenCalledTimes(1);
   });
+
+  it("zeigt Problembeschreibung, 3 Lösungs-Optionen mit Empfohlen-Badge (3391) und Esc schließt nur die Großansicht (3384)", async () => {
+    setzeEntwicklerModus(true);
+    const onSchliesse = vi.fn();
+    const empfehlungsThread: FeedbackThread = {
+      feedback_id: "fb-empf",
+      titel: "Popup-Aufteilung festlegen",
+      status: "in-arbeit",
+      eintraege: [
+        {
+          id: "e-vs-empf",
+          art: "vorschau",
+          erstellt: "2026-12-30T11:00:00Z",
+          text: "Das Popup war zu schmal und Optionen waren schwer zu vergleichen.",
+          varianten: [
+            {
+              id: "A",
+              titel: "Schmal",
+              beschreibung: "Bleibt kompakt in der Ecke.",
+              html: "<div>Option A</div>",
+              sanitization: { bereinigt: false, bytes_vorher: 20, bytes_nachher: 20, limit_bytes: 32768 },
+            },
+            {
+              id: "B",
+              titel: "Zentriertes Popup (Empfohlen)",
+              beschreibung: "Großzügig zentriert mit klarem Vergleich.",
+              html: "<div>Option B</div>",
+              sanitization: { bereinigt: false, bytes_vorher: 20, bytes_nachher: 20, limit_bytes: 32768 },
+            },
+            {
+              id: "C",
+              titel: "Geteilte Ansicht",
+              beschreibung: "Listet alle Vorschauen untereinander.",
+              html: "<div>Option C</div>",
+              sanitization: { bereinigt: false, bytes_vorher: 20, bytes_nachher: 20, limit_bytes: 32768 },
+            },
+          ],
+        },
+      ],
+      offene_rueckfragen: 0,
+      offene_vorschauen: 1,
+      benoetigt_aufmerksamkeit: true,
+    };
+
+    await act(async () => {
+      root.render(
+        <FeedbackOverlay
+          offen
+          startAnsicht="threads"
+          onSchliesse={onSchliesse}
+          threadApi={baueMockApi({ threadsLaden: vi.fn(async () => [empfehlungsThread]) })}
+        />,
+      );
+    });
+
+    // Centered popup default when no user-saved position exists (3431).
+    const fbDialog = document.querySelector<HTMLElement>(".feedback.feedback-dev-weit")!;
+    expect(fbDialog).not.toBeNull();
+    expect(fbDialog.hasAttribute("data-frei-pos")).toBe(false);
+
+    // Problem description + 3 solution options + recommended badge on B (3391).
+    expect(q("vorschau-problembeschreibung")?.textContent).toContain("Das Popup war zu schmal");
+    expect(q("variante-tab-A")?.textContent).toContain("Bleibt kompakt in der Ecke.");
+    expect(q("variante-tab-B")?.textContent).toContain("Großzügig zentriert");
+    expect(q("variante-tab-C")?.textContent).toContain("untereinander");
+    expect(q("variante-empfohlen-A")).toBeNull();
+    expect(q("variante-empfohlen-B")?.textContent).toBe("Empfohlen");
+    expect(q("variante-empfohlen-C")).toBeNull();
+    expect(q("variante-tab-B")?.hasAttribute("data-empfohlen")).toBe(true);
+
+    // Fullscreen modal opens, switches variant to B, and Escape closes ONLY the modal (not FeedbackOverlay) (3384).
+    await klick("vorschau-grossansicht-knopf");
+    const vollbild = q("vorschau-grossansicht-dialog")!;
+    expect(vollbild).not.toBeNull();
+    await klick("vollbild-variante-tab-B");
+    expect(vollbild.querySelector('iframe[data-testid="vorschau-vollbild-iframe"]')?.getAttribute("srcdoc")).toContain(
+      "Option B",
+    );
+    expect(vollbild.querySelector('[data-testid="vorschau-empfohlen-badge"]')?.textContent).toBe("Empfohlen");
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(q("vorschau-grossansicht-dialog")).toBeNull();
+    expect(onSchliesse).not.toHaveBeenCalled();
+    // Selected variant stays synced on the parent thread view.
+    expect(q("variante-tab-B")?.getAttribute("aria-selected")).toBe("true");
+  });
 });

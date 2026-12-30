@@ -15,7 +15,7 @@ import { setzeKontext, setzeKontextZurueck } from "./kontext";
 import { merkeNutzerEingabe, merkeSpur, merkeTutorNachricht, setzeRingpufferZurueck } from "./ringpuffer";
 import { setzeEntwicklerModus } from "../einstellungen/entwickler";
 import { FeedbackOverlay, baueAnhang, bildText, feedbackText, kannFeedbackSenden } from "./FeedbackOverlay";
-import { FEEDBACK_LAGE_KEY } from "./fensterLage";
+import { FEEDBACK_LAGE_KEY, FEEDBACK_THREADS_STANDARD_BREITE, FEEDBACK_VIEWPORT_RAND } from "./fensterLage";
 import { standardThreadApi } from "./threadBefehle";
 import type { Markierung } from "./markierung";
 import { nimmMit, type Bildschirm } from "./screenshot";
@@ -1456,31 +1456,31 @@ describe("dialog and round button", () => {
         expect(dialog.style.height).toBe("220px");
         expect(dialog.hasAttribute("data-groesse")).toBe(true);
 
-        // Switch to Threads: Neu's 300x220 size is NOT applied; x clamps so 760px Threads stays in viewport.
+        // Switch to Threads: Neu's 300x220 size is NOT applied; x clamps so the wide Threads popup stays in viewport.
         await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="feedback-tab-threads"]')!.click());
         expect(dialog.classList.contains("feedback-dev-weit")).toBe(true);
         expect(dialog.style.width).toBe("");
         expect(dialog.style.height).toBe("");
         expect(dialog.style.getPropertyValue("--feedback-max-breite")).toBe("");
         expect(dialog.hasAttribute("data-groesse")).toBe(false);
-        expect(parseInt(dialog.style.left, 10)).toBe(1280 - 760 - 12);
+        expect(parseInt(dialog.style.left, 10)).toBe(1280 - FEEDBACK_THREADS_STANDARD_BREITE - FEEDBACK_VIEWPORT_RAND);
 
         // Resize Threads independently to 640x500; Neu's saved 300x220 stays untouched.
         vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
-          left: 508,
+          left: 228,
           top: 120,
           right: 1268,
           bottom: 580,
-          width: 760,
+          width: FEEDBACK_THREADS_STANDARD_BREITE,
           height: 460,
-          x: 508,
+          x: 228,
           y: 120,
           toJSON: () => ({}),
         });
         await act(async () => {
           griffSe.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 1268, clientY: 580, pointerId: 21 }));
-          window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 1148, clientY: 620, pointerId: 21 }));
-          window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 1148, clientY: 620, pointerId: 21 }));
+          window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 868, clientY: 620, pointerId: 21 }));
+          window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 868, clientY: 620, pointerId: 21 }));
         });
         expect(dialog.style.width).toBe("640px");
         expect(dialog.style.height).toBe("500px");
@@ -1586,7 +1586,7 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     const style = doc.createElement("style");
     style.textContent = `
       :root {
-        --s3: 12px; --s4: 16px; --s8: 32px; --s12: 48px;
+        --s3: 12px; --s4: 16px; --s6: 24px; --s8: 32px; --s12: 48px;
         --knopf-h: 32px; --z-feedback: 200; --sheet: #fff; --rule: #ccc;
         --ink: #000; --r-md: 8px; --sans: sans-serif; --schatten-menue: none;
         ${opts.hansSpalte !== undefined ? `--hans-spalte: ${opts.hansSpalte}px;` : ""}
@@ -1602,7 +1602,7 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     const fb = doc.querySelector(".feedback")!;
     const cs = win.getComputedStyle(fb);
     const width = berechnePx(cs.width, opts.vw);
-    if (opts.seite === "links") {
+    if (opts.seite === "links" || (opts.devWeit && cs.left !== "auto" && cs.right !== "auto")) {
       const left = berechnePx(cs.left, opts.vw);
       const rechteKante = left + width;
       return { right: cs.right === "auto" ? opts.vw - rechteKante : berechnePx(cs.right, opts.vw), rightRaw: cs.right, width, left, rechteKante };
@@ -1687,17 +1687,23 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     expect(m700.right).toBe(16);
   });
 
-  it("also keeps the wide developer threads view clear of an open right-docked tutor without clipping", () => {
+  it("centers the wide developer threads popup cleanly across viewport sizes even beside an open tutor (3431)", () => {
     const offen =
       '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
     const r1920 = messeFeedback({ vw: 1920, html: offen, hansSpalte: 440, devWeit: true });
-    expect(r1920.width).toBe(760);
-    expect(r1920.rechteKante).toBeLessThanOrEqual(1920 - 440 - 16);
+    expect(r1920.width).toBe(1040);
+    expect(r1920.left).toBe(r1920.right);
     expect(r1920.left).toBeGreaterThanOrEqual(16);
 
+    const r1280 = messeFeedback({ vw: 1280, html: offen, hansSpalte: 410, devWeit: true });
+    expect(r1280.width).toBe(1040);
+    expect(r1280.left).toBe(r1280.right);
+    expect(r1280.left).toBeGreaterThanOrEqual(16);
+
     const r800 = messeFeedback({ vw: 800, html: offen, hansSpalte: 410, devWeit: true });
-    expect(r800.rechteKante).toBeLessThanOrEqual(800 - 280 - 16);
-    expect(r800.left).toBeGreaterThanOrEqual(16);
+    expect(r800.width).toBe(776);
+    expect(r800.left).toBe(r800.right);
+    expect(r800.left).toBe(12);
   });
 
   it("places the feedback dialog cleanly on the left edge across 1920x1080, 1280x720, 800x720 and narrow viewports without clipping (3042)", () => {
@@ -1727,24 +1733,25 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
       expect(m360.rechteKante).toBeLessThanOrEqual(360 - 16);
     }
 
-    // Wide developer threads view on the left edge stays inside viewport at all target sizes
+    // Wide developer threads view defaults to centered generous popup at all target sizes (3431).
     const dev1920 = messeFeedback({ vw: 1920, vh: 1080, html: mitTutor, hansSpalte: 440, devWeit: true, seite: "links" });
     expect(dev1920.left).toBe(16);
-    expect(dev1920.rightRaw).toBe("auto");
-    expect(dev1920.width).toBe(760);
-    expect(dev1920.rechteKante).toBeLessThanOrEqual(1920 - 16);
+    expect(dev1920.right).toBe(16);
+    expect(dev1920.width).toBe(1040);
 
     const dev1280 = messeFeedback({ vw: 1280, vh: 720, html: mitTutor, hansSpalte: 410, devWeit: true, seite: "links" });
     expect(dev1280.left).toBe(16);
-    expect(dev1280.rightRaw).toBe("auto");
-    expect(dev1280.width).toBe(760);
-    expect(dev1280.rechteKante).toBeLessThanOrEqual(1280 - 16);
+    expect(dev1280.right).toBe(16);
+    expect(dev1280.width).toBe(1040);
 
     const dev800 = messeFeedback({ vw: 800, vh: 720, html: mitTutor, hansSpalte: 410, devWeit: true, seite: "links" });
     expect(dev800.left).toBe(12);
-    expect(dev800.rightRaw).toBe("auto");
+    expect(dev800.right).toBe(12);
     expect(dev800.width).toBe(776);
-    expect(dev800.rechteKante).toBeLessThanOrEqual(800 - 12);
+
+    // Centered rule holds even beside an open right-docked tutor column when no free position is saved.
+    const ohneKommentare = feedbackCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(ohneKommentare).toMatch(/\.feedback\.feedback-dev-weit:not\(\[data-frei-pos\]\)\s*\{[^}]*margin:\s*auto;/);
   });
 
   it("clamps a docked custom width (--feedback-max-breite) beside an open right-docked tutor without left clipping", () => {

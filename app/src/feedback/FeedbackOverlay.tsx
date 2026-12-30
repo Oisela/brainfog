@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import { SymbolBild } from "../design/SymbolBild";
@@ -34,6 +35,7 @@ import {
   FEEDBACK_STANDARD_BREITE,
   FEEDBACK_STANDARD_HOEHE,
   FEEDBACK_THREADS_STANDARD_BREITE,
+  FEEDBACK_THREADS_STANDARD_HOEHE,
   FEEDBACK_VIEWPORT_RAND,
   klemmeFeedbackLage,
   liesFeedbackLage,
@@ -749,19 +751,25 @@ export function FeedbackOverlay({
     const basisBreite = zeigeThreads ? basis.threadsWidth : basis.width;
     const basisHoehe = zeigeThreads ? basis.threadsHeight : basis.height;
     const standardBreite = zeigeThreads ? FEEDBACK_THREADS_STANDARD_BREITE : FEEDBACK_STANDARD_BREITE;
+    const standardHoehe = zeigeThreads ? FEEDBACK_THREADS_STANDARD_HOEHE : FEEDBACK_STANDARD_HOEHE;
     const breite = rect.width || basisBreite || standardBreite;
-    const hoehe = rect.height || basisHoehe || FEEDBACK_STANDARD_HOEHE;
+    const hoehe = rect.height || basisHoehe || standardHoehe;
     const left =
       rect.width > 0
         ? rect.left
         : (basis.x ??
-          (basis.seite === "links"
-            ? FEEDBACK_VIEWPORT_RAND
-            : Math.max(FEEDBACK_VIEWPORT_RAND, vp.breite - breite - FEEDBACK_VIEWPORT_RAND)));
+          (zeigeThreads
+            ? Math.max(FEEDBACK_VIEWPORT_RAND, Math.round((vp.breite - breite) / 2))
+            : basis.seite === "links"
+              ? FEEDBACK_VIEWPORT_RAND
+              : Math.max(FEEDBACK_VIEWPORT_RAND, vp.breite - breite - FEEDBACK_VIEWPORT_RAND)));
     const top =
       rect.height > 0
         ? rect.top
-        : (basis.y ?? Math.max(FEEDBACK_VIEWPORT_RAND, vp.hoehe - hoehe - FEEDBACK_VIEWPORT_RAND));
+        : (basis.y ??
+          (zeigeThreads
+            ? Math.max(FEEDBACK_VIEWPORT_RAND, Math.round((vp.hoehe - hoehe) / 2))
+            : Math.max(FEEDBACK_VIEWPORT_RAND, vp.hoehe - hoehe - FEEDBACK_VIEWPORT_RAND)));
     return { left, top, breite, hoehe };
   }
 
@@ -917,11 +925,22 @@ export function FeedbackOverlay({
       : undefined;
 
   return (
-    <Dialog
-      ref={dialogRef}
-      portal
-      schleier={false}
-      className={zeigeThreads ? "feedback feedback-dev-weit" : "feedback"}
+    <>
+      {zeigeThreads &&
+        createPortal(
+          <div
+            className="dialog-schleier feedback-dev-schleier"
+            data-testid="feedback-dev-schleier"
+            aria-hidden="true"
+            onMouseDown={onSchliesse}
+          />,
+          document.body,
+        )}
+      <Dialog
+        ref={dialogRef}
+        portal
+        schleier={false}
+        className={zeigeThreads ? "feedback feedback-dev-weit" : "feedback"}
       style={fensterStil}
       label="Feedback"
       onSchliessen={onSchliesse}
@@ -932,6 +951,7 @@ export function FeedbackOverlay({
       data-zieht={zieht ? "" : undefined}
       data-bewegt={bewegt ? "" : undefined}
       data-groesse={aktiveHoehe !== undefined ? "" : undefined}
+      data-frei-pos={hatFreiePos ? "" : undefined}
       data-seite={seite}
       onKeyDown={onKeyDown}
       {...{ [FEEDBACK_UI]: "" }}
@@ -976,15 +996,17 @@ export function FeedbackOverlay({
           </div>
         )}
         <div className="feedback-kopf-aktionen">
-          <button
-            type="button"
-            className="feedback-kopf-aktion"
-            data-testid="feedback-seite-wechseln"
-            aria-label={seite === "rechts" ? "Nach links versetzen" : "Nach rechts versetzen"}
-            onClick={wechselSeite}
-          >
-            <SymbolBild name="seitenwechsel" groesse={16} />
-          </button>
+          {!zeigeThreads && (
+            <button
+              type="button"
+              className="feedback-kopf-aktion"
+              data-testid="feedback-seite-wechseln"
+              aria-label={seite === "rechts" ? "Nach links versetzen" : "Nach rechts versetzen"}
+              onClick={wechselSeite}
+            >
+              <SymbolBild name="seitenwechsel" groesse={16} />
+            </button>
+          )}
           <button
             type="button"
             className="feedback-kopf-zu"
@@ -1252,5 +1274,6 @@ export function FeedbackOverlay({
         onPointerDown={(e) => starteGroesse(e, "se")}
       />
     </Dialog>
+    </>
   );
 }

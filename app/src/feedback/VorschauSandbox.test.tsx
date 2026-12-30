@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedbackVorschauVariante } from "../../../typen/FeedbackVorschauVariante";
 import {
   baueSandboxDokument,
+  istVarianteEmpfohlen,
   VORSCHAU_SANDBOX_CSP,
   VorschauSandbox,
 } from "./VorschauSandbox";
@@ -177,5 +178,72 @@ describe("VorschauSandbox (#2746)", () => {
     expect(host.querySelector('[data-testid="vorschau-fallback"]')?.textContent).toContain(
       "konnte nicht geladen werden",
     );
+  });
+
+  it("erkennt empfohlene Varianten per Flag oder Titel und zeigt ein Empfohlen-Badge (3391)", () => {
+    const mitFlag = { ...basisVariante, id: "B", empfohlen: true } as FeedbackVorschauVariante;
+    const mitTitel = { ...basisVariante, id: "A", titel: "Kompakt (Empfohlen)" };
+    const negativTitel = { ...basisVariante, id: "C", titel: "Nicht empfohlen auf Mobil" };
+
+    expect(istVarianteEmpfohlen(basisVariante)).toBe(false);
+    expect(istVarianteEmpfohlen(mitFlag)).toBe(true);
+    expect(istVarianteEmpfohlen(mitTitel)).toBe(true);
+    expect(istVarianteEmpfohlen(negativTitel)).toBe(false);
+
+    act(() => root.render(<VorschauSandbox variante={mitFlag} />));
+    const badge = host.querySelector('[data-testid="vorschau-empfohlen-badge"]');
+    expect(badge?.textContent).toBe("Empfohlen");
+
+    act(() => root.render(<VorschauSandbox variante={negativTitel} />));
+    expect(host.querySelector('[data-testid="vorschau-empfohlen-badge"]')).toBeNull();
+  });
+
+  it("öffnet die Großansicht als Dialog, wechselt direkt zwischen A/B/C und schließt per Esc (3384)", () => {
+    const varianteB: FeedbackVorschauVariante = {
+      ...basisVariante,
+      id: "B",
+      titel: "Breite Variante",
+      beschreibung: "Mehr Platz für Details.",
+      html: "<div>Vollbild B</div>",
+    };
+    const onWechsel = vi.fn();
+
+    act(() =>
+      root.render(
+        <VorschauSandbox
+          variante={basisVariante}
+          varianten={[basisVariante, varianteB]}
+          onWechselVariante={onWechsel}
+        />,
+      ),
+    );
+
+    const oeffnen = host.querySelector<HTMLButtonElement>('[data-testid="vorschau-grossansicht-knopf"]')!;
+    expect(oeffnen).not.toBeNull();
+    expect(oeffnen.textContent).toContain("Großansicht");
+    expect(oeffnen.getAttribute("aria-label")).toContain("Variante A");
+    expect(document.querySelector('[data-testid="vorschau-grossansicht-dialog"]')).toBeNull();
+
+    act(() => oeffnen.click());
+    const dialog = document.querySelector<HTMLElement>('[data-testid="vorschau-grossansicht-dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.getAttribute("role")).toBe("dialog");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    const iframe = dialog.querySelector<HTMLIFrameElement>('iframe[data-testid="vorschau-vollbild-iframe"]')!;
+    expect(iframe.getAttribute("sandbox")).toBe("");
+    expect(iframe.getAttribute("srcdoc")).toContain("Vorschau A");
+
+    // Direct A/B/C switch inside the fullscreen modal calls onWechselVariante.
+    const tabB = dialog.querySelector<HTMLButtonElement>('[data-testid="vollbild-variante-tab-B"]')!;
+    expect(tabB).not.toBeNull();
+    act(() => tabB.click());
+    expect(onWechsel).toHaveBeenCalledWith("B");
+
+    // Pressing Escape closes the fullscreen modal and returns focus to the button.
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('[data-testid="vorschau-grossansicht-dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(oeffnen);
   });
 });

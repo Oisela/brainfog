@@ -4,8 +4,9 @@ export const FEEDBACK_LAGE_KEY = "lern.feedback.fenster";
 export const FEEDBACK_MIN_BREITE = 280;
 export const FEEDBACK_MIN_HOEHE = 220;
 export const FEEDBACK_STANDARD_BREITE = 420;
-export const FEEDBACK_THREADS_STANDARD_BREITE = 760;
+export const FEEDBACK_THREADS_STANDARD_BREITE = 1040;
 export const FEEDBACK_STANDARD_HOEHE = 460;
+export const FEEDBACK_THREADS_STANDARD_HOEHE = 720;
 export const FEEDBACK_VIEWPORT_RAND = 12;
 
 export type FeedbackSeite = "rechts" | "links";
@@ -153,6 +154,7 @@ export function klemmeFeedbackLage(
     const aktivBreite = ansicht === "threads" ? threadsWidth : width;
     const aktivHoehe = ansicht === "threads" ? threadsHeight : height;
     const standardBreite = ansicht === "threads" ? FEEDBACK_THREADS_STANDARD_BREITE : FEEDBACK_STANDARD_BREITE;
+    const standardHoehe = ansicht === "threads" ? FEEDBACK_THREADS_STANDARD_HOEHE : FEEDBACK_STANDARD_HOEHE;
     const aktBreite =
       aktivBreite ??
       (gemessen?.breite && gemessen.breite > 0
@@ -162,7 +164,7 @@ export function klemmeFeedbackLage(
       aktivHoehe ??
       (gemessen?.hoehe && gemessen.hoehe > 0
         ? Math.min(gemessen.hoehe, maxHoehe)
-        : Math.min(FEEDBACK_STANDARD_HOEHE, maxHoehe));
+        : Math.min(standardHoehe, maxHoehe));
     const maxX = Math.max(randX, viewport.breite - aktBreite - randX);
     const maxY = Math.max(randY, viewport.hoehe - aktHoehe - randY);
     ergebnis.x = Math.round(klemme(xRaw, randX, maxX));
