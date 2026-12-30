@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import paket from "../../package.json";
-import { medienUrl, zielAuf } from "./logik";
-import { NEUIGKEITEN, NEUIGKEIT_GRAFIKEN, neuigkeitText } from "./neuigkeiten";
+import { medienUrl, neuigkeitText, zielAuf } from "./logik";
+import { NEUIGKEITEN, NEUIGKEIT_GRAFIKEN } from "./neuigkeiten";
 
 // The real release texts: a typo in `ziel` would leave "Zeigen" silently dead.
 describe("NEUIGKEITEN", () => {
