@@ -51,6 +51,21 @@ pub struct TextState {
     slot: Mutex<TextSlot>,
 }
 
+impl TextState {
+    /// Cancels any running Whisper/Scribe transcription and clears vault-bound status.
+    pub(crate) fn abbrechen(&self) {
+        let lauf = sperre(&self.slot).lauf.take();
+        if let Some(l) = lauf {
+            l.abbruch.store(true, Ordering::Relaxed);
+            #[cfg(feature = "sprache")]
+            if let Some(a) = &l.aufgabe {
+                a.abort();
+            }
+            l.fertig.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 fn sperre<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -388,6 +403,9 @@ fn lokal_schreiben(
         };
         let teile = lern_sprache::stuecke(erkenner.as_mut(), &pcm, &mut |_, _| {})
             .map_err(|e| e.to_string())?;
+        if abbruch.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         let stuecke = teile
             .into_iter()
             .map(|(o, text)| vorlesung::Stueck {
@@ -706,5 +724,32 @@ mod tests {
         let (name, summe) = handle.join().unwrap();
         assert_eq!(name.as_deref(), Some("vorlesung-whisper"));
         assert!(summe > 0);
+    }
+
+    #[test]
+    fn text_state_abbrechen_setzt_abbruch_und_leert_slot() {
+        let state = TextState::default();
+        // Idle call is a no-op.
+        state.abbrechen();
+
+        let abbruch = Arc::new(AtomicBool::new(false));
+        let fertig = Arc::new(AtomicBool::new(false));
+        sperre(&state.slot).lauf = Some(Lauf {
+            id: Id::new(),
+            titel: "VO 01".into(),
+            weg: Weg::Lokal,
+            dauer: 60,
+            bis: Arc::new(AtomicU32::new(10)),
+            abbruch: Arc::clone(&abbruch),
+            fertig: Arc::clone(&fertig),
+            fehler: Arc::new(Mutex::new(None)),
+            #[cfg(feature = "sprache")]
+            aufgabe: None,
+        });
+
+        state.abbrechen();
+        assert!(abbruch.load(Ordering::Relaxed));
+        assert!(fertig.load(Ordering::Relaxed));
+        assert!(sperre(&state.slot).lauf.is_none());
     }
 }

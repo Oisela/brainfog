@@ -7,7 +7,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-#[cfg(feature = "sprache")]
 use std::time::Duration;
 
 use chrono::Utc;
@@ -61,6 +60,38 @@ impl AufnahmeSlot {
 #[derive(Default)]
 pub struct VorlesungState {
     laufend: Mutex<AufnahmeSlot>,
+}
+
+impl VorlesungState {
+    /// Stops any running recording without writing into the current vault and waits briefly for
+    /// the recorder thread to drop its audio/parec handle cleanly.
+    pub(crate) fn abbrechen(&self) {
+        let alt = {
+            let mut slot = sperre(&self.laufend);
+            match std::mem::replace(&mut *slot, AufnahmeSlot::Frei) {
+                AufnahmeSlot::Laeuft(l) => Some(*l),
+                other => {
+                    *slot = other;
+                    None
+                }
+            }
+        };
+        let Some(l) = alt else {
+            return;
+        };
+        l.steuerung.stopp();
+        let (fertig_tx, fertig_rx) = std::sync::mpsc::channel();
+        if std::thread::Builder::new()
+            .name("vorlesung-stopp".into())
+            .spawn(move || {
+                let _ = l.faden.join();
+                let _ = fertig_tx.send(());
+            })
+            .is_ok()
+        {
+            let _ = fertig_rx.recv_timeout(Duration::from_secs(2));
+        }
+    }
 }
 
 fn sperre<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -474,5 +505,51 @@ mod tests {
         assert_eq!(steuerung.audio_ms(), 1000);
         assert!(ton::teil_pfad(dir.path(), id).exists());
         assert!(!ton::fertig_pfad(dir.path(), id).exists());
+    }
+
+    #[test]
+    fn vorlesung_state_abbrechen_stoppt_aufnahme_und_leert_slot() {
+        let state = VorlesungState::default();
+        // Idle call is a fast no-op.
+        state.abbrechen();
+        assert!(matches!(*sperre(&state.laufend), AufnahmeSlot::Frei));
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = lern_core::Vault::init(&dir.path().join("vault")).unwrap();
+        let fach =
+            lern_core::objekte::create(&vault, lern_core::objekte::Typ::Fach, "Physik", None)
+                .unwrap()
+                .id()
+                .unwrap()
+                .to_string();
+        let v = vorlesung::aufnahme_beginnen(
+            &vault,
+            &fach,
+            vorlesung::Quelle::Mikro,
+            chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+        )
+        .unwrap();
+        let ton_dir = dir.path().join("ton");
+        let schreiber = ton::TonSchreiber::neu(&ton_dir, v.id).unwrap();
+        let steuerung = Arc::new(ton::Steuerung::default());
+        let beendet = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let st_bg = Arc::clone(&steuerung);
+        let be_bg = Arc::clone(&beendet);
+        let faden = std::thread::spawn(move || {
+            let res = ton::aufnehmen_fallbar(schreiber, &st_bg, Duration::from_millis(5), || {
+                Ok(Vec::new())
+            });
+            be_bg.store(true, std::sync::atomic::Ordering::SeqCst);
+            res
+        });
+        *sperre(&state.laufend) = AufnahmeSlot::Laeuft(Box::new(Laufend {
+            vorlesung: v,
+            steuerung: Arc::clone(&steuerung),
+            faden,
+        }));
+
+        state.abbrechen();
+        assert!(matches!(*sperre(&state.laufend), AufnahmeSlot::Frei));
+        assert!(beendet.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

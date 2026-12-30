@@ -441,7 +441,7 @@ mod echt {
 }
 
 #[cfg(feature = "sprache")]
-pub use echt::{ausgang, eingang, starte_ausgabe_waechter, stoppe_ausgabe_waechter};
+pub use echt::{ausgang, eingang, pegel_stopp, starte_ausgabe_waechter, stoppe_ausgabe_waechter};
 
 /// What the settings page lists: the names the system reports and its defaults.
 #[derive(Debug, Serialize)]

@@ -194,6 +194,19 @@ impl Drop for LiveBildWache {
     }
 }
 
+impl KameraState {
+    /// Revokes camera permission, resets the motion filter/frame cache, and drops any live image
+    /// channel on vault switch, backup restore, or app exit.
+    pub(crate) fn zuruecksetzen(&self) {
+        self.freigabe.store(false, Ordering::SeqCst);
+        sperre(&self.sitzung).zuruecksetzen();
+        #[cfg(feature = "sprache")]
+        {
+            *sperre(&self.live_bild) = None;
+        }
+    }
+}
+
 #[cfg(feature = "sprache")]
 impl KameraState {
     pub(crate) fn verbinde_live_bild(
@@ -1300,5 +1313,24 @@ mod tests {
         assert_eq!(fenster_titel("en"), "Brainfog — Whiteboard Camera");
         assert_eq!(fenster_titel("en-US"), "Brainfog — Whiteboard Camera");
         assert_eq!(fenster_titel(""), "Brainfog — Whiteboard-Kamera");
+    }
+
+    #[test]
+    fn kamera_state_zuruecksetzen_clears_permission_cache_and_live_channel() {
+        let state = KameraState::default();
+        state.freigabe.store(true, Ordering::SeqCst);
+        sperre(&state.sitzung).letztes_png = Some(vec![1, 2, 3]);
+        #[cfg(feature = "sprache")]
+        let _rx = {
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            *sperre(&state.live_bild) = Some(tx);
+            rx
+        };
+
+        state.zuruecksetzen();
+        assert!(!state.freigabe.load(Ordering::SeqCst));
+        assert!(sperre(&state.sitzung).letztes_png.is_none());
+        #[cfg(feature = "sprache")]
+        assert!(sperre(&state.live_bild).is_none());
     }
 }

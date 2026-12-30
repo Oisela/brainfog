@@ -465,6 +465,17 @@ impl SpracheState {
             laden: Mutex::new(None),
         }
     }
+
+    /// Stops any active dictation, voice-feedback recording, and model download.
+    pub(crate) fn alle_abbrechen(&self) {
+        abbrechen(self);
+        // Drop outside the lock so joining the audio teardown thread never stalls callers.
+        let feedback = sperre(&self.feedback).take();
+        drop(feedback);
+        if let Some(abbruch) = sperre(&self.laden).as_ref() {
+            abbruch.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 #[cfg(feature = "sprache")]
@@ -477,6 +488,11 @@ impl Default for SpracheState {
 #[cfg(not(feature = "sprache"))]
 #[derive(Default)]
 pub struct SpracheState(());
+
+#[cfg(not(feature = "sprache"))]
+impl SpracheState {
+    pub(crate) fn alle_abbrechen(&self) {}
+}
 
 #[cfg(feature = "sprache")]
 fn sperre<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -2078,5 +2094,47 @@ mod speech_tests {
             pruefe_hoeren_weg(HoerenWeg::GeminiTranscribeLive).unwrap_err(),
             GEMINI_TRANSCRIBE_NICHT_VERFUEGBAR
         );
+    }
+
+    #[test]
+    fn alle_abbrechen_stops_dictation_feedback_and_model_download() {
+        let (state, _) = zustand(None);
+        state.alle_abbrechen();
+
+        let (mikro_beendet, mikro_flag) = {
+            let flag = Arc::new(AtomicBool::new(false));
+            struct DropFlag(Arc<AtomicBool>);
+            impl Drop for DropFlag {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+            impl Aufnahme for DropFlag {
+                fn beende(self: Box<Self>) -> Aufgenommen {
+                    Aufgenommen {
+                        mono: Vec::new(),
+                        rate: 16_000,
+                    }
+                }
+                fn nimm(&mut self) -> Aufgenommen {
+                    Aufgenommen {
+                        mono: Vec::new(),
+                        rate: 16_000,
+                    }
+                }
+            }
+            (
+                Box::new(DropFlag(Arc::clone(&flag))) as Box<dyn Aufnahme>,
+                flag,
+            )
+        };
+        let laden_abbruch = Arc::new(AtomicBool::new(false));
+        *sperre(&state.feedback) = Some(mikro_beendet);
+        *sperre(&state.laden) = Some(Arc::clone(&laden_abbruch));
+
+        state.alle_abbrechen();
+        assert!(mikro_flag.load(Ordering::SeqCst));
+        assert!(sperre(&state.feedback).is_none());
+        assert!(laden_abbruch.load(Ordering::Relaxed));
     }
 }

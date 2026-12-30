@@ -45,6 +45,18 @@ pub struct PodcastState {
     abbruch: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
 
+impl PodcastState {
+    /// Cancels any running synthesis job and clears vault-specific job state.
+    pub(crate) fn abbrechen(&self) {
+        // Same lock order (`abbruch` -> `stand`) as `setze_stand_wenn_aktiv`.
+        let mut abbruch = self.abbruch.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(flag) = abbruch.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        *self.stand.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PodcastJobStatus {
@@ -2102,5 +2114,30 @@ mod tests {
             ergaenze_wav_endung(dir.path().to_path_buf()),
             dir.path().to_path_buf()
         );
+    }
+
+    #[test]
+    fn podcast_state_abbrechen_setzt_flag_und_leert_stand() {
+        let state = PodcastState::default();
+        state.abbrechen();
+
+        let flag = Arc::new(AtomicBool::new(false));
+        *state.abbruch.lock().unwrap() = Some(Arc::clone(&flag));
+        *state.stand.lock().unwrap() = Some(PodcastJobStand {
+            status: PodcastJobStatus::Laeuft,
+            fach: "physik".into(),
+            slug: "folge-1".into(),
+            titel: "Folge 1".into(),
+            kapitel_fertig: 1,
+            kapitel_gesamt: 3,
+            meldung: "Vertont".into(),
+            fehler: None,
+            kosten_usd: 0.0,
+        });
+
+        state.abbrechen();
+        assert!(flag.load(Ordering::Relaxed));
+        assert!(state.abbruch.lock().unwrap().is_none());
+        assert!(state.stand.lock().unwrap().is_none());
     }
 }

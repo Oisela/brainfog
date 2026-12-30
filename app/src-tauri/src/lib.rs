@@ -610,12 +610,17 @@ fn oeffnen_und_wachen<R: tauri::Runtime>(
             absturz::beim_vault_start(&absturz_state, &vault, &version);
         }
     }
+    vault_wachen_starten(app, &vault);
+    Ok((summary, vault))
+}
+
+/// Starts all vault-bound watchers for `vault` (shared by `oeffnen_und_wachen` and backup restore).
+pub(crate) fn vault_wachen_starten<R: tauri::Runtime>(app: &tauri::AppHandle<R>, vault: &Vault) {
     brett::wache_beenden(app);
     buehne::starten(app, vault.clone());
     datei_edit::starten(app, vault.clone());
-    tutor::ausgaben_wache_starten(app, &vault);
+    tutor::ausgaben_wache_starten(app, vault);
     index_wache_starten(app, vault.clone());
-    Ok((summary, vault))
 }
 
 fn lade_vault(path: &Path) -> lern_core::Result<(Vault, VaultSummary)> {
@@ -1236,20 +1241,46 @@ pub fn sende_feedback(
     }
 }
 
-fn hintergrund_tasks_stoppen(app: &tauri::AppHandle) {
-    let tutor = app.state::<tutor::TutorState>();
-    tutor.frei_abbrechen();
-    tutor.hintergrund_abbrechen();
-    app.state::<bauen::BauState>().alle_abbrechen();
+fn hintergrund_tasks_stoppen<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(tutor) = app.try_state::<tutor::TutorState>() {
+        tutor.frei_abbrechen();
+        tutor.hintergrund_abbrechen();
+    }
+    if let Some(bau) = app.try_state::<bauen::BauState>() {
+        bau.alle_abbrechen();
+    }
     tutor_lektion::alle_beenden();
     #[cfg(feature = "sprache")]
-    live::stop_session(&app.state::<live::LiveState>());
-    app.state::<schreiben::SchreibState>().leeren();
+    if let Some(live) = app.try_state::<live::LiveState>() {
+        live::stop_session(&live);
+    }
+    if let Some(schreiben) = app.try_state::<schreiben::SchreibState>() {
+        schreiben.leeren();
+    }
+    if let Some(vorlesung) = app.try_state::<vorlesung_aufnahme::VorlesungState>() {
+        vorlesung.abbrechen();
+    }
+    if let Some(text) = app.try_state::<vorlesung_text::TextState>() {
+        text.abbrechen();
+    }
+    if let Some(podcast) = app.try_state::<podcast::PodcastState>() {
+        podcast.abbrechen();
+    }
+    if let Some(sprache) = app.try_state::<sprache::SpracheState>() {
+        sprache.alle_abbrechen();
+    }
+    latex::alle_builds_abbrechen();
+    liveblick::stoppen();
+    if let Some(kamera) = app.try_state::<kamera::KameraState>() {
+        kamera.zuruecksetzen();
+    }
+    #[cfg(feature = "sprache")]
+    geraete::pegel_stopp();
 }
 
 /// Stops all running background tasks and clears vault-dependent caches (including index watcher
 /// and SQLite handle) on backup restore or exit so nothing writes into a closed or replaced vault.
-pub(crate) fn hintergrund_stoppen(app: &tauri::AppHandle) {
+pub(crate) fn hintergrund_stoppen<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     hintergrund_tasks_stoppen(app);
     if let Some(state) = app.try_state::<AppState>() {
         if let Ok(v) = aktueller_vault(&state) {
@@ -5584,5 +5615,41 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
             state.index_wache.lock().unwrap().is_none(),
             "verspaetetes index_wache_starten darf keinen Watcher fuer alten Vault starten"
         );
+    }
+
+    #[test]
+    fn hintergrund_stoppen_stops_all_background_states_and_is_noop_when_idle() {
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        app.manage(tutor::TutorState::default());
+        app.manage(bauen::BauState::default());
+        app.manage(schreiben::SchreibState::default());
+        app.manage(vorlesung_aufnahme::VorlesungState::default());
+        app.manage(vorlesung_text::TextState::default());
+        app.manage(podcast::PodcastState::default());
+        app.manage(sprache::SpracheState::default());
+        app.manage(kamera::KameraState::default());
+        #[cfg(feature = "sprache")]
+        app.manage(live::LiveState::default());
+        let handle = app.handle();
+
+        // Calling on completely idle state must be a fast no-op.
+        hintergrund_stoppen(handle);
+
+        // Smoke-check that active camera permission and liveblick session are cleared too.
+        let kamera = handle.state::<kamera::KameraState>();
+        tauri::async_runtime::block_on(kamera::kamera_freigabe_setzen(kamera, true)).unwrap();
+        tauri::async_runtime::block_on(liveblick::liveblick_starten(
+            handle.state::<AppState>(),
+            liveblick::Quelle::Blatt,
+        ))
+        .unwrap();
+
+        hintergrund_stoppen(handle);
+
+        let lb_status =
+            tauri::async_runtime::block_on(liveblick::liveblick_status(handle.state::<AppState>()))
+                .unwrap();
+        assert_eq!(lb_status.quelle, None);
     }
 }
