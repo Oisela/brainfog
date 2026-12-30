@@ -7,16 +7,17 @@
 //! which picks the path itself). The search index under `.lern/` is always written: it is a
 //! local cache that can be deleted at any time and no part of the vault's content or of Git.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use lern_core::bruecke::{self, SpurNeu};
-use lern_core::index::Index;
+use lern_core::index::{Index, SearchOptions};
 use lern_core::sync::{GitSync, Sync as _};
+use lern_core::zuruecksetzen::{self, Sicht};
 use lern_core::{
-    altpruefung, eingang, frontmatter, lesen, pdf, pdftext, quellenrang, quelltext, steuerung, Id,
-    Vault,
+    altpruefung, cortex, dateien, eingang, frontmatter, lesen, leseplan, log, pdf, pdftext,
+    probepruefung, quellenrang, quelltext, steuerung, Id, Vault,
 };
 use serde_json::{json, Value};
 
@@ -117,6 +118,12 @@ pub struct Werkzeuge {
     /// Shared per vault path across `Werkzeuge` instances; opened on first use and kept.
     /// Reset after an error, so a damaged cache is reopened (and rebuilt) next time.
     index: IndexSlot,
+    /// Optional externally managed shared index handle (e.g. kept live by a Tauri watcher).
+    externer_index: Option<Arc<Mutex<Index>>>,
+    /// When `true`, an external watcher keeps the index current so searches skip `refresh()`
+    /// and query v7 directly (`search_fast` / `search_weighted`). Always defaults to `false`
+    /// to preserve read-your-writes and `lesen: false` behavior for CLI/standalone MCP.
+    pub(crate) index_extern_aktuell: bool,
     /// Started with `--nur-lesen`: no release in the app can open this server.
     pub(crate) nur_lesen: bool,
     /// Started with `--satz lernen` (TE2): the bridge offers only [`crate::server::LERNEN`].
@@ -136,6 +143,8 @@ impl Werkzeuge {
         Self {
             vault,
             index,
+            externer_index: None,
+            index_extern_aktuell: false,
 
             nur_lesen: false,
             nur_lernen: false,
@@ -161,11 +170,34 @@ impl Werkzeuge {
         self
     }
 
-    /// Runs `f` on an up-to-date index.
+    /// Marks the search index as externally kept up to date (e.g. by a background file watcher),
+    /// enabling the warm-path (`search_fast` / `search_weighted` without `refresh()`).
+    pub fn mit_index_extern_aktuell(mut self, aktuell: bool) -> Self {
+        self.index_extern_aktuell = aktuell;
+        self
+    }
+
+    /// Injects an externally managed shared [`Index`] handle and enables the warm-path.
+    pub fn mit_geteiltem_index(mut self, index: Arc<Mutex<Index>>) -> Self {
+        self.externer_index = Some(index);
+        self.index_extern_aktuell = true;
+        self
+    }
+
+    /// Runs `f` on the search index, calling `refresh()` unless `index_extern_aktuell` is set.
     pub(crate) fn with_index<T>(
         &self,
         f: impl FnOnce(&mut Index) -> lern_core::Result<T>,
     ) -> ToolResult<T> {
+        if let Some(ext) = &self.externer_index {
+            let mut idx = ext.lock().unwrap_or_else(|e| e.into_inner());
+            let result = if self.index_extern_aktuell {
+                f(&mut idx)
+            } else {
+                idx.refresh().and_then(|()| f(&mut idx))
+            };
+            return result.map_err(fehler("Index"));
+        }
         // A panic in another call must not lock search forever; the cache is rebuilt anyway.
         let mut guard = self.index.lock().unwrap_or_else(|e| e.into_inner());
         if guard.is_none() {
@@ -174,11 +206,67 @@ impl Werkzeuge {
             *guard = Some(Index::open(&self.vault).map_err(fehler("Index öffnen"))?);
         }
         let idx = guard.as_mut().expect("index was just opened");
-        let result = idx.refresh().and_then(|()| f(idx));
+        let result = if self.index_extern_aktuell {
+            f(idx)
+        } else {
+            idx.refresh().and_then(|()| f(idx))
+        };
         if result.is_err() {
             *guard = None;
         }
         result.map_err(fehler("Index"))
+    }
+
+    /// Runs a read-only query on the already-opened search index without calling `refresh()`.
+    /// Used inside `pdf_treffer` right after `suche_im_fach` so cold-path never refreshes twice.
+    fn with_index_readonly<T>(
+        &self,
+        f: impl FnOnce(&Index) -> lern_core::Result<T>,
+    ) -> ToolResult<T> {
+        if let Some(ext) = &self.externer_index {
+            let idx = ext.lock().unwrap_or_else(|e| e.into_inner());
+            return f(&idx).map_err(fehler("Index"));
+        }
+        let mut guard = self.index.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            #[cfg(test)]
+            INDEX_OPENS.set(INDEX_OPENS.get() + 1);
+            *guard = Some(Index::open(&self.vault).map_err(fehler("Index öffnen"))?);
+        }
+        let idx = guard.as_ref().expect("index was just opened");
+        let result = f(idx);
+        if result.is_err() {
+            *guard = None;
+        }
+        result.map_err(fehler("Index"))
+    }
+
+    /// Checks in O(K_roots) whether `quelle` exists, is allowed by `lesen`, and its `.jsonl`
+    /// cache header stamp matches the current PDF file (reads only line 1, never full `.jsonl`).
+    pub(crate) fn pdf_cache_aktuell(&self, quelle: &str) -> bool {
+        let Ok(orte) = pdf_orte_vorbereiten(&self.vault) else {
+            return false;
+        };
+        let Ok(darf) = lern_core::dateien::tutor_darf(&self.vault) else {
+            return false;
+        };
+        let vault_echt = self.vault.root().canonicalize().ok();
+        let Some(pdf_pfad) = pdf_vorhanden(quelle, &orte, vault_echt.as_deref(), &darf) else {
+            return false;
+        };
+        let Some(kopf) = pdftext::kopf(&self.vault, &pdftext::index_pfad(quelle)) else {
+            return false;
+        };
+        let Ok(meta) = std::fs::metadata(&pdf_pfad) else {
+            return false;
+        };
+        let Ok(zeit) = meta.modified().and_then(|t| {
+            t.duration_since(std::time::UNIX_EPOCH)
+                .map_err(std::io::Error::other)
+        }) else {
+            return false;
+        };
+        kopf.stempel == format!("{}-{}", meta.len(), zeit.as_secs())
     }
 
     pub fn suche(&self, text: &str, anzahl: Option<usize>) -> ToolResult {
@@ -193,38 +281,152 @@ impl Werkzeuge {
         fach: Option<&str>,
     ) -> ToolResult {
         let anzahl = anzahl.unwrap_or(STANDARD_ANZAHL).clamp(1, MAX_ANZAHL);
-        // One walk of the PDF folders per search, and only if one is needed (card 3019).
-        // Resolved inside `with_index`, after open/refresh, so a `lesen` toggle during that window
-        // takes effect in this search (card 3067).
-        let mut bestand: Option<Vec<pdf::Fund>> = None;
-        let (hauptskriptum, haupttreffer, mut hits) = self.with_index(|idx| {
-            let hauptskriptum = fach
-                .and_then(|id| quellenrang::hauptskriptum(&self.vault, id).ok().flatten())
-                .and_then(|quelle| {
-                    // As `pdf::fund`: a file in quellen/dateien/ needs no walk.
-                    if let Some(eigen) = pdf::fund_in(&self.vault, &quelle, &[]).ok()? {
-                        return Some(eigen);
+        let (zurueck, pdfs) =
+            zurueckgehalten_schnell(&self.vault).map_err(fehler("Zurückgehaltene"))?;
+        let mut pdf_kontext: Option<PdfKontext> = None;
+        let (haupttreffer, mut hits) = self.with_index(|idx| {
+            if self.index_extern_aktuell {
+                // Warm-path: query Instant-Index v7 directly without `refresh()` or disk walks.
+                let haupt_roh =
+                    fach.and_then(|id| quellenrang::hauptskriptum(&self.vault, id).ok().flatten());
+                let haupt_quelle = haupt_roh
+                    .as_deref()
+                    .and_then(|q| hauptskriptum_quelle_schnell(&self.vault, q));
+                let mut haupttreffer = match haupt_quelle.as_deref() {
+                    Some(q) => idx.search_weighted(
+                        text,
+                        1,
+                        &SearchOptions {
+                            fach: fach.map(str::to_string),
+                            hauptskriptum: Some(q.to_string()),
+                            pfad: Some(pdftext::index_pfad(q)),
+                            ..SearchOptions::default()
+                        },
+                    )?,
+                    None => Vec::new(),
+                };
+                // Fetch generously above `anzahl` because `search_fast`/`search_weighted` return
+                // per-page PDF rows; if duplicate pages or blocked hits still saturate `fetch`
+                // before `anzahl` allowed distinct hits (or a bare `hauptskriptum`) are found,
+                // supplement with read-only `search_at` (SQL-deduplicated per PDF before LIMIT).
+                let fetch = anzahl.saturating_mul(6).clamp(60, 250);
+                let mut raw = match (fach, haupt_quelle.as_deref().or(haupt_roh.as_deref())) {
+                    (None, None) => idx.search_fast(text, fetch)?,
+                    (_, hq) => idx.search_weighted(
+                        text,
+                        fetch,
+                        &SearchOptions {
+                            fach: fach.map(str::to_string),
+                            hauptskriptum: hq.map(str::to_string),
+                            ..SearchOptions::default()
+                        },
+                    )?,
+                };
+                let gesaettigt = raw.len() >= fetch;
+                let braucht_kontext =
+                    gesaettigt || (haupttreffer.is_empty() && haupt_roh.is_some());
+                if braucht_kontext && raw.iter().any(ist_pdf_treffer) && pdf_kontext.is_none() {
+                    pdf_kontext = Some(PdfKontext::laden(&self.vault)?);
+                }
+                let ist_erlaubt = |h: &lern_core::index::Hit, ktx: Option<&PdfKontext>| -> bool {
+                    if ist_pdf_treffer(h) {
+                        let Some(q) = h.quelle.as_deref() else {
+                            return false;
+                        };
+                        !steuerung::pdf_verdeckt(&pdfs, q) && ktx.is_some_and(|k| k.vorhanden(q))
+                    } else {
+                        (h.typ.as_deref() != Some("pruefung") || !self.verdeckt(&h.pfad))
+                            && !Self::gesperrt(&zurueck, h.id.as_deref())
+                            && (h.typ.as_deref() != Some("quelle")
+                                || !self.quelle_verdeckt(&pdfs, &h.pfad))
+                            && !steuerung::pdf_verdeckt(&pdfs, &h.pfad)
                     }
-                    let funde = bestand.insert(pdf_bestand(&self.vault).ok()?);
-                    pdf::fund_in(&self.vault, &quelle, funde).ok()?
-                })
-                .map(|fund| pdftext::index_pfad(&fund.quelle));
-            let haupttreffer = match hauptskriptum.as_deref() {
-                Some(pfad) => idx.search_at(text, 1, Some(pfad))?,
-                None => Vec::new(),
-            };
-            Ok((hauptskriptum, haupttreffer, idx.search(text, anzahl)?))
+                };
+                if gesaettigt {
+                    let mut alle_gesehen: HashSet<String> = HashSet::new();
+                    let mut gueltig_gesehen: HashSet<String> = HashSet::new();
+                    for h in &raw {
+                        let key = treffer_schluessel(h);
+                        alle_gesehen.insert(key.clone());
+                        if ist_erlaubt(h, pdf_kontext.as_ref()) {
+                            gueltig_gesehen.insert(key);
+                        }
+                    }
+                    let haupt_fehlt = haupttreffer.is_empty()
+                        && haupt_roh.as_deref().is_some_and(|hq| {
+                            !raw.iter().any(|h| {
+                                ist_pdf_treffer(h)
+                                    && h.quelle.as_deref().is_some_and(|q| {
+                                        (q == hq || (!hq.contains('/') && pdf::name_von(q) == hq))
+                                            && ist_erlaubt(h, pdf_kontext.as_ref())
+                                    })
+                            })
+                        });
+                    if gueltig_gesehen.len() < anzahl || haupt_fehlt {
+                        let ergaenzung = anzahl.saturating_mul(3).max(MAX_ANZAHL);
+                        for h in idx.search_at(text, ergaenzung, None)? {
+                            if alle_gesehen.insert(treffer_schluessel(&h)) {
+                                raw.push(h);
+                            }
+                        }
+                        if pdf_kontext.is_none() && raw.iter().any(ist_pdf_treffer) {
+                            pdf_kontext = Some(PdfKontext::laden(&self.vault)?);
+                        }
+                    }
+                }
+                // Bare `hauptskriptum` in a plain `.lern/pdf-ordner` (not in Datei-Vault): promote
+                // only when uniquely matched among allowed PDF hits, without walking disk.
+                if haupttreffer.is_empty() {
+                    if let Some(hq) = haupt_roh.as_deref() {
+                        let passt =
+                            |q: &str| q == hq || (!hq.contains('/') && pdf::name_von(q) == hq);
+                        let passend: BTreeSet<String> = raw
+                            .iter()
+                            .filter(|h| ist_pdf_treffer(h) && ist_erlaubt(h, pdf_kontext.as_ref()))
+                            .filter_map(|h| h.quelle.as_deref())
+                            .filter(|q| passt(q))
+                            .map(str::to_string)
+                            .collect();
+                        if passend.len() == 1 {
+                            let eindeutig = passend.into_iter().next().unwrap();
+                            let (haupt, rest): (Vec<_>, Vec<_>) = raw.into_iter().partition(|h| {
+                                ist_pdf_treffer(h) && h.quelle.as_deref() == Some(&eindeutig)
+                            });
+                            haupttreffer = haupt;
+                            raw = rest;
+                        }
+                    }
+                }
+                Ok((haupttreffer, raw))
+            } else {
+                // Cold/default path: `refresh()` ran above; resolve `hauptskriptum` in O(K_roots)
+                // without walking all PDF folders.
+                let haupt_quelle = fach
+                    .and_then(|id| quellenrang::hauptskriptum(&self.vault, id).ok().flatten())
+                    .and_then(|quelle| hauptskriptum_quelle(&self.vault, &quelle));
+                let haupttreffer = match haupt_quelle.as_deref() {
+                    Some(q) => idx.search_at(text, 1, Some(&pdftext::index_pfad(q)))?,
+                    None => Vec::new(),
+                };
+                Ok((haupttreffer, idx.search(text, anzahl)?))
+            }
         })?;
-        let zurueck = self.zurueckgehalten()?;
-        let pdfs =
-            steuerung::zurueckgehaltene_pdfs(&self.vault).map_err(fehler("Zurückgehaltene"))?;
-        let haupttreffer = self.pdf_treffer(haupttreffer, text, fach, &mut bestand)?;
+        let haupttreffer =
+            self.pdf_treffer(haupttreffer, text, fach, &pdfs, pdf_kontext.as_ref())?;
         if !haupttreffer.is_empty() {
-            hits.retain(|hit| Some(hit.pfad.as_str()) != hauptskriptum.as_deref());
+            let haupt_quellen: HashSet<&str> = haupttreffer
+                .iter()
+                .filter_map(|t| t["quelle"].as_str())
+                .collect();
+            hits.retain(|hit| {
+                !(ist_pdf_treffer(hit)
+                    && hit
+                        .quelle
+                        .as_deref()
+                        .is_some_and(|q| haupt_quellen.contains(q)))
+            });
         }
-        let (pdf_hits, hits): (Vec<_>, Vec<_>) = hits
-            .into_iter()
-            .partition(|h| h.typ.as_deref() == Some("pdf"));
+        let (pdf_hits, hits): (Vec<_>, Vec<_>) = hits.into_iter().partition(ist_pdf_treffer);
         let dokumente = hits
             .into_iter()
             // The snippet of an exam kept back for the mock exam would give it away.
@@ -246,7 +448,7 @@ impl Werkzeuge {
         let mut treffer = haupttreffer;
         treffer.extend(dokumente);
         if !pdf_hits.is_empty() {
-            treffer.extend(self.pdf_treffer(pdf_hits, text, fach, &mut bestand)?);
+            treffer.extend(self.pdf_treffer(pdf_hits, text, fach, &pdfs, pdf_kontext.as_ref())?);
         }
         treffer.truncate(anzahl);
         if treffer.is_empty() {
@@ -287,53 +489,73 @@ impl Werkzeuge {
                 })
     }
 
-    /// Hits in the text of a PDF of this device (`pdftext`): named by `quelle` as `zeige_pdf` and
-    /// `lies` take it, with the page that fits best. A text whose PDF is gone or kept back stays out.
-    /// `bestand` is the walk of the PDF folders of this search, done here if it is still missing.
+    /// Hits in PDFs from Instant-Index v7 (`pdf`, `pdf_seite`, `toc`, `formel`): takes `quelle`,
+    /// `seite` and `ausschnitt` directly from the index without per-hit `.jsonl` re-reads or
+    /// `pdf::bestand()` walks. Held-back exams, `lesen: false` folders and deleted PDFs stay out.
     fn pdf_treffer(
         &self,
         hits: Vec<lern_core::index::Hit>,
         suche: &str,
         fach: Option<&str>,
-        bestand: &mut Option<Vec<pdf::Fund>>,
+        verdeckt: &BTreeSet<String>,
+        kontext: Option<&PdfKontext>,
     ) -> ToolResult<Vec<Value>> {
         if hits.is_empty() {
             return Ok(Vec::new());
         }
-        let verdeckt =
-            steuerung::zurueckgehaltene_pdfs(&self.vault).map_err(fehler("Zurückgehaltene"))?;
-        if bestand.is_none() {
-            *bestand = Some(pdf_bestand(&self.vault).map_err(fehler("PDF-Ordner"))?);
+        let eigener_kontext;
+        let ktx = match kontext {
+            Some(k) => k,
+            None => {
+                eigener_kontext = PdfKontext::laden(&self.vault).map_err(fehler("PDF-Ordner"))?;
+                &eigener_kontext
+            }
+        };
+
+        // Deduplicate multi-page/TOC/formula hits per PDF `quelle`, preferring confirmed pages
+        // over weak hits while keeping rank order. Cache per-word index lookups across pages.
+        let thema = thema_woerter(suche);
+        let mut wort_cache: HashMap<(String, Vec<String>, String), WortTrefferCache> =
+            HashMap::new();
+        let mut gewaehlt: Vec<(String, lern_core::index::Hit, Option<u32>)> = Vec::new();
+        let mut pos_je_quelle: HashMap<String, usize> = HashMap::new();
+        for h in hits {
+            let Some(quelle) = h.quelle.clone() else {
+                continue;
+            };
+            if steuerung::pdf_verdeckt(verdeckt, &quelle) || !ktx.vorhanden(&quelle) {
+                continue;
+            }
+            if let Some(&idx) = pos_je_quelle.get(&quelle) {
+                if gewaehlt[idx].2.is_some() {
+                    continue;
+                }
+            }
+            let seite = h.seite.and_then(|s| {
+                self.seite_bestaetigen(&h, &quelle, s, suche, &thema, &mut wort_cache)
+            });
+            if let Some(&idx) = pos_je_quelle.get(&quelle) {
+                if gewaehlt[idx].2.is_none() && seite.is_some() {
+                    gewaehlt[idx] = (quelle, h, seite);
+                }
+            } else {
+                pos_je_quelle.insert(quelle.clone(), gewaehlt.len());
+                gewaehlt.push((quelle, h, seite));
+            }
         }
-        let da: BTreeSet<&str> = bestand
-            .iter()
-            .flatten()
-            .map(|f| f.quelle.as_str())
-            .collect();
-        let hits: Vec<_> = hits
+        if gewaehlt.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Once for all hits: per hit it cost minutes with thousands of files (card 3002), and
+        // reusing `verdeckt` avoids re-loading `Gelesen` for `unberuehrt` exams on every search.
+        let quellen_set: BTreeSet<&str> = gewaehlt.iter().map(|(q, _, _)| q.as_str()).collect();
+        let kennungen = kennungen_schnell(&self.vault, &quellen_set).map_err(fehler("Dateien"))?;
+        let mut treffer: Vec<Value> = gewaehlt
             .into_iter()
-            .filter_map(|h| Some((pdftext::kopf(&self.vault, &h.pfad)?, h)))
-            .filter(|(kopf, _)| {
-                !steuerung::pdf_verdeckt(&verdeckt, &kopf.quelle)
-                    && da.contains(kopf.quelle.as_str())
-            })
-            .collect();
-        // Once for all hits: per hit it cost minutes with thousands of files (card 3002).
-        let kennungen = lern_core::dateien::tutor::kennungen(
-            &self.vault,
-            &hits.iter().map(|(kopf, _)| kopf.quelle.as_str()).collect(),
-        )
-        .unwrap_or_default();
-        let mut treffer: Vec<Value> = hits
-            .into_iter()
-            .filter_map(|(kopf, h)| {
-                let seiten = pdftext::lesen_mit(&self.vault, &kopf.quelle, &verdeckt)
-                    .ok()??
-                    .1;
-                let seite = quelltext::treffende_seite(&kopf.quelle, &seiten, suche);
+            .map(|(quelle, h, seite)| {
                 let mut obj = json!({
                     "typ": "pdf",
-                    "quelle": kopf.quelle,
+                    "quelle": quelle,
                     "titel": h.titel,
                     "seite": seite,
                     "ausschnitt": h.ausschnitt,
@@ -343,19 +565,153 @@ impl Werkzeuge {
                         "Nur schwacher Worttreffer — vor dem Zitieren mit `pdf_seiten` prüfen"
                     );
                 }
-                if let Some(k) = kennungen.get(&kopf.quelle) {
+                if let Some(k) = kennungen.get(quelle.as_str()) {
                     obj["kennung"] = json!(k.to_string());
                 }
-                Some(obj)
+                obj
             })
             .collect();
         // QP1: the script of the reading plan before slides before the rest, whatever the search ranks.
-        let rang = quellenrang::namen(&self.vault, chrono::Local::now().date_naive(), fach)
-            .unwrap_or_default();
+        let rang = quellenrang_namen_schnell(&self.vault, fach);
         quellenrang::sortiere(&rang, &mut treffer, |t| {
             t["quelle"].as_str().unwrap_or_default()
         });
         Ok(treffer)
+    }
+
+    /// shortcut: caches per-word index lookups per PDF until `index.rs` exposes an `and_matched`
+    /// flag or a page-scoped FTS check without trigram fallback (outside Karte 3347's 4-file boundary).
+    /// Confirms whether `seite` truly carries the topic words of `suche` without full `.jsonl`
+    /// parsing. Fast-paths when the snippet already confirms; otherwise filters out filler words /
+    /// `KEIN_THEMA` first and queries each missing topic word at most once per `(pfad, typen, wort)`
+    /// across all pages of the PDF (using `search_at(..., 1)` first to avoid 5000-candidate trigram
+    /// scans when a word is absent or already hits `seite`).
+    fn seite_bestaetigen(
+        &self,
+        hit: &lern_core::index::Hit,
+        quelle: &str,
+        seite: u32,
+        suche: &str,
+        thema: &[(String, String)],
+        wort_cache: &mut HashMap<(String, Vec<String>, String), WortTrefferCache>,
+    ) -> Option<u32> {
+        if let Some(bestaetigt) = quelltext::treffende_seite(
+            quelle,
+            &[quelltext::SeitenText {
+                seite,
+                text: hit.ausschnitt.clone(),
+            }],
+            suche,
+        ) {
+            return Some(bestaetigt);
+        }
+        if thema.is_empty() {
+            return None;
+        }
+        let inhalt = wort_tokens(&format!("{} {}", pdf::name_von(quelle), hit.ausschnitt));
+        let mut schon = 0usize;
+        let mut fehlend: Vec<(&str, &str)> = Vec::new();
+        for (norm, orig) in thema {
+            if inhalt.iter().any(|x| trifft_thema_wort(norm, x)) {
+                schon += 1;
+            } else if fehlend.len() < 16 {
+                fehlend.push((norm.as_str(), orig.as_str()));
+            }
+        }
+        let erforderlich = thema.len() / 2 + 1;
+        let mut max_moeglich = schon + fehlend.len();
+        if fehlend.is_empty() || max_moeglich < erforderlich {
+            return None;
+        }
+        let ist_pdf_seite = matches!(hit.typ.as_deref(), Some("pdf" | "pdf_seite"));
+        let typen: Vec<String> = match hit.typ.as_deref() {
+            Some("pdf" | "pdf_seite") => vec!["pdf_seite".into(), "pdf".into()],
+            Some(t) => vec![t.into()],
+            None => Vec::new(),
+        };
+        let mut kombiniert = hit.ausschnitt.clone();
+        for (norm, orig) in fehlend {
+            if max_moeglich < erforderlich {
+                break;
+            }
+            let key = (hit.pfad.clone(), typen.clone(), norm.to_string());
+            let eintrag_ausschnitt: Option<String> = match wort_cache.get(&key) {
+                Some(WortTrefferCache::Alle(map)) => map.get(&seite).cloned(),
+                Some(WortTrefferCache::Eins(Some((s, txt)))) if *s == seite => Some(txt.clone()),
+                cached => {
+                    let schon_eins = cached.is_some();
+                    let geladen = self.with_index_readonly(|idx| {
+                        #[cfg(test)]
+                        SEITE_BESTAETIGEN_ABFRAGEN.set(SEITE_BESTAETIGEN_ABFRAGEN.get() + 1);
+                        if ist_pdf_seite && !schon_eins {
+                            let erste = idx.search_at(orig, 1, Some(&hit.pfad))?;
+                            match erste.into_iter().next() {
+                                None => return Ok(WortTrefferCache::Alle(HashMap::new())),
+                                Some(t) if t.seite == Some(seite) => {
+                                    return Ok(WortTrefferCache::Eins(Some((seite, t.ausschnitt))));
+                                }
+                                Some(_) => {
+                                    // Word exists on another page of this PDF: fetch full page map once.
+                                    #[cfg(test)]
+                                    SEITE_BESTAETIGEN_ABFRAGEN
+                                        .set(SEITE_BESTAETIGEN_ABFRAGEN.get() + 1);
+                                }
+                            }
+                        }
+                        let treffer = idx.search_weighted(
+                            orig,
+                            1000,
+                            &SearchOptions {
+                                pfad: Some(hit.pfad.clone()),
+                                typen: typen.clone(),
+                                ..SearchOptions::default()
+                            },
+                        )?;
+                        let mut map: HashMap<u32, String> = HashMap::new();
+                        for t in treffer {
+                            if let Some(s) = t.seite {
+                                if !t.ausschnitt.is_empty() {
+                                    map.entry(s)
+                                        .and_modify(|e| {
+                                            e.push(' ');
+                                            e.push_str(&t.ausschnitt);
+                                        })
+                                        .or_insert(t.ausschnitt);
+                                }
+                            }
+                        }
+                        Ok(WortTrefferCache::Alle(map))
+                    });
+                    let Ok(wert) = geladen else {
+                        return None;
+                    };
+                    let fund = match &wert {
+                        WortTrefferCache::Alle(map) => map.get(&seite).cloned(),
+                        WortTrefferCache::Eins(Some((s, txt))) if *s == seite => Some(txt.clone()),
+                        WortTrefferCache::Eins(_) => None,
+                    };
+                    wort_cache.insert(key, wert);
+                    fund
+                }
+            };
+            if let Some(txt) = eintrag_ausschnitt.filter(|t| !t.is_empty()) {
+                kombiniert.push(' ');
+                kombiniert.push_str(&txt);
+                if let Some(bestaetigt) = quelltext::treffende_seite(
+                    quelle,
+                    &[quelltext::SeitenText {
+                        seite,
+                        text: kombiniert.clone(),
+                    }],
+                    suche,
+                ) {
+                    return Some(bestaetigt);
+                }
+            } else {
+                max_moeglich -= 1;
+            }
+        }
+        None
     }
 
     /// Pages of a PDF's text, from `seite` on: at most [`PDF_SEITEN`] pages and
@@ -644,12 +1000,533 @@ pub(crate) fn fehler(was: &'static str) -> impl Fn(lern_core::Error) -> String {
     move |e| format!("Fehler ({was}): {e}")
 }
 
+fn ist_pdf_treffer(h: &lern_core::index::Hit) -> bool {
+    matches!(
+        h.typ.as_deref(),
+        Some("pdf" | "pdf_seite" | "toc" | "formel")
+    )
+}
+
+fn treffer_schluessel(h: &lern_core::index::Hit) -> String {
+    if ist_pdf_treffer(h) {
+        if let Some(q) = &h.quelle {
+            return format!("pdf:{q}");
+        }
+    }
+    format!("doc:{}", h.pfad)
+}
+
+/// shortcut: fast local helper until `steuerung.rs` exposes a combined non-`Gelesen` fastpath
+/// (outside Karte 3347's 4-file boundary).
+/// Computes `(zurueckgehaltene_lektionen, zurueckgehaltene_pdfs)` in one pass from exam files,
+/// cached session logs, and Cortex `aufgespart` lists without loading all cards/reviews/progress.
+fn zurueckgehalten_schnell(vault: &Vault) -> lern_core::Result<(BTreeSet<Id>, BTreeSet<String>)> {
+    let mut pruefungen = Vec::new();
+    match std::fs::read_dir(vault.path("faecher")) {
+        Ok(entries) => {
+            for entry in entries.flatten() {
+                if let Ok((p, _)) = altpruefung::lade_fach(&entry.path()) {
+                    pruefungen.extend(p);
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(lern_core::Error::Io {
+                path: vault.path("faecher"),
+                source: e,
+            })
+        }
+    }
+    let pdfs_von = |p: &altpruefung::Pruefung| -> Vec<String> {
+        p.link
+            .iter()
+            .chain(p.teilaufgaben.iter().filter_map(|t| t.link.as_ref()))
+            .filter_map(|l| pdf::verweis(l))
+            .map(|v| v.datei.to_lowercase())
+            .collect()
+    };
+    let braucht_sitzungen = pruefungen.iter().any(|p| {
+        p.unberuehrt
+            && (p.teilaufgaben.iter().any(|t| !t.lektionen.is_empty()) || !pdfs_von(p).is_empty())
+    });
+    let abgegeben: BTreeSet<Id> = if braucht_sitzungen {
+        let sitzungen = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Alles)?;
+        probepruefung::probe_ids(&sitzungen.events)
+            .into_iter()
+            .filter(|(probe, _, _)| {
+                probepruefung::stand(&sitzungen.events, *probe, None)
+                    .is_some_and(|s| s.phase == probepruefung::Phase::Abgegeben)
+            })
+            .map(|(_, pruefung, _)| pruefung)
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    let mut lektionen = BTreeSet::new();
+    let mut pdfs = BTreeSet::new();
+    for p in pruefungen
+        .iter()
+        .filter(|p| p.unberuehrt && !abgegeben.contains(&p.id))
+    {
+        for l in p
+            .teilaufgaben
+            .iter()
+            .flat_map(|t| &t.lektionen)
+            .filter_map(|l| l.parse().ok())
+        {
+            lektionen.insert(l);
+        }
+        pdfs.extend(pdfs_von(p));
+    }
+    pdfs.extend(cortex::aufgesparte_pdfs(vault)?);
+    Ok((lektionen, pdfs))
+}
+
+/// Filler words and non-topic terms excluded by `quelltext::treffende_seite`
+/// (`inhalte::FUELLWOERTER` and `quelltext::KEIN_THEMA`), mirrored here so `seite_bestaetigen`
+/// never wastes index queries on stop words or lets them fill the missing-word budget.
+const FUELLWOERTER_SUCHE: &[&str] = &[
+    "aber",
+    "alles",
+    "and",
+    "auch",
+    "aufgabe",
+    "basics",
+    "bei",
+    "beispiel",
+    "bitte",
+    "blatt",
+    "das",
+    "dem",
+    "den",
+    "der",
+    "des",
+    "die",
+    "ein",
+    "eine",
+    "einem",
+    "einen",
+    "einer",
+    "einfuehrung",
+    "for",
+    "formel",
+    "formeln",
+    "fuer",
+    "grundlagen",
+    "ich",
+    "introduction",
+    "ist",
+    "kapitel",
+    "lernen",
+    "mal",
+    "mehr",
+    "mein",
+    "meine",
+    "meinen",
+    "meiner",
+    "mir",
+    "mit",
+    "noch",
+    "oder",
+    "seite",
+    "sind",
+    "skript",
+    "skripte",
+    "skripten",
+    "skriptum",
+    "steht",
+    "the",
+    "theorie",
+    "theory",
+    "ueber",
+    "uebung",
+    "und",
+    "vault",
+    "verstehen",
+    "von",
+    "vorlesung",
+    "was",
+    "wie",
+    "will",
+    "wissen",
+    "with",
+    "zum",
+    "zur",
+];
+
+enum WortTrefferCache {
+    Eins(Option<(u32, String)>),
+    Alle(HashMap<u32, String>),
+}
+
+fn falte_thema_wort(wort: &str) -> String {
+    wort.to_lowercase()
+        .replace('ä', "ae")
+        .replace('ö', "oe")
+        .replace('ü', "ue")
+        .replace('ß', "ss")
+}
+
+fn wort_tokens(text: &str) -> Vec<String> {
+    falte_thema_wort(text)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .map(str::to_string)
+        .collect()
+}
+
+fn thema_woerter(suche: &str) -> Vec<(String, String)> {
+    let mut gesehen: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for orig in suche.split(|c: char| !c.is_alphanumeric()) {
+        let norm = falte_thema_wort(orig);
+        if norm.chars().count() >= 3
+            && !FUELLWOERTER_SUCHE.contains(&norm.as_str())
+            && gesehen.insert(norm.clone())
+        {
+            out.push((norm, orig.to_string()));
+        }
+    }
+    out
+}
+
+fn trifft_thema_wort(w: &str, x: &str) -> bool {
+    w == x
+        || (w.chars().count() >= 4 && x.contains(w))
+        || (x.chars().count() >= 5 && w.starts_with(x))
+}
+
+struct PdfKontext {
+    orte: Vec<(PathBuf, Option<PathBuf>, bool)>,
+    vault_echt: Option<PathBuf>,
+    darf: Box<dyn Fn(&Path) -> bool>,
+}
+
+impl PdfKontext {
+    fn laden(vault: &Vault) -> lern_core::Result<Self> {
+        Ok(Self {
+            orte: pdf_orte_vorbereiten(vault)?,
+            vault_echt: vault.root().canonicalize().ok(),
+            darf: Box::new(lern_core::dateien::tutor_darf(vault)?),
+        })
+    }
+
+    fn vorhanden(&self, quelle: &str) -> bool {
+        pdf_vorhanden(quelle, &self.orte, self.vault_echt.as_deref(), &self.darf).is_some()
+    }
+}
+
+fn gueltiger_datei_pfad(pfad: &str) -> bool {
+    let laufwerk =
+        pfad.len() >= 2 && pfad.as_bytes()[0].is_ascii_alphabetic() && pfad.as_bytes()[1] == b':';
+    !pfad.is_empty()
+        && !laufwerk
+        && !pfad.contains('\\')
+        && !pfad.contains('\0')
+        && pfad
+            .split('/')
+            .all(|seg| !seg.is_empty() && !seg.starts_with('.'))
+}
+
+fn datei_pfade_fuer_vault(
+    events: &[log::Event],
+    vault_id: Id,
+) -> std::collections::BTreeMap<Id, String> {
+    fn text<'a>(e: &'a log::Event, k: &str) -> Option<&'a str> {
+        e.get(k).and_then(Value::as_str)
+    }
+    let id_von = |e: &log::Event, k: &str| text(e, k)?.parse::<Id>().ok();
+    let mut je_id: std::collections::BTreeMap<Id, String> = std::collections::BTreeMap::new();
+    for e in events {
+        if id_von(e, "vault") != Some(vault_id) {
+            continue;
+        }
+        match text(e, "art") {
+            Some("datei_neu") => {
+                if let (Some(id), Some(pfad)) = (
+                    id_von(e, "datei"),
+                    text(e, "pfad").filter(|p| gueltiger_datei_pfad(p)),
+                ) {
+                    je_id.entry(id).or_insert_with(|| pfad.to_string());
+                }
+            }
+            Some("datei_verschoben") => {
+                if let (Some(id), Some(nach)) = (
+                    id_von(e, "datei"),
+                    text(e, "nach").filter(|p| gueltiger_datei_pfad(p)),
+                ) {
+                    if let Some(p) = je_id.get_mut(&id) {
+                        *p = nach.to_string();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    je_id
+}
+
+/// shortcut: fast local replay until `dateien.rs` exposes a `pub` metadata lookup without `stat`
+/// (outside Karte 3347's 4-file boundary).
+/// Looks up Datei-Vault IDs (`kennung`) for already-filtered PDF paths directly from the cached
+/// `dateien/` log and `lesen` switches without re-running `steuerung::zurueckgehaltene_pdfs`.
+fn kennungen_schnell(
+    vault: &Vault,
+    pfade: &BTreeSet<&str>,
+) -> lern_core::Result<std::collections::BTreeMap<String, Id>> {
+    let mut out = std::collections::BTreeMap::new();
+    if pfade.is_empty() {
+        return Ok(out);
+    }
+    let vaults: Vec<dateien::DateiVault> = dateien::vaults(vault)?
+        .into_iter()
+        .filter(|d| d.pfad.is_some())
+        .collect();
+    if vaults.is_empty() {
+        return Ok(out);
+    }
+    let events = log::read_shared(&vault.path(dateien::ORDNER))?;
+    let gesucht_klein: HashMap<String, Vec<&str>> = if cfg!(windows) {
+        let mut m: HashMap<String, Vec<&str>> = HashMap::new();
+        for &p in pfade {
+            m.entry(p.to_lowercase()).or_default().push(p);
+        }
+        m
+    } else {
+        HashMap::new()
+    };
+    for dv in vaults {
+        let darf = dateien::lesen_erlaubt(vault, dv.id)?;
+        for (id, pfad) in datei_pfade_fuer_vault(&events.events, dv.id) {
+            let eltern = pfad.rsplit_once('/').map_or("", |(o, _)| o);
+            if cfg!(windows) {
+                if let Some(treffer) = gesucht_klein.get(&pfad.to_lowercase()) {
+                    if darf(eltern) {
+                        for &q in treffer {
+                            out.entry(q.to_string()).or_insert(id);
+                        }
+                    }
+                }
+            } else if pfade.contains(pfad.as_str()) && darf(eltern) {
+                out.entry(pfad).or_insert(id);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// shortcut: fast local helper until `quellenrang.rs` exposes a light ordering without full
+/// `uebersicht::faecher` progress/card loading (outside Karte 3347's 4-file boundary).
+/// Reading-plan source priority order (`rangfolge` + reading section links) read directly from
+/// `faecher/*/fach.md` + `leseplan.md`, matching exact subject IDs and title order.
+fn quellenrang_namen_schnell(vault: &Vault, fach: Option<&str>) -> Vec<String> {
+    let kurz = |name: &str| -> String {
+        name.split('#')
+            .next()
+            .unwrap_or_default()
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase()
+    };
+    let mut ordner: Vec<(bool, String, String, PathBuf)> = std::fs::read_dir(vault.path("faecher"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| {
+            let pfad = e.path();
+            let doc = frontmatter::read(&pfad.join("fach.md")).ok()?;
+            if doc.get_str("typ") != Some("fach") {
+                return None;
+            }
+            let id = doc.get_str("id")?.to_string();
+            let titel = doc.get_str("titel").unwrap_or_default().to_lowercase();
+            let ist_fach = fach.is_some_and(|f| id == f);
+            Some((!ist_fach, titel, id, pfad))
+        })
+        .collect();
+    ordner.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    let mut aus = Vec::new();
+    let mut ein = |n: String| {
+        if !n.is_empty() && !aus.contains(&n) {
+            aus.push(n);
+        }
+    };
+    for (_, _, _, pfad) in ordner {
+        let Ok(doc) = frontmatter::read(&pfad.join(leseplan::DATEI)) else {
+            continue;
+        };
+        if let Some(seq) = doc
+            .meta
+            .get("rangfolge")
+            .and_then(serde_yaml::Value::as_sequence)
+        {
+            for n in seq.iter().filter_map(serde_yaml::Value::as_str) {
+                ein(kurz(n));
+            }
+        }
+        for eintrag in doc
+            .meta
+            .get("abschnitte")
+            .and_then(serde_yaml::Value::as_sequence)
+            .into_iter()
+            .flatten()
+            .filter_map(serde_yaml::Value::as_mapping)
+        {
+            if eintrag
+                .get("art")
+                .and_then(serde_yaml::Value::as_str)
+                .map(str::trim)
+                == Some("video")
+            {
+                continue;
+            }
+            if let Some(link) = eintrag.get("link").and_then(serde_yaml::Value::as_str) {
+                if let Some(leseplan::Link::Datei(rel)) = leseplan::link_lesen(link) {
+                    let k = kurz(&rel);
+                    if k.ends_with(".pdf") {
+                        ein(k);
+                    }
+                }
+            }
+        }
+    }
+    aus
+}
+
+fn pdf_orte_vorbereiten(vault: &Vault) -> lern_core::Result<Vec<(PathBuf, Option<PathBuf>, bool)>> {
+    Ok(pdf::orte(vault)?
+        .into_iter()
+        .enumerate()
+        .map(|(i, ort)| {
+            let echt = ort.canonicalize().ok();
+            (ort, echt, i == 0)
+        })
+        .collect())
+}
+
+fn ohne_symlink_ordner(ort: &Path, quelle: &str) -> bool {
+    let mut cur = ort.to_path_buf();
+    let mut teile = quelle.split('/').peekable();
+    while let Some(teil) = teile.next() {
+        if teile.peek().is_none() {
+            break;
+        }
+        cur.push(teil);
+        if !std::fs::symlink_metadata(&cur).is_ok_and(|m| m.is_dir()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Checks in O(K_roots) whether `quelle` exists on disk under a configured PDF root without
+/// traversing symlinks, escaping the root, or violating a `lesen: false` switch.
+fn pdf_vorhanden(
+    quelle: &str,
+    orte: &[(PathBuf, Option<PathBuf>, bool)],
+    vault_echt: Option<&Path>,
+    darf: &impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    if !pdf::gueltige_quelle(quelle) || quelle.matches('/').count() > 12 {
+        return None;
+    }
+    for (ort, basis_echt, ist_eigen) in orte {
+        let pfad = ort.join(quelle);
+        if !std::fs::symlink_metadata(&pfad).is_ok_and(|m| m.is_file())
+            || !ohne_symlink_ordner(ort, quelle)
+        {
+            continue;
+        }
+        let (Some(basis), Ok(echt)) = (basis_echt.as_ref(), pfad.canonicalize()) else {
+            continue;
+        };
+        if !echt.starts_with(basis) {
+            continue;
+        }
+        if !*ist_eigen {
+            if vault_echt.is_some_and(|v| echt.starts_with(v)) {
+                continue;
+            }
+            if !darf(&pfad) {
+                continue;
+            }
+        }
+        return Some(pfad);
+    }
+    None
+}
+
+/// Resolves a configured `hauptskriptum` to its relative `quelle` without walking PDF folders:
+/// first in O(K_roots) directly under configured roots, then for bare filenames uniquely via
+/// known Datei-Vault records in memory.
+fn hauptskriptum_quelle_schnell(vault: &Vault, quelle: &str) -> Option<String> {
+    let orte = pdf_orte_vorbereiten(vault).ok()?;
+    let vault_echt = vault.root().canonicalize().ok();
+    let darf = lern_core::dateien::tutor_darf(vault).ok()?;
+    if pdf_vorhanden(quelle, &orte, vault_echt.as_deref(), &darf).is_some() {
+        return Some(quelle.to_string());
+    }
+    if quelle.contains('/') {
+        return None;
+    }
+    let vaults: Vec<dateien::DateiVault> = dateien::vaults(vault)
+        .ok()?
+        .into_iter()
+        .filter(|d| d.pfad.is_some())
+        .collect();
+    if vaults.is_empty() {
+        return None;
+    }
+    let events = log::read_shared(&vault.path(dateien::ORDNER)).ok()?;
+    let mut treffer: Vec<String> = Vec::new();
+    for dv in vaults {
+        for pfad in datei_pfade_fuer_vault(&events.events, dv.id).into_values() {
+            if pdf::name_von(&pfad) == quelle
+                && pdf_vorhanden(&pfad, &orte, vault_echt.as_deref(), &darf).is_some()
+                && !treffer.contains(&pfad)
+            {
+                treffer.push(pfad);
+            }
+        }
+    }
+    if treffer.len() == 1 {
+        treffer.pop()
+    } else {
+        None
+    }
+}
+
+/// Resolves a configured `hauptskriptum` to its relative `quelle` in O(K_roots), falling back to
+/// `pdf_bestand` only for bare file names nested inside plain PDF folders.
+fn hauptskriptum_quelle(vault: &Vault, quelle: &str) -> Option<String> {
+    if let Some(q) = hauptskriptum_quelle_schnell(vault, quelle) {
+        return Some(q);
+    }
+    if quelle.contains('/') {
+        return None;
+    }
+    let funde = pdf_bestand(vault).ok()?;
+    pdf::fund_in(vault, quelle, &funde)
+        .ok()?
+        .map(|fund| fund.quelle)
+}
+
 #[cfg(test)]
 thread_local! {
-    /// Walks of the PDF folders in this thread, for the test that a search does one.
+    /// Walks of the PDF folders in this thread, for the test that a search does zero.
     static BESTAND: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Number of `Index::open` calls performed on this thread via `Werkzeuge::with_index`.
     static INDEX_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Number of index queries executed by `seite_bestaetigen` on this thread.
+    static SEITE_BESTAETIGEN_ABFRAGEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn pdf_bestand(vault: &Vault) -> lern_core::Result<Vec<pdf::Fund>> {
@@ -787,15 +1664,15 @@ mod tests {
         assert_eq!(quelle("Interferenz"), "Optik/Kurs.pdf");
         assert_eq!(quelle("Beugung"), "Interferenz.pdf");
 
-        // Card 3019: the main script, its hit and the other hits each walked all PDF folders.
+        // IDX-02 (Karte 3347): direct O(K_roots) checks replace full `pdf::bestand()` walks.
         let gaenge = |fach: Option<&str>| {
             let vorher = BESTAND.get();
             let t = parse(&w.suche_im_fach("Interferenz", None, fach).unwrap());
             assert_eq!(t["treffer"].as_array().unwrap().len(), 2, "{t}");
             BESTAND.get() - vorher
         };
-        assert_eq!(gaenge(Some(&fach_id)), 1);
-        assert_eq!(gaenge(None), 1);
+        assert_eq!(gaenge(Some(&fach_id)), 0);
+        assert_eq!(gaenge(None), 0);
         // The walk is of this search only: a file deleted since is no hit.
         fs::remove_file(drive.path().join("Interferenz.pdf")).unwrap();
         assert_eq!(quelle("Beugung"), Value::Null);
@@ -1490,5 +2367,657 @@ mod tests {
             .unwrap_or_else(|| panic!("expected strong PDF hit in {stark}"));
         assert_eq!(stark_hit["seite"], 3, "{stark_hit}");
         assert!(stark_hit.get("hinweis").is_none(), "{stark_hit}");
+    }
+
+    /// IDX-02 (Karte 3347): warm-path (`index_extern_aktuell: true` and shared `Arc<Mutex<Index>>`)
+    /// runs directly on v7 without `refresh()`, 0 `pdf::bestand()` walks, 0 `.jsonl` full parses,
+    /// keeps weak-hit `seite: null`, and strictly enforces `unberuehrt`, `aufgespart` and `lesen: false`.
+    #[test]
+    fn idx_02_warm_path_uses_v7_without_refresh_walk_or_jsonl_reread_and_enforces_filters() {
+        use lern_core::dateien::{self, Schalter};
+        use lern_core::objekte::{self, Typ};
+
+        let (d, w_default) = setup();
+        assert!(!w_default.index_extern_aktuell);
+        w_default.vault.set_device("pc").unwrap();
+
+        let drive = tempfile::tempdir().unwrap();
+        for dir in ["Optik", "Privat"] {
+            fs::create_dir_all(drive.path().join(dir)).unwrap();
+        }
+        for q in [
+            "Optik/Skript.pdf",
+            "Optik/Klausur.pdf",
+            "Optik/Aufgespart.pdf",
+            "Optik/Schwach.pdf",
+            "Privat/Geheim.pdf",
+        ] {
+            fs::write(drive.path().join(q), "%PDF-1.4").unwrap();
+        }
+        let dv = dateien::einrichten(&w_default.vault, drive.path())
+            .unwrap()
+            .id;
+        dateien::schalter_setzen(&w_default.vault, dv, "Optik", Schalter::Cortex, true).unwrap();
+        dateien::einlesen(&w_default.vault, dv).unwrap();
+
+        let mut skript_seiten: Vec<quelltext::SeitenText> = (1..=20)
+            .map(|seite| quelltext::SeitenText {
+                seite,
+                text: format!("Optik Seite {seite} allgemeine Grundlagen der Wellenlehre."),
+            })
+            .collect();
+        skript_seiten[13].text =
+            "Am Brewsterwinkel wird parallel polarisiertes Licht vollstaendig transmittiert."
+                .into();
+        pdftext::ablegen(&w_default.vault, "Optik/Skript.pdf", &skript_seiten).unwrap();
+        for (q, text) in [
+            ("Optik/Klausur.pdf", "Geheime Klausur zum Brewsterwinkel"),
+            (
+                "Optik/Aufgespart.pdf",
+                "Aufgesparte Probe zum Brewsterwinkel",
+            ),
+            ("Privat/Geheim.pdf", "Privates PDF zum Brewsterwinkel"),
+            (
+                "Optik/Schwach.pdf",
+                "Allgemeine Energie und Kraft auf Seite eins",
+            ),
+        ] {
+            pdftext::ablegen(
+                &w_default.vault,
+                q,
+                &[quelltext::SeitenText {
+                    seite: 1,
+                    text: text.into(),
+                }],
+            )
+            .unwrap();
+        }
+
+        // Populate v7 index while everything is still visible, then enable all three blocks
+        // WITHOUT calling `refresh()` again to prove warm-path enforces live security filters.
+        let mut idx = Index::open(&w_default.vault).unwrap();
+        idx.refresh().unwrap();
+
+        let fach = objekte::create(&w_default.vault, Typ::Fach, "Optik", None).unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        fs::create_dir_all(fach.path.parent().unwrap().join("pruefungen")).unwrap();
+        fs::write(
+            fach.path
+                .parent()
+                .unwrap()
+                .join("pruefungen/01M61H2E0000000000000000P8-klausur.md"),
+            format!(
+                "---\nid: 01M61H2E0000000000000000P8\ntyp: pruefung\nschema: 1\ntitel: Klausur\nfach: {fach_id}\nart: pruefung\nunberuehrt: true\nlink: Klausur.pdf\nteilaufgaben: []\n---\n"
+            ),
+        )
+        .unwrap();
+        let aufgespart_id = dateien::dateien(&w_default.vault, dv)
+            .unwrap()
+            .into_iter()
+            .find(|f| f.pfad == "Optik/Aufgespart.pdf")
+            .unwrap()
+            .kennung;
+        lern_core::cortex::einrichten(
+            &w_default.vault,
+            dv,
+            "Optik",
+            lern_core::cortex::Angaben {
+                aufgespart: vec![aufgespart_id],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        dateien::schalter_setzen(&w_default.vault, dv, "Privat", Schalter::Lesen, false).unwrap();
+
+        // Corrupt lines 2..end of `Optik/Skript.pdf`'s `.jsonl` cache while keeping line 1 intact:
+        // any full `.jsonl` re-read would lose page 14.
+        let jsonl = w_default
+            .vault
+            .root()
+            .join(pdftext::index_pfad("Optik/Skript.pdf"));
+        let kopf_zeile = fs::read_to_string(&jsonl)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .to_string();
+        fs::write(&jsonl, format!("{kopf_zeile}\n{{kaputt\n")).unwrap();
+
+        // Write a new unindexed note: warm-path must NOT run `refresh()`, default mode MUST.
+        fs::write(
+            d.path().join("notizen/spaeter.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1C\ntyp: notiz\nschema: 1\ntitel: SpaeterNotiz\n---\nUnindexiert.\n",
+        )
+        .unwrap();
+
+        let shared = Arc::new(Mutex::new(idx));
+        for w_warm in [
+            Werkzeuge::new(w_default.vault.clone()).mit_index_extern_aktuell(true),
+            Werkzeuge::new(w_default.vault.clone()).mit_geteiltem_index(Arc::clone(&shared)),
+        ] {
+            let vorher = BESTAND.get();
+            let roh = w_warm
+                .suche_im_fach("Brewsterwinkel", None, Some(&fach_id))
+                .unwrap();
+            assert_eq!(BESTAND.get() - vorher, 0, "warm-path must do 0 disk walks");
+            let t = parse(&roh);
+            let treffer = t["treffer"].as_array().unwrap();
+            assert_eq!(treffer.len(), 1, "only allowed script may appear: {t}");
+            assert_eq!(treffer[0]["quelle"], "Optik/Skript.pdf");
+            assert_eq!(treffer[0]["seite"], 14);
+            assert!(
+                treffer[0]["ausschnitt"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains("brewsterwinkel"),
+                "{t}"
+            );
+            for blockiert in ["Klausur.pdf", "Aufgespart.pdf", "Geheim.pdf"] {
+                assert!(
+                    !roh.contains(blockiert),
+                    "blocked PDF {blockiert} leaked in warm-path: {roh}"
+                );
+            }
+
+            // Warm-path skips `refresh()`, so the unindexed note is not seen yet.
+            let unindexiert = parse(&w_warm.suche("SpaeterNotiz", None).unwrap());
+            assert!(
+                unindexiert["treffer"].as_array().unwrap().is_empty(),
+                "warm-path unexpectedly refreshed disk: {unindexiert}"
+            );
+
+            // Weak PDF hit keeps `seite: null` + verification hint without `.jsonl` re-read.
+            let schwach = parse(
+                &w_warm
+                    .suche("Loop-Quantengravitation Energie", None)
+                    .unwrap(),
+            );
+            let hit = schwach["treffer"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|h| h["quelle"] == "Optik/Schwach.pdf")
+                .unwrap_or_else(|| panic!("expected weak hit in {schwach}"));
+            assert!(hit["seite"].is_null(), "{hit}");
+            assert!(
+                hit["hinweis"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("schwacher Worttreffer"),
+                "{hit}"
+            );
+        }
+
+        // Default mode (`index_extern_aktuell: false`) preserves read-your-writes.
+        let nach_default = parse(&w_default.suche("SpaeterNotiz", None).unwrap());
+        assert_eq!(nach_default["treffer"][0]["titel"], "SpaeterNotiz");
+    }
+
+    /// Regression test for Befund 2: a multi-page PDF with dozens of matching pages must never
+    /// crowd out notes or other PDFs in warm-path, and a bare-filename `hauptskriptum` must be
+    /// found even with `anzahl = 1` without disk walks.
+    #[test]
+    fn idx_02_warm_path_multi_page_pdf_does_not_crowd_out_notes_or_other_pdfs_and_bare_hauptskriptum(
+    ) {
+        use lern_core::dateien::{self, Schalter};
+        use lern_core::objekte::{self, Typ};
+
+        let (d, w_default) = setup();
+        w_default.vault.set_device("pc").unwrap();
+
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir_all(drive.path().join("Optik")).unwrap();
+        for q in [
+            "Optik/Riesenskript.pdf",
+            "Optik/Folien_A.pdf",
+            "Optik/Folien_B.pdf",
+            "Optik/Kurs.pdf",
+        ] {
+            fs::write(drive.path().join(q), "%PDF-1.4").unwrap();
+        }
+        let dv = dateien::einrichten(&w_default.vault, drive.path())
+            .unwrap()
+            .id;
+        dateien::schalter_setzen(&w_default.vault, dv, "Optik", Schalter::Cortex, true).unwrap();
+        dateien::einlesen(&w_default.vault, dv).unwrap();
+
+        // 80 matching pages in one PDF (> fetch window of 60 for `anzahl = 10`).
+        let seiten: Vec<quelltext::SeitenText> = (1..=80)
+            .map(|seite| quelltext::SeitenText {
+                seite,
+                text: format!(
+                    "Interferenz am Doppelspalt auf Seite {seite} mit konstruktiver Ueberlagerung."
+                ),
+            })
+            .collect();
+        pdftext::ablegen(&w_default.vault, "Optik/Riesenskript.pdf", &seiten).unwrap();
+        for (q, text) in [
+            ("Optik/Folien_A.pdf", "Interferenz Folien Teil A"),
+            ("Optik/Folien_B.pdf", "Interferenz Folien Teil B"),
+            ("Optik/Kurs.pdf", "Interferenz im Hauptskript Kurs"),
+        ] {
+            pdftext::ablegen(
+                &w_default.vault,
+                q,
+                &[quelltext::SeitenText {
+                    seite: 1,
+                    text: text.into(),
+                }],
+            )
+            .unwrap();
+        }
+        fs::write(
+            d.path().join("notizen/interferenz-1.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S2A\ntyp: notiz\nschema: 1\ntitel: Notiz Interferenz Eins\n---\nInterferenz Zusammenfassung eins.\n",
+        )
+        .unwrap();
+        fs::write(
+            d.path().join("notizen/interferenz-2.md"),
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S2B\ntyp: notiz\nschema: 1\ntitel: Notiz Interferenz Zwei\n---\nInterferenz Zusammenfassung zwei.\n",
+        )
+        .unwrap();
+
+        let fach = objekte::create(&w_default.vault, Typ::Fach, "Optik", None).unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        let mut doc = frontmatter::read(&fach.path).unwrap();
+        doc.set("hauptskriptum", "Kurs.pdf");
+        frontmatter::write(&fach.path, &doc).unwrap();
+
+        let mut idx = Index::open(&w_default.vault).unwrap();
+        idx.refresh().unwrap();
+        let w_warm =
+            Werkzeuge::new(w_default.vault.clone()).mit_geteiltem_index(Arc::new(Mutex::new(idx)));
+
+        let vorher = BESTAND.get();
+        let t = parse(&w_warm.suche("Interferenz", Some(10)).unwrap());
+        assert_eq!(BESTAND.get() - vorher, 0, "warm-path must do 0 disk walks");
+        let treffer = t["treffer"].as_array().unwrap();
+        let quellen: Vec<&str> = treffer
+            .iter()
+            .filter_map(|h| h["quelle"].as_str())
+            .collect();
+        let titel: Vec<&str> = treffer.iter().filter_map(|h| h["titel"].as_str()).collect();
+        assert!(quellen.contains(&"Optik/Riesenskript.pdf"), "{t}");
+        assert!(quellen.contains(&"Optik/Folien_A.pdf"), "{t}");
+        assert!(quellen.contains(&"Optik/Folien_B.pdf"), "{t}");
+        assert!(titel.contains(&"Notiz Interferenz Eins"), "{t}");
+        assert!(titel.contains(&"Notiz Interferenz Zwei"), "{t}");
+
+        // Bare-filename `hauptskriptum: Kurs.pdf` must still rank #1 even for `anzahl = 1`.
+        let eins = parse(
+            &w_warm
+                .suche_im_fach("Interferenz", Some(1), Some(&fach_id))
+                .unwrap(),
+        );
+        assert_eq!(eins["treffer"][0]["quelle"], "Optik/Kurs.pdf", "{eins}");
+        assert_eq!(BESTAND.get() - vorher, 0, "warm-path must do 0 disk walks");
+    }
+
+    /// Regression test for Befund 3: multi-word hits > 24 tokens / > 160 chars apart on the same
+    /// page must keep their confirmed `seite` (both warm- and cold-path, without `.jsonl` re-read),
+    /// while weak OR-fallback hits must stay on `seite: null` (BF-T21).
+    #[test]
+    fn idx_02_multi_word_hit_far_apart_on_same_page_keeps_seite_and_weak_hit_stays_null() {
+        use lern_core::dateien::{self, Schalter};
+
+        let (_d, w_default) = setup();
+        w_default.vault.set_device("pc").unwrap();
+
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir_all(drive.path().join("Optik")).unwrap();
+        fs::write(drive.path().join("Optik/Skript.pdf"), "%PDF-1.4").unwrap();
+        let dv = dateien::einrichten(&w_default.vault, drive.path())
+            .unwrap()
+            .id;
+        dateien::schalter_setzen(&w_default.vault, dv, "Optik", Schalter::Cortex, true).unwrap();
+        dateien::einlesen(&w_default.vault, dv).unwrap();
+
+        let abstand =
+            "allgemeiner fuelltext zur strahlengeometrie und wellenausbreitung im medium "
+                .repeat(12);
+        let seite_14 = format!(
+            "Am Brewsterwinkel verschwindet der reflektierte Anteil. {abstand} Die lineare Polarisation steht senkrecht zur Einfallsebene."
+        );
+        pdftext::ablegen(
+            &w_default.vault,
+            "Optik/Skript.pdf",
+            &[
+                quelltext::SeitenText {
+                    seite: 1,
+                    text: "Inhaltsverzeichnis".into(),
+                },
+                quelltext::SeitenText {
+                    seite: 14,
+                    text: seite_14,
+                },
+            ],
+        )
+        .unwrap();
+
+        let mut idx = Index::open(&w_default.vault).unwrap();
+        idx.refresh().unwrap();
+
+        let pruefe = |modus: &str, w: &Werkzeuge| {
+            let stark = parse(&w.suche("Brewsterwinkel Polarisation", None).unwrap());
+            let hit = stark["treffer"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|h| h["quelle"] == "Optik/Skript.pdf")
+                .unwrap_or_else(|| panic!("{modus}: expected hit in {stark}"));
+            assert_eq!(
+                hit["seite"], 14,
+                "{modus}: far multi-word hit lost seite: {hit}"
+            );
+            assert!(
+                hit.get("hinweis").is_none(),
+                "{modus}: unexpected weak hint: {hit}"
+            );
+
+            let schwach = parse(&w.suche("Brewsterwinkel Supraleitung", None).unwrap());
+            let weak_hit = schwach["treffer"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|h| h["quelle"] == "Optik/Skript.pdf")
+                .unwrap_or_else(|| panic!("{modus}: expected weak hit in {schwach}"));
+            assert!(
+                weak_hit["seite"].is_null(),
+                "{modus}: weak hit must keep null seite: {weak_hit}"
+            );
+            assert!(
+                weak_hit["hinweis"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("schwacher Worttreffer"),
+                "{modus}: missing weak hint: {weak_hit}"
+            );
+        };
+
+        // Cold-path (`idx.refresh()` runs, `excerpt` is 160 chars) before corrupting `.jsonl`.
+        pruefe("cold", &w_default);
+
+        // Corrupt lines 2..end of `.jsonl` to prove warm-path does zero `.jsonl` full parses.
+        let jsonl = w_default
+            .vault
+            .root()
+            .join(pdftext::index_pfad("Optik/Skript.pdf"));
+        let kopf = fs::read_to_string(&jsonl)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .to_string();
+        fs::write(&jsonl, format!("{kopf}\n{{kaputt\n")).unwrap();
+
+        let w_warm =
+            Werkzeuge::new(w_default.vault.clone()).mit_geteiltem_index(Arc::new(Mutex::new(idx)));
+        pruefe("warm", &w_warm);
+    }
+
+    /// Regression test for Muss 1 (PR #1296):
+    /// - weak OR search on a PDF with >= 60 hit pages caches per-word index lookups across pages
+    ///   (at most 1 lookup per missing topic word instead of 60..120 trigram scans) and stays fast;
+    /// - natural-language multi-word queries with leading filler words (even > 16 filler words)
+    ///   exclude stop words before capping `fehlend` and confirm `seite` without wasting queries.
+    #[test]
+    fn idx_02_seite_bestaetigen_weak_or_caches_across_60_pages_and_skips_filler_words() {
+        use lern_core::dateien::{self, Schalter};
+        use std::time::Instant;
+
+        assert!(gueltiger_datei_pfad("Optik/Skript.pdf"));
+        assert!(!gueltiger_datei_pfad(".hidden/foo.pdf"));
+        assert!(!gueltiger_datei_pfad("Optik/.hidden.pdf"));
+        assert!(!gueltiger_datei_pfad("C:/foo.pdf"));
+
+        let (_d, w_default) = setup();
+        w_default.vault.set_device("pc").unwrap();
+
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir_all(drive.path().join("Optik")).unwrap();
+        fs::write(drive.path().join("Optik/Skript.pdf"), "%PDF-1.4").unwrap();
+        let dv = dateien::einrichten(&w_default.vault, drive.path())
+            .unwrap()
+            .id;
+        dateien::schalter_setzen(&w_default.vault, dv, "Optik", Schalter::Cortex, true).unwrap();
+        dateien::einlesen(&w_default.vault, dv).unwrap();
+
+        let abstand =
+            "allgemeiner fuelltext zur strahlengeometrie und wellenausbreitung im medium "
+                .repeat(12);
+        let mut seiten: Vec<quelltext::SeitenText> = (1..=80)
+            .map(|nr| quelltext::SeitenText {
+                seite: nr,
+                text: format!(
+                    "Auf Seite {nr} wird die Energie im elektromagnetischen Feld diskutiert."
+                ),
+            })
+            .collect();
+        seiten[13].text = format!(
+            "Am Brewsterwinkel verschwindet der reflektierte Anteil der Energie. {abstand} Die lineare Polarisation steht senkrecht zur Einfallsebene."
+        );
+        pdftext::ablegen(&w_default.vault, "Optik/Skript.pdf", &seiten).unwrap();
+
+        let mut idx = Index::open(&w_default.vault).unwrap();
+        idx.refresh().unwrap();
+        let w_warm =
+            Werkzeuge::new(w_default.vault.clone()).mit_geteiltem_index(Arc::new(Mutex::new(idx)));
+
+        // (a) Weak OR query across 80 matching pages: at most 2 cached lookups (not 80..160).
+        let abfragen_vorher = SEITE_BESTAETIGEN_ABFRAGEN.get();
+        let start = Instant::now();
+        let schwach = parse(
+            &w_warm
+                .suche("Loop-Quantengravitation Energie", None)
+                .unwrap(),
+        );
+        let dauer = start.elapsed();
+        let schwach_abfragen = SEITE_BESTAETIGEN_ABFRAGEN.get() - abfragen_vorher;
+        assert!(
+            schwach_abfragen <= 2,
+            "weak OR over 80 pages must cache missing words (got {schwach_abfragen} queries)"
+        );
+        let budget =
+            std::time::Duration::from_millis(if cfg!(debug_assertions) { 500 } else { 25 });
+        assert!(
+            dauer < budget,
+            "weak OR search took {dauer:?}, expected < {budget:?}"
+        );
+        let weak_hit = schwach["treffer"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["quelle"] == "Optik/Skript.pdf")
+            .unwrap_or_else(|| panic!("expected weak hit in {schwach}"));
+        assert!(weak_hit["seite"].is_null(), "{weak_hit}");
+        assert!(
+            weak_hit["hinweis"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("schwacher Worttreffer"),
+            "{weak_hit}"
+        );
+
+        // (b) Natural-language queries with leading filler words (> 16 stop words before topic).
+        // First query has 1 missing topic word in the snippet (<= 1 lookup); second query's 34
+        // leading stop words fill FTS5's 16-term snippet match so both topic words are missing
+        // from the snippet (<= 2 lookups, 0 lookups for the 34 filler words).
+        for (frage, max_abfragen) in [
+            ("Was ist der Brewsterwinkel bei Polarisation", 1usize),
+            (
+                "aber alles auch bitte das dem den der des die ein eine einem einen einer fuer ich lernen mal mehr mir mit noch oder ueber und verstehen von was wie will wissen zum zur Brewsterwinkel Polarisation",
+                2usize,
+            ),
+        ] {
+            let vorher = SEITE_BESTAETIGEN_ABFRAGEN.get();
+            let res = parse(&w_warm.suche(frage, None).unwrap());
+            let delta = SEITE_BESTAETIGEN_ABFRAGEN.get() - vorher;
+            let hit = res["treffer"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|h| h["quelle"] == "Optik/Skript.pdf")
+                .unwrap_or_else(|| panic!("expected hit for {frage:?} in {res}"));
+            assert_eq!(hit["seite"], 14, "query {frage:?} lost seite: {hit}");
+            assert!(hit.get("hinweis").is_none(), "{hit}");
+            assert!(
+                delta <= max_abfragen,
+                "filler words must not trigger extra index queries for {frage:?} (got {delta}, max {max_abfragen})"
+            );
+        }
+    }
+
+    /// Regression test for Soll 3 (PR #1296):
+    /// - blocked PDFs (`unberuehrt`) saturating `fetch` do not count toward `anzahl` and must not
+    ///   crowd out valid notes ranked past `fetch`;
+    /// - a bare `hauptskriptum: Kurs.pdf` inside a plain `.lern/pdf-ordner` still ranks #1 even
+    ///   for `anzahl = 1` under saturation, while duplicate bare filenames across folders are not
+    ///   both promoted into `haupttreffer`.
+    #[test]
+    fn idx_02_warm_path_blocked_pdfs_do_not_hide_notes_and_plain_pdf_ordner_hauptskriptum() {
+        use lern_core::objekte::{self, Typ};
+
+        let (d, w_default) = setup();
+        let ordner = tempfile::tempdir().unwrap();
+        fs::create_dir_all(ordner.path().join("Optik")).unwrap();
+        fs::create_dir_all(ordner.path().join("B")).unwrap();
+        pdf::ordner_hinzufuegen(&w_default.vault, ordner.path()).unwrap();
+
+        fs::write(ordner.path().join("Optik/Riesenskript.pdf"), "%PDF-1.4").unwrap();
+        fs::write(ordner.path().join("Optik/Kurs.pdf"), "%PDF-1.4").unwrap();
+        for i in 1..=9 {
+            fs::write(
+                ordner.path().join(format!("Optik/Geheim_{i}.pdf")),
+                "%PDF-1.4",
+            )
+            .unwrap();
+        }
+
+        let seiten: Vec<quelltext::SeitenText> = (1..=55)
+            .map(|seite| quelltext::SeitenText {
+                seite,
+                text: format!(
+                    "Interferenz am Doppelspalt auf Seite {seite} mit hoher Intensitaet."
+                ),
+            })
+            .collect();
+        pdftext::ablegen(&w_default.vault, "Optik/Riesenskript.pdf", &seiten).unwrap();
+        pdftext::ablegen(
+            &w_default.vault,
+            "Optik/Kurs.pdf",
+            &[quelltext::SeitenText {
+                seite: 1,
+                text: "Interferenz im Hauptskript Kurs".into(),
+            }],
+        )
+        .unwrap();
+
+        let fach = objekte::create(&w_default.vault, Typ::Fach, "Optik", None).unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        let fach_ordner = fach.path.parent().unwrap().to_path_buf();
+        let mut doc = frontmatter::read(&fach.path).unwrap();
+        doc.set("hauptskriptum", "Kurs.pdf");
+        frontmatter::write(&fach.path, &doc).unwrap();
+
+        fs::create_dir_all(fach_ordner.join("pruefungen")).unwrap();
+        for i in 1..=9 {
+            let pdf_name = format!("Geheim_{i}.pdf");
+            pdftext::ablegen(
+                &w_default.vault,
+                &format!("Optik/{pdf_name}"),
+                &[quelltext::SeitenText {
+                    seite: 1,
+                    text: format!("Interferenz Interferenz Interferenz Geheimpruefung {i}"),
+                }],
+            )
+            .unwrap();
+            let pid = format!("01JC8Z5Q6V3T9X0M2K4N7R8P0{i}");
+            fs::write(
+                fach_ordner.join(format!("pruefungen/{pid}-geheim-{i}.md")),
+                format!(
+                    "---\nid: {pid}\ntyp: pruefung\nschema: 1\ntitel: Geheim {i}\nfach: {fach_id}\nart: pruefung\nunberuehrt: true\nlink: {pdf_name}\nteilaufgaben: []\n---\n"
+                ),
+            )
+            .unwrap();
+        }
+        for i in 1..=5 {
+            let nid = format!("01JC8Z5Q6V3T9X0M2K4N7R8N0{i}");
+            fs::write(
+                d.path().join(format!("notizen/{nid}-interferenz-{i}.md")),
+                format!(
+                    "---\nid: {nid}\ntyp: notiz\nschema: 1\ntitel: Notiz Interferenz {i}\n---\nInterferenz Kurznotiz {i}.\n"
+                ),
+            )
+            .unwrap();
+        }
+
+        let mut idx = Index::open(&w_default.vault).unwrap();
+        idx.refresh().unwrap();
+        let shared = Arc::new(Mutex::new(idx));
+        let w_warm =
+            Werkzeuge::new(w_default.vault.clone()).mit_geteiltem_index(Arc::clone(&shared));
+
+        let vorher = BESTAND.get();
+        let t = parse(&w_warm.suche("Interferenz", Some(10)).unwrap());
+        assert_eq!(BESTAND.get() - vorher, 0, "warm-path must do 0 disk walks");
+        let treffer = t["treffer"].as_array().unwrap();
+        let titel: Vec<&str> = treffer.iter().filter_map(|h| h["titel"].as_str()).collect();
+        for i in 1..=5 {
+            let erwartet = format!("Notiz Interferenz {i}");
+            assert!(
+                titel.contains(&erwartet.as_str()),
+                "blocked PDFs crowded out {erwartet}: {t}"
+            );
+        }
+        for i in 1..=9 {
+            assert!(
+                !t.to_string().contains(&format!("Geheim_{i}.pdf")),
+                "blocked exam leaked: {t}"
+            );
+        }
+
+        // Bare `hauptskriptum: Kurs.pdf` inside plain `.lern/pdf-ordner` ranks #1 for `anzahl = 1`.
+        let eins = parse(
+            &w_warm
+                .suche_im_fach("Interferenz", Some(1), Some(&fach_id))
+                .unwrap(),
+        );
+        assert_eq!(eins["treffer"][0]["quelle"], "Optik/Kurs.pdf", "{eins}");
+        assert_eq!(BESTAND.get() - vorher, 0, "warm-path must do 0 disk walks");
+
+        // Ambiguous duplicate bare filename (`B/Kurs.pdf` alongside `Optik/Kurs.pdf`): must not
+        // promote both PDFs into `haupttreffer` and exceed `anzahl = 1` or drop uniqueness.
+        fs::write(ordner.path().join("B/Kurs.pdf"), "%PDF-1.4").unwrap();
+        pdftext::ablegen(
+            &w_default.vault,
+            "B/Kurs.pdf",
+            &[quelltext::SeitenText {
+                seite: 1,
+                text: "Interferenz im zweiten Kurs".into(),
+            }],
+        )
+        .unwrap();
+        shared.lock().unwrap().refresh().unwrap();
+        let doppelt = parse(
+            &w_warm
+                .suche_im_fach("Interferenz", Some(10), Some(&fach_id))
+                .unwrap(),
+        );
+        let treffer_d = doppelt["treffer"].as_array().unwrap();
+        let kurs_treffer: Vec<&Value> = treffer_d
+            .iter()
+            .filter(|h| {
+                h["quelle"]
+                    .as_str()
+                    .is_some_and(|q| q.ends_with("Kurs.pdf"))
+            })
+            .collect();
+        assert_eq!(kurs_treffer.len(), 2, "{doppelt}");
+        // Neither was forced ahead of non-PDF notes as an unambiguous `haupttreffer`.
+        assert_ne!(
+            treffer_d[0]["typ"], "pdf",
+            "ambiguous bare hauptskriptum must not promote both PDFs ahead of notes: {doppelt}"
+        );
     }
 }

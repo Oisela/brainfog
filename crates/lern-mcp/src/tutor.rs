@@ -14,22 +14,27 @@
 //! A model that does what a sheet tells it to changes nothing about this: it can only call what
 //! [`TutorKasten`] was given, and each of those stops where the code says.
 
+use std::collections::BTreeSet;
+
 use chrono::{DateTime, FixedOffset};
+use lern_core::altpruefung;
 use lern_core::blatt::{self, BlattEingabe};
 use lern_core::bretter::arten::{self, ErklaerArt, Genauigkeit};
 use lern_core::bretter::begleit::{self, Begleit};
 use lern_core::bretter::fachgrenze::Fachgrenze;
-use lern_core::bretter::protokoll;
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::buehne::{self, Befehl, Bereich, Markierung, Spalte};
+use lern_core::dateien;
 use lern_core::dialog::{Ergebnis, WerkzeugAufruf, WerkzeugDef, Werkzeugkasten};
 use lern_core::eingang;
 use lern_core::gefuehrt::{Beleg, Eintrag, Helfen, HilfeArt, Stellen};
+use lern_core::pdf;
+use lern_core::quellenrang;
 use lern_core::schreiben;
 use lern_core::skills::{self, Klasse, Skill, Werkzeug};
 use lern_core::steuerung::{self, KlickKarte};
 use lern_core::tutorsicht::{self, Lage};
-use lern_core::{frontmatter, lesen, pdftext, quelltext, uebersicht, Id, Vault};
+use lern_core::{frontmatter, lesen, uebersicht, Id, Vault};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -102,6 +107,239 @@ pub(crate) const MAX_ANMERKUNGEN: usize = 3;
 const MAX_TREFFER: usize = 20;
 const MAX_VERLAUF: usize = 100;
 const VORSCHAU_ZEICHEN: usize = 400;
+/// Maximum length of a Round-1 script/lecture PDF excerpt in `TutorKasten::suche`.
+const MAX_PDF_AUSSCHNITT_ZEICHEN: usize = 300;
+/// Filename/path markers that forbid PDF snippets even outside `dateien::vorschlagen`.
+const GESPERRTE_PDF_WOERTER: &[&str] = &[
+    "exam",
+    "musterloesung",
+    "probeklausur",
+    "probepruefung",
+    "homework",
+    "assignment",
+    "problemset",
+    "abgabe",
+];
+
+fn kuerze_ausschnitt(text: &str, max_zeichen: usize) -> Option<String> {
+    let sauber = text.trim();
+    if sauber.is_empty() || max_zeichen == 0 {
+        return None;
+    }
+    if sauber.chars().count() <= max_zeichen {
+        return Some(sauber.to_string());
+    }
+    let gekuerzt: String = sauber.chars().take(max_zeichen.saturating_sub(1)).collect();
+    Some(format!("{}…", gekuerzt.trim_end()))
+}
+
+/// shortcut: fast local helper until `bretter::protokoll::fach_des_cortex` avoids `objekte::list`
+/// (outside Karte 3347's 4-file boundary).
+/// Matches a Cortex folder name to its unique `Fach` ID by reading only `faecher/*/fach.md`
+/// (avoids `objekte::list`'s full vault walk on every search).
+fn fach_des_cortex_schnell(vault: &Vault, cortex: &str) -> Option<String> {
+    let ohne_nummer = cortex
+        .trim_start_matches(|z: char| z.is_ascii_digit())
+        .trim_start_matches(['-', '_', ' ']);
+    let ziele = [dateien::gefaltet(cortex), dateien::gefaltet(ohne_nummer)];
+    let mut passend = Vec::new();
+    for entry in std::fs::read_dir(vault.path("faecher"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let pfad = entry.path().join("fach.md");
+        let Ok(doc) = frontmatter::read(&pfad) else {
+            continue;
+        };
+        if doc.get_str("typ") != Some("fach") {
+            continue;
+        }
+        let Some(id) = doc.get_str("id").map(str::to_string) else {
+            continue;
+        };
+        let titel = doc.get_str("titel").unwrap_or_default();
+        let ordner = entry.file_name().to_string_lossy().into_owned();
+        let slug = if ordner.len() > 27 && ordner.as_bytes()[26] == b'-' {
+            &ordner[27..]
+        } else {
+            ordner.as_str()
+        };
+        let titel_norm = dateien::gefaltet(titel);
+        let slug_norm = dateien::gefaltet(slug);
+        if ziele.iter().any(|z| *z == titel_norm || *z == slug_norm) {
+            passend.push(id);
+        }
+    }
+    if passend.len() == 1 {
+        passend.pop()
+    } else {
+        None
+    }
+}
+
+/// Strict allowlist + denylist deciding whether a non-withheld PDF search hit may expose a
+/// compact excerpt (`<= 300` chars) to the tutor: only scripts, lectures, slides and textbooks;
+/// exams, exercise sheets and solutions always stay snippet-free (fail closed).
+struct PdfAusschnittRegel {
+    ladefehler: bool,
+    pruefungs_pdfs: BTreeSet<String>,
+    gesperrte_kennungen: BTreeSet<String>,
+    skript_kennungen: BTreeSet<String>,
+    hauptskript_quelle: Option<String>,
+}
+
+impl PdfAusschnittRegel {
+    fn laden(vault: &Vault, fach: Option<&str>) -> Self {
+        let mut ladefehler = false;
+        let mut pruefungs_pdfs = BTreeSet::new();
+        match std::fs::read_dir(vault.path("faecher")) {
+            Ok(faecher) => {
+                for entry in faecher {
+                    let Ok(entry) = entry else {
+                        ladefehler = true;
+                        break;
+                    };
+                    if !entry.path().is_dir() {
+                        continue;
+                    }
+                    match altpruefung::lade_fach(&entry.path()) {
+                        Ok((pruefungen, _)) => {
+                            for p in pruefungen {
+                                for link in p
+                                    .link
+                                    .iter()
+                                    .chain(p.teilaufgaben.iter().filter_map(|t| t.link.as_ref()))
+                                {
+                                    if let Some(v) = pdf::verweis(link) {
+                                        pruefungs_pdfs.insert(v.datei.to_lowercase());
+                                    }
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            ladefehler = true;
+                        }
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                ladefehler = true;
+            }
+        }
+        let mut gesperrte_ids = BTreeSet::new();
+        let mut gesperrte_kennungen = BTreeSet::new();
+        let mut skript_kennungen = BTreeSet::new();
+        match std::fs::read_dir(vault.path(lern_core::cortex::ORDNER)) {
+            Ok(_) => match lern_core::cortex::alle(vault) {
+                Ok(cortexe) => {
+                    for c in cortexe {
+                        for (loesung, blatt) in c.angaben.loesung_zu {
+                            gesperrte_ids.insert(loesung);
+                            gesperrte_ids.insert(blatt);
+                        }
+                        for auf in c.angaben.aufgespart {
+                            gesperrte_ids.insert(auf);
+                        }
+                        for alt in c.angaben.altpruefungen {
+                            gesperrte_ids.insert(alt.datei);
+                        }
+                        if let Some(h) = c.angaben.hauptskriptum {
+                            skript_kennungen.insert(h.to_string());
+                        }
+                        for z in c.angaben.zweitskript {
+                            skript_kennungen.insert(z.to_string());
+                        }
+                    }
+                }
+                Err(_) => {
+                    ladefehler = true;
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                ladefehler = true;
+            }
+        }
+        for id in gesperrte_ids {
+            gesperrte_kennungen.insert(id.to_string());
+            // Also block by lowercased file name so a copy without `kennung` (e.g. in
+            // `quellen/dateien/` or a plain `.lern/pdf-ordner`) can never leak a snippet.
+            match dateien::datei_nach_kennung(vault, id) {
+                Ok(Some((_, d))) => {
+                    pruefungs_pdfs.insert(pdf::name_von(&d.pfad).to_lowercase());
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    ladefehler = true;
+                }
+            }
+        }
+        let hauptskript_quelle =
+            fach.and_then(|id| quellenrang::hauptskriptum(vault, id).ok().flatten());
+        Self {
+            ladefehler,
+            pruefungs_pdfs,
+            gesperrte_kennungen,
+            skript_kennungen,
+            hauptskript_quelle,
+        }
+    }
+
+    fn darf(&self, vault: &Vault, quelle: &str, kennung: Option<&str>) -> bool {
+        if self.ladefehler {
+            return false;
+        }
+        let name_klein = pdf::name_von(quelle).to_lowercase();
+        if self.pruefungs_pdfs.contains(&name_klein) {
+            return false;
+        }
+        if kennung.is_some_and(|k| self.gesperrte_kennungen.contains(k)) {
+            return false;
+        }
+        let (vorschlag, _) = dateien::vorschlagen(quelle, &[]);
+        if matches!(vorschlag, "altpruefung" | "uebungsblatt") {
+            return false;
+        }
+        let gefaltet = dateien::gefaltet(quelle);
+        if GESPERRTE_PDF_WOERTER.iter().any(|w| gefaltet.contains(w)) {
+            return false;
+        }
+        let datei_art = match kennung.and_then(|k| k.parse::<Id>().ok()) {
+            Some(id) => match dateien::datei_nach_kennung(vault, id) {
+                Ok(gefunden) => gefunden.and_then(|(_, d)| d.art),
+                Err(_) => return false,
+            },
+            None => None,
+        };
+        if let Some(art) = datei_art.as_deref().map(dateien::heutige_art) {
+            if matches!(art, "uebungsblatt" | "altpruefung" | "loesung") {
+                return false;
+            }
+        }
+        if kennung.is_some_and(|k| self.skript_kennungen.contains(k)) {
+            return true;
+        }
+        if self.hauptskript_quelle.as_deref().is_some_and(|h| {
+            if h.contains('/') {
+                h.eq_ignore_ascii_case(quelle)
+            } else {
+                pdf::name_von(h).eq_ignore_ascii_case(pdf::name_von(quelle))
+            }
+        }) {
+            return true;
+        }
+        if datei_art
+            .as_deref()
+            .map(dateien::heutige_art)
+            .is_some_and(|a| matches!(a, "skript" | "buch"))
+        {
+            return true;
+        }
+        matches!(vorschlag, "skript" | "buch")
+    }
+}
 
 pub(crate) const ZU: &str = "Dieses Werkzeug gibt es hier nicht.";
 
@@ -598,8 +836,7 @@ impl TutorKasten {
                 .grenze
                 .aktiv
                 .as_deref()
-                .and_then(|c| protokoll::fach_des_cortex(self.w.vault(), c).ok()?)
-                .map(|id| id.to_string()),
+                .and_then(|c| fach_des_cortex_schnell(self.w.vault(), c)),
         };
         // With a subject to keep to, other subjects' hits must not crowd its own out.
         let holen = match self.runde.grenze.aktiv {
@@ -624,11 +861,16 @@ impl TutorKasten {
             liste.sort_by_key(|h| h["fremdes_fach"].is_string());
         }
         let lage = self.lage()?;
+        let hat_pdfs = roh["treffer"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|h| h["typ"] == "pdf"));
+        let pdf_regeln =
+            hat_pdfs.then(|| PdfAusschnittRegel::laden(self.w.vault(), fach.as_deref()));
         let mut treffer = Vec::new();
         for h in roh["treffer"].as_array().into_iter().flatten() {
             // A PDF has no file in the vault; the bridge already left out what is kept back.
-            // `quelle` and `seite` are what `zeige_pdf` and an `ausschnitt` need, the snippet
-            // stays out: a sheet's text may hold its solution.
+            // Scripts/lectures carry a compact snippet (<= 300 chars) + page in Round 1; exams,
+            // exercise sheets and solutions stay strictly snippet-free.
             let t = if h["typ"] == "pdf" {
                 let mut t = json!({"typ": "pdf", "quelle": h["quelle"], "seite": h["seite"], "titel": h["titel"]});
                 if h["hinweis"].is_string() {
@@ -636,6 +878,20 @@ impl TutorKasten {
                 }
                 if h["fremdes_fach"].is_string() {
                     t["fremdes_fach"] = h["fremdes_fach"].clone();
+                }
+                if let (Some(quelle), Some(ausschnitt)) =
+                    (h["quelle"].as_str(), h["ausschnitt"].as_str())
+                {
+                    if pdf_regeln
+                        .as_ref()
+                        .is_some_and(|r| r.darf(self.w.vault(), quelle, h["kennung"].as_str()))
+                    {
+                        if let Some(kompakt) =
+                            kuerze_ausschnitt(ausschnitt, MAX_PDF_AUSSCHNITT_ZEICHEN)
+                        {
+                            t["ausschnitt"] = json!(kompakt);
+                        }
+                    }
                 }
                 t
             } else {
@@ -659,8 +915,9 @@ impl TutorKasten {
             }
         }
         // QP1: the best-ranked PDF place is handed over finished and opened on the right at once,
-        // by code, not by a request to the model. Only a place with a page counts; skipped without
-        // the stage (preparation and background builds, T6a).
+        // by code, not by a request to the model. Only a confirmed, fresh page counts (from the
+        // v7 index without full `.jsonl` re-read or `pdf::bestand()` walk); skipped without the
+        // stage (preparation and background builds, T6a).
         let mut antwort = json!({ "treffer": treffer });
         let stelle = (!self.runde.ohne_buehne
             && !self.runde.kein_zeige_pdf
@@ -672,25 +929,34 @@ impl TutorKasten {
                 .filter(|t| t["typ"] == "pdf" && t["fremdes_fach"].is_null())
                 .find_map(|t| {
                     let quelle = t["quelle"].as_str()?;
-                    let seiten = pdftext::aktuell(self.w.vault(), quelle).ok()??;
-                    // #2770: a hit that only shares a word with the question stays in the list.
-                    let seite = quelltext::treffende_seite(quelle, &seiten, text)?;
-                    Some((quelle.to_string(), seite))
+                    let seite = t["seite"].as_u64().and_then(|s| u32::try_from(s).ok())?;
+                    if seite == 0 {
+                        return None;
+                    }
+                    self.w
+                        .pdf_cache_aktuell(quelle)
+                        .then(|| (quelle.to_string(), seite))
                 })
         })
         .flatten();
         if let Some((quelle, seite)) = stelle {
-            let ziel = buehne::pdf_mit_doppelt(self.w.vault(), &quelle, Some(seite), None);
+            // `quelle` already passed visibility, `lesen`, existence and freshness checks above,
+            // so build `Befehl::Pdf` directly without `buehne::pdf_mit_doppelt`'s disk walk.
+            let befehl = Befehl::Pdf {
+                datei: quelle.clone(),
+                seite,
+                markiere: None,
+            };
             // The same place already stands on the right: opening it again would only jump the
             // page back under him.
-            let schon = match (&ziel, buehne::zustand_frisch(self.w.vault(), self.jetzt)) {
-                (Ok((Befehl::Pdf { datei, seite, .. }, _)), Some(z)) => matches!(
+            let schon = match buehne::zustand_frisch(self.w.vault(), self.jetzt) {
+                Some(z) => matches!(
                     &z.buehne,
-                    Some(Befehl::Pdf { datei: d, seite: s, .. }) if d == datei && s == seite
+                    Some(Befehl::Pdf { datei: d, seite: s, .. }) if d == &quelle && *s == seite
                 ),
                 _ => false,
             };
-            let offen = schon || self.w.zeige_pdf(ziel, None).is_ok();
+            let offen = schon || self.w.zeige_pdf(Ok((befehl, Vec::new())), None).is_ok();
             antwort["fundstelle"] = json!({
                 "quelle": quelle,
                 "seite": seite,
