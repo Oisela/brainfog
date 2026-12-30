@@ -1,4 +1,5 @@
 import type { ReactNode, RefObject } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import "./filter-leiste.css";
 
 interface LeisteProps<T extends string> {
@@ -32,6 +33,7 @@ export function FilterLeiste<T extends string>({
   sucheRef,
   children,
 }: LeisteProps<T>) {
+  const [sprache] = useAppSprache();
   return (
     <div className="filter-leiste" data-testid={`${name}-filter`}>
       <div className="auswahl" role="group" aria-label={wahlLabel}>
@@ -71,7 +73,7 @@ export function FilterLeiste<T extends string>({
           <button
             type="button"
             data-testid={`${name}-suche-leeren`}
-            aria-label="Suche leeren"
+            aria-label={uebersetze(sprache, "Suche leeren", "Clear search")}
             onClick={() => {
               onSuche("");
               // The button that was clicked disappears.
@@ -100,15 +102,18 @@ interface LeerProps {
 
 /** Stands in for the list when search and choice leave nothing. */
 export function FilterLeerZustand({ name, was, suche, filter, onZuruecksetzen }: LeerProps) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const s = suche.trim();
   return (
     <div className="filter-leer" data-testid={`${name}-filter-leer`} role="status">
       <p>
-        Keine {was}
-        {suche.trim() && ` für „${suche.trim()}“`}
-        {filter && ` unter „${filter}“`}.
+        {t("Keine", "No")} {was}
+        {s && t(` für „${s}“`, ` for “${s}”`)}
+        {filter && t(` unter „${filter}“`, ` under “${filter}”`)}.
       </p>
       <button type="button" data-testid={`${name}-filter-reset`} onClick={onZuruecksetzen}>
-        Filter zurücksetzen
+        {t("Filter zurücksetzen", "Reset filters")}
       </button>
     </div>
   );

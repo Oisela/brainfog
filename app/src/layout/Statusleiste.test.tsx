@@ -18,6 +18,7 @@ import { freiSteuerung } from "../tutor/frei/steuerung";
 import { liveModus } from "../sprache/live";
 import { vorlesungAufnahme } from "../vorlesung/aufnahme";
 import { tutorFund } from "../tutor/frei/tutorFund";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import { vorlesungText, type TextStand } from "../vorlesung/text";
 
 vi.mock("../sprache/MikrofonPegel", () => ({ MikrofonPegel: () => <span data-testid="pegel" /> }));
@@ -871,6 +872,84 @@ describe("Statusleiste", () => {
       }
     } finally {
       act(() => tutorFund.leere());
+    }
+  });
+
+  it("localizes status chips and popovers in EN mode", async () => {
+    setzeAppSprache("en");
+    const liveZustand = vi.spyOn(liveModus, "zustand").mockReturnValue({ ...liveModus.zustand(), an: true });
+    const aufnahmeZustand = vi.spyOn(sprachFeedback, "zustand").mockReturnValue({ phase: "laeuft", seit: Date.now(), meldung: null, marken: 1 });
+    const vlZustand = vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({
+      stand: { id: "A", titel: "VO 03", sekunden: 120, audio_ms: 120000, pausiert: false, abgebrochen: false },
+      angefangene: [],
+      meldung: null,
+      marker: [],
+      fenster: false,
+    });
+    const textZustand = vi.spyOn(vorlesungText, "zustand").mockReturnValue({
+      stand: { id: "A", titel: "VO 03", weg: "lokal", bis: 300, dauer: 600, fertig: false, abgebrochen: false, fehler: null },
+      offen: [],
+      frage: null,
+      meldung: null,
+    });
+    const haltZustand = vi.spyOn(halten, "zustand").mockReturnValue({ id: "h-1", art: "fertig", brett: "b-1", seit: Date.now() });
+    let key = "";
+    act(() => {
+      key = lektionFenster.oeffne({ datei: "D-EN" });
+      lektionFenster.melde({ was: "Lektion", art: "bereit" }, key, {
+        vid: "V-EN",
+        fertig: 1,
+        gesamt: 1,
+        schritte: [{ text: "Plan", stand: "fertig" }],
+        fehler: null,
+      });
+      tutorFund.zeigeFund("Lesson", [{ id: "thema", kurz: "Topic", detail: "Mechanics" }], { autoKompakt: false });
+    });
+
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+
+      const live = el.querySelector<HTMLButtonElement>('[data-testid="status-live"]')!;
+      expect(live.title).toBe("Live mode active – click to stop");
+
+      const vorb = el.querySelector<HTMLButtonElement>(`.kopf-marke[data-key="${key}"]`)!;
+      expect(vorb.textContent).toContain("Lesson 1");
+      expect(vorb.getAttribute("aria-label")).toBe("Lesson 1 ready");
+
+      const halt = el.querySelector<HTMLElement>('[data-testid="status-halten"]')!;
+      expect(halt.textContent).toContain("Next tile ready");
+      expect(halt.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')).not.toBeNull();
+
+      const aufnahme = el.querySelector<HTMLElement>('[data-testid="status-aufnahme"]')!;
+      expect(aufnahme.getAttribute("aria-label")).toBe("Recording");
+      expect(aufnahme.textContent).toContain("Stop");
+      expect(aufnahme.textContent).toContain("Marker");
+
+      const vl = el.querySelector<HTMLElement>('[data-testid="status-vorlesung"]')!;
+      expect(vl.getAttribute("aria-label")).toBe("Lecture recording");
+      expect(vl.textContent).toContain("Stop");
+
+      const txt = el.querySelector<HTMLElement>('[data-testid="status-text"]')!;
+      expect(txt.getAttribute("aria-label")).toBe("Lecture transcript");
+      expect(txt.textContent).toContain("Transcript 50%");
+      expect(txt.textContent).toContain("Cancel");
+
+      const fund = el.querySelector<HTMLElement>('[data-testid="status-tutor-fund"]')!;
+      expect(fund.querySelector("button")?.getAttribute("aria-label")).toBe("Lesson 1 preparing");
+      const popover = document.body.querySelector(".kopf-plan")!;
+      expect(popover.textContent).toContain("Replay");
+      expect(popover.textContent).toContain("Cancel");
+    } finally {
+      liveZustand.mockRestore();
+      aufnahmeZustand.mockRestore();
+      vlZustand.mockRestore();
+      textZustand.mockRestore();
+      haltZustand.mockRestore();
+      act(() => {
+        lektionFenster.leere();
+        tutorFund.leere();
+        setzeAppSprache("de");
+      });
     }
   });
 });

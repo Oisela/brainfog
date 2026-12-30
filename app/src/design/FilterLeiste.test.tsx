@@ -2,6 +2,7 @@
 import { act, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import { FilterLeerZustand, FilterLeiste } from "./FilterLeiste";
 
 const OPTIONEN = [
@@ -129,5 +130,22 @@ describe("FilterLeerZustand", () => {
     expect(teil("filter-leer")!.querySelector("p")!.textContent).toBe(text);
     await act(async () => teil("filter-reset")!.click());
     expect(zurueck).toHaveBeenCalledTimes(1);
+  });
+
+  it("localizes clear button and empty state in EN mode", async () => {
+    setzeAppSprache("en");
+    try {
+      await act(async () => root.render(<Ansicht />));
+      await tippe("abc");
+      expect(teil("suche-leeren")!.getAttribute("aria-label")).toBe("Clear search");
+
+      await act(async () =>
+        root.render(<FilterLeerZustand name="probe" was="cards" suche=" xyz " filter="Open" onZuruecksetzen={() => {}} />),
+      );
+      expect(teil("filter-leer")!.querySelector("p")!.textContent).toBe("No cards for “xyz” under “Open”.");
+      expect(teil("filter-reset")!.textContent).toBe("Reset filters");
+    } finally {
+      await act(async () => setzeAppSprache("de"));
+    }
   });
 });

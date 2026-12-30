@@ -8,6 +8,7 @@ import { tutorBrett } from "../brett/seite";
 import { tutorWartet } from "../brett/wartet";
 import { messen } from "../brett/messen/messen";
 import { Haken } from "../design/Tinte";
+import { formatiereUsd, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { hashFuer } from "../einstellungen/seiten";
 import { FEEDBACK_UI } from "../feedback/markierung";
 import { mmss, sprachFeedback } from "../feedback/sprachFeedback";
@@ -28,6 +29,13 @@ const LAUF_TEXT = {
   fehler: "fehlgeschlagen",
 };
 
+const LAUF_TEXT_EN: Record<keyof typeof LAUF_TEXT, string> = {
+  laeuft: "preparing",
+  bereit: "ready",
+  wartet: "needs you",
+  fehler: "failed",
+};
+
 /** T6f / LV2014: a lesson ready to start whose sections are partially ready (never 0). */
 const teilweise = (l: LaufAnzeige) =>
   l.art === "bereit" && !!l.abschnitte && l.abschnitte.bereitePunkte.length > 0 && l.abschnitte.bereitePunkte.length < l.abschnitte.geplant;
@@ -44,6 +52,9 @@ const loseFokus = (e: { detail: number; currentTarget: HTMLElement }) => {
  * ready, „Beantworten“ when it needs him, else a small „Abbrechen“. The window stays put away.
  */
 function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const laufText = sprache === "en" ? LAUF_TEXT_EN : LAUF_TEXT;
   const laeufe = useSyncExternalStore(lektionFenster.abonniere, lektionFenster.laeufe);
   // NO7: a run with check questions waits for him; once handed in it fits its tiles.
   useSyncExternalStore(messen.abonniere, messen.offene);
@@ -115,20 +126,27 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
         const hatWarnung = art === "laeuft" && !!lauf.warnung;
         const teil = !hatSchrittFehler && !nullKapitel && !laedtAbschnitte && teilweise(lauf);
         const teilGrund = teil ? (lauf.schritte.find((s) => /fehlgeschlagen/i.test(s.text))?.text ?? null) : null;
-        const titel = `${lauf.was} ${i + 1}`;
+        const wasLabel = sprache === "en" ? (lauf.was === "Lektion" ? "Lesson" : lauf.was === "Übung" ? "Exercise" : lauf.was) : lauf.was;
+        const titel = `${wasLabel} ${i + 1}`;
         const name = teil ? `${titel} (${lauf.abschnitte!.bereitePunkte.length}/${lauf.abschnitte!.geplant})` : titel;
         const wo = teil
-          ? (teilGrund ?? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} Kapiteln bereit – kannst starten`)
+          ? (teilGrund ??
+            t(
+              `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} Kapiteln bereit – kannst starten`,
+              `${lauf.abschnitte!.bereitePunkte.length} of ${lauf.abschnitte!.geplant} chapters ready – ready to start`,
+            ))
           : hatWarnung
-            ? "dauert länger"
+            ? t("dauert länger", "taking longer")
             : art === "laeuft" && messen.abgegeben(lauf.key)
-              ? "passt die Kacheln an"
-              : LAUF_TEXT[art];
+              ? t("passt die Kacheln an", "adjusting tiles")
+              : laufText[art];
         const fehlerText =
           lauf.fehler ??
           lauf.schritte.find((s) => s.stand === "fehler")?.text ??
-          (nullKapitel ? `Es wurden keine Kapitel gebaut (0 von ${lauf.abschnitte!.geplant}).` : "Die Vorbereitung ist fehlgeschlagen.");
-        const wiederholenText = /Theorie-Kacheln/i.test(fehlerText) ? "Theorie erneut bauen" : "Neu versuchen";
+          (nullKapitel
+            ? t(`Es wurden keine Kapitel gebaut (0 von ${lauf.abschnitte!.geplant}).`, `No chapters were built (0 of ${lauf.abschnitte!.geplant}).`)
+            : t("Die Vorbereitung ist fehlgeschlagen.", "Preparation failed."));
+        const wiederholenText = /Theorie-Kacheln/i.test(fehlerText) ? t("Theorie erneut bauen", "Rebuild theory") : t("Neu versuchen", "Try again");
         const sichtbar = offen === lauf.key || nah === lauf.key;
         return (
           <span key={lauf.key} className="kopf-marke-platz">
@@ -139,7 +157,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
               data-art={art}
               data-warnung={hatWarnung ? "ja" : undefined}
               aria-label={`${titel} ${wo}`}
-              title={`${titel} ${wo} – klicken zum Öffnen`}
+              title={`${titel} ${wo} – ${t("klicken zum Öffnen", "click to open")}`}
               aria-expanded={sichtbar}
               onMouseEnter={(e) => zeigeNah(lauf.key, e.currentTarget)}
               onMouseLeave={lassNah}
@@ -175,11 +193,11 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                   {art === "fehler" ? (
                     <p className="kopf-plan-fehler" role="alert">
                       {fehlerText}
-                      {/Budget|Obergrenze|Schlüssel|Verbindung/i.test(fehlerText) && (
+                      {/Budget|Obergrenze|Schlüssel|Verbindung|limit|key|connection/i.test(fehlerText) && (
                         <>
                           {" "}
                           <a className="verweis" href={hashFuer("verbindungen")} onClick={zu}>
-                            Zu den Verbindungen
+                            {t("Zu den Verbindungen", "Go to Connections")}
                           </a>
                         </>
                       )}
@@ -217,7 +235,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                       <button
                         type="button"
                         className="primaer kopf-plan-los"
-                        title={teil ? "Mit den fertigen Kapiteln starten" : "Vorbereitete Sitzung starten"}
+                        title={teil ? t("Mit den fertigen Kapiteln starten", "Start with the completed chapters") : t("Vorbereitete Sitzung starten", "Start prepared session")}
                         onClick={() => {
                           if (messen.wartet(lauf.key)) {
                             zu();
@@ -230,30 +248,35 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                           if (!lektionFenster.starte(lauf.key)) lektionFenster.setzeKlein(false, lauf.key);
                         }}
                       >
-                        {teil ? `Mit ${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} starten` : "Los"}
+                        {teil
+                          ? t(
+                              `Mit ${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} starten`,
+                              `Start with ${lauf.abschnitte!.bereitePunkte.length} of ${lauf.abschnitte!.geplant}`,
+                            )
+                          : t("Los", "Start")}
                       </button>
                       <div className="kopf-plan-fuss">
                         <button
                           type="button"
                           className="kopf-plan-ab"
-                          title="Vorbereitung schließen und neu einrichten"
+                          title={t("Vorbereitung schließen und neu einrichten", "Close preparation and set up again")}
                           onClick={() => {
                             zu();
                             lektionFenster.vonVorn(lauf.key);
                           }}
                         >
-                          Neu starten
+                          {t("Neu starten", "Restart")}
                         </button>
                         <button
                           type="button"
                           className="kopf-plan-ab"
-                          title="Vorbereitung abbrechen und schließen"
+                          title={t("Vorbereitung abbrechen und schließen", "Cancel and close preparation")}
                           onClick={() => {
                             zu();
                             lektionFenster.schliesse(lauf.key);
                           }}
                         >
-                          Abbrechen
+                          {t("Abbrechen", "Cancel")}
                         </button>
                       </div>
                     </>
@@ -264,7 +287,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                         <button
                           type="button"
                           className="primaer"
-                          title="Fehlgeschlagenen Schritt erneut ausführen"
+                          title={t("Fehlgeschlagenen Schritt erneut ausführen", "Retry failed step")}
                           onClick={() => {
                             zu();
                             if (!lektionFenster.nochmal(lauf.key)) zeigeFenster(lauf.key);
@@ -274,38 +297,38 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                         </button>
                         <button
                           type="button"
-                          title="Mit einem anderen Modell erneut versuchen"
+                          title={t("Mit einem anderen Modell erneut versuchen", "Try again with another model")}
                           onClick={() => {
                             zu();
                             if (!lektionFenster.anderesModell(lauf.key)) zeigeFenster(lauf.key);
                           }}
                         >
-                          Anderes Modell
+                          {t("Anderes Modell", "Other model")}
                         </button>
                         {hatSchrittFehler && lauf.was === "Übung" && (
                           <button
                             type="button"
-                            title="Übung ohne Theorie-Kacheln starten"
+                            title={t("Übung ohne Theorie-Kacheln starten", "Start exercise without theory tiles")}
                             onClick={() => {
                               zu();
                               onWaehle("tutor");
                               if (!lektionFenster.starte(lauf.key)) lektionFenster.setzeKlein(false, lauf.key);
                             }}
                           >
-                            Ohne Theorie starten
+                            {t("Ohne Theorie starten", "Start without theory")}
                           </button>
                         )}
                       </div>
                       <button
                         type="button"
                         className="kopf-plan-ab"
-                        title="Vorbereitung abbrechen und schließen"
+                        title={t("Vorbereitung abbrechen und schließen", "Cancel and close preparation")}
                         onClick={() => {
                           zu();
                           lektionFenster.schliesse(lauf.key);
                         }}
                       >
-                        Abbrechen
+                        {t("Abbrechen", "Cancel")}
                       </button>
                     </>
                   )}
@@ -313,23 +336,23 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                     <div className="kopf-plan-aktionen">
                       <button
                         type="button"
-                        title="Vorbereitung erneut starten"
+                        title={t("Vorbereitung erneut starten", "Restart preparation")}
                         onClick={() => {
                           zu();
                           if (!lektionFenster.nochmal(lauf.key)) zeigeFenster(lauf.key);
                         }}
                       >
-                        Neu versuchen
+                        {t("Neu versuchen", "Try again")}
                       </button>
                       <button
                         type="button"
-                        title="Mit einem anderen Modell erneut versuchen"
+                        title={t("Mit einem anderen Modell erneut versuchen", "Try again with another model")}
                         onClick={() => {
                           zu();
                           if (!lektionFenster.anderesModell(lauf.key)) zeigeFenster(lauf.key);
                         }}
                       >
-                        Anderes Modell
+                        {t("Anderes Modell", "Other model")}
                       </button>
                     </div>
                   )}
@@ -337,27 +360,27 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                     <button
                       type="button"
                       className="primaer kopf-plan-los"
-                      title="Offene Rückfragen öffnen und beantworten"
+                      title={t("Offene Rückfragen öffnen und beantworten", "Open and answer open questions")}
                       onClick={() => {
                         if (!messen.wartet(lauf.key)) return zeigeFenster(lauf.key);
                         zu();
                         messen.zeige(lauf.key);
                       }}
                     >
-                      Beantworten
+                      {t("Beantworten", "Answer")}
                     </button>
                   )}
                   {art !== "bereit" && art !== "fehler" && (
                     <button
                       type="button"
                       className="kopf-plan-ab"
-                      title="Vorbereitung abbrechen und schließen"
+                      title={t("Vorbereitung abbrechen und schließen", "Cancel and close preparation")}
                       onClick={() => {
                         zu();
                         lektionFenster.schliesse(lauf.key);
                       }}
                     >
-                      Abbrechen
+                      {t("Abbrechen", "Cancel")}
                     </button>
                   )}
                 </div>,
@@ -371,12 +394,16 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
 }
 
 const HALT_TEXT = { laeuft: "Tutor bereitet vor", fertig: "Nächste Kachel bereit", fehler: "Vorbereitung abgebrochen" };
+const HALT_TEXT_EN = { laeuft: "Tutor preparing", fertig: "Next tile ready", fehler: "Preparation canceled" };
 
 /**
  * A bigger preparation on the board (BG1): „läuft“ while the tutor works, he may leave meanwhile;
  * „fertig“ once it waits for „Start“. A click goes to the frame on the board.
  */
 function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const haltText = sprache === "en" ? HALT_TEXT_EN : HALT_TEXT;
   const h = useSyncExternalStore(halten.abonniere, halten.zustand);
   const brett = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand());
   const offen = brett?.brett === h?.brett ? brett?.titel : undefined;
@@ -396,21 +423,21 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   if (h.art === "fehler")
     return (
       <span className="kopf-lauf" data-art="wartet" role="group" data-testid="status-halten" title={h.fehler}>
-        <button type="button" className="kopf-knopf" title={h.fehler || "Zur abgebrochenen Vorbereitung springen"} onClick={(e) => { halten.zeige(); onWaehle("tutor"); loseFokus(e); }}>
-          <span role="status">{titel ? `${titel}: abgebrochen` : HALT_TEXT.fehler}</span>
+        <button type="button" className="kopf-knopf" title={h.fehler || t("Zur abgebrochenen Vorbereitung springen", "Jump to canceled preparation")} onClick={(e) => { halten.zeige(); onWaehle("tutor"); loseFokus(e); }}>
+          <span role="status">{titel ? t(`${titel}: abgebrochen`, `${titel}: canceled`) : haltText.fehler}</span>
         </button>
-        <button type="button" className="kopf-knopf" aria-label="Wegnehmen" title="Wegnehmen" onClick={() => halten.verwirf()}>
+        <button type="button" className="kopf-knopf" aria-label={t("Wegnehmen", "Dismiss")} title={t("Wegnehmen", "Dismiss")} onClick={() => halten.verwirf()}>
           ×
         </button>
       </span>
     );
   if (h.art === "fertig")
     return (
-      <span className="kopf-lauf" data-art="bereit" role="group" data-testid="status-halten" title="Zum Rahmen auf dem Whiteboard">
+      <span className="kopf-lauf" data-art="bereit" role="group" data-testid="status-halten" title={t("Zum Rahmen auf dem Whiteboard", "Go to frame on the whiteboard")}>
         <button
           type="button"
           className="kopf-knopf"
-          title="Zum Rahmen auf dem Whiteboard"
+          title={t("Zum Rahmen auf dem Whiteboard", "Go to frame on the whiteboard")}
           onClick={(e) => {
             halten.zeige();
             onWaehle("tutor");
@@ -418,9 +445,9 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
           }}
         >
           <Haken />
-          <span role="status">{HALT_TEXT.fertig}</span>
+          <span role="status">{haltText.fertig}</span>
         </button>
-        <button type="button" className="kopf-knopf" aria-label="Wegnehmen" title="Wegnehmen" onClick={() => halten.verwirf()}>
+        <button type="button" className="kopf-knopf" aria-label={t("Wegnehmen", "Dismiss")} title={t("Wegnehmen", "Dismiss")} onClick={() => halten.verwirf()}>
           ×
         </button>
       </span>
@@ -431,12 +458,12 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
         className="kopf-lauf"
         role="group"
         data-testid="status-halten"
-        title="Der Tutor antwortet im Hintergrund, du kannst weiterreden"
+        title={t("Der Tutor antwortet im Hintergrund, du kannst weiterreden", "The tutor is replying in the background, you can keep talking")}
       >
         <button
           type="button"
           className="kopf-knopf"
-          title="Zum laufenden Tutor-Gespräch wechseln"
+          title={t("Zum laufenden Tutor-Gespräch wechseln", "Switch to active tutor conversation")}
           onClick={(e) => {
             halten.zeige();
             onWaehle("tutor");
@@ -444,13 +471,13 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
           }}
         >
           {h.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : null}
-          <span role="status">{HALT_TEXT[h.art]}</span>
+          <span role="status">{haltText[h.art]}</span>
         </button>
         <button
           type="button"
           className="kopf-knopf"
-          aria-label="Vorbereitung abbrechen"
-          title="Vorbereitung abbrechen"
+          aria-label={t("Vorbereitung abbrechen", "Cancel preparation")}
+          title={t("Vorbereitung abbrechen", "Cancel preparation")}
           onClick={() => freiSteuerung.abbrechen(h.id)}
         >
           ×
@@ -462,7 +489,7 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
       type="button"
       className="kopf-lauf"
       data-testid="status-halten"
-      title="Du kannst weggehen, ich sage Bescheid"
+      title={t("Du kannst weggehen, ich sage Bescheid", "You can leave, I'll let you know")}
       onClick={(e) => {
         halten.zeige();
         onWaehle("tutor");
@@ -470,7 +497,7 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
       }}
     >
       {h.art === "laeuft" ? <span className="dreht" aria-hidden="true" /> : null}
-      <span role="status">{HALT_TEXT[h.art]}</span>
+      <span role="status">{haltText[h.art]}</span>
     </button>
   );
 }
@@ -484,6 +511,8 @@ function Halten({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
 let gemerktesBrett: { brett: string; titel: string } | null = null;
 
 function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const brett = useSyncExternalStore(tutorBrett.abonniere, () => tutorBrett.zustand());
   const [gemerkt, setGemerktState] = useState<{ brett: string; titel: string } | null>(() => gemerktesBrett);
   const setGemerkt = (
@@ -515,11 +544,17 @@ function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
   const s = aktuellAktiv ? aktuellerStand : ziel ? gemerkterStand : null;
   if (!s || !ziel || s.ablauf === "frei" || s.fertig) return null;
 
-  const was = s.ablauf === "uebung" ? "Übung" : "Lektion";
+  const was = s.ablauf === "uebung" ? t("Übung", "Exercise") : t("Lektion", "Lesson");
   const planIdx = s.schritte.findIndex((p) => p.stand === "aktuell");
   const nichtBegonnen = planIdx < 0;
   // SL2: away from the board the tutor waits; a turn that ended meanwhile says so, a click leads back.
-  const wo = w.wartet ? "wartet auf dich" : w.fertig ? "Antwort fertig" : nichtBegonnen ? "noch nicht begonnen" : `${planIdx + 1} von ${s.schritte.length}`;
+  const wo = w.wartet
+    ? t("wartet auf dich", "waiting for you")
+    : w.fertig
+      ? t("Antwort fertig", "answer ready")
+      : nichtBegonnen
+        ? t("noch nicht begonnen", "not started yet")
+        : t(`${planIdx + 1} von ${s.schritte.length}`, `${planIdx + 1} of ${s.schritte.length}`);
   const art = w.fertig && !w.wartet ? "bereit" : w.wartet || nichtBegonnen ? "wartet" : undefined;
   return (
     <span className="kopf-lauf" data-art={art} role="group" aria-label={`${was} ${wo}`} title={`${was} ${wo}`}>
@@ -527,7 +562,7 @@ function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
         type="button"
         className="kopf-knopf kopf-offen"
         data-art={art}
-        title={nichtBegonnen ? `${ziel.titel || was} starten` : `${ziel.titel || was} öffnen`}
+        title={nichtBegonnen ? t(`${ziel.titel || was} starten`, `Start ${ziel.titel || was}`) : t(`${ziel.titel || was} öffnen`, `Open ${ziel.titel || was}`)}
         onClick={(e) => {
           if (tutorBrett.zustand()?.brett !== ziel.brett) {
             void oeffneGespeichertesBrett({ id: ziel.brett, titel: ziel.titel }, () => onWaehle("tutor"));
@@ -548,8 +583,8 @@ function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
       <button
         type="button"
         className="kopf-knopf"
-        aria-label={`${was} abbrechen`}
-        title={`${was} beenden`}
+        aria-label={t(`${was} abbrechen`, `Cancel ${was}`)}
+        title={t(`${was} beenden`, `End ${was}`)}
         onClick={(e) => {
           tutorWartet.leere();
           void Promise.resolve(protokolliere({ art: "wb_plan_ende", brett: ziel.brett, plan: s.plan }))
@@ -567,6 +602,8 @@ function OffenesBrett({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
 
 /** The voice feedback in the header (SF1, #3046): starting, running, saving, saved or error. */
 function Aufnahme() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const z = useSyncExternalStore(sprachFeedback.abonniere, sprachFeedback.zustand);
   const [, tick] = useState(0);
   const fehlerRef = useRef<HTMLSpanElement>(null);
@@ -591,8 +628,8 @@ function Aufnahme() {
   }, [fehlerText, kopfVerdeckt]);
   const ui = { [FEEDBACK_UI]: "" };
   if (z.phase === "startet" || z.phase === "speichert") {
-    const kurz = z.phase === "startet" ? "Startet …" : "Speichert …";
-    const voll = z.phase === "startet" ? "Mikrofon startet …" : "Wird aufgeschrieben und gespeichert …";
+    const kurz = z.phase === "startet" ? t("Startet …", "Starting …") : t("Speichert …", "Saving …");
+    const voll = z.phase === "startet" ? t("Mikrofon startet …", "Starting microphone …") : t("Wird aufgeschrieben und gespeichert …", "Transcribing and saving …");
     return (
       <span className="kopf-lauf kopf-aufnahme-text" role="status" aria-label={voll} title={voll} data-testid="status-aufnahme" {...ui}>
         <span className="dreht" aria-hidden="true" />
@@ -614,7 +651,7 @@ function Aufnahme() {
           data-testid="status-aufnahme"
           {...ui}
         >
-          <span className="kopf-aufnahme-wort">{istFehler ? "Fehler" : "Gespeichert"}</span>
+          <span className="kopf-aufnahme-wort">{istFehler ? t("Fehler", "Error") : t("Gespeichert", "Saved")}</span>
         </span>
         {istFehler &&
           !kopfVerdeckt &&
@@ -630,18 +667,18 @@ function Aufnahme() {
   }
   if (z.phase !== "laeuft") return null;
   return (
-    <span className="kopf-lauf kopf-aufnahme" role="group" aria-label="Aufnahme" title="Sprach-Feedback-Aufnahme läuft" data-testid="status-aufnahme" {...ui}>
+    <span className="kopf-lauf kopf-aufnahme" role="group" aria-label={t("Aufnahme", "Recording")} title={t("Sprach-Feedback-Aufnahme läuft", "Voice feedback recording in progress")} data-testid="status-aufnahme" {...ui}>
       <span className="sprach-feedback-punkt" aria-hidden="true" />
       <span role="status">
-        <span className="kopf-aufnahme-lang">Aufnahme läuft </span>
+        <span className="kopf-aufnahme-lang">{t("Aufnahme läuft ", "Recording ")}</span>
         <span className="sprach-feedback-zeit">{mmss(z.seit === null ? 0 : (Date.now() - z.seit) / 1000)}</span>
       </span>
       <MikrofonPegel />
-      <button type="button" className="kopf-aufnahme-stopp" title="Sprach-Feedback beenden und speichern" onClick={() => void sprachFeedback.stoppe()}>
-        Stopp
+      <button type="button" className="kopf-aufnahme-stopp" title={t("Sprach-Feedback beenden und speichern", "Stop and save voice feedback")} onClick={() => void sprachFeedback.stoppe()}>
+        {t("Stopp", "Stop")}
       </button>
-      <button type="button" className="kopf-aufnahme-stopp kopf-aufnahme-marke" title="Zeitmarke in der Aufnahme setzen (Alt+K)" onClick={() => sprachFeedback.marke()}>
-        Marke{z.marken ? ` (${z.marken})` : ""} <kbd>Alt+K</kbd>
+      <button type="button" className="kopf-aufnahme-stopp kopf-aufnahme-marke" title={t("Zeitmarke in der Aufnahme setzen (Alt+K)", "Set timestamp marker in recording (Alt+K)")} onClick={() => sprachFeedback.marke()}>
+        {t("Marke", "Marker")}{z.marken ? ` (${z.marken})` : ""} <kbd>Alt+K</kbd>
       </button>
     </span>
   );
@@ -652,27 +689,29 @@ function Aufnahme() {
  * go on, stop. Without a recording, what a crash left behind, to be rescued with a click.
  */
 function Vorlesung() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const z = useSyncExternalStore(vorlesungAufnahme.abonniere, vorlesungAufnahme.zustand);
   useEffect(() => void vorlesungAufnahme.pruefe(), []);
   const s = z.stand;
   return (
     <>
       {s && (
-        <span className="kopf-lauf kopf-aufnahme" role="group" aria-label="Vorlesungsaufnahme" title="Vorlesungsaufnahme läuft" data-testid="status-vorlesung">
+        <span className="kopf-lauf kopf-aufnahme" role="group" aria-label={t("Vorlesungsaufnahme", "Lecture recording")} title={t("Vorlesungsaufnahme läuft", "Lecture recording in progress")} data-testid="status-vorlesung">
           {!s.pausiert && <span className="sprach-feedback-punkt" aria-hidden="true" />}
           <span role="status">
             {s.titel}
-            {s.pausiert ? " Pause" : ""} <span className="sprach-feedback-zeit">{uhr(s.sekunden)}</span>
+            {s.pausiert ? t(" Pause", " Paused") : ""} <span className="sprach-feedback-zeit">{uhr(s.sekunden)}</span>
           </span>
           {!s.pausiert && <MikrofonPegel />}
-          <button type="button" className="kopf-aufnahme-stopp" title={s.pausiert ? "Vorlesungsaufnahme fortsetzen" : "Vorlesungsaufnahme pausieren"} onClick={() => void vorlesungAufnahme.pause(!s.pausiert)}>
-            {s.pausiert ? "Weiter" : "Pause"}
+          <button type="button" className="kopf-aufnahme-stopp" title={s.pausiert ? t("Vorlesungsaufnahme fortsetzen", "Resume lecture recording") : t("Vorlesungsaufnahme pausieren", "Pause lecture recording")} onClick={() => void vorlesungAufnahme.pause(!s.pausiert)}>
+            {s.pausiert ? t("Weiter", "Resume") : t("Pause", "Pause")}
           </button>
-          <button type="button" className="kopf-aufnahme-stopp" title="Vorlesungsaufnahme beenden und speichern" onClick={() => void vorlesungAufnahme.stopp()}>
-            Stopp
+          <button type="button" className="kopf-aufnahme-stopp" title={t("Vorlesungsaufnahme beenden und speichern", "Stop and save lecture recording")} onClick={() => void vorlesungAufnahme.stopp()}>
+            {t("Stopp", "Stop")}
           </button>
-          <button type="button" className="kopf-aufnahme-stopp" title="Marker setzen, Notiz, Todo oder Idee" onClick={() => vorlesungAufnahme.zeige(true)}>
-            Marker
+          <button type="button" className="kopf-aufnahme-stopp" title={t("Marker setzen, Notiz, Todo oder Idee", "Set marker, note, todo, or idea")} onClick={() => vorlesungAufnahme.zeige(true)}>
+            {t("Marker", "Marker")}
           </button>
         </span>
       )}
@@ -684,17 +723,19 @@ function Vorlesung() {
             className="kopf-lauf"
             data-art="wartet"
             data-testid="status-vorlesung-retten"
-            title="Die Aufnahme wurde nicht beendet. Retten behält alles bis zum Abbruch."
+            title={t("Die Aufnahme wurde nicht beendet. Retten behält alles bis zum Abbruch.", "The recording did not finish. Recovering keeps everything up to the interruption.")}
             onClick={(e) => {
               void vorlesungAufnahme.retten(a.id);
               loseFokus(e);
             }}
           >
-            <span role="status">Aufnahme {a.titel ?? "ohne Vorlesung"} retten</span>
+            <span role="status">
+              {t(`Aufnahme ${a.titel ?? "ohne Vorlesung"} retten`, `Recover recording ${a.titel ?? "without lecture"}`)}
+            </span>
           </button>
         ))}
       {z.meldung && (
-        <button type="button" className="kopf-lauf" data-art="wartet" title="Schließen" onClick={() => vorlesungAufnahme.vergiss()}>
+        <button type="button" className="kopf-lauf" data-art="wartet" title={t("Schließen", "Close")} onClick={() => vorlesungAufnahme.vergiss()}>
           <span role="alert">{z.meldung}</span>
         </button>
       )}
@@ -707,6 +748,9 @@ function Vorlesung() {
  * Scribe with its price asked first. Seen from every page like the recording.
  */
 function VorlesungText() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const geld = (usd: number) => (sprache === "en" ? formatiereUsd(usd, "en") : dollar(usd));
   const z = useSyncExternalStore(vorlesungText.abonniere, vorlesungText.zustand);
   useEffect(() => void vorlesungText.pruefe(), []);
   const s = z.stand;
@@ -714,26 +758,32 @@ function VorlesungText() {
     const p = z.frage.preis;
     const ueber = p.ausgegeben_usd + p.usd > p.grenze_usd;
     return (
-      <span className="kopf-lauf" role="group" aria-label="Mit Scribe schreiben" data-testid="status-text-scribe">
+      <span className="kopf-lauf" role="group" aria-label={t("Mit Scribe schreiben", "Transcribe with Scribe")} data-testid="status-text-scribe">
         <span role="status">
           {ueber
-            ? `Scribe kostet ${dollar(p.usd)}, das Monatslimit (${dollar(p.grenze_usd)}) reicht nicht.`
-            : `Mit Scribe schreiben für ${dollar(p.usd)}${p.fachwoerter > 0 ? ` (mit ${p.fachwoerter} Fachwörtern)` : ""}?`}
+            ? t(
+                `Scribe kostet ${geld(p.usd)}, das Monatslimit (${geld(p.grenze_usd)}) reicht nicht.`,
+                `Scribe costs ${geld(p.usd)}, which exceeds the monthly limit (${geld(p.grenze_usd)}).`,
+              )
+            : t(
+                `Mit Scribe schreiben für ${geld(p.usd)}${p.fachwoerter > 0 ? ` (mit ${p.fachwoerter} Fachwörtern)` : ""}?`,
+                `Transcribe with Scribe for ${geld(p.usd)}${p.fachwoerter > 0 ? ` (with ${p.fachwoerter} ${p.fachwoerter === 1 ? "term" : "terms"})` : ""}?`,
+              )}
         </span>
         {!ueber && (
-          <button type="button" className="kopf-aufnahme-stopp" title="Text mit Scribe neu erstellen" onClick={() => void vorlesungText.start(z.frage!.id, "scribe")}>
-            Ja
+          <button type="button" className="kopf-aufnahme-stopp" title={t("Text mit Scribe neu erstellen", "Recreate transcript with Scribe")} onClick={() => void vorlesungText.start(z.frage!.id, "scribe")}>
+            {t("Ja", "Yes")}
           </button>
         )}
-        <button type="button" className="kopf-aufnahme-stopp" title={ueber ? "Hinweis schließen" : "Ohne Scribe fortfahren"} onClick={() => vorlesungText.verwirf()}>
-          {ueber ? "Schließen" : "Nein"}
+        <button type="button" className="kopf-aufnahme-stopp" title={ueber ? t("Hinweis schließen", "Close notice") : t("Ohne Scribe fortfahren", "Continue without Scribe")} onClick={() => vorlesungText.verwirf()}>
+          {ueber ? t("Schließen", "Close") : t("Nein", "No")}
         </button>
       </span>
     );
   }
   if (z.meldung) {
     return (
-      <button type="button" className="kopf-lauf" data-art="wartet" title="Schließen" onClick={() => vorlesungText.verwirf()}>
+      <button type="button" className="kopf-lauf" data-art="wartet" title={t("Schließen", "Close")} onClick={() => vorlesungText.verwirf()}>
         <span role="alert">{z.meldung}</span>
       </button>
     );
@@ -744,34 +794,34 @@ function VorlesungText() {
       ? s.fehler
       : !s.fertig
         ? s.weg === "scribe"
-          ? "Scribe schreibt den Text …"
-          : `Text ${prozent(s.bis, s.dauer)} %`
+          ? t("Scribe schreibt den Text …", "Scribe is transcribing …")
+          : t(`Text ${prozent(s.bis, s.dauer)} %`, `Transcript ${prozent(s.bis, s.dauer)}%`)
         : halb
-          ? `Text angehalten bei ${prozent(s.bis, s.dauer)} %`
-          : "Text fertig";
+          ? t(`Text angehalten bei ${prozent(s.bis, s.dauer)} %`, `Transcript paused at ${prozent(s.bis, s.dauer)}%`)
+          : t("Text fertig", "Transcript ready");
     return (
-      <span className="kopf-lauf" role="group" aria-label="Text der Vorlesung" data-testid="status-text" data-art={s.fertig && !halb && !s.fehler ? "bereit" : undefined}>
+      <span className="kopf-lauf" role="group" aria-label={t("Text der Vorlesung", "Lecture transcript")} data-testid="status-text" data-art={s.fertig && !halb && !s.fehler ? "bereit" : undefined}>
         {!s.fertig && <span className="dreht" aria-hidden="true" />}
         <span role="status">
           {s.titel}: {wo}
         </span>
         {!s.fertig && (
-          <button type="button" className="kopf-aufnahme-stopp" title="Texterstellung abbrechen" onClick={() => void vorlesungText.abbrechen()}>
-            Abbrechen
+          <button type="button" className="kopf-aufnahme-stopp" title={t("Texterstellung abbrechen", "Cancel transcription")} onClick={() => void vorlesungText.abbrechen()}>
+            {t("Abbrechen", "Cancel")}
           </button>
         )}
         {s.fertig && halb && s.weg === "lokal" && !s.fehler && (
-          <button type="button" className="kopf-aufnahme-stopp" title="Texterstellung fortsetzen" onClick={() => void vorlesungText.start(s.id, "lokal")}>
-            Weiter
+          <button type="button" className="kopf-aufnahme-stopp" title={t("Texterstellung fortsetzen", "Resume transcription")} onClick={() => void vorlesungText.start(s.id, "lokal")}>
+            {t("Weiter", "Resume")}
           </button>
         )}
         {s.fertig && !halb && !s.fehler && s.weg === "lokal" && (
-          <button type="button" className="kopf-aufnahme-stopp" title="Vorlesungstext mit Scribe neu erstellen" onClick={() => void vorlesungText.fragScribe(s.id)}>
-            Mit Scribe neu schreiben
+          <button type="button" className="kopf-aufnahme-stopp" title={t("Vorlesungstext mit Scribe neu erstellen", "Recreate lecture transcript with Scribe")} onClick={() => void vorlesungText.fragScribe(s.id)}>
+            {t("Mit Scribe neu schreiben", "Retranscribe with Scribe")}
           </button>
         )}
         {s.fertig && (
-          <button type="button" className="kopf-aufnahme-stopp" title="Aus der Leiste nehmen" onClick={() => void vorlesungText.schliessen()}>
+          <button type="button" className="kopf-aufnahme-stopp" title={t("Aus der Leiste nehmen", "Dismiss from bar")} onClick={() => void vorlesungText.schliessen()}>
             OK
           </button>
         )}
@@ -787,14 +837,17 @@ function VorlesungText() {
           className="kopf-lauf"
           data-art="wartet"
           data-testid="status-text-offen"
-          title="Der Text wird dort weitergeschrieben, wo er stehen geblieben ist."
+          title={t("Der Text wird dort weitergeschrieben, wo er stehen geblieben ist.", "Transcription will resume where it left off.")}
           onClick={(e) => {
             void vorlesungText.start(o.id, "lokal");
             loseFokus(e);
           }}
         >
           <span role="status">
-            {o.titel}: Text weiterschreiben ({prozent(o.bis, o.dauer)} %)
+            {t(
+              `${o.titel}: Text weiterschreiben (${prozent(o.bis, o.dauer)} %)`,
+              `${o.titel}: Resume transcript (${prozent(o.bis, o.dauer)}%)`,
+            )}
           </span>
         </button>
       ))}
@@ -804,13 +857,14 @@ function VorlesungText() {
 
 /** Live mode on (LI1): seen from every page, and a click ends it. */
 function Live() {
+  const [sprache] = useAppSprache();
   const an = useSyncExternalStore(liveModus.abonniere, () => liveModus.zustand().an);
   if (!an) return null;
   return (
     <button
       type="button"
       className="kopf-lauf kopf-live"
-      title="Live-Modus aktiv – klicken zum Beenden"
+      title={uebersetze(sprache, "Live-Modus aktiv – klicken zum Beenden", "Live mode active – click to stop")}
       data-testid="status-live"
       onClick={(e) => {
         void liveModus.aus();
@@ -830,6 +884,8 @@ function Live() {
  * Testable via `data-testid="status-tutor-fund"` and `data-stand="laeuft" | "fertig"`.
  */
 function TutorFundStatus() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const s = useSyncExternalStore(tutorFund.abonniere, tutorFund.zustand, tutorFund.zustand);
   const [fertigBis, setFertigBis] = useState(0);
   const [offen, setOffen] = useState(false);
@@ -879,6 +935,7 @@ function TutorFundStatus() {
   if (!s || s.art !== "fund") return null;
   const alleFertig = fertigBis >= s.punkte.length;
   const name = /\d$/.test(s.titel) ? s.titel : `${s.titel} 1`;
+  const statusText = alleFertig ? t("ist bereit", "ready") : t("wird vorbereitet", "preparing");
 
   return (
     <span className="kopf-marke-platz" data-testid="status-tutor-fund" data-stand={alleFertig ? "fertig" : "laeuft"} data-gefunden={String(fertigBis)}>
@@ -887,8 +944,8 @@ function TutorFundStatus() {
         type="button"
         className="kopf-marke"
         data-art={alleFertig ? "bereit" : "laeuft"}
-        aria-label={`${name} ${alleFertig ? "ist bereit" : "wird vorbereitet"}`}
-        title={`${name} ${alleFertig ? "ist bereit" : "wird vorbereitet"} – klicken für Details`}
+        aria-label={`${name} ${statusText}`}
+        title={`${name} ${statusText} – ${t("klicken für Details", "click for details")}`}
         aria-expanded={offen}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
@@ -905,7 +962,7 @@ function TutorFundStatus() {
         createPortal(
           <div ref={feldRef} className="kopf-plan" role="dialog" aria-label={name} style={{ left: ort.x, top: ort.y }}>
             <strong>{name}</strong>
-            <p className="gedaempft">{alleFertig ? "ist bereit" : "wird vorbereitet"}</p>
+            <p className="gedaempft">{statusText}</p>
             <ul>
               {s.punkte.map((p, idx) => {
                 const stand = idx < fertigBis ? "fertig" : idx === fertigBis ? "laeuft" : "offen";
@@ -919,7 +976,7 @@ function TutorFundStatus() {
                       <span className="kopf-plan-offen" aria-hidden="true" />
                     )}
                     <span className="kopf-plan-text">
-                      <b>{p.kurz}:</b> {stand === "offen" ? "wartet …" : p.detail}
+                      <b>{p.kurz}:</b> {stand === "offen" ? t("wartet …", "waiting …") : p.detail}
                     </span>
                   </li>
                 );
@@ -939,11 +996,11 @@ function TutorFundStatus() {
               </button>
             )}
             <div className="kopf-plan-fuss">
-              <button type="button" className="kopf-plan-ab" title="Fortschrittsanzeige erneut abspielen" onClick={() => setRunde((x) => x + 1)}>
-                Nochmal abspielen
+              <button type="button" className="kopf-plan-ab" title={t("Fortschrittsanzeige erneut abspielen", "Replay progress indicator")} onClick={() => setRunde((x) => x + 1)}>
+                {t("Nochmal abspielen", "Replay")}
               </button>
-              <button type="button" className="kopf-plan-ab" title="Vorbereitung abbrechen und schließen" onClick={() => tutorFund.leere()}>
-                Abbrechen
+              <button type="button" className="kopf-plan-ab" title={t("Vorbereitung abbrechen und schließen", "Cancel and close preparation")} onClick={() => tutorFund.leere()}>
+                {t("Abbrechen", "Cancel")}
               </button>
             </div>
           </div>,

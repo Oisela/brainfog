@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import "./synapse.css";
 
 export interface SynapseVerknuepfungProps {
@@ -57,13 +58,16 @@ function wellenPfad(fortschritt: number): string {
 export function SynapseVerknuepfung({
   linksLabel,
   rechtsLabel,
-  statusText = "Mit G5 verknüpft",
+  statusText,
   verknuepft = false,
   ausloeser = 0,
   inline = false,
   kompakt = false,
   onVerbinden,
 }: SynapseVerknuepfungProps) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const status = statusText ?? t("Mit G5 verknüpft", "Linked with G5");
   const [aktiv, setAktiv] = useState(verknuepft);
   const [pfad, setPfad] = useState<string>(() => (verknuepft ? `M ${X1} ${Y} L ${X2} ${Y}` : ""));
   const [phase, setPhase] = useState<"bereit" | "laeuft" | "gespannt">(() =>
@@ -126,7 +130,7 @@ export function SynapseVerknuepfung({
         className={`synapse-inline${phase === "gespannt" ? " gespannt" : ""}`}
         data-testid="synapse-verknuepfung"
         data-phase={phase}
-        title={phase === "bereit" ? "Noch nicht mit G5 verknüpft" : statusText}
+        title={phase === "bereit" ? t("Noch nicht mit G5 verknüpft", "Not yet linked with G5") : status}
       >
         {linksLabel && <span className="synapse-inline-txt">{linksLabel}</span>}
         <svg className="synapse-inline-svg" viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
@@ -160,8 +164,8 @@ export function SynapseVerknuepfung({
         <button
           type="button"
           className="synapse-replay"
-          title="G5-Synapse verbinden / erneut abspielen"
-          aria-label="Synapse-Verbindung abspielen"
+          title={t("G5-Synapse verbinden / erneut abspielen", "Connect / replay G5 synapse")}
+          aria-label={t("Synapse-Verbindung abspielen", "Replay synapse connection")}
           onClick={klick}
         >
           ↻

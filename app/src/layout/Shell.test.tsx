@@ -10,6 +10,7 @@ import { Einstellungen } from "../ansichten/Einstellungen";
 import { lektionFenster, plan } from "../brett/lektion";
 import { messen } from "../brett/messen/messen";
 import { tutorBrett } from "../brett/seite";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import { SEITE_KEY } from "../einstellungen/seiten";
 import { Dialog } from "../design/Dialog";
 import { notizWechsler } from "../notizen/Schnellwechsler";
@@ -673,5 +674,21 @@ describe("address #einstellungen/<seite>", () => {
     const befehle = vi.mocked(invoke).mock.calls.map(([befehl]) => befehl);
     expect(befehle).not.toContain("faecher_uebersicht");
     expect(befehle).not.toContain("whiteboards_liste");
+  });
+
+  it("localizes main aria-label and focus-exit tooltip in EN mode", async () => {
+    setzeAppSprache("en");
+    try {
+      await zeige();
+      expect(ziel.querySelector("main")?.getAttribute("aria-label")).toBe("Home");
+      await setzeHash("#einstellungen/darstellung");
+      expect(ziel.querySelector("main")?.getAttribute("aria-label")).toBe("Settings");
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "F", ctrlKey: true, shiftKey: true, bubbles: true }));
+      });
+      expect(ziel.querySelector<HTMLButtonElement>(".fokus-ende")?.title).toBe("Exit focus mode (Esc)");
+    } finally {
+      act(() => setzeAppSprache("de"));
+    }
   });
 });
