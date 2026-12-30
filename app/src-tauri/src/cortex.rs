@@ -8,7 +8,6 @@ use lern_core::lernzeit::{self, MAX_GRENZE_MIN};
 use lern_core::stufen::{
     self, Behaltensraten, Bereit, ThemaWichtigkeit, Wer, Wichtigkeit, MAX_RATE, MIN_RATE,
 };
-use lern_core::verbindungen::Tutor;
 use lern_core::Error;
 use lern_core::Id;
 use lern_core::{
@@ -322,6 +321,63 @@ fn skript_cache_nach_speichern(state: &AppState, vault: Vault, quelle: &str, mit
     crate::index_pfade_aktualisieren(state, vault, pfade);
 }
 
+/// Resolves `(datei_vault, cortex_ordner)` for a script path from the known file inventory when
+/// callers omit explicit Cortex identifiers.
+fn cortex_ziel_fuer_quelle(vault: &Vault, kanonisch: &str) -> Option<(Id, String)> {
+    let ziel = kanonisch.trim();
+    if ziel.is_empty() {
+        return None;
+    }
+    for c in cortex::alle(vault).ok()? {
+        if !lern_core::dateien::schalter(vault, c.datei_vault, &c.ordner).is_ok_and(|s| s.cortex) {
+            continue;
+        }
+        let praefix = format!("{}/", c.ordner);
+        let im_ordner = |pfad: &str| pfad == c.ordner || pfad.starts_with(&praefix);
+        if lern_core::dateien::dateien(vault, c.datei_vault)
+            .unwrap_or_default()
+            .iter()
+            .any(|d| d.pfad == ziel && im_ordner(&d.pfad))
+        {
+            return Some((c.datei_vault, c.ordner));
+        }
+    }
+    None
+}
+
+/// Syncs `zeilen` into the active Cortex's `mathe_kontext.notations_delta`, resolving
+/// `(datei_vault, cortex_ordner)` from `quelle` in the file inventory when omitted.
+fn sync_notations_delta_in_cortex(
+    vault: &Vault,
+    quelle: &str,
+    zeilen: &[String],
+    datei_vault: Option<&str>,
+    cortex_ordner: Option<&str>,
+) -> Result<bool, String> {
+    if let (Some(dv), Some(ordner)) = (
+        datei_vault.map(str::trim).filter(|s| !s.is_empty()),
+        cortex_ordner.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        let dv_id: Id = dv
+            .parse()
+            .map_err(|_| format!("Ungültige Datei-Vault-ID: {dv}"))?;
+        cortex::notations_delta_setzen(vault, dv_id, ordner, zeilen).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
+    let kanonisch = lern_core::pdf::fund(vault, quelle)
+        .ok()
+        .flatten()
+        .map(|f| f.quelle)
+        .unwrap_or_else(|| quelle.trim().to_string());
+    if let Some((dv_id, ordner)) = cortex_ziel_fuer_quelle(vault, &kanonisch) {
+        cortex::notations_delta_setzen(vault, dv_id, &ordner, zeilen).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
+    let aktualisiert = cortex::sync_notations_delta_fuer_hauptskriptum(vault, &kanonisch, zeilen)
+        .map_err(|e| e.to_string())?;
+    Ok(aktualisiert > 0)
+}
+
 pub fn skript_notations_delta_setzen_von(
     state: &AppState,
     quelle: &str,
@@ -332,21 +388,7 @@ pub fn skript_notations_delta_setzen_von(
     let vault = aktueller_vault(state)?;
     let sauber =
         skript_cache::notations_delta_setzen(&vault, quelle, zeilen).map_err(|e| e.to_string())?;
-    if let (Some(dv), Some(ordner)) = (
-        datei_vault.map(str::trim).filter(|s| !s.is_empty()),
-        cortex_ordner.map(str::trim).filter(|s| !s.is_empty()),
-    ) {
-        let dv_id: Id = dv
-            .parse()
-            .map_err(|_| format!("Ungültige Datei-Vault-ID: {dv}"))?;
-        cortex::notations_delta_setzen(&vault, dv_id, ordner, &sauber)
-            .map_err(|e| e.to_string())?;
-    } else {
-        // Explicit subject-view corrections also override any pre-existing Cortex delta for the
-        // same Prio-1 main script.
-        cortex::sync_notations_delta_fuer_hauptskriptum(&vault, quelle, &sauber)
-            .map_err(|e| e.to_string())?;
-    }
+    sync_notations_delta_in_cortex(&vault, quelle, &sauber, datei_vault, cortex_ordner)?;
     let kanonisch = lern_core::pdf::fund(&vault, quelle)
         .ok()
         .flatten()
@@ -424,13 +466,13 @@ pub async fn skript_notations_delta_setzen(
     )
 }
 
-/// Builds a fast, low-effort provider engine on `Tutor::Gefuehrt` for cheap preprocessing.
+/// Builds a fast, low-effort provider engine (`Gefuehrt`, falling back to `Frei`) for cheap preprocessing.
 pub(crate) async fn schneller_motor_aus(
     daten: &std::path::Path,
     tutor: &TutorState,
     max_tokens: u32,
 ) -> Result<verbindungen::Motor, String> {
-    let v = verbindungen::fuer_aus(daten, Tutor::Gefuehrt)?;
+    let v = verbindungen::fuer_schnell_aus(daten)?;
     let modell = if v.modelle.schnell.trim().is_empty() {
         v.modelle.normal.clone()
     } else {
@@ -453,7 +495,8 @@ fn themen_fuer_fach(vault: &Vault, fach: &str) -> Vec<String> {
 }
 
 /// Runs the cheap task-brief enrichment in the background after adding a sheet or open past exam.
-/// Silently skips when no tutor engine is available or the slot is busy (deterministic cache stays).
+/// Uses the dedicated background slot (never blocking `tutor.panel`) and cancels on vault switch
+/// or shutdown. Silently skips when no tutor engine is available or the background slot is busy.
 pub(crate) fn starte_aufgaben_vorverarbeitung<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     vault: Vault,
@@ -470,33 +513,45 @@ pub(crate) fn starte_aufgaben_vorverarbeitung<R: tauri::Runtime>(
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let tutor = tauri::Manager::state::<TutorState>(&app);
-        let Ok(_belegt) = tutor.panel.belege() else {
+        let Some(_belegt) = tutor.hintergrund_belege() else {
             return;
         };
-        let themen = themen_fuer_fach(&vault, &fach);
-        let auftrag = match aufgaben_cache::auftrag(&vault, &quelle, art, &themen) {
-            Ok(a) => a,
-            Err(e) => {
-                eprintln!("aufgaben_vorverarbeitung: {e}");
-                return;
-            }
-        };
-        let motor =
-            match schneller_motor_aus(&daten, &tutor, SKRIPT_VORVERARBEITUNG_MAX_TOKENS).await {
-                Ok(m) => m,
-                Err(e) => {
+        let mut abbruch = tutor.hintergrund_abbruch.subscribe();
+        tokio::select! {
+            _ = abbruch.changed() => {}
+            _ = async {
+                let themen = themen_fuer_fach(&vault, &fach);
+                let auftrag = match aufgaben_cache::auftrag(&vault, &quelle, art, &themen) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        eprintln!("aufgaben_vorverarbeitung: {e}");
+                        return;
+                    }
+                };
+                let motor = match schneller_motor_aus(
+                    &daten,
+                    &tutor,
+                    SKRIPT_VORVERARBEITUNG_MAX_TOKENS,
+                )
+                .await
+                {
+                    Ok(m) => m,
+                    Err(e) => {
+                        eprintln!("aufgaben_vorverarbeitung: {e}");
+                        return;
+                    }
+                };
+                if let Err(e) = ki_aufgaben_vorverarbeiten(&motor, &vault, &auftrag).await {
                     eprintln!("aufgaben_vorverarbeitung: {e}");
-                    return;
                 }
-            };
-        if let Err(e) = ki_aufgaben_vorverarbeiten(&motor, &vault, &auftrag).await {
-            eprintln!("aufgaben_vorverarbeitung: {e}");
+            } => {}
         }
     });
 }
 
 /// Runs the cheap post-session brief call in the background for one Cortex folder.
-/// The deterministic local brief is written first; single-writer ordering rejects stale writes.
+/// Uses the dedicated background slot (never blocking `tutor.panel`) and cancels on vault switch
+/// or shutdown. The deterministic local brief is written first; single-writer ordering rejects stale writes.
 pub(crate) fn starte_sitzung_steckbrief<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     vault: Vault,
@@ -513,31 +568,38 @@ pub(crate) fn starte_sitzung_steckbrief<R: tauri::Runtime>(
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let tutor = tauri::Manager::state::<TutorState>(&app);
-        let Ok(_belegt) = tutor.panel.belege() else {
+        let Some(_belegt) = tutor.hintergrund_belege() else {
             return;
         };
-        let auftrag = match sitzung_steckbrief::auftrag(&vault, Some(&cortex), &brett_id, jetzt) {
-            Ok(a) => a,
-            Err(e) => {
-                eprintln!("sitzung_steckbrief: {e}");
-                return;
-            }
-        };
-        let motor = match schneller_motor_aus(&daten, &tutor, STECKBRIEF_MAX_TOKENS).await {
-            Ok(m) => m,
-            Err(e) => {
-                eprintln!("sitzung_steckbrief: {e}");
-                return;
-            }
-        };
-        if let Err(e) = ki_sitzung_steckbrief_erstellen(&motor, &vault, &auftrag).await {
-            eprintln!("sitzung_steckbrief: {e}");
+        let mut abbruch = tutor.hintergrund_abbruch.subscribe();
+        tokio::select! {
+            _ = abbruch.changed() => {}
+            _ = async {
+                let auftrag =
+                    match sitzung_steckbrief::auftrag(&vault, Some(&cortex), &brett_id, jetzt) {
+                        Ok(a) => a,
+                        Err(e) => {
+                            eprintln!("sitzung_steckbrief: {e}");
+                            return;
+                        }
+                    };
+                let motor = match schneller_motor_aus(&daten, &tutor, STECKBRIEF_MAX_TOKENS).await {
+                    Ok(m) => m,
+                    Err(e) => {
+                        eprintln!("sitzung_steckbrief: {e}");
+                        return;
+                    }
+                };
+                if let Err(e) = ki_sitzung_steckbrief_erstellen(&motor, &vault, &auftrag).await {
+                    eprintln!("sitzung_steckbrief: {e}");
+                }
+            } => {}
         }
     });
 }
 
 /// Runs the one-shot cheap preprocessing call (notation delta, fallback TOC, formula register)
-/// and optionally syncs the resulting delta into the Cortex's `mathe_kontext`.
+/// and syncs the resulting delta into the Cortex's `mathe_kontext`.
 #[tauri::command]
 pub async fn skript_vorverarbeiten(
     app: tauri::AppHandle,
@@ -562,28 +624,16 @@ pub async fn skript_vorverarbeiten(
             eprintln!("kapitel_voraussetzungen: {e}");
         }
     }
-    if !res.cache.notations_delta.is_empty() {
-        if let (Some(dv), Some(ordner)) = (
-            datei_vault
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty()),
-            cortex_ordner
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty()),
-        ) {
-            let dv_id: Id = dv
-                .parse()
-                .map_err(|_| format!("Ungültige Datei-Vault-ID: {dv}"))?;
-            cortex::notations_delta_setzen(&vault, dv_id, ordner, &res.cache.notations_delta)
-                .map_err(|e| e.to_string())?;
-            crate::index_pfad_aktualisieren(
-                &state,
-                vault,
-                std::path::PathBuf::from(cortex::ORDNER),
-            );
-        }
+    if !res.cache.notations_delta.is_empty()
+        && sync_notations_delta_in_cortex(
+            &vault,
+            &res.cache.quelle,
+            &res.cache.notations_delta,
+            datei_vault.as_deref(),
+            cortex_ordner.as_deref(),
+        )?
+    {
+        crate::index_pfad_aktualisieren(&state, vault, std::path::PathBuf::from(cortex::ORDNER));
     }
     Ok(res.cache)
 }
@@ -975,5 +1025,116 @@ mod tests {
         assert_eq!(formel_treffer.len(), 1);
         assert_eq!(formel_treffer[0].typ.as_deref(), Some("formel"));
         assert_eq!(formel_treffer[0].seite, Some(8));
+    }
+
+    #[test]
+    fn hintergrund_slot_blockiert_tutor_panel_nicht_und_ist_abbrechbar() {
+        let tutor = TutorState::default();
+
+        // Background preprocessing claims its own slot without blocking the user tutor panel.
+        let hg = tutor.hintergrund_belege().expect("background slot free");
+        assert!(tutor.hintergrund_belege().is_none());
+        let panel = tutor
+            .panel
+            .belege()
+            .expect("user tutor panel must stay free during background preprocessing");
+        drop(panel);
+        drop(hg);
+
+        // Once released, the background slot is available again.
+        let _hg2 = tutor.hintergrund_belege().expect("background slot freed");
+
+        // Vault switch / shutdown cancels waiting background tasks immediately.
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let mut abbruch = tutor.hintergrund_abbruch.subscribe();
+            tutor.hintergrund_abbrechen();
+            tokio::time::timeout(std::time::Duration::from_millis(100), abbruch.changed())
+                .await
+                .expect("cancellation must wake subscriber")
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn notations_delta_sync_loest_cortex_ohne_explizite_argumente_auf() {
+        let state = AppState::default();
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("Optik")).unwrap();
+        std::fs::write(
+            drive.path().join("Optik/Skript.pdf"),
+            lern_core::testvault::pdf("Skript", 4),
+        )
+        .unwrap();
+        let dv = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
+        lern_core::dateien::einlesen(&v, dv).unwrap();
+        lern_core::pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+        // Active Cortex with an older notations_delta and NO hauptskriptum set.
+        lern_core::cortex::einrichten(
+            &v,
+            dv,
+            "Optik",
+            lern_core::cortex::Angaben {
+                mathe_kontext: Some(lern_core::cortex::MatheKontext {
+                    notations_delta: vec!["Alt statt Neu".into()],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        open_vault(&state, dir.path()).unwrap();
+
+        // Short filename without explicit (datei_vault, cortex_ordner) resolves via file inventory
+        // and replaces the older mathe_kontext.notations_delta.
+        skript_notations_delta_setzen_von(
+            &state,
+            "Skript.pdf",
+            &["Neu statt Alt".into()],
+            None,
+            None,
+        )
+        .unwrap();
+        let c = lern_core::cortex::lesen(&v, dv, "Optik").unwrap().unwrap();
+        assert_eq!(
+            c.angaben.mathe_kontext.unwrap().notations_delta,
+            vec!["Neu statt Alt"]
+        );
+
+        // Same helper used by skript_vorverarbeiten also syncs without explicit args.
+        let aktualisiert = sync_notations_delta_in_cortex(
+            &v,
+            "Optik/Skript.pdf",
+            &["Vorverarbeitet".into()],
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(aktualisiert);
+        let c2 = lern_core::cortex::lesen(&v, dv, "Optik").unwrap().unwrap();
+        assert_eq!(
+            c2.angaben.mathe_kontext.unwrap().notations_delta,
+            vec!["Vorverarbeitet"]
+        );
+
+        // Disabled Cortex is skipped and never re-enabled.
+        lern_core::cortex::entfernen(&v, dv, "Optik").unwrap();
+        let aktualisiert = sync_notations_delta_in_cortex(
+            &v,
+            "Optik/Skript.pdf",
+            &["Darf nicht schreiben".into()],
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(!aktualisiert);
+        assert!(
+            !lern_core::dateien::schalter(&v, dv, "Optik")
+                .unwrap()
+                .cortex
+        );
     }
 }

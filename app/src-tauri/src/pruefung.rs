@@ -10,7 +10,6 @@ use lern_core::muendlich_auswertung::{self, ThemenAuswertung};
 use lern_core::pruefung_muendlich::{
     self, MuendlichFrage, MuendlichKonfig, MuendlichProtokoll, ProbeEntwurf, ThemaBewertung,
 };
-use lern_core::verbindungen::Tutor;
 use lern_ki_http::bezahlt;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -519,7 +518,7 @@ pub async fn muendlich_ki_zug(
     let vault = aktueller_vault(&state)?;
     pruefe_tutor_nicht_stumm(&vault)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
+    let v = verbindungen::fuer_schnell(&app)?;
     let modell = if v.modelle.schnell.trim().is_empty() {
         v.modelle.normal.clone()
     } else {

@@ -485,6 +485,13 @@ pub fn fuer_aus(ordner: &Path, tutor: Tutor) -> Result<Verbindung, String> {
     fuer_in(&lade_aus(ordner)?, tutor)
 }
 
+/// Connection for fast helper tasks: prefers `Tutor::Gefuehrt` and falls back to `Tutor::Frei`
+/// when only the free tutor is configured.
+pub fn fuer_schnell_aus(ordner: &Path) -> Result<Verbindung, String> {
+    let alle = lade_aus(ordner)?;
+    fuer_in(&alle, Tutor::Gefuehrt).or_else(|_| fuer_in(&alle, Tutor::Frei))
+}
+
 /// A specific configured connection by ID, if this build can run it as a brain.
 pub fn fuer_id_aus(ordner: &Path, id: &str) -> Result<Verbindung, String> {
     let alle = lade_aus(ordner)?;
@@ -751,6 +758,10 @@ pub async fn motor_fuer(
 
 pub fn fuer(app: &tauri::AppHandle, tutor: Tutor) -> Result<Verbindung, String> {
     fuer_aus(&daten_ordner(app)?, tutor)
+}
+
+pub fn fuer_schnell(app: &tauri::AppHandle) -> Result<Verbindung, String> {
+    fuer_schnell_aus(&daten_ordner(app)?)
 }
 
 pub fn fuer_id(app: &tauri::AppHandle, id: &str) -> Result<Verbindung, String> {
@@ -1593,6 +1604,44 @@ mod tests {
         v.speichere(dir.path()).unwrap();
         assert_eq!(
             fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap_err(),
+            lern_core::verbindungen::OHNE_VERBINDUNG
+        );
+    }
+
+    #[test]
+    fn fuer_schnell_aus_prefers_gefuehrt_and_falls_back_to_frei() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+        v.verbindungen.push(Verbindung {
+            id: "frei-only".into(),
+            name: "OpenAI Frei".into(),
+            art: ART_OPENAI_API.into(),
+            modelle: lern_core::verbindungen::Modelle {
+                normal: OPENAI_MODELLE[0].id.into(),
+                schnell: OPENAI_MODELLE[1].id.into(),
+                ..Default::default()
+            },
+            schluessel: Some(openai_konto_fuer("frei-only")),
+            rest: BTreeMap::new(),
+        });
+        v.tutoren.frei = Some("frei-only".into());
+        v.tutoren.gefuehrt = None;
+        v.speichere(dir.path()).unwrap();
+
+        // Only Frei configured -> falls back to Frei.
+        assert_eq!(fuer_schnell_aus(dir.path()).unwrap().id, "frei-only");
+
+        // Gefuehrt also configured -> prefers Gefuehrt over Frei.
+        v.tutoren.gefuehrt = Some("api".into());
+        v.speichere(dir.path()).unwrap();
+        assert_eq!(fuer_schnell_aus(dir.path()).unwrap().id, "api");
+
+        // Neither configured -> returns OHNE_VERBINDUNG.
+        v.tutoren.frei = None;
+        v.tutoren.gefuehrt = None;
+        v.speichere(dir.path()).unwrap();
+        assert_eq!(
+            fuer_schnell_aus(dir.path()).unwrap_err(),
             lern_core::verbindungen::OHNE_VERBINDUNG
         );
     }

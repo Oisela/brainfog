@@ -9,7 +9,6 @@ use lern_core::schreiben::aufrufe::{SatzPruefung, Ueberdacht, Ueberdenken, Woert
 use lern_core::schreiben::{
     self, Count, Ereignis, Findings, Mark, Schreibung, Verdicts, Wortliste,
 };
-use lern_core::verbindungen::Tutor;
 use lern_ki_http::{
     schreiben_satz, schreiben_ueberdenken as schreiben_ueberdenken_ki, schreiben_woerter, Anbieter,
     TutorFehler, SCHREIBEN_SATZ_MAX_TOKENS, SCHREIBEN_UEBERDENKEN_MAX_TOKENS,
@@ -513,7 +512,7 @@ async fn weg_waehlen(
     qualitaet: CoachQualitaet,
     max_tokens: u32,
 ) -> Result<verbindungen::Motor, String> {
-    let v = verbindungen::fuer(app, Tutor::Gefuehrt)?;
+    let v = verbindungen::fuer_schnell(app)?;
     let (modell, aufwand) = modell_und_aufwand(qualitaet, &v.modelle.normal, &v.modelle.schnell);
     verbindungen::motor_fuer(app, tutor, &v, modell, aufwand, max_tokens, false).await
 }
