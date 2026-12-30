@@ -10,7 +10,8 @@ import type { FeedbackEintrag } from "./befehle";
 import { BackupAnzeige, SyncAnzeige } from "./SeiteDaten";
 import { FeedbackListe } from "../bau/SeiteFeedback";
 import { LernzeitAnzeige } from "./SeiteLernen";
-import { STANDARD, wendeDarstellungAn } from "./darstellung";
+import { setzeAppSprache } from "./appSprache";
+import { AKZENTE, GRUND_DUNKEL, GRUND_HELL, STANDARD, wendeDarstellungAn } from "./darstellung";
 import { SEITE_KEY } from "./seiten";
 
 const FEEDBACKS: FeedbackEintrag[] = [
@@ -704,6 +705,63 @@ describe("Einstellungen als Seiten", () => {
     expect(document.activeElement).toBe(suche);
     expect(ziel.querySelector(".einstellungen-suche-leer")).toBeNull();
     expect(reiter()).toHaveLength(8);
+  });
+
+  it("exposes language-independent data-testid selectors in Darstellung for both DE and EN (Karte 3241)", async () => {
+    try {
+      await zeige();
+      for (const sprache of ["de", "en"] as const) {
+        await act(async () => {
+          setzeAppSprache(sprache);
+        });
+        const btn = (id: string) => ziel.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+
+        expect(btn("darstellung-sprache-de")).not.toBeNull();
+        expect(btn("darstellung-sprache-en")).not.toBeNull();
+        expect(btn(`darstellung-sprache-${sprache}`)?.getAttribute("aria-pressed")).toBe("true");
+
+        for (const id of [
+          "darstellung-thema-system",
+          "darstellung-thema-hell",
+          "darstellung-thema-dunkel",
+          "darstellung-standard",
+          "darstellung-optik",
+          "darstellung-modus-hell",
+          "darstellung-modus-dunkel",
+          "darstellung-dichte-normal",
+          "darstellung-dichte-kompakt",
+        ]) {
+          expect(btn(id), `missing ${id} in ${sprache}`).not.toBeNull();
+        }
+        expect(btn("darstellung-thema-dunkel")?.textContent).toBe(sprache === "en" ? "Dark" : "Dunkel");
+        expect(btn("darstellung-dichte-kompakt")?.textContent).toBe(sprache === "en" ? "Compact" : "Kompakt");
+
+        // Light background buttons and all accent buttons
+        await act(async () => {
+          btn("darstellung-modus-hell")!.click();
+        });
+        for (const g of GRUND_HELL) {
+          expect(btn(`darstellung-grund-${g.id}`), `missing hell ground ${g.id} in ${sprache}`).not.toBeNull();
+        }
+        for (const a of AKZENTE) {
+          expect(btn(`darstellung-akzent-${a.id}`), `missing accent ${a.id} in ${sprache}`).not.toBeNull();
+        }
+
+        // Dark background buttons after switching edit mode via data-testid
+        await act(async () => {
+          btn("darstellung-modus-dunkel")!.click();
+        });
+        for (const g of GRUND_DUNKEL) {
+          expect(btn(`darstellung-grund-${g.id}`), `missing dunkel ground ${g.id} in ${sprache}`).not.toBeNull();
+        }
+      }
+    } finally {
+      await act(async () => {
+        setzeAppSprache("de");
+      });
+      localStorage.clear();
+      wendeDarstellungAn(STANDARD);
+    }
   });
 });
 

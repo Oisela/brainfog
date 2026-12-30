@@ -434,6 +434,8 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
             key={t.id}
             type="button"
             role="tab"
+            data-tab={t.id}
+            data-testid={`cw-tab-${t.id}`}
             aria-selected={tab === t.id}
             className={`cw-tab${tab === t.id ? " aktiv" : ""}`}
             onClick={() => setTab(t.id)}

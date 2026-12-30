@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CortexWerkstatt } from "./CortexWerkstatt";
-import { EINSTELLUNGEN_EN } from "../../einstellungen/appSprache";
+import { EINSTELLUNGEN_EN, setzeAppSprache } from "../../einstellungen/appSprache";
 import { SEITEN } from "../../einstellungen/seiten";
 import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import { EchteKachelVorschau } from "./EchteKachelVorschau";
@@ -894,6 +894,58 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(reiter("Individuelles A/B")?.getAttribute("aria-selected")).toBe("true");
     expect(reiter("Admin-A/B-Training")?.getAttribute("aria-selected")).toBe("false");
     expect(host.querySelector('[aria-label="Was im Admin-A/B trainiert wird"]')).toBeNull();
+  });
+
+  it("setzt sprachunabhängige data-tab- und data-testid-Selektoren auf allen Reitern in DE und EN (Karte 3241)", async () => {
+    const werkstattTabs = [
+      "uebersicht",
+      "whiteboard",
+      "assembler",
+      "playbook",
+      "vorlagen",
+      "ab",
+      "abIndividuell",
+      "reflector",
+      "pruefstand",
+    ];
+    const gehirnTabs = ["gehirn", "whiteboard", "reflector", "ab"];
+
+    try {
+      for (const sprache of ["de", "en"] as const) {
+        await act(async () => {
+          setzeAppSprache(sprache);
+        });
+
+        await act(async () => {
+          root.render(<CortexWerkstatt bereich="einstellungen" />);
+        });
+        const wButtons = Array.from(host.querySelectorAll<HTMLButtonElement>('.cw-tabs button[role="tab"]'));
+        expect(wButtons.map((b) => b.getAttribute("data-tab"))).toEqual(werkstattTabs);
+        expect(wButtons.map((b) => b.getAttribute("data-testid"))).toEqual(werkstattTabs.map((id) => `cw-tab-${id}`));
+        expect(host.querySelector('[data-testid="cw-tab-uebersicht"]')?.textContent).toBe(
+          sprache === "en" ? "Overview" : "Übersicht",
+        );
+
+        const assemblerTab = host.querySelector<HTMLButtonElement>('[data-testid="cw-tab-assembler"]')!;
+        await act(async () => {
+          assemblerTab.click();
+        });
+        expect(assemblerTab.getAttribute("aria-selected")).toBe("true");
+
+        await act(async () => {
+          root.render(<CortexWerkstatt bereich="gehirn" />);
+        });
+        const gButtons = Array.from(host.querySelectorAll<HTMLButtonElement>('.cw-tabs button[role="tab"]'));
+        expect(gButtons.map((b) => b.getAttribute("data-tab"))).toEqual(gehirnTabs);
+        expect(gButtons.map((b) => b.getAttribute("data-testid"))).toEqual(gehirnTabs.map((id) => `cw-tab-${id}`));
+        expect(host.querySelector('[data-testid="cw-tab-gehirn"]')?.textContent).toBe(sprache === "en" ? "Brain" : "Gehirn");
+      }
+    } finally {
+      await act(async () => {
+        setzeAppSprache("de");
+      });
+      localStorage.clear();
+    }
   });
 });
 
