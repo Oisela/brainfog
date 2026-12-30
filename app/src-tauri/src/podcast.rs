@@ -19,7 +19,7 @@ use lern_core::podcast::{
     SCHEMA_VERSION, STANDARD_KANAELE, STANDARD_SAMPLE_RATE,
 };
 use lern_core::slug::slug as slugify;
-use lern_core::verbindungen::{Tutor, ART_ELEVENLABS, ART_GOOGLE_API};
+use lern_core::verbindungen::{ART_ELEVENLABS, ART_GOOGLE_API};
 use lern_core::{notiz, objekte, themenbloecke, Id, Vault};
 use lern_ki_http::podcast_tts::{
     elevenlabs_dialogue_synthetisieren_bezahlt, DialogTurn, ElevenLabsDialogTurn, GeminiTtsClient,
@@ -933,7 +933,7 @@ async fn versuche_ki_skript(
     auftrag: &SkriptAuftrag,
     inhalte: &[QuellInhalt],
 ) -> Result<Vec<PodcastKapitel>, String> {
-    let v = verbindungen::fuer(app, Tutor::Gefuehrt)?;
+    let v = verbindungen::fuer_schnell(app)?;
     let modell = if v.modelle.schnell.trim().is_empty() {
         v.modelle.normal.clone()
     } else {

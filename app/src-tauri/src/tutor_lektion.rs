@@ -117,7 +117,7 @@ pub async fn tutor_lektion_gliederung_erkennen(
     datei: String,
 ) -> Result<LektionGliederung, String> {
     gliederung_erkennen_mit(&state, &tutor, &datei, || async {
-        let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
+        let v = verbindungen::fuer_schnell(&app)?;
         let modell = if v.modelle.schnell.trim().is_empty() {
             v.modelle.normal.clone()
         } else {

@@ -1237,7 +1237,9 @@ pub fn sende_feedback(
 }
 
 fn hintergrund_tasks_stoppen(app: &tauri::AppHandle) {
-    app.state::<tutor::TutorState>().frei_abbrechen();
+    let tutor = app.state::<tutor::TutorState>();
+    tutor.frei_abbrechen();
+    tutor.hintergrund_abbrechen();
     app.state::<bauen::BauState>().alle_abbrechen();
     tutor_lektion::alle_beenden();
     #[cfg(feature = "sprache")]

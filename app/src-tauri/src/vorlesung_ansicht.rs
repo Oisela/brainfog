@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use lern_core::verbindungen::Tutor;
 use lern_core::vorlesung::abschnitte;
 use lern_core::vorlesung::ansicht::{self, VorlesungAnsicht, VorlesungTreffer, VorlesungZeile};
 use lern_core::vorlesung::{self, datei, ton};
@@ -142,7 +141,7 @@ pub async fn vorlesung_gliedern(
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let heute = chrono::Local::now().date_naive();
     let auftrag = abschnitte::auftrag(&vault, id, heute).map_err(|e| e.to_string())?;
-    let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
+    let v = verbindungen::fuer_schnell(&app)?;
     let modell = if v.modelle.schnell.trim().is_empty() {
         v.modelle.normal.clone()
     } else {

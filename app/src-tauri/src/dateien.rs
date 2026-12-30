@@ -8,7 +8,6 @@ use lern_core::dateien::{
     Schalter, Vorschlag,
 };
 use lern_core::einordnen;
-use lern_core::verbindungen::Tutor;
 use lern_core::{Id, Vault};
 use lern_ki_http::{einordnen_vorschlagen, Eingeordnet, EINORDNEN_MAX_TOKENS};
 use serde::Serialize;
@@ -800,7 +799,7 @@ pub async fn dateien_einordnen_vorschlagen(
     let gedaechtnis = aktueller_vault(&state)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let auftrag = einordnen::auftrag(&gedaechtnis, vault, &ordner).map_err(|e| e.to_string())?;
-    let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
+    let v = verbindungen::fuer_schnell(&app)?;
     let modell = einordnen_modell(&v);
     let motor =
         verbindungen::motor_fuer(&app, &tutor, &v, modell, "low", EINORDNEN_MAX_TOKENS, false)

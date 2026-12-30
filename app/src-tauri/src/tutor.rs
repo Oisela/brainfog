@@ -62,9 +62,22 @@ pub(crate) fn grund_lokal(state: &AppState, grund: Option<String>) -> Option<Str
     grund.map(|g| crate::uebersetze(crate::aktuelle_sprache(state), g))
 }
 
+/// RAII guard for the dedicated background preprocessing slot on [`TutorState`].
+pub(crate) struct HintergrundBelegt<'a>(&'a AtomicBool);
+
+impl Drop for HintergrundBelegt<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct TutorState {
     pub(crate) panel: TutorPanel,
+    /// Dedicated slot for Cortex background preprocessing so it never blocks `panel`.
+    pub(crate) hintergrund_aktiv: AtomicBool,
+    /// Cancels running Cortex background preprocessing on vault switch, restore, or shutdown.
+    pub(crate) hintergrund_abbruch: tokio::sync::watch::Sender<()>,
     /// The running free chat. Its exchanges are in the log, this is only which one is open.
     pub(crate) frei: Mutex<FreiChat>,
     /// Goes up when the chat is left, so an answer still on its way cannot land in the next one.
@@ -93,6 +106,19 @@ impl TutorState {
     pub fn vergiss(&self) {
         self.panel.vergiss();
         self.vergiss_frei();
+    }
+
+    /// Claims the dedicated background preprocessing slot without touching `panel`.
+    pub(crate) fn hintergrund_belege(&self) -> Option<HintergrundBelegt<'_>> {
+        self.hintergrund_aktiv
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| HintergrundBelegt(&self.hintergrund_aktiv))
+    }
+
+    /// Cancels running background preprocessing tasks (vault switch, restore, or shutdown).
+    pub(crate) fn hintergrund_abbrechen(&self) {
+        self.hintergrund_abbruch.send_replace(());
     }
 
     /// Marks stream or tool progress so inactivity timeouts reset while the model is working (#3090).

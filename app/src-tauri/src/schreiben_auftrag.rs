@@ -6,7 +6,6 @@ use lern_core::schreiben::aufrufe::PunkteVorschlag;
 use lern_core::schreiben::{
     self, auftrag, Auftrag, AuftragInhalt, AuftragStand, Ereignis, UebWort,
 };
-use lern_core::verbindungen::Tutor;
 use lern_core::{Id, Vault};
 use lern_ki_http::{schreiben_punkte, Anbieter, SCHREIBEN_PUNKTE_MAX_TOKENS};
 use serde::Serialize;
@@ -248,7 +247,7 @@ pub async fn schreiben_punkte_vorschlagen(
 ) -> Result<PunkteAntwort, String> {
     Ok(
         punkte_vorschlagen_mit(&app_state, &tutor, &aufgabe, || async {
-            let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
+            let v = verbindungen::fuer_schnell(&app)?;
             let modell = if v.modelle.schnell.trim().is_empty() {
                 v.modelle.normal.clone()
             } else {
