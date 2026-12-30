@@ -9,7 +9,9 @@ import {
   type Prio,
   type TutorBrainUebersicht,
 } from "../api";
+import { grenzeJeTagLesen } from "../cortex/befehle";
 import { fachPauseSetzen, lernmittelListe, lernmittelSetzen, type Entscheidung, type LernmittelZeile } from "../cortex/fachApi";
+import { tagesgrenzeLesen } from "../einstellungen/befehle";
 import { explorerApi } from "../explorer/api";
 import { tauriPlanApi, type PlanSeiteDaten } from "../tag/planApi";
 import { tauriFreiApi } from "../tutor/frei/api";
@@ -18,6 +20,7 @@ import type { AufgabenTreffer } from "../../../typen/AufgabenTreffer";
 import type { CortexLernregel } from "../../../typen/CortexLernregel";
 import type { Datei } from "../../../typen/Datei";
 import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
+import type { Lernzeit } from "./logik";
 
 /** A file-vault document paired with the vault ID needed to persist type changes via `dateien_einordnen`. */
 export interface PlanWizardDatei extends Datei {
@@ -43,6 +46,10 @@ export interface PlanWizardApi {
   dateiArtSetzen?(vaultId: string, datei: string, art: string, cortex: string | null): Promise<void>;
   /** Asks the tutor; it may leave a plan proposal (Step 4). */
   tutorFragen(text: string): Promise<string>;
+  /** Ends the running `tutorFragen`, which then rejects. */
+  tutorAbbrechen(): Promise<void>;
+  /** Learning time per weekday plus the daily limit behind it (Step 3 preview, Step 4 request). */
+  lernzeit(): Promise<Lernzeit>;
   /** Tool-less, history-free sidebar call that only proposes diffs (`KEIN_CHAT`). */
   tutorBeraten(text: string): Promise<string>;
   /** The end-of-week rest as a proposal, without AI. */
@@ -85,6 +92,11 @@ export const tauriPlanWizardApi: PlanWizardApi = {
   },
   dateiArtSetzen: (vaultId, datei, art, cortex) => explorerApi.einordnen(vaultId, datei, art, cortex),
   tutorFragen: async (text) => (await tauriFreiApi.frage(text, { ansicht: "plan", fach: null, blatt: null }, () => {})).text,
+  tutorAbbrechen: () => tauriFreiApi.abbrechen(),
+  lernzeit: async () => {
+    const [jeTag, grenze] = await Promise.all([grenzeJeTagLesen(), tagesgrenzeLesen()]);
+    return { jeTag: jeTag ?? [], grenze: grenze ?? null };
+  },
   tutorBeraten: (text) => invoke<string>("plan_wizard_tutor_fragen", { frage: text }),
   restVorschlagen: () => tauriPlanApi.restVorschlagen("verschieben"),
   entscheiden: (id, uebernehmen) => tauriPlanApi.entscheiden(id, uebernehmen),

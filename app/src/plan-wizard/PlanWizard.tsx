@@ -5,9 +5,11 @@ import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
 import type { FachZeile, Prio, TutorBrainUebersicht } from "../api";
 import { Pruefungsangaben } from "../ansichten/Pruefungsangaben";
 import { LernzeitJeTag, QuellenPriorisierung } from "../cortex/CortexEinstellungen";
+import { tagAusEingabe } from "../cortex/darstellung";
 import type { Entscheidung, LernmittelZeile } from "../cortex/fachApi";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
+import { formatiereZahl, pl, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { ARTEN } from "../explorer/abgleich";
 import { istImeKomposition } from "../layout/tastatur";
@@ -21,17 +23,24 @@ import {
   bekannteIds,
   cortexVon,
   dokumenteFuerFach,
+  feinschliffAuftrag,
+  lerntageVon,
   LERNMODI,
+  LERNMODUS_EN,
   lernmodusVon,
   MODUS_PRAEFIX,
   neuSeit,
   planAuftrag,
+  PRIO_EN,
   QUELLE,
   SCHWERPUNKT_PRAEFIX,
+  umfangVon,
   wiesoText,
+  zeitVorschau,
   zuWizardSchritt,
   type CortexDokument,
   type FachKontext,
+  type Lernzeit,
   type Modus,
 } from "./logik";
 import {
@@ -45,22 +54,22 @@ import {
 } from "./tutor";
 import "./plan-wizard.css";
 
-// Guided 4-step plan wizard (0.8.90, PA2-01):
+// Guided 4-step plan wizard (0.8.90, PA2-01/PA2-02):
 // 1. Planungs-Chat (optional, 1-click skip, carries context into later steps & proposal prompt)
 // 2. Stoff Fach für Fach (subject-by-subject navigation, all Cortex docs + status + type dropdown)
-// 3. Zeit & Lerntage (learning time per day, subject budgets, modes, exam details)
-// 4. Plan-Vorschlag (proposal preview with reasons; only "Plan übernehmen" writes the plan)
+// 3. Zeit & Lerntage (first the scope chosen in step 2, then learning time, budgets and what they add up to)
+// 4. Plan-Vorschlag (proposal with reasons and refinement; only "Plan übernehmen" writes the plan)
 
 /** IDs of the rules and memories known when the wizard last took a plan; a setting of this device, not vault content. */
 // shortcut: per device only, move into the vault if "neu seit" must hold across devices.
 export const ABGLEICH_KEY = "lern.plan-wizard.abgleich";
 
 const SCHRITTE = [
-  "Planungs-Chat",
-  "Stoff Fach für Fach",
-  "Zeit & Lerntage",
-  "Plan-Vorschlag",
-];
+  ["Planungs-Chat", "Planning chat"],
+  ["Stoff Fach für Fach", "Material by subject"],
+  ["Zeit & Lerntage", "Time & study days"],
+  ["Plan-Vorschlag", "Plan proposal"],
+] as const;
 
 const CHAT_IMPULSE = [
   "Prüfung rückt näher",
@@ -160,6 +169,10 @@ export function PlanWizard({
   geaenderteSchritte?: readonly number[];
   onSchliessen: (uebernommen: boolean) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const zahl = (n: number) => formatiereZahl(n, { maximumFractionDigits: 1 }, sprache);
+  const lerntageText = (n: number) => `${zahl(n)} ${pl(sprache, n, "Lerntag", "Lerntage", "study day", "study days")}`;
   const [modus, setModus] = useState<Modus | null>(startModus);
   const [schritt, setSchritt] = useState(() => Math.max(0, Math.min(SCHRITTE.length - 1, startSchritt)));
   const [maxSchritt, setMaxSchritt] = useState(() => Math.max(0, Math.min(SCHRITTE.length - 1, startSchritt)));
@@ -170,6 +183,18 @@ export function PlanWizard({
   const [dateien, setDateien] = useState<PlanWizardDatei[] | null>(null);
   const [fachIndex, setFachIndex] = useState(0);
   const [antwort, setAntwort] = useState<string | null>(null);
+  const [zeit, setZeit] = useState<Lernzeit | null>(null);
+  /** The proposal this run fetched and the settings it was made from; anything else on show is older. */
+  const [geholt, setGeholt] = useState<{ id: string; angaben: string } | null>(null);
+  const [ohneNeuen, setOhneNeuen] = useState(false);
+  const [planLaeuft, setPlanLaeuft] = useState(false);
+  const [abgebrochen, setAbgebrochen] = useState(false);
+  const [feinschliff, setFeinschliff] = useState("");
+  const [feinschliffe, setFeinschliffe] = useState<string[]>([]);
+  const feinschliffFeldRef = useRef<HTMLInputElement>(null);
+  const inhaltRef = useRef<HTMLDivElement>(null);
+  const abbruchRef = useRef(false);
+  const budgetModusRef = useRef<Modus | null>(startModus);
   const [laeuft, setLaeuft] = useState(false);
   const [minimiert, setMinimiert] = useState(false);
   const [zuletzt] = useState(() => bekannteIds(lies(ABGLEICH_KEY)));
@@ -242,7 +267,7 @@ export function PlanWizard({
   }, [aktive.length, fachIndex]);
 
   useEffect(() => {
-    if (schritt !== 1 && !tutorOffen) return;
+    if (schritt !== 1 && schritt !== 2 && !tutorOffen) return;
     let aktiv = true;
     for (const id of aktiveIds.split(" ").filter(Boolean)) {
       const seq = (quellenSeqRef.current[id] ?? 0) + 1;
@@ -264,7 +289,7 @@ export function PlanWizard({
   }, [schritt, tutorOffen, aktiveIds, api]);
 
   useEffect(() => {
-    if (schritt !== 1) return;
+    if (schritt !== 1 && schritt !== 2) return;
     if (!api.cortexDateien) {
       setDateien([]);
       return;
@@ -287,12 +312,26 @@ export function PlanWizard({
     };
   }, [schritt, api]);
 
+  const zeitLesen = useCallback(
+    // No learning time (or a failed read) only costs the hours, never the step.
+    () => api.lernzeit().catch(() => null),
+    [api],
+  );
+  useEffect(() => {
+    if (schritt < 2) return;
+    let aktiv = true;
+    void zeitLesen().then((z) => aktiv && z && setZeit(z));
+    return () => {
+      aktiv = false;
+    };
+  }, [schritt, zeitLesen]);
+
   // A filter left over from another step would hide entries without a word.
   useEffect(() => setFilter(""), [schritt, modus]);
   const suche = normalisiere(filter.trim());
   const passt = (...texte: (string | null | undefined)[]) => texte.some((t) => t != null && enthaelt(normalisiere(t), suche));
   const passtFach = (f: FachZeile) => passt(f.kurz, f.titel);
-  const nichtsGefunden = <p className="gedaempft">Nichts passt zu „{filter.trim()}“.</p>;
+  const nichtsGefunden = <p className="gedaempft">{t(`Nichts passt zu „${filter.trim()}“.`, `Nothing matches “${filter.trim()}”.`)}</p>;
 
   /** Runs one existing command, then reads everything anew. */
   async function tue(befehl: () => Promise<unknown>) {
@@ -320,7 +359,9 @@ export function PlanWizard({
     setMaxSchritt(0);
     setFachIndex(0);
     budgetVorgefuellt.current = true;
-    setBudget(m === "update" ? aktuelleBudgets(daten.seite) : {});
+    // Going back to this choice and taking the same way again keeps what was typed.
+    if (budgetModusRef.current !== m) setBudget(m === "update" ? aktuelleBudgets(daten.seite) : {});
+    budgetModusRef.current = m;
   }
 
   function schrittWechseln(ziel: number) {
@@ -534,7 +575,9 @@ export function PlanWizard({
     if (planungsKontext.length === 0) return null;
     return (
       <p className="plan-wizard-kontext klein" data-testid="plan-wizard-kontext-hinweis">
-        Kontext aus Planungs-Chat: <b>{anzahl(planungsKontext.length, "Hinweis", "Hinweise")}</b> wird in den Plan-Vorschlag mitgenommen.
+        {t("Kontext aus Planungs-Chat:", "Context from the planning chat:")}{" "}
+        <b>{pl(sprache, planungsKontext.length, "1 Hinweis", `${planungsKontext.length} Hinweise`, "1 note", `${planungsKontext.length} notes`)}</b>{" "}
+        {t("wird in den Plan-Vorschlag mitgenommen.", "will go into the plan proposal.")}
       </p>
     );
   }
@@ -921,22 +964,151 @@ export function PlanWizard({
     );
   }
 
+  /** What step 2 left to learn: the ground on which the days are handed out (2982). */
+  function umfangAnzeige() {
+    const laedt = dateien === null || aktive.some((f) => !quellen[f.id]);
+    const zeilen = aktive.map((f) => ({
+      f,
+      ...umfangVon(dokumenteFuerFach(f, bekannte, dateien ?? [], quellen[f.id] ?? [])),
+      schwerpunkte: regelnVon(f).filter((r) => r.text.startsWith(SCHWERPUNKT_PRAEFIX)).length,
+    }));
+    const doks = (n: number) => `${n} ${pl(sprache, n, "Dokument", "Dokumente", "document", "documents")}`;
+    const fokus = (n: number) => `${n} ${pl(sprache, n, "Schwerpunkt", "Schwerpunkte", "focus topic", "focus topics")}`;
+    const summe = (w: "dokumente" | "schwerpunkte") => zeilen.reduce((s, z) => s + z[w], 0);
+    return (
+      <section data-testid="plan-wizard-umfang">
+        <div className="plan-wizard-kopf">
+          <h3>{t("Dein Umfang", "Your scope")}</h3>
+          <button type="button" className="verweis" disabled={laeuft} onClick={() => schrittWechseln(1)}>
+            {t("Stoff ändern", "Change material")}
+          </button>
+        </div>
+        {aktive.length === 0 ? (
+          <p className="gedaempft">{t("Kein aktives Fach. Schalte unten eines ein.", "No active subject. Switch one on below.")}</p>
+        ) : laedt ? (
+          <p className="gedaempft">{t("Dokumente werden gelesen …", "Reading documents …")}</p>
+        ) : (
+          <>
+            <p>
+              <b>
+                {aktive.length} {pl(sprache, aktive.length, "Fach", "Fächer", "subject", "subjects")} · {doks(summe("dokumente"))} · {fokus(summe("schwerpunkte"))}
+              </b>
+            </p>
+            <ul className="plan-wizard-liste">
+              {zeilen.map((z) => (
+                <li key={z.f.id}>
+                  <b className="plan-wizard-name">{name(z.f)}</b>
+                  <span className="klein">
+                    {[
+                      doks(z.dokumente),
+                      z.prio1 && `${z.prio1} ${t("Prio 1", "priority 1")}`,
+                      z.prio2 && `${z.prio2} ${t("Prio 2", "priority 2")}`,
+                      z.ignoriert && `${z.ignoriert} ${t("ignoriert", "ignored")}`,
+                      z.offen && `${z.offen} ${t("noch offen", "undecided")}`,
+                      z.schwerpunkte && fokus(z.schwerpunkte),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
+    );
+  }
+
+  /** `LernzeitJeTag` saves by itself on blur; reading its fields along keeps the hours below in step while typing. */
+  function zeitMitlesen(e: FormEvent<HTMLElement>) {
+    const tag = [...e.currentTarget.querySelectorAll("input")].indexOf(e.target as HTMLInputElement);
+    const wert = tagAusEingabe((e.target as HTMLInputElement).value);
+    if (tag < 0 || "fehler" in wert || (wert.minuten ?? 0) > 1440) return;
+    setZeit((alt) => ({ grenze: alt?.grenze ?? null, jeTag: Array.from({ length: 7 }, (_, i) => (i === tag ? wert.minuten : (alt?.jeTag[i] ?? null))) }));
+  }
+
+  const vorschauZeit = zeitVorschau(zeit ?? { jeTag: [], grenze: null }, aktive, budget);
+  /** " ≈ 4,5 h" for learning days, empty while no learning time is set. */
+  const stunden = (lerntage: number) => (vorschauZeit.jeLerntag === null ? "" : ` ≈ ${zahl((lerntage * vorschauZeit.jeLerntag) / 60)} h`);
+
+  /** What the budgets add up to per week and until each exam. */
+  function zeitAnzeige() {
+    const v = vorschauZeit;
+    const zuViel = v.verplant - v.tageFrei;
+    return (
+      <section data-testid="plan-wizard-zeit">
+        <h3>{t("Verplante Zeit", "Planned time")}</h3>
+        {v.faecher.length === 0 ? (
+          <p className="gedaempft">
+            {t("Trag oben Lerntage je Fach ein. Ohne Angabe teilt der Tutor selbst auf.", "Enter study days per subject above. Without them the tutor divides the week itself.")}
+          </p>
+        ) : (
+          <>
+            <p>
+              <b>
+                {t("Pro Woche", "Per week")}: {lerntageText(v.verplant)}
+                {stunden(v.verplant)}
+              </b>
+              {v.jeLerntag !== null && (
+                <span className="klein gedaempft">
+                  {" "}
+                  {v.ohneVorgabe === 0 && t(`von ${zahl(v.wochenMinuten / 60)} h Lernzeit · `, `of ${zahl(v.wochenMinuten / 60)} h study time · `)}
+                  {t(`1 Lerntag ≈ ${zahl(v.jeLerntag / 60)} h (Schnitt deiner Tage)`, `1 study day ≈ ${zahl(v.jeLerntag / 60)} h (average of your days)`)}
+                </span>
+              )}
+            </p>
+            <ul className="plan-wizard-liste">
+              {v.faecher.map((z) => {
+                const f = aktive.find((x) => x.id === z.id)!;
+                return (
+                  <li key={z.id}>
+                    <b className="plan-wizard-name">{name(f)}</b>
+                    <span className="klein">
+                      {lerntageText(z.lerntage)}
+                      {stunden(z.lerntage)} {t("pro Woche", "per week")}
+                      {" · "}
+                      {z.bisPruefung === null
+                        ? t("kein Prüfungstermin", "no exam date")
+                        : `${t("bis zur Prüfung", "until the exam")}: ${lerntageText(z.bisPruefung)}${stunden(z.bisPruefung)}`}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+        {v.jeLerntag === null && (
+          <p className="klein gedaempft">{t("Trag oben Minuten je Wochentag ein, dann siehst du hier auch Stunden.", "Enter minutes per weekday above to see hours here too.")}</p>
+        )}
+        {zuViel > 0 && (
+          <p className="klein fehler" role="alert">
+            {t(
+              `${lerntageText(zuViel)} mehr verplant, als deine Woche hat (${lerntageText(v.tageFrei)}).`,
+              `${lerntageText(zuViel)} more planned than your week has (${lerntageText(v.tageFrei)}).`,
+            )}
+          </p>
+        )}
+      </section>
+    );
+  }
+
   function schrittZeit() {
     const gruppen = gruppiere(
       daten!.faecher.filter(passtFach).sort((a, b) => Number(Boolean(a.pausiert)) - Number(Boolean(b.pausiert))),
-      (f) => (f.pausiert ? "Pausiert" : "Aktiv"),
+      (f) => (f.pausiert ? t("Pausiert", "Paused") : t("Aktiv", "Active")),
     );
     return (
       <div className="plan-wizard-abschnitte">
         {kontextHinweis()}
+        {!suche && umfangAnzeige()}
         {!suche && (
-          <section>
-            <h3>Zeitbudget je Wochentag</h3>
+          <section onChange={zeitMitlesen}>
+            <h3>{t("Zeitbudget je Wochentag", "Study time per weekday")}</h3>
             <LernzeitJeTag />
           </section>
         )}
         <section>
-          <h3>Fächer &amp; Wochen-Budget</h3>
+          <h3>{t("Fächer & Wochen-Budget", "Subjects & weekly budget")}</h3>
           {suche && gruppen.length === 0 && nichtsGefunden}
           {gruppen.map(([titel, faecher], i) => (
             <Gruppe key={`${titel}${suche && "*"}`} titel={titel} zahl={faecher.length} offen={i === 0 || !!suche}>
@@ -949,11 +1121,11 @@ export function PlanWizard({
                     </span>
                     <span data-testid={`plan-wizard-pause-${f.id}`}>
                       <Schalter an={!f.pausiert} disabled={laeuft} onWechsel={(an) => void tue(() => api.pauseSetzen(f.id, !an))}>
-                        {f.pausiert ? "pausiert" : "aktiv"}
+                        {f.pausiert ? t("pausiert", "paused") : t("aktiv", "active")}
                       </Schalter>
                     </span>
                     <select
-                      aria-label={`Priorität ${name(f)}`}
+                      aria-label={t(`Priorität ${name(f)}`, `Priority ${name(f)}`)}
                       value={f.prio ?? ""}
                       disabled={laeuft}
                       onChange={(e) => {
@@ -961,31 +1133,38 @@ export function PlanWizard({
                         void tue(() => api.prioSetzen(f.id, prio));
                       }}
                     >
-                      <option value="">nach Datum</option>
-                      <option value="hoch">hoch</option>
-                      <option value="mittel">mittel</option>
-                      <option value="niedrig">niedrig</option>
+                      <option value="">{t("nach Datum", "by date")}</option>
+                      <option value="hoch">{t("hoch", PRIO_EN.hoch)}</option>
+                      <option value="mittel">{t("mittel", PRIO_EN.mittel)}</option>
+                      <option value="niedrig">{t("niedrig", PRIO_EN.niedrig)}</option>
                     </select>
                     <label className="plan-wizard-budget">
                       <input
-                        aria-label={`Wochen-Budget ${name(f)}`}
+                        aria-label={t(`Wochen-Budget ${name(f)}`, `Weekly budget ${name(f)}`)}
+                        aria-invalid={Number.isNaN(lerntageVon(budget[f.id])) || undefined}
                         inputMode="decimal"
                         size={3}
                         disabled={f.pausiert}
                         value={budget[f.id] ?? ""}
                         onChange={(e) => setBudget((alt) => ({ ...alt, [f.id]: e.target.value }))}
                       />
-                      <span className="klein gedaempft">Lerntage/Woche</span>
+                      <span className="klein gedaempft">{t("Lerntage/Woche", "study days/week")}</span>
                     </label>
+                    {Number.isNaN(lerntageVon(budget[f.id])) && (
+                      <span className="klein fehler" role="alert">
+                        {t("Bitte eine Zahl von 0 bis 7, z. B. 1,5.", "Please enter a number from 0 to 7, e.g. 1.5.")}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>
             </Gruppe>
           ))}
         </section>
+        {!suche && zeitAnzeige()}
         {aktive.filter(passtFach).length > 0 && (
           <section>
-            <h3>Lernmodus &amp; Prüfungswissen</h3>
+            <h3>{t("Lernmodus & Prüfungswissen", "Learning mode & exam details")}</h3>
             {aktive.filter(passtFach).map((f) => {
               const cortex = cortexVon(f, bekannte);
               const jetzt = modusVon(f);
@@ -997,7 +1176,7 @@ export function PlanWizard({
                   offen={Boolean(suche)}
                   testId={`fach-optionen-${f.id}`}
                 >
-                  <div className="auswahl" role="group" aria-label={`Lernmodus ${name(f)}`}>
+                  <div className="auswahl" role="group" aria-label={t(`Lernmodus ${name(f)}`, `Learning mode ${name(f)}`)}>
                     {LERNMODI.map((m) => (
                       <button
                         key={m}
@@ -1012,12 +1191,12 @@ export function PlanWizard({
                           })
                         }
                       >
-                        {m}
+                        {t(m, LERNMODUS_EN[m])}
                       </button>
                     ))}
                   </div>
                   {schwerpunkte.length > 0 && (
-                    <p className="klein">Prüfer-Schwerpunkte: {schwerpunkte.map((r) => r.text.slice(SCHWERPUNKT_PRAEFIX.length)).join(" · ")}</p>
+                    <p className="klein">{t("Prüfer-Schwerpunkte", "Examiner focus")}: {schwerpunkte.map((r) => r.text.slice(SCHWERPUNKT_PRAEFIX.length)).join(" · ")}</p>
                   )}
                   <form
                     className="plan-wizard-zeile"
@@ -1033,13 +1212,13 @@ export function PlanWizard({
                     }}
                   >
                     <input
-                      aria-label={`Prüfer-Schwerpunkt ${name(f)}`}
-                      placeholder="z. B. Fourier-Optik, Herleitungen"
+                      aria-label={t(`Prüfer-Schwerpunkt ${name(f)}`, `Examiner focus ${name(f)}`)}
+                      placeholder={t("z. B. Fourier-Optik, Herleitungen", "e.g. Fourier optics, derivations")}
                       value={schwerpunkt[f.id] ?? ""}
                       onChange={(e) => setSchwerpunkt((a) => ({ ...a, [f.id]: e.target.value }))}
                     />
                     <button type="submit" disabled={laeuft || !schwerpunkt[f.id]?.trim()}>
-                      Schwerpunkt merken
+                      {t("Schwerpunkt merken", "Save focus")}
                     </button>
                   </form>
                   <form
@@ -1071,24 +1250,24 @@ export function PlanWizard({
                     }}
                   >
                     <input
-                      aria-label={`Aufgaben suchen ${name(f)}`}
-                      placeholder="Aufgabe im Cache suchen (z. B. Interferenz)"
+                      aria-label={t(`Aufgaben suchen ${name(f)}`, `Search exercises ${name(f)}`)}
+                      placeholder={t("Aufgabe im Cache suchen (z. B. Interferenz)", "Search cached exercises (e.g. interference)")}
                       value={aufgabenSuche[f.id] ?? ""}
                       onChange={(e) => setAufgabenSuche((a) => ({ ...a, [f.id]: e.target.value }))}
                     />
                     <button type="submit" disabled={Boolean(aufgabenLaeuft[f.id]) || !aufgabenSuche[f.id]?.trim()}>
-                      Aufgaben suchen
+                      {t("Aufgaben suchen", "Search exercises")}
                     </button>
                   </form>
                   {aufgabenTreffer[f.id] &&
                     (aufgabenTreffer[f.id]!.length === 0 ? (
-                      <p className="klein gedaempft">Keine gecachte Aufgabe gefunden.</p>
+                      <p className="klein gedaempft">{t("Keine gecachte Aufgabe gefunden.", "No cached exercise found.")}</p>
                     ) : (
                       <ul className="plan-wizard-liste" data-testid={`aufgaben-treffer-${f.id}`}>
                         {aufgabenTreffer[f.id]!.map((tr, i) => (
                           <li key={`${tr.quelle}-${tr.aufgabe.nr}-${i}`}>
                             <span className="plan-wizard-text">
-                              <b>Aufgabe {tr.aufgabe.nr}</b>
+                              <b>{t("Aufgabe", "Exercise")} {tr.aufgabe.nr}</b>
                               {tr.aufgabe.titel ? ` — ${tr.aufgabe.titel}` : ""}{" "}
                               <span className="klein gedaempft">
                                 ({tr.quelle}, S. {tr.aufgabe.seite}
@@ -1109,11 +1288,65 @@ export function PlanWizard({
     );
   }
 
-  /** Asks the tutor with everything from steps 1-3 plus planning chat context; missing sources are read first. */
-  async function vorschlagHolen() {
-    const alle = await alleQuellenLaden();
+  /** Everything from steps 1-3 as the tutor gets it. */
+  function auftrag(art: Modus | "feinschliff", alle: Record<string, LernmittelZeile[]>, z: Lernzeit | null, wuensche: readonly string[]) {
     const kontext: Record<string, FachKontext> = Object.fromEntries(aktive.map((f) => [f.id, { regeln: regelnVon(f), quellen: alle[f.id] ?? [] }]));
-    setAntwort(await api.tutorFragen(planAuftrag(modus!, daten!.faecher, budget, kontext, g?.profil_vorschau, planungsKontext)));
+    return planAuftrag(art, daten!.faecher, budget, kontext, g?.profil_vorschau, [...planungsKontext, ...wuensche], z);
+  }
+
+  /** Asks the tutor for a proposal, or with `wunsch` for a changed version of the one on show. */
+  async function vorschlagHolen(wunsch?: string) {
+    const bisher = vorschlag;
+    abbruchRef.current = false;
+    setAbgebrochen(false);
+    setOhneNeuen(false);
+    setAntwort(null);
+    try {
+      const [alle, gelesen] = await Promise.all([alleQuellenLaden(), zeitLesen()]);
+      if (!montiertRef.current) return;
+      const z = gelesen ?? zeit;
+      setZeit(z);
+      const angaben = auftrag("update", alle, z, feinschliffe);
+      const text =
+        wunsch && bisher
+          ? feinschliffAuftrag(auftrag("feinschliff", alle, z, feinschliffe), bisher, wunsch, daten!.faecher, daten!.seite.titel)
+          : auftrag(modus!, alle, z, feinschliffe);
+      // "Abbrechen" shows only while the question runs: without one the shell would end background preparations instead.
+      setPlanLaeuft(true);
+      const antwortText = await api.tutorFragen(text);
+      abbruchRef.current = false; // the answer was faster than "Abbrechen"
+      if (montiertRef.current) setPlanLaeuft(false);
+      const neu = (await api.plan()).vorschlaege.at(-1);
+      if (!montiertRef.current) return;
+      setAntwort(antwortText);
+      if (inhaltRef.current) inhaltRef.current.scrollTop = 0; // answer and new proposal start at the top
+      if (!neu || neu.id === bisher?.id) {
+        setOhneNeuen(true);
+        return;
+      }
+      // The wish stays part of the settings, so a later proposal does not forget it.
+      const wuensche = wunsch ? [...feinschliffe, wunsch] : feinschliffe;
+      setFeinschliffe(wuensche);
+      if (wunsch) setFeinschliff("");
+      setGeholt({ id: neu.id, angaben: wunsch ? auftrag("update", alle, z, wuensche) : angaben });
+      // Replaced by its own successor; left open it would come back as a proposal after this one is taken.
+      if (bisher && (wunsch || bisher.id === geholt?.id)) await api.entscheiden(bisher.id, false).catch(() => {});
+    } catch (e) {
+      if (!abbruchRef.current) throw e;
+    } finally {
+      if (montiertRef.current) {
+        setPlanLaeuft(false);
+        setAbgebrochen(abbruchRef.current);
+      }
+    }
+  }
+
+  function planAbbrechen() {
+    abbruchRef.current = true;
+    api.tutorAbbrechen().catch((e) => {
+      abbruchRef.current = false;
+      if (montiertRef.current) setFehler(String(e));
+    });
   }
 
   function schrittVorschau() {
@@ -1125,83 +1358,186 @@ export function PlanWizard({
     const posten = inLernreihenfolge(v?.vergleich.posten ?? [], bloecke).filter(({ a }) =>
       passt(fachVon(a)?.kurz, fachVon(a)?.titel, titel[postenVon(a).id], postenVon(a).text ?? "Posten"),
     );
+    const jeWoche = new Map(gruppiere(posten, ({ a }) => wocheVon(a)));
+    const wochenStand = new Map((v?.vergleich.wochen ?? []).map((w) => [w.ab, w]));
+    // A week can change in its days alone, without any item.
+    const wochen = [...new Set([...jeWoche.keys(), ...(suche ? [] : wochenStand.keys())])].sort();
+    const veraltet = v && v.quelle !== "app" && (geholt?.id !== v.id ? "frueher" : geholt.angaben !== auftrag("update", quellen, zeit, feinschliffe) ? "geaendert" : null);
     return (
       <div className="plan-wizard-abschnitte">
         {kontextHinweis()}
         <div className="plan-wizard-zeile">
-          <button type="button" disabled={laeuft} onClick={() => void tue(vorschlagHolen)}>
-            Vorschlag holen
+          <button type="button" disabled={laeuft} onClick={() => void tue(() => vorschlagHolen())}>
+            {v ? t("Neuen Vorschlag holen", "Get a new proposal") : t("Vorschlag holen", "Get proposal")}
           </button>
           {modus === "update" && daten!.seite.rest?.verschieben != null && (
             <button type="button" disabled={laeuft} onClick={() => void tue(() => api.restVorschlagen())}>
-              Rest der Woche verschieben
+              {t("Rest der Woche verschieben", "Move the rest of the week")}
             </button>
           )}
-          {laeuft && <span className="dreht" aria-label="Läuft" />}
+          {laeuft && <span className="dreht" aria-label={t("Läuft", "Running")} />}
         </div>
-        {antwort && <p className="klein gedaempft">{antwort}</p>}
+        {ohneNeuen && (
+          <p className="plan-wizard-kontext klein" role="status">
+            {t(
+              "Der Tutor hat keinen neuen Vorschlag hinterlegt. Hol ihn noch einmal oder pass deine Angaben an.",
+              "The tutor left no new proposal. Try again or adjust your settings.",
+            )}
+          </p>
+        )}
+        {antwort && (
+          <div className="plan-wizard-blase plan-wizard-blase-tutor">
+            <Markdown text={antwort} latexKlammern />
+          </div>
+        )}
         {!v ? (
           <p className="gedaempft">
-            Noch kein Vorschlag. „Vorschlag holen“ fragt den Tutor mit allem aus den Schritten 1–3; geschrieben wird erst mit „Plan übernehmen“.
+            {t(
+              "Noch kein Vorschlag. „Vorschlag holen“ fragt den Tutor mit allem aus den Schritten 1–3; geschrieben wird erst mit „Plan übernehmen“.",
+              "No proposal yet. “Get proposal” asks the tutor with everything from steps 1–3; nothing is written before “Apply plan”.",
+            )}
           </p>
         ) : (
-          <section>
-            <p className="klein gedaempft">{v.quelle === "app" ? "Vorschlag der App" : "Vorschlag des Tutors"}</p>
+          <section data-testid="plan-wizard-vorschlag">
+            {veraltet && !planLaeuft && (
+              <p className="plan-wizard-kontext klein" role="status" data-testid="plan-wizard-veraltet">
+                {veraltet === "frueher"
+                  ? t(
+                      "Dieser Vorschlag lag schon vor und kennt deine Angaben aus den Schritten 1–3 noch nicht.",
+                      "This proposal was already there and does not know your settings from steps 1–3 yet.",
+                    )
+                  : t(
+                      "Du hast seit diesem Vorschlag etwas geändert. Hol einen neuen, damit es drin ist.",
+                      "You changed something since this proposal. Get a new one to include it.",
+                    )}
+              </p>
+            )}
+            <p className="klein gedaempft">{v.quelle === "app" ? t("Vorschlag der App", "Proposal by the app") : t("Vorschlag des Tutors", "Proposal by the tutor")}</p>
             {v.grund && <p>{v.grund}</p>}
             {suche && v.vergleich.posten.length > 0 && posten.length === 0 && nichtsGefunden}
-            {bloecke.length > 0 && (
-              <p className="klein gedaempft">Je Woche in Lernreihenfolge: nahe Prüfungen und Fälliges zuerst, Grundlagen vor Aufbau, dazwischen Abwechslung.</p>
+            {!suche && wochen.length === 0 && (
+              <p className="gedaempft">{t("Dieser Vorschlag ändert keine Woche und keine Aufgabe.", "This proposal changes no week and no item.")}</p>
             )}
-            {gruppiere(posten, ({ a }) => wocheVon(a)).map(([woche, liste]) => (
-              <Gruppe key={`${woche}${suche && "*"}`} titel={`Woche ${wochenText(woche)}`} zahl={liste.length} offen>
-                <ul className="plan-wizard-liste">
-                  {liste.map(({ a, gruende }, i) => {
-                    const p = postenVon(a);
-                    const f = fachVon(a);
-                    const wieso = f ? wiesoText(gruende?.some((g) => g.startsWith("Prüfung")) ? { ...f, tage_bis: null } : f, modusVon(f)) : "";
-                    return (
-                      <li key={i} className="plan-wizard-block">
-                        <span>
-                          {f && <b>{name(f)} </b>}
-                          {titel[p.id] ?? p.text ?? "Posten"}{" "}
-                          <span className="klein gedaempft">
-                            {{ hinzugefuegt: "neu", entfernt: "fällt weg", geaendert: "geändert", verschoben: "verschoben" }[a.art]}
+            {bloecke.length > 0 && (
+              <p className="klein gedaempft">
+                {t(
+                  "Je Woche in Lernreihenfolge: nahe Prüfungen und Fälliges zuerst, Grundlagen vor Aufbau, dazwischen Abwechslung.",
+                  "Each week in learning order: near exams and due items first, basics before advanced topics, with variety in between.",
+                )}
+              </p>
+            )}
+            {wochen.map((woche) => {
+              const liste = jeWoche.get(woche) ?? [];
+              const w = wochenStand.get(woche);
+              return (
+                <Gruppe key={`${woche}${suche && "*"}`} titel={`${t("Woche", "Week")} ${wochenText(woche)}`} zahl={liste.length} offen>
+                  {w && (
+                    <p className="klein gedaempft">
+                      {w.nachher
+                        ? t(
+                            `${zahl(w.nachher.verplant)} von ${lerntageText(w.nachher.verfuegbar)} verplant${stunden(w.nachher.verplant)}`,
+                            `${zahl(w.nachher.verplant)} of ${lerntageText(w.nachher.verfuegbar)} planned${stunden(w.nachher.verplant)}`,
+                          )
+                        : t("Diese Woche fällt aus dem Plan.", "This week drops out of the plan.")}
+                    </p>
+                  )}
+                  <ul className="plan-wizard-liste">
+                    {liste.map(({ a, gruende }, i) => {
+                      const p = postenVon(a);
+                      const f = fachVon(a);
+                      const wieso = f ? wiesoText(gruende?.some((g) => g.startsWith("Prüfung")) ? { ...f, tage_bis: null } : f, modusVon(f), sprache) : "";
+                      return (
+                        <li key={i} className="plan-wizard-block">
+                          <span>
+                            {f && <b>{name(f)} </b>}
+                            {titel[p.id] ?? p.text ?? t("Posten", "Item")}{" "}
+                            <span className="klein gedaempft">
+                              {
+                                {
+                                  hinzugefuegt: t("neu", "new"),
+                                  entfernt: t("fällt weg", "removed"),
+                                  geaendert: t("geändert", "changed"),
+                                  verschoben: t("verschoben", "moved"),
+                                }[a.art]
+                              }
+                            </span>
                           </span>
-                        </span>
-                        <GrundChips gruende={gruende} />
-                        {wieso && <span className="klein">Wieso: {wieso}</span>}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </Gruppe>
-            ))}
+                          <GrundChips gruende={gruende} />
+                          {wieso && (
+                            <span className="klein">
+                              {t("Wieso", "Why")}: {wieso}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </Gruppe>
+              );
+            })}
             {Boolean(v.bedacht?.length || v.nachteile?.length) && (
               <>
-                <h3>Wieso genau so?</h3>
+                <h3>{t("Wieso genau so?", "Why like this?")}</h3>
                 <ul className="plan-wizard-liste">
-                  {(v.bedacht ?? []).map((t) => (
-                    <li key={t}>{t}</li>
+                  {(v.bedacht ?? []).map((x) => (
+                    <li key={x}>{x}</li>
                   ))}
-                  {(v.nachteile ?? []).map((t) => (
-                    <li key={t}>Nachteil: {t}</li>
+                  {(v.nachteile ?? []).map((x) => (
+                    <li key={x}>
+                      {t("Nachteil", "Downside")}: {x}
+                    </li>
                   ))}
                 </ul>
               </>
             )}
           </section>
         )}
+        <section className="plan-wizard-getrennt" aria-label={t("Feinschliff", "Refine")}>
+          <h3>{t("Feinschliff", "Refine")}</h3>
+          {v && (
+            <form
+              className="plan-wizard-zeile"
+              onKeyDown={ignoriereImeEnter}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const wunsch = feinschliff.trim();
+                if (wunsch) void tue(() => vorschlagHolen(wunsch));
+              }}
+            >
+              <input
+                ref={feinschliffFeldRef}
+                aria-label={t("Feinschliff-Wunsch an den Tutor", "Refinement for the tutor")}
+                placeholder={t("z. B. Freitag frei, dafür Samstag länger", "e.g. Friday off, longer on Saturday instead")}
+                value={feinschliff}
+                disabled={laeuft}
+                onChange={(e) => setFeinschliff(e.target.value)}
+              />
+              <FeldDiktat feld={feinschliffFeldRef} wert={feinschliff} onWert={setFeinschliff} deaktiviert={laeuft} />
+              <button type="submit" disabled={laeuft || !feinschliff.trim()}>
+                {t("Vorschlag anpassen", "Adjust proposal")}
+              </button>
+            </form>
+          )}
+          <div className="plan-wizard-zeile">
+            <span className="klein gedaempft">{t("Angaben ändern, nichts geht verloren:", "Change your settings, nothing gets lost:")}</span>
+            {SCHRITTE.slice(0, 3).map(([de, en], i) => (
+              <button key={de} type="button" className="verweis" disabled={laeuft} onClick={() => schrittWechseln(i)}>
+                {t(de, en)}
+              </button>
+            ))}
+          </div>
+        </section>
       </div>
     );
   }
 
   function tutorSeitenleiste() {
     return (
-      <aside className="plan-wizard-tutor" aria-label="Tutor-Begleitung">
+      <aside className="plan-wizard-tutor" aria-label={t("Tutor-Begleitung", "Tutor companion")}>
         <div className="plan-wizard-tutor-kopf">
-          <h3>Tutor-Begleitung</h3>
+          <h3>{t("Tutor-Begleitung", "Tutor companion")}</h3>
           <button type="button" className="verweis" onClick={() => setTutorOffen(false)}>
-            Ausblenden
+            {t("Ausblenden", "Hide")}
           </button>
         </div>
         {verlaufAnzeige()}
@@ -1216,15 +1552,15 @@ export function PlanWizard({
         >
           <input
             ref={tutorFeldRef}
-            aria-label="Nachricht an Tutor-Begleitung"
-            placeholder="Was anpassen?"
+            aria-label={t("Nachricht an Tutor-Begleitung", "Message to the tutor companion")}
+            placeholder={t("Was anpassen?", "What should change?")}
             value={tutorEingabe}
             onChange={(e) => setTutorEingabe(e.target.value)}
             disabled={tutorLaeuft}
           />
           <FeldDiktat feld={tutorFeldRef} wert={tutorEingabe} onWert={setTutorEingabe} deaktiviert={tutorLaeuft} />
           <button type="submit" disabled={tutorLaeuft || !tutorEingabe.trim()}>
-            Fragen
+            {t("Fragen", "Ask")}
           </button>
         </form>
       </aside>
@@ -1233,19 +1569,19 @@ export function PlanWizard({
 
   let inhalt;
   if (fehler && !daten) {
-    inhalt = <p className="fehler" role="alert">Der Stand konnte nicht gelesen werden: {fehler}</p>;
+    inhalt = <p className="fehler" role="alert">{t("Der Stand konnte nicht gelesen werden", "Your data could not be read")}: {fehler}</p>;
   } else if (!daten) {
-    inhalt = <p className="gedaempft">Dein Stand wird gelesen …</p>;
+    inhalt = <p className="gedaempft">{t("Dein Stand wird gelesen …", "Reading your data …")}</p>;
   } else if (!modus) {
     const hatPlan = Boolean(daten.seite.plan);
     inhalt = (
       <div className="plan-wizard-wahl">
-        <p>Willst du alles neu planen oder deinen bestehenden Stand gezielt anpassen?</p>
+        <p>{t("Willst du alles neu planen oder deinen bestehenden Stand gezielt anpassen?", "Plan everything anew or adjust your current plan?")}</p>
         <button type="button" className={hatPlan ? undefined : "primaer"} onClick={() => starte("neu")}>
-          Alles neu planen
+          {t("Alles neu planen", "Plan everything anew")}
         </button>
         <button type="button" className={hatPlan ? "primaer" : undefined} onClick={() => starte("update")}>
-          Bestehenden Stand updaten
+          {t("Bestehenden Stand updaten", "Update current plan")}
         </button>
       </div>
     );
@@ -1254,7 +1590,8 @@ export function PlanWizard({
       <>
         <div className="plan-wizard-kopf">
           <p className="klein gedaempft">
-            {modus === "neu" ? "Alles neu planen" : "Bestehenden Stand updaten"} · Schritt {schritt + 1} von {SCHRITTE.length}
+            {modus === "neu" ? t("Alles neu planen", "Plan everything anew") : t("Bestehenden Stand updaten", "Update current plan")} ·{" "}
+            {t(`Schritt ${schritt + 1} von ${SCHRITTE.length}`, `Step ${schritt + 1} of ${SCHRITTE.length}`)}
           </p>
           <button
             type="button"
@@ -1263,11 +1600,12 @@ export function PlanWizard({
             data-testid="plan-wizard-tutor-knopf"
             onClick={() => setTutorOffen((an) => !an)}
           >
-            Tutor-Begleitung
+            {t("Tutor-Begleitung", "Tutor companion")}
           </button>
         </div>
-        <nav className="plan-wizard-schritte" aria-label="Schritte im Plan-Assistenten">
-          {SCHRITTE.map((sTitel, i) => {
+        <nav className="plan-wizard-schritte" aria-label={t("Schritte im Plan-Assistenten", "Plan assistant steps")}>
+          {SCHRITTE.map(([de, en], i) => {
+            const sTitel = t(de, en);
             const aktuell = i === schritt;
             const erledigt = i < schritt;
             const geaendert = modus === "update" && markiert.has(i);
@@ -1275,11 +1613,11 @@ export function PlanWizard({
             const klassen = ["chip", aktuell && "aktiv", erledigt && "erledigt"].filter(Boolean).join(" ");
             return (
               <button
-                key={sTitel}
+                key={de}
                 type="button"
                 className={klassen}
                 aria-current={aktuell ? "step" : undefined}
-                aria-label={`Schritt ${i + 1} von ${SCHRITTE.length}: ${sTitel}${geaendert ? " (geändert)" : ""}`}
+                aria-label={`${t(`Schritt ${i + 1} von`, `Step ${i + 1} of`)} ${SCHRITTE.length}: ${sTitel}${geaendert ? t(" (geändert)", " (changed)") : ""}`}
                 data-testid={`plan-wizard-schritt-${i}`}
                 disabled={laeuft || !erreichbar}
                 onClick={() => {
@@ -1292,7 +1630,7 @@ export function PlanWizard({
                 <span>{sTitel}</span>
                 {geaendert && (
                   <span className="plan-wizard-geaendert" data-testid={`plan-wizard-geaendert-${i}`}>
-                    geändert
+                    {t("geändert", "changed")}
                   </span>
                 )}
               </button>
@@ -1300,12 +1638,12 @@ export function PlanWizard({
           })}
         </nav>
         <div className="plan-wizard-kopf">
-          <h2>{SCHRITTE[schritt]}</h2>
+          <h2>{t(SCHRITTE[schritt][0], SCHRITTE[schritt][1])}</h2>
           <input
             type="search"
             className="plan-wizard-filter"
-            aria-label="Liste filtern"
-            placeholder="Filtern: Fach oder Text"
+            aria-label={t("Liste filtern", "Filter list")}
+            placeholder={t("Filtern: Fach oder Text", "Filter: subject or text")}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => {
@@ -1338,6 +1676,8 @@ export function PlanWizard({
       onSchliessen(true);
     } catch (e) {
       if (montiertRef.current) setFehler(String(e));
+      // The core may refuse because the plan changed meanwhile; then this proposal is no longer open.
+      await laden().catch(() => {});
     } finally {
       laeuftRef.current = false;
       if (montiertRef.current) setLaeuft(false);
@@ -1351,14 +1691,14 @@ export function PlanWizard({
   const hatTutorAntwort = tutorVerlauf.some((n) => n.von === "tutor");
   const chipStand = beschaeftigt ? "laeuft" : fehler ? "fehler" : vorschlag || antwort || hatTutorAntwort ? "bereit" : "offen";
   const chipText = beschaeftigt
-    ? "Plan-Assistent denkt …"
+    ? t("Plan-Assistent denkt …", "Plan assistant is thinking …")
     : fehler
-      ? "Plan-Assistent: Fehler"
+      ? t("Plan-Assistent: Fehler", "Plan assistant: error")
       : vorschlag || antwort
-        ? "Plan-Vorschlag bereit"
+        ? t("Plan-Vorschlag bereit", "Plan proposal ready")
         : hatTutorAntwort
-          ? "Plan-Assistent bereit"
-          : "Plan-Assistent öffnen";
+          ? t("Plan-Assistent bereit", "Plan assistant ready")
+          : t("Plan-Assistent öffnen", "Open plan assistant");
   const chipZeichen = chipStand === "fehler" ? "!" : chipStand === "bereit" ? "✓" : null;
 
   return (
@@ -1366,7 +1706,7 @@ export function PlanWizard({
       <Dialog
         portal
         fangTasten
-        label="Plan-Assistent"
+        label={t("Plan-Assistent", "Plan assistant")}
         className={tutorOffen && modus ? "plan-wizard mit-tutor" : "plan-wizard"}
         data-testid="plan-wizard"
         versteckt={minimiert}
@@ -1393,7 +1733,7 @@ export function PlanWizard({
       >
         <div className={tutorOffen && modus ? "plan-wizard-raster" : "plan-wizard-koerper"}>
           <div className="plan-wizard-haupt">
-            <div className="plan-wizard-inhalt">{inhalt}</div>
+            <div className="plan-wizard-inhalt" ref={inhaltRef}>{inhalt}</div>
           </div>
           {tutorOffen && modus && daten && tutorSeitenleiste()}
         </div>
@@ -1401,6 +1741,21 @@ export function PlanWizard({
           <p className="klein fehler plan-wizard-fehler" role="alert">
             {fehler}
           </p>
+        )}
+        {/* Outside the scrolling part, so it also shows when the wish was sent from the end of a long proposal. */}
+        {modus && schritt === 3 && (planLaeuft || abgebrochen) && (
+          <div className="plan-wizard-zeile" role="status">
+            <span className="klein gedaempft">
+              {planLaeuft
+                ? t("Der Tutor plant …", "The tutor is planning …")
+                : t("Abgebrochen. Deine Angaben sind alle noch da.", "Cancelled. All your settings are still here.")}
+            </span>
+            {planLaeuft && (
+              <button type="button" className="verweis" data-testid="plan-wizard-abbrechen" onClick={planAbbrechen}>
+                {t("Abbrechen", "Cancel")}
+              </button>
+            )}
+          </div>
         )}
         {modus && (
           <div className="plan-wizard-fuss">
@@ -1410,18 +1765,18 @@ export function PlanWizard({
               data-testid="plan-wizard-minimieren"
               onClick={() => setMinimiert(true)}
             >
-              Minimieren
+              {t("Minimieren", "Minimize")}
             </button>
             <button type="button" disabled={laeuft} onClick={schrittZurueck}>
-              Zurück
+              {t("Zurück", "Back")}
             </button>
             {schritt < SCHRITTE.length - 1 ? (
               <button type="button" className="primaer" disabled={laeuft} onClick={schrittWeiter}>
-                Weiter
+                {t("Weiter", "Next")}
               </button>
             ) : (
               <button type="button" className="primaer" disabled={!vorschlag || laeuft} onClick={() => void uebernehmen()}>
-                Plan übernehmen
+                {t("Plan übernehmen", "Apply plan")}
               </button>
             )}
           </div>
@@ -1435,7 +1790,7 @@ export function PlanWizard({
               className="plan-wizard-chip"
               data-testid="plan-wizard-chip"
               data-stand={chipStand}
-              aria-label={`${chipText} – Dialog wieder öffnen`}
+              aria-label={`${chipText} – ${t("Dialog wieder öffnen", "reopen dialog")}`}
               onClick={() => setMinimiert(false)}
             >
               {beschaeftigt ? (
