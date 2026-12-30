@@ -77,16 +77,24 @@ function Wahl<T extends string | boolean>({
   wert,
   optionen,
   onWahl,
+  testIdPrefix,
 }: {
   name: string;
   wert: T;
   optionen: readonly Option<T>[];
   onWahl: (wert: T) => void;
+  testIdPrefix?: string;
 }) {
   return (
     <span className="auswahl" role="group" aria-label={name}>
       {optionen.map((o) => (
-        <button key={String(o.wert)} aria-pressed={o.wert === wert} title={`${name}: ${o.titel}`} onClick={() => onWahl(o.wert)}>
+        <button
+          key={String(o.wert)}
+          aria-pressed={o.wert === wert}
+          data-testid={testIdPrefix ? `${testIdPrefix}-${String(o.wert)}` : undefined}
+          title={`${name}: ${o.titel}`}
+          onClick={() => onWahl(o.wert)}
+        >
           {o.titel}
         </button>
       ))}
@@ -253,6 +261,7 @@ function SeiteDarstellung() {
           <Wahl
             name={t("App-Sprache", "App language")}
             wert={sprache}
+            testIdPrefix="darstellung-sprache"
             optionen={[
               { wert: "de", titel: "Deutsch" },
               { wert: "en", titel: "English" },
@@ -267,6 +276,7 @@ function SeiteDarstellung() {
           <Wahl
             name={t("Farbschema", "Color scheme")}
             wert={d.thema}
+            testIdPrefix="darstellung-thema"
             optionen={[
               { wert: "system", titel: t("System", "System") },
               { wert: "hell", titel: t("Hell", "Light") },
@@ -290,6 +300,7 @@ function SeiteDarstellung() {
             <button
               type="button"
               className="grund-knopf"
+              data-testid="darstellung-standard"
               aria-pressed={
                 d.thema === STANDARD.thema &&
                 d.grundHell === STANDARD.grundHell &&
@@ -317,6 +328,7 @@ function SeiteDarstellung() {
             <button
               type="button"
               className="grund-knopf"
+              data-testid="darstellung-optik"
               aria-pressed={d.grundDunkel === "optik" && d.akzentDunkel === "optik" && d.akzentHell === "optik"}
               title={t("Farbthema Optik übernehmen", "Apply Optics color theme")}
               onClick={() => {
@@ -339,6 +351,7 @@ function SeiteDarstellung() {
           <Wahl
             name={t("Modus für Farben", "Color mode")}
             wert={bearbeiteModus}
+            testIdPrefix="darstellung-modus"
             optionen={[
               { wert: "hell", titel: t("Hell", "Light") },
               { wert: "dunkel", titel: t("Dunkel", "Dark") },
@@ -354,6 +367,7 @@ function SeiteDarstellung() {
                 key={g.id}
                 type="button"
                 className="grund-knopf"
+                data-testid={`darstellung-grund-${g.id}`}
                 aria-pressed={grundWert === g.id}
                 title={`${t("Hintergrund", "Background")}: ${sprache === "en" ? g.titelEn : g.titel}`}
                 onClick={() =>
@@ -379,6 +393,7 @@ function SeiteDarstellung() {
                   key={a.id}
                   type="button"
                   className="akzent-punkt"
+                  data-testid={`darstellung-akzent-${a.id}`}
                   aria-label={name}
                   title={name}
                   aria-pressed={akzentWert === a.id}
@@ -434,6 +449,7 @@ function SeiteDarstellung() {
           <Wahl
             name={t("Dichte", "Density")}
             wert={d.dichte}
+            testIdPrefix="darstellung-dichte"
             optionen={[
               { wert: "normal", titel: t("Normal", "Normal") },
               { wert: "kompakt", titel: t("Kompakt", "Compact") },
