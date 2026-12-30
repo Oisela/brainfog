@@ -424,19 +424,28 @@ describe("Kachel loesungsblatt", () => {
       });
       await act(async () => wb.querySelector<HTMLButtonElement>('button[aria-label="Auf die Kachel zoomen"]')!.click());
 
-      const { y, k } = kam();
+      const { x, y, k } = kam();
       const kopfTop = y - kopfWeltH * k;
       // #2515 stays intact: .lb-kopf sits KACHEL_RAND below .wb-kopf/.wb-werkzeuge.
       expect(kopfTop).toBeCloseTo(wbKopfBottom + KACHEL_RAND, 1);
 
       const bar = wb.querySelector<HTMLElement>(".kachel-leiste")!;
+      const seite = bar.dataset.seite ?? (bar.classList.contains("unterhalb") ? "unten" : "oben");
+      const links = parseFloat(bar.style.left);
       const oben = parseFloat(bar.style.top);
-      const visTop = bar.classList.contains("unterhalb") ? oben : oben - 24 - 30;
-      const visBottom = visTop + 30;
+      const visTop = seite === "oben" ? oben - 8 - 30 : oben;
+      const visBottom = visTop + (seite === "rechts" || seite === "links" ? 114 : 30);
       // Clears .wb-werkzeuge (bottom 127) and the top fade mask (127 + 12 = 139).
       expect(visTop).toBeGreaterThanOrEqual(wbKopfBottom + 12);
-      // Does not cover .lb-kopf (sits strictly above kopfTop or strictly below tile top y).
-      expect(visBottom <= kopfTop || visTop >= y).toBe(true);
+      // Strictly outside the solution sheet tile and .lb-kopf (FB3398: never over tile content).
+      const kachelRechts = x + tileW * k;
+      const kachelUnten = y + tileH * k;
+      const aussen =
+        (seite === "oben" && visBottom <= kopfTop) ||
+        (seite === "unten" && visTop >= kachelUnten + 8) ||
+        (seite === "rechts" && links >= kachelRechts + 8) ||
+        (seite === "links" && links <= x - 8);
+      expect(aussen).toBe(true);
       expect(visBottom).toBeLessThanOrEqual(vh);
     } finally {
       HTMLElement.prototype.getBoundingClientRect = origRect;

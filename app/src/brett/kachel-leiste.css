@@ -12,6 +12,16 @@
 .kachel-leiste.unterhalb {
   transform: translate(-50%, 0);
 }
+.kachel-leiste.rechts {
+  transform: translate(0, 0);
+}
+.kachel-leiste.links {
+  transform: translate(-100%, 0);
+}
+.kachel-leiste.rechts .kachel-leiste-knoepfe,
+.kachel-leiste.links .kachel-leiste-knoepfe {
+  flex-direction: column;
+}
 .kachel-leiste-knoepfe,
 .kachel-farben {
   display: flex;
@@ -47,6 +57,19 @@
   position: absolute;
   top: 100%;
   margin-top: var(--s1);
+}
+.kachel-leiste.rechts .kachel-farben,
+.kachel-leiste.links .kachel-farben {
+  top: 0;
+  margin-top: 0;
+  display: grid;
+  grid-template-columns: repeat(4, var(--s6));
+}
+.kachel-leiste.rechts .kachel-farben {
+  right: calc(100% + var(--s1));
+}
+.kachel-leiste.links .kachel-farben {
+  left: calc(100% + var(--s1));
 }
 .kachel-farbpunkt {
   display: block;

@@ -872,12 +872,14 @@ pub async fn tutor_uebung_zeitdruck(
     state: State<'_, AppState>,
     tutor: State<'_, TutorState>,
     brett: String,
-    kontext: FreiKontext,
+    mut kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
 ) -> Result<FreiErgebnis, String> {
     let vault = aktueller_vault(&state)?;
     let auftrag = uebung::zeitdruck(&vault, &brett, Local::now().fixed_offset())
         .map_err(|e| e.to_string())?;
+    // `uebung::zeitdruck` advances `wb_schritt` to the next sub-task before `frage_runde` runs.
+    kontext.loesung_freigegeben = true;
     frage_runde(
         app,
         state,

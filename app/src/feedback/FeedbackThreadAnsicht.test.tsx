@@ -297,6 +297,180 @@ describe("2-Wege-Feedback-Entwicklermodus (#2746)", () => {
     });
     expect(api.queueFlushen).toHaveBeenCalledTimes(1);
   });
+
+  it("sendet Kurznotiz bei A/B/C-Vorschau auch nach Tab-Wechsel in einem Klick mit und bestätigt beides (#3395)", async () => {
+    const api = baueMockApi();
+    await act(async () => {
+      root.render(<FeedbackThreadAnsicht api={api} />);
+    });
+
+    const notizFeld = host.querySelector<HTMLInputElement>('[data-testid="notiz-e-vs-1"]')!;
+    const hinweis = host.querySelector<HTMLElement>('[data-testid="notiz-hinweis-e-vs-1"]');
+    expect(hinweis?.textContent).toContain("Variante A");
+    expect(hinweis?.textContent).toContain("Kurznotiz");
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(notizFeld, "  Bitte Symbol oben links  ");
+      notizFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // Switching from A to C keeps the typed note and updates the visible target variant.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="variante-tab-C"]')?.click();
+    });
+    expect(notizFeld.value).toBe("  Bitte Symbol oben links  ");
+    const bauenKnopf = host.querySelector<HTMLButtonElement>('[data-testid="aktion-so-bauen-e-vs-1"]')!;
+    expect(bauenKnopf.textContent).toBe("So bauen (C)");
+    expect(host.querySelector('[data-testid="notiz-hinweis-e-vs-1"]')?.textContent).toContain(
+      "Variante C",
+    );
+    expect(host.querySelector('[data-testid="notiz-hinweis-e-vs-1"]')?.hasAttribute("data-aktiv")).toBe(
+      true,
+    );
+
+    await act(async () => {
+      bauenKnopf.click();
+    });
+    expect(api.antworten).toHaveBeenCalledTimes(1);
+    expect(api.antworten).toHaveBeenCalledWith(
+      expect.objectContaining({
+        feedback_id: "fb-1",
+        antwort_auf: "e-vs-1",
+        aktion: "so-bauen",
+        ausgewaehlte_option: "C",
+        freitext: "Bitte Symbol oben links",
+      }),
+      false,
+    );
+    expect(host.querySelector('[data-testid="feedback-dev-meldung"]')?.textContent).toContain(
+      "„So bauen“ (C, mit Kurznotiz) gespeichert.",
+    );
+  });
+
+  it("sendet Kurznotiz beim Direktklick auf A/B/C-Rückfrage-Option sofort und vor dem nächsten Render mit (#3395)", async () => {
+    const abcThread: FeedbackThread = {
+      feedback_id: "fb-abc",
+      titel: "A/B/C-Auswahl mit Zusatztext",
+      status: "in-arbeit",
+      eintraege: [
+        {
+          id: "e-abc-1",
+          art: "rueckfrage",
+          erstellt: "2026-12-30T10:00:00Z",
+          text: "Welche Variante soll es sein?",
+          optionen: ["A", "B", "C"],
+        },
+      ],
+      offene_rueckfragen: 1,
+      offene_vorschauen: 0,
+      benoetigt_aufmerksamkeit: true,
+    };
+    const api = baueMockApi({ threadsLaden: vi.fn(async () => [abcThread]) });
+    await act(async () => {
+      root.render(<FeedbackThreadAnsicht api={api} />);
+    });
+
+    const notizFeld = host.querySelector<HTMLInputElement>('[data-testid="notiz-e-abc-1"]')!;
+    const optionB = host.querySelector<HTMLButtonElement>('[data-testid="option-B"]')!;
+    // Note input sits visually before the 1-click option buttons so users see both belong together.
+    expect(
+      Boolean(notizFeld.compareDocumentPosition(optionB) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+    expect(host.querySelector('[data-testid="notiz-hinweis-e-abc-1"]')?.textContent).toContain(
+      "Kurznotiz",
+    );
+
+    // Input and click in the exact same act() tick before React commits a re-render.
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(notizFeld, "aber mit größerem Abstand");
+      notizFeld.dispatchEvent(new Event("input", { bubbles: true }));
+      optionB.click();
+    });
+
+    expect(api.antworten).toHaveBeenCalledTimes(1);
+    expect(api.antworten).toHaveBeenCalledWith(
+      expect.objectContaining({
+        feedback_id: "fb-abc",
+        antwort_auf: "e-abc-1",
+        aktion: "so-bauen",
+        ausgewaehlte_option: "B",
+        freitext: "aber mit größerem Abstand",
+      }),
+      false,
+    );
+    expect(host.querySelector('[data-testid="feedback-dev-meldung"]')?.textContent).toContain(
+      "„So bauen“ (B, mit Kurznotiz) gespeichert.",
+    );
+  });
+
+  it("behält Kurznotiz bei Fehler und sendet sie im Offline-Modus gemeinsam mit der Option (#3395)", async () => {
+    const antworten = vi
+      .fn<FeedbackThreadApi["antworten"]>()
+      .mockRejectedValueOnce(new Error("Netzwerkfehler"))
+      .mockResolvedValueOnce({
+        antwort_id: "antw-offline-1",
+        sofort_gespeichert: false,
+        in_warteschlange: true,
+        eintrag: {
+          id: "antw-offline-1",
+          art: "nutzer-antwort",
+          erstellt: "2026-12-30T10:05:00Z",
+          text: "Kurzer Zusatz",
+          aktion: "so-bauen",
+          ausgewaehlte_option: "Unten",
+          antwort_auf: "e-rf-1",
+          ausstehend: true,
+        },
+      });
+    const api = baueMockApi({ antworten });
+    await act(async () => {
+      root.render(<FeedbackThreadAnsicht api={api} />);
+    });
+
+    const notizFeld = host.querySelector<HTMLInputElement>('[data-testid="notiz-e-rf-1"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(notizFeld, "Kurzer Zusatz");
+      notizFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // First attempt fails -> note must remain intact.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="option-Unten"]')?.click();
+    });
+    expect(host.querySelector('[data-testid="feedback-dev-fehler"]')?.textContent).toContain(
+      "Netzwerkfehler",
+    );
+    expect(notizFeld.value).toBe("Kurzer Zusatz");
+
+    // Second attempt offline -> both option and note are queued together.
+    const alterOnline = navigator.onLine;
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    try {
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="option-Unten"]')?.click();
+      });
+    } finally {
+      Object.defineProperty(navigator, "onLine", { value: alterOnline, configurable: true });
+    }
+
+    expect(antworten).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        feedback_id: "fb-1",
+        antwort_auf: "e-rf-1",
+        aktion: "so-bauen",
+        ausgewaehlte_option: "Unten",
+        freitext: "Kurzer Zusatz",
+      }),
+      true,
+    );
+    expect(host.querySelector('[data-testid="feedback-dev-meldung"]')?.textContent).toContain(
+      "„So bauen“ (Unten, mit Kurznotiz) in Offline-Warteschlange gespeichert.",
+    );
+    expect(notizFeld.value).toBe("");
+  });
 });
 
 describe("Status-Filter und Live-Suche der Threads", () => {

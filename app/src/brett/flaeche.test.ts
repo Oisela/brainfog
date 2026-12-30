@@ -56,7 +56,9 @@ describe("Gruppen und Einrasten (0.8.9, A6)", () => {
       wer: "ich",
       element: { art: "pdf", id: "P", ziel: "KENNUNG", x: 11, y: 5, b: 56, h: 76 },
     });
-    expect(dateiKachel("notiz", "K", 0, 0, "N")).toMatchObject({ element: { art: "notiz", b: 40, h: 28 } });
+    expect(dateiKachel("notiz", "K", 0, 0, "N")).toMatchObject({ element: { art: "notiz", b: 60, h: 85 } });
+    const notizEl = dateiKachel("notiz", "K", 0, 0, "N").element as { b: number; h: number };
+    expect(Math.abs(notizEl.h / notizEl.b - 297 / 210)).toBeLessThan(0.01);
     expect(dateiKachel("brett", "B", 0, 0, "W")).toMatchObject({ element: { art: "brett", b: 40, h: 28 } });
     expect(webKachel("https://example.org", 0, 0, "U")).toMatchObject({ element: { art: "web", b: 40, h: 30 } });
   });

@@ -8,6 +8,8 @@
 # 5. Grenze für position_fixed erhöht -> erfolgreich (Exit-Code 0).
 # 6. Issue-Nummern und Hex-Werte in Kommentaren zählen nicht als Hex-Farbe.
 # 7. Eine echte Hex-Farbe neben einem Kommentar zählt weiter, mit richtiger Zeilennummer.
+# 11. rem, Großbuchstaben, !important, hsl() und undefinierte Variablen: Erlaubtes zählt nicht, Verstöße
+#     auch über mehrere Zeilen.
 set -euo pipefail
 
 SKRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ui-pruefe.sh"
@@ -177,6 +179,72 @@ if "$SKRIPT" --grenzen="$TMP_DIR/fehlt.grenzen" "$CSS_DIR" >/dev/null 2>&1; then
   echo "FEHLER: fehlende Grenzendatei hätte fehlschlagen müssen." >&2
   exit 1
 fi
+
+# 11. Fall: die mehrzeiligen Regeln. Erlaubtes zählt nicht, jeder Verstoß genau einmal und mit seiner Zeile.
+rm -rf "$CSS_DIR"/*
+printf '%s=0\n' masse_rem grossbuchstaben important farben_hsl var_undefiniert > "$GRENZEN"
+cat <<'EOF' > "$CSS_DIR/erlaubt.css"
+/* margin: 1rem; text-transform: uppercase; color: hsl(1 2% 3%) !important; var(--fehlt) */
+@property --registriert { syntax: "*"; inherits: false; }
+.a {
+  --hier: 1rem;
+  width: 2rem;
+  padding: calc(var(--fehlt, 0rem) + var(--hier));
+  margin: var(--aus-ts) var(--fehlt, var(--registriert));
+  gap: var(--reihe3);
+  text-transform: none;
+  content: "font-size: 1rem; hsl(1) uppercase var(--fehlt)";
+}
+:root[data-anim="aus"] *,
+:root[data-anim="aus"] :is(.b, .c)::before {
+  transition: none !important;
+}
+@media (max-width: 900px) {
+  :root[data-anim="aus"] .d { animation: none !important; }
+}
+EOF
+cat <<'EOF' > "$CSS_DIR/stil.tsx"
+// "--kommentar"
+export const a = <i style={{ "--aus-ts": "1px", [`--reihe${n}`]: 1, color: "var(--nur-benutzt)" }} />;
+EOF
+if ! AUSGABE=$("$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" 2>&1); then
+  echo "FEHLER: ui-pruefe.sh meldet Erlaubtes als Verstoß:" >&2
+  echo "$AUSGABE" >&2
+  exit 1
+fi
+
+cat <<'EOF' > "$CSS_DIR/verstoss.css"
+.a {
+  margin:
+    var(--s1)
+    -.5rem;
+  row-gap: 1rem; font: 600 0.7rem/1 var(--sans);
+  text-transform:
+    uppercase;
+  color: hsl(1 2% 3%); background: hsla(1, 2%, 3%, 0.5);
+  padding: var(--fehlt) var(--ersatz, var( --kommentar ));
+  color: var(--nur-benutzt);
+}
+:root[data-anim="aus"] .b, .c { transition: none !important; }
+.d:not(:root[data-anim="aus"] .e) { width: 0 ! important; }
+EOF
+if AUSGABE=$("$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" 2>&1); then
+  echo "FEHLER: ui-pruefe.sh hätte bei den mehrzeiligen Regeln fehlschlagen müssen." >&2
+  exit 1
+fi
+for erwartet in masse_rem:3 grossbuchstaben:1 important:2 farben_hsl:2 var_undefiniert:3; do
+  if ! grep -qF "Grenze überschritten für ${erwartet%:*} (${erwartet#*:} > 0)" <<< "$AUSGABE"; then
+    echo "FEHLER: ui-pruefe.sh hätte für ${erwartet%:*} genau ${erwartet#*:} Verstöße melden müssen:" >&2
+    echo "$AUSGABE" >&2
+    exit 1
+  fi
+done
+for stelle in 2:margin 5:row-gap 5:font 6:text-transform '8:hsl(' '9:var(--fehlt)' '9:var(--kommentar)' '10:var(--nur-benutzt)' '12: transition' '13: width'; do
+  if ! grep -qF "verstoss.css:$stelle" <<< "$AUSGABE"; then
+    echo "FEHLER: ui-pruefe.sh nennt '$stelle' in verstoss.css nicht." >&2
+    exit 1
+  fi
+done
 
 echo "Selbsttest ui-pruefe.sh erfolgreich (alle CSS-Regeln, Kommentare, tokens.css und position:fixed-Ausnahmen geprüft)."
 exit 0

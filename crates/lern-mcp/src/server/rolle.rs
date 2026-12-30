@@ -47,9 +47,6 @@ fn wahl_aus(namen: &[String]) -> Vec<Skill> {
     skills::waehle(&refs)
 }
 
-/// No way from the motor into the app yet: the card would be checked and then seen by nobody.
-const OHNE_WEG: &[&str] = &["karte_zeigen"];
-
 /// Writes in this run of the server. The motor starts one per answer, so the limits per answer of
 /// [`TutorKasten`] hold here per run.
 struct Zaehler {
@@ -66,27 +63,24 @@ fn werkzeug_liste(
     kein_zeige_pdf: bool,
     aktive_skills: &[String],
 ) -> Vec<Tool> {
-    let mut tools: Vec<Tool> = profil
-        .werkzeuge(&wahl_aus(aktive_skills))
-        .into_iter()
-        .filter(|w| {
-            !OHNE_WEG.contains(&w.name)
-                && !(ohne_buehne && w.klasse == Klasse::Zeigen)
-                && !(kein_zeige_pdf && w.name == "zeige_pdf")
-        })
-        .map(|w| {
-            let schema = match w.def().schema {
-                Value::Object(o) => o,
-                _ => Default::default(),
-            };
-            let lesen = w.klasse == Klasse::Lesen;
-            let hinweise =
-                ToolAnnotations::from_raw(None, Some(lesen), Some(false), Some(lesen), Some(false));
-            Tool::new(w.name, w.beschreibung, Arc::new(schema)).annotate(hinweise)
-        })
-        .collect();
-    tools.sort_by(|a, b| a.name.cmp(&b.name));
-    tools
+    crate::tutor::mcp_rolle_werkzeuge(
+        profil,
+        &wahl_aus(aktive_skills),
+        ohne_buehne,
+        kein_zeige_pdf,
+    )
+    .into_iter()
+    .map(|w| {
+        let schema = match w.def().schema {
+            Value::Object(o) => o,
+            _ => Default::default(),
+        };
+        let lesen = w.klasse == Klasse::Lesen;
+        let hinweise =
+            ToolAnnotations::from_raw(None, Some(lesen), Some(false), Some(lesen), Some(false));
+        Tool::new(w.name, w.beschreibung, Arc::new(schema)).annotate(hinweise)
+    })
+    .collect()
 }
 
 /// Dynamic tutor MCP server (`lern-mcp --rolle tutor [--skill ...]`) whose active skill set starts

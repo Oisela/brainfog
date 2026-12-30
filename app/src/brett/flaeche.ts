@@ -76,8 +76,9 @@ export function titelNeu(g: GruppeEl, text: string): BrettEreignis | null {
   return !t || t === (g.titel ?? GRUPPE) ? null : { art: "brett_aendere", wer: "ich", id: g.id, felder: { titel: t } };
 }
 
-/** Harmonized default sizes of new tiles laid from the menu, in units (1 unit = 10 px at 100 %; #2451). */
-const GROESSE = { notiz: [40, 28], pdf: [56, 76], brett: [40, 28], tafel: [96, 54] } as const;
+/** Harmonized default sizes of new tiles laid from the menu, in units (1 unit = 10 px at 100 %; #2451).
+ * Notes (`.md` imports) use A4 portrait (60 × 85 -> 600 × 850 px), matching solution sheets (`blatt.rs`). */
+const GROESSE = { notiz: [60, 85], pdf: [56, 76], brett: [40, 28], tafel: [96, 54] } as const;
 
 /** A note, a PDF or a whiteboard from the Cortex as a tile with `wer: ich`, its top left at world pixel (px, py). */
 export function dateiKachel(art: keyof typeof GROESSE, ziel: string, px: number, py: number, id: string): BrettEreignis {

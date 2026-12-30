@@ -6,6 +6,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Instant;
 
+use lern_core::assembler_abgleich::{
+    baue_praefix_balken, baue_verlauf_buchhaltung, buchhaltung_aus_kandidaten,
+    schaetze_prompt_tokens, serialisiere_nachrichten_fuer_praefix,
+    serialisiere_werkzeuge_fuer_praefix, verdict_aus_no_spoiler, verdicts_aus_didaktik_guardrail,
+    AssemblerVorlauf, GedaechtnisId, KandidatEintrag, KandidatStatus, ZugAssemblerBericht,
+};
 use lern_core::dialog::{
     datenblock, Bitte, Ergebnis, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, WerkzeugDef,
     Werkzeugkasten, Zug,
@@ -16,6 +22,7 @@ use lern_core::ki::{self, OhneLektion};
 use lern_core::korrektur::Foto;
 use lern_core::redemenge;
 use lern_core::skills::{self, Klasse, Skill};
+use lern_core::tutor_eval::{Modus, TutorKontext};
 use lern_core::Vault;
 use serde::Serialize;
 
@@ -125,6 +132,9 @@ pub struct FreiAntwort {
     pub runden: Vec<Rundenzeit>,
     /// Concrete stop reason or abort cause when a turn ended abnormally or without text (VR1821).
     pub stop_grund: Option<String>,
+    /// Productive G1–G6 accounting, prefix token bar, and steering verdicts of this turn (0.8.90, GB-02).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assembler_bericht: Option<ZugAssemblerBericht>,
 }
 
 /// Every call needs an answer. A round may bring several calls (`Wahl::Parallel`, Gemini always);
@@ -295,6 +305,8 @@ pub struct FreiOptionen<'a> {
     /// Optional deterministic didactic policy state (D1/D1b): appends `# Didaktik-Regie` last,
     /// logs output guardrail findings, and emits cleaned text on buffered turns.
     pub didaktik: Option<&'a DidaktikState>,
+    /// Optional pre-collected productive candidates, script section, and verdicts (0.8.90, GB-02).
+    pub assembler_vorlauf: Option<&'a AssemblerVorlauf>,
 }
 
 fn sammle_werkzeuge<K: Werkzeugkasten>(
@@ -473,14 +485,53 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         }
     }
     let nutzer = skills::gemerkt_fuer_kontext(vault, kontext);
-    let mut system = skills::system_text_schichten(wahl, "", &nutzer);
+    let (mut system, mut asm_kandidaten, mut asm_verdicts) =
+        skills::system_text_schichten_mit_bericht(wahl, "", &nutzer);
     // Keep the Redemenge block deterministic so prompt caches stay warm across turns.
-    system.push_str(&redemenge::lies(vault).abschnitt(false));
+    let redemenge_block = redemenge::lies(vault).abschnitt(false);
+    if !redemenge_block.is_empty() {
+        asm_kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G3,
+            quelle: "redemenge".into(),
+            titel: "Redemenge-Stil".into(),
+            status: KandidatStatus::Geladen,
+            tokens: schaetze_prompt_tokens(redemenge_block.len()),
+            grund: None,
+            detail: None,
+        });
+        system.push_str(&redemenge_block);
+    }
     if !optionen.system_zusatz.is_empty() {
         system.push_str(optionen.system_zusatz);
     }
     // Always append statically from turn 1 (~50 tokens) so turn 1 -> turn 2 never busts the cache.
     system.push_str(VERLAUF_HINWEIS);
+    if let Some(vorlauf) = optionen.assembler_vorlauf {
+        asm_kandidaten.extend(vorlauf.kandidaten.iter().cloned());
+        asm_verdicts.extend(vorlauf.verdicts.iter().cloned());
+    }
+    let (verlauf_hashes, verlauf_kand) = baue_verlauf_buchhaltung(
+        verlauf
+            .iter()
+            .map(|a| (a.frage.as_str(), a.antwort.as_str())),
+    );
+    asm_kandidaten.extend(verlauf_kand);
+    if let Some(didaktik) = optionen.didaktik {
+        let regie = didaktik.system_regie();
+        asm_kandidaten.push(KandidatEintrag {
+            gedaechtnis: GedaechtnisId::G5,
+            quelle: "didaktik_policy".into(),
+            titel: format!(
+                "Phase {}/5 ({})",
+                didaktik.phase.nummer(),
+                didaktik.phase.name()
+            ),
+            status: KandidatStatus::Geladen,
+            tokens: schaetze_prompt_tokens(regie.len()),
+            grund: None,
+            detail: None,
+        });
+    }
     let zusatz_def = optionen.zusatz_werkzeug.as_ref().map(|z| z.def());
     let mut bitte = Bitte {
         system,
@@ -488,6 +539,26 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         werkzeuge: sammle_werkzeuge(kasten, zusatz_def.as_ref()),
         wahl: Wahl::Parallel,
     };
+    let skript_bytes: &[u8] = optionen
+        .assembler_vorlauf
+        .map(|v| v.skript_text.as_bytes())
+        .unwrap_or(&[]);
+    let anfang_verlauf_len = bitte.nachrichten.len().saturating_sub(1);
+    let verlauf_bytes =
+        serialisiere_nachrichten_fuer_praefix(&bitte.nachrichten[..anfang_verlauf_len]);
+    let aktueller_zug_bytes = bitte
+        .nachrichten
+        .get(anfang_verlauf_len)
+        .map(|n| serialisiere_nachrichten_fuer_praefix(std::slice::from_ref(n)))
+        .unwrap_or_default();
+    let initial_tools_bytes = serialisiere_werkzeuge_fuer_praefix(&bitte.werkzeuge);
+    let mut praefix_balken = baue_praefix_balken(
+        &initial_tools_bytes,
+        bitte.system.as_bytes(),
+        skript_bytes,
+        &verlauf_bytes,
+        &aktueller_zug_bytes,
+    );
     let version = skills::version_von(wahl);
     let mut gesamt = String::new();
     let mut kosten_usd = 0.0;
@@ -530,6 +601,14 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         let neue_werkzeuge = sammle_werkzeuge(kasten, zusatz_def.as_ref());
         if neue_werkzeuge != bitte.werkzeuge {
             warmer_praefix = 0;
+            let tools_bytes = serialisiere_werkzeuge_fuer_praefix(&neue_werkzeuge);
+            praefix_balken = baue_praefix_balken(
+                &tools_bytes,
+                bitte.system.as_bytes(),
+                skript_bytes,
+                &verlauf_bytes,
+                &aktueller_zug_bytes,
+            );
         }
         bitte.werkzeuge = neue_werkzeuge;
         bitte.wahl = if runde + 1 == FREI_MAX_RUNDEN {
@@ -627,10 +706,17 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             if let Some(didaktik) = optionen.didaktik.filter(|_| didaktik_aktiv) {
                 // Internal diagnostics: `warnungen` of the turn would show in the chat.
                 let bericht = didaktik_policy::pruefe_ausgabe(&zug.text, didaktik);
+                let umgeschrieben = ausgabe_text.is_some() && bericht.bereinigter_text != zug.text;
+                asm_verdicts.extend(verdicts_aus_didaktik_guardrail(
+                    &zug.text,
+                    &bericht,
+                    didaktik,
+                    umgeschrieben,
+                ));
                 for w in bericht.warnungen() {
                     lern_core::applog::schreibe(vault, "Didaktik-Guardrail", &w);
                 }
-                if ausgabe_text.is_some() && bericht.bereinigter_text != zug.text {
+                if umgeschrieben {
                     ausgabe_text = (!bericht.bereinigter_text.trim().is_empty())
                         .then_some(bericht.bereinigter_text);
                 }
@@ -895,6 +981,11 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     {
         gesamt = FREI_OHNE_ANTWORT.to_string();
         text(FREI_OHNE_ANTWORT);
+        for v in &mut asm_verdicts {
+            if v.regel == "didaktik:pseudofrage_entfernt" && v.nachher.as_deref() == Some("") {
+                v.nachher = Some(FREI_OHNE_ANTWORT.to_string());
+            }
+        }
     }
     let stop_grund = if (vorbereiten && gesamt.trim().is_empty()) || abbruch.is_some() {
         let grund = diagnose_grund(
@@ -917,6 +1008,29 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     } else {
         None
     };
+    if !vorbereiten && !gesamt.trim().is_empty() {
+        let vorlauf = optionen.assembler_vorlauf;
+        let no_spoiler_ctx = TutorKontext {
+            fach: vorlauf.map(|v| v.fach.clone()).unwrap_or_default(),
+            modus: vorlauf
+                .and_then(|v| v.no_spoiler_modus)
+                .unwrap_or(Modus::Erklaeren),
+            sprachmodus: vorlauf.is_some_and(|v| v.sprachmodus),
+            letzter_nutzerzug: frage_text.to_string(),
+            werkzeuge: bitte.werkzeuge.iter().map(|w| w.name.clone()).collect(),
+            loesung_freigegeben: vorlauf.is_some_and(|v| v.loesung_freigegeben),
+            endergebnis: vorlauf.and_then(|v| v.endergebnis.clone()),
+            hinweis_stufe: vorlauf.map_or(0, |v| v.hinweis_stufe),
+        };
+        asm_verdicts.push(verdict_aus_no_spoiler(&no_spoiler_ctx, &gesamt));
+    }
+    let assembler_bericht = Some(ZugAssemblerBericht {
+        gedaechtnisse: buchhaltung_aus_kandidaten(asm_kandidaten),
+        praefix_balken,
+        verlauf_hashes,
+        verdicts: asm_verdicts,
+        cache_diff: None,
+    });
     Ok(FreiAntwort {
         text: gesamt,
         abgelehnt,
@@ -926,6 +1040,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         modell,
         runden,
         stop_grund,
+        assembler_bericht,
     })
 }
 
@@ -1046,6 +1161,34 @@ mod tests {
 
         assert_eq!(r.text, "Es gilt $$F = m a$$.");
         assert_eq!(*empfangen.lock().unwrap(), vec!["Es gilt $$F = m a$$."]);
+        let asm = r
+            .assembler_bericht
+            .as_ref()
+            .expect("productive FreiAntwort must carry ZugAssemblerBericht");
+        assert_eq!(asm.gedaechtnisse.len(), 6);
+        assert_eq!(asm.praefix_balken.len(), 5);
+        assert_eq!(
+            asm.praefix_balken.iter().map(|b| b.id).collect::<Vec<_>>(),
+            vec![
+                lern_core::assembler_abgleich::PraefixAbschnittId::Tools,
+                lern_core::assembler_abgleich::PraefixAbschnittId::System,
+                lern_core::assembler_abgleich::PraefixAbschnittId::Skript,
+                lern_core::assembler_abgleich::PraefixAbschnittId::Verlauf,
+                lern_core::assembler_abgleich::PraefixAbschnittId::AktuellerZug,
+            ]
+        );
+        assert!(asm.verdicts.iter().any(|v| {
+            v.aktion == lern_core::assembler_abgleich::SteuerungsAktion::Rewrite
+                && v.vorher.as_deref() == Some("Es gilt $$F = m a$$. Alles klar?")
+                && v.nachher.as_deref() == Some("Es gilt $$F = m a$$.")
+        }));
+        assert!(asm.verdicts.iter().any(|v| {
+            v.aktion == lern_core::assembler_abgleich::SteuerungsAktion::Block
+                && v.regel == "didaktik:formel_gate_verletzt"
+        }));
+        assert!(asm.verdicts.iter().any(|v| {
+            v.quelle == lern_core::assembler_abgleich::SteuerungsQuelle::NoSpoilerGuardrail
+        }));
         let log = std::fs::read_to_string(lern_core::applog::pfad(&v)).unwrap();
         assert!(log.contains("Formel trotz gesperrtem Gate"), "{log}");
         assert!(log.contains("Pseudofrage entfernt"), "{log}");
@@ -1077,6 +1220,47 @@ mod tests {
         assert!(!r_leer.text.contains("Alles klar?"), "{}", r_leer.text);
         assert_eq!(r_leer.text, FREI_OHNE_ANTWORT);
         assert_eq!(*empfangen_leer.lock().unwrap(), vec![FREI_OHNE_ANTWORT]);
+        let asm_leer = r_leer.assembler_bericht.as_ref().unwrap();
+        assert!(asm_leer.verdicts.iter().any(|v| {
+            v.aktion == lern_core::assembler_abgleich::SteuerungsAktion::Rewrite
+                && v.regel == "didaktik:pseudofrage_entfernt"
+                && v.vorher.as_deref() == Some("Alles klar?")
+                && v.nachher.as_deref() == Some(FREI_OHNE_ANTWORT)
+        }));
+
+        // Unbuffered streaming turn: raw text already streamed -> never claim REWRITE.
+        let empfangen_stream = Arc::new(Mutex::new(Vec::<String>::new()));
+        let empfangen_stream_cb = Arc::clone(&empfangen_stream);
+        let spion_stream = ChunkSpion {
+            chunks: vec!["Ein Körper trägt Impuls. ".into(), "Alles klar?".into()],
+        };
+        let r_stream = frei_zug_mit_optionen(
+            &spion_stream,
+            &v,
+            &mut kasten,
+            &wahl,
+            "",
+            &verlauf,
+            "Erkläre mir Impuls kurz.",
+            &[],
+            FreiOptionen {
+                didaktik: Some(&state),
+                ..FreiOptionen::default()
+            },
+            &mut move |d| empfangen_stream_cb.lock().unwrap().push(d.to_string()),
+        )
+        .await
+        .unwrap();
+        assert!(r_stream.text.contains("Alles klar?"), "{}", r_stream.text);
+        let asm_stream = r_stream.assembler_bericht.as_ref().unwrap();
+        assert!(asm_stream
+            .verdicts
+            .iter()
+            .all(|v| v.aktion != lern_core::assembler_abgleich::SteuerungsAktion::Rewrite));
+        assert!(asm_stream
+            .verdicts
+            .iter()
+            .any(|v| v.regel == "didaktik:pseudofrage_beobachtet"));
     }
 
     #[tokio::test]
@@ -1249,6 +1433,7 @@ mod tests {
                     "\n\n# A/B-Wahlen\n<daten art=\"ab_wahlen\">\n- G2 optik: Variante A\n</daten>",
                 zusatz_werkzeug: Some(&mut denker),
                 didaktik: Some(&didaktik),
+                ..FreiOptionen::default()
             },
             &mut |_| {},
         )

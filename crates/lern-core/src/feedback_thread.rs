@@ -2118,6 +2118,11 @@ mod tests {
         assert_eq!(thread.eintraege[4].id, "antw-1");
         assert_eq!(thread.eintraege[4].aktion, Some(NutzerAktion::SoBauen));
         assert_eq!(
+            thread.eintraege[4].ausgewaehlte_option.as_deref(),
+            Some("Links")
+        );
+        assert_eq!(thread.eintraege[4].text, "Links passt perfekt.");
+        assert_eq!(
             thread.eintraege[4]
                 .auto_kontext
                 .as_ref()

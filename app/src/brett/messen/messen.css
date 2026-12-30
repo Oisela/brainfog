@@ -47,7 +47,7 @@
   background: none;
   border: 0;
   color: var(--muted);
-  font-size: 1.35rem;
+  font-size: var(--t-xl);
   line-height: 1;
   cursor: pointer;
 }
@@ -128,17 +128,17 @@
 .messen-optionen {
   display: flex;
   flex-direction: column;
-  gap: 0.375rem;
+  gap: var(--s2);
 }
 .messen-option {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 0.625rem;
+  gap: var(--s3);
   width: 100%;
   box-sizing: border-box;
   min-height: 0;
-  padding: 0.4375rem 0.6875rem;
+  padding: var(--s2) var(--s3);
   border: 1px solid var(--rule);
   border-left-width: 3px;
   border-radius: var(--r-xs);
@@ -222,7 +222,7 @@
 }
 .messen-mc-hinweis {
   margin: var(--s-fein) 0 0;
-  padding: 0.4375rem 0.625rem;
+  padding: var(--s2) var(--s3);
   border: 1px solid var(--rule);
   border-left-width: 3px;
   border-radius: var(--r-xs);
@@ -430,7 +430,7 @@
 .messen-unterfrage-feld {
   width: 100%;
   box-sizing: border-box;
-  padding: 0.3125rem var(--s2);
+  padding: var(--s1) var(--s2);
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
   background: var(--sheet);
@@ -564,7 +564,7 @@
   padding-left: var(--s4);
   display: flex;
   flex-direction: column;
-  gap: 0.1875rem;
+  gap: var(--s1);
   color: var(--ink);
 }
 .messen-zusammenfassung p {

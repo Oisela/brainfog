@@ -234,7 +234,7 @@ describe("Whiteboard Web-Kachel & Bedienung (3006, 3007, 3008, 3011)", () => {
       expect(LEISTE_ABSTAND + ueberDemNamen(NOTIZ, k)).toBeGreaterThanOrEqual(36 * k + 8);
       expect(ueberDemNamen(WEB, k)).toBe(0);
     }
-    expect(leistePlatz({ oben: 200, kachelOben: 200, kachelUnten: 400, minOben: 140, maxUnten: 720 })).toEqual({ oben: 200, unterhalb: false });
+    expect(leistePlatz({ oben: 200, kachelOben: 200, kachelUnten: 400, minOben: 140, maxUnten: 720 })).toEqual({ oben: 200, unterhalb: false, seite: "oben" });
 
     // Right-click on web tile offers Löschen and deletes it.
     await rechts(stueck("W1").querySelector(".brett-web-inhalt p")!);

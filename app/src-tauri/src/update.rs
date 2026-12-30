@@ -31,6 +31,9 @@ fn vault_pfad(state: &AppState, stand: &UpdateStand) -> Option<PathBuf> {
         .or_else(|| stand.vault.as_ref().map(|o| PathBuf::from(&o.pfad)))
 }
 
+/// Delay before a fast-path start refreshes the vault baseline in the background.
+const BASIS_VERZOEGERUNG: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub fn start_in(
     state: &AppState,
     datei: &Path,
@@ -39,6 +42,17 @@ pub fn start_in(
     jetzt: DateTime<FixedOffset>,
 ) -> StartBericht {
     let stand = UpdateStand::lade(datei);
+    start_in_mit_stand(state, stand, datei, basis, version, jetzt)
+}
+
+fn start_in_mit_stand(
+    state: &AppState,
+    stand: UpdateStand,
+    datei: &Path,
+    basis: &Path,
+    version: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> StartBericht {
     let pfad = vault_pfad(state, &stand);
     let pruefung = pfad
         .as_deref()
@@ -62,6 +76,66 @@ pub fn start_in(
         eprintln!("Update-Stand nicht gespeichert: {e}");
     }
     bericht
+}
+
+/// Fast path when `version` already ran without an open finding: returns the cached report
+/// without scanning the vault and signals `true` so the caller defers the baseline refresh.
+fn start_oder_schnell(
+    state: &AppState,
+    datei: &Path,
+    basis: &Path,
+    version: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> (StartBericht, bool) {
+    let stand = UpdateStand::lade(datei);
+    if let Some(bericht) = startpruefung::schneller_bericht(&stand, version) {
+        return (bericht, true);
+    }
+    (
+        start_in_mit_stand(state, stand, datei, basis, version, jetzt),
+        false,
+    )
+}
+
+async fn start_async<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    datei: PathBuf,
+    basis: PathBuf,
+    version: String,
+    jetzt: DateTime<FixedOffset>,
+    verzoegerung: std::time::Duration,
+) -> Result<(StartBericht, Option<tauri::async_runtime::JoinHandle<()>>), String> {
+    let app_clone = app.clone();
+    let datei_clone = datei.clone();
+    let basis_clone = basis.clone();
+    let version_clone = version.clone();
+    let (bericht, nachholen) = tauri::async_runtime::spawn_blocking(move || {
+        start_oder_schnell(
+            &tauri::Manager::state::<AppState>(&app_clone),
+            &datei_clone,
+            &basis_clone,
+            &version_clone,
+            jetzt,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let hintergrund = nachholen.then(|| {
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(verzoegerung).await;
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                let _ = start_in(
+                    &tauri::Manager::state::<AppState>(&app),
+                    &datei,
+                    &basis,
+                    &version,
+                    Local::now().fixed_offset(),
+                );
+            })
+            .await;
+        })
+    });
+    Ok((bericht, hintergrund))
 }
 
 /// Start parameter that goes back to the previous version at once: the way out when even the
@@ -517,18 +591,20 @@ fn wiederherstellen_err(sprache: &str, e: lern_core::Error) -> String {
 // async: the check reads every lesson; listing and restoring run git and verify bundles.
 
 #[tauri::command]
-pub async fn update_start(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<StartBericht, String> {
+pub async fn update_start(app: tauri::AppHandle) -> Result<StartBericht, String> {
+    let datei = stand_datei(&app)?;
+    let basis = backup_basis(&app)?;
     let version = app.package_info().version.to_string();
-    Ok(start_in(
-        &state,
-        &stand_datei(&app)?,
-        &backup_basis(&app)?,
-        &version,
+    let (bericht, _hintergrund) = start_async(
+        app,
+        datei,
+        basis,
+        version,
         Local::now().fixed_offset(),
-    ))
+        BASIS_VERZOEGERUNG,
+    )
+    .await?;
+    Ok(bericht)
 }
 
 #[tauri::command]
@@ -1343,5 +1419,122 @@ mod tests {
         assert!(kaputt_err.is_err());
         assert!(aktueller_vault(&state).is_err());
         crate::index_zuruecksetzen(&state);
+    }
+
+    #[tokio::test]
+    async fn same_version_without_finding_returns_fast_and_refreshes_baseline_in_background() {
+        let u = umgebung();
+        let state = AppState::default();
+        open_vault(&state, &u.root).unwrap();
+        // Establish baseline for 0.4.0 with a clean vault.
+        let initial = start_in(&state, &u.datei, &u.basis, "0.4.0", jetzt());
+        assert!(initial.befund.is_none());
+
+        // Add broken lessons after the initial start (content edit on the same version).
+        let lektionen = u.root.join("lektionen");
+        fs::create_dir_all(&lektionen).unwrap();
+        for i in 0..40 {
+            fs::write(
+                lektionen.join(format!("kaputt-{i:02}.md")),
+                "kein frontmatter\n",
+            )
+            .unwrap();
+        }
+
+        let app = tauri::test::mock_app();
+        tauri::Manager::manage(&app, state);
+        // Warm up the blocking pool once so thread creation is not counted against the fast path.
+        tauri::async_runtime::spawn_blocking(|| ()).await.unwrap();
+
+        let start = std::time::Instant::now();
+        let (bericht, hintergrund) = start_async(
+            app.handle().clone(),
+            u.datei.clone(),
+            u.basis.clone(),
+            "0.4.0".into(),
+            jetzt(),
+            std::time::Duration::from_millis(20),
+        )
+        .await
+        .unwrap();
+        let dauer = start.elapsed();
+
+        assert!(
+            dauer < std::time::Duration::from_millis(5),
+            "fast-return took {dauer:?}, expected < 5 ms"
+        );
+        assert!(!bericht.neue_version);
+        assert_eq!(bericht.befund, None);
+        assert_eq!(bericht.version, "0.4.0");
+        // Fast path did not scan the vault synchronously: baseline is still empty until background finishes.
+        assert!(UpdateStand::lade(&u.datei).basis.unwrap().is_empty());
+
+        let handle = hintergrund.expect("fast-return must schedule delayed baseline refresh");
+        handle.await.unwrap();
+
+        let aktualisiert = UpdateStand::lade(&u.datei);
+        assert_eq!(aktualisiert.befund, None);
+        assert!(
+            aktualisiert
+                .basis
+                .unwrap()
+                .iter()
+                .any(|f| f.starts_with("lektionen/kaputt-00.md: ")),
+            "delayed background refresh must update baseline without creating a finding"
+        );
+    }
+
+    #[tokio::test]
+    async fn version_change_and_open_finding_run_full_check_immediately_in_spawn_blocking() {
+        let u = umgebung();
+        let state = AppState::default();
+        open_vault(&state, &u.root).unwrap();
+        start_in(&state, &u.datei, &u.basis, "0.4.0", jetzt());
+
+        let lektionen = u.root.join("lektionen");
+        fs::create_dir_all(&lektionen).unwrap();
+        let kaputt = lektionen.join("kaputt.md");
+        fs::write(&kaputt, "kein frontmatter\n").unwrap();
+
+        let app = tauri::test::mock_app();
+        tauri::Manager::manage(&app, state);
+
+        // Version change: must run full check immediately and report the new error.
+        let (bericht, hintergrund) = start_async(
+            app.handle().clone(),
+            u.datei.clone(),
+            u.basis.clone(),
+            "0.5.0".into(),
+            jetzt(),
+            std::time::Duration::from_secs(60),
+        )
+        .await
+        .unwrap();
+        assert!(hintergrund.is_none());
+        assert!(bericht.neue_version);
+        assert_eq!(bericht.vorige.unwrap().version, "0.4.0");
+        let befund = bericht
+            .befund
+            .expect("version change must report new error");
+        assert!(befund
+            .neue_fehler
+            .iter()
+            .any(|f| f.starts_with("lektionen/kaputt.md: ")));
+
+        // Same version with an open finding: must also run full check immediately so fixing clears it.
+        fs::remove_file(&kaputt).unwrap();
+        let (bericht, hintergrund) = start_async(
+            app.handle().clone(),
+            u.datei.clone(),
+            u.basis.clone(),
+            "0.5.0".into(),
+            jetzt(),
+            std::time::Duration::from_secs(60),
+        )
+        .await
+        .unwrap();
+        assert!(hintergrund.is_none());
+        assert!(!bericht.neue_version);
+        assert_eq!(bericht.befund, None);
     }
 }

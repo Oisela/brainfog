@@ -228,7 +228,7 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     });
     expect(treffer().map((t) => t.textContent)).toEqual(["T3/Optik.md"]);
     await klick(treffer()[0]);
-    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "notiz", ziel: "N2", b: 40, h: 28 }) });
+    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "notiz", ziel: "N2", b: 60, h: 85 }) });
 
     // Reopening the picker hits the in-memory cache (no second brett_dateien call).
     const gelesen = () => befehl.mock.calls.filter(([b]) => b === "brett_dateien").length;
