@@ -4,9 +4,9 @@
       "id": "instant-index-v7-0890",
       "titel": "Schnellerer Suchindex v7 für große PDFs",
       "kurz": "Ohne 4-MiB-Grenze, FTS5-Schnellpfad & Index-Cache.",
-      "satz": "Der Suchindex startet dank Index-Cache und übersprungenem Vollcheck spürbar schneller, erfasst große PDFs zeilenweise ohne 4-MiB-Abbruch über den neuen FTS5-Schnellpfad und legt im Kern die Grundlage für kommendes Pre-Retrieval.",
-      "ziel": "dateien",
-      "probier": "Nutze die Suche in einem Fach mit größeren PDF-Skripten oder vielen Notizen — Treffer erscheinen zügiger.",
+      "satz": "Der Suchindex für die Tutor- und Volltextsuche startet dank Index-Cache und übersprungenem Vollcheck spürbar schneller, erfasst große PDFs zeilenweise ohne 4-MiB-Abbruch über den neuen FTS5-Schnellpfad und legt im Kern die Grundlage für kommendes Pre-Retrieval.",
+      "ziel": "tutor",
+      "probier": "Stelle dem Tutor eine Frage zu einem größeren PDF-Skript oder einer Notiz — die Volltextsuche im Hintergrund liefert Treffer zügiger.",
       "art": "feature",
       "grafik": "dokument"
     },
