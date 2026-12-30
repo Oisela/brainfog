@@ -3751,12 +3751,13 @@ mod puffer {
         }
     }
 
-    /// Taken before reading a state that [`echo_pruefen`] shall judge.
+    /// Taken before reading a state that [`echo_pruefen`] shall judge. `u64::MAX`, which no write
+    /// gets, while an own write runs: it may end before the check, with this state from before it.
     pub(super) fn echo_nummer(ordner: &Path) -> u64 {
         lock(&ECHOS)
             .iter()
             .find(|e| e.ordner == ordner)
-            .map_or(0, |e| e.nummer)
+            .map_or(0, |e| if e.laufend > 0 { u64::MAX } else { e.nummer })
     }
 
     /// Whether `stand` (`None`: unreadable), read after `vorher`, is what the last writer got back.
@@ -4124,6 +4125,34 @@ mod cache_tests {
         anhaengen_und_lesen(&v, &id, text_von("ich", "A"), zeit()).unwrap();
         assert!(NACH_SCHREIBEN.take().is_none(), "the window was entered");
         assert!(rx.recv_timeout(WACHE_SCHAUT).is_err());
+    }
+
+    #[test]
+    fn a_state_read_while_an_own_write_runs_is_never_judged_foreign() {
+        let (_d, v) = test_vault();
+        let (id, ordner) = neues_brett(&v, "Nummer");
+        for ueberlappend in [false, true] {
+            // Overlapping: the first write ends, the second still runs when `Wache` looks.
+            let erster = ueberlappend.then(|| puffer::EigenesSchreiben::beginnen(&ordner));
+            let schreibt = puffer::EigenesSchreiben::beginnen(&ordner);
+            if let Some(e) = erster {
+                e.merken(&lesen(&v, &id).unwrap());
+            }
+            let vorher = puffer::echo_nummer(&ordner);
+            let alt = lesen(&v, &id).unwrap();
+            anhaengen(&v, &id, text_von("ich", "A"), zeit()).unwrap();
+            let neu = lesen(&v, &id).unwrap();
+            schreibt.merken(&neu);
+            assert_eq!(
+                puffer::echo_pruefen(&ordner, vorher, Some(&alt)),
+                puffer::Echo::Ueberholt
+            );
+            let vorher = puffer::echo_nummer(&ordner);
+            assert_eq!(
+                puffer::echo_pruefen(&ordner, vorher, Some(&neu)),
+                puffer::Echo::Eigenes
+            );
+        }
     }
 
     #[test]
