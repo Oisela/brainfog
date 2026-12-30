@@ -3755,5 +3755,37 @@ describe("Hans' bar", () => {
         });
       }
     });
+
+    it("passes active EN language to guthabenText and RedemengeSchalter in the tutor gear popover (EN-06)", async () => {
+      const { setzeAppSprache } = await import("../../einstellungen/appSprache");
+      try {
+        zustand = {
+          ...LEER,
+          stand: {
+            ...STAND,
+            budget: {
+              budget_usd: 10,
+              ausgegeben_usd: 2.58,
+              rest_usd: 7.42,
+              zeitraum: "monat",
+              zeitraum_start: 1,
+              erneuert_am: null,
+              budget_je_verbindung: {},
+              ausgegeben_je_verbindung: {},
+            },
+          },
+        };
+        await act(async () => setzeAppSprache("en"));
+        await zeige(null, "tutor");
+        const zahnrad = box.querySelector<HTMLButtonElement>(".hans-zahnrad-knopf")!;
+        await act(async () => zahnrad.click());
+        const popover = box.querySelector<HTMLElement>(".hans-zahnrad")!;
+        expect(popover.textContent).toContain("$7.42 of $10 this month");
+        expect(popover.textContent).toContain("Verbosity");
+        expect(popover.textContent).toContain("Connections");
+      } finally {
+        await act(async () => setzeAppSprache("de"));
+      }
+    });
   });
 });

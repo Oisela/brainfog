@@ -12,6 +12,7 @@ import type {
 } from "./api";
 import { meldeAppFehler } from "../../feedback/konsole";
 import { merkeNutzerEingabe, merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
+import { leseAppSprache, uebersetze, type AppSprache } from "../../einstellungen/appSprache";
 import { enthaelt, normalisiere } from "../../lernen/liste";
 import type { Modellmeldung } from "../typen";
 
@@ -40,14 +41,14 @@ export interface GefuehrtZustand {
 
 const LEER: GefuehrtZustand = { stand: null, ansicht: null, angebot: null, live: null, zeile: null, stopp: false };
 
-export function kosten(usd: number): string {
-  return `${usd.toFixed(2)} $`;
+export function kosten(usd: number, sprache: AppSprache = leseAppSprache()): string {
+  return sprache === "en" ? `$${usd.toFixed(2)}` : `${usd.toFixed(2)} $`;
 }
 
-export function fehlerText(e: unknown): string {
+export function fehlerText(e: unknown, sprache: AppSprache = leseAppSprache()): string {
   if (typeof e === "string") return e;
   if (e instanceof Error) return e.message;
-  return "Unbekannter Fehler.";
+  return uebersetze(sprache, "Unbekannter Fehler.", "Unknown error.");
 }
 
 function standWahl(ansicht: SitzungsAnsicht | null): { verbindung: string; modell: string } | undefined {
@@ -65,33 +66,42 @@ export function filtereSitzungen(liste: readonly TutorSitzungZeile[], suche: str
  * What happens next, in one sentence: there is always exactly one thing to do, and it is said
  * instead of guessed from the buttons. Nothing here decides anything, it reads what the core said.
  */
-export function naechsterSchritt(a: SitzungsAnsicht, z: Pick<GefuehrtZustand, "live" | "stopp">): string {
-  if (z.live !== null) return "Der Tutor schreibt. Danach bist du wieder dran.";
-  if (z.stopp) return "Das Budget reicht nicht für den nächsten Aufruf. Die Sitzung bleibt gespeichert.";
-  if (a.zug_offen) return "Der Tutor ist dran. Ein Klick holt seine Antwort, von allein passiert nichts.";
-  const t = a.aufgabe;
+export function naechsterSchritt(
+  a: SitzungsAnsicht,
+  z: Pick<GefuehrtZustand, "live" | "stopp">,
+  sprache: AppSprache = leseAppSprache(),
+): string {
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  if (z.live !== null) return t("Der Tutor schreibt. Danach bist du wieder dran.", "The tutor is writing. Then it's your turn again.");
+  if (z.stopp) return t("Das Budget reicht nicht für den nächsten Aufruf. Die Sitzung bleibt gespeichert.", "The budget is not enough for the next call. The session stays saved.");
+  if (a.zug_offen) return t("Der Tutor ist dran. Ein Klick holt seine Antwort, von allein passiert nichts.", "It's the tutor's turn. One click fetches its reply; nothing runs on its own.");
+  const aufgabe = a.aufgabe;
   switch (a.phase) {
     case "probe":
-      return "Beantworte seine Frage. Daraus macht er gleich deinen Plan.";
+      return t("Beantworte seine Frage. Daraus macht er gleich deinen Plan.", "Answer its question. It will use that to build your plan.");
     case "plan":
-      return "Lies den Plan. Passt er, leg los; sonst schreib, was du ändern willst.";
+      return t("Lies den Plan. Passt er, leg los; sonst schreib, was du ändern willst.", "Read the plan. If it fits, get started; otherwise write what you want to change.");
     case "schritt":
       return a.teil === "vorhersagen"
-        ? "Sag voraus, was passiert. Es geht ums Vermuten, nicht ums Wissen."
-        : "Beantworte die Kontrollfrage. Danach geht es zum nächsten Schritt.";
+        ? t("Sag voraus, was passiert. Es geht ums Vermuten, nicht ums Wissen.", "Predict what happens. This is about guessing, not knowing.")
+        : t("Beantworte die Kontrollfrage. Danach geht es zum nächsten Schritt.", "Answer the check question. Then we move to the next step.");
     case "rueckblick":
-      return "Alle Schritte sind durch. Schreib die Kernaussage in deinen eigenen Worten auf.";
+      return t("Alle Schritte sind durch. Schreib die Kernaussage in deinen eigenen Worten auf.", "All steps are done. Write the key takeaway in your own words.");
     case "ueben":
-      if (!t || t.abgeschlossen) return a.modus === "begleiten" ? "Gib die Aufgabe ein, an der du sitzt." : "Hol dir die nächste Aufgabe.";
-      return t.versuche === 0
-        ? "Erst dein Versuch. Danach gibt es Hinweise und die Lösung."
-        : "Versuch es noch einmal, oder nimm einen Hinweis oder die Lösung.";
+      if (!aufgabe || aufgabe.abgeschlossen) {
+        return a.modus === "begleiten"
+          ? t("Gib die Aufgabe ein, an der du sitzt.", "Enter the task you're working on.")
+          : t("Hol dir die nächste Aufgabe.", "Get the next task.");
+      }
+      return aufgabe.versuche === 0
+        ? t("Erst dein Versuch. Danach gibt es Hinweise und die Lösung.", "Your attempt first. Hints and the solution unlock after that.")
+        : t("Versuch es noch einmal, oder nimm einen Hinweis oder die Lösung.", "Try again, or take a hint or the solution.");
     case "frage":
-      return "Stell deine nächste Frage zur Quelle, oder beende die Sitzung.";
+      return t("Stell deine nächste Frage zur Quelle, oder beende die Sitzung.", "Ask your next question about the source, or end the session.");
     case "ende":
       return a.seite_moeglich
-        ? "Die Sitzung ist beendet. Auf Wunsch wird daraus eine Seite in deinen Notizen."
-        : "Die Sitzung ist beendet.";
+        ? t("Die Sitzung ist beendet. Auf Wunsch wird daraus eine Seite in deinen Notizen.", "The session is finished. If you like, it can become a page in your notes.")
+        : t("Die Sitzung ist beendet.", "The session is finished.");
   }
 }
 
@@ -172,7 +182,7 @@ export class GefuehrtSteuerung {
   private async frageZurQuelle(wunsch: Wunsch): Promise<void> {
     let quelle: QuelleZeile | null = wunsch.quelle ?? null;
     if (!quelle) {
-      this.setze({ zeile: "Wähl zuerst die Quelle aus." });
+      this.setze({ zeile: uebersetze(leseAppSprache(), "Wähl zuerst die Quelle aus.", "Select a source first.") });
       return;
     }
     if (!quelle.mit_text) {
@@ -341,7 +351,11 @@ export class GefuehrtSteuerung {
         modell: meldung?.gemeldet ?? meldung?.gewaehlt ?? ansicht.modell,
       });
       const zeile = antwort.abgelehnt
-        ? "Der Tutor hat das abgelehnt. Formuliere es anders oder frag noch einmal."
+        ? uebersetze(
+            leseAppSprache(),
+            "Der Tutor hat das abgelehnt. Formuliere es anders oder frag noch einmal.",
+            "The tutor declined that. Rephrase it or ask again.",
+          )
         : antwort.warnungen[0] ?? null;
       this.setze({ ansicht, live: null, zeile, verbindung: verbindung ?? null, meldung: meldung ?? null });
     } catch (e) {

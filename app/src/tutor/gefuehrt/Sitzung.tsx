@@ -5,6 +5,7 @@ import type { TutorKnotenZeile } from "../../../../typen/TutorKnotenZeile";
 import type { TutorMaterial } from "../../../../typen/TutorMaterial";
 import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
 import { Abbildung } from "../../bild/Abbildung";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import { useNotizNavigation } from "../../layout/navigation";
 import { Denkfeld } from "../../lernen/Denkfeld";
 import { Markdown } from "../../markdown/Markdown";
@@ -19,21 +20,28 @@ import { BudgetLink } from "./BudgetLink";
 import { kosten, naechsterSchritt, type GefuehrtSteuerung, type GefuehrtZustand } from "./steuerung";
 
 const STAND_TEXT = { besucht: "erledigt", aktuell: "jetzt", kommend: "kommt noch" } as const;
+const STAND_TEXT_EN = { besucht: "done", aktuell: "now", kommend: "upcoming" } as const;
 const LEERE_ANGEBOTE: TutorAngebot[] = [];
 
+function standText(stand: keyof typeof STAND_TEXT, sprache: AppSprache): string {
+  return sprache === "en" ? STAND_TEXT_EN[stand] : STAND_TEXT[stand];
+}
+
 /** Label of the thinking field in the part of the session. */
-export function feldTitel(a: SitzungsAnsicht): string {
-  if (a.phase === "plan") return "Änderungswunsch oder Rückfrage";
-  if (a.phase === "frage") return "Deine Frage";
-  if (a.teil === "vorhersagen") return "Deine Vorhersage";
-  return "Deine Antwort";
+export function feldTitel(a: SitzungsAnsicht, sprache: AppSprache = leseAppSprache()): string {
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  if (a.phase === "plan") return t("Änderungswunsch oder Rückfrage", "Change request or follow-up question");
+  if (a.phase === "frage") return t("Deine Frage", "Your question");
+  if (a.teil === "vorhersagen") return t("Deine Vorhersage", "Your prediction");
+  return t("Deine Antwort", "Your answer");
 }
 
 /** What the one button says when the tutor is due. It never fires by itself. */
-export function zugKnopf(a: SitzungsAnsicht, fehlgeschlagen: boolean): string {
-  if (fehlgeschlagen) return "Noch einmal versuchen";
-  if (a.nachrichten.length === 0) return "Erste Frage holen";
-  return "Antwort des Tutors holen";
+export function zugKnopf(a: SitzungsAnsicht, fehlgeschlagen: boolean, sprache: AppSprache = leseAppSprache()): string {
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  if (fehlgeschlagen) return t("Noch einmal versuchen", "Try again");
+  if (a.nachrichten.length === 0) return t("Erste Frage holen", "Get first question");
+  return t("Antwort des Tutors holen", "Get tutor reply");
 }
 
 /** "Claude-Abo · Opus 5.5": what the last turn ran on, before the first one what the next will. */
@@ -55,6 +63,8 @@ interface Props {
 
 /** One guided session as a chat: the conversation scrolls, what is due now stays at the bottom. */
 export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const laeuft = z.live !== null;
   const beendbar = a.phase !== "ende";
   const [beenden, setBeenden] = useState(false);
@@ -85,17 +95,17 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
 
   return (
     <section className="ansicht gefuehrt gefuehrt-sitzung" aria-labelledby="gefuehrt-sitzung-titel">
-      <nav className="brotkrumen klein" aria-label="Pfad">
+      <nav className="brotkrumen klein" aria-label={t("Pfad", "Breadcrumb")}>
         <button className="verweis" onClick={onZurueck}>
           Tutor
         </button>
         <span aria-hidden="true">/</span>
-        <span aria-current="page">{artVon(a.modus).name}</span>
+        <span aria-current="page">{artVon(a.modus, sprache).name}</span>
       </nav>
       <header className="gefuehrt-kopf">
         <h1 id="gefuehrt-sitzung-titel">{a.thema}</h1>
         <p className="klein gedaempft" data-testid="sitzungskosten">
-          {kosten(a.kosten_usd)}
+          {kosten(a.kosten_usd, sprache)}
         </p>
         {verbindungText(z, a) && (
           <p className="klein gedaempft" data-testid="sitzung-verbindung">
@@ -104,9 +114,14 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
         )}
       </header>
       {a.quellen.length > 0 && (
-        <p className="klein gedaempft">{`Stützt sich auf: ${a.quellen.map((q) => q.titel).join(", ")}`}</p>
+        <p className="klein gedaempft">
+          {t(
+            `Stützt sich auf: ${a.quellen.map((q) => q.titel).join(", ")}`,
+            `Based on: ${a.quellen.map((q) => q.titel).join(", ")}`,
+          )}
+        </p>
       )}
-      {a.pdf && <p className="klein gedaempft">{`Quelle: ${a.pdf.titel}`}</p>}
+      {a.pdf && <p className="klein gedaempft">{t(`Quelle: ${a.pdf.titel}`, `Source: ${a.pdf.titel}`)}</p>}
       {a.modus !== "quelle" && <GehirnAnzeige key={a.id} steuerung={steuerung} />}
       <ErwartungsHinweis />
       {a.plan.length > 0 && (
@@ -121,7 +136,7 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
                   <Markdown text={s.ziel} />
                 </div>
               )}
-              <span className="klein gedaempft"> ({STAND_TEXT[s.stand]})</span>
+              <span className="klein gedaempft"> ({standText(s.stand, sprache)})</span>
             </li>
           ))}
         </ol>
@@ -151,7 +166,7 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
       {sprung && a.pdf?.datei && (
         <div className="gefuehrt-pdf">
           <button className="verweis klein" onClick={() => setSprung(null)}>
-            PDF schließen
+            {t("PDF schließen", "Close PDF")}
           </button>
           <PdfFenster datei={a.pdf.datei} seite={sprung.seite} sprung={sprung} onFehler={() => setSprung(null)} />
         </div>
@@ -163,7 +178,7 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
 
       <div className="gefuehrt-eingabe">
         <p className="gefuehrt-naechstes klein" role="status" data-testid="naechstes">
-          {naechsterSchritt(a, z)}
+          {naechsterSchritt(a, z, sprache)}
         </p>
         {z.zeile && (
           <p className={z.stopp ? "gefuehrt-stopp" : "fehler klein"} role="alert">
@@ -173,20 +188,20 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
 
         {laeuft && z.stand?.abbrechbar && (
           <button type="button" onClick={() => steuerung.abbrechen()}>
-            Abbrechen
+            {t("Abbrechen", "Cancel")}
           </button>
         )}
 
         {a.zug_offen && !laeuft && !z.stopp && (
           <button className="primaer" onClick={() => void steuerung.hole("weiter")}>
-            {zugKnopf(a, z.zeile !== null)}
+            {zugKnopf(a, z.zeile !== null, sprache)}
           </button>
         )}
 
         {a.phase === "plan" && !a.zug_offen && !laeuft && (
           <div className="gefuehrt-knoepfe">
             <button className="primaer" onClick={() => void steuerung.planOk()}>
-              Plan passt, los
+              {t("Plan passt, los", "Plan looks good, let's go")}
             </button>
           </div>
         )}
@@ -200,7 +215,7 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
         {zeigeEnde && <Ende steuerung={steuerung} laeuft={laeuft} onAbbruch={a.phase === "rueckblick" ? null : () => setBeenden(false)} />}
         {beendbar && !zeigeEnde && !laeuft && (
           <button className="verweis gefuehrt-beenden" onClick={() => setBeenden(true)}>
-            Sitzung beenden
+            {t("Sitzung beenden", "End session")}
           </button>
         )}
       </div>
@@ -225,12 +240,18 @@ const Nachricht = memo(function Nachricht({
   angebote: TutorAngebot[];
   onSeite: (seite: number) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <li data-rolle={n.rolle}>
       {n.rolle === "lernender" ? (
         <p className="gefuehrt-eigen">
           {n.text}
-          {n.sicherheit !== null && <span className="klein gedaempft">{` (Sicherheit ${n.sicherheit} %)`}</span>}
+          {n.sicherheit !== null && (
+            <span className="klein gedaempft">
+              {t(` (Sicherheit ${n.sicherheit} %)`, ` (confidence ${n.sicherheit}%)`)}
+            </span>
+          )}
         </p>
       ) : (
         <>
@@ -240,13 +261,13 @@ const Nachricht = memo(function Nachricht({
             <div className="gefuehrt-seiten">
               {n.seiten.map((s) => (
                 <button key={s} className="gefuehrt-seite" onClick={() => onSeite(s)}>
-                  {`Seite ${s}`}
+                  {t(`Seite ${s}`, `Page ${s}`)}
                 </button>
               ))}
             </div>
           )}
           {modus === "quelle" && n.seiten.length === 0 && (
-            <p className="klein gedaempft">Ohne belegte Seite. Prüf das selbst nach.</p>
+            <p className="klein gedaempft">{t("Ohne belegte Seite. Prüf das selbst nach.", "Without a cited page. Verify this yourself.")}</p>
           )}
           {angebote.map((x) => (
             <AngebotKnopf key={x.ziel} angebot={x} />
@@ -267,12 +288,19 @@ const Nachricht = memo(function Nachricht({
 
 /** Applet or image the tutor offered: from the vault, and opened only by the learner. */
 function AngebotKnopf({ angebot: x }: { angebot: TutorAngebot }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [offen, setOffen] = useState(false);
   const ziel = x.ziel.slice(x.ziel.indexOf(":") + 1);
-  const name = x.art === "applet" ? "Applet" : "Bild";
+  const nameDe = x.art === "applet" ? "Applet" : "Bild";
+  const nameEn = x.art === "applet" ? "applet" : "image";
   return (
     <div className="gefuehrt-angebot">
-      <button onClick={() => setOffen((o) => !o)}>{offen ? `${name} schließen` : `${name} zeigen: ${x.titel}`}</button>
+      <button onClick={() => setOffen((o) => !o)}>
+        {offen
+          ? t(`${nameDe} schließen`, `Close ${nameEn}`)
+          : t(`${nameDe} zeigen: ${x.titel}`, `Show ${nameEn}: ${x.titel}`)}
+      </button>
       {offen &&
         (x.art === "applet" ? (
           <TutorApplet eintrag={{ key: ziel, titel: x.titel }} stufe="C" />
@@ -295,6 +323,8 @@ function Liste({ titel, knoten }: { titel: string; knoten: TutorKnotenZeile[] })
 
 /** Says what the tutor was told, in words and without numbers. Nothing is read before it opens. */
 function GehirnAnzeige({ steuerung }: { steuerung: GefuehrtSteuerung }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [bild, setBild] = useState<TutorGehirnbild | null | undefined>(undefined);
 
   function auf(offen: boolean) {
@@ -313,18 +343,25 @@ function GehirnAnzeige({ steuerung }: { steuerung: GefuehrtSteuerung }) {
 
   return (
     <details className="gefuehrt-gehirn klein" onToggle={(e) => auf(e.currentTarget.open)}>
-      <summary className="gedaempft">Was der Tutor über dich weiß</summary>
-      {bild === undefined && <p className="gedaempft">Wird gelesen …</p>}
-      {leer && <p className="gedaempft">Dazu steht noch nichts im Gehirn. Er fragt dich direkt.</p>}
+      <summary className="gedaempft">{t("Was der Tutor über dich weiß", "What the tutor knows about you")}</summary>
+      {bild === undefined && <p className="gedaempft">{t("Wird gelesen …", "Loading …")}</p>}
+      {leer && (
+        <p className="gedaempft">
+          {t(
+            "Dazu steht noch nichts im Gehirn. Er fragt dich direkt.",
+            "Nothing in the brain for this yet. It will ask you directly.",
+          )}
+        </p>
+      )}
       {bild && !leer && (
         <div className="stapel">
-          <Liste titel="Sitzt" knoten={bild.sitzt} />
-          <Liste titel="Wackelt" knoten={bild.wackelig} />
-          <Liste titel="Fehlt noch" knoten={bild.fehlt} />
-          <Liste titel="Voraussetzungen, die nicht sitzen" knoten={bild.voraussetzungen} />
+          <Liste titel={t("Sitzt", "Solid")} knoten={bild.sitzt} />
+          <Liste titel={t("Wackelt", "Shaky")} knoten={bild.wackelig} />
+          <Liste titel={t("Fehlt noch", "Missing")} knoten={bild.fehlt} />
+          <Liste titel={t("Voraussetzungen, die nicht sitzen", "Prerequisites not yet solid")} knoten={bild.voraussetzungen} />
           {bild.hakt.map((h) => (
             <p key={h.titel}>
-              <span className="gedaempft">{`Hakt bei ${h.titel}: `}</span>
+              <span className="gedaempft">{t(`Hakt bei ${h.titel}: `, `Stuck on ${h.titel}: `)}</span>
               {h.gruende.join(" ")}
             </p>
           ))}
@@ -341,11 +378,22 @@ function GehirnAnzeige({ steuerung }: { steuerung: GefuehrtSteuerung }) {
 }
 
 function Material({ material }: { material: TutorMaterial[] }) {
+  const [sprache] = useAppSprache();
   if (material.length === 0) return null;
-  return <p className="gedaempft">{`Passt dazu im Vault: ${material.map((m) => m.titel).join(", ")}`}</p>;
+  return (
+    <p className="gedaempft">
+      {uebersetze(
+        sprache,
+        `Passt dazu im Vault: ${material.map((m) => m.titel).join(", ")}`,
+        `Matching in vault: ${material.map((m) => m.titel).join(", ")}`,
+      )}
+    </p>
+  );
 }
 
 function Lehrfeld({ steuerung, ansicht, laeuft }: { steuerung: GefuehrtSteuerung; ansicht: SitzungsAnsicht; laeuft: boolean }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [text, setText] = useState("");
   const [sicherheit, setSicherheit] = useState<number | null>(null);
   const feld = useRef<HTMLTextAreaElement>(null);
@@ -367,7 +415,7 @@ function Lehrfeld({ steuerung, ansicht, laeuft }: { steuerung: GefuehrtSteuerung
   return (
     <div className="gefuehrt-feld">
       <Denkfeld
-        titel={feldTitel(ansicht)}
+        titel={feldTitel(ansicht, sprache)}
         wert={text}
         onWert={setText}
         onAbschicken={() => void sende(false)}
@@ -376,11 +424,11 @@ function Lehrfeld({ steuerung, ansicht, laeuft }: { steuerung: GefuehrtSteuerung
         deaktiviert={laeuft}
         feldRef={feld}
         enterSendet
-        knopf="Senden"
+        knopf={t("Senden", "Send")}
       />
       {ansicht.phase !== "plan" && !quelle && (
         <button disabled={laeuft} onClick={() => void sende(true)}>
-          Weiß ich nicht
+          {t("Weiß ich nicht", "I don't know")}
         </button>
       )}
     </div>
@@ -389,7 +437,7 @@ function Lehrfeld({ steuerung, ansicht, laeuft }: { steuerung: GefuehrtSteuerung
 
 /** A task with its ladder. Hint and solution stay greyed out until an attempt was made. */
 export function Aufgabenkarte({
-  aufgabe: t,
+  aufgabe: a,
   laeuft,
   steuerung,
 }: {
@@ -397,6 +445,8 @@ export function Aufgabenkarte({
   laeuft: boolean;
   steuerung: GefuehrtSteuerung;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [text, setText] = useState("");
   const [sicherheit, setSicherheit] = useState<number | null>(null);
 
@@ -407,75 +457,89 @@ export function Aufgabenkarte({
     }
   }
 
-  const naechster = t.hinweise.length + 1;
-  const hinweisGeht = t.hinweis_moeglich || t.hinweis_live;
+  const naechster = a.hinweise.length + 1;
+  const hinweisGeht = a.hinweis_moeglich || a.hinweis_live;
   return (
-    <article className="karte stapel gefuehrt-aufgabe" aria-label="Aufgabe">
+    <article className="karte stapel gefuehrt-aufgabe" aria-label={t("Aufgabe", "Task")}>
       <p className="etikett">
-        {t.quelle === "eigen" ? "Deine Aufgabe" : "Aufgabe"}
-        {t.quelle === "tutor" && <span className="status status-hilfe gefuehrt-ungeprueft">ungeprüft</span>}
+        {a.quelle === "eigen" ? t("Deine Aufgabe", "Your task") : t("Aufgabe", "Task")}
+        {a.quelle === "tutor" && <span className="status status-hilfe gefuehrt-ungeprueft">{t("ungeprüft", "unverified")}</span>}
       </p>
-      <Markdown text={t.text} />
-      {t.hinweise.length > 0 && (
-        <ol className="gefuehrt-hinweise" aria-label="Geöffnete Hinweise">
-          {t.hinweise.map((h, i) => (
+      <Markdown text={a.text} />
+      {a.hinweise.length > 0 && (
+        <ol className="gefuehrt-hinweise" aria-label={t("Geöffnete Hinweise", "Opened hints")}>
+          {a.hinweise.map((h, i) => (
             <li key={i}>
               <Markdown text={h} />
             </li>
           ))}
         </ol>
       )}
-      {t.loesung !== null && (
+      {a.loesung !== null && (
         <div className="gefuehrt-loesung">
-          <p className="etikett">{t.loesung_vom_tutor ? "Lösung vom Tutor (ungeprüft)" : "Lösung"}</p>
-          <Markdown text={t.loesung} />
+          <p className="etikett">
+            {a.loesung_vom_tutor
+              ? t("Lösung vom Tutor (ungeprüft)", "Tutor solution (unverified)")
+              : t("Lösung", "Solution")}
+          </p>
+          <Markdown text={a.loesung} />
         </div>
       )}
-      {t.bewertung && <p className="klein gedaempft">{`Urteil des Tutors: ${t.bewertung}`}</p>}
-      {!t.abgeschlossen && (
+      {a.bewertung && (
+        <p className="klein gedaempft">{t(`Urteil des Tutors: ${a.bewertung}`, `Tutor's assessment: ${a.bewertung}`)}</p>
+      )}
+      {!a.abgeschlossen && (
         <div className="gefuehrt-feld">
           <Denkfeld
-            titel="Dein Versuch"
+            titel={t("Dein Versuch", "Your attempt")}
             wert={text}
             onWert={setText}
             onAbschicken={() => void sende(false)}
             sicherheit={sicherheit}
             onSicherheit={setSicherheit}
             deaktiviert={laeuft}
-            knopf="Versuch abgeben"
+            knopf={t("Versuch abgeben", "Submit attempt")}
           />
         </div>
       )}
       <div className="gefuehrt-knoepfe">
-        {!t.abgeschlossen && (
+        {!a.abgeschlossen && (
           <button disabled={laeuft} onClick={() => void sende(true)}>
-            Weiß ich nicht
+            {t("Weiß ich nicht", "I don't know")}
           </button>
         )}
-        {naechster <= t.hinweise_gesamt && !t.abgeschlossen && (
+        {naechster <= a.hinweise_gesamt && !a.abgeschlossen && (
           <button
             disabled={laeuft || !hinweisGeht}
-            onClick={() => void (t.hinweis_live ? steuerung.hole("hinweis") : steuerung.aktion({ art: "hinweis" }))}
+            onClick={() => void (a.hinweis_live ? steuerung.hole("hinweis") : steuerung.aktion({ art: "hinweis" }))}
           >
-            {`Hinweis ${naechster} von ${t.hinweise_gesamt}`}
+            {t(`Hinweis ${naechster} von ${a.hinweise_gesamt}`, `Hint ${naechster} of ${a.hinweise_gesamt}`)}
           </button>
         )}
-        {t.loesung === null && (
+        {a.loesung === null && (
           <button
-            disabled={laeuft || !t.loesung_moeglich}
-            onClick={() => void (t.loesung_live ? steuerung.hole("loesung") : steuerung.aktion({ art: "loesung" }))}
+            disabled={laeuft || !a.loesung_moeglich}
+            onClick={() => void (a.loesung_live ? steuerung.hole("loesung") : steuerung.aktion({ art: "loesung" }))}
           >
-            {t.loesung_live ? "Lösung vom Tutor (ungeprüft)" : "Lösung zeigen"}
+            {a.loesung_live
+              ? t("Lösung vom Tutor (ungeprüft)", "Tutor solution (unverified)")
+              : t("Lösung zeigen", "Show solution")}
           </button>
         )}
       </div>
-      {t.versuche === 0 && <p className="klein gedaempft">Hinweise und Lösung gibt es nach deinem ersten Versuch.</p>}
+      {a.versuche === 0 && (
+        <p className="klein gedaempft">
+          {t("Hinweise und Lösung gibt es nach deinem ersten Versuch.", "Hints and solution unlock after your first attempt.")}
+        </p>
+      )}
     </article>
   );
 }
 
 /** Where the next task comes from. Asking the tutor is a paid call, so it says so by its label. */
 function Neue({ ansicht, steuerung }: { ansicht: SitzungsAnsicht; steuerung: GefuehrtSteuerung }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const begleiten = ansicht.modus === "begleiten";
   return (
     <div className="stapel">
@@ -487,10 +551,16 @@ function Neue({ ansicht, steuerung }: { ansicht: SitzungsAnsicht; steuerung: Gef
             disabled={ansicht.vault_aufgaben === 0}
             onClick={() => void steuerung.aktion({ art: "vault_aufgabe" })}
           >
-            {ansicht.vault_aufgaben > 0 ? `Aufgabe aus dem Vault (${ansicht.vault_aufgaben})` : "Keine Aufgabe im Vault"}
+            {ansicht.vault_aufgaben > 0
+              ? t(`Aufgabe aus dem Vault (${ansicht.vault_aufgaben})`, `Task from vault (${ansicht.vault_aufgaben})`)
+              : t("Keine Aufgabe im Vault", "No task in vault")}
           </button>
         )}
-        {!begleiten && <button onClick={() => void steuerung.hole("neue_aufgabe")}>Neue Aufgabe vom Tutor (ungeprüft)</button>}
+        {!begleiten && (
+          <button onClick={() => void steuerung.hole("neue_aufgabe")}>
+            {t("Neue Aufgabe vom Tutor (ungeprüft)", "New task from tutor (unverified)")}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -498,6 +568,8 @@ function Neue({ ansicht, steuerung }: { ansicht: SitzungsAnsicht; steuerung: Gef
 
 /** The task as it stands on the sheet; a solution, if there is one, stays hidden until the attempt. */
 function EigeneAufgabe({ steuerung }: { steuerung: GefuehrtSteuerung }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [text, setText] = useState("");
   const [loesung, setLoesung] = useState("");
 
@@ -511,12 +583,23 @@ function EigeneAufgabe({ steuerung }: { steuerung: GefuehrtSteuerung }) {
 
   return (
     <div className="gefuehrt-feld">
-      <Denkfeld titel="Die Aufgabe, wie sie auf dem Blatt steht" wert={text} onWert={setText} onAbschicken={() => void legeAn()} knopf="Aufgabe übernehmen" />
+      <Denkfeld
+        titel={t("Die Aufgabe, wie sie auf dem Blatt steht", "The task as written on the sheet")}
+        wert={text}
+        onWert={setText}
+        onAbschicken={() => void legeAn()}
+        knopf={t("Aufgabe übernehmen", "Use task")}
+      />
       <details className="klein">
-        <summary className="gedaempft">Du hast die Lösung? Sie bleibt bis nach deinem Versuch verdeckt.</summary>
+        <summary className="gedaempft">
+          {t(
+            "Du hast die Lösung? Sie bleibt bis nach deinem Versuch verdeckt.",
+            "Have the solution? It stays hidden until after your attempt.",
+          )}
+        </summary>
         <textarea
           className="denkfeld-eingabe"
-          aria-label="Lösung der Aufgabe"
+          aria-label={t("Lösung der Aufgabe", "Task solution")}
           rows={3}
           spellCheck={false}
           value={loesung}
@@ -536,20 +619,22 @@ function Ende({
   laeuft: boolean;
   onAbbruch: (() => void) | null;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [text, setText] = useState("");
   return (
     <div className="gefuehrt-feld">
       <Denkfeld
-        titel="Die Kernaussage in deinen eigenen Worten"
+        titel={t("Die Kernaussage in deinen eigenen Worten", "The key takeaway in your own words")}
         wert={text}
         onWert={setText}
         onAbschicken={() => void steuerung.aktion({ art: "beenden", kernaussage: text })}
         deaktiviert={laeuft}
-        knopf="Sitzung beenden"
+        knopf={t("Sitzung beenden", "End session")}
       />
       {onAbbruch && (
         <button className="verweis" onClick={onAbbruch}>
-          Doch weitermachen
+          {t("Doch weitermachen", "Keep going")}
         </button>
       )}
     </div>
@@ -557,46 +642,59 @@ function Ende({
 }
 
 function Abschluss({ ansicht: a, steuerung, laeuft }: { ansicht: SitzungsAnsicht; steuerung: GefuehrtSteuerung; laeuft: boolean }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const { oeffneNotiz } = useNotizNavigation();
   return (
     <div className="karte stapel" data-testid="abschluss">
-      <p className="etikett">{a.modus === "extern" ? "Zusammenfassung (Claude)" : "Deine Kernaussage"}</p>
+      <p className="etikett">
+        {a.modus === "extern" ? t("Zusammenfassung (Claude)", "Summary (Claude)") : t("Deine Kernaussage", "Your key takeaway")}
+      </p>
       <Markdown text={a.kernaussage ?? ""} />
       <AbschlussCheck key={a.id} brettId={a.id} titel={a.thema} kern={a.kernaussage} modus="sitzung" />
       {a.seite ? (
-        <button onClick={() => oeffneNotiz(a.seite!.id)}>Seite in den Notizen öffnen</button>
+        <button onClick={() => oeffneNotiz(a.seite!.id)}>{t("Seite in den Notizen öffnen", "Open page in notes")}</button>
       ) : (
         a.seite_moeglich && (
           <>
             <button disabled={laeuft} onClick={() => void steuerung.hole("seite")}>
-              Seite für die Notizen schreiben lassen
+              {t("Seite für die Notizen schreiben lassen", "Generate page for notes")}
             </button>
             <p className="klein gedaempft">
-              Der Tutor fasst die Sitzung zusammen, mit Formeln und verknüpft mit Fach, Themen und Knoten. Deine Kernaussage bleibt wörtlich stehen.
+              {t(
+                "Der Tutor fasst die Sitzung zusammen, mit Formeln und verknüpft mit Fach, Themen und Knoten. Deine Kernaussage bleibt wörtlich stehen.",
+                "The tutor summarizes the session with formulas and links to subject, topics, and nodes. Your key takeaway stays verbatim.",
+              )}
             </p>
           </>
         )
       )}
       {a.vorschlaege.length > 0 && (
         <>
-          <p className="etikett">Knoten-Vorschläge im Eingang</p>
+          <p className="etikett">{t("Knoten-Vorschläge im Eingang", "Node suggestions in inbox")}</p>
           <ul className="gefuehrt-pfade">
             {a.vorschlaege.map((v) => (
               <li key={v.pfad}>{v.titel}</li>
             ))}
           </ul>
           <p className="klein gedaempft">
-            {`Sie zählen erst, wenn du sie bestätigst, und die Kernaussage schreibst du dort selbst. Alle zusammen wären etwa ${a.last_vorschlaege_min} Minuten mehr Wiederholung im ersten Monat.`}
+            {t(
+              `Sie zählen erst, wenn du sie bestätigst, und die Kernaussage schreibst du dort selbst. Alle zusammen wären etwa ${a.last_vorschlaege_min} Minuten mehr Wiederholung im ersten Monat.`,
+              `They only count once you confirm them, and you write the key takeaway yourself. Together they add about ${a.last_vorschlaege_min} minutes of review in the first month.`,
+            )}
           </p>
         </>
       )}
       {a.vorschlaege_moeglich && (
         <>
           <button disabled={laeuft} onClick={() => void steuerung.hole("vorschlaege")}>
-            Knoten vorschlagen lassen
+            {t("Knoten vorschlagen lassen", "Suggest nodes")}
           </button>
           <p className="klein gedaempft">
-            {`Höchstens 7 Vorschläge landen im Eingang, nichts geht ohne dich ins Gehirn. Bestätigst du alle, sind das etwa ${a.last_moeglich_min} Minuten mehr Wiederholung im ersten Monat.`}
+            {t(
+              `Höchstens 7 Vorschläge landen im Eingang, nichts geht ohne dich ins Gehirn. Bestätigst du alle, sind das etwa ${a.last_moeglich_min} Minuten mehr Wiederholung im ersten Monat.`,
+              `At most 7 suggestions go to the inbox; nothing enters the brain without you. Confirming all adds about ${a.last_moeglich_min} minutes of review in the first month.`,
+            )}
           </p>
         </>
       )}

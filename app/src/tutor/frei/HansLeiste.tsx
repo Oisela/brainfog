@@ -907,7 +907,9 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     const text = nachricht.erzwungen
       ? t(KAMERA_FRAGE, "Look at my physical whiteboard.")
       : t(KAMERA_AUTO_FRAGE, "Something changed on my whiteboard. Take a quick look.");
-    void sendeFrei(text, undefined, [{ schluessel: ++naechstesBild, name: "Whiteboard-Kamera", medientyp, dataUrl }]);
+    void sendeFrei(text, undefined, [
+      { schluessel: ++naechstesBild, name: t("Whiteboard-Kamera", "Whiteboard camera"), medientyp, dataUrl },
+    ]);
   }
   const sendeKameraRef = useRef(sendeKameraBild);
   sendeKameraRef.current = sendeKameraBild;
@@ -1116,7 +1118,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   useEffect(() => {
     if (belegt) return;
     const ohneAnfragen = hoereTutorAnfragen((a) => {
-      const bild = a.bild && [{ schluessel: ++naechstesBild, name: "Stelle im PDF", medientyp: a.bild.medientyp ?? "image/jpeg", dataUrl: a.bild.daten }];
+      const bild = a.bild && [
+        {
+          schluessel: ++naechstesBild,
+          name: uebersetze(ref.current.sprache, "Stelle im PDF", "PDF excerpt"),
+          medientyp: a.bild.medientyp ?? "image/jpeg",
+          dataUrl: a.bild.daten,
+        },
+      ];
       const nichtBereit = !ref.current.bereit;
       const liestBlatt = freiSteuerung.zustand().blatt?.art === "liest";
       void sendeFrei(frageAusAuswahl(a.aktion, a.text), undefined, bild).then((ok) => {
@@ -1345,7 +1354,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     if (brett && t.trim() && !freiSteuerung.laeuft() && aktuelleBilder.length === 0 && (await wegBefehl(brett, t))) return;
     // Only while his question still begins with what was put in.
     const v = vorlage.current;
-    const fallback = aktuelleBilder.length > 0 ? BILD_FRAGE : STIFT_FRAGE;
+    const fallback =
+      aktuelleBilder.length > 0
+        ? uebersetze(sprache, BILD_FRAGE, "Look at the image.")
+        : uebersetze(sprache, STIFT_FRAGE, "Look at what I wrote.");
     await sendeFrei(
       t.trim() ? t : fallback,
       v && t.startsWith(v.text.trimEnd()) ? v.kennung : undefined,
@@ -1369,7 +1381,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     <ChatFrage
       frage={c.frage}
       onBeantwortet={(antwortText, richtig, erklaerung) => {
-        const meldung = `${richtig ? "Richtig." : "Falsch."}${erklaerung ? ` ${erklaerung}` : ""}`;
+        const meldung = `${richtig ? t("Richtig.", "Correct.") : t("Falsch.", "Incorrect.")}${erklaerung ? ` ${erklaerung}` : ""}`;
         window.clearTimeout(antwortTimer.current);
         window.clearTimeout(weiterTimer.current);
         setHinweis(meldung);
@@ -1382,7 +1394,12 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         // questions) need his reply directly.
         const imPlan = c.frage!.form === "kontrollfrage" && planDran(c.frage!.brett) === "plan";
         if (!imPlan) {
-          void sendeFrei(`Meine Antwort auf die Frage: „${antwortText}“ (${richtig ? "richtig" : "falsch"}).`);
+          void sendeFrei(
+            t(
+              `Meine Antwort auf die Frage: „${antwortText}“ (${richtig ? "richtig" : "falsch"}).`,
+              `My answer to the question: "${antwortText}" (${richtig ? "correct" : "incorrect"}).`,
+            ),
+          );
         } else if (richtig) {
           weiterTimer.current = window.setTimeout(() => {
             chat.zustand().weiter?.los();
@@ -1928,7 +1945,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   </summary>
                   <div className="hans-guthaben-liste">
                     <span>API</span>
-                    <span>{stand?.budget ? guthabenText(stand.budget) : t("unbekannt", "unknown")}</span>
+                    <span>{stand?.budget ? guthabenText(stand.budget, sprache) : t("unbekannt", "unknown")}</span>
                     <a href={hashFuer("verbindungen")} onClick={() => setZahnradAuf(false)}>
                       {t("Verbindungen", "Connections")}
                     </a>

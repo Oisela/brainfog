@@ -1476,4 +1476,32 @@ describe("Empfohlene Profile (0.9, TE2487)", () => {
     expect(apiKarte.textContent).toContain("auf Abruf");
     expect(apiKarte.textContent).toContain("denker_fragen höchstens einmal pro Zug");
   });
+
+  it("renders English headings, status labels, budget wording, and refresh controls when EN is active (EN-06)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      const { api } = fake([API_ART, ABO_ART]);
+      const baseLesen = api.lesen;
+      api.lesen = async () => ({
+        ...(await baseLesen()),
+        modelle_abgerufen: 1700000000,
+      });
+      api.modelleAktualisieren = vi.fn(async () => ({ abgerufen: 1700000000, geaendert: false, fehler: [] }));
+      const div = await zeige(api);
+      expect(div.textContent).toContain("Your connections");
+      expect(div.textContent).toContain("Who uses which connection");
+      expect(div.textContent).toContain("Free tutor");
+      expect(div.textContent).toContain("Guided tutor");
+      expect(div.textContent).toContain("Add connection");
+      expect(div.textContent).toContain("Refresh models");
+      expect(div.textContent).toContain("Model lists: updated ");
+      expect(div.querySelector('[data-testid="verbindung-api"] .status')?.textContent).toBe("ready");
+      expect(div.querySelector('[data-testid="verbindung-abo"] .status')?.textContent).toBe("not signed in");
+      expect(div.querySelector('[data-testid="verbindung-api"]')?.textContent).toContain("$1.25 this month");
+      expect(div.querySelector('[data-testid="verbindung-abo"]')?.textContent).toContain("no budget needed");
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
 });

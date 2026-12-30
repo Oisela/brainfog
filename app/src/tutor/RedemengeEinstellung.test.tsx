@@ -50,4 +50,29 @@ describe("RedemengeEinstellung", () => {
     });
     expect(setze).toHaveBeenLastCalledWith({ aktion: "normal", erklaerung: "ausfuehrlich" });
   });
+
+  it("renders English labels and options in RedemengeEinstellung and RedemengeSchalter when EN is active (EN-06)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    const { RedemengeSchalter } = await import("./RedemengeEinstellung");
+    setzeAppSprache("en");
+    try {
+      const api = { lies: async () => ({ aktion: "kurz" as const, erklaerung: "normal" as const }), setze: vi.fn(async () => undefined) };
+      const d = await zeige(api);
+      const aktion = d.querySelector<HTMLSelectElement>('select[aria-label="Verbosity for actions"]')!;
+      const erklaerung = d.querySelector<HTMLSelectElement>('select[aria-label="Verbosity for explanations"]')!;
+      expect([...aktion.options].map((o) => o.text)).toEqual(["Short, one sentence", "Normal"]);
+      expect([...erklaerung.options].map((o) => o.text)).toEqual(["Concise", "Normal", "Detailed"]);
+
+      const box = document.createElement("div");
+      document.body.append(box);
+      await act(async () => {
+        createRoot(box).render(<RedemengeSchalter api={api} />);
+      });
+      expect(box.textContent).toContain("Verbosity");
+      expect([...box.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Concise", "Normal", "Detailed"]);
+      box.remove();
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
 });
