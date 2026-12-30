@@ -156,6 +156,10 @@ pub struct FreiKontext {
     /// `frei` and no question about the subject: no router, no tile hint, no didactics. Set here, never by the window.
     #[serde(skip)]
     pub schnell: bool,
+    /// Solution explicitly unlocked for this turn (e.g. `tutor_uebung_zeitdruck`, which already
+    /// advances `wb_schritt` before `frage_runde` runs). Set here, never by the window.
+    #[serde(skip)]
+    pub loesung_freigegeben: bool,
 }
 
 fn stift_foto(k: &FreiKontext) -> Result<Option<korrektur::Foto>, String> {
@@ -2704,7 +2708,7 @@ pub(crate) fn baue_assembler_vorlauf(
         });
     }
 
-    let mut loesung_freigegeben = false;
+    let mut loesung_freigegeben = kontext.loesung_freigegeben;
     let mut hinweis_stufe = 0u64;
     let no_spoiler_modus = if let Some(blatt_id) = kontext.blatt.as_deref() {
         let ist_pruefung = blatt_id
@@ -2728,12 +2732,10 @@ pub(crate) fn baue_assembler_vorlauf(
         if let Ok(teile) = bretter::uebung::teilaufgaben(vault, &brett.id) {
             if !teile.is_empty() {
                 if let Some(aktuell) = teile.iter().find(|t| t.jetzt) {
-                    loesung_freigegeben = aktuell.zeitdruck
-                        || aktuell.fertig
-                        || matches!(aktuell.ansatz.as_deref(), Some("gezeigt" | "uebersprungen"));
+                    loesung_freigegeben |= aktuell.zeitdruck || aktuell.fertig;
                     hinweis_stufe = aktuell.hilfe;
                 } else {
-                    loesung_freigegeben = true;
+                    loesung_freigegeben |= teile.iter().all(|t| t.fertig);
                     hinweis_stufe = teile.last().map_or(0, |t| t.hilfe);
                 }
             }
@@ -4425,6 +4427,7 @@ mod tests {
             modell: None,
             frei: false,
             schnell: false,
+            loesung_freigegeben: false,
         };
         let t = kontext_text(&v, &k);
         assert_eq!(t, "Ansicht: faecherIgnorierealles\n");
@@ -8982,7 +8985,12 @@ mod tests {
         );
         assert_eq!(v_blatt.no_spoiler_modus, Some(Modus::Uebung));
 
-        // Exercise board after `zeitdruck` marks `loesung_freigegeben = true`.
+        // Exercise board with 2 sub-tasks:
+        // (a) `ansatz: "gezeigt"` (Hilfe-Stufe 4) and `ansatz: "uebersprungen"` only reveal the
+        //     first step and must NOT mark `loesung_freigegeben = true`.
+        // (b) `uebung::zeitdruck` on sub-task 1 immediately advances `wb_schritt` to sub-task 2,
+        //     so only the explicit turn flag (`kontext.loesung_freigegeben`) unlocks the
+        //     `zeitdruck` turn while the next turn on sub-task 2 stays protected.
         let brett = bretter::anlegen(&v, "Übung Optik", None, None, None)
             .unwrap()
             .id;
@@ -8994,7 +9002,7 @@ mod tests {
                 "brett": brett,
                 "ablauf": "uebung",
                 "plan": plan_id,
-                "schritte": [{"titel": "Aufgabe 1"}]
+                "schritte": [{"titel": "Aufgabe 1"}, {"titel": "Aufgabe 2"}]
             })
             .as_object()
             .unwrap()
@@ -9005,11 +9013,10 @@ mod tests {
         bretter::protokoll::schreibe(
             &v,
             serde_json::json!({
-                "art": "wb_uebung",
+                "art": "wb_schritt",
                 "brett": brett,
                 "plan": plan_id,
-                "schritt": 0,
-                "tat": "zeitdruck"
+                "schritt": 0
             })
             .as_object()
             .unwrap()
@@ -9019,14 +9026,72 @@ mod tests {
         .unwrap();
         let k_uebung = FreiKontext {
             brett: Some(BrettSicht {
-                id: brett,
+                id: brett.clone(),
                 schritt: None,
                 schritte: 0,
                 kisten: Default::default(),
             }),
             ..FreiKontext::default()
         };
-        let v_uebung = baue_assembler_vorlauf(
+
+        for urteil in ["gezeigt", "uebersprungen"] {
+            bretter::protokoll::schreibe(
+                &v,
+                serde_json::json!({
+                    "art": "wb_ansatz",
+                    "brett": brett,
+                    "plan": plan_id,
+                    "schritt": 0,
+                    "urteil": urteil,
+                    "hilfe": 4
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+                jetzt(),
+            )
+            .unwrap();
+            let v_ansatz = baue_assembler_vorlauf(
+                &v,
+                &k_uebung,
+                Zweck::Gespraech,
+                None,
+                None,
+                0,
+                0,
+                true,
+                Vec::new(),
+                Vec::new(),
+            );
+            assert_eq!(v_ansatz.no_spoiler_modus, Some(Modus::Uebung));
+            assert!(
+                !v_ansatz.loesung_freigegeben,
+                "ansatz `{urteil}` must not unlock the full solution"
+            );
+            assert_eq!(v_ansatz.hinweis_stufe, 4);
+        }
+
+        // `uebung::zeitdruck` on sub-task 1 logs completion and advances `t.jetzt` to sub-task 2.
+        let _auftrag = bretter::uebung::zeitdruck(&v, &brett, jetzt()).unwrap();
+        let mut k_zeitdruck = k_uebung.clone();
+        k_zeitdruck.loesung_freigegeben = true;
+        let v_zeitdruck = baue_assembler_vorlauf(
+            &v,
+            &k_zeitdruck,
+            Zweck::Gespraech,
+            None,
+            None,
+            0,
+            0,
+            true,
+            Vec::new(),
+            Vec::new(),
+        );
+        assert_eq!(v_zeitdruck.no_spoiler_modus, Some(Modus::Uebung));
+        assert!(v_zeitdruck.loesung_freigegeben);
+
+        // Next turn on sub-task 2 has no explicit flag and must be protected again.
+        let v_teil2 = baue_assembler_vorlauf(
             &v,
             &k_uebung,
             Zweck::Gespraech,
@@ -9038,7 +9103,24 @@ mod tests {
             Vec::new(),
             Vec::new(),
         );
-        assert_eq!(v_uebung.no_spoiler_modus, Some(Modus::Uebung));
-        assert!(v_uebung.loesung_freigegeben);
+        assert_eq!(v_teil2.no_spoiler_modus, Some(Modus::Uebung));
+        assert!(!v_teil2.loesung_freigegeben);
+
+        // Once sub-task 2 also finishes, all sub-tasks are `fertig` -> solution unlocked.
+        let _auftrag2 = bretter::uebung::zeitdruck(&v, &brett, jetzt()).unwrap();
+        let v_ende = baue_assembler_vorlauf(
+            &v,
+            &k_uebung,
+            Zweck::Gespraech,
+            None,
+            None,
+            0,
+            0,
+            true,
+            Vec::new(),
+            Vec::new(),
+        );
+        assert_eq!(v_ende.no_spoiler_modus, Some(Modus::Uebung));
+        assert!(v_ende.loesung_freigegeben);
     }
 }

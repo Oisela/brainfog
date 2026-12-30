@@ -480,6 +480,8 @@ pub(crate) fn vorbereitet_mit_zusatz(
         aufwand,
         mcp,
         wahl,
+        false,
+        false,
         kontext,
         nutzer,
         redemenge,
@@ -493,12 +495,41 @@ pub(crate) fn vorbereitet_mit_zusatz(
     Ok((args, eingabe, dateien))
 }
 
+/// Builds the CLI history slice, per-exchange hashes and G5 candidates for the subscription path.
+/// Synthetic `datei_austausch` stays out of G5 (it is accounted in G4), but its hash is appended
+/// to `verlauf_hashes` so `vergleiche_prompt_cache` mirrors `praefix_balken[Verlauf]` 1:1.
+fn abo_verlauf_mit_datei(
+    mut verlauf: Vec<Austausch>,
+    datei_austausch: Option<Austausch>,
+) -> (
+    Vec<Austausch>,
+    Vec<String>,
+    Vec<lern_core::assembler_abgleich::KandidatEintrag>,
+) {
+    let (mut verlauf_hashes, verlauf_kand) =
+        lern_core::assembler_abgleich::baue_verlauf_buchhaltung(
+            verlauf
+                .iter()
+                .map(|a| (a.frage.as_str(), a.antwort.as_str())),
+        );
+    if let Some(d) = datei_austausch {
+        if !d.frage.trim().is_empty() {
+            let komb = format!("{}\0{}", d.frage, d.antwort);
+            verlauf_hashes.push(lern_core::assembler_abgleich::sha256_hex(komb.as_bytes()));
+        }
+        verlauf.push(d);
+    }
+    (verlauf, verlauf_hashes, verlauf_kand)
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn vorbereitet_mit_bericht(
     modell: &str,
     aufwand: &str,
     mcp: &str,
     wahl: &[skills::Skill],
+    ohne_buehne: bool,
+    kein_zeige_pdf: bool,
     kontext: &str,
     nutzer: &skills::NutzerGedaechtnis,
     redemenge: &str,
@@ -573,12 +604,18 @@ fn vorbereitet_mit_bericht(
             )
         })
         .unwrap_or_default();
-    // Hash real tool definitions from `wahl` rather than volatile `mcp_konfig` CLI flags (e.g. `--seit`),
-    // matching the API path so identical tool sets stay cache-stable across turns.
-    let werkzeuge_defs: Vec<_> = skills::werkzeuge_von(wahl)
-        .into_iter()
-        .map(|w| w.def())
-        .collect();
+    // Hash the exact filtered & sorted MCP tutor tool definitions (`lern-mcp --rolle tutor`)
+    // rather than volatile `mcp_konfig` CLI flags (e.g. `--seit`), so identical tool sets stay
+    // cache-stable while `--ohne-buehne` / `--kein-zeige-pdf` changes surface as `Tools` breaks.
+    let werkzeuge_defs: Vec<_> = lern_mcp::tutor::mcp_rolle_werkzeuge(
+        &lern_core::profil::TUTOR,
+        wahl,
+        ohne_buehne,
+        kein_zeige_pdf,
+    )
+    .into_iter()
+    .map(|w| w.def())
+    .collect();
     let tools_bytes =
         lern_core::assembler_abgleich::serialisiere_werkzeuge_fuer_praefix(&werkzeuge_defs);
     let praefix_balken = baue_praefix_balken(
@@ -1732,18 +1769,9 @@ pub async fn frage(
         );
     asm_kand.append(&mut vorlauf.kandidaten);
     asm_verdicts.append(&mut vorlauf.verdicts);
-    // Account only real chat exchanges in G5/verlauf_hashes; synthetic `datei_austausch` is G4.
-    let (verlauf_hashes, mut verlauf_kand) =
-        lern_core::assembler_abgleich::baue_verlauf_buchhaltung(
-            verlauf
-                .iter()
-                .map(|a| (a.frage.as_str(), a.antwort.as_str())),
-        );
+    let (verlauf_fuer_cli, verlauf_hashes, mut verlauf_kand) =
+        abo_verlauf_mit_datei(verlauf, datei_austausch);
     asm_kand.append(&mut verlauf_kand);
-    let mut verlauf_fuer_cli = verlauf;
-    if let Some(d) = datei_austausch {
-        verlauf_fuer_cli.push(d);
-    }
     let (argumente, eingabe, dateien, mut skill_kand, mut skill_verdicts, praefix_balken) =
         vorbereitet_mit_bericht(
             modell,
@@ -1761,6 +1789,8 @@ pub async fn frage(
                 wahl,
             ),
             wahl,
+            ohne_buehne,
+            kein_zeige_pdf,
             &kontext,
             &skills::gemerkt_fuer_kontext(&vault, &kontext),
             &redemenge.abschnitt(false),
@@ -3098,6 +3128,8 @@ mod tests {
             "low",
             &mcp1,
             &wahl,
+            false,
+            false,
             "",
             &skills::NutzerGedaechtnis::default(),
             "",
@@ -3114,6 +3146,8 @@ mod tests {
             "low",
             &mcp2,
             &wahl,
+            false,
+            false,
             "",
             &skills::NutzerGedaechtnis::default(),
             "",
@@ -3144,6 +3178,216 @@ mod tests {
             lern_core::assembler_abgleich::CacheDiagnose::Gruen
         );
         assert_eq!(diff.erster_bruch, None);
+
+        // `karte_zeigen` is excluded by `MCP_OHNE_WEG`; toggling `ohne_buehne` or `kein_zeige_pdf`
+        // must surface as a real `Tools` prefix break.
+        assert!(skills::werkzeuge_von(&wahl)
+            .iter()
+            .any(|w| w.name == "karte_zeigen"));
+        let gefiltert =
+            lern_mcp::tutor::mcp_rolle_werkzeuge(&lern_core::profil::TUTOR, &wahl, false, false);
+        assert!(gefiltert.iter().all(|w| w.name != "karte_zeigen"));
+        assert!(gefiltert.iter().any(|w| w.name == "zeige_pdf"));
+
+        let (_, _, _d_ohne_buehne, _, _, balken_ohne_buehne) = vorbereitet_mit_bericht(
+            "claude-sonnet-4-5",
+            "low",
+            &mcp1,
+            &wahl,
+            true,
+            false,
+            "",
+            &skills::NutzerGedaechtnis::default(),
+            "",
+            "",
+            None,
+            &[],
+            "Frage 3",
+            &[],
+            "",
+        )
+        .unwrap();
+        assert_ne!(balken1[0].sha256_hex, balken_ohne_buehne[0].sha256_hex);
+        let diff_buehne = lern_core::assembler_abgleich::vergleiche_prompt_cache(
+            1,
+            "claude-sonnet-4-5",
+            "claude-sonnet-4-5",
+            &balken1,
+            &balken_ohne_buehne,
+            &[],
+            &[],
+            10_000,
+            lern_core::assembler_abgleich::PROMPT_CACHE_TTL_MS,
+        );
+        assert_eq!(
+            diff_buehne.diagnose,
+            lern_core::assembler_abgleich::CacheDiagnose::Rot
+        );
+        assert_eq!(
+            diff_buehne.erster_bruch,
+            Some(lern_core::assembler_abgleich::PraefixAbschnittId::Tools)
+        );
+
+        let (_, _, _d_kein_pdf, _, _, balken_kein_pdf) = vorbereitet_mit_bericht(
+            "claude-sonnet-4-5",
+            "low",
+            &mcp1,
+            &wahl,
+            false,
+            true,
+            "",
+            &skills::NutzerGedaechtnis::default(),
+            "",
+            "",
+            None,
+            &[],
+            "Frage 4",
+            &[],
+            "",
+        )
+        .unwrap();
+        assert_ne!(balken1[0].sha256_hex, balken_kein_pdf[0].sha256_hex);
+        assert!(balken_kein_pdf[0].bytes < balken1[0].bytes);
+    }
+
+    #[test]
+    fn abo_datei_austausch_bleibt_aus_g5_aber_bricht_verlauf_cache_diff_ehrlich() {
+        let dir = tempfile::tempdir().unwrap();
+        let wahl = skills::waehle(skills::FREI);
+        let grenze = Fachgrenze::default();
+        let mcp = mcp_konfig(
+            Path::new("lern-mcp"),
+            dir.path(),
+            "",
+            Some(1_700_000_000_000),
+            false,
+            false,
+            None,
+            None,
+            &grenze,
+            &wahl,
+        );
+        let t0 = Austausch {
+            frage: "Was ist Energie?".into(),
+            antwort: "Erhaltungsgröße.".into(),
+        };
+        let t1 = Austausch {
+            frage: "Und Impuls?".into(),
+            antwort: "p = m*v.".into(),
+        };
+        let datei_a = Austausch {
+            frage: "<datei>Inhalt von A.md</datei>".into(),
+            antwort: "Gelesen.".into(),
+        };
+        let datei_b = Austausch {
+            frage: "<datei>Inhalt von B.md</datei>".into(),
+            antwort: "Gelesen.".into(),
+        };
+
+        // Turn 1: [T0, datei(A.md)] -> G5 counts only T0, while verlauf_hashes covers both.
+        let (cli1, hashes1, kand1) = abo_verlauf_mit_datei(vec![t0.clone()], Some(datei_a.clone()));
+        assert_eq!(kand1.len(), 1);
+        assert_eq!(hashes1.len(), 2);
+        let (_, _, _d1, _, _, balken1) = vorbereitet_mit_bericht(
+            "claude-sonnet-4-5",
+            "low",
+            &mcp,
+            &wahl,
+            false,
+            false,
+            "",
+            &skills::NutzerGedaechtnis::default(),
+            "",
+            "",
+            None,
+            &cli1,
+            "Frage 1",
+            &[],
+            "",
+        )
+        .unwrap();
+
+        // Turn 2a: new exchange T1 shifts `datei(A.md)` from index 1 to index 2 -> Rot at Verlauf.
+        let (cli2, hashes2, kand2) = abo_verlauf_mit_datei(vec![t0.clone(), t1], Some(datei_a));
+        assert_eq!(kand2.len(), 2);
+        assert_eq!(hashes2.len(), 3);
+        let (_, _, _d2, _, _, balken2) = vorbereitet_mit_bericht(
+            "claude-sonnet-4-5",
+            "low",
+            &mcp,
+            &wahl,
+            false,
+            false,
+            "",
+            &skills::NutzerGedaechtnis::default(),
+            "",
+            "",
+            None,
+            &cli2,
+            "Frage 2",
+            &[],
+            "",
+        )
+        .unwrap();
+        let diff_verschoben = lern_core::assembler_abgleich::vergleiche_prompt_cache(
+            1,
+            "claude-sonnet-4-5",
+            "claude-sonnet-4-5",
+            &balken1,
+            &balken2,
+            &hashes1,
+            &hashes2,
+            10_000,
+            lern_core::assembler_abgleich::PROMPT_CACHE_TTL_MS,
+        );
+        assert_eq!(
+            diff_verschoben.diagnose,
+            lern_core::assembler_abgleich::CacheDiagnose::Rot
+        );
+        assert_eq!(
+            diff_verschoben.erster_bruch,
+            Some(lern_core::assembler_abgleich::PraefixAbschnittId::Verlauf)
+        );
+
+        // Turn 2b: switching A.md -> B.md with identical `verlauf = [T0]` -> Rot at Verlauf.
+        let (cli3, hashes3, _) = abo_verlauf_mit_datei(vec![t0], Some(datei_b));
+        let (_, _, _d3, _, _, balken3) = vorbereitet_mit_bericht(
+            "claude-sonnet-4-5",
+            "low",
+            &mcp,
+            &wahl,
+            false,
+            false,
+            "",
+            &skills::NutzerGedaechtnis::default(),
+            "",
+            "",
+            None,
+            &cli3,
+            "Frage 2",
+            &[],
+            "",
+        )
+        .unwrap();
+        let diff_wechsel = lern_core::assembler_abgleich::vergleiche_prompt_cache(
+            1,
+            "claude-sonnet-4-5",
+            "claude-sonnet-4-5",
+            &balken1,
+            &balken3,
+            &hashes1,
+            &hashes3,
+            10_000,
+            lern_core::assembler_abgleich::PROMPT_CACHE_TTL_MS,
+        );
+        assert_eq!(
+            diff_wechsel.diagnose,
+            lern_core::assembler_abgleich::CacheDiagnose::Rot
+        );
+        assert_eq!(
+            diff_wechsel.erster_bruch,
+            Some(lern_core::assembler_abgleich::PraefixAbschnittId::Verlauf)
+        );
     }
 
     #[test]

@@ -981,6 +981,11 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     {
         gesamt = FREI_OHNE_ANTWORT.to_string();
         text(FREI_OHNE_ANTWORT);
+        for v in &mut asm_verdicts {
+            if v.regel == "didaktik:pseudofrage_entfernt" && v.nachher.as_deref() == Some("") {
+                v.nachher = Some(FREI_OHNE_ANTWORT.to_string());
+            }
+        }
     }
     let stop_grund = if (vorbereiten && gesamt.trim().is_empty()) || abbruch.is_some() {
         let grund = diagnose_grund(
@@ -1215,6 +1220,13 @@ mod tests {
         assert!(!r_leer.text.contains("Alles klar?"), "{}", r_leer.text);
         assert_eq!(r_leer.text, FREI_OHNE_ANTWORT);
         assert_eq!(*empfangen_leer.lock().unwrap(), vec![FREI_OHNE_ANTWORT]);
+        let asm_leer = r_leer.assembler_bericht.as_ref().unwrap();
+        assert!(asm_leer.verdicts.iter().any(|v| {
+            v.aktion == lern_core::assembler_abgleich::SteuerungsAktion::Rewrite
+                && v.regel == "didaktik:pseudofrage_entfernt"
+                && v.vorher.as_deref() == Some("Alles klar?")
+                && v.nachher.as_deref() == Some(FREI_OHNE_ANTWORT)
+        }));
 
         // Unbuffered streaming turn: raw text already streamed -> never claim REWRITE.
         let empfangen_stream = Arc::new(Mutex::new(Vec::<String>::new()));
