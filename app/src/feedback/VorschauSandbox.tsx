@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FeedbackVorschauVariante } from "../../../typen/FeedbackVorschauVariante";
+import { Dialog } from "../design/Dialog";
+import { SymbolBild } from "../design/SymbolBild";
+
+/** Detects whether a preview variant is marked recommended via flag or title label. */
+export function istVarianteEmpfohlen(
+  variante: FeedbackVorschauVariante & { empfohlen?: boolean },
+): boolean {
+  if (variante.empfohlen === true) return true;
+  return /(?<!nicht\s)\bempfohlen\b/i.test(variante.titel ?? "");
+}
 
 /**
  * Strict Content Security Policy embedded into every preview iframe `srcDoc`.
@@ -137,17 +147,26 @@ function istDunkelAktiv(): boolean {
 
 interface Props {
   variante: FeedbackVorschauVariante;
+  /** All sibling A/B/C variants for direct switching inside the fullscreen preview modal. */
+  varianten?: readonly FeedbackVorschauVariante[];
+  /** Called when the user switches variants inside the fullscreen preview modal. */
+  onWechselVariante?: (id: string) => void;
 }
 
 /**
  * Renders one A/B/C preview variant inside a strictly locked `<iframe sandbox="">`
- * with zero script/origin/form/popup/network access and a clean text fallback on error.
+ * with zero script/origin/form/popup/network access, an optional fullscreen modal,
+ * and a clean text fallback on error.
  */
-export function VorschauSandbox({ variante }: Props) {
+export function VorschauSandbox({ variante, varianten, onWechselVariante }: Props) {
   const [iframeFehler, setIframeFehler] = useState(false);
+  const [vollbildOffen, setVollbildOffen] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const vollbildKnopfRef = useRef<HTMLButtonElement>(null);
+  const vollbildSchliessenRef = useRef<HTMLButtonElement>(null);
   const dunkel = istDunkelAktiv();
   const { bg, fg, muted, rule, accent } = leseSandboxFarben(dunkel);
+  const empfohlen = istVarianteEmpfohlen(variante);
 
   useEffect(() => {
     setIframeFehler(false);
@@ -170,32 +189,13 @@ export function VorschauSandbox({ variante }: Props) {
       ? `Entfernte Muster: ${variante.sanitization.entfernte_muster.join(", ")}`
       : "Vorschau wurde vor dem Rendern bereinigt";
 
-  return (
-    <div className="feedback-vorschau-box" data-testid={`vorschau-variante-${variante.id}`}>
-      <div className="feedback-vorschau-kopf">
-        <span className="feedback-vorschau-titel">
-          <strong>{variante.id}</strong> · {variante.titel}
-        </span>
-        {variante.sanitization.bereinigt && (
-          <span
-            className="feedback-vorschau-bereinigt"
-            title={bereinigtHinweis}
-            data-testid="vorschau-bereinigt"
-          >
-            Bereinigt
-          </span>
-        )}
-      </div>
-
-      {variante.beschreibung && (
-        <p className="feedback-vorschau-beschreibung">{variante.beschreibung}</p>
-      )}
-
-      {ergebnis.ok && !iframeFehler ? (
+  function renderInhalt(klasse: string, testId: string, ref?: typeof iframeRef) {
+    if (ergebnis.ok && !iframeFehler) {
+      return (
         <iframe
-          ref={iframeRef}
-          className="feedback-vorschau-iframe"
-          data-testid="vorschau-sandbox-iframe"
+          ref={ref}
+          className={klasse}
+          data-testid={testId}
           sandbox=""
           srcDoc={ergebnis.srcDoc}
           referrerPolicy="no-referrer"
@@ -204,20 +204,140 @@ export function VorschauSandbox({ variante }: Props) {
           aria-label={`Isolierte Vorschau für Variante ${variante.id}: ${variante.titel}`}
           onError={() => setIframeFehler(true)}
         />
-      ) : (
-        <div className="feedback-vorschau-fallback" data-testid="vorschau-fallback" role="note">
-          <p className="feedback-vorschau-fallback-titel">Text-Fallback</p>
-          <p className="feedback-vorschau-fallback-text">
-            {iframeFehler
-              ? "Die isolierte Vorschau konnte nicht geladen werden."
-              : !ergebnis.ok
-                ? ergebnis.grund
-                : "Keine visuelle Vorschau verfügbar."}
-          </p>
-          {variante.beschreibung && (
-            <p className="feedback-vorschau-fallback-beschreibung">{variante.beschreibung}</p>
+      );
+    }
+    return (
+      <div className="feedback-vorschau-fallback" data-testid="vorschau-fallback" role="note">
+        <p className="feedback-vorschau-fallback-titel">Text-Fallback</p>
+        <p className="feedback-vorschau-fallback-text">
+          {iframeFehler
+            ? "Die isolierte Vorschau konnte nicht geladen werden."
+            : !ergebnis.ok
+              ? ergebnis.grund
+              : "Keine visuelle Vorschau verfügbar."}
+        </p>
+        {variante.beschreibung && (
+          <p className="feedback-vorschau-fallback-beschreibung">{variante.beschreibung}</p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="feedback-vorschau-box" data-testid={`vorschau-variante-${variante.id}`}>
+      <div className="feedback-vorschau-kopf">
+        <span className="feedback-vorschau-titel">
+          <strong>{variante.id}</strong> · {variante.titel}
+        </span>
+        <div className="feedback-vorschau-kopf-aktionen">
+          {empfohlen && (
+            <span className="feedback-empfohlen-badge" data-testid="vorschau-empfohlen-badge">
+              Empfohlen
+            </span>
           )}
+          {variante.sanitization.bereinigt && (
+            <span
+              className="feedback-vorschau-bereinigt"
+              title={bereinigtHinweis}
+              data-testid="vorschau-bereinigt"
+            >
+              Bereinigt
+            </span>
+          )}
+          <button
+            ref={vollbildKnopfRef}
+            type="button"
+            className="feedback-vorschau-gross-knopf"
+            data-testid="vorschau-grossansicht-knopf"
+            aria-label={`Großansicht öffnen für Variante ${variante.id}: ${variante.titel}`}
+            title="Vorschau in Großansicht / Vollbild öffnen (Esc zum Schließen)"
+            onClick={() => setVollbildOffen(true)}
+          >
+            <SymbolBild name="vergroessern" groesse={14} />
+            <span>Großansicht</span>
+          </button>
         </div>
+      </div>
+
+      {variante.beschreibung && (
+        <p className="feedback-vorschau-beschreibung">{variante.beschreibung}</p>
+      )}
+
+      {renderInhalt("feedback-vorschau-iframe", "vorschau-sandbox-iframe", iframeRef)}
+
+      {vollbildOffen && (
+        <Dialog
+          portal
+          schleier
+          schleierKlasse="feedback-vorschau-vollbild-schleier"
+          className="feedback-vorschau-vollbild"
+          data-testid="vorschau-grossansicht-dialog"
+          label={`Großansicht: Variante ${variante.id} – ${variante.titel}`}
+          onSchliessen={() => setVollbildOffen(false)}
+          fokusAuf={vollbildSchliessenRef}
+          fallbackFokus={() => vollbildKnopfRef.current}
+        >
+          <div className="feedback-vorschau-vollbild-kopf">
+            <div className="feedback-vorschau-vollbild-titelzeile">
+              <strong className="feedback-vorschau-vollbild-titel">
+                {variante.id}: {variante.titel}
+              </strong>
+              {empfohlen && (
+                <span className="feedback-empfohlen-badge" data-testid="vorschau-empfohlen-badge">
+                  Empfohlen
+                </span>
+              )}
+              {variante.sanitization.bereinigt && (
+                <span className="feedback-vorschau-bereinigt" title={bereinigtHinweis}>
+                  Bereinigt
+                </span>
+              )}
+            </div>
+            <div className="feedback-vorschau-vollbild-aktionen">
+              {varianten && varianten.length > 1 && onWechselVariante && (
+                <div
+                  className="feedback-vorschau-vollbild-tabs"
+                  role="tablist"
+                  aria-label="Variante in Großansicht wechseln"
+                >
+                  {varianten.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={v.id === variante.id}
+                      className="feedback-vorschau-vollbild-tab"
+                      data-testid={`vollbild-variante-tab-${v.id}`}
+                      aria-label={`Variante ${v.id}: ${v.titel}`}
+                      title={`Variante ${v.id}: ${v.titel}`}
+                      onClick={() => onWechselVariante(v.id)}
+                    >
+                      {v.id}
+                      {istVarianteEmpfohlen(v) ? " · Empfohlen" : ""}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                ref={vollbildSchliessenRef}
+                type="button"
+                className="feedback-vorschau-vollbild-zu"
+                data-testid="vorschau-grossansicht-schliessen"
+                aria-label="Großansicht schließen"
+                title="Großansicht schließen (Esc)"
+                onClick={() => setVollbildOffen(false)}
+              >
+                Schließen
+              </button>
+            </div>
+          </div>
+          {variante.beschreibung && ergebnis.ok && !iframeFehler && (
+            <p className="feedback-vorschau-beschreibung">{variante.beschreibung}</p>
+          )}
+          <div className="feedback-vorschau-vollbild-rahmen">
+            {renderInhalt("feedback-vorschau-vollbild-iframe", "vorschau-vollbild-iframe")}
+          </div>
+        </Dialog>
       )}
     </div>
   );

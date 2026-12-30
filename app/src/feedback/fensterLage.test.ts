@@ -5,6 +5,7 @@ import {
   FEEDBACK_MIN_BREITE,
   FEEDBACK_MIN_HOEHE,
   FEEDBACK_THREADS_STANDARD_BREITE,
+  FEEDBACK_THREADS_STANDARD_HOEHE,
   FEEDBACK_VIEWPORT_RAND,
   klemmeFeedbackLage,
   liesFeedbackLage,
@@ -149,6 +150,17 @@ describe("fensterLage", () => {
     expect(fuerThreads.threadsWidth).toBeUndefined();
     expect(fuerThreads.threadsHeight).toBeUndefined();
     expect(fuerThreads.x).toBe(1280 - FEEDBACK_THREADS_STANDARD_BREITE - FEEDBACK_VIEWPORT_RAND);
+    expect(FEEDBACK_THREADS_STANDARD_BREITE).toBeGreaterThanOrEqual(960);
+    expect(FEEDBACK_THREADS_STANDARD_HOEHE).toBeGreaterThanOrEqual(640);
+
+    // Without custom threadsHeight, switching to Threads clamps y for the taller popup height.
+    const fuerThreadsTief = klemmeFeedbackLage(
+      { seite: "rechts", x: 100, y: 600, width: 340, height: 260 },
+      { breite: 1280, hoehe: 800 },
+      undefined,
+      "threads",
+    );
+    expect(fuerThreadsTief.y).toBe(800 - FEEDBACK_THREADS_STANDARD_HOEHE - FEEDBACK_VIEWPORT_RAND);
 
     // Clamping Threads on a narrow viewport does not overwrite Neu's stored dimensions.
     const engThreads = klemmeFeedbackLage(

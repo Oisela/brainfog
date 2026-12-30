@@ -12,7 +12,7 @@ import {
   type FeedbackThreadApi,
   type FeedbackThreadEintrag,
 } from "./threadBefehle";
-import { VorschauSandbox } from "./VorschauSandbox";
+import { istVarianteEmpfohlen, VorschauSandbox } from "./VorschauSandbox";
 
 interface Props {
   api?: FeedbackThreadApi;
@@ -548,7 +548,14 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                         )}
                       </div>
 
-                      {eintrag.text && <p className="feedback-dev-eintrag-text">{eintrag.text}</p>}
+                      {eintrag.text && (
+                        <p
+                          className="feedback-dev-eintrag-text"
+                          data-testid={eintrag.art === "vorschau" ? "vorschau-problembeschreibung" : undefined}
+                        >
+                          {eintrag.text}
+                        </p>
+                      )}
 
                       {eintrag.art === "vorschau" && varianten.length > 0 && (
                         <div className="feedback-dev-vorschauen">
@@ -559,6 +566,7 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                           >
                             {varianten.map((v) => {
                               const istAktiv = v.id === aktiveVariante?.id;
+                              const istEmpfohlen = istVarianteEmpfohlen(v);
                               return (
                                 <button
                                   key={v.id}
@@ -566,19 +574,49 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                                   role="tab"
                                   aria-selected={istAktiv}
                                   className="feedback-dev-variante-tab"
+                                  data-empfohlen={istEmpfohlen ? "" : undefined}
                                   data-testid={`variante-tab-${v.id}`}
-                                  aria-label={`Variante ${v.id}: ${v.titel}`}
+                                  aria-label={
+                                    istEmpfohlen
+                                      ? `Variante ${v.id}: ${v.titel} (Empfohlen)`
+                                      : `Variante ${v.id}: ${v.titel}`
+                                  }
                                   title={`Variante ${v.id}: ${v.titel}`}
                                   onClick={() =>
                                     setVarianteWahl((prev) => ({ ...prev, [eintrag.id]: v.id }))
                                   }
                                 >
-                                  {v.id}: {v.titel}
+                                  <span className="feedback-dev-variante-kopf">
+                                    <span className="feedback-dev-variante-titel">
+                                      <strong>{v.id}</strong>: {v.titel}
+                                    </span>
+                                    {istEmpfohlen && (
+                                      <span
+                                        className="feedback-empfohlen-badge"
+                                        data-testid={`variante-empfohlen-${v.id}`}
+                                      >
+                                        Empfohlen
+                                      </span>
+                                    )}
+                                  </span>
+                                  {v.beschreibung && (
+                                    <span className="feedback-dev-variante-beschreibung">
+                                      {v.beschreibung}
+                                    </span>
+                                  )}
                                 </button>
                               );
                             })}
                           </div>
-                          {aktiveVariante && <VorschauSandbox variante={aktiveVariante} />}
+                          {aktiveVariante && (
+                            <VorschauSandbox
+                              variante={aktiveVariante}
+                              varianten={varianten}
+                              onWechselVariante={(id) =>
+                                setVarianteWahl((prev) => ({ ...prev, [eintrag.id]: id }))
+                              }
+                            />
+                          )}
                         </div>
                       )}
 
