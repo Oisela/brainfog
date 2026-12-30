@@ -51,6 +51,7 @@ export const LOKALE_KEYS: readonly string[] = [
   "lern.neuOffen",
   "lern.bauSeite",
   "lern.einstellungenSeite",
+  "lern.feedback.fenster",
   "lernen.liste.filter",
   // Writing, pen and exercises
   "lern.schreiben.stufe",
