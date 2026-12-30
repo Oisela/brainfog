@@ -29,6 +29,7 @@ import { lageSchluessel, markiertesBild, nimmBildschirm, ohnePrefix, type Bildsc
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { MeldungsPlatz } from "../sprache/meldung";
 import { istEntwicklerModusAn, useEntwicklerModus } from "../einstellungen/entwickler";
+import { leseAppSprache, pl, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { aktionFuer } from "../layout/tastatur";
 import { FeedbackThreadAnsicht } from "./FeedbackThreadAnsicht";
 import {
@@ -61,6 +62,17 @@ export const ARTEN: { wert: FeedbackArt; name: string }[] = [
   { wert: "inhalt", name: "Inhalt" },
 ];
 
+const ART_EN: Record<FeedbackArt, string> = {
+  fehler: "Bug",
+  wunsch: "Feature request",
+  aussehen: "Look & feel",
+  inhalt: "Content",
+};
+
+function artName(wert: FeedbackArt, deName: string, sprache: AppSprache): string {
+  return sprache === "en" ? ART_EN[wert] : deName;
+}
+
 interface Props {
   offen: boolean;
   onSchliesse: () => void;
@@ -83,8 +95,10 @@ interface Props {
 export type Aufnahme = ({ bild: Bildschirm; fehler: null } | { bild: null; fehler: string }) & { lage?: string };
 
 /** The label says what the picture is, and that the marked places are drawn into it. */
-export function bildText(mitStellen: boolean): string {
-  return mitStellen ? "Screenshot mit den Stellen mitschicken" : "Screenshot dieser Ansicht mitschicken";
+export function bildText(mitStellen: boolean, sprache: AppSprache = leseAppSprache()): string {
+  return mitStellen
+    ? uebersetze(sprache, "Screenshot mit den Stellen mitschicken", "Include screenshot with marked spots")
+    : uebersetze(sprache, "Screenshot dieser Ansicht mitschicken", "Include screenshot of this view");
 }
 
 /** The text as stored: sentence (or the mark comments), console errors, debug details, then context. */
@@ -176,6 +190,7 @@ export function FeedbackOverlay({
   threadApi,
   startAnsicht = "neu",
 }: Props) {
+  const [sprache] = useAppSprache();
   const [text, setText] = useState("");
   const [art, setArt] = useState<FeedbackArt | null>(null);
   const [sperrt, setSperrt] = useState(false);
@@ -975,25 +990,41 @@ export function FeedbackOverlay({
       <div className="feedback-kopf" onPointerDown={starteVerschieben}>
         <span className="feedback-titel">Feedback</span>
         {entwicklerAn && (
-          <div className="feedback-dev-reiter" role="tablist" aria-label="Feedback-Ansicht">
+          <div
+            className="feedback-dev-reiter"
+            role="tablist"
+            aria-label={uebersetze(sprache, "Feedback-Ansicht", "Feedback view")}
+          >
             <button
               type="button"
               role="tab"
               aria-selected={!zeigeThreads}
               data-testid="feedback-tab-neu"
-              aria-label="Neues Feedback"
-              title="Neues Feedback erfassen"
+              aria-label={uebersetze(sprache, "Neues Feedback", "New feedback")}
+              title={uebersetze(sprache, "Neues Feedback erfassen", "Write new feedback")}
               onClick={() => setAnsicht("neu")}
             >
-              Neu
+              {uebersetze(sprache, "Neu", "New")}
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={zeigeThreads}
               data-testid="feedback-tab-threads"
-              aria-label={zeigeDevBadge ? `2-Wege-Threads (${devBadge.gesamt} offen)` : "2-Wege-Threads"}
-              title="2-Wege-Feedback-Threads und A/B/C-Vorschauen öffnen"
+              aria-label={
+                zeigeDevBadge
+                  ? uebersetze(
+                      sprache,
+                      `2-Wege-Threads (${devBadge.gesamt} offen)`,
+                      `2-way threads (${devBadge.gesamt} open)`,
+                    )
+                  : uebersetze(sprache, "2-Wege-Threads", "2-way threads")
+              }
+              title={uebersetze(
+                sprache,
+                "2-Wege-Feedback-Threads und A/B/C-Vorschauen öffnen",
+                "Open 2-way feedback threads and A/B/C previews",
+              )}
               onClick={() => setAnsicht("threads")}
             >
               Threads
@@ -1011,7 +1042,11 @@ export function FeedbackOverlay({
               type="button"
               className="feedback-kopf-aktion"
               data-testid="feedback-seite-wechseln"
-              aria-label={seite === "rechts" ? "Nach links versetzen" : "Nach rechts versetzen"}
+              aria-label={
+                seite === "rechts"
+                  ? uebersetze(sprache, "Nach links versetzen", "Move to left")
+                  : uebersetze(sprache, "Nach rechts versetzen", "Move to right")
+              }
               onClick={wechselSeite}
             >
               <SymbolBild name="seitenwechsel" groesse={16} />
@@ -1020,8 +1055,8 @@ export function FeedbackOverlay({
           <button
             type="button"
             className="feedback-kopf-zu"
-            aria-label="Feedback schließen"
-            title="Schließen (Esc)"
+            aria-label={uebersetze(sprache, "Feedback schließen", "Close feedback")}
+            title={uebersetze(sprache, "Schließen (Esc)", "Close (Esc)")}
             onClick={onSchliesse}
           >
             ×
@@ -1035,29 +1070,43 @@ export function FeedbackOverlay({
         <>
           <div className="feedback-inhalt" data-testid="feedback-inhalt">
       {ungelesen.length > 0 && (
-        <section className="feedback-antworten" data-testid="feedback-antworten" aria-label="Neue Antworten">
+        <section
+          className="feedback-antworten"
+          data-testid="feedback-antworten"
+          aria-label={uebersetze(sprache, "Neue Antworten", "New replies")}
+        >
           <div className="feedback-antworten-zeile">
             <p className="feedback-antworten-kopf">
-              {ungelesen.length === 1 ? "Neue Antwort" : `${ungelesen.length} neue Antworten`}
-              {rueckfragen.length > 0 && ` · ${rueckfragen.length} braucht dich`}
+              {pl(
+                sprache,
+                ungelesen.length,
+                "Neue Antwort",
+                `${ungelesen.length} neue Antworten`,
+                "New reply",
+                `${ungelesen.length} new replies`,
+              )}
+              {rueckfragen.length > 0 &&
+                uebersetze(sprache, ` · ${rueckfragen.length} braucht dich`, ` · ${rueckfragen.length} needs you`)}
             </p>
             <button
               type="button"
               data-aktion="alle-abhaken"
-              title="Alle Antworten als gelesen abhaken"
+              title={uebersetze(sprache, "Alle Antworten als gelesen abhaken", "Mark all replies as read")}
               onClick={() => {
                 hakeAlleAntwortenAb();
                 feld.current?.focus();
               }}
             >
-              Alle passt
+              {uebersetze(sprache, "Alle passt", "Dismiss all")}
             </button>
           </div>
           <ul className="feedback-antworten-liste">
             {sortiert.map((e) => (
               <li key={e.id} className="feedback-antwort-eintrag" data-rueckfrage={brauchtDich(e) ? "" : undefined}>
                 <p className="feedback-antwort-titel">
-                  {brauchtDich(e) && <span className="feedback-antwort-marke">Rückfrage</span>}
+                  {brauchtDich(e) && (
+                    <span className="feedback-antwort-marke">{uebersetze(sprache, "Rückfrage", "Question")}</span>
+                  )}
                   {brauchtDich(e) && " "}
                   {e.titel}
                 </p>
@@ -1071,10 +1120,10 @@ export function FeedbackOverlay({
                       feld.current?.focus();
                     }}
                   >
-                    Passt (abhaken)
+                    {uebersetze(sprache, "Passt (abhaken)", "Got it (dismiss)")}
                   </button>
                   <button type="button" data-aktion="nachhaken" onClick={() => nachhakenBei(e)}>
-                    Direkt nachhaken
+                    {uebersetze(sprache, "Direkt nachhaken", "Follow up")}
                   </button>
                 </div>
               </li>
@@ -1083,7 +1132,11 @@ export function FeedbackOverlay({
         </section>
       )}
 
-      <div className="feedback-art" role="group" aria-label="Art des Feedbacks">
+      <div
+        className="feedback-art"
+        role="group"
+        aria-label={uebersetze(sprache, "Art des Feedbacks", "Feedback type")}
+      >
         {ARTEN.map((a) => (
           <button
             key={a.wert}
@@ -1092,7 +1145,7 @@ export function FeedbackOverlay({
             // A second click takes the choice back: no kind is a valid answer too.
             onClick={() => setArt((jetzt) => (jetzt === a.wert ? null : a.wert))}
           >
-            {a.name}
+            {artName(a.wert, a.name, sprache)}
           </button>
         ))}
       </div>
@@ -1104,7 +1157,11 @@ export function FeedbackOverlay({
           ref={feld}
           value={text}
           rows={4}
-          placeholder="Was ist dir aufgefallen? Ein Satz genügt."
+          placeholder={uebersetze(
+            sprache,
+            "Was ist dir aufgefallen? Ein Satz genügt.",
+            "What did you notice? One sentence is enough.",
+          )}
           aria-label="Feedback"
           onChange={(e) => setText(e.target.value)}
         />
@@ -1116,23 +1173,27 @@ export function FeedbackOverlay({
       </div>
 
       {markierungen.length > 0 && (
-        <ol className="feedback-markierungen" aria-label="Markierungen">
+        <ol className="feedback-markierungen" aria-label={uebersetze(sprache, "Markierungen", "Markers")}>
           {markierungen.map((m) => (
             <li key={m.nr}>
               <span className="feedback-nadel" aria-hidden="true">
-                Stelle {m.nr}
+                {uebersetze(sprache, `Stelle ${m.nr}`, `Spot ${m.nr}`)}
               </span>
               <input
                 value={m.text}
-                placeholder={m.zitat ? `„${m.zitat}“` : (m.beschriftung ?? "Markierter Bereich")}
-                aria-label={`Kommentar zu Markierung ${m.nr}`}
+                placeholder={
+                  m.zitat
+                    ? uebersetze(sprache, `„${m.zitat}“`, `"${m.zitat}"`)
+                    : (m.beschriftung ?? uebersetze(sprache, "Markierter Bereich", "Marked area"))
+                }
+                aria-label={uebersetze(sprache, `Kommentar zu Markierung ${m.nr}`, `Comment for marker ${m.nr}`)}
                 onChange={(e) => setMarkierungen((l) => setzeText(l, m.nr, e.target.value))}
               />
               <button
                 type="button"
                 className="feedback-weg"
-                aria-label={`Markierung ${m.nr} löschen`}
-                title="Löschen"
+                aria-label={uebersetze(sprache, `Markierung ${m.nr} löschen`, `Delete marker ${m.nr}`)}
+                title={uebersetze(sprache, "Löschen", "Delete")}
                 onClick={() => setMarkierungen((l) => entferne(l, m.nr))}
               >
                 ×
@@ -1143,15 +1204,19 @@ export function FeedbackOverlay({
       )}
 
       {anhaenge.length > 0 && (
-        <ul className="feedback-anhaenge" aria-label="Eigene Bilder">
+        <ul className="feedback-anhaenge" aria-label={uebersetze(sprache, "Eigene Bilder", "Your images")}>
           {anhaenge.map((a) => (
             <li key={a.schluessel}>
-              <img src={a.dataUrl} alt={`Vorschau von ${a.name}`} title={a.name} />
+              <img
+                src={a.dataUrl}
+                alt={uebersetze(sprache, `Vorschau von ${a.name}`, `Preview of ${a.name}`)}
+                title={a.name}
+              />
               <button
                 type="button"
                 className="feedback-anhang-weg"
-                aria-label={`${a.name} entfernen`}
-                title="Entfernen"
+                aria-label={uebersetze(sprache, `${a.name} entfernen`, `Remove ${a.name}`)}
+                title={uebersetze(sprache, "Entfernen", "Remove")}
                 onClick={() => entferneAnhang(a)}
               >
                 ×
@@ -1167,7 +1232,7 @@ export function FeedbackOverlay({
         hidden
         multiple
         accept="image/png,image/jpeg,image/webp"
-        aria-label="Bilder auswählen"
+        aria-label={uebersetze(sprache, "Bilder auswählen", "Choose images")}
         data-testid="feedback-dateiwahl"
         onChange={(e) => {
           const dateien = Array.from(e.target.files ?? []);
@@ -1179,35 +1244,46 @@ export function FeedbackOverlay({
 
       <div className="feedback-werkzeuge">
         <button type="button" onClick={starteMarkieren}>
-          Stelle markieren <kbd>Alt+M</kbd>
+          {uebersetze(sprache, "Stelle markieren", "Mark spot")} <kbd>Alt+M</kbd>
         </button>
         <button
           type="button"
           className="feedback-bild-knopf"
           disabled={voll}
-          title={voll ? `Höchstens ${ANHAENGE_MAX} Bilder` : "PNG, JPG oder WebP, auch per Strg+V oder Ziehen ins Fenster"}
+          title={
+            voll
+              ? uebersetze(sprache, `Höchstens ${ANHAENGE_MAX} Bilder`, `Up to ${ANHAENGE_MAX} images`)
+              : uebersetze(
+                  sprache,
+                  "PNG, JPG oder WebP, auch per Strg+V oder Ziehen ins Fenster",
+                  "PNG, JPG, or WebP — also via Ctrl+V or drag & drop",
+                )
+          }
           onClick={() => dateiwahl.current?.click()}
         >
-          Bild anhängen <kbd>Strg+V</kbd>
+          {uebersetze(sprache, "Bild anhängen", "Attach image")} <kbd>{uebersetze(sprache, "Strg+V", "Ctrl+V")}</kbd>
         </button>
         <button
           type="button"
           data-testid="sprach-feedback-start"
-          
-          title="Bis zu 30 Minuten frei reden, während du die App benutzt. Nur dein Mikrofon, Klicks und Ansichten werden mit Zeit notiert."
+          title={uebersetze(
+            sprache,
+            "Bis zu 30 Minuten frei reden, während du die App benutzt. Nur dein Mikrofon, Klicks und Ansichten werden mit Zeit notiert.",
+            "Talk freely for up to 30 minutes while using the app. Only your microphone, clicks, and views are logged with timestamps.",
+          )}
           onClick={() => {
             onSchliesse();
             void sprachFeedback.starte();
           }}
         >
-          Sprach-Feedback
+          {uebersetze(sprache, "Sprach-Feedback", "Voice feedback")}
         </button>
       </div>
 
       <div className="feedback-optionen">
         <label className="feedback-bild">
           <input type="checkbox" checked={mitBild} onChange={(e) => setMitBild(e.target.checked)} />
-          <span>{bildText(markierungen.length > 0)}</span>
+          <span>{bildText(markierungen.length > 0, sprache)}</span>
         </label>
         <label className="feedback-bild" data-testid="feedback-mit-log">
           <input
@@ -1218,18 +1294,32 @@ export function FeedbackOverlay({
           />
           <span>
             {absturzDiagnose?.startsWith("## Glasbox")
-              ? "Glasbox-Ausschnitt anhängen (bereinigt, kann Text aus dem Zug enthalten)"
-              : "Technische Log-Zeilen anhängen (ohne Lerndaten)"}
+              ? uebersetze(
+                  sprache,
+                  "Glasbox-Ausschnitt anhängen (bereinigt, kann Text aus dem Zug enthalten)",
+                  "Attach Glassbox excerpt (sanitized, may contain turn text)",
+                )
+              : uebersetze(
+                  sprache,
+                  "Technische Log-Zeilen anhängen (ohne Lerndaten)",
+                  "Attach technical log lines (no learning data)",
+                )}
           </span>
         </label>
         {/* #3118: without the tick the lead decides whether to answer or show variants. */}
         <label className="feedback-bild" data-testid="feedback-rueckmeldung">
           <input type="checkbox" checked={rueckmeldung} onChange={(e) => setRueckmeldung(e.target.checked)} />
-          <span>Antwort / A/B/C-Vorschau von Main gewünscht</span>
+          <span>
+            {uebersetze(
+              sprache,
+              "Antwort / A/B/C-Vorschau von Main gewünscht",
+              "Request reply / A/B/C preview from Main",
+            )}
+          </span>
         </label>
         <div className="feedback-sperrt">
           <Schalter an={sperrt} onWechsel={setSperrt}>
-            Sperrt das Lernen
+            {uebersetze(sprache, "Sperrt das Lernen", "Blocks learning")}
           </Schalter>
         </div>
         {teilenErlaubt && (
@@ -1244,13 +1334,17 @@ export function FeedbackOverlay({
                 }
               }}
             >
-              Öffentlich auf GitHub teilen
+              {uebersetze(sprache, "Öffentlich auf GitHub teilen", "Share publicly on GitHub")}
             </Schalter>
           </div>
         )}
         {teilenErlaubt && istExtern && (
           <p className="feedback-oeffentlich-hinweis" data-testid="feedback-oeffentlich-hinweis" role="note">
-            Öffentlich auf GitHub: Der Text wird öffentlich auf GitHub gepostet. Bitte bleib anonym und hänge keine privaten Daten oder Notizen an.
+            {uebersetze(
+              sprache,
+              "Öffentlich auf GitHub: Der Text wird öffentlich auf GitHub gepostet. Bitte bleib anonym und hänge keine privaten Daten oder Notizen an.",
+              "Public on GitHub: This text will be posted publicly on GitHub. Please stay anonymous and do not attach private data or notes.",
+            )}
           </p>
         )}
       </div>
@@ -1259,23 +1353,34 @@ export function FeedbackOverlay({
       <div className="feedback-fuss">
         <p className="feedback-status gedaempft" data-testid="feedback-status" role="status">
           {fehler
-            ? `Nicht gespeichert: ${fehler}`
+            ? uebersetze(sprache, `Nicht gespeichert: ${fehler}`, `Not saved: ${fehler}`)
             : zieht
-              ? "Loslassen hängt das Bild an."
+              ? uebersetze(sprache, "Loslassen hängt das Bild an.", "Drop to attach image.")
               : bildFehler
                 ? bildFehler
                 : bildBestaetigt
-                  ? "Nochmal Enter zum Absenden ohne Text"
+                  ? uebersetze(
+                      sprache,
+                      "Nochmal Enter zum Absenden ohne Text",
+                      "Press Enter again to send without text",
+                    )
                   : !istExtern && fehlerZahl > 0
-                    ? `${fehlerZahl === 1 ? "1 Konsolenfehler wird" : `${fehlerZahl} Konsolenfehler werden`} angehängt.`
-                    : "Esc schließt, Entwurf bleibt."}
+                    ? pl(
+                        sprache,
+                        fehlerZahl,
+                        "1 Konsolenfehler wird angehängt.",
+                        `${fehlerZahl} Konsolenfehler werden angehängt.`,
+                        "1 console error will be attached.",
+                        `${fehlerZahl} console errors will be attached.`,
+                      )
+                    : uebersetze(sprache, "Esc schließt, Entwurf bleibt.", "Esc closes, draft is kept.")}
         </p>
         <span className="feedback-knoepfe">
           <button type="button" className="feedback-schliessen" onClick={onSchliesse}>
-            Schließen
+            {uebersetze(sprache, "Schließen", "Close")}
           </button>
           <button type="button" ref={sendeKnopf} className="primaer" disabled={!senden} onClick={() => void sende()}>
-            Senden <kbd>Strg+↵</kbd>
+            {uebersetze(sprache, "Senden", "Send")} <kbd>{uebersetze(sprache, "Strg+↵", "Ctrl+↵")}</kbd>
           </button>
         </span>
       </div>

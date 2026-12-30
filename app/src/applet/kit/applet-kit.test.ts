@@ -650,3 +650,22 @@ describe("taste (#1765)", () => {
     }
   });
 });
+
+describe("locale number formatting", () => {
+  it("uses en-US decimal dot when document.documentElement.lang is en or init sends sprache:'en'", () => {
+    const vorherLang = document.documentElement.lang;
+    try {
+      document.documentElement.lang = "en";
+      startKit(testFeder.meta, { anim: true });
+      vomHost({ typ: "init", stufe: "C", farbschema: "hell", sprache: "en" });
+      expect(document.documentElement.lang).toBe("en");
+      const mAusgabe = document.querySelector('.kit-zeile[data-param="m"] output')?.textContent ?? "";
+      expect(mAusgabe).toContain(".");
+      expect(mAusgabe).not.toContain(",");
+      const tempoAusgabe = document.querySelector('.kit-zeile[data-art="tempo"] output')?.textContent ?? "";
+      expect(tempoAusgabe).toBe("1.0 ×");
+    } finally {
+      document.documentElement.lang = vorherLang;
+    }
+  });
+});

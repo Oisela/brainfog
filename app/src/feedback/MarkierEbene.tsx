@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "../design/Dialog";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import {
   FEEDBACK_UI,
   MARKIERUNGEN_MAX,
@@ -58,6 +59,7 @@ function feldLage(r: Rahmen): React.CSSProperties {
  * frames are hit as a whole (their inside belongs to another document). Esc or "Fertig" end it.
  */
 export function MarkierEbene({ markierungen, onAendere, onFertig }: Props) {
+  const [sprache] = useAppSprache();
   const [hover, setHover] = useState<Rahmen | null>(null);
   const [start, setStart] = useState<Punkt | null>(null);
   const [zug, setZug] = useState<Rahmen | null>(null);
@@ -138,7 +140,7 @@ export function MarkierEbene({ markierungen, onAendere, onFertig }: Props) {
       portal
       schleier={false}
       className="markier-ebene"
-      label="Stelle markieren"
+      label={uebersetze(sprache, "Stelle markieren", "Mark a spot")}
       onSchliessen={onFertig}
       {...{ [FEEDBACK_UI]: "" }}
     >
@@ -160,7 +162,11 @@ export function MarkierEbene({ markierungen, onAendere, onFertig }: Props) {
             type="button"
             className="markier-nadel"
             style={{ left: m.rahmen.x, top: m.rahmen.y }}
-            aria-label={`Markierung ${m.nr}${m.text ? `: ${m.text}` : ""}`}
+            aria-label={uebersetze(
+              sprache,
+              `Markierung ${m.nr}${m.text ? `: ${m.text}` : ""}`,
+              `Marker ${m.nr}${m.text ? `: ${m.text}` : ""}`,
+            )}
             onClick={() => setAktiv(m.nr)}
           >
             {m.nr}
@@ -175,8 +181,16 @@ export function MarkierEbene({ markierungen, onAendere, onFertig }: Props) {
             autoFocus
             rows={2}
             value={offen.text}
-            placeholder={`Was passt an Stelle ${offen.nr} nicht?`}
-            aria-label={`Kommentar zu Markierung ${offen.nr}`}
+            placeholder={uebersetze(
+              sprache,
+              `Was passt an Stelle ${offen.nr} nicht?`,
+              `What's wrong at spot ${offen.nr}?`,
+            )}
+            aria-label={uebersetze(
+              sprache,
+              `Kommentar zu Markierung ${offen.nr}`,
+              `Comment for marker ${offen.nr}`,
+            )}
             onChange={(e) => onAendere(setzeText(markierungen, offen.nr, e.target.value))}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -193,7 +207,7 @@ export function MarkierEbene({ markierungen, onAendere, onFertig }: Props) {
                 setAktiv(null);
               }}
             >
-              Löschen
+              {uebersetze(sprache, "Löschen", "Delete")}
             </button>
             <button type="button" onClick={() => setAktiv(null)}>
               OK
@@ -204,11 +218,19 @@ export function MarkierEbene({ markierungen, onAendere, onFertig }: Props) {
       <div className="markier-leiste">
         <span>
           {markierungen.length >= MARKIERUNGEN_MAX
-            ? `Höchstens ${MARKIERUNGEN_MAX} Markierungen. Esc beendet.`
-            : "Klicken markiert ein Element, Ziehen einen Bereich. Esc beendet."}
+            ? uebersetze(
+                sprache,
+                `Höchstens ${MARKIERUNGEN_MAX} Markierungen. Esc beendet.`,
+                `Up to ${MARKIERUNGEN_MAX} markers. Esc to finish.`,
+              )
+            : uebersetze(
+                sprache,
+                "Klicken markiert ein Element, Ziehen einen Bereich. Esc beendet.",
+                "Click to mark an element, drag to mark an area. Esc to finish.",
+              )}
         </span>
         <button type="button" className="primaer" onClick={onFertig}>
-          Fertig
+          {uebersetze(sprache, "Fertig", "Done")}
         </button>
       </div>
     </Dialog>

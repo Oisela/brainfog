@@ -486,4 +486,23 @@ describe("fehlerUebersetzen", () => {
     );
     expect(fehlerUebersetzen(new Error("Signatur passt nicht"))).toBe("Signatur passt nicht");
   });
+
+  it("translates error prefixes and UpdateKnopf labels to English when app language is EN", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      expect(fehlerUebersetzen(new Error("request timed out"))).toBe("Timed out: request timed out");
+      expect(fehlerUebersetzen(new Error("signature verification failed"))).toBe(
+        "Signature mismatch: signature verification failed",
+      );
+      expect(fehlerUebersetzen(new Error("failed to connect to host"))).toBe(
+        "No connection: failed to connect to host",
+      );
+      const b = await zeige();
+      expect(b.getAttribute("aria-label")).toBe("Update install (v0.4.9 → v0.5.0)");
+      expect(document.querySelector(".update-spaeter")?.textContent).toBe("Later");
+    } finally {
+      act(() => setzeAppSprache("de"));
+    }
+  });
 });

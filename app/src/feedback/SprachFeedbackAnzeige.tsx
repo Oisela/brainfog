@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { useKopfVerdeckt, useStatusPlatz } from "../layout/statusPlatz";
 import { istMarkeTaste, istTextfeld } from "../layout/tastatur";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
@@ -12,6 +13,7 @@ import { MAX_MS, mmss, sprachFeedback } from "./sprachFeedback";
  * lines and the screenshot leaves it out.
  */
 export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof sprachFeedback }) {
+  const [sprache] = useAppSprache();
   const z = useSyncExternalStore(sf.abonniere, sf.zustand);
   const { bereit } = useSyncExternalStore(beobachteFeedback, feedbackLage);
   const [, tick] = useState(0);
@@ -49,27 +51,35 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
 
   return (
     <div className="sprach-feedback" role="status" data-testid="sprach-feedback" {...ui}>
-      {z.phase === "startet" && <span>Mikrofon startet …</span>}
+      {z.phase === "startet" && <span>{uebersetze(sprache, "Mikrofon startet …", "Starting microphone …")}</span>}
       {z.phase === "laeuft" && (
         <>
           <span className="sprach-feedback-punkt" aria-hidden="true" />
           <span>
-            Aufnahme läuft <span className="sprach-feedback-zeit">{mmss(sek)}</span>
+            {uebersetze(sprache, "Aufnahme läuft", "Recording")}{" "}
+            <span className="sprach-feedback-zeit">{mmss(sek)}</span>
             <span className="gedaempft"> / {mmss(MAX_MS / 1000)}</span>
           </span>
           <MikrofonPegel />
           <button type="button" onClick={() => sf.marke()}>
-            Marke{z.marken ? ` (${z.marken})` : ""} <kbd>Alt+K</kbd>
+            {uebersetze(sprache, "Marke", "Marker")}
+            {z.marken ? ` (${z.marken})` : ""} <kbd>Alt+K</kbd>
           </button>
           <button type="button" className="primaer" onClick={() => void sf.stoppe()}>
-            Stopp
+            {uebersetze(sprache, "Stopp", "Stop")}
           </button>
-          <button type="button" title="Aufnahme verwerfen" onClick={() => void sf.breche()}>
-            Verwerfen
+          <button
+            type="button"
+            title={uebersetze(sprache, "Aufnahme verwerfen", "Discard recording")}
+            onClick={() => void sf.breche()}
+          >
+            {uebersetze(sprache, "Verwerfen", "Discard")}
           </button>
         </>
       )}
-      {z.phase === "speichert" && <span>Wird aufgeschrieben und gespeichert …</span>}
+      {z.phase === "speichert" && (
+        <span>{uebersetze(sprache, "Wird aufgeschrieben und gespeichert …", "Transcribing and saving …")}</span>
+      )}
       {z.phase === "ruhe" && z.meldung && (
         <span className={z.meldung.art === "fehler" ? "sprach-feedback-fehler" : undefined}>{z.meldung.text}</span>
       )}

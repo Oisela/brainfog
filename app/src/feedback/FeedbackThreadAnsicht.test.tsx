@@ -839,4 +839,24 @@ describe("Status-Filter und Live-Suche der Threads", () => {
     // Selected variant stays synced on the parent thread view.
     expect(q("variante-tab-B")?.getAttribute("aria-selected")).toBe("true");
   });
+
+  it("renders English thread filters, actions, and acceptance labels when app language is EN", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      await act(async () => {
+        root.render(<FeedbackThreadAnsicht api={baueMockApi()} />);
+      });
+      expect(host.textContent).toContain("Needs me");
+      expect(host.textContent).toContain("In progress");
+      expect(host.textContent).toContain("Done");
+      expect(q("feedback-threads-refresh")?.textContent).toBe("Refresh");
+      expect(q("aktion-so-bauen-e-rf-1")?.textContent).toBe("Build this");
+      expect(q("aktion-aendern-e-rf-1")?.textContent).toBe("Request changes");
+      expect(q("aktion-passt-e-ab-1")?.textContent).toBe("Looks good");
+      expect(q("aktion-kaputt-e-ab-1")?.textContent).toBe("Still broken");
+    } finally {
+      act(() => setzeAppSprache("de"));
+    }
+  });
 });

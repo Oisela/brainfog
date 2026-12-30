@@ -1938,6 +1938,33 @@ describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
     const ohneKommentare = feedbackCss.replace(/\/\*[\s\S]*?\*\//g, "");
     expect(ohneKommentare).not.toMatch(/:has\([^)]*:has\(/);
   });
+
+  it("renders English feedback dialog labels and bildText when app language is EN", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    const r = createRoot(box);
+    try {
+      expect(bildText(false, "en")).toBe("Include screenshot of this view");
+      expect(bildText(true, "en")).toBe("Include screenshot with marked spots");
+      act(() => r.render(<FeedbackOverlay offen onSchliesse={() => {}} />));
+      const dialog = document.querySelector<HTMLElement>(".feedback")!;
+      expect(dialog.textContent).toContain("Bug");
+      expect(dialog.textContent).toContain("Feature request");
+      expect(dialog.textContent).toContain("Mark spot");
+      expect(dialog.textContent).toContain("Attach image");
+      expect(dialog.textContent).toContain("Voice feedback");
+      expect(dialog.textContent).toContain("Blocks learning");
+      expect(dialog.textContent).toContain("Esc closes, draft is kept.");
+      expect(dialog.textContent).toContain("Close");
+      expect(dialog.textContent).toContain("Send");
+    } finally {
+      act(() => r.unmount());
+      box.remove();
+      setzeAppSprache("de");
+    }
+  });
 });
 
 

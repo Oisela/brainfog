@@ -347,4 +347,19 @@ describe("Was ist neu under Einstellungen › Über", () => {
     expect(geheZu).toHaveBeenLastCalledWith("bau");
     expect(localStorage.getItem(BAU_SEITE_KEY)).toBe("feedback");
   });
+
+  it("renders English labels when app language is EN", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      localStorage.setItem(OFFEN_KEY, "1");
+      await einstellungen();
+      expect(ziel.querySelector('[data-testid="was-ist-neu"]')?.textContent).toContain("Collapse what's new");
+      expect(ziel.querySelector('[data-testid="was-ist-neu-alle"]')?.textContent).toBe("Dismiss all");
+      expect(ziel.textContent).toContain("New in v0.4.0");
+      expect(ziel.textContent).toContain("Show");
+    } finally {
+      act(() => setzeAppSprache("de"));
+    }
+  });
 });

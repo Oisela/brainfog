@@ -421,4 +421,27 @@ describe("StartHinweis", () => {
       for (let i = 0; i < 6; i++) await Promise.resolve();
     });
   });
+
+  it("renders English labels and en-US dates when app language is EN", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      antworten.backups_liste = [
+        backup("lern-2026-11-04.bundle", { zeit: "2026-11-04T08:00:00+01:00" }),
+        backup("lern-2026-11-03.bundle", { zeit: "2026-11-03T08:00:00+01:00" }),
+        backup("lern-2026-11-02.bundle", { zeit: "2026-11-02T08:00:00+01:00" }),
+        backup("lern-2026-11-01.bundle", { zeit: "2026-11-01T08:00:00+01:00" }),
+      ];
+      const w = await zeige(<UpdateBereich />);
+      expect(w.textContent).toContain("Previous version");
+      expect(w.textContent).toContain("Restore vault snapshot");
+      expect(w.textContent).toContain("Daily backup");
+      expect(w.textContent).toContain("11/4/2026");
+      expect(w.textContent).toContain("Show all 4");
+      await klick(w, "Show all 4");
+      expect(w.textContent).toContain("Show less");
+    } finally {
+      act(() => setzeAppSprache("de"));
+    }
+  });
 });

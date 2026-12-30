@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { leseAppSprache, uebersetze } from "../einstellungen/appSprache";
 
 // Mirrors `UpdateSicherung` in src-tauri/src/lib.rs.
 export interface UpdateSicherung {
@@ -15,7 +16,13 @@ export interface UpdateSicherung {
 export async function updateSichern(version: string): Promise<UpdateSicherung> {
   const s = await invoke<UpdateSicherung>("update_sichern", { version });
   if (s.ohne_stand) {
-    return Promise.reject(`Nicht committete Änderungen fehlen in der Sicherung: ${s.ohne_stand}`);
+    return Promise.reject(
+      uebersetze(
+        leseAppSprache(),
+        `Nicht committete Änderungen fehlen in der Sicherung: ${s.ohne_stand}`,
+        `Uncommitted changes are missing from the backup: ${s.ohne_stand}`,
+      ),
+    );
   }
   return s;
 }

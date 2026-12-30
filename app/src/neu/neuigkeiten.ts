@@ -17,6 +17,7 @@
 // The ticks are stored by `id` in the vault (docs/format/neuigkeiten.md): never change or reuse
 // one, or an entry comes back or stays hidden. Titles and sentences may be corrected freely.
 
+import type { AppSprache } from "../einstellungen/appSprache";
 import daten from "./neuigkeiten.json";
 
 export type NeuigkeitArt = "feature" | "bug";
@@ -31,9 +32,29 @@ export interface Neuigkeit {
   kurz?: string;
   ziel?: string;
   probier?: string;
+  titel_en?: string;
+  satz_en?: string;
+  kurz_en?: string;
+  probier_en?: string;
   art?: NeuigkeitArt;
   grafik?: NeuigkeitGrafik;
   medien?: string;
+}
+
+/** Resolves localized release-note fields with automatic German fallback when EN fields are absent. */
+export function neuigkeitText(
+  n: Pick<Neuigkeit, "titel" | "satz" | "kurz" | "probier" | "titel_en" | "satz_en" | "kurz_en" | "probier_en">,
+  sprache: AppSprache,
+): { titel: string; satz: string; kurz?: string; probier?: string } {
+  if (sprache !== "en") {
+    return { titel: n.titel, satz: n.satz, kurz: n.kurz, probier: n.probier };
+  }
+  return {
+    titel: n.titel_en || n.titel,
+    satz: n.satz_en || n.satz,
+    kurz: n.kurz_en || n.kurz,
+    probier: n.probier_en || n.probier,
+  };
 }
 
 export const NEUIGKEITEN: Readonly<Record<string, readonly Neuigkeit[]>> = daten as Readonly<

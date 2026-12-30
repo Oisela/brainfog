@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import paket from "../../package.json";
 import { medienUrl, zielAuf } from "./logik";
-import { NEUIGKEITEN, NEUIGKEIT_GRAFIKEN } from "./neuigkeiten";
+import { NEUIGKEITEN, NEUIGKEIT_GRAFIKEN, neuigkeitText } from "./neuigkeiten";
 
 // The real release texts: a typo in `ziel` would leave "Zeigen" silently dead.
 describe("NEUIGKEITEN", () => {
@@ -18,5 +18,27 @@ describe("NEUIGKEITEN", () => {
       if (n.medien !== undefined) expect(medienUrl(n.medien), n.id).not.toBeNull();
     }
     expect(new Set(alle.map((n) => n.id)).size).toBe(alle.length);
+  });
+
+  it("provides English release-note texts for 0.8.88–0.8.90 and falls back to German when EN fields are absent", () => {
+    for (const v of ["0.8.90", "0.8.89", "0.8.88"]) {
+      const eintraege = NEUIGKEITEN[v];
+      expect(eintraege?.length, v).toBeGreaterThan(0);
+      for (const n of eintraege) {
+        expect(n.titel_en, n.id).toBeTruthy();
+        expect(n.satz_en, n.id).toBeTruthy();
+        if (n.kurz) expect(n.kurz_en, n.id).toBeTruthy();
+        if (n.probier) expect(n.probier_en, n.id).toBeTruthy();
+        expect(neuigkeitText(n, "en").titel).toBe(n.titel_en);
+        expect(neuigkeitText(n, "de").titel).toBe(n.titel);
+      }
+    }
+    const nurDe = { id: "alt", titel: "Nur Deutsch", satz: "Beschreibung." };
+    expect(neuigkeitText(nurDe, "en")).toEqual({
+      titel: "Nur Deutsch",
+      satz: "Beschreibung.",
+      kurz: undefined,
+      probier: undefined,
+    });
   });
 });

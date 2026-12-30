@@ -246,4 +246,27 @@ describe("VorschauSandbox (#2746)", () => {
     expect(document.querySelector('[data-testid="vorschau-grossansicht-dialog"]')).toBeNull();
     expect(document.activeElement).toBe(oeffnen);
   });
+
+  it("renders English labels and lang=\"en\" srcDoc when app language is EN", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      const varianteEn: FeedbackVorschauVariante & { empfohlen?: boolean } = {
+        ...basisVariante,
+        empfohlen: true,
+        sanitization: { ...basisVariante.sanitization, bereinigt: true },
+      };
+      act(() => root.render(<VorschauSandbox variante={varianteEn} />));
+      expect(host.querySelector('[data-testid="vorschau-empfohlen-badge"]')?.textContent).toBe("Recommended");
+      expect(host.querySelector('[data-testid="vorschau-bereinigt"]')?.textContent).toBe("Sanitized");
+      expect(host.querySelector('[data-testid="vorschau-grossansicht-knopf"]')?.textContent).toContain("Full view");
+      const iframe = host.querySelector<HTMLIFrameElement>('iframe[data-testid="vorschau-sandbox-iframe"]')!;
+      expect(iframe.getAttribute("srcdoc")).toContain('<html lang="en">');
+
+      const leer = baueSandboxDokument({ ...basisVariante, html: undefined, svg: undefined }, false, undefined, "en");
+      expect(leer).toEqual({ ok: false, grund: "No HTML or SVG snippet available." });
+    } finally {
+      act(() => setzeAppSprache("de"));
+    }
+  });
 });

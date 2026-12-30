@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
+import { pl, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { leseKontext } from "./kontext";
@@ -20,24 +21,32 @@ interface Props {
   startThreadId?: string;
 }
 
-const AKTION_TEXT: Record<FeedbackNutzerAktion, string> = {
-  "so-bauen": "So bauen",
-  aendern: "Ändern",
-  "erledigt-verwerfen": "Erledigt / Verwerfen",
-  "abnahme-passt": "Passt",
-  "abnahme-kaputt": "Noch kaputt",
-  freitext: "Antwort",
+const AKTION_TEXT: Record<FeedbackNutzerAktion, { de: string; en: string }> = {
+  "so-bauen": { de: "So bauen", en: "Build this" },
+  aendern: { de: "Ändern", en: "Request changes" },
+  "erledigt-verwerfen": { de: "Erledigt / Verwerfen", en: "Done / Discard" },
+  "abnahme-passt": { de: "Passt", en: "Looks good" },
+  "abnahme-kaputt": { de: "Noch kaputt", en: "Still broken" },
+  freitext: { de: "Antwort", en: "Reply" },
 };
 
-const ART_LABEL: Record<FeedbackThreadEintrag["art"], string> = {
-  rueckfrage: "Rückfrage",
-  vorschau: "A/B/C-Vorschau",
-  abnahme: "Abnahme",
-  status: "Status",
-  info: "Hinweis",
-  "nutzer-antwort": "Deine Antwort",
-  "legacy-antwort": "Antwort",
+const ART_LABEL: Record<FeedbackThreadEintrag["art"], { de: string; en: string }> = {
+  rueckfrage: { de: "Rückfrage", en: "Question" },
+  vorschau: { de: "A/B/C-Vorschau", en: "A/B/C Preview" },
+  abnahme: { de: "Abnahme", en: "Acceptance" },
+  status: { de: "Status", en: "Status" },
+  info: { de: "Hinweis", en: "Note" },
+  "nutzer-antwort": { de: "Deine Antwort", en: "Your reply" },
+  "legacy-antwort": { de: "Antwort", en: "Reply" },
 };
+
+function aktionText(aktion: FeedbackNutzerAktion, sprache: AppSprache): string {
+  return AKTION_TEXT[aktion][sprache];
+}
+
+function artLabel(art: FeedbackThreadEintrag["art"], sprache: AppSprache): string {
+  return ART_LABEL[art][sprache];
+}
 
 function istOffenerEintrag(
   eintrag: FeedbackThreadEintrag,
@@ -53,11 +62,17 @@ function istOffenerEintrag(
 
 type ThreadFilter = "braucht-mich" | "laeuft" | "erledigt";
 
-const FILTER_NAME: Record<ThreadFilter, string> = {
-  "braucht-mich": "Braucht mich",
-  laeuft: "Läuft",
-  erledigt: "Erledigt",
+const FILTER_IDS: readonly ThreadFilter[] = ["braucht-mich", "laeuft", "erledigt"];
+
+const FILTER_NAME: Record<ThreadFilter, { de: string; en: string }> = {
+  "braucht-mich": { de: "Braucht mich", en: "Needs me" },
+  laeuft: { de: "Läuft", en: "In progress" },
+  erledigt: { de: "Erledigt", en: "Done" },
 };
+
+function filterName(filter: ThreadFilter, sprache: AppSprache): string {
+  return FILTER_NAME[filter][sprache];
+}
 
 const DIAGNOSE_TRENNER =
   /(?:^|\n)(## (?:Konsolenfehler|Debug|Kontext|Technische Diagnose|Absturz-Diagnose)\b[\s\S]*)$/;
@@ -105,7 +120,8 @@ function passtZurSuche(t: FeedbackThread, q: string): boolean {
     t.status,
     t.ansicht,
     ...t.eintraege.flatMap((e) => [
-      ART_LABEL[e.art],
+      ART_LABEL[e.art].de,
+      ART_LABEL[e.art].en,
       e.text,
       e.release_version && `v${e.release_version}`,
       ...(e.varianten ?? []).map((v) => v.titel),
@@ -129,6 +145,9 @@ function aktuellerAutoKontext() {
  * sandboxed A/B/C preview cards, 1-click actions, and offline reply queue flush.
  */
 export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }: Props) {
+  const [sprache] = useAppSprache();
+  const spracheRef = useRef(sprache);
+  spracheRef.current = sprache;
   const [threads, setThreads] = useState<FeedbackThread[]>([]);
   const [aktivId, setAktivId] = useState<string | null>(startThreadId ?? null);
   const [queue, setQueue] = useState<FeedbackQueueEintrag[]>([]);
@@ -203,18 +222,28 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
         const res = await apiRef.current.queueFlushen();
         if (!lebtRef.current) return;
         if (!leise) {
+          const s = spracheRef.current;
           if (res.synchronisiert > 0) {
             setMeldung(
-              res.synchronisiert === 1
-                ? "1 ausstehende Antwort synchronisiert."
-                : `${res.synchronisiert} ausstehende Antworten synchronisiert.`,
+              pl(
+                s,
+                res.synchronisiert,
+                "1 ausstehende Antwort synchronisiert.",
+                `${res.synchronisiert} ausstehende Antworten synchronisiert.`,
+                "1 pending reply synced.",
+                `${res.synchronisiert} pending replies synced.`,
+              ),
             );
           } else if (res.fehlgeschlagen > 0) {
             setFehler(
-              `${res.fehlgeschlagen} Antwort(en) konnten noch nicht synchronisiert werden.`,
+              uebersetze(
+                s,
+                `${res.fehlgeschlagen} Antwort(en) konnten noch nicht synchronisiert werden.`,
+                `${res.fehlgeschlagen} reply/replies could not be synced yet.`,
+              ),
             );
           } else {
-            setMeldung("Warteschlange ist aktuell.");
+            setMeldung(uebersetze(s, "Warteschlange ist aktuell.", "Queue is up to date."));
           }
         }
         await ladeAlles();
@@ -327,12 +356,21 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
         delete kopie[eintrag.id];
         return kopie;
       });
-      const zusatz = [ausgewaehlteOption, notiz ? "mit Kurznotiz" : undefined].filter(Boolean);
+      const s = spracheRef.current;
+      const zusatz = [
+        ausgewaehlteOption,
+        notiz ? uebersetze(s, "mit Kurznotiz", "with note") : undefined,
+      ].filter(Boolean);
       const detail = zusatz.length > 0 ? ` (${zusatz.join(", ")})` : "";
+      const label = aktionText(aktion, s);
       setMeldung(
         erg.in_warteschlange
-          ? `„${AKTION_TEXT[aktion]}“${detail} in Offline-Warteschlange gespeichert.`
-          : `„${AKTION_TEXT[aktion]}“${detail} gespeichert.`,
+          ? uebersetze(
+              s,
+              `„${label}“${detail} in Offline-Warteschlange gespeichert.`,
+              `"${label}"${detail} saved to offline queue.`,
+            )
+          : uebersetze(s, `„${label}“${detail} gespeichert.`, `"${label}"${detail} saved.`),
       );
       await ladeAlles(thread.feedback_id);
     } catch (e) {
@@ -356,10 +394,8 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
       <div className="feedback-dev-leiste">
         <span className="feedback-dev-meta">
           {threads.length === 0
-            ? "Keine 2-Wege-Threads"
-            : threads.length === 1
-              ? "1 Thread"
-              : `${threads.length} Threads`}
+            ? uebersetze(sprache, "Keine 2-Wege-Threads", "No 2-way threads")
+            : pl(sprache, threads.length, "1 Thread", `${threads.length} Threads`, "1 thread", `${threads.length} threads`)}
         </span>
         <div className="feedback-dev-leiste-aktionen">
           {queue.length > 0 && (
@@ -368,11 +404,21 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
               className="feedback-dev-queue-knopf"
               data-testid="feedback-queue-flush"
               disabled={flusht || sendet}
-              aria-label={`Offline-Warteschlange senden (${queue.length} ausstehend)`}
-              title="Ausstehende Offline-Antworten jetzt in die Threads schreiben"
+              aria-label={uebersetze(
+                sprache,
+                `Offline-Warteschlange senden (${queue.length} ausstehend)`,
+                `Send offline queue (${queue.length} pending)`,
+              )}
+              title={uebersetze(
+                sprache,
+                "Ausstehende Offline-Antworten jetzt in die Threads schreiben",
+                "Write pending offline replies to threads now",
+              )}
               onClick={() => void flushWarteschlange(false)}
             >
-              {flusht ? "Sendet …" : `Warteschlange (${queue.length}) senden`}
+              {flusht
+                ? uebersetze(sprache, "Sendet …", "Sending …")
+                : uebersetze(sprache, `Warteschlange (${queue.length}) senden`, `Send queue (${queue.length})`)}
             </button>
           )}
           <button
@@ -380,11 +426,15 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
             className="feedback-dev-neu-laden"
             data-testid="feedback-threads-refresh"
             disabled={laedt || sendet || flusht}
-            aria-label="Threads aktualisieren"
-            title="Threads und Anti-Nerv-Badge neu laden"
+            aria-label={uebersetze(sprache, "Threads aktualisieren", "Refresh threads")}
+            title={uebersetze(
+              sprache,
+              "Threads und Anti-Nerv-Badge neu laden",
+              "Reload threads and notification badge",
+            )}
             onClick={() => void ladeAlles(aktivId)}
           >
-            Aktualisieren
+            {uebersetze(sprache, "Aktualisieren", "Refresh")}
           </button>
         </div>
       </div>
@@ -392,18 +442,18 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
       {threads.length > 0 && (
         <FilterLeiste
           name="feedback"
-          optionen={(Object.keys(FILTER_NAME) as ThreadFilter[]).map((id) => ({
+          optionen={FILTER_IDS.map((id) => ({
             wert: id,
-            label: FILTER_NAME[id],
+            label: filterName(id, sprache),
             anzahl: gefunden.filter((t) => passtZumFilter(t, id)).length,
           }))}
           wahl={filter}
           onWahl={setFilter}
-          wahlLabel="Threads nach Status filtern"
+          wahlLabel={uebersetze(sprache, "Threads nach Status filtern", "Filter threads by status")}
           suche={suche}
           onSuche={setSuche}
-          sucheLabel="Threads durchsuchen"
-          platzhalter="Threads suchen …"
+          sucheLabel={uebersetze(sprache, "Threads durchsuchen", "Search threads")}
+          platzhalter={uebersetze(sprache, "Threads suchen …", "Search threads …")}
           sucheRef={sucheRef}
         />
       )}
@@ -420,21 +470,23 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
       )}
 
       {laedt && threads.length === 0 ? (
-        <p className="feedback-dev-leer">Threads werden geladen …</p>
+        <p className="feedback-dev-leer">
+          {uebersetze(sprache, "Threads werden geladen …", "Loading threads …")}
+        </p>
       ) : threads.length === 0 ? (
         <p className="feedback-dev-leer" data-testid="feedback-dev-leer">
-          Noch keine 2-Wege-Feedback-Threads vorhanden.
+          {uebersetze(sprache, "Noch keine 2-Wege-Feedback-Threads vorhanden.", "No 2-way feedback threads yet.")}
         </p>
       ) : sichtbar.length === 0 ? (
         <FilterLeerZustand
           name="feedback"
-          was="Threads"
+          was={uebersetze(sprache, "Threads", "threads")}
           suche={suche}
-          filter={FILTER_NAME[filter]}
+          filter={filterName(filter, sprache)}
           onZuruecksetzen={() => {
             if (suche) setSuche("");
             if (!threads.some((t) => passtZumFilter(t, filter))) {
-              const naechster = (Object.keys(FILTER_NAME) as ThreadFilter[]).find((id) =>
+              const naechster = FILTER_IDS.find((id) =>
                 threads.some((t) => passtZumFilter(t, id)),
               );
               if (naechster) setFilter(naechster);
@@ -444,7 +496,11 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
         />
       ) : (
         <div className="feedback-dev-layout">
-          <ul className="feedback-dev-liste" role="listbox" aria-label="Feedback-Threads">
+          <ul
+            className="feedback-dev-liste"
+            role="listbox"
+            aria-label={uebersetze(sprache, "Feedback-Threads", "Feedback threads")}
+          >
             {sichtbar.map((t) => {
               const gewaehlt = t.feedback_id === aktiverThread?.feedback_id;
               const offen = t.offene_rueckfragen + t.offene_vorschauen;
@@ -457,7 +513,7 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                     className="feedback-dev-thread-knopf"
                     data-aktiv={gewaehlt ? "" : undefined}
                     data-aufmerksamkeit={t.benoetigt_aufmerksamkeit ? "" : undefined}
-                    aria-label={`Thread öffnen: ${t.titel}`}
+                    aria-label={uebersetze(sprache, `Thread öffnen: ${t.titel}`, `Open thread: ${t.titel}`)}
                     title={`${t.titel} (${t.status})`}
                     onClick={() => {
                       setAktivId(t.feedback_id);
@@ -469,7 +525,9 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                     <span className="feedback-dev-thread-meta">
                       <span className="feedback-dev-status">{t.status}</span>
                       {t.benoetigt_aufmerksamkeit && offen > 0 && (
-                        <span className="feedback-dev-offen-pill">{offen} offen</span>
+                        <span className="feedback-dev-offen-pill">
+                          {uebersetze(sprache, `${offen} offen`, `${offen} open`)}
+                        </span>
                       )}
                     </span>
                   </button>
@@ -497,12 +555,19 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                 </p>
                 {aktiverScreenshot && (
                   <figure className="feedback-dev-screenshot" data-testid="feedback-dev-screenshot">
-                    <img src={aktiverScreenshot} alt={`Screenshot zu ${aktiverThread.titel}`} />
+                    <img
+                      src={aktiverScreenshot}
+                      alt={uebersetze(
+                        sprache,
+                        `Screenshot zu ${aktiverThread.titel}`,
+                        `Screenshot for ${aktiverThread.titel}`,
+                      )}
+                    />
                   </figure>
                 )}
                 {ursprung.diagnose && (
                   <details className="feedback-dev-diagnose" data-testid="feedback-dev-diagnose">
-                    <summary>Technische Details</summary>
+                    <summary>{uebersetze(sprache, "Technische Details", "Technical details")}</summary>
                     <pre className="feedback-dev-diagnose-text">{ursprung.diagnose}</pre>
                   </details>
                 )}
@@ -510,10 +575,13 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
 
               {aktiverThread.eintraege.length === 0 ? (
                 <p className="feedback-dev-verlauf-leer" data-testid="feedback-dev-verlauf-leer">
-                  Noch keine Antworten.
+                  {uebersetze(sprache, "Noch keine Antworten.", "No replies yet.")}
                 </p>
               ) : (
-              <ol className="feedback-dev-eintraege" aria-label="Verlauf">
+              <ol
+                className="feedback-dev-eintraege"
+                aria-label={uebersetze(sprache, "Verlauf", "History")}
+              >
                 {aktiverThread.eintraege.map((eintrag) => {
                   const offen = istOffenerEintrag(eintrag, aktiverThread.eintraege);
                   const varianten = eintrag.varianten ?? [];
@@ -531,20 +599,22 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                       data-testid={`thread-eintrag-${eintrag.id}`}
                     >
                       <div className="feedback-dev-eintrag-kopf">
-                        <span className="feedback-dev-art">{ART_LABEL[eintrag.art]}</span>
+                        <span className="feedback-dev-art">{artLabel(eintrag.art, sprache)}</span>
                         {eintrag.release_version && (
                           <span className="feedback-dev-release">v{eintrag.release_version}</span>
                         )}
                         {eintrag.aktion && (
                           <span className="feedback-dev-aktion-badge">
-                            {AKTION_TEXT[eintrag.aktion]}
+                            {aktionText(eintrag.aktion, sprache)}
                             {eintrag.ausgewaehlte_option
                               ? `: ${eintrag.ausgewaehlte_option}`
                               : ""}
                           </span>
                         )}
                         {eintrag.ausstehend && (
-                          <span className="feedback-dev-ausstehend">In Warteschlange</span>
+                          <span className="feedback-dev-ausstehend">
+                            {uebersetze(sprache, "In Warteschlange", "Queued")}
+                          </span>
                         )}
                       </div>
 
@@ -562,7 +632,7 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                           <div
                             className="feedback-dev-varianten-tabs"
                             role="tablist"
-                            aria-label="A/B/C-Vorschau-Varianten"
+                            aria-label={uebersetze(sprache, "A/B/C-Vorschau-Varianten", "A/B/C preview variants")}
                           >
                             {varianten.map((v) => {
                               const istAktiv = v.id === aktiveVariante?.id;
@@ -578,10 +648,14 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                                   data-testid={`variante-tab-${v.id}`}
                                   aria-label={
                                     istEmpfohlen
-                                      ? `Variante ${v.id}: ${v.titel} (Empfohlen)`
-                                      : `Variante ${v.id}: ${v.titel}`
+                                      ? uebersetze(
+                                          sprache,
+                                          `Variante ${v.id}: ${v.titel} (Empfohlen)`,
+                                          `Variant ${v.id}: ${v.titel} (Recommended)`,
+                                        )
+                                      : uebersetze(sprache, `Variante ${v.id}: ${v.titel}`, `Variant ${v.id}: ${v.titel}`)
                                   }
-                                  title={`Variante ${v.id}: ${v.titel}`}
+                                  title={uebersetze(sprache, `Variante ${v.id}: ${v.titel}`, `Variant ${v.id}: ${v.titel}`)}
                                   onClick={() =>
                                     setVarianteWahl((prev) => ({ ...prev, [eintrag.id]: v.id }))
                                   }
@@ -595,7 +669,7 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                                         className="feedback-empfohlen-badge"
                                         data-testid={`variante-empfohlen-${v.id}`}
                                       >
-                                        Empfohlen
+                                        {uebersetze(sprache, "Empfohlen", "Recommended")}
                                       </span>
                                     )}
                                   </span>
@@ -626,18 +700,42 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                           Boolean(eintrag.optionen && eintrag.optionen.length > 0);
                         const hatNotiz = notizWert.trim().length > 0;
                         const platzhalter = aktiveVariante
-                          ? `Optionale Kurznotiz (geht mit Variante ${aktiveVariante.id} mit) …`
+                          ? uebersetze(
+                              sprache,
+                              `Optionale Kurznotiz (geht mit Variante ${aktiveVariante.id} mit) …`,
+                              `Optional note (sent with variant ${aktiveVariante.id}) …`,
+                            )
                           : hatOptionen
-                            ? "Optionale Kurznotiz (geht beim Klick auf eine Option mit) …"
-                            : "Optionale Kurznotiz …";
+                            ? uebersetze(
+                                sprache,
+                                "Optionale Kurznotiz (geht beim Klick auf eine Option mit) …",
+                                "Optional note (sent when clicking an option) …",
+                              )
+                            : uebersetze(sprache, "Optionale Kurznotiz …", "Optional note …");
                         const hinweisText = aktiveVariante
                           ? hatNotiz
-                            ? `Kurznotiz wird zusammen mit Variante ${aktiveVariante.id} gesendet.`
-                            : `Variante ${aktiveVariante.id} und optionale Kurznotiz werden zusammen gesendet.`
+                            ? uebersetze(
+                                sprache,
+                                `Kurznotiz wird zusammen mit Variante ${aktiveVariante.id} gesendet.`,
+                                `Note will be sent together with variant ${aktiveVariante.id}.`,
+                              )
+                            : uebersetze(
+                                sprache,
+                                `Variante ${aktiveVariante.id} und optionale Kurznotiz werden zusammen gesendet.`,
+                                `Variant ${aktiveVariante.id} and optional note will be sent together.`,
+                              )
                           : hatOptionen
                             ? hatNotiz
-                              ? "Kurznotiz wird beim Klick auf eine Option direkt mitgesendet."
-                              : "Option und optionale Kurznotiz werden zusammen gesendet."
+                              ? uebersetze(
+                                  sprache,
+                                  "Kurznotiz wird beim Klick auf eine Option direkt mitgesendet.",
+                                  "Note will be sent directly when clicking an option.",
+                                )
+                              : uebersetze(
+                                  sprache,
+                                  "Option und optionale Kurznotiz werden zusammen gesendet.",
+                                  "Option and optional note will be sent together.",
+                                )
                             : null;
 
                         return (
@@ -646,7 +744,7 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                             type="text"
                             className="feedback-dev-notiz"
                             data-testid={`notiz-${eintrag.id}`}
-                            aria-label="Optionale Kurznotiz"
+                            aria-label={uebersetze(sprache, "Optionale Kurznotiz", "Optional note")}
                             placeholder={platzhalter}
                             value={notizWert}
                             disabled={sendet}
@@ -667,7 +765,7 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                             <div
                               className="feedback-dev-optionen"
                               role="group"
-                              aria-label="1-Klick-Optionen"
+                              aria-label={uebersetze(sprache, "1-Klick-Optionen", "1-click options")}
                             >
                               {eintrag.optionen.map((opt) => (
                                 <button
@@ -676,11 +774,19 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                                   className="feedback-dev-option-knopf"
                                   data-testid={`option-${opt}`}
                                   disabled={sendet}
-                                  aria-label={`Option wählen: ${opt}`}
+                                  aria-label={uebersetze(sprache, `Option wählen: ${opt}`, `Choose option: ${opt}`)}
                                   title={
                                     hatNotiz
-                                      ? `„${opt}“ zusammen mit deiner Kurznotiz senden`
-                                      : `Direkt mit „${opt}“ antworten (inkl. optionaler Kurznotiz)`
+                                      ? uebersetze(
+                                          sprache,
+                                          `„${opt}“ zusammen mit deiner Kurznotiz senden`,
+                                          `Send "${opt}" together with your note`,
+                                        )
+                                      : uebersetze(
+                                          sprache,
+                                          `Direkt mit „${opt}“ antworten (inkl. optionaler Kurznotiz)`,
+                                          `Reply directly with "${opt}" (including optional note)`,
+                                        )
                                   }
                                   onClick={() =>
                                     void sendeAktion(aktiverThread, eintrag, "so-bauen", opt)
@@ -700,15 +806,27 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                               disabled={sendet}
                               aria-label={
                                 aktiveVariante
-                                  ? `So bauen (Variante ${aktiveVariante.id})`
-                                  : "So bauen"
+                                  ? uebersetze(
+                                      sprache,
+                                      `So bauen (Variante ${aktiveVariante.id})`,
+                                      `Build this (Variant ${aktiveVariante.id})`,
+                                    )
+                                  : aktionText("so-bauen", sprache)
                               }
                               title={
                                 aktiveVariante
                                   ? hatNotiz
-                                    ? `Variante ${aktiveVariante.id} zusammen mit deiner Kurznotiz freigeben`
-                                    : `Variante ${aktiveVariante.id} freigeben (inkl. optionaler Kurznotiz)`
-                                  : "Vorschlag freigeben (So bauen)"
+                                    ? uebersetze(
+                                        sprache,
+                                        `Variante ${aktiveVariante.id} zusammen mit deiner Kurznotiz freigeben`,
+                                        `Approve variant ${aktiveVariante.id} together with your note`,
+                                      )
+                                    : uebersetze(
+                                        sprache,
+                                        `Variante ${aktiveVariante.id} freigeben (inkl. optionaler Kurznotiz)`,
+                                        `Approve variant ${aktiveVariante.id} (including optional note)`,
+                                      )
+                                  : uebersetze(sprache, "Vorschlag freigeben (So bauen)", "Approve proposal (Build this)")
                               }
                               onClick={() =>
                                 void sendeAktion(
@@ -719,19 +837,33 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                                 )
                               }
                             >
-                              {aktiveVariante ? `So bauen (${aktiveVariante.id})` : "So bauen"}
+                              {aktiveVariante
+                                ? `${aktionText("so-bauen", sprache)} (${aktiveVariante.id})`
+                                : aktionText("so-bauen", sprache)}
                             </button>
                             <button
                               type="button"
                               data-testid={`aktion-aendern-${eintrag.id}`}
                               disabled={sendet}
-                              aria-label="Ändern"
+                              aria-label={aktionText("aendern", sprache)}
                               title={
                                 aktiveVariante
                                   ? hatNotiz
-                                    ? `Änderung an Variante ${aktiveVariante.id} zusammen mit deiner Kurznotiz anfordern`
-                                    : `Änderung an Variante ${aktiveVariante.id} anfordern (inkl. optionaler Kurznotiz)`
-                                  : "Änderung anfordern (mit optionaler Kurznotiz)"
+                                    ? uebersetze(
+                                        sprache,
+                                        `Änderung an Variante ${aktiveVariante.id} zusammen mit deiner Kurznotiz anfordern`,
+                                        `Request changes to variant ${aktiveVariante.id} together with your note`,
+                                      )
+                                    : uebersetze(
+                                        sprache,
+                                        `Änderung an Variante ${aktiveVariante.id} anfordern (inkl. optionaler Kurznotiz)`,
+                                        `Request changes to variant ${aktiveVariante.id} (including optional note)`,
+                                      )
+                                  : uebersetze(
+                                      sprache,
+                                      "Änderung anfordern (mit optionaler Kurznotiz)",
+                                      "Request changes (with optional note)",
+                                    )
                               }
                               onClick={() =>
                                 void sendeAktion(
@@ -742,17 +874,25 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                                 )
                               }
                             >
-                              Ändern
+                              {aktionText("aendern", sprache)}
                             </button>
                             <button
                               type="button"
                               data-testid={`aktion-verwerfen-${eintrag.id}`}
                               disabled={sendet}
-                              aria-label="Erledigt oder Verwerfen"
+                              aria-label={uebersetze(sprache, "Erledigt oder Verwerfen", "Done or discard")}
                               title={
                                 hatNotiz
-                                  ? "Thread als erledigt oder verworfen markieren (mit Kurznotiz)"
-                                  : "Thread als erledigt oder verworfen markieren (inkl. optionaler Kurznotiz)"
+                                  ? uebersetze(
+                                      sprache,
+                                      "Thread als erledigt oder verworfen markieren (mit Kurznotiz)",
+                                      "Mark thread as done or discarded (with note)",
+                                    )
+                                  : uebersetze(
+                                      sprache,
+                                      "Thread als erledigt oder verworfen markieren (inkl. optionaler Kurznotiz)",
+                                      "Mark thread as done or discarded (including optional note)",
+                                    )
                               }
                               onClick={() =>
                                 void sendeAktion(
@@ -763,7 +903,7 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                                 )
                               }
                             >
-                              Erledigt / Verwerfen
+                              {aktionText("erledigt-verwerfen", sprache)}
                             </button>
                           </div>
                         </div>
@@ -776,8 +916,12 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                             type="text"
                             className="feedback-dev-notiz"
                             data-testid={`notiz-${eintrag.id}`}
-                            aria-label="Optionale Kurznotiz zur Abnahme"
-                            placeholder="Optionaler Hinweis (z. B. was noch fehlt) …"
+                            aria-label={uebersetze(sprache, "Optionale Kurznotiz zur Abnahme", "Optional acceptance note")}
+                            placeholder={uebersetze(
+                              sprache,
+                              "Optionaler Hinweis (z. B. was noch fehlt) …",
+                              "Optional note (e.g. what's still missing) …",
+                            )}
                             value={notizWert}
                             disabled={sendet}
                             onChange={(e) => setzeNotiz(eintrag.id, e.target.value)}
@@ -788,25 +932,25 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                               className="primaer"
                               data-testid={`aktion-passt-${eintrag.id}`}
                               disabled={sendet}
-                              aria-label="Abnahme: Passt"
-                              title="Release-Stand bestätigen (Passt)"
+                              aria-label={uebersetze(sprache, "Abnahme: Passt", "Acceptance: Looks good")}
+                              title={uebersetze(sprache, "Release-Stand bestätigen (Passt)", "Confirm release state (Looks good)")}
                               onClick={() =>
                                 void sendeAktion(aktiverThread, eintrag, "abnahme-passt")
                               }
                             >
-                              Passt
+                              {aktionText("abnahme-passt", sprache)}
                             </button>
                             <button
                               type="button"
                               data-testid={`aktion-kaputt-${eintrag.id}`}
                               disabled={sendet}
-                              aria-label="Abnahme: Noch kaputt"
-                              title="Problem nach Release melden (Noch kaputt)"
+                              aria-label={uebersetze(sprache, "Abnahme: Noch kaputt", "Acceptance: Still broken")}
+                              title={uebersetze(sprache, "Problem nach Release melden (Noch kaputt)", "Report issue after release (Still broken)")}
                               onClick={() =>
                                 void sendeAktion(aktiverThread, eintrag, "abnahme-kaputt")
                               }
                             >
-                              Noch kaputt
+                              {aktionText("abnahme-kaputt", sprache)}
                             </button>
                           </div>
                         </div>

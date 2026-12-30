@@ -508,5 +508,19 @@ describe("AppletRahmen mit einer Tafel", () => {
       meldeBereit(jetziges());
       expect(gesendet(jetziges(), "szene", "preset")).toEqual([]);
     });
+
+    it("renders English status and reload labels when app language is EN", async () => {
+      const { setzeAppSprache } = await import("../einstellungen/appSprache");
+      setzeAppSprache("en");
+      try {
+        await act(async () => root.render(<AppletRahmen applet={applet} farbschema="hell" />));
+        expect(ziel.querySelector(".applet-rahmen-hinweis p")?.textContent).toBe("Applet loading …");
+        expect(knopf().textContent?.trim()).toBe("Reload");
+        expect(knopf().getAttribute("aria-label")).toBe("Reload applet");
+        expect(knopf().title).toBe("Reload applet tile");
+      } finally {
+        act(() => setzeAppSprache("de"));
+      }
+    });
   });
 });

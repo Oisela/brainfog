@@ -1,4 +1,5 @@
 import { istBauSeite, merkeBauSeite, type BauSeiteId } from "../bau/seiten";
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import { lies, loesche, schreib } from "../einstellungen/speicher";
 import { merkeSeite, normalisiereSeite, type SeiteId } from "../einstellungen/seiten";
 import { fordereFeedbackAn } from "../feedback/anfrage";
@@ -9,6 +10,22 @@ import { compareVersions, parseVersion } from "../update/version";
 import { NEUIGKEITEN, type Neuigkeit } from "./neuigkeiten";
 
 export type { Neuigkeit };
+
+/** Resolves localized release-note fields with automatic German fallback when EN fields are absent. */
+export function neuigkeitText(
+  n: Pick<Neuigkeit, "titel" | "satz" | "kurz" | "probier" | "titel_en" | "satz_en" | "kurz_en" | "probier_en">,
+  sprache: AppSprache,
+): { titel: string; satz: string; kurz?: string; probier?: string } {
+  if (sprache !== "en") {
+    return { titel: n.titel, satz: n.satz, kurz: n.kurz, probier: n.probier };
+  }
+  return {
+    titel: n.titel_en || n.titel,
+    satz: n.satz_en || n.satz,
+    kurz: n.kurz_en || n.kurz,
+    probier: n.probier_en || n.probier,
+  };
+}
 
 export interface Ausgabe {
   version: string;
@@ -209,18 +226,31 @@ export function offeneAusgaben(aktuell: string | null, abgehakt: ReadonlySet<str
  * for a text selection: the mark shows in the dialog before the learner writes a word, and
  * `neuerung` (docs/format/feedback.md) lets Bau › Feedback name the entry later.
  */
-export function feedbackZu(n: Neuigkeit, version: string, zeile: Element): boolean {
+export function feedbackZu(
+  n: Neuigkeit,
+  version: string,
+  zeile: Element,
+  sprache: AppSprache = leseAppSprache(),
+): boolean {
+  const { titel } = neuigkeitText(n, sprache);
   return fordereFeedbackAn({
-    markierung: { ...zielAusElement(zeile), zitat: `Neu in v${version}: ${n.titel}` },
+    markierung: {
+      ...zielAusElement(zeile),
+      zitat: `${uebersetze(sprache, "Neu in", "New in")} v${version}: ${titel}`,
+    },
     neuerung: n.id,
   });
 }
 
 /** Title of the entry with this id, `undefined` if this app does not know it. */
-export function neuigkeitTitel(id: string, daten: Daten = NEUIGKEITEN): string | undefined {
+export function neuigkeitTitel(
+  id: string,
+  daten: Daten = NEUIGKEITEN,
+  sprache: AppSprache = leseAppSprache(),
+): string | undefined {
   for (const liste of Object.values(daten)) {
     const n = liste.find((e) => e.id === id);
-    if (n) return n.titel;
+    if (n) return neuigkeitText(n, sprache).titel;
   }
   return undefined;
 }
