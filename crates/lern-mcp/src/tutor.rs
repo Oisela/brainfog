@@ -133,6 +133,8 @@ fn kuerze_ausschnitt(text: &str, max_zeichen: usize) -> Option<String> {
     Some(format!("{}…", gekuerzt.trim_end()))
 }
 
+/// shortcut: fast local helper until `bretter::protokoll::fach_des_cortex` avoids `objekte::list`
+/// (outside Karte 3347's 4-file boundary).
 /// Matches a Cortex folder name to its unique `Fach` ID by reading only `faecher/*/fach.md`
 /// (avoids `objekte::list`'s full vault walk on every search).
 fn fach_des_cortex_schnell(vault: &Vault, cortex: &str) -> Option<String> {
@@ -180,6 +182,7 @@ fn fach_des_cortex_schnell(vault: &Vault, cortex: &str) -> Option<String> {
 /// compact excerpt (`<= 300` chars) to the tutor: only scripts, lectures, slides and textbooks;
 /// exams, exercise sheets and solutions always stay snippet-free (fail closed).
 struct PdfAusschnittRegel {
+    ladefehler: bool,
     pruefungs_pdfs: BTreeSet<String>,
     gesperrte_kennungen: BTreeSet<String>,
     skript_kennungen: BTreeSet<String>,
@@ -187,47 +190,81 @@ struct PdfAusschnittRegel {
 }
 
 impl PdfAusschnittRegel {
-    fn laden(w: &Werkzeuge, fach: Option<&str>) -> Self {
+    fn laden(vault: &Vault, fach: Option<&str>) -> Self {
+        let mut ladefehler = false;
         let mut pruefungs_pdfs = BTreeSet::new();
-        if let Ok(faecher) = std::fs::read_dir(w.vault().path("faecher")) {
-            for entry in faecher.flatten() {
-                if let Ok((pruefungen, _)) = altpruefung::lade_fach(&entry.path()) {
-                    for p in pruefungen {
-                        for link in p
-                            .link
-                            .iter()
-                            .chain(p.teilaufgaben.iter().filter_map(|t| t.link.as_ref()))
-                        {
-                            if let Some(v) = pdf::verweis(link) {
-                                pruefungs_pdfs.insert(v.datei.to_lowercase());
+        match std::fs::read_dir(vault.path("faecher")) {
+            Ok(faecher) => {
+                for entry in faecher {
+                    let Ok(entry) = entry else {
+                        ladefehler = true;
+                        break;
+                    };
+                    if !entry.path().is_dir() {
+                        continue;
+                    }
+                    match altpruefung::lade_fach(&entry.path()) {
+                        Ok((pruefungen, _)) => {
+                            for p in pruefungen {
+                                for link in p
+                                    .link
+                                    .iter()
+                                    .chain(p.teilaufgaben.iter().filter_map(|t| t.link.as_ref()))
+                                {
+                                    if let Some(v) = pdf::verweis(link) {
+                                        pruefungs_pdfs.insert(v.datei.to_lowercase());
+                                    }
+                                }
                             }
+                        }
+                        Err(_) => {
+                            ladefehler = true;
                         }
                     }
                 }
             }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                ladefehler = true;
+            }
         }
         let mut gesperrte_kennungen = BTreeSet::new();
         let mut skript_kennungen = BTreeSet::new();
-        if let Ok(cortexe) = w.cortex_cache_alle() {
-            for c in cortexe {
-                for (loesung, blatt) in c.loesung_zu {
-                    gesperrte_kennungen.insert(loesung);
-                    gesperrte_kennungen.insert(blatt);
+        match std::fs::read_dir(vault.path(lern_core::cortex::ORDNER)) {
+            Ok(_) => match lern_core::cortex::alle(vault) {
+                Ok(cortexe) => {
+                    for c in cortexe {
+                        for (loesung, blatt) in c.angaben.loesung_zu {
+                            gesperrte_kennungen.insert(loesung.to_string());
+                            gesperrte_kennungen.insert(blatt.to_string());
+                        }
+                        for auf in c.angaben.aufgespart {
+                            gesperrte_kennungen.insert(auf.to_string());
+                        }
+                        for alt in c.angaben.altpruefungen {
+                            gesperrte_kennungen.insert(alt.datei.to_string());
+                        }
+                        if let Some(h) = c.angaben.hauptskriptum {
+                            skript_kennungen.insert(h.to_string());
+                        }
+                        for z in c.angaben.zweitskript {
+                            skript_kennungen.insert(z.to_string());
+                        }
+                    }
                 }
-                for auf in c.aufgespart {
-                    gesperrte_kennungen.insert(auf);
+                Err(_) => {
+                    ladefehler = true;
                 }
-                if let Some(h) = c.hauptskriptum {
-                    skript_kennungen.insert(h);
-                }
-                for z in c.zweitskript {
-                    skript_kennungen.insert(z);
-                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                ladefehler = true;
             }
         }
         let hauptskript_quelle =
-            fach.and_then(|id| quellenrang::hauptskriptum(w.vault(), id).ok().flatten());
+            fach.and_then(|id| quellenrang::hauptskriptum(vault, id).ok().flatten());
         Self {
+            ladefehler,
             pruefungs_pdfs,
             gesperrte_kennungen,
             skript_kennungen,
@@ -236,21 +273,15 @@ impl PdfAusschnittRegel {
     }
 
     fn darf(&self, vault: &Vault, quelle: &str, kennung: Option<&str>) -> bool {
+        if self.ladefehler {
+            return false;
+        }
         let name_klein = pdf::name_von(quelle).to_lowercase();
         if self.pruefungs_pdfs.contains(&name_klein) {
             return false;
         }
         if kennung.is_some_and(|k| self.gesperrte_kennungen.contains(k)) {
             return false;
-        }
-        let datei_art = kennung
-            .and_then(|k| k.parse::<Id>().ok())
-            .and_then(|id| dateien::datei_nach_kennung(vault, id).ok().flatten())
-            .and_then(|(_, d)| d.art);
-        if let Some(art) = datei_art.as_deref().map(dateien::heutige_art) {
-            if matches!(art, "uebungsblatt" | "altpruefung" | "loesung") {
-                return false;
-            }
         }
         let (vorschlag, _) = dateien::vorschlagen(quelle, &[]);
         if matches!(vorschlag, "altpruefung" | "uebungsblatt") {
@@ -260,12 +291,27 @@ impl PdfAusschnittRegel {
         if GESPERRTE_PDF_WOERTER.iter().any(|w| gefaltet.contains(w)) {
             return false;
         }
+        let datei_art = match kennung.and_then(|k| k.parse::<Id>().ok()) {
+            Some(id) => match dateien::datei_nach_kennung(vault, id) {
+                Ok(gefunden) => gefunden.and_then(|(_, d)| d.art),
+                Err(_) => return false,
+            },
+            None => None,
+        };
+        if let Some(art) = datei_art.as_deref().map(dateien::heutige_art) {
+            if matches!(art, "uebungsblatt" | "altpruefung" | "loesung") {
+                return false;
+            }
+        }
         if kennung.is_some_and(|k| self.skript_kennungen.contains(k)) {
             return true;
         }
         if self.hauptskript_quelle.as_deref().is_some_and(|h| {
-            h.eq_ignore_ascii_case(quelle)
-                || pdf::name_von(h).eq_ignore_ascii_case(pdf::name_von(quelle))
+            if h.contains('/') {
+                h.eq_ignore_ascii_case(quelle)
+            } else {
+                pdf::name_von(h).eq_ignore_ascii_case(pdf::name_von(quelle))
+            }
         }) {
             return true;
         }
@@ -803,7 +849,8 @@ impl TutorKasten {
         let hat_pdfs = roh["treffer"]
             .as_array()
             .is_some_and(|l| l.iter().any(|h| h["typ"] == "pdf"));
-        let pdf_regeln = hat_pdfs.then(|| PdfAusschnittRegel::laden(&self.w, fach.as_deref()));
+        let pdf_regeln =
+            hat_pdfs.then(|| PdfAusschnittRegel::laden(self.w.vault(), fach.as_deref()));
         let mut treffer = Vec::new();
         for h in roh["treffer"].as_array().into_iter().flatten() {
             // A PDF has no file in the vault; the bridge already left out what is kept back.

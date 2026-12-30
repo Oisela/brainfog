@@ -64,7 +64,10 @@ impl Fachgrenze {
         };
         let frage = format!(" {} ", woerter(frage));
         let faecher = faecher_schnell(vault);
-        let basis = BasisOrdner::laden(vault, aktiv).unwrap_or_default();
+        let basis = BasisOrdner::laden(vault, aktiv).unwrap_or_else(|_| BasisOrdner {
+            aktiv: aktiv.to_string(),
+            ..Default::default()
+        });
         for name in basis.bekannte_namen(vault) {
             let kurz = ohne_nummer(&name).to_string();
             let mut namen = vec![kurz.clone()];
@@ -104,7 +107,9 @@ impl Fachgrenze {
             .collect();
         let vault_echt = vault.root().canonicalize().ok();
         let darf = dateien::tutor_darf_aufgeloest(vault)?;
-        let mut bekannte_pdfs: Option<Vec<(String, PathBuf)>> = None;
+        let hat_einfache_ordner = !pdf::ordner(vault)?.is_empty();
+        let mut bestand: Option<Vec<pdf::Fund>> = None;
+        let mut bekannte_pdfs: Option<Vec<BekanntesPdf>> = None;
         for q in quellen {
             // A name that fits several files or none is refused where it is opened.
             let Some((quelle, pfad)) = quelle_aufloesen(
@@ -113,8 +118,11 @@ impl Fachgrenze {
                 &orte,
                 vault_echt.as_deref(),
                 &darf,
+                hat_einfache_ordner,
+                &mut bestand,
                 &mut bekannte_pdfs,
-            ) else {
+            )?
+            else {
                 continue;
             };
             if let Some(fach) = basis.fach_fuer_datei(&quelle, &pfad) {
@@ -205,18 +213,30 @@ fn ohne_symlink_ordner(ort: &Path, quelle: &str) -> bool {
     true
 }
 
-/// Resolves a PDF source directly in O(K_roots), falling back for bare file names to known
-/// Datei-Vault records in memory (0 `pdf::bestand()` walks).
+struct BekanntesPdf {
+    rel: String,
+    pfad: PathBuf,
+    wurzel: PathBuf,
+    wurzel_echt: Option<PathBuf>,
+}
+
+/// Resolves a PDF source directly in O(K_roots). For bare file names, falls back to
+/// `pdf::fund_in` only when plain `.lern/pdf-ordner` roots are configured; Datei-Vault-only
+/// vaults resolve uniquely via in-memory `bekannte_dateien` with full symlink and root checks
+/// (0 `pdf::bestand()` walks).
+#[allow(clippy::too_many_arguments)]
 fn quelle_aufloesen(
     vault: &Vault,
     q: &str,
     orte: &[(PathBuf, Option<PathBuf>, bool)],
     vault_echt: Option<&Path>,
     darf: &impl Fn(&Path) -> bool,
-    bekannte_pdfs: &mut Option<Vec<(String, PathBuf)>>,
-) -> Option<(String, PathBuf)> {
+    hat_einfache_ordner: bool,
+    bestand: &mut Option<Vec<pdf::Fund>>,
+    bekannte_pdfs: &mut Option<Vec<BekanntesPdf>>,
+) -> Result<Option<(String, PathBuf)>> {
     if !pdf::gueltige_quelle(q) || q.matches('/').count() > 12 {
-        return None;
+        return Ok(None);
     }
     for (ort, basis_echt, ist_eigen) in orte {
         let pfad = ort.join(q);
@@ -239,21 +259,39 @@ fn quelle_aufloesen(
                 continue;
             }
         }
-        return Some((q.to_string(), pfad));
+        return Ok(Some((q.to_string(), pfad)));
     }
     if q.contains('/') {
-        return None;
+        return Ok(None);
     }
-    // Bare filename: look up uniquely among known Datei-Vault files in memory (0 directory walks).
+    if hat_einfache_ordner {
+        let funde = match bestand {
+            Some(f) => f,
+            None => bestand.insert(pdf::bestand(vault)?),
+        };
+        return Ok(pdf::fund_in(vault, q, funde)
+            .ok()
+            .flatten()
+            .map(|f| (f.quelle, f.pfad)));
+    }
+    // Datei-Vault-only bare filename: look up uniquely among known Datei-Vault files in memory
+    // with the same symlink, root containment and `lesen` checks (0 directory walks).
     let alle = bekannte_pdfs.get_or_insert_with(|| {
         let mut out = Vec::new();
         for dv in dateien::vaults(vault).unwrap_or_default() {
             let Some(wurzel) = dv.pfad.map(PathBuf::from) else {
                 continue;
             };
+            let wurzel_echt = wurzel.canonicalize().ok();
             for d in dateien::bekannte_dateien(vault, dv.id).unwrap_or_default() {
-                if pdf::gueltige_quelle(&d.pfad) {
-                    out.push((d.pfad.clone(), wurzel.join(&d.pfad)));
+                if pdf::gueltige_quelle(&d.pfad) && d.pfad.matches('/').count() <= 12 {
+                    let pfad = wurzel.join(&d.pfad);
+                    out.push(BekanntesPdf {
+                        rel: d.pfad,
+                        pfad,
+                        wurzel: wurzel.clone(),
+                        wurzel_echt: wurzel_echt.clone(),
+                    });
                 }
             }
         }
@@ -261,17 +299,31 @@ fn quelle_aufloesen(
     });
     let mut treffer: Vec<(String, PathBuf)> = alle
         .iter()
-        .filter(|(rel, _)| pdf::name_von(rel) == q)
-        .filter(|(_, pfad)| {
-            std::fs::symlink_metadata(pfad).is_ok_and(|m| m.is_file())
-                && darf(&dateien::normalisiere_pfad(pfad))
+        .filter(|e| pdf::name_von(&e.rel) == q)
+        .filter(|e| {
+            if !std::fs::symlink_metadata(&e.pfad).is_ok_and(|m| m.is_file())
+                || !ohne_symlink_ordner(&e.wurzel, &e.rel)
+            {
+                return false;
+            }
+            let (Some(basis), Ok(pfad_echt)) = (e.wurzel_echt.as_ref(), e.pfad.canonicalize())
+            else {
+                return false;
+            };
+            if !pfad_echt.starts_with(basis) {
+                return false;
+            }
+            if vault_echt.is_some_and(|v| pfad_echt.starts_with(v)) {
+                return false;
+            }
+            darf(&dateien::normalisiere_pfad(&e.pfad))
         })
-        .cloned()
+        .map(|e| (e.rel.clone(), e.pfad.clone()))
         .collect();
     if treffer.len() == 1 {
-        treffer.pop()
+        Ok(treffer.pop())
     } else {
-        None
+        Ok(None)
     }
 }
 
@@ -339,8 +391,8 @@ impl BasisOrdner {
         })
     }
 
-    /// Subject folder names known from Cortexe, flat siblings, and in-memory Datei-Vault records
-    /// (for matching subject names in the learner's question without walking disk).
+    /// Subject folder names known from Cortexe, flat siblings, in-memory Datei-Vault records,
+    /// and (only when configured) plain `.lern/pdf-ordner` subdirectories.
     fn bekannte_namen(&self, vault: &Vault) -> Vec<String> {
         let mut out: BTreeSet<String> = self.bekannte.iter().map(|(_, n)| n.clone()).collect();
         for dv in dateien::vaults(vault).unwrap_or_default() {
@@ -358,7 +410,91 @@ impl BasisOrdner {
                 }
             }
         }
+        let einfache = pdf::ordner(vault).unwrap_or_default();
+        if !einfache.is_empty() {
+            let vault_echt = vault.root().canonicalize().ok();
+            let mut besucht = 0usize;
+            for wurzel in einfache {
+                let Ok(wurzel_echt) = wurzel.canonicalize() else {
+                    continue;
+                };
+                if vault_echt
+                    .as_deref()
+                    .is_some_and(|v| wurzel_echt.starts_with(v))
+                {
+                    continue;
+                }
+                self.sammle_ordner_namen(
+                    &wurzel,
+                    &wurzel_echt,
+                    vault_echt.as_deref(),
+                    "",
+                    0,
+                    &mut besucht,
+                    &mut out,
+                );
+            }
+        }
         out.into_iter().collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sammle_ordner_namen(
+        &self,
+        dir: &Path,
+        wurzel_echt: &Path,
+        vault_echt: Option<&Path>,
+        rel_praefix: &str,
+        tiefe: usize,
+        besucht: &mut usize,
+        out: &mut BTreeSet<String>,
+    ) {
+        const MAX_ORDNER: usize = 5_000;
+        if tiefe >= 12 || *besucht >= MAX_ORDNER {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if *besucht >= MAX_ORDNER {
+                break;
+            }
+            let pfad = entry.path();
+            if !std::fs::symlink_metadata(&pfad).is_ok_and(|m| m.is_dir()) {
+                continue;
+            }
+            let Ok(echt_pfad) = pfad.canonicalize() else {
+                continue;
+            };
+            if !echt_pfad.starts_with(wurzel_echt)
+                || vault_echt.is_some_and(|v| echt_pfad.starts_with(v))
+            {
+                continue;
+            }
+            *besucht += 1;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let rel = if rel_praefix.is_empty() {
+                name
+            } else {
+                format!("{rel_praefix}/{name}")
+            };
+            if let Some(fach) = self.fach_fuer_rel(&format!("{rel}/_"), wurzel_echt) {
+                out.insert(fach);
+            }
+            self.sammle_ordner_namen(
+                &pfad,
+                wurzel_echt,
+                vault_echt,
+                &rel,
+                tiefe + 1,
+                besucht,
+                out,
+            );
+        }
     }
 
     /// Classifies an absolute file path (e.g. from `plan::datei_von`) by stripping its root.
@@ -616,6 +752,87 @@ mod tests {
             "expected no full PDF disk walk, but resolved {} paths",
             crate::dateien::AUFGELOEST.get()
         );
+    }
+
+    #[test]
+    fn plain_pdf_folder_blocks_bare_filename_and_unlocks_via_mit_frage() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        for p in [
+            "05-Experimentalphysik III/Felder.pdf",
+            "Semester1/05-Ex3/d.pdf",
+            "19-Optik/Skript.pdf",
+        ] {
+            let ort = drive.path().join(p);
+            std::fs::create_dir_all(ort.parent().unwrap()).unwrap();
+            std::fs::write(ort, "%PDF").unwrap();
+        }
+        pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+
+        let g = Fachgrenze {
+            aktiv: Some("19-Optik".into()),
+            erlaubt: vec![],
+        };
+        // Bare filename in a plain `.lern/pdf-ordner` subfolder must not fail open.
+        assert_eq!(
+            g.fremde(&v, &["Felder.pdf"]).unwrap(),
+            BTreeMap::from([(
+                "Felder.pdf".to_string(),
+                "05-Experimentalphysik III".to_string(),
+            )])
+        );
+        // Nested folder in a plain `.lern/pdf-ordner` is blocked and unlockable via `mit_frage`.
+        assert_eq!(
+            g.fremde(&v, &["Semester1/05-Ex3/d.pdf"]).unwrap(),
+            BTreeMap::from([("Semester1/05-Ex3/d.pdf".to_string(), "05-Ex3".to_string())])
+        );
+        assert!(g
+            .clone()
+            .mit_frage(&v, "Zeig mir das aus Ex3")
+            .fremde(&v, &["Semester1/05-Ex3/d.pdf"])
+            .unwrap()
+            .is_empty());
+        assert!(g
+            .mit_frage(&v, "Zeig mir Experimentalphysik 3")
+            .fremde(&v, &["Felder.pdf"])
+            .unwrap()
+            .is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bekannte_dateien_branch_rejects_symlink_folder_escape() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("Escape.pdf"), "%PDF").unwrap();
+
+        let optik = "19-Optik";
+        let ex3 = "05-Ex3";
+        std::fs::create_dir_all(drive.path().join(optik)).unwrap();
+        std::fs::create_dir_all(drive.path().join(ex3)).unwrap();
+        std::fs::write(drive.path().join(optik).join("Skript.pdf"), "%PDF").unwrap();
+        std::fs::write(drive.path().join(ex3).join("Escape.pdf"), "%PDF").unwrap();
+
+        let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+        dateien::schalter_setzen(&v, vid, optik, Schalter::Cortex, true).unwrap();
+        dateien::einlesen(&v, vid).unwrap();
+
+        // Replace the indexed folder with a symlink pointing outside the Datei-Vault root.
+        std::fs::remove_dir_all(drive.path().join(ex3)).unwrap();
+        symlink(outside.path(), drive.path().join(ex3)).unwrap();
+
+        let g = Fachgrenze {
+            aktiv: Some(optik.into()),
+            erlaubt: vec![],
+        };
+        assert!(g.fremde(&v, &["Escape.pdf"]).unwrap().is_empty());
     }
 
     fn jetzt() -> chrono::DateTime<chrono::FixedOffset> {

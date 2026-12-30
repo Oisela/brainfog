@@ -6138,9 +6138,8 @@ fn idx_02_warm_path_tutor_suche_fast_script_snippets_and_strict_blocks() {
         },
     )
     .unwrap();
-    // Refresh cortex_cache once so `loesung_zu` is visible in SQLite cache.
-    idx.refresh().unwrap();
-
+    // `loesung_zu` is written AFTER `idx.refresh()` — no `cortex_cache` refresh is needed because
+    // `PdfAusschnittRegel` reads `cortexe/*.md` directly as the live source of truth.
     // Mark `Klausur_Geheim.pdf` untouched and `Privat` `lesen: false` AFTER index refresh.
     schreibe(
         d.path(),
@@ -6264,4 +6263,153 @@ fn idx_02_warm_path_tutor_suche_fast_script_snippets_and_strict_blocks() {
         elapsed < budget,
         "warm-path TutorKasten::suche took {elapsed:?}, expected < {budget:?}"
     );
+}
+
+/// Regression tests for Befund 1 & 3 in `TutorKasten::suche`:
+/// - `loesung_zu` on an innocuously named PDF (`Vorlesung_02_TeilB.pdf`) blocks snippets live
+///   from `cortexe/*.md` without refreshing `cortex_cache`;
+/// - unreadable `cortexe/` fails closed (no PDF snippets exposed);
+/// - multi-word hits > 24 tokens apart on page 14 still confirm `seite: 14` and open `fundstelle`.
+#[test]
+fn idx_02_tutor_suche_loesung_zu_live_fail_closed_and_far_multi_word_fundstelle() {
+    use lern_core::bretter::{fachgrenze::Fachgrenze, whiteboards};
+    use lern_core::dateien::{self, Schalter};
+    use lern_core::index::Index;
+
+    let (_d, w_base) = beispiel();
+    let v = w_base.vault();
+    v.set_device("pc").unwrap();
+
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(drive.path().join("19-Optik")).unwrap();
+    for q in [
+        "19-Optik/Skript.pdf",
+        "19-Optik/Vorlesung_02_TeilB.pdf",
+        "19-Optik/Uebung_02.pdf",
+    ] {
+        std::fs::write(drive.path().join(q), "%PDF-1.4").unwrap();
+    }
+    let dv = dateien::einrichten(v, drive.path()).unwrap().id;
+    dateien::schalter_setzen(v, dv, "19-Optik", Schalter::Cortex, true).unwrap();
+    dateien::einlesen(v, dv).unwrap();
+
+    let abstand =
+        "allgemeiner fuelltext ueber strahlenoptik und grenzflaechen im dielektrikum ".repeat(12);
+    let seite_14 = format!(
+        "Am Brewsterwinkel wird parallel polarisiertes Licht vollstaendig transmittiert. {abstand} Die resultierende Polarisation steht senkrecht zur Einfallsebene."
+    );
+    let seite = |nr, text: String| lern_core::quelltext::SeitenText { seite: nr, text };
+    lern_core::pdftext::ablegen(
+        v,
+        "19-Optik/Skript.pdf",
+        &[seite(1, "Inhalt".into()), seite(14, seite_14)],
+    )
+    .unwrap();
+    lern_core::pdftext::ablegen(
+        v,
+        "19-Optik/Vorlesung_02_TeilB.pdf",
+        &[seite(
+            2,
+            "Geheimer Loesungsweg zum Brewsterwinkel und Polarisation Schritt eins".into(),
+        )],
+    )
+    .unwrap();
+
+    // Build index BEFORE setting `loesung_zu`, and NEVER refresh `cortex_cache` afterwards.
+    let mut idx = Index::open(v).unwrap();
+    idx.refresh().unwrap();
+
+    let alle = dateien::dateien(v, dv).unwrap();
+    let id_von = |p: &str| alle.iter().find(|f| f.pfad == p).unwrap().kennung;
+    lern_core::cortex::einrichten(
+        v,
+        dv,
+        "19-Optik",
+        lern_core::cortex::Angaben {
+            loesung_zu: BTreeMap::from([(
+                id_von("19-Optik/Vorlesung_02_TeilB.pdf"),
+                id_von("19-Optik/Uebung_02.pdf"),
+            )]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Corrupt lines 2..end of `Skript.pdf`'s `.jsonl` while keeping line 1 header intact.
+    let skript_jsonl = v
+        .root()
+        .join(lern_core::pdftext::index_pfad("19-Optik/Skript.pdf"));
+    let kopf = std::fs::read_to_string(&skript_jsonl)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .to_string();
+    std::fs::write(&skript_jsonl, format!("{kopf}\n{{kaputt\n")).unwrap();
+
+    let brett = whiteboards::anlegen(v, "19-Optik", jetzt()).unwrap();
+    let shared_idx = std::sync::Arc::new(std::sync::Mutex::new(idx));
+    let mut k = TutorKasten::mit_werkzeugen(
+        Werkzeuge::new(v.clone()).mit_geteiltem_index(std::sync::Arc::clone(&shared_idx)),
+        &skills::waehle(FREI),
+        jetzt(),
+    )
+    .unwrap()
+    .mit_grenze(Fachgrenze::neu(v, Some(&brett.id), None))
+    .mit_auftrag("Erklaer mir Brewsterwinkel und Polarisation");
+
+    let e = rufe(
+        &mut k,
+        "suche",
+        json!({"text": "Brewsterwinkel Polarisation"}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let t = parse(&e.text);
+    let treffer = t["treffer"].as_array().unwrap();
+
+    // Innocuously named solution PDF in `loesung_zu` stays strictly snippet-free live.
+    let teil_b = treffer
+        .iter()
+        .find(|h| h["quelle"] == "19-Optik/Vorlesung_02_TeilB.pdf")
+        .unwrap_or_else(|| panic!("expected hit for Vorlesung_02_TeilB.pdf in {t}"));
+    assert!(
+        teil_b.get("ausschnitt").is_none(),
+        "loesung_zu PDF leaked snippet without cortex_cache refresh: {teil_b}"
+    );
+
+    // Far-apart multi-word hit in `Skript.pdf` keeps page 14 and opens `fundstelle`.
+    let skript = treffer
+        .iter()
+        .find(|h| h["quelle"] == "19-Optik/Skript.pdf")
+        .unwrap_or_else(|| panic!("expected hit for Skript.pdf in {t}"));
+    assert_eq!(skript["seite"], 14, "{skript}");
+    assert!(skript["ausschnitt"].is_string(), "{skript}");
+    assert_eq!(t["fundstelle"]["quelle"], "19-Optik/Skript.pdf", "{t}");
+    assert_eq!(t["fundstelle"]["seite"], 14, "{t}");
+
+    // Fail-closed: if `cortexe` cannot be read as a directory, NO PDF snippet may be exposed.
+    let cortexe_dir = v.path("cortexe");
+    std::fs::remove_dir_all(&cortexe_dir).unwrap();
+    std::fs::write(&cortexe_dir, "kaputt").unwrap();
+
+    let mut k_kaputt = TutorKasten::mit_werkzeugen(
+        Werkzeuge::new(v.clone()).mit_geteiltem_index(shared_idx),
+        &skills::waehle(FREI),
+        jetzt(),
+    )
+    .unwrap()
+    .ohne_buehne()
+    .mit_grenze(Fachgrenze::neu(v, Some(&brett.id), None))
+    .mit_auftrag("Erklaer mir Brewsterwinkel");
+    let e_kaputt = rufe(&mut k_kaputt, "suche", json!({"text": "Brewsterwinkel"}));
+    assert!(!e_kaputt.fehler, "{}", e_kaputt.text);
+    let t_kaputt = parse(&e_kaputt.text);
+    for hit in t_kaputt["treffer"].as_array().unwrap() {
+        if hit["typ"] == "pdf" {
+            assert!(
+                hit.get("ausschnitt").is_none(),
+                "fail-closed violated when cortexe/ unreadable: {hit}"
+            );
+        }
+    }
 }
