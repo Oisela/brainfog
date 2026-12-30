@@ -145,6 +145,7 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
   const [suche, setSuche] = useState("");
 
   const sucheRef = useRef<HTMLInputElement>(null);
+  const notizenRef = useRef<Record<string, string>>({});
   const lebtRef = useRef(true);
   const ladeRundeRef = useRef(0);
   const sendetRef = useRef(false);
@@ -285,6 +286,11 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
         : (screenshots[aktiverThread.feedback_id] ?? null)
       : null;
 
+  function setzeNotiz(eintragId: string, wert: string) {
+    notizenRef.current[eintragId] = wert;
+    setNotizen((prev) => ({ ...prev, [eintragId]: wert }));
+  }
+
   async function sendeAktion(
     thread: FeedbackThread,
     eintrag: FeedbackThreadEintrag,
@@ -297,7 +303,7 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
     setFehler(null);
     setMeldung(null);
 
-    const notiz = notizen[eintrag.id]?.trim() || undefined;
+    const notiz = (notizenRef.current[eintrag.id] ?? notizen[eintrag.id] ?? "").trim() || undefined;
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;
 
     try {
@@ -314,16 +320,19 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
         offline,
       );
       if (!lebtRef.current) return;
+      delete notizenRef.current[eintrag.id];
       setNotizen((prev) => {
         if (!(eintrag.id in prev)) return prev;
         const kopie = { ...prev };
         delete kopie[eintrag.id];
         return kopie;
       });
+      const zusatz = [ausgewaehlteOption, notiz ? "mit Kurznotiz" : undefined].filter(Boolean);
+      const detail = zusatz.length > 0 ? ` (${zusatz.join(", ")})` : "";
       setMeldung(
         erg.in_warteschlange
-          ? `„${AKTION_TEXT[aktion]}“ in Offline-Warteschlange gespeichert.`
-          : `„${AKTION_TEXT[aktion]}“ gespeichert.`,
+          ? `„${AKTION_TEXT[aktion]}“${detail} in Offline-Warteschlange gespeichert.`
+          : `„${AKTION_TEXT[aktion]}“${detail} gespeichert.`,
       );
       await ladeAlles(thread.feedback_id);
     } catch (e) {
@@ -573,47 +582,77 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                         </div>
                       )}
 
-                      {offen && (eintrag.art === "rueckfrage" || eintrag.art === "vorschau") && (
-                        <div className="feedback-dev-antwort-box">
-                          {eintrag.art === "rueckfrage" &&
-                            eintrag.optionen &&
-                            eintrag.optionen.length > 0 && (
-                              <div
-                                className="feedback-dev-optionen"
-                                role="group"
-                                aria-label="1-Klick-Optionen"
-                              >
-                                {eintrag.optionen.map((opt) => (
-                                  <button
-                                    key={opt}
-                                    type="button"
-                                    className="feedback-dev-option-knopf"
-                                    data-testid={`option-${opt}`}
-                                    disabled={sendet}
-                                    aria-label={`Option wählen: ${opt}`}
-                                    title={`Direkt mit „${opt}“ antworten`}
-                                    onClick={() =>
-                                      void sendeAktion(aktiverThread, eintrag, "so-bauen", opt)
-                                    }
-                                  >
-                                    {opt}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
+                      {offen && (eintrag.art === "rueckfrage" || eintrag.art === "vorschau") && (() => {
+                        const hatOptionen =
+                          eintrag.art === "rueckfrage" &&
+                          Boolean(eintrag.optionen && eintrag.optionen.length > 0);
+                        const hatNotiz = notizWert.trim().length > 0;
+                        const platzhalter = aktiveVariante
+                          ? `Optionale Kurznotiz (geht mit Variante ${aktiveVariante.id} mit) …`
+                          : hatOptionen
+                            ? "Optionale Kurznotiz (geht beim Klick auf eine Option mit) …"
+                            : "Optionale Kurznotiz …";
+                        const hinweisText = aktiveVariante
+                          ? hatNotiz
+                            ? `Kurznotiz wird zusammen mit Variante ${aktiveVariante.id} gesendet.`
+                            : `Variante ${aktiveVariante.id} und optionale Kurznotiz werden zusammen gesendet.`
+                          : hatOptionen
+                            ? hatNotiz
+                              ? "Kurznotiz wird beim Klick auf eine Option direkt mitgesendet."
+                              : "Option und optionale Kurznotiz werden zusammen gesendet."
+                            : null;
 
+                        return (
+                        <div className="feedback-dev-antwort-box">
                           <input
                             type="text"
                             className="feedback-dev-notiz"
                             data-testid={`notiz-${eintrag.id}`}
                             aria-label="Optionale Kurznotiz"
-                            placeholder="Optionale Kurznotiz …"
+                            placeholder={platzhalter}
                             value={notizWert}
                             disabled={sendet}
-                            onChange={(e) =>
-                              setNotizen((prev) => ({ ...prev, [eintrag.id]: e.target.value }))
-                            }
+                            onChange={(e) => setzeNotiz(eintrag.id, e.target.value)}
                           />
+
+                          {hinweisText && (
+                            <p
+                              className="feedback-dev-notiz-hinweis"
+                              data-testid={`notiz-hinweis-${eintrag.id}`}
+                              data-aktiv={hatNotiz ? "" : undefined}
+                            >
+                              {hinweisText}
+                            </p>
+                          )}
+
+                          {hatOptionen && eintrag.optionen && (
+                            <div
+                              className="feedback-dev-optionen"
+                              role="group"
+                              aria-label="1-Klick-Optionen"
+                            >
+                              {eintrag.optionen.map((opt) => (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  className="feedback-dev-option-knopf"
+                                  data-testid={`option-${opt}`}
+                                  disabled={sendet}
+                                  aria-label={`Option wählen: ${opt}`}
+                                  title={
+                                    hatNotiz
+                                      ? `„${opt}“ zusammen mit deiner Kurznotiz senden`
+                                      : `Direkt mit „${opt}“ antworten (inkl. optionaler Kurznotiz)`
+                                  }
+                                  onClick={() =>
+                                    void sendeAktion(aktiverThread, eintrag, "so-bauen", opt)
+                                  }
+                                >
+                                  {opt}
+                                </button>
+                              ))}
+                            </div>
+                          )}
 
                           <div className="feedback-dev-aktionen">
                             <button
@@ -621,10 +660,16 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                               className="primaer"
                               data-testid={`aktion-so-bauen-${eintrag.id}`}
                               disabled={sendet}
-                              aria-label="So bauen"
+                              aria-label={
+                                aktiveVariante
+                                  ? `So bauen (Variante ${aktiveVariante.id})`
+                                  : "So bauen"
+                              }
                               title={
                                 aktiveVariante
-                                  ? `Variante ${aktiveVariante.id} freigeben (So bauen)`
+                                  ? hatNotiz
+                                    ? `Variante ${aktiveVariante.id} zusammen mit deiner Kurznotiz freigeben`
+                                    : `Variante ${aktiveVariante.id} freigeben (inkl. optionaler Kurznotiz)`
                                   : "Vorschlag freigeben (So bauen)"
                               }
                               onClick={() =>
@@ -636,14 +681,20 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                                 )
                               }
                             >
-                              So bauen
+                              {aktiveVariante ? `So bauen (${aktiveVariante.id})` : "So bauen"}
                             </button>
                             <button
                               type="button"
                               data-testid={`aktion-aendern-${eintrag.id}`}
                               disabled={sendet}
                               aria-label="Ändern"
-                              title="Änderung anfordern (mit optionaler Kurznotiz)"
+                              title={
+                                aktiveVariante
+                                  ? hatNotiz
+                                    ? `Änderung an Variante ${aktiveVariante.id} zusammen mit deiner Kurznotiz anfordern`
+                                    : `Änderung an Variante ${aktiveVariante.id} anfordern (inkl. optionaler Kurznotiz)`
+                                  : "Änderung anfordern (mit optionaler Kurznotiz)"
+                              }
                               onClick={() =>
                                 void sendeAktion(
                                   aktiverThread,
@@ -660,7 +711,11 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                               data-testid={`aktion-verwerfen-${eintrag.id}`}
                               disabled={sendet}
                               aria-label="Erledigt oder Verwerfen"
-                              title="Thread als erledigt oder verworfen markieren"
+                              title={
+                                hatNotiz
+                                  ? "Thread als erledigt oder verworfen markieren (mit Kurznotiz)"
+                                  : "Thread als erledigt oder verworfen markieren (inkl. optionaler Kurznotiz)"
+                              }
                               onClick={() =>
                                 void sendeAktion(
                                   aktiverThread,
@@ -674,7 +729,8 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                             </button>
                           </div>
                         </div>
-                      )}
+                        );
+                      })()}
 
                       {offen && eintrag.art === "abnahme" && (
                         <div className="feedback-dev-antwort-box">
@@ -686,9 +742,7 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
                             placeholder="Optionaler Hinweis (z. B. was noch fehlt) …"
                             value={notizWert}
                             disabled={sendet}
-                            onChange={(e) =>
-                              setNotizen((prev) => ({ ...prev, [eintrag.id]: e.target.value }))
-                            }
+                            onChange={(e) => setzeNotiz(eintrag.id, e.target.value)}
                           />
                           <div className="feedback-dev-aktionen">
                             <button
