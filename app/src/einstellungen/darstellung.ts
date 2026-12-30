@@ -338,7 +338,8 @@ export function wendeDarstellungAn(d: Darstellung, wurzel: HTMLElement = documen
   wurzel.style.setProperty("--zeile-max", `${d.zeilenbreite}ch`);
   wurzel.style.setProperty("--applet-anteil", `${d.appletBreite}fr`);
   // Tell the Tauri shell the active paper color so the next window opens in it without flashing.
-  if (wurzel === document.documentElement && "__TAURI_INTERNALS__" in window) {
+  // The read-only Glasbox window may not call this; a rejected call would show up in the trace.
+  if (wurzel === document.documentElement && "__TAURI_INTERNALS__" in window && location.hash !== "#glassbox") {
     const farbe = getComputedStyle(wurzel).getPropertyValue("--paper").trim();
     if (farbe !== gemeldeteFarbe) {
       gemeldeteFarbe = farbe;

@@ -4,6 +4,7 @@ import { tafelReiter } from "../buehne/tafelReiter";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { ORTE_EN, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { useEntwicklerModus } from "../einstellungen/entwickler";
+import { GlassboxPille } from "../glassbox/GlassboxPille";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import { antwortenHinweis, beobachteAntworten, brauchtDich, ungeleseneAntwortenStand } from "../feedback/antworten";
 import {
@@ -162,6 +163,7 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
         <span className="kopf-update">
           <UpdateKnopf />
         </span>
+        <GlassboxPille />
         <ApiVerbrauchBadge />
         <SyncZeichen schmal />
         <span className="kopf-version">
