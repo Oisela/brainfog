@@ -331,7 +331,7 @@ export function VorschauSandbox({ variante, varianten, onWechselVariante }: Prop
               </button>
             </div>
           </div>
-          {variante.beschreibung && (
+          {variante.beschreibung && ergebnis.ok && !iframeFehler && (
             <p className="feedback-vorschau-beschreibung">{variante.beschreibung}</p>
           )}
           <div className="feedback-vorschau-vollbild-rahmen">

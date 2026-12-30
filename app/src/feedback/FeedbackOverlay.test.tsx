@@ -1503,6 +1503,68 @@ describe("dialog and round button", () => {
       }
     });
 
+    it("stacks .feedback-dev-schleier below .feedback after Neu -> Threads switch and keeps dialog clicks working", async () => {
+      setzeEntwicklerModus(true);
+      const onSchliesse = vi.fn();
+      const leereThreadApi = {
+        ...standardThreadApi,
+        threadsLaden: vi.fn(async () => []),
+        queueStand: vi.fn(async () => []),
+        badgeStand: vi.fn(async () => ({
+          gesamt: 0,
+          offene_rueckfragen: 0,
+          offene_vorschauen: 0,
+          hat_hinweis: false,
+          ausstehende_antworten: 0,
+        })),
+      };
+
+      try {
+        await act(async () => root.unmount());
+        root = createRoot(box);
+        await act(async () =>
+          root.render(<FeedbackOverlay offen onSchliesse={onSchliesse} threadApi={leereThreadApi} />),
+        );
+
+        // Starts on Neu without backdrop; dialog is mounted in document.body first.
+        expect(document.querySelector('[data-testid="feedback-dev-schleier"]')).toBeNull();
+
+        // Switch Neu -> Threads: backdrop portal mounts after .feedback in document.body,
+        // so CSS must keep .feedback-dev-schleier strictly below .feedback (--z-feedback - 1 < --z-feedback).
+        await act(async () =>
+          document.querySelector<HTMLButtonElement>('[data-testid="feedback-tab-threads"]')!.click(),
+        );
+        const dialog = document.querySelector<HTMLDivElement>(".feedback")!;
+        const schleier = document.querySelector<HTMLDivElement>('[data-testid="feedback-dev-schleier"]')!;
+        expect(dialog.classList.contains("feedback-dev-weit")).toBe(true);
+        expect(schleier).not.toBeNull();
+
+        const cssText = readFileSync("src/feedback/feedback.css", "utf8");
+        const ohneKommentare = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+        expect(ohneKommentare).toMatch(/\.feedback\s*\{[^}]*z-index:\s*var\(--z-feedback\);/);
+        expect(ohneKommentare).toMatch(/\.feedback-dev-schleier\s*\{[^}]*z-index:\s*calc\(var\(--z-feedback\)\s*-\s*1\);/);
+
+        // Clicking inside the dialog does not trigger onSchliesse; clicking the backdrop does.
+        await act(async () => {
+          dialog.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+          document
+            .querySelector<HTMLButtonElement>('[data-testid="feedback-tab-threads"]')!
+            .dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        });
+        expect(onSchliesse).not.toHaveBeenCalled();
+
+        await act(async () => {
+          schleier.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        });
+        expect(onSchliesse).toHaveBeenCalledTimes(1);
+      } finally {
+        setzeEntwicklerModus(false);
+        await act(async () => root.unmount());
+        root = createRoot(box);
+        await act(async () => root.render(<Huelle />));
+      }
+    });
+
     it("ignores foreign pointerIds during drag and aborts cleanly on window blur", async () => {
       localStorage.setItem(FEEDBACK_LAGE_KEY, JSON.stringify({ seite: "rechts", x: 300, y: 120 }));
       await act(async () => root.unmount());

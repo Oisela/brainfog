@@ -948,7 +948,7 @@
 
 /* Centered generous popup for 2-way feedback / Threads (3431); user-dragged position keeps working. */
 .feedback-dev-schleier {
-  z-index: var(--z-feedback);
+  z-index: calc(var(--z-feedback) - 1);
 }
 .feedback.feedback-dev-weit {
   --feedback-max-breite: 1040px;
@@ -967,7 +967,7 @@
   bottom: var(--feedback-dev-rand);
   margin: auto;
   width: min(var(--feedback-max-breite, 1040px), calc(100vw - var(--s6) * 2));
-  height: min(720px, calc(100vh - var(--s6) * 2));
+  height: min(780px, calc(100vh - var(--s4) * 2));
   animation-name: feedback-dev-ein;
 }
 @keyframes feedback-dev-ein {
@@ -1037,7 +1037,7 @@
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--s2);
+  gap: var(--s1);
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: auto;
@@ -1174,7 +1174,7 @@
 .feedback-dev-detail {
   display: flex;
   flex-direction: column;
-  gap: var(--s2);
+  gap: var(--s1);
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
@@ -1201,8 +1201,8 @@
 .feedback-dev-ursprung {
   display: flex;
   flex-direction: column;
-  gap: var(--s2);
-  padding: var(--s2);
+  gap: var(--s1);
+  padding: var(--s1) var(--s2);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
   background: var(--sheet);
@@ -1210,8 +1210,8 @@
 }
 .feedback-dev-ursprung-text {
   margin: 0;
-  font-size: var(--t-s);
-  line-height: var(--lh-s);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1270,8 +1270,8 @@
 .feedback-dev-eintrag {
   display: flex;
   flex-direction: column;
-  gap: var(--s2);
-  padding: var(--s2);
+  gap: var(--s1);
+  padding: var(--s1) var(--s2);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
   background: var(--sheet);
@@ -1326,23 +1326,23 @@
 .feedback-dev-vorschauen {
   display: flex;
   flex-direction: column;
-  gap: var(--s2);
+  gap: var(--s1);
   min-width: 0;
 }
 .feedback-dev-varianten-tabs {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: var(--s2);
+  gap: var(--s1);
 }
 .feedback-dev-variante-tab {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   justify-content: flex-start;
-  gap: var(--s1);
+  gap: var(--s-fein);
   min-height: var(--knopf-h);
   height: auto;
-  padding: var(--s2);
+  padding: var(--s1) var(--s2);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
   background: var(--paper);
@@ -1365,15 +1365,17 @@
 }
 .feedback-dev-variante-kopf {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-wrap: nowrap;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--s1);
   width: 100%;
   min-width: 0;
 }
 .feedback-dev-variante-titel {
+  flex: 1 1 0;
   font-weight: 600;
+  line-height: var(--lh-xs);
   color: var(--ink);
   overflow-wrap: anywhere;
   min-width: 0;
@@ -1405,7 +1407,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--s1);
-  padding: var(--s2);
+  padding: var(--s1) var(--s2);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
   background: var(--paper);
@@ -1461,8 +1463,8 @@
 }
 .feedback-vorschau-iframe {
   width: 100%;
-  min-height: 180px;
-  height: clamp(200px, 32vh, 340px);
+  min-height: 108px;
+  height: clamp(112px, 16vh, 180px);
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
   background: var(--sheet);
@@ -1694,9 +1696,6 @@
     grid-template-rows: auto minmax(0, 1fr);
     max-height: min(68vh, 560px);
   }
-  .feedback-dev-varianten-tabs {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .feedback-vorschau-vollbild {
     width: calc(100vw - var(--s3) * 2);
     height: calc(100vh - var(--s3) * 2);
@@ -1715,8 +1714,8 @@
     min-width: 180px;
   }
   .feedback-vorschau-iframe {
-    min-height: 100px;
-    height: 120px;
+    min-height: 110px;
+    height: 124px;
   }
 }
 
