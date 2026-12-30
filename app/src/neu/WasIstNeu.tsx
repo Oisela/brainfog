@@ -1,44 +1,59 @@
 import { useEffect, useRef, useState } from "react";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { neuAbgehakt, neuAbhaken } from "../einstellungen/befehle";
 import { fehlerText } from "../einstellungen/meldungen";
 import type { SeiteId } from "../einstellungen/seiten";
 import { useNavigation } from "../layout/navigation";
 import { useAppVersion } from "../update/appVersion";
-import { feedbackZu, gemerktOffen, merkeOffen, offeneAusgaben, zeige, zielAuf, type Neuigkeit } from "./logik";
+import { feedbackZu, gemerktOffen, merkeOffen, neuigkeitText, offeneAusgaben, zeige, zielAuf, type Neuigkeit } from "./logik";
 import "./neu.css";
 
 interface ZeileProps {
   n: Neuigkeit;
   version: string;
+  sprache: AppSprache;
   onAbhaken: (n: Neuigkeit, zeile: HTMLLIElement) => void;
   onSeite: (s: SeiteId) => void;
 }
 
 /** One novelty: tick it off, read it, go there, say something about it. */
-function NeuZeile({ n, version, onAbhaken, onSeite }: ZeileProps) {
+function NeuZeile({ n, version, sprache, onAbhaken, onSeite }: ZeileProps) {
   const nav = useNavigation();
   const zeile = useRef<HTMLLIElement>(null);
   const ziel = zielAuf(n.ziel);
+  const text = neuigkeitText(n, sprache);
   return (
     <li ref={zeile} data-id={n.id}>
       <input
         type="checkbox"
         checked={false}
-        aria-label={`Abhaken: ${n.titel}`}
-        title="Abhaken: Der Eintrag verschwindet aus der Liste."
+        aria-label={uebersetze(sprache, `Abhaken: ${text.titel}`, `Dismiss: ${text.titel}`)}
+        title={uebersetze(
+          sprache,
+          "Abhaken: Der Eintrag verschwindet aus der Liste.",
+          "Dismiss: removes this entry from the list.",
+        )}
         onChange={() => onAbhaken(n, zeile.current!)}
       />
       <div className="neu-text">
-        <span className="neu-titel">{n.titel}</span>
-        <span className="klein gedaempft">{n.satz}</span>
+        <span className="neu-titel">{text.titel}</span>
+        <span className="klein gedaempft">{text.satz}</span>
       </div>
       <span className="neu-knoepfe">
         {ziel && (
-          <button type="button" aria-label={`Zeigen: ${n.titel}`} onClick={() => zeige(ziel, nav, onSeite)}>
-            Zeigen
+          <button
+            type="button"
+            aria-label={uebersetze(sprache, `Zeigen: ${text.titel}`, `Show: ${text.titel}`)}
+            onClick={() => zeige(ziel, nav, onSeite)}
+          >
+            {uebersetze(sprache, "Zeigen", "Show")}
           </button>
         )}
-        <button type="button" aria-label={`Feedback zu: ${n.titel}`} onClick={() => feedbackZu(n, version, zeile.current!)}>
+        <button
+          type="button"
+          aria-label={uebersetze(sprache, `Feedback zu: ${text.titel}`, `Feedback on: ${text.titel}`)}
+          onClick={() => feedbackZu(n, version, zeile.current!)}
+        >
           Feedback
         </button>
       </span>
@@ -51,6 +66,9 @@ function NeuZeile({ n, version, onAbhaken, onSeite }: ZeileProps) {
  * Ticks live in the vault, so they outlast updates; open or closed is remembered per device.
  */
 export function WasIstNeu({ onSeite }: { onSeite: (s: SeiteId) => void }) {
+  const [sprache] = useAppSprache();
+  const spracheRef = useRef(sprache);
+  spracheRef.current = sprache;
   const version = useAppVersion();
   const [offen, setOffen] = useState(gemerktOffen);
   const [abgehakt, setAbgehakt] = useState<ReadonlySet<string> | null>(null);
@@ -67,7 +85,13 @@ export function WasIstNeu({ onSeite }: { onSeite: (s: SeiteId) => void }) {
         if (!aktiv) return;
         // The list itself comes with the app; only the ticks could not be read.
         setAbgehakt(new Set());
-        setFehler(`Abgehakte Einträge ließen sich nicht lesen: ${fehlerText(e)}`);
+        setFehler(
+          uebersetze(
+            spracheRef.current,
+            `Abgehakte Einträge ließen sich nicht lesen: ${fehlerText(e)}`,
+            `Could not read dismissed entries: ${fehlerText(e)}`,
+          ),
+        );
       },
     );
     return () => {
@@ -89,7 +113,7 @@ export function WasIstNeu({ onSeite }: { onSeite: (s: SeiteId) => void }) {
       danach?.focus();
       setAbgehakt(new Set(ids));
     } catch (e) {
-      setFehler(`Nicht abgehakt: ${fehlerText(e)}`);
+      setFehler(uebersetze(sprache, `Nicht abgehakt: ${fehlerText(e)}`, `Could not dismiss: ${fehlerText(e)}`));
     }
   }
 
@@ -105,7 +129,7 @@ export function WasIstNeu({ onSeite }: { onSeite: (s: SeiteId) => void }) {
       }
       setFehler(null);
     } catch (e) {
-      setFehler(`Nicht abgehakt: ${fehlerText(e)}`);
+      setFehler(uebersetze(sprache, `Nicht abgehakt: ${fehlerText(e)}`, `Could not dismiss: ${fehlerText(e)}`));
     } finally {
       if (letzteIds) {
         setAbgehakt(new Set(letzteIds));
@@ -122,7 +146,7 @@ export function WasIstNeu({ onSeite }: { onSeite: (s: SeiteId) => void }) {
   if (anzahl === 0 && !fehler) {
     return (
       <p className="was-ist-neu klein gedaempft" data-testid="was-ist-neu-leer">
-        Was ist neu: alles abgehakt.
+        {uebersetze(sprache, "Was ist neu: alles abgehakt.", "What's new: all caught up.")}
       </p>
     );
   }
@@ -131,17 +155,24 @@ export function WasIstNeu({ onSeite }: { onSeite: (s: SeiteId) => void }) {
     <div className="was-ist-neu">
       <div className="was-ist-neu-kopf">
         <button ref={knopf} type="button" aria-expanded={offen} aria-controls="was-ist-neu-liste" data-testid="was-ist-neu" onClick={klappe}>
-          {offen ? "Was ist neu einklappen" : "Was ist neu"} <span className="gedaempft">({anzahl})</span>
+          {offen
+            ? uebersetze(sprache, "Was ist neu einklappen", "Collapse what's new")
+            : uebersetze(sprache, "Was ist neu", "What's new")}{" "}
+          <span className="gedaempft">({anzahl})</span>
         </button>
         {offen && anzahl > 0 && (
           <button
             type="button"
             data-testid="was-ist-neu-alle"
             disabled={laeuft}
-            title="Alle Einträge abhaken: Die Liste wird geleert."
+            title={uebersetze(
+              sprache,
+              "Alle Einträge abhaken: Die Liste wird geleert.",
+              "Dismiss all entries: clears the list.",
+            )}
             onClick={() => void hakeAlleAb()}
           >
-            Alle abhaken
+            {uebersetze(sprache, "Alle abhaken", "Dismiss all")}
           </button>
         )}
       </div>
@@ -153,13 +184,20 @@ export function WasIstNeu({ onSeite }: { onSeite: (s: SeiteId) => void }) {
       {offen && (
         <div id="was-ist-neu-liste" ref={liste}>
           {ausgaben.map((a) => (
-            <section key={a.version} aria-label={`Neu in v${a.version}`}>
+            <section key={a.version} aria-label={uebersetze(sprache, `Neu in v${a.version}`, `New in v${a.version}`)}>
               <h3 className="neu-version">
-                Neu in <span className="mono">v{a.version}</span>
+                {uebersetze(sprache, "Neu in", "New in")} <span className="mono">v{a.version}</span>
               </h3>
               <ul className="neu-liste">
                 {a.eintraege.map((n) => (
-                  <NeuZeile key={n.id} n={n} version={a.version} onAbhaken={(e, z) => void hakeAb(e, z)} onSeite={onSeite} />
+                  <NeuZeile
+                    key={n.id}
+                    n={n}
+                    version={a.version}
+                    sprache={sprache}
+                    onAbhaken={(e, z) => void hakeAb(e, z)}
+                    onSeite={onSeite}
+                  />
                 ))}
               </ul>
             </section>

@@ -2,13 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { FeedbackVorschauVariante } from "../../../typen/FeedbackVorschauVariante";
 import { Dialog } from "../design/Dialog";
 import { SymbolBild } from "../design/SymbolBild";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 
 /** Detects whether a preview variant is marked recommended via flag or title label. */
 export function istVarianteEmpfohlen(
   variante: FeedbackVorschauVariante & { empfohlen?: boolean },
 ): boolean {
   if (variante.empfohlen === true) return true;
-  return /(?<!nicht\s)\bempfohlen\b/i.test(variante.titel ?? "");
+  return /(?<!nicht\s)\bempfohlen\b|(?<!not\s)\brecommended\b/i.test(variante.titel ?? "");
 }
 
 /**
@@ -97,28 +98,49 @@ export function baueSandboxDokument(
   variante: FeedbackVorschauVariante,
   dunkel: boolean,
   farben?: SandboxFarben,
+  sprache: AppSprache = leseAppSprache(),
 ): SandboxDokumentErgebnis {
   const html = variante.html?.trim() ?? "";
   const svg = variante.svg?.trim() ?? "";
   const css = variante.css?.trim() ?? "";
 
   if (!html && !svg) {
-    return { ok: false, grund: "Kein HTML- oder SVG-Snippet vorhanden." };
+    return {
+      ok: false,
+      grund: uebersetze(sprache, "Kein HTML- oder SVG-Snippet vorhanden.", "No HTML or SVG snippet available."),
+    };
   }
   const gesamtBytes = html.length + svg.length + css.length;
   if (gesamtBytes > MAX_SNIPPET_BYTES) {
-    return { ok: false, grund: "Vorschau überschreitet das Größenlimit." };
+    return {
+      ok: false,
+      grund: uebersetze(sprache, "Vorschau überschreitet das Größenlimit.", "Preview exceeds the size limit."),
+    };
   }
 
   for (const teil of [html, svg, css]) {
     const treffer = enthaeltUnsicheresMuster(teil);
     if (treffer) {
-      return { ok: false, grund: `Vorschau aus Sicherheitsgründen blockiert (${treffer}).` };
+      return {
+        ok: false,
+        grund: uebersetze(
+          sprache,
+          `Vorschau aus Sicherheitsgründen blockiert (${treffer}).`,
+          `Preview blocked for security reasons (${treffer}).`,
+        ),
+      };
     }
   }
 
   if (/<\s*\/\s*style/i.test(css)) {
-    return { ok: false, grund: "Vorschau aus Sicherheitsgründen blockiert (style-breakout)." };
+    return {
+      ok: false,
+      grund: uebersetze(
+        sprache,
+        "Vorschau aus Sicherheitsgründen blockiert (style-breakout).",
+        "Preview blocked for security reasons (style-breakout).",
+      ),
+    };
   }
 
   const koerper = [html, svg].filter(Boolean).join("\n");
@@ -126,7 +148,7 @@ export function baueSandboxDokument(
 
   const srcDoc = [
     "<!doctype html>",
-    `<html lang="de">`,
+    `<html lang="${sprache}">`,
     "<head>",
     '<meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${VORSCHAU_SANDBOX_CSP}">`,
@@ -159,6 +181,7 @@ interface Props {
  * and a clean text fallback on error.
  */
 export function VorschauSandbox({ variante, varianten, onWechselVariante }: Props) {
+  const [sprache] = useAppSprache();
   const [iframeFehler, setIframeFehler] = useState(false);
   const [vollbildOffen, setVollbildOffen] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -173,8 +196,8 @@ export function VorschauSandbox({ variante, varianten, onWechselVariante }: Prop
   }, [variante.id, variante.html, variante.svg, variante.css]);
 
   const ergebnis = useMemo(
-    () => baueSandboxDokument(variante, dunkel, { bg, fg, muted, rule, accent }),
-    [variante, dunkel, bg, fg, muted, rule, accent],
+    () => baueSandboxDokument(variante, dunkel, { bg, fg, muted, rule, accent }, sprache),
+    [variante, dunkel, bg, fg, muted, rule, accent, sprache],
   );
 
   useEffect(() => {
@@ -186,8 +209,16 @@ export function VorschauSandbox({ variante, varianten, onWechselVariante }: Prop
   }, [ergebnis.ok, iframeFehler, variante.id]);
   const bereinigtHinweis =
     variante.sanitization.entfernte_muster && variante.sanitization.entfernte_muster.length > 0
-      ? `Entfernte Muster: ${variante.sanitization.entfernte_muster.join(", ")}`
-      : "Vorschau wurde vor dem Rendern bereinigt";
+      ? uebersetze(
+          sprache,
+          `Entfernte Muster: ${variante.sanitization.entfernte_muster.join(", ")}`,
+          `Removed patterns: ${variante.sanitization.entfernte_muster.join(", ")}`,
+        )
+      : uebersetze(
+          sprache,
+          "Vorschau wurde vor dem Rendern bereinigt",
+          "Preview was sanitized before rendering",
+        );
 
   function renderInhalt(klasse: string, testId: string, ref?: typeof iframeRef) {
     if (ergebnis.ok && !iframeFehler) {
@@ -200,21 +231,31 @@ export function VorschauSandbox({ variante, varianten, onWechselVariante }: Prop
           srcDoc={ergebnis.srcDoc}
           referrerPolicy="no-referrer"
           loading="lazy"
-          title={`Isolierte Vorschau: ${variante.titel}`}
-          aria-label={`Isolierte Vorschau für Variante ${variante.id}: ${variante.titel}`}
+          title={uebersetze(sprache, `Isolierte Vorschau: ${variante.titel}`, `Isolated preview: ${variante.titel}`)}
+          aria-label={uebersetze(
+            sprache,
+            `Isolierte Vorschau für Variante ${variante.id}: ${variante.titel}`,
+            `Isolated preview for variant ${variante.id}: ${variante.titel}`,
+          )}
           onError={() => setIframeFehler(true)}
         />
       );
     }
     return (
       <div className="feedback-vorschau-fallback" data-testid="vorschau-fallback" role="note">
-        <p className="feedback-vorschau-fallback-titel">Text-Fallback</p>
+        <p className="feedback-vorschau-fallback-titel">
+          {uebersetze(sprache, "Text-Fallback", "Text fallback")}
+        </p>
         <p className="feedback-vorschau-fallback-text">
           {iframeFehler
-            ? "Die isolierte Vorschau konnte nicht geladen werden."
+            ? uebersetze(
+                sprache,
+                "Die isolierte Vorschau konnte nicht geladen werden.",
+                "The isolated preview could not be loaded.",
+              )
             : !ergebnis.ok
               ? ergebnis.grund
-              : "Keine visuelle Vorschau verfügbar."}
+              : uebersetze(sprache, "Keine visuelle Vorschau verfügbar.", "No visual preview available.")}
         </p>
         {variante.beschreibung && (
           <p className="feedback-vorschau-fallback-beschreibung">{variante.beschreibung}</p>
@@ -232,7 +273,7 @@ export function VorschauSandbox({ variante, varianten, onWechselVariante }: Prop
         <div className="feedback-vorschau-kopf-aktionen">
           {empfohlen && (
             <span className="feedback-empfohlen-badge" data-testid="vorschau-empfohlen-badge">
-              Empfohlen
+              {uebersetze(sprache, "Empfohlen", "Recommended")}
             </span>
           )}
           {variante.sanitization.bereinigt && (
@@ -241,7 +282,7 @@ export function VorschauSandbox({ variante, varianten, onWechselVariante }: Prop
               title={bereinigtHinweis}
               data-testid="vorschau-bereinigt"
             >
-              Bereinigt
+              {uebersetze(sprache, "Bereinigt", "Sanitized")}
             </span>
           )}
           <button
@@ -249,12 +290,20 @@ export function VorschauSandbox({ variante, varianten, onWechselVariante }: Prop
             type="button"
             className="feedback-vorschau-gross-knopf"
             data-testid="vorschau-grossansicht-knopf"
-            aria-label={`Großansicht öffnen für Variante ${variante.id}: ${variante.titel}`}
-            title="Vorschau in Großansicht / Vollbild öffnen (Esc zum Schließen)"
+            aria-label={uebersetze(
+              sprache,
+              `Großansicht öffnen für Variante ${variante.id}: ${variante.titel}`,
+              `Open full view for variant ${variante.id}: ${variante.titel}`,
+            )}
+            title={uebersetze(
+              sprache,
+              "Vorschau in Großansicht / Vollbild öffnen (Esc zum Schließen)",
+              "Open preview in full view / fullscreen (Esc to close)",
+            )}
             onClick={() => setVollbildOffen(true)}
           >
             <SymbolBild name="vergroessern" groesse={14} />
-            <span>Großansicht</span>
+            <span>{uebersetze(sprache, "Großansicht", "Full view")}</span>
           </button>
         </div>
       </div>
@@ -272,7 +321,11 @@ export function VorschauSandbox({ variante, varianten, onWechselVariante }: Prop
           schleierKlasse="feedback-vorschau-vollbild-schleier"
           className="feedback-vorschau-vollbild"
           data-testid="vorschau-grossansicht-dialog"
-          label={`Großansicht: Variante ${variante.id} – ${variante.titel}`}
+          label={uebersetze(
+            sprache,
+            `Großansicht: Variante ${variante.id} – ${variante.titel}`,
+            `Full view: Variant ${variante.id} – ${variante.titel}`,
+          )}
           onSchliessen={() => setVollbildOffen(false)}
           fokusAuf={vollbildSchliessenRef}
           fallbackFokus={() => vollbildKnopfRef.current}
@@ -284,12 +337,12 @@ export function VorschauSandbox({ variante, varianten, onWechselVariante }: Prop
               </strong>
               {empfohlen && (
                 <span className="feedback-empfohlen-badge" data-testid="vorschau-empfohlen-badge">
-                  Empfohlen
+                  {uebersetze(sprache, "Empfohlen", "Recommended")}
                 </span>
               )}
               {variante.sanitization.bereinigt && (
                 <span className="feedback-vorschau-bereinigt" title={bereinigtHinweis}>
-                  Bereinigt
+                  {uebersetze(sprache, "Bereinigt", "Sanitized")}
                 </span>
               )}
             </div>
@@ -298,7 +351,7 @@ export function VorschauSandbox({ variante, varianten, onWechselVariante }: Prop
                 <div
                   className="feedback-vorschau-vollbild-tabs"
                   role="tablist"
-                  aria-label="Variante in Großansicht wechseln"
+                  aria-label={uebersetze(sprache, "Variante in Großansicht wechseln", "Switch variant in full view")}
                 >
                   {varianten.map((v) => (
                     <button
@@ -308,12 +361,12 @@ export function VorschauSandbox({ variante, varianten, onWechselVariante }: Prop
                       aria-selected={v.id === variante.id}
                       className="feedback-vorschau-vollbild-tab"
                       data-testid={`vollbild-variante-tab-${v.id}`}
-                      aria-label={`Variante ${v.id}: ${v.titel}`}
-                      title={`Variante ${v.id}: ${v.titel}`}
+                      aria-label={uebersetze(sprache, `Variante ${v.id}: ${v.titel}`, `Variant ${v.id}: ${v.titel}`)}
+                      title={uebersetze(sprache, `Variante ${v.id}: ${v.titel}`, `Variant ${v.id}: ${v.titel}`)}
                       onClick={() => onWechselVariante(v.id)}
                     >
                       {v.id}
-                      {istVarianteEmpfohlen(v) ? " · Empfohlen" : ""}
+                      {istVarianteEmpfohlen(v) ? uebersetze(sprache, " · Empfohlen", " · Recommended") : ""}
                     </button>
                   ))}
                 </div>
@@ -323,11 +376,11 @@ export function VorschauSandbox({ variante, varianten, onWechselVariante }: Prop
                 type="button"
                 className="feedback-vorschau-vollbild-zu"
                 data-testid="vorschau-grossansicht-schliessen"
-                aria-label="Großansicht schließen"
-                title="Großansicht schließen (Esc)"
+                aria-label={uebersetze(sprache, "Großansicht schließen", "Close full view")}
+                title={uebersetze(sprache, "Großansicht schließen (Esc)", "Close full view (Esc)")}
                 onClick={() => setVollbildOffen(false)}
               >
-                Schließen
+                {uebersetze(sprache, "Schließen", "Close")}
               </button>
             </div>
           </div>

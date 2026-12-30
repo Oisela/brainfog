@@ -3,6 +3,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { check } from "@tauri-apps/plugin-updater";
 import { absturzGeplanterNeustart } from "../api";
 import { arbeitsort } from "../arbeitsort/arbeitsort";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { linkOeffnen } from "../link/oeffnen";
 import {
   geseheneVersion,
@@ -104,21 +105,21 @@ export function istSignaturFehler(e: unknown): boolean {
   );
 }
 
-/** Prepends a short German translation to an update error, analogous to the way back. */
-export function fehlerUebersetzen(e: unknown): string {
+/** Prepends a short localized translation to an update error, analogous to the way back. */
+export function fehlerUebersetzen(e: unknown, sprache: AppSprache = leseAppSprache()): string {
   const text = e instanceof Error ? e.message : String(e);
   const lower = text.toLowerCase();
-  let prefix = "Update fehlgeschlagen";
+  let prefix = uebersetze(sprache, "Update fehlgeschlagen", "Update failed");
   if (lower.includes("timeout") || lower.includes("timed out") || lower.includes("zeitüberschreitung")) {
-    prefix = "Zeitüberschreitung";
+    prefix = uebersetze(sprache, "Zeitüberschreitung", "Timed out");
   } else if (istSignaturFehler(text)) {
-    prefix = "Signatur passt nicht";
+    prefix = uebersetze(sprache, "Signatur passt nicht", "Signature mismatch");
   } else if (lower.includes("connect") || lower.includes("network") || lower.includes("verbindung")) {
-    prefix = "Keine Verbindung";
+    prefix = uebersetze(sprache, "Keine Verbindung", "No connection");
   } else if (lower.includes("not found") || lower.includes("nicht gefunden")) {
-    prefix = "Release nicht gefunden";
+    prefix = uebersetze(sprache, "Release nicht gefunden", "Release not found");
   } else if (lower.includes("permission") || lower.includes("berechtigung") || lower.includes("denied")) {
-    prefix = "Berechtigung verweigert";
+    prefix = uebersetze(sprache, "Berechtigung verweigert", "Permission denied");
   }
   if (text.startsWith(prefix)) return text;
   return `${prefix}: ${text}`;
@@ -176,6 +177,7 @@ export function resetUpdateLauf() {
  * and Bau always offer the update.
  */
 export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
+  const [sprache] = useAppSprache();
   const update = useUpdateCheck();
   const neustart = useNeustart();
   const aktuell = useAppVersion();
@@ -227,38 +229,71 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
 
   const titel =
     linkFehler !== null
-      ? `Link ging nicht auf: ${linkFehler}`
+      ? uebersetze(sprache, `Link ging nicht auf: ${linkFehler}`, `Could not open link: ${linkFehler}`)
       : neustart !== null
-        ? "Die neue Version ist installiert; es fehlt nur der Neustart"
+        ? uebersetze(
+            sprache,
+            "Die neue Version ist installiert; es fehlt nur der Neustart",
+            "The new version is installed; only a restart is left",
+          )
         : signaturFehler
-          ? `Signaturprüfung fehlgeschlagen – kein unsignierter Download: ${ladeFehler}`
+          ? uebersetze(
+              sprache,
+              `Signaturprüfung fehlgeschlagen – kein unsignierter Download: ${ladeFehler}`,
+              `Signature check failed – no unsigned download: ${ladeFehler}`,
+            )
           : ladeFehler !== null
-            ? `Update ließ sich nicht installieren: ${ladeFehler}`
+            ? uebersetze(
+                sprache,
+                `Update ließ sich nicht installieren: ${ladeFehler}`,
+                `Could not install update: ${ladeFehler}`,
+              )
             : fehler !== null
-              ? `Sicherung unvollständig: ${fehler}`
-              : "Sichert zuerst den Vault, dann lädt und installiert es das Update und startet die App neu";
+              ? uebersetze(sprache, `Sicherung unvollständig: ${fehler}`, `Backup incomplete: ${fehler}`)
+              : uebersetze(
+                  sprache,
+                  "Sichert zuerst den Vault, dann lädt und installiert es das Update und startet die App neu",
+                  "Backs up the vault first, then downloads and installs the update and restarts the app",
+                );
   const vergleich = aktuell === null ? null : `v${aktuell} → v${update.version}`;
   // The second part falls away in a narrow header (update.css); the first alone says the state.
   const [kurz, rest = ""] =
     linkFehler !== null
-      ? ["Link ging nicht auf", `: ${linkFehler}`]
+      ? [uebersetze(sprache, "Link ging nicht auf", "Could not open link"), `: ${linkFehler}`]
       : neustart === "laeuft"
-        ? ["Starte neu …"]
+        ? [uebersetze(sprache, "Starte neu …", "Restarting …")]
         : neustart === "haengt"
-          ? ["Jetzt neu starten"]
+          ? [uebersetze(sprache, "Jetzt neu starten", "Restart now")]
           : schritt === "sichern"
-            ? ["Sichere den Vault …"]
+            ? [uebersetze(sprache, "Sichere den Vault …", "Backing up vault …")]
             : schritt === "laden"
-              ? ["Lade …"]
+              ? [uebersetze(sprache, "Lade …", "Downloading …")]
               : signaturFehler
-                ? ["Signatur ungültig", " – Update abgebrochen"]
+                ? [
+                    uebersetze(sprache, "Signatur ungültig", "Invalid signature"),
+                    uebersetze(sprache, " – Update abgebrochen", " – update cancelled"),
+                  ]
                 : ladeFehler !== null
-                  ? ["Update ging nicht", " – Download-Seite öffnen"]
+                  ? [
+                      uebersetze(sprache, "Update ging nicht", "Update failed"),
+                      uebersetze(sprache, " – Download-Seite öffnen", " – open download page"),
+                    ]
                   : fehler !== null
-                    ? ["Sicherung unvollständig", ` – trotzdem zu v${update.version}`]
+                    ? [
+                        uebersetze(sprache, "Sicherung unvollständig", "Backup incomplete"),
+                        uebersetze(sprache, ` – trotzdem zu v${update.version}`, ` – update to v${update.version} anyway`),
+                      ]
                     : beschriftung !== undefined
                       ? [beschriftung]
-                      : ["Update", vergleich === null ? ` verfügbar: v${update.version}` : " installieren"];
+                      : vergleich === null
+                        ? [
+                            uebersetze(sprache, "Update", "Update"),
+                            uebersetze(sprache, ` verfügbar: v${update.version}`, ` available: v${update.version}`),
+                          ]
+                        : [
+                            uebersetze(sprache, "Update", "Install"),
+                            uebersetze(sprache, " installieren", " update"),
+                          ];
   const ruht = schritt === null && neustart === null;
   // After a failure the reason needs the room in the header.
   const zeigeVergleich =
@@ -284,7 +319,7 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
           <span
             className="kritzel update-balken"
             role="progressbar"
-            aria-label={`Download von v${update.version}`}
+            aria-label={uebersetze(sprache, `Download von v${update.version}`, `Downloading v${update.version}`)}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={prozent ?? undefined}
@@ -298,13 +333,17 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
         <button
           type="button"
           className="update-spaeter"
-          title="Blendet den Hinweis bis zum nächsten Start aus; das Update bleibt unter Einstellungen › Update"
+          title={uebersetze(
+            sprache,
+            "Blendet den Hinweis bis zum nächsten Start aus; das Update bleibt unter Einstellungen › Update",
+            "Hides this notice until the next launch; the update remains under Settings › About & Updates",
+          )}
           onClick={() => {
             sessionStorage.setItem(SPAETER_KEY, update.version);
             setSpaeter(update.version);
           }}
         >
-          Später
+          {uebersetze(sprache, "Später", "Later")}
         </button>
       )}
     </span>

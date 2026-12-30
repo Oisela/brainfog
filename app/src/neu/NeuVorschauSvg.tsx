@@ -1,3 +1,4 @@
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import type { NeuigkeitGrafik } from "./neuigkeiten";
 
 function waehleGrafik(grafik: NeuigkeitGrafik | undefined, ziel: string | undefined): NeuigkeitGrafik {
@@ -25,7 +26,9 @@ export function NeuVorschauSvg({
   ziel?: string;
   titel: string;
 }) {
+  const [sprache] = useAppSprache();
   const art = waehleGrafik(grafik, ziel);
+  const vorschauLabel = uebersetze(sprache, `Vorschau: ${titel}`, `Preview: ${titel}`);
 
   if (art === "stift") {
     return (
@@ -33,7 +36,7 @@ export function NeuVorschauSvg({
         className="neu-popup-svg"
         viewBox="0 0 460 212"
         role="img"
-        aria-label={`Vorschau: ${titel}`}
+        aria-label={vorschauLabel}
         data-grafik="stift"
       >
         <rect x="0" y="0" width="460" height="212" rx="8" fill="var(--sheet)" />
@@ -80,7 +83,7 @@ export function NeuVorschauSvg({
           pathLength="100"
         />
         <text x="326" y="114" textAnchor="middle" fontSize="11" fontWeight="600" fill="var(--accent)">
-          Stift zeichnet · Maus schiebt
+          {uebersetze(sprache, "Stift zeichnet · Maus schiebt", "Pen draws · Mouse pans")}
         </text>
 
         {/* Werkzeugleiste unten: 5 Farben + Status */}
@@ -125,7 +128,7 @@ export function NeuVorschauSvg({
             strokeWidth="1.2"
           />
           <text x="231" y="20" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ok)">
-            ✓ Nur Stift zeichnet
+            {uebersetze(sprache, "✓ Nur Stift zeichnet", "✓ Pen-only drawing")}
           </text>
 
           <rect
@@ -139,7 +142,7 @@ export function NeuVorschauSvg({
             strokeWidth="1.2"
           />
           <text x="367" y="20" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ink)">
-            ↩ Strg+Z
+            {uebersetze(sprache, "↩ Strg+Z", "↩ Ctrl+Z")}
           </text>
         </g>
       </svg>
@@ -152,7 +155,7 @@ export function NeuVorschauSvg({
         className="neu-popup-svg"
         viewBox="0 0 460 212"
         role="img"
-        aria-label={`Vorschau: ${titel}`}
+        aria-label={vorschauLabel}
         data-grafik="whiteboard"
       >
         <rect x="0" y="0" width="460" height="212" rx="8" fill="var(--sheet)" />
@@ -174,7 +177,7 @@ export function NeuVorschauSvg({
           strokeWidth="1.8"
         />
         <text x="114" y="34" fontSize="10.5" fontWeight="600" fill="var(--accent)">
-          Sichtbarer Ausschnitt
+          {uebersetze(sprache, "Sichtbarer Ausschnitt", "Visible viewport")}
         </text>
 
         {/* Verbindungslinie zwischen Matrix-Zellen */}
@@ -216,7 +219,7 @@ export function NeuVorschauSvg({
         {/* Status-Zeile */}
         <rect x="112" y="172" width="236" height="26" rx="6" fill="var(--accent-soft)" stroke="var(--ok)" strokeWidth="1.1" />
         <text x="230" y="189" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ok)">
-          ✓ Raster &amp; Kacheln live
+          {uebersetze(sprache, "✓ Raster & Kacheln live", "✓ Grid & tiles live")}
         </text>
       </svg>
     );
@@ -228,7 +231,7 @@ export function NeuVorschauSvg({
         className="neu-popup-svg"
         viewBox="0 0 460 212"
         role="img"
-        aria-label={`Vorschau: ${titel}`}
+        aria-label={vorschauLabel}
         data-grafik="gehirn"
       >
         <rect x="0" y="0" width="460" height="212" rx="8" fill="var(--sheet)" />
@@ -274,7 +277,7 @@ export function NeuVorschauSvg({
         <rect x="92" y="174" width="276" height="22" rx="6" fill="var(--faint)" stroke="var(--rule)" strokeWidth="1.1" />
         <rect className="neu-anim-balken" x="94" y="176" width="272" height="18" rx="4" fill="var(--accent-soft)" />
         <text x="230" y="189" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ok)">
-          Cortex &amp; Live-Schritte aktiv
+          {uebersetze(sprache, "Cortex & Live-Schritte aktiv", "Cortex & live steps active")}
         </text>
       </svg>
     );
@@ -286,20 +289,20 @@ export function NeuVorschauSvg({
         className="neu-popup-svg"
         viewBox="0 0 460 212"
         role="img"
-        aria-label={`Vorschau: ${titel}`}
+        aria-label={vorschauLabel}
         data-grafik="wiederholen"
       >
         <rect x="0" y="0" width="460" height="212" rx="8" fill="var(--sheet)" />
         <rect x="52" y="20" width="356" height="130" rx="8" fill="var(--paper)" stroke="var(--rule-stark)" strokeWidth="1.6" />
         <text x="72" y="46" fontSize="10.5" fontWeight="600" fill="var(--accent)">
-          Karte · Aktives Abrufen
+          {uebersetze(sprache, "Karte · Aktives Abrufen", "Card · Active recall")}
         </text>
         <line x1="72" y1="68" x2="340" y2="68" stroke="var(--ink)" strokeWidth="3" strokeLinecap="round" />
         <line x1="72" y1="86" x2="296" y2="86" stroke="var(--muted)" strokeWidth="2.5" strokeLinecap="round" />
         <g className="neu-anim-zeile">
           <rect x="72" y="104" width="156" height="28" rx="6" fill="var(--accent-soft)" stroke="var(--ok)" strokeWidth="1.3" />
           <text x="150" y="122" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ok)">
-            ✓ Antwort aufgedeckt
+            {uebersetze(sprache, "✓ Antwort aufgedeckt", "✓ Answer revealed")}
           </text>
         </g>
 
@@ -307,21 +310,21 @@ export function NeuVorschauSvg({
         <g transform="translate(52, 164)">
           <rect x="0" y="0" width="82" height="28" rx="6" fill="var(--paper)" stroke="var(--rule)" />
           <text x="41" y="18" textAnchor="middle" fontSize="10" fill="var(--muted)">
-            1 Nochmal
+            {uebersetze(sprache, "1 Nochmal", "1 Again")}
           </text>
           <rect x="92" y="0" width="82" height="28" rx="6" fill="var(--paper)" stroke="var(--rule)" />
           <text x="133" y="18" textAnchor="middle" fontSize="10" fill="var(--muted)">
-            2 Schwer
+            {uebersetze(sprache, "2 Schwer", "2 Hard")}
           </text>
           <g className="neu-anim-knoten">
             <rect x="184" y="0" width="82" height="28" rx="6" fill="var(--accent-soft)" stroke="var(--ok)" strokeWidth="1.6" />
             <text x="225" y="18" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--ok)">
-              3 Gut
+              {uebersetze(sprache, "3 Gut", "3 Good")}
             </text>
           </g>
           <rect x="276" y="0" width="80" height="28" rx="6" fill="var(--paper)" stroke="var(--rule)" />
           <text x="316" y="18" textAnchor="middle" fontSize="10" fill="var(--muted)">
-            4 Leicht
+            {uebersetze(sprache, "4 Leicht", "4 Easy")}
           </text>
         </g>
       </svg>
@@ -334,14 +337,14 @@ export function NeuVorschauSvg({
         className="neu-popup-svg"
         viewBox="0 0 460 212"
         role="img"
-        aria-label={`Vorschau: ${titel}`}
+        aria-label={vorschauLabel}
         data-grafik="dokument"
       >
         <rect x="0" y="0" width="460" height="212" rx="8" fill="var(--sheet)" />
         {/* Linke Editor-Hälfte */}
         <rect x="22" y="18" width="206" height="142" rx="6" fill="var(--paper)" stroke="var(--rule-stark)" strokeWidth="1.4" />
         <text x="36" y="38" fontSize="10.5" fontWeight="600" fill="var(--accent)">
-          Quelltext &amp; Notizen
+          {uebersetze(sprache, "Quelltext & Notizen", "Source & notes")}
         </text>
         <line x1="36" y1="54" x2="178" y2="54" stroke="var(--ink)" strokeWidth="2.5" strokeLinecap="round" />
         <line x1="36" y1="70" x2="152" y2="70" stroke="var(--muted)" strokeWidth="2" strokeLinecap="round" />
@@ -363,7 +366,7 @@ export function NeuVorschauSvg({
         {/* Rechte Vorschau-Hälfte */}
         <rect x="242" y="18" width="196" height="142" rx="6" fill="var(--paper)" stroke="var(--rule)" strokeWidth="1.4" />
         <text x="256" y="38" fontSize="10.5" fontWeight="600" fill="var(--muted)">
-          PDF / Vorschau
+          {uebersetze(sprache, "PDF / Vorschau", "PDF / Preview")}
         </text>
         <rect x="258" y="50" width="164" height="94" rx="4" fill="var(--sheet)" stroke="var(--rule)" strokeWidth="1" />
         <line x1="274" y1="70" x2="404" y2="70" stroke="var(--ink)" strokeWidth="2.5" strokeLinecap="round" />
@@ -386,7 +389,7 @@ export function NeuVorschauSvg({
         {/* Status-Leiste */}
         <rect x="116" y="172" width="228" height="26" rx="6" fill="var(--accent-soft)" stroke="var(--ok)" strokeWidth="1.1" />
         <text x="230" y="189" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ok)">
-          ✓ Vorschau &amp; Suche synchron
+          {uebersetze(sprache, "✓ Vorschau & Suche synchron", "✓ Preview & search synced")}
         </text>
       </svg>
     );
@@ -397,7 +400,7 @@ export function NeuVorschauSvg({
       className="neu-popup-svg"
       viewBox="0 0 460 212"
       role="img"
-      aria-label={`Vorschau: ${titel}`}
+      aria-label={vorschauLabel}
       data-grafik="allgemein"
     >
       <rect x="0" y="0" width="460" height="212" rx="8" fill="var(--sheet)" />
@@ -408,7 +411,7 @@ export function NeuVorschauSvg({
       <rect x="46" y="44" width="90" height="22" rx="4" fill="var(--faint)" />
       <rect className="neu-anim-knoten" x="46" y="74" width="90" height="24" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1.2" />
       <text x="91" y="90" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--accent)">
-        Neu aktiv
+        {uebersetze(sprache, "Neu aktiv", "Now active")}
       </text>
       <rect x="46" y="106" width="90" height="20" rx="4" fill="var(--faint)" />
       <rect x="46" y="134" width="70" height="20" rx="4" fill="var(--faint)" />
@@ -418,7 +421,7 @@ export function NeuVorschauSvg({
         <rect x="160" y="32" width="262" height="106" rx="6" fill="var(--sheet)" stroke="var(--rule)" strokeWidth="1.2" />
         <rect x="176" y="46" width="106" height="22" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1" />
         <text x="229" y="61" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--accent)">
-          Neu im Release
+          {uebersetze(sprache, "Neu im Release", "New in release")}
         </text>
         <line x1="176" y1="84" x2="394" y2="84" stroke="var(--ink)" strokeWidth="3" strokeLinecap="round" />
         <line x1="176" y1="102" x2="352" y2="102" stroke="var(--muted)" strokeWidth="2.4" strokeLinecap="round" />
@@ -429,7 +432,7 @@ export function NeuVorschauSvg({
       <rect x="160" y="150" width="262" height="30" rx="6" fill="var(--faint)" stroke="var(--rule)" strokeWidth="1" />
       <rect className="neu-anim-balken" x="162" y="152" width="258" height="26" rx="4" fill="var(--accent-soft)" />
       <text x="291" y="169" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="var(--ok)">
-        ✓ Direkt ausprobieren
+        {uebersetze(sprache, "✓ Direkt ausprobieren", "✓ Try it now")}
       </text>
     </svg>
   );

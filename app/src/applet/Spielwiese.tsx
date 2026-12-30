@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { AppletRahmen } from "./AppletRahmen";
 import type { Farbschema, Teil } from "./protokoll";
 import { selbsttest, type SelbsttestErgebnis } from "./selbsttest";
@@ -24,6 +25,7 @@ function useFarbschema(): Farbschema {
  * without a wette, plus a test bench for lock, hiding and the self test.
  */
 export function Spielwiese() {
+  const [sprache] = useAppSprache();
   const farbschema = useFarbschema();
   const [sperre, setSperre] = useState(false);
   const [ausblenden, setAusblenden] = useState<Teil[]>([]);
@@ -43,8 +45,14 @@ export function Spielwiese() {
 
   return (
     <section className="ansicht">
-      <h1>Spielwiese (nur in der Entwicklungsversion)</h1>
-      <p className="gedaempft">Das Test-Federpendel, ohne Wette. Die installierte App zeigt diesen Teil nicht.</p>
+      <h1>{uebersetze(sprache, "Spielwiese (nur in der Entwicklungsversion)", "Playground (development build only)")}</h1>
+      <p className="gedaempft">
+        {uebersetze(
+          sprache,
+          "Das Test-Federpendel, ohne Wette. Die installierte App zeigt diesen Teil nicht.",
+          "The test spring pendulum, without a bet. The installed app does not show this view.",
+        )}
+      </p>
       <AppletRahmen
         applet={testFeder}
         farbschema={farbschema}
@@ -52,25 +60,32 @@ export function Spielwiese() {
         ausblenden={ausblenden}
       />
       <details className="applet-pruefstand">
-        <summary className="gedaempft">Prüfstand</summary>
+        <summary className="gedaempft">{uebersetze(sprache, "Prüfstand", "Test bench")}</summary>
         <div className="applet-pruefstand-inhalt">
           <label>
-            <input type="checkbox" checked={sperre} onChange={(e) => setSperre(e.target.checked)} /> Sperre
+            <input type="checkbox" checked={sperre} onChange={(e) => setSperre(e.target.checked)} />{" "}
+            {uebersetze(sprache, "Sperre", "Lock")}
           </label>
           <label>
             <input type="checkbox" checked={ausblenden.includes("regler")} onChange={() => schalte("regler")} />{" "}
-            Regler ausblenden
+            {uebersetze(sprache, "Regler ausblenden", "Hide controls")}
           </label>
           <label>
             <input type="checkbox" checked={ausblenden.includes("werte")} onChange={() => schalte("werte")} />{" "}
-            Werte ausblenden
+            {uebersetze(sprache, "Werte ausblenden", "Hide values")}
           </label>
           <button onClick={() => void pruefe()} disabled={laeuft}>
-            Selbsttest
+            {uebersetze(sprache, "Selbsttest", "Self-test")}
           </button>
           {ergebnis && (
             <p className="applet-selbsttest" data-ok={ergebnis.ok ? "1" : "0"} role="status">
-              {ergebnis.ok ? "Selbsttest bestanden." : `Selbsttest fehlgeschlagen: ${ergebnis.fehler.join("; ")}`}
+              {ergebnis.ok
+                ? uebersetze(sprache, "Selbsttest bestanden.", "Self-test passed.")
+                : uebersetze(
+                    sprache,
+                    `Selbsttest fehlgeschlagen: ${ergebnis.fehler.join("; ")}`,
+                    `Self-test failed: ${ergebnis.fehler.join("; ")}`,
+                  )}
             </p>
           )}
         </div>

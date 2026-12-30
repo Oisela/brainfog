@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { absturzBefund, absturzQuittieren, type AbsturzBefund } from "../api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { fordereFeedbackAn } from "./anfrage";
 import "./feedback.css";
 
@@ -18,6 +19,7 @@ const tauriAbsturzApi: AbsturzApi = {
  * run ended unexpectedly (leftover `.lern/lauf-marker.json` or new `panics.log`, CR2632).
  */
 export function AbsturzHinweis({ api = tauriAbsturzApi }: { api?: AbsturzApi }) {
+  const [sprache] = useAppSprache();
   const [befund, setBefund] = useState<AbsturzBefund | null>(null);
   const [laeuft, setLaeuft] = useState(false);
 
@@ -42,7 +44,11 @@ export function AbsturzHinweis({ api = tauriAbsturzApi }: { api?: AbsturzApi }) 
     if (!befund) return;
     fordereFeedbackAn({
       art: "fehler",
-      text: "Brainfog wurde beim letzten Mal unerwartet beendet.",
+      text: uebersetze(
+        sprache,
+        "Brainfog wurde beim letzten Mal unerwartet beendet.",
+        "Brainfog closed unexpectedly last time.",
+      ),
       mitLog: true,
       absturzDiagnose: befund.diagnose_markdown,
       onGesendet: () => {
@@ -66,21 +72,29 @@ export function AbsturzHinweis({ api = tauriAbsturzApi }: { api?: AbsturzApi }) 
     <aside
       className="absturz-hinweis"
       role="status"
-      aria-label="Hinweis zu unerwartetem Beenden"
+      aria-label={uebersetze(sprache, "Hinweis zu unerwartetem Beenden", "Unexpected exit notice")}
       data-testid="absturz-hinweis"
     >
       <div className="absturz-hinweis-text">
-        <strong>Brainfog wurde beim letzten Mal unerwartet beendet — als Feedback melden?</strong>
+        <strong>
+          {uebersetze(
+            sprache,
+            "Brainfog wurde beim letzten Mal unerwartet beendet — als Feedback melden?",
+            "Brainfog closed unexpectedly last time — report as feedback?",
+          )}
+        </strong>
         {befund.breadcrumb && befund.breadcrumb !== "start" && (
-          <span className="klein gedaempft">Letzter Schritt: {befund.breadcrumb}</span>
+          <span className="klein gedaempft">
+            {uebersetze(sprache, "Letzter Schritt", "Last step")}: {befund.breadcrumb}
+          </span>
         )}
       </div>
       <div className="absturz-hinweis-aktionen">
         <button type="button" disabled={laeuft} onClick={meldeAbsturz}>
-          Absturz als Feedback melden
+          {uebersetze(sprache, "Absturz als Feedback melden", "Report crash as feedback")}
         </button>
         <button type="button" className="verweis" disabled={laeuft} onClick={() => void ignorieren()}>
-          Ignorieren
+          {uebersetze(sprache, "Ignorieren", "Ignore")}
         </button>
       </div>
     </aside>

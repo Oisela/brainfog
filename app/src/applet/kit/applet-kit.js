@@ -98,8 +98,12 @@
     return teile.length > 1 ? teile[1].length : 0;
   }
 
+  function zahlenLocale() {
+    return document.documentElement.lang === "en" ? "en-US" : "de-DE";
+  }
+
   function zahlText(wert, nk) {
-    return wert.toLocaleString("de-DE", { minimumFractionDigits: nk, maximumFractionDigits: nk });
+    return wert.toLocaleString(zahlenLocale(), { minimumFractionDigits: nk, maximumFractionDigits: nk });
   }
 
   // Four significant digits; very large or small values as "1,889 · 10¹³" (superscript node).
@@ -108,15 +112,16 @@
       ziel.appendChild(document.createTextNode("–"));
       return;
     }
+    var loc = zahlenLocale();
     var a = Math.abs(wert);
     if (a !== 0 && (a < 1e-3 || a >= 1e6)) {
       var teile = wert.toExponential(3).split("e");
-      var mantisse = Number(teile[0]).toLocaleString("de-DE", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+      var mantisse = Number(teile[0]).toLocaleString(loc, { minimumFractionDigits: 3, maximumFractionDigits: 3 });
       ziel.appendChild(document.createTextNode(mantisse.replace("-", "−") + " · 10"));
       ziel.appendChild(el("sup", null, String(Number(teile[1])).replace("-", "−")));
       return;
     }
-    var text = Number(wert.toPrecision(4)).toLocaleString("de-DE", { maximumFractionDigits: 6 });
+    var text = Number(wert.toPrecision(4)).toLocaleString(loc, { maximumFractionDigits: 6 });
     ziel.appendChild(document.createTextNode(text.replace("-", "−")));
   }
 
@@ -864,7 +869,7 @@
         tempo = Math.min(TEMPO.max, Math.max(TEMPO.min, Number(tempoRegler.value)));
         tempoAus.textContent = zahlText(tempo, 1) + " ×";
       });
-      tempoAus.textContent = "1,0 ×";
+      tempoAus.textContent = zahlText(1, 1) + " ×";
       tz.appendChild(tk);
       tz.appendChild(tempoRegler);
       zeit.appendChild(tz);
@@ -1213,8 +1218,12 @@
       if (!d || typeof d !== "object" || d.protokoll !== PROTOKOLL) return;
       switch (d.typ) {
         case "init":
+          if (d.sprache === "en" || d.sprache === "de") document.documentElement.lang = d.sprache;
           setzeTheme(d.farbschema);
-          if (anim) wendeBewegungAn(d.bewegung);
+          if (anim) {
+            wendeBewegungAn(d.bewegung);
+            if (tempoAus) tempoAus.textContent = zahlText(tempo, 1) + " ×";
+          }
           var bereit = {
             key: meta.key,
             version: meta.version,

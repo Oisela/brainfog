@@ -31,6 +31,10 @@ export interface Neuigkeit {
   kurz?: string;
   ziel?: string;
   probier?: string;
+  titel_en?: string;
+  satz_en?: string;
+  kurz_en?: string;
+  probier_en?: string;
   art?: NeuigkeitArt;
   grafik?: NeuigkeitGrafik;
   medien?: string;

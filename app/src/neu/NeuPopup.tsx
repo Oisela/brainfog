@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Dialog } from "../design/Dialog";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { wenigerBewegung } from "../einstellungen/darstellung";
 import { useNavigation } from "../layout/navigation";
 import { useAppVersion } from "../update/appVersion";
@@ -14,6 +15,7 @@ import {
   loescheVorUpdateVersion,
   medienUrl,
   merkeGeseheneVersion,
+  neuigkeitText,
   sollPopupZeigen,
   teileNachArt,
   vorUpdateVersion,
@@ -49,6 +51,7 @@ function FeatureBuehne({
   tabId,
   zeigeVersion,
   bewegungAus,
+  sprache,
   onZeige,
 }: {
   n: PopupNeuigkeit;
@@ -56,6 +59,7 @@ function FeatureBuehne({
   tabId: string;
   zeigeVersion: boolean;
   bewegungAus: boolean;
+  sprache: AppSprache;
   onZeige: () => void;
 }) {
   const nav = useNavigation();
@@ -66,7 +70,10 @@ function FeatureBuehne({
   const bild = medienUrl(n.medien);
   const zeigeBild = bild !== null && !bildFehler;
   const gifPausiert = zeigeBild && istGif(bild) && bewegungAus && !gifAktiv;
-  const aktionText = n.probier ? "Probier das" : "Zeigen";
+  const text = neuigkeitText(n, sprache);
+  const aktionText = text.probier
+    ? uebersetze(sprache, "Probier das", "Try it")
+    : uebersetze(sprache, "Zeigen", "Show");
 
   return (
     <div
@@ -82,39 +89,39 @@ function FeatureBuehne({
         {zeigeBild ? (
           gifPausiert ? (
             <div className="neu-popup-medien-pause">
-              <NeuVorschauSvg grafik={n.grafik} ziel={n.ziel} titel={n.titel} />
+              <NeuVorschauSvg grafik={n.grafik} ziel={n.ziel} titel={text.titel} />
               <button
                 type="button"
                 className="neu-popup-medien-knopf"
                 data-testid={`neu-medien-platzhalter-${n.id}`}
-                aria-label={`Vorschau abspielen: ${n.titel}`}
-                title="Vorschau abspielen"
+                aria-label={uebersetze(sprache, `Vorschau abspielen: ${text.titel}`, `Play preview: ${text.titel}`)}
+                title={uebersetze(sprache, "Vorschau abspielen", "Play preview")}
                 onClick={() => setGifAktiv(true)}
               >
-                Vorschau abspielen
+                {uebersetze(sprache, "Vorschau abspielen", "Play preview")}
               </button>
             </div>
           ) : (
             <img
               className="neu-popup-bild"
               src={bild}
-              alt={n.titel}
+              alt={text.titel}
               loading="lazy"
               onError={() => setBildFehler(true)}
             />
           )
         ) : (
-          <NeuVorschauSvg grafik={n.grafik} ziel={n.ziel} titel={n.titel} />
+          <NeuVorschauSvg grafik={n.grafik} ziel={n.ziel} titel={text.titel} />
         )}
       </div>
 
       <div className="neu-popup-buehne-text">
         <div className="neu-popup-eintrag-kopf">
-          <h3 className="neu-popup-buehne-titel">{n.titel}</h3>
+          <h3 className="neu-popup-buehne-titel">{text.titel}</h3>
           {zeigeVersion && <span className="neu-popup-version mono">v{n.version}</span>}
         </div>
-        <p className="neu-popup-satz">{n.satz}</p>
-        {n.probier && <p className="klein neu-popup-probier">{n.probier}</p>}
+        <p className="neu-popup-satz">{text.satz}</p>
+        {text.probier && <p className="klein neu-popup-probier">{text.probier}</p>}
       </div>
 
       <div className="neu-knoepfe">
@@ -122,8 +129,8 @@ function FeatureBuehne({
           <button
             type="button"
             className="primaer"
-            aria-label={`${aktionText}: ${n.titel}`}
-            title={`${aktionText}: ${n.titel}`}
+            aria-label={`${aktionText}: ${text.titel}`}
+            title={`${aktionText}: ${text.titel}`}
             onClick={() => {
               onZeige();
               zeige(ziel, nav);
@@ -134,8 +141,8 @@ function FeatureBuehne({
         )}
         <button
           type="button"
-          aria-label={`Feedback zu: ${n.titel}`}
-          title={`Feedback zu: ${n.titel}`}
+          aria-label={uebersetze(sprache, `Feedback zu: ${text.titel}`, `Feedback on: ${text.titel}`)}
+          title={uebersetze(sprache, `Feedback zu: ${text.titel}`, `Feedback on: ${text.titel}`)}
           onClick={() => feedbackZu(n, n.version, buehneRef.current!)}
         >
           Feedback
@@ -151,6 +158,7 @@ function FeatureBuehne({
  * release history.
  */
 export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEITEN }: NeuPopupProps) {
+  const [sprache] = useAppSprache();
   const version = useAppVersion();
   const [gesehen, setGesehen] = useState<string | null>(geseheneVersion);
   const [vorUpdate, setVorUpdate] = useState<string | null>(vorUpdateVersion);
@@ -235,6 +243,7 @@ export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEI
   }
 
   const panelId = `${basisId}-panel`;
+  const schliessenLabel = uebersetze(sprache, "Schließen", "Close");
 
   return (
     <Dialog
@@ -248,28 +257,32 @@ export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEI
         <div className="neu-popup-kopf-text">
           <span className="neu-popup-badge mono">Update · {kopfVersion}</span>
           <h2 id={titelId} className="neu-popup-titel">
-            Neu in <span className="mono">{kopfVersion}</span>
+            {uebersetze(sprache, "Neu in", "New in")} <span className="mono">{kopfVersion}</span>
           </h2>
         </div>
         <button
           type="button"
           className="neu-popup-schliessen"
           data-testid="neu-popup-schliessen"
-          aria-label="Schließen"
-          title="Schließen"
+          aria-label={schliessenLabel}
+          title={schliessenLabel}
           onClick={schliesse}
         >
-          × Schließen
+          × {schliessenLabel}
         </button>
       </header>
 
       <div className="neu-popup-inhalt">
         {aktivesFeature && (
-          <section className="neu-popup-showcase" aria-label="Neue Features" data-testid="neu-popup-features">
+          <section
+            className="neu-popup-showcase"
+            aria-label={uebersetze(sprache, "Neue Features", "New features")}
+            data-testid="neu-popup-features"
+          >
             <div
               className="neu-popup-tabs"
               role="tablist"
-              aria-label="Neue Features"
+              aria-label={uebersetze(sprache, "Neue Features", "New features")}
               aria-orientation="vertical"
               onKeyDown={onTabTaste}
             >
@@ -277,6 +290,7 @@ export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEI
                 const nr = String(index + 1).padStart(2, "0");
                 const istAktiv = n.id === aktivesFeature.id;
                 const tabId = `${basisId}-tab-${index}`;
+                const text = neuigkeitText(n, sprache);
                 return (
                   <button
                     key={n.id}
@@ -291,16 +305,16 @@ export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEI
                     tabIndex={istAktiv ? 0 : -1}
                     className={`neu-popup-tab${istAktiv ? " aktiv" : ""}`}
                     data-id={n.id}
-                    aria-label={`${nr} ${n.titel}`}
-                    title={n.titel}
+                    aria-label={`${nr} ${text.titel}`}
+                    title={text.titel}
                     onClick={() => setAktivesFeatureId(n.id)}
                   >
                     <span className="neu-popup-tab-kopf">
                       <span className="neu-popup-tab-nr mono">{nr}</span>
                       {zeigeVersion && <VersionsTag n={n} />}
                     </span>
-                    <span className="neu-popup-tab-titel">{n.titel}</span>
-                    <span className="neu-popup-tab-kurz">{n.kurz ?? n.satz}</span>
+                    <span className="neu-popup-tab-titel">{text.titel}</span>
+                    <span className="neu-popup-tab-kurz">{text.kurz ?? text.satz}</span>
                   </button>
                 );
               })}
@@ -313,24 +327,34 @@ export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEI
               tabId={`${basisId}-tab-${aktiverIndex}`}
               zeigeVersion={zeigeVersion}
               bewegungAus={bewegungAus}
+              sprache={sprache}
               onZeige={schliesse}
             />
           </section>
         )}
 
         {bugs.length > 0 && (
-          <section className="neu-popup-bugfixes" aria-label="Behobene Bugs und Verbesserungen" data-testid="neu-popup-bugs">
-            <h3 className="neu-popup-abschnitt">Behobene Bugs &amp; Verbesserungen</h3>
+          <section
+            className="neu-popup-bugfixes"
+            aria-label={uebersetze(sprache, "Behobene Bugs und Verbesserungen", "Bug fixes and improvements")}
+            data-testid="neu-popup-bugs"
+          >
+            <h3 className="neu-popup-abschnitt">
+              {uebersetze(sprache, "Behobene Bugs & Verbesserungen", "Bug fixes & improvements")}
+            </h3>
             <ul className="neu-popup-bugs">
-              {bugs.map((n) => (
-                <li key={n.id} data-id={n.id}>
-                  <div className="neu-popup-eintrag-kopf">
-                    <span className="neu-popup-bug-titel">{n.titel}</span>
-                    {zeigeVersion && <VersionsTag n={n} />}
-                  </div>
-                  <span className="klein gedaempft">{n.satz}</span>
-                </li>
-              ))}
+              {bugs.map((n) => {
+                const text = neuigkeitText(n, sprache);
+                return (
+                  <li key={n.id} data-id={n.id}>
+                    <div className="neu-popup-eintrag-kopf">
+                      <span className="neu-popup-bug-titel">{text.titel}</span>
+                      {zeigeVersion && <VersionsTag n={n} />}
+                    </div>
+                    <span className="klein gedaempft">{text.satz}</span>
+                  </li>
+                );
+              })}
             </ul>
           </section>
         )}

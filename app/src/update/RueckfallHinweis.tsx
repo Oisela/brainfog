@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { feedbackSenden } from "../api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { rueckfallQuittieren, startOk, type Rueckfall } from "./sicherheit";
 import "./UpdateBereich.css";
 
@@ -39,6 +40,7 @@ export function resetRueckfallMeldung() {
 
 /** Shown once after the app went back by itself because a new version did not start (#1316). */
 export default function RueckfallHinweis() {
+  const [sprache] = useAppSprache();
   const [m, setM] = useState<Meldung | null>(null);
   const [zu, setZu] = useState(false);
   useEffect(() => {
@@ -55,14 +57,33 @@ export default function RueckfallHinweis() {
   return (
     <section className="start-hinweis" role="alert" aria-labelledby="rueckfall-titel" data-testid="rueckfall-hinweis">
       <h2 id="rueckfall-titel">
-        v{von} startete nicht, zurück auf v{nach}
+        {uebersetze(
+          sprache,
+          `v${von} startete nicht, zurück auf v${nach}`,
+          `v${von} failed to start, rolled back to v${nach}`,
+        )}
       </h2>
       <p>
-        Die App kam zweimal nicht bis zu diesem Fenster. Darum hat sie selbst <span className="mono">v{nach}</span>{" "}
-        wieder installiert. Vorher hat sie deinen Vault gesichert, soweit das ging (Stand „vor Update“ unter Dateien &amp; Daten).
+        {sprache === "en" ? (
+          <>
+            The app failed to reach this window twice, so it reinstalled <span className="mono">v{nach}</span>{" "}
+            automatically. It backed up your vault beforehand as far as possible (“Before update” snapshot under Files &amp; Data).
+          </>
+        ) : (
+          <>
+            Die App kam zweimal nicht bis zu diesem Fenster. Darum hat sie selbst <span className="mono">v{nach}</span>{" "}
+            wieder installiert. Vorher hat sie deinen Vault gesichert, soweit das ging (Stand „vor Update“ unter Dateien &amp; Daten).
+          </>
+        )}
       </p>
       <p className="ub-leise">
-        {m.gemeldet ? "Ins Feedback eingetragen." : "Ins Feedback kommt es, sobald ein Vault offen ist."}
+        {m.gemeldet
+          ? uebersetze(sprache, "Ins Feedback eingetragen.", "Logged in feedback.")
+          : uebersetze(
+              sprache,
+              "Ins Feedback kommt es, sobald ein Vault offen ist.",
+              "Will be logged in feedback once a vault is open.",
+            )}
       </p>
       <div className="ub-knoepfe">
         <button type="button" onClick={() => setZu(true)}>

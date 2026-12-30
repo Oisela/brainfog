@@ -153,7 +153,7 @@ export function FeedbackSymbol() {
         <div
           className="feedback-auswahl"
           role="toolbar"
-          aria-label="Aktionen für markierten Text"
+          aria-label={uebersetze(sprache, "Aktionen für markierten Text", "Actions for selected text")}
           style={{
             left: Math.max(8, Math.min(auswahl.rahmen.x + auswahl.rahmen.b, innerWidth - (aktionen?.tutor ? 490 : 290))),
             top: Math.max(8, Math.min(auswahl.rahmen.y + auswahl.rahmen.h + 6, innerHeight - 140)),
@@ -180,8 +180,8 @@ export function FeedbackSymbol() {
               <button
                 type="button"
                 className="feedback-auswahl-symbol"
-                aria-label="Daraus richtige Lektion machen"
-                title="Daraus richtige Lektion machen"
+                aria-label={uebersetze(sprache, "Daraus richtige Lektion machen", "Turn into a full lesson")}
+                title={uebersetze(sprache, "Daraus richtige Lektion machen", "Turn into a full lesson")}
                 onClick={() => {
                   aktionen.tutor?.lektion();
                   schliesseAuswahl();
@@ -198,8 +198,8 @@ export function FeedbackSymbol() {
                 <button
                   type="button"
                   className="feedback-auswahl-symbol"
-                  aria-label="Markieren"
-                  title="Markieren"
+                  aria-label={uebersetze(sprache, "Markieren", "Highlight")}
+                  title={uebersetze(sprache, "Markieren", "Highlight")}
                   onClick={() => {
                     aktionen.markiere?.(aktivFarbe?.hex);
                     schliesseAuswahl();
@@ -211,8 +211,8 @@ export function FeedbackSymbol() {
                   <button
                     type="button"
                     className="feedback-auswahl-symbol feedback-farbe-wahl"
-                    aria-label="Markierungsfarbe wählen"
-                    title={`Markierungsfarbe: ${aktivFarbe.name}`}
+                    aria-label={uebersetze(sprache, "Markierungsfarbe wählen", "Choose highlight color")}
+                    title={uebersetze(sprache, `Markierungsfarbe: ${aktivFarbe.name}`, `Highlight color: ${aktivFarbe.name}`)}
                     aria-expanded={unter === "farben"}
                     onClick={() => setUnter((u) => (u === "farben" ? null : "farben"))}
                   >
@@ -224,13 +224,17 @@ export function FeedbackSymbol() {
                   </button>
                 )}
                 {unter === "farben" && aktionen.farben && aktivFarbe && (
-                  <div className="feedback-farben-menue" role="group" aria-label="Markierungsfarbe">
+                  <div
+                    className="feedback-farben-menue"
+                    role="group"
+                    aria-label={uebersetze(sprache, "Markierungsfarbe", "Highlight color")}
+                  >
                     {aktionen.farben.map((f) => (
                       <button
                         key={f.hex}
                         type="button"
                         className="feedback-farbe"
-                        aria-label={`Markieren: ${f.name}`}
+                        aria-label={uebersetze(sprache, `Markieren: ${f.name}`, `Highlight: ${f.name}`)}
                         aria-pressed={f.hex === aktivFarbe.hex}
                         title={f.name}
                         style={{ "--marker-farbe": f.hex } as React.CSSProperties}
@@ -250,8 +254,8 @@ export function FeedbackSymbol() {
             <button
               type="button"
               className="feedback-auswahl-symbol"
-              aria-label="Aufs Whiteboard"
-              title="Aufs Whiteboard legen"
+              aria-label={uebersetze(sprache, "Aufs Whiteboard", "Send to whiteboard")}
+              title={uebersetze(sprache, "Aufs Whiteboard legen", "Add to whiteboard")}
               onClick={() => {
                 aktionen.whiteboard?.();
                 schliesseAuswahl();
@@ -264,8 +268,8 @@ export function FeedbackSymbol() {
             <button
               type="button"
               className="feedback-auswahl-symbol"
-              aria-label="Notiz"
-              title="Notiz"
+              aria-label={uebersetze(sprache, "Notiz", "Note")}
+              title={uebersetze(sprache, "Notiz", "Note")}
               onClick={() => {
                 aktionen.notiz?.(auswahl.rahmen, auswahl.um);
                 schliesseAuswahl();
@@ -292,8 +296,8 @@ export function FeedbackSymbol() {
             <button
               type="button"
               className="feedback-auswahl-symbol"
-              aria-label="Kommentieren"
-              title="Kommentieren (Alt+C)"
+              aria-label={uebersetze(sprache, "Kommentieren", "Comment")}
+              title={uebersetze(sprache, "Kommentieren (Alt+C)", "Comment (Alt+C)")}
               onClick={() => {
                 aktionen.kommentieren?.();
                 schliesseAuswahl();
@@ -305,8 +309,8 @@ export function FeedbackSymbol() {
           <button
             type="button"
             className="feedback-auswahl-symbol"
-            aria-label="Kopieren"
-            title="Kopieren"
+            aria-label={uebersetze(sprache, "Kopieren", "Copy")}
+            title={uebersetze(sprache, "Kopieren", "Copy")}
             onClick={() => {
               kopiereText(auswahl.text);
               schliesseAuswahl();
@@ -319,8 +323,8 @@ export function FeedbackSymbol() {
               <button
                 type="button"
                 className="feedback-auswahl-symbol feedback-tutor-knopf"
-                aria-label="Tutor fragen"
-                title="Tutor fragen"
+                aria-label={uebersetze(sprache, "Tutor fragen", "Ask tutor")}
+                title={uebersetze(sprache, "Tutor fragen", "Ask tutor")}
                 aria-expanded={unter === "tutor"}
                 onClick={() => setUnter((u) => (u === "tutor" ? null : "tutor"))}
               >
@@ -332,13 +336,13 @@ export function FeedbackSymbol() {
                     <input
                       type="text"
                       data-testid="tutor-frage-feld"
-                      aria-label="Frage zur Stelle"
-                      placeholder="Frage zur Stelle …"
+                      aria-label={uebersetze(sprache, "Frage zur Stelle", "Question about selection")}
+                      placeholder={uebersetze(sprache, "Frage zur Stelle …", "Question about selection …")}
                       value={frage}
                       onChange={(e) => setFrage(e.target.value)}
                     />
                     <button type="submit" className="primaer">
-                      Senden
+                      {uebersetze(sprache, "Senden", "Send")}
                     </button>
                   </form>
                   <div className="feedback-tutor-aktionen">
@@ -347,7 +351,7 @@ export function FeedbackSymbol() {
                       data-testid="tutor-sofort-senden"
                       onClick={() => sendeStelle("")}
                     >
-                      Nur Stelle senden
+                      {uebersetze(sprache, "Nur Stelle senden", "Send selection only")}
                     </button>
                     <button
                       type="button"
@@ -356,7 +360,7 @@ export function FeedbackSymbol() {
                         schliesseAuswahl();
                       }}
                     >
-                      Erklären
+                      {uebersetze(sprache, "Erklären", "Explain")}
                     </button>
                     <button
                       type="button"
@@ -365,7 +369,7 @@ export function FeedbackSymbol() {
                         schliesseAuswahl();
                       }}
                     >
-                      Übersetzen
+                      {uebersetze(sprache, "Übersetzen", "Translate")}
                     </button>
                   </div>
                 </div>

@@ -508,5 +508,31 @@ describe("AppletRahmen mit einer Tafel", () => {
       meldeBereit(jetziges());
       expect(gesendet(jetziges(), "szene", "preset")).toEqual([]);
     });
+
+    it("renders English status and reload labels and sends sprache on init and language switch", async () => {
+      const { setzeAppSprache } = await import("../einstellungen/appSprache");
+      act(() => setzeAppSprache("en"));
+      try {
+        await act(async () => root.render(<AppletRahmen applet={applet} farbschema="hell" />));
+        expect(ziel.querySelector(".applet-rahmen-hinweis p")?.textContent).toBe("Applet loading …");
+        expect(knopf().textContent?.trim()).toBe("Reload");
+        expect(knopf().getAttribute("aria-label")).toBe("Reload applet");
+        expect(knopf().title).toBe("Reload applet tile");
+
+        const f = jetziges();
+        act(() => {
+          iframe().dispatchEvent(new Event("load"));
+        });
+        expect(gesendet(f, "init").map((m) => (m as { sprache?: string }).sprache)).toEqual(["en"]);
+        meldeBereit(f);
+
+        // Switching language while mounted re-sends init with the updated language.
+        act(() => setzeAppSprache("de"));
+        expect(gesendet(f, "init").map((m) => (m as { sprache?: string }).sprache)).toEqual(["en", "de"]);
+        expect(ziel.querySelector(".applet-rahmen-hinweis p")?.textContent).toBe("Applet bereit");
+      } finally {
+        act(() => setzeAppSprache("de"));
+      }
+    });
   });
 });

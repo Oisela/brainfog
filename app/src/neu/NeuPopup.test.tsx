@@ -592,6 +592,50 @@ describe("NeuPopup", () => {
     abbestellen();
   });
 
+  it("renders English chrome, EN entry texts, and DE fallback when app language is EN", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      app.version = "0.8.90";
+      localStorage.setItem(GESEHEN_KEY, "0.8.89");
+      await zeige({
+        daten: {
+          "0.8.90": [
+            {
+              id: "feat-en",
+              titel: "Deutscher Titel",
+              titel_en: "English Title",
+              kurz: "Kurz DE",
+              kurz_en: "Short EN",
+              satz: "Deutscher Satz.",
+              satz_en: "English sentence.",
+              probier: "Probier DE",
+              probier_en: "Try EN",
+              ziel: "tutor",
+              art: "feature",
+            },
+            {
+              id: "bug-fallback",
+              titel: "Nur DE Bugfix",
+              satz: "Fallback-Text.",
+              art: "bug",
+            },
+          ],
+        },
+      });
+      const dialog = document.body.querySelector('[role="dialog"]')!;
+      expect(dialog.querySelector(".neu-popup-titel")?.textContent).toBe("New in v0.8.90");
+      expect(dialog.querySelector('[data-testid="neu-popup-schliessen"]')?.textContent).toBe("× Close");
+      expect(dialog.textContent).toContain("English Title");
+      expect(dialog.textContent).toContain("English sentence.");
+      expect(dialog.textContent).toContain("Try it");
+      expect(dialog.textContent).toContain("Bug fixes & improvements");
+      expect(dialog.textContent).toContain("Nur DE Bugfix");
+    } finally {
+      act(() => setzeAppSprache("de"));
+    }
+  });
+
   it("opens all releases newest first on manual request and keeps seen version on close", async () => {
     app.version = "0.8.53";
     localStorage.setItem(GESEHEN_KEY, "0.8.53");

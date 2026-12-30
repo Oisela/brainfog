@@ -12,6 +12,7 @@ import type { AppletNachricht, Farbschema, Stufe, SzeneNachricht, Teil } from ".
 import "./applet.css";
 import { SANDBOX, appletUrl, type AppletQuelle } from "./rahmen";
 import { aktuelleAnimationen } from "../einstellungen/darstellung";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { anmelden } from "../buehne/live";
 import { tempo } from "../brett/tempo";
 import { useWebglSlot } from "./webgl";
@@ -48,11 +49,25 @@ interface Props {
 
 type Zustand = "laedt" | "bereit" | "fehlt" | "angehalten";
 
-const STATUS: Record<Zustand, (tafel: boolean) => string> = {
-  laedt: (tafel) => (tafel ? "Tafel lädt …" : "Applet lädt …"),
-  bereit: (tafel) => (tafel ? "Tafel bereit" : "Applet bereit"),
-  fehlt: (tafel) => (tafel ? "Die Tafel antwortet nicht." : "Das Applet antwortet nicht."),
-  angehalten: () => "Diese Kachel rechnet zu lange und ist angehalten.",
+const STATUS: Record<Zustand, (tafel: boolean, sprache: AppSprache) => string> = {
+  laedt: (tafel, sprache) =>
+    tafel
+      ? uebersetze(sprache, "Tafel lädt …", "Board loading …")
+      : uebersetze(sprache, "Applet lädt …", "Applet loading …"),
+  bereit: (tafel, sprache) =>
+    tafel
+      ? uebersetze(sprache, "Tafel bereit", "Board ready")
+      : uebersetze(sprache, "Applet bereit", "Applet ready"),
+  fehlt: (tafel, sprache) =>
+    tafel
+      ? uebersetze(sprache, "Die Tafel antwortet nicht.", "The board is not responding.")
+      : uebersetze(sprache, "Das Applet antwortet nicht.", "The applet is not responding."),
+  angehalten: (_tafel, sprache) =>
+    uebersetze(
+      sprache,
+      "Diese Kachel rechnet zu lange und ist angehalten.",
+      "This tile took too long and was stopped.",
+    ),
 };
 
 /**
@@ -75,6 +90,7 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   },
   ref,
 ) {
+  const [sprache] = useAppSprache();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const rahmenRef = useRef<HTMLDivElement>(null);
   // What the learner cannot see now, the tutor's live values leave out too (BUEHNE-8).
@@ -115,8 +131,8 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   zustandRef.current = aktiverZustand;
 
   // Callbacks and init data change without restarting the applet: keep the latest in a ref.
-  const neuestes = useRef({ stufe, farbschema, verborgen, onBereit, onKeinApplet, onNachricht });
-  neuestes.current = { stufe, farbschema, verborgen, onBereit, onKeinApplet, onNachricht };
+  const neuestes = useRef({ stufe, farbschema, sprache, verborgen, onBereit, onKeinApplet, onNachricht });
+  neuestes.current = { stufe, farbschema, sprache, verborgen, onBereit, onKeinApplet, onNachricht };
 
   useImperativeHandle(ref, () => ({ bruecke: () => brueckeRef.current }), []);
 
@@ -182,22 +198,24 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   function beiLoad() {
     const bruecke = brueckeRef.current;
     if (!bruecke) return;
-    const { stufe, farbschema } = neuestes.current;
+    const { stufe, farbschema, sprache } = neuestes.current;
     initGesendet.current = true;
-    bruecke.init({ stufe, farbschema, sprache: "de", bewegung: aktuelleAnimationen(), tempo: tempo.wert() });
+    bruecke.init({ stufe, farbschema, sprache, bewegung: aktuelleAnimationen(), tempo: tempo.wert() });
   }
 
-  // Deviation from the protocol text ("`init` once after `load`"): a theme switch re-sends
+  // Deviation from the protocol text ("`init` once after `load`"): a theme or language switch re-sends
   // `init` (the kit answers with `bereit` and fresh values again), because remounting the
   // iframe would throw away the applet state. This also covers a switch between `init` and
-  // `bereit`, and is skipped before `load` (where `beiLoad` reads the latest theme) and after
+  // `bereit`, and is skipped before `load` (where `beiLoad` reads the latest theme/language) and after
   // the applet was given up.
   const erstesSchema = useRef(farbschema);
+  const ersteSprache = useRef(sprache);
   useEffect(() => {
-    if (erstesSchema.current === farbschema) return;
+    if (erstesSchema.current === farbschema && ersteSprache.current === sprache) return;
     erstesSchema.current = farbschema;
+    ersteSprache.current = sprache;
     if (initGesendet.current && zustandRef.current !== "fehlt") beiLoad();
-  }, [farbschema]);
+  }, [farbschema, sprache]);
 
   useEffect(() => {
     // Retry `init` while loading: dynamically inserted scripts (tafel-rahmen.js) may attach their
@@ -283,7 +301,10 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
 
   const fehler = aktiverZustand === "fehlt" || aktiverZustand === "angehalten";
   const tafel = applet.html !== undefined;
-  const neu = aktiverZustand === "angehalten" ? "Neu starten" : "Neu laden";
+  const neu =
+    aktiverZustand === "angehalten"
+      ? uebersetze(sprache, "Neu starten", "Restart")
+      : uebersetze(sprache, "Neu laden", "Reload");
   function neuLaden() {
     // Once per start: further clicks while it loads would only push the deadline back.
     if (zustandRef.current === "laedt") return;
@@ -295,13 +316,21 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
     <div className="applet-rahmen" ref={rahmenRef} data-zustand={aktiverZustand} data-sichtbar={aktivSichtbar ? "1" : "0"}>
       <div className="applet-rahmen-hinweis">
         <p className={fehler ? "fehler" : "gedaempft"} role={fehler ? "alert" : "status"}>
-          {STATUS[aktiverZustand](tafel)}
+          {STATUS[aktiverZustand](tafel, sprache)}
         </p>
         <button
           type="button"
           className="mit-symbol"
-          title={`${tafel ? "Tafel" : "Applet"}-Kachel ${neu.toLowerCase()}`}
-          aria-label={`${tafel ? "Tafel" : "Applet"} ${neu.toLowerCase()}`}
+          title={uebersetze(
+            sprache,
+            `${tafel ? "Tafel" : "Applet"}-Kachel ${neu.toLowerCase()}`,
+            `${neu} ${tafel ? "board" : "applet"} tile`,
+          )}
+          aria-label={uebersetze(
+            sprache,
+            `${tafel ? "Tafel" : "Applet"} ${neu.toLowerCase()}`,
+            `${neu} ${tafel ? "board" : "applet"}`,
+          )}
           aria-disabled={aktiverZustand === "laedt" || undefined}
           onClick={neuLaden}
         >

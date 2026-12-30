@@ -1,3 +1,4 @@
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import { feedbackListe, type FeedbackEintrag } from "../einstellungen/befehle";
 import { lies, schreib } from "../einstellungen/speicher";
 
@@ -76,8 +77,12 @@ export function brauchtDich(e: Pick<FeedbackEintrag, "status" | "antwort">): boo
 }
 
 /** Prefills a follow-up reference to an earlier feedback without losing an existing draft. */
-export function nachhakenText(e: Pick<FeedbackEintrag, "id" | "titel">, bisher: string): string {
-  const bezug = `Bezug auf „${e.titel}“ (${e.id}):\n`;
+export function nachhakenText(
+  e: Pick<FeedbackEintrag, "id" | "titel">,
+  bisher: string,
+  sprache: AppSprache = leseAppSprache(),
+): string {
+  const bezug = uebersetze(sprache, `Bezug auf „${e.titel}“ (${e.id}):\n`, `Re: "${e.titel}" (${e.id}):\n`);
   if (bisher.includes(`(${e.id})`)) return bisher;
   return bisher.trim() ? `${bezug}${bisher}` : bezug;
 }

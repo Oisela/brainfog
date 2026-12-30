@@ -3,6 +3,7 @@ import type { FeedbackSprache } from "../../../typen/FeedbackSprache";
 import type { FeedbackZeitstueck } from "../../../typen/FeedbackZeitstueck";
 import { feedbackSenden, type FeedbackAnhang } from "../api";
 import { chat } from "../brett/chat";
+import { leseAppSprache, uebersetze } from "../einstellungen/appSprache";
 import { loesche, lies, schreib } from "../einstellungen/speicher";
 import { mitDebug, sammleDebug } from "./debug";
 import { beobachteFehler } from "./konsole";
@@ -199,16 +200,23 @@ export function neuesSprachFeedback(teile: SprachFeedbackTeile) {
     const aufnahme = { ...stand(), dauer_sek: ende };
     if (aufnahme.transkript.length === 0) {
       entwurf.loesche();
-      melde("fehler", "Nichts verstanden. Ist das Sprachmodell geladen und das Mikrofon an?");
+      melde(
+        "fehler",
+        uebersetze(
+          leseAppSprache(),
+          "Nichts verstanden. Ist das Sprachmodell geladen und das Mikrofon an?",
+          "Nothing heard. Is the speech model loaded and the microphone on?",
+        ),
+      );
       return;
     }
     try {
       await sende(aufnahme, false);
       entwurf.loesche();
-      melde("ok", "Sprach-Feedback gespeichert.");
+      melde("ok", uebersetze(leseAppSprache(), "Sprach-Feedback gespeichert.", "Voice feedback saved."));
     } catch (e) {
       // The draft stays: the next start of the app saves it.
-      melde("fehler", `Nicht gespeichert: ${String(e)}`);
+      melde("fehler", uebersetze(leseAppSprache(), `Nicht gespeichert: ${String(e)}`, `Not saved: ${String(e)}`));
     }
   }
 
