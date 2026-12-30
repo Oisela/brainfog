@@ -2278,6 +2278,94 @@ async fn weiter_block_flushes_first_sentence_and_160_chars_before_tool_json_but_
     assert_eq!(r3.text, "");
     assert!(empfangen3.lock().unwrap().is_empty());
     assert!(vor_tool3.lock().unwrap().is_empty());
+
+    // 4. Two-chunk verbatim repeat where a negation ("nicht") only appears in chunk 2 must stay
+    //    buffered instead of flushing chunk 1 via the polarity bail-out.
+    let verlauf_mit_nicht = [Austausch {
+        frage: "Erklär mir den Vernichtungsoperator.".into(),
+        antwort: "Der Vernichtungsoperator $a$ senkt $|n\\rangle$ ab. Auf den Grundzustand $|0\\rangle$ darf man ihn nicht weiter anwenden.".into(),
+    }];
+    let empfangen4 = Arc::new(Mutex::new(Vec::<String>::new()));
+    let vor_tool4 = Arc::new(Mutex::new(Vec::<String>::new()));
+    let spion4 = StreamSpion {
+        runden: Mutex::new(vec![StreamRunde {
+            chunks: vec![
+                "Der Vernichtungsoperator $a$ senkt $|n\\rangle$ ab.".into(),
+                " Auf den Grundzustand $|0\\rangle$ darf man ihn nicht weiter anwenden.".into(),
+            ],
+            aufrufe: Vec::new(),
+            stop: Stop::Ende,
+        }]),
+        empfangen: Arc::clone(&empfangen4),
+        vor_tool_json: Arc::clone(&vor_tool4),
+    };
+    let mut k4 = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let cb4 = Arc::clone(&empfangen4);
+    let r4 = frei_zug_mit_optionen(
+        &spion4,
+        &v,
+        &mut k4,
+        &wahl,
+        "",
+        &verlauf_mit_nicht,
+        WEITER_BLOCK_AUFTRAG,
+        &[],
+        FreiOptionen::default(),
+        &mut move |d| cb4.lock().unwrap().push(d.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r4.text, "");
+    assert!(empfangen4.lock().unwrap().is_empty());
+    assert!(vor_tool4.lock().unwrap().is_empty());
+
+    // 5. Meta wrap-up split across chunks with an unclosed `$` or incomplete follow-up sentence
+    //    must stay buffered and be suppressed once the wrap-up completes.
+    let verlauf_meta = [Austausch {
+        frage: "Was gilt für den Grundzustand?".into(),
+        antwort: "Der Vernichtungsoperator $a$ senkt $|n\\rangle$ ab und vernichtet den Grundzustand: $a|0\\rangle = 0$.".into(),
+    }];
+    for chunks in [
+        vec![
+            "Es fehlt nichts mehr. Die Tabelle zeigt schon alles für $a|0".into(),
+            "\\rangle = 0$. Das war's.".into(),
+        ],
+        vec![
+            "Es fehlt nichts mehr. Die Tabelle zeigt schon alles für ".into(),
+            "$a|0\\rangle = 0$. Das war's.".into(),
+        ],
+    ] {
+        let empfangen_m = Arc::new(Mutex::new(Vec::<String>::new()));
+        let vor_tool_m = Arc::new(Mutex::new(Vec::<String>::new()));
+        let spion_m = StreamSpion {
+            runden: Mutex::new(vec![StreamRunde {
+                chunks,
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+            }]),
+            empfangen: Arc::clone(&empfangen_m),
+            vor_tool_json: Arc::clone(&vor_tool_m),
+        };
+        let mut k_m = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+        let cb_m = Arc::clone(&empfangen_m);
+        let r_m = frei_zug_mit_optionen(
+            &spion_m,
+            &v,
+            &mut k_m,
+            &wahl,
+            "",
+            &verlauf_meta,
+            WEITER_BLOCK_AUFTRAG,
+            &[],
+            FreiOptionen::default(),
+            &mut move |d| cb_m.lock().unwrap().push(d.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r_m.text, "");
+        assert!(empfangen_m.lock().unwrap().is_empty());
+        assert!(vor_tool_m.lock().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]

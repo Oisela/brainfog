@@ -403,22 +403,22 @@ pub(crate) fn witz_hinweis(wurf: u64) -> Option<&'static str> {
     redemenge::witz_erlaubt(wurf).then_some(WITZ_HINWEIS)
 }
 
-/// Whether `text` contains at least one completed sentence outside math (`$..$`/`$$..$$`) and
-/// inline code (`` `..` ``), including at the very end right before a tool call begins.
-fn hat_abgeschlossenen_satz(text: &str) -> bool {
+/// Scans `trimmed` for completed sentences outside math (`$..$`/`$$..$$`) and inline code
+/// (`` `..` ``). Returns `(last_sentence_end_byte, has_unclosed_math_or_backtick)`.
+fn scanne_saetze(trimmed: &str) -> (Option<usize>, bool) {
     const ABKUERZUNGEN: &[&str] = &[
         "z", "b", "d", "h", "u", "nr", "gl", "abb", "vgl", "ca", "bzw", "evtl", "usw", "bspw",
         "zzgl", "inkl",
     ];
-    let trimmed = text.trim();
     if trimmed.is_empty() {
-        return false;
+        return (None, false);
     }
     let chars: Vec<(usize, char)> = trimmed.char_indices().collect();
     let mut i = 0usize;
     let mut bs = 0usize;
     let mut in_math: Option<usize> = None;
     let mut in_backtick: Option<usize> = None;
+    let mut letzter_ende: Option<usize> = None;
     while i < chars.len() {
         let (pos, ch) = chars[i];
         if let Some(run) = in_backtick {
@@ -484,8 +484,9 @@ fn hat_abgeschlossenen_satz(text: &str) -> bool {
                 j += 1;
             }
             if j >= chars.len() || chars[j].1.is_whitespace() {
+                let satz_start = letzter_ende.unwrap_or(0);
+                let vor_bereich = trimmed[satz_start..pos].trim();
                 let ist_abk = ch == '.' && {
-                    let vor_bereich = trimmed[..pos].trim();
                     let ist_aufzaehlung =
                         !vor_bereich.is_empty() && vor_bereich.chars().all(|c| c.is_ascii_digit());
                     let vor = vor_bereich
@@ -505,15 +506,39 @@ fn hat_abgeschlossenen_satz(text: &str) -> bool {
                         || ist_u_a
                         || (!vor.is_empty() && ABKUERZUNGEN.contains(&vor.as_str()))
                 };
-                if !ist_abk && !trimmed[..pos].trim().is_empty() {
-                    return true;
+                if !ist_abk && !vor_bereich.is_empty() {
+                    letzter_ende = Some(chars.get(j).map_or(trimmed.len(), |&(p, _)| p));
                 }
             }
         }
         bs = if ch == '\\' { bs + 1 } else { 0 };
         i += 1;
     }
-    false
+    (letzter_ende, in_math.is_some() || in_backtick.is_some())
+}
+
+fn norm_woerter(text: &str) -> String {
+    text.split(|c: char| !c.is_alphanumeric() && !matches!(c, '|' | '⟨' | '⟩'))
+        .map(|w| w.trim_matches('|').to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn ist_wiederholung_oder_praefix(vorher_antwort: &str, formel_referenz: &str, text: &str) -> bool {
+    if lern_core::dialog::ist_wiederholung_mit_referenz(vorher_antwort, formel_referenz, text) {
+        return true;
+    }
+    // Streaming prefixes can miss a negation word from a later sentence of `vorher_antwort`,
+    // making `ist_wiederholung_mit_referenz` bail out on polarity before its substring check.
+    let n_norm = norm_woerter(text);
+    if !n_norm.is_empty() && norm_woerter(vorher_antwort).contains(&n_norm) {
+        return true;
+    }
+    // Guard against pure board-summary prefixes that become a meta wrap-up once a closing phrase
+    // arrives in a later chunk.
+    let probe = format!("{text}\n\nDas war es.");
+    lern_core::dialog::ist_wiederholung_mit_referenz(vorher_antwort, formel_referenz, &probe)
 }
 
 /// Releases `pruefe_weiter_block` buffering early as soon as the first sentence or >= 160 chars
@@ -524,19 +549,28 @@ fn weiter_block_bereit_zum_flushen(
     entwurf: &str,
 ) -> bool {
     let t = entwurf.trim();
+    let (letzter_ende, offene_spanne) = scanne_saetze(t);
+    if offene_spanne {
+        return false;
+    }
     let zeichen = t.chars().count();
     if zeichen < WEITER_BLOCK_FLUSH_ZEICHEN
-        && (zeichen < WEITER_BLOCK_SATZ_MIN_ZEICHEN || !hat_abgeschlossenen_satz(t))
+        && (zeichen < WEITER_BLOCK_SATZ_MIN_ZEICHEN || letzter_ende.is_none())
     {
         return false;
     }
-    if lern_core::dialog::ist_wiederholung_mit_referenz(vorher_antwort, formel_referenz, t) {
+    if ist_wiederholung_oder_praefix(vorher_antwort, formel_referenz, t) {
         return false;
     }
-    // Guard against pure board-summary prefixes that become a meta wrap-up once a closing phrase
-    // arrives in a later chunk.
-    let probe = format!("{t}\n\nDas war es.");
-    !lern_core::dialog::ist_wiederholung_mit_referenz(vorher_antwort, formel_referenz, &probe)
+    // Keep buffering when a meta wrap-up / repetition prefix is followed by an incomplete sentence.
+    if let Some(ende) = letzter_ende {
+        if !t[ende..].trim().is_empty()
+            && ist_wiederholung_oder_praefix(vorher_antwort, formel_referenz, &t[..ende])
+        {
+            return false;
+        }
+    }
+    true
 }
 
 #[allow(clippy::too_many_arguments)]
