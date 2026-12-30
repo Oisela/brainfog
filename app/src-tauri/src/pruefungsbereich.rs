@@ -481,6 +481,27 @@ pub async fn pdf_text_offen(state: State<'_, AppState>) -> Result<Vec<String>, S
     pdftext::offen(&aktueller_vault(&state)?).map_err(|e| e.to_string())
 }
 
+pub fn pdf_text_ablegen_von(
+    state: &AppState,
+    quelle: &str,
+    seiten: &[SeitenText],
+    labels: &[String],
+) -> Result<(), String> {
+    let vault = aktueller_vault(state)?;
+    pdftext::ablegen_mit_labels(&vault, quelle, seiten, labels).map_err(|e| e.to_string())?;
+    let kanonisch = pdf::fund(&vault, quelle)
+        .ok()
+        .flatten()
+        .map(|f| f.quelle)
+        .unwrap_or_else(|| quelle.to_string());
+    crate::index_pfad_aktualisieren(
+        state,
+        vault,
+        std::path::PathBuf::from(pdftext::index_pfad(&kanonisch)),
+    );
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn pdf_text_ablegen(
     state: State<'_, AppState>,
@@ -488,13 +509,7 @@ pub async fn pdf_text_ablegen(
     seiten: Vec<SeitenText>,
     labels: Option<Vec<String>>,
 ) -> Result<(), String> {
-    pdftext::ablegen_mit_labels(
-        &aktueller_vault(&state)?,
-        &quelle,
-        &seiten,
-        &labels.unwrap_or_default(),
-    )
-    .map_err(|e| e.to_string())
+    pdf_text_ablegen_von(&state, &quelle, &seiten, &labels.unwrap_or_default())
 }
 
 #[tauri::command]
@@ -854,5 +869,58 @@ mod tests {
         assert!(thema_anlegen_von(&state, "F1", " ", None, None)
             .unwrap_err()
             .contains("leer"));
+    }
+
+    #[test]
+    fn pdf_text_ablegen_indexiert_sofort_ohne_refresh() {
+        let (_dir, state) = fixture();
+        let draussen = tempfile::tempdir().unwrap();
+        fs::create_dir_all(draussen.path().join("Optik")).unwrap();
+        fs::write(
+            draussen.path().join("Optik/Skript.pdf"),
+            lern_core::testvault::pdf("Skript", 4),
+        )
+        .unwrap();
+        pdf_ordner_hinzufuegen_von(&state, draussen.path().to_str().unwrap()).unwrap();
+
+        let vault = aktueller_vault(&state).unwrap();
+        *state.such_index.lock().unwrap() = Some(lern_core::index::Index::open(&vault).unwrap());
+
+        let start = std::time::Instant::now();
+        // Short name resolves to canonical `Optik/Skript.pdf`; hook must update that exact path.
+        pdf_text_ablegen_von(
+            &state,
+            "Skript.pdf",
+            &[SeitenText {
+                seite: 3,
+                text: "Beugungsgitter_IDX03 Phasenverschiebung".into(),
+            }],
+            &["1".into(), "2".into(), "S. 3".into()],
+        )
+        .unwrap();
+
+        let budget = std::time::Duration::from_millis(250);
+        let treffer = loop {
+            let hits = state
+                .such_index
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .search_fast("Beugungsgitter_IDX03", 10)
+                .unwrap();
+            if !hits.is_empty() {
+                break hits;
+            }
+            assert!(
+                start.elapsed() < budget,
+                "PDF-Text nach pdf_text_ablegen nicht innerhalb {budget:?} im such_index"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(treffer[0].typ.as_deref(), Some("pdf_seite"));
+        assert_eq!(treffer[0].seite, Some(3));
+        assert_eq!(treffer[0].quelle.as_deref(), Some("Optik/Skript.pdf"));
+        assert_eq!(treffer[0].label.as_deref(), Some("S. 3"));
     }
 }
