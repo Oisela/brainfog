@@ -1,12 +1,12 @@
 {
   "0.8.90": [
     {
-      "id": "instant-index-pre-retrieval-0890",
-      "titel": "Instant-Index v7 & Pre-Retrieval",
-      "kurz": "Seitenweises PDF-FTS5 und schneller Kontext vor dem Zug.",
-      "satz": "Der Suchindex durchsucht PDFs jetzt seitenweise samt Inhaltsverzeichnis und Formeln, lädt per Pre-Retrieval passende Stellen schon vor dem ersten Modellaufruf und startet deutlich schneller.",
+      "id": "instant-index-v7-0890",
+      "titel": "Schnellerer Suchindex v7 für große PDFs",
+      "kurz": "Ohne 4-MiB-Grenze, FTS5-Schnellpfad & Index-Cache.",
+      "satz": "Der Suchindex startet dank Index-Cache und übersprungenem Vollcheck spürbar schneller, erfasst große PDFs zeilenweise ohne 4-MiB-Abbruch über den neuen FTS5-Schnellpfad und legt im Kern die Grundlage für kommendes Pre-Retrieval.",
       "ziel": "dateien",
-      "probier": "Öffne ein Fach mit PDF-Skripten und stelle dem Tutor eine konkrete Frage zu einem Kapitel oder Begriff.",
+      "probier": "Nutze die Suche in einem Fach mit größeren PDF-Skripten oder vielen Notizen — Treffer erscheinen zügiger.",
       "art": "feature",
       "grafik": "dokument"
     },
@@ -31,16 +31,6 @@
       "grafik": "dokument"
     },
     {
-      "id": "live-glasbox-fastpath-0890",
-      "titel": "Live-Glasbox-Kern & Fastpath-Klassifikator",
-      "kurz": "Kürzungs-Transparenz und schnellere Antworten.",
-      "satz": "Im Hintergrund protokolliert ein neuer RAM-Ringbuffer mit Zero-Copy-Wiretap jede Kürzung transparent, während der Fastpath-Klassifikator einfache Schritte spürbar beschleunigt.",
-      "ziel": "einstellungen/verbindungen",
-      "probier": "Öffne den Tutor und teste kurze Rückfragen — Antworten und Live-Ablauf laufen direkter an.",
-      "art": "feature",
-      "grafik": "gehirn"
-    },
-    {
       "id": "englische-oberflaeche-0890",
       "titel": "Englische Lokalisierung deutlich erweitert",
       "kurz": "Einstellungen, Kacheln, Fehlermeldungen & Fenstertitel.",
@@ -51,12 +41,12 @@
       "grafik": "allgemein"
     },
     {
-      "id": "zwischenfragen-muendlich-0890",
-      "titel": "Zwischenfragen-Seitenast & mündliche Phasenregie",
-      "kurz": "Nach Rückfragen sicher zur Hauptstelle zurück.",
-      "satz": "Zwischenfragen öffnen jetzt einen eigenen Seitenast mit Rücksprung-Anker, Lektionen spielen vorbereitete Fragen aus und die mündliche Prüfung führt klar durch ihre Phasen.",
+      "id": "lektion-fragen-muendlich-0890",
+      "titel": "Lektions-Fragen & mündliche Phasenregie",
+      "kurz": "Vorbereitete Fragen in Lektionen & klare Prüfungsphasen.",
+      "satz": "Lektionen spielen vorbereitete Verständnisfragen direkt im Ablauf aus, und die mündliche Probeprüfung führt strukturiert von der Startfrage über Nachbohren bis zur Bewertung.",
       "ziel": "faecher",
-      "probier": "Stelle mitten in einer Lektion eine Zwischenfrage oder starte eine mündliche Probeprüfung.",
+      "probier": "Starte eine vorbereitete Lektion oder öffne in einem Fach eine mündliche Probeprüfung.",
       "art": "feature",
       "grafik": "wiederholen"
     },
@@ -92,9 +82,9 @@
       "art": "bug"
     },
     {
-      "id": "audio-live-windows-0890",
-      "titel": "Behoben: Audio-Gerätewechsel, Gemini Live & Konsolenfenster",
-      "satz": "Gerätewechsel greifen sofort, Gemini Live verarbeitet Abbrüche und Fachgrenzen sauber, und unter Linux/Windows tauchen bei Mikrofon- und Audio-Hilfsaufrufen keine störenden Konsolenfenster auf.",
+      "id": "audio-live-appimage-0890",
+      "titel": "Behoben: Audio-Gerätewechsel, Gemini Live & AppImage-Audio",
+      "satz": "Gerätewechsel greifen sofort, Gemini Live verarbeitet Abbrüche und Fachgrenzen sauber, und im Linux-AppImage laufen die Audio-Hilfsprogramme parec und pactl zuverlässig mit den System-Bibliotheken.",
       "ziel": "einstellungen/sprache",
       "art": "bug"
     },
