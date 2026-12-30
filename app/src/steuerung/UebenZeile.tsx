@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { useVault } from "../vault";
 import { steuerungLage, type Empfehlung } from "./api";
 import { Formeltext } from "../markdown/Formeltext";
@@ -7,6 +8,7 @@ import "./steuerung.css";
 
 /** The one thing a result moved up, as a calm line on "Heute". Nothing without a result. */
 export function UebenZeile() {
+  const [sprache] = useAppSprache();
   const { vault } = useVault();
   const { oeffne } = useZielOeffnen();
   const [erste, setErste] = useState<Empfehlung | null>(null);
@@ -28,7 +30,7 @@ export function UebenZeile() {
   return (
     <p className="ueben-zeile klein" data-testid="ueben-zeile">
       <button className="verweis" onClick={() => void oeffne(erste.ziel)}>
-        Üben · <Formeltext text={name} />
+        {uebersetze(sprache, "Üben", "Practice")} · <Formeltext text={name} />
       </button>
       {erste.warum && <span className="gedaempft"> {erste.warum}</span>}
     </p>

@@ -270,4 +270,23 @@ describe("Claude verbinden", () => {
     await klick("Fertig");
     expect(onFertig).toHaveBeenCalledWith([], true);
   });
+
+  it("renders English copy for ErsterStart and VaultWahl when app language is EN (EN-07)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    const { VaultWahl } = await import("./VaultWahl");
+    setzeAppSprache("en");
+    try {
+      await render(<ErsterStart api={api({})} verbindungen={verbindungen} onFertig={() => {}} />);
+      expect(wurzel.textContent).toContain("Step 1 of 3");
+      expect(wurzel.textContent).toContain("Where are your vaults?");
+      expect(wurzel.textContent).toContain("Add folder");
+      expect(wurzel.textContent).toContain("Next");
+
+      await act(async () => root.render(<VaultWahl fehler={null} onWaehle={() => {}} />));
+      expect(wurzel.textContent).toContain("Choose your vault folder.");
+      expect(wurzel.textContent).toContain("Open vault");
+    } finally {
+      await act(async () => setzeAppSprache("de"));
+    }
+  });
 });

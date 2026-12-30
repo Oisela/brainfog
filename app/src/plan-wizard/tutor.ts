@@ -1,6 +1,7 @@
 import type { FachZeile, Prio } from "../api";
 import type { Entscheidung, LernmittelZeile } from "../cortex/fachApi";
-import { cortexVon, LERNMODI, type Lernmodus } from "./logik";
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
+import { cortexVon, LERNMODI, LERNMODUS_EN, PRIO_EN, type Lernmodus } from "./logik";
 
 // Structured diff proposals for the optional tutor sidebar inside the 5-step wizard (0.8.56, P2).
 // Proposals never write directly; the learner previews before -> after and clicks "Übernehmen".
@@ -33,11 +34,11 @@ export interface WizardTutorKontext {
   heute: string;
 }
 
-const ENTSCHEIDUNG_TEXT: Record<Entscheidung, string> = {
-  durcharbeiten: "Prio 1",
-  nachschlagen: "Prio 2",
-  nicht: "Ignorieren",
-};
+function entscheidungText(e: Entscheidung, sprache: AppSprache): string {
+  if (e === "durcharbeiten") return "Prio 1";
+  if (e === "nachschlagen") return "Prio 2";
+  return uebersetze(sprache, "Ignorieren", "Ignore");
+}
 
 const PRIO_WERTE: readonly Prio[] = ["hoch", "mittel", "niedrig"];
 const ENTSCHEIDUNG_WERTE: readonly Entscheidung[] = ["durcharbeiten", "nachschlagen", "nicht"];
@@ -74,92 +75,145 @@ function schluesselVon(a: WizardAenderung): string {
   }
 }
 
-function baueEintrag(a: WizardAenderung): WizardVorschlagEintrag | null {
+function baueEintrag(a: WizardAenderung, sprache: AppSprache = leseAppSprache()): WizardVorschlagEintrag | null {
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   switch (a.art) {
     case "datum":
       if (a.vorher === a.nachher) return null;
-      return { id: schluesselVon(a), schritt: 2, label: `${a.fachName} · Prüfungstermin`, vorherText: a.vorher ?? "nicht gesetzt", nachherText: a.nachher, aenderung: a };
+      return {
+        id: schluesselVon(a),
+        schritt: 2,
+        label: `${a.fachName} · ${t("Prüfungstermin", "Exam date")}`,
+        vorherText: a.vorher ?? t("nicht gesetzt", "not set"),
+        nachherText: a.nachher,
+        aenderung: a,
+      };
     case "prio":
       if (a.vorher === a.nachher) return null;
-      return { id: schluesselVon(a), schritt: 2, label: `${a.fachName} · Priorität`, vorherText: a.vorher ?? "nach Datum", nachherText: a.nachher, aenderung: a };
+      return {
+        id: schluesselVon(a),
+        schritt: 2,
+        label: `${a.fachName} · ${t("Priorität", "Priority")}`,
+        vorherText: a.vorher ? (sprache === "en" ? PRIO_EN[a.vorher] : a.vorher) : t("nach Datum", "by date"),
+        nachherText: sprache === "en" ? PRIO_EN[a.nachher] : a.nachher,
+        aenderung: a,
+      };
     case "pause":
       if (a.vorher === a.nachher) return null;
-      return { id: schluesselVon(a), schritt: 2, label: `${a.fachName} · Status`, vorherText: a.vorher ? "pausiert" : "aktiv", nachherText: a.nachher ? "pausiert" : "aktiv", aenderung: a };
+      return {
+        id: schluesselVon(a),
+        schritt: 2,
+        label: `${a.fachName} · ${t("Status", "Status")}`,
+        vorherText: a.vorher ? t("pausiert", "paused") : t("aktiv", "active"),
+        nachherText: a.nachher ? t("pausiert", "paused") : t("aktiv", "active"),
+        aenderung: a,
+      };
     case "budget":
       if (a.vorher === a.nachher) return null;
-      return { id: schluesselVon(a), schritt: 2, label: `${a.fachName} · Wochen-Budget`, vorherText: a.vorher ? `${a.vorher} Lerntage` : "leer", nachherText: `${a.nachher} Lerntage`, aenderung: a };
+      return {
+        id: schluesselVon(a),
+        schritt: 2,
+        label: `${a.fachName} · ${t("Wochen-Budget", "Weekly budget")}`,
+        vorherText: a.vorher ? t(`${a.vorher} Lerntage`, `${a.vorher} study days`) : t("leer", "empty"),
+        nachherText: t(`${a.nachher} Lerntage`, `${a.nachher} study days`),
+        aenderung: a,
+      };
     case "quelle":
       if (a.vorher === a.nachher) return null;
       return {
         id: schluesselVon(a),
         schritt: 1,
         label: `${a.fachName} · ${a.titel}`,
-        vorherText: a.vorher ? ENTSCHEIDUNG_TEXT[a.vorher] : "noch offen",
-        nachherText: ENTSCHEIDUNG_TEXT[a.nachher],
+        vorherText: a.vorher ? entscheidungText(a.vorher, sprache) : t("noch offen", "still open"),
+        nachherText: entscheidungText(a.nachher, sprache),
         aenderung: a,
       };
     case "lernmodus":
       if (a.vorher === a.nachher) return null;
-      return { id: schluesselVon(a), schritt: 2, label: `${a.fachName} · Lernmodus`, vorherText: a.vorher ?? "nicht gesetzt", nachherText: a.nachher, aenderung: a };
+      return {
+        id: schluesselVon(a),
+        schritt: 2,
+        label: `${a.fachName} · ${t("Lernmodus", "Learning mode")}`,
+        vorherText: a.vorher ? (sprache === "en" ? LERNMODUS_EN[a.vorher] : a.vorher) : t("nicht gesetzt", "not set"),
+        nachherText: sprache === "en" ? LERNMODUS_EN[a.nachher] : a.nachher,
+        aenderung: a,
+      };
     case "schwerpunkt":
-      return { id: schluesselVon(a), schritt: 2, label: `${a.fachName} · Prüfer-Schwerpunkt`, vorherText: "neu", nachherText: a.text, aenderung: a };
+      return {
+        id: schluesselVon(a),
+        schritt: 2,
+        label: `${a.fachName} · ${t("Prüfer-Schwerpunkt", "Examiner focus")}`,
+        vorherText: t("neu", "new"),
+        nachherText: a.text,
+        aenderung: a,
+      };
     case "regel":
-      return { id: schluesselVon(a), schritt: 0, label: `${a.cortex} · Lernregel`, vorherText: "neu", nachherText: a.text, aenderung: a };
+      return {
+        id: schluesselVon(a),
+        schritt: 0,
+        label: `${a.cortex} · ${t("Lernregel", "Learning rule")}`,
+        vorherText: t("neu", "new"),
+        nachherText: a.text,
+        aenderung: a,
+      };
   }
 }
 
-function pruefeRoh(raw: unknown, k: WizardTutorKontext): WizardVorschlagEintrag | null {
+function pruefeRoh(raw: unknown, k: WizardTutorKontext, sprache: AppSprache = leseAppSprache()): WizardVorschlagEintrag | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   const fach = typeof r.fachId === "string" ? k.faecher.find((f) => f.id === r.fachId) : undefined;
   switch (r.art) {
     case "datum": {
       if (!fach || typeof r.nachher !== "string" || !istGueltigesDatum(r.nachher)) return null;
-      return baueEintrag({ art: "datum", fachId: fach.id, fachName: nameVon(fach), vorher: fach.datum ?? null, nachher: r.nachher });
+      return baueEintrag({ art: "datum", fachId: fach.id, fachName: nameVon(fach), vorher: fach.datum ?? null, nachher: r.nachher }, sprache);
     }
     case "prio": {
       if (!fach || typeof r.nachher !== "string" || !PRIO_WERTE.includes(r.nachher as Prio)) return null;
-      return baueEintrag({ art: "prio", fachId: fach.id, fachName: nameVon(fach), vorher: fach.prio ?? null, nachher: r.nachher as Prio });
+      return baueEintrag({ art: "prio", fachId: fach.id, fachName: nameVon(fach), vorher: fach.prio ?? null, nachher: r.nachher as Prio }, sprache);
     }
     case "pause": {
       if (!fach || typeof r.nachher !== "boolean") return null;
-      return baueEintrag({ art: "pause", fachId: fach.id, fachName: nameVon(fach), vorher: Boolean(fach.pausiert), nachher: r.nachher });
+      return baueEintrag({ art: "pause", fachId: fach.id, fachName: nameVon(fach), vorher: Boolean(fach.pausiert), nachher: r.nachher }, sprache);
     }
     case "budget": {
       if (!fach || (typeof r.nachher !== "string" && typeof r.nachher !== "number")) return null;
       const nachher = normBudget(String(r.nachher));
       if (!nachher) return null;
-      return baueEintrag({ art: "budget", fachId: fach.id, fachName: nameVon(fach), vorher: k.budget[fach.id]?.trim() || null, nachher });
+      return baueEintrag({ art: "budget", fachId: fach.id, fachName: nameVon(fach), vorher: k.budget[fach.id]?.trim() || null, nachher }, sprache);
     }
     case "quelle": {
       if (!fach || typeof r.datei !== "string" || typeof r.nachher !== "string" || !ENTSCHEIDUNG_WERTE.includes(r.nachher as Entscheidung)) return null;
       const q = (k.quellen[fach.id] ?? []).find((z) => z.datei === r.datei);
       if (!q) return null;
-      return baueEintrag({
-        art: "quelle",
-        fachId: fach.id,
-        fachName: nameVon(fach),
-        datei: q.datei,
-        titel: q.titel,
-        vorher: q.entscheidung ?? null,
-        nachher: r.nachher as Entscheidung,
-      });
+      return baueEintrag(
+        {
+          art: "quelle",
+          fachId: fach.id,
+          fachName: nameVon(fach),
+          datei: q.datei,
+          titel: q.titel,
+          vorher: q.entscheidung ?? null,
+          nachher: r.nachher as Entscheidung,
+        },
+        sprache,
+      );
     }
     case "lernmodus": {
       if (!fach || typeof r.nachher !== "string" || !LERNMODI.includes(r.nachher as Lernmodus)) return null;
       const vorher = LERNMODI.includes(k.modi[fach.id] as Lernmodus) ? (k.modi[fach.id] as Lernmodus) : null;
-      return baueEintrag({ art: "lernmodus", fachId: fach.id, fachName: nameVon(fach), vorher, nachher: r.nachher as Lernmodus });
+      return baueEintrag({ art: "lernmodus", fachId: fach.id, fachName: nameVon(fach), vorher, nachher: r.nachher as Lernmodus }, sprache);
     }
     case "schwerpunkt": {
       const text = typeof r.text === "string" ? r.text.trim() : "";
       if (!fach || !text) return null;
-      return baueEintrag({ art: "schwerpunkt", fachId: fach.id, fachName: nameVon(fach), text });
+      return baueEintrag({ art: "schwerpunkt", fachId: fach.id, fachName: nameVon(fach), text }, sprache);
     }
     case "regel": {
       const cortex = typeof r.cortex === "string" ? r.cortex.trim() : "";
       const text = typeof r.text === "string" ? r.text.trim() : "";
       if (!cortex || !text) return null;
-      return baueEintrag({ art: "regel", cortex, text });
+      return baueEintrag({ art: "regel", cortex, text }, sprache);
     }
     default:
       return null;
@@ -187,7 +241,11 @@ export function wizardTutorAuftrag(frage: string, k: WizardTutorKontext): string
 }
 
 /** Extracts validated diff proposals from a tutor reply and removes the raw JSON block from the message. */
-export function parseTutorAntwort(antwort: string, k: WizardTutorKontext): { text: string; vorschlaege: WizardVorschlagEintrag[] } {
+export function parseTutorAntwort(
+  antwort: string,
+  k: WizardTutorKontext,
+  sprache: AppSprache = leseAppSprache(),
+): { text: string; vorschlaege: WizardVorschlagEintrag[] } {
   const gefunden: WizardVorschlagEintrag[] = [];
   FENCE_RE.lastIndex = 0;
   for (const m of antwort.matchAll(FENCE_RE)) {
@@ -195,7 +253,7 @@ export function parseTutorAntwort(antwort: string, k: WizardTutorKontext): { tex
       const parsed: unknown = JSON.parse(m[1].trim());
       const liste = Array.isArray(parsed) ? parsed : [parsed];
       for (const item of liste) {
-        const e = pruefeRoh(item, k);
+        const e = pruefeRoh(item, k, sprache);
         if (e) gefunden.push(e);
       }
     } catch {
@@ -237,7 +295,11 @@ function leseDatum(text: string, heute: string): string | null {
 }
 
 /** Lightweight offline matcher for unambiguous affirmative German requests when the tutor call failed. */
-export function lokaleVorschlaege(eingabe: string, k: WizardTutorKontext): WizardVorschlagEintrag[] {
+export function lokaleVorschlaege(
+  eingabe: string,
+  k: WizardTutorKontext,
+  sprache: AppSprache = leseAppSprache(),
+): WizardVorschlagEintrag[] {
   if (eingabe.includes("?") || /\b(?:nicht|kein(?:e[nrsm]?)?|nie|niemals)\b/i.test(eingabe)) return [];
   const low = eingabe.toLowerCase();
   const aus: WizardVorschlagEintrag[] = [];
@@ -256,15 +318,18 @@ export function lokaleVorschlaege(eingabe: string, k: WizardTutorKontext): Wizar
       .filter(({ q }) => q.titel.trim().length > 0 && low.includes(q.titel.toLowerCase()))
       .sort((a, b) => b.q.titel.length - a.q.titel.length)[0];
     if (beste) {
-      const e = baueEintrag({
-        art: "quelle",
-        fachId: beste.f.id,
-        fachName: nameVon(beste.f),
-        datei: beste.q.datei,
-        titel: beste.q.titel,
-        vorher: beste.q.entscheidung ?? null,
-        nachher: quelleZiel,
-      });
+      const e = baueEintrag(
+        {
+          art: "quelle",
+          fachId: beste.f.id,
+          fachName: nameVon(beste.f),
+          datei: beste.q.datei,
+          titel: beste.q.titel,
+          vorher: beste.q.entscheidung ?? null,
+          nachher: quelleZiel,
+        },
+        sprache,
+      );
       if (e) aus.push(e);
     }
   }
@@ -274,7 +339,7 @@ export function lokaleVorschlaege(eingabe: string, k: WizardTutorKontext): Wizar
     const d = leseDatum(eingabe, k.heute);
     const f = findeFach(eingabe, k, true);
     if (d && f) {
-      const e = baueEintrag({ art: "datum", fachId: f.id, fachName: nameVon(f), vorher: f.datum ?? null, nachher: d });
+      const e = baueEintrag({ art: "datum", fachId: f.id, fachName: nameVon(f), vorher: f.datum ?? null, nachher: d }, sprache);
       if (e) aus.push(e);
     }
   }
@@ -293,7 +358,7 @@ export function lokaleVorschlaege(eingabe: string, k: WizardTutorKontext): Wizar
     const f = findeFach(eingabe, k, true);
     if (modus && f) {
       const vorher = LERNMODI.includes(k.modi[f.id] as Lernmodus) ? (k.modi[f.id] as Lernmodus) : null;
-      const e = baueEintrag({ art: "lernmodus", fachId: f.id, fachName: nameVon(f), vorher, nachher: modus });
+      const e = baueEintrag({ art: "lernmodus", fachId: f.id, fachName: nameVon(f), vorher, nachher: modus }, sprache);
       if (e) aus.push(e);
     }
   }
@@ -303,7 +368,10 @@ export function lokaleVorschlaege(eingabe: string, k: WizardTutorKontext): Wizar
   if (prioMatch) {
     const f = findeFach(eingabe, k, false);
     if (f) {
-      const e = baueEintrag({ art: "prio", fachId: f.id, fachName: nameVon(f), vorher: f.prio ?? null, nachher: prioMatch[1].toLowerCase() as Prio });
+      const e = baueEintrag(
+        { art: "prio", fachId: f.id, fachName: nameVon(f), vorher: f.prio ?? null, nachher: prioMatch[1].toLowerCase() as Prio },
+        sprache,
+      );
       if (e) aus.push(e);
     }
   }
@@ -313,7 +381,7 @@ export function lokaleVorschlaege(eingabe: string, k: WizardTutorKontext): Wizar
     const nachher = /\bpausier\w*/i.test(eingabe);
     const f = findeFach(eingabe, k, false);
     if (f) {
-      const e = baueEintrag({ art: "pause", fachId: f.id, fachName: nameVon(f), vorher: Boolean(f.pausiert), nachher });
+      const e = baueEintrag({ art: "pause", fachId: f.id, fachName: nameVon(f), vorher: Boolean(f.pausiert), nachher }, sprache);
       if (e) aus.push(e);
     }
   }
@@ -324,7 +392,10 @@ export function lokaleVorschlaege(eingabe: string, k: WizardTutorKontext): Wizar
     const nachher = normBudget(budgetMatch[1]);
     const f = findeFach(eingabe, k, true);
     if (nachher && f) {
-      const e = baueEintrag({ art: "budget", fachId: f.id, fachName: nameVon(f), vorher: k.budget[f.id]?.trim() || null, nachher });
+      const e = baueEintrag(
+        { art: "budget", fachId: f.id, fachName: nameVon(f), vorher: k.budget[f.id]?.trim() || null, nachher },
+        sprache,
+      );
       if (e) aus.push(e);
     }
   }

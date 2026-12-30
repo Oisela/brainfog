@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { gehirnSchrittOeffnen } from "../api";
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import { useNavigation } from "../layout/navigation";
 import type { Stufe } from "../lernen/typen";
 import { oeffneUebungEinstieg } from "../tutor/einstieg";
@@ -7,18 +8,22 @@ import type { SteuerZiel } from "./api";
 import { gemischtQueue } from "./gemischt";
 
 /** The word on the button; what lies behind it stands next to it. */
-export function zielKnopf(z: SteuerZiel): string {
+export function zielKnopf(z: SteuerZiel, sprache: AppSprache = leseAppSprache()): string {
   switch (z.art) {
     case "karten":
-      return "Karten wiederholen";
+      return uebersetze(sprache, "Karten wiederholen", "Review cards");
     case "thema":
-      return "Lernpfad öffnen";
+      return uebersetze(sprache, "Lernpfad öffnen", "Open learning path");
     case "lektion":
-      return z.aufgabe ? "Aufgabe üben" : z.schritt ? "Zum Schritt" : "Lektion öffnen";
+      return z.aufgabe
+        ? uebersetze(sprache, "Aufgabe üben", "Practice problem")
+        : z.schritt
+          ? uebersetze(sprache, "Zum Schritt", "Go to step")
+          : uebersetze(sprache, "Lektion öffnen", "Open lesson");
     case "blatt":
-      return "Blatt öffnen";
+      return uebersetze(sprache, "Blatt öffnen", "Open sheet");
     case "probe":
-      return "Probeprüfung";
+      return uebersetze(sprache, "Probeprüfung", "Mock exam");
   }
 }
 

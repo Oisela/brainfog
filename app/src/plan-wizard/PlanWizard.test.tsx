@@ -1088,4 +1088,18 @@ describe("PlanWizard Schritt 3 und 4 (PA2-02)", () => {
     expect(document.body.textContent).toContain("Why: Exam in 12 days · Priority high · Learning mode Past exams");
     expect(knopf("Apply plan")!.disabled).toBe(false);
   });
+
+  it("speaks English in steps 1 and 2 (EN-07)", async () => {
+    setzeAppSprache("en");
+    const { api } = mitFolge([VORSCHLAG]);
+    await oeffne(api);
+    await klick("Plan everything anew");
+    expect(document.body.textContent).toContain("Planning chat");
+    expect(document.body.textContent).toContain("Exam is getting closer");
+    expect(document.body.textContent).toContain("Skip");
+    await klick("Skip");
+    expect(document.body.textContent).toContain("Material by subject");
+    expect(document.body.textContent).toContain("Subject 1 of 1");
+    expect(document.body.textContent).toContain("All documents in Cortex");
+  });
 });

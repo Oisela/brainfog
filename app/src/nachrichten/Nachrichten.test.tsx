@@ -398,4 +398,18 @@ describe("NachrichtenEinstellung", () => {
     await einstellung({ ...AN, quellen: [{ ...AN.quellen[0], hakt: true }] });
     expect(wurzel.textContent).toContain("kein Feed");
   });
+
+  it("renders English copy for Nachrichten and NachrichtenEinstellung when app language is EN (EN-07)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      await einstellung({ ...AN, quellen: [{ ...AN.quellen[0], hakt: true }] });
+      expect(wurzel.textContent).toContain('News on "Home"');
+      expect(wurzel.textContent).toContain("No feed arrived from here recently.");
+      expect(wurzel.textContent).toContain("Remove");
+      expect(wurzel.textContent).toContain("Add");
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
 });

@@ -77,10 +77,11 @@ export function besondereTage(w: Woche, sprache: AppSprache = "de"): string {
 }
 
 function FachName({ faecher, id }: { faecher: readonly FachZeile[]; id: string }) {
+  const [sprache] = useAppSprache();
   const f = fachVon(faecher, id);
   return (
     <b className="tag-fach" style={f ? ({ color: f.farbe } as CSSProperties) : undefined}>
-      {f?.name ?? "Fach"}
+      {f?.name ?? uebersetze(sprache, "Fach", "Subject")}
     </b>
   );
 }
@@ -315,7 +316,13 @@ function Kalender({ seite, fristen }: { seite: PlanSeiteDaten; fristen: readonly
                   tag === seite.tag && "heute",
                 ].filter(Boolean);
                 const was = [
-                  art === "halb" ? "halber Lerntag" : art === "frei" ? "frei" : art === "reise" ? "Reisetag" : null,
+                  art === "halb"
+                    ? t("halber Lerntag", "half study day")
+                    : art === "frei"
+                      ? t("frei", "off")
+                      : art === "reise"
+                        ? t("Reisetag", "travel day")
+                        : null,
                   ...fr.map((f) => (f.art === "termin" ? `${f.fach_titel ?? ""} ${f.titel}`.trim() : f.titel)),
                   ...ms.map((x) => `${x.titel}${x.bedingung ? `: ${x.bedingung}` : ""}`),
                 ].filter(Boolean);
@@ -323,7 +330,7 @@ function Kalender({ seite, fristen }: { seite: PlanSeiteDaten; fristen: readonly
                   <span
                     key={tag}
                     className={klassen.join(" ")}
-                    aria-label={`${d.getDate()}. ${d.getMonth() + 1}.${was.length ? `: ${was.join(", ")}` : ""}`}
+                    aria-label={`${sprache === "en" ? `${d.getMonth() + 1}/${d.getDate()}` : `${d.getDate()}. ${d.getMonth() + 1}.`}${was.length ? `: ${was.join(", ")}` : ""}`}
                     title={was.join(", ") || undefined}
                   >
                     {i + 1}
@@ -353,22 +360,41 @@ function Warum({
   bereit: Record<string, Bereit>;
   zumTutor: ReactNode;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const plan = seite.plan!;
   const a = seite.auslastung;
   const h = plan.hintergrund ?? {};
   const pausiert = seite.fortschritt?.pausierte_faecher ?? [];
-  const reserve = a ? (a.zu_viel > 0 ? `${tage(a.zu_viel)} zu viel` : a.puffer > 0 ? `${tage(a.puffer)} Puffer` : "kein Puffer") : null;
+  const reserve = a
+    ? a.zu_viel > 0
+      ? t(`${tage(a.zu_viel, sprache)} zu viel`, `${tage(a.zu_viel, sprache)} over`)
+      : a.puffer > 0
+        ? t(`${tage(a.puffer, sprache)} Puffer`, `${tage(a.puffer, sprache)} buffer`)
+        : t("kein Puffer", "no buffer")
+    : null;
   const jeFach = useMemo(
     () => [...(a?.je_fach ?? [])].sort((x, y) => (fachVon(faecher, x.fach)?.rang ?? 999) - (fachVon(faecher, y.fach)?.rang ?? 999)),
     [a?.je_fach, faecher],
   );
   const regeln = useMemo(
     () => [
-      ...(plan.meilensteine ?? []).map((m) => `${m.titel} am ${datum(m.tag).getDate()}. ${datum(m.tag).getMonth() + 1}.${m.bedingung ? `: ${m.bedingung}` : ""}`),
+      ...(plan.meilensteine ?? []).map((m) =>
+        sprache === "en"
+          ? `${m.titel} on ${datum(m.tag).getMonth() + 1}/${datum(m.tag).getDate()}${m.bedingung ? `: ${m.bedingung}` : ""}`
+          : `${m.titel} am ${datum(m.tag).getDate()}. ${datum(m.tag).getMonth() + 1}.${m.bedingung ? `: ${m.bedingung}` : ""}`,
+      ),
       ...(h.regeln ?? []),
-      ...((plan.streichen ?? []).length > 0 ? [`Wenn es eng wird, fällt in dieser Reihenfolge weg: ${plan.streichen!.map((s) => s.text).join(", ")}`] : []),
+      ...((plan.streichen ?? []).length > 0
+        ? [
+            t(
+              `Wenn es eng wird, fällt in dieser Reihenfolge weg: ${plan.streichen!.map((s) => s.text).join(", ")}`,
+              `If time gets tight, items drop in this order: ${plan.streichen!.map((s) => s.text).join(", ")}`,
+            ),
+          ]
+        : []),
     ],
-    [plan.meilensteine, h.regeln, plan.streichen],
+    [plan.meilensteine, h.regeln, plan.streichen, sprache],
   );
   const weg = h.nicht_im_plan ?? [];
   return (
@@ -391,36 +417,49 @@ function Warum({
               <dl className="plan-fach-angaben klein">
                 {zeile?.termin && (
                   <div>
-                    <dt>Prüfung</dt>
+                    <dt>{t("Prüfung", "Exam")}</dt>
                     <dd>
-                      {datum(zeile.termin).getDate()}. {datum(zeile.termin).getMonth() + 1}. {datum(zeile.termin).getFullYear()}
-                      {zeile.tage_bis != null && zeile.tage_bis >= 0 ? ` · in ${zeile.tage_bis} Tagen` : ""}
+                      {sprache === "en"
+                        ? datum(zeile.termin).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+                        : `${datum(zeile.termin).getDate()}. ${datum(zeile.termin).getMonth() + 1}. ${datum(zeile.termin).getFullYear()}`}
+                      {zeile.tage_bis != null && zeile.tage_bis >= 0
+                        ? t(
+                            ` · in ${zeile.tage_bis} Tagen`,
+                            ` · in ${zeile.tage_bis} ${zeile.tage_bis === 1 ? "day" : "days"}`,
+                          )
+                        : ""}
                     </dd>
                   </div>
                 )}
                 {zeile?.angaben?.prof && (
                   <div>
-                    <dt>Prüfer</dt>
+                    <dt>{t("Prüfer", "Examiner")}</dt>
                     <dd>{zeile.angaben.prof}</dd>
                   </div>
                 )}
                 {erlaubt && (
                   <div>
-                    <dt>Erlaubt</dt>
+                    <dt>{t("Erlaubt", "Allowed")}</dt>
                     <dd>{erlaubt}</dd>
                   </div>
                 )}
                 <div>
-                  <dt>Im Plan</dt>
+                  <dt>{t("Im Plan", "In plan")}</dt>
                   <dd>
-                    {f.posten} Posten · {zahl(f.lerntage)} {f.lerntage === 1 ? "Lerntag" : "Lerntage"}
+                    {t(
+                      `${f.posten} Posten · ${zahl(f.lerntage, sprache)} ${f.lerntage === 1 ? "Lerntag" : "Lerntage"}`,
+                      `${f.posten} ${f.posten === 1 ? "item" : "items"} · ${zahl(f.lerntage, sprache)} ${f.lerntage === 1 ? "study day" : "study days"}`,
+                    )}
                   </dd>
                 </div>
                 {b && b.muss > 0 && (
                   <div>
-                    <dt>Stand</dt>
+                    <dt>{t("Stand", "Status")}</dt>
                     <dd>
-                      {b.bereit} von {b.muss} Themen allein gekonnt
+                      {t(
+                        `${b.bereit} von ${b.muss} Themen allein gekonnt`,
+                        `${b.bereit} of ${b.muss} topics mastered solo`,
+                      )}
                     </dd>
                   </div>
                 )}
@@ -431,41 +470,46 @@ function Warum({
       </div>
       <div className="plan-gruende">
         <section>
-          <h3>Worauf er beruht</h3>
+          <h3>{t("Worauf er beruht", "What it's based on")}</h3>
           <ul className="home-liste">
             {a && (
               <li>
-                {zahl(a.verfuegbar)} Lerntage, {zahl(a.verplant)} verplant: {reserve}.
+                {t(
+                  `${zahl(a.verfuegbar, sprache)} Lerntage, ${zahl(a.verplant, sprache)} verplant: ${reserve}.`,
+                  `${zahl(a.verfuegbar, sprache)} study days, ${zahl(a.verplant, sprache)} scheduled: ${reserve}.`,
+                )}
               </li>
             )}
-            {(h.beruht_auf ?? []).map((t) => (
-              <li key={t}>{t}</li>
+            {(h.beruht_auf ?? []).map((txt) => (
+              <li key={txt}>{txt}</li>
             ))}
           </ul>
         </section>
         <section>
-          <h3>Deine Regeln</h3>
+          <h3>{t("Deine Regeln", "Your rules")}</h3>
           <ul className="home-liste">
-            {regeln.map((t) => (
-              <li key={t}>{t}</li>
+            {regeln.map((txt) => (
+              <li key={txt}>{txt}</li>
             ))}
-            {regeln.length === 0 && <li className="gedaempft">Keine Regeln eingetragen.</li>}
+            {regeln.length === 0 && (
+              <li className="gedaempft">{t("Keine Regeln eingetragen.", "No rules added.")}</li>
+            )}
           </ul>
         </section>
         <section>
-          <h3>Bewusst weggelassen</h3>
+          <h3>{t("Bewusst weggelassen", "Intentionally left out")}</h3>
           <ul className="home-liste">
-            {weg.map((t) => (
-              <li key={t}>{t}</li>
+            {weg.map((txt) => (
+              <li key={txt}>{txt}</li>
             ))}
             {pausiert.map((id) => (
               <li key={id}>
                 <span>
-                  <FachName faecher={faecher} id={id} /> pausiert
+                  <FachName faecher={faecher} id={id} /> {t("pausiert", "paused")}
                 </span>
               </li>
             ))}
-            {weg.length === 0 && pausiert.length === 0 && <li className="gedaempft">Nichts.</li>}
+            {weg.length === 0 && pausiert.length === 0 && <li className="gedaempft">{t("Nichts.", "Nothing.")}</li>}
           </ul>
         </section>
       </div>

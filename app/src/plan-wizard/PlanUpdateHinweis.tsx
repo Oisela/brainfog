@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { tauriPlanWizardApi, type PlanWizardApi } from "./api";
 import { zuWizardSchritt } from "./logik";
 import { PlanWizard } from "./PlanWizard";
@@ -22,6 +23,8 @@ export function PlanUpdateHinweis({
   version?: number;
   onGeschlossen?: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [stand, setStand] = useState<PlanAenderungen | null>(null);
   const [offen, setOffen] = useState(false);
   const [laeuft, setLaeuft] = useState(false);
@@ -83,7 +86,12 @@ export function PlanUpdateHinweis({
       {zeige && stand && (
         <aside className="plan-update-hinweis" role="status" data-testid="plan-update-hinweis">
           <div className="plan-update-text">
-            <strong>Anscheinend hat sich etwas geändert — sollen wir kurz den Plan updaten?</strong>
+            <strong>
+              {t(
+                "Anscheinend hat sich etwas geändert — sollen wir kurz den Plan updaten?",
+                "Looks like something changed — should we briefly update the plan?",
+              )}
+            </strong>
             {stand.gruende.length > 0 && (
               <span className="klein gedaempft">{stand.gruende.map((g) => g.titel).join(" · ")}</span>
             )}
@@ -102,10 +110,10 @@ export function PlanUpdateHinweis({
                 setOffen(true);
               }}
             >
-              Plan updaten
+              {t("Plan updaten", "Update plan")}
             </button>
             <button type="button" className="verweis" disabled={laeuft} onClick={() => void spaeter()}>
-              Später
+              {t("Später", "Later")}
             </button>
           </div>
         </aside>

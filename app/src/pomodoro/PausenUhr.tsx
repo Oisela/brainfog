@@ -142,6 +142,7 @@ export function PausenUhr({ gesperrt }: Props) {
   };
   const fokusMin = manuPause && manu.modus === "fokus" ? Math.round(manu.gearbeitetMs / 60_000) : 0;
   const daten = erfolg === "fehler" ? null : erfolg;
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <>
       {ansage}
@@ -151,7 +152,7 @@ export function PausenUhr({ gesperrt }: Props) {
         schleier={false}
         fangTasten
         className="pause-flaeche"
-        label="Pause"
+        label={t("Pause", "Break")}
         data-testid="pause-flaeche"
         fokusAuf={flaeche}
         onClick={beende}
@@ -159,24 +160,31 @@ export function PausenUhr({ gesperrt }: Props) {
       >
         <PausenBaum fortschritt={fortschritt} />
         <p className="pause-rest" role="timer" aria-live="off">
-          Pause · noch {restText(restMs)}
+          {t(`Pause · noch ${restText(restMs)}`, `Break · ${restText(restMs)} left`)}
         </p>
         {fokusMin > 0 && (
           <p className="pause-fokus-info">
-            {fokusMin} min Fokus → {pauseDauerText(manu.pauseZielMs)} Pause
+            {t(
+              `${fokusMin} min Fokus → ${pauseDauerText(manu.pauseZielMs)} Pause`,
+              `${fokusMin} min focus → ${pauseDauerText(manu.pauseZielMs)} break`,
+            )}
           </p>
         )}
         <div role="status" className="pause-erfolg">
           {daten && (
             <>
-              <p className="pause-satz">{daten.satz ?? "Zeit zum Durchatmen."}</p>
-              <p className="pause-allein">{daten.allein} allein heute</p>
+              <p className="pause-satz">{daten.satz ?? t("Zeit zum Durchatmen.", "Time to take a breath.")}</p>
+              <p className="pause-allein">{t(`${daten.allein} allein heute`, `${daten.allein} solo today`)}</p>
             </>
           )}
-          {erfolg === "fehler" && <p className="pause-satz">Dein Fortschritt konnte gerade nicht geladen werden.</p>}
+          {erfolg === "fehler" && (
+            <p className="pause-satz">
+              {t("Dein Fortschritt konnte gerade nicht geladen werden.", "Could not load your progress right now.")}
+            </p>
+          )}
         </div>
         <button type="button" className="pause-knopf">
-          Pause beenden
+          {t("Pause beenden", "End break")}
           <kbd>Esc</kbd>
         </button>
       </Dialog>

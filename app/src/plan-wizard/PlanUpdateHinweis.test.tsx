@@ -163,4 +163,22 @@ describe("PlanUpdateHinweis", () => {
     });
     expect(document.querySelector("[data-testid='plan-update-hinweis']")).toBeNull();
   });
+
+  it("renders English banner copy and buttons when app language is EN (EN-07)", async () => {
+    const { setzeAppSprache } = await import("../einstellungen/appSprache");
+    setzeAppSprache("en");
+    try {
+      const { api } = fakeApi();
+      wurzel = document.createElement("div");
+      document.body.append(wurzel);
+      root = createRoot(wurzel);
+      await act(async () => root!.render(<PlanUpdateHinweis api={api} />));
+      const hinweis = document.querySelector("[data-testid='plan-update-hinweis']")!;
+      expect(hinweis.textContent).toContain("Looks like something changed — should we briefly update the plan?");
+      expect(hinweis.textContent).toContain("Update plan");
+      expect(hinweis.textContent).toContain("Later");
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
 });

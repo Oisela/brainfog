@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import type { FachZeile } from "../api";
 import { Haken } from "../design/Tinte";
+import { appLocale, leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import type { Aufnahme } from "../sprache/aufnahme";
 import type { FreiApi } from "../tutor/frei/api";
@@ -12,60 +13,75 @@ import { fachVon, GrundChips, inLernreihenfolge, postenVon, wochenText } from ".
 // weighed; the talk beside it; the bar with input, dictation, "Lassen" and "Übernehmen" stays at
 // the bottom. Nothing changes without his click.
 
-export const zahl = (n: number) => n.toLocaleString("de-AT", { maximumFractionDigits: 1 });
+export const zahl = (n: number, sprache: AppSprache = leseAppSprache()) =>
+  n.toLocaleString(appLocale(sprache), { maximumFractionDigits: 1 });
 
 /** "½ Tag", "1 Tag", "1½ Tage" on half days. */
-export function tage(n: number): string {
+export function tage(n: number, sprache: AppSprache = leseAppSprache()): string {
   const halbe = Math.round(n * 2);
   const z = `${Math.floor(halbe / 2) || (halbe % 2 ? "" : "0")}${halbe % 2 ? "½" : ""}`;
-  return `${z} ${halbe <= 2 && halbe > 0 ? "Tag" : "Tage"}`;
+  const einzahl = halbe <= 2 && halbe > 0;
+  return `${z} ${sprache === "en" ? (einzahl ? "day" : "days") : einzahl ? "Tag" : "Tage"}`;
 }
 
 /** How full a week is, in words and without alarm: "1 Tag zu viel · 3,5 von 2,5". */
-export function lageText(a: WochenAuslastung): string {
-  const von = `${zahl(a.verplant)} von ${zahl(a.verfuegbar)}`;
-  if (a.lage === "frei") return "frei";
-  if (a.lage === "ueberbucht") return `${tage(a.zu_viel)} zu viel · ${von}`;
-  if (a.lage === "puffer") return `${tage(a.puffer)} Puffer · ${von}`;
-  return `voll · ${von}`;
+export function lageText(a: WochenAuslastung, sprache: AppSprache = leseAppSprache()): string {
+  const von =
+    sprache === "en"
+      ? `${zahl(a.verplant, sprache)} of ${zahl(a.verfuegbar, sprache)}`
+      : `${zahl(a.verplant, sprache)} von ${zahl(a.verfuegbar, sprache)}`;
+  if (a.lage === "frei") return uebersetze(sprache, "frei", "free");
+  if (a.lage === "ueberbucht") {
+    return sprache === "en" ? `${tage(a.zu_viel, sprache)} over · ${von}` : `${tage(a.zu_viel, sprache)} zu viel · ${von}`;
+  }
+  if (a.lage === "puffer") {
+    return sprache === "en" ? `${tage(a.puffer, sprache)} buffer · ${von}` : `${tage(a.puffer, sprache)} Puffer · ${von}`;
+  }
+  return sprache === "en" ? `full · ${von}` : `voll · ${von}`;
 }
 
-const ART: Record<Tagesart, string> = { ganz: "ganz", halb: "halb", frei: "frei", reise: "Reisetag" };
-const KURZ = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+const ART_DE: Record<Tagesart, string> = { ganz: "ganz", halb: "halb", frei: "frei", reise: "Reisetag" };
+const ART_EN: Record<Tagesart, string> = { ganz: "full", halb: "half", frei: "off", reise: "travel day" };
+const KURZ_DE = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+const KURZ_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-function tagText(iso: string): string {
+function tagText(iso: string, sprache: AppSprache = leseAppSprache()): string {
   const [j, m, t] = iso.split("-").map(Number);
   const d = new Date(j, m - 1, t);
-  return `${KURZ[d.getDay()]} ${t}. ${m}.`;
+  if (sprache === "en") return `${KURZ_EN[d.getDay()]} ${m}/${t}`;
+  return `${KURZ_DE[d.getDay()]} ${t}. ${m}.`;
 }
 
 /** One bar: each subject's share, the mark at the available learning days. */
 function Last({ titel, a, faecher }: { titel: string; a: WochenAuslastung; faecher: readonly FachZeile[] }) {
+  const [sprache] = useAppSprache();
   const breite = Math.max(a.verplant, a.verfuegbar, 0.5);
   return (
     <div className="plan-last">
       <span className="klein gedaempft">{titel}</span>
-      <div className="plan-last-balken" role="img" aria-label={`${titel}: ${lageText(a)}`}>
+      <div className="plan-last-balken" role="img" aria-label={`${titel}: ${lageText(a, sprache)}`}>
         {a.faecher
           .filter((f) => f.lerntage > 0)
           .map((f) => {
             const fach = fachVon(faecher, f.fach);
             return (
               <i key={f.fach} style={{ width: `${(100 * f.lerntage) / breite}%`, background: fach?.farbe } as CSSProperties}>
-                {fach?.name} {zahl(f.lerntage)}
+                {fach?.name} {zahl(f.lerntage, sprache)}
               </i>
             );
           })}
         <u style={{ left: `${(100 * a.verfuegbar) / breite}%` } as CSSProperties} />
       </div>
-      <span className="klein">{lageText(a)}</span>
+      <span className="klein">{lageText(a, sprache)}</span>
     </div>
   );
 }
 
 function Aenderung({ a, titel, faecher, gruende }: { a: PostenAenderung; titel: Record<string, string>; faecher: readonly FachZeile[]; gruende?: readonly string[] }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const p = postenVon(a);
-  const name = titel[p.id] ?? p.text ?? "Posten";
+  const name = titel[p.id] ?? p.text ?? t("Posten", "Item");
   const fach = fachVon(faecher, a.art === "verschoben" ? a.nach_fach : a.fach);
   const marke = fach && <b style={{ color: fach.farbe } as CSSProperties}>{fach.name} </b>;
   if (a.art === "verschoben") {
@@ -77,14 +93,21 @@ function Aenderung({ a, titel, faecher, gruende }: { a: PostenAenderung; titel: 
           {name}
         </span>
         <span className="klein gedaempft">
-          Woche {wochenText(a.von_woche)} → Woche {wochenText(a.nach_woche)}
+          {t(
+            `Woche ${wochenText(a.von_woche, sprache)} → Woche ${wochenText(a.nach_woche, sprache)}`,
+            `Week ${wochenText(a.von_woche, sprache)} → Week ${wochenText(a.nach_woche, sprache)}`,
+          )}
         </span>
         <GrundChips gruende={gruende} />
       </li>
     );
   }
   const zeichen = { hinzugefuegt: "+", entfernt: "–", geaendert: "~" }[a.art];
-  const wort = { hinzugefuegt: "neu", entfernt: "fällt weg", geaendert: "geändert" }[a.art];
+  const wort = {
+    hinzugefuegt: t("neu", "new"),
+    entfernt: t("fällt weg", "removed"),
+    geaendert: t("geändert", "changed"),
+  }[a.art];
   return (
     <li>
       <span className="plan-z">{zeichen}</span>
@@ -93,7 +116,7 @@ function Aenderung({ a, titel, faecher, gruende }: { a: PostenAenderung; titel: 
         {name}
       </span>
       <span className="klein gedaempft">
-        {wort} · Woche {wochenText(a.woche)}
+        {wort} · {t(`Woche ${wochenText(a.woche, sprache)}`, `Week ${wochenText(a.woche, sprache)}`)}
       </span>
       <GrundChips gruende={gruende} />
     </li>
@@ -124,6 +147,9 @@ export function PlanTutor({
   /** Back to the weeks with what happened. */
   onZurueck: (meldung: string | null) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const artMap = sprache === "en" ? ART_EN : ART_DE;
   const [eingabe, setEingabe] = useState("");
   const [gespraech, setGespraech] = useState<Nachricht[]>([]);
   const [denkt, setDenkt] = useState(false);
@@ -152,8 +178,8 @@ export function PlanTutor({
     setFehler(null);
     setDenkt(true);
     setGespraech((g) => [...g, { von: "ich", text }, { von: "er", text: "" }]);
-    const zeige = (t: string) => {
-      if (aktivRef.current) setGespraech((g) => [...g.slice(0, -1), { von: "er", text: t }]);
+    const zeige = (txt: string) => {
+      if (aktivRef.current) setGespraech((g) => [...g.slice(0, -1), { von: "er", text: txt }]);
     };
     let bisher = "";
     try {
@@ -180,7 +206,11 @@ export function PlanTutor({
       await api.entscheiden(v.id, uebernehmen);
       await onNeu();
       if (!aktivRef.current) return;
-      onZurueck(uebernehmen ? "Plan geändert, steht im Verlauf des Plans." : "Nichts geändert.");
+      onZurueck(
+        uebernehmen
+          ? t("Plan geändert, steht im Verlauf des Plans.", "Plan updated; recorded in the plan history.")
+          : t("Nichts geändert.", "Nothing changed."),
+      );
     } catch (err) {
       if (!aktivRef.current) return;
       setFehler(String(err));
@@ -194,18 +224,28 @@ export function PlanTutor({
     <section className="plan-tutor">
       <p>
         <button type="button" className="verweis" onClick={() => onZurueck(null)}>
-          ← Zurück zum Plan
+          {t("← Zurück zum Plan", "← Back to plan")}
         </button>
       </p>
-      <p className="klein gedaempft">{v ? (v.quelle === "app" ? "Vorschlag der App" : "Vorschlag des Tutors") : "Mit dem Tutor planen"}</p>
+      <p className="klein gedaempft">
+        {v
+          ? v.quelle === "app"
+            ? t("Vorschlag der App", "App suggestion")
+            : t("Vorschlag des Tutors", "Tutor suggestion")
+          : t("Mit dem Tutor planen", "Plan with tutor")}
+      </p>
       <h1>
         {v?.vergleich.neu ? (
           <>
-            Neuer <em className="titelwort">Plan</em>
+            {t("Neuer", "New")} <em className="titelwort">{t("Plan", "plan")}</em>
           </>
         ) : erste ? (
           <>
-            Woche <em className="titelwort">{wochenText(erste.ab)}</em>
+            {t("Woche", "Week")} <em className="titelwort">{wochenText(erste.ab, sprache)}</em>
+          </>
+        ) : sprache === "en" ? (
+          <>
+            What should <em className="titelwort">change</em>?
           </>
         ) : (
           <>
@@ -216,27 +256,40 @@ export function PlanTutor({
       {v?.grund && <p className="gedaempft">{v.grund}</p>}
       <div className="plan-tutor-zwei">
         <div>
-          {!v && <p className="gedaempft">Schreib oder diktiere unten, was sich ändern soll. Der Tutor zeigt dir dann vorher und nachher.</p>}
+          {!v && (
+            <p className="gedaempft">
+              {t(
+                "Schreib oder diktiere unten, was sich ändern soll. Der Tutor zeigt dir dann vorher und nachher.",
+                "Type or dictate below what should change. The tutor will show you before and after.",
+              )}
+            </p>
+          )}
           {v && (
             <>
-              <h2>Wie voll ist die Woche?</h2>
+              <h2>{t("Wie voll ist die Woche?", "How full is the week?")}</h2>
               {v.vergleich.wochen.map((w) => (
                 <div key={w.ab} className="plan-tutor-woche">
-                  {v.vergleich.wochen.length > 1 && <p className="klein">Woche {wochenText(w.ab)}</p>}
-                  {w.vorher && <Last titel="bisher" a={w.vorher} faecher={faecher} />}
-                  {w.ohne_aenderung && <Last titel="ohne Änderung" a={w.ohne_aenderung} faecher={faecher} />}
-                  {w.nachher && <Last titel="Vorschlag" a={w.nachher} faecher={faecher} />}
-                  {w.art === "entfernt" && <p className="klein gedaempft">Diese Woche fällt aus dem Plan.</p>}
+                  {v.vergleich.wochen.length > 1 && (
+                    <p className="klein">{t(`Woche ${wochenText(w.ab, sprache)}`, `Week ${wochenText(w.ab, sprache)}`)}</p>
+                  )}
+                  {w.vorher && <Last titel={t("bisher", "before")} a={w.vorher} faecher={faecher} />}
+                  {w.ohne_aenderung && <Last titel={t("ohne Änderung", "without change")} a={w.ohne_aenderung} faecher={faecher} />}
+                  {w.nachher && <Last titel={t("Vorschlag", "proposal")} a={w.nachher} faecher={faecher} />}
+                  {w.art === "entfernt" && (
+                    <p className="klein gedaempft">
+                      {t("Diese Woche fällt aus dem Plan.", "This week is removed from the plan.")}
+                    </p>
+                  )}
                 </div>
               ))}
-              <h2>Was sich ändert</h2>
+              <h2>{t("Was sich ändert", "What changes")}</h2>
               <ul className="home-liste plan-aenderungen">
                 {v.vergleich.wochen.flatMap((w) =>
-                  (w.tage_geaendert ?? []).map((t) => (
-                    <li key={t.tag}>
+                  (w.tage_geaendert ?? []).map((tg) => (
+                    <li key={tg.tag}>
                       <span className="plan-z">→</span>
                       <span>
-                        {tagText(t.tag)}: {ART[t.vorher]} → {ART[t.nachher]}
+                        {tagText(tg.tag, sprache)}: {artMap[tg.vorher]} → {artMap[tg.nachher]}
                       </span>
                     </li>
                   )),
@@ -253,16 +306,16 @@ export function PlanTutor({
               </ul>
               {(v.bedacht?.length || v.nachteile?.length || v.hinweis) && (
                 <>
-                  <h2>Was er bedacht hat</h2>
+                  <h2>{t("Was er bedacht hat", "What it considered")}</h2>
                   <ul className="home-liste">
-                    {(v.bedacht ?? []).map((t) => (
-                      <li key={t}>
-                        <Haken /> <span>{t}</span>
+                    {(v.bedacht ?? []).map((txt) => (
+                      <li key={txt}>
+                        <Haken /> <span>{txt}</span>
                       </li>
                     ))}
-                    {(v.nachteile ?? []).map((t) => (
-                      <li key={t}>
-                        <span className="plan-z">!</span> <span>{t}</span>
+                    {(v.nachteile ?? []).map((txt) => (
+                      <li key={txt}>
+                        <span className="plan-z">!</span> <span>{txt}</span>
                       </li>
                     ))}
                   </ul>
@@ -273,7 +326,7 @@ export function PlanTutor({
           )}
         </div>
         <div className="plan-chat" aria-live="polite">
-          <p className="klein gedaempft">Gespräch</p>
+          <p className="klein gedaempft">{t("Gespräch", "Conversation")}</p>
           {gespraech.map((n, i) => (
             <p key={i} className={`plan-blase plan-blase-${n.von}`}>
               {n.text || "…"}
@@ -290,8 +343,8 @@ export function PlanTutor({
         <input
           ref={feldRef}
           data-testid="plan-tutor-eingabe"
-          aria-label="Was soll anders sein?"
-          placeholder="Schreib oder diktiere, was anders sein soll …"
+          aria-label={t("Was soll anders sein?", "What should change?")}
+          placeholder={t("Schreib oder diktiere, was anders sein soll …", "Type or dictate what should change …")}
           value={eingabe}
           onChange={(e) => setEingabe(e.target.value)}
           disabled={denkt}
@@ -299,31 +352,31 @@ export function PlanTutor({
         <FeldDiktat feld={feldRef} wert={eingabe} onWert={setEingabe} deaktiviert={denkt} aufnahme={aufnahme} />
         <button
           type="submit"
-          title="Plan-Wunsch an den Tutor senden"
-          aria-label="Senden"
+          title={t("Plan-Wunsch an den Tutor senden", "Send plan request to tutor")}
+          aria-label={t("Senden", "Send")}
           disabled={denkt || !eingabe.trim()}
         >
-          Senden
+          {t("Senden", "Send")}
         </button>
         <span className="plan-trenn" />
         <button
           type="button"
-          title="Vorschlag verwerfen und Plan unverändert lassen"
-          aria-label="Lassen"
+          title={t("Vorschlag verwerfen und Plan unverändert lassen", "Discard proposal and keep plan unchanged")}
+          aria-label={t("Lassen", "Keep as is")}
           disabled={!v}
           onClick={() => void entscheiden(false)}
         >
-          Lassen
+          {t("Lassen", "Keep as is")}
         </button>
         <button
           type="button"
           className="primaer"
-          title="Vorschlag in den Semesterplan übernehmen"
-          aria-label="Übernehmen"
+          title={t("Vorschlag in den Semesterplan übernehmen", "Apply proposal to semester plan")}
+          aria-label={t("Übernehmen", "Apply")}
           disabled={!v}
           onClick={() => void entscheiden(true)}
         >
-          Übernehmen
+          {t("Übernehmen", "Apply")}
         </button>
       </form>
     </section>

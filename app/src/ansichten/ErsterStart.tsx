@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { VerbindungTesten } from "../tutor/VerbindungTesten";
 import { neueVerbindung, tauriVerbindungenApi, type VerbindungenApi, type VerbindungenStand } from "../tutor/verbindungen";
 import { claudeBereit, dateienApi, nurClaude, type DateiVault, type Eingerichtet } from "./ersterStartLogik";
@@ -24,6 +25,8 @@ const name = (pfad: string) => pfad.split(/[\\/]/).filter(Boolean).at(-1) ?? pfa
  * ticks wait for "Weiter", so "Keine" can undo "Alle".
  */
 export function ErsterStart({ seite: start = 1, onFertig, api = dateienApi, verbindungen = tauriVerbindungenApi }: Props) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [seite, setSeite] = useState<1 | 2 | 3>(start);
   const [gewaehlt, setGewaehlt] = useState<Gewaehlt[]>([]);
   const [anderswo, setAnderswo] = useState<DateiVault[]>([]);
@@ -48,7 +51,7 @@ export function ErsterStart({ seite: start = 1, onFertig, api = dateienApi, verb
   }, [api, start]);
 
   async function hinzufuegen() {
-    const pfad = await open({ directory: true, title: "Ordner als Vault wählen" });
+    const pfad = await open({ directory: true, title: t("Ordner als Vault wählen", "Choose folder as vault") });
     if (typeof pfad !== "string") return;
     try {
       const e = await api.einrichten(pfad);
@@ -56,7 +59,9 @@ export function ErsterStart({ seite: start = 1, onFertig, api = dateienApi, verb
       setAnderswo((a) => a.filter((d) => d.id !== e.id));
       setFehler(null);
     } catch (e) {
-      setFehler(`Ordner konnte nicht hinzugefügt werden: ${String(e)}`);
+      setFehler(
+        t(`Ordner konnte nicht hinzugefügt werden: ${String(e)}`, `Could not add folder: ${String(e)}`),
+      );
     }
   }
 
@@ -97,7 +102,9 @@ export function ErsterStart({ seite: start = 1, onFertig, api = dateienApi, verb
       setFehler(null);
       setSeite(3);
     } catch (e) {
-      setFehler(`Cortex konnte nicht gesetzt werden: ${String(e)}`);
+      setFehler(
+        t(`Cortex konnte nicht gesetzt werden: ${String(e)}`, `Could not set Cortex: ${String(e)}`),
+      );
     } finally {
       setLaeuft(false);
     }
@@ -113,32 +120,34 @@ export function ErsterStart({ seite: start = 1, onFertig, api = dateienApi, verb
 
   return (
     <main className="start erster-start" data-testid={`erster-start-${seite}`}>
-      {start === 1 && <p className="etikett">Schritt {seite} von 3</p>}
+      {start === 1 && <p className="etikett">{t(`Schritt ${seite} von 3`, `Step ${seite} of 3`)}</p>}
       {seite === 1 && (
         <>
-          <h1>Wo sind deine Vaults?</h1>
+          <h1>{t("Wo sind deine Vaults?", "Where are your vaults?")}</h1>
           {gewaehlt.length > 0 && (
             <ul className="es-liste">
               {gewaehlt.map((g) => (
                 <li key={g.id}>
                   <span className="mono">{g.pfad}</span>
-                  {g.schon_bekannt && <span className="gedaempft klein">schon eingerichtet</span>}
+                  {g.schon_bekannt && (
+                    <span className="gedaempft klein">{t("schon eingerichtet", "already set up")}</span>
+                  )}
                   {frage === g.id ? (
                     <>
                       <button type="button" onClick={() => void entfernen(g.id)}>
-                        Auf allen Geräten entfernen
+                        {t("Auf allen Geräten entfernen", "Remove on all devices")}
                       </button>
                       <button type="button" onClick={() => setFrage(null)}>
-                        Behalten
+                        {t("Behalten", "Keep")}
                       </button>
                     </>
                   ) : (
                     <button
                       type="button"
                       onClick={() => (g.schon_bekannt ? setFrage(g.id) : void entfernen(g.id))}
-                      aria-label={`${name(g.pfad)} entfernen`}
+                      aria-label={t(`${name(g.pfad)} entfernen`, `Remove ${name(g.pfad)}`)}
                     >
-                      Entfernen
+                      {t("Entfernen", "Remove")}
                     </button>
                   )}
                 </li>
@@ -147,33 +156,39 @@ export function ErsterStart({ seite: start = 1, onFertig, api = dateienApi, verb
           )}
           {anderswo.length > 0 && (
             <p className="gedaempft klein">
-              Auf einem anderen Gerät eingerichtet: {anderswo.map((d) => d.name).join(", ")}. Wähle hier seinen Ordner.
+              {t(
+                `Auf einem anderen Gerät eingerichtet: ${anderswo.map((d) => d.name).join(", ")}. Wähle hier seinen Ordner.`,
+                `Set up on another device: ${anderswo.map((d) => d.name).join(", ")}. Choose its folder here.`,
+              )}
             </p>
           )}
           <p>
             <button type="button" onClick={() => void hinzufuegen()} autoFocus>
-              Ordner hinzufügen
+              {t("Ordner hinzufügen", "Add folder")}
             </button>
           </p>
           <Fuss fehler={fehler}>
             <button type="button" className="primaer" disabled={gewaehlt.length === 0 || laeuft} onClick={() => void weiterZuCortex()}>
-              Weiter
+              {t("Weiter", "Next")}
             </button>
           </Fuss>
         </>
       )}
       {seite === 2 && (
         <>
-          <h1>Welche Ordner sind Cortex?</h1>
+          <h1>{t("Welche Ordner sind Cortex?", "Which folders are Cortex?")}</h1>
           <p className="gedaempft klein">
-            Ein Cortex ist ein Lernordner, für den die App Themen, Lektionen und Karten anlegt; andere Ordner bleiben nur sichtbar.
+            {t(
+              "Ein Cortex ist ein Lernordner, für den die App Themen, Lektionen und Karten anlegt; andere Ordner bleiben nur sichtbar.",
+              "A Cortex is a learning folder where the app creates topics, lessons, and cards; other folders remain visible only.",
+            )}
           </p>
           <p className="zeile-knoepfe">
             <button type="button" onClick={() => setCortex(new Set(alle))}>
-              Alle
+              {t("Alle", "All")}
             </button>
             <button type="button" onClick={() => setCortex(new Set())}>
-              Keine
+              {t("Keine", "None")}
             </button>
           </p>
           {gewaehlt
@@ -182,7 +197,9 @@ export function ErsterStart({ seite: start = 1, onFertig, api = dateienApi, verb
               <section key={g.id} aria-labelledby={`es-${g.id}`}>
                 <h2 id={`es-${g.id}`}>{name(g.pfad)}</h2>
                 {ordner[g.id].length === 0 ? (
-                  <p className="gedaempft">Keine Ordner auf der obersten Ebene.</p>
+                  <p className="gedaempft">
+                    {t("Keine Ordner auf der obersten Ebene.", "No folders at the top level.")}
+                  </p>
                 ) : (
                   <ul className="es-liste">
                     {ordner[g.id].map((o) => {
@@ -202,10 +219,10 @@ export function ErsterStart({ seite: start = 1, onFertig, api = dateienApi, verb
             ))}
           <Fuss fehler={fehler}>
             <button type="button" onClick={() => setSeite(1)}>
-              Zurück
+              {t("Zurück", "Back")}
             </button>
             <button type="button" className="primaer" disabled={laeuft} onClick={() => void cortexSetzen()}>
-              Weiter
+              {t("Weiter", "Next")}
             </button>
           </Fuss>
         </>
@@ -235,6 +252,8 @@ function Fuss({ fehler, children }: { fehler: string | null; children: ReactNode
 
 /** Subscription, Anthropic API key, and OpenRouter (1-Key all-in-one) side by side. Skippable: "Fertig" always works. */
 function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (ok: boolean) => void }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [stand, setStand] = useState<VerbindungenStand | null>(null);
   const [key, setKey] = useState("");
   const [orKey, setOrKey] = useState("");
@@ -284,7 +303,14 @@ function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (o
       return aktualisiert;
     }
     const wahl = s.arten.find((a) => a.art === art);
-    if (!wahl) throw new Error("Diese Art ist in dieser Fassung der App nicht eingebaut.");
+    if (!wahl) {
+      throw new Error(
+        t(
+          "Diese Art ist in dieser Fassung der App nicht eingebaut.",
+          "This connection type is not included in this build of the app.",
+        ),
+      );
+    }
     const basis = neueVerbindung(wahl, s.daten.verbindungen);
     const v = modelle ? { ...basis, modelle: { ...basis.modelle, ...modelle } } : basis;
     const tutoren = freiBereit(s) ? d.tutoren : { ...d.tutoren, frei: v.id };
@@ -308,9 +334,9 @@ function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (o
 
   const zustand = (art: string) =>
     stand && claudeBereit(stand, art) ? (
-      <span className="status status-geloest">Verbunden</span>
+      <span className="status status-geloest">{t("Verbunden", "Connected")}</span>
     ) : (
-      <span className="status status-offen">Nicht verbunden</span>
+      <span className="status status-offen">{t("Nicht verbunden", "Not connected")}</span>
     );
   const abo = stand?.arten.some((a) => a.art === "claude-abo") ?? false;
   const aboDa = stand?.daten.verbindungen.some((v) => v.art === "claude-abo") ?? false;
@@ -321,27 +347,32 @@ function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (o
 
   return (
     <>
-      <h1>Claude verbinden</h1>
+      <h1>{t("Claude verbinden", "Connect Claude")}</h1>
       {stand?.kaputt ? (
         <p className="fehler">
-          Die Verbindungen lassen sich nicht lesen ({stand.kaputt}). Lege sie unter Einstellungen › Verbindungen neu an.
+          {t(
+            `Die Verbindungen lassen sich nicht lesen (${stand.kaputt}). Lege sie unter Einstellungen › Verbindungen neu an.`,
+            `Connections could not be read (${stand.kaputt}). Recreate them under Settings › Connections.`,
+          )}
         </p>
       ) : (
         <div className="es-wahl">
           <section className="karte stapel" aria-labelledby="es-abo">
-            <h2 id="es-abo">Abo</h2>
+            <h2 id="es-abo">{t("Abo", "Subscription")}</h2>
             {zustand("claude-abo")}
             {aboDa && <Testen api={api} stand={stand} art="claude-abo" />}
             {!stand || aboDa ? null : abo ? (
               <button type="button" onClick={() => void verbinde("claude-abo")}>
-                Abo verbinden
+                {t("Abo verbinden", "Connect subscription")}
               </button>
             ) : (
-              <p className="gedaempft klein">In dieser Fassung der App nicht eingebaut.</p>
+              <p className="gedaempft klein">
+                {t("In dieser Fassung der App nicht eingebaut.", "Not included in this build of the app.")}
+              </p>
             )}
           </section>
           <section className="karte stapel" aria-labelledby="es-api">
-            <h2 id="es-api">API-Schlüssel</h2>
+            <h2 id="es-api">{t("API-Schlüssel", "API key")}</h2>
             {zustand("anthropic-api")}
             {stand && claudeBereit(stand, "anthropic-api") && <Testen api={api} stand={stand} art="anthropic-api" />}
             {stand && !claudeBereit(stand, "anthropic-api") && (
@@ -358,21 +389,26 @@ function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (o
                   autoComplete="off"
                   spellCheck={false}
                   placeholder="sk-ant-…"
-                  aria-label="API-Schlüssel"
+                  aria-label={t("API-Schlüssel", "API key")}
                   value={key}
                   onChange={(e) => setKey(e.target.value)}
                 />
                 <button type="submit" disabled={!key.trim()}>
-                  Hinterlegen
+                  {t("Hinterlegen", "Save key")}
                 </button>
               </form>
             )}
           </section>
           {openrouterArt && (
             <section className="karte stapel es-openrouter" aria-labelledby="es-openrouter">
-              <h2 id="es-openrouter">OpenRouter (1-Schlüssel-Komplettlösung)</h2>
+              <h2 id="es-openrouter">
+                {t("OpenRouter (1-Schlüssel-Komplettlösung)", "OpenRouter (1-key all-in-one)")}
+              </h2>
               <p className="gedaempft klein">
-                Ein einziger API-Schlüssel für Tutor, Vorbereitung, Korrektur und Einstufung.
+                {t(
+                  "Ein einziger API-Schlüssel für Tutor, Vorbereitung, Korrektur und Einstufung.",
+                  "One API key for tutor, preparation, grading, and placement.",
+                )}
               </p>
               {zustand("openrouter")}
               {stand && claudeBereit(stand, "openrouter") && <Testen api={api} stand={stand} art="openrouter" />}
@@ -387,7 +423,7 @@ function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (o
                   }}
                 >
                   <div className="es-or-raster">
-                    <label htmlFor="es-or-normal">Modell normal</label>
+                    <label htmlFor="es-or-normal">{t("Modell normal", "Standard model")}</label>
                     <div className="or-modell-feld">
                       <input
                         id="es-or-normal"
@@ -395,11 +431,15 @@ function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (o
                         className="mono"
                         autoComplete="off"
                         spellCheck={false}
-                        placeholder="z. B. anthropic/claude-sonnet-4"
+                        placeholder={t("z. B. anthropic/claude-sonnet-4", "e.g. anthropic/claude-sonnet-4")}
                         value={orNormal}
                         onChange={(e) => setOrNormal(e.target.value)}
                       />
-                      <div className="or-presets" role="group" aria-label="Vorlagen für Modell normal">
+                      <div
+                        className="or-presets"
+                        role="group"
+                        aria-label={t("Vorlagen für Modell normal", "Presets for standard model")}
+                      >
                         {openrouterArt.modelle.map((m) => (
                           <button
                             key={m.id}
@@ -413,7 +453,7 @@ function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (o
                         ))}
                       </div>
                     </div>
-                    <label htmlFor="es-or-schnell">Modell schnell</label>
+                    <label htmlFor="es-or-schnell">{t("Modell schnell", "Fast model")}</label>
                     <div className="or-modell-feld">
                       <input
                         id="es-or-schnell"
@@ -421,11 +461,15 @@ function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (o
                         className="mono"
                         autoComplete="off"
                         spellCheck={false}
-                        placeholder="z. B. google/gemini-2.5-flash"
+                        placeholder={t("z. B. google/gemini-2.5-flash", "e.g. google/gemini-2.5-flash")}
                         value={orSchnell}
                         onChange={(e) => setOrSchnell(e.target.value)}
                       />
-                      <div className="or-presets" role="group" aria-label="Vorlagen für Modell schnell">
+                      <div
+                        className="or-presets"
+                        role="group"
+                        aria-label={t("Vorlagen für Modell schnell", "Presets for fast model")}
+                      >
                         {openrouterArt.modelle.map((m) => (
                           <button
                             key={m.id}
@@ -447,12 +491,12 @@ function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (o
                       autoComplete="off"
                       spellCheck={false}
                       placeholder="sk-or-v1-…"
-                      aria-label="OpenRouter API-Schlüssel"
+                      aria-label={t("OpenRouter API-Schlüssel", "OpenRouter API key")}
                       value={orKey}
                       onChange={(e) => setOrKey(e.target.value)}
                     />
                     <button type="submit" disabled={!orGueltig}>
-                      OpenRouter verbinden
+                      {t("OpenRouter verbinden", "Connect OpenRouter")}
                     </button>
                   </div>
                 </form>
@@ -463,10 +507,17 @@ function ClaudeVerbinden({ api, onFertig }: { api: VerbindungenApi; onFertig: (o
       )}
       <Fuss fehler={fehler}>
         <button type="button" className="primaer" onClick={() => onFertig(stand !== null && claudeBereit(stand))}>
-          Fertig
+          {t("Fertig", "Done")}
         </button>
       </Fuss>
-      {stand && !claudeBereit(stand) && <p className="gedaempft klein">Geht auch später, dann erinnert dich oben ein Hinweis.</p>}
+      {stand && !claudeBereit(stand) && (
+        <p className="gedaempft klein">
+          {t(
+            "Geht auch später, dann erinnert dich oben ein Hinweis.",
+            "You can also do this later; a banner at the top will remind you.",
+          )}
+        </p>
+      )}
     </>
   );
 }

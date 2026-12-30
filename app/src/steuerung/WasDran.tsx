@@ -1,3 +1,4 @@
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { useNavigation } from "../layout/navigation";
 import type { Schwaeche, SteuerLage, SteuerZiel } from "./api";
 import { Formeltext } from "../markdown/Formeltext";
@@ -14,11 +15,11 @@ interface Props {
   vorher?: () => void;
 }
 
-const HAKT_WORT: Record<Schwaeche["hakt"], string | null> = {
-  verstaendnis: "Verständnis",
-  fluechtigkeit: "Flüchtigkeit",
-  offen: null,
-};
+function haktWort(hakt: Schwaeche["hakt"], sprache: AppSprache): string | null {
+  if (hakt === "verstaendnis") return uebersetze(sprache, "Verständnis", "Understanding");
+  if (hakt === "fluechtigkeit") return uebersetze(sprache, "Flüchtigkeit", "Careless slip");
+  return null;
+}
 
 function gleich(a: SteuerZiel, b: SteuerZiel): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -29,6 +30,8 @@ function gleich(a: SteuerZiel, b: SteuerZiel): boolean {
  * something that happened: no grade, no score, and nothing at all without evidence.
  */
 export function WasDran({ lage, ebene = "h2", ruhig, vorher }: Props) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const { oeffne, fehler } = useZielOeffnen(vorher);
   const { oeffneKnoten } = useNavigation();
   const Kopf = ebene;
@@ -45,12 +48,12 @@ export function WasDran({ lage, ebene = "h2", ruhig, vorher }: Props) {
   return (
     <div className="was-dran" data-testid="was-dran">
       {lage.schwaechen.length > 0 && (
-        <section aria-label="Wo es noch hakt">
-          <Kopf>Wo es noch hakt</Kopf>
+        <section aria-label={t("Wo es noch hakt", "Where it still sticks")}>
+          <Kopf>{t("Wo es noch hakt", "Where it still sticks")}</Kopf>
           <ul className="was-dran-liste">
             {lage.schwaechen.map((s, i) => {
               const name = zielName(s.ziel);
-              const art = HAKT_WORT[s.hakt];
+              const art = haktWort(s.hakt, sprache);
               return (
                 <li key={s.thema} className="was-dran-zeile" data-testid="schwaeche">
                   <div className="was-dran-text">
@@ -65,15 +68,15 @@ export function WasDran({ lage, ebene = "h2", ruhig, vorher }: Props) {
                     ))}
                     {s.notizen.map((n) => (
                       <p key={n} className="klein">
-                        Deine Notiz: {n}
+                        {t(`Deine Notiz: ${n}`, `Your note: ${n}`)}
                       </p>
                     ))}
                     {s.knoten.length > 0 && (
                       <p className="klein gedaempft was-dran-knoten">
-                        Vor allem:{" "}
-                        {s.knoten.map((k, i) => (
+                        {t("Vor allem:", "Especially:")}{" "}
+                        {s.knoten.map((k, j) => (
                           <span key={k.id}>
-                            {i > 0 && ", "}
+                            {j > 0 && ", "}
                             <button className="verweis" onClick={() => oeffneKnoten(k.id)}>
                               {k.titel}
                             </button>
@@ -85,7 +88,7 @@ export function WasDran({ lage, ebene = "h2", ruhig, vorher }: Props) {
                   <div className="was-dran-ziel">
                     {name && <span className="klein gedaempft">{name}</span>}
                     <button className={i === 0 ? "primaer" : undefined} onClick={() => void oeffne(s.ziel)}>
-                      {zielKnopf(s.ziel)}
+                      {zielKnopf(s.ziel, sprache)}
                     </button>
                   </div>
                 </li>
@@ -95,8 +98,10 @@ export function WasDran({ lage, ebene = "h2", ruhig, vorher }: Props) {
         </section>
       )}
       {weitere.length > 0 && (
-        <section aria-label="Danach">
-          <Kopf>{lage.schwaechen.length > 0 ? "Danach" : "Zuerst dran"}</Kopf>
+        <section aria-label={t("Danach", "Up next")}>
+          <Kopf>
+            {lage.schwaechen.length > 0 ? t("Danach", "Up next") : t("Zuerst dran", "First up")}
+          </Kopf>
           <ul className="was-dran-liste">
             {weitere.map((e, i) => (
               <li key={i} className="was-dran-zeile" data-testid="empfehlung">
@@ -109,7 +114,7 @@ export function WasDran({ lage, ebene = "h2", ruhig, vorher }: Props) {
                   <p className="klein gedaempft">{e.warum}</p>
                 </div>
                 <div className="was-dran-ziel">
-                  <button onClick={() => void oeffne(e.ziel)}>{zielKnopf(e.ziel)}</button>
+                  <button onClick={() => void oeffne(e.ziel)}>{zielKnopf(e.ziel, sprache)}</button>
                 </div>
               </li>
             ))}
@@ -117,8 +122,8 @@ export function WasDran({ lage, ebene = "h2", ruhig, vorher }: Props) {
         </section>
       )}
       {lage.muster.length > 0 && (
-        <section aria-label="Was sich wiederholt">
-          <Kopf>Was sich wiederholt</Kopf>
+        <section aria-label={t("Was sich wiederholt", "Recurring patterns")}>
+          <Kopf>{t("Was sich wiederholt", "Recurring patterns")}</Kopf>
           <ul className="liste-schlicht">
             {lage.muster.map((m) => (
               <li key={m.typ} className="klein">
@@ -130,7 +135,10 @@ export function WasDran({ lage, ebene = "h2", ruhig, vorher }: Props) {
       )}
       {lage.ohne_thema.length > 0 && (
         <p className="klein gedaempft">
-          {lage.ohne_thema.join(", ")}: kein Thema zugeordnet, daraus lässt sich noch nichts zum Üben ableiten.
+          {t(
+            `${lage.ohne_thema.join(", ")}: kein Thema zugeordnet, daraus lässt sich noch nichts zum Üben ableiten.`,
+            `${lage.ohne_thema.join(", ")}: no topic assigned, so nothing to practice can be derived from this yet.`,
+          )}
         </p>
       )}
       {fehler && (

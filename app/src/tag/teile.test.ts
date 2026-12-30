@@ -21,6 +21,11 @@ describe("wochenText", () => {
     expect(wochenText("2026-12-07")).toBe("7. – 13. 12.");
     expect(wochenText("2026-12-28")).toBe("28. 12. – 3. 1.");
   });
+
+  it("formats English week ranges when sprache is en (EN-07)", () => {
+    expect(wochenText("2026-12-07", "en")).toBe("Dec 7 – 13");
+    expect(wochenText("2026-12-28", "en")).toBe("Dec 28 – Jan 3");
+  });
 });
 
 describe("fachVon", () => {
