@@ -822,6 +822,8 @@ struct Zustand {
     saetze: BTreeMap<u32, String>,
     antworten: Vec<Antwort>,
     ereignisse: usize,
+    /// Lines of the log that are not blank, readable or not.
+    zeilen: usize,
     /// The latest `t` in the log, for the next event to come after it.
     letztes: Option<DateTime<FixedOffset>>,
 }
@@ -1923,10 +1925,12 @@ fn rechnen(zeilen: &[LogZeile]) -> (Zustand, Vec<Gemeldet>) {
         })
     };
     let mut ereignisse = Vec::new();
+    let mut nicht_leer = 0;
     for z in zeilen {
         if z.text.trim().is_empty() {
             continue;
         }
+        nicht_leer += 1;
         if z.text.len() > MAX_ZEILE {
             melde(
                 z,
@@ -1960,6 +1964,7 @@ fn rechnen(zeilen: &[LogZeile]) -> (Zustand, Vec<Gemeldet>) {
     ereignisse.sort_by(|a, b| a.0.cmp(&b.0));
     let mut zustand = Zustand {
         letztes: ereignisse.last().map(|(k, _, _)| k.0),
+        zeilen: nicht_leer,
         ..Zustand::default()
     };
     for (_, z, e) in &ereignisse {
@@ -2583,10 +2588,12 @@ pub fn anhaengen_und_lesen(
     ereignis: Event,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<BrettStand> {
-    fertig(
-        vault,
-        anhaengen_kern(vault, brett, |_, _, _| Ok(vec![ereignis]), jetzt, true)?.1,
-    )
+    // The line is on disk before the caller has its state: until then `Wache` must not judge it.
+    let schreibt = puffer::EigenesSchreiben::beginnen(&finde(vault, brett)?.0);
+    let (_, st) = anhaengen_kern(vault, brett, |_, _, _| Ok(vec![ereignis]), jetzt)?;
+    let st = fertig(vault, st)?;
+    schreibt.merken(&st);
+    Ok(st)
 }
 
 /// [`anhaengen_alle`] with the events made from the state under the lock: a change built on what
@@ -2597,7 +2604,7 @@ fn anhaengen_aus(
     mache: impl FnOnce(&Zustand) -> Result<Vec<Event>>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<(Vec<PathBuf>, BrettStand)> {
-    anhaengen_kern(vault, brett, |_, z, _| mache(z), jetzt, false)
+    anhaengen_kern(vault, brett, |_, z, _| mache(z), jetzt)
 }
 
 /// Like [`anhaengen_aus`], handing `mache` a [`BrettStand`] computed under the board's lock.
@@ -2616,8 +2623,14 @@ pub(super) fn anhaengen_mit_stand(
             mache(&st)
         },
         jetzt,
-        false,
     )
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once in [`anhaengen_kern`] when the line is on disk but not yet remembered.
+    static NACH_SCHREIBEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn anhaengen_kern(
@@ -2625,7 +2638,6 @@ fn anhaengen_kern(
     brett: &str,
     mache: impl FnOnce(&BrettKopf, &Zustand, &[Gemeldet]) -> Result<Vec<Event>>,
     jetzt: DateTime<FixedOffset>,
-    echo_merken: bool,
 ) -> Result<(Vec<PathBuf>, BrettStand)> {
     let geraet = vault.device()?.ok_or(Error::NoDevice)?;
     let (ordner, kopf) = finde(vault, brett)?;
@@ -2667,10 +2679,13 @@ fn anhaengen_kern(
     )?;
     // One call: a block lands whole or not at all, with one sync, and the watch sees it once.
     let pfade = log::append_many(&ordner, &geraet, ereignisse.clone())?;
+    #[cfg(test)]
+    if let Some(f) = NACH_SCHREIBEN.take() {
+        f();
+    }
     // Update the in-memory replay cache under `_sperre` so subsequent reads/appends reuse `zustand`
-    // without re-parsing the log, and record the exact snapshot for `Wache` echo suppression only
-    // when the caller (`anhaengen_und_lesen`) already receives the updated `BrettStand`.
-    puffer::speichern_nach_schreiben(&ordner, &zustand, &gemeldet, echo_merken);
+    // without re-parsing the log.
+    puffer::speichern_nach_schreiben(&ordner, &zustand, &gemeldet);
     kacheln::gelegt_protokollieren(vault, &kopf.id, &ereignisse, jetzt);
     // The checked events come after every line (`t` past the latest), so this is the replay.
     Ok((pfade, stand_aus(&kopf, zustand, gemeldet)))
@@ -2942,6 +2957,7 @@ fn pruefe_eines(
     }
     // The next event of the same batch comes after this one.
     zustand.ereignisse += 1;
+    zustand.zeilen += 1;
     zustand.letztes = Some(t);
     Ok(())
 }
@@ -2990,7 +3006,7 @@ impl Wache {
         let aus = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ist_aus = aus.clone();
         let (vault, id) = (vault.clone(), id.to_string());
-        let ordner_wache = ordner;
+        let nochmal = tx.clone();
         let worker = std::thread::Builder::new()
             .name("lern-brett".into())
             .spawn(move || {
@@ -2998,10 +3014,16 @@ impl Wache {
                     &rx,
                     || ist_aus.load(Ordering::SeqCst),
                     || {
-                        if puffer::echo_ist_eigenes(&ordner_wache) {
-                            return;
+                        let vorher = puffer::echo_nummer(&ordner);
+                        let stand = lesen(&vault, &id);
+                        match puffer::echo_pruefen(&ordner, vorher, stand.as_ref().ok()) {
+                            puffer::Echo::Eigenes => {}
+                            puffer::Echo::Fremd => bei_stand(stand),
+                            // Looked at again after `RUHE`, so nothing foreign is lost.
+                            puffer::Echo::Ueberholt => {
+                                let _ = nochmal.send(());
+                            }
                         }
-                        bei_stand(lesen(&vault, &id));
                     },
                 )
             })
@@ -3386,7 +3408,7 @@ mod puffer {
 
     use sha2::{Digest, Sha256};
 
-    use super::{eintraege, rechnen, Gemeldet, LogZeile, Zustand, DATEI};
+    use super::{eintraege, rechnen, BrettStand, Gemeldet, LogZeile, Zustand};
     use crate::error::{io, Result};
     use crate::{log, Id};
 
@@ -3428,17 +3450,28 @@ mod puffer {
         vollparses: std::collections::HashMap<PathBuf, usize>,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    struct OrdnerSnapshot {
-        brett_md: DateiStempel,
-        brett_md_hash: [u8; 32],
-        log: LogStempel,
-        log_hash: [u8; 32],
+    /// The writes of [`EigenesSchreiben`] to one board.
+    struct EchoEintrag {
+        ordner: PathBuf,
+        /// Grows with every write that begins.
+        nummer: u64,
+        laufend: usize,
+        /// What the last writer got back, until `Wache` reports something else.
+        stand: Option<BrettStand>,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum Echo {
+        /// The caller of `anhaengen_und_lesen` already has this state.
+        Eigenes,
+        Fremd,
+        /// An own write runs or began meanwhile: this state may be half of it, or older.
+        Ueberholt,
     }
 
     static BRETTER: OnceLock<Mutex<BrettPuffer>> = OnceLock::new();
     static PFADE: OnceLock<Mutex<VecDeque<PfadEintrag>>> = OnceLock::new();
-    static ECHOS: OnceLock<Mutex<VecDeque<(PathBuf, OrdnerSnapshot)>>> = OnceLock::new();
+    static ECHOS: OnceLock<Mutex<VecDeque<EchoEintrag>>> = OnceLock::new();
 
     fn lock_mutex<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
         m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -3638,105 +3671,115 @@ mod puffer {
         Ok((zustand, gemeldet))
     }
 
-    fn brett_md_stempel_und_hash(ordner: &Path) -> Option<(DateiStempel, [u8; 32])> {
-        let pfad = ordner.join(DATEI);
-        let meta = std::fs::symlink_metadata(&pfad).ok()?;
-        if !meta.is_file() {
-            return None;
-        }
-        let stempel = stempel_von(&meta)?;
-        let bytes = std::fs::read(&pfad).ok()?;
-        let hash: [u8; 32] = Sha256::digest(&bytes).into();
-        Some((stempel, hash))
-    }
-
-    fn ordner_snapshot(ordner: &Path) -> Option<OrdnerSnapshot> {
-        let (brett_md, brett_md_hash) = brett_md_stempel_und_hash(ordner)?;
-        let (dateien, stempel) = log_dateien_und_stempel(ordner).ok()?;
-        let log = stempel?;
-        let (log_hash, _) = lies_dateien(&dateien, false).ok()?;
-        Some(OrdnerSnapshot {
-            brett_md,
-            brett_md_hash,
-            log,
-            log_hash,
-        })
-    }
-
-    /// Updates the replay cache right after `log::append_many` (under `_sperre`), and either
-    /// records (`echo_merken = true`, `anhaengen_und_lesen`) or clears the `Wache` echo snapshot.
+    /// Updates the replay cache right after `log::append_many` (under `_sperre`).
     pub(super) fn speichern_nach_schreiben(
         ordner: &Path,
         zustand: &Zustand,
         gemeldet: &[Gemeldet],
-        echo_merken: bool,
     ) {
         let Ok((dateien, Some(stempel))) = log_dateien_und_stempel(ordner) else {
             entfernen(ordner);
             return;
         };
-        let Ok((inhalt_hash, _)) = lies_dateien(&dateien, false) else {
+        let Ok((inhalt_hash, roh)) = lies_dateien(&dateien, true) else {
             entfernen(ordner);
             return;
         };
+        // A line that came without the lock (sync, by hand) is not in `zustand`: caching it under
+        // this content would hide the line for good. Logs only grow, so counting finds it.
+        let zeilen = roh
+            .iter()
+            .flat_map(|(_, bytes)| bytes.split(|b| *b == b'\n'))
+            .filter(|z| !String::from_utf8_lossy(z).trim().is_empty())
+            .count();
+        if zeilen != zustand.zeilen {
+            entfernen(ordner);
+            return;
+        }
         let jung = ist_jung(&stempel, SystemTime::now());
         brett_eintragen_in(
             global_bretter(),
             BrettEintrag {
                 ordner: ordner.to_path_buf(),
-                stempel: stempel.clone(),
+                stempel,
                 inhalt_hash,
                 jung,
                 zustand: zustand.clone(),
                 gemeldet: gemeldet.to_vec(),
             },
         );
-        if echo_merken {
-            if let Some((brett_md, brett_md_hash)) = brett_md_stempel_und_hash(ordner) {
-                let snap = OrdnerSnapshot {
-                    brett_md,
-                    brett_md_hash,
-                    log: stempel,
-                    log_hash: inhalt_hash,
-                };
-                let mut echos = lock(&ECHOS);
-                if let Some(pos) = echos.iter().position(|(p, _)| p == ordner) {
-                    echos.remove(pos);
-                } else if echos.len() >= MAX_ECHOS {
-                    echos.pop_front();
-                }
-                echos.push_back((ordner.to_path_buf(), snap));
-                return;
-            }
-        }
-        lock(&ECHOS).retain(|(p, _)| p != ordner);
     }
 
-    /// Returns true strictly when `ordner` still matches the exact snapshot just returned by
-    /// `anhaengen_und_lesen`; clears any stale snapshot otherwise.
-    pub(super) fn echo_ist_eigenes(ordner: &Path) -> bool {
-        let erwartet = {
-            let echos = lock(&ECHOS);
-            echos
-                .iter()
-                .find(|(p, _)| p == ordner)
-                .map(|(_, s)| s.clone())
-        };
-        let Some(erwartet) = erwartet else {
-            return false;
-        };
-        if ordner_snapshot(ordner).as_ref() == Some(&erwartet) {
-            return true;
+    /// An `anhaengen_und_lesen` from before its line is written until its caller's state is known.
+    /// Holds no lock; dropping it (also on an error) ends the write.
+    pub(super) struct EigenesSchreiben(PathBuf);
+
+    impl EigenesSchreiben {
+        pub(super) fn beginnen(ordner: &Path) -> Self {
+            let mut echos = lock(&ECHOS);
+            if let Some(e) = echos.iter_mut().find(|e| e.ordner == ordner) {
+                e.nummer += 1;
+                e.laufend += 1;
+            } else {
+                if echos.len() >= MAX_ECHOS {
+                    if let Some(pos) = echos.iter().position(|e| e.laufend == 0) {
+                        echos.remove(pos);
+                    }
+                }
+                echos.push_back(EchoEintrag {
+                    ordner: ordner.to_path_buf(),
+                    nummer: 1,
+                    laufend: 1,
+                    stand: None,
+                });
+            }
+            Self(ordner.to_path_buf())
         }
-        lock(&ECHOS).retain(|(p, _)| p != ordner);
-        false
+
+        pub(super) fn merken(self, stand: &BrettStand) {
+            if let Some(e) = lock(&ECHOS).iter_mut().find(|e| e.ordner == self.0) {
+                e.stand = Some(stand.clone());
+            }
+        }
+    }
+
+    impl Drop for EigenesSchreiben {
+        fn drop(&mut self) {
+            if let Some(e) = lock(&ECHOS).iter_mut().find(|e| e.ordner == self.0) {
+                e.laufend -= 1;
+            }
+        }
+    }
+
+    /// Taken before reading a state that [`echo_pruefen`] shall judge.
+    pub(super) fn echo_nummer(ordner: &Path) -> u64 {
+        lock(&ECHOS)
+            .iter()
+            .find(|e| e.ordner == ordner)
+            .map_or(0, |e| e.nummer)
+    }
+
+    /// Whether `stand` (`None`: unreadable), read after `vorher`, is what the last writer got back.
+    /// Compares the state itself, so any foreign change that shows is `Fremd`.
+    pub(super) fn echo_pruefen(ordner: &Path, vorher: u64, stand: Option<&BrettStand>) -> Echo {
+        let mut echos = lock(&ECHOS);
+        let Some(e) = echos.iter_mut().find(|e| e.ordner == ordner) else {
+            return Echo::Fremd;
+        };
+        if e.laufend > 0 || e.nummer != vorher {
+            return Echo::Ueberholt;
+        }
+        if stand.is_some() && e.stand.as_ref() == stand {
+            return Echo::Eigenes;
+        }
+        e.stand = None;
+        Echo::Fremd
     }
 
     pub(super) fn entfernen(ordner: &Path) {
         lock_mutex(global_bretter())
             .eintraege
             .retain(|e| e.ordner != ordner);
-        lock(&ECHOS).retain(|(p, _)| p != ordner);
     }
 
     pub(super) fn pfad_holen(vault_root: &Path, id: Id) -> Option<PathBuf> {
@@ -4055,6 +4098,71 @@ mod cache_tests {
             .last()
             .unwrap();
         assert_eq!(md_event.titel, "Neu0 Test");
+    }
+
+    /// Longer than `Wache` can postpone a state: what lies by then was looked at.
+    const WACHE_SCHAUT: Duration = Duration::from_millis(600);
+
+    fn text_von(wer: &str, text: &str) -> Event {
+        ev(json!({
+            "art": "brett_lege",
+            "wer": wer,
+            "element": {"id": Id::new().to_string(), "art": "text", "x": 0, "y": 0, "text": text}
+        }))
+    }
+
+    #[test]
+    fn wache_waking_before_the_own_write_is_remembered_stays_silent() {
+        let (_d, v) = test_vault();
+        let (id, _) = neues_brett(&v, "Fenster");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _w = Wache::start(&v, &id, move |res| {
+            let _ = tx.send(res.unwrap());
+        })
+        .unwrap();
+        NACH_SCHREIBEN.set(Some(Box::new(|| std::thread::sleep(WACHE_SCHAUT))));
+        anhaengen_und_lesen(&v, &id, text_von("ich", "A"), zeit()).unwrap();
+        assert!(NACH_SCHREIBEN.take().is_none(), "the window was entered");
+        assert!(rx.recv_timeout(WACHE_SCHAUT).is_err());
+    }
+
+    #[test]
+    fn foreign_changes_inside_the_own_write_still_reach_wache() {
+        for titel_statt_zeile in [false, true] {
+            let (_d, v) = test_vault();
+            let (id, ordner) = neues_brett(&v, "Alt");
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _w = Wache::start(&v, &id, move |res| {
+                let _ = tx.send(res.unwrap());
+            })
+            .unwrap();
+            let (o, i) = (ordner.clone(), id.clone());
+            NACH_SCHREIBEN.set(Some(Box::new(move || {
+                if titel_statt_zeile {
+                    let md = format!(
+                        "---\nid: {i}\ntyp: brett\nschema: {SCHEMA_VERSION}\ntitel: Neu\n---\n"
+                    );
+                    std::fs::write(o.join(DATEI), md).unwrap();
+                } else {
+                    // Like a sync: another device's log, written without the board's lock.
+                    let mut e = text_von("tutor", "B");
+                    e.insert("t".into(), "2026-12-29T10:00:05+01:00".into());
+                    log::append_many(&o, "laptop", vec![e]).unwrap();
+                }
+            })));
+            let eigen = anhaengen_und_lesen(&v, &id, text_von("ich", "A"), zeit()).unwrap();
+            assert_eq!((eigen.elemente.len(), eigen.titel.as_str()), (1, "Alt"));
+            let gemeldet = rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the foreign change is reported");
+            let erwartet = if titel_statt_zeile {
+                (1, "Neu")
+            } else {
+                (2, "Alt")
+            };
+            assert_eq!((gemeldet.elemente.len(), gemeldet.titel.as_str()), erwartet);
+            assert_eq!(lesen(&v, &id).unwrap(), gemeldet);
+        }
     }
 
     #[test]
