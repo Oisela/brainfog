@@ -8,8 +8,9 @@ use lern_core::ki;
 use lern_core::skills::{self, FREI};
 use lern_core::Vault;
 use lern_ki_http::{
-    frei_zug, vorbereiten_zug, Anfrage, Antwort, HttpFehler, Sammler, Transport,
-    FREI_BLOCK_ZU_LANG, FREI_MAX_TOKENS, FREI_OHNE_ANTWORT, FREI_ZU_LANG, VORBEREITEN_MAX_TOKENS,
+    frei_zug, vorbereiten_zug_mit_optionen, Anfrage, Antwort, FreiOptionen, HttpFehler, Sammler,
+    Transport, FREI_BLOCK_ZU_LANG, FREI_MAX_TOKENS, FREI_OHNE_ANTWORT, FREI_ZU_LANG,
+    VORBEREITEN_MAX_TOKENS,
 };
 use serde_json::{json, Value};
 
@@ -321,7 +322,7 @@ async fn vorbereiten_zug_forces_final_text_round_after_empty_tool_turn() {
     ]);
     let mut k = ErklaerKasten::default();
     let mut live = String::new();
-    let r = vorbereiten_zug(
+    let r = vorbereiten_zug_mit_optionen(
         &a,
         &v,
         &mut k,
@@ -330,6 +331,7 @@ async fn vorbereiten_zug_forces_final_text_round_after_empty_tool_turn() {
         &[],
         "Bereite eine Übung vor.",
         &[],
+        FreiOptionen::default(),
         &mut |t| live.push_str(t),
     )
     .await
@@ -367,7 +369,7 @@ async fn vorbereiten_zug_recovers_from_max_tokens_and_logs_remaining_stop_reason
         antwort_mit_werkzeug("Titel: Blatt 5\n1. Aufgabe 1: Energie", None, "end_turn"),
     ]);
     let mut k = ErklaerKasten::default();
-    let r = vorbereiten_zug(
+    let r = vorbereiten_zug_mit_optionen(
         &a,
         &v,
         &mut k,
@@ -376,6 +378,7 @@ async fn vorbereiten_zug_recovers_from_max_tokens_and_logs_remaining_stop_reason
         &[],
         "Bereite eine Übung vor.",
         &[],
+        FreiOptionen::default(),
         &mut |_| {},
     )
     .await
@@ -394,7 +397,7 @@ async fn vorbereiten_zug_recovers_from_max_tokens_and_logs_remaining_stop_reason
         antwort_mit_werkzeug("", None, "max_tokens"),
     ]);
     let mut k2 = ErklaerKasten::default();
-    let r2 = vorbereiten_zug(
+    let r2 = vorbereiten_zug_mit_optionen(
         &a2,
         &v2,
         &mut k2,
@@ -403,6 +406,7 @@ async fn vorbereiten_zug_recovers_from_max_tokens_and_logs_remaining_stop_reason
         &[],
         "Bereite eine Übung vor.",
         &[],
+        FreiOptionen::default(),
         &mut |_| {},
     )
     .await
@@ -430,7 +434,7 @@ async fn vorbereiten_zug_attaches_vision_images() {
         medientyp: "image/png".into(),
         daten: "iVBORw0KGgo=".into(),
     }];
-    let r = vorbereiten_zug(
+    let r = vorbereiten_zug_mit_optionen(
         &a,
         &v,
         &mut k,
@@ -439,6 +443,7 @@ async fn vorbereiten_zug_attaches_vision_images() {
         &[],
         "Bereite eine Lektion vor.",
         &bilder,
+        FreiOptionen::default(),
         &mut |_| {},
     )
     .await

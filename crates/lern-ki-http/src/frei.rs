@@ -78,6 +78,16 @@ const LETZTE_RUNDE_FOLGE: &str = "Die Werkzeuge sind jetzt aus. Falls deine bish
 const VORBEREITEN_PLAN_NACHFRAGE: &str =
     "Die Werkzeuge sind jetzt aus. Gib jetzt den vollständigen nummerierten Plan im \
      angeforderten Format als reinen Text aus. Keine weiteren Werkzeugaufrufe.";
+/// Appended once to the tool result when `FreiOptionen::max_such_runden` is reached, stopping
+/// search loops while keeping `werkzeuge` and `Wahl::Parallel` unchanged (100% cache-stable).
+const SUCH_STOPP_HINWEIS: &str =
+    "Suchbudget erreicht: starte keine weiteren Such- oder Leseaufrufe. Antworte jetzt direkt \
+     mit den bisherigen Ergebnissen (Schreib- und Zeigewerkzeuge bleiben bei Bedarf verfügbar).";
+/// Character threshold for releasing `pruefe_weiter_block` buffering even before a sentence end.
+const WEITER_BLOCK_FLUSH_ZEICHEN: usize = 160;
+/// Minimum sentence length matching `lern_core::dialog::ist_wiederholung_mit_referenz`'s
+/// substring repetition threshold, so short prefixes are not flushed prematurely.
+const WEITER_BLOCK_SATZ_MIN_ZEICHEN: usize = 40;
 /// Stands in for an answer the model left empty, on every connection.
 pub const FREI_OHNE_ANTWORT: &str =
     "Ich bin zu keiner Antwort gekommen und habe abgebrochen. Frag bitte \
@@ -278,8 +288,17 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<FreiAntwort, TutorFehler> {
     let bilder = bild.map(std::slice::from_ref).unwrap_or(&[]);
-    frei_zug_mit_bildern(
-        anbieter, vault, kasten, wahl, kontext, verlauf, frage, bilder, text,
+    frei_zug_mit_optionen(
+        anbieter,
+        vault,
+        kasten,
+        wahl,
+        kontext,
+        verlauf,
+        frage,
+        bilder,
+        FreiOptionen::default(),
+        text,
     )
     .await
 }
@@ -298,6 +317,9 @@ pub trait ZusatzWerkzeug: Send {
 pub struct FreiOptionen<'a> {
     /// Per-turn reasoning effort (`low`, `medium`, `high`).
     pub aufwand: Option<&'a str>,
+    /// Stable script context (e.g. TOC / notation delta) placed in `system` before the cache
+    /// boundary so Anthropic, Gemini, and OpenAI cache it across follow-up turns.
+    pub system_skript_kontext: &'a str,
     /// Short deterministic guardrails appended inside the cached system prompt.
     pub system_zusatz: &'a str,
     /// Optional guarded async tool exposed alongside `kasten`.
@@ -307,6 +329,10 @@ pub struct FreiOptionen<'a> {
     pub didaktik: Option<&'a DidaktikState>,
     /// Optional pre-collected productive candidates, script section, and verdicts (0.8.90, GB-02).
     pub assembler_vorlauf: Option<&'a AssemblerVorlauf>,
+    /// Optional budget of pure read/search tool rounds before appending a one-shot
+    /// `SUCH_STOPP_HINWEIS` to the tool result while keeping `werkzeuge` and `Wahl::Parallel`
+    /// unchanged for prompt-cache stability.
+    pub max_such_runden: Option<usize>,
 }
 
 fn sammle_werkzeuge<K: Werkzeugkasten>(
@@ -322,36 +348,9 @@ fn sammle_werkzeuge<K: Werkzeugkasten>(
     werkzeuge
 }
 
-/// Like [`frei_zug_mit_bildern`], attaching all provided Vision images to the user turn (#2458).
-#[allow(clippy::too_many_arguments)]
-pub async fn frei_zug_mit_bildern<A: Anbieter, K: Werkzeugkasten + Send>(
-    anbieter: &A,
-    vault: &Vault,
-    kasten: &mut K,
-    wahl: &[Skill],
-    kontext: &str,
-    verlauf: &[Austausch],
-    frage: &str,
-    bilder: &[Foto],
-    text: &mut (dyn FnMut(&str) + Send),
-) -> Result<FreiAntwort, TutorFehler> {
-    frei_zug_mit_optionen(
-        anbieter,
-        vault,
-        kasten,
-        wahl,
-        kontext,
-        verlauf,
-        frage,
-        bilder,
-        FreiOptionen::default(),
-        text,
-    )
-    .await
-}
-
-/// Like [`frei_zug_mit_bildern`], forwarding per-turn effort, system guardrails, and an optional
-/// async extra tool (such as `denker_fragen`) into the free-tutor loop.
+/// Like [`frei_zug`], attaching all provided Vision images (#2458) and forwarding per-turn effort,
+/// stable script context, system guardrails, and an optional async extra tool (such as
+/// `denker_fragen`) into the free-tutor loop.
 #[allow(clippy::too_many_arguments)]
 pub async fn frei_zug_mit_optionen<A: Anbieter, K: Werkzeugkasten + Send>(
     anbieter: &A,
@@ -371,39 +370,10 @@ pub async fn frei_zug_mit_optionen<A: Anbieter, K: Werkzeugkasten + Send>(
     .await
 }
 
-/// One preparation turn (`Zweck::Vorbereiten`, VR1821): like [`frei_zug`], but if the tool rounds
-/// finish with empty text (e.g. after writing `erklaer_bauen` tiles, hitting `max_tokens`, or a
-/// thinking-only turn), pushes one final text-only round (`Wahl::Keine`) asking for the numbered
-/// plan as plain text.
-#[allow(clippy::too_many_arguments)]
-pub async fn vorbereiten_zug<A: Anbieter, K: Werkzeugkasten + Send>(
-    anbieter: &A,
-    vault: &Vault,
-    kasten: &mut K,
-    wahl: &[Skill],
-    kontext: &str,
-    verlauf: &[Austausch],
-    frage: &str,
-    bilder: &[Foto],
-    text: &mut (dyn FnMut(&str) + Send),
-) -> Result<FreiAntwort, TutorFehler> {
-    vorbereiten_zug_mit_optionen(
-        anbieter,
-        vault,
-        kasten,
-        wahl,
-        kontext,
-        verlauf,
-        frage,
-        bilder,
-        FreiOptionen::default(),
-        text,
-    )
-    .await
-}
-
-/// Like [`vorbereiten_zug`], forwarding per-turn effort, system guardrails, extra tools, and
-/// didactic state into the preparation loop.
+/// One preparation turn (`Zweck::Vorbereiten`, VR1821): like [`frei_zug_mit_optionen`], but if the
+/// tool rounds finish with empty text (e.g. after writing `erklaer_bauen` tiles, hitting
+/// `max_tokens`, or a thinking-only turn), pushes one final text-only round (`Wahl::Keine`) asking
+/// for the numbered plan as plain text.
 #[allow(clippy::too_many_arguments)]
 pub async fn vorbereiten_zug_mit_optionen<A: Anbieter, K: Werkzeugkasten + Send>(
     anbieter: &A,
@@ -431,6 +401,176 @@ const WITZ_HINWEIS: &str =
 
 pub(crate) fn witz_hinweis(wurf: u64) -> Option<&'static str> {
     redemenge::witz_erlaubt(wurf).then_some(WITZ_HINWEIS)
+}
+
+/// Scans `trimmed` for completed sentences outside math (`$..$`/`$$..$$`) and inline code
+/// (`` `..` ``). Returns `(last_sentence_end_byte, has_unclosed_math_or_backtick)`.
+fn scanne_saetze(trimmed: &str) -> (Option<usize>, bool) {
+    const ABKUERZUNGEN: &[&str] = &[
+        "z", "b", "d", "h", "u", "nr", "gl", "abb", "vgl", "ca", "bzw", "evtl", "usw", "bspw",
+        "zzgl", "inkl",
+    ];
+    if trimmed.is_empty() {
+        return (None, false);
+    }
+    let chars: Vec<(usize, char)> = trimmed.char_indices().collect();
+    let mut i = 0usize;
+    let mut bs = 0usize;
+    let mut in_math: Option<usize> = None;
+    let mut in_backtick: Option<usize> = None;
+    let mut letzter_ende: Option<usize> = None;
+    while i < chars.len() {
+        let (pos, ch) = chars[i];
+        if let Some(run) = in_backtick {
+            if ch == '`' {
+                let mut n = 0;
+                while i + n < chars.len() && chars[i + n].1 == '`' {
+                    n += 1;
+                }
+                if n == run {
+                    in_backtick = None;
+                }
+                i += n;
+                bs = 0;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '`' && bs.is_multiple_of(2) && in_math.is_none() {
+            let mut n = 0;
+            while i + n < chars.len() && chars[i + n].1 == '`' {
+                n += 1;
+            }
+            in_backtick = Some(n);
+            i += n;
+            bs = 0;
+            continue;
+        }
+        if ch == '$' && bs.is_multiple_of(2) {
+            let doppel = chars.get(i + 1).is_some_and(|&(_, c)| c == '$');
+            match in_math {
+                None => {
+                    let delim = if doppel { 2 } else { 1 };
+                    in_math = Some(delim);
+                    i += delim;
+                    bs = 0;
+                    continue;
+                }
+                Some(2) if doppel => {
+                    in_math = None;
+                    i += 2;
+                    bs = 0;
+                    continue;
+                }
+                Some(1) if !doppel => {
+                    in_math = None;
+                    i += 1;
+                    bs = 0;
+                    continue;
+                }
+                Some(1) if doppel => {
+                    i += 2;
+                    bs = 0;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if in_math.is_none() && matches!(ch, '.' | '!' | '?' | '…') {
+            let mut j = i + 1;
+            while j < chars.len() && matches!(chars[j].1, '"' | '”' | '»' | ')' | ']' | '*' | '_')
+            {
+                j += 1;
+            }
+            if j >= chars.len() || chars[j].1.is_whitespace() {
+                let satz_start = letzter_ende.unwrap_or(0);
+                let vor_bereich = trimmed[satz_start..pos].trim();
+                let ist_abk = ch == '.' && {
+                    let ist_aufzaehlung =
+                        !vor_bereich.is_empty() && vor_bereich.chars().all(|c| c.is_ascii_digit());
+                    let vor = vor_bereich
+                        .split(|c: char| !c.is_alphanumeric())
+                        .next_back()
+                        .unwrap_or("")
+                        .to_lowercase();
+                    let ist_u_a = vor == "a" && {
+                        let k = vor_bereich.to_lowercase();
+                        k.strip_suffix("u. a")
+                            .or_else(|| k.strip_suffix("u.a"))
+                            .is_some_and(|p| {
+                                p.is_empty() || p.ends_with(|c: char| !c.is_alphanumeric())
+                            })
+                    };
+                    ist_aufzaehlung
+                        || ist_u_a
+                        || (!vor.is_empty() && ABKUERZUNGEN.contains(&vor.as_str()))
+                };
+                if !ist_abk && !vor_bereich.is_empty() {
+                    letzter_ende = Some(chars.get(j).map_or(trimmed.len(), |&(p, _)| p));
+                }
+            }
+        }
+        bs = if ch == '\\' { bs + 1 } else { 0 };
+        i += 1;
+    }
+    (letzter_ende, in_math.is_some() || in_backtick.is_some())
+}
+
+fn norm_woerter(text: &str) -> String {
+    text.split(|c: char| !c.is_alphanumeric() && !matches!(c, '|' | '⟨' | '⟩'))
+        .map(|w| w.trim_matches('|').to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn ist_wiederholung_oder_praefix(vorher_antwort: &str, formel_referenz: &str, text: &str) -> bool {
+    if lern_core::dialog::ist_wiederholung_mit_referenz(vorher_antwort, formel_referenz, text) {
+        return true;
+    }
+    // Streaming prefixes can miss a negation word from a later sentence of `vorher_antwort`,
+    // making `ist_wiederholung_mit_referenz` bail out on polarity before its substring check.
+    let n_norm = norm_woerter(text);
+    if !n_norm.is_empty() && norm_woerter(vorher_antwort).contains(&n_norm) {
+        return true;
+    }
+    // Guard against pure board-summary prefixes that become a meta wrap-up once a closing phrase
+    // arrives in a later chunk.
+    let probe = format!("{text}\n\nDas war es.");
+    lern_core::dialog::ist_wiederholung_mit_referenz(vorher_antwort, formel_referenz, &probe)
+}
+
+/// Releases `pruefe_weiter_block` buffering early as soon as the first sentence or >= 160 chars
+/// are provably not a repetition or meta wrap-up prefix, so live text streams before tool JSON.
+fn weiter_block_bereit_zum_flushen(
+    vorher_antwort: &str,
+    formel_referenz: &str,
+    entwurf: &str,
+) -> bool {
+    let t = entwurf.trim();
+    let (letzter_ende, offene_spanne) = scanne_saetze(t);
+    if offene_spanne {
+        return false;
+    }
+    let zeichen = t.chars().count();
+    if zeichen < WEITER_BLOCK_FLUSH_ZEICHEN
+        && (zeichen < WEITER_BLOCK_SATZ_MIN_ZEICHEN || letzter_ende.is_none())
+    {
+        return false;
+    }
+    if ist_wiederholung_oder_praefix(vorher_antwort, formel_referenz, t) {
+        return false;
+    }
+    // Keep buffering when a meta wrap-up / repetition prefix is followed by an incomplete sentence.
+    if let Some(ende) = letzter_ende {
+        if !t[ende..].trim().is_empty()
+            && ist_wiederholung_oder_praefix(vorher_antwort, formel_referenz, &t[..ende])
+        {
+            return false;
+        }
+    }
+    true
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -500,6 +640,14 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             detail: None,
         });
         system.push_str(&redemenge_block);
+    }
+    // Place stable script context before `system_zusatz` and before any cache split boundary.
+    let skript_kontext = optionen.system_skript_kontext.trim();
+    if !skript_kontext.is_empty() {
+        if !system.is_empty() && !system.ends_with("\n\n") {
+            system.push_str(if system.ends_with('\n') { "\n" } else { "\n\n" });
+        }
+        system.push_str(skript_kontext);
     }
     if !optionen.system_zusatz.is_empty() {
         system.push_str(optionen.system_zusatz);
@@ -572,6 +720,8 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     let mut abbruch = None;
     let mut runde = 0;
     let mut werkzeug_runden = 0;
+    let mut such_runden = 0usize;
+    let mut such_stopp_gesendet = false;
     let mut nachbessern = FREI_MAX_NACHBESSERN;
     let mut abschnitte = FREI_MAX_ABSCHNITT_RUNDEN;
     let mut kuerzer_versucht = false;
@@ -621,7 +771,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             && gesamt.trim().is_empty()
             && !vorher_antwort.trim().is_empty();
         // Only buffer repetition checks; active didactics must never block live streaming.
-        let puffern = pruefe_weiter_block
+        let mut puffern = pruefe_weiter_block
             || (!vorbereiten
                 && vorher_schreibend_ok
                 && lern_core::dialog::ist_substantiell(&gesamt));
@@ -630,6 +780,27 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         let mut stueck = |d: &str| {
             if puffern {
                 runde_text.push_str(d);
+                if pruefe_weiter_block
+                    && weiter_block_bereit_zum_flushen(
+                        vorher_antwort,
+                        &formel_referenz,
+                        &runde_text,
+                    )
+                {
+                    puffern = false;
+                    let geprueft = std::mem::take(&mut runde_text);
+                    let geprueft = if std::mem::take(&mut neu) {
+                        format!("\n\n{geprueft}")
+                    } else {
+                        geprueft
+                    };
+                    let geprueft = match ansage.as_mut() {
+                        Some(z) => z.stueck(&geprueft),
+                        None => geprueft,
+                    };
+                    gesamt.push_str(&geprueft);
+                    text(&geprueft);
+                }
                 return;
             }
             let d = if std::mem::take(&mut neu) {
@@ -840,6 +1011,15 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             runde += 1;
         }
         let alle_gelungen = (0..teile.len()).all(gelungen);
+        let nur_lesend = !baut
+            && !zug.aufrufe.is_empty()
+            && zug
+                .aufrufe
+                .iter()
+                .all(|a| skills::werkzeug(&a.name).is_some_and(|w| w.klasse == Klasse::Lesen));
+        if nur_lesend {
+            such_runden += 1;
+        }
         let nur_schreibend = zug
             .aufrufe
             .iter()
@@ -864,6 +1044,14 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             } else {
                 LETZTE_RUNDE.into()
             }));
+        } else if nur_lesend
+            && !such_stopp_gesendet
+            && optionen
+                .max_such_runden
+                .is_some_and(|max| such_runden >= max)
+        {
+            such_stopp_gesendet = true;
+            teile.push(Teil::Text(SUCH_STOPP_HINWEIS.into()));
         }
         bitte.nachrichten.push(gesagt(zug));
         bitte.nachrichten.push(Nachricht {
