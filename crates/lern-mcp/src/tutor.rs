@@ -1209,6 +1209,18 @@ impl TutorKasten {
         Ok(r)
     }
 
+    /// Preparing and in Dateien the turn reads no file of another subject ([`Fachgrenze::streng`]).
+    fn nicht_fremd(&self, datei: &str) -> Result<(), String> {
+        let grenze = &self.runde.grenze;
+        match grenze.liest_fremd(self.w.vault(), datei.trim()) {
+            None => Ok(()),
+            Some(fach) => Err(format!(
+                "Fehler: Diese Datei gehört zu „{fach}“, aktiv ist „{}“. Such im aktiven Fach. Eine Datei aus einem anderen Fach liest du nur, wenn er dieses Fach nennt.",
+                grenze.aktiv.as_deref().unwrap_or_default()
+            )),
+        }
+    }
+
     /// Like `zeige_pdf` of the bridge, from the same walk of the folders.
     fn zeige_pdf(&self, e: &Value) -> ToolResult {
         let quelle = e["quelle"].as_str().ok_or("Fehler: `quelle` fehlt.")?;
@@ -1656,8 +1668,10 @@ impl TutorKasten {
                 .w
                 .datei_finden(s("text").ok_or("Fehler: `text` fehlt.")?),
             "datei_lesen" => {
+                let datei = s("datei").ok_or("Fehler: `datei` fehlt.")?;
+                self.nicht_fremd(datei)?;
                 let res = self.w.datei_lesen(
-                    s("datei").ok_or("Fehler: `datei` fehlt.")?,
+                    datei,
                     e["seite"].as_u64().and_then(|n| u32::try_from(n).ok()),
                 )?;
                 if (self.runde.ohne_buehne || self.runde.kein_zeige_pdf)
@@ -1750,13 +1764,10 @@ impl TutorKasten {
                     .and_then(|n| u32::try_from(n).ok())
                     .ok_or("Fehler: `bis` fehlt oder ist keine Seitenzahl.")?;
                 let zeige_pdf = !(self.runde.ohne_buehne || self.runde.kein_zeige_pdf);
-                self.w.pdf_seiten(
-                    s("quelle").ok_or("Fehler: `quelle` fehlt.")?,
-                    von,
-                    bis,
-                    e["eskalation"].as_bool(),
-                    zeige_pdf,
-                )
+                let quelle = s("quelle").ok_or("Fehler: `quelle` fehlt.")?;
+                self.nicht_fremd(quelle)?;
+                self.w
+                    .pdf_seiten(quelle, von, bis, e["eskalation"].as_bool(), zeige_pdf)
             }
             "verlauf" => self.verlauf(e),
             "was_ist_dran" => self.was_ist_dran(e),

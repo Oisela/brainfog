@@ -76,6 +76,9 @@ struct Cli {
     /// Weiteres Fach, dessen PDFs erlaubt sind, mehrfach möglich (nur mit `--cortex`)
     #[arg(long, requires = "cortex")]
     cortex_erlaubt: Vec<String>,
+    /// Dateien anderer Fächer werden auch nicht gelesen (nur mit `--cortex`)
+    #[arg(long, requires = "cortex")]
+    cortex_streng: bool,
     /// Aktiver Skill des Tutors, mehrfach möglich; weggelassen = voller Satz `FREI` (nur mit `--rolle`)
     #[arg(long = "skill", requires = "rolle", value_name = "NAME")]
     skills: Vec<String>,
@@ -127,6 +130,7 @@ fn main() -> ExitCode {
                 grenze: Fachgrenze {
                     aktiv: cli.cortex,
                     erlaubt: cli.cortex_erlaubt,
+                    streng: cli.cortex_streng,
                 },
                 offene_datei: cli.offene_datei,
                 ..Runde::default()

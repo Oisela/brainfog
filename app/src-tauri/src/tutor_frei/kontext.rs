@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, FixedOffset};
 use lern_core::altpruefung;
-use lern_core::bretter::{self, begleit::Begleit};
+use lern_core::bretter::{self, begleit::Begleit, fachgrenze::Fachgrenze};
 use lern_core::buehne::BrettSicht;
 use lern_core::korrektur;
 use lern_core::objekte;
@@ -124,6 +124,10 @@ pub struct FreiKontext {
     /// [`begleit_lage`] finds a free question.
     /// Boxed: the future of a round carries this struct and must stay small on the stack.
     pub begleit: Option<Box<Begleit>>,
+    /// The subject of the lesson or exercise being prepared, which has no board yet. Set by the
+    /// preparation, never by the window.
+    #[serde(skip)]
+    pub grenze: Option<Box<Fachgrenze>>,
     /// His model for this one lesson (0.8.22, MW1). Set by `tutor_lektion_vorbereiten`, never by the window.
     #[serde(skip)]
     pub modell: Option<verbindungen::LektionModell>,
@@ -997,17 +1001,76 @@ pub(super) fn name_von(vault: &Vault, id: &str, typ: &str) -> Option<String> {
     let id: Id = id.parse().ok()?;
     let o = objekte::find(vault, id).ok()??;
     (o.doc.get_str("typ") == Some(typ) && !altpruefung::verdeckt(&o.doc))
-        .then(|| format!("{} ({id})", o.titel()))
+        .then(|| format!("{} ({id})", sauber_karte(o.titel(), usize::MAX)))
+}
+
+/// The PDF the app shows, for the views that go by it.
+fn offenes_pdf(
+    vault: &Vault,
+    k: &FreiKontext,
+    jetzt: DateTime<FixedOffset>,
+) -> Option<lern_core::buehne::PdfStelle> {
+    if k.datei.is_some() || !matches!(k.ansicht.as_str(), EXPLORER | TUTOR) {
+        return None;
+    }
+    let app = wobinich::wo_bin_ich(vault, jetzt).ok()?.app?;
+    app.pdf.or_else(|| app.links?.pdf)
+}
+
+/// The active subject of a turn, for its context and its tools alike: of what is being prepared,
+/// in Dateien of the open file, else of the board or the Fach, at last of a file open beside.
+pub(crate) fn aktive_grenze(
+    vault: &Vault,
+    k: &FreiKontext,
+    jetzt: DateTime<FixedOffset>,
+) -> Fachgrenze {
+    if let Some(g) = &k.grenze {
+        return (**g).clone();
+    }
+    let explorer = k.ansicht == EXPLORER;
+    let grenze = Fachgrenze::neu(
+        vault,
+        k.brett.as_ref().map(|b| b.id.as_str()),
+        k.fach.as_deref(),
+    );
+    if !explorer && grenze.aktiv.is_some() {
+        return grenze;
+    }
+    let datei = match k.datei.as_deref() {
+        Some(d) => d.parse().ok(),
+        None if explorer => offenes_pdf(vault, k, jetzt).and_then(|p| {
+            let pfad = p.datei.as_str();
+            lern_core::dateien::tutor::kennungen(vault, &[pfad].into())
+                .ok()?
+                .remove(pfad)
+        }),
+        None => None,
+    };
+    let Some(cortex) = datei.and_then(|d| lern_core::dateien::tutor::cortex_der_datei(vault, d))
+    else {
+        return grenze;
+    };
+    Fachgrenze {
+        // What he chose for the plan on the board counts only in the subject of that board.
+        erlaubt: if grenze.aktiv.as_ref() == Some(&cortex) {
+            grenze.erlaubt
+        } else {
+            Vec::new()
+        },
+        aktiv: Some(cortex),
+        streng: explorer,
+    }
 }
 
 #[cfg(test)]
 pub fn kontext_text(vault: &Vault, k: &FreiKontext) -> String {
-    kontext_text_mit(vault, k, None)
+    kontext_text_mit(vault, k, chrono::Local::now().fixed_offset(), None)
 }
 
 pub(super) fn kontext_text_mit(
     vault: &Vault,
     k: &FreiKontext,
+    jetzt: DateTime<FixedOffset>,
     bild_status: Option<&BrettBildStatus>,
 ) -> String {
     let ansicht: String = k
@@ -1019,6 +1082,10 @@ pub(super) fn kontext_text_mit(
     let mut t = String::new();
     if !ansicht.is_empty() {
         t.push_str(&format!("Ansicht: {ansicht}\n"));
+    }
+    // Above every title, tile and file text: `cortex_aus_kontext` reads it only here.
+    if let Some(c) = aktive_grenze(vault, k, jetzt).aktiv {
+        t.push_str(&format!("{} {c}\n", skills::AKTIVES_FACH));
     }
     if let Some(f) = k.fach.as_deref().and_then(|f| name_von(vault, f, "fach")) {
         t.push_str(&format!("Offenes Fach: {f}\n"));
@@ -1039,11 +1106,9 @@ pub(super) fn kontext_text_mit(
             };
             t.push_str(&format!(
                 "Offenes Brett: {} ({}), {wo}\n",
-                kopf.titel, kopf.id
+                sauber_karte(&kopf.titel, usize::MAX),
+                kopf.id
             ));
-            if let Some(c) = kopf.cortex.as_deref().filter(|c| !c.trim().is_empty()) {
-                t.push_str(&format!("Aktives Fach: {c}\n"));
-            }
             // What lies last as he sees it, so the next block needs no `brett_lesen` first
             // (overall view 0.6, finding 8 b), and what each colour stands for. No free places:
             // the core lays his elements itself (0.7, G2). The boxes come from the window: only
@@ -1335,38 +1400,35 @@ pub(super) fn frage_kontext_mit_skript(
     jetzt: DateTime<FixedOffset>,
     bild_status: Option<&BrettBildStatus>,
 ) -> (String, Option<(String, String)>) {
-    let mut text = kontext_text_mit(vault, k, bild_status);
+    let mut text = kontext_text_mit(vault, k, jetzt, bild_status);
     let mut skript_hinweis: Option<(String, String)> = None;
     if matches!(k.ansicht.as_str(), EXPLORER | TUTOR) {
-        let pdf = wobinich::wo_bin_ich(vault, jetzt).ok().and_then(|w| {
-            let app = w.app?;
-            app.pdf.or_else(|| app.links?.pdf)
-        });
         if let Some(b) = &k.begleit {
             text.push_str(&b.text());
-        } else if let Some(p) = pdf.filter(|_| k.datei.is_none()) {
+        } else if let Some(p) = offenes_pdf(vault, k, jetzt) {
             text.push_str(&format!("Offenes PDF: {}, Seite {}\n", p.datei, p.seite));
             if let Some(m) = p.markierung.and_then(|m| m.text) {
                 text.push_str(&format!("Markierte Stelle im PDF: {m}\n"));
             }
         }
     }
-    if k.ansicht != EXPLORER {
-        let cortex = skills::cortex_aus_kontext(vault, &text);
-        if let Some(cortex) = cortex.as_deref() {
-            if let Ok(Some(skript)) = lern_core::cortex::skript_hinweis_fuer_tutor(vault, cortex) {
-                text.push('\n');
-                text.push_str(&skript);
-                skript_hinweis = Some((cortex.to_string(), skript));
-            }
-            if let Some(brief) =
-                lern_core::sitzung_steckbrief::klartext_fuer_tutor(vault, Some(cortex))
-            {
-                text.push('\n');
-                text.push_str(&brief);
-                text.push('\n');
-            }
+    // The order of a preparation carries all of it already (`cortex::fuer_tutor_nach_name`).
+    let im_auftrag = k.grenze.as_ref().is_some_and(|g| g.streng);
+    let cortex = skills::cortex_aus_kontext(vault, &text).filter(|_| !im_auftrag);
+    if let Some(cortex) = cortex.as_deref() {
+        if let Ok(Some(skript)) = lern_core::cortex::skript_hinweis_fuer_tutor(vault, cortex) {
+            text.push('\n');
+            text.push_str(&skript);
+            skript_hinweis = Some((cortex.to_string(), skript));
         }
+        if let Some(brief) = lern_core::sitzung_steckbrief::klartext_fuer_tutor(vault, Some(cortex))
+        {
+            text.push('\n');
+            text.push_str(&brief);
+            text.push('\n');
+        }
+    }
+    if k.ansicht != EXPLORER {
         let heute = lern_core::heute::heute(vault, jetzt).ok();
         if let Some(satz) = heute.as_ref().and_then(|h| h.startfrage.as_ref()) {
             text.push_str(&format!("Startfrage vom letzten Abschluss: {satz}\n"));

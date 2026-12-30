@@ -3458,6 +3458,7 @@ fn preparing_carries_full_cortex_exam_details_and_weighted_past_exams() {
         form: Some("muendlich".into()),
         hilfsmittel: vec!["taschenrechner".into(), "formelsammlung".into()],
         tiefe: Some("herleiten".into()),
+        mathe_kontext: Some(crate::cortex::MatheKontext::natuerlich_hbar_c()),
         altpruefungen: vec![
             crate::cortex::Altpruefung {
                 datei: alt_anders,
@@ -3492,6 +3493,7 @@ fn preparing_carries_full_cortex_exam_details_and_weighted_past_exams() {
         a.contains("Hauptskriptum: Elektrostatik.pdf. Schreibweise und Formeln danach richten."),
         "{a}"
     );
+    assert!(a.contains("ħ = c = 1"), "{a}");
     assert!(a.contains("Prüfer: Prof. Weber."), "{a}");
     assert!(a.contains("Die Prüfung ist mündlich."), "{a}");
     assert!(a.contains("Taschenrechner erlaubt"), "{a}");

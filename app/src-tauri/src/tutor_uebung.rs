@@ -6,6 +6,7 @@
 //! Nothing here keeps state.
 
 use chrono::Local;
+use lern_core::bretter::fachgrenze::Fachgrenze;
 use lern_core::bretter::plan::{Begonnen, LektionPlan};
 use lern_core::bretter::uebung::{self, UebungWunsch};
 use lern_core::bretter::vorbereitung::Was;
@@ -649,6 +650,13 @@ async fn uebung_vorbereiten(
             ..TutorStueck::default()
         });
     }
+    kontext.grenze = Some(Box::new(Fachgrenze::fuer_vorbereitung(
+        vault,
+        v.cortex.as_deref(),
+        kontext.fach.as_deref(),
+        std::slice::from_ref(&wunsch.blatt),
+        "",
+    )));
     lauf.planen(vault, v.plan.as_deref());
     let _ = kanal.send(TutorStueck {
         aktion: Some("Aufgaben planen".into()),

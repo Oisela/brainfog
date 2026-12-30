@@ -428,6 +428,7 @@ fn the_call_has_only_the_tutor_role_of_the_bridge_and_keeps_no_session() {
         &Fachgrenze {
             aktiv: Some("19-Optik".into()),
             erlaubt: vec!["05-Ex III".into()],
+            streng: true,
         },
         &[],
     );
@@ -449,7 +450,8 @@ fn the_call_has_only_the_tutor_role_of_the_bridge_and_keeps_no_session() {
             "--offene-datei",
             "01JOPENFILE000000000000000",
             "--cortex=19-Optik",
-            "--cortex-erlaubt=05-Ex III"
+            "--cortex-erlaubt=05-Ex III",
+            "--cortex-streng"
         ])
     );
     let sys = TempDatei::schreiben("system", "txt", "SYS").unwrap();
@@ -1521,6 +1523,7 @@ fn large_prompt_system_and_mcp_stay_off_cli_and_clean_up() {
         &Fachgrenze {
             aktiv: Some("19-Optik".into()),
             erlaubt,
+            streng: false,
         },
         &wahl,
     );

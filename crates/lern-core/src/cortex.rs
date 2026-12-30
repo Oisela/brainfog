@@ -1193,31 +1193,7 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
             loesungen.join(", ")
         ));
     }
-    if !a.notation.is_empty() {
-        t.push_str("Notationstabelle (verbindlich für Formeln und Erklärungen):\n");
-        for e in &a.notation {
-            let mut z = format!("- {}: {}", e.symbol, e.bedeutung);
-            if let Some(u) = &e.einheit {
-                z.push_str(&format!(" [Einheit: {u}]"));
-            }
-            if let Some(abw) = &e.standard_abweichung {
-                z.push_str(&format!(" (Abweichung: {abw})"));
-            }
-            if let Some(q) = &e.quelle {
-                z.push_str(&format!(" — Quelle: {q}"));
-            }
-            t.push_str(&z);
-            t.push('\n');
-        }
-    }
-    if let Some(mk) = &a.mathe_kontext {
-        if !mk.notations_delta.is_empty() {
-            t.push_str("Notations-Delta (Abweichungen vom Standard):\n");
-            for z in &mk.notations_delta {
-                t.push_str(&format!("- {z}\n"));
-            }
-        }
-    }
+    t.push_str(&notation_text(a, usize::MAX));
     if !a.verknuepft.is_empty() {
         t.push_str(&format!(
             "Verknüpfte Cortices: {}.\n",
@@ -1260,6 +1236,98 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
         for id in &a.aufgespart {
             let eintrag = name(*id).unwrap_or_else(|| id.to_string());
             t.push_str(&format!("- {eintrag}\n"));
+        }
+    }
+    t
+}
+
+/// Room of the notation table, the symbols and the operators, each, in every live turn.
+const NOTATION_MAX_BYTES: usize = 1200;
+
+/// `kopf` and as many whole `eintraege` as fit into `max` bytes; empty without entries.
+fn begrenzt(
+    kopf: &str,
+    eintraege: impl Iterator<Item = String>,
+    trenner: &str,
+    max: usize,
+) -> String {
+    let mut out = String::new();
+    for e in eintraege {
+        // Hand-edited files may hold line breaks; one entry stays on one line.
+        let e = e.split_whitespace().collect::<Vec<_>>().join(" ");
+        if kopf.len() + out.len() + trenner.len() + e.len() > max {
+            out.push_str(if out.is_empty() { "…" } else { " …" });
+            break;
+        }
+        if !out.is_empty() {
+            out.push_str(trenner);
+        }
+        out.push_str(&e);
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!("{kopf}{out}\n")
+}
+
+/// How this Cortex writes formulas: notation table, unit system, symbols, operators and the
+/// deviations of the script; table, symbols and operators take at most `max` bytes each.
+fn notation_text(a: &Angaben, max: usize) -> String {
+    let mut t = begrenzt(
+        "Notationstabelle (verbindlich für Formeln und Erklärungen):\n",
+        a.notation.iter().map(|e| {
+            let mut z = format!("- {}: {}", e.symbol, e.bedeutung);
+            if let Some(u) = &e.einheit {
+                z.push_str(&format!(" [Einheit: {u}]"));
+            }
+            if let Some(abw) = &e.standard_abweichung {
+                z.push_str(&format!(" (Abweichung: {abw})"));
+            }
+            if let Some(q) = &e.quelle {
+                z.push_str(&format!(" — Quelle: {q}"));
+            }
+            z
+        }),
+        "\n",
+        max,
+    );
+    let Some(mk) = &a.mathe_kontext else {
+        return t;
+    };
+    t.push_str(match mk.einheitensystem {
+        Einheitensystem::Si => "Einheitensystem: SI.\n",
+        Einheitensystem::Cgs => "Einheitensystem: CGS.\n",
+        Einheitensystem::NatuerlichHbarC => "Einheitensystem: natürliche Einheiten (ħ = c = 1).\n",
+        Einheitensystem::Dimensionslos => "Einheitensystem: dimensionslos.\n",
+    });
+    t.push_str(&begrenzt(
+        "Symbole: ",
+        mk.symbole.iter().map(|(s, b)| {
+            let mut z = s.clone();
+            if let Some(n) = &b.name {
+                z.push_str(&format!(" = {n}"));
+            }
+            if let Some(u) = &b.einheit {
+                z.push_str(&format!(" [{u}]"));
+            }
+            if let Some(w) = b.wert {
+                z.push_str(&format!(" (Wert {w})"));
+            }
+            z
+        }),
+        "; ",
+        max,
+    ));
+    t.push_str(&begrenzt(
+        "Operatoren: ",
+        mk.operatoren.iter().map(|(o, n)| format!("{o} = {n}")),
+        "; ",
+        max,
+    ));
+    if !mk.notations_delta.is_empty() {
+        t.push_str("Notations-Delta (Abweichungen vom Standard):\n");
+        for z in &mk.notations_delta {
+            t.push_str(&format!("- {z}\n"));
         }
     }
     t
@@ -1332,8 +1400,8 @@ fn skript_cache_text(
     Ok(text)
 }
 
-/// Compact PC1 script context (notation delta, TOC with `pdf_seiten` hint, formula register) for
-/// live tutor turns on an enabled Cortex. Held-back PDFs and stale caches are omitted.
+/// Compact PC1 script context (notation of the Cortex, TOC with `pdf_seiten` hint, formula
+/// register) for live tutor turns on an enabled Cortex. Held-back PDFs and stale caches are omitted.
 pub fn skript_hinweis_fuer_tutor(v: &Vault, ordner: &str) -> Result<Option<String>> {
     let Some(c) = alle(v)?.into_iter().find(|c| c.ordner == ordner) else {
         return Ok(None);
@@ -1342,17 +1410,12 @@ pub fn skript_hinweis_fuer_tutor(v: &Vault, ordner: &str) -> Result<Option<Strin
         return Ok(None);
     }
     let (gesperrt, _) = zurueckgehalten(v)?;
-    let mut text = String::new();
-    let mut hat_eigenes_delta = false;
-    if let Some(mk) = &c.angaben.mathe_kontext {
-        if !mk.notations_delta.is_empty() {
-            hat_eigenes_delta = true;
-            text.push_str("Notations-Delta (Abweichungen vom Standard):\n");
-            for z in &mk.notations_delta {
-                text.push_str(&format!("- {z}\n"));
-            }
-        }
-    }
+    let mut text = notation_text(&c.angaben, NOTATION_MAX_BYTES);
+    let hat_eigenes_delta = c
+        .angaben
+        .mathe_kontext
+        .as_ref()
+        .is_some_and(|mk| !mk.notations_delta.is_empty());
     text.push_str(&skript_cache_text(v, ordner, &gesperrt, hat_eigenes_delta)?);
     Ok((!text.is_empty()).then_some(text))
 }

@@ -1318,6 +1318,15 @@ impl Stand {
     }
 }
 
+/// The Cortex a file belongs to: the active one whose folder it lies in, else the one it was filed to.
+pub(crate) fn cortex_von(cortexe: &[String], d: &Datei) -> Option<String> {
+    cortexe
+        .iter()
+        .find(|c| d.pfad.starts_with(&format!("{c}/")))
+        .or_else(|| d.cortex.as_ref().filter(|c| cortexe.contains(c)))
+        .cloned()
+}
+
 /// The active cortexe of a Datei-Vault.
 pub fn cortexe(v: &Vault, vault: Id) -> Result<Vec<String>> {
     let s = stand_von(v, vault)?;

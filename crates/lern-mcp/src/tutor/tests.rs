@@ -5795,6 +5795,27 @@ fn a_pdf_of_another_subject_is_never_opened_unasked() {
     let letzter = t["treffer"].as_array().unwrap().last().unwrap();
     assert_eq!(letzter["quelle"], fremd, "{t}");
 
+    // VB-04: preparing and in Dateien it is not read either; on a board reading stays free.
+    let felder = dateien::dateien(v, vid).unwrap();
+    let felder = felder.into_iter().find(|d| d.pfad == fremd).unwrap();
+    let lese = [
+        ("datei_lesen", json!({"datei": felder.kennung, "seite": 7})),
+        ("pdf_seiten", json!({"quelle": fremd, "von": 7, "bis": 7})),
+    ];
+    let streng = |frage: &str| {
+        let g = Fachgrenze::neu(v, Some(&brett.id), None);
+        let g = Fachgrenze { streng: true, ..g };
+        kasten(&w, FREI).mit_grenze(g).mit_auftrag(frage)
+    };
+    for (name, e) in lese {
+        let r = rufe(&mut streng("Was ist das?"), name, e.clone());
+        assert!(r.fehler && r.text.contains(ex3), "{name}: {}", r.text);
+        for mut k in [zug("Was ist das?"), streng("Lies Experimentalphysik III")] {
+            let r = rufe(&mut k, name, e.clone());
+            assert!(!r.text.contains("gehört zu"), "{name}: {}", r.text);
+        }
+    }
+
     // He names the other subject himself.
     let mut k = zug("Zeig mir den Feldoperator aus Experimentalphysik III");
     let e = rufe(&mut k, "zeige_pdf", zeige);
