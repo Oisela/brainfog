@@ -16,7 +16,7 @@ export type Bewegung = "an" | "dezent" | "aus";
 export interface Init {
   stufe: Stufe;
   farbschema: Farbschema;
-  sprache: "de";
+  sprache: "de" | "en";
   /**
    * The app's "Animationen" setting. It decides, not the system's reduced-motion flag:
    * the user wants running animations (29. 10.). Optional, older applets ignore it.

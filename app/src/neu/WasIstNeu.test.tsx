@@ -23,7 +23,10 @@ const DATEN = vi.hoisted(() => ({
   ],
   "0.2.0": [{ id: "aelteres", titel: "Älteres", satz: "Von früher.", ziel: "bau/feedback" }],
 }));
-vi.mock("./neuigkeiten", () => ({ NEUIGKEITEN: DATEN }));
+vi.mock("./neuigkeiten", async (orig) => ({
+  ...(await orig<typeof import("./neuigkeiten")>()),
+  NEUIGKEITEN: DATEN,
+}));
 
 const app = vi.hoisted(() => ({
   version: "0.4.0",

@@ -285,12 +285,15 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
                       ]
                     : beschriftung !== undefined
                       ? [beschriftung]
-                      : [
-                          uebersetze(sprache, "Update", "Update"),
-                          vergleich === null
-                            ? uebersetze(sprache, ` verfügbar: v${update.version}`, ` available: v${update.version}`)
-                            : uebersetze(sprache, " installieren", " install"),
-                        ];
+                      : vergleich === null
+                        ? [
+                            uebersetze(sprache, "Update", "Update"),
+                            uebersetze(sprache, ` verfügbar: v${update.version}`, ` available: v${update.version}`),
+                          ]
+                        : [
+                            uebersetze(sprache, "Update", "Install"),
+                            uebersetze(sprache, " installieren", " update"),
+                          ];
   const ruht = schritt === null && neustart === null;
   // After a failure the reason needs the room in the header.
   const zeigeVergleich =

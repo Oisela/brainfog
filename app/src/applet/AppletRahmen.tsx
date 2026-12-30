@@ -131,8 +131,8 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   zustandRef.current = aktiverZustand;
 
   // Callbacks and init data change without restarting the applet: keep the latest in a ref.
-  const neuestes = useRef({ stufe, farbschema, verborgen, onBereit, onKeinApplet, onNachricht });
-  neuestes.current = { stufe, farbschema, verborgen, onBereit, onKeinApplet, onNachricht };
+  const neuestes = useRef({ stufe, farbschema, sprache, verborgen, onBereit, onKeinApplet, onNachricht });
+  neuestes.current = { stufe, farbschema, sprache, verborgen, onBereit, onKeinApplet, onNachricht };
 
   useImperativeHandle(ref, () => ({ bruecke: () => brueckeRef.current }), []);
 
@@ -198,22 +198,24 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   function beiLoad() {
     const bruecke = brueckeRef.current;
     if (!bruecke) return;
-    const { stufe, farbschema } = neuestes.current;
+    const { stufe, farbschema, sprache } = neuestes.current;
     initGesendet.current = true;
-    bruecke.init({ stufe, farbschema, sprache: "de", bewegung: aktuelleAnimationen(), tempo: tempo.wert() });
+    bruecke.init({ stufe, farbschema, sprache, bewegung: aktuelleAnimationen(), tempo: tempo.wert() });
   }
 
-  // Deviation from the protocol text ("`init` once after `load`"): a theme switch re-sends
+  // Deviation from the protocol text ("`init` once after `load`"): a theme or language switch re-sends
   // `init` (the kit answers with `bereit` and fresh values again), because remounting the
   // iframe would throw away the applet state. This also covers a switch between `init` and
-  // `bereit`, and is skipped before `load` (where `beiLoad` reads the latest theme) and after
+  // `bereit`, and is skipped before `load` (where `beiLoad` reads the latest theme/language) and after
   // the applet was given up.
   const erstesSchema = useRef(farbschema);
+  const ersteSprache = useRef(sprache);
   useEffect(() => {
-    if (erstesSchema.current === farbschema) return;
+    if (erstesSchema.current === farbschema && ersteSprache.current === sprache) return;
     erstesSchema.current = farbschema;
+    ersteSprache.current = sprache;
     if (initGesendet.current && zustandRef.current !== "fehlt") beiLoad();
-  }, [farbschema]);
+  }, [farbschema, sprache]);
 
   useEffect(() => {
     // Retry `init` while loading: dynamically inserted scripts (tafel-rahmen.js) may attach their

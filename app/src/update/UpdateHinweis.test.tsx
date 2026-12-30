@@ -499,7 +499,7 @@ describe("fehlerUebersetzen", () => {
         "No connection: failed to connect to host",
       );
       const b = await zeige();
-      expect(b.getAttribute("aria-label")).toBe("Update install (v0.4.9 → v0.5.0)");
+      expect(b.getAttribute("aria-label")).toBe("Install update (v0.4.9 → v0.5.0)");
       expect(document.querySelector(".update-spaeter")?.textContent).toBe("Later");
     } finally {
       act(() => setzeAppSprache("de"));

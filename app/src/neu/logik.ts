@@ -7,25 +7,10 @@ import { zielAusElement } from "../feedback/markierung";
 import { istAnsicht, type AnsichtId } from "../layout/ansichten";
 import type { Navigation } from "../layout/navigation";
 import { compareVersions, parseVersion } from "../update/version";
-import { NEUIGKEITEN, type Neuigkeit } from "./neuigkeiten";
+import { NEUIGKEITEN, neuigkeitText, type Neuigkeit } from "./neuigkeiten";
 
+export { neuigkeitText };
 export type { Neuigkeit };
-
-/** Resolves localized release-note fields with automatic German fallback when EN fields are absent. */
-export function neuigkeitText(
-  n: Pick<Neuigkeit, "titel" | "satz" | "kurz" | "probier" | "titel_en" | "satz_en" | "kurz_en" | "probier_en">,
-  sprache: AppSprache,
-): { titel: string; satz: string; kurz?: string; probier?: string } {
-  if (sprache !== "en") {
-    return { titel: n.titel, satz: n.satz, kurz: n.kurz, probier: n.probier };
-  }
-  return {
-    titel: n.titel_en || n.titel,
-    satz: n.satz_en || n.satz,
-    kurz: n.kurz_en || n.kurz,
-    probier: n.probier_en || n.probier,
-  };
-}
 
 export interface Ausgabe {
   version: string;
