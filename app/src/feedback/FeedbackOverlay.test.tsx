@@ -976,6 +976,82 @@ describe("dialog and round button", () => {
     expect(haken().textContent).toContain("ohne Lerndaten");
   });
 
+  describe("Glasbox-Ausschnitt in einen schon offenen Dialog (GB-03)", () => {
+    const AUSSCHNITT = "## Glasbox-Ausschnitt (automatisch bereinigt)\n";
+    const ABSTURZ = "## Absturz-Diagnose (automatisch bereinigt)\n";
+    const haken = () => document.querySelector('[data-testid="feedback-mit-log"]')!;
+    const hakenAn = () => haken().querySelector("input")!.checked;
+    const gesendet = (n: number) => vi.mocked(feedbackSenden).mock.calls[n];
+
+    it("beschriftet das schon gesetzte Log-Häkchen sofort neu", async () => {
+      await act(async () => void fordereFeedbackAn({ text: "Mein Satz" }));
+      await act(async () => haken().querySelector("input")!.click());
+      await act(async () => document.querySelector<HTMLInputElement>(".feedback-bild input")!.click());
+      expect(haken().textContent).toContain("ohne Lerndaten");
+
+      await act(async () => void fordereFeedbackAn({ mitLog: true, absturzDiagnose: AUSSCHNITT }));
+      expect(haken().textContent).toContain("Glasbox-Ausschnitt anhängen");
+      await act(async () => knopf("Senden").click());
+      await bisAufruf(1);
+      expect(gesendet(0)[0]).toContain("## Glasbox-Ausschnitt");
+    });
+
+    it("quittiert den Absturz nicht, wenn der Ausschnitt seine Diagnose ersetzt", async () => {
+      const onGesendet = vi.fn();
+      await act(async () => void fordereFeedbackAn({ text: "Absturz", mitLog: true, absturzDiagnose: ABSTURZ, onGesendet }));
+      await act(async () => void fordereFeedbackAn({ mitLog: true, absturzDiagnose: AUSSCHNITT }));
+      expect(haken().textContent).toContain("Glasbox-Ausschnitt anhängen");
+      await act(async () => knopf("Senden").click());
+      await bisAufruf(1);
+      expect(gesendet(0)[0]).toContain("## Glasbox-Ausschnitt");
+      expect(gesendet(0)[0]).not.toContain("## Absturz-Diagnose");
+      expect(onGesendet).not.toHaveBeenCalled();
+    });
+
+    /** Sends `erst`, starts `dann` while saving runs, then lets saving fail: both drafts merge. */
+    async function scheitertNach(erst: () => Promise<void>, dann: () => Promise<void>) {
+      let scheitere!: (grund: string) => void;
+      vi.mocked(feedbackSenden).mockImplementationOnce(() => new Promise((_, nein) => (scheitere = nein)));
+      await erst();
+      await act(async () => knopf("Senden").click());
+      await bisAufruf(1);
+      await dann();
+      await act(async () => scheitere("Platte voll"));
+    }
+
+    it("überträgt ein Log-Häkchen nach gescheitertem Senden nicht auf den abgewählten Ausschnitt", async () => {
+      await scheitertNach(
+        async () => {
+          await act(async () => void fordereFeedbackAn({ text: "Erstes", mitLog: true, absturzDiagnose: AUSSCHNITT }));
+          await act(async () => haken().querySelector("input")!.click());
+        },
+        async () => {
+          await act(async () => void fordereFeedbackAn({ text: "Zweites" }));
+          await act(async () => haken().querySelector("input")!.click());
+          expect(haken().textContent).toContain("ohne Lerndaten");
+        },
+      );
+      expect(haken().textContent).toContain("Glasbox-Ausschnitt anhängen");
+      expect(hakenAn()).toBe(false);
+      await act(async () => knopf("Senden").click());
+      await bisAufruf(2);
+      expect(gesendet(1)[0]).not.toContain("## Glasbox-Ausschnitt");
+    });
+
+    it("quittiert den Absturz auch nach gescheitertem Senden nur mit seiner Diagnose", async () => {
+      const onGesendet = vi.fn();
+      await scheitertNach(
+        async () =>
+          act(async () => void fordereFeedbackAn({ text: "Absturz", mitLog: true, absturzDiagnose: ABSTURZ, onGesendet })),
+        async () => act(async () => void fordereFeedbackAn({ text: "Zug", mitLog: true, absturzDiagnose: AUSSCHNITT })),
+      );
+      await act(async () => knopf("Senden").click());
+      await bisAufruf(2);
+      expect(gesendet(1)[0]).toContain("## Glasbox-Ausschnitt");
+      expect(onGesendet).not.toHaveBeenCalled();
+    });
+  });
+
   it("sperrt Log-Zeilen und Absturz-Diagnose bei öffentlichem GitHub-Feedback (extern: true) (CR2632)", async () => {
     localStorage.setItem("lern.feedbackTeilen", "1");
     const onGesendet = vi.fn();

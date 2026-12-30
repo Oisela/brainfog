@@ -129,6 +129,8 @@ describe("ampelVon", () => {
     expect(stufe(undefined, 1)).toBe("achtung");
     expect(stufe(zug(1, { status: "fehler" }), 1)).toBe("fehler");
     expect(stufe(zug(1, { assembler: { ...ASSEMBLER, verdicts: [{ ...ASSEMBLER.verdicts[0], aktion: "BLOCK" }] } }))).toBe("achtung");
+    // The router only picks a template; the header leaves it out of the gate as well.
+    expect(stufe(zug(1, { assembler: { ...ASSEMBLER, verdicts: [{ ...ASSEMBLER.verdicts[0], quelle: "router", aktion: "BLOCK" }] } }))).toBe("gut");
   });
 });
 

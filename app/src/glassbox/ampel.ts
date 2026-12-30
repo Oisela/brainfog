@@ -1,5 +1,5 @@
 import { formatiereZahl, uebersetze, type AppSprache } from "../einstellungen/appSprache";
-import type { Zug } from "./api";
+import type { Verdict, Zug } from "./api";
 
 export type Stufe = "gut" | "achtung" | "fehler" | "unbekannt";
 
@@ -10,6 +10,11 @@ export interface Ampel {
 
 /** Form beside the color (D18). */
 export const ZEICHEN: Record<Stufe, string> = { gut: "✓", achtung: "!", fehler: "×", unbekannt: "–" };
+
+/** Verdicts of the guards. The router only picks a template, so its verdict is no gate. */
+export function schutzVon(zug: Zug): Verdict[] {
+  return (zug.assembler?.verdicts ?? []).filter((v) => v.quelle !== "router");
+}
 
 /**
  * The light says something about one recorded call only, never "everything is fine": several AI
@@ -25,7 +30,7 @@ export function ampelVon(zug: Zug | undefined, dropped: number, sprache: AppSpra
   if (!zug) return { stufe: "unbekannt", wort: t("noch kein Aufruf", "no call yet") };
   if (zug.status === "fehler") return { stufe: "fehler", wort: t("Aufruf mit Fehler", "call failed") };
   if (!zug.eingabe) return { stufe: "unbekannt", wort: t("nicht gemessen", "not measured") };
-  if (zug.assembler?.verdicts.some((v) => v.aktion === "BLOCK"))
+  if (schutzVon(zug).some((v) => v.aktion === "BLOCK"))
     return { stufe: "achtung", wort: t("Gate hat blockiert", "gate blocked") };
   if (zug.assembler?.cache_diff?.diagnose === "rot")
     return { stufe: "achtung", wort: t("Präfix-Bruch", "prefix break") };

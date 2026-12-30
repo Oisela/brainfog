@@ -10,7 +10,7 @@ import {
 } from "../einstellungen/appSprache";
 import { ladeDarstellung, wendeDarstellungAn } from "../einstellungen/darstellung";
 import { fehlerText } from "../einstellungen/meldungen";
-import { ampelVon, nichtErfasst, ZEICHEN, type Stufe } from "./ampel";
+import { ampelVon, nichtErfasst, schutzVon, ZEICHEN, type Stufe } from "./ampel";
 import {
   blobLaden,
   feedbackAnfordern,
@@ -124,8 +124,8 @@ function Kopf({ zug, dropped, onFeedback }: { zug: Zug; dropped: number; onFeedb
   const { sprache, t, n } = useText();
   const offen = t("nicht gemessen", "not measured");
   const ampel = ampelVon(zug, 0, sprache);
-  // The router only picks a template, and a guard that was off has checked nothing.
-  const schutz = (zug.assembler?.verdicts ?? []).filter((v) => v.quelle !== "router");
+  // A guard that was off has checked nothing.
+  const schutz = schutzVon(zug);
   const gate = schutz.filter((v) => !NICHT_GEPRUEFT.includes(v.regel));
   const gebremst = gate.find((v) => v.aktion === "BLOCK") ?? gate.find((v) => v.aktion === "REWRITE");
   const grenze = zug.wahrheits_grenze === "cli_subprocess_stdio" ? "CLI Stdio-Verified" : "HTTP Wire-Verified";

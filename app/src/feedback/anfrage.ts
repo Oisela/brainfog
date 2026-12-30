@@ -22,7 +22,7 @@ export interface FeedbackAnfrage {
   mitLog?: boolean;
   /** Pre-formatted, strictly redacted Markdown: crash diagnosis (CR2632) or Glasbox excerpt (GB-03). */
   absturzDiagnose?: string;
-  /** Called once the feedback has been saved (e.g. to dismiss the crash banner). */
+  /** Called once `absturzDiagnose` has been saved with the feedback (e.g. to dismiss the crash banner). */
   onGesendet?: () => void;
 }
 

@@ -231,11 +231,12 @@ export function FeedbackOverlay({
   // The novelty the draft is about, if it was opened from "Feedback dazu".
   const neuerung = useRef<string | null>(null);
   // Pre-formatted redacted crash diagnosis and post-send callback when opened from AbsturzHinweis (CR2632).
-  const absturzDiagnose = useRef<string | null>(null);
+  // State, not a ref: the tick's label says what is attached, so it must follow at once (GB-03).
+  const [absturzDiagnose, setAbsturzDiagnose] = useState<string | null>(null);
   const onGesendetRef = useRef<(() => void) | null>(null);
   const debug = useRef<DebugInfo | null>(null);
-  const zustand = useRef({ text, art, sperrt, istExtern, mitBild, mitLog, rueckmeldung, markierungen, offen, anhaenge, nimmtBilder: true });
-  zustand.current = { text, art, sperrt, istExtern, mitBild, mitLog, rueckmeldung, markierungen, offen, anhaenge, nimmtBilder: !markieren };
+  const zustand = useRef({ text, art, sperrt, istExtern, mitBild, mitLog, absturzDiagnose, rueckmeldung, markierungen, offen, anhaenge, nimmtBilder: true });
+  zustand.current = { text, art, sperrt, istExtern, mitBild, mitLog, absturzDiagnose, rueckmeldung, markierungen, offen, anhaenge, nimmtBilder: !markieren };
   const oeffne = useRef(onOeffne);
   oeffne.current = onOeffne;
   const nimm = useRef(aufnahme ?? nimmBildschirm);
@@ -260,6 +261,13 @@ export function FeedbackOverlay({
 
   const leer = () =>
     zustand.current.text.trim() === "" && zustand.current.markierungen.length === 0 && zustand.current.anhaenge.length === 0;
+
+  /** Diagnosis and its receipt change together: a crash counts as reported only with its own text. */
+  function setzeDiagnose(diagnose: string | null, beiGesendet: (() => void) | null = null) {
+    zustand.current.absturzDiagnose = diagnose;
+    onGesendetRef.current = beiGesendet;
+    setAbsturzDiagnose(diagnose);
+  }
 
   function setzeAnhaenge(liste: Anhang[]) {
     // At once, not on the next render: the next batch in the chain counts from here.
@@ -293,8 +301,7 @@ export function FeedbackOverlay({
       ziehAbbruchRef.current?.();
       setAnsicht("neu");
       if (leer()) {
-        absturzDiagnose.current = null;
-        onGesendetRef.current = null;
+        setzeDiagnose(null);
         zustand.current.mitLog = false;
         zustand.current.mitBild = true;
         zustand.current.rueckmeldung = false;
@@ -408,8 +415,7 @@ export function FeedbackOverlay({
         if (!istOffen && leer()) {
           kontext.current = null;
           neuerung.current = null;
-          absturzDiagnose.current = null;
-          onGesendetRef.current = null;
+          setzeDiagnose(null);
           zustand.current.mitLog = false;
           zustand.current.mitBild = true;
           zustand.current.rueckmeldung = false;
@@ -423,10 +429,9 @@ export function FeedbackOverlay({
         if (a.text !== undefined && zustand.current.text.trim() === "") setText(a.text);
         if (a.mitLog !== undefined) setMitLog(a.mitLog);
         if (a.absturzDiagnose) {
-          absturzDiagnose.current = a.absturzDiagnose;
+          setzeDiagnose(a.absturzDiagnose, a.onGesendet);
           setMitBild(false);
         }
-        if (a.onGesendet) onGesendetRef.current = a.onGesendet;
         if (a.markierung) setMarkierungen(fuegeHinzu(alt, { ...a.markierung, lage: lage() }));
         if (a.markieren) setMarkieren(true);
         oeffne.current?.();
@@ -539,7 +544,7 @@ export function FeedbackOverlay({
       mitBild: aktuell.mitBild,
       mitLog: istOeffentlich ? false : aktuell.mitLog,
       rueckmeldung: aktuell.rueckmeldung,
-      absturzDiagnose: istOeffentlich ? null : absturzDiagnose.current,
+      absturzDiagnose: istOeffentlich ? null : aktuell.absturzDiagnose,
       onGesendet: onGesendetRef.current,
       markierungen: aktuell.markierungen,
       anhaenge: aktuell.anhaenge,
@@ -569,14 +574,13 @@ export function FeedbackOverlay({
       kontext: kontext.current,
       neuerung: neuerung.current,
       debug: debug.current,
-      absturzDiagnose: absturzDiagnose.current,
+      absturzDiagnose: aktuell.absturzDiagnose,
       onGesendet: onGesendetRef.current,
     };
     const bildWunsch = aktuell.mitBild;
     kontext.current = null;
     neuerung.current = null;
-    absturzDiagnose.current = null;
-    onGesendetRef.current = null;
+    setzeDiagnose(null);
     debug.current = null;
     zustand.current = {
       ...zustand.current,
@@ -664,7 +668,14 @@ export function FeedbackOverlay({
       .map((m, i) => ({ ...m, nr: i + 1 }));
     const externBleibt = feedbackTeilenAn() && (jetzt.istExtern || entwurf.istExtern);
     const bildBleibt = neuerLeer ? entwurf.mitBild : jetzt.mitBild;
-    const logBleibt = !externBleibt && (jetzt.mitLog || entwurf.mitLog);
+    // Only one diagnosis fits. The tick counts for the one it was set for, never for the other draft's.
+    const vomEntwurf = !jetzt.absturzDiagnose && !!vor.absturzDiagnose;
+    const logGewollt = jetzt.absturzDiagnose
+      ? jetzt.mitLog
+      : vomEntwurf
+        ? entwurf.mitLog
+        : jetzt.mitLog || entwurf.mitLog;
+    const logBleibt = !externBleibt && logGewollt;
     zustand.current = {
       ...jetzt,
       text: neuerText,
@@ -687,8 +698,7 @@ export function FeedbackOverlay({
     setzeAnhaenge([...entwurf.anhaenge, ...jetzt.anhaenge].slice(0, ANHAENGE_MAX));
     kontext.current ??= vor.kontext;
     neuerung.current ??= vor.neuerung;
-    absturzDiagnose.current ??= vor.absturzDiagnose;
-    onGesendetRef.current ??= vor.onGesendet;
+    if (vomEntwurf) setzeDiagnose(vor.absturzDiagnose, vor.onGesendet);
     debug.current ??= vor.debug;
     setFehler(grund);
     oeffne.current?.();
@@ -1207,7 +1217,7 @@ export function FeedbackOverlay({
             onChange={(e) => setMitLog(e.target.checked)}
           />
           <span>
-            {absturzDiagnose.current?.startsWith("## Glasbox")
+            {absturzDiagnose?.startsWith("## Glasbox")
               ? "Glasbox-Ausschnitt anhängen (bereinigt, kann Text aus dem Zug enthalten)"
               : "Technische Log-Zeilen anhängen (ohne Lerndaten)"}
           </span>
