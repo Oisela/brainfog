@@ -171,6 +171,44 @@ describe("GlassboxFenster", () => {
     expect(zeilen[1]).toContain("Pendel");
   });
 
+  it("renders a rejected (Phase) candidate with full non-breaking token count and unit", async () => {
+    const mitG2Phase: NonNullable<Zug["assembler"]> = {
+      ...ASSEMBLER,
+      gedaechtnisse: ASSEMBLER.gedaechtnisse.map((g) =>
+        g.id === "G2"
+          ? {
+              ...g,
+              geladen: 0,
+              verworfen: 1,
+              tokens_geladen: 0,
+              tokens_verworfen: 440,
+              kandidaten: [
+                {
+                  quelle: "app:kachel-vorlagen",
+                  titel: "Kachel-Vorlagen",
+                  status: "verworfen",
+                  tokens: 440,
+                  grund: "phase",
+                  detail: "PA10: erst bei Bedarf nachgeladen",
+                },
+              ],
+            }
+          : g,
+      ),
+    };
+    await fenster(zug(22, { assembler: mitG2Phase }));
+    await act(async () => ziel.querySelectorAll<HTMLButtonElement>(".gb-karte > button[aria-expanded]")[1].click());
+    const rechts = ziel.querySelector("#gb-kandidaten li .gb-rechts");
+    const tokens = ziel.querySelector("#gb-kandidaten li .gb-tokens");
+    expect(rechts?.textContent).toBe("verworfen (Phase) · ≈\u00A0440\u00A0Tokens");
+    expect(tokens?.textContent).toBe("≈\u00A0440\u00A0Tokens");
+    expect(ziel.querySelector("#gb-kandidaten li .gb-detail")?.textContent).toBe("PA10: erst bei Bedarf nachgeladen");
+
+    localStorage.setItem("lern.appSprache", "en");
+    await act(async () => window.dispatchEvent(new StorageEvent("storage", { key: "lern.appSprache" })));
+    expect(ziel.querySelector("#gb-kandidaten li .gb-rechts")?.textContent).toBe("rejected (phase) · ≈\u00A0440\u00A0tokens");
+  });
+
   it("does not call a guard OK that was switched off", async () => {
     const aus = { ...ASSEMBLER.verdicts[0], regel: "no_spoiler:inaktiv" };
     await fenster(zug(1, { assembler: { ...ASSEMBLER, verdicts: [aus] }, cache: { treffer: 0, eingabe: 40 } }));

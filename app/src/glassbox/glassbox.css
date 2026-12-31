@@ -261,6 +261,10 @@
 .gb-kandidaten > li[data-status="verworfen"] > .gb-rechts {
   color: var(--due);
 }
+.gb-tokens {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .gb-detail {
   grid-column: 1 / -1;
   overflow-wrap: anywhere;

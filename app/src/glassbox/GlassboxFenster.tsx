@@ -244,7 +244,8 @@ function Kandidaten({ g }: { g: Gedaechtnis }) {
           </span>
           <span className="gb-rechts">
             {p(STATUS[k.status])}
-            {k.grund && ` (${p(GRUND[k.grund])})`} · ≈ {n(k.tokens)}
+            {k.grund && ` (${p(GRUND[k.grund])})`} ·{" "}
+            <span className="gb-tokens">{`≈\u00A0${n(k.tokens)}\u00A0${t("Tokens", "tokens")}`}</span>
           </span>
           {k.detail && <span className="gb-detail gedaempft">{k.detail}</span>}
         </li>
