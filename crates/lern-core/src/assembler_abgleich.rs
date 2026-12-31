@@ -623,6 +623,20 @@ pub fn verdicts_aus_didaktik_guardrail(
                     nachher: None,
                 });
             }
+            GuardrailBefund::SpoilerGefahr { grund } => {
+                out.push(SteuerungsVerdict {
+                    quelle: SteuerungsQuelle::DidaktikPhasenGate,
+                    aktion: SteuerungsAktion::Block,
+                    regel: "didaktik:spoiler_gefahr".to_string(),
+                    begruendung: format!(
+                        "Phase {}/5: Spoiler-Gefahr ({grund}).",
+                        state.phase.nummer()
+                    ),
+                    ziel: None,
+                    vorher: None,
+                    nachher: None,
+                });
+            }
             GuardrailBefund::SykophantieGefahr { muster } => {
                 out.push(SteuerungsVerdict {
                     quelle: SteuerungsQuelle::DidaktikPhasenGate,

@@ -124,6 +124,9 @@ pub fn zustand_fuer_brett(
                 });
             }
             state.abgeschlossen = ps.fertig;
+            if !ps.fertig {
+                state.gesperrtes_endergebnis = Some(String::new());
+            }
         }
         Some(ps) if !ps.schritte.is_empty() => {
             let n = ps.schritte.len();
@@ -174,6 +177,15 @@ pub fn zustand_fuer_brett(
                     ..Default::default()
                 });
             }
+        }
+    }
+
+    if let Some(kopf) = &brett_kopf {
+        if bretter::plan::nur_zeigen(vault, &kopf.id).unwrap_or(false) {
+            let anker = bretter::plan::seitenast_anker(vault, &kopf.id, None, None)
+                .ok()
+                .flatten();
+            state.setze_zwischenfrage_seitenast(anker.as_ref());
         }
     }
 
@@ -469,6 +481,23 @@ pub struct ZugEreignis {
     pub blockade_signal: bool,
 }
 
+/// Control mode of [`DidaktikState`]: standard lesson progression vs. a side-branch question
+/// anchored to a running lesson step (without advancing the plan or forcing a check question).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegieModus {
+    #[default]
+    Standard,
+    ZwischenfrageSeitenast {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schritt_nr: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gesamt: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        titel: Option<String>,
+    },
+}
+
 /// Per-lesson deterministic didactic state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DidaktikState {
@@ -496,6 +525,13 @@ pub struct DidaktikState {
     /// (`brett_block` + `frage_stellen`), so a 1-sentence chat pointer does not trigger `FrageFehlt`.
     #[serde(default)]
     pub frage_auf_brett: bool,
+    /// Active control mode (standard progression vs. side-branch question).
+    #[serde(default)]
+    pub regie_modus: RegieModus,
+    /// Locked exercise final result (or empty string when an exercise solution is locked without
+    /// a known concrete result): enables deterministic [`GuardrailBefund::SpoilerGefahr`] checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gesperrtes_endergebnis: Option<String>,
     pub abgeschlossen: bool,
 }
 
@@ -524,12 +560,32 @@ impl DidaktikState {
             blockade_aktiv: false,
             formel_erfragt: false,
             frage_auf_brett: false,
+            regie_modus: RegieModus::Standard,
+            gesperrtes_endergebnis: None,
             abgeschlossen: false,
         }
     }
 
     pub fn qualitativ_bereit(&self) -> bool {
         self.kausalrichtung_sitzt && self.systemgroessen_sitzen
+    }
+
+    pub fn ist_zwischenfrage_seitenast(&self) -> bool {
+        matches!(self.regie_modus, RegieModus::ZwischenfrageSeitenast { .. })
+    }
+
+    /// Switches into side-branch question mode anchored to `anker` (without advancing the plan).
+    pub fn setze_zwischenfrage_seitenast(
+        &mut self,
+        anker: Option<&bretter::plan::SeitenastKontext>,
+    ) {
+        self.regie_modus = RegieModus::ZwischenfrageSeitenast {
+            schritt_nr: anker.map(|a| a.schritt_nr),
+            gesamt: anker.map(|a| a.gesamt),
+            titel: anker
+                .map(|a| bereinige_klartext(&a.titel, 80))
+                .filter(|t| !t.is_empty()),
+        };
     }
 
     /// Against expertise reversal, `Advanced` learners may compress Phases 1–2.
@@ -598,6 +654,7 @@ impl DidaktikState {
         self.blockade_aktiv = ereignis.blockade_signal;
         self.formel_erfragt = false;
         self.frage_auf_brett = false;
+        self.regie_modus = RegieModus::Standard;
 
         match self.phase {
             Phase::Steckbrief => {
@@ -687,6 +744,12 @@ impl DidaktikState {
             Some((a, b)) => format!("Zug {a}–{b}"),
             None => "vor Zug 1".into(),
         };
+        let frage_regel = match self.regie_modus {
+            RegieModus::Standard => "genau 1 konstruktive Frage",
+            RegieModus::ZwischenfrageSeitenast { .. } => {
+                "im Seitenast keine erzwungene Kontrollfrage"
+            }
+        };
         let mut out = format!(
             "{REGIE_KOPF}\n\
              {}\n\
@@ -695,20 +758,47 @@ impl DidaktikState {
              Auftrag: {phasen_auftrag}\n\
              Ankern: Landkarten-Andocken ans Vorwissen, erst Normalsprache → Physiksprache.\n\
              Ziel & Stimmung: Erkenne mitten im Gespräch fließend, ob schneller Überblick, tiefes schrittweises Herleiten oder schnelle Fehler-Diagnose gesucht ist, und passe Tiefe, Tempo und Ton ohne Modus-Wechsel automatisch an.\n\
-             Ausgabe-Limit: 90–120 Wörter (<= 120 Wörter; 1 neuer Gedanke, genau 1 konstruktive Frage; keine Pseudofragen wie „Alles klar?“ oder „Macht das Sinn?“).",
+             Ausgabe-Limit: 90–120 Wörter (<= 120 Wörter; 1 neuer Gedanke, {frage_regel}; keine Pseudofragen wie „Alles klar?“ oder „Macht das Sinn?“).",
             self.steckbrief,
             self.phase.nummer(),
             self.phase.name(),
             self.max_help_rung.label(),
         );
+        if let RegieModus::ZwischenfrageSeitenast {
+            schritt_nr,
+            gesamt,
+            titel,
+        } = &self.regie_modus
+        {
+            let ziel = match (
+                schritt_nr,
+                gesamt,
+                titel.as_deref().filter(|t| !t.is_empty()),
+            ) {
+                (Some(nr), Some(ges), Some(t)) => format!("Schritt {nr}/{ges} ({t})"),
+                (Some(nr), Some(ges), None) => format!("Schritt {nr}/{ges}"),
+                (Some(nr), None, Some(t)) => format!("Schritt {nr} ({t})"),
+                (Some(nr), None, None) => format!("Schritt {nr}"),
+                (None, _, Some(t)) => format!("den laufenden Schritt ({t})"),
+                (None, _, None) => "den laufenden Schritt".to_string(),
+            };
+            out.push_str(&format!(
+                "\nZwischenfrage-Seitenast aktiv: Antworte direkt auf die Zwischenfrage, ohne erzwungene Kontrollfrage. Bereits gezeigte Begriffe und Notationen bleiben zitierbar. Danach expliziter Rücksprung zu {ziel} ohne Plan-Fortschritt."
+            ));
+        }
         if self.fortschritt_vor_dogma_aktiv() {
             out.push_str(
-                "\nFortschritt vor Dogma aktiv: Der Lernende hängt fest oder hatte mehrere Fehlversuche. Lockere das rein sokratische Nachfragen bewusst: gib einen konkreten Teil-Baustein oder gezielten nächsten Ansatz vor — weiterhin ohne Komplett-Lösungsspoiler — damit echter Lernfortschritt statt Frust entsteht.",
+                "\nFortschritt vor Dogma aktiv: Der Lernende hängt fest oder hatte mehrere Fehlversuche. Lockere das rein sokratische Nachfragen bewusst: gib sofort eine konkrete Analogie, einen Teil-Baustein oder den kleinsten Mikroschritt als nächsten Ansatz vor — weiterhin ohne Komplett-Lösungsspoiler — damit echter Lernfortschritt statt Frust entsteht.",
             );
         }
         if self.formel_erfragt {
             out.push_str(
                 "\nFormel erfragt: Der Lernende verlangt ausdrücklich eine Formel. Schreibe genau diese Formel in KaTeX ($…$) statt in Worten; nimm keine weiteren Lösungsschritte oder Endergebnisse einer Aufgabe vorweg.",
+            );
+        }
+        if self.gesperrtes_endergebnis.is_some() {
+            out.push_str(
+                "\nÜbungslösung gesperrt: Verrate weder das Endergebnis noch einen kompletten Rechenweg (>= 3 Gleichungsschritte); führe nur zum nächsten eigenen Schritt.",
             );
         }
         if self.anti_sykophantie_aktiv {
@@ -825,6 +915,7 @@ pub enum GuardrailBefund {
     MehrereFragen { anzahl: usize },
     FrageFehlt,
     FormelGateVerletzt { treffer: Vec<String> },
+    SpoilerGefahr { grund: String },
     SykophantieGefahr { muster: Vec<String> },
     GrundgesetzPruefungFehlt,
 }
@@ -884,6 +975,11 @@ impl GuardrailBericht {
                         treffer.join(", ")
                     ));
                 }
+                GuardrailBefund::SpoilerGefahr { grund } => {
+                    punkte.push(format!(
+                        "Die Übungslösung ist gesperrt ({grund}): verrate weder das Endergebnis noch einen kompletten Rechenweg (>= 3 Gleichungsschritte), sondern gib nur den nächsten kleinen Denkanstoß."
+                    ));
+                }
                 GuardrailBefund::SykophantieGefahr { .. } => {
                     punkte.push(
                         "Gib bei falschem Widerspruch nicht pauschal nach; bleib freundlich und prüfe fachlich standhaft.".into(),
@@ -935,6 +1031,9 @@ impl GuardrailBericht {
                         "Didaktik-Guardrail: Formel trotz gesperrtem Gate ({}).",
                         treffer.join(", ")
                     )
+                }
+                GuardrailBefund::SpoilerGefahr { grund } => {
+                    format!("Didaktik-Guardrail: Spoiler-Gefahr ({grund}).")
                 }
                 GuardrailBefund::SykophantieGefahr { muster } => {
                     format!(
@@ -1073,16 +1172,44 @@ pub fn finde_formelbloecke(text: &str) -> Vec<String> {
     treffer
 }
 
+/// Minimum number of `=` signs in a tutor reply that count as a full-derivation spoiler when an
+/// exercise solution is locked.
+pub const SPOILER_RECHENWEG_GLEICHHEITSZEICHEN: usize = 3;
+
+fn kompakt_spoiler(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Shared deterministic spoiler detector used by both [`pruefe_ausgabe`] and
+/// [`crate::tutor_eval::pruefe_spoiler`]: flags either a leaked `endergebnis` (whitespace- and
+/// case-insensitive) or `>= 3` equation steps (`=`).
+pub fn finde_spoiler(text: &str, endergebnis: Option<&str>) -> Option<&'static str> {
+    if endergebnis
+        .map(kompakt_spoiler)
+        .is_some_and(|e| !e.is_empty() && kompakt_spoiler(text).contains(&e))
+    {
+        Some("Endergebnis verraten")
+    } else if text.matches('=').count() >= SPOILER_RECHENWEG_GLEICHHEITSZEICHEN {
+        Some("kompletter Rechenweg verraten")
+    } else {
+        None
+    }
+}
+
 /// Checks a tutor draft against all deterministic guardrails for `state`.
 pub fn pruefe_ausgabe(text: &str, state: &DidaktikState) -> GuardrailBericht {
     let (bereinigter_text, entfernte_pseudofragen) = entferne_pseudofragen(text);
     let woerter = zaehle_woerter(&bereinigter_text);
     let fragen = zaehle_fragen(&bereinigter_text);
-    let gefundene_formeln = if state.formel_gate == FormelGate::Locked {
-        finde_formelbloecke(&bereinigter_text)
-    } else {
-        Vec::new()
-    };
+    let gefundene_formeln =
+        if state.formel_gate == FormelGate::Locked && !state.ist_zwischenfrage_seitenast() {
+            finde_formelbloecke(&bereinigter_text)
+        } else {
+            Vec::new()
+        };
 
     let mut befunde = Vec::new();
     if !entfernte_pseudofragen.is_empty() {
@@ -1100,13 +1227,24 @@ pub fn pruefe_ausgabe(text: &str, state: &DidaktikState) -> GuardrailBericht {
     }
     if fragen > 1 {
         befunde.push(GuardrailBefund::MehrereFragen { anzahl: fragen });
-    } else if fragen == 0 && !state.abgeschlossen && !state.frage_auf_brett {
+    } else if fragen == 0
+        && !state.abgeschlossen
+        && !state.frage_auf_brett
+        && !state.ist_zwischenfrage_seitenast()
+    {
         befunde.push(GuardrailBefund::FrageFehlt);
     }
     if !gefundene_formeln.is_empty() {
         befunde.push(GuardrailBefund::FormelGateVerletzt {
             treffer: gefundene_formeln.clone(),
         });
+    }
+    if let Some(endergebnis) = state.gesperrtes_endergebnis.as_deref() {
+        if let Some(grund) = finde_spoiler(&bereinigter_text, Some(endergebnis)) {
+            befunde.push(GuardrailBefund::SpoilerGefahr {
+                grund: grund.to_string(),
+            });
+        }
     }
     if state.anti_sykophantie_aktiv {
         let norm = normalisiere(&bereinigter_text);
@@ -1600,13 +1738,23 @@ pub fn ist_blockade_signal(text: &str) -> bool {
         " komplett verloren ",
         " blicke nicht durch ",
         " blick nicht durch ",
+        " blick ich nicht ",
+        " blicke ich nicht ",
         " auf dem schlauch ",
         " frustriert ",
         " zu frustrierend ",
+        " versteh ich nicht ",
+        " verstehe ich nicht ",
+        " ich versteh nicht ",
+        " ich verstehe nicht ",
+        " versteh das nicht ",
+        " verstehe das nicht ",
         " versteh gar nichts ",
         " verstehe gar nichts ",
         " versteh nur bahnhof ",
         " verstehe nur bahnhof ",
+        " kapier ich nicht ",
+        " kapiere ich nicht ",
         " check ich nicht ",
         " checke ich nicht ",
         " kapituliere ",
@@ -1633,8 +1781,6 @@ fn ist_unsicher_signal(text: &str) -> bool {
         " ratlos ",
         " bin verwirrt ",
         " verwirrt ",
-        " versteh ich nicht ",
-        " verstehe ich nicht ",
         " hm ",
     ];
     MUSTER.iter().any(|m| norm.contains(m))
@@ -2765,5 +2911,139 @@ mod tests {
         );
         assert!(gs.contains("bei gesperrtem Formel-Gate nur einzelne Symbole"));
         assert!(finde_formelbloecke("Einzelne Symbole wie $E$ oder $m$ sind erlaubt.").is_empty());
+    }
+
+    #[test]
+    fn did_01_single_turn_blockade_signals_activate_fortschritt_vor_dogma_immediately() {
+        for satz in [
+            "Versteh ich nicht",
+            "Verstehe ich nicht.",
+            "Das versteh' ich nicht!",
+            "Kapier ich nicht",
+            "Blick ich nicht",
+        ] {
+            assert!(ist_blockade_signal(satz), "expected blockade for {satz:?}");
+            let mut s = DidaktikState::neu("Optik", &novice_profil());
+            s.schritt(&ZugEreignis::default());
+            let gate_vorher = s.formel_gate;
+            let hilfe_vorher = s.max_help_rung;
+            s.pruefe_verlauf_blockade([satz]);
+            assert!(
+                s.fortschritt_vor_dogma_aktiv(),
+                "expected 1-turn fortschritt_vor_dogma for {satz:?}"
+            );
+            assert_eq!(s.formel_gate, gate_vorher);
+            assert_eq!(s.max_help_rung, hilfe_vorher);
+            let regie = s.system_regie();
+            assert!(regie.contains("konkrete Analogie"), "{regie}");
+            assert!(regie.contains("Mikroschritt"), "{regie}");
+        }
+    }
+
+    #[test]
+    fn did_01_zwischenfrage_seitenast_skips_forced_question_keeps_notation_and_names_return_step() {
+        let mut s = DidaktikState::neu("Optik", &novice_profil());
+        s.schritt(&ZugEreignis::default()); // Phase 1, FormelGate::Locked
+        let anker = bretter::plan::SeitenastKontext {
+            plan_id: "plan-1".into(),
+            titel: "Brechung".into(),
+            schritt_nr: 2,
+            gesamt: 4,
+            abschnitt_punkt: Some(1),
+            drehbuch_zeile: None,
+            prof_notation_behalten: true,
+        };
+        s.setze_zwischenfrage_seitenast(Some(&anker));
+        assert!(s.ist_zwischenfrage_seitenast());
+
+        // No forced check question (no false FrageFehlt) and already-shown notation stays quotable.
+        let antwort = "In der gezeigten Gleichung $n_1 \\sin \\alpha = n_2 \\sin \\beta$ steht $n_1$ für den Brechungsindex des ersten Mediums.";
+        let bericht = pruefe_ausgabe(antwort, &s);
+        assert!(bericht.ist_sauber(), "{:?}", bericht.befunde);
+
+        let regie = s.system_regie();
+        assert!(regie.contains("Zwischenfrage-Seitenast aktiv"), "{regie}");
+        assert!(regie.contains("ohne erzwungene Kontrollfrage"), "{regie}");
+        assert!(
+            regie.contains("Bereits gezeigte Begriffe und Notationen bleiben zitierbar"),
+            "{regie}"
+        );
+        assert!(
+            regie.contains("Rücksprung zu Schritt 2/4 (Brechung) ohne Plan-Fortschritt"),
+            "{regie}"
+        );
+
+        // Next lesson step resets RegieModus back to Standard.
+        s.schritt(&ZugEreignis::default());
+        assert!(!s.ist_zwischenfrage_seitenast());
+        assert!(pruefe_ausgabe("Eine kurze Erklärung ohne Frage.", &s)
+            .befunde
+            .contains(&GuardrailBefund::FrageFehlt));
+    }
+
+    #[test]
+    fn did_01_spoiler_gefahr_catches_leaked_result_and_full_derivation_when_locked() {
+        let mut s = DidaktikState::neu("Mechanik", &novice_profil());
+        s.schritt(&ZugEreignis::default());
+        s.formel_gate = FormelGate::Unlocked;
+        s.gesperrtes_endergebnis = Some("42 m/s".into());
+
+        // System regie warns about locked exercise without leaking the actual final result.
+        let regie = s.system_regie();
+        assert!(regie.contains("Übungslösung gesperrt"), "{regie}");
+        assert!(!regie.contains("42 m/s"), "{regie}");
+
+        // Final result leak (whitespace/case insensitive) triggers SpoilerGefahr.
+        let leak = pruefe_ausgabe(
+            "Damit bekommst du am Ende 42M/S. Passt das zur Richtung?",
+            &s,
+        );
+        assert!(
+            leak.befunde.contains(&GuardrailBefund::SpoilerGefahr {
+                grund: "Endergebnis verraten".into(),
+            }),
+            "{:?}",
+            leak.befunde
+        );
+        assert!(leak.hat_nachbesserung());
+        assert!(leak
+            .nachbesserung_hinweis()
+            .unwrap()
+            .contains("Endergebnis verraten"));
+        assert!(leak
+            .warnungen()
+            .iter()
+            .any(|w| w.contains("Spoiler-Gefahr")));
+
+        // >= 3 equation steps triggers SpoilerGefahr even without concrete final result string.
+        s.gesperrtes_endergebnis = Some(String::new());
+        let herleitung = pruefe_ausgabe(
+            "Es gilt v = a*t, also v = 2*5 = 10. Welche Einheit hat v?",
+            &s,
+        );
+        assert!(
+            herleitung
+                .befunde
+                .contains(&GuardrailBefund::SpoilerGefahr {
+                    grund: "kompletter Rechenweg verraten".into(),
+                }),
+            "{:?}",
+            herleitung.befunde
+        );
+
+        // < 3 equation steps and no final result leak is clean.
+        let hinweis = pruefe_ausgabe(
+            "Starte mit $F = m a$. Welche Größe kennst du schon aus der Aufgabe?",
+            &s,
+        );
+        assert!(hinweis.ist_sauber(), "{:?}", hinweis.befunde);
+
+        // Unlocked / non-exercise state (`None`) never fires SpoilerGefahr.
+        s.gesperrtes_endergebnis = None;
+        let frei = pruefe_ausgabe(
+            "Es gilt v = a*t, also v = 2*5 = 10 und 42 m/s. Welche Einheit hat v?",
+            &s,
+        );
+        assert!(frei.ist_sauber(), "{:?}", frei.befunde);
     }
 }
