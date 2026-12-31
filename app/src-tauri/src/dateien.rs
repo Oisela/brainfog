@@ -256,18 +256,12 @@ pub struct Baum {
 }
 
 pub fn baum_von(v: &Vault, vault: Id) -> lern_core::Result<Baum> {
-    let ordner = dateien::ordner_liste(v, vault)?;
-    let mut cortex = Vec::new();
-    let mut verschieben = Vec::new();
-    for o in std::iter::once("").chain(ordner.iter().map(String::as_str)) {
-        let s = dateien::schalter(v, vault, o)?;
-        if s.cortex && !o.is_empty() && !o.contains('/') {
-            cortex.push(o.to_string());
-        }
-        if s.verschieben {
-            verschieben.push(o.to_string());
-        }
-    }
+    let dateien::Baum {
+        dateien,
+        ordner,
+        cortex,
+        verschieben,
+    } = dateien::baum(v, vault)?;
     let mut quellen_rang = std::collections::BTreeMap::new();
     for c in &cortex {
         if let Some(fach) = lern_core::bretter::protokoll::fach_des_cortex(v, c)? {
@@ -277,7 +271,7 @@ pub fn baum_von(v: &Vault, vault: Id) -> lern_core::Result<Baum> {
         }
     }
     Ok(Baum {
-        dateien: dateien::dateien(v, vault)?,
+        dateien,
         ordner,
         cortex,
         verschieben,
@@ -879,7 +873,10 @@ pub async fn dateien_rueckverweise(
     vault: Id,
     datei: Id,
 ) -> Result<Vec<Datei>, String> {
-    with_vault(&state, |v| dateien::rueckverweise(v, vault, datei))
+    with_vault_blocking(&state, move |v| {
+        dateien::rueckverweise(v, vault, datei).map_err(core_err)
+    })
+    .await
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -566,17 +566,12 @@ fn ueberspringbarer_scan_fehler(e: &std::io::Error) -> bool {
         ))
 }
 
-type Gefunden = (Vec<(String, u64, i64)>, Vec<String>);
+/// Files (relative and full path) and folders.
+type Aufgelistet = (Vec<(String, PathBuf)>, Vec<String>);
 
-/// Path, size and modification time (s) of every file below `wurzel` (or `wurzel/unter`), and
-/// every folder; contents are never read. Lists first and stats after, so `melde(done, files)`
-/// knows the total.
-fn gefundene(
-    wurzel: &Path,
-    unter: Option<&str>,
-    melde: &mut dyn FnMut(usize, usize),
-    mit_dateien: bool,
-) -> Result<Gefunden> {
+/// Relative and full path of every file below `wurzel` (or `wurzel/unter`), and every folder
+/// (sorted). Only lists, no `stat`.
+fn auflisten(wurzel: &Path, unter: Option<&str>) -> Result<Aufgelistet> {
     let mut dateien = Vec::new();
     let mut ordner = Vec::new();
     let start = match unter {
@@ -585,6 +580,8 @@ fn gefundene(
     };
     let mut offen = vec![start];
     while let Some((dir, rel)) = offen.pop() {
+        #[cfg(test)]
+        ORDNER_GELESEN.with(|n| n.set(n.get() + 1));
         let liste = match std::fs::read_dir(&dir) {
             Err(e) if !rel.is_empty() && ueberspringbarer_scan_fehler(&e) => continue,
             r => r.map_err(io(&dir))?,
@@ -617,37 +614,48 @@ fn gefundene(
             };
             if typ.is_dir() {
                 offen.push((entry.path(), pfad));
-            } else if mit_dateien && typ.is_file() {
+            } else if typ.is_file() {
                 dateien.push((pfad, entry.path()));
             }
         }
     }
-    let mut out = Vec::new();
-    if mit_dateien {
-        let gesamt = dateien.len();
-        melde(0, gesamt);
-        out.reserve(gesamt);
-        for (i, (pfad, ort)) in dateien.into_iter().enumerate() {
-            // Gone or locked between listing and reading (a sync or Windows program): the next scan sees it.
-            // `symlink_metadata` as `DirEntry::metadata` did: never follows a link.
-            match std::fs::symlink_metadata(&ort) {
-                Err(e) if ueberspringbarer_scan_fehler(&e) => {}
-                r => {
-                    let m = r.map_err(io(&ort))?;
-                    let geaendert = m
-                        .modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map_or(0, |d| d.as_secs() as i64);
-                    out.push((pfad, m.len(), geaendert));
-                }
-            }
-            melde(i + 1, gesamt);
-        }
-        out.sort();
-    }
     ordner.sort();
-    Ok((out, ordner))
+    Ok((dateien, ordner))
+}
+
+/// Path, size and modification time (s) of every file below `wurzel` (or `wurzel/unter`);
+/// contents are never read. Lists first and stats after, so `melde(done, files)` knows the total.
+fn gefundene(
+    wurzel: &Path,
+    unter: Option<&str>,
+    melde: &mut dyn FnMut(usize, usize),
+) -> Result<Vec<(String, u64, i64)>> {
+    let (dateien, _) = auflisten(wurzel, unter)?;
+    let gesamt = dateien.len();
+    melde(0, gesamt);
+    let mut out = Vec::with_capacity(gesamt);
+    for (i, (pfad, ort)) in dateien.into_iter().enumerate() {
+        // Gone or locked between listing and reading (a sync or Windows program): the next scan sees it.
+        // `symlink_metadata` as `DirEntry::metadata` did: never follows a link.
+        match std::fs::symlink_metadata(&ort) {
+            Err(e) if ueberspringbarer_scan_fehler(&e) => {}
+            r => {
+                let m = r.map_err(io(&ort))?;
+                out.push((pfad, m.len(), geaendert_am(&m)));
+            }
+        }
+        melde(i + 1, gesamt);
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Modification time in seconds, as the memory records it.
+fn geaendert_am(m: &std::fs::Metadata) -> i64 {
+    m.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 /// Reads the folder of a Datei-Vault and records what is new or moved.
@@ -712,10 +720,30 @@ fn verschiebung_merken(
         "datei": id.to_string(), "von": d.pfad, "nach": pfad}),
     ));
     if (d.groesse, d.geaendert) != (groesse, geaendert) {
-        events.push(ereignis(
-            json!({"art": "datei_geaendert", "vault": vault.to_string(),
-            "datei": id.to_string(), "groesse": groesse, "geaendert": geaendert}),
-        ));
+        events.push(datei_geaendert(vault, id, groesse, geaendert));
+    }
+}
+
+fn datei_geaendert(vault: Id, id: Id, groesse: u64, geaendert: i64) -> Event {
+    ereignis(json!({"art": "datei_geaendert", "vault": vault.to_string(),
+        "datei": id.to_string(), "groesse": groesse, "geaendert": geaendert}))
+}
+
+fn datei_neu(vault: Id, id: Id, pfad: &str, groesse: u64, geaendert: i64) -> Event {
+    ereignis(json!({"art": "datei_neu", "vault": vault.to_string(),
+        "datei": id.to_string(), "pfad": pfad, "groesse": groesse, "geaendert": geaendert}))
+}
+
+/// The ID of a new file: derived, so two devices finding it before a sync agree; random if taken.
+fn neue_kennung(vault: Id, pfad: &str, groesse: u64, vergeben: impl Fn(&Id) -> bool) -> Id {
+    let abgeleitet = Id::from_parts(
+        0,
+        crate::learnharness::fnv1a_128(format!("{vault}/{pfad}/{groesse}").as_bytes()),
+    );
+    if vergeben(&abgeleitet) {
+        Id::new()
+    } else {
+        abgeleitet
     }
 }
 
@@ -730,7 +758,7 @@ fn einlesen_gefiltert(
         .map(|o| o.trim_matches('/'))
         .filter(|o| !o.is_empty());
     let s = stand_von(v, vault)?;
-    let (gefunden, _) = gefundene(&wurzel, unter, melde, true)?;
+    let gefunden = gefundene(&wurzel, unter, melde)?;
     let bekannt = s.nach_pfad();
     let praefix = unter.map(|o| format!("{o}/"));
     let da: HashSet<&str> = gefunden.iter().map(|(p, _, _)| p.as_str()).collect();
@@ -756,10 +784,7 @@ fn einlesen_gefiltert(
             let d = &s.dateien[id];
             if (d.groesse, d.geaendert) != (*groesse, *geaendert) {
                 crate::datei_cache::ungueltig(&pfad_unter(&wurzel, pfad));
-                events.push(ereignis(
-                    json!({"art": "datei_geaendert", "vault": vault.to_string(),
-                    "datei": id.to_string(), "groesse": groesse, "geaendert": geaendert}),
-                ));
+                events.push(datei_geaendert(vault, *id, *groesse, *geaendert));
             }
             continue;
         }
@@ -830,19 +855,10 @@ fn einlesen_gefiltert(
                 continue;
             }
         }
-        let abgeleitet = Id::from_parts(
-            0,
-            crate::learnharness::fnv1a_128(format!("{vault}/{pfad}/{groesse}").as_bytes()),
-        );
-        let id = if s.dateien.contains_key(&abgeleitet) || neu.contains(&abgeleitet) {
-            Id::new()
-        } else {
-            abgeleitet
-        };
-        events.push(ereignis(
-            json!({"art": "datei_neu", "vault": vault.to_string(),
-            "datei": id.to_string(), "pfad": pfad, "groesse": groesse, "geaendert": geaendert}),
-        ));
+        let id = neue_kennung(vault, pfad, groesse, |id| {
+            s.dateien.contains_key(id) || neu.contains(id)
+        });
+        events.push(datei_neu(vault, id, pfad, groesse, geaendert));
         neu.push(id);
     }
     if !events.is_empty() {
@@ -984,6 +1000,74 @@ thread_local! {
     pub(crate) static GEPRUEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Paths [`normalisiere_pfad`] resolved on disk in this thread, likewise.
     pub(crate) static AUFGELOEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Folders [`auflisten`] read in this thread, likewise.
+    static ORDNER_GELESEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Markdown files [`verweise_in`] had to read and parse in this thread, likewise.
+    static VERWEISE_GELESEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether a known file is on disk here.
+fn liegt_da(wurzel: &Path, pfad: &str) -> bool {
+    #[cfg(test)]
+    GEPRUEFT.with(|n| n.set(n.get() + 1));
+    pfad_unter(wurzel, pfad).is_file()
+}
+
+impl Stand {
+    fn datei(&self, kennung: Id, da: bool) -> Datei {
+        let d = &self.dateien[&kennung];
+        Datei {
+            kennung,
+            pfad: d.pfad.clone(),
+            art: d.art.clone(),
+            cortex: d.cortex.clone(),
+            herkunft: d.herkunft.clone(),
+            da,
+        }
+    }
+}
+
+/// What the Explorer shows of a Datei-Vault, see [`baum`].
+#[derive(Debug)]
+pub struct Baum {
+    /// As [`dateien`].
+    pub dateien: Vec<Datei>,
+    /// As [`ordner_liste`].
+    pub ordner: Vec<String>,
+    /// Top-level folders that are a Cortex.
+    pub cortex: Vec<String>,
+    /// Folders (`""` the root) whose files the tutor may move.
+    pub verschieben: Vec<String>,
+}
+
+/// Files, folders and their switches from one walk and one state of the memory.
+pub fn baum(v: &Vault, vault: Id) -> Result<Baum> {
+    let wurzel = wurzel(v, vault)?;
+    let (gefunden, ordner) = auflisten(&wurzel, None)?;
+    let s = stand_von(v, vault)?;
+    let gefunden: HashSet<&str> = gefunden.iter().map(|(p, _)| p.as_str()).collect();
+    // The walk skips links and folders it may not list, so only a listed file needs no look.
+    let dateien = s
+        .nach_pfad()
+        .iter()
+        .map(|(p, &id)| s.datei(id, gefunden.contains(p.as_str()) || liegt_da(&wurzel, p)))
+        .collect();
+    let cortex = ordner
+        .iter()
+        .filter(|o| !o.contains('/') && s.gilt(o, Schalter::Cortex))
+        .cloned()
+        .collect();
+    let verschieben = std::iter::once("")
+        .chain(ordner.iter().map(String::as_str))
+        .filter(|o| s.gilt(o, Schalter::Verschieben))
+        .map(str::to_string)
+        .collect();
+    Ok(Baum {
+        dateien,
+        ordner,
+        cortex,
+        verschieben,
+    })
 }
 
 fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<Datei>> {
@@ -993,21 +1077,7 @@ fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<D
         .map(|o| o.trim_matches('/'))
         .filter(|o| !o.is_empty())
         .map(|o| format!("{o}/"));
-    let baue = |(pfad, &id): (&String, &Id)| {
-        let d = &s.dateien[&id];
-        Datei {
-            kennung: id,
-            pfad: pfad.clone(),
-            art: d.art.clone(),
-            cortex: d.cortex.clone(),
-            herkunft: d.herkunft.clone(),
-            da: {
-                #[cfg(test)]
-                GEPRUEFT.with(|n| n.set(n.get() + 1));
-                pfad_unter(&wurzel, pfad).is_file()
-            },
-        }
-    };
+    let baue = |(pfad, &id): (&String, &Id)| s.datei(id, liegt_da(&wurzel, pfad));
     let out: Vec<Datei> = match praefix.as_deref() {
         Some(p) => s
             .nach_pfad()
@@ -1392,9 +1462,15 @@ pub fn vorschlag_uebernehmen(
     art: &str,
     cortex: Option<&str>,
 ) -> Result<()> {
-    let herkunft = vorschlaege(v, vault)?
-        .into_iter()
-        .find(|p| p.kennung == datei)
+    let wurzel = wurzel(v, vault)?;
+    let s = stand_von(v, vault)?;
+    // The same conditions as in `vorschlaege`, for this one file.
+    let offen = s.dateien.get(&datei).is_some_and(|d| {
+        d.art.is_none() && s.nach_pfad().get(&d.pfad) == Some(&datei) && liegt_da(&wurzel, &d.pfad)
+    });
+    let herkunft = s
+        .vorschlaege(vault, offen.then_some(datei))
+        .first()
         .map(|p| {
             if p.art == art && p.cortex.as_deref() == cortex {
                 "bestaetigt"
@@ -2440,7 +2516,7 @@ pub fn geoeffnet(v: &Vault, vault: Id, datei: Id) -> Result<()> {
 /// Every folder below the Datei-Vault on this device, sorted, also the empty ones the memory
 /// cannot know (it only holds files). Hidden names and symlinks are left out, as in [`einlesen`].
 pub fn ordner_liste(v: &Vault, vault: Id) -> Result<Vec<String>> {
-    Ok(gefundene(&wurzel(v, vault)?, None, &mut |_, _| {}, false)?.1)
+    Ok(auflisten(&wurzel(v, vault)?, None)?.1)
 }
 
 /// Where a known file lies on this device; "kommt noch" if Drive has not brought it yet.
@@ -2675,6 +2751,12 @@ fn pruefe_ohne_symlinks(basis: &Path, rel: &str) -> Result<PathBuf> {
 /// Checks a new name in an existing folder of the Datei-Vault and gives its place on disk.
 fn neuer_platz(v: &Vault, vault: Id, pfad: &str) -> Result<PathBuf> {
     pruefe_pfad(pfad)?;
+    // The scan skips these, so the file would be recorded and never found again.
+    if pfad.split('/').any(|teil| teil.ends_with(".partial")) {
+        return Err(abgelehnt(format!(
+            "{pfad:?}: Namen auf .partial gehören zu einem laufenden Abgleich"
+        )));
+    }
     let ziel = pruefe_ohne_symlinks(&wurzel(v, vault)?, pfad)?;
     if !ziel.parent().is_some_and(Path::is_dir) {
         return Err(abgelehnt(format!("den Ordner von {pfad:?} gibt es nicht")));
@@ -2683,6 +2765,33 @@ fn neuer_platz(v: &Vault, vault: Id, pfad: &str) -> Result<PathBuf> {
         return Err(abgelehnt(format!("{pfad:?} gibt es schon")));
     }
     Ok(ziel)
+}
+
+/// Writes a new file to `ziel` (from [`neuer_platz`] for `pfad`) and records just this one as the
+/// scan would, without walking the Datei-Vault. Without its record the file does not stay.
+fn neu_ablegen(v: &Vault, vault: Id, ziel: &Path, pfad: &str, inhalt: &[u8]) -> Result<Id> {
+    crate::atomic::write_atomic_new(ziel, inhalt)?;
+    let eintragen = || {
+        #[cfg(test)]
+        GEPRUEFT.with(|n| n.set(n.get() + 1));
+        let meta = std::fs::symlink_metadata(ziel).map_err(io(ziel))?;
+        let (groesse, geaendert) = (meta.len(), geaendert_am(&meta));
+        let s = stand_von(v, vault)?;
+        // Known already: "kommt noch", or a scan running alongside was faster.
+        if let Some(&id) = s.nach_pfad().get(pfad) {
+            let d = &s.dateien[&id];
+            if (d.groesse, d.geaendert) != (groesse, geaendert) {
+                anhaengen(v, vec![datei_geaendert(vault, id, groesse, geaendert)])?;
+            }
+            return Ok(id);
+        }
+        let id = neue_kennung(vault, pfad, groesse, |id| s.dateien.contains_key(id));
+        anhaengen(v, vec![datei_neu(vault, id, pfad, groesse, geaendert)])?;
+        Ok(id)
+    };
+    eintragen().inspect_err(|_| {
+        let _ = crate::atomic::remove_file(ziel);
+    })
 }
 
 /// Creates an empty Markdown file (no header) and records it as found, so it has its fixed ID.
@@ -2697,25 +2806,15 @@ pub fn notiz_anlegen(v: &Vault, vault: Id, pfad: &str) -> Result<Id> {
 pub fn anlegen(v: &Vault, vault: Id, pfad: &str, inhalt: &[u8]) -> Result<Id> {
     v.device()?.ok_or(Error::NoDevice)?;
     let ziel = neuer_platz(v, vault, pfad)?;
-    crate::atomic::write_atomic_new(&ziel, inhalt)?;
-    if let Err(e) = einlesen(v, vault) {
-        let _ = crate::atomic::remove_file(&ziel);
-        return Err(e);
-    }
-    let s = stand_von(v, vault)?;
-    let id = s
-        .nach_pfad()
-        .get(pfad)
-        .copied()
-        .ok_or_else(|| abgelehnt(format!("{pfad:?} wurde nicht eingelesen")))?;
+    let id = neu_ablegen(v, vault, &ziel, pfad, inhalt)?;
     // Made here as a note, so it is no proposal under "Neu"; the Cortex as the rule would give it.
-    let cortex = vorschlagen(pfad, &s.cortexe()).1;
+    let cortex = vorschlagen(pfad, &stand_von(v, vault)?.cortexe()).1;
     einordnen(v, vault, id, "notiz", cortex.as_deref())?;
     Ok(id)
 }
 
 /// Copies a file from anywhere on disk into `ordner` of the Datei-Vault under its own name (the
-/// original stays) and reads it in, so it has its fixed ID and a proposal under "Neu". Never
+/// original stays) and records it, so it has its fixed ID and a proposal under "Neu". Never
 /// overwrites what lies there.
 // shortcut: the file is read into memory whole (at most `pdf::MAX_BYTES`); stream it if big files
 // (videos) are ever dropped in.
@@ -2739,16 +2838,8 @@ pub fn hineinlegen(v: &Vault, vault: Id, quelle: &Path, ordner: &str) -> Result<
         format!("{ordner}/{name}")
     };
     let ziel = neuer_platz(v, vault, &pfad)?;
-    crate::atomic::write_atomic_new(&ziel, &std::fs::read(quelle).map_err(io(quelle))?)?;
-    if let Err(e) = einlesen(v, vault) {
-        let _ = crate::atomic::remove_file(&ziel);
-        return Err(e);
-    }
-    stand_von(v, vault)?
-        .nach_pfad()
-        .get(pfad.as_str())
-        .copied()
-        .ok_or_else(|| abgelehnt(format!("{pfad:?} wurde nicht eingelesen")))
+    let inhalt = std::fs::read(quelle).map_err(io(quelle))?;
+    neu_ablegen(v, vault, &ziel, &pfad, &inhalt)
 }
 
 /// Creates a folder. Folders have no event: the memory only knows files.
@@ -2839,10 +2930,52 @@ pub fn verweis_ziel(v: &Vault, vault: Id, von: Id, ziel: &str) -> Result<Option<
     Ok(ziel_in(&nach_link_name(&alle), hier, ziel))
 }
 
+/// What the `[[…]]` links in the Markdown file at `pfad` (canonical) name; `None` if it cannot be
+/// read now or is too big. Kept per file and its state on disk, so a click reads only what changed.
+fn verweise_in(pfad: &Path, meta: &std::fs::Metadata) -> Option<Arc<[String]>> {
+    /// Size, time and inode (0 where there is none), as `datei_cache` tells versions apart.
+    type Stempel = (u64, SystemTime, u64);
+    type Gelesen = (Stempel, Arc<[String]>);
+    static PUFFER: Mutex<BTreeMap<PathBuf, Gelesen>> = Mutex::new(BTreeMap::new());
+    // shortcut: entries of deleted files stay until the buffer is full; drop them singly if a
+    // Datei-Vault ever has more Markdown files than this.
+    const HOECHSTENS: usize = 20_000;
+    let puffer = || PUFFER.lock().unwrap_or_else(PoisonError::into_inner);
+
+    #[cfg(unix)]
+    let ino = std::os::unix::fs::MetadataExt::ino(meta);
+    #[cfg(not(unix))]
+    let ino = 0;
+    let stempel = meta.modified().ok().map(|t| (meta.len(), t, ino));
+    if let Some((s, verweise)) = puffer().get(pfad) {
+        if Some(*s) == stempel {
+            return Some(Arc::clone(verweise));
+        }
+    }
+    #[cfg(test)]
+    VERWEISE_GELESEN.with(|n| n.set(n.get() + 1));
+    let bytes = crate::datei_cache::lies_bytes(pfad, meta).ok()?;
+    if bytes.len() as u64 > crate::lesen::MAX_BYTES {
+        return None;
+    }
+    // Not UTF-8: links nowhere.
+    let t = String::from_utf8(bytes).unwrap_or_default();
+    let verweise: Arc<[String]> = crate::notizen::link_stellen(&t)
+        .into_iter()
+        .map(|r| t[r].to_string())
+        .collect();
+    if let Some(s) = stempel {
+        let mut p = puffer();
+        if p.len() >= HOECHSTENS {
+            p.clear();
+        }
+        p.insert(pfad.to_path_buf(), (s, Arc::clone(&verweise)));
+    }
+    Some(verweise)
+}
+
 /// The Markdown files of the Datei-Vault whose links lead to `datei`; links in code do not count.
-/// Reads each one: there is no index of plain files.
 pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
-    use std::io::Read;
     let alle = dateien(v, vault)?;
     let Ok(root) = wurzel(v, vault) else {
         return Ok(Vec::new());
@@ -2850,7 +2983,6 @@ pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
     let Ok(root_echt) = std::fs::canonicalize(&root) else {
         return Ok(Vec::new());
     };
-    let max = crate::lesen::MAX_BYTES;
     let namen = nach_link_name(&alle);
     Ok(alle
         .iter()
@@ -2862,27 +2994,18 @@ pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
             let Ok(meta) = std::fs::symlink_metadata(&pfad) else {
                 return false;
             };
-            if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > max {
+            if !meta.is_file() || meta.len() > crate::lesen::MAX_BYTES {
                 return false;
             }
             let Ok(pfad_echt) = std::fs::canonicalize(&pfad) else {
                 return false;
             };
-            if !pfad_echt.starts_with(&root_echt) {
-                return false;
-            }
-            let Ok(handle) = std::fs::File::open(&pfad_echt) else {
-                return false;
-            };
-            let mut bytes = Vec::new();
-            if handle.take(max + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > max {
-                return false;
-            }
-            String::from_utf8(bytes).ok().is_some_and(|t| {
-                crate::notizen::link_stellen(&t)
-                    .into_iter()
-                    .any(|r| ziel_in(&namen, hier, &t[r]) == Some(datei))
-            })
+            pfad_echt.starts_with(&root_echt)
+                && verweise_in(&pfad_echt, &meta).is_some_and(|verweise| {
+                    verweise
+                        .iter()
+                        .any(|z| ziel_in(&namen, hier, z) == Some(datei))
+                })
         })
         .cloned()
         .collect())
@@ -5681,7 +5804,7 @@ ExecStart=/usr/bin/rclone bisync \\
     }
 
     #[test]
-    fn anlegen_and_hineinlegen_roll_back_written_file_when_einlesen_fails() {
+    fn anlegen_and_hineinlegen_roll_back_written_file_when_recording_fails() {
         let (_d, v) = geraet("pc");
         let drive = tempfile::tempdir().unwrap();
         let aussen = tempfile::tempdir().unwrap();
@@ -5689,7 +5812,7 @@ ExecStart=/usr/bin/rclone bisync \\
         std::fs::write(&quelle, b"%PDF-1.4\n").unwrap();
 
         let vid = einrichten(&v, drive.path()).unwrap().id;
-        // Block the dateien log directory with a file so `einlesen` fails after `write_atomic_new`.
+        // Block the dateien log directory with a file so the record fails after `write_atomic_new`.
         let log_ordner = v.path(ORDNER);
         if log_ordner.exists() {
             std::fs::remove_dir_all(&log_ordner).unwrap();
@@ -5701,5 +5824,138 @@ ExecStart=/usr/bin/rclone bisync \\
 
         assert!(hineinlegen(&v, vid, &quelle, "").is_err());
         assert!(!drive.path().join("Quelle.pdf").exists());
+    }
+
+    /// 1000 files, 500 of them Markdown linking in a chain; returns the vault and its ID.
+    fn tausend_dateien(drive: &Path) -> (tempfile::TempDir, Vault, Id) {
+        let (g, v) = geraet("pc");
+        for i in 0..500 {
+            datei(
+                drive,
+                &format!("T{}/n{i}.md", i % 20),
+                &format!("[[n{}]]", i + 1),
+            );
+            datei(drive, &format!("T{}/b{i}.pdf", i % 20), "x");
+        }
+        let id = einrichten(&v, drive).unwrap().id;
+        einlesen(&v, id).unwrap();
+        (g, v, id)
+    }
+
+    /// Runs `f` and gives (folders listed, known files looked up, Markdown files read) with it.
+    fn gezaehlt<T>(f: impl FnOnce() -> T) -> (T, (usize, usize, usize)) {
+        ORDNER_GELESEN.with(|n| n.set(0));
+        GEPRUEFT.with(|n| n.set(0));
+        VERWEISE_GELESEN.with(|n| n.set(0));
+        let r = f();
+        let z = (
+            ORDNER_GELESEN.with(|n| n.get()),
+            GEPRUEFT.with(|n| n.get()),
+            VERWEISE_GELESEN.with(|n| n.get()),
+        );
+        (r, z)
+    }
+
+    #[test]
+    fn backlinks_read_a_file_again_only_after_it_changed() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_g, v, id) = tausend_dateien(drive.path());
+        let alle = nach_pfad(&v, id);
+        let zurueck = |p: &str| {
+            let (r, z) = gezaehlt(|| rueckverweise(&v, id, alle[p].kennung).unwrap());
+            (r.into_iter().map(|d| d.pfad).collect::<Vec<_>>(), z.2)
+        };
+        assert_eq!(
+            zurueck("T7/n7.md"),
+            (vec!["T6/n6.md".into()], 499),
+            "all but the file itself"
+        );
+        assert_eq!(zurueck("T7/n7.md"), (vec!["T6/n6.md".into()], 0));
+
+        datei(drive.path(), "T8/n8.md", "jetzt auch [[n7]]");
+        std::fs::remove_file(drive.path().join("T6/n6.md")).unwrap();
+        assert_eq!(zurueck("T7/n7.md"), (vec!["T8/n8.md".into()], 1));
+    }
+
+    #[test]
+    fn one_new_or_filed_file_never_walks_the_vault() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_g, v, id) = tausend_dateien(drive.path());
+        let aussen = tempfile::tempdir().unwrap();
+        datei(aussen.path(), "Blatt 1.pdf", "neu");
+
+        let (notiz, z) = gezaehlt(|| notiz_anlegen(&v, id, "T1/Neu.md").unwrap());
+        assert_eq!(z, (0, 1, 0));
+        let quelle = aussen.path().join("Blatt 1.pdf");
+        let (blatt, z) = gezaehlt(|| hineinlegen(&v, id, &quelle, "T1").unwrap());
+        assert_eq!(z, (0, 1, 0));
+        let (r, z) = gezaehlt(|| vorschlag_uebernehmen(&v, id, blatt, "uebungsblatt", None));
+        r.unwrap();
+        assert_eq!(z, (0, 1, 0));
+
+        let alle = nach_pfad(&v, id);
+        assert_eq!(alle["T1/Neu.md"].kennung, notiz);
+        assert_eq!(alle["T1/Blatt 1.pdf"].kennung, blatt);
+        assert_eq!(alle["T1/Blatt 1.pdf"].art.as_deref(), Some("uebungsblatt"));
+        let vorher = ereignisse(&v).unwrap().events.len();
+        let e = einlesen(&v, id).unwrap();
+        assert!(e.neu.is_empty() && e.verschoben == 0);
+        assert_eq!(
+            ereignisse(&v).unwrap().events.len(),
+            vorher,
+            "recorded as the scan sees it"
+        );
+    }
+
+    #[test]
+    fn a_new_file_keeps_the_id_of_its_known_path_and_never_takes_another_files() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/a.md", "alt");
+        datei(drive.path(), "T3/b.md", "");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+        let alle = nach_pfad(&v, id);
+
+        // "Kommt noch": the path is known, the file is not here.
+        std::fs::remove_file(drive.path().join("T3/a.md")).unwrap();
+        let a = anlegen(&v, id, "T3/a.md", b"laenger als vorher").unwrap();
+        assert_eq!(a, alle["T3/a.md"].kennung);
+        assert_eq!(
+            stand_von(&v, id).unwrap().dateien[&a].groesse,
+            18,
+            "size is current"
+        );
+
+        // The derived ID of an empty T3/b.md still belongs to the file that moved away.
+        verschieben(&v, id, alle["T3/b.md"].kennung, "T3/c.md").unwrap();
+        let b = notiz_anlegen(&v, id, "T3/b.md").unwrap();
+        assert_ne!(b, alle["T3/b.md"].kennung);
+        assert_eq!(
+            nach_pfad(&v, id)["T3/c.md"].kennung,
+            alle["T3/b.md"].kennung
+        );
+
+        assert!(notiz_anlegen(&v, id, "T3/x.partial/n.md").is_err());
+        assert!(anlegen(&v, id, "T3/n.partial", b"x").is_err());
+        assert!(!drive.path().join("T3/n.partial").exists());
+    }
+
+    #[test]
+    fn the_tree_comes_from_one_walk() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_g, v, id) = tausend_dateien(drive.path());
+        schalter_setzen(&v, id, "T1", Schalter::Cortex, true).unwrap();
+        schalter_setzen(&v, id, "T2", Schalter::Verschieben, true).unwrap();
+        std::fs::remove_file(drive.path().join("T0/n0.md")).unwrap();
+
+        let (b, z) = gezaehlt(|| baum(&v, id).unwrap());
+        // The root, 20 folders and the three of the Cortex; only the missing file is looked up.
+        assert_eq!(z, (24, 1, 0));
+        assert_eq!(b.dateien, dateien(&v, id).unwrap());
+        assert_eq!(b.dateien.iter().filter(|d| !d.da).count(), 1);
+        assert_eq!(b.ordner, ordner_liste(&v, id).unwrap());
+        assert_eq!(b.cortex, ["T1"]);
+        assert_eq!(b.verschieben, ["T2"]);
     }
 }
