@@ -320,8 +320,26 @@ export interface LiveBilanz {
   text: string;
 }
 
-/** Summarizes local-code vs. AI steps and total token usage across the live activity log (#3103). */
-export function liveBilanz(aktionen: string[], verbrauch?: Record<number, LiveVerbrauch>): LiveBilanz {
+/** Formats the AI summary badge honestly: never shows "0 Tokens" while AI steps run or lack usage data (FB3446). */
+export function kiBilanzText(
+  bilanz: Pick<LiveBilanz, "kiSchritte" | "tokensEin" | "tokensAus" | "tokensGesamt">,
+  laeuft: boolean,
+): string {
+  if (bilanz.tokensGesamt > 0) {
+    return `KI: ${bilanz.kiSchritte} · ${formatiereTokens(bilanz.tokensGesamt)} Tokens (${formatiereTokens(bilanz.tokensEin)} In / ${formatiereTokens(bilanz.tokensAus)} Out)`;
+  }
+  if (bilanz.kiSchritte === 0) return "KI: 0 · 0 Tokens";
+  return laeuft
+    ? `KI: ${bilanz.kiSchritte} · läuft …`
+    : `KI: ${bilanz.kiSchritte} · keine Token-Angabe`;
+}
+
+/** Summarizes local-code vs. AI steps and total token usage across the live activity log (#3103, FB3446). */
+export function liveBilanz(
+  aktionen: string[],
+  verbrauch?: Record<number, LiveVerbrauch>,
+  laeuft = false,
+): LiveBilanz {
   let codeSchritte = 0;
   let kiSchritte = 0;
   for (const a of aktionen) {
@@ -340,7 +358,11 @@ export function liveBilanz(aktionen: string[], verbrauch?: Record<number, LiveVe
   const gesamtText =
     tokensGesamt > 0
       ? `Gesamt: ${formatiereTokens(tokensGesamt)} Tokens (${formatiereTokens(tokensEin)} In / ${formatiereTokens(tokensAus)} Out)`
-      : "Gesamt: 0 Tokens";
+      : kiSchritte === 0
+        ? "Gesamt: 0 Tokens"
+        : laeuft
+          ? "Gesamt: läuft …"
+          : "Gesamt: keine Token-Angabe";
   const text = `Code: ${codeSchritte} (0 Tokens) · KI: ${kiSchritte} · ${gesamtText}`;
   return { codeSchritte, kiSchritte, tokensEin, tokensAus, tokensGesamt, text };
 }
@@ -351,7 +373,7 @@ export function formatiereLiveProtokoll(
   laeuft: boolean,
   verbrauch?: Record<number, LiveVerbrauch>,
 ): string {
-  const bilanz = liveBilanz(aktionen, verbrauch);
+  const bilanz = liveBilanz(aktionen, verbrauch, laeuft);
   const schritte = aktionen.length === 1 ? "1 Schritt" : `${aktionen.length} Schritte`;
   const kopf = `Live-Aktivität (${schritte} · ${bilanz.text})`;
   if (aktionen.length === 0) return kopf;

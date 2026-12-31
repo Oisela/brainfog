@@ -7,6 +7,7 @@ import {
   erledigt,
   formatiereLiveProtokoll,
   fortschritt,
+  kiBilanzText,
   liveBilanz,
   schrittQuelle,
   schrittTokenText,
@@ -387,6 +388,29 @@ describe("FB3103-LIVE-AKTIVITAET-TOKENS (#3103): Code vs. KI, Token-Summen & Pro
         "3. […] [KI · läuft] Kachel 1 bauen …",
       ].join("\n"),
     );
+  });
+
+  it("FB3446: zeigt bei laufenden oder ungemeldeten KI-Schritten nie irreführend 0 Tokens", () => {
+    const nurCode = ["Quelle lesen", "Assembler · Kern & Vorlagen: 12 Bausteine, 21 Vorlagen"];
+    const mitKi = [...nurCode, "Gliederung planen"];
+
+    // Pure local code steps genuinely use 0 AI tokens.
+    const codeBilanz = liveBilanz(nurCode, {}, true);
+    expect(codeBilanz.text).toBe("Code: 2 (0 Tokens) · KI: 0 · Gesamt: 0 Tokens");
+    expect(kiBilanzText(codeBilanz, true)).toBe("KI: 0 · 0 Tokens");
+
+    // While an AI step is still running and has not reported tokens yet.
+    const laufend = liveBilanz(mitKi, {}, true);
+    expect(laufend.text).toBe("Code: 2 (0 Tokens) · KI: 1 · Gesamt: läuft …");
+    expect(kiBilanzText(laufend, true)).toBe("KI: 1 · läuft …");
+    expect(formatiereLiveProtokoll(mitKi, true, {})).toContain("Gesamt: läuft …");
+    expect(formatiereLiveProtokoll(mitKi, true, {})).not.toContain("Gesamt: 0 Tokens");
+
+    // Finished run where an AI step ran without any reported token count.
+    const ohneAngabe = liveBilanz(mitKi, {}, false);
+    expect(ohneAngabe.text).toBe("Code: 2 (0 Tokens) · KI: 1 · Gesamt: keine Token-Angabe");
+    expect(kiBilanzText(ohneAngabe, false)).toBe("KI: 1 · keine Token-Angabe");
+    expect(formatiereLiveProtokoll(mitKi, false, {})).toContain("Gesamt: keine Token-Angabe");
   });
 });
 
