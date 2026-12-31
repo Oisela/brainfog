@@ -1316,10 +1316,32 @@
   }
   .wb-kopf-ansicht .brett-steuerung {
     gap: 0;
+    flex-wrap: wrap;
+    max-width: 100%;
   }
   .wb-kopf-ansicht .brett-steuerung button:not(.hilfe-zeichen),
   .wb-kopf-aufraeumen button {
     padding: 0 var(--s-fein);
+  }
+}
+@container wb-kopf (max-width: 440px) {
+  .tutor-whiteboard > .wb-kopf > .wb-kopf-teil:first-child {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .tutor-whiteboard > .wb-kopf > .wb-kopf-rechts,
+  .tutor-whiteboard.pdf-offen > .wb-kopf > .wb-kopf-rechts,
+  .tutor-whiteboard:has(> .wb-rand:not(:empty)):not(:has(.zettel-zu)) > .wb-kopf > .wb-kopf-rechts {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: start;
+  }
+  .tutor-whiteboard > .wb-kopf > .wb-werkzeuge,
+  .tutor-whiteboard.pdf-offen > .wb-kopf > .wb-werkzeuge,
+  .tutor-whiteboard:has(> .wb-rand:not(:empty)):not(:has(.zettel-zu)) > .wb-kopf > .wb-werkzeuge {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: start;
   }
 }
 @container wb (max-width: 440px) {

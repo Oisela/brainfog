@@ -17,6 +17,7 @@ import { Steckplatz } from "../../design/steckplatz";
 import { lies, schreib } from "../../einstellungen/speicher";
 import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { pdfLeiste } from "../pdf-leiste";
+import { splitAnsicht } from "../splitAnsicht";
 import {
   SchreibLeinwand,
   abonniereHandballen,
@@ -416,7 +417,16 @@ export function passeFormelnAn(wurzel: HTMLElement): void {
  * grows at the bottom only; a replaced line keeps its place and shows „geändert“. Reloaded whenever
  * the board's events grow, since every change of a line is logged there (`wb_blatt_geaendert`).
  */
-export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style: CSSProperties }) {
+export function LoesungsblattKachel({
+  el,
+  style,
+  imSplit = false,
+}: {
+  el: LoesungsblattEl;
+  style: CSSProperties;
+  /** Rendered inside the right column of the two-column split view (Karte 3506). */
+  imSplit?: boolean;
+}) {
   const [sprache] = useAppSprache();
   const lage = useLoesungsblatt(el.ziel);
   const [pdf, setPdf] = useState<{ datei: string; seite: number } | null>(null);
@@ -472,7 +482,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     schreibManuell.current = false;
   }, [schreibBlattId]);
   useEffect(() => {
-    if (!schreibOffen) return;
+    if (imSplit || !schreibOffen) return;
     const beende = (e?: globalThis.PointerEvent) => {
       if (!blattStiftKontaktRef.current) return;
       if (e && e.pointerType !== "pen") return;
@@ -489,7 +499,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       window.removeEventListener("blur", beimBlur);
       beende();
     };
-  }, [schreibOffen]);
+  }, [imSplit, schreibOffen]);
   const anzeige = blatt
     ? el.aufgabe
       ? {
@@ -637,7 +647,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   if (!blatt || !anzeige) {
     return (
       <div
-        className="brett-el brett-loesungsblatt"
+        className={`brett-el brett-loesungsblatt${imSplit ? " im-split" : ""}`}
         data-id={el.id}
         aria-busy={lage.art !== "fehlt" || undefined}
         style={style}
@@ -664,7 +674,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       .finally(() => setDeckt(false));
   };
   const schuetzeVorHandballen = (e: PointerEvent<HTMLDivElement>) => {
-    if (!schreibOffen) return;
+    if (imSplit || !schreibOffen) return;
     if (e.pointerType === "pen") {
       if (e.type === "pointerup" || e.type === "pointercancel") {
         blattStiftKontaktRef.current = false;
@@ -684,21 +694,30 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     }
   };
   const beimBlattVerlassen = (e: PointerEvent<HTMLDivElement>) => {
-    if (!schreibOffen || e.pointerType !== "pen" || !blattStiftKontaktRef.current) return;
+    if (imSplit || !schreibOffen || e.pointerType !== "pen" || !blattStiftKontaktRef.current) return;
     blattStiftKontaktRef.current = false;
     meldeStiftEnde();
   };
   return (
     <div
       ref={flaeche}
-      className="brett-el brett-loesungsblatt"
+      className={`brett-el brett-loesungsblatt${imSplit ? " im-split" : ""}`}
       data-id={el.id}
       data-aufgabe={el.aufgabe}
       data-loesung-stil={stil}
-      data-stift-aktiv={schreibOffen ? "true" : undefined}
+      data-stift-aktiv={!imSplit && schreibOffen ? "true" : undefined}
       // The sheet grows with its lines (7. 12.), by whole A4 pages (16. 12.), never a cut.
-      style={{ ...style, height: seite ? seite.hoehe * seite.zahl : "auto", minHeight: seite ? undefined : style.height, ["--a4-seite" as string]: seite ? `${seite.hoehe}px` : undefined }}
-      data-seiten={seite?.zahl}
+      style={
+        imSplit
+          ? style
+          : {
+              ...style,
+              height: seite ? seite.hoehe * seite.zahl : "auto",
+              minHeight: seite ? undefined : style.height,
+              ["--a4-seite" as string]: seite ? `${seite.hoehe}px` : undefined,
+            }
+      }
+      data-seiten={imSplit ? undefined : seite?.zahl}
       role="group"
       aria-label={uebersetze(sprache, `Lösungsblatt: ${anzeige.titel}`, `Solution sheet: ${anzeige.titel}`)}
       onPointerDown={schuetzeVorHandballen}
@@ -727,7 +746,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
             </button>
           ))}
         </div>
-        {schreibOffen && (
+        {!imSplit && schreibOffen && (
           <button
             type="button"
             className="lb-nur-stift"
@@ -738,30 +757,47 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
             {uebersetze(sprache, "Handballenschutz", "Palm rejection")}
           </button>
         )}
-        <button
-          type="button"
-          className="lb-schreibblatt-knopf"
-          aria-pressed={schreibOffen}
-          title={
-            schreibOffen
-              ? uebersetze(
-                  sprache,
-                  "Handschrift-Blatt ausblenden (mit Stift darauf rechnen)",
-                  "Hide handwriting pad (write calculations with a stylus)",
-                )
-              : uebersetze(
-                  sprache,
-                  "Handschrift-Blatt einblenden (mit Stift darauf rechnen)",
-                  "Show handwriting pad (write calculations with a stylus)",
-                )
-          }
-          onClick={() => {
-            schreibManuell.current = true;
-            setSchreibOffen((an) => !an);
-          }}
-        >
-          {uebersetze(sprache, "Handschrift-Blatt", "Handwriting pad")}
-        </button>
+        {!imSplit && (
+          <button
+            type="button"
+            className="lb-schreibblatt-knopf"
+            aria-pressed={schreibOffen}
+            title={
+              schreibOffen
+                ? uebersetze(
+                    sprache,
+                    "Handschrift-Blatt ausblenden (mit Stift darauf rechnen)",
+                    "Hide handwriting pad (write calculations with a stylus)",
+                  )
+                : uebersetze(
+                    sprache,
+                    "Handschrift-Blatt einblenden (mit Stift darauf rechnen)",
+                    "Show handwriting pad (write calculations with a stylus)",
+                  )
+            }
+            onClick={() => {
+              schreibManuell.current = true;
+              setSchreibOffen((an) => !an);
+            }}
+          >
+            {uebersetze(sprache, "Handschrift-Blatt", "Handwriting pad")}
+          </button>
+        )}
+        {!imSplit && (
+          <button
+            type="button"
+            className="lb-split-knopf"
+            data-testid="lb-split-knopf"
+            title={uebersetze(
+              sprache,
+              "Im 2-Spalten-Modus öffnen: links Aufgabe & angepinnte Theorie, rechts Schreib- oder Lösungsblatt",
+              "Open in two-column split view: task & pinned theory on the left, scratchpad or solution sheet on the right",
+            )}
+            onClick={() => splitAnsicht.oeffne(schreibOffen ? "schreibblatt" : "loesungsblatt")}
+          >
+            {uebersetze(sprache, "2 Spalten", "Split")}
+          </button>
+        )}
         <button
           type="button"
           className="lb-pdf"
@@ -806,7 +842,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
           aendern: (notiz, text) => loesungsblattNotizAendern(blatt.id, notiz, text).then((b) => uebernehme(b, true)),
         }}
       />
-      {schreibOffen && schreibBlattId && (
+      {!imSplit && schreibOffen && schreibBlattId && (
         <SchreibLeinwand
           blattId={schreibBlattId}
           titel={anzeige.titel}

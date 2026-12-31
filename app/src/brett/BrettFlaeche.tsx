@@ -67,12 +67,16 @@ import { BRETT_GELEERT } from "./leeren";
 import { AbdeckEbene, AbdeckLeiste, useAbdeckModus } from "./abdecken/AbdeckModus";
 import { CoachEinstellungsMenue } from "../schreiben/CoachZeile";
 import { STANDARD_OVERSCAN_PX, ermittleSichtbareKacheln, type KachelGeometrie, type ViewportGroesse } from "./steuerung/viewportCulling";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
+import { splitAnsicht } from "./splitAnsicht";
+import { SplitArbeitsSpalte, SplitTheoriePin } from "./SplitArbeitsSpalte";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { Stelle } from "../../../typen/Stelle";
 import "./brett.css";
 import "./ebene.css";
 import "./felder.css";
+import "./split-ansicht.css";
 
 /** Idle delay before wheel pan/zoom syncs React state (`--kam-k`, `.fern`, overlays; 0.9, WBA1). */
 const KAM_SYNC_MS = 120;
@@ -332,6 +336,9 @@ export function BrettFlaeche({
             .map((e) => (e.art === "text" && hilfe1.koepfe.has(e.id) ? { ...e, text: hilfe1.koepfe.get(e.id)! } : e)),
     [rohElemente, hilfe1],
   );
+  const [sprache] = useAppSprache();
+  const split = useSyncExternalStore(splitAnsicht.abonniere, splitAnsicht.zustand);
+  const splitAktiv = split.modus === "split";
   const abdecken = useAbdeckModus(stand.id, elemente);
   // Matrix-Raster `aufdecken: true` tiles stay blurred until tapped (0.9, WBB1).
   const [aufgedecktZellen, setAufgedecktZellen] = useState<ReadonlySet<string>>(() => new Set());
@@ -3118,6 +3125,30 @@ export function BrettFlaeche({
         name="Abdeck-Modus"
         text="Deckt Inhalts-Kacheln zum Selbstabfragen ab (Überschriften bleiben sichtbar). Klicke eine Kachel zum Aufdecken, markiere sie mit „Gewusst“ (G) oder „Nochmal“ (N) und wiederhole offene Punkte mit „Nur Nochmal“. Esc beendet den Modus."
       />
+      <button
+        type="button"
+        className="brett-split-schalter"
+        aria-label={uebersetze(sprache, "2-Spalten-Ansicht", "Two-column split view")}
+        aria-pressed={splitAktiv}
+        title={
+          splitAktiv
+            ? uebersetze(
+                sprache,
+                "2-Spalten-Ansicht beenden (zurück zum freien Whiteboard)",
+                "Exit two-column split view (back to free whiteboard)",
+              )
+            : uebersetze(
+                sprache,
+                "2-Spalten-Ansicht: links Aufgabe & angepinnte Theorie, rechts Schreib- oder Lösungsblatt",
+                "Two-column split view: task & pinned theory on the left, scratchpad or solution sheet on the right",
+              )
+        }
+        data-testid="brett-split-schalter"
+        onClick={() => splitAnsicht.wechsleModus()}
+      >
+        <SymbolBild name="leiste-auf" />
+        <span className="brett-wort">{uebersetze(sprache, "2 Spalten", "Split")}</span>
+      </button>
       {/* Last, so appearing moves nothing under the pointer (F9). */}
       {(blick || fahrZiel) && !folgend && (
         <button
@@ -3144,7 +3175,7 @@ export function BrettFlaeche({
   );
 
   return (
-    <div className="brett" onKeyDown={taste}>
+    <div className={`brett${splitAktiv ? " brett-split-aktiv" : ""}`} data-split={splitAktiv ? "1" : undefined} onKeyDown={taste}>
       <div
         ref={raum}
         className={`brett-raum${aendern ? " schreibbar" : ""}`}
@@ -3668,6 +3699,12 @@ export function BrettFlaeche({
         <p className="brett-hinweis gedaempft">
           {fremde} {fremde === 1 ? "Element" : "Elemente"} kennt diese Version nicht
         </p>
+      )}
+      {splitAktiv && <SplitTheoriePin stand={stand} />}
+      {splitAktiv && (
+        <BrettKontext.Provider value={stand}>
+          <SplitArbeitsSpalte stand={stand} />
+        </BrettKontext.Provider>
       )}
       <div className="brett-unten" ref={unten}>
         {leiste}

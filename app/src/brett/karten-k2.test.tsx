@@ -199,7 +199,7 @@ describe("Karten ausschnitt und frage", () => {
     expect(k("a").textContent).toContain("liegt nicht auf diesem Gerät");
     expect(k("g").textContent).toContain("PDF gesperrt");
     expect(k("g").textContent).toContain("Aufgabe 2 vom Blatt");
-    expect(box.querySelectorAll("button").length).toBe(6); // only the surface's own
+    expect(box.querySelectorAll("button").length).toBe(7); // only the surface's own
     expect(gezeichnet).toEqual([]);
   });
 
