@@ -73,9 +73,9 @@ export function wiesoText(fach: FachZeile, modus: string | null, sprache: AppSpr
 export function zuWizardSchritt(alt: number): number {
   switch (alt) {
     case 0:
-      return 0;
-    case 2:
       return 1;
+    case 2:
+      return 0;
     case 1:
     case 3:
       return 2;
@@ -86,7 +86,7 @@ export function zuWizardSchritt(alt: number): number {
   }
 }
 
-/** One document row shown in Step 2 ("Stoff Fach für Fach"), merging file-vault files and `lernmittel`. */
+/** One document row shown in Step 1 ("Stoff Fach für Fach"), merging file-vault files and `lernmittel`. */
 export interface CortexDokument {
   datei: string;
   titel: string;

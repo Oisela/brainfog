@@ -50,13 +50,13 @@ describe("parseTutorAntwort", () => {
     expect(text).toBe("Ich habe dir zwei Anpassungen vorgeschlagen.");
     expect(vorschlaege).toHaveLength(8);
     expect(vorschlaege[0]).toMatchObject({ schritt: 2, label: "T3 · Prüfungstermin", vorherText: "2027-01-27", nachherText: "2027-02-15" });
-    expect(vorschlaege[1]).toMatchObject({ schritt: 1, label: "T3 · Skript Kap. 4", vorherText: "Prio 2", nachherText: "Prio 1" });
+    expect(vorschlaege[1]).toMatchObject({ schritt: 0, label: "T3 · Skript Kap. 4", vorherText: "Prio 2", nachherText: "Prio 1" });
     expect(vorschlaege[2]).toMatchObject({ schritt: 2, label: "T3 · Lernmodus", vorherText: "Mix", nachherText: "Altklausuren" });
     expect(vorschlaege[3]).toMatchObject({ schritt: 2, label: "T3 · Priorität", vorherText: "mittel", nachherText: "hoch" });
     expect(vorschlaege[4]).toMatchObject({ schritt: 2, label: "OP · Status", vorherText: "aktiv", nachherText: "pausiert" });
     expect(vorschlaege[5]).toMatchObject({ schritt: 2, label: "T3 · Wochen-Budget", vorherText: "2 Lerntage", nachherText: "3 Lerntage" });
     expect(vorschlaege[6]).toMatchObject({ schritt: 2, label: "T3 · Prüfer-Schwerpunkt", nachherText: "Fourier-Optik" });
-    expect(vorschlaege[7]).toMatchObject({ schritt: 0, label: "T3 · Lernregel", nachherText: "Immer Skizze zuerst" });
+    expect(vorschlaege[7]).toMatchObject({ schritt: 1, label: "T3 · Lernregel", nachherText: "Immer Skizze zuerst" });
   });
 
   it("drops invalid IDs, bogus dates, bad enums and no-op entries", () => {
@@ -106,7 +106,7 @@ describe("lokaleVorschlaege", () => {
 
     const quelle = lokaleVorschlaege("Skript Kap. 4 ist jetzt Prio 1", KONTEXT);
     expect(quelle).toHaveLength(1);
-    expect(quelle[0]).toMatchObject({ schritt: 1, label: "T3 · Skript Kap. 4", vorherText: "Prio 2", nachherText: "Prio 1" });
+    expect(quelle[0]).toMatchObject({ schritt: 0, label: "T3 · Skript Kap. 4", vorherText: "Prio 2", nachherText: "Prio 1" });
 
     const modus = lokaleVorschlaege("In T3 mehr Altklausuren rechnen", KONTEXT);
     expect(modus).toHaveLength(1);

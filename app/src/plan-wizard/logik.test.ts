@@ -109,9 +109,9 @@ describe("planAuftrag", () => {
 
 describe("zuWizardSchritt", () => {
   it("maps legacy 5-step backend indices into the 4-step wizard", () => {
-    expect(zuWizardSchritt(0)).toBe(0);
+    expect(zuWizardSchritt(0)).toBe(1);
     expect(zuWizardSchritt(1)).toBe(2);
-    expect(zuWizardSchritt(2)).toBe(1);
+    expect(zuWizardSchritt(2)).toBe(0);
     expect(zuWizardSchritt(3)).toBe(2);
     expect(zuWizardSchritt(4)).toBe(3);
   });

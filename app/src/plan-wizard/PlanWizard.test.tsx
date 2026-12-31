@@ -219,7 +219,7 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     }
   });
 
-  it("uses the 4-step progress header and walks all steps with back, next and 1-click skip from step 1", async () => {
+  it("uses the 4-step progress header, starts on subjects first, and walks all steps with back, next and 1-click skip from step 2 (3466)", async () => {
     const { api } = fake();
     await oeffne(api);
     expect(knopf("Alles neu planen")).toBeTruthy();
@@ -228,34 +228,58 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     const schritte = [...document.querySelectorAll<HTMLButtonElement>("[data-testid^='plan-wizard-schritt-']")];
     expect(schritte).toHaveLength(4);
     expect(schritte.map((b) => b.textContent)).toEqual([
-      expect.stringContaining("Planungs-Chat"),
       expect.stringContaining("Stoff Fach für Fach"),
+      expect.stringContaining("Planungs-Chat"),
       expect.stringContaining("Zeit & Lerntage"),
       expect.stringContaining("Plan-Vorschlag"),
     ]);
     expect(document.body.textContent).toContain("Schritt 1 von 4");
-    expect(titel()).toContain("Planungs-Chat");
-
-    // 1-click skip jumps straight to Step 2 (Stoff Fach für Fach)
-    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-skip-chat']")!.click());
     expect(titel()).toContain("Stoff Fach für Fach");
+
+    await klick("Weiter");
+    expect(titel()).toContain("Planungs-Chat");
     expect(document.body.textContent).toContain("Schritt 2 von 4");
+
+    // 1-click skip jumps straight from Step 2 (Planungs-Chat) to Step 3 (Zeit & Lerntage)
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-skip-chat']")!.click());
+    expect(titel()).toContain("Zeit & Lerntage");
+    expect(document.body.textContent).toContain("Schritt 3 von 4");
 
     await klick("Zurück");
     expect(titel()).toContain("Planungs-Chat");
+    await klick("Zurück");
+    expect(titel()).toContain("Stoff Fach für Fach");
 
     await klick("Weiter");
-    expect(titel()).toContain("Stoff Fach für Fach");
+    expect(titel()).toContain("Planungs-Chat");
     await klick("Weiter");
     expect(titel()).toContain("Zeit & Lerntage");
     await klick("Weiter");
     expect(titel()).toContain("Plan-Vorschlag");
   });
 
-  it("step 1 carries planning chat wishes as structured context into step 4 plan proposal prompt", async () => {
+  it("starts Alles neu planen directly on subjects and material before planning chat (3466)", async () => {
+    const { api } = fake({ faecher: [T3, MATHE, OPTIK] });
+    await oeffne(api);
+    await klick("Alles neu planen");
+
+    expect(document.body.textContent).toContain("Schritt 1 von 4");
+    expect(titel()).toBe("Stoff Fach für Fach");
+    expect(document.querySelector("[data-testid='fach-fortschritt']")?.textContent).toContain("Fach 1 von 2");
+    expect(document.querySelector("[data-testid='fach-fortschritt']")?.textContent).toContain("T3");
+    expect(document.querySelector("[aria-label='Planungs-Chat Nachricht']")).toBeNull();
+
+    // Step 2 still offers the planning chat (and 1-click skip to Zeit & Lerntage)
+    await klick("Weiter");
+    expect(titel()).toBe("Planungs-Chat");
+    expect(document.querySelector("[aria-label='Planungs-Chat Nachricht']")).not.toBeNull();
+  });
+
+  it("step 2 carries planning chat wishes as structured context into step 4 plan proposal prompt", async () => {
     const { api, log } = fake({ tutorAntwort: "Notiert, wir entlasten die Woche und legen den Fokus auf Grundlagen." });
     await oeffne(api);
     await klick("Alles neu planen");
+    await klick("Weiter");
 
     const chatFeld = document.querySelector<HTMLInputElement>("[aria-label='Planungs-Chat Nachricht']")!;
     await waehle(chatFeld, "Ich habe starken Prüfungsdruck in T3 und brauche erst Grundlagen.");
@@ -268,7 +292,6 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     expect(document.querySelector("[data-testid='plan-wizard-kontext-hinweis']")?.textContent).toContain("1 Hinweis");
 
     await klick("Weiter");
-    await klick("Weiter");
     expect(document.querySelector("[data-testid='plan-wizard-kontext-hinweis']")?.textContent).toContain("1 Hinweis");
 
     await klick("Vorschlag holen");
@@ -277,10 +300,11 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     expect(tutorAufruf).toContain("Ich habe starken Prüfungsdruck in T3 und brauche erst Grundlagen.");
   });
 
-  it("step 1 shows folded rules, memory and profile and lets users add/delete rules", async () => {
+  it("step 2 shows folded rules, memory and profile and lets users add/delete rules", async () => {
     const { api, log } = fake();
     await oeffne(api);
     await klick("Alles neu planen");
+    await klick("Weiter");
 
     const wissenGruppe = [...document.querySelectorAll<HTMLDetailsElement>(".plan-wizard-gruppe")].find((d) =>
       d.querySelector("summary")?.textContent?.includes("Was Brainfog über dich weiß"),
@@ -301,7 +325,7 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     expect(log).toEqual(["regel- R1", "erfahrung- E1", "regel+ T3 Beispiele vor Theorie (Plan-Assistent)"]);
   });
 
-  it("step 2 navigates subject by subject, shows all Cortex documents with status badges, and persists type dropdown", async () => {
+  it("step 1 navigates subject by subject, shows all Cortex documents with status badges, and persists type dropdown", async () => {
     const dateien: PlanWizardDatei[] = [
       { vaultId: "V1", kennung: "skript.pdf", pfad: "T3/Skript.pdf", art: "skript", cortex: "T3", herkunft: null, da: true },
       { vaultId: "V1", kennung: "notiz.md", pfad: "T3/Notizen.md", art: "notiz", cortex: "T3", herkunft: null, da: false },
@@ -310,7 +334,6 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     const { api, log } = fake({ faecher: [T3, MATHE, OPTIK], dateien });
     await oeffne(api);
     await klick("Alles neu planen");
-    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-skip-chat']")!.click());
 
     // First active subject (T3) only — not all subjects in one list.
     expect(document.querySelector("[data-testid='fach-fortschritt']")?.textContent).toContain("Fach 1 von 2");
@@ -357,7 +380,7 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     expect(document.querySelector<HTMLSelectElement>("[data-testid='dok-typ-notiz.md']")!.value).toBe("uebungsblatt");
   });
 
-  it("step 2 keeps source priority safe while saving and on error or stale read", async () => {
+  it("step 1 keeps source priority safe while saving and on error or stale read", async () => {
     const { api } = fake({ dateien: [] });
     const datei = { datei: "skript.pdf", titel: "Skript", art: "datei" as const, text: null };
     let gespeichert: Entscheidung | null = null;
@@ -373,7 +396,6 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     };
     await oeffne(api);
     await klick("Alles neu planen");
-    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-skip-chat']")!.click());
 
     const skript = () => document.querySelector<HTMLSelectElement>("[aria-label='Skript']")!;
     await waehle(skript(), "durcharbeiten");
@@ -399,11 +421,10 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     expect(skript().value).toBe("nicht");
   });
 
-  it("step 2 shows an alert when persisting document type fails", async () => {
+  it("step 1 shows an alert when persisting document type fails", async () => {
     const { api } = fake({ dateiArtFehler: "Schreibschutz aktiv" });
     await oeffne(api);
     await klick("Alles neu planen");
-    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-skip-chat']")!.click());
     const typSelect = document.querySelector<HTMLSelectElement>("[data-testid='dok-typ-notiz.md']")!;
     await waehle(typSelect, "buch");
     expect(document.querySelector("[role='alert']")?.textContent).toContain("Schreibschutz aktiv");
@@ -415,11 +436,11 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     const { api } = fake({ vorschlaege: [VORSCHLAG] });
     await oeffne(api);
     await klick("Bestehenden Stand updaten");
+    await klick("Weiter");
     const neu = document.querySelector("[data-testid='plan-wizard-neu']")!.textContent!;
     expect(neu).toContain("1 neue Lernregel");
     expect(neu).toContain("1 neue Erinnerung");
     expect(neu).toContain("1 offener Plan-Vorschlag");
-    await klick("Weiter");
     await klick("Weiter");
     expect(titel()).toContain("Zeit & Lerntage");
     expect(document.querySelector<HTMLInputElement>("[aria-label='Lernzeit am Montag in Minuten']")!.value).toBe("120");
@@ -566,17 +587,17 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     document.body.append(wurzel);
     root = createRoot(wurzel);
     await act(async () =>
-      root!.render(<PlanWizard api={api} startModus="update" startSchritt={1} geaenderteSchritte={[1]} onSchliessen={() => {}} />),
+      root!.render(<PlanWizard api={api} startModus="update" startSchritt={0} geaenderteSchritte={[0]} onSchliessen={() => {}} />),
     );
     expect(titel()).toContain("Stoff Fach für Fach");
-    expect(document.querySelector("[data-testid='plan-wizard-geaendert-1']")).not.toBeNull();
-    await klick("Zurück");
+    expect(document.querySelector("[data-testid='plan-wizard-geaendert-0']")).not.toBeNull();
+    await klick("Weiter");
     expect(document.body.textContent).toContain("2026-12-27");
     await klick("Wieder anzeigen");
     expect(log).toContain("snooze null");
   });
 
-  it("filters documents in step 2 ignoring umlauts and ß", async () => {
+  it("filters documents in step 1 ignoring umlauts and ß", async () => {
     const { api } = fake({
       faecher: [{ ...T3, id: "F-W", kurz: "WL", titel: "Wärmelehre" }],
       dateien: [
@@ -587,7 +608,6 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     api.lernmittel = async () => [];
     await oeffne(api);
     await klick("Alles neu planen");
-    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-skip-chat']")!.click());
     const filter = () => document.querySelector<HTMLInputElement>("[aria-label='Liste filtern']")!;
 
     await waehle(filter(), "uebung");
@@ -605,7 +625,7 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     wurzel = document.createElement("div");
     document.body.append(wurzel);
     root = createRoot(wurzel);
-    await act(async () => root!.render(<PlanWizard api={api} startModus="update" startSchritt={1} onSchliessen={geschlossen} />));
+    await act(async () => root!.render(<PlanWizard api={api} startModus="update" startSchritt={0} onSchliessen={geschlossen} />));
 
     const feld = document.querySelector<HTMLInputElement>("[aria-label='Liste filtern']")!;
     await waehle(feld, "skript");
@@ -770,8 +790,8 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
       expect(schrittKnopf(i)!.disabled).toBe(true);
     }
 
-    await waehle(document.querySelector<HTMLInputElement>("[aria-label='Planungs-Chat Nachricht']")!, "Entwurf bleibt");
     await klick("Weiter");
+    await waehle(document.querySelector<HTMLInputElement>("[aria-label='Planungs-Chat Nachricht']")!, "Entwurf bleibt");
     await klick("Weiter");
     await waehle(document.querySelector<HTMLInputElement>("[aria-label='Wochen-Budget T3']")!, "3");
 
@@ -780,7 +800,7 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     expect(schrittKnopf(1)!.disabled).toBe(false);
     expect(schrittKnopf(3)!.disabled).toBe(true);
 
-    await act(async () => schrittKnopf(0)!.click());
+    await act(async () => schrittKnopf(1)!.click());
     expect(document.querySelector<HTMLInputElement>("[aria-label='Planungs-Chat Nachricht']")!.value).toBe("Entwurf bleibt");
 
     await act(async () => schrittKnopf(2)!.click());
@@ -941,7 +961,7 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
       root!.render(
         <>
           <Statusleiste onWaehle={() => {}} />
-          <PlanWizard api={api} startModus="neu" startSchritt={0} onSchliessen={() => {}} />
+          <PlanWizard api={api} startModus="neu" startSchritt={1} onSchliessen={() => {}} />
         </>,
       ),
     );
@@ -1031,15 +1051,15 @@ describe("PlanWizard Schritt 3 und 4 (PA2-02)", () => {
     return { api, log };
   }
 
-  it("step 3 shows the scope of step 2 before any time is handed out", async () => {
+  it("step 3 shows the scope of step 1 before any time is handed out", async () => {
     const { api } = fake({ faecher: [T3, MATHE, OPTIK] });
     await oeffne(api);
     await klick("Alles neu planen");
-    await klick("Weiter");
     await waehle(feld("Skript") as unknown as HTMLSelectElement, "durcharbeiten");
     // The read on the next step answers like the core would: with the saved choice.
     const vorher = api.lernmittel;
     api.lernmittel = async (f) => (await vorher(f)).map((l) => (l.datei === "skript.pdf" ? { ...l, entscheidung: "durcharbeiten" as const } : l));
+    await klick("Weiter");
     await klick("Weiter");
     const umfang = bereich("plan-wizard-umfang")!;
     expect(umfang.textContent).toContain("2 Fächer · 3 Dokumente · 0 Schwerpunkte");
@@ -1080,9 +1100,9 @@ describe("PlanWizard Schritt 3 und 4 (PA2-02)", () => {
     const zu = vi.fn();
     await oeffne(api, zu);
     await klick("Alles neu planen");
+    await klick("Weiter");
     await waehle(feld("Planungs-Chat Nachricht"), "Erst Grundlagen");
     await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-chat-senden']")!.click());
-    await klick("Weiter");
     await klick("Weiter");
     await waehle(feld("Wochen-Budget T3"), "3");
     await klick("Weiter");
@@ -1219,12 +1239,14 @@ describe("PlanWizard Schritt 3 und 4 (PA2-02)", () => {
     const { api } = mitFolge([VORSCHLAG]);
     await oeffne(api);
     await klick("Plan everything anew");
+    expect(document.body.textContent).toContain("Material by subject");
+    expect(document.body.textContent).toContain("Subject 1 of 1");
+    expect(document.body.textContent).toContain("All documents in Cortex");
+    await klick("Next");
     expect(document.body.textContent).toContain("Planning chat");
     expect(document.body.textContent).toContain("Exam is getting closer");
     expect(document.body.textContent).toContain("Skip");
     await klick("Skip");
-    expect(document.body.textContent).toContain("Material by subject");
-    expect(document.body.textContent).toContain("Subject 1 of 1");
-    expect(document.body.textContent).toContain("All documents in Cortex");
+    expect(titel()).toBe("Time & study days");
   });
 });
