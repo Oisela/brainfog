@@ -91,7 +91,7 @@ impl Quelle {
                 p.blob(&a.blob_id)
             });
             let cache = cache_messung(zug, antwort.as_deref());
-            let zeile = SpiegelZeile::aus_zug(zug, cache, aktuelle_ansicht());
+            let zeile = SpiegelZeile::aus_zug(zug, cache, None);
             globaler_spiegel().spiegeln(zeile);
         }
         let mut platz = self.abo.lock().unwrap_or_else(|e| e.into_inner());
@@ -285,7 +285,10 @@ fn nach_vorn<R: tauri::Runtime>(fenster: &tauri::WebviewWindow<R>) {
 /// keep running without one.
 pub fn fenster_zerstoert<R: tauri::Runtime>(app: &tauri::AppHandle<R>, label: &str) {
     match label {
-        LABEL => glasbox_dienst().quelle().abmelden(),
+        LABEL => {
+            setze_inspektor_aktiv(false);
+            glasbox_dienst().quelle().abmelden();
+        }
         "main" => {
             if let Some(fenster) = app.get_webview_window(LABEL) {
                 let _ = fenster.destroy();
@@ -298,14 +301,15 @@ pub fn fenster_zerstoert<R: tauri::Runtime>(app: &tauri::AppHandle<R>, label: &s
 // async: building a window inside a synchronous command deadlocks on Windows.
 #[tauri::command]
 pub async fn inspektor_glassbox_oeffnen(app: tauri::AppHandle) -> Result<(), String> {
-    setze_inspektor_aktiv(true);
     oeffnen(&app).map_err(|e| {
         crate::ipc_fehler(
             crate::sprache_von(&app),
             format!("Die Glasbox ließ sich nicht öffnen: {e}"),
             format!("The glass box could not be opened: {e}"),
         )
-    })
+    })?;
+    setze_inspektor_aktiv(true);
+    Ok(())
 }
 
 /// Streams the buffered and all following turns to the window until it closes.
@@ -608,11 +612,11 @@ impl SpiegelDatei {
             return;
         };
         for zeile in inhalt.lines().filter(|z| !z.trim().is_empty()) {
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(zeile) else {
+            if serde_json::from_str::<serde_json::Value>(zeile).is_err() {
                 continue;
-            };
-            let seq = v.get("seq").and_then(serde_json::Value::as_u64);
-            self.eintraege.push_back((seq, zeile.to_string()));
+            }
+            // Previous-session entries carry `None` so a restart at `seq = 1` appends instead of overwriting.
+            self.eintraege.push_back((None, zeile.to_string()));
         }
         while self.eintraege.len() > SPIEGEL_MAX_ZUEGE {
             self.eintraege.pop_front();
@@ -634,27 +638,12 @@ impl SpiegelDatei {
             }
             self.eintraege.push_back((Some(seq), zeile));
         }
-        let Some(parent) = self.pfad.parent() else {
-            return;
-        };
-        if fs::create_dir_all(parent).is_err() {
-            return;
-        }
         let mut puffer = String::new();
         for (_, z) in &self.eintraege {
             puffer.push_str(z);
             puffer.push('\n');
         }
-        let mut tmp_name = self.pfad.as_os_str().to_os_string();
-        tmp_name.push(format!(".tmp.{}", std::process::id()));
-        let tmp = PathBuf::from(tmp_name);
-        if fs::write(&tmp, puffer.as_bytes()).is_err() {
-            let _ = fs::remove_file(&tmp);
-            return;
-        }
-        if fs::rename(&tmp, &self.pfad).is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
+        let _ = lern_core::atomic::write_atomic(&self.pfad, puffer.as_bytes());
     }
 }
 
@@ -741,7 +730,6 @@ impl CacheSpiegel {
 }
 
 static GLOBALER_SPIEGEL: OnceLock<CacheSpiegel> = OnceLock::new();
-static AKTIVE_ANSICHT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 fn globaler_spiegel() -> &'static CacheSpiegel {
     GLOBALER_SPIEGEL.get_or_init(|| CacheSpiegel::neu(standard_spiegel_pfad(), false))
@@ -755,22 +743,6 @@ pub fn setze_inspektor_aktiv(aktiv: bool) {
 /// Returns whether the developer inspector mirror is currently active.
 pub fn ist_inspektor_aktiv() -> bool {
     globaler_spiegel().ist_aktiv()
-}
-
-/// Updates the active view label recorded alongside mirrored turns.
-#[allow(dead_code)]
-pub fn setze_aktive_ansicht(ansicht: Option<String>) {
-    let bereinigt = ansicht
-        .map(|a| kuerze(&redaktiere_text(a.trim(), None), MAX_EREIGNIS_ZEICHEN))
-        .filter(|a| !a.is_empty());
-    let slot = AKTIVE_ANSICHT.get_or_init(|| Mutex::new(None));
-    *slot.lock().unwrap_or_else(|e| e.into_inner()) = bereinigt;
-}
-
-fn aktuelle_ansicht() -> Option<String> {
-    AKTIVE_ANSICHT
-        .get()
-        .and_then(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).clone())
 }
 
 #[cfg(test)]
@@ -1129,5 +1101,41 @@ mod tests {
         spiegel.spiegeln(SpiegelZeile::aus_zug(&zug, None, None));
         spiegel.warte_leer();
         assert!(dir.path().is_dir());
+    }
+
+    #[test]
+    fn spiegel_neustart_haengt_neue_seq_1_hinten_an() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = dir.path().join("brainfog").join(SPIEGEL_DATEI);
+
+        // First session writes seq 1 and seq 2.
+        let s1 = CacheSpiegel::neu(Some(pfad.clone()), true);
+        let mut p1 = GlasboxPuffer::default();
+        for ansicht in ["sitzung-1-a", "sitzung-1-b"] {
+            let zug = p1.aufnehmen(http("{}"), None);
+            s1.spiegeln(SpiegelZeile::aus_zug(&zug, None, Some(ansicht.into())));
+        }
+        s1.warte_leer();
+
+        // Simulated restart: fresh buffer starts at seq 1 again; must append, not overwrite line 0.
+        let s2 = CacheSpiegel::neu(Some(pfad.clone()), true);
+        let zug_neu = GlasboxPuffer::default().aufnehmen(http("{}"), None);
+        assert_eq!(zug_neu.seq, 1);
+        s2.spiegeln(SpiegelZeile::aus_zug(
+            &zug_neu,
+            None,
+            Some("sitzung-2-a".into()),
+        ));
+        s2.warte_leer();
+
+        let inhalt = fs::read_to_string(&pfad).unwrap();
+        let ansichten: Vec<String> = inhalt
+            .lines()
+            .map(|z| {
+                let v: serde_json::Value = serde_json::from_str(z).unwrap();
+                v["aktive_ansicht"].as_str().unwrap().to_string()
+            })
+            .collect();
+        assert_eq!(ansichten, ["sitzung-1-a", "sitzung-1-b", "sitzung-2-a"]);
     }
 }
