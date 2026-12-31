@@ -261,8 +261,12 @@ pub async fn brett_aufraeumen(
 ) -> Result<Mindmap, String> {
     let vault = aktueller_vault(&state)?;
     let jetzt = Local::now().fixed_offset();
-    let (titel, notizen) =
-        abschluss::handschrift_notizen(&vault, &brett).map_err(|e| e.to_string())?;
+    let vault_les = vault.clone();
+    let brett_les = brett.clone();
+    let (titel, notizen) = crate::tutor::blockierend(move || {
+        abschluss::handschrift_notizen(&vault_les, &brett_les).map_err(|e| e.to_string())
+    })
+    .await?;
     // If offline, unconfigured or recognition fails, tidying up still works and keeps the strokes
     // as handwriting branches (nothing is lost, and a later press can recognize them).
     let (erkannt, ungelesen) = if notizen.is_empty() {
@@ -276,9 +280,13 @@ pub async fn brett_aufraeumen(
             }
         }
     };
-    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
-    abschluss::aufraeumen_mit_handschrift(&vault, &brett, &erkannt, &ungelesen, jetzt)
-        .map_err(|e| e.to_string())
+    let git_lauf = std::sync::Arc::clone(&state.git_lauf);
+    crate::tutor::blockierend(move || {
+        let _lauf = git_lauf.lock().unwrap_or_else(|e| e.into_inner());
+        abschluss::aufraeumen_mit_handschrift(&vault, &brett, &erkannt, &ungelesen, jetzt)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// The mind map as it would be, written nowhere: for refreshing the view, so only the click on
@@ -292,10 +300,14 @@ pub async fn brett_mindmap(state: State<'_, AppState>, brett: String) -> Result<
 /// „Alte Anordnung“: moves back what the last „Aufräumen“ moved.
 #[tauri::command]
 pub async fn brett_alte_anordnung(state: State<'_, AppState>, brett: String) -> Result<(), String> {
-    let _lauf = state.git_lauf.lock().unwrap_or_else(|e| e.into_inner());
+    let git_lauf = std::sync::Arc::clone(&state.git_lauf);
     let vault = aktueller_vault(&state)?;
-    abschluss::alte_anordnung(&vault, &brett, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())
+    crate::tutor::blockierend(move || {
+        let _lauf = git_lauf.lock().unwrap_or_else(|e| e.into_inner());
+        abschluss::alte_anordnung(&vault, &brett, Local::now().fixed_offset())
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 fn kennung(blatt: Option<String>) -> Result<Option<Id>, String> {
@@ -326,9 +338,11 @@ pub async fn loesung_pdf_speichern(
     kachel: String,
     blatt: Option<String>,
 ) -> Result<String, String> {
-    let vault = aktueller_vault(&state)?;
     let blatt = kennung(blatt)?;
-    abschluss::loesung_pdf_speichern(&vault, &brett, &kachel, blatt).map_err(|e| e.to_string())
+    crate::with_vault_blocking(&state, move |vault| {
+        abschluss::loesung_pdf_speichern(vault, &brett, &kachel, blatt).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[cfg(test)]

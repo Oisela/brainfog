@@ -662,6 +662,16 @@ fn with_vault_text<T>(
     lokal(aktuelle_sprache(state), f(&vault))
 }
 
+/// Runs `f` on the open vault off the Tokio async worker pool.
+pub(crate) async fn with_vault_blocking<T: Send + 'static>(
+    state: &AppState,
+    f: impl FnOnce(&Vault) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let vault = aktueller_vault(state)?;
+    let sprache = aktuelle_sprache(state);
+    lokal(sprache, tutor::blockierend(move || f(&vault)).await)
+}
+
 /// Subjects with days until the exam and stage progress per topic.
 pub fn faecher_uebersicht_am(state: &AppState, heute: NaiveDate) -> Result<Uebersicht, String> {
     with_vault(state, |v| uebersicht::faecher(v, heute))
@@ -714,7 +724,7 @@ pub fn vor_tagen(jetzt: DateTime<FixedOffset>, tage: u32) -> Result<DateTime<Fix
 
 /// Translates the errors a user can run into during a mock exam; the rest stays as the core
 /// words it. Matching on the text is a stopgap until the core has typed error variants.
-fn core_err(e: lern_core::Error) -> String {
+pub(crate) fn core_err(e: lern_core::Error) -> String {
     let text = e.to_string();
     let bekannt = [
         (
@@ -1924,14 +1934,15 @@ pub fn update_sichern_nach(
 // (live mode) has the same ID, so a shared folder would mix their snapshots in the restore
 // list. async: bundling and verifying take a moment.
 #[tauri::command]
-async fn update_sichern(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    version: String,
-) -> Result<UpdateSicherung, String> {
-    let vault = aktueller_vault(&state)?;
-    let dest = sicherung::auto_ordner(&sicherung::backup_basis(&app)?, &vault, sprache_von(&app))?;
-    update_sichern_nach(&state, &dest, &version)
+async fn update_sichern(app: tauri::AppHandle, version: String) -> Result<UpdateSicherung, String> {
+    tutor::blockierend(move || {
+        let state = app.state::<AppState>();
+        let vault = aktueller_vault(&state)?;
+        let dest =
+            sicherung::auto_ordner(&sicherung::backup_basis(&app)?, &vault, sprache_von(&app))?;
+        update_sichern_nach(&state, &dest, &version)
+    })
+    .await
 }
 
 // async for the same reason as `vault_open`: the write must not block the window.
@@ -5301,6 +5312,7 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
             ("tutor_frei/mod.rs", "tutor_frei_abbrechen"),
             ("geraete.rs", "geraete_pegel_stopp"),
             ("geraete.rs", "geraete_waehlen"),
+            ("brett.rs", "brett_wache"),
         ];
         for (datei, name) in pruefliste {
             let inhalt = std::fs::read_to_string(src.join(datei)).unwrap();
@@ -5323,6 +5335,33 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
             }
             assert!(gefunden > 0, "{datei}: Befehl `{name}` nicht gefunden");
         }
+    }
+
+    #[test]
+    fn with_vault_blocking_runs_off_worker_and_handles_missing_vault() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let state = AppState::default();
+            let err = with_vault_blocking(&state, |_| Ok(())).await.unwrap_err();
+            assert_eq!(err, NO_VAULT);
+
+            let dir = tempfile::tempdir().unwrap();
+            Vault::init(dir.path()).unwrap().set_device("pc").unwrap();
+            open_vault(&state, dir.path()).unwrap();
+
+            let root = dir.path().to_path_buf();
+            let worker_tid = std::thread::current().id();
+            let blocking_tid = with_vault_blocking(&state, move |v| {
+                assert_eq!(v.root(), root);
+                Ok(std::thread::current().id())
+            })
+            .await
+            .unwrap();
+            assert_ne!(blocking_tid, worker_tid);
+        });
     }
 
     #[test]

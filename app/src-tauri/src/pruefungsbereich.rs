@@ -143,6 +143,7 @@ pub fn pdf_bytes(state: &AppState, datei: &str) -> Result<Vec<u8>, String> {
     pdf::lies(&vault, datei).map_err(|e| pdf_fehler(datei, e))
 }
 
+#[cfg(test)]
 pub fn pdf_schreiben_von(
     state: &AppState,
     datei: &str,
@@ -154,6 +155,7 @@ pub fn pdf_schreiben_von(
 }
 
 /// The notes in a PDF (0.6, P2), for the marks the app lays over its pages.
+#[cfg(test)]
 pub fn pdf_notizen_von(state: &AppState, datei: &str) -> Result<Vec<pdf_notizen::Notiz>, String> {
     let vault = aktueller_vault(state)?;
     let bytes = pdf::lies(&vault, datei).map_err(|e| pdf_fehler(datei, e))?;
@@ -410,12 +412,11 @@ pub(crate) fn roh_pdf_bytes<'a>(datei: &str, body: &'a InvokeBody) -> Result<&'a
 pub async fn pdf_schreiben(state: State<'_, AppState>, request: Request<'_>) -> Result<(), String> {
     let datei = kopf(request.headers(), "datei")?;
     let stand = kopf(request.headers(), "stand")?;
-    pdf_schreiben_von(
-        &state,
-        &datei,
-        roh_pdf_bytes(&datei, request.body())?,
-        &stand,
-    )
+    let bytes = roh_pdf_bytes(&datei, request.body())?.to_vec();
+    crate::with_vault_blocking(&state, move |vault| {
+        pdf_anmerkungen::schreibe(vault, &datei, &bytes, &stand).map_err(|e| pdf_fehler(&datei, e))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -423,7 +424,11 @@ pub async fn pdf_notizen(
     state: State<'_, AppState>,
     datei: String,
 ) -> Result<Vec<pdf_notizen::Notiz>, String> {
-    pdf_notizen_von(&state, &datei)
+    crate::with_vault_blocking(&state, move |vault| {
+        let bytes = pdf::lies(vault, &datei).map_err(|e| pdf_fehler(&datei, e))?;
+        pdf_notizen::liste(&bytes).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]

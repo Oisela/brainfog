@@ -44,11 +44,36 @@ pub struct BauState {
 impl BauState {
     /// Stops all running tile builds (e.g. on vault switch, restore, or exit).
     pub fn alle_abbrechen(&self) {
-        let l = self.laeuft.lock().unwrap_or_else(|e| e.into_inner());
-        for eintrag in l.values() {
-            eintrag.stopp.send_replace(());
-            #[cfg(feature = "abo-motor")]
-            eintrag.abo.abbrechen();
+        #[cfg(feature = "abo-motor")]
+        let abos: Vec<_> = {
+            let l = self.laeuft.lock().unwrap_or_else(|e| e.into_inner());
+            l.values()
+                .map(|eintrag| {
+                    eintrag.stopp.send_replace(());
+                    std::sync::Arc::clone(&eintrag.abo)
+                })
+                .collect()
+        };
+        #[cfg(feature = "abo-motor")]
+        if !abos.is_empty() {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn_blocking(move || {
+                    for abo in abos {
+                        abo.abbrechen();
+                    }
+                });
+            } else {
+                for abo in abos {
+                    abo.abbrechen();
+                }
+            }
+        }
+        #[cfg(not(feature = "abo-motor"))]
+        {
+            let l = self.laeuft.lock().unwrap_or_else(|e| e.into_inner());
+            for eintrag in l.values() {
+                eintrag.stopp.send_replace(());
+            }
         }
     }
 }
@@ -383,5 +408,21 @@ mod tests {
 
         assert_eq!(runden, 2);
         assert!(!state.laeuft.lock().unwrap().contains_key("brett-a"));
+    }
+
+    #[tokio::test]
+    async fn alle_abbrechen_signals_from_async_runtime() {
+        let state = BauState::default();
+        let (tx, rx) = watch::channel(());
+        state.laeuft.lock().unwrap().insert(
+            "brett-async".into(),
+            BauLauf {
+                stopp: tx,
+                #[cfg(feature = "abo-motor")]
+                abo: Default::default(),
+            },
+        );
+        state.alle_abbrechen();
+        assert!(rx.has_changed().unwrap());
     }
 }

@@ -83,8 +83,13 @@ async fn antreten(tutor: &TutorState) -> (Runde<'_>, Option<String>, Abbruch) {
         *runde = None;
         return (runde, None, tutor.frei_abbruch.subscribe());
     }
-    tutor.frei_abbrechen();
+    tutor.frei_abbruch.send_replace(());
     let abbruch = tutor.frei_abbruch.subscribe();
+    #[cfg(feature = "abo-motor")]
+    {
+        let abo = std::sync::Arc::clone(&tutor.abo);
+        let _ = tauri::async_runtime::spawn_blocking(move || abo.abbrechen()).await;
+    }
     let mut runde = tutor.frei_runde.lock().await;
     let stand = tutor.frei_stand.load(Ordering::SeqCst);
     let bitte = runde
@@ -2021,11 +2026,12 @@ pub(crate) fn frei_leeren_mit(tutor: &TutorState, vault: Option<&Vault>) -> Resu
 /// "Neuer Chat": the old one is in the log, memory starts empty, and any running turn is aborted.
 #[tauri::command]
 pub async fn tutor_frei_leeren(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
-    tutor: State<'_, TutorState>,
 ) -> Result<(), String> {
     let vault = aktueller_vault(&state).ok();
-    frei_leeren_mit(&tutor, vault.as_ref())
+    crate::tutor::blockierend(move || frei_leeren_mit(&app.state::<TutorState>(), vault.as_ref()))
+        .await
 }
 
 fn chat_id(id: &str) -> Result<Id, String> {
@@ -2066,13 +2072,16 @@ pub(crate) fn whiteboard_anlegen_mit(
 /// Creating an empty whiteboard is independent of a running tutor answer (#2394).
 #[tauri::command]
 pub async fn whiteboard_anlegen(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
-    tutor: State<'_, TutorState>,
     cortex: String,
 ) -> Result<bretter::BrettKopf, String> {
     let vault = aktueller_vault(&state)?;
-    lern_core::absturz::setze_breadcrumb(&vault, "whiteboard");
-    whiteboard_anlegen_mit(&vault, &tutor, &cortex)
+    crate::tutor::blockierend(move || {
+        lern_core::absturz::setze_breadcrumb(&vault, "whiteboard");
+        whiteboard_anlegen_mit(&vault, &app.state::<TutorState>(), &cortex)
+    })
+    .await
 }
 
 /// A whiteboard opened again (0.6, K1): its state, and its chat goes on where it was.
