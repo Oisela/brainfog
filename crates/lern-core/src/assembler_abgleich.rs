@@ -19,6 +19,9 @@ use crate::{Result, Vault};
 
 /// Default ephemeral prompt-cache TTL (5 minutes) for `Gelb` TTL diagnostics.
 pub const PROMPT_CACHE_TTL_MS: u64 = 5 * 60 * 1000;
+/// Minimum provider-reported cache-hit percentage at which a local prefix-hash mismatch
+/// must not trigger a misleading red prefix-break alarm.
+pub const HOHER_CACHE_TREFFER_PROZENT: u64 = 80;
 /// UTF-8 byte cap for inline `vorher`/`nachher` snippets in `REWRITE` verdicts.
 const VERDICT_TEXT_MAX_BYTES: usize = 512;
 
@@ -67,6 +70,19 @@ impl GedaechtnisId {
             Self::G4 => "cortexe/",
             Self::G5 => "sitzungen/",
             Self::G6 => "im Plan",
+        }
+    }
+
+    /// Retention priority under tight token budgets (`G1` > `G5` > `G4` > `G2` > `G3` > `G6`):
+    /// critical session state (`G5 Stand`) is never dropped behind lower-priority style/template blocks.
+    pub const fn prioritaet(self) -> u8 {
+        match self {
+            Self::G1 => 100,
+            Self::G5 => 90,
+            Self::G4 => 70,
+            Self::G2 => 50,
+            Self::G3 => 30,
+            Self::G6 => 10,
         }
     }
 }
@@ -367,6 +383,36 @@ pub fn buchhaltung_aus_kandidaten(kandidaten: Vec<KandidatEintrag>) -> Vec<Gedae
             }
         })
         .collect()
+}
+
+/// Applies a token cap to loaded candidates in priority order (`G1` > `G5` > `G4` > `G2` > `G3` > `G6`),
+/// keeping the original order while ensuring critical session state (`G5 Stand`) is retained ahead
+/// of lower-priority style/template/maintenance blocks (`G3`, `G2`, `G6`).
+pub fn wende_kandidaten_budget_an(
+    mut kandidaten: Vec<KandidatEintrag>,
+    max_tokens: u64,
+) -> Vec<KandidatEintrag> {
+    let mut reihenfolge: Vec<usize> = (0..kandidaten.len())
+        .filter(|&i| kandidaten[i].status != KandidatStatus::Verworfen)
+        .collect();
+    reihenfolge.sort_by(|&a, &b| {
+        kandidaten[b]
+            .gedaechtnis
+            .prioritaet()
+            .cmp(&kandidaten[a].gedaechtnis.prioritaet())
+    });
+    let mut verbraucht = 0u64;
+    for idx in reihenfolge {
+        let kosten = kandidaten[idx].tokens;
+        if verbraucht.saturating_add(kosten) <= max_tokens {
+            verbraucht = verbraucht.saturating_add(kosten);
+        } else {
+            kandidaten[idx].status = KandidatStatus::Verworfen;
+            kandidaten[idx].grund = Some(Ablehnungsgrund::Budget);
+            kandidaten[idx].detail = Some(format!("Token-Budget ({max_tokens}) überschritten"));
+        }
+    }
+    kandidaten
 }
 
 /// Builds the 5-section prefix token bar in exact send order:
@@ -846,6 +892,51 @@ pub fn vergleiche_prompt_cache(
         modell_gleich,
         diagnose_grund,
         bloecke,
+    }
+}
+
+/// Explicit `ALLOW` verdict when the didactic phase gate is intentionally inactive for a turn
+/// (e.g. preparation, background build, Explorer, or fast path) so the Glass Box never reports
+/// steering as "not measured".
+pub fn verdict_didaktik_inaktiv(grund: &str) -> SteuerungsVerdict {
+    SteuerungsVerdict {
+        quelle: SteuerungsQuelle::DidaktikPhasenGate,
+        aktion: SteuerungsAktion::Allow,
+        regel: "didaktik:inaktiv".to_string(),
+        begruendung: grund.to_string(),
+        ziel: None,
+        vorher: None,
+        nachher: None,
+    }
+}
+
+/// Explicit `ALLOW` verdict when the No-Spoiler guardrail is intentionally skipped for a turn
+/// (e.g. preparation turn or tool-only round without answer text).
+pub fn verdict_no_spoiler_inaktiv(regel: &str, grund: &str) -> SteuerungsVerdict {
+    SteuerungsVerdict {
+        quelle: SteuerungsQuelle::NoSpoilerGuardrail,
+        aktion: SteuerungsAktion::Allow,
+        regel: regel.to_string(),
+        begruendung: grund.to_string(),
+        ziel: None,
+        vorher: None,
+        nachher: None,
+    }
+}
+
+/// Suppresses a misleading red prefix-break alarm when the provider itself measured a high
+/// prompt-cache hit (`treffer / eingabe >= HOHER_CACHE_TREFFER_PROZENT`).
+pub fn pruefe_cache_diff_gegen_messung(diff: &mut PromptCacheDiff, treffer: u64, eingabe: u64) {
+    if diff.diagnose != CacheDiagnose::Rot || eingabe == 0 || treffer > eingabe {
+        return;
+    }
+    if u128::from(treffer) * 100 >= u128::from(eingabe) * u128::from(HOHER_CACHE_TREFFER_PROZENT) {
+        let prozent = ((u128::from(treffer) * 100) / u128::from(eingabe)) as u64;
+        diff.diagnose = CacheDiagnose::Gruen;
+        diff.erster_bruch = None;
+        diff.diagnose_grund = format!(
+            "Cache-Hit bestätigt ({prozent} % vom Anbieter gemessen, {treffer}/{eingabe} Tokens) — kein Präfix-Bruch."
+        );
     }
 }
 
@@ -1572,5 +1663,107 @@ mod tests {
             verlauf_bruch.erster_bruch,
             Some(PraefixAbschnittId::Verlauf)
         );
+    }
+
+    #[test]
+    fn hoher_cache_treffer_unterdrueckt_praefix_bruch_fehlalarm() {
+        let zug9 = baue_praefix_balken(b"tools-v1", b"sys-v1", b"", b"v1", b"f1");
+        let zug19 = baue_praefix_balken(b"tools-v2", b"sys-v1", b"", b"v1+v2", b"f2");
+        let mut diff = vergleiche_prompt_cache(
+            9,
+            "gemini-4-neon",
+            "gemini-4-neon",
+            &zug9,
+            &zug19,
+            &[],
+            &[],
+            449_000,
+            PROMPT_CACHE_TTL_MS,
+        );
+        assert_eq!(diff.diagnose, CacheDiagnose::Rot);
+        assert_eq!(diff.erster_bruch, Some(PraefixAbschnittId::Tools));
+
+        // 79 % stays Rot (real break).
+        let mut niedrig = diff.clone();
+        pruefe_cache_diff_gegen_messung(&mut niedrig, 79, 100);
+        assert_eq!(niedrig.diagnose, CacheDiagnose::Rot);
+        assert_eq!(niedrig.erster_bruch, Some(PraefixAbschnittId::Tools));
+
+        // Invalid measurement (0 input or treffer > eingabe) stays Rot.
+        let mut ungueltig = diff.clone();
+        pruefe_cache_diff_gegen_messung(&mut ungueltig, 0, 0);
+        pruefe_cache_diff_gegen_messung(&mut ungueltig, 101, 100);
+        assert_eq!(ungueltig.diagnose, CacheDiagnose::Rot);
+
+        // 98 % measured provider cache hit downgrades false Rot alarm to Gruen and clears break marker.
+        pruefe_cache_diff_gegen_messung(&mut diff, 9_800, 10_000);
+        assert_eq!(diff.diagnose, CacheDiagnose::Gruen);
+        assert_eq!(diff.erster_bruch, None);
+        assert!(diff.diagnose_grund.contains("98 %"));
+    }
+
+    #[test]
+    fn g5_stand_hat_hoehere_budget_prioritaet_als_stil_und_pflege() {
+        let kand = vec![
+            KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G3,
+                quelle: "erfahrungen/stil".into(),
+                titel: "G3 Stil-Regel".into(),
+                status: KandidatStatus::Geladen,
+                tokens: 400,
+                grund: None,
+                detail: None,
+            },
+            KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G6,
+                quelle: "ace".into(),
+                titel: "G6 Pflege-Regel".into(),
+                status: KandidatStatus::Geladen,
+                tokens: 300,
+                grund: None,
+                detail: None,
+            },
+            KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G5,
+                quelle: "sitzungen/verlauf".into(),
+                titel: "G5 Stand Verlauf".into(),
+                status: KandidatStatus::Geladen,
+                tokens: 500,
+                grund: None,
+                detail: None,
+            },
+            KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G1,
+                quelle: "App".into(),
+                titel: "G1 Gold-Kern".into(),
+                status: KandidatStatus::Geladen,
+                tokens: 400,
+                grund: None,
+                detail: None,
+            },
+        ];
+
+        // Budget fits G1 (400) + G5 (500) = 900, must drop G3 (400) and G6 (300) first.
+        let erg = wende_kandidaten_budget_an(kand, 1_000);
+        let buch = buchhaltung_aus_kandidaten(erg);
+        let schicht = |id: GedaechtnisId| buch.iter().find(|g| g.id == id).unwrap();
+        assert_eq!(schicht(GedaechtnisId::G1).geladen, 1);
+        assert_eq!(schicht(GedaechtnisId::G5).geladen, 1);
+        assert_eq!(schicht(GedaechtnisId::G5).verworfen, 0);
+        assert_eq!(schicht(GedaechtnisId::G3).verworfen, 1);
+        assert_eq!(schicht(GedaechtnisId::G6).verworfen, 1);
+    }
+
+    #[test]
+    fn inaktive_steuerungs_verdicts_sind_explizit_allow() {
+        let d = verdict_didaktik_inaktiv("Vorbereitungs-Zug.");
+        assert_eq!(d.quelle, SteuerungsQuelle::DidaktikPhasenGate);
+        assert_eq!(d.aktion, SteuerungsAktion::Allow);
+        assert_eq!(d.regel, "didaktik:inaktiv");
+
+        let ns = verdict_no_spoiler_inaktiv("no_spoiler:vorbereiten", "Vorbereitungs-Zug.");
+        assert_eq!(ns.quelle, SteuerungsQuelle::NoSpoilerGuardrail);
+        assert_eq!(ns.aktion, SteuerungsAktion::Allow);
+        assert_eq!(ns.regel, "no_spoiler:vorbereiten");
     }
 }

@@ -1771,23 +1771,9 @@ pub(crate) fn baue_assembler_vorlauf(
         });
     }
 
-    if !didaktik_aktiv {
-        let regie_bytes = lern_core::didaktik_policy::DidaktikState::neu(
-            "",
-            &lern_core::didaktik_policy::LernProfil::default(),
-        )
-        .system_regie()
-        .len();
-        kandidaten.push(KandidatEintrag {
-            gedaechtnis: GedaechtnisId::G5,
-            quelle: "didaktik_policy".into(),
-            titel: "Didaktik-Regie".into(),
-            status: KandidatStatus::Verworfen,
-            tokens: schaetze_prompt_tokens(regie_bytes),
-            grund: Some(Ablehnungsgrund::Phase),
-            detail: Some("In diesem Modus/Schnellpfad inaktiv".into()),
-        });
-    }
+    // Inactive Didaktik-Regie (e.g. Vorbereiten/Bauen/Explorer/Schnellpfad) is an intentional
+    // steering mode decision reported in `verdicts`, not a dropped `G5 Stand` memory candidate.
+    let _ = didaktik_aktiv;
 
     let mut loesung_freigegeben = kontext.loesung_freigegeben;
     let mut hinweis_stufe = 0u64;

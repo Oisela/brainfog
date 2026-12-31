@@ -30,8 +30,8 @@ const SPIEGEL_DATEI: &str = "glassbox-live.jsonl";
 /// Input tokens the provider itself reported as read from its prompt cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct CacheMessung {
-    treffer: u64,
-    eingabe: u64,
+    pub(super) treffer: u64,
+    pub(super) eingabe: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -153,7 +153,7 @@ impl Quelle {
 
 /// Reads the cache usage the provider reported: from the CLI `usage`, or from the captured HTTP
 /// answer (one JSON object or SSE `data:` lines of Anthropic, OpenAI Responses and Gemini).
-fn cache_messung(zug: &GlasboxZug, antwort: Option<&[u8]>) -> Option<CacheMessung> {
+pub(super) fn cache_messung(zug: &GlasboxZug, antwort: Option<&[u8]>) -> Option<CacheMessung> {
     let messung = |treffer: u64, eingabe: u64| {
         (eingabe > 0 && treffer <= eingabe).then_some(CacheMessung { treffer, eingabe })
     };
@@ -764,6 +764,7 @@ mod tests {
             response_body: Some(Bytes::copy_from_slice(antwort.as_bytes())),
             response_gekappt: false,
             dauer_ms: 12,
+            erstes_wort_ms: None,
             fehler: None,
         })
     }

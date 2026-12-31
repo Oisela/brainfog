@@ -9,8 +9,9 @@ use std::time::Instant;
 use lern_core::assembler_abgleich::{
     baue_praefix_balken, baue_verlauf_buchhaltung, buchhaltung_aus_kandidaten,
     schaetze_prompt_tokens, serialisiere_nachrichten_fuer_praefix,
-    serialisiere_werkzeuge_fuer_praefix, verdict_aus_no_spoiler, verdicts_aus_didaktik_guardrail,
-    AssemblerVorlauf, GedaechtnisId, KandidatEintrag, KandidatStatus, ZugAssemblerBericht,
+    serialisiere_werkzeuge_fuer_praefix, verdict_aus_no_spoiler, verdict_didaktik_inaktiv,
+    verdict_no_spoiler_inaktiv, verdicts_aus_didaktik_guardrail, AssemblerVorlauf, GedaechtnisId,
+    KandidatEintrag, KandidatStatus, SteuerungsQuelle, ZugAssemblerBericht,
 };
 use lern_core::dialog::{
     datenblock, Bitte, Ergebnis, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, WerkzeugDef,
@@ -1196,7 +1197,30 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     } else {
         None
     };
-    if !vorbereiten && !gesamt.trim().is_empty() {
+    if !asm_verdicts
+        .iter()
+        .any(|v| v.quelle == SteuerungsQuelle::DidaktikPhasenGate)
+    {
+        let grund = if vorbereiten {
+            "Vorbereitungs-Zug — Didaktik-Phasen-Gate inaktiv."
+        } else if optionen.didaktik.is_none() {
+            "In diesem Modus/Schnellpfad inaktiv."
+        } else {
+            "Keine textliche Endrunde für Didaktik-Prüfung."
+        };
+        asm_verdicts.push(verdict_didaktik_inaktiv(grund));
+    }
+    if vorbereiten {
+        asm_verdicts.push(verdict_no_spoiler_inaktiv(
+            "no_spoiler:vorbereiten",
+            "Vorbereitungs-Zug — Spoiler-Prüfung inaktiv.",
+        ));
+    } else if gesamt.trim().is_empty() {
+        asm_verdicts.push(verdict_no_spoiler_inaktiv(
+            "no_spoiler:ohne_text",
+            "Kein Antworttext (Werkzeug-Zug) — Spoiler-Prüfung nicht nötig.",
+        ));
+    } else {
         let vorlauf = optionen.assembler_vorlauf;
         let no_spoiler_ctx = TutorKontext {
             fach: vorlauf.map(|v| v.fach.clone()).unwrap_or_default(),
@@ -1663,5 +1687,19 @@ mod tests {
             "denker_fragen must be exposed: {:?}",
             g.werkzeuge
         );
+        let asm = antwort
+            .assembler_bericht
+            .as_ref()
+            .expect("vorbereiten turn must carry assembler_bericht");
+        assert!(asm
+            .verdicts
+            .iter()
+            .any(|v| v.quelle == SteuerungsQuelle::DidaktikPhasenGate
+                && v.regel == "didaktik:inaktiv"));
+        assert!(asm
+            .verdicts
+            .iter()
+            .any(|v| v.quelle == SteuerungsQuelle::NoSpoilerGuardrail
+                && v.regel == "no_spoiler:vorbereiten"));
     }
 }
