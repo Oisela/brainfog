@@ -18,7 +18,9 @@ use tauri_plugin_opener::OpenerExt;
 use crate::sicherung::{AutoSync, Botschaft};
 use crate::tutor::TutorState;
 use crate::verbindungen;
-use crate::{aktueller_vault, with_vault, with_vault_text, AppState};
+use crate::{
+    aktueller_vault, core_err, with_vault, with_vault_blocking, with_vault_text, AppState,
+};
 
 /// Top-level folders of a Datei-Vault on this device, sorted, for the Cortex page. Hidden names
 /// and symlinks are left out, as the scan of `dateien::einlesen` does.
@@ -228,14 +230,16 @@ pub async fn dateien_einlesen(
     vault: Id,
     kanal: Channel<Einlesestand>,
 ) -> Result<Einlesen, String> {
-    with_vault(&state, |v| {
+    with_vault_blocking(&state, move |v| {
         dateien::einlesen_mit(v, vault, &mut |fertig, gesamt| {
             // Every 50 files is enough for the band; one message per file of 2274 would flood the page.
             if fertig % 50 == 0 || fertig == gesamt {
                 let _ = kanal.send(Einlesestand { fertig, gesamt });
             }
         })
+        .map_err(core_err)
     })
+    .await
 }
 
 /// What the Explorer shows of one Datei-Vault: the files the memory knows, every folder on disk
@@ -472,12 +476,15 @@ pub fn verschieben_von(state: &AppState, vault: Id, datei: Id, nach: &str) -> Re
 
 #[tauri::command]
 pub async fn dateien_verschieben(
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
     vault: Id,
     datei: Id,
     nach: String,
 ) -> Result<(), String> {
-    verschieben_von(&state, vault, datei, &nach)
+    crate::tutor::blockierend(move || {
+        verschieben_von(&app.state::<AppState>(), vault, datei, &nach)
+    })
+    .await
 }
 
 pub(crate) fn hineinlegen_erlaubt(
@@ -500,18 +507,26 @@ pub(crate) fn hineinlegen_erlaubt(
 /// A file dropped in from outside the app: copied into `ordner`, the original stays.
 #[tauri::command]
 pub async fn dateien_hineinlegen(
-    state: State<'_, AppState>,
-    abwurf: State<'_, crate::AbwurfPfade>,
+    app: tauri::AppHandle,
     vault: Id,
     quelle: String,
     ordner: String,
 ) -> Result<Id, String> {
-    hineinlegen_erlaubt(&state, &abwurf, vault, Path::new(&quelle), &ordner)
+    crate::tutor::blockierend(move || {
+        hineinlegen_erlaubt(
+            &app.state::<AppState>(),
+            &app.state::<crate::AbwurfPfade>(),
+            vault,
+            Path::new(&quelle),
+            &ordner,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn dateien_baum(state: State<'_, AppState>, vault: Id) -> Result<Baum, String> {
-    with_vault(&state, |v| baum_von(v, vault))
+    with_vault_blocking(&state, move |v| baum_von(v, vault).map_err(core_err)).await
 }
 
 /// The bytes of a file (a PDF for `PdfFenster`), without a JSON detour.
@@ -521,10 +536,11 @@ pub async fn dateien_lesen(
     vault: Id,
     datei: Id,
 ) -> Result<tauri::ipc::Response, String> {
-    with_vault(&state, |v| {
+    with_vault_blocking(&state, move |v| {
         lern_core::absturz::setze_breadcrumb(v, "pdf_oeffnen");
-        dateien::lies(v, vault, datei)
+        dateien::lies(v, vault, datei).map_err(core_err)
     })
+    .await
     .map(tauri::ipc::Response::new)
 }
 
@@ -534,7 +550,10 @@ pub async fn dateien_meta(
     vault: Id,
     datei: Id,
 ) -> Result<crate::pruefungsbereich::DateiMeta, String> {
-    let (mtime_ms, groesse) = with_vault(&state, |v| dateien::meta(v, vault, datei))?;
+    let (mtime_ms, groesse) = with_vault_blocking(&state, move |v| {
+        dateien::meta(v, vault, datei).map_err(core_err)
+    })
+    .await?;
     Ok(crate::pruefungsbereich::DateiMeta { mtime_ms, groesse })
 }
 
@@ -546,11 +565,12 @@ pub async fn dateien_pdf_schreiben(
     use crate::pruefungsbereich::{kopf, roh_pdf_bytes};
     let id = |name| crate::parse_id(&kopf(request.headers(), name)?);
     let (vault, datei) = (id("vault")?, id("datei")?);
-    let bytes = roh_pdf_bytes(&datei.to_string(), request.body())?;
+    let bytes = roh_pdf_bytes(&datei.to_string(), request.body())?.to_vec();
     let stand = kopf(request.headers(), "stand")?;
-    with_vault(&state, |v| {
-        dateien::pdf_schreiben(v, vault, datei, bytes, &stand)
+    with_vault_blocking(&state, move |v| {
+        dateien::pdf_schreiben(v, vault, datei, &bytes, &stand).map_err(core_err)
     })
+    .await
 }
 
 #[tauri::command]
@@ -608,7 +628,10 @@ pub async fn dateien_text_lesen(
     vault: Id,
     datei: Id,
 ) -> Result<String, String> {
-    with_vault(&state, |v| dateien::text_lesen(v, vault, datei))
+    with_vault_blocking(&state, move |v| {
+        dateien::text_lesen(v, vault, datei).map_err(core_err)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -617,7 +640,10 @@ pub async fn dateien_lektion(
     vault: Id,
     datei: Id,
 ) -> Result<lern_core::lektion::LektionInhalt, String> {
-    with_vault(&state, |v| lern_core::lektion::lesen_datei(v, vault, datei))
+    with_vault_blocking(&state, move |v| {
+        lern_core::lektion::lesen_datei(v, vault, datei).map_err(core_err)
+    })
+    .await
 }
 
 pub fn text_schreiben_von(
@@ -641,13 +667,16 @@ pub fn text_schreiben_von(
 
 #[tauri::command]
 pub async fn dateien_text_schreiben(
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
     vault: Id,
     datei: Id,
     vorher: String,
     text: String,
 ) -> Result<(), String> {
-    text_schreiben_von(&state, vault, datei, &vorher, &text)
+    crate::tutor::blockierend(move || {
+        text_schreiben_von(&app.state::<AppState>(), vault, datei, &vorher, &text)
+    })
+    .await
 }
 
 pub fn notiz_anlegen_von(state: &AppState, vault: Id, pfad: &str) -> Result<Id, String> {
@@ -662,11 +691,12 @@ pub fn notiz_anlegen_von(state: &AppState, vault: Id, pfad: &str) -> Result<Id, 
 
 #[tauri::command]
 pub async fn dateien_notiz_anlegen(
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
     vault: Id,
     pfad: String,
 ) -> Result<Id, String> {
-    notiz_anlegen_von(&state, vault, &pfad)
+    crate::tutor::blockierend(move || notiz_anlegen_von(&app.state::<AppState>(), vault, &pfad))
+        .await
 }
 
 #[tauri::command]

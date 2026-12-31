@@ -679,7 +679,7 @@ async fn lektion_vorbereiten(
     });
     let abbrechen_intern = || {
         intern_abbruch.store(true, Ordering::SeqCst);
-        tutor.frei_abbrechen();
+        tutor_abbrechen_nicht_blockierend(&tutor);
     };
     let bilder = v.bilder;
     let bilder_senden = AtomicBool::new(true);
@@ -755,7 +755,7 @@ async fn lektion_vorbereiten(
     ))
     .await;
     if matches!(&ergebnis, Err(e) if e == crate::tutor_frei::ABGEBROCHEN) {
-        tutor.frei_abbrechen();
+        tutor_abbrechen_nicht_blockierend(&tutor);
     }
     let (antwort, plan, hinweis) = ergebnis?;
     if let Some(h) = hinweis {
@@ -812,7 +812,22 @@ pub(crate) fn lauf_tutor(id: Option<&str>) -> Arc<TutorState> {
     Arc::clone(alle.entry(id.to_string()).or_default())
 }
 
-/// Signals `frei_abbrechen()` on running lesson/exercise preparation `id` (or all of them when
+/// Signals cancellation immediately and offloads `abo.abbrechen()` (blocking `taskkill` on
+/// Windows) onto the blocking pool when called from a Tokio runtime.
+fn tutor_abbrechen_nicht_blockierend(tutor: &TutorState) {
+    tutor.frei_abbruch.send_replace(());
+    #[cfg(feature = "abo-motor")]
+    {
+        let abo = Arc::clone(&tutor.abo);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(move || abo.abbrechen());
+        } else {
+            abo.abbrechen();
+        }
+    }
+}
+
+/// Signals cancellation on running lesson/exercise preparation `id` (or all of them when
 /// `id` is `None`), leaving them in `LAEUFE` until their own command finishes (#2990).
 pub(crate) fn lauf_abbrechen(id: Option<&str>) {
     let ziele: Vec<Arc<TutorState>> = {
@@ -823,7 +838,7 @@ pub(crate) fn lauf_abbrechen(id: Option<&str>) {
         }
     };
     for t in ziele {
-        t.frei_abbrechen();
+        tutor_abbrechen_nicht_blockierend(&t);
     }
 }
 
@@ -835,11 +850,11 @@ pub(crate) fn lauf_beenden(id: &str) {
         .remove(id)
     {
         lauf.abbruch.send_replace(true);
-        lauf.tutor.frei_abbrechen();
+        tutor_abbrechen_nicht_blockierend(&lauf.tutor);
     }
     let eigener = LAEUFE.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
     if let Some(t) = eigener {
-        t.frei_abbrechen();
+        tutor_abbrechen_nicht_blockierend(&t);
     }
 }
 
@@ -862,7 +877,7 @@ impl Drop for LaufEintragGuard {
         if let Some(id) = self.0.take() {
             let eigener = LAEUFE.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             if let Some(t) = eigener {
-                t.frei_abbrechen();
+                tutor_abbrechen_nicht_blockierend(&t);
             }
         }
     }
@@ -1624,7 +1639,7 @@ pub(crate) fn frei_vorbereitungen_abbrechen(id: Option<&str>) -> bool {
     }
     for lauf in ziele {
         lauf.abbruch.send_replace(true);
-        lauf.tutor.frei_abbrechen();
+        tutor_abbrechen_nicht_blockierend(&lauf.tutor);
     }
     true
 }
@@ -1640,7 +1655,7 @@ pub(crate) fn alle_beenden() {
         .collect();
     for lauf in freie {
         lauf.abbruch.send_replace(true);
-        lauf.tutor.frei_abbrechen();
+        tutor_abbrechen_nicht_blockierend(&lauf.tutor);
     }
     let laeufe: Vec<_> = LAEUFE
         .lock()
@@ -1649,7 +1664,7 @@ pub(crate) fn alle_beenden() {
         .map(|(_, t)| t)
         .collect();
     for t in laeufe {
-        t.frei_abbrechen();
+        tutor_abbrechen_nicht_blockierend(&t);
     }
     FACH_FRAGEN
         .lock()
@@ -1693,19 +1708,22 @@ async fn frei_vorbereitung_ausfuehren(
     runde: impl std::future::Future<Output = Result<FreiErgebnis, String>>,
 ) -> Result<FreiErgebnis, String> {
     if *abbruch.borrow() {
-        tutor.frei_abbrechen();
+        tutor_abbrechen_nicht_blockierend(tutor);
         return Err(crate::tutor_frei::ABGEBROCHEN.into());
     }
     let abbrechbar = async {
         tokio::select! {
             r = runde => r,
             Ok(_) = abbruch.wait_for(|&v| v) => {
-                tutor.frei_abbrechen();
+                tutor_abbrechen_nicht_blockierend(tutor);
                 Err(crate::tutor_frei::ABGEBROCHEN.into())
             }
         }
     };
-    bis_frist(frist, abbrechbar, || tutor.frei_abbrechen()).await
+    bis_frist(frist, abbrechbar, || {
+        tutor_abbrechen_nicht_blockierend(tutor)
+    })
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]

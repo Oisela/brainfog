@@ -255,8 +255,6 @@ fn liste_von(app: &AppHandle, state: &SchreibState) -> (Option<Arc<Wortliste>>, 
 #[allow(clippy::too_many_arguments)]
 pub async fn schreiben_marken(
     app: AppHandle,
-    state: State<'_, SchreibState>,
-    app_state: State<'_, AppState>,
     text: String,
     cursor: Option<u32>,
     idle: bool,
@@ -264,37 +262,42 @@ pub async fn schreiben_marken(
     saetze: bool,
     latex: Option<bool>,
 ) -> Result<Marken, String> {
-    let quelle = latex.is_some_and(|l| l).then(|| text.clone());
-    let (text, cursor, gefiltert) = fliesstext(text, cursor, latex);
-    let (liste, fehler) = liste_von(&app, &state);
-    let s = schreibung(ss);
-    let eigene = eigene_von(&app_state);
-    let ki = state
-        .ki_urteile
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    // Findings only in the stage „Sätze“: below it the AI's sentences leave no mark.
-    let findings = if saetze {
-        state
-            .saetze
+    crate::tutor::blockierend(move || {
+        let state = app.state::<SchreibState>();
+        let app_state = app.state::<AppState>();
+        let quelle = latex.is_some_and(|l| l).then(|| text.clone());
+        let (text, cursor, gefiltert) = fliesstext(text, cursor, latex);
+        let (liste, fehler) = liste_von(&app, &state);
+        let s = schreibung(ss);
+        let eigene = eigene_von(&app_state);
+        let ki = state
+            .ki_urteile
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    } else {
-        Findings::new()
-    };
-    let mut u = state.urteile.lock().unwrap_or_else(|e| e.into_inner());
-    let zusatz = Zusatz {
-        eigene: Some(&eigene),
-        ki: Some(&ki),
-        findings: Some(&findings),
-    };
-    let mut m = marken_von(liste.as_deref(), &mut u, &text, cursor, idle, s, &zusatz);
-    if let (Some(g), Some(q)) = (gefiltert, quelle) {
-        m.marken = g.marken_auf_quelle(&q, m.marken);
-    }
-    Ok(Marken { fehler, ..m })
+            .clone();
+        // Findings only in the stage „Sätze“: below it the AI's sentences leave no mark.
+        let findings = if saetze {
+            state
+                .saetze
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        } else {
+            Findings::new()
+        };
+        let mut u = state.urteile.lock().unwrap_or_else(|e| e.into_inner());
+        let zusatz = Zusatz {
+            eigene: Some(&eigene),
+            ki: Some(&ki),
+            findings: Some(&findings),
+        };
+        let mut m = marken_von(liste.as_deref(), &mut u, &text, cursor, idle, s, &zusatz);
+        if let (Some(g), Some(q)) = (gefiltert, quelle) {
+            m.marken = g.marken_auf_quelle(&q, m.marken);
+        }
+        Ok(Marken { fehler, ..m })
+    })
+    .await
 }
 
 fn schreibung(ss: bool) -> Schreibung {
@@ -557,7 +560,11 @@ pub async fn schreiben_ki(
     let Ok(_belegt) = tutor.panel.belege() else {
         return Ok(fehler("Der Tutor ist gerade beschäftigt.".into()));
     };
-    let liste_arc = liste_von(&app, &state).0;
+    let app_klon = app.clone();
+    let liste_arc = crate::tutor::blockierend(move || {
+        Ok(liste_von(&app_klon, &app_klon.state::<SchreibState>()).0)
+    })
+    .await?;
     let liste = liste_arc.is_some();
     let weg = match weg_waehlen(&app, &tutor, qualitaet, SCHREIBEN_SATZ_MAX_TOKENS).await {
         Ok(w) => w,

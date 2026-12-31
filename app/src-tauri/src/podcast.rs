@@ -1318,12 +1318,14 @@ pub async fn podcast_exportieren(
     fach: String,
     slug: String,
 ) -> Result<Option<ExportErgebnis>, String> {
-    let vault = aktueller_vault(&state)?;
-    let basis = podcast_basis_ordner(vault.root(), &fach)?;
     pruefe_slug(&slug).map_err(|e| e.to_string())?;
-    let basis_pruef = basis.clone();
     let slug_pruef = slug.clone();
-    blockierend(move || pruefe_exportierbares_audio(&basis_pruef, &slug_pruef)).await?;
+    let basis = crate::with_vault_blocking(&state, move |vault| {
+        let basis = podcast_basis_ordner(vault.root(), &fach)?;
+        pruefe_exportierbares_audio(&basis, &slug_pruef)?;
+        Ok(basis)
+    })
+    .await?;
 
     let (tx, rx) = tokio::sync::oneshot::channel();
     let mut dialog = app

@@ -1,7 +1,8 @@
 //! Boards (B3) as Tauri commands, plus the watch of the open board. What a board is, how its
 //! state is computed and which events are refused decides `lern_core::bretter`.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use lern_core::bretter::whiteboards::{self, Whiteboard};
 use lern_core::bretter::{self, BrettKopf, BrettStand, Wache, Wer};
@@ -18,10 +19,15 @@ pub const EREIGNIS: &str = "brett";
 /// land (`wb_block`); see `VERLAUF_EREIGNIS` in `app/src/brett/api.ts`.
 pub const VERLAUF_EREIGNIS: &str = "wb";
 
+type BrettWacheEintrag = (u64, Wache, Option<AenderungsWache>);
+
 /// The watch of the board that is open, with the one of its `wb_…` events; at most one.
 #[derive(Default)]
 pub struct BrettState {
-    wache: Mutex<Option<(Wache, Option<AenderungsWache>)>>,
+    wache: Arc<tokio::sync::Mutex<Option<BrettWacheEintrag>>>,
+    /// Bumped by [`wache_beenden`] so an in-flight [`brett_wache`] for the previous vault
+    /// discards its watcher instead of installing it after a vault switch.
+    stand: Arc<AtomicU64>,
 }
 
 /// KW14, FX1 B5: how many forgotten topics the core has for tonight (the subject it chooses). The
@@ -522,10 +528,8 @@ pub async fn loesungsblatt_pdf_speichern(
     seiten: Vec<String>,
     blatt: Option<String>,
 ) -> Result<String, String> {
-    let sprache = crate::aktuelle_sprache(&state);
-    crate::lokal_async(sprache, async {
+    crate::with_vault_blocking(&state, move |vault| {
         use base64::Engine;
-        let vault = aktueller_vault(&state)?;
         let id = id.parse().map_err(|_| format!("„{id}“ ist keine ID."))?;
         let blatt = blatt
             .map(|b| b.parse().map_err(|_| format!("{b} ist keine Kennung")))
@@ -539,7 +543,7 @@ pub async fn loesungsblatt_pdf_speichern(
             .map(|s| base64::engine::general_purpose::STANDARD.decode(s))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("Eine Seite ist kein Base64: {e}"))?;
-        lern_core::loesungsblatt::als_pdf_speichern(&vault, id, &seiten, blatt)
+        lern_core::loesungsblatt::als_pdf_speichern(vault, id, &seiten, blatt)
             .map_err(|e| e.to_string())
     })
     .await
@@ -826,53 +830,104 @@ pub async fn wb_zuege(
     bretter::zuege::offene(&aktueller_vault(&state)?, &id).map_err(|e| e.to_string())
 }
 
+fn drop_wache(alt: BrettWacheEintrag) {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn_blocking(move || drop(alt));
+    } else {
+        drop(alt);
+    }
+}
+
+fn wache_beenden_in(brett: &BrettState) {
+    let neu = brett.stand.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Ok(mut wache) = brett.wache.try_lock() {
+        if let Some(alt) = wache.take() {
+            drop_wache(alt);
+        }
+    } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        let wache = Arc::clone(&brett.wache);
+        handle.spawn(async move {
+            let alt = {
+                let mut guard = wache.lock().await;
+                if guard.as_ref().is_some_and(|(g, _, _)| *g < neu) {
+                    guard.take()
+                } else {
+                    None
+                }
+            };
+            if let Some(alt) = alt {
+                let _ = tokio::task::spawn_blocking(move || drop(alt)).await;
+            }
+        });
+    }
+}
+
 /// Ends the watch of the open board; the vault changes, its boards are not the new vault's.
 pub fn wache_beenden<R: tauri::Runtime>(app: &AppHandle<R>) {
-    *app.state::<BrettState>()
-        .wache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = None;
+    wache_beenden_in(&app.state::<BrettState>());
 }
 
 /// Watches the board `id` instead of the one before; `None` ends the watch (board closed).
-// Not async: the calls run in the order the app sends them, so closing one board and opening the
-// next cannot swap.
+// Serialized via `tokio::sync::Mutex` so closing one board and opening the next cannot swap,
+// while watcher start/stop runs off the UI and Tokio worker threads via `spawn_blocking`.
 #[tauri::command]
-pub fn brett_wache(
+pub async fn brett_wache(
     app: AppHandle,
     state: State<'_, AppState>,
     id: Option<String>,
 ) -> Result<(), String> {
     let brett = app.state::<BrettState>();
-    // The old watch ends first, so it cannot send a state of the board before.
-    let mut wache = brett.wache.lock().unwrap_or_else(|e| e.into_inner());
-    *wache = None;
-    let Some(id) = id else {
-        return Ok(());
-    };
-    let vault = aktueller_vault(&state)?;
-    let handle = app.clone();
-    let brett = Wache::start(&vault, &id, move |stand| {
-        if let Ok(stand) = stand {
-            let _ = handle.emit(EREIGNIS, stand);
-        }
-    })
-    .map_err(|e| e.to_string())?;
-    // A block changes nothing in the board's log when it only points at tiles that lie (A2), so
-    // the app is also told when `sitzungen/` changes. Without this watch the board still works.
-    let ordner = vault.path(bretter::protokoll::ORDNER);
-    let handle = app.clone();
-    let verlauf = std::fs::create_dir_all(&ordner)
-        .map_err(|e| e.to_string())
-        .and_then(|()| {
-            AenderungsWache::start(&ordner, move || {
-                let _ = handle.emit(VERLAUF_EREIGNIS, ());
+    let gen = brett.stand.load(Ordering::SeqCst);
+    let mut wache = brett.wache.lock().await;
+    let alt = wache.take();
+    let vault = id.as_ref().map(|_| aktueller_vault(&state)).transpose();
+    let stand = Arc::clone(&brett.stand);
+    let app_klon = app.clone();
+    let neu = tauri::async_runtime::spawn_blocking(
+        move || -> Result<Option<(Wache, Option<AenderungsWache>)>, String> {
+            // The old watch ends first, so it cannot send a state of the board before.
+            drop(alt);
+            let vault = vault?;
+            let (Some(id), Some(vault)) = (id, vault) else {
+                return Ok(None);
+            };
+            if stand.load(Ordering::SeqCst) != gen {
+                return Ok(None);
+            }
+            let handle = app_klon.clone();
+            let w = Wache::start(&vault, &id, move |stand| {
+                if let Ok(stand) = stand {
+                    let _ = handle.emit(EREIGNIS, stand);
+                }
             })
-            .map_err(|e| e.to_string())
-        })
-        .inspect_err(|e| eprintln!("Whiteboard ohne Wache des Verlaufs: {e}"))
-        .ok();
-    *wache = Some((brett, verlauf));
+            .map_err(|e| e.to_string())?;
+            // A block changes nothing in the board's log when it only points at tiles that lie
+            // (A2), so the app is also told when `sitzungen/` changes. Without this watch the
+            // board still works.
+            let ordner = vault.path(bretter::protokoll::ORDNER);
+            let handle = app_klon;
+            let verlauf = std::fs::create_dir_all(&ordner)
+                .map_err(|e| e.to_string())
+                .and_then(|()| {
+                    AenderungsWache::start(&ordner, move || {
+                        let _ = handle.emit(VERLAUF_EREIGNIS, ());
+                    })
+                    .map_err(|e| e.to_string())
+                })
+                .inspect_err(|e| eprintln!("Whiteboard ohne Wache des Verlaufs: {e}"))
+                .ok();
+            if stand.load(Ordering::SeqCst) != gen {
+                drop((w, verlauf));
+                return Ok(None);
+            }
+            Ok(Some((w, verlauf)))
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())??;
+    if let Some((w, verlauf)) = neu {
+        *wache = Some((gen, w, verlauf));
+    }
     Ok(())
 }
 
@@ -1274,5 +1329,30 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.contains("zu groß"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn wache_beenden_does_not_deadlock_inside_async_runtime_and_clears_stale_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let kopf = bretter::anlegen(&vault, "Wache-Test", None, None, None).unwrap();
+
+        let brett = BrettState::default();
+        let gen0 = brett.stand.load(Ordering::SeqCst);
+        let w = Wache::start(&vault, &kopf.id, |_| {}).unwrap();
+
+        // Hold the async mutex as an in-flight `brett_wache` does, then call sync `wache_beenden_in`.
+        let mut guard = brett.wache.lock().await;
+        wache_beenden_in(&brett);
+        assert_eq!(brett.stand.load(Ordering::SeqCst), gen0 + 1);
+        // Even if the in-flight transition stored its stale generation before releasing the lock,
+        // the cleanup task spawned by `wache_beenden_in` must clear it once the lock is dropped.
+        *guard = Some((gen0, w, None));
+        drop(guard);
+
+        tokio::task::yield_now().await;
+        let guard = brett.wache.lock().await;
+        assert!(guard.is_none());
     }
 }
