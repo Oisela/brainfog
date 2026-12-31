@@ -689,6 +689,7 @@ fn vorbereitet_mit_zusatz_keeps_effort_and_appends_guardrails() {
             "",
             &leer,
             "",
+            "",
             zusatz,
             None,
             &[],
@@ -817,6 +818,7 @@ fn abo_tools_praefix_hash_bleibt_trotz_wechselndem_seit_zeitstempel_stabil() {
         &skills::NutzerGedaechtnis::default(),
         "",
         "",
+        "",
         None,
         &[],
         "Frage 1",
@@ -833,6 +835,7 @@ fn abo_tools_praefix_hash_bleibt_trotz_wechselndem_seit_zeitstempel_stabil() {
         false,
         "",
         &skills::NutzerGedaechtnis::default(),
+        "",
         "",
         "",
         None,
@@ -883,6 +886,7 @@ fn abo_tools_praefix_hash_bleibt_trotz_wechselndem_seit_zeitstempel_stabil() {
         &skills::NutzerGedaechtnis::default(),
         "",
         "",
+        "",
         None,
         &[],
         "Frage 3",
@@ -920,6 +924,7 @@ fn abo_tools_praefix_hash_bleibt_trotz_wechselndem_seit_zeitstempel_stabil() {
         true,
         "",
         &skills::NutzerGedaechtnis::default(),
+        "",
         "",
         "",
         None,
@@ -982,6 +987,7 @@ fn abo_datei_austausch_bleibt_aus_g5_aber_bricht_verlauf_cache_diff_ehrlich() {
         &skills::NutzerGedaechtnis::default(),
         "",
         "",
+        "",
         None,
         &cli1,
         "Frage 1",
@@ -1003,6 +1009,7 @@ fn abo_datei_austausch_bleibt_aus_g5_aber_bricht_verlauf_cache_diff_ehrlich() {
         false,
         "",
         &skills::NutzerGedaechtnis::default(),
+        "",
         "",
         "",
         None,
@@ -1043,6 +1050,7 @@ fn abo_datei_austausch_bleibt_aus_g5_aber_bricht_verlauf_cache_diff_ehrlich() {
         false,
         "",
         &skills::NutzerGedaechtnis::default(),
+        "",
         "",
         "",
         None,
@@ -1462,6 +1470,7 @@ fn large_system_prompt_uses_temp_file_below_windows_limit() {
         "",
         &leer,
         "",
+        "",
         &riesig,
         None,
         &[],
@@ -1537,6 +1546,7 @@ fn large_prompt_system_and_mcp_stay_off_cli_and_clean_up() {
         &wahl,
         &langer_kontext,
         &leer,
+        "",
         "",
         &langer_kontext,
         None,
@@ -2689,6 +2699,7 @@ fn canary_bf_t02_system_prompt_file_stays_byte_identical_across_kontext_and_dida
         &leer,
         "",
         "",
+        "",
         Some(&d_epitome),
         &[],
         "Erkläre Brechung.",
@@ -2702,6 +2713,7 @@ fn canary_bf_t02_system_prompt_file_stays_byte_identical_across_kontext_and_dida
         &wahl,
         "Ansicht: tutor\nBrett: Interferenz\nPDF: Seite 12",
         &leer,
+        "",
         "",
         "",
         Some(&d_intuition),
@@ -2914,4 +2926,71 @@ fn lauf_meldet_cli_subprocess_stdio_grenze_mit_stdin_flags_stdout_und_usage() {
         }
         tauri::ipc::InvokeResponseBody::Json(_) => panic!("expected Raw ArrayBuffer"),
     }
+}
+
+/// Karte 3355 (SP-05): stable script TOC + notation brief (`system_skript_kontext`) live in the
+/// cached `--system-prompt-file` before `system_zusatz`, never in the volatile user turn on stdin,
+/// and remain byte-identical across turns even when per-turn view context changes.
+#[test]
+fn system_skript_kontext_sits_in_cached_system_prompt_file_across_turns() {
+    let wahl = skills::waehle(skills::FREI);
+    let leer = skills::NutzerGedaechtnis::default();
+    let skript_toc = "Skript-Inhaltsverzeichnis:\n- 2 Brechung (S. 4)\nNotations-Delta: U statt V";
+    let zusatz = "\n\n# Modell-Leitplanken\n- Keine doppelte Zusammenfassung.";
+
+    let (_, ein1, d1) = vorbereitet_mit_zusatz(
+        "claude-sonnet-4-5",
+        "low",
+        "{}",
+        &wahl,
+        "Ansicht: tutor\nOffenes Brett: Optik (b1)",
+        &leer,
+        "",
+        skript_toc,
+        zusatz,
+        None,
+        &[],
+        "Was heißt α?",
+        &[],
+    )
+    .unwrap();
+    let (_, ein2, d2) = vorbereitet_mit_zusatz(
+        "claude-sonnet-4-5",
+        "medium",
+        "{}",
+        &wahl,
+        "Ansicht: tutor\nOffenes Brett: Optik (b1)\nSchritt 2",
+        &leer,
+        "",
+        skript_toc,
+        zusatz,
+        None,
+        &[],
+        "Und wie hängt das mit n zusammen?",
+        &[],
+    )
+    .unwrap();
+
+    let sys1 = std::fs::read_to_string(d1.system.pfad()).unwrap();
+    let sys2 = std::fs::read_to_string(d2.system.pfad()).unwrap();
+    assert_eq!(
+        sys1, sys2,
+        "--system-prompt-file with system_skript_kontext must stay byte-identical across turns"
+    );
+    let toc_pos = sys1
+        .find("2 Brechung")
+        .expect("script TOC must sit in cached --system-prompt-file");
+    let delta_pos = sys1
+        .find("U statt V")
+        .expect("notation delta must sit in cached --system-prompt-file");
+    let zusatz_pos = sys1
+        .find("# Modell-Leitplanken")
+        .expect("system_zusatz must sit in cached --system-prompt-file");
+    assert!(
+        toc_pos < zusatz_pos && delta_pos < zusatz_pos,
+        "system_skript_kontext must precede system_zusatz"
+    );
+    assert!(!ein1.contains("2 Brechung"), "{ein1}");
+    assert!(!ein1.contains("U statt V"), "{ein1}");
+    assert!(!ein2.contains("2 Brechung"), "{ein2}");
 }
