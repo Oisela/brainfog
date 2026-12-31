@@ -267,7 +267,7 @@ export function vaultDateienBekannt(vault: string): Datei[] | undefined {
   return vaultDateienAufgeloest.get(vault);
 }
 
-function ladeBrettDateien(vault: string | null, cortex: string | null, art: "notiz" | "medien" | null): Promise<{ vault: string; datei: Datei }[]> {
+function ladeBrettDateien(vault: string | null, cortex: string | null, art: "notiz" | "medien" | "tex" | null): Promise<{ vault: string; datei: Datei }[]> {
   const key = `${vault ?? ""}|${cortex ?? ""}|${art ?? ""}`;
   const hit = dateienCache.get(key);
   if (hit) return hit;
@@ -291,6 +291,11 @@ function ladeBrettDateien(vault: string | null, cortex: string | null, art: "not
 /** Known files of one Datei-Vault for note tile wikilinks, cached without walking disk (#2403). */
 export function vaultDateien(vault: string): Promise<Datei[]> {
   return ladeBrettDateien(vault, null, null).then((liste) => liste.map((e) => e.datei));
+}
+
+/** Known `.tex` files of one Datei-Vault for PDF tiles, cached without walking disk (Karte 3302). */
+export function vaultTexDateien(vault: string): Promise<Datei[]> {
+  return ladeBrettDateien(vault, null, "tex").then((liste) => liste.map((e) => e.datei));
 }
 
 /** All known Datei-Vault files on this device for wikilink autocomplete, from the same cache. */

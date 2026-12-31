@@ -3,7 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrettFlaeche } from "../BrettFlaeche";
+import { leereDateienCache } from "../flaeche";
 import { findeTexZuPdf } from "./Pdf";
+import { DATEIEN_GEAENDERT } from "../../explorer/api";
 import { DATEI_OEFFNEN } from "../../explorer/oeffnen";
 import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import type { Gliederung, PdfLink } from "../../ansichten/pdf-laden";
@@ -20,6 +22,9 @@ const vaults = vi.hoisted(() => ({
   notizenLesen: vi.fn(),
   latexPdfLesen: vi.fn(),
   latexExport: vi.fn(),
+  kachelDateiAufrufe: vi.fn(),
+  brettDateienAufrufe: vi.fn(),
+  dateienBaumAufrufe: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({
   // The writing side of the PDF view asks whether it runs in the app.
@@ -27,6 +32,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},
   invoke: async (befehl: string, args: Record<string, unknown> = {}) => {
     if (befehl === "brett_kachel_datei") {
+      vaults.kachelDateiAufrufe(args);
       for (const v of vaults.liste) {
         if (!v.pfad) continue;
         const d = (vaults.dateien[v.id] ?? []).find((x) => x.kennung === args.ziel);
@@ -34,8 +40,25 @@ vi.mock("@tauri-apps/api/core", () => ({
       }
       return null;
     }
+    if (befehl === "brett_dateien") {
+      vaults.brettDateienAufrufe(args);
+      const vId = args.vault as string | null | undefined;
+      const art = args.art as string | null | undefined;
+      const liste: [string, Datei][] = [];
+      for (const [id, dateien] of Object.entries(vaults.dateien)) {
+        if (vId && id !== vId) continue;
+        for (const d of dateien) {
+          if (art === "tex" && (!d.da || !/\.tex$/i.test(d.pfad))) continue;
+          liste.push([id, d]);
+        }
+      }
+      return liste;
+    }
     if (befehl === "dateien_vaults") return vaults.liste;
-    if (befehl === "dateien_baum") return { dateien: vaults.dateien[args.vault as string] ?? [], ordner: [], cortex: [], verschieben: [] };
+    if (befehl === "dateien_baum") {
+      vaults.dateienBaumAufrufe(args);
+      return { dateien: vaults.dateien[args.vault as string] ?? [], ordner: [], cortex: [], verschieben: [] };
+    }
     if (befehl === "dateien_lesen") {
       vaults.dateiLesen(args);
       if (vaults.fehler) throw vaults.fehler;
@@ -135,6 +158,7 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     box = document.createElement("div");
     document.body.appendChild(box);
     root = createRoot(box);
+    leereDateienCache();
     vaults.liste = [{ id: "v1", name: "Uni", pfad: "/uni" }];
     vaults.dateien = { v1: [datei("01PDF000000000000000000001", "Optik/Skriptum Optik.pdf")] };
     vaults.fehler = null;
@@ -145,6 +169,9 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     vaults.notizenLesen.mockClear();
     vaults.latexPdfLesen.mockClear();
     vaults.latexExport.mockReset();
+    vaults.kachelDateiAufrufe.mockClear();
+    vaults.brettDateienAufrufe.mockClear();
+    vaults.dateienBaumAufrufe.mockClear();
     latexCallbacks.onDateienNeu = undefined;
     latexCallbacks.onPdfNeu = undefined;
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(500);
@@ -363,6 +390,7 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
 
     // With sibling .tex: mode 1 opens floating over the board without leaving it; mode 2 unfolds left of the tile.
     vaults.dateien = { v1: [pdf, tex] };
+    window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
     const geheZu = vi.fn();
     const nav: Navigation = {
       lernpfad: vi.fn(),
@@ -556,5 +584,44 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     expect(pdfCacheUngueltig).toHaveBeenCalledWith(`datei:v1:${pdf.kennung}`);
     expect(vaults.dateiLesen).toHaveBeenCalledTimes(2);
     expect(vaults.notizenLesen).toHaveBeenCalledTimes(2);
+  });
+
+  it("caches kachelDatei and .tex lookup across 5 PDF tiles, culling remounts and DATEIEN_GEAENDERT (Karte 3302)", async () => {
+    const pdfs = [1, 2, 3, 4, 5].map((i) => datei(`01PDFBATCH000000000000000${i}`, `Optik/blatt-${i}.pdf`));
+    const tex1 = datei("01TEXBATCH0000000000000001", "Optik/blatt-1.tex");
+    vaults.dateien = { v1: [...pdfs, tex1] };
+    const kacheln = pdfs.map((d, i) => ({ ...pdfKachel(`bp${i + 1}`, d.kennung), x: 10 + i * 2 }));
+
+    // Initial parallel mount of 5 PDF tiles: 0 dateien_baum calls, 1 deduplicated brett_dateien("tex") call.
+    await zeige(kacheln);
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(vaults.dateienBaumAufrufe).toHaveBeenCalledTimes(0);
+    expect(vaults.brettDateienAufrufe).toHaveBeenCalledTimes(1);
+    expect(vaults.brettDateienAufrufe).toHaveBeenCalledWith({ vault: "v1", cortex: null, art: "tex" });
+    expect(vaults.kachelDateiAufrufe).toHaveBeenCalledTimes(5);
+    expect(box.querySelectorAll(".latex-oeffnen")).toHaveLength(1);
+    expect(box.querySelector('.latex-oeffnen[data-fuer="bp1"]')).not.toBeNull();
+
+    // Viewport-culling unmount and remount: 0 additional brett_dateien and brett_kachel_datei calls.
+    await zeige([]);
+    await zeige(kacheln);
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(vaults.dateienBaumAufrufe).toHaveBeenCalledTimes(0);
+    expect(vaults.brettDateienAufrufe).toHaveBeenCalledTimes(1);
+    expect(vaults.kachelDateiAufrufe).toHaveBeenCalledTimes(5);
+    expect(box.querySelector('.latex-oeffnen[data-fuer="bp1"]')).not.toBeNull();
+
+    // DATEIEN_GEAENDERT invalidates both caches so the next remount picks up a newly synced .tex sibling.
+    const tex2 = datei("01TEXBATCH0000000000000002", "Optik/blatt-2.tex");
+    vaults.dateien = { v1: [...pdfs, tex1, tex2] };
+    window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
+    await zeige([]);
+    await zeige(kacheln);
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(vaults.dateienBaumAufrufe).toHaveBeenCalledTimes(0);
+    expect(vaults.brettDateienAufrufe).toHaveBeenCalledTimes(2);
+    expect(vaults.kachelDateiAufrufe).toHaveBeenCalledTimes(10);
+    expect(box.querySelectorAll(".latex-oeffnen")).toHaveLength(2);
+    expect(box.querySelector('.latex-oeffnen[data-fuer="bp2"]')).not.toBeNull();
   });
 });
