@@ -5,7 +5,9 @@
   gap: var(--s2);
   margin-top: var(--s4);
   padding-top: var(--s4);
-  border-top: 1px solid var(--rule);
+  padding-left: var(--s3);
+  border-top: 3px solid color-mix(in srgb, var(--kachel-akzent-schreibblatt) 75%, var(--rule));
+  border-left: 2px solid color-mix(in srgb, var(--kachel-akzent-schreibblatt) 45%, transparent);
   font-family: var(--sans);
 }
 .sb-wurzel:focus-visible {

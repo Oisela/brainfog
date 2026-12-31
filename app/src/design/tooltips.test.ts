@@ -29,6 +29,12 @@ const CONTROL_FILES = [
   "src/einstellungen/SeiteMcp.tsx",
   "src/einstellungen/SeiteSchreiben.tsx",
   "src/neu/NeuPopup.tsx",
+  "src/brett/BrettFlaeche.tsx",
+  "src/brett/KachelLeiste.tsx",
+  "src/brett/uebung.platz.tsx",
+  "src/brett/kacheln/Loesungsblatt.tsx",
+  "src/brett/kacheln/KachelRahmen.tsx",
+  "src/brett/kacheln/Pdf.tsx",
 ] as const;
 
 /** Extracts all `<button ...>` opening tags with their 1-based line numbers. */

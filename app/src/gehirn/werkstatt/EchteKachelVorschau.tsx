@@ -3,7 +3,7 @@ import katexUrl from "katex/dist/katex.min.js?url&no-inline";
 import autoRenderUrl from "katex/dist/contrib/auto-render.min.js?url&no-inline";
 import katexStilUrl from "katex/dist/katex.min.css?url&no-inline";
 import { Text } from "../../brett/karten";
-import { useFarbschema } from "../../lernen/farbschema";
+import { appletThemaSchluessel, useAppletThema, useFarbschema } from "../../lernen/farbschema";
 import { mitIndex } from "./kacheln/tief";
 import { de, deTex } from "./kacheln/zahl";
 import "./cortex-werkstatt.css";
@@ -110,6 +110,8 @@ export function LiveKachelFrame({
   const [hoehe, setHoehe] = useState<number | null>(null);
   const frameSrc = useMemo(() => kachelFrameUrl(), []);
   const farbschema = useFarbschema();
+  const thema = useAppletThema();
+  const themaKey = appletThemaSchluessel(thema);
   const mitGeruest = /\bdata-schritt\s*=|\b(?:Erklaer|Bild)\s*\./.test(html);
   // New HTML needs a fresh document: tile scripts share the global scope, so a second tile's
   // top-level `const` of the same name throws and old timers/listeners keep running (#1918).
@@ -142,6 +144,7 @@ export function LiveKachelFrame({
         html,
         tokens: liesIframeTokens(),
         theme: farbschema,
+        ...(Object.keys(thema).length > 0 ? { thema } : {}),
         farbwelt,
         autoHoehe,
         geruest: mitGeruest,
@@ -150,7 +153,7 @@ export function LiveKachelFrame({
       },
       "*",
     );
-  }, [html, autoHoehe, mitGeruest, frameSrc, farbschema]);
+  }, [html, autoHoehe, mitGeruest, frameSrc, farbschema, thema, themaKey]);
 
   useEffect(() => {
     if (bereitRef.current) sendeHtml();
@@ -166,7 +169,10 @@ export function LiveKachelFrame({
         bereitRef.current = true;
         sendeHtml();
       } else if (d.typ === "kachel-geladen" && d.geruest === true) {
-        iframe.contentWindow.postMessage({ protokoll: 1, typ: "init", farbschema, tempo: 1, bewegung: "aus" }, "*");
+        iframe.contentWindow.postMessage(
+          { protokoll: 1, typ: "init", farbschema, ...(Object.keys(thema).length > 0 ? { thema } : {}), tempo: 1, bewegung: "aus" },
+          "*",
+        );
         iframe.contentWindow.postMessage({ protokoll: 1, typ: "befehl", nr: 1, befehl: { ende: true } }, "*");
       } else if (d.typ === "kachel-hoehe" && autoHoehe && typeof d.hoehe === "number" && Number.isFinite(d.hoehe) && d.hoehe > 0) {
         const begrenzt = Math.max(MIN_KACHEL_HOEHE, Math.min(MAX_KACHEL_HOEHE, Math.ceil(d.hoehe)));

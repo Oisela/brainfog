@@ -9,6 +9,7 @@ import tafelStilUrl from "./tafel-rahmen.css?url&no-inline";
 import schriftenUrl from "../design/schriften/schriften.css?url&no-inline";
 import tokensUrl from "../design/tokens.css?url&no-inline";
 import type { Meta } from "./protokoll";
+import { leseAppletThema } from "../lernen/farbschema";
 
 /** Everything the host needs to start one applet, or a tafel (docs/format/tafeln.md). */
 export interface AppletQuelle {
@@ -50,9 +51,9 @@ const ERKLAER_PFADE = ["applet/erklaer", "applet/erklaer-bild"];
  *
  * What to load travels in the fragment, which no server ever sees: the frame loader sets
  * `__APPLET_META__` and inserts the scripts (kit first, then the applet) and the styles
- * (bundled fonts, design tokens, kit) and the app's color world, so the stage looks as one.
+ * (bundled fonts, design tokens, kit) and the active theme tokens, so the stage looks as one
+ * from the first paint; subsequent theme switches arrive live via `init`.
  * All URLs are made absolute because the frame lives in another path.
- * shortcut: the color world is read when the frame opens; a switch shows on the next applet.
  *
  * `einpassen` (a tile on the board, AR1): the page, of a tafel and of an applet, is drawn smaller
  * until all of it shows, in width and in height, because a tile cannot scroll. Not in the tutor window, where a tafel scrolls.
@@ -69,10 +70,17 @@ export function appletUrl(
   const tafel = quelle.html !== undefined;
   // Before the page's script, so `Erklaer`, `Bild` and the takt its loops call exist when it runs.
   const geruest = (endung: string) => (tafel && quelle.geruest ? ERKLAER_PFADE.map((p) => new URL(`${p}.${endung}`, app).href) : []);
+  const modus = globalThis.document?.documentElement.dataset.theme;
+  const aktivThema = leseAppletThema(globalThis.document?.documentElement);
+  const thema =
+    modus === "hell" || modus === "dunkel" || Object.keys(aktivThema).length > 0
+      ? { ...(modus === "hell" || modus === "dunkel" ? { modus } : {}), ...aktivThema }
+      : undefined;
   const daten = tafel
     ? {
         meta: quelle.meta,
         farbwelt,
+        ...(thema ? { thema } : {}),
         html: quelle.html,
         daten: quelle.daten ?? null,
         stile: [abs(schriftenUrl), abs(tokensUrl), abs(katexStilUrl), abs(tafelStilUrl), ...geruest("css")],
@@ -82,6 +90,7 @@ export function appletUrl(
     : {
         meta: quelle.meta,
         farbwelt,
+        ...(thema ? { thema } : {}),
         stile: [abs(schriftenUrl), abs(tokensUrl), abs(kitStilUrl)],
         skripte: [abs(kitUrl), abs(quelle.codeUrl), ...(einpassen ? [abs(einpassenUrl)] : [])],
       };

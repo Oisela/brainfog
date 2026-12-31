@@ -17,6 +17,7 @@ import { anmelden } from "../buehne/live";
 import { tempo } from "../brett/tempo";
 import { useWebglSlot } from "./webgl";
 import { SymbolBild } from "../design/SymbolBild";
+import { appletThemaSchluessel, useAppletThema } from "../lernen/farbschema";
 
 /** Without `bereit` after this time the lesson goes on without the applet (docs/FORMAT.md). */
 export const BEREIT_FRIST_MS = 5000;
@@ -130,9 +131,11 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   const zustandRef = useRef<Zustand>("laedt");
   zustandRef.current = aktiverZustand;
 
+  const thema = useAppletThema();
+  const themaKey = appletThemaSchluessel(thema);
   // Callbacks and init data change without restarting the applet: keep the latest in a ref.
-  const neuestes = useRef({ stufe, farbschema, sprache, verborgen, onBereit, onKeinApplet, onNachricht });
-  neuestes.current = { stufe, farbschema, sprache, verborgen, onBereit, onKeinApplet, onNachricht };
+  const neuestes = useRef({ stufe, farbschema, sprache, thema, verborgen, onBereit, onKeinApplet, onNachricht });
+  neuestes.current = { stufe, farbschema, sprache, thema, verborgen, onBereit, onKeinApplet, onNachricht };
 
   useImperativeHandle(ref, () => ({ bruecke: () => brueckeRef.current }), []);
 
@@ -198,24 +201,33 @@ export const AppletRahmen = forwardRef<AppletHandle, Props>(function AppletRahme
   function beiLoad() {
     const bruecke = brueckeRef.current;
     if (!bruecke) return;
-    const { stufe, farbschema, sprache } = neuestes.current;
+    const { stufe, farbschema, sprache, thema } = neuestes.current;
     initGesendet.current = true;
-    bruecke.init({ stufe, farbschema, sprache, bewegung: aktuelleAnimationen(), tempo: tempo.wert() });
+    bruecke.init({
+      stufe,
+      farbschema,
+      sprache,
+      bewegung: aktuelleAnimationen(),
+      tempo: tempo.wert(),
+      ...(Object.keys(thema).length > 0 ? { thema } : {}),
+    });
   }
 
-  // Deviation from the protocol text ("`init` once after `load`"): a theme or language switch re-sends
-  // `init` (the kit answers with `bereit` and fresh values again), because remounting the
-  // iframe would throw away the applet state. This also covers a switch between `init` and
+  // Deviation from the protocol text ("`init` once after `load`"): a theme, ground/accent, or language
+  // switch re-sends `init` (the kit answers with `bereit` and fresh values again), because remounting
+  // the iframe would throw away the applet state. This also covers a switch between `init` and
   // `bereit`, and is skipped before `load` (where `beiLoad` reads the latest theme/language) and after
   // the applet was given up.
   const erstesSchema = useRef(farbschema);
   const ersteSprache = useRef(sprache);
+  const erstesThema = useRef(themaKey);
   useEffect(() => {
-    if (erstesSchema.current === farbschema && ersteSprache.current === sprache) return;
+    if (erstesSchema.current === farbschema && ersteSprache.current === sprache && erstesThema.current === themaKey) return;
     erstesSchema.current = farbschema;
     ersteSprache.current = sprache;
+    erstesThema.current = themaKey;
     if (initGesendet.current && zustandRef.current !== "fehlt") beiLoad();
-  }, [farbschema, sprache]);
+  }, [farbschema, sprache, themaKey]);
 
   useEffect(() => {
     // Retry `init` while loading: dynamically inserted scripts (tafel-rahmen.js) may attach their

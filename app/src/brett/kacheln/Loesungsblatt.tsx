@@ -144,10 +144,28 @@ export const AUSBLEND_STUFE_LABEL: Record<AusblendStufe, { de: string; en: strin
 
 export type LoesungStil = "standard" | "kompakt" | "ausfuehrlich";
 export const LOESUNG_STIL_KEY = "lern.loesungsblatt.stil";
-const LOESUNG_STILE: readonly { id: LoesungStil; de: string; en: string }[] = [
-  { id: "standard", de: "Standard", en: "Standard" },
-  { id: "kompakt", de: "Kompakt", en: "Compact" },
-  { id: "ausfuehrlich", de: "Ausführlich", en: "Detailed" },
+const LOESUNG_STILE: readonly { id: LoesungStil; de: string; en: string; tipDe: string; tipEn: string }[] = [
+  {
+    id: "standard",
+    de: "Standard",
+    en: "Standard",
+    tipDe: "Standard-Ansicht: ausgewogene Abstände mit Formeln und Randnotizen",
+    tipEn: "Standard view: balanced spacing with formulas and margin notes",
+  },
+  {
+    id: "kompakt",
+    de: "Kompakt",
+    en: "Compact",
+    tipDe: "Kompakt-Ansicht: enge Abstände mit nummerierten Rechenzeilen",
+    tipEn: "Compact view: tight spacing with numbered calculation lines",
+  },
+  {
+    id: "ausfuehrlich",
+    de: "Ausführlich",
+    en: "Detailed",
+    tipDe: "Ausführliche Ansicht: mehr Abstand und klar getrennte Rechenschritte",
+    tipEn: "Detailed view: generous spacing and clearly separated calculation steps",
+  },
 ];
 const stilHoerer = new Set<() => void>();
 
@@ -692,7 +710,13 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       <div className="lb-kopf" onPointerDown={(e) => e.stopPropagation()}>
         <div className="auswahl lb-stilwahl" role="group" aria-label={uebersetze(sprache, "Stil des Lösungsblatts", "Solution sheet style")}>
           {LOESUNG_STILE.map((opt) => (
-            <button key={opt.id} type="button" aria-pressed={stil === opt.id} onClick={() => setzeLoesungStil(opt.id)}>
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={stil === opt.id}
+              title={sprache === "en" ? opt.tipEn : opt.tipDe}
+              onClick={() => setzeLoesungStil(opt.id)}
+            >
               {sprache === "en" ? opt.en : opt.de}
             </button>
           ))}
@@ -914,7 +938,11 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       {pdfFehler && <p className="fehler">{pdfFehler}</p>}
       {pdf && (
         <Dialog className="dialog brett-ausschnitt-pdf" label={`PDF ${pdf.datei}`} onSchliessen={() => setPdf(null)} portal>
-          <button type="button" onClick={() => setPdf(null)}>
+          <button
+            type="button"
+            title={uebersetze(sprache, "PDF-Vorschau schließen", "Close PDF preview")}
+            onClick={() => setPdf(null)}
+          >
             {uebersetze(sprache, "Schließen", "Close")}
           </button>
           <PdfFenster datei={pdf.datei} seite={pdf.seite} sprung={{ seite: pdf.seite, nr: 1 }} onFehler={setPdfFehler} />

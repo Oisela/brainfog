@@ -47,6 +47,7 @@ export function UebungSelbst({ brett, amKasten = false }: { brett: string; amKas
           <button
             type="button"
             className="uebung-still-vergleichen"
+            title="Eigenen Rechenweg jetzt mit dem Tutor vergleichen"
             disabled={laeuft}
             onClick={() => setKeinTutor(!sendeAnTutor({ aktion: "weiter", text: RECHENWEG_VERGLEICHEN }))}
           >

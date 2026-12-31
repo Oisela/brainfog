@@ -70,6 +70,7 @@ export function UebungStiftLiveBlick({ ansicht }: Plaetze["rechts"]) {
         className="hans-knopf-leise uebung-stift-liveblick"
         data-testid="uebung-stift-liveblick"
         aria-pressed={aktivFuerBrett}
+        title="Aufgabe im Live-Blick mit dem Stift bearbeiten"
         onClick={() => {
           const ok = uebungLiveBlick.oeffne({
             brett: aktiverBoard,
@@ -141,7 +142,16 @@ function HilfeKnopf({ brett, laeuft, a }: { brett: string; laeuft: boolean; a: A
         Hilfe
       </button>
       {leiter && (
-        <button type="button" className="uebung-hilfe-pfeil" aria-label="Hilfe-Stufe wählen" aria-haspopup="menu" aria-expanded={menue} disabled={laeuft} onClick={() => setMenue(!menue)}>
+        <button
+          type="button"
+          className="uebung-hilfe-pfeil"
+          aria-label="Hilfe-Stufe wählen"
+          title="Hilfe-Stufe direkt wählen"
+          aria-haspopup="menu"
+          aria-expanded={menue}
+          disabled={laeuft}
+          onClick={() => setMenue(!menue)}
+        >
           ▾
         </button>
       )}
@@ -282,6 +292,7 @@ export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
       <button
         type="button"
         className="primaer"
+        title="Deinen Ansatz per Sprache oder Text im Tutor-Feld eingeben"
         disabled={laeuft}
         onClick={() => {
           fokussiereTutorFeld({ hinweis: "Sprich oder schreib deinen Ansatz …" });
@@ -290,7 +301,13 @@ export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
         Ansatz sagen
       </button>
       <HilfeKnopf brett={brett} laeuft={laeuft} a={a} />
-      <button type="button" className="hans-knopf-leise" disabled={laeuft} onClick={() => void uebungFrage(brett, "ueberspringen")}>
+      <button
+        type="button"
+        className="hans-knopf-leise"
+        title="Ansatz-Frage überspringen und direkt zum Rechenschritt gehen"
+        disabled={laeuft}
+        onClick={() => void uebungFrage(brett, "ueberspringen")}
+      >
         Überspringen ›
       </button>
     </>
@@ -348,6 +365,7 @@ export function UebungErklaeren({ ansicht }: Plaetze["knoepfe"]) {
       <button
         type="button"
         className="hans-knopf-leise"
+        title="Eigene Erklärung für diesen Schritt überspringen"
         disabled={laeuft}
         onClick={() => {
           setFehler(null);
@@ -405,6 +423,7 @@ export function UebungZumBlatt({ ansicht }: Plaetze["knoepfe"]) {
     <button
       type="button"
       className="hans-knopf-leise"
+      title="Kamera zurück zum aktuellen Lösungsblatt bewegen"
       onClick={() => {
         setZurueck(true);
         document.dispatchEvent(new CustomEvent(BLATT_ZEIGEN));

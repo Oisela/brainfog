@@ -75,7 +75,12 @@ export function KachelRahmen({
           {art} · {titel}
         </span>
         {zurueck && (
-          <button type="button" className="kachel-std-anfang" onClick={zurueck}>
+          <button
+            type="button"
+            className="kachel-std-anfang"
+            title={uebersetze(sprache, "Kachel auf den Anfangszustand zurücksetzen", "Reset tile to its initial state")}
+            onClick={zurueck}
+          >
             {uebersetze(sprache, "Zurück auf Anfang", "Reset")}
           </button>
         )}
@@ -115,6 +120,7 @@ export function KachelRahmen({
             <button
               type="button"
               role="menuitem"
+              title={uebersetze(sprache, "Eine Frage zu dieser Kachel an den Tutor stellen", "Ask the tutor a question about this tile")}
               onClick={() => {
                 setMenue(null);
                 onFrag();
@@ -128,6 +134,7 @@ export function KachelRahmen({
             <button
               type="button"
               role="menuitem"
+              title={uebersetze(sprache, "Diese Kachel vom Whiteboard entfernen", "Remove this tile from the whiteboard")}
               onClick={() => {
                 setMenue(null);
                 onLoeschen();

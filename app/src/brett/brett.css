@@ -714,3 +714,23 @@ textarea.brett-eigen {
 .dialog.wb-uebersicht .wb-uebersicht-kopf > .filter-leiste {
   flex: 1 1 100%;
 }
+
+/* Semantic tile-type accents (Karte 3458): calm top edge per role so zoomed-out boards stay scannable across all 8 themes. */
+.brett-el.brett-gerahmt,
+.brett-el.brett-notiz,
+.brett-el.brett-pdf {
+  border-top: 3px solid color-mix(in srgb, var(--kachel-akzent-theorie) 75%, var(--rule));
+}
+.brett-el.brett-loesungsblatt:not(.lb-druck) {
+  border-top: 3px solid color-mix(in srgb, var(--kachel-akzent-aufgabe) 80%, var(--rule));
+}
+.brett-el.brett-erklaer,
+.brett-el.brett-karte,
+.brett-el.brett-dreid,
+.brett-el.brett-graph {
+  border-top: 3px solid color-mix(in srgb, var(--kachel-akzent-applet) 80%, var(--rule));
+}
+.brett-el.brett-rechnung,
+.brett-el.brett-formel.brett-gerahmt {
+  border-top: 3px solid color-mix(in srgb, var(--kachel-akzent-formel) 80%, var(--rule));
+}

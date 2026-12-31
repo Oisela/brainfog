@@ -3019,7 +3019,7 @@ export function BrettFlaeche({
   const steuerung = (
     // Captured, so "Zum Tutor" below can follow again after it.
     <div className="brett-steuerung" role="toolbar" aria-label="Ansicht des Bretts" onClickCapture={() => folge(false)}>
-      <button type="button" aria-label="Verkleinern" onClick={() => zoomMitte(0.8)}>
+      <button type="button" aria-label="Verkleinern" title="Verkleinern" onClick={() => zoomMitte(0.8)}>
         −
       </button>
       <span
@@ -3039,7 +3039,7 @@ export function BrettFlaeche({
       >
         {Math.round(kam.k * 100)} %
       </span>
-      <button type="button" aria-label="Vergrößern" onClick={() => zoomMitte(1.25)}>
+      <button type="button" aria-label="Vergrößern" title="Vergrößern" onClick={() => zoomMitte(1.25)}>
         +
       </button>
       {/* In the head of the page "Tutor" only the symbol shows, elsewhere only the words (tutor-seite.css). */}
@@ -3346,6 +3346,7 @@ export function BrettFlaeche({
                     type="button"
                     className="brett-aufdecken-schleier"
                     aria-label={mx.buchstabe ? `Kachel ${mx.buchstabe} aufdecken` : "Kachel aufdecken"}
+                    title={mx.buchstabe ? `Kachel ${mx.buchstabe} aufdecken` : "Kachel aufdecken"}
                     style={{ left: k.x, top: k.y, width: k.b, height: k.h }}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
@@ -3511,7 +3512,15 @@ export function BrettFlaeche({
                 }}
                 faerbe={(f) => schreibe(faerbe(verbindung, f))}
               >
-                <button type="button" aria-label="Beschriftung bearbeiten" onClick={() => bearbeiteVerbindung(verbindung.id)} disabled={verbindung.wer !== "ich"}><SymbolBild name="stift" /></button>
+                <button
+                  type="button"
+                  aria-label="Beschriftung bearbeiten"
+                  title="Beschriftung bearbeiten"
+                  onClick={() => bearbeiteVerbindung(verbindung.id)}
+                  disabled={verbindung.wer !== "ich"}
+                >
+                  <SymbolBild name="stift" />
+                </button>
                 <select aria-label="Richtung" value={verbindung.richtung ?? "ziel"} disabled={verbindung.wer !== "ich"}
                   onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { richtung: e.currentTarget.value } })}>
                   <option value="ohne">Ohne Pfeil</option>
@@ -3626,7 +3635,12 @@ export function BrettFlaeche({
         <aside className="uebung-angaben" aria-label="Angaben und Hinweis">
           <div className="uebung-angaben-kopf">
             <span>Angaben &amp; Hinweis</span>
-            <button type="button" aria-expanded={!angabenZu} onClick={() => setAngabenZu((z) => !z)}>
+            <button
+              type="button"
+              aria-expanded={!angabenZu}
+              title={angabenZu ? "Angaben und Hinweise einblenden" : "Angaben und Hinweise einklappen"}
+              onClick={() => setAngabenZu((z) => !z)}
+            >
               {angabenZu ? "Zeigen" : "Einklappen"}
             </button>
           </div>

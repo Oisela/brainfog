@@ -608,8 +608,28 @@
     var letztesBildKey = "";
     function bildSignatur() {
       var dpr = Math.min(window.devicePixelRatio || 1, 2);
-      var d = document.documentElement.dataset;
-      return canvas.clientWidth + "x" + canvas.clientHeight + "@" + dpr + ":" + (d.theme || "") + ":" + (d.bewegung || "") + ":" + api.tempo;
+      var root = document.documentElement;
+      var d = root.dataset;
+      var akzent = root.style ? root.style.getPropertyValue("--accent").trim() : "";
+      return (
+        canvas.clientWidth +
+        "x" +
+        canvas.clientHeight +
+        "@" +
+        dpr +
+        ":" +
+        (d.theme || "") +
+        ":" +
+        (d.grundHell || "") +
+        ":" +
+        (d.grundDunkel || "") +
+        ":" +
+        akzent +
+        ":" +
+        (d.bewegung || "") +
+        ":" +
+        api.tempo
+      );
     }
 
     function male(dt) {

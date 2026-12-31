@@ -1187,9 +1187,26 @@
       return true;
     }
 
-    function setzeTheme(schema) {
+    function setzeTheme(schema, thema) {
       dunkel = schema !== "hell";
-      document.documentElement.dataset.theme = dunkel ? "dunkel" : "hell";
+      var root = document.documentElement;
+      root.dataset.theme = dunkel ? "dunkel" : "hell";
+      var th = thema && typeof thema === "object" ? thema : null;
+      var hexRe = /^#[0-9a-f]{3,8}$/i;
+      var softRe = /^(?:#[0-9a-f]{3,8}|color-mix\(in srgb,\s*#[0-9a-f]{3,8}\s+\d{1,3}%,\s*var\(--[a-z0-9-]+\)\))$/i;
+      if (th && (th.grundHell === "weiss" || th.grundHell === "warm")) root.dataset.grundHell = th.grundHell;
+      else delete root.dataset.grundHell;
+      if (th && (th.grundDunkel === "schwarz" || th.grundDunkel === "nacht" || th.grundDunkel === "warm" || th.grundDunkel === "optik")) {
+        root.dataset.grundDunkel = th.grundDunkel;
+      } else {
+        delete root.dataset.grundDunkel;
+      }
+      if (th && typeof th.akzent === "string" && hexRe.test(th.akzent)) root.style.setProperty("--accent", th.akzent);
+      else root.style.removeProperty("--accent");
+      if (th && typeof th.akzentSoft === "string" && softRe.test(th.akzentSoft)) root.style.setProperty("--accent-soft", th.akzentSoft);
+      else root.style.removeProperty("--accent-soft");
+      if (th && typeof th.aufAkzent === "string" && hexRe.test(th.aufAkzent)) root.style.setProperty("--on-accent", th.aufAkzent);
+      else root.style.removeProperty("--on-accent");
       leseFarben();
     }
 
@@ -1219,7 +1236,7 @@
       switch (d.typ) {
         case "init":
           if (d.sprache === "en" || d.sprache === "de") document.documentElement.lang = d.sprache;
-          setzeTheme(d.farbschema);
+          setzeTheme(d.farbschema, d.thema);
           if (anim) {
             wendeBewegungAn(d.bewegung);
             if (tempoAus) tempoAus.textContent = zahlText(tempo, 1) + " ×";
