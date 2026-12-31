@@ -279,6 +279,37 @@ pub(crate) const SCRIBE_COMMIT_FRIST: Duration = Duration::from_secs(4);
 #[cfg(all(feature = "sprache", test))]
 pub(crate) const SCRIBE_COMMIT_FRIST: Duration = Duration::from_millis(250);
 
+#[cfg(feature = "sprache")]
+const SCRIBE_AUDIO_KAPAZITAET: usize = 64;
+#[cfg(all(feature = "sprache", not(test)))]
+const SCRIBE_SENDE_FRIST: Duration = Duration::from_secs(15);
+#[cfg(all(feature = "sprache", test))]
+const SCRIBE_SENDE_FRIST: Duration = Duration::from_millis(120);
+
+/// Sends one 16 kHz chunk into the bounded dictation queue. Returns `false` once the receiver
+/// is gone so the microphone thread can stop immediately; drops chunks when the queue is full.
+#[cfg(feature = "sprache")]
+fn schiebe_audio_stueck(tx: &tokio::sync::mpsc::Sender<Vec<f32>>, pcm: Vec<f32>) -> bool {
+    match tx.try_send(pcm) {
+        Ok(()) | Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => true,
+        Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => false,
+    }
+}
+
+#[cfg(feature = "sprache")]
+async fn sende_mit_frist(
+    schreiber: &mut dyn ScribeSchreiber,
+    pcm: &[f32],
+    fertig: bool,
+    frist: Duration,
+) -> Result<(), String> {
+    match tokio::time::timeout(frist, schreiber.sende(pcm, fertig)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("Zeitüberschreitung beim Senden".to_string()),
+    }
+}
+
 /// Streams microphone audio to Scribe while keeping a PCM copy in RAM for a seamless local
 /// fallback if Scribe fails mid-dictation.
 #[cfg(feature = "sprache")]
@@ -292,20 +323,22 @@ fn starte_scribe_diktat(
     let (befehl_tx, mut befehl_rx) = tokio::sync::oneshot::channel();
     let (ergebnis_tx, ergebnis_rx) = tokio::sync::oneshot::channel();
     let gestoppt = Arc::new(AtomicBool::new(false));
-    let (audio_tx, mut audio_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<f32>>();
+    let (audio_tx, mut audio_rx) = tokio::sync::mpsc::channel::<Vec<f32>>(SCRIBE_AUDIO_KAPAZITAET);
 
     let gestoppt_mikro = Arc::clone(&gestoppt);
     std::thread::spawn(move || {
         while !gestoppt_mikro.load(Ordering::SeqCst) {
             let a = aufnahme.nimm();
-            if !a.mono.is_empty() {
-                let _ = audio_tx.send(audio::auf_16k(&a.mono, a.rate));
+            if !a.mono.is_empty()
+                && !schiebe_audio_stueck(&audio_tx, audio::auf_16k(&a.mono, a.rate))
+            {
+                break;
             }
             std::thread::sleep(Duration::from_millis(40));
         }
         let rest = aufnahme.beende();
         if !rest.mono.is_empty() {
-            let _ = audio_tx.send(audio::auf_16k(&rest.mono, rest.rate));
+            let _ = schiebe_audio_stueck(&audio_tx, audio::auf_16k(&rest.mono, rest.rate));
         }
     });
 
@@ -328,9 +361,16 @@ fn starte_scribe_diktat(
                         pcm_puffer.extend_from_slice(&pcm[..nehmen]);
                     }
                     if !fehler {
-                        if let Err(e) = schreiber.sende(&pcm, false).await {
+                        if let Err(grund) = sende_mit_frist(
+                            schreiber.as_mut(),
+                            &pcm,
+                            false,
+                            SCRIBE_SENDE_FRIST,
+                        )
+                        .await
+                        {
                             fehler = true;
-                            melde(DiktatMeldung::Hinweis { text: scribe_hinweis(&e.to_string()) });
+                            melde(DiktatMeldung::Hinweis { text: scribe_hinweis(&grund) });
                         }
                     }
                 }
@@ -363,7 +403,9 @@ fn starte_scribe_diktat(
         gestoppt.store(true, Ordering::SeqCst);
         if matches!(ende_befehl, DiktatBefehl::Abbruch) {
             let _ = schreiber.buche(&vault);
-            let _ = schreiber.schliesse().await;
+            if !fehler {
+                let _ = tokio::time::timeout(SCRIBE_SENDE_FRIST, schreiber.schliesse()).await;
+            }
             return;
         }
 
@@ -379,10 +421,12 @@ fn starte_scribe_diktat(
         }
 
         if !fehler {
-            if let Err(e) = schreiber.sende(&rest, true).await {
+            if let Err(grund) =
+                sende_mit_frist(schreiber.as_mut(), &rest, true, SCRIBE_SENDE_FRIST).await
+            {
                 fehler = true;
                 melde(DiktatMeldung::Hinweis {
-                    text: scribe_hinweis(&e.to_string()),
+                    text: scribe_hinweis(&grund),
                 });
             }
         }
@@ -415,7 +459,9 @@ fn starte_scribe_diktat(
 
         // Book whatever audio was sent (even if the monthly limit is now crossed, the result is ours).
         let _ = schreiber.buche(&vault);
-        let _ = schreiber.schliesse().await;
+        if !fehler {
+            let _ = tokio::time::timeout(SCRIBE_SENDE_FRIST, schreiber.schliesse()).await;
+        }
 
         let bisher = verbinde_text(&fertig_text, &letztes_teil);
         let ausgang = if fehler {
@@ -1757,6 +1803,7 @@ mod speech_tests {
         gebucht: u64,
         aufrufe: usize,
         fehler_ab: Option<usize>,
+        blockiere_ab: Option<usize>,
         tx: tokio::sync::mpsc::UnboundedSender<Result<Option<Gehoert>, HttpFehler>>,
         antworten: std::collections::VecDeque<Result<Option<Gehoert>, HttpFehler>>,
     }
@@ -1770,6 +1817,9 @@ mod speech_tests {
             self.samples += pcm.len() as u64;
             let nr = self.aufrufe;
             self.aufrufe += 1;
+            if self.blockiere_ab.is_some_and(|ab| nr >= ab) {
+                return Box::pin(std::future::pending());
+            }
             if self.fehler_ab.is_some_and(|ab| nr >= ab) {
                 return Box::pin(async { Err(HttpFehler::KeineVerbindung("offline".into())) });
             }
@@ -1859,6 +1909,7 @@ mod speech_tests {
             gebucht: 0,
             aufrufe: 0,
             fehler_ab: None,
+            blockiere_ab: None,
             tx,
             antworten: [
                 Ok(Some(Gehoert::Teil("Was ist".into()))),
@@ -1917,6 +1968,7 @@ mod speech_tests {
             gebucht: 0,
             aufrufe: 0,
             fehler_ab: Some(0),
+            blockiere_ab: None,
             tx,
             antworten: Default::default(),
         };
@@ -1977,6 +2029,7 @@ mod speech_tests {
             gebucht: 0,
             aufrufe: 0,
             fehler_ab: Some(1),
+            blockiere_ab: None,
             tx,
             antworten: [Ok(Some(Gehoert::Fertig {
                 text: "Der erste Satz.".into(),
@@ -2020,6 +2073,147 @@ mod speech_tests {
         ))
         .unwrap();
         assert_eq!(text, "Der erste Satz.");
+    }
+
+    #[test]
+    fn scribe_audio_queue_caps_at_64_chunks_and_stops_when_closed() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<f32>>(SCRIBE_AUDIO_KAPAZITAET);
+        for i in 0..100 {
+            assert!(
+                schiebe_audio_stueck(&tx, vec![i as f32; 4]),
+                "full queue must drop excess chunks without stopping the producer"
+            );
+        }
+        let mut empfangen = Vec::new();
+        while let Ok(chunk) = rx.try_recv() {
+            empfangen.push(chunk[0] as usize);
+        }
+        assert_eq!(empfangen.len(), 64);
+        assert_eq!(empfangen, (0..64).collect::<Vec<_>>());
+
+        drop(rx);
+        assert!(
+            !schiebe_audio_stueck(&tx, vec![0.0; 4]),
+            "closed receiver must signal immediate producer stop"
+        );
+    }
+
+    #[test]
+    fn scribe_dictation_send_timeout_falls_back_to_local() {
+        let (_dir, vault) = temp_vault();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let schreiber = MockSchreiber {
+            samples: 0,
+            gebucht: 0,
+            aufrufe: 0,
+            fehler_ab: None,
+            blockiere_ab: Some(0),
+            tx,
+            antworten: Default::default(),
+        };
+        let leser = MockLeser { rx };
+        let aufnahme = Box::new(StueckAufnahme {
+            stuecke: [vec![0.25; 4_000]].into(),
+            rest: vec![0.25; 4_000],
+        });
+        let meldungen: Arc<Mutex<Vec<DiktatMeldung>>> = Arc::default();
+        let m_klon = Arc::clone(&meldungen);
+        let start = std::time::Instant::now();
+        let mut diktat = starte_scribe_diktat(
+            aufnahme,
+            Box::new(schreiber),
+            Box::new(leser),
+            vault,
+            Box::new(move |m| sperre(&m_klon).push(m)),
+        );
+        std::thread::sleep(SCRIBE_SENDE_FRIST + Duration::from_millis(80));
+        diktat
+            .befehl
+            .take()
+            .unwrap()
+            .send(DiktatBefehl::Fertig)
+            .unwrap();
+        let ende = warte(diktat.ergebnis).unwrap();
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "timeout fallback took too long: {:?}",
+            start.elapsed()
+        );
+        let ScribeDiktatEnde::LokalRueckfall { pcm, bisher } = ende else {
+            panic!("erwartete lokalen Rückfall nach Timeout, bekam {ende:?}");
+        };
+        assert_eq!(pcm.len(), 8_000);
+        assert!(bisher.is_empty());
+        assert!(
+            sperre(&meldungen).iter().any(|m| matches!(
+                m,
+                DiktatMeldung::Hinweis { text }
+                    if text.contains("Zeitüberschreitung") && text.contains("höre lokal")
+            )),
+            "{:?}",
+            sperre(&meldungen)
+        );
+    }
+
+    #[test]
+    fn scribe_dictation_final_commit_timeout_falls_back_and_keeps_transcribed_text() {
+        let (_dir, vault) = temp_vault();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let schreiber = MockSchreiber {
+            samples: 0,
+            gebucht: 0,
+            aufrufe: 0,
+            fehler_ab: None,
+            blockiere_ab: Some(1),
+            tx,
+            antworten: [Ok(Some(Gehoert::Fertig {
+                text: "Bereits gehört.".into(),
+                sprache: Some("deu".into()),
+            }))]
+            .into(),
+        };
+        let leser = MockLeser { rx };
+        let aufnahme = Box::new(StueckAufnahme {
+            stuecke: [vec![0.25; 4_000]].into(),
+            rest: vec![0.25; 4_000],
+        });
+        let meldungen: Arc<Mutex<Vec<DiktatMeldung>>> = Arc::default();
+        let m_klon = Arc::clone(&meldungen);
+        let start = std::time::Instant::now();
+        let mut diktat = starte_scribe_diktat(
+            aufnahme,
+            Box::new(schreiber),
+            Box::new(leser),
+            vault,
+            Box::new(move |m| sperre(&m_klon).push(m)),
+        );
+        std::thread::sleep(Duration::from_millis(80));
+        diktat
+            .befehl
+            .take()
+            .unwrap()
+            .send(DiktatBefehl::Fertig)
+            .unwrap();
+        let ende = warte(diktat.ergebnis).unwrap();
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "final commit timeout fallback took too long: {:?}",
+            start.elapsed()
+        );
+        let ScribeDiktatEnde::LokalRueckfall { pcm, bisher } = ende else {
+            panic!("erwartete lokalen Rückfall nach Final-Timeout, bekam {ende:?}");
+        };
+        assert_eq!(pcm.len(), 8_000);
+        assert_eq!(bisher, "Bereits gehört.");
+        assert!(
+            sperre(&meldungen).iter().any(|m| matches!(
+                m,
+                DiktatMeldung::Hinweis { text }
+                    if text.contains("Zeitüberschreitung") && text.contains("höre lokal")
+            )),
+            "{:?}",
+            sperre(&meldungen)
+        );
     }
 
     #[test]
