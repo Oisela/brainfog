@@ -220,6 +220,7 @@ pub fn dateien_von(
     let endungen: Option<&[&str]> = match art {
         Some("notiz") => Some(&["md"]),
         Some("medien") => Some(&["pdf", "png", "jpg", "jpeg", "webp"]),
+        Some("tex") => Some(&["tex"]),
         _ => None,
     };
     crate::with_vault(state, |v| {
@@ -1052,6 +1053,39 @@ mod tests {
 
         let alle_vault = dateien_von(&state, Some(ein.id), None, None).unwrap();
         assert_eq!(alle_vault.len(), 5);
+    }
+
+    #[test]
+    fn brett_dateien_filters_tex_without_scanning_disk() {
+        let state = AppState::default();
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        open_vault(&state, dir.path()).unwrap();
+
+        let drive = tempfile::tempdir().unwrap();
+        for rel in [
+            "T3/blatt3.pdf",
+            "T3/blatt3.tex",
+            "T3/weg.tex",
+            "T3/notiz.md",
+            "T4/skript.TEX",
+        ] {
+            let p = drive.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "x").unwrap();
+        }
+        let ein = lern_core::dateien::einrichten(&vault, drive.path()).unwrap();
+        lern_core::dateien::einlesen(&vault, ein.id).unwrap();
+        std::fs::remove_file(drive.path().join("T3/weg.tex")).unwrap();
+
+        let tex = dateien_von(&state, Some(ein.id), None, Some("tex")).unwrap();
+        assert_eq!(
+            tex.iter()
+                .map(|(v, d)| (*v, d.pfad.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(ein.id, "T3/blatt3.tex"), (ein.id, "T4/skript.TEX")]
+        );
     }
 
     #[tokio::test]

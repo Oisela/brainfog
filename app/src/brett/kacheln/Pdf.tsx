@@ -1,4 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Datei } from "../../../../typen/Datei";
@@ -10,6 +9,7 @@ import { explorerApi } from "../../explorer/api";
 import { oeffneInDateien } from "../../explorer/oeffnen";
 import { useNavigation } from "../../layout/navigation";
 import { latexApi } from "../../schreiben/latex/api";
+import { kachelDatei, kachelDateiBekannt, vaultTexDateien } from "../flaeche";
 import { AufklappKontext, KamSkalaKontext } from "../stand";
 import "../karten-k2.css";
 import "../../schreiben/latex/latex.css";
@@ -61,7 +61,10 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
   const { geheZu } = useNavigation();
   const kamSkala = useContext(KamSkalaKontext);
   const klappe = useContext(AufklappKontext);
-  const [lage, setLage] = useState<Lage>({ art: "laedt" });
+  const [lage, setLage] = useState<Lage>(() => {
+    const bekannt = kachelDateiBekannt(el.ziel);
+    return bekannt?.[1].da ? { art: "da", vault: bekannt[0], datei: bekannt[1] } : { art: "laedt" };
+  });
   const [texQuelle, setTexQuelle] = useState<{ vault: string; vaultPfad: string | null; datei: Datei } | null>(null);
   const [variante, setVariante] = useState<1 | 2>(1);
   const [latexOffen, setLatexOffen] = useState(false);
@@ -78,13 +81,20 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
 
   useEffect(() => {
     let aktuell = true;
-    setLage({ art: "laedt" });
+    const bekannt = kachelDateiBekannt(el.ziel);
+    setLage((alt) =>
+      bekannt?.[1].da
+        ? alt.art === "da" && alt.vault === bekannt[0] && alt.datei.kennung === bekannt[1].kennung && alt.datei.pfad === bekannt[1].pfad
+          ? alt
+          : { art: "da", vault: bekannt[0], datei: bekannt[1] }
+        : { art: "laedt" },
+    );
     setTexQuelle(null);
     setLatexOffen(false);
     setVorschauHaupt(null);
     setExportFehler(null);
     (async () => {
-      const gefunden = await invoke<[string, Datei] | null>("brett_kachel_datei", { ziel: el.ziel });
+      const gefunden = await kachelDatei(el.ziel);
       if (!aktuell) return;
       if (!gefunden) {
         setLage({ art: "fehlt", fehltArt: "datei", grund: el.ziel });
@@ -94,12 +104,15 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
       if (!d.da) {
         setLage({ art: "fehlt", fehltArt: "kommtNoch", name: basename(d.pfad) });
       } else {
-        setLage({ art: "da", vault, datei: d });
-        explorerApi
-          .baum(vault)
-          .then(async (baum) => {
+        setLage((alt) =>
+          alt.art === "da" && alt.vault === vault && alt.datei.kennung === d.kennung && alt.datei.pfad === d.pfad
+            ? alt
+            : { art: "da", vault, datei: d },
+        );
+        vaultTexDateien(vault)
+          .then(async (dateien) => {
             if (!aktuell) return;
-            const tex = findeTexZuPdf(baum.dateien, d.pfad);
+            const tex = findeTexZuPdf(dateien, d.pfad);
             if (!tex) {
               setTexQuelle(null);
               return;
