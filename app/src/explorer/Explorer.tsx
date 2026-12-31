@@ -126,8 +126,13 @@ const rangFuerPdf = (d: Datei, baum: Baum | undefined) => {
   if (!baum || !d.da || endung(d.pfad) !== "pdf" || APP_DATEI_ARTEN.has(d.art ?? "")) return null;
   if (d.pfad.toLowerCase().endsWith(".original.pdf")) return null;
   const cortex = cortexFuerDatei(d, baum.cortex);
-  const rang = cortex ? baum.quellen_rang?.[cortex] : undefined;
-  if (!cortex || !rang) return null;
+  if (!cortex) return null;
+  const rang: QuellenRang = baum.quellen_rang?.[cortex] ?? {
+    fach: "",
+    hauptskriptum: null,
+    hat_leseplan: false,
+    quellen: [],
+  };
   const k = kurzQuelle(d.pfad);
   const index = rang.quellen.findIndex((q) => kurzQuelle(q) === k);
   const istHaupt = rang.hauptskriptum !== null && kurzQuelle(rang.hauptskriptum) === k;
@@ -1100,8 +1105,15 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     }));
   }
 
-  /** Updates a subject's PDF source rank optimistically without reloading the tree (FB3102). */
-  function setzeQuellenRang(vault: string, cortex: string, rang: QuellenRang, quellen: string[], hauptskriptum: string | null) {
+  /** Updates a subject's PDF source rank optimistically without reloading the tree (FB3102, FB3468). */
+  function setzeQuellenRang(
+    vault: string,
+    cortex: string,
+    rang: QuellenRang,
+    quellen: string[],
+    hauptskriptum: string | null,
+    hauptKennung?: string | null,
+  ) {
     const key = schluessel({ vault, pfad: cortex });
     const aktuell = baeumeRef.current[vault]?.quellen_rang?.[cortex] ?? rang;
     const optimistisch: QuellenRang = { ...aktuell, quellen, hauptskriptum };
@@ -1119,8 +1131,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     status.offen += 1;
     setAnzeigeFehler(null);
     setzeQuellenRangLokal(vault, cortex, optimistisch);
-    void api
-      .quellenRangSetzen(aktuell.fach, quellen, hauptskriptum)
+    const auftrag = aktuell.fach
+      ? api.quellenRangSetzen(aktuell.fach, quellen, hauptskriptum)
+      : api.cortexHauptskriptumSetzen(vault, cortex, hauptskriptum ? (hauptKennung ?? null) : null);
+    void auftrag
       .then(
         (stand) => {
           if (nr > status.bestaetigtNr) {
@@ -1474,27 +1488,34 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                   const neu = rangInfo.rang.hat_leseplan
                     ? [d.pfad, ...rangInfo.rang.quellen.filter((q) => kurzQuelle(q) !== kurzQuelle(d.pfad))]
                     : [d.pfad];
-                  setzeQuellenRang(vault, rangInfo.cortex, rangInfo.rang, neu, d.pfad);
+                  setzeQuellenRang(vault, rangInfo.cortex, rangInfo.rang, neu, d.pfad, d.kennung);
                 })}
               >
                 {t("Als Hauptskriptum (Prio 1)", "Set as main script (Prio 1)")}
               </button>
             ) : (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={tu(() =>
-                  setzeQuellenRang(
-                    vault,
-                    rangInfo.cortex,
-                    rangInfo.rang,
-                    rangInfo.rang.hat_leseplan ? rangInfo.rang.quellen : [],
-                    null,
-                  ),
-                )}
-              >
-                {t("Hauptskriptum entfernen", "Clear main script")}
-              </button>
+              <>
+                <button type="button" role="menuitemradio" aria-checked="true" disabled>
+                  <span className="explorer-kontext-haken">✓</span>
+                  {t("Hauptskriptum (Prio 1)", "Main script (Prio 1)")}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={tu(() =>
+                    setzeQuellenRang(
+                      vault,
+                      rangInfo.cortex,
+                      rangInfo.rang,
+                      rangInfo.rang.hat_leseplan ? rangInfo.rang.quellen : [],
+                      null,
+                      null,
+                    ),
+                  )}
+                >
+                  {t("Hauptskriptum entfernen", "Clear main script")}
+                </button>
+              </>
             )}
             {rangInfo.rang.hat_leseplan && rangInfo.index > 0 && (
               <button
