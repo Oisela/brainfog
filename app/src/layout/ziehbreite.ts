@@ -66,7 +66,8 @@ export function useZiehBreite(g: ZiehGrenzen) {
       if (e.button !== 0) return;
       e.preventDefault();
       e.currentTarget.setPointerCapture?.(e.pointerId);
-      ziehen.current = { x: e.clientX, start: breiteRef.current };
+      // Clamp start to the current upper limit so dragging after shrinking the window has no dead zone.
+      ziehen.current = { x: e.clientX, start: Math.min(breiteRef.current, oben()) };
       document.documentElement.classList.add("zieht");
     },
     onPointerMove(e: PointerEvent<HTMLElement>) {
@@ -81,7 +82,8 @@ export function useZiehBreite(g: ZiehGrenzen) {
     onKeyDown(e: KeyboardEvent<HTMLElement>) {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       e.preventDefault();
-      schreib(g.key, String(setze(breiteRef.current + (e.key === "ArrowLeft" ? g.schritt : -g.schritt))));
+      const basis = Math.min(breiteRef.current, oben());
+      schreib(g.key, String(setze(basis + (e.key === "ArrowLeft" ? g.schritt : -g.schritt))));
     },
   };
   return { breite, griff };

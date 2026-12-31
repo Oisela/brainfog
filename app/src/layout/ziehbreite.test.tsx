@@ -73,4 +73,35 @@ describe("a width set by a handle", () => {
     expect(localStorage.getItem(G.key)).toBeNull();
     await weg();
   });
+
+  it("clamps drag and keyboard start when grenze shrinks below the current width", async () => {
+    let limit = 75;
+    localStorage.setItem(G.key, "72");
+    function Dynamisch() {
+      const { griff } = useZiehBreite({ ...G, grenze: () => limit });
+      return <div data-testid="griff" {...griff} />;
+    }
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    await act(async () => root.render(<Dynamisch />));
+    const griff = box.querySelector<HTMLElement>("[data-testid=griff]")!;
+    expect(griff.getAttribute("aria-valuenow")).toBe("72");
+
+    // Window shrinks: upper limit drops to 55. Dragging right by 50px (5 units narrower) must go 55 -> 50.
+    limit = 55;
+    await act(async () => {
+      fireEvent.pointerDown(griff, { button: 0, clientX: 400, pointerId: 1 });
+      fireEvent.pointerMove(griff, { clientX: 450, pointerId: 1 });
+      fireEvent.pointerUp(griff, { clientX: 450, pointerId: 1 });
+    });
+    expect(griff.getAttribute("aria-valuenow")).toBe("50");
+
+    // Shrink limit again below current width and step narrower with ArrowRight (50 -> clamped 40 -> 38).
+    limit = 40;
+    await act(async () => fireEvent.keyDown(griff, { key: "ArrowRight" }));
+    expect(griff.getAttribute("aria-valuenow")).toBe("38");
+
+    await act(async () => root.unmount());
+  });
 });

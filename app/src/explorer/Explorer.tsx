@@ -89,6 +89,8 @@ interface Gemerkt {
 
 /** Below this width of the file side the two columns stand one above the other. */
 const SPALTEN_MIN_BREITE = 640;
+/** Maximum share of `.explorer` width the file tree may take (matches `min(..., 45%)` in `explorer.css`). */
+const BAUM_MAX_ANTEIL = 0.45;
 
 const gleicheDatei = (o: Offen | null, vault: string, kennung: string) => o?.vault === vault && o.datei.kennung === kennung;
 
@@ -442,7 +444,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const neuRef = useRef<HTMLDivElement>(null);
   const neuDialogRef = useRef<HTMLElement>(null);
   const abgleich = useSyncExternalStore(beiAbgleich, abgleichStand);
+  const explorerRef = useRef<HTMLDivElement>(null);
   // The handle stands on the tree's right edge: -1 turns the hook's direction (made for a left edge) around.
+  // Match CSS `min(var(--baum-breite), 45%)` against `.explorer` (not `window.innerWidth`), so dragging on a
+  // narrower window or with sidebars open never builds a dead zone past the rendered 45% cap (Karte 3442).
   const { breite, griff } = useZiehBreite({
     key: "lern.explorerBaumBreite",
     standard: 320,
@@ -450,7 +455,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     max: 640,
     schritt: -20,
     proPx: () => -1,
-    grenze: () => window.innerWidth / 2,
+    grenze: () => Math.floor((explorerRef.current?.clientWidth || window.innerWidth) * BAUM_MAX_ANTEIL),
   });
 
   // The right column in percent of the file side; its handle stands on its left edge.
@@ -2018,7 +2023,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   );
 
   return (
-    <div className="explorer" style={{ "--baum-breite": `${breite}px` } as CSSProperties}>
+    <div ref={explorerRef} className="explorer" style={{ "--baum-breite": `${breite}px` } as CSSProperties}>
       <nav
         ref={baumRef}
         className="explorer-baum"
