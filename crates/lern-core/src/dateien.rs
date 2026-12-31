@@ -568,16 +568,24 @@ fn ueberspringbarer_scan_fehler(e: &std::io::Error) -> bool {
 
 type Gefunden = (Vec<(String, u64, i64)>, Vec<String>);
 
-/// Path, size and modification time (s) of every file below `wurzel` (or `wurzel/unter`), and
-/// every folder; contents are never read. Lists first and stats after, so `melde(done, files)`
-/// knows the total.
-fn gefundene(
+/// Single-pass Explorer snapshot of a Datei-Vault: known files (with `da` from the same
+/// directory walk), all folders on disk, active top-level Cortices, and folders where the tutor
+/// may move files.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BaumDaten {
+    pub dateien: Vec<Datei>,
+    pub ordner: Vec<String>,
+    pub cortex: Vec<String>,
+    pub verschieben: Vec<String>,
+}
+
+/// Walks `wurzel` (or `wurzel/unter`) once without following symlinks, returning all sorted
+/// relative folder paths and invoking `bei_datei` for each regular file.
+fn ordner_und_dateien(
     wurzel: &Path,
     unter: Option<&str>,
-    melde: &mut dyn FnMut(usize, usize),
-    mit_dateien: bool,
-) -> Result<Gefunden> {
-    let mut dateien = Vec::new();
+    mut bei_datei: impl FnMut(String, &std::fs::DirEntry),
+) -> Result<Vec<String>> {
     let mut ordner = Vec::new();
     let start = match unter {
         Some(o) => (pfad_unter(wurzel, o), o.to_string()),
@@ -617,11 +625,72 @@ fn gefundene(
             };
             if typ.is_dir() {
                 offen.push((entry.path(), pfad));
-            } else if mit_dateien && typ.is_file() {
-                dateien.push((pfad, entry.path()));
+            } else if typ.is_file() {
+                bei_datei(pfad, &entry);
             }
         }
     }
+    ordner.sort();
+    Ok(ordner)
+}
+
+/// Collects `dateien`, `ordner`, `cortex`, and `verschieben` in one `Stand` lookup and one
+/// directory walk (no per-file `stat` or per-folder `schalter` replays).
+pub fn baum_daten(v: &Vault, vault: Id) -> Result<BaumDaten> {
+    let wurzel = wurzel(v, vault)?;
+    let s = stand_von(v, vault)?;
+    let mut auf_platte = HashSet::new();
+    let ordner = ordner_und_dateien(&wurzel, None, |pfad, _| {
+        auf_platte.insert(pfad);
+    })?;
+    let mut cortex = Vec::new();
+    let mut verschieben = Vec::new();
+    for o in std::iter::once("").chain(ordner.iter().map(String::as_str)) {
+        if !o.is_empty() && !o.contains('/') && s.gilt(o, Schalter::Cortex) {
+            cortex.push(o.to_string());
+        }
+        if s.gilt(o, Schalter::Verschieben) {
+            verschieben.push(o.to_string());
+        }
+    }
+    let dateien = s
+        .nach_pfad()
+        .iter()
+        .map(|(pfad, &id)| {
+            let d = &s.dateien[&id];
+            Datei {
+                kennung: id,
+                pfad: pfad.clone(),
+                art: d.art.clone(),
+                cortex: d.cortex.clone(),
+                herkunft: d.herkunft.clone(),
+                da: auf_platte.contains(pfad.as_str()),
+            }
+        })
+        .collect();
+    Ok(BaumDaten {
+        dateien,
+        ordner,
+        cortex,
+        verschieben,
+    })
+}
+
+/// Path, size and modification time (s) of every file below `wurzel` (or `wurzel/unter`), and
+/// every folder; contents are never read. Lists first and stats after, so `melde(done, files)`
+/// knows the total.
+fn gefundene(
+    wurzel: &Path,
+    unter: Option<&str>,
+    melde: &mut dyn FnMut(usize, usize),
+    mit_dateien: bool,
+) -> Result<Gefunden> {
+    let mut dateien = Vec::new();
+    let ordner = ordner_und_dateien(wurzel, unter, |pfad, entry| {
+        if mit_dateien {
+            dateien.push((pfad, entry.path()));
+        }
+    })?;
     let mut out = Vec::new();
     if mit_dateien {
         let gesamt = dateien.len();
@@ -646,7 +715,6 @@ fn gefundene(
         }
         out.sort();
     }
-    ordner.sort();
     Ok((out, ordner))
 }
 
@@ -984,6 +1052,8 @@ thread_local! {
     pub(crate) static GEPRUEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Paths [`normalisiere_pfad`] resolved on disk in this thread, likewise.
     pub(crate) static AUFGELOEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// `.md` files [`rueckverweise`] had to read (backlink-cache misses) in this thread.
+    pub(crate) static RUECKVERWEIS_GELESEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<Datei>> {
@@ -1392,9 +1462,20 @@ pub fn vorschlag_uebernehmen(
     art: &str,
     cortex: Option<&str>,
 ) -> Result<()> {
-    let herkunft = vorschlaege(v, vault)?
-        .into_iter()
-        .find(|p| p.kennung == datei)
+    let wurzel = wurzel(v, vault)?;
+    let s = stand_von(v, vault)?;
+    let offen = s.dateien.get(&datei).is_some_and(|d| {
+        d.art.is_none()
+            && s.nach_pfad().get(d.pfad.as_str()) == Some(&datei)
+            && pfad_unter(&wurzel, &d.pfad).is_file()
+    });
+    let herkunft = offen
+        .then(|| {
+            s.vorschlaege(vault, std::iter::once(datei))
+                .into_iter()
+                .next()
+        })
+        .flatten()
         .map(|p| {
             if p.art == art && p.cortex.as_deref() == cortex {
                 "bestaetigt"
@@ -2693,21 +2774,66 @@ pub fn notiz_anlegen(v: &Vault, vault: Id, pfad: &str) -> Result<Id> {
     anlegen(v, vault, pfad, b"")
 }
 
+/// Registers a single newly written file directly via `datei_neu` (or updates its metadata if
+/// the path was already known in the log) without scanning the whole vault.
+fn registriere_datei(v: &Vault, vault: Id, pfad: &str, ziel: &Path) -> Result<Id> {
+    if pfad.ends_with(".partial") {
+        return Err(abgelehnt(format!("{pfad:?} wurde nicht eingelesen")));
+    }
+    let meta = std::fs::symlink_metadata(ziel).map_err(io(ziel))?;
+    let groesse = meta.len();
+    let geaendert = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64);
+    let s = stand_von(v, vault)?;
+    if let Some(&id) = s.nach_pfad().get(pfad) {
+        let d = &s.dateien[&id];
+        if (d.groesse, d.geaendert) != (groesse, geaendert) {
+            crate::datei_cache::ungueltig(ziel);
+            anhaengen(
+                v,
+                vec![ereignis(
+                    json!({"art": "datei_geaendert", "vault": vault.to_string(),
+                    "datei": id.to_string(), "groesse": groesse, "geaendert": geaendert}),
+                )],
+            )?;
+        }
+        return Ok(id);
+    }
+    let abgeleitet = Id::from_parts(
+        0,
+        crate::learnharness::fnv1a_128(format!("{vault}/{pfad}/{groesse}").as_bytes()),
+    );
+    let id = if s.dateien.contains_key(&abgeleitet) {
+        Id::new()
+    } else {
+        abgeleitet
+    };
+    anhaengen(
+        v,
+        vec![ereignis(
+            json!({"art": "datei_neu", "vault": vault.to_string(),
+            "datei": id.to_string(), "pfad": pfad, "groesse": groesse, "geaendert": geaendert}),
+        )],
+    )?;
+    Ok(id)
+}
+
 /// Like [`notiz_anlegen`], with `inhalt` in it (the clean solution as a PDF).
 pub fn anlegen(v: &Vault, vault: Id, pfad: &str, inhalt: &[u8]) -> Result<Id> {
     v.device()?.ok_or(Error::NoDevice)?;
     let ziel = neuer_platz(v, vault, pfad)?;
     crate::atomic::write_atomic_new(&ziel, inhalt)?;
-    if let Err(e) = einlesen(v, vault) {
-        let _ = crate::atomic::remove_file(&ziel);
-        return Err(e);
-    }
+    let id = match registriere_datei(v, vault, pfad, &ziel) {
+        Ok(id) => id,
+        Err(e) => {
+            let _ = crate::atomic::remove_file(&ziel);
+            return Err(e);
+        }
+    };
     let s = stand_von(v, vault)?;
-    let id = s
-        .nach_pfad()
-        .get(pfad)
-        .copied()
-        .ok_or_else(|| abgelehnt(format!("{pfad:?} wurde nicht eingelesen")))?;
     // Made here as a note, so it is no proposal under "Neu"; the Cortex as the rule would give it.
     let cortex = vorschlagen(pfad, &s.cortexe()).1;
     einordnen(v, vault, id, "notiz", cortex.as_deref())?;
@@ -2740,15 +2866,13 @@ pub fn hineinlegen(v: &Vault, vault: Id, quelle: &Path, ordner: &str) -> Result<
     };
     let ziel = neuer_platz(v, vault, &pfad)?;
     crate::atomic::write_atomic_new(&ziel, &std::fs::read(quelle).map_err(io(quelle))?)?;
-    if let Err(e) = einlesen(v, vault) {
-        let _ = crate::atomic::remove_file(&ziel);
-        return Err(e);
+    match registriere_datei(v, vault, &pfad, &ziel) {
+        Ok(id) => Ok(id),
+        Err(e) => {
+            let _ = crate::atomic::remove_file(&ziel);
+            Err(e)
+        }
     }
-    stand_von(v, vault)?
-        .nach_pfad()
-        .get(pfad.as_str())
-        .copied()
-        .ok_or_else(|| abgelehnt(format!("{pfad:?} wurde nicht eingelesen")))
 }
 
 /// Creates a folder. Folders have no event: the memory only knows files.
@@ -2839,10 +2963,81 @@ pub fn verweis_ziel(v: &Vault, vault: Id, von: Id, ziel: &str) -> Result<Option<
     Ok(ziel_in(&nach_link_name(&alle), hier, ziel))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RueckverweisStempel {
+    len: u64,
+    mtime: std::time::SystemTime,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl RueckverweisStempel {
+    fn aus(meta: &std::fs::Metadata) -> Option<Self> {
+        let mtime = meta.modified().ok()?;
+        #[cfg(unix)]
+        let ino = {
+            use std::os::unix::fs::MetadataExt;
+            meta.ino()
+        };
+        Some(Self {
+            len: meta.len(),
+            mtime,
+            #[cfg(unix)]
+            ino,
+        })
+    }
+}
+
+const MAX_RUECKVERWEIS_CACHE: usize = 4096;
+
+/// Extracts `[[…]]` link targets from a canonical `.md` file, cached by `(len, mtime, ino)` and
+/// reading uncached files through [`crate::datei_cache::lies_bytes`].
+fn md_verweis_ziele(pfad_echt: &Path, meta: &std::fs::Metadata, max: u64) -> Option<Arc<[String]>> {
+    type CacheMap = HashMap<PathBuf, (RueckverweisStempel, Arc<[String]>)>;
+    static CACHE: std::sync::OnceLock<Mutex<CacheMap>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let stempel = RueckverweisStempel::aus(meta);
+    if let Some(s) = stempel {
+        let map = cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((cached, ziele)) = map.get(pfad_echt) {
+            if *cached == s {
+                return Some(Arc::clone(ziele));
+            }
+        }
+    }
+    #[cfg(test)]
+    RUECKVERWEIS_GELESEN.with(|n| n.set(n.get() + 1));
+    let bytes = crate::datei_cache::lies_bytes(pfad_echt, meta).ok()?;
+    let gelesen_len = bytes.len() as u64;
+    if gelesen_len > max {
+        return None;
+    }
+    let ziele: Arc<[String]> = String::from_utf8(bytes)
+        .ok()
+        .map(|t| {
+            crate::notizen::link_stellen(&t)
+                .into_iter()
+                .map(|r| t[r].to_string())
+                .collect::<Vec<_>>()
+                .into()
+        })
+        .unwrap_or_else(|| Arc::from([]));
+    if let Some(s) = stempel {
+        if gelesen_len == s.len {
+            let mut map = cache.lock().unwrap_or_else(PoisonError::into_inner);
+            if map.len() >= MAX_RUECKVERWEIS_CACHE && !map.contains_key(pfad_echt) {
+                map.clear();
+            }
+            map.insert(pfad_echt.to_path_buf(), (s, Arc::clone(&ziele)));
+        }
+    }
+    Some(ziele)
+}
+
 /// The Markdown files of the Datei-Vault whose links lead to `datei`; links in code do not count.
-/// Reads each one: there is no index of plain files.
+/// Link targets per canonical `.md` file are cached by `(len, mtime)` and uncached files are read
+/// through [`crate::datei_cache::lies_bytes`].
 pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
-    use std::io::Read;
     let alle = dateien(v, vault)?;
     let Ok(root) = wurzel(v, vault) else {
         return Ok(Vec::new());
@@ -2871,17 +3066,10 @@ pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
             if !pfad_echt.starts_with(&root_echt) {
                 return false;
             }
-            let Ok(handle) = std::fs::File::open(&pfad_echt) else {
-                return false;
-            };
-            let mut bytes = Vec::new();
-            if handle.take(max + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > max {
-                return false;
-            }
-            String::from_utf8(bytes).ok().is_some_and(|t| {
-                crate::notizen::link_stellen(&t)
-                    .into_iter()
-                    .any(|r| ziel_in(&namen, hier, &t[r]) == Some(datei))
+            md_verweis_ziele(&pfad_echt, &meta, max).is_some_and(|ziele| {
+                ziele
+                    .iter()
+                    .any(|z| ziel_in(&namen, hier, z) == Some(datei))
             })
         })
         .cloned()
@@ -5701,5 +5889,179 @@ ExecStart=/usr/bin/rclone bisync \\
 
         assert!(hineinlegen(&v, vid, &quelle, "").is_err());
         assert!(!drive.path().join("Quelle.pdf").exists());
+    }
+
+    #[test]
+    fn rueckverweise_caches_targets_and_invalidates_on_change() {
+        let (_d, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "Ziel.md", "# Ziel\n");
+        datei(drive.path(), "A.md", "Verweist auf [[Ziel]]\n");
+        datei(drive.path(), "B.md", "Ohne Link\n");
+
+        let vid = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, vid).unwrap();
+        let alle = nach_pfad(&v, vid);
+        let ziel = alle["Ziel.md"].kennung;
+
+        RUECKVERWEIS_GELESEN.with(|n| n.set(0));
+        let erst: Vec<String> = rueckverweise(&v, vid, ziel)
+            .unwrap()
+            .into_iter()
+            .map(|d| d.pfad)
+            .collect();
+        assert_eq!(erst, vec!["A.md"]);
+        assert_eq!(
+            RUECKVERWEIS_GELESEN.with(|n| n.get()),
+            2,
+            "first call reads both candidate .md files"
+        );
+
+        RUECKVERWEIS_GELESEN.with(|n| n.set(0));
+        let zweit: Vec<String> = rueckverweise(&v, vid, ziel)
+            .unwrap()
+            .into_iter()
+            .map(|d| d.pfad)
+            .collect();
+        assert_eq!(zweit, vec!["A.md"]);
+        assert_eq!(
+            RUECKVERWEIS_GELESEN.with(|n| n.get()),
+            0,
+            "second call hits backlink cache without reading .md files"
+        );
+
+        // Modify B.md (length changes) -> only B.md is re-read.
+        datei(drive.path(), "B.md", "Jetzt ebenfalls [[Ziel]] verlinkt\n");
+        RUECKVERWEIS_GELESEN.with(|n| n.set(0));
+        let dritt: Vec<String> = rueckverweise(&v, vid, ziel)
+            .unwrap()
+            .into_iter()
+            .map(|d| d.pfad)
+            .collect();
+        assert_eq!(dritt, vec!["A.md", "B.md"]);
+        assert_eq!(
+            RUECKVERWEIS_GELESEN.with(|n| n.get()),
+            1,
+            "only the changed .md file is re-read"
+        );
+
+        // Modify A.md via text_schreiben (atomic write removes link) -> only A.md is re-read.
+        text_schreiben(
+            &v,
+            vid,
+            alle["A.md"].kennung,
+            "Verweist auf [[Ziel]]\n",
+            "Kein Verweis mehr   \n",
+        )
+        .unwrap();
+        RUECKVERWEIS_GELESEN.with(|n| n.set(0));
+        let viert: Vec<String> = rueckverweise(&v, vid, ziel)
+            .unwrap()
+            .into_iter()
+            .map(|d| d.pfad)
+            .collect();
+        assert_eq!(viert, vec!["B.md"]);
+        assert_eq!(
+            RUECKVERWEIS_GELESEN.with(|n| n.get()),
+            1,
+            "atomic edit invalidates only the edited .md file"
+        );
+    }
+
+    #[test]
+    fn single_file_ops_skip_full_vault_scan_on_large_vault() {
+        let (_d, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("T3")).unwrap();
+        for i in 0..250 {
+            datei(
+                drive.path(),
+                &format!("Archiv/Ordner_{}/Datei_{i:03}.txt", i % 10),
+                "inhalt\n",
+            );
+        }
+        let vid = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, vid, "T3", Schalter::Cortex, true).unwrap();
+        einlesen(&v, vid).unwrap();
+
+        // Untracked file placed on disk after initial scan: single-file ops must not scan it in.
+        datei(drive.path(), "Unbekannt.txt", "nicht eingelesen\n");
+
+        let notiz_id = notiz_anlegen(&v, vid, "T3/Schnell.md").unwrap();
+        let s = stand_von(&v, vid).unwrap();
+        assert!(s.dateien.contains_key(&notiz_id));
+        assert_eq!(s.dateien[&notiz_id].art.as_deref(), Some("notiz"));
+        assert_eq!(s.dateien[&notiz_id].cortex.as_deref(), Some("T3"));
+        assert!(
+            !s.nach_pfad().contains_key("Unbekannt.txt"),
+            "notiz_anlegen must not run a full-vault einlesen scan"
+        );
+
+        let aussen = tempfile::tempdir().unwrap();
+        let quelle = aussen.path().join("Uebung_01.pdf");
+        std::fs::write(&quelle, b"%PDF-1.4\n").unwrap();
+        let drop_id = hineinlegen(&v, vid, &quelle, "T3").unwrap();
+        let s = stand_von(&v, vid).unwrap();
+        assert!(s.dateien.contains_key(&drop_id));
+        assert_eq!(s.dateien[&drop_id].art, None);
+        assert!(
+            !s.nach_pfad().contains_key("Unbekannt.txt"),
+            "hineinlegen must not run a full-vault einlesen scan"
+        );
+
+        GEPRUEFT.with(|n| n.set(0));
+        vorschlag_uebernehmen(&v, vid, drop_id, "skript", Some("T3")).unwrap();
+        assert_eq!(
+            GEPRUEFT.with(|n| n.get()),
+            0,
+            "vorschlag_uebernehmen must not scan all files via dateien()"
+        );
+        let s = stand_von(&v, vid).unwrap();
+        assert_eq!(s.dateien[&drop_id].art.as_deref(), Some("skript"));
+        assert_eq!(s.dateien[&drop_id].cortex.as_deref(), Some("T3"));
+        let wie: Vec<_> = ereignisse(&v)
+            .unwrap()
+            .events
+            .iter()
+            .filter_map(|e| text(e, "vorschlag").map(str::to_string))
+            .collect();
+        assert_eq!(wie, ["geaendert"]);
+    }
+
+    #[test]
+    fn baum_daten_collects_files_folders_and_switches_in_single_pass() {
+        let (_d, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("09-Optik/Leer")).unwrap();
+        std::fs::create_dir_all(drive.path().join("00_Inbox/Unter")).unwrap();
+        datei(drive.path(), "09-Optik/Skript.pdf", "%PDF");
+        datei(drive.path(), "00_Inbox/Lose.md", "# Lose\n");
+
+        let vid = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, vid, "09-Optik", Schalter::Cortex, true).unwrap();
+        schalter_setzen(&v, vid, "00_Inbox", Schalter::Verschieben, true).unwrap();
+        einlesen(&v, vid).unwrap();
+        // Remove one known file from disk so `da: false` is covered too.
+        std::fs::remove_file(drive.path().join("00_Inbox/Lose.md")).unwrap();
+
+        GEPRUEFT.with(|n| n.set(0));
+        let baum = baum_daten(&v, vid).unwrap();
+        assert_eq!(
+            GEPRUEFT.with(|n| n.get()),
+            0,
+            "baum_daten must not run per-file dateien() stats"
+        );
+        assert_eq!(baum.ordner, ordner_liste(&v, vid).unwrap());
+        assert_eq!(baum.cortex, vec!["09-Optik"]);
+        assert_eq!(baum.verschieben, vec!["00_Inbox", "00_Inbox/Unter"]);
+        assert_eq!(baum.dateien, dateien(&v, vid).unwrap());
+        assert!(baum
+            .dateien
+            .iter()
+            .any(|d| d.pfad == "09-Optik/Skript.pdf" && d.da));
+        assert!(baum
+            .dateien
+            .iter()
+            .any(|d| d.pfad == "00_Inbox/Lose.md" && !d.da));
     }
 }
