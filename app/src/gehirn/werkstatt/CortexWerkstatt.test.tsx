@@ -25,9 +25,16 @@ import { ansicht, FACH1, knoten, stand } from "../testdaten";
 import type { TutorBrainUebersicht } from "../../api";
 import { platziere3dOverlays, projiziere3dPunkt, type LabelKandidat3D, type Rechteck2D } from "./GehirnVisualTab";
 
+import type { PruefstandBericht, PruefstandCheckErgebnis } from "./PruefstandTab";
+
 const mockGehirn = vi.hoisted(() => ({
   ansicht: null as unknown,
   brain: null as TutorBrainUebersicht | null,
+  invoke: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => mockGehirn.invoke(...args),
 }));
 
 vi.mock("../../api", async (original) => ({
@@ -43,6 +50,84 @@ vi.mock("../../api", async (original) => ({
   })),
 }));
 
+function bauePruefstandBericht(
+  checkId?: string,
+  fehlCheckId?: string,
+): PruefstandBericht {
+  const alle: PruefstandCheckErgebnis[] = [
+    {
+      id: "lektion-gold-pruefstand",
+      titel: "1. Lektion-Prüfstand (Gold-Szenarien & Matrix-Raster)",
+      bereich: "Lektion-Prüfstand",
+      kurzbeschreibung: "Gold-Lektionen & Matrix-Raster",
+      bestanden: fehlCheckId !== "lektion-gold-pruefstand",
+      laufzeit_ms: 8,
+      zusammenfassung: "10 Gold-Szenarien geprüft (Erklär-Qualität 100 %, Frage-Qualität 100 %, 0 Befunde).",
+      befunde:
+        fehlCheckId === "lektion-gold-pruefstand"
+          ? ["lekt_lichtbrechung: Raster-Befund erkannt"]
+          : [],
+      nachweis: { check: "lektion-gold-pruefstand", szenarien_anzahl: 10 },
+    },
+    {
+      id: "harte-szenarien-did03",
+      titel: "2. Vier harte Szenarien (Zwischenfrage, Rechenfehler, Blockade, No-Spoiler)",
+      bereich: "DID-03",
+      kurzbeschreibung: "4 harte Szenarien & Schrittprüfung",
+      bestanden: fehlCheckId !== "harte-szenarien-did03",
+      laufzeit_ms: 5,
+      zusammenfassung: "Alle 4 harten Szenario-Familien und Schrittprüfung geprüft, 0 Befunde.",
+      befunde:
+        fehlCheckId === "harte-szenarien-did03"
+          ? ["lekt_hard_no_spoiler: Gegenbeispiel nicht erkannt"]
+          : [],
+      nachweis: { check: "harte-szenarien-did03", schrittpruefung_fehler_index: 1 },
+    },
+    {
+      id: "tutor-eval-golden-suite",
+      titel: "3. Tutor-Eval Golden-Suite (Train & Holdout)",
+      bereich: "Eval-Suite",
+      kurzbeschreibung: "Golden-Suite Train/Holdout",
+      bestanden: fehlCheckId !== "tutor-eval-golden-suite",
+      laufzeit_ms: 3,
+      zusammenfassung: "12 Golden-Fälle (9 Train, 3 Holdout) geprüft, 0 Abweichungen.",
+      befunde: [],
+      nachweis: { check: "tutor-eval-golden-suite", faelle: 12 },
+    },
+    {
+      id: "didaktik-policy-guardrails",
+      titel: "4. Didaktik-Policy & Guardrails (Formel-Gate, Spoiler, Blockade)",
+      bereich: "Didaktik-Policy",
+      kurzbeschreibung: "Policy & Guardrails",
+      bestanden: fehlCheckId !== "didaktik-policy-guardrails",
+      laufzeit_ms: 2,
+      zusammenfassung: "Formel-Gate, No-Spoiler, Anti-Sykophantie und Blockade-Signal geprüft, 0 Befunde.",
+      befunde: [],
+      nachweis: { check: "didaktik-policy-guardrails", spoiler_erkannt: true },
+    },
+    {
+      id: "assembler-token-g1-router",
+      titel: "5. Assembler-Token-Budget, G1-Schutz & Code-Router",
+      bereich: "Assembler & G1",
+      kurzbeschreibung: "Assembler, G1-Schutz & Top-3-Router",
+      bestanden: fehlCheckId !== "assembler-token-g1-router",
+      laufzeit_ms: 4,
+      zusammenfassung: "Prompt assembliert (4210 geschätzte Tokens, G1-Block aktiv), Router deterministisch.",
+      befunde: [],
+      nachweis: { check: "assembler-token-g1-router", g1_konflikt_geblockt: true },
+    },
+  ];
+  const checks = checkId ? alle.filter((c) => c.id === checkId) : alle;
+  const bestanden_anzahl = checks.filter((c) => c.bestanden).length;
+  return {
+    gesamt_bestanden: bestanden_anzahl === checks.length && checks.length > 0,
+    bestanden_anzahl,
+    gesamt_anzahl: checks.length,
+    gesamt_laufzeit_ms: checks.reduce((s, c) => s + c.laufzeit_ms, 0),
+    checks,
+  };
+}
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement;
@@ -50,6 +135,13 @@ let root: Root;
 
 beforeEach(() => {
   abschlussBus.leere();
+  mockGehirn.invoke.mockReset();
+  mockGehirn.invoke.mockImplementation(async (cmd: string, args?: { checkId?: string }) => {
+    if (cmd === "didaktik_pruefstand_laufen") {
+      return bauePruefstandBericht(args?.checkId);
+    }
+    throw new Error(`Kein Tauri-Mock für ${cmd}`);
+  });
   const heute = new Date().toISOString().slice(0, 10);
   mockGehirn.ansicht = {
     ...ansicht(
@@ -386,7 +478,57 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
 
     await klickText(/System-Prüfstand/);
     await klickText(/Alle 5 Checks ausführen/);
-    expect(host.textContent).toContain("5 / 5");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockGehirn.invoke).toHaveBeenCalledWith("didaktik_pruefstand_laufen", {});
+    expect(host.textContent).toContain("5 / 5 bestanden");
+  });
+
+  it("führt im System-Prüfstand echtes IPC-Invoking für Pass-, Fail- und Fehlerfälle aus (Karte 3356)", async () => {
+    await act(async () => {
+      root.render(<CortexWerkstatt bereich="einstellungen" />);
+    });
+    await klickText(/System-Prüfstand/);
+
+    // 1. Pass-Fall: Einzel-Check via checkId + Gesamtlauf
+    const karteDid03 = host.querySelector('[data-testid="pruefstand-check-harte-szenarien-did03"]')!;
+    const einzelKnopf = karteDid03.querySelector("button")!;
+    await act(async () => {
+      einzelKnopf.click();
+      await Promise.resolve();
+    });
+    expect(mockGehirn.invoke).toHaveBeenCalledWith("didaktik_pruefstand_laufen", {
+      checkId: "harte-szenarien-did03",
+    });
+    expect(karteDid03.textContent).toContain("✓ Bestanden");
+    expect(karteDid03.textContent).toContain("5 ms");
+    expect(karteDid03.textContent).toContain("schrittpruefung_fehler_index");
+
+    // 2. Fail-Fall: Ein Check liefert bestanden=false samt konkretem Befund
+    mockGehirn.invoke.mockImplementationOnce(async () =>
+      bauePruefstandBericht(undefined, "harte-szenarien-did03"),
+    );
+    await klickText(/Alle 5 Checks ausführen/);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(host.textContent).toContain("4 / 5 bestanden");
+    expect(host.textContent).toContain("1 fehlgeschlagen");
+    expect(karteDid03.textContent).toContain("✗ Fehlgeschlagen");
+    expect(karteDid03.textContent).toContain("lekt_hard_no_spoiler: Gegenbeispiel nicht erkannt");
+
+    // 3. Fehlerfall: IPC lehnt ab → ehrliche Fehlermeldung im UI, keine stillen Mocks
+    await klickText(/Zurücksetzen/);
+    mockGehirn.invoke.mockRejectedValueOnce(new Error("Rust-Prüfstand nicht erreichbar"));
+    await klickText(/Alle 5 Checks ausführen/);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const fehlerBox = host.querySelector('[data-testid="pruefstand-fehler"]');
+    expect(fehlerBox?.getAttribute("role")).toBe("alert");
+    expect(fehlerBox?.textContent).toContain("Rust-Prüfstand nicht erreichbar");
+    expect(host.textContent).toContain("0 / 5 bestanden");
   });
 
   it("routet deterministisch Top-3-Vorlagen und wendet Modell-ID + Sitzungs-Override im Assembler an", () => {

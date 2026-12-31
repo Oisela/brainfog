@@ -53,6 +53,7 @@ mod mini_vault;
 mod nachuebung;
 mod panic_log;
 mod plan_seite;
+mod pruefstand;
 mod tagesgrenze;
 mod todos;
 
@@ -2718,6 +2719,7 @@ pub fn run() {
             ab_training::g2_vorlage_speichern,
             ab_training::physik_benchmark_laden,
             ab_training::physik_benchmark_laufen,
+            pruefstand::didaktik_pruefstand_laufen,
             abschliessen::brett_aufraeumen,
             abschliessen::handschrift_erkennen,
             abschliessen::brett_alte_anordnung,

@@ -1,251 +1,134 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { ModellBenchmarkBereich } from "./ModellBenchmarkBereich";
 
-type CheckStatus = "bereit" | "bestanden";
-
-interface PruefCheckDefinition {
+export interface PruefstandCheckErgebnis {
   id: string;
   titel: string;
-  kurzbeschreibung: string;
   bereich: string;
-  laufzeitMs: number;
-  ergebnisSatz: string;
+  kurzbeschreibung: string;
+  bestanden: boolean;
+  laufzeit_ms: number;
+  zusammenfassung: string;
+  befunde: string[];
   nachweis: Record<string, unknown>;
 }
 
-interface PruefErgebnis {
-  status: CheckStatus;
-  laufzeitMs: number | null;
+export interface PruefstandBericht {
+  gesamt_bestanden: boolean;
+  bestanden_anzahl: number;
+  gesamt_anzahl: number;
+  gesamt_laufzeit_ms: number;
+  checks: PruefstandCheckErgebnis[];
+}
+
+interface CheckMetadaten {
+  id: string;
+  titel: string;
+  bereich: string;
+  kurzbeschreibung: string;
+}
+
+interface CheckEintrag {
+  ergebnis: PruefstandCheckErgebnis;
   durchlaeufe: number;
 }
 
-const PRUEF_CHECKS: readonly PruefCheckDefinition[] = [
+const CHECK_METADATEN: readonly CheckMetadaten[] = [
   {
-    id: "assembler-filter-token",
-    titel: "1. Assembler-Filter & Token-Limit",
+    id: "lektion-gold-pruefstand",
+    titel: "1. Lektion-Prüfstand (Gold-Szenarien & Matrix-Raster)",
+    bereich: "Lektion-Prüfstand",
     kurzbeschreibung:
-      "Optik + claude-sonnet zieht ausschließlich Optik-Regeln, bleibt unter 3.000 Token und berechnet den Sweller-Grad aus sitzungen/.",
-    bereich: "Assembler",
-    laufzeitMs: 14,
-    ergebnisSatz:
-      "Nur Optik-Regeln geladen (Analysis III und QM ausgefiltert), 2.340 / 3.000 Token belegt, Sweller-Grad auf mittel_gefuehrt berechnet.",
-    nachweis: {
-      check: "assembler_filter_token_limit",
-      eingabe: {
-        fach: "optik",
-        modell: "claude-sonnet",
-        thema: "Brewster-Winkel",
-      },
-      geladene_schichten: [
-        "G1_gold",
-        "G2_fach:optik",
-        "G3_persoenlich",
-        "G4_modell:claude-sonnet",
-        "G5_lernstand",
-      ],
-      ausgefilterte_fachregeln: ["G2_fach:analysis-3", "G2_fach:qm"],
-      sweller_grad: {
-        quelle: "sitzungen/optik/",
-        ausgewertete_sitzungen: 3,
-        fehlerquote: 0.22,
-        stufe: "mittel_gefuehrt",
-      },
-      tokens: {
-        gesamt: 2340,
-        limit: 3000,
-        reserve: 660,
-      },
-      ergebnis: "bestanden",
-    },
+      "Spielt alle eingebauten Gold-Lektionen deterministisch gegen bewerte_pruefstand und prüft Objektiv-Kriterien sowie Matrix-Raster.",
   },
   {
-    id: "override-isolation",
-    titel: "2. Override-Isolation (Knapp & Genau Skriptum)",
+    id: "harte-szenarien-did03",
+    titel: "2. Vier harte Szenarien (Zwischenfrage, Rechenfehler, Blockade, No-Spoiler)",
+    bereich: "DID-03",
     kurzbeschreibung:
-      "Manuelle Wahl überschreibt ausschließlich die aktuelle Sitzung; G1, G3 und G5 bleiben bytegenau unverändert.",
-    bereich: "Sitzungs-Override",
-    laufzeitMs: 9,
-    ergebnisSatz:
-      "Stil-Override wirkt nur in der aktiven Optik-Sitzung; SHA-256-Prüfsummen von G1, G3 und G5 sind vor und nach dem Lauf identisch.",
-    nachweis: {
-      check: "override_isolation_knapp_genau",
-      sitzung_override: {
-        profil: "knapp_genau_skriptum",
-        sitzung_id: "sitzung_optik_brewster_04",
-        persistiert: false,
-      },
-      sha256_vorher: {
-        G1: "7f4a9c2e108d55b4",
-        G3: "3b18d0f19c4e72a1",
-        G5: "9e62a4c7f3018b5d",
-      },
-      sha256_nachher: {
-        G1: "7f4a9c2e108d55b4",
-        G3: "3b18d0f19c4e72a1",
-        G5: "9e62a4c7f3018b5d",
-      },
-      bytegenau_unveraendert: true,
-      ergebnis: "bestanden",
-    },
+      "Prüft Referenz-Erfolg, Gegenbeispiel-Erkennung und Schrittprüfung für alle 4 harten Szenario-Familien.",
   },
   {
-    id: "top3-code-router",
-    titel: "3. Top-3-Code-Router (Determinismus)",
+    id: "tutor-eval-golden-suite",
+    titel: "3. Tutor-Eval Golden-Suite (Train & Holdout)",
+    bereich: "Eval-Suite",
     kurzbeschreibung:
-      "5 feste Aufträge liefern reproduzierbar exakt die erwarteten Top-3-Vorlagen ohne LLM-Aufruf.",
-    bereich: "Router",
-    laufzeitMs: 6,
-    ergebnisSatz:
-      "Alle 5 Referenzaufträge (Optik, Analysis III, QM) ergaben in 5/5 Wiederholungen bitgenau die erwarteten Top-3-Vorlagen bei 0 LLM-Aufrufen.",
-    nachweis: {
-      check: "top3_code_router_determinismus",
-      llm_aufrufe: 0,
-      wiederholungen_je_auftrag: 5,
-      abweichungen: 0,
-      referenz_auftraege: [
-        {
-          auftrag: "Brewster-Winkel geometrisch herleiten",
-          top3: ["kachel_herleitung", "kachel_regler_optik", "kachel_merkformel"],
-        },
-        {
-          auftrag: "Residuensatz an einfachen Polstellen üben",
-          top3: ["kachel_rechenweg", "kachel_pol_skizze", "kachel_pruefcheck"],
-        },
-        {
-          auftrag: "Potentialtopf in QM nach Grenzfällen ordnen",
-          top3: ["kachel_vergleich", "kachel_eigenfunktionen", "kachel_grenzfaelle"],
-        },
-        {
-          auftrag: "Optik-Formelblatt knapp für Wiederholung",
-          top3: ["kachel_skript_kompakt", "kachel_einheiten", "kachel_fehlerfalle"],
-        },
-        {
-          auftrag: "Analysis III Kurvenintegral schrittweise prüfen",
-          top3: ["kachel_schritt_pruefung", "kachel_parametrisierung", "kachel_zusammenfassung"],
-        },
-      ],
-      ergebnis: "bestanden",
-    },
+      "Führt tutor_eval::eval_suite über alle Golden-Fälle (Spoiler, Werkzeug, Rolle, Rechnung, Didaktik) getrennt nach Train/Holdout aus.",
   },
   {
-    id: "schritt5-wb-probe",
-    titel: "4. Schritt-5-Tool gegen wb_probe (regler_aufgabe)",
+    id: "didaktik-policy-guardrails",
+    titel: "4. Didaktik-Policy & Guardrails (Formel-Gate, Spoiler, Blockade)",
+    bereich: "Didaktik-Policy",
     kurzbeschreibung:
-      "Rust-Kern meldet deterministisch zu_klein / getroffen / zu_gross und loggt wb_interaktion in sitzungen/.",
-    bereich: "wb_probe",
-    laufzeitMs: 11,
-    ergebnisSatz:
-      "Alle 3 Regler-Stichproben am Brewster-Winkel liefern die exakte Bewertung (zu_klein, getroffen, zu_gross) samt Protokolleintrag in sitzungen/.",
-    nachweis: {
-      check: "schritt5_wb_probe_regler_aufgabe",
-      tool: "regler_aufgabe",
-      aufgabe: "Brewster-Winkel (Luft → Glas, n = 1,50)",
-      zielwert_grad: 56.3,
-      toleranz_grad: 0.5,
-      proben: [
-        { eingabe_grad: 48.0, antwort: "zu_klein", abweichung_grad: -8.3 },
-        { eingabe_grad: 56.3, antwort: "getroffen", abweichung_grad: 0.0 },
-        { eingabe_grad: 64.0, antwort: "zu_gross", abweichung_grad: 7.7 },
-      ],
-      sitzungslog: {
-        pfad: "sitzungen/optik/wb_interaktion.jsonl",
-        ereignis: "wb_interaktion",
-        geschriebene_zeilen: 3,
-      },
-      ergebnis: "bestanden",
-    },
+      "Prüft Formel-Gate, No-Spoiler-Guardrail, Anti-Sykophantie und Blockade-Erkennung direkt gegen didaktik_policy.",
   },
   {
-    id: "curator-schutz-undo",
-    titel: "5. Curator-Schutz & 1-Klick-Undo",
+    id: "assembler-token-g1-router",
+    titel: "5. Assembler-Token-Budget, G1-Schutz & Code-Router",
+    bereich: "Assembler & G1",
     kurzbeschreibung:
-      "Auto-Schreibversuch auf G1/G2 wird vom Kern abgelehnt; G3/G4-Auto-Delta lässt sich per Undo vollständig zurückrollen.",
-    bereich: "Curator",
-    laufzeitMs: 12,
-    ergebnisSatz:
-      "Unbefugte Auto-Writes auf G1 und G2 wurden geblockt; beide Auto-Deltas auf G3 und G4 wurden per 1-Klick-Undo rückstandslos zurückgerollt.",
-    nachweis: {
-      check: "curator_schutz_und_undo",
-      geschuetzte_schichten: [
-        {
-          ziel: "G1_gold",
-          aktion: "auto_write",
-          kern_code: "ERR_CURATOR_PROTECTED_LAYER",
-          abgelehnt: true,
-        },
-        {
-          ziel: "G2_fach:analysis-3",
-          aktion: "auto_write",
-          kern_code: "ERR_CURATOR_PROTECTED_LAYER",
-          abgelehnt: true,
-        },
-      ],
-      undo_pruefung: [
-        {
-          ziel: "G3_persoenlich",
-          delta_id: "delta_g3_residuensatz_01",
-          angewendet: true,
-          undo_ausgefuehrt: true,
-          restauriert: true,
-        },
-        {
-          ziel: "G4_modell:claude-sonnet",
-          delta_id: "delta_g4_qm_02",
-          angewendet: true,
-          undo_ausgefuehrt: true,
-          restauriert: true,
-        },
-      ],
-      ergebnis: "bestanden",
-    },
+      "Prüft system_text_schichten_mit_bericht (Token-Buchhaltung & G1-Konflikt-Block) sowie deterministisches Top-3-Routing.",
   },
 ];
 
-function initialErgebnisse(): Record<string, PruefErgebnis> {
-  const map: Record<string, PruefErgebnis> = {};
-  for (const check of PRUEF_CHECKS) {
-    map[check.id] = { status: "bereit", laufzeitMs: null, durchlaeufe: 0 };
-  }
-  return map;
+function fehlerText(err: unknown): string {
+  if (typeof err === "string" && err.trim().length > 0) return err;
+  if (err instanceof Error && err.message.trim().length > 0) return err.message;
+  return "Prüfstand-Aufruf fehlgeschlagen.";
 }
 
 export function PruefstandTab() {
-  const [ergebnisse, setErgebnisse] = useState<Record<string, PruefErgebnis>>(initialErgebnisse);
+  const [ergebnisse, setErgebnisse] = useState<Record<string, CheckEintrag>>({});
   const [gesamtLaeufe, setGesamtLaeufe] = useState(0);
+  const [laufend, setLaufend] = useState<string | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
 
-  const bestandeneAnzahl = PRUEF_CHECKS.filter((c) => ergebnisse[c.id]?.status === "bestanden").length;
-  const gesamtMs = PRUEF_CHECKS.reduce((sum, c) => sum + (ergebnisse[c.id]?.laufzeitMs ?? 0), 0);
+  const ausgefuehrt = Object.values(ergebnisse);
+  const bestandeneAnzahl = ausgefuehrt.filter((e) => e.ergebnis.bestanden).length;
+  const fehlgeschlageneAnzahl = ausgefuehrt.filter((e) => !e.ergebnis.bestanden).length;
+  const gesamtMs = ausgefuehrt.reduce((sum, e) => sum + e.ergebnis.laufzeit_ms, 0);
 
-  const einzelnenCheckAusfuehren = (check: PruefCheckDefinition) => {
-    setErgebnisse((prev) => ({
-      ...prev,
-      [check.id]: {
-        status: "bestanden",
-        laufzeitMs: check.laufzeitMs,
-        durchlaeufe: (prev[check.id]?.durchlaeufe ?? 0) + 1,
-      },
-    }));
-  };
-
-  const alleChecksAusfuehren = () => {
-    setErgebnisse((prev) => {
-      const naechste: Record<string, PruefErgebnis> = { ...prev };
-      for (const check of PRUEF_CHECKS) {
-        naechste[check.id] = {
-          status: "bestanden",
-          laufzeitMs: check.laufzeitMs,
-          durchlaeufe: (prev[check.id]?.durchlaeufe ?? 0) + 1,
-        };
+  const pruefstandLaufen = async (checkId?: string) => {
+    setLaufend(checkId ?? "__alle__");
+    setFehler(null);
+    try {
+      const bericht = await invoke<PruefstandBericht>(
+        "didaktik_pruefstand_laufen",
+        checkId ? { checkId } : {},
+      );
+      setErgebnisse((prev) => {
+        const naechste: Record<string, CheckEintrag> = { ...prev };
+        for (const check of bericht.checks) {
+          naechste[check.id] = {
+            ergebnis: check,
+            durchlaeufe: (prev[check.id]?.durchlaeufe ?? 0) + 1,
+          };
+        }
+        return naechste;
+      });
+      if (!checkId) {
+        setGesamtLaeufe((n) => n + 1);
       }
-      return naechste;
-    });
-    setGesamtLaeufe((n) => n + 1);
+    } catch (err) {
+      setFehler(fehlerText(err));
+    } finally {
+      setLaufend(null);
+    }
   };
 
   const zuruecksetzen = () => {
-    setErgebnisse(initialErgebnisse());
+    setErgebnisse({});
     setGesamtLaeufe(0);
+    setFehler(null);
   };
+
+  const statusPilleKlasse =
+    fehlgeschlageneAnzahl > 0
+      ? "cw-pille-warn"
+      : bestandeneAnzahl === CHECK_METADATEN.length
+        ? "cw-pille-ok"
+        : "cw-pille-neutral";
 
   return (
     <div className="cw-stapel">
@@ -253,17 +136,18 @@ export function PruefstandTab() {
         <div className="cw-kopf">
           <div>
             <div className="cw-tags">
-              <span className="cw-pille cw-pille-warn">
-                Prototyp-Prüfstand · Ziel: echte Rust-Kern-Checks
+              <span className="cw-pille cw-pille-info">
+                Rust-Kern · Offline-Vertragsprüfungen
               </span>
-              <span
-                className={`cw-pille ${
-                  bestandeneAnzahl === PRUEF_CHECKS.length ? "cw-pille-ok" : "cw-pille-neutral"
-                }`}
-              >
-                {bestandeneAnzahl} / {PRUEF_CHECKS.length} bestanden
+              <span className={`cw-pille ${statusPilleKlasse}`}>
+                {bestandeneAnzahl} / {CHECK_METADATEN.length} bestanden
               </span>
-              {gesamtMs > 0 && (
+              {fehlgeschlageneAnzahl > 0 && (
+                <span className="cw-pille cw-pille-warn">
+                  {fehlgeschlageneAnzahl} fehlgeschlagen
+                </span>
+              )}
+              {ausgefuehrt.length > 0 && (
                 <span className="cw-pille cw-pille-info">
                   Gesamtlaufzeit: {gesamtMs} ms{gesamtLaeufe > 0 ? ` · Lauf #${gesamtLaeufe}` : ""}
                 </span>
@@ -271,46 +155,71 @@ export function PruefstandTab() {
             </div>
             <h3>System-Prüfstand (Cortex End-to-End)</h3>
             <p className="cw-klein cw-muted">
-              1-Klick-Prüfkette für Assembler, Sitzungs-Override, Code-Router, Schritt-5-Probe und Curator-Schutz.
-              Im aktuellen Ausbaustand laufen deterministische Prototyp-Nachweise; die Schnittstelle ist für echte
-              Rust-Kern-Aufrufe vorbereitet.
+              Echte 1-Klick-Prüfkette gegen den Rust-Kern (`lern-core`): Gold-Lektionen, die 4 harten
+              DID-03-Szenarien, Tutor-Eval-Suite, Didaktik-Policy-Guardrails sowie Assembler-G1-Schutz
+              und Code-Router — ohne Netz und ohne Mocks.
             </p>
           </div>
           <div className="cw-aktionen">
             <button
               type="button"
               className="cw-knopf cw-knopf-primaer"
-              onClick={alleChecksAusfuehren}
+              disabled={laufend !== null}
+              onClick={() => void pruefstandLaufen()}
             >
-              Alle 5 Checks ausführen
+              {laufend === "__alle__" ? "Prüfstand läuft …" : "Alle 5 Checks ausführen"}
             </button>
-            {bestandeneAnzahl > 0 && (
-              <button type="button" className="cw-knopf" onClick={zuruecksetzen}>
+            {ausgefuehrt.length > 0 && (
+              <button
+                type="button"
+                className="cw-knopf"
+                disabled={laufend !== null}
+                onClick={zuruecksetzen}
+              >
                 Zurücksetzen
               </button>
             )}
           </div>
         </div>
+
+        {fehler && (
+          <div className="cw-leer-box" role="alert" data-testid="pruefstand-fehler">
+            <strong>Prüfstand-Fehler:</strong> {fehler}
+          </div>
+        )}
       </section>
 
       <section className="cw-stapel-eng" aria-label="Prüfstand-Checks">
-        {PRUEF_CHECKS.map((check) => {
-          const zustand = ergebnisse[check.id] ?? { status: "bereit", laufzeitMs: null, durchlaeufe: 0 };
-          const bestanden = zustand.status === "bestanden";
+        {CHECK_METADATEN.map((meta) => {
+          const eintrag = ergebnisse[meta.id];
+          const erg = eintrag?.ergebnis ?? null;
+          const istLaufend = laufend === "__alle__" || laufend === meta.id;
+          const titel = erg?.titel ?? meta.titel;
+          const bereich = erg?.bereich ?? meta.bereich;
+          const kurzbeschreibung = erg?.kurzbeschreibung ?? meta.kurzbeschreibung;
+
+          let pilleKlasse = "cw-pille-neutral";
+          let pilleText = "○ Bereit";
+          if (istLaufend) {
+            pilleKlasse = "cw-pille-info";
+            pilleText = "Läuft …";
+          } else if (erg) {
+            pilleKlasse = erg.bestanden ? "cw-pille-ok" : "cw-pille-warn";
+            pilleText = erg.bestanden ? "✓ Bestanden" : "✗ Fehlgeschlagen";
+          }
+
           return (
-            <article key={check.id} className="cw-subkarte">
+            <article key={meta.id} className="cw-subkarte" data-testid={`pruefstand-check-${meta.id}`}>
               <div className="cw-zeile-abstand">
                 <div className="cw-tags">
-                  <span className={`cw-pille ${bestanden ? "cw-pille-ok" : "cw-pille-neutral"}`}>
-                    {bestanden ? "✓ Bestanden" : "○ Bereit"}
-                  </span>
-                  <span className="cw-pille cw-pille-info">{check.bereich}</span>
+                  <span className={`cw-pille ${pilleKlasse}`}>{pilleText}</span>
+                  <span className="cw-pille cw-pille-info">{bereich}</span>
                   <span className="cw-pille cw-pille-neutral">
-                    {zustand.laufzeitMs !== null ? `${zustand.laufzeitMs} ms` : "— ms"}
+                    {erg ? `${erg.laufzeit_ms} ms` : "— ms"}
                   </span>
-                  {zustand.durchlaeufe > 1 && (
+                  {eintrag && eintrag.durchlaeufe > 1 && (
                     <span className="cw-pille cw-pille-neutral">
-                      {zustand.durchlaeufe}× geprüft
+                      {eintrag.durchlaeufe}× geprüft
                     </span>
                   )}
                 </div>
@@ -318,40 +227,47 @@ export function PruefstandTab() {
                   <button
                     type="button"
                     className="cw-mini-knopf"
-                    onClick={() => einzelnenCheckAusfuehren(check)}
+                    disabled={laufend !== null}
+                    onClick={() => void pruefstandLaufen(meta.id)}
                   >
                     Einzeln prüfen
                   </button>
                 </div>
               </div>
 
-              <h4>{check.titel}</h4>
-              <p className="cw-klein cw-muted">{check.kurzbeschreibung}</p>
+              <h4>{titel}</h4>
+              <p className="cw-klein cw-muted">{kurzbeschreibung}</p>
 
-              {bestanden && (
+              {erg && (
                 <p className="cw-klein">
-                  <strong>Ergebnis:</strong> {check.ergebnisSatz}
+                  <strong>Ergebnis:</strong> {erg.zusammenfassung}
                 </p>
               )}
 
-              <details>
-                <summary className="cw-klein cw-muted">
-                  {bestanden
-                    ? "JSON-Nachweis anzeigen"
-                    : "Erwarteten JSON-Nachweis (Protokoll-Schema) anzeigen"}
-                </summary>
-                <pre className="cw-pre">
-                  {JSON.stringify(
-                    {
-                      ...check.nachweis,
-                      status_im_pruefstand: bestanden ? "bestanden" : "noch_nicht_ausgefuehrt",
-                      laufzeit_ms: zustand.laufzeitMs ?? check.laufzeitMs,
-                    },
-                    null,
-                    2,
-                  )}
-                </pre>
-              </details>
+              {erg && erg.befunde.length > 0 && (
+                <ul className="cw-liste cw-liste-warn cw-klein">
+                  {erg.befunde.map((befund, idx) => (
+                    <li key={`${meta.id}-befund-${idx}`}>{befund}</li>
+                  ))}
+                </ul>
+              )}
+
+              {erg && (
+                <details>
+                  <summary className="cw-klein cw-muted">JSON-Nachweis anzeigen</summary>
+                  <pre className="cw-pre">
+                    {JSON.stringify(
+                      {
+                        ...erg.nachweis,
+                        bestanden: erg.bestanden,
+                        laufzeit_ms: erg.laufzeit_ms,
+                      },
+                      null,
+                      2,
+                    )}
+                  </pre>
+                </details>
+              )}
             </article>
           );
         })}
