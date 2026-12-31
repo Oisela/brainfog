@@ -66,6 +66,7 @@
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
   padding: 0 var(--s2);
+  white-space: nowrap;
   cursor: pointer;
 }
 .lb-nur-stift[aria-pressed="true"],

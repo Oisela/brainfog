@@ -1,3 +1,4 @@
+import { uebersetze, type AppSprache } from "../../einstellungen/appSprache";
 import { lies, loesche, schreib } from "../../einstellungen/speicher";
 import type { Werkzeug } from "../werkzeug";
 
@@ -231,15 +232,27 @@ export function abonniereHandballen(fn: () => void): () => void {
   };
 }
 
-/** Shared tooltip for "Nur Stift" buttons, noting automatic palm rejection after pen detection. */
-export function nurStiftTooltip(stand: HandballenStand): string {
+/** Shared tooltip for palm-rejection buttons, noting automatic palm rejection after pen detection. */
+export function nurStiftTooltip(stand: HandballenStand, sprache: AppSprache = "de"): string {
   if (stand.nurStift) {
-    return "Nur Stift aktiv (Handballenerkennung): Touch-Eingaben beim Zeichnen ignorieren";
+    return uebersetze(
+      sprache,
+      "Handballen-Schutz aktiv (Nur Stift): Nur der Stift zeichnet, Finger verschieben die Ansicht.",
+      "Palm rejection active: only the stylus draws, fingers pan the view.",
+    );
   }
   if (stand.stiftErkannt) {
-    return "Nur Stift (Handballenerkennung): Stift erkannt – automatischer Handballenschutz bleibt für diese Sitzung aktiv";
+    return uebersetze(
+      sprache,
+      "Handballen-Schutz (Nur Stift – automatischer Handballenschutz nach Stifterkennung aktiv): Nur der Stift zeichnet, Finger verschieben die Ansicht.",
+      "Palm rejection (automatic after stylus detection): only the stylus draws, fingers pan the view.",
+    );
   }
-  return "Nur Stift (Handballenerkennung): Touch-Eingaben beim Zeichnen ignorieren (nach Stifterkennung automatisch aktiv)";
+  return uebersetze(
+    sprache,
+    "Handballen-Schutz (Nur Stift): Nur der Stift zeichnet, Finger verschieben die Ansicht (nach Stifterkennung automatisch aktiv).",
+    "Palm rejection: only the stylus draws, fingers pan the view (activates automatically when a stylus is detected).",
+  );
 }
 
 /** For tests only. */
