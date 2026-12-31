@@ -4294,6 +4294,124 @@ fn vorbereitete_theorie_lays_tafel_left_of_sheet_and_advances_to_task() {
     );
 }
 
+/// FB3450: when „Erst Theorie“ was chosen and a prepared theory section exists for task 1,
+/// `vorbereitete_theorie` triggers directly at Go (`l.bei == None`) instead of falling through to
+/// `weiter` („Auf dem Lösungsblatt … ist Aufgabe 1a dran“). Without a prepared theory section it
+/// returns `None` without writing `wb_schritt`.
+#[test]
+fn vorbereitete_theorie_starts_directly_on_go_before_first_weiter() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, true);
+    let plan_mit_loesung = format!(
+        "{PLAN}\n```loesung\n{{\"sprache\":\"de\",\"abschnitte\":[\
+         {{\"art\":\"schritt\",\"aufgabe\":\"1\",\"teil\":\"a\",\"titel\":\"Arbeit\",\
+           \"zeilen\":[{{\"art\":\"ergebnis\",\"formel\":\"$W = nRT\\\\ln(V_2/V_1)$\",\"stufe\":\"schluss\",\"schicht\":\"ergebnis\"}}]}}]}}\n```"
+    );
+    let p = plan_fuer(&v, &w, &plan_mit_loesung).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+    let brett = b.kopf.id.as_str();
+
+    // Without prepared theory sections, Go must stay untouched so the normal fallback runs.
+    assert_eq!(vorbereitete_theorie(&v, brett, um()).unwrap(), None);
+    assert!(
+        plan::lauf(&v, brett).unwrap().unwrap().bei.is_none(),
+        "no wb_schritt must be written when no prepared theory exists"
+    );
+
+    // Record a playable prepared theory section for task 0 and link it via `wb_abspiel`.
+    let abschnitte_id = Id::new().to_string();
+    let neu_tafel = crate::tafeln::neu(
+        &v,
+        "Isotherme Expansion",
+        crate::tafeln::Quelle::Geruest("<div data-schritt=\"1\">T = const</div>"),
+        None,
+        &[],
+        um(),
+    )
+    .unwrap();
+    let tafel = crate::tafeln::schreiben(&v, &neu_tafel).unwrap().id;
+    protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_probe",
+            "plan": abschnitte_id,
+            "tafel": tafel,
+            "schritte": 1,
+            "teile": [],
+            "regler": [],
+            "befunde": []
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        um(),
+    )
+    .unwrap();
+    protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_abschnitt",
+            "plan": abschnitte_id,
+            "punkt": 0,
+            "tafel": tafel,
+            "drehbuch": [{"satz": "Zuerst die Theorie zur isothermen Expansion.", "befehle": [{"schritt": 1}]}],
+            "fragen": [{
+                "text": "Was bleibt konstant?",
+                "optionen": [
+                    {"text": "Temperatur T", "erklaerung": "Genau."},
+                    {"text": "Druck p", "erklaerung": "Nein, p sinkt."}
+                ],
+                "richtig": [0]
+            }],
+            "formeln": []
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        um(),
+    )
+    .unwrap();
+    protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_abspiel",
+            "brett": brett,
+            "plan": b.plan,
+            "abschnitte": abschnitte_id
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        um(),
+    )
+    .unwrap();
+
+    // Right after Go (no `weiter` called yet), prepared theory starts task 0 immediately.
+    let punkt = vorbereitete_theorie(&v, brett, um()).unwrap();
+    assert_eq!(punkt, Some(0));
+    assert_eq!(
+        plan::lauf(&v, brett).unwrap().unwrap().bei,
+        Some((0, Some(0)))
+    );
+    let theorie = theorie_weg(&v, brett).unwrap();
+    assert!(
+        theorie.iter().any(|p| p
+            .weg
+            .as_ref()
+            .and_then(|w| w.hauptkachel.as_ref())
+            .is_some()),
+        "laid theory tile must appear immediately in plan.theorie"
+    );
+
+    // After finishing the prepared theory tile, Weiter moves cleanly to Aufgabe 1a.
+    let weiter_auftrag = weiter(&v, brett, um()).unwrap();
+    assert!(
+        weiter_auftrag.contains("Die kurze Lektion zur Theorie ist fertig")
+            && weiter_auftrag.contains("Wie fängst du an?"),
+        "expected transition to task 1a after Go theory: {weiter_auftrag}"
+    );
+}
+
 /// UE3 (#1624): `ZWISCHENFRAGE` caps chat text at 2 short sentences and requests a `tafel` with
 /// symbol legend; `frage_kachel` places a `tafel` left of the sheet without overriding its colour.
 #[test]

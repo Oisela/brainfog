@@ -1702,6 +1702,50 @@ describe("die Punkte (0.7, A5; 0.8, A1)", () => {
     }
   });
 
+  it("FB3451: shows exercise theory chips inline alongside task steps in the top bar and jumps to the theory tile on click", async () => {
+    const st: PlanStand = {
+      ...planStand("uebung"),
+      theorie: [
+        {
+          titel: "a1",
+          stand: "aktuell",
+          teile: [],
+          kacheln: ["th1"],
+          weg: { nummer: "a1", zustand: "aktuell", hauptkachel: "th1", platz: [0, 0, 20, 12], nebenkacheln: [] },
+        },
+      ],
+    };
+    const gezeigt: unknown[] = [];
+    const hin = (e: Event) => gezeigt.push((e as CustomEvent).detail);
+    document.addEventListener(KACHEL_ZEIGEN, hin);
+    try {
+      await act(async () =>
+        root.render(<PunkteUebersicht stand={st} titel="Blatt 5" cortex="Optik" brett="B1" />),
+      );
+      const leiste = ziel.querySelector('[data-testid="plan-uebersicht"]')!;
+      // Theory chip renders directly in .plan-schritte right before the active task (no dropdown click needed).
+      const schritte = [...leiste.querySelectorAll<HTMLElement>(".plan-schritte > .plan-schritt")];
+      expect(schritte.map((s) => s.textContent)).toEqual(["✓", "Theorie", "2", "3"]);
+      const theorieKnopf = leiste.querySelector<HTMLButtonElement>("button.plan-schritt-theorie.aktuell")!;
+      expect(theorieKnopf).not.toBeNull();
+      expect(theorieKnopf.style.getPropertyValue("--c")).toBe("var(--farbe-skript)");
+      await act(async () => theorieKnopf.click());
+      expect(gezeigt).toEqual([["th1"]]);
+
+      // Upcoming theory without a laid tile still appears inline beside the tasks.
+      const kommend: PlanStand = {
+        ...planStand("uebung"),
+        theorie: [{ titel: "a1", stand: "kommend", teile: [], kacheln: [] }],
+      };
+      await act(async () =>
+        root.render(<PunkteUebersicht stand={kommend} titel="Blatt 5" cortex="Optik" brett="B1" />),
+      );
+      expect(ziel.querySelector("span.plan-schritt-theorie.kommend")?.textContent).toBe("Theorie");
+    } finally {
+      document.removeEventListener(KACHEL_ZEIGEN, hin);
+    }
+  });
+
   it("the bar's height follows a wrap and shrinks back when the window widens (0.8, A1)", async () => {
     let melde = () => {};
     vi.stubGlobal(

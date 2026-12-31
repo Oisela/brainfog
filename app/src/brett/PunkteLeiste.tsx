@@ -128,7 +128,34 @@ export function PunkteUebersicht({
   }, []);
 
   const name = titel?.trim() || (stand.ablauf === "uebung" ? "Übung" : "Lektion");
-  const theorieKacheln = (stand.theorie ?? []).filter((t) => t.weg?.hauptkachel);
+  const theoriePunkte = stand.theorie ?? [];
+  const theorieKacheln = theoriePunkte.filter((t) => t.weg?.hauptkachel);
+  const theorieVorIndex = Math.max(0, stand.schritte.findIndex((p) => p.stand === "aktuell"));
+  const theorieInLeiste =
+    theorieKacheln.length > 0
+      ? theorieKacheln.map((th, ti) => {
+          const text = theorieKacheln.length > 1 ? `Theorie ${th.titel}` : "Theorie";
+          return (
+            <button
+              key={`th-${ti}`}
+              type="button"
+              className={`plan-schritt plan-schritt-theorie ${th.stand}`}
+              style={farbe(1)}
+              title={`Theorie „${th.titel}“ auf dem Brett zeigen`}
+              aria-label={`Theorie ${th.titel}: auf dem Brett zeigen`}
+              onClick={() => document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: [th.weg!.hauptkachel!] }))}
+            >
+              <span>{th.stand === "besucht" ? `✓ ${text}` : text}</span>
+            </button>
+          );
+        })
+      : theoriePunkte.length > 0
+        ? (
+            <span className="plan-schritt plan-schritt-theorie kommend" style={farbe(1)} title="Theorie zur Aufgabe">
+              <span>Theorie</span>
+            </span>
+          )
+        : null;
   return (
     <div className="plan-uebersicht" ref={leiste} role="group" aria-label={wo(stand)} title={wo(stand)} data-testid="plan-uebersicht">
       <span className="plan-ort" title={cortex ? `${name} · ${cortex}` : name}>
@@ -136,6 +163,7 @@ export function PunkteUebersicht({
         {cortex && <span className="plan-cortex">{cortex}</span>}
       </span>
       <div className="plan-schritte" ref={schrittBox}>
+        {stand.schritte.length === 0 && theorieInLeiste}
         {stand.schritte.map((p, j) => {
           const inhalt =
             p.stand === "besucht" ? (
@@ -147,28 +175,32 @@ export function PunkteUebersicht({
               </>
             );
           const kacheln = p.stand === "kommend" ? [] : schrittKacheln(stand, p);
-          if (!brett && kacheln.length === 0)
-            return (
-              <span key={j} className={`plan-schritt ${p.stand}`} style={farbe(j)} title={p.titel}>
+          const schrittEl =
+            !brett && kacheln.length === 0 ? (
+              <span className={`plan-schritt ${p.stand}`} style={farbe(j)} title={p.titel}>
                 {inhalt}
               </span>
+            ) : (
+              <button
+                type="button"
+                className={`plan-schritt ${p.stand}`}
+                style={farbe(j)}
+                title={brett ? `${p.titel} – klicken für Schritt-Menü und direkten Sprung` : `${p.titel}: auf dem Brett zeigen`}
+                aria-label={brett ? `${j + 1}. ${p.titel}: Schritte öffnen` : `${j + 1}. ${p.titel}: auf dem Brett zeigen`}
+                aria-expanded={brett ? menueOffen : undefined}
+                onClick={() => {
+                  if (kacheln.length > 0) document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: kacheln }));
+                  if (brett) setMenueOffen((v) => !v);
+                }}
+              >
+                {inhalt}
+              </button>
             );
           return (
-            <button
-              key={j}
-              type="button"
-              className={`plan-schritt ${p.stand}`}
-              style={farbe(j)}
-              title={brett ? `${p.titel} – klicken für Schritt-Menü und direkten Sprung` : `${p.titel}: auf dem Brett zeigen`}
-              aria-label={brett ? `${j + 1}. ${p.titel}: Schritte öffnen` : `${j + 1}. ${p.titel}: auf dem Brett zeigen`}
-              aria-expanded={brett ? menueOffen : undefined}
-              onClick={() => {
-                if (kacheln.length > 0) document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: kacheln }));
-                if (brett) setMenueOffen((v) => !v);
-              }}
-            >
-              {inhalt}
-            </button>
+            <Fragment key={j}>
+              {j === theorieVorIndex && theorieInLeiste}
+              {schrittEl}
+            </Fragment>
           );
         })}
         {brett && menueOffen && (
@@ -176,7 +208,7 @@ export function PunkteUebersicht({
             {stand.schritte.map((p, j) => {
               return (
                 <div key={j} className="plan-menue-gruppe">
-                  {p.stand === "aktuell" &&
+                  {j === theorieVorIndex &&
                     theorieKacheln.map((th, ti) => (
                       <button
                         key={`th-${ti}`}
@@ -258,7 +290,7 @@ export function PunkteUebersicht({
         name={stand.ablauf === "uebung" ? "Aufgaben-Schritte" : "Lektions-Schritte"}
         text={
           stand.ablauf === "uebung"
-            ? "Zeigt deinen Fortschritt durch die Aufgaben. Klick auf eine Nummer öffnet das Menü zum Springen zwischen Aufgaben, Teilaufgaben oder zum Abbrechen."
+            ? "Zeigt Theorie und Aufgaben gemeinsam als Fortschritt. Klick auf eine Theorie-Kachel zeigt sie auf dem Brett; Klick auf eine Nummer öffnet das Menü zum Springen oder Abbrechen."
             : "Zeigt deinen Fortschritt durch die Lektion. Klick auf eine Nummer öffnet das Menü zum Springen zwischen Schritten oder zum Abbrechen."
         }
       />

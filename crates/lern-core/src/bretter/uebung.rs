@@ -1748,27 +1748,33 @@ pub fn ist_in_theorie(vault: &Vault, brett: &str) -> bool {
     l.theorie_zuerst && l.bei.is_some_and(|(_, t)| lesen_offen(&l, t, &seit))
 }
 
-/// UE3 / UG1828: starts the prepared theory section (`wb_abschnitt`) for the current task when the
-/// learner chose „Erst Theorie“ and just finished reading the task (never silently skipped by
-/// `sitzen`). Lays the prepared `tafel` in its own column directly to the LEFT of that task's
-/// solution sheet (shifting the sheet and columns to its right), logs `wb_nebenkachel`, `gelesen`,
-/// and `theorie_vorbereitet`, and returns the task index `s` so the app plays its `drehbuch` with
-/// voice and pointer without a model turn. Returns `Ok(None)` when no prepared theory applies now
-/// (normal exercise flow continues).
+/// UE3 / UG1828 / FB3450: starts the prepared theory section (`wb_abschnitt`) for the current task
+/// when the learner chose „Erst Theorie“ — either right at Go (`l.bei == None`, entering task 1
+/// before asking for the task sheet) or after reading the task (`lesen_offen`, never silently
+/// skipped by `sitzen`). Lays the prepared `tafel` in its own column directly to the LEFT of that
+/// task's solution sheet (shifting the sheet and columns to its right), logs `wb_nebenkachel`,
+/// `gelesen`, and `theorie_vorbereitet`, and returns the task index `s` so the app plays its
+/// `drehbuch` with voice and pointer without a model turn. Returns `Ok(None)` when no prepared
+/// theory applies now (normal exercise flow continues).
 pub fn vorbereitete_theorie(
     vault: &Vault,
     brett: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Option<usize>> {
-    let Ok((l, seit)) = laufende(vault, brett) else {
+    let Ok((mut l, seit)) = laufende(vault, brett) else {
         return Ok(None);
     };
-    let Some((s, t)) = l.bei else {
-        return Ok(None);
-    };
-    if !l.theorie_zuerst || !lesen_offen(&l, t, &seit) {
+    if !l.theorie_zuerst {
         return Ok(None);
     }
+    let (s, t, neu_gestartet) = match l.bei {
+        Some((s, t)) if lesen_offen(&l, t, &seit) => (s, t, false),
+        Some(_) => return Ok(None),
+        None => match plan::naechster(&l) {
+            Some((s, t)) => (s, t, true),
+            None => return Ok(None),
+        },
+    };
     let log = protokoll::lesen(vault, Some(brett))?;
     let Some(abschnitte_id) = log
         .iter()
@@ -1792,6 +1798,14 @@ pub fn vorbereitete_theorie(
     }) else {
         return Ok(None);
     };
+    if neu_gestartet {
+        let mut e = json!({"art": "wb_schritt", "brett": brett, "plan": l.plan, "schritt": s});
+        if let Some(t) = t {
+            e["teil"] = t.into();
+        }
+        protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
+        l.bei = Some((s, t));
+    }
     let st = super::lesen(vault, brett)?;
     let schon_da = st.elemente.iter().any(|el| {
         el.element.get("art").and_then(Value::as_str) == Some("tafel")
