@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL } from "./beispiel";
 import { BrettAbspielen } from "./BrettAbspielen";
 import { chat, meldeSprecher, spricht } from "./chat";
-import { KACHEL_FAHREN } from "./geometrie";
+import { KACHEL_FAHREN, KACHEL_ZEIGEN } from "./geometrie";
 import { abspiel, lektionApi, plan, planWeiter } from "./lektion";
 import { tutorBrett } from "./seite";
 import { lesezeit } from "./block";
@@ -816,6 +816,68 @@ describe("chat.ts spricht() Abbruch & Listener-Bereinigung (VF-03)", () => {
     } finally {
       meldeSprecher(null);
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("Tutor-Mauszeiger am Whiteboard (Karte 3457)", () => {
+  let box: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    box = document.createElement("div");
+    document.body.append(box);
+    root = createRoot(box);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    box.remove();
+  });
+
+  it("shows the tutor mouse pointer without a block and glides it to newly laid, updated, and focused tiles", async () => {
+    const gr = (n: HTMLElement) => ({ l: parseFloat(n.style.left) || 0, t: parseFloat(n.style.top) || 0 });
+    const eig = {
+      offsetLeft: (n: HTMLElement) => gr(n).l,
+      offsetTop: (n: HTMLElement) => gr(n).t,
+      offsetWidth: () => 200,
+      offsetHeight: () => 100,
+      clientWidth: () => 1000,
+      clientHeight: () => 700,
+    };
+    const alt = Object.keys(eig).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(eig)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    const maus = () => box.querySelector<SVGGElement>("svg.brett-mausbahn .brett-maus");
+    try {
+      const k1: BrettLiegend = { art: "text", id: "M1", text: "Einstieg", x: 0, y: 0, wer: "tutor" };
+      const stand1: BrettStand = { id: "MAUS3457", titel: "Maus", elemente: [k1], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      await act(async () => root.render(<BrettAbspielen stand={stand1} />));
+      // Visible even without a wb_block, resting beside the initial tutor tile.
+      expect(maus()).not.toBeNull();
+      const posStart = maus()!.style.transform;
+
+      // Tutor lays a new tile (brett_lege) -> pointer glides actively onto the new tile.
+      const k2: BrettLiegend = { art: "text", id: "M2", text: "Neue Kachel", x: 50, y: 20, wer: "tutor" };
+      await act(async () => root.render(<BrettAbspielen stand={{ ...stand1, elemente: [k1, k2] }} />));
+      const posK2 = maus()!.style.transform;
+      expect(posK2).not.toBe(posStart);
+      expect(posK2).toContain("translate(");
+
+      // KACHEL_FAHREN (e.g. kachel_zeigen reveal) -> pointer glides onto M1.
+      await act(async () => void document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: "M1" })));
+      const posM1 = maus()!.style.transform;
+      expect(posM1).not.toBe(posK2);
+
+      // KACHEL_ZEIGEN -> pointer glides back onto M2.
+      await act(async () => void document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: ["M2"] })));
+      expect(maus()!.style.transform).toBe(posK2);
+    } finally {
+      for (const [k, d] of alt) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
     }
   });
 });

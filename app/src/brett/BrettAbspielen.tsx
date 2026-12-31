@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { createPortal } from "react-dom";
 import { protokolliere, type BrettEreignis } from "./api";
 import { gespielteBloecke, imBlock, lesezeit, mausStelle, zeichenBleiben } from "./block";
-import { BrettFlaeche } from "./BrettFlaeche";
-import { KACHEL_FAHREN, type Kiste } from "./geometrie";
+import { BrettFlaeche, tutorInhaltSignatur } from "./BrettFlaeche";
+import { KACHEL_FAHREN, KACHEL_ZEIGEN, type Kiste } from "./geometrie";
 import { FORMEL_DAUER, FormelSpiel, RechnungWaechst, rechnungDauer, ZeileAntippen } from "./formel/Rechenzeile";
 import { Text } from "./karten";
 import { bezug, kennung, schrittAn, weiterTat, WEITER, WEITER_BLOCK } from "./stand";
@@ -505,18 +505,76 @@ export function BrettAbspielen({
               : null,
     });
   }, [!block, frei, fertig, hoert, planDa, planFertig, laeuft, nurFrage, fragtAnsatz, halt, angehalten, lauft]);
+  // Keep the tutor's pointer visible and gliding to newly laid/updated/revealed tutor tiles even without an active block.
+  const [tutorMaus, setTutorMaus] = useState<{ kachel: string; aktiv: boolean } | null>(null);
+  const bekannteTutorRef = useRef<{ brett: string; map: Map<string, string> } | null>(null);
+  const letzterAktBlockRef = useRef<string | null>(akt?.id ?? null);
+  useEffect(() => {
+    const aktId = akt?.id ?? null;
+    if (aktId && aktId !== letzterAktBlockRef.current) setTutorMaus(null);
+    letzterAktBlockRef.current = aktId;
+  }, [akt?.id]);
+  useEffect(() => {
+    const aktuell = new Map<string, string>();
+    const geaendert: string[] = [];
+    const alt = bekannteTutorRef.current?.brett === stand.id ? bekannteTutorRef.current.map : null;
+    for (const e of stand.elemente) {
+      if (e.wer !== "tutor") continue;
+      const sig = tutorInhaltSignatur(e);
+      aktuell.set(e.id, sig);
+      if (alt && alt.get(e.id) !== sig) geaendert.push(e.id);
+    }
+    if (!alt) {
+      bekannteTutorRef.current = { brett: stand.id, map: aktuell };
+      setTutorMaus(null);
+      return;
+    }
+    bekannteTutorRef.current = { brett: stand.id, map: aktuell };
+    if (geaendert.length > 0 && (!akt || spiel.ruht)) {
+      setTutorMaus({ kachel: geaendert[geaendert.length - 1], aktiv: true });
+    }
+  }, [stand.id, stand.elemente, akt?.id, spiel.ruht]);
+  useEffect(() => {
+    const zeigeZiel = (e: Event) => {
+      const detail = (e as CustomEvent<string | string[] | null>).detail;
+      const id = Array.isArray(detail) ? detail[detail.length - 1] : typeof detail === "string" ? detail : null;
+      if (id) setTutorMaus({ kachel: id, aktiv: true });
+    };
+    document.addEventListener(KACHEL_FAHREN, zeigeZiel);
+    document.addEventListener(KACHEL_ZEIGEN, zeigeZiel);
+    return () => {
+      document.removeEventListener(KACHEL_FAHREN, zeigeZiel);
+      document.removeEventListener(KACHEL_ZEIGEN, zeigeZiel);
+    };
+  }, []);
   // A step's circle and arrow stand on through the next step at the same tile ("circle, arrow,
   // insert, then gone", test point 6), unless that one circles there too (UZ1).
   const bleibt = (j: number) => !!akt && zeichenBleiben(akt.schritte, j);
   // Alessio 16. 12. (replaces #2021): the drawn pointer is always there while a block is on the board.
-  // It goes where something happens (a step's signs, the line it writes) and rests beside the tile otherwise.
-  const zeigtJetzt = !!akt && !spiel.ruht && !!akt.schritte[spiel.n - 1]?.zeiger?.length;
-  const schreibtJetzt = !!akt && !spiel.ruht && akt.schritte[spiel.n - 1]?.zeile !== undefined;
-  const mausZiel = akt ? mausStelle(akt.schritte, spiel.n) : null;
-  const mausAb = zeigtJetzt ? zeitVon(spiel.n).zeile : 0;
+  // It goes where something happens (a step's signs, the line it writes, or a newly laid/revealed tile) and rests beside the tile otherwise.
+  const blockSpielt = !!akt && !spiel.ruht;
+  const zeigtJetzt = blockSpielt && !!akt.schritte[spiel.n - 1]?.zeiger?.length;
+  const schreibtJetzt = blockSpielt && akt.schritte[spiel.n - 1]?.zeile !== undefined;
+  const gueltigeTutorMaus = tutorMaus && stand.elemente.some((e) => e.id === tutorMaus.kachel) ? tutorMaus : null;
+  const fallbackTutorKachel = !akt
+    ? (abspiel.tafel(stand.id) ? stand.elemente.find((e) => e.art === "tafel" && e.ziel === abspiel.tafel(stand.id))?.id : undefined) ??
+      [...stand.elemente].reverse().find((e) => e.wer === "tutor")?.id ??
+      null
+    : null;
+  const mausZiel = blockSpielt
+    ? mausStelle(akt.schritte, spiel.n)
+    : gueltigeTutorMaus
+      ? { kachel: gueltigeTutorMaus.kachel }
+      : akt
+        ? mausStelle(akt.schritte, spiel.n)
+        : fallbackTutorKachel
+          ? { kachel: fallbackTutorKachel }
+          : null;
+  const mausRuht = blockSpielt ? !zeigtJetzt && !schreibtJetzt : gueltigeTutorMaus ? !gueltigeTutorMaus.aktiv : true;
+  const mausAb = blockSpielt && zeigtJetzt ? zeitVon(spiel.n).zeile : 0;
   const zeichen = !akt || spiel.ruht ? [] : [spiel.n - 1, spiel.n].filter((j) => j >= 1 && akt.schritte[j - 1].zeiger?.length && (j === spiel.n || bleibt(j)));
   const fragen = (k: Map<string, Kiste>) => [
-    ...(mausZiel ? [<Maus key="maus" stelle={mausZiel} kisten={k} elemente={stand.elemente} ab={mausAb} ruht={!zeigtJetzt && !schreibtJetzt} />] : []),
+    ...(mausZiel ? [<Maus key="maus" stelle={mausZiel} kisten={k} elemente={stand.elemente} ab={mausAb} ruht={mausRuht} />] : []),
     // Keyed by the step, so each step's signs fade in anew.
     ...zeichen.map((j) => {
       const { vorlauf, dauer: d } = zeitVon(j);

@@ -87,10 +87,16 @@ function rasterStil(k: Kamera) {
   return { abstand, x: phase(k.x), y: phase(k.y) };
 }
 
-/** What of the tutor window covers the board from above: the open card, a question in the bar. */
-const FENSTER = ".hans-unten > .hans-karte, .hans-rechts > .chat-frage, .hans-rechts > .frage-offen";
+/** What of the tutor window covers the board from above: the open card, the floating bar, a question in the bar. */
+const FENSTER = ".hans-unten > .hans-karte, .hans-unten > .hans-leiste, .hans-rechts > .chat-frage, .hans-rechts > .frage-offen";
 /** A question in the tutor window: it asks about the block, so the block stays whole above it (test Z1d, E1); Feynman is large on purpose. */
 const FRAGE = ".hans-rechts > .chat-frage, .hans-rechts > .frage-offen:not(.frage-feynman)";
+
+/** Content signature of a tutor tile ignoring user-editable geometry/colour so dragging or recolouring never steals camera focus. */
+export function tutorInhaltSignatur(el: BrettLiegend): string {
+  const { x: _x, y: _y, b: _b, h: _h, farbe: _f, ...rest } = el as Record<string, unknown>;
+  return JSON.stringify(rest);
+}
 
 /** The eraser's and the bar's word for a tile the tutor laid. */
 const NUR_EIGENES = "Das hat der Tutor gelegt. Radieren kannst du, was du selbst gelegt hast.";
@@ -708,8 +714,9 @@ export function BrettFlaeche({
     return folgeBlick(kam, kisten(kern), gruppe, frei, 32, offen);
   };
 
-  // Remember the last tile(s) targeted by KACHEL_FAHREN so "Zum Tutor" also works cleanly on dev/step boards without a live `blick`.
+  // Remember the last tile(s) targeted by KACHEL_FAHREN or new tutor tiles so "Zum Tutor" and resize reframing keep them in view.
   const letztesFahrZiel = useRef<string[] | null>(null);
+  const offenesFahrZielRef = useRef<string[] | null>(null);
   const [fahrZiel, setFahrZiel] = useState<string | null>(null);
   const fahrKisten = (ids: string[]) => (ids.every((id) => gemessen.current.has(id)) ? gemessen.current : kisten);
 
@@ -731,8 +738,14 @@ export function BrettFlaeche({
   useEffect(() => {
     const hin = (e: Event) => {
       const ziel = (e as CustomEvent<string | string[]>).detail;
+      const ids = typeof ziel === "string" ? [ziel] : ziel;
       folge(false);
-      zeige(typeof ziel === "string" ? [ziel] : ziel, true, kisten, passeKachel);
+      if (ids.length > 0 && !kamFuer(ids, fahrKisten(ids), passeKachel)) {
+        offenesFahrZielRef.current = [...ids];
+        return;
+      }
+      offenesFahrZielRef.current = null;
+      zeige(ids, true, fahrKisten(ids), passeKachel);
     };
     const springe = (sprung: KapitelSprung) => {
       kapitel.current = kapitelKacheln(sprung, elemente).filter((id) => kisten.has(id));
@@ -755,12 +768,24 @@ export function BrettFlaeche({
       if (Array.isArray(detail) && detail.length > 0) {
         letztesFahrZiel.current = [...detail];
         setFahrZiel(detail[0]);
-        return zeige(detail, true, fahrKisten(detail), passeKachel);
+        const k = fahrKisten(detail);
+        if (!kamFuer(detail, k, passeKachel)) {
+          offenesFahrZielRef.current = [...detail];
+          return;
+        }
+        offenesFahrZielRef.current = null;
+        return zeige(detail, true, k, passeKachel);
       }
       if (typeof detail === "string" && detail) {
         letztesFahrZiel.current = [detail];
         setFahrZiel(detail);
-        return zeige([detail], true, fahrKisten([detail]), passeKachel);
+        const k = fahrKisten([detail]);
+        if (!kamFuer([detail], k, passeKachel)) {
+          offenesFahrZielRef.current = [detail];
+          return;
+        }
+        offenesFahrZielRef.current = null;
+        return zeige([detail], true, k, passeKachel);
       }
       if (blick?.id && (kisten.has(blick.id) || gemessen.current.has(blick.id))) {
         const m = gemessen.current.has(blick.id) ? gemessen.current : kisten;
@@ -783,7 +808,7 @@ export function BrettFlaeche({
       document.removeEventListener(KACHEL_FAHREN, fahre);
       document.removeEventListener(KAPITEL_ZEIGEN, zumKapitel);
     };
-  }, [zeige, kisten, blick?.id, elemente, stand.id, setze]);
+  }, [zeige, kamFuer, kisten, blick?.id, elemente, stand.id, setze]);
 
   // Back from an explanation beside the sheet (0.8.21, A2b, test point 11) or when lines uncover (#1715): frame that sheet.
   useEffect(() => {
@@ -832,11 +857,11 @@ export function BrettFlaeche({
   };
   const rahmeBlattJetzt = useRef(rahmeBlattBeiResize);
   rahmeBlattJetzt.current = rahmeBlattBeiResize;
-  // Following a tile he went to without a block (exercise): a resize keeps that tile, not the sheet (#3107).
+  // Following a tile he went to without a block (exercise or direct brett_lege): a resize keeps that tile, not the sheet (#3107).
   const fahrZielJetzt = useRef((): boolean => false);
   fahrZielJetzt.current = () => {
     const ids = letztesFahrZiel.current;
-    if (blick || !ids || !ids.every((id) => gemessen.current.has(id))) return false;
+    if (!ids || !ids.every((id) => gemessen.current.has(id))) return false;
     const neu = kamFuer(ids, gemessen.current, passeKachel);
     if (!neu) return false;
     const alt = kamRef.current;
@@ -969,6 +994,7 @@ export function BrettFlaeche({
   // Last pre-entzerre DOM boxes per tile so culled off-screen tiles keep their measured bounds.
   const rohKistenRef = useRef<Map<string, { k: Kiste; p: Kiste; sig: string }>>(new Map());
   const letzterMessStandRef = useRef<string | null>(null);
+  const bekannteTutorRef = useRef<Map<string, string> | null>(null);
   // Sizes come from the DOM (text and formulas have no size in the contract), in world pixels.
   useLayoutEffect(() => {
     let blattLaedt: MutationObserver | undefined;
@@ -976,6 +1002,8 @@ export function BrettFlaeche({
       if (letzterMessStandRef.current !== stand.id) {
         letzterMessStandRef.current = stand.id;
         rohKistenRef.current.clear();
+        bekannteTutorRef.current = null;
+        offenesFahrZielRef.current = null;
       }
       const m = new Map<string, Kiste>();
       // A calculation or table still playing takes the room of all its lines, each as high as its
@@ -1081,7 +1109,9 @@ export function BrettFlaeche({
       gemessen.current = platz;
       // The map, a branch opened in it, and the board again after it, are framed whole like a board just opened.
       const bild = alsKarte ? `${stand.id}:mindmap:${alsKarte.auf.length}` : stand.id;
+      let geradeGerahmt = false;
       if (gerahmt.current !== bild && m.size > 0) {
+        geradeGerahmt = true;
         gerahmt.current = bild;
         gefahren.current = schritt;
         // An exercise opens at its active (or first) solution sheet fitted to the viewport width (UI4, NO9c, WB2).
@@ -1138,6 +1168,30 @@ export function BrettFlaeche({
         blattLaedt.observe(wBlatt, { childList: true });
         if (welt.current) blattLaedt.observe(welt.current, { childList: true });
       }
+      // Detect newly laid or content-updated tutor tiles (brett_lege / brett_aendere without a block).
+      const jetztTutor = new Map<string, string>();
+      const neuTutorIds: string[] = [];
+      for (const e of elemente) {
+        if (e.wer !== "tutor") continue;
+        const sig = tutorInhaltSignatur(e);
+        jetztTutor.set(e.id, sig);
+        if (bekannteTutorRef.current && m.has(e.id) && bekannteTutorRef.current.get(e.id) !== sig) neuTutorIds.push(e.id);
+      }
+      if (bekannteTutorRef.current !== null || m.size > 0) bekannteTutorRef.current = jetztTutor;
+      const offen = offenesFahrZielRef.current?.filter((id) => m.has(id)) ?? [];
+      if (offen.length > 0 && !alsKarte) {
+        offenesFahrZielRef.current = null;
+        zeige(offen, true, m, passeKachel);
+      }
+      const blickWechselt =
+        !!blick &&
+        platz.has(blick.id) &&
+        (blick.schritt.split(":")[0] !== letzterBlock.current || geblickt.current !== blick.schritt);
+      if (offen.length === 0 && !geradeGerahmt && !alsKarte && !blickWechselt && neuTutorIds.length > 0 && folgt.current) {
+        letztesFahrZiel.current = neuTutorIds;
+        setFahrZiel(neuTutorIds[0]);
+        zeige(neuTutorIds, true, m, passeKachel);
+      }
       // The tutor's next step: the view goes to his block, unless he looks elsewhere himself. A new
       // block frames afresh (up to 130 %, pushing older tiles out); within one block zoom stays put.
       // Re-measuring (fonts, growing tile) keeps gliding smoothly instead of aborting an active transition.
@@ -1145,16 +1199,19 @@ export function BrettFlaeche({
         const blockId = blick.schritt.split(":")[0];
         const hatteBlock = letzterBlock.current !== null;
         const neuBlock = blockId !== letzterBlock.current;
+        const neuSchritt = geblickt.current !== blick.schritt;
         letzterBlock.current = blockId;
-        if (geblickt.current !== blick.schritt) nurSchrittRef.current = false;
+        if (neuSchritt) nurSchrittRef.current = false;
         geblickt.current = blick.schritt;
         if (neuBlock) kapitel.current = [];
-        if (letztesFahrZiel.current !== null) {
-          letztesFahrZiel.current = null;
-          setFahrZiel(null);
+        if (neuBlock || neuSchritt || !letztesFahrZiel.current) {
+          if (letztesFahrZiel.current !== null) {
+            letztesFahrZiel.current = null;
+            setFahrZiel(null);
+          }
+          if (neuBlock && amBlatt.current) folge(true);
+          if (folgt.current) setze((k) => zumBlick(neuBlock ? { ...k, k: 0 } : k, platz), hatteBlock);
         }
-        if (neuBlock && amBlatt.current) folge(true);
-        if (folgt.current) setze((k) => zumBlick(neuBlock ? { ...k, k: 0 } : k, platz), hatteBlock);
       }
     };
     messen();

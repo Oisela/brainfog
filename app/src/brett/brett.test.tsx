@@ -1742,4 +1742,92 @@ describe("BrettFlaeche", () => {
     expect(rahmen[0].getAttribute("data-raster-titel")).toBeNull();
     expect(rahmen[1].getAttribute("data-raster-titel")).toBe("Skizzenblock");
   });
+
+  it("auto-pans smoothly to newly laid or content-updated tutor tiles while clearing floating .hans-karte and .hans-leiste (Karte 3457)", async () => {
+    const wb = document.createElement("div");
+    wb.className = "tutor-whiteboard";
+    const host = document.createElement("div");
+    wb.append(host);
+    const unten = document.createElement("div");
+    unten.className = "hans-unten";
+    const leiste = document.createElement("section");
+    leiste.className = "hans-leiste";
+    unten.append(leiste);
+    document.body.append(wb, unten);
+
+    const gr = (n: HTMLElement) => ({ l: parseFloat(n.style.left) || 0, t: parseFloat(n.style.top) || 0 });
+    const eig = {
+      offsetLeft: (n: HTMLElement) => gr(n).l,
+      offsetTop: (n: HTMLElement) => gr(n).t,
+      offsetWidth: () => 240,
+      offsetHeight: () => 120,
+      clientWidth: () => 1000,
+      clientHeight: () => 700,
+    };
+    const alt = Object.keys(eig).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(eig)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    const rect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+    leiste.getBoundingClientRect = () => rect(100, 520, 800, 180);
+
+    const wbRoot = createRoot(host);
+    const leseKam = () => {
+      const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)\s*scale\(([\d.]+)\)/.exec(wb.querySelector<HTMLElement>(".brett-welt")!.style.transform)!;
+      return { x: Number(m[1]), y: Number(m[2]), k: Number(m[3]) };
+    };
+    try {
+      const k1: BrettLiegend = { art: "text", id: "T1", text: "Start", x: 0, y: 0, wer: "tutor" };
+      const stand1: BrettStand = { id: "PAN3457", titel: "Auto-Schwenk", elemente: [k1], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      await act(async () => wbRoot.render(<BrettFlaeche stand={stand1} />));
+      const raumEl = wb.querySelector<HTMLElement>(".brett-raum")!;
+      raumEl.getBoundingClientRect = () => rect(0, 0, 1000, 700);
+      const kam1 = leseKam();
+
+      // Tutor lays a new tile far to the right without a block -> camera pans to it and keeps it above .hans-leiste (y < 520).
+      const k2: BrettLiegend = { art: "text", id: "T2", text: "Neu gelegt", x: 200, y: 80, wer: "tutor" };
+      const stand2: BrettStand = { ...stand1, elemente: [k1, k2] };
+      await act(async () => wbRoot.render(<BrettFlaeche stand={stand2} />));
+      const kam2 = leseKam();
+      expect(kam2.x).not.toBeCloseTo(kam1.x, 0);
+      const t2MitteY = (80 * 10 + 60) * kam2.k + kam2.y;
+      const t2UntenY = (80 * 10 + 120) * kam2.k + kam2.y;
+      expect(t2MitteY).toBeCloseTo(520 / 2, 0);
+      expect(t2UntenY).toBeLessThanOrEqual(520);
+
+      // Open .hans-karte above .hans-leiste (top = 360) and update T1 content (brett_aendere) -> camera clears .hans-karte too.
+      const karte = document.createElement("section");
+      karte.className = "hans-karte";
+      karte.getBoundingClientRect = () => rect(100, 360, 800, 160);
+      unten.prepend(karte);
+      const stand3: BrettStand = { ...stand2, elemente: [{ ...k1, text: "Aktualisiert" }, k2] };
+      await act(async () => wbRoot.render(<BrettFlaeche stand={stand3} />));
+      const kam3 = leseKam();
+      const t1UntenY = (0 + 120) * kam3.k + kam3.y;
+      expect(t1UntenY).toBeLessThanOrEqual(360);
+
+      // Pure geometry/colour edits (user drag / recolour) must not trigger an unwanted camera jump.
+      const stand4: BrettStand = { ...stand3, elemente: [{ ...k1, text: "Aktualisiert" }, { ...k2, x: 220, farbe: "gruen" }] };
+      await act(async () => wbRoot.render(<BrettFlaeche stand={stand4} />));
+      expect(leseKam()).toEqual(kam3);
+
+      // Deferred KACHEL_FAHREN dispatched before the tile arrives in DOM still pans once the tile mounts.
+      await act(async () => void document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: "T3" })));
+      const k3: BrettLiegend = { art: "text", id: "T3", text: "Später da", x: 400, y: 200, wer: "tutor" };
+      await act(async () => wbRoot.render(<BrettFlaeche stand={{ ...stand4, elemente: [...stand4.elemente, k3] }} />));
+      const kam5 = leseKam();
+      const t3UntenY = (200 * 10 + 120) * kam5.k + kam5.y;
+      expect(kam5.x).not.toBeCloseTo(kam3.x, 0);
+      expect(t3UntenY).toBeLessThanOrEqual(360);
+    } finally {
+      await act(async () => wbRoot.unmount());
+      wb.remove();
+      unten.remove();
+      for (const [k, d] of alt) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
+  });
 });
