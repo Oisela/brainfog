@@ -1368,6 +1368,8 @@ mod tests {
             b"%PDF",
         )
         .unwrap();
+        std::fs::create_dir_all(ordner.join("00_Inbox")).unwrap();
+        std::fs::write(ordner.join("00_Inbox/Lose.pdf"), b"%PDF").unwrap();
         let vault = dateien::einrichten(&v, &ordner).unwrap().id;
         dateien::schalter_setzen(
             &v,
@@ -1427,6 +1429,31 @@ mod tests {
             vault,
             "09-Theoretische Physik III",
             Some(backup.kennung)
+        )
+        .is_err());
+
+        // Subfolder paths (inheriting the Cortex switch) and path traversal must be rejected.
+        assert!(cortex_hauptskriptum_setzen_von(
+            &v,
+            vault,
+            "09-Theoretische Physik III/Vorlesungsskript",
+            Some(skript.kennung)
+        )
+        .is_err());
+        assert!(cortex_hauptskriptum_setzen_von(&v, vault, "..", Some(skript.kennung)).is_err());
+        assert!(cortex_hauptskriptum_setzen_von(&v, vault, "", Some(skript.kennung)).is_err());
+
+        // PDFs outside this Cortex folder (e.g. `00_Inbox/`) must be rejected.
+        let lose = start
+            .dateien
+            .iter()
+            .find(|d| d.pfad == "00_Inbox/Lose.pdf")
+            .unwrap();
+        assert!(cortex_hauptskriptum_setzen_von(
+            &v,
+            vault,
+            "09-Theoretische Physik III",
+            Some(lose.kennung)
         )
         .is_err());
 
@@ -1726,7 +1753,13 @@ pub fn cortex_hauptskriptum_setzen_von(
     ordner: &str,
     datei: Option<Id>,
 ) -> lern_core::Result<lern_core::quellenrang::QuellenRang> {
-    if !dateien::schalter(v, vault, ordner)?.cortex {
+    if ordner.is_empty()
+        || ordner.contains('/')
+        || ordner.contains('\\')
+        || ordner == "."
+        || ordner == ".."
+        || !dateien::schalter(v, vault, ordner)?.cortex
+    {
         return Err(lern_core::Error::Rejected(format!(
             "Kein aktiver Cortex für `{ordner}`."
         )));
@@ -1738,6 +1771,15 @@ pub fn cortex_hauptskriptum_setzen_von(
                 .into_iter()
                 .find(|d| d.kennung == id)
                 .ok_or_else(|| lern_core::Error::Rejected("Diese Datei gibt es nicht.".into()))?;
+            if !gefunden
+                .pfad
+                .strip_prefix(ordner)
+                .is_some_and(|rest| rest.starts_with('/'))
+            {
+                return Err(lern_core::Error::Rejected(
+                    "Das Hauptskriptum muss innerhalb dieses Cortex-Ordners liegen.".into(),
+                ));
+            }
             let klein = gefunden.pfad.to_lowercase();
             if !gefunden.da || !klein.ends_with(".pdf") || klein.ends_with(".original.pdf") {
                 return Err(lern_core::Error::Rejected(
@@ -1772,9 +1814,10 @@ pub async fn cortex_hauptskriptum_setzen(
     ordner: String,
     datei: Option<Id>,
 ) -> Result<lern_core::quellenrang::QuellenRang, String> {
-    let res = with_vault(&state, |v| {
-        cortex_hauptskriptum_setzen_von(v, vault, &ordner, datei)
-    })?;
+    let res = with_vault_blocking(&state, move |v| {
+        cortex_hauptskriptum_setzen_von(v, vault, &ordner, datei).map_err(core_err)
+    })
+    .await?;
     if let Ok(v) = aktueller_vault(&state) {
         crate::index_pfad_aktualisieren(
             &state,
