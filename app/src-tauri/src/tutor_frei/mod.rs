@@ -60,8 +60,8 @@ use fallback::{bei_limit, ersatz_aus, fallback_kosten_aus, runden_aufwand, vorab
 #[cfg(feature = "abo-motor")]
 use kontext::datei_austausch_aus;
 use kontext::{
-    brett_bilder_laden, datei_inhalt, foto_roh_bytes, freie_lage, runden_kontext_mit_skript,
-    schau_foto_mit_pfad, stift_foto, BrettBildStatus, TUTOR,
+    begleit_lage_fuer, brett_bilder_laden, datei_inhalt, foto_roh_bytes, freie_lage,
+    runden_kontext_mit_skript, schau_foto_mit_pfad, stift_foto, BrettBildStatus, TUTOR,
 };
 
 /// The `stand` of a round that belongs to no chat (the builds of KW6): never the one that is open.
@@ -140,7 +140,16 @@ fn dazwischen(
             .as_ref()
             .is_some_and(|b| bretter::plan::nur_zeigen(vault, &b.id).unwrap_or(false))
     {
-        k.zwischenfrage = Some(bretter::plan::ZWISCHENFRAGE.into());
+        let anker = k.brett.as_ref().and_then(|b| {
+            bretter::plan::seitenast_anker(vault, &b.id, None, None)
+                .ok()
+                .flatten()
+        });
+        k.zwischenfrage = Some(match &anker {
+            Some(a) => bretter::plan::zwischenfrage_mit_anker(a),
+            None => bretter::plan::ZWISCHENFRAGE.into(),
+        });
+        k.seitenast = anker.map(Box::new);
         return;
     }
     let mut zeile = bretter::protokoll::zwischenfrage(bitte, kachel.as_deref());
@@ -170,13 +179,20 @@ fn mitten_in_der_lektion(
     };
     // Once, and only on a dot with a block: one without is still to be drawn, then his question
     // is an ordinary one. A log line that cannot be written must not cost him his question.
-    if bretter::plan::punkt_hat_block(vault, &kopf.id).unwrap_or(false)
-        && !bretter::plan::nur_zeigen(vault, &kopf.id).unwrap_or(false)
-    {
+    let mut nur_zeigen = bretter::plan::nur_zeigen(vault, &kopf.id).unwrap_or(false);
+    if !nur_zeigen && bretter::plan::punkt_hat_block(vault, &kopf.id).unwrap_or(false) {
         let _ = bretter::protokoll::unterbrochen(vault, &kopf, Some(frage), jetzt);
+        nur_zeigen = bretter::plan::nur_zeigen(vault, &kopf.id).unwrap_or(false);
     }
-    if bretter::plan::nur_zeigen(vault, &kopf.id).unwrap_or(false) {
-        k.zwischenfrage = Some(bretter::plan::ZWISCHENFRAGE.into());
+    if nur_zeigen {
+        let anker = bretter::plan::seitenast_anker(vault, &kopf.id, None, None)
+            .ok()
+            .flatten();
+        k.zwischenfrage = Some(match &anker {
+            Some(a) => bretter::plan::zwischenfrage_mit_anker(a),
+            None => bretter::plan::ZWISCHENFRAGE.into(),
+        });
+        k.seitenast = anker.map(Box::new);
     }
 }
 
@@ -204,28 +220,46 @@ fn mitten_in_der_uebung(
     k.zwischenfrage = Some(bretter::uebung::ZWISCHENFRAGE.into());
 }
 
-/// The blocks with at least one pointer in the log of `brett`, to see whether a round pointed
-/// (Z3-K, test point 8: a block without any `zeiger` leaves nothing pointed at).
-fn bloecke_mit_zeiger(vault: &Vault, brett: &str) -> usize {
-    bretter::protokoll::lesen(vault, Some(brett)).map_or(0, |l| {
-        l.iter()
-            .filter(|e| {
-                e["art"] == "wb_block"
-                    && e["schritte"]
-                        .as_array()
+/// Single-pass snapshot of board protocol counters for one turn (Karte 3355): avoids reading the
+/// board JSONL log twice before and twice after each turn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct BrettLogSnapshot {
+    /// Blocks with at least one pointer (`wb_block` with non-empty `zeiger`, Z3-K, test point 8).
+    bloecke_mit_zeiger: usize,
+    /// `wb_kachel` events (uncover/tafel/swap) so `kachel_zeigen` always notifies the whiteboard.
+    kachel_aktionen: usize,
+}
+
+impl BrettLogSnapshot {
+    fn laden(vault: &Vault, brett: &str) -> Self {
+        let Ok(log) = bretter::protokoll::lesen(vault, Some(brett)) else {
+            return Self::default();
+        };
+        Self::aus_protokoll(&log)
+    }
+
+    fn aus_protokoll(log: &[serde_json::Map<String, serde_json::Value>]) -> Self {
+        let mut snap = Self::default();
+        for e in log {
+            match e.get("art").and_then(serde_json::Value::as_str) {
+                Some("wb_block") => {
+                    if e.get("schritte")
+                        .and_then(serde_json::Value::as_array)
                         .into_iter()
                         .flatten()
                         .any(|s| s["zeiger"].as_array().is_some_and(|z| !z.is_empty()))
-            })
-            .count()
-    })
-}
-
-/// Number of `wb_kachel` events (uncover/tafel/swap) in the log of `brett`, so a free turn that
-/// ran `kachel_zeigen` always notifies the whiteboard even if the directory watch lags.
-fn kachel_aktionen(vault: &Vault, brett: &str) -> usize {
-    bretter::protokoll::lesen(vault, Some(brett))
-        .map_or(0, |l| l.iter().filter(|e| e["art"] == "wb_kachel").count())
+                    {
+                        snap.bloecke_mit_zeiger += 1;
+                    }
+                }
+                Some("wb_kachel") => {
+                    snap.kachel_aktionen += 1;
+                }
+                _ => {}
+            }
+        }
+        snap
+    }
 }
 
 /// His typed question on a board where a lesson runs is one in between.
@@ -276,10 +310,18 @@ fn austausch(a: &[ChatAustausch]) -> Vec<Austausch> {
         .collect()
 }
 
+/// Maximum prior exchanges included on the fastpath (`pfad.mini_kontext`, Karte 3355).
+pub(crate) const MINI_MAX_VERLAUF: usize = 6;
+
+/// Like [`fuer_modell`], capped to the last `limit` exchanges.
+pub(crate) fn fuer_modell_mit_limit(verlauf: &[ChatAustausch], limit: usize) -> Vec<Austausch> {
+    austausch(&verlauf[verlauf.len().saturating_sub(limit)..])
+}
+
 /// What goes along with a question: the last few exchanges, however long the chat. A long chat is
 /// shown whole, but it must not make every further question more expensive.
 pub(crate) fn fuer_modell(verlauf: &[ChatAustausch]) -> Vec<Austausch> {
-    austausch(&verlauf[verlauf.len().saturating_sub(FREI_MAX_VERLAUF)..])
+    fuer_modell_mit_limit(verlauf, FREI_MAX_VERLAUF)
 }
 
 /// Keeps the answer and saves it. `stand` is the chat at the start of the turn: if it was left since
@@ -1028,19 +1070,8 @@ pub(crate) async fn frage_runde_mit_bildern(
     if let Some(b) = extra {
         bilder.push(b);
     }
-    let schon_nr = bilder.len();
-    let bild_status = if zweck == Zweck::Gespraech {
-        let schon = schau_pfad.as_deref().map(|pfad| (pfad, schon_nr));
-        let schon_bytes: usize = bilder.iter().map(foto_roh_bytes).sum();
-        let (fotos, status) =
-            brett_bilder_laden(&vault, &kontext, schon, bilder.len(), schon_bytes);
-        for (_, foto) in fotos {
-            bilder.push(foto);
-        }
-        status
-    } else {
-        BrettBildStatus::new()
-    };
+    // Remember explicit images before passive whiteboard tiles are considered (Karte 3355).
+    kontext.explizite_bilder = !bilder.is_empty();
     // Before the slot, and so let go after it: the question waiting here finds the slot free.
     let runde_stand = tutor.frei_stand.load(Ordering::SeqCst);
     let (mut runde, bitte, mut abbruch) = antreten(tutor).await;
@@ -1072,25 +1103,31 @@ pub(crate) async fn frage_runde_mit_bildern(
         mitten_in_der_uebung(&vault, &mut kontext, &frage, Local::now().fixed_offset());
     }
     kontext.frei = freie_lage(&vault, &kontext, &frage, getippt, zweck);
-    kontext.begleit = begleit_lage(&vault, &kontext, &frage, getippt, zweck);
+    kontext.begleit = begleit_lage_fuer(&kontext, &frage, kontext.frei);
     kontext.schnell = kontext.frei && !lern_agent::ist_fachfrage(&frage);
+    kontext.pfad = pfad_fuer_runde(&kontext, zweck, getippt, &frage, kontext.explizite_bilder);
     *runde = Some((runde_stand, frage.clone()));
     // Cut off while it waited for its turn: the question after it takes this one along.
     if abbruch.has_changed().unwrap_or(false) {
         return Err(ABGEBROCHEN.into());
     }
+    let bild_status =
+        lade_brett_bilder_wenn_noetig(&vault, &kontext, zweck, schau_pfad.as_deref(), &mut bilder);
+    drop(schau_pfad);
     // A lesson he chose in the chat (`lektion_starten`, Z2b-K, Z-E1): the app hears of the new line
     // also without a board open, whose watch would tell it.
     // shortcut: reads the whole log of the boards before and after each round; keep a count of
     // `wb_lektion_start` lines if rounds ever wait on it.
     let lektion_vorher = bretter::plan::lektion_im_chat(&vault).ok().flatten();
     let brett_id = kontext.brett.as_ref().map(|b| b.id.clone());
-    let kachel_vorher = brett_id.as_deref().map(|b| kachel_aktionen(&vault, b));
+    let brett_vorher = brett_id
+        .as_deref()
+        .map(|b| BrettLogSnapshot::laden(&vault, b));
     // A question in between he gets a pointer to, from the core if the tutor lays none (Z2b-K, Z3-K, 8).
-    let zeigen = (kontext.zwischenfrage.as_deref() == Some(bretter::plan::ZWISCHENFRAGE))
-        .then(|| brett_id.clone())
-        .flatten()
-        .map(|b| (bloecke_mit_zeiger(&vault, &b), b));
+    let zeigen = kontext
+        .zwischenfrage
+        .as_deref()
+        .is_some_and(|z| z.starts_with(bretter::plan::ZWISCHENFRAGE));
     let gefragt = frage.clone();
     let seit = Local::now().fixed_offset();
     let seit_ms = seit.timestamp_millis();
@@ -1281,14 +1318,19 @@ pub(crate) async fn frage_runde_mit_bildern(
                 .push(format!("Die Formel ließ sich nicht aufs Brett legen: {f}")),
         }
     }
-    if vorschlag_neu.is_none() {
-        if let (Ok(e), Some((vorher, brett))) = (&ergebnis, zeigen) {
-            if bloecke_mit_zeiger(&vault, &brett) == vorher {
+    let brett_nachher = brett_id
+        .as_deref()
+        .map(|b| BrettLogSnapshot::laden(&vault, b));
+    if vorschlag_neu.is_none() && zeigen {
+        if let (Ok(e), Some(brett), Some(vorher), Some(nachher)) =
+            (&ergebnis, &brett_id, brett_vorher, brett_nachher)
+        {
+            if nachher.bloecke_mit_zeiger == vorher.bloecke_mit_zeiger {
                 let worte = format!("{gefragt} {}", e.text);
                 if matches!(
                     bretter::plan::zeige_zwischenfrage(
                         &vault,
-                        &brett,
+                        brett,
                         &worte,
                         Some(seit_ms),
                         Local::now().fixed_offset(),
@@ -1304,8 +1346,8 @@ pub(crate) async fn frage_runde_mit_bildern(
     if lektion.is_some() && lektion != lektion_vorher {
         let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
     }
-    if let (Some(brett), Some(vorher)) = (&brett_id, kachel_vorher) {
-        if kachel_aktionen(&vault, brett) > vorher {
+    if let (Some(vorher), Some(nachher)) = (brett_vorher, brett_nachher) {
+        if nachher.kachel_aktionen > vorher.kachel_aktionen {
             let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
         }
     }
@@ -1315,6 +1357,169 @@ pub(crate) async fn frage_runde_mit_bildern(
         crate::bauen::anstossen(&app, &vault, brett);
     }
     ergebnis
+}
+
+/// Deterministic 0-ms fastpath/full-path routing decision for typed conversation turns (Karte 3355).
+fn pfad_fuer_runde(
+    kontext: &FreiKontext,
+    zweck: Zweck,
+    getippt: bool,
+    frage: &str,
+    explizite_bilder: bool,
+) -> Option<lern_agent::aufwand::PfadEntscheidung> {
+    if zweck != Zweck::Gespraech || !getippt {
+        return None;
+    }
+    Some(lern_agent::aufwand::klassifiziere_pfad(
+        frage,
+        explizite_bilder,
+        kontext.zwischenfrage.is_some(),
+        false,
+    ))
+}
+
+/// Loads passive whiteboard image tiles only on full-path conversation turns; skips them on
+/// `pfad.mini_kontext` (side-branch questions, hints, short lookups) to avoid Vision uploads and
+/// false `Aufwand::Medium` upgrades (Karte 3355).
+fn lade_brett_bilder_wenn_noetig(
+    vault: &Vault,
+    kontext: &FreiKontext,
+    zweck: Zweck,
+    schau_pfad: Option<&str>,
+    bilder: &mut Vec<korrektur::Foto>,
+) -> BrettBildStatus {
+    if zweck != Zweck::Gespraech || kontext.mini_kontext() {
+        return BrettBildStatus::new();
+    }
+    let schon_nr = bilder.len();
+    let schon = schau_pfad.map(|pfad| (pfad, schon_nr));
+    let schon_bytes: usize = bilder.iter().map(foto_roh_bytes).sum();
+    let (fotos, status) = brett_bilder_laden(vault, kontext, schon, bilder.len(), schon_bytes);
+    for (_, foto) in fotos {
+        bilder.push(foto);
+    }
+    status
+}
+
+/// Per-turn effort with fastpath support (Karte 3355): explicit user choices and non-conversation
+/// purposes keep their stored effort; `auto` uses `pfad.aufwand` on the fastpath (mapping
+/// `Minimal` to `"minimal"` only on Google API, `"low"` elsewhere) and `explizite_bilder` instead
+/// of passive whiteboard images so board tiles never trigger false `Aufwand::Medium` upgrades.
+fn aufwand_fuer_runde(
+    v: &Verbindung,
+    k: &FreiKontext,
+    zweck: Zweck,
+    gespeichert: &str,
+    frage: &str,
+    explizite_bilder: bool,
+) -> String {
+    if zweck == Zweck::Gespraech && gespeichert == verbindungen::FREI_AUFWAND_AUTO {
+        if let Some(pfad) = k.pfad.filter(|p| p.schnell) {
+            return match pfad.aufwand {
+                lern_agent::aufwand::Aufwand::Minimal if v.art == ART_GOOGLE_API => {
+                    "minimal".to_string()
+                }
+                lern_agent::aufwand::Aufwand::Minimal => "low".to_string(),
+                anderer => anderer.as_str().to_string(),
+            };
+        }
+    }
+    runden_aufwand(k, zweck, gespeichert, frage, explizite_bilder)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn baue_openai_client(
+    v: &Verbindung,
+    geheimnis: &str,
+    modell: &str,
+    aufwand: &str,
+    max_tokens: u32,
+    vault: &Vault,
+    kanal: &Channel<TutorStueck>,
+    erste_kachel: &std::sync::Arc<ErsteKachel>,
+    phasen: &Phasen,
+) -> Result<OpenAi, String> {
+    let client = if v.art == ART_OPENROUTER {
+        let konfig = OpenAiKonfig {
+            max_tokens,
+            aufwand: Some(aufwand.to_string()),
+            ..OpenAiKonfig::openrouter(modell.to_string())
+        };
+        OpenAi::openrouter(geheimnis, konfig)
+    } else {
+        let konfig = OpenAiKonfig {
+            modell: modell.to_string(),
+            max_tokens,
+            abo: v.art == ART_OPENAI_ABO,
+            aufwand: Some(aufwand.to_string()),
+            ..OpenAiKonfig::default()
+        };
+        OpenAi::neu(geheimnis, konfig)
+    }
+    .map_err(|e| e.to_string())?
+    .mit_verbindung(Some(v.id.clone()))
+    .mit_vorab(vorab_ueber_api(
+        vault,
+        kanal,
+        std::sync::Arc::clone(erste_kachel),
+    ))
+    .mit_lebenszeichen(phasen.puls(kanal))
+    .mit_wiretap(crate::inspektor::http_wiretap());
+    Ok(client)
+}
+
+/// Shared turn parameters for the single deduplicated `api_frage` dispatch across all HTTP
+/// providers (Karte 3355).
+struct ApiRunde<'a> {
+    tutor: &'a TutorState,
+    vault: &'a Vault,
+    modell: &'a str,
+    aufwand: &'a str,
+    verlauf: &'a [Austausch],
+    frage: &'a str,
+    auftrag: &'a str,
+    kontext: &'a FreiKontext,
+    bilder: &'a [korrektur::Foto],
+    bild_status: Option<&'a BrettBildStatus>,
+    kanal: &'a Channel<TutorStueck>,
+    abbruch: &'a mut tokio::sync::watch::Receiver<()>,
+    phasen: &'a Phasen,
+    live: Option<&'a crate::live::LiveState>,
+    erste_kachel: &'a ErsteKachel,
+    zweck: Zweck,
+    kein_zeige_pdf: bool,
+    leitplanken: &'a str,
+    denker_modell: Option<&'a str>,
+    denker_bau: Option<DenkerBau>,
+}
+
+impl ApiRunde<'_> {
+    async fn ausfuehren<A: Anbieter + Sync>(self, anbieter: &A) -> Result<FreiErgebnis, String> {
+        Box::pin(api_frage(
+            anbieter,
+            self.tutor,
+            self.vault,
+            self.modell,
+            self.aufwand,
+            self.verlauf,
+            self.frage,
+            self.auftrag,
+            self.kontext,
+            self.bilder,
+            self.bild_status,
+            self.kanal,
+            self.abbruch,
+            self.phasen,
+            self.live,
+            self.erste_kachel,
+            self.zweck,
+            self.kein_zeige_pdf,
+            self.leitplanken,
+            self.denker_modell,
+            self.denker_bau,
+        ))
+        .await
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1357,7 +1562,14 @@ async fn runde_frei(
         None => lauf_aus(&daten, zweck, kontext.modell.as_ref())?,
     };
     // T6p: tell the window which connection and model actually run this attempt (also after fallback).
-    let aufwand = runden_aufwand(&kontext, zweck, &aufwand, &frage, !bilder.is_empty());
+    let aufwand = aufwand_fuer_runde(
+        &v,
+        &kontext,
+        zweck,
+        &aufwand,
+        &frage,
+        kontext.explizite_bilder,
+    );
     let _ = kanal.send(TutorStueck {
         modell: Some(verbindungen::modell_name(&v, &modell)),
         ..TutorStueck::default()
@@ -1365,15 +1577,21 @@ async fn runde_frei(
     // The chat of the log, whichever connection wrote it: a chat goes on after a change of it.
     // KW6: a build is no part of the chat: it sees none of it and leaves nothing in it.
     let bauen = zweck == Zweck::Bauen;
+    let verlauf_limit = if kontext.mini_kontext() {
+        MINI_MAX_VERLAUF
+    } else {
+        FREI_MAX_VERLAUF
+    };
     let verlauf = if bauen {
         Vec::new()
     } else {
-        fuer_modell(
+        fuer_modell_mit_limit(
             tutor
                 .frei
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .verlauf(),
+            verlauf_limit,
         )
     };
     #[cfg(feature = "abo-motor")]
@@ -1391,7 +1609,7 @@ async fn runde_frei(
             &skill_namen(&vault, &kontext, zweck),
             &geholt,
         ));
-        let (text, skript_hinweis) = runden_kontext_mit_skript(
+        let rk = runden_kontext_mit_skript(
             &vault,
             &kontext,
             &auftrag,
@@ -1419,7 +1637,7 @@ async fn runde_frei(
             &vault,
             &kontext,
             zweck,
-            skript_hinweis
+            rk.skript_hinweis
                 .as_ref()
                 .map(|(c, s)| (c.as_str(), s.as_str())),
             datei.as_ref().map(|(t, g)| (t.as_str(), *g)),
@@ -1443,7 +1661,8 @@ async fn runde_frei(
             datei_zug,
             frage,
             &auftrag,
-            text,
+            rk.text,
+            &rk.system_skript_kontext,
             &leitplanken,
             didaktik.as_ref(),
             vorlauf,
@@ -1465,195 +1684,102 @@ async fn runde_frei(
     let erste_kachel = std::sync::Arc::new(ErsteKachel::default());
     let retry = ist_getippt || zweck != Zweck::Gespraech;
     let max_tokens = max_tokens_fuer(zweck);
-    if v.art == ART_OPENAI_ABO {
-        let token = Box::pin(bis_abbruch(abbruch, verbindungen::chatgpt_token(retry))).await?;
-        let konfig = OpenAiKonfig {
-            modell: modell.clone(),
-            max_tokens,
-            abo: true,
-            aufwand: Some(aufwand.clone()),
-            ..OpenAiKonfig::default()
-        };
-        let client = OpenAi::neu(&token, konfig)
-            .map_err(|e| e.to_string())?
-            .mit_verbindung(Some(v.id.clone()))
-            .mit_lebenszeichen(phasen.puls(&kanal))
-            .mit_wiretap(crate::inspektor::http_wiretap());
-        let (denker_modell, denker_bau) = denker_vorbereiten(
+    let geheimnis = if v.art == ART_OPENAI_ABO {
+        Box::pin(bis_abbruch(abbruch, verbindungen::chatgpt_token(retry))).await?
+    } else {
+        Box::pin(bis_abbruch(abbruch, verbindungen::key(&v, retry)))
+            .await?
+            .ok_or(OHNE_KEY)?
+    };
+    let brauche_denker = kontext.pfad.is_none_or(|p| p.brauche_denker);
+    let (denker_modell, denker_bau) = if brauche_denker {
+        denker_vorbereiten(
             &v,
             &modell,
             zweck,
             &daten,
-            Some(&token),
+            Some(&geheimnis),
             #[cfg(feature = "abo-motor")]
             &tutor.abo,
-        );
-        let leitplanken = leitplanken_fuer(&v, &modell, denker_modell.is_some());
-        drop(token);
-        return Box::pin(api_frage(
-            &client,
-            tutor,
-            &vault,
-            &modell,
-            &aufwand,
-            &verlauf,
-            &frage,
-            &auftrag,
-            &kontext,
-            &bilder,
-            bild_status,
-            &kanal,
-            abbruch,
-            phasen,
-            live_state.as_deref(),
-            &erste_kachel,
-            zweck,
-            kein_zeige_pdf,
-            &leitplanken,
-            denker_modell.as_deref(),
-            denker_bau,
-        ))
-        .await;
-    }
-    let key = Box::pin(bis_abbruch(abbruch, verbindungen::key(&v, retry)))
-        .await?
-        .ok_or(OHNE_KEY)?;
-    let (denker_modell, denker_bau) = denker_vorbereiten(
-        &v,
-        &modell,
-        zweck,
-        &daten,
-        Some(&key),
-        #[cfg(feature = "abo-motor")]
-        &tutor.abo,
-    );
+        )
+    } else {
+        (None, None)
+    };
     let leitplanken = leitplanken_fuer(&v, &modell, denker_modell.is_some());
-    if v.art == ART_OPENAI_API || v.art == ART_OPENROUTER {
-        let client = if v.art == ART_OPENROUTER {
-            let konfig = OpenAiKonfig {
+    let aufruf = ApiRunde {
+        tutor,
+        vault: &vault,
+        modell: &modell,
+        aufwand: &aufwand,
+        verlauf: &verlauf,
+        frage: &frage,
+        auftrag: &auftrag,
+        kontext: &kontext,
+        bilder: &bilder,
+        bild_status,
+        kanal: &kanal,
+        abbruch,
+        phasen,
+        live: live_state.as_deref(),
+        erste_kachel: &erste_kachel,
+        zweck,
+        kein_zeige_pdf,
+        leitplanken: &leitplanken,
+        denker_modell: denker_modell.as_deref(),
+        denker_bau,
+    };
+    match v.art.as_str() {
+        ART_OPENAI_ABO | ART_OPENAI_API | ART_OPENROUTER => {
+            let client = baue_openai_client(
+                &v,
+                &geheimnis,
+                &modell,
+                &aufwand,
                 max_tokens,
-                aufwand: Some(aufwand.clone()),
-                ..OpenAiKonfig::openrouter(modell.clone())
-            };
-            OpenAi::openrouter(&key, konfig)
-        } else {
-            let konfig = OpenAiKonfig {
+                &vault,
+                &kanal,
+                &erste_kachel,
+                phasen,
+            )?;
+            drop(geheimnis);
+            aufruf.ausfuehren(&client).await
+        }
+        ART_GOOGLE_API => {
+            let konfig = GeminiKonfig {
                 modell: modell.clone(),
                 max_tokens,
                 aufwand: Some(aufwand.clone()),
-                ..OpenAiKonfig::default()
+                ..GeminiKonfig::default()
             };
-            OpenAi::neu(&key, konfig)
+            let client = Gemini::neu(&geheimnis, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()))
+                .mit_lebenszeichen(phasen.puls(&kanal))
+                .mit_wiretap(crate::inspektor::http_wiretap());
+            drop(geheimnis);
+            aufruf.ausfuehren(&client).await
         }
-        .map_err(|e| e.to_string())?
-        .mit_verbindung(Some(v.id.clone()))
-        .mit_lebenszeichen(phasen.puls(&kanal))
-        .mit_wiretap(crate::inspektor::http_wiretap());
-        drop(key);
-        return Box::pin(api_frage(
-            &client,
-            tutor,
-            &vault,
-            &modell,
-            &aufwand,
-            &verlauf,
-            &frage,
-            &auftrag,
-            &kontext,
-            &bilder,
-            bild_status,
-            &kanal,
-            abbruch,
-            phasen,
-            live_state.as_deref(),
-            &erste_kachel,
-            zweck,
-            kein_zeige_pdf,
-            &leitplanken,
-            denker_modell.as_deref(),
-            denker_bau,
-        ))
-        .await;
+        _ => {
+            let konfig = Konfig {
+                modell: modell.clone(),
+                max_tokens,
+                aufwand: aufwand.clone(),
+                ..Konfig::default()
+            };
+            let client = Client::neu(&geheimnis, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()))
+                .mit_vorab(vorab_ueber_api(
+                    &vault,
+                    &kanal,
+                    std::sync::Arc::clone(&erste_kachel),
+                ))
+                .mit_lebenszeichen(phasen.puls(&kanal))
+                .mit_wiretap(crate::inspektor::http_wiretap());
+            drop(geheimnis);
+            aufruf.ausfuehren(&client).await
+        }
     }
-    if v.art == ART_GOOGLE_API {
-        let konfig = GeminiKonfig {
-            modell: modell.clone(),
-            max_tokens,
-            aufwand: Some(aufwand.clone()),
-            ..GeminiKonfig::default()
-        };
-        let client = Gemini::neu(&key, konfig)
-            .map_err(|e| e.to_string())?
-            .mit_verbindung(Some(v.id.clone()))
-            .mit_lebenszeichen(phasen.puls(&kanal))
-            .mit_wiretap(crate::inspektor::http_wiretap());
-        drop(key);
-        return Box::pin(api_frage(
-            &client,
-            tutor,
-            &vault,
-            &modell,
-            &aufwand,
-            &verlauf,
-            &frage,
-            &auftrag,
-            &kontext,
-            &bilder,
-            bild_status,
-            &kanal,
-            abbruch,
-            phasen,
-            live_state.as_deref(),
-            &erste_kachel,
-            zweck,
-            kein_zeige_pdf,
-            &leitplanken,
-            denker_modell.as_deref(),
-            denker_bau,
-        ))
-        .await;
-    }
-    let konfig = Konfig {
-        modell: modell.clone(),
-        max_tokens,
-        aufwand: aufwand.clone(),
-        ..Konfig::default()
-    };
-    let client = Client::neu(&key, konfig)
-        .map_err(|e| e.to_string())?
-        .mit_verbindung(Some(v.id.clone()))
-        .mit_vorab(vorab_ueber_api(
-            &vault,
-            &kanal,
-            std::sync::Arc::clone(&erste_kachel),
-        ))
-        .mit_lebenszeichen(phasen.puls(&kanal))
-        .mit_wiretap(crate::inspektor::http_wiretap());
-    drop(key);
-    Box::pin(api_frage(
-        &client,
-        tutor,
-        &vault,
-        &modell,
-        &aufwand,
-        &verlauf,
-        &frage,
-        &auftrag,
-        &kontext,
-        &bilder,
-        bild_status,
-        &kanal,
-        abbruch,
-        phasen,
-        live_state.as_deref(),
-        &erste_kachel,
-        zweck,
-        kein_zeige_pdf,
-        &leitplanken,
-        denker_modell.as_deref(),
-        denker_bau,
-    ))
-    .await
 }
 
 /// PA3: a turn of the conversation takes the skills of where he is (`skills::fuer_brett`),
@@ -1786,11 +1912,10 @@ where
     };
     let plan_pflicht = zweck == Zweck::Vorbereiten && auftrag.is_empty();
     // In the lesson the bar responds; the free tutor only gets the recent lesson line.
-    let (mut text, skript_hinweis) =
-        runden_kontext_mit_skript(vault, kontext, auftrag, jetzt, bild_status);
+    let mut rk = runden_kontext_mit_skript(vault, kontext, auftrag, jetzt, bild_status);
     let datei = datei_inhalt(vault, kontext, zweck);
     if let Some((datei_text, _)) = &datei {
-        text.push_str(datei_text);
+        rk.text.push_str(datei_text);
     }
     if let Some(l) = live {
         l.merke_kontext();
@@ -1829,7 +1954,7 @@ where
         vault,
         kontext,
         zweck,
-        skript_hinweis
+        rk.skript_hinweis
             .as_ref()
             .map(|(c, s)| (c.as_str(), s.as_str())),
         datei.as_ref().map(|(t, g)| (t.as_str(), *g)),
@@ -1842,6 +1967,7 @@ where
     let mut a = bis_abbruch(abbruch, async {
         let optionen = FreiOptionen {
             aufwand: Some(aufwand),
+            system_skript_kontext: &rk.system_skript_kontext,
             system_zusatz: &system_zusatz,
             zusatz_werkzeug: denker
                 .as_mut()
@@ -1856,7 +1982,7 @@ where
                 vault,
                 &mut kasten,
                 &wahl,
-                &text,
+                &rk.text,
                 verlauf,
                 frage,
                 bilder,
@@ -1870,7 +1996,7 @@ where
                 vault,
                 &mut kasten,
                 &wahl,
-                &text,
+                &rk.text,
                 verlauf,
                 frage,
                 bilder,
@@ -2332,10 +2458,12 @@ pub async fn tutor_blatt_eintragen(
 }
 
 /// Limit the Decision-Router to free-mode turns with an active whiteboard/board context;
-/// other views, short replies, `WEITER_BLOCK`, preparation, and builds never use tile templates.
+/// other views, short replies, `WEITER_BLOCK`, fastpath (`!pfad.brauche_router`), preparation,
+/// and builds never use tile templates.
 fn router_noetig(k: &FreiKontext, zweck: Zweck, frage: &str) -> bool {
     zweck == Zweck::Gespraech
         && !k.schnell
+        && k.pfad.is_none_or(|p| p.brauche_router)
         && k.vorlage_empfehlung.is_none()
         && !lern_core::dialog::ist_weiter_block_auftrag(frage)
         && frage.trim().len() >= 8

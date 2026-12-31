@@ -293,6 +293,7 @@ fn the_open_text_file_goes_along_with_a_free_question() {
             &skills::NutzerGedaechtnis::default(),
             "",
             "",
+            "",
             None,
             &[datei_austausch_aus(&datei_text)],
             "Was steht da?",
@@ -3884,6 +3885,13 @@ fn canary_d1b_live_tutor_wires_didaktik_policy_guardrails_and_pc1_context() {
         "Normalsprache → Physiksprache",
         "<= 120 Wörter",
         "Pseudofragen",
+    ] {
+        assert!(
+            user_text.contains(marker),
+            "missing {marker:?} in {user_text}"
+        );
+    }
+    for marker in [
         "Notations-Delta",
         "U statt V",
         "2 Brechung",
@@ -3891,8 +3899,12 @@ fn canary_d1b_live_tutor_wires_didaktik_policy_guardrails_and_pc1_context() {
         "Snellius",
     ] {
         assert!(
-            user_text.contains(marker),
-            "missing {marker:?} in {user_text}"
+            sys.contains(marker),
+            "missing stable script marker {marker:?} in cached system: {sys}"
+        );
+        assert!(
+            !user_text.contains(marker),
+            "stable script marker {marker:?} must not pollute volatile user turn: {user_text}"
         );
     }
 
@@ -3907,6 +3919,7 @@ fn canary_d1b_live_tutor_wires_didaktik_policy_guardrails_and_pc1_context() {
             &skills::waehle(skills::FREI),
             "",
             &skills::NutzerGedaechtnis::default(),
+            "",
             "",
             "",
             Some(&d_live),
@@ -4930,15 +4943,26 @@ fn dateien_takes_the_cortex_of_the_open_file() {
         ..FreiKontext::default()
     };
     let optik = offen("19-Optik/Notiz.md");
-    let (text, skript) = runden_kontext_mit_skript(&v, &optik, "Was ist n?", jetzt, None);
+    let rk = runden_kontext_mit_skript(&v, &optik, "Was ist n?", jetzt, None);
     assert!(
-        text.starts_with("Ansicht: dateien\nAktives Fach: 19-Optik\n"),
-        "{text}"
+        rk.text
+            .starts_with("Ansicht: dateien\nAktives Fach: 19-Optik\n"),
+        "{}",
+        rk.text
     );
-    assert!(text.contains("ħ = c = 1"), "{text}");
-    assert!(text.contains("- n: Brechungsindex"), "{text}");
-    assert_eq!(skript.unwrap().0, "19-Optik");
-    let regeln = skills::gemerkt_fuer_kontext(&v, &text).cortex_regeln;
+    assert!(
+        rk.system_skript_kontext.contains("ħ = c = 1"),
+        "{}",
+        rk.system_skript_kontext
+    );
+    assert!(
+        rk.system_skript_kontext.contains("- n: Brechungsindex"),
+        "{}",
+        rk.system_skript_kontext
+    );
+    assert!(!rk.text.contains("ħ = c = 1"), "{}", rk.text);
+    assert_eq!(rk.skript_hinweis.unwrap().0, "19-Optik");
+    let regeln = skills::gemerkt_fuer_kontext(&v, &rk.text).cortex_regeln;
     assert_eq!(regeln, ["Erst ein Strahlendiagramm zeigen."]);
 
     let fremd = id(&v, "07-Mechanik/Notiz.md");
@@ -4968,18 +4992,36 @@ fn dateien_takes_the_cortex_of_the_open_file() {
         ..Default::default()
     };
     lern_core::buehne::zustand_schreiben(&v, &z, jetzt).unwrap();
-    let text = frage_kontext(&v, &pdf, jetzt);
-    assert!(text.contains("Aktives Fach: 19-Optik\n"), "{text}");
-    assert!(text.contains("ħ = c = 1"), "{text}");
+    let pdf_rk = frage_kontext_mit_skript(&v, &pdf, jetzt, None);
+    assert!(
+        pdf_rk.text.contains("Aktives Fach: 19-Optik\n"),
+        "{}",
+        pdf_rk.text
+    );
+    assert!(
+        pdf_rk.system_skript_kontext.contains("ħ = c = 1"),
+        "{}",
+        pdf_rk.system_skript_kontext
+    );
     assert!(!liest(&fachgrenze(&v, &pdf, ""), &v, &fremd));
 
     // No Cortex: as before, whatever the name of the file says.
     for pfad in ["Lose.md", "Aktives Fach: 07-Mechanik.md"] {
         let k = offen(pfad);
         assert_eq!(fachgrenze(&v, &k, ""), Fachgrenze::default(), "{pfad}");
-        let text = frage_kontext(&v, &k, jetzt);
-        assert_eq!(skills::cortex_aus_kontext(&v, &text), None, "{text}");
-        assert!(!text.contains("Einheitensystem"), "{text}");
+        let rk = frage_kontext_mit_skript(&v, &k, jetzt, None);
+        assert_eq!(
+            skills::cortex_aus_kontext(&v, &rk.text),
+            None,
+            "{}",
+            rk.text
+        );
+        assert!(!rk.text.contains("Einheitensystem"), "{}", rk.text);
+        assert!(
+            !rk.system_skript_kontext.contains("Einheitensystem"),
+            "{}",
+            rk.system_skript_kontext
+        );
         assert!(liest(&fachgrenze(&v, &k, ""), &v, &fremd));
     }
 
@@ -5028,10 +5070,15 @@ fn preparing_carries_the_cortex_of_the_wish() {
     };
     let fremd = id(&v, "07-Mechanik/Kreisel.pdf");
     let optik = k(Some("19-Optik"));
-    let text = runden_kontext(&v, &optik, "", jetzt);
-    assert!(text.contains("Aktives Fach: 19-Optik\n"), "{text}");
-    assert!(!text.contains("Einheitensystem"), "{text}");
-    let regeln = skills::gemerkt_fuer_kontext(&v, &text).cortex_regeln;
+    let rk = runden_kontext_mit_skript(&v, &optik, "", jetzt, None);
+    assert!(rk.text.contains("Aktives Fach: 19-Optik\n"), "{}", rk.text);
+    assert!(!rk.text.contains("Einheitensystem"), "{}", rk.text);
+    assert!(
+        !rk.system_skript_kontext.contains("Einheitensystem"),
+        "{}",
+        rk.system_skript_kontext
+    );
+    let regeln = skills::gemerkt_fuer_kontext(&v, &rk.text).cortex_regeln;
     assert_eq!(regeln, ["Erst ein Strahlendiagramm zeigen."]);
     let g = fachgrenze(&v, &optik, "");
     assert!(!liest(&g, &v, &fremd));
@@ -5074,4 +5121,350 @@ fn skill_namen_trims_preparing_and_building_to_pa3_sets() {
         skill_namen(&v, &mit_blatt, Zweck::Bauen),
         skills::fuer_bauen()
     );
+}
+
+/// Karte 3355 (SP-05.1): fastpath turns (`pfad.mini_kontext`) skip passive whiteboard image
+/// uploads, avoid false `Aufwand::Medium` upgrades, skip the Decision-Router, hide `heute` and
+/// `vorbereitungen_zeilen`, disable `denker`, and cap `verlauf` to `MINI_MAX_VERLAUF` (6).
+#[test]
+fn sp05_fastpath_skips_passive_board_images_router_heute_vorbereitungen_and_caps_verlauf() {
+    let (_d, v) = vault();
+    let abend = DateTime::parse_from_rfc3339("2026-11-26T21:40:00+01:00").unwrap();
+    let morgens = DateTime::parse_from_rfc3339("2026-11-27T08:00:00+01:00").unwrap();
+    lern_core::heute::abend_abschliessen(&v, abend, Some("Warum springt die Phase?")).unwrap();
+
+    let brett = bretter::anlegen(&v, "Optik", None, None, None).unwrap().id;
+    let bild_pfad = bretter::bild_ablegen(&v, &test_png(64)).unwrap();
+    let lege = serde_json::json!({
+        "art": "brett_lege",
+        "wer": "ich",
+        "element": {"art": "bild", "id": "b1", "pfad": bild_pfad, "x": 0, "y": 0}
+    });
+    bretter::anhaengen(&v, &brett, lege.as_object().unwrap().clone(), morgens).unwrap();
+    bretter::vorbereitung::beginne(
+        &v,
+        &Id::new().to_string(),
+        bretter::vorbereitung::Was::Lektion,
+        serde_json::json!({"was": "Beugung"}),
+        crate::tutor_lektion::prozess(),
+        morgens,
+    )
+    .unwrap();
+
+    let mut k = FreiKontext {
+        ansicht: TUTOR.into(),
+        brett: Some(BrettSicht {
+            id: brett,
+            schritt: None,
+            schritte: 0,
+            kisten: Default::default(),
+        }),
+        ..FreiKontext::default()
+    };
+
+    // Short lookup without explicit images -> fastpath (`mini_kontext`, no router, no denker).
+    let kurz_frage = "Was heißt α?";
+    let pfad = pfad_fuer_runde(&k, Zweck::Gespraech, true, kurz_frage, false).unwrap();
+    assert!(pfad.schnell);
+    assert!(pfad.mini_kontext);
+    assert!(!pfad.brauche_router);
+    assert!(!pfad.brauche_denker);
+    assert_eq!(pfad.aufwand, lern_agent::aufwand::Aufwand::Minimal);
+    k.pfad = Some(pfad);
+
+    // Passive board image is skipped on `mini_kontext`: no Vision upload, no status entry.
+    let mut bilder = Vec::new();
+    let status = lade_brett_bilder_wenn_noetig(&v, &k, Zweck::Gespraech, None, &mut bilder);
+    assert!(bilder.is_empty(), "fastpath must skip passive board images");
+    assert!(status.is_empty());
+    assert!(!router_noetig(&k, Zweck::Gespraech, kurz_frage));
+
+    // Effort stays `minimal` on Google API and `low` on OpenAI/Anthropic (never false `medium`).
+    let mk_v = |art: &str| Verbindung {
+        id: art.into(),
+        name: art.into(),
+        art: art.into(),
+        modelle: lern_core::verbindungen::Modelle::default(),
+        schluessel: None,
+        rest: Default::default(),
+    };
+    let auto = verbindungen::FREI_AUFWAND_AUTO;
+    assert_eq!(
+        aufwand_fuer_runde(
+            &mk_v(ART_GOOGLE_API),
+            &k,
+            Zweck::Gespraech,
+            auto,
+            kurz_frage,
+            false
+        ),
+        "minimal"
+    );
+    assert_eq!(
+        aufwand_fuer_runde(
+            &mk_v(ART_OPENAI_API),
+            &k,
+            Zweck::Gespraech,
+            auto,
+            kurz_frage,
+            false
+        ),
+        "low"
+    );
+
+    // Mini context omits `heute` startfrage and `vorbereitungen_zeilen`.
+    let mini_rk = runden_kontext_mit_skript(&v, &k, kurz_frage, morgens, Some(&status));
+    assert!(
+        !mini_rk.text.contains("Startfrage vom letzten Abschluss"),
+        "{}",
+        mini_rk.text
+    );
+    assert!(
+        !mini_rk.text.contains("Lektion „Beugung“"),
+        "{}",
+        mini_rk.text
+    );
+
+    // Full path loads passive board images when needed and includes `heute` + `vorbereitungen`.
+    let voll_frage = "Erkläre mir die vollständige Herleitung der Wellengleichung";
+    let voll_pfad = pfad_fuer_runde(&k, Zweck::Gespraech, true, voll_frage, false).unwrap();
+    assert!(!voll_pfad.mini_kontext);
+    assert!(voll_pfad.brauche_router);
+    assert!(voll_pfad.brauche_denker);
+    k.pfad = Some(voll_pfad);
+    let voll_status = lade_brett_bilder_wenn_noetig(&v, &k, Zweck::Gespraech, None, &mut bilder);
+    assert_eq!(bilder.len(), 1, "full path still attaches board image");
+    assert!(voll_status.contains_key("b1"));
+    assert!(router_noetig(&k, Zweck::Gespraech, voll_frage));
+    let voll_rk = runden_kontext_mit_skript(&v, &k, voll_frage, morgens, Some(&voll_status));
+    assert!(
+        voll_rk.text.contains("Startfrage vom letzten Abschluss"),
+        "{}",
+        voll_rk.text
+    );
+    assert!(
+        voll_rk.text.contains("Lektion „Beugung“"),
+        "{}",
+        voll_rk.text
+    );
+
+    // Explicit image forces full path even on a short lookup.
+    let mit_bild = pfad_fuer_runde(&k, Zweck::Gespraech, true, kurz_frage, true).unwrap();
+    assert!(!mit_bild.mini_kontext);
+    assert_eq!(mit_bild.aufwand, lern_agent::aufwand::Aufwand::Medium);
+
+    // History cap on mini_kontext keeps only the last 6 exchanges.
+    let lang: Vec<ChatAustausch> = (0..10)
+        .map(|i| ChatAustausch {
+            frage: format!("F{i}"),
+            antwort: format!("A{i}"),
+            meldung: None,
+        })
+        .collect();
+    let kurz_verlauf = fuer_modell_mit_limit(&lang, MINI_MAX_VERLAUF);
+    assert_eq!(kurz_verlauf.len(), 6);
+    assert_eq!(kurz_verlauf[0].frage, "F4");
+    assert_eq!(kurz_verlauf[5].frage, "F9");
+}
+
+/// Karte 3355 (SP-05.3): side-branch questions in a running lesson propagate `SeitenastKontext`,
+/// set `RegieModus::ZwischenfrageSeitenast` without advancing the main turn counter, and preserve
+/// professor notation via `system_skript_kontext` even on the fastpath (`mini_kontext`).
+#[test]
+fn sp05_seitenast_sets_zwischenfrage_modus_without_advancing_turn_counter_and_keeps_prof_notation()
+{
+    let (_d, _dr, v, _id) = zwei_cortexe();
+    let jetzt = Local::now().fixed_offset();
+    let brett = bretter::whiteboards::anlegen(&v, "19-Optik", jetzt).unwrap();
+    let plan_id = Id::new().to_string();
+    for e in [
+        serde_json::json!({
+            "art": "wb_plan",
+            "brett": brett.id,
+            "plan": plan_id,
+            "ablauf": "lektion",
+            "schritte": [{"titel": "Brechung"}, {"titel": "Totalreflexion"}],
+        }),
+        serde_json::json!({
+            "art": "wb_schritt",
+            "brett": brett.id,
+            "plan": plan_id,
+            "schritt": 0,
+        }),
+    ] {
+        bretter::protokoll::schreibe(&v, e.as_object().unwrap().clone(), jetzt).unwrap();
+    }
+    let kachel = Id::new().to_string();
+    let lege = serde_json::json!({
+        "art": "brett_lege",
+        "wer": "tutor",
+        "element": {
+            "art": "rechnung",
+            "id": kachel,
+            "x": 0,
+            "y": 0,
+            "zeilen": [{"herkunft": "hergeleitet", "links": "$a$", "rechts": "$b$"}]
+        }
+    });
+    bretter::anhaengen(&v, &brett.id, lege.as_object().unwrap().clone(), jetzt).unwrap();
+    let block = serde_json::json!({
+        "art": "wb_block",
+        "brett": brett.id,
+        "block": Id::new().to_string(),
+        "kacheln": [kachel],
+        "schritte": [{"kachel": kachel, "satz": "Los."}],
+    });
+    bretter::protokoll::schreibe(&v, block.as_object().unwrap().clone(), jetzt).unwrap();
+
+    let mut k = FreiKontext {
+        ansicht: TUTOR.into(),
+        brett: Some(BrettSicht {
+            id: brett.id.clone(),
+            schritt: None,
+            schritte: 0,
+            kisten: Default::default(),
+        }),
+        ..FreiKontext::default()
+    };
+    mitten_in_der_lektion(&v, &mut k, "Was heißt n hier?", jetzt);
+    let anker = k
+        .seitenast
+        .as_deref()
+        .expect("mitten_in_der_lektion must capture SeitenastKontext");
+    assert_eq!(anker.schritt_nr, 1);
+    assert_eq!(anker.gesamt, 2);
+    assert_eq!(anker.titel, "Brechung");
+    assert!(anker.prof_notation_behalten);
+    assert!(k
+        .zwischenfrage
+        .as_deref()
+        .is_some_and(|z| z.starts_with(bretter::plan::ZWISCHENFRAGE) && z.contains("Schritt 1/2")));
+
+    // On a free board with 3 prior turns, a side-branch question holds the main turn counter (`zug == 3`)
+    // instead of advancing to `zug == 4`, and switches `regie_modus` to `ZwischenfrageSeitenast`.
+    let verlauf3: Vec<Austausch> = (0..3)
+        .map(|i| Austausch {
+            frage: format!("F{i}"),
+            antwort: format!("A{i}"),
+        })
+        .collect();
+    let frei_normal = FreiKontext {
+        ansicht: TUTOR.into(),
+        ..FreiKontext::default()
+    };
+    let d_normal = didaktik_zustand(
+        &v,
+        &frei_normal,
+        &verlauf3,
+        Some("Weiter"),
+        Zweck::Gespraech,
+    )
+    .unwrap();
+    assert_eq!(d_normal.zug, 4);
+    assert_eq!(
+        d_normal.regie_modus,
+        lern_core::didaktik_policy::RegieModus::Standard
+    );
+
+    let frei_seitenast = FreiKontext {
+        ansicht: TUTOR.into(),
+        zwischenfrage: k.zwischenfrage.clone(),
+        seitenast: k.seitenast.clone(),
+        ..FreiKontext::default()
+    };
+    let d_seitenast = didaktik_zustand(
+        &v,
+        &frei_seitenast,
+        &verlauf3,
+        Some("Was heißt n?"),
+        Zweck::Gespraech,
+    )
+    .unwrap();
+    assert_eq!(
+        d_seitenast.zug, 3,
+        "side-branch question must not advance the main turn counter"
+    );
+    assert_eq!(
+        d_seitenast.regie_modus,
+        lern_core::didaktik_policy::RegieModus::ZwischenfrageSeitenast {
+            schritt_nr: Some(1),
+            gesamt: Some(2),
+            titel: Some("Brechung".into()),
+        }
+    );
+
+    // Prof notation stays in `system_skript_kontext` even when fastpath (`mini_kontext`) is active.
+    k.pfad = pfad_fuer_runde(&k, Zweck::Gespraech, true, "Was heißt n hier?", false);
+    assert!(k.mini_kontext());
+    let rk = runden_kontext_mit_skript(&v, &k, "Was heißt n hier?", jetzt, None);
+    assert!(
+        rk.system_skript_kontext.contains("- n: Brechungsindex"),
+        "{}",
+        rk.system_skript_kontext
+    );
+    assert!(!rk.text.contains("- n: Brechungsindex"), "{}", rk.text);
+}
+
+/// Karte 3355 (SP-05.4): `baue_openai_client` wires `OpenAi::mit_vorab` across OpenAI API,
+/// OpenAI Abo, and OpenRouter, and `BrettLogSnapshot` counts pointer blocks and tile actions in
+/// one protocol scan.
+#[test]
+fn sp05_openai_client_wires_mit_vorab_and_board_snapshot_counts_in_one_pass() {
+    let (_d, v) = vault();
+    let kanal = Channel::new(|_| Ok(()));
+    let erste_kachel = std::sync::Arc::new(ErsteKachel::default());
+    let phasen = Phasen::neu(Instant::now(), 0);
+    for art in [ART_OPENAI_ABO, ART_OPENAI_API, ART_OPENROUTER] {
+        let verb = Verbindung {
+            id: format!("v-{art}"),
+            name: art.into(),
+            art: art.into(),
+            modelle: lern_core::verbindungen::Modelle::default(),
+            schluessel: None,
+            rest: Default::default(),
+        };
+        assert!(
+            baue_openai_client(
+                &verb,
+                "test-secret",
+                "gpt-5.2",
+                "low",
+                1024,
+                &v,
+                &kanal,
+                &erste_kachel,
+                &phasen,
+            )
+            .is_ok(),
+            "baue_openai_client must build for {art}"
+        );
+    }
+
+    let log: Vec<serde_json::Map<String, serde_json::Value>> = vec![
+        serde_json::json!({
+            "art": "wb_block",
+            "schritte": [{"kachel": "k1", "zeiger": []}],
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        serde_json::json!({
+            "art": "wb_block",
+            "schritte": [{"kachel": "k1", "zeiger": [{"ziel": "k1"}]}],
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        serde_json::json!({"art": "wb_kachel", "nummer": 1})
+            .as_object()
+            .unwrap()
+            .clone(),
+        serde_json::json!({"art": "wb_kachel", "nummer": 2})
+            .as_object()
+            .unwrap()
+            .clone(),
+    ];
+    let snap = BrettLogSnapshot::aus_protokoll(&log);
+    assert_eq!(snap.bloecke_mit_zeiger, 1);
+    assert_eq!(snap.kachel_aktionen, 2);
 }

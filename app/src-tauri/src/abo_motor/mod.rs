@@ -460,14 +460,15 @@ pub(crate) fn vorbereitet(
     bilder: &[Foto],
 ) -> std::io::Result<(Vec<String>, String, CliDateien)> {
     vorbereitet_mit_zusatz(
-        modell, aufwand, mcp, wahl, kontext, nutzer, redemenge, "", None, verlauf, frage, bilder,
+        modell, aufwand, mcp, wahl, kontext, nutzer, redemenge, "", "", None, verlauf, frage,
+        bilder,
     )
 }
 
-/// Like [`vorbereitet`], appending deterministic guardrails (`system_zusatz`) to the cached
-/// `--system-prompt-file` while placing per-turn view context (`kontext`) and `# Didaktik-Regie`
-/// (`didaktik`) into the current user turn on stdin so `--system-prompt-file` stays byte-identical
-/// across turns for prompt caching.
+/// Like [`vorbereitet`], placing stable script context (`system_skript_kontext`) and deterministic
+/// guardrails (`system_zusatz`) into the cached `--system-prompt-file` while placing per-turn view
+/// context (`kontext`) and `# Didaktik-Regie` (`didaktik`) into the current user turn on stdin so
+/// `--system-prompt-file` stays byte-identical across turns for prompt caching.
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn vorbereitet_mit_zusatz(
@@ -478,6 +479,7 @@ pub(crate) fn vorbereitet_mit_zusatz(
     kontext: &str,
     nutzer: &skills::NutzerGedaechtnis,
     redemenge: &str,
+    system_skript_kontext: &str,
     system_zusatz: &str,
     didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
     verlauf: &[Austausch],
@@ -494,6 +496,7 @@ pub(crate) fn vorbereitet_mit_zusatz(
         kontext,
         nutzer,
         redemenge,
+        system_skript_kontext,
         system_zusatz,
         didaktik,
         verlauf,
@@ -542,6 +545,7 @@ fn vorbereitet_mit_bericht(
     kontext: &str,
     nutzer: &skills::NutzerGedaechtnis,
     redemenge: &str,
+    system_skript_kontext: &str,
     system_zusatz: &str,
     didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
     verlauf: &[Austausch],
@@ -573,6 +577,13 @@ fn vorbereitet_mit_bericht(
             detail: None,
         });
         system.push_str(redemenge);
+    }
+    let skript_kontext = system_skript_kontext.trim();
+    if !skript_kontext.is_empty() {
+        if !system.is_empty() && !system.ends_with("\n\n") {
+            system.push_str(if system.ends_with('\n') { "\n" } else { "\n\n" });
+        }
+        system.push_str(skript_kontext);
     }
     if !system_zusatz.is_empty() {
         system.push_str(system_zusatz);
@@ -1306,6 +1317,7 @@ pub async fn frage(
     frage: String,
     auftrag: &str,
     kontext: String,
+    system_skript_kontext: &str,
     system_zusatz: &str,
     didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
     mut vorlauf: lern_core::assembler_abgleich::AssemblerVorlauf,
@@ -1395,6 +1407,7 @@ pub async fn frage(
             &kontext,
             &skills::gemerkt_fuer_kontext(&vault, &kontext),
             &redemenge.abschnitt(false),
+            system_skript_kontext,
             &system_zusatz,
             didaktik,
             &verlauf_fuer_cli,

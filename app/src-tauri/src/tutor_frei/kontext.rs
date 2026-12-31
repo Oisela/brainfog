@@ -141,6 +141,24 @@ pub struct FreiKontext {
     /// advances `wb_schritt` before `frage_runde` runs). Set here, never by the window.
     #[serde(skip)]
     pub loesung_freigegeben: bool,
+    /// Deterministic 0-ms fastpath/full-path decision (`lern_agent::aufwand::klassifiziere_pfad`).
+    /// Set here, never by the window.
+    #[serde(skip)]
+    pub pfad: Option<lern_agent::aufwand::PfadEntscheidung>,
+    /// Deterministic return anchor for an active side-branch question in a running lesson.
+    /// Boxed to keep `FreiKontext` and the async turn future small on the stack.
+    #[serde(skip)]
+    pub seitenast: Option<Box<bretter::plan::SeitenastKontext>>,
+    /// Whether the learner explicitly attached an image (upload, pen strokes, or „schau“)
+    /// before passive whiteboard images are considered. Set here, never by the window.
+    #[serde(skip)]
+    pub explizite_bilder: bool,
+}
+
+impl FreiKontext {
+    pub(crate) fn mini_kontext(&self) -> bool {
+        self.pfad.is_some_and(|p| p.mini_kontext)
+    }
 }
 
 pub(super) fn stift_foto(k: &FreiKontext) -> Result<Option<korrektur::Foto>, String> {
@@ -972,6 +990,18 @@ pub(crate) fn sperre_zeige_pdf(kontext: &FreiKontext, ist_getippt: bool, auftrag
         && !pdf_zeigen_gefragt(auftrag)
 }
 
+pub(super) fn begleit_lage_fuer(k: &FreiKontext, frage: &str, frei: bool) -> Option<Box<Begleit>> {
+    if k.ansicht != TUTOR || !frei {
+        return None;
+    }
+    let mut b = (*k.begleit.clone()?).sauber()?;
+    // Only his own words lift a rule, never the quoted file.
+    let worte = bretter::begleit::eigene_worte(frage);
+    b.anderes = pdf_zeigen_gefragt(&worte);
+    b.lektion = bretter::begleit::lektion_gefragt(&worte);
+    Some(Box::new(b))
+}
+
 /// Learning beside a file (0.9, WBB3): his own question on the page "Tutor", with no lesson,
 /// exercise or open question on the board. Then its rules hold in place of
 /// [`sperre_zeige_pdf`], and what he asks for himself lifts them.
@@ -982,15 +1012,7 @@ pub(crate) fn begleit_lage(
     getippt: bool,
     zweck: Zweck,
 ) -> Option<Box<Begleit>> {
-    if k.ansicht != TUTOR || !freie_lage(vault, k, frage, getippt, zweck) {
-        return None;
-    }
-    let mut b = (*k.begleit.clone()?).sauber()?;
-    // Only his own words lift a rule, never the quoted file.
-    let worte = bretter::begleit::eigene_worte(frage);
-    b.anderes = pdf_zeigen_gefragt(&worte);
-    b.lektion = bretter::begleit::lektion_gefragt(&worte);
-    Some(Box::new(b))
+    begleit_lage_fuer(k, frage, freie_lage(vault, k, frage, getippt, zweck))
 }
 
 /// The view of the Explorer: there the tutor starts from the files, not from a lesson.
@@ -1385,13 +1407,21 @@ pub(crate) fn frage_kontext(
     frage_kontext_mit(vault, k, jetzt, None)
 }
 
+/// Split turn context: volatile per-turn view text (user turn) + stable script/notation
+/// context (cached system prefix) + `(cortex, skript)` metadata for Glasbox accounting.
+pub(super) struct RundenKontext {
+    pub(super) text: String,
+    pub(super) system_skript_kontext: String,
+    pub(super) skript_hinweis: Option<(String, String)>,
+}
+
 pub(super) fn frage_kontext_mit(
     vault: &Vault,
     k: &FreiKontext,
     jetzt: DateTime<FixedOffset>,
     bild_status: Option<&BrettBildStatus>,
 ) -> String {
-    frage_kontext_mit_skript(vault, k, jetzt, bild_status).0
+    frage_kontext_mit_skript(vault, k, jetzt, bild_status).text
 }
 
 pub(super) fn frage_kontext_mit_skript(
@@ -1399,8 +1429,9 @@ pub(super) fn frage_kontext_mit_skript(
     k: &FreiKontext,
     jetzt: DateTime<FixedOffset>,
     bild_status: Option<&BrettBildStatus>,
-) -> (String, Option<(String, String)>) {
+) -> RundenKontext {
     let mut text = kontext_text_mit(vault, k, jetzt, bild_status);
+    let mut system_skript_kontext = String::new();
     let mut skript_hinweis: Option<(String, String)> = None;
     if matches!(k.ansicht.as_str(), EXPLORER | TUTOR) {
         if let Some(b) = &k.begleit {
@@ -1413,22 +1444,25 @@ pub(super) fn frage_kontext_mit_skript(
         }
     }
     // The order of a preparation carries all of it already (`cortex::fuer_tutor_nach_name`).
+    // Stable script TOC and session notation brief stay in the cached system prefix, never in
+    // the volatile user turn, so prompt caches stay warm across turns (Karte 3355).
     let im_auftrag = k.grenze.as_ref().is_some_and(|g| g.streng);
     let cortex = skills::cortex_aus_kontext(vault, &text).filter(|_| !im_auftrag);
     if let Some(cortex) = cortex.as_deref() {
         if let Ok(Some(skript)) = lern_core::cortex::skript_hinweis_fuer_tutor(vault, cortex) {
-            text.push('\n');
-            text.push_str(&skript);
+            system_skript_kontext.push_str(&skript);
             skript_hinweis = Some((cortex.to_string(), skript));
         }
         if let Some(brief) = lern_core::sitzung_steckbrief::klartext_fuer_tutor(vault, Some(cortex))
         {
-            text.push('\n');
-            text.push_str(&brief);
-            text.push('\n');
+            if !system_skript_kontext.is_empty() && !system_skript_kontext.ends_with('\n') {
+                system_skript_kontext.push('\n');
+            }
+            system_skript_kontext.push_str(&brief);
+            system_skript_kontext.push('\n');
         }
     }
-    if k.ansicht != EXPLORER {
+    if k.ansicht != EXPLORER && !k.mini_kontext() {
         let heute = lern_core::heute::heute(vault, jetzt).ok();
         if let Some(satz) = heute.as_ref().and_then(|h| h.startfrage.as_ref()) {
             text.push_str(&format!("Startfrage vom letzten Abschluss: {satz}\n"));
@@ -1461,7 +1495,11 @@ pub(super) fn frage_kontext_mit_skript(
         text.push('\n');
         text.push_str(&z);
     }
-    (text, skript_hinweis)
+    RundenKontext {
+        text,
+        system_skript_kontext,
+        skript_hinweis,
+    }
 }
 
 /// What the core reads a kind from: only a question he typed, never an order of the core for a
@@ -1491,7 +1529,7 @@ pub(super) fn runden_kontext(
     frage: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> String {
-    runden_kontext_mit_skript(vault, k, frage, jetzt, None).0
+    runden_kontext_mit_skript(vault, k, frage, jetzt, None).text
 }
 
 pub(super) fn runden_kontext_mit_skript(
@@ -1500,16 +1538,16 @@ pub(super) fn runden_kontext_mit_skript(
     frage: &str,
     jetzt: DateTime<FixedOffset>,
     bild_status: Option<&BrettBildStatus>,
-) -> (String, Option<(String, String)>) {
-    let (mut text, skript_hinweis) = frage_kontext_mit_skript(vault, k, jetzt, bild_status);
+) -> RundenKontext {
+    let mut rk = frage_kontext_mit_skript(vault, k, jetzt, bild_status);
     // Not for an order of the core: the round that prepares must not read that it already runs.
-    if !frage.is_empty() {
-        text.push_str(&vorbereitungen_zeilen(vault, jetzt));
+    if !frage.is_empty() && !k.mini_kontext() {
+        rk.text.push_str(&vorbereitungen_zeilen(vault, jetzt));
     }
     if k.ansicht == TUTOR && !k.schnell {
-        text.push_str(&bretter::arten::auftrag_hinweis(frage));
+        rk.text.push_str(&bretter::arten::auftrag_hinweis(frage));
     }
-    (text, skript_hinweis)
+    rk
 }
 
 /// The text of the open `.md`/`.tex` file plus whether it was truncated (`gekuerzt`), so the tutor
@@ -1605,8 +1643,18 @@ pub(crate) fn didaktik_zustand(
                 .map(|o| o.titel().to_string())
         })
         .unwrap_or_default();
-    let mut state =
-        lern_core::didaktik_policy::zustand_fuer_brett(vault, brett_id, &thema, verlauf.len());
+    let ist_seitenast = kontext.zwischenfrage.is_some() || kontext.seitenast.is_some();
+    let zuege = if ist_seitenast {
+        verlauf.len().saturating_sub(1)
+    } else {
+        verlauf.len()
+    };
+    let mut state = lern_core::didaktik_policy::zustand_fuer_brett(vault, brett_id, &thema, zuege);
+    if let Some(anker) = kontext.seitenast.as_deref() {
+        state.setze_zwischenfrage_seitenast(Some(anker));
+    } else if kontext.zwischenfrage.is_some() && !state.ist_zwischenfrage_seitenast() {
+        state.setze_zwischenfrage_seitenast(None);
+    }
     state.pruefe_verlauf_blockade(
         verlauf
             .iter()
@@ -1818,9 +1866,9 @@ pub(crate) fn baue_assembler_vorlauf(
         .map(|o| o.titel().to_string())
         .unwrap_or_default();
 
-    // `skript_hinweis` and `datei` are transmitted inside `aktueller_zug` (API) or
-    // `aktueller_zug`/`verlauf` (Abo), never as a separate prefix block between `system` and
-    // `verlauf`, so `skript_text` stays empty to avoid double-counting and false prefix breaks.
+    // Stable script TOC/notation goes into `system` (`FreiOptionen.system_skript_kontext` /
+    // `abo_motor::vorbereitet_mit_bericht`), and `datei` goes into `aktueller_zug`/`verlauf`, so
+    // `skript_text` stays empty to avoid double-counting and false prefix breaks.
     AssemblerVorlauf {
         skript_text: String::new(),
         kandidaten,
