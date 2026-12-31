@@ -5138,10 +5138,11 @@ fn sp05_fastpath_skips_passive_board_images_router_heute_vorbereitungen_and_caps
 
     let brett = bretter::anlegen(&v, "Optik", None, None, None).unwrap().id;
     let bild_pfad = bretter::bild_ablegen(&v, &test_png(64)).unwrap();
+    let bild_id = Id::new().to_string();
     let lege = serde_json::json!({
         "art": "brett_lege",
         "wer": "ich",
-        "element": {"art": "bild", "id": "b1", "pfad": bild_pfad, "x": 0, "y": 0}
+        "element": {"art": "bild", "id": bild_id, "pfad": bild_pfad, "x": 0, "y": 0, "b": 30, "h": 20}
     });
     bretter::anhaengen(&v, &brett, lege.as_object().unwrap().clone(), morgens).unwrap();
     bretter::vorbereitung::beginne(
@@ -5237,7 +5238,7 @@ fn sp05_fastpath_skips_passive_board_images_router_heute_vorbereitungen_and_caps
     k.pfad = Some(voll_pfad);
     let voll_status = lade_brett_bilder_wenn_noetig(&v, &k, Zweck::Gespraech, None, &mut bilder);
     assert_eq!(bilder.len(), 1, "full path still attaches board image");
-    assert!(voll_status.contains_key("b1"));
+    assert!(voll_status.contains_key(&bild_id));
     assert!(router_noetig(&k, Zweck::Gespraech, voll_frage));
     let voll_rk = runden_kontext_mit_skript(&v, &k, voll_frage, morgens, Some(&voll_status));
     assert!(
