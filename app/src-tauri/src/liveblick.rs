@@ -299,9 +299,14 @@ pub async fn liveblick_starten(
     .await
 }
 
+/// Clears any active Liveblick session on vault switch, backup restore, or app exit.
+pub(crate) fn stoppen() {
+    *sitzung() = None;
+}
+
 #[tauri::command]
 pub async fn liveblick_stoppen() {
-    *sitzung() = None;
+    stoppen();
 }
 
 #[tauri::command]
@@ -704,5 +709,13 @@ mod tests {
             fenster_ziel_fuer("unbekannt", "en").err().unwrap(),
             "Unknown Live View window."
         );
+    }
+
+    #[test]
+    fn stoppen_clears_global_sitzung() {
+        starten(&mut sitzung(), Quelle::Blatt, None).unwrap();
+        assert!(sitzung().is_some());
+        stoppen();
+        assert!(sitzung().is_none());
     }
 }

@@ -641,10 +641,11 @@ async fn wiederherstellen_und_wachen<R: tauri::Runtime>(
     .await
     .map_err(|e| e.to_string())
     .and_then(|r| r);
-    // Restart the watcher (including initial `refresh()`) whenever an intact vault is active —
-    // both after a successful restore and after a rollback to the previous vault.
+    // Restart all vault watchers (including index watcher & initial `refresh()`) whenever an
+    // intact vault is active — both after a successful restore and after a rollback.
     if let Ok(v) = aktueller_vault(&tauri::Manager::state::<AppState>(app)) {
-        crate::index_wache_starten(app, v);
+        crate::vault_wachen_starten(app, &v);
+        crate::sicherung::auto_sync_starten(app, v);
     }
     ergebnis
 }
@@ -661,7 +662,6 @@ pub async fn backup_wiederherstellen(
     let w = wiederherstellen_und_wachen(&app, datei, basis, pfad).await?;
     // The exchanges belong to a lesson of the state before.
     tutor.vergiss();
-    crate::brett::wache_beenden(&app);
     Ok(w)
 }
 
@@ -1536,5 +1536,106 @@ mod tests {
         assert!(hintergrund.is_none());
         assert!(!bericht.neue_version);
         assert_eq!(bericht.befund, None);
+    }
+
+    #[test]
+    fn backup_wiederherstellen_aus_geschlossenem_vault_startet_alle_wachen_neu() {
+        use tauri::Manager;
+
+        let u = umgebung();
+        git(&u.root, &["init", "-q", "-b", "main"]);
+        git(&u.root, &["add", "-A"]);
+        git(&u.root, &["commit", "-q", "-m", "eins"]);
+
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        app.manage(crate::buehne::BuehneState::default());
+        app.manage(crate::datei_edit::DateiEditState::default());
+        app.manage(crate::brett::BrettState::default());
+        app.manage(crate::tutor::AusgabenWacheState::default());
+        app.manage(crate::sicherung::AutoSync::default());
+        let handle = app.handle();
+        let state = handle.state::<AppState>();
+
+        open_vault(&state, &u.root).unwrap();
+        let backup = crate::sicherung::backup_jetzt_in(&state, &u.basis).unwrap();
+        let sicherung_ordner =
+            crate::sicherung::auto_ordner(&u.basis, &aktueller_vault(&state).unwrap(), "de")
+                .unwrap();
+        let mut stand = UpdateStand::lade(&u.datei);
+        stand.vault = Some(VaultOrt {
+            pfad: u.root.to_string_lossy().into_owned(),
+            backups: Some(sicherung_ordner.to_string_lossy().into_owned()),
+        });
+        stand.speichere(&u.datei).unwrap();
+
+        // Simulate a broken/closed vault: no active vault and none of the vault watchers running.
+        *state.vault.lock().unwrap() = None;
+        assert!(handle
+            .state::<crate::buehne::BuehneState>()
+            .wache
+            .lock()
+            .unwrap()
+            .is_none());
+        assert!(handle
+            .state::<crate::datei_edit::DateiEditState>()
+            .wache
+            .lock()
+            .unwrap()
+            .is_none());
+        assert!(handle
+            .state::<crate::tutor::AusgabenWacheState>()
+            .wache
+            .lock()
+            .unwrap()
+            .is_none());
+
+        tauri::async_runtime::block_on(wiederherstellen_und_wachen(
+            handle,
+            u.datei.clone(),
+            u.basis.clone(),
+            backup.eintrag.pfad,
+        ))
+        .unwrap();
+
+        assert!(aktueller_vault(&state).is_ok());
+        assert!(
+            handle
+                .state::<crate::buehne::BuehneState>()
+                .wache
+                .lock()
+                .unwrap()
+                .is_some(),
+            "buehne watcher must restart after backup restore"
+        );
+        assert!(
+            handle
+                .state::<crate::datei_edit::DateiEditState>()
+                .wache
+                .lock()
+                .unwrap()
+                .is_some(),
+            "datei_edit watcher must restart after backup restore"
+        );
+        assert!(
+            handle
+                .state::<crate::tutor::AusgabenWacheState>()
+                .wache
+                .lock()
+                .unwrap()
+                .is_some(),
+            "ausgaben watcher must restart after backup restore"
+        );
+        let start = std::time::Instant::now();
+        while state.index_wache.lock().unwrap().is_none() {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(5),
+                "index_wache must restart after backup restore"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        // Cleanly stop the auto-sync worker started during restore.
+        crate::sicherung::auto_sync_stoppen(handle);
     }
 }

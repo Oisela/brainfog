@@ -3,8 +3,9 @@
 //! reads the clock and translates the errors a user can run into.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, FixedOffset, Local};
@@ -228,6 +229,8 @@ pub(crate) enum Botschaft {
     /// "Jetzt abgleichen" ran: show its outcome, and the regular run starts over. Carries git's
     /// error text if it failed, so a failure is shown and retried like one of the automatic runs.
     NachHand(Option<String>),
+    /// App is shutting down: stop the worker before `lern-schluss-sync` runs.
+    Beenden,
 }
 
 /// Managed by the app: the channel to the worker and what the sign shows now.
@@ -235,6 +238,8 @@ pub(crate) enum Botschaft {
 pub struct AutoSync {
     tx: Mutex<Option<Sender<Botschaft>>>,
     stand: Mutex<Option<AutoStand>>,
+    /// Signals `lern-auto-sync` to exit without starting another `auto_lauf`.
+    stopp: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl AutoSync {
@@ -257,11 +262,12 @@ fn testinstanz_aus(
     debug_build || daten_variable.is_some_and(|v| !v.is_empty()) || selbsttest
 }
 
-pub(crate) fn ist_testinstanz(app: &tauri::AppHandle) -> bool {
+pub(crate) fn ist_testinstanz<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     testinstanz_aus(
         cfg!(debug_assertions),
         std::env::var_os(DATEN_VARIABLE),
-        app.state::<SelbsttestState>().0.is_some(),
+        app.try_state::<SelbsttestState>()
+            .is_some_and(|s| s.0.is_some()),
     )
 }
 
@@ -427,20 +433,25 @@ fn anzeige(root: &Path, testinstanz: bool, sprache: &str) -> AutoStand {
 }
 
 /// Hands the opened vault to the worker, starting it the first time. Called on every open.
-pub fn auto_sync_starten(app: &tauri::AppHandle, vault: Vault) {
-    let auto = app.state::<AutoSync>();
+pub fn auto_sync_starten<R: tauri::Runtime>(app: &tauri::AppHandle<R>, vault: Vault) {
+    let Some(auto) = app.try_state::<AutoSync>() else {
+        return;
+    };
     let mut tx = auto.tx.lock().unwrap_or_else(|e| e.into_inner());
     if tx.is_none() {
         let (sender, rx) = mpsc::channel();
+        let stopp = Arc::new(AtomicBool::new(false));
+        let worker_stopp = Arc::clone(&stopp);
         let app = app.clone();
         let fuer_wache = sender.clone();
         let gestartet = std::thread::Builder::new()
             .name("lern-auto-sync".into())
-            .spawn(move || arbeiten(&app, &rx, &fuer_wache));
+            .spawn(move || arbeiten(&app, &rx, &fuer_wache, &worker_stopp));
         if let Err(e) = gestartet {
             eprintln!("Automatischer Sync startet nicht: {e}");
             return;
         }
+        *auto.stopp.lock().unwrap_or_else(|e| e.into_inner()) = Some(stopp);
         *tx = Some(sender);
     }
     if let Some(tx) = tx.as_ref() {
@@ -448,7 +459,27 @@ pub fn auto_sync_starten(app: &tauri::AppHandle, vault: Vault) {
     }
 }
 
-fn arbeiten(app: &tauri::AppHandle, rx: &mpsc::Receiver<Botschaft>, tx: &Sender<Botschaft>) {
+/// Signals `lern-auto-sync` to stop so it cannot race with shutdown sync (`lern-schluss-sync`).
+pub(crate) fn auto_sync_stoppen<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let Some(auto) = app.try_state::<AutoSync>() else {
+        return;
+    };
+    // Lock order `tx` -> `stopp` matches `auto_sync_starten`.
+    let sender = auto.tx.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(flag) = auto.stopp.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        flag.store(true, Ordering::SeqCst);
+    }
+    if let Some(tx) = sender {
+        let _ = tx.send(Botschaft::Beenden);
+    }
+}
+
+fn arbeiten<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    rx: &mpsc::Receiver<Botschaft>,
+    tx: &Sender<Botschaft>,
+    stopp: &AtomicBool,
+) {
     let testinstanz = ist_testinstanz(app);
     let melden = |s: &AutoStand| {
         let auto = app.state::<AutoSync>();
@@ -462,6 +493,9 @@ fn arbeiten(app: &tauri::AppHandle, rx: &mpsc::Receiver<Botschaft>, tx: &Sender<
     let mut wache: Option<AenderungsWache> = None;
     let mut takt = AutoTakt::neu(Instant::now());
     loop {
+        if stopp.load(Ordering::SeqCst) {
+            return;
+        }
         let warten = match vault {
             Some(_) => takt.naechster().saturating_duration_since(Instant::now()),
             None => Duration::from_secs(3600),
@@ -504,8 +538,12 @@ fn arbeiten(app: &tauri::AppHandle, rx: &mpsc::Receiver<Botschaft>, tx: &Sender<
                     takt.gelaufen(jetzt, jetzt, ausgang);
                 }
             }
+            Ok(Botschaft::Beenden) => return,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if stopp.load(Ordering::SeqCst) {
+            return;
         }
         let Some(v) = &vault else { continue };
         let begonnen = Instant::now();
@@ -523,8 +561,14 @@ fn arbeiten(app: &tauri::AppHandle, rx: &mpsc::Receiver<Botschaft>, tx: &Sender<
 /// The last sync when the app quits, at most [`SCHLUSS_GRENZE`]. The window is gone by then,
 /// so the wait is not seen. Only if there is something to send (`Anlass::Aenderung`): quitting
 /// does not wait for the network just to look.
-pub fn beim_beenden(app: &tauri::AppHandle) {
-    let Ok(vault) = aktueller_vault(&app.state::<AppState>()) else {
+pub fn beim_beenden<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    // Stop `lern-auto-sync` first so it cannot start another sync or hold `.git/index.lock`
+    // while `lern-schluss-sync` runs.
+    auto_sync_stoppen(app);
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Ok(vault) = aktueller_vault(&state) else {
         return;
     };
     let testinstanz = ist_testinstanz(app);
@@ -1142,5 +1186,42 @@ mod tests {
         let stand = sync_status_von(&state).unwrap();
         assert!(stand.git && !stand.remote);
         assert!(sync_jetzt_von(&state).unwrap_err().contains("kein Ziel"));
+    }
+
+    #[test]
+    fn beim_beenden_stops_auto_sync_worker_before_shutdown_sync() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("vault");
+        let vault = Vault::init(&root).unwrap();
+
+        let app = tauri::test::mock_app();
+        app.manage(AppState::default());
+        app.manage(AutoSync::default());
+        let handle = app.handle();
+        open_vault(&handle.state::<AppState>(), &root).unwrap();
+
+        auto_sync_starten(handle, vault);
+        let stopp_flag = {
+            let auto = handle.state::<AutoSync>();
+            assert!(auto.tx.lock().unwrap().is_some());
+            let flag = auto
+                .stopp
+                .lock()
+                .unwrap()
+                .clone()
+                .expect("stopp flag must be initialized");
+            flag
+        };
+        assert!(!stopp_flag.load(Ordering::SeqCst));
+
+        beim_beenden(handle);
+
+        let auto = handle.state::<AutoSync>();
+        assert!(
+            stopp_flag.load(Ordering::SeqCst),
+            "lern-auto-sync must receive stop signal before lern-schluss-sync"
+        );
+        assert!(auto.tx.lock().unwrap().is_none());
+        assert!(auto.stopp.lock().unwrap().is_none());
     }
 }

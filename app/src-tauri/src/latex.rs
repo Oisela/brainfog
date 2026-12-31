@@ -60,6 +60,16 @@ fn build_beenden(projekt_id: &str, flag: &Arc<AtomicBool>) {
     }
 }
 
+/// Signals every running LaTeX build to abort cooperatively without locking per-project mutexes.
+pub(crate) fn alle_builds_abbrechen() {
+    let mut map = LAUFENDE_BUILDS.lock().unwrap_or_else(|e| e.into_inner());
+    for eintrag in map.values_mut() {
+        if let Some(flag) = eintrag.abbruch.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 fn kompilier_timeout(timeout_s: Option<u64>) -> Duration {
     Duration::from_secs(
         timeout_s
@@ -475,5 +485,16 @@ mod tests {
         assert!(fehl.pdf_veraltet);
         let noch_gruen = pdf_lesen_in(&vault, &p.projekt_ordner, None).unwrap();
         assert_eq!(noch_gruen, gruen);
+    }
+
+    #[test]
+    fn alle_builds_abbrechen_signals_active_builds_without_locking_sperre() {
+        let (sperre, flag) = build_registrieren("vb22-test-projekt");
+        let _guard = sperre.lock().unwrap();
+        assert!(!flag.load(Ordering::Relaxed));
+
+        alle_builds_abbrechen();
+        assert!(flag.load(Ordering::Relaxed));
+        build_beenden("vb22-test-projekt", &flag);
     }
 }
