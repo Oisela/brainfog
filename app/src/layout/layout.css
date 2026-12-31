@@ -31,6 +31,7 @@
   margin-right: var(--s2);
 }
 .kopf-orte {
+  flex: none;
   display: flex;
   min-width: 0;
 }
@@ -102,6 +103,7 @@
   display: none;
 }
 .kopf-rechts {
+  flex: none;
   margin-left: auto;
   display: flex;
   align-items: center;
@@ -117,20 +119,20 @@
 }
 /* The preparations (LaufMarken, VH2): in the middle of the header, chips like the update notice
    (update.css). Running is quiet; ready turns green and fills, so he sees it from the side. */
-/* 7. 12.: always in the middle of the window, not of the space left between places and tools,
-   and only as wide as what runs; it may not grow over the places on either side. */
+/* In flex flow between places and tools (Karte 3495): only as wide as what runs, centered in the
+   free space, and never overlapping .kopf-rechts (e.g. Glasbox) at ~1264 px. */
 .kopf-mitte {
-  position: absolute;
-  top: 0;
-  bottom: var(--s1);
-  left: 50%;
-  transform: translateX(-50%);
+  flex: 0 1 auto;
+  margin: 0 auto;
   display: flex;
   align-items: center;
   gap: var(--s2);
-  max-width: 34%;
-  padding: 0 calc(var(--s3) + var(--s-fein));
+  min-width: 0;
+  padding: 0 var(--s2);
   overflow: hidden;
+}
+.kopf-mitte:has(> :not(.kopf-marken:empty)) + .kopf-rechts {
+  margin-left: 0;
 }
 .kopf-lauf {
   display: inline-flex;
@@ -220,18 +222,8 @@ span.kopf-lauf > .kopf-knopf:hover {
   .kopf-teiler {
     margin: var(--s2) var(--s1);
   }
-  .kopf-symbol,
-  .kopf-orte,
-  .kopf-rechts {
-    flex: none;
-  }
   .kopf-mitte {
-    position: static;
-    transform: none;
-    margin: 0 auto;
     padding: 0 var(--s1);
-    min-width: 0;
-    max-width: none;
   }
   /* Narrow header (<= 920px): keep „Stopp“ visible during voice feedback; Alt+K still marks. */
   .kopf-aufnahme[data-testid="status-aufnahme"] :is(.pegel-klein, .kopf-aufnahme-marke, .kopf-aufnahme-lang) {
@@ -498,6 +490,7 @@ body:has(.testvault-streifen) .live-marke {
 }
 
 .kopfzeile > .kopf-symbol {
+  flex: none;
   align-self: center;
   margin-right: var(--s2);
   border-radius: var(--r-sm);
@@ -551,17 +544,9 @@ body:has(.testvault-streifen) .live-marke {
 .kopf-live .live-punkt {
   position: static;
 }
-/* While a voice feedback records, keep the status bar in flex flow like update.css so Stopp stays unclipped at 1280 px too. */
-.kopfzeile:has([data-testid="status-aufnahme"].kopf-aufnahme) > :is(.kopf-symbol, .kopf-orte, .kopf-rechts) {
-  flex: none;
-}
+/* While a voice feedback records, use tighter side padding so Stopp stays unclipped at 1280 px too. */
 .kopfzeile:has([data-testid="status-aufnahme"].kopf-aufnahme) > .kopf-mitte {
-  position: static;
-  transform: none;
-  margin: 0 auto;
   padding: 0 var(--s1);
-  min-width: 0;
-  max-width: none;
 }
 /* Nothing runs: the status bar is not there at all (7. 12.). */
 .kopf-mitte:not(:has(> :not(.kopf-marken:empty))) {
