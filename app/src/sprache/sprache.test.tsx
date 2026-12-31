@@ -7,7 +7,7 @@ import { SeiteSprache } from "../einstellungen/SeiteSprache";
 import type { AufnahmeApi, SpracheStand } from "./api";
 import { MAX_MS, neueAufnahme, type Aufnahme } from "./aufnahme";
 import { DiktatKnopf, FeldDiktat, istDiktatTaste, schreibtText } from "./DiktatKnopf";
-import { fuegeEin, mitAbstand } from "./einfuegen";
+import { fuegeEin, fuegeInDomFeldEin, mitAbstand } from "./einfuegen";
 import { GEDANKE, neueGedanken } from "./gedanke";
 import { GedankeLeiste, istGedankeTaste } from "./GedankeLeiste";
 import { GlobalDiktat } from "./GlobalDiktat";
@@ -906,6 +906,73 @@ describe("GlobalDiktat (FB3460)", () => {
     });
     await act(async () => api.sage("Direkt"));
     expect(ziel.querySelector<HTMLInputElement>('[data-testid="eigen-feld"]')!.value).toBe("Direkt");
+  });
+
+  it("rejects password, checkbox, and file inputs in both GlobalDiktat and fuegeInDomFeldEin", async () => {
+    const api = attrappe();
+    const a = neueAufnahme(api);
+    await act(async () =>
+      root.render(
+        <div>
+          <input data-testid="pw" type="password" defaultValue="geheim" />
+          <input data-testid="cb" type="checkbox" />
+          <input data-testid="datei" type="file" />
+          <GlobalDiktat aufnahme={a} />
+        </div>,
+      ),
+    );
+    const pw = ziel.querySelector<HTMLInputElement>('[data-testid="pw"]')!;
+    const cb = ziel.querySelector<HTMLInputElement>('[data-testid="cb"]')!;
+    const datei = ziel.querySelector<HTMLInputElement>('[data-testid="datei"]')!;
+
+    for (const el of [pw, cb, datei]) {
+      el.focus();
+      await act(async () => {
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: "d", altKey: true, bubbles: true, cancelable: true }));
+      });
+      expect(fuegeInDomFeldEin(el, "Hallo")).toBe(false);
+    }
+    expect(api.start).not.toHaveBeenCalled();
+    expect(pw.value).toBe("geheim");
+  });
+
+  it("stops an active GlobalDiktat via Alt+D even after focus moves into a field with an earlier-mounted FeldDiktat", async () => {
+    const api = attrappe();
+    const a = neueAufnahme(api);
+    function Reihenfolge() {
+      const [eigen, setEigen] = useState("");
+      const [frei, setFrei] = useState("");
+      const ref = useRef<HTMLInputElement>(null);
+      return (
+        <div>
+          <input data-testid="eigen-feld" ref={ref} value={eigen} onChange={(e) => setEigen(e.target.value)} />
+          <FeldDiktat feld={ref} wert={eigen} onWert={setEigen} aufnahme={a} />
+          <textarea data-testid="frei-ta" value={frei} onChange={(e) => setFrei(e.target.value)} />
+          <GlobalDiktat aufnahme={a} />
+        </div>
+      );
+    }
+    await act(async () => root.render(<Reihenfolge />));
+    const ta = ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-ta"]')!;
+    const eigenFeld = ziel.querySelector<HTMLInputElement>('[data-testid="eigen-feld"]')!;
+
+    // Start GlobalDiktat in the free textarea.
+    ta.focus();
+    await act(async () => {
+      ta.dispatchEvent(new KeyboardEvent("keydown", { key: "d", altKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(a.zustand().phase).toBe("hoert");
+
+    // Move focus into the field owned by the earlier-mounted FeldDiktat, then press Alt+D.
+    eigenFeld.focus();
+    await act(async () => {
+      eigenFeld.dispatchEvent(new KeyboardEvent("keydown", { key: "d", altKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(a.zustand().phase).toBe("schreibt");
+    await act(async () => api.sage("Fertig"));
+    expect(ta.value).toBe("Fertig");
+    expect(eigenFeld.value).toBe("");
+    expect(a.zustand().phase).toBe("ruhe");
   });
 });
 

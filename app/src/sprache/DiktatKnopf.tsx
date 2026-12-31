@@ -174,7 +174,7 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = f
         const imFeld =
           !gesperrt.current &&
           ((!!f && f.contains(aktiv)) || (!!knopfRef.current && knopfRef.current.contains(aktiv)));
-        if (hoert || imFeld) {
+        if (hoert || (imFeld && z.phase === "ruhe")) {
           e.preventDefault();
           e.stopPropagation();
           umschalten();

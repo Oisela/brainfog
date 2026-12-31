@@ -35,6 +35,31 @@ export function fuegeInFeldEin(feld: RefObject<Feld | null>, wert: string, onWer
   return neu.wert;
 }
 
+const NICHT_TEXT_TYPEN = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "date",
+  "datetime-local",
+  "file",
+  "hidden",
+  "image",
+  "month",
+  "password",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+  "time",
+  "week",
+]);
+
+/** True for editable text-like `<input>` elements (excludes passwords, checkboxes, files, etc.). */
+export function istTextInput(el: HTMLInputElement): boolean {
+  if (el.disabled || el.readOnly) return false;
+  return !NICHT_TEXT_TYPEN.has((el.type || "text").toLowerCase());
+}
+
 /**
  * Inserts dictated text into any DOM text field (React-controlled `<input>`/`<textarea>` or `contentEditable`)
  * that does not have its own `FeldDiktat` wrapper (FB3460).
@@ -42,7 +67,7 @@ export function fuegeInFeldEin(feld: RefObject<Feld | null>, wert: string, onWer
 export function fuegeInDomFeldEin(el: HTMLElement, text: string): boolean {
   if (!el.isConnected || !text.trim()) return false;
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
-    if (el.disabled || el.readOnly) return false;
+    if (el instanceof HTMLInputElement ? !istTextInput(el) : el.disabled || el.readOnly) return false;
     const wert = el.value;
     const von = el.selectionStart ?? wert.length;
     const bis = el.selectionEnd ?? wert.length;

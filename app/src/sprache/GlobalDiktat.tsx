@@ -2,29 +2,11 @@ import { useEffect, useRef } from "react";
 import { istDiktatTaste, istImeKomposition } from "../layout/tastatur";
 import { sprachAufnahme, type Aufnahme } from "./aufnahme";
 import { AufnahmeStatus, hatEigenenDiktatKnopf, SpracheFehler, useAufnahme } from "./DiktatKnopf";
-import { fuegeInDomFeldEin } from "./einfuegen";
+import { fuegeInDomFeldEin, istTextInput } from "./einfuegen";
 import { MikrofonPegel } from "./MikrofonPegel";
 import "./sprache.css";
 
 const GLOBAL_DIKTAT = "global-diktat";
-
-const NICHT_TEXT_TYPEN = new Set([
-  "button",
-  "checkbox",
-  "color",
-  "date",
-  "datetime-local",
-  "file",
-  "hidden",
-  "image",
-  "month",
-  "radio",
-  "range",
-  "reset",
-  "submit",
-  "time",
-  "week",
-]);
 
 /** Resolves the currently focused editable text field (incl. open Shadow DOM), or `null`. */
 export function aktivesDiktatFeld(): HTMLElement | null {
@@ -37,9 +19,7 @@ export function aktivesDiktatFeld(): HTMLElement | null {
     return el.disabled || el.readOnly ? null : el;
   }
   if (el instanceof HTMLInputElement) {
-    if (el.disabled || el.readOnly) return null;
-    const typ = (el.type || "text").toLowerCase();
-    return NICHT_TEXT_TYPEN.has(typ) ? null : el;
+    return istTextInput(el) ? el : null;
   }
   if (el.isContentEditable && el.getAttribute("aria-disabled") !== "true") {
     return el;
@@ -90,14 +70,14 @@ export function GlobalDiktat({ aufnahme = sprachAufnahme }: { aufnahme?: Aufnahm
         e.preventDefault();
         e.stopPropagation();
         if (aktivHoert && !e.repeat) umschalten();
-      } else if (istDiktatTaste(e) && !e.defaultPrevented) {
+      } else if (istDiktatTaste(e)) {
         if (aktivHoert) {
           e.preventDefault();
           e.stopPropagation();
           umschalten();
           return;
         }
-        if (stand.phase !== "ruhe") return;
+        if (e.defaultPrevented || stand.phase !== "ruhe") return;
         const feld = aktivesDiktatFeld();
         if (!feld || hatEigenenDiktatKnopf(feld)) return;
         zielRef.current = feld;
