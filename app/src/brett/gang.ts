@@ -9,6 +9,11 @@ export function verdeckte(schritte: Schritt[]): string[] {
   return schritte.flatMap((s) => (s.weg?.hauptkachel && s.weg.gang?.denkfrage && !s.weg.gang.aufgedeckt ? [s.weg.hauptkachel] : []));
 }
 
+/** Main tiles already uncovered in the lesson walk (`kachel_zeigen` or right answer). */
+export function aufgedeckte(schritte: Schritt[]): Set<string> {
+  return new Set(schritte.flatMap((s) => (s.weg?.hauptkachel && s.weg.gang?.aufgedeckt ? [s.weg.hauptkachel] : [])));
+}
+
 /**
  * Where the view goes after the walk changed from `vorher` to `jetzt`: a new tafel, else the tafel
  * made the tile, else a tile just uncovered, else the tile whose thinking question was just asked

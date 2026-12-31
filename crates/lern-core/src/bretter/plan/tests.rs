@@ -5491,6 +5491,138 @@ fn a_tafel_takes_the_place_of_its_tile_and_the_old_one_stays_beside() {
     );
 }
 
+/// Karte 3482: `kachel_zeigen` must clear Matrix-Raster `aufdecken: true` on the tile itself,
+/// refuse to claim an unlaid tile (without `denkfrage`) was uncovered, and `stand_zeile` must
+/// flag covered tiles so the tutor calls `kachel_zeigen` instead of claiming it in prose.
+#[test]
+fn kachel_zeigen_clears_matrix_aufdecken_and_rejects_missing_tile() {
+    let (_d, _dr, v, _vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: None,
+        quellen: Vec::new(),
+        was: "Vergleich".into(),
+        stil: stil(),
+    };
+    let b = beginne(
+        &v,
+        &w,
+        &plan_aus("Titel: Vergleich\n1. Links vs. Rechts\n2. Anwendung").unwrap(),
+        um(),
+    )
+    .unwrap();
+    let brett = b.kopf.id.clone();
+    weiter(&v, &brett, um()).unwrap();
+
+    // Without a laid tile and without a denkfrage, `zeigen` must fail instead of claiming success.
+    let err = gang::zeigen(&v, &brett, 1, "zeigen", None, um())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("liegt noch nicht auf dem Whiteboard"), "{err}");
+
+    // Lay tile 1 with Matrix-Raster `aufdecken: true`.
+    ein_block(&v, &brett);
+    let haupt = crate::bretter::lesen(&v, &brett).unwrap().elemente[0].element["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let aendere = json!({
+        "art": "brett_aendere",
+        "wer": "tutor",
+        "id": haupt,
+        "felder": {"aufdecken": true}
+    });
+    crate::bretter::anhaengen(&v, &brett, aendere.as_object().cloned().unwrap(), um()).unwrap();
+
+    // `stand_zeile` must report Kachel 1 as covered and require `kachel_zeigen`.
+    let zeile_vor = stand_zeile(&v, &brett).unwrap().unwrap();
+    assert!(
+        zeile_vor.contains("Verdeckt: Kachel 1") && zeile_vor.contains("`kachel_zeigen`"),
+        "{zeile_vor}"
+    );
+
+    // Uncovering via `gang::zeigen` must clear `aufdecken` on the board element too.
+    let satz = gang::zeigen(&v, &brett, 1, "zeigen", None, um()).unwrap();
+    assert!(satz.contains("Kachel 1 ist aufgedeckt"), "{satz}");
+    let st = crate::bretter::lesen(&v, &brett).unwrap();
+    let el = &st
+        .elemente
+        .iter()
+        .find(|l| l.element["id"] == haupt)
+        .unwrap()
+        .element;
+    assert!(
+        !el.contains_key("aufdecken"),
+        "aufdecken must be cleared on board element: {el:?}"
+    );
+
+    // After uncovering, `stand_zeile` no longer lists Kachel 1 as covered.
+    let zeile_nach = stand_zeile(&v, &brett).unwrap().unwrap();
+    assert!(!zeile_nach.contains("Verdeckt:"), "{zeile_nach}");
+
+    // Step 2 with both Matrix `aufdecken: true` and a denkfrage: answering the denkfrage right
+    // sets `gang.aufgedeckt = true` without `brett_aendere`, so `stand_zeile` must also stop
+    // reporting Kachel 2 as covered (in sync with `BrettFlaeche`).
+    weiter(&v, &brett, um()).unwrap();
+    ein_block(&v, &brett);
+    let haupt2 = crate::bretter::lesen(&v, &brett)
+        .unwrap()
+        .elemente
+        .last()
+        .unwrap()
+        .element["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let aendere2 = json!({
+        "art": "brett_aendere",
+        "wer": "tutor",
+        "id": haupt2,
+        "felder": {"aufdecken": true}
+    });
+    crate::bretter::anhaengen(&v, &brett, aendere2.as_object().cloned().unwrap(), um()).unwrap();
+    let f2 = Id::new().to_string();
+    protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_frage",
+            "brett": brett,
+            "frage": f2,
+            "text": "Warum?",
+            "optionen": [{"text": "a"}, {"text": "b"}],
+            "richtig": [1],
+            "plan": b.plan,
+            "form": "denkfrage"
+        })
+        .as_object()
+        .cloned()
+        .unwrap(),
+        um(),
+    )
+    .unwrap();
+    assert!(stand_zeile(&v, &brett)
+        .unwrap()
+        .unwrap()
+        .contains("Verdeckt: Kachel 2"));
+    protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_frage_beantwortet",
+            "brett": brett,
+            "frage": f2,
+            "gewaehlt": 1,
+            "richtig": true
+        })
+        .as_object()
+        .cloned()
+        .unwrap(),
+        um(),
+    )
+    .unwrap();
+    let zeile_antwort = stand_zeile(&v, &brett).unwrap().unwrap();
+    assert!(!zeile_antwort.contains("Verdeckt:"), "{zeile_antwort}");
+}
+
 #[test]
 fn preparation_prompt_anchors_didactic_structure_for_step_one_and_comparisons() {
     let (_d, _dr, v, _vid) = vault();

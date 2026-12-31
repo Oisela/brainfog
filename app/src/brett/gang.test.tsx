@@ -151,4 +151,14 @@ describe("Feste Kacheln (NO8)", () => {
     expect(getauscht.has("T")).toBe(false);
     expect(getauscht.get("K2")?.[1]).toBeGreaterThan(0);
   });
+
+  it("reports tiles uncovered via kachel_zeigen or right answer in aufgedeckte (Karte 3482)", async () => {
+    const { aufgedeckte } = await import("./gang");
+    const schritte = [
+      { weg: { hauptkachel: "K1", gang: gang(1, true, true) } },
+      { weg: { hauptkachel: "K2", gang: gang(2, true, false) } },
+      { weg: { hauptkachel: "K3", gang: gang(3, false, true) } },
+    ];
+    expect([...aufgedeckte(schritte)]).toEqual(["K1", "K3"]);
+  });
 });
