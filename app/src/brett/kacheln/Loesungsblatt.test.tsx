@@ -1630,4 +1630,43 @@ describe("Schreibort & Korrigieren im Lösungsblatt (WBB1)", () => {
     expect(text).toContain("Aufgabe 1: Loesung");
     expect(text).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/);
   });
+
+  it("FB3461: explains Handschrift-Blatt and Handballenschutz buttons clearly in DE and EN without label wrapping", async () => {
+    const { setzeAppSprache } = await import("../../einstellungen/appSprache");
+    const { leereHandballenFuerTest } = await import("../stift");
+    leereHandballenFuerTest();
+    try {
+      setzeAppSprache("de");
+      await act(async () => {
+        root.render(<LoesungsblattKachel el={{ ...el, b: 80, h: 113 }} style={{ width: 800 }} />);
+      });
+      await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+
+      const stiftKnopf = box.querySelector<HTMLButtonElement>(".lb-nur-stift")!;
+      const blattKnopf = box.querySelector<HTMLButtonElement>(".lb-schreibblatt-knopf")!;
+      expect(stiftKnopf.textContent).toBe("Handballenschutz");
+      expect(stiftKnopf.title).toContain("Handballen-Schutz");
+      expect(stiftKnopf.title).toContain("Nur der Stift zeichnet");
+      expect(blattKnopf.textContent).toBe("Handschrift-Blatt");
+      expect(blattKnopf.title).toContain("Handschrift-Blatt ausblenden");
+
+      await act(async () => blattKnopf.click());
+      expect(blattKnopf.title).toContain("Handschrift-Blatt einblenden");
+
+      await act(async () => stiftKnopf.click());
+      expect(stiftKnopf.title).toContain("Handballen-Schutz aktiv");
+
+      await act(async () => setzeAppSprache("en"));
+      expect(stiftKnopf.textContent).toBe("Palm rejection");
+      expect(stiftKnopf.title).toContain("Palm rejection active");
+      expect(blattKnopf.textContent).toBe("Handwriting pad");
+      expect(blattKnopf.title).toContain("Show handwriting pad");
+
+      const kopfKnoepfe = /\.lb-pdf,\s*\.lb-nur-stift,\s*\.lb-schreibblatt-knopf\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
+      expect(kopfKnoepfe).toContain("white-space: nowrap");
+    } finally {
+      setzeAppSprache("de");
+      leereHandballenFuerTest();
+    }
+  });
 });

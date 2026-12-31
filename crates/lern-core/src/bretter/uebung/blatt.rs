@@ -75,8 +75,8 @@ pub fn zum_brett(vault: &Vault, brett: &str) -> Result<Option<Loesungsblatt>> {
     Ok(None)
 }
 
-/// Size of a task's sheet tile in board units: an A4 page 600 px wide; it grows with its lines.
-const KACHEL: [f64; 2] = [60.0, 85.0];
+/// Size of a task's sheet tile in board units: an A4 page 800 px wide (matching 96 DPI A4 794 × 1123 px); it grows with its lines.
+const KACHEL: [f64; 2] = [80.0, 113.0];
 
 /// Distinct tasks of the sheet in order of appearance (NO9c). Returns `[None]` (one whole-sheet
 /// tile) when the sheet has no sections or starts with an untagged section; otherwise returns only

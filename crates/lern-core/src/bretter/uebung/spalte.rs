@@ -10,8 +10,8 @@ use serde_json::{json, Value};
 use crate::bretter::{abgelehnt, platz};
 use crate::{dateien, Id, Result, Vault};
 
-/// Size of the script's tile in board units: as tall as the sheet's, a page wide.
-const KACHEL: [f64; 2] = [60.0, 85.0];
+/// Size of the script's tile in board units: as tall as the sheet's, an A4 page wide.
+const KACHEL: [f64; 2] = [80.0, 113.0];
 
 /// The fixed ID of the PDF at `pfad` (path or file ID) in a Datei-Vault of this device.
 fn kennung(vault: &Vault, pfad: &str) -> Result<Option<Id>> {

@@ -3610,8 +3610,10 @@ fn each_task_gets_its_own_sheet_tile_with_statement_and_no_extra_task_tile() {
     assert_eq!(kacheln.len(), 2, "one tile per task");
     assert_eq!(kacheln[0]["aufgabe"], json!("1"));
     assert_eq!(kacheln[1]["aufgabe"], json!("2"));
-    assert_eq!(kacheln[0]["b"], json!(60.0));
-    assert_eq!(kacheln[1]["b"], json!(60.0));
+    assert_eq!(kacheln[0]["b"], json!(80.0));
+    assert_eq!(kacheln[0]["h"], json!(113.0));
+    assert_eq!(kacheln[1]["b"], json!(80.0));
+    assert_eq!(kacheln[1]["h"], json!(113.0));
     assert!(
         kacheln[1]["x"].as_f64().unwrap()
             >= kacheln[0]["x"].as_f64().unwrap() + kacheln[0]["b"].as_f64().unwrap(),

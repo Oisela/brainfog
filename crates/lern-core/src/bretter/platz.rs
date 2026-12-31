@@ -116,8 +116,9 @@ fn standard_groesse(art: &str) -> Option<(f64, f64)> {
     match art {
         "dreid" => Some((36.0, 36.0)),
         "pfad" => Some((24.0, 24.0)),
-        "kasten" | "tafel" | "applet" | "lektion" | "notiz" | "pdf" | "brett" | "loesungsblatt"
-        | "web" | "gruppe" | "ausschnitt" | "bild" | "frage" | "graph" | "tabelle" | "abfrage"
+        "loesungsblatt" => Some((80.0, 113.0)),
+        "kasten" | "tafel" | "applet" | "lektion" | "notiz" | "pdf" | "brett" | "web"
+        | "gruppe" | "ausschnitt" | "bild" | "frage" | "graph" | "tabelle" | "abfrage"
         | "anwendung" | "kopie" => Some((matrix::ZELLE_B, matrix::ZELLE_H)),
         _ => None,
     }

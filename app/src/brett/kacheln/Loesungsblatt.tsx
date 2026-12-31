@@ -701,26 +701,34 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
           type="button"
           className="lb-nur-stift"
           aria-pressed={handballen.nurStift}
-          title={nurStiftTooltip(handballen)}
+          title={nurStiftTooltip(handballen, sprache)}
           onClick={() => setzeNurStift(!handballen.nurStift)}
         >
-          {uebersetze(sprache, "Nur Stift", "Pen only")}
+          {uebersetze(sprache, "Handballenschutz", "Palm rejection")}
         </button>
         <button
           type="button"
           className="lb-schreibblatt-knopf"
           aria-pressed={schreibOffen}
-          title={uebersetze(
-            sprache,
-            "Mehrseitiges Schreibblatt mit Raster und HiDPI-Export ein- oder ausblenden",
-            "Show or hide multi-page scratchpad with grid and HiDPI export",
-          )}
+          title={
+            schreibOffen
+              ? uebersetze(
+                  sprache,
+                  "Handschrift-Blatt ausblenden (mit Stift darauf rechnen)",
+                  "Hide handwriting pad (write calculations with a stylus)",
+                )
+              : uebersetze(
+                  sprache,
+                  "Handschrift-Blatt einblenden (mit Stift darauf rechnen)",
+                  "Show handwriting pad (write calculations with a stylus)",
+                )
+          }
           onClick={() => {
             schreibManuell.current = true;
             setSchreibOffen((an) => !an);
           }}
         >
-          {uebersetze(sprache, "Schreibblatt", "Scratchpad")}
+          {uebersetze(sprache, "Handschrift-Blatt", "Handwriting pad")}
         </button>
         <button
           type="button"
