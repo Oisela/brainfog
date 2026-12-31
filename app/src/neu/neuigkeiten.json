@@ -1,4 +1,103 @@
 {
+  "0.8.92": [
+    {
+      "id": "tutor-kamera-kachel-sync-0892",
+      "titel": "Tutor-Mauszeiger, freie Kamera & Kachel-Sync",
+      "titel_en": "Tutor pointer, clear auto-camera & tile sync",
+      "kurz": "Auto-Kamera spart Tutor-Fenster aus & Kacheln decken synchron auf.",
+      "kurz_en": "Auto-camera clears the tutor window & tiles reveal in sync.",
+      "satz": "Der Tutor zeigt dir mit seinem Mauszeiger genau die Stelle auf dem Whiteboard, die Auto-Kamera schwenkt das offene Tutor-Fenster sauber aus, aufgedeckte Kacheln bleiben synchron und Lektions-Kacheln erscheinen ohne hängenbleibende Platzhalter.",
+      "satz_en": "The tutor points directly to what it explains on the whiteboard, the auto-camera frames around the open tutor window, tile reveals stay in sync, and lesson tiles update cleanly without stuck placeholders.",
+      "ziel": "tutor",
+      "probier": "Starte eine Lektion oder Übung mit offenem Tutor-Fenster und beobachte Mauszeiger und automatischen Kameraschwenk.",
+      "probier_en": "Start a lesson or exercise with the tutor window open and watch the tutor pointer and automatic camera pan.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "plan-assistent-faecher-status-0892",
+      "titel": "Plan-Assistent: Fächer zuerst, Statusleiste & Abbruch",
+      "titel_en": "Plan Assistant: subjects first, status bar & cancel",
+      "kurz": "Stoffwahl vor dem Chat, minimiert oben Mitte & abbrechbar.",
+      "kurz_en": "Choose subjects before chat, minimize to top bar & cancel anytime.",
+      "satz": "Im Plan-Assistenten wählst du jetzt zuerst Fächer und Stoff vor dem Planungs-Chat aus, erreichst ihn minimiert kompakt in der Statusleiste oben Mitte und kannst laufende Planungen jederzeit abbrechen.",
+      "satz_en": "In the Plan Assistant you now pick subjects and material before the planning chat, keep it reachable in the top-center status bar when minimized, and can cancel running plans at any time.",
+      "ziel": "heute",
+      "probier": "Öffne den Plan-Assistenten, wähle deine Fächer aus und minimiere ihn testweise in die Statusleiste.",
+      "probier_en": "Open the Plan Assistant, pick your subjects, and try minimizing it to the top status bar.",
+      "art": "feature",
+      "grafik": "wiederholen"
+    },
+    {
+      "id": "glasbox-spiegel-rohbeweis-0892",
+      "titel": "Glasbox: Roh-Beweis einklappbar & Live-Cache-Spiegel",
+      "titel_en": "Glassbox: collapsible raw proof & live cache mirror",
+      "kurz": "Mehr Platz in der Glasbox, volle Token-Anzeige & flüssiger Spiegel.",
+      "kurz_en": "More room in Glassbox, full token counts & smooth live mirror.",
+      "satz": "In der Live-Glasbox kannst du die rechte Roh-Beweis-Spalte jetzt einklappen, aktive Züge werden ohne Blockieren im Hintergrund gespiegelt, und verworfene Phasen zeigen ihre Token-Werte vollständig ohne Abschneiden.",
+      "satz_en": "In the live Glassbox you can now collapse the right raw-proof column, active turns mirror in the background without blocking, and discarded phases show their full token counts without truncation.",
+      "ziel": "bau/einblick",
+      "probier": "Öffne die Glasbox im Bau-Bereich und klappe die Roh-Beweis-Spalte rechts ein und wieder aus.",
+      "probier_en": "Open Glassbox in the Build section and toggle the collapsible raw-proof column on the right.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "explorer-hauptskriptum-pdf-0892",
+      "titel": "Hauptskriptum im Explorer & schärfere PDF-Ausschnitte",
+      "titel_en": "Main script in Explorer & sharper PDF cutouts",
+      "kurz": "Prio 1 für alle Cortex-PDFs, klare Farben & schärfere Kacheln.",
+      "kurz_en": "Priority 1 for all Cortex PDFs, clear colors & sharper tiles.",
+      "satz": "Jedes PDF in einem Cortex-Fach lässt sich jetzt direkt als Hauptskriptum (Prio 1) setzen, Prioritäten erkennst du klar an der Symbolfarbe ohne doppelte Icons, und PDF-Aufgaben-Ausschnitte auf dem Whiteboard werden schärfer und mit Cache gerendert.",
+      "satz_en": "Any PDF in a Cortex subject can now be set as the main script (Priority 1), priorities show clearly via icon color without duplicate icons, and PDF task cutouts on the whiteboard render sharper with caching.",
+      "ziel": "dateien",
+      "probier": "Klicke im Datei-Explorer mit rechts auf ein PDF in deinem Fach und setze es als Hauptskriptum.",
+      "probier_en": "Right-click a PDF in your subject in the file explorer and set it as the main script.",
+      "art": "feature",
+      "grafik": "dokument"
+    },
+    {
+      "id": "sprache-kurzbefehle-theorie-0892",
+      "titel": "Globales Alt+D / Alt+K & gemeinsame Theorie-/Übungs-Leiste",
+      "titel_en": "Global Alt+D / Alt+K & unified theory/exercise bar",
+      "kurz": "Diktieren überall auslösen & klarer Erst-Theorie-Start.",
+      "kurz_en": "Trigger dictation from anywhere & cleaner theory start.",
+      "satz": "Alt+D zum Diktieren und Alt+K funktionieren jetzt global unabhängig vom aktuellen Fokus, im Sprachmodus gibt es neutrale Quittungen, und Theorie wie Übung teilen sich eine klare obere Leiste samt sauberem Erst-Theorie-Start.",
+      "satz_en": "Alt+D for dictation and Alt+K now work globally regardless of focus, voice mode uses neutral acknowledgements, and theory and exercises share a unified top bar with a clean first-theory start.",
+      "ziel": "einstellungen/sprache",
+      "probier": "Drücke aus einer beliebigen Ansicht heraus Alt+D, um sofort das Diktieren zu starten.",
+      "probier_en": "Press Alt+D from any view to start dictation right away.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "feedback-screenshot-perf-0892",
+      "titel": "Behoben: Ruckelfreier Feedback-Screenshot & PDF-/Prüfungs-Tempo",
+      "titel_en": "Fixed: Smooth feedback screenshot & PDF/exam responsiveness",
+      "satz": "Feedback-Screenshots werden jetzt asynchron kodiert und schneller erfasst, sodass die Oberfläche nicht mehr stockt; außerdem entlasten der PDF-Kachel-Cache und die ausgelagerte Prüfungs-Uhr die UI.",
+      "satz_en": "Feedback screenshots now encode asynchronously with faster scroll scanning so the UI no longer stutters, and the PDF tile cache plus isolated exam timer keep the interface responsive.",
+      "ziel": "bau/feedback",
+      "art": "bug"
+    },
+    {
+      "id": "brett-loesungsblatt-tokens-0892",
+      "titel": "Behoben: Lösungsblatt, Live-Tokens & sichtbare Lektionsfehler",
+      "titel_en": "Fixed: Solution sheet, live tokens & visible lesson errors",
+      "satz": "Das Lösungsblatt hat eine A4-artigere Breite mit klaren Schreibblatt-/Stift-Hinweisen, die Live-Aktivität zeigt echte Token-Zahlen statt 0 Tokens, Fehler beim Weitergehen in Lektionen werden sichtbar gemeldet und der Scrollbar-Abstand im Protokoll bleibt frei.",
+      "satz_en": "The solution sheet now uses a more A4-like width with clearer writing/pen hints, live activity shows real token counts instead of 0 tokens, lesson-advance errors display visibly, and the live log keeps clean scrollbar spacing.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "layout-ueberlappungen-explorer-0892",
+      "titel": "Behoben: UI-Überlappungen, Tutor-Leiste & schmaler Explorer",
+      "titel_en": "Fixed: UI overlaps, tutor bar & narrow explorer",
+      "satz": "Kopf-Statusleiste und Glasbox überlappen sich nicht mehr, die schwebende Tutor-Karte bleibt frei von Kopfzeile und linker Leiste, die Tutor-Leiste lässt sich auch bei offener Tafel nach unten schieben und die Dateiliste bleibt bei schmalen Fenstern sauber begrenzt.",
+      "satz_en": "The header status bar and Glassbox no longer overlap, the floating tutor card stays clear of the header and left rail, the tutor bar can be moved down even with an open board, and the file list stays cleanly bounded in narrow windows.",
+      "ziel": "heute",
+      "art": "bug"
+    }
+  ],
   "0.8.91": [
     {
       "id": "plan-assistent-v2-0891",
