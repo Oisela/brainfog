@@ -42,6 +42,7 @@
   pointer-events: none;
 }
 .wb-kopf:has(.wb-kopf-menue),
+.wb-kopf:has(.plan-menue),
 .wb-kopf:has(.hilfe-text:not([hidden])) {
   z-index: var(--z-schwebend);
 }
@@ -900,6 +901,10 @@
   width: auto;
   max-width: 100%;
   min-width: 0;
+}
+.tutor-whiteboard > .wb-kopf > .wb-kopf-teil:has(.plan-uebersicht.im-kopf) {
+  flex-wrap: wrap;
+  row-gap: var(--s1);
 }
 .tutor-whiteboard > .wb-kopf > .wb-werkzeuge {
   grid-column: 2;

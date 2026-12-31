@@ -2090,3 +2090,17 @@
 .shell:has(> .hans-unten.hans-seite) .hans-rechts:has(> .hans-pruefung-banner) > .frage-offen {
   max-height: clamp(20dvh, 100dvh - 35rem, 40dvh);
 }
+
+/* Slim whiteboard Tutor chat (Karte 3505): compact symbols and quiet status/step rows beside the board. */
+.hans-leiste[data-whiteboard="1"] .hans-status {
+  gap: var(--s1);
+}
+.hans-leiste[data-whiteboard="1"] .tutor-symbol {
+  min-width: var(--knopf-h-klein);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s-fein);
+}
+.hans-leiste[data-whiteboard="1"] .hans-schritte-platz {
+  padding: var(--s-fein) var(--s2);
+}
+

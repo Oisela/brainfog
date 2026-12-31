@@ -493,6 +493,11 @@ button.lektion-live-kopieren:hover {
   --plan-h: 2.75rem;
   top: var(--plan-h);
 }
+/* Unified top bar (Karte 3505): when the plan sits inline inside `.wb-kopf`, no stacked bar shifts the board down. */
+.tutor-whiteboard.mit-plan:has(> .wb-kopf .plan-uebersicht.im-kopf) {
+  --plan-h: 0px;
+  top: 0;
+}
 .plan-uebersicht {
   position: absolute;
   left: 0;
@@ -510,6 +515,33 @@ button.lektion-live-kopieren:hover {
   background: var(--sheet);
   border-bottom: 1px solid var(--rule);
   font-family: var(--sans);
+}
+.plan-uebersicht.im-kopf {
+  position: static;
+  left: auto;
+  right: auto;
+  top: auto;
+  z-index: auto;
+  min-height: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s2);
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.plan-uebersicht.im-kopf .plan-schritte {
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
+}
+.plan-uebersicht.im-kopf .plan-marken {
+  margin-left: 0;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
 }
 /* Its open menu or help popover hangs over the board's head, which comes later on the same layer. */
 .plan-uebersicht:has(.plan-menue),

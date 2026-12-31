@@ -1642,25 +1642,27 @@ describe("Schreibort & Korrigieren im Lösungsblatt (WBB1)", () => {
       });
       await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
 
-      const stiftKnopf = box.querySelector<HTMLButtonElement>(".lb-nur-stift")!;
+      const stiftKnopf = () => box.querySelector<HTMLButtonElement>(".lb-nur-stift");
       const blattKnopf = box.querySelector<HTMLButtonElement>(".lb-schreibblatt-knopf")!;
-      expect(stiftKnopf.textContent).toBe("Handballenschutz");
-      expect(stiftKnopf.title).toContain("Handballen-Schutz");
-      expect(stiftKnopf.title).toContain("Nur der Stift zeichnet");
+      expect(stiftKnopf()!.textContent).toBe("Handballenschutz");
+      expect(stiftKnopf()!.title).toContain("Handballen-Schutz");
+      expect(stiftKnopf()!.title).toContain("Nur der Stift zeichnet");
       expect(blattKnopf.textContent).toBe("Handschrift-Blatt");
       expect(blattKnopf.title).toContain("Handschrift-Blatt ausblenden");
 
-      await act(async () => blattKnopf.click());
-      expect(blattKnopf.title).toContain("Handschrift-Blatt einblenden");
-
-      await act(async () => stiftKnopf.click());
-      expect(stiftKnopf.title).toContain("Handballen-Schutz aktiv");
+      await act(async () => stiftKnopf()!.click());
+      expect(stiftKnopf()!.title).toContain("Handballen-Schutz aktiv");
 
       await act(async () => setzeAppSprache("en"));
-      expect(stiftKnopf.textContent).toBe("Palm rejection");
-      expect(stiftKnopf.title).toContain("Palm rejection active");
+      expect(stiftKnopf()!.textContent).toBe("Palm rejection");
+      expect(stiftKnopf()!.title).toContain("Palm rejection active");
       expect(blattKnopf.textContent).toBe("Handwriting pad");
+      expect(blattKnopf.title).toContain("Hide handwriting pad");
+
+      // Karte 3505: closing the handwriting pad hides "Nur Stift" / Handballenschutz.
+      await act(async () => blattKnopf.click());
       expect(blattKnopf.title).toContain("Show handwriting pad");
+      expect(stiftKnopf()).toBeNull();
 
       const kopfKnoepfe = /\.lb-pdf,\s*\.lb-nur-stift,\s*\.lb-schreibblatt-knopf\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
       expect(kopfKnoepfe).toContain("white-space: nowrap");

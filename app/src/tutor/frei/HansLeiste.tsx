@@ -639,6 +639,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   }, [erlaubtTafel, ansicht]);
   const ansatz = useAnsatz(ansicht === "tutor" ? brettDa : null);
   const ansatzBrett = ansatz?.offen && !ansatz.lesen ? brettDa : null;
+  // On an active whiteboard, the unified top bar already carries context/progress and the board itself replaces the mini Tafel (Karte 3505).
+  const amWhiteboard = ansicht === "tutor" && brettDa !== null;
   const hatKarte = laeuft || !!letzte || z.karten.length + z.vorhaben.length > 0 || !!z.blatt || !!c.satz;
   // As a column the talk is always open, whole, on every page (concept 8. 12.: the tutor chat stands right).
   const zeigeKarte = gross || ((karteAuf || spalte) && hatKarte) || (spalte && (kachelStand.offen || (ansicht === "tutor" && !!brettDa)));
@@ -1441,8 +1443,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           <SymbolBild name={spalteZu ? "ausklappen" : "einklappen"} />
         </button>
       )}
-      {/* Live context anchor so the Tutor always knows which Lektion/Übung is active. */}
-      {spalte && strukturKontext && (
+      {/* Live context anchor on non-whiteboard views; on the whiteboard the unified top bar shows it (Karte 3505). */}
+      {spalte && !amWhiteboard && strukturKontext && (
         <div className="hans-kontext-leiste" data-testid="hans-kontext-leiste" title={strukturKontext}>
           <span className="hans-kontext-ort">
             <strong>{t("Kontext:", "Context:")}</strong> {strukturKontext}
@@ -1477,7 +1479,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         >
           <header className="hans-karte-kopf">
             <h2>Tutor</h2>
-            {spalte && (
+            {spalte && !amWhiteboard && (
               <button
                 type="button"
                 className={`hans-kachel-knopf${kachelStand.offen ? " aktiv" : ""}`}
@@ -1711,7 +1713,12 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           }}
         />
       </div>
-      <section className={bereit ? "hans-leiste" : "hans-leiste grau"} aria-label="Tutor" data-testid="hans-leiste">
+      <section
+        className={bereit ? "hans-leiste" : "hans-leiste grau"}
+        aria-label="Tutor"
+        data-testid="hans-leiste"
+        data-whiteboard={amWhiteboard ? "1" : undefined}
+      >
         <div className="hans-rechts">
           {/* Dictation and voice notices on top: the bar grows upwards, so no line or button under it moves (test 29. 11.). */}
           <div className="hans-meldung" ref={setMeldungsPlatz} />
