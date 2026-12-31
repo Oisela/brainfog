@@ -397,6 +397,10 @@ export function BrettAbspielen({
         if (halt) chat.setze({ halt: false });
         zentriereAktiv();
         void planWeiter(stand.id)
+          .then(() => {
+            const z = freiSteuerung.zustand();
+            if (z.zeile && !z.hinweis) setHinweis(z.zeile);
+          })
           .catch((f) => setHinweis(f instanceof Error ? f.message : String(f)))
           .finally(() => {
             schrittSperre.current = false;

@@ -48,6 +48,12 @@
   white-space: nowrap;
   text-align: left;
 }
+.hans-status-text.fehler {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: calc(4 * var(--lh-m) + 1em);
+}
 /* On the whiteboard the line is what the tutor says, read beside formulas at 130 % (finding 6). */
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-status-text {
   font-size: var(--t-m);

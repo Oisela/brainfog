@@ -362,6 +362,43 @@ describe("BrettAbspielen", () => {
       }
     });
 
+    it("shows the error notice on the board when tutor_lektion_weiter rejects (FB3449)", async () => {
+      const fehler =
+        "Gewählte Verbindung (Claude-Abo 2) nicht verfügbar: Ihr Limit war vor Kurzem erreicht, sie wird noch übersprungen. Ausweichen auf ChatGPT-Abo 3 ebenfalls fehlgeschlagen: Bitte unter Einstellungen › Verbindungen neu mit ChatGPT anmelden. Kostenpflichtiger API-Fallback ist durch den Kostenschutz gesperrt (Einstellungen › Verbindungen & MCP).";
+      vi.spyOn(lektionApi, "stand").mockResolvedValue({
+        plan: "P1",
+        ablauf: "lektion",
+        fertig: false,
+        selbst: true,
+        schritte: [{ titel: "Eins", stand: "aktuell", teile: [] }],
+      });
+      vi.spyOn(lektionApi, "weiter").mockRejectedValue(fehler);
+      const standDaten = { bereit: true, grund: null, budget: null, verlauf: [], laeuft: false };
+      let akt: FreiZustand = { stand: standDaten, frage: null, live: null, karten: [], vorhaben: [], blatt: null, zeile: null };
+      vi.spyOn(freiSteuerung, "zustand").mockImplementation(() => akt);
+      vi.spyOn(freiSteuerung, "frage").mockImplementation(async (_eingabe, k, ruf) => {
+        try {
+          await ruf?.("", k, () => {});
+          return true;
+        } catch (e) {
+          akt = { ...akt, zeile: typeof e === "string" ? e : String(e), hinweis: false };
+          return false;
+        }
+      });
+      const stand: BrettStand = { ...BEISPIEL, elemente: [BEISPIEL.elemente[0]], schritte: [] };
+      try {
+        await act(async () => plan.lies(stand.id));
+        await zeige(stand);
+        await act(async () => chat.zustand().weiter?.los());
+        await vi.waitFor(() => {
+          expect(box.textContent).toContain("Gewählte Verbindung (Claude-Abo 2) nicht verfügbar");
+          expect(box.textContent).toContain("Kostenschutz gesperrt");
+        });
+      } finally {
+        plan.leere();
+      }
+    });
+
     it("leaves Enter to an open choice and a dialog on the board", async () => {
       await amEnde();
       const welt = box.querySelector(".brett-welt")!;
