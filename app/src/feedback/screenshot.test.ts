@@ -7,6 +7,7 @@ import {
   SCROLL_ATTR,
   alsBild,
   base64Bytes,
+  ladeBild,
   lageSchluessel,
   merkeScroll,
   nimmBildschirm,
@@ -74,6 +75,26 @@ describe("scroll position", () => {
     expect(main.hasAttribute(SCROLL_ATTR)).toBe(false);
   });
 
+  it("skips SVG, MathML, KaTeX subtrees and feedback UI while keeping scrolled containers", () => {
+    document.body.innerHTML = `
+      <main id="m">
+        <div class="katex-display" id="kd"><span class="katex"><span id="katex-inner">x</span></span></div>
+        <svg id="s"><g id="sg"></g></svg>
+        <div ${FEEDBACK_UI} id="fb"><div id="fb-inner">ui</div></div>
+      </main>`;
+    for (const id of ["kd", "katex-inner", "sg", "fb", "fb-inner"]) {
+      Object.defineProperty(document.getElementById(id)!, "scrollTop", { value: 50, configurable: true });
+    }
+    const zurueck = merkeScroll(document.body);
+    expect(document.getElementById("kd")!.getAttribute(SCROLL_ATTR)).toBe("0 50");
+    expect(document.getElementById("katex-inner")!.hasAttribute(SCROLL_ATTR)).toBe(false);
+    expect(document.getElementById("sg")!.hasAttribute(SCROLL_ATTR)).toBe(false);
+    expect(document.getElementById("fb")!.hasAttribute(SCROLL_ATTR)).toBe(false);
+    expect(document.getElementById("fb-inner")!.hasAttribute(SCROLL_ATTR)).toBe(false);
+    zurueck();
+    expect(document.getElementById("kd")!.hasAttribute(SCROLL_ATTR)).toBe(false);
+  });
+
   it("moves the children of a scrolled element in the cloned SVG", () => {
     const svg =
       `<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div xmlns="http://www.w3.org/1999/xhtml">` +
@@ -84,6 +105,19 @@ describe("scroll position", () => {
     expect(neu).toContain("color: red;translate: 0px -120px;");
     expect(neu).toMatch(/<p[^>]*style="translate: 0px -120px;"/);
     expect(wendeScrollAn("<svg/>")).toBe("<svg/>");
+  });
+});
+
+describe("ladeBild", () => {
+  it("decodes images asynchronously instead of blocking the main thread", async () => {
+    const decode = vi.spyOn(Image.prototype, "decode").mockResolvedValue(undefined);
+    try {
+      const img = await ladeBild("data:image/png;base64,QUJD");
+      expect(img.decoding).toBe("async");
+      expect(decode).toHaveBeenCalledTimes(1);
+    } finally {
+      decode.mockRestore();
+    }
   });
 });
 
@@ -149,7 +183,7 @@ describe("lageSchluessel", () => {
 });
 
 describe("nimmBildschirm", () => {
-  it("serializes captures, skips fonts, and retries with no images after SVG decoding fails", async () => {
+  it("serializes captures, skips fonts, encodes via toBlob, and retries with no images after SVG decoding fails", async () => {
     let yieldsTurn = false;
     setTimeout(() => {
       yieldsTurn = true;
@@ -175,6 +209,10 @@ describe("nimmBildschirm", () => {
     Object.defineProperty(doc.documentElement, "clientWidth", { value: 800 });
     Object.defineProperty(doc.documentElement, "clientHeight", { value: 600 });
 
+    const toDataUrlSpy = vi.fn(() => "data:image/png;base64,QUJD");
+    const toBlobSpy = vi.fn((cb: BlobCallback, typ?: string) => {
+      cb(new Blob(["ABC"], { type: typ ?? "image/png" }));
+    });
     // Canvas on global document (alsBild uses global document)
     const origGlobalCreate = document.createElement.bind(document);
     document.createElement = ((tag: string, options?: ElementCreationOptions) => {
@@ -183,7 +221,8 @@ describe("nimmBildschirm", () => {
         (el as unknown as HTMLCanvasElement).getContext = (() => ({
           drawImage: () => {},
         })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
-        (el as unknown as HTMLCanvasElement).toDataURL = () => "data:image/png;base64,QUJD";
+        (el as unknown as HTMLCanvasElement).toBlob = toBlobSpy as unknown as HTMLCanvasElement["toBlob"];
+        (el as unknown as HTMLCanvasElement).toDataURL = toDataUrlSpy;
       }
       return el;
     }) as typeof document.createElement;
@@ -208,6 +247,8 @@ describe("nimmBildschirm", () => {
       expect(toSvgSpy).toHaveBeenCalledTimes(3);
       expect(toSvgSpy.mock.calls.every(([, options]) => options?.skipFonts)).toBe(true);
       expect(toSvgSpy.mock.calls.map(([, options]) => options?.filter?.(img))).toEqual([true, false, true]);
+      expect(toBlobSpy).toHaveBeenCalled();
+      expect(toDataUrlSpy).not.toHaveBeenCalled();
       expect(fallback.hinweis).toContain("Bilder der Seite fehlen");
       for (const bild of [fallback, normal]) {
         expect(bild.dataUrl).toMatch(/^data:image\/png;base64,/);
@@ -221,10 +262,11 @@ describe("nimmBildschirm", () => {
   });
 });
 
-describe("alsBild memory hygiene", () => {
-  it("caps oversized dimensions and releases temporary canvases even on error", () => {
+describe("alsBild async encoding and memory hygiene", () => {
+  it("encodes via async toBlob, caps oversized dimensions and releases temporary canvases even on error", async () => {
     const erzeugte: HTMLCanvasElement[] = [];
     let geseheneGroesse: [number, number] | null = null;
+    const toDataUrlSpy = vi.fn(() => "data:image/png;base64,QUJD");
     const origCreate = document.createElement.bind(document);
     const spy = vi.spyOn(document, "createElement").mockImplementation(((tag: string, opt?: ElementCreationOptions) => {
       const el = origCreate(tag, opt);
@@ -232,43 +274,64 @@ describe("alsBild memory hygiene", () => {
         const c = el as HTMLCanvasElement;
         erzeugte.push(c);
         c.getContext = (() => ({ drawImage: () => {} })) as unknown as typeof c.getContext;
-        c.toDataURL = () => {
+        c.toBlob = ((cb: BlobCallback, typ?: string) => {
           geseheneGroesse = [c.width, c.height];
-          return "data:image/png;base64,QUJD";
-        };
+          cb(new Blob(["ABC"], { type: typ ?? "image/png" }));
+        }) as unknown as HTMLCanvasElement["toBlob"];
+        c.toDataURL = toDataUrlSpy;
       }
       return el;
     }) as typeof document.createElement);
 
     try {
       const bild = new Image();
-      const res = alsBild(bild, 10000, 5000, 1);
+      const res = await alsBild(bild, 10000, 5000, 1);
       expect(res).not.toBeNull();
+      expect(res?.dataUrl).toBe("data:image/png;base64,QUJD");
+      expect(toDataUrlSpy).not.toHaveBeenCalled();
       expect(geseheneGroesse).toEqual([4096, 2048]);
       expect(erzeugte).toHaveLength(1);
       expect(erzeugte[0].width).toBe(0);
       expect(erzeugte[0].height).toBe(0);
 
       // Invalid dimensions are rejected cleanly without allocating a canvas.
-      expect(alsBild(bild, 0, 500, 1)).toBeNull();
+      expect(await alsBild(bild, 0, 500, 1)).toBeNull();
       expect(erzeugte).toHaveLength(1);
 
-      // Throwing inside toDataURL still releases the canvas in finally.
+      // Throwing inside toBlob still releases the canvas in finally.
       spy.mockImplementationOnce(((tag: string, opt?: ElementCreationOptions) => {
         const el = origCreate(tag, opt);
         if (tag === "canvas") {
           const c = el as HTMLCanvasElement;
           erzeugte.push(c);
           c.getContext = (() => ({ drawImage: () => {} })) as unknown as typeof c.getContext;
-          c.toDataURL = () => {
-            throw new Error("toDataURL boom");
-          };
+          c.toBlob = (() => {
+            throw new Error("toBlob boom");
+          }) as unknown as HTMLCanvasElement["toBlob"];
         }
         return el;
       }) as typeof document.createElement);
-      expect(() => alsBild(bild, 800, 600, 1)).toThrow("toDataURL boom");
+      await expect(alsBild(bild, 800, 600, 1)).rejects.toThrow("toBlob boom");
       expect(erzeugte[1].width).toBe(0);
       expect(erzeugte[1].height).toBe(0);
+
+      // Falls back to toDataURL only when toBlob is unavailable.
+      spy.mockImplementationOnce(((tag: string, opt?: ElementCreationOptions) => {
+        const el = origCreate(tag, opt);
+        if (tag === "canvas") {
+          const c = el as HTMLCanvasElement;
+          erzeugte.push(c);
+          c.getContext = (() => ({ drawImage: () => {} })) as unknown as typeof c.getContext;
+          (c as unknown as { toBlob?: unknown }).toBlob = undefined;
+          c.toDataURL = toDataUrlSpy;
+        }
+        return el;
+      }) as typeof document.createElement);
+      const fallback = await alsBild(bild, 800, 600, 1);
+      expect(fallback?.dataUrl).toBe("data:image/png;base64,QUJD");
+      expect(toDataUrlSpy).toHaveBeenCalledTimes(1);
+      expect(erzeugte[2].width).toBe(0);
+      expect(erzeugte[2].height).toBe(0);
     } finally {
       spy.mockRestore();
     }
