@@ -61,7 +61,7 @@ import { Angebote } from "./FreiPanel";
 import { HansKachelBuehne, nutztInlineTafel } from "./HansKachelBuehne";
 import { hansKachelBus } from "./hansKachelBus";
 import { RedemengeSchalter } from "../RedemengeEinstellung";
-import { planKontextText, planOrt } from "../../brett/planOrt";
+import { planKontextText, planOrt, seitenastText } from "../../brett/planOrt";
 import { Startkarte } from "./Startkarte";
 import { KameraAnschluss } from "../../kamera/KameraAnschluss";
 import { KAMERA_KANAL_NAME, type KameraBildNachricht } from "../../kamera/einstellungen";
@@ -1768,6 +1768,28 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               </div>
             </div>
           )}
+          {!pruefungGesperrt &&
+            c.seitenast &&
+            (!brettDa || c.seitenast.brett === brettDa) &&
+            (() => {
+              const sa = seitenastText(unterwegs, c.seitenast, sprache);
+              if (!sa) return null;
+              return (
+                <div className="hans-seitenast-leiste" data-testid="hans-seitenast-leiste">
+                  <span className="hans-seitenast-badge" role="status" data-testid="hans-seitenast-badge">
+                    {sa.badge}
+                  </span>
+                  <button
+                    type="button"
+                    className="hans-kontext-zurueck hans-seitenast-zurueck"
+                    data-testid="hans-seitenast-zurueck"
+                    onClick={() => c.seitenast?.zurueck()}
+                  >
+                    {sa.zurueck}
+                  </button>
+                </div>
+              );
+            })()}
           <div className="hans-status">
             {/* Unfolded, what he says stands in the talk above (and thinking is shown once in `.hans-karte-kopf`, #2006); only a notice stays here. */}
             {zeigeStatusText && (
