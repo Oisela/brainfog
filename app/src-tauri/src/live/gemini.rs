@@ -690,13 +690,7 @@ fn live_werkzeuge_aus_kontext(
         .mit_grenze(grenze)
         .mit_begleit(kontext.begleit.as_deref().cloned())
         .mit_offener_datei(kontext.datei.clone())
-        .mit_offenem_brett(
-            kontext
-                .struktur
-                .is_none()
-                .then(|| kontext.brett.as_ref().map(|b| b.id.clone()))
-                .flatten(),
-        );
+        .mit_offenem_brett(kontext.brett.as_ref().map(|b| b.id.clone()));
     Ok(if sperre_zeige_pdf(kontext, true, "") {
         kasten.ohne_pdf_buehne()
     } else {

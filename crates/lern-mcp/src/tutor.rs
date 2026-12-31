@@ -706,21 +706,15 @@ impl TutorKasten {
         self
     }
 
-    /// True when the learner is on an open free whiteboard (not beside a file in Begleit mode and
-    /// not in a structured exercise/lesson view).
+    /// True when the learner is on any open whiteboard (free, lesson, or exercise), unless beside
+    /// a file in Begleit mode.
     fn auf_offenem_whiteboard(&self) -> bool {
         if self.runde.begleit.is_some() {
             return false;
         }
-        if let Some(id) = self
-            .runde
-            .offenes_brett
-            .as_deref()
-            .or_else(|| self.runde.angelegt.last().map(String::as_str))
-        {
-            return crate::tafeln::ist_freies_whiteboard(self.w.vault(), id);
-        }
-        crate::tafeln::offenes_whiteboard(self.w.vault(), self.jetzt)
+        self.runde.offenes_brett.is_some()
+            || !self.runde.angelegt.is_empty()
+            || crate::tafeln::offenes_whiteboard(self.w.vault(), self.jetzt)
     }
 
     fn ergaenze_offene_datei(&self, ziel: &mut lern_core::datei_edit::Ziel) {

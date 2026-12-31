@@ -2457,15 +2457,6 @@ pub fn laufender_plan(vault: &Vault, brett: &str) -> Result<Option<String>> {
     Ok(laufend(vault, brett)?.map(|l| l.plan))
 }
 
-/// True when `brett` runs a structured exercise or lesson plan (`uebung` or `lektion`) rather
-/// than a free whiteboard (Karte 3453).
-pub fn ist_struktur_plan(vault: &Vault, brett: &str) -> bool {
-    matches!(
-        lauf(vault, brett),
-        Ok(Some(l)) if l.ablauf == "uebung" || l.ablauf == "lektion"
-    )
-}
-
 /// A lesson ends in its close (test point 9): the core says when, so the skill need not guess.
 const ENDE: &str = "Das war der letzte Schritt. Schließ die Lektion jetzt ab: Zusammenfassen \
                     als `brett_block` mit `art` „zusammenfassen“, alle fünf Teile bis zum \

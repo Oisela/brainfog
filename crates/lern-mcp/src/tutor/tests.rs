@@ -6562,12 +6562,12 @@ fn idx_02_tutor_suche_blocks_loesung_zu_and_altpruefung_copy_without_kennung() {
     );
 }
 
-/// Karte 3453 (FB3453): on an open free whiteboard, `zeige_tafel` is blocked deterministically
-/// (without dropping the tool definition) and steers to `brett_block`/`brett_lege`. Without an
-/// open whiteboard (pure chat, open PDF), in Begleit mode beside a file, or in a structured
-/// exercise view, `zeige_tafel` keeps working.
+/// Karte 3453 (FB3453): on any open whiteboard (free, lesson, or exercise), `zeige_tafel` is
+/// blocked deterministically (without dropping the tool definition) and steers to
+/// `brett_block`/`brett_lege`. Without an open whiteboard (pure chat, open PDF) or in Begleit
+/// mode beside a file, `zeige_tafel` keeps working.
 #[test]
-fn fb3453_blocks_zeige_tafel_on_open_whiteboard_and_allows_pdf_chat_exercise_begleit() {
+fn fb3453_blocks_zeige_tafel_on_open_whiteboard_and_allows_pdf_chat_begleit() {
     use lern_core::bretter::{self, begleit::Begleit, plan, uebung};
 
     let (_d, w) = beispiel();
@@ -6653,7 +6653,7 @@ fn fb3453_blocks_zeige_tafel_on_open_whiteboard_and_allows_pdf_chat_exercise_beg
     );
     assert!(!ok_pdf.fehler, "{}", ok_pdf.text);
 
-    // 5) Structured exercise board (`ablauf == "uebung"`): `zeige_tafel` stays allowed.
+    // 5) Exercise whiteboard (`ablauf == "uebung"`): `zeige_tafel` is also blocked on an open board.
     let drive = tempfile::tempdir().unwrap();
     std::fs::write(drive.path().join("Blatt 5.pdf"), "%PDF").unwrap();
     let vid = lern_core::dateien::einrichten(v, drive.path()).unwrap().id;
@@ -6666,11 +6666,22 @@ fn fb3453_blocks_zeige_tafel_on_open_whiteboard_and_allows_pdf_chat_exercise_beg
             .unwrap();
     let p = plan::plan_aus("Titel: Blatt 5\n1. Aufgabe 1: Berechne F").unwrap();
     let ub_id = uebung::beginne(v, &wunsch, &p, t).unwrap().kopf.id;
+    let tafeln_vorher = lern_core::tafeln::liste(v, None).unwrap().len();
     let mut k_uebung = kasten(&w, FREI).mit_offenem_brett(Some(ub_id));
-    let ok_uebung = rufe(
+    let err_uebung = rufe(
         &mut k_uebung,
         "zeige_tafel",
         json!({ "titel": "Hinweis", "inhalt": "$F = m \\cdot a$" }),
     );
-    assert!(!ok_uebung.fehler, "{}", ok_uebung.text);
+    assert!(
+        err_uebung.fehler
+            && err_uebung.text.contains("offenen Whiteboard")
+            && err_uebung.text.contains("brett_block"),
+        "{}",
+        err_uebung.text
+    );
+    assert_eq!(
+        lern_core::tafeln::liste(v, None).unwrap().len(),
+        tafeln_vorher
+    );
 }

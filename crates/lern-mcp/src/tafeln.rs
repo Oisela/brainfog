@@ -4,7 +4,6 @@
 //! trail) and shapes JSON.
 
 use chrono::{DateTime, FixedOffset};
-use lern_core::bretter;
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::buehne;
 use lern_core::tafeln::{self, Aenderung, Quelle};
@@ -20,32 +19,19 @@ fn fehler(e: lern_core::Error) -> String {
 
 const FALSCH: &str = "Fehler: Entweder nur `id` (eine vorhandene Tafel wieder zeigen), oder `id` mit `html`, `anhaengen`, `ersetze` oder `vorlage` und `daten` (die Tafel fortschreiben, `titel` optional), oder `titel` mit `html` (neue freie Seite), oder `titel` mit `vorlage` und `daten` (neu aus einer Vorlage).";
 
-/// Returned when `zeige_tafel` is called while a free whiteboard is open (Karte 3453).
+/// Returned when `zeige_tafel` is called while a whiteboard is open (Karte 3453).
 pub(crate) const TAFEL_AUF_WHITEBOARD: &str = "Fehler: Du bist auf einem offenen Whiteboard — nutze `zeige_tafel` hier nicht, sondern lege Inhalte direkt als Whiteboard-Kachel (`brett_block` oder `brett_lege`) aufs Brett.";
 
-/// True when `brett_id` is a whiteboard rather than a structured exercise or lesson plan.
-pub(crate) fn ist_freies_whiteboard(vault: &Vault, brett_id: &str) -> bool {
-    !bretter::plan::ist_struktur_plan(vault, brett_id)
-}
-
-/// True when the fresh app stage state shows an open whiteboard (not an exercise/lesson sheet).
+/// True when the fresh app stage state shows any open whiteboard (free, lesson, or exercise).
 pub(crate) fn offenes_whiteboard(vault: &Vault, jetzt: DateTime<FixedOffset>) -> bool {
     let Some(z) = buehne::zustand_frisch(vault, jetzt) else {
         return false;
     };
-    let brett_befehl = |b: &Option<buehne::Befehl>| match b {
-        Some(buehne::Befehl::Brett { brett, .. }) => Some(brett.as_str()),
-        _ => None,
-    };
-    let id = brett_befehl(&z.buehne)
-        .or_else(|| z.links.as_ref().and_then(|l| brett_befehl(&l.buehne)))
-        .or_else(|| z.brett.as_ref().map(|b| b.id.as_str()))
-        .or_else(|| {
-            z.links
-                .as_ref()
-                .and_then(|l| l.brett.as_ref().map(|b| b.id.as_str()))
-        });
-    id.is_some_and(|id| ist_freies_whiteboard(vault, id))
+    matches!(z.buehne, Some(buehne::Befehl::Brett { .. }))
+        || z.brett.is_some()
+        || z.links.as_ref().is_some_and(|l| {
+            matches!(l.buehne, Some(buehne::Befehl::Brett { .. })) || l.brett.is_some()
+        })
 }
 
 /// What `zeige_tafel` is asked to do, as the client sent it.
