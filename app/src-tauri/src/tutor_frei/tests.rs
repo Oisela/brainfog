@@ -5051,7 +5051,7 @@ fn preparing_carries_the_cortex_of_the_wish() {
 #[test]
 fn skill_namen_trims_preparing_and_building_to_pa3_sets() {
     let dir = tempfile::tempdir().unwrap();
-    let v = Vault::open(dir.path()).unwrap();
+    let v = Vault::init(dir.path()).unwrap();
     let ohne_blatt = FreiKontext {
         ansicht: TUTOR.into(),
         ..FreiKontext::default()
