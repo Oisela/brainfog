@@ -141,6 +141,21 @@
     var d = e.data;
     if (!d || typeof d !== "object" || d.protokoll !== 1 || d.typ !== "init") return;
     document.documentElement.dataset.theme = d.farbschema === "hell" ? "hell" : "dunkel";
+    var th = d.thema && typeof d.thema === "object" ? d.thema : null;
+    var root = document.documentElement;
+    if (th && (th.grundHell === "weiss" || th.grundHell === "warm")) root.dataset.grundHell = th.grundHell;
+    else delete root.dataset.grundHell;
+    if (th && (th.grundDunkel === "schwarz" || th.grundDunkel === "nacht" || th.grundDunkel === "warm" || th.grundDunkel === "optik")) {
+      root.dataset.grundDunkel = th.grundDunkel;
+    } else {
+      delete root.dataset.grundDunkel;
+    }
+    if (th && typeof th.akzent === "string" && th.akzent) root.style.setProperty("--accent", th.akzent);
+    else root.style.removeProperty("--accent");
+    if (th && typeof th.akzentSoft === "string" && th.akzentSoft) root.style.setProperty("--accent-soft", th.akzentSoft);
+    else root.style.removeProperty("--accent-soft");
+    if (th && typeof th.aufAkzent === "string" && th.aufAkzent) root.style.setProperty("--on-accent", th.aufAkzent);
+    else root.style.removeProperty("--on-accent");
     // A tafel has no parameters, presets or measurements; its key is its ID.
     window.parent.postMessage(
       { protokoll: 1, typ: "bereit", key: meta.key, version: meta.version, parameter: [], presets: [], messgroessen: [] },

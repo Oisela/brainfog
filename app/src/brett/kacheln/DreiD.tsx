@@ -548,6 +548,7 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
         <button
           type="button"
           className="brett-dreid-zurueck"
+          title={uebersetze(sprache, "3D-Ansicht und Regler auf den Anfangszustand zurücksetzen", "Reset 3D view and sliders to initial state")}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => {
             setWerte(initWerte(el.regler));

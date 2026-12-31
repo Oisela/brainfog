@@ -13,6 +13,19 @@ export const TEILE: readonly Teil[] = ["regler", "werte"];
 
 export type Bewegung = "an" | "dezent" | "aus";
 
+export interface AppletThema {
+  /** Active light background preset (`data-grund-hell`), omitted for default `"papier"`. */
+  grundHell?: string;
+  /** Active dark background preset (`data-grund-dunkel`), omitted for default `"graphit"`. */
+  grundDunkel?: string;
+  /** Resolved `--accent` override when not default sage. */
+  akzent?: string;
+  /** Resolved `--accent-soft` override when not default sage. */
+  akzentSoft?: string;
+  /** Resolved `--on-accent` override when not default sage. */
+  aufAkzent?: string;
+}
+
 export interface Init {
   stufe: Stufe;
   farbschema: Farbschema;
@@ -24,6 +37,8 @@ export interface Init {
   bewegung?: Bewegung;
   /** The whiteboard's tempo (`brett/tempo.ts`, 0.5 to 2); an explanation tile fades its marks by it. */
   tempo?: number;
+  /** Active background preset and accent tokens so iframes match all 8 app color themes (Karte 3458). */
+  thema?: AppletThema;
 }
 
 /** A mark of the pointer layer of an explanation tile (0.8.9, "Vertrag des Grundgerüsts"). */

@@ -315,7 +315,13 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
           onDoubleClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => e.stopPropagation()}
           portal>
-          <button type="button" onClick={() => setPdf(null)}>{uebersetze(sprache, "Schließen", "Close")}</button>
+          <button
+            type="button"
+            title={uebersetze(sprache, "PDF-Vorschau schließen", "Close PDF preview")}
+            onClick={() => setPdf(null)}
+          >
+            {uebersetze(sprache, "Schließen", "Close")}
+          </button>
           <PdfFenster
             datei={pdf.pfad}
             seite={1}

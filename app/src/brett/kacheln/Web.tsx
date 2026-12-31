@@ -399,7 +399,12 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
         {fehler ? (
           <div role="alert" className="brett-web-status">
             <p>{fehler}</p>
-            <button type="button" className="brett-web-knopf" onClick={neuLaden}>
+            <button
+              type="button"
+              className="brett-web-knopf"
+              title={uebersetze(sprache, "Webseite erneut laden", "Reload webpage")}
+              onClick={neuLaden}
+            >
               {erneutLabel}
             </button>
           </div>
@@ -418,7 +423,13 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
                     {a.text ? `: ${a.text}` : ""}
                   </figcaption>
                   {bild && (
-                    <button type="button" className="brett-web-knopf brett-web-ziehen" disabled={ziehtBild} onClick={() => zieheBild(bild, a.text, i)}>
+                    <button
+                      type="button"
+                      className="brett-web-knopf brett-web-ziehen"
+                      title={uebersetze(sprache, "Dieses Bild als eigene Kachel aufs Whiteboard legen", "Place this image as a tile on the whiteboard")}
+                      disabled={ziehtBild}
+                      onClick={() => zieheBild(bild, a.text, i)}
+                    >
                       {aufsWhiteboardLabel}
                     </button>
                   )}
@@ -453,7 +464,12 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
               )}
             </p>
             <div className="brett-web-status-aktionen">
-              <button type="button" className="brett-web-knopf" onClick={neuLaden}>
+              <button
+                type="button"
+                className="brett-web-knopf"
+                title={uebersetze(sprache, "Webseite erneut laden", "Reload webpage")}
+                onClick={neuLaden}
+              >
                 {erneutLabel}
               </button>
             </div>

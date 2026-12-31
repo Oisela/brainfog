@@ -354,6 +354,11 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
           >
             <button
               type="button"
+              title={uebersetze(
+                sprache,
+                `LaTeX-Quelle öffnen: ${basename(texQuelle.datei.pfad)}`,
+                `Open LaTeX source: ${basename(texQuelle.datei.pfad)}`,
+              )}
               aria-label={uebersetze(
                 sprache,
                 `LaTeX öffnen: ${basename(texQuelle.datei.pfad)}`,
@@ -386,6 +391,11 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                   key={n}
                   type="button"
                   aria-pressed={variante === n}
+                  title={
+                    n === 1
+                      ? uebersetze(sprache, "LaTeX über dem Whiteboard öffnen", "Open LaTeX over the whiteboard")
+                      : uebersetze(sprache, "LaTeX direkt neben der PDF-Kachel öffnen", "Open LaTeX beside the PDF tile")
+                  }
                   onClick={(e) => {
                     e.stopPropagation();
                     setVariante(n);
@@ -472,6 +482,11 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                         <button
                           type="button"
                           aria-pressed={ran}
+                          title={
+                            ran
+                              ? uebersetze(sprache, "LaTeX-Ansicht wieder verkleinern", "Shrink LaTeX view again")
+                              : uebersetze(sprache, "LaTeX-Ansicht vergrößern", "Zoom into LaTeX view")
+                          }
                           onClick={() => {
                             setRan((r) => !r);
                             setWeg({ x: 0, y: 0 });
@@ -479,7 +494,11 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                         >
                           {ran ? uebersetze(sprache, "Kleiner", "Smaller") : uebersetze(sprache, "Zoom ran", "Zoom in")}
                         </button>
-                        <button type="button" onClick={schliesseLatex}>
+                        <button
+                          type="button"
+                          title={uebersetze(sprache, "LaTeX-Ansicht schließen und zurück zum Whiteboard", "Close LaTeX view and return to the whiteboard")}
+                          onClick={schliesseLatex}
+                        >
                           {uebersetze(sprache, "Aufs Board", "To board")}
                         </button>
                       </>
@@ -516,7 +535,11 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                       onPdfNeu={vorschauAktualisieren}
                       startAnsicht="editor"
                       kopfAktionen={
-                        <button type="button" onClick={schliesseLatex}>
+                        <button
+                          type="button"
+                          title={uebersetze(sprache, "LaTeX-Editor neben der PDF-Kachel schließen", "Close LaTeX editor beside the PDF tile")}
+                          onClick={schliesseLatex}
+                        >
                           {uebersetze(sprache, "LaTeX zu", "Close LaTeX")}
                         </button>
                       }

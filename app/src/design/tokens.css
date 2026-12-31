@@ -269,6 +269,18 @@
   --farbe-formel-soft: color-mix(in srgb, var(--due) 12%, var(--sheet));
   --farbe-allein: var(--ok);
   --farbe-allein-soft: color-mix(in srgb, var(--ok) 12%, var(--sheet));
+  /* Semantic tile & solution-sheet accents (Karte 3458): derived from tested theme tokens so all 8 themes keep AA contrast. */
+  --kachel-akzent-theorie: var(--farbe-skript);
+  --kachel-akzent-aufgabe: var(--farbe-aufgabe);
+  --kachel-akzent-applet: var(--x2);
+  --kachel-akzent-formel: var(--farbe-formel);
+  --kachel-akzent-schreibblatt: var(--farbe-hilfe);
+  --lb-akzent-angabe: var(--farbe-aufgabe);
+  --lb-akzent-gegeben: var(--x2);
+  --lb-akzent-gesucht: var(--farbe-formel);
+  --lb-akzent-schritt: var(--accent);
+  --lb-akzent-ergebnis: var(--farbe-allein);
+  --lb-akzent-notiz: var(--farbe-hilfe);
 }
 
 /* ---- Paper and ink (0.8.20, A1). Own drawings, nothing taken from another site. The strokes are

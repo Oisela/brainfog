@@ -222,6 +222,7 @@ export function KachelLeiste({
               key={name}
               type="button"
               aria-label={name}
+              title={name}
               aria-pressed={f === jetzt}
               className={`kachel-farbpunkt${f ? "" : " keine"}`}
               style={{ color: farbe(f) }}

@@ -272,6 +272,14 @@
     autoHoeheAktiv = d.autoHoehe !== false;
     document.documentElement.dataset.theme = d.theme === "dunkel" ? "dunkel" : "hell";
     if (typeof d.farbwelt === "string") document.documentElement.dataset.farbwelt = d.farbwelt;
+    var th = d.thema && typeof d.thema === "object" ? d.thema : null;
+    if (th && (th.grundHell === "weiss" || th.grundHell === "warm")) document.documentElement.dataset.grundHell = th.grundHell;
+    else delete document.documentElement.dataset.grundHell;
+    if (th && (th.grundDunkel === "schwarz" || th.grundDunkel === "nacht" || th.grundDunkel === "warm" || th.grundDunkel === "optik")) {
+      document.documentElement.dataset.grundDunkel = th.grundDunkel;
+    } else {
+      delete document.documentElement.dataset.grundDunkel;
+    }
     setzeBasisStil(typeof d.tokens === "string" ? d.tokens : "");
     if (assetsLaden) {
       neuesteKachel = d;

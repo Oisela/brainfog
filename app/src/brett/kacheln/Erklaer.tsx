@@ -119,7 +119,11 @@ function ErklaerKachel({
         {haengt && !bereit && (
           <div className="brett-karte-fehler">
             <span>{uebersetze(sprache, "Kachel lädt noch …", "Tile is still loading …")}</span>
-            <button type="button" onClick={() => setVersuch((v) => v + 1)}>
+            <button
+              type="button"
+              title={uebersetze(sprache, "Erklär-Kachel neu laden", "Reload explanation tile")}
+              onClick={() => setVersuch((v) => v + 1)}
+            >
               {uebersetze(sprache, "Neu laden", "Reload")}
             </button>
           </div>

@@ -282,6 +282,10 @@
 }
 .lb-notiz {
   color: var(--x3);
+  background: color-mix(in srgb, var(--lb-akzent-notiz) 10%, var(--sheet));
+  border-left: 2px solid var(--lb-akzent-notiz);
+  border-radius: var(--r-xs);
+  padding: var(--s-fein) var(--s2);
 }
 /* Comments are orange, his and the tutor's (3. 12.). */
 .lb-hinweis {
@@ -303,9 +307,9 @@
   padding: 0 var(--s1);
   font-size: var(--t-xs);
   line-height: 1.4;
-  color: var(--x3);
+  color: var(--lb-akzent-notiz);
   background: none;
-  border: 1px dashed var(--x3);
+  border: 1px dashed var(--lb-akzent-notiz);
   border-radius: var(--r-xs);
   opacity: 0;
 }
@@ -316,12 +320,14 @@
 .lb-notiz-knopf {
   font: inherit;
   font-size: var(--t-xs);
-  color: var(--x3);
+  color: var(--lb-akzent-notiz);
   min-height: 0;
-  padding: 0;
+  padding: var(--s-fein) var(--s2);
   text-align: left;
-  background: none;
+  background: color-mix(in srgb, var(--lb-akzent-notiz) 10%, var(--sheet));
   border: none;
+  border-left: 2px solid var(--lb-akzent-notiz);
+  border-radius: var(--r-xs);
   cursor: text;
 }
 .lb-notiz-feld {
@@ -333,7 +339,7 @@
 .lb-notiz-feld textarea {
   font: inherit;
   font-size: var(--t-xs);
-  color: var(--x3);
+  color: var(--lb-akzent-notiz);
   min-width: 12em;
 }
 
@@ -396,11 +402,52 @@ button.lb-verdeckt:focus-visible {
   border-radius: var(--r-xs);
 }
 
-/* NO9c: task statement and PDF cut-out directly on top of its solution sheet tile, separated by a rule. */
+/* NO9c & Karte 3458: task statement and semantic section accents inside solution sheets. */
 .lb-angabe {
   margin-bottom: var(--s4);
-  padding-bottom: var(--s4);
+  padding: var(--s3) var(--s4);
   border-bottom: 1px solid var(--rule);
+  border-left: 3px solid var(--lb-akzent-angabe);
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--lb-akzent-angabe) 7%, var(--sheet));
+}
+.lb-angabe > .lb-titel {
+  color: var(--lb-akzent-angabe);
+}
+.lb-abschnitt[data-art="gegeben"] {
+  margin-top: var(--s3);
+  padding-left: var(--s3);
+  border-left: 3px solid color-mix(in srgb, var(--lb-akzent-gegeben) 75%, var(--rule));
+}
+.lb-abschnitt[data-art="gegeben"] > .lb-ueberschrift {
+  color: var(--lb-akzent-gegeben);
+}
+.lb-abschnitt[data-art="gesucht"] {
+  margin-top: var(--s3);
+  padding-left: var(--s3);
+  border-left: 3px solid color-mix(in srgb, var(--lb-akzent-gesucht) 80%, var(--rule));
+}
+.lb-abschnitt[data-art="gesucht"] > .lb-ueberschrift {
+  color: var(--lb-akzent-gesucht);
+}
+.lb-abschnitt[data-art="schritt"] {
+  margin-top: var(--s4);
+  padding-left: var(--s3);
+  border-left: 3px solid color-mix(in srgb, var(--lb-akzent-schritt) 70%, var(--rule));
+}
+.lb-abschnitt[data-art="schritt"] > .lb-ueberschrift {
+  color: var(--lb-akzent-schritt);
+}
+.lb-zeile[data-art="ergebnis"] {
+  background: color-mix(in srgb, var(--lb-akzent-ergebnis) 10%, var(--sheet));
+  border-left: 3px solid var(--lb-akzent-ergebnis);
+  border-radius: var(--r-xs);
+  padding: var(--s1) var(--s2);
+}
+.lb-druck .lb-angabe,
+.lb-druck .lb-zeile[data-art="ergebnis"],
+.lb-druck .lb-notiz {
+  background: transparent;
 }
 .lb-angabe-bild {
   padding: var(--s1) 0;
