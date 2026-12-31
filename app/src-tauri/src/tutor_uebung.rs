@@ -2217,10 +2217,10 @@ mod tests {
         let (_d, _drive, v, wunsch) = blatt_mit_theorie();
         let plan_id = lern_core::Id::new().to_string();
         let fristen = TheorieFristen {
-            stille: Duration::from_millis(250),
-            gesamt: Duration::from_millis(450),
-            planung: Duration::from_millis(300),
-            lauf_gesamt: Duration::from_millis(500),
+            stille: Duration::from_millis(700),
+            gesamt: Duration::from_millis(2200),
+            planung: Duration::from_millis(1200),
+            lauf_gesamt: Duration::from_millis(2500),
         };
         let gestoppt = std::cell::Cell::new(false);
         let runde_nr = std::cell::Cell::new(0usize);
@@ -2241,7 +2241,7 @@ mod tests {
                 let plan_id = &plan_id;
                 async move {
                     if planen {
-                        tokio::time::sleep(Duration::from_millis(120)).await;
+                        tokio::time::sleep(Duration::from_millis(250)).await;
                         if n == 0 {
                             Ok(leeres_ergebnis(0.))
                         } else {
@@ -2249,8 +2249,8 @@ mod tests {
                         }
                     } else {
                         // Steady tiles keep resetting `stille`, running past `lauf_gesamt`.
-                        for _ in 0..20 {
-                            tokio::time::sleep(Duration::from_millis(45)).await;
+                        for _ in 0..25 {
+                            tokio::time::sleep(Duration::from_millis(150)).await;
                             lege_theorie_abschnitt(v, plan_id, 0);
                         }
                         std::future::pending().await

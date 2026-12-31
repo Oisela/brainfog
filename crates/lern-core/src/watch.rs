@@ -375,7 +375,12 @@ fn relative(roots: &[PathBuf], path: &Path) -> Option<String> {
 /// a known note extension, because a deleted folder looks exactly like that (even `2024`);
 /// `Index::update_path` decides with the file system in hand.
 fn is_relevant(rel: &str) -> bool {
-    if crate::index::ist_lern_cache_datei(rel) {
+    // Include the cache folders themselves: on inotify, a file written right after creating
+    // `.lern/pdf-text` or `.lern/skript-cache` can beat `inotify_add_watch`, leaving only the
+    // folder event (which `Index::update_path` already refreshes).
+    if crate::index::ist_lern_cache_datei(rel)
+        || matches!(rel, ".lern/pdf-text" | ".lern/skript-cache")
+    {
         return true;
     }
     // Hidden anywhere on the way: `.lern/` (our own database), `.git/`, `.swp`, `.#lock` files.
@@ -1008,6 +1013,14 @@ mod tests {
     fn lern_pdf_text_and_skript_cache_are_relevant_while_other_lern_files_stay_ignored() {
         let relevant = collect(vec![
             ev(
+                EventKind::Create(CreateKind::Folder),
+                &["/v/.lern/pdf-text"],
+            ),
+            ev(
+                EventKind::Create(CreateKind::Folder),
+                &["/v/.lern/skript-cache"],
+            ),
+            ev(
                 EventKind::Create(CreateKind::File),
                 &["/v/.lern/pdf-text/0123456789abcdef.jsonl"],
             ),
@@ -1019,6 +1032,8 @@ mod tests {
         assert_eq!(
             relevant.paths,
             set(&[
+                ".lern/pdf-text",
+                ".lern/skript-cache",
                 ".lern/pdf-text/0123456789abcdef.jsonl",
                 ".lern/skript-cache/fedcba9876543210.json",
             ])
