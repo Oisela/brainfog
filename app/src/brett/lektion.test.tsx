@@ -17,6 +17,7 @@ import {
   plan,
   planDran,
   planWeiter,
+  restNeu,
   useLektionImChat,
   wiederholeKachel,
 } from "./lektion";
@@ -2756,7 +2757,7 @@ describe("Live-Protokoll Scrollbar-Abstand (FB3494)", () => {
 describe("Lektion-Kachel statt leerem Platzhalter (Karte 3478)", () => {
   beforeEach(() => {
     befehle = {
-      tutor_frei_stand: () => ({ aktiv: true, verlauf: [] }),
+      tutor_frei_stand: () => freiStand(),
     };
     ruf.mockImplementation((cmd, args) => {
       const fn = befehle[cmd];
@@ -2845,5 +2846,51 @@ describe("Lektion-Kachel statt leerem Platzhalter (Karte 3478)", () => {
     expect(kachelFehler.stand("B1")).toBeNull();
     expect(plan.stand("B1")?.schritte[0].weg?.hauptkachel).toBe("K1");
     expect(chat.zustand().satz).toBe("Jetzt liegt Kachel eins.");
+  });
+
+  it("räumt kachelFehler bei restNeu ab, ohne die verworfene vorbereitete Tafel wieder hinzulegen", async () => {
+    const basePlan: PlanStand = {
+      plan: "P1",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: false,
+      abschnitte: "AB1",
+      schritte: [
+        {
+          titel: "Quantenlicht",
+          stand: "aktuell",
+          teile: [],
+          weg: { nummer: "1", zustand: "aktuell", nebenkacheln: [], platz: [0, 0, 96, 54] },
+        },
+      ],
+    };
+    let anhaengAufrufe = 0;
+    let weiterAufrufe = 0;
+    befehle.tutor_lektion_stand = () => basePlan;
+    befehle.erklaer_abschnitte = () => [
+      { punkt: 0, tafel: "T1", fragen: [], formeln: [], drehbuch: [{ satz: "Alt.", befehle: [{ schritt: 1 }] }] },
+    ];
+    befehle.erklaer_stand = (a) => ({ plan: a.plan, geplant: a.geplant, bereit: 1, abschnitte: [{ punkt: 0, bereit: true, spielbar: true }] });
+    befehle.tutor_lektion_abschnitt = () => 0;
+    befehle.brett_lesen = () => ({ id: "B1", titel: "Q", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] });
+    befehle.brett_anhaengen = () => {
+      anhaengAufrufe++;
+      return Promise.reject("Platte voll");
+    };
+    befehle.tutor_lektion_weiter = () => {
+      weiterAufrufe++;
+      return ergebnis("Neu gebaut.");
+    };
+
+    await freiSteuerung.lade();
+    await plan.lies("B1");
+    await expect(planWeiter("B1")).rejects.toBe("Platte voll");
+    expect(kachelFehler.stand("B1")?.tafel).toBe("T1");
+    expect(anhaengAufrufe).toBe(1);
+
+    await restNeu("B1", 1);
+    expect(kachelFehler.stand("B1")).toBeNull();
+    expect(anhaengAufrufe).toBe(1);
+    expect(weiterAufrufe).toBe(1);
   });
 });

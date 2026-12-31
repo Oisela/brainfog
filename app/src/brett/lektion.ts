@@ -998,6 +998,7 @@ export const zeigeKapitel = (sprung: KapitelSprung) => void document.dispatchEve
  * for the order of that dot again.
  */
 export async function nachWegBefehl(brett: string, b: WegBefehl, api: BrettApi = tauriBrettApi): Promise<void> {
+  setzeLegeFehler(brett);
   await plan.lies(brett);
   const st = plan.stand(brett);
   if (st?.abschnitte && !abspiele.has(brett)) await ladeAbspiel(brett, st.abschnitte, st.schritte.length, st.abspiel_bis);
@@ -1102,6 +1103,7 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
     }
   }
   const s = await lektionApi.abschnitt(brett);
+  setzeLegeFehler(brett);
   // Hans leaves the tile: the whiteboard has one mouse (Für H5, item 1).
   sende(a.tafel, [{ maus: false }]);
   if (s === null) {
