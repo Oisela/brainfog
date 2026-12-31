@@ -129,7 +129,12 @@ describe("Karte 3505: Einheitliche Top-Leiste, 1 Kachel-Menü & schlanker Tutor-
       const lektionCss = lies("./lektion.css");
       const tutorCss = lies("../tutor/tutor-seite.css");
       expect(lektionCss).toMatch(/\.tutor-whiteboard\.mit-plan:has\(>\s*\.wb-kopf\s+\.plan-uebersicht\.im-kopf\)\s*\{[^}]*top:\s*0;/);
+      expect(lektionCss).toMatch(/\.plan-uebersicht\.im-kopf\s*\{[^}]*flex-wrap:\s*wrap;/);
+      expect(lektionCss).toMatch(/\.plan-uebersicht\.im-kopf\s+\.plan-schritte\s*\{[^}]*flex-wrap:\s*wrap;/);
+      expect(lektionCss).toMatch(/\.plan-uebersicht\.im-kopf\s+\.plan-marken\s*\{[^}]*flex-wrap:\s*wrap;/);
+      expect(lektionCss).not.toMatch(/\.plan-uebersicht\.im-kopf[^{]*\{[^}]*overflow:\s*hidden/);
       expect(tutorCss).toContain(".wb-kopf:has(.plan-menue)");
+      expect(tutorCss).toMatch(/\.tutor-whiteboard\s*>\s*\.wb-kopf\s*>\s*\.wb-kopf-teil:has\(\.plan-uebersicht\.im-kopf\)\s*\{[^}]*flex-wrap:\s*wrap;/);
     } finally {
       wegMarke();
     }

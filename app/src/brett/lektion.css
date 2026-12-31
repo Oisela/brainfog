@@ -525,20 +525,21 @@ button.lektion-live-kopieren:hover {
   min-height: 0;
   flex: 0 1 auto;
   min-width: 0;
-  flex-wrap: nowrap;
+  max-width: 100%;
+  flex-wrap: wrap;
   gap: var(--s1) var(--s2);
   padding: 0;
   background: none;
   border: 0;
 }
 .plan-uebersicht.im-kopf .plan-schritte {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: var(--s1);
   min-width: 0;
 }
 .plan-uebersicht.im-kopf .plan-marken {
   margin-left: 0;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: var(--s1);
   min-width: 0;
 }
