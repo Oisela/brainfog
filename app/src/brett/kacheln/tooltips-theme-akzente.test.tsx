@@ -152,7 +152,7 @@ describe("Karte 3458: Hover-Tooltips, Applet-Theme-Sync & semantische Farbakzent
     const lbCss = readFileSync(resolve(__dirname, "./loesungsblatt.css"), "utf8");
     const sbCss = readFileSync(resolve(__dirname, "../stift/schreib-leinwand.css"), "utf8");
 
-    for (const token of [
+    const semanticTokens = [
       "--kachel-akzent-theorie",
       "--kachel-akzent-aufgabe",
       "--kachel-akzent-applet",
@@ -164,8 +164,16 @@ describe("Karte 3458: Hover-Tooltips, Applet-Theme-Sync & semantische Farbakzent
       "--lb-akzent-schritt",
       "--lb-akzent-ergebnis",
       "--lb-akzent-notiz",
-    ]) {
+    ];
+    const hellScoped = tokens.match(/\[data-theme="hell"\]:not\(:root\)\s*\{([^}]+)\}/)?.[1] ?? "";
+    const dunkelScoped = tokens.match(/\[data-theme="dunkel"\]:not\(:root\)\s*\{([^}]+)\}/)?.[1] ?? "";
+    expect(hellScoped.length).toBeGreaterThan(0);
+    expect(dunkelScoped.length).toBeGreaterThan(0);
+
+    for (const token of semanticTokens) {
       expect(tokens, `tokens.css defines ${token}`).toContain(`${token}:`);
+      expect(hellScoped, `[data-theme="hell"]:not(:root) re-declares ${token}`).toContain(`${token}:`);
+      expect(dunkelScoped, `[data-theme="dunkel"]:not(:root) re-declares ${token}`).toContain(`${token}:`);
     }
 
     expect(brettCss).toContain("--kachel-akzent-theorie");
@@ -180,5 +188,74 @@ describe("Karte 3458: Hover-Tooltips, Applet-Theme-Sync & semantische Farbakzent
     expect(lbCss).toContain('.lb-zeile[data-art="ergebnis"]');
     expect(lbCss).toContain("--lb-akzent-angabe");
     expect(lbCss).toContain("--lb-akzent-notiz");
+  });
+
+  it("syncs validated accent tokens onto documentElement.style in kachel.js and rejects invalid CSS values", () => {
+    const kachelJs = readFileSync(resolve(__dirname, "../../../public/applet/kachel.js"), "utf8");
+    const listeners: Array<(e: MessageEvent) => void> = [];
+    const origAdd = window.addEventListener.bind(window);
+    const spyAdd = vi.spyOn(window, "addEventListener").mockImplementation((type, fn, opts) => {
+      if (type === "message" && typeof fn === "function") listeners.push(fn as (e: MessageEvent) => void);
+      return origAdd(type, fn as EventListenerOrEventListenerObject, opts);
+    });
+    const fakeParent = { postMessage: vi.fn() };
+    const origParent = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", { configurable: true, get: () => fakeParent });
+    (window as unknown as { __LERN_HAERTUNG_OK__?: () => boolean }).__LERN_HAERTUNG_OK__ = () => true;
+
+    try {
+      new Function(kachelJs)();
+      const msgHandler = listeners.at(-1);
+      expect(msgHandler).toBeDefined();
+
+      // Valid theme + accent tokens are applied to documentElement.style
+      msgHandler!({
+        source: fakeParent,
+        data: {
+          typ: "kachel-html",
+          html: "<div>ok</div>",
+          theme: "dunkel",
+          thema: {
+            grundDunkel: "nacht",
+            akzent: "#e0b56c",
+            akzentSoft: "color-mix(in srgb, #e0b56c 20%, var(--paper))",
+            aufAkzent: "#16181a",
+          },
+          autoHoehe: false,
+        },
+      } as unknown as MessageEvent);
+
+      expect(document.documentElement.dataset.grundDunkel).toBe("nacht");
+      expect(document.documentElement.style.getPropertyValue("--accent").trim()).toBe("#e0b56c");
+      expect(document.documentElement.style.getPropertyValue("--accent-soft").trim()).toBe(
+        "color-mix(in srgb, #e0b56c 20%, var(--paper))",
+      );
+      expect(document.documentElement.style.getPropertyValue("--on-accent").trim()).toBe("#16181a");
+
+      // Invalid/injected accent strings are rejected and existing inline overrides cleared
+      msgHandler!({
+        source: fakeParent,
+        data: {
+          typ: "kachel-html",
+          html: "<div>ok</div>",
+          theme: "dunkel",
+          thema: {
+            akzent: "red; background: url(https://evil.example)",
+            akzentSoft: "expression(alert(1))",
+            aufAkzent: "javascript:void(0)",
+          },
+          autoHoehe: false,
+        },
+      } as unknown as MessageEvent);
+
+      expect(document.documentElement.dataset.grundDunkel).toBeUndefined();
+      expect(document.documentElement.style.getPropertyValue("--accent").trim()).toBe("");
+      expect(document.documentElement.style.getPropertyValue("--accent-soft").trim()).toBe("");
+      expect(document.documentElement.style.getPropertyValue("--on-accent").trim()).toBe("");
+    } finally {
+      spyAdd.mockRestore();
+      if (origParent) Object.defineProperty(window, "parent", origParent);
+      delete (window as unknown as { __LERN_HAERTUNG_OK__?: () => boolean }).__LERN_HAERTUNG_OK__;
+    }
   });
 });

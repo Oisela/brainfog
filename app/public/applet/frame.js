@@ -92,14 +92,16 @@
   if (daten.thema && typeof daten.thema === "object") {
     var root = document.documentElement;
     var th = daten.thema;
+    var hexRe = /^#[0-9a-f]{3,8}$/i;
+    var softRe = /^(?:#[0-9a-f]{3,8}|color-mix\(in srgb,\s*#[0-9a-f]{3,8}\s+\d{1,3}%,\s*var\(--[a-z0-9-]+\)\))$/i;
     if (th.modus === "hell" || th.modus === "dunkel") root.dataset.theme = th.modus;
     if (th.grundHell === "weiss" || th.grundHell === "warm") root.dataset.grundHell = th.grundHell;
     if (th.grundDunkel === "schwarz" || th.grundDunkel === "nacht" || th.grundDunkel === "warm" || th.grundDunkel === "optik") {
       root.dataset.grundDunkel = th.grundDunkel;
     }
-    if (typeof th.akzent === "string" && th.akzent) root.style.setProperty("--accent", th.akzent);
-    if (typeof th.akzentSoft === "string" && th.akzentSoft) root.style.setProperty("--accent-soft", th.akzentSoft);
-    if (typeof th.aufAkzent === "string" && th.aufAkzent) root.style.setProperty("--on-accent", th.aufAkzent);
+    if (typeof th.akzent === "string" && hexRe.test(th.akzent)) root.style.setProperty("--accent", th.akzent);
+    if (typeof th.akzentSoft === "string" && softRe.test(th.akzentSoft)) root.style.setProperty("--accent-soft", th.akzentSoft);
+    if (typeof th.aufAkzent === "string" && hexRe.test(th.aufAkzent)) root.style.setProperty("--on-accent", th.aufAkzent);
   }
   // A tile on the board cannot scroll: the tafel frame then fits the page to the tile (AR1).
   if (daten.einpassen === true) document.documentElement.dataset.einpassen = "1";

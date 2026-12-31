@@ -272,14 +272,23 @@
     autoHoeheAktiv = d.autoHoehe !== false;
     document.documentElement.dataset.theme = d.theme === "dunkel" ? "dunkel" : "hell";
     if (typeof d.farbwelt === "string") document.documentElement.dataset.farbwelt = d.farbwelt;
+    var root = document.documentElement;
     var th = d.thema && typeof d.thema === "object" ? d.thema : null;
-    if (th && (th.grundHell === "weiss" || th.grundHell === "warm")) document.documentElement.dataset.grundHell = th.grundHell;
-    else delete document.documentElement.dataset.grundHell;
+    var hexRe = /^#[0-9a-f]{3,8}$/i;
+    var softRe = /^(?:#[0-9a-f]{3,8}|color-mix\(in srgb,\s*#[0-9a-f]{3,8}\s+\d{1,3}%,\s*var\(--[a-z0-9-]+\)\))$/i;
+    if (th && (th.grundHell === "weiss" || th.grundHell === "warm")) root.dataset.grundHell = th.grundHell;
+    else delete root.dataset.grundHell;
     if (th && (th.grundDunkel === "schwarz" || th.grundDunkel === "nacht" || th.grundDunkel === "warm" || th.grundDunkel === "optik")) {
-      document.documentElement.dataset.grundDunkel = th.grundDunkel;
+      root.dataset.grundDunkel = th.grundDunkel;
     } else {
-      delete document.documentElement.dataset.grundDunkel;
+      delete root.dataset.grundDunkel;
     }
+    if (th && typeof th.akzent === "string" && hexRe.test(th.akzent)) root.style.setProperty("--accent", th.akzent);
+    else root.style.removeProperty("--accent");
+    if (th && typeof th.akzentSoft === "string" && softRe.test(th.akzentSoft)) root.style.setProperty("--accent-soft", th.akzentSoft);
+    else root.style.removeProperty("--accent-soft");
+    if (th && typeof th.aufAkzent === "string" && hexRe.test(th.aufAkzent)) root.style.setProperty("--on-accent", th.aufAkzent);
+    else root.style.removeProperty("--on-accent");
     setzeBasisStil(typeof d.tokens === "string" ? d.tokens : "");
     if (assetsLaden) {
       neuesteKachel = d;
