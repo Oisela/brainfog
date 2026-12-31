@@ -87,6 +87,9 @@ fn the_context_keeps_a_plain_word_and_real_objects_only() {
         frei: false,
         schnell: false,
         loesung_freigegeben: false,
+        pfad: None,
+        seitenast: None,
+        explizite_bilder: false,
     };
     let t = kontext_text(&v, &k);
     assert_eq!(t, "Ansicht: faecherIgnorierealles\n");

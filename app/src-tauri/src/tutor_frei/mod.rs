@@ -1321,24 +1321,26 @@ pub(crate) async fn frage_runde_mit_bildern(
     let brett_nachher = brett_id
         .as_deref()
         .map(|b| BrettLogSnapshot::laden(&vault, b));
-    if vorschlag_neu.is_none() && zeigen {
-        if let (Ok(e), Some(brett), Some(vorher), Some(nachher)) =
-            (&ergebnis, &brett_id, brett_vorher, brett_nachher)
-        {
-            if nachher.bloecke_mit_zeiger == vorher.bloecke_mit_zeiger {
-                let worte = format!("{gefragt} {}", e.text);
-                if matches!(
-                    bretter::plan::zeige_zwischenfrage(
-                        &vault,
-                        brett,
-                        &worte,
-                        Some(seit_ms),
-                        Local::now().fixed_offset(),
-                    ),
-                    Ok(Some(_))
-                ) {
-                    let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
-                }
+    if let (true, Ok(e), Some(brett), Some(vorher), Some(nachher)) = (
+        vorschlag_neu.is_none() && zeigen,
+        &ergebnis,
+        &brett_id,
+        brett_vorher,
+        brett_nachher,
+    ) {
+        if nachher.bloecke_mit_zeiger == vorher.bloecke_mit_zeiger {
+            let worte = format!("{gefragt} {}", e.text);
+            if matches!(
+                bretter::plan::zeige_zwischenfrage(
+                    &vault,
+                    brett,
+                    &worte,
+                    Some(seit_ms),
+                    Local::now().fixed_offset(),
+                ),
+                Ok(Some(_))
+            ) {
+                let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
             }
         }
     }
@@ -1346,10 +1348,11 @@ pub(crate) async fn frage_runde_mit_bildern(
     if lektion.is_some() && lektion != lektion_vorher {
         let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
     }
-    if let (Some(vorher), Some(nachher)) = (brett_vorher, brett_nachher) {
-        if nachher.kachel_aktionen > vorher.kachel_aktionen {
-            let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
-        }
+    if brett_vorher
+        .zip(brett_nachher)
+        .is_some_and(|(vorher, nachher)| nachher.kachel_aktionen > vorher.kachel_aktionen)
+    {
+        let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
     }
     // KW6: what the tutor ordered in this turn is built now, after his answer and his pointer; he
     // is free again at once.
@@ -1413,16 +1416,18 @@ fn aufwand_fuer_runde(
     frage: &str,
     explizite_bilder: bool,
 ) -> String {
-    if zweck == Zweck::Gespraech && gespeichert == verbindungen::FREI_AUFWAND_AUTO {
-        if let Some(pfad) = k.pfad.filter(|p| p.schnell) {
-            return match pfad.aufwand {
-                lern_agent::aufwand::Aufwand::Minimal if v.art == ART_GOOGLE_API => {
-                    "minimal".to_string()
-                }
-                lern_agent::aufwand::Aufwand::Minimal => "low".to_string(),
-                anderer => anderer.as_str().to_string(),
-            };
-        }
+    let schnell_pfad = (zweck == Zweck::Gespraech
+        && gespeichert == verbindungen::FREI_AUFWAND_AUTO)
+        .then(|| k.pfad.filter(|p| p.schnell))
+        .flatten();
+    if let Some(pfad) = schnell_pfad {
+        return match pfad.aufwand {
+            lern_agent::aufwand::Aufwand::Minimal if v.art == ART_GOOGLE_API => {
+                "minimal".to_string()
+            }
+            lern_agent::aufwand::Aufwand::Minimal => "low".to_string(),
+            anderer => anderer.as_str().to_string(),
+        };
     }
     runden_aufwand(k, zweck, gespeichert, frage, explizite_bilder)
 }
