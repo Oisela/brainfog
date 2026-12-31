@@ -2425,8 +2425,6 @@ const ExplorerBaum = memo(function ExplorerBaum({
   aktionenRef,
 }: ExplorerBaumProps) {
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
-  const rangText = (index: number, istHaupt: boolean) =>
-    istHaupt && index === 0 ? t("Prio 1 · Haupt", "Prio 1 · Main") : `Prio ${index + 1}`;
   const rangLabel = (index: number, istHaupt: boolean) =>
     istHaupt
       ? t(`Priorität ${index + 1} · Hauptskriptum`, `Priority ${index + 1} · Main script`)
@@ -2604,6 +2602,8 @@ const ExplorerBaum = memo(function ExplorerBaum({
     const typ = dokumentTypLabel(endung(d.pfad));
     const rangInfo = rangFuerPdf(d, baeume[vault]);
     const hatRang = rangInfo !== null && rangInfo.index >= 0;
+    const prioLabel = hatRang ? rangLabel(rangInfo.index, rangInfo.istHaupt) : undefined;
+    const zeichenArt = d.da ? (d.art ?? (hatRang ? "skript" : null)) : null;
     const fehltText = gdoc
       ? t("Google-Dokument · Jetzt laden als PDF", "Google Doc · Download as PDF")
       : t("kommt noch", "pending");
@@ -2625,8 +2625,8 @@ const ExplorerBaum = memo(function ExplorerBaum({
             className="baum-notiz"
             title={[
               name,
-              d.da ? d.art && artWort(d.art) : gdoc ? fehltText : "kommt noch",
-              hatRang && rangLabel(rangInfo.index, rangInfo.istHaupt),
+              d.da ? d.art && artWort(d.art) : fehltText,
+              prioLabel,
               d.da && d.herkunft,
             ]
               .filter(Boolean)
@@ -2651,23 +2651,23 @@ const ExplorerBaum = memo(function ExplorerBaum({
               void aktionenRef.current.brettOeffnen(vault, d)
             }
           >
-            <span className="explorer-art">{d.da && d.art && <ArtZeichen art={d.art} />}</span>
+            <span
+              className="explorer-art"
+              data-rang={hatRang ? rangInfo.index + 1 : undefined}
+              data-haupt={hatRang && rangInfo.istHaupt ? "" : undefined}
+              title={prioLabel}
+            >
+              {zeichenArt && (
+                <ArtZeichen
+                  art={zeichenArt}
+                  label={prioLabel ? (d.art ? `${artWort(d.art)} · ${prioLabel}` : prioLabel) : undefined}
+                />
+              )}
+            </span>
             {name}
             {!d.da && <span className="gedaempft"> {fehltText}</span>}
             {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
           </button>
-          {hatRang && (
-            <span
-              className="explorer-prio-badge"
-              data-rang={rangInfo.index + 1}
-              data-haupt={rangInfo.istHaupt ? "" : undefined}
-              data-prio-kurz={`P${rangInfo.index + 1}`}
-              aria-label={rangLabel(rangInfo.index, rangInfo.istHaupt)}
-              title={rangLabel(rangInfo.index, rangInfo.istHaupt)}
-            >
-              {rangText(rangInfo.index, rangInfo.istHaupt)}
-            </span>
-          )}
           {typ && (
             <span
               className="explorer-typ-badge"

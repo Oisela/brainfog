@@ -76,8 +76,8 @@ const FORMEN: Record<string, ReactNode> = {
 export const artWort = (art: string) => ARTEN[art] ?? APP_ARTEN[art] ?? art;
 
 /** The mark of a kind; its word is the name for screen readers. `art` `"neu"` is the tray, decorative. */
-export function ArtZeichen({ art }: { art: string }) {
-  const name = art === "neu" ? undefined : artWort(art);
+export function ArtZeichen({ art, label }: { art: string; label?: string }) {
+  const name = label ?? (art === "neu" ? undefined : artWort(art));
   return (
     <svg
       className="zeichen"

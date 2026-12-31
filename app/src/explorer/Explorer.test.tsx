@@ -1193,14 +1193,20 @@ describe("Explorer", () => {
     await klick(knopf("T3"));
     const baumVorher = a.baum.mock.calls.length;
 
-    const badge = (name: string) => knopf(name).closest(".baum-zeile")?.querySelector(".explorer-prio-badge");
-    expect(badge("Skript.pdf")?.textContent).toBe("Prio 1 · Haupt");
-    expect(badge("Skript.pdf")?.getAttribute("data-haupt")).toBe("");
-    expect(badge("Skript.pdf")?.getAttribute("data-prio-kurz")).toBe("P1");
-    expect(badge("Skript.pdf")?.getAttribute("aria-label")).toBe("Priorität 1 · Hauptskriptum");
-    expect(badge("Folien.pdf")?.textContent).toBe("Prio 2");
-    expect(badge("Folien.pdf")?.getAttribute("data-prio-kurz")).toBe("P2");
-    expect(badge("Klausur 2024.pdf")?.textContent).toBe("Prio 3");
+    const zeile = (name: string) => knopf(name).closest(".baum-zeile");
+    const art = (name: string) => zeile(name)?.querySelector(".explorer-art");
+    const artSvg = (name: string) => art(name)?.querySelector("svg");
+    expect(zeile("Skript.pdf")?.querySelector(".explorer-prio-badge")).toBeNull();
+    expect(zeile("Skript.pdf")?.querySelectorAll("svg")).toHaveLength(1);
+    expect(art("Skript.pdf")?.getAttribute("data-rang")).toBe("1");
+    expect(art("Skript.pdf")?.getAttribute("data-haupt")).toBe("");
+    expect(art("Skript.pdf")?.getAttribute("title")).toBe("Priorität 1 · Hauptskriptum");
+    expect(artSvg("Skript.pdf")?.getAttribute("aria-label")).toBe("Skript · Priorität 1 · Hauptskriptum");
+    expect(art("Folien.pdf")?.getAttribute("data-rang")).toBe("2");
+    expect(art("Folien.pdf")?.getAttribute("data-haupt")).toBeNull();
+    expect(art("Folien.pdf")?.getAttribute("title")).toBe("Priorität 2");
+    expect(art("Klausur 2024.pdf")?.getAttribute("data-rang")).toBe("3");
+    expect(art("Klausur 2024.pdf")?.getAttribute("title")).toBe("Priorität 3");
 
     // Promote Klausur 2024.pdf to Hauptskriptum (Prio 1).
     const m1 = await rechtsklick("Klausur 2024.pdf");
@@ -1214,9 +1220,11 @@ describe("Explorer", () => {
       "T3/Klausur 2024.pdf",
     );
     expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
-    expect(badge("Klausur 2024.pdf")?.textContent).toBe("Prio 1 · Haupt");
-    expect(badge("Skript.pdf")?.textContent).toBe("Prio 2");
-    expect(badge("Folien.pdf")?.textContent).toBe("Prio 3");
+    expect(art("Klausur 2024.pdf")?.getAttribute("data-rang")).toBe("1");
+    expect(art("Klausur 2024.pdf")?.getAttribute("data-haupt")).toBe("");
+    expect(art("Skript.pdf")?.getAttribute("data-rang")).toBe("2");
+    expect(art("Skript.pdf")?.getAttribute("data-haupt")).toBeNull();
+    expect(art("Folien.pdf")?.getAttribute("data-rang")).toBe("3");
     expect(a.baum.mock.calls.length).toBe(baumVorher);
 
     // Move Skript.pdf up: pins Skript.pdf as hauptskriptum on slot 1 (matching CortexEinstellungen).
@@ -1230,7 +1238,8 @@ describe("Explorer", () => {
       ["T3/Skript.pdf", "T3/Klausur 2024.pdf", "T3/Folien.pdf"],
       "T3/Skript.pdf",
     );
-    expect(badge("Skript.pdf")?.textContent).toBe("Prio 1 · Haupt");
+    expect(art("Skript.pdf")?.getAttribute("data-rang")).toBe("1");
+    expect(art("Skript.pdf")?.getAttribute("data-haupt")).toBe("");
 
     // Move Klausur 2024.pdf down.
     const m3 = await rechtsklick("Klausur 2024.pdf");
@@ -1255,8 +1264,9 @@ describe("Explorer", () => {
       ["T3/Skript.pdf", "T3/Folien.pdf", "T3/Klausur 2024.pdf"],
       null,
     );
-    expect(badge("Skript.pdf")?.textContent).toBe("Prio 1");
-    expect(badge("Skript.pdf")?.getAttribute("data-haupt")).toBeNull();
+    expect(art("Skript.pdf")?.getAttribute("data-rang")).toBe("1");
+    expect(art("Skript.pdf")?.getAttribute("data-haupt")).toBeNull();
+    expect(art("Skript.pdf")?.getAttribute("title")).toBe("Priorität 1");
 
     // Backup `.original.pdf`, app files, non-PDF files, and files outside a Cortex have no rank menu.
     const mOrig = await rechtsklick("Backup.original.pdf");
@@ -1265,8 +1275,8 @@ describe("Explorer", () => {
     const mApp = await rechtsklick("Board.whiteboard");
     expect(mApp.textContent).not.toContain("Quellen-Rangfolge");
     await klick(knopf("00_Inbox"));
-    expect(badge("Notiz.md")).toBeNull();
-    expect(badge("Lose.pdf")).toBeNull();
+    expect(art("Notiz.md")?.getAttribute("data-rang")).toBeNull();
+    expect(art("Lose.pdf")?.getAttribute("data-rang")).toBeNull();
     const mLose = await rechtsklick("Lose.pdf");
     expect(mLose.textContent).not.toContain("Quellen-Rangfolge");
   });
@@ -1289,7 +1299,7 @@ describe("Explorer", () => {
     await render(a);
     await klick(knopf("OrdnerA"));
     // Uses Cortex OrdnerB (d.cortex), not folder OrdnerA!
-    expect(knopf("Skript.pdf").closest(".baum-zeile")?.querySelector(".explorer-prio-badge")).toBeNull();
+    expect(knopf("Skript.pdf").closest(".baum-zeile")?.querySelector(".explorer-art")?.getAttribute("data-rang")).toBeNull();
     const m = await rechtsklick("Skript.pdf");
     expect(m.textContent).not.toContain("Nach oben");
     expect(m.textContent).not.toContain("Nach unten");
@@ -1298,7 +1308,9 @@ describe("Explorer", () => {
     )!;
     await klick(hauptKnopf);
     expect(a.quellenRangSetzen).toHaveBeenCalledWith("fach-b", ["OrdnerA/Skript.pdf"], "OrdnerA/Skript.pdf");
-    expect(knopf("Skript.pdf").closest(".baum-zeile")?.querySelector(".explorer-prio-badge")?.textContent).toBe("Prio 1 · Haupt");
+    const skriptArt = knopf("Skript.pdf").closest(".baum-zeile")?.querySelector(".explorer-art");
+    expect(skriptArt?.getAttribute("data-rang")).toBe("1");
+    expect(skriptArt?.getAttribute("data-haupt")).toBe("");
 
     // Clearing hauptskriptum without leseplan sends an empty quellen list.
     const m2 = await rechtsklick("Skript.pdf");
@@ -1338,7 +1350,9 @@ describe("Explorer", () => {
       "id-09-Theoretische Physik III/Vorlesungsskript/TIII__Quantenmechanik.pdf",
     );
     expect(a.quellenRangSetzen).not.toHaveBeenCalled();
-    expect(knopf("TIII__Quantenmechanik.pdf").closest(".baum-zeile")?.querySelector(".explorer-prio-badge")?.textContent).toBe("Prio 1 · Haupt");
+    const qmArt = () => knopf("TIII__Quantenmechanik.pdf").closest(".baum-zeile")?.querySelector(".explorer-art");
+    expect(qmArt()?.getAttribute("data-rang")).toBe("1");
+    expect(qmArt()?.getAttribute("data-haupt")).toBe("");
 
     // Re-opening context menu clearly marks it as ✓ Hauptskriptum (Prio 1) and offers clearing it.
     const m2 = await rechtsklick("TIII__Quantenmechanik.pdf");
@@ -1354,7 +1368,8 @@ describe("Explorer", () => {
     )!;
     await klick(loeschKnopf);
     expect(a.cortexHauptskriptumSetzen).toHaveBeenLastCalledWith("a", "09-Theoretische Physik III", null);
-    expect(knopf("TIII__Quantenmechanik.pdf").closest(".baum-zeile")?.querySelector(".explorer-prio-badge")).toBeNull();
+    expect(qmArt()?.getAttribute("data-rang")).toBeNull();
+    expect(qmArt()?.getAttribute("data-haupt")).toBeNull();
 
     // Even when `quellen_rang` has no entry for an active Cortex at all, fallback still offers Prio 1.
     await klick(knopf("10-Theoretische Physik IV"));
@@ -1401,19 +1416,22 @@ describe("Explorer", () => {
 
     await render(a);
     await klick(knopf("T3"));
-    const badge = (name: string) => knopf(name).closest(".baum-zeile")?.querySelector(".explorer-prio-badge");
-    expect(badge("Skript.pdf")?.textContent).toBe("Prio 1 · Haupt");
+    const istHaupt = (name: string) => {
+      const el = knopf(name).closest(".baum-zeile")?.querySelector(".explorer-art");
+      return el?.getAttribute("data-rang") === "1" && el?.getAttribute("data-haupt") === "";
+    };
+    expect(istHaupt("Skript.pdf")).toBe(true);
 
     // 1. Failing change rolls back and shows an error.
     const m1 = await rechtsklick("Folien.pdf");
     await klick([...m1.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((x) => x.textContent?.includes("Als Hauptskriptum (Prio 1)"))!);
-    expect(badge("Folien.pdf")?.textContent).toBe("Prio 1 · Haupt");
+    expect(istHaupt("Folien.pdf")).toBe(true);
 
     await act(async () => {
       scheiternErster(new Error("Rangfolge konnte nicht gespeichert werden"));
       await Promise.resolve();
     });
-    expect(badge("Skript.pdf")?.textContent).toBe("Prio 1 · Haupt");
+    expect(istHaupt("Skript.pdf")).toBe(true);
     expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("Rangfolge konnte nicht gespeichert werden");
 
     // 2. Rapid newer change survives an older failure.
@@ -1422,13 +1440,13 @@ describe("Explorer", () => {
     await klick([...m2.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((x) => x.textContent?.includes("Als Hauptskriptum (Prio 1)"))!);
     const m3 = await rechtsklick("Skript.pdf");
     await klick([...m3.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((x) => x.textContent?.includes("Als Hauptskriptum (Prio 1)"))!);
-    expect(badge("Skript.pdf")?.textContent).toBe("Prio 1 · Haupt");
+    expect(istHaupt("Skript.pdf")).toBe(true);
 
     await act(async () => {
       scheiternErster(new Error("alter Fehler"));
       await Promise.resolve();
     });
-    expect(badge("Skript.pdf")?.textContent).toBe("Prio 1 · Haupt");
+    expect(istHaupt("Skript.pdf")).toBe(true);
 
     await act(async () => {
       resolveZweiter({
@@ -1439,7 +1457,48 @@ describe("Explorer", () => {
       });
       await Promise.resolve();
     });
-    expect(badge("Skript.pdf")?.textContent).toBe("Prio 1 · Haupt");
+    expect(istHaupt("Skript.pdf")).toBe(true);
+  });
+
+  it("shows priority via single icon color and DE/EN labels even without file kind (Karte 3472)", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = [
+      { ...datei("T3/OhneArt.pdf"), art: null, cortex: "T3" },
+      { ...datei("T3/Folien.pdf"), art: "skript", cortex: "T3" },
+    ];
+    b.quellen_rang = {
+      T3: {
+        fach: "fach-t3",
+        hauptskriptum: "T3/OhneArt.pdf",
+        hat_leseplan: true,
+        quellen: ["T3/OhneArt.pdf", "T3/Folien.pdf"],
+      },
+    };
+    a.baum.mockResolvedValue(b);
+
+    try {
+      await act(async () => setzeAppSprache("en"));
+      await render(a);
+      await klick(knopf("T3"));
+
+      const ohneArtZeile = knopf("OhneArt.pdf").closest(".baum-zeile")!;
+      expect(ohneArtZeile.querySelector(".explorer-prio-badge")).toBeNull();
+      expect(ohneArtZeile.querySelectorAll("svg")).toHaveLength(1);
+      const ohneArtSpan = ohneArtZeile.querySelector(".explorer-art")!;
+      expect(ohneArtSpan.getAttribute("data-rang")).toBe("1");
+      expect(ohneArtSpan.getAttribute("data-haupt")).toBe("");
+      expect(ohneArtSpan.getAttribute("title")).toBe("Priority 1 · Main script");
+      expect(ohneArtSpan.querySelector("svg")?.getAttribute("aria-label")).toBe("Priority 1 · Main script");
+
+      const folienSpan = knopf("Folien.pdf").closest(".baum-zeile")!.querySelector(".explorer-art")!;
+      expect(folienSpan.getAttribute("data-rang")).toBe("2");
+      expect(folienSpan.getAttribute("data-haupt")).toBeNull();
+      expect(folienSpan.getAttribute("title")).toBe("Priority 2");
+      expect(folienSpan.querySelector("svg")?.getAttribute("aria-label")).toBe("Skript · Priority 2");
+    } finally {
+      setzeAppSprache("de");
+    }
   });
 
   it("does not roll back a newer file kind when an earlier request fails", async () => {
