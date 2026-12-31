@@ -1498,8 +1498,16 @@ struct ApiRunde<'a> {
     denker_bau: Option<DenkerBau>,
 }
 
-impl ApiRunde<'_> {
-    async fn ausfuehren<A: Anbieter + Sync>(self, anbieter: &A) -> Result<FreiErgebnis, String> {
+impl<'a> ApiRunde<'a> {
+    fn ausfuehren<'b, A: Anbieter + Sync + 'b>(
+        self,
+        anbieter: &'b A,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<FreiErgebnis, String>> + Send + 'b>,
+    >
+    where
+        'a: 'b,
+    {
         Box::pin(api_frage(
             anbieter,
             self.tutor,
@@ -1523,7 +1531,6 @@ impl ApiRunde<'_> {
             self.denker_modell,
             self.denker_bau,
         ))
-        .await
     }
 }
 
