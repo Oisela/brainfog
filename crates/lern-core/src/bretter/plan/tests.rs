@@ -5383,6 +5383,12 @@ fn fixed_tiles_are_shown_by_number_and_their_goes_counted() {
     };
     let f1 = denkfrage();
     assert!(gang::stand(&v, &brett).unwrap()[0].verdeckt());
+    let z_leer = stand_zeile(&v, &brett).unwrap().unwrap();
+    assert!(z_leer.contains("LEERER PLATZHALTER"), "{z_leer}");
+    assert!(gang::zeigen(&v, &brett, 1, "zeigen", None, um()).is_err());
+    ein_block(&v, &brett);
+    let z_liegt = stand_zeile(&v, &brett).unwrap().unwrap();
+    assert!(!z_liegt.contains("LEERER PLATZHALTER"), "{z_liegt}");
     schreib(json!({"art": "wb_frage_beantwortet", "brett": brett, "frage": f1, "gewaehlt": 0}));
     gang::zeigen(&v, &brett, 1, "zeigen", None, um()).unwrap();
     assert!(!gang::stand(&v, &brett).unwrap()[0].verdeckt());

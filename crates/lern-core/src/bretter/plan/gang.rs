@@ -293,6 +293,22 @@ pub fn pruefen(
             )));
         }
     }
+    if tat == "zeigen" {
+        let liegt_haupt = super::stand(vault, brett)?.is_some_and(|st| {
+            st.schritte.get(nummer - 1).is_some_and(|s| {
+                s.weg.as_ref().is_some_and(|w| w.hauptkachel.is_some())
+                    || s.teile
+                        .iter()
+                        .any(|t| t.weg.as_ref().is_some_and(|w| w.hauptkachel.is_some()))
+            })
+        });
+        if !liegt_haupt {
+            return Err(abgelehnt(format!(
+                "Kachel {nummer} liegt noch nicht auf dem Whiteboard (nur leerer Platzhalter) — \
+                 leg oder bau sie zuerst, bevor du sie aufdeckst oder darüber sprichst."
+            )));
+        }
+    }
     let log = protokoll::lesen(vault, Some(brett))?;
     let g = aus_log(&log, &l.plan, n).swap_remove(nummer - 1);
     if tat == "wird_kachel" && kachel.is_none() && g.tafeln.is_empty() {

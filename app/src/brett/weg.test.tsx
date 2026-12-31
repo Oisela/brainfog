@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { PlanStand } from "../../../typen/PlanStand";
 import { Weg, bedeckt, skriptZeile, wegPunkte } from "./weg.platz";
-import { plan } from "./lektion";
+import { abspiel, kachelFehler, plan } from "./lektion";
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
@@ -553,5 +553,72 @@ describe("Eingefügter Schritt (LK5)", () => {
         expect(trifft(...seg, r.platz), `${seg} schneidet ${r.id}`).toBe(false);
       }
     }
+  });
+
+  it("shows a visible error and Wiederholen button inside the placeholder when laying failed (Karte 3478)", async () => {
+    const fehlerPlan: PlanStand = {
+      plan: "P-FEHLER",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: false,
+      abschnitte: "AB1",
+      schritte: [
+        {
+          titel: "Quantenlicht",
+          stand: "aktuell",
+          teile: [],
+          weg: { nummer: "1", zustand: "aktuell", nebenkacheln: [], platz: [10, 0, 96, 54] },
+        },
+      ],
+    };
+    const mock = vi.mocked(invoke);
+    mock.mockImplementation(async (cmd) => {
+      if (cmd === "tutor_lektion_stand") return fehlerPlan;
+      if (cmd === "erklaer_abschnitte") return [{ punkt: 0, tafel: "T1", fragen: [], formeln: [], drehbuch: [{ satz: "Offen.", befehle: [] }] }];
+      if (cmd === "erklaer_stand") return { plan: "AB1", geplant: 1, bereit: 1, abschnitte: [{ punkt: 0, bereit: true, spielbar: true }] };
+      if (cmd === "tutor_lektion_abschnitt") return 0;
+      if (cmd === "brett_lesen") return STAND;
+      if (cmd === "brett_anhaengen") throw "Platte voll";
+      return null;
+    });
+    abspiel.leere();
+    plan.leere();
+    await plan.lies("B");
+    const { planWeiter } = await import("./lektion");
+    await expect(planWeiter("B")).rejects.toBe("Platte voll");
+    expect(kachelFehler.stand("B")?.punkt).toBe(0);
+
+    await zeige(fehlerPlan, new Map());
+    const platzhalter = box.querySelector<HTMLElement>(".weg-platzhalter[data-fehler]");
+    expect(platzhalter).not.toBeNull();
+    expect(platzhalter?.querySelector('[role="alert"]')?.textContent).toContain("Platte voll");
+    const knopf = platzhalter?.querySelector<HTMLButtonElement>("button");
+    expect(knopf?.textContent).toBe("Wiederholen");
+
+    // Clicking Wiederholen succeeds once brett_anhaengen works again.
+    let retryGelegt = false;
+    mock.mockImplementation(async (cmd) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          ...fehlerPlan,
+          schritte: [
+            {
+              ...fehlerPlan.schritte[0],
+              weg: { ...fehlerPlan.schritte[0].weg!, ...(retryGelegt ? { hauptkachel: "K1" } : {}) },
+            },
+          ],
+        };
+      }
+      if (cmd === "brett_lesen") return STAND;
+      if (cmd === "brett_anhaengen") {
+        retryGelegt = true;
+        return { ...STAND, elemente: [{ art: "tafel", id: "K1", ziel: "T1", x: 10, y: 0, b: 96, h: 54 }] };
+      }
+      return null;
+    });
+    await act(async () => knopf!.click());
+    expect(kachelFehler.stand("B")).toBeNull();
+    expect(retryGelegt).toBe(true);
+    abspiel.leere();
   });
 });

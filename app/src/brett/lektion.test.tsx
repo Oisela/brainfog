@@ -11,13 +11,16 @@ import {
   halteBrett,
   istBrettGestoppt,
   istVorschlag,
+  kachelFehler,
   lektionFenster,
   lektionImChat,
   plan,
   planDran,
   planWeiter,
   useLektionImChat,
+  wiederholeKachel,
 } from "./lektion";
+import { tauriBrettApi, useBrett } from "./api";
 import { FragenImFenster } from "../tutor/frei/fragen.platz";
 import { LektionFenster } from "./LektionFenster";
 import { StartFenster } from "./StartFenster";
@@ -2747,5 +2750,100 @@ describe("Live-Protokoll Scrollbar-Abstand (FB3494)", () => {
     expect(regel).toMatch(/scrollbar-width:\s*thin;/);
     expect(regel).toMatch(/min-width:\s*0;/);
     expect(regel).toMatch(/(?:padding:\s*var\(--s-fein\)\s+var\(--s4\)\s+0\s+0;|padding-right:\s*var\(--s4\);)/);
+  });
+});
+
+describe("Lektion-Kachel statt leerem Platzhalter (Karte 3478)", () => {
+  beforeEach(() => {
+    befehle = {
+      tutor_frei_stand: () => ({ aktiv: true, verlauf: [] }),
+    };
+    ruf.mockImplementation((cmd, args) => {
+      const fn = befehle[cmd];
+      return fn ? Promise.resolve(fn((args ?? {}) as Record<string, unknown>)) : Promise.resolve(null);
+    });
+    abspiel.leere();
+    plan.leere();
+    chat.setze({ satz: null });
+  });
+
+  it("pusht das von tauriBrettApi.anhaengen zurückgegebene Brett sofort an useBrett", async () => {
+    const kistenBox = document.createElement("div");
+    document.body.appendChild(kistenBox);
+    const root = createRoot(kistenBox);
+    const basis = { id: "B1", titel: "Quantenoptik", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+    const gelegt = { ...basis, elemente: [{ art: "tafel", id: "K1", ziel: "T1", x: 0, y: 0, b: 96, h: 54, wer: "tutor" }] };
+    befehle.brett_lesen = () => basis;
+    befehle.brett_anhaengen = () => gelegt;
+
+    function Ansicht() {
+      const { stand } = useBrett(tauriBrettApi, "B1");
+      return <span data-testid="elemente">{stand?.elemente.map((e) => e.id).join(",") ?? ""}</span>;
+    }
+
+    try {
+      await act(async () => root.render(<Ansicht />));
+      expect(kistenBox.textContent).toBe("");
+      await act(async () => {
+        await tauriBrettApi.anhaengen("B1", { art: "brett_lege", wer: "tutor", element: gelegt.elemente[0] });
+      });
+      expect(kistenBox.textContent).toBe("K1");
+    } finally {
+      await act(async () => root.unmount());
+      kistenBox.remove();
+    }
+  });
+
+  it("aktualisiert plan.lies nach lege, spricht bei Fehler nicht über den Platzhalter und erlaubt Wiederholen", async () => {
+    let gelegt = false;
+    let versuche = 0;
+    const basePlan: PlanStand = {
+      plan: "P1",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: false,
+      abschnitte: "AB1",
+      schritte: [
+        {
+          titel: "Quantenlicht",
+          stand: "aktuell",
+          teile: [],
+          weg: { nummer: "1", zustand: "aktuell", nebenkacheln: [], platz: [0, 0, 96, 54] },
+        },
+      ],
+    };
+    befehle.tutor_lektion_stand = () => ({
+      ...basePlan,
+      schritte: [
+        {
+          ...basePlan.schritte[0],
+          weg: { ...basePlan.schritte[0].weg!, ...(gelegt ? { hauptkachel: "K1" } : {}) },
+        },
+      ],
+    });
+    befehle.erklaer_abschnitte = () => [
+      { punkt: 0, tafel: "T1", fragen: [], formeln: [], drehbuch: [{ satz: "Jetzt liegt Kachel eins.", befehle: [{ schritt: 1 }] }] },
+    ];
+    befehle.erklaer_stand = (a) => ({ plan: a.plan, geplant: a.geplant, bereit: 1, abschnitte: [{ punkt: 0, bereit: true, spielbar: true }] });
+    befehle.tutor_lektion_abschnitt = () => 0;
+    befehle.brett_lesen = () => ({ id: "B1", titel: "Q", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] });
+    befehle.brett_anhaengen = () => {
+      versuche++;
+      if (versuche === 1) return Promise.reject("Platte voll");
+      gelegt = true;
+      return { id: "B1", titel: "Q", elemente: [{ art: "tafel", id: "K1", ziel: "T1", x: 0, y: 0, b: 96, h: 54 }], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+    };
+
+    await freiSteuerung.lade();
+    await plan.lies("B1");
+    await expect(planWeiter("B1")).rejects.toBe("Platte voll");
+    expect(chat.zustand().satz).toBeNull();
+    expect(kachelFehler.stand("B1")).toEqual({ punkt: 0, tafel: "T1", text: "Platte voll" });
+    expect(plan.stand("B1")?.schritte[0].weg?.hauptkachel).toBeUndefined();
+
+    await wiederholeKachel("B1");
+    expect(kachelFehler.stand("B1")).toBeNull();
+    expect(plan.stand("B1")?.schritte[0].weg?.hauptkachel).toBe("K1");
+    expect(chat.zustand().satz).toBe("Jetzt liegt Kachel eins.");
   });
 });

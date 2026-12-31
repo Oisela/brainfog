@@ -823,9 +823,48 @@ async function lege(brett: string, tafel: string, api: BrettApi, punkt: number) 
   });
 }
 
+type LegeFehler = { punkt: number; tafel: string; text: string };
+const legeFehler = new Map<string, LegeFehler>();
+const fehlerHoerer = new Set<() => void>();
+const setzeLegeFehler = (brett: string, fehler?: LegeFehler) => {
+  if (fehler) legeFehler.set(brett, fehler);
+  else if (!legeFehler.delete(brett)) return;
+  for (const l of fehlerHoerer) l();
+};
+
+/** Reactive store for a failed prepared-lesson tile placement so `weg.platz.tsx` shows an error + retry. */
+export const kachelFehler = {
+  stand: (brett: string): LegeFehler | null => legeFehler.get(brett) ?? null,
+  abonniere(l: () => void) {
+    fehlerHoerer.add(l);
+    return () => void fehlerHoerer.delete(l);
+  },
+};
+
+/** Retries placing a prepared-lesson tile that previously failed, then refreshes `plan` and starts playback. */
+export async function wiederholeKachel(brett: string, api: BrettApi = tauriBrettApi): Promise<void> {
+  const f = legeFehler.get(brett);
+  if (!f) return;
+  try {
+    await lege(brett, f.tafel, api, f.punkt);
+  } catch (e) {
+    setzeLegeFehler(brett, { ...f, text: String(e) });
+    throw e;
+  }
+  setzeLegeFehler(brett);
+  await plan.lies(brett);
+  const a = abspiele.get(brett);
+  if (a && a.punkt === f.punkt) {
+    a.tafel = f.tafel;
+    a.pausiert = false;
+    spieleKachel(a);
+  }
+}
+
 export const abspiel = {
   /** After Go: the board plays the sections of the preparation `plan`. */
   beginne(brett: string, abschnitte: ErklaerAbschnitt[]) {
+    setzeLegeFehler(brett);
     abspiele.set(brett, { abschnitte, punkt: null, zeile: 0, frageIndex: null, tafel: null });
     setzeAbspielFrage(brett);
   },
@@ -883,6 +922,10 @@ export const abspiel = {
     kacheln.clear();
     kachelEl.clear();
     gestoppteBretter.clear();
+    if (legeFehler.size > 0) {
+      legeFehler.clear();
+      for (const l of fehlerHoerer) l();
+    }
     if (frageStaende.size > 0) {
       frageStaende.clear();
       meldeFrage();
@@ -972,7 +1015,10 @@ export async function nachWegBefehl(brett: string, b: WegBefehl, api: BrettApi =
   }
   if (b.nochmal && !ab) wieder.add(brett);
   // A chapter not reached yet has no tile: its section would only be said, with nothing on the board.
-  if (b.nochmal && ab) await lege(brett, ab.tafel, api, k);
+  if (b.nochmal && ab) {
+    await lege(brett, ab.tafel, api, k);
+    await plan.lies(brett);
+  }
   zeigeKapitel({ brett, ...b });
   await planWeiter(brett, api);
 }
@@ -1016,6 +1062,11 @@ export async function restNeu(brett: string, nummer: number, abschnitt?: number)
  */
 async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" | "nochmal" | "modell" | "ende"> {
   const a = abspiele.get(brett)!;
+  const offenFehler = legeFehler.get(brett);
+  if (offenFehler && a.punkt === offenFehler.punkt) {
+    await wiederholeKachel(brett, api);
+    return "gespielt";
+  }
   const ab = abschnittVon(a);
   if (ab && a.frageIndex === null && a.zeile + 1 < ab.drehbuch.length) {
     // #1928: step through the Drehbuch line-by-line on manual Weiter without auto-advancing afterwards.
@@ -1067,7 +1118,18 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
     chat.setze({ satz: null });
     return "nochmal";
   }
-  await lege(brett, neu.tafel, api, s);
+  try {
+    await lege(brett, neu.tafel, api, s);
+  } catch (e) {
+    // Never narrate over an unlaid placeholder: keep the error visible on the tile for retry.
+    a.tafel = null;
+    chat.setze({ satz: null });
+    setzeLegeFehler(brett, { punkt: s, tafel: neu.tafel, text: String(e) });
+    throw e;
+  }
+  setzeLegeFehler(brett);
+  // `brett_lege` updates the board log, not `sitzungen/`, so refresh `plan` to link `weg.hauptkachel`.
+  await plan.lies(brett);
   a.tafel = neu.tafel;
   a.pausiert = false;
   spieleKachel(a);

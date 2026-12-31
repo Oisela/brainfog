@@ -2457,6 +2457,11 @@ pub fn laufender_plan(vault: &Vault, brett: &str) -> Result<Option<String>> {
     Ok(laufend(vault, brett)?.map(|l| l.plan))
 }
 
+/// The mode (`lektion`, `uebung`, `frei`) of the plan running on `brett`, if any.
+pub(crate) fn laufender_ablauf(vault: &Vault, brett: &str) -> Result<Option<String>> {
+    Ok(laufend(vault, brett)?.map(|l| l.ablauf))
+}
+
 /// A lesson ends in its close (test point 9): the core says when, so the skill need not guess.
 const ENDE: &str = "Das war der letzte Schritt. Schließ die Lektion jetzt ab: Zusammenfassen \
                     als `brett_block` mit `art` „zusammenfassen“, alle fünf Teile bis zum \
@@ -4245,11 +4250,19 @@ pub fn stand_zeile(vault: &Vault, brett: &str) -> Result<Option<String>> {
             let abschnitt = teil
                 .map(|t| format!(" (Abschnitt „{}“)", t.titel))
                 .unwrap_or_default();
-            let kachel = teil
+            let weg_punkt = teil
                 .and_then(|t| t.weg.as_ref())
-                .map_or_else(|| (i + 1).to_string(), |w| w.nummer.clone());
+                .or(st.schritte[i].weg.as_ref());
+            let kachel = weg_punkt.map_or_else(|| (i + 1).to_string(), |w| w.nummer.clone());
+            let platzhalter = if weg_punkt.is_some_and(|w| w.hauptkachel.is_none()) {
+                " [LEERER PLATZHALTER — Kachel liegt noch NICHT auf dem Whiteboard! \
+                 Sprich nicht über ihren Inhalt als wäre sie schon sichtbar oder offen, \
+                 und ruf `kachel_zeigen` erst auf, wenn sie gelegt ist.]"
+            } else {
+                ""
+            };
             format!(
-                "jetzt Schritt {} von {}: „{}“{abschnitt}, an Kachel {kachel}",
+                "jetzt Schritt {} von {}: „{}“{abschnitt}, an Kachel {kachel}{platzhalter}",
                 i + 1,
                 st.schritte.len(),
                 st.schritte[i].titel,

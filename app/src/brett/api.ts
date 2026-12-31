@@ -35,11 +35,46 @@ export interface BrettApi {
   beiVerlauf(bei: () => void): Promise<() => void>;
 }
 
+// `brett_anhaengen` suppresses its own `Wache` echo (`EigenesSchreiben` in `lern-core`), so callers
+// outside `BrettFenster` (e.g. `lektion.ts`'s `lege`) must still push the returned state to `useBrett`.
+const standHoerer = new Map<string, Set<(s: BrettStand) => void>>();
+const anhaengStart = new Map<string, number>();
+const anhaengFertig = new Map<string, number>();
+const standFolge = new Map<string, number>();
+
+function meldeBrettStand(stand: BrettStand): void {
+  if (!stand || typeof stand !== "object" || !stand.id) return;
+  standFolge.set(stand.id, (standFolge.get(stand.id) ?? 0) + 1);
+  standHoerer.get(stand.id)?.forEach((fn) => fn(stand));
+}
+
+function registriereStandHoerer(id: string, fn: (s: BrettStand) => void): () => void {
+  let set = standHoerer.get(id);
+  if (!set) {
+    set = new Set();
+    standHoerer.set(id, set);
+  }
+  set.add(fn);
+  return () => {
+    set.delete(fn);
+    if (set.size === 0) standHoerer.delete(id);
+  };
+}
+
 export const tauriBrettApi: BrettApi = {
   liste: () => invoke<BrettKopf[]>("bretter_liste"),
   lesen: (id) => invoke<BrettStand>("brett_lesen", { id }),
   anlegen: (titel) => invoke<BrettKopf>("brett_anlegen", { titel }),
-  anhaengen: (id, ereignis) => invoke<BrettStand>("brett_anhaengen", { id, ereignis }),
+  anhaengen: async (id, ereignis) => {
+    const gen = (anhaengStart.get(id) ?? 0) + 1;
+    anhaengStart.set(id, gen);
+    const s = await invoke<BrettStand>("brett_anhaengen", { id, ereignis });
+    if (gen >= (anhaengFertig.get(id) ?? 0)) {
+      anhaengFertig.set(id, gen);
+      meldeBrettStand(s);
+    }
+    return s;
+  },
   wache: (id) => invoke<void>("brett_wache", { id }),
   bei: (bei) => listen<BrettStand>(BRETT_EREIGNIS, (e) => bei(e.payload)),
   verlauf: (id) => invoke<BrettEreignis[]>("wb_verlauf", { id }),
@@ -164,6 +199,7 @@ export function useBrett(api: BrettApi, id: string): { stand: BrettStand | null;
   useEffect(() => {
     let aus = false;
     let hoeren: (() => void) | undefined;
+    const lokalWeg = api === tauriBrettApi ? registriereStandHoerer(id, (s) => !aus && setStand(s)) : undefined;
     setStand(null);
     setFehler(null);
     (async () => {
@@ -173,12 +209,14 @@ export function useBrett(api: BrettApi, id: string): { stand: BrettStand | null;
       // Watch first, then read: a line appended in between is in the read or comes as an event.
       await reiheWache(api, id);
       if (aus) return;
+      const lesenFolge = standFolge.get(id) ?? 0;
       const s = await api.lesen(id);
-      if (!aus) setStand(s);
+      if (!aus && (api !== tauriBrettApi || (standFolge.get(id) ?? 0) === lesenFolge)) setStand(s);
     })().catch((e) => !aus && setFehler(String(e)));
     return () => {
       aus = true;
       hoeren?.();
+      lokalWeg?.();
       void reiheWache(api, null).catch(() => {});
     };
   }, [api, id]);

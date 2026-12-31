@@ -1,11 +1,11 @@
 import type { Kiste } from "./geometrie";
 import { EINHEIT } from "./geometrie";
 import { fuelle, type Plaetze } from "../design/steckplatz";
-import { abKachel, restNeu, usePlanStand } from "./lektion";
+import { abKachel, kachelFehler, restNeu, usePlanStand, wiederholeKachel } from "./lektion";
 import { bezug, kennung } from "./stand";
 import { ueberarbeite } from "./api";
 import { legeVor, sendeAnTutor } from "../tutor/anfrage";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { zeigeBlockQuelle } from "./pdf-leiste";
 import type { PlanPunkt } from "../../../typen/PlanPunkt";
 import type { WegPunkt } from "../../../typen/WegPunkt";
@@ -108,6 +108,7 @@ export const skriptZeile = (q: Quelle): string | null =>
 
 export function Weg({ stand, kisten }: Plaetze["ebene"]) {
   const plan = usePlanStand(stand.id);
+  const legeFehler = useSyncExternalStore(kachelFehler.abonniere, () => kachelFehler.stand(stand.id));
   const [fehler, setFehler] = useState<{ nummer: string; text: string } | null>(null);
   const uebung = plan?.ablauf === "uebung";
   if (!plan || (plan.ablauf !== "lektion" && !uebung)) return null;
@@ -204,14 +205,28 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
         const { x, y, b, h } = p.kiste;
         return (
           <div key={p.nummer}>
-            {!p.liegt && !bedeckt(p.kiste, kisten.values()) && (
-              <div
-                className="weg-platzhalter"
-                style={{ left: x, top: y, width: b, height: h }}
-              >
-                <span>{p.titel}</span>
-              </div>
-            )}
+            {!p.liegt && !bedeckt(p.kiste, kisten.values()) && (() => {
+              const punktFehler = legeFehler && !p.eingefuegt && p.nummer === String(legeFehler.punkt + 1) ? legeFehler : null;
+              return (
+                <div
+                  className="weg-platzhalter"
+                  data-fehler={punktFehler ? "" : undefined}
+                  style={{ left: x, top: y, width: b, height: h }}
+                >
+                  <span>{p.titel}</span>
+                  {punktFehler && (
+                    <>
+                      <span className="weg-platzhalter-fehler" role="alert">
+                        Kachel konnte nicht gelegt werden: {punktFehler.text}
+                      </span>
+                      <button type="button" onClick={() => void wiederholeKachel(stand.id).catch(() => {})}>
+                        Wiederholen
+                      </button>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
             {p.liegt && p.zustand === "war_dran" && (
               <div
                 className="weg-blass"
