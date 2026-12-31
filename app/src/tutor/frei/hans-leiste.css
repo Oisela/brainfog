@@ -423,7 +423,7 @@
 /* Enlarged it is really big (Z1: it stayed as high as its few lines), and still leaves the head of
    the page above it. */
 .hans-karte.gross {
-  height: min(70dvh, 100dvh - var(--leiste-unten, 0px) - 6rem);
+  height: min(70dvh, 100dvh - var(--leiste-unten, 0px) - var(--wb-kopf-unten, 6rem));
 }
 .hans-karte.gross .hans-karte-inhalt {
   flex: 1 1 auto;
@@ -902,6 +902,15 @@
   left: auto;
   right: var(--s3);
   flex-direction: row-reverse;
+}
+/* Keep the Hans figure inside the workspace when the left navigation rail is open. */
+.shell:has(> .reiter-links:not(.reiter-zu)):not(.fokus) > .hans-unten:not(.hans-links) .hans-ecke {
+  left: calc(var(--reiter-breite, 172px) + var(--s3));
+}
+@media (max-width: 1000px) {
+  .shell:has(> .reiter-links:not(.reiter-zu)):not(.fokus) > .hans-unten:not(.hans-links) .hans-ecke {
+    left: calc(min(var(--reiter-breite, 152px), 20vw) + var(--s3));
+  }
 }
 .hans-ecke .hans-pose {
   width: auto;

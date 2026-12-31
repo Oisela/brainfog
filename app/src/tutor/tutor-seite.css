@@ -270,7 +270,7 @@
 /* Never over the top edge (test Z1d, E6: at 800 × 600 card and question reached past it and hid
    the board): the card ends below the head and scrolls, so does a long question. */
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-karte:not(.hans-start) {
-  max-height: calc(100dvh - var(--leiste-unten, 0px) - 6rem);
+  max-height: calc(100dvh - var(--leiste-unten, 0px) - var(--wb-kopf-unten, 6rem));
 }
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-karte .hans-karte-inhalt {
   min-height: 0;
@@ -341,6 +341,26 @@
   }
   .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten:not(.hans-ohne, .hans-links) :is(.hans-leiste, .hans-karte) {
     max-width: 900px;
+  }
+}
+/* Keep the floating bottom bar centered over the whiteboard instead of overlapping an open left rail. */
+.shell:has(> .reiter-links:not(.reiter-zu)):not(.fokus):not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten {
+  left: var(--reiter-breite, 172px);
+}
+.shell:has(> .reiter-links:not(.reiter-zu)):not(.fokus):not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten:not(.hans-ohne, .hans-links) {
+  left: calc(var(--reiter-breite, 172px) + var(--hans-platz));
+}
+@media (max-width: 1000px) {
+  .shell:has(> .reiter-links:not(.reiter-zu)):not(.fokus):not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten {
+    left: min(var(--reiter-breite, 152px), 20vw);
+  }
+  .shell:has(> .reiter-links:not(.reiter-zu)):not(.fokus):not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten:not(.hans-ohne, .hans-links) {
+    left: calc(min(var(--reiter-breite, 152px), 20vw) + var(--hans-platz));
+  }
+}
+@media (max-width: 960px) and (min-width: 901px) {
+  .shell:has(> .reiter-links:not(.reiter-zu)):not(.fokus):not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten:not(.hans-ohne, .hans-links) {
+    left: calc(min(var(--reiter-breite, 152px), 20vw) + var(--hans-platz));
   }
 }
 /* The whole sentence, the bar grows with it up to two lines, then it scrolls (findings F4, F5; Z1:
