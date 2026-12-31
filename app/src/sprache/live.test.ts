@@ -334,6 +334,14 @@ describe("the acknowledgement while the tutor thinks (LF1)", () => {
     return { api, live };
   }
 
+  it("uses only neutral acknowledgements without question-specific phrasing", () => {
+    expect(QUITTUNGEN.length).toBeGreaterThan(0);
+    for (const q of QUITTUNGEN) {
+      expect(q.trim().length).toBeGreaterThan(0);
+      expect(q).not.toMatch(/gute\s+frage|good\s+question|\bfrage\b|\bquestion\b/i);
+    }
+  });
+
   it("comes only after the threshold, prepared at the start, and never twice the same in a row", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
     const { api } = await bereit();
