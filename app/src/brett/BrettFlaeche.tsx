@@ -14,7 +14,7 @@ import { Platzhalter } from "./kacheln/Platzhalter";
 import { AM_TITEL, AufklappKontext, bezug, eigenerText, gezogen, griffe, groesseNeu, KamSkalaKontext, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
 import { abspiel, aktuelleAufgabeNr, kapitelKacheln, lektionFenster, plan, type KapitelSprung } from "./lektion";
-import { inTauschReihe } from "./gang";
+import { aufgedeckte, inTauschReihe } from "./gang";
 import { meldeBrettStand } from "./stift-bild";
 import { hilfe1Paare, uebungAngaben } from "./uebung";
 import { meldeKisten } from "../buehne/zustand";
@@ -309,10 +309,12 @@ export function BrettFlaeche({
   // "Nur Leseansicht" (0.8.9, A6, point 33): only the view's; he neither moves nor writes while it is on.
   const [nurLesen, setNurLesen] = useState(false);
   const aendern = nurLesen ? undefined : aendernVon;
-  const istUebung = useSyncExternalStore(plan.abonniere, () => {
-    const s = plan.stand(stand.id);
-    return !!s && s.ablauf === "uebung" && !s.fertig;
-  });
+  const planStand = useSyncExternalStore(plan.abonniere, () => plan.stand(stand.id));
+  const istUebung = !!planStand && planStand.ablauf === "uebung" && !planStand.fertig;
+  const gangAufgedeckt = useMemo(
+    () => aufgedeckte(planStand?.ablauf === "lektion" ? planStand.schritte : []),
+    [planStand],
+  );
   // Hilfe 1 laid as separate Gegeben + Gesucht tiles merges into one tile in the help colour (0.8, F5, point 2).
   const hilfe1 = useMemo(() => (istUebung ? hilfe1Paare(rohElemente) : { koepfe: new Map<string, string>(), verschluckt: new Map<string, string>() }), [istUebung, rohElemente]);
   const elemente = useMemo(
@@ -3278,7 +3280,8 @@ export function BrettFlaeche({
               const mx = el as { buchstabe?: string; aufdecken?: boolean };
               const k = kistenJetzt.get(el.id);
               if (!k || (!mx.buchstabe && !mx.aufdecken)) return null;
-              const verdeckt = !abdecken.aktiv && mx.aufdecken === true && !aufgedecktZellen.has(el.id);
+              const verdeckt =
+                !abdecken.aktiv && mx.aufdecken === true && !aufgedecktZellen.has(el.id) && !gangAufgedeckt.has(el.id);
               return [
                 verdeckt && (
                   <button

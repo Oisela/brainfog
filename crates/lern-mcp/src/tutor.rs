@@ -1483,7 +1483,18 @@ impl TutorKasten {
             "brett_lege" => w.brett_lege(e, &wunsch),
             "brett_block" => w.brett_block(e, &wunsch),
             "kachel_hole" => w.kachel_hole(e, &wunsch),
-            "kachel_zeigen" => w.kachel_zeigen(e, &wunsch),
+            "kachel_zeigen" => {
+                if e["brett"].as_str().is_none_or(|s| s.trim().is_empty()) {
+                    if let Some(ref b) = self.runde.offenes_brett {
+                        let mut mit_brett = e.clone();
+                        if let Some(obj) = mit_brett.as_object_mut() {
+                            obj.insert("brett".into(), json!(b));
+                        }
+                        return w.kachel_zeigen(&mit_brett, &wunsch);
+                    }
+                }
+                w.kachel_zeigen(e, &wunsch)
+            }
             "kachel_bauen" => w.kachel_bauen(e, &wunsch),
             "kachel_auftrag" => w.kachel_auftrag(e, &wunsch),
             "schritt_einfuegen" => w.schritt_einfuegen(e, &wunsch),

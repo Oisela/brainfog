@@ -221,6 +221,13 @@ fn bloecke_mit_zeiger(vault: &Vault, brett: &str) -> usize {
     })
 }
 
+/// Number of `wb_kachel` events (uncover/tafel/swap) in the log of `brett`, so a free turn that
+/// ran `kachel_zeigen` always notifies the whiteboard even if the directory watch lags.
+fn kachel_aktionen(vault: &Vault, brett: &str) -> usize {
+    bretter::protokoll::lesen(vault, Some(brett))
+        .map_or(0, |l| l.iter().filter(|e| e["art"] == "wb_kachel").count())
+}
+
 /// His typed question on a board where a lesson runs is one in between.
 fn in_der_lektion(vault: &Vault, k: &FreiKontext, getippt: bool) -> bool {
     getippt
@@ -606,6 +613,11 @@ pub(crate) fn werkzeug_aktion(
         "faehigkeit_holen" => Some(mit_detail("Assembler · Werkzeug laden", eingabe, &["name"])),
         "denker_fragen" => Some("Vertieft planen".into()),
         "brett_block" => Some("Kachel schreiben".into()),
+        "kachel_zeigen" => eingabe
+            .get("nummer")
+            .and_then(serde_json::Value::as_u64)
+            .map(|n| format!("Kachel {n} aufdecken"))
+            .or_else(|| Some("Kachel aufdecken".into())),
         _ => None,
     }
 }
@@ -1073,6 +1085,7 @@ pub(crate) async fn frage_runde_mit_bildern(
     // `wb_lektion_start` lines if rounds ever wait on it.
     let lektion_vorher = bretter::plan::lektion_im_chat(&vault).ok().flatten();
     let brett_id = kontext.brett.as_ref().map(|b| b.id.clone());
+    let kachel_vorher = brett_id.as_deref().map(|b| kachel_aktionen(&vault, b));
     // A question in between he gets a pointer to, from the core if the tutor lays none (Z2b-K, Z3-K, 8).
     let zeigen = (kontext.zwischenfrage.as_deref() == Some(bretter::plan::ZWISCHENFRAGE))
         .then(|| brett_id.clone())
@@ -1290,6 +1303,11 @@ pub(crate) async fn frage_runde_mit_bildern(
     let lektion = bretter::plan::lektion_im_chat(&vault).ok().flatten();
     if lektion.is_some() && lektion != lektion_vorher {
         let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
+    }
+    if let (Some(brett), Some(vorher)) = (&brett_id, kachel_vorher) {
+        if kachel_aktionen(&vault, brett) > vorher {
+            let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
+        }
     }
     // KW6: what the tutor ordered in this turn is built now, after his answer and his pointer; he
     // is free again at once.

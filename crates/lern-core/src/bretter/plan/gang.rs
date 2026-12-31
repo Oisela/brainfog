@@ -178,6 +178,46 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Vec<KachelGang>> {
     Ok(aus_log(&log, &l.plan, l.schritte.len()))
 }
 
+fn hauptkachel_von(vault: &Vault, brett: &str, nummer: usize) -> Result<Option<String>> {
+    Ok(super::stand(vault, brett)?.and_then(|st| {
+        st.schritte
+            .get(nummer - 1)?
+            .weg
+            .as_ref()?
+            .hauptkachel
+            .clone()
+    }))
+}
+
+/// Clears Matrix-Raster `aufdecken: true` on `id` if present on a tutor-owned tile, so the
+/// whiteboard's blur veil disappears in sync with `wb_kachel`.
+fn aufdecken_loesen(
+    vault: &Vault,
+    brett: &str,
+    id: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    let st = super::super::lesen(vault, brett)?;
+    let verdeckt = st.elemente.iter().any(|l| {
+        l.element.get("id").and_then(Value::as_str) == Some(id)
+            && l.element.get("aufdecken") == Some(&json!(true))
+            && l.element.get("wer").and_then(Value::as_str) != Some("ich")
+    });
+    if !verdeckt {
+        return Ok(());
+    }
+    let Value::Object(aendere) = json!({
+        "art": "brett_aendere",
+        "wer": "tutor",
+        "id": id,
+        "felder": {"aufdecken": null}
+    }) else {
+        unreachable!()
+    };
+    super::super::anhaengen(vault, brett, aendere, jetzt)?;
+    Ok(())
+}
+
 /// „Zeig Kachel n“ (`kachel_zeigen`): the tutor places nothing himself, he names the tile. `tat`
 /// `zeigen` uncovers it, `tafel` logs the tafel `kachel` beside it as its next version,
 /// `wird_kachel` makes the newest (or the named) tafel the tile. Refused without a running lesson,
@@ -196,26 +236,23 @@ pub fn zeigen(
     if let Some(k) = kachel {
         e["kachel"] = json!(k);
     }
+    let haupt = hauptkachel_von(vault, brett, nummer)?;
     // NO8b: the tafel takes the place of the tile on the board, the tile goes where the tafel
     // was and stays there as the earlier version. Only places change; nothing is taken away.
     // `wb_kachel` comes first (Prüfer #280, Kann 1): if the swap then fails, the way still names
     // the tafel as the tile and the old one as earlier version, only the places stay as they were.
     let mut tausch = Vec::new();
-    if tat == "wird_kachel" {
+    let mut aufdecken_ziel: Option<String> = None;
+    if tat == "zeigen" {
+        aufdecken_ziel = haupt.clone();
+    } else if tat == "wird_kachel" {
         let tafel = kachel
             .map(str::to_string)
             .or_else(|| g.tafeln.last().cloned());
-        let haupt = super::stand(vault, brett)?.and_then(|st| {
-            st.schritte
-                .get(nummer - 1)?
-                .weg
-                .as_ref()?
-                .hauptkachel
-                .clone()
-        });
+        aufdecken_ziel = tafel.clone();
         // A tafel already made the tile does not swap with itself.
-        let haupt = haupt.filter(|m| Some(m) != tafel.as_ref());
-        if let (Some(t), Some(m)) = (tafel, haupt) {
+        let haupt_tausch = haupt.clone().filter(|m| Some(m) != tafel.as_ref());
+        if let (Some(t), Some(m)) = (tafel, haupt_tausch) {
             let st = super::super::lesen(vault, brett)?;
             let ort = |id: &str| {
                 let el = &st
@@ -244,8 +281,16 @@ pub fn zeigen(
     if !tausch.is_empty() {
         super::super::anhaengen_alle(vault, brett, tausch, jetzt)?;
     }
+    if let Some(id) = aufdecken_ziel.as_deref() {
+        aufdecken_loesen(vault, brett, id, jetzt)?;
+    }
     Ok(match tat {
-        "zeigen" => format!("Kachel {nummer} ist aufgedeckt; das Whiteboard fährt hin."),
+        "zeigen" if haupt.is_some() => {
+            format!("Kachel {nummer} ist aufgedeckt; das Whiteboard fährt hin.")
+        }
+        "zeigen" => {
+            format!("Kachel {nummer} ist freigeschaltet, liegt aber noch nicht auf dem Whiteboard.")
+        }
         "tafel" => format!(
             "Die Tafel ist Version {} neben Kachel {nummer}; das Whiteboard fährt hin.",
             g.tafeln.len() + 1
@@ -295,6 +340,11 @@ pub fn pruefen(
     }
     let log = protokoll::lesen(vault, Some(brett))?;
     let g = aus_log(&log, &l.plan, n).swap_remove(nummer - 1);
+    if tat == "zeigen" && !g.denkfrage && hauptkachel_von(vault, brett, nummer)?.is_none() {
+        return Err(abgelehnt(format!(
+            "Kachel {nummer} liegt noch nicht auf dem Whiteboard — lege sie zuerst, bevor du sie aufdeckst."
+        )));
+    }
     if tat == "wird_kachel" && kachel.is_none() && g.tafeln.is_empty() {
         return Err(abgelehnt(format!(
             "Neben Kachel {nummer} liegt keine Tafel, die sie werden könnte."
