@@ -1055,6 +1055,7 @@ impl GlasboxPuffer {
         }
     }
 
+    #[cfg(test)]
     pub fn aufnehmen(&mut self, roh: GlasboxRohZug, vault_root: Option<&Path>) -> GlasboxZug {
         self.aufnehmen_alle(roh, vault_root)
             .pop()
