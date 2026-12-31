@@ -2734,3 +2734,18 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
     expect(ziel.querySelector('[data-testid="abspiel-frage"]')).toBeNull();
   });
 });
+
+describe("Live-Protokoll Scrollbar-Abstand (FB3494)", () => {
+  it("hält rechts in .lektion-live-liste Platz für Overlay- und klassische Scrollbars frei", () => {
+    const css = readFileSync("src/brett/lektion.css", "utf8");
+    const treffer = css.match(/\.lektion-live-liste\s*\{([^}]*)\}/);
+    expect(treffer).not.toBeNull();
+    const regel = treffer![1];
+    expect(regel).toMatch(/overflow-x:\s*hidden;/);
+    expect(regel).toMatch(/overflow-y:\s*auto;/);
+    expect(regel).toMatch(/scrollbar-gutter:\s*stable;/);
+    expect(regel).toMatch(/scrollbar-width:\s*thin;/);
+    expect(regel).toMatch(/min-width:\s*0;/);
+    expect(regel).toMatch(/(?:padding:\s*var\(--s-fein\)\s+var\(--s4\)\s+0\s+0;|padding-right:\s*var\(--s4\);)/);
+  });
+});
