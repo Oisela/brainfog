@@ -161,6 +161,36 @@ it("scales full-page canvas resolution with external board zoom and HiDPI while 
   }
 });
 
+it("scales PDF cut-out canvas resolution with external whiteboard zoom at DPR 1 while capping edges (Karte 3445)", async () => {
+  expect(pdfRenderDichte(1, true, 1)).toBe(2);
+  expect(pdfRenderDichte(1, true, 0.5)).toBe(2);
+  expect(pdfRenderDichte(1, true, 1.5)).toBe(3);
+  expect(pdfRenderDichte(1, true, 2)).toBe(4);
+  expect(pdfRenderDichte(1, true, 3)).toBe(6);
+  expect(pdfRenderDichte(1, true, 4)).toBe(6);
+  expect(pdfRenderDichte(2, true, 2)).toBe(6);
+
+  const altDpr = window.devicePixelRatio;
+  Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
+  try {
+    const canvas = document.createElement("canvas");
+    const d = await ladePdf(new ArrayBuffer(1));
+    await d.zeichne(1, canvas, 600, { x: 0.1, y: 0.1, b: 0.5, h: 0.25 }, 2);
+    // Logical CSS width: 600 * 0.5 = 300px; DPR 1 at 2x board zoom renders at 4x -> 1200px backing store.
+    expect(canvas.style.width).toBe("300px");
+    expect(canvas.width).toBe(1200);
+    expect(canvas.height).toBe(Math.round(140 * 6 * 4 * 0.25));
+
+    // Extreme zoomed cut-out stays capped at 4096px GPU texture edge while preserving logical CSS width.
+    await d.zeichne(1, canvas, 2000, { x: 0, y: 0, b: 1, h: 1 }, 4);
+    expect(canvas.style.width).toBe("2000px");
+    expect(Math.max(canvas.width, canvas.height)).toBeLessThanOrEqual(4096);
+    d.schliesse();
+  } finally {
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: altDpr });
+  }
+});
+
 it("aligns textLayer scale, userUnit, canvas transform and selection state at DPR 1.5 and zoom (#2409)", async () => {
   const altDpr = window.devicePixelRatio;
   Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1.5 });

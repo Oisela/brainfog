@@ -144,14 +144,21 @@ const MAX_ZOOM_DICHTE = 3;
 /** Cut-outs only allocate pixels for `bereich`, so supersample for HiDPI screens & board zoom. */
 const AUSSCHNITT_MIN_DICHTE = 2;
 const AUSSCHNITT_MAX_DICHTE = 3;
+/** Raised pixel density cap for cut-outs scaled up by whiteboard camera zoom (Karte 3445). */
+const AUSSCHNITT_ZOOM_MAX_DICHTE = 6;
 /** Cap backing canvas edges within GPU texture limits on WebKitGTK/Chromium. */
 const MAX_KANTE = 4096;
 
 /** Pixel density for `zeichne`: accounts for HiDPI screens and external board zoom (`aussenSkala`). */
 export function pdfRenderDichte(dpr: number, ausschnitt: boolean, aussenSkala = 1): number {
   const basis = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
-  if (ausschnitt) return Math.min(Math.max(basis * 1.5, AUSSCHNITT_MIN_DICHTE), AUSSCHNITT_MAX_DICHTE);
   const skala = Number.isFinite(aussenSkala) && aussenSkala > 1 ? aussenSkala : 1;
+  if (ausschnitt) {
+    return Math.min(
+      Math.max(basis * 1.5, AUSSCHNITT_MIN_DICHTE) * skala,
+      skala > 1 ? AUSSCHNITT_ZOOM_MAX_DICHTE : AUSSCHNITT_MAX_DICHTE,
+    );
+  }
   return Math.min(basis * skala, skala > 1 ? MAX_ZOOM_DICHTE : MAX_DICHTE);
 }
 
