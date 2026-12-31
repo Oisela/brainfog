@@ -48,11 +48,20 @@
   white-space: nowrap;
   text-align: left;
 }
+.hans-status-text.fehler {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: calc(4 * var(--lh-m) + 1em);
+}
 /* On the whiteboard the line is what the tutor says, read beside formulas at 130 % (finding 6). */
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-status-text {
   font-size: var(--t-m);
   line-height: var(--lh-m);
   color: var(--ink);
+}
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-status-text.fehler {
+  color: var(--bad);
 }
 /* The sign above the field (0.7, entwuerfe/v0.7 "Tutor-Fenster und Leiste"): what the tutor does
    right now, one word, its color by the state. */
