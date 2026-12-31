@@ -3,7 +3,12 @@
 //! so the worker only checks an empty slot.
 
 use super::*;
-use lern_core::assembler_abgleich::GedaechtnisId;
+use lern_core::assembler_abgleich::{
+    Ablehnungsgrund, CacheDiagnose, GedaechtnisId, KandidatStatus, PraefixAbschnittId,
+    SteuerungsAktion, SteuerungsQuelle,
+};
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
 use tauri::ipc::Channel;
 use tauri::Manager;
 
@@ -13,6 +18,14 @@ const FEEDBACK_EVENT: &str = "inspektor:glassbox-feedback";
 const TAKT: std::time::Duration = std::time::Duration::from_millis(33);
 /// A turn with very many candidates must not blow up the feedback file.
 const AUSZUG_MAX_BYTES: usize = 16 * 1024;
+/// Bounded ring-file capacity for the local JSONL developer mirror (`<cache>/brainfog/glassbox-live.jsonl`).
+const SPIEGEL_MAX_ZUEGE: usize = 50;
+/// Bounded non-blocking queue for the single background JSONL mirror writer thread.
+const SPIEGEL_KANAL_KAPAZITAET: usize = 64;
+/// UTF-8 character cap for raw text previews written into the local JSONL mirror (no screenshots).
+const SPIEGEL_VORSCHAU_MAX_ZEICHEN: usize = 240;
+const SPIEGEL_ORDNER: &str = "brainfog";
+const SPIEGEL_DATEI: &str = "glassbox-live.jsonl";
 
 /// Input tokens the provider itself reported as read from its prompt cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -72,6 +85,15 @@ impl Quelle {
 
     /// Called by the worker for every ingested or completed turn.
     pub(super) fn melde(&self, zug: &GlasboxZug) {
+        if ist_inspektor_aktiv() {
+            let antwort = zug.ausgabe.as_ref().and_then(|a| {
+                let p = self.puffer.lock().unwrap_or_else(|e| e.into_inner());
+                p.blob(&a.blob_id)
+            });
+            let cache = cache_messung(zug, antwort.as_deref());
+            let zeile = SpiegelZeile::aus_zug(zug, cache, aktuelle_ansicht());
+            globaler_spiegel().spiegeln(zeile);
+        }
         let mut platz = self.abo.lock().unwrap_or_else(|e| e.into_inner());
         let Some(abo) = platz.as_mut() else { return };
         // The assembler report completes a turn that may still be waiting.
@@ -276,6 +298,7 @@ pub fn fenster_zerstoert<R: tauri::Runtime>(app: &tauri::AppHandle<R>, label: &s
 // async: building a window inside a synchronous command deadlocks on Windows.
 #[tauri::command]
 pub async fn inspektor_glassbox_oeffnen(app: tauri::AppHandle) -> Result<(), String> {
+    setze_inspektor_aktiv(true);
     oeffnen(&app).map_err(|e| {
         crate::ipc_fehler(
             crate::sprache_von(&app),
@@ -320,10 +343,439 @@ pub async fn inspektor_glassbox_feedback(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Local JSONL developer mirror (`<cache>/brainfog/glassbox-live.jsonl`, max 50 turns).
+// Strictly inactive (zero file I/O, zero thread spawn) unless the developer inspector is enabled.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+struct SpiegelPraefixToken {
+    id: PraefixAbschnittId,
+    tokens: u64,
+    bytes: usize,
+    cache_stabil: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+struct SpiegelTokens {
+    eingabe: Option<u64>,
+    ausgabe: Option<u64>,
+    cache_treffer: Option<u64>,
+    thinking: Option<u64>,
+    praefix: Vec<SpiegelPraefixToken>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SpiegelVerworfen {
+    titel: String,
+    tokens: u64,
+    grund: Option<Ablehnungsgrund>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SpiegelGedaechtnis {
+    id: GedaechtnisId,
+    name: String,
+    geladen: u32,
+    gekuerzt: u32,
+    verworfen: u32,
+    tokens_geladen: u64,
+    tokens_verworfen: u64,
+    verworfene: Vec<SpiegelVerworfen>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SpiegelVerdict {
+    quelle: SteuerungsQuelle,
+    aktion: SteuerungsAktion,
+    regel: String,
+    begruendung: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SpiegelVorschau {
+    raw_bytes: usize,
+    sha256_hex: String,
+    gekuerzt: bool,
+    text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SpiegelZeile {
+    seq: u64,
+    zeit: String,
+    aktive_ansicht: Option<String>,
+    wahrheits_grenze: WahrheitsGrenze,
+    anbieter: String,
+    modell: String,
+    status: TraceStatus,
+    dauer_ms: u64,
+    erstes_wort_ms: Option<u64>,
+    http_status: Option<u16>,
+    exit_code: Option<i32>,
+    fehlercode: Option<String>,
+    cache: Option<CacheMessung>,
+    cache_diagnose: Option<CacheDiagnose>,
+    tokens: SpiegelTokens,
+    gedaechtnis: Vec<SpiegelGedaechtnis>,
+    verdicts: Vec<SpiegelVerdict>,
+    eingabe_vorschau: Option<SpiegelVorschau>,
+    ausgabe_vorschau: Option<SpiegelVorschau>,
+}
+
+fn kuerze_zeichen(text: &str, max_zeichen: usize) -> (String, bool) {
+    let mut it = text.chars();
+    let kurz: String = it.by_ref().take(max_zeichen).collect();
+    if it.next().is_some() {
+        (format!("{kurz}…"), true)
+    } else {
+        (kurz, false)
+    }
+}
+
+fn spiegel_vorschau(v: &PayloadVorschau) -> SpiegelVorschau {
+    let (text, mehr) = kuerze_zeichen(&v.vorschau_utf8, SPIEGEL_VORSCHAU_MAX_ZEICHEN);
+    SpiegelVorschau {
+        raw_bytes: v.raw_bytes,
+        sha256_hex: v.sha256_hex.clone(),
+        gekuerzt: v.gekuerzt || mehr,
+        text,
+    }
+}
+
+impl SpiegelZeile {
+    fn aus_zug(
+        zug: &GlasboxZug,
+        cache: Option<CacheMessung>,
+        aktive_ansicht: Option<String>,
+    ) -> Self {
+        let asm = zug.assembler.as_ref();
+        let praefix = asm
+            .map(|a| {
+                a.praefix_balken
+                    .iter()
+                    .map(|p| SpiegelPraefixToken {
+                        id: p.id,
+                        tokens: p.tokens,
+                        bytes: p.bytes,
+                        cache_stabil: p.cache_stabil,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tokens = SpiegelTokens {
+            eingabe: zug
+                .cli_usage
+                .as_ref()
+                .map(|u| u.tokens_ein)
+                .or_else(|| cache.map(|c| c.eingabe)),
+            ausgabe: zug.cli_usage.as_ref().map(|u| u.tokens_aus),
+            cache_treffer: cache
+                .map(|c| c.treffer)
+                .or_else(|| zug.cli_usage.as_ref().and_then(|u| u.cache_treffer)),
+            thinking: zug.cli_usage.as_ref().and_then(|u| u.thinking_tokens),
+            praefix,
+        };
+        let gedaechtnis = asm
+            .map(|a| {
+                a.gedaechtnisse
+                    .iter()
+                    .map(|g| SpiegelGedaechtnis {
+                        id: g.id,
+                        name: g.name.clone(),
+                        geladen: g.geladen,
+                        gekuerzt: g.gekuerzt,
+                        verworfen: g.verworfen,
+                        tokens_geladen: g.tokens_geladen,
+                        tokens_verworfen: g.tokens_verworfen,
+                        verworfene: g
+                            .kandidaten
+                            .iter()
+                            .filter(|k| k.status == KandidatStatus::Verworfen)
+                            .map(|k| SpiegelVerworfen {
+                                titel: k.titel.clone(),
+                                tokens: k.tokens,
+                                grund: k.grund,
+                            })
+                            .collect(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let verdicts = asm
+            .map(|a| {
+                a.verdicts
+                    .iter()
+                    .map(|v| SpiegelVerdict {
+                        quelle: v.quelle,
+                        aktion: v.aktion,
+                        regel: v.regel.clone(),
+                        begruendung: kuerze_zeichen(&v.begruendung, SPIEGEL_VORSCHAU_MAX_ZEICHEN).0,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            seq: zug.seq,
+            zeit: zug.zeit.clone(),
+            aktive_ansicht,
+            wahrheits_grenze: zug.wahrheits_grenze,
+            anbieter: zug.anbieter.clone(),
+            modell: zug.modell.clone(),
+            status: zug.status,
+            dauer_ms: zug.dauer_ms,
+            erstes_wort_ms: zug.erstes_wort_ms,
+            http_status: zug.http_status,
+            exit_code: zug.exit_code,
+            fehlercode: zug.fehlercode.clone(),
+            cache,
+            cache_diagnose: asm.and_then(|a| a.cache_diff.as_ref().map(|d| d.diagnose)),
+            tokens,
+            gedaechtnis,
+            verdicts,
+            eingabe_vorschau: zug.eingabe.as_ref().map(spiegel_vorschau),
+            ausgabe_vorschau: zug.ausgabe.as_ref().map(spiegel_vorschau),
+        }
+    }
+}
+
+/// Resolves the platform cache directory without extra crate dependencies, matching `dirs::cache_dir`.
+fn standard_cache_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|h| PathBuf::from(h).join("Library").join("Caches"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+            let p = PathBuf::from(xdg);
+            if p.is_absolute() {
+                return Some(p);
+            }
+        }
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|h| PathBuf::from(h).join(".cache"))
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
+        None
+    }
+}
+
+fn standard_spiegel_pfad() -> Option<PathBuf> {
+    standard_cache_dir().map(|c| c.join(SPIEGEL_ORDNER).join(SPIEGEL_DATEI))
+}
+
+enum SpiegelNachricht {
+    Eintrag {
+        seq: u64,
+        zeile: String,
+    },
+    #[cfg(test)]
+    Flush(mpsc::SyncSender<()>),
+}
+
+struct SpiegelDatei {
+    pfad: PathBuf,
+    eintraege: VecDeque<(Option<u64>, String)>,
+    geladen: bool,
+}
+
+impl SpiegelDatei {
+    fn neu(pfad: PathBuf) -> Self {
+        Self {
+            pfad,
+            eintraege: VecDeque::with_capacity(SPIEGEL_MAX_ZUEGE),
+            geladen: false,
+        }
+    }
+
+    fn lade_bestand(&mut self) {
+        if self.geladen {
+            return;
+        }
+        self.geladen = true;
+        let Ok(inhalt) = fs::read_to_string(&self.pfad) else {
+            return;
+        };
+        for zeile in inhalt.lines().filter(|z| !z.trim().is_empty()) {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(zeile) else {
+                continue;
+            };
+            let seq = v.get("seq").and_then(serde_json::Value::as_u64);
+            self.eintraege.push_back((seq, zeile.to_string()));
+        }
+        while self.eintraege.len() > SPIEGEL_MAX_ZUEGE {
+            self.eintraege.pop_front();
+        }
+    }
+
+    fn schreibe(&mut self, seq: u64, zeile: String) {
+        self.lade_bestand();
+        if let Some(alt) = self
+            .eintraege
+            .iter_mut()
+            .rev()
+            .find(|(s, _)| *s == Some(seq))
+        {
+            alt.1 = zeile;
+        } else {
+            if self.eintraege.len() >= SPIEGEL_MAX_ZUEGE {
+                self.eintraege.pop_front();
+            }
+            self.eintraege.push_back((Some(seq), zeile));
+        }
+        let Some(parent) = self.pfad.parent() else {
+            return;
+        };
+        if fs::create_dir_all(parent).is_err() {
+            return;
+        }
+        let mut puffer = String::new();
+        for (_, z) in &self.eintraege {
+            puffer.push_str(z);
+            puffer.push('\n');
+        }
+        let mut tmp_name = self.pfad.as_os_str().to_os_string();
+        tmp_name.push(format!(".tmp.{}", std::process::id()));
+        let tmp = PathBuf::from(tmp_name);
+        if fs::write(&tmp, puffer.as_bytes()).is_err() {
+            let _ = fs::remove_file(&tmp);
+            return;
+        }
+        if fs::rename(&tmp, &self.pfad).is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+}
+
+struct CacheSpiegel {
+    aktiv: AtomicBool,
+    pfad: Option<PathBuf>,
+    sender: Mutex<Option<mpsc::SyncSender<SpiegelNachricht>>>,
+}
+
+impl CacheSpiegel {
+    fn neu(pfad: Option<PathBuf>, aktiv: bool) -> Self {
+        Self {
+            aktiv: AtomicBool::new(aktiv),
+            pfad,
+            sender: Mutex::new(None),
+        }
+    }
+
+    fn setze_aktiv(&self, aktiv: bool) {
+        self.aktiv.store(aktiv, Ordering::Relaxed);
+    }
+
+    fn ist_aktiv(&self) -> bool {
+        self.aktiv.load(Ordering::Relaxed)
+    }
+
+    fn hole_oder_starte_sender(&self) -> Option<mpsc::SyncSender<SpiegelNachricht>> {
+        let mut guard = self.sender.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tx) = guard.as_ref() {
+            return Some(tx.clone());
+        }
+        let pfad = self.pfad.clone()?;
+        let (tx, rx) = mpsc::sync_channel::<SpiegelNachricht>(SPIEGEL_KANAL_KAPAZITAET);
+        let gestartet = std::thread::Builder::new()
+            .name("inspektor-glasbox-spiegel".into())
+            .spawn(move || {
+                let mut datei = SpiegelDatei::neu(pfad);
+                while let Ok(nachricht) = rx.recv() {
+                    match nachricht {
+                        SpiegelNachricht::Eintrag { seq, zeile } => datei.schreibe(seq, zeile),
+                        #[cfg(test)]
+                        SpiegelNachricht::Flush(ack) => {
+                            let _ = ack.send(());
+                        }
+                    }
+                }
+            });
+        if gestartet.is_err() {
+            return None;
+        }
+        *guard = Some(tx.clone());
+        Some(tx)
+    }
+
+    /// Strictly non-blocking: drops on backpressure or I/O errors, never spawns when inactive.
+    fn spiegeln(&self, zeile: SpiegelZeile) {
+        if !self.ist_aktiv() {
+            return;
+        }
+        let Ok(json) = serde_json::to_string(&zeile) else {
+            return;
+        };
+        let Some(tx) = self.hole_oder_starte_sender() else {
+            return;
+        };
+        let _ = tx.try_send(SpiegelNachricht::Eintrag {
+            seq: zeile.seq,
+            zeile: json,
+        });
+    }
+
+    #[cfg(test)]
+    fn warte_leer(&self) {
+        let tx = {
+            let guard = self.sender.lock().unwrap_or_else(|e| e.into_inner());
+            guard.clone()
+        };
+        if let Some(tx) = tx {
+            let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+            let _ = tx.send(SpiegelNachricht::Flush(ack_tx));
+            let _ = ack_rx.recv_timeout(std::time::Duration::from_secs(5));
+        }
+    }
+}
+
+static GLOBALER_SPIEGEL: OnceLock<CacheSpiegel> = OnceLock::new();
+static AKTIVE_ANSICHT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn globaler_spiegel() -> &'static CacheSpiegel {
+    GLOBALER_SPIEGEL.get_or_init(|| CacheSpiegel::neu(standard_spiegel_pfad(), false))
+}
+
+/// Enables or disables the local JSONL mirror (strictly off by default).
+pub fn setze_inspektor_aktiv(aktiv: bool) {
+    globaler_spiegel().setze_aktiv(aktiv);
+}
+
+/// Returns whether the developer inspector mirror is currently active.
+pub fn ist_inspektor_aktiv() -> bool {
+    globaler_spiegel().ist_aktiv()
+}
+
+/// Updates the active view label recorded alongside mirrored turns.
+#[allow(dead_code)]
+pub fn setze_aktive_ansicht(ansicht: Option<String>) {
+    let bereinigt = ansicht
+        .map(|a| kuerze(&redaktiere_text(a.trim(), None), MAX_EREIGNIS_ZEICHEN))
+        .filter(|a| !a.is_empty());
+    let slot = AKTIVE_ANSICHT.get_or_init(|| Mutex::new(None));
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = bereinigt;
+}
+
+fn aktuelle_ansicht() -> Option<String> {
+    AKTIVE_ANSICHT
+        .get()
+        .and_then(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
     use std::time::Duration;
     use tauri::ipc::InvokeResponseBody;
 
@@ -520,5 +972,162 @@ mod tests {
             let fenster = c["windows"].as_array().unwrap();
             assert!(fenster.iter().all(|f| f != LABEL && f != "*"));
         }
+    }
+
+    #[test]
+    fn spiegel_ringpuffer_kappt_auf_50_zuege_und_aktualisiert_gleiche_seq() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = dir.path().join("brainfog").join(SPIEGEL_DATEI);
+        let spiegel = CacheSpiegel::neu(Some(pfad.clone()), true);
+        let mut puffer = GlasboxPuffer::default();
+
+        for _ in 1..=55 {
+            let zug = puffer.aufnehmen(http("{}"), None);
+            spiegel.spiegeln(SpiegelZeile::aus_zug(&zug, None, Some("tutor".into())));
+        }
+        // Enriching turn 55 with an assembler report updates its line in place rather than adding a 51st line.
+        let mut letzter = puffer.snapshot(0, Some(1)).zuege.pop().unwrap();
+        assert_eq!(letzter.seq, 55);
+        letzter.assembler = Some(ZugAssemblerBericht {
+            verdicts: vec![SteuerungsVerdict {
+                quelle: SteuerungsQuelle::Router,
+                aktion: SteuerungsAktion::Allow,
+                regel: "regel-1".into(),
+                begruendung: "ok".into(),
+                ziel: None,
+                vorher: None,
+                nachher: None,
+            }],
+            ..Default::default()
+        });
+        spiegel.spiegeln(SpiegelZeile::aus_zug(&letzter, None, Some("tutor".into())));
+        spiegel.warte_leer();
+
+        let inhalt = fs::read_to_string(&pfad).unwrap();
+        let zeilen: Vec<serde_json::Value> = inhalt
+            .lines()
+            .map(|z| serde_json::from_str(z).unwrap())
+            .collect();
+        assert_eq!(zeilen.len(), SPIEGEL_MAX_ZUEGE);
+        let seqs: Vec<u64> = zeilen.iter().map(|z| z["seq"].as_u64().unwrap()).collect();
+        assert_eq!(seqs, (6..=55).collect::<Vec<_>>());
+        assert_eq!(zeilen.last().unwrap()["verdicts"][0]["regel"], "regel-1");
+    }
+
+    #[test]
+    fn spiegel_inaktiv_legt_weder_ordner_noch_datei_an() {
+        let dir = tempfile::tempdir().unwrap();
+        let unterordner = dir.path().join("nicht-anlegen");
+        let pfad = unterordner.join(SPIEGEL_DATEI);
+        let spiegel = CacheSpiegel::neu(Some(pfad.clone()), false);
+
+        let zug = GlasboxPuffer::default().aufnehmen(http("{}"), None);
+        spiegel.spiegeln(SpiegelZeile::aus_zug(&zug, None, Some("heute".into())));
+        spiegel.warte_leer();
+
+        assert!(!unterordner.exists());
+        assert!(!pfad.exists());
+        assert!(spiegel.sender.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn spiegel_kuerzt_utf8_sicher_und_fuellt_pflichtfelder() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = dir.path().join("brainfog").join(SPIEGEL_DATEI);
+        let spiegel = CacheSpiegel::neu(Some(pfad.clone()), true);
+
+        let antwort = r#"{"usage":{"input_tokens":20,"cache_read_input_tokens":80,"cache_creation_input_tokens":0}}"#;
+        let mut zug = GlasboxPuffer::default().aufnehmen(http(antwort), None);
+        zug.eingabe.as_mut().unwrap().vorschau_utf8 = "äöüßω²🧪".repeat(60);
+        zug.assembler = Some(ZugAssemblerBericht {
+            gedaechtnisse: buchhaltung_aus_kandidaten(vec![
+                KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G4,
+                    quelle: "cortexe/physik.md".into(),
+                    titel: "Schwingung".into(),
+                    status: KandidatStatus::Geladen,
+                    tokens: 42,
+                    grund: None,
+                    detail: None,
+                },
+                KandidatEintrag {
+                    gedaechtnis: GedaechtnisId::G4,
+                    quelle: "cortexe/alt.md".into(),
+                    titel: "Verworfener Skill".into(),
+                    status: KandidatStatus::Verworfen,
+                    tokens: 18,
+                    grund: Some(Ablehnungsgrund::Budget),
+                    detail: None,
+                },
+            ]),
+            praefix_balken: baue_praefix_balken(b"", b"Systemtext", b"", b"", b"Frage"),
+            verdicts: vec![SteuerungsVerdict {
+                quelle: SteuerungsQuelle::NoSpoilerGuardrail,
+                aktion: SteuerungsAktion::Rewrite,
+                regel: "kein-spoiler".into(),
+                begruendung: "Hinweis statt Lösung".into(),
+                ziel: None,
+                vorher: None,
+                nachher: None,
+            }],
+            cache_diff: Some(lern_core::assembler_abgleich::PromptCacheDiff {
+                vorher_seq: 0,
+                diagnose: CacheDiagnose::Gruen,
+                erster_bruch: None,
+                abstand_ms: 1000,
+                ttl_ms: PROMPT_CACHE_TTL_MS,
+                modell_gleich: true,
+                diagnose_grund: "ok".into(),
+                bloecke: Vec::new(),
+            }),
+            ..Default::default()
+        });
+        let cache = cache_messung(&zug, Some(antwort.as_bytes()));
+        spiegel.spiegeln(SpiegelZeile::aus_zug(&zug, cache, Some("tutor".into())));
+        spiegel.warte_leer();
+
+        let inhalt = fs::read_to_string(&pfad).unwrap();
+        let zeilen: Vec<&str> = inhalt.lines().collect();
+        assert_eq!(zeilen.len(), 1);
+        let obj: serde_json::Value = serde_json::from_str(zeilen[0]).unwrap();
+
+        assert_eq!(obj["seq"], 1);
+        assert!(obj["zeit"].as_str().is_some_and(|s| !s.is_empty()));
+        assert_eq!(obj["aktive_ansicht"], "tutor");
+        assert_eq!(obj["dauer_ms"], 12);
+        assert_eq!(obj["cache"]["treffer"], 80);
+        assert_eq!(obj["cache"]["eingabe"], 100);
+        assert_eq!(obj["cache_diagnose"], "gruen");
+        assert_eq!(obj["tokens"]["eingabe"], 100);
+        assert_eq!(obj["tokens"]["cache_treffer"], 80);
+        assert!(!obj["tokens"]["praefix"].as_array().unwrap().is_empty());
+        assert_eq!(obj["verdicts"][0]["aktion"], "REWRITE");
+
+        let g4 = obj["gedaechtnis"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == "G4")
+            .unwrap();
+        assert_eq!(g4["geladen"], 1);
+        assert_eq!(g4["verworfen"], 1);
+        assert_eq!(g4["verworfene"][0]["titel"], "Verworfener Skill");
+        assert_eq!(g4["verworfene"][0]["grund"], "budget");
+
+        let text = obj["eingabe_vorschau"]["text"].as_str().unwrap();
+        assert_eq!(obj["eingabe_vorschau"]["gekuerzt"], true);
+        assert!(text.ends_with('…'));
+        assert_eq!(text.chars().count(), SPIEGEL_VORSCHAU_MAX_ZEICHEN + 1);
+    }
+
+    #[test]
+    fn spiegel_ignoriert_schreibfehler_leise() {
+        let dir = tempfile::tempdir().unwrap();
+        // Pointing at an existing directory makes rename/write fail; must never panic or block.
+        let spiegel = CacheSpiegel::neu(Some(dir.path().to_path_buf()), true);
+        let zug = GlasboxPuffer::default().aufnehmen(http("{}"), None);
+        spiegel.spiegeln(SpiegelZeile::aus_zug(&zug, None, None));
+        spiegel.warte_leer();
+        assert!(dir.path().is_dir());
     }
 }
