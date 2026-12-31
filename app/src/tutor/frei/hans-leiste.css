@@ -907,6 +907,11 @@
 .shell:has(> .reiter-links:not(.reiter-zu)):not(.fokus) > .hans-unten:not(.hans-links) .hans-ecke {
   left: calc(var(--reiter-breite, 172px) + var(--s3));
 }
+@media (max-width: 1000px) {
+  .shell:has(> .reiter-links:not(.reiter-zu)):not(.fokus) > .hans-unten:not(.hans-links) .hans-ecke {
+    left: calc(min(var(--reiter-breite, 152px), 20vw) + var(--s3));
+  }
+}
 .hans-ecke .hans-pose {
   width: auto;
   height: var(--hans-h);

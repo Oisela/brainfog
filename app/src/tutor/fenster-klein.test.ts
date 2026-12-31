@@ -331,7 +331,7 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
 
   it("keeps floating Tutor card below --wb-kopf-unten and keeps bottom bar & Hans figure clear of open .reiter-links at 1838×1354 (Karte 3448)", () => {
     const reiterCss = lies("../layout/reiter-links.css");
-    const baue = (breite: number, hoehe: number, opts?: { reiterZu?: boolean; pdfRechts?: boolean; gross?: boolean }) => {
+    const baue = (breite: number, hoehe: number, opts?: { reiterZu?: boolean; pdfRechts?: boolean }) => {
       const win = new Window({ innerWidth: breite, innerHeight: hoehe });
       const doc = win.document;
       const s = doc.createElement("style");
@@ -341,7 +341,7 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
       doc.body.innerHTML =
         `<div class="shell"><nav class="reiter-links${opts?.reiterZu ? " reiter-zu" : ""}"></nav>` +
         `<main class="hauptbereich"><section class="tutor-whiteboard mit-plan${opts?.pdfRechts ? " pdf-offen pdf-rechts" : ""}"></section></main>` +
-        `<div class="hans-unten"><section class="hans-karte${opts?.gross ? " gross" : ""}"><div class="hans-karte-inhalt"></div></section>` +
+        `<div class="hans-unten"><section class="hans-karte"><div class="hans-karte-inhalt"></div></section>` +
         `<section class="hans-leiste"><div class="hans-rechts"><div class="hans-ecke"><img class="hans-pose" alt="" /></div></div></section></div></div>`;
       return {
         stil: (sel: string) => win.getComputedStyle(doc.querySelector(sel)!),
@@ -367,9 +367,10 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     expect(zu.stil(".hans-unten").left).toBe("0px");
     expect(zu.stil(".hans-ecke").left).toBe("12px");
 
-    // 4. Below 1000 px with open rail, .hans-unten uses the narrow rail width formula (and omits Hans offset at <= 900 px where .hans-ecke is hidden).
+    // 4. Below 1000 px with open rail, .hans-unten and .hans-ecke use the narrow rail width formula (and .hans-unten omits Hans offset at <= 900 px where .hans-ecke is hidden).
     const eng = baue(960, 700);
     expect(eng.stil(".hans-unten").left).toContain("min(172px, 192px) +");
+    expect(eng.stil(".hans-ecke").left).toBe("calc(min(172px, 192px) + 12px)");
     const sehrEng = baue(800, 700);
     expect(sehrEng.stil(".hans-unten").left).not.toContain("+");
     expect(lies("./tutor-seite.css")).toContain("left: min(var(--reiter-breite, 152px), 20vw);");
