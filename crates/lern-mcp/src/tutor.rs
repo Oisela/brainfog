@@ -128,6 +128,23 @@ const MAX_KARTEN: usize = 3;
 pub(crate) const MAX_VORHABEN: usize = 3;
 /// Calls of `notiz_vorschlagen` and `notiz_kommentieren` that wrote; each carries up to 50 entries.
 pub(crate) const MAX_ANMERKUNGEN: usize = 3;
+/// Pure search/read tools counted against `Runde::max_suche` (Karte 3343).
+pub(crate) fn ist_such_werkzeug(name: &str) -> bool {
+    matches!(
+        name,
+        "suche"
+            | "datei_finden"
+            | "dateien_ordner"
+            | "pdf_seiten"
+            | "datei_lesen"
+            | "lies"
+            | "cortex_frage"
+            | "cortex_zettel"
+    )
+}
+/// Cache-stable refusal message when `Runde::max_suche` is exhausted (Karte 3343).
+pub(crate) const SUCH_BUDGET_HINWEIS: &str =
+    "Such-Budget erreicht — antworte jetzt direkt aus den bereits vorliegenden Quellen und dem mitgelieferten Kontext.";
 const MAX_TREFFER: usize = 20;
 const MAX_VERLAUF: usize = 100;
 const VORSCHAU_ZEICHEN: usize = 400;
@@ -573,6 +590,10 @@ pub struct Runde {
     pub offene_datei: Option<String>,
     /// Open whiteboard ID from the active window context, if any (Karte 3453).
     pub offenes_brett: Option<String>,
+    /// Maximum number of pure search/read tool calls per turn (`None` = unlimited, Karte 3343).
+    pub max_suche: Option<usize>,
+    /// Pure search/read tool calls executed so far in this turn (Karte 3343).
+    pub suche_aufrufe: usize,
 }
 
 /// The tools of one turn.
@@ -704,6 +725,24 @@ impl TutorKasten {
     pub fn mit_offenem_brett(mut self, brett: Option<String>) -> Self {
         self.runde.offenes_brett = brett;
         self
+    }
+
+    /// Caps pure search/read tool calls in this turn (`None` = unlimited, Karte 3343).
+    pub fn mit_max_suche(mut self, max_suche: Option<usize>) -> Self {
+        self.runde.max_suche = max_suche;
+        self
+    }
+
+    fn pruefe_such_budget(&self, name: &str) -> ToolResult<()> {
+        if ist_such_werkzeug(name)
+            && self
+                .runde
+                .max_suche
+                .is_some_and(|max| self.runde.suche_aufrufe >= max)
+        {
+            return Err(SUCH_BUDGET_HINWEIS.to_string());
+        }
+        Ok(())
     }
 
     /// True when the learner is on any open whiteboard (free, lesson, or exercise), unless beside
@@ -1996,7 +2035,9 @@ impl Werkzeugkasten for TutorKasten {
         let vorher = self.vorhaben.len();
         let mut kacheln = 0;
         let ergebnis = pruefe_nicht_stumm(self.w.vault()).and_then(|()| match gegeben {
-            Some(w) => fremde_felder(&a.name, &w.def().schema, &a.eingabe)
+            Some(w) => self
+                .pruefe_such_budget(&a.name)
+                .and_then(|()| fremde_felder(&a.name, &w.def().schema, &a.eingabe))
                 .and_then(|()| self.art_des_auftrags(&a.name, &a.eingabe))
                 .and_then(|()| self.begleitet(a))
                 .and_then(|(eingabe, neu)| {
@@ -2020,6 +2061,9 @@ impl Werkzeugkasten for TutorKasten {
         }
         if ergebnis.is_ok() && !trocken {
             self.runde.kacheln += kacheln;
+        }
+        if ergebnis.is_ok() && ist_such_werkzeug(&a.name) {
+            self.runde.suche_aufrufe += 1;
         }
         if let Ok(t) = &ergebnis {
             let v: Value = serde_json::from_str(t).unwrap_or_default();

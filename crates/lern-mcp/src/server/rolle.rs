@@ -23,7 +23,9 @@ use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use serde_json::Value;
 
 use super::LernServer;
-use crate::tutor::{Runde, TutorKasten, MAX_ANMERKUNGEN, MAX_VORHABEN};
+use crate::tutor::{
+    ist_such_werkzeug, Runde, TutorKasten, MAX_ANMERKUNGEN, MAX_VORHABEN, SUCH_BUDGET_HINWEIS,
+};
 use crate::werkzeuge::Werkzeuge;
 
 const ANLEITUNG: &str = "Werkzeuge des Tutors der Lernplattform, mit denselben Grenzen wie in der \
@@ -329,6 +331,13 @@ fn ausfuehren(werkzeuge: &Werkzeuge, z: &mut Zaehler, a: &WerkzeugAufruf) -> (Er
             );
         }
     }
+    if ist_such_werkzeug(&a.name)
+        && z.runde
+            .max_suche
+            .is_some_and(|max| z.runde.suche_aufrufe >= max)
+    {
+        return (Ergebnis::nein(SUCH_BUDGET_HINWEIS), false);
+    }
     let aktive = z.skills.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let wahl = wahl_aus(&aktive);
     let jetzt = chrono::Local::now().fixed_offset();
@@ -596,5 +605,92 @@ mod tests {
             .map(|t| t.name.into_owned())
             .collect();
         assert_eq!(fallback, voll);
+    }
+
+    /// Karte 3343 (IDX-06): `max_suche = Some(1)` allows the 1st pure search/read call,
+    /// rejects the 2nd with `SUCH_BUDGET_HINWEIS` without changing `tools/list`, keeps write/stage
+    /// tools working, and `None` stays unlimited.
+    #[test]
+    fn idx06_rolle_enforces_cache_stable_search_budget() {
+        let (_dir, w) = beispiel();
+        w.vault().set_device("pc").unwrap();
+        let profil = &lern_core::profil::TUTOR;
+
+        let namen = |runde: Runde| -> Vec<String> {
+            LernServer::tutor(w.clone(), profil, runde)
+                .tool_router
+                .list_all()
+                .into_iter()
+                .map(|t| t.name.into_owned())
+                .collect()
+        };
+        assert_eq!(
+            namen(Runde::default()),
+            namen(Runde {
+                max_suche: Some(1),
+                ..Runde::default()
+            }),
+            "max_suche must keep the MCP tool list byte-identical"
+        );
+
+        let mut z = Zaehler {
+            vorhaben: 0,
+            anmerkungen: 0,
+            runde: Runde {
+                max_suche: Some(1),
+                ..Runde::default()
+            },
+            profil: *profil,
+            skills: Arc::new(Mutex::new(start_skills(Vec::new()))),
+        };
+        let rufe = |z: &mut Zaehler, name: &str, eingabe: Value| -> Ergebnis {
+            ausfuehren(
+                &w,
+                z,
+                &WerkzeugAufruf {
+                    id: String::new(),
+                    name: name.into(),
+                    eingabe,
+                },
+            )
+            .0
+        };
+
+        let e1 = rufe(&mut z, "suche", serde_json::json!({"text": "Federpendel"}));
+        assert!(!e1.fehler, "1st search call must pass: {}", e1.text);
+        assert_eq!(z.runde.suche_aufrufe, 1);
+
+        let e2 = rufe(&mut z, "dateien_ordner", serde_json::json!({}));
+        assert!(e2.fehler, "2nd search/read call must be rejected");
+        assert_eq!(e2.text, SUCH_BUDGET_HINWEIS);
+        assert_eq!(z.runde.suche_aufrufe, 1);
+
+        let tafel = rufe(
+            &mut z,
+            "zeige_tafel",
+            serde_json::json!({"titel": "Skizze", "inhalt": "$F = m a$"}),
+        );
+        assert!(
+            !tafel.fehler,
+            "stage/write tools must remain allowed after search budget: {}",
+            tafel.text
+        );
+
+        let mut z_unbegrenzt = Zaehler {
+            vorhaben: 0,
+            anmerkungen: 0,
+            runde: Runde::default(),
+            profil: *profil,
+            skills: Arc::new(Mutex::new(start_skills(Vec::new()))),
+        };
+        for _ in 0..3 {
+            let e = rufe(
+                &mut z_unbegrenzt,
+                "suche",
+                serde_json::json!({"text": "Federpendel"}),
+            );
+            assert!(!e.fehler, "unlimited max_suche must pass: {}", e.text);
+        }
+        assert_eq!(z_unbegrenzt.runde.suche_aufrufe, 3);
     }
 }

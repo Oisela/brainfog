@@ -6685,3 +6685,97 @@ fn fb3453_blocks_zeige_tafel_on_open_whiteboard_and_allows_pdf_chat_begleit() {
         tafeln_vorher
     );
 }
+
+/// Karte 3343 (IDX-06): `mit_max_suche(Some(1))` lets the 1st pure search/read call pass,
+/// rejects the 2nd deterministically with `SUCH_BUDGET_HINWEIS`, keeps the tool list
+/// byte-identical and write/stage tools (`zeige_tafel`, `brett_block`, `frage_stellen`) usable;
+/// `None` stays unlimited.
+#[test]
+fn idx06_tutor_kasten_enforces_cache_stable_search_budget() {
+    for name in [
+        "suche",
+        "datei_finden",
+        "dateien_ordner",
+        "pdf_seiten",
+        "datei_lesen",
+        "lies",
+        "cortex_frage",
+        "cortex_zettel",
+    ] {
+        assert!(ist_such_werkzeug(name), "{name} must count as search/read");
+    }
+    for name in ["brett_block", "zeige_tafel", "zeige_pdf", "frage_stellen"] {
+        assert!(
+            !ist_such_werkzeug(name),
+            "{name} must stay outside search budget"
+        );
+    }
+
+    let (_d, w) = beispiel();
+    let v = w.vault();
+    v.set_device("pc").unwrap();
+
+    let k_unbegrenzt = kasten(&w, FREI);
+    let mut k = kasten(&w, FREI).mit_max_suche(Some(1));
+    let defs_vorher = k.werkzeuge();
+    assert_eq!(
+        defs_vorher,
+        k_unbegrenzt.werkzeuge(),
+        "tool definitions must stay byte-identical with max_suche"
+    );
+
+    let e1 = rufe(&mut k, "suche", json!({"text": "Federpendel"}));
+    assert!(!e1.fehler, "1st search call must pass: {}", e1.text);
+    assert_eq!(k.runde().suche_aufrufe, 1);
+
+    let e2 = rufe(&mut k, "lies", json!({"id": LEKTION}));
+    assert!(e2.fehler, "2nd search/read call must be rejected");
+    assert_eq!(e2.text, SUCH_BUDGET_HINWEIS);
+    assert_eq!(k.runde().suche_aufrufe, 1);
+    assert_eq!(
+        k.werkzeuge(),
+        defs_vorher,
+        "tool definitions must stay byte-identical after budget is hit"
+    );
+
+    // Stage tool remains allowed after search budget is exhausted.
+    let tafel = rufe(
+        &mut k,
+        "zeige_tafel",
+        json!({"titel": "Merksatz", "inhalt": "$\\omega = \\sqrt{D/m}$"}),
+    );
+    assert!(
+        !tafel.fehler,
+        "zeige_tafel must stay allowed: {}",
+        tafel.text
+    );
+
+    // Board write tool (`brett_block`) remains allowed after search budget is exhausted.
+    optik_skript_anlegen(v);
+    let block_erg = rufe(
+        &mut k,
+        "brett_block",
+        block("$\\frac{Q}{\\varepsilon_0}$", "Wir starten bei Gauß."),
+    );
+    assert!(
+        !block_erg.fehler,
+        "brett_block must stay allowed: {}",
+        block_erg.text
+    );
+
+    // `max_suche = None` stays unlimited (for Vorbereiten / Bauen).
+    let mut k_frei = kasten(&w, FREI).mit_max_suche(None);
+    for (name, args) in [
+        ("suche", json!({"text": "Federpendel"})),
+        ("lies", json!({"id": LEKTION})),
+        ("lies", json!({"id": FORMELKARTE})),
+    ] {
+        let e = rufe(&mut k_frei, name, args);
+        assert!(
+            !e.fehler,
+            "{name} must pass when max_suche is None: {}",
+            e.text
+        );
+    }
+    assert_eq!(k_frei.runde().suche_aufrufe, 3);
+}
