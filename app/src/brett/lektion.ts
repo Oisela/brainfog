@@ -60,7 +60,7 @@ export function kanal(
   aktion?: (text: string) => void,
   modell?: (name: string) => void,
   lebt?: () => void,
-  verbrauch?: (v: { tokens_ein: number; tokens_aus: number }) => void,
+  verbrauch?: (v: { tokens_ein: number; tokens_aus: number; cache_treffer?: number }) => void,
 ) {
   const k = new Channel<{
     text: string;
@@ -69,7 +69,7 @@ export function kanal(
     aktion?: string;
     modell?: string;
     lebt?: boolean;
-    verbrauch?: { tokens_ein: number; tokens_aus: number };
+    verbrauch?: { tokens_ein: number; tokens_aus: number; cache_treffer?: number };
   }>();
   k.onmessage = (m) => {
     if (m.gelesen !== undefined) gelesen?.(m.gelesen);
@@ -99,7 +99,7 @@ export const lektionApi = {
     modell?: LektionModell | null,
     aktivesModell?: (name: string) => void,
     lebt?: () => void,
-    verbrauch?: (v: { tokens_ein: number; tokens_aus: number }) => void,
+    verbrauch?: (v: { tokens_ein: number; tokens_aus: number; cache_treffer?: number }) => void,
   ) =>
     invoke<LektionVorbereitet>("tutor_lektion_vorbereiten", {
       wunsch,

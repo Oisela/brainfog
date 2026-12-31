@@ -257,10 +257,11 @@ export function abschnittHinweis(
   return `Abschnitt ${nr} wird beim Start live erklärt.`;
 }
 
-/** Token usage reported for an AI step during preparation (#3103). */
+/** Token usage reported for an AI step during preparation (#3103, Karte 3329). */
 export interface LiveVerbrauch {
   tokens_ein: number;
   tokens_aus: number;
+  cache_treffer?: number;
 }
 
 export type SchrittQuelle = "code" | "ki";
@@ -275,6 +276,15 @@ export function schrittQuelle(text: string): SchrittQuelle {
 /** Formats token counts with German thousands separators for tabular display and clipboard export. */
 export function formatiereTokens(n: number): string {
   return Math.max(0, Math.round(n)).toLocaleString("de-DE");
+}
+
+function formatiereInOut(tokensEin: number, tokensAus: number, cacheTreffer = 0): string {
+  const cache = Math.min(Math.max(0, Math.round(cacheTreffer)), Math.max(0, Math.round(tokensEin)));
+  const inText =
+    cache > 0
+      ? `${formatiereTokens(tokensEin)} In (davon ${formatiereTokens(cache)} Cache)`
+      : `${formatiereTokens(tokensEin)} In`;
+  return `${inText} / ${formatiereTokens(tokensAus)} Out`;
 }
 
 /** Attributes an incoming AI token usage event to the most recent AI step (or -1 as fallback). */
@@ -292,12 +302,15 @@ export function bucheLiveVerbrauch(
     }
   }
   const alt = bisher[ziel];
+  const cache = (alt?.cache_treffer ?? 0) + Math.max(0, neu.cache_treffer ?? 0);
+  const eintrag: LiveVerbrauch = {
+    tokens_ein: (alt?.tokens_ein ?? 0) + Math.max(0, neu.tokens_ein),
+    tokens_aus: (alt?.tokens_aus ?? 0) + Math.max(0, neu.tokens_aus),
+  };
+  if (cache > 0) eintrag.cache_treffer = cache;
   return {
     ...bisher,
-    [ziel]: {
-      tokens_ein: (alt?.tokens_ein ?? 0) + Math.max(0, neu.tokens_ein),
-      tokens_aus: (alt?.tokens_aus ?? 0) + Math.max(0, neu.tokens_aus),
-    },
+    [ziel]: eintrag,
   };
 }
 
@@ -306,7 +319,7 @@ export function schrittTokenText(quelle: SchrittQuelle, tokens: LiveVerbrauch | 
   if (quelle === "code") return "Code · 0 Tokens";
   if (tokens && (tokens.tokens_ein > 0 || tokens.tokens_aus > 0)) {
     const gesamt = tokens.tokens_ein + tokens.tokens_aus;
-    return `KI · ${formatiereTokens(gesamt)} Tokens (${formatiereTokens(tokens.tokens_ein)} In / ${formatiereTokens(tokens.tokens_aus)} Out)`;
+    return `KI · ${formatiereTokens(gesamt)} Tokens (${formatiereInOut(tokens.tokens_ein, tokens.tokens_aus, tokens.cache_treffer)})`;
   }
   return aktiv ? "KI · läuft" : "KI";
 }
@@ -316,17 +329,18 @@ export interface LiveBilanz {
   kiSchritte: number;
   tokensEin: number;
   tokensAus: number;
+  cacheTreffer: number;
   tokensGesamt: number;
   text: string;
 }
 
 /** Formats the AI summary badge honestly: never shows "0 Tokens" while AI steps run or lack usage data (FB3446). */
 export function kiBilanzText(
-  bilanz: Pick<LiveBilanz, "kiSchritte" | "tokensEin" | "tokensAus" | "tokensGesamt">,
+  bilanz: Pick<LiveBilanz, "kiSchritte" | "tokensEin" | "tokensAus" | "tokensGesamt"> & { cacheTreffer?: number },
   laeuft: boolean,
 ): string {
   if (bilanz.tokensGesamt > 0) {
-    return `KI: ${bilanz.kiSchritte} · ${formatiereTokens(bilanz.tokensGesamt)} Tokens (${formatiereTokens(bilanz.tokensEin)} In / ${formatiereTokens(bilanz.tokensAus)} Out)`;
+    return `KI: ${bilanz.kiSchritte} · ${formatiereTokens(bilanz.tokensGesamt)} Tokens (${formatiereInOut(bilanz.tokensEin, bilanz.tokensAus, bilanz.cacheTreffer)})`;
   }
   if (bilanz.kiSchritte === 0) return "KI: 0 · 0 Tokens";
   return laeuft
@@ -348,23 +362,25 @@ export function liveBilanz(
   }
   let tokensEin = 0;
   let tokensAus = 0;
+  let cacheTreffer = 0;
   if (verbrauch) {
     for (const v of Object.values(verbrauch)) {
       tokensEin += Math.max(0, v.tokens_ein);
       tokensAus += Math.max(0, v.tokens_aus);
+      cacheTreffer += Math.max(0, v.cache_treffer ?? 0);
     }
   }
   const tokensGesamt = tokensEin + tokensAus;
   const gesamtText =
     tokensGesamt > 0
-      ? `Gesamt: ${formatiereTokens(tokensGesamt)} Tokens (${formatiereTokens(tokensEin)} In / ${formatiereTokens(tokensAus)} Out)`
+      ? `Gesamt: ${formatiereTokens(tokensGesamt)} Tokens (${formatiereInOut(tokensEin, tokensAus, cacheTreffer)})`
       : kiSchritte === 0
         ? "Gesamt: 0 Tokens"
         : laeuft
           ? "Gesamt: läuft …"
           : "Gesamt: keine Token-Angabe";
   const text = `Code: ${codeSchritte} (0 Tokens) · KI: ${kiSchritte} · ${gesamtText}`;
-  return { codeSchritte, kiSchritte, tokensEin, tokensAus, tokensGesamt, text };
+  return { codeSchritte, kiSchritte, tokensEin, tokensAus, cacheTreffer, tokensGesamt, text };
 }
 
 /** Formats the structured live activity log for clipboard export (#3103). */

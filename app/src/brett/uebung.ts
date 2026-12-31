@@ -31,7 +31,7 @@ export const uebungApi = {
     modell?: LektionModell | null,
     aktivesModell?: (name: string) => void,
     lebt?: () => void,
-    verbrauch?: (v: { tokens_ein: number; tokens_aus: number }) => void,
+    verbrauch?: (v: { tokens_ein: number; tokens_aus: number; cache_treffer?: number }) => void,
   ) =>
     invoke<LektionVorbereitet>("tutor_uebung_vorbereiten", {
       wunsch,

@@ -152,11 +152,13 @@ impl TutorState {
     }
 }
 
-/// Token usage reported for an AI turn during preparation (#3103).
+/// Token usage reported for an AI turn during preparation (#3103, Karte 3329).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct LiveVerbrauch {
     pub tokens_ein: u64,
     pub tokens_aus: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_treffer: Option<u64>,
 }
 
 /// One piece of the streamed answer; always a prefix of the final text.
@@ -1873,6 +1875,7 @@ mod tests {
             verbrauch: Some(LiveVerbrauch {
                 tokens_ein: 1_200,
                 tokens_aus: 340,
+                cache_treffer: None,
             }),
             ..TutorStueck::default()
         })
@@ -1880,6 +1883,19 @@ mod tests {
         assert_eq!(
             v,
             serde_json::json!({"text": "", "verbrauch": {"tokens_ein": 1200, "tokens_aus": 340}})
+        );
+        let vc = serde_json::to_value(TutorStueck {
+            verbrauch: Some(LiveVerbrauch {
+                tokens_ein: 1_200,
+                tokens_aus: 340,
+                cache_treffer: Some(900),
+            }),
+            ..TutorStueck::default()
+        })
+        .unwrap();
+        assert_eq!(
+            vc,
+            serde_json::json!({"text": "", "verbrauch": {"tokens_ein": 1200, "tokens_aus": 340, "cache_treffer": 900}})
         );
     }
 

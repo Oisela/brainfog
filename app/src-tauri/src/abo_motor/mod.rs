@@ -1482,6 +1482,7 @@ pub async fn frage(
             verbrauch: Some(crate::tutor::LiveVerbrauch {
                 tokens_ein: a.tokens_ein,
                 tokens_aus: a.tokens_aus,
+                cache_treffer: a.cache_treffer,
             }),
             ..TutorStueck::default()
         });

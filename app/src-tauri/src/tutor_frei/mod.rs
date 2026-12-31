@@ -1656,18 +1656,19 @@ async fn runde_frei(
     .await
 }
 
-/// PA3: a turn of the conversation takes the skills of where he is (`skills::fuer_lage`), the
-/// rest it can fetch; preparing and building keep all.
+/// PA3: a turn of the conversation takes the skills of where he is (`skills::fuer_brett`),
+/// preparing takes `skills::fuer_vorbereiten`, and background tile builds take `skills::fuer_bauen`.
 fn skill_namen(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Vec<&'static str> {
-    if zweck != Zweck::Gespraech {
-        return skills::FREI.to_vec();
+    match zweck {
+        Zweck::Vorbereiten => skills::fuer_vorbereiten(k.blatt.is_some()),
+        Zweck::Bauen => skills::fuer_bauen(),
+        Zweck::Gespraech => skills::fuer_brett(
+            vault,
+            &k.ansicht,
+            k.brett.as_ref().map(|b| b.id.as_str()),
+            k.blatt.is_some(),
+        ),
     }
-    skills::fuer_brett(
-        vault,
-        &k.ansicht,
-        k.brett.as_ref().map(|b| b.id.as_str()),
-        k.blatt.is_some(),
-    )
 }
 
 /// The active subject of a turn, whose PDFs alone are opened unless his words name another (#2712).
@@ -1928,6 +1929,7 @@ where
             verbrauch: Some(crate::tutor::LiveVerbrauch {
                 tokens_ein,
                 tokens_aus,
+                cache_treffer: messung.cache_treffer,
             }),
             ..TutorStueck::default()
         });

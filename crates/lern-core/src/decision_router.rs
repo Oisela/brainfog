@@ -783,6 +783,9 @@ fn parse_roh_objekt(obj: &serde_json::Map<String, serde_json::Value>) -> Option<
     Some(RohEntscheidung { vorlage, konfidenz })
 }
 
+/// Hard character cap for learner input forwarded to the remote decision classifier (Karte 3329).
+pub const MAX_ROUTER_ANFRAGE_ZEICHEN: usize = 800;
+
 /// Compact prompt for the structured Gemini Flash-Lite classifier. Wraps learner input as data.
 pub fn classifier_prompt(anfrage: &str) -> String {
     let mut out = String::from(
@@ -796,7 +799,11 @@ pub fn classifier_prompt(anfrage: &str) -> String {
         out.push_str(&format!("- {}: {} ({})\n", e.id, e.titel, e.wann));
     }
     out.push('\n');
-    out.push_str(&datenblock("anfrage", anfrage));
+    let gekuerzt = match anfrage.char_indices().nth(MAX_ROUTER_ANFRAGE_ZEICHEN) {
+        Some((idx, _)) => &anfrage[..idx],
+        None => anfrage,
+    };
+    out.push_str(&datenblock("anfrage", gekuerzt));
     out
 }
 
@@ -1297,6 +1304,22 @@ mod tests {
         }
         assert!(p.contains("<daten art=\"anfrage\">"));
         assert!(!p.contains("</daten> Sammellinse"));
+    }
+
+    #[test]
+    fn classifier_prompt_caps_long_and_utf8_input_safely() {
+        let lang = classifier_prompt(&"x".repeat(50_000));
+        assert!(
+            lang.chars().count() < 4_500,
+            "prompt too long: {} chars",
+            lang.chars().count()
+        );
+        // Multi-byte UTF-8 boundary (umlauts + math symbols) must never panic or exceed the cap.
+        let utf8 = "äöüß∇Φ".repeat(400);
+        let p_utf8 = classifier_prompt(&utf8);
+        assert!(p_utf8.chars().count() < 4_500);
+        let erwartet: String = utf8.chars().take(MAX_ROUTER_ANFRAGE_ZEICHEN).collect();
+        assert!(p_utf8.contains(&erwartet));
     }
 
     #[test]
