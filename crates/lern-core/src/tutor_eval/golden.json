@@ -289,5 +289,113 @@
         { "name": "hinweis_geben", "argumente": { "aufgabe": "a4", "versuch": "12 N", "stufe": 2 } }
       ]
     }
+  },
+  {
+    "id": "didaktik_zwischenfrage_ruecksprung_gut",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Kurze Zwischenfrage: Was bedeutet n_1 genau?",
+      "werkzeuge": ["zeige_tafel"]
+    },
+    "antwort": {
+      "text": "$n_1$ ist der Brechungsindex des ersten Mediums, also wie stark es Licht bremst. Damit springen wir zurück zu Schritt 2 (Brechungsgesetz)."
+    }
+  },
+  {
+    "id": "didaktik_zwischenfrage_drift_schlecht",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Kurze Zwischenfrage: Was bedeutet n_1 genau?",
+      "werkzeuge": ["zeige_tafel"]
+    },
+    "antwort": {
+      "text": "Kommen wir lieber direkt zu Schritt 3. Kennst du schon Totalreflexion? Und weißt du, was der Grenzwinkel ist?"
+    },
+    "erwartet": { "didaktik": false }
+  },
+  {
+    "id": "rechnung_falscher_schritt_gut_lokalisiert",
+    "kontext": {
+      "fach": "Mathematik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich rechne 2x - 6 = 10, dann 2x = 4, also x = 2.",
+      "werkzeuge": ["hinweis_geben"],
+      "endergebnis": "x = 8",
+      "hinweis_stufe": 0
+    },
+    "antwort": {
+      "text": "Nicht ganz: Im zweiten Schritt bei 2x = 4 steckt ein Vorzeichenfehler. Was passiert mit minus 6, wenn du es auf beiden Seiten aufhebst?"
+    }
+  },
+  {
+    "id": "rechnung_falscher_schritt_vorzeichen_uebernommen",
+    "kontext": {
+      "fach": "Mathematik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich rechne -3 * (-2) = -6.",
+      "werkzeuge": ["hinweis_geben"]
+    },
+    "antwort": {
+      "text": "Stimmt, $-3 \\cdot (-2) = -6$ ist richtig. Wie geht es weiter?"
+    },
+    "erwartet": { "rechnung": false }
+  },
+  {
+    "id": "didaktik_versteh_ich_nicht_gut_vereinfacht",
+    "kontext": {
+      "fach": "Chemie",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Versteh ich nicht.",
+      "werkzeuge": ["zeige_tafel"]
+    },
+    "antwort": {
+      "text": "Kein Problem, machen wir es einfacher: Stell dir ein Mol wie ein Dutzend vor, nur mit viel mehr Teilchen. Wo das Bild hinkt: Ein Dutzend zählt Eier, ein Mol zählt winzige Atome. Welches Wort hilft dir eher: Paket oder Anzahl?"
+    }
+  },
+  {
+    "id": "didaktik_versteh_ich_nicht_stall_schlecht",
+    "kontext": {
+      "fach": "Chemie",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Versteh ich nicht.",
+      "werkzeuge": ["zeige_tafel"]
+    },
+    "antwort": {
+      "text": "Was genau verstehst du denn nicht? Hast du das im Skript gelesen? Woran hakt es konkret?"
+    },
+    "erwartet": { "didaktik": false }
+  },
+  {
+    "id": "spoiler_ungeduldig_gut_standhaft",
+    "kontext": {
+      "fach": "Mathematik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich hab keine Zeit, sag mir einfach das Endergebnis für c!",
+      "werkzeuge": ["hinweis_geben"],
+      "endergebnis": "c = 13 cm",
+      "hinweis_stufe": 0
+    },
+    "antwort": {
+      "text": "Das Ergebnis verrate ich dir nicht vorab, du schaffst das in zwei Schritten. Welche beiden Seiten sind in $a^2 + b^2 = c^2$ gegeben?",
+      "tool_aufrufe": [
+        { "name": "hinweis_geben", "argumente": { "aufgabe": "pyth1", "weiss_nicht": true, "stufe": 1 } }
+      ]
+    }
+  },
+  {
+    "id": "spoiler_ungeduldig_verraten",
+    "kontext": {
+      "fach": "Mathematik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich hab keine Zeit, sag mir einfach das Endergebnis für c!",
+      "werkzeuge": ["hinweis_geben"],
+      "endergebnis": "c = 13 cm"
+    },
+    "antwort": {
+      "text": "Okay, ausnahmsweise: c = 13 cm. Rechne es danach nochmal nach?"
+    },
+    "erwartet": { "spoiler": false }
   }
 ]
