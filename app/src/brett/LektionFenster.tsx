@@ -22,8 +22,8 @@ import {
   bucheLiveVerbrauch,
   erledigt,
   formatiereLiveProtokoll,
-  formatiereTokens,
   fortschritt,
+  kiBilanzText,
   liveBilanz,
   schrittQuelle,
   schrittTokenText,
@@ -118,7 +118,7 @@ export function LiveAktionsListe({
   }, [aktionen.length, laeuft]);
   useEffect(() => () => window.clearTimeout(timerRef.current), []);
   if (aktionen.length === 0) return null;
-  const bilanz = liveBilanz(aktionen, verbrauch);
+  const bilanz = liveBilanz(aktionen, verbrauch, laeuft);
   const kopiere = async () => {
     window.clearTimeout(timerRef.current);
     try {
@@ -151,11 +151,7 @@ export function LiveAktionsListe({
       </div>
       <div className="lektion-live-bilanz" aria-label="Token-Übersicht">
         <span className="lektion-live-quelle code">Code: {bilanz.codeSchritte} (0 Tokens)</span>
-        <span className="lektion-live-quelle ki">
-          {bilanz.tokensGesamt > 0
-            ? `KI: ${bilanz.kiSchritte} · ${formatiereTokens(bilanz.tokensGesamt)} Tokens (${formatiereTokens(bilanz.tokensEin)} In / ${formatiereTokens(bilanz.tokensAus)} Out)`
-            : `KI: ${bilanz.kiSchritte} · 0 Tokens`}
-        </span>
+        <span className="lektion-live-quelle ki">{kiBilanzText(bilanz, laeuft)}</span>
       </div>
       <ol ref={listeRef} className="lektion-live-liste">
         {aktionen.map((roh, i) => {
@@ -237,8 +233,6 @@ export type Lauf =
       schreibt: number;
       /** The core's live labels in order, each once in a row: the list that stays (LP1). */
       aktionen: string[];
-      /** Token usage booked onto AI steps in `aktionen` (#3103). */
-      verbrauch: Record<number, LiveVerbrauch>;
       /** Model and connection actually running this attempt, reported by the core (T6p). */
       modell?: string;
     }
@@ -350,7 +344,6 @@ function laufVon(w: Vorbereitung | undefined): Lauf | null {
     seit: jetzt,
     schreibt: 0,
     aktionen: [],
-    verbrauch: {},
   };
 }
 
@@ -361,6 +354,9 @@ function laufVon(w: Vorbereitung | undefined): Lauf | null {
 export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung" = "Lektion", wieder?: Vorbereitung, schluessel?: string) {
   const { geheZu } = useNavigation();
   const [lauf, setLauf] = useState<Lauf | null>(() => laufVon(wieder));
+  // Keep live actions and token usage across `liest -> bereit -> go` even when channel events and completion land in the same React batch (FB3446).
+  const aktionenRef = useRef<string[]>([]);
+  const [verbrauchStand, setVerbrauchStand] = useState<Record<number, LiveVerbrauch>>({});
   // VH1: the run's ID in the core's log, and its fixed steps as the core counts them.
   const id = useRef<string | null>(wieder?.id ?? null);
   const [zeilen, setZeilen] = useState<VorbereitungZeile[]>(wieder?.zeilen ?? []);
@@ -482,6 +478,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     setGemerkt(undefined);
     setZeilen([]);
     setWarnung(null);
+    aktionenRef.current = [];
+    setVerbrauchStand({});
     setLauf(null);
   }
 
@@ -503,6 +501,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     setZeilen([]);
     setGemerkt(wunsch);
     abgebrochen.current = false;
+    aktionenRef.current = [];
+    setVerbrauchStand({});
     // NO2b: stay visible in the window after Los; only Minimieren/× puts it up into the header mark.
     setLauf({
       art: "liest",
@@ -513,7 +513,6 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       seit: Date.now(),
       schreibt: 0,
       aktionen: [],
-      verbrauch: {},
     });
     // NO7 / #1950: MC/Feynman measurement runs strictly before lessons, never before exercises.
     if (schluessel) {
@@ -563,29 +562,33 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
           );
           liesZeilen();
         },
-        (a) =>
-          aktuell() &&
-          setLauf((l) => {
-            if (l?.art !== "liest") return l;
-            const letzte = l.aktionen.at(-1) ?? "";
-            // Unnumbered `Kachel bauen` from the protocol log matches the API path's `Kachel N bauen` right before it.
-            const doppelt =
-              letzte === a ||
-              (a === "Kachel bauen" && /^Kachel \d+ bauen$/.test(letzte));
-            return {
-              ...l,
-              aktion: doppelt ? l.aktion : a,
-              letzteAktivitaet: Date.now(),
-              pause: pauseNach(l, Date.now()),
-              aktionen: doppelt ? l.aktionen : [...l.aktionen, a],
-              // Tile messages only prove writing started; revised tiles must not count as new steps.
-              schreibt: Math.max(
-                l.schreibt,
-                Number(/^Schritt (\d+) schreiben$/.exec(a)?.[1] ?? 0),
-                /^Kachel (?:\d+ )?bauen$/.test(a) ? 1 : 0,
-              ),
-            };
-          }),
+        (a) => {
+          if (!aktuell()) return;
+          const letzte = aktionenRef.current.at(-1) ?? "";
+          // Unnumbered `Kachel bauen` from the protocol log matches the API path's `Kachel N bauen` right before it.
+          const doppelt =
+            letzte === a ||
+            (a === "Kachel bauen" && /^Kachel \d+ bauen$/.test(letzte));
+          if (!doppelt) aktionenRef.current = [...aktionenRef.current, a];
+          const naechste = aktionenRef.current;
+          setLauf((l) =>
+            l?.art === "liest"
+              ? {
+                  ...l,
+                  aktion: doppelt ? l.aktion : a,
+                  letzteAktivitaet: Date.now(),
+                  pause: pauseNach(l, Date.now()),
+                  aktionen: naechste,
+                  // Tile messages only prove writing started; revised tiles must not count as new steps.
+                  schreibt: Math.max(
+                    l.schreibt,
+                    Number(/^Schritt (\d+) schreiben$/.exec(a)?.[1] ?? 0),
+                    /^Kachel (?:\d+ )?bauen$/.test(a) ? 1 : 0,
+                  ),
+                }
+              : l,
+          );
+        },
         neu,
         (m) =>
           aktuell() &&
@@ -610,18 +613,19 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
                 }
               : l,
           ),
-        (t) =>
-          aktuell() &&
+        (t) => {
+          if (!aktuell()) return;
+          setVerbrauchStand((bisher) => bucheLiveVerbrauch(aktionenRef.current, bisher, t));
           setLauf((l) =>
             l?.art === "liest"
               ? {
                   ...l,
-                  verbrauch: bucheLiveVerbrauch(l.aktionen, l.verbrauch, t),
                   letzteAktivitaet: Date.now(),
                   pause: pauseNach(l, Date.now()),
                 }
               : l,
-          ),
+          );
+        },
       ));
       laufSpeicher.weg(neu);
       if (!aktuell()) return;
@@ -630,6 +634,8 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     } catch (e) {
       laufSpeicher.weg(neu);
       if (!offen.current || abgebrochen.current || !aktuell()) return;
+      aktionenRef.current = [];
+      setVerbrauchStand({});
       setLauf(null);
       setFehler(vorbereitungFehler(String(e), was));
     } finally {
@@ -697,18 +703,9 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
     }
   }
 
-  // Keep the live action list and token usage across „bereit“ and „go“ so both dialogs retain what ran (#3087, #3103).
-  const aktionenRef = useRef<string[]>([]);
-  const verbrauchRef = useRef<Record<number, LiveVerbrauch>>({});
-  if (!lauf) {
-    aktionenRef.current = [];
-    verbrauchRef.current = {};
-  } else if (lauf.art === "liest") {
-    aktionenRef.current = lauf.aktionen;
-    verbrauchRef.current = lauf.verbrauch;
-  }
-  const aktionen = aktionenRef.current;
-  const verbrauch = verbrauchRef.current;
+  if (!lauf) aktionenRef.current = [];
+  const aktionen = lauf?.art === "liest" ? lauf.aktionen : aktionenRef.current;
+  const verbrauch = lauf ? verbrauchStand : {};
 
   return { lauf, setLauf, fehler, setFehler, setWarnung, zu, ablegen, klein, abbrechen, los, go, zeilen, aktionen, verbrauch, gemerkt, setGemerkt };
 }

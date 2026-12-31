@@ -520,10 +520,11 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
     });
     await warte(50);
 
-    // Before tokens arrive: 0 tokens summary and distinct Code vs AI badges.
+    // Before tokens arrive: honest running label instead of misleading "0 Tokens".
     const bilanzVorher = document.querySelector(".lektion-live-bilanz")?.textContent ?? "";
     expect(bilanzVorher).toContain("Code: 2 (0 Tokens)");
-    expect(bilanzVorher).toContain("KI: 1 · 0 Tokens");
+    expect(bilanzVorher).toContain("KI: 1 · läuft …");
+    expect(bilanzVorher).not.toContain("KI: 1 · 0 Tokens");
 
     // Token usage arrives for the AI step and persists after preparation finishes.
     await act(async () => {
@@ -569,6 +570,68 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
     } finally {
       Object.defineProperty(navigator, "clipboard", { value: originalClipboard, configurable: true });
     }
+
+    act(() => lektionFenster.schliesse());
+    await warte();
+  });
+
+  it("FB3446: behält im selben Tick gemeldete Tokens bei Fertigstellung und zeigt ohne Angabe keine 0 Tokens", async () => {
+    let kanal!: { onmessage?: (m: unknown) => void };
+    let fertig!: (v: unknown) => void;
+    befehle.tutor_lektion_vorbereiten = (a) => {
+      kanal = a.kanal as typeof kanal;
+      return new Promise((ok) => (fertig = ok));
+    };
+    befehle.tutor_vorbereitung_stand = (a) => ({
+      ...bereit,
+      id: a.id,
+      was: "lektion",
+      art: "laeuft",
+      ergebnis: null,
+      zeilen: [
+        { schritt: "lesen", text: "Gelesen: Skript.pdf", stand: "fertig" },
+        { schritt: "planen", text: "Gliederung planen", stand: "laeuft" },
+      ],
+    });
+
+    lektionFenster.oeffne({ dateien: ["D1"], was: "Gauß", seite: "start" });
+    await act(async () => root.render(<StartFenster />));
+    await warte();
+    await act(async () => knopf("Los").click());
+    await warte(1600);
+
+    // Token event and completion arrive in the exact same React batch (Tauri IPC race).
+    await act(async () => {
+      kanal.onmessage?.({ text: "", aktion: "Quelle lesen" });
+      kanal.onmessage?.({ text: "", aktion: "Gliederung planen" });
+      kanal.onmessage?.({ text: "", verbrauch: { tokens_ein: 900, tokens_aus: 200 } });
+      fertig(ERGEBNIS);
+    });
+    await warte(100);
+
+    const bilanz = document.querySelector(".lektion-live-bilanz")?.textContent ?? "";
+    expect(bilanz).toContain("Code: 1 (0 Tokens)");
+    expect(bilanz).toContain("KI: 1 · 1.100 Tokens (900 In / 200 Out)");
+
+    // Second run: finishes without any token event -> honest "keine Token-Angabe", never "0 Tokens".
+    act(() => lektionFenster.schliesse());
+    await warte();
+    lektionFenster.oeffne({ dateien: ["D1"], was: "Gauß 2", seite: "start" });
+    await warte();
+    await act(async () => knopf("Los").click());
+    await warte(1600);
+
+    await act(async () => {
+      kanal.onmessage?.({ text: "", aktion: "Quelle lesen" });
+      kanal.onmessage?.({ text: "", aktion: "Gliederung planen" });
+      fertig(ERGEBNIS);
+    });
+    await warte(100);
+
+    const bilanzOhne = document.querySelector(".lektion-live-bilanz")?.textContent ?? "";
+    expect(bilanzOhne).toContain("Code: 1 (0 Tokens)");
+    expect(bilanzOhne).toContain("KI: 1 · keine Token-Angabe");
+    expect(bilanzOhne).not.toContain("KI: 1 · 0 Tokens");
 
     act(() => lektionFenster.schliesse());
     await warte();
