@@ -819,6 +819,24 @@ where
     None
 }
 
+/// Pre-check before spawning a blocking thread: returns `Some(alle)` only when a vault is open,
+/// the router switch is on, and at least one `google-api` connection may have a key. Otherwise
+/// `decision_router_fuer_anfrage` returns `heuristik_waehlen` directly in 0 ms without a thread.
+fn router_bereit(
+    daten: Option<&Path>,
+    vault: Option<&Vault>,
+) -> Option<lern_core::verbindungen::Verbindungen> {
+    vault?;
+    let alle = verbindungen::lade_aus(daten?).ok()?;
+    if !alle.decision_router_erlaubt() {
+        return None;
+    }
+    let hat_google_key = alle
+        .google_api_verbindungen()
+        .any(verbindungen::key_may_exist);
+    hat_google_key.then_some(alle)
+}
+
 /// Shared production entry point for both `decision_router_waehlen` (Live-Assembler) and
 /// `tutor_frei` (live tutor turns).
 pub(crate) async fn decision_router_fuer_anfrage(
@@ -826,13 +844,12 @@ pub(crate) async fn decision_router_fuer_anfrage(
     vault: Option<&Vault>,
     anfrage: &str,
 ) -> Entscheidung {
-    let (d, v, a) = (
-        daten.map(Path::to_path_buf),
-        vault.cloned(),
-        anfrage.to_string(),
-    );
+    let Some(alle) = router_bereit(daten, vault) else {
+        return heuristik_waehlen(anfrage);
+    };
+    let (v, a) = (vault.cloned(), anfrage.to_string());
     mit_router_frist(anfrage, |ablauf| async move {
-        decision_router_innen(d.as_deref(), v.as_ref(), &a, ablauf).await
+        decision_router_innen_mit(&alle, v.as_ref(), &a, ablauf).await
     })
     .await
 }
@@ -861,46 +878,43 @@ where
     }
 }
 
+async fn decision_router_innen_mit(
+    alle: &lern_core::verbindungen::Verbindungen,
+    vault: Option<&Vault>,
+    anfrage: &str,
+    ablauf: std::time::Instant,
+) -> Entscheidung {
+    if std::time::Instant::now() >= ablauf {
+        return heuristik_waehlen(anfrage);
+    }
+    let gefunden = finde_gemini_key(alle, |v| async move {
+        if std::time::Instant::now() >= ablauf {
+            return None;
+        }
+        verbindungen::key(&v, false).await.ok().flatten()
+    })
+    .await;
+    if std::time::Instant::now() >= ablauf {
+        return heuristik_waehlen(anfrage);
+    }
+    let (verbindung, api_key) = gefunden.map_or((None, None), |(id, key)| (Some(id), Some(key)));
+    decision_router_waehlen_aus(true, vault, api_key.as_deref(), verbindung, anfrage, None).await
+}
+
+#[cfg(test)]
 async fn decision_router_innen(
     daten: Option<&Path>,
     vault: Option<&Vault>,
     anfrage: &str,
     ablauf: std::time::Instant,
 ) -> Entscheidung {
-    let (aktiviert, verbindung, api_key) = match daten {
-        Some(ordner) => match verbindungen::lade_aus(ordner) {
-            Ok(alle) if alle.decision_router_erlaubt() => {
-                if std::time::Instant::now() >= ablauf {
-                    return heuristik_waehlen(anfrage);
-                }
-                let gefunden = finde_gemini_key(&alle, |v| async move {
-                    if std::time::Instant::now() >= ablauf {
-                        return None;
-                    }
-                    verbindungen::key(&v, false).await.ok().flatten()
-                })
-                .await;
-                if std::time::Instant::now() >= ablauf {
-                    return heuristik_waehlen(anfrage);
-                }
-                gefunden.map_or((true, None, None), |(id, key)| (true, Some(id), Some(key)))
-            }
-            _ => (false, None, None),
-        },
-        None => (false, None, None),
-    };
     if std::time::Instant::now() >= ablauf {
         return heuristik_waehlen(anfrage);
     }
-    decision_router_waehlen_aus(
-        aktiviert,
-        vault,
-        api_key.as_deref(),
-        verbindung,
-        anfrage,
-        None,
-    )
-    .await
+    let Some(alle) = router_bereit(daten, vault) else {
+        return heuristik_waehlen(anfrage);
+    };
+    decision_router_innen_mit(&alle, vault, anfrage, ablauf).await
 }
 
 /// Fast A2UI Decision-Model Router command invoked before the deterministic Live-Assembler (#2636).
@@ -1884,7 +1898,7 @@ mod tests {
             let vault = Vault::init(vault_dir.path()).unwrap();
             vault.set_device("pc").unwrap();
 
-            // Missing app data dir (`None`): directly falls back to 0 ms heuristic without reading CWD.
+            // Missing app data dir (`None`): fast-path returns 0 ms heuristic without spawning or logging.
             let ohne_daten = decision_router_fuer_anfrage(
                 None,
                 Some(&vault),
@@ -1893,6 +1907,7 @@ mod tests {
             .await;
             assert_eq!(ohne_daten.vorlage, "strahlengang");
             assert_eq!(ohne_daten.ms, 0);
+            assert!(lern_core::applog::letzte(&vault, 5).is_empty());
 
             // Default (no Gemini key): 0 ms heuristic fallback + telemetry line in app.log.
             let ent = decision_router_waehlen_aus(
@@ -1912,10 +1927,10 @@ mod tests {
             assert_eq!(ent.ms, 0);
 
             let logs = lern_core::applog::letzte(&vault, 5);
-            assert_eq!(logs.len(), 2);
+            assert_eq!(logs.len(), 1);
             assert!(
-                logs[1].contains("Decision-Router: vorlage=strahlengang")
-                    && logs[1].contains("ms=0 quelle=heuristik"),
+                logs[0].contains("Decision-Router: vorlage=strahlengang")
+                    && logs[0].contains("ms=0 quelle=heuristik"),
                 "{logs:?}"
             );
 
@@ -1979,6 +1994,83 @@ mod tests {
             .await;
             assert_eq!(gefunden, Some(("g2".into(), "key-fuer-g2".into())));
         });
+    }
+
+    #[test]
+    fn decision_router_fast_path_skips_spawn_when_disabled_or_without_google_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(vault_dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+
+        // Missing data dir or missing vault immediately short-circuits.
+        assert!(router_bereit(None, Some(&vault)).is_none());
+        assert!(router_bereit(Some(dir.path()), None).is_none());
+
+        // Default verbindungen.json without any google-api connection short-circuits.
+        assert!(router_bereit(Some(dir.path()), Some(&vault)).is_none());
+
+        // google-api connection without key account still short-circuits.
+        let mut alle = verbindungen::lade_aus(dir.path()).unwrap();
+        alle.decision_router = Some(true);
+        alle.verbindungen.push(lern_core::verbindungen::Verbindung {
+            id: "g-ohne".into(),
+            name: "Gemini ohne Key".into(),
+            art: lern_core::verbindungen::ART_GOOGLE_API.into(),
+            modelle: Default::default(),
+            schluessel: None,
+            rest: Default::default(),
+        });
+        alle.speichere(dir.path()).unwrap();
+        assert!(router_bereit(Some(dir.path()), Some(&vault)).is_none());
+
+        // Fast-path returns 0 ms heuristic directly without touching app.log.
+        tauri::async_runtime::block_on(async {
+            let ent = decision_router_fuer_anfrage(
+                Some(dir.path()),
+                Some(&vault),
+                "Sammellinse Brennpunkt Strahlengang",
+            )
+            .await;
+            assert_eq!(
+                ent,
+                heuristik_waehlen("Sammellinse Brennpunkt Strahlengang")
+            );
+            assert_eq!(ent.ms, 0);
+            assert!(lern_core::applog::letzte(&vault, 5).is_empty());
+        });
+
+        // With a key account configured, router_bereit becomes ready only when switch is on.
+        alle.verbindungen.push(lern_core::verbindungen::Verbindung {
+            id: "g-mit".into(),
+            name: "Gemini mit Key".into(),
+            art: lern_core::verbindungen::ART_GOOGLE_API.into(),
+            modelle: Default::default(),
+            schluessel: Some(lern_core::verbindungen::google_konto_fuer("g-mit")),
+            rest: Default::default(),
+        });
+        alle.decision_router = Some(false);
+        alle.speichere(dir.path()).unwrap();
+        assert!(router_bereit(Some(dir.path()), Some(&vault)).is_none());
+
+        tauri::async_runtime::block_on(async {
+            let ent = decision_router_fuer_anfrage(
+                Some(dir.path()),
+                Some(&vault),
+                "Sammellinse Brennpunkt Strahlengang",
+            )
+            .await;
+            assert_eq!(
+                ent,
+                heuristik_waehlen("Sammellinse Brennpunkt Strahlengang")
+            );
+            assert_eq!(ent.ms, 0);
+            assert!(lern_core::applog::letzte(&vault, 5).is_empty());
+        });
+
+        alle.decision_router = Some(true);
+        alle.speichere(dir.path()).unwrap();
+        assert!(router_bereit(Some(dir.path()), Some(&vault)).is_some());
     }
 
     #[cfg(unix)]
