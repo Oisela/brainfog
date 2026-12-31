@@ -574,6 +574,30 @@ fn weiter_block_bereit_zum_flushen(
     true
 }
 
+/// True for hard didactic violations that warrant one capped revision round.
+fn hat_harten_didaktik_verstoss(bericht: &didaktik_policy::GuardrailBericht) -> bool {
+    bericht.hat_nachbesserung()
+        && bericht.befunde.iter().any(|b| {
+            matches!(
+                b,
+                didaktik_policy::GuardrailBefund::FormelGateVerletzt { .. }
+                    | didaktik_policy::GuardrailBefund::WortBudgetUeberschritten { .. }
+            )
+        })
+}
+
+/// Replaces the current round's suffix in `gesamt` (`gesamt[vor_runde..]`) with `neu`,
+/// preserving the `\n\n` paragraph separator when earlier rounds already contributed text.
+fn ersetze_runden_suffix(gesamt: &mut String, vor_runde: usize, neu: &str) {
+    gesamt.truncate(vor_runde);
+    if !neu.trim().is_empty() {
+        if vor_runde > 0 {
+            gesamt.push_str("\n\n");
+        }
+        gesamt.push_str(neu);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     anbieter: &A,
@@ -746,6 +770,9 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     };
     let mut wiederholung_unterdrueckt = false;
     let didaktik_aktiv = !vorbereiten && optionen.didaktik.is_some();
+    let mut didaktik_nachgebessert = false;
+    let mut didaktik_ersatz_ab: Option<usize> = None;
+    let mut didaktik_ersatz_gepuffert = false;
     while runde < FREI_MAX_RUNDEN {
         // PA3: a skill fetched in the round before brings its tools from this one on.
         // Changed tools invalidate the prompt cache prefix.
@@ -762,20 +789,23 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             );
         }
         bitte.werkzeuge = neue_werkzeuge;
-        bitte.wahl = if runde + 1 == FREI_MAX_RUNDEN {
+        bitte.wahl = if runde + 1 == FREI_MAX_RUNDEN || didaktik_nachgebessert {
             Wahl::Keine
         } else {
             Wahl::Parallel
         };
-        let pruefe_weiter_block = runde == 0
+        let pruefe_weiter_block = !didaktik_nachgebessert
+            && runde == 0
             && werkzeug_runden == 0
             && gesamt.trim().is_empty()
             && !vorher_antwort.trim().is_empty();
-        // Only buffer repetition checks; active didactics must never block live streaming.
-        let mut puffern = pruefe_weiter_block
+        // Only buffer repetition checks and the single didactic revision round; clean turns stream live.
+        let mut puffern = didaktik_nachgebessert
+            || pruefe_weiter_block
             || (!vorbereiten
                 && vorher_schreibend_ok
                 && lern_core::dialog::ist_substantiell(&gesamt));
+        let gesamt_vor_runde = gesamt.len();
         let mut runde_text = String::new();
         let mut neu = !gesamt.is_empty();
         let mut stueck = |d: &str| {
@@ -853,22 +883,27 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         let mut ausgabe_text: Option<String> = None;
         let mut runde_unterdrueckt = false;
         if puffern && !runde_text.trim().is_empty() {
-            let basis = if pruefe_weiter_block {
-                vorher_antwort
-            } else {
-                gesamt.as_str()
-            };
-            if lern_core::dialog::ist_wiederholung_mit_referenz(
-                basis,
-                &formel_referenz,
-                &runde_text,
-            ) {
-                wiederholung_unterdrueckt = true;
-                runde_unterdrueckt = true;
-            } else {
+            if didaktik_nachgebessert {
                 ausgabe_text = Some(runde_text.clone());
+            } else {
+                let basis = if pruefe_weiter_block {
+                    vorher_antwort
+                } else {
+                    gesamt.as_str()
+                };
+                if lern_core::dialog::ist_wiederholung_mit_referenz(
+                    basis,
+                    &formel_referenz,
+                    &runde_text,
+                ) {
+                    wiederholung_unterdrueckt = true;
+                    runde_unterdrueckt = true;
+                } else {
+                    ausgabe_text = Some(runde_text.clone());
+                }
             }
         }
+        let mut didaktik_hinweis: Option<String> = None;
         if !runde_unterdrueckt
             && !ist_werkzeugrunde
             && zug.stop != Stop::Ablehnung
@@ -878,7 +913,13 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             if let Some(didaktik) = optionen.didaktik.filter(|_| didaktik_aktiv) {
                 // Internal diagnostics: `warnungen` of the turn would show in the chat.
                 let bericht = didaktik_policy::pruefe_ausgabe(&zug.text, didaktik);
-                let umgeschrieben = ausgabe_text.is_some() && bericht.bereinigter_text != zug.text;
+                if !didaktik_nachgebessert && hat_harten_didaktik_verstoss(&bericht) {
+                    didaktik_hinweis = bericht.nachbesserung_hinweis();
+                }
+                let bereinigt_anders = bericht.bereinigter_text != zug.text;
+                let suffix_passt =
+                    ausgabe_text.is_none() && gesamt[gesamt_vor_runde..].ends_with(&zug.text);
+                let umgeschrieben = bereinigt_anders && (ausgabe_text.is_some() || suffix_passt);
                 asm_verdicts.extend(verdicts_aus_didaktik_guardrail(
                     &zug.text,
                     &bericht,
@@ -889,8 +930,16 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                     lern_core::applog::schreibe(vault, "Didaktik-Guardrail", &w);
                 }
                 if umgeschrieben {
-                    ausgabe_text = (!bericht.bereinigter_text.trim().is_empty())
-                        .then_some(bericht.bereinigter_text);
+                    if ausgabe_text.is_some() {
+                        ausgabe_text = (!bericht.bereinigter_text.trim().is_empty())
+                            .then_some(bericht.bereinigter_text);
+                    } else {
+                        ersetze_runden_suffix(
+                            &mut gesamt,
+                            gesamt_vor_runde,
+                            &bericht.bereinigter_text,
+                        );
+                    }
                 }
             }
         }
@@ -911,6 +960,29 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         // A round that names no model does not wipe out what an earlier one reported.
         modell = crate::gemeldet(&zug.modell).or(modell);
         letzter_stop = Some(zug.stop.clone());
+        if let Some(hinweis) = didaktik_hinweis {
+            didaktik_nachgebessert = true;
+            didaktik_ersatz_ab = Some(gesamt_vor_runde);
+            didaktik_ersatz_gepuffert = puffern;
+            lern_core::applog::schreibe(
+                vault,
+                "Didaktik-Guardrail",
+                "Harter Verstoß: starte einmalige Nachbesserungsrunde ohne Werkzeuge.",
+            );
+            bitte.nachrichten.push(gesagt(zug));
+            bitte.nachrichten.push(Nachricht::nutzer(hinweis));
+            continue;
+        }
+        if let Some(vor_runde) = didaktik_ersatz_ab.take() {
+            if !didaktik_ersatz_gepuffert {
+                // Silent replacement: `FreiAntwort.text` carries only the revision without
+                // emitting duplicate text to the already-streamed UI/TTS callback.
+                if let Some(a) = ausgabe_text.take() {
+                    ansage = None;
+                    ersetze_runden_suffix(&mut gesamt, vor_runde, &a);
+                }
+            }
+        }
         if let Some(a) = ausgabe_text {
             let d = if gesamt.is_empty() {
                 a
@@ -1440,7 +1512,7 @@ mod tests {
                 && v.nachher.as_deref() == Some(FREI_OHNE_ANTWORT)
         }));
 
-        // Unbuffered streaming turn: raw text already streamed -> never claim REWRITE.
+        // Unbuffered streaming turn: chunks stream live, and `FreiAntwort.text` strips pseudo-questions.
         let empfangen_stream = Arc::new(Mutex::new(Vec::<String>::new()));
         let empfangen_stream_cb = Arc::clone(&empfangen_stream);
         let spion_stream = ChunkSpion {
@@ -1463,16 +1535,19 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(r_stream.text.contains("Alles klar?"), "{}", r_stream.text);
+        assert_eq!(r_stream.text, "Ein Körper trägt Impuls.");
+        assert_eq!(r_stream.runden.len(), 1);
+        assert_eq!(
+            *empfangen_stream.lock().unwrap(),
+            vec!["Ein Körper trägt Impuls. ", "Alles klar?"]
+        );
         let asm_stream = r_stream.assembler_bericht.as_ref().unwrap();
-        assert!(asm_stream
-            .verdicts
-            .iter()
-            .all(|v| v.aktion != lern_core::assembler_abgleich::SteuerungsAktion::Rewrite));
-        assert!(asm_stream
-            .verdicts
-            .iter()
-            .any(|v| v.regel == "didaktik:pseudofrage_beobachtet"));
+        assert!(asm_stream.verdicts.iter().any(|v| {
+            v.aktion == lern_core::assembler_abgleich::SteuerungsAktion::Rewrite
+                && v.regel == "didaktik:pseudofrage_entfernt"
+                && v.vorher.as_deref() == Some("Ein Körper trägt Impuls. Alles klar?")
+                && v.nachher.as_deref() == Some("Ein Körper trägt Impuls.")
+        }));
     }
 
     #[tokio::test]

@@ -1615,8 +1615,8 @@ async fn frei_zug_mit_optionen_forwards_effort_guardrails_and_zusatz_werkzeug() 
 }
 
 #[tokio::test]
-async fn frei_zug_mit_optionen_streams_live_with_didaktik_and_never_retries_silently() {
-    use lern_core::dialog::{Stop, Zug};
+async fn frei_zug_mit_optionen_streams_live_and_caps_didaktik_revision_to_one() {
+    use lern_core::dialog::{Stop, Wahl, Zug};
     use lern_core::didaktik_policy::{DidaktikState, LernProfil, ZugEreignis, REGIE_KOPF};
     use lern_ki_http::{frei_zug_mit_optionen, Anbieter, FreiOptionen, HttpFehler};
     use std::future::Future;
@@ -1675,17 +1675,22 @@ async fn frei_zug_mit_optionen_streams_live_with_didaktik_and_never_retries_sile
     let mut state = DidaktikState::neu("Impuls", &LernProfil::default());
     state.schritt(&ZugEreignis::default()); // Phase 1, Locked, H2
 
-    // Intentionally violates >120 words, locked formula gate, and pseudo-question rules.
+    // 1) Hard violations (>120 words + locked formula gate + pseudo-question) trigger exactly 1
+    //    silently buffered revision round (`Wahl::Keine`), replacing `FreiAntwort.text` cleanly
+    //    without appending duplicate text to the live stream.
     let teil1 = format!("{} ", vec!["Impuls"; 70].join(" "));
     let teil2 = format!("{} ", vec!["Kraft"; 60].join(" "));
     let teil3 = "Hier gilt $$F = m a$$. Alles klar? Was passiert bei stärkerem Schub?".to_string();
-    let erwartet = format!("{teil1}{teil2}{teil3}");
+    let neufassung = "Ein schwerer Körper trägt mehr Schwung als ein leichter. Was passiert bei doppelter Geschwindigkeit?".to_string();
 
     let empfangen = Arc::new(Mutex::new(Vec::<String>::new()));
     let live_gesehen = Arc::new(Mutex::new(Vec::<usize>::new()));
     let spion = ChunkSpion {
         aufrufe: Mutex::new(Vec::new()),
-        chunks: Mutex::new(vec![vec![teil1.clone(), teil2.clone(), teil3.clone()]]),
+        chunks: Mutex::new(vec![
+            vec![teil1.clone(), teil2.clone(), teil3.clone()],
+            vec![neufassung.clone()],
+        ]),
         live_gesehen: Arc::clone(&live_gesehen),
         empfangen: Arc::clone(&empfangen),
     };
@@ -1708,14 +1713,15 @@ async fn frei_zug_mit_optionen_streams_live_with_didaktik_and_never_retries_sile
     .await
     .unwrap();
 
-    // Every chunk arrived live during the stream, not buffered until completion.
-    assert_eq!(*live_gesehen.lock().unwrap(), vec![1, 2, 3]);
+    // Round 1 streamed live (1, 2, 3); revision round was buffered silently (still 3 in callback).
+    assert_eq!(*live_gesehen.lock().unwrap(), vec![1, 2, 3, 3]);
     assert_eq!(*empfangen.lock().unwrap(), vec![teil1, teil2, teil3]);
-    assert_eq!(r.text, erwartet);
-    // Exactly 1 model request — no silent 2nd round on guardrail findings.
+    // `FreiAntwort.text` carries ONLY the revised text — never draft + revision concatenated.
+    assert_eq!(r.text, neufassung);
+    assert_eq!(r.runden.len(), 2);
     {
         let aufrufe = spion.aufrufe.lock().unwrap();
-        assert_eq!(aufrufe.len(), 1);
+        assert_eq!(aufrufe.len(), 2);
         assert!(!aufrufe[0].system.contains(REGIE_KOPF));
         let nutzer = aufrufe[0]
             .nachrichten
@@ -1731,6 +1737,22 @@ async fn frei_zug_mit_optionen_streams_live_with_didaktik_and_never_retries_sile
             .join("\n");
         assert_eq!(nutzer.matches(REGIE_KOPF).count(), 1);
         assert!(nutzer.contains(&state.system_regie()));
+
+        assert_eq!(aufrufe[1].wahl, Wahl::Keine);
+        let korrektur = aufrufe[1]
+            .nachrichten
+            .last()
+            .unwrap()
+            .teile
+            .iter()
+            .filter_map(|t| match t {
+                Teil::Text(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(korrektur.contains("Formel-Gate"), "{korrektur}");
+        assert!(korrektur.contains("Wörter"), "{korrektur}");
     }
     // Guardrail findings go to the app log only, never into the visible hint line.
     assert!(r.warnungen.is_empty(), "{:?}", r.warnungen);
@@ -1738,7 +1760,8 @@ async fn frei_zug_mit_optionen_streams_live_with_didaktik_and_never_retries_sile
     assert!(log.contains("Formel trotz gesperrtem Gate"), "{log}");
     assert!(log.contains("Pseudofrage entfernt"), "{log}");
 
-    // Pre-existing `# Didaktik-Regie` in `system_zusatz` is never duplicated.
+    // 2) Pseudo-question only (`puffern == false`): 0 extra rounds, live chunks streamed,
+    //    `FreiAntwort.text` stripped of pseudo-question, and `REGIE_KOPF` never duplicated.
     let doppelt = format!("\n\n{}", state.system_regie());
     let empfangen_dup = Arc::new(Mutex::new(Vec::<String>::new()));
     let spion_dup = ChunkSpion {
@@ -1769,27 +1792,96 @@ async fn frei_zug_mit_optionen_streams_live_with_didaktik_and_never_retries_sile
     )
     .await
     .unwrap();
-    assert_eq!(
-        r_dup.text,
-        "Alles klar? Welche Größe bleibt ohne Reibung konstant?"
-    );
+    assert_eq!(r_dup.text, "Welche Größe bleibt ohne Reibung konstant?");
     assert_eq!(empfangen_dup.lock().unwrap().len(), 2);
     assert!(r_dup.warnungen.is_empty(), "{:?}", r_dup.warnungen);
     let log = std::fs::read_to_string(lern_core::applog::pfad(&v)).unwrap();
     assert_eq!(log.matches("Pseudofrage entfernt").count(), 2, "{log}");
-    let dup_aufrufe = spion_dup.aufrufe.lock().unwrap();
-    assert_eq!(dup_aufrufe.len(), 1);
-    assert_eq!(dup_aufrufe[0].system.matches(REGIE_KOPF).count(), 1);
-    assert!(
-        !dup_aufrufe[0]
-            .nachrichten
-            .last()
-            .unwrap()
-            .teile
-            .iter()
-            .any(|t| matches!(t, Teil::Text(s) if s.contains(REGIE_KOPF))),
-        "must not duplicate REGIE_KOPF into user message when already in system_zusatz"
+    {
+        let dup_aufrufe = spion_dup.aufrufe.lock().unwrap();
+        assert_eq!(dup_aufrufe.len(), 1);
+        assert_eq!(dup_aufrufe[0].system.matches(REGIE_KOPF).count(), 1);
+        assert!(
+            !dup_aufrufe[0]
+                .nachrichten
+                .last()
+                .unwrap()
+                .teile
+                .iter()
+                .any(|t| matches!(t, Teil::Text(s) if s.contains(REGIE_KOPF))),
+            "must not duplicate REGIE_KOPF into user message when already in system_zusatz"
+        );
+    }
+
+    // 3) Clean turn (`!bericht.hat_nachbesserung()`): 0 extra rounds, unchanged instant streaming.
+    let empfangen_ok = Arc::new(Mutex::new(Vec::<String>::new()));
+    let live_ok = Arc::new(Mutex::new(Vec::<usize>::new()));
+    let spion_ok = ChunkSpion {
+        aufrufe: Mutex::new(Vec::new()),
+        chunks: Mutex::new(vec![vec![
+            "Ein schwerer Wagen lässt sich schwerer bremsen. ".into(),
+            "Welche Größe hängt also neben der Masse vom Tempo ab?".into(),
+        ]]),
+        live_gesehen: Arc::clone(&live_ok),
+        empfangen: Arc::clone(&empfangen_ok),
+    };
+    let empfangen_ok_cb = Arc::clone(&empfangen_ok);
+    let r_ok = frei_zug_mit_optionen(
+        &spion_ok,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Was ist Impuls?",
+        &[],
+        FreiOptionen {
+            didaktik: Some(&state),
+            ..FreiOptionen::default()
+        },
+        &mut move |t| empfangen_ok_cb.lock().unwrap().push(t.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*live_ok.lock().unwrap(), vec![1, 2]);
+    assert_eq!(spion_ok.aufrufe.lock().unwrap().len(), 1);
+    assert_eq!(
+        r_ok.text,
+        "Ein schwerer Wagen lässt sich schwerer bremsen. Welche Größe hängt also neben der Masse vom Tempo ab?"
     );
+
+    // 4) Hard violation cap: even if round 2 still violates `FormelGate::Locked`, never run round 3.
+    let empfangen_cap = Arc::new(Mutex::new(Vec::<String>::new()));
+    let spion_cap = ChunkSpion {
+        aufrufe: Mutex::new(Vec::new()),
+        chunks: Mutex::new(vec![
+            vec!["Es gilt $$F = m a$$. Was passiert bei mehr Kraft?".into()],
+            vec!["Noch immer $$p = m v$$. Alles klar? Was meinst du?".into()],
+        ]),
+        live_gesehen: Arc::new(Mutex::new(Vec::new())),
+        empfangen: Arc::clone(&empfangen_cap),
+    };
+    let empfangen_cap_cb = Arc::clone(&empfangen_cap);
+    let r_cap = frei_zug_mit_optionen(
+        &spion_cap,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Erkläre Kraft.",
+        &[],
+        FreiOptionen {
+            didaktik: Some(&state),
+            ..FreiOptionen::default()
+        },
+        &mut move |t| empfangen_cap_cb.lock().unwrap().push(t.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(spion_cap.aufrufe.lock().unwrap().len(), 2);
+    assert_eq!(r_cap.text, "Noch immer $$p = m v$$. Was meinst du?");
+    assert_eq!(empfangen_cap.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

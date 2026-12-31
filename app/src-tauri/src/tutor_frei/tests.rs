@@ -3807,17 +3807,29 @@ fn canary_d1b_live_tutor_wires_didaktik_policy_guardrails_and_pc1_context() {
         "{} Was erwartest du beim Übergang in Glas?",
         vec!["Licht"; 156].join(" ")
     );
+    let kurz_rev =
+        "Licht wird beim Übergang in Glas zum Lot hin gebrochen. Was passiert beim Übergang zurück in Luft?";
     let log = Arc::new(Mutex::new(Vec::new()));
     let spy = SpyAnbieter {
         aufrufe: Arc::clone(&log),
-        antworten: Mutex::new(vec![Zug {
-            modell: "test-canary".into(),
-            text: lang_163.clone(),
-            aufrufe: Vec::new(),
-            stop: Stop::Ende,
-            verbrauch,
-            roh: None,
-        }]),
+        antworten: Mutex::new(vec![
+            Zug {
+                modell: "test-canary".into(),
+                text: lang_163.clone(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch,
+                roh: None,
+            },
+            Zug {
+                modell: "test-canary".into(),
+                text: kurz_rev.into(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch,
+                roh: None,
+            },
+        ]),
     };
 
     let erg = tauri::async_runtime::block_on(api_frage(
@@ -3845,13 +3857,14 @@ fn canary_d1b_live_tutor_wires_didaktik_policy_guardrails_and_pc1_context() {
     ))
     .unwrap();
 
-    assert_eq!(erg.text, lang_163);
+    assert_eq!(erg.text, kurz_rev);
     assert_eq!(gestreamt.lock().unwrap().concat(), lang_163);
     assert!(erg.warnungen.is_empty(), "{:?}", erg.warnungen);
     let applog = || std::fs::read_to_string(lern_core::applog::pfad(&vault)).unwrap();
     assert!(applog().contains("Wortlimit"), "{}", applog());
     let aufrufe = log.lock().unwrap();
-    assert_eq!(aufrufe.len(), 1, "no silent guardrail retry");
+    assert_eq!(aufrufe.len(), 2, "one capped guardrail revision round");
+    assert_eq!(aufrufe[1].wahl, lern_core::dialog::Wahl::Keine);
     let sys = &aufrufe[0].system;
     assert!(
         !sys.contains(REGIE_KOPF),
