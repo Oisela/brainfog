@@ -1733,6 +1733,13 @@ where
         innen: tutor_kasten(vault.clone(), &wahl, jetzt, auftrag, zweck, kein_zeige_pdf)?
             .mit_begleit(kontext.begleit.as_deref().cloned())
             .mit_offener_datei(kontext.datei.clone())
+            .mit_offenem_brett(
+                kontext
+                    .struktur
+                    .is_none()
+                    .then(|| kontext.brett.as_ref().map(|b| b.id.clone()))
+                    .flatten(),
+            )
             .mit_grenze(fachgrenze(vault, kontext, auftrag)),
         kanal,
         kachel_nr: 0,

@@ -6561,3 +6561,116 @@ fn idx_02_tutor_suche_blocks_loesung_zu_and_altpruefung_copy_without_kennung() {
         "allowed script must still keep its snippet: {skript}"
     );
 }
+
+/// Karte 3453 (FB3453): on an open free whiteboard, `zeige_tafel` is blocked deterministically
+/// (without dropping the tool definition) and steers to `brett_block`/`brett_lege`. Without an
+/// open whiteboard (pure chat, open PDF), in Begleit mode beside a file, or in a structured
+/// exercise view, `zeige_tafel` keeps working.
+#[test]
+fn fb3453_blocks_zeige_tafel_on_open_whiteboard_and_allows_pdf_chat_exercise_begleit() {
+    use lern_core::bretter::{self, begleit::Begleit, plan, uebung};
+
+    let (_d, w) = beispiel();
+    let v = w.vault();
+    v.set_device("pc").unwrap();
+    let t = jetzt();
+    let wb = bretter::anlegen(v, "Linsen", None, None, None).unwrap();
+
+    // 1) Open whiteboard via window context (`mit_offenem_brett`): tool stays in list (no cache bust),
+    //    but execution fails with clear guidance to use board tiles and writes no tafel.
+    let mut k_wb = kasten(&w, FREI).mit_offenem_brett(Some(wb.id.clone()));
+    assert!(
+        k_wb.werkzeuge().iter().any(|t| t.name == "zeige_tafel"),
+        "zeige_tafel definition must stay stable for prompt caching"
+    );
+    let err_ctx = rufe(
+        &mut k_wb,
+        "zeige_tafel",
+        json!({ "titel": "Skizze", "inhalt": "$f = 1/D$" }),
+    );
+    assert!(err_ctx.fehler, "expected guard error: {}", err_ctx.text);
+    assert!(
+        err_ctx.text.contains("offenen Whiteboard")
+            && err_ctx.text.contains("brett_block")
+            && err_ctx.text.contains("brett_lege"),
+        "unexpected guard message: {}",
+        err_ctx.text
+    );
+    assert!(lern_core::tafeln::liste(v, None).unwrap().is_empty());
+
+    // 2) Open whiteboard via fresh stage state (`buehne::zustand_schreiben` with `Befehl::Brett`):
+    //    blocked even without `mit_offenem_brett` (covers MCP / subscription role).
+    let z_wb = buehne::Zustand {
+        ansicht: "tutor".into(),
+        buehne: Some(buehne::Befehl::Brett {
+            brett: wb.id.clone(),
+            titel: "Linsen".into(),
+        }),
+        ..buehne::Zustand::default()
+    };
+    buehne::zustand_schreiben(v, &z_wb, t).unwrap();
+    let mut k_stage = kasten(&w, FREI);
+    let err_stage = rufe(
+        &mut k_stage,
+        "zeige_tafel",
+        json!({ "titel": "Skizze", "inhalt": "$n_1 \\sin\\alpha = n_2 \\sin\\beta$" }),
+    );
+    assert!(err_stage.fehler && err_stage.text.contains("offenen Whiteboard"));
+    assert!(lern_core::tafeln::liste(v, None).unwrap().is_empty());
+
+    // 3) Begleit mode beside an open file/PDF overrides the whiteboard guard when `anderes` is allowed.
+    let begleit = Begleit {
+        datei: "Optik/Skript.pdf".into(),
+        anderes: true,
+        ..Begleit::default()
+    };
+    let mut k_begleit = kasten(&w, FREI)
+        .mit_offenem_brett(Some(wb.id.clone()))
+        .mit_begleit(Some(begleit));
+    let ok_begleit = rufe(
+        &mut k_begleit,
+        "zeige_tafel",
+        json!({ "titel": "Nebenrechnung", "inhalt": "$x = 2$" }),
+    );
+    assert!(!ok_begleit.fehler, "{}", ok_begleit.text);
+
+    // 4) Open PDF on stage (no whiteboard): `zeige_tafel` works.
+    let z_pdf = buehne::Zustand {
+        ansicht: "dateien".into(),
+        buehne: Some(buehne::Befehl::Pdf {
+            datei: "Optik/Skript.pdf".into(),
+            seite: 3,
+            markiere: None,
+        }),
+        ..buehne::Zustand::default()
+    };
+    buehne::zustand_schreiben(v, &z_pdf, t).unwrap();
+    let mut k_pdf = kasten(&w, FREI);
+    let ok_pdf = rufe(
+        &mut k_pdf,
+        "zeige_tafel",
+        json!({ "titel": "PDF-Skizze", "inhalt": "$c = \\lambda f$" }),
+    );
+    assert!(!ok_pdf.fehler, "{}", ok_pdf.text);
+
+    // 5) Structured exercise board (`ablauf == "uebung"`): `zeige_tafel` stays allowed.
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::write(drive.path().join("Blatt 5.pdf"), "%PDF").unwrap();
+    let vid = lern_core::dateien::einrichten(v, drive.path()).unwrap().id;
+    lern_core::dateien::einlesen(v, vid).unwrap();
+    let blatt = lern_core::dateien::dateien(v, vid).unwrap()[0]
+        .kennung
+        .to_string();
+    let wunsch: uebung::UebungWunsch =
+        serde_json::from_value(json!({"blatt": blatt, "theorie_zuerst": false, "selbst": true}))
+            .unwrap();
+    let p = plan::plan_aus("Titel: Blatt 5\n1. Aufgabe 1: Berechne F").unwrap();
+    let ub_id = uebung::beginne(v, &wunsch, &p, t).unwrap().kopf.id;
+    let mut k_uebung = kasten(&w, FREI).mit_offenem_brett(Some(ub_id));
+    let ok_uebung = rufe(
+        &mut k_uebung,
+        "zeige_tafel",
+        json!({ "titel": "Hinweis", "inhalt": "$F = m \\cdot a$" }),
+    );
+    assert!(!ok_uebung.fehler, "{}", ok_uebung.text);
+}

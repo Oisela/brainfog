@@ -146,7 +146,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "zeige_tafel",
         klasse: Klasse::Zeigen,
-        beschreibung: "Schnelle Tafelskizze sofort direkt mit `titel` + `inhalt`/`markdown` (KaTeX) ohne `tafeln` oder `faehigkeit_holen`; oder `vorlage`/`daten` (`herleitung`), Zahlen mit `rechnen`, bestehende mit `id`.",
+        beschreibung: "NUR ohne offenes Whiteboard (sonst Kachel). Schnelle Tafelskizze sofort direkt mit `titel` + `inhalt`/`markdown` (KaTeX) ohne `tafeln` oder `faehigkeit_holen`; oder `vorlage`/`daten` (`herleitung`), Zahlen mit `rechnen`, bestehende mit `id`.",
         schema: schema_zeige_tafel,
     },
     Werkzeug {

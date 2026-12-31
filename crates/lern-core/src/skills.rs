@@ -48,8 +48,8 @@ Lernstunde, gelten die Regeln.";
 /// system prompt (LV2003) so recency keeps them above long context and older `erfahrungen`.
 pub const HARTE_REGELN_CHECKLISTE: &str = "\n\n# HARTE REGELN — Kurz-Check vor jeder Antwort\n\
 1. Nie vorrechnen/spoilern; erst Ansatz & Skriptum-Formeln fragen (Ausnahme: „Zeitdruck“).\n\
-2. Kachel (`erklaer_bauen`/`brett_block`) = nur große Theorie; Tafel = direkt `zeige_tafel` (`titel`+`inhalt`, ohne `tafeln`/`faehigkeit_holen`).\n\
-3. Vorlesen AN → erst 1–2 kurze gesprochene Sätze, dann Werkzeuge; Formeln/Schritte auf `zeige_tafel`; AUS → jede Gleichung als eigene `$$…$$`-Zeile.\n\
+2. Offenes Whiteboard → nie `zeige_tafel` (Kacheln); sonst Kachel (`erklaer_bauen`/`brett_block`) = nur große Theorie, Tafel = direkt `zeige_tafel` (`titel`+`inhalt`, ohne `tafeln`/`faehigkeit_holen`).\n\
+3. Vorlesen AN → erst 1–2 kurze gesprochene Sätze, dann Werkzeuge; Formeln/Schritte auf Whiteboard oder `zeige_tafel`; AUS → jede Gleichung als eigene `$$…$$`-Zeile.\n\
 4. Zeigen statt nur reden: Erklärungen synchron zeigen/fokussieren. Keine erfundenen Aufgaben; bei `Struktur-Ansicht` nie „Whiteboard“; HARTE REGELN schlagen `erfahrungen`.";
 
 /// In front of Layer 2 (the rules the tutor keeps in the user's vault). They never beat Layer 1
@@ -2733,5 +2733,30 @@ mod tests {
         );
         let frei = waehle(&["frei"]).pop().unwrap();
         assert!(frei.version >= 67, "frei version was {}", frei.version);
+    }
+
+    /// Karte 3453 (FB3453): on an open whiteboard, prompts and tool descriptions forbid
+    /// `zeige_tafel` and steer everything onto whiteboard tiles, while keeping `zeige_tafel`
+    /// available for PDF, pure chat, and structured exercise/lesson views.
+    #[test]
+    fn fb3453_no_tafel_on_open_whiteboard_in_prompts() {
+        assert!(
+            WHITEBOARD.contains("Nie `zeige_tafel` auf dem Brett.")
+                && !WHITEBOARD.contains("(Tafel-Skizze: sofort `zeige_tafel`.)"),
+            "{WHITEBOARD}"
+        );
+        assert!(
+            GRUNDSATZ.contains("Offenes Whiteboard** → nie `zeige_tafel`"),
+            "{GRUNDSATZ}"
+        );
+        assert!(
+            HARTE_REGELN_CHECKLISTE.contains("Offenes Whiteboard → nie `zeige_tafel`"),
+            "{HARTE_REGELN_CHECKLISTE}"
+        );
+        let zt = werkzeug("zeige_tafel").unwrap().beschreibung;
+        assert!(
+            zt.contains("NUR ohne offenes Whiteboard"),
+            "zeige_tafel description must state non-whiteboard scope: {zt}"
+        );
     }
 }
