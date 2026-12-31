@@ -68,6 +68,15 @@ const NICHT_GEPRUEFT = ["no_spoiler:inaktiv", "no_spoiler:freigegeben"];
 const REIHE: KandidatStatus[] = ["verworfen", "gekuerzt", "geladen"];
 /** A request can hold megabytes of base64; the browser lays out this many characters at a time. */
 const TEXT_SCHRITT = 200_000;
+const ROH_OFFEN_KEY = "lern.glasbox.rohOffen";
+
+function leseRohOffen(): boolean {
+  try {
+    return localStorage.getItem(ROH_OFFEN_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
 
 const Sprache = createContext<AppSprache>("de");
 
@@ -120,7 +129,19 @@ function Marke({ stufe, name, children }: { stufe: Stufe; name: string; children
 }
 
 /** Light, boundary, cache, gate and losses of the chosen turn. */
-function Kopf({ zug, dropped, onFeedback }: { zug: Zug; dropped: number; onFeedback: (s: string) => void }) {
+function Kopf({
+  zug,
+  dropped,
+  rohOffen,
+  onRohToggle,
+  onFeedback,
+}: {
+  zug: Zug;
+  dropped: number;
+  rohOffen: boolean;
+  onRohToggle: () => void;
+  onFeedback: (s: string) => void;
+}) {
   const { sprache, t, n } = useText();
   const offen = t("nicht gemessen", "not measured");
   const ampel = ampelVon(zug, 0, sprache);
@@ -139,6 +160,10 @@ function Kopf({ zug, dropped, onFeedback }: { zug: Zug; dropped: number; onFeedb
         </span>
       </h1>
       <FeedbackKnopf schritt="zug" name={t("diesem Zug", "this turn")} onFeedback={onFeedback} />
+      <button type="button" className="gb-roh-schalter" aria-expanded={rohOffen} aria-controls="gb-roh" onClick={onRohToggle}>
+        <SymbolBild name={rohOffen ? "einklappen" : "ausklappen"} />
+        <span>{rohOffen ? t("Roh-Beweis einklappen", "Collapse raw evidence") : t("Roh-Beweis anzeigen", "Show raw evidence")}</span>
+      </button>
       <div className="gb-marken">
         <Marke stufe={ampel.stufe} name={t("Zug", "Turn")}>
           {ampel.wort}
@@ -464,7 +489,7 @@ function RohBeweis({ zug, onFeedback }: { zug: Zug; onFeedback: (s: string) => v
   const felder = strukturVon(text);
   const vorschauBytes = payload ? new TextEncoder().encode(payload.vorschau_utf8).length : 0;
   return (
-    <aside className="gb-roh" aria-label={t("Roh-Beweis", "Raw evidence")}>
+    <aside id="gb-roh" className="gb-roh" aria-label={t("Roh-Beweis", "Raw evidence")}>
       <div className="gb-block-kopf">
         <h2>{t("Roh-Beweis", "Raw evidence")}</h2>
         <FeedbackKnopf schritt={reiter === "diff" ? "cache" : teil} name={t("diesem Ausschnitt", "this excerpt")} onFeedback={onFeedback} />
@@ -616,7 +641,20 @@ export function GlassboxFenster() {
   const [meldung, setMeldung] = useState<{ gut: boolean; text: string } | null>(null);
   /** null follows the newest turn. */
   const [gewaehlt, setGewaehlt] = useState<number | null>(null);
+  const [rohOffen, setRohOffen] = useState(leseRohOffen);
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
+
+  function toggleRoh() {
+    setRohOffen((alt) => {
+      const neu = !alt;
+      try {
+        localStorage.setItem(ROH_OFFEN_KEY, neu ? "1" : "0");
+      } catch {
+        // Storage may be unavailable in restricted contexts; in-memory toggle still works.
+      }
+      return neu;
+    });
+  }
 
   useEffect(() => verbinde(setStand, (e) => setFehler(fehlerText(e))), []);
   // Look and language are changed in the main window; both windows share localStorage.
@@ -661,8 +699,8 @@ export function GlassboxFenster() {
           </p>
         ) : (
           <>
-            <Kopf zug={zug} dropped={stand.dropped} onFeedback={feedback} />
-            <div className="gb-spalten">
+            <Kopf zug={zug} dropped={stand.dropped} rohOffen={rohOffen} onRohToggle={toggleRoh} onFeedback={feedback} />
+            <div className={rohOffen ? "gb-spalten" : "gb-spalten gb-roh-zu"}>
               <div className="gb-links">
                 <section className="gb-block" aria-label={t("Aufrufe", "Calls")}>
                   <div className="gb-block-kopf">
@@ -686,7 +724,7 @@ export function GlassboxFenster() {
                   <Steuerung verdicts={zug.assembler?.verdicts ?? []} />
                 </Block>
               </div>
-              <RohBeweis key={zug.seq} zug={zug} onFeedback={feedback} />
+              {rohOffen && <RohBeweis key={zug.seq} zug={zug} onFeedback={feedback} />}
             </div>
           </>
         )}

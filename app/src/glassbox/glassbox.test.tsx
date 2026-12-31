@@ -267,6 +267,44 @@ describe("GlassboxFenster", () => {
     expect(text()).toContain("not measured");
     expect(text()).not.toContain("nicht gemessen");
   });
+
+  it("collapses and expands the right raw evidence column with aria-expanded and DE/EN labels", async () => {
+    await fenster(zug(1));
+    const spalten = ziel.querySelector(".gb-spalten")!;
+    const schalter = () => ziel.querySelector<HTMLButtonElement>(".gb-roh-schalter")!;
+
+    expect(ziel.querySelector("#gb-roh")).not.toBeNull();
+    expect(spalten.classList.contains("gb-roh-zu")).toBe(false);
+    expect(schalter().getAttribute("aria-expanded")).toBe("true");
+    expect(schalter().getAttribute("aria-controls")).toBe("gb-roh");
+    expect(schalter().textContent).toBe("Roh-Beweis einklappen");
+
+    await act(async () => schalter().click());
+    expect(ziel.querySelector("#gb-roh")).toBeNull();
+    expect(spalten.classList.contains("gb-roh-zu")).toBe(true);
+    expect(schalter().getAttribute("aria-expanded")).toBe("false");
+    expect(schalter().textContent).toBe("Roh-Beweis anzeigen");
+    expect(localStorage.getItem("lern.glasbox.rohOffen")).toBe("0");
+
+    localStorage.setItem("lern.appSprache", "en");
+    await act(async () => window.dispatchEvent(new StorageEvent("storage", { key: "lern.appSprache" })));
+    expect(schalter().textContent).toBe("Show raw evidence");
+
+    await act(async () => schalter().click());
+    expect(ziel.querySelector("#gb-roh")).not.toBeNull();
+    expect(spalten.classList.contains("gb-roh-zu")).toBe(false);
+    expect(schalter().getAttribute("aria-expanded")).toBe("true");
+    expect(schalter().textContent).toBe("Collapse raw evidence");
+    expect(localStorage.getItem("lern.glasbox.rohOffen")).toBe("1");
+  });
+
+  it("restores the collapsed state of the raw evidence column from localStorage", async () => {
+    localStorage.setItem("lern.glasbox.rohOffen", "0");
+    await fenster(zug(1));
+    expect(ziel.querySelector("#gb-roh")).toBeNull();
+    expect(ziel.querySelector(".gb-spalten")!.classList.contains("gb-roh-zu")).toBe(true);
+    expect(ziel.querySelector(".gb-roh-schalter")!.getAttribute("aria-expanded")).toBe("false");
+  });
 });
 
 describe("GlassboxPille", () => {
