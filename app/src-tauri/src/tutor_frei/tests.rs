@@ -5468,3 +5468,39 @@ fn sp05_openai_client_wires_mit_vorab_and_board_snapshot_counts_in_one_pass() {
     assert_eq!(snap.bloecke_mit_zeiger, 1);
     assert_eq!(snap.kachel_aktionen, 2);
 }
+
+/// Karte 3355 (SP-05, Nachbesserung): `frage_kontext` (used as one-shot session context by Gemini
+/// Live `live_kontext_aus_frei`) retains the stable script TOC and professor notation, while
+/// `runden_kontext_mit_skript` keeps them separated in `system_skript_kontext` for API/Abo caching.
+#[test]
+fn sp05_frage_kontext_retains_script_and_notation_for_gemini_live() {
+    let (_d, _dr, v, id) = zwei_cortexe();
+    let jetzt = Local::now().fixed_offset();
+    let optik = FreiKontext {
+        ansicht: EXPLORER.into(),
+        datei: Some(id(&v, "19-Optik/Notiz.md")),
+        ..FreiKontext::default()
+    };
+
+    let live_text = frage_kontext(&v, &optik, jetzt);
+    assert!(
+        live_text.contains("Aktives Fach: 19-Optik\n"),
+        "{live_text}"
+    );
+    assert!(live_text.contains("ħ = c = 1"), "{live_text}");
+    assert!(live_text.contains("- n: Brechungsindex"), "{live_text}");
+
+    let rk = runden_kontext_mit_skript(&v, &optik, "Was ist n?", jetzt, None);
+    assert!(!rk.text.contains("ħ = c = 1"), "{}", rk.text);
+    assert!(!rk.text.contains("- n: Brechungsindex"), "{}", rk.text);
+    assert!(
+        rk.system_skript_kontext.contains("ħ = c = 1"),
+        "{}",
+        rk.system_skript_kontext
+    );
+    assert!(
+        rk.system_skript_kontext.contains("- n: Brechungsindex"),
+        "{}",
+        rk.system_skript_kontext
+    );
+}

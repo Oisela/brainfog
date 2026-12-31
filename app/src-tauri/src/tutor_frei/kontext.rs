@@ -1399,12 +1399,25 @@ pub(super) fn sauber_karte(s: &str, max: usize) -> String {
 /// [`kontext_text`] with what goes along with every question: the open PDF in the Explorer or
 /// beside the whiteboard on the Tutor page (Z3-K, Z-E6: API and subscription get the same state),
 /// else the lesson of the last hours. In the Explorer that lesson made him answer "hey" with it (0.5).
+/// Used as the one-shot session context for Gemini Live (`live_kontext_aus_frei`), so stable script
+/// TOC and notation brief are appended here while API/Abo turns use [`runden_kontext_mit_skript`]
+/// to keep them in the cached system prefix.
 pub(crate) fn frage_kontext(
     vault: &Vault,
     k: &FreiKontext,
     jetzt: DateTime<FixedOffset>,
 ) -> String {
-    frage_kontext_mit(vault, k, jetzt, None)
+    let mut rk = frage_kontext_mit_skript(vault, k, jetzt, None);
+    let skript = rk.system_skript_kontext.trim();
+    if !skript.is_empty() {
+        if !rk.text.is_empty() && !rk.text.ends_with('\n') {
+            rk.text.push('\n');
+        }
+        rk.text.push('\n');
+        rk.text.push_str(skript);
+        rk.text.push('\n');
+    }
+    rk.text
 }
 
 /// Split turn context: volatile per-turn view text (user turn) + stable script/notation
@@ -1413,15 +1426,6 @@ pub(super) struct RundenKontext {
     pub(super) text: String,
     pub(super) system_skript_kontext: String,
     pub(super) skript_hinweis: Option<(String, String)>,
-}
-
-pub(super) fn frage_kontext_mit(
-    vault: &Vault,
-    k: &FreiKontext,
-    jetzt: DateTime<FixedOffset>,
-    bild_status: Option<&BrettBildStatus>,
-) -> String {
-    frage_kontext_mit_skript(vault, k, jetzt, bild_status).text
 }
 
 pub(super) fn frage_kontext_mit_skript(
