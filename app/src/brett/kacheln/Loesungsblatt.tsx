@@ -482,7 +482,7 @@ export function LoesungsblattKachel({
     schreibManuell.current = false;
   }, [schreibBlattId]);
   useEffect(() => {
-    if (!schreibOffen) return;
+    if (imSplit || !schreibOffen) return;
     const beende = (e?: globalThis.PointerEvent) => {
       if (!blattStiftKontaktRef.current) return;
       if (e && e.pointerType !== "pen") return;
@@ -499,7 +499,7 @@ export function LoesungsblattKachel({
       window.removeEventListener("blur", beimBlur);
       beende();
     };
-  }, [schreibOffen]);
+  }, [imSplit, schreibOffen]);
   const anzeige = blatt
     ? el.aufgabe
       ? {
@@ -647,7 +647,7 @@ export function LoesungsblattKachel({
   if (!blatt || !anzeige) {
     return (
       <div
-        className="brett-el brett-loesungsblatt"
+        className={`brett-el brett-loesungsblatt${imSplit ? " im-split" : ""}`}
         data-id={el.id}
         aria-busy={lage.art !== "fehlt" || undefined}
         style={style}
@@ -674,7 +674,7 @@ export function LoesungsblattKachel({
       .finally(() => setDeckt(false));
   };
   const schuetzeVorHandballen = (e: PointerEvent<HTMLDivElement>) => {
-    if (!schreibOffen) return;
+    if (imSplit || !schreibOffen) return;
     if (e.pointerType === "pen") {
       if (e.type === "pointerup" || e.type === "pointercancel") {
         blattStiftKontaktRef.current = false;
@@ -694,7 +694,7 @@ export function LoesungsblattKachel({
     }
   };
   const beimBlattVerlassen = (e: PointerEvent<HTMLDivElement>) => {
-    if (!schreibOffen || e.pointerType !== "pen" || !blattStiftKontaktRef.current) return;
+    if (imSplit || !schreibOffen || e.pointerType !== "pen" || !blattStiftKontaktRef.current) return;
     blattStiftKontaktRef.current = false;
     meldeStiftEnde();
   };

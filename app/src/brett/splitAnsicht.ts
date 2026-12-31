@@ -9,12 +9,14 @@ export interface SplitZustand {
   modus: SplitModus;
   rechts: SplitRechtsTab;
   angepinnteTheorieId: string | null;
+  angepinnteTheorieBrett: string | null;
 }
 
 const STANDARD: SplitZustand = {
   modus: "frei",
   rechts: "schreibblatt",
   angepinnteTheorieId: null,
+  angepinnteTheorieBrett: null,
 };
 
 let stand: SplitZustand = { ...STANDARD };
@@ -29,7 +31,8 @@ function setze(teil: Partial<SplitZustand>) {
   if (
     neu.modus === stand.modus &&
     neu.rechts === stand.rechts &&
-    neu.angepinnteTheorieId === stand.angepinnteTheorieId
+    neu.angepinnteTheorieId === stand.angepinnteTheorieId &&
+    neu.angepinnteTheorieBrett === stand.angepinnteTheorieBrett
   ) {
     return;
   }
@@ -50,9 +53,17 @@ export const splitAnsicht = {
   wechsleModus: () => setze({ modus: stand.modus === "split" ? "frei" : "split" }),
   oeffne: (rechts?: SplitRechtsTab) => setze({ modus: "split", ...(rechts ? { rechts } : {}) }),
   setzeRechts: (rechts: SplitRechtsTab) => setze({ rechts }),
-  pinneTheorie: (kachelId: string | null) => setze({ angepinnteTheorieId: kachelId }),
-  wechsleTheoriePin: (kachelId: string) =>
-    setze({ angepinnteTheorieId: stand.angepinnteTheorieId === kachelId ? null : kachelId }),
+  pinneTheorie: (kachelId: string | null, brettId: string | null = null) =>
+    setze({ angepinnteTheorieId: kachelId, angepinnteTheorieBrett: kachelId ? brettId : null }),
+  wechsleTheoriePin: (kachelId: string, brettId: string | null = null) => {
+    const gleich =
+      stand.angepinnteTheorieId === kachelId &&
+      (!brettId || !stand.angepinnteTheorieBrett || stand.angepinnteTheorieBrett === brettId);
+    setze({
+      angepinnteTheorieId: gleich ? null : kachelId,
+      angepinnteTheorieBrett: gleich ? null : brettId,
+    });
+  },
   zuruecksetzen: () => {
     stand = { ...STANDARD };
     melde();

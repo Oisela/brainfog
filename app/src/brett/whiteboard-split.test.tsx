@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import { BrettFlaeche } from "./BrettFlaeche";
 import { LoesungsblattKachel } from "./kacheln/Loesungsblatt";
 import { beispiel } from "./kacheln/loesungsblatt.beispiel";
 import { plan } from "./lektion";
 import { splitAnsicht } from "./splitAnsicht";
+import { setzeNurStift } from "./stift";
 import { setzeAppSprache } from "../einstellungen/appSprache";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { PlanStand } from "../../../typen/PlanStand";
@@ -282,5 +284,54 @@ describe("Karte 3506: Whiteboard Zwei-Spalten-Split (Theorie anpinnen links, Sch
     // Respects reduced/disabled animations and uses no raw hex colors
     expect(css).toContain(':root[data-anim="aus"]');
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  });
+
+  it("5. keeps touch interactive and preserves .im-split during loading in split solution sheet, and scopes theory pins per board", async () => {
+    setzeNurStift(true);
+    try {
+      // Loading state preserves .im-split
+      vi.mocked(invoke).mockImplementationOnce(() => new Promise(() => {}));
+      await act(async () => {
+        root.render(
+          <LoesungsblattKachel
+            el={{ id: "LB-LOAD", art: "loesungsblatt", ziel: "lb-pending", aufgabe: "1", x: 0, y: 0, b: 80, h: 113 }}
+            style={{}}
+            imSplit
+          />,
+        );
+      });
+      const ladend = box.querySelector<HTMLElement>(".brett-loesungsblatt")!;
+      expect(ladend).not.toBeNull();
+      expect(ladend.classList.contains("im-split")).toBe(true);
+      expect(ladend.getAttribute("aria-busy")).toBe("true");
+
+      // Loaded imSplit sheet never blocks touch events even when palm rejection ("nurStift") is on
+      await act(async () => {
+        root.render(
+          <LoesungsblattKachel
+            el={{ id: "LB-TOUCH", art: "loesungsblatt", ziel: "lb-3506", aufgabe: "1", x: 0, y: 0, b: 80, h: 113 }}
+            style={{}}
+            imSplit
+          />,
+        );
+      });
+      await vi.waitFor(() => expect(box.querySelector(".brett-loesungsblatt.im-split .lb-kopf")).not.toBeNull());
+      const blattEl = box.querySelector<HTMLElement>(".brett-loesungsblatt.im-split")!;
+      const touchEvt = new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "touch" });
+      act(() => {
+        blattEl.dispatchEvent(touchEvt);
+      });
+      expect(touchEvt.defaultPrevented).toBe(false);
+
+      // Theory pin on board A does not leak onto board B even if both have a tile with ID TH1
+      splitAnsicht.oeffne("schreibblatt");
+      splitAnsicht.pinneTheorie("TH1", "B-3506");
+      await act(async () => {
+        root.render(<BrettFlaeche stand={{ ...beispielBrett(), id: "B-ANDERES" }} />);
+      });
+      expect(box.querySelector('[data-testid="split-theorie-karte"]')).toBeNull();
+    } finally {
+      setzeNurStift(false);
+    }
   });
 });

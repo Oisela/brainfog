@@ -126,16 +126,22 @@ export function SplitTheoriePin({ stand }: { stand: BrettStand }) {
     () => ermittleTheorieKacheln(stand.elemente, planStand),
     [stand.elemente, planStand],
   );
+  const aktivePinId =
+    split.angepinnteTheorieId &&
+    (!split.angepinnteTheorieBrett || split.angepinnteTheorieBrett === stand.id)
+      ? split.angepinnteTheorieId
+      : null;
+
   const angepinnt = useMemo(
     () =>
-      split.angepinnteTheorieId
-        ? optionen.find((o) => o.id === split.angepinnteTheorieId) ??
+      aktivePinId
+        ? optionen.find((o) => o.id === aktivePinId) ??
           (() => {
-            const el = stand.elemente.find((e) => e.id === split.angepinnteTheorieId);
+            const el = stand.elemente.find((e) => e.id === aktivePinId);
             return el ? { id: el.id, titel: kachelKurzTitel(el), el, istPlanTheorie: false } : null;
           })()
         : null,
-    [optionen, split.angepinnteTheorieId, stand.elemente],
+    [optionen, aktivePinId, stand.elemente],
   );
 
   if (optionen.length === 0 && !angepinnt) return null;
@@ -153,7 +159,7 @@ export function SplitTheoriePin({ stand }: { stand: BrettStand }) {
           <span>{t("Theorie", "Theory")}</span>
         </span>
         {optionen.slice(0, 5).map((opt) => {
-          const aktiv = split.angepinnteTheorieId === opt.id;
+          const aktiv = aktivePinId === opt.id;
           return (
             <button
               key={opt.id}
@@ -169,7 +175,7 @@ export function SplitTheoriePin({ stand }: { stand: BrettStand }) {
                       `Pin theory "${opt.titel}" on the left (stays visible while solving)`,
                     )
               }
-              onClick={() => splitAnsicht.wechsleTheoriePin(opt.id)}
+              onClick={() => splitAnsicht.wechsleTheoriePin(opt.id, stand.id)}
             >
               <span>{opt.titel}</span>
             </button>
