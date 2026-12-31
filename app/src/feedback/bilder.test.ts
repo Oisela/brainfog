@@ -48,7 +48,7 @@ describe("passendGemacht", () => {
   it("scales a wide picture to the limit, in its own format", async () => {
     const bild = bildVon(ANHANG_BREITE_MAX * 2);
     vi.mocked(ladeBild).mockResolvedValue(bild);
-    vi.mocked(alsBild).mockReturnValue({ dataUrl: "data:image/jpeg;base64,S0xFSU4=", skala: 0.5 });
+    vi.mocked(alsBild).mockResolvedValue({ dataUrl: "data:image/jpeg;base64,S0xFSU4=", skala: 0.5 });
     expect(await passendGemacht(urlMit(1000, "image/jpeg"))).toBe("data:image/jpeg;base64,S0xFSU4=");
     expect(alsBild).toHaveBeenCalledWith(bild, ANHANG_BREITE_MAX * 2, 600, 0.5, undefined, {
       typ: "image/jpeg",
@@ -57,14 +57,14 @@ describe("passendGemacht", () => {
   });
 
   it("redraws a narrow but heavy picture at full size", async () => {
-    vi.mocked(alsBild).mockReturnValue({ dataUrl: "data:image/png;base64,QQ==", skala: 0.75 });
+    vi.mocked(alsBild).mockResolvedValue({ dataUrl: "data:image/png;base64,QQ==", skala: 0.75 });
     await passendGemacht(urlMit(ANHANG_BYTES_MAX + 1000));
     expect(vi.mocked(alsBild).mock.calls[0][3]).toBe(1);
   });
 
   it("says so when even the smallest try is too large or the picture is unreadable", async () => {
     vi.mocked(ladeBild).mockResolvedValue(bildVon(4000));
-    vi.mocked(alsBild).mockReturnValue(null);
+    vi.mocked(alsBild).mockResolvedValue(null);
     await expect(passendGemacht(urlMit(1000))).rejects.toThrow("zu groß, auch verkleinert");
     vi.mocked(ladeBild).mockRejectedValue(new Error("decode"));
     await expect(passendGemacht(urlMit(1000))).rejects.toThrow("Bild nicht lesbar");

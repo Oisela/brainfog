@@ -66,7 +66,7 @@ export async function passendGemacht(dataUrl: string): Promise<string> {
   if (!ziel) throw new Error(uebersetze(sprache, "Bild nicht lesbar", "Image unreadable"));
   const typ = dataUrl.slice("data:".length, dataUrl.indexOf(";"));
   const skala = Math.min(1, ANHANG_BREITE_MAX / breite, ziel.breite / breite, ziel.hoehe / hoehe);
-  const klein = alsBild(bild, breite, hoehe, skala, undefined, { typ, bytes: ANHANG_BYTES_MAX });
+  const klein = await alsBild(bild, breite, hoehe, skala, undefined, { typ, bytes: ANHANG_BYTES_MAX });
   if (!klein) throw new Error(uebersetze(sprache, "zu groß, auch verkleinert", "too large, even resized"));
   return klein.dataUrl;
 }

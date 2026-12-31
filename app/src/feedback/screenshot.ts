@@ -78,15 +78,51 @@ export function ohnePrefix(dataUrl: string): string {
   return dataUrl.slice(dataUrl.indexOf(",") + 1);
 }
 
+const OHNE_SCROLL_KINDER = new Set([
+  "SVG",
+  "MATH",
+  "IFRAME",
+  "OBJECT",
+  "EMBED",
+  "CANVAS",
+  "VIDEO",
+  "AUDIO",
+  "SCRIPT",
+  "STYLE",
+  "TEMPLATE",
+  "IMG",
+  "PICTURE",
+]);
+
+function ueberspringeKinder(el: Element): boolean {
+  if (el.namespaceURI === "http://www.w3.org/2000/svg" || el.namespaceURI === "http://www.w3.org/1998/Math/MathML") {
+    return true;
+  }
+  return OHNE_SCROLL_KINDER.has(el.tagName.toUpperCase()) || el.classList.contains("katex");
+}
+
+function besucheScrollKandidaten(wurzel: Element, fn: (el: Element, index: number) => void): void {
+  const stapel: Element[] = [wurzel];
+  let index = 0;
+  while (stapel.length > 0) {
+    const el = stapel.pop()!;
+    if (el.hasAttribute(FEEDBACK_UI)) continue;
+    if (el.scrollTop > 0 || el.scrollLeft > 0) fn(el, index);
+    index += 1;
+    if (el.childElementCount === 0 || ueberspringeKinder(el)) continue;
+    for (let kind = el.lastElementChild; kind; kind = kind.previousElementSibling) {
+      stapel.push(kind);
+    }
+  }
+}
+
 /** Notes every scrolled element, so the clone can be shifted the same way. Returns the undo. */
 export function merkeScroll(wurzel: Element): () => void {
   const markiert: Element[] = [];
-  for (const el of [wurzel, ...Array.from(wurzel.querySelectorAll("*"))]) {
-    if (el.scrollTop > 0 || el.scrollLeft > 0) {
-      el.setAttribute(SCROLL_ATTR, `${el.scrollLeft} ${el.scrollTop}`);
-      markiert.push(el);
-    }
-  }
+  besucheScrollKandidaten(wurzel, (el) => {
+    el.setAttribute(SCROLL_ATTR, `${el.scrollLeft} ${el.scrollTop}`);
+    markiert.push(el);
+  });
   return () => markiert.forEach((el) => el.removeAttribute(SCROLL_ATTR));
 }
 
@@ -121,24 +157,44 @@ function svgUrl(text: string): string {
 
 export async function ladeBild(src: string): Promise<HTMLImageElement> {
   const img = new Image();
-  img.decoding = "sync";
+  img.decoding = "async";
   img.src = src;
   await img.decode();
   return img;
 }
 
+function blobAlsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((fertig, fehler) => {
+    const leser = new FileReader();
+    leser.onload = () => fertig(leser.result as string);
+    leser.onerror = () => fehler(leser.error ?? new Error("Bild konnte nicht gelesen werden"));
+    leser.readAsDataURL(blob);
+  });
+}
+
+async function canvasAlsDataUrl(canvas: HTMLCanvasElement, typ: string, qualitaet: number): Promise<string> {
+  if (typeof canvas.toBlob !== "function") {
+    return canvas.toDataURL(typ, qualitaet);
+  }
+  const blob = await new Promise<Blob | null>((fertig) => {
+    canvas.toBlob(fertig, typ, qualitaet);
+  });
+  return blob ? blobAlsDataUrl(blob) : "";
+}
+
 /**
  * Draws `bild` at `skala`, shrinking until it fits. By default a PNG within `BYTES_MAX`.
+ * Encodes asynchronously via `canvas.toBlob` so the main thread stays responsive.
  * A browser that cannot write `typ` hands back a PNG instead; the core goes by the bytes.
  */
-export function alsBild(
+export async function alsBild(
   bild: CanvasImageSource,
   breite: number,
   hoehe: number,
   skala: number,
   zeichne?: (ctx: CanvasRenderingContext2D, skala: number) => void,
   { typ = "image/png", bytes = BYTES_MAX }: { typ?: string; bytes?: number } = {},
-): { dataUrl: string; skala: number } | null {
+): Promise<{ dataUrl: string; skala: number } | null> {
   if (!(breite > 0 && hoehe > 0 && skala > 0)) return null;
   for (let i = 0, s = skala; i < VERSUCHE; i++, s *= 0.75) {
     const zielBreite = Math.round(breite * s);
@@ -155,7 +211,7 @@ export function alsBild(
       if (!ctx) return null;
       ctx.drawImage(bild, 0, 0, canvas.width, canvas.height);
       zeichne?.(ctx, effektiveSkala);
-      const dataUrl = canvas.toDataURL(typ, JPG_WEBP_QUALITAET);
+      const dataUrl = await canvasAlsDataUrl(canvas, typ, JPG_WEBP_QUALITAET);
       const groesse = base64Bytes(dataUrl);
       if (groesse > 0 && groesse <= bytes) return { dataUrl, skala: effektiveSkala };
     } finally {
@@ -173,6 +229,14 @@ function sichtbareRahmen(doc: Document): number {
   }).length;
 }
 
+/** Lets the browser paint/handle input between heavy steps; fallback if WebKit throttles rAF when hidden. */
+function gibFrameFrei(): Promise<void> {
+  return Promise.race([
+    new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))),
+    new Promise<void>((resolve) => setTimeout(resolve, 100)),
+  ]);
+}
+
 let bildschirmWarteschlange = Promise.resolve();
 
 /** Feedback and recorder share the clone lock because both mark scroll offsets on the live DOM. */
@@ -183,11 +247,7 @@ export function nimmBildschirm(doc: Document = document): Promise<Bildschirm> {
 }
 
 async function erfasseBildschirm(doc: Document): Promise<Bildschirm> {
-  // Let the browser paint the open dialog first; fallback after 100ms if WebKit throttles rAF when hidden.
-  await Promise.race([
-    new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))),
-    new Promise<void>((resolve) => setTimeout(resolve, 100)),
-  ]);
+  await gibFrameFrei();
 
   const wurzel = doc.body;
   const breite = doc.documentElement.clientWidth || innerWidth;
@@ -210,8 +270,10 @@ async function erfasseBildschirm(doc: Document): Promise<Bildschirm> {
     } finally {
       zurueck();
     }
+    await gibFrameFrei();
     const bild = await ladeBild(svgUrl(wendeScrollAn(svgText(roh))));
-    const png = alsBild(bild, breite, hoehe, skalaFuer(breite, devicePixelRatio || 1));
+    await gibFrameFrei();
+    const png = await alsBild(bild, breite, hoehe, skalaFuer(breite, devicePixelRatio || 1));
     if (!png) throw new Error("Screenshot zu groß");
     return png;
   };
@@ -313,7 +375,7 @@ export async function markiertesBild(b: Bildschirm, markierungen: readonly Marki
   const bild = await ladeBild(b.dataUrl);
   const cssBreite = b.breite / b.skala;
   const cssHoehe = b.hoehe / b.skala;
-  const png = alsBild(bild, cssBreite, cssHoehe, b.skala, (ctx, s) =>
+  const png = await alsBild(bild, cssBreite, cssHoehe, b.skala, (ctx, s) =>
     zeichneMarkierungen(ctx, markierungen, s, ctx.canvas.width, ctx.canvas.height),
   );
   return png?.dataUrl ?? null;
@@ -329,8 +391,8 @@ export function lageSchluessel(
 ): string {
   const win = doc.defaultView;
   const scroll: string[] = [];
-  Array.from(doc.body.querySelectorAll("*")).forEach((el, i) => {
-    if (el.scrollTop > 0 || el.scrollLeft > 0) scroll.push(`${i}:${el.scrollLeft},${el.scrollTop}`);
+  besucheScrollKandidaten(doc.body, (el, i) => {
+    scroll.push(`${i}:${el.scrollLeft},${el.scrollTop}`);
   });
   return [
     kontext.ansicht,
