@@ -2176,6 +2176,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   `Move tutor ${WOHIN_EN[naechste]} (remembered ${ueberall ? "for all pages" : "for this page"})`,
                 )}
                 onClick={() => {
+                  // An open Tafel docks the bar to the side, so moving below hides it first (FB3452).
+                  if (naechste === "unten" && kachelStand.offen) {
+                    hansKachelBus.schliesse(ansicht);
+                  }
                   schreib(platzKey, naechste === "unten" ? "unten" : "seite");
                   window.dispatchEvent(new Event("brainfog:tutor-platz"));
                   neuLesen((n) => n + 1);

@@ -3816,4 +3816,34 @@ describe("Hans' bar", () => {
       expect(statusEl!.textContent).toContain("Kostenschutz gesperrt");
     });
   });
+
+  it("moves tutor to the bottom even when the Tafel is open, hides the Tafel, and re-docks if Tafel opens again (FB3452)", async () => {
+    hansKachelBus.zuruecksetzen();
+    localStorage.removeItem("lern.tutorSeite.tutor");
+    try {
+      await zeige(null, "tutor");
+      const unten = () => box.querySelector<HTMLElement>(".hans-unten")!;
+      expect(unten().classList.contains("hans-seite")).toBe(true);
+
+      await act(async () => hansKachelBus.oeffne(0, { kontext: "tutor" }));
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).not.toBeNull();
+
+      const nachUnten = box.querySelector<HTMLButtonElement>('button[aria-label="Tutor in die Mitte"]')!;
+      expect(nachUnten).not.toBeNull();
+      await act(async () => nachUnten.click());
+
+      expect(unten().classList.contains("hans-seite")).toBe(false);
+      expect(localStorage.getItem("lern.tutorSeite.tutor")).toBe("unten");
+      expect(hansKachelBus.standFuer("tutor").offen).toBe(false);
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).toBeNull();
+
+      // Opening the Tafel again later re-docks the tutor to the side.
+      await act(async () => hansKachelBus.oeffne(0, { kontext: "tutor" }));
+      expect(unten().classList.contains("hans-seite")).toBe(true);
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).not.toBeNull();
+    } finally {
+      hansKachelBus.zuruecksetzen();
+      localStorage.removeItem("lern.tutorSeite.tutor");
+    }
+  });
 });
