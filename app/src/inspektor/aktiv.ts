@@ -24,3 +24,27 @@ function abonniere(b: () => void): () => void {
 export function useInspektorAktiv(): boolean {
   return useSyncExternalStore(abonniere, leseInspektorAktiv, () => false);
 }
+
+export const GLASBOX_AUTO_FEEDBACK_KEY = "lern.glasbox.autoFeedback";
+
+const autoFeedbackBeobachter = new Set<() => void>();
+
+/** Automatic silent technical feedback on hard Glasbox anomalies (default ON while inspector is active). */
+export function leseGlasboxAutoFeedback(): boolean {
+  return lies(GLASBOX_AUTO_FEEDBACK_KEY) !== "0";
+}
+
+export function setzeGlasboxAutoFeedback(an: boolean): void {
+  schreib(GLASBOX_AUTO_FEEDBACK_KEY, an ? "1" : "0");
+  autoFeedbackBeobachter.forEach((b) => b());
+}
+
+function abonniereAutoFeedback(b: () => void): () => void {
+  autoFeedbackBeobachter.add(b);
+  return () => autoFeedbackBeobachter.delete(b);
+}
+
+export function useGlasboxAutoFeedback(): boolean {
+  return useSyncExternalStore(abonniereAutoFeedback, leseGlasboxAutoFeedback, () => true);
+}
+
