@@ -78,6 +78,8 @@ describe("feedbackText", () => {
     expect(kannFeedbackSenden("", [mark(1, " ")], false)).toBe(false);
     expect(kannFeedbackSenden("", [mark(1, "x")], false)).toBe(true);
     expect(kannFeedbackSenden("", [mark(1, "x")], true)).toBe(false);
+    expect(kannFeedbackSenden("", [], false, false, true)).toBe(true);
+    expect(kannFeedbackSenden("", [], true, false, true)).toBe(false);
   });
 });
 
@@ -974,6 +976,24 @@ describe("dialog and round button", () => {
     expect(vi.mocked(feedbackSenden).mock.calls[0][0]).toContain("## Glasbox-Ausschnitt");
     await act(async () => void fordereFeedbackAn());
     expect(haken().textContent).toContain("ohne Lerndaten");
+  });
+
+  it("lässt einen Glasbox-Ausschnitt ohne Tippen und ohne Screenshot sofort mit 1 Klick absenden (Karte 3477)", async () => {
+    const AUSSCHNITT = "## Glasbox-Ausschnitt (automatisch bereinigt)\n\n```json\n{\"schritt\":\"G5\"}\n```\n";
+    await act(async () => void fordereFeedbackAn({ mitLog: true, absturzDiagnose: AUSSCHNITT }));
+    expect(document.querySelector<HTMLInputElement>(".feedback-bild input")!.checked).toBe(false);
+    expect(knopf("Senden").disabled).toBe(false);
+
+    // Unticking the diagnosis makes empty feedback unsendable again.
+    const logInput = document.querySelector<HTMLInputElement>('[data-testid="feedback-mit-log"] input')!;
+    await act(async () => logInput.click());
+    expect(knopf("Senden").disabled).toBe(true);
+    await act(async () => logInput.click());
+    expect(knopf("Senden").disabled).toBe(false);
+
+    await act(async () => knopf("Senden").click());
+    await bisAufruf(1);
+    expect(vi.mocked(feedbackSenden).mock.calls[0][0]).toContain("## Glasbox-Ausschnitt");
   });
 
   describe("Glasbox-Ausschnitt in einen schon offenen Dialog (GB-03)", () => {

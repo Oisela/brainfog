@@ -120,14 +120,18 @@ export function feedbackText(
   return kontextAbschnitt ? mitKontext(mitInfos, kontextAbschnitt) : mitInfos;
 }
 
-/** A sentence, at least one mark with a comment, or a picture (attached or screenshot; #1807). */
+/** A sentence, at least one mark with a comment, a picture (attached or screenshot; #1807), or an attached diagnosis. */
 export function kannFeedbackSenden(
   text: string,
   markierungen: readonly Markierung[],
   sendet: boolean,
   hatBild = false,
+  hatDiagnose = false,
 ): boolean {
-  return kannSenden(text, sendet) || (!sendet && (hatBild || markierungen.some((m) => m.text.trim() !== "")));
+  return (
+    kannSenden(text, sendet) ||
+    (!sendet && (hatBild || hatDiagnose || markierungen.some((m) => m.text.trim() !== "")))
+  );
 }
 
 /** Kind, screenshot and marks for the Tauri command (field names as in `FeedbackAnhang`). */
@@ -529,8 +533,9 @@ export function FeedbackOverlay({
   const fehlerZahl = leseFehler().length;
   const hatText = kannFeedbackSenden(text, markierungen, false, false);
   const hatBild = anhaenge.length > 0 || mitBild;
-  const bildOhneText = !hatText && hatBild;
-  const senden = kannFeedbackSenden(text, markierungen, false, hatBild);
+  const hatDiagnose = !istExtern && mitLog && !!absturzDiagnose;
+  const bildOhneText = !hatText && !hatDiagnose && hatBild;
+  const senden = kannFeedbackSenden(text, markierungen, false, hatBild, hatDiagnose);
 
   /**
    * The dialog closes at once; picture and saving run in the background (0.8.12 L5). Everything
@@ -540,7 +545,7 @@ export function FeedbackOverlay({
    * fails, the draft comes back with the reason and the dialog opens again; nothing is lost.
    */
   async function sende() {
-    if (!kannFeedbackSenden(text, markierungen, false, hatBild)) return;
+    if (!kannFeedbackSenden(text, markierungen, false, hatBild, hatDiagnose)) return;
     setBildBestaetigt(false);
     // Only if a picture is still being prepared: it belongs to this feedback, not to the next.
     if (bilderLaufen.current > 0) {
@@ -632,11 +637,12 @@ export function FeedbackOverlay({
         if (entwurf.rueckmeldung) anhang.rueckmeldung_gewuenscht = true;
         if (entwurf.anhaenge.length > 0) anhang.anhaenge = entwurf.anhaenge.map((a) => ohnePrefix(a.dataUrl));
         const mitBilddaten = !!anhang.screenshot || !!anhang.anhaenge?.some(Boolean);
-        if (!kannFeedbackSenden(entwurf.text, entwurf.markierungen, false, mitBilddaten)) {
+        const diagnoseAngehaengt = !entwurf.istExtern && entwurf.mitLog;
+        const mitDiagnose = diagnoseAngehaengt && !!entwurf.absturzDiagnose;
+        if (!kannFeedbackSenden(entwurf.text, entwurf.markierungen, false, mitBilddaten, mitDiagnose)) {
           throw new Error(anhang.screenshot_hinweis || "Das Bild fehlt.");
         }
         let volltext = feedbackText(entwurf.text, entwurf.markierungen, fehlerListe, info, kontextAbschnitt);
-        const diagnoseAngehaengt = !entwurf.istExtern && entwurf.mitLog;
         if (diagnoseAngehaengt) {
           if (entwurf.absturzDiagnose) {
             volltext = volltext ? `${volltext.trimEnd()}\n\n${entwurf.absturzDiagnose}` : entwurf.absturzDiagnose;

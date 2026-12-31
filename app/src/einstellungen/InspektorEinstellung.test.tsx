@@ -84,4 +84,30 @@ describe("InspektorEinstellung", () => {
     localStorage.setItem(ENTWICKLER_INSPEKTOR_KEY, "1");
     expect(leseInspektorAktiv()).toBe(true);
   });
+
+  it("zeigt bei aktivem Inspektor den Schalter für Automatisches Technik-Feedback (Standard AN) und lässt ihn abschalten", async () => {
+    localStorage.setItem(ENTWICKLER_INSPEKTOR_KEY, "1");
+    await act(async () => {
+      root.render(<InspektorEinstellung />);
+      await spuelen();
+    });
+    const schalter = Array.from(ziel.querySelectorAll<HTMLButtonElement>('[role="switch"]'));
+    const autoSchalter = schalter.find((s) => s.textContent?.includes("Automatisches Technik-Feedback"));
+    expect(autoSchalter).toBeDefined();
+    expect(autoSchalter!.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => {
+      autoSchalter!.click();
+      await spuelen();
+    });
+    expect(autoSchalter!.getAttribute("aria-checked")).toBe("false");
+    expect(localStorage.getItem("lern.glasbox.autoFeedback")).toBe("0");
+
+    await act(async () => {
+      autoSchalter!.click();
+      await spuelen();
+    });
+    expect(autoSchalter!.getAttribute("aria-checked")).toBe("true");
+    expect(localStorage.getItem("lern.glasbox.autoFeedback")).toBe("1");
+  });
 });

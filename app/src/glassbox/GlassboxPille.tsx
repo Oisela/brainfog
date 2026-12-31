@@ -5,6 +5,7 @@ import { fordereFeedbackAn } from "../feedback/anfrage";
 import { useInspektorAktiv } from "../inspektor/aktiv";
 import { ampelVon, nichtErfasst, ZEICHEN } from "./ampel";
 import { glassboxOeffnen, letzterZug, type Zug } from "./api";
+import { ASSEMBLER_WARTEZEIT_MS, glasboxBetreff, meldeGlasboxAnomalien } from "./autoFeedback";
 import "./pille.css";
 
 /** Like `listen`, but usable as an effect: the listener is gone even if it was not there yet. Quiet outside Tauri. */
@@ -13,12 +14,12 @@ function hoere<T>(name: string, h: (wert: T) => void): () => void {
   return () => void ab.then((f) => f?.());
 }
 
-/** "Feedback" in the Glasbox window: opens the normal dialog here, with the redacted excerpt. */
+/** "Feedback" in the Glasbox window: opens the normal dialog here, with pre-filled subject and redacted excerpt. */
 export function useGlassboxFeedback(): void {
   useEffect(
     () =>
       hoere<string>("inspektor:glassbox-feedback", (auszug) =>
-        fordereFeedbackAn({ absturzDiagnose: auszug, mitLog: true }),
+        fordereFeedbackAn({ text: glasboxBetreff(auszug), absturzDiagnose: auszug, mitLog: true }),
       ),
     [],
   );
@@ -37,15 +38,33 @@ function Pille() {
 
   useEffect(() => {
     let aus = false;
-    const ab = hoere<{ zug: Zug; dropped_total: number }>("inspektor:glasbox", (e) =>
-      setStand({ zug: e.zug, dropped: e.dropped_total }),
-    );
+    const offenOhneAssembler = new Map<number, ReturnType<typeof setTimeout>>();
+    const ab = hoere<{ zug: Zug; dropped_total: number }>("inspektor:glasbox", (e) => {
+      setStand({ zug: e.zug, dropped: e.dropped_total });
+      void meldeGlasboxAnomalien(e.zug, e.dropped_total, { mitKeinAssembler: false });
+      const seq = e.zug.seq;
+      if (e.zug.assembler) {
+        const timer = offenOhneAssembler.get(seq);
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          offenOhneAssembler.delete(seq);
+        }
+      } else if (e.zug.status === "ok" && e.zug.eingabe && !offenOhneAssembler.has(seq)) {
+        const timer = setTimeout(() => {
+          offenOhneAssembler.delete(seq);
+          if (!aus) void meldeGlasboxAnomalien(e.zug, e.dropped_total, { mitKeinAssembler: true });
+        }, ASSEMBLER_WARTEZEIT_MS);
+        offenOhneAssembler.set(seq, timer);
+      }
+    });
     letzterZug()
       // An event that came first is newer.
       .then((s) => !aus && setStand((alt) => (alt.zug ? alt : { zug: s.zuege.at(-1), dropped: s.statistik.dropped_total })))
       .catch(() => {});
     return () => {
       aus = true;
+      for (const timer of offenOhneAssembler.values()) clearTimeout(timer);
+      offenOhneAssembler.clear();
       ab();
     };
   }, []);

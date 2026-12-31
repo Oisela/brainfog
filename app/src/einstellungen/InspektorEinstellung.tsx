@@ -1,13 +1,23 @@
 import { useState } from "react";
 import { Schalter } from "../design/Schalter";
 import { glassboxOeffnen } from "../glassbox/api";
-import { setzeInspektorAktiv, useInspektorAktiv } from "../inspektor/aktiv";
+import {
+  setzeGlasboxAutoFeedback,
+  setzeInspektorAktiv,
+  useGlasboxAutoFeedback,
+  useInspektorAktiv,
+} from "../inspektor/aktiv";
 import { InspektorPanel } from "../inspektor/InspektorPanel";
 import { uebersetze, useAppSprache } from "./appSprache";
 import { fehlerText } from "./meldungen";
 import { Zeile } from "./Zeile";
 
-export { ENTWICKLER_INSPEKTOR_KEY, leseInspektorAktiv } from "../inspektor/aktiv";
+export {
+  ENTWICKLER_INSPEKTOR_KEY,
+  GLASBOX_AUTO_FEEDBACK_KEY,
+  leseGlasboxAutoFeedback,
+  leseInspektorAktiv,
+} from "../inspektor/aktiv";
 
 /**
  * Opt-in settings switch for the developer inspector (default: OFF).
@@ -17,8 +27,10 @@ export function InspektorEinstellung() {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const aktiv = useInspektorAktiv();
+  const autoFeedback = useGlasboxAutoFeedback();
   const [fehler, setFehler] = useState<string | null>(null);
   const titel = t("Entwickler-Inspektor", "Developer inspector");
+  const autoTitel = t("Automatisches Technik-Feedback", "Automatic technical feedback");
 
   return (
     <section id="e-inspektor" aria-labelledby="h-inspektor">
@@ -51,6 +63,19 @@ export function InspektorEinstellung() {
           >
             {t("Glasbox öffnen", "Open glass box")}
           </button>
+        </Zeile>
+      )}
+      {aktiv && (
+        <Zeile
+          name={autoTitel}
+          hilfe={t(
+            "Legt bei klaren Glasbox-Pannen (z. B. Drops, Präfix-Bruch, G5 verworfen, Dauer > 30 s) automatisch ein anonymisiertes Technik-Feedback an — höchstens 1× pro Tag je Muster und Version.",
+            "Automatically saves an anonymized technical feedback entry on clear Glassbox anomalies (e.g. drops, prefix break, G5 rejected, duration > 30 s) — at most once per day per pattern and version.",
+          )}
+        >
+          <Schalter an={autoFeedback} onWechsel={setzeGlasboxAutoFeedback}>
+            {autoTitel}
+          </Schalter>
         </Zeile>
       )}
       {fehler && (

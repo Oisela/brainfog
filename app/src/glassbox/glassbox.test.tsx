@@ -332,12 +332,23 @@ describe("GlassboxPille", () => {
     expect(h.hoerer.size).toBe(0);
   });
 
-  it("opens the existing feedback dialog with the excerpt ticked", async () => {
+  it("opens the existing feedback dialog with pre-filled subject and excerpt ticked", async () => {
     const anfragen: FeedbackAnfrage[] = [];
     hoereFeedbackAnfragen((a) => anfragen.push(a));
     const Huelle = () => (useGlassboxFeedback(), null);
     await act(async () => root.render(<Huelle />));
     h.hoerer.get("inspektor:glassbox-feedback")!({ payload: "## Glasbox-Ausschnitt\n" });
-    expect(anfragen).toEqual([{ absturzDiagnose: "## Glasbox-Ausschnitt\n", mitLog: true }]);
+    expect(anfragen).toEqual([{ text: "Glasbox: Diagnose", absturzDiagnose: "## Glasbox-Ausschnitt\n", mitLog: true }]);
+
+    const g5Auszug =
+      "## Glasbox-Ausschnitt (automatisch bereinigt)\n\n```json\n" +
+      JSON.stringify({ schritt: "G5", auszug: { id: "G5", verworfen: 1 }, zug: { seq: 19, status: "ok" } }) +
+      "\n```\n";
+    h.hoerer.get("inspektor:glassbox-feedback")!({ payload: g5Auszug });
+    expect(anfragen[1]).toEqual({
+      text: "Glasbox Zug 19: G5 Stand verworfen",
+      absturzDiagnose: g5Auszug,
+      mitLog: true,
+    });
   });
 });
