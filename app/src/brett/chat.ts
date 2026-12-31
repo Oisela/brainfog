@@ -28,6 +28,8 @@ export type ChatStand = {
    * for until "Weiter". Without it a block that ends without a question goes on by itself.
    */
   halt?: boolean;
+  /** Prior-knowledge step is open at the start of a lesson: suppresses the competing "Weiter" button. */
+  vorwissenOffen?: boolean;
   /** What the voice does right now (0.6.5, set by the voice): the sign of the tutor bar shows it first. */
   stimme: "spricht" | "hoert" | "nimmt_auf" | null;
 };
@@ -66,6 +68,7 @@ export const chat = {
       weiter: teil.weiter !== undefined ? teil.weiter : aktuell.weiter,
       stimme: teil.stimme !== undefined ? teil.stimme : aktuell.stimme,
       halt: teil.halt !== undefined ? teil.halt : aktuell.halt,
+      vorwissenOffen: teil.vorwissenOffen !== undefined ? teil.vorwissenOffen : aktuell.vorwissenOffen,
     };
     const s = neu.spielt, a = aktuell.spielt;
     if (s && a && s.brett === a.brett && s.block === a.block && s.kachel === a.kachel) neu.spielt = a;

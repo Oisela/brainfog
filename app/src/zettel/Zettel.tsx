@@ -5,7 +5,6 @@ import { kontext, planWeiter, usePlanStand } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
 import { sendeAnTutor } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
-import { useTutorName } from "../tutor/tutorName";
 import {
   abgehakt,
   aktuelleFrage,
@@ -23,6 +22,8 @@ import type { ZettelStand } from "../../../typen/ZettelStand";
 import "./zettel.css";
 
 type ZettelFilterStatus = "alle" | "offen" | "erledigt";
+
+const VORWISSEN_FILTER_AB = 5;
 
 const FILTER_OPTIONEN: readonly [ZettelFilterStatus, string][] = [
   ["alle", "Alle"],
@@ -128,7 +129,6 @@ function Zeichen({ s, e }: { s: ZettelStand; e: ZettelEintrag }) {
  */
 export function ZettelRand({ brett }: Plaetze["rand"]) {
   const s = useZettel(brett);
-  const tutor = useTutorName();
   const [eingeklappt, setEingeklappt] = useState(false);
   const filter = useZettelFilter(
     s?.eintraege ?? [],
@@ -159,6 +159,11 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
     );
   }
   const aktuell = aktuelleFrage(s);
+  const zeigeFilter =
+    s.zettelart === "vorwissen"
+      ? s.eintraege.length >= VORWISSEN_FILTER_AB
+      : s.eintraege.length > 0;
+  const sichtbar = zeigeFilter ? filter.gefiltert : s.eintraege;
   const hinweis =
     s.zettelart === "frage"
       ? s.eintraege.some((e) => e.kachel)
@@ -166,7 +171,7 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
         : s.eintraege.length > 0
           ? "Weitere Fragen einfach sagen oder tippen. Sonst unten auf „Das waren alle“."
           : "Stell deine Fragen per Mikrofon oder Chat. Wenn du fertig bist: „Das waren alle“."
-      : `Du redest einfach. ${tutor} schreibt mit. Antippen ändert einen Eintrag.`;
+      : "Tippe an, was du schon kannst — dann starten";
   return (
     <aside
       className="zettel"
@@ -192,12 +197,12 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
           </button>
         </span>
       </h4>
-      {s.eintraege.length > 0 && <FilterLeiste {...filter.leiste} />}
-      {s.eintraege.length > 0 && filter.gefiltert.length === 0 ? (
+      {zeigeFilter && <FilterLeiste {...filter.leiste} />}
+      {zeigeFilter && filter.gefiltert.length === 0 ? (
         <FilterLeerZustand {...filter.leer} />
       ) : (
         <ul>
-          {filter.gefiltert.map((e) => {
+          {sichtbar.map((e) => {
             const dran = aktuell?.eintrag === e.eintrag;
             const wie =
               s.zettelart === "frage"
@@ -339,6 +344,9 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
 
   if (ansicht !== "tutor" || !s?.offen || s.zettelart !== "vorwissen") return null;
 
+  const zeigeFilter = s.eintraege.length >= VORWISSEN_FILTER_AB;
+  const sichtbar = zeigeFilter ? filter.gefiltert : s.eintraege;
+
   return (
     <section
       className={`zettel-tutor${eingeklappt ? " zu" : ""}`}
@@ -367,12 +375,13 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
       </button>
       {!eingeklappt && (
         <div className="zettel-tutor-koerper">
-          {s.eintraege.length > 0 && <FilterLeiste {...filter.leiste} />}
-          {s.eintraege.length > 0 && filter.gefiltert.length === 0 ? (
+          <p className="zettel-hinweis">Tippe an, was du schon kannst — dann starten</p>
+          {zeigeFilter && <FilterLeiste {...filter.leiste} />}
+          {zeigeFilter && filter.gefiltert.length === 0 ? (
             <FilterLeerZustand {...filter.leer} />
           ) : (
             <ul>
-              {filter.gefiltert.map((e) => {
+              {sichtbar.map((e) => {
                 const wie = `${WORT[e.stand ?? "neu"]}, antippen zum Ändern`;
                 return (
                   <li key={e.eintrag} className={e.abgehakt ? "abgehakt" : undefined}>
@@ -402,7 +411,6 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
               })}
             </ul>
           )}
-          <p className="zettel-hinweis">Antippen ändert den Stand · zum Ausblenden oben einklappen.</p>
         </div>
       )}
     </section>
@@ -424,7 +432,7 @@ function sagen() {
 /**
  * Action buttons in the tutor window while a slip is open (0.8, I2/I3):
  * - Prior knowledge at the start of a lesson (never in „Frei“, never once a step started):
- *   „Sagen“, „Stimmt so“, „Überspringen ›“.
+ *   one clear primary button („Stimmt so · Loslegen“) + quiet „Überspringen“.
  * - Question slip: collecting („Frage sagen“, „Das waren alle“, „Doch klar ›“) or discussing
  *   („Klar, abhaken“, „Noch nicht“).
  */
@@ -445,6 +453,10 @@ export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
     s.offen &&
     p?.ablauf === "lektion" &&
     nochNichtBegonnen;
+  useEffect(() => {
+    chat.setze({ vorwissenOffen: vorwissenAktiv });
+    return () => chat.setze({ vorwissenOffen: false });
+  }, [vorwissenAktiv]);
   useEffect(() => {
     if (
       (!vorwissenAktiv || z.frage !== null) &&
@@ -469,31 +481,25 @@ export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
         <button
           type="button"
           className="primaer"
-          onClick={sagen}
-        >
-          Sagen
-        </button>
-        <button
-          type="button"
           onClick={() => {
-            chat.setze({ satz: null });
+            chat.setze({ satz: null, vorwissenOffen: false });
             void freiSteuerung.frage("Stimmt so.", kontext(brettId));
           }}
         >
-          Stimmt so
+          Stimmt so · Loslegen
         </button>
         <button
           type="button"
           className="hans-knopf-leise"
           onClick={() => {
-            chat.setze({ satz: null });
+            chat.setze({ satz: null, vorwissenOffen: false });
             void zettelApi
               .ueberspringen(brettId)
               .then(() => planWeiter(brettId))
               .catch(() => {});
           }}
         >
-          Überspringen ›
+          Überspringen
         </button>
       </>
     );

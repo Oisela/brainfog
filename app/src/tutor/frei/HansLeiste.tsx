@@ -1349,7 +1349,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     const t = direkt ?? eingabe;
     const aktuelleBilder = direkt === undefined ? bilder : [];
     // Nothing to send: Enter and the button are the whiteboard's "Weiter" (0.7, G3); dictation never triggers Weiter (#2006).
-    if (!t.trim() && !neueStriche && aktuelleBilder.length === 0) return direkt === undefined ? chat.zustand().weiter?.los() : undefined;
+    if (!t.trim() && !neueStriche && aktuelleBilder.length === 0)
+      return direkt === undefined && !chat.zustand().vorwissenOffen ? chat.zustand().weiter?.los() : undefined;
     unterbrichWiedergabe();
     setEingabe("");
     setVerweisZuBei(null);
@@ -1378,7 +1379,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   }
 
   const weiter = startOffen ? stunde?.weiter : null;
-  const weiterDran = gewaehlt < 0 && !eingabe.trim() && !neueStriche && bilder.length === 0 ? c.weiter : null;
+  const weiterDran = !c.vorwissenOffen && gewaehlt < 0 && !eingabe.trim() && !neueStriche && bilder.length === 0 ? c.weiter : null;
   // A plain answer read aloud has no sentence of a board (Dateien, 0.8.13, L11): the voice counts too.
   // A block whose subtitle was cleared by a newer round still plays (`c.spielt`, AT2517).
   const kannAnhalten = ((laeuft || hintergrundLaeuft) && !!stand?.abbrechbar) || !!c.satz || !!c.spielt || c.angehalten || c.stimme === "spricht";

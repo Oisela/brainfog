@@ -2120,6 +2120,30 @@ describe("Hans' bar", () => {
     expect(weiterLos).not.toHaveBeenCalled();
   });
 
+  it("suppresses the competing Weiter button and empty-Enter Weiter while vorwissenOffen is true (Karte 3475)", async () => {
+    const weiterLos = vi.fn();
+    chat.setze({
+      weiter: { los: weiterLos, frei: true, lauf: false, titel: "Weiter" },
+      vorwissenOffen: true,
+    });
+    try {
+      await zeige(null, "tutor");
+      const senden = box.querySelector<HTMLButtonElement>(".hans-senden")!;
+      expect(senden.dataset.tat).toBe("senden");
+      expect(senden.textContent).not.toContain("Weiter");
+      expect(senden.disabled).toBe(true);
+      await taste("Enter", feld());
+      expect(weiterLos).not.toHaveBeenCalled();
+
+      await act(async () => chat.setze({ vorwissenOffen: false }));
+      expect(senden.dataset.tat).toBe("weiter");
+      expect(senden.textContent).toContain("Weiter");
+      expect(senden.disabled).toBe(false);
+    } finally {
+      chat.setze({ weiter: null, vorwissenOffen: false });
+    }
+  });
+
   it("reserves fixed status, header, and input border heights so thinking causes 0 px vertical reflow (#2006)", () => {
     const css = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
     const regel = (selektor: string) => {
