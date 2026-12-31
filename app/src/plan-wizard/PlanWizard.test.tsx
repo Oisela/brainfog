@@ -7,6 +7,7 @@ import type { FachZeile, TutorBrainUebersicht } from "../api";
 import type { Entscheidung } from "../cortex/fachApi";
 import type { PlanSeiteDaten, PlanVorschlag } from "../tag/planApi";
 import { setzeAppSprache } from "../einstellungen/appSprache";
+import { Statusleiste } from "../layout/Statusleiste";
 import type { PlanWizardApi, PlanWizardDatei } from "./api";
 import { ABGLEICH_KEY, PlanWizard } from "./PlanWizard";
 
@@ -838,6 +839,130 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     expect(document.querySelector("[data-testid='plan-wizard-chip']")).toBeNull();
     expect(document.body.textContent).toContain("Blatt 3");
     expect(document.body.textContent).toContain("Vorschlag erstellt.");
+  });
+
+  it("mounts the minimized chip inside Statusleiste (.kopf-mitte) instead of a floating overlay and reopens on click (3470)", async () => {
+    const { api } = fake();
+    let resolveVorschlag!: (antwort: string) => void;
+    api.tutorFragen = vi.fn(() => new Promise<string>((r) => (resolveVorschlag = r)));
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root!.render(
+        <>
+          <Statusleiste onWaehle={() => {}} />
+          <PlanWizard api={api} startModus="neu" startSchritt={3} onSchliessen={() => {}} />
+        </>,
+      ),
+    );
+
+    await act(async () => knopf("Vorschlag holen")!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-minimieren']")!.click());
+
+    const kopfMitte = wurzel.querySelector(".kopf-mitte")!;
+    const chip = kopfMitte.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-chip']");
+    expect(chip).not.toBeNull();
+    expect(chip!.closest(".kopf-lauf")).not.toBeNull();
+    expect(chip!.dataset.stand).toBe("laeuft");
+    expect(chip!.textContent).toContain("Plan-Assistent denkt");
+    expect(document.querySelector(".plan-wizard-chip-wrap")).toBeNull();
+
+    await act(async () => chip!.click());
+    expect(kopfMitte.querySelector("[data-testid='plan-wizard-chip']")).toBeNull();
+    expect(document.querySelector<HTMLElement>("[data-testid='dialog-schleier']")?.hidden).toBe(false);
+
+    await act(async () => resolveVorschlag("Fertig."));
+  });
+
+  it("cancels a running plan proposal from Statusleiste and ignores a late-resolving response (3471)", async () => {
+    const { api } = fake();
+    let resolveVorschlag!: (antwort: string) => void;
+    let fertigeVorschlaege: PlanVorschlag[] = [];
+    api.plan = async () => seite(fertigeVorschlaege);
+    api.tutorFragen = vi.fn(
+      () =>
+        new Promise<string>((r) => {
+          resolveVorschlag = (antwort) => {
+            fertigeVorschlaege = [VORSCHLAG];
+            r(antwort);
+          };
+        }),
+    );
+    const abbrechenMock = vi.fn(async () => {});
+    api.tutorAbbrechen = abbrechenMock;
+
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root!.render(
+        <>
+          <Statusleiste onWaehle={() => {}} />
+          <PlanWizard api={api} startModus="neu" startSchritt={3} onSchliessen={() => {}} />
+        </>,
+      ),
+    );
+
+    await act(async () => knopf("Vorschlag holen")!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-minimieren']")!.click());
+
+    const kopfMitte = wurzel.querySelector(".kopf-mitte")!;
+    const abbruchKnopf = kopfMitte.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-status-abbrechen']");
+    expect(abbruchKnopf).not.toBeNull();
+
+    await act(async () => abbruchKnopf!.click());
+    expect(abbrechenMock).toHaveBeenCalledTimes(1);
+    expect(kopfMitte.querySelector("[data-testid='plan-wizard-status-abbrechen']")).toBeNull();
+    const chip = kopfMitte.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-chip']")!;
+    expect(chip.dataset.stand).toBe("abgebrochen");
+    expect(chip.textContent).toContain("Planung abgebrochen");
+
+    // Late answer from the cancelled request must be completely discarded.
+    await act(async () => resolveVorschlag("Verspätete Antwort"));
+    expect(chip.dataset.stand).toBe("abgebrochen");
+
+    await act(async () => chip.click());
+    expect(document.body.textContent).toContain("Abgebrochen. Deine Angaben sind alle noch da.");
+    expect(document.body.textContent).not.toContain("Verspätete Antwort");
+    expect(knopf("Vorschlag holen")!.disabled).toBe(false);
+  });
+
+  it("cancels a running planning chat request in the dialog and ignores a late response, with EN labels (3471)", async () => {
+    setzeAppSprache("en");
+    const { api } = fake();
+    let resolveBeraten!: (antwort: string) => void;
+    api.tutorBeraten = vi.fn(() => new Promise<string>((r) => (resolveBeraten = r)));
+
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root!.render(
+        <>
+          <Statusleiste onWaehle={() => {}} />
+          <PlanWizard api={api} startModus="neu" startSchritt={0} onSchliessen={() => {}} />
+        </>,
+      ),
+    );
+
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Planning chat message']")!;
+    await waehle(feld, "Less time this week");
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-chat-senden']")!.click());
+    expect(feld.disabled).toBe(true);
+
+    const abbruch = document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-abbrechen']");
+    expect(abbruch).not.toBeNull();
+    expect(abbruch!.textContent).toBe("Cancel");
+
+    await act(async () => abbruch!.click());
+    expect(feld.disabled).toBe(false);
+    expect(document.body.textContent).toContain("Cancelled. All your settings are still here.");
+
+    // Late tutor reply must not be appended after cancellation.
+    await act(async () => resolveBeraten("Stale late reply"));
+    expect(document.querySelector(".plan-wizard-blase-tutor")).toBeNull();
+    expect(document.body.textContent).not.toContain("Stale late reply");
   });
 
   it("renders tutor sidebar replies as safe Markdown and keeps learner messages plain text (#3065)", async () => {
