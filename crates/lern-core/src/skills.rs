@@ -629,12 +629,49 @@ fn abschnitt_kuerzen(kopf: &str, regeln: &[&str], budget: usize) -> String {
     abschnitt_kuerzen_mit_anzahl(kopf, regeln, budget).0
 }
 
+/// Name of the slim synthetic skill carrying only `erklaer_befehl` during prepared-lesson side
+/// questions (Karte 3323).
+pub const ERKLAER_BEFEHL_SKILL: &str = "erklaer-befehl";
+
+/// Slim synthetic skill carrying only `erklaer_befehl` for side questions in a prepared lesson
+/// (Karte 3323): avoids pulling `erklaer_vorlagen`, `erklaer_bauen`, and `drehbuch_schreiben`
+/// into a live turn that only steers the already-mounted explanation tile.
+pub fn erklaer_befehl_skill() -> Skill {
+    Skill {
+        name: ERKLAER_BEFEHL_SKILL.into(),
+        titel: "Erklärkachel steuern".into(),
+        version: 1,
+        werkzeuge: vec!["erklaer_befehl".into()],
+        text: "Bei einer Zwischenfrage in der vorbereiteten Lektion steuerst du die gezeigte \
+               Erklärkachel mit `erklaer_befehl` (`plan`, `punkt` und `zeile` aus der Zwischenfrage)."
+            .into(),
+    }
+}
+
+/// Ensures `wahl` contains `erklaer_befehl` without pulling in `erklaerung` authoring tools
+/// (`erklaer_vorlagen`, `erklaer_bauen`, `drehbuch_schreiben`) (Karte 3323).
+pub fn mit_erklaer_befehl(mut wahl: Vec<Skill>) -> Vec<Skill> {
+    if !wahl
+        .iter()
+        .any(|s| s.werkzeuge.iter().any(|w| w == "erklaer_befehl"))
+    {
+        wahl.push(erklaer_befehl_skill());
+    }
+    wahl
+}
+
 /// The skills of a turn, in the order asked for. An unknown name is simply not there.
 pub fn waehle(namen: &[&str]) -> Vec<Skill> {
     let alle = alle();
     namen
         .iter()
-        .filter_map(|n| alle.iter().find(|s| s.name == *n).cloned())
+        .filter_map(|n| {
+            if *n == ERKLAER_BEFEHL_SKILL {
+                Some(erklaer_befehl_skill())
+            } else {
+                alle.iter().find(|s| s.name == *n).cloned()
+            }
+        })
         .collect()
 }
 
@@ -3037,5 +3074,35 @@ mod tests {
         let uebung_tools = geholt("uebung").unwrap().0.werkzeuge;
         assert!(uebung_tools.contains(&"beleg_melden".to_string()));
         assert!(uebung_tools.contains(&"tutor_beleg_zurueck".to_string()));
+    }
+
+    /// Karte 3323 (BF-T18): prepared-lesson side questions add only the slim `erklaer_befehl`
+    /// tool without pulling `erklaer_bauen`, `drehbuch_schreiben`, or `erklaer_vorlagen` bloat.
+    #[test]
+    fn bf_t18_mit_erklaer_befehl_adds_only_slim_tool_without_authoring_bloat() {
+        let basis = waehle(&fuer_lage(Lage {
+            ansicht: "tutor",
+            uebung: false,
+        }));
+        let basis_tools: Vec<&str> = werkzeuge_von(&basis).into_iter().map(|w| w.name).collect();
+        assert!(!basis_tools.contains(&"erklaer_befehl"));
+
+        let mit = mit_erklaer_befehl(basis);
+        let wieder = mit_erklaer_befehl(mit.clone());
+        assert_eq!(mit.len(), wieder.len(), "idempotent when already present");
+
+        let tools: Vec<&str> = werkzeuge_von(&mit).into_iter().map(|w| w.name).collect();
+        assert!(tools.contains(&"erklaer_befehl"));
+        for bloat in ["erklaer_bauen", "drehbuch_schreiben", "erklaer_vorlagen"] {
+            assert!(!tools.contains(&bloat), "{bloat} must not be pulled in");
+        }
+
+        // Abo-mode `--skill erklaer-befehl` resolves via `waehle` to the exact same slim tool.
+        let einzeln = waehle(&[ERKLAER_BEFEHL_SKILL]);
+        let einzeln_tools: Vec<&str> = werkzeuge_von(&einzeln)
+            .into_iter()
+            .map(|w| w.name)
+            .collect();
+        assert_eq!(einzeln_tools, ["erklaer_befehl"]);
     }
 }

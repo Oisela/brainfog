@@ -82,6 +82,16 @@ pub struct UebungLiveBlickKontext {
     pub seite: Option<u32>,
 }
 
+/// Active prepared-lesson coordinates `(plan, punkt, zeile)` for live `erklaer_befehl` on side
+/// questions (Karte 3323).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct ErklaerOrt {
+    pub plan: String,
+    pub punkt: usize,
+    pub zeile: usize,
+}
+
 /// What the panel knows about where the learner is. Comes from the window, so it is read like
 /// anything from outside: IDs are looked up, and only a plain word stays of the view.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -120,6 +130,9 @@ pub struct FreiKontext {
     pub karte: Option<Box<OffeneKarte>>,
     /// Active exercise bound to a running Live-Blick session (0.9, SW1889).
     pub uebung_liveblick: Option<Box<UebungLiveBlickKontext>>,
+    /// Active prepared-lesson coordinates `(plan, punkt, zeile)` for live `erklaer_befehl` on
+    /// side questions (Karte 3323). Boxed so `FreiKontext` and async turn futures stay small.
+    pub erklaer_ort: Option<Box<ErklaerOrt>>,
     /// The file open beside the board and the place he asks about (0.9, WBB3). Kept only where
     /// [`begleit_lage`] finds a free question.
     /// Boxed: the future of a round carries this struct and must stay small on the stack.

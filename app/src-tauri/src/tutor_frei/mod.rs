@@ -54,7 +54,7 @@ pub(crate) use kontext::{
     leitplanken_fuer, sperre_zeige_pdf, vorbereitungen_zeilen,
 };
 #[allow(unused_imports)]
-pub use kontext::{FreiKontext, OffeneKarte, StiftBild, UebungLiveBlickKontext};
+pub use kontext::{ErklaerOrt, FreiKontext, OffeneKarte, StiftBild, UebungLiveBlickKontext};
 
 use fallback::{bei_limit, ersatz_aus, fallback_kosten_aus, runden_aufwand, vorab_ausweichen};
 #[cfg(feature = "abo-motor")]
@@ -219,6 +219,43 @@ fn mitten_in_der_uebung(
     // A log line that cannot be written must not cost him his question.
     let _ = bretter::protokoll::unterbrochen(vault, &kopf, Some(frage), jetzt);
     k.zwischenfrage = Some(bretter::uebung::ZWISCHENFRAGE.into());
+}
+
+/// Validates `erklaer_ort` against the running plan on `k.brett` and injects
+/// `erklaer::befehl::kontext` into `k.zwischenfrage` so the tutor knows visible parts, sliders,
+/// and exact `(plan, punkt, zeile)` for `erklaer_befehl` (Karte 3323). Invalid or foreign
+/// coordinates are cleared so the turn never exposes `erklaer_befehl` for another plan.
+fn erklaer_zwischenfrage(vault: &Vault, k: &mut FreiKontext) {
+    let Some((plan, punkt, zeile)) = k
+        .erklaer_ort
+        .as_deref()
+        .map(|o| (o.plan.clone(), o.punkt, o.zeile))
+    else {
+        return;
+    };
+    let plan_passt = !plan.is_empty()
+        && k.brett
+            .as_ref()
+            .and_then(|b| bretter::plan::stand(vault, &b.id).ok().flatten())
+            .is_some_and(|st| {
+                !st.fertig && (st.plan == plan || st.abschnitte.as_deref() == Some(plan.as_str()))
+            });
+    if !plan_passt {
+        k.erklaer_ort = None;
+        return;
+    }
+    match lern_core::erklaer::befehl::kontext(vault, &plan, punkt, zeile) {
+        Ok(text) => match &mut k.zwischenfrage {
+            Some(bestehend) => {
+                if !bestehend.ends_with('\n') {
+                    bestehend.push('\n');
+                }
+                bestehend.push_str(&text);
+            }
+            None => k.zwischenfrage = Some(text),
+        },
+        Err(_) => k.erklaer_ort = None,
+    }
 }
 
 /// Single-pass snapshot of board protocol counters for one turn (Karte 3355): avoids reading the
@@ -1137,6 +1174,11 @@ pub(crate) async fn frage_runde_mit_bildern(
     } else if getippt {
         mitten_in_der_uebung(&vault, &mut kontext, &frage, Local::now().fixed_offset());
     }
+    if getippt {
+        erklaer_zwischenfrage(&vault, &mut kontext);
+    } else {
+        kontext.erklaer_ort = None;
+    }
     kontext.frei = freie_lage(&vault, &kontext, &frage, getippt, zweck);
     kontext.begleit = begleit_lage_fuer(&kontext, &frage, kontext.frei);
     kontext.schnell = kontext.frei && !lern_agent::ist_fachfrage(&frage);
@@ -1399,9 +1441,10 @@ pub(crate) async fn frage_runde_mit_bildern(
     if lektion.is_some() && lektion != lektion_vorher {
         let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
     }
-    if brett_vorher
-        .zip(brett_nachher)
-        .is_some_and(|(vorher, nachher)| nachher.kachel_aktionen > vorher.kachel_aktionen)
+    if kontext.erklaer_ort.is_some()
+        || brett_vorher
+            .zip(brett_nachher)
+            .is_some_and(|(vorher, nachher)| nachher.kachel_aktionen > vorher.kachel_aktionen)
     {
         let _ = app.emit(crate::brett::VERLAUF_EREIGNIS, ());
     }
@@ -1668,10 +1711,7 @@ async fn runde_frei(
             .unwrap_or_else(|e| e.into_inner())
             .geholt()
             .to_vec();
-        let wahl = skills::waehle(&skills::mit_geholten(
-            &skill_namen(&vault, &kontext, zweck),
-            &geholt,
-        ));
+        let wahl = wahl_fuer_runde(&vault, &kontext, zweck, &geholt);
         let rk = runden_kontext_mit_skript(
             &vault,
             &kontext,
@@ -1860,6 +1900,30 @@ fn skill_namen(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Vec<&'static str
     }
 }
 
+/// Active skills for one turn: on a validated prepared-lesson side question (`erklaer_ort`),
+/// provides only the slim `erklaer_befehl` tool without `erklaerung` authoring bloat
+/// (`erklaer_bauen`/`drehbuch_schreiben`) unless `erklaerung` was explicitly fetched (Karte 3323).
+fn wahl_fuer_runde(
+    vault: &Vault,
+    k: &FreiKontext,
+    zweck: Zweck,
+    geholt: &[String],
+) -> Vec<skills::Skill> {
+    let mut namen = skills::mit_geholten(&skill_namen(vault, k, zweck), geholt);
+    if zweck == Zweck::Gespraech
+        && k.erklaer_ort.is_some()
+        && !geholt.iter().any(|g| g == "erklaerung")
+    {
+        namen.retain(|n| *n != "erklaerung");
+    }
+    let wahl = skills::waehle(&namen);
+    if zweck == Zweck::Gespraech && k.erklaer_ort.is_some() {
+        skills::mit_erklaer_befehl(wahl)
+    } else {
+        wahl
+    }
+}
+
 /// The active subject of a turn, whose PDFs alone are opened unless his words name another (#2712).
 fn fachgrenze(vault: &Vault, k: &FreiKontext, auftrag: &str) -> Fachgrenze {
     match &k.grenze {
@@ -1951,10 +2015,7 @@ where
         .unwrap_or_else(|e| e.into_inner())
         .geholt()
         .to_vec();
-    let wahl = skills::waehle(&skills::mit_geholten(
-        &skill_namen(vault, kontext, zweck),
-        &geholt,
-    ));
+    let wahl = wahl_fuer_runde(vault, kontext, zweck, &geholt);
     let jetzt = Local::now().fixed_offset();
     let mut kasten = MeldenderKasten {
         innen: tutor_kasten_mit_index(

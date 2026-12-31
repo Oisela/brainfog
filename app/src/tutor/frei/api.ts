@@ -38,6 +38,13 @@ export interface StiftBild {
   ort: string;
 }
 
+/** Active prepared-lesson coordinates `(plan, punkt, zeile)` for live `erklaer_befehl` on side questions (Karte 3323). */
+export interface ErklaerOrt {
+  plan: string;
+  punkt: number;
+  zeile: number;
+}
+
 /** Where the learner is; the shell looks the IDs up and keeps only what it finds. */
 export interface FreiKontext {
   ansicht: string;
@@ -63,6 +70,8 @@ export interface FreiKontext {
   karte?: OffeneKarte | null;
   /** Active exercise bound to a running Live-Blick session (0.9, SW1889). */
   uebung_liveblick?: UebungLiveBlickKontext | null;
+  /** Active prepared-lesson coordinates `(plan, punkt, zeile)` for live `erklaer_befehl` on side questions (Karte 3323). */
+  erklaer_ort?: ErklaerOrt | null;
 }
 
 /** `lern_core::bretter::begleit::Begleit`, as far as the window knows it. */
@@ -95,6 +104,7 @@ export interface OffeneKarte {
 
 let offen: string | null = null;
 let karteOffen: OffeneKarte | null = null;
+let erklaerOrtLeser: ((brett: string) => ErklaerOrt | null) | null = null;
 
 /** Reports the open Explorer Markdown file ID to the tutor bar (`null` when none is open). */
 export function meldeOffeneDatei(id: string | null): void {
@@ -122,6 +132,11 @@ export function meldeOffeneKarte(karte: OffeneKarte | null): void {
 /** Currently open "Wiederholen" card, if any. */
 export const offeneKarte = (): OffeneKarte | null => karteOffen;
 
+/** Registers the active prepared-lesson position reader (`lektion.ts:abspiel.ort`) without a circular import (Karte 3323). */
+export function meldeErklaerOrtLeser(leser: ((brett: string) => ErklaerOrt | null) | null): void {
+  erklaerOrtLeser = leser;
+}
+
 function mitOffenerKarte(kontext: FreiKontext): FreiKontext {
   if (kontext.ansicht !== "wiederholen" || kontext.karte !== undefined || !karteOffen) {
     return kontext;
@@ -129,8 +144,16 @@ function mitOffenerKarte(kontext: FreiKontext): FreiKontext {
   return { ...kontext, karte: karteOffen };
 }
 
+function mitErklaerOrt(kontext: FreiKontext): FreiKontext {
+  if (kontext.erklaer_ort !== undefined || kontext.ansicht !== "tutor" || !kontext.brett?.id || !erklaerOrtLeser) {
+    return kontext;
+  }
+  const ort = erklaerOrtLeser(kontext.brett.id);
+  return ort ? { ...kontext, erklaer_ort: ort } : kontext;
+}
+
 function mitLaufendemKontext(kontext: FreiKontext): FreiKontext {
-  return mitUebungLiveBlick(mitOffenerKarte(kontext));
+  return mitErklaerOrt(mitUebungLiveBlick(mitOffenerKarte(kontext)));
 }
 
 export interface FreiErgebnis {

@@ -46,9 +46,26 @@ pub fn offene_proben(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Vec<
     Ok(offen)
 }
 
+/// All `wb_befehl` events for `plan`, oldest first, so the frontend can deliver each new
+/// live side-question command once onto its mounted `Erklaer` tile (Karte 3323).
+pub fn offene_befehle(vault: &Vault, plan: &str) -> Result<Vec<Event>, String> {
+    let log = protokoll::lesen(vault, None).map_err(|e| e.to_string())?;
+    Ok(log
+        .into_iter()
+        .filter(|e| text(e, "art") == Some("wb_befehl") && text(e, "plan") == Some(plan))
+        .collect())
+}
+
 #[tauri::command]
-pub async fn erklaer_proben_offen(state: State<'_, AppState>) -> Result<Vec<Event>, String> {
-    offene_proben(&aktueller_vault(&state)?, Local::now().fixed_offset())
+pub async fn erklaer_proben_offen(
+    state: State<'_, AppState>,
+    plan: Option<String>,
+) -> Result<Vec<Event>, String> {
+    let vault = aktueller_vault(&state)?;
+    match plan.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(plan) => offene_befehle(&vault, plan),
+        None => offene_proben(&vault, Local::now().fixed_offset()),
+    }
 }
 
 /// The bar of the lesson window: `bereit` of `geplant`, from the log.
@@ -114,5 +131,58 @@ mod tests {
         // Asked for again after its answer: open again.
         schreibe(&v, bitte(&a), jetzt);
         assert_eq!(offene_proben(&v, jetzt).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn offene_befehle_returns_only_wb_befehl_events_for_the_requested_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let neu = lern_core::tafeln::neu(
+            &v,
+            "Feld",
+            lern_core::tafeln::Quelle::Geruest(
+                "<div data-schritt=\"1\" data-teil=\"feld\">E</div>",
+            ),
+            None,
+            &[],
+            jetzt,
+        )
+        .unwrap();
+        let tafel = lern_core::tafeln::schreiben(&v, &neu).unwrap().id;
+        let plan_a = lern_core::Id::new().to_string();
+        let plan_b = lern_core::Id::new().to_string();
+        for p in [&plan_a, &plan_b] {
+            schreibe(
+                &v,
+                json!({"art": "wb_probe", "plan": p, "tafel": tafel, "schritte": 1,
+                    "teile": [{"name": "feld", "ab": 1}], "regler": [], "befunde": []}),
+                jetzt,
+            );
+            schreibe(
+                &v,
+                json!({"art": "wb_abschnitt", "plan": p, "punkt": 0, "tafel": tafel,
+                    "drehbuch": [{"satz": "Sieh das Feld.", "befehle": [{"schritt": 1}]}]}),
+                jetzt,
+            );
+        }
+        let ev_a = lern_core::erklaer::befehl::ereignis(
+            &v,
+            &plan_a,
+            0,
+            0,
+            &json!([{"zeige": {"art": "kreis", "teil": "feld"}}]),
+        )
+        .unwrap();
+        protokoll::schreibe(&v, ev_a, jetzt).unwrap();
+        let ev_b = lern_core::erklaer::befehl::ereignis(&v, &plan_b, 0, 0, &json!([{"weg": true}]))
+            .unwrap();
+        protokoll::schreibe(&v, ev_b, jetzt).unwrap();
+
+        let gefiltert = offene_befehle(&v, &plan_a).unwrap();
+        assert_eq!(gefiltert.len(), 1);
+        assert_eq!(text(&gefiltert[0], "plan"), Some(plan_a.as_str()));
+        assert_eq!(text(&gefiltert[0], "tafel"), Some(tafel.as_str()));
     }
 }
