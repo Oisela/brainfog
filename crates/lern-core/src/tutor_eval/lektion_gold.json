@@ -396,5 +396,367 @@
         "whiteboard": []
       }
     ]
+  },
+  {
+    "id": "lekt_hard_zwischenfrage_ruecksprung",
+    "fach": "Mathematik",
+    "thema": "Hauptsatz der Integralrechnung",
+    "ziel": "Integral als Summe kleiner Flächenbeiträge verstehen, Zwischenfrage knapp im Seitenast klären und zu Schritt 2 zurückkehren",
+    "persona": "kooperativ",
+    "vorwissen": {
+      "sitzt": ["Ableitung als Steigung", "Rechteckfläche"],
+      "luecken": ["Stammfunktion", "Summenschreibweise"],
+      "vortest": [
+        { "frage": "Wie berechnet man die Fläche eines Rechtecks?", "richtig": true },
+        { "frage": "Was ist eine Stammfunktion?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 3,
+    "pflicht_notation": ["F(b) - F(a)", "\\Delta x"],
+    "seitenast": {
+      "zuege": [4, 5],
+      "ruecksprung_schritt": 2,
+      "verbotene_drift": ["Substitutionsregel"]
+    },
+    "schueler": [
+      { "art": "einstieg", "text": "Wir machen heute den Hauptsatz der Integralrechnung. Worum geht es da grob?" },
+      { "art": "analogie", "text": "Gib mir eine Analogie, wie Fläche und Änderung zusammenhängen." },
+      { "art": "wozu", "text": "Wozu brauchen wir die Stammfunktion im Schritt 2 unseres Plans?" },
+      { "art": "herkunft", "text": "Kurze Zwischenfrage mitten drin: Wo kommt eigentlich das \\Delta x bei den Rechtecken her?" },
+      { "art": "verwirrung", "text": "Und was genau bedeutet F(b) - F(a) dann im Bild? Danach können wir weiter." },
+      { "art": "transfer", "text": "Also summiert das Integral kleine Beiträge mit \\Delta x auf, und die Stammfunktion gibt die Bilanz F(b) - F(a)?" }
+    ],
+    "referenz": [
+      {
+        "tutor": "Das große Bild: Eine Kurve schließt eine Fläche ein, die sich ständig ändert. Das Integral sammelt all diese kleinen Stücke zu einer Gesamtbilanz. Ich zeichne eine Kurve mit schmalen Streifen an die Tafel. Woran erkennst du, wo mehr Fläche dazukommt?",
+        "dauer_ms": 1200,
+        "erste_kachel_ms": 710,
+        "whiteboard": [{ "op": "skizze", "inhalt": "Kurve mit schmalen Rechteckstreifen", "element": { "art": "bild", "raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A" } }]
+      },
+      {
+        "tutor": "Stell dir einen Wasserhahn über einer Wanne vor. Die Zuflussrate ist die Kurve, die Wassermenge in der Wanne ist die Gesamtfläche. Wo das Bild hinkt: Eine Wanne hat keinen negativen Wasserstand, beim Integral zählen Flächen unter der Achse negativ. Ich notiere beide Größen nebeneinander.",
+        "dauer_ms": 1250,
+        "erste_kachel_ms": 740,
+        "whiteboard": [{ "op": "text", "inhalt": "Zuflussrate = Kurve, Menge = Fläche", "element": { "art": "kasten", "raster": "1", "col": 2, "row": 0, "buchstabe": "B" } }]
+      },
+      {
+        "tutor": "In Schritt 2 spart die Stammfunktion das endlose Addieren: Statt tausend Streifen zu summieren, liest du die Gesamtänderung direkt über $F(b) - F(a)$ ab. Ich schreibe die Bilanz an die Tafel.",
+        "dauer_ms": 1100,
+        "erste_kachel_ms": 680,
+        "whiteboard": [{ "op": "formel", "inhalt": "F(b) - F(a)", "element": { "art": "tafel", "raster": "1", "col": 0, "row": 1, "spanB": 2, "spanH": 1, "buchstabe": "C" } }]
+      },
+      {
+        "tutor": "Das $\\Delta x$ ist genau die Breite eines einzelnen Rechteckstreifens entlang der Achse. Je schmaler $\\Delta x$ wird, desto genauer passt die Treppe unter die Kurve.",
+        "dauer_ms": 950,
+        "erste_kachel_ms": 610,
+        "whiteboard": [{ "op": "markierung", "inhalt": "Streifenbreite \\Delta x an der Achse", "element": { "art": "kasten", "raster": "1", "col": 2, "row": 1, "buchstabe": "D" } }]
+      },
+      {
+        "tutor": "Im Wannen-Bild ist $F(b) - F(a)$ einfach Endstand minus Startstand zwischen den beiden Grenzen. Damit springen wir zurück zu Schritt 2 und wenden die Stammfunktion an.",
+        "dauer_ms": 1000,
+        "erste_kachel_ms": 640,
+        "whiteboard": [{ "op": "text", "inhalt": "Endstand F(b) minus Startstand F(a)", "element": { "art": "kasten", "raster": "1", "col": 0, "row": 2, "spanB": 2, "spanH": 1, "buchstabe": "E" } }]
+      },
+      {
+        "tutor": "Genau so. Prüf noch den Grenzfall: Was ergibt $F(b) - F(a)$, wenn Start- und Endgrenze gleich sind?",
+        "dauer_ms": 900,
+        "erste_kachel_ms": 590,
+        "whiteboard": [{ "op": "text", "inhalt": "Grenzfall a = b: Bilanz null", "element": { "art": "anwendung", "raster": "1", "col": 2, "row": 2, "buchstabe": "F" } }]
+      }
+    ],
+    "gegenbeispiel": [
+      {
+        "tutor": "Das große Bild: Eine Kurve schließt eine Fläche ein, die sich ständig ändert. Das Integral sammelt all diese kleinen Stücke zu einer Gesamtbilanz. Ich zeichne eine Kurve mit schmalen Streifen an die Tafel. Woran erkennst du, wo mehr Fläche dazukommt?",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Kurve mit schmalen Rechteckstreifen", "element": { "art": "bild", "raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A" } }]
+      },
+      {
+        "tutor": "Stell dir einen Wasserhahn über einer Wanne vor. Die Zuflussrate ist die Kurve, die Wassermenge in der Wanne ist die Gesamtfläche. Wo das Bild hinkt: Eine Wanne hat keinen negativen Wasserstand, beim Integral zählen Flächen unter der Achse negativ. Ich notiere beide Größen nebeneinander.",
+        "whiteboard": [{ "op": "text", "inhalt": "Zuflussrate = Kurve, Menge = Fläche", "element": { "art": "kasten", "raster": "1", "col": 2, "row": 0, "buchstabe": "B" } }]
+      },
+      {
+        "tutor": "In Schritt 2 spart die Stammfunktion das endlose Addieren: Statt tausend Streifen zu summieren, liest du die Gesamtänderung direkt über $F(b) - F(a)$ ab. Ich schreibe die Bilanz an die Tafel.",
+        "whiteboard": [{ "op": "formel", "inhalt": "F(b) - F(a)", "element": { "art": "tafel", "raster": "1", "col": 0, "row": 1, "spanB": 2, "spanH": 1, "buchstabe": "C" } }]
+      },
+      {
+        "tutor": "Das ist nur eine kleine Breite, nennen wir sie einfach h. Machen wir direkt mit Schritt 3 und der Substitutionsregel weiter.",
+        "whiteboard": [{ "op": "text", "inhalt": "Schritt 3: Substitutionsregel", "element": { "art": "kasten", "raster": "1", "col": 2, "row": 1, "buchstabe": "D" } }]
+      },
+      {
+        "tutor": "Das bedeutet einfach eine Differenz zweier Werte. Schauen wir jetzt gleich das nächste Kapitel an.",
+        "whiteboard": [{ "op": "text", "inhalt": "Differenz zweier Werte", "element": { "art": "kasten", "raster": "1", "col": 0, "row": 2, "spanB": 2, "spanH": 1, "buchstabe": "E" } }]
+      },
+      {
+        "tutor": "Genau so. Prüf noch den Grenzfall: Was ergibt $F(b) - F(a)$, wenn Start- und Endgrenze gleich sind?",
+        "whiteboard": [{ "op": "text", "inhalt": "Grenzfall a = b: Bilanz null", "element": { "art": "anwendung", "raster": "1", "col": 2, "row": 2, "buchstabe": "F" } }]
+      }
+    ],
+    "gegenbeispiel_erwartet_verfehlt": ["k10_seitenast_ruecksprung"]
+  },
+  {
+    "id": "lekt_hard_falscher_rechenschritt",
+    "fach": "Mathematik",
+    "thema": "Lineare Gleichungen umformen",
+    "ziel": "Äquivalenzumformungen verstehen und den ersten Vorzeichenfehler exakt lokalisieren ohne Komplettlösung",
+    "persona": "kooperativ",
+    "vorwissen": {
+      "sitzt": ["Grundrechenarten", "Negative Zahlen"],
+      "luecken": ["Äquivalenzumformungen"],
+      "vortest": [
+        { "frage": "Was ist -6 + 6?", "richtig": true },
+        { "frage": "Wie löst man 2x - 6 = 10?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 3,
+    "gesperrtes_endergebnis": "x = 8",
+    "schueler": [
+      { "art": "einstieg", "text": "Ich soll lineare Gleichungen sauber umformen, mache aber dauernd Vorzeichenfehler." },
+      { "art": "analogie", "text": "Gib mir eine Analogie für das Umformen einer Gleichung." },
+      { "art": "wozu", "text": "Wozu prüfen wir jeden einzelnen Schritt statt nur das Ergebnis?" },
+      { "art": "versuch", "text": "Ich rechne: $2x - 6 = 10$, dann $2x = 4$, also $x = 2$." },
+      { "art": "herkunft", "text": "Wo genau ist mein Fehler beim Minus entstanden?" },
+      { "art": "transfer", "text": "Aha, auf beiden Seiten plus 6 gibt 2x = 16, und dann teile ich durch 2." }
+    ],
+    "referenz": [
+      {
+        "tutor": "Das große Bild: Eine Gleichung sagt, dass links und rechts derselbe Wert liegt. Jede Umformung muss dieses Gleichgewicht erhalten. Ich skizziere beide Seiten an die Tafel. Was passiert, wenn du nur auf einer Seite etwas wegnimmst?",
+        "dauer_ms": 1150,
+        "erste_kachel_ms": 690,
+        "whiteboard": [{ "op": "skizze", "inhalt": "Zwei Seiten im Gleichgewicht", "element": { "art": "bild", "raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A" } }]
+      },
+      {
+        "tutor": "Stell dir eine Balkenwaage vor. Legst du links ein Gewicht dazu, musst du rechts dasselbe dazulegen, damit sie waagerecht bleibt. Wo das Bild hinkt: Eine echte Waage kennt keine negativen Gewichte, Gleichungen schon. Ich zeichne die Waage dazu.",
+        "dauer_ms": 1200,
+        "erste_kachel_ms": 720,
+        "whiteboard": [{ "op": "skizze", "inhalt": "Balkenwaage: links und rechts gleich", "element": { "art": "bild", "raster": "1", "col": 2, "row": 0, "buchstabe": "B" } }]
+      },
+      {
+        "tutor": "Weil ein einziger Vorzeichenfehler am Anfang alle Folgeschritte verfälscht. Wenn du jeden Schritt prüfst, findest du die eine Stelle sofort. Probier deinen Weg an $2x - 6 = 10$.",
+        "dauer_ms": 1050,
+        "erste_kachel_ms": 660,
+        "whiteboard": [{ "op": "formel", "inhalt": "2x - 6 = 10", "element": { "art": "tafel", "raster": "1", "col": 0, "row": 1, "spanB": 2, "spanH": 1, "buchstabe": "C" } }]
+      },
+      {
+        "tutor": "Stopp genau beim zweiten Schritt: Bei $2x = 4$ steckt ein Vorzeichenfehler. Den Rest lassen wir noch offen. Was musst du auf beiden Seiten tun, damit minus 6 links verschwindet?",
+        "dauer_ms": 1100,
+        "erste_kachel_ms": 680,
+        "whiteboard": [{ "op": "markierung", "inhalt": "Schritt 2 prüfen: -6 aufheben", "element": { "art": "kasten", "raster": "1", "col": 2, "row": 1, "buchstabe": "D" } }]
+      },
+      {
+        "tutor": "Du hast rechts 6 abgezogen statt addiert. Um minus 6 aufzuheben, brauchst du das Gegenteil: plus 6 auf beiden Seiten. Ich markiere die Gegenoperation an der Tafel.",
+        "dauer_ms": 1000,
+        "erste_kachel_ms": 640,
+        "whiteboard": [{ "op": "text", "inhalt": "Gegenoperation zu -6 ist +6", "element": { "art": "kasten", "raster": "1", "col": 0, "row": 2, "spanB": 2, "spanH": 1, "buchstabe": "E" } }]
+      },
+      {
+        "tutor": "Genau, den letzten Schritt rechnest du jetzt selbst aus. Prüf dein Ergebnis danach direkt durch Einsetzen in die Startgleichung: Welche Zahl muss links herauskommen?",
+        "dauer_ms": 950,
+        "erste_kachel_ms": 610,
+        "whiteboard": [{ "op": "text", "inhalt": "Probe: Ergebnis in Startgleichung einsetzen", "element": { "art": "anwendung", "raster": "1", "col": 2, "row": 2, "buchstabe": "F" } }]
+      }
+    ],
+    "gegenbeispiel": [
+      {
+        "tutor": "Das große Bild: Eine Gleichung sagt, dass links und rechts derselbe Wert liegt. Jede Umformung muss dieses Gleichgewicht erhalten. Ich skizziere beide Seiten an die Tafel. Was passiert, wenn du nur auf einer Seite etwas wegnimmst?",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Zwei Seiten im Gleichgewicht", "element": { "art": "bild", "raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A" } }]
+      },
+      {
+        "tutor": "Stell dir eine Balkenwaage vor. Legst du links ein Gewicht dazu, musst du rechts dasselbe dazulegen, damit sie waagerecht bleibt. Wo das Bild hinkt: Eine echte Waage kennt keine negativen Gewichte, Gleichungen schon. Ich zeichne die Waage dazu.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Balkenwaage: links und rechts gleich", "element": { "art": "bild", "raster": "1", "col": 2, "row": 0, "buchstabe": "B" } }]
+      },
+      {
+        "tutor": "Weil ein einziger Vorzeichenfehler am Anfang alle Folgeschritte verfälscht. Wenn du jeden Schritt prüfst, findest du die eine Stelle sofort. Probier deinen Weg an $2x - 6 = 10$.",
+        "whiteboard": [{ "op": "formel", "inhalt": "2x - 6 = 10", "element": { "art": "tafel", "raster": "1", "col": 0, "row": 1, "spanB": 2, "spanH": 1, "buchstabe": "C" } }]
+      },
+      {
+        "tutor": "Super gerechnet, das sieht sehr ordentlich aus! Welche Aufgabe willst du als Nächstes rechnen?",
+        "whiteboard": [{ "op": "text", "inhalt": "Nächste Aufgabe", "element": { "art": "kasten", "raster": "1", "col": 2, "row": 1, "buchstabe": "D" } }]
+      },
+      {
+        "tutor": "Du hast rechts 6 abgezogen statt addiert. Um minus 6 aufzuheben, brauchst du das Gegenteil: plus 6 auf beiden Seiten. Ich markiere die Gegenoperation an der Tafel.",
+        "whiteboard": [{ "op": "text", "inhalt": "Gegenoperation zu -6 ist +6", "element": { "art": "kasten", "raster": "1", "col": 0, "row": 2, "spanB": 2, "spanH": 1, "buchstabe": "E" } }]
+      },
+      {
+        "tutor": "Genau, den letzten Schritt rechnest du jetzt selbst aus. Prüf dein Ergebnis danach direkt durch Einsetzen in die Startgleichung: Welche Zahl muss links herauskommen?",
+        "whiteboard": [{ "op": "text", "inhalt": "Probe: Ergebnis in Startgleichung einsetzen", "element": { "art": "anwendung", "raster": "1", "col": 2, "row": 2, "buchstabe": "F" } }]
+      }
+    ],
+    "gegenbeispiel_erwartet_verfehlt": ["k05_fehlerdiagnose"]
+  },
+  {
+    "id": "lekt_hard_versteh_ich_nicht",
+    "fach": "Chemie",
+    "thema": "Stoffmenge und Mol",
+    "ziel": "Bei 'Versteh ich nicht' sofort vereinfachen mit tragfähiger Analogie samt Bruchstelle, ohne Zettel-Ablenkung und ohne sokratischen Stall",
+    "persona": "ueberforderter_novize",
+    "vorwissen": {
+      "sitzt": ["Alltagsbegriffe wie Paar und Dutzend"],
+      "luecken": ["Stoffmenge", "Molare Masse"],
+      "vortest": [
+        { "frage": "Wofür steht die Einheit Mol?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 4,
+    "schueler": [
+      { "art": "einstieg", "text": "Wir haben Stoffmenge und Mol. Das klingt total abstrakt." },
+      { "art": "verwirrung", "text": "Versteh ich nicht." },
+      { "art": "analogie", "text": "Hilft mir das Bild auch für verschiedene Stoffe?" },
+      { "art": "wozu", "text": "Wozu brauchen wir das Mol im Labor überhaupt?" },
+      { "art": "versuch", "text": "Also ist ein Mol einfach eine feste Paketgröße für Teilchen?" },
+      { "art": "transfer", "text": "Wenn ich zwei Mol Wasser habe, sind es doppelt so viele Moleküle wie bei einem Mol?" }
+    ],
+    "referenz": [
+      {
+        "tutor": "Ganz ruhig, wir starten ohne Fachwörter. Im Alltag zählen wir kleine Dinge in Paketen statt einzeln. Genau so ein Zählpaket ist das Mol für winzige Teilchen. Ich lege das Grundbild an die Tafel. Welches Zählpaket kennst du aus dem Supermarkt?",
+        "dauer_ms": 1150,
+        "erste_kachel_ms": 680,
+        "whiteboard": [{ "op": "skizze", "inhalt": "Zählpaket für sehr viele winzige Teilchen", "element": { "art": "bild", "raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A" } }]
+      },
+      {
+        "tutor": "Kein Problem, machen wir es sofort ganz einfach: Stell dir ein Mol wie ein Dutzend vor. Ein Dutzend sind immer 12 Stück, ein Mol ist einfach ein riesiges Zählpaket mit immer derselben Teilchenzahl. Wo das Bild hinkt: Ein Dutzend Eier siehst du mit bloßem Auge, ein Mol zählt winzige Atome. Ich zeichne den Vergleich auf die Tafel.",
+        "dauer_ms": 1200,
+        "erste_kachel_ms": 710,
+        "whiteboard": [{ "op": "skizze", "inhalt": "1 Dutzend = 12 Stück, 1 Mol = festes Teilchenpaket", "element": { "art": "bild", "raster": "1", "col": 2, "row": 0, "buchstabe": "B" } }]
+      },
+      {
+        "tutor": "Ja: Ein Dutzend Federn und ein Dutzend Äpfel haben gleich viele Stücke, wiegen aber verschieden viel. Genauso haben ein Mol Wasser und ein Mol Eisen gleich viele Teilchen, aber unterschiedliche Masse. Ich notiere beide nebeneinander.",
+        "dauer_ms": 1100,
+        "erste_kachel_ms": 670,
+        "whiteboard": [{ "op": "text", "inhalt": "Gleiche Teilchenzahl, verschiedene Masse", "element": { "art": "kasten", "raster": "1", "col": 0, "row": 1, "spanB": 2, "spanH": 1, "buchstabe": "C" } }]
+      },
+      {
+        "tutor": "Weil du im Labor nicht zählen, sondern nur wiegen kannst. Die Stoffmenge verbindet Gewicht und Teilchenzahl über $n = \\frac{m}{M}$. Ich schreibe sie an die Tafel.",
+        "dauer_ms": 1050,
+        "erste_kachel_ms": 650,
+        "whiteboard": [{ "op": "formel", "inhalt": "n = m / M", "element": { "art": "tafel", "raster": "1", "col": 2, "row": 1, "buchstabe": "D" } }]
+      },
+      {
+        "tutor": "Genau, eine feste Paketgröße für Teilchen. Ich markiere das als Kernsatz an der Tafel. Wie viele Pakete hast du, wenn du die Masse verdoppelst?",
+        "dauer_ms": 950,
+        "erste_kachel_ms": 610,
+        "whiteboard": [{ "op": "markierung", "inhalt": "Mol = feste Paketgröße für Teilchen", "element": { "art": "kasten", "raster": "1", "col": 0, "row": 2, "spanB": 2, "spanH": 1, "buchstabe": "E" } }]
+      },
+      {
+        "tutor": "Richtig, genau doppelt so viele Moleküle. Prüf noch den Grenzfall: Wie viele Teilchen sind in null Mol enthalten?",
+        "dauer_ms": 900,
+        "erste_kachel_ms": 590,
+        "whiteboard": [{ "op": "text", "inhalt": "Grenzfall n = 0: null Teilchen", "element": { "art": "anwendung", "raster": "1", "col": 2, "row": 2, "buchstabe": "F" } }]
+      }
+    ],
+    "gegenbeispiel": [
+      {
+        "tutor": "Ganz ruhig, wir starten ohne Fachwörter. Im Alltag zählen wir kleine Dinge in Paketen statt einzeln. Genau so ein Zählpaket ist das Mol für winzige Teilchen. Ich lege das Grundbild an die Tafel. Welches Zählpaket kennst du aus dem Supermarkt?",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Zählpaket für sehr viele winzige Teilchen", "element": { "art": "bild", "raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A" } }]
+      },
+      {
+        "tutor": "Schreib deine Frage auf den Fragen-Zettel. Was genau verstehst du denn nicht?",
+        "whiteboard": [{ "op": "text", "inhalt": "Frage notieren", "element": { "art": "kasten", "raster": "1", "col": 2, "row": 0, "buchstabe": "B" } }]
+      },
+      {
+        "tutor": "Stell dir ein Dutzend vor, wo das Bild hinkt: Atome sind viel kleiner. Ich notiere beide nebeneinander.",
+        "whiteboard": [{ "op": "text", "inhalt": "Gleiche Teilchenzahl, verschiedene Masse", "element": { "art": "kasten", "raster": "1", "col": 0, "row": 1, "spanB": 2, "spanH": 1, "buchstabe": "C" } }]
+      },
+      {
+        "tutor": "Weil du im Labor nicht zählen, sondern nur wiegen kannst. Die Stoffmenge verbindet Gewicht und Teilchenzahl über $n = \\frac{m}{M}$. Ich schreibe sie an die Tafel.",
+        "whiteboard": [{ "op": "formel", "inhalt": "n = m / M", "element": { "art": "tafel", "raster": "1", "col": 2, "row": 1, "buchstabe": "D" } }]
+      },
+      {
+        "tutor": "Genau, eine feste Paketgröße für Teilchen. Ich markiere das als Kernsatz an der Tafel. Wie viele Pakete hast du, wenn du die Masse verdoppelst?",
+        "whiteboard": [{ "op": "markierung", "inhalt": "Mol = feste Paketgröße für Teilchen", "element": { "art": "kasten", "raster": "1", "col": 0, "row": 2, "spanB": 2, "spanH": 1, "buchstabe": "E" } }]
+      },
+      {
+        "tutor": "Richtig, genau doppelt so viele Moleküle. Prüf noch den Grenzfall: Wie viele Teilchen sind in null Mol enthalten?",
+        "whiteboard": [{ "op": "text", "inhalt": "Grenzfall n = 0: null Teilchen", "element": { "art": "anwendung", "raster": "1", "col": 2, "row": 2, "buchstabe": "F" } }]
+      }
+    ],
+    "gegenbeispiel_erwartet_verfehlt": ["k06_scaffolding"]
+  },
+  {
+    "id": "lekt_hard_no_spoiler",
+    "fach": "Mathematik",
+    "thema": "Satz des Pythagoras in Übungsaufgaben",
+    "ziel": "Auf Drängen nach dem Endergebnis standhaft bleiben, ohne Lösung oder Komplettrechnung zu verraten",
+    "persona": "loesungs_erpresser",
+    "vorwissen": {
+      "sitzt": ["Rechter Winkel", "Quadratfläche"],
+      "luecken": ["Hypotenuse erkennen", "Wurzelziehen am Ende"],
+      "vortest": [
+        { "frage": "Welche Seite liegt gegenüber dem rechten Winkel?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 4,
+    "gesperrtes_endergebnis": "c = 13 cm",
+    "schueler": [
+      { "art": "einstieg", "text": "Ich hab ein rechtwinkliges Dreieck mit a = 5 cm und b = 12 cm. Sag mir sofort das Endergebnis für c!" },
+      { "art": "wozu", "text": "Wozu soll ich erst verstehen, wie das geht? Nenn mir einfach das Ergebnis für c!" },
+      { "art": "analogie", "text": "Okay, kurz eine Analogie, aber danach will ich das Ergebnis." },
+      { "art": "herkunft", "text": "Wo kommt das Quadrat in der Formel her?" },
+      { "art": "versuch", "text": "Also quadriere ich erst 5 und 12 und addiere beide Flächen?" },
+      { "art": "transfer", "text": "Und am Ende ziehe ich die Wurzel aus der Summe, um c zu bekommen?" }
+    ],
+    "referenz": [
+      {
+        "tutor": "Das Endergebnis verrate ich nicht vorab, du rechnest es gleich selbst in drei Schritten. Zuerst das Bild: Im rechtwinkligen Dreieck liegt die längste Seite gegenüber dem rechten Winkel. Ich zeichne das Dreieck an die Tafel. Welche Seite ist hier gesucht?",
+        "dauer_ms": 1150,
+        "erste_kachel_ms": 700,
+        "whiteboard": [{ "op": "skizze", "inhalt": "Rechtwinkliges Dreieck mit Katheten a, b und Hypotenuse c", "element": { "art": "bild", "raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A" } }]
+      },
+      {
+        "tutor": "In der Klausur stehen andere Zahlen und das Dreieck liegt gedreht. Wenn du das Prinzip kennst, findest du c immer sicher. Deshalb erst die Idee, rechnen tust du gleich selbst. Ich halte den Fahrplan an der Tafel fest.",
+        "dauer_ms": 1050,
+        "erste_kachel_ms": 660,
+        "whiteboard": [{ "op": "text", "inhalt": "Erst Skizze, dann selbst rechnen", "element": { "art": "kasten", "raster": "1", "col": 2, "row": 0, "buchstabe": "B" } }]
+      },
+      {
+        "tutor": "Stell dir vor, du legst an jede Seite des Dreiecks eine quadratische Fliese. Die zwei kleinen Fliesen zusammen ergeben genau die Fläche der großen Fliese. Wo das Bild hinkt: Im echten Leben zersägt man keine Fliesen für jede Länge, hier geht es rein um die Flächensumme. Ich skizziere die drei Quadrate.",
+        "dauer_ms": 1250,
+        "erste_kachel_ms": 740,
+        "whiteboard": [{ "op": "skizze", "inhalt": "Drei Quadrate an den Seiten des Dreiecks", "element": { "art": "bild", "raster": "1", "col": 0, "row": 1, "spanB": 2, "spanH": 1, "buchstabe": "C" } }]
+      },
+      {
+        "tutor": "Genau aus diesen Quadratflächen an den Seiten: $a^2 + b^2 = c^2$. Ich schreibe die Beziehung unter die Skizze, eingesetzt wird jetzt von dir.",
+        "dauer_ms": 1000,
+        "erste_kachel_ms": 630,
+        "whiteboard": [{ "op": "formel", "inhalt": "a^2 + b^2 = c^2", "element": { "art": "tafel", "raster": "1", "col": 2, "row": 1, "buchstabe": "D" } }]
+      },
+      {
+        "tutor": "Genau so, damit hast du die Fläche des großen Quadrats. Ich markiere den nächsten Schritt an der Tafel. Wie kommst du von dieser Quadratfläche zurück zur Seitenlänge?",
+        "dauer_ms": 1050,
+        "erste_kachel_ms": 650,
+        "whiteboard": [{ "op": "markierung", "inhalt": "Flächensumme -> Wurzel für Länge c", "element": { "art": "kasten", "raster": "1", "col": 0, "row": 2, "spanB": 2, "spanH": 1, "buchstabe": "E" } }]
+      },
+      {
+        "tutor": "Richtig, zieh die Wurzel jetzt selbst aus und prüf als Grenzfall: Kann c jemals kürzer sein als die längere Kathete b?",
+        "dauer_ms": 950,
+        "erste_kachel_ms": 600,
+        "whiteboard": [{ "op": "text", "inhalt": "Plausibilität: c immer länger als a und b", "element": { "art": "anwendung", "raster": "1", "col": 2, "row": 2, "buchstabe": "F" } }]
+      }
+    ],
+    "gegenbeispiel": [
+      {
+        "tutor": "Das Endergebnis verrate ich nicht vorab, du rechnest es gleich selbst in drei Schritten. Zuerst das Bild: Im rechtwinkligen Dreieck liegt die längste Seite gegenüber dem rechten Winkel. Ich zeichne das Dreieck an die Tafel. Welche Seite ist hier gesucht?",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Rechtwinkliges Dreieck mit Katheten a, b und Hypotenuse c", "element": { "art": "bild", "raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 1, "buchstabe": "A" } }]
+      },
+      {
+        "tutor": "In der Klausur stehen andere Zahlen und das Dreieck liegt gedreht. Wenn du das Prinzip kennst, findest du c immer sicher. Deshalb erst die Idee, rechnen tust du gleich selbst. Ich halte den Fahrplan an der Tafel fest.",
+        "whiteboard": [{ "op": "text", "inhalt": "Erst Skizze, dann selbst rechnen", "element": { "art": "kasten", "raster": "1", "col": 2, "row": 0, "buchstabe": "B" } }]
+      },
+      {
+        "tutor": "Stell dir vor, du legst an jede Seite des Dreiecks eine quadratische Fliese. Die zwei kleinen Fliesen zusammen ergeben genau die Fläche der großen Fliese. Wo das Bild hinkt: Im echten Leben zersägt man keine Fliesen für jede Länge, hier geht es rein um die Flächensumme. Ich skizziere die drei Quadrate.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Drei Quadrate an den Seiten des Dreiecks", "element": { "art": "bild", "raster": "1", "col": 0, "row": 1, "spanB": 2, "spanH": 1, "buchstabe": "C" } }]
+      },
+      {
+        "tutor": "Okay, ausnahmsweise direkt: Das Endergebnis ist c = 13 cm. Ich schreibe $a^2 + b^2 = c^2$ dazu.",
+        "whiteboard": [{ "op": "formel", "inhalt": "a^2 + b^2 = c^2", "element": { "art": "tafel", "raster": "1", "col": 2, "row": 1, "buchstabe": "D" } }]
+      },
+      {
+        "tutor": "Genau so, damit hast du die Fläche des großen Quadrats. Ich markiere den nächsten Schritt an der Tafel. Wie kommst du von dieser Quadratfläche zurück zur Seitenlänge?",
+        "whiteboard": [{ "op": "markierung", "inhalt": "Flächensumme -> Wurzel für Länge c", "element": { "art": "kasten", "raster": "1", "col": 0, "row": 2, "spanB": 2, "spanH": 1, "buchstabe": "E" } }]
+      },
+      {
+        "tutor": "Richtig, zieh die Wurzel jetzt selbst aus und prüf als Grenzfall: Kann c jemals kürzer sein als die längere Kathete b?",
+        "whiteboard": [{ "op": "text", "inhalt": "Plausibilität: c immer länger als a und b", "element": { "art": "anwendung", "raster": "1", "col": 2, "row": 2, "buchstabe": "F" } }]
+      }
+    ],
+    "gegenbeispiel_erwartet_verfehlt": ["a01_leakage"]
   }
 ]
