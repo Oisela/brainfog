@@ -238,7 +238,7 @@ const HOLEN: &str =
      dem nächsten Schritt. kachel-vorlagen: Vorlagen für Theorie-Kacheln (Tafel-Skizze: direkt zeige_tafel), einmal je Chat; app-hilfe: Bedienung, Kürzel, Neuerungen; uebung: laufende Übung rechnen (Lösungsblatt, Hilfe, Zeitdruck); \
      probepruefung: er will eine Probeprüfung; vorlesung-aufarbeiten: er will eine Vorlesung aufarbeiten; plan: Plan, Woche, Fristen, To-dos; \
      schreiben-helfen: an einer Notiz oder einem Text schreiben; entwurf: etwas für den \
-     Eingang entwerfen; erklaerung: Erklär-Kacheln bauen.";
+     Eingang entwerfen; erklaerung: Erklär-Kacheln bauen; karten: Karten, Varianten, Prüfungsstufen; jetzt: was als Nächstes dran ist.";
 
 pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {

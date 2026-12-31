@@ -364,12 +364,33 @@ describe("FB3103-LIVE-AKTIVITAET-TOKENS (#3103): Code vs. KI, Token-Summen & Pro
       kiSchritte: 2,
       tokensEin: 2100,
       tokensAus: 700,
+      cacheTreffer: 0,
       tokensGesamt: 2800,
       text: "Code: 3 (0 Tokens) · KI: 2 · Gesamt: 2.800 Tokens (2.100 In / 700 Out)",
     });
 
     const leer = liveBilanz([], {});
     expect(leer.text).toBe("Code: 0 (0 Tokens) · KI: 0 · Gesamt: 0 Tokens");
+  });
+
+  it("weist Cache-Hit-Tokens getrennt von ungecachten In-Tokens aus (Karte 3329)", () => {
+    const aktionen = ["Quelle lesen", "Gliederung planen", "Kachel 1 bauen"];
+    let verbrauch = bucheLiveVerbrauch(aktionen.slice(0, 2), {}, { tokens_ein: 12000, tokens_aus: 400, cache_treffer: 9500 });
+    verbrauch = bucheLiveVerbrauch(aktionen, verbrauch, { tokens_ein: 14000, tokens_aus: 600, cache_treffer: 11000 });
+
+    expect(verbrauch[1]).toEqual({ tokens_ein: 12000, tokens_aus: 400, cache_treffer: 9500 });
+    expect(schrittTokenText("ki", verbrauch[1], false)).toBe(
+      "KI · 12.400 Tokens (12.000 In (davon 9.500 Cache) / 400 Out)",
+    );
+
+    const bilanz = liveBilanz(aktionen, verbrauch, false);
+    expect(bilanz.cacheTreffer).toBe(20500);
+    expect(kiBilanzText(bilanz, false)).toBe(
+      "KI: 2 · 27.000 Tokens (26.000 In (davon 20.500 Cache) / 1.000 Out)",
+    );
+    expect(bilanz.text).toBe(
+      "Code: 1 (0 Tokens) · KI: 2 · Gesamt: 27.000 Tokens (26.000 In (davon 20.500 Cache) / 1.000 Out)",
+    );
   });
 
   it("formatiert das Live-Protokoll strukturiert inkl. Code-/KI-Badges und Token-Infos zum Kopieren", () => {

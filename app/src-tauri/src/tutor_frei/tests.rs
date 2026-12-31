@@ -5047,3 +5047,31 @@ fn preparing_carries_the_cortex_of_the_wish() {
         assert_eq!(skills::cortex_aus_kontext(&v, &text), None, "{text}");
     }
 }
+
+#[test]
+fn skill_namen_trims_preparing_and_building_to_pa3_sets() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    let ohne_blatt = FreiKontext {
+        ansicht: TUTOR.into(),
+        ..FreiKontext::default()
+    };
+    let mit_blatt = FreiKontext {
+        ansicht: TUTOR.into(),
+        blatt: Some("blatt-1".into()),
+        ..FreiKontext::default()
+    };
+
+    assert_eq!(
+        skill_namen(&v, &ohne_blatt, Zweck::Vorbereiten),
+        skills::fuer_vorbereiten(false)
+    );
+    assert_eq!(
+        skill_namen(&v, &mit_blatt, Zweck::Vorbereiten),
+        skills::fuer_vorbereiten(true)
+    );
+    assert_eq!(
+        skill_namen(&v, &mit_blatt, Zweck::Bauen),
+        skills::fuer_bauen()
+    );
+}

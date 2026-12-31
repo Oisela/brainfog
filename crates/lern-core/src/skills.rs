@@ -115,6 +115,8 @@ pub const NACHLADBAR: &[&str] = &[
     "schreiben-helfen",
     "entwurf",
     "erklaerung",
+    "karten",
+    "jetzt",
 ];
 
 /// Where a turn of the free conversation stands, to pick its skills ([`fuer_lage`]).
@@ -127,8 +129,8 @@ pub struct Lage<'a> {
 }
 
 /// The skills of a turn of the conversation, by where he is (code before AI, PA3). Preparing and
-/// building keep all of [`FREI`]. What a place leaves out, the tutor can fetch
-/// (`faehigkeit_holen`).
+/// background tile builds use [`fuer_vorbereiten`] and [`fuer_bauen`]. What a place leaves out,
+/// the tutor can fetch (`faehigkeit_holen`).
 pub fn fuer_lage(lage: Lage) -> Vec<&'static str> {
     let auf_brett = lage.ansicht == "tutor";
     FREI.iter()
@@ -136,11 +138,34 @@ pub fn fuer_lage(lage: Lage) -> Vec<&'static str> {
         .filter(|n| match *n {
             "uebung" => lage.uebung,
             "probepruefung" | "erklaerung" | "kachel-vorlagen" | "vorlesung-aufarbeiten" => false,
-            // PA10: on the board he rarely asks how the app works.
-            "plan" | "schreiben-helfen" | "entwurf" | "app-hilfe" => !auf_brett,
+            // PA10 / Karte 3329: on the board he rarely asks how the app works, what is due next,
+            // or creates cards/priorities until lesson end; all stay fetchable via `faehigkeit_holen`.
+            "plan" | "schreiben-helfen" | "entwurf" | "app-hilfe" | "karten" | "jetzt" => {
+                !auf_brett
+            }
             _ => true,
         })
         .collect()
+}
+
+/// PA3 skill selection for preparing a lesson or exercise (`Zweck::Vorbereiten`): only the skills
+/// needed to read sources, build explanation tiles/scripts, and (when `uebung == true`) run
+/// exercise tools — omitting live lesson-hour tools (`lernstunde`) as well as `probepruefung`,
+/// `app-hilfe`, `plan`, `schreiben-helfen`, `entwurf`, `zettel`, `karten`, `jetzt`,
+/// `kachel-vorlagen`, and `vorlesung-aufarbeiten` (Karte 3329).
+pub fn fuer_vorbereiten(uebung: bool) -> Vec<&'static str> {
+    let mut namen = vec!["frei", "kacheln", "erklaerung"];
+    if uebung {
+        namen.push("uebung");
+    }
+    namen
+}
+
+/// PA3 skill selection for background tile builds (`Zweck::Bauen`, Karte 3329): includes
+/// `lernstunde` for `brett_block` alongside `erklaerung` (`erklaer_bauen`) and `kacheln`
+/// (`brett_lege`).
+pub fn fuer_bauen() -> Vec<&'static str> {
+    vec!["frei", "lernstunde", "kacheln", "erklaerung"]
 }
 
 /// The skills of the place with those fetched earlier in the chat (PA6), in the order of [`FREI`].
@@ -1732,7 +1757,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 67);
+        assert_eq!(waehle(&["frei"])[0].version, 68);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1821,7 +1846,8 @@ mod tests {
         // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`; KW14 `vergessen`, KW12 `vorlesung_heute`.
         // KW11 added `cortex_zettel` and `tutor_beobachtung`, KW6 `kachel_auftrag`, LK5 `schritt_einfuegen`.
         // PA3 moved the tools of a running exercise to the skill `uebung`; NO8 added `kachel_zeigen`, CX2 added `cortex_frage`.
-        assert_eq!(skill.version, 33);
+        // Karte 3329 moved the remaining exercise-sheet tools (`aufgabe_stellen`, `hinweis_geben`, `schritt_vorrechnen`, `loesung_zeigen`, `blatt_stand`) to `uebung`.
+        assert_eq!(skill.version, 34);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1860,11 +1886,6 @@ mod tests {
                 "anleitung_zurueck",
                 "beleg_melden",
                 "tutor_beleg_zurueck",
-                "aufgabe_stellen",
-                "hinweis_geben",
-                "schritt_vorrechnen",
-                "loesung_zeigen",
-                "blatt_stand",
                 "uebung_starten",
                 "rechnen",
                 "lektion_starten",
@@ -2038,7 +2059,67 @@ mod tests {
     /// #3077/#3052 (0.8.85, PRIO1-TUTOR-ENTLASTUNG) trimmed whiteboard.md, moved defaults to code/schema, and added didactics + gold examples to erklaerung.md/frei.md (-755 net: 18 776).
     /// #3045 (0.8.86, PRIO1-APPLET-REGIE) added Applet-Regie separation (user prompt without `regler` vs. Ich-Form demo with command) to frei.md, whiteboard.md, lernstunde.md, and brett_block (+52 net: 18 828).
     /// Karte 3313 (BF-T08) resolved prompt contradictions in whiteboard.md and locked-gate symbol guidance in grundsatz.md (+23 net: 18 851).
-    const GRENZE_BRETT: usize = 18_860;
+    /// Karte 3329 (BF-T24) moved misplaced writing/exercise tools out of `frei`/`lernstunde` into `schreiben-helfen`/`uebung` and moved `karten` + `jetzt` into `NACHLADBAR` on the board (< 16 500).
+    const GRENZE_BRETT: usize = 16_500;
+
+    /// Karte 3329 (BF-T24): `Zweck::Vorbereiten` and `Zweck::Bauen` use a lean PA3 skill set
+    /// (< 15 000 tokens without `uebung`) carrying `erklaer_bauen`/`drehbuch_schreiben`/`pdf_seiten`
+    /// while leaving out `probepruefung`, `app_hilfe`, `plan_vorschlagen`, and `kachel-vorlagen`.
+    #[test]
+    fn fuer_vorbereiten_and_fuer_bauen_stay_under_budget_with_required_tools() {
+        let vorb_namen = fuer_vorbereiten(false);
+        assert_eq!(vorb_namen, ["frei", "kacheln", "erklaerung"]);
+        assert_eq!(
+            fuer_bauen(),
+            ["frei", "lernstunde", "kacheln", "erklaerung"]
+        );
+
+        let vorb_uebung = fuer_vorbereiten(true);
+        assert_eq!(vorb_uebung, ["frei", "kacheln", "erklaerung", "uebung"]);
+
+        let vorb = umfang(&waehle(&vorb_namen));
+        println!(
+            "fuer_vorbereiten(false): {} Werkzeuge, {} Token",
+            vorb.werkzeuge.len(),
+            vorb.gesamt
+        );
+        assert!(
+            vorb.gesamt < 15_000,
+            "fuer_vorbereiten(false) too large: {} tokens",
+            vorb.gesamt
+        );
+        let tools: Vec<&str> = vorb.werkzeuge.iter().map(|(n, _)| *n).collect();
+        for muss in ["erklaer_bauen", "drehbuch_schreiben", "pdf_seiten"] {
+            assert!(tools.contains(&muss), "missing tool {muss}");
+        }
+        for verboten in ["pruefung_lesen", "app_hilfe", "plan_vorschlagen"] {
+            assert!(!tools.contains(&verboten), "unexpected tool {verboten}");
+        }
+        assert!(!vorb_namen.contains(&"probepruefung"));
+        assert!(!vorb_namen.contains(&"kachel-vorlagen"));
+
+        // Moved tools live in their on-demand skills and are absent from the default board turn.
+        let brett_tools: Vec<&str> = werkzeuge_von(&waehle(&fuer_lage(Lage {
+            ansicht: "tutor",
+            uebung: false,
+        })))
+        .into_iter()
+        .map(|w| w.name)
+        .collect();
+        for weg in [
+            "schreib_marken",
+            "schreib_auftrag",
+            "aufgabe_stellen",
+            "hinweis_geben",
+            "schritt_vorrechnen",
+            "loesung_zeigen",
+            "blatt_stand",
+        ] {
+            assert!(!brett_tools.contains(&weg), "still on board: {weg}");
+        }
+        assert!(brett_tools.contains(&"uebung_starten"));
+        assert!(brett_tools.contains(&"rechnen"));
+    }
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.

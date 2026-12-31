@@ -173,7 +173,7 @@ export interface FreiStreamMeldungen {
   aktion?: (text: string) => void;
   modell?: (name: string) => void;
   lebt?: () => void;
-  verbrauch?: (v: { tokens_ein: number; tokens_aus: number }) => void;
+  verbrauch?: (v: { tokens_ein: number; tokens_aus: number; cache_treffer?: number }) => void;
 }
 
 /** The commands of `app/src-tauri/src/tutor_frei.rs`. An interface, so tests need no shell. */
@@ -214,7 +214,7 @@ export const tauriFreiApi: FreiApi = {
       aktion?: string;
       modell?: string;
       lebt?: boolean;
-      verbrauch?: { tokens_ein: number; tokens_aus: number };
+      verbrauch?: { tokens_ein: number; tokens_aus: number; cache_treffer?: number };
     }>();
     kanal.onmessage = (m) => {
       if (m.gelesen !== undefined) meldungen?.gelesen?.(m.gelesen);
