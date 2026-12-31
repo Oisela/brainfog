@@ -5893,7 +5893,7 @@ fn bf_t18_erklaer_ort_injects_context_slim_tool_and_persists_wb_befehl() {
     ] {
         assert!(z.contains(wort), "{wort} fehlt in {z}");
     }
-    let kt = kontext_text(&v, &k);
+    let kt = frage_kontext(&v, &k, jetzt);
     assert!(kt.contains("erklaer_befehl") && kt.contains("feld"), "{kt}");
 
     let wahl = wahl_fuer_runde(&v, &k, Zweck::Gespraech, &[]);
